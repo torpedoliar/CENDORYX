@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowDown, ArrowUp, ChevronRight, Download, FolderInput, Lock, MessageSquare, PackagePlus, Plus, RotateCcw, Search, SearchX, X } from 'lucide-react'
@@ -23,7 +23,8 @@ export function DevicesPage() {
   const navigate = useNavigate()
   const toast = useToast()
   const [q, setQ] = useState('')
-  const [status, setStatus] = useState<DeviceStatus | 'all'>('all')
+  const search = useSearch({ from: '/devices' })
+  const [status, setStatus] = useState<DeviceStatus | 'all'>(search.status ?? 'all')
   const [site, setSite] = useState<SiteId | 'all'>('all')
   const [group, setGroup] = useState<string | 'all'>('all')
   const [vendor, setVendor] = useState<Vendor | 'all'>('all')

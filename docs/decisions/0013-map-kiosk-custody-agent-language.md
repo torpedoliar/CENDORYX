@@ -34,3 +34,9 @@ Laporan disusun dari pertanyaan yang paling sering diajukan: *"Siapa memegang pe
 - Opsi policy "**Operator boleh ganti bahasa**": tombol EN/ID kecil di layar Shift Login.
 - **Bahasa preferensi operator** (kolom `preferred_language` di data Operator / impor CSV) diterapkan otomatis setelah login dan kembali ke default Group saat logout.
 - Alasan: perangkat pabrik sering dikunci di English oleh vendor, sementara operator lebih nyaman berbahasa Indonesia. Pesan keselamatan dan pemblokiran harus dipahami operator.
+
+## Catatan implementasi (2026-10-31)
+- Mockup memakai peta dasar **Natural Earth 1:50m** (Indonesia + negara tetangga, ±160 KB GeoJSON) yang tertanam di aplikasi, jadi berfungsi tanpa internet. Produksi tetap memakai PMTiles agar detail jalan dan kota tersedia.
+- Worker MapLibre di-embed sebagai Blob URL (classic worker), sehingga tidak ada file worker terpisah yang harus diambil. Ini penting untuk on-prem tertutup.
+- Pin site yang berdekatan di layar (< 150 px) digabung menjadi satu **cluster pin**. Klik untuk zoom; pin akan terpisah.
+- Pin menampilkan nama site, *online / total*, dan LED status terburuk yang berkedip bila ada masalah.

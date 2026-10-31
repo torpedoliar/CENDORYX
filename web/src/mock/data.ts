@@ -332,3 +332,23 @@ export function countBy<T extends string>(items: Device[], key: (d: Device) => T
   for (const d of items) m[key(d)] = (m[key(d)] ?? 0) + 1
   return m
 }
+
+/* ── Activity feed ──────────────────────────────────────────────────── */
+export type Activity = { ts: number; kind: 'policy' | 'login' | 'violation' | 'install' | 'enroll' | 'logout'; who?: string; what?: string; target?: string; n?: number; issue?: string; deviceId?: string }
+export const activity: Activity[] = (() => {
+  const r = rng(99)
+  const out: Activity[] = []
+  const shared = devices.filter((d) => d.mode === 'shared_login' && d.holderId)
+  const bad = devices.filter((d) => d.status === 'danger')
+  let t = NOW - r.int(20, 90) * 1000
+  const push = (a: Omit<Activity, 'ts'>) => { out.push({ ...a, ts: t }); t -= r.int(2, 26) * MIN }
+  for (let i = 0; i < 14; i++) {
+    const kind = i % 4 === 1 && bad.length ? 'violation' : r.weighted([['login', 5], ['logout', 2], ['policy', 1], ['install', 1], ['enroll', 1]] as const)
+    if (kind === 'violation') { const d = bad[Math.floor(i / 4) % bad.length]; push({ kind, what: d.id, issue: d.issues[0], deviceId: d.id }) }
+    else if (kind === 'login' || kind === 'logout') { const d = r.pick(shared); push({ kind, who: operatorById[d.holderId!].name, what: d.id, n: shiftAt(t), deviceId: d.id }) }
+    else if (kind === 'policy') { const g = r.pick(groups); push({ kind, who: r.pick(ADMINS.slice(0, 2)), what: policyById[g.policyId].name + ' v' + policyById[g.policyId].version, target: g.name + ' · ' + siteById[g.siteId].name.split(' ')[0] }) }
+    else if (kind === 'install') { const g = r.pick(groups); push({ kind, who: r.pick(ADMINS.slice(0, 2)), what: 'WMS Scanner 4.2.0', target: g.name }) }
+    else { const g = r.pick(groups); push({ kind, n: r.int(4, 24), target: g.name + ' · ' + siteById[g.siteId].name.split(' ')[0] }) }
+  }
+  return out
+})()

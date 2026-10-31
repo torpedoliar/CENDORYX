@@ -26,3 +26,4 @@ Thumbs.db
 # generated standalone mockup
 Cendoryx-Mockup.html
 *.tsbuildinfo
+dist-debug/

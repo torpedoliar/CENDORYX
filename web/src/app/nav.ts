@@ -6,7 +6,7 @@ import {
 export type NavItem = { to: string; key: string; icon: LucideIcon; ready?: boolean }
 export const navSections: { key: string; items: NavItem[] }[] = [
   { key: 'monitor', items: [
-    { to: '/overview', key: 'overview', icon: LayoutDashboard },
+    { to: '/overview', key: 'overview', icon: LayoutDashboard, ready: true },
     { to: '/devices', key: 'devices', icon: Smartphone, ready: true },
     { to: '/alerts', key: 'alerts', icon: Bell },
   ] },
