@@ -21,7 +21,9 @@ Hal-hal yang belum diputuskan. Hapus dari daftar setelah dibuat ADR / masuk doku
 7. **Operasional on-prem:** backup/restore, upgrade, monitoring, spesifikasi minimum — **belum dirancang**.
 8. ~~Kebijakan sesi & pembatasan login~~ → TOTP wajib, sesi 8 jam, kunci bertahap + kuota klien (ADR 0019, 0020). **Belum diputuskan:** WebAuthn sebagai faktor kedua alternatif, pemulihan akun / reset MFA, dan jalur buka-kunci oleh admin.
 9. **Bootstrap tenant:** jalur istimewa teraudit untuk membuat Partner/Tenant pertama (ADR 0017) — perlu CLI/runbook.
-10. **Kuota sign-in multi-replika:** kuota per klien saat ini hanya di memori proses, jadi N replika = N kali anggaran (ADR 0020). Perlu penyimpanan bersama (Redis/PostgreSQL) sebelum menjalankan lebih dari satu instans.
+10. **Alamat email internasional (EAI):** migrasi 0004 membatasi alamat admin ke ASCII huruf kecil, karena normalisasi Unicode penuh belum diputuskan (ADR 0021). Bila pelanggan butuh `josé@…`, perlu NFKC + case folding eksplisit di satu tempat.
+11. **Kunci throttle ber-HMAC:** tabel `login_throttle` menyimpan SHA-256 alamat; entropi alamat rendah, jadi pembaca database dengan daftar kandidat bisa mengonfirmasi satu alamat (ADR 0020). Perlu rahasia server dan rotasinya bila ini dipandang penting.
+12. **Kuota sign-in multi-replika:** kuota per klien saat ini hanya di memori proses, jadi N replika = N kali anggaran (ADR 0020). Perlu penyimpanan bersama (Redis/PostgreSQL) sebelum menjalankan lebih dari satu instans.
 
 ## C. Desain (diputuskan 2026-10-30, ADR 0013)
 1. ~~Peta site~~ → **peta geografis** (MapLibre; on-prem offline memakai PMTiles Indonesia).

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
@@ -59,7 +58,8 @@ func main() {
 	}
 	// Demo administrator. Password comes from the environment; the TOTP secret is printed
 	// once so a developer can verify sign-in. Never ship this seed to production.
-	email := strings.ToLower(strings.TrimSpace(os.Getenv("CENDORYX_SEED_ADMIN_EMAIL")))
+	// One normalisation rule for every writer of admin_user (ADR 0021).
+	email := auth.NormalizeEmail(os.Getenv("CENDORYX_SEED_ADMIN_EMAIL"))
 	if email == "" {
 		email = "owner@sinarlogam.example"
 	}

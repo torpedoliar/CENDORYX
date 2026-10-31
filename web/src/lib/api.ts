@@ -32,10 +32,23 @@ export type ApiDevice = {
 export type ApiDevicesPage = {
   devices: ApiDevice[]
   next_page_token: string
-  mode: string
+  /** Set only by the unauthenticated demo API; absent when the session path answers. */
+  mode?: string
 }
 
-export const DEMO_MODE = "demo-unauthenticated"
+
+/**
+ * An HTTP error that keeps its status, so a caller can tell "session required" (401)
+ * apart from a transport failure without matching message text.
+ */
+export class ApiError extends Error {
+  readonly status: number
+  constructor(status: number, message: string) {
+    super(message)
+    this.name = "ApiError"
+    this.status = status
+  }
+}
 
 export async function fetchDevices(
   base: string,
@@ -58,7 +71,7 @@ export async function fetchDevices(
     } catch {
       // keep status-only reason
     }
-    throw new Error(reason)
+    throw new ApiError(res.status, reason)
   }
   const body = (await res.json()) as ApiDevicesPage
   if (!Array.isArray(body.devices)) throw new Error("Malformed response")

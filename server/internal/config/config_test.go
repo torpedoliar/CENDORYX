@@ -1,14 +1,26 @@
 package config
 
 import (
+	"os"
+	"strings"
 	"testing"
 	"time"
 )
 
+// clearEnv blanks every Cendoryx variable so a developer shell cannot change what
+// these tests load. Each test then sets only what it is about.
+func clearEnv(t *testing.T) {
+	t.Helper()
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(name, "CENDORYX_") {
+			t.Setenv(name, "")
+		}
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
-	t.Setenv("CENDORYX_LISTEN_ADDR", "")
-	t.Setenv("CENDORYX_SHUTDOWN_SECONDS", "")
-	t.Setenv("CENDORYX_DEMO_READ_API", "")
+	clearEnv(t)
 	got, err := Load()
 	if err != nil || got.ListenAddr != "127.0.0.1:8080" || got.DemoReadAPI {
 		t.Fatalf("default = %+v, %v", got, err)
@@ -16,11 +28,10 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadInvalid(t *testing.T) {
+	clearEnv(t)
 	for _, address := range []string{"0.0.0.0:0", ":8080", "localhost:0", "localhost:70000", "localhost:abc"} {
 		t.Run(address, func(t *testing.T) {
 			t.Setenv("CENDORYX_LISTEN_ADDR", address)
-			t.Setenv("CENDORYX_SHUTDOWN_SECONDS", "")
-			t.Setenv("CENDORYX_DEMO_READ_API", "")
 			if _, err := Load(); err == nil {
 				t.Fatalf("accepted %q", address)
 			}
@@ -29,13 +40,11 @@ func TestLoadInvalid(t *testing.T) {
 }
 
 func TestAuthModeGuards(t *testing.T) {
-	t.Setenv("CENDORYX_SHUTDOWN_SECONDS", "")
-	t.Setenv("CENDORYX_DEMO_READ_API", "")
+	clearEnv(t)
 	t.Setenv("CENDORYX_AUTH_ENABLED", "1")
 	t.Setenv("CENDORYX_LISTEN_ADDR", "127.0.0.1:18778")
 
 	t.Run("requires database", func(t *testing.T) {
-		t.Setenv("CENDORYX_DATABASE_URL", "")
 		if _, err := Load(); err == nil {
 			t.Fatal("auth mode without database must fail")
 		}
@@ -59,7 +68,7 @@ func TestAuthModeGuards(t *testing.T) {
 }
 
 func TestDemoReadAPIGuards(t *testing.T) {
-	t.Setenv("CENDORYX_SHUTDOWN_SECONDS", "")
+	clearEnv(t)
 	t.Setenv("CENDORYX_DEMO_READ_API", "1")
 
 	t.Run("rejects non-loopback bind", func(t *testing.T) {
@@ -81,7 +90,6 @@ func TestDemoReadAPIGuards(t *testing.T) {
 	t.Run("requires database url", func(t *testing.T) {
 		t.Setenv("CENDORYX_LISTEN_ADDR", "127.0.0.1:8080")
 		t.Setenv("CENDORYX_DEMO_TENANT_ID", "00000000-0000-0000-0000-000000000011")
-		t.Setenv("CENDORYX_DATABASE_URL", "")
 		if _, err := Load(); err == nil {
 			t.Fatal("expected database url requirement")
 		}
@@ -96,10 +104,9 @@ func TestDemoReadAPIGuards(t *testing.T) {
 		}
 	})
 }
+
 func TestLoginThrottleDefaults(t *testing.T) {
-	for _, name := range []string{"CENDORYX_LOGIN_MAX_ATTEMPTS", "CENDORYX_LOGIN_LOCK_SECONDS", "CENDORYX_LOGIN_LOCK_MAX_SECONDS", "CENDORYX_LOGIN_IP_BURST", "CENDORYX_LOGIN_IP_PER_MINUTE", "CENDORYX_TRUST_PROXY", "CENDORYX_DEMO_READ_API", "CENDORYX_AUTH_ENABLED"} {
-		t.Setenv(name, "")
-	}
+	clearEnv(t)
 	got, err := Load()
 	if err != nil {
 		t.Fatalf("load: %v", err)
@@ -113,7 +120,7 @@ func TestLoginThrottleDefaults(t *testing.T) {
 }
 
 func TestLoginThrottleOverride(t *testing.T) {
-	t.Setenv("CENDORYX_DEMO_READ_API", "")
+	clearEnv(t)
 	t.Setenv("CENDORYX_LOGIN_MAX_ATTEMPTS", "3")
 	t.Setenv("CENDORYX_LOGIN_LOCK_SECONDS", "5")
 	t.Setenv("CENDORYX_LOGIN_LOCK_MAX_SECONDS", "120")
@@ -133,6 +140,7 @@ func TestLoginThrottleOverride(t *testing.T) {
 }
 
 func TestLoginThrottleRejectsBadValues(t *testing.T) {
+	clearEnv(t)
 	for _, tc := range []struct{ name, value, why string }{
 		{"CENDORYX_LOGIN_MAX_ATTEMPTS", "0", "zero attempts would lock every sign-in"},
 		{"CENDORYX_LOGIN_MAX_ATTEMPTS", "21", "beyond the documented range"},
@@ -145,10 +153,6 @@ func TestLoginThrottleRejectsBadValues(t *testing.T) {
 		{"CENDORYX_LOGIN_IP_PER_MINUTE", "100001", "beyond the documented range"},
 	} {
 		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
-			t.Setenv("CENDORYX_DEMO_READ_API", "")
-			for _, other := range []string{"CENDORYX_LOGIN_MAX_ATTEMPTS", "CENDORYX_LOGIN_LOCK_SECONDS", "CENDORYX_LOGIN_LOCK_MAX_SECONDS", "CENDORYX_LOGIN_IP_BURST", "CENDORYX_LOGIN_IP_PER_MINUTE"} {
-				t.Setenv(other, "")
-			}
 			t.Setenv(tc.name, tc.value)
 			if _, err := Load(); err == nil {
 				t.Fatalf("accepted %s: %s", tc.value, tc.why)
@@ -158,7 +162,7 @@ func TestLoginThrottleRejectsBadValues(t *testing.T) {
 }
 
 func TestLoginLockCapMustCoverBase(t *testing.T) {
-	t.Setenv("CENDORYX_DEMO_READ_API", "")
+	clearEnv(t)
 	t.Setenv("CENDORYX_LOGIN_LOCK_SECONDS", "600")
 	t.Setenv("CENDORYX_LOGIN_LOCK_MAX_SECONDS", "60")
 	if _, err := Load(); err == nil {

@@ -59,9 +59,16 @@ type AuthStore interface {
 	ClearLoginFailures(ctx context.Context, key []byte) error
 }
 
+// The comparison is exact: callers pass auth.NormalizeEmail(email) and migration 0004
+// constrains stored addresses to that same lowercase ASCII form. Leaving the folding
+// to the database as well would mean two implementations deciding one identity, and a
+// locale-aware lower() could map one account to two throttle keys (ADR 0021).
 const findAdminSQL = `SELECT id::text, tenant_id::text, email, display_name, password_hash, totp_secret, role, active
-  FROM admin_user WHERE lower(email) = lower($1)`
+  FROM admin_user WHERE email = $1`
 
+// FindAdminByEmail resolves an address the caller has already normalised with
+// auth.NormalizeEmail. An unnormalised address matches nothing, which fails closed:
+// no account can be reached through a spelling the throttle does not also see.
 func (p *PG) FindAdminByEmail(ctx context.Context, email string) (Admin, error) {
 	var a Admin
 	err := p.pool.QueryRow(ctx, findAdminSQL, email).Scan(&a.ID, &a.TenantID, &a.Email, &a.DisplayName, &a.PasswordHash, &a.TOTPSecret, &a.Role, &a.Active)

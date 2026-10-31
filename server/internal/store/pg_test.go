@@ -182,3 +182,40 @@ func TestLoginThrottleLifecycleWithLeastPrivilegeRole(t *testing.T) {
 		t.Fatalf("throttle after clear = %+v, %v", state, err)
 	}
 }
+
+// Migration 0004 makes the stored address the identity. A row that is not already
+// lowercase ASCII must be rejected here rather than silently becoming unreachable at
+// sign-in, and the lookup must then be exact.
+func TestAdminEmailIsStoredNormalised(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("CENDORYX_TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	p, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer p.Close()
+
+	const tenant = "00000000-0000-0000-0000-000000000011"
+	for _, email := range []string{"Owner@Example.com", " owner@example.com", "josé@example.com", "owner@example"} {
+		_, err := p.pool.Exec(ctx, `INSERT INTO admin_user (id, tenant_id, email, display_name, password_hash, totp_secret, role)
+			VALUES (gen_random_uuid(), $1, $2, 'probe', 'x', 'x', 'viewer')`, tenant, email)
+		if err == nil {
+			t.Fatalf("database accepted the non-normalised address %q", email)
+		}
+	}
+
+	if _, err := p.FindAdminByEmail(ctx, "Owner@Sinarlogam.Example"); !errors.Is(err, ErrAdminNotFound) {
+		t.Fatalf("lookup of an unnormalised address = %v, want ErrAdminNotFound", err)
+	}
+	admin, err := p.FindAdminByEmail(ctx, "owner@sinarlogam.example")
+	if err != nil {
+		t.Fatalf("lookup of the seeded address (run cmd/seed first): %v", err)
+	}
+	if admin.Email != "owner@sinarlogam.example" {
+		t.Fatalf("email = %q", admin.Email)
+	}
+}

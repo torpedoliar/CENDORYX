@@ -1,10 +1,6 @@
 package auth
 
-import (
-	"crypto/sha256"
-	"strings"
-	"time"
-)
+import "time"
 
 // FailureWindow is how long consecutive failures keep counting. A failure older
 // than this starts a new streak, so an occasional typo months apart never locks an
@@ -53,12 +49,4 @@ func (p LoginPolicy) Lockout(failures int) time.Duration {
 		return p.LockCap
 	}
 	return d
-}
-
-// EmailKey is the throttle key for an address. Only this key is stored, so the
-// throttle table cannot be read as a list of who tried to sign in, and an address
-// that does not exist is throttled exactly like one that does.
-func EmailKey(email string) []byte {
-	sum := sha256.Sum256([]byte(strings.ToLower(strings.TrimSpace(email))))
-	return sum[:]
 }

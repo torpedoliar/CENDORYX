@@ -323,3 +323,74 @@ func TestSuccessfulSignInCreatesOneSession(t *testing.T) {
 		t.Fatalf("session expiry = %v", h.auth.createdExpires)
 	}
 }
+func TestInvalidLoginPolicyFallsBackToDefaults(t *testing.T) {
+	// A partial policy is a programming error; New must not leave sign-in unlimited.
+	h := newThrottleHarness(t, nil)
+	h.h = New(Options{Auth: h.auth, Devices: &fakeReader{}, Now: h.clock, LoginPolicy: auth.LoginPolicy{MaxAttempts: 3}})
+	for i := 1; i <= 4; i++ {
+		h.login(t, "10.0.13.1", "owner@example.com", "wrong", h.code)
+	}
+	if h.auth.failures("owner@example.com") != 4 {
+		t.Fatalf("failures = %d, want 4", h.auth.failures("owner@example.com"))
+	}
+	if state := h.auth.throttles[string(auth.EmailKey("owner@example.com"))]; state.LockedUntil != nil {
+		t.Fatalf("a partial policy locked after 4 failures: %+v", state)
+	}
+	rr := h.login(t, "10.0.13.1", "owner@example.com", "wrong", h.code)
+	var body statusResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body.RetryAfterSeconds != 60 {
+		t.Fatalf("defaults not applied: retry_after_seconds = %d, want 60", body.RetryAfterSeconds)
+	}
+}
+
+func TestLockWriteFailureLeavesTheAddressUnlocked(t *testing.T) {
+	// Documented behaviour: the attempt is still refused, but a lock that could not
+	// be stored simply does not exist yet. Losing it must not turn into a 500.
+	h := newThrottleHarness(t, nil)
+	h.auth.lockErr = errors.New("lock write failed")
+	for i := 1; i <= 5; i++ {
+		rr := h.login(t, "10.0.14.1", "owner@example.com", "wrong", h.code)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d status = %d, want 401", i, rr.Code)
+		}
+		if strings.Contains(rr.Body.String(), "retry_after_seconds") {
+			t.Fatalf("attempt %d claims a lock that was not stored: %s", i, rr.Body.String())
+		}
+	}
+	rr := h.login(t, "10.0.14.1", "owner@example.com", "wrong", h.code)
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401 while no lock is stored", rr.Code)
+	}
+}
+
+func TestClientIPOverrideDrivesTheBudget(t *testing.T) {
+	secret, err := auth.NewTOTPSecret()
+	if err != nil {
+		t.Fatalf("totp secret: %v", err)
+	}
+	fa := newFakeAuth(t, testPassword, secret, "owner")
+	h := New(Options{
+		Auth: fa, Devices: &fakeReader{}, LoginLimiter: ratelimit.New(1, 1),
+		ClientIP: func(r *http.Request) string { return r.Header.Get("X-Test-Client") },
+	})
+	attempt := func(client string) int {
+		body, _ := json.Marshal(loginRequest{Email: "a@example.com", Password: "wrong", TOTPCode: "000000"})
+		req := httptest.NewRequest("POST", "/v1/auth/login", strings.NewReader(string(body)))
+		req.Header.Set("X-Test-Client", client)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr.Code
+	}
+	if code := attempt("alpha"); code != http.StatusUnauthorized {
+		t.Fatalf("first status = %d", code)
+	}
+	if code := attempt("alpha"); code != http.StatusTooManyRequests {
+		t.Fatalf("second status = %d, want 429 for the same client", code)
+	}
+	if code := attempt("beta"); code != http.StatusUnauthorized {
+		t.Fatalf("other client status = %d, want its own budget", code)
+	}
+}

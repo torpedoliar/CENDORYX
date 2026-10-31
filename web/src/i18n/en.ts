@@ -1315,7 +1315,11 @@ export const en = {
     "live": "Live API",
     "unavailable": "Start the demo read API, then open this page with ?api=http://127.0.0.1:18777",
     "title": "Live read API",
-    "hint": "Served by the Go backend from PostgreSQL with row-level security. Unauthenticated demo mode: one tenant fixed by server configuration; no write actions exist.",
+    "hint": "Served by the Go backend from PostgreSQL with row-level security. This dashboard only reads; no write actions exist.",
+    "hintDemo": "Served by the Go backend. Unauthenticated demo mode: one tenant fixed by server configuration; read-only.",
+    "hintAuth": "Served by the Go backend. Authenticated mode: the tenant comes from your session, not from the request; read-only.",
+    "authenticated": "Authenticated",
+    "authRequired": "This API requires a session. Signing in from this dashboard is not wired yet; for now sign in against the API directly.",
     "reload": "Reload",
     "previous": "Previous page",
     "next": "Next page",
@@ -1333,8 +1337,9 @@ export const en = {
     "unknown": "unknown",
     "failed": "Request failed:",
     "timeout": "Request timed out",
+    "unreachable": "This page cannot reach the API (network or CORS). Check the address, and that the API accepts this origin.",
     "empty": "No devices for this tenant yet — run the seed command.",
     "missingFields": "Battery, policy version and compliance are not in the backend yet, so they are not shown here.",
-    "subtitle": "Live demo API · single tenant from server config · unauthenticated"
+    "subtitle": "Live API · tenant decided by the server · no write actions"
   }
 } as const

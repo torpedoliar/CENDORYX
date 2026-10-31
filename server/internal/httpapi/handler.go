@@ -213,7 +213,10 @@ func handleLogin(w http.ResponseWriter, r *http.Request, opts Options) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
-	a := loginAttempt{w: w, r: r, opts: opts, now: now, client: client, key: auth.EmailKey(req.Email)}
+	// One normalised address drives both the account lookup and the throttle key, so
+	// the two can never disagree about which account a request is about.
+	email := auth.NormalizeEmail(req.Email)
+	a := loginAttempt{w: w, r: r, opts: opts, now: now, client: client, email: email, key: auth.EmailKey(email)}
 	a.run(ctx, req)
 }
 
@@ -225,6 +228,7 @@ type loginAttempt struct {
 	opts   Options
 	now    time.Time
 	client string
+	email  string
 	key    []byte
 }
 
@@ -244,7 +248,7 @@ func (a *loginAttempt) run(ctx context.Context, req loginRequest) {
 	}
 
 	// One generic failure answer: never reveal whether the address exists.
-	admin, err := a.opts.Auth.FindAdminByEmail(ctx, strings.ToLower(strings.TrimSpace(req.Email)))
+	admin, err := a.opts.Auth.FindAdminByEmail(ctx, a.email)
 	if err != nil && !errors.Is(err, store.ErrAdminNotFound) {
 		slog.Error("sign-in lookup failed", "error", err)
 		writeJSON(a.w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-in failed"})
@@ -484,7 +488,8 @@ func allowDevOrigin(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Access-Control-Allow-Origin", origin)
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-	w.Header().Set("Access-Control-Allow-Credentials", "true")
+	// No Access-Control-Allow-Credentials: the demo endpoint is unauthenticated, and the
+	// authenticated routes have no origin policy yet (ADR 0018, server/README.md).
 	w.Header().Set("Vary", "Origin")
 	return true
 }

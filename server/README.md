@@ -18,6 +18,7 @@ The Go process exposes **operational endpoints**, an optional **authenticated re
 Get-Content migrations/0001_cendoryx_fase0.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content migrations/0002_admin_auth.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content migrations/0003_login_throttle.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
+Get-Content migrations/0004_admin_email_normalised.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content dev/app-role.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 
 $env:CENDORYX_DATABASE_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
@@ -31,6 +32,8 @@ go run ./cmd/cendoryx
 ```
 
 Sign in with password + TOTP (`go run ./cmd/totp -secret <BASE32>` prints the current code for development). The response sets an `HttpOnly`, `SameSite=Strict` session cookie; `GET /v1/devices` then uses the **session's** tenant. `POST /v1/auth/logout` revokes it.
+
+An address is normalised in exactly one place: `auth.NormalizeEmail` trims and lowercases, the lookup then compares it **exactly**, and migration 0004 rejects any stored row that is not already lowercase ASCII. One rule instead of two implementations of "lowercase" that can drift (ADR 0021).
 
 The runtime role needs `SELECT, INSERT, UPDATE, DELETE` on `admin_session` and `login_throttle` (both are swept on a successful sign-in) and `SELECT, INSERT, UPDATE` on `admin_user`. A missing `DELETE` grant makes sign-in fail with 500 — the store integration tests catch that, so apply `dev/app-role.sql` after every migration.
 
@@ -85,7 +88,7 @@ Then open the dashboard with the API base:
 http://localhost:5173/?api=http://127.0.0.1:18777#/devices
 ```
 
-Every response carries `X-Cendoryx-Mode: demo-unauthenticated`. CORS is limited to loopback origins and never allows credentials.
+Every response carries `X-Cendoryx-Mode: demo-unauthenticated`. CORS is limited to loopback origins and never allows credentials. The authenticated endpoints have **no** origin policy yet, so a dashboard served from another origin cannot use the session cookie until that policy exists.
 
 ## Errors
 
@@ -105,9 +108,9 @@ UUIDs are case-insensitive; values are normalised before querying.
 go test ./...                       # unit tests, hermetic
 $env:CENDORYX_TEST_DATABASE_URL="postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
 go test ./internal/store -count=1 -v   # RLS isolation, session and throttle grants, real PostgreSQL
-pwsh -File dev/e2e-throttle.ps1        # lockout, expiry and per-client quota through HTTP
+pwsh -File dev/e2e-throttle.ps1        # lock, expiry, client quota, spelling variants (exit 2 when no database)
 ```
 
 **Never connect the API as a superuser or table owner:** both bypass row-level security, which makes isolation tests pass for the wrong reason.
 
-The frontend mockup is not a security boundary. See [ADR 0017](../docs/decisions/0017-backend-foundation.md), [ADR 0018](../docs/decisions/0018-first-vertical-slice.md), [ADR 0019](../docs/decisions/0019-admin-authentication.md) and [ADR 0020](../docs/decisions/0020-login-throttling.md).
+The frontend mockup is not a security boundary. See [ADR 0017](../docs/decisions/0017-backend-foundation.md), [ADR 0018](../docs/decisions/0018-first-vertical-slice.md), [ADR 0019](../docs/decisions/0019-admin-authentication.md), [ADR 0020](../docs/decisions/0020-login-throttling.md) and [ADR 0021](../docs/decisions/0021-admin-email-normalisation.md).

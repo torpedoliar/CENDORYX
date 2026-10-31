@@ -1,17 +1,26 @@
-# End-to-end check of sign-in throttling (ADR 0020) against the dev database.
+# End-to-end check of sign-in throttling (ADR 0020) and admin email normalisation
+# (ADR 0021) against the dev database.
 #
 #   docker compose up -d
 #   pwsh -File dev/e2e-throttle.ps1
 #
-# It starts three short-lived servers with different budgets, so each scenario is
-# isolated: a lock that outlives a correct password, a lock that expires, and the
-# per-client budget that is independent of any account.
+# It starts four short-lived servers with different budgets, so each scenario is
+# isolated: a lock that outlives a correct password, a lock that expires, the
+# per-client budget that is independent of any account, and one counter per account
+# regardless of how the address is spelled.
+#
+# Exit codes: 0 all checks passed, 1 an assertion failed, 2 the environment is missing.
 $ErrorActionPreference = "Stop"
 $base = "http://127.0.0.1:18778"
 $email = "owner@sinarlogam.example"
 $password = "dev-password-change-me"
 $secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
 $script:failures = 0
+
+if ((((docker compose ps --format "{{.Status}}") -join " ") -notmatch "healthy")) {
+  Write-Output "SKIPPED: dev PostgreSQL is not running. Run \"docker compose up -d\" first."
+  exit 2
+}
 
 function Check([string]$label, $actual, $expected) {
   if ("$actual" -eq "$expected") {
@@ -63,7 +72,7 @@ try {
     $r = Invoke-WebRequest "$base/v1/auth/login" -Method Post -ContentType "application/json" -Body (Body $email "wrong-$i" "000000") -SkipHttpErrorCheck
     Check "attempt $i status" $r.StatusCode 401
   }
-  $locked = Invoke-WebRequest "$base/v1/auth/login" -Method Post -ContentType "application/json" -Body (Body $email $password (Code)) -SkipHttpErrorCheck -SessionVariable session
+  $locked = Invoke-WebRequest "$base/v1/auth/login" -Method Post -ContentType "application/json" -Body (Body $email $password (Code)) -SkipHttpErrorCheck
   Check "correct password while locked" $locked.StatusCode 429
   $retry = [int](@($locked.Headers["Retry-After"])[0])
   Check "retry-after is within the lock" ($retry -gt 0 -and $retry -le 60) True
@@ -97,8 +106,28 @@ try {
   }
   $cut = Invoke-WebRequest "$base/v1/auth/login" -Method Post -ContentType "application/json" -Body (Body "spray-3@example.com" "wrong" "000000") -SkipHttpErrorCheck
   Check "third address from the same client" $cut.StatusCode 429
-  $unlocked = Invoke-WebRequest "$base/v1/auth/login" -Method Post -ContentType "application/json" -Body (Body $email $password (Code)) -SkipHttpErrorCheck
-  Check "valid sign-in also blocked by client budget" $unlocked.StatusCode 429
+  $blocked = Invoke-WebRequest "$base/v1/auth/login" -Method Post -ContentType "application/json" -Body (Body $email $password (Code)) -SkipHttpErrorCheck
+  Check "valid sign-in also blocked by client budget" $blocked.StatusCode 429
+} finally { Stop-Server $srv }
+
+# 4. One account, one counter: spelling variants must not buy extra attempts.
+Clear-Throttle
+$srv = Start-Server @{ CENDORYX_LOGIN_LOCK_SECONDS = "60"; CENDORYX_LOGIN_LOCK_MAX_SECONDS = "60"; CENDORYX_LOGIN_IP_BURST = "50" }
+try {
+  $variants = @(
+    "owner@sinarlogam.example",
+    "OWNER@sinarlogam.example",
+    " owner@sinarlogam.example ",
+    "Owner@Sinarlogam.Example"
+  )
+  for ($i = 0; $i -lt $variants.Count; $i++) {
+    $r = Invoke-WebRequest "$base/v1/auth/login" -Method Post -ContentType "application/json" -Body (Body $variants[$i] "wrong" "000000") -SkipHttpErrorCheck
+    Check "variant $($i + 1) status" $r.StatusCode 401
+  }
+  $fifth = Invoke-WebRequest "$base/v1/auth/login" -Method Post -ContentType "application/json" -Body (Body "owner@SINARLOGAM.EXAMPLE" "wrong" "000000") -SkipHttpErrorCheck
+  Check "fifth failure across spellings locks" ($fifth.Content -match '"retry_after_seconds"') True
+  $canonical = Invoke-WebRequest "$base/v1/auth/login" -Method Post -ContentType "application/json" -Body (Body $email $password (Code)) -SkipHttpErrorCheck
+  Check "canonical spelling is locked too" $canonical.StatusCode 429
 } finally { Stop-Server $srv }
 
 Clear-Throttle

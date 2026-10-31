@@ -179,6 +179,11 @@ func TestCORSLimitedToLoopbackOrigins(t *testing.T) {
 	if got := rr.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
 		t.Fatalf("allowed origin not echoed: %q", got)
 	}
+	// ADR 0018 and server/README.md both say the demo endpoint allows no credentials.
+	// The response must keep saying so, or a browser could attach cookies to it.
+	if got := rr.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+		t.Fatalf("credentials allowed for a loopback origin: %q", got)
+	}
 
 	blocked := httptest.NewRequest("GET", "/v1/devices", nil)
 	blocked.Header.Set("Origin", "https://evil.example")
@@ -246,7 +251,7 @@ func (f *fakeAuth) FindAdminByEmail(ctx context.Context, email string) (store.Ad
 	if f.adminErr != nil {
 		return store.Admin{}, f.adminErr
 	}
-	if email != strings.ToLower(f.admin.Email) {
+	if email != auth.NormalizeEmail(f.admin.Email) {
 		return store.Admin{}, store.ErrAdminNotFound
 	}
 	return f.admin, nil

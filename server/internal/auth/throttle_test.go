@@ -65,16 +65,26 @@ func TestDefaultPolicyIsValid(t *testing.T) {
 	}
 }
 
-func TestEmailKeyIsStableAndNormalised(t *testing.T) {
-	a := EmailKey("  Owner@Example.COM ")
-	b := EmailKey("owner@example.com")
-	if !bytes.Equal(a, b) {
-		t.Fatal("case and surrounding space must not change the key")
+func TestNormalizeEmail(t *testing.T) {
+	for in, want := range map[string]string{
+		"  Owner@Example.COM ": "owner@example.com",
+		"owner@example.com":    "owner@example.com",
+		"":                     "",
+	} {
+		if got := NormalizeEmail(in); got != want {
+			t.Fatalf("NormalizeEmail(%q) = %q, want %q", in, got, want)
+		}
+		if again := NormalizeEmail(want); again != want {
+			t.Fatalf("NormalizeEmail is not idempotent: %q -> %q", want, again)
+		}
 	}
-	if len(a) != 32 {
-		t.Fatalf("key length = %d, want 32", len(a))
+}
+
+func TestEmailKeyIgnoresCaseAndPadding(t *testing.T) {
+	if !bytes.Equal(EmailKey("  OWNER@Example.com  "), EmailKey("owner@example.com")) {
+		t.Fatal("case and padding must not split one account into two keys")
 	}
-	if bytes.Equal(a, EmailKey("other@example.com")) {
+	if bytes.Equal(EmailKey("owner@example.com"), EmailKey("owner2@example.com")) {
 		t.Fatal("different addresses must not share a key")
 	}
 }

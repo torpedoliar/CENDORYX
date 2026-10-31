@@ -2,20 +2,31 @@ import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, ChevronLeft, ChevronRight, RefreshCw, ServerCog } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
-import { DEMO_MODE, fetchDevices, shortId, type ApiDevice, type ApiDevicesPage } from '../../lib/api'
+import { ApiError, fetchDevices, shortId, type ApiDevice, type ApiDevicesPage } from '../../lib/api'
 import { fmtAgo, fmtNum } from '../../lib/format'
 
 type State =
   | { k: 'loading' }
-  | { k: 'error'; message: string }
+  | { k: 'error'; message: string; status?: number }
   | { k: 'ready'; page: ApiDevicesPage; offset: number }
+
+/** Which path answered: the unauthenticated demo API or the session path. */
+type Source = 'demo' | 'session' | null
 
 const PAGE = 10
 
-/** Renders the real /v1/devices response. Fields the backend does not send are shown as unknown, never invented. */
+/**
+ * Renders the real /v1/devices response. The mode badge and hint come from what the
+ * server actually answered, never from a constant: the same panel is used against the
+ * demo API and the authenticated one. Fields the backend does not send are shown as
+ * unknown, never invented.
+ */
 export function LiveDevicesPanel({ base }: { base: string }) {
   const { t } = useTranslation()
   const [state, setState] = useState<State>({ k: 'loading' })
+  const [source, setSource] = useState<Source>(null)
+  // The mode string is shown exactly as the server sent it, never re-typed here.
+  const [modeLabel, setModeLabel] = useState('')
   const [tokens, setTokens] = useState<string[]>([''])
   const [pageIndex, setPageIndex] = useState(0)
 
@@ -25,10 +36,14 @@ export function LiveDevicesPanel({ base }: { base: string }) {
     const timer = setTimeout(() => controller.abort(), 5000)
     try {
       const page = await fetchDevices(base, { pageSize: PAGE, pageToken: token, signal: controller.signal })
+      setSource(page.mode ? 'demo' : 'session')
+      setModeLabel(page.mode ?? '')
       setState({ k: 'ready', page, offset: pageIndex * PAGE })
     } catch (e) {
-      const message = e instanceof DOMException && e.name === 'AbortError' ? t('live.timeout') : e instanceof Error ? e.message : t('live.failed')
-      setState({ k: 'error', message })
+      if (e instanceof DOMException && e.name === 'AbortError') setState({ k: 'error', message: t('live.timeout') })
+      else if (e instanceof TypeError) setState({ k: 'error', message: t('live.unreachable') })
+      else if (e instanceof ApiError) setState({ k: 'error', message: e.message, status: e.status })
+      else setState({ k: 'error', message: e instanceof Error ? e.message : t('live.failed') })
     } finally {
       clearTimeout(timer)
     }
@@ -43,12 +58,15 @@ export function LiveDevicesPanel({ base }: { base: string }) {
   }
   const prev = () => setPageIndex((i) => Math.max(0, i - 1))
 
+  const hint = source === 'demo' ? t('live.hintDemo') : source === 'session' ? t('live.hintAuth') : t('live.hint')
+
   return (
     <Card className="mx-6 mb-4 overflow-hidden">
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
         <ServerCog className="size-4 text-ink-3" aria-hidden />
         <MechLabel>{t('live.title')}</MechLabel>
-        <Badge tone="info">{DEMO_MODE}</Badge>
+        {source === 'demo' && <Badge tone="warn">{modeLabel}</Badge>}
+        {source === 'session' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
         <span className="font-mono text-[12px] text-ink-3">{base}</span>
         <div className="ml-auto flex items-center gap-1.5">
           <Button size="sm" onClick={() => void load(tokens[pageIndex] ?? '')}><RefreshCw className="size-3.5" />{t('live.reload')}</Button>
@@ -57,7 +75,7 @@ export function LiveDevicesPanel({ base }: { base: string }) {
           <Button size="sm" onClick={next} disabled={state.k !== 'ready' || !state.page.next_page_token} aria-label={t('live.next')}><ChevronRight className="size-3.5" /></Button>
         </div>
       </div>
-      <p className="border-b border-line px-5 py-2 text-[12px] text-ink-3">{t('live.hint')}</p>
+      <p className="border-b border-line px-5 py-2 text-[12px] text-ink-3">{hint}</p>
       <p className="border-b border-line px-5 py-2 text-[12px] text-safety-ink">{t('live.missingFields')}</p>
       {state.k === 'loading' && (
         <div className="space-y-2 p-5" aria-busy="true">
@@ -67,7 +85,10 @@ export function LiveDevicesPanel({ base }: { base: string }) {
       {state.k === 'error' && (
         <div className="flex items-start gap-2 p-5 text-[13px] text-danger" role="alert">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span>{t('live.failed')} <span className="font-mono">{state.message}</span></span>
+          <span>
+            {t('live.failed')} <span className="font-mono">{state.message}</span>
+            {state.status === 401 && <span className="mt-1 block text-ink-2">{t('live.authRequired')}</span>}
+          </span>
         </div>
       )}
       {state.k === 'ready' && (
