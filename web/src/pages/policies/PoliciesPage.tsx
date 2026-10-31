@@ -1,0 +1,233 @@
+import { useMemo, useState, type ReactNode } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
+import { AppWindow, Check, Globe, Info, LayoutGrid, MapPin, RefreshCcw, Rocket, ShieldCheck, Undo2 } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
+import { PageHeader } from '../../components/ui2'
+import { devices, groups, policies, siteById } from '../../mock/data'
+import { fmtNum } from '../../lib/format'
+import { dur, snap } from '../../lib/motion'
+import { useToast } from '../../app/toast'
+import { kioskProfiles } from '../kiosk/kioskModel'
+import { CATS, diffCount, draftByPolicy, minApi, type PolicyDraft } from './policyModel'
+
+export function PoliciesPage() {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const [versions, setVersions] = useState<Record<string, number>>(() => Object.fromEntries(policies.map((p) => [p.id, p.version])))
+  const [saved, setSaved] = useState<Record<string, PolicyDraft>>(draftByPolicy)
+  const [activeId, setActiveId] = useState(policies[0].id)
+  const [draft, setDraft] = useState<PolicyDraft>(draftByPolicy[policies[0].id])
+  const p = policies.find((x) => x.id === activeId)!
+  const changes = diffCount(draft, saved[activeId])
+  const scope = useMemo(() => devices.filter((d) => d.policyId === activeId), [activeId])
+  const set = <K extends keyof PolicyDraft>(k: K, v: PolicyDraft[K]) => setDraft((d) => ({ ...d, [k]: v }))
+  const open = (id: string) => { setActiveId(id); setDraft(saved[id]) }
+  const legacy = (k: keyof PolicyDraft) => { const m = minApi[k]; return m ? scope.filter((d) => d.api < m.api).length : 0 }
+
+  const publish = () => {
+    const v = versions[activeId] + 1
+    setVersions((s) => ({ ...s, [activeId]: v }))
+    setSaved((s) => ({ ...s, [activeId]: draft }))
+    toast({ tone: 'ok', title: t('pol.publishedToast', { name: p.name, v, n: fmtNum(scope.length) }), body: t('pol.publishedBody', { off: scope.filter((d) => d.status === 'offline').length }) })
+  }
+
+  return (
+    <div className="pb-8">
+      <PageHeader title={t('pol.title')} subtitle={t('pol.subtitle')} />
+      <div className="grid gap-4 px-6 xl:grid-cols-[300px_minmax(0,1fr)_340px]">
+        {/* list */}
+        <div className="space-y-2">
+          {policies.map((x) => {
+            const ds = devices.filter((d) => d.policyId === x.id)
+            const pend = ds.filter((d) => d.policyApplied < x.version).length
+            const comp = Math.round(((ds.length - ds.filter((d) => d.status === 'danger').length) / ds.length) * 1000) / 10
+            const on = x.id === activeId
+            return (
+              <button key={x.id} onClick={() => open(x.id)} aria-pressed={on}
+                className={cx('relative w-full rounded-card border bg-surface p-4 text-left transition-colors', on ? 'border-graphite ring-1 ring-graphite' : 'border-line hover:border-line-strong')}>
+                {on && <span className="absolute inset-y-3 left-0 w-[3px] rounded-r bg-safety" />}
+                <div className="flex items-center gap-2"><span className="text-[14px] font-semibold">{x.name}</span><span className="ml-auto font-mono text-[11px] text-ink-3">v{versions[x.id]}</span></div>
+                <div className="mt-1 text-[12px] text-ink-3">{groups.filter((g) => g.policyId === x.id).map((g) => g.name).join(', ')}</div>
+                <div className="mt-2 flex items-center gap-3 text-[12px]">
+                  <span className="font-mono text-ink-2">{t('common.devices', { n: fmtNum(ds.length) })}</span>
+                  <span className="flex items-center gap-1 text-ink-3"><Led tone="online" size={6} />{t('pol.compliance', { p: comp })}</span>
+                  {pend > 0 && <span className="flex items-center gap-1 text-safety-ink"><RefreshCcw className="size-3" />{pend}</span>}
+                </div>
+              </button>
+            )
+          })}
+        </div>
+
+        {/* editor */}
+        <div className="space-y-4">
+          <Card className="flex flex-wrap items-center gap-3 px-5 py-3">
+            <div>
+              <div className="text-[18px] font-semibold">{p.name}</div>
+              <div className="mt-0.5 flex flex-wrap gap-1.5">{groups.filter((g) => g.policyId === p.id).map((g) => <Badge key={g.id}>{g.name} · {siteById[g.siteId].name.split(' ')[0]}</Badge>)}</div>
+            </div>
+            <div className="ml-auto flex items-center gap-2">
+              <AnimatePresence mode="wait" initial={false}>
+                {changes ? (
+                  <motion.span key="c" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-2 text-[13px] font-medium text-safety-ink"><span className="size-2 rounded-full bg-safety" style={{ animation: 'led-busy 1.2s linear infinite' }} />{t('pol.changes', { n: changes })}</motion.span>
+                ) : (
+                  <motion.span key="p" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex items-center gap-1.5 font-mono text-[12px] text-ink-3"><Check className="size-3.5 text-ok" />{t('pol.published', { v: versions[activeId] })}</motion.span>
+                )}
+              </AnimatePresence>
+              <Button disabled={!changes} onClick={() => setDraft(saved[activeId])}><Undo2 className="size-4" />{t('pol.discard')}</Button>
+              <Button variant="primary" disabled={!changes} onClick={publish}><Rocket className="size-4" />{t('pol.publish', { v: versions[activeId] + 1, n: fmtNum(scope.length) })}</Button>
+            </div>
+          </Card>
+
+          <Section icon={<ShieldCheck className="size-4" />} title={t('pol.sec.security')}>
+            <Row label={t('pol.lock')}>
+              <Segmented label={t('pol.lock')} value={draft.lock} onChange={(v) => set('lock', v)} options={(['none', 'pin', 'password'] as const).map((v) => ({ value: v, label: t('pol.lockOpt.' + v) }))} />
+            </Row>
+            {draft.lock !== 'none' && (
+              <Row label={t('pol.minLen')}>
+                <Segmented label={t('pol.minLen')} value={String(draft.minLen)} onChange={(v) => set('minLen', Number(v))} options={['4', '6', '8'].map((v) => ({ value: v, label: v }))} />
+              </Row>
+            )}
+            {(['camera', 'screenshot', 'usb', 'bluetooth', 'dev', 'reset', 'statusBar', 'safeBoot'] as const).map((k) => (
+              <Row key={k} label={t('pol.' + k)} changed={draft[k] !== saved[activeId][k]}>
+                <AllowBlock value={draft[k]} onChange={(v) => set(k, v)} />
+              </Row>
+            ))}
+          </Section>
+
+          <Section icon={<AppWindow className="size-4" />} title={t('pol.sec.apps')}>
+            <Row label={t('pol.appsMode')} changed={draft.apps !== saved[activeId].apps}>
+              <Segmented label={t('pol.appsMode')} value={draft.apps} onChange={(v) => set('apps', v)} options={(['allowlist', 'blocklist'] as const).map((v) => ({ value: v, label: t('pol.appsOpt.' + v) }))} />
+            </Row>
+            <p className="text-[12px] text-ink-3">{t('pol.appsHint')} <a href="#/apps" className="font-medium text-ink-2 hover:text-ink">{t('pol.openApps')} →</a></p>
+          </Section>
+
+          <Section icon={<Globe className="size-4" />} title={t('pol.sec.web')}>
+            <Row label={t('pol.webMode')} changed={draft.web !== saved[activeId].web}>
+              <Segmented label={t('pol.webMode')} value={draft.web} onChange={(v) => set('web', v)} options={(['off', 'allowlist', 'categories'] as const).map((v) => ({ value: v, label: t('pol.webOpt.' + v) }))} />
+            </Row>
+            {draft.web === 'allowlist' && <p className="text-[13px] text-ink-2">{t('pol.domains', { n: draft.domains || 4 })} · <a href="#/web-filter" className="font-medium hover:text-ink">{t('nav.webFilter')} →</a></p>}
+            {draft.web === 'categories' && (
+              <Row label={t('pol.categories')}>
+                <div className="flex flex-wrap justify-end gap-1.5">
+                  {CATS.map((c) => {
+                    const on = draft.cats.includes(c)
+                    return <button key={c} aria-pressed={on} onClick={() => set('cats', on ? draft.cats.filter((x) => x !== c) : [...draft.cats, c])} className={cx('h-7 rounded-[4px] border px-2.5 text-[12px] font-medium', on ? 'border-danger/40 bg-danger-soft text-danger' : 'border-line text-ink-3 hover:text-ink')}>{t('pol.cats.' + c)}</button>
+                  })}
+                </div>
+              </Row>
+            )}
+            {draft.web !== 'off' && <Row label={t('pol.privateDns')} note={legacy('privateDns') ? t('common.ignoredBy', { n: legacy('privateDns') }) : undefined}><AllowBlock value={!draft.privateDns} onChange={(v) => set('privateDns', !v)} /></Row>}
+          </Section>
+
+          <Section icon={<LayoutGrid className="size-4" />} title={t('pol.sec.kiosk')}>
+            <Row label={t('pol.kioskProfile')} changed={draft.kiosk !== saved[activeId].kiosk}>
+              <select value={draft.kiosk ?? ''} onChange={(e) => set('kiosk', e.target.value || null)} className="h-9 rounded-ctl border border-line-strong bg-surface px-3 text-[14px]">
+                <option value="">{t('pol.kioskNone')}</option>
+                {kioskProfiles.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
+              </select>
+            </Row>
+            {draft.kiosk && <Row label={t('pol.kioskInfo')} note={legacy('kioskInfo') ? t('common.ignoredBy', { n: legacy('kioskInfo') }) : undefined}><OnOff value={draft.kioskInfo} onChange={(v) => set('kioskInfo', v)} /></Row>}
+          </Section>
+
+          <Section icon={<MapPin className="size-4" />} title={t('pol.sec.location')}>
+            <Row label={t('pol.locInterval')} changed={draft.location !== saved[activeId].location}>
+              <Segmented label={t('pol.locInterval')} value={String(draft.location)} onChange={(v) => set('location', Number(v))} options={['0', '5', '15', '30'].map((v) => ({ value: v, label: v === '0' ? t('pol.locOff') : v + 'm' }))} />
+            </Row>
+            {draft.location > 0 && <p className="flex items-start gap-1.5 text-[12px] text-ink-3"><Info className="mt-[1px] size-3.5 shrink-0" />{t('pol.locConsent')}</p>}
+          </Section>
+
+          <Section icon={<RefreshCcw className="size-4" />} title={t('pol.sec.updates')}>
+            <Row label={t('pol.updMode')} changed={draft.updates !== saved[activeId].updates}>
+              <Segmented label={t('pol.updMode')} value={draft.updates} onChange={(v) => set('updates', v)} options={(['auto', 'window', 'postpone'] as const).map((v) => ({ value: v, label: t('pol.updOpt.' + v) }))} />
+            </Row>
+            {draft.updates === 'window' && (
+              <Row label={t('pol.window')}>
+                <span className="flex items-center gap-2 font-mono text-[13px]">
+                  <input type="time" value={draft.window[0]} onChange={(e) => set('window', [e.target.value, draft.window[1]])} className="h-9 rounded-ctl border border-line-strong bg-surface px-2" />–
+                  <input type="time" value={draft.window[1]} onChange={(e) => set('window', [draft.window[0], e.target.value])} className="h-9 rounded-ctl border border-line-strong bg-surface px-2" />
+                </span>
+              </Row>
+            )}
+          </Section>
+        </div>
+
+        {/* plain-language summary */}
+        <div className="xl:sticky xl:top-4 xl:self-start">
+          <Summary d={draft} n={scope.length} pending={scope.filter((x) => x.policyApplied < versions[activeId]).length} />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Summary({ d, n, pending }: { d: PolicyDraft; n: number; pending: number }) {
+  const { t } = useTranslation()
+  const k = kioskProfiles.find((x) => x.id === d.kiosk)
+  const lines = [
+    k ? t('pol.sum.kiosk', { name: k.name }) : t('pol.sum.noKiosk'),
+    d.apps === 'allowlist' ? t('pol.sum.appsAllow') : t('pol.sum.appsBlock'),
+    d.lock === 'pin' ? t('pol.sum.pin', { n: d.minLen }) : d.lock === 'password' ? t('pol.sum.pw', { n: d.minLen }) : t('pol.sum.noLock'),
+    ...(!d.camera ? [t('pol.sum.cameraOff')] : []),
+    ...(!d.usb ? [t('pol.sum.usbOff')] : []),
+    ...(!d.dev ? [t('pol.sum.devOff')] : []),
+    ...(d.web === 'allowlist' ? [t('pol.sum.webAllow', { n: d.domains || 4 })] : d.web === 'categories' && d.cats.length ? [t('pol.sum.webCats', { c: d.cats.map((c) => t('pol.cats.' + c)).join(', ') })] : []),
+    d.location ? t('pol.sum.loc', { n: d.location }) : t('pol.sum.locOff'),
+  ]
+  return (
+    <Card className="overflow-hidden">
+      <div className="border-b border-line bg-sunken px-5 py-3"><MechLabel>{t('pol.summary')}</MechLabel></div>
+      <motion.ul layout className="space-y-2 p-5 text-[14px]">
+        <AnimatePresence initial={false}>
+          {lines.map((l) => (
+            <motion.li key={l} layout initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }} transition={{ duration: dur.quick, ease: snap }} className="flex items-start gap-2.5">
+              <span className="mt-[3px] flex size-4 shrink-0 items-center justify-center rounded-full bg-ok-soft text-ok"><Check className="size-2.5" strokeWidth={4} /></span>
+              <span className="first-letter:uppercase">{l}</span>
+            </motion.li>
+          ))}
+        </AnimatePresence>
+      </motion.ul>
+      <div className="flex gap-4 border-t border-line px-5 py-3 text-[12px] text-ink-3">
+        <span className="font-mono">{t('common.devices', { n: fmtNum(n) })}</span>
+        {pending > 0 && <span className="flex items-center gap-1 text-safety-ink"><RefreshCcw className="size-3" />{t('pol.pending', { n: pending })}</span>}
+      </div>
+    </Card>
+  )
+}
+
+function Section({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex items-center gap-2 border-b border-line px-5 py-3 text-ink-2">{icon}<h2 className="text-[15px] font-semibold text-ink">{title}</h2></div>
+      <div className="divide-y divide-line px-5">{children}</div>
+    </Card>
+  )
+}
+function Row({ label, children, changed, note }: { label: string; children: ReactNode; changed?: boolean; note?: string }) {
+  return (
+    <div className="relative flex min-h-[52px] flex-wrap items-center gap-3 py-2.5">
+      {changed && <span className="absolute top-3 bottom-3 -left-5 w-[3px] bg-safety" aria-hidden />}
+      <div className="min-w-0 flex-1">
+        <div className="text-[14px]">{label}</div>
+        {note && <div className="mt-0.5 flex items-center gap-1 text-[12px] text-safety-ink"><Info className="size-3" />{note}</div>}
+      </div>
+      {children}
+    </div>
+  )
+}
+function AllowBlock({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+  const { t } = useTranslation()
+  return (
+    <div role="radiogroup" className="inline-flex rounded-ctl border border-line bg-sunken p-[2px] text-[13px]">
+      <button role="radio" aria-checked={value} onClick={() => onChange(true)} className={cx('h-7 rounded-[4px] px-2.5 font-medium', value ? 'border border-line-strong bg-surface text-ok' : 'text-ink-3 hover:text-ink')}>{t('pol.allowed')}</button>
+      <button role="radio" aria-checked={!value} onClick={() => onChange(false)} className={cx('h-7 rounded-[4px] px-2.5 font-medium', !value ? 'border border-danger/40 bg-danger-soft text-danger' : 'text-ink-3 hover:text-ink')}>{t('pol.blocked')}</button>
+    </div>
+  )
+}
+function OnOff({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <button role="switch" aria-checked={value} onClick={() => onChange(!value)} className={cx('relative h-[22px] w-10 shrink-0 rounded-full border transition-colors duration-[160ms]', value ? 'border-graphite bg-graphite' : 'border-line-strong bg-sunken')}>
+      <motion.span className={cx('absolute top-[2px] size-4 rounded-full', value ? 'bg-safety' : 'border border-line-strong bg-surface')} animate={{ left: value ? 20 : 2 }} transition={{ duration: dur.quick, ease: snap }} />
+    </button>
+  )
+}

@@ -146,6 +146,7 @@ Aturan: **tanpa bounce, tanpa parallax, tanpa animasi dekoratif berulang.** Horm
 |---|---|---|
 | v1.0 | 2026-10-30 | Style tile disetujui pemilik produk sebagai patokan desain. Logo masih placeholder. |
 | v1.0.1 | 2026-10-30 | Tambah pola layar khusus: peta, kiosk, custody, bahasa agent (ADR 0013). |
+| v1.0.7 | 2026-10-31 | Komponen Modal + FormRow, QrCode (SVG offline). Pola editor kebijakan: baris Diizinkan/Diblokir, penanda kuning di kiri baris yang berubah, catatan kompatibilitas Android lama, ringkasan kalimat biasa yang ikut berubah. Pola impor CSV 2 langkah (pilih → tinjau per baris dengan error spesifik). Validasi cakupan shift 24 jam (celah = pola hazard). |
 | v1.0.6 | 2026-10-31 | Layar agent: Login (scan/keypad, toggle EN/ID, banner offline), Sukses (hijau + auto-lanjut 2,6 dtk), Gagal (merah + getar), lembar End shift, layar Shift selesai. Bingkai perangkat dipakai bersama (`DeviceFrame`) dengan tombol scan samping kuning. |
 | v1.0.5 | 2026-10-31 | Pola Kiosk Builder: editor 3 kolom (aplikasi · pengaturan · pratinjau langsung), daftar yang bisa diseret, status draft/terbit + versi, pratinjau perangkat memakai warna tetap (tidak ikut tema dashboard), tile mengisi layar per baris lalu berlanjut ke halaman berikutnya. |
 | v1.0.4 | 2026-10-31 | Pola Custody: kartu jawaban "siapa pegang?", timeline Gantt per hari dengan pita shift, garis "sekarang", tanda sesi aktif (cincin kuning) dan tidak logout (garis putus merah). |

@@ -10,7 +10,8 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 - ✅ **Custody Report** (review #3, disetujui).
 - ✅ **Kiosk Builder** (review #4, disetujui).
 - ✅ **Shift Login (agent)** sebagai *Agent simulator*: scan / keypad → sukses / gagal → kiosk → End shift, mode offline + antrean event (review #5).
-- ⏳ Layar prioritas 2: Login, Enrollment, Policies, Apps, Operators & Shifts, Alerts, Settings.
+- ✅ Layar prioritas 2 (bagian 1): **Enrollment**, **Policies**, **Operators & Shifts** (review #6).
+- ⏳ Layar prioritas 2 (bagian 2): Login + 2FA, Apps, Alerts, Settings.
 - Mockup layar prioritas 2 & 3 (lihat design-system §12).
 - Hasil: frontend yang bisa diklik dan nantinya disambungkan ke backend.
 

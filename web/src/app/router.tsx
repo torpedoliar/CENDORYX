@@ -5,6 +5,9 @@ import { OverviewPage } from '../pages/overview/OverviewPage'
 import { CustodyPage } from '../pages/custody/CustodyPage'
 import { KioskBuilderPage } from '../pages/kiosk/KioskBuilderPage'
 import { AgentSimulatorPage } from '../pages/agent/AgentSimulatorPage'
+import { EnrollmentPage } from '../pages/enrollment/EnrollmentPage'
+import { PoliciesPage } from '../pages/policies/PoliciesPage'
+import { OperatorsPage } from '../pages/operators/OperatorsPage'
 import { DeviceDetail } from '../pages/devices/DeviceDetail'
 import { Soon } from '../pages/Soon'
 import { StyleTile } from '../styletile/StyleTile'
@@ -25,12 +28,15 @@ const deviceRoute = createRoute({ getParentRoute: () => root, path: '/devices/$d
 const custodyRoute = createRoute({ getParentRoute: () => root, path: '/custody', component: CustodyPage })
 const kioskRoute = createRoute({ getParentRoute: () => root, path: '/kiosk', component: KioskBuilderPage })
 const agentRoute = createRoute({ getParentRoute: () => root, path: '/agent', component: AgentSimulatorPage })
+const enrollRoute = createRoute({ getParentRoute: () => root, path: '/enrollment', component: EnrollmentPage })
+const policiesRoute = createRoute({ getParentRoute: () => root, path: '/policies', component: PoliciesPage })
+const operatorsRoute = createRoute({ getParentRoute: () => root, path: '/operators', component: OperatorsPage })
 const designRoute = createRoute({ getParentRoute: () => root, path: '/design', component: StyleTile })
 const soonRoutes = allNavItems
   .filter((n) => !n.ready)
   .map((n) => createRoute({ getParentRoute: () => root, path: n.to, component: () => <Soon navKey={n.key} /> }))
 
-const routeTree = root.addChildren([index, overviewRoute, devicesRoute, deviceRoute, custodyRoute, kioskRoute, agentRoute, designRoute, ...soonRoutes])
+const routeTree = root.addChildren([index, overviewRoute, devicesRoute, deviceRoute, custodyRoute, kioskRoute, agentRoute, enrollRoute, policiesRoute, operatorsRoute, designRoute, ...soonRoutes])
 
 // Hash history: works from a double-clicked file:// HTML and from any static host.
 export const router = createRouter({ routeTree, history: createHashHistory(), defaultPreload: false })

@@ -11,14 +11,14 @@ export const navSections: { key: string; items: NavItem[] }[] = [
     { to: '/alerts', key: 'alerts', icon: Bell },
   ] },
   { key: 'manage', items: [
-    { to: '/enrollment', key: 'enrollment', icon: QrCode },
-    { to: '/policies', key: 'policies', icon: ShieldCheck },
+    { to: '/enrollment', key: 'enrollment', icon: QrCode, ready: true },
+    { to: '/policies', key: 'policies', icon: ShieldCheck, ready: true },
     { to: '/apps', key: 'apps', icon: Package },
     { to: '/web-filter', key: 'webFilter', icon: Globe },
     { to: '/kiosk', key: 'kiosk', icon: LayoutGrid, ready: true },
   ] },
   { key: 'people', items: [
-    { to: '/operators', key: 'operators', icon: Users },
+    { to: '/operators', key: 'operators', icon: Users, ready: true },
     { to: '/custody', key: 'custody', icon: History, ready: true },
     { to: '/agent', key: 'agent', icon: ScanLine, ready: true },
   ] },

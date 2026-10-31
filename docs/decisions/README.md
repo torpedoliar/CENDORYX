@@ -15,3 +15,4 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0011: Arah desain "Clean Industrial" & frontend-first](0011-design-direction.md)
 - [ADR 0012: Style tile v1.0 sebagai patokan desain](0012-design-baseline.md)
 - [ADR 0013: Peta geo, Kiosk launcher, Custody Report, bahasa agent](0013-map-kiosk-custody-agent-language.md)
+- [ADR 0014: Token pendaftaran & model kebijakan](0014-enrollment-policy-model.md)
