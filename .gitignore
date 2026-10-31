@@ -31,3 +31,6 @@ dist-debug/
 # Go build output
 server/cendoryx.exe
 server/*.log
+
+server/dist-live/
+web/dist-live/

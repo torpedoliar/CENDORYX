@@ -1,0 +1,118 @@
+import { useCallback, useEffect, useState } from 'react'
+import { AlertTriangle, ChevronLeft, ChevronRight, RefreshCw, ServerCog } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
+import { DEMO_MODE, fetchDevices, shortId, type ApiDevice, type ApiDevicesPage } from '../../lib/api'
+import { fmtAgo, fmtNum } from '../../lib/format'
+
+type State =
+  | { k: 'loading' }
+  | { k: 'error'; message: string }
+  | { k: 'ready'; page: ApiDevicesPage; offset: number }
+
+const PAGE = 10
+
+/** Renders the real /v1/devices response. Fields the backend does not send are shown as unknown, never invented. */
+export function LiveDevicesPanel({ base }: { base: string }) {
+  const { t } = useTranslation()
+  const [state, setState] = useState<State>({ k: 'loading' })
+  const [tokens, setTokens] = useState<string[]>([''])
+  const [pageIndex, setPageIndex] = useState(0)
+
+  const load = useCallback(async (token: string) => {
+    setState({ k: 'loading' })
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 5000)
+    try {
+      const page = await fetchDevices(base, { pageSize: PAGE, pageToken: token, signal: controller.signal })
+      setState({ k: 'ready', page, offset: pageIndex * PAGE })
+    } catch (e) {
+      const message = e instanceof DOMException && e.name === 'AbortError' ? t('live.timeout') : e instanceof Error ? e.message : t('live.failed')
+      setState({ k: 'error', message })
+    } finally {
+      clearTimeout(timer)
+    }
+  }, [base, pageIndex, t])
+
+  useEffect(() => { void load(tokens[pageIndex] ?? '') }, [load, tokens, pageIndex])
+
+  const next = () => {
+    if (state.k !== 'ready' || !state.page.next_page_token) return
+    setTokens((prev) => { const copy = [...prev]; copy[pageIndex + 1] = state.page.next_page_token; return copy })
+    setPageIndex((i) => i + 1)
+  }
+  const prev = () => setPageIndex((i) => Math.max(0, i - 1))
+
+  return (
+    <Card className="mx-6 mb-4 overflow-hidden">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
+        <ServerCog className="size-4 text-ink-3" aria-hidden />
+        <MechLabel>{t('live.title')}</MechLabel>
+        <Badge tone="info">{DEMO_MODE}</Badge>
+        <span className="font-mono text-[12px] text-ink-3">{base}</span>
+        <div className="ml-auto flex items-center gap-1.5">
+          <Button size="sm" onClick={() => void load(tokens[pageIndex] ?? '')}><RefreshCw className="size-3.5" />{t('live.reload')}</Button>
+          <Button size="sm" onClick={prev} disabled={pageIndex === 0} aria-label={t('live.previous')}><ChevronLeft className="size-3.5" /></Button>
+          <span className="font-mono text-[12px] text-ink-2 tnum">{pageIndex + 1}</span>
+          <Button size="sm" onClick={next} disabled={state.k !== 'ready' || !state.page.next_page_token} aria-label={t('live.next')}><ChevronRight className="size-3.5" /></Button>
+        </div>
+      </div>
+      <p className="border-b border-line px-5 py-2 text-[12px] text-ink-3">{t('live.hint')}</p>
+      <p className="border-b border-line px-5 py-2 text-[12px] text-safety-ink">{t('live.missingFields')}</p>
+      {state.k === 'loading' && (
+        <div className="space-y-2 p-5" aria-busy="true">
+          {[0, 1, 2].map((i) => <div key={i} className="h-9 animate-pulse rounded-ctl bg-sunken" />)}
+        </div>
+      )}
+      {state.k === 'error' && (
+        <div className="flex items-start gap-2 p-5 text-[13px] text-danger" role="alert">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>{t('live.failed')} <span className="font-mono">{state.message}</span></span>
+        </div>
+      )}
+      {state.k === 'ready' && (
+        state.page.devices.length === 0 ? (
+          <div className="p-8 text-center text-[13px] text-ink-3">{t('live.empty')}</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left text-[14px]">
+              <thead className="bg-surface">
+                <tr className="h-9 border-b border-line">
+                  {(['device', 'platform', 'connection', 'lastSeen', 'site', 'group'] as const).map((k) => (
+                    <th key={k} className="px-5 font-normal whitespace-nowrap first:pl-5"><MechLabel>{t('live.col.' + k)}</MechLabel></th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {state.page.devices.map((d: ApiDevice) => (
+                  <tr key={d.id} className="h-11 border-b border-line last:border-0">
+                    <td className="px-5">
+                      <div className="font-mono text-[13px]">{d.name}</div>
+                      <div className="font-mono text-[11px] text-ink-3">{shortId(d.id)}</div>
+                    </td>
+                    <td className="px-5 text-ink-2">{d.platform}</td>
+                    <td className="px-5">
+                      <span className="flex items-center gap-2">
+                        <Led tone={d.connection_state === 'online' ? 'online' : 'offline'} live={d.connection_state === 'online'} size={7} />
+                        {d.connection_state}
+                      </span>
+                    </td>
+                    <td className="px-5 font-mono text-[12px] text-ink-2">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : t('live.unknown')}</td>
+                    <td className="px-5 font-mono text-[12px] text-ink-3">{shortId(d.site_id)}</td>
+                    <td className="px-5 font-mono text-[12px] text-ink-3">{shortId(d.group_id)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )
+      )}
+      {state.k === 'ready' && (
+        <div className="flex items-center gap-3 border-t border-line px-5 py-2.5 text-[12px] text-ink-3">
+          <span className="font-mono">{t('live.showing', { n: fmtNum(state.page.devices.length), from: state.offset + 1 })}</span>
+          <span className={cx('ml-auto', state.page.next_page_token ? '' : 'text-ok')}>{state.page.next_page_token ? t('live.more') : t('live.end')}</span>
+        </div>
+      )}
+    </Card>
+  )
+}

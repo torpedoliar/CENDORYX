@@ -1308,5 +1308,33 @@ export const en = {
       "emptyHint": "Select a row to read the full record, its request IDs and the before/after diff.",
       "close": "Close detail panel"
     }
+  },
+  "live": {
+    "toggle": "Data source",
+    "sample": "Sample data",
+    "live": "Live API",
+    "unavailable": "Start the demo read API, then open this page with ?api=http://127.0.0.1:18777",
+    "title": "Live read API",
+    "hint": "Served by the Go backend from PostgreSQL with row-level security. Unauthenticated demo mode: one tenant fixed by server configuration; no write actions exist.",
+    "reload": "Reload",
+    "previous": "Previous page",
+    "next": "Next page",
+    "col": {
+      "device": "Device",
+      "platform": "Platform",
+      "connection": "Connection",
+      "lastSeen": "Last seen",
+      "site": "Site",
+      "group": "Group"
+    },
+    "showing": "{{n}} rows from {{from}}",
+    "more": "More pages available",
+    "end": "End of results",
+    "unknown": "unknown",
+    "failed": "Request failed:",
+    "timeout": "Request timed out",
+    "empty": "No devices for this tenant yet — run the seed command.",
+    "missingFields": "Battery, policy version and compliance are not in the backend yet, so they are not shown here.",
+    "subtitle": "Live demo API · single tenant from server config · unauthenticated"
   }
 } as const

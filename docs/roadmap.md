@@ -22,7 +22,8 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 - ✅ Kontrak Protobuf v1 (`proto/cendoryx/v1`): tenant/site/group/device, policy draft+publish, enrollment token, command status, operator/custody, APK release, alert. Belum ada binding HTTP/JSON atau codegen.
 - ✅ Skema PostgreSQL tenant-safe (`server/migrations/0001_cendoryx_fase0.sql`): 13 tabel, composite FK ber-tenant, RLS FORCE fail-closed; teruji isolasi lintas tenant.
 - ✅ Fondasi proses Go: `/healthz` 200, `/readyz` 503, path produk 404, `go vet` + unit test lulus. Docker Compose dev Postgres.
-- ⏳ Berikutnya: autentikasi admin (argon2id + TOTP), resolusi tenant & middleware otorisasi per operasi, repository sqlc, lalu endpoint baca (devices/sites/groups) yang disambungkan ke dashboard.
+- ✅ **Irisan vertikal pertama**: `GET /v1/devices` (demo, loopback-only, tenant dari konfigurasi), store pgx ber-RLS, seed dev, role least-privilege, dan panel “Live read API” di halaman Devices (ADR 0018).
+- ⏳ Berikutnya: autentikasi admin (argon2id + TOTP) + otorisasi per operasi, lalu endpoint site/group agar UI tidak menampilkan UUID, setelah itu baru operasi tulis.
 - ⏳ Setelah itu: audit log append-only, RBAC lima role, lalu CI (`buf lint`, `go test`, migrasi di Postgres target).
 
 ## Fase 1 — Android Core (MVP)

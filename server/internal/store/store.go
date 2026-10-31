@@ -1,0 +1,45 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// ErrInvalidToken is returned when a page token cannot be decoded.
+var ErrInvalidToken = errors.New("invalid page token")
+
+// Filter narrows a device listing. An empty field means "no filter".
+type Filter struct {
+	SiteID  string
+	GroupID string
+}
+
+// Device is the read model exposed to the dashboard. Compliance is derived by the
+// server from telemetry; it is never written by clients.
+type Device struct {
+	ID                   string
+	TenantID             string
+	SiteID               string
+	GroupID              string
+	Name                 string
+	Platform             string
+	ConnectionState      string
+	ComplianceState      string
+	AttentionReasons     []string
+	LastSeenAt           *time.Time
+	SerialNumber         *string
+	BatteryPercent       *int
+	AppliedPolicyVersion *uint64
+}
+
+// PageResult carries one page plus an opaque token for the next one.
+type PageResult struct {
+	Devices   []Device
+	NextToken string
+}
+
+// Reader is the narrow read interface the HTTP layer depends on.
+type Reader interface {
+	ListDevices(ctx context.Context, tenantID string, f Filter, pageSize int, pageToken string) (PageResult, error)
+}

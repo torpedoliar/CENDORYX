@@ -8,9 +8,11 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/config"
 	"github.com/cendoryx/cendoryx/server/internal/httpapi"
+	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
 func main() {
@@ -19,15 +21,31 @@ func main() {
 		slog.Error("invalid configuration", "error", err)
 		os.Exit(2)
 	}
+
+	opts := httpapi.Options{}
+	if cfg.DemoReadAPI {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		reader, err := store.Open(ctx, cfg.DatabaseURL)
+		cancel()
+		if err != nil {
+			slog.Error("cannot open database", "error", err)
+			os.Exit(1)
+		}
+		defer reader.Close()
+		opts.Devices = reader
+		opts.TenantID = cfg.DemoTenantID
+		slog.Warn("DEMO READ API ENABLED: unauthenticated, loopback-only, single tenant", "tenant", cfg.DemoTenantID)
+	}
+
 	server := &http.Server{
-		Addr: cfg.ListenAddr, Handler: httpapi.New(), ReadHeaderTimeout: cfg.ReadTimeout,
+		Addr: cfg.ListenAddr, Handler: httpapi.New(opts), ReadHeaderTimeout: cfg.ReadTimeout,
 		ReadTimeout: cfg.ReadTimeout, WriteTimeout: cfg.WriteTimeout,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	errs := make(chan error, 1)
 	go func() { errs <- server.ListenAndServe() }()
-	slog.Info("Cendoryx foundation listening (not ready for product traffic)", "address", cfg.ListenAddr)
+	slog.Info("Cendoryx listening", "address", cfg.ListenAddr, "demo_read_api", cfg.DemoReadAPI)
 	select {
 	case err := <-errs:
 		if !errors.Is(err, http.ErrServerClosed) {

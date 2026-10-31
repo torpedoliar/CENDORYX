@@ -1,18 +1,50 @@
 # Cendoryx backend foundation
 
-The Go process currently exposes **only**:
+The Go process exposes **operational endpoints** plus an optional, clearly-labelled demo read API.
 
-- `GET /healthz` → 200: the process is alive.
-- `GET /readyz` → 503: intentionally **not ready** for product traffic.
-- Any other path → 404. No authentication, database, broker, agent gateway, or real MDM operation is wired yet.
+| Endpoint | Default | Notes |
+|---|---|---|
+| `GET /healthz` | 200 | Process is alive. |
+| `GET /readyz` | 503 | Ready only when the demo read API is enabled; still reports that authentication is missing. |
+| `GET /v1/devices` | **404** | Mounted only in demo mode (below). |
+
+## Demo read API (development only)
+
+It is unauthenticated. It refuses to start unless every guard below is satisfied:
+- `CENDORYX_DEMO_READ_API=1`
+- listen address is loopback (`127.0.0.1` or `localhost`)
+- `CENDORYX_DEMO_TENANT_ID` is a tenant UUID — **never** taken from a request header or query
+- `CENDORYX_DATABASE_URL` is set and reachable
 
 ```powershell
-cd server
-go test ./...
+docker compose up -d
+# seed once, as a privileged role (tenant bootstrap is a separate audited path)
+$env:CENDORYX_DATABASE_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
+go run ./cmd/seed
+
+# create the least-privilege runtime role, then run the server with it
+Get-Content dev/app-role.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
+$env:CENDORYX_DATABASE_URL="postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
+$env:CENDORYX_DEMO_READ_API="1"
+$env:CENDORYX_DEMO_TENANT_ID="00000000-0000-0000-0000-000000000011"
+$env:CENDORYX_LISTEN_ADDR="127.0.0.1:18777"
 go run ./cmd/cendoryx
-# open http://127.0.0.1:8080/healthz
 ```
 
-`CENDORYX_LISTEN_ADDR` defaults to `127.0.0.1:8080`; bind to a reachable address only after TLS, authentication and secure deployment exist. `CENDORYX_SHUTDOWN_SECONDS` defaults to 10.
+Then open the dashboard with the API base:
+```
+http://localhost:5173/?api=http://127.0.0.1:18777#/devices
+```
 
-Next integration slices: [API contract](../docs/api-contract.md), [domain language](../CONTEXT.md), [tenant-safe schema](migrations/). The frontend mockup is **not** a security boundary.
+Every response carries `X-Cendoryx-Mode: demo-unauthenticated`. CORS is limited to loopback origins and never allows credentials.
+
+## Tests
+```powershell
+go test ./...                       # unit tests, hermetic
+$env:CENDORYX_TEST_DATABASE_URL="postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
+go test ./internal/store -run IsolatesTenants -v   # proves RLS isolation, including cross-tenant blindness
+```
+
+**Never connect the API as a superuser or table owner:** both bypass row-level security, which makes isolation tests pass for the wrong reason.
+
+The frontend mockup is not a security boundary. See [ADR 0017](../docs/decisions/0017-backend-foundation.md) and [ADR 0018](../docs/decisions/0018-first-vertical-slice.md).

@@ -10,12 +10,16 @@ import (
 	"time"
 )
 
-// Config contains process-level settings. No tenant identity is inferred from headers or environment.
+// Config contains process-level settings. No tenant identity is ever inferred from a
+// request header; the demo read API uses a tenant fixed by server configuration.
 type Config struct {
 	ListenAddr      string
 	ReadTimeout     time.Duration
 	WriteTimeout    time.Duration
 	ShutdownTimeout time.Duration
+	DemoReadAPI     bool // opt-in, loopback-only, unauthenticated read API
+	DemoTenantID    string
+	DatabaseURL     string
 }
 
 func Load() (Config, error) {
@@ -41,5 +45,29 @@ func Load() (Config, error) {
 	if err != nil || n < 1 || n > 65535 {
 		return Config{}, errors.New("listen port must be 1..65535")
 	}
+
+	c.DemoReadAPI = os.Getenv("CENDORYX_DEMO_READ_API") == "1"
+	if !c.DemoReadAPI {
+		return c, nil
+	}
+	if !isLoopback(host) {
+		return Config{}, errors.New("CENDORYX_DEMO_READ_API only runs with a loopback listen address; authentication is not implemented")
+	}
+	c.DemoTenantID = strings.TrimSpace(os.Getenv("CENDORYX_DEMO_TENANT_ID"))
+	if len(c.DemoTenantID) != 36 {
+		return Config{}, errors.New("CENDORYX_DEMO_TENANT_ID must be a tenant UUID when the demo read API is enabled")
+	}
+	c.DatabaseURL = strings.TrimSpace(os.Getenv("CENDORYX_DATABASE_URL"))
+	if c.DatabaseURL == "" {
+		return Config{}, errors.New("CENDORYX_DATABASE_URL is required when the demo read API is enabled")
+	}
 	return c, nil
+}
+
+func isLoopback(host string) bool {
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

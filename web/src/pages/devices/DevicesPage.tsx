@@ -4,13 +4,15 @@ import { useVirtualizer } from '@tanstack/react-virtual'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowDown, ArrowUp, ChevronRight, Download, FolderInput, Lock, MessageSquare, PackagePlus, Plus, RotateCcw, Search, SearchX, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, BatteryGauge, Button, Led, MechLabel, cx } from '../../components/ui'
+import { AssetTag, BatteryGauge, Button, Led, MechLabel, Segmented, cx } from '../../components/ui'
 import { Checkbox, FilterSelect, PageHeader } from '../../components/ui2'
 import { devices, groupById, groups, operatorById, siteById, sites, vendors, countBy, type Device, type DeviceStatus, type SiteId, type Vendor } from '../../mock/data'
 import { fmtAgo, fmtNum } from '../../lib/format'
 import { usePrefs } from '../../lib/prefs'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
+import { resolveApiBase } from '../../lib/api'
+import { LiveDevicesPanel } from './LiveDevicesPanel'
 
 type SortKey = 'device' | 'status' | 'battery' | 'seen'
 const STATUS_ORDER: Record<DeviceStatus, number> = { danger: 0, warning: 1, offline: 2, online: 3 }
@@ -30,6 +32,9 @@ export function DevicesPage() {
   const [vendor, setVendor] = useState<Vendor | 'all'>('all')
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: 'status', dir: 1 })
   const [sel, setSel] = useState<Set<string>>(new Set())
+  const apiBase = useMemo(resolveApiBase, [])
+  const [source, setSourceState] = useState<'sample' | 'live'>(apiBase ? 'live' : 'sample')
+  const setSource = (next: 'sample' | 'live') => setSourceState(next)
 
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase()
@@ -78,15 +83,19 @@ export function DevicesPage() {
     <div className="flex h-full flex-col">
       <PageHeader
         title={t('devices.title')}
-        subtitle={t('devices.subtitle', { count: fmtNum(devices.length) as unknown as number, sites: sites.length })}
+        subtitle={source === 'live' ? t('live.subtitle') : t('devices.subtitle', { count: fmtNum(devices.length) as unknown as number, sites: sites.length })}
         actions={<>
+          <Segmented label={t('live.toggle')} value={source} onChange={setSource}
+            options={[{ value: 'sample', label: t('live.sample') }, { value: 'live', label: t('live.live') }]} />
           <Button><Download className="size-4" />{t('devices.export')}</Button>
           <Button variant="primary"><Plus className="size-4" />{t('devices.enroll')}</Button>
         </>}
       />
 
+      {source === 'live' && apiBase && <LiveDevicesPanel base={apiBase} />}
+      {source === 'live' && !apiBase && <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
       {/* status summary strip */}
-      <div className="grid grid-cols-4 gap-3 px-6">
+      <div className={cx('grid grid-cols-4 gap-3 px-6', source === 'live' && 'hidden')}>
         {STATUSES.map((s) => {
           const on = status === s
           return (
@@ -103,7 +112,7 @@ export function DevicesPage() {
       </div>
 
       {/* filters */}
-      <div className="flex flex-wrap items-center gap-2 px-6 pt-4 pb-3">
+      <div className={cx('flex flex-wrap items-center gap-2 px-6 pt-4 pb-3', source === 'live' && 'hidden')}>
         <label className="flex h-9 w-[320px] items-center gap-2 rounded-ctl border border-line-strong bg-surface px-3 focus-within:border-ink">
           <Search className="size-4 text-ink-3" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('devices.filterSearch')} className="w-full bg-transparent text-[14px] outline-none placeholder:text-ink-3" />
@@ -122,7 +131,7 @@ export function DevicesPage() {
       </div>
 
       {/* table */}
-      <div className="relative mx-6 mb-6 flex min-h-0 flex-1 flex-col overflow-hidden rounded-card border border-line bg-surface">
+      <div className={cx('relative mx-6 mb-6 flex min-h-0 flex-1 flex-col overflow-hidden rounded-card border border-line bg-surface', source === 'live' && 'hidden')}>
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
           <div className="min-w-[1106px]">
             <div className={cx('sticky top-0 z-10 grid h-9 items-center border-b border-line bg-sunken', COLS)} role="row">

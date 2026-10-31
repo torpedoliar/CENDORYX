@@ -1311,5 +1311,33 @@ export const id: Shape<typeof en> = {
       "emptyHint": "Pilih satu baris untuk membaca catatan lengkap, ID permintaan, dan diff sebelum/sesudah.",
       "close": "Tutup panel detail"
     }
+  },
+  "live": {
+    "toggle": "Sumber data",
+    "sample": "Data contoh",
+    "live": "API langsung",
+    "unavailable": "Jalankan demo read API, lalu buka halaman ini dengan ?api=http://127.0.0.1:18777",
+    "title": "Read API langsung",
+    "hint": "Dilayani backend Go dari PostgreSQL dengan row-level security. Mode demo tanpa autentikasi: satu tenant ditetapkan server; belum ada aksi tulis.",
+    "reload": "Muat ulang",
+    "previous": "Halaman sebelumnya",
+    "next": "Halaman berikutnya",
+    "col": {
+      "device": "Perangkat",
+      "platform": "Platform",
+      "connection": "Koneksi",
+      "lastSeen": "Terakhir terlihat",
+      "site": "Lokasi",
+      "group": "Grup"
+    },
+    "showing": "{{n}} baris mulai {{from}}",
+    "more": "Masih ada halaman",
+    "end": "Akhir hasil",
+    "unknown": "tidak diketahui",
+    "failed": "Permintaan gagal:",
+    "timeout": "Permintaan melewati batas waktu",
+    "empty": "Belum ada perangkat untuk tenant ini — jalankan perintah seed.",
+    "missingFields": "Baterai, versi kebijakan, dan kepatuhan belum ada di backend sehingga tidak ditampilkan di sini.",
+    "subtitle": "API demo langsung · satu tenant dari konfigurasi server · tanpa autentikasi"
   }
 }
