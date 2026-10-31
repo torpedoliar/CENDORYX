@@ -1,0 +1,24 @@
+# deps & builds
+node_modules/
+dist/
+dist-file/
+*.local
+
+# logs & temp
+*.log
+.shots/
+.devserver.log
+
+# secrets — NEVER commit
+*.jks
+*.keystore
+*.pem
+*.key
+.env
+.env.*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

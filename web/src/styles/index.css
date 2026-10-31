@@ -1,0 +1,126 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* ── Design tokens: Cendoryx "Clean Industrial" ─────────────────────────── */
+:root {
+  --paper: #F6F5F2;  --surface: #FFFFFF;  --sunken: #EFEEEA;
+  --line: #E3E1DB;   --line-strong: #CBC8BF;
+  --ink: #1A1C1E;    --ink-2: #4D5156;    --ink-3: #6B6F75;
+  --graphite: #1F2328; --on-graphite: #FFFFFF;
+  --safety: #FFC20E; --on-safety: #1A1C1E; --safety-ink: #8A5A00; --safety-soft: #FFF4CC;
+  --ok: #2E7D32;     --ok-soft: #E6F2E6;
+  --danger: #C62828; --danger-soft: #FBE9E7;
+  --info: #1565C0;   --info-soft: #E5EEF9;
+  --idle: #9A9EA4;
+  --tag-from: #FAFAF8; --tag-to: #E2E1DC;
+  color-scheme: light;
+}
+[data-theme="dark"] {
+  --paper: #111315;  --surface: #181B1E;  --sunken: #1F2327;
+  --line: #2A2E33;   --line-strong: #3A3F45;
+  --ink: #ECEAE5;    --ink-2: #B4B8BD;    --ink-3: #8A8F95;
+  --graphite: #ECEAE5; --on-graphite: #111315;
+  --safety: #FFC20E; --on-safety: #1A1C1E; --safety-ink: #FFC20E; --safety-soft: #3A3112;
+  --ok: #5CBF61;     --ok-soft: #1C2E1E;
+  --danger: #F0605D; --danger-soft: #3A1F1F;
+  --info: #6AAEF0;   --info-soft: #18283A;
+  --idle: #6B7076;
+  --tag-from: #2C3035; --tag-to: #202327;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-paper: var(--paper);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-graphite: var(--graphite);
+  --color-on-graphite: var(--on-graphite);
+  --color-safety: var(--safety);
+  --color-on-safety: var(--on-safety);
+  --color-safety-ink: var(--safety-ink);
+  --color-safety-soft: var(--safety-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --color-idle: var(--idle);
+
+  --font-sans: "Barlow", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Barlow Condensed", "Barlow", ui-sans-serif, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", monospace;
+
+  --radius-ctl: 5px;
+  --radius-card: 6px;
+
+  --ease-snap: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@layer base {
+  html {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body { font-size: 15px; line-height: 1.5; }
+  ::selection { background: var(--safety); color: #1A1C1E; }
+  :focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px var(--safety);
+  }
+  button { cursor: pointer; }
+}
+
+@utility label-mech {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+@utility tnum { font-variant-numeric: tabular-nums; }
+@utility hazard {
+  background-image: repeating-linear-gradient(-45deg, var(--safety) 0 10px, #1A1C1E 10px 20px);
+}
+@utility blueprint {
+  background-image:
+    linear-gradient(var(--line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: -1px -1px;
+}
+
+/* ── Motion primitives ────────────────────────────────────────────────── */
+@keyframes led-on {
+  0% { opacity: 0.15; } 30% { opacity: 1; } 50% { opacity: 0.35; } 100% { opacity: 1; }
+}
+@keyframes led-busy { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+@keyframes live-ring {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 50%, transparent); }
+  100% { box-shadow: 0 0 0 7px transparent; }
+}
+@keyframes scan-sweep { from { transform: translateY(0); } to { transform: translateY(100%); } }
+
+[data-motion="reduced"] *, [data-motion="reduced"] *::before, [data-motion="reduced"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

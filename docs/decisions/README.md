@@ -1,0 +1,17 @@
+# Architecture Decision Records
+
+Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang sudah diterima — buat ADR baru yang menggantikannya.
+
+- [ADR 0001: Monorepo tunggal](0001-monorepo.md)
+- [ADR 0002: Backend Go sebagai single binary](0002-backend-go.md)
+- [ADR 0003: Protobuf + Buf sebagai kontrak](0003-protobuf-contract.md)
+- [ADR 0004: NATS JetStream untuk komunikasi agent](0004-messaging-nats.md)
+- [ADR 0005: Model multi-tenant](0005-tenancy.md)
+- [ADR 0006: Agent Android native Kotlin sebagai Device Owner](0006-android-agent.md)
+- [ADR 0007: Filter website via VPN lokal (DNS)](0007-web-filtering.md)
+- [ADR 0008: Lisensi bertanda tangan Ed25519](0008-licensing.md)
+- [ADR 0009: Shift Mode & Custody](0009-shift-mode.md)
+- [ADR 0010: Alert, Retensi Data, Region](0010-alerts-retention-region.md)
+- [ADR 0011: Arah desain "Clean Industrial" & frontend-first](0011-design-direction.md)
+- [ADR 0012: Style tile v1.0 sebagai patokan desain](0012-design-baseline.md)
+- [ADR 0013: Peta geo, Kiosk launcher, Custody Report, bahasa agent](0013-map-kiosk-custody-agent-language.md)
