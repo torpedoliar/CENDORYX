@@ -311,7 +311,6 @@ export const auditEntries: AuditEntry[] = (() => {
   })
 })()
 
-export const auditById = Object.fromEntries(auditEntries.map((e) => [e.id, e])) as Record<string, AuditEntry>
 export const auditTotal = auditEntries.length
 /** Newest three links of the sample chain, for the integrity banner. */
 export const auditChainHead = auditEntries.slice(0, 3)

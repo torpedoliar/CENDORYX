@@ -34,3 +34,6 @@ server/*.log
 
 server/dist-live/
 web/dist-live/
+*.exe
+*.exe~
+*~

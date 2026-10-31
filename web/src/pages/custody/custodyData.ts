@@ -1,4 +1,4 @@
-import { NOW, deviceCustody, devices, operatorById, operators, type Device, type Operator, type Session, type ShiftNo } from '../../mock/data'
+import { NOW, deviceCustody, devices, operatorById, operators, type Device, type Operator, type Session } from '../../mock/data'
 
 export const HOUR = 3600_000
 export const DAY = 24 * HOUR
@@ -58,7 +58,6 @@ export function durationLabel(s: Session) {
   return Math.floor(ms / HOUR) + 'h ' + String(Math.round((ms % HOUR) / 60_000)).padStart(2, '0') + 'm'
 }
 
-export function shiftOf(s: Session): ShiftNo { return s.shift }
 export const opName = (s: Session) => (s.operatorId ? operatorById[s.operatorId] : null)
 
 /** Pick example queries that produce an interesting answer. */

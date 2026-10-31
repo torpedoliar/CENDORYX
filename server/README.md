@@ -38,6 +38,16 @@ http://localhost:5173/?api=http://127.0.0.1:18777#/devices
 
 Every response carries `X-Cendoryx-Mode: demo-unauthenticated`. CORS is limited to loopback origins and never allows credentials.
 
+## Errors
+
+| Status | When |
+|---|---|
+| 400 | `page_size` not a positive integer, `page_token` malformed, `site_id`/`group_id` not a UUID |
+| 404 | Endpoint not mounted (demo mode off) |
+| 500 | Storage failure (details are not returned) or server tenant misconfigured |
+
+UUIDs are case-insensitive; values are normalised before querying.
+
 ## Tests
 ```powershell
 go test ./...                       # unit tests, hermetic

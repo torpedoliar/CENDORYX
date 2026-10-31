@@ -1,5 +1,5 @@
 import { DAY, HOUR } from './time'
-import { NOW, devices, groups } from './data'
+import { NOW, devices } from './data'
 
 /* ── Enrollment tokens ──────────────────────────────────────────────── */
 export type Token = {
@@ -37,4 +37,3 @@ export function qrPayload(t: Token) {
 export function recentEnrolled(t: Token, n = 5) {
   return devices.filter((d) => d.groupId === t.groupId).sort((a, b) => b.enrolledAt - a.enrolledAt).slice(0, n).map((d, i) => ({ d, at: NOW - (i * 7 + 3) * HOUR }))
 }
-export const enrollGroups = groups

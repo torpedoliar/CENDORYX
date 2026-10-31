@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/ids"
 )
 
 // Config contains process-level settings. No tenant identity is ever inferred from a
@@ -54,7 +56,7 @@ func Load() (Config, error) {
 		return Config{}, errors.New("CENDORYX_DEMO_READ_API only runs with a loopback listen address; authentication is not implemented")
 	}
 	c.DemoTenantID = strings.TrimSpace(os.Getenv("CENDORYX_DEMO_TENANT_ID"))
-	if len(c.DemoTenantID) != 36 {
+	if !ids.IsUUID(c.DemoTenantID) {
 		return Config{}, errors.New("CENDORYX_DEMO_TENANT_ID must be a tenant UUID when the demo read API is enabled")
 	}
 	c.DatabaseURL = strings.TrimSpace(os.Getenv("CENDORYX_DATABASE_URL"))

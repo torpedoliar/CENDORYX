@@ -10,6 +10,13 @@ pnpm dev          # http://localhost:5173 — biarkan terminal tetap terbuka
 pnpm build:file   # → web/dist-file/index.html, file mandiri (double-click, tanpa server)
 ```
 
+## Data nyata (opsional)
+Halaman Devices bisa membaca API demo backend:
+```
+http://localhost:5173/?api=http://127.0.0.1:18777#/devices
+```
+Tanpa parameter itu, semua layar memakai data contoh. Lihat [server/README.md](../server/README.md).
+
 ## Struktur
 | Path | Isi |
 |---|---|

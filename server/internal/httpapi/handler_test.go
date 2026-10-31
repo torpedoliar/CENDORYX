@@ -53,12 +53,14 @@ func TestHealthAndReadinessWithoutStore(t *testing.T) {
 }
 
 func TestListDevicesPassesConfiguredTenantAndFilters(t *testing.T) {
+	const siteID = "00000000-0000-0000-0000-000000000021"
+	const groupID = "00000000-0000-0000-0000-000000000031"
 	seen := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
 	serial := "TC5200123"
 	f := &fakeReader{page: store.PageResult{
 		Devices: []store.Device{{
 			ID: "00000000-0000-0000-0000-0000000000aa", TenantID: "tenant-1",
-			SiteID: "site-1", GroupID: "group-1", Name: "TC5200123", Platform: "android",
+			SiteID: siteID, GroupID: groupID, Name: "TC5200123", Platform: "android",
 			ConnectionState: "online", ComplianceState: "unspecified", AttentionReasons: []string{},
 			LastSeenAt: &seen, SerialNumber: &serial,
 		}},
@@ -66,7 +68,7 @@ func TestListDevicesPassesConfiguredTenantAndFilters(t *testing.T) {
 	}}
 	h := New(Options{Devices: f, TenantID: "tenant-from-config"})
 
-	req := httptest.NewRequest("GET", "/v1/devices?page_size=5&site_id=site-1&group_id=group-1&page_token=x", nil)
+	req := httptest.NewRequest("GET", "/v1/devices?page_size=5&site_id=00000000-0000-0000-0000-000000000021&group_id=00000000-0000-0000-0000-000000000031&page_token=x", nil)
 	// A tenant supplied by the caller must be ignored: only server config may scope reads.
 	req.Header.Set("X-Cendoryx-Tenant", "attacker-tenant")
 	rr := httptest.NewRecorder()
@@ -78,7 +80,7 @@ func TestListDevicesPassesConfiguredTenantAndFilters(t *testing.T) {
 	if f.gotTenant != "tenant-from-config" {
 		t.Errorf("tenant used = %q, want server-configured tenant", f.gotTenant)
 	}
-	if f.gotFilter.SiteID != "site-1" || f.gotFilter.GroupID != "group-1" {
+	if f.gotFilter.SiteID != siteID || f.gotFilter.GroupID != groupID {
 		t.Errorf("filter = %+v", f.gotFilter)
 	}
 	if f.gotSize != 5 || f.gotToken != "x" {
@@ -128,6 +130,31 @@ func TestListDevicesValidationAndErrors(t *testing.T) {
 			t.Fatalf("status = %d", rr.Code)
 		}
 	})
+	t.Run("malformed filter is rejected", func(t *testing.T) {
+		f := &fakeReader{}
+		h := New(Options{Devices: f, TenantID: "t"})
+		for _, q := range []string{"?site_id=not-a-uuid", "?site_id=00000000-0000-0000-0000-000000000021&group_id=x"} {
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, httptest.NewRequest("GET", "/v1/devices"+q, nil))
+			if rr.Code != http.StatusBadRequest {
+				t.Fatalf("%s status = %d, want 400", q, rr.Code)
+			}
+		}
+		if f.gotTenant != "" {
+			t.Fatalf("store must not be called for invalid filters")
+		}
+	})
+	t.Run("tenant misconfiguration is not a client error", func(t *testing.T) {
+		h := New(Options{Devices: &fakeReader{err: store.ErrInvalidTenant}, TenantID: "t"})
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest("GET", "/v1/devices", nil))
+		if rr.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d", rr.Code)
+		}
+		if !strings.Contains(rr.Body.String(), "tenant scope is not configured correctly") {
+			t.Fatalf("body = %s", rr.Body.String())
+		}
+	})
 	t.Run("storage failure is not leaked", func(t *testing.T) {
 		h := New(Options{Devices: &fakeReader{err: errors.New("pq: password authentication failed")}, TenantID: "t"})
 		rr := httptest.NewRecorder()
@@ -139,6 +166,34 @@ func TestListDevicesValidationAndErrors(t *testing.T) {
 			t.Errorf("storage detail leaked: %s", rr.Body.String())
 		}
 	})
+}
+
+func TestCORSLimitedToLoopbackOrigins(t *testing.T) {
+	h := New(Options{Devices: &fakeReader{}, TenantID: "t"})
+
+	allowed := httptest.NewRequest("GET", "/v1/devices", nil)
+	allowed.Header.Set("Origin", "http://localhost:5173")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, allowed)
+	if got := rr.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
+		t.Fatalf("allowed origin not echoed: %q", got)
+	}
+
+	blocked := httptest.NewRequest("GET", "/v1/devices", nil)
+	blocked.Header.Set("Origin", "https://evil.example")
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, blocked)
+	if got := rr.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("non-loopback origin was allowed: %q", got)
+	}
+
+	pre := httptest.NewRequest("OPTIONS", "/v1/devices", nil)
+	pre.Header.Set("Origin", "https://evil.example")
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, pre)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("preflight from foreign origin = %d, want 403", rr.Code)
+	}
 }
 
 func TestReadyReflectsStorePresence(t *testing.T) {

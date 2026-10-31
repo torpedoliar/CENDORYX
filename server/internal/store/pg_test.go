@@ -59,7 +59,11 @@ func TestListDevicesIsolatesTenants(t *testing.T) {
 	if _, err := p.ListDevices(ctx, tenantA, Filter{}, 10, "not-a-token"); err != ErrInvalidToken {
 		t.Fatalf("bad token err = %v", err)
 	}
-	if _, err := p.ListDevices(ctx, "short", Filter{}, 10, ""); err == nil {
-		t.Fatalf("expected tenant uuid validation")
+	if _, err := p.ListDevices(ctx, "short", Filter{}, 10, ""); err != ErrInvalidTenant {
+		t.Fatalf("tenant validation err = %v", err)
+	}
+	// A malformed filter must be ignored, not turned into a SQL cast error.
+	if _, err := p.ListDevices(ctx, tenantA, Filter{SiteID: "not-a-uuid"}, 10, ""); err != nil {
+		t.Fatalf("malformed filter should be ignored, got %v", err)
 	}
 }

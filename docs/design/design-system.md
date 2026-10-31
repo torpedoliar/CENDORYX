@@ -144,6 +144,7 @@ Aturan: **tanpa bounce, tanpa parallax, tanpa animasi dekoratif berulang.** Horm
 ## 13. Changelog
 | Versi | Tanggal | Perubahan |
 |---|---|---|
+| v1.0.13 | 2026-10-31 | Pola “sumber data”: sakelar Sample/Live di header, panel Live read API dengan badge mode, skeleton loading, error state, pagination, dan catatan kolom yang belum tersedia di backend. Sampel ditandai eksplisit agar tidak disangka produksi. |
 | v1.0.12 | 2026-10-31 | Layar Reports (KPI + delta, grafik batang ketersediaan, tren kepatuhan SVG, tabel masalah, pustaka laporan terjadwal, ekspor CSV) dan Audit log (banner integritas + rantai hash contoh, filter, tabel virtual, panel detail dengan request id, idempotency key, dan diff sebelum/sesudah). |
 | v1.0.11 | 2026-10-31 | Layar Web filter: strip KPI, tabel aturan domain (mode + cakupan tenant/grup) dengan baris dua tingkat, panel kategori + perlindungan bypass, daftar domain paling sering diblokir. Aturan contoh ditandai jelas tidak ditegakkan. |
 | v1.0.10 | 2026-10-31 | Audit konsistensi: token `--on-danger` dan `--accent-on-graphite` menggantikan hex mentah; istilah mode `shared_anonymous` diselaraskan dengan kontrak; header tabel perintah memakai kunci terjemahan; sisa `void` discard dihapus. |

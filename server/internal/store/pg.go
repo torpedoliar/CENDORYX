@@ -3,11 +3,10 @@ package store
 import (
 	"context"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"strconv"
-	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -80,8 +79,8 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 	if err != nil {
 		return PageResult{}, err
 	}
-	if _, err := uuidParse(tenantID); err != nil {
-		return PageResult{}, err
+	if !ids.IsUUID(tenantID) {
+		return PageResult{}, ErrInvalidTenant
 	}
 	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
@@ -89,10 +88,10 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenantID); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", ids.Normalize(tenantID)); err != nil {
 		return PageResult{}, fmt.Errorf("set tenant context: %w", err)
 	}
-	rows, err := tx.Query(ctx, listDevicesSQL, f.SiteID, f.GroupID, pageSize+1, offset)
+	rows, err := tx.Query(ctx, listDevicesSQL, normalizeFilter(f.SiteID), normalizeFilter(f.GroupID), pageSize+1, offset)
 	if err != nil {
 		return PageResult{}, err
 	}
@@ -119,11 +118,9 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 	return out, nil
 }
 
-func uuidParse(s string) (string, error) {
-	if len(s) != 36 {
-		return "", errors.New("tenant id must be a UUID")
+func normalizeFilter(v string) string {
+	if !ids.IsUUID(v) {
+		return ""
 	}
-	return s, nil
+	return ids.Normalize(v)
 }
-
-var _ = time.Time{}

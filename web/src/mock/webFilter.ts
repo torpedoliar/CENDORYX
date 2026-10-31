@@ -45,11 +45,7 @@ export const categories: CategoryState[] = [
 export const bypass = { privateDns: true, doh: true, lockdown: true, policyName: 'Warehouse Scanner Lockdown', policyVersion: 14 }
 
 export const coveredDevices = devices.filter((d) => d.policyId === 'p-scan' || d.policyId === 'p-line' || d.policyId === 'p-qc' || d.policyId === 'p-veh').length
-export const activePolicies = groups.filter((g) => ['p-scan', 'p-line', 'p-qc', 'p-veh'].includes(g.policyId))
 
-export function scopeLabel(scope: RuleScope) {
-  return scope.type === 'tenant' ? null : scope.groupId
-}
 export function scopeGroupName(scope: RuleScope) {
   if (scope.type === 'tenant') return null
   const g = groups.find((x) => x.id === scope.groupId)

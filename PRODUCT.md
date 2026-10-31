@@ -25,7 +25,8 @@ iOS/macOS, BYOD/work profile, external integrations (AD/ERP), public API, native
 
 ## Truth constraints
 - The dashboard in `web/` is a **clickable mockup with sample data**: no authentication, no persistence, no device communication.
-- `server/` is a **foundation only**: health/readiness endpoints, a v1 protobuf contract and a tenant-safe schema. No product endpoint, auth or agent exists yet.
+- `server/` is a **foundation plus one demo read endpoint**: health/readiness, a v1 protobuf contract, a tenant-safe schema, and `GET /v1/devices` that only runs with an explicit flag, a loopback bind and a server-configured tenant. There is **no authentication**, no write path and no agent.
+- The Devices screen can read that endpoint (`?api=…`) but falls back to sample data; never present the demo API as production or as multi-tenant-safe.
 - Never describe the mockup as a working MDM.
 
 ## Where the truth lives

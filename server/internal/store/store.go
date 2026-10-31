@@ -9,6 +9,9 @@ import (
 // ErrInvalidToken is returned when a page token cannot be decoded.
 var ErrInvalidToken = errors.New("invalid page token")
 
+// ErrInvalidTenant is returned when the tenant scope is not a UUID.
+var ErrInvalidTenant = errors.New("tenant id must be a UUID")
+
 // Filter narrows a device listing. An empty field means "no filter".
 type Filter struct {
 	SiteID  string

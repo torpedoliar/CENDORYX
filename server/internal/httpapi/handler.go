@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
@@ -95,7 +96,11 @@ func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options) {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: err.Error()})
 		return
 	}
-	filter := store.Filter{SiteID: strings.TrimSpace(q.Get("site_id")), GroupID: strings.TrimSpace(q.Get("group_id"))}
+	filter, ferr := parseFilter(q.Get("site_id"), q.Get("group_id"))
+	if ferr != nil {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: ferr.Error()})
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 
@@ -103,6 +108,11 @@ func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options) {
 	if err != nil {
 		if errors.Is(err, store.ErrInvalidToken) {
 			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "page_token is not valid"})
+			return
+		}
+		if errors.Is(err, store.ErrInvalidTenant) {
+			// Misconfiguration is a server fault, but the fix is configuration, not retry.
+			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "tenant scope is not configured correctly"})
 			return
 		}
 		// Storage details are not exposed to clients.
@@ -151,6 +161,17 @@ func allowDevOrigin(w http.ResponseWriter, r *http.Request) bool {
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 	w.Header().Set("Vary", "Origin")
 	return true
+}
+
+func parseFilter(siteID, groupID string) (store.Filter, error) {
+	f := store.Filter{SiteID: strings.TrimSpace(siteID), GroupID: strings.TrimSpace(groupID)}
+	if f.SiteID != "" && !ids.IsUUID(f.SiteID) {
+		return store.Filter{}, errors.New("site_id must be a UUID")
+	}
+	if f.GroupID != "" && !ids.IsUUID(f.GroupID) {
+		return store.Filter{}, errors.New("group_id must be a UUID")
+	}
+	return f, nil
 }
 
 func parsePageSize(raw string) (int, error) {
