@@ -19,6 +19,7 @@ cd server
 docker compose up -d
 go vet ./... ; go test ./...                    # unit, hermetis
 $env:CENDORYX_TEST_DATABASE_URL="postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
+$env:CENDORYX_TEST_MIGRATOR_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
 go test ./internal/store -count=1 -v            # RLS, grant sesi, grant throttle pada PostgreSQL nyata
 pwsh -File dev/e2e-throttle.ps1                 # kunci login, kedaluwarsa, kuota per klien (15 pemeriksaan)
 ```

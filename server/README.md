@@ -35,7 +35,7 @@ Sign in with password + TOTP (`go run ./cmd/totp -secret <BASE32>` prints the cu
 
 An address is normalised in exactly one place: `auth.NormalizeEmail` trims and lowercases, the lookup then compares it **exactly**, and migration 0004 rejects any stored row that is not already lowercase ASCII. One rule instead of two implementations of "lowercase" that can drift (ADR 0021).
 
-The runtime role needs `SELECT, INSERT, UPDATE, DELETE` on `admin_session` and `login_throttle` (both are swept on a successful sign-in) and `SELECT, INSERT, UPDATE` on `admin_user`. A missing `DELETE` grant makes sign-in fail with 500 — the store integration tests catch that, so apply `dev/app-role.sql` after every migration.
+The runtime role needs `SELECT, INSERT, UPDATE, DELETE` on `admin_session` and `login_throttle` (both are swept on a successful sign-in) and only `SELECT` on `admin_user`: creating or editing an admin is a migrator task (`cmd/seed` today, an audited invitation path later). A missing `DELETE` grant makes sign-in fail with 500 — the store integration tests catch that, so apply `dev/app-role.sql` after every migration.
 
 ## Sign-in throttling
 
@@ -95,7 +95,7 @@ Every response carries `X-Cendoryx-Mode: demo-unauthenticated`. CORS is limited 
 | Status | When |
 |---|---|
 | 400 | Body is not JSON with `email`, `password`, `totp_code`; `page_size` not a positive integer; `page_token` malformed; `site_id`/`group_id` not a UUID |
-| 401 | Missing or invalid session; wrong password or code. The message never says which. |
+| 401 | Missing or invalid session; wrong password or code. The message never says which. A 401 that trips a lock also carries `retry_after_seconds`. |
 | 403 | Authenticated role lacks the capability, or a foreign origin asks for the demo endpoint |
 | 404 | Endpoint not mounted (demo mode off) |
 | 429 | Per-client quota spent, or the address is briefly locked. Carries `Retry-After`. |
@@ -107,7 +107,8 @@ UUIDs are case-insensitive; values are normalised before querying.
 ```powershell
 go test ./...                       # unit tests, hermetic
 $env:CENDORYX_TEST_DATABASE_URL="postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
-go test ./internal/store -count=1 -v   # RLS isolation, session and throttle grants, real PostgreSQL
+$env:CENDORYX_TEST_MIGRATOR_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
+go test ./internal/store -count=1 -v   # RLS isolation, grants, constraints on real PostgreSQL (the migrator URL proves writes are rejected)
 pwsh -File dev/e2e-throttle.ps1        # lock, expiry, client quota, spelling variants (exit 2 when no database)
 ```
 
