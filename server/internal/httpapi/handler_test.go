@@ -352,6 +352,50 @@ func TestSessionGatesDevicesAndUsesSessionTenant(t *testing.T) {
 	}
 }
 
+func TestInactiveAdminCannotSignIn(t *testing.T) {
+	secret, _ := auth.NewTOTPSecret()
+	now := time.Unix(1_790_000_000, 0)
+	fa := newFakeAuth(t, "correct horse battery staple", secret, "owner")
+	fa.admin.Active = false
+	h := New(Options{Auth: fa, Devices: &fakeReader{}, TenantID: "t", Now: func() time.Time { return now }})
+	code, _ := auth.TOTPCode(secret, uint64(now.Unix()/30))
+	if rr := loginReq(t, h, "owner@example.com", "correct horse battery staple", code); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("inactive admin status = %d", rr.Code)
+	}
+}
+
+func TestLoginRejectsMalformedBody(t *testing.T) {
+	fa := newFakeAuth(t, "correct horse battery staple", "JBSWY3DPEHPK3PXP", "owner")
+	h := New(Options{Auth: fa, Devices: &fakeReader{}, TenantID: "t"})
+	for _, body := range []string{"", "{", "{\"email\":\"a@b.c\",\"password\":\"x\",\"extra\":1}"} {
+		req := httptest.NewRequest("POST", "/v1/auth/login", strings.NewReader(body))
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("body %q status = %d, want 400", body, rr.Code)
+		}
+	}
+}
+
+func TestCookieIsSecureBehindTLSProxy(t *testing.T) {
+	secret, _ := auth.NewTOTPSecret()
+	now := time.Unix(1_790_000_000, 0)
+	fa := newFakeAuth(t, "correct horse battery staple", secret, "owner")
+	h := New(Options{Auth: fa, Devices: &fakeReader{}, TenantID: "t", Now: func() time.Time { return now }})
+	code, _ := auth.TOTPCode(secret, uint64(now.Unix()/30))
+	body, _ := json.Marshal(loginRequest{Email: "owner@example.com", Password: "correct horse battery staple", TOTPCode: code})
+	req := httptest.NewRequest("POST", "/v1/auth/login", strings.NewReader(string(body)))
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	if c := rr.Result().Cookies()[0]; !c.Secure {
+		t.Fatal("cookie not marked Secure for a TLS-terminating proxy")
+	}
+}
+
 func TestRoleWithoutDevicesReadIsForbidden(t *testing.T) {
 	secret, _ := auth.NewTOTPSecret()
 	now := time.Unix(1_790_000_000, 0)

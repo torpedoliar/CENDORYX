@@ -25,6 +25,11 @@ const (
 
 var ErrInvalidHash = errors.New("password hash is not a supported argon2id string")
 
+// DecoyHash is a syntactically valid argon2id hash used when an account does not exist,
+// so sign-in costs the same whether or not the email is registered. A test asserts that
+// it parses: if it ever stopped parsing, unknown emails would answer measurably faster.
+const DecoyHash = "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
 // HashPassword returns a PHC-formatted argon2id hash including its parameters and salt.
 func HashPassword(password string) (string, error) {
 	if len(password) < 12 {

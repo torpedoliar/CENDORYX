@@ -38,6 +38,17 @@ func TestPasswordRejectsWeakAndMalformed(t *testing.T) {
 	}
 }
 
+func TestDecoyHashParses(t *testing.T) {
+	// If the decoy stops parsing, unknown emails would skip argon2 and answer faster.
+	ok, err := VerifyPassword(DecoyHash, "any password at all")
+	if err != nil {
+		t.Fatalf("decoy hash does not parse: %v", err)
+	}
+	if ok {
+		t.Fatal("decoy hash matched a password")
+	}
+}
+
 func TestHashesAreSalted(t *testing.T) {
 	a, _ := HashPassword("same password twice")
 	b, _ := HashPassword("same password twice")

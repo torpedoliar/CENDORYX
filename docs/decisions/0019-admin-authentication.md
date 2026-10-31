@@ -16,6 +16,8 @@
 - Email admin unik **lintas platform** pada Fase 0 agar login tidak butuh pemilih tenant. Ini harus ditinjau ulang sebelum onboarding partner.
 - **Belum ada rate limiting / lockout**, pemulihan akun, atau rotasi sesi. Jangan aktifkan di jaringan terbuka sebelum itu ada.
 - Frontend masih memakai halaman login demo; belum tersambung ke `/v1/auth/*`.
+- Cookie `Secure` diset bila koneksi TLS **atau** `X-Forwarded-Proto: https` dari reverse proxy; proxy wajib menimpa header itu dan menolak nilai dari klien.
+- Sesi kedaluwarsa dibersihkan saat login berikutnya (butuh izin `DELETE` pada `admin_session`).
 - `gen_random_uuid()` dipakai untuk id sesi; bila PostgreSQL target tidak menyediakan `pgcrypto`, gunakan UUID dari aplikasi.
 
 ## Verifikasi

@@ -161,6 +161,13 @@ func requireSession(opts Options, next func(http.ResponseWriter, *http.Request, 
 	})
 }
 
+// secureCookie marks the cookie Secure when the connection is TLS, or when a reverse
+// proxy terminated TLS. The proxy must set X-Forwarded-Proto and strip client-supplied
+// values; otherwise a direct HTTP caller could weaken the flag.
+func secureCookie(r *http.Request) bool {
+	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
 func handleLogin(w http.ResponseWriter, r *http.Request, opts Options) {
 	var req loginRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
@@ -174,13 +181,12 @@ func handleLogin(w http.ResponseWriter, r *http.Request, opts Options) {
 	defer cancel()
 
 	// One generic failure answer: never reveal whether the email exists.
-	const fakeHash = "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	admin, err := opts.Auth.FindAdminByEmail(ctx, email)
 	if err != nil && !errors.Is(err, store.ErrAdminNotFound) {
 		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-in failed"})
 		return
 	}
-	stored := fakeHash
+	stored := auth.DecoyHash
 	if err == nil {
 		stored = admin.PasswordHash
 	}
@@ -215,7 +221,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request, opts Options) {
 	http.SetCookie(w, &http.Cookie{
 		Name: SessionCookie, Value: token, Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		Secure: r.TLS != nil, Expires: expires, MaxAge: int(opts.SessionTTL.Seconds()),
+		Secure: secureCookie(r), Expires: expires, MaxAge: int(opts.SessionTTL.Seconds()),
 	})
 	writeJSON(w, http.StatusOK, loginResponse{
 		Admin:     adminDTO{ID: admin.ID, Email: admin.Email, DisplayName: admin.DisplayName, Role: admin.Role, TenantID: admin.TenantID},
@@ -234,7 +240,7 @@ func handleLogout(w http.ResponseWriter, r *http.Request, opts Options) {
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: SessionCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secureCookie(r),
 	})
 	w.WriteHeader(http.StatusNoContent)
 }

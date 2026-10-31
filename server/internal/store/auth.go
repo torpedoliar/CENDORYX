@@ -58,6 +58,10 @@ func (p *PG) FindAdminByEmail(ctx context.Context, email string) (Admin, error) 
 }
 
 func (p *PG) CreateSession(ctx context.Context, tenantID, adminID string, tokenHash []byte, expiresAt time.Time) error {
+	// Cheap housekeeping keeps the table bounded without a background job.
+	if _, err := p.pool.Exec(ctx, "DELETE FROM admin_session WHERE expires_at < now() - interval '7 days'"); err != nil {
+		return fmt.Errorf("purge sessions: %w", err)
+	}
 	_, err := p.pool.Exec(ctx, `INSERT INTO admin_session (id, tenant_id, admin_user_id, token_hash, expires_at)
   VALUES (gen_random_uuid(), $1, $2, $3, $4)`, tenantID, adminID, tokenHash, expiresAt)
 	if err != nil {

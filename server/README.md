@@ -25,6 +25,8 @@ go run ./cmd/cendoryx
 
 Sign in with password + TOTP (`go run ./cmd/totp -secret <BASE32>` prints the current code for development). The response sets an `HttpOnly`, `SameSite=Strict` session cookie; `GET /v1/devices` then uses the **session's** tenant. `POST /v1/auth/logout` revokes it.
 
+The runtime role needs `SELECT, INSERT, UPDATE, DELETE` on `admin_session` (expired rows are removed on sign-in) and `SELECT, INSERT, UPDATE` on `admin_user`. A missing `DELETE` grant makes sign-in fail with 500 — the store integration test catches this.
+
 Guards: sessions last 8 h by default (`CENDORYX_SESSION_HOURS`), logins answer a single generic 401, and unknown roles are denied. There is **no rate limiting, lockout or account recovery** yet — keep it on loopback until those exist.
 
 ## Demo read API (development only)

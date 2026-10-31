@@ -25,6 +25,36 @@ func TestLoadInvalid(t *testing.T) {
 	}
 }
 
+func TestAuthModeGuards(t *testing.T) {
+	t.Setenv("CENDORYX_SHUTDOWN_SECONDS", "")
+	t.Setenv("CENDORYX_DEMO_READ_API", "")
+	t.Setenv("CENDORYX_AUTH_ENABLED", "1")
+	t.Setenv("CENDORYX_LISTEN_ADDR", "127.0.0.1:18778")
+
+	t.Run("requires database", func(t *testing.T) {
+		t.Setenv("CENDORYX_DATABASE_URL", "")
+		if _, err := Load(); err == nil {
+			t.Fatal("auth mode without database must fail")
+		}
+	})
+	t.Run("rejects bad session hours", func(t *testing.T) {
+		t.Setenv("CENDORYX_DATABASE_URL", "postgres://x")
+		t.Setenv("CENDORYX_SESSION_HOURS", "0")
+		if _, err := Load(); err == nil {
+			t.Fatal("session hours 0 accepted")
+		}
+	})
+	t.Run("allows non-loopback bind when authenticated", func(t *testing.T) {
+		t.Setenv("CENDORYX_DATABASE_URL", "postgres://x")
+		t.Setenv("CENDORYX_SESSION_HOURS", "12")
+		t.Setenv("CENDORYX_LISTEN_ADDR", "0.0.0.0:8443")
+		got, err := Load()
+		if err != nil || !got.AuthEnabled || got.SessionTTL.Hours() != 12 {
+			t.Fatalf("got %+v err %v", got, err)
+		}
+	})
+}
+
 func TestDemoReadAPIGuards(t *testing.T) {
 	t.Setenv("CENDORYX_SHUTDOWN_SECONDS", "")
 	t.Setenv("CENDORYX_DEMO_READ_API", "1")
