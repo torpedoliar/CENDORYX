@@ -140,9 +140,9 @@ Lihat [open-questions.md](open-questions.md): desain teknis backend/agent (keama
 | [roadmap.md](roadmap.md) | Fase D → 0 → 6 |
 | [design/design-system.md](design/design-system.md) | **Patokan desain v1.0** |
 | [design/reference/style-tile-v1.0.html](design/reference/style-tile-v1.0.html) | Snapshot visual (double-click untuk membuka) |
-| [decisions/](decisions/README.md) | ADR 0001–0015 |
+| [decisions/](decisions/README.md) | ADR 0001–0016 |
 | [open-questions.md](open-questions.md) | Keputusan tertunda |
 | [dev-environment.md](dev-environment.md) | Tool & perangkat uji |
 
 ## Langkah berikutnya
-**Fase D:** review rilis APK dan unduhan; lanjut ke Login + 2FA, Alerts, Settings. Backend/agent dibangun kemudian agar upload dan pembaruan benar-benar berjalan.
+**Fase D:** review Login + 2FA, Alerts, Settings; lanjut desain kontrak backend atau layar prioritas 3. Backend/agent dibangun kemudian agar autentikasi, notifikasi, upload, dan pembaruan benar-benar berjalan.

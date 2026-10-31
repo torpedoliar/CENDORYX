@@ -10,6 +10,8 @@ import { PoliciesPage } from '../pages/policies/PoliciesPage'
 import { OperatorsPage } from '../pages/operators/OperatorsPage'
 import { ReleasesPage } from '../pages/releases/ReleasesPage'
 import { AppsPage } from '../pages/apps/AppsPage'
+import { AlertsPage } from '../pages/alerts/AlertsPage'
+import { SettingsPage } from '../pages/settings/SettingsPage'
 import { DeviceDetail } from '../pages/devices/DeviceDetail'
 import { Soon } from '../pages/Soon'
 import { StyleTile } from '../styletile/StyleTile'
@@ -35,12 +37,14 @@ const policiesRoute = createRoute({ getParentRoute: () => root, path: '/policies
 const operatorsRoute = createRoute({ getParentRoute: () => root, path: '/operators', component: OperatorsPage })
 const appsRoute = createRoute({ getParentRoute: () => root, path: '/apps', component: AppsPage })
 const releasesRoute = createRoute({ getParentRoute: () => root, path: '/releases', component: ReleasesPage })
+const alertsRoute = createRoute({ getParentRoute: () => root, path: '/alerts', component: AlertsPage })
+const settingsRoute = createRoute({ getParentRoute: () => root, path: '/settings', component: SettingsPage })
 const designRoute = createRoute({ getParentRoute: () => root, path: '/design', component: StyleTile })
 const soonRoutes = allNavItems
   .filter((n) => !n.ready)
   .map((n) => createRoute({ getParentRoute: () => root, path: n.to, component: () => <Soon navKey={n.key} /> }))
 
-const routeTree = root.addChildren([index, overviewRoute, devicesRoute, deviceRoute, custodyRoute, kioskRoute, agentRoute, enrollRoute, policiesRoute, operatorsRoute, appsRoute, releasesRoute, designRoute, ...soonRoutes])
+const routeTree = root.addChildren([index, overviewRoute, devicesRoute, deviceRoute, custodyRoute, kioskRoute, agentRoute, enrollRoute, policiesRoute, operatorsRoute, appsRoute, releasesRoute, alertsRoute, settingsRoute, designRoute, ...soonRoutes])
 
 // Hash history: works from a double-clicked file:// HTML and from any static host.
 export const router = createRouter({ routeTree, history: createHashHistory(), defaultPreload: false })

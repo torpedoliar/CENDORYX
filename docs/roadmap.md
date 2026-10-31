@@ -12,7 +12,8 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 - ✅ **Shift Login (agent)** sebagai *Agent simulator*: scan / keypad → sukses / gagal → kiosk → End shift, mode offline + antrean event (review #5).
 - ✅ Layar prioritas 2 (bagian 1): **Enrollment**, **Policies**, **Operators & Shifts** (review #6).
 - ✅ Rilis APK, unduhan manual di Enrollment, dan pengaturan pembaruan otomatis di Aplikasi (mockup, ADR 0015).
-- ⏳ Layar prioritas 2 (bagian 2): Login + 2FA, Alerts, Settings. Backend dan agent tetap diperlukan agar pembaruan sungguhan berjalan.
+- ✅ Mockup Login + 2FA, Alerts, Settings (ADR 0016): demonstrasi lokal; autentikasi, notifikasi, dan penyimpanan pengaturan sungguhan memerlukan backend.
+- ⏳ Review seluruh layar prioritas 2; lanjut layar prioritas 3 atau desain kontrak backend.
 - Mockup layar prioritas 2 & 3 (lihat design-system §12).
 - Hasil: frontend yang bisa diklik dan nantinya disambungkan ke backend.
 

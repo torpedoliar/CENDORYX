@@ -1,13 +1,14 @@
 import { useEffect, useState } from 'react'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
-import { ChevronsUpDown, Search } from 'lucide-react'
+import { ChevronsUpDown, Search, LogOut } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Led, LogoMark, MechLabel, cx } from '../components/ui'
+import { Button, Led, LogoMark, MechLabel, cx } from '../components/ui'
 import { devices, shiftAt, shifts, tenant } from '../mock/data'
 import { fmtNum, fmtTime } from '../lib/format'
 import { navSections } from './nav'
 import { CommandPalette } from './CommandPalette'
 import { PrefsMenu } from './PrefsMenu'
+import { useDemoSession } from './DemoSession'
 
 export function Shell() {
   const [cmdk, setCmdk] = useState(false)
@@ -34,6 +35,7 @@ export function Shell() {
 
 function Sidebar() {
   const { t } = useTranslation()
+  const { signOut } = useDemoSession()
   const path = useRouterState({ select: (s) => s.location.pathname })
   const used = devices.length
   const pct = used / tenant.seats
@@ -91,6 +93,7 @@ function Sidebar() {
             <span className="block text-[11px] text-ink-3">Owner</span>
           </span>
         </div>
+        <Button variant="ghost" size="sm" className="mt-3 w-full justify-start" onClick={signOut}><LogOut className="size-4" />{t('auth.logout')}</Button>
       </div>
     </aside>
   )

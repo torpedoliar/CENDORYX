@@ -17,3 +17,4 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0013: Peta geo, Kiosk launcher, Custody Report, bahasa agent](0013-map-kiosk-custody-agent-language.md)
 - [ADR 0014: Token pendaftaran & model kebijakan](0014-enrollment-policy-model.md)
 - [ADR 0015: Rilis APK, unduhan manual, dan pembaruan otomatis](0015-apk-releases.md)
+- [ADR 0016: Alur admin akhir pada mockup frontend](0016-admin-screens.md)

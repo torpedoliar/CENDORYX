@@ -14,13 +14,14 @@ import './i18n'
 import { PrefsProvider } from './lib/prefs'
 import { ToastProvider } from './app/toast'
 import { ReleaseProvider } from './app/releases'
+import { DemoSession } from './app/DemoSession'
 import { router } from './app/router'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <PrefsProvider>
       <ToastProvider>
-        <ReleaseProvider><RouterProvider router={router} /></ReleaseProvider>
+        <ReleaseProvider><DemoSession><RouterProvider router={router} /></DemoSession></ReleaseProvider>
       </ToastProvider>
     </PrefsProvider>
   </StrictMode>,
