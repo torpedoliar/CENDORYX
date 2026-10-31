@@ -36,7 +36,7 @@ cendoryx/
 ```
 
 ## Status
-**Fase D — Mockup Frontend.** Selesai: shell aplikasi, **Overview**, **Devices** (daftar & detail), **Custody Report**, **Kiosk Builder**.
+**Fase D — Mockup Frontend.** Selesai: shell aplikasi, **Overview**, **Devices** (daftar & detail), **Custody Report**, **Kiosk Builder**, **Agent simulator** (Shift Login di perangkat). Kelima layar prioritas selesai.
 Buka `Cendoryx-Mockup.html` (dibuat dengan `pnpm build:file` di folder `web/`).
 
 ## Menjalankan dashboard (mockup)
