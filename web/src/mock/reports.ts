@@ -221,5 +221,5 @@ export const scheduledReports: ScheduledReport[] = [
   { id: 'sr-comp', nameKey: 'compliance', site: 'all', cadence: 'weekly', time: '08:30', email: ['policy@sinarlogam.co.id'], telegram: [], lastSent: NOW - 9 * DAY, active: true },
   { id: 'sr-shift', nameKey: 'shift', site: 'ckr', cadence: 'weekly', time: '06:30', email: ['ckr.sup@sinarlogam.co.id'], telegram: ['@sli_ckr_shift'], lastSent: NOW - 1 * DAY, active: true },
   { id: 'sr-fleet', nameKey: 'fleet', site: 'all', cadence: 'monthly', time: '09:00', email: ['it.asset@sinarlogam.co.id', 'finance@sinarlogam.co.id'], telegram: [], lastSent: NOW - 26 * DAY, active: true },
-  { id: 'sr-board', nameKey: 'board', site: 'all', cadence: 'monthly', time: '16:00', email: ['coo@sinarlogam.co.id'], telegram: ['@sli_board'], lastSent: null, active: false },
+  { id: 'sr-board', nameKey: 'board', site: 'all', cadence: 'monthly', time: '16:00', email: ['coo@sinarlogam.co.id', 'plant.head@sinarlogam.co.id', 'hr@sinarlogam.co.id', 'finance@sinarlogam.co.id'], telegram: ['@sli_board'], lastSent: null, active: false },
 ]
