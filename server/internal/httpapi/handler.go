@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
@@ -17,17 +18,20 @@ import (
 const (
 	defaultPageSize = 25
 	maxPageSize     = 100
-	// DemoModeHeader marks responses served without authentication. Clients and proxies
-	// must treat these as non-production.
-	DemoModeHeader = "X-Cendoryx-Mode"
-	DemoModeValue  = "demo-unauthenticated"
+	DemoModeHeader  = "X-Cendoryx-Mode"
+	DemoModeValue   = "demo-unauthenticated"
+	SessionCookie   = "cendoryx_session"
 )
 
-// Options wires the read API. Devices is nil unless demo mode is explicitly enabled;
-// there is no authenticated path yet, so the product endpoint must stay unmounted.
+// Options wires the API. When Auth is set, product endpoints require a session and
+// ignore every client-supplied tenant. Devices alone keeps the unauthenticated demo
+// path for local development (see ADR 0018).
 type Options struct {
-	Devices  store.Reader
-	TenantID string
+	Devices    store.Reader
+	TenantID   string
+	Auth       store.AuthStore
+	SessionTTL time.Duration
+	Now        func() time.Time
 }
 
 type statusResponse struct {
@@ -54,29 +58,70 @@ type deviceDTO struct {
 type listDevicesResponse struct {
 	Devices       []deviceDTO `json:"devices"`
 	NextPageToken string      `json:"next_page_token"`
-	Mode          string      `json:"mode"`
+	Mode          string      `json:"mode,omitempty"`
 }
 
-// New exposes operational endpoints and, only when a device reader is supplied, the
-// demo read API.
+type adminDTO struct {
+	ID          string `json:"id"`
+	Email       string `json:"email"`
+	DisplayName string `json:"display_name"`
+	Role        string `json:"role"`
+	TenantID    string `json:"tenant_id"`
+}
+
+type loginResponse struct {
+	Admin     adminDTO `json:"admin"`
+	ExpiresAt string   `json:"expires_at"`
+}
+
+type loginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	TOTPCode string `json:"totp_code"`
+}
+
+// New builds the router. Authenticated product routes exist only when Auth is set.
 func New(opts Options) http.Handler {
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	if opts.SessionTTL <= 0 {
+		opts.SessionTTL = 8 * time.Hour
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, statusResponse{Status: "ok"})
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		if opts.Devices == nil {
+		switch {
+		case opts.Auth != nil && opts.Devices != nil:
+			writeJSON(w, http.StatusOK, statusResponse{Status: "ready", Reason: "authenticated read API; write operations are not implemented"})
+		case opts.Devices != nil:
+			writeJSON(w, http.StatusOK, statusResponse{Status: "ready", Reason: "demo read API only; authentication is not implemented"})
+		default:
 			writeJSON(w, http.StatusServiceUnavailable, statusResponse{Status: "not_ready", Reason: "database, authentication and agent gateway are not configured"})
-			return
 		}
-		writeJSON(w, http.StatusOK, statusResponse{Status: "ready", Reason: "demo read API only; authentication is not implemented"})
 	})
-	if opts.Devices != nil {
+
+	if opts.Auth != nil {
+		mux.HandleFunc("POST /v1/auth/login", func(w http.ResponseWriter, r *http.Request) { handleLogin(w, r, opts) })
+		mux.HandleFunc("POST /v1/auth/logout", func(w http.ResponseWriter, r *http.Request) { handleLogout(w, r, opts) })
+		mux.Handle("GET /v1/auth/me", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+			writeJSON(w, http.StatusOK, loginResponse{Admin: toAdminDTO(s), ExpiresAt: s.ExpiresAt.UTC().Format(time.RFC3339)})
+		}))
+	}
+	if opts.Devices != nil && opts.Auth != nil {
+		mux.Handle("GET /v1/devices", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+			if !auth.Role(s.Role).Can(auth.CapDevicesRead) {
+				writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "role cannot read devices"})
+				return
+			}
+			handleListDevices(w, r, opts, s.TenantID, false)
+		}))
+	} else if opts.Devices != nil {
 		mux.HandleFunc("GET /v1/devices", func(w http.ResponseWriter, r *http.Request) {
-			handleListDevices(w, r, opts)
+			handleListDevices(w, r, opts, opts.TenantID, true)
 		})
-		// Demo mode serves an unauthenticated read API, so browser calls are limited to
-		// local development origins. Credentials and wildcards are deliberately absent.
 		mux.HandleFunc("OPTIONS /v1/devices", func(w http.ResponseWriter, r *http.Request) {
 			if !allowDevOrigin(w, r) {
 				w.WriteHeader(http.StatusForbidden)
@@ -89,7 +134,113 @@ func New(opts Options) http.Handler {
 	return mux
 }
 
-func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options) {
+func toAdminDTO(s store.Session) adminDTO {
+	return adminDTO{ID: s.AdminID, Email: s.Email, DisplayName: s.DisplayName, Role: s.Role, TenantID: s.TenantID}
+}
+
+// requireSession resolves the session cookie and hands the identity to the handler.
+func requireSession(opts Options, next func(http.ResponseWriter, *http.Request, store.Session)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cookie, err := r.Cookie(SessionCookie)
+		if err != nil || cookie.Value == "" {
+			writeJSON(w, http.StatusUnauthorized, statusResponse{Status: "unauthenticated", Reason: "sign in required"})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		sess, err := opts.Auth.LookupSession(ctx, auth.HashToken(cookie.Value))
+		if err != nil {
+			if errors.Is(err, store.ErrSessionInvalid) {
+				writeJSON(w, http.StatusUnauthorized, statusResponse{Status: "unauthenticated", Reason: "session is invalid or expired"})
+				return
+			}
+			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "session lookup failed"})
+			return
+		}
+		next(w, r, sess)
+	})
+}
+
+func handleLogin(w http.ResponseWriter, r *http.Request, opts Options) {
+	var req loginRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "body must be JSON with email, password and totp_code"})
+		return
+	}
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	// One generic failure answer: never reveal whether the email exists.
+	const fakeHash = "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	admin, err := opts.Auth.FindAdminByEmail(ctx, email)
+	if err != nil && !errors.Is(err, store.ErrAdminNotFound) {
+		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-in failed"})
+		return
+	}
+	stored := fakeHash
+	if err == nil {
+		stored = admin.PasswordHash
+	}
+	passwordOK, verr := auth.VerifyPassword(stored, req.Password)
+	if verr != nil && !errors.Is(verr, auth.ErrInvalidHash) {
+		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-in failed"})
+		return
+	}
+	if err != nil || !passwordOK || !admin.Active {
+		writeJSON(w, http.StatusUnauthorized, statusResponse{Status: "unauthenticated", Reason: "invalid credentials or code"})
+		return
+	}
+	if terr := auth.VerifyTOTP(admin.TOTPSecret, req.TOTPCode, opts.Now()); terr != nil {
+		writeJSON(w, http.StatusUnauthorized, statusResponse{Status: "unauthenticated", Reason: "invalid credentials or code"})
+		return
+	}
+	if _, ok := auth.ParseRole(admin.Role); !ok {
+		writeJSON(w, http.StatusUnauthorized, statusResponse{Status: "unauthenticated", Reason: "invalid credentials or code"})
+		return
+	}
+
+	token, hash, err := auth.NewSessionToken()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-in failed"})
+		return
+	}
+	expires := opts.Now().Add(opts.SessionTTL)
+	if err := opts.Auth.CreateSession(ctx, admin.TenantID, admin.ID, hash, expires); err != nil {
+		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-in failed"})
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: SessionCookie, Value: token, Path: "/",
+		HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Secure: r.TLS != nil, Expires: expires, MaxAge: int(opts.SessionTTL.Seconds()),
+	})
+	writeJSON(w, http.StatusOK, loginResponse{
+		Admin:     adminDTO{ID: admin.ID, Email: admin.Email, DisplayName: admin.DisplayName, Role: admin.Role, TenantID: admin.TenantID},
+		ExpiresAt: expires.UTC().Format(time.RFC3339),
+	})
+}
+
+func handleLogout(w http.ResponseWriter, r *http.Request, opts Options) {
+	if cookie, err := r.Cookie(SessionCookie); err == nil && cookie.Value != "" {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		if err := opts.Auth.RevokeSession(ctx, auth.HashToken(cookie.Value)); err != nil {
+			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-out failed"})
+			return
+		}
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: SessionCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil,
+	})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// handleListDevices serves a tenant scope decided by the caller (session or config).
+func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, tenantID string, demo bool) {
 	q := r.URL.Query()
 	pageSize, err := parsePageSize(q.Get("page_size"))
 	if err != nil {
@@ -103,24 +254,24 @@ func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-
-	page, err := opts.Devices.ListDevices(ctx, opts.TenantID, filter, pageSize, q.Get("page_token"))
+	page, err := opts.Devices.ListDevices(ctx, tenantID, filter, pageSize, q.Get("page_token"))
 	if err != nil {
-		if errors.Is(err, store.ErrInvalidToken) {
+		switch {
+		case errors.Is(err, store.ErrInvalidToken):
 			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "page_token is not valid"})
-			return
-		}
-		if errors.Is(err, store.ErrInvalidTenant) {
-			// Misconfiguration is a server fault, but the fix is configuration, not retry.
+		case errors.Is(err, store.ErrInvalidTenant):
 			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "tenant scope is not configured correctly"})
-			return
+		default:
+			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "device listing failed"})
 		}
-		// Storage details are not exposed to clients.
-		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "device listing failed"})
 		return
 	}
-
-	out := listDevicesResponse{Devices: make([]deviceDTO, 0, len(page.Devices)), NextPageToken: page.NextToken, Mode: DemoModeValue}
+	out := listDevicesResponse{Devices: make([]deviceDTO, 0, len(page.Devices)), NextPageToken: page.NextToken}
+	if demo {
+		out.Mode = DemoModeValue
+		w.Header().Set(DemoModeHeader, DemoModeValue)
+		allowDevOrigin(w, r)
+	}
 	for _, d := range page.Devices {
 		dto := deviceDTO{
 			ID: d.ID, TenantID: d.TenantID, SiteID: d.SiteID, GroupID: d.GroupID, Name: d.Name,
@@ -137,30 +288,7 @@ func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options) {
 		}
 		out.Devices = append(out.Devices, dto)
 	}
-	w.Header().Set(DemoModeHeader, DemoModeValue)
-	allowDevOrigin(w, r)
 	writeJSON(w, http.StatusOK, out)
-}
-
-// allowDevOrigin echoes back a loopback development origin. It never permits credentials.
-func allowDevOrigin(w http.ResponseWriter, r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return true
-	}
-	u, err := url.Parse(origin)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
-		return false
-	}
-	host := u.Hostname()
-	if host != "localhost" && host != "127.0.0.1" {
-		return false
-	}
-	w.Header().Set("Access-Control-Allow-Origin", origin)
-	w.Header().Set("Access-Control-Allow-Methods", "GET, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-	w.Header().Set("Vary", "Origin")
-	return true
 }
 
 func parseFilter(siteID, groupID string) (store.Filter, error) {
@@ -186,6 +314,28 @@ func parsePageSize(raw string) (int, error) {
 		return maxPageSize, nil
 	}
 	return n, nil
+}
+
+// allowDevOrigin echoes back a loopback development origin. It never permits credentials.
+func allowDevOrigin(w http.ResponseWriter, r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	host := u.Hostname()
+	if host != "localhost" && host != "127.0.0.1" {
+		return false
+	}
+	w.Header().Set("Access-Control-Allow-Origin", origin)
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+	w.Header().Set("Access-Control-Allow-Credentials", "true")
+	w.Header().Set("Vary", "Origin")
+	return true
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

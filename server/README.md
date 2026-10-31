@@ -8,6 +8,25 @@ The Go process exposes **operational endpoints** plus an optional, clearly-label
 | `GET /readyz` | 503 | Ready only when the demo read API is enabled; still reports that authentication is missing. |
 | `GET /v1/devices` | **404** | Mounted only in demo mode (below). |
 
+## Authenticated read API (preferred)
+
+```powershell
+Get-Content migrations/0002_admin_auth.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
+Get-Content dev/app-role.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
+$env:CENDORYX_DATABASE_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
+$env:CENDORYX_SEED_ADMIN_PASSWORD="dev-password-change-me"
+go run ./cmd/seed                       # prints the admin email and current TOTP secret
+
+$env:CENDORYX_DATABASE_URL="postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
+$env:CENDORYX_AUTH_ENABLED="1"
+$env:CENDORYX_LISTEN_ADDR="127.0.0.1:18778"
+go run ./cmd/cendoryx
+```
+
+Sign in with password + TOTP (`go run ./cmd/totp -secret <BASE32>` prints the current code for development). The response sets an `HttpOnly`, `SameSite=Strict` session cookie; `GET /v1/devices` then uses the **session's** tenant. `POST /v1/auth/logout` revokes it.
+
+Guards: sessions last 8 h by default (`CENDORYX_SESSION_HOURS`), logins answer a single generic 401, and unknown roles are denied. There is **no rate limiting, lockout or account recovery** yet — keep it on loopback until those exist.
+
 ## Demo read API (development only)
 
 It is unauthenticated. It refuses to start unless every guard below is satisfied:

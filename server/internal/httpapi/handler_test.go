@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
@@ -202,5 +203,180 @@ func TestReadyReflectsStorePresence(t *testing.T) {
 	h.ServeHTTP(rr, httptest.NewRequest("GET", "/readyz", nil))
 	if rr.Code != 200 || !strings.Contains(rr.Body.String(), "authentication is not implemented") {
 		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+}
+
+type fakeAuth struct {
+	admin          store.Admin
+	adminErr       error
+	session        store.Session
+	sessionErr     error
+	created        map[string]bool
+	revoked        []string
+	createdExpires time.Time
+}
+
+func newFakeAuth(t *testing.T, password, secret, role string) *fakeAuth {
+	t.Helper()
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		t.Fatalf("hash: %v", err)
+	}
+	return &fakeAuth{
+		admin: store.Admin{ID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011",
+			Email: "owner@example.com", DisplayName: "Owner", PasswordHash: hash, TOTPSecret: secret, Role: role, Active: true},
+		created: map[string]bool{},
+	}
+}
+
+func (f *fakeAuth) FindAdminByEmail(ctx context.Context, email string) (store.Admin, error) {
+	if f.adminErr != nil {
+		return store.Admin{}, f.adminErr
+	}
+	if email != strings.ToLower(f.admin.Email) {
+		return store.Admin{}, store.ErrAdminNotFound
+	}
+	return f.admin, nil
+}
+
+func (f *fakeAuth) CreateSession(ctx context.Context, tenantID, adminID string, tokenHash []byte, expiresAt time.Time) error {
+	f.created[string(tokenHash)] = true
+	f.createdExpires = expiresAt
+	return nil
+}
+
+func (f *fakeAuth) LookupSession(ctx context.Context, tokenHash []byte) (store.Session, error) {
+	if f.sessionErr != nil {
+		return store.Session{}, f.sessionErr
+	}
+	if f.created[string(tokenHash)] {
+		return f.session, nil
+	}
+	return store.Session{}, store.ErrSessionInvalid
+}
+
+func (f *fakeAuth) RevokeSession(ctx context.Context, tokenHash []byte) error {
+	f.revoked = append(f.revoked, string(tokenHash))
+	delete(f.created, string(tokenHash))
+	return nil
+}
+
+func loginReq(t *testing.T, h http.Handler, email, password, code string) *httptest.ResponseRecorder {
+	t.Helper()
+	body, _ := json.Marshal(loginRequest{Email: email, Password: password, TOTPCode: code})
+	req := httptest.NewRequest("POST", "/v1/auth/login", strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	return rr
+}
+
+func TestLoginRequiresPasswordAndTOTP(t *testing.T) {
+	secret, _ := auth.NewTOTPSecret()
+	now := time.Unix(1_790_000_000, 0)
+	fa := newFakeAuth(t, "correct horse battery staple", secret, "owner")
+	h := New(Options{Auth: fa, Devices: &fakeReader{}, TenantID: "unused", Now: func() time.Time { return now }})
+	code, _ := auth.TOTPCode(secret, uint64(now.Unix()/30))
+
+	if rr := loginReq(t, h, "owner@example.com", "wrong password", code); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong password status = %d", rr.Code)
+	}
+	if rr := loginReq(t, h, "owner@example.com", "correct horse battery staple", "000000"); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong totp status = %d", rr.Code)
+	}
+	if rr := loginReq(t, h, "nobody@example.com", "correct horse battery staple", code); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("unknown email status = %d", rr.Code)
+	}
+
+	rr := loginReq(t, h, "OWNER@example.com", "correct horse battery staple", code)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("valid login status = %d body=%s", rr.Code, rr.Body.String())
+	}
+	cookies := rr.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != SessionCookie || !cookies[0].HttpOnly || cookies[0].SameSite != http.SameSiteStrictMode {
+		t.Fatalf("cookie flags = %+v", cookies)
+	}
+	if !fa.createdExpires.After(now) || fa.createdExpires.After(now.Add(9*time.Hour)) {
+		t.Fatalf("session expiry = %v (now %v)", fa.createdExpires, now)
+	}
+	var body loginResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || body.Admin.Role != "owner" {
+		t.Fatalf("body = %s", rr.Body.String())
+	}
+}
+
+func TestSessionGatesDevicesAndUsesSessionTenant(t *testing.T) {
+	secret, _ := auth.NewTOTPSecret()
+	now := time.Unix(1_790_000_000, 0)
+	fa := newFakeAuth(t, "correct horse battery staple", secret, "viewer")
+	fa.session = store.Session{AdminID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011",
+		Email: "owner@example.com", DisplayName: "Owner", Role: "viewer", ExpiresAt: now.Add(time.Hour)}
+	reader := &fakeReader{}
+	h := New(Options{Auth: fa, Devices: reader, TenantID: "config-tenant", Now: func() time.Time { return now }})
+
+	// No cookie
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest("GET", "/v1/devices", nil))
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous status = %d", rr.Code)
+	}
+
+	code, _ := auth.TOTPCode(secret, uint64(now.Unix()/30))
+	login := loginReq(t, h, "owner@example.com", "correct horse battery staple", code)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login = %d", login.Code)
+	}
+	sessCookie := login.Result().Cookies()[0]
+
+	req := httptest.NewRequest("GET", "/v1/devices?page_size=5", nil)
+	req.AddCookie(sessCookie)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("authorised status = %d body=%s", rr.Code, rr.Body.String())
+	}
+	if reader.gotTenant != fa.session.TenantID {
+		t.Fatalf("tenant used = %q, want session tenant", reader.gotTenant)
+	}
+	if rr.Header().Get(DemoModeHeader) != "" {
+		t.Fatalf("authenticated response must not claim demo mode")
+	}
+
+	// Logout revokes the session token.
+	lo := httptest.NewRequest("POST", "/v1/auth/logout", nil)
+	lo.AddCookie(sessCookie)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, lo)
+	if rr.Code != http.StatusNoContent || len(fa.revoked) != 1 {
+		t.Fatalf("logout status=%d revoked=%d", rr.Code, len(fa.revoked))
+	}
+}
+
+func TestRoleWithoutDevicesReadIsForbidden(t *testing.T) {
+	secret, _ := auth.NewTOTPSecret()
+	now := time.Unix(1_790_000_000, 0)
+	fa := newFakeAuth(t, "correct horse battery staple", secret, "awareness")
+	fa.admin.Role = "owner"
+	fa.session = store.Session{AdminID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011", Role: "unknown-role", ExpiresAt: now.Add(time.Hour)}
+	h := New(Options{Auth: fa, Devices: &fakeReader{}, TenantID: "t", Now: func() time.Time { return now }})
+	code, _ := auth.TOTPCode(secret, uint64(now.Unix()/30))
+	login := loginReq(t, h, "owner@example.com", "correct horse battery staple", code)
+	sessCookie := login.Result().Cookies()[0]
+	req := httptest.NewRequest("GET", "/v1/devices", nil)
+	req.AddCookie(sessCookie)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("unknown role status = %d", rr.Code)
+	}
+}
+
+func TestMeRequiresSession(t *testing.T) {
+	fa := newFakeAuth(t, "correct horse battery staple", "JBSWY3DPEHPK3PXP", "viewer")
+	h := New(Options{Auth: fa, Devices: &fakeReader{}, TenantID: "t"})
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest("GET", "/v1/auth/me", nil))
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d", rr.Code)
 	}
 }

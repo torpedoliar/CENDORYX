@@ -39,7 +39,7 @@ cendoryx/
 ```
 
 ## Backend (fondasi)
-`server/` belum siap produksi. Ada `/healthz`, `/readyz`, dan **API demo baca** `GET /v1/devices` yang hanya aktif dengan flag + bind loopback + tenant dari konfigurasi (tanpa autentikasi). Dashboard menampilkan data nyata bila dibuka dengan `?api=http://127.0.0.1:18777`. Lihat [ADR 0017](docs/decisions/0017-backend-foundation.md) dan [ADR 0018](docs/decisions/0018-first-vertical-slice.md).
+`server/` belum siap produksi. Ada `/healthz`, `/readyz`, dan **API demo baca** `GET /v1/devices` yang hanya aktif dengan flag + bind loopback + tenant dari konfigurasi (tanpa autentikasi). Ada juga mode **terautentikasi**: login password + TOTP, sesi server-side, dan RBAC; tenant diambil dari sesi, bukan dari klien (ADR 0019). Dashboard menampilkan data nyata bila dibuka dengan `?api=…` (masih memakai halaman login demo). Lihat [ADR 0017](docs/decisions/0017-backend-foundation.md) dan [ADR 0018](docs/decisions/0018-first-vertical-slice.md).
 
 ## Status
 **Fase D — Mockup Frontend.** Selesai: shell aplikasi, **Overview**, **Devices** (daftar & detail), **Custody Report**, **Kiosk Builder**, **Agent simulator** (Shift Login di perangkat), **Enrollment**, **Policies**, **Operators & Shifts**, **Apps**, **Rilis APK**, **Alerts**, **Settings**, **Web filter**, **Reports**, **Audit log**, dan demo **Login + 2FA** — 16 rute, semuanya frontend-only.

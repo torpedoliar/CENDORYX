@@ -23,7 +23,8 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 - ✅ Skema PostgreSQL tenant-safe (`server/migrations/0001_cendoryx_fase0.sql`): 13 tabel, composite FK ber-tenant, RLS FORCE fail-closed; teruji isolasi lintas tenant.
 - ✅ Fondasi proses Go: `/healthz` 200, `/readyz` 503, path produk 404, `go vet` + unit test lulus. Docker Compose dev Postgres.
 - ✅ **Irisan vertikal pertama**: `GET /v1/devices` (demo, loopback-only, tenant dari konfigurasi), store pgx ber-RLS, seed dev, role least-privilege, dan panel “Live read API” di halaman Devices (ADR 0018).
-- ⏳ Berikutnya: autentikasi admin (argon2id + TOTP) + otorisasi per operasi, lalu endpoint site/group agar UI tidak menampilkan UUID, setelah itu baru operasi tulis.
+- ✅ **Autentikasi admin**: argon2id + TOTP wajib, sesi server-side dengan cookie HttpOnly, tenant dari sesi, dan RBAC fail-closed (ADR 0019).
+- ⏳ Berikutnya: rate limiting/lockout & pemulihan akun, sambungkan layar login frontend ke `/v1/auth/*`, endpoint site/group agar UI tidak menampilkan UUID, lalu operasi tulis pertama.
 - ⏳ Setelah itu: audit log append-only, RBAC lima role, lalu CI (`buf lint`, `go test`, migrasi di Postgres target).
 
 ## Fase 1 — Android Core (MVP)

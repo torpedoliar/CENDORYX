@@ -20,3 +20,4 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0016: Alur admin akhir pada mockup frontend](0016-admin-screens.md)
 - [ADR 0017: Fondasi backend Fase 0 — kontrak, skema, dan proses yang belum siap produksi](0017-backend-foundation.md)
 - [ADR 0018: Irisan vertikal pertama — read API demo dan role aplikasi least-privilege](0018-first-vertical-slice.md)
+- [ADR 0019: Autentikasi admin — argon2id, TOTP, sesi server-side, dan RBAC](0019-admin-authentication.md)

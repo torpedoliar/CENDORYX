@@ -13,4 +13,6 @@ $$;
 
 GRANT USAGE ON SCHEMA public TO cendoryx_app;
 GRANT SELECT ON public.partner, public.tenant, public.site, public.device_group, public.device TO cendoryx_app;
+-- Authentication tables are not tenant-RLS protected (see migrations/0002_admin_auth.sql).
+GRANT SELECT, INSERT, UPDATE ON public.admin_user, public.admin_session TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;

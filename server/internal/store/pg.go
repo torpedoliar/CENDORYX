@@ -60,6 +60,9 @@ func decodeToken(token string) (int, error) {
 	return n, nil
 }
 
+// pgxErrNoRows keeps the sentinel import local to this package.
+var pgxErrNoRows = pgx.ErrNoRows
+
 const listDevicesSQL = `
 SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
        COALESCE(NULLIF(d.serial_number, ''), d.id::text) AS name,

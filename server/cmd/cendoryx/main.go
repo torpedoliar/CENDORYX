@@ -22,8 +22,8 @@ func main() {
 		os.Exit(2)
 	}
 
-	opts := httpapi.Options{}
-	if cfg.DemoReadAPI {
+	opts := httpapi.Options{SessionTTL: cfg.SessionTTL}
+	if cfg.AuthEnabled || cfg.DemoReadAPI {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		reader, err := store.Open(ctx, cfg.DatabaseURL)
 		cancel()
@@ -34,7 +34,12 @@ func main() {
 		defer reader.Close()
 		opts.Devices = reader
 		opts.TenantID = cfg.DemoTenantID
-		slog.Warn("DEMO READ API ENABLED: unauthenticated, loopback-only, single tenant", "tenant", cfg.DemoTenantID)
+		if cfg.AuthEnabled {
+			opts.Auth = reader
+			slog.Info("authenticated read API enabled; write operations are not implemented", "session_hours", cfg.SessionTTL.Hours())
+		} else {
+			slog.Warn("DEMO READ API ENABLED: unauthenticated, loopback-only, single tenant", "tenant", cfg.DemoTenantID)
+		}
 	}
 
 	server := &http.Server{

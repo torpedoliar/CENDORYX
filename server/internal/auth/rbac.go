@@ -1,0 +1,56 @@
+package auth
+
+// Role is an administrative role inside one tenant.
+type Role string
+
+const (
+	RoleOwner           Role = "owner"
+	RoleAdmin           Role = "admin"
+	RoleOperatorManager Role = "operator_manager"
+	RoleHelpdesk        Role = "helpdesk"
+	RoleViewer          Role = "viewer"
+)
+
+// Capability is a single permission checked at the operation boundary.
+type Capability string
+
+const (
+	CapDevicesRead   Capability = "devices.read"
+	CapDevicesManage Capability = "devices.manage"
+	CapPoliciesWrite Capability = "policies.write"
+	CapPeopleManage  Capability = "people.manage"
+	CapSettingsWrite Capability = "settings.write"
+	CapReportsRead   Capability = "reports.read"
+)
+
+// capabilities mirrors the approved role matrix (docs/glossary.md).
+var capabilities = map[Role]map[Capability]bool{
+	RoleOwner: {
+		CapDevicesRead: true, CapDevicesManage: true, CapPoliciesWrite: true,
+		CapPeopleManage: true, CapSettingsWrite: true, CapReportsRead: true,
+	},
+	RoleAdmin: {
+		CapDevicesRead: true, CapDevicesManage: true, CapPoliciesWrite: true,
+		CapPeopleManage: true, CapReportsRead: true,
+	},
+	RoleOperatorManager: {CapDevicesRead: true, CapPeopleManage: true, CapReportsRead: true},
+	RoleHelpdesk:        {CapDevicesRead: true, CapDevicesManage: true, CapReportsRead: true},
+	RoleViewer:          {CapDevicesRead: true, CapReportsRead: true},
+}
+
+// ParseRole validates a stored role value.
+func ParseRole(s string) (Role, bool) {
+	r := Role(s)
+	_, ok := capabilities[r]
+	return r, ok
+}
+
+// Can reports whether the role holds the capability.
+// Unknown roles and capabilities are denied (fail closed).
+func (r Role) Can(c Capability) bool {
+	granted, ok := capabilities[r]
+	if !ok {
+		return false
+	}
+	return granted[c]
+}

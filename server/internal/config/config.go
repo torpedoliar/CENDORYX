@@ -21,6 +21,8 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	DemoReadAPI     bool // opt-in, loopback-only, unauthenticated read API
 	DemoTenantID    string
+	AuthEnabled     bool // password + TOTP sessions
+	SessionTTL      time.Duration
 	DatabaseURL     string
 }
 
@@ -48,8 +50,26 @@ func Load() (Config, error) {
 		return Config{}, errors.New("listen port must be 1..65535")
 	}
 
+	c.AuthEnabled = os.Getenv("CENDORYX_AUTH_ENABLED") == "1"
+	c.SessionTTL = 8 * time.Hour
+	if v := os.Getenv("CENDORYX_SESSION_HOURS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 72 {
+			return Config{}, errors.New("CENDORYX_SESSION_HOURS must be an integer from 1 to 72")
+		}
+		c.SessionTTL = time.Duration(n) * time.Hour
+	}
+	c.DatabaseURL = strings.TrimSpace(os.Getenv("CENDORYX_DATABASE_URL"))
 	c.DemoReadAPI = os.Getenv("CENDORYX_DEMO_READ_API") == "1"
-	if !c.DemoReadAPI {
+
+	if !c.AuthEnabled && !c.DemoReadAPI {
+		return c, nil
+	}
+	if c.DatabaseURL == "" {
+		return Config{}, errors.New("CENDORYX_DATABASE_URL is required when the read API is enabled")
+	}
+	if c.AuthEnabled {
+		// Authenticated mode may bind any interface; TLS is terminated by the deployment.
 		return c, nil
 	}
 	if !isLoopback(host) {
@@ -58,10 +78,6 @@ func Load() (Config, error) {
 	c.DemoTenantID = strings.TrimSpace(os.Getenv("CENDORYX_DEMO_TENANT_ID"))
 	if !ids.IsUUID(c.DemoTenantID) {
 		return Config{}, errors.New("CENDORYX_DEMO_TENANT_ID must be a tenant UUID when the demo read API is enabled")
-	}
-	c.DatabaseURL = strings.TrimSpace(os.Getenv("CENDORYX_DATABASE_URL"))
-	if c.DatabaseURL == "" {
-		return Config{}, errors.New("CENDORYX_DATABASE_URL is required when the demo read API is enabled")
 	}
 	return c, nil
 }

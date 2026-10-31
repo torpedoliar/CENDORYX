@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -55,5 +57,40 @@ func main() {
 			log.Fatalf("device: %v", err)
 		}
 	}
+	// Demo administrator. Password comes from the environment; the TOTP secret is printed
+	// once so a developer can verify sign-in. Never ship this seed to production.
+	email := strings.ToLower(strings.TrimSpace(os.Getenv("CENDORYX_SEED_ADMIN_EMAIL")))
+	if email == "" {
+		email = "owner@sinarlogam.example"
+	}
+	password := os.Getenv("CENDORYX_SEED_ADMIN_PASSWORD")
+	if password == "" {
+		password = "dev-password-change-me"
+	}
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		log.Fatalf("admin password: %v", err)
+	}
+	secret := os.Getenv("CENDORYX_SEED_ADMIN_TOTP_SECRET")
+	if secret == "" {
+		secret, err = auth.NewTOTPSecret()
+		if err != nil {
+			log.Fatalf("totp secret: %v", err)
+		}
+	}
+	const adminID = "00000000-0000-0000-0000-0000000000a1"
+	_, err = conn.Exec(ctx, `INSERT INTO admin_user (id, tenant_id, email, display_name, password_hash, totp_secret, role)
+	 VALUES ($1,$2,$3,$4,$5,$6,'owner')
+	 ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, password_hash = EXCLUDED.password_hash, totp_secret = EXCLUDED.totp_secret`,
+		adminID, tenantID, email, "Rizky Yohanes", hash, secret)
+	if err != nil {
+		log.Fatalf("admin: %v", err)
+	}
+	code, err := auth.TOTPCode(secret, uint64(time.Now().Unix()/30))
+	if err != nil {
+		log.Fatalf("totp code: %v", err)
+	}
 	log.Printf("seeded tenant %s with 5 devices", tenantID)
+	log.Printf("demo admin: %s (password from CENDORYX_SEED_ADMIN_PASSWORD)", email)
+	log.Printf("totp secret: %s  current code: %s  (dev only — rotate before any shared use)", secret, code)
 }
