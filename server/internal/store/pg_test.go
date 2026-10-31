@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Integration test: requires CENDORYX_TEST_DATABASE_URL pointing at a migrated database
@@ -140,7 +142,7 @@ func TestLoginThrottleLifecycleWithLeastPrivilegeRole(t *testing.T) {
 	key := auth.EmailKey(fmt.Sprintf("throttle-test-%d@example.com", time.Now().UnixNano()))
 	defer func() { _ = p.ClearLoginFailures(context.Background(), key) }()
 
-	state, err := p.LoginThrottle(ctx, key)
+	state, err := p.LoginThrottleState(ctx, key)
 	if err != nil || state.Failures != 0 || state.LockedUntil != nil {
 		t.Fatalf("empty throttle = %+v, %v", state, err)
 	}
@@ -160,7 +162,7 @@ func TestLoginThrottleLifecycleWithLeastPrivilegeRole(t *testing.T) {
 			t.Fatalf("lock until %v: %v", until, err)
 		}
 	}
-	state, err = p.LoginThrottle(ctx, key)
+	state, err = p.LoginThrottleState(ctx, key)
 	if err != nil {
 		t.Fatalf("read throttle: %v", err)
 	}
@@ -177,16 +179,18 @@ func TestLoginThrottleLifecycleWithLeastPrivilegeRole(t *testing.T) {
 	if err := p.ClearLoginFailures(ctx, key); err != nil {
 		t.Fatalf("clear: %v", err)
 	}
-	state, err = p.LoginThrottle(ctx, key)
+	state, err = p.LoginThrottleState(ctx, key)
 	if err != nil || state.Failures != 0 {
 		t.Fatalf("throttle after clear = %+v, %v", state, err)
 	}
 }
 
-// Migration 0004 makes the stored address the identity. A row that is not already
-// lowercase ASCII must be rejected here rather than silently becoming unreachable at
-// sign-in, and the lookup must then be exact.
-func TestAdminEmailIsStoredNormalised(t *testing.T) {
+// Migration 0004 makes the stored address the identity. Two layers are checked: the
+// constraint exists and says what ADR 0021 claims (readable by the runtime role), and
+// — when a migrator URL is supplied — writes that violate it are actually rejected with
+// check_violation. Asserting "some error" would also pass on a permission error, which
+// would prove nothing.
+func TestAdminEmailConstraintIsEnforced(t *testing.T) {
 	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("CENDORYX_TEST_DATABASE_URL not set")
@@ -199,12 +203,15 @@ func TestAdminEmailIsStoredNormalised(t *testing.T) {
 	}
 	defer p.Close()
 
-	const tenant = "00000000-0000-0000-0000-000000000011"
-	for _, email := range []string{"Owner@Example.com", " owner@example.com", "josé@example.com", "owner@example"} {
-		_, err := p.pool.Exec(ctx, `INSERT INTO admin_user (id, tenant_id, email, display_name, password_hash, totp_secret, role)
-			VALUES (gen_random_uuid(), $1, $2, 'probe', 'x', 'x', 'viewer')`, tenant, email)
-		if err == nil {
-			t.Fatalf("database accepted the non-normalised address %q", email)
+	var definition string
+	err = p.pool.QueryRow(ctx, `SELECT pg_get_constraintdef(oid) FROM pg_constraint
+		WHERE conname = 'admin_user_email_normalised'`).Scan(&definition)
+	if err != nil {
+		t.Fatalf("constraint definition (is migration 0004 applied?): %v", err)
+	}
+	for _, want := range []string{"email = lower(email)", "^[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}"} {
+		if !strings.Contains(definition, want) {
+			t.Fatalf("constraint does not contain %q: %s", want, definition)
 		}
 	}
 
@@ -217,5 +224,75 @@ func TestAdminEmailIsStoredNormalised(t *testing.T) {
 	}
 	if admin.Email != "owner@sinarlogam.example" {
 		t.Fatalf("email = %q", admin.Email)
+	}
+
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if migrator == "" {
+		t.Skip("set CENDORYX_TEST_MIGRATOR_URL to prove the constraint rejects writes")
+	}
+	m, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer m.Close()
+	const tenant = "00000000-0000-0000-0000-000000000011"
+	for _, email := range []string{"Owner@Example.com", " owner@example.com", "josé@example.com", "owner@example"} {
+		_, err := m.pool.Exec(ctx, `INSERT INTO admin_user (id, tenant_id, email, display_name, password_hash, totp_secret, role)
+			VALUES (gen_random_uuid(), $1, $2, 'probe', 'x', 'x', 'viewer')`, tenant, email)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "23514" || pgErr.ConstraintName != "admin_user_email_normalised" {
+			t.Fatalf("%q: err = %v, want check_violation on admin_user_email_normalised", email, err)
+		}
+	}
+}
+
+// CreateSession sweeps throttle rows nobody has touched for a day, and the sweep shares
+// the sign-in write path — so a missing grant breaks sign-in. This pins the sweep and
+// the fresh row that must survive it.
+func TestSessionCreationPurgesStaleThrottleRows(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("CENDORYX_TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	p, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer p.Close()
+
+	admin, err := p.FindAdminByEmail(ctx, "owner@sinarlogam.example")
+	if err != nil {
+		t.Fatalf("find admin (run cmd/seed first): %v", err)
+	}
+
+	stamp := time.Now().UnixNano()
+	stale := auth.EmailKey(fmt.Sprintf("stale-%d@example.com", stamp))
+	fresh := auth.EmailKey(fmt.Sprintf("fresh-%d@example.com", stamp))
+	if _, err := p.pool.Exec(ctx, `INSERT INTO login_throttle (key, failures, first_failure_at, last_failure_at)
+		VALUES ($1, 1, now() - interval '30 hours', now() - interval '25 hours')`, stale); err != nil {
+		t.Fatalf("seed stale row: %v", err)
+	}
+	if _, err := p.pool.Exec(ctx, `INSERT INTO login_throttle (key, failures, first_failure_at, last_failure_at)
+		VALUES ($1, 1, now(), now())`, fresh); err != nil {
+		t.Fatalf("seed fresh row: %v", err)
+	}
+	defer func() { _ = p.ClearLoginFailures(context.Background(), fresh) }()
+
+	_, hash, err := auth.NewSessionToken()
+	if err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	if err := p.CreateSession(ctx, admin.TenantID, admin.ID, hash, time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	defer func() { _ = p.RevokeSession(context.Background(), hash) }()
+
+	if state, err := p.LoginThrottleState(ctx, stale); err != nil || state.Failures != 0 {
+		t.Fatalf("stale row survived the sweep: %+v, %v", state, err)
+	}
+	if state, err := p.LoginThrottleState(ctx, fresh); err != nil || state.Failures != 1 {
+		t.Fatalf("fresh row was swept: %+v, %v", state, err)
 	}
 }

@@ -394,3 +394,34 @@ func TestClientIPOverrideDrivesTheBudget(t *testing.T) {
 		t.Fatalf("other client status = %d, want its own budget", code)
 	}
 }
+
+// A fault on our side must not spend the caller's budget, or an outage would leave every
+// client throttled once the service recovers.
+func TestServerFaultRefundsTheClientBudget(t *testing.T) {
+	h := newThrottleHarness(t, ratelimit.New(2, 1))
+	h.auth.throttleErr = errors.New("database is down")
+	for i := 1; i <= 2; i++ {
+		if rr := h.login(t, "10.0.15.1", "owner@example.com", "wrong", h.code); rr.Code != http.StatusInternalServerError {
+			t.Fatalf("attempt %d status = %d, want 500", i, rr.Code)
+		}
+	}
+	h.auth.throttleErr = nil
+	// Both charges were refunded, so the next attempt still reaches the credentials.
+	if rr := h.login(t, "10.0.15.1", "owner@example.com", "wrong", h.code); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("after recovery status = %d, want 401 (budget was drained by 500s)", rr.Code)
+	}
+}
+
+// A client error is not refunded: malformed bodies and wrong passwords must cost.
+func TestClientErrorsStayCharged(t *testing.T) {
+	h := newThrottleHarness(t, ratelimit.New(2, 1))
+	if rr := h.login(t, "10.0.16.1", "owner@example.com", "wrong", h.code); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("first status = %d", rr.Code)
+	}
+	if rr := h.login(t, "10.0.16.1", "nobody@example.com", "wrong", h.code); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("second status = %d", rr.Code)
+	}
+	if rr := h.login(t, "10.0.16.1", "third@example.com", "wrong", h.code); rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("third status = %d, want 429 once the burst is spent", rr.Code)
+	}
+}

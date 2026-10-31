@@ -14,7 +14,11 @@ $$;
 GRANT USAGE ON SCHEMA public TO cendoryx_app;
 GRANT SELECT ON public.partner, public.tenant, public.site, public.device_group, public.device TO cendoryx_app;
 -- Authentication tables are not tenant-RLS protected (see migrations/0002_admin_auth.sql).
-GRANT SELECT, INSERT, UPDATE ON public.admin_user TO cendoryx_app;
+-- The service only reads credentials. Creating or editing an admin is a privileged task
+-- (cmd/seed today, an audited invitation path later), so the runtime role gets no write
+-- grant here; the REVOKE keeps re-running this file convergent.
+REVOKE INSERT, UPDATE, DELETE ON public.admin_user FROM cendoryx_app;
+GRANT SELECT ON public.admin_user TO cendoryx_app;
 -- DELETE is limited to expired/revoked sessions (housekeeping on sign-in).
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.admin_session TO cendoryx_app;
 -- Sign-in throttling (migrations/0003_login_throttle.sql): read and rewrite one row

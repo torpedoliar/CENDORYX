@@ -66,6 +66,9 @@ func main() {
 	server := &http.Server{
 		Addr: cfg.ListenAddr, Handler: httpapi.New(opts), ReadHeaderTimeout: cfg.ReadTimeout,
 		ReadTimeout: cfg.ReadTimeout, WriteTimeout: cfg.WriteTimeout,
+		// Headers here are tiny (a session cookie and, behind a proxy, one forwarded
+		// address). 32 KiB keeps a hostile header block from becoming a large map key.
+		MaxHeaderBytes: 32 << 10,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

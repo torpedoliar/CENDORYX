@@ -53,7 +53,7 @@ type AuthStore interface {
 	CreateSession(ctx context.Context, tenantID, adminID string, tokenHash []byte, expiresAt time.Time) error
 	LookupSession(ctx context.Context, tokenHash []byte) (Session, error)
 	RevokeSession(ctx context.Context, tokenHash []byte) error
-	LoginThrottle(ctx context.Context, key []byte) (LoginThrottle, error)
+	LoginThrottleState(ctx context.Context, key []byte) (LoginThrottle, error)
 	RecordLoginFailure(ctx context.Context, key []byte, now time.Time, window time.Duration) (LoginThrottle, error)
 	LockLogin(ctx context.Context, key []byte, until time.Time) error
 	ClearLoginFailures(ctx context.Context, key []byte) error
@@ -121,7 +121,7 @@ func (p *PG) RevokeSession(ctx context.Context, tokenHash []byte) error {
 	return nil
 }
 
-func (p *PG) LoginThrottle(ctx context.Context, key []byte) (LoginThrottle, error) {
+func (p *PG) LoginThrottleState(ctx context.Context, key []byte) (LoginThrottle, error) {
 	var t LoginThrottle
 	err := p.pool.QueryRow(ctx, "SELECT failures, locked_until FROM login_throttle WHERE key = $1", key).Scan(&t.Failures, &t.LockedUntil)
 	if errors.Is(err, pgxErrNoRows) {

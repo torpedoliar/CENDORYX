@@ -14,7 +14,10 @@ $ErrorActionPreference = "Stop"
 $base = "http://127.0.0.1:18778"
 $email = "owner@sinarlogam.example"
 $password = "dev-password-change-me"
-$secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"
+# The TOTP secret belongs to the seeded admin. Override it with the same variable the
+# seed accepts, so the script keeps working after a re-seed with another secret.
+$secret = $env:CENDORYX_SEED_ADMIN_TOTP_SECRET
+if (-not $secret) { $secret = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP" }
 $script:failures = 0
 
 if ((((docker compose ps --format "{{.Status}}") -join " ") -notmatch "healthy")) {

@@ -279,7 +279,7 @@ func (f *fakeAuth) RevokeSession(ctx context.Context, tokenHash []byte) error {
 	return nil
 }
 
-func (f *fakeAuth) LoginThrottle(ctx context.Context, key []byte) (store.LoginThrottle, error) {
+func (f *fakeAuth) LoginThrottleState(ctx context.Context, key []byte) (store.LoginThrottle, error) {
 	f.lookups++
 	if f.throttleErr != nil {
 		return store.LoginThrottle{}, f.throttleErr

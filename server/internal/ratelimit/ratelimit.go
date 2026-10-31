@@ -1,8 +1,8 @@
-// Package ratelimit bounds repeated failed sign-ins from one client.
+// Package ratelimit bounds repeated sign-in attempts from one client.
 //
-// The limiter counts failures only: a correct sign-in after a typo is never
-// penalised, and an office behind one NAT address is not locked out by its own
-// users typing their passwords wrong.
+// Every attempt is charged and a successful sign-in clears the bucket, so a person who
+// mistypes once keeps a clean budget, and an office behind one NAT address is not locked
+// out by its own users' typos.
 package ratelimit
 
 import (
@@ -10,15 +10,15 @@ import (
 	"time"
 )
 
-// MaxKeys bounds memory when keys come from attacker-controlled data, for example
-// when a trusted proxy forwards X-Forwarded-For. Reaching it evicts idle buckets.
+// MaxKeys bounds how many buckets are kept. Together with the caller's duty to pass a
+// short, validated key (an IP address, not a raw header) this bounds memory.
 const MaxKeys = 4096
 
 // Limiter is a token bucket per key. It is safe for concurrent use.
 //
-// State lives in this process only, so each replica keeps its own budget and a
-// restart forgets it. That is acceptable for brute-force slowing, not for an
-// exact global quota (see ADR 0020).
+// State lives in this process only, so each replica keeps its own budget and a restart
+// forgets it. That is acceptable for slowing brute force, not for an exact global quota
+// (see ADR 0020).
 type Limiter struct {
 	mu        sync.Mutex
 	buckets   map[string]*bucket
@@ -33,9 +33,9 @@ type bucket struct {
 	last   time.Time
 }
 
-// New returns a limiter that tolerates burst failures at once and refills at
-// perMinute. Values below 1 are raised to 1 so a misconfiguration cannot block
-// every sign-in.
+// New returns a limiter that tolerates burst attempts at once and refills at
+// perMinute. Values below 1 are raised to 1 so a misconfiguration cannot block every
+// sign-in.
 func New(burst int, perMinute float64) *Limiter {
 	if burst < 1 {
 		burst = 1
@@ -52,30 +52,36 @@ func New(burst int, perMinute float64) *Limiter {
 	}
 }
 
-// Allowed reports whether key may make another attempt and, when it may not, how
-// long until it can. It does not spend budget: only a rejection costs a token.
-func (l *Limiter) Allowed(key string) (bool, time.Duration) {
+// Take charges one attempt and reports whether it may proceed, plus how long to wait
+// when it may not. Checking and charging happen under the same lock: two requests can
+// no longer both read the last token and pass.
+func (l *Limiter) Take(key string) (bool, time.Duration) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	b := l.refill(key)
 	if b.tokens >= 1 {
+		b.tokens--
 		return true, 0
 	}
 	seconds := (1 - b.tokens) / l.perSecond
 	return false, time.Duration(seconds * float64(time.Second))
 }
 
-// Spend charges one rejection against key.
-func (l *Limiter) Spend(key string) {
+// Refund returns one charged attempt after a fault on our side. Only 5xx paths call it:
+// a client error stays charged, and an outage must not drain every client's budget.
+func (l *Limiter) Refund(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	b := l.refill(key)
-	if b.tokens--; b.tokens < 0 {
-		b.tokens = 0
+	b, ok := l.buckets[key]
+	if !ok {
+		return
+	}
+	if b.tokens++; b.tokens > l.capacity {
+		b.tokens = l.capacity
 	}
 }
 
-// Clear forgets key, so a successful sign-in leaves no trace.
+// Clear forgets key. A successful sign-in calls it so the next attempt starts clean.
 func (l *Limiter) Clear(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -89,8 +95,8 @@ func (l *Limiter) Keys() int {
 	return len(l.buckets)
 }
 
-// refill returns the bucket for key, creating it full and refilling it since the
-// last touch. Callers must hold the mutex.
+// refill returns the bucket for key, creating it full and refilling it since the last
+// touch. Callers must hold the mutex.
 func (l *Limiter) refill(key string) *bucket {
 	now := l.now()
 	b, ok := l.buckets[key]
@@ -112,9 +118,8 @@ func (l *Limiter) refill(key string) *bucket {
 	return b
 }
 
-// evictLocked frees one slot: first buckets that have refilled (they hold no
-// memory of a failure), then the least recently touched one. Callers must hold the
-// mutex.
+// evictLocked frees one slot: first buckets that have refilled (they hold no memory of
+// an attempt), then the least recently touched one. Callers must hold the mutex.
 func (l *Limiter) evictLocked() {
 	for k, b := range l.buckets {
 		if b.tokens >= l.capacity {
