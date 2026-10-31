@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { AlertTriangle, Check, Download, FileSpreadsheet, Moon, Search, Sun, Sunset, Upload, UserPlus, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
+import { AssetTag, Badge, Button, Card, Led, Segmented, cx } from '../../components/ui'
 import { FilterSelect, PageHeader } from '../../components/ui2'
 import { FormRow, Modal, inputCls } from '../../components/Modal'
 import { deviceCustody, devices, operators as seedOps, sites, siteById, type Operator, type SiteId } from '../../mock/data'
@@ -255,7 +255,7 @@ function ShiftsTab() {
             {defs.map((d) => {
               let a = toMin(d.start), b = toMin(d.end); if (b <= a) b += 1440
               const segs = b > 1440 ? [[a, 1440], [0, b - 1440]] : [[a, b]]
-              return segs.map(([x, y], i) => <div key={d.no + '-' + i} className={cx('absolute inset-y-1.5 flex items-center justify-center rounded-[3px] text-[11px] font-bold', BG[d.no], d.no === 2 ? 'text-[#1A1C1E]' : 'text-white')} style={{ left: (x / 1440) * 100 + '%', width: ((y - x) / 1440) * 100 + '%' }}>{y - x > 120 ? t('shell.shift', { n: d.no }) : ''}</div>)
+              return segs.map(([x, y], i) => <div key={d.no + '-' + i} className={cx('absolute inset-y-1.5 flex items-center justify-center rounded-[3px] text-[11px] font-bold', BG[d.no], d.no === 2 ? 'text-on-safety' : 'text-white')} style={{ left: (x / 1440) * 100 + '%', width: ((y - x) / 1440) * 100 + '%' }}>{y - x > 120 ? t('shell.shift', { n: d.no }) : ''}</div>)
             })}
             {cov.gaps.map(([a, b]) => <div key={'g' + a} className="hazard absolute inset-y-0 opacity-80" style={{ left: (a / 1440) * 100 + '%', width: ((b - a) / 1440) * 100 + '%' }} />)}
           </div>
@@ -271,7 +271,7 @@ function ShiftsTab() {
               let len = toMin(d.end) - toMin(d.start); if (len <= 0) len += 1440
               return (
                 <div key={d.no} className="flex flex-wrap items-center gap-3 px-4 py-3">
-                  <span className={cx('flex size-8 items-center justify-center rounded-[6px]', BG[d.no], d.no === 2 ? 'text-[#1A1C1E]' : 'text-white')}><I className="size-4" /></span>
+                  <span className={cx('flex size-8 items-center justify-center rounded-[6px]', BG[d.no], d.no === 2 ? 'text-on-safety' : 'text-white')}><I className="size-4" /></span>
                   <span className="w-20 font-semibold">{t('shell.shift', { n: d.no })}</span>
                   <label className="flex items-center gap-2 text-[13px]"><span className="label-mech">{t('ops.shifts.start')}</span><input type="time" value={d.start} onChange={(e) => setDef(i, 'start', e.target.value)} className="h-9 rounded-ctl border border-line-strong bg-surface px-2 font-mono" /></label>
                   <label className="flex items-center gap-2 text-[13px]"><span className="label-mech">{t('ops.shifts.end')}</span><input type="time" value={d.end} onChange={(e) => setDef(i, 'end', e.target.value)} className="h-9 rounded-ctl border border-line-strong bg-surface px-2 font-mono" /></label>
@@ -306,5 +306,3 @@ function RuleRow({ label, hint, children }: { label: string; hint?: string; chil
     </div>
   )
 }
-void MechLabel
-void Card

@@ -11,14 +11,16 @@ Hal-hal yang belum diputuskan. Hapus dari daftar setelah dibuat ADR / masuk doku
 6. ~~Legal~~ → ditangani pemilik.
 7. Identitas visual → **menyusul.** Arah visual sudah final (design system v1.0); yang belum: logo final, favicon, ikon aplikasi agent.
 
-## B. Desain teknis (akan diusulkan)
-1. **Alur enrollment detail:** isi QR, cara agent menemukan server (Cloud vs LAN on-prem), re-enrollment setelah wipe.
-2. **Model Policy:** pewarisan Tenant → Group → Device, resolusi konflik, versioning, status compliance.
-3. **Identitas & keamanan perangkat:** sertifikat per Device (mTLS), certificate pinning, perlindungan agar agent tidak bisa di-uninstall / dimatikan.
-4. **Kunci signing APK agent:** WAJIB dijaga & dibackup — jika hilang, agent Device Owner tidak bisa diupdate tanpa factory reset semua perangkat.
-5. **Update agent:** self-update bertahap (staged rollout), kompatibilitas versi agent ↔ server.
-6. **Perilaku offline:** antrian Command (TTL), outbox event di agent, sinkronisasi ulang.
-7. **Operasional on-prem:** backup/restore, upgrade, monitoring, spesifikasi minimum.
+## B. Desain teknis
+1. ~~Alur enrollment detail~~ → kontrak token + payload provisioning ada (ADR 0014, 0017). Re-enrollment setelah wipe belum diputuskan.
+2. ~~Model Policy~~ → draft/publish + revision token (proto v1, ADR 0014/0017). **Belum diputuskan:** pewarisan Tenant → Group → Device dan resolusi konflik.
+3. **Identitas & keamanan perangkat:** sertifikat per Device (mTLS), certificate pinning, perlindungan agar agent tidak bisa di-uninstall — **belum dirancang**.
+4. **Kunci signing APK agent:** wajib dijaga & dibackup (kehilangan = factory reset massal).
+5. ~~Update agent~~ → kanal Pilot/Stabil dan rollout bertahap (ADR 0015); mekanisme self-update agent belum dirancang.
+6. ~~Perilaku offline~~ → idempotency key pada command & `client_event_id` pada shift session (skema 0001). TTL antrian dan outbox agent belum diputuskan.
+7. **Operasional on-prem:** backup/restore, upgrade, monitoring, spesifikasi minimum — **belum dirancang**.
+8. **Autentikasi admin:** pilihan TOTP vs WebAuthn, kebijakan sesi, dan pemulihan akun — **belum diputuskan**.
+9. **Bootstrap tenant:** jalur istimewa teraudit untuk membuat Partner/Tenant pertama (ADR 0017) — perlu CLI/runbook.
 
 ## C. Desain (diputuskan 2026-10-30, ADR 0013)
 1. ~~Peta site~~ → **peta geografis** (MapLibre; on-prem offline memakai PMTiles Indonesia).

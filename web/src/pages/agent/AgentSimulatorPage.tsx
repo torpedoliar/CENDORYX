@@ -5,11 +5,11 @@ import { ArrowRight, CircleAlert, CircleCheck, RotateCcw, ScanLine, ShieldX, Use
 import { useTranslation } from 'react-i18next'
 import { AssetTag, Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
-import { NOW, devices, groupById, operators, shiftAt, siteById, tenant, type Device, type Operator } from '../../mock/data'
+import { NOW, devices, groupById, operators, shiftAt, siteById, tenant, type Operator } from '../../mock/data'
 import { fmtTime } from '../../lib/format'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
-import { DeviceFrame, KioskPreview, SystemBar } from '../kiosk/KioskPreview'
+import { DeviceFrame, KioskPreview, SystemBar, WALL } from '../kiosk/KioskPreview'
 import { kioskProfiles } from '../kiosk/kioskModel'
 import { EndShiftSheet, EndedScreen, ErrorScreen, LoginScreen, SuccessScreen } from './AgentScreens'
 
@@ -190,7 +190,7 @@ export function AgentSimulatorPage() {
               </AnimatePresence>
             </div>
           ) : (
-            <DeviceFrame tablet={false} bg="#F6F5F2" ink="#1A1C1E" onTrigger={trigger}>
+            <DeviceFrame tablet={false} bg={WALL.paper.bg} ink={WALL.paper.ink} onTrigger={trigger}>
               <SystemBar offline={offline} />
               <div className="relative min-h-0 flex-1">
                 <AnimatePresence mode="wait" initial={false}>
@@ -257,4 +257,3 @@ function Check({ label, on, onChange }: { label: string; on: boolean; onChange: 
   )
 }
 
-void ({} as Device)

@@ -205,17 +205,27 @@ export const id: Shape<typeof en> = {
     "page": "Halaman {{current}} dari {{total}}",
     "previous": "Sebelumnya",
     "next": "Berikutnya",
-    "status": { "open": "Terbuka", "acknowledged": "Dikonfirmasi", "snoozed": "Ditunda" },
-    "action": { "acknowledged": "Dikonfirmasi secara lokal", "snoozed": "Ditunda secara lokal" },
+    "status": {
+      "open": "Terbuka",
+      "acknowledged": "Dikonfirmasi",
+      "snoozed": "Ditunda"
+    },
+    "action": {
+      "acknowledged": "Dikonfirmasi secara lokal",
+      "snoozed": "Ditunda secara lokal"
+    },
     "type": {
-      "offline": "Perangkat offline", "low_battery": "Baterai lemah", "storage_low": "Penyimpanan hampir penuh",
-      "outdated_agent": "Agent versi lama", "v_devOptions": "Opsi developer aktif",
-      "v_unapprovedApp": "Aplikasi tidak diizinkan terpasang", "v_usbDebug": "USB debugging aktif"
+      "offline": "Perangkat offline",
+      "low_battery": "Baterai lemah",
+      "storage_low": "Penyimpanan hampir penuh",
+      "outdated_agent": "Agent versi lama",
+      "v_devOptions": "Opsi developer aktif",
+      "v_unapprovedApp": "Aplikasi tidak diizinkan terpasang",
+      "v_usbDebug": "USB debugging aktif"
     }
   },
   "app": {
-    "tagline": "Control with Confidence",
-    "mockup": "Mockup · data contoh"
+    "tagline": "Control with Confidence"
   },
   "nav": {
     "monitor": "Pantau",
@@ -287,7 +297,7 @@ export const id: Shape<typeof en> = {
   "mode": {
     "dedicated": "Dedicated",
     "shared_login": "Bergantian · Login",
-    "shared_anon": "Bergantian · Anonim"
+    "shared_anonymous": "Bergantian · Anonim"
   },
   "time": {
     "now": "baru saja"
@@ -431,7 +441,13 @@ export const id: Shape<typeof en> = {
     "retireBtn": "Pensiunkan",
     "lastHolder": "Pemegang terakhir",
     "notFound": "Perangkat tidak ditemukan",
-    "policyPending": "v{{v}} menunggu · perangkat masih v{{applied}}"
+    "policyPending": "v{{v}} menunggu · perangkat masih v{{applied}}",
+    "cmdCol": {
+      "type": "Perintah",
+      "status": "Status",
+      "time": "Waktu",
+      "by": "Oleh"
+    }
   },
   "rule": {
     "kiosk_multi": "Kiosk — {{apps}} aplikasi",

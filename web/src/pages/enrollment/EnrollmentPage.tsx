@@ -3,14 +3,14 @@ import { Link } from '@tanstack/react-router'
 import { AnimatePresence, motion } from 'motion/react'
 import { Ban, Copy, Download, Info, Lock, Plus, Printer, Server, ShieldAlert, Smartphone, Wifi } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
+import { AssetTag, Button, Card, Led, MechLabel, cx } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { QrCode } from '../../components/QrCode'
 import { FormRow, Modal, inputCls } from '../../components/Modal'
 import { NOW, groupById, groups, siteById } from '../../mock/data'
 import { DAY } from '../../mock/time'
 import { enrollServer, qrPayload, recentEnrolled, tokenStatus, tokens as seed, type Token, type TokenStatus } from '../../mock/admin'
-import { fmtAgo, fmtDate, fmtNum } from '../../lib/format'
+import { fmtAgo, fmtNum } from '../../lib/format'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
 import { latestAgent, useReleases } from '../../app/releases'
@@ -229,5 +229,3 @@ function NewToken({ open, onClose, onCreate }: { open: boolean; onClose: () => v
   )
 }
 
-void fmtDate
-void Badge

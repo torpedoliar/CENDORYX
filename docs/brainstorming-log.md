@@ -145,4 +145,6 @@ Lihat [open-questions.md](open-questions.md): desain teknis backend/agent (keama
 | [dev-environment.md](dev-environment.md) | Tool & perangkat uji |
 
 ## Langkah berikutnya
-**Fase D:** review Login + 2FA, Alerts, Settings; lanjut desain kontrak backend atau layar prioritas 3. Backend/agent dibangun kemudian agar autentikasi, notifikasi, upload, dan pembaruan benar-benar berjalan.
+Mockup frontend dan fondasi backend sudah ada. Urutan kerja berikutnya: **autentikasi admin + middleware tenant**, lalu **satu endpoint baca nyata (`devices`)** dengan sqlc, dan menyambungkan halaman Devices/Overview ke API. Setelah itu barulah mutasi (policy publish, enrollment token), audit log, agent Android, dan CI.
+
+Lihat [roadmap](roadmap.md) dan [audit 2026-10-31](audits/2026-10-31-audit.md).

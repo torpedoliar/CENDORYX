@@ -160,7 +160,7 @@ export function DevicesPage() {
               initial={{ y: 64, opacity: 0 }} animate={{ y: 0, opacity: 1 }} exit={{ y: 64, opacity: 0 }} transition={{ duration: dur.quick, ease: snap }}
               className="absolute inset-x-4 bottom-3 z-20 flex items-center gap-3 rounded-card bg-graphite px-4 py-2 text-on-graphite shadow-[0_10px_30px_rgba(0,0,0,.22)]"
             >
-              <span className="font-display text-[24px] leading-none font-semibold text-safety tnum dark:text-[#8A5A00]">{fmtNum(sel.size)}</span>
+              <span className="font-display text-[24px] leading-none font-semibold text-accent-on-graphite tnum">{fmtNum(sel.size)}</span>
               <span className="text-[14px] opacity-80">{t('devices.selected')}</span>
               <div className="ml-auto flex gap-1">
                 {([[Lock, 'lock'], [RotateCcw, 'reboot'], [MessageSquare, 'message'], [PackagePlus, 'install'], [FolderInput, 'move']] as const).map(([Icon, k]) => (
@@ -213,7 +213,7 @@ function Row({ d, h, top, on, onToggle, onOpen, compact }: { d: Device; h: numbe
       </div>
       <div className="flex min-w-0 items-center gap-2 px-3">
         {holder ? (<><span className="truncate">{holder.name}</span>{!compact && <span className="font-mono text-[12px] text-ink-3">{holder.emp}</span>}</>)
-          : d.mode === 'shared_anon' ? <span className="truncate text-ink-3">{t('devices.anonymous')}</span>
+          : d.mode === 'shared_anonymous' ? <span className="truncate text-ink-3">{t('devices.anonymous')}</span>
           : <span className="text-ink-3">{t('devices.unassigned')}</span>}
       </div>
       <div className="min-w-0 truncate px-3 text-ink-2">

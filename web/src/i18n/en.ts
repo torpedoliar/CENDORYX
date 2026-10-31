@@ -202,17 +202,27 @@ export const en = {
     "page": "Page {{current}} of {{total}}",
     "previous": "Previous",
     "next": "Next",
-    "status": { "open": "Open", "acknowledged": "Acknowledged", "snoozed": "Snoozed" },
-    "action": { "acknowledged": "Acknowledged locally", "snoozed": "Snoozed locally" },
+    "status": {
+      "open": "Open",
+      "acknowledged": "Acknowledged",
+      "snoozed": "Snoozed"
+    },
+    "action": {
+      "acknowledged": "Acknowledged locally",
+      "snoozed": "Snoozed locally"
+    },
     "type": {
-      "offline": "Device offline", "low_battery": "Low battery", "storage_low": "Storage almost full",
-      "outdated_agent": "Agent outdated", "v_devOptions": "Developer options enabled",
-      "v_unapprovedApp": "Unapproved app installed", "v_usbDebug": "USB debugging enabled"
+      "offline": "Device offline",
+      "low_battery": "Low battery",
+      "storage_low": "Storage almost full",
+      "outdated_agent": "Agent outdated",
+      "v_devOptions": "Developer options enabled",
+      "v_unapprovedApp": "Unapproved app installed",
+      "v_usbDebug": "USB debugging enabled"
     }
   },
   "app": {
-    "tagline": "Control with Confidence",
-    "mockup": "Mockup · sample data"
+    "tagline": "Control with Confidence"
   },
   "nav": {
     "monitor": "Monitor",
@@ -284,7 +294,7 @@ export const en = {
   "mode": {
     "dedicated": "Dedicated",
     "shared_login": "Shared · Login",
-    "shared_anon": "Shared · Anonymous"
+    "shared_anonymous": "Shared · Anonymous"
   },
   "time": {
     "now": "now"
@@ -428,7 +438,13 @@ export const en = {
     "retireBtn": "Retire",
     "lastHolder": "Last holder",
     "notFound": "Device not found",
-    "policyPending": "v{{v}} pending · device still on v{{applied}}"
+    "policyPending": "v{{v}} pending · device still on v{{applied}}",
+    "cmdCol": {
+      "type": "Command",
+      "status": "Status",
+      "time": "Time",
+      "by": "By"
+    }
   },
   "rule": {
     "kiosk_multi": "Kiosk — {{apps}} apps",

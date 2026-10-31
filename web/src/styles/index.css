@@ -7,7 +7,7 @@
   --paper: #F6F5F2;  --surface: #FFFFFF;  --sunken: #EFEEEA;
   --line: #E3E1DB;   --line-strong: #CBC8BF;
   --ink: #1A1C1E;    --ink-2: #4D5156;    --ink-3: #6B6F75;
-  --graphite: #1F2328; --on-graphite: #FFFFFF;
+  --graphite: #1F2328; --on-graphite: #FFFFFF; --accent-on-graphite: #FFC20E; --on-danger: #FFFFFF;
   --safety: #FFC20E; --on-safety: #1A1C1E; --safety-ink: #8A5A00; --safety-soft: #FFF4CC;
   --ok: #2E7D32;     --ok-soft: #E6F2E6;
   --danger: #C62828; --danger-soft: #FBE9E7;
@@ -22,7 +22,7 @@
   --paper: #111315;  --surface: #181B1E;  --sunken: #1F2327;
   --line: #2A2E33;   --line-strong: #3A3F45;
   --ink: #ECEAE5;    --ink-2: #B4B8BD;    --ink-3: #8A8F95;
-  --graphite: #ECEAE5; --on-graphite: #111315;
+  --graphite: #ECEAE5; --on-graphite: #111315; --accent-on-graphite: #8A5A00; --on-danger: #111315;
   --safety: #FFC20E; --on-safety: #1A1C1E; --safety-ink: #FFC20E; --safety-soft: #3A3112;
   --ok: #5CBF61;     --ok-soft: #1C2E1E;
   --danger: #F0605D; --danger-soft: #3A1F1F;
@@ -45,6 +45,8 @@
   --color-ink-3: var(--ink-3);
   --color-graphite: var(--graphite);
   --color-on-graphite: var(--on-graphite);
+  --color-accent-on-graphite: var(--accent-on-graphite);
+  --color-on-danger: var(--on-danger);
   --color-safety: var(--safety);
   --color-on-safety: var(--on-safety);
   --color-safety-ink: var(--safety-ink);

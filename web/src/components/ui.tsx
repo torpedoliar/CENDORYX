@@ -13,7 +13,7 @@ const variants: Record<Variant, string> = {
   primary: 'bg-graphite text-on-graphite hover:bg-graphite/88',
   secondary: 'bg-surface text-ink border border-line-strong hover:bg-sunken',
   safety: 'bg-safety text-on-safety hover:brightness-[0.96]',
-  danger: 'bg-danger text-white hover:bg-danger/90 dark:text-[#1A1C1E]',
+  danger: 'bg-danger text-on-danger hover:bg-danger/90',
   ghost: 'text-ink-2 hover:bg-sunken hover:text-ink',
 }
 const sizes: Record<Size, string> = {

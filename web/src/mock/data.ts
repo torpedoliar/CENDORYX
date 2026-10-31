@@ -20,7 +20,7 @@ export const sites: Site[] = [
 ]
 export const siteById = Object.fromEntries(sites.map((s) => [s.id, s])) as Record<SiteId, Site>
 
-export type DeviceMode = 'dedicated' | 'shared_login' | 'shared_anon'
+export type DeviceMode = 'dedicated' | 'shared_login' | 'shared_anonymous'
 export type Group = { id: string; siteId: SiteId; name: string; mode: DeviceMode; policyId: string; size: number; pool: [ModelKey, number][] }
 
 /* ── Device models ──────────────────────────────────────────────────── */
@@ -52,10 +52,10 @@ export const vendors: Vendor[] = ['Zebra', 'Honeywell', 'Samsung', 'Urovo']
 export const groups: Group[] = [
   { id: 'g-wh-ckr', siteId: 'ckr', name: 'Warehouse Scanners', mode: 'shared_login', policyId: 'p-scan', size: 240, pool: [['TC52', 40], ['TC21', 25], ['CT45', 20], ['MC33', 15]] },
   { id: 'g-rcv-ckr', siteId: 'ckr', name: 'Receiving Dock', mode: 'shared_login', policyId: 'p-scan', size: 120, pool: [['TC53', 30], ['CT45', 30], ['EDA52', 20], ['MC33', 20]] },
-  { id: 'g-l1-ckr', siteId: 'ckr', name: 'Line 1 Packing', mode: 'shared_anon', policyId: 'p-line', size: 200, pool: [['TC21', 50], ['DT40', 30], ['EDA51', 20]] },
+  { id: 'g-l1-ckr', siteId: 'ckr', name: 'Line 1 Packing', mode: 'shared_anonymous', policyId: 'p-line', size: 200, pool: [['TC21', 50], ['DT40', 30], ['EDA51', 20]] },
   { id: 'g-sup-ckr', siteId: 'ckr', name: 'Supervisors', mode: 'dedicated', policyId: 'p-sup', size: 60, pool: [['XC6', 70], ['TAB4', 30]] },
   { id: 'g-l3-krw', siteId: 'krw', name: 'Line 3 Assembly', mode: 'shared_login', policyId: 'p-line', size: 260, pool: [['TC26', 40], ['CT60', 30], ['EDA52', 30]] },
-  { id: 'g-qc-krw', siteId: 'krw', name: 'QC Tablets', mode: 'shared_anon', policyId: 'p-qc', size: 80, pool: [['ET40', 60], ['TAB4', 40]] },
+  { id: 'g-qc-krw', siteId: 'krw', name: 'QC Tablets', mode: 'shared_anonymous', policyId: 'p-qc', size: 80, pool: [['ET40', 60], ['TAB4', 40]] },
   { id: 'g-fl-krw', siteId: 'krw', name: 'Forklift Terminals', mode: 'dedicated', policyId: 'p-veh', size: 70, pool: [['VC83', 100]] },
   { id: 'g-sup-krw', siteId: 'krw', name: 'Supervisors', mode: 'dedicated', policyId: 'p-sup', size: 60, pool: [['XC6', 70], ['TAB4', 30]] },
   { id: 'g-pick-sby', siteId: 'sby', name: 'Picking', mode: 'shared_login', policyId: 'p-scan', size: 130, pool: [['WT63', 40], ['TC53', 40], ['CT45', 20]] },
@@ -348,7 +348,7 @@ function buildCustody(d: Device): Session[] {
     const isCurrent = k === 0
     if (isCurrent) {
       if (d.mode === 'shared_login' && d.holderId) out.push({ start: d.holderSince ?? ss, end: null, operatorId: d.holderId, shift })
-      else if (d.mode === 'shared_anon' && d.status !== 'offline') out.push({ start: ss + r.int(3, 20) * MIN, end: null, operatorId: null, shift })
+      else if (d.mode === 'shared_anonymous' && d.status !== 'offline') out.push({ start: ss + r.int(3, 20) * MIN, end: null, operatorId: null, shift })
       continue
     }
     if (d.status === 'offline' && ss > d.lastSeen) continue

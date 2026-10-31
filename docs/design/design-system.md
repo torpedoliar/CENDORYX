@@ -144,8 +144,7 @@ Aturan: **tanpa bounce, tanpa parallax, tanpa animasi dekoratif berulang.** Horm
 ## 13. Changelog
 | Versi | Tanggal | Perubahan |
 |---|---|---|
-| v1.0 | 2026-10-30 | Style tile disetujui pemilik produk sebagai patokan desain. Logo masih placeholder. |
-| v1.0.1 | 2026-10-30 | Tambah pola layar khusus: peta, kiosk, custody, bahasa agent (ADR 0013). |
+| v1.0.10 | 2026-10-31 | Audit konsistensi: token `--on-danger` dan `--accent-on-graphite` menggantikan hex mentah; istilah mode `shared_anonymous` diselaraskan dengan kontrak; header tabel perintah memakai kunci terjemahan; sisa `void` discard dihapus. |
 | v1.0.9 | 2026-10-31 | Login dua tahap dan 2FA demo; Alerts dengan status, filter, acknowledgement/snooze lokal; Settings untuk tenant, lima role, Email/Telegram, retensi dan lisensi. Seluruh aksi tetap mockup. |
 | v1.0.8 | 2026-10-31 | Rilis APK: form upload, fingerprint SHA-256, riwayat versi, kanal Pilot/Stabil, pengaturan update dan progres simulasi; unduhan manual dan prasyarat di Enrollment. Status contoh/mockup tampil eksplisit. |
 | v1.0.7 | 2026-10-31 | Komponen Modal + FormRow, QrCode (SVG offline). Pola editor kebijakan: baris Diizinkan/Diblokir, penanda kuning di kiri baris yang berubah, catatan kompatibilitas Android lama, ringkasan kalimat biasa yang ikut berubah. Pola impor CSV 2 langkah (pilih → tinjau per baris dengan error spesifik). Validasi cakupan shift 24 jam (celah = pola hazard). |
@@ -154,3 +153,5 @@ Aturan: **tanpa bounce, tanpa parallax, tanpa animasi dekoratif berulang.** Horm
 | v1.0.4 | 2026-10-31 | Pola Custody: kartu jawaban "siapa pegang?", timeline Gantt per hari dengan pita shift, garis "sekarang", tanda sesi aktif (cincin kuning) dan tidak logout (garis putus merah). |
 | v1.0.3 | 2026-10-31 | Komponen SiteMap (MapLibre, pin site + cluster, gaya peta light/dark). |
 | v1.0.2 | 2026-10-31 | Token warna shift (`--shift-1/2/3`) dan `--scrim`. Komponen baru: Checkbox (mixed), FilterSelect, KV, SignalBars, PageHeader, Toast, Command Palette. |
+| v1.0.1 | 2026-10-30 | Tambah pola layar khusus: peta, kiosk, custody, bahasa agent (ADR 0013). |
+| v1.0 | 2026-10-30 | Style tile disetujui pemilik produk sebagai patokan desain. Logo masih placeholder. |

@@ -11,6 +11,9 @@ Tersedia dalam dua mode deployment dengan satu codebase:
 - **Cendoryx On-Premises** — diinstal di server pelanggan, bisa berjalan 100% offline.
 
 ## Dokumentasi
+- [PRODUCT.md](PRODUCT.md) — ringkasan produk, pengguna, dan batas kebenaran
+- [DESIGN.md](DESIGN.md) — kontrak visual ringkas
+- [Audit terakhir](docs/audits/2026-10-31-audit.md) — temuan & perbaikan
 - [Log Brainstorming](docs/brainstorming-log.md) — ringkasan semua keputusan
 - [Visi & Ruang Lingkup](docs/vision.md)
 - [Arsitektur & Tech Stack](docs/architecture.md)
@@ -25,13 +28,13 @@ Tersedia dalam dua mode deployment dengan satu codebase:
 ## Struktur repo
 ```
 cendoryx/
-├── proto/            # Kontrak API (Protobuf) — sumber kebenaran bersama
-├── server/           # Backend Go (API, scheduler, license, gateway agent)
-├── web/              # Dashboard React (di-embed ke binary server)
-├── agent-android/    # Agent Kotlin (Device Owner)
-├── agent-windows/    # Agent Go (Windows Service) + installer MSI
-├── portal/           # Portal pusat: billing, license server, partner (fase akhir)
-├── deploy/           # Docker Compose, Helm chart, installer on-prem
+├── proto/            # ✅ kontrak Protobuf v1 (belum ada codegen)
+├── server/           # ✅ fondasi Go + skema tenant-safe (belum ada endpoint produk)
+├── web/              # ✅ mockup dashboard React (data contoh)
+├── agent-android/    # ⏳ rencana — agent Kotlin (Device Owner)
+├── agent-windows/    # ⏳ rencana — agent Go (Windows Service)
+├── portal/           # ⏳ rencana — portal pusat: billing, lisensi, partner
+├── deploy/           # ⏳ rencana — Helm/installer on-prem (dev compose ada di server/)
 └── docs/
 ```
 

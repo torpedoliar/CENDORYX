@@ -26,7 +26,13 @@ export function LoginPage({ onEnter }: { onEnter: () => void }) {
   }
   return <div className="flex min-h-screen items-center justify-center bg-paper px-4 py-10">
     <div className="w-full max-w-[450px]">
-      <div className="mb-7 flex items-center gap-3"><LogoMark size={34}/><span className="font-display text-[26px] font-semibold tracking-[0.12em]">CENDORYX</span></div>
+      <div className="mb-7 flex items-center gap-3">
+        <LogoMark size={34}/>
+        <span>
+          <span className="block font-display text-[26px] leading-none font-semibold tracking-[0.12em]">CENDORYX</span>
+          <span className="mt-1 block text-[12px] tracking-[0.02em] text-ink-3">{t('app.tagline')}</span>
+        </span>
+      </div>
       <Card className="overflow-hidden"><div className="h-1 bg-safety" aria-hidden="true"/><div className="p-7 sm:p-8">
         <MechLabel>{t('auth.secure')}</MechLabel>
         <h1 className="mt-1 font-display text-[34px] leading-none font-semibold uppercase">{t('auth.title')}</h1>

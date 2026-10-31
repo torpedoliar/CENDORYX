@@ -6,7 +6,7 @@ import { ArrowRight, Clock, Download, History, Info, MapPin, Search, Smartphone,
 import { useTranslation } from 'react-i18next'
 import { AssetTag, Badge, BatteryGauge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
 import { FilterSelect, PageHeader } from '../../components/ui2'
-import { NOW, devices, groupById, groups, operatorById, siteById, sites, type Device, type SiteId } from '../../mock/data'
+import { NOW, devices, groupById, groups, siteById, sites, type Device, type SiteId } from '../../mock/data'
 import { fmtDateTime, fmtDay, fmtNum, fmtTime } from '../../lib/format'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
@@ -145,7 +145,7 @@ function AnswerCard({ a }: { a: Answer }) {
         <MechLabel>{t('custody.heldBy')} · {fmtDateTime(a.at)}</MechLabel>
         {d.mode === 'dedicated' && session && holder ? (
           <HolderBlock name={holder.name} sub={holder.emp + ' · ' + t('custody.dedicated')} />
-        ) : d.mode === 'shared_anon' ? (
+        ) : d.mode === 'shared_anonymous' ? (
           <p className="mt-2 flex items-center gap-2 text-[15px]">{session ? <><Led tone="online" />{t('custody.anonInUse')}</> : <><Led tone="offline" />{t('custody.anonIdle')}</>}</p>
         ) : session && holder ? (
           <>
@@ -215,7 +215,7 @@ function Explorer() {
   const from = day, to = day + DAY
   const rows = useMemo(() => sessionsIn(list, from, to), [list, from, to])
   const byDevice = useMemo(() => { const m = new Map<string, Row[]>(); rows.forEach((r) => { const a = m.get(r.d.id) ?? []; a.push(r); m.set(r.d.id, a) }); return m }, [rows])
-  const anon = group !== 'all' && groupById[group].mode === 'shared_anon'
+  const anon = group !== 'all' && groupById[group].mode === 'shared_anonymous'
 
   const stats = useMemo(() => {
     const ops = new Set(rows.map((r) => r.s.operatorId).filter(Boolean))
@@ -305,7 +305,7 @@ function Timeline({ list, byDevice, from, to }: { list: Device[]; byDevice: Map<
                     return (
                       <div key={i}
                         title={(o ? o.name + ' · ' + o.emp : t('custody.anonymous')) + '\n' + fmtTime(s.start) + ' – ' + (s.end ? fmtTime(s.end) : t('custody.inUse')) + ' · ' + durationLabel(s)}
-                        className={cx('absolute top-[7px] bottom-[7px] flex items-center overflow-hidden rounded-[3px] px-1.5 text-[11px] font-medium whitespace-nowrap', SHIFT_BG[s.shift], s.shift === 2 ? 'text-[#1A1C1E]' : 'text-white', !s.end && 'ring-2 ring-safety ring-offset-1 ring-offset-surface', s.notLoggedOut && 'outline-2 outline-offset-1 outline-danger outline-dashed')}
+                        className={cx('absolute top-[7px] bottom-[7px] flex items-center overflow-hidden rounded-[3px] px-1.5 text-[11px] font-medium whitespace-nowrap', SHIFT_BG[s.shift], s.shift === 2 ? 'text-on-safety' : 'text-white', !s.end && 'ring-2 ring-safety ring-offset-1 ring-offset-surface', s.notLoggedOut && 'outline-2 outline-offset-1 outline-danger outline-dashed')}
                         style={{ left: left + '%', width: Math.max(0.3, right - left) + '%' }}>
                         {o ? o.name.split(' ')[0] + ' ' + o.emp.slice(4) : ''}
                       </div>
@@ -362,4 +362,3 @@ function SessionTable({ rows }: { rows: Row[] }) {
   )
 }
 
-void operatorById

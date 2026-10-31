@@ -176,7 +176,7 @@ function OverviewTab({ d }: { d: Device }) {
                 </div>
               </div>
             ) : (
-              <div className="flex items-center gap-3 text-[14px] text-ink-3"><UserRound className="size-5" />{d.mode === 'shared_anon' ? t('device.anonHolder') : t('device.noHolder')}</div>
+              <div className="flex items-center gap-3 text-[14px] text-ink-3"><UserRound className="size-5" />{d.mode === 'shared_anonymous' ? t('device.anonHolder') : t('device.noHolder')}</div>
             )}
           </div>
         </Card>
@@ -364,10 +364,10 @@ function CommandsTab({ d }: { d: Device }) {
       <Card className="overflow-hidden">
         <table className="w-full text-left text-[14px]">
           <thead className="bg-sunken"><tr className="h-9">
-            <th className="px-5 font-normal"><MechLabel>Command</MechLabel></th>
-            <th className="px-3 font-normal"><MechLabel>Status</MechLabel></th>
-            <th className="px-3 font-normal"><MechLabel>Time</MechLabel></th>
-            <th className="px-5 font-normal"><MechLabel>By</MechLabel></th>
+            <th className="px-5 font-normal"><MechLabel>{t('device.cmdCol.type')}</MechLabel></th>
+            <th className="px-3 font-normal"><MechLabel>{t('device.cmdCol.status')}</MechLabel></th>
+            <th className="px-3 font-normal"><MechLabel>{t('device.cmdCol.time')}</MechLabel></th>
+            <th className="px-5 font-normal"><MechLabel>{t('device.cmdCol.by')}</MechLabel></th>
           </tr></thead>
           <tbody>
             {history.map((c) => (
