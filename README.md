@@ -42,7 +42,7 @@ cendoryx/
 `server/` berisi proses Go yang **belum siap produksi**: hanya `/healthz` (200) dan `/readyz` (503). Kontrak ada di `proto/cendoryx/v1/`, skema tenant-safe di `server/migrations/`. Lihat [ADR 0017](docs/decisions/0017-backend-foundation.md).
 
 ## Status
-**Fase D — Mockup Frontend.** Selesai: shell aplikasi, **Overview**, **Devices** (daftar & detail), **Custody Report**, **Kiosk Builder**, **Agent simulator** (Shift Login di perangkat), **Enrollment**, **Policies**, **Operators & Shifts**, **Apps**, **Rilis APK**, **Alerts**, **Settings**, dan demo **Login + 2FA** (semuanya frontend-only).
+**Fase D — Mockup Frontend.** Selesai: shell aplikasi, **Overview**, **Devices** (daftar & detail), **Custody Report**, **Kiosk Builder**, **Agent simulator** (Shift Login di perangkat), **Enrollment**, **Policies**, **Operators & Shifts**, **Apps**, **Rilis APK**, **Alerts**, **Settings**, **Web filter**, **Reports**, **Audit log**, dan demo **Login + 2FA** — 16 rute, semuanya frontend-only.
 Buka `Cendoryx-Mockup.html` (dibuat dengan `pnpm build:file` di folder `web/`).
 
 ## Menjalankan dashboard (mockup)

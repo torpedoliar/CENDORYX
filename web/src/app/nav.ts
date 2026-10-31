@@ -14,7 +14,7 @@ export const navSections: { key: string; items: NavItem[] }[] = [
     { to: '/enrollment', key: 'enrollment', icon: QrCode, ready: true },
     { to: '/policies', key: 'policies', icon: ShieldCheck, ready: true },
     { to: '/apps', key: 'apps', icon: Package, ready: true },
-    { to: '/web-filter', key: 'webFilter', icon: Globe },
+    { to: '/web-filter', key: 'webFilter', icon: Globe, ready: true },
     { to: '/kiosk', key: 'kiosk', icon: LayoutGrid, ready: true },
   ] },
   { key: 'people', items: [
@@ -23,8 +23,8 @@ export const navSections: { key: string; items: NavItem[] }[] = [
     { to: '/agent', key: 'agent', icon: ScanLine, ready: true },
   ] },
   { key: 'system', items: [
-    { to: '/reports', key: 'reports', icon: ChartColumn },
-    { to: '/audit', key: 'audit', icon: ScrollText },
+    { to: '/reports', key: 'reports', icon: ChartColumn, ready: true },
+    { to: '/audit', key: 'audit', icon: ScrollText, ready: true },
     { to: '/settings', key: 'settings', icon: Settings, ready: true },
     { to: '/releases', key: 'releases', icon: ServerCog, ready: true },
     { to: '/design', key: 'design', icon: Palette, ready: true },

@@ -221,6 +221,106 @@ export const en = {
       "v_usbDebug": "USB debugging enabled"
     }
   },
+  "reports": {
+    "title": "Reports",
+    "subtitle": "Availability, compliance and shift trends across your fleet",
+    "mockLabel": "SAMPLE DATA ONLY —",
+    "mockBanner": "Every figure on this page is derived from the sample device snapshot. Scheduling, toggles and exports stay in this browser; nothing is stored or delivered.",
+    "mockAction": "Preview only — nothing is saved or sent.",
+    "mockActionBody": "Scheduling, recipients and delivery need a configured backend.",
+    "range": "Range",
+    "rangeDays": "{{n}} d",
+    "site": "Site",
+    "allSites": "All sites",
+    "scope": "{{devices}} devices · {{days}} days",
+    "asOf": "Snapshot {{time}} WIB",
+    "exportCsv": "Export CSV",
+    "schedule": "Schedule report",
+    "exported": "Exported {{n}} daily rows",
+    "kpi": {
+      "availability": "Device availability",
+      "compliance": "Policy compliance",
+      "session": "Avg shift session",
+      "offline": "Offline incidents"
+    },
+    "kpiHint": {
+      "availability": "{{online}} of {{total}} devices reachable now",
+      "compliance": "{{n}} devices with a violation or an out-of-date policy",
+      "session": "Mean custody time per shift session",
+      "offline": "Devices that dropped offline during the period"
+    },
+    "vsPrev": "vs previous {{days}} d",
+    "delta": {
+      "up": "increase",
+      "down": "decrease",
+      "flat": "no change"
+    },
+    "unit": {
+      "pp": "pp",
+      "min": "min",
+      "devices": "devices"
+    },
+    "chart": {
+      "availabilityTitle": "Daily availability",
+      "availabilityHint": "Devices per day, stacked by status",
+      "complianceTitle": "Compliance trend",
+      "complianceHint": "Share of devices compliant with their policy, per day",
+      "complianceLine": "Compliance",
+      "target": "Target {{n}}%",
+      "fleet": "{{n}} devices",
+      "barTitle": "{{date}} · online {{online}} · attention {{attention}} · offline {{offline}}",
+      "legend": {
+        "online": "Online",
+        "attention": "Attention",
+        "offline": "Offline"
+      }
+    },
+    "top": {
+      "title": "Top issues",
+      "hint": "Current snapshot, by affected devices",
+      "issue": "Issue",
+      "devices": "Devices",
+      "share": "% of fleet",
+      "trend": "Trend",
+      "prevCount": "{{n}} in the previous period",
+      "stable": "stable",
+      "foot": "{{total}} devices in scope"
+    },
+    "lib": {
+      "title": "Scheduled report library",
+      "hint": "Sample schedules · toggles stay local",
+      "count": "{{n}} schedules",
+      "report": "Report",
+      "schedule": "Schedule",
+      "recipients": "Recipients",
+      "lastSent": "Last sent",
+      "status": "Status",
+      "actions": "Actions",
+      "never": "Never",
+      "active": "Active",
+      "paused": "Paused",
+      "pause": "Pause",
+      "activate": "Activate",
+      "toggle": "{{action}} {{name}}",
+      "localOnly": "Pausing or activating only changes this browser view; no email or Telegram delivery changes.",
+      "names": {
+        "ops": "Operations digest",
+        "compliance": "Compliance exceptions",
+        "shift": "Shift handover",
+        "fleet": "Fleet report",
+        "board": "Board pack"
+      }
+    },
+    "cadence": {
+      "weekly": "Weekly",
+      "monthly": "Monthly",
+      "time": "{{time}} WIB"
+    },
+    "channel": {
+      "email": "Email",
+      "telegram": "Telegram"
+    }
+  },
   "app": {
     "tagline": "Control with Confidence"
   },
@@ -1005,5 +1105,207 @@ export const en = {
     "hide": "Hide password",
     "secure": "Two-step verification",
     "role": "Owner · PT Sinar Logam Industri"
+  },
+  "webFilter": {
+    "title": "Web filter",
+    "subtitle": "Domains and categories blocked by the agent’s local DNS filter",
+    "mockBanner": "Sample rules. Nothing is enforced on a device until the agent VPN and policy pipeline exist.",
+    "kpi": {
+      "allowed": "Allowed domains",
+      "blocked": "Blocked domains",
+      "categories": "Blocked categories",
+      "requests": "Blocked requests · 24 h",
+      "covered": "{{n}} devices under a filtered policy"
+    },
+    "rules": "Domain rules",
+    "allowedTab": "Allowed",
+    "blockedTab": "Blocked",
+    "search": "Search domain…",
+    "add": "Add domain",
+    "col": {
+      "domain": "Domain",
+      "scope": "Scope",
+      "hits": "Hits · 24 h",
+      "last": "Last hit",
+      "added": "Added by",
+      "actions": ""
+    },
+    "scopeTenant": "All groups",
+    "scopeGroup": "{{group}} · {{site}}",
+    "never": "never",
+    "deleteRule": "Remove rule",
+    "deleted": "Rule “{{domain}}” removed from this preview",
+    "copy": "Copy domain",
+    "copied": "Domain copied",
+    "categories": "Categories",
+    "categoriesHint": "Category rules come from the DNS provider list and apply to every filtered device.",
+    "cat": {
+      "gambling": "Gambling",
+      "adult": "Adult",
+      "streaming": "Video streaming",
+      "social": "Social media",
+      "games": "Games"
+    },
+    "blockedOn": "Blocked",
+    "blockedOff": "Allowed",
+    "catHits": "{{n}} hits · 24 h",
+    "catDevices": "{{n}} devices",
+    "bypass": "Bypass protection",
+    "bypassHint": "Stops devices from skipping the filter.",
+    "privateDns": "Block Private DNS",
+    "doh": "Block DNS-over-HTTPS resolvers",
+    "lockdown": "Keep the VPN on (no bypass)",
+    "linkedPolicy": "Enforced by {{name}} v{{v}}",
+    "openPolicy": "Open policy",
+    "top": "Top blocked domains",
+    "topHint": "Last 24 hours",
+    "hits": "{{n}} requests",
+    "form": {
+      "title": "Add domain rule",
+      "domain": "Domain",
+      "domainHint": "One hostname, no path. Wildcards such as *.example.com are accepted by the backend, not here.",
+      "mode": "Action",
+      "allow": "Allow",
+      "block": "Block",
+      "scope": "Scope",
+      "tenant": "All groups",
+      "group": "One group",
+      "groupPick": "Group",
+      "invalid": "Enter a valid hostname such as example.com",
+      "duplicate": "This domain already has a rule in the same scope",
+      "added": "Rule for “{{domain}}” added to this preview"
+    },
+    "mockAction": "Preview only — the rule is not sent to any device.",
+    "empty": "No rules match this filter.",
+    "clear": "Clear filters"
+  },
+  "audit": {
+    "title": "Audit log",
+    "subtitle": "Append-only trail of administrative actions, agent events and system jobs",
+    "export": "Export CSV",
+    "mockBanner": "SAMPLE DATA —",
+    "mockDetail": "Generated from a fixed seed. Nothing is written to a server and every action on this page is a preview.",
+    "mockAction": "Preview only — nothing is exported, verified or stored.",
+    "integrity": {
+      "appendOnly": "Write mode",
+      "appendOnlyValue": "Append-only",
+      "appendOnlyHint": "Records are added, never edited or deleted.",
+      "retention": "Retention",
+      "retentionValue": "{{years}} years",
+      "retentionHint": "Matches the proposed audit retention setting.",
+      "chain": "Hash chain · sample",
+      "chainValue": "verified (sample)",
+      "verify": "Verify chain",
+      "events": "{{n}} events"
+    },
+    "search": "Search actor, action, target, IP or request ID…",
+    "clearSearch": "Clear search",
+    "filterActor": "Actor",
+    "filterAction": "Action",
+    "filterSite": "Site",
+    "range": "Range",
+    "rangeOpt": {
+      "today": "Today",
+      "d7": "7 days",
+      "d30": "30 days"
+    },
+    "clear": "Clear filters",
+    "showing": "{{shown}} of {{total}} events",
+    "table": "Audit records",
+    "newestFirst": "Newest first",
+    "kbd": "↑ ↓ move · Enter opens · Esc closes",
+    "col": {
+      "time": "Time (WIB)",
+      "actor": "Actor",
+      "action": "Action",
+      "target": "Target",
+      "site": "Site",
+      "result": "Result",
+      "ip": "Source IP"
+    },
+    "empty": "No events match these filters",
+    "emptyHint": "Try another search, actor, action, range or site.",
+    "allSites": "All sites",
+    "none": "—",
+    "actor": {
+      "admin": "Admin",
+      "agent": "Agent",
+      "system": "System"
+    },
+    "actorName": {
+      "agent": "Cendoryx Agent",
+      "system": "System job"
+    },
+    "role": {
+      "owner": "Owner",
+      "admin": "Administrator",
+      "security": "Security",
+      "helpdesk": "Helpdesk"
+    },
+    "service": {
+      "policyEngine": "Policy engine",
+      "retention": "Retention worker",
+      "enrollment": "Enrollment service",
+      "sealer": "Chain sealer",
+      "scheduler": "Command scheduler"
+    },
+    "setting": {
+      "auditRetention": "Audit retention",
+      "consoleIdle": "Console idle timeout",
+      "webFilter": "Web filter",
+      "notifications": "Notifications",
+      "enrollServer": "Enrollment server"
+    },
+    "action": {
+      "policy_publish": "Policy published",
+      "policy_applied": "Policy applied",
+      "remote_wipe": "Remote wipe",
+      "wipe_ack": "Wipe acknowledged",
+      "token_create": "Enrollment token created",
+      "token_revoke": "Enrollment token revoked",
+      "operator_login": "Operator login",
+      "setting_change": "Setting changed",
+      "access_denied": "Access denied",
+      "agent_sync": "Agent sync",
+      "chain_seal": "Chain seal",
+      "retention_check": "Retention check"
+    },
+    "result": {
+      "success": "Success",
+      "denied": "Denied",
+      "failed": "Failed"
+    },
+    "detail": {
+      "record": "Record",
+      "time": "Time",
+      "actor": "Actor",
+      "role": "Role",
+      "agent": "Agent ID",
+      "device": "Device",
+      "target": "Target",
+      "site": "Site",
+      "ip": "Source IP",
+      "endpoint": "Endpoint",
+      "duration": "Duration",
+      "durationValue": "{{ms}} ms",
+      "client": "Client",
+      "requestId": "Request ID",
+      "idempotency": "Idempotency key",
+      "hash": "Record hash",
+      "prevHash": "Previous hash",
+      "diff": "Before / after",
+      "diffHint": "Raw configuration values, comparison only.",
+      "before": "Before",
+      "after": "After",
+      "retentionNote": "Kept for {{years}} years. Records cannot be edited or deleted.",
+      "copy": "Copy value",
+      "copied": "Copied to clipboard",
+      "copyRequest": "Copy request ID",
+      "openDevice": "Open {{id}}",
+      "verifyRecord": "Verify record",
+      "empty": "No event selected",
+      "emptyHint": "Select a row to read the full record, its request IDs and the before/after diff.",
+      "close": "Close detail panel"
+    }
   }
 } as const

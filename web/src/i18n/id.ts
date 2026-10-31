@@ -224,6 +224,106 @@ export const id: Shape<typeof en> = {
       "v_usbDebug": "USB debugging aktif"
     }
   },
+  "reports": {
+    "title": "Laporan",
+    "subtitle": "Ketersediaan, kepatuhan, dan tren shift di seluruh armada",
+    "mockLabel": "HANYA DATA CONTOH —",
+    "mockBanner": "Semua angka di halaman ini diturunkan dari contoh data perangkat. Penjadwalan, tombol, dan ekspor hanya ada di browser ini; tidak ada yang disimpan atau dikirim.",
+    "mockAction": "Hanya pratinjau — tidak ada yang disimpan atau dikirim.",
+    "mockActionBody": "Penjadwalan, penerima, dan pengiriman memerlukan backend yang terpasang.",
+    "range": "Rentang",
+    "rangeDays": "{{n}} hari",
+    "site": "Lokasi",
+    "allSites": "Semua lokasi",
+    "scope": "{{devices}} perangkat · {{days}} hari",
+    "asOf": "Snapshot {{time}} WIB",
+    "exportCsv": "Ekspor CSV",
+    "schedule": "Jadwalkan laporan",
+    "exported": "{{n}} baris harian diekspor",
+    "kpi": {
+      "availability": "Ketersediaan perangkat",
+      "compliance": "Kepatuhan kebijakan",
+      "session": "Rata-rata sesi shift",
+      "offline": "Insiden offline"
+    },
+    "kpiHint": {
+      "availability": "{{online}} dari {{total}} perangkat dapat dihubungi saat ini",
+      "compliance": "{{n}} perangkat dengan pelanggaran atau kebijakan belum mutakhir",
+      "session": "Rata-rata waktu pemegangan per sesi shift",
+      "offline": "Perangkat yang offline selama periode"
+    },
+    "vsPrev": "vs {{days}} hari sebelumnya",
+    "delta": {
+      "up": "naik",
+      "down": "turun",
+      "flat": "tetap"
+    },
+    "unit": {
+      "pp": "pp",
+      "min": "mnt",
+      "devices": "perangkat"
+    },
+    "chart": {
+      "availabilityTitle": "Ketersediaan harian",
+      "availabilityHint": "Perangkat per hari menurut status",
+      "complianceTitle": "Tren kepatuhan",
+      "complianceHint": "Porsi perangkat yang patuh kebijakan, per hari",
+      "complianceLine": "Kepatuhan",
+      "target": "Target {{n}}%",
+      "fleet": "{{n}} perangkat",
+      "barTitle": "{{date}} · online {{online}} · perhatian {{attention}} · offline {{offline}}",
+      "legend": {
+        "online": "Online",
+        "attention": "Perhatian",
+        "offline": "Offline"
+      }
+    },
+    "top": {
+      "title": "Masalah teratas",
+      "hint": "Snapshot saat ini, per perangkat terdampak",
+      "issue": "Masalah",
+      "devices": "Perangkat",
+      "share": "% armada",
+      "trend": "Tren",
+      "prevCount": "{{n}} pada periode sebelumnya",
+      "stable": "stabil",
+      "foot": "{{total}} perangkat dalam cakupan"
+    },
+    "lib": {
+      "title": "Pustaka laporan terjadwal",
+      "hint": "Jadwal contoh · tombol hanya lokal",
+      "count": "{{n}} jadwal",
+      "report": "Laporan",
+      "schedule": "Jadwal",
+      "recipients": "Penerima",
+      "lastSent": "Terakhir dikirim",
+      "status": "Status",
+      "actions": "Tindakan",
+      "never": "Belum pernah",
+      "active": "Aktif",
+      "paused": "Dijeda",
+      "pause": "Jeda",
+      "activate": "Aktifkan",
+      "toggle": "{{action}} {{name}}",
+      "localOnly": "Menjeda atau mengaktifkan hanya mengubah tampilan browser ini; pengiriman email atau Telegram tidak berubah.",
+      "names": {
+        "ops": "Ringkasan operasional",
+        "compliance": "Pengecualian kepatuhan",
+        "shift": "Serah terima shift",
+        "fleet": "Laporan armada",
+        "board": "Materi rapat bulanan"
+      }
+    },
+    "cadence": {
+      "weekly": "Mingguan",
+      "monthly": "Bulanan",
+      "time": "{{time}} WIB"
+    },
+    "channel": {
+      "email": "Email",
+      "telegram": "Telegram"
+    }
+  },
   "app": {
     "tagline": "Control with Confidence"
   },
@@ -1008,5 +1108,207 @@ export const id: Shape<typeof en> = {
     "hide": "Sembunyikan kata sandi",
     "secure": "Verifikasi dua langkah",
     "role": "Owner · PT Sinar Logam Industri"
+  },
+  "webFilter": {
+    "title": "Filter web",
+    "subtitle": "Domain dan kategori yang diblokir oleh filter DNS lokal di agent",
+    "mockBanner": "Aturan contoh. Tidak ada yang ditegakkan di perangkat sampai VPN agent dan pipeline kebijakan tersedia.",
+    "kpi": {
+      "allowed": "Domain diizinkan",
+      "blocked": "Domain diblokir",
+      "categories": "Kategori diblokir",
+      "requests": "Permintaan diblokir · 24 jam",
+      "covered": "{{n}} perangkat dengan kebijakan terfilter"
+    },
+    "rules": "Aturan domain",
+    "allowedTab": "Diizinkan",
+    "blockedTab": "Diblokir",
+    "search": "Cari domain…",
+    "add": "Tambah domain",
+    "col": {
+      "domain": "Domain",
+      "scope": "Cakupan",
+      "hits": "Hit · 24 jam",
+      "last": "Hit terakhir",
+      "added": "Ditambah oleh",
+      "actions": ""
+    },
+    "scopeTenant": "Semua grup",
+    "scopeGroup": "{{group}} · {{site}}",
+    "never": "belum pernah",
+    "deleteRule": "Hapus aturan",
+    "deleted": "Aturan “{{domain}}” dihapus dari pratinjau ini",
+    "copy": "Salin domain",
+    "copied": "Domain disalin",
+    "categories": "Kategori",
+    "categoriesHint": "Aturan kategori berasal dari daftar penyedia DNS dan berlaku untuk semua perangkat terfilter.",
+    "cat": {
+      "gambling": "Judi",
+      "adult": "Dewasa",
+      "streaming": "Streaming video",
+      "social": "Media sosial",
+      "games": "Game"
+    },
+    "blockedOn": "Diblokir",
+    "blockedOff": "Diizinkan",
+    "catHits": "{{n}} hit · 24 jam",
+    "catDevices": "{{n}} perangkat",
+    "bypass": "Perlindungan bypass",
+    "bypassHint": "Mencegah perangkat melewati filter.",
+    "privateDns": "Blokir Private DNS",
+    "doh": "Blokir resolver DNS-over-HTTPS",
+    "lockdown": "Pertahankan VPN aktif (tanpa bypass)",
+    "linkedPolicy": "Ditegakkan oleh {{name}} v{{v}}",
+    "openPolicy": "Buka kebijakan",
+    "top": "Domain paling sering diblokir",
+    "topHint": "24 jam terakhir",
+    "hits": "{{n}} permintaan",
+    "form": {
+      "title": "Tambah aturan domain",
+      "domain": "Domain",
+      "domainHint": "Satu hostname tanpa path. Wildcard seperti *.example.com diterima backend, bukan di sini.",
+      "mode": "Tindakan",
+      "allow": "Izinkan",
+      "block": "Blokir",
+      "scope": "Cakupan",
+      "tenant": "Semua grup",
+      "group": "Satu grup",
+      "groupPick": "Grup",
+      "invalid": "Masukkan hostname yang valid, mis. example.com",
+      "duplicate": "Domain ini sudah punya aturan pada cakupan yang sama",
+      "added": "Aturan “{{domain}}” ditambahkan ke pratinjau ini"
+    },
+    "mockAction": "Hanya pratinjau — aturan tidak dikirim ke perangkat mana pun.",
+    "empty": "Tidak ada aturan yang cocok.",
+    "clear": "Hapus filter"
+  },
+  "audit": {
+    "title": "Log audit",
+    "subtitle": "Jejak hanya-tambah untuk tindakan administratif, peristiwa agen, dan tugas sistem",
+    "export": "Ekspor CSV",
+    "mockBanner": "DATA CONTOH —",
+    "mockDetail": "Dibuat dari seed tetap. Tidak ada yang ditulis ke server dan semua aksi di halaman ini hanya pratinjau.",
+    "mockAction": "Hanya pratinjau — tidak ada yang diekspor, diverifikasi, atau disimpan.",
+    "integrity": {
+      "appendOnly": "Mode tulis",
+      "appendOnlyValue": "Hanya-tambah",
+      "appendOnlyHint": "Catatan hanya ditambah, tidak pernah diubah atau dihapus.",
+      "retention": "Retensi",
+      "retentionValue": "{{years}} tahun",
+      "retentionHint": "Sesuai usulan pengaturan retensi audit.",
+      "chain": "Hash chain · contoh",
+      "chainValue": "terverifikasi (contoh)",
+      "verify": "Verifikasi rantai",
+      "events": "{{n}} peristiwa"
+    },
+    "search": "Cari pelaku, aksi, target, IP, atau ID permintaan…",
+    "clearSearch": "Hapus pencarian",
+    "filterActor": "Pelaku",
+    "filterAction": "Jenis aksi",
+    "filterSite": "Site",
+    "range": "Rentang",
+    "rangeOpt": {
+      "today": "Hari ini",
+      "d7": "7 hari",
+      "d30": "30 hari"
+    },
+    "clear": "Hapus filter",
+    "showing": "{{shown}} dari {{total}} peristiwa",
+    "table": "Catatan audit",
+    "newestFirst": "Terbaru dulu",
+    "kbd": "↑ ↓ pindah · Enter membuka · Esc menutup",
+    "col": {
+      "time": "Waktu (WIB)",
+      "actor": "Pelaku",
+      "action": "Aksi",
+      "target": "Target",
+      "site": "Site",
+      "result": "Hasil",
+      "ip": "IP sumber"
+    },
+    "empty": "Tidak ada peristiwa yang cocok",
+    "emptyHint": "Coba pencarian, pelaku, aksi, rentang, atau site lain.",
+    "allSites": "Semua site",
+    "none": "—",
+    "actor": {
+      "admin": "Admin",
+      "agent": "Agen",
+      "system": "Sistem"
+    },
+    "actorName": {
+      "agent": "Cendoryx Agent",
+      "system": "Tugas sistem"
+    },
+    "role": {
+      "owner": "Pemilik",
+      "admin": "Administrator",
+      "security": "Keamanan",
+      "helpdesk": "Helpdesk"
+    },
+    "service": {
+      "policyEngine": "Mesin kebijakan",
+      "retention": "Worker retensi",
+      "enrollment": "Layanan enrollment",
+      "sealer": "Penyegel rantai",
+      "scheduler": "Penjadwal perintah"
+    },
+    "setting": {
+      "auditRetention": "Retensi audit",
+      "consoleIdle": "Batas idle konsol",
+      "webFilter": "Filter web",
+      "notifications": "Notifikasi",
+      "enrollServer": "Server enrollment"
+    },
+    "action": {
+      "policy_publish": "Kebijakan diterbitkan",
+      "policy_applied": "Kebijakan diterapkan",
+      "remote_wipe": "Wipe jarak jauh",
+      "wipe_ack": "Wipe dikonfirmasi",
+      "token_create": "Token enrollment dibuat",
+      "token_revoke": "Token enrollment dicabut",
+      "operator_login": "Login operator",
+      "setting_change": "Pengaturan diubah",
+      "access_denied": "Akses ditolak",
+      "agent_sync": "Sinkronisasi agen",
+      "chain_seal": "Penyegelan rantai",
+      "retention_check": "Pemeriksaan retensi"
+    },
+    "result": {
+      "success": "Berhasil",
+      "denied": "Ditolak",
+      "failed": "Gagal"
+    },
+    "detail": {
+      "record": "Catatan",
+      "time": "Waktu",
+      "actor": "Pelaku",
+      "role": "Peran",
+      "agent": "ID agen",
+      "device": "Perangkat",
+      "target": "Target",
+      "site": "Site",
+      "ip": "IP sumber",
+      "endpoint": "Endpoint",
+      "duration": "Durasi",
+      "durationValue": "{{ms}} ms",
+      "client": "Klien",
+      "requestId": "ID permintaan",
+      "idempotency": "Kunci idempotensi",
+      "hash": "Hash catatan",
+      "prevHash": "Hash sebelumnya",
+      "diff": "Sebelum / sesudah",
+      "diffHint": "Nilai konfigurasi mentah, hanya untuk perbandingan.",
+      "before": "Sebelum",
+      "after": "Sesudah",
+      "retentionNote": "Disimpan {{years}} tahun. Catatan tidak dapat diubah atau dihapus.",
+      "copy": "Salin nilai",
+      "copied": "Disalin ke clipboard",
+      "copyRequest": "Salin ID permintaan",
+      "openDevice": "Buka {{id}}",
+      "verifyRecord": "Verifikasi catatan",
+      "empty": "Belum ada peristiwa dipilih",
+      "emptyHint": "Pilih satu baris untuk membaca catatan lengkap, ID permintaan, dan diff sebelum/sesudah.",
+      "close": "Tutup panel detail"
+    }
   }
 }
