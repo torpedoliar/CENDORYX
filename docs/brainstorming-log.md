@@ -97,6 +97,18 @@ Pembeda utama: **Shift Mode** (operator login dengan nomor ID card pegawai, lapo
 | Custody Report | Sesuai best practice | **Cari "siapa pegang?" → Timeline Gantt → Tabel/export** |
 | Bahasa layar agent | Sesuai best practice | **Policy per Group** + preferensi bahasa per operator |
 
+## Sesi 8 — Distribusi APK dan pembaruan
+| Kebutuhan | Keputusan UI / batas saat ini |
+|---|---|
+| Referensi | Halaman rilis APK dan unduhan aplikasi esimko.com; pola upload, riwayat rilis, catatan, unduhan |
+| Enrollment | Ada panel prasyarat, metode QR/teknisi/vendor, endpoint, dan unduhan APK agent stabil bila biner tersedia |
+| Rilis | Upload APK, versi, versionCode, catatan, Pilot/Stabil, wajib/opsional, hash SHA-256, riwayat, unduh |
+| Pembaruan dari Aplikasi | Sakelar pembaruan otomatis per aplikasi; rilis stabil mengikuti jendela perawatan, Pilot manual |
+| Rollout | Progres bertahap di mockup hanya simulasi; backend/agent diperlukan untuk update perangkat sungguhan |
+| Kebenaran data | Rilis contoh tidak memiliki biner dan tidak dapat diunduh; APK upload hanya bertahan selama tab browser terbuka |
+
+Detail keamanan dan operasional: [ADR 0015](decisions/0015-apk-releases.md). QR saat ini juga contoh dengan nilai placeholder.
+
 ### Inti patokan desain v1.0
 - **Warna:** latar putih hangat, tombol utama grafit, aksen **kuning safety** (hanya isian, bukan teks), status ISO 3864.
 - **Font:** Barlow / Barlow Condensed / JetBrains Mono, dibundel ke aplikasi untuk on-prem offline.
@@ -114,8 +126,7 @@ Pembeda utama: **Shift Mode** (operator login dengan nomor ID card pegawai, lapo
 5. Beli **minimal 1 perangkat Zebra** (seri TC, boleh bekas) sebelum Fase 2.
 
 ## Yang masih terbuka
-Lihat [open-questions.md](open-questions.md): desain teknis (enrollment, model policy, keamanan agent,
-update agent, offline, operasional on-prem) dan logo final.
+Lihat [open-questions.md](open-questions.md): desain teknis backend/agent (keamanan APK, pendaftaran nyata, update agent, offline, operasional on-prem) dan logo final.
 
 ---
 
@@ -129,9 +140,9 @@ update agent, offline, operasional on-prem) dan logo final.
 | [roadmap.md](roadmap.md) | Fase D → 0 → 6 |
 | [design/design-system.md](design/design-system.md) | **Patokan desain v1.0** |
 | [design/reference/style-tile-v1.0.html](design/reference/style-tile-v1.0.html) | Snapshot visual (double-click untuk membuka) |
-| [decisions/](decisions/README.md) | ADR 0001–0013 |
+| [decisions/](decisions/README.md) | ADR 0001–0015 |
 | [open-questions.md](open-questions.md) | Keputusan tertunda |
 | [dev-environment.md](dev-environment.md) | Tool & perangkat uji |
 
 ## Langkah berikutnya
-**Fase D:** shell aplikasi (sidebar, Ctrl K, i18n, tema), lalu mockup 5 layar prioritas dengan data contoh.
+**Fase D:** review rilis APK dan unduhan; lanjut ke Login + 2FA, Alerts, Settings. Backend/agent dibangun kemudian agar upload dan pembaruan benar-benar berjalan.

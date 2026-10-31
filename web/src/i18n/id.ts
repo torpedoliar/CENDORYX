@@ -2,6 +2,15 @@ import type { en } from './en'
 
 type Shape<T> = { [K in keyof T]: T[K] extends string ? string : Shape<T[K]> }
 export const id: Shape<typeof en> = {
+  "releases": {
+    "autoTitle":"Pembaruan otomatis","autoHint":"Setelah rilis stabil diterbitkan, perangkat yang memenuhi syarat mengunduh dan memasangnya di jendela perawatan. Rilis uji coba tetap manual sampai dipromosikan.","autoEnabled":"Perbarui {{product}} secara otomatis","autoMock":"Hanya pratinjau konfigurasi — pembaruan perangkat belum berjalan sebelum backend dan agent tersambung.",
+    "title":"Manajemen rilis APK","subtitle":"Riwayat versi, unduhan manual, dan peluncuran bertahap aplikasi Android","upload":"Unggah rilis APK baru","uploadHint":"Pilih APK, masukkan versi, lalu periksa sidik jari SHA-256 sebelum menerbitkan.","product":"Aplikasi","version":"Nama versi","code":"Kode versi","notes":"Catatan rilis","apk":"File APK","choose":"Pilih APK dari komputer ini","limit":"Maksimal 120 MB. Metadata APK dan sertifikat penandatanganan belum diverifikasi di mockup.","hashing":"Menghitung SHA-256…","channel":"Kanal rilis","pilot":"Uji coba","stable":"Stabil","required":"Wajib perbarui pada jendela perawatan berikutnya","save":"Simpan rilis","history":"Riwayat rilis","empty":"Belum ada rilis. Unggah APK untuk memulai.","paused":"Dijeda","running":"Simulasi pembaruan","download":"Unduh APK","pause":"Jeda","resume":"Lanjutkan","optional":"Pembaruan opsional","noNotes":"Tanpa catatan rilis","sampleHash":"Rilis contoh — hash tidak tersedia","sampleUnavailable":"Rilis contoh: tidak ada file APK terlampir sehingga tidak bisa diunduh.","rollout":"Peluncuran pembaruan otomatis","rolloutHint":"Hanya progres simulasi. Agent/server sungguhan dibutuhkan untuk instalasi, percobaan ulang, dan konfirmasi.","rolloutSample":"Unggah APK sungguhan di tab ini untuk mencoba simulasi pembaruan.","target":"Perangkat sasaran","simulate":"Simulasikan pembaruan","localOnly":"MOCKUP FRONTEND — APK yang diunggah hanya tersimpan di tab browser ini. Menutup tab menghapus file dan rilis; tidak ada server atau perangkat yang diperbarui.","badType":"Pilih file dengan ekstensi .apk.","tooLarge":"APK melebihi batas mockup 120 MB.","hashUnavailable":"Browser ini tidak bisa menghitung SHA-256 file.","needFile":"Pilih APK dan tunggu sidik jari SHA-256 selesai.","invalidVersion":"Masukkan versi X.Y.Z dan kode versi bilangan bulat positif.","duplicate":"Nama atau kode versi sudah dipakai aplikasi ini.","notNewer":"Versi dan kode harus lebih tinggi dari rilis terakhir pada kanal ini.","added":"Versi {{version}} ditambahkan di sesi browser ini"
+  },
+  "appCatalog": { "title":"Aplikasi", "subtitle":"Aplikasi terkelola dan kebijakan pembaruannya", "upload":"Unggah APK", "managed":"Aplikasi terkelola", "release":"Rilis terbit", "noStable":"Belum ada rilis stabil", "auto":"Pembaruan otomatis", "autoHint":"Kanal stabil · jendela perawatan", "download":"Unduh APK", "history":"Riwayat rilis", "other":"{{n}} aplikasi sistem/terpasang lainnya tersedia di detail perangkat." },
+  "enrollExtra": {
+    "mockAction":"Hanya pratinjau — cetak dan ekspor vendor memerlukan backend yang terpasang.",
+    "title":"Instalasi agent & koneksi","manual":"Unduh APK manual","manualHint":"Unduh APK agent terbit untuk dipasang teknisi. Memasangnya di perangkat yang sudah disetel tidak otomatis menjadikannya Device Owner; untuk pengelolaan penuh gunakan QR saat reset pabrik.","download":"Unduh APK agent terbaru","unavailable":"Belum ada file APK yang diunggah di sesi ini. Rilis contoh hanya berisi metadata.","manage":"Kelola rilis APK","current":"Rilis stabil terbaru","requirements":"Sebelum scan","req1":"Perangkat Android 8+ milik perusahaan yang baru atau di-reset pabrik","req2":"Wi-Fi dapat mengakses server dan endpoint unduhan agent","req3":"Token pendaftaran masih berlaku dan lisensi perangkat tersedia","network":"Daftar koneksi","serverUrl":"URL server","apkEndpoint":"Endpoint unduhan APK","connectivity":"Cloud dan on-prem memakai alamat server sesuai konfigurasi. Pendaftaran LAN offline membutuhkan URL lokal yang dapat diakses dan sertifikat TLS tepercaya.","methods":"Metode instalasi","qr":"QR provisioning · pengelolaan penuh","vendor":"StageNow / Honeywell staging · setelan khusus vendor","manualMode":"APK manual · instalasi teknisi saja","adb":"ADB (hanya perangkat pengembangan)","adbCommand":"adb install cendoryx-agent.apk","mockPayload":"QR hanya contoh: URL unduhan, checksum sertifikat, dan kata sandi Wi-Fi masih placeholder. Belum bisa mendaftarkan perangkat sungguhan."
+  },
   "app": {
     "tagline": "Control with Confidence",
     "mockup": "Mockup · data contoh"
@@ -24,7 +33,8 @@ export const id: Shape<typeof en> = {
     "reports": "Laporan",
     "audit": "Log audit",
     "settings": "Pengaturan",
-    "agent": "Simulator agent"
+    "agent": "Simulator agent",
+    "releases": "Rilis APK"
   },
   "shell": {
     "search": "Cari perangkat, IMEI, ID pegawai…",
