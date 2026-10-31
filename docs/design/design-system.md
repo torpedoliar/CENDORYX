@@ -146,6 +146,7 @@ Aturan: **tanpa bounce, tanpa parallax, tanpa animasi dekoratif berulang.** Horm
 |---|---|---|
 | v1.0 | 2026-10-30 | Style tile disetujui pemilik produk sebagai patokan desain. Logo masih placeholder. |
 | v1.0.1 | 2026-10-30 | Tambah pola layar khusus: peta, kiosk, custody, bahasa agent (ADR 0013). |
+| v1.0.5 | 2026-10-31 | Pola Kiosk Builder: editor 3 kolom (aplikasi · pengaturan · pratinjau langsung), daftar yang bisa diseret, status draft/terbit + versi, pratinjau perangkat memakai warna tetap (tidak ikut tema dashboard), tile mengisi layar per baris lalu berlanjut ke halaman berikutnya. |
 | v1.0.4 | 2026-10-31 | Pola Custody: kartu jawaban "siapa pegang?", timeline Gantt per hari dengan pita shift, garis "sekarang", tanda sesi aktif (cincin kuning) dan tidak logout (garis putus merah). |
 | v1.0.3 | 2026-10-31 | Komponen SiteMap (MapLibre, pin site + cluster, gaya peta light/dark). |
 | v1.0.2 | 2026-10-31 | Token warna shift (`--shift-1/2/3`) dan `--scrim`. Komponen baru: Checkbox (mixed), FilterSelect, KV, SignalBars, PageHeader, Toast, Command Palette. |

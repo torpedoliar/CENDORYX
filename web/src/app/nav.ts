@@ -15,7 +15,7 @@ export const navSections: { key: string; items: NavItem[] }[] = [
     { to: '/policies', key: 'policies', icon: ShieldCheck },
     { to: '/apps', key: 'apps', icon: Package },
     { to: '/web-filter', key: 'webFilter', icon: Globe },
-    { to: '/kiosk', key: 'kiosk', icon: LayoutGrid },
+    { to: '/kiosk', key: 'kiosk', icon: LayoutGrid, ready: true },
   ] },
   { key: 'people', items: [
     { to: '/operators', key: 'operators', icon: Users },
