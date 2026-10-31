@@ -14,6 +14,8 @@
   --info: #1565C0;   --info-soft: #E5EEF9;
   --idle: #9A9EA4;
   --tag-from: #FAFAF8; --tag-to: #E2E1DC;
+  --shift-1: #1565C0; --shift-2: #E0A800; --shift-3: #4D5156;
+  --scrim: rgba(26, 28, 30, 0.18);
   color-scheme: light;
 }
 [data-theme="dark"] {
@@ -27,6 +29,8 @@
   --info: #6AAEF0;   --info-soft: #18283A;
   --idle: #6B7076;
   --tag-from: #2C3035; --tag-to: #202327;
+  --shift-1: #6AAEF0; --shift-2: #FFC20E; --shift-3: #9A9EA4;
+  --scrim: rgba(0, 0, 0, 0.45);
   color-scheme: dark;
 }
 
@@ -52,6 +56,10 @@
   --color-info: var(--info);
   --color-info-soft: var(--info-soft);
   --color-idle: var(--idle);
+  --color-shift-1: var(--shift-1);
+  --color-shift-2: var(--shift-2);
+  --color-shift-3: var(--shift-3);
+  --color-scrim: var(--scrim);
 
   --font-sans: "Barlow", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Barlow Condensed", "Barlow", ui-sans-serif, sans-serif;
@@ -64,6 +72,7 @@
 }
 
 @layer base {
+  html, body, #root { height: 100%; }
   html {
     background: var(--paper);
     color: var(--ink);

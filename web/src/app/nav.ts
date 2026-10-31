@@ -1,0 +1,31 @@
+import {
+  Bell, ChartColumn, Globe, History, LayoutDashboard, LayoutGrid, Package, Palette, QrCode, ScrollText, Settings, ShieldCheck, Smartphone, Users,
+  type LucideIcon,
+} from 'lucide-react'
+
+export type NavItem = { to: string; key: string; icon: LucideIcon; ready?: boolean }
+export const navSections: { key: string; items: NavItem[] }[] = [
+  { key: 'monitor', items: [
+    { to: '/overview', key: 'overview', icon: LayoutDashboard },
+    { to: '/devices', key: 'devices', icon: Smartphone, ready: true },
+    { to: '/alerts', key: 'alerts', icon: Bell },
+  ] },
+  { key: 'manage', items: [
+    { to: '/enrollment', key: 'enrollment', icon: QrCode },
+    { to: '/policies', key: 'policies', icon: ShieldCheck },
+    { to: '/apps', key: 'apps', icon: Package },
+    { to: '/web-filter', key: 'webFilter', icon: Globe },
+    { to: '/kiosk', key: 'kiosk', icon: LayoutGrid },
+  ] },
+  { key: 'people', items: [
+    { to: '/operators', key: 'operators', icon: Users },
+    { to: '/custody', key: 'custody', icon: History },
+  ] },
+  { key: 'system', items: [
+    { to: '/reports', key: 'reports', icon: ChartColumn },
+    { to: '/audit', key: 'audit', icon: ScrollText },
+    { to: '/settings', key: 'settings', icon: Settings },
+    { to: '/design', key: 'design', icon: Palette, ready: true },
+  ] },
+]
+export const allNavItems = navSections.flatMap((s) => s.items)

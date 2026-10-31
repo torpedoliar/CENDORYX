@@ -36,7 +36,8 @@ cendoryx/
 ```
 
 ## Status
-**Fase D — Mockup Frontend.** Brainstorming awal selesai, design system v1.0 disetujui.
+**Fase D — Mockup Frontend.** Selesai: shell aplikasi + layar **Devices** (daftar & detail).
+Buka `Cendoryx-Mockup.html` (dibuat dengan `pnpm build:file` di folder `web/`).
 
 ## Menjalankan dashboard (mockup)
 ```

@@ -4,9 +4,10 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 
 ## Fase D — Desain & Mockup Frontend (SEDANG BERJALAN)
 - ✅ Arah visual "Clean Industrial", design system v1.0, style tile disetujui (ADR 0011, 0012).
-- ⏳ Mockup 5 layar prioritas: Overview, Devices + detail, Shift Login (agent), Kiosk Builder, Custody Report.
+- ✅ Git repo + shell aplikasi: sidebar kiri, Ctrl K, i18n EN/ID, tema, kepadatan, motion, toast, data contoh (1.312 perangkat, 3 site, 830 operator).
+- ✅ **Devices + detail** (review #1).
+- ⏳ Overview → Custody Report → Kiosk Builder → Shift Login (agent).
 - Mockup layar prioritas 2 & 3 (lihat design-system §12).
-- Shell aplikasi: sidebar kiri, Ctrl K, i18n EN/ID, tema, kepadatan, data contoh.
 - Hasil: frontend yang bisa diklik dan nantinya disambungkan ke backend.
 
 ## Fase 0 — Fondasi

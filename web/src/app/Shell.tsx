@@ -1,0 +1,123 @@
+import { useEffect, useState } from 'react'
+import { Link, Outlet, useRouterState } from '@tanstack/react-router'
+import { ChevronsUpDown, Search } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { Led, LogoMark, MechLabel, cx } from '../components/ui'
+import { devices, shiftAt, shifts, tenant } from '../mock/data'
+import { fmtNum, fmtTime } from '../lib/format'
+import { navSections } from './nav'
+import { CommandPalette } from './CommandPalette'
+import { PrefsMenu } from './PrefsMenu'
+
+export function Shell() {
+  const [cmdk, setCmdk] = useState(false)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setCmdk((v) => !v) }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  return (
+    <div className="flex h-full">
+      <Sidebar />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Topbar onSearch={() => setCmdk(true)} />
+        <main className="min-h-0 flex-1 overflow-auto">
+          <Outlet />
+        </main>
+      </div>
+      <CommandPalette open={cmdk} onClose={() => setCmdk(false)} />
+    </div>
+  )
+}
+
+function Sidebar() {
+  const { t } = useTranslation()
+  const path = useRouterState({ select: (s) => s.location.pathname })
+  const used = devices.length
+  const pct = used / tenant.seats
+  return (
+    <aside className="flex w-[244px] shrink-0 flex-col border-r border-line bg-surface">
+      <div className="flex h-14 items-center gap-2.5 border-b border-line px-4">
+        <LogoMark size={24} />
+        <span className="font-display text-[19px] leading-none font-semibold tracking-[0.12em]">CENDORYX</span>
+      </div>
+      <button className="mx-3 mt-3 flex items-center gap-2.5 rounded-ctl border border-line px-2.5 py-2 text-left hover:bg-sunken">
+        <span className="flex size-7 items-center justify-center rounded-[4px] bg-graphite font-display text-[13px] font-semibold text-on-graphite">{tenant.short}</span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] font-semibold">{tenant.name}</span>
+          <span className="block text-[11px] text-ink-3">{tenant.edition}</span>
+        </span>
+        <ChevronsUpDown className="size-4 text-ink-3" />
+      </button>
+      <nav className="mt-2 flex-1 overflow-y-auto px-3 pb-3">
+        {navSections.map((s) => (
+          <div key={s.key} className="mt-3">
+            <MechLabel className="block px-2.5 pb-1">{t('nav.' + s.key)}</MechLabel>
+            {s.items.map((it) => {
+              const on = path === it.to || path.startsWith(it.to + '/')
+              return (
+                <Link
+                  key={it.to}
+                  to={it.to}
+                  className={cx(
+                    'relative flex h-9 items-center gap-2.5 rounded-ctl px-2.5 text-[14px] transition-colors duration-[120ms]',
+                    on ? 'bg-sunken font-semibold text-ink' : 'text-ink-2 hover:bg-sunken/60 hover:text-ink',
+                  )}
+                >
+                  {on && <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-full bg-safety" />}
+                  <it.icon className={cx('size-[18px]', on ? 'text-ink' : 'text-ink-3')} />
+                  <span className="flex-1 truncate">{t('nav.' + it.key, { defaultValue: it.key === 'design' ? 'Design system' : it.key })}</span>
+                  {!it.ready && <span className="size-1.5 rounded-full bg-line-strong" title="Not designed yet" />}
+                </Link>
+              )
+            })}
+          </div>
+        ))}
+      </nav>
+      <div className="border-t border-line p-4">
+        <div className="flex items-baseline justify-between">
+          <MechLabel>Seats</MechLabel>
+          <span className="font-mono text-[12px] text-ink-2">{fmtNum(used)} / {fmtNum(tenant.seats)}</span>
+        </div>
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-sunken">
+          <div className={cx('h-full', pct > 0.9 ? 'bg-safety' : 'bg-graphite')} style={{ width: pct * 100 + '%' }} />
+        </div>
+        <div className="mt-4 flex items-center gap-2.5">
+          <span className="flex size-8 items-center justify-center rounded-full bg-sunken text-[12px] font-semibold">RY</span>
+          <span className="min-w-0">
+            <span className="block truncate text-[13px] font-semibold">Rizky Yohanes</span>
+            <span className="block text-[11px] text-ink-3">Owner</span>
+          </span>
+        </div>
+      </div>
+    </aside>
+  )
+}
+
+function Topbar({ onSearch }: { onSearch: () => void }) {
+  const { t } = useTranslation()
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id) }, [])
+  const sh = shifts.find((s) => s.no === shiftAt(now))!
+  return (
+    <header className="flex h-14 shrink-0 items-center gap-4 border-b border-line bg-paper px-5">
+      <button onClick={onSearch} className="flex h-9 w-[420px] max-w-full items-center gap-2.5 rounded-ctl border border-line-strong bg-surface px-3 text-left text-[14px] text-ink-3 hover:border-ink-3">
+        <Search className="size-4" />
+        <span className="flex-1 truncate">{t('shell.search')}</span>
+        <kbd className="rounded-[3px] border border-line px-1.5 font-mono text-[11px]">Ctrl K</kbd>
+      </button>
+      <div className="ml-auto flex items-center gap-4">
+        <span className="hidden items-center gap-2 text-[13px] text-ink-2 md:flex">
+          <Led tone="online" live size={7} label={t('shell.live')} />
+          <MechLabel className="text-ink-2">{t('shell.shift', { n: sh.no })}</MechLabel>
+          <span className="font-mono text-[12px] text-ink-3">{String(sh.start).padStart(2, '0')}:00–{String(sh.end).padStart(2, '0')}:00</span>
+        </span>
+        <span className="h-5 w-px bg-line-strong" />
+        <span className="font-mono text-[13px] text-ink tnum">{fmtTime(now, true)} <span className="text-ink-3">WIB</span></span>
+        <PrefsMenu />
+      </div>
+    </header>
+  )
+}

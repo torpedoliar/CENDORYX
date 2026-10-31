@@ -22,3 +22,6 @@ dist-file/
 Thumbs.db
 .idea/
 .vscode/
+
+# generated standalone mockup
+Cendoryx-Mockup.html

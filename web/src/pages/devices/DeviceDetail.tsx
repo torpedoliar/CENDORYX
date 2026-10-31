@@ -1,0 +1,474 @@
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Link, useParams } from '@tanstack/react-router'
+import { AnimatePresence, motion } from 'motion/react'
+import {
+  ArrowLeft, BellRing, Check, Copy, Eye, Lock, MessageSquare, RefreshCw, RotateCcw, Trash2, TriangleAlert, UserRound, X, Zap, Power,
+} from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { AssetTag, Badge, BatteryGauge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
+import { KV, SignalBars } from '../../components/ui2'
+import {
+  NOW, deviceApps, deviceById, deviceCommands, deviceCustody, groupById, operatorById, policyById, siteById,
+  type Command, type Device, type Session,
+} from '../../mock/data'
+import { fmtAgo, fmtDate, fmtDateTime, fmtDay, fmtTime } from '../../lib/format'
+import { dur, snap } from '../../lib/motion'
+import { useToast } from '../../app/toast'
+
+type Tab = 'overview' | 'apps' | 'policy' | 'custody' | 'commands' | 'danger'
+const TABS: Tab[] = ['overview', 'apps', 'policy', 'custody', 'commands', 'danger']
+
+export function DeviceDetail() {
+  const { t } = useTranslation()
+  const { deviceId } = useParams({ from: '/devices/$deviceId' })
+  const d = deviceById[deviceId]
+  const [tab, setTab] = useState<Tab>('overview')
+  useEffect(() => setTab('overview'), [deviceId])
+  if (!d) return <div className="p-10 text-ink-3">{t('device.notFound')}</div>
+  return (
+    <div className="pb-10">
+      <Header d={d} />
+      <div className="sticky top-0 z-10 border-b border-line bg-paper px-6">
+        <div role="tablist" className="flex gap-1">
+          {TABS.map((k) => (
+            <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
+              className={cx('relative h-11 px-3 text-[14px] transition-colors', tab === k ? 'font-semibold text-ink' : 'text-ink-3 hover:text-ink', k === 'danger' && 'ml-auto')}>
+              <span className={cx(k === 'danger' && 'text-danger')}>{t('device.tabs.' + k)}</span>
+              {tab === k && <motion.span layoutId="dev-tab" className="absolute inset-x-2 bottom-0 h-[3px] rounded-t-full bg-safety" transition={{ duration: dur.quick, ease: snap }} />}
+            </button>
+          ))}
+        </div>
+      </div>
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div key={tab + d.id} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: dur.quick, ease: snap }} className="px-6 pt-5">
+          {tab === 'overview' && <OverviewTab d={d} />}
+          {tab === 'apps' && <AppsTab d={d} />}
+          {tab === 'policy' && <PolicyTab d={d} />}
+          {tab === 'custody' && <CustodyTab d={d} />}
+          {tab === 'commands' && <CommandsTab d={d} />}
+          {tab === 'danger' && <DangerTab d={d} />}
+        </motion.div>
+      </AnimatePresence>
+    </div>
+  )
+}
+
+/* ── Header ─────────────────────────────────────────────────────────── */
+function Header({ d }: { d: Device }) {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const g = groupById[d.groupId]
+  const statusNote = d.status === 'online' ? t('status.compliant') : d.status === 'offline' ? t('status.offline') + ' · ' + fmtAgo(d.lastSeen) : t('issue.' + d.issues[0])
+  const act = (k: string) => toast({ tone: d.status === 'offline' ? 'info' : 'ok', title: t('device.cmdType.' + (k === 'sync' ? 'policy' : k), { arg: policyById[d.policyId].name }) + ' → ' + d.id, body: d.status === 'offline' ? t('devices.willApply') : undefined })
+  return (
+    <div className="px-6 pt-5 pb-5">
+      <Link to="/devices" className="inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink"><ArrowLeft className="size-3.5" />{t('device.back')}</Link>
+      <div className="mt-3 flex flex-wrap items-start gap-5">
+        <div className="min-w-0">
+          <div className="flex items-center gap-3">
+            <AssetTag id={d.id} className="text-[15px]" />
+            <span className={cx('inline-flex items-center gap-2 rounded-[4px] border px-2 py-[3px] text-[13px] font-medium',
+              d.status === 'online' ? 'border-ok/30 bg-ok-soft text-ok' : d.status === 'warning' ? 'border-safety/50 bg-safety-soft text-safety-ink' : d.status === 'danger' ? 'border-danger/30 bg-danger-soft text-danger' : 'border-line-strong bg-sunken text-ink-2')}>
+              <Led tone={d.status} live={d.status === 'online'} size={7} />{statusNote}
+            </span>
+          </div>
+          <h1 className="mt-2.5 font-display text-[34px] leading-none font-semibold uppercase">{d.model}</h1>
+          <p className="mt-1.5 text-[14px] text-ink-3">
+            {siteById[d.siteId].name} · {g.name} · <span className="font-mono text-[13px]">Android {d.android}</span> · {t('mode.' + d.mode)}
+          </p>
+        </div>
+        <div className="ml-auto flex flex-wrap gap-2">
+          <Button onClick={() => act('lock')}><Lock className="size-4" />{t('device.actions.lock')}</Button>
+          <Button onClick={() => act('reboot')}><RotateCcw className="size-4" />{t('device.actions.reboot')}</Button>
+          <Button onClick={() => act('locate')}><BellRing className="size-4" />{t('device.actions.locate')}</Button>
+          <Button onClick={() => act('message')}><MessageSquare className="size-4" />{t('device.actions.message')}</Button>
+          <Button variant="primary" disabled={d.status === 'offline'}><Eye className="size-4" />{t('device.actions.remote')}</Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/* ── Overview ───────────────────────────────────────────────────────── */
+function OverviewTab({ d }: { d: Device }) {
+  const { t } = useTranslation()
+  const holder = d.holderId ? operatorById[d.holderId] : null
+  const storagePct = d.storageUsed / d.storageTotal
+  const health = { good: 'ok', fair: 'warn', poor: 'danger' } as const
+  return (
+    <div className="grid gap-4 xl:grid-cols-[1fr_1fr_380px]">
+      <div className="space-y-4">
+        <Card className="p-5">
+          <SectionTitle>{t('device.health')}</SectionTitle>
+          <div className="mt-4 grid grid-cols-2 gap-5">
+            <div>
+              <MechLabel>{t('device.battery')}</MechLabel>
+              <div className="mt-1.5 flex items-center gap-2">
+                <span className="font-display text-[40px] leading-none font-semibold tnum">{d.battery}<span className="text-[22px] text-ink-3">%</span></span>
+                {d.charging && <Badge tone="warn"><Zap className="size-3" />{t('device.charging')}</Badge>}
+              </div>
+              <div className="mt-2"><BatteryGauge level={d.battery} /></div>
+            </div>
+            <div>
+              <MechLabel>{t('device.storage')}</MechLabel>
+              <div className="mt-1.5 font-display text-[40px] leading-none font-semibold tnum">{d.storageUsed}<span className="text-[22px] text-ink-3"> / {d.storageTotal} GB</span></div>
+              <div className="mt-3 h-2 overflow-hidden rounded-full bg-sunken">
+                <div className={cx('h-full', storagePct > 0.9 ? 'bg-danger' : storagePct > 0.75 ? 'bg-safety' : 'bg-ok')} style={{ width: storagePct * 100 + '%' }} />
+              </div>
+            </div>
+          </div>
+          <div className="mt-5 border-t border-line pt-1">
+            <KV rows={[
+              [t('device.batteryHealth'), <Badge tone={health[d.batteryHealth]}>{t('device.' + d.batteryHealth)}</Badge>],
+              [t('device.lastSeen'), <span className="font-mono text-[13px]">{fmtAgo(d.lastSeen)} · {fmtTime(d.lastSeen, true)} WIB</span>],
+            ]} />
+          </div>
+        </Card>
+        <Card className="p-5">
+          <SectionTitle>{t('device.network')}</SectionTitle>
+          <div className="mt-2">
+            <KV rows={[
+              [t('device.ssid'), <span className="font-mono text-[13px]">{d.ssid}</span>],
+              [t('device.signal'), <span className="flex items-center gap-2"><SignalBars rssi={d.rssi} /><span className="font-mono text-[13px] text-ink-2">{d.rssi} dBm</span></span>],
+              [t('device.ip'), <span className="font-mono text-[13px]">{d.ip}</span>],
+            ]} />
+          </div>
+        </Card>
+      </div>
+      <div className="space-y-4">
+        <Card className="p-5">
+          <SectionTitle>{t('device.identity')}</SectionTitle>
+          <div className="mt-2">
+            <KV rows={[
+              [t('device.model'), d.model],
+              [t('device.serial'), <Mono copy>{d.serial}</Mono>],
+              [t('device.imei'), d.imei ? <Mono copy>{d.imei}</Mono> : <span className="text-ink-3">—</span>],
+              [t('device.android'), <span className="font-mono text-[13px]">{d.android} · API {d.api}</span>],
+              [t('device.patch'), <span className={cx('font-mono text-[13px]', d.api <= 28 && 'text-safety-ink')}>{d.patch}</span>],
+              [t('device.agent'), <span className="flex items-center gap-2 font-mono text-[13px]">{d.agent}{d.issues.includes('outdated_agent') && <Badge tone="warn">{t('issue.outdated_agent')}</Badge>}</span>],
+            ]} />
+          </div>
+        </Card>
+        <Card className="p-5">
+          <SectionTitle>{t('device.management')}</SectionTitle>
+          <div className="mt-2">
+            <KV rows={[
+              [t('device.site'), siteById[d.siteId].name],
+              [t('device.group'), groupById[d.groupId].name],
+              [t('device.mode'), <Badge>{t('mode.' + d.mode)}</Badge>],
+              [t('device.policy'), <span>{policyById[d.policyId].name} <span className="font-mono text-[12px] text-ink-3">v{policyById[d.policyId].version}</span></span>],
+              [t('device.enrolled'), fmtDate(d.enrolledAt)],
+            ]} />
+          </div>
+        </Card>
+      </div>
+      <div className="space-y-4">
+        <Card className="overflow-hidden">
+          <div className="border-b border-line bg-sunken px-5 py-3"><MechLabel>{t('device.currentHolder')}</MechLabel></div>
+          <div className="p-5">
+            {holder ? (
+              <div className="flex items-center gap-3.5">
+                <span className="flex size-12 items-center justify-center rounded-full bg-graphite font-display text-[18px] font-semibold text-on-graphite">{holder.name.split(' ').map((p) => p[0]).join('')}</span>
+                <div className="min-w-0">
+                  <div className="truncate text-[17px] font-semibold">{holder.name}</div>
+                  <div className="font-mono text-[13px] text-ink-2">{holder.emp} · {holder.dept}</div>
+                  {d.holderSince && <div className="mt-0.5 text-[12px] text-ink-3">{t('device.since', { time: d.mode === 'dedicated' ? fmtDate(d.holderSince) : fmtTime(d.holderSince) + ' WIB' })}</div>}
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3 text-[14px] text-ink-3"><UserRound className="size-5" />{d.mode === 'shared_anon' ? t('device.anonHolder') : t('device.noHolder')}</div>
+            )}
+          </div>
+        </Card>
+        <Card className="p-5">
+          <SectionTitle>{t('device.issues')}</SectionTitle>
+          {d.issues.length === 0 && d.status !== 'offline' ? (
+            <div className="mt-3 flex items-center gap-2.5 text-[14px] text-ok"><span className="flex size-5 items-center justify-center rounded-full bg-ok text-white"><Check className="size-3" strokeWidth={3.5} /></span>{t('device.noIssues')}</div>
+          ) : (
+            <ul className="mt-3 space-y-2">
+              {d.status === 'offline' && <IssueRow tone="offline" text={t('status.offline') + ' · ' + fmtAgo(d.lastSeen)} />}
+              {d.issues.map((i) => <IssueRow key={i} tone={i.startsWith('v_') ? 'danger' : 'warning'} text={t('issue.' + i)} />)}
+            </ul>
+          )}
+        </Card>
+      </div>
+    </div>
+  )
+}
+function IssueRow({ tone, text }: { tone: 'danger' | 'warning' | 'offline'; text: string }) {
+  return <li className="flex items-center gap-2.5 rounded-ctl border border-line bg-sunken px-3 py-2 text-[14px]"><Led tone={tone} size={7} />{text}</li>
+}
+function SectionTitle({ children }: { children: ReactNode }) {
+  return <h2 className="text-[15px] font-semibold">{children}</h2>
+}
+function Mono({ children, copy }: { children: string; copy?: boolean }) {
+  const [ok, setOk] = useState(false)
+  return (
+    <span className="group inline-flex items-center gap-2 font-mono text-[13px]">
+      {children}
+      {copy && (
+        <button aria-label="Copy" onClick={() => { navigator.clipboard?.writeText(children); setOk(true); setTimeout(() => setOk(false), 1200) }} className="text-ink-3 opacity-0 transition-opacity group-hover:opacity-100 hover:text-ink">
+          {ok ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
+        </button>
+      )}
+    </span>
+  )
+}
+
+/* ── Apps ───────────────────────────────────────────────────────────── */
+function AppsTab({ d }: { d: Device }) {
+  const { t } = useTranslation()
+  const list = useMemo(() => deviceApps(d), [d])
+  const tone = { managed: 'info', system: 'neutral', unapproved: 'danger' } as const
+  return (
+    <Card className="overflow-hidden">
+      <div className="flex items-center border-b border-line px-5 py-3"><SectionTitle>{t('device.appsCount', { count: list.length })}</SectionTitle></div>
+      <table className="w-full text-left text-[14px]">
+        <thead className="bg-sunken"><tr className="h-9">
+          <th className="px-5 font-normal"><MechLabel>{t('nav.apps')}</MechLabel></th>
+          <th className="px-3 font-normal"><MechLabel>{t('device.package')}</MechLabel></th>
+          <th className="px-3 font-normal"><MechLabel>{t('device.version')}</MechLabel></th>
+          <th className="px-3 font-normal" /><th />
+        </tr></thead>
+        <tbody>
+          {list.map((a) => (
+            <tr key={a.id} className={cx('h-12 border-t border-line', a.kind === 'unapproved' && 'bg-danger-soft/50')}>
+              <td className="px-5"><span className="flex items-center gap-3">
+                <span className={cx('flex size-8 items-center justify-center rounded-[6px] font-display text-[13px] font-semibold', a.kind === 'unapproved' ? 'bg-danger text-white' : 'bg-sunken text-ink-2')}>{a.name.split(' ').map((w) => w[0]).join('').slice(0, 2)}</span>
+                <span className="font-medium">{a.name}</span></span></td>
+              <td className="px-3 font-mono text-[12px] text-ink-2">{a.pkg}</td>
+              <td className="px-3 font-mono text-[12px]">{a.version}</td>
+              <td className="px-3"><Badge tone={tone[a.kind]}>{t('device.appKind.' + a.kind)}</Badge></td>
+              <td className="px-5 text-right">{a.kind === 'unapproved' && <Button size="sm" variant="danger"><X className="size-3.5" />{t('device.remove')}</Button>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Card>
+  )
+}
+
+/* ── Policy ─────────────────────────────────────────────────────────── */
+function PolicyTab({ d }: { d: Device }) {
+  const { t } = useTranslation()
+  const p = policyById[d.policyId]
+  return (
+    <div className="grid gap-4 lg:grid-cols-[1fr_360px]">
+      <Card className="p-5">
+        <div className="flex items-start gap-3">
+          <div>
+            <MechLabel>{t('device.policy')}</MechLabel>
+            <div className="mt-1 text-[20px] font-semibold">{p.name}</div>
+            <div className="mt-0.5 font-mono text-[12px] text-ink-3">{t('device.policyVersion', { v: p.version })}</div>
+          </div>
+          <Button className="ml-auto">{t('device.editPolicy')}</Button>
+        </div>
+        <div className="mt-5 rounded-ctl border border-line bg-sunken px-4 py-3 text-[14px] text-ink-2">
+          {p.rules.slice(0, 4).map((r) => t('rule.' + r.k, r as Record<string, unknown>)).join(' · ')}
+        </div>
+        <MechLabel className="mt-5 block">{t('device.policyRules')}</MechLabel>
+        <ul className="mt-2 divide-y divide-line">
+          {p.rules.map((r) => (
+            <li key={r.k} className="flex items-center gap-3 py-2.5 text-[14px]">
+              <span className="flex size-5 items-center justify-center rounded-full bg-ok-soft text-ok"><Check className="size-3" strokeWidth={3.5} /></span>
+              {t('rule.' + r.k, r as Record<string, unknown>)}
+            </li>
+          ))}
+        </ul>
+      </Card>
+      <Card className="h-fit p-5">
+        <MechLabel>{t('device.mode')}</MechLabel>
+        <div className="mt-1.5"><Badge>{t('mode.' + d.mode)}</Badge></div>
+        <MechLabel className="mt-5 block">{t('device.group')}</MechLabel>
+        <div className="mt-1 text-[14px]">{groupById[d.groupId].name} · {siteById[d.siteId].name}</div>
+      </Card>
+    </div>
+  )
+}
+
+/* ── Custody ────────────────────────────────────────────────────────── */
+const SHIFT_BG = { 1: 'bg-shift-1', 2: 'bg-shift-2', 3: 'bg-shift-3' } as const
+function CustodyTab({ d }: { d: Device }) {
+  const { t } = useTranslation()
+  const sessions = useMemo(() => deviceCustody(d), [d])
+  const from = NOW - 72 * 3600_000
+  const span = NOW - from
+  const pos = (ts: number) => Math.max(0, Math.min(100, ((ts - from) / span) * 100))
+  const dayTicks = [0, 1, 2, 3].map((k) => { const x = new Date(NOW + 7 * 3600_000); const mid = Date.UTC(x.getUTCFullYear(), x.getUTCMonth(), x.getUTCDate()) - 7 * 3600_000 - k * 86400_000; return mid }).filter((ts) => ts > from)
+  const dur = (s: Session) => { const ms = (s.end ?? NOW) - s.start; const h = Math.floor(ms / 3600_000); const m = Math.round((ms % 3600_000) / 60_000); return h + 'h ' + String(m).padStart(2, '0') + 'm' }
+  return (
+    <div className="space-y-4">
+      <Card className="p-5">
+        <div className="flex items-center gap-4">
+          <SectionTitle>{t('device.custodyTitle')}</SectionTitle>
+          <div className="ml-auto flex gap-4 text-[12px] text-ink-3">
+            {([1, 2, 3] as const).map((n) => <span key={n} className="flex items-center gap-1.5"><span className={cx('h-2.5 w-4 rounded-[2px]', SHIFT_BG[n])} />{t('shell.shift', { n })}</span>)}
+          </div>
+        </div>
+        <div className="relative mt-5 h-14 rounded-ctl border border-line bg-sunken">
+          {dayTicks.map((ts) => (
+            <div key={ts} className="absolute inset-y-0 border-l border-dashed border-line-strong" style={{ left: pos(ts) + '%' }}>
+              <span className="absolute -top-5 left-1 font-mono text-[11px] whitespace-nowrap text-ink-3">{fmtDay(ts)}</span>
+            </div>
+          ))}
+          {sessions.map((s, i) => (
+            <div key={i} title={(s.operatorId ? operatorById[s.operatorId].name : '—') + ' · ' + fmtTime(s.start) + '–' + (s.end ? fmtTime(s.end) : '…')}
+              className={cx('absolute top-2.5 bottom-2.5 rounded-[3px]', SHIFT_BG[s.shift], !s.end && 'ring-2 ring-safety ring-offset-1 ring-offset-sunken', s.notLoggedOut && 'outline-2 outline-danger outline-dashed')}
+              style={{ left: pos(s.start) + '%', width: Math.max(0.4, pos(s.end ?? NOW) - pos(s.start)) + '%' }} />
+          ))}
+          <div className="absolute inset-y-0 right-0 w-[2px] bg-danger" />
+        </div>
+      </Card>
+      <Card className="overflow-hidden">
+        <table className="w-full text-left text-[14px]">
+          <thead className="bg-sunken"><tr className="h-9">
+            {['operator', 'shiftCol', 'start', 'end', 'duration'].map((k) => <th key={k} className="px-5 font-normal"><MechLabel>{t('device.' + k)}</MechLabel></th>)}
+          </tr></thead>
+          <tbody>
+            {[...sessions].reverse().map((s, i) => {
+              const o = s.operatorId ? operatorById[s.operatorId] : null
+              return (
+                <tr key={i} className="h-11 border-t border-line">
+                  <td className="px-5">{o ? <span>{o.name} <span className="font-mono text-[12px] text-ink-3">{o.emp}</span></span> : <span className="text-ink-3">{t('devices.anonymous')}</span>}</td>
+                  <td className="px-5"><span className="flex items-center gap-2"><span className={cx('h-2.5 w-2.5 rounded-[2px]', SHIFT_BG[s.shift])} />{t('shell.shift', { n: s.shift })}</span></td>
+                  <td className="px-5 font-mono text-[12px]">{fmtDay(s.start)} {fmtTime(s.start)}</td>
+                  <td className="px-5 font-mono text-[12px]">{s.end ? fmtTime(s.end) : <Badge tone="ok"><Led tone="online" size={6} />{t('device.inUse')}</Badge>}{s.notLoggedOut && <span className="ml-2"><Badge tone="danger">{t('device.notLoggedOut')}</Badge></span>}</td>
+                  <td className="px-5 font-mono text-[12px] text-ink-2">{dur(s)}</td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </Card>
+    </div>
+  )
+}
+
+/* ── Commands ───────────────────────────────────────────────────────── */
+const STEPS = ['queued', 'sent', 'acknowledged', 'succeeded'] as const
+function CommandsTab({ d }: { d: Device }) {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const [live, setLive] = useState<Command | null>(null)
+  const [step, setStep] = useState(0)
+  const history = useMemo(() => deviceCommands(d), [d])
+  const send = () => {
+    const now = Date.now()
+    setLive({ id: 'live', type: 'policy', arg: policyById[d.policyId].name + ' v' + policyById[d.policyId].version, status: 'queued', at: [now], by: 'Rizky Yohanes' })
+    setStep(0)
+    if (d.status === 'offline') { toast({ tone: 'info', title: t('device.cmdStatus.queued'), body: t('devices.willApply') }); return }
+    ;[500, 1400, 2600].forEach((ms, i) => setTimeout(() => { setStep(i + 1); setLive((c) => c && { ...c, at: [...c.at, Date.now()] }) }, ms))
+  }
+  return (
+    <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
+      <Card className="overflow-hidden">
+        <table className="w-full text-left text-[14px]">
+          <thead className="bg-sunken"><tr className="h-9">
+            <th className="px-5 font-normal"><MechLabel>Command</MechLabel></th>
+            <th className="px-3 font-normal"><MechLabel>Status</MechLabel></th>
+            <th className="px-3 font-normal"><MechLabel>Time</MechLabel></th>
+            <th className="px-5 font-normal"><MechLabel>By</MechLabel></th>
+          </tr></thead>
+          <tbody>
+            {history.map((c) => (
+              <tr key={c.id} className="h-11 border-t border-line">
+                <td className="px-5">{t('device.cmdType.' + c.type, { arg: c.arg })}</td>
+                <td className="px-3"><span className="flex items-center gap-2"><Led tone={c.status === 'succeeded' ? 'online' : 'danger'} size={7} />{t('device.cmdStatus.' + c.status)}</span></td>
+                <td className="px-3 font-mono text-[12px] text-ink-2">{fmtDateTime(c.at[0])}</td>
+                <td className="px-5 text-ink-2">{c.by}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
+      <Card className="h-fit p-5">
+        <div className="flex items-center justify-between">
+          <MechLabel>{live ? t('device.cmdType.policy', { arg: '' }) : 'Command timeline'}</MechLabel>
+          <Button size="sm" variant="primary" onClick={send}><RefreshCw className="size-3.5" />{t('device.actions.sync')}</Button>
+        </div>
+        {live ? (
+          <ol className="mt-5">
+            {STEPS.map((s, i) => {
+              const done = i <= step, current = i === step && step < 3
+              return (
+                <li key={s} className="relative flex gap-3 pb-4 last:pb-0">
+                  {i < 3 && <span className="absolute top-4 left-[7px] h-[calc(100%-8px)] w-[2px] bg-line"><motion.span className="block w-full bg-ok" initial={false} animate={{ height: i < step ? '100%' : '0%' }} transition={{ duration: 0.2, ease: snap }} /></span>}
+                  <span className={cx('relative z-10 mt-0.5 flex size-4 items-center justify-center rounded-full border-2', done && !current ? 'border-ok bg-ok text-white' : current ? 'border-safety bg-surface' : 'border-line-strong bg-surface')}>
+                    {done && !current && <Check className="size-2.5" strokeWidth={4} />}
+                    {current && <span className="size-1.5 rounded-full bg-safety" style={{ animation: 'led-busy 700ms linear infinite' }} />}
+                  </span>
+                  <div className="flex flex-1 items-baseline justify-between">
+                    <span className={cx('text-[14px]', done ? 'font-medium' : 'text-ink-3')}>{t('device.cmdStatus.' + s)}</span>
+                    <span className="font-mono text-[12px] text-ink-3">{live.at[i] ? fmtTime(live.at[i], true) : '—'}</span>
+                  </div>
+                </li>
+              )
+            })}
+          </ol>
+        ) : <p className="mt-3 text-[13px] text-ink-3">Queued → Sent → Acknowledged → Succeeded</p>}
+      </Card>
+    </div>
+  )
+}
+
+/* ── Danger zone ────────────────────────────────────────────────────── */
+function DangerTab({ d }: { d: Device }) {
+  const { t } = useTranslation()
+  const [typed, setTyped] = useState('')
+  const [pending, setPending] = useState<number | null>(null)
+  const [done, setDone] = useState(false)
+  useEffect(() => {
+    if (pending === null) return
+    if (pending <= 0) { setPending(null); setDone(true); return }
+    const id = setTimeout(() => setPending(pending - 1), 1000)
+    return () => clearTimeout(id)
+  }, [pending])
+  const holder = d.holderId ? operatorById[d.holderId] : null
+  const fade = { initial: { opacity: 0, y: 6 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0 }, transition: { duration: dur.quick, ease: snap } }
+  return (
+    <div className="max-w-[920px] space-y-4">
+      <div className="overflow-hidden rounded-card border border-line bg-surface">
+        <div className="hazard h-2" aria-hidden />
+        <div className="grid gap-6 p-6 md:grid-cols-[1fr_360px]">
+          <div>
+            <div className="flex items-center gap-2 text-danger"><TriangleAlert className="size-5" /><span className="text-[18px] font-semibold">{t('device.wipeTitle')}</span></div>
+            <p className="mt-2 text-[14px] text-ink-2">{t('device.wipeBody')}</p>
+            {holder && <p className="mt-3 text-[13px] text-ink-2">{t('device.lastHolder')}: {holder.name} · <span className="font-mono">{holder.emp}</span></p>}
+          </div>
+          <div className="rounded-card border border-line bg-sunken p-4">
+            <AnimatePresence mode="wait" initial={false}>
+              {done ? (
+                <motion.div key="done" {...fade}>
+                  <div className="flex items-center gap-2 text-[14px] font-semibold"><Led tone="busy" />{t('device.wipeSent')}</div>
+                  <p className="mt-1 text-[13px] text-ink-3">{t('device.wipeWait')}</p>
+                </motion.div>
+              ) : pending !== null ? (
+                <motion.div key="undo" {...fade}>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[14px] font-semibold">{t('device.wipeIn', { s: pending })}</span>
+                    <Button size="sm" variant="primary" onClick={() => setPending(null)}><RotateCcw className="size-3.5" />{t('device.undo')}</Button>
+                  </div>
+                  <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-line"><motion.div className="h-full bg-danger" initial={{ width: '100%' }} animate={{ width: '0%' }} transition={{ duration: 5, ease: 'linear' }} /></div>
+                </motion.div>
+              ) : (
+                <motion.div key="form" {...fade}>
+                  <label htmlFor="wipe" className="text-[13px] text-ink-2">{t('device.wipeConfirm', { id: '' })}<span className="font-mono font-medium text-ink">{d.id}</span></label>
+                  <input id="wipe" value={typed} onChange={(e) => setTyped(e.target.value.toUpperCase())} spellCheck={false} autoComplete="off" placeholder={d.id}
+                    className="mt-2 h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[13px] outline-none focus:border-danger" />
+                  <Button variant="danger" className="mt-3 w-full" disabled={typed !== d.id} onClick={() => setPending(5)}><Trash2 className="size-4" />{t('device.wipeBtn')}</Button>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        </div>
+      </div>
+      <Card className="flex items-center gap-4 p-5">
+        <div className="flex-1">
+          <div className="text-[15px] font-semibold">{t('device.retireTitle')}</div>
+          <p className="mt-0.5 text-[13px] text-ink-3">{t('device.retireBody')}</p>
+        </div>
+        <Button><Power className="size-4" />{t('device.retireBtn')}</Button>
+      </Card>
+    </div>
+  )
+}
