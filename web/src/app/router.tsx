@@ -2,6 +2,7 @@ import { createHashHistory, createRootRoute, createRoute, createRouter, redirect
 import { Shell } from './Shell'
 import { DevicesPage } from '../pages/devices/DevicesPage'
 import { OverviewPage } from '../pages/overview/OverviewPage'
+import { CustodyPage } from '../pages/custody/CustodyPage'
 import { DeviceDetail } from '../pages/devices/DeviceDetail'
 import { Soon } from '../pages/Soon'
 import { StyleTile } from '../styletile/StyleTile'
@@ -19,12 +20,13 @@ export const devicesRoute = createRoute({
   validateSearch: (s: Record<string, unknown>): DevSearch => (STATUS.includes(s.status as never) ? { status: s.status as DevSearch['status'] } : {}),
 })
 const deviceRoute = createRoute({ getParentRoute: () => root, path: '/devices/$deviceId', component: DeviceDetail })
+const custodyRoute = createRoute({ getParentRoute: () => root, path: '/custody', component: CustodyPage })
 const designRoute = createRoute({ getParentRoute: () => root, path: '/design', component: StyleTile })
 const soonRoutes = allNavItems
   .filter((n) => !n.ready)
   .map((n) => createRoute({ getParentRoute: () => root, path: n.to, component: () => <Soon navKey={n.key} /> }))
 
-const routeTree = root.addChildren([index, overviewRoute, devicesRoute, deviceRoute, designRoute, ...soonRoutes])
+const routeTree = root.addChildren([index, overviewRoute, devicesRoute, deviceRoute, custodyRoute, designRoute, ...soonRoutes])
 
 // Hash history: works from a double-clicked file:// HTML and from any static host.
 export const router = createRouter({ routeTree, history: createHashHistory(), defaultPreload: false })

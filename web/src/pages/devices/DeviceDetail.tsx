@@ -156,7 +156,7 @@ function OverviewTab({ d }: { d: Device }) {
               [t('device.site'), siteById[d.siteId].name],
               [t('device.group'), groupById[d.groupId].name],
               [t('device.mode'), <Badge>{t('mode.' + d.mode)}</Badge>],
-              [t('device.policy'), <span>{policyById[d.policyId].name} <span className="font-mono text-[12px] text-ink-3">v{policyById[d.policyId].version}</span></span>],
+              [t('device.policy'), <span className="flex items-center gap-2">{policyById[d.policyId].name} <span className="font-mono text-[12px] text-ink-3">v{policyById[d.policyId].version}</span>{d.policyApplied < policyById[d.policyId].version && <Badge tone="warn">{t('device.cmdStatus.queued')}</Badge>}</span>],
               [t('device.enrolled'), fmtDate(d.enrolledAt)],
             ]} />
           </div>
@@ -259,7 +259,7 @@ function PolicyTab({ d }: { d: Device }) {
           <div>
             <MechLabel>{t('device.policy')}</MechLabel>
             <div className="mt-1 text-[20px] font-semibold">{p.name}</div>
-            <div className="mt-0.5 font-mono text-[12px] text-ink-3">{t('device.policyVersion', { v: p.version })}</div>
+            <div className={cx('mt-0.5 font-mono text-[12px]', d.policyApplied < p.version ? 'text-safety-ink' : 'text-ink-3')}>{d.policyApplied < p.version ? t('device.policyPending', { v: p.version, applied: d.policyApplied }) : t('device.policyVersion', { v: p.version })}</div>
           </div>
           <Button className="ml-auto">{t('device.editPolicy')}</Button>
         </div>

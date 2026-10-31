@@ -19,7 +19,7 @@ export const navSections: { key: string; items: NavItem[] }[] = [
   ] },
   { key: 'people', items: [
     { to: '/operators', key: 'operators', icon: Users },
-    { to: '/custody', key: 'custody', icon: History },
+    { to: '/custody', key: 'custody', icon: History, ready: true },
   ] },
   { key: 'system', items: [
     { to: '/reports', key: 'reports', icon: ChartColumn },

@@ -6,8 +6,9 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 - ✅ Arah visual "Clean Industrial", design system v1.0, style tile disetujui (ADR 0011, 0012).
 - ✅ Git repo + shell aplikasi: sidebar kiri, Ctrl K, i18n EN/ID, tema, kepadatan, motion, toast, data contoh (1.312 perangkat, 3 site, 830 operator).
 - ✅ **Devices + detail** (review #1, disetujui).
-- ✅ **Overview** + peta geografis offline (review #2).
-- ⏳ Custody Report → Kiosk Builder → Shift Login (agent).
+- ✅ **Overview** + peta geografis offline (review #2, disetujui) + kartu Lisensi, Sinkron kebijakan, Versi agent.
+- ✅ **Custody Report** (review #3).
+- ⏳ Kiosk Builder → Shift Login (agent).
 - Mockup layar prioritas 2 & 3 (lihat design-system §12).
 - Hasil: frontend yang bisa diklik dan nantinya disambungkan ke backend.
 

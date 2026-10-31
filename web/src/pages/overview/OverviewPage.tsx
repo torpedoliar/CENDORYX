@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
+import { ArrowUpCircle, KeyRound, RefreshCw } from 'lucide-react'
 import { ArrowRight, BatteryWarning, ShieldAlert, WifiOff } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, Card, Led, MechLabel, RollingCounter, cx } from '../../components/ui'
+import { AssetTag, Button, Card, Led, MechLabel, RollingCounter, cx } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { SiteMap, type MapSite } from '../../components/SiteMap'
-import { NOW, activity, deviceCustody, devices, groupById, operatorById, shiftAt, shiftStart, shifts, siteById, sites, tenant, type Device, type DeviceStatus } from '../../mock/data'
-import { fmtAgo, fmtNum, fmtTime } from '../../lib/format'
+import { LATEST_AGENT, NOW, activity, deviceCustody, devices, groupById, operatorById, policyById, shiftAt, shiftStart, shifts, siteById, sites, tenant, type Device, type DeviceStatus } from '../../mock/data'
+import { fmtAgo, fmtDate, fmtNum, fmtTime } from '../../lib/format'
+import { useToast } from '../../app/toast'
 
 const RANK: Record<DeviceStatus, number> = { danger: 3, warning: 2, offline: 1, online: 0 }
 
@@ -88,6 +90,12 @@ export function OverviewPage() {
               ))}
             </div>
           </Card>
+
+          <div className="grid gap-4 lg:grid-cols-3">
+            <LicenseCard />
+            <SyncCard scope={scope} />
+            <AgentCard scope={scope} />
+          </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
             <BatteryCard scope={scope} />
@@ -276,3 +284,78 @@ function AndroidCard({ scope }: { scope: Device[] }) {
   )
 }
 
+
+/* ── License · policy sync · agent version ──────────────────────────── */
+function LicenseCard() {
+  const { t } = useTranslation()
+  const used = devices.length
+  const pct = Math.round((used / tenant.seats) * 100)
+  const segs = 20
+  return (
+    <Card className="flex flex-col p-5">
+      <div className="flex items-center gap-2"><KeyRound className="size-4 text-ink-3" /><MechLabel>{t('overview.license')}</MechLabel><span className="ml-auto rounded-[3px] bg-sunken px-1.5 py-0.5 text-[11px] font-semibold">{tenant.edition}</span></div>
+      <div className="mt-2 font-display text-[32px] leading-none font-semibold tnum">{fmtNum(used)}<span className="text-[18px] text-ink-3"> / {fmtNum(tenant.seats)}</span></div>
+      <div className="mt-3 flex gap-[2px]" aria-label={t('overview.seatsUsedPct', { p: pct })}>
+        {Array.from({ length: segs }, (_, i) => <span key={i} className={cx('h-2 flex-1 rounded-[1px]', i < Math.round((used / tenant.seats) * segs) ? (pct >= 90 ? 'bg-safety' : 'bg-graphite') : 'bg-sunken')} />)}
+      </div>
+      <div className="mt-2 text-[12px] text-ink-2">{t('overview.seatsFree', { n: fmtNum(tenant.seats - used) })} · {t('overview.seatsUsedPct', { p: pct })}</div>
+      <div className="mt-auto flex items-center border-t border-line pt-3 text-[12px] text-ink-3">
+        <span>{t('overview.planYearly')} · {t('overview.renews', { date: fmtDate(tenant.renews) })}</span>
+        <a href="#/settings" className="ml-auto font-medium text-ink-2 hover:text-ink">{t('overview.manage')} →</a>
+      </div>
+    </Card>
+  )
+}
+
+function SyncCard({ scope }: { scope: Device[] }) {
+  const { t } = useTranslation()
+  const pending = scope.filter((d) => d.policyApplied < policyById[d.policyId].version)
+  const off = pending.filter((d) => d.status === 'offline').length
+  const applying = pending.length - off
+  const pct = Math.round(((scope.length - pending.length) / scope.length) * 1000) / 10
+  return (
+    <Card className="flex flex-col p-5">
+      <div className="flex items-center gap-2"><RefreshCw className="size-4 text-ink-3" /><MechLabel>{t('overview.sync')}</MechLabel></div>
+      <div className="mt-2 flex items-baseline gap-2">
+        <span className={cx('font-display text-[32px] leading-none font-semibold tnum', pending.length > 0 && 'text-safety-ink')}>{fmtNum(pending.length)}</span>
+        <span className="text-[13px] text-ink-2">{t('overview.syncPending')}</span>
+      </div>
+      <div className="mt-3 flex h-2 overflow-hidden rounded-full bg-sunken">
+        <span className="bg-ok" style={{ width: pct + '%' }} />
+        <span className="bg-safety" style={{ width: (applying / scope.length) * 100 + '%', animation: applying ? 'led-busy 1.4s linear infinite' : undefined }} />
+      </div>
+      <ul className="mt-2 space-y-0.5 text-[12px] text-ink-2">
+        {pending.length === 0 ? <li className="text-ok">{t('overview.syncAll')}</li> : <>
+          <li className="flex items-center gap-1.5"><Led tone="offline" size={6} />{t('overview.syncOffline', { n: fmtNum(off) })}</li>
+          {applying > 0 && <li className="flex items-center gap-1.5"><Led tone="busy" size={6} />{t('overview.syncApplying', { n: fmtNum(applying) })}</li>}
+        </>}
+      </ul>
+      <div className="mt-auto border-t border-line pt-3 font-mono text-[12px] text-ink-3">{t('overview.synced', { p: pct })}</div>
+    </Card>
+  )
+}
+
+function AgentCard({ scope }: { scope: Device[] }) {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const versions = ['1.4.2', '1.4.1', '1.3.9'].map((v) => ({ v, n: scope.filter((d) => d.agent === v).length })).filter((x) => x.n > 0)
+  const outdated = scope.filter((d) => d.agent !== LATEST_AGENT).length
+  return (
+    <Card className="flex flex-col p-5">
+      <div className="flex items-center gap-2"><ArrowUpCircle className="size-4 text-ink-3" /><MechLabel>{t('overview.agent')}</MechLabel><span className="ml-auto font-mono text-[11px] text-ink-3">{t('overview.latest')} {LATEST_AGENT}</span></div>
+      <div className="mt-3 space-y-1.5">
+        {versions.map((x) => (
+          <div key={x.v} className="grid grid-cols-[44px_1fr_40px] items-center gap-2">
+            <span className="font-mono text-[12px] text-ink-2">{x.v}</span>
+            <div className="h-2 overflow-hidden rounded-[2px] bg-sunken"><div className={cx('h-full', x.v === LATEST_AGENT ? 'bg-ok' : x.v === '1.3.9' ? 'bg-danger' : 'bg-safety')} style={{ width: Math.max(1.5, (x.n / scope.length) * 100) + '%' }} /></div>
+            <span className="text-right font-mono text-[12px] tnum">{fmtNum(x.n)}</span>
+          </div>
+        ))}
+      </div>
+      <div className="mt-auto flex items-center gap-2 border-t border-line pt-3">
+        <span className="text-[12px] text-ink-2">{outdated ? t('overview.outdatedN', { n: fmtNum(outdated) }) : t('overview.agentAll')}</span>
+        {outdated > 0 && <Button size="sm" className="ml-auto" onClick={() => toast({ tone: 'ok', title: t('overview.agentQueued', { n: fmtNum(outdated) }), body: t('devices.willApply') })}>{t('overview.updateAgent')}</Button>}
+      </div>
+    </Card>
+  )
+}

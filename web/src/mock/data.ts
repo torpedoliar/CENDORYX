@@ -7,7 +7,8 @@ const HOUR = 60 * MIN
 const DAY = 24 * HOUR
 
 /* ── Tenant ─────────────────────────────────────────────────────────── */
-export const tenant = { name: 'PT Sinar Logam Industri', short: 'SLI', seats: 1500, edition: 'Professional', plan: 'yearly' }
+export const tenant = { name: 'PT Sinar Logam Industri', short: 'SLI', seats: 1500, edition: 'Professional', plan: 'yearly' as const, renews: NOW + 142 * DAY }
+export const LATEST_AGENT = '1.4.2'
 
 /* ── Sites & groups ─────────────────────────────────────────────────── */
 export type SiteId = 'ckr' | 'krw' | 'sby'
@@ -94,7 +95,7 @@ const DEPTS = ['Warehouse', 'Receiving', 'Production', 'Quality', 'Logistics', '
 export const operators: Operator[] = (() => {
   const r = rng(7)
   const out: Operator[] = []
-  const perSite: [SiteId, number][] = [['ckr', 380], ['krw', 300], ['sby', 150]]
+  const perSite: [SiteId, number][] = [['ckr', 460], ['krw', 420], ['sby', 210]]
   let n = 10000
   for (const [siteId, count] of perSite) {
     for (let i = 0; i < count; i++) {
@@ -109,6 +110,11 @@ export const operators: Operator[] = (() => {
 })()
 export const operatorById = Object.fromEntries(operators.map((o) => [o.id, o])) as Record<string, Operator>
 const opsBySite = (s: SiteId) => operators.filter((o) => o.siteId === s)
+function shuffle<T>(arr: T[], r: ReturnType<typeof rng>): T[] {
+  const a = [...arr]
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r.next() * (i + 1)); [a[i], a[j]] = [a[j], a[i]] }
+  return a
+}
 
 /* ── Policies ───────────────────────────────────────────────────────── */
 export type Rule =
@@ -177,13 +183,22 @@ export type Device = {
   agent: string
   enrolledAt: number
   policyId: string
+  /** Policy version the device last confirmed. Lower than the policy's version = waiting to sync. */
+  policyApplied: number
 }
 
 export const devices: Device[] = (() => {
   const r = rng(42)
+  const r2 = rng(4242) // separate stream so adding fields doesn't reshuffle existing mock data
   const out: Device[] = []
   const counters: Record<string, number> = {}
   const curShiftStart = shiftStart(NOW)
+  // one operator holds at most one device: hand out operators from a shuffled per-site queue
+  const queue: Record<string, Operator[]> = {}
+  const nextOp = (siteId: SiteId) => {
+    if (!queue[siteId]) queue[siteId] = shuffle(opsBySite(siteId), rng(siteId.charCodeAt(0) * 7 + 1))
+    return queue[siteId].shift() ?? null
+  }
   let idx = 0
   for (const g of groups) {
     const site = siteById[g.siteId]
@@ -208,10 +223,12 @@ export const devices: Device[] = (() => {
       let holderId: string | null = null
       let holderSince: number | null = null
       if (g.mode === 'dedicated') {
-        holderId = r.pick(pool).id
+        r.pick(pool)
+        holderId = nextOp(g.siteId)?.id ?? null
         holderSince = NOW - r.int(30, 400) * DAY
       } else if (g.mode === 'shared_login' && !offline && r.chance(0.86)) {
-        holderId = r.pick(pool).id
+        r.pick(pool)
+        holderId = nextOp(g.siteId)?.id ?? null
         holderSince = curShiftStart + r.int(2, 28) * MIN
       }
       const tag = VENDOR_PREFIX[m.vendor] + '-' + m.code + '-' + String(counters[mk]).padStart(5, '0')
@@ -244,6 +261,7 @@ export const devices: Device[] = (() => {
         agent,
         enrolledAt: NOW - r.int(20, 540) * DAY,
         policyId: g.policyId,
+        policyApplied: (offline ? r2.chance(0.7) : r2.chance(0.012)) ? policyById[g.policyId].version - 1 : policyById[g.policyId].version,
       })
     }
   }
@@ -297,7 +315,24 @@ export function deviceCommands(d: Device): Command[] {
 
 export type Session = { start: number; end: number | null; operatorId: string | null; shift: ShiftNo; notLoggedOut?: boolean }
 /** Custody sessions over the last 3 days. */
+const custodyCache = new Map<string, Session[]>()
+/** Past shift slot k (1 = previous shift) → operators not yet holding a device in that slot. */
+const slotQueues = new Map<string, Operator[]>()
+function slotOperator(siteId: SiteId, k: number): string | null {
+  const key = siteId + ':' + k
+  let q = slotQueues.get(key)
+  if (!q) {
+    const dedicated = new Set(devices.filter((d) => d.mode === 'dedicated' && d.siteId === siteId).map((d) => d.holderId))
+    q = shuffle(opsBySite(siteId).filter((o) => !dedicated.has(o.id)), rng(k * 131 + siteId.charCodeAt(0)))
+    slotQueues.set(key, q)
+  }
+  return q.shift()?.id ?? null
+}
 export function deviceCustody(d: Device): Session[] {
+  if (!custodyCache.size) for (const x of devices) custodyCache.set(x.id, buildCustody(x))
+  return custodyCache.get(d.id) ?? []
+}
+function buildCustody(d: Device): Session[] {
   const r = rng(d.idx * 17 + 3)
   const out: Session[] = []
   const pool = opsBySite(d.siteId)
@@ -321,7 +356,8 @@ export function deviceCustody(d: Device): Session[] {
     const start = ss + r.int(2, 30) * MIN
     const notLoggedOut = d.mode === 'shared_login' && r.chance(0.05)
     const end = notLoggedOut ? se + r.int(10, 50) * MIN : se - r.int(2, 25) * MIN
-    out.push({ start, end: Math.min(end, d.status === 'offline' ? d.lastSeen : end), operatorId: d.mode === 'shared_login' ? r.pick(pool).id : null, shift, notLoggedOut })
+    r.pick(pool)
+    out.push({ start, end: Math.min(end, d.status === 'offline' ? d.lastSeen : end), operatorId: d.mode === 'shared_login' ? slotOperator(d.siteId, k) : null, shift, notLoggedOut })
   }
   return out
 }
