@@ -17,10 +17,12 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 - Mockup layar prioritas 2 & 3 (lihat design-system §12).
 - Hasil: frontend yang bisa diklik dan nantinya disambungkan ke backend.
 
-## Fase 0 — Fondasi
-- Monorepo, Protobuf/Buf, CI, Docker Compose dev.
-- Server Go: auth admin, multi-tenant (Partner/Tenant/Site/Group), RBAC dasar, audit log.
-- Menyambungkan dashboard hasil Fase D ke API (mengganti data contoh).
+## Fase 0 — Fondasi (SEDANG BERJALAN)
+- ✅ Kontrak Protobuf v1 (`proto/cendoryx/v1`): tenant/site/group/device, policy draft+publish, enrollment token, command status, operator/custody, APK release, alert. Belum ada binding HTTP/JSON atau codegen.
+- ✅ Skema PostgreSQL tenant-safe (`server/migrations/0001_cendoryx_fase0.sql`): 13 tabel, composite FK ber-tenant, RLS FORCE fail-closed; teruji isolasi lintas tenant.
+- ✅ Fondasi proses Go: `/healthz` 200, `/readyz` 503, path produk 404, `go vet` + unit test lulus. Docker Compose dev Postgres.
+- ⏳ Berikutnya: autentikasi admin (argon2id + TOTP), resolusi tenant & middleware otorisasi per operasi, repository sqlc, lalu endpoint baca (devices/sites/groups) yang disambungkan ke dashboard.
+- ⏳ Setelah itu: audit log append-only, RBAC lima role, lalu CI (`buf lint`, `go test`, migrasi di Postgres target).
 
 ## Fase 1 — Android Core (MVP)
 - Agent Kotlin sebagai Device Owner, enrollment QR.

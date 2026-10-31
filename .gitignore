@@ -27,3 +27,7 @@ Thumbs.db
 Cendoryx-Mockup.html
 *.tsbuildinfo
 dist-debug/
+
+# Go build output
+server/cendoryx.exe
+server/*.log

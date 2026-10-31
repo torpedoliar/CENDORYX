@@ -1,0 +1,15 @@
+syntax = "proto3";
+
+package cendoryx.v1;
+
+// IDs are opaque strings. Clients must not parse or derive them.
+message PageRequest {
+  // Empty starts a listing. The server caps page_size independently.
+  int32 page_size = 1;
+  string page_token = 2;
+}
+
+message PageResponse {
+  // Empty when there are no further results; tokens are opaque and short-lived.
+  string next_page_token = 1;
+}

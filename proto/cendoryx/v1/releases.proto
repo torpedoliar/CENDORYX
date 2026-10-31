@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package cendoryx.v1;
+
+import "cendoryx/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// Release creation, binary verification, download grants and rollout are separate work.
+service ApkReleaseService {
+  rpc ListApkReleases(ListApkReleasesRequest) returns (ListApkReleasesResponse);
+  rpc GetApkRelease(GetApkReleaseRequest) returns (GetApkReleaseResponse);
+}
+
+enum ApkChannel {
+  APK_CHANNEL_UNSPECIFIED = 0;
+  APK_CHANNEL_PILOT = 1;
+  APK_CHANNEL_STABLE = 2;
+}
+message ApkRelease {
+  string id = 1;
+  string tenant_id = 2;
+  string package_name = 3;
+  string version_name = 4;
+  uint64 version_code = 5;
+  ApkChannel channel = 6;
+  bool required_update = 7;
+  optional string release_notes = 8;
+  uint64 size_bytes = 9;
+  string sha256_hex = 10;
+  google.protobuf.Timestamp published_at = 11;
+  // No permanent/public download URL is part of release metadata.
+}
+message ListApkReleasesRequest {
+  string tenant_id = 1;
+  optional string package_name = 2;
+  optional ApkChannel channel = 3;
+  PageRequest page = 4;
+}
+message ListApkReleasesResponse {
+  repeated ApkRelease releases = 1;
+  PageResponse page = 2;
+}
+message GetApkReleaseRequest {
+  string tenant_id = 1;
+  string release_id = 2;
+}
+
+message GetApkReleaseResponse { ApkRelease release = 1; }

@@ -1,0 +1,79 @@
+syntax = "proto3";
+
+package cendoryx.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Each Group has at most one mutable draft and one current published version.
+service PolicyService {
+  rpc GetGroupPolicy(GetGroupPolicyRequest) returns (GetGroupPolicyResponse);
+  rpc SavePolicyDraft(SavePolicyDraftRequest) returns (SavePolicyDraftResponse);
+  rpc PublishPolicy(PublishPolicyRequest) returns (PublishPolicyResponse);
+}
+
+message PolicyContents {
+  // A feature key identifies a supported restriction, not an arbitrary script.
+  repeated DeviceRestriction device_restrictions = 1;
+  repeated string allowed_packages = 2;
+  repeated string blocked_packages = 3;
+  WebAccess web_access = 4;
+  optional string kiosk_profile_id = 5;
+  optional uint32 location_interval_minutes = 6;
+  bool notify_operator_of_location = 7;
+  SystemUpdateMode system_update_mode = 8;
+  repeated string allowed_domains = 9;
+  repeated string web_categories = 10;
+}
+message DeviceRestriction {
+  string feature_key = 1;
+  bool allowed = 2;
+  optional uint32 min_android_api_level = 3;
+}
+enum WebAccess {
+  WEB_ACCESS_UNSPECIFIED = 0;
+  WEB_ACCESS_UNFILTERED = 1;
+  WEB_ACCESS_ALLOWED_DOMAINS = 2;
+  WEB_ACCESS_CATEGORIES = 3;
+}
+enum SystemUpdateMode {
+  SYSTEM_UPDATE_MODE_UNSPECIFIED = 0;
+  SYSTEM_UPDATE_MODE_AUTOMATIC = 1;
+  SYSTEM_UPDATE_MODE_MAINTENANCE_WINDOW = 2;
+  SYSTEM_UPDATE_MODE_DEFERRED = 3;
+}
+message PolicyDraft {
+  string tenant_id = 1;
+  string group_id = 2;
+  string revision = 3; // Opaque optimistic-concurrency token.
+  PolicyContents contents = 4;
+  google.protobuf.Timestamp updated_at = 5;
+}
+message PolicyVersion {
+  string tenant_id = 1;
+  string group_id = 2;
+  uint64 version = 3; // Monotonically increases per Group on publication.
+  PolicyContents contents = 4;
+  google.protobuf.Timestamp published_at = 5;
+}
+message GetGroupPolicyRequest {
+  string tenant_id = 1;
+  string group_id = 2;
+}
+message GetGroupPolicyResponse {
+  optional PolicyDraft draft = 1;
+  optional PolicyVersion published = 2;
+}
+message SavePolicyDraftRequest {
+  string tenant_id = 1;
+  string group_id = 2;
+  // Empty only when no draft exists; otherwise must match current revision.
+  string expected_revision = 3;
+  PolicyContents contents = 4;
+}
+message SavePolicyDraftResponse { PolicyDraft draft = 1; }
+message PublishPolicyRequest {
+  string tenant_id = 1;
+  string group_id = 2;
+  string expected_draft_revision = 3;
+}
+message PublishPolicyResponse { PolicyVersion published = 1; }

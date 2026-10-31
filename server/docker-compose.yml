@@ -1,0 +1,20 @@
+# Local development only. Never use these credentials or this exposed port in production.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: cendoryx
+      POSTGRES_USER: cendoryx_migrator
+      POSTGRES_PASSWORD: local-development-only
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - cendoryx-pgdata:/var/lib/postgresql/data
+      - ./migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cendoryx_migrator -d cendoryx"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+volumes:
+  cendoryx-pgdata:

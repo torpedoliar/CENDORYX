@@ -1,0 +1,127 @@
+syntax = "proto3";
+
+package cendoryx.v1;
+
+import "cendoryx/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+service TenantService {
+  rpc ListTenants(ListTenantsRequest) returns (ListTenantsResponse);
+  rpc GetTenant(GetTenantRequest) returns (GetTenantResponse);
+}
+
+service SiteService {
+  rpc ListSites(ListSitesRequest) returns (ListSitesResponse);
+  rpc GetSite(GetSiteRequest) returns (GetSiteResponse);
+}
+
+service GroupService {
+  rpc ListGroups(ListGroupsRequest) returns (ListGroupsResponse);
+  rpc GetGroup(GetGroupRequest) returns (GetGroupResponse);
+}
+
+service DeviceService {
+  rpc ListDevices(ListDevicesRequest) returns (ListDevicesResponse);
+  rpc GetDevice(GetDeviceRequest) returns (GetDeviceResponse);
+}
+
+message Tenant {
+  string id = 1;
+  string name = 2;
+  google.protobuf.Timestamp created_at = 3;
+}
+
+message ListTenantsRequest { PageRequest page = 1; }
+message ListTenantsResponse {
+  repeated Tenant tenants = 1;
+  PageResponse page = 2;
+}
+message GetTenantRequest { string tenant_id = 1; }
+message GetTenantResponse { Tenant tenant = 1; }
+
+message Site {
+  string id = 1;
+  string tenant_id = 2;
+  string name = 3;
+  optional string time_zone = 4; // IANA zone, if configured.
+}
+message ListSitesRequest {
+  string tenant_id = 1;
+  PageRequest page = 2;
+}
+message ListSitesResponse {
+  repeated Site sites = 1;
+  PageResponse page = 2;
+}
+message GetSiteRequest {
+  string tenant_id = 1;
+  string site_id = 2;
+}
+message GetSiteResponse { Site site = 1; }
+
+message Group {
+  string id = 1;
+  string tenant_id = 2;
+  string name = 3;
+  optional string site_id = 4;
+  DeviceMode device_mode = 5;
+}
+enum DeviceMode {
+  DEVICE_MODE_UNSPECIFIED = 0;
+  DEVICE_MODE_DEDICATED = 1;
+  DEVICE_MODE_SHARED_LOGIN = 2;
+  DEVICE_MODE_SHARED_ANONYMOUS = 3;
+}
+message ListGroupsRequest {
+  string tenant_id = 1;
+  optional string site_id = 2;
+  PageRequest page = 3;
+}
+message ListGroupsResponse {
+  repeated Group groups = 1;
+  PageResponse page = 2;
+}
+message GetGroupRequest {
+  string tenant_id = 1;
+  string group_id = 2;
+}
+message GetGroupResponse { Group group = 1; }
+
+enum DevicePlatform {
+  DEVICE_PLATFORM_UNSPECIFIED = 0;
+  DEVICE_PLATFORM_ANDROID = 1;
+  DEVICE_PLATFORM_WINDOWS = 2;
+}
+enum DeviceConnectionState {
+  DEVICE_CONNECTION_STATE_UNSPECIFIED = 0;
+  DEVICE_CONNECTION_STATE_ONLINE = 1;
+  DEVICE_CONNECTION_STATE_OFFLINE = 2;
+}
+message Device {
+  string id = 1;
+  string tenant_id = 2;
+  string group_id = 3;
+  optional string site_id = 4;
+  string name = 5;
+  DevicePlatform platform = 6;
+  DeviceConnectionState connection_state = 7;
+  optional google.protobuf.Timestamp last_seen_at = 8;
+  optional string serial_number = 9;
+  optional uint32 battery_percent = 10;
+  optional uint64 applied_policy_version = 11;
+}
+message ListDevicesRequest {
+  string tenant_id = 1;
+  optional string site_id = 2;
+  optional string group_id = 3;
+  PageRequest page = 4;
+}
+message ListDevicesResponse {
+  repeated Device devices = 1;
+  PageResponse page = 2;
+}
+message GetDeviceRequest {
+  string tenant_id = 1;
+  string device_id = 2;
+}
+message GetDeviceResponse { Device device = 1; }

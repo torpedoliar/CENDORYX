@@ -1,0 +1,65 @@
+syntax = "proto3";
+
+package cendoryx.v1;
+
+import "cendoryx/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+service EnrollmentTokenService {
+  rpc ListEnrollmentTokens(ListEnrollmentTokensRequest) returns (ListEnrollmentTokensResponse);
+  rpc GetEnrollmentToken(GetEnrollmentTokenRequest) returns (GetEnrollmentTokenResponse);
+  rpc CreateEnrollmentToken(CreateEnrollmentTokenRequest) returns (CreateEnrollmentTokenResponse);
+  rpc RevokeEnrollmentToken(RevokeEnrollmentTokenRequest) returns (RevokeEnrollmentTokenResponse);
+}
+
+enum EnrollmentTokenStatus {
+  ENROLLMENT_TOKEN_STATUS_UNSPECIFIED = 0;
+  ENROLLMENT_TOKEN_STATUS_ACTIVE = 1;
+  ENROLLMENT_TOKEN_STATUS_EXPIRED = 2;
+  ENROLLMENT_TOKEN_STATUS_LIMIT_REACHED = 3;
+  ENROLLMENT_TOKEN_STATUS_REVOKED = 4;
+}
+message EnrollmentToken {
+  string id = 1;
+  string tenant_id = 2;
+  string group_id = 3;
+  EnrollmentTokenStatus status = 4;
+  optional google.protobuf.Timestamp expires_at = 5;
+  optional uint32 max_enrollments = 6;
+  uint32 enrollment_count = 7;
+  google.protobuf.Timestamp created_at = 8;
+  optional string wifi_ssid = 9;
+  // The bearer secret and Wi-Fi password are never returned by list/get.
+}
+message ListEnrollmentTokensRequest {
+  string tenant_id = 1;
+  optional string group_id = 2;
+  PageRequest page = 3;
+}
+message ListEnrollmentTokensResponse {
+  repeated EnrollmentToken tokens = 1;
+  PageResponse page = 2;
+}
+message GetEnrollmentTokenRequest {
+  string tenant_id = 1;
+  string token_id = 2;
+}
+message GetEnrollmentTokenResponse { EnrollmentToken token = 1; }
+message CreateEnrollmentTokenRequest {
+  string tenant_id = 1;
+  string group_id = 2;
+  optional google.protobuf.Timestamp expires_at = 3;
+  optional uint32 max_enrollments = 4;
+  optional string wifi_ssid = 5;
+  optional string wifi_password = 6;
+}
+message CreateEnrollmentTokenResponse {
+  EnrollmentToken token = 1;
+  // Bearer secret shown once. Treat generated provisioning material as sensitive.
+  string token_secret = 2;
+}
+message RevokeEnrollmentTokenRequest {
+  string tenant_id = 1;
+  string token_id = 2;
+}
+message RevokeEnrollmentTokenResponse { EnrollmentToken token = 1; }

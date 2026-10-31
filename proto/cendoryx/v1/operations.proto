@@ -1,0 +1,157 @@
+syntax = "proto3";
+
+package cendoryx.v1;
+
+import "cendoryx/v1/common.proto";
+import "google/protobuf/timestamp.proto";
+
+// Read-only status: command dispatch and agent-facing protocols are outside v1 here.
+service CommandService {
+  rpc ListCommands(ListCommandsRequest) returns (ListCommandsResponse);
+  rpc GetCommand(GetCommandRequest) returns (GetCommandResponse);
+}
+service OperatorService {
+  rpc ListOperators(ListOperatorsRequest) returns (ListOperatorsResponse);
+  rpc GetOperator(GetOperatorRequest) returns (GetOperatorResponse);
+}
+service CustodyService {
+  rpc ListCustodyRecords(ListCustodyRecordsRequest) returns (ListCustodyRecordsResponse);
+}
+service AlertService {
+  rpc ListAlerts(ListAlertsRequest) returns (ListAlertsResponse);
+  rpc GetAlert(GetAlertRequest) returns (GetAlertResponse);
+  rpc AcknowledgeAlert(AcknowledgeAlertRequest) returns (AcknowledgeAlertResponse);
+}
+
+enum CommandStatus {
+  COMMAND_STATUS_UNSPECIFIED = 0;
+  COMMAND_STATUS_QUEUED = 1;
+  COMMAND_STATUS_SENT = 2;
+  COMMAND_STATUS_ACKNOWLEDGED = 3;
+  COMMAND_STATUS_SUCCEEDED = 4;
+  COMMAND_STATUS_FAILED = 5;
+}
+message Command {
+  string id = 1;
+  string tenant_id = 2;
+  string device_id = 3;
+  string type = 4;
+  CommandStatus status = 5;
+  google.protobuf.Timestamp created_at = 6;
+  optional google.protobuf.Timestamp completed_at = 7;
+  optional string failure_reason = 8;
+}
+message ListCommandsRequest {
+  string tenant_id = 1;
+  optional string device_id = 2;
+  PageRequest page = 3;
+}
+message ListCommandsResponse {
+  repeated Command commands = 1;
+  PageResponse page = 2;
+}
+message GetCommandRequest {
+  string tenant_id = 1;
+  string command_id = 2;
+}
+message GetCommandResponse { Command command = 1; }
+
+message Operator {
+  string id = 1;
+  string tenant_id = 2;
+  string employee_id = 3; // Unique within Tenant; not an authentication credential.
+  string name = 4;
+  optional string department = 5;
+  optional string site_id = 6;
+  bool active = 7;
+  optional string preferred_language = 8;
+}
+message ListOperatorsRequest {
+  string tenant_id = 1;
+  optional string site_id = 2;
+  PageRequest page = 3;
+}
+message ListOperatorsResponse {
+  repeated Operator operators = 1;
+  PageResponse page = 2;
+}
+message GetOperatorRequest {
+  string tenant_id = 1;
+  string operator_id = 2;
+}
+message GetOperatorResponse { Operator operator = 1; }
+
+enum CustodySource {
+  CUSTODY_SOURCE_UNSPECIFIED = 0;
+  CUSTODY_SOURCE_DEDICATED = 1;
+  CUSTODY_SOURCE_SHARED_LOGIN = 2;
+  CUSTODY_SOURCE_SHARED_ANONYMOUS = 3;
+}
+message CustodyRecord {
+  string id = 1;
+  string tenant_id = 2;
+  string device_id = 3;
+  string site_id = 4;
+  string group_id = 5;
+  CustodySource source = 6;
+  optional string operator_id = 7; // Absent for anonymous custody.
+  google.protobuf.Timestamp started_at = 8;
+  optional google.protobuf.Timestamp ended_at = 9; // Absent while current.
+}
+message ListCustodyRecordsRequest {
+  string tenant_id = 1;
+  optional string device_id = 2;
+  optional string operator_id = 3;
+  optional google.protobuf.Timestamp from = 4;
+  optional google.protobuf.Timestamp until = 5;
+  PageRequest page = 6;
+}
+message ListCustodyRecordsResponse {
+  repeated CustodyRecord records = 1;
+  PageResponse page = 2;
+}
+
+enum AlertSeverity {
+  ALERT_SEVERITY_UNSPECIFIED = 0;
+  ALERT_SEVERITY_INFO = 1;
+  ALERT_SEVERITY_WARNING = 2;
+  ALERT_SEVERITY_CRITICAL = 3;
+}
+enum AlertStatus {
+  ALERT_STATUS_UNSPECIFIED = 0;
+  ALERT_STATUS_OPEN = 1;
+  ALERT_STATUS_ACKNOWLEDGED = 2;
+  ALERT_STATUS_RESOLVED = 3;
+}
+message Alert {
+  string id = 1;
+  string tenant_id = 2;
+  optional string device_id = 3;
+  string type = 4;
+  AlertSeverity severity = 5;
+  AlertStatus status = 6;
+  string summary = 7;
+  google.protobuf.Timestamp raised_at = 8;
+  optional google.protobuf.Timestamp acknowledged_at = 9;
+  optional google.protobuf.Timestamp resolved_at = 10;
+}
+message ListAlertsRequest {
+  string tenant_id = 1;
+  optional string device_id = 2;
+  optional AlertStatus status = 3;
+  PageRequest page = 4;
+}
+message ListAlertsResponse {
+  repeated Alert alerts = 1;
+  PageResponse page = 2;
+}
+message GetAlertRequest {
+  string tenant_id = 1;
+  string alert_id = 2;
+}
+message GetAlertResponse { Alert alert = 1; }
+message AcknowledgeAlertRequest {
+  string tenant_id = 1;
+  string alert_id = 2;
+}
+message AcknowledgeAlertResponse { Alert alert = 1; }
