@@ -24,10 +24,22 @@ type Config struct {
 	AuthEnabled     bool // password + TOTP sessions
 	SessionTTL      time.Duration
 	DatabaseURL     string
+
+	// Sign-in throttling (ADR 0020).
+	LoginMaxAttempts int
+	LoginLockBase    time.Duration
+	LoginLockCap     time.Duration
+	LoginIPBurst     int
+	LoginIPPerMinute float64
+	TrustProxy       bool // read X-Forwarded-For for the per-client limit
 }
 
 func Load() (Config, error) {
-	c := Config{ListenAddr: "127.0.0.1:8080", ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, ShutdownTimeout: 10 * time.Second}
+	c := Config{
+		ListenAddr: "127.0.0.1:8080", ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second, ShutdownTimeout: 10 * time.Second,
+		LoginMaxAttempts: 5, LoginLockBase: time.Minute, LoginLockCap: 15 * time.Minute,
+		LoginIPBurst: 10, LoginIPPerMinute: 20,
+	}
 	if v := os.Getenv("CENDORYX_LISTEN_ADDR"); v != "" {
 		c.ListenAddr = v
 	}
@@ -61,6 +73,34 @@ func Load() (Config, error) {
 	}
 	c.DatabaseURL = strings.TrimSpace(os.Getenv("CENDORYX_DATABASE_URL"))
 	c.DemoReadAPI = os.Getenv("CENDORYX_DEMO_READ_API") == "1"
+	c.TrustProxy = os.Getenv("CENDORYX_TRUST_PROXY") == "1"
+
+	maxAttempts, err := envInt("CENDORYX_LOGIN_MAX_ATTEMPTS", c.LoginMaxAttempts, 1, 20)
+	if err != nil {
+		return Config{}, err
+	}
+	lockBase, err := envInt("CENDORYX_LOGIN_LOCK_SECONDS", int(c.LoginLockBase.Seconds()), 1, 3600)
+	if err != nil {
+		return Config{}, err
+	}
+	lockCap, err := envInt("CENDORYX_LOGIN_LOCK_MAX_SECONDS", int(c.LoginLockCap.Seconds()), 1, 86400)
+	if err != nil {
+		return Config{}, err
+	}
+	burst, err := envInt("CENDORYX_LOGIN_IP_BURST", c.LoginIPBurst, 1, 10000)
+	if err != nil {
+		return Config{}, err
+	}
+	perMinute, err := envInt("CENDORYX_LOGIN_IP_PER_MINUTE", int(c.LoginIPPerMinute), 1, 100000)
+	if err != nil {
+		return Config{}, err
+	}
+	c.LoginMaxAttempts = maxAttempts
+	c.LoginLockBase, c.LoginLockCap = time.Duration(lockBase)*time.Second, time.Duration(lockCap)*time.Second
+	c.LoginIPBurst, c.LoginIPPerMinute = burst, float64(perMinute)
+	if c.LoginLockCap < c.LoginLockBase {
+		return Config{}, errors.New("CENDORYX_LOGIN_LOCK_MAX_SECONDS must be at least CENDORYX_LOGIN_LOCK_SECONDS")
+	}
 
 	if !c.AuthEnabled && !c.DemoReadAPI {
 		return c, nil
@@ -80,6 +120,19 @@ func Load() (Config, error) {
 		return Config{}, errors.New("CENDORYX_DEMO_TENANT_ID must be a tenant UUID when the demo read API is enabled")
 	}
 	return c, nil
+}
+
+// envInt reads a bounded integer, keeping def when the variable is unset.
+func envInt(name string, def, min, max int) (int, error) {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return def, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < min || n > max {
+		return 0, fmt.Errorf("%s must be an integer from %d to %d", name, min, max)
+	}
+	return n, nil
 }
 
 func isLoopback(host string) bool {

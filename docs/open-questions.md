@@ -19,8 +19,9 @@ Hal-hal yang belum diputuskan. Hapus dari daftar setelah dibuat ADR / masuk doku
 5. ~~Update agent~~ → kanal Pilot/Stabil dan rollout bertahap (ADR 0015); mekanisme self-update agent belum dirancang.
 6. ~~Perilaku offline~~ → idempotency key pada command & `client_event_id` pada shift session (skema 0001). TTL antrian dan outbox agent belum diputuskan.
 7. **Operasional on-prem:** backup/restore, upgrade, monitoring, spesifikasi minimum — **belum dirancang**.
-8. **Autentikasi admin:** pilihan TOTP vs WebAuthn, kebijakan sesi, dan pemulihan akun — **belum diputuskan**.
+8. ~~Kebijakan sesi & pembatasan login~~ → TOTP wajib, sesi 8 jam, kunci bertahap + kuota klien (ADR 0019, 0020). **Belum diputuskan:** WebAuthn sebagai faktor kedua alternatif, pemulihan akun / reset MFA, dan jalur buka-kunci oleh admin.
 9. **Bootstrap tenant:** jalur istimewa teraudit untuk membuat Partner/Tenant pertama (ADR 0017) — perlu CLI/runbook.
+10. **Kuota sign-in multi-replika:** kuota per klien saat ini hanya di memori proses, jadi N replika = N kali anggaran (ADR 0020). Perlu penyimpanan bersama (Redis/PostgreSQL) sebelum menjalankan lebih dari satu instans.
 
 ## C. Desain (diputuskan 2026-10-30, ADR 0013)
 1. ~~Peta site~~ → **peta geografis** (MapLibre; on-prem offline memakai PMTiles Indonesia).

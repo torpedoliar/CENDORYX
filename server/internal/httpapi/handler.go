@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -12,6 +15,7 @@ import (
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
@@ -32,11 +36,26 @@ type Options struct {
 	Auth       store.AuthStore
 	SessionTTL time.Duration
 	Now        func() time.Time
+
+	// LoginPolicy decides when repeated failures start delaying an address. An
+	// unusable value falls back to auth.DefaultLoginPolicy.
+	LoginPolicy auth.LoginPolicy
+	// LoginLimiter bounds failures per client. Nil disables that layer, which is
+	// only appropriate for tests.
+	LoginLimiter *ratelimit.Limiter
+	// TrustProxy makes the sign-in limiter read the first X-Forwarded-For entry.
+	// Leave it off unless a reverse proxy overwrites that header.
+	TrustProxy bool
+	// ClientIP overrides how the caller is identified; tests use it.
+	ClientIP func(*http.Request) string
 }
 
 type statusResponse struct {
 	Status string `json:"status"`
 	Reason string `json:"reason,omitempty"`
+	// RetryAfterSeconds is set when a failure just started or extended a lock, so
+	// a person knows to wait instead of trying a sixth password.
+	RetryAfterSeconds int `json:"retry_after_seconds,omitempty"`
 }
 
 type deviceDTO struct {
@@ -87,6 +106,9 @@ func New(opts Options) http.Handler {
 	}
 	if opts.SessionTTL <= 0 {
 		opts.SessionTTL = 8 * time.Hour
+	}
+	if !opts.LoginPolicy.Valid() {
+		opts.LoginPolicy = auth.DefaultLoginPolicy
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -169,21 +191,63 @@ func secureCookie(r *http.Request) bool {
 }
 
 func handleLogin(w http.ResponseWriter, r *http.Request, opts Options) {
+	now := opts.Now()
+	client := clientKey(r, opts)
+	// The per-client budget is checked first: it is the cheapest layer and it must
+	// also slow down requests that never reach the credential work.
+	if opts.LoginLimiter != nil {
+		if ok, retry := opts.LoginLimiter.Allowed(client); !ok {
+			writeTooManyRequests(w, retry)
+			return
+		}
+	}
 	var req loginRequest
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
+		if opts.LoginLimiter != nil {
+			opts.LoginLimiter.Spend(client)
+		}
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "body must be JSON with email, password and totp_code"})
 		return
 	}
-	email := strings.ToLower(strings.TrimSpace(req.Email))
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+	a := loginAttempt{w: w, r: r, opts: opts, now: now, client: client, key: auth.EmailKey(req.Email)}
+	a.run(ctx, req)
+}
 
-	// One generic failure answer: never reveal whether the email exists.
-	admin, err := opts.Auth.FindAdminByEmail(ctx, email)
+// loginAttempt is one sign-in try: the caller, the address being tried and the
+// failures that address already carries.
+type loginAttempt struct {
+	w      http.ResponseWriter
+	r      *http.Request
+	opts   Options
+	now    time.Time
+	client string
+	key    []byte
+}
+
+func (a *loginAttempt) run(ctx context.Context, req loginRequest) {
+	// The persisted throttle decides before any credential work, and it is keyed by
+	// the submitted address alone: an address that does not exist is refused exactly
+	// like a registered one, so the answer cannot be used to enumerate accounts.
+	state, terr := a.opts.Auth.LoginThrottle(ctx, a.key)
+	if terr != nil {
+		slog.Error("sign-in throttling is unavailable", "error", terr)
+		writeJSON(a.w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-in failed"})
+		return
+	}
+	if state.LockedAt(a.now) {
+		writeTooManyRequests(a.w, state.LockedUntil.Sub(a.now))
+		return
+	}
+
+	// One generic failure answer: never reveal whether the address exists.
+	admin, err := a.opts.Auth.FindAdminByEmail(ctx, strings.ToLower(strings.TrimSpace(req.Email)))
 	if err != nil && !errors.Is(err, store.ErrAdminNotFound) {
-		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-in failed"})
+		slog.Error("sign-in lookup failed", "error", err)
+		writeJSON(a.w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-in failed"})
 		return
 	}
 	stored := auth.DecoyHash
@@ -192,41 +256,122 @@ func handleLogin(w http.ResponseWriter, r *http.Request, opts Options) {
 	}
 	passwordOK, verr := auth.VerifyPassword(stored, req.Password)
 	if verr != nil && !errors.Is(verr, auth.ErrInvalidHash) {
-		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-in failed"})
+		slog.Error("password verification is misconfigured", "error", verr)
+		writeJSON(a.w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-in failed"})
 		return
 	}
 	if err != nil || !passwordOK || !admin.Active {
-		writeJSON(w, http.StatusUnauthorized, statusResponse{Status: "unauthenticated", Reason: "invalid credentials or code"})
+		a.reject(ctx)
 		return
 	}
-	if terr := auth.VerifyTOTP(admin.TOTPSecret, req.TOTPCode, opts.Now()); terr != nil {
-		writeJSON(w, http.StatusUnauthorized, statusResponse{Status: "unauthenticated", Reason: "invalid credentials or code"})
+	if terr := auth.VerifyTOTP(admin.TOTPSecret, req.TOTPCode, a.now); terr != nil {
+		a.reject(ctx)
 		return
 	}
 	if _, ok := auth.ParseRole(admin.Role); !ok {
-		writeJSON(w, http.StatusUnauthorized, statusResponse{Status: "unauthenticated", Reason: "invalid credentials or code"})
+		a.reject(ctx)
 		return
 	}
 
 	token, hash, err := auth.NewSessionToken()
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-in failed"})
+		writeJSON(a.w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-in failed"})
 		return
 	}
-	expires := opts.Now().Add(opts.SessionTTL)
-	if err := opts.Auth.CreateSession(ctx, admin.TenantID, admin.ID, hash, expires); err != nil {
-		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-in failed"})
+	expires := a.now.Add(a.opts.SessionTTL)
+	if err := a.opts.Auth.CreateSession(ctx, admin.TenantID, admin.ID, hash, expires); err != nil {
+		slog.Error("creating a session failed", "error", err)
+		writeJSON(a.w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "sign-in failed"})
 		return
 	}
-	http.SetCookie(w, &http.Cookie{
+	// The session exists; a failed reset only makes a later lockout stricter, so it
+	// must not turn a successful sign-in into an error.
+	if err := a.opts.Auth.ClearLoginFailures(ctx, a.key); err != nil {
+		slog.Error("clearing failed sign-ins failed", "error", err)
+	}
+	if a.opts.LoginLimiter != nil {
+		a.opts.LoginLimiter.Clear(a.client)
+	}
+	http.SetCookie(a.w, &http.Cookie{
 		Name: SessionCookie, Value: token, Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		Secure: secureCookie(r), Expires: expires, MaxAge: int(opts.SessionTTL.Seconds()),
+		Secure: secureCookie(a.r), Expires: expires, MaxAge: int(a.opts.SessionTTL.Seconds()),
 	})
-	writeJSON(w, http.StatusOK, loginResponse{
+	writeJSON(a.w, http.StatusOK, loginResponse{
 		Admin:     adminDTO{ID: admin.ID, Email: admin.Email, DisplayName: admin.DisplayName, Role: admin.Role, TenantID: admin.TenantID},
 		ExpiresAt: expires.UTC().Format(time.RFC3339),
 	})
+}
+
+// reject answers a failed credential check. It charges one unit of the caller's
+// budget and records one failure against the address, which may start or extend a
+// lock. The message stays identical whether or not the address exists.
+func (a *loginAttempt) reject(ctx context.Context) {
+	if a.opts.LoginLimiter != nil {
+		a.opts.LoginLimiter.Spend(a.client)
+	}
+	body := statusResponse{Status: "unauthenticated", Reason: "invalid credentials or code"}
+	// The store returns the exact count after applying the window, so the schedule
+	// is computed here, once, from a number this attempt cannot have guessed.
+	state, err := a.opts.Auth.RecordLoginFailure(ctx, a.key, a.now, a.opts.LoginPolicy.Window)
+	if err != nil {
+		// The attempt is already refused; losing the counter must not change that.
+		slog.Error("recording a failed sign-in failed", "error", err)
+		writeJSON(a.w, http.StatusUnauthorized, body)
+		return
+	}
+	if lockFor := a.opts.LoginPolicy.Lockout(state.Failures); lockFor > 0 {
+		if err := a.opts.Auth.LockLogin(ctx, a.key, a.now.Add(lockFor)); err != nil {
+			slog.Error("locking an address after repeated failures failed", "error", err)
+		} else {
+			// Saying how long to wait is safe: an address that does not exist gets the
+			// same answer, so this cannot reveal which addresses are registered.
+			body.RetryAfterSeconds = secondsFor(lockFor)
+		}
+	}
+	writeJSON(a.w, http.StatusUnauthorized, body)
+}
+
+// clientKey identifies the caller for the sign-in limiter. X-Forwarded-For is read
+// only when the deployment declares a proxy: the header is otherwise client
+// controlled, and honouring it would hand an attacker a fresh budget per request.
+func clientKey(r *http.Request, opts Options) string {
+	if opts.ClientIP != nil {
+		return opts.ClientIP(r)
+	}
+	if opts.TrustProxy {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			first, _, _ := strings.Cut(xff, ",")
+			if first = strings.TrimSpace(first); first != "" {
+				return first
+			}
+		}
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
+	}
+	return r.RemoteAddr
+}
+
+// writeTooManyRequests refuses an attempt without saying anything about the account:
+// either the caller spent its budget or the address is briefly locked.
+func writeTooManyRequests(w http.ResponseWriter, retry time.Duration) {
+	secs := secondsFor(retry)
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	writeJSON(w, http.StatusTooManyRequests, statusResponse{
+		Status:            "too_many_requests",
+		Reason:            "too many failed sign-in attempts; try again later",
+		RetryAfterSeconds: secs,
+	})
+}
+
+// secondsFor rounds up so a caller is never told to retry while still blocked.
+func secondsFor(d time.Duration) int {
+	secs := int(math.Ceil(d.Seconds()))
+	if secs < 1 {
+		return 1
+	}
+	return secs
 }
 
 func handleLogout(w http.ResponseWriter, r *http.Request, opts Options) {

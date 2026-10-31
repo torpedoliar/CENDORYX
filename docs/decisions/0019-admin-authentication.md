@@ -1,6 +1,6 @@
 # ADR 0019: Autentikasi admin — argon2id, TOTP, sesi server-side, dan RBAC
 
-**Status:** Diterima (2026-10-31). Membuka jalan masuk **terautentikasi** untuk data perangkat; operasi tulis belum ada.
+**Status:** Diterima (2026-10-31). Membuka jalan masuk **terautentikasi** untuk data perangkat; operasi tulis belum ada. Catatan "belum ada rate limiting / lockout" pada Konsekuensi kini digantikan [ADR 0020](0020-login-throttling.md); keputusan lain tetap berlaku.
 
 ## Keputusan
 1. **Password**: argon2id dengan parameter OWASP minimum (19 MiB, t=2, p=1, salt 16 byte, key 32 byte) dalam format PHC. Panjang minimum 12 karakter. Verifikasi memakai perbandingan waktu-konstan.
@@ -14,7 +14,7 @@
 ## Konsekuensi & batasan yang disengaja
 - Tabel `admin_user` dan `admin_session` **tidak** memakai RLS: login harus menemukan akun sebelum konteks tenant ada, dan sesi adalah kapabilitas bearer ber-hash. Keduanya tidak menyimpan data perangkat/operator/custody, dan tidak ada endpoint yang bisa mendaftarnya. Semua tabel data tetap ber-RLS (migrasi 0001).
 - Email admin unik **lintas platform** pada Fase 0 agar login tidak butuh pemilih tenant. Ini harus ditinjau ulang sebelum onboarding partner.
-- **Belum ada rate limiting / lockout**, pemulihan akun, atau rotasi sesi. Jangan aktifkan di jaringan terbuka sebelum itu ada.
+- ~~Belum ada rate limiting / lockout~~ — *ditambahkan pada ADR 0020; pemulihan akun dan rotasi sesi masih belum ada.* Jangan aktifkan di jaringan terbuka sebelum keduanya ada.
 - Frontend masih memakai halaman login demo; belum tersambung ke `/v1/auth/*`.
 - Cookie `Secure` diset bila koneksi TLS **atau** `X-Forwarded-Proto: https` dari reverse proxy; proxy wajib menimpa header itu dan menolak nilai dari klien.
 - Sesi kedaluwarsa dibersihkan saat login berikutnya (butuh izin `DELETE` pada `admin_session`).

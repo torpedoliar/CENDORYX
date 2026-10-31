@@ -1,18 +1,25 @@
 # Cendoryx backend foundation
 
-The Go process exposes **operational endpoints** plus an optional, clearly-labelled demo read API.
+The Go process exposes **operational endpoints**, an optional **authenticated read API**, and an optional demo read API kept only for local development.
 
-| Endpoint | Default | Notes |
+| Endpoint | Credential | Notes |
 |---|---|---|
-| `GET /healthz` | 200 | Process is alive. |
-| `GET /readyz` | 503 | Ready only when the demo read API is enabled; still reports that authentication is missing. |
-| `GET /v1/devices` | **404** | Mounted only in demo mode (below). |
+| `GET /healthz` | — | Process is alive. |
+| `GET /readyz` | — | 503 until a store is configured; still reports which capabilities exist. |
+| `POST /v1/auth/login` | body | Password + TOTP. `200` sets the session cookie, `401` is generic, `429` when throttled. |
+| `POST /v1/auth/logout` | cookie | Revokes the session row and clears the cookie; `204`. |
+| `GET /v1/auth/me` | cookie | Current admin, tenant and role. |
+| `GET /v1/devices` | cookie | Tenant comes from the **session**, never from the request. |
+| `GET /v1/devices` | demo | Only in demo mode (below): unauthenticated, loopback, tenant from config. |
 
 ## Authenticated read API (preferred)
 
 ```powershell
+Get-Content migrations/0001_cendoryx_fase0.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content migrations/0002_admin_auth.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
+Get-Content migrations/0003_login_throttle.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content dev/app-role.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
+
 $env:CENDORYX_DATABASE_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
 $env:CENDORYX_SEED_ADMIN_PASSWORD="dev-password-change-me"
 go run ./cmd/seed                       # prints the admin email and current TOTP secret
@@ -25,9 +32,30 @@ go run ./cmd/cendoryx
 
 Sign in with password + TOTP (`go run ./cmd/totp -secret <BASE32>` prints the current code for development). The response sets an `HttpOnly`, `SameSite=Strict` session cookie; `GET /v1/devices` then uses the **session's** tenant. `POST /v1/auth/logout` revokes it.
 
-The runtime role needs `SELECT, INSERT, UPDATE, DELETE` on `admin_session` (expired rows are removed on sign-in) and `SELECT, INSERT, UPDATE` on `admin_user`. A missing `DELETE` grant makes sign-in fail with 500 — the store integration test catches this.
+The runtime role needs `SELECT, INSERT, UPDATE, DELETE` on `admin_session` and `login_throttle` (both are swept on a successful sign-in) and `SELECT, INSERT, UPDATE` on `admin_user`. A missing `DELETE` grant makes sign-in fail with 500 — the store integration tests catch that, so apply `dev/app-role.sql` after every migration.
 
-Guards: sessions last 8 h by default (`CENDORYX_SESSION_HOURS`), logins answer a single generic 401, and unknown roles are denied. There is **no rate limiting, lockout or account recovery** yet — keep it on loopback until those exist.
+## Sign-in throttling
+
+Two independent layers stop brute force and protect the CPU cost of argon2id:
+
+| Layer | Key | Stored in | Default |
+|---|---|---|---|
+| Per-client quota | caller address | process memory | 10 failures at once, 20 per minute |
+| Per-address lock | SHA-256 of the lowercased address | `login_throttle` table | 5 failures → 1 min, doubling to 15 min |
+
+Only **failed** attempts spend the per-client quota, and a successful sign-in clears both layers. `429` carries `Retry-After` and `retry_after_seconds`. An address that does not exist is throttled exactly like a registered one, so the status cannot be used to enumerate accounts. Details and limits: [ADR 0020](../docs/decisions/0020-login-throttling.md).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CENDORYX_LOGIN_MAX_ATTEMPTS` | 5 | Consecutive failures that trigger the first lock. |
+| `CENDORYX_LOGIN_LOCK_SECONDS` | 60 | First lock; doubles per further failure. |
+| `CENDORYX_LOGIN_LOCK_MAX_SECONDS` | 900 | Upper bound; must be at least the first lock. |
+| `CENDORYX_LOGIN_IP_BURST` | 10 | Failures tolerated at once per client. |
+| `CENDORYX_LOGIN_IP_PER_MINUTE` | 20 | Client quota refill rate. |
+| `CENDORYX_TRUST_PROXY` | off | Read the first `X-Forwarded-For` entry. Enable **only** behind a proxy that overwrites it. |
+| `CENDORYX_SESSION_HOURS` | 8 | Session lifetime (1–72). |
+
+Still missing before exposing this beyond loopback: account recovery and MFA reset, an operator unlock path, notifying the account owner about a lock, session rotation and idle timeout, and a shared throttle store for more than one replica.
 
 ## Demo read API (development only)
 
@@ -63,9 +91,12 @@ Every response carries `X-Cendoryx-Mode: demo-unauthenticated`. CORS is limited 
 
 | Status | When |
 |---|---|
-| 400 | `page_size` not a positive integer, `page_token` malformed, `site_id`/`group_id` not a UUID |
+| 400 | Body is not JSON with `email`, `password`, `totp_code`; `page_size` not a positive integer; `page_token` malformed; `site_id`/`group_id` not a UUID |
+| 401 | Missing or invalid session; wrong password or code. The message never says which. |
+| 403 | Authenticated role lacks the capability, or a foreign origin asks for the demo endpoint |
 | 404 | Endpoint not mounted (demo mode off) |
-| 500 | Storage failure (details are not returned) or server tenant misconfigured |
+| 429 | Per-client quota spent, or the address is briefly locked. Carries `Retry-After`. |
+| 500 | Storage failure, unusable decoy hash, or the throttle cannot be read. Details are logged, never returned. |
 
 UUIDs are case-insensitive; values are normalised before querying.
 
@@ -73,9 +104,10 @@ UUIDs are case-insensitive; values are normalised before querying.
 ```powershell
 go test ./...                       # unit tests, hermetic
 $env:CENDORYX_TEST_DATABASE_URL="postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
-go test ./internal/store -run IsolatesTenants -v   # proves RLS isolation, including cross-tenant blindness
+go test ./internal/store -count=1 -v   # RLS isolation, session and throttle grants, real PostgreSQL
+pwsh -File dev/e2e-throttle.ps1        # lockout, expiry and per-client quota through HTTP
 ```
 
 **Never connect the API as a superuser or table owner:** both bypass row-level security, which makes isolation tests pass for the wrong reason.
 
-The frontend mockup is not a security boundary. See [ADR 0017](../docs/decisions/0017-backend-foundation.md) and [ADR 0018](../docs/decisions/0018-first-vertical-slice.md).
+The frontend mockup is not a security boundary. See [ADR 0017](../docs/decisions/0017-backend-foundation.md), [ADR 0018](../docs/decisions/0018-first-vertical-slice.md), [ADR 0019](../docs/decisions/0019-admin-authentication.md) and [ADR 0020](../docs/decisions/0020-login-throttling.md).

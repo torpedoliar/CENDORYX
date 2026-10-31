@@ -29,7 +29,7 @@ Tersedia dalam dua mode deployment dengan satu codebase:
 ```
 cendoryx/
 ├── proto/            # ✅ kontrak Protobuf v1 (belum ada codegen)
-├── server/           # ✅ fondasi Go + skema tenant-safe (belum ada endpoint produk)
+├── server/           # ✅ Go: skema tenant-safe, login+2FA, throttling, baca perangkat (belum ada operasi tulis)
 ├── web/              # ✅ mockup dashboard React (data contoh)
 ├── agent-android/    # ⏳ rencana — agent Kotlin (Device Owner)
 ├── agent-windows/    # ⏳ rencana — agent Go (Windows Service)
@@ -39,7 +39,7 @@ cendoryx/
 ```
 
 ## Backend (fondasi)
-`server/` belum siap produksi. Ada `/healthz`, `/readyz`, dan **API demo baca** `GET /v1/devices` yang hanya aktif dengan flag + bind loopback + tenant dari konfigurasi (tanpa autentikasi). Ada juga mode **terautentikasi**: login password + TOTP, sesi server-side, dan RBAC; tenant diambil dari sesi, bukan dari klien (ADR 0019). Dashboard menampilkan data nyata bila dibuka dengan `?api=…` (masih memakai halaman login demo). Lihat [ADR 0017](docs/decisions/0017-backend-foundation.md) dan [ADR 0018](docs/decisions/0018-first-vertical-slice.md).
+`server/` belum siap produksi. Ada `/healthz`, `/readyz`, dan **API demo baca** `GET /v1/devices` yang hanya aktif dengan flag + bind loopback + tenant dari konfigurasi (tanpa autentikasi). Ada juga mode **terautentikasi**: login password + TOTP, sesi server-side, RBAC, serta pembatasan login (kunci bertahap per alamat + kuota per klien); tenant diambil dari sesi, bukan dari klien (ADR 0019, 0020). Dashboard menampilkan data nyata bila dibuka dengan `?api=…` (masih memakai halaman login demo, belum tersambung ke `/v1/auth/*`). Lihat [ADR 0017](docs/decisions/0017-backend-foundation.md), [ADR 0018](docs/decisions/0018-first-vertical-slice.md), [ADR 0019](docs/decisions/0019-admin-authentication.md), [ADR 0020](docs/decisions/0020-login-throttling.md).
 
 ## Status
 **Fase D — Mockup Frontend.** Selesai: shell aplikasi, **Overview**, **Devices** (daftar & detail), **Custody Report**, **Kiosk Builder**, **Agent simulator** (Shift Login di perangkat), **Enrollment**, **Policies**, **Operators & Shifts**, **Apps**, **Rilis APK**, **Alerts**, **Settings**, **Web filter**, **Reports**, **Audit log**, dan demo **Login + 2FA** — 16 rute, semuanya frontend-only.

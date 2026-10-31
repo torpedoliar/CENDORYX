@@ -214,6 +214,16 @@ type fakeAuth struct {
 	created        map[string]bool
 	revoked        []string
 	createdExpires time.Time
+
+	// Sign-in throttling state, kept in memory with the same semantics as the SQL.
+	throttles    map[string]store.LoginThrottle
+	firstFailure map[string]time.Time
+	throttleErr  error
+	recordErr    error
+	lockErr      error
+	lookups      int
+	resets       int
+	adminLookups int
 }
 
 func newFakeAuth(t *testing.T, password, secret, role string) *fakeAuth {
@@ -225,11 +235,14 @@ func newFakeAuth(t *testing.T, password, secret, role string) *fakeAuth {
 	return &fakeAuth{
 		admin: store.Admin{ID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011",
 			Email: "owner@example.com", DisplayName: "Owner", PasswordHash: hash, TOTPSecret: secret, Role: role, Active: true},
-		created: map[string]bool{},
+		created:      map[string]bool{},
+		throttles:    map[string]store.LoginThrottle{},
+		firstFailure: map[string]time.Time{},
 	}
 }
 
 func (f *fakeAuth) FindAdminByEmail(ctx context.Context, email string) (store.Admin, error) {
+	f.adminLookups++
 	if f.adminErr != nil {
 		return store.Admin{}, f.adminErr
 	}
@@ -259,6 +272,61 @@ func (f *fakeAuth) RevokeSession(ctx context.Context, tokenHash []byte) error {
 	f.revoked = append(f.revoked, string(tokenHash))
 	delete(f.created, string(tokenHash))
 	return nil
+}
+
+func (f *fakeAuth) LoginThrottle(ctx context.Context, key []byte) (store.LoginThrottle, error) {
+	f.lookups++
+	if f.throttleErr != nil {
+		return store.LoginThrottle{}, f.throttleErr
+	}
+	return f.throttles[string(key)], nil
+}
+
+// RecordLoginFailure mirrors recordLoginFailureSQL: a failure older than the window
+// restarts the streak and the count is exact.
+func (f *fakeAuth) RecordLoginFailure(ctx context.Context, key []byte, now time.Time, window time.Duration) (store.LoginThrottle, error) {
+	if f.recordErr != nil {
+		return store.LoginThrottle{}, f.recordErr
+	}
+	k := string(key)
+	t, first := f.throttles[k], f.firstFailure[k]
+	if first.IsZero() || !now.Before(first.Add(window)) {
+		first, t.Failures = now, 0
+	}
+	f.firstFailure[k] = first
+	t.Failures++
+	f.throttles[k] = t
+	return t, nil
+}
+
+// LockLogin only ever extends a lock, like the GREATEST in SQL.
+func (f *fakeAuth) LockLogin(ctx context.Context, key []byte, until time.Time) error {
+	if f.lockErr != nil {
+		return f.lockErr
+	}
+	k := string(key)
+	t, ok := f.throttles[k]
+	if !ok {
+		return nil // the address signed in meanwhile; nothing to lock
+	}
+	if t.LockedUntil == nil || until.After(*t.LockedUntil) {
+		u := until
+		t.LockedUntil = &u
+	}
+	f.throttles[k] = t
+	return nil
+}
+
+func (f *fakeAuth) ClearLoginFailures(ctx context.Context, key []byte) error {
+	f.resets++
+	delete(f.throttles, string(key))
+	delete(f.firstFailure, string(key))
+	return nil
+}
+
+// failures reports how many failed attempts the fake has stored for an address.
+func (f *fakeAuth) failures(address string) int {
+	return f.throttles[string(auth.EmailKey(address))].Failures
 }
 
 func loginReq(t *testing.T, h http.Handler, email, password, code string) *httptest.ResponseRecorder {

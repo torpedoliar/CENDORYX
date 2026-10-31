@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -115,5 +116,69 @@ func TestSessionLifecycleWithLeastPrivilegeRole(t *testing.T) {
 	}
 	if _, err := p.LookupSession(ctx, auth.HashToken("not-a-real-token")); !errors.Is(err, ErrSessionInvalid) {
 		t.Fatalf("unknown token err = %v", err)
+	}
+}
+
+// Covers the sign-in throttling grants and the SQL semantics the handler relies on:
+// a missing row reads as "no failures", the streak restarts after the window, a lock
+// only ever extends, and a successful sign-in removes the row. A missing grant on
+// login_throttle must fail this test, not only production sign-in.
+func TestLoginThrottleLifecycleWithLeastPrivilegeRole(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("CENDORYX_TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	p, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer p.Close()
+
+	// A unique address keeps the test repeatable without touching real accounts.
+	key := auth.EmailKey(fmt.Sprintf("throttle-test-%d@example.com", time.Now().UnixNano()))
+	defer func() { _ = p.ClearLoginFailures(context.Background(), key) }()
+
+	state, err := p.LoginThrottle(ctx, key)
+	if err != nil || state.Failures != 0 || state.LockedUntil != nil {
+		t.Fatalf("empty throttle = %+v, %v", state, err)
+	}
+
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	for i := 1; i <= 3; i++ {
+		state, err = p.RecordLoginFailure(ctx, key, now, time.Hour)
+		if err != nil || state.Failures != i {
+			t.Fatalf("failure %d = %+v, %v", i, state, err)
+		}
+	}
+
+	// The lock extends but never shortens, even when two attempts race.
+	later := now.Add(2 * time.Minute)
+	for _, until := range []time.Time{now.Add(time.Minute), later, now.Add(30 * time.Second)} {
+		if err := p.LockLogin(ctx, key, until); err != nil {
+			t.Fatalf("lock until %v: %v", until, err)
+		}
+	}
+	state, err = p.LoginThrottle(ctx, key)
+	if err != nil {
+		t.Fatalf("read throttle: %v", err)
+	}
+	if state.LockedUntil == nil || !state.LockedUntil.Equal(later) {
+		t.Fatalf("locked until %v, want %v", state.LockedUntil, later)
+	}
+
+	// A failure after the window starts a new streak instead of ending in a lock.
+	state, err = p.RecordLoginFailure(ctx, key, now.Add(2*time.Hour), time.Hour)
+	if err != nil || state.Failures != 1 {
+		t.Fatalf("failure after the window = %+v, %v", state, err)
+	}
+
+	if err := p.ClearLoginFailures(ctx, key); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	state, err = p.LoginThrottle(ctx, key)
+	if err != nil || state.Failures != 0 {
+		t.Fatalf("throttle after clear = %+v, %v", state, err)
 	}
 }

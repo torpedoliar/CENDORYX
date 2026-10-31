@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 func TestLoadDefaults(t *testing.T) {
 	t.Setenv("CENDORYX_LISTEN_ADDR", "")
@@ -92,4 +95,73 @@ func TestDemoReadAPIGuards(t *testing.T) {
 			t.Fatalf("got %+v err %v", got, err)
 		}
 	})
+}
+func TestLoginThrottleDefaults(t *testing.T) {
+	for _, name := range []string{"CENDORYX_LOGIN_MAX_ATTEMPTS", "CENDORYX_LOGIN_LOCK_SECONDS", "CENDORYX_LOGIN_LOCK_MAX_SECONDS", "CENDORYX_LOGIN_IP_BURST", "CENDORYX_LOGIN_IP_PER_MINUTE", "CENDORYX_TRUST_PROXY", "CENDORYX_DEMO_READ_API", "CENDORYX_AUTH_ENABLED"} {
+		t.Setenv(name, "")
+	}
+	got, err := Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got.LoginMaxAttempts != 5 || got.LoginLockBase != time.Minute || got.LoginLockCap != 15*time.Minute {
+		t.Fatalf("lockout defaults = %+v", got)
+	}
+	if got.LoginIPBurst != 10 || got.LoginIPPerMinute != 20 || got.TrustProxy {
+		t.Fatalf("per-client defaults = %+v", got)
+	}
+}
+
+func TestLoginThrottleOverride(t *testing.T) {
+	t.Setenv("CENDORYX_DEMO_READ_API", "")
+	t.Setenv("CENDORYX_LOGIN_MAX_ATTEMPTS", "3")
+	t.Setenv("CENDORYX_LOGIN_LOCK_SECONDS", "5")
+	t.Setenv("CENDORYX_LOGIN_LOCK_MAX_SECONDS", "120")
+	t.Setenv("CENDORYX_LOGIN_IP_BURST", "2")
+	t.Setenv("CENDORYX_LOGIN_IP_PER_MINUTE", "7")
+	t.Setenv("CENDORYX_TRUST_PROXY", "1")
+	got, err := Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got.LoginMaxAttempts != 3 || got.LoginLockBase != 5*time.Second || got.LoginLockCap != 120*time.Second {
+		t.Fatalf("lockout = %+v", got)
+	}
+	if got.LoginIPBurst != 2 || got.LoginIPPerMinute != 7 || !got.TrustProxy {
+		t.Fatalf("per-client = %+v", got)
+	}
+}
+
+func TestLoginThrottleRejectsBadValues(t *testing.T) {
+	for _, tc := range []struct{ name, value, why string }{
+		{"CENDORYX_LOGIN_MAX_ATTEMPTS", "0", "zero attempts would lock every sign-in"},
+		{"CENDORYX_LOGIN_MAX_ATTEMPTS", "21", "beyond the documented range"},
+		{"CENDORYX_LOGIN_MAX_ATTEMPTS", "five", "not a number"},
+		{"CENDORYX_LOGIN_LOCK_SECONDS", "0", "a zero lock never applies"},
+		{"CENDORYX_LOGIN_LOCK_SECONDS", "3601", "beyond the documented range"},
+		{"CENDORYX_LOGIN_LOCK_MAX_SECONDS", "0", "a zero cap never applies"},
+		{"CENDORYX_LOGIN_IP_BURST", "0", "no attempts allowed"},
+		{"CENDORYX_LOGIN_IP_PER_MINUTE", "0", "no refill"},
+		{"CENDORYX_LOGIN_IP_PER_MINUTE", "100001", "beyond the documented range"},
+	} {
+		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
+			t.Setenv("CENDORYX_DEMO_READ_API", "")
+			for _, other := range []string{"CENDORYX_LOGIN_MAX_ATTEMPTS", "CENDORYX_LOGIN_LOCK_SECONDS", "CENDORYX_LOGIN_LOCK_MAX_SECONDS", "CENDORYX_LOGIN_IP_BURST", "CENDORYX_LOGIN_IP_PER_MINUTE"} {
+				t.Setenv(other, "")
+			}
+			t.Setenv(tc.name, tc.value)
+			if _, err := Load(); err == nil {
+				t.Fatalf("accepted %s: %s", tc.value, tc.why)
+			}
+		})
+	}
+}
+
+func TestLoginLockCapMustCoverBase(t *testing.T) {
+	t.Setenv("CENDORYX_DEMO_READ_API", "")
+	t.Setenv("CENDORYX_LOGIN_LOCK_SECONDS", "600")
+	t.Setenv("CENDORYX_LOGIN_LOCK_MAX_SECONDS", "60")
+	if _, err := Load(); err == nil {
+		t.Fatal("a cap below the base was accepted")
+	}
 }

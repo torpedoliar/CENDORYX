@@ -10,8 +10,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/config"
 	"github.com/cendoryx/cendoryx/server/internal/httpapi"
+	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
@@ -22,7 +24,17 @@ func main() {
 		os.Exit(2)
 	}
 
-	opts := httpapi.Options{SessionTTL: cfg.SessionTTL}
+	opts := httpapi.Options{
+		SessionTTL: cfg.SessionTTL,
+		LoginPolicy: auth.LoginPolicy{
+			MaxAttempts: cfg.LoginMaxAttempts,
+			Window:      auth.FailureWindow,
+			LockBase:    cfg.LoginLockBase,
+			LockCap:     cfg.LoginLockCap,
+		},
+		LoginLimiter: ratelimit.New(cfg.LoginIPBurst, cfg.LoginIPPerMinute),
+		TrustProxy:   cfg.TrustProxy,
+	}
 	if cfg.AuthEnabled || cfg.DemoReadAPI {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		reader, err := store.Open(ctx, cfg.DatabaseURL)
@@ -36,7 +48,16 @@ func main() {
 		opts.TenantID = cfg.DemoTenantID
 		if cfg.AuthEnabled {
 			opts.Auth = reader
-			slog.Info("authenticated read API enabled; write operations are not implemented", "session_hours", cfg.SessionTTL.Hours())
+			slog.Info("authenticated read API enabled; write operations are not implemented",
+				"session_hours", cfg.SessionTTL.Hours(),
+				"login_max_attempts", cfg.LoginMaxAttempts,
+				"login_lock_seconds", cfg.LoginLockBase.Seconds(),
+				"login_lock_max_seconds", cfg.LoginLockCap.Seconds(),
+				"login_ip_burst", cfg.LoginIPBurst,
+				"login_ip_per_minute", cfg.LoginIPPerMinute)
+			if cfg.TrustProxy {
+				slog.Warn("X-Forwarded-For is trusted for sign-in throttling; enable it only behind a proxy that overwrites the header")
+			}
 		} else {
 			slog.Warn("DEMO READ API ENABLED: unauthenticated, loopback-only, single tenant", "tenant", cfg.DemoTenantID)
 		}

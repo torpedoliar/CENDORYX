@@ -13,6 +13,17 @@ Dicek 2026-10-30 di mesin developer (Windows).
 | Buf CLI | ❌ belum — `go install github.com/bufbuild/buf/cmd/buf@latest` | Protobuf |
 | sqlc | ❌ belum — `go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest` | query DB |
 
+## Verifikasi backend (Windows)
+```powershell
+cd server
+docker compose up -d
+go vet ./... ; go test ./...                    # unit, hermetis
+$env:CENDORYX_TEST_DATABASE_URL="postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
+go test ./internal/store -count=1 -v            # RLS, grant sesi, grant throttle pada PostgreSQL nyata
+pwsh -File dev/e2e-throttle.ps1                 # kunci login, kedaluwarsa, kuota per klien (15 pemeriksaan)
+```
+Skrip E2E membangun `cendoryx.exe` dan `totp.exe` di `server/` (keduanya diabaikan Git) lalu menjalankan tiga server berumur pendek di `127.0.0.1:18778`.
+
 ## Perangkat uji
 - Saat ini **tidak ada perangkat fisik**.
 - Fase 0–1: **Android Emulator** API 26 (Android 8.0) & API 34. Device Owner di emulator: `adb shell dpm set-device-owner <komponen>` pada emulator yang baru (tanpa akun).

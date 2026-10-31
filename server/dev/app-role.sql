@@ -17,4 +17,7 @@ GRANT SELECT ON public.partner, public.tenant, public.site, public.device_group,
 GRANT SELECT, INSERT, UPDATE ON public.admin_user TO cendoryx_app;
 -- DELETE is limited to expired/revoked sessions (housekeeping on sign-in).
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.admin_session TO cendoryx_app;
+-- Sign-in throttling (migrations/0003_login_throttle.sql): read and rewrite one row
+-- per attempt. DELETE removes the row on a successful sign-in and on the stale sweep.
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.login_throttle TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
