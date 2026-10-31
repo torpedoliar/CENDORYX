@@ -47,7 +47,7 @@ export type DayPoint = {
 
 export type KpiValue = { value: number; prev: number; diff: number }
 export type IssueKey = Issue | 'offline'
-export type IssueRow = { key: IssueKey; devices: number; share: number; prev: number; diffPct: number }
+export type IssueRow = { key: IssueKey; devices: number; share: number; sites: number; prev: number; diffPct: number }
 
 export type ReportData = {
   site: SiteScope
@@ -146,11 +146,13 @@ const ISSUE_KEYS: IssueKey[] = ['offline', 'low_battery', 'storage_low', 'outdat
 
 function issueRows(list: Device[], counts: Counts, seed: number): IssueRow[] {
   return ISSUE_KEYS.map((key, i) => {
-    const count = key === 'offline' ? list.filter((d) => d.status === 'offline').length : list.filter((d) => d.issues.includes(key)).length
+    const hit = key === 'offline' ? list.filter((d) => d.status === 'offline') : list.filter((d) => d.issues.includes(key))
+    const count = hit.length
+    const sites = new Set(hit.map((d) => d.siteId)).size
     const r = rng(seed * 977 + i * 173 + 29)
     const prev = Math.round(count * (0.7 + r.next() * 0.66))
     const diffPct = count === prev ? 0 : prev === 0 ? 100 : Math.round(((count - prev) / prev) * 100)
-    return { key, devices: count, share: share(count, counts.total), prev, diffPct }
+    return { key, devices: count, share: share(count, counts.total), sites, prev, diffPct }
   }).filter((row) => row.devices > 0).sort((a, b) => b.devices - a.devices)
 }
 

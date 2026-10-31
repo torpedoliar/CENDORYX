@@ -100,9 +100,9 @@ export function ReportsPage() {
         <div className="xl:col-span-5"><ComplianceChart series={report.series} target={COMPLIANCE_TARGET} /></div>
       </div>
 
-      <div className="grid items-start gap-4 px-6 xl:grid-cols-12">
-        <div className="xl:col-span-5"><TopIssues rows={report.issues} total={report.total} /></div>
-        <div className="xl:col-span-7"><ReportLibrary state={library} onToggle={toggleReport} /></div>
+      <div className="space-y-4 px-6">
+        <TopIssues rows={report.issues} total={report.total} />
+        <ReportLibrary state={library} onToggle={toggleReport} />
       </div>
     </div>
   )
@@ -255,6 +255,7 @@ function TopIssues({ rows, total }: { rows: IssueRow[]; total: number }) {
               <th scope="col" className="label-mech px-5 py-2 text-left whitespace-nowrap">{t('reports.top.issue')}</th>
               <th scope="col" className="label-mech px-3 py-2 text-right whitespace-nowrap">{t('reports.top.devices')}</th>
               <th scope="col" className="label-mech px-3 py-2 text-left whitespace-nowrap">{t('reports.top.share')}</th>
+              <th scope="col" className="label-mech px-3 py-2 text-right whitespace-nowrap">{t('reports.top.sites')}</th>
               <th scope="col" className="label-mech px-5 py-2 text-right whitespace-nowrap">{t('reports.top.trend')}</th>
             </tr>
           </thead>
@@ -270,12 +271,13 @@ function TopIssues({ rows, total }: { rows: IssueRow[]; total: number }) {
                 <td className="px-3 py-2.5 text-right font-mono tnum">{fmtNum(row.devices)}</td>
                 <td className="px-3 py-2.5">
                   <span className="flex items-center gap-2">
-                    <span aria-hidden className="h-1.5 w-14 overflow-hidden rounded-full bg-sunken">
+                    <span aria-hidden className="h-1.5 w-24 overflow-hidden rounded-full bg-sunken">
                       <span className="block h-full rounded-full bg-ink-3" style={{ width: px((row.share / max) * 100) }} />
                     </span>
                     <span className="font-mono text-[12px] tnum text-ink-2">{fmtNum(row.share)}%</span>
                   </span>
                 </td>
+                <td className="px-3 py-2.5 text-right font-mono text-[12px] tnum text-ink-2">{fmtNum(row.sites)}</td>
                 <td className="px-5 py-2.5 text-right">
                   <Trend pct={row.diffPct} prev={row.prev} />
                 </td>
@@ -314,15 +316,15 @@ function ReportLibrary({ state, onToggle }: { state: Record<string, boolean>; on
         <span className="ml-auto font-mono text-[12px] text-ink-3">{t('reports.lib.count', { n: scheduledReports.length })}</span>
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[780px] table-fixed text-[13px]">
+        <table className="w-full min-w-[820px] table-fixed text-[13px]">
           <caption className="sr-only">{t('reports.lib.title')}</caption>
           <colgroup>
-            <col className="w-[186px]" />
-            <col className="w-[100px]" />
+            <col className="w-[232px]" />
+            <col className="w-[112px]" />
             <col />
+            <col className="w-[132px]" />
             <col className="w-[104px]" />
-            <col className="w-[84px]" />
-            <col className="w-[128px]" />
+            <col className="w-[136px]" />
           </colgroup>
           <thead>
             <tr className="border-b border-line bg-sunken">
@@ -383,7 +385,7 @@ function ChannelRow({ icon, label, list }: { icon: ReactNode; label: string; lis
     <div className="flex min-w-0 items-center gap-1.5">
       {icon}
       <span className="sr-only">{label}</span>
-      <span className="min-w-0 truncate font-mono text-[11px] text-ink-2" title={list.join(', ')}>{list[0]}</span>
+      <span className="min-w-0 truncate font-mono text-[11px] text-ink-2" title={list.join(', ')}>{list.slice(0, 2).join(', ')}</span>
       {list.length > 1 && <span className="shrink-0 font-mono text-[11px] text-ink-3">{'+' + (list.length - 1)}</span>}
     </div>
   )

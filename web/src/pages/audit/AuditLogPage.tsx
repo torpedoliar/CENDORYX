@@ -11,7 +11,7 @@ import { fmtAgo, fmtDate, fmtDateTime, fmtNum, fmtTime } from '../../lib/format'
 import { usePrefs } from '../../lib/prefs'
 import { useToast } from '../../app/toast'
 
-const COLS = 'grid-cols-[106px_minmax(0,1.25fr)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,.96fr)_100px_116px]'
+const COLS = 'grid-cols-[106px_minmax(0,1.1fr)_minmax(120px,1.25fr)_minmax(0,1.05fr)_minmax(0,.8fr)_96px_112px]'
 const LED_TONE: Record<AuditResult, 'online' | 'warning' | 'danger'> = { success: 'online', denied: 'warning', failed: 'danger' }
 const RANGES: AuditRange[] = ['today', 'd7', 'd30']
 
@@ -216,7 +216,7 @@ export function AuditLogPage() {
             ref={scrollRef} role="grid" aria-label={t('audit.table')} aria-colcount={7} aria-rowcount={filtered.length + 1}
             onKeyDown={onGridKeyDown} className="min-h-0 flex-1 overflow-auto"
           >
-            <div className="min-w-[820px]">
+            <div className="min-w-[860px]">
               <div role="rowgroup">
                 <div role="row" className={cx('sticky top-0 z-10 grid h-9 items-center border-b border-line bg-sunken', COLS)}>
                   <div role="columnheader" className="px-3"><MechLabel>{t('audit.col.time')}</MechLabel></div>
@@ -380,22 +380,28 @@ function DetailPanel({ entry, onClose, onMock }: { entry: AuditEntry | null; onC
             <div className="mt-2 grid grid-cols-2 gap-2">
               <div className="min-w-0 rounded-ctl border border-line bg-sunken/60 p-2">
                 <div className="label-mech whitespace-nowrap">{t('audit.detail.before')}</div>
-                <ul className="mt-1 space-y-0.5">
+                <ul className="mt-1 space-y-1">
                   {entry.diff.map((d) => (
-                    <li key={d.field} className="flex gap-1 font-mono text-[11px] leading-4">
-                      <span aria-hidden className="shrink-0 text-danger">−</span>
-                      <span className="min-w-0 break-words text-ink-2">{d.field}: {d.before}</span>
+                    <li key={d.field}>
+                      <div className="truncate font-mono text-[10px] text-ink-3">{d.field}</div>
+                      <div className="flex gap-1 font-mono text-[11px] leading-4">
+                        <span aria-hidden className="shrink-0 text-danger">−</span>
+                        <span className="min-w-0 break-words text-ink-2">{d.before}</span>
+                      </div>
                     </li>
                   ))}
                 </ul>
               </div>
               <div className="min-w-0 rounded-ctl border border-line bg-ok-soft p-2">
                 <div className="label-mech whitespace-nowrap">{t('audit.detail.after')}</div>
-                <ul className="mt-1 space-y-0.5">
+                <ul className="mt-1 space-y-1">
                   {entry.diff.map((d) => (
-                    <li key={d.field} className="flex gap-1 font-mono text-[11px] leading-4">
-                      <span aria-hidden className="shrink-0 text-ok">+</span>
-                      <span className="min-w-0 break-words text-ink-2">{d.field}: {d.after}</span>
+                    <li key={d.field}>
+                      <div className="truncate font-mono text-[10px] text-ink-3">{d.field}</div>
+                      <div className="flex gap-1 font-mono text-[11px] leading-4">
+                        <span aria-hidden className="shrink-0 text-ok">+</span>
+                        <span className="min-w-0 break-words text-ink-2">{d.after}</span>
+                      </div>
                     </li>
                   ))}
                 </ul>

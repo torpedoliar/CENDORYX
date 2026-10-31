@@ -248,9 +248,9 @@ export const id: Shape<typeof en> = {
     },
     "kpiHint": {
       "availability": "{{online}} dari {{total}} perangkat dapat dihubungi saat ini",
-      "compliance": "{{n}} perangkat dengan pelanggaran atau kebijakan belum mutakhir",
+      "compliance": "{{n}} perangkat belum patuh",
       "session": "Rata-rata waktu pemegangan per sesi shift",
-      "offline": "Perangkat yang offline selama periode"
+      "offline": "Offline selama periode"
     },
     "vsPrev": "vs {{days}} hari sebelumnya",
     "delta": {
@@ -284,6 +284,7 @@ export const id: Shape<typeof en> = {
       "issue": "Masalah",
       "devices": "Perangkat",
       "share": "% armada",
+      "sites": "Lokasi",
       "trend": "Tren",
       "prevCount": "{{n}} pada periode sebelumnya",
       "stable": "stabil",
@@ -296,7 +297,7 @@ export const id: Shape<typeof en> = {
       "report": "Laporan",
       "schedule": "Jadwal",
       "recipients": "Penerima",
-      "lastSent": "Terakhir dikirim",
+      "lastSent": "Dikirim",
       "status": "Status",
       "actions": "Tindakan",
       "never": "Belum pernah",

@@ -245,9 +245,9 @@ export const en = {
     },
     "kpiHint": {
       "availability": "{{online}} of {{total}} devices reachable now",
-      "compliance": "{{n}} devices with a violation or an out-of-date policy",
+      "compliance": "{{n}} devices not fully compliant",
       "session": "Mean custody time per shift session",
-      "offline": "Devices that dropped offline during the period"
+      "offline": "Dropped offline during the period"
     },
     "vsPrev": "vs previous {{days}} d",
     "delta": {
@@ -281,6 +281,7 @@ export const en = {
       "issue": "Issue",
       "devices": "Devices",
       "share": "% of fleet",
+      "sites": "Sites",
       "trend": "Trend",
       "prevCount": "{{n}} in the previous period",
       "stable": "stable",
