@@ -247,7 +247,7 @@ export const id: Shape<typeof en> = {
       "offline": "Insiden offline"
     },
     "kpiHint": {
-      "availability": "{{online}} dari {{total}} perangkat dapat dihubungi saat ini",
+      "availability": "{{online}} dari {{total}} bisa dihubungi",
       "compliance": "{{n}} perangkat belum patuh",
       "session": "Rata-rata waktu pemegangan per sesi shift",
       "offline": "Offline selama periode"

@@ -386,7 +386,7 @@ function ChannelRow({ icon, label, list }: { icon: ReactNode; label: string; lis
       {icon}
       <span className="sr-only">{label}</span>
       <span className="min-w-0 truncate font-mono text-[11px] text-ink-2" title={list.join(', ')}>{list.slice(0, 2).join(', ')}</span>
-      {list.length > 1 && <span className="shrink-0 font-mono text-[11px] text-ink-3">{'+' + (list.length - 1)}</span>}
+      {list.length > 2 && <span className="shrink-0 font-mono text-[11px] text-ink-3">{'+' + (list.length - 2)}</span>}
     </div>
   )
 }
