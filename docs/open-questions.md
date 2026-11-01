@@ -19,7 +19,7 @@ Hal-hal yang belum diputuskan. Hapus dari daftar setelah dibuat ADR / masuk doku
 5. ~~Update agent~~ → kanal Pilot/Stabil dan rollout bertahap (ADR 0015); mekanisme self-update agent belum dirancang.
 6. ~~Perilaku offline~~ → idempotency key pada command & `client_event_id` pada shift session (skema 0001). TTL antrian dan outbox agent belum diputuskan.
 7. **Operasional on-prem:** backup/restore, upgrade, monitoring, spesifikasi minimum — **belum dirancang**.
-8. ~~Kebijakan sesi & pembatasan login~~ → TOTP wajib, sesi 8 jam, kunci bertahap + kuota klien (ADR 0019, 0020). **Belum diputuskan:** WebAuthn sebagai faktor kedua alternatif, pemulihan akun / reset MFA, dan jalur buka-kunci oleh admin.
+8. ~~Kebijakan sesi & pembatasan login~~ → TOTP wajib, sesi 8 jam, kunci bertahap + kuota klien (ADR 0019, 0020). **Belum diputuskan:** WebAuthn sebagai faktor kedua alternatif dan **pemulihan mandiri** (butuh pengiriman email + token sekali pakai). Buka-kunci dan reset kredensial sudah ada lewat CLI offline (ADR 0023).
 9. **Bootstrap tenant:** jalur istimewa teraudit untuk membuat Partner/Tenant pertama (ADR 0017) — perlu CLI/runbook.
 10. **Token CSRF:** operasi tulis belum ada, jadi belum perlu. Sebelum operasi tulis pertama, putuskan apakah `SameSite=Strict` + allowlist origin cukup atau perlu token CSRF eksplisit (ADR 0022).
 11. **Alamat email internasional (EAI):** migrasi 0004 membatasi alamat admin ke ASCII huruf kecil, karena normalisasi Unicode penuh belum diputuskan (ADR 0021). Bila pelanggan butuh `josé@…`, perlu NFKC + case folding eksplisit di satu tempat.
