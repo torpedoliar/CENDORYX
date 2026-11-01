@@ -296,3 +296,74 @@ func TestSessionCreationPurgesStaleThrottleRows(t *testing.T) {
 		t.Fatalf("fresh row was swept: %+v, %v", state, err)
 	}
 }
+
+// The names behind device ids are tenant data too: row level security must keep tenant B
+// from reading tenant A's sites and groups, and an unknown tenant must fail closed.
+func TestTaxonomyIsTenantScoped(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("CENDORYX_TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	p, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer p.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const tenantB = "00000000-0000-0000-0000-000000000012"
+
+	tenant, err := p.Tenant(ctx, tenantA)
+	if err != nil || tenant.Name == "" || tenant.ID != tenantA {
+		t.Fatalf("tenant = %+v, %v", tenant, err)
+	}
+
+	sites, err := p.ListSites(ctx, tenantA, 10, "")
+	if err != nil || len(sites.Sites) == 0 {
+		t.Fatalf("sites = %+v, %v", sites, err)
+	}
+	for _, s := range sites.Sites {
+		if s.Name == "" || s.TimeZone == "" {
+			t.Fatalf("site is missing fields: %+v", s)
+		}
+	}
+
+	groups, err := p.ListGroups(ctx, tenantA, "", 10, "")
+	if err != nil || len(groups.Groups) == 0 {
+		t.Fatalf("groups = %+v, %v", groups, err)
+	}
+	oneSite := sites.Sites[0].ID
+	filtered, err := p.ListGroups(ctx, tenantA, oneSite, 10, "")
+	if err != nil {
+		t.Fatalf("filtered groups: %v", err)
+	}
+	for _, g := range filtered.Groups {
+		if g.SiteID != oneSite {
+			t.Fatalf("site filter leaked group %s from site %s", g.ID, g.SiteID)
+		}
+	}
+
+	otherSites, err := p.ListSites(ctx, tenantB, 10, "")
+	if err != nil {
+		t.Fatalf("tenant B sites: %v", err)
+	}
+	if len(otherSites.Sites) != 0 {
+		t.Fatalf("tenant B saw %d sites from tenant A", len(otherSites.Sites))
+	}
+	otherGroups, err := p.ListGroups(ctx, tenantB, "", 10, "")
+	if err != nil || len(otherGroups.Groups) != 0 {
+		t.Fatalf("tenant B groups = %+v, %v", otherGroups, err)
+	}
+
+	if _, err := p.ListSites(ctx, "short", 10, ""); !errors.Is(err, ErrInvalidTenant) {
+		t.Fatalf("malformed tenant err = %v", err)
+	}
+	if _, err := p.ListSites(ctx, tenantA, 10, "not-a-token"); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("malformed token err = %v", err)
+	}
+	if _, err := p.Tenant(ctx, "00000000-0000-0000-0000-0000000000ff"); !errors.Is(err, ErrTenantNotFound) {
+		t.Fatalf("unknown tenant err = %v, want ErrTenantNotFound", err)
+	}
+}

@@ -59,6 +59,9 @@ const check = (label, actual, expected) => {
   check('session mode badge', await page.getByText('Authenticated', { exact: true }).count(), 1);
   check('tenant comes from the session', await page.getByText('Tenant from session', { exact: true }).count(), 1);
   check('seat meter hidden in session mode', await page.getByText('Seats', { exact: true }).count(), 0);
+  check('tenant name from the API', await page.getByText('Demo Tenant A', { exact: true }).count(), 1);
+  check('site name resolved', await page.getByText('Cikarang Plant', { exact: true }).count() >= 1, true);
+  check('group name resolved', await page.getByText('Warehouse Scanners', { exact: true }).count() >= 1, true);
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(2000);

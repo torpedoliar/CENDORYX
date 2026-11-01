@@ -50,6 +50,7 @@ func main() {
 		opts.TenantID = cfg.DemoTenantID
 		if cfg.AuthEnabled {
 			opts.Auth = reader
+			opts.Taxonomy = reader
 			slog.Info("authenticated read API enabled; write operations are not implemented",
 				"session_hours", cfg.SessionTTL.Hours(),
 				"login_max_attempts", cfg.LoginMaxAttempts,

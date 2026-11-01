@@ -48,6 +48,9 @@ type Options struct {
 	// AllowedOrigins are the dashboard origins allowed to call the API with the session
 	// cookie. Empty means same-origin only; the demo API keeps its loopback rule.
 	AllowedOrigins []string
+	// Taxonomy resolves tenant, site and group names. Mounted only with Auth, because
+	// every route here takes its tenant from the session.
+	Taxonomy store.TaxonomyReader
 }
 
 type statusResponse struct {
@@ -111,6 +114,30 @@ func New(opts Options) http.Handler {
 		mux.HandleFunc("POST /v1/auth/logout", func(w http.ResponseWriter, r *http.Request) { handleLogout(w, r, opts) })
 		mux.Handle("GET /v1/auth/me", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
 			writeJSON(w, http.StatusOK, loginResponse{Admin: toAdminDTO(s), ExpiresAt: s.ExpiresAt.UTC().Format(time.RFC3339)})
+		}))
+	}
+	if opts.Taxonomy != nil && opts.Auth != nil {
+		canRead := func(w http.ResponseWriter, s store.Session) bool {
+			if !auth.Role(s.Role).Can(auth.CapDevicesRead) {
+				writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "role cannot read devices"})
+				return false
+			}
+			return true
+		}
+		mux.Handle("GET /v1/tenant", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+			if canRead(w, s) {
+				handleTenant(w, r, opts, s.TenantID)
+			}
+		}))
+		mux.Handle("GET /v1/sites", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+			if canRead(w, s) {
+				handleListSites(w, r, opts, s.TenantID)
+			}
+		}))
+		mux.Handle("GET /v1/groups", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+			if canRead(w, s) {
+				handleListGroups(w, r, opts, s.TenantID)
+			}
 		}))
 	}
 	if opts.Devices != nil && opts.Auth != nil {

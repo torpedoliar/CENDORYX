@@ -10,6 +10,7 @@ import { navSections } from './nav'
 import { CommandPalette } from './CommandPalette'
 import { PrefsMenu } from './PrefsMenu'
 import { useSession } from './AuthSession'
+import { useTaxonomy } from './Taxonomy'
 
 export function Shell() {
   const [cmdk, setCmdk] = useState(false)
@@ -37,11 +38,14 @@ export function Shell() {
 function Sidebar() {
   const { t } = useTranslation()
   const { signOut, mode, admin } = useSession()
+  const { tenant: liveTenant } = useTaxonomy()
   const liveSession = mode === 'api'
   const displayName = admin?.display_name ?? 'Rizky Yohanes'
   const roleLabel = admin ? admin.role.charAt(0).toUpperCase() + admin.role.slice(1).replace(/_/g, ' ') : 'Owner'
   const initials = displayName.split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase()
-  const tenantLabel = admin ? shortId(admin.tenant_id) : tenant.name
+  // The real tenant name when the API answered, the short id while it loads, and the
+  // sample tenant in demo mode.
+  const tenantLabel = liveTenant?.name ?? (admin ? shortId(admin.tenant_id) : tenant.name)
   const path = useRouterState({ select: (s) => s.location.pathname })
   const used = devices.length
   const pct = used / tenant.seats

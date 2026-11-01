@@ -15,13 +15,14 @@ import { PrefsProvider } from './lib/prefs'
 import { ToastProvider } from './app/toast'
 import { ReleaseProvider } from './app/releases'
 import { AuthSession } from './app/AuthSession'
+import { TaxonomyProvider } from './app/Taxonomy'
 import { router } from './app/router'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <PrefsProvider>
       <ToastProvider>
-        <ReleaseProvider><AuthSession><RouterProvider router={router} /></AuthSession></ReleaseProvider>
+        <ReleaseProvider><AuthSession><TaxonomyProvider><RouterProvider router={router} /></TaxonomyProvider></AuthSession></ReleaseProvider>
       </ToastProvider>
     </PrefsProvider>
   </StrictMode>,

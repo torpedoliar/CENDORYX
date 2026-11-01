@@ -10,6 +10,9 @@ The Go process exposes **operational endpoints**, an optional **authenticated re
 | `POST /v1/auth/logout` | cookie | Revokes the session row and clears the cookie; `204`. |
 | `GET /v1/auth/me` | cookie | Current admin, tenant and role. |
 | `GET /v1/devices` | cookie | Tenant comes from the **session**, never from the request. |
+| `GET /v1/tenant` | cookie | The session's tenant: `id`, `name`. No licence or seat figures exist in the schema yet. |
+| `GET /v1/sites` | cookie | `id`, `name`, `time_zone`; paginated. |
+| `GET /v1/groups?site_id=` | cookie | `id`, `site_id`, `name`, `device_mode`; optional site filter; paginated. |
 | `GET /v1/devices` | demo | Only in demo mode (below): unauthenticated, loopback, tenant from config. |
 
 ## Authenticated read API (preferred)
@@ -34,7 +37,7 @@ go run ./cmd/cendoryx
 
 Sign in with password + TOTP (`go run ./cmd/totp -secret <BASE32>` prints the current code for development). The response sets an `HttpOnly`, `SameSite=Strict` session cookie; `GET /v1/devices` then uses the **session's** tenant. `POST /v1/auth/logout` revokes it.
 
-The dashboard signs in through the same endpoints (`web/README.md`). Because the cookie is `SameSite=Strict`, the dashboard and the API must be **same-site**: use `localhost` on both sides in development, and one registrable domain (e.g. `app.example.com` + `api.example.com`) in production.
+`/v1/tenant`, `/v1/sites` and `/v1/groups` resolve the names behind device ids; all three take the tenant from the session and require `devices.read`. The dashboard signs in through the same endpoints (`web/README.md`). Because the cookie is `SameSite=Strict`, the dashboard and the API must be **same-site**: use `localhost` on both sides in development, and one registrable domain (e.g. `app.example.com` + `api.example.com`) in production.
 
 An address is normalised in exactly one place: `auth.NormalizeEmail` trims and lowercases, the lookup then compares it **exactly**, and migration 0004 rejects any stored row that is not already lowercase ASCII. One rule instead of two implementations of "lowercase" that can drift (ADR 0021).
 
@@ -98,7 +101,7 @@ Every response carries `X-Cendoryx-Mode: demo-unauthenticated`. CORS is limited 
 
 | Status | When |
 |---|---|
-| 400 | Body is not JSON with `email`, `password`, `totp_code`; `page_size` not a positive integer; `page_token` malformed; `site_id`/`group_id` not a UUID |
+| 400 | Body is not JSON with `email`, `password`, `totp_code`; `page_size` not a positive integer; `page_token` malformed; `site_id`/`group_id` not a UUID (also on `/v1/groups`) |
 | 401 | Missing or invalid session; wrong password or code. The message never says which. A 401 that trips a lock also carries `retry_after_seconds`. |
 | 403 | Authenticated role lacks the capability, or a foreign origin asks for the demo endpoint |
 | 404 | Endpoint not mounted (demo mode off) |

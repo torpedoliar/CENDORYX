@@ -39,7 +39,7 @@ Keduanya keluar dengan kode 1 bila ada asersi yang gagal, jadi bisa dipakai di C
 ## Struktur
 | Path | Isi |
 |---|---|
-| `src/app/` | Shell (sidebar, topbar), router (hash history), Ctrl K, preferensi, toast, `AuthSession` (mode demo vs sesi nyata) |
+| `src/app/` | Shell (sidebar, topbar), router (hash history), Ctrl K, preferensi, toast, `AuthSession` (mode demo vs sesi nyata), `Taxonomy` (nama tenant/site/group dari API, fallback id pendek) |
 | `src/pages/` | Layar. `devices/` = daftar + detail. `Soon.tsx` = placeholder layar berikutnya |
 | `src/components/ui.tsx`, `ui2.tsx` | Komponen design system (Button, Led, AssetTag, BatteryGauge, Checkbox, FilterSelect, KV, …) |
 | `src/mock/` | Data contoh deterministik: tenant, 3 site, 10 group, 1.312 perangkat, 830 operator, policy, aplikasi, perintah, custody |

@@ -159,5 +159,32 @@ export async function signOut(base: string): Promise<void> {
   if (!res.ok && res.status !== 401) throw await readApiError(res)
 }
 
+export type ApiTenant = { id: string; name: string }
+export type ApiSite = { id: string; name: string; time_zone: string }
+export type ApiGroup = { id: string; site_id: string; name: string; device_mode: string }
+
+export async function fetchTenant(base: string, signal?: AbortSignal): Promise<ApiTenant> {
+  const res = await fetch(base + "/v1/tenant", { signal, credentials: "include", headers: { Accept: "application/json" } })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiTenant
+}
+
+export async function fetchSites(base: string, signal?: AbortSignal): Promise<{ sites: ApiSite[]; next_page_token: string }> {
+  // One page is enough for the names a screen resolves at a time; a longer list keeps
+  // its short-id fallback rather than blocking the page on dozens of requests.
+  const res = await fetch(base + "/v1/sites?page_size=100", { signal, credentials: "include", headers: { Accept: "application/json" } })
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as { sites: ApiSite[]; next_page_token: string }
+  if (!Array.isArray(body.sites)) throw new Error("Malformed response")
+  return body
+}
+
+export async function fetchGroups(base: string, signal?: AbortSignal): Promise<{ groups: ApiGroup[]; next_page_token: string }> {
+  const res = await fetch(base + "/v1/groups?page_size=100", { signal, credentials: "include", headers: { Accept: "application/json" } })
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as { groups: ApiGroup[]; next_page_token: string }
+  if (!Array.isArray(body.groups)) throw new Error("Malformed response")
+  return body
+}
 /** Short stable label for an opaque UUID: first 8 characters. */
 export const shortId = (id: string) => id.slice(0, 8)

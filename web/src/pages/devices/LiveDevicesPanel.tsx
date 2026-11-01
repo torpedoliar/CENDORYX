@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
 import { ApiError, fetchDevices, shortId, type ApiDevice, type ApiDevicesPage } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
+import { useTaxonomy } from '../../app/Taxonomy'
 import { fmtAgo, fmtNum } from '../../lib/format'
 
 type State =
@@ -25,6 +26,7 @@ const PAGE = 10
 export function LiveDevicesPanel({ base }: { base: string }) {
   const { t } = useTranslation()
   const { mode } = useSession()
+  const { siteName, groupName } = useTaxonomy()
   const [state, setState] = useState<State>({ k: 'loading' })
   const [source, setSource] = useState<Source>(null)
   // The mode string is shown exactly as the server sent it, never re-typed here.
@@ -126,8 +128,8 @@ export function LiveDevicesPanel({ base }: { base: string }) {
                       </span>
                     </td>
                     <td className="px-5 font-mono text-[12px] text-ink-2">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : t('live.unknown')}</td>
-                    <td className="px-5 font-mono text-[12px] text-ink-3">{shortId(d.site_id)}</td>
-                    <td className="px-5 font-mono text-[12px] text-ink-3">{shortId(d.group_id)}</td>
+                    <td className="px-5 text-[12px] text-ink-2"><span title={d.site_id}>{siteName(d.site_id)}</span></td>
+                    <td className="px-5 text-[12px] text-ink-2"><span title={d.group_id}>{groupName(d.group_id)}</span></td>
                   </tr>
                 ))}
               </tbody>

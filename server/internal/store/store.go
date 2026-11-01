@@ -12,6 +12,10 @@ var ErrInvalidToken = errors.New("invalid page token")
 // ErrInvalidTenant is returned when the tenant scope is not a UUID.
 var ErrInvalidTenant = errors.New("tenant id must be a UUID")
 
+// ErrTenantNotFound is returned when the session's tenant has no row, which means the
+// session outlived its tenant rather than that the caller asked for someone else's.
+var ErrTenantNotFound = errors.New("tenant not found")
+
 // Filter narrows a device listing. An empty field means "no filter".
 type Filter struct {
 	SiteID  string
