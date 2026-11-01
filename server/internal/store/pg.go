@@ -85,33 +85,26 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 	if !ids.IsUUID(tenantID) {
 		return PageResult{}, ErrInvalidTenant
 	}
-	tx, err := p.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return PageResult{}, err
-	}
-	defer func() { _ = tx.Rollback(ctx) }()
-
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", ids.Normalize(tenantID)); err != nil {
-		return PageResult{}, fmt.Errorf("set tenant context: %w", err)
-	}
-	rows, err := tx.Query(ctx, listDevicesSQL, normalizeFilter(f.SiteID), normalizeFilter(f.GroupID), pageSize+1, offset)
-	if err != nil {
-		return PageResult{}, err
-	}
-	defer rows.Close()
-
 	out := PageResult{Devices: make([]Device, 0, pageSize)}
-	for rows.Next() {
-		var d Device
-		if err := rows.Scan(&d.ID, &d.TenantID, &d.SiteID, &d.GroupID, &d.Name, &d.Platform,
-			&d.ConnectionState, &d.LastSeenAt, &d.SerialNumber); err != nil {
-			return PageResult{}, err
+	err = p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, listDevicesSQL, normalizeFilter(f.SiteID), normalizeFilter(f.GroupID), pageSize+1, offset)
+		if err != nil {
+			return err
 		}
-		d.ComplianceState = "unspecified"
-		d.AttentionReasons = []string{}
-		out.Devices = append(out.Devices, d)
-	}
-	if err := rows.Err(); err != nil {
+		defer rows.Close()
+		for rows.Next() {
+			var d Device
+			if err := rows.Scan(&d.ID, &d.TenantID, &d.SiteID, &d.GroupID, &d.Name, &d.Platform,
+				&d.ConnectionState, &d.LastSeenAt, &d.SerialNumber); err != nil {
+				return err
+			}
+			d.ComplianceState = "unspecified"
+			d.AttentionReasons = []string{}
+			out.Devices = append(out.Devices, d)
+		}
+		return rows.Err()
+	})
+	if err != nil {
 		return PageResult{}, err
 	}
 	if len(out.Devices) > pageSize {
