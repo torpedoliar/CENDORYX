@@ -28,6 +28,14 @@ http://localhost:5173/?api=http://localhost:18778#/devices
 ```
 Tanpa parameter itu, semua layar memakai data contoh. Di mode sesi, identitas di sidebar berasal dari server; nama tenant dan kuota kursi belum punya endpoint, jadi kursi disembunyikan dan tenant ditampilkan sebagai id pendek. Lihat [server/README.md](../server/README.md) dan [ADR 0022](../docs/decisions/0022-authenticated-origin-policy.md).
 
+## Verifikasi UI
+Dua skrip Playwright (`playwright-core` sudah ada di devDependencies, memakai Chrome yang terpasang):
+```
+node dev/e2e-demo-gate.cjs      # mockup mandiri: keluar -> halaman login (notice demo) -> masuk lagi
+node dev/e2e-login.cjs <kode>   # login nyata ke API; butuh API + pnpm dev berjalan (lihat komentar skrip)
+```
+Keduanya keluar dengan kode 1 bila ada asersi yang gagal, jadi bisa dipakai di CI nanti.
+
 ## Struktur
 | Path | Isi |
 |---|---|

@@ -240,3 +240,15 @@ func TestAllowedOriginDropsTheDefaultPort(t *testing.T) {
 		t.Fatalf("origins = %v, want %v", got.AllowedOrigins, want)
 	}
 }
+
+func TestDemoModeRefusesAnOriginAllowlist(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_DEMO_READ_API", "1")
+	t.Setenv("CENDORYX_LISTEN_ADDR", "127.0.0.1:18777")
+	t.Setenv("CENDORYX_DEMO_TENANT_ID", "00000000-0000-0000-0000-000000000011")
+	t.Setenv("CENDORYX_DATABASE_URL", "postgres://x")
+	t.Setenv("CENDORYX_ALLOWED_ORIGINS", "http://localhost:5173")
+	if _, err := Load(); err == nil {
+		t.Fatal("demo mode accepted an allowlist it cannot honour")
+	}
+}

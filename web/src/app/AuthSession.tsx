@@ -17,7 +17,9 @@ export type SessionMode = 'demo' | 'api'
 
 type State =
   | { k: 'checking' }
-  | { k: 'anonymous' }
+  // The mode travels with the state: after signing out of a demo session the sign-in page
+  // must still show the demo notice, not the one that promises a real API call.
+  | { k: 'anonymous'; mode: SessionMode }
   | { k: 'signedIn'; mode: SessionMode; admin: ApiAdmin | null }
 
 type Ctx = {
@@ -43,10 +45,10 @@ export function AuthSession({ children }: { children: ReactNode }) {
       .then((session) => {
         if (cancelled) return
         if (session === undefined) setState({ k: 'signedIn', mode: 'demo', admin: null })
-        else if (session === null) setState({ k: 'anonymous' })
+        else if (session === null) setState({ k: 'anonymous', mode: 'api' })
         else setState({ k: 'signedIn', mode: 'api', admin: session.admin })
       })
-      .catch(() => { if (!cancelled) setState({ k: 'anonymous' }) })
+      .catch(() => { if (!cancelled) setState({ k: 'anonymous', mode: 'api' }) })
       .finally(() => clearTimeout(timer))
     return () => { cancelled = true; clearTimeout(timer); controller.abort() }
   }, [base])
@@ -70,12 +72,14 @@ export function AuthSession({ children }: { children: ReactNode }) {
           // Keep going: the user asked to leave, and the session expires on its own.
         }
       }
-      setState(base ? { k: 'anonymous' } : { k: 'signedIn', mode: 'demo', admin: null })
+      // Signing out of a demo session must show the sign-in page too; only an API session
+      // has to be revoked on the server first. The mode stays the one we were in.
+      setState({ k: 'anonymous', mode: state.k === 'checking' ? 'api' : state.mode })
     })()
   }, [base, state])
 
   const value = useMemo<Ctx>(() => ({
-    mode: state.k === 'signedIn' ? state.mode : 'api',
+    mode: state.k === 'checking' ? 'api' : state.mode,
     admin: state.k === 'signedIn' ? state.admin : null,
     signIn,
     signOut,

@@ -21,7 +21,7 @@ Sesi disimpan di cookie `HttpOnly` dengan `SameSite=Strict` (ADR 0019). Dua akib
 - Belum ada token CSRF. Sebelum operasi tulis pertama, keputusan ini harus ditinjau: `Strict` + allowlist melindungi, tetapi `POST` dari subdomain bersaudara yang rentan XSS tetap mungkin.
 - Dashboard kini menampilkan identitas **nyata** (nama, peran, tenant sebagai id pendek). Nama tenant dan kuota kursi masih berasal dari data contoh, jadi blok kursi **disembunyikan** di mode sesi sampai ada endpoint lisensi/tenant.
 - `SameSite=Strict` berarti klik tautan dari aplikasi lain ke dashboard akan mendarat tanpa cookie; pengguna akan melihat halaman login sekali. Dapat diterima untuk alat operasional.
-- Belum ada penyegaran sesi otomatis; sesi 8 jam lalu berakhir dan pengguna kembali ke halaman login.
+- Belum ada penyegaran sesi otomatis dan tidak ada pengalihan saat sesi kedaluwarsa di tengah pemakaian: permintaan berikutnya gagal (panel menampilkan pesan "belum punya sesi") dan pengguna kembali ke halaman login saat memuat ulang. Sesi 8 jam.
 
 ## Verifikasi
 - **Unit:** origin di daftar → `Allow-Origin` persis + `Allow-Credentials: true`; origin lain → tanpa header dan preflight 403; daftar kosong → tidak ada cross-origin ber-credentials; parsing allowlist menolak wildcard/path/query/kredensial dan menormalkan garis miring akhir.

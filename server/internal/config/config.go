@@ -115,6 +115,11 @@ func Load() (Config, error) {
 	if !c.AuthEnabled && !c.DemoReadAPI {
 		return c, nil
 	}
+	// The demo read API never allows credentials, so an origin allowlist would be silently
+	// ignored there. Refuse the combination instead of pretending it works.
+	if c.DemoReadAPI && !c.AuthEnabled && len(c.AllowedOrigins) > 0 {
+		return Config{}, errors.New("CENDORYX_ALLOWED_ORIGINS applies to the authenticated API only; drop it or enable CENDORYX_AUTH_ENABLED")
+	}
 	if c.DatabaseURL == "" {
 		return Config{}, errors.New("CENDORYX_DATABASE_URL is required when the read API is enabled")
 	}

@@ -1,0 +1,78 @@
+#!/usr/bin/env node
+// End-to-end check of the real sign-in path (ADR 0022).
+//
+//   pwsh:  node dev/e2e-login.cjs (Get-Content ..\server\totp-code.txt)   # or paste a code
+//
+// Prerequisites, in two terminals:
+//   server: docker compose up -d; go run ./cmd/seed; CENDORYX_AUTH_ENABLED=1 \
+//           CENDORYX_LISTEN_ADDR=localhost:18778 \
+//           CENDORYX_ALLOWED_ORIGINS=http://localhost:5173 go run ./cmd/cendoryx
+//   web:    pnpm dev
+//
+// The dashboard and the API must share the host (localhost on both sides) because the
+// session cookie is SameSite=Strict, and the API must list the dashboard origin.
+const { chromium } = require('playwright-core');
+
+const code = process.argv[2];
+const dashboard = process.env.CENDORYX_DASHBOARD || 'http://localhost:5173';
+const api = process.env.CENDORYX_API || 'http://localhost:18778';
+const email = process.env.CENDORYX_ADMIN_EMAIL || 'owner@sinarlogam.example';
+const password = process.env.CENDORYX_ADMIN_PASSWORD || 'dev-password-change-me';
+
+let failures = 0;
+const check = (label, actual, expected) => {
+  const ok = String(actual) === String(expected);
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label} = ${actual}${ok ? '' : ` (want ${expected})`}`);
+  if (!ok) failures++;
+};
+
+(async () => {
+  if (!code) {
+    console.error('usage: node dev/e2e-login.cjs <totp-code>   (server: go run ./cmd/totp -secret <BASE32>)');
+    process.exit(2);
+  }
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  const pageErrors = [];
+  page.on('pageerror', (e) => pageErrors.push(String(e)));
+
+  const signInForm = async (otp) => {
+    await page.getByText('Sign in to Cendoryx', { exact: false }).first().waitFor({ timeout: 20000 });
+    await page.locator('input[autocomplete="username"]').fill(email);
+    await page.locator('input[autocomplete="current-password"]').fill(password);
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByLabel('Authenticator code').fill(otp);
+    await page.getByRole('button', { name: 'Verify code' }).click();
+  };
+
+  await page.goto(`${dashboard}/?api=${api}#/devices`, { waitUntil: 'domcontentloaded' });
+  await signInForm('000000');
+  await page.waitForTimeout(1500);
+  check('wrong code refused', await page.getByText('Email, password, or code is wrong.', { exact: true }).count(), 1);
+  check('still on the sign-in page', await page.getByText('Sign in to Cendoryx', { exact: false }).count() >= 1, true);
+
+  await page.getByLabel('Authenticator code').fill(code);
+  await page.getByRole('button', { name: 'Verify code' }).click();
+  await page.waitForTimeout(2500);
+  check('signed in', await page.getByText('Devices', { exact: true }).count() >= 1, true);
+  check('live rows', await page.locator('table tbody tr').count(), 5);
+  check('session mode badge', await page.getByText('Authenticated', { exact: true }).count(), 1);
+  check('tenant comes from the session', await page.getByText('Tenant from session', { exact: true }).count(), 1);
+  check('seat meter hidden in session mode', await page.getByText('Seats', { exact: true }).count(), 0);
+
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(2000);
+  check('session survives a reload', await page.locator('table tbody tr').count(), 5);
+
+  await page.getByRole('button', { name: 'Sign out' }).click();
+  await page.waitForTimeout(1500);
+  check('sign out returns to the sign-in page', await page.getByText('Sign in to Cendoryx', { exact: false }).count() >= 1, true);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(1500);
+  check('session stays revoked after reload', await page.getByText('Sign in to Cendoryx', { exact: false }).count() >= 1, true);
+
+  check('no page errors', pageErrors.length, 0);
+  await browser.close();
+  console.log(`failures: ${failures}`);
+  process.exit(failures === 0 ? 0 : 1);
+})();
