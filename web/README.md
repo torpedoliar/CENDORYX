@@ -11,16 +11,27 @@ pnpm build:file   # → web/dist-file/index.html, file mandiri (double-click, ta
 ```
 
 ## Data nyata (opsional)
-Halaman Devices bisa membaca API demo backend:
+Halaman Devices bisa membaca API backend melalui `?api=`. Aplikasi **menemukan** modenya sendiri: ia memanggil `GET /v1/auth/me` tanpa cookie lebih dulu.
+
+| Server | `/v1/auth/me` | Yang terjadi |
+|---|---|---|
+| API demo (tanpa auth) | `404` | mode demo: tidak ada login, data perangkat langsung tampil |
+| API terautentikasi | `401` lalu `200`/`401` dengan cookie | halaman login nyata; sesi disimpan server sebagai cookie `HttpOnly` |
+
 ```
+# API demo (tanpa login)
 http://localhost:5173/?api=http://127.0.0.1:18777#/devices
+
+# API terautentikasi: pakai host yang SAMA agar cookie SameSite=Strict ikut terkirim,
+# dan daftarkan origin dashboard di server (ADR 0022)
+http://localhost:5173/?api=http://localhost:18778#/devices
 ```
-Tanpa parameter itu, semua layar memakai data contoh. Lihat [server/README.md](../server/README.md).
+Tanpa parameter itu, semua layar memakai data contoh. Di mode sesi, identitas di sidebar berasal dari server; nama tenant dan kuota kursi belum punya endpoint, jadi kursi disembunyikan dan tenant ditampilkan sebagai id pendek. Lihat [server/README.md](../server/README.md) dan [ADR 0022](../docs/decisions/0022-authenticated-origin-policy.md).
 
 ## Struktur
 | Path | Isi |
 |---|---|
-| `src/app/` | Shell (sidebar, topbar), router (hash history), Ctrl K, preferensi, toast |
+| `src/app/` | Shell (sidebar, topbar), router (hash history), Ctrl K, preferensi, toast, `AuthSession` (mode demo vs sesi nyata) |
 | `src/pages/` | Layar. `devices/` = daftar + detail. `Soon.tsx` = placeholder layar berikutnya |
 | `src/components/ui.tsx`, `ui2.tsx` | Komponen design system (Button, Led, AssetTag, BatteryGauge, Checkbox, FilterSelect, KV, …) |
 | `src/mock/` | Data contoh deterministik: tenant, 3 site, 10 group, 1.312 perangkat, 830 operator, policy, aplikasi, perintah, custody |

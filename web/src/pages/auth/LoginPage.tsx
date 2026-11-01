@@ -4,26 +4,52 @@ import { useTranslation } from 'react-i18next'
 import { Button, Card, LogoMark, MechLabel } from '../../components/ui'
 import { inputCls } from '../../components/Modal'
 import { useToast } from '../../app/toast'
+import { useSession } from '../../app/AuthSession'
+import { ApiError } from '../../lib/api'
 
 type Step = 'credentials' | 'code'
-export function LoginPage({ onEnter }: { onEnter: () => void }) {
+
+const DEMO_CODE = '123456'
+
+export function LoginPage() {
   const { t } = useTranslation()
   const toast = useToast()
+  const { mode, signIn } = useSession()
+  const live = mode === 'api'
   const [step, setStep] = useState<Step>('credentials')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [show, setShow] = useState(false)
   const [error, setError] = useState('')
-  const submit = (e: React.FormEvent) => {
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault()
+    if (busy) return
     if (step === 'credentials') {
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || password.length < 8) { setError(t('auth.invalid')); return }
       setStep('code'); setError(''); return
     }
-    if (code !== '123456') { setError(t('auth.invalidOtp')); return }
-    setError(''); toast({ tone:'ok', title:t('auth.signed'), body:t('auth.notice') }); onEnter()
+    if (!live && code !== DEMO_CODE) { setError(t('auth.invalidOtp')); return }
+    setError('')
+    setBusy(true)
+    try {
+      await signIn({ email, password, totp: code })
+      if (!live) toast({ tone: 'ok', title: t('auth.signed'), body: t('auth.notice') })
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 429) setError(t('auth.throttled', { seconds: err.retryAfterSeconds ?? 60 }))
+        else if (err.status === 401) setError(t('auth.badCredentials'))
+        else setError(t('auth.failed'))
+      } else {
+        setError(t('auth.unreachable'))
+      }
+    } finally {
+      setBusy(false)
+    }
   }
+
   return <div className="flex min-h-screen items-center justify-center bg-paper px-4 py-10">
     <div className="w-full max-w-[450px]">
       <div className="mb-7 flex items-center gap-3">
@@ -46,15 +72,15 @@ export function LoginPage({ onEnter }: { onEnter: () => void }) {
             <div className="flex items-center gap-2 rounded-ctl border border-line bg-sunken px-3 py-2 text-[13px] text-ink-2"><LockKeyhole className="size-4"/><span className="truncate">{email}</span></div>
             <label className="block"><span className="label-mech">{t('auth.otp')}</span><input inputMode="numeric" pattern="[0-9]*" autoComplete="one-time-code" maxLength={6} value={code} onChange={e=>setCode(e.target.value.replace(/\D/g,''))} className={inputCls+' mt-1.5 font-mono text-center text-[22px] tracking-[0.4em]'} /></label>
             <p className="text-[13px] text-ink-3">{t('auth.otpHelp')}</p>
-            <label className="flex items-center gap-2 text-[13px] text-ink-2"><input type="checkbox"/>{t('auth.remember')}</label>
+            {!live && <label className="flex items-center gap-2 text-[13px] text-ink-2"><input type="checkbox"/>{t('auth.remember')}</label>}
           </>}
           {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
-          <Button type="submit" variant="primary" className="w-full">{step==='credentials'?t('auth.continue'):t('auth.verify')}</Button>
+          <Button type="submit" variant="primary" className="w-full" disabled={busy}>{busy ? t('auth.signingIn') : step==='credentials'?t('auth.continue'):t('auth.verify')}</Button>
           {step==='code' && <button type="button" onClick={()=>{setStep('credentials');setCode('');setError('')}} className="w-full text-[13px] text-ink-2 underline-offset-2 hover:text-ink hover:underline">{t('auth.back')}</button>}
         </form>
       </div></Card>
-      <div className="mt-4 flex items-start gap-2 rounded-ctl border border-safety/50 bg-safety-soft p-3 text-[12px] text-safety-ink"><KeyRound className="mt-0.5 size-4 shrink-0"/><p>{t('auth.demo')}</p></div>
-      <div className="mt-6 flex items-center gap-2 text-[12px] text-ink-3"><ShieldCheck className="size-4"/>{t('auth.role')}</div>
+      <div className="mt-4 flex items-start gap-2 rounded-ctl border border-safety/50 bg-safety-soft p-3 text-[12px] text-safety-ink"><KeyRound className="mt-0.5 size-4 shrink-0"/><p>{live ? t('auth.liveNotice') : t('auth.demo')}</p></div>
+      {!live && <div className="mt-6 flex items-center gap-2 text-[12px] text-ink-3"><ShieldCheck className="size-4"/>{t('auth.role')}</div>}
     </div>
   </div>
 }

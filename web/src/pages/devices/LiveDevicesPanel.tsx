@@ -3,6 +3,7 @@ import { AlertTriangle, ChevronLeft, ChevronRight, RefreshCw, ServerCog } from '
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
 import { ApiError, fetchDevices, shortId, type ApiDevice, type ApiDevicesPage } from '../../lib/api'
+import { useSession } from '../../app/AuthSession'
 import { fmtAgo, fmtNum } from '../../lib/format'
 
 type State =
@@ -23,6 +24,7 @@ const PAGE = 10
  */
 export function LiveDevicesPanel({ base }: { base: string }) {
   const { t } = useTranslation()
+  const { mode } = useSession()
   const [state, setState] = useState<State>({ k: 'loading' })
   const [source, setSource] = useState<Source>(null)
   // The mode string is shown exactly as the server sent it, never re-typed here.
@@ -35,7 +37,12 @@ export function LiveDevicesPanel({ base }: { base: string }) {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 5000)
     try {
-      const page = await fetchDevices(base, { pageSize: PAGE, pageToken: token, signal: controller.signal })
+      const page = await fetchDevices(base, {
+        pageSize: PAGE, pageToken: token, signal: controller.signal,
+        // Only a listed origin may carry the session cookie (ADR 0022); the demo API
+        // explicitly refuses credentials, so sending them there would fail CORS.
+        credentials: mode === 'api' ? 'include' : 'omit',
+      })
       setSource(page.mode ? 'demo' : 'session')
       setModeLabel(page.mode ?? '')
       setState({ k: 'ready', page, offset: pageIndex * PAGE })
@@ -47,7 +54,7 @@ export function LiveDevicesPanel({ base }: { base: string }) {
     } finally {
       clearTimeout(timer)
     }
-  }, [base, pageIndex, t])
+  }, [base, mode, pageIndex, t])
 
   useEffect(() => { void load(tokens[pageIndex] ?? '') }, [load, tokens, pageIndex])
 

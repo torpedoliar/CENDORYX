@@ -1,4 +1,4 @@
-/** Base URL of a running Cendoryx demo read API, or null when the mockup runs standalone. */
+/** Base URL of a running Cendoryx API, or null when the app runs as a standalone demo. */
 export function resolveApiBase(): string | null {
   const fromQuery = new URLSearchParams(window.location.search).get('api')
   const fromEnv = (import.meta.env.VITE_API_BASE as string | undefined) ?? null
@@ -36,23 +36,59 @@ export type ApiDevicesPage = {
   mode?: string
 }
 
+export type ApiAdmin = {
+  id: string
+  email: string
+  display_name: string
+  role: string
+  tenant_id: string
+}
+
+export type ApiSession = {
+  admin: ApiAdmin
+  expires_at: string
+}
 
 /**
- * An HTTP error that keeps its status, so a caller can tell "session required" (401)
- * apart from a transport failure without matching message text.
+ * An HTTP error that keeps its status and, when the server sent one, the retry delay,
+ * so a caller can tell "wrong code" (401) from "too many attempts" (429) without
+ * matching message text.
  */
 export class ApiError extends Error {
   readonly status: number
-  constructor(status: number, message: string) {
+  readonly retryAfterSeconds?: number
+  constructor(status: number, message: string, retryAfterSeconds?: number) {
     super(message)
     this.name = "ApiError"
     this.status = status
+    this.retryAfterSeconds = retryAfterSeconds
   }
+}
+
+async function readApiError(res: Response): Promise<ApiError> {
+  let reason = "HTTP " + res.status
+  let retryAfterSeconds: number | undefined
+  try {
+    const body = await res.json()
+    if (body && typeof body.reason === "string") reason = body.reason
+    if (body && typeof body.retry_after_seconds === "number") retryAfterSeconds = body.retry_after_seconds
+  } catch {
+    // keep the status-only reason
+  }
+  return new ApiError(res.status, reason, retryAfterSeconds)
 }
 
 export async function fetchDevices(
   base: string,
-  opts: { pageSize?: number; pageToken?: string; siteId?: string; groupId?: string; signal?: AbortSignal } = {},
+  opts: {
+    pageSize?: number
+    pageToken?: string
+    siteId?: string
+    groupId?: string
+    signal?: AbortSignal
+    /** "include" only where the server allows credentials for this origin (ADR 0022). */
+    credentials?: RequestCredentials
+  } = {},
 ): Promise<ApiDevicesPage> {
   const q = new URLSearchParams()
   if (opts.pageSize) q.set("page_size", String(opts.pageSize))
@@ -61,21 +97,66 @@ export async function fetchDevices(
   if (opts.groupId) q.set("group_id", opts.groupId)
   const res = await fetch(base + "/v1/devices" + (q.toString() ? "?" + q.toString() : ""), {
     signal: opts.signal,
+    credentials: opts.credentials ?? "omit",
     headers: { Accept: "application/json" },
   })
-  if (!res.ok) {
-    let reason = "HTTP " + res.status
-    try {
-      const body = await res.json()
-      if (body && typeof body.reason === "string") reason = body.reason
-    } catch {
-      // keep status-only reason
-    }
-    throw new ApiError(res.status, reason)
-  }
+  if (!res.ok) throw await readApiError(res)
   const body = (await res.json()) as ApiDevicesPage
   if (!Array.isArray(body.devices)) throw new Error("Malformed response")
   return body
+}
+
+/**
+ * Reads the current session. `null` means "sign in required"; `undefined` means the
+ * server has no auth endpoints at all (the unauthenticated demo read API), which the
+ * app treats as demo mode with live data.
+ */
+export async function fetchSession(base: string, signal?: AbortSignal): Promise<ApiSession | null | undefined> {
+  const res = await fetch(base + "/v1/auth/me", {
+    signal,
+    credentials: "include",
+    headers: { Accept: "application/json" },
+  })
+  if (res.status === 404) return undefined
+  if (res.status === 401) return null
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiSession
+}
+
+/**
+ * Decides what the server is before the app renders. The first request deliberately omits
+ * credentials: the demo read API answers 404 here and refuses credentialed CORS, so
+ * asking with the cookie first would fail as a network error instead of "no auth here".
+ * Only once the server is known to have auth do we ask again with the cookie.
+ */
+export async function probeAuth(base: string, signal?: AbortSignal): Promise<ApiSession | null | undefined> {
+  const head = await fetch(base + "/v1/auth/me", {
+    signal,
+    credentials: "omit",
+    headers: { Accept: "application/json" },
+  })
+  if (head.status === 404) return undefined
+  if (head.ok) return (await head.json()) as ApiSession
+  if (head.status !== 401) throw await readApiError(head)
+  return fetchSession(base, signal)
+}
+export async function signIn(
+  base: string,
+  body: { email: string; password: string; totp: string },
+): Promise<ApiSession> {
+  const res = await fetch(base + "/v1/auth/login", {
+    method: "POST",
+    credentials: "include",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ email: body.email, password: body.password, totp_code: body.totp }),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiSession
+}
+
+export async function signOut(base: string): Promise<void> {
+  const res = await fetch(base + "/v1/auth/logout", { method: "POST", credentials: "include" })
+  if (!res.ok && res.status !== 401) throw await readApiError(res)
 }
 
 /** Short stable label for an opaque UUID: first 8 characters. */
