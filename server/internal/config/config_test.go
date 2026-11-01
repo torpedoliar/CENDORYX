@@ -169,3 +169,74 @@ func TestLoginLockCapMustCoverBase(t *testing.T) {
 		t.Fatal("a cap below the base was accepted")
 	}
 }
+
+func TestAllowedOriginsParsing(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_ALLOWED_ORIGINS", " http://localhost:5173 , https://admin.example.com , http://localhost:5173 ")
+	got, err := Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := []string{"http://localhost:5173", "https://admin.example.com"}
+	if len(got.AllowedOrigins) != len(want) {
+		t.Fatalf("origins = %v, want %v", got.AllowedOrigins, want)
+	}
+	for i := range want {
+		if got.AllowedOrigins[i] != want[i] {
+			t.Fatalf("origins = %v, want %v", got.AllowedOrigins, want)
+		}
+	}
+}
+
+func TestAllowedOriginsRejectsAnythingButAnOrigin(t *testing.T) {
+	for _, raw := range []string{
+		"*",
+		"https://*.example.com",
+		"localhost:5173",
+		"ftp://example.com",
+		"https://example.com/dashboard",
+		"https://example.com?x=1",
+		"https://user:pass@example.com",
+		"",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			clearEnv(t)
+			t.Setenv("CENDORYX_ALLOWED_ORIGINS", raw)
+			got, err := Load()
+			if raw == "" {
+				if err != nil || len(got.AllowedOrigins) != 0 {
+					t.Fatalf("empty value = %v, %v", got.AllowedOrigins, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("accepted %q as an origin: %v", raw, got.AllowedOrigins)
+			}
+		})
+	}
+}
+
+func TestAllowedOriginTrailingSlashIsNormalised(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_ALLOWED_ORIGINS", "https://admin.example.com/")
+	got, err := Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(got.AllowedOrigins) != 1 || got.AllowedOrigins[0] != "https://admin.example.com" {
+		t.Fatalf("origins = %v", got.AllowedOrigins)
+	}
+}
+
+func TestAllowedOriginDropsTheDefaultPort(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_ALLOWED_ORIGINS", "https://admin.example.com:443, http://localhost:80")
+	got, err := Load()
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	want := []string{"https://admin.example.com", "http://localhost"}
+	if len(got.AllowedOrigins) != len(want) || got.AllowedOrigins[0] != want[0] || got.AllowedOrigins[1] != want[1] {
+		t.Fatalf("origins = %v, want %v", got.AllowedOrigins, want)
+	}
+}

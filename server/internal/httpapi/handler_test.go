@@ -497,3 +497,75 @@ func TestMeRequiresSession(t *testing.T) {
 		t.Fatalf("status = %d", rr.Code)
 	}
 }
+
+// The dashboard keeps its session in an HttpOnly cookie, so the browser must be told it
+// may attach it — but only for the origins the operator listed.
+func TestCredentialledCORSOnlyForListedOrigins(t *testing.T) {
+	secret, err := auth.NewTOTPSecret()
+	if err != nil {
+		t.Fatalf("totp secret: %v", err)
+	}
+	fa := newFakeAuth(t, testPassword, secret, "owner")
+	h := New(Options{Auth: fa, Devices: &fakeReader{}, AllowedOrigins: []string{"http://localhost:5173"}})
+
+	allowed := httptest.NewRequest("GET", "/v1/devices", nil)
+	allowed.Header.Set("Origin", "http://localhost:5173")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, allowed)
+	if got := rr.Header().Get("Access-Control-Allow-Origin"); got != "http://localhost:5173" {
+		t.Fatalf("allowed origin not echoed: %q", got)
+	}
+	if got := rr.Header().Get("Access-Control-Allow-Credentials"); got != "true" {
+		t.Fatalf("credentials not allowed for a listed origin: %q", got)
+	}
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401 (no cookie) with readable CORS headers", rr.Code)
+	}
+
+	pre := httptest.NewRequest("OPTIONS", "/v1/auth/login", nil)
+	pre.Header.Set("Origin", "http://localhost:5173")
+	pre.Header.Set("Access-Control-Request-Method", "POST")
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, pre)
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("preflight status = %d, want 204", rr.Code)
+	}
+	if got := rr.Header().Get("Access-Control-Allow-Methods"); !strings.Contains(got, "POST") {
+		t.Fatalf("preflight methods = %q", got)
+	}
+
+	foreign := httptest.NewRequest("POST", "/v1/auth/login", strings.NewReader("{}"))
+	foreign.Header.Set("Origin", "https://evil.example")
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, foreign)
+	if got := rr.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("foreign origin was allowed: %q", got)
+	}
+	if got := rr.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+		t.Fatalf("foreign origin got credentials: %q", got)
+	}
+
+	foreignPre := httptest.NewRequest("OPTIONS", "/v1/auth/login", nil)
+	foreignPre.Header.Set("Origin", "https://evil.example")
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, foreignPre)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("foreign preflight = %d, want 403", rr.Code)
+	}
+}
+
+// Without a configured allowlist the authenticated API stays same-origin only.
+func TestNoAllowlistMeansNoCrossOriginCredentials(t *testing.T) {
+	secret, err := auth.NewTOTPSecret()
+	if err != nil {
+		t.Fatalf("totp secret: %v", err)
+	}
+	h := New(Options{Auth: newFakeAuth(t, testPassword, secret, "owner"), Devices: &fakeReader{}})
+	req := httptest.NewRequest("GET", "/v1/devices", nil)
+	req.Header.Set("Origin", "http://localhost:5173")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if got := rr.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Fatalf("origin allowed without an allowlist: %q", got)
+	}
+}

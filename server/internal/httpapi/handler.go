@@ -45,6 +45,9 @@ type Options struct {
 	TrustProxy bool
 	// ClientIP overrides how the caller is identified; tests use it.
 	ClientIP func(*http.Request) string
+	// AllowedOrigins are the dashboard origins allowed to call the API with the session
+	// cookie. Empty means same-origin only; the demo API keeps its loopback rule.
+	AllowedOrigins []string
 }
 
 type statusResponse struct {
@@ -122,16 +125,9 @@ func New(opts Options) http.Handler {
 		mux.HandleFunc("GET /v1/devices", func(w http.ResponseWriter, r *http.Request) {
 			handleListDevices(w, r, opts, opts.TenantID, true)
 		})
-		mux.HandleFunc("OPTIONS /v1/devices", func(w http.ResponseWriter, r *http.Request) {
-			if !allowDevOrigin(w, r) {
-				w.WriteHeader(http.StatusForbidden)
-				return
-			}
-			w.WriteHeader(http.StatusNoContent)
-		})
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
-	return mux
+	return withCORS(mux, opts)
 }
 
 // requireSession resolves the session cookie and hands the identity to the handler.
@@ -195,7 +191,6 @@ func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, ten
 	if demo {
 		out.Mode = DemoModeValue
 		w.Header().Set(DemoModeHeader, DemoModeValue)
-		allowDevOrigin(w, r)
 	}
 	for _, d := range page.Devices {
 		dto := deviceDTO{
@@ -241,27 +236,70 @@ func parsePageSize(raw string) (int, error) {
 	return n, nil
 }
 
-// allowDevOrigin echoes back a loopback development origin. It never permits credentials.
-func allowDevOrigin(w http.ResponseWriter, r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return true
+// withCORS decides whether a browser page on another origin may read the response, and
+// whether it may attach the session cookie.
+//
+// Two rules, deliberately different:
+//   - an origin the operator listed may call the API with credentials, because the
+//     dashboard keeps its session in an HttpOnly cookie;
+//   - the demo read API additionally answers any loopback origin, but never with
+//     credentials, so a stray local page cannot attach cookies to it.
+//
+// Anything else gets no CORS header at all (the browser then refuses to expose the
+// response) and a refused preflight.
+func withCORS(next http.Handler, opts Options) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		allow, credentials := opts.corsFor(origin)
+		if !allow {
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			next.ServeHTTP(w, r)
+			return
+		}
+		h := w.Header()
+		h.Set("Access-Control-Allow-Origin", origin)
+		h.Set("Vary", "Origin")
+		if credentials {
+			h.Set("Access-Control-Allow-Credentials", "true")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			h.Set("Access-Control-Allow-Headers", "Content-Type")
+		}
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// corsFor answers the policy question for one origin.
+func (o Options) corsFor(origin string) (allow, credentials bool) {
+	for _, allowed := range o.AllowedOrigins {
+		if origin == allowed {
+			return true, true
+		}
 	}
+	if o.Devices != nil && o.Auth == nil && isLoopbackOrigin(origin) {
+		return true, false
+	}
+	return false, false
+}
+
+// isLoopbackOrigin reports whether origin is a development page served from this machine.
+func isLoopbackOrigin(origin string) bool {
 	u, err := url.Parse(origin)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
 		return false
 	}
 	host := u.Hostname()
-	if host != "localhost" && host != "127.0.0.1" {
-		return false
-	}
-	w.Header().Set("Access-Control-Allow-Origin", origin)
-	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-	// No Access-Control-Allow-Credentials: the demo endpoint is unauthenticated, and the
-	// authenticated routes have no origin policy yet (ADR 0018, server/README.md).
-	w.Header().Set("Vary", "Origin")
-	return true
+	return host == "localhost" || host == "127.0.0.1"
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

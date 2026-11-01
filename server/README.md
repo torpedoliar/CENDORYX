@@ -27,11 +27,14 @@ go run ./cmd/seed                       # prints the admin email and current TOT
 
 $env:CENDORYX_DATABASE_URL="postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
 $env:CENDORYX_AUTH_ENABLED="1"
-$env:CENDORYX_LISTEN_ADDR="127.0.0.1:18778"
+$env:CENDORYX_LISTEN_ADDR="localhost:18778"     # "localhost", not 127.0.0.1: the cookie is SameSite=Strict
+$env:CENDORYX_ALLOWED_ORIGINS="http://localhost:5173"  # only needed for a cross-origin dashboard
 go run ./cmd/cendoryx
 ```
 
 Sign in with password + TOTP (`go run ./cmd/totp -secret <BASE32>` prints the current code for development). The response sets an `HttpOnly`, `SameSite=Strict` session cookie; `GET /v1/devices` then uses the **session's** tenant. `POST /v1/auth/logout` revokes it.
+
+The dashboard signs in through the same endpoints (`web/README.md`). Because the cookie is `SameSite=Strict`, the dashboard and the API must be **same-site**: use `localhost` on both sides in development, and one registrable domain (e.g. `app.example.com` + `api.example.com`) in production.
 
 An address is normalised in exactly one place: `auth.NormalizeEmail` trims and lowercases, the lookup then compares it **exactly**, and migration 0004 rejects any stored row that is not already lowercase ASCII. One rule instead of two implementations of "lowercase" that can drift (ADR 0021).
 
@@ -57,6 +60,7 @@ Only **failed** attempts spend the per-client quota, and a successful sign-in cl
 | `CENDORYX_LOGIN_IP_PER_MINUTE` | 20 | Client quota refill rate. |
 | `CENDORYX_TRUST_PROXY` | off | Read the first `X-Forwarded-For` entry. Enable **only** behind a proxy that overwrites it. |
 | `CENDORYX_SESSION_HOURS` | 8 | Session lifetime (1–72). |
+| `CENDORYX_ALLOWED_ORIGINS` | empty | Comma-separated dashboard origins allowed to call the API **with** the session cookie, e.g. `http://localhost:5173`. Empty means same-origin only. Wildcards, paths and credentials in the URL are refused at start. See [ADR 0022](../docs/decisions/0022-authenticated-origin-policy.md). |
 
 Still missing before exposing this beyond loopback: account recovery and MFA reset, an operator unlock path, notifying the account owner about a lock, session rotation and idle timeout, and a shared throttle store for more than one replica.
 
@@ -88,7 +92,7 @@ Then open the dashboard with the API base:
 http://localhost:5173/?api=http://127.0.0.1:18777#/devices
 ```
 
-Every response carries `X-Cendoryx-Mode: demo-unauthenticated`. CORS is limited to loopback origins and never allows credentials. The authenticated endpoints have **no** origin policy yet, so a dashboard served from another origin cannot use the session cookie until that policy exists.
+Every response carries `X-Cendoryx-Mode: demo-unauthenticated`. CORS is limited to loopback origins and never allows credentials. In auth mode, only the origins in `CENDORYX_ALLOWED_ORIGINS` may call the API with credentials; the dashboard must also be **same-site** with the API, because the session cookie is `SameSite=Strict` (ADR 0022).
 
 ## Errors
 

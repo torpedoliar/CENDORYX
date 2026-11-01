@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -32,6 +33,10 @@ type Config struct {
 	LoginIPBurst     int
 	LoginIPPerMinute float64
 	TrustProxy       bool // read X-Forwarded-For for the per-client limit
+
+	// AllowedOrigins lists the dashboard origins that may call the API with the session
+	// cookie. Empty means "same origin only".
+	AllowedOrigins []string
 }
 
 func Load() (Config, error) {
@@ -74,6 +79,11 @@ func Load() (Config, error) {
 	c.DatabaseURL = strings.TrimSpace(os.Getenv("CENDORYX_DATABASE_URL"))
 	c.DemoReadAPI = os.Getenv("CENDORYX_DEMO_READ_API") == "1"
 	c.TrustProxy = os.Getenv("CENDORYX_TRUST_PROXY") == "1"
+	origins, err := parseOrigins(os.Getenv("CENDORYX_ALLOWED_ORIGINS"))
+	if err != nil {
+		return Config{}, err
+	}
+	c.AllowedOrigins = origins
 
 	maxAttempts, err := envInt("CENDORYX_LOGIN_MAX_ATTEMPTS", c.LoginMaxAttempts, 1, 20)
 	if err != nil {
@@ -120,6 +130,47 @@ func Load() (Config, error) {
 		return Config{}, errors.New("CENDORYX_DEMO_TENANT_ID must be a tenant UUID when the demo read API is enabled")
 	}
 	return c, nil
+}
+
+// parseOrigins accepts a comma-separated list of absolute http(s) origins. Anything else
+// is refused: a wildcard, a path or a bare host here would silently widen who may call
+// the API with a session cookie.
+func parseOrigins(raw string) ([]string, error) {
+	out := make([]string, 0, 2)
+	seen := make(map[string]bool, 2)
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		u, err := url.Parse(part)
+		if err != nil {
+			return nil, fmt.Errorf("CENDORYX_ALLOWED_ORIGINS: %q is not a URL", part)
+		}
+		if u.Scheme != "http" && u.Scheme != "https" {
+			return nil, fmt.Errorf("CENDORYX_ALLOWED_ORIGINS: %q must start with http:// or https://", part)
+		}
+		if u.Host == "" || strings.Contains(u.Host, "*") {
+			return nil, fmt.Errorf("CENDORYX_ALLOWED_ORIGINS: %q must name a host, wildcards are not allowed", part)
+		}
+		if (u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+			return nil, fmt.Errorf("CENDORYX_ALLOWED_ORIGINS: %q must be an origin (scheme://host[:port])", part)
+		}
+		// The browser never sends a default port, so drop it here too.
+		host := u.Host
+		if u.Scheme == "http" && strings.HasSuffix(host, ":80") {
+			host = strings.TrimSuffix(host, ":80")
+		}
+		if u.Scheme == "https" && strings.HasSuffix(host, ":443") {
+			host = strings.TrimSuffix(host, ":443")
+		}
+		origin := u.Scheme + "://" + host
+		if !seen[origin] {
+			seen[origin] = true
+			out = append(out, origin)
+		}
+	}
+	return out, nil
 }
 
 // envInt reads a bounded integer, keeping def when the variable is unset.

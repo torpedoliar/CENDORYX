@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -32,8 +33,9 @@ func main() {
 			LockBase:    cfg.LoginLockBase,
 			LockCap:     cfg.LoginLockCap,
 		},
-		LoginLimiter: ratelimit.New(cfg.LoginIPBurst, cfg.LoginIPPerMinute),
-		TrustProxy:   cfg.TrustProxy,
+		LoginLimiter:   ratelimit.New(cfg.LoginIPBurst, cfg.LoginIPPerMinute),
+		TrustProxy:     cfg.TrustProxy,
+		AllowedOrigins: cfg.AllowedOrigins,
 	}
 	if cfg.AuthEnabled || cfg.DemoReadAPI {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -55,6 +57,9 @@ func main() {
 				"login_lock_max_seconds", cfg.LoginLockCap.Seconds(),
 				"login_ip_burst", cfg.LoginIPBurst,
 				"login_ip_per_minute", cfg.LoginIPPerMinute)
+			if len(cfg.AllowedOrigins) > 0 {
+				slog.Info("cross-origin dashboard allowed", "origins", strings.Join(cfg.AllowedOrigins, ","))
+			}
 			if cfg.TrustProxy {
 				slog.Warn("X-Forwarded-For is trusted for sign-in throttling; enable it only behind a proxy that overwrites the header")
 			}
