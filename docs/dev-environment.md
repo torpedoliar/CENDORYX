@@ -25,6 +25,20 @@ pwsh -File dev/e2e-throttle.ps1                 # kunci login, kedaluwarsa, kuot
 ```
 Skrip E2E membangun `cendoryx.exe` dan `totp.exe` di `server/` (keduanya diabaikan Git) lalu menjalankan tiga server berumur pendek di `127.0.0.1:18778`.
 
+## Mencoba login dari dashboard
+```powershell
+cd server; go build -o ./cendoryx.exe ./cmd/cendoryx; go build -o ./totp.exe ./cmd/totp
+$env:CENDORYX_DATABASE_URL="postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
+$env:CENDORYX_AUTH_ENABLED="1"
+$env:CENDORYX_LISTEN_ADDR="localhost:18778"        # "localhost", agar cookie SameSite=Strict ikut terkirim
+$env:CENDORYX_ALLOWED_ORIGINS="http://localhost:5173"
+./cendoryx.exe
+
+# terminal lain
+cd web; pnpm dev
+```
+Buka `http://localhost:5173/?api=http://localhost:18778#/devices`, masuk dengan `owner@sinarlogam.example` + password seed + kode TOTP dari `server/totp.exe`. Jangan memakai `127.0.0.1` untuk dashboard saat API di `localhost` — itu dua situs berbeda bagi browser, dan cookie tidak akan dikirim (ADR 0022).
+
 ## Perangkat uji
 - Saat ini **tidak ada perangkat fisik**.
 - Fase 0–1: **Android Emulator** API 26 (Android 8.0) & API 34. Device Owner di emulator: `adb shell dpm set-device-owner <komponen>` pada emulator yang baru (tanpa akun).

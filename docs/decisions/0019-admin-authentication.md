@@ -15,7 +15,7 @@
 - Tabel `admin_user` dan `admin_session` **tidak** memakai RLS: login harus menemukan akun sebelum konteks tenant ada, dan sesi adalah kapabilitas bearer ber-hash. Keduanya tidak menyimpan data perangkat/operator/custody, dan tidak ada endpoint yang bisa mendaftarnya. Semua tabel data tetap ber-RLS (migrasi 0001).
 - Email admin unik **lintas platform** pada Fase 0 agar login tidak butuh pemilih tenant. Ini harus ditinjau ulang sebelum onboarding partner. Sejak [ADR 0021](0021-admin-email-normalisation.md) alamat tersimpan wajib lowercase ASCII dan pencarian memakai perbandingan eksak.
 - ~~Belum ada rate limiting / lockout~~ — *ditambahkan pada ADR 0020; pemulihan akun dan rotasi sesi masih belum ada.* Jangan aktifkan di jaringan terbuka sebelum keduanya ada.
-- Frontend masih memakai halaman login demo; belum tersambung ke `/v1/auth/*`.
+- ~~Frontend masih memakai halaman login demo~~ — *layar login kini memanggil `/v1/auth/*` dan sesi dipulihkan lewat `/v1/auth/me`; kebijakan origin-nya ada di [ADR 0022](0022-authenticated-origin-policy.md).*
 - Cookie `Secure` diset bila koneksi TLS **atau** `X-Forwarded-Proto: https` dari reverse proxy; proxy wajib menimpa header itu dan menolak nilai dari klien.
 - Sesi kedaluwarsa dibersihkan saat login berikutnya (butuh izin `DELETE` pada `admin_session`).
 - `gen_random_uuid()` dipakai untuk id sesi; bila PostgreSQL target tidak menyediakan `pgcrypto`, gunakan UUID dari aplikasi.

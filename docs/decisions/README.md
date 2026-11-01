@@ -23,3 +23,4 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0019: Autentikasi admin — argon2id, TOTP, sesi server-side, dan RBAC](0019-admin-authentication.md)
 - [ADR 0020: Throttling sign-in — kunci per alamat dan kuota per klien](0020-login-throttling.md)
 - [ADR 0021: Satu aturan normalisasi email admin](0021-admin-email-normalisation.md)
+- [ADR 0022: Kebijakan origin API terautentikasi dan login dashboard](0022-authenticated-origin-policy.md)

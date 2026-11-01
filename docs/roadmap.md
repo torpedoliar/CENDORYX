@@ -25,7 +25,8 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 - ✅ **Irisan vertikal pertama**: `GET /v1/devices` (demo, loopback-only, tenant dari konfigurasi), store pgx ber-RLS, seed dev, role least-privilege, dan panel “Live read API” di halaman Devices (ADR 0018).
 - ✅ **Autentikasi admin**: argon2id + TOTP wajib, sesi server-side dengan cookie HttpOnly, tenant dari sesi, dan RBAC fail-closed (ADR 0019).
 - ✅ **Throttling sign-in**: kunci bertahap per alamat (persisten) + kuota per klien, tanpa membocorkan keberadaan akun (ADR 0020).
-- ⏳ Berikutnya: pemulihan akun & jalur buka-kunci oleh admin, sambungkan layar login frontend ke `/v1/auth/*`, endpoint site/group agar UI tidak menampilkan UUID, lalu operasi tulis pertama.
+- ✅ **Login dashboard tersambung**: kebijakan origin allowlist ber-credentials + layar login memanggil `/v1/auth/*`, sesi dipulihkan lewat `/v1/auth/me`, dan sign-out mencabut sesi (ADR 0022).
+- ⏳ Berikutnya: pemulihan akun & jalur buka-kunci oleh admin, endpoint site/group (agar UI tidak menampilkan UUID) dan tenant/lisensi (agar kursi & nama tenant nyata), lalu operasi tulis pertama.
 - ⏳ Setelah itu: audit log append-only, RBAC lima role, lalu CI (`buf lint`, `go test`, migrasi di Postgres target).
 
 ## Fase 1 — Android Core (MVP)
