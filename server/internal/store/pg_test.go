@@ -367,3 +367,123 @@ func TestTaxonomyIsTenantScoped(t *testing.T) {
 		t.Fatalf("unknown tenant err = %v, want ErrTenantNotFound", err)
 	}
 }
+
+// Recovery runs as a privileged role, so it is exercised with the migrator URL. The test
+// creates its own throwaway admin: touching the seeded one would change the credentials
+// every other test and the browser checks rely on.
+func TestAdminRecoveryHelpers(t *testing.T) {
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if migrator == "" {
+		t.Skip("CENDORYX_TEST_MIGRATOR_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	p, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer p.Close()
+
+	const tenant = "00000000-0000-0000-0000-000000000011"
+	email := fmt.Sprintf("recovery-%d@example.com", time.Now().UnixNano())
+	oldHash, err := auth.HashPassword("old-password-123")
+	if err != nil {
+		t.Fatalf("hash: %v", err)
+	}
+	var adminID string
+	err = p.pool.QueryRow(ctx, `INSERT INTO admin_user (id, tenant_id, email, display_name, password_hash, totp_secret, role)
+		VALUES (gen_random_uuid(), $1, $2, 'Recovery Probe', $3, 'JBSWY3DPEHPK3PXP', 'viewer') RETURNING id::text`,
+		tenant, email, oldHash).Scan(&adminID)
+	if err != nil {
+		t.Fatalf("insert throwaway admin: %v", err)
+	}
+	key := auth.EmailKey(email)
+	defer func() {
+		_ = p.ClearLoginFailures(context.Background(), key)
+		_, _ = p.pool.Exec(context.Background(), "DELETE FROM admin_user WHERE id = $1", adminID)
+	}()
+
+	lockedOrDefault := func() *time.Time {
+		admins, err := p.ListAdmins(ctx)
+		if err != nil {
+			t.Fatalf("list admins: %v", err)
+		}
+		for _, a := range admins {
+			if a.Email == email {
+				return a.LockedUntil
+			}
+		}
+		t.Fatalf("throwaway admin missing from the listing")
+		return nil
+	}
+	if got := lockedOrDefault(); got != nil {
+		t.Fatalf("fresh admin reported locked until %v", got)
+	}
+
+	// A lock is visible in the listing, which is how an operator finds who to unlock.
+	until := time.Now().Add(10 * time.Minute)
+	if _, err := p.pool.Exec(ctx, `INSERT INTO login_throttle (key, failures, first_failure_at, last_failure_at, locked_until)
+		VALUES ($1, 5, now(), now(), $2)`, key, until); err != nil {
+		t.Fatalf("seed lock: %v", err)
+	}
+	if got := lockedOrDefault(); got == nil {
+		t.Fatal("lock not shown in the listing")
+	}
+
+	if err := p.ClearLoginFailures(ctx, key); err != nil {
+		t.Fatalf("unlock: %v", err)
+	}
+	if got := lockedOrDefault(); got != nil {
+		t.Fatalf("still locked after unlock: %v", got)
+	}
+
+	// Resetting a credential must revoke live sessions and change the credential.
+	_, sessionHash, err := auth.NewSessionToken()
+	if err != nil {
+		t.Fatalf("session token: %v", err)
+	}
+	if err := p.CreateSession(ctx, tenant, adminID, sessionHash, time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	newHash, err := auth.HashPassword("new-password-456")
+	if err != nil {
+		t.Fatalf("hash: %v", err)
+	}
+	revoked, err := p.SetAdminPassword(ctx, adminID, newHash)
+	if err != nil || revoked != 1 {
+		t.Fatalf("set password: revoked=%d err=%v", revoked, err)
+	}
+	if _, err := p.LookupSession(ctx, sessionHash); !errors.Is(err, ErrSessionInvalid) {
+		t.Fatalf("session survived the reset: %v", err)
+	}
+	admin, err := p.FindAdminByEmail(ctx, email)
+	if err != nil {
+		t.Fatalf("find admin: %v", err)
+	}
+	if ok, _ := auth.VerifyPassword(admin.PasswordHash, "old-password-123"); ok {
+		t.Fatal("old password still verifies")
+	}
+	if ok, _ := auth.VerifyPassword(admin.PasswordHash, "new-password-456"); !ok {
+		t.Fatal("new password does not verify")
+	}
+
+	// Same for the second factor.
+	_, sessionHash2, err := auth.NewSessionToken()
+	if err != nil {
+		t.Fatalf("session token: %v", err)
+	}
+	if err := p.CreateSession(ctx, tenant, adminID, sessionHash2, time.Now().Add(time.Hour)); err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	revoked, err = p.SetAdminTOTPSecret(ctx, adminID, "MFRGGZDFMZTWQ2LK")
+	if err != nil || revoked != 1 {
+		t.Fatalf("set totp: revoked=%d err=%v", revoked, err)
+	}
+	admin, err = p.FindAdminByEmail(ctx, email)
+	if err != nil || admin.TOTPSecret != "MFRGGZDFMZTWQ2LK" {
+		t.Fatalf("totp secret not replaced: %+v, %v", admin, err)
+	}
+	if _, err := p.LookupSession(ctx, sessionHash2); !errors.Is(err, ErrSessionInvalid) {
+		t.Fatalf("session survived the TOTP reset: %v", err)
+	}
+}

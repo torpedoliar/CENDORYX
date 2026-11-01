@@ -65,7 +65,24 @@ Only **failed** attempts spend the per-client quota, and a successful sign-in cl
 | `CENDORYX_SESSION_HOURS` | 8 | Session lifetime (1–72). |
 | `CENDORYX_ALLOWED_ORIGINS` | empty | Comma-separated dashboard origins allowed to call the API **with** the session cookie, e.g. `http://localhost:5173`. Empty means same-origin only. Wildcards, paths and credentials in the URL are refused at start. See [ADR 0022](../docs/decisions/0022-authenticated-origin-policy.md). |
 
-Still missing before exposing this beyond loopback: account recovery and MFA reset, an operator unlock path, notifying the account owner about a lock, session rotation and idle timeout, and a shared throttle store for more than one replica.
+Still missing before exposing this beyond loopback: notifying the account owner about a lock, session rotation and idle timeout, and a shared throttle store for more than one replica. Recovery and unlock exist, but offline — see below.
+
+## Admin recovery (offline)
+
+Fase 0 has no email delivery, so recovery is a CLI that needs a role allowed to write `admin_user` (the runtime role deliberately cannot):
+
+```powershell
+go build -o ./cendoryx-admin.exe ./cmd/admin
+$env:CENDORYX_DATABASE_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
+./cendoryx-admin.exe list                        # who exists, and who is currently locked
+./cendoryx-admin.exe unlock owner@sinarlogam.example
+$env:CENDORYX_ADMIN_PASSWORD="a-new-long-password"; ./cendoryx-admin.exe set-password owner@sinarlogam.example
+./cendoryx-admin.exe reset-totp owner@sinarlogam.example   # prints the new secret and the current code
+```
+
+A password or TOTP reset also revokes every live session for that admin, in the same transaction. Addresses are normalised like sign-in, so a typo fails instead of matching someone else. Rationale and limits: [ADR 0023](../docs/decisions/0023-offline-admin-recovery.md).
+
+`pwsh -File dev/e2e-recovery.ps1` proves the whole path against the dev database (16 checks) without touching the seeded admin.
 
 ## Demo read API (development only)
 
@@ -117,8 +134,9 @@ $env:CENDORYX_TEST_DATABASE_URL="postgres://cendoryx_app:local-development-only@
 $env:CENDORYX_TEST_MIGRATOR_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
 go test ./internal/store -count=1 -v   # RLS isolation, grants, constraints on real PostgreSQL (the migrator URL proves writes are rejected)
 pwsh -File dev/e2e-throttle.ps1        # lock, expiry, client quota, spelling variants (exit 2 when no database)
+pwsh -File dev/e2e-recovery.ps1        # unlock, password reset, TOTP reset (exit 2 when no database)
 ```
 
 **Never connect the API as a superuser or table owner:** both bypass row-level security, which makes isolation tests pass for the wrong reason.
 
-The frontend mockup is not a security boundary. See [ADR 0017](../docs/decisions/0017-backend-foundation.md), [ADR 0018](../docs/decisions/0018-first-vertical-slice.md), [ADR 0019](../docs/decisions/0019-admin-authentication.md), [ADR 0020](../docs/decisions/0020-login-throttling.md) and [ADR 0021](../docs/decisions/0021-admin-email-normalisation.md).
+The frontend mockup is not a security boundary. See [ADR 0017](../docs/decisions/0017-backend-foundation.md), [ADR 0018](../docs/decisions/0018-first-vertical-slice.md), [ADR 0019](../docs/decisions/0019-admin-authentication.md), [ADR 0020](../docs/decisions/0020-login-throttling.md), [ADR 0021](../docs/decisions/0021-admin-email-normalisation.md) and [ADR 0023](../docs/decisions/0023-offline-admin-recovery.md).
