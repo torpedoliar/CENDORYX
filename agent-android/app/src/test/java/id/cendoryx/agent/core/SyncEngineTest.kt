@@ -1,0 +1,306 @@
+package id.cendoryx.agent.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SyncEngineTest {
+    private val credential = AgentCredential("dev-1", "t-1", "g-1", "secret-1", expiresAtEpochMs = null)
+    private val heartbeatFacts = HeartbeatFacts(batteryPercent = 88, storageFreeBytes = 1_000L, agentVersion = "0.2.0")
+    private val deviceFacts = DeviceFacts("Zebra", "TC52", 30, "11", "0.2.0", serialNumber = "S123")
+    private val sleeps = mutableListOf<Long>()
+
+    private fun retrier(maxAttempts: Int = 2) = Retrier(
+        BackoffPolicy(baseMs = 10, maxMs = 100, maxAttempts = maxAttempts),
+        random = { 1.0 },
+        sleep = { sleeps += it },
+    )
+
+    private fun session(
+        phase: AgentPhase = AgentPhase.ENROLLED,
+        cred: AgentCredential? = credential,
+        persist: (AgentState) -> Unit = {},
+    ): AgentSession = AgentSession(AgentState(phase, cred), persist)
+
+    private fun engine(
+        api: FakeApi,
+        executor: FakeExecutor = FakeExecutor(),
+        session: AgentSession = session(),
+        ledger: AckLedger = AckLedger(),
+        nowMs: Long = 10_000L,
+        maxAttempts: Int = 2,
+    ): SyncEngine = SyncEngine(api, executor, ledger, session, retrier(maxAttempts), now = { nowMs })
+
+    @Test fun unenrolledAgentMakesNoRequests() {
+        val api = FakeApi()
+        val report = engine(api, session = session(phase = AgentPhase.UNENROLLED, cred = null)).sync(heartbeatFacts)
+        assertEquals(SyncOutcome.NOT_ENROLLED, report.outcome)
+        assertTrue(api.calls.isEmpty())
+    }
+
+    @Test fun reenrollStateNeverTouchesTheNetworkAgain() {
+        val api = FakeApi()
+        val engine = engine(api, session = session(phase = AgentPhase.REENROLL_REQUIRED, cred = null))
+        repeat(3) { assertEquals(SyncOutcome.REENROLL_REQUIRED, engine.sync(heartbeatFacts).outcome) }
+        assertTrue("waiting for a new QR must not hammer the server", api.calls.isEmpty())
+    }
+
+    @Test fun heartbeat401ClearsTheCredentialAndStops() {
+        val api = FakeApi()
+        api.heartbeatResponses.add(AgentResponse.Unauthorized(401))
+        val session = session()
+        val report = engine(api, session = session).sync(heartbeatFacts)
+
+        assertEquals(SyncOutcome.REENROLL_REQUIRED, report.outcome)
+        assertEquals(AgentPhase.REENROLL_REQUIRED, session.state.phase)
+        assertNull(session.state.credential)
+        assertEquals(listOf("heartbeat"), api.calls)
+    }
+
+    @Test fun heartbeat404AlsoDemandsAReenroll() {
+        val api = FakeApi()
+        api.heartbeatResponses.add(AgentResponse.Unauthorized(404))
+        val session = session()
+        assertEquals(SyncOutcome.REENROLL_REQUIRED, engine(api, session = session).sync(heartbeatFacts).outcome)
+        assertNull(session.state.credential)
+    }
+
+    @Test fun expiredCredentialNeverReachesTheNetwork() {
+        val api = FakeApi()
+        val expired = credential.copy(expiresAtEpochMs = 9_000L)
+        val session = session(cred = expired)
+        val report = engine(api, session = session, nowMs = 10_000L).sync(heartbeatFacts)
+        assertEquals(SyncOutcome.REENROLL_REQUIRED, report.outcome)
+        assertEquals("credential expired", report.detail)
+        assertTrue(api.calls.isEmpty())
+        assertEquals(AgentPhase.REENROLL_REQUIRED, session.state.phase)
+    }
+
+    @Test fun retryableHeartbeatStopsBeforeTheClaim() {
+        val api = FakeApi()
+        repeat(2) { api.heartbeatResponses.add(AgentResponse.Retryable(503, "HTTP 503")) }
+        val report = engine(api, session = session()).sync(heartbeatFacts)
+
+        assertEquals(SyncOutcome.RETRY_LATER, report.outcome)
+        assertEquals(listOf("heartbeat", "heartbeat"), api.calls)
+        assertEquals(1, sleeps.size)
+    }
+
+    @Test fun messageIsExecutedAndAckedExactlyOnce() {
+        val api = FakeApi()
+        val command = AgentCommand("c-1", "message", mapOf("text" to "halo"), null)
+        api.claimResponses.add(AgentResponse.Success(listOf(command)))
+        val executor = FakeExecutor()
+        val ledger = AckLedger()
+        val engine = engine(api, executor, ledger = ledger)
+
+        val report = engine.sync(heartbeatFacts)
+        assertEquals(SyncOutcome.SYNCED, report.outcome)
+        assertEquals(1, report.claimed)
+        assertEquals(1, report.executed)
+        assertEquals(1, report.acked)
+        assertEquals(listOf<CommandAction>(CommandAction.ShowMessage("halo")), executor.actions)
+        assertEquals("c-1", api.acks.single().first)
+        assertEquals(AckOutcome.Succeeded, api.acks.single().second)
+        assertTrue(ledger.contains("c-1"))
+
+        // A replay of the same command must not run or be acked twice.
+        api.calls.clear()
+        api.claimResponses.add(AgentResponse.Success(listOf(command)))
+        val second = engine.sync(heartbeatFacts)
+        assertEquals(0, second.executed)
+        assertEquals(0, second.acked)
+        assertEquals(1, second.skipped)
+        assertEquals(1, executor.actions.size)
+        assertEquals(1, api.acks.size)
+    }
+
+    @Test fun executorFailureIsAckedWithItsReason() {
+        val api = FakeApi()
+        api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("c-1", "lock", emptyMap(), null))))
+        val executor = FakeExecutor().apply { result = ExecutionResult.Failed("device owner required") }
+        engine(api, executor).sync(heartbeatFacts)
+
+        assertEquals("failed", api.acks.single().second.result)
+        assertEquals("device owner required", api.acks.single().second.reason)
+    }
+
+    @Test fun wipeIsNeverExecutedOnlyRememberedAndAckedFailed() {
+        val api = FakeApi()
+        val wipe = AgentCommand("w-1", "wipe", emptyMap(), null)
+        api.claimResponses.add(AgentResponse.Success(listOf(wipe)))
+        val executor = FakeExecutor()
+        val report = engine(api, executor).sync(heartbeatFacts)
+
+        assertTrue("the loop must never execute a wipe", executor.actions.isEmpty())
+        assertEquals(listOf(wipe), executor.wipes)
+        assertEquals(wipe, report.pendingWipe)
+        assertEquals(0, report.executed)
+        assertEquals("failed", api.acks.single().second.result)
+        assertEquals("wipe requires on-device confirmation", api.acks.single().second.reason)
+    }
+
+    @Test fun unknownCommandTypeIsAckedFailed() {
+        val api = FakeApi()
+        api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("c-1", "nuke", emptyMap(), null))))
+        val executor = FakeExecutor()
+        engine(api, executor).sync(heartbeatFacts)
+
+        assertTrue(executor.actions.isEmpty())
+        assertTrue(api.acks.single().second.reason!!.contains("unsupported command type"))
+    }
+
+    @Test fun expiredCommandIsNotExecuted() {
+        val api = FakeApi()
+        val stale = AgentCommand("c-1", "lock", emptyMap(), expiresAtEpochMs = 9_999L)
+        api.claimResponses.add(AgentResponse.Success(listOf(stale)))
+        val executor = FakeExecutor()
+        val report = engine(api, executor, nowMs = 10_000L).sync(heartbeatFacts)
+
+        assertTrue(executor.actions.isEmpty())
+        assertEquals(1, report.skipped)
+        assertEquals("command expired before execution", api.acks.single().second.reason)
+    }
+
+    @Test fun ackIsRetriedWithBackoffThenRemembered() {
+        val api = FakeApi()
+        api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("c-1", "lock", emptyMap(), null))))
+        api.ackResponses.add(AgentResponse.Retryable(503, "HTTP 503"))
+        api.ackResponses.add(AgentResponse.Success(AckDisposition.RECORDED))
+        val ledger = AckLedger()
+        val report = engine(api, ledger = ledger).sync(heartbeatFacts)
+
+        assertEquals(SyncOutcome.SYNCED, report.outcome)
+        assertEquals(2, api.acks.size)
+        assertEquals(1, sleeps.size)
+        assertEquals(1, report.acked)
+        assertTrue(ledger.contains("c-1"))
+    }
+
+    @Test fun anAlreadyRecordedAckCountsAsDone() {
+        val api = FakeApi()
+        api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("c-1", "lock", emptyMap(), null))))
+        api.ackResponses.add(AgentResponse.Success(AckDisposition.ALREADY_RECORDED))
+        val ledger = AckLedger()
+        engine(api, ledger = ledger).sync(heartbeatFacts)
+
+        assertEquals(1, api.acks.size)
+        assertTrue("a 404 on ack must not be retried forever", ledger.contains("c-1"))
+    }
+
+    @Test fun rejectedAckIsRememberedToAvoidAHotLoop() {
+        val api = FakeApi()
+        api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("c-1", "lock", emptyMap(), null))))
+        api.ackResponses.add(AgentResponse.Rejected(400, "HTTP 400"))
+        val ledger = AckLedger()
+        val report = engine(api, ledger = ledger).sync(heartbeatFacts)
+
+        assertEquals(SyncOutcome.SYNCED, report.outcome)
+        assertEquals(1, api.acks.size)
+        assertTrue(ledger.contains("c-1"))
+        assertTrue(report.detail!!.contains("ack rejected"))
+    }
+
+    @Test fun unauthorizedAckMidPassForcesAReenroll() {
+        val api = FakeApi()
+        api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("c-1", "lock", emptyMap(), null))))
+        api.ackResponses.add(AgentResponse.Unauthorized(401))
+        val session = session()
+        val report = engine(api, session = session).sync(heartbeatFacts)
+
+        assertEquals(SyncOutcome.REENROLL_REQUIRED, report.outcome)
+        assertEquals(AgentPhase.REENROLL_REQUIRED, session.state.phase)
+        assertNull(session.state.credential)
+    }
+
+    @Test fun enrollSuccessStoresTheCredential() {
+        val api = FakeApi()
+        api.enrollResponses.add(AgentResponse.Success(EnrollmentGrant(credential, rotated = false)))
+        val session = session(phase = AgentPhase.UNENROLLED, cred = null)
+        val report = engine(api, session = session).enroll("tok-1", deviceFacts)
+
+        assertEquals(EnrollOutcome.ENROLLED, report.outcome)
+        assertEquals("dev-1", report.deviceId)
+        assertTrue(session.canSync(0L))
+        assertEquals(listOf("enroll"), api.calls)
+    }
+
+    @Test fun refusedEnrollmentIsNotRetried() {
+        val api = FakeApi()
+        api.enrollResponses.add(AgentResponse.Unauthorized(403))
+        val session = session(phase = AgentPhase.UNENROLLED, cred = null)
+        val report = engine(api, session = session).enroll("tok-1", deviceFacts)
+
+        assertEquals(EnrollOutcome.REFUSED, report.outcome)
+        assertEquals(1, api.enrollAttempts)
+        assertEquals(AgentPhase.REENROLL_REQUIRED, session.state.phase)
+    }
+
+    @Test fun enrollWithoutTokenDoesNothing() {
+        val api = FakeApi()
+        val report = engine(api, session = session(phase = AgentPhase.UNENROLLED, cred = null)).enroll(null, deviceFacts)
+        assertEquals(EnrollOutcome.NO_TOKEN, report.outcome)
+        assertTrue(api.calls.isEmpty())
+    }
+
+    @Test fun retryableEnrollmentIsRetriedUpToThePolicy() {
+        val api = FakeApi()
+        repeat(3) { api.enrollResponses.add(AgentResponse.Retryable(503, "HTTP 503")) }
+        val session = session(phase = AgentPhase.UNENROLLED, cred = null)
+        val report = engine(api, session = session, maxAttempts = 3).enroll("tok-1", deviceFacts)
+
+        assertEquals(EnrollOutcome.RETRY_LATER, report.outcome)
+        assertEquals(3, api.enrollAttempts)
+        assertEquals(2, sleeps.size)
+    }
+
+    // ---- fakes -------------------------------------------------------------------------
+
+    private class FakeApi : AgentApi {
+        val calls = mutableListOf<String>()
+        val acks = mutableListOf<Pair<String, AckOutcome>>()
+        val enrollResponses = ArrayDeque<AgentResponse<EnrollmentGrant>>()
+        val heartbeatResponses = ArrayDeque<AgentResponse<Unit>>()
+        val claimResponses = ArrayDeque<AgentResponse<List<AgentCommand>>>()
+        val ackResponses = ArrayDeque<AgentResponse<AckDisposition>>()
+        var enrollAttempts = 0
+
+        override fun enroll(token: String, facts: DeviceFacts): AgentResponse<EnrollmentGrant> {
+            calls += "enroll"
+            enrollAttempts++
+            return enrollResponses.removeFirstOrNull() ?: AgentResponse.Rejected(500, "unscripted enroll")
+        }
+
+        override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<Unit> {
+            calls += "heartbeat"
+            return heartbeatResponses.removeFirstOrNull() ?: AgentResponse.Success(Unit)
+        }
+
+        override fun claimCommands(credential: String, limit: Int): AgentResponse<List<AgentCommand>> {
+            calls += "claim"
+            return claimResponses.removeFirstOrNull() ?: AgentResponse.Success(emptyList())
+        }
+
+        override fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckDisposition> {
+            calls += "ack:" + commandId
+            acks += commandId to ack
+            return ackResponses.removeFirstOrNull() ?: AgentResponse.Success(AckDisposition.RECORDED)
+        }
+    }
+
+    private class FakeExecutor : CommandExecutor {
+        val actions = mutableListOf<CommandAction>()
+        val wipes = mutableListOf<AgentCommand>()
+        var result: ExecutionResult = ExecutionResult.Succeeded
+
+        override fun execute(action: CommandAction): ExecutionResult {
+            actions += action
+            return result
+        }
+
+        override fun requestWipeConfirmation(command: AgentCommand) {
+            wipes += command
+        }
+    }
+}

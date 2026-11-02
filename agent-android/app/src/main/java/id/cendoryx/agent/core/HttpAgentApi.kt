@@ -1,0 +1,44 @@
+package id.cendoryx.agent.core
+
+import java.io.IOException
+
+/**
+ * [AgentApi] on top of [HttpTransport]. The transport is a seam so this class stays
+ * JVM-testable and the Android build keeps using HttpURLConnection (no third-party stack).
+ */
+class HttpAgentApi(
+    private val transport: HttpTransport,
+    private val serverUrl: String,
+    agentVersion: String,
+    private val userAgent: String = "CendoryxAgent/" + agentVersion,
+) : AgentApi {
+    override fun enroll(token: String, facts: DeviceFacts): AgentResponse<EnrollmentGrant> {
+        val request = EnrollmentRequestBuilder.build(EnrollmentConfig(serverUrl, token), facts)
+        return call(request) { response ->
+            when (val result = EnrollmentRequestBuilder.interpret(response)) {
+                is EnrollmentResult.Enrolled -> AgentResponse.Success(
+                    EnrollmentGrant(result.response.toCredential(), result.response.rotated),
+                )
+                is EnrollmentResult.Rejected -> AgentResponse.Unauthorized(result.status)
+                is EnrollmentResult.Retryable -> AgentResponse.Retryable(0, result.reason)
+                is EnrollmentResult.Failed -> AgentResponse.Rejected(0, result.reason)
+            }
+        }
+    }
+
+    override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<Unit> =
+        call(AgentWire.heartbeat(serverUrl, credential, facts, userAgent), AgentWire::interpretHeartbeat)
+
+    override fun claimCommands(credential: String, limit: Int): AgentResponse<List<AgentCommand>> =
+        call(AgentWire.claimCommands(serverUrl, credential, limit, userAgent), AgentWire::interpretCommands)
+
+    override fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckDisposition> =
+        call(AgentWire.ack(serverUrl, credential, commandId, ack, userAgent), AgentWire::interpretAck)
+
+    private fun <T> call(request: HttpRequest, interpret: (HttpResponse) -> AgentResponse<T>): AgentResponse<T> =
+        try {
+            interpret(transport.execute(request))
+        } catch (e: IOException) {
+            AgentResponse.Retryable(0, "I/O: " + (e.message ?: e.javaClass.simpleName))
+        }
+}
