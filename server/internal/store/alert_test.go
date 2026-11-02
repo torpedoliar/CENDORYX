@@ -141,3 +141,45 @@ func TestAcknowledgeResolvedAlertIsAnError(t *testing.T) {
 		t.Fatalf("ack of resolved alert err = %v, want ErrAlertResolved", err)
 	}
 }
+
+// The lifecycle test above acknowledges a tenant-wide alert (device_id null). This one
+// proves the audit row carries the alert's device, exercising the $2::uuid cast with a
+// real value — the one branch the first test never touches.
+func TestAuditRecordsTheDeviceOfAcknowledgedAlert(t *testing.T) {
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pApp, _ := Open(ctx, url)
+	defer pApp.Close()
+	pMig, _ := Open(ctx, migrator)
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const device = "00000000-0000-0000-0000-000000000100" // seeded device in tenant A
+	const alertID = "00000000-0000-0000-0000-0000000002fd"
+	actor := AuditActor{Kind: "admin", Identifier: fmt.Sprintf("device-reviewer-%d@example.com", time.Now().UnixNano())}
+	_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM alert WHERE id = $1", alertID)
+	if _, err := pMig.pool.Exec(ctx, "INSERT INTO alert (id, tenant_id, device_id, type, severity, status, summary) VALUES ($1,$2,$3,$4,$5,'open',$6)",
+		alertID, tenantA, device, "low_battery", "warning", "battery probe"); err != nil {
+		t.Fatalf("insert device alert: %v", err)
+	}
+	defer func() {
+		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
+		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM alert WHERE id = $1", alertID)
+	}()
+
+	if _, err := pApp.AcknowledgeAlert(ctx, tenantA, alertID, time.Now().UTC(), actor); err != nil {
+		t.Fatalf("ack device alert: %v", err)
+	}
+	var gotDevice *string
+	if err := pMig.pool.QueryRow(ctx, "SELECT device_id::text FROM audit_event WHERE action = 'alert.acknowledge' AND actor_identifier = $1", actor.Identifier).Scan(&gotDevice); err != nil {
+		t.Fatalf("read audit device_id: %v", err)
+	}
+	if gotDevice == nil || *gotDevice != device {
+		t.Fatalf("audit device_id = %v, want %q", gotDevice, device)
+	}
+}
