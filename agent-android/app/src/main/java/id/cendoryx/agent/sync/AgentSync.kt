@@ -55,6 +55,7 @@ object AgentSync {
             ledger = ledger,
             session = session,
             retrier = Retrier(BackoffPolicy(baseMs = 2_000, maxMs = 60_000, maxAttempts = 4)),
+            retainPolicy = store::savePolicy,
         )
 
         var enrollReport: EnrollReport? = null
@@ -70,7 +71,7 @@ object AgentSync {
             }
         }
 
-        val sync = engine.sync(heartbeatFacts(context))
+        val sync = engine.sync(heartbeatFacts(context, store.policyVersionSeen()))
         store.saveAckLedger(ledger)
         store.saveRun(sync.outcome.name, sync.detail ?: enrollReport?.detail, System.currentTimeMillis())
         val kind = when (sync.outcome) {
@@ -97,10 +98,11 @@ object AgentSync {
         )
     }
 
-    fun heartbeatFacts(context: Context): HeartbeatFacts = HeartbeatFacts(
+    fun heartbeatFacts(context: Context, policyVersionSeen: Long? = null): HeartbeatFacts = HeartbeatFacts(
         batteryPercent = batteryPercent(context),
         storageFreeBytes = storageFreeBytes(context),
         agentVersion = BuildConfig.VERSION_NAME,
+        policyVersionSeen = policyVersionSeen,
     )
 
     /**

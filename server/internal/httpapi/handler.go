@@ -80,19 +80,20 @@ type statusResponse struct {
 }
 
 type deviceDTO struct {
-	ID                   string   `json:"id"`
-	TenantID             string   `json:"tenant_id"`
-	SiteID               string   `json:"site_id"`
-	GroupID              string   `json:"group_id"`
-	Name                 string   `json:"name"`
-	Platform             string   `json:"platform"`
-	ConnectionState      string   `json:"connection_state"`
-	ComplianceState      string   `json:"compliance_state"`
-	AttentionReasons     []string `json:"attention_reasons"`
-	LastSeenAt           *string  `json:"last_seen_at,omitempty"`
-	SerialNumber         *string  `json:"serial_number,omitempty"`
-	BatteryPercent       *int     `json:"battery_percent,omitempty"`
-	AppliedPolicyVersion *uint64  `json:"applied_policy_version,omitempty"`
+	ID                string   `json:"id"`
+	TenantID          string   `json:"tenant_id"`
+	SiteID            string   `json:"site_id"`
+	GroupID           string   `json:"group_id"`
+	Name              string   `json:"name"`
+	Platform          string   `json:"platform"`
+	ConnectionState   string   `json:"connection_state"`
+	ComplianceState   string   `json:"compliance_state"`
+	AttentionReasons  []string `json:"attention_reasons"`
+	LastSeenAt        *string  `json:"last_seen_at,omitempty"`
+	SerialNumber      *string  `json:"serial_number,omitempty"`
+	BatteryPercent    *int     `json:"battery_percent,omitempty"`
+	AgentVersion      *string  `json:"agent_version,omitempty"`
+	PolicyVersionSeen *uint64  `json:"policy_version_seen,omitempty"`
 }
 
 type listDevicesResponse struct {
@@ -220,22 +221,26 @@ func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, ten
 		w.Header().Set(DemoModeHeader, DemoModeValue)
 	}
 	for _, d := range page.Devices {
-		dto := deviceDTO{
-			ID: d.ID, TenantID: d.TenantID, SiteID: d.SiteID, GroupID: d.GroupID, Name: d.Name,
-			Platform: d.Platform, ConnectionState: d.ConnectionState, ComplianceState: d.ComplianceState,
-			AttentionReasons: d.AttentionReasons, SerialNumber: d.SerialNumber,
-			BatteryPercent: d.BatteryPercent, AppliedPolicyVersion: d.AppliedPolicyVersion,
-		}
-		if dto.AttentionReasons == nil {
-			dto.AttentionReasons = []string{}
-		}
-		if d.LastSeenAt != nil {
-			s := d.LastSeenAt.UTC().Format(time.RFC3339)
-			dto.LastSeenAt = &s
-		}
-		out.Devices = append(out.Devices, dto)
+		out.Devices = append(out.Devices, toDeviceDTO(d))
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+func toDeviceDTO(d store.Device) deviceDTO {
+	dto := deviceDTO{
+		ID: d.ID, TenantID: d.TenantID, SiteID: d.SiteID, GroupID: d.GroupID, Name: d.Name,
+		Platform: d.Platform, ConnectionState: d.ConnectionState, ComplianceState: d.ComplianceState,
+		AttentionReasons: d.AttentionReasons, SerialNumber: d.SerialNumber, BatteryPercent: d.BatteryPercent,
+		AgentVersion: d.AgentVersion, PolicyVersionSeen: d.PolicyVersionSeen,
+	}
+	if dto.AttentionReasons == nil {
+		dto.AttentionReasons = []string{}
+	}
+	if d.LastSeenAt != nil {
+		s := d.LastSeenAt.UTC().Format(time.RFC3339)
+		dto.LastSeenAt = &s
+	}
+	return dto
 }
 
 func parseFilter(siteID, groupID string) (store.Filter, error) {

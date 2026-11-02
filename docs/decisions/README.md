@@ -39,3 +39,5 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0035: Menyambungkan agent Android ke lingkaran server — enrollment, heartbeat, antrean perintah](0035-agent-wiring.md)
 - [ADR 0036: Policy untuk agent dan kedaluwarsa perintah](0036-agent-policy-and-expiry.md)
 - [ADR 0037: Agent Android dibangun CI — job `android` di GitHub Actions](0037-ci-android.md)
+- [ADR 0038: Policy version seen oleh agent, bukan applied](0038-policy-version-seen.md)
+- [ADR 0039: Baca satu perangkat secara tenant-scoped](0039-single-device-read.md)

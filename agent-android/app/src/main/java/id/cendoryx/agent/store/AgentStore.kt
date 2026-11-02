@@ -5,6 +5,7 @@ import id.cendoryx.agent.core.AckLedger
 import id.cendoryx.agent.core.AgentCommand
 import id.cendoryx.agent.core.AgentCredential
 import id.cendoryx.agent.core.AgentPhase
+import id.cendoryx.agent.core.PublishedAgentPolicy
 import id.cendoryx.agent.core.AgentState
 import id.cendoryx.agent.core.AgentStateMachine
 import id.cendoryx.agent.core.DeviceKey
@@ -109,6 +110,8 @@ class AgentStore(context: Context) {
                 .remove(KEY_TENANT_ID)
                 .remove(KEY_GROUP_ID)
                 .remove(KEY_CREDENTIAL_EXPIRES_AT)
+                .remove(KEY_POLICY_VERSION_SEEN)
+                .remove(KEY_POLICY_SNAPSHOT)
                 .apply()
         } else {
             writeCredential(credential)
@@ -121,6 +124,29 @@ class AgentStore(context: Context) {
         prefs.getLong(KEY_CREDENTIAL_EXPIRES_AT, 0L).takeIf { it > 0L }
 
     fun tenantId(): String? = prefs.getString(KEY_TENANT_ID, null)
+
+    /** Latest policy version fetched and retained; does NOT assert that its rules are enforced. */
+    fun policyVersionSeen(): Long? = prefs.getLong(KEY_POLICY_VERSION_SEEN, -1L).takeIf { it >= 0L }
+
+    /** Store the fetched snapshot so a future policy applier can consume it. */
+    @Synchronized
+    fun savePolicy(policy: PublishedAgentPolicy): Boolean {
+        val body = Json.encode(linkedMapOf<String, Any?>(
+            "policy_id" to policy.policyId,
+            "version" to policy.version,
+            "published_at" to policy.publishedAt,
+            "rules" to policy.rules,
+        ))
+        // Apply the snapshot and the version marker in one durable transaction. The server
+        // must only hear about a version after commit has confirmed the local write.
+        return prefs.edit()
+            .putString(KEY_POLICY_SNAPSHOT, body)
+            .putLong(KEY_POLICY_VERSION_SEEN, policy.version)
+            .commit()
+    }
+
+    fun policySnapshot(): String? = prefs.getString(KEY_POLICY_SNAPSHOT, null)
+
 
     private fun readCredential(): AgentCredential? {
         val raw = secure.get(KEY_CREDENTIAL) ?: return null
@@ -263,6 +289,8 @@ class AgentStore(context: Context) {
         const val KEY_DEVICE_ID = "device_id"
         const val KEY_TENANT_ID = "tenant_id"
         const val KEY_GROUP_ID = "group_id"
+        const val KEY_POLICY_VERSION_SEEN = "policy_version_seen"
+        const val KEY_POLICY_SNAPSHOT = "policy_snapshot"
         const val KEY_CREDENTIAL_EXPIRES_AT = "credential_expires_at"
         const val KEY_ACK_IDS = "acked_command_ids"
         const val KEY_PENDING_WIPE_ID = "pending_wipe_id"

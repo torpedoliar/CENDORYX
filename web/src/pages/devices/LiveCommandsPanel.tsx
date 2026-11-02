@@ -54,7 +54,7 @@ const messageText = (command: ApiCommand): string =>
  * nothing is simulated. A command that is queued stays queued until an agent pulls it,
  * so this panel shows the server's state rather than pretending delivery is live.
  */
-export function LiveCommandsPanel({ base, deviceId }: { base: string; deviceId: string }) {
+export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string; deviceId: string; onChanged?: () => void }) {
   const { t } = useTranslation()
   const toast = useToast()
   const { mode } = useSession()
@@ -124,6 +124,7 @@ export function LiveCommandsPanel({ base, deviceId }: { base: string; deviceId: 
       if (type === 'message') setText('')
       if (type === 'wipe') setConfirm('')
       await load()
+      onChanged?.()
     } catch (e) {
       setFailure(toFailure(e))
     } finally {

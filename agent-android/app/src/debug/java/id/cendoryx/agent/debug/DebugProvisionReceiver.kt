@@ -1,0 +1,53 @@
+package id.cendoryx.agent.debug
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.PersistableBundle
+import android.util.Log
+import id.cendoryx.agent.admin.Provisioning
+import id.cendoryx.agent.core.AgentStateMachine
+import id.cendoryx.agent.store.AgentStore
+import id.cendoryx.agent.work.AgentScheduler
+
+/** Debug-only emulator seam. This receiver is not packaged in the release manifest. */
+class DebugProvisionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        when (intent.action) {
+            ACTION_PROVISION -> {
+                val server = intent.getStringExtra(EXTRA_SERVER) ?: return
+                val token = intent.getStringExtra(EXTRA_TOKEN) ?: return
+                // Emulator test runs often reuse the same AVD. Force a fresh enrollment even
+                // when a prior debug run left a live credential; this receiver exists only in
+                // the debug APK, never the release manifest.
+                val store = AgentStore(context)
+                store.saveState(AgentStateMachine.Initial)
+                store.clearEnrollmentToken()
+                val bundle = PersistableBundle().apply { putString("server", server); putString("token", token) }
+                val result = Provisioning.accept(context, bundle)
+                Log.i(TAG, "debug provisioning processed: " + result.javaClass.simpleName + "; token redacted")
+            }
+            ACTION_SYNC -> {
+                AgentScheduler.syncNow(context, retryOnFailure = false)
+                Log.i(TAG, "debug sync requested")
+            }
+            ACTION_RESET -> {
+                AgentScheduler.cancelAll(context)
+                AgentStore(context).apply {
+                    saveState(AgentStateMachine.Initial)
+                    clearEnrollmentToken()
+                }
+                Log.i(TAG, "debug agent state cleared; credential redacted")
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_PROVISION = "id.cendoryx.agent.DEBUG_PROVISION"
+        const val ACTION_SYNC = "id.cendoryx.agent.DEBUG_SYNC"
+        const val ACTION_RESET = "id.cendoryx.agent.DEBUG_RESET"
+        const val EXTRA_SERVER = "server"
+        const val EXTRA_TOKEN = "token"
+        private const val TAG = "CendoryxDebugProvision"
+    }
+}

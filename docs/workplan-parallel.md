@@ -67,6 +67,15 @@ Konflik merge (5 file) semuanya "keep both" dan sudah diselesaikan. Setelah merg
 | **D2 · Agent tersambung** | Enrollment memakai token C, heartbeat sesuai protokol F | C, F |
 | **G · Heartbeat/online** | Server menerima heartbeat, status online nyata, alert offline otomatis | F |
 
+
+### Progress lanjutan A/B/C (2026-11-02)
+
+| Aliran | Hasil terverifikasi |
+|---|---|
+| A · Agent policy | Android mengambil policy published, menyimpan snapshot secara durable sebelum heartbeat, dan mengirim `policy_version_seen`. Ini bukan bukti enforcement (ADR 0038). |
+| B · Device detail | `GET /v1/devices/{id}` memakai tenant dari sesi; dashboard live menampilkan fakta API dan ringkasan perintah tenant. Browser E2E lulus. |
+| C · Emulator | AVD Device Owner menjalani enrollment, heartbeat, fetch policy dan message command/ack; [hasil serta harness](runbooks/android-emulator-agent-loop.md). |
+
 ## Gelombang 3 — Perangkat nyata (±2–3 minggu)
 
 Agent menjalankan `lock`/`reboot`/`pesan` end-to-end di emulator API 26 & 34, hasil kembali ke server dan tercatat di audit. Ini titik **pilot pertama**.

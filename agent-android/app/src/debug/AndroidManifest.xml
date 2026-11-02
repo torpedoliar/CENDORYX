@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Debug-only seam for adb-driven emulator proof; never included in release. -->
+        <receiver android:name=".debug.DebugProvisionReceiver" android:exported="true" >
+            <intent-filter>
+                <action android:name="id.cendoryx.agent.DEBUG_PROVISION" />
+                <action android:name="id.cendoryx.agent.DEBUG_SYNC" />
+                <action android:name="id.cendoryx.agent.DEBUG_RESET" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

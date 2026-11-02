@@ -446,6 +446,7 @@ export const en = {
   },
   "device": {
     "back": "Devices",
+    "liveDetailTitle": "Live device detail",
     "tabs": {
       "overview": "Overview",
       "apps": "Apps",
@@ -468,6 +469,7 @@ export const en = {
     "management": "Management",
     "health": "Health",
     "model": "Model",
+    "platform": "Platform",
     "serial": "Serial no.",
     "imei": "IMEI",
     "android": "Android",
@@ -483,6 +485,9 @@ export const en = {
     "enrolled": "Enrolled",
     "lastSeen": "Last seen",
     "battery": "Battery",
+    "liveLoading": "Loading verified device facts…",
+    "liveDetailError": "Could not load this device from the API.",
+    "policyVersionSeen": "Policy version seen",
     "batteryHealth": "Battery health",
     "storage": "Storage",
     "good": "Good",
@@ -1334,6 +1339,8 @@ export const en = {
   },
   "commands": {
     "title": "Commands",
+    "summaryScope": "Tenant-wide command status",
+    "summary": {"queued":"Queued","sent":"Sent","acknowledged":"Acknowledged","succeeded":"Succeeded","failed":"Failed","cancelled":"Cancelled","expired":"Expired","total":"Total"},
     "note": "The server records every command. Delivery state moves only when an agent pulls the command and reports the result; this screen never simulates progress.",
     "reload": "Reload",
     "loadMore": "Load more",

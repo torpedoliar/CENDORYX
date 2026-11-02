@@ -10,6 +10,7 @@ The Go process exposes **operational endpoints**, an optional **authenticated re
 | `POST /v1/auth/logout` | cookie | Revokes the session row and clears the cookie; `204`. |
 | `GET /v1/auth/me` | cookie | Current admin, tenant and role. |
 | `GET /v1/devices` | cookie | Tenant comes from the **session**, never from the request. |
+| `GET /v1/devices/{id}` | cookie | One device in the session tenant; malformed, absent and foreign ids all return `404` (`devices.read`, ADR 0039). |
 | `GET /v1/tenant` | cookie | The session's tenant: `id`, `name`. No licence or seat figures exist in the schema yet. |
 | `GET /v1/sites` | cookie | `id`, `name`, `time_zone`; paginated. |
 | `GET /v1/groups?site_id=` | cookie | `id`, `site_id`, `name`, `device_mode`; optional site filter; paginated. |
@@ -29,7 +30,7 @@ The Go process exposes **operational endpoints**, an optional **authenticated re
 | `GET /v1/enrollment-tokens` | cookie | Tokens with derived `status`; never the raw token or hash; `enrollment.issue`; paginated. |
 | `POST /v1/enrollment-tokens/{id}/revoke` | cookie | Final and idempotent; `enrollment.issue`. Audited `enrollment.revoke`. |
 | `POST /v1/agent/enroll` | bearer token | **No session**: the agent presents a one-time enrollment token, the server creates the device and returns its credential once. Idempotent per (token, `device_key`); every refusal is an identical `403` (ADR 0033). |
-| `POST /v1/agent/heartbeat` | device credential | Refreshes `last_seen_at`, battery, free storage and agent version; omitted facts keep their last value (ADR 0034). |
+| `POST /v1/agent/heartbeat` | device credential | Refreshes `last_seen_at`, battery, free storage, agent version and `policy_version_seen`; omitted facts keep last value. This is the version fetched/retained, not proof of enforcement (ADR 0034/0038). |
 | `GET /v1/agent/commands?limit=` | device credential | Claims queued commands and marks them `sent` in one statement; expired work is never handed out. |
 | `POST /v1/agent/commands/{id}/ack` | device credential | Records `succeeded`/`failed` once; a second ack is `404`. |
 | `GET /v1/agent/policy` | device credential | The published policy of the device's **own** group (`policy_id`, `version`, `published_at`, `rules`); `204` when the group has none. Tenant and group come from the credential, never from the request (ADR 0036). |
@@ -48,6 +49,7 @@ Get-Content migrations/0007_policy_publish_enrollment.sql -Raw | docker compose 
 Get-Content migrations/0008_device_enrollment.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content migrations/0009_agent_loop.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content migrations/0010_agent_policy_expiry.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
+Get-Content migrations/0011_policy_version_seen.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content dev/app-role.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 $env:CENDORYX_DATABASE_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
 $env:CENDORYX_SEED_ADMIN_PASSWORD="dev-password-change-me"

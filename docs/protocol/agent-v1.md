@@ -61,7 +61,7 @@ Urutan saat koneksi pulih (boot, jaringan kembali, setelah sinyal): **Heartbeat 
 | `battery.cycle_count`, `health_percent` | API 34 `EXTRA_CYCLE_COUNT` atau intent OEM Zebra/Honeywell | opsional |
 | `storage.*` | `StatFs`, `ActivityManager.MemoryInfo` | → alasan atensi `STORAGE_LOW` |
 | `network.*` | `ConnectivityManager`, `WifiManager` | SSID/BSSID hanya bila policy mengizinkan (BSSID ≈ lokasi, UU PDP). Butuh izin lokasi untuk SSID pada API 27+ |
-| `applied_policy_version`, `policy_apply_state` | state lokal agent | → `Device.applied_policy_version` |
+| `policy_version_seen` (implementasi kini) / `applied_policy_version`, `policy_apply_state` (target enforcement) | state lokal agent | → `Device.policy_version_seen` kini; `Device.applied_policy_version` setelah rules benar-benar diterapkan |
 | `context.agent.version_code` | `PackageInfo` | → atensi `AGENT_OUTDATED` |
 | `os.*` | `Build`, `Settings.Global` | developer options / ADB → atensi |
 | `outbox_pending_count`, `outbox_oldest_occurred_at` | outbox lokal | dashboard: "N event antre" |
@@ -124,7 +124,7 @@ Transisi hanya maju (queued → sent → acknowledged → succeeded|failed). Lap
 - Satu sumber skema: `AgentPolicy.contents` adalah `cendoryx.v1.PolicyContents` yang sama dengan dashboard.
 - `GetPolicy{known_version}`: bila `known_version == desired_version` → `policy` kosong (murah). Bila berbeda → policy lengkap versi diinginkan (bukan diff — ukuran kecil dan menghindari kesalahan penerapan berantai).
 - Versi diinginkan = versi terbit terbaru group perangkat (ADR 0014). **Tidak ada penurunan versi oleh agent**: agent hanya menerapkan `version > applied`, kecuali server secara eksplisit memindahkan perangkat ke group lain (versi group baru boleh lebih kecil; agent mendeteksi via `group_id` berubah).
-- Penerapan **atomik per item, idempoten**: agent menerapkan semua item, mencatat hasil per item, lalu menyimpan `applied_policy_version` dan mengirim `PolicyAppliedEvent` (hanya item yang gagal/diabaikan). Item yang butuh API > perangkat → `UNSUPPORTED_API_LEVEL` (bukan kegagalan policy; state `PARTIAL`).
+- **Target enforcement (belum diterapkan):** agent kelak menerapkan tiap rule secara atomik/idempoten, mencatat hasil per item, lalu mengirim `applied_policy_version` + `PolicyAppliedEvent`. Implementasi kini hanya mengambil/menyimpan snapshot dan mengirim `policy_version_seen`; jangan menyamakan keduanya.
 - Policy terakhir **tetap berlaku offline** dan setelah reboot (disimpan terenkripsi lokal).
 
 ## 8. Outbox event

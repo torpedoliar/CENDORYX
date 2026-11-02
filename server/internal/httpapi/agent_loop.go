@@ -37,9 +37,10 @@ func requireDevice(opts Options, next func(http.ResponseWriter, *http.Request, s
 }
 
 type heartbeatRequest struct {
-	BatteryPercent   *int   `json:"battery_percent"`
-	StorageFreeBytes *int64 `json:"storage_free_bytes"`
-	AgentVersion     string `json:"agent_version"`
+	BatteryPercent    *int   `json:"battery_percent"`
+	StorageFreeBytes  *int64 `json:"storage_free_bytes"`
+	AgentVersion      string `json:"agent_version"`
+	PolicyVersionSeen *int64 `json:"policy_version_seen"`
 }
 
 func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, dev store.EnrolledDevice) {
@@ -57,10 +58,15 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "storage_free_bytes must not be negative"})
 		return
 	}
+	if req.PolicyVersionSeen != nil && *req.PolicyVersionSeen < 0 {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "policy_version_seen must not be negative"})
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	err := opts.Agent.RecordHeartbeat(ctx, dev.TenantID, dev.DeviceID, store.Heartbeat{
 		BatteryPercent: req.BatteryPercent, StorageFreeBytes: req.StorageFreeBytes, AgentVersion: req.AgentVersion,
+		PolicyVersionSeen: uint64Ptr(req.PolicyVersionSeen),
 	}, opts.Now())
 	if err != nil {
 		if errors.Is(err, store.ErrDeviceNotFound) {
@@ -155,4 +161,12 @@ func handleAckCommand(w http.ResponseWriter, r *http.Request, opts Options, dev 
 		return
 	}
 	writeJSON(w, http.StatusOK, toAgentCommandDTO(c))
+}
+
+func uint64Ptr(v *int64) *uint64 {
+	if v == nil {
+		return nil
+	}
+	n := uint64(*v)
+	return &n
 }

@@ -68,6 +68,11 @@ func registerTaxonomyRoutes(mux *http.ServeMux, opts Options) {
 func registerDeviceRoutes(mux *http.ServeMux, opts Options) {
 	switch {
 	case opts.Devices != nil && opts.Auth != nil:
+		if _, ok := opts.Devices.(store.DeviceDetailReader); ok {
+			mux.Handle("GET /v1/devices/{id}", requireCap(opts, auth.CapDevicesRead, "role cannot read devices", func(w http.ResponseWriter, req *http.Request, s store.Session) {
+				handleGetDevice(w, req, opts, s.TenantID)
+			}))
+		}
 		mux.Handle("GET /v1/devices", requireCap(opts, auth.CapDevicesRead, "role cannot read devices", func(w http.ResponseWriter, r *http.Request, s store.Session) {
 			handleListDevices(w, r, opts, s.TenantID, false)
 		}))

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strconv"
 
@@ -69,7 +70,7 @@ SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
        d.platform,
        CASE WHEN d.last_seen_at IS NULL OR d.last_seen_at < now() - interval '5 minutes'
             THEN 'offline' ELSE 'online' END AS connection_state,
-       d.last_seen_at, d.serial_number, d.battery_percent
+       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen
   FROM device d
  WHERE ($1::text = '' OR d.site_id = NULLIF($1, '')::uuid)
    AND ($2::text = '' OR d.group_id = NULLIF($2, '')::uuid)
@@ -95,7 +96,7 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 		for rows.Next() {
 			var d Device
 			if err := rows.Scan(&d.ID, &d.TenantID, &d.SiteID, &d.GroupID, &d.Name, &d.Platform,
-				&d.ConnectionState, &d.LastSeenAt, &d.SerialNumber, &d.BatteryPercent); err != nil {
+				&d.ConnectionState, &d.LastSeenAt, &d.SerialNumber, &d.BatteryPercent, &d.AgentVersion, &d.PolicyVersionSeen); err != nil {
 				return err
 			}
 			d.ComplianceState = "unspecified"
@@ -119,4 +120,32 @@ func normalizeFilter(v string) string {
 		return ""
 	}
 	return ids.Normalize(v)
+}
+
+// GetDevice returns one device from the caller's tenant. A malformed or foreign id reads as
+// not found, matching list RLS semantics.
+func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, error) {
+	if !ids.IsUUID(deviceID) {
+		return Device{}, ErrDeviceNotFound
+	}
+	var out Device
+	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
+		       COALESCE(NULLIF(d.serial_number, ''), d.id::text), d.platform,
+		       CASE WHEN d.last_seen_at IS NULL OR d.last_seen_at < now() - interval '5 minutes'
+		            THEN 'offline' ELSE 'online' END,
+		       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen
+		  FROM device d WHERE d.id = $1`, ids.Normalize(deviceID)).
+			Scan(&out.ID, &out.TenantID, &out.SiteID, &out.GroupID, &out.Name, &out.Platform,
+				&out.ConnectionState, &out.LastSeenAt, &out.SerialNumber, &out.BatteryPercent, &out.AgentVersion, &out.PolicyVersionSeen)
+	})
+	if errors.Is(err, pgxErrNoRows) {
+		return Device{}, ErrDeviceNotFound
+	}
+	if err != nil {
+		return Device{}, fmt.Errorf("read device: %w", err)
+	}
+	out.ComplianceState = "unspecified"
+	out.AttentionReasons = []string{}
+	return out, nil
 }

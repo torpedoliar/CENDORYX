@@ -4,6 +4,7 @@ package id.cendoryx.agent.core
 interface AgentApi {
     fun enroll(token: String, facts: DeviceFacts): AgentResponse<EnrollmentGrant>
     fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<Unit>
+    fun fetchPolicy(credential: String): AgentResponse<PublishedAgentPolicy?>
     fun claimCommands(credential: String, limit: Int): AgentResponse<List<AgentCommand>>
     fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckDisposition>
 }
@@ -60,6 +61,7 @@ class SyncEngine(
     private val retrier: Retrier = Retrier(),
     private val now: () -> Long = { System.currentTimeMillis() },
     private val commandLimit: Int = AgentWire.DEFAULT_COMMAND_LIMIT,
+    private val retainPolicy: (PublishedAgentPolicy) -> Boolean = { false },
 ) {
     fun enroll(token: String?, facts: DeviceFacts): EnrollReport {
         if (token.isNullOrBlank()) return EnrollReport(EnrollOutcome.NO_TOKEN, "no enrollment token")
@@ -90,7 +92,26 @@ class SyncEngine(
             return SyncReport(SyncOutcome.REENROLL_REQUIRED, detail = "credential expired")
         }
 
-        val heartbeat = retrier.run({ api.heartbeat(credential.secret, facts) }, ::isRetryable)
+        // Fetch the latest published policy before the heartbeat. We persist the snapshot but
+        // do not claim enforcement: this build reports policy_version_seen, not applied.
+        var seenVersion = facts.policyVersionSeen
+        when (val policy = retrier.run({ api.fetchPolicy(credential.secret) }, ::isRetryable)) {
+            is AgentResponse.Success -> policy.value?.let { fetched ->
+                if (retainPolicy(fetched)) {
+                    seenVersion = fetched.version
+                } else {
+                    return SyncReport(SyncOutcome.RETRY_LATER, detail = "policy snapshot could not be retained")
+                }
+            }
+            is AgentResponse.Unauthorized -> {
+                session.onUnauthorized("policy fetch refused (HTTP " + policy.status + ")")
+                return SyncReport(SyncOutcome.REENROLL_REQUIRED, detail = "credential rejected")
+            }
+            is AgentResponse.Retryable -> Unit // keep heartbeat/commands moving; retain last version
+            is AgentResponse.Rejected -> Unit // future versions may add fields; rules are not enforced yet
+        }
+        val heartbeatFacts = facts.copy(policyVersionSeen = seenVersion)
+        val heartbeat = retrier.run({ api.heartbeat(credential.secret, heartbeatFacts) }, ::isRetryable)
         when (heartbeat) {
             is AgentResponse.Success -> Unit
             is AgentResponse.Unauthorized -> {

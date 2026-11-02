@@ -30,19 +30,20 @@ type Filter struct {
 // Device is the read model exposed to the dashboard. Compliance is derived by the
 // server from telemetry; it is never written by clients.
 type Device struct {
-	ID                   string
-	TenantID             string
-	SiteID               string
-	GroupID              string
-	Name                 string
-	Platform             string
-	ConnectionState      string
-	ComplianceState      string
-	AttentionReasons     []string
-	LastSeenAt           *time.Time
-	SerialNumber         *string
-	BatteryPercent       *int
-	AppliedPolicyVersion *uint64
+	ID                string
+	TenantID          string
+	SiteID            string
+	GroupID           string
+	Name              string
+	Platform          string
+	ConnectionState   string
+	ComplianceState   string
+	AttentionReasons  []string
+	LastSeenAt        *time.Time
+	SerialNumber      *string
+	BatteryPercent    *int
+	AgentVersion      *string
+	PolicyVersionSeen *uint64
 }
 
 // PageResult carries one page plus an opaque token for the next one.
@@ -54,4 +55,10 @@ type PageResult struct {
 // Reader is the narrow read interface the HTTP layer depends on.
 type Reader interface {
 	ListDevices(ctx context.Context, tenantID string, f Filter, pageSize int, pageToken string) (PageResult, error)
+}
+
+// DeviceDetailReader is an optional extension for a single-device read. Kept separate from
+// Reader so existing narrow test/demo readers need not implement detail semantics.
+type DeviceDetailReader interface {
+	GetDevice(ctx context.Context, tenantID, deviceID string) (Device, error)
 }

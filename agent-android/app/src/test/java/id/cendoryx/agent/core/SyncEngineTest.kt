@@ -255,6 +255,62 @@ class SyncEngineTest {
         assertEquals(2, sleeps.size)
     }
 
+    @Test fun publishedPolicyIsRetainedAndReportedOnHeartbeat() {
+        val api = FakeApi()
+        val policy = PublishedAgentPolicy("p-1", 7, "2026-11-02T10:00:00Z", mapOf("kiosk" to true))
+        api.policyResponses.add(AgentResponse.Success(policy))
+        var retained: PublishedAgentPolicy? = null
+        val engine = SyncEngine(api, FakeExecutor(), AckLedger(), session(), retrier(), now = { 10_000L }, retainPolicy = { retained = it; true })
+        val report = engine.sync(heartbeatFacts)
+        assertEquals(SyncOutcome.SYNCED, report.outcome)
+        assertEquals(policy, retained)
+        assertEquals(7L, api.lastHeartbeatFacts?.policyVersionSeen)
+    }
+
+    @Test fun policyIsNotClaimedWithoutAStorageCallback() {
+        val api = FakeApi()
+        api.policyResponses.add(AgentResponse.Success(PublishedAgentPolicy("p-1", 9, "2026-11-02T10:00:00Z", emptyMap())))
+        val report = engine(api).sync(heartbeatFacts)
+        assertEquals(SyncOutcome.RETRY_LATER, report.outcome)
+        assertNull(api.lastHeartbeatFacts)
+    }
+
+    @Test fun failedPolicyPersistenceDoesNotReportVersionOrHeartbeat() {
+        val api = FakeApi()
+        api.policyResponses.add(AgentResponse.Success(PublishedAgentPolicy("p-1", 8, "2026-11-02T10:00:00Z", emptyMap())))
+        var heartbeatCalls = 0
+        val wrapped = object : AgentApi by api {
+            override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<Unit> {
+                heartbeatCalls++
+                return api.heartbeat(credential, facts)
+            }
+        }
+        val engine = SyncEngine(wrapped, FakeExecutor(), AckLedger(), session(), retrier(), now = { 10_000L }, retainPolicy = { false })
+        val report = engine.sync(heartbeatFacts)
+        assertEquals(SyncOutcome.RETRY_LATER, report.outcome)
+        assertEquals(0, heartbeatCalls)
+        assertNull(api.lastHeartbeatFacts)
+    }
+
+    @Test fun noPublishedPolicyKeepsPreviouslySeenVersion() {
+        val api = FakeApi()
+        api.policyResponses.add(AgentResponse.Success(null))
+        val facts = heartbeatFacts.copy(policyVersionSeen = 4L)
+        engine(api).sync(facts)
+        assertEquals(4L, api.lastHeartbeatFacts?.policyVersionSeen)
+    }
+
+    @Test fun policyUnauthorizedClearsCredentialBeforeHeartbeat() {
+        val api = FakeApi()
+        api.policyResponses.add(AgentResponse.Unauthorized(401))
+        val session = session()
+        val report = engine(api, session = session).sync(heartbeatFacts)
+        assertEquals(SyncOutcome.REENROLL_REQUIRED, report.outcome)
+        assertNull(session.state.credential)
+        assertTrue(api.calls.isEmpty())
+        assertEquals(1, api.policyAttempts)
+    }
+
     // ---- fakes -------------------------------------------------------------------------
 
     private class FakeApi : AgentApi {
@@ -262,6 +318,9 @@ class SyncEngineTest {
         val acks = mutableListOf<Pair<String, AckOutcome>>()
         val enrollResponses = ArrayDeque<AgentResponse<EnrollmentGrant>>()
         val heartbeatResponses = ArrayDeque<AgentResponse<Unit>>()
+        val policyResponses = ArrayDeque<AgentResponse<PublishedAgentPolicy?>>()
+        var policyAttempts = 0
+        var lastHeartbeatFacts: HeartbeatFacts? = null
         val claimResponses = ArrayDeque<AgentResponse<List<AgentCommand>>>()
         val ackResponses = ArrayDeque<AgentResponse<AckDisposition>>()
         var enrollAttempts = 0
@@ -274,7 +333,13 @@ class SyncEngineTest {
 
         override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<Unit> {
             calls += "heartbeat"
+            lastHeartbeatFacts = facts
             return heartbeatResponses.removeFirstOrNull() ?: AgentResponse.Success(Unit)
+        }
+
+        override fun fetchPolicy(credential: String): AgentResponse<PublishedAgentPolicy?> {
+            policyAttempts++
+            return policyResponses.removeFirstOrNull() ?: AgentResponse.Success(null)
         }
 
         override fun claimCommands(credential: String, limit: Int): AgentResponse<List<AgentCommand>> {

@@ -67,8 +67,9 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 
 	t.Run("a heartbeat turns the device online", func(t *testing.T) {
 		battery, free := 88, int64(3_000_000_000)
+		policyVersion := uint64(7)
 		if err := pApp.RecordHeartbeat(ctx, tenantA, deviceID, Heartbeat{
-			BatteryPercent: &battery, StorageFreeBytes: &free, AgentVersion: "0.1.0",
+			BatteryPercent: &battery, StorageFreeBytes: &free, AgentVersion: "0.1.0", PolicyVersionSeen: &policyVersion,
 		}, now); err != nil {
 			t.Fatalf("heartbeat: %v (a missing UPDATE grant fails here)", err)
 		}
@@ -88,9 +89,28 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 			if d.BatteryPercent == nil || *d.BatteryPercent != 88 {
 				t.Fatalf("battery = %v, want 88", d.BatteryPercent)
 			}
+			if d.PolicyVersionSeen == nil || *d.PolicyVersionSeen != 7 {
+				t.Fatalf("policy version seen = %v, want 7", d.PolicyVersionSeen)
+			}
 		}
 		if !found {
 			t.Fatal("enrolled device is not in the listing")
+		}
+	})
+
+	t.Run("single-device read includes the reported policy version", func(t *testing.T) {
+		d, err := pApp.GetDevice(ctx, tenantA, deviceID)
+		if err != nil {
+			t.Fatalf("get device: %v", err)
+		}
+		if d.PolicyVersionSeen == nil || *d.PolicyVersionSeen != 7 {
+			t.Fatalf("policy_version_seen=%v, want 7", d.PolicyVersionSeen)
+		}
+		if d.BatteryPercent == nil || *d.BatteryPercent != 88 || d.AgentVersion == nil || *d.AgentVersion != "0.1.0" {
+			t.Fatalf("facts missing: %+v", d)
+		}
+		if _, err := pApp.GetDevice(ctx, tenantB, deviceID); !errors.Is(err, ErrDeviceNotFound) {
+			t.Fatalf("tenant B err=%v, want not found", err)
 		}
 	})
 
@@ -104,6 +124,13 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 		}
 		if battery == nil || *battery != 88 {
 			t.Fatalf("battery = %v, want it preserved", battery)
+		}
+		var seen *int64
+		if err := pMig.pool.QueryRow(ctx, "SELECT policy_version_seen FROM device WHERE id = $1", deviceID).Scan(&seen); err != nil {
+			t.Fatal(err)
+		}
+		if seen == nil || *seen != 7 {
+			t.Fatalf("policy_version_seen=%v, want preserved 7", seen)
 		}
 	})
 

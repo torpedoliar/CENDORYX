@@ -28,7 +28,18 @@ data class HeartbeatFacts(
     val batteryPercent: Int?,
     val storageFreeBytes: Long?,
     val agentVersion: String,
+    val policyVersionSeen: Long? = null,
 )
+
+/** A published policy the agent fetched and retained. Rules are data only; enforcement is not implemented yet. */
+data class PublishedAgentPolicy(
+    val policyId: String,
+    val version: Long,
+    val publishedAt: String,
+    val rules: Map<String, Any?>,
+) {
+    override fun toString(): String = "PublishedAgentPolicy(id=$policyId, version=$version, ruleKeys=${rules.keys.sorted()})"
+}
 
 /** One claimed command. [toString] hides the payload text (it may be a message to a worker). */
 data class AgentCommand(
@@ -61,6 +72,7 @@ enum class AckDisposition { RECORDED, ALREADY_RECORDED }
 object AgentWire {
     const val HEARTBEAT_PATH = "/v1/agent/heartbeat"
     const val COMMANDS_PATH = "/v1/agent/commands"
+    const val POLICY_PATH = "/v1/agent/policy"
     const val ENROLL_PATH = EnrollmentRequestBuilder.ENROLL_PATH
     const val DEFAULT_COMMAND_LIMIT = 5
     const val MAX_COMMAND_LIMIT = 50
@@ -74,6 +86,7 @@ object AgentWire {
             "storage_free_bytes" to facts.storageFreeBytes,
             "agent_version" to facts.agentVersion,
         )
+        facts.policyVersionSeen?.let { body["policy_version_seen"] = it }
         return HttpRequest(
             method = "POST",
             url = serverUrl + HEARTBEAT_PATH,
@@ -152,6 +165,34 @@ object AgentWire {
     fun interpretHeartbeat(response: HttpResponse): AgentResponse<Unit> = when (response.status) {
         in 200..299 -> AgentResponse.Success(Unit)
         401, 403, 404, 410 -> AgentResponse.Unauthorized(response.status)
+        408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
+        else -> AgentResponse.Rejected(response.status, "HTTP " + response.status)
+    }
+
+    fun fetchPolicy(serverUrl: String, credential: String, userAgent: String): HttpRequest = HttpRequest(
+        method = "GET",
+        url = serverUrl + POLICY_PATH,
+        headers = headers(credential, userAgent),
+        body = "",
+    )
+
+    fun interpretPolicy(response: HttpResponse): AgentResponse<PublishedAgentPolicy?> = when (response.status) {
+        204 -> AgentResponse.Success(null)
+        200 -> try {
+            val obj = Json.parseObject(response.body)
+            val id = obj["policy_id"] as? String ?: throw JsonException("missing policy_id")
+            val version = (obj["version"] as? Long) ?: (obj["version"] as? Int)?.toLong()
+                ?: throw JsonException("missing version")
+            if (version <= 0L) throw JsonException("version must be positive")
+            val publishedAt = obj["published_at"] as? String ?: throw JsonException("missing published_at")
+            val rules = obj["rules"] as? Map<*, *> ?: throw JsonException("rules must be an object")
+            val mapped = LinkedHashMap<String, Any?>(rules.size)
+            for ((k, v) in rules) if (k is String) mapped[k] = v
+            AgentResponse.Success(PublishedAgentPolicy(id, version, publishedAt, mapped))
+        } catch (e: JsonException) {
+            AgentResponse.Rejected(response.status, "malformed policy: " + (e.message ?: "invalid JSON"))
+        }
+        401, 403 -> AgentResponse.Unauthorized(response.status)
         408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
         else -> AgentResponse.Rejected(response.status, "HTTP " + response.status)
     }

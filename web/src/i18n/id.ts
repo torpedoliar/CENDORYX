@@ -449,6 +449,7 @@ export const id: Shape<typeof en> = {
   },
   "device": {
     "back": "Perangkat",
+    "liveDetailTitle": "Detail perangkat langsung",
     "tabs": {
       "overview": "Ringkasan",
       "apps": "Aplikasi",
@@ -471,6 +472,7 @@ export const id: Shape<typeof en> = {
     "management": "Pengelolaan",
     "health": "Kondisi",
     "model": "Model",
+    "platform": "Platform",
     "serial": "No. serial",
     "imei": "IMEI",
     "android": "Android",
@@ -486,6 +488,9 @@ export const id: Shape<typeof en> = {
     "enrolled": "Terdaftar",
     "lastSeen": "Terakhir aktif",
     "battery": "Baterai",
+    "liveLoading": "Memuat data perangkat terverifikasi…",
+    "liveDetailError": "Tidak dapat memuat perangkat ini dari API.",
+    "policyVersionSeen": "Versi kebijakan terlihat",
     "batteryHealth": "Kesehatan baterai",
     "storage": "Penyimpanan",
     "good": "Baik",
@@ -1337,6 +1342,8 @@ export const id: Shape<typeof en> = {
   },
   "commands": {
     "title": "Perintah",
+    "summaryScope": "Status perintah seluruh tenant",
+    "summary": {"queued":"Dalam antrean","sent":"Terkirim","acknowledged":"Diterima","succeeded":"Berhasil","failed":"Gagal","cancelled":"Dibatalkan","expired":"Kedaluwarsa","total":"Total"},
     "note": "Server mencatat setiap perintah. Status pengiriman hanya berubah saat agent menarik perintah dan melaporkan hasilnya; layar ini tidak menyimulasikan kemajuan.",
     "reload": "Muat ulang",
     "loadMore": "Muat lagi",

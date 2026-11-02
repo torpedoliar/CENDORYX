@@ -29,6 +29,9 @@ class HttpAgentApi(
     override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<Unit> =
         call(AgentWire.heartbeat(serverUrl, credential, facts, userAgent), AgentWire::interpretHeartbeat)
 
+    override fun fetchPolicy(credential: String): AgentResponse<PublishedAgentPolicy?> =
+        call(AgentWire.fetchPolicy(serverUrl, credential, userAgent), AgentWire::interpretPolicy)
+
     override fun claimCommands(credential: String, limit: Int): AgentResponse<List<AgentCommand>> =
         call(AgentWire.claimCommands(serverUrl, credential, limit, userAgent), AgentWire::interpretCommands)
 

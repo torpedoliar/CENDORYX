@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useParams } from '@tanstack/react-router'
 import { AnimatePresence, motion } from 'motion/react'
 import {
@@ -14,9 +14,10 @@ import {
 import { fmtAgo, fmtDate, fmtDateTime, fmtDay, fmtTime } from '../../lib/format'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
-import { resolveApiBase } from '../../lib/api'
+import { fetchDevice, resolveApiBase, type ApiDeviceDetail } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
 import { LiveCommandsPanel } from './LiveCommandsPanel'
+import { CommandSummary } from './CommandSummary'
 
 type Tab = 'overview' | 'apps' | 'policy' | 'custody' | 'commands' | 'danger'
 const TABS: Tab[] = ['overview', 'apps', 'policy', 'custody', 'commands', 'danger']
@@ -32,9 +33,8 @@ export function DeviceDetail() {
   const [source, setSource] = useState<Source>(apiBase ? 'live' : 'sample')
   useEffect(() => setTab('overview'), [deviceId])
 
-  // A device opened from the live list has a server UUID and no sample row. The backend
-  // has no single-device read endpoint yet, so the live view shows only what it can
-  // prove: the id, the API base and the real command history.
+  // A UUID opened from the live list has no sample row; live mode fetches the server's
+  // single-device read model and command history. Sample mode never invents live facts.
   if (!d) {
     if (!apiBase || source === 'sample') return <div className="p-10 text-ink-3">{t('device.notFound')}</div>
     return <LiveDevice deviceId={deviceId} base={apiBase} source={source} onSource={setSource} />
@@ -106,11 +106,7 @@ function Header({ d, source, onSource }: { d: Device; source: Source; onSource: 
   )
 }
 
-/**
- * Live mode has no sample row to render (and no single-device endpoint to read one from),
- * so it shows the real id and the real command surface only. The sample profile is one
- * click away through the same Segmented control used on the list page.
- */
+/** Live detail uses only fields the server actually stores; model is intentionally omitted. */
 function LiveDevice({ deviceId, base, source, onSource }: {
   deviceId: string
   base: string | null
@@ -119,25 +115,56 @@ function LiveDevice({ deviceId, base, source, onSource }: {
 }) {
   const { t } = useTranslation()
   const { mode } = useSession()
+  const [detail, setDetail] = useState<{ k: 'loading' } | { k: 'error' } | { k: 'ready'; device: ApiDeviceDetail }>({ k: 'loading' })
+  const [summaryRevision, setSummaryRevision] = useState(0)
+  const credentials: RequestCredentials = mode === 'api' ? 'include' : 'omit'
+  const load = useCallback(async (signal?: AbortSignal) => {
+    if (!base) return
+    setDetail({ k: 'loading' })
+    try {
+      const d = await fetchDevice(base, deviceId, { credentials, signal })
+      if (!signal?.aborted) setDetail({ k: 'ready', device: d })
+    } catch {
+      if (!signal?.aborted) setDetail({ k: 'error' })
+    }
+  }, [base, deviceId, credentials])
+  useEffect(() => {
+    const c = new AbortController()
+    void load(c.signal)
+    return () => c.abort()
+  }, [load])
+  const d = detail.k === 'ready' ? detail.device : null
   return (
     <div className="pb-10">
       <div className="px-6 pt-5 pb-5">
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/devices" className="inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink"><ArrowLeft className="size-3.5" />{t('device.back')}</Link>
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-2">
+            {d && <Button size="sm" onClick={() => { void load(); setSummaryRevision((n) => n + 1) }}>{t('live.reload')}</Button>}
             <Segmented label={t('live.toggle')} value={source} onChange={onSource}
               options={[{ value: 'sample', label: t('live.sample') }, { value: 'live', label: t('live.live') }]} />
           </div>
         </div>
         <div className="mt-4 flex items-center gap-2">
-          <MechLabel>{t('commands.unknownDevice')}</MechLabel>
+          <MechLabel>{t('device.liveDetailTitle')}</MechLabel>
           {base && mode === 'api' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
+          {d && <Badge tone={d.connection_state === 'online' ? 'ok' : 'neutral'}>{t('status.' + d.connection_state, { defaultValue: d.connection_state })}</Badge>}
         </div>
-        <h1 className="mt-2 break-all font-mono text-[22px] leading-tight font-semibold">{deviceId}</h1>
-        <p className="mt-2 max-w-[840px] text-[13px] text-ink-3">{t('commands.noDeviceEndpoint')}</p>
+        <h1 className="mt-2 break-all font-mono text-[22px] leading-tight font-semibold">{d?.name ?? deviceId}</h1>
+        {detail.k === 'loading' && <p className="mt-2 text-[13px] text-ink-3">{t('device.liveLoading')}</p>}
+        {detail.k === 'error' && <p role="alert" className="mt-2 text-[13px] text-danger">{t('device.liveDetailError')}</p>}
+        {d && <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-[12px] text-ink-2">
+          <span>{t('device.serial')}: <span className="font-mono">{d.serial_number ?? '—'}</span></span>
+          <span>{t('device.platform')}: <span className="font-mono">{d.platform}</span></span>
+          <span>{t('device.battery')}: <span className="font-mono">{d.battery_percent == null ? '—' : d.battery_percent + '%'}</span></span>
+          <span>{t('device.agent')}: <span className="font-mono">{d.agent_version ?? '—'}</span></span>
+          <span>{t('device.policyVersionSeen')}: <span className="font-mono">{d.policy_version_seen ?? '—'}</span></span>
+          <span>{t('device.lastSeen')}: <span className="font-mono">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : '—'}</span></span>
+        </div>}
       </div>
+      {base && <CommandSummary base={base} refreshKey={summaryRevision} />}
       {base
-        ? <LiveCommandsPanel base={base} deviceId={deviceId} />
+        ? <LiveCommandsPanel base={base} deviceId={deviceId} onChanged={() => setSummaryRevision((n) => n + 1)} />
         : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
     </div>
   )

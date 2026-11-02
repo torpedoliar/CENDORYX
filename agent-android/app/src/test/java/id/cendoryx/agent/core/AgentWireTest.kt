@@ -36,6 +36,27 @@ class AgentWireTest {
         assertNull(body["storage_free_bytes"])
     }
 
+    @Test fun heartbeatIncludesPolicyVersionSeenOnlyWhenKnown() {
+        val request = AgentWire.heartbeat(server, credential, facts.copy(policyVersionSeen = 12L), userAgent)
+        assertEquals(12L, Json.parseObject(request.body)["policy_version_seen"])
+        val absent = AgentWire.heartbeat(server, credential, facts, userAgent)
+        assertFalse(Json.parseObject(absent.body).containsKey("policy_version_seen"))
+    }
+
+    @Test fun policyFetchParsesRulesAnd204MeansNoPolicy() {
+        val request = AgentWire.fetchPolicy(server, credential, userAgent)
+        assertEquals("GET", request.method)
+        assertEquals("$server/v1/agent/policy", request.url)
+        val body = """{"policy_id":"p1","version":7,"published_at":"2026-11-02T10:00:00Z","rules":{"kiosk":true}}"""
+        val parsed = AgentWire.interpretPolicy(HttpResponse(200, body))
+        assertTrue(parsed is AgentResponse.Success)
+        assertEquals(7L, (parsed as AgentResponse.Success).value?.version)
+        assertTrue(AgentWire.interpretPolicy(HttpResponse(204, "")) is AgentResponse.Success)
+        assertEquals(null, (AgentWire.interpretPolicy(HttpResponse(204, "")) as AgentResponse.Success).value)
+        val negative = """{"policy_id":"p1","version":-1,"published_at":"2026-11-02T10:00:00Z","rules":{}}"""
+        assertTrue(AgentWire.interpretPolicy(HttpResponse(200, negative)) is AgentResponse.Rejected)
+    }
+
     @Test fun claimIsABodylessGetWithTheLimit() {
         val request = AgentWire.claimCommands(server, credential, 5, userAgent)
         assertEquals("GET", request.method)

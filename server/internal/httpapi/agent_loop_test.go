@@ -153,3 +153,19 @@ func TestAckCommandMapsOutcomes(t *testing.T) {
 		t.Fatalf("unknown command = %d, want 404", rr.Code)
 	}
 }
+
+func TestHeartbeatReportsPolicyVersionSeen(t *testing.T) {
+	ag := &fakeAgent{}
+	h := New(Options{Enrollment: &fakeDevice{}, Agent: ag, Now: time.Now})
+	rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", `{"policy_version_seen":12}`, "cred")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if ag.hb.PolicyVersionSeen == nil || *ag.hb.PolicyVersionSeen != 12 {
+		t.Fatalf("policy version not passed: %+v", ag.hb)
+	}
+	rr = agentDo(h, http.MethodPost, "/v1/agent/heartbeat", `{"policy_version_seen":-1}`, "cred")
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("negative policy version=%d, want 400", rr.Code)
+	}
+}

@@ -26,7 +26,8 @@ export type ApiDevice = {
   last_seen_at?: string
   serial_number?: string
   battery_percent?: number
-  applied_policy_version?: number
+  agent_version?: string
+  policy_version_seen?: number
 }
 
 export type ApiDevicesPage = {
@@ -419,5 +420,26 @@ export async function revokeEnrollmentToken(
   return (await res.json()) as ApiEnrollmentToken
 }
 
+export type ApiDeviceDetail = ApiDevice
+
+export async function fetchDevice(base: string, id: string, opts: ApiRequestOptions = {}): Promise<ApiDeviceDetail> {
+  const res = await fetch(base + "/v1/devices/" + encodeURIComponent(id), {
+    signal: opts.signal, credentials: opts.credentials ?? "omit", headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiDeviceDetail
+}
+
+export type ApiCommandSummary = {
+  queued: number; sent: number; acknowledged: number; succeeded: number; failed: number; cancelled: number; expired: number; total: number
+}
+
+export async function fetchCommandSummary(base: string, opts: ApiRequestOptions = {}): Promise<ApiCommandSummary> {
+  const res = await fetch(base + "/v1/commands/summary", {
+    signal: opts.signal, credentials: opts.credentials ?? "omit", headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiCommandSummary
+}
 /** Short stable label for an opaque UUID: first 8 characters. */
 export const shortId = (id: string) => id.slice(0, 8)

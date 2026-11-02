@@ -21,6 +21,8 @@ type Heartbeat struct {
 	BatteryPercent   *int
 	StorageFreeBytes *int64
 	AgentVersion     string
+	// PolicyVersionSeen is the latest published revision the agent fetched and retained. This is NOT proof of enforcement (ADR 0038).
+	PolicyVersionSeen *uint64
 }
 
 // AgentCommand is the agent's view of a queued command.
@@ -75,8 +77,9 @@ func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb 
 			   SET last_seen_at = $2,
 			       battery_percent = COALESCE($3, battery_percent),
 			       storage_free_bytes = COALESCE($4, storage_free_bytes),
-			       agent_version = COALESCE(NULLIF($5, ''), agent_version)
-			 WHERE id = $1`, ids.Normalize(deviceID), now, hb.BatteryPercent, hb.StorageFreeBytes, hb.AgentVersion)
+			       agent_version = COALESCE(NULLIF($5, ''), agent_version),
+			       policy_version_seen = COALESCE($6, policy_version_seen)
+			 WHERE id = $1`, ids.Normalize(deviceID), now, hb.BatteryPercent, hb.StorageFreeBytes, hb.AgentVersion, hb.PolicyVersionSeen)
 		if err != nil {
 			return fmt.Errorf("record heartbeat: %w", err)
 		}
