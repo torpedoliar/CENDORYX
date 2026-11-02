@@ -13,6 +13,9 @@ The Go process exposes **operational endpoints**, an optional **authenticated re
 | `GET /v1/tenant` | cookie | The session's tenant: `id`, `name`. No licence or seat figures exist in the schema yet. |
 | `GET /v1/sites` | cookie | `id`, `name`, `time_zone`; paginated. |
 | `GET /v1/groups?site_id=` | cookie | `id`, `site_id`, `name`, `device_mode`; optional site filter; paginated. |
+| `GET /v1/alerts?status=` | cookie | The tenant's alerts, newest first; optional `open`/`acknowledged`/`resolved` filter. |
+| `GET /v1/alerts/{id}` | cookie | One alert. |
+| `POST /v1/alerts/{id}/acknowledge` | cookie | The first write: `open` → `acknowledged`, idempotent, `409` once resolved. Guarded by the origin check (ADR 0024). |
 | `GET /v1/devices` | demo | Only in demo mode (below): unauthenticated, loopback, tenant from config. |
 
 ## Authenticated read API (preferred)
@@ -22,6 +25,7 @@ Get-Content migrations/0001_cendoryx_fase0.sql -Raw | docker compose exec -T pos
 Get-Content migrations/0002_admin_auth.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content migrations/0003_login_throttle.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content migrations/0004_admin_email_normalised.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
+Get-Content migrations/0005_alert.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content dev/app-role.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 
 $env:CENDORYX_DATABASE_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
@@ -37,7 +41,7 @@ go run ./cmd/cendoryx
 
 Sign in with password + TOTP (`go run ./cmd/totp -secret <BASE32>` prints the current code for development). The response sets an `HttpOnly`, `SameSite=Strict` session cookie; `GET /v1/devices` then uses the **session's** tenant. `POST /v1/auth/logout` revokes it.
 
-`/v1/tenant`, `/v1/sites` and `/v1/groups` resolve the names behind device ids; all three take the tenant from the session and require `devices.read`. The dashboard signs in through the same endpoints (`web/README.md`). Because the cookie is `SameSite=Strict`, the dashboard and the API must be **same-site**: use `localhost` on both sides in development, and one registrable domain (e.g. `app.example.com` + `api.example.com`) in production.
+`/v1/tenant`, `/v1/sites` and `/v1/groups` resolve the names behind device ids; all three take the tenant from the session and require `devices.read`. `/v1/alerts` reads require `alerts.read` and acknowledging requires `alerts.acknowledge`; the write also passes the origin guard, and the runtime role holds `SELECT, UPDATE` on `alert` only. The dashboard signs in through the same endpoints (`web/README.md`). Because the cookie is `SameSite=Strict`, the dashboard and the API must be **same-site**: use `localhost` on both sides in development, and one registrable domain (e.g. `app.example.com` + `api.example.com`) in production.
 
 An address is normalised in exactly one place: `auth.NormalizeEmail` trims and lowercases, the lookup then compares it **exactly**, and migration 0004 rejects any stored row that is not already lowercase ASCII. One rule instead of two implementations of "lowercase" that can drift (ADR 0021).
 

@@ -21,6 +21,8 @@ const (
 	groupID   = "00000000-0000-0000-0000-000000000031"
 )
 
+func ptr[T any](v T) *T { return &v }
+
 func main() {
 	url := os.Getenv("CENDORYX_DATABASE_URL")
 	if url == "" {
@@ -56,6 +58,28 @@ func main() {
 			log.Fatalf("device: %v", err)
 		}
 	}
+	// A few alerts so the live API has something to list and acknowledge. The dashboard
+	// may acknowledge; only the telemetry pipeline writes or resolves them.
+	now := time.Now()
+	alertSeed := []struct {
+		id       string
+		deviceID *string
+		typ      string
+		sev      string
+		summary  string
+		raised   time.Time
+	}{
+		{"00000000-0000-0000-0000-000000000201", ptr("00000000-0000-0000-0000-000000000100"), "offline", "critical", "Device went offline", now.Add(-2 * time.Minute)},
+		{"00000000-0000-0000-0000-000000000202", ptr("00000000-0000-0000-0000-000000000101"), "low_battery", "warning", "Battery below 15%", now.Add(-20 * time.Minute)},
+		{"00000000-0000-0000-0000-000000000203", nil, "outdated_agent", "info", "Agent version lagging behind the stable channel", now.Add(-75 * time.Minute)},
+	}
+	for _, a := range alertSeed {
+		if _, err := conn.Exec(ctx, "INSERT INTO alert (id,tenant_id,device_id,type,severity,status,summary,raised_at) VALUES ($1,$2,$3,$4,$5,'open',$6,$7) ON CONFLICT (id) DO NOTHING",
+			a.id, tenantID, a.deviceID, a.typ, a.sev, a.summary, a.raised); err != nil {
+			log.Fatalf("alert: %v", err)
+		}
+	}
+
 	// Demo administrator. Password comes from the environment; the TOTP secret is printed
 	// once so a developer can verify sign-in. Never ship this seed to production.
 	// One normalisation rule for every writer of admin_user (ADR 0021).

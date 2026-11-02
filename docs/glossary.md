@@ -35,3 +35,18 @@ Bahasa bersama untuk produk, kode, dan dokumentasi. Gunakan istilah ini secara k
 | **Admin** | Pengguna dashboard dengan Role dalam Partner/Tenant. |
 | **Role** | **Owner** (penuh + billing/lisensi), **Admin** (kelola Device/Policy), **Operator Manager** (kelola Operator & laporan shift), **Helpdesk** (lihat Device + remote action), **Viewer** (baca saja). |
 | **Audit Log** | Catatan tak dapat diubah atas setiap aksi Admin. |
+
+## Matriks peran → kapabilitas
+
+| Kapabilitas | Owner | Admin | Operator Manager | Helpdesk | Viewer |
+|---|---|---|---|---|---|
+| `devices.read` | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `devices.manage` | ✅ | ✅ | — | ✅ | — |
+| `policies.write` | ✅ | ✅ | — | — | — |
+| `people.manage` | ✅ | ✅ | ✅ | — | — |
+| `settings.write` | ✅ | — | — | — | — |
+| `reports.read` | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `alerts.read` | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `alerts.acknowledge` | ✅ | ✅ | ✅ | ✅ | — |
+
+`server/internal/auth/rbac.go` adalah satu-satunya sumber implementasi matriks ini; fasilitas tidak dikenal ditolak (fail closed).

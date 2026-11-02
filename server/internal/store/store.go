@@ -16,6 +16,11 @@ var ErrInvalidTenant = errors.New("tenant id must be a UUID")
 // session outlived its tenant rather than that the caller asked for someone else's.
 var ErrTenantNotFound = errors.New("tenant not found")
 
+// ErrAlertNotFound and ErrAlertResolved describe acknowledge outcomes. The resolution is
+// deliberately an error: acknowledging a resolved alert would be a silent second write.
+var ErrAlertNotFound = errors.New("alert not found")
+var ErrAlertResolved = errors.New("alert is already resolved")
+
 // Filter narrows a device listing. An empty field means "no filter".
 type Filter struct {
 	SiteID  string

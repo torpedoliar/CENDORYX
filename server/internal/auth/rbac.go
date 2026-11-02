@@ -21,6 +21,8 @@ const (
 	CapPeopleManage  Capability = "people.manage"
 	CapSettingsWrite Capability = "settings.write"
 	CapReportsRead   Capability = "reports.read"
+	CapAlertsRead    Capability = "alerts.read"
+	CapAlertsAck     Capability = "alerts.acknowledge"
 )
 
 // capabilities mirrors the approved role matrix (docs/glossary.md).
@@ -28,14 +30,16 @@ var capabilities = map[Role]map[Capability]bool{
 	RoleOwner: {
 		CapDevicesRead: true, CapDevicesManage: true, CapPoliciesWrite: true,
 		CapPeopleManage: true, CapSettingsWrite: true, CapReportsRead: true,
+		CapAlertsRead: true, CapAlertsAck: true,
 	},
 	RoleAdmin: {
 		CapDevicesRead: true, CapDevicesManage: true, CapPoliciesWrite: true,
 		CapPeopleManage: true, CapReportsRead: true,
+		CapAlertsRead: true, CapAlertsAck: true,
 	},
-	RoleOperatorManager: {CapDevicesRead: true, CapPeopleManage: true, CapReportsRead: true},
-	RoleHelpdesk:        {CapDevicesRead: true, CapDevicesManage: true, CapReportsRead: true},
-	RoleViewer:          {CapDevicesRead: true, CapReportsRead: true},
+	RoleOperatorManager: {CapDevicesRead: true, CapPeopleManage: true, CapReportsRead: true, CapAlertsRead: true, CapAlertsAck: true},
+	RoleHelpdesk:        {CapDevicesRead: true, CapDevicesManage: true, CapReportsRead: true, CapAlertsRead: true, CapAlertsAck: true},
+	RoleViewer:          {CapDevicesRead: true, CapReportsRead: true, CapAlertsRead: true},
 }
 
 // ParseRole validates a stored role value.

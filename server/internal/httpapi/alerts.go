@@ -1,0 +1,114 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/store"
+)
+
+type alertDTO struct {
+	ID             string  `json:"id"`
+	TenantID       string  `json:"tenant_id"`
+	DeviceID       *string `json:"device_id,omitempty"`
+	Type           string  `json:"type"`
+	Severity       string  `json:"severity"`
+	Status         string  `json:"status"`
+	Summary        string  `json:"summary"`
+	RaisedAt       string  `json:"raised_at"`
+	AcknowledgedAt *string `json:"acknowledged_at,omitempty"`
+	ResolvedAt     *string `json:"resolved_at,omitempty"`
+}
+
+type listAlertsResponse struct {
+	Alerts        []alertDTO `json:"alerts"`
+	NextPageToken string     `json:"next_page_token"`
+}
+
+func toAlertDTO(a store.Alert) alertDTO {
+	d := alertDTO{ID: a.ID, TenantID: a.TenantID, DeviceID: a.DeviceID, Type: a.Type, Severity: a.Severity,
+		Status: a.Status, Summary: a.Summary, RaisedAt: a.RaisedAt.UTC().Format(time.RFC3339)}
+	if a.AcknowledgedAt != nil {
+		s := a.AcknowledgedAt.UTC().Format(time.RFC3339)
+		d.AcknowledgedAt = &s
+	}
+	if a.ResolvedAt != nil {
+		s := a.ResolvedAt.UTC().Format(time.RFC3339)
+		d.ResolvedAt = &s
+	}
+	return d
+}
+
+func handleListAlerts(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
+	q := r.URL.Query()
+	pageSize, err := parsePageSize(q.Get("page_size"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: err.Error()})
+		return
+	}
+	status := q.Get("status")
+	if status != "" && status != "open" && status != "acknowledged" && status != "resolved" {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "status must be open, acknowledged or resolved"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	page, err := opts.Alerts.ListAlerts(ctx, tenantID, status, pageSize, q.Get("page_token"))
+	if err != nil {
+		writeTaxonomyError(w, "list alerts", err)
+		return
+	}
+	out := listAlertsResponse{Alerts: make([]alertDTO, 0, len(page.Alerts)), NextPageToken: page.NextToken}
+	for _, a := range page.Alerts {
+		out.Alerts = append(out.Alerts, toAlertDTO(a))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func handleGetAlert(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
+	id := r.PathValue("id")
+	if !ids.IsUUID(id) {
+		writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "alert not found"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	a, err := opts.Alerts.GetAlert(ctx, tenantID, id)
+	if err != nil {
+		if errors.Is(err, store.ErrAlertNotFound) {
+			writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "alert not found"})
+			return
+		}
+		writeTaxonomyError(w, "read alert", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toAlertDTO(a))
+}
+
+// handleAcknowledgeAlert is the first write operation: open -> acknowledged, idempotent,
+// and refused once resolved. The CSRF guard runs in front of it.
+func handleAcknowledgeAlert(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
+	id := r.PathValue("id")
+	if !ids.IsUUID(id) {
+		writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "alert not found"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	a, err := opts.Alerts.AcknowledgeAlert(ctx, tenantID, id, opts.Now())
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrAlertNotFound):
+			writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "alert not found"})
+		case errors.Is(err, store.ErrAlertResolved):
+			writeJSON(w, http.StatusConflict, statusResponse{Status: "conflict", Reason: "alert is already resolved"})
+		default:
+			writeTaxonomyError(w, "acknowledge alert", err)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, toAlertDTO(a))
+}

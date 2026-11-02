@@ -51,7 +51,8 @@ func main() {
 		if cfg.AuthEnabled {
 			opts.Auth = reader
 			opts.Taxonomy = reader
-			slog.Info("authenticated read API enabled; write operations are not implemented",
+			opts.Alerts = reader
+			slog.Info("authenticated API enabled; the only write is acknowledging alerts",
 				"session_hours", cfg.SessionTTL.Hours(),
 				"login_max_attempts", cfg.LoginMaxAttempts,
 				"login_lock_seconds", cfg.LoginLockBase.Seconds(),
