@@ -82,6 +82,9 @@ func registerDeviceRoutes(mux *http.ServeMux, opts Options) {
 // without a session: the agent proves itself with a one-time enrollment token or a device
 // credential, never with an admin cookie.
 func registerAgentRoutes(mux *http.ServeMux, opts Options) {
+	// The agent's policy fetch and the command-status summary live in their own file; one
+	// call keeps this shared file's diff to a single added line (ADR 0036).
+	registerPolicyExpiryRoutes(mux, opts)
 	if opts.Enrollment == nil {
 		return
 	}

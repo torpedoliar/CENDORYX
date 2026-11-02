@@ -60,6 +60,11 @@ func main() {
 			opts.Policies = reader
 			opts.Enrollment = reader
 			opts.Agent = reader
+			opts.AgentPolicy = reader
+			opts.Expiry = reader
+			// Expiry is derived state, not an admin decision: an in-process sweeper keeps
+			// the command status honest without an external scheduler (ADR 0036).
+			go reader.RunExpirySweeper(store.ExpirySweepInterval)
 			slog.Info("authenticated API enabled; the only write is acknowledging alerts",
 				"session_hours", cfg.SessionTTL.Hours(),
 				"login_max_attempts", cfg.LoginMaxAttempts,

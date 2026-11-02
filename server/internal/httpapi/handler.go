@@ -65,6 +65,10 @@ type Options struct {
 	Enrollment store.EnrollmentStore
 	// Agent backs the heartbeat and command-delivery endpoints the enrolled agent calls.
 	Agent store.AgentStore
+	// AgentPolicy backs the agent's read-only policy fetch; Expiry backs the command-status
+	// summary and the background expiry sweeper (ADR 0036).
+	AgentPolicy store.AgentPolicyStore
+	Expiry      store.ExpiryStore
 }
 
 type statusResponse struct {
