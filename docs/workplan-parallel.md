@@ -62,7 +62,19 @@ Agent menjalankan `lock`/`reboot`/`pesan` end-to-end di emulator API 26 & 34, ha
 
 Batasnya: integrasi tetap serial, satu Docker/Postgres dipakai bersama, dan Fase 2 (Zebra) tetap menunggu perangkat fisik. Paralel mempercepat ±2–3×, bukan 5×.
 
-## Keputusan yang perlu dijawab sebelum Gelombang 1
+## Status Gelombang 0 (2026-11-02) — selesai
+
+- Rute dipecah ke `server/internal/httpapi/routes.go` (`registerXRoutes`), dengan helper `requireCap`. Aliran baru menambah fungsi register di filenya sendiri + satu baris di `New`.
+- Kapabilitas dipesan di `rbac.go` + matriks glossary: `devices.command` (owner, admin, helpdesk), `policies.publish`, `enrollment.issue` (owner, admin).
+- Migrasi dipesan: `0006` perintah (aliran B), `0007` policy publish & enrollment (aliran C), `0008` heartbeat (Gelombang 2).
+- JDK 17 portabel: `%LOCALAPPDATA%\cendoryx-tools\jdk-17.0.20.1+1`.
+- Remote: `https://github.com/torpedoliar/CENDORYX` (publik).
+
+## Keputusan (dijawab 2026-11-02)
+
+1. JDK 17 → dipasang portabel. 2. Remote → `torpedoliar/CENDORYX`. 3. Perintah MVP → `lock`, `reboot`, `message`, `wipe` (wipe dengan konfirmasi ganda). 4. Transport → "best practice", diputuskan di ADR aliran F. 5. Review per gelombang.
+
+## Keputusan yang perlu dijawab sebelum Gelombang 1 (arsip)
 
 1. **Pasang JDK 17** (sekarang hanya Java 8; Android Gradle Plugin butuh 17)?
 2. **Remote GitHub** untuk CI: repo mana, privat?

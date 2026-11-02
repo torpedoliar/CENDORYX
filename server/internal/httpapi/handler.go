@@ -112,93 +112,30 @@ func New(opts Options) http.Handler {
 		}
 	})
 
-	if opts.Auth != nil {
-		mux.HandleFunc("POST /v1/auth/login", func(w http.ResponseWriter, r *http.Request) { handleLogin(w, r, opts) })
-		mux.HandleFunc("POST /v1/auth/logout", func(w http.ResponseWriter, r *http.Request) { handleLogout(w, r, opts) })
-		mux.Handle("GET /v1/auth/me", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
-			writeJSON(w, http.StatusOK, loginResponse{Admin: toAdminDTO(s), ExpiresAt: s.ExpiresAt.UTC().Format(time.RFC3339)})
-		}))
-	}
-	if opts.Alerts != nil && opts.Auth != nil {
-		canAck := func(w http.ResponseWriter, s store.Session) bool {
-			if !auth.Role(s.Role).Can(auth.CapAlertsAck) {
-				writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "role cannot acknowledge alerts"})
-				return false
-			}
-			return true
-		}
-		canRead := func(w http.ResponseWriter, s store.Session) bool {
-			if !auth.Role(s.Role).Can(auth.CapAlertsRead) {
-				writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "role cannot read alerts"})
-				return false
-			}
-			return true
-		}
-		mux.Handle("GET /v1/alerts", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
-			if canRead(w, s) {
-				handleListAlerts(w, r, opts, s.TenantID)
-			}
-		}))
-		mux.Handle("GET /v1/alerts/{id}", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
-			if canRead(w, s) {
-				handleGetAlert(w, r, opts, s.TenantID)
-			}
-		}))
-		// The only mutation: acknowledging an alert. The origin guard sits in front of the
-		// session so a cross-site request is dropped before any credentialed work happens.
-		mux.Handle("POST /v1/alerts/{id}/acknowledge", requireWriteOrigin(requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
-			if canAck(w, s) {
-				handleAcknowledgeAlert(w, r, opts, s)
-			}
-		}), opts))
-	}
-	if opts.Audit != nil && opts.Auth != nil {
-		// The audit trail is readable by the roles that own it; RLS still pins the tenant.
-		mux.Handle("GET /v1/audit-events", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
-			if canReadAudit(w, s) {
-				handleListAuditEvents(w, r, opts, s.TenantID)
-			}
-		}))
-	}
-	if opts.Taxonomy != nil && opts.Auth != nil {
-		canRead := func(w http.ResponseWriter, s store.Session) bool {
-			if !auth.Role(s.Role).Can(auth.CapDevicesRead) {
-				writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "role cannot read devices"})
-				return false
-			}
-			return true
-		}
-		mux.Handle("GET /v1/tenant", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
-			if canRead(w, s) {
-				handleTenant(w, r, opts, s.TenantID)
-			}
-		}))
-		mux.Handle("GET /v1/sites", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
-			if canRead(w, s) {
-				handleListSites(w, r, opts, s.TenantID)
-			}
-		}))
-		mux.Handle("GET /v1/groups", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
-			if canRead(w, s) {
-				handleListGroups(w, r, opts, s.TenantID)
-			}
-		}))
-	}
-	if opts.Devices != nil && opts.Auth != nil {
-		mux.Handle("GET /v1/devices", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
-			if !auth.Role(s.Role).Can(auth.CapDevicesRead) {
-				writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "role cannot read devices"})
-				return
-			}
-			handleListDevices(w, r, opts, s.TenantID, false)
-		}))
-	} else if opts.Devices != nil {
-		mux.HandleFunc("GET /v1/devices", func(w http.ResponseWriter, r *http.Request) {
-			handleListDevices(w, r, opts, opts.TenantID, true)
-		})
+	// Each domain registers its own routes from its own file, so parallel work streams add
+	// one entry below instead of editing a shared block (docs/workplan-parallel.md).
+	for _, register := range []func(*http.ServeMux, Options){
+		registerAuthRoutes,
+		registerAlertRoutes,
+		registerAuditRoutes,
+		registerTaxonomyRoutes,
+		registerDeviceRoutes,
+	} {
+		register(mux, opts)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
 	return withCORS(mux, opts)
+}
+
+// requireCap wraps a session handler with one capability check that fails closed.
+func requireCap(opts Options, cap auth.Capability, reason string, next func(http.ResponseWriter, *http.Request, store.Session)) http.Handler {
+	return requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+		if !auth.Role(s.Role).Can(cap) {
+			writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: reason})
+			return
+		}
+		next(w, r, s)
+	})
 }
 
 // requireSession resolves the session cookie and hands the identity to the handler.

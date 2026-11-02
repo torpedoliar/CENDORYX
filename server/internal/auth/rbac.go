@@ -24,6 +24,10 @@ const (
 	CapAlertsRead    Capability = "alerts.read"
 	CapAlertsAck     Capability = "alerts.acknowledge"
 	CapAuditRead     Capability = "audit.read"
+	// Reserved for the parallel work streams (docs/workplan-parallel.md).
+	CapDevicesCommand  Capability = "devices.command"
+	CapPoliciesPublish Capability = "policies.publish"
+	CapEnrollmentIssue Capability = "enrollment.issue"
 )
 
 // capabilities mirrors the approved role matrix (docs/glossary.md).
@@ -32,14 +36,16 @@ var capabilities = map[Role]map[Capability]bool{
 		CapDevicesRead: true, CapDevicesManage: true, CapPoliciesWrite: true,
 		CapPeopleManage: true, CapSettingsWrite: true, CapReportsRead: true,
 		CapAlertsRead: true, CapAlertsAck: true, CapAuditRead: true,
+		CapDevicesCommand: true, CapPoliciesPublish: true, CapEnrollmentIssue: true,
 	},
 	RoleAdmin: {
 		CapDevicesRead: true, CapDevicesManage: true, CapPoliciesWrite: true,
 		CapPeopleManage: true, CapReportsRead: true,
 		CapAlertsRead: true, CapAlertsAck: true, CapAuditRead: true,
+		CapDevicesCommand: true, CapPoliciesPublish: true, CapEnrollmentIssue: true,
 	},
 	RoleOperatorManager: {CapDevicesRead: true, CapPeopleManage: true, CapReportsRead: true, CapAlertsRead: true, CapAlertsAck: true},
-	RoleHelpdesk:        {CapDevicesRead: true, CapDevicesManage: true, CapReportsRead: true, CapAlertsRead: true, CapAlertsAck: true},
+	RoleHelpdesk:        {CapDevicesRead: true, CapDevicesManage: true, CapReportsRead: true, CapAlertsRead: true, CapAlertsAck: true, CapDevicesCommand: true},
 	RoleViewer:          {CapDevicesRead: true, CapReportsRead: true, CapAlertsRead: true},
 }
 

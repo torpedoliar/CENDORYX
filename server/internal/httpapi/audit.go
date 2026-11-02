@@ -3,7 +3,6 @@ package httpapi
 import (
 	"net/http"
 
-	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
@@ -56,13 +55,4 @@ func handleListAuditEvents(w http.ResponseWriter, r *http.Request, opts Options,
 		out.Events = append(out.Events, toAuditEventDTO(e))
 	}
 	writeJSON(w, http.StatusOK, out)
-}
-
-// canReadAudit fails closed like the other capability checks.
-func canReadAudit(w http.ResponseWriter, s store.Session) bool {
-	if auth.Role(s.Role).Can(auth.CapAuditRead) {
-		return true
-	}
-	writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "this role cannot read the audit log"})
-	return false
 }
