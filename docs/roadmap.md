@@ -1,6 +1,6 @@
 # Roadmap — Cendoryx
 
-Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa didemokan.
+Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa didemokan. Eksekusi paralel per gelombang: [workplan-parallel.md](workplan-parallel.md).
 
 ## Fase D — Desain & Mockup Frontend (SEDANG BERJALAN)
 - ✅ Arah visual "Clean Industrial", design system v1.0, style tile disetujui (ADR 0011, 0012).
