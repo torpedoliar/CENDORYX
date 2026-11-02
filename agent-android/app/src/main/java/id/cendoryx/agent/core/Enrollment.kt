@@ -1,5 +1,7 @@
 package id.cendoryx.agent.core
 
+import java.security.MessageDigest
+
 /** Facts the agent reports about itself at enrollment. Collected by the Android layer. */
 data class DeviceFacts(
     val manufacturer: String,
@@ -9,9 +11,35 @@ data class DeviceFacts(
     val agentVersion: String,
     /** Null when unavailable (serial needs Device Owner + READ_PHONE_STATE on 29+). */
     val serialNumber: String? = null,
+    /** Stable identity minted from the serial; null when the serial cannot be read. */
+    val deviceKey: String? = null,
 )
 
-/** Transport-neutral HTTP request so the builder can be asserted on the JVM. */
+/**
+ * `device_key` is the identity the server idempotency key hangs off (ADR 0033). The agent
+ * derives it from the hardware serial exactly as the server's fallback does, so a retry after
+ * a lost response rotates the existing device instead of minting a second one. The value is a
+ * SHA-256 digest: the serial itself never appears in the key, and the key is not a credential.
+ */
+object DeviceKey {
+    const val PREFIX = "sn-"
+
+    fun derive(serialNumber: String?): String? {
+        val serial = serialNumber?.trim().orEmpty()
+        if (serial.isEmpty()) return null
+        val digest = MessageDigest.getInstance("SHA-256").digest(serial.toByteArray(Charsets.UTF_8))
+        val sb = StringBuilder(PREFIX.length + digest.size * 2).append(PREFIX)
+        for (b in digest) {
+            val v = b.toInt() and 0xFF
+            sb.append(HEX[v shr 4]).append(HEX[v and 0x0F])
+        }
+        return sb.toString()
+    }
+
+    private const val HEX = "0123456789abcdef"
+}
+
+/** Transport-neutral HTTP request so the builders can be asserted on the JVM. */
 data class HttpRequest(
     val method: String,
     val url: String,
@@ -23,11 +51,21 @@ data class HttpRequest(
 
 data class HttpResponse(val status: Int, val body: String)
 
+/** The 201 body of POST /v1/agent/enroll, including the credential that must be stored. */
 data class EnrollmentResponse(
     val deviceId: String,
     val tenantId: String?,
-    val heartbeatIntervalSeconds: Long?,
-)
+    val groupId: String?,
+    val credential: String,
+    val credentialExpiresAtEpochMs: Long?,
+    val rotated: Boolean,
+) {
+    fun toCredential(): AgentCredential =
+        AgentCredential(deviceId, tenantId, groupId, credential, credentialExpiresAtEpochMs)
+
+    override fun toString(): String =
+        "EnrollmentResponse(device=$deviceId, tenant=$tenantId, group=$groupId, expiresAt=$credentialExpiresAtEpochMs, rotated=$rotated, credential=<hidden>)"
+}
 
 sealed class EnrollmentResult {
     data class Enrolled(val response: EnrollmentResponse) : EnrollmentResult()
@@ -40,9 +78,9 @@ sealed class EnrollmentResult {
 }
 
 /**
- * Builds the enrollment call. The path and body shape are PROVISIONAL until the
- * agent-server protocol ADR (stream F) and the enrollment endpoint (stream C)
- * land; they are isolated here so only this file changes.
+ * Builds the enrollment call. The server accepts both a flat body and this nested
+ * `{"device": {...}}` shape (ADR 0033 §7); the nested one is what this agent has always sent,
+ * so it stays. Everything secret travels in the Authorization header only.
  */
 object EnrollmentRequestBuilder {
     const val ENROLL_PATH = "/v1/agent/enroll"
@@ -52,11 +90,13 @@ object EnrollmentRequestBuilder {
         val device = linkedMapOf<String, Any?>(
             "manufacturer" to facts.manufacturer,
             "model" to facts.model,
+            "platform" to "android",
             "android_sdk_int" to facts.sdkInt,
             "android_release" to facts.osRelease,
             "agent_version" to facts.agentVersion,
         )
         facts.serialNumber?.takeIf { it.isNotBlank() }?.let { device["serial_number"] = it }
+        (facts.deviceKey ?: DeviceKey.derive(facts.serialNumber))?.let { device["device_key"] = it }
         val body = Json.encode(linkedMapOf("device" to device))
         return HttpRequest(
             method = "POST",
@@ -80,12 +120,26 @@ object EnrollmentRequestBuilder {
     }
 
     private fun parseBody(body: String): EnrollmentResult {
-        val obj = try { Json.parseObject(body) } catch (e: JsonException) {
+        val obj = try {
+            Json.parseObject(body)
+        } catch (e: JsonException) {
             return EnrollmentResult.Failed("malformed response: " + e.message)
         }
         val deviceId = (obj["device_id"] as? String)?.takeIf { it.isNotBlank() }
             ?: return EnrollmentResult.Failed("response without device_id")
-        val interval = (obj["heartbeat_interval_seconds"] as? Long)?.takeIf { it > 0 }
-        return EnrollmentResult.Enrolled(EnrollmentResponse(deviceId, obj["tenant_id"] as? String, interval))
+        // Without a credential the device could never call heartbeat: refuse rather than
+        // pretend enrollment succeeded (ADR 0033).
+        val credential = (obj["credential"] as? String)?.takeIf { it.isNotBlank() }
+            ?: return EnrollmentResult.Failed("response without credential")
+        return EnrollmentResult.Enrolled(
+            EnrollmentResponse(
+                deviceId = deviceId,
+                tenantId = (obj["tenant_id"] as? String)?.takeIf { it.isNotBlank() },
+                groupId = (obj["group_id"] as? String)?.takeIf { it.isNotBlank() },
+                credential = credential,
+                credentialExpiresAtEpochMs = AgentWire.parseTimestampMs(obj["credential_expires_at"] as? String),
+                rotated = obj["rotated"] as? Boolean ?: false,
+            ),
+        )
     }
 }

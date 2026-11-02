@@ -1,28 +1,58 @@
 # Cendoryx Agent (Android)
 
-Kerangka agent Device Owner untuk Cendoryx MDM. Kotlin, `minSdk 26`, `targetSdk 34`, paket `id.cendoryx.agent`. Latar belakang dan batasannya: [ADR 0030](../docs/decisions/0030-android-agent-skeleton.md).
+Agent Device Owner untuk Cendoryx MDM. Kotlin, `minSdk 26`, `targetSdk 34`, paket `id.cendoryx.agent`.
+Kerangka awal: [ADR 0030](../docs/decisions/0030-android-agent-skeleton.md). Penyambungan ke server
+(enrollment, heartbeat, antrean perintah): [ADR 0035](../docs/decisions/0035-agent-wiring.md).
 
 ## Prasyarat
 
 - JDK 17 (`%LOCALAPPDATA%\cendoryx-tools\jdk-17.0.20.1+1`), set `JAVA_HOME` ke sana.
-- Android SDK dengan `platforms;android-34` dan `build-tools;34.0.0`.
+- Android SDK dengan `platforms;android-34` dan build-tools bawaan AGP 8.13 (35.0.0).
 - `local.properties` (tidak di-commit) berisi `sdk.dir=C\:\\Users\\<anda>\\AppData\\Local\\Android\\Sdk`, atau set `ANDROID_HOME`.
 
 ## Build & tes
 
 ```powershell
 $env:JAVA_HOME = "$env:LOCALAPPDATA\cendoryx-tools\jdk-17.0.20.1+1"
-.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
+
+85 tes JVM, 0 gagal; lint 0 error (hanya 4 peringatan: `targetSdk` 34, versi Gradle/AGP/WorkManager).
 
 ## Struktur
 
 | Paket | Isi | Android? |
 |---|---|---|
-| `id.cendoryx.agent.core` | `EnrollmentConfig` (parser extras QR), `EnrollmentRequestBuilder`, `EnrollmentClient`, `Json` mini | Tidak — dites di JVM |
-| `id.cendoryx.agent.admin` | `CendoryxAdminReceiver`, aktivitas `GET_PROVISIONING_MODE` / `ADMIN_POLICY_COMPLIANCE` | Ya |
-| `id.cendoryx.agent.service` | `HeartbeatService` (foreground, stub tanpa loop jaringan) | Ya |
-| `id.cendoryx.agent.ui` | `StatusActivity` | Ya |
+| `id.cendoryx.agent.core` | `EnrollmentConfig`, `EnrollmentRequestBuilder/Client`, `Json`, `BackoffPolicy/Retrier`, `AckLedger`, `AgentWire`, `Commands` (pemetaan + ack), `AgentSession` (state machine 401), `SyncEngine`, `HttpAgentApi` | Tidak — dites di JVM |
+| `id.cendoryx.agent.store` | `AgentStore` (pref non-rahasia + state), `SecureStore` (AES-256-GCM dengan kunci Android Keystore) | Ya |
+| `id.cendoryx.agent.sync` | `AgentSync` (satu pass: enroll → heartbeat → tarik → eksekusi → ack), `AndroidCommandExecutor` (notifikasi + DPM) | Ya |
+| `id.cendoryx.agent.work` | `AgentScheduler` (periodik 15 menit + one-shot), `AgentSyncWorker`, `BootReceiver` | Ya |
+| `id.cendoryx.agent.admin` | `CendoryxAdminReceiver`, aktivitas `GET_PROVISIONING_MODE` / `ADMIN_POLICY_COMPLIANCE`, `Provisioning` | Ya |
+| `id.cendoryx.agent.service` | `HeartbeatService` (notifikasi status + pemicu penjadwalan; **bukan** loop jaringan) | Ya |
+| `id.cendoryx.agent.ui` | `StatusActivity` (status, sinkron manual, konfirmasi wipe) | Ya |
+
+## Apa yang benar-benar berjalan
+
+1. **Provisioning selesai** → `Provisioning.accept` menyimpan server + token, memberi izin
+   `READ_PHONE_STATE`/`POST_NOTIFICATIONS` ke dirinya sendiri (Device Owner), lalu menjadwalkan
+   `AgentScheduler.schedulePeriodic` + satu `syncNow`.
+2. **Enroll** → `POST {server}/v1/agent/enroll` dengan body `{"device":{…}}` (termasuk `device_key`
+   turunan SHA-256 serial). Kredensial dari respons 201 disimpan terenkripsi; token QR dihapus.
+3. **Heartbeat** → `POST /v1/agent/heartbeat` setiap 15 menit (WorkManager), sekali setelah boot, sekali
+   setelah enroll, dan saat tombol "Sinkron sekarang"/"Mulai layanan" ditekan.
+4. **Perintah** → `GET /v1/agent/commands?limit=5`. `lock`/`reboot` lewat `DevicePolicyManager`,
+   `message` jadi notifikasi, `wipe` **tidak** dijalankan (lihat di bawah), lalu
+   `POST /v1/agent/commands/{id}/ack`.
+5. **401/403** → kredensial dihapus, status "perlu daftar ulang", tidak ada retry (tidak ada loop).
+6. **Backoff** → eksponensial dengan jitter, basis 2 s, cap 60 s, 4 percobaan; id perintah yang sudah
+   di-ack diingat (maks 256) sehingga tidak pernah dieksekusi/di-ack dua kali.
+
+## Pengaman wipe
+
+`wipe` dari server **tidak pernah** dieksekusi otomatis. Agent menyimpan perintah itu sebagai wipe
+tertunda dan meng-ack `failed` dengan alasan `"wipe requires on-device confirmation"`. Eksekusi hanya
+lewat dua dialog di `StatusActivity` ("Lanjutkan" → "HAPUS") dan hanya bila agent benar-benar Device
+Owner. Perintah yang sudah lewat `expires_at` (24 jam) ditolak.
 
 ## Uji provisioning manual (emulator, debug)
 
@@ -31,4 +61,17 @@ adb install app\build\outputs\apk\debug\app-debug.apk
 adb shell dpm set-device-owner id.cendoryx.agent/.admin.CendoryxAdminReceiver
 ```
 
-`dpm set-device-owner` tidak membawa `ADMIN_EXTRAS_BUNDLE`, jadi status akan "belum dikonfigurasi". Alur QR penuh butuh APK yang ditandatangani dan URL unduhan (lihat ADR 0030).
+`dpm set-device-owner` **tidak** membawa `ADMIN_EXTRAS_BUNDLE`, jadi status akan "belum dikonfigurasi"
+dan tidak ada enrollment. Alur QR penuh butuh APK yang ditandatangani dan URL unduhan (ADR 0030),
+plus token enrollment dari server. Untuk menguji loop tanpa QR, isi konfigurasi lewat
+`adb shell run-as id.cendoryx.agent` **tidak** disarankan (token harus di pref terenkripsi) — gunakan
+provisioning QR, atau tambahkan sementara aktivitas debug di build lokal Anda sendiri.
+
+## Batas yang jujur
+
+- Belum dijalankan di emulator/perangkat: provisioning QR, `lock`/`reboot` nyata, notifikasi
+  `message`, dan wipe belum diuji end-to-end. Yang terverifikasi baru logika JVM + build + lint.
+- Belum mTLS/pinning (ADR 0032); kredensial bearer 90 hari.
+- Tidak ada `GET /v1/agent/policy`, tidak ada doorbell/long-poll/FCM, tidak ada outbox event.
+- Latensi perintah = periode 15 menit + Doze (lihat [runbook pengerasan](../docs/runbooks/agent-hardening.md)).
+- `device_key` hasil minted (saat serial tidak terbaca) tidak stabil setelah factory reset.

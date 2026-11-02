@@ -26,9 +26,13 @@ class UrlConnectionTransport(
             conn.useCaches = false
             request.headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
             val bytes = request.body.toByteArray(Charsets.UTF_8)
-            conn.doOutput = true
-            conn.setFixedLengthStreamingMode(bytes.size)
-            conn.outputStream.use { it.write(bytes) }
+            // A bodyless request (GET /v1/agent/commands) must not open an output stream:
+            // HttpURLConnection would send a GET with a body, which some proxies reject.
+            if (bytes.isNotEmpty()) {
+                conn.doOutput = true
+                conn.setFixedLengthStreamingMode(bytes.size)
+                conn.outputStream.use { it.write(bytes) }
+            }
             val status = conn.responseCode
             val stream = if (status >= 400) conn.errorStream else conn.inputStream
             val body = stream?.use { s ->

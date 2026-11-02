@@ -1,39 +1,276 @@
 package id.cendoryx.agent.store
 
 import android.content.Context
+import id.cendoryx.agent.core.AckLedger
+import id.cendoryx.agent.core.AgentCommand
+import id.cendoryx.agent.core.AgentCredential
+import id.cendoryx.agent.core.AgentPhase
+import id.cendoryx.agent.core.AgentState
+import id.cendoryx.agent.core.AgentStateMachine
+import id.cendoryx.agent.core.DeviceKey
 import id.cendoryx.agent.core.EnrollmentConfig
+import id.cendoryx.agent.core.Json
+import id.cendoryx.agent.core.JsonException
+
+/** Result of the most recent sync, shown on the status screen and never containing secrets. */
+data class RunInfo(val outcome: String, val detail: String?, val atEpochMs: Long)
 
 /**
- * App-private SharedPreferences, excluded from backup. NOTE: the enrollment token
- * is stored unencrypted for now; moving it to an Android Keystore-backed store is
- * an open item in ADR 0030.
+ * The agent's persistent memory. Two kinds of data, two places:
+ *  - non-secret bookkeeping (server URL, phase, device/tenant ids, ack ids, pending wipe,
+ *    last run) in app-private SharedPreferences;
+ *  - the enrollment token and the device credential in [SecureStore] (Keystore AES-GCM).
+ *
+ * Nothing here is ever logged. `allowBackup=false` + `data_extraction_rules` keep both files
+ * out of backups and device-to-device transfer.
  */
 class AgentStore(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("cendoryx_agent", Context.MODE_PRIVATE)
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val secure = SecureStore(context)
 
-    fun saveConfig(config: EnrollmentConfig) {
+    // ---- provisioning ----------------------------------------------------------------
+
+    /**
+     * Applies QR material. A live credential is kept when the server did not change, so a
+     * second provisioning pass (Android 10+ can deliver both the broadcast and the activity)
+     * cannot strand an enrolled device behind an already-spent token.
+     *
+     * @return true when an existing credential was kept, false when the agent must enroll.
+     */
+    @Synchronized
+    fun applyConfig(config: EnrollmentConfig): Boolean {
+        val sameServer = prefs.getString(KEY_SERVER, null) == config.serverUrl
+        prefs.edit().putString(KEY_SERVER, config.serverUrl).remove(KEY_CONFIG_ERROR).apply()
+        val current = state()
+        val keep = sameServer && current.phase == AgentPhase.ENROLLED && current.credential != null
+        if (keep) {
+            // The device is enrolled: a fresh one-time token is not needed and keeping it
+            // would leave an unused secret on disk.
+            secure.remove(KEY_TOKEN)
+        } else {
+            secure.put(KEY_TOKEN, config.token)
+            secure.remove(KEY_CREDENTIAL)
+            prefs.edit()
+                .remove(KEY_DEVICE_ID)
+                .remove(KEY_TENANT_ID)
+                .remove(KEY_GROUP_ID)
+                .remove(KEY_CREDENTIAL_EXPIRES_AT)
+                .remove(KEY_PENDING_WIPE_ID)
+                .remove(KEY_PENDING_WIPE_AT)
+                .remove(KEY_PENDING_WIPE_EXPIRES_AT)
+                .apply()
+            saveState(AgentStateMachine.Initial)
+        }
+        return keep
+    }
+
+    fun serverUrl(): String? = prefs.getString(KEY_SERVER, null)?.takeIf { it.isNotBlank() }
+
+    /** Server + token, only while a token still exists. */
+    fun config(): EnrollmentConfig? {
+        val server = serverUrl() ?: return null
+        val token = enrollmentToken() ?: return null
+        return EnrollmentConfig(server, token)
+    }
+
+    fun saveConfigError(code: String) {
+        prefs.edit().putString(KEY_CONFIG_ERROR, code).apply()
+    }
+
+    fun configError(): String? = prefs.getString(KEY_CONFIG_ERROR, null)
+
+    fun enrollmentToken(): String? = secure.get(KEY_TOKEN)
+
+    fun clearEnrollmentToken() = secure.remove(KEY_TOKEN)
+
+    // ---- enrollment state ------------------------------------------------------------
+
+    @Synchronized
+    fun state(): AgentState {
+        val phase = runCatching { AgentPhase.valueOf(prefs.getString(KEY_PHASE, null) ?: AgentPhase.UNENROLLED.name) }
+            .getOrDefault(AgentPhase.UNENROLLED)
+        val credential = readCredential()
+        return AgentStateMachine.normalize(
+            AgentState(phase, credential, prefs.getString(KEY_LAST_ERROR, null)),
+        )
+    }
+
+    @Synchronized
+    fun saveState(state: AgentState) {
+        val editor = prefs.edit()
+            .putString(KEY_PHASE, state.phase.name)
+        if (state.lastError == null) editor.remove(KEY_LAST_ERROR) else editor.putString(KEY_LAST_ERROR, state.lastError)
+        editor.apply()
+        val credential = state.credential
+        if (credential == null) {
+            secure.remove(KEY_CREDENTIAL)
+            prefs.edit()
+                .remove(KEY_DEVICE_ID)
+                .remove(KEY_TENANT_ID)
+                .remove(KEY_GROUP_ID)
+                .remove(KEY_CREDENTIAL_EXPIRES_AT)
+                .apply()
+        } else {
+            writeCredential(credential)
+        }
+    }
+
+    fun deviceId(): String? = prefs.getString(KEY_DEVICE_ID, null)
+
+    fun credentialExpiresAtEpochMs(): Long? =
+        prefs.getLong(KEY_CREDENTIAL_EXPIRES_AT, 0L).takeIf { it > 0L }
+
+    fun tenantId(): String? = prefs.getString(KEY_TENANT_ID, null)
+
+    private fun readCredential(): AgentCredential? {
+        val raw = secure.get(KEY_CREDENTIAL) ?: return null
+        return try {
+            val obj = Json.parseObject(raw)
+            val deviceId = obj["device_id"] as? String ?: return null
+            val secret = obj["secret"] as? String ?: return null
+            AgentCredential(
+                deviceId = deviceId,
+                tenantId = obj["tenant_id"] as? String,
+                groupId = obj["group_id"] as? String,
+                secret = secret,
+                expiresAtEpochMs = (obj["expires_at"] as? Long)?.takeIf { it > 0L },
+            )
+        } catch (e: JsonException) {
+            null
+        }
+    }
+
+    private fun writeCredential(credential: AgentCredential) {
+        val payload = Json.encode(
+            linkedMapOf<String, Any?>(
+                "device_id" to credential.deviceId,
+                "tenant_id" to credential.tenantId,
+                "group_id" to credential.groupId,
+                "secret" to credential.secret,
+                "expires_at" to credential.expiresAtEpochMs,
+            ),
+        )
+        secure.put(KEY_CREDENTIAL, payload)
         prefs.edit()
-            .putString(KEY_SERVER, config.serverUrl)
-            .putString(KEY_TOKEN, config.token)
-            .remove(KEY_ERROR)
+            .putString(KEY_DEVICE_ID, credential.deviceId)
+            .putString(KEY_TENANT_ID, credential.tenantId)
+            .putString(KEY_GROUP_ID, credential.groupId)
+            .apply()
+        if (credential.expiresAtEpochMs != null) {
+            prefs.edit().putLong(KEY_CREDENTIAL_EXPIRES_AT, credential.expiresAtEpochMs).apply()
+        } else {
+            prefs.edit().remove(KEY_CREDENTIAL_EXPIRES_AT).apply()
+        }
+    }
+
+    // ---- ack bookkeeping -------------------------------------------------------------
+
+    fun ackLedger(): AckLedger = AckLedger(capacity = ACK_CAPACITY, initial = parseIds(prefs.getString(KEY_ACK_IDS, null)))
+
+    fun saveAckLedger(ledger: AckLedger) {
+        prefs.edit().putString(KEY_ACK_IDS, Json.encode(ledger.snapshot())).apply()
+    }
+
+    private fun parseIds(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            (Json.parse(raw) as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+        } catch (e: JsonException) {
+            emptyList()
+        }
+    }
+
+    // ---- pending wipe ----------------------------------------------------------------
+
+    /** The server issued a wipe; only an in-app confirmation may execute it (ADR 0028). */
+    fun savePendingWipe(command: AgentCommand) {
+        prefs.edit()
+            .putString(KEY_PENDING_WIPE_ID, command.id)
+            .putLong(KEY_PENDING_WIPE_AT, System.currentTimeMillis())
+            .putLong(KEY_PENDING_WIPE_EXPIRES_AT, command.expiresAtEpochMs ?: 0L)
             .apply()
     }
 
-    fun saveConfigError(code: String) { prefs.edit().putString(KEY_ERROR, code).apply() }
+    /** `command.expires_at`; 0 means the server did not send one. */
+    fun pendingWipeExpiresAtEpochMs(): Long? = prefs.getLong(KEY_PENDING_WIPE_EXPIRES_AT, 0L).takeIf { it > 0L }
 
-    fun config(): EnrollmentConfig? {
-        val s = prefs.getString(KEY_SERVER, null) ?: return null
-        val t = prefs.getString(KEY_TOKEN, null) ?: return null
-        return EnrollmentConfig(s, t)
+    fun pendingWipeId(): String? = prefs.getString(KEY_PENDING_WIPE_ID, null)?.takeIf { it.isNotBlank() }
+
+    fun pendingWipeAtEpochMs(): Long? = prefs.getLong(KEY_PENDING_WIPE_AT, 0L).takeIf { it > 0L }
+
+    fun clearPendingWipe() {
+        prefs.edit()
+            .remove(KEY_PENDING_WIPE_ID)
+            .remove(KEY_PENDING_WIPE_AT)
+            .remove(KEY_PENDING_WIPE_EXPIRES_AT)
+            .apply()
     }
 
-    fun configError(): String? = prefs.getString(KEY_ERROR, null)
-    fun deviceId(): String? = prefs.getString(KEY_DEVICE_ID, null)
+    // ---- device identity -------------------------------------------------------------
+
+    /**
+     * Stable device identity for enrollment. The serial-derived digest mirrors the server's own
+     * fallback (ADR 0033); when the serial cannot be read the agent mints one random key and
+     * keeps it, so a retry never creates a second device row.
+     */
+    @Synchronized
+    fun deviceKey(serialNumber: String?): String {
+        DeviceKey.derive(serialNumber)?.let { return it }
+        prefs.getString(KEY_DEVICE_KEY, null)?.takeIf { it.isNotBlank() }?.let { return it }
+        val bytes = ByteArray(16)
+        java.security.SecureRandom().nextBytes(bytes)
+        val sb = StringBuilder("agent-")
+        for (b in bytes) {
+            val v = b.toInt() and 0xFF
+            sb.append(HEX[v shr 4]).append(HEX[v and 0x0F])
+        }
+        val minted = sb.toString()
+        prefs.edit().putString(KEY_DEVICE_KEY, minted).apply()
+        return minted
+    }
+
+    // ---- last run --------------------------------------------------------------------
+
+    fun saveRun(outcome: String, detail: String?, atEpochMs: Long) {
+        prefs.edit()
+            .putString(KEY_LAST_RUN_OUTCOME, outcome)
+            .putLong(KEY_LAST_RUN_AT, atEpochMs)
+            .putString(KEY_LAST_RUN_DETAIL, detail)
+            .apply()
+    }
+
+    fun lastRun(): RunInfo? {
+        val at = prefs.getLong(KEY_LAST_RUN_AT, 0L)
+        if (at <= 0L) return null
+        return RunInfo(
+            outcome = prefs.getString(KEY_LAST_RUN_OUTCOME, null) ?: "unknown",
+            detail = prefs.getString(KEY_LAST_RUN_DETAIL, null),
+            atEpochMs = at,
+        )
+    }
 
     private companion object {
+        const val PREFS = "cendoryx_agent"
+        const val ACK_CAPACITY = 256
+        const val HEX = "0123456789abcdef"
+
         const val KEY_SERVER = "server_url"
         const val KEY_TOKEN = "enrollment_token"
-        const val KEY_ERROR = "config_error"
+        const val KEY_CREDENTIAL = "device_credential"
+        const val KEY_CONFIG_ERROR = "config_error"
+        const val KEY_PHASE = "agent_phase"
+        const val KEY_LAST_ERROR = "agent_last_error"
         const val KEY_DEVICE_ID = "device_id"
+        const val KEY_TENANT_ID = "tenant_id"
+        const val KEY_GROUP_ID = "group_id"
+        const val KEY_CREDENTIAL_EXPIRES_AT = "credential_expires_at"
+        const val KEY_ACK_IDS = "acked_command_ids"
+        const val KEY_PENDING_WIPE_ID = "pending_wipe_id"
+        const val KEY_PENDING_WIPE_AT = "pending_wipe_at"
+        const val KEY_PENDING_WIPE_EXPIRES_AT = "pending_wipe_expires_at"
+        const val KEY_DEVICE_KEY = "device_key"
+        const val KEY_LAST_RUN_OUTCOME = "last_run_outcome"
+        const val KEY_LAST_RUN_DETAIL = "last_run_detail"
+        const val KEY_LAST_RUN_AT = "last_run_at"
     }
 }

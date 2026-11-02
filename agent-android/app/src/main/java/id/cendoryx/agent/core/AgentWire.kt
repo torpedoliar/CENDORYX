@@ -1,0 +1,209 @@
+package id.cendoryx.agent.core
+
+import java.time.Instant
+import java.time.OffsetDateTime
+import java.time.format.DateTimeParseException
+
+/** A device credential from POST /v1/agent/enroll (ADR 0033). Never log or display [secret]. */
+data class AgentCredential(
+    val deviceId: String,
+    val tenantId: String?,
+    val groupId: String?,
+    val secret: String,
+    val expiresAtEpochMs: Long?,
+) {
+    fun isExpired(nowEpochMs: Long): Boolean = expiresAtEpochMs != null && nowEpochMs >= expiresAtEpochMs
+
+    override fun toString(): String =
+        "AgentCredential(device=$deviceId, tenant=$tenantId, group=$groupId, expiresAt=$expiresAtEpochMs, secret=<hidden>)"
+}
+
+/** Enrollment result: the credential plus whether the server rotated a previous one. */
+data class EnrollmentGrant(val credential: AgentCredential, val rotated: Boolean) {
+    override fun toString(): String = "EnrollmentGrant(device=${credential.deviceId}, rotated=$rotated)"
+}
+
+/** Facts reported with every heartbeat; null means "this device cannot read it". */
+data class HeartbeatFacts(
+    val batteryPercent: Int?,
+    val storageFreeBytes: Long?,
+    val agentVersion: String,
+)
+
+/** One claimed command. [toString] hides the payload text (it may be a message to a worker). */
+data class AgentCommand(
+    val id: String,
+    val type: String,
+    val payload: Map<String, Any?>,
+    val expiresAtEpochMs: Long?,
+) {
+    override fun toString(): String =
+        "AgentCommand(id=$id, type=$type, payloadKeys=${payload.keys.sorted()})"
+}
+
+/** How the server answered a device call. */
+sealed class AgentResponse<out T> {
+    data class Success<T>(val value: T) : AgentResponse<T>()
+    /** 401/403 (or 404/410 for heartbeat): the credential is dead, a re-enroll is needed. */
+    data class Unauthorized(val status: Int) : AgentResponse<Nothing>()
+    /** 408/429/5xx or a transport failure: retry with backoff. */
+    data class Retryable(val status: Int, val reason: String) : AgentResponse<Nothing>()
+    /** This request will never succeed as written (400, unexpected status, malformed body). */
+    data class Rejected(val status: Int, val reason: String) : AgentResponse<Nothing>()
+}
+
+enum class AckDisposition { RECORDED, ALREADY_RECORDED }
+
+/**
+ * Builders and parsers for the device endpoints (ADR 0034). Kept away from the Android
+ * layer so every wire detail is asserted on the JVM.
+ */
+object AgentWire {
+    const val HEARTBEAT_PATH = "/v1/agent/heartbeat"
+    const val COMMANDS_PATH = "/v1/agent/commands"
+    const val ENROLL_PATH = EnrollmentRequestBuilder.ENROLL_PATH
+    const val DEFAULT_COMMAND_LIMIT = 5
+    const val MAX_COMMAND_LIMIT = 50
+    const val CONTENT_TYPE = "application/json; charset=utf-8"
+
+    private const val HEX = "0123456789ABCDEF"
+
+    fun heartbeat(serverUrl: String, credential: String, facts: HeartbeatFacts, userAgent: String): HttpRequest {
+        val body = linkedMapOf<String, Any?>(
+            "battery_percent" to facts.batteryPercent,
+            "storage_free_bytes" to facts.storageFreeBytes,
+            "agent_version" to facts.agentVersion,
+        )
+        return HttpRequest(
+            method = "POST",
+            url = serverUrl + HEARTBEAT_PATH,
+            headers = headers(credential, userAgent),
+            body = Json.encode(body),
+        )
+    }
+
+    fun claimCommands(
+        serverUrl: String,
+        credential: String,
+        limit: Int = DEFAULT_COMMAND_LIMIT,
+        userAgent: String,
+    ): HttpRequest {
+        require(limit in 1..MAX_COMMAND_LIMIT) { "limit must be 1..$MAX_COMMAND_LIMIT" }
+        return HttpRequest(
+            method = "GET",
+            url = serverUrl + COMMANDS_PATH + "?limit=" + limit,
+            headers = headers(credential, userAgent),
+            body = "",
+        )
+    }
+
+    fun ack(
+        serverUrl: String,
+        credential: String,
+        commandId: String,
+        ack: AckOutcome,
+        userAgent: String,
+    ): HttpRequest {
+        val body = linkedMapOf<String, Any?>("result" to ack.result)
+        ack.reason?.let { body["reason"] = it }
+        return HttpRequest(
+            method = "POST",
+            url = serverUrl + COMMANDS_PATH + "/" + encodePathSegment(commandId) + "/ack",
+            headers = headers(credential, userAgent),
+            body = Json.encode(body),
+        )
+    }
+
+    private fun headers(credential: String, userAgent: String): Map<String, String> = linkedMapOf(
+        "Authorization" to "Bearer " + credential,
+        "Content-Type" to CONTENT_TYPE,
+        "Accept" to "application/json",
+        "User-Agent" to userAgent,
+    )
+
+    /** Percent-encodes a path segment; the id comes from the server but is still untrusted. */
+    fun encodePathSegment(raw: String): String {
+        val sb = StringBuilder()
+        for (b in raw.toByteArray(Charsets.UTF_8)) {
+            val c = b.toInt() and 0xFF
+            val ch = c.toChar()
+            if ((ch in 'a'..'z') || (ch in 'A'..'Z') || (ch in '0'..'9') || ch == '-' || ch == '.' || ch == '_' || ch == '~') {
+                sb.append(ch)
+            } else {
+                sb.append('%').append(HEX[c shr 4]).append(HEX[c and 0x0F])
+            }
+        }
+        return sb.toString()
+    }
+
+    fun parseTimestampMs(raw: String?): Long? {
+        if (raw.isNullOrBlank()) return null
+        return try {
+            OffsetDateTime.parse(raw).toInstant().toEpochMilli()
+        } catch (e: DateTimeParseException) {
+            try {
+                Instant.parse(raw).toEpochMilli()
+            } catch (e2: DateTimeParseException) {
+                null
+            }
+        }
+    }
+
+    fun interpretHeartbeat(response: HttpResponse): AgentResponse<Unit> = when (response.status) {
+        in 200..299 -> AgentResponse.Success(Unit)
+        401, 403, 404, 410 -> AgentResponse.Unauthorized(response.status)
+        408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
+        else -> AgentResponse.Rejected(response.status, "HTTP " + response.status)
+    }
+
+    fun interpretCommands(response: HttpResponse): AgentResponse<List<AgentCommand>> = when (response.status) {
+        in 200..299 -> try {
+            AgentResponse.Success(parseCommands(response.body))
+        } catch (e: JsonException) {
+            AgentResponse.Rejected(response.status, "malformed commands response: " + (e.message ?: "invalid JSON"))
+        }
+        401, 403, 410 -> AgentResponse.Unauthorized(response.status)
+        408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
+        else -> AgentResponse.Rejected(response.status, "HTTP " + response.status)
+    }
+
+    fun interpretAck(response: HttpResponse): AgentResponse<AckDisposition> = when (response.status) {
+        in 200..299 -> AgentResponse.Success(AckDisposition.RECORDED)
+        // 404: the command is not (or no longer) claimable for this device, i.e. already acked.
+        // Retrying would loop forever, so this counts as done.
+        404 -> AgentResponse.Success(AckDisposition.ALREADY_RECORDED)
+        401, 403 -> AgentResponse.Unauthorized(response.status)
+        408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
+        else -> AgentResponse.Rejected(response.status, "HTTP " + response.status)
+    }
+
+    fun parseCommands(body: String): List<AgentCommand> {
+        val root = Json.parseObject(body)
+        val items = root["commands"] as? List<*> ?: throw JsonException("response without a commands array")
+        val out = ArrayList<AgentCommand>(items.size)
+        for (item in items) {
+            val obj = item as? Map<*, *> ?: continue
+            val id = (obj["id"] as? String)?.trim().orEmpty()
+            val type = (obj["type"] as? String)?.trim().orEmpty()
+            if (id.isEmpty() || type.isEmpty()) continue
+            out.add(
+                AgentCommand(
+                    id = id,
+                    type = type,
+                    payload = stringKeyedPayload(obj["payload"]),
+                    expiresAtEpochMs = parseTimestampMs(obj["expires_at"] as? String),
+                ),
+            )
+        }
+        return out
+    }
+
+    private fun stringKeyedPayload(raw: Any?): Map<String, Any?> {
+        val map = raw as? Map<*, *> ?: return emptyMap()
+        val out = LinkedHashMap<String, Any?>(map.size)
+        for ((k, v) in map) {
+            if (k is String) out[k] = v
+        }
+        return out
+    }
+}
