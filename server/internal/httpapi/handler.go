@@ -119,7 +119,7 @@ func New(opts Options) http.Handler {
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case opts.Auth != nil && opts.Devices != nil:
-			writeJSON(w, http.StatusOK, statusResponse{Status: "ready", Reason: "authenticated API; the only write is acknowledging alerts"})
+			writeJSON(w, http.StatusOK, statusResponse{Status: "ready", Reason: "authenticated API; writes are audited, and health only proves the stores are wired"})
 		case opts.Devices != nil:
 			writeJSON(w, http.StatusOK, statusResponse{Status: "ready", Reason: "demo read API only; authentication is not implemented"})
 		default:
