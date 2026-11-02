@@ -1,0 +1,424 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type pgxTx = pgx.Tx
+
+// Policy and enrollment against the real database. Every read and write runs as the
+// least-privilege role, so a missing grant or a wrong RLS policy fails here; the probe
+// site, groups and policies are created (and removed) by a migrator connection and carry
+// a unique suffix so parallel streams sharing the dev database never collide.
+
+const (
+	probeTenantA = "00000000-0000-0000-0000-000000000011"
+	probeTenantB = "00000000-0000-0000-0000-000000000012"
+)
+
+func newProbeUUID(t *testing.T) string {
+	t.Helper()
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	h := hex.EncodeToString(b)
+	return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+}
+
+type policyFixture struct {
+	app, mig *PG
+	tag      string
+	// per tenant: one site, one group, one policy
+	groupA, groupB   string
+	policyA, policyB string
+	sites            []string
+	actor            AuditActor
+}
+
+func openPolicyFixture(t *testing.T, ctx context.Context) *policyFixture {
+	t.Helper()
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("CENDORYX_TEST_DATABASE_URL and CENDORYX_TEST_MIGRATOR_URL not set")
+	}
+	app, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	mig, err := Open(ctx, migrator)
+	if err != nil {
+		app.Close()
+		t.Fatalf("open migrator: %v", err)
+	}
+	f := &policyFixture{app: app, mig: mig, tag: fmt.Sprintf("c-policy-probe-%d", time.Now().UnixNano())}
+	f.actor = AuditActor{Kind: "admin", Identifier: f.tag + "@example.com", ID: "00000000-0000-0000-0000-0000000000a1"}
+	t.Cleanup(f.cleanup)
+	for _, tenant := range []string{probeTenantA, probeTenantB} {
+		site, group, policy := newProbeUUID(t), newProbeUUID(t), newProbeUUID(t)
+		f.sites = append(f.sites, site)
+		mustExec(t, mig, "INSERT INTO site (id, tenant_id, name, time_zone) VALUES ($1, $2, $3, 'Asia/Jakarta')", site, tenant, f.tag)
+		mustExec(t, mig, "INSERT INTO device_group (id, tenant_id, site_id, name, device_mode) VALUES ($1, $2, $3, $4, 'dedicated')", group, tenant, site, f.tag)
+		mustExec(t, mig, "INSERT INTO policy (id, tenant_id, group_id, name) VALUES ($1, $2, $3, $4)", policy, tenant, group, f.tag)
+		if tenant == probeTenantA {
+			f.groupA, f.policyA = group, policy
+		} else {
+			f.groupB, f.policyB = group, policy
+		}
+	}
+	return f
+}
+
+func mustExec(t *testing.T, p *PG, sql string, args ...any) {
+	t.Helper()
+	if _, err := p.pool.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatalf("%s: %v", sql, err)
+	}
+}
+
+// cleanup removes every probe row. The migrator is a superuser in dev and bypasses RLS;
+// audit rows are matched by the probe's actor or by the probe's token ids.
+func (f *policyFixture) cleanup() {
+	ctx := context.Background()
+	groups := []string{f.groupA, f.groupB}
+	_, _ = f.mig.pool.Exec(ctx, "DELETE FROM audit_event WHERE actor_identifier = $1", f.actor.Identifier)
+	_, _ = f.mig.pool.Exec(ctx, "DELETE FROM audit_event WHERE action LIKE 'enrollment.%' AND details->>'group_id' = ANY($1)", groups)
+	_, _ = f.mig.pool.Exec(ctx, "DELETE FROM enrollment_token WHERE group_id = ANY($1::uuid[])", groups)
+	_, _ = f.mig.pool.Exec(ctx, "DELETE FROM policy_version WHERE policy_id = ANY($1::uuid[])", []string{f.policyA, f.policyB})
+	_, _ = f.mig.pool.Exec(ctx, "DELETE FROM policy WHERE id = ANY($1::uuid[])", []string{f.policyA, f.policyB})
+	_, _ = f.mig.pool.Exec(ctx, "DELETE FROM device_group WHERE id = ANY($1::uuid[])", groups)
+	_, _ = f.mig.pool.Exec(ctx, "DELETE FROM site WHERE id = ANY($1::uuid[])", f.sites)
+	f.app.Close()
+	f.mig.Close()
+}
+
+func (f *policyFixture) auditCount(t *testing.T, action, key, value string) int {
+	t.Helper()
+	var n int
+	if err := f.mig.pool.QueryRow(context.Background(),
+		"SELECT count(*) FROM audit_event WHERE action = $1 AND details->>$2 = $3", action, key, value).Scan(&n); err != nil {
+		t.Fatalf("count audit: %v", err)
+	}
+	return n
+}
+
+func TestPolicyDraftPublishAndIsolation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	f := openPolicyFixture(t, ctx)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	d, err := f.app.GetPolicy(ctx, probeTenantA, f.policyA)
+	if err != nil {
+		t.Fatalf("get policy: %v (a missing SELECT grant fails here)", err)
+	}
+	if d.Policy.Revision != 0 || d.Policy.HasDraft || d.Policy.PublishedVersion != nil || len(d.Versions) != 0 {
+		t.Fatalf("fresh policy = %+v", d)
+	}
+
+	// Publishing with no draft is refused and leaves the revision untouched.
+	if _, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, 0, now, f.actor); !errors.Is(err, ErrPolicyNoDraft) {
+		t.Fatalf("publish without draft err = %v", err)
+	}
+
+	d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, 0, []byte(`{"camera_allowed":false}`), now, f.actor)
+	if err != nil {
+		t.Fatalf("save draft: %v", err)
+	}
+	if d.Policy.Revision != 1 || !d.Policy.HasDraft || len(d.Versions) != 1 || d.Versions[0].State != "draft" || d.Versions[0].VersionNumber != 1 {
+		t.Fatalf("after first save = %+v", d)
+	}
+	// A second save edits the same draft row rather than adding a version.
+	d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, 1, []byte(`{"camera_allowed":true}`), now, f.actor)
+	if err != nil || d.Policy.Revision != 2 || len(d.Versions) != 1 {
+		t.Fatalf("second save = %+v, %v", d, err)
+	}
+	// Stale revision: rejected, and nothing changes.
+	if _, err := f.app.SaveDraft(ctx, probeTenantA, f.policyA, 1, []byte(`{"x":1}`), now, f.actor); !errors.Is(err, ErrPolicyRevisionConflict) {
+		t.Fatalf("stale save err = %v, want ErrPolicyRevisionConflict", err)
+	}
+	if _, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, 1, now, f.actor); !errors.Is(err, ErrPolicyRevisionConflict) {
+		t.Fatalf("stale publish err = %v, want ErrPolicyRevisionConflict", err)
+	}
+	if got := f.auditCount(t, "policy.draft_save", "policy_id", f.policyA); got != 2 {
+		t.Fatalf("draft_save audit rows = %d, want 2 (refusals write none)", got)
+	}
+
+	d, err = f.app.PublishPolicy(ctx, probeTenantA, f.policyA, 2, now, f.actor)
+	if err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if d.Policy.Revision != 3 || d.Policy.HasDraft || d.Policy.PublishedVersion == nil || *d.Policy.PublishedVersion != 1 {
+		t.Fatalf("after publish = %+v", d.Policy)
+	}
+	v1 := d.Versions[0]
+	if v1.State != "published" || v1.PublishedAt == nil || string(v1.Rules) != `{"camera_allowed": true}` {
+		t.Fatalf("published version = %+v rules=%s", v1, v1.Rules)
+	}
+	if got := f.auditCount(t, "policy.publish", "version_id", v1.ID); got != 1 {
+		t.Fatalf("policy.publish audit rows = %d, want 1", got)
+	}
+	var auditActor string
+	if err := f.mig.pool.QueryRow(ctx, "SELECT actor_identifier FROM audit_event WHERE action = 'policy.publish' AND details->>'version_id' = $1", v1.ID).Scan(&auditActor); err != nil || auditActor != f.actor.Identifier {
+		t.Fatalf("publish audit actor = %q, %v", auditActor, err)
+	}
+
+	// The published version is immutable even for a role that holds UPDATE on rules.
+	if err := f.app.withPolicyTenantTx(ctx, probeTenantA, func(tx pgxTx) error {
+		_, err := tx.Exec(ctx, "UPDATE policy_version SET rules = '{}'::jsonb WHERE id = $1", v1.ID)
+		return err
+	}); err == nil {
+		t.Fatal("runtime role rewrote a published policy_version")
+	}
+	if err := f.app.withPolicyTenantTx(ctx, probeTenantA, func(tx pgxTx) error {
+		_, err := tx.Exec(ctx, "DELETE FROM policy_version WHERE id = $1", v1.ID)
+		return err
+	}); err == nil {
+		t.Fatal("runtime role deleted a policy_version")
+	}
+
+	// Next draft becomes version 2; publishing it keeps version 1 intact.
+	if _, err := f.app.SaveDraft(ctx, probeTenantA, f.policyA, 3, []byte(`{"camera_allowed":false}`), now, f.actor); err != nil {
+		t.Fatalf("draft v2: %v", err)
+	}
+	d, err = f.app.PublishPolicy(ctx, probeTenantA, f.policyA, 4, now, f.actor)
+	if err != nil || *d.Policy.PublishedVersion != 2 || len(d.Versions) != 2 || d.Versions[1].ID != v1.ID || string(d.Versions[1].Rules) != string(v1.Rules) {
+		t.Fatalf("publish v2 = %+v, %v", d, err)
+	}
+
+	// Tenant isolation: B cannot see, edit or publish A's policy, and A's list holds no B row.
+	if _, err := f.app.GetPolicy(ctx, probeTenantB, f.policyA); !errors.Is(err, ErrPolicyNotFound) {
+		t.Fatalf("tenant B read of A's policy err = %v", err)
+	}
+	if _, err := f.app.SaveDraft(ctx, probeTenantB, f.policyA, 5, []byte(`{}`), now, f.actor); !errors.Is(err, ErrPolicyNotFound) {
+		t.Fatalf("tenant B save on A's policy err = %v", err)
+	}
+	if _, err := f.app.PublishPolicy(ctx, probeTenantB, f.policyA, 5, now, f.actor); !errors.Is(err, ErrPolicyNotFound) {
+		t.Fatalf("tenant B publish on A's policy err = %v", err)
+	}
+	page, err := f.app.ListPolicies(ctx, probeTenantA, 100, "")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	sawA := false
+	for _, p := range page.Policies {
+		if p.TenantID != probeTenantA || p.ID == f.policyB {
+			t.Fatalf("tenant A list leaked %+v", p)
+		}
+		sawA = sawA || p.ID == f.policyA
+	}
+	if !sawA {
+		t.Fatal("tenant A list misses its own probe policy")
+	}
+}
+
+// Two writers holding the same revision: exactly one save wins, the other is a conflict.
+func TestPolicyConcurrentSavesSerialise(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	f := openPolicyFixture(t, ctx)
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range errs {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			_, errs[i] = f.app.SaveDraft(ctx, probeTenantA, f.policyA, 0, []byte(fmt.Sprintf(`{"writer":%d}`, i)), time.Now(), f.actor)
+		}(i)
+	}
+	wg.Wait()
+	ok, conflict := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		case errors.Is(err, ErrPolicyRevisionConflict):
+			conflict++
+		default:
+			t.Fatalf("unexpected error: %v", err)
+		}
+	}
+	if ok != 1 || conflict != 1 {
+		t.Fatalf("ok=%d conflict=%d, want 1 and 1", ok, conflict)
+	}
+}
+
+func TestEnrollmentIssueRevokeRedeem(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	f := openPolicyFixture(t, ctx)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	raw := f.tag + "-raw-token"
+
+	tok, err := f.app.IssueEnrollmentToken(ctx, probeTenantA, IssueEnrollment{GroupID: f.groupA, ServerAddress: "https://mdm.example",
+		TokenHash: HashEnrollmentToken(raw), ExpiresAt: now.Add(24 * time.Hour), MaxUses: 2}, now, f.actor)
+	if err != nil {
+		t.Fatalf("issue: %v (a missing INSERT grant fails here)", err)
+	}
+	if tok.TenantID != probeTenantA || tok.GroupID != f.groupA || tok.UsesCount != 0 || tok.Status(now) != "active" {
+		t.Fatalf("issued = %+v", tok)
+	}
+	if got := f.auditCount(t, "enrollment.issue", "token_id", tok.ID); got != 1 {
+		t.Fatalf("enrollment.issue audit rows = %d", got)
+	}
+	// Only the hash is stored.
+	var stored []byte
+	if err := f.mig.pool.QueryRow(ctx, "SELECT token_hash FROM enrollment_token WHERE id = $1", tok.ID).Scan(&stored); err != nil || hex.EncodeToString(stored) != hex.EncodeToString(HashEnrollmentToken(raw)) {
+		t.Fatalf("stored hash = %x, %v", stored, err)
+	}
+
+	// Another tenant's group is not found, not a foreign-key error.
+	if _, err := f.app.IssueEnrollmentToken(ctx, probeTenantA, IssueEnrollment{GroupID: f.groupB, ServerAddress: "https://mdm.example",
+		TokenHash: HashEnrollmentToken(raw + "-b"), ExpiresAt: now.Add(time.Hour), MaxUses: 1}, now, f.actor); !errors.Is(err, ErrGroupNotFound) {
+		t.Fatalf("issue into B's group err = %v", err)
+	}
+
+	r, err := f.app.RedeemEnrollmentToken(ctx, raw, now)
+	if err != nil || r.TenantID != probeTenantA || r.GroupID != f.groupA || r.UsesCount != 1 {
+		t.Fatalf("first redeem = %+v, %v", r, err)
+	}
+	if _, err := f.app.RedeemEnrollmentToken(ctx, raw, now); err != nil {
+		t.Fatalf("second redeem: %v", err)
+	}
+	if _, err := f.app.RedeemEnrollmentToken(ctx, raw, now); !errors.Is(err, ErrEnrollmentExhausted) {
+		t.Fatalf("third redeem err = %v, want exhausted", err)
+	}
+	if got := f.auditCount(t, "enrollment.redeem", "token_id", tok.ID); got != 2 {
+		t.Fatalf("enrollment.redeem audit rows = %d, want 2", got)
+	}
+	if _, err := f.app.RedeemEnrollmentToken(ctx, "not-a-token-"+f.tag, now); !errors.Is(err, ErrEnrollmentNotFound) {
+		t.Fatalf("unknown token err = %v", err)
+	}
+	if _, err := f.app.RedeemEnrollmentToken(ctx, raw, now.Add(48*time.Hour)); !errors.Is(err, ErrEnrollmentExhausted) {
+		t.Fatalf("exhausted wins over expired, got %v", err)
+	}
+
+	// Expired.
+	rawExp := f.tag + "-expiring"
+	if _, err := f.app.IssueEnrollmentToken(ctx, probeTenantA, IssueEnrollment{GroupID: f.groupA, ServerAddress: "https://mdm.example",
+		TokenHash: HashEnrollmentToken(rawExp), ExpiresAt: now.Add(time.Hour), MaxUses: 1}, now, f.actor); err != nil {
+		t.Fatalf("issue expiring: %v", err)
+	}
+	if _, err := f.app.RedeemEnrollmentToken(ctx, rawExp, now.Add(2*time.Hour)); !errors.Is(err, ErrEnrollmentExpired) {
+		t.Fatalf("expired redeem err = %v", err)
+	}
+
+	// Revoke: once, audited once, then redemption is refused.
+	rawRev := f.tag + "-revoked"
+	rev, err := f.app.IssueEnrollmentToken(ctx, probeTenantA, IssueEnrollment{GroupID: f.groupA, ServerAddress: "https://mdm.example",
+		TokenHash: HashEnrollmentToken(rawRev), ExpiresAt: now.Add(time.Hour), MaxUses: 5}, now, f.actor)
+	if err != nil {
+		t.Fatalf("issue revocable: %v", err)
+	}
+	if _, err := f.app.RevokeEnrollmentToken(ctx, probeTenantB, rev.ID, now, f.actor); !errors.Is(err, ErrEnrollmentNotFound) {
+		t.Fatalf("tenant B revoke of A's token err = %v", err)
+	}
+	got, err := f.app.RevokeEnrollmentToken(ctx, probeTenantA, rev.ID, now, f.actor)
+	if err != nil || got.RevokedAt == nil || got.Status(now) != "revoked" {
+		t.Fatalf("revoke = %+v, %v", got, err)
+	}
+	again, err := f.app.RevokeEnrollmentToken(ctx, probeTenantA, rev.ID, now.Add(time.Minute), f.actor)
+	if err != nil || !again.RevokedAt.Equal(*got.RevokedAt) {
+		t.Fatalf("idempotent revoke = %+v, %v", again, err)
+	}
+	if n := f.auditCount(t, "enrollment.revoke", "token_id", rev.ID); n != 1 {
+		t.Fatalf("enrollment.revoke audit rows = %d, want 1", n)
+	}
+	if _, err := f.app.RedeemEnrollmentToken(ctx, rawRev, now); !errors.Is(err, ErrEnrollmentRevoked) {
+		t.Fatalf("revoked redeem err = %v", err)
+	}
+
+	// Listing: tenant-scoped, and the row type has no raw-token field to leak.
+	pageA, err := f.app.ListEnrollmentTokens(ctx, probeTenantA, 100, "")
+	if err != nil {
+		t.Fatalf("list A: %v", err)
+	}
+	for _, x := range pageA.Tokens {
+		if x.TenantID != probeTenantA {
+			t.Fatalf("tenant A list leaked %+v", x)
+		}
+	}
+	pageB, err := f.app.ListEnrollmentTokens(ctx, probeTenantB, 100, "")
+	if err != nil {
+		t.Fatalf("list B: %v", err)
+	}
+	for _, x := range pageB.Tokens {
+		if x.ID == tok.ID || x.ID == rev.ID {
+			t.Fatalf("tenant B saw A's token %+v", x)
+		}
+	}
+
+	// Without either GUC, the runtime role sees no token at all.
+	var n int
+	if err := f.app.pool.QueryRow(ctx, "SELECT count(*) FROM enrollment_token").Scan(&n); err != nil || n != 0 {
+		t.Fatalf("unscoped token count = %d, %v", n, err)
+	}
+	// Fixed-at-issue columns cannot be moved even inside the tenant.
+	if err := f.app.withPolicyTenantTx(ctx, probeTenantA, func(tx pgxTx) error {
+		_, err := tx.Exec(ctx, "UPDATE enrollment_token SET uses_count = 0 WHERE id = $1", tok.ID)
+		return err
+	}); err == nil {
+		t.Fatal("runtime role decreased uses_count")
+	}
+	if err := f.app.withPolicyTenantTx(ctx, probeTenantA, func(tx pgxTx) error {
+		_, err := tx.Exec(ctx, "UPDATE enrollment_token SET revoked_at = NULL WHERE id = $1", rev.ID)
+		return err
+	}); err == nil {
+		t.Fatal("runtime role un-revoked a token")
+	}
+}
+
+// Two concurrent redeems of a single-use token: exactly one succeeds.
+func TestEnrollmentSingleUseRedeemRace(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	f := openPolicyFixture(t, ctx)
+	now := time.Now().UTC()
+	for round := 0; round < 5; round++ {
+		raw := fmt.Sprintf("%s-race-%d", f.tag, round)
+		if _, err := f.app.IssueEnrollmentToken(ctx, probeTenantA, IssueEnrollment{GroupID: f.groupA, ServerAddress: "https://mdm.example",
+			TokenHash: HashEnrollmentToken(raw), ExpiresAt: now.Add(time.Hour), MaxUses: 1}, now, f.actor); err != nil {
+			t.Fatalf("issue: %v", err)
+		}
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		errs := make([]error, 2)
+		for i := range errs {
+			wg.Add(1)
+			go func(i int) {
+				defer wg.Done()
+				<-start
+				_, errs[i] = f.app.RedeemEnrollmentToken(ctx, raw, now)
+			}(i)
+		}
+		close(start)
+		wg.Wait()
+		ok, exhausted := 0, 0
+		for _, err := range errs {
+			switch {
+			case err == nil:
+				ok++
+			case errors.Is(err, ErrEnrollmentExhausted):
+				exhausted++
+			default:
+				t.Fatalf("round %d unexpected error: %v", round, err)
+			}
+		}
+		if ok != 1 || exhausted != 1 {
+			t.Fatalf("round %d: ok=%d exhausted=%d, want 1 and 1", round, ok, exhausted)
+		}
+	}
+}
