@@ -6,7 +6,7 @@
 Sejak ADR 0020 sebuah alamat terkunci hingga 15 menit setelah lima kegagalan, dan ADR 0019 tidak punya jalur pemulihan sama sekali. Tiga kejadian membuat tenant tidak bisa dipakai: password lupa, perangkat TOTP hilang, dan alamat yang terkunci saat orangnya sedang butuh masuk. Fase 0 belum punya pengiriman email atau kanal undangan, jadi "kirim tautan reset" belum bisa dibangun.
 
 ## Keputusan
-1. **Pemulihan adalah CLI di server**, bukan endpoint HTTP: `cendoryx-admin list | unlock | set-password | reset-totp`. Endpoint reset tanpa kanal kedua (email, token undangan) hanya akan menjadi pintu belakang; menambahkannya sekarang berarti menambah permukaan serangan tanpa menambah keamanan.
+1. **Pemulihan adalah CLI di server**, bukan endpoint HTTP (dan sejak ADR 0025 setiap aksinya tercatat di jejak audit): `cendoryx-admin list | unlock | set-password | reset-totp`. Endpoint reset tanpa kanal kedua (email, token undangan) hanya akan menjadi pintu belakang; menambahkannya sekarang berarti menambah permukaan serangan tanpa menambah keamanan.
 2. **Wajib role yang boleh menulis `admin_user`.** Role runtime (`cendoryx_app`) hanya punya `SELECT` (ADR 0021), jadi CLI ini hanya bisa dijalankan oleh yang memang memegang akses database — operator on-prem atau engineer platform. Itu memang batas kepercayaannya, bukan kebetulan.
 3. **Reset mencabut sesi secara atomik.** `SetAdminPassword` dan `SetAdminTOTPSecret` memperbarui kredensial dan menandai semua sesi hidup `revoked_at` dalam satu transaksi. Reset yang meninggalkan sesi lama berarti orang yang diganti kredensialnya tetap di dalam.
 4. **Unlock menghapus baris throttle**, bukan menaikkan batas: `ClearLoginFailures` memakai jalur yang sama dengan login sukses.
