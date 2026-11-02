@@ -110,7 +110,14 @@ try {
   $finished = $history.commands | Where-Object { $_.id -eq $command.id }
   Check "the dashboard shows the result" $finished.status "succeeded"
 
-  # 7. A stolen-token replay cannot take over the handset.
+  # 7. The two endpoints stream J added (ADR 0036).
+  $summary = Invoke-WebRequest "$base/v1/commands/summary" -WebSession $session -SkipHttpErrorCheck
+  Check "the command summary answers" $summary.StatusCode 200
+  Check "the summary counts the finished command" (($summary.Content | ConvertFrom-Json).succeeded -ge 1) True
+  $policy = Invoke-WebRequest "$base/v1/agent/policy" -Headers $auth -SkipHttpErrorCheck
+  Check "the agent policy endpoint answers 200 or 204" ($policy.StatusCode -in 200, 204) True
+
+  # 8. A stolen-token replay cannot take over the handset.
   $again2 = Invoke-WebRequest "$base/v1/agent/enroll" -Method Post -ContentType "application/json" -Headers $agentHeaders -Body $facts -SkipHttpErrorCheck
   Check "the same token re-enrols the same handset" $again2.StatusCode 201
   Check "re-enrolment is reported as a rotation" (($again2.Content | ConvertFrom-Json).rotated) True
