@@ -12,6 +12,15 @@ Glossarium sudah menjanjikan "Audit Log: catatan tak dapat diubah atas setiap ak
 4. **Append-only ditegakkan rangkap.** Role runtime hanya boleh `INSERT` pada `audit_event` (tanpa `SELECT`, `UPDATE`, `DELETE`), dan RLS tidak punya policy update/delete. Baris sekali masuk tidak bisa diubah lewat API.
 5. **Aksi CLI istimewa ikut teraudit.** `cendoryx-admin unlock|set-password|reset-totp` menulis jejak (`admin.unlock`, `admin.password_reset`, `admin.totp_reset`) di transaksi yang sama dengan perubahannya, dengan `actor_type = "cli"` dan `actor_identifier = "cendoryx-admin:<OS user>"`. Unlock yang tidak menemukan apa pun untuk dibersihkan tidak menulis jejak (aturan transisi).
 6. **Membaca dibatasi, belum lewat API.** Untuk saat ini jejak hanya bisa dibaca role istimewa (psql/migrator); endpoint baca + halaman Audit log menyusul. Pemisahan baca/tulis ini disengaja.
+7. **Membaca pun butuh tenant eksplisit.** Karena `audit_event` memakai `FORCE ROW LEVEL SECURITY`, `SELECT` tanpa `app.tenant_id` mengembalikan **0 baris — bukan error**, bahkan bagi pemilik tabel. Resep yang benar:
+
+```sql
+SELECT set_config('app.tenant_id', '<tenant uuid>', false);
+SELECT occurred_at, actor_type, actor_identifier, action, details
+  FROM audit_event ORDER BY occurred_at DESC LIMIT 50;
+```
+
+Di dev hal ini tidak terasa karena `docker-compose.yml` mengeset `POSTGRES_USER=cendoryx_migrator`, yang menjadikannya **superuser** (superuser melewati RLS). Di produksi role istimewa tidak boleh superuser (lihat komentar migrasi 0001), sehingga resep di atas wajib. Endpoint baca nanti memakai `withTenant` yang sudah menyetel GUC, jadi ia tidak terkena jebakan ini.
 
 ## Konsekuensi & batasan
 - Role runtime **tidak bisa membaca** log yang ditulisnya — didesain begitu (pemisahan hak), bukan kelalaian.

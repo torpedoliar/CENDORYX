@@ -71,6 +71,18 @@ Only **failed** attempts spend the per-client quota, and a successful sign-in cl
 
 Still missing before exposing this beyond loopback: notifying the account owner about a lock, session rotation and idle timeout, and a shared throttle store for more than one replica. Recovery and unlock exist, but offline — see below.
 
+## Reading the audit trail
+
+`audit_event` is `FORCE ROW LEVEL SECURITY`, so a privileged `SELECT` without the tenant yields **0 rows rather than an error** — and a superuser (which the dev `POSTGRES_USER` happens to be) hides this. Always pin the tenant first:
+
+```sql
+SELECT set_config('app.tenant_id', '<tenant uuid>', false);
+SELECT occurred_at, actor_type, actor_identifier, action, details
+  FROM audit_event ORDER BY occurred_at DESC LIMIT 50;
+```
+
+The runtime role cannot read it at all (it holds `INSERT` only), which is the point: a compromise of the app cannot read or rewrite its own trail ([ADR 0025](../docs/decisions/0025-admin-audit-trail.md)).
+
 ## Admin recovery (offline)
 
 Fase 0 has no email delivery, so recovery is a CLI that needs a role allowed to write `admin_user` (the runtime role deliberately cannot):
