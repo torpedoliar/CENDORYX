@@ -36,3 +36,4 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0033: Penyelesaian enrollment — token menjadi perangkat + kredensial](0033-enrollment-completion.md)
 - [ADR 0034: Lingkaran agent — heartbeat dan pengantaran perintah](0034-agent-loop.md)
 - [ADR 0032: Identitas perangkat — kunci di Keystore, sertifikat klien, pinning](0032-device-identity.md)
+- [ADR 0037: Agent Android dibangun CI — job `android` di GitHub Actions](0037-ci-android.md)
