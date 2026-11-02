@@ -134,3 +134,83 @@ jobs:
         if: github.event_name == 'pull_request'
         working-directory: proto
         run: buf breaking --against "../.git#ref=origin/${{ github.base_ref }},subdir=proto"
+
+  # The Android agent had no CI job at all, so it could rot between waves without anyone
+  # noticing. These are the same tasks stream D ran by hand on Windows
+  # (agent-android/README.md) — assembleDebug, testDebugUnitTest, lintDebug — on the JDK the
+  # build requires (AGP 8.13 + Kotlin 2.0.21 need 17, not whatever java is on PATH).
+  # NOT YET OBSERVED ON A RUNNER: the first real execution is the push that brings this to main.
+  android:
+    name: android (assembleDebug, testDebugUnitTest, lintDebug)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: agent-android
+    steps:
+      - uses: actions/checkout@v4
+      # temurin 17 is the JDK AGP 8.13 supports and the one stream D built with. gradlew is
+      # committed with mode 100755, so ./gradlew runs directly; the wrapper pins Gradle 8.14.3
+      # and verifies that distribution against the sha256 in gradle-wrapper.properties.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      # Only resolved dependencies and the pinned distribution are cached. The key changes
+      # when any build script, gradle.properties or the wrapper properties change;
+      # restore-keys lets a changed key still reuse the previous download.
+      - name: Cache ~/.gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('agent-android/**/*.gradle.kts', 'agent-android/gradle.properties', 'agent-android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-
+      # The ubuntu image ships the Android SDK (compileSdk 34; build-tools 35.0.0 is AGP
+      # 8.13's default). Nothing here installs SDK packages — it prints what the image
+      # actually has, so a first failure names the missing platform instead of guessing.
+      - name: Report the toolchain
+        run: |
+          set -euo pipefail
+          java -version
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -n "$sdk" ]; then
+            echo "SDK=$sdk"
+            ls "$sdk/platforms" "$sdk/build-tools" || true
+          else
+            echo "no Android SDK on this image: :app:assembleDebug will fail"
+          fi
+      # One task per step on purpose: the log then points at the task that broke, and a
+      # broken build stops before the slower lint run.
+      - name: Assemble the debug APK
+        run: ./gradlew :app:assembleDebug --stacktrace
+      - name: Upload the debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: cendoryx-agent-debug-apk
+          path: agent-android/app/build/outputs/apk/debug/app-debug.apk
+          # Checked: an output path that stops existing must not silently stop publishing it.
+          if-no-files-found: error
+      - name: Unit tests (JVM)
+        run: ./gradlew :app:testDebugUnitTest --stacktrace
+      - name: Lint
+        run: ./gradlew :app:lintDebug --stacktrace
+      # Both reports upload even after a failure — that is when they matter. A report that is
+      # genuinely absent stays a warning instead of becoming a second failure that hides the
+      # first one.
+      - name: Upload the unit-test report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cendoryx-agent-debug-unit-tests
+          path: agent-android/app/build/reports/tests/testDebugUnitTest
+          if-no-files-found: warn
+      - name: Upload the lint report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cendoryx-agent-debug-lint
+          path: agent-android/app/build/reports/lint-results-debug.*
+          if-no-files-found: warn
