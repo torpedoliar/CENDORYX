@@ -178,6 +178,42 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 		})
 	})
 
+	t.Run("a claim whose lease runs out is redelivered", func(t *testing.T) {
+		id := dispatch(fmt.Sprintf("loop-lease-%d", suffix))
+		first, err := pApp.ClaimCommands(ctx, tenantA, deviceID, 10, now)
+		if err != nil {
+			t.Fatalf("first claim: %v", err)
+		}
+		var claimed bool
+		for _, c := range first {
+			if c.ID == id {
+				claimed = true
+			}
+		}
+		if !claimed {
+			t.Fatal("the command was not claimed at all")
+		}
+		// Inside the lease it must stay reserved, so a live agent is never handed it twice.
+		if again, err := pApp.ClaimCommands(ctx, tenantA, deviceID, 10, now.Add(time.Minute)); err != nil || len(again) != 0 {
+			t.Fatalf("re-claim inside the lease returned %d commands (err %v)", len(again), err)
+		}
+		// Past the lease the agent is presumed dead, so the work comes back.
+		later := now.Add(ClaimLease + time.Minute)
+		redelivered, err := pApp.ClaimCommands(ctx, tenantA, deviceID, 10, later)
+		if err != nil {
+			t.Fatalf("claim after lease: %v", err)
+		}
+		var found bool
+		for _, c := range redelivered {
+			if c.ID == id {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatal("a command whose lease expired was not redelivered (delivery is not at-least-once)")
+		}
+	})
+
 	t.Run("an expired command is never handed out", func(t *testing.T) {
 		id := dispatch(fmt.Sprintf("loop-exp-%d", suffix))
 		if _, err := pMig.pool.Exec(ctx, "UPDATE command SET created_at = now() - interval '10 minutes', expires_at = now() - interval '5 minutes' WHERE id = $1", id); err != nil {

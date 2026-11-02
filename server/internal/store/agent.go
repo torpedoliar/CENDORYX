@@ -32,6 +32,11 @@ type AgentCommand struct {
 	ExpiresAt time.Time
 }
 
+// ClaimLease is how long a delivered command is reserved before it may be redelivered. It is
+// longer than a normal execution and shorter than CommandTTL, so a crashed agent loses
+// seconds while a live one is never handed the same work twice.
+const ClaimLease = 5 * time.Minute
+
 // AgentStore is the agent-facing half of the loop: presence in, work out, results back.
 type AgentStore interface {
 	RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb Heartbeat, now time.Time) error
@@ -98,9 +103,11 @@ func scanAgentCommand(row pgx.Row) (AgentCommand, error) {
 	return c, nil
 }
 
-// ClaimCommands hands the device its queued work and marks it sent in the same statement.
-// SKIP LOCKED keeps two pollers from waiting on each other, so a retried request cannot
-// deliver the same command twice while another one is in flight.
+// ClaimCommands hands the device its work and marks it sent in the same statement. It claims
+// queued work AND work whose lease ran out, which is what makes delivery at-least-once: an
+// agent that claims a command and then crashes before acknowledging it gets the same command
+// again after ClaimLease. The agent must therefore be idempotent by command id (ADR 0031).
+// SKIP LOCKED keeps two pollers from waiting on each other.
 func (p *PG) ClaimCommands(ctx context.Context, tenantID, deviceID string, limit int, now time.Time) ([]AgentCommand, error) {
 	if !ids.IsUUID(deviceID) {
 		return nil, nil
@@ -110,11 +117,12 @@ func (p *PG) ClaimCommands(ctx context.Context, tenantID, deviceID string, limit
 		rows, err := tx.Query(ctx, `UPDATE command SET status = 'sent', sent_at = $3
 			 WHERE id IN (
 			   SELECT id FROM command
-			    WHERE device_id = $1 AND status = 'queued' AND expires_at > $3
+			    WHERE device_id = $1 AND expires_at > $3
+			      AND (status = 'queued' OR (status = 'sent' AND sent_at <= $3 - $4::interval))
 			    ORDER BY created_at
 			    FOR UPDATE SKIP LOCKED
 			    LIMIT $2)
-			 RETURNING `+agentCommandColumns, ids.Normalize(deviceID), limit, now)
+			 RETURNING `+agentCommandColumns, ids.Normalize(deviceID), limit, now, ClaimLease.String())
 		if err != nil {
 			return err
 		}
