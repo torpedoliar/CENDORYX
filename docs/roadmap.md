@@ -31,6 +31,7 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 - ✅ **Operasi tulis pertama**: acknowledge alert (`post /v1/alerts/{id}/acknowledge`) dengan guard origin CSRF (ADR 0024). Tabel `alert` ditambahkan (migrasi 0005) untuk menutup gap antara proto `AlertService` dan skema.
 - ⏳ Berikutnya: kirim perintah perangkat (dispatch) — di luar proto v1 — lalu lisensi/kursi saat Fase 3.
 - ✅ **Audit log admin append-only**: acknowledge dan aksi CLI (`unlock`/`set-password`/`reset-totp`) menulis baris `audit_event` yang immutabel, atomik dengan mutasinya, aktor dari sesi atau OS user; role runtime hanya `INSERT` (ADR 0025). Halaman Audit log & hash-chain menyusul.
+- ✅ **Baca jejak audit di dashboard**: `GET /v1/audit-events` + kapabilitas `audit.read` (owner/admin) + mode live di halaman Audit log; role runtime mendapat `SELECT` ber-RLS tetapi tetap tanpa `UPDATE`/`DELETE` (ADR 0026).
 - ⏳ Setelah itu: CI (`buf lint`, `go test`, migrasi di Postgres target).
 
 ## Fase 1 — Android Core (MVP)

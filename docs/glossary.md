@@ -48,5 +48,6 @@ Bahasa bersama untuk produk, kode, dan dokumentasi. Gunakan istilah ini secara k
 | `reports.read` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `alerts.read` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `alerts.acknowledge` | ✅ | ✅ | ✅ | ✅ | — |
+| `audit.read` | ✅ | ✅ | — | — | — |
 
 `server/internal/auth/rbac.go` adalah satu-satunya sumber implementasi matriks ini; fasilitas tidak dikenal ditolak (fail closed).
