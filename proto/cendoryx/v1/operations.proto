@@ -5,10 +5,13 @@ package cendoryx.v1;
 import "cendoryx/v1/common.proto";
 import "google/protobuf/timestamp.proto";
 
-// Read-only status: command dispatch and agent-facing protocols are outside v1 here.
+// Admin-facing command lifecycle (ADR 0028): dispatch, read and cancel. Delivery to the
+// agent and its ack/result reports are agent-facing protocols, outside this service.
 service CommandService {
   rpc ListCommands(ListCommandsRequest) returns (ListCommandsResponse);
   rpc GetCommand(GetCommandRequest) returns (GetCommandResponse);
+  rpc DispatchCommand(DispatchCommandRequest) returns (DispatchCommandResponse);
+  rpc CancelCommand(CancelCommandRequest) returns (CancelCommandResponse);
 }
 service OperatorService {
   rpc ListOperators(ListOperatorsRequest) returns (ListOperatorsResponse);
@@ -30,16 +33,32 @@ enum CommandStatus {
   COMMAND_STATUS_ACKNOWLEDGED = 3;
   COMMAND_STATUS_SUCCEEDED = 4;
   COMMAND_STATUS_FAILED = 5;
+  COMMAND_STATUS_CANCELLED = 6; // Only reachable from QUEUED, by an admin.
+  COMMAND_STATUS_EXPIRED = 7; // Not delivered or finished before expires_at.
 }
 message Command {
   string id = 1;
   string tenant_id = 2;
   string device_id = 3;
+  // MVP types: "lock", "reboot", "message", "wipe". Kept a string so new types do not
+  // need a contract change; the server rejects unknown values.
   string type = 4;
   CommandStatus status = 5;
   google.protobuf.Timestamp created_at = 6;
   optional google.protobuf.Timestamp completed_at = 7;
   optional string failure_reason = 8;
+  CommandPayload payload = 9;
+  string idempotency_key = 10;
+  google.protobuf.Timestamp expires_at = 11;
+  optional google.protobuf.Timestamp sent_at = 12;
+  optional google.protobuf.Timestamp acknowledged_at = 13;
+  optional google.protobuf.Timestamp cancelled_at = 14;
+  string created_by = 15; // Actor identifier (admin email) at dispatch time.
+}
+// Type-specific arguments. Only message carries any; the wipe confirmation is checked at
+// dispatch and never stored or sent to the agent.
+message CommandPayload {
+  optional string text = 1; // message only: 1..500 characters, not blank.
 }
 message ListCommandsRequest {
   string tenant_id = 1;
@@ -55,6 +74,26 @@ message GetCommandRequest {
   string command_id = 2;
 }
 message GetCommandResponse { Command command = 1; }
+message DispatchCommandRequest {
+  string tenant_id = 1; // Taken from the session by the server; never trusted from a client.
+  string device_id = 2;
+  string type = 3;
+  // Same key for the same device returns the original command and writes nothing;
+  // reusing it for a different type or payload is rejected. 1..128 visible ASCII.
+  string idempotency_key = 4;
+  optional string text = 5; // message only.
+  // wipe only: must equal the device's serial number or id, checked server-side.
+  optional string confirm = 6;
+}
+message DispatchCommandResponse {
+  Command command = 1;
+  bool created = 2; // false when idempotency_key replayed an earlier dispatch.
+}
+message CancelCommandRequest {
+  string tenant_id = 1;
+  string command_id = 2;
+}
+message CancelCommandResponse { Command command = 1; }
 
 message Operator {
   string id = 1;

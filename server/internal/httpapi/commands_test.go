@@ -1,0 +1,315 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/store"
+)
+
+const (
+	cmdTestDevice  = "00000000-0000-0000-0000-000000000100"
+	cmdTestCommand = "00000000-0000-0000-0000-0000000c0001"
+)
+
+type fakeCommands struct {
+	cmd         store.Command
+	created     bool
+	page        store.CommandPage
+	dispatchErr error
+	listErr     error
+	cancelErr   error
+
+	dispatches int
+	gotTenant  string
+	gotDevice  string
+	gotType    string
+	gotInput   store.CommandInput
+	gotKey     string
+	gotActor   store.AuditActor
+	gotSize    int
+	gotID      string
+}
+
+func (f *fakeCommands) DispatchCommand(_ context.Context, tenantID, deviceID, commandType string, in store.CommandInput, key string, actor store.AuditActor, _ time.Time) (store.Command, bool, error) {
+	f.dispatches++
+	f.gotTenant, f.gotDevice, f.gotType, f.gotInput, f.gotKey, f.gotActor = tenantID, deviceID, commandType, in, key, actor
+	return f.cmd, f.created, f.dispatchErr
+}
+
+func (f *fakeCommands) ListCommands(_ context.Context, tenantID, deviceID string, pageSize int, _ string) (store.CommandPage, error) {
+	f.gotTenant, f.gotDevice, f.gotSize = tenantID, deviceID, pageSize
+	return f.page, f.listErr
+}
+
+func (f *fakeCommands) CancelCommand(_ context.Context, tenantID, commandID string, actor store.AuditActor, _ time.Time) (store.Command, error) {
+	f.gotTenant, f.gotID, f.gotActor = tenantID, commandID, actor
+	return f.cmd, f.cancelErr
+}
+
+func commandsServer(t *testing.T, fc *fakeCommands, role string) (http.Handler, []*http.Cookie) {
+	t.Helper()
+	secret, err := auth.NewTOTPSecret()
+	if err != nil {
+		t.Fatalf("totp secret: %v", err)
+	}
+	fa := newFakeAuth(t, testPassword, secret, "owner")
+	fa.admin.Role = role
+	fa.session = store.Session{AdminID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011",
+		Email: "owner@example.com", DisplayName: "Owner", Role: role, ExpiresAt: time.Now().Add(time.Hour)}
+	h := New(Options{Auth: fa, Devices: &fakeReader{}, Commands: fc, AllowedOrigins: []string{"http://localhost:5173"}, Now: time.Now})
+	code, _ := auth.TOTPCode(secret, uint64(time.Now().Unix()/30))
+	login := loginReq(t, h, "owner@example.com", testPassword, code)
+	return h, login.Result().Cookies()
+}
+
+func queuedCommand() store.Command {
+	now := time.Date(2026, 11, 2, 7, 0, 0, 0, time.UTC)
+	return store.Command{ID: cmdTestCommand, TenantID: "00000000-0000-0000-0000-000000000011", DeviceID: cmdTestDevice,
+		Type: "lock", Payload: map[string]any{}, Status: "queued", IdempotencyKey: "k1",
+		CreatedAt: now, ExpiresAt: now.Add(24 * time.Hour), CreatedByType: "admin", CreatedByIdentifier: "owner@example.com"}
+}
+
+type cmdReq struct {
+	method, path, body, key, origin string
+}
+
+func doCmd(h http.Handler, cookies []*http.Cookie, r cmdReq) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(r.method, r.path, strings.NewReader(r.body))
+	req.Header.Set("Content-Type", "application/json")
+	if r.key != "" {
+		req.Header.Set(IdempotencyKeyHeader, r.key)
+	}
+	if r.origin != "" {
+		req.Header.Set("Origin", r.origin)
+	}
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	return rr
+}
+
+func dispatchPath(device string) string { return "/v1/devices/" + device + "/commands" }
+
+func TestDispatchCommandUsesSessionAndHeader(t *testing.T) {
+	fc := &fakeCommands{cmd: queuedCommand(), created: true}
+	h, cookies := commandsServer(t, fc, "helpdesk")
+	rr := doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), body: `{"type":"lock"}`, key: "k1"})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status = %d body=%s", rr.Code, rr.Body.String())
+	}
+	if fc.gotTenant != "00000000-0000-0000-0000-000000000011" || fc.gotDevice != cmdTestDevice || fc.gotType != "lock" || fc.gotKey != "k1" {
+		t.Fatalf("tenant=%q device=%q type=%q key=%q", fc.gotTenant, fc.gotDevice, fc.gotType, fc.gotKey)
+	}
+	if fc.gotActor.Kind != "admin" || fc.gotActor.Identifier != "owner@example.com" || fc.gotActor.ID != "admin-1" {
+		t.Fatalf("actor = %+v", fc.gotActor)
+	}
+	var body commandDTO
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || body.ID != cmdTestCommand || body.Status != "queued" || body.CreatedAt != "2026-11-02T07:00:00Z" {
+		t.Fatalf("body = %s", rr.Body.String())
+	}
+
+	// A replay of the same key answers 200 with the original command.
+	fc.created = false
+	if rr := doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), body: `{"type":"lock"}`, key: "k1"}); rr.Code != http.StatusOK {
+		t.Fatalf("replay status = %d, want 200", rr.Code)
+	}
+}
+
+func TestDispatchCommandValidation(t *testing.T) {
+	long := strings.Repeat("x", 501)
+	cases := []struct {
+		name, path, body, key string
+		want                  int
+	}{
+		{"missing idempotency key", dispatchPath(cmdTestDevice), `{"type":"lock"}`, "", http.StatusBadRequest},
+		{"idempotency key with space", dispatchPath(cmdTestDevice), `{"type":"lock"}`, "a b", http.StatusBadRequest},
+		{"idempotency key too long", dispatchPath(cmdTestDevice), `{"type":"lock"}`, strings.Repeat("k", 129), http.StatusBadRequest},
+		{"not json", dispatchPath(cmdTestDevice), "type=lock", "k", http.StatusBadRequest},
+		{"unknown field", dispatchPath(cmdTestDevice), `{"type":"lock","tenant_id":"x"}`, "k", http.StatusBadRequest},
+		{"unknown type", dispatchPath(cmdTestDevice), `{"type":"install"}`, "k", http.StatusBadRequest},
+		{"missing type", dispatchPath(cmdTestDevice), `{}`, "k", http.StatusBadRequest},
+		{"message without text", dispatchPath(cmdTestDevice), `{"type":"message"}`, "k", http.StatusBadRequest},
+		{"message blank text", dispatchPath(cmdTestDevice), `{"type":"message","text":"   "}`, "k", http.StatusBadRequest},
+		{"message over 500", dispatchPath(cmdTestDevice), `{"type":"message","text":"` + long + `"}`, "k", http.StatusBadRequest},
+		{"wipe without confirm", dispatchPath(cmdTestDevice), `{"type":"wipe"}`, "k", http.StatusBadRequest},
+		{"lock with text", dispatchPath(cmdTestDevice), `{"type":"lock","text":"hi"}`, "k", http.StatusBadRequest},
+		{"device id not a uuid", dispatchPath("not-a-uuid"), `{"type":"lock"}`, "k", http.StatusNotFound},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fc := &fakeCommands{cmd: queuedCommand(), created: true}
+			h, cookies := commandsServer(t, fc, "admin")
+			rr := doCmd(h, cookies, cmdReq{method: "POST", path: c.path, body: c.body, key: c.key})
+			if rr.Code != c.want {
+				t.Fatalf("status = %d, want %d body=%s", rr.Code, c.want, rr.Body.String())
+			}
+			if fc.dispatches != 0 {
+				t.Fatalf("store was called %d times for a request rejected at the boundary", fc.dispatches)
+			}
+		})
+	}
+}
+
+func TestDispatchCommandStoreOutcomes(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"foreign or unknown device", store.ErrDeviceNotFound, http.StatusNotFound},
+		{"wipe confirm mismatch", store.ErrWipeConfirmMismatch, http.StatusBadRequest},
+		{"key reused for another command", store.ErrIdempotencyKeyReused, http.StatusConflict},
+		{"storage failure", errors.New("pq: permission denied for table command"), http.StatusInternalServerError},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fc := &fakeCommands{dispatchErr: c.err}
+			h, cookies := commandsServer(t, fc, "owner")
+			rr := doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), body: `{"type":"wipe","confirm":"TC52000101"}`, key: "k"})
+			if rr.Code != c.want {
+				t.Fatalf("status = %d, want %d", rr.Code, c.want)
+			}
+			if strings.Contains(rr.Body.String(), "permission denied") {
+				t.Fatalf("leaked storage detail: %s", rr.Body.String())
+			}
+		})
+	}
+	t.Run("wipe confirm is passed to the store", func(t *testing.T) {
+		fc := &fakeCommands{cmd: queuedCommand(), created: true}
+		h, cookies := commandsServer(t, fc, "owner")
+		doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), body: `{"type":"wipe","confirm":"TC52000101"}`, key: "k"})
+		if fc.gotType != "wipe" || fc.gotInput.Confirm != "TC52000101" {
+			t.Fatalf("type=%q input=%+v", fc.gotType, fc.gotInput)
+		}
+	})
+}
+
+func TestCommandRoutesRoleGate(t *testing.T) {
+	for _, role := range []string{"viewer", "operator_manager"} {
+		t.Run(role, func(t *testing.T) {
+			fc := &fakeCommands{cmd: queuedCommand(), created: true}
+			h, cookies := commandsServer(t, fc, role)
+			if rr := doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), body: `{"type":"lock"}`, key: "k"}); rr.Code != http.StatusForbidden {
+				t.Fatalf("dispatch status = %d, want 403", rr.Code)
+			}
+			if rr := doCmd(h, cookies, cmdReq{method: "POST", path: "/v1/commands/" + cmdTestCommand + "/cancel"}); rr.Code != http.StatusForbidden {
+				t.Fatalf("cancel status = %d, want 403", rr.Code)
+			}
+			if fc.dispatches != 0 || fc.gotID != "" {
+				t.Fatal("store reached despite a forbidden role")
+			}
+			// Reading the history only needs devices.read, which both roles hold.
+			if rr := doCmd(h, cookies, cmdReq{method: "GET", path: dispatchPath(cmdTestDevice)}); rr.Code != http.StatusOK {
+				t.Fatalf("list status = %d, want 200", rr.Code)
+			}
+		})
+	}
+	for _, role := range []string{"owner", "admin", "helpdesk"} {
+		t.Run(role+" may dispatch", func(t *testing.T) {
+			fc := &fakeCommands{cmd: queuedCommand(), created: true}
+			h, cookies := commandsServer(t, fc, role)
+			if rr := doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), body: `{"type":"reboot"}`, key: "k"}); rr.Code != http.StatusCreated {
+				t.Fatalf("status = %d, want 201", rr.Code)
+			}
+		})
+	}
+	t.Run("no session", func(t *testing.T) {
+		h, _ := commandsServer(t, &fakeCommands{}, "owner")
+		if rr := doCmd(h, nil, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), body: `{"type":"lock"}`, key: "k"}); rr.Code != http.StatusUnauthorized {
+			t.Fatalf("status = %d, want 401", rr.Code)
+		}
+	})
+}
+
+func TestCommandRoutesOriginGuard(t *testing.T) {
+	fc := &fakeCommands{cmd: queuedCommand(), created: true}
+	h, cookies := commandsServer(t, fc, "owner")
+	for _, r := range []cmdReq{
+		{method: "POST", path: dispatchPath(cmdTestDevice), body: `{"type":"lock"}`, key: "k"},
+		{method: "POST", path: "/v1/commands/" + cmdTestCommand + "/cancel"},
+	} {
+		r.origin = "https://evil.example"
+		if rr := doCmd(h, cookies, r); rr.Code != http.StatusForbidden {
+			t.Fatalf("%s from foreign origin = %d, want 403", r.path, rr.Code)
+		}
+	}
+	if fc.dispatches != 0 || fc.gotID != "" {
+		t.Fatal("a cross-origin request reached the store")
+	}
+	if rr := doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), body: `{"type":"lock"}`, key: "k", origin: "http://localhost:5173"}); rr.Code != http.StatusCreated {
+		t.Fatalf("listed origin = %d, want 201", rr.Code)
+	}
+}
+
+func TestListCommands(t *testing.T) {
+	fc := &fakeCommands{page: store.CommandPage{Commands: []store.Command{queuedCommand()}, NextToken: "n"}}
+	h, cookies := commandsServer(t, fc, "viewer")
+	rr := doCmd(h, cookies, cmdReq{method: "GET", path: dispatchPath(cmdTestDevice) + "?page_size=500"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	if fc.gotSize != 100 || fc.gotDevice != cmdTestDevice || fc.gotTenant != "00000000-0000-0000-0000-000000000011" {
+		t.Fatalf("size=%d device=%q tenant=%q", fc.gotSize, fc.gotDevice, fc.gotTenant)
+	}
+	var body listCommandsResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || len(body.Commands) != 1 || body.NextPageToken != "n" {
+		t.Fatalf("body = %s", rr.Body.String())
+	}
+	if rr := doCmd(h, cookies, cmdReq{method: "GET", path: dispatchPath(cmdTestDevice) + "?page_size=0"}); rr.Code != http.StatusBadRequest {
+		t.Fatalf("page_size=0 = %d, want 400", rr.Code)
+	}
+	fc.listErr = store.ErrDeviceNotFound
+	if rr := doCmd(h, cookies, cmdReq{method: "GET", path: dispatchPath(cmdTestDevice)}); rr.Code != http.StatusNotFound {
+		t.Fatalf("foreign device list = %d, want 404", rr.Code)
+	}
+}
+
+func TestCancelCommand(t *testing.T) {
+	cancelled := queuedCommand()
+	cancelled.Status = "cancelled"
+	at := time.Now()
+	cancelled.CancelledAt = &at
+	cases := []struct {
+		name string
+		path string
+		err  error
+		want int
+	}{
+		{"queued becomes cancelled", "/v1/commands/" + cmdTestCommand + "/cancel", nil, http.StatusOK},
+		{"not queued is a conflict", "/v1/commands/" + cmdTestCommand + "/cancel", store.ErrCommandNotCancellable, http.StatusConflict},
+		{"foreign or unknown is 404", "/v1/commands/" + cmdTestCommand + "/cancel", store.ErrCommandNotFound, http.StatusNotFound},
+		{"malformed id is 404", "/v1/commands/nope/cancel", nil, http.StatusNotFound},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fc := &fakeCommands{cmd: cancelled, cancelErr: c.err}
+			h, cookies := commandsServer(t, fc, "helpdesk")
+			rr := doCmd(h, cookies, cmdReq{method: "POST", path: c.path})
+			if rr.Code != c.want {
+				t.Fatalf("status = %d, want %d body=%s", rr.Code, c.want, rr.Body.String())
+			}
+			if c.want == http.StatusOK && (fc.gotTenant != "00000000-0000-0000-0000-000000000011" || fc.gotActor.Identifier != "owner@example.com") {
+				t.Fatalf("tenant=%q actor=%+v", fc.gotTenant, fc.gotActor)
+			}
+		})
+	}
+}
+
+func TestCommandRoutesAbsentWithoutStore(t *testing.T) {
+	secret, _ := auth.NewTOTPSecret()
+	h := New(Options{Auth: newFakeAuth(t, testPassword, secret, "owner"), Devices: &fakeReader{}, Now: time.Now})
+	// Without a command store the route is not mounted at all: 404, not 401.
+	if rr := doCmd(h, nil, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), body: "{}", key: "k"}); rr.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 when no command store is wired", rr.Code)
+	}
+}

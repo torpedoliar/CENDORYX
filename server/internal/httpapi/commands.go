@@ -1,0 +1,220 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/store"
+)
+
+// IdempotencyKeyHeader names the client-chosen key that makes a dispatch safe to retry.
+const IdempotencyKeyHeader = "Idempotency-Key"
+
+// maxCommandBody bounds the dispatch body: 500 characters of text is at most 2000 bytes in
+// UTF-8, plus a little JSON around it.
+const maxCommandBody = 8 << 10
+
+func registerCommandRoutes(mux *http.ServeMux, opts Options) {
+	if opts.Commands == nil || opts.Auth == nil {
+		return
+	}
+	const reason = "role cannot send device commands"
+	mux.Handle("GET /v1/devices/{id}/commands", requireCap(opts, auth.CapDevicesRead, "role cannot read devices", func(w http.ResponseWriter, r *http.Request, s store.Session) {
+		handleListCommands(w, r, opts, s.TenantID)
+	}))
+	// The origin guard sits in front of the session so a cross-site request is dropped
+	// before any credentialed work happens (ADR 0024).
+	mux.Handle("POST /v1/devices/{id}/commands", requireWriteOrigin(requireCap(opts, auth.CapDevicesCommand, reason, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+		handleDispatchCommand(w, r, opts, s)
+	}), opts))
+	mux.Handle("POST /v1/commands/{id}/cancel", requireWriteOrigin(requireCap(opts, auth.CapDevicesCommand, reason, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+		handleCancelCommand(w, r, opts, s)
+	}), opts))
+}
+
+type commandDTO struct {
+	ID                  string         `json:"id"`
+	DeviceID            string         `json:"device_id"`
+	Type                string         `json:"type"`
+	Payload             map[string]any `json:"payload"`
+	Status              string         `json:"status"`
+	IdempotencyKey      string         `json:"idempotency_key"`
+	CreatedAt           string         `json:"created_at"`
+	ExpiresAt           string         `json:"expires_at"`
+	SentAt              *string        `json:"sent_at,omitempty"`
+	AcknowledgedAt      *string        `json:"acknowledged_at,omitempty"`
+	FinishedAt          *string        `json:"finished_at,omitempty"`
+	CancelledAt         *string        `json:"cancelled_at,omitempty"`
+	FailureReason       *string        `json:"failure_reason,omitempty"`
+	CreatedByType       string         `json:"created_by_type"`
+	CreatedByIdentifier string         `json:"created_by"`
+}
+
+type listCommandsResponse struct {
+	Commands      []commandDTO `json:"commands"`
+	NextPageToken string       `json:"next_page_token"`
+}
+
+type dispatchCommandRequest struct {
+	Type    string `json:"type"`
+	Text    string `json:"text"`
+	Confirm string `json:"confirm"`
+}
+
+func fmtTime(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	s := t.UTC().Format(time.RFC3339)
+	return &s
+}
+
+func toCommandDTO(c store.Command) commandDTO {
+	payload := c.Payload
+	if payload == nil {
+		payload = map[string]any{}
+	}
+	return commandDTO{
+		ID: c.ID, DeviceID: c.DeviceID, Type: c.Type, Payload: payload, Status: c.Status,
+		IdempotencyKey: c.IdempotencyKey,
+		CreatedAt:      c.CreatedAt.UTC().Format(time.RFC3339),
+		ExpiresAt:      c.ExpiresAt.UTC().Format(time.RFC3339),
+		SentAt:         fmtTime(c.SentAt), AcknowledgedAt: fmtTime(c.AcknowledgedAt),
+		FinishedAt: fmtTime(c.FinishedAt), CancelledAt: fmtTime(c.CancelledAt),
+		FailureReason: c.FailureReason, CreatedByType: c.CreatedByType, CreatedByIdentifier: c.CreatedByIdentifier,
+	}
+}
+
+func invalid(w http.ResponseWriter, reason string) {
+	writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: reason})
+}
+
+func deviceNotFound(w http.ResponseWriter) {
+	writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "device not found"})
+}
+
+// handleDispatchCommand queues one command. 201 for a new command, 200 when the
+// Idempotency-Key replays an earlier identical request (the original is returned).
+func handleDispatchCommand(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
+	deviceID := r.PathValue("id")
+	if !ids.IsUUID(deviceID) {
+		deviceNotFound(w)
+		return
+	}
+	key := r.Header.Get(IdempotencyKeyHeader)
+	if key == "" {
+		invalid(w, "Idempotency-Key header is required")
+		return
+	}
+	if !store.ValidIdempotencyKey(key) {
+		invalid(w, "Idempotency-Key must be 1-128 visible ASCII characters")
+		return
+	}
+	var req dispatchCommandRequest
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxCommandBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		invalid(w, "body must be JSON with type and, depending on it, text or confirm")
+		return
+	}
+	if dec.More() {
+		invalid(w, "body must be a single JSON object")
+		return
+	}
+	in := store.CommandInput{Text: req.Text, Confirm: req.Confirm}
+	// Validate before touching the database so a malformed request costs nothing.
+	if _, err := store.ValidateCommand(req.Type, in); err != nil {
+		var ve *store.CommandValidationError
+		if errors.As(err, &ve) {
+			invalid(w, ve.Reason)
+			return
+		}
+		writeStoreError(w, "validate command", err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	actor := store.AuditActor{Kind: "admin", Identifier: s.Email, ID: s.AdminID}
+	cmd, created, err := opts.Commands.DispatchCommand(ctx, s.TenantID, deviceID, req.Type, in, key, actor, opts.Now())
+	if err != nil {
+		var ve *store.CommandValidationError
+		switch {
+		case errors.As(err, &ve):
+			invalid(w, ve.Reason)
+		case errors.Is(err, store.ErrDeviceNotFound):
+			deviceNotFound(w)
+		case errors.Is(err, store.ErrWipeConfirmMismatch):
+			invalid(w, "confirm must equal the device serial number or id")
+		case errors.Is(err, store.ErrIdempotencyKeyReused):
+			writeJSON(w, http.StatusConflict, statusResponse{Status: "conflict", Reason: "Idempotency-Key was already used for a different command on this device"})
+		default:
+			writeStoreError(w, "dispatch command", err)
+		}
+		return
+	}
+	code := http.StatusCreated
+	if !created {
+		code = http.StatusOK
+	}
+	writeJSON(w, code, toCommandDTO(cmd))
+}
+
+func handleListCommands(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
+	deviceID := r.PathValue("id")
+	if !ids.IsUUID(deviceID) {
+		deviceNotFound(w)
+		return
+	}
+	q := r.URL.Query()
+	pageSize, err := parsePageSize(q.Get("page_size"))
+	if err != nil {
+		invalid(w, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	page, err := opts.Commands.ListCommands(ctx, tenantID, deviceID, pageSize, q.Get("page_token"))
+	if err != nil {
+		if errors.Is(err, store.ErrDeviceNotFound) {
+			deviceNotFound(w)
+			return
+		}
+		writeStoreError(w, "list commands", err)
+		return
+	}
+	out := listCommandsResponse{Commands: make([]commandDTO, 0, len(page.Commands)), NextPageToken: page.NextToken}
+	for _, c := range page.Commands {
+		out.Commands = append(out.Commands, toCommandDTO(c))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func handleCancelCommand(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
+	id := strings.TrimSpace(r.PathValue("id"))
+	if !ids.IsUUID(id) {
+		writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "command not found"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	cmd, err := opts.Commands.CancelCommand(ctx, s.TenantID, id, store.AuditActor{Kind: "admin", Identifier: s.Email, ID: s.AdminID}, opts.Now())
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrCommandNotFound):
+			writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "command not found"})
+		case errors.Is(err, store.ErrCommandNotCancellable):
+			writeJSON(w, http.StatusConflict, statusResponse{Status: "conflict", Reason: "only a queued command can be cancelled"})
+		default:
+			writeStoreError(w, "cancel command", err)
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, toCommandDTO(cmd))
+}
