@@ -30,4 +30,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.admin_session TO cendoryx_app;
 -- Sign-in throttling (migrations/0003_login_throttle.sql): read and rewrite one row
 -- per attempt. DELETE removes the row on a successful sign-in and on the stale sweep.
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.login_throttle TO cendoryx_app;
+-- Device commands (migrations/0006_device_command.sql, ADR 0028): dispatch inserts, cancel
+-- updates queued -> cancelled. No DELETE: a command, like its audit row, is history.
+GRANT SELECT, INSERT, UPDATE ON public.command TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
