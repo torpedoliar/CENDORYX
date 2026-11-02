@@ -17,6 +17,13 @@ The Go process exposes **operational endpoints**, an optional **authenticated re
 | `GET /v1/alerts/{id}` | cookie | One alert. |
 | `POST /v1/alerts/{id}/acknowledge` | cookie | The first write: `open` → `acknowledged`, idempotent, `409` once resolved. Guarded by the origin check (ADR 0024). |
 | `GET /v1/audit-events` | cookie | The tenant's audit trail, newest first; `audit.read` (owner/admin only); paginated. |
+| `GET /v1/policies` | cookie | The tenant's policies with `revision`, `published_version`, `has_draft`; `devices.read`; paginated. |
+| `GET /v1/policies/{id}` | cookie | One policy with its versions, newest first; `devices.read`. |
+| `PUT /v1/policies/{id}/draft` | cookie | Body `{"revision", "rules": {..}}`; `policies.write`. Stale revision `409`. Audited `policy.draft_save` (ADR 0029). |
+| `POST /v1/policies/{id}/publish` | cookie | Body `{"revision"}`; `policies.publish`. Draft becomes an immutable version; `409` when stale or no draft. Audited `policy.publish`. |
+| `POST /v1/enrollment-tokens` | cookie | Body `{"group_id", "ttl_seconds"?, "max_uses"?}` (24h / 1 use default, max 7 days); `enrollment.issue`. `201` returns the raw `token` **once**; only its SHA-256 is stored. Audited `enrollment.issue`. |
+| `GET /v1/enrollment-tokens` | cookie | Tokens with derived `status`; never the raw token or hash; `enrollment.issue`; paginated. |
+| `POST /v1/enrollment-tokens/{id}/revoke` | cookie | Final and idempotent; `enrollment.issue`. Audited `enrollment.revoke`. |
 | `GET /v1/devices` | demo | Only in demo mode (below): unauthenticated, loopback, tenant from config. |
 
 ## Authenticated read API (preferred)
