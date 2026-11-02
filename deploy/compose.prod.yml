@@ -1,0 +1,80 @@
+# Production-shaped single-host deployment (ADR 0027).
+#   cp deploy/.env.example deploy/.env   # then fill in real secrets
+#   docker compose -f deploy/compose.prod.yml up -d --build
+# Not covered here: TLS termination, a secrets manager, more than one API replica.
+name: cendoryx
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cendoryx
+      POSTGRES_USER: cendoryx_migrator
+      # No default: compose refuses to start when the variable is missing or empty.
+      POSTGRES_PASSWORD: ${CENDORYX_MIGRATOR_DB_PASSWORD:?set CENDORYX_MIGRATOR_DB_PASSWORD in deploy/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    # No published port: only services on this compose network reach the database.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cendoryx_migrator -d cendoryx"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  # One-shot: applies pending migrations, then the least-privilege runtime role, then
+  # sets that role's password from the environment. Safe to re-run on every deploy.
+  migrate:
+    image: postgres:16
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: cendoryx_migrator
+      PGDATABASE: cendoryx
+      PGPASSWORD: ${CENDORYX_MIGRATOR_DB_PASSWORD:?set CENDORYX_MIGRATOR_DB_PASSWORD in deploy/.env}
+      CENDORYX_APP_DB_PASSWORD: ${CENDORYX_APP_DB_PASSWORD:?set CENDORYX_APP_DB_PASSWORD in deploy/.env}
+    volumes:
+      - ../server/migrations:/cendoryx/migrations:ro
+      - ../server/dev/app-role.sql:/cendoryx/app-role.sql:ro
+      - ./migrate.sh:/cendoryx/migrate.sh:ro
+    entrypoint: ["bash", "/cendoryx/migrate.sh"]
+
+  api:
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+    image: cendoryx-api:${CENDORYX_IMAGE_TAG:-local}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      CENDORYX_AUTH_ENABLED: "1"
+      CENDORYX_LISTEN_ADDR: 0.0.0.0:8080
+      # The API always connects as cendoryx_app (NOBYPASSRLS), never as the migrator.
+      # The password must be URL-safe (the example generates hex).
+      CENDORYX_DATABASE_URL: postgres://cendoryx_app:${CENDORYX_APP_DB_PASSWORD:?set CENDORYX_APP_DB_PASSWORD in deploy/.env}@postgres:5432/cendoryx?sslmode=disable
+      CENDORYX_ALLOWED_ORIGINS: ${CENDORYX_ALLOWED_ORIGINS:-}
+      CENDORYX_TRUST_PROXY: ${CENDORYX_TRUST_PROXY:-0}
+      CENDORYX_SESSION_HOURS: ${CENDORYX_SESSION_HOURS:-8}
+    # Loopback only: a TLS-terminating reverse proxy on the host fronts the API.
+    ports:
+      - "127.0.0.1:${CENDORYX_API_PORT:-8080}:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+
+volumes:
+  pgdata:

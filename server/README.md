@@ -148,6 +148,24 @@ Every response carries `X-Cendoryx-Mode: demo-unauthenticated`. CORS is limited 
 
 UUIDs are case-insensitive; values are normalised before querying.
 
+## Deployment (container)
+
+`server/Dockerfile` builds static `cendoryx` and `cendoryx-admin` binaries into a non-root (`10001`) Alpine image that listens on `0.0.0.0:8080` and probes `/healthz`. `deploy/compose.prod.yml` runs PostgreSQL 16 (named volume, no published port), a one-shot `migrate` job and the API as `cendoryx_app`:
+
+```powershell
+Copy-Item ../deploy/.env.example ../deploy/.env      # then replace every value; nothing has a default
+docker compose --env-file ../deploy/.env -f ../deploy/compose.prod.yml up -d --build
+pwsh -File ../deploy/backup.ps1                      # or deploy/backup.sh; restore steps are in the script header
+```
+
+| Variable | Meaning |
+|---|---|
+| `CENDORYX_MIGRATOR_DB_PASSWORD` | Superuser password; used by `migrate`, backups and the recovery CLI only. |
+| `CENDORYX_APP_DB_PASSWORD` | Password `migrate` sets on `cendoryx_app` (URL-safe). Change it and re-run `migrate` to rotate. |
+| `CENDORYX_API_PORT` | Host port, bound to `127.0.0.1` only. |
+
+`migrate` records applied files in `cendoryx_deploy.applied_migration` and is safe to re-run. The API serves plain HTTP: put a TLS-terminating proxy in front, and enable `CENDORYX_TRUST_PROXY` only if it overwrites `X-Forwarded-For`. CI (`.github/workflows/ci.yml`) applies every migration plus `dev/app-role.sql` to a fresh PostgreSQL 16 and runs `go vet` and `go test ./... -count=1` as `cendoryx_app`. Gaps (TLS, secrets manager, multi-replica): [ADR 0027](../docs/decisions/0027-ci-and-deployment.md).
+
 ## Tests
 ```powershell
 go test ./...                       # unit tests, hermetic
