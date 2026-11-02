@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -21,7 +22,10 @@ func TestPublishedPolicyForGroup(t *testing.T) {
 		if err := json.Unmarshal(pol.Rules, &m); err != nil {
 			t.Fatalf("rules are not a JSON object: %v (%s)", err, pol.Rules)
 		}
-		if got, ok := m[wantKey]; !ok || got != wantValue {
+		// Deep-compare on purpose: a rule value can be a JSON object, and comparing
+		// interfaces that hold maps at runtime panics instead of failing the test.
+		got, ok := m[wantKey]
+		if !ok || !reflect.DeepEqual(got, wantValue) {
 			t.Fatalf("rules = %v, want %s = %v", m, wantKey, wantValue)
 		}
 	}
