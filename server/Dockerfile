@@ -1,0 +1,34 @@
+# syntax=docker/dockerfile:1
+# Production image for the Cendoryx API (ADR 0027).
+# Build context is server/:  docker build -t cendoryx-api server
+
+ARG GO_VERSION=1.26
+
+FROM golang:${GO_VERSION}-alpine AS build
+WORKDIR /src
+# Dependencies first so the module cache survives source-only changes.
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+# Static, reproducible binaries: no cgo, no local paths, no debug tables.
+ENV CGO_ENABLED=0 GOOS=linux
+RUN go build -trimpath -ldflags="-s -w" -o /out/cendoryx ./cmd/cendoryx \
+ && go build -trimpath -ldflags="-s -w" -o /out/cendoryx-admin ./cmd/admin
+
+# Alpine instead of distroless: busybox wget gives the container a /healthz probe
+# without adding a health subcommand to the binary. Nothing else is installed.
+FROM alpine:3.22
+RUN apk add --no-cache ca-certificates tzdata \
+ && addgroup -S -g 10001 cendoryx \
+ && adduser -S -D -H -u 10001 -G cendoryx -s /sbin/nologin cendoryx
+COPY --from=build /out/cendoryx /out/cendoryx-admin /usr/local/bin/
+USER 10001:10001
+# The process defaults to 127.0.0.1:8080, unreachable from outside the container.
+ENV CENDORYX_LISTEN_ADDR=0.0.0.0:8080
+EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
+# CMD (not ENTRYPOINT) so the recovery CLI runs from the same image:
+#   docker compose run --rm api cendoryx-admin list
+CMD ["cendoryx"]
