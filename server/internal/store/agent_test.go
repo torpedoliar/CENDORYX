@@ -2,9 +2,11 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -153,8 +155,16 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 		if d.PolicyApplyState == nil || *d.PolicyApplyState != "applied" {
 			t.Fatalf("policy_apply_state=%v, want applied", d.PolicyApplyState)
 		}
-		if string(d.PolicyApplyDetail) != detail {
-			t.Fatalf("policy_apply_detail=%s, want it verbatim", d.PolicyApplyDetail)
+		// jsonb normalises whitespace, so compare the shape, not the exact text.
+		var got, want any
+		if err := json.Unmarshal(d.PolicyApplyDetail, &got); err != nil {
+			t.Fatalf("policy_apply_detail is not JSON: %v", err)
+		}
+		if err := json.Unmarshal([]byte(detail), &want); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("policy_apply_detail=%s, want the reported outcomes", d.PolicyApplyDetail)
 		}
 
 		// A later heartbeat that reports none of it must not erase the report.

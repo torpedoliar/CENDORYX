@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -166,7 +167,13 @@ func TestPolicyDraftPublishAndIsolation(t *testing.T) {
 		t.Fatalf("after publish = %+v", d.Policy)
 	}
 	v1 := d.Versions[0]
-	if v1.State != "published" || v1.PublishedAt == nil || string(v1.Rules) != `{"camera":{"disabled":false}}` {
+	// jsonb normalises whitespace, so compare the parsed rules, not the exact text.
+	var rules map[string]any
+	if err := json.Unmarshal(v1.Rules, &rules); err != nil {
+		t.Fatalf("published rules are not JSON: %v (%s)", err, v1.Rules)
+	}
+	camera, ok := rules["camera"].(map[string]any)
+	if v1.State != "published" || v1.PublishedAt == nil || !ok || camera["disabled"] != false {
 		t.Fatalf("published version = %+v rules=%s", v1, v1.Rules)
 	}
 	if got := f.auditCount(t, "policy.publish", "version_id", v1.ID); got != 1 {
