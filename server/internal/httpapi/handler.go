@@ -126,11 +126,9 @@ func New(opts Options) http.Handler {
 		registerAuditRoutes,
 		registerTaxonomyRoutes,
 		registerDeviceRoutes,
-<<<<<<< HEAD
 		registerCommandRoutes,
-=======
-		registerPolicyRoutes, registerEnrollmentRoutes,
->>>>>>> ws/c-policy
+		registerPolicyRoutes,
+		registerEnrollmentRoutes,
 	} {
 		register(mux, opts)
 	}
@@ -287,13 +285,8 @@ func withCORS(next http.Handler, opts Options) http.Handler {
 		h.Set("Vary", "Origin")
 		if credentials {
 			h.Set("Access-Control-Allow-Credentials", "true")
-<<<<<<< HEAD
-			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			h.Set("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key")
-=======
 			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
-			h.Set("Access-Control-Allow-Headers", "Content-Type")
->>>>>>> ws/c-policy
+			h.Set("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

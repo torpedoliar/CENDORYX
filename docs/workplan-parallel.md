@@ -41,6 +41,18 @@ Disusun 2026-11-02. Tujuan: menjalankan beberapa aliran kerja sekaligus, bukan s
 
 A, D, F benar-benar independen. B dan C hanya bersinggungan di titik ekstensi Gelombang 0.
 
+## Status Gelombang 1 (2026-11-02) — selesai, terverifikasi
+
+| Aliran | Branch | Hasil |
+|---|---|---|
+| A · Platform | `ws/a-platform` | CI GitHub Actions (server+Postgres, web, proto), Dockerfile multi-stage (12 MB, non-root), compose produksi + migrate job + backup. **CI hijau di GitHub pada percobaan pertama** (139 s). |
+| B · Perintah | `ws/b-commands` | Migrasi 0006, dispatch idempoten + audit, wipe dengan konfirmasi server, cancel. |
+| C · Policy & enrollment | `ws/c-policy` | Migrasi 0007, publish revisi immutable (trigger), token sekali pakai (hanya hash), redeem atomik. |
+| D · Android | `ws/d-android` | Kerangka Kotlin Device Owner, provisioning QR, klien enrollment, 18 tes JVM; `assembleDebug` + `lint` lulus. |
+| F · Protokol | `ws/f-protocol` | ADR 0031/0032 + katalog pesan v1 + proto `cendoryx.agent.v1`; `buf lint/build/breaking` lulus. |
+
+Konflik merge (5 file) semuanya "keep both" dan sudah diselesaikan. Setelah merge: `go vet` bersih, seluruh paket + tes integrasi PostgreSQL lulus, paritas i18n 1.171 kunci.
+
 ## Gelombang 2 — Menyambung (±1–2 minggu)
 
 | Aliran | Isi | Bergantung pada |

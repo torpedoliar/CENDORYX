@@ -30,6 +30,7 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0026: Membaca jejak audit lewat API — SELECT untuk role runtime](0026-audit-read-endpoint.md)
 - [ADR 0027: CI di GitHub Actions dan deployment single-host berbentuk produksi](0027-ci-and-deployment.md)
 - [ADR 0028: Perintah perangkat — dispatch, idempotensi, dan pengaman wipe](0028-device-commands.md)
+- [ADR 0029: Policy publish dan token enrollment sekali pakai](0029-policy-publish-and-enrollment.md)
 - [ADR 0030: Kerangka agent Android dan jalur provisioning Device Owner](0030-android-agent-skeleton.md)
 - [ADR 0031: Transport agent — HTTPS + mTLS dengan long-poll, MQTT menyusul](0031-agent-protocol.md)
 - [ADR 0032: Identitas perangkat — kunci di Keystore, sertifikat klien, pinning](0032-device-identity.md)
