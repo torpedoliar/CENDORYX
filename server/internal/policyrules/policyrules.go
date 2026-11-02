@@ -1,0 +1,248 @@
+// Package policyrules is the single source of truth for the rule shapes a policy version
+// may carry (ADR 0041). Every rule here maps to a Device Owner API the Android agent
+// really calls; a rule without a concrete enforcement path must not enter the schema, so
+// the dashboard never offers a switch that silently does nothing.
+//
+// Supported rules:
+//
+//	"kiosk":    {"allowlist": ["com.example.app"]}   lock task packages; [] clears kiosk
+//	"camera":   {"disabled": true}
+//	"password": {"quality": "numeric", "min_length": 8}
+//	"install":  {"unknown_sources_blocked": true}
+//
+// Unknown rules are rejected with a message naming them. The agent separately treats a
+// rule it cannot interpret as unsupported (agent-v1 §11), which is the forward-compat
+// half; this validator is the authoring-time half.
+package policyrules
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"sort"
+)
+
+// Bounds keep a rule set small enough that the agent can echo every apply result back in
+// one heartbeat, and free of accidental resource use.
+const (
+	MaxKioskPackages   = 50
+	MaxPackageLength   = 200
+	MinPasswordLength  = 1
+	MaxPasswordLength  = 64
+	MaxPasswordQuality = "complex"
+)
+
+// passwordQualities maps the schema's quality names to their meaning. The names are the
+// dashboard's vocabulary; the Android layer translates them to DevicePolicyManager
+// constants one-to-one.
+var passwordQualities = map[string]bool{
+	"none":         true,
+	"something":    true,
+	"numeric":      true,
+	"alphabetic":   true,
+	"alphanumeric": true,
+	"complex":      true,
+}
+
+// Validate accepts only a JSON object whose keys and values match the supported rule set.
+// The returned error names the first offending rule so an editor can fix exactly that.
+func Validate(rules []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(rules))
+	var obj map[string]json.RawMessage
+	if err := dec.Decode(&obj); err != nil {
+		return fmt.Errorf("rules must be a single JSON object")
+	}
+	if dec.More() {
+		return fmt.Errorf("rules must be a single JSON object")
+	}
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		var err error
+		switch k {
+		case "camera":
+			err = validateCamera(obj[k])
+		case "install":
+			err = validateInstall(obj[k])
+		case "kiosk":
+			err = validateKiosk(obj[k])
+		case "password":
+			err = validatePassword(obj[k])
+		default:
+			return fmt.Errorf("unknown rule %q (supported: camera, install, kiosk, password)", k)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func object(raw json.RawMessage) (map[string]json.RawMessage, error) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return nil, fmt.Errorf("must be a JSON object")
+	}
+	return obj, nil
+}
+
+func checkKeys(obj map[string]json.RawMessage, allowed ...string) error {
+	for k := range obj {
+		ok := false
+		for _, a := range allowed {
+			if k == a {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return fmt.Errorf("unknown field %q", k)
+		}
+	}
+	return nil
+}
+
+func validateCamera(raw json.RawMessage) error {
+	obj, err := object(raw)
+	if err != nil {
+		return fmt.Errorf("camera %w", err)
+	}
+	if err := checkKeys(obj, "disabled"); err != nil {
+		return fmt.Errorf("camera %w", err)
+	}
+	var disabled bool
+	if err := json.Unmarshal(obj["disabled"], &disabled); err != nil {
+		return fmt.Errorf("camera disabled must be true or false")
+	}
+	return nil
+}
+
+func validateInstall(raw json.RawMessage) error {
+	obj, err := object(raw)
+	if err != nil {
+		return fmt.Errorf("install %w", err)
+	}
+	if err := checkKeys(obj, "unknown_sources_blocked"); err != nil {
+		return fmt.Errorf("install %w", err)
+	}
+	var blocked bool
+	if err := json.Unmarshal(obj["unknown_sources_blocked"], &blocked); err != nil {
+		return fmt.Errorf("install unknown_sources_blocked must be true or false")
+	}
+	return nil
+}
+
+func validateKiosk(raw json.RawMessage) error {
+	obj, err := object(raw)
+	if err != nil {
+		return fmt.Errorf("kiosk %w", err)
+	}
+	if err := checkKeys(obj, "allowlist"); err != nil {
+		return fmt.Errorf("kiosk %w", err)
+	}
+	rawList, ok := obj["allowlist"]
+	if !ok {
+		return fmt.Errorf("kiosk allowlist is required (an empty array clears the kiosk)")
+	}
+	var pkgs []string
+	if err := json.Unmarshal(rawList, &pkgs); err != nil {
+		return fmt.Errorf("kiosk allowlist must be an array of package names")
+	}
+	if len(pkgs) > MaxKioskPackages {
+		return fmt.Errorf("kiosk allowlist must hold at most %d packages", MaxKioskPackages)
+	}
+	seen := make(map[string]bool, len(pkgs))
+	for _, p := range pkgs {
+		if !validPackageName(p) {
+			return fmt.Errorf("kiosk allowlist entry %q is not a valid package name", p)
+		}
+		if seen[p] {
+			return fmt.Errorf("kiosk allowlist repeats %q", p)
+		}
+		seen[p] = true
+	}
+	return nil
+}
+
+func validatePassword(raw json.RawMessage) error {
+	obj, err := object(raw)
+	if err != nil {
+		return fmt.Errorf("password %w", err)
+	}
+	if err := checkKeys(obj, "min_length", "quality"); err != nil {
+		return fmt.Errorf("password %w", err)
+	}
+	rawQuality, ok := obj["quality"]
+	if !ok {
+		return fmt.Errorf("password quality is required")
+	}
+	var quality string
+	if err := json.Unmarshal(rawQuality, &quality); err != nil {
+		return fmt.Errorf("password quality must be one of none, something, numeric, alphabetic, alphanumeric, complex")
+	}
+	if !passwordQualities[quality] {
+		return fmt.Errorf("password quality must be one of none, something, numeric, alphabetic, alphanumeric, complex")
+	}
+	length := 0
+	if rawLen, ok := obj["min_length"]; ok {
+		n, err := jsonNumber(rawLen)
+		if err != nil {
+			return fmt.Errorf("password min_length must be an integer between %d and %d", MinPasswordLength, MaxPasswordLength)
+		}
+		length = n
+		if length < MinPasswordLength || length > MaxPasswordLength {
+			return fmt.Errorf("password min_length must be an integer between %d and %d", MinPasswordLength, MaxPasswordLength)
+		}
+	}
+	if quality == "none" && length != 0 {
+		return fmt.Errorf("password min_length needs a quality other than none")
+	}
+	return nil
+}
+
+// jsonNumber reads a JSON number that must be an integer; "8", not 8.0, "8" or true.
+func jsonNumber(raw json.RawMessage) (int, error) {
+	if len(raw) == 0 || (raw[0] != '-' && (raw[0] < '0' || raw[0] > '9')) {
+		return 0, fmt.Errorf("not a JSON number")
+	}
+	var n json.Number
+	if err := json.Unmarshal(raw, &n); err != nil {
+		return 0, err
+	}
+	i, err := n.Int64()
+	if err != nil {
+		return 0, err
+	}
+	return int(i), nil
+}
+
+// validPackageName mirrors what an Android applicationId can look like: dot-separated
+// labels of letters, digits and underscores, starting with a letter. setLockTaskPackages
+// accepts anything, so this check is about catching editor typos, not platform rules.
+func validPackageName(p string) bool {
+	if p == "" || len(p) > MaxPackageLength {
+		return false
+	}
+	start := true
+	for _, r := range p {
+		switch {
+		case r == '.':
+			if start {
+				return false
+			}
+			start = true
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z':
+			start = false
+		case r >= '0' && r <= '9', r == '_':
+			if start {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return !start
+}

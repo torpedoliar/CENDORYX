@@ -1,0 +1,173 @@
+package id.cendoryx.agent.core
+
+/**
+ * The policy rules this agent can actually enforce as Device Owner (ADR 0041). Parsing is
+ * pure Kotlin so every shape decision is asserted on the JVM; the Android layer only turns
+ * a parsed [PolicyRule] into a DevicePolicyManager call.
+ *
+ * A rule the schema knows but whose payload is wrong, or a rule the schema does not know
+ * at all, becomes [ParsedRules.Unsupported]: it is reported to the server as `unsupported`
+ * instead of being executed half-way or crashing the sync pass (agent-v1 §11).
+ */
+object PolicyRuleNames {
+    const val CAMERA = "camera"
+    const val INSTALL = "install"
+    const val KIOSK = "kiosk"
+    const val PASSWORD = "password"
+
+    val ALL = listOf(CAMERA, INSTALL, KIOSK, PASSWORD)
+}
+
+/** `kiosk`: lock task packages. An empty allowlist clears the kiosk. */
+data class KioskRule(val allowlist: List<String>) : PolicyRule() {
+    override val name: String get() = PolicyRuleNames.KIOSK
+}
+
+/** `camera`: whether the camera is disabled device-wide. */
+data class CameraRule(val disabled: Boolean) : PolicyRule() {
+    override val name: String get() = PolicyRuleNames.CAMERA
+}
+
+/** `install`: whether installs from unknown sources are blocked. */
+data class InstallRule(val unknownSourcesBlocked: Boolean) : PolicyRule() {
+    override val name: String get() = PolicyRuleNames.INSTALL
+}
+
+/**
+ * `password`: minimum quality and optional minimum length. Quality names are the schema's
+ * vocabulary; [AndroidPolicyApplier] maps them one-to-one onto DevicePolicyManager constants.
+ */
+data class PasswordRule(val quality: String, val minLength: Int?) : PolicyRule() {
+    override val name: String get() = PolicyRuleNames.PASSWORD
+
+    companion object {
+        val QUALITIES = linkedSetOf("none", "something", "numeric", "alphabetic", "alphanumeric", "complex")
+    }
+}
+
+sealed class PolicyRule {
+    abstract val name: String
+}
+
+/** One rule from a published policy that this agent will not even try to enforce. */
+data class UnsupportedRule(val rule: String, val reason: String)
+
+/** The outcome of parsing one published policy's rules. */
+data class ParsedRules(
+    val rules: List<PolicyRule>,
+    val unsupported: List<UnsupportedRule>,
+) {
+    val complete: Boolean get() = unsupported.isEmpty()
+}
+
+object PolicyRules {
+    private const val MAX_RULES = 32
+    private const val MAX_ALLOWLIST = 50
+    private const val MAX_MIN_LENGTH = 64
+
+    /**
+     * Parses the wire `rules` object into enforceable rules. Unknown names and malformed
+     * payloads never throw: they become [UnsupportedRule] entries so the server hears that
+     * this agent cannot apply them.
+     */
+    fun parse(rules: Map<String, Any?>): ParsedRules {
+        val parsed = ArrayList<PolicyRule>(rules.size)
+        val unsupported = ArrayList<UnsupportedRule>()
+        for ((key, value) in rules) {
+            if (parsed.size + unsupported.size >= MAX_RULES) {
+                unsupported.add(UnsupportedRule(key.take(64), "too many rules to apply"))
+                continue
+            }
+            when (key) {
+                PolicyRuleNames.CAMERA -> parseSimple(value, key, "disabled", unsupported) { disabled ->
+                    CameraRule(disabled)
+                }?.let { parsed.add(it) }
+                PolicyRuleNames.INSTALL -> parseSimple(value, key, "unknown_sources_blocked", unsupported) { blocked ->
+                    InstallRule(blocked)
+                }?.let { parsed.add(it) }
+                PolicyRuleNames.KIOSK -> parseKiosk(value, key, unsupported)?.let { parsed.add(it) }
+                PolicyRuleNames.PASSWORD -> parsePassword(value, key, unsupported)?.let { parsed.add(it) }
+                else -> unsupported.add(UnsupportedRule(key, "unknown rule"))
+            }
+        }
+        return ParsedRules(parsed, unsupported)
+    }
+
+    private inline fun parseSimple(
+        value: Any?,
+        key: String,
+        field: String,
+        unsupported: MutableList<UnsupportedRule>,
+        build: (Boolean) -> PolicyRule,
+    ): PolicyRule? {
+        val obj = value as? Map<*, *> ?: run {
+            unsupported.add(UnsupportedRule(key, "not an object"))
+            return null
+        }
+        val flag = obj[field] as? Boolean ?: run {
+            unsupported.add(UnsupportedRule(key, field + " must be true or false"))
+            return null
+        }
+        return build(flag)
+    }
+
+    private fun parseKiosk(value: Any?, key: String, unsupported: MutableList<UnsupportedRule>): PolicyRule? {
+        val obj = value as? Map<*, *> ?: run {
+            unsupported.add(UnsupportedRule(key, "not an object"))
+            return null
+        }
+        val raw = obj["allowlist"] as? List<*> ?: run {
+            unsupported.add(UnsupportedRule(key, "allowlist must be an array"))
+            return null
+        }
+        if (raw.size > MAX_ALLOWLIST) {
+            unsupported.add(UnsupportedRule(key, "allowlist holds more than " + MAX_ALLOWLIST + " packages"))
+            return null
+        }
+        val packages = ArrayList<String>(raw.size)
+        for (item in raw) {
+            val p = item as? String
+            if (p.isNullOrBlank()) {
+                unsupported.add(UnsupportedRule(key, "allowlist entry is not a package name"))
+                return null
+            }
+            packages.add(p)
+        }
+        return KioskRule(packages)
+    }
+
+    private fun parsePassword(value: Any?, key: String, unsupported: MutableList<UnsupportedRule>): PolicyRule? {
+        val obj = value as? Map<*, *> ?: run {
+            unsupported.add(UnsupportedRule(key, "not an object"))
+            return null
+        }
+        val quality = obj["quality"] as? String
+        if (quality == null || quality !in PasswordRule.QUALITIES) {
+            unsupported.add(UnsupportedRule(key, "quality is missing or unsupported"))
+            return null
+        }
+        var minLength: Int? = null
+        when (val raw = obj["min_length"]) {
+            null -> Unit
+            is Long -> minLength = raw.toInt()
+            is Int -> minLength = raw
+            is Double -> {
+                unsupported.add(UnsupportedRule(key, "min_length must be an integer"))
+                return null
+            }
+            else -> {
+                unsupported.add(UnsupportedRule(key, "min_length must be an integer"))
+                return null
+            }
+        }
+        if (minLength != null && (minLength < 1 || minLength > MAX_MIN_LENGTH)) {
+            unsupported.add(UnsupportedRule(key, "min_length is out of range"))
+            return null
+        }
+        if (quality == "none" && minLength != null) {
+            unsupported.add(UnsupportedRule(key, "min_length needs a quality other than none"))
+            return null
+        }
+        return PasswordRule(quality, minLength)
+    }
+}

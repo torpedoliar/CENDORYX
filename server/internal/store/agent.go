@@ -23,6 +23,13 @@ type Heartbeat struct {
 	AgentVersion     string
 	// PolicyVersionSeen is the latest published revision the agent fetched and retained. This is NOT proof of enforcement (ADR 0038).
 	PolicyVersionSeen *uint64
+	// AppliedPolicyVersion, PolicyApplyState and PolicyApplyDetail are the enforcement
+	// report (ADR 0041): the version whose apply completed, the progress of the newest
+	// seen version, and the per-rule outcomes. AppliedPolicyVersion only ever arrives
+	// after every rule reached a terminal state, per ADR 0038.
+	AppliedPolicyVersion *uint64
+	PolicyApplyState     *string
+	PolicyApplyDetail    *string // a JSON object, stored verbatim into jsonb
 }
 
 // AgentCommand is the agent's view of a queued command.
@@ -78,8 +85,13 @@ func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb 
 			       battery_percent = COALESCE($3, battery_percent),
 			       storage_free_bytes = COALESCE($4, storage_free_bytes),
 			       agent_version = COALESCE(NULLIF($5, ''), agent_version),
-			       policy_version_seen = COALESCE($6, policy_version_seen)
-			 WHERE id = $1`, ids.Normalize(deviceID), now, hb.BatteryPercent, hb.StorageFreeBytes, hb.AgentVersion, hb.PolicyVersionSeen)
+			       policy_version_seen = COALESCE($6, policy_version_seen),
+			       applied_policy_version = COALESCE($7, applied_policy_version),
+			       policy_apply_state = COALESCE($8, policy_apply_state),
+			       policy_apply_detail = COALESCE($9::jsonb, policy_apply_detail)
+			 WHERE id = $1`,
+			ids.Normalize(deviceID), now, hb.BatteryPercent, hb.StorageFreeBytes, hb.AgentVersion, hb.PolicyVersionSeen,
+			hb.AppliedPolicyVersion, hb.PolicyApplyState, hb.PolicyApplyDetail)
 		if err != nil {
 			return fmt.Errorf("record heartbeat: %w", err)
 		}

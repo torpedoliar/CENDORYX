@@ -28,6 +28,16 @@ export type ApiDevice = {
   battery_percent?: number
   agent_version?: string
   policy_version_seen?: number
+  /** Enforcement report (ADR 0041): applied is only set once every rule reached a terminal state. */
+  applied_policy_version?: number
+  policy_apply_state?: "pending" | "applied" | "partial" | string
+  policy_rule_status?: ApiPolicyRuleStatus[]
+}
+
+export type ApiPolicyRuleStatus = {
+  rule: string
+  state: "applied" | "unsupported" | "failed" | string
+  reason?: string
 }
 
 export type ApiDevicesPage = {

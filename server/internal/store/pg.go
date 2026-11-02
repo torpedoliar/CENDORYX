@@ -70,7 +70,8 @@ SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
        d.platform,
        CASE WHEN d.last_seen_at IS NULL OR d.last_seen_at < now() - interval '5 minutes'
             THEN 'offline' ELSE 'online' END AS connection_state,
-       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen
+       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen,
+       d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail
   FROM device d
  WHERE ($1::text = '' OR d.site_id = NULLIF($1, '')::uuid)
    AND ($2::text = '' OR d.group_id = NULLIF($2, '')::uuid)
@@ -96,7 +97,8 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 		for rows.Next() {
 			var d Device
 			if err := rows.Scan(&d.ID, &d.TenantID, &d.SiteID, &d.GroupID, &d.Name, &d.Platform,
-				&d.ConnectionState, &d.LastSeenAt, &d.SerialNumber, &d.BatteryPercent, &d.AgentVersion, &d.PolicyVersionSeen); err != nil {
+				&d.ConnectionState, &d.LastSeenAt, &d.SerialNumber, &d.BatteryPercent, &d.AgentVersion, &d.PolicyVersionSeen,
+				&d.AppliedPolicyVersion, &d.PolicyApplyState, &d.PolicyApplyDetail); err != nil {
 				return err
 			}
 			d.ComplianceState = "unspecified"
@@ -134,10 +136,12 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 		       COALESCE(NULLIF(d.serial_number, ''), d.id::text), d.platform,
 		       CASE WHEN d.last_seen_at IS NULL OR d.last_seen_at < now() - interval '5 minutes'
 		            THEN 'offline' ELSE 'online' END,
-		       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen
+		       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen,
+		       d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail
 		  FROM device d WHERE d.id = $1`, ids.Normalize(deviceID)).
 			Scan(&out.ID, &out.TenantID, &out.SiteID, &out.GroupID, &out.Name, &out.Platform,
-				&out.ConnectionState, &out.LastSeenAt, &out.SerialNumber, &out.BatteryPercent, &out.AgentVersion, &out.PolicyVersionSeen)
+				&out.ConnectionState, &out.LastSeenAt, &out.SerialNumber, &out.BatteryPercent, &out.AgentVersion, &out.PolicyVersionSeen,
+				&out.AppliedPolicyVersion, &out.PolicyApplyState, &out.PolicyApplyDetail)
 	})
 	if errors.Is(err, pgxErrNoRows) {
 		return Device{}, ErrDeviceNotFound

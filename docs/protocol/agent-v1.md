@@ -61,7 +61,7 @@ Urutan saat koneksi pulih (boot, jaringan kembali, setelah sinyal): **Heartbeat 
 | `battery.cycle_count`, `health_percent` | API 34 `EXTRA_CYCLE_COUNT` atau intent OEM Zebra/Honeywell | opsional |
 | `storage.*` | `StatFs`, `ActivityManager.MemoryInfo` | → alasan atensi `STORAGE_LOW` |
 | `network.*` | `ConnectivityManager`, `WifiManager` | SSID/BSSID hanya bila policy mengizinkan (BSSID ≈ lokasi, UU PDP). Butuh izin lokasi untuk SSID pada API 27+ |
-| `policy_version_seen` (implementasi kini) / `applied_policy_version`, `policy_apply_state` (target enforcement) | state lokal agent | → `Device.policy_version_seen` kini; `Device.applied_policy_version` setelah rules benar-benar diterapkan |
+| `policy_version_seen`, `applied_policy_version`, `policy_apply_state`, `policy_rule_status` (ADR 0041) | state lokal agent | → `Device.policy_version_seen` (diterima) dan kolom enforcement (`applied`/`partial` + hasil per rule); applied hanya setelah semua rule berkeadaan terminal |
 | `context.agent.version_code` | `PackageInfo` | → atensi `AGENT_OUTDATED` |
 | `os.*` | `Build`, `Settings.Global` | developer options / ADB → atensi |
 | `outbox_pending_count`, `outbox_oldest_occurred_at` | outbox lokal | dashboard: "N event antre" |
@@ -124,7 +124,7 @@ Transisi hanya maju (queued → sent → acknowledged → succeeded|failed). Lap
 - Satu sumber skema: `AgentPolicy.contents` adalah `cendoryx.v1.PolicyContents` yang sama dengan dashboard.
 - `GetPolicy{known_version}`: bila `known_version == desired_version` → `policy` kosong (murah). Bila berbeda → policy lengkap versi diinginkan (bukan diff — ukuran kecil dan menghindari kesalahan penerapan berantai).
 - Versi diinginkan = versi terbit terbaru group perangkat (ADR 0014). **Tidak ada penurunan versi oleh agent**: agent hanya menerapkan `version > applied`, kecuali server secara eksplisit memindahkan perangkat ke group lain (versi group baru boleh lebih kecil; agent mendeteksi via `group_id` berubah).
-- **Target enforcement (belum diterapkan):** agent kelak menerapkan tiap rule secara atomik/idempoten, mencatat hasil per item, lalu mengirim `applied_policy_version` + `PolicyAppliedEvent`. Implementasi kini hanya mengambil/menyimpan snapshot dan mengirim `policy_version_seen`; jangan menyamakan keduanya.
+- **Enforcement (ADR 0041):** agent menerapkan tiap rule yang didukung skema secara idempoten, mencatat hasil per item (applied/unsupported/failed) tahan-crash, lalu mengirim `applied_policy_version` + `policy_apply_state` + `policy_rule_status` lewat heartbeat. `policy_version_seen` tetap berarti versi yang baru diterima, bukan bukti penerapan. Rule di luar skema dilaporkan `unsupported`, tidak dieksekusi setengah jalan.
 - Policy terakhir **tetap berlaku offline** dan setelah reboot (disimpan terenkripsi lokal).
 
 ## 8. Outbox event

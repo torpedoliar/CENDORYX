@@ -1,13 +1,13 @@
-# Emulator agent loop proof (A/B/C)
+# Emulator agent loop proof (policy enforcement + commands)
 
-Harness: [e2e-emulator.ps1](../../server/dev/e2e-emulator.ps1).
+Harnesses: [e2e-emulator.ps1](../../server/dev/e2e-emulator.ps1) (policy enforcement, lock, message, reboot, idempotency, 401) and [e2e-emulator-wipe.ps1](../../server/dev/e2e-emulator-wipe.ps1) (wipe on a separate AVD).
 
 ## Preconditions
 
-- PostgreSQL dev compose is healthy, schema migrations through `0011_policy_version_seen.sql` and `dev/app-role.sql` are applied.
+- PostgreSQL dev compose is healthy, schema migrations through `0012_policy_apply.sql` and `dev/app-role.sql` are applied.
 - Authenticated API is built from the current checkout and listens on `0.0.0.0:18778`; the AVD accesses it through `10.0.2.2:18778`.
-- The existing `Pixel_9_Pro_XL` AVD (`emulator-5554`) is booted, the debug APK is installed, and `CendoryxAdminReceiver` is Device Owner.
-- The debug-only provisioning receiver is not included in release builds. It injects the same extras consumed by `Provisioning.accept`; it does not replace QR provisioning in production.
+- The `Pixel_9_Pro_XL` AVD (`emulator-5554`) is booted, the current debug APK is installed, and `CendoryxAdminReceiver` is Device Owner (verify with `adb shell dumpsys device_policy` before every run).
+- The debug-only provisioning receiver is not included in release builds. It injects the same extras consumed by `Provisioning.accept` and triggers sync passes; it does not replace QR provisioning in production.
 
 ## Run
 
@@ -17,16 +17,41 @@ From `server/`, execute:
 pwsh -File dev/e2e-emulator.ps1
 ```
 
-The harness creates a temporary group and published version-1 probe policy, issues a single-use enrollment token, injects it through the debug receiver, waits for WorkManager, dispatches a message command, and deletes its temporary server rows and local debug credential in `finally`.
+The harness creates a temporary group and a published version-1 probe policy with schema-valid rules (ADR 0041), issues a single-use enrollment token, injects it through the debug receiver, waits for the WorkManager one-shot, then:
 
-## Verified result
+- waits for the agent to **apply** the policy: `policy_apply_state=applied` and `applied_policy_version=1` land in the DB, and the platform record of "Device policy global restrictions" in `dumpsys user` really shows `no_camera` while v1 is in force;
+- publishes version 2 through the draft/publish API (schema-valid, platform defaults restored) and waits for the agent to converge to `applied_policy_version=2`, with `no_camera` gone from the platform record;
+- rejects an unknown rule (`400`, message names the rule) and shows the device detail distinguishing seen vs applied plus the per-rule report;
+- dispatches `message` and `lock` (both pulled, executed, acked `succeeded`), proves command idempotency at the API (identical replay `200`, same key different payload `409`), and the identical-`401` behaviour for bad agent credentials;
+- dispatches `reboot`, waits through the emulator restart, and polls **past the 5-minute claim lease**: whether the pre-reboot ack landed or not, the command reaches a final status and was dispatched exactly once (the agent re-acks from its ledger instead of rebooting twice — agent-v1 §6).
 
-The successful current-checkout run on 2026-11-02 (about 20:55 Asia/Jakarta) reported 14 checks passed and `failures: 0`. The script then broadcast `DEBUG_RESET`; Postgres checks confirmed zero leftover probe groups, devices, or policies. It reported:
+The password rule stays `numeric` in both versions on this AVD: the dev image carries a lock-screen credential, so the platform refuses to lower the quality below SOMETHING. That refusal is a real `failed` outcome the agent reports honestly (exercised by the JVM tests rather than the e2e); the numeric quality remains set on the dev AVD afterwards — a dev-image trace, not a production device.
 
-- enrollment: passed; agent heartbeat included battery and agent version;
-- policy: the agent fetched and durably retained version `1`, then reported `policy_version_seen=1` (not `applied_policy_version`);
-- single-device detail and tenant-wide command summary: HTTP `200`;
-- message command: pulled, executed, and acknowledged with server status `succeeded`;
-- `failures: 0`.
+The temporary group, policy versions, token, device and its commands/audit rows are deleted in `finally`. Nothing seeded is modified.
 
-This proves the emulator loop, not rule enforcement. Policy `rules` are stored for later consumption but are **not applied** to Device Owner settings. The executed command was a non-destructive message; wipe/reboot/lock were not part of this run.
+## Verified result (policy + commands)
+
+Successful current-checkout run on 2026-11-03, 00:15 Asia/Jakarta: **35 checks passed, `failures: 0`** — including enforcement (`applied`/`applied_policy_version=1`, platform `no_camera` under v1, convergence to v2, camera restored), unknown-rule rejection naming the rule, `message`+`lock` `succeeded`, idempotency `200`/`409`, identical `401` bodies, and `reboot` reaching `succeeded` after the lease redelivery with exactly one dispatch audit row and Device Owner intact.
+
+Earlier iterations of the same harness also surfaced and fixed two real findings: `setPasswordMinimumLength` ordering (fixed in `AndroidPolicyApplier`), and the reboot redelivery path (now covered by JVM tests).
+
+## Wipe (separate AVD only)
+
+```powershell
+pwsh -File dev/e2e-emulator-wipe.ps1                     # creates its own throwaway AVD
+pwsh -File dev/e2e-emulator-wipe.ps1 -AvdName <name>     # or an existing AVD whose data does not matter
+```
+
+The script boots a **separate** AVD, installs the debug APK, makes the agent Device Owner if needed, enrolls it, dispatches `wipe`, and confirms it the way an operator would: the two-dialog flow (`Confirm wipe` → `CONTINUE` → `ERASE`) driven through UI taps. It refuses to run against `Pixel_9_Pro_XL` (the main development AVD).
+
+On this dev host only one emulator can run at a time and the installed images are `google_apis_playstore` user-builds (a fresh AVD holds adb until the on-screen RSA dialog is tapped), so the create-own-AVD path is skipped in favour of an existing separate AVD (`Medium_Phone_API_36.1`) — still never the main AVD, still no data that matters on it.
+
+Verified result on 2026-11-03, 01:20 Asia/Jakarta: **11 checks passed, `failures: 0`** — the wipe stayed `sent` at delivery (never acked terminal before the operator decided), the ERASE tap ran `wipeData(0)`, the Device Owner was gone after the reset, and the server command ended `sent`/`succeeded` (the ack may be lost with the reset; the credential revocation then falls back to ADR 0032's 24-hour rule, exactly as ADR 0035 §4 records).
+
+## Honest limits
+
+- Policy `rules` enforcement is proven for the four supported rules; kiosk *hold* behaviour (startLockTask UX) is not exercised, only `setLockTaskPackages` state.
+- `applied_policy_version` remains a client claim stored by the server (ADR 0041); there is no cryptographic verification of device state.
+- Wipe is proven on an emulator, not on physical Zebra/Honeywell hardware; no physical device is available (open-questions A5).
+- Lock/reboot/message/wipe have not been exercised on a real factory network (Doze, proxies, slow links).
+- mTLS/pinning (ADR 0032) is still unimplemented: the agent path is a 90-day bearer credential over system TLS.

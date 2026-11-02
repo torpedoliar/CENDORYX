@@ -158,9 +158,21 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           <span>{t('device.platform')}: <span className="font-mono">{d.platform}</span></span>
           <span>{t('device.battery')}: <span className="font-mono">{d.battery_percent == null ? '—' : d.battery_percent + '%'}</span></span>
           <span>{t('device.agent')}: <span className="font-mono">{d.agent_version ?? '—'}</span></span>
-          <span>{t('device.policyVersionSeen')}: <span className="font-mono">{d.policy_version_seen ?? '—'}</span></span>
+          <span>{t('device.policySeen')}: <span className="font-mono">{d.policy_version_seen ?? '—'}</span></span>
+          <span>{t('device.policyApplied')}: <span className="font-mono">{d.applied_policy_version ?? '—'}</span>
+            {d.policy_apply_state && <Badge tone={d.policy_apply_state === 'applied' ? 'ok' : d.policy_apply_state === 'partial' ? 'warn' : 'neutral'}>{t('device.policyApplyState.' + d.policy_apply_state, { defaultValue: d.policy_apply_state })}</Badge>}
+          </span>
           <span>{t('device.lastSeen')}: <span className="font-mono">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : '—'}</span></span>
         </div>}
+        {d && d.policy_rule_status && d.policy_rule_status.some((r) => r.state !== 'applied') &&
+          <ul className="mt-3 space-y-1" aria-label={t('device.policyRuleIssues')}>
+            {d.policy_rule_status.filter((r) => r.state !== 'applied').map((r, i) => (
+              <li key={i} className="flex items-center gap-2 text-[12px] text-safety-ink">
+                <Led tone="warning" size={6} />
+                <span className="font-mono">{r.rule}</span> — {t('device.policyRuleState.' + r.state, { defaultValue: r.state })}{r.reason ? ` · ${r.reason}` : ''}
+              </li>
+            ))}
+          </ul>}
       </div>
       {base && <CommandSummary base={base} refreshKey={summaryRevision} />}
       {base

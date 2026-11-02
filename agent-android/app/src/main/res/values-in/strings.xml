@@ -15,6 +15,9 @@
     <string name="status_credential">Kredensial perangkat: %1$s</string>
     <string name="status_token">Token pendaftaran: %1$s</string>
     <string name="status_last_sync">Sinkron terakhir: %1$s</string>
+    <string name="status_policy_apply">Kebijakan: %1$s</string>
+    <string name="status_policy_seen_only">v%1$d diterima — rule belum diterapkan</string>
+    <string name="status_policy_applied">v%1$d diterapkan (%2$s): %3$s</string>
     <string name="status_last_error">Kesalahan terakhir: %1$s</string>
     <string name="status_service">Layanan status: %1$s</string>
     <string name="phase_unenrolled">belum terdaftar</string>

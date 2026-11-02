@@ -5,6 +5,7 @@ import id.cendoryx.agent.core.AckLedger
 import id.cendoryx.agent.core.AgentCommand
 import id.cendoryx.agent.core.AgentCredential
 import id.cendoryx.agent.core.AgentPhase
+import id.cendoryx.agent.core.PolicyApplyResult
 import id.cendoryx.agent.core.PublishedAgentPolicy
 import id.cendoryx.agent.core.AgentState
 import id.cendoryx.agent.core.AgentStateMachine
@@ -112,6 +113,8 @@ class AgentStore(context: Context) {
                 .remove(KEY_CREDENTIAL_EXPIRES_AT)
                 .remove(KEY_POLICY_VERSION_SEEN)
                 .remove(KEY_POLICY_SNAPSHOT)
+                .remove(KEY_POLICY_APPLY)
+                .remove(KEY_APPLIED_POLICY_VERSION)
                 .apply()
         } else {
             writeCredential(credential)
@@ -146,6 +149,30 @@ class AgentStore(context: Context) {
     }
 
     fun policySnapshot(): String? = prefs.getString(KEY_POLICY_SNAPSHOT, null)
+
+    /**
+     * Store the enforcement report for the newest applied version (ADR 0041). The version
+     * marker is only advanced once every rule outcome is terminal, and the whole write is
+     * one synchronous commit: the server must only hear about a version after this returns.
+     */
+    @Synchronized
+    fun savePolicyApply(result: PolicyApplyResult): Boolean {
+        val editor = prefs.edit().putString(KEY_POLICY_APPLY, result.toJson())
+        if (result.allTerminal) {
+            editor.putLong(KEY_APPLIED_POLICY_VERSION, result.version)
+        }
+        return editor.commit()
+    }
+
+    /** The newest apply result this agent completed, or null before the first apply. */
+    fun policyApplyResult(): PolicyApplyResult? = try {
+        PolicyApplyResult.fromJson(prefs.getString(KEY_POLICY_APPLY, null))
+    } catch (e: RuntimeException) {
+        null
+    }
+
+    /** The last version whose apply completed (applied or partial); null while never applied. */
+    fun appliedPolicyVersion(): Long? = prefs.getLong(KEY_APPLIED_POLICY_VERSION, -1L).takeIf { it >= 0L }
 
 
     private fun readCredential(): AgentCredential? {
@@ -191,18 +218,25 @@ class AgentStore(context: Context) {
 
     // ---- ack bookkeeping -------------------------------------------------------------
 
-    fun ackLedger(): AckLedger = AckLedger(capacity = ACK_CAPACITY, initial = parseIds(prefs.getString(KEY_ACK_IDS, null)))
+    fun ackLedger(): AckLedger = AckLedger(capacity = ACK_CAPACITY, initial = parseLedger(prefs.getString(KEY_ACK_IDS, null)))
 
     fun saveAckLedger(ledger: AckLedger) {
         prefs.edit().putString(KEY_ACK_IDS, Json.encode(ledger.snapshot())).apply()
     }
 
-    private fun parseIds(raw: String?): List<String> {
-        if (raw.isNullOrBlank()) return emptyList()
+    /** `{"<command id>":"succeeded"}`; a legacy list of ids restores as succeeded-less ids. */
+    private fun parseLedger(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
         return try {
-            (Json.parse(raw) as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+            when (val parsed = Json.parse(raw)) {
+                is Map<*, *> -> parsed.entries
+                    .filter { it.key is String && (it.value == "succeeded" || it.value == "failed") }
+                    .associate { (it.key as String) to (it.value as String) }
+                is List<*> -> parsed.mapNotNull { it as? String }.associateWith { "succeeded" }
+                else -> emptyMap()
+            }
         } catch (e: JsonException) {
-            emptyList()
+            emptyMap()
         }
     }
 
@@ -291,6 +325,8 @@ class AgentStore(context: Context) {
         const val KEY_GROUP_ID = "group_id"
         const val KEY_POLICY_VERSION_SEEN = "policy_version_seen"
         const val KEY_POLICY_SNAPSHOT = "policy_snapshot"
+        const val KEY_POLICY_APPLY = "policy_apply"
+        const val KEY_APPLIED_POLICY_VERSION = "applied_policy_version"
         const val KEY_CREDENTIAL_EXPIRES_AT = "credential_expires_at"
         const val KEY_ACK_IDS = "acked_command_ids"
         const val KEY_PENDING_WIPE_ID = "pending_wipe_id"

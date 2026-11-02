@@ -134,7 +134,7 @@ func TestPolicyDraftPublishAndIsolation(t *testing.T) {
 		t.Fatalf("publish without draft err = %v", err)
 	}
 
-	d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, 0, []byte(`{"camera_allowed":false}`), now, f.actor)
+	d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, 0, []byte(`{"camera":{"disabled":false}}`), now, f.actor)
 	if err != nil {
 		t.Fatalf("save draft: %v", err)
 	}
@@ -142,12 +142,13 @@ func TestPolicyDraftPublishAndIsolation(t *testing.T) {
 		t.Fatalf("after first save = %+v", d)
 	}
 	// A second save edits the same draft row rather than adding a version.
-	d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, 1, []byte(`{"camera_allowed":true}`), now, f.actor)
+	d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, 1, []byte(`{"camera":{"disabled":true}}`), now, f.actor)
 	if err != nil || d.Policy.Revision != 2 || len(d.Versions) != 1 {
 		t.Fatalf("second save = %+v, %v", d, err)
 	}
-	// Stale revision: rejected, and nothing changes.
-	if _, err := f.app.SaveDraft(ctx, probeTenantA, f.policyA, 1, []byte(`{"x":1}`), now, f.actor); !errors.Is(err, ErrPolicyRevisionConflict) {
+	// Stale revision: rejected, and nothing changes. The rules stay schema-valid here so
+	// the test exercises the revision gate, not the rule schema.
+	if _, err := f.app.SaveDraft(ctx, probeTenantA, f.policyA, 1, []byte(`{}`), now, f.actor); !errors.Is(err, ErrPolicyRevisionConflict) {
 		t.Fatalf("stale save err = %v, want ErrPolicyRevisionConflict", err)
 	}
 	if _, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, 1, now, f.actor); !errors.Is(err, ErrPolicyRevisionConflict) {
@@ -165,7 +166,7 @@ func TestPolicyDraftPublishAndIsolation(t *testing.T) {
 		t.Fatalf("after publish = %+v", d.Policy)
 	}
 	v1 := d.Versions[0]
-	if v1.State != "published" || v1.PublishedAt == nil || string(v1.Rules) != `{"camera_allowed": true}` {
+	if v1.State != "published" || v1.PublishedAt == nil || string(v1.Rules) != `{"camera":{"disabled":false}}` {
 		t.Fatalf("published version = %+v rules=%s", v1, v1.Rules)
 	}
 	if got := f.auditCount(t, "policy.publish", "version_id", v1.ID); got != 1 {
@@ -191,7 +192,7 @@ func TestPolicyDraftPublishAndIsolation(t *testing.T) {
 	}
 
 	// Next draft becomes version 2; publishing it keeps version 1 intact.
-	if _, err := f.app.SaveDraft(ctx, probeTenantA, f.policyA, 3, []byte(`{"camera_allowed":false}`), now, f.actor); err != nil {
+	if _, err := f.app.SaveDraft(ctx, probeTenantA, f.policyA, 3, []byte(`{"camera":{"disabled":false}}`), now, f.actor); err != nil {
 		t.Fatalf("draft v2: %v", err)
 	}
 	d, err = f.app.PublishPolicy(ctx, probeTenantA, f.policyA, 4, now, f.actor)
@@ -225,6 +226,46 @@ func TestPolicyDraftPublishAndIsolation(t *testing.T) {
 	}
 }
 
+// The rule schema (ADR 0041) gates both writes: a draft save refuses an unknown rule in
+// the store, not just the HTTP layer, and publish refuses a draft that pre-dates the
+// schema, because a published version is immutable and the agent enforces against it.
+func TestPolicyRuleSchemaGate(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	f := openPolicyFixture(t, ctx)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	if _, err := f.app.SaveDraft(ctx, probeTenantA, f.policyA, 0, []byte(`{"probe":true}`), now, f.actor); !errors.As(err, new(*PolicyRulesError)) {
+		t.Fatalf("save with an unknown rule err = %v, want a PolicyRulesError", err)
+	}
+	if got := f.auditCount(t, "policy.draft_save", "policy_id", f.policyA); got != 0 {
+		t.Fatalf("a refused save wrote %d audit rows", got)
+	}
+
+	// Plant a draft the way a pre-schema writer could have, then try to publish it.
+	d, err := f.app.SaveDraft(ctx, probeTenantA, f.policyA, 0, []byte(`{"camera":{"disabled":false}}`), now, f.actor)
+	if err != nil {
+		t.Fatalf("save a valid draft: %v", err)
+	}
+	if _, err := f.mig.pool.Exec(ctx, "UPDATE policy_version SET rules = '{\"probe\":true}'::jsonb WHERE policy_id = $1 AND state = 'draft'", f.policyA); err != nil {
+		t.Fatalf("plant an invalid draft: %v", err)
+	}
+	if _, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision, now, f.actor); !errors.As(err, new(*PolicyRulesError)) {
+		t.Fatalf("publish of an invalid draft err = %v, want a PolicyRulesError", err)
+	}
+	if got := f.auditCount(t, "policy.publish", "policy_id", f.policyA); got != 0 {
+		t.Fatalf("a refused publish wrote %d audit rows", got)
+	}
+	// The refused publish rolled back, so the draft is still there and publishable once fixed.
+	if _, err := f.app.SaveDraft(ctx, probeTenantA, f.policyA, d.Policy.Revision, []byte(`{"kiosk":{"allowlist":["com.example.kiosk"]}}`), now, f.actor); err != nil {
+		t.Fatalf("fix the draft: %v", err)
+	}
+	d, err = f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision+1, now, f.actor)
+	if err != nil || d.Policy.PublishedVersion == nil {
+		t.Fatalf("publish after the fix = %+v, %v", d.Policy, err)
+	}
+}
+
 // Two writers holding the same revision: exactly one save wins, the other is a conflict.
 func TestPolicyConcurrentSavesSerialise(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -236,7 +277,7 @@ func TestPolicyConcurrentSavesSerialise(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			_, errs[i] = f.app.SaveDraft(ctx, probeTenantA, f.policyA, 0, []byte(fmt.Sprintf(`{"writer":%d}`, i)), time.Now(), f.actor)
+			_, errs[i] = f.app.SaveDraft(ctx, probeTenantA, f.policyA, 0, []byte(`{"camera":{"disabled":true}}`), time.Now(), f.actor)
 		}(i)
 	}
 	wg.Wait()

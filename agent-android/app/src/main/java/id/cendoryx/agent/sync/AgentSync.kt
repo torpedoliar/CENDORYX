@@ -49,6 +49,8 @@ object AgentSync {
         val api = HttpAgentApi(UrlConnectionTransport(), serverUrl, BuildConfig.VERSION_NAME)
         val ledger: AckLedger = store.ackLedger()
         val session = AgentSession(store.state()) { store.saveState(it) }
+        val dpm = context.getSystemService(DevicePolicyManager::class.java)
+        val admin = CendoryxAdminReceiver.component(context)
         val engine = SyncEngine(
             api = api,
             executor = AndroidCommandExecutor(context, store),
@@ -56,6 +58,9 @@ object AgentSync {
             session = session,
             retrier = Retrier(BackoffPolicy(baseMs = 2_000, maxMs = 60_000, maxAttempts = 4)),
             retainPolicy = store::savePolicy,
+            policyApplier = AndroidPolicyApplier(context, admin),
+            persistApplyState = store::savePolicyApply,
+            onLedgerChanged = { store.saveAckLedger(ledger) },
         )
 
         var enrollReport: EnrollReport? = null
@@ -98,12 +103,18 @@ object AgentSync {
         )
     }
 
-    fun heartbeatFacts(context: Context, policyVersionSeen: Long? = null): HeartbeatFacts = HeartbeatFacts(
-        batteryPercent = batteryPercent(context),
-        storageFreeBytes = storageFreeBytes(context),
-        agentVersion = BuildConfig.VERSION_NAME,
-        policyVersionSeen = policyVersionSeen,
-    )
+    fun heartbeatFacts(context: Context, policyVersionSeen: Long? = null): HeartbeatFacts {
+        val apply = AgentStore(context).policyApplyResult()
+        return HeartbeatFacts(
+            batteryPercent = batteryPercent(context),
+            storageFreeBytes = storageFreeBytes(context),
+            agentVersion = BuildConfig.VERSION_NAME,
+            policyVersionSeen = policyVersionSeen,
+            appliedPolicyVersion = apply?.takeIf { it.allTerminal }?.version,
+            policyApplyState = apply?.level(),
+            policyRuleStatus = apply?.toWire() ?: emptyList(),
+        )
+    }
 
     /**
      * The serial is the only device fact that needs a permission: READ_PHONE_STATE, granted to

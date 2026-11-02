@@ -44,6 +44,12 @@ type Device struct {
 	BatteryPercent    *int
 	AgentVersion      *string
 	PolicyVersionSeen *uint64
+	// AppliedPolicyVersion, PolicyApplyState and PolicyApplyDetail are the agent's
+	// enforcement report (ADR 0041). Detail is the raw jsonb object, already shaped and
+	// validated by the server at heartbeat time.
+	AppliedPolicyVersion *uint64
+	PolicyApplyState     *string
+	PolicyApplyDetail    []byte
 }
 
 // PageResult carries one page plus an opaque token for the next one.

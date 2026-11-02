@@ -105,7 +105,9 @@ class SyncEngineTest {
         assertEquals(AckOutcome.Succeeded, api.acks.single().second)
         assertTrue(ledger.contains("c-1"))
 
-        // A replay of the same command must not run or be acked twice.
+        // A replay of the same command must not run again. The loop re-acks with the
+        // recorded outcome instead: if the first ack was lost, the server still holds the
+        // command 'sent' and needs a result; if it was received, the 404 ends it.
         api.calls.clear()
         api.claimResponses.add(AgentResponse.Success(listOf(command)))
         val second = engine.sync(heartbeatFacts)
@@ -113,7 +115,8 @@ class SyncEngineTest {
         assertEquals(0, second.acked)
         assertEquals(1, second.skipped)
         assertEquals(1, executor.actions.size)
-        assertEquals(1, api.acks.size)
+        assertEquals(2, api.acks.size)
+        assertEquals("succeeded", api.acks.last().second.result)
     }
 
     @Test fun executorFailureIsAckedWithItsReason() {
@@ -308,6 +311,152 @@ class SyncEngineTest {
         assertNull(session.state.credential)
         assertTrue(api.calls.isEmpty())
         assertEquals(1, api.policyAttempts)
+    }
+
+    // ---- policy enforcement (ADR 0041) ---------------------------------------------------
+
+    private class RecordingApplier : PolicyApplier {
+        var plans: List<PolicyRule>? = null
+        var outcome: RuleApplyState = RuleApplyState.APPLIED
+        override fun applyAll(rules: List<PolicyRule>): List<RuleOutcome> {
+            plans = rules
+            return rules.map { RuleOutcome(it.name, outcome, if (outcome == RuleApplyState.APPLIED) null else "nope") }
+        }
+    }
+
+    private val enforcedPolicy = PublishedAgentPolicy(
+        "p-1", 7, "2026-11-02T10:00:00Z",
+        mapOf(
+            "camera" to mapOf<String, Any?>("disabled" to true),
+            "kiosk" to mapOf<String, Any?>("allowlist" to listOf("com.example.kiosk")),
+            "probe" to true,
+        ),
+    )
+
+    private fun applyEngine(
+        api: FakeApi,
+        applier: RecordingApplier,
+        ledger: AckLedger = AckLedger(),
+        persisted: MutableList<PolicyApplyResult> = mutableListOf(),
+        persistOk: Boolean = true,
+    ): SyncEngine = SyncEngine(
+        api, FakeExecutor(), ledger, session(), retrier(), now = { 10_000L },
+        retainPolicy = { true },
+        policyApplier = applier,
+        persistApplyState = { if (persistOk) persisted.add(it); persistOk },
+    )
+
+    @Test fun policyRulesAreAppliedPerItemAndReportedOnHeartbeat() {
+        val api = FakeApi()
+        api.policyResponses.add(AgentResponse.Success(enforcedPolicy))
+        val applier = RecordingApplier()
+        val persisted = mutableListOf<PolicyApplyResult>()
+        val report = applyEngine(api, applier, persisted = persisted).sync(heartbeatFacts)
+
+        assertEquals(SyncOutcome.SYNCED, report.outcome)
+        // The unknown rule is reported unsupported, not executed.
+        assertEquals(listOf<PolicyRule>(CameraRule(true), KioskRule(listOf("com.example.kiosk"))), applier.plans)
+        assertEquals(7L, api.lastHeartbeatFacts?.appliedPolicyVersion)
+        assertEquals("partial", api.lastHeartbeatFacts?.policyApplyState)
+        val wire = api.lastHeartbeatFacts?.policyRuleStatus ?: emptyList()
+        assertEquals(3, wire.size)
+        assertTrue(wire.any { it["rule"] == "probe" && it["state"] == "unsupported" })
+        assertTrue(wire.any { it["rule"] == "camera" && it["state"] == "applied" })
+        assertEquals(1, persisted.size)
+        assertEquals(7L, report.appliedPolicy?.version)
+    }
+
+    @Test fun appliedVersionIsOnlySentWhenEveryRuleIsTerminal() {
+        val api = FakeApi()
+        api.policyResponses.add(AgentResponse.Success(enforcedPolicy))
+        val applier = RecordingApplier()
+        applyEngine(api, applier).sync(heartbeatFacts)
+        // All terminal (one unsupported): applied version IS sent despite the partial level.
+        assertEquals(7L, api.lastHeartbeatFacts?.appliedPolicyVersion)
+    }
+
+    @Test fun aFailedApplyStillReportsTerminalOutcomes() {
+        val api = FakeApi()
+        api.policyResponses.add(AgentResponse.Success(enforcedPolicy))
+        val applier = RecordingApplier().apply { outcome = RuleApplyState.FAILED }
+        applyEngine(api, applier).sync(heartbeatFacts)
+        // failed is a terminal state too: the version is applied-with-failures, not pending.
+        assertEquals("partial", api.lastHeartbeatFacts?.policyApplyState)
+        assertEquals(7L, api.lastHeartbeatFacts?.appliedPolicyVersion)
+    }
+
+    @Test fun failedApplyPersistenceStopsThePassBeforeTheHeartbeat() {
+        val api = FakeApi()
+        api.policyResponses.add(AgentResponse.Success(enforcedPolicy))
+        var heartbeatCalls = 0
+        val wrapped = object : AgentApi by api {
+            override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<Unit> {
+                heartbeatCalls++
+                return api.heartbeat(credential, facts)
+            }
+        }
+        val applier = RecordingApplier()
+        val engine = SyncEngine(
+            wrapped, FakeExecutor(), AckLedger(), session(), retrier(), now = { 10_000L },
+            retainPolicy = { true }, policyApplier = applier, persistApplyState = { false },
+        )
+        val report = engine.sync(heartbeatFacts)
+        assertEquals(SyncOutcome.RETRY_LATER, report.outcome)
+        assertEquals(0, heartbeatCalls)
+        assertNull(api.lastHeartbeatFacts)
+    }
+
+    @Test fun withoutAnApplierOnlyTheSeenVersionIsReported() {
+        val api = FakeApi()
+        api.policyResponses.add(AgentResponse.Success(enforcedPolicy))
+        val engine = SyncEngine(api, FakeExecutor(), AckLedger(), session(), retrier(), now = { 10_000L }, retainPolicy = { true })
+        engine.sync(heartbeatFacts)
+        assertEquals(7L, api.lastHeartbeatFacts?.policyVersionSeen)
+        assertNull(api.lastHeartbeatFacts?.appliedPolicyVersion)
+        assertNull(api.lastHeartbeatFacts?.policyApplyState)
+        assertTrue(api.lastHeartbeatFacts?.policyRuleStatus.isNullOrEmpty())
+    }
+
+    // ---- reboot idempotency (agent-v1 §6) ----------------------------------------------
+
+    @Test fun rebootIsRecordedBeforeThePlatformCallSoRedeliveryCannotLoop() {
+        val api = FakeApi()
+        val command = AgentCommand("r-1", "reboot", emptyMap(), null)
+        api.claimResponses.add(AgentResponse.Success(listOf(command)))
+        val ledger = AckLedger()
+        var ledgerSaved = 0
+        val executor = FakeExecutor()
+        val engine = SyncEngine(
+            api, executor, ledger, session(), retrier(), now = { 10_000L },
+            onLedgerChanged = { ledgerSaved++ },
+        )
+        val report = engine.sync(heartbeatFacts)
+
+        assertEquals(SyncOutcome.SYNCED, report.outcome)
+        assertEquals("succeeded", ledger.outcomeOf("r-1"))
+        // The id was persisted before executor.execute ran; the ack lands afterwards.
+        assertTrue(ledgerSaved >= 2)
+
+        // The process died before the ack reached the server: redelivery re-acks, never
+        // executes a second reboot.
+        api.calls.clear()
+        api.claimResponses.add(AgentResponse.Success(listOf(command)))
+        val second = engine.sync(heartbeatFacts)
+        assertEquals(0, second.executed)
+        assertEquals(1, second.skipped)
+        assertEquals("succeeded", api.acks.last().second.result)
+        assertEquals(1, executor.actions.size)
+    }
+
+    @Test fun aRejectedRebootIsRecordedFailedAndAckedFailed() {
+        val api = FakeApi()
+        api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("r-1", "reboot", emptyMap(), null))))
+        val ledger = AckLedger()
+        val executor = FakeExecutor().apply { result = ExecutionResult.Failed("reboot rejected by the device") }
+        SyncEngine(api, executor, ledger, session(), retrier(), now = { 10_000L }, onLedgerChanged = {}).sync(heartbeatFacts)
+
+        assertEquals("failed", ledger.outcomeOf("r-1"))
+        assertEquals("failed", api.acks.single().second.result)
     }
 
     // ---- fakes -------------------------------------------------------------------------

@@ -10,6 +10,7 @@ import (
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/policyrules"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
@@ -155,6 +156,12 @@ func handleSaveDraft(w http.ResponseWriter, r *http.Request, opts Options, s sto
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "rules must be a JSON object"})
 		return
 	}
+	// The rule schema is the contract the agent enforces against (ADR 0041): a rule the
+	// agent cannot apply must never even reach a draft.
+	if err := policyrules.Validate(rules); err != nil {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "rules rejected: " + err.Error()})
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	d, err := opts.Policies.SaveDraft(ctx, s.TenantID, id, *req.Revision, rules, opts.Now(), sessionActor(s))
@@ -224,9 +231,14 @@ func writePolicyNotFound(w http.ResponseWriter) {
 }
 
 func writePolicyError(w http.ResponseWriter, op string, err error) {
+	var rulesErr *store.PolicyRulesError
 	switch {
 	case errors.Is(err, store.ErrPolicyNotFound):
 		writePolicyNotFound(w)
+	case errors.As(err, &rulesErr):
+		// The draft cannot become an immutable version while its rules are invalid, so a
+		// publish attempt names the rule to fix instead of a generic conflict.
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "rules rejected: " + rulesErr.Reason})
 	case errors.Is(err, store.ErrPolicyRevisionConflict):
 		writeJSON(w, http.StatusConflict, statusResponse{Status: "conflict", Reason: "policy changed since it was read; reload and retry"})
 	case errors.Is(err, store.ErrPolicyNoDraft):

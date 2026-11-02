@@ -169,3 +169,59 @@ func TestHeartbeatReportsPolicyVersionSeen(t *testing.T) {
 		t.Fatalf("negative policy version=%d, want 400", rr.Code)
 	}
 }
+
+// The enforcement report (ADR 0041) reaches the store shaped and bounded: a valid report
+// becomes the jsonb detail, an invalid one is refused before the store is touched.
+func TestHeartbeatEnforcementReport(t *testing.T) {
+	ag := &fakeAgent{}
+	h := New(Options{Enrollment: &fakeDevice{}, Agent: ag, Now: time.Now})
+	rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", `{
+		"policy_version_seen":3,
+		"applied_policy_version":3,
+		"policy_apply_state":"applied",
+		"policy_rule_status":[
+			{"rule":"camera","state":"applied"},
+			{"rule":"kiosk","state":"applied"},
+			{"rule":"password","state":"applied"},
+			{"rule":"install","state":"applied"}
+		]}`, "cred")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if ag.hb.AppliedPolicyVersion == nil || *ag.hb.AppliedPolicyVersion != 3 {
+		t.Fatalf("applied version not passed: %+v", ag.hb)
+	}
+	if ag.hb.PolicyApplyState == nil || *ag.hb.PolicyApplyState != "applied" {
+		t.Fatalf("apply state not passed: %+v", ag.hb)
+	}
+	if ag.hb.PolicyApplyDetail == nil || !strings.Contains(*ag.hb.PolicyApplyDetail, `"rule":"kiosk"`) {
+		t.Fatalf("apply detail = %v, want the rule objects", ag.hb.PolicyApplyDetail)
+	}
+
+	// A long agent reason is truncated rather than stored verbatim, and unknown rule
+	// names are kept (forward compatibility) but bounded.
+	rr = agentDo(h, http.MethodPost, "/v1/agent/heartbeat",
+		`{"policy_rule_status":[{"rule":"future_rule","state":"failed","reason":"`+strings.Repeat("x", 500)+`"}]}`, "cred")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("forward-compat report = %d, want 200", rr.Code)
+	}
+	if strings.Contains(*ag.hb.PolicyApplyDetail, strings.Repeat("x", 201)) {
+		t.Fatal("the reason was not truncated to 200 characters")
+	}
+
+	for name, body := range map[string]string{
+		"negative applied":   `{"applied_policy_version":-2}`,
+		"bad state":          `{"policy_apply_state":"compliant"}`,
+		"rule without name":  `{"policy_rule_status":[{"state":"applied"}]}`,
+		"rule name too long": `{"policy_rule_status":[{"rule":"` + strings.Repeat("r", 65) + `","state":"applied"}]}`,
+		"bad rule state":     `{"policy_rule_status":[{"rule":"camera","state":"maybe"}]}`,
+		"too many rules":     `{"policy_rule_status":[` + strings.TrimSuffix(strings.Repeat(`{"rule":"camera","state":"applied"},`, 33), ",") + `]}`,
+	} {
+		if rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", body, "cred"); rr.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d, want 400", name, rr.Code)
+		}
+	}
+	if ag.hb.AppliedPolicyVersion != nil && *ag.hb.AppliedPolicyVersion == 0 {
+		t.Fatal("a refused report must not reach the store")
+	}
+}

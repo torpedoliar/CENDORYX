@@ -15,6 +15,9 @@
     <string name="status_credential">Device credential: %1$s</string>
     <string name="status_token">Enrollment token: %1$s</string>
     <string name="status_last_sync">Last sync: %1$s</string>
+    <string name="status_policy_apply">Policy: %1$s</string>
+    <string name="status_policy_seen_only">v%1$d received — rules not applied yet</string>
+    <string name="status_policy_applied">v%1$d applied (%2$s): %3$s</string>
     <string name="status_last_error">Last error: %1$s</string>
     <string name="status_service">Status service: %1$s</string>
     <string name="phase_unenrolled">not enrolled</string>

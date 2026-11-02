@@ -94,6 +94,12 @@ type deviceDTO struct {
 	BatteryPercent    *int     `json:"battery_percent,omitempty"`
 	AgentVersion      *string  `json:"agent_version,omitempty"`
 	PolicyVersionSeen *uint64  `json:"policy_version_seen,omitempty"`
+	// AppliedPolicyVersion, PolicyApplyState and PolicyRuleStatus expose the
+	// enforcement report (ADR 0041). PolicyRuleStatus is passed through as raw JSON
+	// because the server itself shaped and validated it at heartbeat time.
+	AppliedPolicyVersion *uint64         `json:"applied_policy_version,omitempty"`
+	PolicyApplyState     *string         `json:"policy_apply_state,omitempty"`
+	PolicyRuleStatus     json.RawMessage `json:"policy_rule_status,omitempty"`
 }
 
 type listDevicesResponse struct {
@@ -232,6 +238,17 @@ func toDeviceDTO(d store.Device) deviceDTO {
 		Platform: d.Platform, ConnectionState: d.ConnectionState, ComplianceState: d.ComplianceState,
 		AttentionReasons: d.AttentionReasons, SerialNumber: d.SerialNumber, BatteryPercent: d.BatteryPercent,
 		AgentVersion: d.AgentVersion, PolicyVersionSeen: d.PolicyVersionSeen,
+		AppliedPolicyVersion: d.AppliedPolicyVersion, PolicyApplyState: d.PolicyApplyState,
+	}
+	if len(d.PolicyApplyDetail) > 0 {
+		// The detail jsonb was built by this server's own heartbeat validation, so it is
+		// already an object of {"rules":[...]}: emit it as-is, minus a wrapping detail.
+		var detail struct {
+			Rules json.RawMessage `json:"rules"`
+		}
+		if err := json.Unmarshal(d.PolicyApplyDetail, &detail); err == nil && len(detail.Rules) > 0 {
+			dto.PolicyRuleStatus = detail.Rules
+		}
 	}
 	if dto.AttentionReasons == nil {
 		dto.AttentionReasons = []string{}

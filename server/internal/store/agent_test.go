@@ -134,6 +134,42 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 		}
 	})
 
+	t.Run("the enforcement report is stored and preserved (ADR 0041)", func(t *testing.T) {
+		applied := uint64(7)
+		state := "applied"
+		detail := `{"rules":[{"rule":"camera","state":"applied"},{"rule":"kiosk","state":"applied"}]}`
+		if err := pApp.RecordHeartbeat(ctx, tenantA, deviceID, Heartbeat{
+			AppliedPolicyVersion: &applied, PolicyApplyState: &state, PolicyApplyDetail: &detail,
+		}, now.Add(2*time.Minute)); err != nil {
+			t.Fatalf("heartbeat with an enforcement report: %v (a missing UPDATE grant fails here)", err)
+		}
+		d, err := pApp.GetDevice(ctx, tenantA, deviceID)
+		if err != nil {
+			t.Fatalf("get device: %v", err)
+		}
+		if d.AppliedPolicyVersion == nil || *d.AppliedPolicyVersion != 7 {
+			t.Fatalf("applied_policy_version=%v, want 7", d.AppliedPolicyVersion)
+		}
+		if d.PolicyApplyState == nil || *d.PolicyApplyState != "applied" {
+			t.Fatalf("policy_apply_state=%v, want applied", d.PolicyApplyState)
+		}
+		if string(d.PolicyApplyDetail) != detail {
+			t.Fatalf("policy_apply_detail=%s, want it verbatim", d.PolicyApplyDetail)
+		}
+
+		// A later heartbeat that reports none of it must not erase the report.
+		if err := pApp.RecordHeartbeat(ctx, tenantA, deviceID, Heartbeat{}, now.Add(3*time.Minute)); err != nil {
+			t.Fatalf("plain heartbeat: %v", err)
+		}
+		d, err = pApp.GetDevice(ctx, tenantA, deviceID)
+		if err != nil {
+			t.Fatalf("get device: %v", err)
+		}
+		if d.AppliedPolicyVersion == nil || *d.AppliedPolicyVersion != 7 || d.PolicyApplyState == nil {
+			t.Fatalf("enforcement report was erased by a heartbeat without one: %+v", d)
+		}
+	})
+
 	t.Run("a heartbeat for an unknown device is refused", func(t *testing.T) {
 		if err := pApp.RecordHeartbeat(ctx, tenantA, "00000000-0000-0000-0000-0000000009ff", Heartbeat{}, now); !errors.Is(err, ErrDeviceNotFound) {
 			t.Fatalf("err = %v, want ErrDeviceNotFound", err)

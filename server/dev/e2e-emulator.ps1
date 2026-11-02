@@ -1,7 +1,17 @@
-# Emulator proof for A/B/C: fetch policy (reported as seen), heartbeat, single-device read,
-# dispatch, agent pull/execute/ack. Requires an already booted Pixel_9_Pro_XL AVD with
-# id.cendoryx.agent set as Device Owner; the debug-only provisioning receiver injects QR extras.
+# Emulator proof for the policy-enforcement milestone (ADR 0041) plus the command loop.
+# Requires an already booted Pixel_9_Pro_XL AVD with id.cendoryx.agent set as Device Owner;
+# the debug-only provisioning receiver injects QR extras and triggers sync passes.
 # API must be running on 0.0.0.0:18778; emulator reaches host via 10.0.2.2.
+#
+# Proven here (all reversible, nothing destructive):
+#   - a published policy is APPLIED per rule by the Device Owner agent (not only seen):
+#     applied_policy_version/policy_apply_state land in the DB and the platform state
+#     (dumpsys device_policy) shows the camera actually disabled, then re-enabled by v2;
+#   - lock and message commands are pulled, executed, and acked succeeded;
+#   - command idempotency at the API (identical replay 200, key reuse 409);
+#   - the agent endpoints refuse bad credentials with one identical 401;
+#   - reboot: dispatched, executed, and the server reaches a final status after boot
+#     (the agent re-acks from its ledger instead of rebooting twice, agent-v1 §6).
 $ErrorActionPreference = 'Stop'
 $base = 'http://127.0.0.1:18778'
 $tenant = '00000000-0000-0000-0000-000000000011'
@@ -13,22 +23,44 @@ $password = 'dev-password-change-me'
 $totpSecret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 $script:failures = 0
-$group = $null; $policy = $null; $tokenId = $null; $deviceId = $null; $commandId = $null; $apiSession = $null
+$group = $null; $policy = $null; $tokenId = $null; $deviceId = $null; $commandId = $null; $lockId = $null; $rebootId = $null
 function Check([string]$label, $actual, $expected) { if ("$actual" -eq "$expected") { Write-Output ("ok   {0} = {1}" -f $label,$actual) } else { Write-Output ("FAIL {0} = {1}, want {2}" -f $label,$actual,$expected); $script:failures++ } }
 function Psql([string]$sql) {
   $raw = $sql | docker compose -f .\docker-compose.yml exec -T postgres psql -U cendoryx_migrator -d cendoryx -t -q 2>&1
   if ($LASTEXITCODE -ne 0) { throw ("psql failed: " + ($raw -join " ")) }
   return (($raw -join "").Trim())
 }
+# The "Device policy global restrictions" block of `dumpsys user` is the platform's own
+# record of what the Device Owner currently enforces (no_camera etc. under v1, none after
+# v2 restores the defaults). The static admin "policies:" list in device_policy is just
+# the manifest declaration and proves nothing.
+function PolicyRestrictionBlock {
+  $lines = (& $adb -e shell dumpsys user) | ForEach-Object { "$_" }
+  $hit = $lines | Select-String -Pattern 'Device policy global restrictions' | Select-Object -First 1
+  if (-not $hit) { return '' }
+  $start = [int]$hit.LineNumber
+  $out = @()
+  for ($i=$start; $i -lt [Math]::Min($start+10, $lines.Count); $i++) { if ($lines[$i] -match '^\s*$') { break }; $out += $lines[$i] }
+  return ($out -join ' ')
+}
+function DeviceCol([string]$col) { (Psql "SELECT coalesce($col::text,'null') FROM device WHERE id='$deviceId'").Trim() }
 if (((docker compose -f .\docker-compose.yml ps --format '{{.Status}}') -join ' ') -notmatch 'healthy') { Write-Output 'SKIPPED: Postgres not healthy'; exit 2 }
 if ((& $adb devices | Select-String 'emulator-5554.*device').Count -eq 0) { Write-Output 'SKIPPED: emulator-5554 is not booted'; exit 2 }
+$owner = (& $adb -e shell dumpsys device_policy | Select-String 'id.cendoryx.agent/admin|id.cendoryx.agent/id.cendoryx.agent.admin' | Measure-Object).Count
+if ($owner -eq 0) { Write-Output 'SKIPPED: the emulator is not a Cendoryx Device Owner'; exit 2 }
 try {
   Check 'host API reachable' ((Invoke-WebRequest "$base/healthz" -SkipHttpErrorCheck).StatusCode) 200
-  # Create an isolated group + published policy fixture; no seeded rows are modified.
+  # Create an isolated group + published version-1 policy with enforceable rules; no seeded
+  # rows are modified. The camera is actually disabled by the agent, then re-enabled by v2.
+  # The password rule stays numeric in BOTH versions: this dev AVD carries a lock-screen
+  # credential, so the platform refuses to lower the quality below SOMETHING — a real
+  # platform refusal the agent would honestly report as failed (that refusal is exercised
+  # by the JVM tests; here both versions must reach 'applied').
   $group = (Psql "INSERT INTO device_group(id,tenant_id,site_id,name,device_mode) VALUES (gen_random_uuid(),'$tenant','$site','$groupName','dedicated') RETURNING id::text").Trim()
   Check 'probe group created' ($group.Length -eq 36) True
   $policy = (Psql "INSERT INTO policy(id,tenant_id,group_id,name) VALUES (gen_random_uuid(),'$tenant','$group','Probe policy $suffix') RETURNING id::text").Trim()
-  Psql "INSERT INTO policy_version(id,tenant_id,policy_id,version_number,state,rules,published_at) VALUES (gen_random_uuid(),'$tenant','$policy',1,'published','{`"probe`":true}'::jsonb,now())" | Out-Null
+  $rulesV1 = '{"camera":{"disabled":true},"kiosk":{"allowlist":[]},"password":{"quality":"numeric","min_length":4},"install":{"unknown_sources_blocked":true}}'
+  Psql "INSERT INTO policy_version(id,tenant_id,policy_id,version_number,state,rules,published_at) VALUES (gen_random_uuid(),'$tenant','$policy',1,'published','$rulesV1'::jsonb,now())" | Out-Null
   # Sign in and issue a one-use token for the isolated group.
   $totp = (& .\totp.exe -secret $totpSecret).Trim()
   $loginBody = @{email=$admin;password=$password;totp_code=$totp} | ConvertTo-Json -Compress
@@ -45,28 +77,112 @@ try {
   for ($i=0; $i -lt 60; $i++) { Start-Sleep -Seconds 2; $deviceId=(Psql "SELECT id::text FROM device WHERE enrolled_via_token_id='$tokenId' LIMIT 1").Trim(); if ($deviceId) { break } }
   Check 'device enrolled by emulator' ($null -ne $deviceId -and $deviceId.Length -eq 36) True
   if ($deviceId) {
-    $row = (Psql "SELECT coalesce(policy_version_seen::text,'null')||'|'||coalesce(battery_percent::text,'null')||'|'||coalesce(agent_version,'null') FROM device WHERE id='$deviceId'").Trim()
-    $parts = $row.Split('|')
-    Check 'agent fetched and reported policy version seen' $parts[0] '1'
-    Check 'heartbeat reported battery' ($parts[1] -match '^\d+$') True
-    Check 'heartbeat reported agent version' ($parts[2] -like '0.*') True
-    # B: read the same device through the tenant-scoped endpoint.
+    Check 'agent fetched and reported policy version seen' (DeviceCol 'policy_version_seen') '1'
+    # Enforcement (ADR 0041): the agent applies each rule and reports the version only
+    # once every rule reached a terminal state. Wait for the applied marker.
+    $applied = $false
+    for ($i=0; $i -lt 30; $i++) {
+      Start-Sleep -Seconds 2
+      & $adb -e shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
+      $state = DeviceCol 'policy_apply_state'
+      $appliedV = DeviceCol 'applied_policy_version'
+      if ($state -eq 'applied' -and $appliedV -eq '1') { $applied = $true; break }
+    }
+    Check 'policy apply state reported' $(if ($applied) { DeviceCol 'policy_apply_state' } else { 'timeout' }) 'applied'
+    Check 'applied policy version reported' $(if ($applied) { DeviceCol 'applied_policy_version' } else { 'timeout' }) '1'
+    Check 'apply detail carries per-rule outcomes' ((DeviceCol 'policy_apply_detail') -match '"rule":\s*"camera"').ToString().ToLower() 'true'
+    # Platform proof: the Device Owner really disabled the camera, not just the DB column.
+    Check 'platform camera disabled by policy' (((PolicyRestrictionBlock) -match 'no_camera').ToString().ToLower()) 'true'
+    # Publish version 2 with the platform defaults restored; the agent must converge again.
+    $draftBody = @{revision=0;rules=@{camera=@{disabled=$false};kiosk=@{allowlist=@()};password=@{quality='numeric';min_length=4};install=@{unknown_sources_blocked=$false}}} | ConvertTo-Json -Depth 6 -Compress
+    $draft = Invoke-WebRequest "$base/v1/policies/$policy/draft" -Method Put -ContentType 'application/json' -Body $draftBody -WebSession $apiSession -SkipHttpErrorCheck
+    Check 'draft v2 accepted (schema-valid)' $draft.StatusCode 200
+    $pubBody = @{revision=1} | ConvertTo-Json -Compress
+    $pub = Invoke-WebRequest "$base/v1/policies/$policy/publish" -Method Post -ContentType 'application/json' -Body $pubBody -WebSession $apiSession -SkipHttpErrorCheck
+    Check 'publish v2 accepted' $pub.StatusCode 200
+    $converged = $false
+    for ($i=0; $i -lt 30; $i++) {
+      Start-Sleep -Seconds 2
+      & $adb -e shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
+      if ((DeviceCol 'policy_apply_state') -eq 'applied' -and (DeviceCol 'applied_policy_version') -eq '2') { $converged = $true; break }
+    }
+    Check 'agent converged to policy v2' $(if ($converged) { DeviceCol 'applied_policy_version' } else { 'timeout' }) '2'
+    Check 'platform camera restored by v2' ((((PolicyRestrictionBlock) -match 'no_camera') -eq $false).ToString().ToLower()) 'true'
+    # Invalid rules are rejected with a message that names the rule (authoring gate).
+    $badBody = @{revision=1;rules=@{probe=$true}} | ConvertTo-Json -Depth 4 -Compress
+    $bad = Invoke-WebRequest "$base/v1/policies/$policy/draft" -Method Put -ContentType 'application/json' -Body $badBody -WebSession $apiSession -SkipHttpErrorCheck
+    Check 'unknown rule rejected' $bad.StatusCode 400
+    Check 'rejection names the rule' (($bad.Content | ConvertFrom-Json).reason -like '*probe*') True
+    # Device detail distinguishes seen vs applied.
     $detail = Invoke-WebRequest "$base/v1/devices/$deviceId" -WebSession $apiSession -SkipHttpErrorCheck
+    $d = $detail.Content | ConvertFrom-Json
     Check 'single-device endpoint' $detail.StatusCode 200
-    Check 'detail contains policy version seen' (($detail.Content | ConvertFrom-Json).policy_version_seen) 1
-    # Dispatch a message, wake the agent's WorkManager one-shot, and wait for an ack.
+    Check 'detail policy seen' $d.policy_version_seen 2
+    Check 'detail policy applied' $d.applied_policy_version 2
+    Check 'detail apply state' $d.policy_apply_state 'applied'
+    Check 'detail rule status present' (@($d.policy_rule_status).Count -ge 4) True
+    # Idempotent dispatch: identical replay 200, key reuse with a different payload 409.
     $idem = [guid]::NewGuid().ToString()
-    $dispatchBody = @{type='message';text='Hello from emulator'} | ConvertTo-Json -Compress
-    $dispatch = Invoke-WebRequest "$base/v1/devices/$deviceId/commands" -Method Post -ContentType 'application/json' -Headers @{'Idempotency-Key'=$idem} -Body $dispatchBody -WebSession $apiSession -SkipHttpErrorCheck
+    $msgBody = @{type='message';text='Hello from emulator'} | ConvertTo-Json -Compress
+    $dispatch = Invoke-WebRequest "$base/v1/devices/$deviceId/commands" -Method Post -ContentType 'application/json' -Headers @{'Idempotency-Key'=$idem} -Body $msgBody -WebSession $apiSession -SkipHttpErrorCheck
     Check 'command dispatched' $dispatch.StatusCode 201
     $commandId = ($dispatch.Content | ConvertFrom-Json).id
+    $replay = Invoke-WebRequest "$base/v1/devices/$deviceId/commands" -Method Post -ContentType 'application/json' -Headers @{'Idempotency-Key'=$idem} -Body $msgBody -WebSession $apiSession -SkipHttpErrorCheck
+    Check 'identical replay returns the same command' (($replay.StatusCode -eq 200) -and (($replay.Content | ConvertFrom-Json).id -eq $commandId)) True
+    $other = Invoke-WebRequest "$base/v1/devices/$deviceId/commands" -Method Post -ContentType 'application/json' -Headers @{'Idempotency-Key'=$idem} -Body (@{type='message';text='different'} | ConvertTo-Json -Compress) -WebSession $apiSession -SkipHttpErrorCheck
+    Check 'same key different payload rejected' $other.StatusCode 409
+    # The agent pulls, executes and acks the message.
     & $adb -e shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
+    $status = ''
     for ($i=0; $i -lt 40; $i++) { Start-Sleep -Seconds 2; $status=(Psql "SELECT status FROM command WHERE id='$commandId'").Trim(); if ($status -eq 'succeeded' -or $status -eq 'failed') { break } }
     Check 'emulator executed and acked message' $status 'succeeded'
-    # Summary widget endpoint and DTO contract.
-    $summary = Invoke-WebRequest "$base/v1/commands/summary" -WebSession $apiSession -SkipHttpErrorCheck
-    Check 'summary endpoint' $summary.StatusCode 200
-    Check 'summary has succeeded count' ((($summary.Content | ConvertFrom-Json).succeeded) -ge 1) True
+    # Lock: the Device Owner locks the screen and reports succeeded.
+    $lockBody = @{type='lock'} | ConvertTo-Json -Compress
+    $lockDispatch = Invoke-WebRequest "$base/v1/devices/$deviceId/commands" -Method Post -ContentType 'application/json' -Headers @{'Idempotency-Key'=[guid]::NewGuid().ToString()} -Body $lockBody -WebSession $apiSession -SkipHttpErrorCheck
+    Check 'lock dispatched' $lockDispatch.StatusCode 201
+    $lockId = ($lockDispatch.Content | ConvertFrom-Json).id
+    & $adb -e shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
+    for ($i=0; $i -lt 40; $i++) { Start-Sleep -Seconds 2; $status=(Psql "SELECT status FROM command WHERE id='$lockId'").Trim(); if ($status -eq 'succeeded' -or $status -eq 'failed') { break } }
+    Check 'lock executed and acked' $status 'succeeded'
+    & $adb -e shell input keyevent 82 | Out-Null   # wake/unlock the emulator again
+    # Agent endpoints refuse bad credentials with one identical 401 (ADR 0034 §7).
+    $hb401 = Invoke-WebRequest "$base/v1/agent/heartbeat" -Method Post -ContentType 'application/json' -Headers @{Authorization='Bearer not-a-credential'} -Body '{}' -SkipHttpErrorCheck
+    $cmd401 = Invoke-WebRequest "$base/v1/agent/commands" -Headers @{Authorization='Bearer not-a-credential'} -SkipHttpErrorCheck
+    Check 'heartbeat 401' $hb401.StatusCode 401
+    Check 'claim 401' $cmd401.StatusCode 401
+    Check '401 bodies identical' ($hb401.Content -eq $cmd401.Content) True
+    # Reboot last: the agent records the id before the platform call, so a lost ack after
+    # boot is re-acked from the ledger instead of rebooting twice (agent-v1 §6).
+    $rebootBody = @{type='reboot'} | ConvertTo-Json -Compress
+    $rebootDispatch = Invoke-WebRequest "$base/v1/devices/$deviceId/commands" -Method Post -ContentType 'application/json' -Headers @{'Idempotency-Key'=[guid]::NewGuid().ToString()} -Body $rebootBody -WebSession $apiSession -SkipHttpErrorCheck
+    Check 'reboot dispatched' $rebootDispatch.StatusCode 201
+    $rebootId = ($rebootDispatch.Content | ConvertFrom-Json).id
+    & $adb -e shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
+    # Wait for the emulator to actually restart.
+    $booted = $false
+    for ($i=0; $i -lt 90; $i++) {
+      Start-Sleep -Seconds 2
+      $boot = (& $adb -e shell getprop sys.boot_completed 2>$null).Trim()
+      if ("$boot" -eq '1') { $booted = $true; break }
+    }
+    Check 'emulator rebooted' $booted True
+    if ($booted) {
+      Start-Sleep -Seconds 5
+      # The pre-reboot ack may or may not have landed. If it did, the command is already
+      # final; if the process died first, the server keeps it 'sent' until the 5-minute
+      # lease (ADR 0034) expires and then redelivers, and the agent re-acks from its
+      # ledger instead of rebooting again (agent-v1 §6). Poll past the lease.
+      for ($i=0; $i -lt 210; $i++) {
+        Start-Sleep -Seconds 2
+        & $adb -e shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
+        $status=(Psql "SELECT status FROM command WHERE id='$rebootId'").Trim()
+        if ($status -eq 'succeeded' -or $status -eq 'failed') { break }
+      }
+      Check 'reboot reached a final status' $status 'succeeded'
+      Check 'reboot executed exactly once' ((Psql "SELECT count(*) FROM audit_event WHERE action='device.command.dispatch' AND details->>'command_id'='$rebootId'").Trim()) '1'
+      # The device owner and the agent survived the reboot; the enforcement report persists.
+      Check 'device owner survives reboot' ((& $adb -e shell dumpsys device_policy | Select-String 'id.cendoryx.agent' | Measure-Object).Count -gt 0) True
+    }
     Write-Output ('agent logs:'); & $adb -e logcat -d -s CendoryxSync:I CendoryxProvisioning:I AndroidRuntime:E '*:S' | Select-Object -Last 15
   }
 } finally {

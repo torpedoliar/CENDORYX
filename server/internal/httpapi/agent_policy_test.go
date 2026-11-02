@@ -59,7 +59,7 @@ func TestAgentPolicyReturnsItsOwnGroupsPublishedVersion(t *testing.T) {
 	published := time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC)
 	p := &fakeAgentPolicy{policy: store.PublishedPolicy{
 		PolicyID: "00000000-0000-0000-0000-000000000401", Version: 3,
-		PublishedAt: published, Rules: []byte(`{"camera_allowed":false}`),
+		PublishedAt: published, Rules: []byte(`{"camera":{"disabled":false}}`),
 	}}
 	h := New(Options{Enrollment: &fakeDevice{}, AgentPolicy: p, Now: time.Now})
 	// The caller names another tenant and another group: neither may reach the store.
@@ -79,7 +79,7 @@ func TestAgentPolicyReturnsItsOwnGroupsPublishedVersion(t *testing.T) {
 	if body.PolicyID != p.policy.PolicyID || body.Version != 3 || body.PublishedAt != "2026-11-02T09:30:00Z" {
 		t.Fatalf("body = %+v", body)
 	}
-	if got, ok := body.Rules["camera_allowed"]; !ok || got != false {
+	if got, ok := body.Rules["camera"].(map[string]any); !ok || got["disabled"] != false {
 		t.Fatalf("rules = %v, want the policy object verbatim", body.Rules)
 	}
 	if p.gotTenant != "00000000-0000-0000-0000-000000000011" || p.gotGroup != "grp-1" {

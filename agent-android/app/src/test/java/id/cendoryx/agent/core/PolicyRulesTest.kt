@@ -1,0 +1,132 @@
+package id.cendoryx.agent.core
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** The rule parser that turns a published policy's `rules` object into enforceable plans. */
+class PolicyRulesTest {
+    @Test fun parsesEverySupportedRule() {
+        val parsed = PolicyRules.parse(
+            mapOf(
+                "camera" to mapOf<String, Any?>("disabled" to true),
+                "install" to mapOf<String, Any?>("unknown_sources_blocked" to true),
+                "kiosk" to mapOf<String, Any?>("allowlist" to listOf("com.example.kiosk", "com.launcher")),
+                "password" to mapOf<String, Any?>("quality" to "numeric", "min_length" to 4L),
+            ),
+        )
+        assertEquals(4, parsed.rules.size)
+        assertTrue(parsed.complete)
+        assertEquals(CameraRule(true), parsed.rules[0])
+        assertEquals(InstallRule(true), parsed.rules[1])
+        assertEquals(KioskRule(listOf("com.example.kiosk", "com.launcher")), parsed.rules[2])
+        assertEquals(PasswordRule("numeric", 4), parsed.rules[3])
+    }
+
+    @Test fun anEmptyPolicyParsesToNothingAndIsComplete() {
+        val parsed = PolicyRules.parse(emptyMap())
+        assertTrue(parsed.rules.isEmpty())
+        assertTrue(parsed.complete)
+    }
+
+    @Test fun unknownRulesAreUnsupportedNotFatal() {
+        val parsed = PolicyRules.parse(mapOf("probe" to true, "camera" to mapOf<String, Any?>("disabled" to false)))
+        assertEquals(1, parsed.rules.size)
+        assertEquals(listOf(UnsupportedRule("probe", "unknown rule")), parsed.unsupported)
+        assertFalse(parsed.complete)
+    }
+
+    @Test fun malformedPayloadsAreUnsupportedWithAReason() {
+        val parsed = PolicyRules.parse(
+            mapOf(
+                "camera" to "yes",
+                "install" to mapOf<String, Any?>("blocked" to true),
+                "kiosk" to mapOf<String, Any?>("allowlist" to "com.a"),
+                "password" to mapOf<String, Any?>("quality" to "unguessable"),
+                "password2" to mapOf<String, Any?>("quality" to "none", "min_length" to 4L),
+            ),
+        )
+        assertTrue(parsed.rules.isEmpty())
+        assertEquals(5, parsed.unsupported.size)
+        assertTrue(parsed.unsupported.any { it.rule == "camera" && it.reason.contains("not an object") })
+        assertTrue(parsed.unsupported.any { it.rule == "install" && it.reason.contains("unknown_sources_blocked") })
+        assertTrue(parsed.unsupported.any { it.rule == "kiosk" && it.reason.contains("allowlist") })
+        assertTrue(parsed.unsupported.any { it.rule == "password" && it.reason.contains("quality") })
+        // "password2" is an unknown name, not a second password rule.
+        assertTrue(parsed.unsupported.any { it.rule == "password2" })
+    }
+
+    @Test fun passwordLengthBoundsAndNoneConflict() {
+        val tooBig = PolicyRules.parse(mapOf("password" to mapOf<String, Any?>("quality" to "numeric", "min_length" to 65L)))
+        assertTrue(tooBig.rules.isEmpty() && tooBig.unsupported.size == 1)
+        val conflicting = PolicyRules.parse(mapOf("password" to mapOf<String, Any?>("quality" to "none", "min_length" to 4L)))
+        assertTrue(conflicting.rules.isEmpty() && conflicting.unsupported.size == 1)
+        val valid = PolicyRules.parse(mapOf("password" to mapOf<String, Any?>("quality" to "none")))
+        assertEquals(PasswordRule("none", null), valid.rules.single())
+    }
+
+    @Test fun anEmptyKioskAllowlistIsAParseablePlanThatClearsTheKiosk() {
+        val parsed = PolicyRules.parse(mapOf("kiosk" to mapOf<String, Any?>("allowlist" to emptyList<String>())))
+        assertEquals(KioskRule(emptyList()), parsed.rules.single())
+    }
+}
+
+/** Level and wire rendering of the apply result (ADR 0041). */
+class PolicyApplyTest {
+    @Test fun levelIsAppliedOnlyWhenEveryRuleApplied() {
+        val all = PolicyApplyResult(3, listOf(
+            RuleOutcome("camera", RuleApplyState.APPLIED, null),
+            RuleOutcome("kiosk", RuleApplyState.APPLIED, null),
+        ))
+        assertEquals("applied", all.level())
+        assertTrue(all.allTerminal)
+
+        val partial = PolicyApplyResult(3, listOf(
+            RuleOutcome("camera", RuleApplyState.APPLIED, null),
+            RuleOutcome("install", RuleApplyState.UNSUPPORTED, "unknown rule"),
+        ))
+        assertEquals("partial", partial.level())
+        assertTrue(partial.allTerminal)
+
+        val failed = PolicyApplyResult(3, listOf(RuleOutcome("camera", RuleApplyState.FAILED, "rejected: SecurityException")))
+        assertEquals("partial", failed.level())
+
+        assertFalse(PolicyApplyResult(3, emptyList()).allTerminal)
+        assertEquals("pending", PolicyApplyResult(3, emptyList()).level())
+    }
+
+    @Test fun wireRoundTripKeepsRuleStateAndBoundsTheReason() {
+        val result = PolicyApplyResult(7, listOf(
+            RuleOutcome("camera", RuleApplyState.APPLIED, null),
+            RuleOutcome("probe", RuleApplyState.FAILED, "x".repeat(500)),
+        ))
+        val wire = result.toWire()
+        assertEquals(2, wire.size)
+        assertEquals("camera", wire[0]["rule"])
+        assertEquals("applied", wire[0]["state"])
+        assertNull(wire[0]["reason"])
+        assertEquals(200, (wire[1]["reason"] as String).length)
+
+        val restored = PolicyApplyResult.fromJson(result.toJson())
+        requireNotNull(restored)
+        assertEquals(7L, restored.version)
+        assertEquals(RuleApplyState.APPLIED, restored.outcomes[0].state)
+        assertEquals(200, restored.outcomes[1].reason?.length)
+        assertTrue(restored.allTerminal)
+    }
+
+    @Test fun fromJsonRejectsGarbage() {
+        assertNull(PolicyApplyResult.fromJson(null))
+        assertNull(PolicyApplyResult.fromJson(""))
+        assertNull(PolicyApplyResult.fromJson("not json"))
+        assertNull(PolicyApplyResult.fromJson("""{"version":1}"""))
+        assertNull(PolicyApplyResult.fromJson("""{"version":1,"outcomes":[{"rule":"camera","state":"weird"}]}"""))
+    }
+
+    @Test fun toStringNeverEchoesPayloadValues() {
+        val result = PolicyApplyResult(2, listOf(RuleOutcome("camera", RuleApplyState.APPLIED, null)))
+        assertTrue(result.toString().contains("camera:applied"))
+    }
+}

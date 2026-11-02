@@ -140,7 +140,7 @@ func samplePolicy() store.PolicyDetail {
 		Policy: store.Policy{ID: testPolicyID, TenantID: "00000000-0000-0000-0000-000000000011", GroupID: testGroupID, Name: "Warehouse",
 			Revision: 3, CreatedAt: now, UpdatedAt: now, PublishedVersion: &v},
 		Versions: []store.PolicyVersion{{ID: "00000000-0000-0000-0000-000000000402", VersionNumber: 1, State: "published",
-			Rules: []byte(`{"camera_allowed": false}`), PublishedAt: &now, CreatedAt: now}},
+			Rules: []byte(`{"camera":{"disabled":false}}`), PublishedAt: &now, CreatedAt: now}},
 	}
 }
 
@@ -158,7 +158,7 @@ func TestPolicyReadUsesSessionTenantAndReturnsVersions(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || body.Revision != 3 || len(body.Versions) != 1 || body.Versions[0].State != "published" {
 		t.Fatalf("body = %s", rr.Body.String())
 	}
-	if !strings.Contains(string(body.Versions[0].Rules), "camera_allowed") {
+	if !strings.Contains(string(body.Versions[0].Rules), "camera") {
 		t.Fatalf("rules = %s", body.Versions[0].Rules)
 	}
 	if rr := do(h, c, "GET", "/v1/policies", ""); rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"policies"`) {
@@ -177,7 +177,7 @@ func TestPolicyReadUsesSessionTenantAndReturnsVersions(t *testing.T) {
 }
 
 func TestPolicyRoleGates(t *testing.T) {
-	draft := `{"revision":3,"rules":{"camera_allowed":true}}`
+	draft := `{"revision":3,"rules":{"camera":{"disabled":true}}}`
 	for _, tc := range []struct {
 		role           string
 		draft, publish int
@@ -233,11 +233,11 @@ func TestPolicyDraftValidationAndConflict(t *testing.T) {
 		t.Fatalf("oversized body = %d", rr.Code)
 	}
 
-	rr := do(h, c, "PUT", path, `{"revision":3,"rules":{ "camera_allowed" : true }}`)
+	rr := do(h, c, "PUT", path, `{"revision":3,"rules":{ "camera" : { "disabled" : true } }}`)
 	if rr.Code != http.StatusOK {
 		t.Fatalf("save = %d %s", rr.Code, rr.Body.String())
 	}
-	if pol.gotTenant != fa.session.TenantID || pol.gotRevision != 3 || pol.gotRules != `{"camera_allowed":true}` {
+	if pol.gotTenant != fa.session.TenantID || pol.gotRevision != 3 || pol.gotRules != `{"camera":{"disabled":true}}` {
 		t.Fatalf("store got tenant=%q rev=%d rules=%q", pol.gotTenant, pol.gotRevision, pol.gotRules)
 	}
 	if pol.gotActor.Identifier != fa.session.Email || pol.gotActor.ID != fa.session.AdminID || pol.gotActor.Kind != "admin" {

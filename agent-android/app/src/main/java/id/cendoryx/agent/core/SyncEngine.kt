@@ -35,6 +35,7 @@ data class SyncReport(
     val acked: Int = 0,
     val skipped: Int = 0,
     val pendingWipe: AgentCommand? = null,
+    val appliedPolicy: PolicyApplyResult? = null,
     val detail: String? = null,
 )
 
@@ -49,9 +50,14 @@ data class EnrollReport(val outcome: EnrollOutcome, val detail: String? = null, 
  * Guarantees:
  *  - Only an ENROLLED agent with a live credential touches the network; a rejected credential
  *    clears it and every later [sync] returns [SyncOutcome.REENROLL_REQUIRED] without a request.
- *  - A command id is executed and acked at most once per [AckLedger] memory; a command the
- *    server considers already acked (404) is remembered rather than retried forever.
+ *  - A command id is executed at most once per [AckLedger] memory; a re-delivered command is
+ *    re-acked with its recorded outcome instead of being run again, and a command the server
+ *    considers already acked (404) is remembered rather than retried forever.
  *  - `wipe` is never executed by the loop: it is remembered for the UI and acked `failed`.
+ *  - `reboot` records its id in the ledger before calling the platform, so a process death
+ *    mid-reboot cannot turn redelivery into a reboot loop (agent-v1 §6).
+ *  - Policy rules are applied per item (ADR 0041); `applied_policy_version` is reported only
+ *    after every rule reached a terminal state and that report survived a synchronous commit.
  */
 class SyncEngine(
     private val api: AgentApi,
@@ -62,6 +68,9 @@ class SyncEngine(
     private val now: () -> Long = { System.currentTimeMillis() },
     private val commandLimit: Int = AgentWire.DEFAULT_COMMAND_LIMIT,
     private val retainPolicy: (PublishedAgentPolicy) -> Boolean = { false },
+    private val policyApplier: PolicyApplier? = null,
+    private val persistApplyState: (PolicyApplyResult) -> Boolean = { true },
+    private val onLedgerChanged: () -> Unit = {},
 ) {
     fun enroll(token: String?, facts: DeviceFacts): EnrollReport {
         if (token.isNullOrBlank()) return EnrollReport(EnrollOutcome.NO_TOKEN, "no enrollment token")
@@ -92,13 +101,27 @@ class SyncEngine(
             return SyncReport(SyncOutcome.REENROLL_REQUIRED, detail = "credential expired")
         }
 
-        // Fetch the latest published policy before the heartbeat. We persist the snapshot but
-        // do not claim enforcement: this build reports policy_version_seen, not applied.
+        // Fetch the latest published policy, retain it durably, then apply its rules one by
+        // one (ADR 0041). The version is "seen" as soon as the snapshot is retained; it is
+        // only "applied" after every rule outcome is terminal and that report survived a
+        // synchronous commit.
         var seenVersion = facts.policyVersionSeen
+        var applyResult: PolicyApplyResult? = null
         when (val policy = retrier.run({ api.fetchPolicy(credential.secret) }, ::isRetryable)) {
             is AgentResponse.Success -> policy.value?.let { fetched ->
                 if (retainPolicy(fetched)) {
                     seenVersion = fetched.version
+                    val applier = policyApplier
+                    if (applier != null) {
+                        val parsed = PolicyRules.parse(fetched.rules)
+                        val result = PolicyApplyResult(fetched.version, applier.applyAll(parsed.rules) + unsupportedOutcomes(parsed))
+                        // Persist before the heartbeat can claim anything: the server must
+                        // only hear about a version after the local commit confirmed it.
+                        if (!persistApplyState(result)) {
+                            return SyncReport(SyncOutcome.RETRY_LATER, detail = "policy apply state could not be retained")
+                        }
+                        applyResult = result
+                    }
                 } else {
                     return SyncReport(SyncOutcome.RETRY_LATER, detail = "policy snapshot could not be retained")
                 }
@@ -108,9 +131,14 @@ class SyncEngine(
                 return SyncReport(SyncOutcome.REENROLL_REQUIRED, detail = "credential rejected")
             }
             is AgentResponse.Retryable -> Unit // keep heartbeat/commands moving; retain last version
-            is AgentResponse.Rejected -> Unit // future versions may add fields; rules are not enforced yet
+            is AgentResponse.Rejected -> Unit // future versions may add fields; last policy stays in force
         }
-        val heartbeatFacts = facts.copy(policyVersionSeen = seenVersion)
+        val heartbeatFacts = facts.copy(
+            policyVersionSeen = seenVersion,
+            appliedPolicyVersion = applyResult?.takeIf { it.allTerminal }?.version,
+            policyApplyState = applyResult?.level(),
+            policyRuleStatus = applyResult?.toWire() ?: emptyList(),
+        )
         val heartbeat = retrier.run({ api.heartbeat(credential.secret, heartbeatFacts) }, ::isRetryable)
         when (heartbeat) {
             is AgentResponse.Success -> Unit
@@ -142,6 +170,25 @@ class SyncEngine(
 
         for (command in commands) {
             if (ledger.contains(command.id)) {
+                // Already executed in an earlier pass whose ack may not have landed (a
+                // reboot, a crash). Re-ack with the recorded outcome; never execute again.
+                val prior = ledger.outcomeOf(command.id) ?: AckOutcome.FAILED
+                when (val ack = retrier.run({ api.ack(credential.secret, command.id, AckOutcome(prior, null)) }, ::isRetryable)) {
+                    is AgentResponse.Unauthorized -> {
+                        session.onUnauthorized("ack refused (HTTP " + ack.status + ")")
+                        return SyncReport(
+                            SyncOutcome.REENROLL_REQUIRED,
+                            heartbeat = true, claimed = commands.size, skipped = skipped + 1,
+                            pendingWipe = pendingWipe, detail = "credential rejected",
+                        )
+                    }
+                    is AgentResponse.Retryable -> return SyncReport(
+                        SyncOutcome.RETRY_LATER,
+                        heartbeat = true, claimed = commands.size, skipped = skipped,
+                        pendingWipe = pendingWipe, detail = ack.reason,
+                    )
+                    else -> Unit // 200 (the earlier ack was lost) or 404 (already recorded): done either way
+                }
                 skipped++
                 continue
             }
@@ -162,7 +209,8 @@ class SyncEngine(
             val ackOutcome = outcome?.ack ?: AckOutcome.failed("command expired before execution")
             when (val ack = retrier.run({ api.ack(credential.secret, command.id, ackOutcome) }, ::isRetryable)) {
                 is AgentResponse.Success -> {
-                    ledger.record(command.id)
+                    if (!ledger.contains(command.id)) ledger.record(command.id, ackOutcome.result)
+                    onLedgerChanged()
                     acked++
                 }
                 is AgentResponse.Unauthorized -> {
@@ -182,7 +230,8 @@ class SyncEngine(
                 )
                 is AgentResponse.Rejected -> {
                     // The body will never be accepted; remembering the id stops a hot loop.
-                    ledger.record(command.id)
+                    if (!ledger.contains(command.id)) ledger.record(command.id, ackOutcome.result)
+                    onLedgerChanged()
                     detail = "ack rejected: " + ack.reason
                 }
             }
@@ -191,7 +240,7 @@ class SyncEngine(
         return SyncReport(
             SyncOutcome.SYNCED,
             heartbeat = true, claimed = commands.size, executed = executed,
-            acked = acked, skipped = skipped, pendingWipe = pendingWipe, detail = detail,
+            acked = acked, skipped = skipped, pendingWipe = pendingWipe, appliedPolicy = applyResult, detail = detail,
         )
     }
 
@@ -213,8 +262,24 @@ class SyncEngine(
                 onWipe(command)
                 MappedOutcome(null, executedSomething = false)
             }
+            is CommandAction.Reboot -> {
+                // agent-v1 §6: record the id as executed BEFORE the platform call. If the
+                // process dies mid-reboot, redelivery re-acks instead of rebooting again;
+                // if reboot() throws, the recorded outcome is corrected to failed.
+                ledger.record(command.id, AckOutcome.SUCCEEDED)
+                onLedgerChanged()
+                val result = executor.execute(action)
+                val ack = if (result is ExecutionResult.Failed) {
+                    ledger.record(command.id, AckOutcome.FAILED)
+                    onLedgerChanged()
+                    AckOutcome.failed(result.reason)
+                } else {
+                    AckOutcome.Succeeded
+                }
+                MappedOutcome(ack, executedSomething = true)
+            }
             is CommandAction.Unsupported -> MappedOutcome(AckOutcome.failed(action.reason), executedSomething = false)
-            is CommandAction.ShowMessage, is CommandAction.Lock, is CommandAction.Reboot -> {
+            is CommandAction.ShowMessage, is CommandAction.Lock -> {
                 val ack = when (val result = executor.execute(action)) {
                     is ExecutionResult.Succeeded -> AckOutcome.Succeeded
                     is ExecutionResult.Failed -> AckOutcome.failed(result.reason)
@@ -223,6 +288,10 @@ class SyncEngine(
             }
         }
     }
+
+    /** Rules the schema knows but this agent cannot parse into a plan are reported too. */
+    private fun unsupportedOutcomes(parsed: ParsedRules): List<RuleOutcome> =
+        parsed.unsupported.map { RuleOutcome(it.rule, RuleApplyState.UNSUPPORTED, it.reason) }
 
     private fun isRetryable(response: AgentResponse<*>): Boolean = response is AgentResponse.Retryable
 }

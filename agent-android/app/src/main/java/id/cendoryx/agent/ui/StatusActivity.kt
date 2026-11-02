@@ -107,6 +107,21 @@ class StatusActivity : Activity() {
         }
         text(R.id.last_sync, R.string.status_last_sync, lastSync)
 
+        // Seen vs applied: seeing a version only means it was fetched and stored; applied
+        // means every rule reached a terminal outcome (ADR 0038, ADR 0041).
+        val seen = store.policyVersionSeen()
+        val apply = store.policyApplyResult()
+        val policyText = when {
+            seen == null -> getString(R.string.absent)
+            apply == null || apply.version != seen ->
+                getString(R.string.status_policy_seen_only, seen)
+            else -> getString(
+                R.string.status_policy_applied, seen, apply.level(),
+                apply.outcomes.joinToString { it.rule + "=" + it.state.wire },
+            )
+        }
+        text(R.id.policy_apply, R.string.status_policy_apply, policyText)
+
         val error = state.lastError ?: store.configError()
         findViewById<TextView>(R.id.last_error).apply {
             visibility = if (error == null) View.GONE else View.VISIBLE

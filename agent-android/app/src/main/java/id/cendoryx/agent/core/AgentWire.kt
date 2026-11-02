@@ -29,6 +29,11 @@ data class HeartbeatFacts(
     val storageFreeBytes: Long?,
     val agentVersion: String,
     val policyVersionSeen: Long? = null,
+    // Enforcement report (ADR 0041). appliedPolicyVersion is only sent once every rule of
+    // that version reached a terminal state; applyState is pending/applied/partial.
+    val appliedPolicyVersion: Long? = null,
+    val policyApplyState: String? = null,
+    val policyRuleStatus: List<Map<String, Any?>> = emptyList(),
 )
 
 /** A published policy the agent fetched and retained. Rules are data only; enforcement is not implemented yet. */
@@ -87,6 +92,9 @@ object AgentWire {
             "agent_version" to facts.agentVersion,
         )
         facts.policyVersionSeen?.let { body["policy_version_seen"] = it }
+        facts.appliedPolicyVersion?.let { body["applied_policy_version"] = it }
+        facts.policyApplyState?.let { body["policy_apply_state"] = it }
+        if (facts.policyRuleStatus.isNotEmpty()) body["policy_rule_status"] = facts.policyRuleStatus
         return HttpRequest(
             method = "POST",
             url = serverUrl + HEARTBEAT_PATH,

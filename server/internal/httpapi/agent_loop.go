@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/store"
@@ -41,6 +42,70 @@ type heartbeatRequest struct {
 	StorageFreeBytes  *int64 `json:"storage_free_bytes"`
 	AgentVersion      string `json:"agent_version"`
 	PolicyVersionSeen *int64 `json:"policy_version_seen"`
+	// AppliedPolicyVersion, PolicyApplyState and PolicyRuleStatus carry the enforcement
+	// report (ADR 0041). PolicyRuleStatus is validated here and stored as the device's
+	// policy_apply_detail, so the dashboard never renders agent-authored JSON verbatim.
+	AppliedPolicyVersion *int64               `json:"applied_policy_version"`
+	PolicyApplyState     string               `json:"policy_apply_state"`
+	PolicyRuleStatus     []policyRuleStatusIn `json:"policy_rule_status"`
+}
+
+// policyRuleStatusIn is one rule outcome the agent reports. Bounds mirror the schema: the
+// four supported rules plus forward-compat unknowns must never flood a heartbeat.
+type policyRuleStatusIn struct {
+	Rule   string `json:"rule"`
+	State  string `json:"state"`
+	Reason string `json:"reason"`
+}
+
+// policyApplyStates are the version-level states; per-rule states live in ruleStates.
+var policyApplyStates = map[string]bool{"pending": true, "applied": true, "partial": true}
+
+var ruleStates = map[string]bool{"applied": true, "unsupported": true, "failed": true}
+
+// maxReportedRules bounds one report; the supported schema has four rules, and unknown
+// future rules are counted generously rather than unbounded.
+const maxReportedRules = 32
+
+// buildApplyDetail validates the enforcement report and renders the jsonb the server is
+// willing to store: an object of rule outcomes it understands, never raw agent JSON.
+func buildApplyDetail(req heartbeatRequest) (detail string, ok bool) {
+	if req.PolicyApplyState == "" && req.AppliedPolicyVersion == nil && len(req.PolicyRuleStatus) == 0 {
+		return "", true
+	}
+	if req.AppliedPolicyVersion != nil && *req.AppliedPolicyVersion < 0 {
+		return "applied_policy_version must not be negative", false
+	}
+	if req.PolicyApplyState != "" && !policyApplyStates[req.PolicyApplyState] {
+		return "policy_apply_state must be pending, applied or partial", false
+	}
+	if len(req.PolicyRuleStatus) > maxReportedRules {
+		return "policy_rule_status must hold at most 32 entries", false
+	}
+	rules := make([]map[string]string, 0, len(req.PolicyRuleStatus))
+	for _, s := range req.PolicyRuleStatus {
+		rule := strings.TrimSpace(s.Rule)
+		if rule == "" || len(rule) > 64 {
+			return "policy_rule_status rule must be 1..64 characters", false
+		}
+		if !ruleStates[s.State] {
+			return "policy_rule_status state must be applied, unsupported or failed", false
+		}
+		reason := strings.TrimSpace(s.Reason)
+		if len(reason) > 200 {
+			reason = reason[:200]
+		}
+		entry := map[string]string{"rule": rule, "state": s.State}
+		if reason != "" {
+			entry["reason"] = reason
+		}
+		rules = append(rules, entry)
+	}
+	body, err := json.Marshal(map[string]any{"rules": rules})
+	if err != nil {
+		return "policy_rule_status could not be encoded", false
+	}
+	return string(body), true
 }
 
 func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, dev store.EnrolledDevice) {
@@ -62,11 +127,22 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "policy_version_seen must not be negative"})
 		return
 	}
+	detail, ok := buildApplyDetail(req)
+	if !ok {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: detail})
+		return
+	}
+	var statePtr *string
+	if req.PolicyApplyState != "" {
+		statePtr = &req.PolicyApplyState
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	err := opts.Agent.RecordHeartbeat(ctx, dev.TenantID, dev.DeviceID, store.Heartbeat{
 		BatteryPercent: req.BatteryPercent, StorageFreeBytes: req.StorageFreeBytes, AgentVersion: req.AgentVersion,
-		PolicyVersionSeen: uint64Ptr(req.PolicyVersionSeen),
+		PolicyVersionSeen:    uint64Ptr(req.PolicyVersionSeen),
+		AppliedPolicyVersion: uint64Ptr(req.AppliedPolicyVersion), PolicyApplyState: statePtr,
+		PolicyApplyDetail: stringPtr(detail),
 	}, opts.Now())
 	if err != nil {
 		if errors.Is(err, store.ErrDeviceNotFound) {
@@ -169,4 +245,13 @@ func uint64Ptr(v *int64) *uint64 {
 	}
 	n := uint64(*v)
 	return &n
+}
+
+// stringPtr maps an empty string to nil: an empty detail means "not reported", and the
+// store must keep the previous value rather than cast "" to jsonb.
+func stringPtr(v string) *string {
+	if v == "" {
+		return nil
+	}
+	return &v
 }

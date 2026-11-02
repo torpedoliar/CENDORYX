@@ -6,50 +6,51 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AckLedgerTest {
-    @Test fun remembersRecordedIds() {
+    @Test fun remembersRecordedIdsWithTheirOutcome() {
         val ledger = AckLedger()
         assertFalse(ledger.contains("c-1"))
-        ledger.record("c-1")
+        ledger.record("c-1", "succeeded")
         assertTrue(ledger.contains("c-1"))
+        assertEquals("succeeded", ledger.outcomeOf("c-1"))
         assertEquals(1, ledger.size)
     }
 
-    @Test fun recordingTheSameIdTwiceDoesNotGrowTheLedger() {
+    @Test fun recordingTheSameIdTwiceKeepsTheNewestOutcome() {
         val ledger = AckLedger()
-        ledger.record("c-1")
-        ledger.record("c-1")
+        ledger.record("c-1", "succeeded")
+        ledger.record("c-1", "failed")
         assertEquals(1, ledger.size)
-        assertEquals(listOf("c-1"), ledger.snapshot())
+        assertEquals("failed", ledger.outcomeOf("c-1"))
+        assertEquals(mapOf("c-1" to "failed"), ledger.snapshot())
     }
 
     @Test fun evictsOldestIdOnceCapacityIsReached() {
         val ledger = AckLedger(capacity = 2)
-        ledger.record("a")
-        ledger.record("b")
-        ledger.record("c")
+        ledger.record("a", "succeeded")
+        ledger.record("b", "failed")
+        ledger.record("c", "succeeded")
         assertFalse("a must be evicted first", ledger.contains("a"))
         assertTrue(ledger.contains("b"))
         assertTrue(ledger.contains("c"))
         assertEquals(2, ledger.size)
-        assertEquals(listOf("b", "c"), ledger.snapshot())
     }
 
     @Test fun restoresFromSnapshotOldestFirst() {
         val first = AckLedger(capacity = 3)
-        first.record("a")
-        first.record("b")
+        first.record("a", "succeeded")
+        first.record("b", "failed")
         val restored = AckLedger(capacity = 3, initial = first.snapshot())
         assertTrue(restored.contains("a"))
-        assertTrue(restored.contains("b"))
-        restored.record("c")
-        restored.record("d")
+        assertEquals("failed", restored.outcomeOf("b"))
+        restored.record("c", "succeeded")
+        restored.record("d", "succeeded")
         assertFalse("restored order decides eviction", restored.contains("a"))
         assertTrue(restored.contains("d"))
     }
 
     @Test fun ignoresBlankIds() {
         val ledger = AckLedger()
-        ledger.record("")
+        ledger.record("", "succeeded")
         assertEquals(0, ledger.size)
         assertFalse(ledger.contains(""))
     }

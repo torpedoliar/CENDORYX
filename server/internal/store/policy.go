@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/policyrules"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -17,6 +18,13 @@ var (
 	ErrPolicyRevisionConflict = errors.New("policy revision is stale")
 	ErrPolicyNoDraft          = errors.New("policy has no draft to publish")
 )
+
+// PolicyRulesError says a draft's rules do not match the supported schema (ADR 0041).
+// Publish refuses such a draft: a published version is immutable and the agent enforces
+// against it, so junk must not become permanent. The HTTP layer answers 400 with Reason.
+type PolicyRulesError struct{ Reason string }
+
+func (e *PolicyRulesError) Error() string { return "policy rules: " + e.Reason }
 
 // Policy is the summary of one group's policy. Revision is the optimistic-concurrency
 // token: every draft save and every publish increments it.
@@ -203,10 +211,15 @@ func bumpPolicyRevision(ctx context.Context, tx pgx.Tx, policyID string, revisio
 }
 
 // SaveDraft replaces the draft's rules, creating the draft (as the next version number)
-// when none exists. It is a transition every time, so every save is audited.
+// when none exists. It is a transition every time, so every save is audited. The rules
+// are validated here as well as in the HTTP layer: the store is the single write path,
+// so no caller can plant a rule the schema does not define (ADR 0041).
 func (p *PG) SaveDraft(ctx context.Context, tenantID, policyID string, revision int64, rules []byte, now time.Time, actor AuditActor) (PolicyDetail, error) {
 	if !ids.IsUUID(policyID) {
 		return PolicyDetail{}, ErrPolicyNotFound
+	}
+	if err := policyrules.Validate(rules); err != nil {
+		return PolicyDetail{}, &PolicyRulesError{Reason: err.Error()}
 	}
 	pid, tn := ids.Normalize(policyID), ids.Normalize(tenantID)
 	var d PolicyDetail
@@ -254,10 +267,24 @@ func (p *PG) PublishPolicy(ctx context.Context, tenantID, policyID string, revis
 		if err != nil {
 			return err
 		}
+		// Re-validate the draft at publish time. Draft saves validate too, but a draft
+		// written before the schema existed (or by any other path) must not become an
+		// immutable version. The policy row lock taken above serialises this read against
+		// concurrent draft saves.
+		var rules []byte
+		if err := tx.QueryRow(ctx, "SELECT rules FROM policy_version WHERE policy_id = $1 AND state = 'draft'", pid).Scan(&rules); err != nil {
+			if errors.Is(err, pgxErrNoRows) {
+				return ErrPolicyNoDraft
+			}
+			return fmt.Errorf("read draft: %w", err)
+		}
+		if err := policyrules.Validate(rules); err != nil {
+			return &PolicyRulesError{Reason: err.Error()}
+		}
 		var versionID string
 		var versionNumber int
 		err = tx.QueryRow(ctx, `UPDATE policy_version SET state = 'published', published_at = $2
-		 WHERE policy_id = $1 AND state = 'draft' RETURNING id::text, version_number`, pid, now).Scan(&versionID, &versionNumber)
+			 WHERE policy_id = $1 AND state = 'draft' RETURNING id::text, version_number`, pid, now).Scan(&versionID, &versionNumber)
 		if errors.Is(err, pgxErrNoRows) {
 			return ErrPolicyNoDraft
 		}
