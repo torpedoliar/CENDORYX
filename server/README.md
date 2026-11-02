@@ -20,6 +20,7 @@ The Go process exposes **operational endpoints**, an optional **authenticated re
 | `POST /v1/devices/{id}/commands` | cookie | Queue `lock`/`reboot`/`message` (`text`, 1–500 chars)/`wipe` (`confirm` = device serial or id). `Idempotency-Key` header required; `201` new, `200` replay, `409` key reused for another command, `404` foreign device. `devices.command`, origin guard (ADR 0028). |
 | `GET /v1/devices/{id}/commands` | cookie | That device's commands, newest first; `devices.read`; paginated; `404` for a foreign device. |
 | `POST /v1/commands/{id}/cancel` | cookie | `queued` → `cancelled`; `409` once sent or expired. `devices.command`, origin guard. |
+| `GET /v1/commands/summary` | cookie | Counts per status (`queued`, `sent`, `acknowledged`, `succeeded`, `failed`, `cancelled`, `expired`, `total`) for the session tenant, so the dashboard need not page the whole history; `devices.read`. A background sweeper moves `queued`/`sent` commands past `expires_at` to `expired` once a minute (ADR 0036). |
 | `GET /v1/policies` | cookie | The tenant's policies with `revision`, `published_version`, `has_draft`; `devices.read`; paginated. |
 | `GET /v1/policies/{id}` | cookie | One policy with its versions, newest first; `devices.read`. |
 | `PUT /v1/policies/{id}/draft` | cookie | Body `{"revision", "rules": {..}}`; `policies.write`. Stale revision `409`. Audited `policy.draft_save` (ADR 0029). |
@@ -31,6 +32,7 @@ The Go process exposes **operational endpoints**, an optional **authenticated re
 | `POST /v1/agent/heartbeat` | device credential | Refreshes `last_seen_at`, battery, free storage and agent version; omitted facts keep their last value (ADR 0034). |
 | `GET /v1/agent/commands?limit=` | device credential | Claims queued commands and marks them `sent` in one statement; expired work is never handed out. |
 | `POST /v1/agent/commands/{id}/ack` | device credential | Records `succeeded`/`failed` once; a second ack is `404`. |
+| `GET /v1/agent/policy` | device credential | The published policy of the device's **own** group (`policy_id`, `version`, `published_at`, `rules`); `204` when the group has none. Tenant and group come from the credential, never from the request (ADR 0036). |
 | `GET /v1/devices` | demo | Only in demo mode (below): unauthenticated, loopback, tenant from config. |
 
 ## Authenticated read API (preferred)
