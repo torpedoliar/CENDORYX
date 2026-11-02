@@ -398,8 +398,17 @@ func TestAdminRecoveryHelpers(t *testing.T) {
 		t.Fatalf("insert throwaway admin: %v", err)
 	}
 	key := auth.EmailKey(email)
+	actor := AuditActor{Kind: "cli", Identifier: fmt.Sprintf("cendoryx-admin:test-%d", time.Now().UnixNano())}
+	auditCount := func(action string) int {
+		var n int
+		if err := p.pool.QueryRow(ctx, "SELECT count(*) FROM audit_event WHERE action = $1 AND actor_identifier = $2", action, actor.Identifier).Scan(&n); err != nil {
+			t.Fatalf("count audit %s: %v", action, err)
+		}
+		return n
+	}
 	defer func() {
 		_ = p.ClearLoginFailures(context.Background(), key)
+		_, _ = p.pool.Exec(context.Background(), "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
 		_, _ = p.pool.Exec(context.Background(), "DELETE FROM admin_user WHERE id = $1", adminID)
 	}()
 
@@ -430,8 +439,19 @@ func TestAdminRecoveryHelpers(t *testing.T) {
 		t.Fatal("lock not shown in the listing")
 	}
 
-	if err := p.ClearLoginFailures(ctx, key); err != nil {
-		t.Fatalf("unlock: %v", err)
+	cleared, err := p.UnlockAdmin(ctx, adminID, actor)
+	if err != nil || !cleared {
+		t.Fatalf("unlock: cleared=%v err=%v", cleared, err)
+	}
+	if got := auditCount("admin.unlock"); got != 1 {
+		t.Fatalf("unlock audit rows = %d, want 1", got)
+	}
+	// A no-op unlock is not a transition and must not add a trace.
+	if again, err := p.UnlockAdmin(ctx, adminID, actor); err != nil || again {
+		t.Fatalf("second unlock: cleared=%v err=%v (want a clean no-op)", again, err)
+	}
+	if got := auditCount("admin.unlock"); got != 1 {
+		t.Fatalf("unlock audit rows after no-op = %d, want still 1", got)
 	}
 	if got := lockedOrDefault(); got != nil {
 		t.Fatalf("still locked after unlock: %v", got)
@@ -449,9 +469,12 @@ func TestAdminRecoveryHelpers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("hash: %v", err)
 	}
-	revoked, err := p.SetAdminPassword(ctx, adminID, newHash)
+	revoked, err := p.SetAdminPassword(ctx, adminID, newHash, actor)
 	if err != nil || revoked != 1 {
 		t.Fatalf("set password: revoked=%d err=%v", revoked, err)
+	}
+	if got := auditCount("admin.password_reset"); got != 1 {
+		t.Fatalf("password reset audit rows = %d, want 1", got)
 	}
 	if _, err := p.LookupSession(ctx, sessionHash); !errors.Is(err, ErrSessionInvalid) {
 		t.Fatalf("session survived the reset: %v", err)
@@ -475,9 +498,12 @@ func TestAdminRecoveryHelpers(t *testing.T) {
 	if err := p.CreateSession(ctx, tenant, adminID, sessionHash2, time.Now().Add(time.Hour)); err != nil {
 		t.Fatalf("create session: %v", err)
 	}
-	revoked, err = p.SetAdminTOTPSecret(ctx, adminID, "MFRGGZDFMZTWQ2LK")
+	revoked, err = p.SetAdminTOTPSecret(ctx, adminID, "MFRGGZDFMZTWQ2LK", actor)
 	if err != nil || revoked != 1 {
 		t.Fatalf("set totp: revoked=%d err=%v", revoked, err)
+	}
+	if got := auditCount("admin.totp_reset"); got != 1 {
+		t.Fatalf("totp reset audit rows = %d, want 1", got)
 	}
 	admin, err = p.FindAdminByEmail(ctx, email)
 	if err != nil || admin.TOTPSecret != "MFRGGZDFMZTWQ2LK" {

@@ -84,7 +84,7 @@ $env:CENDORYX_ADMIN_PASSWORD="a-new-long-password"; ./cendoryx-admin.exe set-pas
 ./cendoryx-admin.exe reset-totp owner@sinarlogam.example   # prints the new secret and the current code
 ```
 
-A password or TOTP reset also revokes every live session for that admin, in the same transaction. Addresses are normalised like sign-in, so a typo fails instead of matching someone else. Rationale and limits: [ADR 0023](../docs/decisions/0023-offline-admin-recovery.md).
+A password or TOTP reset also revokes every live session for that admin, in the same transaction. Addresses are normalised like sign-in, so a typo fails instead of matching someone else. `unlock`, `set-password` and `reset-totp` each append an `audit_event` row (`admin.unlock`, `admin.password_reset`, `admin.totp_reset`) in that same transaction, recorded as `cli` with the OS user, so a privileged credential change is never silent ([ADR 0025](../docs/decisions/0025-admin-audit-trail.md)). Rationale and limits: [ADR 0023](../docs/decisions/0023-offline-admin-recovery.md).
 
 `pwsh -File dev/e2e-recovery.ps1` proves the whole path against the dev database (16 checks) without touching the seeded admin.
 

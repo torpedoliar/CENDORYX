@@ -97,6 +97,19 @@ func list(ctx context.Context, db *store.PG) {
 	}
 }
 
+// cliActor is what the audit log records for a privileged CLI action: the tool, plus the OS
+// user when the environment exposes one, so an operator's shell is traceable.
+func cliActor() store.AuditActor {
+	who := strings.TrimSpace(os.Getenv("USERNAME"))
+	if who == "" {
+		who = strings.TrimSpace(os.Getenv("USER"))
+	}
+	if who == "" {
+		who = "unknown"
+	}
+	return store.AuditActor{Kind: "cli", Identifier: "cendoryx-admin:" + who}
+}
+
 // findAdmin resolves a typed address the same way sign-in does, so a typo fails loudly
 // instead of quietly matching nothing.
 func findAdmin(ctx context.Context, db *store.PG, raw string) store.Admin {
@@ -113,10 +126,15 @@ func findAdmin(ctx context.Context, db *store.PG, raw string) store.Admin {
 
 func unlock(ctx context.Context, db *store.PG, raw string) {
 	admin := findAdmin(ctx, db, raw)
-	if err := db.ClearLoginFailures(ctx, auth.EmailKey(admin.Email)); err != nil {
+	cleared, err := db.UnlockAdmin(ctx, admin.ID, cliActor())
+	if err != nil {
 		log.Fatalf("clear throttle: %v", err)
 	}
-	fmt.Printf("unlocked %s: failure counter and lock cleared\n", admin.Email)
+	if !cleared {
+		fmt.Printf("%s was not locked; nothing to clear, nothing to audit\n", admin.Email)
+		return
+	}
+	fmt.Printf("unlocked %s: failure counter and lock cleared (audited)\n", admin.Email)
 }
 
 func setPassword(ctx context.Context, db *store.PG, raw string) {
@@ -129,7 +147,7 @@ func setPassword(ctx context.Context, db *store.PG, raw string) {
 		log.Fatalf("hash password: %v", err)
 	}
 	admin := findAdmin(ctx, db, raw)
-	revoked, err := db.SetAdminPassword(ctx, admin.ID, hash)
+	revoked, err := db.SetAdminPassword(ctx, admin.ID, hash, cliActor())
 	if err != nil {
 		log.Fatalf("set password: %v", err)
 	}
@@ -145,7 +163,7 @@ func resetTOTP(ctx context.Context, db *store.PG, raw string) {
 		}
 	}
 	admin := findAdmin(ctx, db, raw)
-	revoked, err := db.SetAdminTOTPSecret(ctx, admin.ID, secret)
+	revoked, err := db.SetAdminTOTPSecret(ctx, admin.ID, secret, cliActor())
 	if err != nil {
 		log.Fatalf("set TOTP secret: %v", err)
 	}

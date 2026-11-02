@@ -2,10 +2,13 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/jackc/pgx/v5"
 )
 
 // AdminSummary is one row of a recovery listing. It never carries a password hash or a
@@ -44,21 +47,22 @@ func (p *PG) ListAdmins(ctx context.Context) ([]AdminSummary, error) {
 	return out, rows.Err()
 }
 
-// SetAdminPassword replaces the password hash and revokes every live session in one
-// transaction. A reset that left old sessions running would keep whoever held them
-// inside under the very credential that is being replaced.
-func (p *PG) SetAdminPassword(ctx context.Context, adminID, passwordHash string) (int64, error) {
-	return p.resetAdminCredential(ctx, adminID, "password_hash", passwordHash)
+// SetAdminPassword replaces the password hash, revokes every live session and records the
+// change in the audit log, all in one transaction. A reset that left old sessions running
+// would keep whoever held them inside under the very credential being replaced.
+func (p *PG) SetAdminPassword(ctx context.Context, adminID, passwordHash string, actor AuditActor) (int64, error) {
+	return p.resetAdminCredential(ctx, adminID, "password_hash", passwordHash, "admin.password_reset", actor)
 }
 
 // SetAdminTOTPSecret replaces the second factor and revokes sessions for the same reason.
-func (p *PG) SetAdminTOTPSecret(ctx context.Context, adminID, secret string) (int64, error) {
-	return p.resetAdminCredential(ctx, adminID, "totp_secret", secret)
+func (p *PG) SetAdminTOTPSecret(ctx context.Context, adminID, secret string, actor AuditActor) (int64, error) {
+	return p.resetAdminCredential(ctx, adminID, "totp_secret", secret, "admin.totp_reset", actor)
 }
 
-// resetAdminCredential updates one credential column and revokes sessions atomically. The
-// column name is chosen by the caller, never by input, so it cannot be injected.
-func (p *PG) resetAdminCredential(ctx context.Context, adminID, column, value string) (int64, error) {
+// resetAdminCredential updates one credential column, revokes sessions and writes the audit
+// row atomically. The column name is chosen by the caller, never by input, so it cannot be
+// injected.
+func (p *PG) resetAdminCredential(ctx context.Context, adminID, column, value, action string, actor AuditActor) (int64, error) {
 	if !ids.IsUUID(adminID) {
 		return 0, ErrInvalidTenant
 	}
@@ -68,19 +72,76 @@ func (p *PG) resetAdminCredential(ctx context.Context, adminID, column, value st
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
-	tag, err := tx.Exec(ctx, "UPDATE admin_user SET "+column+" = $2 WHERE id = $1", ids.Normalize(adminID), value)
+	// RETURNING gives the tenant and address the audit row needs, without a second read.
+	var tenantID, email string
+	err = tx.QueryRow(ctx, "UPDATE admin_user SET "+column+" = $2 WHERE id = $1 RETURNING tenant_id::text, email", ids.Normalize(adminID), value).Scan(&tenantID, &email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrAdminNotFound
+	}
 	if err != nil {
 		return 0, fmt.Errorf("update %s: %w", column, err)
 	}
-	if tag.RowsAffected() == 0 {
-		return 0, ErrAdminNotFound
+	// audit_event is FORCE row-level security, so even the privileged role must declare the
+	// tenant before appending.
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenantID); err != nil {
+		return 0, fmt.Errorf("set tenant context: %w", err)
 	}
 	revoked, err := tx.Exec(ctx, "UPDATE admin_session SET revoked_at = now() WHERE admin_user_id = $1 AND revoked_at IS NULL", ids.Normalize(adminID))
 	if err != nil {
 		return 0, fmt.Errorf("revoke sessions: %w", err)
 	}
+	details := map[string]string{
+		"target_admin_id":  ids.Normalize(adminID),
+		"target_email":     email,
+		"sessions_revoked": strconv.FormatInt(revoked.RowsAffected(), 10),
+	}
+	if err := recordAudit(ctx, tx, tenantID, nil, actor, action, details); err != nil {
+		return 0, fmt.Errorf("record audit: %w", err)
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
 	}
 	return revoked.RowsAffected(), nil
+}
+
+// UnlockAdmin clears the sign-in throttle for one admin and records who did it. The
+// privileged path behind cmd/admin uses this; ClearLoginFailures stays for the server's own
+// successful sign-in, which is not an administrative action. A no-op unlock writes no audit
+// row, matching the "transitions only" rule (ADR 0025).
+func (p *PG) UnlockAdmin(ctx context.Context, adminID string, actor AuditActor) (bool, error) {
+	if !ids.IsUUID(adminID) {
+		return false, ErrInvalidTenant
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var tenantID, email string
+	err = tx.QueryRow(ctx, "SELECT tenant_id::text, email FROM admin_user WHERE id = $1", ids.Normalize(adminID)).Scan(&tenantID, &email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrAdminNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("read admin: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenantID); err != nil {
+		return false, fmt.Errorf("set tenant context: %w", err)
+	}
+	tag, err := tx.Exec(ctx, "DELETE FROM login_throttle WHERE key = sha256(convert_to($1, 'UTF8'))", email)
+	if err != nil {
+		return false, fmt.Errorf("clear throttle: %w", err)
+	}
+	cleared := tag.RowsAffected() > 0
+	if cleared {
+		details := map[string]string{"target_admin_id": ids.Normalize(adminID), "target_email": email}
+		if err := recordAudit(ctx, tx, tenantID, nil, actor, "admin.unlock", details); err != nil {
+			return false, fmt.Errorf("record audit: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return cleared, nil
 }
