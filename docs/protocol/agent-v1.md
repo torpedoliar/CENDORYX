@@ -141,11 +141,13 @@ Transisi hanya maju (queued → sent → acknowledged → succeeded|failed). Lap
 **Pengiriman**: batch ≤ 100 event / 256 KiB, urut `sequence`. Per event server menjawab `ACCEPTED` / `DUPLICATE` (hapus dari outbox) / `REJECTED` (hapus, log lokal) / `RETRY` (simpan). Event `RETRY` tidak memblokir event lain kecuali pasangan login/logout sesi yang sama.
 
 **Batas offline (TTL)**:
+
 | Batas | Default | Diatur via |
 |---|---|---|
 | Umur maksimum event | **30 hari** | `AgentSettings.outbox_max_age_days` |
 | Jumlah maksimum | **50.000** event (±25 MB) | `outbox_max_events` |
 | Prioritas saat penuh | event shift/custody & audit kiosk **tidak pernah dibuang** sebelum event telemetri (`policy_applied`, lifecycle) | tetap |
+
 Saat batas tercapai: buang event prioritas rendah tertua, lalu catat satu `AGENT_LIFECYCLE_KIND_OUTBOX_OVERFLOW` dengan jumlahnya. Event custody yang melewati umur maks tetap dikirim (ditandai lambat), karena laporan custody adalah fitur inti.
 
 ## 9. Error, retry, backoff, jitter
