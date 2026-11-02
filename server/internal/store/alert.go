@@ -142,7 +142,8 @@ func (p *PG) AcknowledgeAlert(ctx context.Context, tenantID, alertID string, now
 	a, ackErr := scanAlert(tx.QueryRow(ctx, `UPDATE alert SET status = 'acknowledged', acknowledged_at = $2
 	 WHERE id = $1 AND status = 'open' RETURNING `+alertColumns, an, now))
 	if ackErr == nil {
-		if err := recordAudit(ctx, tx, tn, a.DeviceID, actor, "alert.acknowledge", a.ID, a.Type); err != nil {
+		details := map[string]string{"alert_id": a.ID, "alert_type": a.Type}
+		if err := recordAudit(ctx, tx, tn, a.DeviceID, actor, "alert.acknowledge", details); err != nil {
 			return Alert{}, fmt.Errorf("record audit: %w", err)
 		}
 		if err := tx.Commit(ctx); err != nil {

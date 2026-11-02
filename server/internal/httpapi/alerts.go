@@ -99,7 +99,7 @@ func handleAcknowledgeAlert(w http.ResponseWriter, r *http.Request, opts Options
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	a, err := opts.Alerts.AcknowledgeAlert(ctx, tenantID, id, opts.Now(), store.AuditActor{Kind: "admin", Identifier: s.Email})
+	a, err := opts.Alerts.AcknowledgeAlert(ctx, tenantID, id, opts.Now(), store.AuditActor{Kind: "admin", Identifier: s.Email, ID: s.AdminID})
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrAlertNotFound):

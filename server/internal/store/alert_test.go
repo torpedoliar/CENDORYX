@@ -62,7 +62,8 @@ func TestAlertLifecycleAndIsolation(t *testing.T) {
 		t.Fatal("probe alert not returned by the app role (check the seed and the SELECT grant)")
 	}
 
-	actor := AuditActor{Kind: "admin", Identifier: fmt.Sprintf("reviewer-%d@example.com", time.Now().UnixNano())}
+	const adminID = "00000000-0000-0000-0000-0000000000a1"
+	actor := AuditActor{Kind: "admin", Identifier: fmt.Sprintf("reviewer-%d@example.com", time.Now().UnixNano()), ID: adminID}
 	auditCount := func() int {
 		var n int
 		if err := pMig.pool.QueryRow(ctx, "SELECT count(*) FROM audit_event WHERE action = 'alert.acknowledge' AND actor_identifier = $1", actor.Identifier).Scan(&n); err != nil {
@@ -77,12 +78,16 @@ func TestAlertLifecycleAndIsolation(t *testing.T) {
 	if got := auditCount(); got != 1 {
 		t.Fatalf("audit rows after first ack = %d, want 1 (a missing INSERT grant fails here)", got)
 	}
-	var detailAlertID string
-	if err := pMig.pool.QueryRow(ctx, "SELECT details->>'alert_id' FROM audit_event WHERE action = 'alert.acknowledge' AND actor_identifier = $1", actor.Identifier).Scan(&detailAlertID); err != nil {
+	var detailAlertID, detailActorID string
+	if err := pMig.pool.QueryRow(ctx, "SELECT details->>'alert_id', details->>'actor_id' FROM audit_event WHERE action = 'alert.acknowledge' AND actor_identifier = $1", actor.Identifier).Scan(&detailAlertID, &detailActorID); err != nil {
 		t.Fatalf("read audit details: %v", err)
 	}
 	if detailAlertID != alertID {
 		t.Fatalf("audit details alert_id = %q, want %q", detailAlertID, alertID)
+	}
+	// The actor is pinned to the immutable id, so a later email change cannot rewrite history.
+	if detailActorID != adminID {
+		t.Fatalf("audit details actor_id = %q, want %q", detailActorID, adminID)
 	}
 	again, err := pApp.AcknowledgeAlert(ctx, tenantA, alertID, time.Now().UTC(), actor)
 	if err != nil || again.Status != "acknowledged" {
