@@ -129,28 +129,36 @@ func (p *PG) AcknowledgeAlert(ctx context.Context, tenantID, alertID string, now
 		return Alert{}, fmt.Errorf("set tenant context: %w", err)
 	}
 
-	var a Alert
-	a, err = scanAlert(tx.QueryRow(ctx, `SELECT `+alertColumns+` FROM alert WHERE id = $1`, ids.Normalize(alertID)))
-	if err != nil {
-		if errors.Is(err, ErrAlertNotFound) {
+	// One statement, idempotent under concurrency: open -> acknowledged, and an already
+	// acknowledged row matches the IN clause too, so a double click or a replay is answered
+	// by the same acknowledged row instead of the loser seeing "not found". COALESCE keeps
+	// the first acknowledgment time; READ COMMITTED re-evaluates the WHERE after the winning
+	// lock commits, so there is no lost update.
+	a, ackErr := scanAlert(tx.QueryRow(ctx, `UPDATE alert SET status = 'acknowledged', acknowledged_at = COALESCE(acknowledged_at, $2)
+	 WHERE id = $1 AND status IN ('open', 'acknowledged')
+	 RETURNING `+alertColumns, ids.Normalize(alertID), now))
+	if ackErr == nil {
+		if err := tx.Commit(ctx); err != nil {
+			return Alert{}, err
+		}
+		return a, nil
+	}
+	if !errors.Is(ackErr, ErrAlertNotFound) {
+		return Alert{}, fmt.Errorf("acknowledge alert: %w", ackErr)
+	}
+
+	// No row matched: it is resolved (excluded above), out of tenant scope, or simply gone.
+	a, readErr := scanAlert(tx.QueryRow(ctx, `SELECT `+alertColumns+` FROM alert WHERE id = $1`, ids.Normalize(alertID)))
+	if readErr != nil {
+		if errors.Is(readErr, ErrAlertNotFound) {
 			return Alert{}, ErrAlertNotFound
 		}
-		return Alert{}, fmt.Errorf("read alert: %w", err)
+		return Alert{}, fmt.Errorf("read alert: %w", readErr)
 	}
-	switch a.Status {
-	case "acknowledged":
-		_ = tx.Commit(ctx) // nothing to change
-		return a, nil
-	case "resolved":
+	if a.Status == "resolved" {
 		return Alert{}, ErrAlertResolved
 	}
-	a, err = scanAlert(tx.QueryRow(ctx, `UPDATE alert SET status = 'acknowledged', acknowledged_at = $2
-	 WHERE id = $1 AND status = 'open' RETURNING `+alertColumns, ids.Normalize(alertID), now))
-	if err != nil {
-		return Alert{}, fmt.Errorf("acknowledge alert: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return Alert{}, err
-	}
+	// A present row in a state that matched neither IN clause is impossible under the
+	// status CHECK; return what we read rather than guessing.
 	return a, nil
 }

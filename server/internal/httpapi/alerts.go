@@ -58,7 +58,7 @@ func handleListAlerts(w http.ResponseWriter, r *http.Request, opts Options, tena
 	defer cancel()
 	page, err := opts.Alerts.ListAlerts(ctx, tenantID, status, pageSize, q.Get("page_token"))
 	if err != nil {
-		writeTaxonomyError(w, "list alerts", err)
+		writeStoreError(w, "list alerts", err)
 		return
 	}
 	out := listAlertsResponse{Alerts: make([]alertDTO, 0, len(page.Alerts)), NextPageToken: page.NextToken}
@@ -82,7 +82,7 @@ func handleGetAlert(w http.ResponseWriter, r *http.Request, opts Options, tenant
 			writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "alert not found"})
 			return
 		}
-		writeTaxonomyError(w, "read alert", err)
+		writeStoreError(w, "read alert", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, toAlertDTO(a))
@@ -106,7 +106,7 @@ func handleAcknowledgeAlert(w http.ResponseWriter, r *http.Request, opts Options
 		case errors.Is(err, store.ErrAlertResolved):
 			writeJSON(w, http.StatusConflict, statusResponse{Status: "conflict", Reason: "alert is already resolved"})
 		default:
-			writeTaxonomyError(w, "acknowledge alert", err)
+			writeStoreError(w, "acknowledge alert", err)
 		}
 		return
 	}

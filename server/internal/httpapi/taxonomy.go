@@ -50,7 +50,7 @@ func handleTenant(w http.ResponseWriter, r *http.Request, opts Options, tenantID
 	defer cancel()
 	t, err := opts.Taxonomy.Tenant(ctx, tenantID)
 	if err != nil {
-		writeTaxonomyError(w, "read tenant", err)
+		writeStoreError(w, "read tenant", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, tenantDTO{ID: t.ID, Name: t.Name})
@@ -67,7 +67,7 @@ func handleListSites(w http.ResponseWriter, r *http.Request, opts Options, tenan
 	defer cancel()
 	page, err := opts.Taxonomy.ListSites(ctx, tenantID, pageSize, q.Get("page_token"))
 	if err != nil {
-		writeTaxonomyError(w, "list sites", err)
+		writeStoreError(w, "list sites", err)
 		return
 	}
 	out := listSitesResponse{Sites: make([]siteDTO, 0, len(page.Sites)), NextPageToken: page.NextToken}
@@ -93,7 +93,7 @@ func handleListGroups(w http.ResponseWriter, r *http.Request, opts Options, tena
 	defer cancel()
 	page, err := opts.Taxonomy.ListGroups(ctx, tenantID, siteID, pageSize, q.Get("page_token"))
 	if err != nil {
-		writeTaxonomyError(w, "list groups", err)
+		writeStoreError(w, "list groups", err)
 		return
 	}
 	out := listGroupsResponse{Groups: make([]groupDTO, 0, len(page.Groups)), NextPageToken: page.NextToken}
@@ -103,15 +103,15 @@ func handleListGroups(w http.ResponseWriter, r *http.Request, opts Options, tena
 	writeJSON(w, http.StatusOK, out)
 }
 
-// writeTaxonomyError maps storage failures to statuses. Tenant misconfiguration and a
+// writeStoreError maps storage failures to statuses. Tenant misconfiguration and a
 // session that outlived its tenant are server-side problems: the caller learns nothing
 // beyond "failed" and the detail stays in the log.
-func writeTaxonomyError(w http.ResponseWriter, op string, err error) {
+func writeStoreError(w http.ResponseWriter, op string, err error) {
 	switch {
 	case errors.Is(err, store.ErrInvalidToken):
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "page_token is not valid"})
 	default:
-		slog.Error("taxonomy lookup failed", "op", op, "error", err)
+		slog.Error("storage failure", "op", op, "error", err)
 		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "lookup failed"})
 	}
 }
