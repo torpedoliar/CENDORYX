@@ -30,4 +30,15 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.admin_session TO cendoryx_app;
 -- Sign-in throttling (migrations/0003_login_throttle.sql): read and rewrite one row
 -- per attempt. DELETE removes the row on a successful sign-in and on the stale sweep.
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.login_throttle TO cendoryx_app;
+-- Policies and enrollment tokens (migrations/0007_policy_publish_enrollment.sql, ADR 0029).
+-- Column-level UPDATE: the API may move a policy's revision, edit or publish a draft, and
+-- consume or revoke a token, nothing else. A published version is additionally frozen by a
+-- trigger. No DELETE anywhere: history and issued tokens are never erased by the service.
+-- Creating a policy row is not an API operation yet, so policy gets no INSERT.
+GRANT SELECT ON public.policy, public.policy_version, public.enrollment_token TO cendoryx_app;
+GRANT UPDATE (revision, updated_at) ON public.policy TO cendoryx_app;
+GRANT INSERT ON public.policy_version TO cendoryx_app;
+GRANT UPDATE (rules, state, published_at) ON public.policy_version TO cendoryx_app;
+GRANT INSERT ON public.enrollment_token TO cendoryx_app;
+GRANT UPDATE (uses_count, revoked_at) ON public.enrollment_token TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
