@@ -18,6 +18,8 @@ ADR 0029 hanya memakai satu penggunaan token; perangkatnya belum dibuat. Pada 1.
 - **Belum ada endpoint unenroll.** Untuk sekarang, mencabut kredensial hanya lewat SQL istimewa; endpoint `POST /v1/devices/{id}/enroll/revoke` menyusul bersama alur wipe.
 - **`device_key` belum diikat ke sertifikat/serial.** Agent memilih nilainya; server hanya memvalidasi bentuknya. Pengikatan ke serial hardware + attestation menyusul di ADR 0032.
 - **Tidak ada pembatasan jumlah perangkat per tenant.** Kuota lisensi (Fase 3) yang akan menanganinya.
+- **Kuota per klien sengaja longgar** (30 burst, 120/menit). Token 256 bit membuat penebakan mustahil, jadi kuota ini soal kebisingan, bukan autentikasi; kuota ketat akan menghukum operator yang mem-provision banyak perangkat dari satu alamat NAT pabrik.
+- **Serial duplikat** dijawab sebagai penolakan biasa (`403` generik), bukan `500`: dua handset dengan serial sama adalah masalah data yang harus diselesaikan operator.
 - **90 hari** dipilih supaya belum perlu mekanisme perpanjangan; akan turun ke 30 hari saat sertifikat mTLS dengan perpanjangan otomatis tersedia.
 
 ## Verifikasi

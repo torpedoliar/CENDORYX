@@ -47,14 +47,14 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 	}
 	raw := bearerToken(r)
 	if raw == "" {
-		denyEnrollment(w, opts, "missing token")
+		denyEnrollment(w, opts, "missing token", client)
 		return
 	}
 	var req enrollRequest
 	dec := json.NewDecoder(io.LimitReader(r.Body, 8<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
-		denyEnrollment(w, opts, "malformed body")
+		denyEnrollment(w, opts, "malformed body", client)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
@@ -66,13 +66,15 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 		switch {
 		case errors.Is(err, store.ErrDeviceAlreadyEnrolled):
 			// The handset is enrolled through a different token: an operator must unenroll first.
-			denyEnrollment(w, opts, "device already enrolled")
+			denyEnrollment(w, opts, "device already enrolled", client)
 		case errors.Is(err, store.ErrDeviceKeyInvalid):
-			denyEnrollment(w, opts, "invalid device_key")
+			denyEnrollment(w, opts, "invalid device_key", client)
+		case errors.Is(err, store.ErrDeviceSerialConflict):
+			denyEnrollment(w, opts, "serial already in use", client)
 		case errors.Is(err, store.ErrEnrollmentNotFound), errors.Is(err, store.ErrEnrollmentExpired),
 			errors.Is(err, store.ErrEnrollmentRevoked), errors.Is(err, store.ErrEnrollmentExhausted),
 			errors.Is(err, store.ErrGroupNotFound):
-			denyEnrollment(w, opts, "token rejected")
+			denyEnrollment(w, opts, "token rejected", client)
 		default:
 			slog.Error("enrollment failed", "error", err)
 			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "enrollment failed"})
@@ -87,8 +89,8 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 }
 
 // denyEnrollment keeps the response identical whatever the reason, and logs the real one.
-func denyEnrollment(w http.ResponseWriter, opts Options, reason string) {
-	slog.Info("enrollment refused", "reason", reason)
+func denyEnrollment(w http.ResponseWriter, opts Options, reason, client string) {
+	slog.Info("enrollment refused", "reason", reason, "client", client)
 	writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "enrollment was refused"})
 }
 

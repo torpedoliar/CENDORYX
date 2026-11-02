@@ -169,6 +169,24 @@ func TestEnrollDeviceIsAtomicAndIdempotent(t *testing.T) {
 		}
 	})
 
+	t.Run("a duplicate serial is refused cleanly", func(t *testing.T) {
+		serial := "DUP-" + fmt.Sprint(suffix)
+		first := issue(1)
+		if _, err := pApp.EnrollDevice(ctx, first, EnrollmentRequest{DeviceKey: fmt.Sprintf("probe-dup-a:%d", suffix), SerialNumber: serial}, now); err != nil {
+			t.Fatalf("first: %v", err)
+		}
+		second := issue(1)
+		_, err := pApp.EnrollDevice(ctx, second, EnrollmentRequest{DeviceKey: fmt.Sprintf("probe-dup-b:%d", suffix), SerialNumber: serial}, now)
+		if !errors.Is(err, ErrDeviceSerialConflict) {
+			t.Fatalf("err = %v, want ErrDeviceSerialConflict (a unique violation must not surface as 500)", err)
+		}
+		var devices int
+		_ = pMig.pool.QueryRow(ctx, "SELECT count(*) FROM device WHERE serial_number = $1", serial).Scan(&devices)
+		if devices != 1 {
+			t.Fatalf("devices with that serial = %d, want 1", devices)
+		}
+	})
+
 	t.Run("the device lands in the token tenant only", func(t *testing.T) {
 		var leaked int
 		if err := pMig.pool.QueryRow(ctx, "SELECT count(*) FROM device WHERE tenant_id = $1 AND device_key LIKE 'probe%'", tenantB).Scan(&leaked); err != nil {

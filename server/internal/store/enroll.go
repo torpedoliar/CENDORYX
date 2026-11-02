@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Enrollment completion errors. The agent endpoint answers all of them with one generic
@@ -18,6 +19,9 @@ var (
 	ErrDeviceAlreadyEnrolled = errors.New("device is already enrolled with another token")
 	ErrDeviceKeyInvalid      = errors.New("device_key is missing or malformed")
 	ErrDeviceUnauthenticated = errors.New("device credential is not valid")
+	// ErrDeviceSerialConflict means another device in this tenant already claims that serial.
+	// Two handsets sharing a serial is a data problem the operator must resolve, not a bug.
+	ErrDeviceSerialConflict = errors.New("another device already uses that serial number")
 )
 
 // credentialTTL bounds the interim bearer credential. ADR 0032 replaces it with 30-day
@@ -192,6 +196,10 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 	if err := tx.QueryRow(ctx, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number, enrolled_at, last_seen_at, device_key, enrolled_via_token_id)
 			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $6, $7, $8::uuid)
 			RETURNING id::text`, tok.TenantID, siteID, tok.GroupID, req.Platform, serial, now, req.DeviceKey, tok.ID).Scan(&deviceID); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "device_serial_unique" {
+			return EnrolledDevice{}, ErrDeviceSerialConflict
+		}
 		return EnrolledDevice{}, fmt.Errorf("create device: %w", err)
 	}
 
