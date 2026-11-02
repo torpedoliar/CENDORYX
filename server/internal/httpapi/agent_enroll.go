@@ -14,13 +14,53 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
-// enrollRequest is the body the agent sends. It is deliberately small: everything else the
-// server derives from the token.
+// enrollRequest accepts two shapes on purpose. The canonical one is flat; the nested
+// {"device": {...}} shape is what the Android agent (stream D) already sends, and refusing
+// it would have made the two halves of the product disagree. device_key is required in
+// both; when the agent cannot produce one yet it may fall back to the hardware serial, which
+// is the interim identity of ADR 0033.
 type enrollRequest struct {
-	DeviceKey    string `json:"device_key"`
-	Platform     string `json:"platform"`
-	SerialNumber string `json:"serial_number"`
-	Model        string `json:"model"`
+	DeviceKey    string      `json:"device_key"`
+	Platform     string      `json:"platform"`
+	SerialNumber string      `json:"serial_number"`
+	Model        string      `json:"model"`
+	Device       *agentFacts `json:"device"`
+}
+
+type agentFacts struct {
+	DeviceKey      string `json:"device_key"`
+	Platform       string `json:"platform"`
+	SerialNumber   string `json:"serial_number"`
+	Model          string `json:"model"`
+	Manufacturer   string `json:"manufacturer"`
+	AndroidSDKInt  int    `json:"android_sdk_int"`
+	AndroidRelease string `json:"android_release"`
+	AgentVersion   string `json:"agent_version"`
+}
+
+// normalise folds the nested shape into the canonical fields, preferring explicit ones.
+func (r enrollRequest) normalise() enrollRequest {
+	if r.Device == nil {
+		return r
+	}
+	d := *r.Device
+	if r.DeviceKey == "" {
+		r.DeviceKey = d.DeviceKey
+	}
+	if r.Platform == "" {
+		r.Platform = d.Platform
+	}
+	if r.SerialNumber == "" {
+		r.SerialNumber = d.SerialNumber
+	}
+	if r.Model == "" {
+		r.Model = d.Model
+	}
+	// The agent does not mint a device_key yet; the serial is the best identity it has.
+	if r.DeviceKey == "" {
+		r.DeviceKey = d.SerialNumber
+	}
+	return r
 }
 
 type enrollResponse struct {
@@ -57,6 +97,7 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 		denyEnrollment(w, opts, "malformed body", client)
 		return
 	}
+	req = req.normalise()
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	out, err := opts.Enrollment.EnrollDevice(ctx, raw, store.EnrollmentRequest{

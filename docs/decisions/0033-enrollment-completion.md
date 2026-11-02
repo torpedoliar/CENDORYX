@@ -13,6 +13,8 @@ ADR 0029 hanya memakai satu penggunaan token; perangkatnya belum dibuat. Pada 1.
 5. **Lookup sebelum konteks tenant** (celah yang ditandai stream F): policy RLS sempit `device_credential_hash_lookup` memakai GUC `app.device_credential_hash`, bentuk yang sama dengan policy token di 0007. Lookup dua langkah: kredensial dulu (menemukan tenant), lalu set `app.tenant_id`, lalu baca `device`.
 6. **Endpoint `POST /v1/agent/enroll`** adalah satu-satunya endpoint produk tanpa sesi. Semua penolakan menjawab `403` dengan **body identik**, supaya status token tidak bisa ditebak; detail sebenarnya hanya masuk log. Kuota per klien (10 burst, 6/menit) mencegah tebakan kasual.
 
+7. **Dua bentuk body diterima.** Bentuk kanonik datar, dan bentuk bersarang `{"device": {…}}` yang sudah dikirim agent Android (stream D). Menolak salah satunya berarti dua bagian produk ini tidak pernah bisa bicara. Bila agent belum bisa menghasilkan `device_key`, serial hardware dipakai sebagai identitas sementara — dan itu harus diganti sebelum pilot.
+
 ## Konsekuensi & batasan
 - **Belum mTLS.** Kredensial bearer adalah jembatan; ADR 0032 tetap target akhirnya. Rotasi bergantung pada agent yang mendaftar ulang (belum ada endpoint rotasi khusus).
 - **Belum ada endpoint unenroll.** Untuk sekarang, mencabut kredensial hanya lewat SQL istimewa; endpoint `POST /v1/devices/{id}/enroll/revoke` menyusul bersama alur wipe.

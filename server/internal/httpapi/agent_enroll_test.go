@@ -156,3 +156,18 @@ func TestAgentEnrollHidesStorageFailures(t *testing.T) {
 		t.Fatalf("leaked the store error: %s", rr.Body.String())
 	}
 }
+
+// The Android agent (stream D) posts {"device": {...}}. Accepting only the flat shape would
+// have made the two halves of the product disagree at runtime.
+func TestAgentEnrollAcceptsTheAgentNestedShape(t *testing.T) {
+	f := &fakeAgentEnroll{out: store.EnrolledDevice{DeviceID: "dev-1", Credential: "c", CredentialUntil: time.Now().Add(time.Hour)}}
+	h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
+	body := `{"device":{"manufacturer":"Zebra","model":"TC52","android_sdk_int":30,"android_release":"11","agent_version":"0.1.0","serial_number":"S123"}}`
+	rr := enrollPost(h, "raw-token", body)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201: %s", rr.Code, rr.Body.String())
+	}
+	if f.gotKey != "S123" {
+		t.Fatalf("device_key = %q, want the serial fallback", f.gotKey)
+	}
+}
