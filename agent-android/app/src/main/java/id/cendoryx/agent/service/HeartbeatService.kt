@@ -11,11 +11,15 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import id.cendoryx.agent.R
+import id.cendoryx.agent.work.AgentScheduler
 
 /**
- * Foreground service placeholder for the future heartbeat / command channel.
- * STUB: no network loop, no scheduling. It only keeps the agent visible as a
- * managed-device notification so the wiring (type, permission, channel) is proven.
+ * The agent's visible "this device is managed" notification, and a manual kick for the sync.
+ *
+ * HONEST SCOPE (ADR 0035): this service does **not** own the heartbeat loop. WorkManager owns
+ * it (15-minute minimum period, survives reboot, Doze-friendly); a foreground service is a
+ * poor scheduler under Android 12+ background limits and Android 15 dataSync time limits.
+ * Starting this service schedules the periodic work and runs one pass immediately.
  */
 class HeartbeatService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -34,8 +38,9 @@ class HeartbeatService : Service() {
             startForeground(NOTIFICATION_ID, n)
         }
         isRunning = true
-        Log.i(TAG, "heartbeat service started (stub, no network loop)")
-        // TODO(ADR 0030 / stream F): schedule heartbeat per agent-server protocol.
+        AgentScheduler.schedulePeriodic(this)
+        AgentScheduler.syncNow(this)
+        Log.i(TAG, "heartbeat service started; periodic sync scheduled")
         return START_STICKY
     }
 

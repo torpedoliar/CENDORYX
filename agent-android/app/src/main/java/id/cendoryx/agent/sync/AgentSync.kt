@@ -1,0 +1,192 @@
+package id.cendoryx.agent.sync
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.admin.DevicePolicyManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.StatFs
+import android.util.Log
+import id.cendoryx.agent.BuildConfig
+import id.cendoryx.agent.admin.CendoryxAdminReceiver
+import id.cendoryx.agent.core.AckLedger
+import id.cendoryx.agent.core.AckOutcome
+import id.cendoryx.agent.core.AgentSession
+import id.cendoryx.agent.core.BackoffPolicy
+import id.cendoryx.agent.core.DeviceFacts
+import id.cendoryx.agent.core.EnrollOutcome
+import id.cendoryx.agent.core.EnrollReport
+import id.cendoryx.agent.core.HeartbeatFacts
+import id.cendoryx.agent.core.HttpAgentApi
+import id.cendoryx.agent.core.Retrier
+import id.cendoryx.agent.core.SyncEngine
+import id.cendoryx.agent.core.SyncOutcome
+import id.cendoryx.agent.core.SyncReport
+import id.cendoryx.agent.core.UrlConnectionTransport
+import id.cendoryx.agent.store.AgentStore
+
+/**
+ * Android glue for one sync pass: reads the persisted state, builds the HTTP client, runs
+ * enrollment (only while a token is still held), then heartbeat + command loop, and writes
+ * the bookkeeping back. All decisions live in [SyncEngine]; this file only touches Android.
+ */
+object AgentSync {
+    private const val TAG = "CendoryxSync"
+
+    enum class RunKind { OK, NO_CONFIG, NO_CREDENTIAL, RETRY_LATER, REENROLL_REQUIRED, PERMANENT_FAILURE }
+
+    data class RunReport(
+        val kind: RunKind,
+        val detail: String? = null,
+        val sync: SyncReport? = null,
+        val enroll: EnrollReport? = null,
+    )
+
+    fun runOnce(context: Context): RunReport {
+        val store = AgentStore(context)
+        val serverUrl = store.serverUrl() ?: return RunReport(RunKind.NO_CONFIG, store.configError())
+        val api = HttpAgentApi(UrlConnectionTransport(), serverUrl, BuildConfig.VERSION_NAME)
+        val ledger: AckLedger = store.ackLedger()
+        val session = AgentSession(store.state()) { store.saveState(it) }
+        val engine = SyncEngine(
+            api = api,
+            executor = AndroidCommandExecutor(context, store),
+            ledger = ledger,
+            session = session,
+            retrier = Retrier(BackoffPolicy(baseMs = 2_000, maxMs = 60_000, maxAttempts = 4)),
+        )
+
+        var enrollReport: EnrollReport? = null
+        val token = store.enrollmentToken()
+        if (token != null && session.canSync(System.currentTimeMillis())) {
+            // Crash window: a successful enroll may have left the spent token on disk.
+            store.clearEnrollmentToken()
+        } else if (token != null) {
+            enrollReport = engine.enroll(token, deviceFacts(context, store))
+            if (enrollReport.outcome == EnrollOutcome.ENROLLED) {
+                store.clearEnrollmentToken()
+                Log.i(TAG, "device enrolled; enrollment token discarded")
+            }
+        }
+
+        val sync = engine.sync(heartbeatFacts(context))
+        store.saveAckLedger(ledger)
+        store.saveRun(sync.outcome.name, sync.detail ?: enrollReport?.detail, System.currentTimeMillis())
+        val kind = when (sync.outcome) {
+            SyncOutcome.SYNCED -> RunKind.OK
+            SyncOutcome.NOT_ENROLLED -> RunKind.NO_CREDENTIAL
+            SyncOutcome.REENROLL_REQUIRED -> RunKind.REENROLL_REQUIRED
+            SyncOutcome.RETRY_LATER -> RunKind.RETRY_LATER
+            SyncOutcome.PERMANENT_FAILURE -> RunKind.PERMANENT_FAILURE
+        }
+        Log.i(TAG, "sync pass: " + sync.outcome.name + " (claimed=" + sync.claimed + ", acked=" + sync.acked + ")")
+        return RunReport(kind, sync.detail ?: enrollReport?.detail, sync, enrollReport)
+    }
+
+    fun deviceFacts(context: Context, store: AgentStore): DeviceFacts {
+        val serial = readSerial(context)
+        return DeviceFacts(
+            manufacturer = Build.MANUFACTURER ?: UNKNOWN,
+            model = Build.MODEL ?: UNKNOWN,
+            sdkInt = Build.VERSION.SDK_INT,
+            osRelease = Build.VERSION.RELEASE ?: "",
+            agentVersion = BuildConfig.VERSION_NAME,
+            serialNumber = serial,
+            deviceKey = store.deviceKey(serial),
+        )
+    }
+
+    fun heartbeatFacts(context: Context): HeartbeatFacts = HeartbeatFacts(
+        batteryPercent = batteryPercent(context),
+        storageFreeBytes = storageFreeBytes(context),
+        agentVersion = BuildConfig.VERSION_NAME,
+    )
+
+    /**
+     * The serial is the only device fact that needs a permission: READ_PHONE_STATE, granted to
+     * the agent by itself as Device Owner during provisioning. Without it the agent falls back
+     * to a minted device key (ADR 0035) instead of failing enrollment.
+     */
+    @SuppressLint("HardwareIds", "MissingPermission")
+    private fun readSerial(context: Context): String? {
+        if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) {
+            return null
+        }
+        return try {
+            Build.getSerial()
+        } catch (e: SecurityException) {
+            null
+        }
+    }
+
+    private fun batteryPercent(context: Context): Int? {
+        val manager = context.getSystemService(android.os.BatteryManager::class.java) ?: return null
+        val level = manager.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        return if (level in 0..100) level else null
+    }
+
+    private fun storageFreeBytes(context: Context): Long? = try {
+        val stats = StatFs(context.filesDir.absolutePath)
+        stats.availableBytes
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+
+    // ---- wipe: only ever executed from an explicit in-app confirmation -------------------
+
+    enum class WipeResult { STARTED, NO_PENDING, EXPIRED, NOT_DEVICE_OWNER, FAILED }
+
+    fun confirmWipe(context: Context, commandId: String): WipeResult {
+        val store = AgentStore(context)
+        if (store.pendingWipeId() != commandId) return WipeResult.NO_PENDING
+        val expiresAt = store.pendingWipeExpiresAtEpochMs()
+        if (expiresAt != null && System.currentTimeMillis() >= expiresAt) {
+            // A stale wipe must not destroy a device long after the admin asked for it.
+            store.clearPendingWipe()
+            return WipeResult.EXPIRED
+        }
+        val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return WipeResult.NOT_DEVICE_OWNER
+        if (!CendoryxAdminReceiver.isDeviceOwner(context) || !dpm.isDeviceOwnerApp(context.packageName)) {
+            return WipeResult.NOT_DEVICE_OWNER
+        }
+        return try {
+            dpm.wipeData(0)
+            // Ack only after the platform accepted the wipe. The device may reset before this
+            // request lands, so the server must not rely on it alone (ADR 0032: 24 h fallback
+            // revokes the credential regardless).
+            ackQuietly(context, commandId, AckOutcome.Succeeded)
+            store.clearPendingWipe()
+            WipeResult.STARTED
+        } catch (e: SecurityException) {
+            Log.w(TAG, "the platform rejected wipeData")
+            ackQuietly(context, commandId, AckOutcome.failed("wipe rejected by the device"))
+            store.clearPendingWipe()
+            WipeResult.FAILED
+        }
+    }
+
+    /** The operator declined: the command stays acked failed, the pending marker goes away. */
+    fun dismissWipe(context: Context, commandId: String) {
+        val store = AgentStore(context)
+        if (store.pendingWipeId() == commandId) store.clearPendingWipe()
+    }
+
+    private fun ackQuietly(context: Context, commandId: String, outcome: AckOutcome) {
+        val store = AgentStore(context)
+        val serverUrl = store.serverUrl() ?: return
+        val credential = store.state().credential ?: return
+        val api = HttpAgentApi(
+            UrlConnectionTransport(connectTimeoutMs = 5_000, readTimeoutMs = 5_000),
+            serverUrl,
+            BuildConfig.VERSION_NAME,
+        )
+        try {
+            api.ack(credential.secret, commandId, outcome)
+        } catch (e: Exception) {
+            Log.w(TAG, "wipe ack did not reach the server: " + (e.message ?: e.javaClass.simpleName))
+        }
+    }
+
+    private const val UNKNOWN = "unknown"
+}

@@ -12,8 +12,8 @@ android {
         applicationId = "id.cendoryx.agent"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0-skeleton"
+        versionCode = 2
+        versionName = "0.2.0-agent-loop"
     }
 
     buildTypes {
@@ -46,5 +46,10 @@ android {
 }
 
 dependencies {
+    // WorkManager owns the 15-minute heartbeat, the post-enroll pass and the boot pass
+    // (ADR 0035). It is the agent's only runtime dependency: HTTP stays on
+    // HttpURLConnection and JSON on core/Json.kt, so the core remains JVM-testable.
+    implementation("androidx.work:work-runtime-ktx:2.9.1")
+
     testImplementation("junit:junit:4.13.2")
 }
