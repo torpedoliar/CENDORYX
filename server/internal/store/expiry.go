@@ -1,0 +1,238 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/jackc/pgx/v5"
+)
+
+// Command expiry (ADR 0034 recorded the gap, ADR 0036 closes it).
+//
+//	queued | sent, expires_at <= now  ->  expired
+//
+// Nothing else moves: a command that was never delivered cannot be cancelled any more and
+// never became a result. The CHECK in migrations/0006 requires expired to carry finished_at
+// and no cancelled_at, which is exactly what the single UPDATE below writes.
+const (
+	// ExpirySweepInterval is how often the background sweeper looks for due commands.
+	ExpirySweepInterval = time.Minute
+	// ExpiryBatchSize is how many commands one ExpireCommands call transitions by default.
+	ExpiryBatchSize = 500
+	// ExpiryMaxBatch caps a caller-supplied limit, so one call cannot rewrite an unbounded
+	// number of rows in a single transaction.
+	ExpiryMaxBatch = 2000
+	// expiryMaxBatchesPerTenant bounds one sweep when a tenant has a large backlog.
+	expiryMaxBatchesPerTenant = 20
+	// expirySweepTimeout bounds one whole sweep (every tenant), not one tenant.
+	expirySweepTimeout = 30 * time.Second
+)
+
+// expiryActor records the sweep in the audit trail. It is not an admin: expiring a command
+// is derived state, not a decision somebody made (see ADR 0036 for the granularity rule).
+var expiryActor = AuditActor{Kind: "system", Identifier: "expiry-sweeper"}
+
+// CommandSummary counts a tenant's commands per status. Zeroes are real answers, so the
+// dashboard never has to guess what is missing.
+type CommandSummary struct {
+	Queued       int
+	Sent         int
+	Acknowledged int
+	Succeeded    int
+	Failed       int
+	Cancelled    int
+	Expired      int
+	Total        int
+}
+
+// ExpiryStore is what the sweeper and the summary endpoint need. ExpiryTenants is the single
+// cross-tenant read in the product; it returns tenant ids only (see its comment).
+type ExpiryStore interface {
+	ExpireCommands(ctx context.Context, tenantID string, now time.Time, limit int) (int, error)
+	ExpiryTenants(ctx context.Context) ([]string, error)
+	CommandSummary(ctx context.Context, tenantID string) (CommandSummary, error)
+}
+
+// ExpireCommands turns at most limit due commands of one tenant into expired, in one
+// statement, and records one audit row when it actually changed something. It returns how
+// many commands it expired. A limit below 1 means ExpiryBatchSize; above ExpiryMaxBatch it
+// is clamped, because a single transaction should not rewrite an unbounded backlog.
+func (p *PG) ExpireCommands(ctx context.Context, tenantID string, now time.Time, limit int) (int, error) {
+	if !ids.IsUUID(tenantID) {
+		return 0, ErrInvalidTenant
+	}
+	if limit < 1 {
+		limit = ExpiryBatchSize
+	}
+	if limit > ExpiryMaxBatch {
+		limit = ExpiryMaxBatch
+	}
+	tn := ids.Normalize(tenantID)
+	now = now.UTC()
+	expired := 0
+	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `UPDATE command
+			   SET status = 'expired', finished_at = GREATEST($2::timestamptz, created_at)
+			 WHERE id IN (
+			   SELECT id FROM command
+			    WHERE tenant_id = $1::uuid
+			      AND status IN ('queued', 'sent')
+			      AND expires_at <= $2
+			    ORDER BY expires_at
+			    LIMIT $3)
+			 RETURNING id::text`, tn, now, limit)
+		if err != nil {
+			return fmt.Errorf("expire commands: %w", err)
+		}
+		var ids []string
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				rows.Close()
+				return err
+			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			return nil // no transition, no audit row (ADR 0025)
+		}
+		expired = len(ids)
+		details := map[string]string{"expired_count": strconv.Itoa(len(ids))}
+		if err := recordAudit(ctx, tx, tn, nil, expiryActor, "device.command.expire", details); err != nil {
+			return fmt.Errorf("record audit: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return expired, nil
+}
+
+// ExpiryTenants lists every tenant the sweeper must visit. This is the only cross-tenant
+// read in the product, and it is deliberate: RLS is FORCE'd and the runtime role is
+// NOBYPASSRLS, so a single UPDATE across tenants would match nothing. Migration 0010 opens
+// exactly one SELECT policy on tenant, gated by app.expiry_sweep = 'on', which the server
+// sets only here. It returns ids and nothing else; every command row is still expired by
+// ExpireCommands inside that tenant's own RLS scope.
+func (p *PG) ExpiryTenants(ctx context.Context) ([]string, error) {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.expiry_sweep', 'on', true)"); err != nil {
+		return nil, fmt.Errorf("set sweep context: %w", err)
+	}
+	rows, err := tx.Query(ctx, "SELECT id::text FROM tenant ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	tenants := make([]string, 0, 8)
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		tenants = append(tenants, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return tenants, nil
+}
+
+// CommandSummary counts the tenant's commands per status in one round trip. RLS pins it to
+// the tenant; the caller's tenant always comes from the session.
+func (p *PG) CommandSummary(ctx context.Context, tenantID string) (CommandSummary, error) {
+	if !ids.IsUUID(tenantID) {
+		return CommandSummary{}, ErrInvalidTenant
+	}
+	var s CommandSummary
+	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT
+			   count(*) FILTER (WHERE status = 'queued'),
+			   count(*) FILTER (WHERE status = 'sent'),
+			   count(*) FILTER (WHERE status = 'acknowledged'),
+			   count(*) FILTER (WHERE status = 'succeeded'),
+			   count(*) FILTER (WHERE status = 'failed'),
+			   count(*) FILTER (WHERE status = 'cancelled'),
+			   count(*) FILTER (WHERE status = 'expired')
+			  FROM command`).
+			Scan(&s.Queued, &s.Sent, &s.Acknowledged, &s.Succeeded, &s.Failed, &s.Cancelled, &s.Expired)
+	})
+	if err != nil {
+		return CommandSummary{}, err
+	}
+	s.Total = s.Queued + s.Sent + s.Acknowledged + s.Succeeded + s.Failed + s.Cancelled + s.Expired
+	return s, nil
+}
+
+// SweepExpired runs one pass over every tenant, in bounded batches, and returns how many
+// commands it expired. One tenant failing does not stop the others: the errors are joined
+// and reported together.
+func (p *PG) SweepExpired(ctx context.Context, now time.Time) (int, error) {
+	tenants, err := p.ExpiryTenants(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("list tenants: %w", err)
+	}
+	total := 0
+	var failures []error
+	for _, tenantID := range tenants {
+		for batch := 0; batch < expiryMaxBatchesPerTenant; batch++ {
+			n, err := p.ExpireCommands(ctx, tenantID, now, ExpiryBatchSize)
+			if err != nil {
+				failures = append(failures, fmt.Errorf("tenant %s: %w", tenantID, err))
+				break
+			}
+			total += n
+			if n < ExpiryBatchSize {
+				break
+			}
+		}
+	}
+	return total, errors.Join(failures...)
+}
+
+// RunExpirySweeper is the background job: expire due commands now, then once per interval,
+// until SIGINT/SIGTERM stops the process. Start it with `go` from the server's main. It
+// installs its own signal context so the caller needs no extra plumbing, and it never
+// blocks shutdown: the ticker is dropped as soon as the signal arrives.
+func (p *PG) RunExpirySweeper(interval time.Duration) {
+	if interval <= 0 {
+		interval = ExpirySweepInterval
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	for {
+		sweepCtx, cancel := context.WithTimeout(ctx, expirySweepTimeout)
+		n, err := p.SweepExpired(sweepCtx, time.Now())
+		cancel()
+		if err != nil {
+			slog.Error("expiry sweep finished with errors", "expired", n, "error", err)
+		} else if n > 0 {
+			slog.Info("expired stale commands", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+	}
+}
