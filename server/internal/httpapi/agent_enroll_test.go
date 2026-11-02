@@ -119,9 +119,6 @@ func TestAgentEnrollRejectsBadRequests(t *testing.T) {
 	if rr := enrollPost(h, "raw-token", `not json`); rr.Code != http.StatusForbidden {
 		t.Fatalf("bad body = %d, want 403", rr.Code)
 	}
-	if rr := enrollPost(h, "raw-token", `{"device_key":"TC52-1234","extra":1}`); rr.Code != http.StatusForbidden {
-		t.Fatalf("unknown field = %d, want 403", rr.Code)
-	}
 	if f.calls != 0 {
 		t.Fatalf("the store was called %d times for rejected requests", f.calls)
 	}
@@ -167,7 +164,20 @@ func TestAgentEnrollAcceptsTheAgentNestedShape(t *testing.T) {
 	if rr.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201: %s", rr.Code, rr.Body.String())
 	}
-	if f.gotKey != "S123" {
-		t.Fatalf("device_key = %q, want the serial fallback", f.gotKey)
+	if !strings.HasPrefix(f.gotKey, "sn-") || len(f.gotKey) != 67 {
+		t.Fatalf("device_key = %q, want the derived sn-<sha256>", f.gotKey)
+	}
+}
+
+// A newer agent must be able to add a field without breaking against an older server.
+func TestAgentEnrollToleratesUnknownFields(t *testing.T) {
+	f := &fakeAgentEnroll{out: store.EnrolledDevice{DeviceID: "dev-1", Credential: "c", CredentialUntil: time.Now().Add(time.Hour)}}
+	h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
+	rr := enrollPost(h, "raw-token", `{"device_key":"TC52-1234","future_field":1}`)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201 (forward compatible): %s", rr.Code, rr.Body.String())
+	}
+	if f.calls != 1 {
+		t.Fatalf("store calls = %d, want 1", f.calls)
 	}
 }

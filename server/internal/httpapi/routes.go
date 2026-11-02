@@ -88,4 +88,16 @@ func registerAgentRoutes(mux *http.ServeMux, opts Options) {
 	mux.HandleFunc("POST /v1/agent/enroll", func(w http.ResponseWriter, req *http.Request) {
 		handleAgentEnroll(w, req, opts)
 	})
+	if opts.Agent == nil {
+		return
+	}
+	mux.Handle("POST /v1/agent/heartbeat", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
+		handleAgentHeartbeat(w, req, opts, dev)
+	}))
+	mux.Handle("GET /v1/agent/commands", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
+		handleClaimCommands(w, req, opts, dev)
+	}))
+	mux.Handle("POST /v1/agent/commands/{id}/ack", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
+		handleAckCommand(w, req, opts, dev)
+	}))
 }

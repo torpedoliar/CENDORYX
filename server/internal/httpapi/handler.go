@@ -63,6 +63,8 @@ type Options struct {
 	// (ADR 0029). Mounted only with Auth.
 	Policies   store.PolicyStore
 	Enrollment store.EnrollmentStore
+	// Agent backs the heartbeat and command-delivery endpoints the enrolled agent calls.
+	Agent store.AgentStore
 }
 
 type statusResponse struct {

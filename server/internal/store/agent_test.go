@@ -1,0 +1,213 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+)
+
+// The agent loop against the real database, as the least-privilege role: presence in, work
+// out, result back (ADR 0034).
+func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const tenantB = "00000000-0000-0000-0000-000000000012"
+	const groupA = "00000000-0000-0000-0000-000000000031"
+	suffix := time.Now().UnixNano()
+	serial := fmt.Sprintf("LOOP-%d", suffix)
+	now := time.Now().UTC()
+	actor := AuditActor{Kind: "cli", Identifier: fmt.Sprintf("loop-test-%d", suffix)}
+	cleanup := func() {
+		bg := context.Background()
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM command WHERE device_id IN (SELECT id FROM device WHERE serial_number = $1)", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE serial_number = $1", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
+	}
+	cleanup()
+	defer cleanup()
+
+	// A device enrolled the way the agent enrolls it.
+	raw, _, err := newDeviceCredential()
+	if err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	if _, err := pApp.IssueEnrollmentToken(ctx, tenantA, IssueEnrollment{
+		GroupID: groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(raw),
+		ExpiresAt: now.Add(time.Hour), MaxUses: 1,
+	}, now, actor); err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	enrolled, err := pApp.EnrollDevice(ctx, raw, EnrollmentRequest{
+		DeviceKey: fmt.Sprintf("loop:%d", suffix), Platform: "android", SerialNumber: serial,
+	}, now)
+	if err != nil {
+		t.Fatalf("enroll: %v", err)
+	}
+	deviceID, credential := enrolled.DeviceID, enrolled.Credential
+
+	t.Run("a heartbeat turns the device online", func(t *testing.T) {
+		battery, free := 88, int64(3_000_000_000)
+		if err := pApp.RecordHeartbeat(ctx, tenantA, deviceID, Heartbeat{
+			BatteryPercent: &battery, StorageFreeBytes: &free, AgentVersion: "0.1.0",
+		}, now); err != nil {
+			t.Fatalf("heartbeat: %v (a missing UPDATE grant fails here)", err)
+		}
+		page, err := pApp.ListDevices(ctx, tenantA, Filter{}, 100, "")
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		found := false
+		for _, d := range page.Devices {
+			if d.ID != deviceID {
+				continue
+			}
+			found = true
+			if d.ConnectionState != "online" {
+				t.Fatalf("connection_state = %q, want online", d.ConnectionState)
+			}
+			if d.BatteryPercent == nil || *d.BatteryPercent != 88 {
+				t.Fatalf("battery = %v, want 88", d.BatteryPercent)
+			}
+		}
+		if !found {
+			t.Fatal("enrolled device is not in the listing")
+		}
+	})
+
+	t.Run("a heartbeat without facts keeps the last known values", func(t *testing.T) {
+		if err := pApp.RecordHeartbeat(ctx, tenantA, deviceID, Heartbeat{}, now.Add(time.Minute)); err != nil {
+			t.Fatalf("heartbeat: %v", err)
+		}
+		var battery *int
+		if err := pMig.pool.QueryRow(ctx, "SELECT battery_percent FROM device WHERE id = $1", deviceID).Scan(&battery); err != nil {
+			t.Fatal(err)
+		}
+		if battery == nil || *battery != 88 {
+			t.Fatalf("battery = %v, want it preserved", battery)
+		}
+	})
+
+	t.Run("a heartbeat for an unknown device is refused", func(t *testing.T) {
+		if err := pApp.RecordHeartbeat(ctx, tenantA, "00000000-0000-0000-0000-0000000009ff", Heartbeat{}, now); !errors.Is(err, ErrDeviceNotFound) {
+			t.Fatalf("err = %v, want ErrDeviceNotFound", err)
+		}
+	})
+
+	dispatch := func(key string) string {
+		t.Helper()
+		cmd, _, err := pApp.DispatchCommand(ctx, tenantA, deviceID, CommandMessage,
+			CommandInput{Text: "shift over"}, key, actor, now)
+		if err != nil {
+			t.Fatalf("dispatch: %v", err)
+		}
+		return cmd.ID
+	}
+
+	t.Run("claiming hands over queued work exactly once", func(t *testing.T) {
+		first, second := dispatch(fmt.Sprintf("loop-a-%d", suffix)), dispatch(fmt.Sprintf("loop-b-%d", suffix))
+		cmds, err := pApp.ClaimCommands(ctx, tenantA, deviceID, 10, now)
+		if err != nil {
+			t.Fatalf("claim: %v", err)
+		}
+		if len(cmds) != 2 {
+			t.Fatalf("claimed %d commands, want 2", len(cmds))
+		}
+		seen := map[string]bool{}
+		for _, c := range cmds {
+			seen[c.ID] = true
+			if c.Type != CommandMessage || c.Payload["text"] != "shift over" {
+				t.Fatalf("unexpected payload: %+v", c)
+			}
+		}
+		if !seen[first] || !seen[second] {
+			t.Fatalf("claim missed a command: %+v", seen)
+		}
+		again, err := pApp.ClaimCommands(ctx, tenantA, deviceID, 10, now)
+		if err != nil {
+			t.Fatalf("second claim: %v", err)
+		}
+		if len(again) != 0 {
+			t.Fatalf("a second claim redelivered %d commands", len(again))
+		}
+
+		t.Run("the result is recorded once", func(t *testing.T) {
+			cmd, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, first, "succeeded", "", now)
+			if err != nil {
+				t.Fatalf("ack: %v", err)
+			}
+			if cmd.ID != first {
+				t.Fatalf("ack returned %q, want %q", cmd.ID, first)
+			}
+			var status string
+			var finished *time.Time
+			if err := pMig.pool.QueryRow(ctx, "SELECT status, finished_at FROM command WHERE id = $1", first).Scan(&status, &finished); err != nil {
+				t.Fatal(err)
+			}
+			if status != "succeeded" || finished == nil {
+				t.Fatalf("status=%q finished=%v, want succeeded with a timestamp", status, finished)
+			}
+			if _, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, first, "succeeded", "", now); !errors.Is(err, ErrCommandNotFound) {
+				t.Fatalf("second ack err = %v, want ErrCommandNotFound", err)
+			}
+		})
+
+		t.Run("a bad result is refused", func(t *testing.T) {
+			if _, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, second, "maybe", "", now); !errors.Is(err, ErrCommandResult) {
+				t.Fatalf("err = %v, want ErrCommandResult", err)
+			}
+		})
+	})
+
+	t.Run("an expired command is never handed out", func(t *testing.T) {
+		id := dispatch(fmt.Sprintf("loop-exp-%d", suffix))
+		if _, err := pMig.pool.Exec(ctx, "UPDATE command SET created_at = now() - interval '10 minutes', expires_at = now() - interval '5 minutes' WHERE id = $1", id); err != nil {
+			t.Fatal(err)
+		}
+		cmds, err := pApp.ClaimCommands(ctx, tenantA, deviceID, 10, now)
+		if err != nil {
+			t.Fatalf("claim: %v", err)
+		}
+		for _, c := range cmds {
+			if c.ID == id {
+				t.Fatal("an expired command was delivered")
+			}
+		}
+	})
+
+	t.Run("another tenant cannot claim or acknowledge this device's work", func(t *testing.T) {
+		if cmds, err := pApp.ClaimCommands(ctx, tenantB, deviceID, 10, now); err != nil || len(cmds) != 0 {
+			t.Fatalf("tenant B claimed %d commands (err %v)", len(cmds), err)
+		}
+		id := dispatch(fmt.Sprintf("loop-x-%d", suffix))
+		if _, err := pApp.AcknowledgeCommand(ctx, tenantB, deviceID, id, "succeeded", "", now); !errors.Is(err, ErrCommandNotFound) {
+			t.Fatalf("tenant B ack err = %v, want ErrCommandNotFound", err)
+		}
+	})
+
+	t.Run("the credential still authenticates the device", func(t *testing.T) {
+		d, err := pApp.AuthenticateDevice(ctx, credential, now)
+		if err != nil || d.DeviceID != deviceID {
+			t.Fatalf("authenticate: %+v, %v", d, err)
+		}
+	})
+}

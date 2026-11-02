@@ -1,0 +1,165 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/jackc/pgx/v5"
+)
+
+// Agent-side errors. The agent endpoints answer them generically, like enrollment (ADR 0029).
+var (
+	ErrCommandResult = errors.New("result must be succeeded or failed")
+)
+
+// Heartbeat is the presence report a device sends. Pointer fields mean "not reported", so a
+// device that cannot read its battery does not overwrite the last known value.
+type Heartbeat struct {
+	BatteryPercent   *int
+	StorageFreeBytes *int64
+	AgentVersion     string
+}
+
+// AgentCommand is the agent's view of a queued command.
+type AgentCommand struct {
+	ID        string
+	Type      string
+	Payload   map[string]any
+	CreatedAt time.Time
+	ExpiresAt time.Time
+}
+
+// AgentStore is the agent-facing half of the loop: presence in, work out, results back.
+type AgentStore interface {
+	RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb Heartbeat, now time.Time) error
+	ClaimCommands(ctx context.Context, tenantID, deviceID string, limit int, now time.Time) ([]AgentCommand, error)
+	AcknowledgeCommand(ctx context.Context, tenantID, deviceID, commandID, result, reason string, now time.Time) (AgentCommand, error)
+}
+
+// withTenantWrite is withTenant for the few paths that must change rows. Read-only remains
+// the default everywhere else.
+func (p *PG) withTenantWrite(ctx context.Context, tenantID string, fn func(pgx.Tx) error) error {
+	if !ids.IsUUID(tenantID) {
+		return ErrInvalidTenant
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", ids.Normalize(tenantID)); err != nil {
+		return fmt.Errorf("set tenant context: %w", err)
+	}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// RecordHeartbeat refreshes last_seen_at and whichever facts the device reported. It is what
+// turns a device from offline to online in every read path.
+func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb Heartbeat, now time.Time) error {
+	if !ids.IsUUID(deviceID) {
+		return ErrDeviceNotFound
+	}
+	return p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE device
+			   SET last_seen_at = $2,
+			       battery_percent = COALESCE($3, battery_percent),
+			       storage_free_bytes = COALESCE($4, storage_free_bytes),
+			       agent_version = COALESCE(NULLIF($5, ''), agent_version)
+			 WHERE id = $1`, ids.Normalize(deviceID), now, hb.BatteryPercent, hb.StorageFreeBytes, hb.AgentVersion)
+		if err != nil {
+			return fmt.Errorf("record heartbeat: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrDeviceNotFound
+		}
+		return nil
+	})
+}
+
+const agentCommandColumns = `id::text, command_type, payload, created_at, expires_at`
+
+func scanAgentCommand(row pgx.Row) (AgentCommand, error) {
+	var c AgentCommand
+	if err := row.Scan(&c.ID, &c.Type, &c.Payload, &c.CreatedAt, &c.ExpiresAt); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return AgentCommand{}, ErrCommandNotFound
+		}
+		return AgentCommand{}, err
+	}
+	if c.Payload == nil {
+		c.Payload = map[string]any{}
+	}
+	return c, nil
+}
+
+// ClaimCommands hands the device its queued work and marks it sent in the same statement.
+// SKIP LOCKED keeps two pollers from waiting on each other, so a retried request cannot
+// deliver the same command twice while another one is in flight.
+func (p *PG) ClaimCommands(ctx context.Context, tenantID, deviceID string, limit int, now time.Time) ([]AgentCommand, error) {
+	if !ids.IsUUID(deviceID) {
+		return nil, nil
+	}
+	out := make([]AgentCommand, 0, limit)
+	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `UPDATE command SET status = 'sent', sent_at = $3
+			 WHERE id IN (
+			   SELECT id FROM command
+			    WHERE device_id = $1 AND status = 'queued' AND expires_at > $3
+			    ORDER BY created_at
+			    FOR UPDATE SKIP LOCKED
+			    LIMIT $2)
+			 RETURNING `+agentCommandColumns, ids.Normalize(deviceID), limit, now)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			c, err := scanAgentCommand(rows)
+			if err != nil {
+				return err
+			}
+			out = append(out, c)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// AcknowledgeCommand records the result the device reports. A command that was never handed
+// out cannot be acknowledged, and a finished one is not rewritten (the row is history).
+func (p *PG) AcknowledgeCommand(ctx context.Context, tenantID, deviceID, commandID, result, reason string, now time.Time) (AgentCommand, error) {
+	if result != "succeeded" && result != "failed" {
+		return AgentCommand{}, ErrCommandResult
+	}
+	if !ids.IsUUID(commandID) || !ids.IsUUID(deviceID) {
+		return AgentCommand{}, ErrCommandNotFound
+	}
+	var out AgentCommand
+	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
+		c, err := scanAgentCommand(tx.QueryRow(ctx, `UPDATE command
+			   SET status = $3,
+			       acknowledged_at = COALESCE(acknowledged_at, $4),
+			       finished_at = $4,
+			       failure_reason = NULLIF($5, '')
+			 WHERE id = $1 AND device_id = $2 AND status = 'sent'
+			 RETURNING `+agentCommandColumns, ids.Normalize(commandID), ids.Normalize(deviceID), result, now, reason))
+		if err != nil {
+			return err
+		}
+		out = c
+		return nil
+	})
+	if err != nil {
+		return AgentCommand{}, err
+	}
+	return out, nil
+}

@@ -1,0 +1,155 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/store"
+)
+
+// fakeDevice is an EnrollmentStore whose credential always resolves, so the agent handlers
+// can be exercised without a database.
+type fakeDevice struct{ err error }
+
+func (f *fakeDevice) AuthenticateDevice(context.Context, string, time.Time) (store.EnrolledDevice, error) {
+	if f.err != nil {
+		return store.EnrolledDevice{}, f.err
+	}
+	return store.EnrolledDevice{DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1"}, nil
+}
+func (f *fakeDevice) EnrollDevice(context.Context, string, store.EnrollmentRequest, time.Time) (store.EnrolledDevice, error) {
+	return store.EnrolledDevice{}, errors.New("not used")
+}
+func (f *fakeDevice) IssueEnrollmentToken(context.Context, string, store.IssueEnrollment, time.Time, store.AuditActor) (store.EnrollmentToken, error) {
+	return store.EnrollmentToken{}, errors.New("not used")
+}
+func (f *fakeDevice) ListEnrollmentTokens(context.Context, string, int, string) (store.EnrollmentPage, error) {
+	return store.EnrollmentPage{}, errors.New("not used")
+}
+func (f *fakeDevice) RevokeEnrollmentToken(context.Context, string, string, time.Time, store.AuditActor) (store.EnrollmentToken, error) {
+	return store.EnrollmentToken{}, errors.New("not used")
+}
+func (f *fakeDevice) RedeemEnrollmentToken(context.Context, string, time.Time) (store.Redemption, error) {
+	return store.Redemption{}, errors.New("not used")
+}
+
+type fakeAgent struct {
+	hb       store.Heartbeat
+	commands []store.AgentCommand
+	claimN   int
+	ackErr   error
+	gotID    string
+	gotDev   string
+}
+
+func (f *fakeAgent) RecordHeartbeat(_ context.Context, _, deviceID string, hb store.Heartbeat, _ time.Time) error {
+	f.hb, f.gotDev = hb, deviceID
+	return nil
+}
+func (f *fakeAgent) ClaimCommands(_ context.Context, _, _ string, limit int, _ time.Time) ([]store.AgentCommand, error) {
+	f.claimN = limit
+	return f.commands, nil
+}
+func (f *fakeAgent) AcknowledgeCommand(_ context.Context, _, _, id, _, _ string, _ time.Time) (store.AgentCommand, error) {
+	f.gotID = id
+	if f.ackErr != nil {
+		return store.AgentCommand{}, f.ackErr
+	}
+	return store.AgentCommand{ID: id, Type: "message", CreatedAt: time.Now(), ExpiresAt: time.Now()}, nil
+}
+
+func agentDo(h http.Handler, method, path, body, token string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	return rr
+}
+
+func TestAgentEndpointsRequireADeviceCredential(t *testing.T) {
+	for _, ep := range []struct{ method, path string }{
+		{http.MethodPost, "/v1/agent/heartbeat"},
+		{http.MethodGet, "/v1/agent/commands"},
+		{http.MethodPost, "/v1/agent/commands/c-1/ack"},
+	} {
+		h := New(Options{Enrollment: &fakeDevice{}, Agent: &fakeAgent{}, Now: time.Now})
+		if rr := agentDo(h, ep.method, ep.path, `{}`, ""); rr.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s without a credential = %d, want 401", ep.method, ep.path, rr.Code)
+		}
+		h2 := New(Options{Enrollment: &fakeDevice{err: store.ErrDeviceUnauthenticated}, Agent: &fakeAgent{}, Now: time.Now})
+		if rr := agentDo(h2, ep.method, ep.path, `{}`, "stale"); rr.Code != http.StatusUnauthorized {
+			t.Fatalf("%s %s with a bad credential = %d, want 401", ep.method, ep.path, rr.Code)
+		}
+	}
+}
+
+func TestHeartbeatStoresWhatWasReported(t *testing.T) {
+	ag := &fakeAgent{}
+	h := New(Options{Enrollment: &fakeDevice{}, Agent: ag, Now: time.Now})
+	rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat",
+		`{"battery_percent":73,"storage_free_bytes":1024,"agent_version":"0.2.0"}`, "cred")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rr.Code, rr.Body.String())
+	}
+	if ag.gotDev != "dev-1" || ag.hb.BatteryPercent == nil || *ag.hb.BatteryPercent != 73 || ag.hb.AgentVersion != "0.2.0" {
+		t.Fatalf("heartbeat did not reach the store: %+v (device %q)", ag.hb, ag.gotDev)
+	}
+	for _, bad := range []string{`{"battery_percent":101}`, `{"battery_percent":-1}`, `{"storage_free_bytes":-5}`} {
+		if rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", bad, "cred"); rr.Code != http.StatusBadRequest {
+			t.Fatalf("%s = %d, want 400", bad, rr.Code)
+		}
+	}
+}
+
+func TestHeartbeatWithoutABodyStillRecordsPresence(t *testing.T) {
+	ag := &fakeAgent{}
+	h := New(Options{Enrollment: &fakeDevice{}, Agent: ag, Now: time.Now})
+	if rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", "", "cred"); rr.Code != http.StatusOK {
+		t.Fatalf("empty heartbeat = %d, want 200", rr.Code)
+	}
+	if ag.hb.BatteryPercent != nil || ag.hb.AgentVersion != "" {
+		t.Fatalf("an empty heartbeat invented facts: %+v", ag.hb)
+	}
+}
+
+func TestClaimCommandsClampsTheLimit(t *testing.T) {
+	ag := &fakeAgent{commands: []store.AgentCommand{{ID: "c-1", Type: "message", Payload: map[string]any{"text": "hi"}, CreatedAt: time.Now(), ExpiresAt: time.Now().Add(time.Hour)}}}
+	h := New(Options{Enrollment: &fakeDevice{}, Agent: ag, Now: time.Now})
+	rr := agentDo(h, http.MethodGet, "/v1/agent/commands?limit=500", "", "cred")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rr.Code, rr.Body.String())
+	}
+	if ag.claimN != 50 {
+		t.Fatalf("limit reached the store as %d, want the 50 clamp", ag.claimN)
+	}
+	if !strings.Contains(rr.Body.String(), `"id":"c-1"`) || !strings.Contains(rr.Body.String(), `"text":"hi"`) {
+		t.Fatalf("unexpected body: %s", rr.Body.String())
+	}
+	if rr := agentDo(h, http.MethodGet, "/v1/agent/commands?limit=0", "", "cred"); rr.Code != http.StatusBadRequest {
+		t.Fatalf("limit=0 = %d, want 400", rr.Code)
+	}
+}
+
+func TestAckCommandMapsOutcomes(t *testing.T) {
+	ag := &fakeAgent{}
+	h := New(Options{Enrollment: &fakeDevice{}, Agent: ag, Now: time.Now})
+	rr := agentDo(h, http.MethodPost, "/v1/agent/commands/c-1/ack", `{"result":"succeeded"}`, "cred")
+	if rr.Code != http.StatusOK || ag.gotID != "c-1" {
+		t.Fatalf("status = %d id = %q, want 200 and c-1", rr.Code, ag.gotID)
+	}
+	ag.ackErr = store.ErrCommandResult
+	if rr := agentDo(h, http.MethodPost, "/v1/agent/commands/c-1/ack", `{"result":"maybe"}`, "cred"); rr.Code != http.StatusBadRequest {
+		t.Fatalf("bad result = %d, want 400", rr.Code)
+	}
+	ag.ackErr = store.ErrCommandNotFound
+	if rr := agentDo(h, http.MethodPost, "/v1/agent/commands/c-1/ack", `{"result":"succeeded"}`, "cred"); rr.Code != http.StatusNotFound {
+		t.Fatalf("unknown command = %d, want 404", rr.Code)
+	}
+}

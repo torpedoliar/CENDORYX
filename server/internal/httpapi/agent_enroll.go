@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -56,9 +58,12 @@ func (r enrollRequest) normalise() enrollRequest {
 	if r.Model == "" {
 		r.Model = d.Model
 	}
-	// The agent does not mint a device_key yet; the serial is the best identity it has.
-	if r.DeviceKey == "" {
-		r.DeviceKey = d.SerialNumber
+	// The agent does not mint a device_key yet. Deriving it from the serial keeps it stable
+	// across retries and opaque on the wire, and avoids the length/charset limits that a raw
+	// hardware serial ("S123") would trip.
+	if r.DeviceKey == "" && d.SerialNumber != "" {
+		sum := sha256.Sum256([]byte(d.SerialNumber))
+		r.DeviceKey = "sn-" + hex.EncodeToString(sum[:])
 	}
 	return r
 }
@@ -91,8 +96,9 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 		return
 	}
 	var req enrollRequest
+	// Unknown fields are tolerated on purpose: the agent contract may only grow (ADR 0031),
+	// and a future agent sending one extra field must not fail enrollment.
 	dec := json.NewDecoder(io.LimitReader(r.Body, 8<<10))
-	dec.DisallowUnknownFields()
 	if err := dec.Decode(&req); err != nil {
 		denyEnrollment(w, opts, "malformed body", client)
 		return

@@ -50,4 +50,9 @@ GRANT UPDATE (uses_count, revoked_at) ON public.enrollment_token TO cendoryx_app
 GRANT INSERT ON public.device TO cendoryx_app;
 GRANT SELECT, INSERT ON public.device_credential TO cendoryx_app;
 GRANT UPDATE (revoked_at) ON public.device_credential TO cendoryx_app;
+-- The agent loop (migrations/0009_agent_loop.sql, ADR 0034): a heartbeat may refresh exactly
+-- these four columns; a command claim moves queued -> sent and an ack records the result.
+-- No DELETE and no INSERT on command from this path: the agent only reports on work it was
+-- given.
+GRANT UPDATE (last_seen_at, battery_percent, storage_free_bytes, agent_version) ON public.device TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;

@@ -69,7 +69,7 @@ SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
        d.platform,
        CASE WHEN d.last_seen_at IS NULL OR d.last_seen_at < now() - interval '5 minutes'
             THEN 'offline' ELSE 'online' END AS connection_state,
-       d.last_seen_at, d.serial_number
+       d.last_seen_at, d.serial_number, d.battery_percent
   FROM device d
  WHERE ($1::text = '' OR d.site_id = NULLIF($1, '')::uuid)
    AND ($2::text = '' OR d.group_id = NULLIF($2, '')::uuid)
@@ -95,7 +95,7 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 		for rows.Next() {
 			var d Device
 			if err := rows.Scan(&d.ID, &d.TenantID, &d.SiteID, &d.GroupID, &d.Name, &d.Platform,
-				&d.ConnectionState, &d.LastSeenAt, &d.SerialNumber); err != nil {
+				&d.ConnectionState, &d.LastSeenAt, &d.SerialNumber, &d.BatteryPercent); err != nil {
 				return err
 			}
 			d.ComplianceState = "unspecified"

@@ -59,6 +59,7 @@ func main() {
 			opts.Commands = reader
 			opts.Policies = reader
 			opts.Enrollment = reader
+			opts.Agent = reader
 			slog.Info("authenticated API enabled; the only write is acknowledging alerts",
 				"session_hours", cfg.SessionTTL.Hours(),
 				"login_max_attempts", cfg.LoginMaxAttempts,

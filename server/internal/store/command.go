@@ -19,8 +19,8 @@ import (
 //	queued -> cancelled            (admin, this package)
 //	queued | sent | acknowledged -> expired (delivery pipeline, not built yet)
 //
-// Only dispatch (-> queued) and cancel (queued -> cancelled) are implemented here; moving a
-// command towards the agent belongs to the delivery stream (Wave 2).
+// Dispatch (-> queued) and cancel (queued -> cancelled) are the admin half and live here; the
+// agent half (claim -> sent, ack -> succeeded/failed) lives in agent.go (ADR 0034).
 
 // Command types accepted by the MVP.
 const (
