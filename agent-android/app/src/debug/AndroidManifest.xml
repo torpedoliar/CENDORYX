@@ -1,7 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <!-- Debug-only seam for adb-driven emulator proof; never included in release. -->
-        <receiver android:name=".debug.DebugProvisionReceiver" android:exported="true" >
+        <receiver android:name=".debug.DebugProvisionReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP" >
             <intent-filter>
                 <action android:name="id.cendoryx.agent.DEBUG_PROVISION" />
                 <action android:name="id.cendoryx.agent.DEBUG_SYNC" />

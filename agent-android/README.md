@@ -17,7 +17,7 @@ $env:JAVA_HOME = "$env:LOCALAPPDATA\cendoryx-tools\jdk-17.0.20.1+1"
 .\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
 ```
 
-85 tes JVM, 0 gagal; lint 0 error (hanya 4 peringatan: `targetSdk` 34, versi Gradle/AGP/WorkManager).
+92 tes JVM, 0 gagal; lint 0 error (hanya peringatan versi toolchain/`targetSdk`).
 
 ## Struktur
 
@@ -38,10 +38,12 @@ $env:JAVA_HOME = "$env:LOCALAPPDATA\cendoryx-tools\jdk-17.0.20.1+1"
    `AgentScheduler.schedulePeriodic` + satu `syncNow`.
 2. **Enroll** → `POST {server}/v1/agent/enroll` dengan body `{"device":{…}}` (termasuk `device_key`
    turunan SHA-256 serial). Kredensial dari respons 201 disimpan terenkripsi; token QR dihapus.
-3. **Heartbeat** → `POST /v1/agent/heartbeat` setiap 15 menit (WorkManager), sekali setelah boot, sekali
-   setelah enroll, dan saat tombol "Sinkron sekarang"/"Mulai layanan" ditekan.
+3. **Policy + heartbeat** → `GET /v1/agent/policy` lalu `POST /v1/agent/heartbeat` setiap 15 menit
+   (WorkManager), sekali setelah boot, sekali setelah enroll, dan saat tombol "Sinkron sekarang" /
+   "Mulai layanan" ditekan. Snapshot policy disimpan dengan commit sinkron sebelum
+   `policy_version_seen` dilaporkan; rules belum diterapkan (ADR 0038).
 4. **Perintah** → `GET /v1/agent/commands?limit=5`. `lock`/`reboot` lewat `DevicePolicyManager`,
-   `message` jadi notifikasi, `wipe` **tidak** dijalankan (lihat di bawah), lalu
+   `message` jadi notifikasi, `wipe` **tidak** dijalankan dan **tidak langsung di-ack** (lihat di bawah); command lain lalu
    `POST /v1/agent/commands/{id}/ack`.
 5. **401/403** → kredensial dihapus, status "perlu daftar ulang", tidak ada retry (tidak ada loop).
 6. **Backoff** → eksponensial dengan jitter, basis 2 s, cap 60 s, 4 percobaan; id perintah yang sudah
@@ -50,9 +52,11 @@ $env:JAVA_HOME = "$env:LOCALAPPDATA\cendoryx-tools\jdk-17.0.20.1+1"
 ## Pengaman wipe
 
 `wipe` dari server **tidak pernah** dieksekusi otomatis. Agent menyimpan perintah itu sebagai wipe
-tertunda dan meng-ack `failed` dengan alasan `"wipe requires on-device confirmation"`. Eksekusi hanya
-lewat dua dialog di `StatusActivity` ("Lanjutkan" → "HAPUS") dan hanya bila agent benar-benar Device
-Owner. Perintah yang sudah lewat `expires_at` (24 jam) ditolak.
+tertunda dan **tidak meng-ack saat delivery**, sehingga server tetap menganggapnya claimable sampai
+operator memutuskan. Eksekusi hanya lewat dua dialog di `StatusActivity` ("Lanjutkan" → "HAPUS"),
+setelah itu agent meng-ack `succeeded`; tombol "Abaikan" meng-ack `failed`. Hanya agent yang benar-benar
+Device Owner yang boleh menjalankannya. Perintah yang sudah lewat `expires_at` ditolak dan di-ack
+`failed`.
 
 ## Uji provisioning manual (emulator, debug)
 
@@ -63,15 +67,21 @@ adb shell dpm set-device-owner id.cendoryx.agent/.admin.CendoryxAdminReceiver
 
 `dpm set-device-owner` **tidak** membawa `ADMIN_EXTRAS_BUNDLE`, jadi status akan "belum dikonfigurasi"
 dan tidak ada enrollment. Alur QR penuh butuh APK yang ditandatangani dan URL unduhan (ADR 0030),
-plus token enrollment dari server. Untuk menguji loop tanpa QR, isi konfigurasi lewat
-`adb shell run-as id.cendoryx.agent` **tidak** disarankan (token harus di pref terenkripsi) — gunakan
-provisioning QR, atau tambahkan sementara aktivitas debug di build lokal Anda sendiri.
+plus token enrollment dari server.
+
+Build **debug** juga memiliki `DebugProvisionReceiver` (hanya ada di `src/debug/AndroidManifest.xml`,
+tidak pernah masuk APK release) untuk harness emulator. Receiver dilindungi permission platform
+`android.permission.DUMP`, jadi hanya `adb shell`/alat debug yang memegang permission itu yang bisa
+mengirim konfigurasi. Jalankan [harness e2e](../server/dev/e2e-emulator.ps1) mengikuti
+[runbook emulator](../docs/runbooks/android-emulator-agent-loop.md).
 
 ## Batas yang jujur
 
-- Belum dijalankan di emulator/perangkat: provisioning QR, `lock`/`reboot` nyata, notifikasi
-  `message`, dan wipe belum diuji end-to-end. Yang terverifikasi baru logika JVM + build + lint.
+- Provisioning QR dan `lock`/`reboot` belum diuji di perangkat nyata; `wipe` belum dijalankan
+  end-to-end. Enrollment, heartbeat, policy fetch, dan `message` sudah diuji di emulator (lihat
+  [runbook](../docs/runbooks/android-emulator-agent-loop.md)).
 - Belum mTLS/pinning (ADR 0032); kredensial bearer 90 hari.
-- Tidak ada `GET /v1/agent/policy`, tidak ada doorbell/long-poll/FCM, tidak ada outbox event.
+- Policy diambil dan disimpan, tetapi **rules belum diterapkan** (ADR 0038). Tidak ada
+  doorbell/long-poll/FCM dan tidak ada outbox event.
 - Latensi perintah = periode 15 menit + Doze (lihat [runbook pengerasan](../docs/runbooks/agent-hardening.md)).
 - `device_key` hasil minted (saat serial tidak terbaca) tidak stabil setelah factory reset.

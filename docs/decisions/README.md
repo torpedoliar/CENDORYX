@@ -41,3 +41,4 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0037: Agent Android dibangun CI — job `android` di GitHub Actions](0037-ci-android.md)
 - [ADR 0038: Policy version seen oleh agent, bukan applied](0038-policy-version-seen.md)
 - [ADR 0039: Baca satu perangkat secara tenant-scoped](0039-single-device-read.md)
+- [ADR 0040: Catatan implementasi mockup dan status transport](0040-implementation-notes-and-transport-status.md)

@@ -62,7 +62,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="12dp"
             android:textSize="16sp"
-            android:textColor="#B3261E"
+            android:textColor="@color/status_error"
             android:visibility="gone" />
         <TextView
             android:id="@+id/service"
@@ -82,7 +82,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:text="@string/wipe_pending"
-                android:textColor="#B3261E"
+                android:textColor="@color/status_error"
                 android:textSize="16sp"
                 android:textStyle="bold" />
             <Button

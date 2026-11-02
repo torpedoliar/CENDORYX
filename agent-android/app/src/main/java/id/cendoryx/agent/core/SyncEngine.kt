@@ -153,6 +153,12 @@ class SyncEngine(
                 if (outcome.executedSomething) executed++
             }
 
+            // A wipe is not acknowledged here. The server must keep it claimable until the
+            // operator either confirms (ack succeeded/failed after wipeData) or declines
+            // (dismissWipe acks failed). Acking failed on delivery would make that later
+            // confirmation impossible because AcknowledgeCommand only accepts status='sent'.
+            // null ack means "wait for the operator": keep the server command claimable.
+            if (outcome != null && outcome.ack == null) continue
             val ackOutcome = outcome?.ack ?: AckOutcome.failed("command expired before execution")
             when (val ack = retrier.run({ api.ack(credential.secret, command.id, ackOutcome) }, ::isRetryable)) {
                 is AgentResponse.Success -> {
@@ -189,7 +195,7 @@ class SyncEngine(
         )
     }
 
-    private class MappedOutcome(val ack: AckOutcome, val executedSomething: Boolean)
+    private class MappedOutcome(val ack: AckOutcome?, val executedSomething: Boolean)
 
     private fun executeAndMap(
         command: AgentCommand,
@@ -205,7 +211,7 @@ class SyncEngine(
                 // itself never calls wipeData.
                 executor.requestWipeConfirmation(command)
                 onWipe(command)
-                MappedOutcome(AckOutcome.failed(CommandMapping.WIPE_CONFIRMATION_REASON), executedSomething = false)
+                MappedOutcome(null, executedSomething = false)
             }
             is CommandAction.Unsupported -> MappedOutcome(AckOutcome.failed(action.reason), executedSomething = false)
             is CommandAction.ShowMessage, is CommandAction.Lock, is CommandAction.Reboot -> {

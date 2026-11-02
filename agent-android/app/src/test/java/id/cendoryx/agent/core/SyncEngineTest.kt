@@ -126,7 +126,7 @@ class SyncEngineTest {
         assertEquals("device owner required", api.acks.single().second.reason)
     }
 
-    @Test fun wipeIsNeverExecutedOnlyRememberedAndAckedFailed() {
+    @Test fun wipeIsNeverExecutedAndStaysUnackedForOperatorConfirmation() {
         val api = FakeApi()
         val wipe = AgentCommand("w-1", "wipe", emptyMap(), null)
         api.claimResponses.add(AgentResponse.Success(listOf(wipe)))
@@ -137,8 +137,7 @@ class SyncEngineTest {
         assertEquals(listOf(wipe), executor.wipes)
         assertEquals(wipe, report.pendingWipe)
         assertEquals(0, report.executed)
-        assertEquals("failed", api.acks.single().second.result)
-        assertEquals("wipe requires on-device confirmation", api.acks.single().second.reason)
+        assertTrue("a wipe must stay claimable until the operator decides", api.acks.isEmpty())
     }
 
     @Test fun unknownCommandTypeIsAckedFailed() {

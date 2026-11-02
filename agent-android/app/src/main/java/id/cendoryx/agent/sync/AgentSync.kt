@@ -145,6 +145,7 @@ object AgentSync {
         val expiresAt = store.pendingWipeExpiresAtEpochMs()
         if (expiresAt != null && System.currentTimeMillis() >= expiresAt) {
             // A stale wipe must not destroy a device long after the admin asked for it.
+            ackQuietly(context, commandId, AckOutcome.failed("wipe expired before confirmation"))
             store.clearPendingWipe()
             return WipeResult.EXPIRED
         }
@@ -171,7 +172,10 @@ object AgentSync {
     /** The operator declined: the command stays acked failed, the pending marker goes away. */
     fun dismissWipe(context: Context, commandId: String) {
         val store = AgentStore(context)
-        if (store.pendingWipeId() == commandId) store.clearPendingWipe()
+        if (store.pendingWipeId() != commandId) return
+        // The server keeps a wipe claimable until the operator decides. Declining is terminal.
+        ackQuietly(context, commandId, AckOutcome.failed("operator declined wipe"))
+        store.clearPendingWipe()
     }
 
     private fun ackQuietly(context: Context, commandId: String, outcome: AckOutcome) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertTriangle, Check, Copy, Loader2, Lock, MessageSquare, RefreshCw, RotateCcw, Send, ServerCog, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, cx } from '../../components/ui'
@@ -64,6 +64,7 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
   const [type, setType] = useState<ApiCommandType>('lock')
   const [text, setText] = useState('')
   const [confirm, setConfirm] = useState('')
+  const [wipeCountdown, setWipeCountdown] = useState<number | null>(null)
   const [pendingKey, setPendingKey] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
@@ -100,17 +101,17 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
 
   const messageChars = [...text].length
   const messageValid = type !== 'message' || (messageChars >= 1 && messageChars <= 500 && text.trim() !== '')
-  const confirmValid = type !== 'wipe' || confirm.trim() !== ''
-  const canSend = !busy && messageValid && confirmValid
+  const wipeConfirmValid = type !== 'wipe' || confirm.trim().toLowerCase() === deviceId.toLowerCase()
+  const canSend = !busy && wipeCountdown === null && messageValid && wipeConfirmValid
 
   const resetAttempt = () => {
     setPendingKey(null)
     setFailure(null)
     setOutcome(null)
+    setWipeCountdown(null)
   }
 
-  const send = async () => {
-    if (!canSend) return
+  const execute = async () => {
     const key = pendingKey ?? newIdempotencyKey()
     if (!pendingKey) setPendingKey(key)
     setBusy(true)
@@ -130,6 +131,30 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
     } finally {
       setBusy(false)
     }
+  }
+
+  // The countdown is the documented 5-second undo. It runs before the command is queued,
+  // not after: a queued wipe cannot be recalled from the dashboard.
+  const executeRef = useRef(execute)
+  executeRef.current = execute
+  useEffect(() => {
+    if (wipeCountdown === null) return
+    if (wipeCountdown <= 0) {
+      setWipeCountdown(null)
+      void executeRef.current()
+      return
+    }
+    const timer = setTimeout(() => setWipeCountdown((n) => (n === null ? null : n - 1)), 1000)
+    return () => clearTimeout(timer)
+  }, [wipeCountdown])
+
+  const send = () => {
+    if (!canSend) return
+    if (type === 'wipe') {
+      setWipeCountdown(5)
+      return
+    }
+    void execute()
   }
 
   const failureText = (f: Failure): string => {
@@ -266,14 +291,16 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
           )}
 
           {type === 'wipe' && (
-            <div className="mt-4 rounded-ctl border border-danger/30 bg-danger-soft px-3 py-2.5">
+            <div className="mt-4 overflow-hidden rounded-ctl border border-danger/30 bg-danger-soft">
+              <div className="hazard h-1.5" aria-hidden />
+              <div className="px-3 py-2.5">
               <div className="flex items-start gap-1.5 text-[12px] font-semibold text-danger">
                 <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />{t('commands.form.wipeWarning')}
               </div>
               <label className="mt-2 flex flex-col gap-1.5">
                 <span className="label-mech text-danger">{t('commands.form.wipeLabel')}</span>
                 <input
-                  value={confirm} onChange={(e) => { setConfirm(e.target.value); resetAttempt() }} disabled={busy}
+                  value={confirm} onChange={(e) => { setConfirm(e.target.value); resetAttempt() }} disabled={busy || wipeCountdown !== null}
                   spellCheck={false} autoComplete="off"
                   className="h-9 w-full rounded-ctl border border-danger/40 bg-surface px-3 font-mono text-[13px] outline-none focus:border-danger"
                 />
@@ -285,12 +312,24 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
                 </button>
               </div>
               <p className="mt-1 text-[11px] text-danger">{t('commands.form.wipeHint')}</p>
+              </div>
             </div>
           )}
 
+          {type === 'wipe' && wipeCountdown !== null && (
+            <div className="mt-4 rounded-ctl border border-danger/40 bg-danger-soft px-3 py-2.5" role="alert">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[13px] font-semibold text-danger">{t('device.wipeIn', { s: wipeCountdown })}</span>
+                <Button size="sm" variant="primary" onClick={() => setWipeCountdown(null)}>
+                  <RotateCcw className="size-3.5" />{t('device.undo')}
+                </Button>
+              </div>
+              <progress className="mt-2 h-1.5 w-full accent-[var(--danger)]" max={5} value={wipeCountdown} />
+            </div>
+          )}
           <Button
             variant={type === 'wipe' ? 'danger' : 'primary'} className="mt-4 w-full"
-            disabled={!canSend} onClick={() => void send()}
+            disabled={!canSend} onClick={send}
           >
             {busy ? <Loader2 className="size-4 animate-spin" /> : type === 'wipe' ? <Trash2 className="size-4" /> : <Send className="size-4" />}
             {busy ? t('commands.form.sending') : t('commands.form.send')}

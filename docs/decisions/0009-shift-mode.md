@@ -34,11 +34,3 @@ Tiga Device Mode, dipilih per Group:
 ## Konsekuensi
 - Mode Anonymous tidak bisa menjawab "siapa", hanya "di mana & kapan" — dashboard harus menjelaskan hal ini kepada Admin.
 - Event Shift Session disimpan meskipun agent offline, lalu dikirim saat terhubung kembali (outbox lokal).
-
-## Perilaku login (dari mockup, 2026-10-31)
-- **Satu operator = satu perangkat.** Jika operator login di perangkat B saat masih tercatat memegang perangkat A, sesi di A **ditutup otomatis** (event `session_closed`) dan operator diberi tahu di layar sukses.
-- **Operator dari site lain ditolak** dengan pesan yang menyebut site asal operator dan site perangkat.
-- **ID tidak dikenal ditolak** dan diarahkan untuk menghubungi supervisor.
-- **Offline:** login divalidasi dari daftar operator tersimpan. Event `login` / `logout` diberi status *antre* dan dikirim saat perangkat terhubung kembali.
-- Layar sukses tampil ±2,6 detik lalu otomatis masuk ke kiosk launcher. Bahasa berganti ke bahasa pilihan operator (ADR 0013 §4) dan kembali ke default Group saat End shift.
-- **End shift** selalu meminta konfirmasi dan menampilkan lama pemakaian.
