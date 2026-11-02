@@ -147,7 +147,7 @@ func New(opts Options) http.Handler {
 		// session so a cross-site request is dropped before any credentialed work happens.
 		mux.Handle("POST /v1/alerts/{id}/acknowledge", requireWriteOrigin(requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
 			if canAck(w, s) {
-				handleAcknowledgeAlert(w, r, opts, s.TenantID)
+				handleAcknowledgeAlert(w, r, opts, s)
 			}
 		}), opts))
 	}

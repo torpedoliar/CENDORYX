@@ -15,6 +15,9 @@ GRANT USAGE ON SCHEMA public TO cendoryx_app;
 GRANT SELECT ON public.partner, public.tenant, public.site, public.device_group, public.device TO cendoryx_app;
 -- Alerts: the service reads and acknowledges them (migrations/0005_alert.sql).
 GRANT SELECT, UPDATE ON public.alert TO cendoryx_app;
+-- Audit is append-only by design: the runtime role may only insert, never read or alter a
+-- past event. Reading is a privileged/migrator task until the audit page read endpoint lands.
+GRANT INSERT ON public.audit_event TO cendoryx_app;
 -- Authentication tables are not tenant-RLS protected (see migrations/0002_admin_auth.sql).
 -- The service only reads credentials. Creating or editing an admin is a privileged task
 -- (cmd/seed today, an audited invitation path later), so the runtime role gets no write

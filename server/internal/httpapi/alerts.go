@@ -90,7 +90,8 @@ func handleGetAlert(w http.ResponseWriter, r *http.Request, opts Options, tenant
 
 // handleAcknowledgeAlert is the first write operation: open -> acknowledged, idempotent,
 // and refused once resolved. The CSRF guard runs in front of it.
-func handleAcknowledgeAlert(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
+func handleAcknowledgeAlert(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
+	tenantID := s.TenantID
 	id := r.PathValue("id")
 	if !ids.IsUUID(id) {
 		writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "alert not found"})
@@ -98,7 +99,7 @@ func handleAcknowledgeAlert(w http.ResponseWriter, r *http.Request, opts Options
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	a, err := opts.Alerts.AcknowledgeAlert(ctx, tenantID, id, opts.Now())
+	a, err := opts.Alerts.AcknowledgeAlert(ctx, tenantID, id, opts.Now(), store.AuditActor{Kind: "admin", Identifier: s.Email})
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrAlertNotFound):

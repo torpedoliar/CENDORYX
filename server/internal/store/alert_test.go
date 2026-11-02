@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"testing"
 	"time"
@@ -61,14 +62,40 @@ func TestAlertLifecycleAndIsolation(t *testing.T) {
 		t.Fatal("probe alert not returned by the app role (check the seed and the SELECT grant)")
 	}
 
-	acked, err := pApp.AcknowledgeAlert(ctx, tenantA, alertID, time.Now().UTC())
+	actor := AuditActor{Kind: "admin", Identifier: fmt.Sprintf("reviewer-%d@example.com", time.Now().UnixNano())}
+	auditCount := func() int {
+		var n int
+		if err := pMig.pool.QueryRow(ctx, "SELECT count(*) FROM audit_event WHERE action = 'alert.acknowledge' AND actor_identifier = $1", actor.Identifier).Scan(&n); err != nil {
+			t.Fatalf("count audit: %v", err)
+		}
+		return n
+	}
+	acked, err := pApp.AcknowledgeAlert(ctx, tenantA, alertID, time.Now().UTC(), actor)
 	if err != nil || acked.Status != "acknowledged" || acked.AcknowledgedAt == nil {
 		t.Fatalf("ack: %+v, %v (a missing UPDATE grant fails here)", acked, err)
 	}
-	again, err := pApp.AcknowledgeAlert(ctx, tenantA, alertID, time.Now().UTC())
+	if got := auditCount(); got != 1 {
+		t.Fatalf("audit rows after first ack = %d, want 1 (a missing INSERT grant fails here)", got)
+	}
+	var detailAlertID string
+	if err := pMig.pool.QueryRow(ctx, "SELECT details->>'alert_id' FROM audit_event WHERE action = 'alert.acknowledge' AND actor_identifier = $1", actor.Identifier).Scan(&detailAlertID); err != nil {
+		t.Fatalf("read audit details: %v", err)
+	}
+	if detailAlertID != alertID {
+		t.Fatalf("audit details alert_id = %q, want %q", detailAlertID, alertID)
+	}
+	again, err := pApp.AcknowledgeAlert(ctx, tenantA, alertID, time.Now().UTC(), actor)
 	if err != nil || again.Status != "acknowledged" {
 		t.Fatalf("idempotent re-ack: %+v, %v", again, err)
 	}
+	if got := auditCount(); got != 1 {
+		t.Fatalf("audit rows after idempotent re-ack = %d, want still 1 (no duplicate trace)", got)
+	}
+	// Append-only: the runtime role must not even be able to read the log it writes.
+	if _, err := pApp.pool.Exec(ctx, "SELECT count(*) FROM audit_event"); err == nil {
+		t.Fatal("the runtime role can read audit_event; it should hold INSERT only")
+	}
+	_, _ = pMig.pool.Exec(ctx, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
 
 	other, err := pApp.ListAlerts(ctx, tenantB, "", 10, "")
 	if err != nil {
@@ -83,7 +110,7 @@ func TestAlertLifecycleAndIsolation(t *testing.T) {
 	if _, err := pApp.GetAlert(ctx, tenantA, "00000000-0000-0000-0000-0000000002ee"); !errors.Is(err, ErrAlertNotFound) {
 		t.Fatalf("unknown alert err = %v, want ErrAlertNotFound", err)
 	}
-	if _, err := pApp.AcknowledgeAlert(ctx, "short", alertID, time.Now()); !errors.Is(err, ErrInvalidTenant) {
+	if _, err := pApp.AcknowledgeAlert(ctx, "short", alertID, time.Now(), actor); !errors.Is(err, ErrInvalidTenant) {
 		t.Fatalf("malformed tenant err = %v", err)
 	}
 }
@@ -110,7 +137,7 @@ func TestAcknowledgeResolvedAlertIsAnError(t *testing.T) {
 	}
 	defer func() { _, _ = pMig.pool.Exec(context.Background(), "DELETE FROM alert WHERE id = $1", resolvedID) }()
 
-	if _, err := pApp.AcknowledgeAlert(ctx, tenantA, resolvedID, time.Now()); !errors.Is(err, ErrAlertResolved) {
+	if _, err := pApp.AcknowledgeAlert(ctx, tenantA, resolvedID, time.Now(), AuditActor{Kind: "admin", Identifier: "reviewer@example.com"}); !errors.Is(err, ErrAlertResolved) {
 		t.Fatalf("ack of resolved alert err = %v, want ErrAlertResolved", err)
 	}
 }

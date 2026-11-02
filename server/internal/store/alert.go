@@ -35,7 +35,7 @@ type AlertPage struct {
 type AlertStore interface {
 	ListAlerts(ctx context.Context, tenantID, status string, pageSize int, pageToken string) (AlertPage, error)
 	GetAlert(ctx context.Context, tenantID, alertID string) (Alert, error)
-	AcknowledgeAlert(ctx context.Context, tenantID, alertID string, now time.Time) (Alert, error)
+	AcknowledgeAlert(ctx context.Context, tenantID, alertID string, now time.Time, actor AuditActor) (Alert, error)
 }
 
 const alertColumns = `id::text, tenant_id::text, device_id::text, type, severity, status, summary, raised_at, acknowledged_at, resolved_at`
@@ -113,31 +113,38 @@ func (p *PG) GetAlert(ctx context.Context, tenantID, alertID string) (Alert, err
 // AcknowledgeAlert moves an open alert to acknowledged. It is idempotent for an already
 // acknowledged alert and errors for one that is resolved. Out of tenant scope, it reads as
 // not found — RLS makes the two indistinguishable, which is the point.
-func (p *PG) AcknowledgeAlert(ctx context.Context, tenantID, alertID string, now time.Time) (Alert, error) {
+// AcknowledgeAlert moves an open alert to acknowledged and records the transition in the
+// audit log, atomically. An already acknowledged alert is returned unchanged with no further
+// audit row, and a resolved one is refused. Out of tenant scope it reads exactly as
+// "not found" — RLS makes the two indistinguishable, which is the point.
+func (p *PG) AcknowledgeAlert(ctx context.Context, tenantID, alertID string, now time.Time, actor AuditActor) (Alert, error) {
 	if !ids.IsUUID(tenantID) {
 		return Alert{}, ErrInvalidTenant
 	}
 	if !ids.IsUUID(alertID) {
 		return Alert{}, ErrAlertNotFound
 	}
+	tn, an := ids.Normalize(tenantID), ids.Normalize(alertID)
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return Alert{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", ids.Normalize(tenantID)); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tn); err != nil {
 		return Alert{}, fmt.Errorf("set tenant context: %w", err)
 	}
 
-	// One statement, idempotent under concurrency: open -> acknowledged, and an already
-	// acknowledged row matches the IN clause too, so a double click or a replay is answered
-	// by the same acknowledged row instead of the loser seeing "not found". COALESCE keeps
-	// the first acknowledgment time; READ COMMITTED re-evaluates the WHERE after the winning
-	// lock commits, so there is no lost update.
-	a, ackErr := scanAlert(tx.QueryRow(ctx, `UPDATE alert SET status = 'acknowledged', acknowledged_at = COALESCE(acknowledged_at, $2)
-	 WHERE id = $1 AND status IN ('open', 'acknowledged')
-	 RETURNING `+alertColumns, ids.Normalize(alertID), now))
+	// A transition flip touches only 'open' rows, so re-aching never rewrites the
+	// acknowledged_at of the first flip, and the audit row is written exactly once per
+	// transition — in the same transaction, so a write can never outlive its trace. Under a
+	// concurrent double click, READ COMMITTED re-evaluates the WHERE after the winning lock
+	// commits and the loser falls through to the re-read below.
+	a, ackErr := scanAlert(tx.QueryRow(ctx, `UPDATE alert SET status = 'acknowledged', acknowledged_at = $2
+	 WHERE id = $1 AND status = 'open' RETURNING `+alertColumns, an, now))
 	if ackErr == nil {
+		if err := recordAudit(ctx, tx, tn, a.DeviceID, actor, "alert.acknowledge", a.ID, a.Type); err != nil {
+			return Alert{}, fmt.Errorf("record audit: %w", err)
+		}
 		if err := tx.Commit(ctx); err != nil {
 			return Alert{}, err
 		}
@@ -147,18 +154,21 @@ func (p *PG) AcknowledgeAlert(ctx context.Context, tenantID, alertID string, now
 		return Alert{}, fmt.Errorf("acknowledge alert: %w", ackErr)
 	}
 
-	// No row matched: it is resolved (excluded above), out of tenant scope, or simply gone.
-	a, readErr := scanAlert(tx.QueryRow(ctx, `SELECT `+alertColumns+` FROM alert WHERE id = $1`, ids.Normalize(alertID)))
+	// No transition: already acknowledged (idempotent), resolved, out of scope, or gone.
+	a, readErr := scanAlert(tx.QueryRow(ctx, `SELECT `+alertColumns+` FROM alert WHERE id = $1`, an))
 	if readErr != nil {
 		if errors.Is(readErr, ErrAlertNotFound) {
 			return Alert{}, ErrAlertNotFound
 		}
 		return Alert{}, fmt.Errorf("read alert: %w", readErr)
 	}
-	if a.Status == "resolved" {
+	switch a.Status {
+	case "acknowledged":
+		_ = tx.Commit(ctx) // nothing changed; nothing to audit
+		return a, nil
+	case "resolved":
 		return Alert{}, ErrAlertResolved
 	}
-	// A present row in a state that matched neither IN clause is impossible under the
-	// status CHECK; return what we read rather than guessing.
+	// A present row outside the three statuses is impossible under the CHECK.
 	return a, nil
 }

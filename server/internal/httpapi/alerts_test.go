@@ -36,7 +36,7 @@ func (f *fakeAlerts) GetAlert(_ context.Context, tenantID, id string) (store.Ale
 	return f.alert, f.getErr
 }
 
-func (f *fakeAlerts) AcknowledgeAlert(_ context.Context, tenantID, id string, _ time.Time) (store.Alert, error) {
+func (f *fakeAlerts) AcknowledgeAlert(_ context.Context, tenantID, id string, _ time.Time, actor store.AuditActor) (store.Alert, error) {
 	f.gotTenant, f.gotID = tenantID, id
 	return f.alert, f.ackErr
 }
