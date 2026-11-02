@@ -1,0 +1,310 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { AlertTriangle, Ban, Copy, Loader2, Plus, RefreshCw, ServerCog } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { Badge, Button, Card, MechLabel } from '../../components/ui'
+import { QrCode } from '../../components/QrCode'
+import {
+  ApiError, fetchEnrollmentTokens, fetchGroups, issueEnrollmentToken, revokeEnrollmentToken, shortId,
+  type ApiEnrollmentToken, type ApiGroup, type ApiIssuedEnrollmentToken,
+} from '../../lib/api'
+import { fmtDateTime } from '../../lib/format'
+import { provisionalProvisioningPayload } from '../../lib/enrollmentQr'
+import { useSession } from '../../app/AuthSession'
+import { useToast } from '../../app/toast'
+
+type Load<T> = { k: 'loading' } | { k: 'error'; message: string } | { k: 'ready'; data: T }
+
+const failureMessage = (e: unknown): string =>
+  e instanceof ApiError ? e.message : e instanceof Error ? e.message : ''
+
+const statusTone = (status: string): 'ok' | 'warn' | 'danger' | 'neutral' =>
+  status === 'active' ? 'ok' : status === 'exhausted' ? 'warn' : status === 'revoked' ? 'danger' : 'neutral'
+
+const TTL_OPTIONS = [
+  { seconds: 3600, key: 'ttl1h' },
+  { seconds: 86400, key: 'ttl24h' },
+  { seconds: 604800, key: 'ttl7d' },
+] as const
+
+const USE_OPTIONS = [1, 10, 50, 100] as const
+
+/**
+ * Issues and lists real enrollment tokens (ADR 0029). The raw bearer token is returned by
+ * POST /v1/enrollment-tokens exactly once; the list endpoint only ever carries its id and
+ * derived status. The QR therefore exists only for the response that created the token.
+ */
+export function LiveEnrollmentPanel({ base }: { base: string }) {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const { mode } = useSession()
+  const credentials: RequestCredentials = mode === 'api' ? 'include' : 'omit'
+
+  const [groups, setGroups] = useState<Load<ApiGroup[]>>({ k: 'loading' })
+  const [tokens, setTokens] = useState<Load<ApiEnrollmentToken[]>>({ k: 'loading' })
+  const [moreTokens, setMoreTokens] = useState(false)
+  const [groupId, setGroupId] = useState('')
+  const [ttlSeconds, setTtlSeconds] = useState<number>(86400)
+  const [maxUses, setMaxUses] = useState<number>(1)
+  const [issuing, setIssuing] = useState(false)
+  const [issueError, setIssueError] = useState<string | null>(null)
+  const [issued, setIssued] = useState<ApiIssuedEnrollmentToken | null>(null)
+  const [revoking, setRevoking] = useState<string | null>(null)
+
+  const loadGroups = useCallback(async () => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 6000)
+    setGroups({ k: 'loading' })
+    try {
+      const page = await fetchGroups(base, controller.signal, credentials)
+      setGroups({ k: 'ready', data: page.groups })
+    } catch (e) {
+      setGroups({ k: 'error', message: failureMessage(e) })
+    } finally {
+      clearTimeout(timer)
+    }
+  }, [base, credentials])
+
+  const loadTokens = useCallback(async () => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 6000)
+    setTokens({ k: 'loading' })
+    try {
+      const page = await fetchEnrollmentTokens(base, { credentials, signal: controller.signal })
+      setTokens({ k: 'ready', data: page.tokens })
+      setMoreTokens(Boolean(page.next_page_token))
+    } catch (e) {
+      setTokens({ k: 'error', message: failureMessage(e) })
+    } finally {
+      clearTimeout(timer)
+    }
+  }, [base, credentials])
+
+  useEffect(() => { void loadGroups() }, [loadGroups])
+  useEffect(() => { void loadTokens() }, [loadTokens])
+
+  useEffect(() => {
+    if (groups.k === 'ready' && !groupId && groups.data.length > 0) setGroupId(groups.data[0].id)
+  }, [groups, groupId])
+
+  const groupName = (id: string): string =>
+    groups.k === 'ready' ? groups.data.find((g) => g.id === id)?.name ?? shortId(id) : shortId(id)
+
+  const issue = async () => {
+    if (!groupId || issuing || groups.k !== 'ready') return
+    setIssuing(true)
+    setIssueError(null)
+    try {
+      const token = await issueEnrollmentToken(base, { group_id: groupId, ttl_seconds: ttlSeconds, max_uses: maxUses }, { credentials })
+      setIssued(token)
+      toast({ tone: 'ok', title: t('enrollLive.issued') })
+      await loadTokens()
+    } catch (e) {
+      setIssueError(failureMessage(e))
+    } finally {
+      setIssuing(false)
+    }
+  }
+
+  const revoke = async (id: string) => {
+    if (!confirm(t('enrollLive.revokeConfirm'))) return
+    setRevoking(id)
+    try {
+      const updated = await revokeEnrollmentToken(base, id, { credentials })
+      // Keep the one-time QR card in step with the server: the raw token stays visible
+      // (it is already on screen), but its badge and warning must say it is revoked.
+      setIssued((prev) => prev && prev.id === id ? { ...prev, ...updated } : prev)
+      toast({ tone: 'ok', title: t('enrollLive.revoked') })
+      await loadTokens()
+    } catch (e) {
+      toast({ tone: 'info', title: failureMessage(e) })
+    } finally {
+      setRevoking(null)
+    }
+  }
+
+  const qrValue = useMemo(
+    () => issued ? JSON.stringify(provisionalProvisioningPayload(issued.server_address, issued.token)) : '',
+    [issued],
+  )
+  const prettyPayload = useMemo(
+    () => issued ? JSON.stringify(provisionalProvisioningPayload(issued.server_address, issued.token), null, 2) : '',
+    [issued],
+  )
+
+  const copy = (value: string) => {
+    void navigator.clipboard?.writeText(value)
+    toast({ tone: 'ok', title: t('common.copied') })
+  }
+
+  return (
+    <div className="mx-6 mb-6 grid gap-4 xl:grid-cols-[minmax(0,1fr)_480px]">
+      <Card className="h-fit overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
+          <ServerCog className="size-4 text-ink-3" aria-hidden />
+          <MechLabel>{t('enrollLive.listTitle')}</MechLabel>
+          {mode === 'api' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
+          <span className="font-mono text-[12px] text-ink-3">{base}</span>
+          <div className="ml-auto">
+            <Button size="sm" onClick={() => void loadTokens()} aria-label={t('live.reload')}><RefreshCw className="size-3.5" /></Button>
+          </div>
+        </div>
+        <p className="border-b border-line px-5 py-2 text-[12px] text-ink-3">{t('enrollLive.note')}</p>
+        {tokens.k === 'loading' && (
+          <div className="space-y-2 p-5" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-9 animate-pulse rounded-ctl bg-sunken" />)}</div>
+        )}
+        {tokens.k === 'error' && (
+          <div className="flex items-start gap-2 p-5 text-[13px] text-danger" role="alert">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <span>{t('enrollLive.loadError')} <span className="font-mono">{tokens.message}</span></span>
+          </div>
+        )}
+        {tokens.k === 'ready' && tokens.data.length === 0 && (
+          <div className="p-10 text-center text-[13px] text-ink-3">{t('enrollLive.empty')}</div>
+        )}
+        {tokens.k === 'ready' && tokens.data.length > 0 && (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[680px] text-left text-[14px]">
+              <thead className="bg-surface">
+                <tr className="h-9 border-b border-line">
+                  {(['token', 'group', 'uses', 'expires', 'status'] as const).map((k) => (
+                    <th key={k} className="px-5 font-normal whitespace-nowrap"><MechLabel>{t('enrollLive.col.' + k)}</MechLabel></th>
+                  ))}
+                  <th className="px-5" />
+                </tr>
+              </thead>
+              <tbody>
+                {tokens.data.map((tok) => (
+                  <tr key={tok.id} className="border-b border-line last:border-0">
+                    <td className="px-5 py-2.5">
+                      <div className="font-mono text-[12px]" title={tok.id}>{shortId(tok.id)}</div>
+                      <div className="text-[11px] text-ink-3">{fmtDateTime(Date.parse(tok.created_at))}</div>
+                      <div className="text-[11px] text-ink-3">{t('enrollLive.secretOnce')}</div>
+                    </td>
+                    <td className="px-5 py-2.5">
+                      <div className="text-[13px]">{groupName(tok.group_id)}</div>
+                      <div className="font-mono text-[11px] text-ink-3" title={tok.group_id}>{shortId(tok.group_id)}</div>
+                    </td>
+                    <td className="px-5 py-2.5 font-mono text-[12px]">{tok.uses_count} / {tok.max_uses ?? '—'}</td>
+                    <td className="px-5 py-2.5 font-mono text-[12px]">{tok.expires_at ? fmtDateTime(Date.parse(tok.expires_at)) : t('enrollLive.noExpiry')}</td>
+                    <td className="px-5 py-2.5">
+                      <Badge tone={statusTone(tok.status)}>{t('enroll.status.' + tok.status, { defaultValue: tok.status })}</Badge>
+                    </td>
+                    <td className="px-5 py-2.5 text-right">
+                      {tok.status !== 'revoked' && (
+                        <Button size="sm" variant="ghost" className="text-danger" disabled={revoking === tok.id} onClick={() => void revoke(tok.id)}>
+                          <Ban className="size-3.5" />{t('enrollLive.revoke')}
+                        </Button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        {tokens.k === 'ready' && moreTokens && (
+          <p className="border-t border-line px-5 py-2.5 text-[12px] text-ink-3">{t('enrollLive.moreTokens')}</p>
+        )}
+      </Card>
+
+      <div className="space-y-4">
+        <Card className="overflow-hidden">
+          <div className="border-b border-line bg-sunken px-5 py-2.5"><MechLabel>{t('enrollLive.issueTitle')}</MechLabel></div>
+          <div className="space-y-3 p-5">
+            {groups.k === 'error' && <p className="text-[12px] text-danger">{t('enrollLive.groupsError')}</p>}
+            <label className="flex flex-col gap-1.5">
+              <span className="label-mech">{t('enrollLive.group')}</span>
+              <select
+                value={groupId} disabled={groups.k !== 'ready' || issuing}
+                onChange={(e) => setGroupId(e.target.value)}
+                className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink disabled:opacity-60"
+              >
+                {groups.k === 'loading' && <option value="">{t('enrollLive.loadingGroups')}</option>}
+                {groups.k === 'ready' && groups.data.length === 0 && <option value="">{t('enrollLive.noGroups')}</option>}
+                {groups.k === 'ready' && groups.data.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+              </select>
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="flex flex-col gap-1.5">
+                <span className="label-mech">{t('enrollLive.ttl')}</span>
+                <select value={ttlSeconds} disabled={issuing} onChange={(e) => setTtlSeconds(Number(e.target.value))}
+                  className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink">
+                  {TTL_OPTIONS.map((o) => <option key={o.seconds} value={o.seconds}>{t('enrollLive.' + o.key)}</option>)}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1.5">
+                <span className="label-mech">{t('enrollLive.maxUses')}</span>
+                <select value={maxUses} disabled={issuing} onChange={(e) => setMaxUses(Number(e.target.value))}
+                  className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink">
+                  {USE_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </label>
+            </div>
+            <p className="text-[11px] text-ink-3">{t('enrollLive.ttlNote')}</p>
+            <Button variant="primary" className="w-full" disabled={!groupId || issuing || groups.k !== 'ready'} onClick={() => void issue()}>
+              {issuing ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
+              {issuing ? t('enrollLive.issuing') : t('enrollLive.issue')}
+            </Button>
+            {issueError && (
+              <p role="alert" className="rounded-ctl border border-danger/30 bg-danger-soft px-3 py-2 text-[12px] text-danger">
+                {t('enrollLive.issueError', { message: issueError })}
+              </p>
+            )}
+          </div>
+        </Card>
+
+        {issued && (
+          <Card className="overflow-hidden">
+            <div className="flex items-center gap-2 border-b border-line px-5 py-3">
+              <MechLabel>{t('enrollLive.qrTitle')}</MechLabel>
+              <span className="ml-auto"><Badge tone={statusTone(issued.status)}>{t('enroll.status.' + issued.status, { defaultValue: issued.status })}</Badge></span>
+            </div>
+            <div className="p-5">
+              <p className="mb-3 flex items-start gap-1.5 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[12px] text-safety-ink">
+                <AlertTriangle className="mt-[1px] size-3.5 shrink-0" aria-hidden />{t('enrollLive.provisional')}
+              </p>
+              <div className="flex flex-wrap gap-5">
+                <div className={issued.status === 'active' ? 'shrink-0 rounded-[6px] border border-line bg-white p-1.5' : 'shrink-0 rounded-[6px] border border-line bg-white p-1.5 opacity-30 grayscale'}>
+                  <QrCode value={qrValue} size={208} />
+                </div>
+                <dl className="min-w-0 flex-1 space-y-2.5 text-[13px]">
+                  <div>
+                    <dt className="label-mech">{t('enrollLive.tokenLabel')}</dt>
+                    <dd className="break-all font-mono text-[12px]">{issued.token}</dd>
+                  </div>
+                  <div>
+                    <dt className="label-mech">{t('enrollLive.server')}</dt>
+                    <dd className="break-all font-mono text-[12px]">{issued.server_address}</dd>
+                  </div>
+                  <div>
+                    <dt className="label-mech">{t('enrollLive.group')}</dt>
+                    <dd>{groupName(issued.group_id)}</dd>
+                  </div>
+                  <div>
+                    <dt className="label-mech">{t('enrollLive.col.expires')}</dt>
+                    <dd className="font-mono text-[12px]">{issued.expires_at ? fmtDateTime(Date.parse(issued.expires_at)) : t('enrollLive.noExpiry')}</dd>
+                  </div>
+                  <div>
+                    <dt className="label-mech">{t('enrollLive.maxUses')}</dt>
+                    <dd className="font-mono text-[12px]">{issued.uses_count} / {issued.max_uses ?? '—'}</dd>
+                  </div>
+                </dl>
+              </div>
+              {issued.status === 'active'
+                ? <p className="mt-3 text-[12px] font-medium text-safety-ink">{t('enrollLive.rawTokenHint')}</p>
+                : <p className="mt-3 text-[12px] font-medium text-danger">{t('enrollLive.notActive')}</p>}
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button variant="primary" onClick={() => copy(qrValue)}><Copy className="size-4" />{t('enrollLive.copyPayload')}</Button>
+                <Button onClick={() => copy(issued.token)}><Copy className="size-4" />{t('enrollLive.copyToken')}</Button>
+              </div>
+              <details className="mt-3">
+                <summary className="cursor-pointer text-[12px] font-semibold text-ink-2">{t('enrollLive.payloadLabel')}</summary>
+                <pre className="mt-2 max-h-56 overflow-auto rounded-ctl border border-line bg-sunken p-3 font-mono text-[11px] leading-relaxed text-ink-2">{prettyPayload}</pre>
+              </details>
+            </div>
+          </Card>
+        )}
+      </div>
+    </div>
+  )
+}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { AlertTriangle, ChevronLeft, ChevronRight, RefreshCw, ServerCog } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
@@ -117,8 +118,13 @@ export function LiveDevicesPanel({ base }: { base: string }) {
                 {state.page.devices.map((d: ApiDevice) => (
                   <tr key={d.id} className="h-11 border-b border-line last:border-0">
                     <td className="px-5">
-                      <div className="font-mono text-[13px]">{d.name}</div>
-                      <div className="font-mono text-[11px] text-ink-3">{shortId(d.id)}</div>
+                      <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="group inline-flex items-center gap-1.5 hover:underline">
+                        <span>
+                          <span className="block font-mono text-[13px]">{d.name}</span>
+                          <span className="block font-mono text-[11px] text-ink-3">{shortId(d.id)}</span>
+                        </span>
+                        <ChevronRight className="size-3.5 text-ink-3 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
+                      </Link>
                     </td>
                     <td className="px-5 text-ink-2">{d.platform}</td>
                     <td className="px-5">

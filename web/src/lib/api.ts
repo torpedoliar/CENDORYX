@@ -179,8 +179,8 @@ export async function fetchSites(base: string, signal?: AbortSignal): Promise<{ 
   return body
 }
 
-export async function fetchGroups(base: string, signal?: AbortSignal): Promise<{ groups: ApiGroup[]; next_page_token: string }> {
-  const res = await fetch(base + "/v1/groups?page_size=100", { signal, credentials: "include", headers: { Accept: "application/json" } })
+export async function fetchGroups(base: string, signal?: AbortSignal, credentials: RequestCredentials = "include"): Promise<{ groups: ApiGroup[]; next_page_token: string }> {
+  const res = await fetch(base + "/v1/groups?page_size=100", { signal, credentials, headers: { Accept: "application/json" } })
   if (!res.ok) throw await readApiError(res)
   const body = (await res.json()) as { groups: ApiGroup[]; next_page_token: string }
   if (!Array.isArray(body.groups)) throw new Error("Malformed response")
@@ -263,5 +263,161 @@ export async function fetchAuditEvents(
   if (!Array.isArray(body.events)) throw new Error("Malformed response")
   return body
 }
+/* ── Device commands (ADR 0028) ─────────────────────────────────────── */
+
+export type ApiCommandType = "lock" | "reboot" | "message" | "wipe"
+
+/** A /v1/devices/{id}/commands row. Field names match the server DTO exactly. */
+export type ApiCommand = {
+  id: string
+  device_id: string
+  type: ApiCommandType | string
+  payload: Record<string, unknown>
+  status: string
+  idempotency_key: string
+  created_at: string
+  expires_at: string
+  sent_at?: string
+  acknowledged_at?: string
+  finished_at?: string
+  cancelled_at?: string
+  failure_reason?: string
+  created_by_type: string
+  created_by: string
+}
+
+export type ApiCommandsPage = {
+  commands: ApiCommand[]
+  next_page_token: string
+}
+
+export type ApiRequestOptions = {
+  signal?: AbortSignal
+  /** "include" only where the server allows credentials for this origin (ADR 0022). */
+  credentials?: RequestCredentials
+}
+
+export async function fetchDeviceCommands(
+  base: string,
+  deviceId: string,
+  opts: ApiRequestOptions & { pageSize?: number; pageToken?: string } = {},
+): Promise<ApiCommandsPage> {
+  const q = new URLSearchParams()
+  q.set("page_size", String(opts.pageSize ?? 20))
+  if (opts.pageToken) q.set("page_token", opts.pageToken)
+  const res = await fetch(base + "/v1/devices/" + encodeURIComponent(deviceId) + "/commands?" + q.toString(), {
+    signal: opts.signal,
+    credentials: opts.credentials ?? "omit",
+    headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as ApiCommandsPage
+  if (!Array.isArray(body.commands)) throw new Error("Malformed response")
+  return body
+}
+
+/**
+ * Queues one command. The server requires the Idempotency-Key and scopes it to
+ * (tenant, device): a retry with the same key and the same type/payload answers 200 with
+ * the original row instead of writing a second one. A 201 means this call created it.
+ */
+export async function dispatchDeviceCommand(
+  base: string,
+  deviceId: string,
+  input: { type: ApiCommandType; text?: string; confirm?: string },
+  idempotencyKey: string,
+  opts: ApiRequestOptions = {},
+): Promise<{ command: ApiCommand; replayed: boolean }> {
+  const body: Record<string, string> = { type: input.type }
+  if (input.type === "message") body.text = input.text ?? ""
+  if (input.type === "wipe") body.confirm = input.confirm ?? ""
+  const res = await fetch(base + "/v1/devices/" + encodeURIComponent(deviceId) + "/commands", {
+    method: "POST",
+    signal: opts.signal,
+    credentials: opts.credentials ?? "omit",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      // Fresh UUID per attempt; the caller reuses it when retrying the same payload.
+      "Idempotency-Key": idempotencyKey,
+    },
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return { command: (await res.json()) as ApiCommand, replayed: res.status === 200 }
+}
+
+/* ── Enrollment tokens (ADR 0029) ───────────────────────────────────── */
+
+export type ApiEnrollmentToken = {
+  id: string
+  group_id: string
+  server_address: string
+  /** Derived by the server: active | expired | exhausted | revoked. */
+  status: string
+  expires_at?: string
+  max_uses?: number
+  uses_count: number
+  revoked_at?: string
+  created_at: string
+}
+
+/** The issue response is the only place the raw bearer token is ever sent. */
+export type ApiIssuedEnrollmentToken = ApiEnrollmentToken & { token: string }
+
+export type ApiEnrollmentTokensPage = {
+  tokens: ApiEnrollmentToken[]
+  next_page_token: string
+}
+
+export async function fetchEnrollmentTokens(
+  base: string,
+  opts: ApiRequestOptions & { pageSize?: number; pageToken?: string } = {},
+): Promise<ApiEnrollmentTokensPage> {
+  const q = new URLSearchParams()
+  q.set("page_size", String(opts.pageSize ?? 50))
+  if (opts.pageToken) q.set("page_token", opts.pageToken)
+  const res = await fetch(base + "/v1/enrollment-tokens?" + q.toString(), {
+    signal: opts.signal,
+    credentials: opts.credentials ?? "omit",
+    headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as ApiEnrollmentTokensPage
+  if (!Array.isArray(body.tokens)) throw new Error("Malformed response")
+  return body
+}
+
+export async function issueEnrollmentToken(
+  base: string,
+  input: { group_id: string; ttl_seconds?: number; max_uses?: number },
+  opts: ApiRequestOptions = {},
+): Promise<ApiIssuedEnrollmentToken> {
+  const res = await fetch(base + "/v1/enrollment-tokens", {
+    method: "POST",
+    signal: opts.signal,
+    credentials: opts.credentials ?? "omit",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(input),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiIssuedEnrollmentToken
+}
+
+export async function revokeEnrollmentToken(
+  base: string,
+  id: string,
+  opts: ApiRequestOptions = {},
+): Promise<ApiEnrollmentToken> {
+  const res = await fetch(base + "/v1/enrollment-tokens/" + encodeURIComponent(id) + "/revoke", {
+    method: "POST",
+    signal: opts.signal,
+    credentials: opts.credentials ?? "omit",
+    headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiEnrollmentToken
+}
+
 /** Short stable label for an opaque UUID: first 8 characters. */
 export const shortId = (id: string) => id.slice(0, 8)

@@ -5,7 +5,7 @@ import {
   ArrowLeft, BellRing, Check, Copy, Eye, Lock, MessageSquare, RefreshCw, RotateCcw, Trash2, TriangleAlert, UserRound, X, Zap, Power,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, Badge, BatteryGauge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
+import { AssetTag, Badge, BatteryGauge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
 import { KV, SignalBars } from '../../components/ui2'
 import {
   NOW, deviceApps, deviceById, deviceCommands, deviceCustody, groupById, operatorById, policyById, siteById,
@@ -14,20 +14,35 @@ import {
 import { fmtAgo, fmtDate, fmtDateTime, fmtDay, fmtTime } from '../../lib/format'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
+import { resolveApiBase } from '../../lib/api'
+import { useSession } from '../../app/AuthSession'
+import { LiveCommandsPanel } from './LiveCommandsPanel'
 
 type Tab = 'overview' | 'apps' | 'policy' | 'custody' | 'commands' | 'danger'
 const TABS: Tab[] = ['overview', 'apps', 'policy', 'custody', 'commands', 'danger']
 
+type Source = 'sample' | 'live'
+
 export function DeviceDetail() {
   const { t } = useTranslation()
   const { deviceId } = useParams({ from: '/devices/$deviceId' })
+  const apiBase = useMemo(resolveApiBase, [])
   const d = deviceById[deviceId]
   const [tab, setTab] = useState<Tab>('overview')
+  const [source, setSource] = useState<Source>(apiBase ? 'live' : 'sample')
   useEffect(() => setTab('overview'), [deviceId])
-  if (!d) return <div className="p-10 text-ink-3">{t('device.notFound')}</div>
+
+  // A device opened from the live list has a server UUID and no sample row. The backend
+  // has no single-device read endpoint yet, so the live view shows only what it can
+  // prove: the id, the API base and the real command history.
+  if (!d) {
+    if (!apiBase || source === 'sample') return <div className="p-10 text-ink-3">{t('device.notFound')}</div>
+    return <LiveDevice deviceId={deviceId} base={apiBase} source={source} onSource={setSource} />
+  }
+  if (source === 'live') return <LiveDevice deviceId={deviceId} base={apiBase} source={source} onSource={setSource} />
   return (
     <div className="pb-10">
-      <Header d={d} />
+      <Header d={d} source={source} onSource={setSource} />
       <div className="sticky top-0 z-10 border-b border-line bg-paper px-6">
         <div role="tablist" className="flex gap-1">
           {TABS.map((k) => (
@@ -54,7 +69,7 @@ export function DeviceDetail() {
 }
 
 /* ── Header ─────────────────────────────────────────────────────────── */
-function Header({ d }: { d: Device }) {
+function Header({ d, source, onSource }: { d: Device; source: Source; onSource: (v: Source) => void }) {
   const { t } = useTranslation()
   const toast = useToast()
   const g = groupById[d.groupId]
@@ -77,7 +92,9 @@ function Header({ d }: { d: Device }) {
             {siteById[d.siteId].name} · {g.name} · <span className="font-mono text-[13px]">Android {d.android}</span> · {t('mode.' + d.mode)}
           </p>
         </div>
-        <div className="ml-auto flex flex-wrap gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Segmented label={t('live.toggle')} value={source} onChange={onSource}
+            options={[{ value: 'sample', label: t('live.sample') }, { value: 'live', label: t('live.live') }]} />
           <Button onClick={() => act('lock')}><Lock className="size-4" />{t('device.actions.lock')}</Button>
           <Button onClick={() => act('reboot')}><RotateCcw className="size-4" />{t('device.actions.reboot')}</Button>
           <Button onClick={() => act('locate')}><BellRing className="size-4" />{t('device.actions.locate')}</Button>
@@ -85,6 +102,43 @@ function Header({ d }: { d: Device }) {
           <Button variant="primary" disabled={d.status === 'offline'}><Eye className="size-4" />{t('device.actions.remote')}</Button>
         </div>
       </div>
+    </div>
+  )
+}
+
+/**
+ * Live mode has no sample row to render (and no single-device endpoint to read one from),
+ * so it shows the real id and the real command surface only. The sample profile is one
+ * click away through the same Segmented control used on the list page.
+ */
+function LiveDevice({ deviceId, base, source, onSource }: {
+  deviceId: string
+  base: string | null
+  source: Source
+  onSource: (v: Source) => void
+}) {
+  const { t } = useTranslation()
+  const { mode } = useSession()
+  return (
+    <div className="pb-10">
+      <div className="px-6 pt-5 pb-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/devices" className="inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink"><ArrowLeft className="size-3.5" />{t('device.back')}</Link>
+          <div className="ml-auto">
+            <Segmented label={t('live.toggle')} value={source} onChange={onSource}
+              options={[{ value: 'sample', label: t('live.sample') }, { value: 'live', label: t('live.live') }]} />
+          </div>
+        </div>
+        <div className="mt-4 flex items-center gap-2">
+          <MechLabel>{t('commands.unknownDevice')}</MechLabel>
+          {base && mode === 'api' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
+        </div>
+        <h1 className="mt-2 break-all font-mono text-[22px] leading-tight font-semibold">{deviceId}</h1>
+        <p className="mt-2 max-w-[840px] text-[13px] text-ink-3">{t('commands.noDeviceEndpoint')}</p>
+      </div>
+      {base
+        ? <LiveCommandsPanel base={base} deviceId={deviceId} />
+        : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
     </div>
   )
 }

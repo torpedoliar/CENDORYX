@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { AnimatePresence, motion } from 'motion/react'
 import { Ban, Copy, Download, Info, Lock, Plus, Printer, Server, ShieldAlert, Smartphone, Wifi } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, Button, Card, Led, MechLabel, cx } from '../../components/ui'
+import { AssetTag, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { QrCode } from '../../components/QrCode'
 import { FormRow, Modal, inputCls } from '../../components/Modal'
@@ -14,6 +14,8 @@ import { fmtAgo, fmtNum } from '../../lib/format'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
 import { latestAgent, useReleases } from '../../app/releases'
+import { resolveApiBase } from '../../lib/api'
+import { LiveEnrollmentPanel } from './LiveEnrollmentPanel'
 
 const TONE: Record<TokenStatus, 'online' | 'offline' | 'warning' | 'danger'> = { active: 'online', expired: 'offline', exhausted: 'warning', revoked: 'danger' }
 
@@ -25,15 +27,31 @@ export function EnrollmentPage() {
   const [list, setList] = useState<Token[]>(seed)
   const [sel, setSel] = useState(seed[0].id)
   const [creating, setCreating] = useState(false)
+  const apiBase = useMemo(resolveApiBase, [])
+  const [source, setSource] = useState<'sample' | 'live'>(apiBase ? 'live' : 'sample')
+  const headerActions = (
+    <Segmented label={t('live.toggle')} value={source} onChange={setSource}
+      options={[{ value: 'sample', label: t('live.sample') }, { value: 'live', label: t('live.live') }]} />
+  )
   const tk = list.find((x) => x.id === sel)
   const revoke = () => {
     if (!tk || !confirm(t('enroll.revokeConfirm'))) return
     setList((s) => s.map((x) => (x.id === tk.id ? { ...x, revoked: true } : x)))
     toast({ tone: 'ok', title: t('enroll.revoked') })
   }
+  if (source === 'live') {
+    return (
+      <div className="pb-8">
+        <PageHeader title={t('enroll.title')} subtitle={t('enroll.subtitle')} actions={headerActions} />
+        {apiBase
+          ? <LiveEnrollmentPanel base={apiBase} />
+          : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+      </div>
+    )
+  }
   return (
     <div className="pb-8">
-      <PageHeader title={t('enroll.title')} subtitle={t('enroll.subtitle')} actions={<Button variant="primary" onClick={() => setCreating(true)}><Plus className="size-4" />{t('enroll.newToken')}</Button>} />
+      <PageHeader title={t('enroll.title')} subtitle={t('enroll.subtitle')} actions={<>{headerActions}<Button variant="primary" onClick={() => setCreating(true)}><Plus className="size-4" />{t('enroll.newToken')}</Button></>} />
       <div className="grid gap-4 px-6 xl:grid-cols-[minmax(0,1fr)_480px]">
         <div className="space-y-4">
           <Card className="overflow-hidden">

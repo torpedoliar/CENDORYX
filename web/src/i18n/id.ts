@@ -525,6 +525,7 @@ export const id: Shape<typeof en> = {
       "acknowledged": "Diterima",
       "succeeded": "Berhasil",
       "failed": "Gagal",
+      "cancelled": "Dibatalkan",
       "expired": "Kedaluwarsa"
     },
     "cmdType": {
@@ -1333,6 +1334,99 @@ export const id: Shape<typeof en> = {
       "emptyHint": "Pilih satu baris untuk membaca catatan lengkap, ID permintaan, dan diff sebelum/sesudah.",
       "close": "Tutup panel detail"
     }
+  },
+  "commands": {
+    "title": "Perintah",
+    "note": "Server mencatat setiap perintah. Status pengiriman hanya berubah saat agent menarik perintah dan melaporkan hasilnya; layar ini tidak menyimulasikan kemajuan.",
+    "reload": "Muat ulang",
+    "loadMore": "Muat lagi",
+    "loadingMore": "Memuat…",
+    "empty": "Belum ada perintah yang dikirim ke perangkat ini.",
+    "unknownDevice": "Perangkat langsung",
+    "noDeviceEndpoint": "Backend belum punya endpoint baca satu perangkat, jadi model, nomor seri, kebijakan, dan baterai tidak ditampilkan di sini. Riwayat perintah dan formulir di bawah adalah panggilan API nyata.",
+    "loadError": "Tidak bisa memuat riwayat perintah dari API.",
+    "col": {
+      "type": "Perintah",
+      "status": "Status",
+      "created": "Diantrekan",
+      "by": "Oleh"
+    },
+    "form": {
+      "title": "Kirim perintah",
+      "type": "Jenis perintah",
+      "messageLabel": "Teks pesan",
+      "messageCount": "{{n}} / 500 karakter",
+      "wipeLabel": "Ketik nomor seri atau ID perangkat untuk konfirmasi",
+      "wipeWarning": "Reset pabrik tidak bisa dibatalkan setelah perangkat mengonfirmasinya.",
+      "wipeHint": "Server hanya menerima nomor seri atau ID perangkat yang sama persis. Tidak ada yang diantrekan bila tidak cocok.",
+      "copyId": "Salin ID perangkat",
+      "send": "Antrekan perintah",
+      "sending": "Mengirim…",
+      "retry": "Coba lagi dengan kunci yang sama",
+      "newKey": "Mulai percobaan baru",
+      "keyNote": "Setiap percobaan memakai Idempotency-Key baru. Percobaan ulang memakai kunci yang sama, jadi server tidak bisa mengantrekan perintah yang sama dua kali.",
+      "wipePreflight": "Keterjangkauan perangkat tidak diperiksa: perintah menunggu tarikan berikutnya."
+    },
+    "outcome": {
+      "created": "Dibuat — perintah baru sudah diantrekan.",
+      "replay": "Pemutaran ulang — permintaan yang sama persis sudah diterima; tidak ada perintah baru.",
+      "commandId": "Perintah {{id}}",
+      "keyUsed": "Idempotency-Key {{key}}"
+    },
+    "error": {
+      "title": "Perintah tidak diantrekan.",
+      "invalid": "400 — server menolak permintaan: {{reason}}",
+      "conflict": "409 — Idempotency-Key ini sudah dipakai untuk perintah lain. Tidak ada yang diantrekan.",
+      "notFound": "404 — perangkat tidak ada di tenant sesi ini. Tidak ada yang diantrekan.",
+      "forbidden": "403 — peran atau origin ini tidak boleh mengirim perintah.",
+      "auth": "401 — masuk lagi; sesi tidak valid.",
+      "network": "Permintaan tidak sampai ke server. Perintah mungkin sudah diantrekan atau belum: coba lagi dengan kunci yang sama untuk memastikannya.",
+      "timeout": "Permintaan melewati batas waktu. Perintah mungkin sudah diantrekan atau belum: coba lagi dengan kunci yang sama untuk memastikannya.",
+      "failed": "Permintaan gagal: {{message}}"
+    }
+  },
+  "enrollLive": {
+    "listTitle": "Token enrollment",
+    "note": "Diterbitkan oleh server nyata. Token mentah hanya disimpan sebagai hash dan muncul tepat sekali, pada respons yang membuatnya.",
+    "empty": "Belum ada token enrollment yang diterbitkan.",
+    "moreTokens": "Masih ada token lain di server; halaman ini menampilkan 50 yang terbaru.",
+    "loadError": "Tidak bisa memuat token enrollment dari API.",
+    "col": {
+      "token": "Token",
+      "group": "Grup tujuan",
+      "uses": "Pemakaian",
+      "expires": "Kedaluwarsa",
+      "status": "Status"
+    },
+    "secretOnce": "Rahasia tidak ditampilkan — server tidak bisa menampilkannya lagi.",
+    "noExpiry": "Tanpa kedaluwarsa",
+    "revoke": "Cabut",
+    "revokeConfirm": "Cabut token ini? Perangkat yang sudah terdaftar tetap terkelola; pemindaian baru akan ditolak.",
+    "revoked": "Token dicabut",
+    "issueTitle": "Terbitkan token",
+    "group": "Grup tujuan",
+    "loadingGroups": "Memuat grup…",
+    "noGroups": "Tenant ini belum punya grup untuk didaftarkan.",
+    "groupsError": "Tidak bisa memuat grup dari API, jadi token tidak bisa diterbitkan di sini.",
+    "ttl": "Berlaku selama",
+    "ttl1h": "1 jam",
+    "ttl24h": "24 jam",
+    "ttl7d": "7 hari",
+    "maxUses": "Maksimum perangkat",
+    "ttlNote": "Server menerima 60 detik sampai 7 hari dan 1–10000 pemakaian; formulir ini menawarkan pilihan yang aman.",
+    "issue": "Terbitkan token",
+    "issuing": "Menerbitkan…",
+    "issued": "Token diterbitkan",
+    "issueError": "Token tidak diterbitkan: {{message}}",
+    "qrTitle": "QR provisioning",
+    "provisional": "Payload QR sementara. Agent hanya membaca extra server dan token (EnrollmentConfig.kt, ADR 0030). Lokasi unduhan APK dan checksum tanda tangan belum ada karena APK bertanda tangan rilis belum tersedia, jadi QR ini saja belum bisa memprovisikan perangkat yang baru di-reset pabrik.",
+    "tokenLabel": "Token mentah (ditampilkan sekali)",
+    "server": "Alamat server",
+    "rawTokenHint": "Salin atau pindai sekarang. Memuat ulang halaman ini membuang token.",
+    "notActive": "Token ini sudah tidak aktif; server akan menolak QR-nya.",
+    "copyPayload": "Salin payload provisioning",
+    "copyToken": "Salin token",
+    "payloadLabel": "Payload QR (JSON)"
   },
   "live": {
     "toggle": "Sumber data",
