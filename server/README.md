@@ -20,6 +20,13 @@ The Go process exposes **operational endpoints**, an optional **authenticated re
 | `POST /v1/devices/{id}/commands` | cookie | Queue `lock`/`reboot`/`message` (`text`, 1–500 chars)/`wipe` (`confirm` = device serial or id). `Idempotency-Key` header required; `201` new, `200` replay, `409` key reused for another command, `404` foreign device. `devices.command`, origin guard (ADR 0028). |
 | `GET /v1/devices/{id}/commands` | cookie | That device's commands, newest first; `devices.read`; paginated; `404` for a foreign device. |
 | `POST /v1/commands/{id}/cancel` | cookie | `queued` → `cancelled`; `409` once sent or expired. `devices.command`, origin guard. |
+| `GET /v1/policies` | cookie | The tenant's policies with `revision`, `published_version`, `has_draft`; `devices.read`; paginated. |
+| `GET /v1/policies/{id}` | cookie | One policy with its versions, newest first; `devices.read`. |
+| `PUT /v1/policies/{id}/draft` | cookie | Body `{"revision", "rules": {..}}`; `policies.write`. Stale revision `409`. Audited `policy.draft_save` (ADR 0029). |
+| `POST /v1/policies/{id}/publish` | cookie | Body `{"revision"}`; `policies.publish`. Draft becomes an immutable version; `409` when stale or no draft. Audited `policy.publish`. |
+| `POST /v1/enrollment-tokens` | cookie | Body `{"group_id", "ttl_seconds"?, "max_uses"?}` (24h / 1 use default, max 7 days); `enrollment.issue`. `201` returns the raw `token` **once**; only its SHA-256 is stored. Audited `enrollment.issue`. |
+| `GET /v1/enrollment-tokens` | cookie | Tokens with derived `status`; never the raw token or hash; `enrollment.issue`; paginated. |
+| `POST /v1/enrollment-tokens/{id}/revoke` | cookie | Final and idempotent; `enrollment.issue`. Audited `enrollment.revoke`. |
 | `GET /v1/devices` | demo | Only in demo mode (below): unauthenticated, loopback, tenant from config. |
 
 ## Authenticated read API (preferred)

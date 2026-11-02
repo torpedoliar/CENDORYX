@@ -52,9 +52,14 @@ type Options struct {
 	// every route here takes its tenant from the session.
 	Taxonomy store.TaxonomyReader
 	// Alerts backs the read and acknowledge endpoints. Mounted only with Auth.
+	// Alerts, Audit and Commands back the read and write endpoints mounted with Auth.
 	Alerts   store.AlertStore
 	Audit    store.AuditStore
 	Commands store.CommandStore
+	// Policies and Enrollment back the policy publish and enrollment token endpoints
+	// (ADR 0029). Mounted only with Auth.
+	Policies   store.PolicyStore
+	Enrollment store.EnrollmentStore
 }
 
 type statusResponse struct {
@@ -121,7 +126,11 @@ func New(opts Options) http.Handler {
 		registerAuditRoutes,
 		registerTaxonomyRoutes,
 		registerDeviceRoutes,
+<<<<<<< HEAD
 		registerCommandRoutes,
+=======
+		registerPolicyRoutes, registerEnrollmentRoutes,
+>>>>>>> ws/c-policy
 	} {
 		register(mux, opts)
 	}
@@ -278,8 +287,13 @@ func withCORS(next http.Handler, opts Options) http.Handler {
 		h.Set("Vary", "Origin")
 		if credentials {
 			h.Set("Access-Control-Allow-Credentials", "true")
+<<<<<<< HEAD
 			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			h.Set("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key")
+=======
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+			h.Set("Access-Control-Allow-Headers", "Content-Type")
+>>>>>>> ws/c-policy
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
