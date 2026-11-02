@@ -31,7 +31,7 @@ Dokumen ini menutup tiga butir rekomendasi yang **tidak bisa diselesaikan tanpa 
 2. Di mana disimpan: HSM/cloud KMS (disarankan) vs file terenkripsi + salinan offline.
 3. Prosedur rotasi dan siapa yang menandatangani build rilis.
 
-**Setelah diputuskan (pekerjaan teknis ±½ hari):** buat keystore rilis di luar repo (`.gitignore` sudah menutup `*.jks`/`*.keystore`), hitung checksum SHA-256 sertifikat signing, masukkan ke payload QR provisioning, dan tambahkan langkah CI yang menolak build rilis bila checksum tidak cocok.
+**Setelah diputuskan (pekerjaan teknis ±½ hari):** buat keystore rilis di luar repo (`.gitignore` sudah menutup `*.jks`/`*.keystore`), hitung checksum SHA-256 sertifikat signing, masukkan ke payload QR provisioning, dan tambahkan langkah CI yang menolak build rilis bila checksum tidak cocok. Langkah build, tanda tangan, dan perhitungan checksum yang bisa diikuti sekarang: [release-android.md](release-android.md).
 
 ## R3 — Instrumen latensi perintah
 
