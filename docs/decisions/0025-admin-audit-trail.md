@@ -1,0 +1,21 @@
+# ADR 0025: Jejak audit admin — append-only dan atomik dengan mutasi
+
+**Status:** Diterima (2026-11-02). Menyertai operasi tulis pertama (acknowledge alert).
+
+## Masalah
+Glossarium sudah menjanjikan "Audit Log: catatan tak dapat diubah atas setiap aksi Admin", dan tabel `audit_event` sudah ada sejak migrasi 0001 — tetapi tanpa grant untuk role runtime dan tanpa pemanggil. Operasi tulis pertama (acknowledge) karena itu tidak meninggalkan jejak sama sekali.
+
+## Keputusan
+1. **Satu jejak per mutasi, dalam transaksi yang sama.** `AcknowledgeAlert` menulis baris `audit_event` di transaksi yang sama dengan `UPDATE alert`, sehingga tidak ada jendela "mutasi sukses tapi jejak hilang". Helper `recordAudit` sengaja tidak diekspor: tidak boleh ada pemanggil yang mengaudit dari transaksi kedua.
+2. **Aktor dari sesi, bukan dari klien.** `actor_type = "admin"`, `actor_identifier = email` dari sesi yang ditegakkan server. Tidak ada input klien yang menentukan "siapa".
+3. **Jejak hanya untuk transisi nyata**, bukan no-op. Acknowledge idempoten (sudah `acknowledged`) tidak menulis baris lagi, supaya double-click tidak menggelembungkan log yang tak bisa dihapus.
+4. **Append-only ditegakkan rangkap.** Role runtime hanya boleh `INSERT` pada `audit_event` (tanpa `SELECT`, `UPDATE`, `DELETE`), dan RLS tidak punya policy update/delete. Baris sekali masuk tidak bisa diubah lewat API.
+5. **Membaca dibatasi, belum lewat API.** Untuk saat ini jejak hanya bisa dibaca role istimewa (psql/migrator); endpoint baca + halaman Audit log menyusul. Pemisahan baca/tulis ini disengaja.
+
+## Konsekuensi & batasan
+- Role runtime **tidak bisa membaca** log yang ditulisnya — didesain begitu (pemisahan hak), bukan kelalaian.
+- Belum ada hash-chain / segel tamper-evident (`chain_seal` yang disebut mockup audit). Integritas kini mengandalkan append-only + kepemilikan tabel terpisah; ekspor tamper-evident eksternal tetap pekerjaan tersendiri (lihat komentar `audit_event` di 0001).
+- `details` menyimpan `alert_id` dan `alert_type` untuk kejadian acknowledge; skema tindakan akan bertambah seiring operasi tulis berikutnya.
+
+## Verifikasi
+- **Integrasi PostgreSQL:** acknowledge pertama → tepat 1 baris audit dengan `details.alert_id` benar; acknowledge ulang (idempoten) → tetap 1 baris; role runtime **gagal** `SELECT` dari `audit_event`.

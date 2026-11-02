@@ -30,7 +30,8 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 - ✅ **Pemulihan akun offline**: `cendoryx-admin list|unlock|set-password|reset-totp`, reset mencabut sesi hidup (ADR 0023). Pemulihan mandiri menunggu email.
 - ✅ **Operasi tulis pertama**: acknowledge alert (`post /v1/alerts/{id}/acknowledge`) dengan guard origin CSRF (ADR 0024). Tabel `alert` ditambahkan (migrasi 0005) untuk menutup gap antara proto `AlertService` dan skema.
 - ⏳ Berikutnya: kirim perintah perangkat (dispatch) — di luar proto v1 — lalu lisensi/kursi saat Fase 3.
-- ⏳ Setelah itu: audit log append-only (aksi admin), lalu CI (`buf lint`, `go test`, migrasi di Postgres target).
+- ✅ **Audit log admin append-only**: acknowledge menulis baris `audit_event` yang immutabel, atomik dengan mutasi, aktor dari sesi; role runtime hanya `INSERT` (ADR 0025). Halaman Audit log & hash-chain menyusul.
+- ⏳ Setelah itu: CI (`buf lint`, `go test`, migrasi di Postgres target).
 
 ## Fase 1 — Android Core (MVP)
 - Agent Kotlin sebagai Device Owner, enrollment QR.
