@@ -25,3 +25,4 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0021: Satu aturan normalisasi email admin](0021-admin-email-normalisation.md)
 - [ADR 0022: Kebijakan origin API terautentikasi dan login dashboard](0022-authenticated-origin-policy.md)
 - [ADR 0023: Pemulihan akun admin lewat CLI offline](0023-offline-admin-recovery.md)
+- [ADR 0024: Perlindungan CSRF pada rute yang mengubah state](0024-csrf-origin-guard.md)

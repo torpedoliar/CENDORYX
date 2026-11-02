@@ -28,8 +28,9 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 - ✅ **Login dashboard tersambung**: kebijakan origin allowlist ber-credentials + layar login memanggil `/v1/auth/*`, sesi dipulihkan lewat `/v1/auth/me`, dan sign-out mencabut sesi (ADR 0022).
 - ✅ **Nama dari API**: `/v1/tenant`, `/v1/sites`, `/v1/groups` (RLS, tenant dari sesi). Sidebar menampilkan nama tenant nyata dan tabel perangkat menampilkan nama site/group, bukan UUID pendek. Kuota kursi tetap tersembunyi karena lisensi belum ada.
 - ✅ **Pemulihan akun offline**: `cendoryx-admin list|unlock|set-password|reset-totp`, reset mencabut sesi hidup (ADR 0023). Pemulihan mandiri menunggu email.
-- ⏳ Berikutnya: operasi tulis pertama (beserta keputusan CSRF), lalu lisensi/kursi saat Fase 3.
-- ⏳ Setelah itu: audit log append-only, RBAC lima role, lalu CI (`buf lint`, `go test`, migrasi di Postgres target).
+- ✅ **Operasi tulis pertama**: acknowledge alert (`post /v1/alerts/{id}/acknowledge`) dengan guard origin CSRF (ADR 0024). Tabel `alert` ditambahkan (migrasi 0005) untuk menutup gap antara proto `AlertService` dan skema.
+- ⏳ Berikutnya: kirim perintah perangkat (dispatch) — di luar proto v1 — lalu lisensi/kursi saat Fase 3.
+- ⏳ Setelah itu: audit log append-only (aksi admin), lalu CI (`buf lint`, `go test`, migrasi di Postgres target).
 
 ## Fase 1 — Android Core (MVP)
 - Agent Kotlin sebagai Device Owner, enrollment QR.
