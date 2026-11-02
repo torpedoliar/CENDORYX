@@ -1,0 +1,4 @@
+backups/
+.env
+# The root .gitignore ignores .env.*; the template carries no secrets and is tracked.
+!.env.example
