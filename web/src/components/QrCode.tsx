@@ -12,8 +12,10 @@ export function QrCode({ value, size = 240, className }: { value: string; size?:
   }, [value])
   return (
     <svg width={size} height={size} viewBox={`0 0 ${n} ${n}`} shapeRendering="crispEdges" className={className} role="img" aria-label="QR code">
+      {/* Fixed dark modules on a fixed white field: the theme's --ink turns light in dark mode,
+          which would make the code unscannable even though the background stays white. */}
       <rect width={n} height={n} fill="#fff" />
-      <path d={path} fill="var(--ink)" />
+      <path d={path} fill="#1A1C1E" />
     </svg>
   )
 }

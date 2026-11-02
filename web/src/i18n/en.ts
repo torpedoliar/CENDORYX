@@ -522,6 +522,7 @@ export const en = {
       "acknowledged": "Acknowledged",
       "succeeded": "Succeeded",
       "failed": "Failed",
+      "cancelled": "Cancelled",
       "expired": "Expired"
     },
     "cmdType": {
@@ -1330,6 +1331,99 @@ export const en = {
       "emptyHint": "Select a row to read the full record, its request IDs and the before/after diff.",
       "close": "Close detail panel"
     }
+  },
+  "commands": {
+    "title": "Commands",
+    "note": "The server records every command. Delivery state moves only when an agent pulls the command and reports the result; this screen never simulates progress.",
+    "reload": "Reload",
+    "loadMore": "Load more",
+    "loadingMore": "Loading…",
+    "empty": "No commands have been sent to this device yet.",
+    "unknownDevice": "Live device",
+    "noDeviceEndpoint": "The backend has no single-device read endpoint yet, so model, serial, policy and battery are not shown here. The command history and the form below are real API calls.",
+    "loadError": "Cannot load the command history from the API.",
+    "col": {
+      "type": "Command",
+      "status": "Status",
+      "created": "Queued at",
+      "by": "By"
+    },
+    "form": {
+      "title": "Send a command",
+      "type": "Command type",
+      "messageLabel": "Message text",
+      "messageCount": "{{n}} / 500 characters",
+      "wipeLabel": "Type the device serial number or device ID to confirm",
+      "wipeWarning": "Factory reset cannot be undone once the device acknowledges it.",
+      "wipeHint": "The server accepts only the exact serial number or device ID. Nothing is queued if it does not match.",
+      "copyId": "Copy device ID",
+      "send": "Queue command",
+      "sending": "Sending…",
+      "retry": "Retry with the same key",
+      "newKey": "Start a new attempt",
+      "keyNote": "Every attempt gets a fresh Idempotency-Key. A retry reuses it, so the server cannot queue the same command twice.",
+      "wipePreflight": "The device is not checked for reachability: the command waits for its next pull."
+    },
+    "outcome": {
+      "created": "Created — a new command was queued.",
+      "replay": "Replay — this exact request was already accepted; no new command was written.",
+      "commandId": "Command {{id}}",
+      "keyUsed": "Idempotency-Key {{key}}"
+    },
+    "error": {
+      "title": "The command was not queued.",
+      "invalid": "400 — the server rejected the request: {{reason}}",
+      "conflict": "409 — this Idempotency-Key was already used for a different command. Nothing was queued.",
+      "notFound": "404 — the device does not exist in this session's tenant. Nothing was queued.",
+      "forbidden": "403 — this role or origin may not send commands.",
+      "auth": "401 — sign in again; the session is not valid.",
+      "network": "The request did not reach the server. The command may or may not have been queued: retry with the same key to find out.",
+      "timeout": "The request timed out. The command may or may not have been queued: retry with the same key to find out.",
+      "failed": "Request failed: {{message}}"
+    }
+  },
+  "enrollLive": {
+    "listTitle": "Enrollment tokens",
+    "note": "Issued by the real server. The raw token is stored only as a hash and appears exactly once, in the response that creates it.",
+    "empty": "No enrollment tokens have been issued yet.",
+    "moreTokens": "More tokens exist on the server; this page shows the newest 50.",
+    "loadError": "Cannot load enrollment tokens from the API.",
+    "col": {
+      "token": "Token",
+      "group": "Target group",
+      "uses": "Uses",
+      "expires": "Expires",
+      "status": "Status"
+    },
+    "secretOnce": "Secret withheld — the server can no longer show it.",
+    "noExpiry": "No expiry",
+    "revoke": "Revoke",
+    "revokeConfirm": "Revoke this token? Devices already enrolled stay managed; new scans will be refused.",
+    "revoked": "Token revoked",
+    "issueTitle": "Issue a token",
+    "group": "Target group",
+    "loadingGroups": "Loading groups…",
+    "noGroups": "This tenant has no groups to enroll into.",
+    "groupsError": "Cannot load groups from the API, so a token cannot be issued here.",
+    "ttl": "Valid for",
+    "ttl1h": "1 hour",
+    "ttl24h": "24 hours",
+    "ttl7d": "7 days",
+    "maxUses": "Maximum devices",
+    "ttlNote": "The server accepts 60 seconds to 7 days and 1–10000 uses; this form offers a safe subset.",
+    "issue": "Issue token",
+    "issuing": "Issuing…",
+    "issued": "Token issued",
+    "issueError": "The token was not issued: {{message}}",
+    "qrTitle": "Provisioning QR",
+    "provisional": "Provisional QR payload. The agent reads only the server and token extras (EnrollmentConfig.kt, ADR 0030). APK download location and signing checksum are absent because no release-signed APK exists yet, so this QR alone does not provision a factory-reset device.",
+    "tokenLabel": "Raw token (shown once)",
+    "server": "Server address",
+    "rawTokenHint": "Copy or scan it now. Reloading this page discards it.",
+    "notActive": "This token is no longer active; the server will refuse the QR.",
+    "copyPayload": "Copy provisioning payload",
+    "copyToken": "Copy token",
+    "payloadLabel": "QR payload (JSON)"
   },
   "live": {
     "toggle": "Data source",
