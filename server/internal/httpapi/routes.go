@@ -77,3 +77,15 @@ func registerDeviceRoutes(mux *http.ServeMux, opts Options) {
 		})
 	}
 }
+
+// registerAgentRoutes mounts the endpoints the agent calls. They are the only product routes
+// without a session: the agent proves itself with a one-time enrollment token or a device
+// credential, never with an admin cookie.
+func registerAgentRoutes(mux *http.ServeMux, opts Options) {
+	if opts.Enrollment == nil {
+		return
+	}
+	mux.HandleFunc("POST /v1/agent/enroll", func(w http.ResponseWriter, req *http.Request) {
+		handleAgentEnroll(w, req, opts)
+	})
+}

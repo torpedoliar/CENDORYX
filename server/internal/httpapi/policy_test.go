@@ -88,6 +88,14 @@ func (f *fakeEnrollment) RedeemEnrollmentToken(context.Context, string, time.Tim
 	return store.Redemption{}, errors.New("not used by the HTTP layer")
 }
 
+func (f *fakeEnrollment) EnrollDevice(context.Context, string, store.EnrollmentRequest, time.Time) (store.EnrolledDevice, error) {
+	return store.EnrolledDevice{}, errors.New("not used by the admin HTTP layer")
+}
+
+func (f *fakeEnrollment) AuthenticateDevice(context.Context, string, time.Time) (store.EnrolledDevice, error) {
+	return store.EnrolledDevice{}, errors.New("not used by the admin HTTP layer")
+}
+
 func policyServer(t *testing.T, pol *fakePolicies, en *fakeEnrollment, role string) (http.Handler, *fakeAuth, *http.Cookie) {
 	t.Helper()
 	secret, err := auth.NewTOTPSecret()

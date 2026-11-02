@@ -27,6 +27,7 @@ The Go process exposes **operational endpoints**, an optional **authenticated re
 | `POST /v1/enrollment-tokens` | cookie | Body `{"group_id", "ttl_seconds"?, "max_uses"?}` (24h / 1 use default, max 7 days); `enrollment.issue`. `201` returns the raw `token` **once**; only its SHA-256 is stored. Audited `enrollment.issue`. |
 | `GET /v1/enrollment-tokens` | cookie | Tokens with derived `status`; never the raw token or hash; `enrollment.issue`; paginated. |
 | `POST /v1/enrollment-tokens/{id}/revoke` | cookie | Final and idempotent; `enrollment.issue`. Audited `enrollment.revoke`. |
+| `POST /v1/agent/enroll` | bearer token | **No session**: the agent presents a one-time enrollment token, the server creates the device and returns its credential once. Idempotent per (token, `device_key`); every refusal is an identical `403` (ADR 0033). |
 | `GET /v1/devices` | demo | Only in demo mode (below): unauthenticated, loopback, tenant from config. |
 
 ## Authenticated read API (preferred)
@@ -40,6 +41,7 @@ Get-Content migrations/0005_alert.sql -Raw | docker compose exec -T postgres psq
 Get-Content migrations/0006_device_command.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content dev/app-role.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 
+Get-Content migrations/0008_device_enrollment.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 $env:CENDORYX_DATABASE_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
 $env:CENDORYX_SEED_ADMIN_PASSWORD="dev-password-change-me"
 go run ./cmd/seed                       # prints the admin email and current TOTP secret

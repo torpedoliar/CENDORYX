@@ -40,6 +40,9 @@ type Options struct {
 	// LoginLimiter bounds failures per client. Nil disables that layer, which is
 	// only appropriate for tests.
 	LoginLimiter *ratelimit.Limiter
+	// EnrollLimiter bounds enrollment attempts per client. The agent holds a one-time token,
+	// so this is the only brake on guessing one. Nil disables the layer (tests only).
+	EnrollLimiter *ratelimit.Limiter
 	// TrustProxy makes the sign-in limiter read the first X-Forwarded-For entry.
 	// Leave it off unless a reverse proxy overwrites that header.
 	TrustProxy bool
@@ -126,6 +129,7 @@ func New(opts Options) http.Handler {
 		registerAuditRoutes,
 		registerTaxonomyRoutes,
 		registerDeviceRoutes,
+		registerAgentRoutes,
 		registerCommandRoutes,
 		registerPolicyRoutes,
 		registerEnrollmentRoutes,

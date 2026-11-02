@@ -44,4 +44,10 @@ GRANT INSERT ON public.policy_version TO cendoryx_app;
 GRANT UPDATE (rules, state, published_at) ON public.policy_version TO cendoryx_app;
 GRANT INSERT ON public.enrollment_token TO cendoryx_app;
 GRANT UPDATE (uses_count, revoked_at) ON public.enrollment_token TO cendoryx_app;
+-- Device enrollment (migrations/0008_device_enrollment.sql, ADR 0033): redeeming a token
+-- creates the device, so the runtime role gains INSERT on device but still no UPDATE or
+-- DELETE there; credentials are issued and revoked, never erased.
+GRANT INSERT ON public.device TO cendoryx_app;
+GRANT SELECT, INSERT ON public.device_credential TO cendoryx_app;
+GRANT UPDATE (revoked_at) ON public.device_credential TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;

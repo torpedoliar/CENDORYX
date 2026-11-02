@@ -53,6 +53,12 @@ A, D, F benar-benar independen. B dan C hanya bersinggungan di titik ekstensi Ge
 
 Konflik merge (5 file) semuanya "keep both" dan sudah diselesaikan. Setelah merge: `go vet` bersih, seluruh paket + tes integrasi PostgreSQL lulus, paritas i18n 1.171 kunci.
 
+## Gelombang 1.5 — Enrollment tuntas (2026-11-02)
+
+- `POST /v1/agent/enroll`: token → perangkat + kredensial dalam satu transaksi, idempoten per (token, `device_key`), semua penolakan identik, berkuota (ADR 0033, migrasi 0008).
+- Lookup kredensial sebelum konteks tenant memakai policy RLS sempit — celah yang ditandai stream F terjawab untuk jalur bearer.
+- Prosedur pengerasan (Doze Zebra, kunci signing, latensi) di [runbooks/agent-hardening.md](runbooks/agent-hardening.md).
+
 ## Gelombang 2 — Menyambung (±1–2 minggu)
 
 | Aliran | Isi | Bergantung pada |

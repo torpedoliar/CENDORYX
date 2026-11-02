@@ -33,7 +33,10 @@ func main() {
 			LockBase:    cfg.LoginLockBase,
 			LockCap:     cfg.LoginLockCap,
 		},
-		LoginLimiter:   ratelimit.New(cfg.LoginIPBurst, cfg.LoginIPPerMinute),
+		LoginLimiter: ratelimit.New(cfg.LoginIPBurst, cfg.LoginIPPerMinute),
+		// Enrollment is unauthenticated by design. A token is 256 bits, so this brake only
+		// stops noise and casual guessing, not a determined attacker.
+		EnrollLimiter:  ratelimit.New(10, 6),
 		TrustProxy:     cfg.TrustProxy,
 		AllowedOrigins: cfg.AllowedOrigins,
 	}

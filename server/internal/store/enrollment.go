@@ -84,6 +84,11 @@ type EnrollmentStore interface {
 	ListEnrollmentTokens(ctx context.Context, tenantID string, pageSize int, pageToken string) (EnrollmentPage, error)
 	RevokeEnrollmentToken(ctx context.Context, tenantID, tokenID string, now time.Time, actor AuditActor) (EnrollmentToken, error)
 	RedeemEnrollmentToken(ctx context.Context, rawToken string, now time.Time) (Redemption, error)
+	// EnrollDevice is the agent path: it turns one token use into a device plus its first
+	// credential (ADR 0033), idempotent per (token, device_key).
+	EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRequest, now time.Time) (EnrolledDevice, error)
+	// AuthenticateDevice resolves a raw device credential to its device.
+	AuthenticateDevice(ctx context.Context, raw string, now time.Time) (EnrolledDevice, error)
 }
 
 const enrollmentColumns = `id::text, tenant_id::text, group_id::text, server_address, expires_at, max_uses, uses_count, revoked_at, created_at`

@@ -1,0 +1,158 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
+	"github.com/cendoryx/cendoryx/server/internal/store"
+)
+
+type fakeAgentEnroll struct {
+	out    store.EnrolledDevice
+	err    error
+	gotKey string
+	calls  int
+}
+
+func (f *fakeAgentEnroll) EnrollDevice(_ context.Context, _ string, req store.EnrollmentRequest, _ time.Time) (store.EnrolledDevice, error) {
+	f.calls++
+	f.gotKey = req.DeviceKey
+	return f.out, f.err
+}
+
+func (f *fakeAgentEnroll) AuthenticateDevice(context.Context, string, time.Time) (store.EnrolledDevice, error) {
+	return store.EnrolledDevice{}, errors.New("not used")
+}
+func (f *fakeAgentEnroll) IssueEnrollmentToken(context.Context, string, store.IssueEnrollment, time.Time, store.AuditActor) (store.EnrollmentToken, error) {
+	return store.EnrollmentToken{}, errors.New("not used")
+}
+func (f *fakeAgentEnroll) ListEnrollmentTokens(context.Context, string, int, string) (store.EnrollmentPage, error) {
+	return store.EnrollmentPage{}, errors.New("not used")
+}
+func (f *fakeAgentEnroll) RevokeEnrollmentToken(context.Context, string, string, time.Time, store.AuditActor) (store.EnrollmentToken, error) {
+	return store.EnrollmentToken{}, errors.New("not used")
+}
+func (f *fakeAgentEnroll) RedeemEnrollmentToken(context.Context, string, time.Time) (store.Redemption, error) {
+	return store.Redemption{}, errors.New("not used")
+}
+
+func enrollPost(h http.Handler, token, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "/v1/agent/enroll", strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	return rr
+}
+
+func TestAgentEnrollIssuesACredentialOnce(t *testing.T) {
+	f := &fakeAgentEnroll{out: store.EnrolledDevice{
+		DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1",
+		Credential: "secret-credential", CredentialUntil: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+	}}
+	h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
+	rr := enrollPost(h, "raw-token", `{"device_key":"TC52-1234","platform":"android","model":"TC52"}`)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status = %d, want 201: %s", rr.Code, rr.Body.String())
+	}
+	var body struct {
+		DeviceID   string `json:"device_id"`
+		Credential string `json:"credential"`
+		ExpiresAt  string `json:"credential_expires_at"`
+		Rotated    bool   `json:"rotated"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body.Credential != "secret-credential" || body.DeviceID != "dev-1" || body.Rotated {
+		t.Fatalf("unexpected body: %+v", body)
+	}
+	if body.ExpiresAt != "2027-01-01T00:00:00Z" {
+		t.Fatalf("expires_at = %q", body.ExpiresAt)
+	}
+	if f.gotKey != "TC52-1234" {
+		t.Fatalf("device_key did not reach the store: %q", f.gotKey)
+	}
+}
+
+// Every refusal must look identical, or the endpoint becomes an oracle for token state.
+func TestAgentEnrollRefusalsAreIndistinguishable(t *testing.T) {
+	bodies := map[string]string{}
+	for name, err := range map[string]error{
+		"missing":   store.ErrEnrollmentNotFound,
+		"expired":   store.ErrEnrollmentExpired,
+		"revoked":   store.ErrEnrollmentRevoked,
+		"exhausted": store.ErrEnrollmentExhausted,
+		"enrolled":  store.ErrDeviceAlreadyEnrolled,
+		"badkey":    store.ErrDeviceKeyInvalid,
+	} {
+		f := &fakeAgentEnroll{err: err}
+		h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
+		rr := enrollPost(h, "raw-token", `{"device_key":"TC52-1234"}`)
+		if rr.Code != http.StatusForbidden {
+			t.Fatalf("%s: status = %d, want 403", name, rr.Code)
+		}
+		bodies[name] = rr.Body.String()
+	}
+	ref := bodies["missing"]
+	for name, b := range bodies {
+		if b != ref {
+			t.Fatalf("%s answered %q, others answered %q", name, b, ref)
+		}
+	}
+}
+
+func TestAgentEnrollRejectsBadRequests(t *testing.T) {
+	f := &fakeAgentEnroll{out: store.EnrolledDevice{DeviceID: "dev-1", Credential: "c", CredentialUntil: time.Now().Add(time.Hour)}}
+	h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
+	if rr := enrollPost(h, "", `{"device_key":"TC52-1234"}`); rr.Code != http.StatusForbidden {
+		t.Fatalf("no token = %d, want 403", rr.Code)
+	}
+	if rr := enrollPost(h, "raw-token", `not json`); rr.Code != http.StatusForbidden {
+		t.Fatalf("bad body = %d, want 403", rr.Code)
+	}
+	if rr := enrollPost(h, "raw-token", `{"device_key":"TC52-1234","extra":1}`); rr.Code != http.StatusForbidden {
+		t.Fatalf("unknown field = %d, want 403", rr.Code)
+	}
+	if f.calls != 0 {
+		t.Fatalf("the store was called %d times for rejected requests", f.calls)
+	}
+}
+
+func TestAgentEnrollIsRateLimited(t *testing.T) {
+	f := &fakeAgentEnroll{err: store.ErrEnrollmentNotFound}
+	h := New(Options{Devices: &fakeReader{}, Enrollment: f,
+		EnrollLimiter: ratelimit.New(2, 1), Now: time.Now})
+	for i := 0; i < 2; i++ {
+		if rr := enrollPost(h, "raw-token", `{"device_key":"TC52-1234"}`); rr.Code != http.StatusForbidden {
+			t.Fatalf("attempt %d = %d, want 403", i, rr.Code)
+		}
+	}
+	rr := enrollPost(h, "raw-token", `{"device_key":"TC52-1234"}`)
+	if rr.Code != http.StatusTooManyRequests {
+		t.Fatalf("third attempt = %d, want 429", rr.Code)
+	}
+	if rr.Header().Get("Retry-After") == "" {
+		t.Fatal("429 without Retry-After")
+	}
+}
+
+func TestAgentEnrollHidesStorageFailures(t *testing.T) {
+	f := &fakeAgentEnroll{err: errors.New("permission denied for table device")}
+	h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
+	rr := enrollPost(h, "raw-token", `{"device_key":"TC52-1234"}`)
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rr.Code)
+	}
+	if strings.Contains(rr.Body.String(), "permission denied") {
+		t.Fatalf("leaked the store error: %s", rr.Body.String())
+	}
+}

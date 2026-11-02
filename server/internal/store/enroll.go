@@ -1,0 +1,268 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Enrollment completion errors. The agent endpoint answers all of them with one generic
+// status, so a caller cannot probe a token's state (ADR 0029).
+var (
+	ErrDeviceAlreadyEnrolled = errors.New("device is already enrolled with another token")
+	ErrDeviceKeyInvalid      = errors.New("device_key is missing or malformed")
+	ErrDeviceUnauthenticated = errors.New("device credential is not valid")
+)
+
+// credentialTTL bounds the interim bearer credential. ADR 0032 replaces it with 30-day
+// client certificates once the CA exists; until then the agent re-enrolls to rotate.
+const credentialTTL = 90 * 24 * time.Hour
+
+// EnrollmentRequest is what the agent presents. DeviceKey is the hardware identity the
+// agent derives once and keeps: it is what makes a retried enrollment idempotent instead of
+// creating a second device.
+type EnrollmentRequest struct {
+	DeviceKey    string
+	Platform     string
+	SerialNumber string
+	Model        string
+}
+
+// EnrolledDevice is what a successful enrollment hands back. Credential is the raw secret
+// and exists only in this response; the database keeps its SHA-256.
+type EnrolledDevice struct {
+	DeviceID        string
+	TenantID        string
+	SiteID          string
+	GroupID         string
+	Credential      string
+	CredentialUntil time.Time
+	Rotated         bool
+}
+
+func validDeviceKey(k string) bool {
+	if len(k) < 8 || len(k) > 200 {
+		return false
+	}
+	for _, c := range k {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == ':', c == '.', c == '_', c == '-':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func newDeviceCredential() (raw string, hash []byte, err error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", nil, err
+	}
+	raw = base64.RawURLEncoding.EncodeToString(b)
+	sum := HashEnrollmentToken(raw)
+	return raw, sum, nil
+}
+
+// EnrollDevice completes enrollment: it consumes one token use, creates the device and
+// issues its credential, all in one transaction. It is idempotent per (token, device_key):
+// a retry after a lost response rotates the credential and consumes nothing further, so a
+// flaky factory network cannot burn a single-use token and strand a handset.
+func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRequest, now time.Time) (EnrolledDevice, error) {
+	if rawToken == "" {
+		return EnrolledDevice{}, ErrEnrollmentNotFound
+	}
+	if !validDeviceKey(req.DeviceKey) {
+		return EnrolledDevice{}, ErrDeviceKeyInvalid
+	}
+	if req.Platform == "" {
+		req.Platform = "android"
+	}
+	if req.Platform != "android" && req.Platform != "windows" {
+		return EnrolledDevice{}, ErrDeviceKeyInvalid
+	}
+	hash := HashEnrollmentToken(rawToken)
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return EnrolledDevice{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.enrollment_token_hash', $1, true)", hex.EncodeToString(hash)); err != nil {
+		return EnrolledDevice{}, fmt.Errorf("set token context: %w", err)
+	}
+
+	// Resolve the token without consuming it: the use is only spent once the device exists.
+	tok, err := scanEnrollment(tx.QueryRow(ctx, "SELECT "+enrollmentColumns+" FROM enrollment_token WHERE token_hash = $1", hash))
+	if err != nil {
+		return EnrolledDevice{}, err
+	}
+	// Revoked and expired are absolute: neither may mint a new credential, not even for the
+	// device that enrolled with this token before. "Exhausted" is deliberately NOT checked
+	// here — a handset retrying its own enrollment has already spent the use it needs.
+	switch tok.Status(now) {
+	case "revoked":
+		return EnrolledDevice{}, ErrEnrollmentRevoked
+	case "expired":
+		return EnrolledDevice{}, ErrEnrollmentExpired
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tok.TenantID); err != nil {
+		return EnrolledDevice{}, fmt.Errorf("set tenant context: %w", err)
+	}
+	actor := AuditActor{Kind: "agent", Identifier: "device:" + req.DeviceKey}
+
+	var existingID, existingToken string
+	err = tx.QueryRow(ctx, "SELECT id::text, COALESCE(enrolled_via_token_id::text, '') FROM device WHERE device_key = $1", req.DeviceKey).Scan(&existingID, &existingToken)
+	switch {
+	case err == nil:
+		// Same handset, retrying the same enrollment: rotate, never duplicate.
+		if existingToken != tok.ID {
+			return EnrolledDevice{}, ErrDeviceAlreadyEnrolled
+		}
+		raw, sum, err := newDeviceCredential()
+		if err != nil {
+			return EnrolledDevice{}, err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE device_credential SET revoked_at = $2 WHERE device_id = $1 AND revoked_at IS NULL", existingID, now); err != nil {
+			return EnrolledDevice{}, fmt.Errorf("revoke previous credential: %w", err)
+		}
+		until := now.Add(credentialTTL)
+		if _, err := tx.Exec(ctx, `INSERT INTO device_credential (id, tenant_id, device_id, kind, secret_hash, created_at, expires_at)
+			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'bearer', $3, $4, $5)`, tok.TenantID, existingID, sum, now, until); err != nil {
+			return EnrolledDevice{}, fmt.Errorf("issue credential: %w", err)
+		}
+		var siteID string
+		if err := tx.QueryRow(ctx, "SELECT site_id::text FROM device WHERE id = $1", existingID).Scan(&siteID); err != nil {
+			return EnrolledDevice{}, err
+		}
+		details := map[string]string{"device_id": existingID, "token_id": tok.ID, "rotated": "true"}
+		if err := recordAudit(ctx, tx, tok.TenantID, &existingID, actor, "device.reenroll", details); err != nil {
+			return EnrolledDevice{}, fmt.Errorf("record audit: %w", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return EnrolledDevice{}, err
+		}
+		return EnrolledDevice{DeviceID: existingID, TenantID: tok.TenantID, SiteID: siteID, GroupID: tok.GroupID,
+			Credential: raw, CredentialUntil: until, Rotated: true}, nil
+	case errors.Is(err, pgx.ErrNoRows):
+		// normal path below
+	default:
+		return EnrolledDevice{}, fmt.Errorf("look up device: %w", err)
+	}
+
+	// A new handset needs a use, so exhaustion is only fatal here.
+	if tok.Status(now) == "exhausted" {
+		return EnrolledDevice{}, ErrEnrollmentExhausted
+	}
+
+	// A new handset: spend one use, then create the device. Both happen in this transaction,
+	// so a failure after the spend rolls the spend back.
+	var uses int
+	err = tx.QueryRow(ctx, `UPDATE enrollment_token SET uses_count = uses_count + 1
+		 WHERE id = $1 AND revoked_at IS NULL
+		   AND (expires_at IS NULL OR expires_at > $2)
+		   AND (max_uses IS NULL OR uses_count < max_uses)
+		RETURNING uses_count`, tok.ID, now).Scan(&uses)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return EnrolledDevice{}, ErrEnrollmentExhausted
+	}
+	if err != nil {
+		return EnrolledDevice{}, fmt.Errorf("consume enrollment token: %w", err)
+	}
+
+	var siteID string
+	if err := tx.QueryRow(ctx, "SELECT site_id::text FROM device_group WHERE id = $1", tok.GroupID).Scan(&siteID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return EnrolledDevice{}, ErrGroupNotFound
+		}
+		return EnrolledDevice{}, fmt.Errorf("resolve group site: %w", err)
+	}
+	var serial *string
+	if req.SerialNumber != "" {
+		s := req.SerialNumber
+		serial = &s
+	}
+	var deviceID string
+	if err := tx.QueryRow(ctx, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number, enrolled_at, last_seen_at, device_key, enrolled_via_token_id)
+			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $6, $7, $8::uuid)
+			RETURNING id::text`, tok.TenantID, siteID, tok.GroupID, req.Platform, serial, now, req.DeviceKey, tok.ID).Scan(&deviceID); err != nil {
+		return EnrolledDevice{}, fmt.Errorf("create device: %w", err)
+	}
+
+	raw, sum, err := newDeviceCredential()
+	if err != nil {
+		return EnrolledDevice{}, err
+	}
+	until := now.Add(credentialTTL)
+	if _, err := tx.Exec(ctx, `INSERT INTO device_credential (id, tenant_id, device_id, kind, secret_hash, created_at, expires_at)
+		VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'bearer', $3, $4, $5)`, tok.TenantID, deviceID, sum, now, until); err != nil {
+		return EnrolledDevice{}, fmt.Errorf("issue credential: %w", err)
+	}
+	details := map[string]string{"device_id": deviceID, "token_id": tok.ID, "platform": req.Platform,
+		"uses_count": fmt.Sprint(uses)}
+	if req.Model != "" {
+		details["model"] = req.Model
+	}
+	if err := recordAudit(ctx, tx, tok.TenantID, &deviceID, actor, "device.enroll", details); err != nil {
+		return EnrolledDevice{}, fmt.Errorf("record audit: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return EnrolledDevice{}, err
+	}
+	return EnrolledDevice{DeviceID: deviceID, TenantID: tok.TenantID, SiteID: siteID, GroupID: tok.GroupID,
+		Credential: raw, CredentialUntil: until}, nil
+}
+
+// AuthenticateDevice resolves a raw credential to its device. It runs before any tenant
+// context exists, so it uses the narrow app.device_credential_hash policy from migration
+// 0008 — the same shape as the enrollment token lookup. This is the revocation point: a
+// revoked or expired row simply matches nothing.
+func (p *PG) AuthenticateDevice(ctx context.Context, raw string, now time.Time) (EnrolledDevice, error) {
+	if raw == "" {
+		return EnrolledDevice{}, ErrDeviceUnauthenticated
+	}
+	hash := HashEnrollmentToken(raw)
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return EnrolledDevice{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.device_credential_hash', $1, true)", hex.EncodeToString(hash)); err != nil {
+		return EnrolledDevice{}, fmt.Errorf("set credential context: %w", err)
+	}
+	// Step 1: the credential row is visible through the narrow hash policy, and it names the
+	// tenant. Step 2: read the device under that tenant, because device is RLS-scoped and a
+	// join would otherwise see nothing at all.
+	var d EnrolledDevice
+	var tenantID string
+	err = tx.QueryRow(ctx, `SELECT tenant_id::text, device_id::text
+		  FROM device_credential
+		 WHERE secret_hash = $1 AND revoked_at IS NULL AND expires_at > $2`, hash, now).
+		Scan(&tenantID, &d.DeviceID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return EnrolledDevice{}, ErrDeviceUnauthenticated
+	}
+	if err != nil {
+		return EnrolledDevice{}, fmt.Errorf("read credential: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenantID); err != nil {
+		return EnrolledDevice{}, fmt.Errorf("set tenant context: %w", err)
+	}
+	if err := tx.QueryRow(ctx, "SELECT tenant_id::text, site_id::text, group_id::text FROM device WHERE id = $1", d.DeviceID).
+		Scan(&d.TenantID, &d.SiteID, &d.GroupID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return EnrolledDevice{}, ErrDeviceUnauthenticated
+		}
+		return EnrolledDevice{}, fmt.Errorf("read device: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return EnrolledDevice{}, err
+	}
+	return d, nil
+}
