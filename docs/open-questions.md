@@ -14,11 +14,11 @@ Hal-hal yang belum diputuskan. Hapus dari daftar setelah dibuat ADR / masuk doku
 ## B. Desain teknis
 1. ~~Alur enrollment detail~~ → kontrak token + payload provisioning ada (ADR 0014, 0017). Re-enrollment setelah wipe belum diputuskan.
 2. ~~Model Policy~~ → draft/publish + revision token (proto v1, ADR 0014/0017). **Belum diputuskan:** pewarisan Tenant → Group → Device dan resolusi konflik.
-3. **Identitas & keamanan perangkat:** sertifikat per Device (mTLS), certificate pinning, perlindungan agar agent tidak bisa di-uninstall — **belum dirancang**.
+3. ~~Identitas & keamanan perangkat~~ → dirancang di ADR 0032 (kunci EC P-256 di Keystore + attestation, sertifikat klien 30 hari dengan rotasi, pinning CA privat, revokasi saat wipe). **Masih terbuka:** pencarian tenant dari sertifikat sebelum konteks tenant ada (butuh `SECURITY DEFINER` atau tabel pemetaan global — bertabrakan dengan ADR 0017), dan FRP/enterprise reset di Zebra/Honeywell.
 4. **Kunci signing APK agent:** wajib dijaga & dibackup (kehilangan = factory reset massal).
-5. ~~Update agent~~ → kanal Pilot/Stabil dan rollout bertahap (ADR 0015); mekanisme self-update agent belum dirancang.
-6. ~~Perilaku offline~~ → idempotency key pada command & `client_event_id` pada shift session (skema 0001). TTL antrian dan outbox agent belum diputuskan.
-7. **Operasional on-prem:** backup/restore, upgrade, monitoring, spesifikasi minimum — **belum dirancang**.
+5. ~~Update agent~~ → kanal Pilot/Stabil dan rollout bertahap (ADR 0015); versi protokol dan penanda `agent_update_required` ada di [agent-v1.md](protocol/agent-v1.md). Mekanisme self-update agent sendiri belum dirancang.
+6. ~~Perilaku offline~~ → idempotency key pada command & `client_event_id` pada shift session (skema 0001). TTL antrian, batas outbox (30 hari / 50.000 event), dan backoff ditetapkan di [agent-v1.md](protocol/agent-v1.md) §6 dan §8.
+7. **Operasional on-prem:** backup/restore, upgrade, monitoring, spesifikasi minimum — **belum dirancang**; kunci CA dan backup-nya masuk runbook ini (ADR 0032).
 8. ~~Kebijakan sesi & pembatasan login~~ → TOTP wajib, sesi 8 jam, kunci bertahap + kuota klien (ADR 0019, 0020). **Belum diputuskan:** WebAuthn sebagai faktor kedua alternatif dan **pemulihan mandiri** (butuh pengiriman email + token sekali pakai). Buka-kunci dan reset kredensial sudah ada lewat CLI offline (ADR 0023).
 9. **Bootstrap tenant:** jalur istimewa teraudit untuk membuat Partner/Tenant pertama (ADR 0017) — perlu CLI/runbook.
 10. ~~Token CSRF~~ → guard origin + `SameSite=Strict` + allowlist cukup untuk operasi tulis JSON saat ini; token CSRF eksplisit dipertimbangkan lagi bila penulisan menerima `Content-Type` non-JSON atau permukaan tulis tumbuh (ADR 0024).

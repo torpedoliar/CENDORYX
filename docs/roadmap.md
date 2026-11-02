@@ -36,7 +36,7 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 
 ## Fase 1 — Android Core (MVP)
 - Agent Kotlin sebagai Device Owner, enrollment QR.
-- Koneksi agent ↔ server (MQTT via NATS), heartbeat, status online.
+- Koneksi agent ↔ server: HTTPS + mTLS dengan long-poll, heartbeat, status online (ADR 0031; MQTT via NATS menyusul bila latensi menuntut).
 - Inventaris perangkat & aplikasi.
 - Command: lock, reboot, wipe, pesan.
 - Policy keamanan dasar + allowlist/blocklist aplikasi.
