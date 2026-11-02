@@ -44,10 +44,11 @@ Get-Content migrations/0003_login_throttle.sql -Raw | docker compose exec -T pos
 Get-Content migrations/0004_admin_email_normalised.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content migrations/0005_alert.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content migrations/0006_device_command.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
-Get-Content dev/app-role.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
-
-Get-Content migrations/0009_agent_loop.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
+Get-Content migrations/0007_policy_publish_enrollment.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content migrations/0008_device_enrollment.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
+Get-Content migrations/0009_agent_loop.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
+Get-Content migrations/0010_agent_policy_expiry.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
+Get-Content dev/app-role.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 $env:CENDORYX_DATABASE_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
 $env:CENDORYX_SEED_ADMIN_PASSWORD="dev-password-change-me"
 go run ./cmd/seed                       # prints the admin email and current TOTP secret

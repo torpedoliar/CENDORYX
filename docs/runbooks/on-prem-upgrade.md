@@ -125,7 +125,7 @@ dari host. Di PowerShell 7: `Invoke-WebRequest -SkipHttpErrorCheck http://127.0.
 
 | Jawaban | Arti |
 |---|---|
-| `200 {"status":"ready","reason":"authenticated API; the only write is acknowledging alerts"}` | Proses hidup dan store terpasang. |
+| `200 {"status":"ready","reason":"authenticated API; writes are audited, and health only proves the stores are wired"}` | Proses hidup dan store terpasang. |
 | `503 {"status":"not_ready","reason":"database, authentication and agent gateway are not configured"}` | Proses hidup tanpa store — env database kosong atau gagal dibaca saat start. |
 | `200 {"status":"ok"}` dari `/healthz` | Selalu, selama proses hidup; ini yang dipakai healthcheck compose. |
 
@@ -199,7 +199,7 @@ cendoryx_app membaca schema itu:  ERROR: permission denied for schema cendoryx_d
 RUN 3 (0099_probe_upgrade.sql baru): apply 0099 → 10 baris; RUN 4: skip 0099
 RUN 5 (0098_probe_bad.sql gagal di tengah): exit 3, 9 baris (0098 tidak tercatat), tabel parsial tidak ada, 0099 tidak dijalankan
 RUN 6 (0098 diperbaiki): apply 0098, apply 0099 → exit 0
-/readyz dengan store:   200 {"status":"ready","reason":"authenticated API; the only write is acknowledging alerts"}
+/readyz dengan store:   200 {"status":"ready","reason":"authenticated API; writes are audited, and health only proves the stores are wired"}
 /readyz tanpa store:    503 {"status":"not_ready","reason":"database, authentication and agent gateway are not configured"}
 /healthz tanpa store:   200 {"status":"ok"}
 ```
