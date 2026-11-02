@@ -1,0 +1,100 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/store"
+)
+
+// fakeAgentPolicy stands in for the RLS-scoped read, so the endpoint's shape (204, the
+// device's own tenant/group, 401) can be checked without a database.
+type fakeAgentPolicy struct {
+	policy    store.PublishedPolicy
+	err       error
+	gotTenant string
+	gotGroup  string
+	calls     int
+}
+
+func (f *fakeAgentPolicy) PublishedPolicyForGroup(_ context.Context, tenantID, groupID string) (store.PublishedPolicy, error) {
+	f.calls++
+	f.gotTenant, f.gotGroup = tenantID, groupID
+	return f.policy, f.err
+}
+
+func TestAgentPolicyRequiresADeviceCredential(t *testing.T) {
+	p := &fakeAgentPolicy{}
+	h := New(Options{Enrollment: &fakeDevice{}, AgentPolicy: p, Now: time.Now})
+	if rr := agentDo(h, http.MethodGet, "/v1/agent/policy", "", ""); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("without a credential = %d, want 401", rr.Code)
+	}
+	h2 := New(Options{Enrollment: &fakeDevice{err: store.ErrDeviceUnauthenticated}, AgentPolicy: p, Now: time.Now})
+	if rr := agentDo(h2, http.MethodGet, "/v1/agent/policy", "", "stale"); rr.Code != http.StatusUnauthorized {
+		t.Fatalf("with a revoked credential = %d, want 401", rr.Code)
+	}
+	if p.calls != 0 {
+		t.Fatalf("the store was asked %d times without an authenticated device", p.calls)
+	}
+}
+
+func TestAgentPolicyAnswers204WhenNothingIsPublished(t *testing.T) {
+	p := &fakeAgentPolicy{err: store.ErrNoPublishedPolicy}
+	h := New(Options{Enrollment: &fakeDevice{}, AgentPolicy: p, Now: time.Now})
+	rr := agentDo(h, http.MethodGet, "/v1/agent/policy", "", "cred")
+	if rr.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", rr.Code)
+	}
+	if rr.Body.Len() != 0 {
+		t.Fatalf("204 carried a body: %s", rr.Body.String())
+	}
+}
+
+func TestAgentPolicyReturnsItsOwnGroupsPublishedVersion(t *testing.T) {
+	published := time.Date(2026, 11, 2, 9, 30, 0, 0, time.UTC)
+	p := &fakeAgentPolicy{policy: store.PublishedPolicy{
+		PolicyID: "00000000-0000-0000-0000-000000000401", Version: 3,
+		PublishedAt: published, Rules: []byte(`{"camera_allowed":false}`),
+	}}
+	h := New(Options{Enrollment: &fakeDevice{}, AgentPolicy: p, Now: time.Now})
+	// The caller names another tenant and another group: neither may reach the store.
+	rr := agentDo(h, http.MethodGet, "/v1/agent/policy?tenant_id=00000000-0000-0000-0000-000000000012&group_id=00000000-0000-0000-0000-0000000009ff", "", "cred")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, body=%s", rr.Code, rr.Body.String())
+	}
+	var body struct {
+		PolicyID    string         `json:"policy_id"`
+		Version     int            `json:"version"`
+		PublishedAt string         `json:"published_at"`
+		Rules       map[string]any `json:"rules"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if body.PolicyID != p.policy.PolicyID || body.Version != 3 || body.PublishedAt != "2026-11-02T09:30:00Z" {
+		t.Fatalf("body = %+v", body)
+	}
+	if got, ok := body.Rules["camera_allowed"]; !ok || got != false {
+		t.Fatalf("rules = %v, want the policy object verbatim", body.Rules)
+	}
+	if p.gotTenant != "00000000-0000-0000-0000-000000000011" || p.gotGroup != "grp-1" {
+		t.Fatalf("store was asked for tenant %q group %q, want the device's own", p.gotTenant, p.gotGroup)
+	}
+}
+
+func TestAgentPolicyReportsStorageFailure(t *testing.T) {
+	p := &fakeAgentPolicy{err: errors.New("database is down")}
+	h := New(Options{Enrollment: &fakeDevice{}, AgentPolicy: p, Now: time.Now})
+	rr := agentDo(h, http.MethodGet, "/v1/agent/policy", "", "cred")
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500", rr.Code)
+	}
+	if strings.Contains(rr.Body.String(), "database is down") {
+		t.Fatalf("the storage error leaked to the agent: %s", rr.Body.String())
+	}
+}

@@ -55,4 +55,8 @@ GRANT UPDATE (revoked_at) ON public.device_credential TO cendoryx_app;
 -- No DELETE and no INSERT on command from this path: the agent only reports on work it was
 -- given.
 GRANT UPDATE (last_seen_at, battery_percent, storage_free_bytes, agent_version) ON public.device TO cendoryx_app;
+-- Policy for the agent and command expiry (migrations/0010_agent_policy_expiry.sql, ADR 0036)
+-- add no privilege: reading a published policy reuses SELECT on policy_version, expiring a
+-- command reuses SELECT/UPDATE on command, and enumerating tenant ids is a row policy that
+-- only opens under app.expiry_sweep = 'on' inside the sweeper's own transaction.
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
