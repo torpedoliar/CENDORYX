@@ -1336,9 +1336,9 @@ export const id: Shape<typeof en> = {
     "live": "API langsung",
     "unavailable": "Jalankan demo read API, lalu buka halaman ini dengan ?api=http://127.0.0.1:18777",
     "title": "Read API langsung",
-    "hint": "Dilayani backend Go dari PostgreSQL dengan row-level security. Dashboard ini hanya membaca; belum ada aksi tulis.",
+    "hint": "Dilayani backend Go dari PostgreSQL dengan row-level security. Daftar perangkat ini hanya baca.",
     "hintDemo": "Dilayani backend Go. Mode demo tanpa autentikasi: satu tenant ditetapkan server; hanya baca.",
-    "hintAuth": "Dilayani backend Go. Mode terautentikasi: tenant berasal dari sesi Anda, bukan dari permintaan; hanya baca.",
+    "hintAuth": "Dilayani backend Go. Mode terautentikasi: tenant berasal dari sesi Anda, bukan dari permintaan. Daftar perangkat ini hanya baca.",
     "authenticated": "Terautentikasi",
     "authRequired": "Halaman ini belum punya sesi. Masuk untuk memuat perangkat.",
     "reload": "Muat ulang",
@@ -1361,6 +1361,6 @@ export const id: Shape<typeof en> = {
     "unreachable": "Halaman ini tidak bisa menghubungi API (jaringan atau CORS). Periksa alamatnya dan pastikan API menerima origin ini.",
     "empty": "Belum ada perangkat untuk tenant ini — jalankan perintah seed.",
     "missingFields": "Baterai, versi kebijakan, dan kepatuhan belum ada di backend sehingga tidak ditampilkan di sini.",
-    "subtitle": "API langsung · tenant ditentukan server · belum ada aksi tulis"
+    "subtitle": "API langsung · tenant ditentukan server"
   }
 }

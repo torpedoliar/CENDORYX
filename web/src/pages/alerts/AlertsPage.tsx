@@ -90,7 +90,7 @@ export function AlertsPage() {
   if (source === 'live') {
     return (
       <div className="pb-8">
-        <PageHeader title={t('alerts.title')} subtitle={t('live.subtitle')} actions={headerActions} />
+        <PageHeader title={t('alerts.title')} subtitle={t('alerts.subtitle')} actions={headerActions} />
         {apiBase
           ? <LiveAlertsPanel base={apiBase} />
           : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}

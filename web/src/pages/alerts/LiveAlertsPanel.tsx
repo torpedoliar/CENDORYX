@@ -13,8 +13,8 @@ type State =
 
 const STATUSES = ['open', 'acknowledged', 'resolved'] as const
 
-const severityTone = (severity: ApiAlert['severity']): 'danger' | 'warning' | 'offline' =>
-  severity === 'critical' ? 'danger' : severity === 'warning' ? 'warning' : 'offline'
+const severityTone = (severity: ApiAlert['severity']): 'danger' | 'warning' | 'info' =>
+  severity === 'critical' ? 'danger' : severity === 'warning' ? 'warning' : 'info'
 
 /**
  * The real /v1/alerts feed. Acknowledging is the one write: it posts to the server and
