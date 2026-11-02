@@ -173,7 +173,8 @@ func TestPolicyDraftPublishAndIsolation(t *testing.T) {
 		t.Fatalf("published rules are not JSON: %v (%s)", err, v1.Rules)
 	}
 	camera, ok := rules["camera"].(map[string]any)
-	if v1.State != "published" || v1.PublishedAt == nil || !ok || camera["disabled"] != false {
+	// The draft that went live is the second save (disabled: true), see the save above.
+	if v1.State != "published" || v1.PublishedAt == nil || !ok || camera["disabled"] != true {
 		t.Fatalf("published version = %+v rules=%s", v1, v1.Rules)
 	}
 	if got := f.auditCount(t, "policy.publish", "version_id", v1.ID); got != 1 {
