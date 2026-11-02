@@ -1,0 +1,629 @@
+syntax = "proto3";
+
+// Agent <-> server protocol v1. Spec: docs/protocol/agent-v1.md. Decisions: ADR 0031, ADR 0032.
+//
+// Transport: Connect-RPC unary over HTTPS (HTTP/1.1 or HTTP/2), binary Protobuf, mTLS.
+// Identity: the client certificate is the ONLY source of tenant_id/device_id on the server.
+// Fields named tenant_id/device_id in agent requests do not exist on purpose.
+// Compatibility: additive changes only within v1; unknown enum values and unknown oneof
+// cases MUST be treated as unsupported, never as an error that blocks other work.
+package cendoryx.agent.v1;
+
+import "cendoryx/v1/policy.proto";
+import "google/protobuf/timestamp.proto";
+
+// Unauthenticated by client certificate (the device has none yet). Server TLS is pinned
+// via SPKI pins delivered in the provisioning QR. Authorized by the one-time enrollment token.
+service EnrollmentService {
+  // Validates the token WITHOUT consuming it and returns a nonce for key attestation.
+  rpc BeginEnrollment(BeginEnrollmentRequest) returns (BeginEnrollmentResponse);
+  // Redeems the token with a CSR. Idempotent for the same token + nonce + public key.
+  rpc CompleteEnrollment(CompleteEnrollmentRequest) returns (CompleteEnrollmentResponse);
+}
+
+// Requires mTLS. RenewCertificate alone accepts a recently expired certificate (ADR 0032 section 3).
+service CredentialService {
+  rpc RenewCertificate(RenewCertificateRequest) returns (RenewCertificateResponse);
+}
+
+// Requires mTLS with an active, registered device certificate.
+service AgentService {
+  // Periodic state report; the response tells the agent what to sync next.
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+  // MVP doorbell: HTTPS long-poll. Returns immediately when the cursor is stale.
+  rpc WaitForSignal(WaitForSignalRequest) returns (WaitForSignalResponse);
+  // Returns unfinished, unexpired commands. At-least-once: the same command may repeat.
+  rpc FetchCommands(FetchCommandsRequest) returns (FetchCommandsResponse);
+  // Acknowledges receipt and reports results. Idempotent per (command_id, status).
+  rpc ReportCommandStatus(ReportCommandStatusRequest) returns (ReportCommandStatusResponse);
+  // Fetches the desired policy; cheap when the agent already has that version.
+  rpc GetPolicy(GetPolicyRequest) returns (GetPolicyResponse);
+  // Uploads a batch from the local outbox. Idempotent per client_event_id.
+  rpc UploadEvents(UploadEventsRequest) returns (UploadEventsResponse);
+}
+
+// ---------------------------------------------------------------- common
+
+// Sent in every request. Lets the server estimate clock skew and gate compatibility.
+message ClientContext {
+  // Device wall clock when the request was built (may be wrong; see clock skew rules).
+  google.protobuf.Timestamp device_time = 1;
+  AgentInfo agent = 2;
+  // Random UUID regenerated at every device boot; pairs with elapsed_realtime_ms.
+  string boot_id = 3;
+  // SystemClock.elapsedRealtime() at request build time; monotonic within boot_id.
+  uint64 elapsed_realtime_ms = 4;
+  // Feature flags the agent implements, e.g. "signal.longpoll", "command.wipe".
+  repeated string capabilities = 5;
+}
+
+message AgentInfo {
+  string package_name = 1;
+  string version_name = 2;
+  uint64 version_code = 3;
+  // Minor protocol revision within agent.v1 the agent implements (starts at 1).
+  uint32 protocol_revision = 4;
+}
+
+// Returned in every response so the agent can estimate offset = server_time - device_time.
+message ServerContext {
+  google.protobuf.Timestamp server_time = 1;
+  // Lowest agent version_code this server still serves fully; older agents get a
+  // warning in heartbeat and must self-update (ADR 0015).
+  uint64 min_supported_version_code = 2;
+  uint32 protocol_revision = 3;
+}
+
+enum DeviceState {
+  DEVICE_STATE_UNSPECIFIED = 0;
+  DEVICE_STATE_ACTIVE = 1;
+  // Enrolled with a certificate but awaiting admin approval; only heartbeat is served.
+  DEVICE_STATE_PENDING_APPROVAL = 2;
+  // Unenrolled/retired/wiped. The agent must stop and remove its management state.
+  DEVICE_STATE_RETIRED = 3;
+}
+
+// Attached as a Connect error detail to explain a failure the agent must act on.
+message AgentError {
+  AgentErrorReason reason = 1;
+  // Server-chosen minimum delay before retrying; overrides local backoff when larger.
+  optional uint32 retry_after_seconds = 2;
+  // Developer-facing; never shown verbatim to operators.
+  string detail = 3;
+}
+
+enum AgentErrorReason {
+  AGENT_ERROR_REASON_UNSPECIFIED = 0;
+  AGENT_ERROR_REASON_ENROLLMENT_TOKEN_INVALID = 1;
+  AGENT_ERROR_REASON_ENROLLMENT_TOKEN_EXPIRED = 2;
+  AGENT_ERROR_REASON_ENROLLMENT_TOKEN_REVOKED = 3;
+  AGENT_ERROR_REASON_ENROLLMENT_LIMIT_REACHED = 4;
+  AGENT_ERROR_REASON_ENROLLMENT_NONCE_INVALID = 5;
+  AGENT_ERROR_REASON_ATTESTATION_REQUIRED = 6;
+  AGENT_ERROR_REASON_CSR_INVALID = 7;
+  AGENT_ERROR_REASON_CERTIFICATE_EXPIRED = 8;
+  AGENT_ERROR_REASON_CERTIFICATE_UNKNOWN = 9;
+  AGENT_ERROR_REASON_DEVICE_RETIRED = 10;
+  AGENT_ERROR_REASON_DEVICE_PENDING_APPROVAL = 11;
+  AGENT_ERROR_REASON_AGENT_TOO_OLD = 12;
+  AGENT_ERROR_REASON_RATE_LIMITED = 13;
+  AGENT_ERROR_REASON_BATCH_TOO_LARGE = 14;
+  AGENT_ERROR_REASON_SERVER_UNAVAILABLE = 15;
+}
+
+// A CA certificate the agent may trust for the agent host (ADR 0032 section 4).
+message TrustAnchor {
+  bytes certificate_der = 1;
+  // SHA-256 of the SubjectPublicKeyInfo; must match a pin the agent already trusts
+  // or arrive over an already-pinned channel.
+  bytes spki_sha256 = 2;
+  // When the server will start presenting chains to this anchor.
+  optional google.protobuf.Timestamp active_from = 3;
+}
+
+// ---------------------------------------------------------------- enrollment
+
+message BeginEnrollmentRequest {
+  ClientContext context = 1;
+  // Bearer secret from ADMIN_EXTRAS_BUNDLE. Never logged by agent or server.
+  string enrollment_token = 2;
+}
+
+message BeginEnrollmentResponse {
+  ServerContext context = 1;
+  // 32 random bytes, single use, bound to the token hash; use as attestation challenge.
+  bytes enrollment_nonce = 2;
+  google.protobuf.Timestamp nonce_expires_at = 3;
+  // When true, CompleteEnrollment without TEE/StrongBox attestation is rejected.
+  bool hardware_attestation_required = 4;
+}
+
+message CompleteEnrollmentRequest {
+  ClientContext context = 1;
+  string enrollment_token = 2;
+  bytes enrollment_nonce = 3;
+  // PKCS#10 CSR (DER), EC P-256, signed by the Android Keystore key.
+  bytes csr_der = 4;
+  // Keystore attestation chain (leaf first, DER). Empty only if attestation failed.
+  repeated bytes attestation_chain_der = 5;
+  DeviceFacts facts = 6;
+}
+
+// Self-reported facts. Only values covered by attestation are treated as verified.
+message DeviceFacts {
+  optional string serial_number = 1;
+  string manufacturer = 2;
+  string model = 3;
+  uint32 os_api_level = 4;
+  // Build.VERSION.SECURITY_PATCH, e.g. "2026-09-05".
+  string security_patch = 5;
+  string build_fingerprint = 6;
+  KeySecurityLevel key_security_level = 7;
+}
+
+enum KeySecurityLevel {
+  KEY_SECURITY_LEVEL_UNSPECIFIED = 0;
+  KEY_SECURITY_LEVEL_SOFTWARE = 1;
+  KEY_SECURITY_LEVEL_TRUSTED_ENVIRONMENT = 2;
+  KEY_SECURITY_LEVEL_STRONGBOX = 3;
+}
+
+message CompleteEnrollmentResponse {
+  ServerContext context = 1;
+  // Informational for the agent UI/logs; the server never trusts these back from a request.
+  string device_id = 2;
+  string tenant_id = 3;
+  string group_id = 4;
+  IssuedCertificate certificate = 5;
+  repeated TrustAnchor trust_anchors = 6;
+  DeviceState state = 7;
+  // Desired policy version; fetch with GetPolicy.
+  uint64 desired_policy_version = 8;
+}
+
+message IssuedCertificate {
+  bytes certificate_der = 1;
+  // Intermediates up to (excluding) the root, leaf-adjacent first.
+  repeated bytes chain_der = 2;
+  google.protobuf.Timestamp not_after = 3;
+  // Start renewal at or after this time (2/3 of the lifetime).
+  google.protobuf.Timestamp renew_after = 4;
+}
+
+// ---------------------------------------------------------------- credentials
+
+message RenewCertificateRequest {
+  ClientContext context = 1;
+  // CSR for a NEW key pair (rekey on every renewal).
+  bytes csr_der = 2;
+  // Attestation of the new key with challenge = HeartbeatResponse.renewal_challenge.
+  repeated bytes attestation_chain_der = 3;
+  bytes renewal_challenge = 4;
+}
+
+message RenewCertificateResponse {
+  ServerContext context = 1;
+  IssuedCertificate certificate = 2;
+  repeated TrustAnchor trust_anchors = 3;
+}
+
+// ---------------------------------------------------------------- heartbeat
+
+message HeartbeatRequest {
+  ClientContext context = 1;
+  BatteryStatus battery = 2;
+  StorageStatus storage = 3;
+  NetworkStatus network = 4;
+  // Version of the policy fully or partially applied; 0 when none yet.
+  uint64 applied_policy_version = 5;
+  PolicyApplyState policy_apply_state = 6;
+  OsStatus os = 7;
+  // Unsent outbox size, so the dashboard can show "N events queued".
+  uint32 outbox_pending_count = 8;
+  optional google.protobuf.Timestamp outbox_oldest_occurred_at = 9;
+  // client_event_id of the login that opened the current shift session, if any.
+  optional string current_session_client_event_id = 10;
+  // Agent-observed reason for this heartbeat (schedule, boot, network change, ...).
+  HeartbeatTrigger trigger = 11;
+}
+
+enum HeartbeatTrigger {
+  HEARTBEAT_TRIGGER_UNSPECIFIED = 0;
+  HEARTBEAT_TRIGGER_SCHEDULED = 1;
+  HEARTBEAT_TRIGGER_BOOT = 2;
+  HEARTBEAT_TRIGGER_NETWORK_RESTORED = 3;
+  HEARTBEAT_TRIGGER_SIGNAL = 4;
+  HEARTBEAT_TRIGGER_POWER_CONNECTED = 5;
+  HEARTBEAT_TRIGGER_BATTERY_LOW = 6;
+}
+
+message BatteryStatus {
+  // 0..100.
+  uint32 percent = 1;
+  bool charging = 2;
+  BatteryHealth health = 3;
+  // Tenths of a degree Celsius, from BatteryManager.EXTRA_TEMPERATURE.
+  optional int32 temperature_deci_celsius = 4;
+  // Hot-swap / OEM battery data (Zebra/Honeywell) when available.
+  optional uint32 cycle_count = 5;
+  optional uint32 health_percent = 6;
+}
+
+enum BatteryHealth {
+  BATTERY_HEALTH_UNSPECIFIED = 0;
+  BATTERY_HEALTH_GOOD = 1;
+  BATTERY_HEALTH_OVERHEAT = 2;
+  BATTERY_HEALTH_DEAD = 3;
+  BATTERY_HEALTH_OVER_VOLTAGE = 4;
+  BATTERY_HEALTH_COLD = 5;
+  BATTERY_HEALTH_FAILURE = 6;
+}
+
+message StorageStatus {
+  uint64 internal_total_bytes = 1;
+  uint64 internal_free_bytes = 2;
+  optional uint64 external_total_bytes = 3;
+  optional uint64 external_free_bytes = 4;
+  uint64 memory_total_bytes = 5;
+  uint64 memory_available_bytes = 6;
+}
+
+message NetworkStatus {
+  NetworkTransport transport = 1;
+  // Corporate SSID. Omitted when policy disables collection.
+  optional string wifi_ssid = 2;
+  // BSSID approximates location (UU PDP); sent only when the location policy allows it.
+  optional string wifi_bssid = 3;
+  optional int32 signal_dbm = 4;
+  optional uint32 link_speed_mbps = 5;
+  // Local (usually private, NATed) address; diagnostic only.
+  optional string local_ip = 6;
+  bool proxy_configured = 7;
+  bool metered = 8;
+}
+
+enum NetworkTransport {
+  NETWORK_TRANSPORT_UNSPECIFIED = 0;
+  NETWORK_TRANSPORT_WIFI = 1;
+  NETWORK_TRANSPORT_CELLULAR = 2;
+  NETWORK_TRANSPORT_ETHERNET = 3;
+  NETWORK_TRANSPORT_OTHER = 4;
+}
+
+message OsStatus {
+  uint32 api_level = 1;
+  string security_patch = 2;
+  string build_fingerprint = 3;
+  uint64 uptime_seconds = 4;
+  bool developer_options_enabled = 5;
+  bool adb_enabled = 6;
+  // Whether the agent holds a battery-optimization exemption (Doze allowlist).
+  bool battery_optimization_exempt = 7;
+  bool auto_time_enabled = 8;
+}
+
+enum PolicyApplyState {
+  POLICY_APPLY_STATE_UNSPECIFIED = 0;
+  POLICY_APPLY_STATE_APPLIED = 1;
+  // Applied, but some items were skipped (API level) or failed; details via events.
+  POLICY_APPLY_STATE_PARTIAL = 2;
+  POLICY_APPLY_STATE_FAILED = 3;
+  POLICY_APPLY_STATE_APPLYING = 4;
+}
+
+message HeartbeatResponse {
+  ServerContext context = 1;
+  DeviceState state = 2;
+  uint64 desired_policy_version = 3;
+  // True when FetchCommands would return at least one command.
+  bool commands_pending = 4;
+  // Server-chosen interval; the agent clamps to [60, 3600] and adds jitter.
+  uint32 next_heartbeat_seconds = 5;
+  // Present when the certificate should be renewed now; use as attestation challenge.
+  optional bytes renewal_challenge = 6;
+  // Current and upcoming anchors for pin rotation (only accepted over a pinned channel).
+  repeated TrustAnchor trust_anchors = 7;
+  // Doorbell transports available on this server, in preference order.
+  repeated SignalTransport signal_transports = 8;
+  // Set when the agent version is below the supported range.
+  bool agent_update_required = 9;
+}
+
+enum SignalTransport {
+  SIGNAL_TRANSPORT_UNSPECIFIED = 0;
+  SIGNAL_TRANSPORT_LONG_POLL = 1;
+  // Later path (ADR 0031 section 3): MQTT 3.1.1 via embedded NATS.
+  SIGNAL_TRANSPORT_MQTT = 2;
+  // Later path, Cloud + GMS only: data-less FCM wake-up.
+  SIGNAL_TRANSPORT_FCM = 3;
+}
+
+// ---------------------------------------------------------------- doorbell
+
+message WaitForSignalRequest {
+  ClientContext context = 1;
+  // Opaque cursor from the previous response; empty on first call.
+  string cursor = 2;
+  // Agent-proposed hold (adaptive keepalive); server caps to [0, 270].
+  uint32 hold_seconds = 3;
+}
+
+message WaitForSignalResponse {
+  ServerContext context = 1;
+  // Empty reasons + new cursor = hold elapsed with nothing to do.
+  Signal signal = 2;
+}
+
+// Transport-independent doorbell payload; the same message is published over MQTT/FCM
+// later. Carries no authority: the agent must always follow up on the data path.
+message Signal {
+  string cursor = 1;
+  repeated SignalReason reasons = 2;
+}
+
+enum SignalReason {
+  SIGNAL_REASON_UNSPECIFIED = 0;
+  SIGNAL_REASON_COMMANDS_PENDING = 1;
+  SIGNAL_REASON_POLICY_CHANGED = 2;
+  SIGNAL_REASON_CERTIFICATE_RENEWAL = 3;
+  SIGNAL_REASON_DEVICE_STATE_CHANGED = 4;
+  SIGNAL_REASON_HEARTBEAT_REQUESTED = 5;
+}
+
+// ---------------------------------------------------------------- commands
+
+message FetchCommandsRequest {
+  ClientContext context = 1;
+  // Server caps at 20.
+  uint32 max_commands = 2;
+}
+
+message FetchCommandsResponse {
+  ServerContext context = 1;
+  // Ordered by sequence. Already-delivered but unfinished commands are repeated.
+  repeated AgentCommand commands = 2;
+}
+
+message AgentCommand {
+  // Server command.id (UUID). The idempotency key on the device.
+  string command_id = 1;
+  // Monotonic per device; execution order.
+  uint64 sequence = 2;
+  google.protobuf.Timestamp issued_at = 3;
+  // Do not execute after this time (server clock); report EXPIRED instead.
+  google.protobuf.Timestamp expires_at = 4;
+  // An unknown/unset case means the agent is older than the command: report UNSUPPORTED.
+  oneof payload {
+    LockCommand lock = 10;
+    RebootCommand reboot = 11;
+    MessageCommand message = 12;
+    WipeCommand wipe = 13;
+    UnenrollCommand unenroll = 14;
+    SyncCommand sync = 15;
+  }
+}
+
+message LockCommand {
+  // Optional lock-screen message (DevicePolicyManager.setDeviceOwnerLockScreenInfo).
+  optional string lock_screen_message = 1;
+}
+
+message RebootCommand {
+  // When true, wait until no shift session is active (or expires_at).
+  bool wait_for_idle = 1;
+}
+
+message MessageCommand {
+  string title = 1;
+  string body = 2;
+  // When true, the result is reported only after the operator taps "OK".
+  bool require_acknowledgement = 3;
+}
+
+message WipeCommand {
+  bool wipe_external_storage = 1;
+  // Shown in logs/audit only (DevicePolicyManager.wipeData reason, API 28+).
+  string reason = 2;
+}
+
+message UnenrollCommand {}
+
+// Forces an immediate heartbeat + policy fetch + outbox flush.
+message SyncCommand {}
+
+message ReportCommandStatusRequest {
+  ClientContext context = 1;
+  // Server caps at 50.
+  repeated CommandStatusUpdate updates = 2;
+}
+
+message CommandStatusUpdate {
+  string command_id = 1;
+  CommandResultStatus status = 2;
+  // Device wall-clock time of the transition (see clock skew rules).
+  google.protobuf.Timestamp occurred_at = 3;
+  // Stable machine-readable code for FAILED/REJECTED, e.g. "api_level_too_low".
+  string error_code = 4;
+  // Short developer-facing detail; never secrets or personal data.
+  string error_detail = 5;
+}
+
+enum CommandResultStatus {
+  COMMAND_RESULT_STATUS_UNSPECIFIED = 0;
+  // Persisted on the device; maps to command.status = acknowledged.
+  COMMAND_RESULT_STATUS_RECEIVED = 1;
+  COMMAND_RESULT_STATUS_SUCCEEDED = 2;
+  COMMAND_RESULT_STATUS_FAILED = 3;
+  // Agent does not implement this command type or the device API level lacks it.
+  COMMAND_RESULT_STATUS_UNSUPPORTED = 4;
+  // Received after expires_at; not executed.
+  COMMAND_RESULT_STATUS_EXPIRED = 5;
+}
+
+message ReportCommandStatusResponse {
+  ServerContext context = 1;
+  // Updates the server has durably recorded (including duplicates). Others: retry.
+  repeated string accepted_command_ids = 2;
+}
+
+// ---------------------------------------------------------------- policy
+
+message GetPolicyRequest {
+  ClientContext context = 1;
+  // Version the agent already holds; 0 when none.
+  uint64 known_version = 2;
+}
+
+message GetPolicyResponse {
+  ServerContext context = 1;
+  // Unset when known_version is already the desired version.
+  optional AgentPolicy policy = 2;
+  uint64 desired_version = 3;
+}
+
+message AgentPolicy {
+  // cendoryx.v1 PolicyVersion.version for the device group.
+  uint64 version = 1;
+  string group_id = 2;
+  google.protobuf.Timestamp published_at = 3;
+  // Same contents type the dashboard publishes, so there is one policy schema.
+  cendoryx.v1.PolicyContents contents = 4;
+  // Agent runtime settings derived from policy and server configuration.
+  AgentSettings settings = 5;
+}
+
+message AgentSettings {
+  uint32 heartbeat_interval_seconds = 1;
+  // Keep events at most this long while offline before dropping low-priority ones.
+  uint32 outbox_max_age_days = 2;
+  uint32 outbox_max_events = 3;
+  bool collect_wifi_ssid = 4;
+  bool collect_wifi_bssid = 5;
+}
+
+// ---------------------------------------------------------------- events (outbox)
+
+message UploadEventsRequest {
+  ClientContext context = 1;
+  // Oldest first by sequence. Server caps at 100 events / 256 KiB.
+  repeated AgentEvent events = 2;
+}
+
+message AgentEvent {
+  // UUID generated on the device when the event is recorded; never reused.
+  // For shift login it becomes shift_session.client_event_id (migration 0001).
+  string client_event_id = 1;
+  // Monotonic per device across boots (persisted counter); server ordering key.
+  uint64 sequence = 2;
+  // Device wall clock at capture time.
+  google.protobuf.Timestamp occurred_at = 3;
+  string boot_id = 4;
+  uint64 elapsed_realtime_ms = 5;
+  // Best estimate of (server - device) clock offset at capture, if known.
+  optional int64 clock_offset_ms = 6;
+  oneof body {
+    ShiftLoginEvent shift_login = 10;
+    ShiftLogoutEvent shift_logout = 11;
+    PolicyAppliedEvent policy_applied = 12;
+    KioskExitEvent kiosk_exit = 13;
+    AgentLifecycleEvent agent_lifecycle = 14;
+  }
+}
+
+message ShiftLoginEvent {
+  // As typed or scanned; resolved to operator.id server-side.
+  string employee_id = 1;
+  LoginMethod method = 2;
+  // True when validated against the cached operator list while offline.
+  bool validated_offline = 3;
+  // client_event_id of a session on THIS device that this login closed, if any.
+  optional string closed_session_client_event_id = 4;
+}
+
+enum LoginMethod {
+  LOGIN_METHOD_UNSPECIFIED = 0;
+  LOGIN_METHOD_SCAN = 1;
+  LOGIN_METHOD_KEYPAD = 2;
+  LOGIN_METHOD_ANONYMOUS = 3;
+}
+
+message ShiftLogoutEvent {
+  // client_event_id of the ShiftLoginEvent that opened the session.
+  string session_client_event_id = 1;
+  SessionCloseReason reason = 2;
+}
+
+enum SessionCloseReason {
+  SESSION_CLOSE_REASON_UNSPECIFIED = 0;
+  SESSION_CLOSE_REASON_END_SHIFT = 1;
+  SESSION_CLOSE_REASON_IDLE_TIMEOUT = 2;
+  SESSION_CLOSE_REASON_SCREEN_LOCKED = 3;
+  // Another operator logged in on this device.
+  SESSION_CLOSE_REASON_REPLACED_ON_DEVICE = 4;
+  SESSION_CLOSE_REASON_REBOOT = 5;
+  SESSION_CLOSE_REASON_REMOTE_COMMAND = 6;
+}
+
+message PolicyAppliedEvent {
+  uint64 version = 1;
+  PolicyApplyState state = 2;
+  // Only items that were not applied; empty when everything applied.
+  repeated PolicyItemResult items = 3;
+}
+
+message PolicyItemResult {
+  // cendoryx.v1 DeviceRestriction.feature_key or a section key such as "kiosk".
+  string feature_key = 1;
+  PolicyItemStatus status = 2;
+  string detail = 3;
+}
+
+enum PolicyItemStatus {
+  POLICY_ITEM_STATUS_UNSPECIFIED = 0;
+  POLICY_ITEM_STATUS_UNSUPPORTED_API_LEVEL = 1;
+  POLICY_ITEM_STATUS_UNSUPPORTED_BY_OEM = 2;
+  POLICY_ITEM_STATUS_FAILED = 3;
+}
+
+// Technician left kiosk with the hidden gesture + admin PIN (ADR 0013 section 2).
+message KioskExitEvent {
+  bool pin_accepted = 1;
+}
+
+message AgentLifecycleEvent {
+  AgentLifecycleKind kind = 1;
+  string detail = 2;
+}
+
+enum AgentLifecycleKind {
+  AGENT_LIFECYCLE_KIND_UNSPECIFIED = 0;
+  AGENT_LIFECYCLE_KIND_BOOT_COMPLETED = 1;
+  AGENT_LIFECYCLE_KIND_AGENT_UPDATED = 2;
+  AGENT_LIFECYCLE_KIND_CLOCK_ADJUSTED = 3;
+  // Outbox limits forced dropping events; detail carries counts.
+  AGENT_LIFECYCLE_KIND_OUTBOX_OVERFLOW = 4;
+}
+
+message UploadEventsResponse {
+  ServerContext context = 1;
+  // One result per received event, in any order.
+  repeated EventResult results = 2;
+}
+
+message EventResult {
+  string client_event_id = 1;
+  EventResultStatus status = 2;
+  string error_code = 3;
+}
+
+enum EventResultStatus {
+  EVENT_RESULT_STATUS_UNSPECIFIED = 0;
+  // Stored. Delete from the outbox.
+  EVENT_RESULT_STATUS_ACCEPTED = 1;
+  // Already stored earlier (replay). Delete from the outbox.
+  EVENT_RESULT_STATUS_DUPLICATE = 2;
+  // Permanently invalid (e.g. unknown employee_id). Delete and log locally.
+  EVENT_RESULT_STATUS_REJECTED = 3;
+  // Temporary failure. Keep and retry with backoff.
+  EVENT_RESULT_STATUS_RETRY = 4;
+}
