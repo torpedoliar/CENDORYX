@@ -53,6 +53,7 @@ func main() {
 			opts.Taxonomy = reader
 			opts.Alerts = reader
 			opts.Audit = reader
+			opts.Commands = reader
 			slog.Info("authenticated API enabled; the only write is acknowledging alerts",
 				"session_hours", cfg.SessionTTL.Hours(),
 				"login_max_attempts", cfg.LoginMaxAttempts,
