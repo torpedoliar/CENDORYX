@@ -10,6 +10,8 @@ import { deviceById, groupById, operatorById, policyById, siteById, sites, type 
 import { fmtAgo, fmtDate, fmtDateTime, fmtNum, fmtTime } from '../../lib/format'
 import { usePrefs } from '../../lib/prefs'
 import { useToast } from '../../app/toast'
+import { resolveApiBase } from '../../lib/api'
+import { LiveAuditPanel } from './LiveAuditPanel'
 
 const COLS = 'grid-cols-[106px_minmax(0,1.1fr)_minmax(120px,1.25fr)_minmax(0,1.05fr)_minmax(0,.8fr)_96px_112px]'
 const LED_TONE: Record<AuditResult, 'online' | 'warning' | 'danger'> = { success: 'online', denied: 'warning', failed: 'danger' }
@@ -67,8 +69,16 @@ export function AuditLogPage() {
   const [site, setSite] = useState<SiteId | 'all'>('all')
   const [range, setRange] = useState<AuditRange>('d30')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const apiBase = useMemo(resolveApiBase, [])
+  const [source, setSource] = useState<'sample' | 'live'>(apiBase ? 'live' : 'sample')
 
   const mock = () => toast({ tone: 'info', title: t('audit.mockAction') })
+  const headerActions = <>
+    <Segmented label={t('live.toggle')} value={source} onChange={setSource}
+      options={[{ value: 'sample', label: t('live.sample') }, { value: 'live', label: t('live.live') }]} />
+    <Button onClick={mock}><ShieldCheck aria-hidden className="size-4" />{t('audit.integrity.verify')}</Button>
+    <Button variant="primary" onClick={mock}><Download aria-hidden className="size-4" />{t('audit.export')}</Button>
+  </>
 
   // Searchable text per record, rebuilt only when the language changes.
   const haystack = useMemo(() => {
@@ -120,15 +130,23 @@ export function AuditLogPage() {
     virt.scrollToIndex(next, { align: 'auto' })
   }
 
+  if (source === 'live') {
+    return (
+      <div className="flex h-full flex-col">
+        <PageHeader title={t('audit.title')} subtitle={t('audit.subtitle')} actions={headerActions} />
+        {apiBase
+          ? <LiveAuditPanel base={apiBase} />
+          : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+      </div>
+    )
+  }
+
   return (
     <div className="flex h-full flex-col">
       <PageHeader
         title={t('audit.title')}
         subtitle={t('audit.subtitle')}
-        actions={<>
-          <Button onClick={mock}><ShieldCheck aria-hidden className="size-4" />{t('audit.integrity.verify')}</Button>
-          <Button variant="primary" onClick={mock}><Download aria-hidden className="size-4" />{t('audit.export')}</Button>
-        </>}
+        actions={headerActions}
       />
 
       {/* 1 · integrity banner */}

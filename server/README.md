@@ -16,6 +16,7 @@ The Go process exposes **operational endpoints**, an optional **authenticated re
 | `GET /v1/alerts?status=` | cookie | The tenant's alerts, newest first; optional `open`/`acknowledged`/`resolved` filter. |
 | `GET /v1/alerts/{id}` | cookie | One alert. |
 | `POST /v1/alerts/{id}/acknowledge` | cookie | The first write: `open` → `acknowledged`, idempotent, `409` once resolved. Guarded by the origin check (ADR 0024). |
+| `GET /v1/audit-events` | cookie | The tenant's audit trail, newest first; `audit.read` (owner/admin only); paginated. |
 | `GET /v1/devices` | demo | Only in demo mode (below): unauthenticated, loopback, tenant from config. |
 
 ## Authenticated read API (preferred)
@@ -41,7 +42,7 @@ go run ./cmd/cendoryx
 
 Sign in with password + TOTP (`go run ./cmd/totp -secret <BASE32>` prints the current code for development). The response sets an `HttpOnly`, `SameSite=Strict` session cookie; `GET /v1/devices` then uses the **session's** tenant. `POST /v1/auth/logout` revokes it.
 
-`/v1/tenant`, `/v1/sites` and `/v1/groups` resolve the names behind device ids; all three take the tenant from the session and require `devices.read`. `/v1/alerts` reads require `alerts.read` and acknowledging requires `alerts.acknowledge`; the write also passes the origin guard, and the runtime role holds `SELECT, UPDATE` on `alert` only. Each acknowledge records an immutable row in `audit_event` in the same transaction, written as the session's admin; the role holds `INSERT` only on that table, so past events cannot be read or altered through the API (ADR 0025). The dashboard signs in through the same endpoints (`web/README.md`). Because the cookie is `SameSite=Strict`, the dashboard and the API must be **same-site**: use `localhost` on both sides in development, and one registrable domain (e.g. `app.example.com` + `api.example.com`) in production.
+`/v1/tenant`, `/v1/sites` and `/v1/groups` resolve the names behind device ids; all three take the tenant from the session and require `devices.read`. `/v1/alerts` reads require `alerts.read` and acknowledging requires `alerts.acknowledge`; the write also passes the origin guard, and the runtime role holds `SELECT, UPDATE` on `alert` only. Each acknowledge records an immutable row in `audit_event` in the same transaction, written as the session's admin; the role holds `SELECT, INSERT` on that table but no `UPDATE`/`DELETE`, so past events can be read (RLS-scoped to the tenant) and never altered (ADR 0025, ADR 0026). The dashboard signs in through the same endpoints (`web/README.md`). Because the cookie is `SameSite=Strict`, the dashboard and the API must be **same-site**: use `localhost` on both sides in development, and one registrable domain (e.g. `app.example.com` + `api.example.com`) in production.
 
 An address is normalised in exactly one place: `auth.NormalizeEmail` trims and lowercases, the lookup then compares it **exactly**, and migration 0004 rejects any stored row that is not already lowercase ASCII. One rule instead of two implementations of "lowercase" that can drift (ADR 0021).
 
@@ -81,7 +82,7 @@ SELECT occurred_at, actor_type, actor_identifier, action, details
   FROM audit_event ORDER BY occurred_at DESC LIMIT 50;
 ```
 
-The runtime role cannot read it at all (it holds `INSERT` only), which is the point: a compromise of the app cannot read or rewrite its own trail ([ADR 0025](../docs/decisions/0025-admin-audit-trail.md)).
+The runtime role holds `SELECT, INSERT` but no `UPDATE`/`DELETE`, so a compromise of the app could *read* this tenant's trail but never rewrite or erase it. Reading through the API is gated on `audit.read` (owner/admin only) and always RLS-scoped to the session tenant ([ADR 0025](../docs/decisions/0025-admin-audit-trail.md), [ADR 0026](../docs/decisions/0026-audit-read-endpoint.md)).
 
 ## Admin recovery (offline)
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -42,4 +43,74 @@ func recordAudit(ctx context.Context, tx pgx.Tx, tenantID string, deviceID *stri
 		VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, $5, $6::jsonb)`,
 		tenantID, deviceID, actor.Kind, actor.Identifier, action, string(raw))
 	return err
+}
+
+// AuditEvent is one immutable record of an administrative action.
+type AuditEvent struct {
+	ID              string
+	TenantID        string
+	DeviceID        *string
+	ActorType       string
+	ActorIdentifier string
+	Action          string
+	Details         map[string]any
+	OccurredAt      time.Time
+}
+
+// AuditPage carries one page plus an opaque next token.
+type AuditPage struct {
+	Events    []AuditEvent
+	NextToken string
+}
+
+// AuditStore is the narrow read interface for the audit trail. Writes happen inside the
+// mutation they describe (recordAudit), never through a separate call.
+type AuditStore interface {
+	ListAuditEvents(ctx context.Context, tenantID string, pageSize int, pageToken string) (AuditPage, error)
+}
+
+const auditColumns = `id::text, tenant_id::text, device_id::text, actor_type, actor_identifier, action, details, occurred_at`
+
+// ListAuditEvents pages the trail newest first. RLS pins it to the session tenant, so a
+// request can never widen the view; the composite index (tenant_id, occurred_at DESC) serves
+// the predicate RLS injects.
+func (p *PG) ListAuditEvents(ctx context.Context, tenantID string, pageSize int, pageToken string) (AuditPage, error) {
+	offset, err := decodeToken(pageToken)
+	if err != nil {
+		return AuditPage{}, err
+	}
+	out := AuditPage{Events: make([]AuditEvent, 0, pageSize)}
+	err = p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT `+auditColumns+`
+		  FROM audit_event
+		 ORDER BY occurred_at DESC, id DESC
+		 LIMIT $1 OFFSET $2`, pageSize+1, offset)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var e AuditEvent
+			var raw []byte
+			if err := rows.Scan(&e.ID, &e.TenantID, &e.DeviceID, &e.ActorType, &e.ActorIdentifier, &e.Action, &raw, &e.OccurredAt); err != nil {
+				return err
+			}
+			e.Details = map[string]any{}
+			if len(raw) > 0 {
+				if err := json.Unmarshal(raw, &e.Details); err != nil {
+					return fmt.Errorf("decode audit details: %w", err)
+				}
+			}
+			out.Events = append(out.Events, e)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return AuditPage{}, err
+	}
+	if len(out.Events) > pageSize {
+		out.Events = out.Events[:pageSize]
+		out.NextToken = encodeToken(offset + pageSize)
+	}
+	return out, nil
 }

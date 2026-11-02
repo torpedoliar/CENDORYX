@@ -96,9 +96,12 @@ func TestAlertLifecycleAndIsolation(t *testing.T) {
 	if got := auditCount(); got != 1 {
 		t.Fatalf("audit rows after idempotent re-ack = %d, want still 1 (no duplicate trace)", got)
 	}
-	// Append-only: the runtime role must not even be able to read the log it writes.
-	if _, err := pApp.pool.Exec(ctx, "SELECT count(*) FROM audit_event"); err == nil {
-		t.Fatal("the runtime role can read audit_event; it should hold INSERT only")
+	// Append-only: reading is now allowed (RLS-scoped, ADR 0026), but rewriting history is not.
+	if _, err := pApp.pool.Exec(ctx, "UPDATE audit_event SET action = action"); err == nil {
+		t.Fatal("the runtime role can update audit_event; append-only requires UPDATE to be denied")
+	}
+	if _, err := pApp.pool.Exec(ctx, "DELETE FROM audit_event"); err == nil {
+		t.Fatal("the runtime role can delete audit_event; append-only requires DELETE to be denied")
 	}
 	_, _ = pMig.pool.Exec(ctx, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
 

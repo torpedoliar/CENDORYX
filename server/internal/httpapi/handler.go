@@ -53,6 +53,7 @@ type Options struct {
 	Taxonomy store.TaxonomyReader
 	// Alerts backs the read and acknowledge endpoints. Mounted only with Auth.
 	Alerts store.AlertStore
+	Audit  store.AuditStore
 }
 
 type statusResponse struct {
@@ -150,6 +151,14 @@ func New(opts Options) http.Handler {
 				handleAcknowledgeAlert(w, r, opts, s)
 			}
 		}), opts))
+	}
+	if opts.Audit != nil && opts.Auth != nil {
+		// The audit trail is readable by the roles that own it; RLS still pins the tenant.
+		mux.Handle("GET /v1/audit-events", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+			if canReadAudit(w, s) {
+				handleListAuditEvents(w, r, opts, s.TenantID)
+			}
+		}))
 	}
 	if opts.Taxonomy != nil && opts.Auth != nil {
 		canRead := func(w http.ResponseWriter, s store.Session) bool {

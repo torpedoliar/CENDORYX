@@ -231,5 +231,37 @@ export async function acknowledgeAlert(base: string, id: string): Promise<ApiAle
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiAlert
 }
+export type ApiAuditEvent = {
+  id: string
+  device_id?: string
+  actor_type: string
+  actor_identifier: string
+  action: string
+  details: Record<string, unknown>
+  occurred_at: string
+}
+
+export type ApiAuditPage = {
+  events: ApiAuditEvent[]
+  next_page_token: string
+}
+
+export async function fetchAuditEvents(
+  base: string,
+  opts: { pageToken?: string; signal?: AbortSignal } = {},
+): Promise<ApiAuditPage> {
+  const q = new URLSearchParams()
+  q.set("page_size", "100")
+  if (opts.pageToken) q.set("page_token", opts.pageToken)
+  const res = await fetch(base + "/v1/audit-events?" + q.toString(), {
+    signal: opts.signal,
+    credentials: "include",
+    headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as ApiAuditPage
+  if (!Array.isArray(body.events)) throw new Error("Malformed response")
+  return body
+}
 /** Short stable label for an opaque UUID: first 8 characters. */
 export const shortId = (id: string) => id.slice(0, 8)
