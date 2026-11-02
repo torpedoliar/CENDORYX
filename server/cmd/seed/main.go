@@ -74,7 +74,9 @@ func main() {
 		{"00000000-0000-0000-0000-000000000203", nil, "outdated_agent", "info", "Agent version lagging behind the stable channel", now.Add(-75 * time.Minute)},
 	}
 	for _, a := range alertSeed {
-		if _, err := conn.Exec(ctx, "INSERT INTO alert (id,tenant_id,device_id,type,severity,status,summary,raised_at) VALUES ($1,$2,$3,$4,$5,'open',$6,$7) ON CONFLICT (id) DO NOTHING",
+		// Reset the seed's own alerts to open on every run: the acknowledgement demo and the
+		// reproducible e2e need an open alert, and a dev database should always showcase that.
+		if _, err := conn.Exec(ctx, "INSERT INTO alert (id,tenant_id,device_id,type,severity,status,summary,raised_at) VALUES ($1,$2,$3,$4,$5,'open',$6,$7) ON CONFLICT (id) DO UPDATE SET status = 'open', acknowledged_at = NULL, resolved_at = NULL",
 			a.id, tenantID, a.deviceID, a.typ, a.sev, a.summary, a.raised); err != nil {
 			log.Fatalf("alert: %v", err)
 		}
