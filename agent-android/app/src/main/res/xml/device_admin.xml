@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only policies the MVP commands need (lock, wipe). Device Owner itself grants the rest. -->
+<device-admin>
+    <uses-policies>
+        <force-lock />
+        <wipe-data />
+        <reset-password />
+        <limit-password />
+        <watch-login />
+        <disable-camera />
+    </uses-policies>
+</device-admin>

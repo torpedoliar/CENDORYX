@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cendoryx Agent</string>
+    <string name="admin_description">Mengelola perangkat ini atas nama organisasi Anda (Cendoryx MDM).</string>
+    <string name="channel_name">Status agent</string>
+    <string name="notif_title">Cendoryx Agent aktif</string>
+    <string name="notif_text">Perangkat ini dikelola oleh organisasi Anda.</string>
+    <string name="status_title">Status agent</string>
+    <string name="status_device_owner">Device Owner: %1$s</string>
+    <string name="status_server">Server: %1$s</string>
+    <string name="status_token">Token pendaftaran: %1$s</string>
+    <string name="status_enrollment">Pendaftaran: %1$s</string>
+    <string name="status_service">Layanan heartbeat: %1$s</string>
+    <string name="yes">ya</string>
+    <string name="no">tidak</string>
+    <string name="not_configured">belum dikonfigurasi</string>
+    <string name="absent">tidak ada</string>
+    <string name="running">berjalan</string>
+    <string name="stopped">berhenti</string>
+    <string name="start_service">Mulai layanan</string>
+</resources>
