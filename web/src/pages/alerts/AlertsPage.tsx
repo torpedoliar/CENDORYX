@@ -2,11 +2,13 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { BellRing, Check, ChevronRight, Clock3, RotateCcw, Search, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
+import { AssetTag, Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
 import { FilterSelect, PageHeader } from '../../components/ui2'
 import { devices, siteById, sites, type Device, type Issue, type SiteId } from '../../mock/data'
 import { fmtAgo, fmtDateTime, fmtNum } from '../../lib/format'
 import { useToast } from '../../app/toast'
+import { resolveApiBase } from '../../lib/api'
+import { LiveAlertsPanel } from './LiveAlertsPanel'
 
 type AlertType = Issue | 'offline'
 type AlertStatus = 'open' | 'acknowledged' | 'snoozed'
@@ -42,6 +44,9 @@ export function AlertsPage() {
   const [actions, setActions] = useState<Record<string, LocalAction>>({})
   const [now, setNow] = useState(() => Date.now())
   const [page, setPage] = useState(1)
+  const apiBase = useMemo(resolveApiBase, [])
+  const [source, setSource] = useState<'sample' | 'live'>(apiBase ? 'live' : 'sample')
+  const headerActions = <Segmented label={t('live.toggle')} value={source} onChange={setSource} options={[{ value: 'sample', label: t('live.sample') }, { value: 'live', label: t('live.live') }]} />
 
   useEffect(() => {
     const interval = window.setInterval(() => setNow(Date.now()), 60_000)
@@ -82,9 +87,20 @@ export function AlertsPage() {
   const clearFilters = () => { setQuery(''); setStatus('all'); setSite('all'); setType('all'); setPage(1) }
   const hasFilters = query !== '' || status !== 'all' || site !== 'all' || type !== 'all'
 
+  if (source === 'live') {
+    return (
+      <div className="pb-8">
+        <PageHeader title={t('alerts.title')} subtitle={t('live.subtitle')} actions={headerActions} />
+        {apiBase
+          ? <LiveAlertsPanel base={apiBase} />
+          : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+      </div>
+    )
+  }
+
   return (
     <div className="pb-8">
-      <PageHeader title={t('alerts.title')} subtitle={t('alerts.subtitle')} />
+      <PageHeader title={t('alerts.title')} subtitle={t('alerts.subtitle')} actions={headerActions} />
       <div className="mx-6 mb-4 flex items-start gap-3 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink" role="note">
         <BellRing aria-hidden className="mt-0.5 size-4 shrink-0" />
         <span><strong>{t('alerts.mockLabel')}</strong> {t('alerts.localOnly')}</span>

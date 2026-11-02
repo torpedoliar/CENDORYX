@@ -195,6 +195,13 @@ export const id: Shape<typeof en> = {
     "emptyHint": "Coba kata kunci, lokasi, status, atau jenis lain.",
     "openDevice": "Buka detail {{id}}",
     "acknowledge": "Konfirmasi",
+    "acknowledging": "Mengonfirmasi…",
+    "acked": "Peringatan dikonfirmasi",
+    "ackError": "Gagal mengonfirmasi peringatan.",
+    "alreadyResolved": "Peringatan ini sudah terselesaikan.",
+    "liveError": "Tidak bisa memuat peringatan dari API.",
+    "liveEmpty": "Tidak ada peringatan di server untuk filter ini.",
+    "openCount": "{{n}} peringatan terbuka",
     "snooze": "Tunda…",
     "unsnooze": "Batalkan tunda",
     "reopen": "Buka kembali",
@@ -208,7 +215,8 @@ export const id: Shape<typeof en> = {
     "status": {
       "open": "Terbuka",
       "acknowledged": "Dikonfirmasi",
-      "snoozed": "Ditunda"
+      "snoozed": "Ditunda",
+      "resolved": "Terselesaikan"
     },
     "action": {
       "acknowledged": "Dikonfirmasi secara lokal",

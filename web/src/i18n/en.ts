@@ -192,6 +192,13 @@ export const en = {
     "emptyHint": "Try another search, site, status or type.",
     "openDevice": "Open details for {{id}}",
     "acknowledge": "Acknowledge",
+    "acknowledging": "Acknowledging…",
+    "acked": "Alert acknowledged",
+    "ackError": "Could not acknowledge the alert.",
+    "alreadyResolved": "This alert is already resolved.",
+    "liveError": "Cannot load alerts from the API.",
+    "liveEmpty": "No alerts on the server for this filter.",
+    "openCount": "{{n}} open alerts",
     "snooze": "Snooze…",
     "unsnooze": "Unsnooze",
     "reopen": "Reopen",
@@ -205,7 +212,8 @@ export const en = {
     "status": {
       "open": "Open",
       "acknowledged": "Acknowledged",
-      "snoozed": "Snoozed"
+      "snoozed": "Snoozed",
+      "resolved": "Resolved"
     },
     "action": {
       "acknowledged": "Acknowledged locally",

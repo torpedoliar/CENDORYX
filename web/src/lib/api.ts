@@ -186,5 +186,50 @@ export async function fetchGroups(base: string, signal?: AbortSignal): Promise<{
   if (!Array.isArray(body.groups)) throw new Error("Malformed response")
   return body
 }
+export type ApiAlert = {
+  id: string
+  tenant_id?: string
+  device_id?: string
+  type: string
+  severity: "info" | "warning" | "critical"
+  status: "open" | "acknowledged" | "resolved"
+  summary: string
+  raised_at: string
+  acknowledged_at?: string
+  resolved_at?: string
+}
+
+export type ApiAlertsPage = {
+  alerts: ApiAlert[]
+  next_page_token: string
+}
+
+export async function fetchAlerts(
+  base: string,
+  opts: { status?: string; signal?: AbortSignal } = {},
+): Promise<ApiAlert[]> {
+  const q = new URLSearchParams()
+  q.set("page_size", "100") // one screen: more than 100 keeps only the newest page
+  if (opts.status) q.set("status", opts.status)
+  const res = await fetch(base + "/v1/alerts?" + q.toString(), {
+    signal: opts.signal,
+    credentials: "include",
+    headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as ApiAlertsPage
+  if (!Array.isArray(body.alerts)) throw new Error("Malformed response")
+  return body.alerts
+}
+
+export async function acknowledgeAlert(base: string, id: string): Promise<ApiAlert> {
+  const res = await fetch(base + "/v1/alerts/" + encodeURIComponent(id) + "/acknowledge", {
+    method: "POST",
+    credentials: "include",
+    headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiAlert
+}
 /** Short stable label for an opaque UUID: first 8 characters. */
 export const shortId = (id: string) => id.slice(0, 8)

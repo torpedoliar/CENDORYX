@@ -1,0 +1,135 @@
+import { useCallback, useEffect, useState } from 'react'
+import { BellRing, Check, RefreshCw, ServerCog } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
+import { acknowledgeAlert, ApiError, fetchAlerts, shortId, type ApiAlert } from '../../lib/api'
+import { fmtAgo, fmtDateTime, fmtNum } from '../../lib/format'
+import { useToast } from '../../app/toast'
+
+type State =
+  | { k: 'loading' }
+  | { k: 'error'; message: string }
+  | { k: 'ready'; alerts: ApiAlert[] }
+
+const STATUSES = ['open', 'acknowledged', 'resolved'] as const
+
+const severityTone = (severity: ApiAlert['severity']): 'danger' | 'warning' | 'offline' =>
+  severity === 'critical' ? 'danger' : severity === 'warning' ? 'warning' : 'offline'
+
+/**
+ * The real /v1/alerts feed. Acknowledging is the one write: it posts to the server and
+ * re-reads the list. There is no snooze or reopen on the server, so those mock-only
+ * actions do not appear here.
+ */
+export function LiveAlertsPanel({ base }: { base: string }) {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const [status, setStatus] = useState<string>('all')
+  const [state, setState] = useState<State>({ k: 'loading' })
+  const [busy, setBusy] = useState<string | null>(null)
+
+  const load = useCallback(async (wantStatus: string) => {
+    setState({ k: 'loading' })
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 6000)
+    try {
+      const alerts = await fetchAlerts(base, { status: wantStatus === 'all' ? undefined : wantStatus, signal: controller.signal })
+      setState({ k: 'ready', alerts })
+    } catch (e) {
+      const message = e instanceof ApiError ? e.message : t('alerts.liveError')
+      setState({ k: 'error', message })
+    } finally {
+      clearTimeout(timer)
+    }
+  }, [base, t])
+
+  useEffect(() => { void load(status) }, [load, status])
+
+  const acknowledge = async (id: string) => {
+    setBusy(id)
+    try {
+      await acknowledgeAlert(base, id)
+      toast({ tone: 'ok', title: t('alerts.acked') })
+      await load(status)
+    } catch (e) {
+      const message = e instanceof ApiError && e.status === 409 ? t('alerts.alreadyResolved') : t('alerts.ackError')
+      toast({ tone: 'info', title: message })
+      if (e instanceof ApiError && e.status === 409) await load(status)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const alerts = state.k === 'ready' ? state.alerts : []
+  const openCount = alerts.filter((a) => a.status === 'open').length
+
+  return (
+    <Card className="mx-6 mb-4 overflow-hidden">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
+        <ServerCog className="size-4 text-ink-3" aria-hidden />
+        <MechLabel>{t('alerts.queue')}</MechLabel>
+        <Badge tone="ok">{t('live.authenticated')}</Badge>
+        <span className="font-mono text-[12px] text-ink-3">{base}</span>
+        <div className="ml-auto flex items-center gap-1.5">
+          {STATUSES.map((s) => {
+            const on = status === s
+            return (
+              <button key={s} onClick={() => setStatus(on ? 'all' : s)} aria-pressed={on}
+                className={cx('rounded-ctl px-2.5 py-1 text-[12px] font-semibold transition-colors', on ? 'bg-graphite text-on-graphite' : 'bg-surface text-ink-2 hover:text-ink')}>
+                {t('alerts.status.' + s)}
+              </button>
+            )
+          })}
+          <Button size="sm" onClick={() => void load(status)} aria-label={t('live.reload')}><RefreshCw className="size-3.5" /></Button>
+        </div>
+      </div>
+
+      <div className="grid gap-3 p-5 sm:grid-cols-3">
+        {STATUSES.map((s) => (
+          <div key={s} className="rounded-ctl border border-line bg-surface px-4 py-3">
+            <Led tone={s === 'open' ? 'danger' : s === 'acknowledged' ? 'info' : 'offline'} size={8} label={t('alerts.status.' + s)} />
+            <span className="mt-1 block text-[13px] text-ink-2">{t('alerts.status.' + s)}</span>
+            <span className="font-display text-[26px] font-semibold tnum">{fmtNum(alerts.filter((a) => a.status === s).length)}</span>
+          </div>
+        ))}
+      </div>
+
+      {state.k === 'loading' && <div className="space-y-2 p-5" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-10 animate-pulse rounded-ctl bg-sunken" />)}</div>}
+      {state.k === 'error' && (
+        <div className="flex items-start gap-2 p-5 text-[13px] text-danger" role="alert">
+          <BellRing className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>{t('alerts.liveError')} <span className="font-mono">{state.message}</span></span>
+        </div>
+      )}
+      {state.k === 'ready' && alerts.length === 0 && (
+        <div className="p-10 text-center text-[13px] text-ink-3">{t('alerts.liveEmpty')}</div>
+      )}
+      {state.k === 'ready' && alerts.length > 0 && (
+        <div className="divide-y divide-line">
+          {alerts.map((a) => (
+            <div key={a.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5">
+              <Led tone={severityTone(a.severity)} size={9} label={a.severity} />
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[14px] font-semibold">{t('alerts.type.' + a.type, { defaultValue: a.type })}</span>
+                  <Badge tone={a.status === 'open' ? 'warn' : a.status === 'acknowledged' ? 'ok' : 'neutral'}>{t('alerts.status.' + a.status)}</Badge>
+                </div>
+                {a.summary && <div className="mt-0.5 text-[13px] text-ink-2">{a.summary}</div>}
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
+                  {a.device_id && <span className="font-mono" title={a.device_id}>{shortId(a.device_id)}</span>}
+                  <time dateTime={a.raised_at} title={fmtDateTime(Date.parse(a.raised_at))}>{fmtAgo(Date.parse(a.raised_at))}</time>
+                </div>
+              </div>
+              {a.status === 'open' && (
+                <Button size="sm" disabled={busy === a.id} onClick={() => void acknowledge(a.id)}>
+                  <Check className="size-3.5" />{busy === a.id ? t('alerts.acknowledging') : t('alerts.acknowledge')}
+                </Button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      {state.k === 'ready' && <div className="border-t border-line px-5 py-2.5 text-[12px] text-ink-3"><span className="font-mono">{t('alerts.openCount', { n: fmtNum(openCount) })}</span></div>}
+    </Card>
+  )
+}
