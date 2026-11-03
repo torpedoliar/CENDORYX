@@ -261,6 +261,9 @@ jobs:
           cache: pnpm
           cache-dependency-path: web/pnpm-lock.yaml
       - name: Apply migrations, runtime role, fixtures
+        env:
+          # The seed must run as the schema owner (the app role is least-privilege on purpose).
+          CENDORYX_DATABASE_URL: postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable
         run: |
           set -euo pipefail
           export LC_ALL=C
