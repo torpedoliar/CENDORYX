@@ -50,6 +50,9 @@ dependencies {
     // (ADR 0035). It is the agent's only runtime dependency: HTTP stays on
     // HttpURLConnection and JSON on core/Json.kt, so the core remains JVM-testable.
     implementation("androidx.work:work-runtime-ktx:2.9.1")
+    // BouncyCastle for PKCS#10 CSR structure (ADR 0032 §2). The key lives in Android
+    // Keystore; BC only assembles/parses the request, it never sees a real secret.
+    implementation("org.bouncycastle:bcpkix-jdk15on:1.70")
 
     testImplementation("junit:junit:4.13.2")
 }
