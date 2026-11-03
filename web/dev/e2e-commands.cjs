@@ -86,9 +86,9 @@ const check = (label, actual, expected) => {
   // Dispatch a message through the UI. The first POST is aborted by the route above.
   // B: the live detail uses the single-device endpoint, and the summary widget is tenant-wide.
   await page.getByText('Live device detail', { exact: true }).waitFor({ timeout: 20000 });
-  await page.getByText('Policy version seen', { exact: false }).waitFor({ timeout: 20000 });
+  await page.getByText('Policy seen', { exact: false }).waitFor({ timeout: 20000 });
   await page.getByText('Total', { exact: true }).first().waitFor({ timeout: 20000 });
-  check('single-device policy-version field is shown', await page.getByText('Policy version seen', { exact: false }).count() >= 1, true);
+  check('single-device policy-version field is shown', await page.getByText('Policy seen', { exact: false }).count() >= 1, true);
   check('tenant-wide command summary is shown', await page.getByText('Total', { exact: true }).count() >= 1, true);
 
   await page.getByRole('button', { name: 'Send message' }).click();
