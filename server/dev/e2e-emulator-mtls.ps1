@@ -209,6 +209,10 @@ try {
           Check 'doorbell picked the command up within a minute' ($status -eq 'succeeded' -and $elapsed -lt 60) True
           $disp1 = (Psql "SELECT count(*) FROM device_event WHERE device_id='$deviceId' AND kind='policy_applied'").Trim()
           Check 'policy_applied event stored exactly once' ($disp1 -eq [Math]::Max([int]$disp0, 1)) True
+          # The FIRST outbox event carries sequence 0; the watermark must start at -1 or it
+          # is refused as out_of_order forever (off-by-one fixed 2026-11-04).
+          $enrolledEv = (Psql "SELECT count(*) FROM device_event WHERE device_id='$deviceId' AND kind='agent_lifecycle' AND payload->>'event'='enrolled'").Trim()
+          Check 'enrolled event stored (sequence 0 accepted)' $enrolledEv '1'
           # Kiosk single-app hold (ADR 0041 + agent-v1 kiosk UX): a single-package allowlist
           # pins the user into that app; clearing it releases the hold again.
           $pkg = (& $adb -s $Serial shell pm list packages 2>$null | Select-String 'id.cendoryx.agent' | ForEach-Object { ($_ -replace 'package:', '').Trim() } | Select-Object -First 1)

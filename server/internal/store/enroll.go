@@ -137,6 +137,13 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 		if _, err := tx.Exec(ctx, "UPDATE device_credential SET revoked_at = $2 WHERE device_id = $1 AND revoked_at IS NULL", existingID, now); err != nil {
 			return EnrolledDevice{}, fmt.Errorf("revoke previous credential: %w", err)
 		}
+		// A re-enrolled handset may have been reinstalled: its outbox sequence counter starts
+		// again at 0 while this device row's watermark survives. Reset the watermark so new
+		// events are not refused as out_of_order forever; replay safety comes from the
+		// per-event client_event_id unique key, never from the sequence.
+		if _, err := tx.Exec(ctx, "UPDATE device SET event_seq = -1 WHERE id = $1", existingID); err != nil {
+			return EnrolledDevice{}, fmt.Errorf("reset event watermark: %w", err)
+		}
 		until := now.Add(credentialTTL)
 		if _, err := tx.Exec(ctx, `INSERT INTO device_credential (id, tenant_id, device_id, kind, secret_hash, created_at, expires_at)
 			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'bearer', $3, $4, $5)`, tok.TenantID, existingID, sum, now, until); err != nil {

@@ -18,11 +18,17 @@ type SignalHub struct {
 	mu        sync.Mutex
 	device    map[string][]chan struct{}
 	group     map[string][]chan struct{}
+	inflight  map[string]int // held requests per device key
 	closed    bool
 	done      chan struct{}
 	ready     chan struct{} // closed once the first LISTEN is live
 	listenURL string
 }
+
+// maxHoldsPerDevice bounds concurrent long-polls of ONE device. A device needs exactly one
+// hold; more than a couple in flight is either a bug or an attempt to exhaust the server's
+// goroutines/memory, so extra requests are answered immediately instead of held.
+const maxHoldsPerDevice = 2
 
 // signalNote is the NOTIFY payload both notify helpers send.
 type signalNote struct {
@@ -40,6 +46,7 @@ func NewSignalHub(ctx context.Context, databaseURL string) *SignalHub {
 	hub := &SignalHub{
 		device:    map[string][]chan struct{}{},
 		group:     map[string][]chan struct{}{},
+		inflight:  map[string]int{},
 		done:      make(chan struct{}),
 		ready:     make(chan struct{}),
 		listenURL: databaseURL,
@@ -69,6 +76,11 @@ func (h *SignalHub) register(keys []string) []chan struct{} {
 	if h.closed {
 		return nil
 	}
+	// The count is per DEVICE (keys[0] is always the device key), not per group.
+	if h.inflight[keys[0]] >= maxHoldsPerDevice {
+		return nil
+	}
+	h.inflight[keys[0]]++
 	ch := make(chan struct{}, 1)
 	for _, k := range keys {
 		m := h.device
@@ -83,6 +95,13 @@ func (h *SignalHub) register(keys []string) []chan struct{} {
 func (h *SignalHub) unregister(keys []string, chs []chan struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if len(keys) > 0 {
+		if h.inflight[keys[0]] > 1 {
+			h.inflight[keys[0]]--
+		} else {
+			delete(h.inflight, keys[0])
+		}
+	}
 	for _, k := range keys {
 		m := h.device
 		if len(k) > 0 && k[0] == 'g' {

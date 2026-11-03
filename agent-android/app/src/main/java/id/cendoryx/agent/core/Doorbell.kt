@@ -104,7 +104,9 @@ class EventOutbox(
 
     /**
      * Appends one event with the next sequence number, derived from the file so a crash
-     * between the append and any counter write cannot duplicate or skip a number.
+     * between the append and any counter write cannot duplicate or skip a number. When the
+     * cap forces a drop, ONE `agent_lifecycle` event records how many went (agent-v1 §8:
+     * "catat satu AGENT_LIFECYCLE_KIND_OUTBOX_OVERFLOW dengan jumlahnya").
      */
     fun append(kind: String, payload: Map<String, Any?>, occurredAtEpochMs: Long): OutboxEvent {
         synchronized(lock) {
@@ -117,8 +119,18 @@ class EventOutbox(
                 payload = payload,
                 occurredAtEpochMs = occurredAtEpochMs,
             )
-            val trimmed = trimToLimit(all + event)
+            val (trimmed, dropped) = trimToLimit(all + event)
             writeAll(trimmed)
+            if (dropped > 0) {
+                val overflow = OutboxEvent(
+                    clientEventId = java.util.UUID.randomUUID().toString(),
+                    kind = "agent_lifecycle",
+                    sequence = nextSeq + 1,
+                    payload = mapOf("event" to "outbox_overflow", "count" to dropped),
+                    occurredAtEpochMs = occurredAtEpochMs,
+                )
+                writeAll(fitWithOverflow(trimmed + overflow))
+            }
             return event
         }
     }
@@ -136,13 +148,32 @@ class EventOutbox(
     /**
      * The overflow rule of agent-v1 §8: keep custody-critical events; for now the lowest
      * priority is the lifecycle telemetry, so the oldest lifecycle event goes first.
+     * Returns the kept events plus how many were dropped.
      */
-    private fun trimToLimit(events: List<OutboxEvent>): List<OutboxEvent> {
-        if (events.size <= maxEvents) return events
+    private fun trimToLimit(events: List<OutboxEvent>): Pair<List<OutboxEvent>, Int> {
+        if (events.size <= maxEvents) return events to 0
         val overflow = events.size - maxEvents
         val lifecycle = events.filter { it.kind != "policy_applied" }.sortedBy { it.sequence }
         if (lifecycle.isNotEmpty()) {
             val drop = lifecycle.take(overflow).map { it.clientEventId }.toSet()
+            val kept = events.filter { it.clientEventId !in drop }
+            if (kept.size <= maxEvents) return kept to overflow
+            return kept.takeLast(maxEvents) to (events.size - maxEvents)
+        }
+        return events.sortedBy { it.sequence }.takeLast(maxEvents) to overflow
+    }
+
+    /**
+     * Adding the overflow note may itself push the list over the cap; drop the oldest
+     * lifecycle first (never the note we just wrote), then the oldest event, once.
+     */
+    private fun fitWithOverflow(events: List<OutboxEvent>): List<OutboxEvent> {
+        if (events.size <= maxEvents) return events
+        val overflow = events.size - maxEvents
+        val droppable = events.filter { e -> e.kind != "policy_applied" && e.payload["event"] != "outbox_overflow" }
+            .sortedBy { it.sequence }
+        if (droppable.size >= overflow) {
+            val drop = droppable.take(overflow).map { it.clientEventId }.toSet()
             val kept = events.filter { it.clientEventId !in drop }
             if (kept.size <= maxEvents) return kept
         }

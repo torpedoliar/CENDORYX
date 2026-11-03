@@ -44,15 +44,33 @@ type EventResult struct {
 	Reason        string
 }
 
+// lifecycleEvents is the closed set of lifecycle names the server accepts. A name outside
+// it is a REJECT: the outbox is not a place for agent-chosen text to accumulate.
+var lifecycleEvents = map[string]bool{
+	"enrolled": true, "rekeyed": true, "outbox_overflow": true, "started": true,
+}
+
 // validateAgentEvent applies the per-kind whitelist. Anything outside the whitelist is a
 // REJECT, never a best-effort partial store: the server never stores shapes it has not
-// defined (same discipline as the heartbeat apply detail, ADR 0041).
-func validateAgentEvent(e AgentEvent) (json.RawMessage, string) {
+// defined (same discipline as the heartbeat apply detail, ADR 0041). Both kinds are
+// re-encoded from whitelisted fields, so an extra key an agent adds never lands in jsonb.
+func validateAgentEvent(e AgentEvent, now time.Time) (json.RawMessage, string) {
 	if !ids.IsUUID(e.ClientEventID) {
 		return nil, "client_event_id must be a UUID"
 	}
 	if e.Sequence < 0 {
 		return nil, "sequence must be >= 0"
+	}
+	if len(e.Payload) > maxEventPayload {
+		return nil, "payload exceeds the per-event limit"
+	}
+	// A device clock that is far in the future would poison every ordering that trusts
+	// occurred_at; telemetry older than the agent's own 30-day outbox cap is refused too.
+	// Late custody uploads are accepted by design (they are marked late), so the past bound
+	// is generous.
+	if e.OccurredAt.IsZero() || e.OccurredAt.After(now.Add(time.Hour)) ||
+		e.OccurredAt.Before(now.Add(-31*24*time.Hour)) {
+		return nil, "occurred_at is outside the accepted window"
 	}
 	var raw map[string]any
 	if err := json.Unmarshal(e.Payload, &raw); err != nil || raw == nil {
@@ -68,21 +86,22 @@ func validateAgentEvent(e AgentEvent) (json.RawMessage, string) {
 		if !ok || (state != "applied" && state != "partial") {
 			return nil, "policy_applied requires state applied|partial"
 		}
-		return json.RawMessage(e.Payload), ""
+		out, err := json.Marshal(map[string]any{"version": int64(version), "state": state})
+		if err != nil {
+			return nil, "payload encoding failed"
+		}
+		return out, ""
 	case "agent_lifecycle":
 		event, ok := raw["event"].(string)
-		if !ok || len(event) == 0 || len(event) > 32 {
-			return nil, "agent_lifecycle requires an event name of 1..32 characters"
+		if !ok || !lifecycleEvents[event] {
+			return nil, "agent_lifecycle requires a known event name"
 		}
+		clean := map[string]any{"event": event}
 		if count, ok := raw["count"]; ok && count != nil {
 			c, ok := count.(float64)
 			if !ok || c < 1 || c != float64(int64(c)) {
 				return nil, "agent_lifecycle count must be a positive integer"
 			}
-		}
-		// Normalise: keep only the whitelisted keys, so nothing the agent adds slips in.
-		clean := map[string]any{"event": event}
-		if c, ok := raw["count"].(float64); ok {
 			clean["count"] = int64(c)
 		}
 		out, err := json.Marshal(clean)
@@ -109,7 +128,8 @@ func (p *PG) UploadEvents(ctx context.Context, tenantID, deviceID string, events
 	}
 	results := make([]EventResult, 0, len(events))
 	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
-		// Serialize concurrent uploads of one device on its event_seq row.
+		// Serialize concurrent uploads of one device on its event_seq row. The watermark
+		// starts at -1 (migration 0018) because sequence 0 is a valid first event.
 		var lastSeq int64
 		if err := tx.QueryRow(ctx, "SELECT event_seq FROM device WHERE id = $1 FOR UPDATE", ids.Normalize(deviceID)).Scan(&lastSeq); err != nil {
 			if errors.Is(err, pgxErrNoRows) {
@@ -120,7 +140,7 @@ func (p *PG) UploadEvents(ctx context.Context, tenantID, deviceID string, events
 		results = results[:0]
 		for _, e := range events {
 			res := EventResult{ClientEventID: e.ClientEventID, Disposition: EventRetry}
-			payload, why := validateAgentEvent(e)
+			payload, why := validateAgentEvent(e, now)
 			if why != "" {
 				res.Disposition = EventRejected
 				res.Reason = why

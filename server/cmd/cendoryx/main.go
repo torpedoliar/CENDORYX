@@ -87,9 +87,11 @@ func main() {
 		}
 		opts.AttestationRoots = pool
 	}
-	// Google's attestation status list (ADR 0032 §1): a local snapshot is authoritative for
-	// offline/on-prem; a URL is fetched once at startup. A failed fetch only means the check
-	// is skipped this run (warn in the log) — the list must never wedge enrollment.
+	// Google's attestation status list (ADR 0032 §1, ADR 0045): a local snapshot is
+	// authoritative for offline/on-prem; a URL is fetched at startup and then refreshed in
+	// the background. A failed fetch keeps whatever list is already in force and only logs —
+	// the check must never wedge enrollment.
+	var statusCache *attestation.StatusCache
 	switch {
 	case cfg.AttestationStatusFile != "":
 		data, err := os.ReadFile(cfg.AttestationStatusFile)
@@ -102,26 +104,33 @@ func main() {
 			slog.Error("cannot parse attestation status file", "error", err)
 			os.Exit(2)
 		}
-		opts.AttestationStatus = list
-		opts.AttestationStatusMode = cfg.AttestationStatusMode
+		statusCache = attestation.NewStatusCache(list)
 	case cfg.AttestationStatusURL != "":
+		statusCache = attestation.NewStatusCache(nil)
 		client := &http.Client{Timeout: 15 * time.Second}
 		resp, err := client.Get(cfg.AttestationStatusURL)
 		if err != nil {
-			slog.Warn("cannot fetch the attestation status list; the check is skipped this run", "error", err)
+			slog.Warn("cannot fetch the attestation status list; checking stays off until a refresh lands", "error", err)
 		} else {
 			data, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 			_ = resp.Body.Close()
 			if readErr != nil || resp.StatusCode != http.StatusOK {
-				slog.Warn("attestation status fetch failed; the check is skipped this run", "status", resp.StatusCode)
+				slog.Warn("attestation status fetch failed; checking stays off until a refresh lands", "status", resp.StatusCode)
 			} else if list, err := attestation.LoadRevocationStatus(data); err != nil {
 				slog.Warn("attestation status list unusable", "error", err)
 			} else {
-				opts.AttestationStatus = list
-				opts.AttestationStatusMode = cfg.AttestationStatusMode
+				statusCache.Replace(list)
 				slog.Info("attestation status list loaded", "mode", cfg.AttestationStatusMode, "url", cfg.AttestationStatusURL)
 			}
 		}
+	}
+	opts.AttestationStatus = statusCache
+	opts.AttestationStatusMode = cfg.AttestationStatusMode
+	if statusCache != nil && cfg.AttestationStatusURL != "" && cfg.AttestationStatusRefreshMinutes > 0 {
+		refreshCtx, refreshCancel := context.WithCancel(context.Background())
+		defer refreshCancel()
+		go attestation.StartStatusRefresher(refreshCtx, cfg.AttestationStatusURL,
+			time.Duration(cfg.AttestationStatusRefreshMinutes)*time.Minute, statusCache)
 	}
 	if cfg.AuthEnabled || cfg.DemoReadAPI {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

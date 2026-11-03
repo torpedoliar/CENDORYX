@@ -85,9 +85,10 @@ type Options struct {
 	// Signals fans PostgreSQL NOTIFY notes out to long-poll waiters (ADR 0031). Nil — in
 	// tests or a degraded start — never holds: WaitForSignal answers from the cursor alone.
 	Signals *store.SignalHub
-	// AttestationStatus is Google's revocation status list (ADR 0032 §1). Nil disables the
-	// check; Mode "enforce" refuses a chain whose serial appears on the list, "warn" logs.
-	AttestationStatus     *attestation.RevocationList
+	// AttestationStatus is Google's revocation status list (ADR 0032 §1), refreshed in the
+	// background (ADR 0045). Nil disables the check; Mode "enforce" refuses a chain whose
+	// serial appears on the list, "warn" logs.
+	AttestationStatus     *attestation.StatusCache
 	AttestationStatusMode string
 }
 

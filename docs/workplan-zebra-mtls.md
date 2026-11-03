@@ -56,6 +56,18 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
 - Bukti fisik TC22: `mLockTaskModeState=LOCKED` saat v2 (pin agent) dan `NONE` setelah v3
   (allowlist kosong) — **29 checks, failures 0** pada harness mTLS.
 
+## Status audit pasca-Fase D (2026-11-04): 5 bug + 4 fitur diperbaiki
+- **Bug**: watermark event off-by-one (event pertama `sequence 0` selalu RETRY — event
+  `enrolled` selama ini macet); re-enroll meracuni outbox (watermark direset); batas
+  validasi event tidak ditegakkan (payload/occurred_at/whitelist/normalisasi); long-poll
+  per perangkat tak dibatasi (cap 2); nonce menumpuk + policy DELETE tidak cukup (butuh
+  policy SELECT `expires_at < now()` — RLS membaca baris saat DELETE).
+- **Fitur kurang**: refresh CRL berkala (`CENDORYX_ATTESTATION_STATUS_REFRESH_MINUTES`),
+  event `outbox_overflow` saat trim, sapuan nonce di sweeper, migrasi 0017/0018.
+- Bukti TC22: harness mTLS **30 cek, failures 0**, termasuk
+  `enrolled event stored (sequence 0 accepted) = 1`. Detail keputusan:
+  [ADR 0045](decisions/0045-doorbell-outbox-hardening.md).
+
 ## Fase C — Validasi OEM & cycle hidup
 - Doze/power manager Zebra, FGS `specialUse`, latency (diukur ulang setelah Fase D).
 - Factory reset & enterprise reset; re-enroll otomatis via StageNow.

@@ -99,6 +99,7 @@ Only **failed** attempts spend the per-client quota, and a successful sign-in cl
 | `CENDORYX_DEVICE_CA_CERT` / `CENDORYX_DEVICE_CA_KEY` | empty | Device Issuing CA for signing client certificates (paired). |
 | `CENDORYX_ATTESTATION_ROOTS` | empty | PEM bundle of attestation roots (Google roots in production). When set, `POST /v1/agent/enroll/begin` issues a nonce and an enrollment carrying an attestation chain is verified. |
 - `CENDORYX_ATTESTATION_STATUS_FILE` / `CENDORYX_ATTESTATION_STATUS_URL` / `CENDORYX_ATTESTATION_STATUS_MODE` — daftar status (revoke/suspend) kunci attestation Google; mode `warn` (default) atau `enforce`.
+- `CENDORYX_ATTESTATION_STATUS_REFRESH_MINUTES` — interval refresh daftar status dari URL (default 60, 0 = tanpa refresh berkala).
 
 Still missing before exposing this beyond loopback: notifying the account owner about a lock, session rotation and idle timeout, and a shared throttle store for more than one replica. Recovery and unlock exist, but offline — see below.
 

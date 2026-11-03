@@ -77,4 +77,8 @@ GRANT UPDATE (event_seq) ON public.device TO cendoryx_app;
 -- Device renewal nonces (migration 0016, ADR 0032 §2/§3): issued with tenant context,
 -- consumed under the same narrow hash-GUC discipline as the enrollment nonce.
 GRANT SELECT, INSERT, UPDATE ON public.device_nonce TO cendoryx_app;
+-- Nonce cleanup (migration 0017): the sweeper deletes only EXPIRED nonces, and the
+-- delete policies in the migration enforce that bound even if the query is wrong. Nonces
+-- are operational secrets keyed by hash, not tenant rows, so the grant is not per-tenant.
+GRANT DELETE ON public.enrollment_nonce, public.device_nonce TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;

@@ -62,6 +62,8 @@ type Config struct {
 	AttestationStatusFile string
 	AttestationStatusURL  string
 	AttestationStatusMode string
+	// AttestationStatusRefreshMinutes is how often the URL is re-fetched (0 disables).
+	AttestationStatusRefreshMinutes int
 }
 
 func Load() (Config, error) {
@@ -134,6 +136,7 @@ func Load() (Config, error) {
 	c.AttestationStatusFile = strings.TrimSpace(os.Getenv("CENDORYX_ATTESTATION_STATUS_FILE"))
 	c.AttestationStatusURL = strings.TrimSpace(os.Getenv("CENDORYX_ATTESTATION_STATUS_URL"))
 	c.AttestationStatusMode = strings.TrimSpace(os.Getenv("CENDORYX_ATTESTATION_STATUS_MODE"))
+	c.AttestationStatusRefreshMinutes = 60
 	c.AgentRequireMTLS = os.Getenv("CENDORYX_AGENT_REQUIRE_MTLS") == "1"
 	if c.AgentRequireMTLS && c.DeviceClientCAFile == "" {
 		return Config{}, errors.New("CENDORYX_AGENT_REQUIRE_MTLS requires CENDORYX_DEVICE_CLIENT_CA: mTLS must be verifiable")
@@ -143,6 +146,11 @@ func Load() (Config, error) {
 	default:
 		return Config{}, errors.New("CENDORYX_ATTESTATION_STATUS_MODE must be warn or enforce")
 	}
+	refresh, err := envInt("CENDORYX_ATTESTATION_STATUS_REFRESH_MINUTES", c.AttestationStatusRefreshMinutes, 0, 10080)
+	if err != nil {
+		return Config{}, err
+	}
+	c.AttestationStatusRefreshMinutes = refresh
 
 	maxAttempts, err := envInt("CENDORYX_LOGIN_MAX_ATTEMPTS", c.LoginMaxAttempts, 1, 20)
 	if err != nil {

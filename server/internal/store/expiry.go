@@ -210,6 +210,31 @@ func (p *PG) SweepExpired(ctx context.Context, now time.Time) (int, error) {
 	return total, errors.Join(failures...)
 }
 
+// nonceRetention keeps an expired nonce for a day of slack before the sweeper drops it:
+// clock skew and the server's own ten-minute windows must never race a cleanup.
+const nonceRetention = 24 * time.Hour
+
+// SweepNonces deletes single-use nonces whose window closed more than nonceRetention ago.
+// It is cross-tenant by design: nonces are operational secrets keyed by hash, not tenant
+// rows, and the DELETE policies from migration 0017 bound every deletion to expired rows.
+func (p *PG) SweepNonces(ctx context.Context, now time.Time) (enrollment, device int, err error) {
+	cutoff := now.UTC().Add(-nonceRetention)
+	var errs []error
+	tag, err := p.pool.Exec(ctx, "DELETE FROM enrollment_nonce WHERE expires_at < $1", cutoff)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("sweep enrollment nonces: %w", err))
+	} else {
+		enrollment = int(tag.RowsAffected())
+	}
+	tag, err = p.pool.Exec(ctx, "DELETE FROM device_nonce WHERE expires_at < $1", cutoff)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("sweep device nonces: %w", err))
+	} else {
+		device = int(tag.RowsAffected())
+	}
+	return enrollment, device, errors.Join(errs...)
+}
+
 // RunExpirySweeper is the background job: expire due commands now, then once per interval,
 // until SIGINT/SIGTERM stops the process. Start it with `go` from the server's main. It
 // installs its own signal context so the caller needs no extra plumbing, and it never
@@ -223,11 +248,17 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 	for {
 		sweepCtx, cancel := context.WithTimeout(ctx, expirySweepTimeout)
 		n, err := p.SweepExpired(sweepCtx, time.Now())
+		enrollN, deviceN, nonceErr := p.SweepNonces(sweepCtx, time.Now())
 		cancel()
 		if err != nil {
 			slog.Error("expiry sweep finished with errors", "expired", n, "error", err)
 		} else if n > 0 {
 			slog.Info("expired stale commands", "count", n)
+		}
+		if nonceErr != nil {
+			slog.Error("nonce sweep finished with errors", "error", nonceErr)
+		} else if enrollN+deviceN > 0 {
+			slog.Info("dropped expired nonces", "enrollment", enrollN, "device", deviceN)
 		}
 		select {
 		case <-ctx.Done():

@@ -1,12 +1,16 @@
 package attestation
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"math/big"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -90,5 +94,61 @@ func TestRevocationListAcceptsAnEmptyFile(t *testing.T) {
 	}
 	if _, err := LoadRevocationStatus([]byte(`not json`)); err == nil {
 		t.Fatal("garbage must not parse")
+	}
+}
+
+func TestStatusCacheSwapsListsAndChecksNothingWhenEmpty(t *testing.T) {
+	revoked := statusTestCert(t, "2c8cdddfd5e03bfc")
+	cache := NewStatusCache(nil)
+	if err := cache.Check([]*x509.Certificate{revoked}); err != nil {
+		t.Fatalf("empty cache must pass: %v", err)
+	}
+	list, err := LoadRevocationStatus([]byte(`{"entries":{"2c8cdddfd5e03bfc":{"status":"REVOKED"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache.Replace(list)
+	if err := cache.Check([]*x509.Certificate{revoked}); err == nil {
+		t.Fatal("a revoked serial must fail once the list is in force")
+	}
+	var nilCache *StatusCache
+	if err := nilCache.Check([]*x509.Certificate{revoked}); err != nil {
+		t.Fatalf("nil cache must pass: %v", err)
+	}
+}
+
+func TestStatusRefresherLoadsAndKeepsTheLastGoodList(t *testing.T) {
+	revoked := statusTestCert(t, "2c8cdddfd5e03bfc")
+	var fail atomic.Bool
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		if fail.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_, _ = w.Write([]byte(`{"entries":{"2c8cdddfd5e03bfc":{"status":"REVOKED"}}}`))
+	}))
+	defer srv.Close()
+
+	cache := NewStatusCache(nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go StartStatusRefresher(ctx, srv.URL, 20*time.Millisecond, cache)
+	deadline := time.Now().Add(3 * time.Second)
+	for cache.Current() == nil && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := cache.Check([]*x509.Certificate{revoked}); err == nil {
+		t.Fatal("the refreshed list must be in force")
+	}
+	// A failing refresh keeps the previous list: a network blip must not disable checks.
+	fail.Store(true)
+	time.Sleep(80 * time.Millisecond)
+	if cache.Current() == nil {
+		t.Fatal("a failed refresh must keep the last good list")
+	}
+	if hits.Load() < 2 {
+		t.Fatalf("expected repeated refreshes, got %d", hits.Load())
 	}
 }

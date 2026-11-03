@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -119,6 +120,44 @@ func TestSignalAndEventPipeline(t *testing.T) {
 	if err != nil || results[0].Disposition != EventRejected {
 		t.Fatalf("unknown kind: %+v err=%v", results, err)
 	}
+	// The lifecycle name set is closed: agent-chosen text must not land in jsonb.
+	unknownLifecycle := event("55555555-5555-4555-8555-555555555555", 6, "agent_lifecycle", `{"event":"whatever"}`)
+	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{unknownLifecycle}, now)
+	if err != nil || results[0].Disposition != EventRejected {
+		t.Fatalf("unknown lifecycle: %+v err=%v", results, err)
+	}
+	// Oversized payloads and far-future clocks are refused, never stored.
+	big := event("66666666-6666-4666-8666-666666666666", 6, "policy_applied",
+		`{"version":1,"state":"applied","pad":"`+strings.Repeat("x", maxEventPayload)+`"}`)
+	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{big}, now)
+	if err != nil || results[0].Disposition != EventRejected {
+		t.Fatalf("oversize payload: %+v err=%v", results, err)
+	}
+	future := event("77777777-7777-4777-8777-777777777777", 6, "agent_lifecycle", `{"event":"started"}`)
+	future.OccurredAt = now.Add(48 * time.Hour)
+	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{future}, now)
+	if err != nil || results[0].Disposition != EventRejected {
+		t.Fatalf("future occurred_at: %+v err=%v", results, err)
+	}
+	// A policy_applied with extra keys is normalised, not stored raw.
+	extra := event("88888888-8888-4888-8888-888888888888", 6, "policy_applied", `{"version":3,"state":"applied","note":"free text"}`)
+	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{extra}, now)
+	if err != nil || results[0].Disposition != EventAccepted {
+		t.Fatalf("extra keys: %+v err=%v", results, err)
+	}
+	var normalizedRaw string
+	if err := pMig.pool.QueryRow(context.Background(),
+		`SELECT payload::text FROM device_event WHERE device_id=$1 AND client_event_id=$2`,
+		enrolled.DeviceID, extra.ClientEventID).Scan(&normalizedRaw); err != nil {
+		t.Fatalf("read normalized: %v", err)
+	}
+	var normalized map[string]any
+	if err := json.Unmarshal([]byte(normalizedRaw), &normalized); err != nil {
+		t.Fatalf("parse normalized: %v", err)
+	}
+	if _, ok := normalized["note"]; ok || len(normalized) != 2 {
+		t.Fatalf("payload not normalised: %s", normalizedRaw)
+	}
 	lifecycle := event("44444444-4444-4444-8444-444444444444", 7, "agent_lifecycle", `{"event":"outbox_overflow","count":12}`)
 	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{lifecycle}, now)
 	if err != nil || results[0].Disposition != EventAccepted {
@@ -226,5 +265,165 @@ func TestDeviceNonceLifecycle(t *testing.T) {
 	// Garbage never consumes anything.
 	if err := pApp.ConsumeDeviceNonce(ctx, tenantA, enrolled.DeviceID, "not-a-nonce", now); err == nil {
 		t.Fatal("garbage nonce must fail")
+	}
+}
+
+// A re-enrolled handset may have been reinstalled: its outbox sequence restarts at 0 while
+// the device row (and its watermark) survive. The rotation resets the watermark so the new
+// events are not refused as out_of_order forever; replay safety is the per-event UUID.
+func TestReenrollResetsTheEventWatermark(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const groupA = "00000000-0000-0000-0000-000000000031"
+	suffix := time.Now().UnixNano()
+	serial := fmt.Sprintf("LOOP-%d", suffix)
+	now := time.Now().UTC()
+	actor := AuditActor{Kind: "cli", Identifier: fmt.Sprintf("reenroll-test-%d", suffix)}
+	cleanup := func() {
+		bg := context.Background()
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_event WHERE device_id IN (SELECT id FROM device WHERE serial_number = $1)", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE serial_number = $1", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
+	}
+	cleanup()
+	defer cleanup()
+
+	raw, _, err := newDeviceCredential()
+	if err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	if _, err := pApp.IssueEnrollmentToken(ctx, tenantA, IssueEnrollment{
+		GroupID: groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(raw),
+		ExpiresAt: now.Add(time.Hour), MaxUses: 1,
+	}, now, actor); err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	req := EnrollmentRequest{DeviceKey: fmt.Sprintf("reenroll-%d", suffix), Platform: "android"}
+	first, err := pApp.EnrollDevice(ctx, raw, req, now)
+	if err != nil {
+		t.Fatalf("enroll: %v", err)
+	}
+	// Upload events so the watermark advances well past zero.
+	ev := func(seq int64, id string) AgentEvent {
+		return AgentEvent{ClientEventID: id, Kind: "agent_lifecycle", Sequence: seq,
+			Payload: json.RawMessage(`{"event":"started"}`), OccurredAt: now}
+	}
+	if _, err := pApp.UploadEvents(ctx, tenantA, first.DeviceID, []AgentEvent{ev(5, "12121212-1212-4212-8212-121212121212")}, now); err != nil {
+		t.Fatalf("upload: %v", err)
+	}
+	// Re-enroll with the SAME token: a rotation of the same device row.
+	if _, err := pApp.EnrollDevice(ctx, raw, req, now.Add(time.Minute)); err != nil {
+		t.Fatalf("re-enroll: %v", err)
+	}
+	var watermarkAfter int64
+	if err := pMig.pool.QueryRow(context.Background(), "SELECT event_seq FROM device WHERE id=$1", first.DeviceID).Scan(&watermarkAfter); err != nil {
+		t.Fatalf("read watermark: %v", err)
+	}
+	if watermarkAfter != -1 {
+		t.Fatalf("re-enroll must reset the event watermark to the -1 sentinel; got %d", watermarkAfter)
+	}
+	// A reinstalled agent starts its sequence at 0 again; it must be accepted.
+	results, err := pApp.UploadEvents(ctx, tenantA, first.DeviceID, []AgentEvent{ev(0, "13131313-1313-4313-8313-131313131313")}, now.Add(2*time.Minute))
+	if err != nil || results[0].Disposition != EventAccepted {
+		t.Fatalf("post-reinstall sequence: %+v err=%v", results, err)
+	}
+}
+
+// The sweeper drops only EXPIRED nonces, and the DELETE policy (migration 0017) refuses a
+// live one even if the query is wrong.
+func TestNonceSweepAndDeletePolicy(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const groupA = "00000000-0000-0000-0000-000000000031"
+	suffix := time.Now().UnixNano()
+	serial := fmt.Sprintf("LOOP-%d", suffix)
+	now := time.Now().UTC()
+	actor := AuditActor{Kind: "cli", Identifier: fmt.Sprintf("nonce-sweep-%d", suffix)}
+	cleanup := func() {
+		bg := context.Background()
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_nonce WHERE device_id IN (SELECT id FROM device WHERE serial_number = $1)", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE serial_number = $1", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
+	}
+	cleanup()
+	defer cleanup()
+
+	raw, _, err := newDeviceCredential()
+	if err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	if _, err := pApp.IssueEnrollmentToken(ctx, tenantA, IssueEnrollment{
+		GroupID: groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(raw),
+		ExpiresAt: now.Add(time.Hour), MaxUses: 1,
+	}, now, actor); err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	enrolled, err := pApp.EnrollDevice(ctx, raw, EnrollmentRequest{DeviceKey: fmt.Sprintf("sweep-%d", suffix), Platform: "android"}, now)
+	if err != nil {
+		t.Fatalf("enroll: %v", err)
+	}
+
+	// One nonce that expired 25 hours ago (well past the retention), one live.
+	if _, _, err := pApp.BeginDeviceNonce(ctx, tenantA, enrolled.DeviceID, now.Add(-25*time.Hour)); err != nil {
+		t.Fatalf("old nonce: %v", err)
+	}
+	if _, _, err := pApp.BeginDeviceNonce(ctx, tenantA, enrolled.DeviceID, now); err != nil {
+		t.Fatalf("live nonce: %v", err)
+	}
+	// A wrong query cannot delete the live nonce: the RLS policies bound both the visibility
+	// (expired rows only) and the delete itself to expired nonces.
+	tag, err := pApp.pool.Exec(ctx, "DELETE FROM device_nonce WHERE device_id = $1", enrolled.DeviceID)
+	if err != nil {
+		t.Fatalf("policy delete: %v", err)
+	}
+	if tag.RowsAffected() != 1 {
+		t.Fatalf("policy delete removed %d rows, want only the expired one", tag.RowsAffected())
+	}
+	// The sweeper then finds nothing left to delete but the live nonce stays.
+	_, deviceN, err := pApp.SweepNonces(ctx, now)
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	_ = deviceN
+	var left int
+	if err := pMig.pool.QueryRow(context.Background(), "SELECT count(*) FROM device_nonce WHERE device_id=$1", enrolled.DeviceID).Scan(&left); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if left != 1 {
+		t.Fatalf("live nonce must survive; left=%d", left)
 	}
 }

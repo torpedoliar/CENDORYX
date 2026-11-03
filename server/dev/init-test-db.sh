@@ -19,21 +19,19 @@ PGPORT="${PGPORT:-5432}"
 export LC_ALL=C
 if command -v psql >/dev/null 2>&1; then
   psql_run() { psql -v ON_ERROR_STOP=1 "$@"; }
-  psql_quiet() { psql -tAc "$1"; }
 else
   COMPOSE="docker compose -f docker-compose.yml"
   psql_run() { $COMPOSE exec -T -e PGPASSWORD="$PGPASSWORD" postgres psql -v ON_ERROR_STOP=1 -U "$PGUSER" "$@"; }
-  psql_quiet() { $COMPOSE exec -T -e PGPASSWORD="$PGPASSWORD" postgres psql -U "$PGUSER" -d postgres -tAc "$1"; }
 fi
 
-if [ "$(psql_quiet "SELECT 1 FROM pg_database WHERE datname = 'cendoryx_test'")" != "1" ]; then
-  if command -v psql >/dev/null 2>&1; then
-    PGPASSWORD="$PGPASSWORD" psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -q -c "CREATE DATABASE cendoryx_test"
-  else
-    $COMPOSE exec -T -e PGPASSWORD="$PGPASSWORD" postgres psql -U "$PGUSER" -d postgres -q -c "CREATE DATABASE cendoryx_test"
-  fi
-  echo "created cendoryx_test"
+# Recreate from scratch every run: migrations are append-only and not idempotent, so a
+# fresh database is the only convergent state for a disposable TEST database.
+if command -v psql >/dev/null 2>&1; then
+  PGPASSWORD="$PGPASSWORD" psql -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d postgres -q     -c "DROP DATABASE IF EXISTS cendoryx_test WITH (FORCE)" -c "CREATE DATABASE cendoryx_test"
+else
+  $COMPOSE exec -T -e PGPASSWORD="$PGPASSWORD" postgres psql -U "$PGUSER" -d postgres -q     -c "DROP DATABASE IF EXISTS cendoryx_test WITH (FORCE)" -c "CREATE DATABASE cendoryx_test"
 fi
+echo "recreated cendoryx_test"
 # The SQL files live on the host while psql may run inside the container: pipe stdin.
 for f in migrations/*.sql; do
   psql_run -q -d cendoryx_test < "$f"

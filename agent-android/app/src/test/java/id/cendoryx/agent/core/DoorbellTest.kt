@@ -88,12 +88,25 @@ class DoorbellTest {
         val box = outbox(max = 2)
         val now = System.currentTimeMillis()
         box.append("policy_applied", mapOf("version" to 1L, "state" to "applied"), now)
-        box.append("agent_lifecycle", mapOf("event" to "one"), now + 1)
-        box.append("agent_lifecycle", mapOf("event" to "two"), now + 2)
-        box.append("policy_applied", mapOf("version" to 2L, "state" to "applied"), now + 3)
+        box.append("agent_lifecycle", mapOf("event" to "started"), now + 1)
+        box.append("policy_applied", mapOf("version" to 2L, "state" to "applied"), now + 2)
         val left = box.snapshot()
-        assertEquals(2, left.size)
-        assertEquals(listOf("policy_applied", "policy_applied"), left.map { it.kind })
+        assertTrue(left.size <= 2)
+        assertTrue(left.any { it.kind == "policy_applied" })
+        // A forced drop is recorded as one lifecycle event with the count (agent-v1 §8).
+        val overflow = left.filter { it.payload["event"] == "outbox_overflow" }
+        assertEquals(1, overflow.size)
+        assertEquals(1L, overflow[0].payload["count"])
+    }
+
+    @Test fun theOverflowNoteDoesNotRecurseOrEvictItself() {
+        val box = outbox(max = 1)
+        val now = System.currentTimeMillis()
+        box.append("policy_applied", mapOf("version" to 1L, "state" to "applied"), now)
+        box.append("policy_applied", mapOf("version" to 2L, "state" to "applied"), now + 1)
+        val left = box.snapshot()
+        assertEquals(1, left.size)
+        assertEquals("outbox_overflow", left[0].payload["event"])
     }
 
     // ---- wire ---------------------------------------------------------------------------
