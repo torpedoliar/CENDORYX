@@ -247,14 +247,22 @@ func TestAuthenticateDeviceByCert(t *testing.T) {
 		t.Fatalf("enroll: %v", err)
 	}
 
-	certDER := []byte("this-stands-in-for-a-64-byte-minimum-DER-certificate-body-0123456789")
-	sum := sha256.Sum256(certDER)
-	insertCert := func(kind string, revoked bool) {
+	// A device has exactly one live credential (device_credential_one_live) and one unique
+	// secret_hash per tenant. Each subtest uses its own certificate body so it can insert a
+	// fresh row.
+	revokeLive := func() {
+		if _, err := pMig.pool.Exec(ctx, "UPDATE device_credential SET revoked_at = now() WHERE device_id = $1 AND revoked_at IS NULL", dev.DeviceID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertCred := func(kind, body string, revoked bool) {
+		revokeLive()
 		revokedSQL := "NULL"
 		if revoked {
 			revokedSQL = "now()"
 		}
 		until := now.Add(24 * time.Hour)
+		sum := sha256.Sum256([]byte(body))
 		_, err := pMig.pool.Exec(ctx, `INSERT INTO device_credential (id, tenant_id, device_id, kind, secret_hash, created_at, expires_at, revoked_at)
 			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, $5, $6, `+revokedSQL+`)`,
 			tenantA, dev.DeviceID, kind, sum[:], now, until)
@@ -264,8 +272,9 @@ func TestAuthenticateDeviceByCert(t *testing.T) {
 	}
 
 	t.Run("a cert fingerprint resolves to its device", func(t *testing.T) {
-		insertCert("mtls-cert", false)
-		d, err := pApp.AuthenticateDeviceByCert(ctx, certDER, now)
+		const body = "cert-body-alpha-0123456789abcdef0123456789"
+		insertCred("mtls-cert", body, false)
+		d, err := pApp.AuthenticateDeviceByCert(ctx, []byte(body), now)
 		if err != nil || d.DeviceID != dev.DeviceID || d.TenantID != tenantA {
 			t.Fatalf("by-cert = %+v, %v", d, err)
 		}
@@ -278,22 +287,17 @@ func TestAuthenticateDeviceByCert(t *testing.T) {
 	})
 
 	t.Run("a revoked certificate is dead", func(t *testing.T) {
-		insertCert("mtls-cert", true)
-		if _, err := pApp.AuthenticateDeviceByCert(ctx, certDER, now); !errors.Is(err, ErrDeviceUnauthenticated) {
+		const body = "cert-body-beta-0123456789abcdef0123456789"
+		insertCred("mtls-cert", body, true)
+		if _, err := pApp.AuthenticateDeviceByCert(ctx, []byte(body), now); !errors.Is(err, ErrDeviceUnauthenticated) {
 			t.Fatalf("revoked cert still resolves: %v", err)
 		}
 	})
 
 	t.Run("kind is pinned: a bearer hash never authenticates as a cert", func(t *testing.T) {
-		bearerDER := []byte("bearer-secret-stands-in-0123456789abcdef0123456789")
-		bsum := sha256.Sum256(bearerDER)
-		until := now.Add(24 * time.Hour)
-		if _, err := pMig.pool.Exec(ctx, `INSERT INTO device_credential (id, tenant_id, device_id, kind, secret_hash, created_at, expires_at)
-			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'bearer', $3, $4, $5)`,
-			tenantA, dev.DeviceID, bsum[:], now, until); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := pApp.AuthenticateDeviceByCert(ctx, bearerDER, now); !errors.Is(err, ErrDeviceUnauthenticated) {
+		const body = "bearer-body-parity-0123456789abcdef0123456789"
+		insertCred("bearer", body, false)
+		if _, err := pApp.AuthenticateDeviceByCert(ctx, []byte(body), now); !errors.Is(err, ErrDeviceUnauthenticated) {
 			t.Fatalf("bearer hash authenticated as cert: %v", err)
 		}
 	})

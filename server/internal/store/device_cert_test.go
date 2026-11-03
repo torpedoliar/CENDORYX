@@ -119,7 +119,8 @@ func TestIssueDeviceCertificate(t *testing.T) {
 		if err := pMig.pool.QueryRow(ctx, "SELECT serial_number_hex, not_after FROM device_credential WHERE public_key_sha256 = $1", first.PublicKeySHA).Scan(&serial, &notAfter); err != nil {
 			t.Fatal(err)
 		}
-		if serial == "" || !notAfter.Equal(first.NotAfter) {
+		// PostgreSQL timestamptz carries microsecond precision, so compare truncated.
+		if serial == "" || !notAfter.Equal(first.NotAfter.Truncate(time.Microsecond)) {
 			t.Fatalf("serial=%q notAfter=%v, want %q %v", serial, notAfter, first.SerialHex, first.NotAfter)
 		}
 	})
