@@ -56,6 +56,12 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
 - Bukti fisik TC22: `mLockTaskModeState=LOCKED` saat v2 (pin agent) dan `NONE` setelah v3
   (allowlist kosong) — **29 checks, failures 0** pada harness mTLS.
 
+## Runbook kunci CA (2026-11-04)
+- [ca-backup-and-rotation.md](runbooks/ca-backup-and-rotation.md): inventaris kunci, backup
+  wajib (dua salinan offline, uji restore), rotasi Device Issuing CA (armada re-enroll),
+  rotasi Agent Server CA dua tahap (overlap pin maks 3 → cutover), bukti cepat pasca-rotasi,
+  dan batas jujur (belum ada alat cutover otomatis).
+
 ## Status audit pasca-Fase D (2026-11-04): 5 bug + 4 fitur diperbaiki
 - **Bug**: watermark event off-by-one (event pertama `sequence 0` selalu RETRY — event
   `enrolled` selama ini macet); re-enroll meracuni outbox (watermark direset); batas
