@@ -33,6 +33,10 @@ func (f *fakeAgentEnroll) AuthenticateDevice(context.Context, string, time.Time)
 func (f *fakeAgentEnroll) AuthenticateDeviceByCert(context.Context, []byte, time.Time) (store.EnrolledDevice, error) {
 	return store.EnrolledDevice{}, errors.New("not used")
 }
+func (f *fakeAgentEnroll) IssueDeviceCertificate(context.Context, string, string, store.DeviceCertificate, time.Time) error {
+	return errors.New("not used")
+}
+
 func (f *fakeAgentEnroll) IssueEnrollmentToken(context.Context, string, store.IssueEnrollment, time.Time, store.AuditActor) (store.EnrollmentToken, error) {
 	return store.EnrollmentToken{}, errors.New("not used")
 }

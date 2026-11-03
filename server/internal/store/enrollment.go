@@ -92,6 +92,9 @@ type EnrollmentStore interface {
 	// AuthenticateDeviceByCert resolves an mTLS client certificate's SHA-256 DER
 	// fingerprint to its device (ADR 0043). kind is 'mtls-cert'.
 	AuthenticateDeviceByCert(ctx context.Context, certDER []byte, now time.Time) (EnrolledDevice, error)
+	// IssueDeviceCertificate persists a freshly issued mTLS client certificate as the
+	// device's single live credential (revokes the previous one in the same transaction).
+	IssueDeviceCertificate(ctx context.Context, tenantID, deviceID string, cert DeviceCertificate, now time.Time) error
 }
 
 const enrollmentColumns = `id::text, tenant_id::text, group_id::text, server_address, expires_at, max_uses, uses_count, revoked_at, created_at`
