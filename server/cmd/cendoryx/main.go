@@ -16,6 +16,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/config"
 	"github.com/cendoryx/cendoryx/server/internal/httpapi"
+	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
@@ -54,6 +55,26 @@ func main() {
 		EnrollLimiter:  ratelimit.New(10, 6),
 		TrustProxy:     cfg.TrustProxy,
 		AllowedOrigins: cfg.AllowedOrigins,
+	}
+	// The Device Issuing CA signs mTLS client certificates when an enrollment carries a CSR
+	// (ADR 0032 §3); it is optional until the agent can present one.
+	if cfg.DeviceCACertFile != "" {
+		certPEM, err := os.ReadFile(cfg.DeviceCACertFile)
+		if err != nil {
+			slog.Error("cannot read device issuing CA certificate", "error", err)
+			os.Exit(2)
+		}
+		keyPEM, err := os.ReadFile(cfg.DeviceCAKeyFile)
+		if err != nil {
+			slog.Error("cannot read device issuing CA key", "error", err)
+			os.Exit(2)
+		}
+		issuer, err := pki.LoadIssuer(certPEM, keyPEM)
+		if err != nil {
+			slog.Error("invalid device issuing CA", "error", err)
+			os.Exit(2)
+		}
+		opts.DeviceIssuer = issuer
 	}
 	if cfg.AuthEnabled || cfg.DemoReadAPI {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

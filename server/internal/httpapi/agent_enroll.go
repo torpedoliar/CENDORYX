@@ -3,8 +3,10 @@ package httpapi
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
@@ -27,6 +29,9 @@ type enrollRequest struct {
 	SerialNumber string      `json:"serial_number"`
 	Model        string      `json:"model"`
 	Device       *agentFacts `json:"device"`
+	// CSRDER is an optional base64 PKCS#10 request; when present the server issues a
+	// short-lived mTLS client certificate for the device's key (ADR 0032 §3).
+	CSRDER string `json:"csr_der"`
 }
 
 type agentFacts struct {
@@ -75,6 +80,11 @@ type enrollResponse struct {
 	Credential          string `json:"credential"`
 	CredentialExpiresAt string `json:"credential_expires_at"`
 	Rotated             bool   `json:"rotated"`
+	// Certificate is the issued mTLS client certificate (PEM) when the enrollment carried
+	// a CSR. Once present, the bearer Credential above is already revoked (one live
+	// credential per device), so the agent must pin its identity on the certificate.
+	Certificate          string `json:"certificate,omitempty"`
+	CertificateExpiresAt string `json:"certificate_expires_at,omitempty"`
 }
 
 // handleAgentEnroll is the one unauthenticated product endpoint: the agent holds a one-time
@@ -128,11 +138,43 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 		}
 		return
 	}
-	writeJSON(w, http.StatusCreated, enrollResponse{
+	resp := enrollResponse{
 		DeviceID: out.DeviceID, TenantID: out.TenantID, GroupID: out.GroupID,
 		Credential: out.Credential, CredentialExpiresAt: out.CredentialUntil.UTC().Format(time.RFC3339),
 		Rotated: out.Rotated,
-	})
+	}
+	if req.CSRDER != "" {
+		// ADR 0032 §3: bootstrap-certificate flow. The bearer was just issued by EnrollDevice;
+		// IssueDeviceCertificate revokes it and makes the certificate the one live credential.
+		if opts.DeviceIssuer == nil {
+			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "certificate issuance is unavailable"})
+			return
+		}
+		csrDER, err := base64.StdEncoding.DecodeString(req.CSRDER)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "csr_der must be base64"})
+			return
+		}
+		issued, err := opts.DeviceIssuer.IssueClientCert(csrDER, out.DeviceID, opts.Now())
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "invalid csr"})
+			return
+		}
+		if err := opts.Enrollment.IssueDeviceCertificate(ctx, out.TenantID, out.DeviceID, store.DeviceCertificate{
+			CertDER: issued.CertDER, SerialHex: issued.SerialHex, NotBefore: issued.NotBefore, NotAfter: issued.NotAfter,
+			PublicKeySHA: issued.PublicKeySHA,
+		}, opts.Now()); err != nil {
+			slog.Error("persist device certificate failed", "error", err)
+			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "enrollment failed"})
+			return
+		}
+		resp.Certificate = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: issued.CertDER}))
+		resp.CertificateExpiresAt = issued.NotAfter.UTC().Format(time.RFC3339)
+		// The bearer was revoked by the issuance: do not hand a dead secret back to the agent.
+		resp.Credential = ""
+		resp.CredentialExpiresAt = ""
+	}
+	writeJSON(w, http.StatusCreated, resp)
 }
 
 // denyEnrollment keeps the response identical whatever the reason, and logs the real one.

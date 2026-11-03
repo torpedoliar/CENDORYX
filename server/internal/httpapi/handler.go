@@ -12,6 +12,7 @@ import (
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
@@ -69,6 +70,9 @@ type Options struct {
 	// summary and the background expiry sweeper (ADR 0036).
 	AgentPolicy store.AgentPolicyStore
 	Expiry      store.ExpiryStore
+	// DeviceIssuer signs mTLS client certificates when an enrollment arrives with a CSR
+	// (ADR 0032 §3). Nil until a Device Issuing CA is configured.
+	DeviceIssuer *pki.Issuer
 }
 
 type statusResponse struct {

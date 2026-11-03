@@ -2,6 +2,12 @@ package httpapi
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -10,15 +16,18 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
 type fakeAgentEnroll struct {
-	out    store.EnrolledDevice
-	err    error
-	gotKey string
-	calls  int
+	out          store.EnrolledDevice
+	err          error
+	gotKey       string
+	calls        int
+	issuedCert   *store.DeviceCertificate
+	issueCertErr error
 }
 
 func (f *fakeAgentEnroll) EnrollDevice(_ context.Context, _ string, req store.EnrollmentRequest, _ time.Time) (store.EnrolledDevice, error) {
@@ -33,8 +42,9 @@ func (f *fakeAgentEnroll) AuthenticateDevice(context.Context, string, time.Time)
 func (f *fakeAgentEnroll) AuthenticateDeviceByCert(context.Context, []byte, time.Time) (store.EnrolledDevice, error) {
 	return store.EnrolledDevice{}, errors.New("not used")
 }
-func (f *fakeAgentEnroll) IssueDeviceCertificate(context.Context, string, string, store.DeviceCertificate, time.Time) error {
-	return errors.New("not used")
+func (f *fakeAgentEnroll) IssueDeviceCertificate(_ context.Context, _, _ string, cert store.DeviceCertificate, _ time.Time) error {
+	f.issuedCert = &cert
+	return f.issueCertErr
 }
 
 func (f *fakeAgentEnroll) IssueEnrollmentToken(context.Context, string, store.IssueEnrollment, time.Time, store.AuditActor) (store.EnrollmentToken, error) {
@@ -186,5 +196,58 @@ func TestAgentEnrollToleratesUnknownFields(t *testing.T) {
 	}
 	if f.calls != 1 {
 		t.Fatalf("store calls = %d, want 1", f.calls)
+	}
+}
+
+// TestAgentEnrollWithCSRIssuesACertificate covers the bootstrap-certificate flow (ADR
+// 0032 §3): an enrollment that carries a CSR gets a short-lived client cert back, the
+// bearer is cleared from the response, and the cert reaches the store.
+func TestAgentEnrollWithCSRIssuesACertificate(t *testing.T) {
+	issuer, err := pki.NewIssuerForTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "dev-1"}}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeAgentEnroll{out: store.EnrolledDevice{
+		DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1",
+		Credential: "secret", CredentialUntil: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+	}}
+	h := New(Options{Devices: &fakeReader{}, Enrollment: f, DeviceIssuer: issuer, Now: time.Now})
+	body := `{"device_key":"TC52-X","platform":"android","csr_der":"` + base64.StdEncoding.EncodeToString(csrDER) + `"}`
+	rr := enrollPost(h, "raw-token", body)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var resp enrollResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Certificate == "" || resp.CertificateExpiresAt == "" {
+		t.Fatalf("no certificate in response: %s", rr.Body.String())
+	}
+	if resp.Credential != "" {
+		t.Fatalf("bearer must be cleared once the cert replaces it, got %q", resp.Credential)
+	}
+	if f.issuedCert == nil {
+		t.Fatal("the certificate never reached the store")
+	}
+}
+
+func TestAgentEnrollCSRRejectedWhenIssuerAbsent(t *testing.T) {
+	f := &fakeAgentEnroll{out: store.EnrolledDevice{
+		DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1",
+		Credential: "secret", CredentialUntil: time.Now().Add(time.Hour),
+	}}
+	h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
+	rr := enrollPost(h, "raw-token", `{"device_key":"TC52-X","platform":"android","csr_der":"`+base64.StdEncoding.EncodeToString([]byte("not-a-csr"))+`"}`)
+	if rr.Code != http.StatusInternalServerError {
+		t.Fatalf("status=%d, want 500 without an issuer", rr.Code)
 	}
 }
