@@ -264,7 +264,9 @@ jobs:
         env:
           # The seed must run as the schema owner (the app role is least-privilege on purpose).
           CENDORYX_DATABASE_URL: postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable
-        run: |
+          # The harnesses derive their codes from this dev-fixture secret; without it the
+          # seed would mint a random one nobody can type.
+          CENDORYX_SEED_ADMIN_TOTP_SECRET: JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP
           set -euo pipefail
           export LC_ALL=C
           for f in migrations/*.sql; do psql -v ON_ERROR_STOP=1 -q -f "$f"; done
