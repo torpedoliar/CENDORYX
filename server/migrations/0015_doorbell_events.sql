@@ -54,10 +54,7 @@ CREATE POLICY device_event_tenant_isolation ON public.device_event
 ALTER TABLE public.device
     ADD COLUMN event_seq bigint NOT NULL DEFAULT 0;
 
--- Privileges: follow the least-privilege pattern (INSERT/SELECT only on the event table;
--- no UPDATE/DELETE — device_event is append-only like the audit log). The sequence feeds
--- command inserts through its column default, so the runtime role needs USAGE only.
-GRANT USAGE ON SEQUENCE public.command_signal_seq TO cendoryx_app;
-GRANT SELECT, INSERT ON public.device_event TO cendoryx_app;
-GRANT UPDATE (event_seq) ON public.device TO cendoryx_app;
+-- Privileges: the runtime role's grants live in dev/app-role.sql (the role may not exist
+-- while migrations run), which grants USAGE on the sequence, INSERT/SELECT on device_event
+-- (append-only like the audit log) and UPDATE (event_seq) on device, nothing else.
 COMMIT;

@@ -67,4 +67,11 @@ GRANT UPDATE (applied_policy_version, policy_apply_state, policy_apply_detail) O
 -- add no privilege: reading a published policy reuses SELECT on policy_version, expiring a
 -- command reuses SELECT/UPDATE on command, and enumerating tenant ids is a row policy that
 -- only opens under app.expiry_sweep = 'on' inside the sweeper's own transaction.
+-- Doorbell + outbox events (migration 0015, ADR 0044): the runtime role stamps commands
+-- with the signal sequence through its column default (USAGE only), appends outbox events
+-- (append-only, INSERT/SELECT like the audit log) and advances exactly the device event
+-- watermark column.
+GRANT USAGE ON SEQUENCE public.command_signal_seq TO cendoryx_app;
+GRANT SELECT, INSERT ON public.device_event TO cendoryx_app;
+GRANT UPDATE (event_seq) ON public.device TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
