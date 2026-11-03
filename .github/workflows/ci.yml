@@ -215,3 +215,86 @@ jobs:
           name: cendoryx-agent-debug-lint
           path: agent-android/app/build/reports/lint-results-debug.*
           if-no-files-found: warn
+
+  web-e2e:
+    name: web-e2e (Playwright against the real API)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: cendoryx_migrator
+          POSTGRES_PASSWORD: local-development-only
+          POSTGRES_DB: cendoryx
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cendoryx_migrator -d cendoryx"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PGUSER: cendoryx_migrator
+      PGPASSWORD: local-development-only
+      CENDORYX_DATABASE_URL: postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable
+      CENDORYX_ADMIN_EMAIL: owner@sinarlogam.example
+      CENDORYX_ADMIN_PASSWORD: dev-password-change-me
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Apply migrations, runtime role, fixtures
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+          for f in migrations/*.sql; do psql -v ON_ERROR_STOP=1 -q -f "$f"; done
+          psql -v ON_ERROR_STOP=1 -q -f dev/app-role.sql
+          go run ./cmd/seed
+      - name: Start the API (auth enabled, dashboard origin allowed)
+        run: |
+          set -euo pipefail
+          CENDORYX_AUTH_ENABLED=1 CENDORYX_LISTEN_ADDR=localhost:18778             CENDORYX_ALLOWED_ORIGINS=http://localhost:5173             CENDORYX_DATABASE_URL="$CENDORYX_DATABASE_URL"             nohup go run ./cmd/cendoryx > /tmp/api.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:18778/healthz && break
+            sleep 1
+          done
+          curl -sf http://localhost:18778/healthz
+      - name: Start the dashboard (vite dev server)
+        run: |
+          set -euo pipefail
+          cd web
+          pnpm install --frozen-lockfile
+          nohup pnpm dev --port 5173 --strictPort > /tmp/vite.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://localhost:5173/ >/dev/null && break
+            sleep 1
+          done
+          curl -sf http://localhost:5173/ >/dev/null
+      - name: Run the browser end-to-end checks
+        run: |
+          set -euo pipefail
+          code="$(go run ./cmd/totp -secret JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP)"
+          cd web
+          # The runner's system Chrome backs playwright-core's channel: 'chrome'.
+          for h in e2e-login e2e-alerts e2e-audit e2e-commands e2e-demo-gate; do
+            echo "::group::$h"
+            node "dev/$h.cjs" "$code"
+            echo "::endgroup::"
+          done
+      - name: API log on failure
+        if: failure()
+        run: tail -40 /tmp/api.log || true
