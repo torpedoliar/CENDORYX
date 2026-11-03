@@ -195,7 +195,7 @@ pwsh -File ../deploy/backup.ps1                      # or deploy/backup.sh; rest
 ## Tests
 ```powershell
 go test ./...                       # unit tests, hermetic
-$env:CENDORYX_TEST_DATABASE_URL="postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
+$env:CENDORYX_TEST_DATABASE_URL="postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx_test?sslmode=disable"
 - Database test terisolasi: `bash dev/init-test-db.sh` menyiapkan `cendoryx_test` (migrasi + role + seed) sekali, lalu arahkan `CENDORYX_TEST_*` ke sana — database dev tidak lagi menerima sampah fixture test.
 $env:CENDORYX_TEST_MIGRATOR_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
 go test ./internal/store -count=1 -v   # RLS isolation, grants, constraints on real PostgreSQL (the migrator URL proves writes are rejected)
