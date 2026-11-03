@@ -1,0 +1,49 @@
+# Rencana kerja — Zebra TC22 (mTLS penuh + validasi fisik)
+
+Target: membawa agent Cendoryx ke **identitas perangkat penuh (ADR 0032)** dan memvalidasinya pada **Zebra TC22** yang sudah tersedia.
+
+Perangkat: TC22F · Android 14 (API 34) · patch 2024-08-05 · Qualcomm · GMS ada · `25315524700876` · belum Device Owner · agent belum terpasang.
+
+Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definition of Done + bukti, tidak mengklaim production-ready tanpa bukti, dan langkah destruktif hanya di unit test dengan konfirmasi.
+
+## Fase A — Bring-up (baseline fisik)
+- `adb reverse` + install debug APK + `dpm set-device-owner`.
+- Provision, enroll, heartbeat, policy enforcement nyata (camera/password/install/kiosk di DPM Zebra), lock/message/reboot.
+- **DoD:** laporan model/OS/GMS/latensi; perintah yang lulus/gagal; diff perilaku vs emulator.
+
+## Fase B — Identitas perangkat + mTLS (ADR 0032 §1–3, §5, §7) — terbesar
+- EC P-256 di Android Keystore (StrongBox→TEE) + attestation challenge + CSR PKCS#10.
+- Verifikasi attestation di server (root Google offline; status pencabutan bila online).
+- Sertifikat klien 30 hari, rekey, `RenewCertificate` (terima cert expired ≤180 hari).
+- Pencabutan di DB + lookup `cert_sha256 → tenant/device` sebelum konteks tenant (rekomendasi: indeks global hash→tenant, tanpa `SECURITY DEFINER`, selaras ADR 0017 dan ADR 0032 §7 — dituangkan sebagai ADR baru).
+- `requireDevice` beralih bearer → mTLS; bearer di-sunset.
+- **DoD:** enrollment mTLS di AVD dan di TC22; kunci hardware-backed tak bisa diekspor; revoke berlaku ≤60 dtk; tes integrasi lintas-tenant pada lookup identitas.
+
+## Fase C — Validasi OEM & cycle hidup
+- Doze/power manager Zebra, FGS `specialUse`, latency (diukur ulang setelah Fase D).
+- Factory reset & enterprise reset; re-enroll otomatis via StageNow.
+- **DoD:** runbook hasil; angka latency; prosedur re-enroll pasca-reset.
+
+## Fase D — Doorbell long-poll + outbox (agent-v1 §5, §8)
+- `WaitForSignal` (hold adaptif, `LISTEN/NOTIFY`), `UploadEvents` (shift event, telemetri, `policy_applied`).
+- **DoD:** perintah tiba < 5–10 dtk saat online; event idempoten; outbox tahan-crash.
+
+## Fase E — OEMConfig/StageNow (Fase 2)
+- Profil MX (EZConfig/StageNow), staging massal, barcode enroll.
+- **DoD:** satu profil OEM diterapkan dashboard → TC22; batas per model terdokumentasi.
+
+## Fase F — Pengerasan rilis
+- Kunci signing APK (kustodi+backup), build rilis + checksum QR di CI (ADR 0037).
+- Backup/rotasi kunci CA + runbook on-prem (open-questions B7).
+
+## Kebutuhan tersisa
+- Konfirmasi izin set Device Owner pada unit ini (dan factory/enterprise reset bila diperlukan).
+- StageNow/EZConfig sample profile (dari dokumentasi Zebra resmi; bisa saya ambil sendiri).
+- Untuk Fase B: keputusan jalur lookup §7 (best practice → indeks global hash→tenant).
+## Status Fase A — selesai & tervalidasi di TC22 (2026-11-03)
+- Device Owner diset (`dpm set-device-owner`, berhasil tanpa factory reset; device clean: GMS ada, belum ada akun pemblokir).
+- Enrollment via debug receiver + `adb reverse http://127.0.0.1:18778`: **device ter-enroll**, serial `25315524700876` terbaca (README_PHONE_STATE granted Device Owner), baterai 75%, agent `0.2.0-agent-loop`, heartbeat mendarat (`last_seen_at`).
+- Policy v1 (kiosk [], camera false, install blocked) diterapkan: `policy_version_seen=1`, `applied_policy_version=1`, **ketiganya `applied`**; `install` effectif (`Effective restrictions: no_install_unknown_sources`).
+- Perintah `message` pulled+executed+acked `succeeded` di perangkat fisik.
+- Temuan yang dicatat: (1) `password` `clear` (reset kategori yang hilang) gagal `IllegalStateException` karena perangkat punya lock credential — `state=partial` jujur, bukan bug; (2) restriction Device Owner tampil di `Device policy restrictions`/`Effective restrictions`, bukan `Device policy global restrictions` — variasi permukaan `dumpsys` pada Zebra.
+- **Lock/reboot belum**: lock credential PIN tidak diketahui, `lockNow` akan mengunci tanpa bisa dibuka; perlu PIN/unlock policy sebelum menguji.

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -194,6 +195,104 @@ func TestEnrollDeviceIsAtomicAndIdempotent(t *testing.T) {
 		}
 		if leaked != 0 {
 			t.Fatalf("%d probe devices leaked into tenant B", leaked)
+		}
+	})
+}
+
+// AuthenticateDeviceByCert is the mTLS half of the pre-tenant identity lookup (ADR 0043):
+// a certificate fingerprint resolves to the right device through the same narrow hash
+// policy the bearer path uses, is pinned to kind='mtls-cert', and stops at revocation.
+func TestAuthenticateDeviceByCert(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const groupA = "00000000-0000-0000-0000-000000000031"
+	suffix := time.Now().UnixNano()
+	deviceKey := fmt.Sprintf("probe-cert:%d", suffix)
+	now := time.Now().UTC()
+	actor := AuditActor{Kind: "cli", Identifier: fmt.Sprintf("cert-test-%d", suffix)}
+	defer func() {
+		bg := context.Background()
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_credential WHERE device_id IN (SELECT id FROM device WHERE device_key LIKE 'probe-cert%')")
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE device_key LIKE 'probe-cert%'")
+	}()
+
+	raw, _, err := newDeviceCredential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pApp.IssueEnrollmentToken(ctx, tenantA, IssueEnrollment{GroupID: groupA, ServerAddress: "https://mdm.example",
+		TokenHash: HashEnrollmentToken(raw), ExpiresAt: now.Add(time.Hour), MaxUses: 1}, now, actor); err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	dev, err := pApp.EnrollDevice(ctx, raw, EnrollmentRequest{DeviceKey: deviceKey, Platform: "android"}, now)
+	if err != nil {
+		t.Fatalf("enroll: %v", err)
+	}
+
+	certDER := []byte("this-stands-in-for-a-64-byte-minimum-DER-certificate-body-0123456789")
+	sum := sha256.Sum256(certDER)
+	insertCert := func(kind string, revoked bool) {
+		revokedSQL := "NULL"
+		if revoked {
+			revokedSQL = "now()"
+		}
+		_, err := pMig.pool.Exec(ctx, `INSERT INTO device_credential (id, tenant_id, device_id, kind, secret_hash, created_at, expires_at, revoked_at)
+			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, $5, $5 + interval '1 day', `+revokedSQL+`)`,
+			tenantA, dev.DeviceID, kind, sum[:], now)
+		if err != nil {
+			t.Fatalf("insert %s credential: %v", kind, err)
+		}
+	}
+
+	t.Run("a cert fingerprint resolves to its device", func(t *testing.T) {
+		insertCert("mtls-cert", false)
+		d, err := pApp.AuthenticateDeviceByCert(ctx, certDER, now)
+		if err != nil || d.DeviceID != dev.DeviceID || d.TenantID != tenantA {
+			t.Fatalf("by-cert = %+v, %v", d, err)
+		}
+	})
+
+	t.Run("wrong fingerprint is anonymous", func(t *testing.T) {
+		if _, err := pApp.AuthenticateDeviceByCert(ctx, []byte("a-different-certificate"), now); !errors.Is(err, ErrDeviceUnauthenticated) {
+			t.Fatalf("err = %v, want ErrDeviceUnauthenticated", err)
+		}
+	})
+
+	t.Run("a revoked certificate is dead", func(t *testing.T) {
+		insertCert("mtls-cert", true)
+		if _, err := pApp.AuthenticateDeviceByCert(ctx, certDER, now); !errors.Is(err, ErrDeviceUnauthenticated) {
+			t.Fatalf("revoked cert still resolves: %v", err)
+		}
+	})
+
+	t.Run("kind is pinned: a bearer hash never authenticates as a cert", func(t *testing.T) {
+		bearerDER := []byte("bearer-secret-stands-in-0123456789abcdef0123456789")
+		bsum := sha256.Sum256(bearerDER)
+		if _, err := pMig.pool.Exec(ctx, `INSERT INTO device_credential (id, tenant_id, device_id, kind, secret_hash, created_at, expires_at)
+			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'bearer', $3, $4, $4 + interval '1 day')`,
+			tenantA, dev.DeviceID, bsum[:], now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pApp.AuthenticateDeviceByCert(ctx, bearerDER, now); !errors.Is(err, ErrDeviceUnauthenticated) {
+			t.Fatalf("bearer hash authenticated as cert: %v", err)
 		}
 	})
 }

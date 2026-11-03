@@ -22,6 +22,12 @@ func (f *fakeDevice) AuthenticateDevice(context.Context, string, time.Time) (sto
 	}
 	return store.EnrolledDevice{DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1"}, nil
 }
+func (f *fakeDevice) AuthenticateDeviceByCert(context.Context, []byte, time.Time) (store.EnrolledDevice, error) {
+	if f.err != nil {
+		return store.EnrolledDevice{}, f.err
+	}
+	return store.EnrolledDevice{DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1"}, nil
+}
 func (f *fakeDevice) EnrollDevice(context.Context, string, store.EnrollmentRequest, time.Time) (store.EnrolledDevice, error) {
 	return store.EnrolledDevice{}, errors.New("not used")
 }

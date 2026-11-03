@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -227,15 +228,31 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 		Credential: raw, CredentialUntil: until}, nil
 }
 
-// AuthenticateDevice resolves a raw credential to its device. It runs before any tenant
-// context exists, so it uses the narrow app.device_credential_hash policy from migration
-// 0008 — the same shape as the enrollment token lookup. This is the revocation point: a
-// revoked or expired row simply matches nothing.
+// AuthenticateDevice resolves a raw bearer secret to its device. kind is pinned to
+// 'bearer' so a certificate fingerprint can never authenticate down the secret path.
 func (p *PG) AuthenticateDevice(ctx context.Context, raw string, now time.Time) (EnrolledDevice, error) {
 	if raw == "" {
 		return EnrolledDevice{}, ErrDeviceUnauthenticated
 	}
-	hash := HashEnrollmentToken(raw)
+	return p.authenticateByHash(ctx, HashEnrollmentToken(raw), "bearer", now)
+}
+
+// AuthenticateDeviceByCert resolves an mTLS client certificate to its device (ADR 0043).
+// The fingerprint is the SHA-256 of the certificate DER; the kind stays 'mtls-cert'.
+func (p *PG) AuthenticateDeviceByCert(ctx context.Context, certDER []byte, now time.Time) (EnrolledDevice, error) {
+	if len(certDER) == 0 {
+		return EnrolledDevice{}, ErrDeviceUnauthenticated
+	}
+	sum := sha256.Sum256(certDER)
+	return p.authenticateByHash(ctx, sum[:], "mtls-cert", now)
+}
+
+// authenticateByHash resolves a credential by its stored hash and kind. It runs before any
+// tenant context exists, so it uses the narrow app.device_credential_hash policy from
+// migration 0008 — the same shape as the enrollment token lookup (ADR 0043 reuses it rather
+// than a SECURITY DEFINER function). This is the revocation point: a revoked or expired row
+// simply matches nothing.
+func (p *PG) authenticateByHash(ctx context.Context, hash []byte, kind string, now time.Time) (EnrolledDevice, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return EnrolledDevice{}, err
@@ -251,7 +268,7 @@ func (p *PG) AuthenticateDevice(ctx context.Context, raw string, now time.Time) 
 	var tenantID string
 	err = tx.QueryRow(ctx, `SELECT tenant_id::text, device_id::text
 		  FROM device_credential
-		 WHERE secret_hash = $1 AND revoked_at IS NULL AND expires_at > $2`, hash, now).
+		 WHERE secret_hash = $1 AND kind = $2 AND revoked_at IS NULL AND expires_at > $3`, hash, kind, now).
 		Scan(&tenantID, &d.DeviceID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return EnrolledDevice{}, ErrDeviceUnauthenticated

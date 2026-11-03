@@ -87,8 +87,11 @@ type EnrollmentStore interface {
 	// EnrollDevice is the agent path: it turns one token use into a device plus its first
 	// credential (ADR 0033), idempotent per (token, device_key).
 	EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRequest, now time.Time) (EnrolledDevice, error)
-	// AuthenticateDevice resolves a raw device credential to its device.
+	// AuthenticateDevice resolves a raw bearer secret to its device.
 	AuthenticateDevice(ctx context.Context, raw string, now time.Time) (EnrolledDevice, error)
+	// AuthenticateDeviceByCert resolves an mTLS client certificate's SHA-256 DER
+	// fingerprint to its device (ADR 0043). kind is 'mtls-cert'.
+	AuthenticateDeviceByCert(ctx context.Context, certDER []byte, now time.Time) (EnrolledDevice, error)
 }
 
 const enrollmentColumns = `id::text, tenant_id::text, group_id::text, server_address, expires_at, max_uses, uses_count, revoked_at, created_at`
