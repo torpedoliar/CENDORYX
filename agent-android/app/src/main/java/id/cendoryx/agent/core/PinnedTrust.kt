@@ -69,11 +69,12 @@ object PinnedTrust {
      * An SSLContext whose trust manager accepts only chains matching the pins. The system
      * store is not consulted and certificate expiry is still enforced (an expired pinned
      * leaf fails closed). Null when there are no pins: callers must refuse https then.
+     * [keyManagers], when non-null, present a client certificate over mTLS (ADR 0032 §3).
      */
-    fun sslContext(pins: List<ByteArray>): SSLContext? {
+    fun sslContext(pins: List<ByteArray>, keyManagers: Array<javax.net.ssl.KeyManager>? = null): SSLContext? {
         val tm = trustManager(pins) ?: return null
         val context = SSLContext.getInstance("TLS")
-        context.init(null, arrayOf(tm), null)
+        context.init(keyManagers, arrayOf(tm), null)
         return context
     }
 

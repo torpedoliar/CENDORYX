@@ -115,7 +115,10 @@ object AgentSync {
         } catch (e: IllegalArgumentException) {
             return null
         }
-        val ctx = PinnedTrust.sslContext(pins) ?: return null
+        // Present the device client certificate once enrollment issued one; keep bearer
+        // otherwise (the server listener is VerifyClientCertIfGiven during the sunset).
+        val keyManagers = if (store.clientCertificate() != null) DeviceKeyStore.keyManagers() else null
+        val ctx = PinnedTrust.sslContext(pins, keyManagers) ?: return null
         return UrlConnectionTransport(pinnedSslContext = ctx)
     }
 
