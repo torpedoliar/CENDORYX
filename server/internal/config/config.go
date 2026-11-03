@@ -55,6 +55,9 @@ type Config struct {
 	// AgentRequireMTLS retires the bearer path for device endpoints: only a client
 	// certificate authenticates (enrollment stays token-based). Requires the client CA.
 	AgentRequireMTLS bool
+	// AttestationRootsFile is a PEM bundle of the attestation roots (the Google roots in
+	// production). When set, an enrollment that carries an attestation chain is verified.
+	AttestationRootsFile string
 }
 
 func Load() (Config, error) {
@@ -120,6 +123,7 @@ func Load() (Config, error) {
 	if (c.DeviceCACertFile == "") != (c.DeviceCAKeyFile == "") {
 		return Config{}, errors.New("CENDORYX_DEVICE_CA_CERT and CENDORYX_DEVICE_CA_KEY must be set together")
 	}
+	c.AttestationRootsFile = strings.TrimSpace(os.Getenv("CENDORYX_ATTESTATION_ROOTS"))
 	c.AgentRequireMTLS = os.Getenv("CENDORYX_AGENT_REQUIRE_MTLS") == "1"
 	if c.AgentRequireMTLS && c.DeviceClientCAFile == "" {
 		return Config{}, errors.New("CENDORYX_AGENT_REQUIRE_MTLS requires CENDORYX_DEVICE_CLIENT_CA: mTLS must be verifiable")

@@ -77,6 +77,14 @@ func main() {
 		}
 		opts.DeviceIssuer = issuer
 	}
+	if cfg.AttestationRootsFile != "" {
+		pool, err := loadCertPool(cfg.AttestationRootsFile)
+		if err != nil {
+			slog.Error("cannot read attestation roots", "error", err)
+			os.Exit(2)
+		}
+		opts.AttestationRoots = pool
+	}
 	if cfg.AuthEnabled || cfg.DemoReadAPI {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		reader, err := store.Open(ctx, cfg.DatabaseURL)

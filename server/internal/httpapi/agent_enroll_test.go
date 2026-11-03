@@ -7,15 +7,19 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/attestation"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
 	"github.com/cendoryx/cendoryx/server/internal/store"
@@ -28,6 +32,8 @@ type fakeAgentEnroll struct {
 	calls        int
 	issuedCert   *store.DeviceCertificate
 	issueCertErr error
+	nonce        string
+	consumeErr   error
 }
 
 func (f *fakeAgentEnroll) EnrollDevice(_ context.Context, _ string, req store.EnrollmentRequest, _ time.Time) (store.EnrolledDevice, error) {
@@ -45,6 +51,15 @@ func (f *fakeAgentEnroll) AuthenticateDeviceByCert(context.Context, []byte, time
 func (f *fakeAgentEnroll) IssueDeviceCertificate(_ context.Context, _, _ string, cert store.DeviceCertificate, _ time.Time) error {
 	f.issuedCert = &cert
 	return f.issueCertErr
+}
+func (f *fakeAgentEnroll) BeginEnrollmentNonce(context.Context, string, time.Time) (string, time.Time, error) {
+	if f.nonce == "" {
+		return "nonce-1", time.Now().Add(10 * time.Minute), nil
+	}
+	return f.nonce, time.Now().Add(10 * time.Minute), nil
+}
+func (f *fakeAgentEnroll) ConsumeEnrollmentNonce(context.Context, string, string, time.Time) error {
+	return f.consumeErr
 }
 
 func (f *fakeAgentEnroll) IssueEnrollmentToken(context.Context, string, store.IssueEnrollment, time.Time, store.AuditActor) (store.EnrollmentToken, error) {
@@ -374,4 +389,148 @@ func TestAgentEnrollRecordsTheKeySecurityLevelAsAClaim(t *testing.T) {
 	if f.issuedCert == nil || f.issuedCert.KeySecurityLevel != "" {
 		t.Fatalf("unknown key level was stored: %+v", f.issuedCert)
 	}
+}
+
+func TestAgentEnrollBeginIssuesANonce(t *testing.T) {
+	f := &fakeDevice{}
+	h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
+	rr := agentDo(h, http.MethodPost, "/v1/agent/enroll/begin", `{}`, "raw-token")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var resp beginEnrollResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil || resp.EnrollmentNonce == "" {
+		t.Fatalf("body=%s err=%v", rr.Body.String(), err)
+	}
+	// No token: the same generic refusal as enrollment.
+	if rr := agentDo(h, http.MethodPost, "/v1/agent/enroll/begin", `{}`, ""); rr.Code != http.StatusForbidden {
+		t.Fatalf("no token = %d, want 403", rr.Code)
+	}
+}
+
+// ---- synthetic attestation fixtures (the same DER shapes the Android extension uses) ----
+
+func derTLV(tag byte, content []byte) []byte {
+	out := []byte{tag}
+	l := len(content)
+	switch {
+	case l < 0x80:
+		out = append(out, byte(l))
+	case l < 0x100:
+		out = append(out, 0x81, byte(l))
+	default:
+		out = append(out, 0x82, byte(l>>8), byte(l))
+	}
+	return append(out, content...)
+}
+
+func derInt(v int) []byte      { b, _ := asn1.Marshal(v); return b }
+func derEnum(v int) []byte     { b, _ := asn1.Marshal(asn1.Enumerated(v)); return b }
+func derOctet(b []byte) []byte { return derTLV(0x04, b) }
+func derSeq(parts ...[]byte) []byte {
+	var body []byte
+	for _, p := range parts {
+		body = append(body, p...)
+	}
+	return derTLV(0x30, body)
+}
+func derExplicit(tag byte, inner []byte) []byte { return derTLV(0xA0|tag, inner) }
+
+func attestationExtension(challenge []byte, bootState int, level int) []byte {
+	return derSeq(
+		derInt(300), derEnum(level), derInt(4), derEnum(level),
+		derOctet(challenge), derOctet(nil), derSeq(),
+		derSeq(derExplicit(4, derInt(bootState))),
+	)
+}
+
+func attestationFixture(t *testing.T, certKey *ecdsa.PrivateKey, challenge []byte) (*x509.CertPool, string) {
+	t.Helper()
+	rootKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "Test Attestation Root"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		IsCA: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature, BasicConstraintsValid: true,
+	}
+	rootDER, err := x509.CreateCertificate(rand.Reader, rootTmpl, rootTmpl, &rootKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootCert, err := x509.ParseCertificate(rootDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: "Test Attested Key"},
+		NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage:        x509.KeyUsageDigitalSignature,
+		ExtraExtensions: []pkix.Extension{{Id: attestation.ExtensionOID, Value: attestationExtension(challenge, 0, 1)}},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, rootCert, &certKey.PublicKey, rootKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER})
+	rootPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: rootDER})
+	pool := x509.NewCertPool()
+	pool.AddCert(rootCert)
+	return pool, string(leafPEM) + string(rootPEM)
+}
+
+func TestAgentEnrollVerifiesAttestation(t *testing.T) {
+	issuer, err := pki.NewIssuerForTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "dev-1"}}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots, chain := attestationFixture(t, key, []byte("nonce-1"))
+	f := &fakeAgentEnroll{out: store.EnrolledDevice{
+		DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1",
+		Credential: "secret", CredentialUntil: time.Now().Add(time.Hour),
+	}}
+	h := New(Options{Devices: &fakeReader{}, Enrollment: f, DeviceIssuer: issuer, AttestationRoots: roots, Now: time.Now})
+	body := `{"device":{"device_key":"TC22-A","platform":"android","enrollment_nonce":"nonce-1","attestation_chain":` + jsonString(chain) +
+		`,"csr_der":"` + base64.StdEncoding.EncodeToString(csrDER) + `"}}`
+	rr := enrollPost(h, "raw-token", body)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if f.issuedCert == nil || f.issuedCert.KeySecurityLevel != "trusted_environment" {
+		t.Fatalf("attestation not recorded: %+v", f.issuedCert)
+	}
+	if !strings.Contains(f.issuedCert.Attestation, "verified_boot_state") {
+		t.Fatalf("attestation detail = %q", f.issuedCert.Attestation)
+	}
+
+	// Wrong challenge: the nonce does not match the attested one.
+	roots2, chain2 := attestationFixture(t, key, []byte("nonce-other"))
+	h2 := New(Options{Devices: &fakeReader{}, Enrollment: &fakeAgentEnroll{nonce: "nonce-1", out: store.EnrolledDevice{
+		DeviceID: "dev-2", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1",
+		Credential: "secret", CredentialUntil: time.Now().Add(time.Hour),
+	}}, DeviceIssuer: issuer, AttestationRoots: roots2, Now: time.Now})
+	bad := `{"device":{"device_key":"TC22-B","platform":"android","enrollment_nonce":"nonce-1","attestation_chain":` + jsonString(chain2) +
+		`,"csr_der":"` + base64.StdEncoding.EncodeToString(csrDER) + `"}}`
+	if rr := enrollPost(h2, "raw-token", bad); rr.Code != http.StatusBadRequest {
+		t.Fatalf("mismatched challenge = %d, want 400", rr.Code)
+	}
+	// Attestation without a CSR is refused.
+	noCsr := `{"device":{"device_key":"TC22-C","platform":"android","enrollment_nonce":"nonce-1","attestation_chain":` + jsonString(chain) + `}}`
+	if rr := enrollPost(h, "raw-token", noCsr); rr.Code != http.StatusBadRequest {
+		t.Fatalf("attestation without csr = %d, want 400", rr.Code)
+	}
+}
+
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
 }

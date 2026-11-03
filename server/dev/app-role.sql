@@ -57,6 +57,9 @@ GRANT UPDATE (revoked_at) ON public.device_credential TO cendoryx_app;
 -- given.
 GRANT UPDATE (last_seen_at, battery_percent, storage_free_bytes, agent_version) ON public.device TO cendoryx_app;
 GRANT UPDATE (policy_version_seen) ON public.device TO cendoryx_app;
+-- Enrollment nonces (migration 0014, ADR 0032 §2): the agent creates and consumes them
+-- under the same narrow hash policies as the token itself.
+GRANT SELECT, INSERT, UPDATE ON public.enrollment_nonce TO cendoryx_app;
 -- Policy enforcement report (migration 0012, ADR 0041): the agent may move exactly these
 -- columns from a heartbeat; they are claims about what was enforced, never about compliance.
 GRANT UPDATE (applied_policy_version, policy_apply_state, policy_apply_detail) ON public.device TO cendoryx_app;

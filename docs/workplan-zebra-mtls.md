@@ -75,3 +75,15 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
 - **Belum di-wire**: alur `BeginEnrollment` (nonce 32 byte, 10 menit, sekali pakai) +
   `setAttestationChallenge` di agent + pengiriman rantai attestation saat enroll. Tanpa nonce
   server-issue, verifikasi akan teater, jadi wiring menunggu langkah berikutnya.
+
+## Status alur nonce + verifikasi attestation (2026-11-03)
+- `POST /v1/agent/enroll/begin` menerbitkan nonce 32 byte (10 menit, sekali pakai, terikat
+  hash token) lewat migrasi `0014_enrollment_nonce.sql` + policy RLS sempit (tanpa
+  `SECURITY DEFINER`).
+- Enroll menerima `enrollment_nonce` + `attestation_chain`; nonce dikonsumsi lebih dulu,
+  rantai diverifikasi ke `CENDORYX_ATTESTATION_ROOTS`, kunci leaf harus sama dengan CSR, dan
+  hasilnya (`security_level`, `verified_boot_state`) disimpan pada kredensial. Klaim klien
+  diabaikan bila attestation terverifikasi.
+- **Belum di-wire di agent**: panggilan `BeginEnrollment`, `setAttestationChallenge(nonce)`,
+  dan pengiriman rantai attestation. Sampai itu ada, server menerima enrollment tanpa
+  attestation (sesuai ADR 0032: dicatat, tidak diwajibkan).

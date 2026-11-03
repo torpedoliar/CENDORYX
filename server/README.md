@@ -52,6 +52,7 @@ Get-Content migrations/0010_agent_policy_expiry.sql -Raw | docker compose exec -
 Get-Content migrations/0011_policy_version_seen.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content migrations/0012_policy_apply.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content migrations/0013_device_certificate.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
+Get-Content migrations/0014_enrollment_nonce.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 Get-Content dev/app-role.sql -Raw | docker compose exec -T postgres psql -U cendoryx_migrator -d cendoryx
 $env:CENDORYX_DATABASE_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
 $env:CENDORYX_SEED_ADMIN_PASSWORD="dev-password-change-me"
@@ -95,7 +96,8 @@ Only **failed** attempts spend the per-client quota, and a successful sign-in cl
 | `CENDORYX_ALLOWED_ORIGINS` | empty | Comma-separated dashboard origins allowed to call the API **with** the session cookie, e.g. `http://localhost:5173`. Empty means same-origin only. Wildcards, paths and credentials in the URL are refused at start. See [ADR 0022](../docs/decisions/0022-authenticated-origin-policy.md). |
 | `CENDORYX_TLS_CERT` / `CENDORYX_TLS_KEY` | empty | Optional PEM pair that makes the process serve TLS itself (ADR 0042, ADR 0031 §4). Both must be set together; the cert file must carry the **full chain** (leaf + CA). Dev material: `dev/gen-dev-tls.ps1`. |
 | `CENDORYX_DEVICE_CLIENT_CA` | empty | PEM CA (or bundle) that signed device client certificates. Sets mTLS client-cert verification. Requires TLS. |
-| `CENDORYX_DEVICE_CA_CERT` / `CENDORYX_DEVICE_CA_KEY` | empty | Device Issuing CA for signing client certificates (paired). Wired once the enrollment CSR endpoint exists. |
+| `CENDORYX_DEVICE_CA_CERT` / `CENDORYX_DEVICE_CA_KEY` | empty | Device Issuing CA for signing client certificates (paired). |
+| `CENDORYX_ATTESTATION_ROOTS` | empty | PEM bundle of attestation roots (Google roots in production). When set, `POST /v1/agent/enroll/begin` issues a nonce and an enrollment carrying an attestation chain is verified. |
 
 Still missing before exposing this beyond loopback: notifying the account owner about a lock, session rotation and idle timeout, and a shared throttle store for more than one replica. Recovery and unlock exist, but offline — see below.
 

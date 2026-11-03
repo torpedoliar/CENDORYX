@@ -101,6 +101,12 @@ func (f *fakeEnrollment) AuthenticateDeviceByCert(context.Context, []byte, time.
 func (f *fakeEnrollment) IssueDeviceCertificate(context.Context, string, string, store.DeviceCertificate, time.Time) error {
 	return errors.New("not used by the admin HTTP layer")
 }
+func (f *fakeEnrollment) BeginEnrollmentNonce(context.Context, string, time.Time) (string, time.Time, error) {
+	return "", time.Time{}, errors.New("not used by the admin HTTP layer")
+}
+func (f *fakeEnrollment) ConsumeEnrollmentNonce(context.Context, string, string, time.Time) error {
+	return errors.New("not used by the admin HTTP layer")
+}
 
 func policyServer(t *testing.T, pol *fakePolicies, en *fakeEnrollment, role string) (http.Handler, *fakeAuth, *http.Cookie) {
 	t.Helper()

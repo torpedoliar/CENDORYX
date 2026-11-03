@@ -302,3 +302,86 @@ func TestAuthenticateDeviceByCert(t *testing.T) {
 		}
 	})
 }
+
+// The attestation nonce is single-use, 10-minute, and bound to one token (ADR 0032 §2).
+func TestEnrollmentNonce(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const groupA = "00000000-0000-0000-0000-000000000031"
+	suffix := time.Now().UnixNano()
+	now := time.Now().UTC()
+	actor := AuditActor{Kind: "cli", Identifier: fmt.Sprintf("nonce-test-%d", suffix)}
+	issue := func() string {
+		raw, _, err := newDeviceCredential()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pApp.IssueEnrollmentToken(ctx, tenantA, IssueEnrollment{GroupID: groupA, ServerAddress: "https://mdm.example",
+			TokenHash: HashEnrollmentToken(raw), ExpiresAt: now.Add(time.Hour), MaxUses: 1}, now, actor); err != nil {
+			t.Fatalf("issue: %v", err)
+		}
+		return raw
+	}
+	tokA, tokB := issue(), issue()
+
+	nonce, until, err := pApp.BeginEnrollmentNonce(ctx, tokA, now)
+	if err != nil || nonce == "" || until.Sub(now) != NonceTTL {
+		t.Fatalf("begin = %q %v %v", nonce, until, err)
+	}
+	if err := pApp.ConsumeEnrollmentNonce(ctx, tokA, nonce, now); err != nil {
+		t.Fatalf("first consume: %v", err)
+	}
+	if err := pApp.ConsumeEnrollmentNonce(ctx, tokA, nonce, now); !errors.Is(err, ErrEnrollmentNonce) {
+		t.Fatalf("second consume err = %v, want ErrEnrollmentNonce", err)
+	}
+	// A nonce issued for token A cannot be consumed with token B.
+	nonce2, _, err := pApp.BeginEnrollmentNonce(ctx, tokA, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pApp.ConsumeEnrollmentNonce(ctx, tokB, nonce2, now); !errors.Is(err, ErrEnrollmentNonce) {
+		t.Fatalf("cross-token consume err = %v, want ErrEnrollmentNonce", err)
+	}
+	// Expired nonce.
+	if err := pApp.ConsumeEnrollmentNonce(ctx, tokA, nonce2, now.Add(NonceTTL+time.Minute)); !errors.Is(err, ErrEnrollmentNonce) {
+		t.Fatalf("expired consume err = %v, want ErrEnrollmentNonce", err)
+	}
+	// Revoked token cannot begin.
+	if _, err := pApp.RevokeEnrollmentToken(ctx, tenantA, tokenIDByHash(t, ctx, pMig, tokA), now, actor); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	if _, _, err := pApp.BeginEnrollmentNonce(ctx, tokA, now); !errors.Is(err, ErrEnrollmentRevoked) {
+		t.Fatalf("begin on revoked token err = %v, want ErrEnrollmentRevoked", err)
+	}
+	// Unknown token.
+	if _, _, err := pApp.BeginEnrollmentNonce(ctx, "not-a-token", now); !errors.Is(err, ErrEnrollmentNotFound) {
+		t.Fatalf("begin on unknown token err = %v", err)
+	}
+	_ = tokB
+}
+
+func tokenIDByHash(t *testing.T, ctx context.Context, p *PG, rawToken string) string {
+	t.Helper()
+	var id string
+	if err := p.pool.QueryRow(ctx, "SELECT id::text FROM enrollment_token WHERE token_hash = $1", HashEnrollmentToken(rawToken)).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}

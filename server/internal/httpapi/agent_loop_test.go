@@ -37,6 +37,12 @@ func (f *fakeDevice) IssueDeviceCertificate(_ context.Context, _, _ string, cert
 	f.issuedCert = &cert
 	return f.err
 }
+func (f *fakeDevice) BeginEnrollmentNonce(context.Context, string, time.Time) (string, time.Time, error) {
+	return "nonce-1", time.Now().Add(10 * time.Minute), f.err
+}
+func (f *fakeDevice) ConsumeEnrollmentNonce(context.Context, string, string, time.Time) error {
+	return f.err
+}
 
 func (f *fakeDevice) EnrollDevice(context.Context, string, store.EnrollmentRequest, time.Time) (store.EnrolledDevice, error) {
 	return store.EnrolledDevice{}, errors.New("not used")

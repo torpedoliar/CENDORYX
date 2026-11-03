@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -15,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/attestation"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
@@ -34,6 +36,9 @@ type enrollRequest struct {
 	CSRDER string `json:"csr_der"`
 	// KeySecurityLevel is the platform-reported key level; recorded as a client claim.
 	KeySecurityLevel string `json:"key_security_level"`
+	// EnrollmentNonce + AttestationChain bind the CSR key to a server-issued challenge.
+	EnrollmentNonce  string `json:"enrollment_nonce"`
+	AttestationChain string `json:"attestation_chain"`
 }
 
 type agentFacts struct {
@@ -49,6 +54,8 @@ type agentFacts struct {
 	// folded into the canonical top-level field below.
 	CSRDER           string `json:"csr_der"`
 	KeySecurityLevel string `json:"key_security_level"`
+	EnrollmentNonce  string `json:"enrollment_nonce"`
+	AttestationChain string `json:"attestation_chain"`
 }
 
 // normalise folds the nested shape into the canonical fields, preferring explicit ones.
@@ -74,6 +81,12 @@ func (r enrollRequest) normalise() enrollRequest {
 	}
 	if r.KeySecurityLevel == "" {
 		r.KeySecurityLevel = d.KeySecurityLevel
+	}
+	if r.EnrollmentNonce == "" {
+		r.EnrollmentNonce = d.EnrollmentNonce
+	}
+	if r.AttestationChain == "" {
+		r.AttestationChain = d.AttestationChain
 	}
 	// The agent does not mint a device_key yet. Deriving it from the serial keeps it stable
 	// across retries and opaque on the wire, and avoids the length/charset limits that a raw
@@ -128,6 +141,45 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 	req = req.normalise()
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
+
+	// Attestation (ADR 0032 §1–2): when the agent proves its key was created for a
+	// server-issued nonce, the nonce is consumed and the chain verified before any token
+	// use is spent. Without configured roots the chain is ignored rather than half-trusted.
+	var attested *attestation.Result
+	if req.AttestationChain != "" {
+		switch {
+		case opts.AttestationRoots == nil:
+			slog.Warn("enrollment carried an attestation chain but no attestation roots are configured; ignoring it", "client", client)
+		case req.CSRDER == "":
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "attestation requires a csr_der"})
+			return
+		case req.EnrollmentNonce == "":
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "attestation requires an enrollment_nonce"})
+			return
+		default:
+			if err := opts.Enrollment.ConsumeEnrollmentNonce(ctx, raw, req.EnrollmentNonce, opts.Now()); err != nil {
+				writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "enrollment nonce is invalid or expired"})
+				return
+			}
+			chain, err := parsePEMChain(req.AttestationChain)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "attestation chain is malformed"})
+				return
+			}
+			res, err := attestation.Verify(chain, opts.AttestationRoots, []byte(req.EnrollmentNonce), opts.Now())
+			if err != nil {
+				slog.Warn("attestation refused", "client", client, "error", err)
+				writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "attestation was refused"})
+				return
+			}
+			if err := sameKeyAsCSR(chain[0], req.CSRDER); err != nil {
+				writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "attestation key does not match the csr"})
+				return
+			}
+			attested = &res
+		}
+	}
+
 	out, err := opts.Enrollment.EnrollDevice(ctx, raw, store.EnrollmentRequest{
 		DeviceKey: req.DeviceKey, Platform: req.Platform, SerialNumber: req.SerialNumber, Model: req.Model,
 	}, opts.Now())
@@ -168,10 +220,16 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "invalid csr"})
 			return
 		}
-		if err := opts.Enrollment.IssueDeviceCertificate(ctx, out.TenantID, out.DeviceID, store.DeviceCertificate{
+		cert := store.DeviceCertificate{
 			CertDER: issued.CertDER, SerialHex: issued.SerialHex, NotBefore: issued.NotBefore, NotAfter: issued.NotAfter,
 			PublicKeySHA: issued.PublicKeySHA, KeySecurityLevel: validKeyLevel(req.KeySecurityLevel),
-		}, opts.Now()); err != nil {
+		}
+		if attested != nil {
+			// The verified attestation wins over the client's claim.
+			cert.KeySecurityLevel = attested.KeySecurityLevel
+			cert.Attestation = attestationJSON(attested)
+		}
+		if err := opts.Enrollment.IssueDeviceCertificate(ctx, out.TenantID, out.DeviceID, cert, opts.Now()); err != nil {
 			slog.Error("persist device certificate failed", "error", err)
 			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "enrollment failed"})
 			return
@@ -197,6 +255,115 @@ func denyEnrollment(w http.ResponseWriter, opts Options, reason, client string) 
 
 // validKeyLevel whitelists the platform key level; anything else is recorded as unknown
 // rather than trusted (ADR 0032 §1: the level is a claim, not proof).
+// beginEnrollResponse is the one-time challenge the agent feeds to setAttestationChallenge.
+type beginEnrollResponse struct {
+	EnrollmentNonce string `json:"enrollment_nonce"`
+	ExpiresAt       string `json:"expires_at"`
+}
+
+// handleAgentEnrollBegin issues the attestation nonce for a token (ADR 0032 §2). It is
+// rate-limited like enrollment and answers every token problem with the generic refusal.
+func handleAgentEnrollBegin(w http.ResponseWriter, r *http.Request, opts Options) {
+	client := clientKey(r, opts)
+	if opts.EnrollLimiter != nil {
+		if ok, retry := opts.EnrollLimiter.Take(client); !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())))
+			writeJSON(w, http.StatusTooManyRequests, statusResponse{Status: "rate_limited", Reason: "too many enrollment attempts", RetryAfterSeconds: int(retry.Seconds())})
+			return
+		}
+	}
+	raw := bearerToken(r)
+	if raw == "" {
+		denyEnrollment(w, opts, "missing token", client)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	nonce, until, err := opts.Enrollment.BeginEnrollmentNonce(ctx, raw, opts.Now())
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrEnrollmentRevoked), errors.Is(err, store.ErrEnrollmentExpired), errors.Is(err, store.ErrEnrollmentNotFound):
+			denyEnrollment(w, opts, "token rejected", client)
+		default:
+			slog.Error("issue enrollment nonce failed", "error", err)
+			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "enrollment failed"})
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, beginEnrollResponse{EnrollmentNonce: nonce, ExpiresAt: until.UTC().Format(time.RFC3339)})
+}
+
+// parsePEMChain reads one or more certificates from a PEM bundle (leaf first).
+func parsePEMChain(pemText string) ([]*x509.Certificate, error) {
+	var out []*x509.Certificate
+	rest := []byte(pemText)
+	for {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, cert)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("no certificates in the chain")
+	}
+	return out, nil
+}
+
+// sameKeyAsCSR ensures the attested leaf carries the key the CSR asked to certify.
+func sameKeyAsCSR(leaf *x509.Certificate, csrBase64 string) error {
+	der, err := base64.StdEncoding.DecodeString(csrBase64)
+	if err != nil {
+		return err
+	}
+	csr, err := x509.ParseCertificateRequest(der)
+	if err != nil {
+		return err
+	}
+	leafKey, err := x509.MarshalPKIXPublicKey(leaf.PublicKey)
+	if err != nil {
+		return err
+	}
+	csrKey, err := x509.MarshalPKIXPublicKey(csr.PublicKey)
+	if err != nil {
+		return err
+	}
+	if len(leafKey) != len(csrKey) {
+		return errors.New("key mismatch")
+	}
+	for i := range leafKey {
+		if leafKey[i] != csrKey[i] {
+			return errors.New("key mismatch")
+		}
+	}
+	return nil
+}
+
+// attestationJSON records the verified facts (never the raw chain).
+func attestationJSON(res *attestation.Result) string {
+	m := map[string]any{
+		"security_level":      res.KeySecurityLevel,
+		"attestation_version": res.AttestationVersion,
+		"keymaster_version":   res.KeymasterVersion,
+	}
+	if res.VerifiedBootState != nil {
+		m["verified_boot_state"] = *res.VerifiedBootState
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
 func validKeyLevel(v string) string {
 	switch v {
 	case "software", "trusted_environment", "strong_box":

@@ -96,6 +96,10 @@ func registerAgentRoutes(mux *http.ServeMux, opts Options) {
 	mux.HandleFunc("POST /v1/agent/enroll", func(w http.ResponseWriter, req *http.Request) {
 		handleAgentEnroll(w, req, opts)
 	})
+	// The attestation nonce is issued before the key exists (ADR 0032 §2).
+	mux.HandleFunc("POST /v1/agent/enroll/begin", func(w http.ResponseWriter, req *http.Request) {
+		handleAgentEnrollBegin(w, req, opts)
+	})
 	if opts.Agent == nil {
 		return
 	}

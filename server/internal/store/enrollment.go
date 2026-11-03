@@ -95,6 +95,10 @@ type EnrollmentStore interface {
 	// IssueDeviceCertificate persists a freshly issued mTLS client certificate as the
 	// device's single live credential (revokes the previous one in the same transaction).
 	IssueDeviceCertificate(ctx context.Context, tenantID, deviceID string, cert DeviceCertificate, now time.Time) error
+	// BeginEnrollmentNonce issues a single-use attestation challenge bound to the token.
+	BeginEnrollmentNonce(ctx context.Context, rawToken string, now time.Time) (string, time.Time, error)
+	// ConsumeEnrollmentNonce marks one nonce used for the same token.
+	ConsumeEnrollmentNonce(ctx context.Context, rawToken, rawNonce string, now time.Time) error
 }
 
 const enrollmentColumns = `id::text, tenant_id::text, group_id::text, server_address, expires_at, max_uses, uses_count, revoked_at, created_at`

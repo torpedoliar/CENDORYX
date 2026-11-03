@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -76,6 +77,9 @@ type Options struct {
 	// RequireAgentCert makes every device endpoint (enrollment stays token-based) refuse a
 	// bearer credential: mTLS is the identity and the bearer path is retired.
 	RequireAgentCert bool
+	// AttestationRoots verifies the supplied attestation chain (ADR 0032 §1). Nil records
+	// nothing and accepts the enrollment without attestation.
+	AttestationRoots *x509.CertPool
 }
 
 type statusResponse struct {
