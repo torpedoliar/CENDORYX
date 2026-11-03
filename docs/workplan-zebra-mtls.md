@@ -46,6 +46,16 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
   mengunci armada (default warn) — enforce untuk yang mau ketat.
 - Gap tersisa: daftar status belum di-refresh berkala di background (fetch sekali per start).
 
+## Status kiosk UX (2026-11-04): single-app hold terbukti di TC22
+- Aturan kiosk (allowlist) tetap dari ADR 0041; UX-nya kini nyata: allowlist **satu paket**
+  membuat agent meluncurkan paket itu dengan `ActivityOptions.setLockTaskEnabled(true)`
+  (butuh `FLAG_ACTIVITY_NEW_TASK` dari konteks background — tanpa itu lock task tidak
+  pernah aktif, ketahuan di TC22). Allowlist kosong/multi-app tetap menyerahkan start/stop
+  ke operator; pembersihan allowlist membuat sistem keluar dari lock task sendiri.
+- Aplikasi target yang tidak terpasang dilaporkan `failed` (bukan setengah jalan).
+- Bukti fisik TC22: `mLockTaskModeState=LOCKED` saat v2 (pin agent) dan `NONE` setelah v3
+  (allowlist kosong) — **29 checks, failures 0** pada harness mTLS.
+
 ## Fase C — Validasi OEM & cycle hidup
 - Doze/power manager Zebra, FGS `specialUse`, latency (diukur ulang setelah Fase D).
 - Factory reset & enterprise reset; re-enroll otomatis via StageNow.

@@ -78,9 +78,28 @@ class AndroidPolicyApplier(
 
     private fun applyKiosk(dpm: DevicePolicyManager, rule: KioskRule): RuleOutcome = guard(rule.name) {
         dpm.setLockTaskPackages(admin, rule.allowlist.toTypedArray())
+        // Hold UX (agent-v1 kiosk single-app, workplan Fase 1): with exactly one allowlisted
+        // package the device owner LAUNCHES it with the lock-task activity option, which
+        // pins the user into it (API 28+). An empty or multi-app allowlist leaves starting
+        // lock task to the operator; clearing the allowlist makes the system exit lock task
+        // by itself. A target that is not installed makes the rule FAILED — the platform
+        // state did not change as reported.
+        val single = rule.allowlist.singleOrNull()
+        if (single != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+            val launch = context.packageManager.getLaunchIntentForPackage(single)
+                ?: throw IllegalStateException("kiosk target not installed")
+            // A background context must start activities with NEW_TASK; the lock-task option
+            // only pins the activity when its package is allowlisted (done just above).
+            launch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            val options = android.app.ActivityOptions.makeBasic()
+            options.setLockTaskEnabled(true)
+            context.startActivity(launch, options.toBundle())
+        }
     }
 
     private fun clearKiosk(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyKiosk) {
+        // An emptied allowlist also releases an active single-app hold: the system exits
+        // lock task mode once the pinned package is no longer allowlisted.
         dpm.setLockTaskPackages(admin, arrayOf())
     }
 

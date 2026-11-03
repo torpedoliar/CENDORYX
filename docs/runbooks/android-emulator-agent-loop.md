@@ -127,6 +127,19 @@ The harness enables attestation whenever the bundle exists and asserts on the de
   (`trusted_environment`/`strong_box`) **and** `verified_boot_state = 0`;
 - `key_security_level` equals the verified level (the verified attestation wins over claims).
 
+## Kiosk single-app hold (ADR 0041 + agent-v1 kiosk UX)
+
+The kiosk rule always sets the lock-task allowlist; with **exactly one** allowlisted package
+the agent now also holds the user inside it: it launches that app with
+`ActivityOptions.setLockTaskEnabled(true)` (API 28+; the intent carries
+`FLAG_ACTIVITY_NEW_TASK` because the applier runs in a background context). Clearing the
+allowlist makes the system exit lock task by itself — no admin stop exists or is needed.
+A target that is not installed reports the rule FAILED instead of a half-applied state.
+
+The harness publishes a v2 policy pinning `id.cendoryx.agent`, asserts
+`dumpsys activity activities` reports `mLockTaskModeState=LOCKED`, then a v3 with an empty
+allowlist and asserts the mode returns to `NONE` (2026-11-04, physical TC22).
+
 ## Doorbell long-poll + outbox (ADR 0031, agent-v1 §5/§8, ADR 0044)
 
 The mTLS harness now also proves the doorbell and the event pipeline on the device:
