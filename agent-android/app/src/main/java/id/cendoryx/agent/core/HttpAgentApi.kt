@@ -17,7 +17,12 @@ class HttpAgentApi(
         return call(request) { response ->
             when (val result = EnrollmentRequestBuilder.interpret(response)) {
                 is EnrollmentResult.Enrolled -> AgentResponse.Success(
-                    EnrollmentGrant(result.response.toCredential(), result.response.rotated),
+                    EnrollmentGrant(
+                        result.response.toCredential(),
+                        result.response.rotated,
+                        clientCertificate = result.response.clientCertificate,
+                        certificateExpiresAtEpochMs = result.response.certificateExpiresAtEpochMs,
+                    ),
                 )
                 is EnrollmentResult.Rejected -> AgentResponse.Unauthorized(result.status)
                 is EnrollmentResult.Retryable -> AgentResponse.Retryable(0, result.reason)

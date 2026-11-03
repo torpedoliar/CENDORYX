@@ -63,6 +63,8 @@ class AgentStore(context: Context) {
                 .remove(KEY_PENDING_WIPE_ID)
                 .remove(KEY_PENDING_WIPE_AT)
                 .remove(KEY_PENDING_WIPE_EXPIRES_AT)
+                .remove(KEY_CLIENT_CERT)
+                .remove(KEY_CLIENT_CERT_EXPIRES)
                 .apply()
             saveState(AgentStateMachine.Initial)
         }
@@ -70,6 +72,26 @@ class AgentStore(context: Context) {
     }
 
     fun serverUrl(): String? = prefs.getString(KEY_SERVER, null)?.takeIf { it.isNotBlank() }
+
+    /** PEM client certificate the server issued at enrollment, or null before issuing. */
+    fun clientCertificate(): String? = prefs.getString(KEY_CLIENT_CERT, null)?.takeIf { it.isNotBlank() }
+
+    fun clientCertificateExpiresAtEpochMs(): Long? =
+        prefs.getLong(KEY_CLIENT_CERT_EXPIRES, 0L).takeIf { it > 0L }
+
+    /** The mTLS client certificate is a public credential; store it and its expiry. */
+    @Synchronized
+    fun saveDeviceCertificate(certPEM: String?, expiresAtEpochMs: Long?) {
+        val ed = prefs.edit()
+        if (certPEM.isNullOrBlank()) {
+            ed.remove(KEY_CLIENT_CERT).remove(KEY_CLIENT_CERT_EXPIRES)
+        } else {
+            ed.putString(KEY_CLIENT_CERT, certPEM)
+            if (expiresAtEpochMs != null && expiresAtEpochMs > 0) ed.putLong(KEY_CLIENT_CERT_EXPIRES, expiresAtEpochMs)
+            else ed.remove(KEY_CLIENT_CERT_EXPIRES)
+        }
+        ed.apply()
+    }
 
     /** Pinned SPKI anchors for the agent transport (base64 SHA-256); empty for dev http. */
     fun serverPins(): List<String> = try {
@@ -127,6 +149,8 @@ class AgentStore(context: Context) {
                 .remove(KEY_POLICY_SNAPSHOT)
                 .remove(KEY_POLICY_APPLY)
                 .remove(KEY_APPLIED_POLICY_VERSION)
+                .remove(KEY_CLIENT_CERT)
+                .remove(KEY_CLIENT_CERT_EXPIRES)
                 .apply()
         } else {
             writeCredential(credential)
@@ -328,6 +352,8 @@ class AgentStore(context: Context) {
 
         const val KEY_SERVER = "server_url"
         const val KEY_SERVER_PINS = "server_spki_pins"
+        const val KEY_CLIENT_CERT = "client_certificate"
+        const val KEY_CLIENT_CERT_EXPIRES = "client_certificate_expires"
         const val KEY_TOKEN = "enrollment_token"
         const val KEY_CREDENTIAL = "device_credential"
         const val KEY_CONFIG_ERROR = "config_error"

@@ -51,7 +51,9 @@ data class HttpRequest(
 
 data class HttpResponse(val status: Int, val body: String)
 
-/** The 201 body of POST /v1/agent/enroll, including the credential that must be stored. */
+/** The 201 body of POST /v1/agent/enroll, including the credential that must be stored and,
+ * when a CSR travelled with the request, the short-lived mTLS client certificate (ADR 0032 §3).
+ */
 data class EnrollmentResponse(
     val deviceId: String,
     val tenantId: String?,
@@ -59,12 +61,15 @@ data class EnrollmentResponse(
     val credential: String,
     val credentialExpiresAtEpochMs: Long?,
     val rotated: Boolean,
+    /** PEM client certificate; null when the server did not issue one (no CSR sent). */
+    val clientCertificate: String? = null,
+    val certificateExpiresAtEpochMs: Long? = null,
 ) {
     fun toCredential(): AgentCredential =
         AgentCredential(deviceId, tenantId, groupId, credential, credentialExpiresAtEpochMs)
 
     override fun toString(): String =
-        "EnrollmentResponse(device=$deviceId, tenant=$tenantId, group=$groupId, expiresAt=$credentialExpiresAtEpochMs, rotated=$rotated, credential=<hidden>)"
+        "EnrollmentResponse(device=$deviceId, tenant=$tenantId, group=$groupId, expiresAt=$credentialExpiresAtEpochMs, rotated=$rotated, cert=${clientCertificate != null}, credential=<hidden>)"
 }
 
 sealed class EnrollmentResult {
@@ -127,19 +132,21 @@ object EnrollmentRequestBuilder {
         }
         val deviceId = (obj["device_id"] as? String)?.takeIf { it.isNotBlank() }
             ?: return EnrollmentResult.Failed("response without device_id")
-        // Without a credential the device could never call heartbeat: refuse rather than
-        // pretend enrollment succeeded (ADR 0033).
-        val credential = (obj["credential"] as? String)?.takeIf { it.isNotBlank() }
-            ?: return EnrollmentResult.Failed("response without credential")
-        return EnrollmentResult.Enrolled(
-            EnrollmentResponse(
-                deviceId = deviceId,
-                tenantId = (obj["tenant_id"] as? String)?.takeIf { it.isNotBlank() },
-                groupId = (obj["group_id"] as? String)?.takeIf { it.isNotBlank() },
-                credential = credential,
-                credentialExpiresAtEpochMs = AgentWire.parseTimestampMs(obj["credential_expires_at"] as? String),
-                rotated = obj["rotated"] as? Boolean ?: false,
-            ),
-        )
+// Without a credential the device could never call heartbeat: refuse rather than
+		// pretend enrollment succeeded (ADR 0033).
+		val credential = (obj["credential"] as? String)?.takeIf { it.isNotBlank() }
+			?: return EnrollmentResult.Failed("response without credential")
+		return EnrollmentResult.Enrolled(
+			EnrollmentResponse(
+				deviceId = deviceId,
+				tenantId = (obj["tenant_id"] as? String)?.takeIf { it.isNotBlank() },
+				groupId = (obj["group_id"] as? String)?.takeIf { it.isNotBlank() },
+				credential = credential,
+				credentialExpiresAtEpochMs = AgentWire.parseTimestampMs(obj["credential_expires_at"] as? String),
+				rotated = obj["rotated"] as? Boolean ?: false,
+				clientCertificate = (obj["certificate"] as? String)?.takeIf { it.isNotBlank() },
+				certificateExpiresAtEpochMs = AgentWire.parseTimestampMs(obj["certificate_expires_at"] as? String),
+			),
+		)
     }
 }

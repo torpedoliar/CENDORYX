@@ -82,6 +82,9 @@ object AgentSync {
             enrollReport = engine.enroll(token, deviceFacts(context, store))
             if (enrollReport.outcome == EnrollOutcome.ENROLLED) {
                 store.clearEnrollmentToken()
+                // The server may have issued a client certificate in the same response;
+                // persist it so the next pass can move from bearer to mTLS (ADR 0032 §3).
+                store.saveDeviceCertificate(enrollReport.clientCertificate, enrollReport.certificateExpiresAtEpochMs)
                 Log.i(TAG, "device enrolled; enrollment token discarded")
             }
         }

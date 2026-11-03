@@ -41,7 +41,13 @@ data class SyncReport(
 
 enum class EnrollOutcome { ENROLLED, NO_TOKEN, REFUSED, RETRY_LATER, PERMANENT_FAILURE }
 
-data class EnrollReport(val outcome: EnrollOutcome, val detail: String? = null, val deviceId: String? = null)
+data class EnrollReport(
+    val outcome: EnrollOutcome,
+    val detail: String? = null,
+    val deviceId: String? = null,
+    val clientCertificate: String? = null,
+    val certificateExpiresAtEpochMs: Long? = null,
+)
 
 /**
  * One heartbeat + claim + execute + ack pass (ADR 0034). Pure Kotlin: no Android, no HTTP
@@ -77,7 +83,12 @@ class SyncEngine(
         return when (val result = retrier.run({ api.enroll(token, facts) }, ::isRetryable)) {
             is AgentResponse.Success -> {
                 session.onEnrolled(result.value.credential)
-                EnrollReport(EnrollOutcome.ENROLLED, deviceId = result.value.credential.deviceId)
+                EnrollReport(
+                    EnrollOutcome.ENROLLED,
+                    deviceId = result.value.credential.deviceId,
+                    clientCertificate = result.value.clientCertificate,
+                    certificateExpiresAtEpochMs = result.value.certificateExpiresAtEpochMs,
+                )
             }
             is AgentResponse.Unauthorized -> {
                 session.onUnauthorized("enrollment refused (HTTP " + result.status + ")")

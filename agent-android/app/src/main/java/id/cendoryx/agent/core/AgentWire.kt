@@ -19,8 +19,15 @@ data class AgentCredential(
 }
 
 /** Enrollment result: the credential plus whether the server rotated a previous one. */
-data class EnrollmentGrant(val credential: AgentCredential, val rotated: Boolean) {
-    override fun toString(): String = "EnrollmentGrant(device=${credential.deviceId}, rotated=$rotated)"
+data class EnrollmentGrant(
+    val credential: AgentCredential,
+    val rotated: Boolean,
+    /** PEM client certificate issued when the enrollment carried a CSR (ADR 0032 §3). */
+    val clientCertificate: String? = null,
+    val certificateExpiresAtEpochMs: Long? = null,
+) {
+    override fun toString(): String =
+        "EnrollmentGrant(device=${credential.deviceId}, rotated=$rotated, cert=${clientCertificate != null})"
 }
 
 /** Facts reported with every heartbeat; null means "this device cannot read it". */
