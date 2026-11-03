@@ -55,6 +55,14 @@ class HttpAgentApi(
     fun renew(credential: String, csrDerBase64: String): AgentResponse<AgentWire.ClientCertificateGrant> =
         call(AgentWire.renew(serverUrl, credential, csrDerBase64, userAgent), AgentWire::interpretRenew)
 
+    /** Doorbell long-poll: holds up to the requested hold, then reports what moved. */
+    fun signal(credential: String, cursor: String?, holdSeconds: Int): AgentResponse<SignalReply> =
+        call(AgentWire.signal(serverUrl, credential, cursor, holdSeconds, userAgent), AgentWire::interpretSignal)
+
+    /** Uploads one outbox batch; dispositions decide what the agent may forget. */
+    fun uploadEvents(credential: String, events: List<OutboxEvent>): AgentResponse<List<EventDisposition>> =
+        call(AgentWire.uploadEvents(serverUrl, credential, events, userAgent), AgentWire::interpretUpload)
+
     private fun <T> call(request: HttpRequest, interpret: (HttpResponse) -> AgentResponse<T>): AgentResponse<T> =
         try {
             interpret(transport.execute(request))

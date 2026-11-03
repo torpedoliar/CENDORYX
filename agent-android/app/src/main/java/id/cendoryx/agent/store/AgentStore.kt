@@ -67,6 +67,7 @@ class AgentStore(context: Context) {
                 .remove(KEY_CLIENT_CERT)
                 .remove(KEY_CLIENT_CERT_EXPIRES)
                 .remove(KEY_FORCE_RENEW)
+                .remove(KEY_DOORBELL_CURSOR)
                 .remove(KEY_DEVICE_KEY_ALIAS)
                 .apply()
             saveState(AgentStateMachine.Initial)
@@ -110,6 +111,27 @@ class AgentStore(context: Context) {
         if (!prefs.getBoolean(KEY_FORCE_RENEW, false)) return false
         prefs.edit().putBoolean(KEY_FORCE_RENEW, false).apply()
         return true
+    }
+
+    // ---- doorbell long-poll state (agent-v1 §5) --------------------------------------
+
+    fun doorbellHoldSeconds(): Int = prefs.getInt(KEY_DOORBELL_HOLD, 0).takeIf { it > 0 } ?: 60
+    fun doorbellLastGoodSeconds(): Int = prefs.getInt(KEY_DOORBELL_LAST_GOOD, 0).takeIf { it > 0 } ?: 60
+    fun doorbellLockedUntil(): Long = prefs.getLong(KEY_DOORBELL_LOCKED_UNTIL, 0L)
+    fun doorbellCursor(): String? = prefs.getString(KEY_DOORBELL_CURSOR, null)?.takeIf { it.isNotBlank() }
+
+    /** Persists one round of the adaptive hold: the next hold, its last-good value and any revert lock. */
+    @Synchronized
+    fun saveDoorbell(holdSeconds: Int, lastGoodSeconds: Int, lockedUntilEpochMs: Long) {
+        prefs.edit()
+            .putInt(KEY_DOORBELL_HOLD, holdSeconds)
+            .putInt(KEY_DOORBELL_LAST_GOOD, lastGoodSeconds)
+            .putLong(KEY_DOORBELL_LOCKED_UNTIL, lockedUntilEpochMs)
+            .apply()
+    }
+
+    fun saveDoorbellCursor(cursor: String) {
+        prefs.edit().putString(KEY_DOORBELL_CURSOR, cursor).apply()
     }
 
     /** Pinned SPKI anchors for the agent transport (base64 SHA-256); empty for dev http. */
@@ -171,6 +193,7 @@ class AgentStore(context: Context) {
                 .remove(KEY_CLIENT_CERT)
                 .remove(KEY_CLIENT_CERT_EXPIRES)
                 .remove(KEY_FORCE_RENEW)
+                .remove(KEY_DOORBELL_CURSOR)
                 .remove(KEY_DEVICE_KEY_ALIAS)
                 .apply()
         } else {
@@ -386,6 +409,10 @@ class AgentStore(context: Context) {
         const val KEY_DEVICE_KEY_ALIAS = "device_key_alias"
         const val KEY_CLIENT_CERT_EXPIRES = "client_certificate_expires"
         const val KEY_FORCE_RENEW = "debug_force_renew"
+        const val KEY_DOORBELL_HOLD = "doorbell_hold_seconds"
+        const val KEY_DOORBELL_LAST_GOOD = "doorbell_last_good_seconds"
+        const val KEY_DOORBELL_LOCKED_UNTIL = "doorbell_locked_until"
+        const val KEY_DOORBELL_CURSOR = "doorbell_cursor"
         const val KEY_TOKEN = "enrollment_token"
         const val KEY_CREDENTIAL = "device_credential"
         const val KEY_CONFIG_ERROR = "config_error"

@@ -46,11 +46,14 @@ type AgentCommand struct {
 // seconds while a live one is never handed the same work twice.
 const ClaimLease = 5 * time.Minute
 
-// AgentStore is the agent-facing half of the loop: presence in, work out, results back.
+// AgentStore is the agent-facing half of the loop: presence in, work out, results back,
+// doorbell staleness (ADR 0031) and the outbox upload (agent-v1 §8).
 type AgentStore interface {
 	RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb Heartbeat, now time.Time) error
 	ClaimCommands(ctx context.Context, tenantID, deviceID string, limit int, now time.Time) ([]AgentCommand, error)
 	AcknowledgeCommand(ctx context.Context, tenantID, deviceID, commandID, result, reason string, now time.Time) (AgentCommand, error)
+	SignalReasons(ctx context.Context, tenantID, deviceID string, cur Cursor) ([]string, Cursor, error)
+	UploadEvents(ctx context.Context, tenantID, deviceID string, events []AgentEvent, now time.Time) ([]EventResult, error)
 }
 
 // withTenantWrite is withTenant for the few paths that must change rows. Read-only remains

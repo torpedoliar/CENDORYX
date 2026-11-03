@@ -88,6 +88,8 @@ object AgentWire {
     const val RENEW_PATH = "/v1/agent/credentials/renew"
     const val ENROLL_PATH = EnrollmentRequestBuilder.ENROLL_PATH
     const val ENROLL_BEGIN_PATH = "/v1/agent/enroll/begin"
+    const val SIGNAL_PATH = "/v1/agent/signal"
+    const val EVENTS_PATH = "/v1/agent/events"
     const val DEFAULT_COMMAND_LIMIT = 5
     const val MAX_COMMAND_LIMIT = 50
     const val CONTENT_TYPE = "application/json; charset=utf-8"
@@ -150,6 +152,98 @@ object AgentWire {
         "Accept" to "application/json",
         "User-Agent" to userAgent,
     )
+
+    /**
+     * The doorbell long-poll (agent-v1 §5). The client HTTP timeout must exceed the hold,
+     * which the transport honors per request; the server clamps the hold regardless.
+     */
+    fun signal(serverUrl: String, credential: String, cursor: String?, holdSeconds: Int, userAgent: String): HttpRequest {
+        require(holdSeconds in 0..Doorbell.MAX_HOLD_SECONDS) { "hold must be 0..${Doorbell.MAX_HOLD_SECONDS} seconds" }
+        val body = linkedMapOf<String, Any?>("hold_seconds" to holdSeconds)
+        if (!cursor.isNullOrBlank()) body["cursor"] = cursor
+        return HttpRequest(
+            method = "POST",
+            url = serverUrl + SIGNAL_PATH,
+            headers = headers(credential, userAgent),
+            body = Json.encode(body),
+            // Client timeout = hold + 30 s (agent-v1 §5); connect stays at the default.
+            readTimeoutOverrideMs = (holdSeconds + 30) * 1000,
+        )
+    }
+
+    fun interpretSignal(response: HttpResponse): AgentResponse<SignalReply> = when (response.status) {
+        in 200..299 -> {
+            val obj = try {
+                Json.parseObject(response.body)
+            } catch (e: JsonException) {
+                return AgentResponse.Rejected(0, "malformed signal body")
+            }
+            @Suppress("UNCHECKED_CAST")
+            val reasons = (obj["reasons"] as? List<*>)?.mapNotNull { it as? String } ?: emptyList()
+            AgentResponse.Success(SignalReply(reasons = reasons, cursor = obj["cursor"] as? String ?: ""))
+        }
+        401, 403, 404, 410 -> AgentResponse.Unauthorized(response.status)
+        408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
+        else -> AgentResponse.Rejected(response.status, "unexpected status")
+    }
+
+    /** One outbox batch, oldest sequence first (agent-v1 §8). */
+    fun uploadEvents(
+        serverUrl: String,
+        credential: String,
+        events: List<OutboxEvent>,
+        userAgent: String,
+    ): HttpRequest {
+        require(events.isNotEmpty()) { "an upload must carry at least one event" }
+        require(events.size <= 100) { "at most 100 events per batch" }
+        val wire = events.map { e ->
+            linkedMapOf<String, Any?>(
+                "client_event_id" to e.clientEventId,
+                "kind" to e.kind,
+                "sequence" to e.sequence,
+                "payload" to e.payload,
+                "occurred_at" to formatRfc3339(e.occurredAtEpochMs),
+            )
+        }
+        return HttpRequest(
+            method = "POST",
+            url = serverUrl + EVENTS_PATH,
+            headers = headers(credential, userAgent),
+            body = Json.encode(linkedMapOf<String, Any?>("events" to wire)),
+        )
+    }
+
+    fun interpretUpload(response: HttpResponse): AgentResponse<List<EventDisposition>> = when (response.status) {
+        in 200..299 -> {
+            val obj = try {
+                Json.parseObject(response.body)
+            } catch (e: JsonException) {
+                return AgentResponse.Rejected(0, "malformed upload body")
+            }
+            val list = (obj["results"] as? List<*>) ?: emptyList<Any>()
+            val out = ArrayList<EventDisposition>(list.size)
+            for (row in list) {
+                val m = row as? Map<*, *> ?: continue
+                out.add(
+                    EventDisposition(
+                        clientEventId = m["client_event_id"] as? String ?: continue,
+                        disposition = m["disposition"] as? String ?: continue,
+                        reason = m["reason"] as? String,
+                    ),
+                )
+            }
+            AgentResponse.Success(out)
+        }
+        401, 403, 404, 410 -> AgentResponse.Unauthorized(response.status)
+        408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
+        else -> AgentResponse.Rejected(response.status, "unexpected status")
+    }
+
+    /** RFC3339 UTC for one epoch-millisecond value; the clock never carries the zone. */
+    private fun formatRfc3339(epochMs: Long): String {
+        val instant = java.time.Instant.ofEpochMilli(epochMs)
+        return instant.toString()
+    }
 
     /** Percent-encodes a path segment; the id comes from the server but is still untrusted. */
     fun encodePathSegment(raw: String): String {

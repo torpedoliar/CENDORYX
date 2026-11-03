@@ -80,6 +80,9 @@ type Options struct {
 	// AttestationRoots verifies the supplied attestation chain (ADR 0032 §1). Nil records
 	// nothing and accepts the enrollment without attestation.
 	AttestationRoots *x509.CertPool
+	// Signals fans PostgreSQL NOTIFY notes out to long-poll waiters (ADR 0031). Nil — in
+	// tests or a degraded start — never holds: WaitForSignal answers from the cursor alone.
+	Signals *store.SignalHub
 }
 
 type statusResponse struct {

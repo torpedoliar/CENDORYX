@@ -1,0 +1,151 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+)
+
+// The doorbell snapshot and the outbox upload against the real database as the
+// least-privilege role (ADR 0031, agent-v1 §8, ADR 0044).
+func TestSignalAndEventPipeline(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const groupA = "00000000-0000-0000-0000-000000000031"
+	suffix := time.Now().UnixNano()
+	serial := fmt.Sprintf("LOOP-%d", suffix)
+	now := time.Now().UTC()
+	actor := AuditActor{Kind: "cli", Identifier: fmt.Sprintf("signal-test-%d", suffix)}
+	cleanup := func() {
+		bg := context.Background()
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_event WHERE device_id IN (SELECT id FROM device WHERE serial_number = $1)", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM command WHERE device_id IN (SELECT id FROM device WHERE serial_number = $1)", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE serial_number = $1", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
+	}
+	cleanup()
+	defer cleanup()
+
+	raw, _, err := newDeviceCredential()
+	if err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	if _, err := pApp.IssueEnrollmentToken(ctx, tenantA, IssueEnrollment{
+		GroupID: groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(raw),
+		ExpiresAt: now.Add(time.Hour), MaxUses: 1,
+	}, now, actor); err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	enrolled, err := pApp.EnrollDevice(ctx, raw, EnrollmentRequest{DeviceKey: fmt.Sprintf("sig-%d", suffix), Platform: "android"}, now)
+	if err != nil {
+		t.Fatalf("enroll: %v", err)
+	}
+
+	// The zero cursor is deliberately stale on the group dimension: a device's very first
+	// long-poll answers immediately and returns the cursor it should carry afterwards.
+	_, cur, err := pApp.SignalReasons(ctx, tenantA, enrolled.DeviceID, Cursor{})
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	// A quiet device with the returned cursor answers no reasons and a stable cursor.
+	reasons, cur, err := pApp.SignalReasons(ctx, tenantA, enrolled.DeviceID, cur)
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if len(reasons) != 0 || cur.SignalSeq != 0 {
+		t.Fatalf("quiet device reasons=%v seq=%d", reasons, cur.SignalSeq)
+	}
+
+	// A dispatched command moves the sequence and rings as new_commands.
+	if _, created, err := pApp.DispatchCommand(ctx, tenantA, enrolled.DeviceID, CommandMessage,
+		CommandInput{Text: "doorbell"}, fmt.Sprintf("sig-cmd-%d", suffix), actor, now); err != nil || !created {
+		t.Fatalf("dispatch: %v created=%v", err, created)
+	}
+	reasons, cur, err = pApp.SignalReasons(ctx, tenantA, enrolled.DeviceID, cur)
+	if err != nil {
+		t.Fatalf("snapshot after dispatch: %v", err)
+	}
+	if len(reasons) != 1 || reasons[0] != ReasonNewCommands || cur.SignalSeq == 0 {
+		t.Fatalf("after dispatch reasons=%v seq=%d", reasons, cur.SignalSeq)
+	}
+	// The same cursor is quiet: this is what makes a re-delivered doorbell harmless.
+	reasons, _, err = pApp.SignalReasons(ctx, tenantA, enrolled.DeviceID, cur)
+	if err != nil || len(reasons) != 0 {
+		t.Fatalf("same cursor reasons=%v err=%v", reasons, err)
+	}
+
+	// Outbox upload: accepted, replay duplicate, out-of-order retry, invalid reject.
+	event := func(id string, seq int64, kind string, payload string) AgentEvent {
+		return AgentEvent{ClientEventID: id, Kind: kind, Sequence: seq,
+			Payload: json.RawMessage(payload), OccurredAt: now}
+	}
+	first := event("11111111-1111-4111-8111-111111111111", 1, "policy_applied", `{"version":2,"state":"applied"}`)
+	results, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{first}, now)
+	if err != nil || len(results) != 1 || results[0].Disposition != EventAccepted {
+		t.Fatalf("first upload: %+v err=%v", results, err)
+	}
+	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{first}, now)
+	if err != nil || results[0].Disposition != EventDuplicate {
+		t.Fatalf("replay: %+v err=%v", results, err)
+	}
+	stale := event("22222222-2222-4222-8222-222222222222", 1, "agent_lifecycle", `{"event":"rekeyed"}`)
+	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{stale}, now)
+	if err != nil || results[0].Disposition != EventRetry || results[0].Reason != "out_of_order" {
+		t.Fatalf("out of order: %+v err=%v", results, err)
+	}
+	bad := event("33333333-3333-4333-8333-333333333333", 5, "unknown_kind", `{}`)
+	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{bad}, now)
+	if err != nil || results[0].Disposition != EventRejected {
+		t.Fatalf("unknown kind: %+v err=%v", results, err)
+	}
+	lifecycle := event("44444444-4444-4444-8444-444444444444", 7, "agent_lifecycle", `{"event":"outbox_overflow","count":12}`)
+	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{lifecycle}, now)
+	if err != nil || results[0].Disposition != EventAccepted {
+		t.Fatalf("lifecycle: %+v err=%v", results, err)
+	}
+	// The stored payload is the normalised one, never the raw agent JSON.
+	var storedRaw string
+	if err := pMig.pool.QueryRow(context.Background(), `SELECT payload::text FROM device_event WHERE device_id=$1 AND client_event_id=$2`,
+		enrolled.DeviceID, "44444444-4444-4444-8444-444444444444").Scan(&storedRaw); err != nil {
+		t.Fatalf("read stored: %v", err)
+	}
+	var stored map[string]any
+	if err := json.Unmarshal([]byte(storedRaw), &stored); err != nil {
+		t.Fatalf("parse stored: %v", err)
+	}
+	if stored["event"] != "outbox_overflow" || stored["count"] != float64(12) || len(stored) != 2 {
+		t.Fatalf("stored payload=%v", stored)
+	}
+	// The device's watermark moved to the highest accepted sequence.
+	var watermark int64
+	if err := pMig.pool.QueryRow(context.Background(), "SELECT event_seq FROM device WHERE id=$1", enrolled.DeviceID).Scan(&watermark); err != nil {
+		t.Fatalf("watermark: %v", err)
+	}
+	if watermark != 7 {
+		t.Fatalf("watermark=%d", watermark)
+	}
+	if _, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, make([]AgentEvent, 101), now); !errors.Is(err, ErrEventBatchTooLarge) {
+		t.Fatalf("oversize batch err=%v", err)
+	}
+}

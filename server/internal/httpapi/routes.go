@@ -112,6 +112,14 @@ func registerAgentRoutes(mux *http.ServeMux, opts Options) {
 	mux.Handle("POST /v1/agent/commands/{id}/ack", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
 		handleAckCommand(w, req, opts, dev)
 	}))
+	// Doorbell long-poll and the outbox upload (ADR 0031, agent-v1 §5/§8): same identity,
+	// same requireDevice, no authority of their own.
+	mux.Handle("POST /v1/agent/signal", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
+		handleAgentSignal(w, req, opts, dev)
+	}))
+	mux.Handle("POST /v1/agent/events", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
+		handleAgentUploadEvents(w, req, opts, dev)
+	}))
 	// Renewal rotates the client certificate; the current device credential authenticates it.
 	if opts.DeviceIssuer != nil {
 		mux.Handle("POST /v1/agent/credentials/renew", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {

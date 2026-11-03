@@ -283,6 +283,9 @@ func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandTyp
 		if err := recordAudit(ctx, tx, tn, &dn, actor, "device.command.dispatch", details); err != nil {
 			return Command{}, false, fmt.Errorf("record audit: %w", err)
 		}
+		// Ring the doorbell inside the same transaction: pg_notify only delivers on commit,
+		// so a rolled-back dispatch never rings, and a held long-poll wakes at once.
+		NotifySignal(tx, tn, dn, "command")
 		if err := tx.Commit(ctx); err != nil {
 			return Command{}, false, err
 		}

@@ -53,6 +53,8 @@ data class HttpRequest(
     val url: String,
     val headers: Map<String, String>,
     val body: String,
+    /** Per-request read timeout for long-polls; null keeps the transport default. */
+    val readTimeoutOverrideMs: Int? = null,
 ) {
     override fun toString(): String = "HttpRequest($method $url, headers=${headers.keys}, body=<${body.length} bytes>)"
 }

@@ -127,6 +127,25 @@ The harness enables attestation whenever the bundle exists and asserts on the de
   (`trusted_environment`/`strong_box`) **and** `verified_boot_state = 0`;
 - `key_security_level` equals the verified level (the verified attestation wins over claims).
 
+## Doorbell long-poll + outbox (ADR 0031, agent-v1 §5/§8, ADR 0044)
+
+The mTLS harness now also proves the doorbell and the event pipeline on the device:
+
+- after the enrolled device's first sync it **holds a long-poll** (`POST /v1/agent/signal`,
+  hold starting at 60 s and growing to 270 s on success); the harness dispatches a `message`
+  command while the device holds and asserts the command reaches `succeeded` within a
+  minute — measured **3 s** on the TC22 (2026-11-04);
+- the applied policy lands in `device_event` as a `policy_applied` event **exactly once**
+  (the server's `UNIQUE (tenant_id, device_id, client_event_id)` makes replays
+  `DUPLICATE`; unit + integration tests cover accepted/duplicate/retry/rejected);
+- the agent's outbox is an append-only JSONL file encrypted with its own Keystore AES key,
+  atomically rewritten on ack, sequence derived from the file so a crash never skips one;
+- the run's revocation step waits for the held long-poll to end (at most the remaining
+  hold) — the accepted latency of a best-effort doorbell.
+
+Verified result on 2026-11-04 with the physical **Zebra TC22**: **25 checks, `failures: 0`**
+including the doorbell latency and the event assertions.
+
 ## Forced rekey (ADR 0032 §3)
 
 Renewal normally waits for 2/3 of the 30-day certificate life, which no test wants to wait

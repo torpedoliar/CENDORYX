@@ -27,7 +27,7 @@ class UrlConnectionTransport(
         try {
             conn.requestMethod = request.method
             conn.connectTimeout = connectTimeoutMs
-            conn.readTimeout = readTimeoutMs
+            conn.readTimeout = request.readTimeoutOverrideMs ?: readTimeoutMs
             conn.instanceFollowRedirects = false // never replay the bearer token to another host
             conn.useCaches = false
             if (conn is javax.net.ssl.HttpsURLConnection) {

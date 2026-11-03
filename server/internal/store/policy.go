@@ -296,7 +296,15 @@ func (p *PG) PublishPolicy(ctx context.Context, tenantID, policyID string, revis
 			return fmt.Errorf("record audit: %w", err)
 		}
 		d, err = readPolicyDetail(ctx, tx, pid)
-		return err
+		if err != nil {
+			return err
+		}
+		// One group-level note wakes every long-poll of the group's devices (ADR 0031);
+		// pg_notify is transactional, so a rolled-back publish never rings.
+		if d.Policy.GroupID != "" {
+			NotifyGroupSignal(tx, tn, d.Policy.GroupID, "policy")
+		}
+		return nil
 	})
 	if err != nil {
 		return PolicyDetail{}, err

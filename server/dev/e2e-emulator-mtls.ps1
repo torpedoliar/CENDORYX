@@ -141,6 +141,7 @@ try {
   } finally { Pop-Location }
 
   Psql "DELETE FROM audit_event WHERE device_id='$hostDevice'" | Out-Null
+  Psql "DELETE FROM device_event WHERE device_id='$hostDevice'" | Out-Null
   Psql "DELETE FROM device_credential WHERE device_id='$hostDevice'" | Out-Null
   Psql "DELETE FROM device WHERE id='$hostDevice'" | Out-Null
   if ($deviceId) { $deviceId = $null }
@@ -160,6 +161,7 @@ try {
           & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_RESET | Out-Null
           Psql "DELETE FROM audit_event WHERE device_id='$d'" | Out-Null
           Psql "DELETE FROM command WHERE device_id='$d'" | Out-Null
+          Psql "DELETE FROM device_event WHERE device_id='$d'" | Out-Null
           Psql "DELETE FROM device_credential WHERE device_id='$d'" | Out-Null
           Psql "DELETE FROM device WHERE id='$d'" | Out-Null
           Write-Output "removed stale probe device $d"
@@ -190,6 +192,26 @@ try {
         for ($i=0; $i -lt 45; $i++) { Start-Sleep -Seconds 2; $seen=(Psql "SELECT CASE WHEN last_seen_at IS NULL THEN 'null' WHEN last_seen_at = enrolled_at THEN 'stale' ELSE 'landed' END FROM device WHERE id='$deviceId'").Trim(); if ($seen -eq 'landed') { break }; & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null }
         Check 'device heartbeat over mTLS' $seen 'landed'
         if ($deviceId) {
+          # Doorbell (ADR 0031): a command dispatched while the device holds its long-poll is
+          # picked up within seconds, and the applied policy lands as an idempotent event.
+          $disp0 = (Psql "SELECT count(*) FROM device_event WHERE device_id='$deviceId' AND kind='policy_applied'").Trim()
+          $t0 = Get-Date
+          $cmdBody = "{`"type`":`"message`",`"text`":`"doorbell probe $sfx`"}"
+          $cmdRaw = (& curl.exe -k -s -b $cookie -X POST "$base/v1/devices/$deviceId/commands" -H 'Content-Type: application/json' -H "Idempotency-Key: $sfx-doorbell" -d $cmdBody)
+          $cmdJson = $cmdRaw | ConvertFrom-Json
+          $cmdId = $cmdJson.id
+          if ($null -eq $cmdId) { Write-Output ("dispatch response: " + $cmdRaw) }
+          Check 'command dispatched for the doorbell test' ($null -ne $cmdId -and $cmdId.Length -eq 36) True
+          $status = ''
+          for ($i=0; $i -lt 60; $i++) { Start-Sleep -Seconds 2; $status=(Psql "SELECT status FROM command WHERE id='$cmdId'").Trim(); if ($status -eq 'succeeded') { break } }
+          $elapsed = [int]((Get-Date) - $t0).TotalSeconds
+          Write-Output ("doorbell latency: {0}s" -f $elapsed)
+          Check 'doorbell picked the command up within a minute' ($status -eq 'succeeded' -and $elapsed -lt 60) True
+          $disp1 = (Psql "SELECT count(*) FROM device_event WHERE device_id='$deviceId' AND kind='policy_applied'").Trim()
+          Check 'policy_applied event stored exactly once' ($disp1 -eq [Math]::Max([int]$disp0, 1)) True
+          # The rekey broadcast below targets a quiesced agent: the wake above ended the pass.
+          & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
+          Start-Sleep -Seconds 2
           # Rekey on demand (ADR 0032 §3): a fresh Keystore key presents a new certificate,
           # the previous one stops working, and exactly one live credential remains.
           $pubBefore = (Psql "SELECT COALESCE(encode(public_key_sha256,'hex'),'') FROM device_credential WHERE device_id='$deviceId' AND kind='mtls-cert' AND revoked_at IS NULL").Trim()
@@ -210,16 +232,22 @@ try {
           & $adb -s $Serial logcat -d -t 500 > (Join-Path $env:TEMP "cdx-mtls-device-$Port.log")
         }
         Psql "UPDATE device_credential SET revoked_at = now() WHERE device_id='$deviceId' AND kind='mtls-cert'" | Out-Null
-        & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
-        Start-Sleep -Seconds 10
-        $outcome = (& $adb -s $Serial logcat -d -s CendoryxSync:I 2>$null) -join ' '
+        # With the doorbell holding, the queued sync can start only after the hold ends
+        # (at most three minutes later) — the accepted latency of a best-effort doorbell.
+        $outcome = ''
+        for ($i=0; $i -lt 120; $i++) {
+          Start-Sleep -Seconds 2
+          & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
+          $outcome = (& $adb -s $Serial logcat -d -s CendoryxSync:I 2>$null) -join ' '
+          if ($outcome -match 'REENROLL_REQUIRED|NOT_ENROLLED') { break }
+        }
         Check 'device notices the revoked certificate (needs re-enroll)' ($outcome -match 'REENROLL_REQUIRED|NOT_ENROLLED') 'true'
         & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_RESET | Out-Null
       }
     }
   }
 } finally {
-  if ($deviceId) { Psql "DELETE FROM audit_event WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM device_credential WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM device WHERE id='$deviceId'" | Out-Null }
+  if ($deviceId) { Psql "DELETE FROM device_event WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM audit_event WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM command WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM device_credential WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM device WHERE id='$deviceId'" | Out-Null }
   if ($tokenId) { Psql "DELETE FROM audit_event WHERE details->>'token_id'='$tokenId'" | Out-Null; Psql "DELETE FROM enrollment_token WHERE id='$tokenId'" | Out-Null }
   if ($policy) { Psql "DELETE FROM policy_version WHERE policy_id='$policy'" | Out-Null; Psql "DELETE FROM policy WHERE id='$policy'" | Out-Null }
   if ($group) {

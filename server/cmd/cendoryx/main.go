@@ -107,6 +107,13 @@ func main() {
 			opts.Agent = reader
 			opts.AgentPolicy = reader
 			opts.Expiry = reader
+			// The doorbell hub (ADR 0031) listens for NOTIFY and wakes held long-polls; a
+			// degraded start only means the hold falls through to its timeout, never wrong
+			// data, because the cursor — not the note — decides what the agent does.
+			hubCtx, hubCancel := context.WithCancel(context.Background())
+			defer hubCancel()
+			opts.Signals = store.NewSignalHub(hubCtx, cfg.DatabaseURL)
+			defer opts.Signals.Close()
 			// Expiry is derived state, not an admin decision: an in-process sweeper keeps
 			// the command status honest without an external scheduler (ADR 0036).
 			go reader.RunExpirySweeper(store.ExpirySweepInterval)

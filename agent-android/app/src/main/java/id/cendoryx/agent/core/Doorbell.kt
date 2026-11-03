@@ -1,0 +1,223 @@
+package id.cendoryx.agent.core
+
+import java.io.File
+import java.io.IOException
+
+/**
+ * Doorbell long-poll (ADR 0031, agent-v1 §5) and the outbox event queue (agent-v1 §8,
+ * ADR 0044). The hold is adaptive: start at 60 s, +30 s per completed hold up to 270 s,
+ * and a connection that drops before the hold finishes reverts to the last successful
+ * value and locks there for six hours — the server answers real waits, so a hold that
+ * ends early is a proxy killing the connection, and hammering it would only make that
+ * permanent.
+ */
+object Doorbell {
+    const val START_HOLD_SECONDS = 60
+    const val MAX_HOLD_SECONDS = 270
+    const val STEP_SECONDS = 30
+    const val LOCK_HOURS = 6
+
+    /**
+     * The next hold after one attempt. A completed hold (the server answered after roughly
+     * the requested time) grows; an early end shrinks to the last success and locks.
+     *
+     * @param nowEpochMs injected for tests.
+     */
+    fun nextHold(
+        currentSeconds: Int,
+        completedNormally: Boolean,
+        lockedUntilEpochMs: Long,
+        nowEpochMs: Long,
+        lastGoodSeconds: Int,
+    ): Int {
+        if (!completedNormally && lockedUntilEpochMs > nowEpochMs) return lastGoodSeconds
+        if (completedNormally) {
+            val grown = currentSeconds + STEP_SECONDS
+            return minOf(grown, MAX_HOLD_SECONDS)
+        }
+        // Early end outside a lock: fall back to the last known-good hold (at least the
+        // start value) — the lock itself is tracked by the caller's persisted timestamp.
+        return lastGoodSeconds.coerceIn(START_HOLD_SECONDS, MAX_HOLD_SECONDS)
+    }
+
+    /** True when an early disconnect happened while the revert lock is still running. */
+    fun isLocked(lockedUntilEpochMs: Long, nowEpochMs: Long): Boolean =
+        lockedUntilEpochMs > nowEpochMs
+}
+
+/** The server's answer to one long-poll. Reasons are advisory; the cursor is the new state. */
+data class SignalReply(val reasons: List<String>, val cursor: String) {
+    override fun toString(): String = "SignalReply(reasons=" + reasons.size + ", cursor=<opaque>)"
+}
+
+/** Per-event disposition from the upload (agent-v1 §8). */
+data class EventDisposition(val clientEventId: String, val disposition: String, val reason: String? = null) {
+    fun isRemovable(): Boolean = disposition == "ACCEPTED" || disposition == "DUPLICATE" || disposition == "REJECTED"
+}
+
+/** One queued event; [sequence] is a per-device persistent monotonic counter. */
+data class OutboxEvent(
+    val clientEventId: String,
+    val kind: String,
+    val sequence: Long,
+    val payload: Map<String, Any?>,
+    val occurredAtEpochMs: Long,
+)
+
+/**
+ * Append-only outbox storage as one JSONL file rewritten atomically on removal — a crash
+ * mid-write loses at most the append that was in flight, never an acked event. Events
+ * never leave the app-private directory, and the file passes through [cipher] when the
+ * platform provides one (AndroidKeyStore AES on the device; none in JVM tests).
+ */
+class EventOutbox(
+    private val file: File,
+    private val cipher: OutboxCipher = OutboxCipher.NONE,
+    private val maxEvents: Int = 50_000,
+    private val maxAgeDays: Int = 30,
+) {
+    interface OutboxCipher {
+        fun encrypt(plain: String): String
+        fun decrypt(stored: String): String
+
+        companion object {
+            val NONE: OutboxCipher = object : OutboxCipher {
+                override fun encrypt(plain: String): String = plain
+                override fun decrypt(stored: String): String = stored
+            }
+        }
+    }
+
+    private val lock = Any()
+
+    /** Loads everything queued, oldest sequence first, dropping events past their TTL. */
+    fun snapshot(): List<OutboxEvent> {
+        synchronized(lock) {
+            return readAll().asSequence()
+                .filter { ageMs(it.occurredAtEpochMs) <= maxAgeDays.toLong() * 24 * 60 * 60 * 1000 }
+                .sortedBy { it.sequence }
+                .toList()
+        }
+    }
+
+    fun size(): Int = synchronized(lock) { readAll().size }
+
+    /**
+     * Appends one event with the next sequence number, derived from the file so a crash
+     * between the append and any counter write cannot duplicate or skip a number.
+     */
+    fun append(kind: String, payload: Map<String, Any?>, occurredAtEpochMs: Long): OutboxEvent {
+        synchronized(lock) {
+            val all = readAll()
+            val nextSeq = (all.maxOfOrNull { it.sequence } ?: -1) + 1
+            val event = OutboxEvent(
+                clientEventId = java.util.UUID.randomUUID().toString(),
+                kind = kind,
+                sequence = nextSeq,
+                payload = payload,
+                occurredAtEpochMs = occurredAtEpochMs,
+            )
+            val trimmed = trimToLimit(all + event)
+            writeAll(trimmed)
+            return event
+        }
+    }
+
+    /** Drops every event whose id is in [acked] (ACCEPTED/DUPLICATE/REJECTED). */
+    fun removeAcked(acked: Set<String>) {
+        if (acked.isEmpty()) return
+        synchronized(lock) {
+            val all = readAll()
+            val kept = all.filter { it.clientEventId !in acked }
+            if (kept.size != all.size) writeAll(kept)
+        }
+    }
+
+    /**
+     * The overflow rule of agent-v1 §8: keep custody-critical events; for now the lowest
+     * priority is the lifecycle telemetry, so the oldest lifecycle event goes first.
+     */
+    private fun trimToLimit(events: List<OutboxEvent>): List<OutboxEvent> {
+        if (events.size <= maxEvents) return events
+        val overflow = events.size - maxEvents
+        val lifecycle = events.filter { it.kind != "policy_applied" }.sortedBy { it.sequence }
+        if (lifecycle.isNotEmpty()) {
+            val drop = lifecycle.take(overflow).map { it.clientEventId }.toSet()
+            val kept = events.filter { it.clientEventId !in drop }
+            if (kept.size <= maxEvents) return kept
+        }
+        return events.sortedBy { it.sequence }.takeLast(maxEvents)
+    }
+
+    private fun ageMs(occurredAtEpochMs: Long): Long = System.currentTimeMillis() - occurredAtEpochMs
+
+    private fun readAll(): List<OutboxEvent> {
+        if (!file.exists()) return emptyList()
+        val out = ArrayList<OutboxEvent>()
+        try {
+            file.useLines { lines ->
+                for (line in lines) {
+                    if (line.isBlank()) continue
+                    parseLine(cipher.decrypt(line))?.let { out.add(it) }
+                }
+            }
+        } catch (e: IOException) {
+            // An unreadable outbox is treated as empty: events are advisory telemetry, and
+            // a corrupt file must not wedge the sync loop. The next append rewrites cleanly.
+            return emptyList()
+        }
+        return out
+    }
+
+    private fun writeAll(events: List<OutboxEvent>) {
+        // The outbox subdirectory may not exist yet (fresh install); mkdirs is idempotent.
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        try {
+            tmp.bufferedWriter().use { w ->
+                for (e in events) {
+                    w.write(cipher.encrypt(encodeLine(e)))
+                    w.write("\n")
+                }
+            }
+            if (!tmp.renameTo(file)) {
+                // Windows/Android rename-over-existing differs; fall back to delete+rename.
+                if (file.exists() && !file.delete()) throw IOException("outbox replace failed")
+                if (!tmp.renameTo(file)) throw IOException("outbox rename failed")
+            }
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun parseLine(line: String): OutboxEvent? {
+        if (line.isBlank()) return null
+        return try {
+            val obj = Json.parseObject(line)
+            val payloadRaw = obj["payload"]
+            val payload = (payloadRaw as? Map<*, *>)?.mapKeys { it.key.toString() } ?: emptyMap<Any, Any?>()
+            val sequence = (obj["sequence"] as? Long) ?: (obj["sequence"] as? Int)?.toLong() ?: return null
+            val occurred = (obj["occurred_at"] as? Long) ?: (obj["occurred_at"] as? Int)?.toLong() ?: return null
+            OutboxEvent(
+                clientEventId = obj["client_event_id"] as? String ?: return null,
+                kind = obj["kind"] as? String ?: return null,
+                sequence = sequence,
+                payload = payload as Map<String, Any?>,
+                occurredAtEpochMs = occurred,
+            )
+        } catch (e: JsonException) {
+            null
+        }
+    }
+
+    private fun encodeLine(e: OutboxEvent): String = Json.encode(
+        linkedMapOf<String, Any?>(
+            "client_event_id" to e.clientEventId,
+            "kind" to e.kind,
+            "sequence" to e.sequence,
+            "payload" to e.payload,
+            "occurred_at" to e.occurredAtEpochMs,
+        ),
+    )
+}

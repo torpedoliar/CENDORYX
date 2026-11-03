@@ -45,3 +45,4 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0041: Skema rule policy dan enforcement perangkat — dari "seen" ke "applied"](0041-policy-rule-schema-and-enforcement.md)
 - [ADR 0042: Pin SPKI server pada transport bearer — sebagian dari ADR 0032 §4](0042-agent-server-spki-pinning.md)
 - [ADR 0043: Lookup identitas perangkat sebelum konteks tenant — reuse pola hash sempit, bukan SECURITY DEFINER](0043-device-credential-lookup.md)
+- [ADR 0044: Doorbell long-poll dan pipeline outbox event (MVP)](0044-doorbell-and-outbox-mvp.md)

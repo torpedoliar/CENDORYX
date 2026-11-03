@@ -19,6 +19,20 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
 - `requireDevice` beralih bearer → mTLS; bearer di-sunset.
 - **DoD:** enrollment mTLS di AVD dan di TC22; kunci hardware-backed tak bisa diekspor; revoke berlaku ≤60 dtk; tes integrasi lintas-tenant pada lookup identitas.
 
+## Status Fase D (2026-11-04): doorbell + outbox terbukti — 25/25
+- Server: `POST /v1/agent/signal` (kursor `seq|policy|group`, hold ≤ 270 s,
+  [SignalHub](../..//server/internal/store/signalhub.go) LISTEN/NOTIFY dengan reconnect)
+  dan `POST /v1/agent/events` (tabel `device_event` migrasi 0015, watermark
+  `device.event_seq`, idempoten per `client_event_id`, whitelist kind/payload server-side).
+- Agent: hold adaptif (60→270 s, kunci 6 jam saat putus dini) di dalam pass sinkron
+  (batas 3 menit/pass), outbox JSONL terenkripsi kunci Keystore terpisah, upload batch
+  ≤ 100 dengan disposition ACCEPTED/DUPLICATE/REJECTED/RETRY.
+- Bukti fisik TC22: perintah yang di-dispatch saat perangkat menahan long-poll sampai
+  `succeeded` dalam **3 detik**; `policy_applied` tersimpan tepat satu kali.
+  **25 checks, failures 0** pada `dev/e2e-emulator-mtls.ps1 -Serial <TC22>`.
+- ADR: [0044](decisions/0044-doorbell-and-outbox-mvp.md) — termasuk keterbatasan jujur
+  (revocation tidak membangunkan hold; hold global bukan per-SSID; event shift menyusul).
+
 ## Fase C — Validasi OEM & cycle hidup
 - Doze/power manager Zebra, FGS `specialUse`, latency (diukur ulang setelah Fase D).
 - Factory reset & enterprise reset; re-enroll otomatis via StageNow.

@@ -84,6 +84,16 @@ func (f *fakeAgent) AcknowledgeCommand(_ context.Context, _, _, id, _, _ string,
 	}
 	return store.AgentCommand{ID: id, Type: "message", CreatedAt: time.Now(), ExpiresAt: time.Now()}, nil
 }
+func (f *fakeAgent) SignalReasons(_ context.Context, _, _ string, cur store.Cursor) ([]string, store.Cursor, error) {
+	return []string{}, store.Cursor{SignalSeq: 7, PolicyVersion: 1, GroupID: "grp"}, nil
+}
+func (f *fakeAgent) UploadEvents(_ context.Context, _, _ string, events []store.AgentEvent, _ time.Time) ([]store.EventResult, error) {
+	out := make([]store.EventResult, 0, len(events))
+	for _, e := range events {
+		out = append(out, store.EventResult{ClientEventID: e.ClientEventID, Disposition: store.EventAccepted})
+	}
+	return out, nil
+}
 
 func agentDo(h http.Handler, method, path, body, token string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -100,6 +110,8 @@ func TestAgentEndpointsRequireADeviceCredential(t *testing.T) {
 		{http.MethodPost, "/v1/agent/heartbeat"},
 		{http.MethodGet, "/v1/agent/commands"},
 		{http.MethodPost, "/v1/agent/commands/c-1/ack"},
+		{http.MethodPost, "/v1/agent/signal"},
+		{http.MethodPost, "/v1/agent/events"},
 	} {
 		h := New(Options{Enrollment: &fakeDevice{}, Agent: &fakeAgent{}, Now: time.Now})
 		if rr := agentDo(h, ep.method, ep.path, `{}`, ""); rr.Code != http.StatusUnauthorized {
