@@ -254,9 +254,10 @@ func TestAuthenticateDeviceByCert(t *testing.T) {
 		if revoked {
 			revokedSQL = "now()"
 		}
+		until := now.Add(24 * time.Hour)
 		_, err := pMig.pool.Exec(ctx, `INSERT INTO device_credential (id, tenant_id, device_id, kind, secret_hash, created_at, expires_at, revoked_at)
-			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, $5, $5 + interval '1 day', `+revokedSQL+`)`,
-			tenantA, dev.DeviceID, kind, sum[:], now)
+			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, $5, $6, `+revokedSQL+`)`,
+			tenantA, dev.DeviceID, kind, sum[:], now, until)
 		if err != nil {
 			t.Fatalf("insert %s credential: %v", kind, err)
 		}
@@ -286,9 +287,10 @@ func TestAuthenticateDeviceByCert(t *testing.T) {
 	t.Run("kind is pinned: a bearer hash never authenticates as a cert", func(t *testing.T) {
 		bearerDER := []byte("bearer-secret-stands-in-0123456789abcdef0123456789")
 		bsum := sha256.Sum256(bearerDER)
+		until := now.Add(24 * time.Hour)
 		if _, err := pMig.pool.Exec(ctx, `INSERT INTO device_credential (id, tenant_id, device_id, kind, secret_hash, created_at, expires_at)
-			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'bearer', $3, $4, $4 + interval '1 day')`,
-			tenantA, dev.DeviceID, bsum[:], now); err != nil {
+			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'bearer', $3, $4, $5)`,
+			tenantA, dev.DeviceID, bsum[:], now, until); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := pApp.AuthenticateDeviceByCert(ctx, bearerDER, now); !errors.Is(err, ErrDeviceUnauthenticated) {
