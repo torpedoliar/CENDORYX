@@ -258,3 +258,38 @@ func TestAgentEnrollCSRDegradesToBearerWhenIssuerAbsent(t *testing.T) {
 		t.Fatalf("expected bearer fallback (credential set, no cert), got %s", rr.Body.String())
 	}
 }
+
+// The Android agent sends csr_der inside the nested {"device":{...}} object; the server
+// must fold it into the canonical field or the CSR is silently ignored (this regression was
+// caught by the physical-device e2e).
+func TestAgentEnrollReadsCSRFromTheNestedDeviceObject(t *testing.T) {
+	issuer, err := pki.NewIssuerForTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "dev-1"}}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeAgentEnroll{out: store.EnrolledDevice{
+		DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1",
+		Credential: "secret", CredentialUntil: time.Now().Add(time.Hour),
+	}}
+	h := New(Options{Devices: &fakeReader{}, Enrollment: f, DeviceIssuer: issuer, Now: time.Now})
+	body := `{"device":{"device_key":"TC22-X","platform":"android","csr_der":"` + base64.StdEncoding.EncodeToString(csrDER) + `"}}`
+	rr := enrollPost(h, "raw-token", body)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var resp enrollResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Certificate == "" {
+		t.Fatalf("nested csr_der was ignored: %s", rr.Body.String())
+	}
+}

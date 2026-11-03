@@ -1,0 +1,161 @@
+# mTLS end-to-end proof (ADR 0032 §3/§5, ADR 0043).
+# Deterministic part (no device): a host-generated CSR enrolls over pinned TLS, the issued
+# client certificate authenticates /v1/agent/heartbeat over mTLS, and revoking it in the DB
+# makes the very next request 401. Device part (when a serial is passed): the agent
+# generates its Keystore key + CSR, receives a certificate and heartbeats over mTLS.
+param(
+    [int]$Port = 18782,
+    [string]$Serial = ''
+)
+$ErrorActionPreference = 'Stop'
+$serverRoot = Split-Path $PSScriptRoot -Parent
+$tlsDir = Join-Path $PSScriptRoot 'tls'
+$sfx = [guid]::NewGuid().ToString('N').Substring(0,8)
+$script:failures = 0
+$group = $null; $policy = $null; $tokenId = $null; $deviceId = $null; $srv = $null
+function Check([string]$label, $actual, $expected) { if ("$actual" -eq "$expected") { Write-Output ("ok   {0} = {1}" -f $label,$actual) } else { Write-Output ("FAIL {0} = {1}, want {2}" -f $label,$actual,$expected); $script:failures++ } }
+function Psql([string]$sql) {
+  $raw = $sql | docker compose -f "$serverRoot\docker-compose.yml" exec -T postgres psql -U cendoryx_migrator -d cendoryx -t -q 2>&1
+  if ($LASTEXITCODE -ne 0) { throw ("psql failed: " + ($raw -join " ")) }
+  $text = (($raw -join "").Trim())
+  if ($text -match '(?m)^ERROR:') { throw ("psql error: " + $text) }
+  return $text
+}
+if (((docker compose -f "$serverRoot\docker-compose.yml" ps --format '{{.Status}}') -join ' ') -notmatch 'healthy') { Write-Output 'SKIPPED: Postgres not healthy'; exit 2 }
+& pwsh -File "$PSScriptRoot\gen-dev-tls.ps1" | Out-Null
+$fullchain = Join-Path $tlsDir 'dev-server-fullchain.pem'
+$leafKey = Join-Path $tlsDir 'dev-server-key.pem'
+$deviceCA = Join-Path $tlsDir 'dev-device-ca.pem'
+$deviceCAKey = Join-Path $tlsDir 'dev-device-ca-key.pem'
+$pinCA = (openssl x509 -in (Join-Path $tlsDir 'dev-ca.pem') -pubkey -noout | openssl pkey -pubin -outform DER 2>$null | openssl dgst -sha256 -binary | base64).Trim()
+
+# Start the API with TLS + the device issuing CA via `go run` (the host blocks fresh exe
+# execution, but the toolchain's temp binary runs).
+$psi = New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName = 'go'
+$psi.Arguments = 'run ./cmd/cendoryx'
+$psi.WorkingDirectory = $serverRoot
+$psi.UseShellExecute = $false
+foreach ($kv in @(
+  "CENDORYX_DATABASE_URL=postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable",
+  "CENDORYX_AUTH_ENABLED=1",
+  "CENDORYX_LISTEN_ADDR=0.0.0.0:$Port",
+  "CENDORYX_TLS_CERT=$fullchain",
+  "CENDORYX_TLS_KEY=$leafKey",
+  "CENDORYX_DEVICE_CLIENT_CA=$deviceCA",
+  "CENDORYX_DEVICE_CA_CERT=$deviceCA",
+  "CENDORYX_DEVICE_CA_KEY=$deviceCAKey"
+)) { $k, $v = $kv -split '=', 2; $psi.Environment[$k] = $v }
+$srv = [System.Diagnostics.Process]::Start($psi)
+$base = "https://127.0.0.1:$Port"
+$up = $false
+for ($i=0; $i -lt 30; $i++) { Start-Sleep -Seconds 1; & curl.exe -k -s --max-time 2 "$base/healthz" | Out-Null; if ($LASTEXITCODE -eq 0) { $up = $true; break } }
+Check 'TLS API with device CA is up' $up True
+if (-not $up) { throw 'the TLS API did not start' }
+try {
+  # Probe group + published policy.
+  $group = (Psql "INSERT INTO device_group(id,tenant_id,site_id,name,device_mode) VALUES (gen_random_uuid(),'00000000-0000-0000-0000-000000000011','00000000-0000-0000-0000-000000000021','mTLS probe $sfx','dedicated') RETURNING id::text").Trim()
+  $policy = (Psql "INSERT INTO policy(id,tenant_id,group_id,name) VALUES (gen_random_uuid(),'00000000-0000-0000-0000-000000000011','$group','mTLS probe policy $sfx') RETURNING id::text").Trim()
+  Psql "INSERT INTO policy_version(id,tenant_id,policy_id,version_number,state,rules,published_at) VALUES (gen_random_uuid(),'00000000-0000-0000-0000-000000000011','$policy',1,'published','{`"camera`":{`"disabled`":true}}'::jsonb,now())" | Out-Null
+
+  # Admin sign-in + token over the TLS API (curl -k: the dev CA is not in the host store).
+  $cookie = Join-Path $env:TEMP 'cdx-mtls-cookie.txt'
+  $totp = (& "$serverRoot\totp.exe" -secret 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP').Trim()
+  $loginBody = "{`"email`":`"owner@sinarlogam.example`",`"password`":`"dev-password-change-me`",`"totp_code`":`"$totp`"}"
+  & curl.exe -k -s -c $cookie -o NUL -X POST "$base/v1/auth/login" -H 'Content-Type: application/json' -d $loginBody
+  $tokJson = & curl.exe -k -s -b $cookie -X POST "$base/v1/enrollment-tokens" -H 'Content-Type: application/json' -d "{`"group_id`":`"$group`",`"ttl_seconds`":3600,`"max_uses`":2}"
+  $tok = $tokJson | ConvertFrom-Json
+  $tokenId = $tok.id
+  Check 'enrollment token issued over TLS' ($null -ne $tokenId -and $tokenId.Length -eq 36) True
+
+  # --- Deterministic host CSR -> client cert -> mTLS ---
+  $ck = Join-Path $env:TEMP 'cdx-host-key.pem'
+  $csr = Join-Path $env:TEMP 'cdx-host.csr'
+  $csrDer = Join-Path $env:TEMP 'cdx-host.csr.der'
+  openssl ecparam -name prime256v1 -genkey -noout -out $ck 2>$null
+  openssl req -new -key $ck -out $csr -subj '//CN=host-mtls-probe' 2>$null
+  openssl req -in $csr -outform DER -out $csrDer 2>$null
+  $csrB64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($csrDer))
+  $enrollBody = "{`"device_key`":`"mtls-host-$([guid]::NewGuid().ToString('N').Substring(0,8))`",`"platform`":`"android`",`"csr_der`":`"$csrB64`"}"
+  $enroll = (& curl.exe -k -s -X POST "$base/v1/agent/enroll" -H "Authorization: Bearer $($tok.token)" -H 'Content-Type: application/json' -d $enrollBody) | ConvertFrom-Json
+  Check 'enrollment issued a client certificate' ($null -ne $enroll.certificate -and $enroll.certificate.Length -gt 100) True
+  Check 'bearer is cleared once the cert exists' ([string]::IsNullOrEmpty($enroll.credential)) True
+  $hostCert = Join-Path $env:TEMP 'cdx-host-cert.pem'
+  [IO.File]::WriteAllText($hostCert, $enroll.certificate)
+  $hostDevice = $enroll.device_id
+  Check 'certificate credential stored as mtls-cert' (Psql "SELECT count(*) FROM device_credential WHERE device_id='$hostDevice' AND kind='mtls-cert' AND revoked_at IS NULL") '1'
+
+  # Windows curl is Schannel and refuses PEM client certs, so the mTLS requests go through
+  # a tiny Go probe (dev/agentprobe) that presents the PEM pair natively.
+  Push-Location $serverRoot
+  try {
+    $hb = (& go run ./dev/agentprobe -url "$base/v1/agent/heartbeat" -cert $hostCert -key $ck 2>$null | Select-Object -Last 1)
+    Check 'heartbeat accepted over mTLS' $hb '200'
+    $anon = & curl.exe -k -s -o NUL -w '%{http_code}' -X POST "$base/v1/agent/heartbeat" -H 'Content-Type: application/json' -d '{}'
+    Check 'anonymous agent request rejected' $anon '401'
+    # Revocation is immediate: the next request with the same certificate is refused.
+    Psql "UPDATE device_credential SET revoked_at = now() WHERE device_id='$hostDevice' AND kind='mtls-cert'" | Out-Null
+    $after = (& go run ./dev/agentprobe -url "$base/v1/agent/heartbeat" -cert $hostCert -key $ck 2>$null | Select-Object -Last 1)
+    Check 'revoked certificate is refused on the next request' $after '401'
+  } finally { Pop-Location }
+
+  Psql "DELETE FROM audit_event WHERE device_id='$hostDevice'" | Out-Null
+  Psql "DELETE FROM device_credential WHERE device_id='$hostDevice'" | Out-Null
+  Psql "DELETE FROM device WHERE id='$hostDevice'" | Out-Null
+  if ($deviceId) { $deviceId = $null }
+
+  # --- Device part: the agent generates its Keystore key + CSR and presents mTLS ---
+  if ($Serial) {
+    $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
+    if ((& $adb devices | Select-String "$Serial\s+device" | Measure-Object).Count -eq 0) { Write-Output "SKIPPED device part: $Serial not connected"; }
+    else {
+      # A device_key is derived from the hardware serial, so a probe enrollment left in
+      # the DB would make this run fail with "device already enrolled". Remove only probe
+      # devices (never seeded rows) for this serial.
+      $devSerial = (& $adb -s $Serial shell getprop ro.serialno 2>$null).Trim()
+      if ($devSerial) {
+        $stale = (Psql "SELECT d.id::text FROM device d JOIN device_group g ON g.id=d.group_id WHERE d.serial_number='$devSerial' AND (g.name LIKE 'Zebra probe%' OR g.name LIKE 'TLS%probe%' OR g.name LIKE 'mTLS probe%')") -split '\s+' | Where-Object { $_ }
+        foreach ($d in $stale) {
+          & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_RESET | Out-Null
+          Psql "DELETE FROM audit_event WHERE device_id='$d'" | Out-Null
+          Psql "DELETE FROM command WHERE device_id='$d'" | Out-Null
+          Psql "DELETE FROM device_credential WHERE device_id='$d'" | Out-Null
+          Psql "DELETE FROM device WHERE id='$d'" | Out-Null
+          Write-Output "removed stale probe device $d"
+        }
+      }
+      & $adb -s $Serial reverse tcp:$Port tcp:$Port | Out-Null
+      & $adb -s $Serial shell svc power stayon true | Out-Null
+      $tok2 = (& curl.exe -k -s -b $cookie -X POST "$base/v1/enrollment-tokens" -H 'Content-Type: application/json' -d "{`"group_id`":`"$group`",`"ttl_seconds`":3600,`"max_uses`":1}") | ConvertFrom-Json
+      & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_RESET | Out-Null
+      & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_PROVISION --es server "https://127.0.0.1:$Port" --es token $tok2.token --es server_spki_pins $pinCA | Out-Null
+      for ($i=0; $i -lt 45; $i++) { Start-Sleep -Seconds 2; $deviceId=(Psql "SELECT id::text FROM device WHERE enrolled_via_token_id='$($tok2.id)' LIMIT 1").Trim(); if ($deviceId) { break } }
+      Check 'device enrolled over pinned TLS' ($null -ne $deviceId -and $deviceId.Length -eq 36) True
+      if ($deviceId) {
+        Check 'device credential is mtls-cert' (Psql "SELECT count(*) FROM device_credential WHERE device_id='$deviceId' AND kind='mtls-cert' AND revoked_at IS NULL") '1'
+        $seen = ''
+        for ($i=0; $i -lt 45; $i++) { Start-Sleep -Seconds 2; $seen=(Psql "SELECT CASE WHEN last_seen_at IS NULL THEN 'null' ELSE 'landed' END FROM device WHERE id='$deviceId'").Trim(); if ($seen -eq 'landed') { break }; & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null }
+        Check 'device heartbeat over mTLS' $seen 'landed'
+        Psql "UPDATE device_credential SET revoked_at = now() WHERE device_id='$deviceId' AND kind='mtls-cert'" | Out-Null
+        & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
+        Start-Sleep -Seconds 10
+        $outcome = (& $adb -s $Serial logcat -d -s CendoryxSync:I 2>$null) -join ' '
+        Check 'device notices the revoked certificate (needs re-enroll)' ($outcome -match 'REENROLL_REQUIRED|NOT_ENROLLED') 'true'
+        & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_RESET | Out-Null
+      }
+    }
+  }
+} finally {
+  if ($deviceId) { Psql "DELETE FROM audit_event WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM device_credential WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM device WHERE id='$deviceId'" | Out-Null }
+  if ($tokenId) { Psql "DELETE FROM audit_event WHERE details->>'token_id'='$tokenId'" | Out-Null; Psql "DELETE FROM enrollment_token WHERE id='$tokenId'" | Out-Null }
+  if ($policy) { Psql "DELETE FROM policy_version WHERE policy_id='$policy'" | Out-Null; Psql "DELETE FROM policy WHERE id='$policy'" | Out-Null }
+  if ($group) {
+    # The device part issues its own token; clear every token of this probe group first or
+    # the group delete hits the enrollment_token FK.
+    Psql "DELETE FROM audit_event WHERE details->>'token_id' IN (SELECT id::text FROM enrollment_token WHERE group_id='$group')" | Out-Null
+    Psql "DELETE FROM enrollment_token WHERE group_id='$group'" | Out-Null
+    Psql "DELETE FROM device_group WHERE id='$group'" | Out-Null
+  }
+  if ($srv -and -not $srv.HasExited) { & taskkill /F /T /PID $srv.Id 2>$null | Out-Null; Start-Sleep -Seconds 2 }
+}
+Write-Output ("failures: {0}" -f $script:failures); if ($script:failures -gt 0) { exit 1 } else { exit 0 }

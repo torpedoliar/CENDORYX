@@ -47,3 +47,10 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
 - Perintah `message` pulled+executed+acked `succeeded` di perangkat fisik.
 - Temuan yang dicatat: (1) `password` `clear` (reset kategori yang hilang) gagal `IllegalStateException` karena perangkat punya lock credential — `state=partial` jujur, bukan bug; (2) restriction Device Owner tampil di `Device policy restrictions`/`Effective restrictions`, bukan `Device policy global restrictions` — variasi permukaan `dumpsys` pada Zebra.
 - **Lock/reboot belum**: lock credential PIN tidak diketahui, `lockNow` akan mengunci tanpa bisa dibuka; perlu PIN/unlock policy sebelum menguji.
+
+## Status B7 — mTLS terbukti di TC22 fisik (2026-11-03)
+- `e2e-emulator-mtls.ps1 -Serial 25315524700876`: **12/12, failures 0** — enroll via CSR,
+  credential `mtls-cert`, heartbeat mTLS, revoke → re-enroll.
+- Bug ditemukan & diperbaiki: `csr_der` nested vs top-level (server), dan transport tidak
+  dibangun ulang setelah cert dipasang (agent).
+- Sisa: `RenewCertificate`/rekey otomatis, sunset bearer penuh, attestation chain verification.

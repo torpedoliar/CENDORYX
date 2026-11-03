@@ -39,7 +39,21 @@ $pinLeaf = (openssl x509 -in $leafCert -pubkey -noout | openssl pkey -pubin -out
 # the agent's pin check with a one-certificate chain, so serve the full chain.
 $fullchain = Join-Path $OutDir 'dev-server-fullchain.pem'
 Get-Content $leafCert, $caCert | Set-Content $fullchain
+
+# Device Issuing CA: signs the agents' mTLS client certificates (ADR 0032 §3). It is a
+# separate CA from the agent-server CA on purpose, so a leaked server cert key cannot mint
+# device identities.
+$deviceCAKey = Join-Path $OutDir 'dev-device-ca-key.pem'
+$deviceCACert = Join-Path $OutDir 'dev-device-ca.pem'
+if (-not (Test-Path $deviceCACert)) {
+  openssl ecparam -name prime256v1 -genkey -noout -out $deviceCAKey 2>$null
+  openssl req -x509 -key $deviceCAKey -out $deviceCACert -days $Days `
+    -subj '//CN=Cendoryx Dev Device Issuing CA' -addext 'basicConstraints=critical,CA:TRUE' 2>$null
+  Write-Output "generated device issuing CA -> $deviceCACert"
+}
+
 Write-Output ("CA SPKI pin   : " + $pinCA)
 Write-Output ("leaf SPKI pin : " + $pinLeaf)
 Write-Output ("server env    : CENDORYX_TLS_CERT=$fullchain CENDORYX_TLS_KEY=$leafKey")
 Write-Output ("agent extras  : --es server_spki_pins `"$pinCA`"")
+Write-Output ("mtls env      : CENDORYX_DEVICE_CLIENT_CA=$deviceCACert CENDORYX_DEVICE_CA_CERT=$deviceCACert CENDORYX_DEVICE_CA_KEY=$deviceCAKey")

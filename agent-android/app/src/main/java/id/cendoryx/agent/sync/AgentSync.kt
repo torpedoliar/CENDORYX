@@ -55,15 +55,15 @@ object AgentSync {
     fun runOnce(context: Context): RunReport {
         val store = AgentStore(context)
         val serverUrl = store.serverUrl() ?: return RunReport(RunKind.NO_CONFIG, store.configError())
-        val transport = transportFor(store, serverUrl)
+        var transport = transportFor(store, serverUrl)
             ?: return RunReport(RunKind.NO_CONFIG, "https server without pinned Cendoryx CA anchors")
-        val api = HttpAgentApi(transport, serverUrl, BuildConfig.VERSION_NAME)
+        var api = HttpAgentApi(transport, serverUrl, BuildConfig.VERSION_NAME)
         val ledger: AckLedger = store.ackLedger()
         val session = AgentSession(store.state()) { store.saveState(it) }
-        val dpm = context.getSystemService(DevicePolicyManager::class.java)
         val admin = CendoryxAdminReceiver.component(context)
-        val engine = SyncEngine(
-            api = api,
+
+        fun buildEngine(client: HttpAgentApi): SyncEngine = SyncEngine(
+            api = client,
             executor = AndroidCommandExecutor(context, store),
             ledger = ledger,
             session = session,
@@ -73,6 +73,8 @@ object AgentSync {
             persistApplyState = store::savePolicyApply,
             onLedgerChanged = { store.saveAckLedger(ledger) },
         )
+
+        var engine = buildEngine(api)
 
         var enrollReport: EnrollReport? = null
         val token = store.enrollmentToken()
@@ -84,14 +86,25 @@ object AgentSync {
             if (enrollReport.outcome == EnrollOutcome.ENROLLED) {
                 store.clearEnrollmentToken()
                 // The server may have issued a client certificate in the same response;
-                // persist it for the next pass and install it into the Keystore so the
-                // transport can present it over mTLS (ADR 0032 §3).
+                // persist it for later passes and install it into the Keystore (ADR 0032 §3).
                 store.saveDeviceCertificate(enrollReport.clientCertificate, enrollReport.certificateExpiresAtEpochMs)
+                var installed = false
                 enrollReport.clientCertificate?.let { cert ->
                     try {
                         DeviceKeyStore.installClientCertificate(cert)
+                        installed = true
                     } catch (e: Exception) {
                         Log.w(TAG, "failed to install the client certificate: " + e.javaClass.simpleName)
+                    }
+                }
+                // Rebuild the transport so the REST OF THIS PASS presents the certificate.
+                // The bearer was just revoked by the issuance, so continuing with the old
+                // transport would 401 and strand the device on REENROLL_REQUIRED.
+                if (installed) {
+                    transportFor(store, serverUrl)?.let { rebuilt ->
+                        transport = rebuilt
+                        api = HttpAgentApi(transport, serverUrl, BuildConfig.VERSION_NAME)
+                        engine = buildEngine(api)
                     }
                 }
                 Log.i(TAG, "device enrolled; enrollment token discarded")

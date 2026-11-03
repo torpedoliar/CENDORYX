@@ -43,6 +43,9 @@ type agentFacts struct {
 	AndroidSDKInt  int    `json:"android_sdk_int"`
 	AndroidRelease string `json:"android_release"`
 	AgentVersion   string `json:"agent_version"`
+	// CSRDER travels inside the nested device object as the Android agent sends it; it is
+	// folded into the canonical top-level field below.
+	CSRDER string `json:"csr_der"`
 }
 
 // normalise folds the nested shape into the canonical fields, preferring explicit ones.
@@ -62,6 +65,9 @@ func (r enrollRequest) normalise() enrollRequest {
 	}
 	if r.Model == "" {
 		r.Model = d.Model
+	}
+	if r.CSRDER == "" {
+		r.CSRDER = d.CSRDER
 	}
 	// The agent does not mint a device_key yet. Deriving it from the serial keeps it stable
 	// across retries and opaque on the wire, and avoids the length/charset limits that a raw

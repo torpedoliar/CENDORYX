@@ -70,3 +70,30 @@ Verified result on 2026-11-03: **`failures: 0`**. The good-pin policy fetch roun
 - Wipe is proven on an emulator, not on physical Zebra/Honeywell hardware; no physical device is available (open-questions A5).
 - Lock/reboot/message/wipe have not been exercised on a real factory network (Doze, proxies, slow links).
 - mTLS and device identity (ADR 0032 §1–3) are still unimplemented; **server pinning** (ADR 0042) is done, so the agent path is a pinned 90-day bearer credential — no longer trusting the system store — but still bearer, and the QR must carry the server pin.
+
+## mTLS device identity (ADR 0032 §3/§5, ADR 0043)
+
+```powershell
+pwsh -File dev/e2e-emulator-mtls.ps1                      # host-only deterministic proof
+pwsh -File dev/e2e-emulator-mtls.ps1 -Serial <serial>     # plus a device (AVD or a physical Zebra)
+```
+
+The harness starts the API with TLS + `CENDORYX_DEVICE_CLIENT_CA` + the Device Issuing CA
+(`gen-dev-tls.ps1` now emits `dev-device-ca.pem`/key), then:
+
+- **deterministic host proof**: a host CSR enrolls over pinned TLS, the issued client
+  certificate authenticates `/v1/agent/heartbeat` over mTLS (`200`), an anonymous request is
+  `401`, and after `revoked_at` is set the very next request with the same certificate is
+  `401` — revocation is immediate, no CRL;
+- **device proof** (`-Serial`): the agent generates its EC P-256 key in Android Keystore,
+  builds the PKCS#10 CSR, enrolls with `csr_der`, the server issues the certificate, the
+  agent installs it and heartbeats over mTLS; revoking it makes the agent require re-enrollment.
+
+mTLS requests from the harness go through `dev/agentprobe` (a tiny Go client) because Windows
+`curl.exe` is Schannel and refuses PEM client certificates.
+
+Verified result on 2026-11-03 with the physical **Zebra TC22** (`-Serial 25315524700876`):
+12 checks, `failures: 0` — device enrolled, credential `mtls-cert`, heartbeat landed over mTLS,
+revocation noticed. Two real bugs were caught by this run and fixed: the agent sent `csr_der`
+inside the nested `device` object while the server read it at top level, and the enrollment
+pass kept using the revoked bearer instead of rebuilding its transport with the new certificate.
