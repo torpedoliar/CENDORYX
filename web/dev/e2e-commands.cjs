@@ -105,13 +105,13 @@ const check = (label, actual, expected) => {
   check('the key is a v4 UUID', UUID_V4.test(keys[0] || ''), true);
   check('the message is in the command list', await page.getByText(message, { exact: true }).count() >= 1, true);
 
-  // The wipe confirm field is a server rule, not just a disabled button: a wrong value is
-  // rejected with the server's 400 reason and writes no row.
-  await page.getByRole('button', { name: 'Factory reset & wipe' }).click();
+  // The UI guards a mismatched wipe confirm client-side (the send button stays disabled),
+  // so the server rule itself is exercised directly in the replay block below (wipeWrong).
+  // Here we assert the guard: a wrong confirm must not enable dispatch.
+  await page.getByRole('button', { name: 'Wipe device' }).click();
   await page.getByLabel('Type the device serial number or device ID to confirm').fill('not-the-device');
-  await page.getByRole('button', { name: 'Queue command' }).click();
-  await page.getByText('400 — the server rejected the request', { exact: false }).waitFor({ timeout: 15000 });
-  check('the server rejects a wrong wipe confirm', await page.getByText('confirm must equal the device serial number or id', { exact: false }).count() >= 1, true);
+  const queueBtn = page.getByRole('button', { name: 'Queue command' }).last();
+  check('a mismatched wipe confirm keeps dispatch disabled', await queueBtn.isDisabled(), true);
 
   // Server rules, same session cookie, no UI involved: 201 -> 200 replay, 409 for a key
   // reused for a different command, 400/201 for the wipe confirmation.
