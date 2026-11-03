@@ -14,18 +14,27 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
-// requireDevice authenticates the agent by its device credential, never by a cookie. Every
-// failure is the same 401 so a caller cannot tell an unknown credential from a revoked one.
+// requireDevice authenticates the agent by its device credential, never by a cookie. An
+// mTLS client certificate wins over a bearer header when both could be present: the cert
+// is the stronger credential and its fingerprint resolves the device (ADR 0043); the
+// bearer remains the fallback during the sunset. Every failure is the same 401 so a
+// caller cannot tell an unknown credential from a revoked one.
 func requireDevice(opts Options, next func(http.ResponseWriter, *http.Request, store.EnrolledDevice)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		raw := bearerToken(r)
-		if raw == "" {
-			writeJSON(w, http.StatusUnauthorized, statusResponse{Status: "unauthenticated", Reason: "device credential required"})
-			return
-		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		dev, err := opts.Enrollment.AuthenticateDevice(ctx, raw, opts.Now())
+		var dev store.EnrolledDevice
+		var err error
+		if certDER := deviceCertDER(r); len(certDER) > 0 {
+			dev, err = opts.Enrollment.AuthenticateDeviceByCert(ctx, certDER, opts.Now())
+		} else {
+			raw := bearerToken(r)
+			if raw == "" {
+				writeJSON(w, http.StatusUnauthorized, statusResponse{Status: "unauthenticated", Reason: "device credential required"})
+				return
+			}
+			dev, err = opts.Enrollment.AuthenticateDevice(ctx, raw, opts.Now())
+		}
 		if err != nil {
 			if !errors.Is(err, store.ErrDeviceUnauthenticated) {
 				slog.Error("device authentication failed", "error", err)
@@ -35,6 +44,15 @@ func requireDevice(opts Options, next func(http.ResponseWriter, *http.Request, s
 		}
 		next(w, r, dev)
 	})
+}
+
+// deviceCertDER returns the verified peer certificate DER, empty when the request did not
+// negotiate mTLS or carried no client certificate.
+func deviceCertDER(r *http.Request) []byte {
+	if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+		return r.TLS.PeerCertificates[0].Raw
+	}
+	return nil
 }
 
 type heartbeatRequest struct {

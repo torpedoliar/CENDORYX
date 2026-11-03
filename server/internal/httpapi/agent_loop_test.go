@@ -2,6 +2,8 @@ package httpapi
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -233,5 +235,30 @@ func TestHeartbeatEnforcementReport(t *testing.T) {
 	}
 	if ag.hb.AppliedPolicyVersion != nil && *ag.hb.AppliedPolicyVersion == 0 {
 		t.Fatal("a refused report must not reach the store")
+	}
+}
+
+// requireDevice prefers a peer certificate over a bearer header (ADR 0043): a request
+// with a client cert and no Authorization header must still authenticate by fingerprint.
+func TestRequireDeviceUsesClientCertWhenPresent(t *testing.T) {
+	ag := &fakeAgent{}
+	h := New(Options{Enrollment: &fakeDevice{}, Agent: ag, Now: time.Now})
+	req := httptest.NewRequest(http.MethodPost, "/v1/agent/heartbeat", strings.NewReader(`{}`))
+	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{{Raw: []byte("a-fake-cert-DER")}}}
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s, want 200 via the client-cert path", rr.Code, rr.Body.String())
+	}
+}
+
+func TestDeviceCertDER(t *testing.T) {
+	if got := deviceCertDER(&http.Request{}); got != nil {
+		t.Fatalf("no TLS should yield nil cert, got %v", got)
+	}
+	cert := &x509.Certificate{Raw: []byte("der")}
+	req := &http.Request{TLS: &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}}
+	if got := deviceCertDER(req); len(got) != 3 {
+		t.Fatalf("cert DER = %v", got)
 	}
 }

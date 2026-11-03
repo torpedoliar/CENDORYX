@@ -94,6 +94,8 @@ Only **failed** attempts spend the per-client quota, and a successful sign-in cl
 | `CENDORYX_SESSION_HOURS` | 8 | Session lifetime (1–72). |
 | `CENDORYX_ALLOWED_ORIGINS` | empty | Comma-separated dashboard origins allowed to call the API **with** the session cookie, e.g. `http://localhost:5173`. Empty means same-origin only. Wildcards, paths and credentials in the URL are refused at start. See [ADR 0022](../docs/decisions/0022-authenticated-origin-policy.md). |
 | `CENDORYX_TLS_CERT` / `CENDORYX_TLS_KEY` | empty | Optional PEM pair that makes the process serve TLS itself (ADR 0042, ADR 0031 §4). Both must be set together; the cert file must carry the **full chain** (leaf + CA). Dev material: `dev/gen-dev-tls.ps1`. |
+| `CENDORYX_DEVICE_CLIENT_CA` | empty | PEM CA (or bundle) that signed device client certificates. Sets mTLS client-cert verification. Requires TLS. |
+| `CENDORYX_DEVICE_CA_CERT` / `CENDORYX_DEVICE_CA_KEY` | empty | Device Issuing CA for signing client certificates (paired). Wired once the enrollment CSR endpoint exists. |
 
 Still missing before exposing this beyond loopback: notifying the account owner about a lock, session rotation and idle timeout, and a shared throttle store for more than one replica. Recovery and unlock exist, but offline — see below.
 

@@ -43,6 +43,15 @@ type Config struct {
 	// Empty keeps plain HTTP for local development and same-host reverse proxies.
 	TLSCertFile string
 	TLSKeyFile  string
+	// DeviceClientCAFile is the PEM CA (or bundle) that signed the devices' client
+	// certificates. When set together with TLS, the listener asks for a client cert and
+	// the agent path authenticates mTLS by certificate fingerprint (ADR 0043).
+	DeviceClientCAFile string
+	// DeviceCACertFile/DeviceCAKeyFile are the Device Issuing CA used to sign client
+	// certificates. Empty until the enrollment CSR endpoint exists; they are paired the
+	// same way TLSCert/TLSKey are.
+	DeviceCACertFile string
+	DeviceCAKeyFile  string
 }
 
 func Load() (Config, error) {
@@ -97,6 +106,16 @@ func Load() (Config, error) {
 	c.TLSKeyFile = strings.TrimSpace(os.Getenv("CENDORYX_TLS_KEY"))
 	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
 		return Config{}, errors.New("CENDORYX_TLS_CERT and CENDORYX_TLS_KEY must be set together")
+	}
+	c.DeviceClientCAFile = strings.TrimSpace(os.Getenv("CENDORYX_DEVICE_CLIENT_CA"))
+	// A client CA only means something once TLS is on; a client CA alone is a misconfig.
+	if c.DeviceClientCAFile != "" && c.TLSCertFile == "" {
+		return Config{}, errors.New("CENDORYX_DEVICE_CLIENT_CA requires CENDORYX_TLS_CERT and CENDORYX_TLS_KEY")
+	}
+	c.DeviceCACertFile = strings.TrimSpace(os.Getenv("CENDORYX_DEVICE_CA_CERT"))
+	c.DeviceCAKeyFile = strings.TrimSpace(os.Getenv("CENDORYX_DEVICE_CA_KEY"))
+	if (c.DeviceCACertFile == "") != (c.DeviceCAKeyFile == "") {
+		return Config{}, errors.New("CENDORYX_DEVICE_CA_CERT and CENDORYX_DEVICE_CA_KEY must be set together")
 	}
 
 	maxAttempts, err := envInt("CENDORYX_LOGIN_MAX_ATTEMPTS", c.LoginMaxAttempts, 1, 20)

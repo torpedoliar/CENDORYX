@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -17,6 +19,19 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
+
+// loadCertPool reads one or more PEM certificates into a verification pool.
+func loadCertPool(path string) (*x509.CertPool, error) {
+	pemBytes, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemBytes) {
+		return nil, errors.New("no certificates found in the PEM file")
+	}
+	return pool, nil
+}
 
 func main() {
 	cfg, err := config.Load()
@@ -94,8 +109,28 @@ func main() {
 	defer stop()
 	errs := make(chan error, 1)
 	if cfg.TLSCertFile != "" {
-		go func() { errs <- server.ListenAndServeTLS(cfg.TLSCertFile, cfg.TLSKeyFile) }()
-		slog.Info("Cendoryx listening on TLS", "address", cfg.ListenAddr)
+		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+		cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
+		if err != nil {
+			slog.Error("invalid TLS certificate", "error", err)
+			os.Exit(2)
+		}
+		tlsCfg.Certificates = []tls.Certificate{cert}
+		// mTLS (ADR 0032 §5): verify the device client certificate cryptographically against
+		// the Device Issuing CA; the per-request identity still comes from the fingerprint
+		// lookup in the DB (ADR 0043), so this CA check is belt-and-braces, not the auth.
+		if cfg.DeviceClientCAFile != "" {
+			pool, err := loadCertPool(cfg.DeviceClientCAFile)
+			if err != nil {
+				slog.Error("invalid device client CA", "error", err)
+				os.Exit(2)
+			}
+			tlsCfg.ClientCAs = pool
+			tlsCfg.ClientAuth = tls.VerifyClientCertIfGiven
+		}
+		server.TLSConfig = tlsCfg
+		go func() { errs <- server.ListenAndServeTLS("", "") }()
+		slog.Info("Cendoryx listening on TLS", "address", cfg.ListenAddr, "mtls", cfg.DeviceClientCAFile != "")
 	} else {
 		go func() { errs <- server.ListenAndServe() }()
 		slog.Info("Cendoryx listening", "address", cfg.ListenAddr, "demo_read_api", cfg.DemoReadAPI)

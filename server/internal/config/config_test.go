@@ -68,6 +68,21 @@ func TestTLSConfigIsPaired(t *testing.T) {
 			t.Fatalf("got = %+v, %v", got, err)
 		}
 	})
+	t.Run("client CA without TLS is refused", func(t *testing.T) {
+		t.Setenv("CENDORYX_TLS_CERT", "")
+		t.Setenv("CENDORYX_TLS_KEY", "")
+		t.Setenv("CENDORYX_DEVICE_CLIENT_CA", "ca.pem")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "requires") {
+			t.Fatalf("err = %v, want a client-CA-requires-TLS error", err)
+		}
+	})
+	t.Run("issuing CA is paired too", func(t *testing.T) {
+		t.Setenv("CENDORYX_DEVICE_CA_CERT", "issuer.pem")
+		t.Setenv("CENDORYX_DEVICE_CA_KEY", "")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "together") {
+			t.Fatalf("err = %v, want a paired-issuing-CA error", err)
+		}
+	})
 }
 
 func TestAuthModeGuards(t *testing.T) {
