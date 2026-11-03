@@ -66,3 +66,12 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
 - **e2e fisik dijalankan ulang pada build final: 12/12, failures 0.**
 - Masih terbuka: verifikasi rantai attestation (root Google offline), rekey (kunci baru tiap
   perpanjangan), dan sunset default (flag masih opt-in).
+
+## Status attestation (2026-11-03)
+- `internal/attestation` (inti kripto) selesai & teruji: parse KeyDescription (OID
+  1.3.6.1.4.1.11129.2.1.17), ambil challenge/attestationSecurityLevel/verifiedBootState,
+  verifikasi rantai ke root yang dikonfigurasi, tolak challenge salah / rantai tak tepercaya
+  / sertifikat tanpa ekstensi.
+- **Belum di-wire**: alur `BeginEnrollment` (nonce 32 byte, 10 menit, sekali pakai) +
+  `setAttestationChallenge` di agent + pengiriman rantai attestation saat enroll. Tanpa nonce
+  server-issue, verifikasi akan teater, jadi wiring menunggu langkah berikutnya.
