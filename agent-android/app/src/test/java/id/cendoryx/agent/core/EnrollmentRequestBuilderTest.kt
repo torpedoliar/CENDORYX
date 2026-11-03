@@ -85,6 +85,24 @@ class EnrollmentRequestBuilderTest {
         assertTrue(EnrollmentRequestBuilder.interpret(HttpResponse(200, "{}")) is EnrollmentResult.Failed)
     }
 
+    @Test fun aCertificateOnlyResponseIsAcceptedWithAnEmptySecret() {
+        // The server blanks the bearer once it issues a client certificate (ADR 0032 §3);
+        // refusing that shape made the agent re-enroll in a loop on every mTLS enrollment.
+        val body = "{\"device_id\":\"dev-1\",\"credential\":\"\",\"certificate\":\"-----BEGIN CERTIFICATE-----\\\\nMIIB\\\\n-----END CERTIFICATE-----\\\\n\",\"certificate_expires_at\":\"2027-01-01T00:00:00Z\"}"
+        val enrolled = EnrollmentRequestBuilder.interpret(HttpResponse(201, body)) as EnrollmentResult.Enrolled
+        assertEquals("", enrolled.response.credential)
+        assertEquals("", enrolled.response.toCredential().secret)
+        assertTrue(enrolled.response.clientCertificate!!.startsWith("-----BEGIN CERTIFICATE-----"))
+    }
+
+    @Test fun aBlankCredentialWithoutACertificateIsStillAFailure() {
+        assertTrue(
+            EnrollmentRequestBuilder.interpret(
+                HttpResponse(201, "{\"device_id\":\"dev-1\",\"credential\":\"\",\"certificate\":\"\"}"),
+            ) is EnrollmentResult.Failed,
+        )
+    }
+
     @Test fun responseToStringNeverLeaksTheCredential() {
         val body = "{\"device_id\":\"dev-1\",\"credential\":\"cred-abc\"}"
         val enrolled = EnrollmentRequestBuilder.interpret(HttpResponse(201, body)) as EnrollmentResult.Enrolled

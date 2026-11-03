@@ -55,18 +55,50 @@ func seq(parts ...[]byte) []byte {
 }
 func explicit(tag byte, inner []byte) []byte { return tlv(0xA0|tag, inner) }
 
+// explicitNumber encodes a context-specific explicit field whose tag number needs the
+// high-tag-number form (704 = RootOfTrust; 0xBF 0x85 0x40 in DER).
+func explicitNumber(tag int, inner []byte) []byte {
+	if tag < 31 {
+		return explicit(byte(tag), inner)
+	}
+	out := []byte{0xBF}
+	var enc []byte
+	for v := tag; v > 0; v >>= 7 {
+		enc = append([]byte{byte(v & 0x7f)}, enc...)
+	}
+	for i := 0; i < len(enc)-1; i++ {
+		enc[i] |= 0x80
+	}
+	out = append(out, enc...)
+	return append(out, tlv(0x00, inner)[1:]...) // reuse tlv's length encoding
+}
+
+func boolDER(v bool) []byte {
+	if v {
+		return tlv(0x01, []byte{0xFF})
+	}
+	return tlv(0x01, []byte{0x00})
+}
+
 // keyDescription builds a synthetic Android KeyDescription carrying the challenge and a
-// verifiedBootState, which is exactly the shape the parser must understand.
+// RootOfTrust[704] with verifiedBootState/locked, which is exactly the shape the parser
+// must understand.
 func buildKeyDescription(challenge []byte, bootState int, securityLevel int) []byte {
+	rot := explicitNumber(704, seq(
+		octet([]byte("boot-key")),
+		boolDER(true),
+		enumDER(bootState),
+		octet([]byte("boot-hash")),
+	))
 	return seq(
-		intDER(300),                         // attestationVersion
-		enumDER(securityLevel),              // attestationSecurityLevel
-		intDER(4),                           // keymasterVersion
-		enumDER(securityLevel),              // keymasterSecurityLevel
-		octet(challenge),                    // attestationChallenge
-		octet(nil),                          // uniqueId
-		seq(),                               // softwareEnforced
-		seq(explicit(4, intDER(bootState))), // teeEnforced with verifiedBootState
+		intDER(300),            // attestationVersion
+		enumDER(securityLevel), // attestationSecurityLevel
+		intDER(4),              // keymasterVersion
+		enumDER(securityLevel), // keymasterSecurityLevel
+		octet(challenge),       // attestationChallenge
+		octet(nil),             // uniqueId
+		seq(),                  // softwareEnforced
+		seq(rot),               // teeEnforced with rootOfTrust
 	)
 }
 
@@ -143,6 +175,12 @@ func TestVerifyExtractsTheAttestationFacts(t *testing.T) {
 	}
 	if res.VerifiedBootState == nil || *res.VerifiedBootState != BootStateVerified {
 		t.Fatalf("verifiedBootState = %v", res.VerifiedBootState)
+	}
+	if res.DeviceLocked == nil || !*res.DeviceLocked {
+		t.Fatalf("deviceLocked = %v", res.DeviceLocked)
+	}
+	if string(res.VerifiedBootHash) != "boot-hash" {
+		t.Fatalf("verifiedBootHash = %q", res.VerifiedBootHash)
 	}
 	if res.KeySecurityLevel != "trusted_environment" {
 		t.Fatalf("keySecurityLevel = %q", res.KeySecurityLevel)

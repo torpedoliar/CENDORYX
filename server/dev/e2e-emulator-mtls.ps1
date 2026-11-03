@@ -13,7 +13,11 @@ $tlsDir = Join-Path $PSScriptRoot 'tls'
 $sfx = [guid]::NewGuid().ToString('N').Substring(0,8)
 $script:failures = 0
 $group = $null; $policy = $null; $tokenId = $null; $deviceId = $null; $srv = $null
-function Check([string]$label, $actual, $expected) { if ("$actual" -eq "$expected") { Write-Output ("ok   {0} = {1}" -f $label,$actual) } else { Write-Output ("FAIL {0} = {1}, want {2}" -f $label,$actual,$expected); $script:failures++ } }
+function Check([string]$label, $actual, $expected) {
+  $stamp = Get-Date -Format 'HH:mm:ss'
+  if ("$actual" -eq "$expected") { Write-Output ("ok   {0} = {1}" -f $label,$actual) }
+  else { Write-Output ("FAIL {0} = {1}, want {2}" -f $label,$actual,$expected); $script:failures++ }
+}
 function Psql([string]$sql) {
   $raw = $sql | docker compose -f "$serverRoot\docker-compose.yml" exec -T postgres psql -U cendoryx_migrator -d cendoryx -t -q 2>&1
   if ($LASTEXITCODE -ne 0) { throw ("psql failed: " + ($raw -join " ")) }
@@ -22,21 +26,33 @@ function Psql([string]$sql) {
   return $text
 }
 if (((docker compose -f "$serverRoot\docker-compose.yml" ps --format '{{.Status}}') -join ' ') -notmatch 'healthy') { Write-Output 'SKIPPED: Postgres not healthy'; exit 2 }
-& pwsh -File "$PSScriptRoot\gen-dev-tls.ps1" | Out-Null
+# Regenerate the dev TLS material only when missing: the pin stays stable and we avoid the
+# occasional child-pwsh startup stall. Fresh checkouts get a bounded regeneration attempt.
+if (Test-Path (Join-Path $tlsDir 'dev-server-fullchain.pem')) {
+  Write-Output 'TLS material present; generation skipped'
+} else {
+  $gen = Start-Job -ScriptBlock { param($d) & pwsh -NoProfile -File "$d\gen-dev-tls.ps1" } -ArgumentList $PSScriptRoot
+  if (Wait-Job $gen -Timeout 120) { Receive-Job $gen | Out-Null } else { Stop-Job $gen; Write-Output 'WARNING: gen-dev-tls timed out' }
+  Remove-Job $gen -Force -ErrorAction SilentlyContinue
+}
 $fullchain = Join-Path $tlsDir 'dev-server-fullchain.pem'
 $leafKey = Join-Path $tlsDir 'dev-server-key.pem'
 $deviceCA = Join-Path $tlsDir 'dev-device-ca.pem'
 $deviceCAKey = Join-Path $tlsDir 'dev-device-ca-key.pem'
+$attestationRoots = Join-Path $tlsDir 'attestation-roots.pem'
 $pinCA = (openssl x509 -in (Join-Path $tlsDir 'dev-ca.pem') -pubkey -noout | openssl pkey -pubin -outform DER 2>$null | openssl dgst -sha256 -binary | base64).Trim()
 
 # Start the API with TLS + the device issuing CA via `go run` (the host blocks fresh exe
-# execution, but the toolchain's temp binary runs).
+# execution, but the toolchain's temp binary runs). The server's log goes to a file so
+# enrollment/refusal reasons stay inspectable after the run.
+$serverLog = Join-Path $env:TEMP "cdx-mtls-server-$Port.log"
+Remove-Item $serverLog -ErrorAction SilentlyContinue
 $psi = New-Object System.Diagnostics.ProcessStartInfo
-$psi.FileName = 'go'
-$psi.Arguments = 'run ./cmd/cendoryx'
+$psi.FileName = 'cmd.exe'
+$psi.Arguments = "/c go run ./cmd/cendoryx >> `"$serverLog`" 2>&1"
 $psi.WorkingDirectory = $serverRoot
 $psi.UseShellExecute = $false
-foreach ($kv in @(
+$envs = @(
   "CENDORYX_DATABASE_URL=postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable",
   "CENDORYX_AUTH_ENABLED=1",
   "CENDORYX_LISTEN_ADDR=0.0.0.0:$Port",
@@ -45,7 +61,12 @@ foreach ($kv in @(
   "CENDORYX_DEVICE_CLIENT_CA=$deviceCA",
   "CENDORYX_DEVICE_CA_CERT=$deviceCA",
   "CENDORYX_DEVICE_CA_KEY=$deviceCAKey"
-)) { $k, $v = $kv -split '=', 2; $psi.Environment[$k] = $v }
+)
+# Real Google attestation roots when the bundle is present: the server then asks the agent
+# for an attested key at enrollment (ADR 0032 §1–2) and records the verified facts.
+if (Test-Path $attestationRoots) { $envs += "CENDORYX_ATTESTATION_ROOTS=$attestationRoots" }
+Write-Output ("attestation roots: " + $(if (Test-Path $attestationRoots) { 'enabled' } else { 'absent (server ignores chains)' }))
+foreach ($kv in $envs) { $k, $v = $kv -split '=', 2; $psi.Environment[$k] = $v }
 $srv = [System.Diagnostics.Process]::Start($psi)
 $base = "https://127.0.0.1:$Port"
 $up = $false
@@ -147,15 +168,47 @@ try {
       & $adb -s $Serial reverse tcp:$Port tcp:$Port | Out-Null
       & $adb -s $Serial shell svc power stayon true | Out-Null
       $tok2 = (& curl.exe -k -s -b $cookie -X POST "$base/v1/enrollment-tokens" -H 'Content-Type: application/json' -d "{`"group_id`":`"$group`",`"ttl_seconds`":3600,`"max_uses`":1}") | ConvertFrom-Json
+      Check 'device enrollment token issued' ($null -ne $tok2.token -and $tok2.token.Length -ge 32) True
+      if (-not $tok2.token) { throw 'the device enrollment token was not issued; aborting before provisioning' }
       & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_RESET | Out-Null
       & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_PROVISION --es server "https://127.0.0.1:$Port" --es token $tok2.token --es server_spki_pins $pinCA | Out-Null
       for ($i=0; $i -lt 45; $i++) { Start-Sleep -Seconds 2; $deviceId=(Psql "SELECT id::text FROM device WHERE enrolled_via_token_id='$($tok2.id)' LIMIT 1").Trim(); if ($deviceId) { break } }
       Check 'device enrolled over pinned TLS' ($null -ne $deviceId -and $deviceId.Length -eq 36) True
       if ($deviceId) {
         Check 'device credential is mtls-cert' (Psql "SELECT count(*) FROM device_credential WHERE device_id='$deviceId' AND kind='mtls-cert' AND revoked_at IS NULL") '1'
+        if (Test-Path $attestationRoots) {
+          # The agent asked for a nonce, generated the key with it, and sent the chain; the
+          # server verified it against the Google roots before issuing the certificate.
+          $att = (Psql "SELECT COALESCE(attestation->>'security_level','none') || '|' || COALESCE(attestation->>'verified_boot_state','none') FROM device_credential WHERE device_id='$deviceId' AND kind='mtls-cert' AND revoked_at IS NULL").Trim()
+          Check 'device key attested in secure hardware with verified boot' ($att -match '^(trusted_environment|strong_box)\|0$') True
+          $level = (Psql "SELECT key_security_level FROM device_credential WHERE device_id='$deviceId' AND kind='mtls-cert' AND revoked_at IS NULL").Trim()
+          Check 'verified attestation level recorded' ($level -match '^(trusted_environment|strong_box)$') True
+        }
         $seen = ''
-        for ($i=0; $i -lt 45; $i++) { Start-Sleep -Seconds 2; $seen=(Psql "SELECT CASE WHEN last_seen_at IS NULL THEN 'null' ELSE 'landed' END FROM device WHERE id='$deviceId'").Trim(); if ($seen -eq 'landed') { break }; & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null }
+        # 'landed' means last_seen_at advanced PAST enrolled_at: EnrollDevice stamps
+        # last_seen_at itself, so equality would only prove the enroll, not a heartbeat.
+        for ($i=0; $i -lt 45; $i++) { Start-Sleep -Seconds 2; $seen=(Psql "SELECT CASE WHEN last_seen_at IS NULL THEN 'null' WHEN last_seen_at = enrolled_at THEN 'stale' ELSE 'landed' END FROM device WHERE id='$deviceId'").Trim(); if ($seen -eq 'landed') { break }; & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null }
         Check 'device heartbeat over mTLS' $seen 'landed'
+        if ($deviceId) {
+          # Rekey on demand (ADR 0032 §3): a fresh Keystore key presents a new certificate,
+          # the previous one stops working, and exactly one live credential remains.
+          $pubBefore = (Psql "SELECT COALESCE(encode(public_key_sha256,'hex'),'') FROM device_credential WHERE device_id='$deviceId' AND kind='mtls-cert' AND revoked_at IS NULL").Trim()
+          $seenBefore = (Psql "SELECT COALESCE(last_seen_at::text,'') FROM device WHERE id='$deviceId'").Trim()
+          & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_FORCE_RENEW | Out-Null
+          $pubAfter = $pubBefore
+          for ($i=0; $i -lt 30; $i++) { Start-Sleep -Seconds 2; $pubAfter = (Psql "SELECT COALESCE(encode(public_key_sha256,'hex'),'') FROM device_credential WHERE device_id='$deviceId' AND kind='mtls-cert' AND revoked_at IS NULL").Trim(); if ($pubAfter -and $pubAfter -ne $pubBefore) { break } }
+          Check 'device rekeyed (public key changed)' ($pubAfter.Length -eq 64 -and $pubAfter -ne $pubBefore) True
+          Check 'rekey retired the previous key material' (Psql "SELECT count(*) FROM device_credential WHERE device_id='$deviceId' AND kind='mtls-cert' AND revoked_at IS NOT NULL") '1'
+          Check 'exactly one live credential after rekey' (Psql "SELECT count(*) FROM device_credential WHERE device_id='$deviceId' AND revoked_at IS NULL") '1'
+          & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
+          $seenAfter = $seenBefore
+          for ($i=0; $i -lt 20; $i++) { Start-Sleep -Seconds 2; $seenAfter = (Psql "SELECT COALESCE(last_seen_at::text,'') FROM device WHERE id='$deviceId'").Trim(); if ($seenAfter -ne $seenBefore) { break } }
+          Check 'device heartbeats over mTLS after rekey' ($seenAfter -ne $seenBefore) True
+          # Diagnosis dump: every credential row of this device, so a failed rekey check
+          # shows exactly what the server issued and revoked, and when.
+          Write-Output ("credential rows: " + (Psql "SELECT string_agg(kind || ':' || COALESCE(encode(public_key_sha256,'hex'),'') || '@' || to_char(created_at,'HH24:MI:SS') || (CASE WHEN revoked_at IS NULL THEN ':live' ELSE ':rev@' || to_char(revoked_at,'HH24:MI:SS') END), ' ') FROM device_credential WHERE device_id='$deviceId'"))
+          & $adb -s $Serial logcat -d -t 500 > (Join-Path $env:TEMP "cdx-mtls-device-$Port.log")
+        }
         Psql "UPDATE device_credential SET revoked_at = now() WHERE device_id='$deviceId' AND kind='mtls-cert'" | Out-Null
         & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
         Start-Sleep -Seconds 10

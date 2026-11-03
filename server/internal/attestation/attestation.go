@@ -42,7 +42,10 @@ type Result struct {
 	KeymasterSecurityLevel   int
 	Challenge                []byte
 	// VerifiedBootState is nil when the field is absent; else one of the BootState values.
-	VerifiedBootState        *int
+	VerifiedBootState *int
+	// DeviceLocked mirrors RootOfTrust.deviceLocked; nil when the root of trust is absent.
+	DeviceLocked             *bool
+	VerifiedBootHash         []byte
 	AttestationApplicationID []byte
 	// KeySecurityLevel is the platform key level as this package names it.
 	KeySecurityLevel string
@@ -141,10 +144,10 @@ func parseKeyDescription(raw []byte) (Result, error) {
 	case SecurityLevelStrongBox:
 		res.KeySecurityLevel = "strong_box"
 	}
-	if v, ok := intTag(kd.TEEEnforced.FullBytes, 4); ok {
-		res.VerifiedBootState = &v
-	} else if v, ok := intTag(kd.SoftwareEnforced.FullBytes, 4); ok {
-		res.VerifiedBootState = &v
+	if v, ok := rootOfTrustOf(kd.TEEEnforced.FullBytes); ok {
+		res.applyRootOfTrust(v)
+	} else if v, ok := rootOfTrustOf(kd.SoftwareEnforced.FullBytes); ok {
+		res.applyRootOfTrust(v)
 	}
 	if id, ok := octetTag(kd.TEEEnforced.FullBytes, 709); ok {
 		res.AttestationApplicationID = id
@@ -154,30 +157,54 @@ func parseKeyDescription(raw []byte) (Result, error) {
 	return res, nil
 }
 
-// intTag looks for a context-specific, explicit INTEGER tag in an AuthorizationList.
-func intTag(raw []byte, tag int) (int, bool) {
+// rootOfTrust is RootOfTrust from the AuthorizationList ([704] EXPLICIT SEQUENCE). The
+// verified boot state lives here, not as a direct AuthorizationList field.
+type rootOfTrust struct {
+	VerifiedBootKey   []byte
+	DeviceLocked      bool
+	VerifiedBootState asn1.Enumerated
+	VerifiedBootHash  []byte
+}
+
+func (res *Result) applyRootOfTrust(rot rootOfTrust) {
+	state := int(rot.VerifiedBootState)
+	locked := rot.DeviceLocked
+	res.VerifiedBootState = &state
+	res.DeviceLocked = &locked
+	res.VerifiedBootHash = rot.VerifiedBootHash
+}
+
+func rootOfTrustOf(raw []byte) (rootOfTrust, bool) {
+	inner, ok := explicitTag(raw, 704)
+	if !ok {
+		return rootOfTrust{}, false
+	}
+	var rot rootOfTrust
+	if _, err := asn1.Unmarshal(inner, &rot); err != nil {
+		return rootOfTrust{}, false
+	}
+	return rot, true
+}
+
+// explicitTag returns the content of the context-specific, explicit [tag] field.
+func explicitTag(raw []byte, tag int) ([]byte, bool) {
 	var seq asn1.RawValue
 	if _, err := asn1.Unmarshal(raw, &seq); err != nil {
-		return 0, false
+		return nil, false
 	}
 	body := seq.Bytes
 	for len(body) > 0 {
 		var field asn1.RawValue
 		rest, err := asn1.Unmarshal(body, &field)
 		if err != nil {
-			return 0, false
+			return nil, false
 		}
 		body = rest
-		if field.Class != asn1.ClassContextSpecific || field.Tag != tag {
-			continue
+		if field.Class == asn1.ClassContextSpecific && field.Tag == tag {
+			return field.Bytes, true
 		}
-		var v int
-		if _, err := asn1.Unmarshal(field.Bytes, &v); err != nil {
-			return 0, false
-		}
-		return v, true
 	}
-	return 0, false
+	return nil, false
 }
 
 // octetTag looks for a context-specific, explicit OCTET STRING tag.

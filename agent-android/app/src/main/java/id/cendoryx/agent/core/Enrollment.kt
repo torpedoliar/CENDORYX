@@ -144,21 +144,24 @@ object EnrollmentRequestBuilder {
         }
         val deviceId = (obj["device_id"] as? String)?.takeIf { it.isNotBlank() }
             ?: return EnrollmentResult.Failed("response without device_id")
-// Without a credential the device could never call heartbeat: refuse rather than
-		// pretend enrollment succeeded (ADR 0033).
-		val credential = (obj["credential"] as? String)?.takeIf { it.isNotBlank() }
-			?: return EnrollmentResult.Failed("response without credential")
-		return EnrollmentResult.Enrolled(
-			EnrollmentResponse(
-				deviceId = deviceId,
-				tenantId = (obj["tenant_id"] as? String)?.takeIf { it.isNotBlank() },
-				groupId = (obj["group_id"] as? String)?.takeIf { it.isNotBlank() },
-				credential = credential,
-				credentialExpiresAtEpochMs = AgentWire.parseTimestampMs(obj["credential_expires_at"] as? String),
-				rotated = obj["rotated"] as? Boolean ?: false,
-				clientCertificate = (obj["certificate"] as? String)?.takeIf { it.isNotBlank() },
-				certificateExpiresAtEpochMs = AgentWire.parseTimestampMs(obj["certificate_expires_at"] as? String),
-			),
-		)
+        // The bearer secret is the identity unless the server issued a client certificate:
+        // with mTLS the response blanks `credential` (the bearer was revoked at issuance),
+        // so an empty secret next to a certificate is the expected certificate-only shape,
+        // and a blank credential WITHOUT one is still a broken response (ADR 0032 §3).
+        val certificate = (obj["certificate"] as? String)?.takeIf { it.isNotBlank() }
+        val credential = (obj["credential"] as? String)?.takeIf { it.isNotBlank() }
+            ?: if (certificate != null) "" else return EnrollmentResult.Failed("response without credential")
+        return EnrollmentResult.Enrolled(
+            EnrollmentResponse(
+                deviceId = deviceId,
+                tenantId = (obj["tenant_id"] as? String)?.takeIf { it.isNotBlank() },
+                groupId = (obj["group_id"] as? String)?.takeIf { it.isNotBlank() },
+                credential = credential,
+                credentialExpiresAtEpochMs = AgentWire.parseTimestampMs(obj["credential_expires_at"] as? String),
+                rotated = obj["rotated"] as? Boolean ?: false,
+                clientCertificate = certificate,
+                certificateExpiresAtEpochMs = AgentWire.parseTimestampMs(obj["certificate_expires_at"] as? String),
+            ),
+        )
     }
 }

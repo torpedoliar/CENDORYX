@@ -2,11 +2,14 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -26,8 +29,15 @@ func requireDevice(opts Options, next func(http.ResponseWriter, *http.Request, s
 		var dev store.EnrolledDevice
 		var err error
 		if certDER := deviceCertDER(r); len(certDER) > 0 {
+			if os.Getenv("CENDORYX_DEBUG_CERT_AUTH") == "1" {
+				sum := sha256.Sum256(certDER)
+				slog.Info("device cert presented", "sha256", hex.EncodeToString(sum[:]))
+			}
 			dev, err = opts.Enrollment.AuthenticateDeviceByCert(ctx, certDER, opts.Now())
 		} else {
+			if os.Getenv("CENDORYX_DEBUG_CERT_AUTH") == "1" {
+				slog.Info("device request WITHOUT a client certificate")
+			}
 			if opts.RequireAgentCert {
 				// The bearer path is retired: enrollment is the only token-based step, and
 				// every device endpoint under requireDevice needs mTLS (ADR 0032 §5).

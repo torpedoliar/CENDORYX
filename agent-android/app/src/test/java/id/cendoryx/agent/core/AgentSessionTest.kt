@@ -74,8 +74,15 @@ class AgentSessionTest {
         assertEquals(AgentPhase.REENROLL_REQUIRED, enrolledWithoutCredential.phase)
         assertNull(enrolledWithoutCredential.credential)
 
-        val blankSecret = AgentStateMachine.normalize(AgentState(AgentPhase.ENROLLED, credential.copy(secret = "")))
-        assertEquals(AgentPhase.REENROLL_REQUIRED, blankSecret.phase)
+        // An empty secret is the certificate-only enrollment shape (ADR 0032 §3): the agent
+        // authenticates over mTLS, so it stays ENROLLED instead of being forced to re-enroll.
+        val certOnly = AgentStateMachine.normalize(AgentState(AgentPhase.ENROLLED, credential.copy(secret = "")))
+        assertEquals(AgentPhase.ENROLLED, certOnly.phase)
+
+        val noDeviceId = AgentStateMachine.normalize(
+            AgentState(AgentPhase.ENROLLED, credential.copy(deviceId = "", secret = "")),
+        )
+        assertEquals(AgentPhase.REENROLL_REQUIRED, noDeviceId.phase)
 
         val leftover = AgentStateMachine.normalize(AgentState(AgentPhase.UNENROLLED, credential))
         assertEquals(AgentPhase.UNENROLLED, leftover.phase)

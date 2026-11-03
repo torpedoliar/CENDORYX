@@ -35,6 +35,13 @@ class DebugProvisionReceiver : BroadcastReceiver() {
                 AgentScheduler.syncNow(context, retryOnFailure = false)
                 Log.i(TAG, "debug sync requested")
             }
+            ACTION_FORCE_RENEW -> {
+                // Debug-only: prove the rekey path on demand (the certificate is nowhere near
+                // expiry; only the debug build carries this receiver).
+                AgentStore(context).requestForcedRenewal()
+                AgentScheduler.syncNow(context, retryOnFailure = false)
+                Log.i(TAG, "debug forced rekey requested")
+            }
             ACTION_RESET -> {
                 AgentScheduler.cancelAll(context)
                 AgentStore(context).apply {
@@ -49,6 +56,7 @@ class DebugProvisionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_PROVISION = "id.cendoryx.agent.DEBUG_PROVISION"
         const val ACTION_SYNC = "id.cendoryx.agent.DEBUG_SYNC"
+        const val ACTION_FORCE_RENEW = "id.cendoryx.agent.DEBUG_FORCE_RENEW"
         const val ACTION_RESET = "id.cendoryx.agent.DEBUG_RESET"
         const val EXTRA_SERVER = "server"
         const val EXTRA_TOKEN = "token"

@@ -2,6 +2,7 @@ package id.cendoryx.agent.core
 
 import java.security.MessageDigest
 import java.security.cert.CertificateException
+import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
 import javax.net.ssl.SSLContext
@@ -66,30 +67,56 @@ object PinnedTrust {
     }
 
     /**
+     * The client certificate the transport may present, parsed from the stored PEM; null
+     * while the agent is still on bearer.
+     */
+    fun clientLeafOf(certPEM: String?): X509Certificate? {
+        if (certPEM.isNullOrBlank()) return null
+        return try {
+            val factory = CertificateFactory.getInstance("X.509")
+            factory.generateCertificate(certPEM.byteInputStream()) as? X509Certificate
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /**
      * An SSLContext whose trust manager accepts only chains matching the pins. The system
      * store is not consulted and certificate expiry is still enforced (an expired pinned
      * leaf fails closed). Null when there are no pins: callers must refuse https then.
-     * [keyManagers], when non-null, present a client certificate over mTLS (ADR 0032 §3).
+     * [keyManagers], when non-null, present a client certificate over mTLS (ADR 0032 §3);
+     * [clientLeaf] is that certificate, and the local chain is checked against it because
+     * Android validates the client's own chain through checkClientTrusted during the
+     * handshake — refusing there aborts every mTLS connection.
      */
-    fun sslContext(pins: List<ByteArray>, keyManagers: Array<javax.net.ssl.KeyManager>? = null): SSLContext? {
-        val tm = trustManager(pins) ?: return null
+    fun sslContext(
+        pins: List<ByteArray>,
+        keyManagers: Array<javax.net.ssl.KeyManager>? = null,
+        clientLeaf: X509Certificate? = null,
+    ): SSLContext? {
+        val tm = trustManager(pins, clientLeaf) ?: return null
         val context = SSLContext.getInstance("TLS")
         context.init(keyManagers, arrayOf(tm), null)
         return context
     }
 
     /** The pin-only trust manager; exposed for JVM tests. Null when there are no pins. */
-    fun trustManager(pins: List<ByteArray>): X509TrustManager? {
+    fun trustManager(pins: List<ByteArray>, clientLeaf: X509Certificate? = null): X509TrustManager? {
         if (pins.isEmpty()) return null
         return object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {
-                // The agent never serves TLS client auth on this transport.
-                throw CertificateException("client certificates are not handled here")
+                // The agent never serves TLS; this runs only for its OWN mTLS chain. The
+                // only client certificate it may present is the one the server issued to
+                // this device, matched byte for byte.
+                val leaf = clientLeaf ?: throw CertificateException("no client certificate is installed")
+                if (chain.isNullOrEmpty() || !chain[0].encoded.contentEquals(leaf.encoded)) {
+                    throw CertificateException("client chain does not match the issued certificate")
+                }
             }
 
             override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
                 if (chain.isNullOrEmpty()) throw CertificateException("empty certificate chain")
-                // Validity is enforced even for pinned anchors: an expired chain fails
+                // Validity is enforced even for pinned anchors: an expired pinned leaf fails
                 // closed, and the SPKI read below needs a parseable certificate anyway.
                 for (cert in chain) {
                     cert.checkValidity()

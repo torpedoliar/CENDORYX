@@ -90,13 +90,17 @@ object AgentSync {
             // enrolls without a challenge, exactly as before.
             var enrollmentNonce: String? = null
             var challenge: ByteArray? = null
+            var enrollmentAlias = store.deviceKeyAlias()
             when (val begin = api.beginEnrollment(token)) {
                 is AgentResponse.Success -> if (begin.value.attestationRequired) {
                     enrollmentNonce = begin.value.nonce
                     challenge = begin.value.nonce.toByteArray(Charsets.UTF_8)
-                    // A key created before an attested enrollment cannot carry the nonce;
-                    // regenerate it while no client certificate is installed yet.
-                    if (store.clientCertificate() == null) DeviceKeyStore.deleteKey(store.deviceKeyAlias())
+                    // The nonce is baked into the key at generation time, so an existing key
+                    // can never satisfy a fresh challenge. Generate the attested key under the
+                    // spare alias: a working certificate keeps its key until enrollment
+                    // succeeds, and a failed attempt is discarded afterwards.
+                    enrollmentAlias = KeyAliases.next(store.deviceKeyAlias())
+                    DeviceKeyStore.deleteKey(enrollmentAlias)
                 }
                 is AgentResponse.Unauthorized -> {
                     session.onUnauthorized("enrollment begin refused (HTTP " + begin.status + ")")
@@ -104,7 +108,7 @@ object AgentSync {
                 }
                 else -> Unit // no nonce: enroll without attestation
             }
-            enrollReport = engine.enroll(token, deviceFacts(context, store, enrollmentNonce, challenge))
+            enrollReport = engine.enroll(token, deviceFacts(context, store, enrollmentNonce, challenge, enrollmentAlias))
             if (enrollReport.outcome == EnrollOutcome.ENROLLED) {
                 store.clearEnrollmentToken()
                 // The server may have issued a client certificate in the same response;
@@ -113,7 +117,13 @@ object AgentSync {
                 var installed = false
                 enrollReport.clientCertificate?.let { cert ->
                     try {
-                        DeviceKeyStore.installClientCertificate(cert, store.deviceKeyAlias())
+                        DeviceKeyStore.installClientCertificate(cert, enrollmentAlias)
+                        if (enrollmentAlias != store.deviceKeyAlias()) {
+                            // Attested enrollment succeeded: the fresh key becomes the
+                            // identity and the key it replaced can be discarded.
+                            store.setDeviceKeyAlias(enrollmentAlias)
+                            DeviceKeyStore.deleteKey(KeyAliases.next(enrollmentAlias))
+                        }
                         installed = true
                     } catch (e: Exception) {
                         Log.w(TAG, "failed to install the client certificate: " + e.javaClass.simpleName)
@@ -130,15 +140,20 @@ object AgentSync {
                     }
                 }
                 Log.i(TAG, "device enrolled; enrollment token discarded")
+            } else if (enrollmentAlias != store.deviceKeyAlias()) {
+                // The attested attempt failed; leave no half-generated key behind. The active
+                // identity (if any) was never touched.
+                DeviceKeyStore.deleteKey(enrollmentAlias)
             }
         }
 
         // Renew the client certificate as it approaches expiry (2/3 of a 30-day life).
         // A failed renewal is not fatal: the current certificate still authenticates until
-        // its own notAfter, and the next pass tries again.
+        // its own notAfter, and the next pass tries again. The debug receiver can force a
+        // rekey on demand to prove the rotation path on a real device.
         val current = store.state().credential
         if (current != null && store.clientCertificate() != null &&
-            CredentialRenewal.needsRenewal(store.clientCertificateExpiresAtEpochMs(), System.currentTimeMillis())
+            (store.consumeForcedRenewal() || CredentialRenewal.needsRenewal(store.clientCertificateExpiresAtEpochMs(), System.currentTimeMillis()))
         ) {
             // Rekey (ADR 0032 §3): build the next key under the SPARE alias first, install
             // the new certificate there, switch the active alias, and only then delete the
@@ -182,7 +197,8 @@ object AgentSync {
             SyncOutcome.RETRY_LATER -> RunKind.RETRY_LATER
             SyncOutcome.PERMANENT_FAILURE -> RunKind.PERMANENT_FAILURE
         }
-        Log.i(TAG, "sync pass: " + sync.outcome.name + " (claimed=" + sync.claimed + ", acked=" + sync.acked + ")")
+        Log.i(TAG, "sync pass: " + sync.outcome.name + " (claimed=" + sync.claimed + ", acked=" + sync.acked + ")" +
+            (sync.detail?.let { " detail=" + it } ?: ""))
         return RunReport(kind, sync.detail ?: enrollReport?.detail, sync, enrollReport)
     }
 
@@ -201,7 +217,8 @@ object AgentSync {
         // Present the device client certificate once enrollment issued one; keep bearer
         // otherwise (the server listener is VerifyClientCertIfGiven during the sunset).
         val keyManagers = if (store.clientCertificate() != null) DeviceKeyStore.keyManagers(store.deviceKeyAlias()) else null
-        val ctx = PinnedTrust.sslContext(pins, keyManagers) ?: return null
+        val clientLeaf = PinnedTrust.clientLeafOf(store.clientCertificate())
+        val ctx = PinnedTrust.sslContext(pins, keyManagers, clientLeaf) ?: return null
         return UrlConnectionTransport(pinnedSslContext = ctx)
     }
 
@@ -210,12 +227,14 @@ object AgentSync {
         store: AgentStore,
         enrollmentNonce: String? = null,
         attestationChallenge: ByteArray? = null,
+        keyAlias: String? = null,
     ): DeviceFacts {
         val serial = readSerial(context)
+        val alias = keyAlias ?: store.deviceKeyAlias()
         // A CSR lets the server issue a client certificate (ADR 0032 §3). Keygen/CSR failure
         // must not block enrollment: the agent falls back to bearer and reports no csr_der.
         val csr = try {
-            val (pub, priv) = DeviceKeyStore.ensureKey(attestationChallenge, store.deviceKeyAlias())
+            val (pub, priv) = DeviceKeyStore.ensureKey(attestationChallenge, alias)
             android.util.Base64.encodeToString(Pkcs10.build("cendoryx-device", pub, priv), android.util.Base64.NO_WRAP)
         } catch (e: Exception) {
             Log.w(TAG, "could not build a CSR; enrolling without one: " + e.javaClass.simpleName)
@@ -230,9 +249,9 @@ object AgentSync {
             serialNumber = serial,
             deviceKey = store.deviceKey(serial),
             csrDerBase64 = csr,
-            keySecurityLevel = DeviceKeyStore.keySecurityLevel(store.deviceKeyAlias()),
+            keySecurityLevel = DeviceKeyStore.keySecurityLevel(alias),
             enrollmentNonce = enrollmentNonce,
-            attestationChain = if (attestationChallenge != null) DeviceKeyStore.attestationChainPEM(store.deviceKeyAlias()) else null,
+            attestationChain = if (attestationChallenge != null) DeviceKeyStore.attestationChainPEM(alias) else null,
         )
     }
 

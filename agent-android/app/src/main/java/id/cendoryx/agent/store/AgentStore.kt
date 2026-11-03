@@ -66,6 +66,7 @@ class AgentStore(context: Context) {
                 .remove(KEY_PENDING_WIPE_EXPIRES_AT)
                 .remove(KEY_CLIENT_CERT)
                 .remove(KEY_CLIENT_CERT_EXPIRES)
+                .remove(KEY_FORCE_RENEW)
                 .remove(KEY_DEVICE_KEY_ALIAS)
                 .apply()
             saveState(AgentStateMachine.Initial)
@@ -93,6 +94,22 @@ class AgentStore(context: Context) {
             else ed.remove(KEY_CLIENT_CERT_EXPIRES)
         }
         ed.apply()
+    }
+
+    /**
+     * Debug-only seam: ask the next sync pass to rekey even though the certificate is not
+     * near expiry. Only the debug broadcast receiver sets it; release builds never do.
+     */
+    fun requestForcedRenewal() {
+        prefs.edit().putBoolean(KEY_FORCE_RENEW, true).apply()
+    }
+
+    /** Reads and clears the forced-renewal request; true exactly once. */
+    @Synchronized
+    fun consumeForcedRenewal(): Boolean {
+        if (!prefs.getBoolean(KEY_FORCE_RENEW, false)) return false
+        prefs.edit().putBoolean(KEY_FORCE_RENEW, false).apply()
+        return true
     }
 
     /** Pinned SPKI anchors for the agent transport (base64 SHA-256); empty for dev http. */
@@ -153,6 +170,7 @@ class AgentStore(context: Context) {
                 .remove(KEY_APPLIED_POLICY_VERSION)
                 .remove(KEY_CLIENT_CERT)
                 .remove(KEY_CLIENT_CERT_EXPIRES)
+                .remove(KEY_FORCE_RENEW)
                 .remove(KEY_DEVICE_KEY_ALIAS)
                 .apply()
         } else {
@@ -367,6 +385,7 @@ class AgentStore(context: Context) {
         const val KEY_CLIENT_CERT = "client_certificate"
         const val KEY_DEVICE_KEY_ALIAS = "device_key_alias"
         const val KEY_CLIENT_CERT_EXPIRES = "client_certificate_expires"
+        const val KEY_FORCE_RENEW = "debug_force_renew"
         const val KEY_TOKEN = "enrollment_token"
         const val KEY_CREDENTIAL = "device_credential"
         const val KEY_CONFIG_ERROR = "config_error"

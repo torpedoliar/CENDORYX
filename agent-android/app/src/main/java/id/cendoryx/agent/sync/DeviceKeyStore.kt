@@ -87,7 +87,20 @@ object DeviceKeyStore {
     private fun generate(strongBox: Boolean, challenge: ByteArray?, alias: String): java.security.KeyPair {
         val builder = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-            .setDigests(KeyProperties.DIGEST_SHA256)
+            // The two consumers of this key need different digests, and omitting either
+            // breaks it at runtime: Conscrypt signs the TLS handshake's CertificateVerify
+            // with the pre-hashed transcript via NONEwithECDSA (so the key must authorize
+            // DIGEST_NONE), while the CSR is signed as SHA256withECDSA in Java. An
+            // unrestricted key ends up authorized for NONE only on this Keymaster, and a
+            // SHA-256-only key aborts every mTLS handshake — both seen on the TC22 as
+            // KeyStoreException "Incompatible digest" (Keystore code -13).
+            .setDigests(
+                KeyProperties.DIGEST_NONE,
+                KeyProperties.DIGEST_SHA256,
+                KeyProperties.DIGEST_SHA384,
+                KeyProperties.DIGEST_SHA512,
+                KeyProperties.DIGEST_SHA1,
+            )
             .setUserAuthenticationRequired(false) // perangkat shift tanpa pemilik layar kunci
         if (challenge != null) builder.setAttestationChallenge(challenge)
         if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) builder.setIsStrongBoxBacked(true)

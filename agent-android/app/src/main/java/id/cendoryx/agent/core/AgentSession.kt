@@ -24,7 +24,10 @@ object AgentStateMachine {
     fun normalize(state: AgentState): AgentState {
         val credential = state.credential
         return when {
-            state.phase == AgentPhase.ENROLLED && (credential == null || credential.secret.isEmpty() || credential.deviceId.isEmpty()) ->
+            // An empty secret is the legitimate certificate-only shape (ADR 0032 §3: the
+            // server blanks the bearer once it issues a client certificate, and the device
+            // authenticates over mTLS); only a credential without a device id is corrupt.
+            state.phase == AgentPhase.ENROLLED && (credential == null || credential.deviceId.isEmpty()) ->
                 AgentState(AgentPhase.REENROLL_REQUIRED, null, state.lastError ?: "credential missing")
             state.phase != AgentPhase.ENROLLED && credential != null -> state.copy(credential = null)
             else -> state

@@ -363,6 +363,9 @@ func attestationJSON(res *attestation.Result) string {
 	if res.VerifiedBootState != nil {
 		m["verified_boot_state"] = *res.VerifiedBootState
 	}
+	if res.DeviceLocked != nil {
+		m["device_locked"] = *res.DeviceLocked
+	}
 	b, err := json.Marshal(m)
 	if err != nil {
 		return ""

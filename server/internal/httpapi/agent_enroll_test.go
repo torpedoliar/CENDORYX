@@ -437,10 +437,19 @@ func derSeq(parts ...[]byte) []byte {
 func derExplicit(tag byte, inner []byte) []byte { return derTLV(0xA0|tag, inner) }
 
 func attestationExtension(challenge []byte, bootState int, level int) []byte {
+	rot := derSeq(
+		derOctet([]byte("boot-key")),
+		derTLV(0x01, []byte{0xFF}), // deviceLocked
+		derEnum(bootState),
+		derOctet([]byte("boot-hash")),
+	)
+	// RootOfTrust is [704] EXPLICIT, and 704 needs the high-tag-number form BF 85 40.
+	// The explicit wrapper carries the full inner SEQUENCE (length + 0x30 TLV).
+	rotField := append([]byte{0xBF, 0x85, 0x40}, derTLV(0x00, rot)[1:]...)
 	return derSeq(
 		derInt(300), derEnum(level), derInt(4), derEnum(level),
 		derOctet(challenge), derOctet(nil), derSeq(),
-		derSeq(derExplicit(4, derInt(bootState))),
+		derSeq(rotField),
 	)
 }
 

@@ -104,7 +104,30 @@ class PinnedTrustTest {
         } catch (e: CertificateException) {
             clientRejected = true
         }
-        assertTrue(clientRejected)
+        assertTrue("no client leaf installed: everything must be refused", clientRejected)
+
+        // With the issued leaf installed, the agent's own mTLS chain is the one thing that
+        // may pass checkClientTrusted (Android validates the local chain in the handshake).
+        val withClient = PinnedTrust.trustManager(PinnedTrust.parsePins(fixturePins.first), certA())!!
+        withClient.checkClientTrusted(arrayOf(certA()), "RSA")
+        var wrongLeafRejected = false
+        try {
+            withClient.checkClientTrusted(arrayOf(certB()), "RSA")
+        } catch (e: CertificateException) {
+            wrongLeafRejected = true
+        }
+        assertTrue("a different client chain must not pass", wrongLeafRejected)
+    }
+
+    @Test fun clientLeafOfParsesTheStoredPemAndRejectsGarbage() {
+        val pem = "-----BEGIN CERTIFICATE-----\n" +
+            java.util.Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(certA().encoded) +
+            "\n-----END CERTIFICATE-----\n"
+        val leaf = PinnedTrust.clientLeafOf(pem)
+        assertTrue(leaf!!.encoded.contentEquals(certA().encoded))
+        assertTrue(PinnedTrust.clientLeafOf(null) == null)
+        assertTrue(PinnedTrust.clientLeafOf("") == null)
+        assertTrue(PinnedTrust.clientLeafOf("not a pem") == null)
     }
 
     @Test fun trustManagerAcceptsEitherOfTwoPins() {

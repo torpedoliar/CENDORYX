@@ -99,6 +99,12 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
   sintetis. Di perangkat nyata ia memerlukan bundle root attestation Google
   (`CENDORYX_ATTESTATION_ROOTS`) yang belum tersedia offline di mesin ini, sehingga e2e
   fisik berjalan tanpa attestation. Rekey (kunci baru tiap perpanjangan) juga masih terbuka.
+- **Lanjutan (2026-11-04):** batas di atas sudah ditutup — bundle dua root resmi Google
+  (`server/dev/tls/attestation-roots.pem`) dipasang, dan e2e fisik TC22 membuktikan
+  enrollment ter-attestasi (`trusted_environment`, verified boot state 0) plus rekey paksa
+  (lihat bagian berikutnya). Parser RootOfTrust `[704]` diperbaiki (verifiedBootState
+  sebelumnya tidak pernah terbaca), dan klaim "heartbeat mTLS perangkat" pada run lama
+  ternyata **vacuous** (lihat runbook) sehingga empat bug agent harus diperbaiki dulu.
 
 ## Status rekey (2026-11-03): selesai
 - Renewal kini **rekey**: kunci baru dibuat di alias cadangan (`cdx_device_key_v1`/`v2`
@@ -106,7 +112,24 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
   dihapus. Renewal gagal tidak menyentuh identitas yang sedang bekerja.
 - Bukti host: 11 check hijau termasuk "renewal accepted", "renewed certificate
   authenticates 200", "renewal revoked the previous certificate 401".
-- Bukti fisik TC22 pada build final: **15/15, failures 0**.
+- Bukti fisik TC22 pada build final: **15/15, failures 0** (klaim heartbeat perangkat pada
+  run ini dikoreksi jujur di runbook — cek lama vacuous).
 - **Catatan:** rekey di perangkat belum terpicu otomatis karena sertifikat baru berumur 30
   hari dan ambang renew 10 hari; jalur renew diuji pada host (rantai+probe) dan secara
   logika di tes JVM. Uji perangkat untuk ambang renew memerlukan manipulasi waktu/sertifikat.
+
+## Status final (2026-11-04): attestation + rekey terbukti di TC22 fisik — 22/22
+- e2e `dev/e2e-emulator-mtls.ps1 -Serial <TC22>` dengan `CENDORYX_ATTESTATION_ROOTS`:
+  **22 checks, failures 0** — host (CSR → mTLS → renew → revoke) dan perangkat
+  (enroll ter-attestasi `trusted_environment` + verified boot 0, heartbeat mTLS sungguhan
+  `last_seen_at > enrolled_at`, rekey paksa, revocation noticed).
+- Rekey dipicu di perangkat lewat seam debug-only `DEBUG_FORCE_RENEW` (hanya ada di APK
+  debug): kunci baru di alias cadangan, sertifikat baru, alias aktif ditukar, kunci lama
+  dihapus; DB membuktikan public key berubah dan tepat satu kredensial live.
+- Empat bug agent ditemukan dan diperbaiki dalam proses ini (rincian di runbook):
+  parser menolak respons enroll berbasis sertifikat → loop re-enroll;
+  `checkClientTrusted` membatalkan handshake mTLS; `setDigests` membuat Keystore menolak
+  tanda tangan TLS (`NONEwithECDSA`); `normalize` memaksa re-enroll untuk secret kosong.
+- **Sisa terbuka:** kunci hasil rekey belum ter-attestasi (kolom level kosong sampai
+  attested rekey diimplementasikan), CRL attestation belum diperiksa, sunset bearer
+  bersifat struktural (satu kredensial live per perangkat) tanpa flag per-perangkat.

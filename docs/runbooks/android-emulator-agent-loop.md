@@ -69,7 +69,10 @@ Verified result on 2026-11-03: **`failures: 0`**. The good-pin policy fetch roun
 - `applied_policy_version` remains a client claim stored by the server (ADR 0041); there is no cryptographic verification of device state.
 - Wipe is proven on an emulator, not on physical Zebra/Honeywell hardware; no physical device is available (open-questions A5).
 - Lock/reboot/message/wipe have not been exercised on a real factory network (Doze, proxies, slow links).
-- mTLS and device identity (ADR 0032 §1–3) are still unimplemented; **server pinning** (ADR 0042) is done, so the agent path is a pinned 90-day bearer credential — no longer trusting the system store — but still bearer, and the QR must carry the server pin.
+- Server pinning (ADR 0042) and mTLS device identity (ADR 0032 §1–3, ADR 0043) are implemented
+  and proven end-to-end on the TC22, including attested enrollment and forced rekey; the
+  remaining gaps are recorded in the attestation/rekey sections above (no attestation CRL
+  check, renewed keys are not attested, bearer sunset is structural rather than a flag).
 
 ## mTLS device identity (ADR 0032 §3/§5, ADR 0043)
 
@@ -93,7 +96,71 @@ mTLS requests from the harness go through `dev/agentprobe` (a tiny Go client) be
 `curl.exe` is Schannel and refuses PEM client certificates.
 
 Verified result on 2026-11-03 with the physical **Zebra TC22** (`-Serial 25315524700876`):
-12 checks, `failures: 0` — device enrolled, credential `mtls-cert`, heartbeat landed over mTLS,
-revocation noticed. Two real bugs were caught by this run and fixed: the agent sent `csr_der`
-inside the nested `device` object while the server read it at top level, and the enrollment
-pass kept using the revoked bearer instead of rebuilding its transport with the new certificate.
+12 checks, `failures: 0` — device enrolled, credential `mtls-cert`, revocation noticed.
+**Honest correction (2026-11-04):** in those runs the "heartbeat landed over mTLS" check was
+vacuous — `EnrollDevice` stamps `last_seen_at` itself, so `last_seen_at IS NOT NULL` proved
+nothing, and the device-side mTLS heartbeat had **never actually worked**. The check now
+compares `last_seen_at > enrolled_at`, and four real agent bugs had to be fixed before a
+device mTLS heartbeat genuinely landed (see the attestation section below).
+
+## Device attestation with the Google roots (ADR 0032 §1–2)
+
+When `CENDORYX_ATTESTATION_ROOTS` points at a PEM bundle, the API answers
+`POST /v1/agent/enroll/begin` with `attestation_required=true`; the agent asks for the nonce,
+generates its Keystore key with `setAttestationChallenge`, and sends the chain with the CSR.
+The server consumes the nonce, verifies the chain against the roots, checks the attested key
+matches the CSR, and records the verified facts (`attestation`, `key_security_level`) on the
+credential — overriding whatever the client claimed.
+
+`server/dev/tls/attestation-roots.pem` holds the two roots Google currently publishes for
+trust anchors (RSA 2022–2042 and the ECDSA "Key Attestation CA1" 2025–2035); the bundle is
+deliberately **not** committed (the whole `dev/tls/` directory is gitignored because of the
+dev keys), so a fresh clone must fetch the two certificates from Google's key-attestation
+page before the attestation checks can run — without the file the harness prints
+`attestation roots: absent` and the server ignores chains, exactly as before. Production must
+refresh this bundle from Google's page (or the JSON endpoint) and eventually check the
+revocation status list — the verifier does **not** do CRL checking yet.
+
+The harness enables attestation whenever the bundle exists and asserts on the device run:
+
+- the enrolled credential carries `attestation` with a secure-hardware level
+  (`trusted_environment`/`strong_box`) **and** `verified_boot_state = 0`;
+- `key_security_level` equals the verified level (the verified attestation wins over claims).
+
+## Forced rekey (ADR 0032 §3)
+
+Renewal normally waits for 2/3 of the 30-day certificate life, which no test wants to wait
+for. The debug build (only the debug APK carries the receiver) accepts
+`id.cendoryx.agent.DEBUG_FORCE_RENEW`, which requests one rekey on the next sync pass; the
+agent builds the next key under the spare alias, installs the new certificate there, switches
+the active alias, and only then deletes the old key — a failed renewal leaves the working
+identity untouched. The harness asserts the public key hash changed, the previous credential
+is revoked, exactly one live credential remains, and the device still heartbeats over mTLS
+afterwards.
+
+Known gap, recorded honestly: the renewed key is **not attested** (no challenge is baked in),
+so `key_security_level`/`attestation` on the renewed credential come back empty until
+attested rekey is implemented.
+
+Verified result on 2026-11-04 with the physical **Zebra TC22**: **22 checks, `failures: 0`**
+— host CSR → mTLS heartbeat → renewal → revocation, device attested enrollment
+(`trusted_environment`, verified boot), a real mTLS heartbeat (`last_seen_at > enrolled_at`),
+forced rekey with a **different public key** and the previous credential revoked, and a
+heartbeat over the renewed identity.
+
+Getting there surfaced (and fixed) four agent bugs that earlier runs had missed:
+
+1. the enroll response parser refused the certificate-only shape (`credential: ""` plus a
+   certificate), so the agent kept its token and re-enrolled in a loop — the server rotated
+   the credential four times in sixteen seconds while the agent believed nothing happened;
+2. `PinnedTrust.checkClientTrusted` threw for the agent's own mTLS chain — Android validates
+   the local client chain through that callback, so every client-cert handshake aborted
+   (the server logged `TLS handshake error … EOF`);
+3. the Keystore key restricted digests to SHA-256, but Conscrypt signs the TLS
+   `CertificateVerify` via `NONEwithECDSA` — `KeyStoreException "Incompatible digest"` killed
+   every handshake; the key now allows `DIGEST_NONE` + SHA-256/384/512/1 (with no
+   `setDigests` at all this Keymaster authorizes NONE only, which then broke the SHA-256 CSR
+   — both variants were reproduced on the TC22);
+4. `AgentStateMachine.normalize` treated an ENROLLED credential with an empty secret as
+   corruption and forced re-enroll; an empty secret next to a certificate is the legitimate
+   certificate-only shape, so only a missing device id still fails closed.
