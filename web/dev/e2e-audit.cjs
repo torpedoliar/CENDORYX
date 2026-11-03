@@ -48,6 +48,8 @@ const check = (label, actual, expected) => {
   await page.goto(`${dashboard}/?api=${api}#/audit`, { waitUntil: 'domcontentloaded' });
   await page.getByText('Append-only', { exact: true }).first().waitFor({ timeout: 20000 });
   const rows = page.getByText('alert.acknowledge', { exact: true });
+  // The trail list loads async after the page chrome; wait for it like every other read.
+  await rows.first().waitFor({ timeout: 20000 }).catch(() => {});
   check('the acknowledge is in the trail', await rows.count() >= 1, true);
   check('the actor is recorded', await page.getByText(email, { exact: true }).count() >= 1, true);
   check('no page errors', pageErrors.length, 0);
