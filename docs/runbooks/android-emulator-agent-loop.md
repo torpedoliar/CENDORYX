@@ -1,6 +1,6 @@
 # Emulator agent loop proof (policy enforcement + commands)
 
-Harnesses: [e2e-emulator.ps1](../../server/dev/e2e-emulator.ps1) (policy enforcement, lock, message, reboot, idempotency, 401) and [e2e-emulator-wipe.ps1](../../server/dev/e2e-emulator-wipe.ps1) (wipe on a separate AVD).
+Harnesses: [e2e-emulator.ps1](../../server/dev/e2e-emulator.ps1) (policy enforcement, lock, message, reboot, idempotency, 401), [e2e-emulator-wipe.ps1](../../server/dev/e2e-emulator-wipe.ps1) (wipe on a separate AVD), and [e2e-emulator-tls.ps1](../../server/dev/e2e-emulator-tls.ps1) (SPKI pinning of the agent transport).
 
 ## Preconditions
 
@@ -48,10 +48,25 @@ On this dev host only one emulator can run at a time and the installed images ar
 
 Verified result on 2026-11-03, 01:20 Asia/Jakarta: **11 checks passed, `failures: 0`** — the wipe stayed `sent` at delivery (never acked terminal before the operator decided), the ERASE tap ran `wipeData(0)`, the Device Owner was gone after the reset, and the server command ended `sent`/`succeeded` (the ack may be lost with the reset; the credential revocation then falls back to ADR 0032's 24-hour rule, exactly as ADR 0035 §4 records).
 
+## TLS pinning (ADR 0042)
+
+```powershell
+pwsh -File dev/gen-dev-tls.ps1                    # dev CA + fullchain agent listener cert
+pwsh -File dev/e2e-emulator-tls.ps1               # proof against a TLS API on 18779
+```
+
+`gen-dev-tls.ps1` prints the CA SPKI pin and `CENDORYX_TLS_CERT/KEY` env into `server/dev/tls/` (gitignored). `e2e-emulator-tls.ps1` starts a TLS API on `0.0.0.0:18779` (or reuses a live one), provisions the agent with `https://10.0.2.2:18779` + that pin, and verifies:
+
+- enrollment and a landed heartbeat over the pinned transport;
+- the served chain verifies against the dev CA;
+- a **wrong pin never completes enrollment** — no device row appears for that token (no TOFU).
+
+Verified result on 2026-11-03: **`failures: 0`**. The good-pin policy fetch round trip was additionally shown in a manual step (the harness asserts a landed heartbeat, which already runs through the same pinned transport as every subsequent agent call).
+
 ## Honest limits
 
 - Policy `rules` enforcement is proven for the four supported rules; kiosk *hold* behaviour (startLockTask UX) is not exercised, only `setLockTaskPackages` state.
 - `applied_policy_version` remains a client claim stored by the server (ADR 0041); there is no cryptographic verification of device state.
 - Wipe is proven on an emulator, not on physical Zebra/Honeywell hardware; no physical device is available (open-questions A5).
 - Lock/reboot/message/wipe have not been exercised on a real factory network (Doze, proxies, slow links).
-- mTLS/pinning (ADR 0032) is still unimplemented: the agent path is a 90-day bearer credential over system TLS.
+- mTLS and device identity (ADR 0032 §1–3) are still unimplemented; **server pinning** (ADR 0042) is done, so the agent path is a pinned 90-day bearer credential — no longer trusting the system store — but still bearer, and the QR must carry the server pin.

@@ -41,3 +41,7 @@ web/dist-live/
 web/dist-audit/
 # stray unexpanded-env-var folders created by tools
 %SystemDrive%/
+
+# dev TLS keys (never commit)
+server/dev/tls/
+*.srl

@@ -23,7 +23,11 @@ class DebugProvisionReceiver : BroadcastReceiver() {
                 val store = AgentStore(context)
                 store.saveState(AgentStateMachine.Initial)
                 store.clearEnrollmentToken()
-                val bundle = PersistableBundle().apply { putString("server", server); putString("token", token) }
+                val bundle = PersistableBundle().apply {
+                    putString("server", server)
+                    putString("token", token)
+                    intent.getStringExtra(EXTRA_PINS)?.let { putString("server_spki_pins", it) }
+                }
                 val result = Provisioning.accept(context, bundle)
                 Log.i(TAG, "debug provisioning processed: " + result.javaClass.simpleName + "; token redacted")
             }
@@ -48,6 +52,7 @@ class DebugProvisionReceiver : BroadcastReceiver() {
         const val ACTION_RESET = "id.cendoryx.agent.DEBUG_RESET"
         const val EXTRA_SERVER = "server"
         const val EXTRA_TOKEN = "token"
+        const val EXTRA_PINS = "server_spki_pins"
         private const val TAG = "CendoryxDebugProvision"
     }
 }

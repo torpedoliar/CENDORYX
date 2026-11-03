@@ -93,8 +93,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	errs := make(chan error, 1)
-	go func() { errs <- server.ListenAndServe() }()
-	slog.Info("Cendoryx listening", "address", cfg.ListenAddr, "demo_read_api", cfg.DemoReadAPI)
+	if cfg.TLSCertFile != "" {
+		go func() { errs <- server.ListenAndServeTLS(cfg.TLSCertFile, cfg.TLSKeyFile) }()
+		slog.Info("Cendoryx listening on TLS", "address", cfg.ListenAddr)
+	} else {
+		go func() { errs <- server.ListenAndServe() }()
+		slog.Info("Cendoryx listening", "address", cfg.ListenAddr, "demo_read_api", cfg.DemoReadAPI)
+	}
 	select {
 	case err := <-errs:
 		if !errors.Is(err, http.ErrServerClosed) {

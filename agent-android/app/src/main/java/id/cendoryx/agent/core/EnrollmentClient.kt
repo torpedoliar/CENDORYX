@@ -15,6 +15,12 @@ class UrlConnectionTransport(
     private val connectTimeoutMs: Int = 15_000,
     private val readTimeoutMs: Int = 30_000,
     private val maxBodyBytes: Int = 64 * 1024,
+    /**
+     * When set, https connections trust only the pinned Cendoryx CA (ADR 0032 §4);
+     * hostname verification stays the platform default. Null keeps the system defaults,
+     * which is only acceptable for the dev cleartext path.
+     */
+    private val pinnedSslContext: javax.net.ssl.SSLContext? = null,
 ) : HttpTransport {
     override fun execute(request: HttpRequest): HttpResponse {
         val conn = URL(request.url).openConnection() as HttpURLConnection
@@ -24,6 +30,11 @@ class UrlConnectionTransport(
             conn.readTimeout = readTimeoutMs
             conn.instanceFollowRedirects = false // never replay the bearer token to another host
             conn.useCaches = false
+            if (conn is javax.net.ssl.HttpsURLConnection) {
+                val ctx = pinnedSslContext
+                    ?: throw IOException("https requires pinned Cendoryx CA anchors (no TOFU)")
+                conn.sslSocketFactory = ctx.socketFactory
+            }
             request.headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
             val bytes = request.body.toByteArray(Charsets.UTF_8)
             // A bodyless request (GET /v1/agent/commands) must not open an output stream:

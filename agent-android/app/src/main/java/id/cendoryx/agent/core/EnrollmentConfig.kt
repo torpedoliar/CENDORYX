@@ -2,21 +2,24 @@ package id.cendoryx.agent.core
 
 import java.net.URI
 import java.net.URISyntaxException
+import java.util.Base64
 
 /**
- * Server URL + enrollment token carried in the QR payload's
- * `android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE` (ADR 0014, ADR 0030).
+ * Server URL + enrollment token + server SPKI pins carried in the QR payload's
+ * `android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE` (ADR 0014, ADR 0030, ADR 0032 §4).
  *
  * Pure Kotlin: the Android layer flattens the PersistableBundle into a Map and
  * hands it to [parse], so every validation rule is unit-testable on the JVM.
  */
-data class EnrollmentConfig(val serverUrl: String, val token: String) {
+data class EnrollmentConfig(val serverUrl: String, val token: String, val pins: List<String> = emptyList()) {
     /** Never print the bearer secret (logs, crash reports, status screen). */
-    override fun toString(): String = "EnrollmentConfig(serverUrl=$serverUrl, token=${mask(token)})"
+    override fun toString(): String =
+        "EnrollmentConfig(serverUrl=$serverUrl, token=${mask(token)}, pins=${pins.size})"
 
     companion object {
         const val KEY_SERVER = "server"
         const val KEY_TOKEN = "token"
+        const val KEY_PINS = "server_spki_pins"
         const val MAX_TOKEN_LENGTH = 512
         const val MAX_URL_LENGTH = 2048
 
@@ -43,10 +46,28 @@ data class EnrollmentConfig(val serverUrl: String, val token: String) {
             if (token.length > MAX_TOKEN_LENGTH || !TOKEN_CHARS.matches(token)) {
                 return ParseResult.Invalid(ConfigError.TOKEN_MALFORMED)
             }
+            // ADR 0032 §4: pins are validated here, not at first connection — a malformed
+            // pin is an authoring mistake and must fail at provisioning, not in the field.
+            val pins = try {
+                PinnedTrust.parsePins(rawPins(extras)).map { Base64.getEncoder().encodeToString(it) }
+            } catch (e: IllegalArgumentException) {
+                return ParseResult.Invalid(ConfigError.PINS_MALFORMED)
+            }
             val normalized = normalizeServerUrl(server, allowCleartextDev)
                 ?: return ParseResult.Invalid(ConfigError.SERVER_INVALID)
             if (normalized == CLEARTEXT_REJECTED) return ParseResult.Invalid(ConfigError.SERVER_NOT_HTTPS)
-            return ParseResult.Ok(EnrollmentConfig(normalized, token))
+            // No TOFU: an https server must arrive with at least one pinned anchor. The
+            // dev cleartext exception above is the only pinless path.
+            if (normalized.startsWith("https://") && pins.isEmpty()) {
+                return ParseResult.Invalid(ConfigError.PINS_MISSING)
+            }
+            return ParseResult.Ok(EnrollmentConfig(normalized, token, pins))
+        }
+
+        private fun rawPins(extras: Map<String, Any?>): String? = when (val raw = extras[KEY_PINS]) {
+            null -> null
+            is String -> raw
+            else -> raw.toString()
         }
 
         private const val CLEARTEXT_REJECTED = "\u0000cleartext"
@@ -73,7 +94,11 @@ data class EnrollmentConfig(val serverUrl: String, val token: String) {
     }
 }
 
-enum class ConfigError { SERVER_MISSING, SERVER_INVALID, SERVER_NOT_HTTPS, TOKEN_MISSING, TOKEN_MALFORMED }
+enum class ConfigError {
+    SERVER_MISSING, SERVER_INVALID, SERVER_NOT_HTTPS,
+    PINS_MISSING, PINS_MALFORMED,
+    TOKEN_MISSING, TOKEN_MALFORMED,
+}
 
 sealed class ParseResult {
     /** No Cendoryx extras at all: device-owner set without enrollment material. */

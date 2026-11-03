@@ -37,6 +37,12 @@ type Config struct {
 	// AllowedOrigins lists the dashboard origins that may call the API with the session
 	// cookie. Empty means "same origin only".
 	AllowedOrigins []string
+
+	// TLSCert/TLSCKey serve TLS straight from the process (ADR 0032 §4: the agent path is
+	// terminated in the Go binary, not by an off-box proxy, so pinning works end to end).
+	// Empty keeps plain HTTP for local development and same-host reverse proxies.
+	TLSCertFile string
+	TLSKeyFile  string
 }
 
 func Load() (Config, error) {
@@ -84,6 +90,14 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	c.AllowedOrigins = origins
+
+	// Both files or neither: a half-configured listener must refuse to start instead of
+	// silently serving cleartext.
+	c.TLSCertFile = strings.TrimSpace(os.Getenv("CENDORYX_TLS_CERT"))
+	c.TLSKeyFile = strings.TrimSpace(os.Getenv("CENDORYX_TLS_KEY"))
+	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
+		return Config{}, errors.New("CENDORYX_TLS_CERT and CENDORYX_TLS_KEY must be set together")
+	}
 
 	maxAttempts, err := envInt("CENDORYX_LOGIN_MAX_ATTEMPTS", c.LoginMaxAttempts, 1, 20)
 	if err != nil {

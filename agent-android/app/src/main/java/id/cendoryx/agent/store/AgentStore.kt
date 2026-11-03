@@ -43,6 +43,9 @@ class AgentStore(context: Context) {
     fun applyConfig(config: EnrollmentConfig): Boolean {
         val sameServer = prefs.getString(KEY_SERVER, null) == config.serverUrl
         prefs.edit().putString(KEY_SERVER, config.serverUrl).remove(KEY_CONFIG_ERROR).apply()
+        // Pins are public key anchors, not secrets; the newest QR always wins so a
+        // pre-rotated spare anchor can be pushed by re-provisioning (ADR 0032 §4).
+        prefs.edit().putString(KEY_SERVER_PINS, Json.encode(config.pins)).apply()
         val current = state()
         val keep = sameServer && current.phase == AgentPhase.ENROLLED && current.credential != null
         if (keep) {
@@ -67,6 +70,15 @@ class AgentStore(context: Context) {
     }
 
     fun serverUrl(): String? = prefs.getString(KEY_SERVER, null)?.takeIf { it.isNotBlank() }
+
+    /** Pinned SPKI anchors for the agent transport (base64 SHA-256); empty for dev http. */
+    fun serverPins(): List<String> = try {
+        (Json.parse(prefs.getString(KEY_SERVER_PINS, null) ?: "[]") as? List<*>)
+            ?.mapNotNull { it as? String }
+            ?: emptyList()
+    } catch (e: JsonException) {
+        emptyList()
+    }
 
     /** Server + token, only while a token still exists. */
     fun config(): EnrollmentConfig? {
@@ -315,6 +327,7 @@ class AgentStore(context: Context) {
         const val HEX = "0123456789abcdef"
 
         const val KEY_SERVER = "server_url"
+        const val KEY_SERVER_PINS = "server_spki_pins"
         const val KEY_TOKEN = "enrollment_token"
         const val KEY_CREDENTIAL = "device_credential"
         const val KEY_CONFIG_ERROR = "config_error"

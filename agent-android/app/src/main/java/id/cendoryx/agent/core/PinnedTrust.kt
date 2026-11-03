@@ -1,0 +1,104 @@
+package id.cendoryx.agent.core
+
+import java.security.MessageDigest
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import java.util.Base64
+import javax.net.ssl.SSLContext
+import javax.net.ssl.X509TrustManager
+/**
+ * SPKI pinning for the agent↔server transport (ADR 0032 §4). The agent trusts exactly the
+ * private Cendoryx CA anchors pinned at provisioning — never the system or user store — so
+ * a corporate TLS-inspection proxy or a DNS-hijacked server fails instead of being silently
+ * trusted. There is no TOFU and no remote bypass: a wrong pin means a dead connection, and
+ * recovery is a new QR.
+ *
+ * A pin is the base64 SHA-256 of a certificate's DER-encoded SubjectPublicKeyInfo. Any
+ * certificate in the presented chain may match (leaf or CA), which is what makes pinning
+ * the CA stable across leaf rotation. At most three pins fit — the active anchor plus
+ * spares, per the rotation note in ADR 0032 §4.
+ */
+object PinnedTrust {
+    const val MAX_PINS = 3
+    const val PIN_BYTES = 32
+    private const val MAX_PIN_TEXT = 64
+
+    /** Splits the provisioning extra into validated raw pins; throws on anything malformed. */
+    fun parsePins(raw: String?): List<ByteArray> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val out = ArrayList<ByteArray>(MAX_PINS)
+        for (part in raw.split(',')) {
+            val text = part.trim()
+            if (text.isEmpty()) continue
+            if (text.length > MAX_PIN_TEXT) throw IllegalArgumentException("pin is too long")
+            val decoded = try {
+                Base64.getDecoder().decode(text)
+            } catch (e: IllegalArgumentException) {
+                try {
+                    Base64.getUrlDecoder().decode(text)
+                } catch (e2: IllegalArgumentException) {
+                    throw IllegalArgumentException("pin is not base64")
+                }
+            }
+            if (decoded.size != PIN_BYTES) throw IllegalArgumentException("pin must be $PIN_BYTES bytes of SHA-256")
+            if (out.any { it.contentEquals(decoded) }) continue
+            out.add(decoded)
+            if (out.size > MAX_PINS) throw IllegalArgumentException("at most $MAX_PINS pins are accepted")
+        }
+        return out
+    }
+
+    /** base64 SHA-256 SPKI of one certificate (the pin format the server must publish). */
+    fun pinOf(cert: X509Certificate): String {
+        val spki = cert.publicKey.encoded
+            ?: throw IllegalArgumentException("certificate carries no encodable public key")
+        return Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(spki))
+    }
+
+    /** True when at least one certificate in the chain matches one of the pins. */
+    fun verify(chain: Array<X509Certificate>, pins: List<ByteArray>): Boolean {
+        if (pins.isEmpty()) return false
+        for (cert in chain) {
+            val digest = MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded)
+            if (pins.any { it.contentEquals(digest) }) return true
+        }
+        return false
+    }
+
+    /**
+     * An SSLContext whose trust manager accepts only chains matching the pins. The system
+     * store is not consulted and certificate expiry is still enforced (an expired pinned
+     * leaf fails closed). Null when there are no pins: callers must refuse https then.
+     */
+    fun sslContext(pins: List<ByteArray>): SSLContext? {
+        val tm = trustManager(pins) ?: return null
+        val context = SSLContext.getInstance("TLS")
+        context.init(null, arrayOf(tm), null)
+        return context
+    }
+
+    /** The pin-only trust manager; exposed for JVM tests. Null when there are no pins. */
+    fun trustManager(pins: List<ByteArray>): X509TrustManager? {
+        if (pins.isEmpty()) return null
+        return object : X509TrustManager {
+            override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) {
+                // The agent never serves TLS client auth on this transport.
+                throw CertificateException("client certificates are not handled here")
+            }
+
+            override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+                if (chain.isNullOrEmpty()) throw CertificateException("empty certificate chain")
+                // Validity is enforced even for pinned anchors: an expired chain fails
+                // closed, and the SPKI read below needs a parseable certificate anyway.
+                for (cert in chain) {
+                    cert.checkValidity()
+                }
+                if (!verify(chain, pins)) {
+                    throw CertificateException("server chain does not match the pinned Cendoryx CA")
+                }
+            }
+
+            override fun getAcceptedIssuers(): Array<X509Certificate> = arrayOf()
+        }
+    }
+}

@@ -43,3 +43,4 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0039: Baca satu perangkat secara tenant-scoped](0039-single-device-read.md)
 - [ADR 0040: Catatan implementasi mockup dan status transport](0040-implementation-notes-and-transport-status.md)
 - [ADR 0041: Skema rule policy dan enforcement perangkat — dari "seen" ke "applied"](0041-policy-rule-schema-and-enforcement.md)
+- [ADR 0042: Pin SPKI server pada transport bearer — sebagian dari ADR 0032 §4](0042-agent-server-spki-pinning.md)

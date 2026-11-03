@@ -39,6 +39,37 @@ func TestLoadInvalid(t *testing.T) {
 	}
 }
 
+// TLS config is all-or-nothing: a half-set cert/key must refuse to start instead of
+// silently serving cleartext (ADR 0042).
+func TestTLSConfigIsPaired(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_AUTH_ENABLED", "1")
+	t.Setenv("CENDORYX_LISTEN_ADDR", "127.0.0.1:18779")
+	t.Setenv("CENDORYX_DATABASE_URL", "postgres://x")
+	t.Run("cert without key", func(t *testing.T) {
+		t.Setenv("CENDORYX_TLS_CERT", "cert.pem")
+		t.Setenv("CENDORYX_TLS_KEY", "")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "together") {
+			t.Fatalf("err = %v, want a paired-TLS error", err)
+		}
+	})
+	t.Run("key without cert", func(t *testing.T) {
+		t.Setenv("CENDORYX_TLS_CERT", "")
+		t.Setenv("CENDORYX_TLS_KEY", "key.pem")
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "together") {
+			t.Fatalf("err = %v, want a paired-TLS error", err)
+		}
+	})
+	t.Run("both set", func(t *testing.T) {
+		t.Setenv("CENDORYX_TLS_CERT", "cert.pem")
+		t.Setenv("CENDORYX_TLS_KEY", "key.pem")
+		got, err := Load()
+		if err != nil || got.TLSCertFile != "cert.pem" || got.TLSKeyFile != "key.pem" {
+			t.Fatalf("got = %+v, %v", got, err)
+		}
+	})
+}
+
 func TestAuthModeGuards(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("CENDORYX_AUTH_ENABLED", "1")

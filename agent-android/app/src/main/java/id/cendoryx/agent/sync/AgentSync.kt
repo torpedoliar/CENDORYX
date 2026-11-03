@@ -19,6 +19,7 @@ import id.cendoryx.agent.core.EnrollOutcome
 import id.cendoryx.agent.core.EnrollReport
 import id.cendoryx.agent.core.HeartbeatFacts
 import id.cendoryx.agent.core.HttpAgentApi
+import id.cendoryx.agent.core.PinnedTrust
 import id.cendoryx.agent.core.Retrier
 import id.cendoryx.agent.core.SyncEngine
 import id.cendoryx.agent.core.SyncOutcome
@@ -43,10 +44,19 @@ object AgentSync {
         val enroll: EnrollReport? = null,
     )
 
+    /**
+     * Serialised on the object: a provisioning broadcast can schedule more than one
+     * WorkManager pass in the same process, and two passes enrolling at once would rotate
+     * each other's credential (the last write wins, the first credential is revoked). One
+     * pass at a time makes "enroll then discard the spent token" atomic enough in practice.
+     */
+    @Synchronized
     fun runOnce(context: Context): RunReport {
         val store = AgentStore(context)
         val serverUrl = store.serverUrl() ?: return RunReport(RunKind.NO_CONFIG, store.configError())
-        val api = HttpAgentApi(UrlConnectionTransport(), serverUrl, BuildConfig.VERSION_NAME)
+        val transport = transportFor(store, serverUrl)
+            ?: return RunReport(RunKind.NO_CONFIG, "https server without pinned Cendoryx CA anchors")
+        val api = HttpAgentApi(transport, serverUrl, BuildConfig.VERSION_NAME)
         val ledger: AckLedger = store.ackLedger()
         val session = AgentSession(store.state()) { store.saveState(it) }
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
@@ -88,6 +98,22 @@ object AgentSync {
         }
         Log.i(TAG, "sync pass: " + sync.outcome.name + " (claimed=" + sync.claimed + ", acked=" + sync.acked + ")")
         return RunReport(kind, sync.detail ?: enrollReport?.detail, sync, enrollReport)
+    }
+
+    /**
+     * The transport for one server. An https server is only ever reachable through the
+     * pinned Cendoryx CA anchors stored at provisioning (ADR 0032 §4): no pins, no TLS,
+     * no TOFU. Dev cleartext http keeps the plain transport.
+     */
+    private fun transportFor(store: AgentStore, serverUrl: String): UrlConnectionTransport? {
+        if (!serverUrl.startsWith("https://", ignoreCase = true)) return UrlConnectionTransport()
+        val pins = try {
+            PinnedTrust.parsePins(store.serverPins().joinToString(","))
+        } catch (e: IllegalArgumentException) {
+            return null
+        }
+        val ctx = PinnedTrust.sslContext(pins) ?: return null
+        return UrlConnectionTransport(pinnedSslContext = ctx)
     }
 
     fun deviceFacts(context: Context, store: AgentStore): DeviceFacts {
@@ -193,8 +219,9 @@ object AgentSync {
         val store = AgentStore(context)
         val serverUrl = store.serverUrl() ?: return
         val credential = store.state().credential ?: return
+        val transport = transportFor(store, serverUrl) ?: return
         val api = HttpAgentApi(
-            UrlConnectionTransport(connectTimeoutMs = 5_000, readTimeoutMs = 5_000),
+            transport,
             serverUrl,
             BuildConfig.VERSION_NAME,
         )
