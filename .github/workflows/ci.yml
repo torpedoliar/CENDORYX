@@ -235,6 +235,8 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
+      # psql must use TCP: the service container is reachable on the runner's localhost only.
+      PGHOST: localhost
       PGUSER: cendoryx_migrator
       PGPASSWORD: local-development-only
       CENDORYX_DATABASE_URL: postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable
