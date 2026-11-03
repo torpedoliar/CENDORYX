@@ -87,3 +87,15 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
 - **Belum di-wire di agent**: panggilan `BeginEnrollment`, `setAttestationChallenge(nonce)`,
   dan pengiriman rantai attestation. Sampai itu ada, server menerima enrollment tanpa
   attestation (sesuai ADR 0032: dicatat, tidak diwajibkan).
+
+## Koreksi status (2026-11-03): agent attestation sudah di-wire
+- Agent kini memanggil `POST /v1/agent/enroll/begin`, dan bila server melaporkan
+  `attestation_required` (root attestation dikonfigurasi) ia membuat ulang kunci yang belum
+  ter-enroll dengan `setAttestationChallenge(nonce)`, mengekspor rantai sertifikat Keystore
+  sebagai PEM, dan mengirim `enrollment_nonce` + `attestation_chain` bersama CSR.
+- Server tanpa root attestation tetap kompatibel (`attestation_required=false`); e2e fisik
+  TC22 pada build ini **12/12, failures 0**.
+- **Batas jujur:** jalur ter-attestasi baru diuji lewat tes host/handler dengan rantai
+  sintetis. Di perangkat nyata ia memerlukan bundle root attestation Google
+  (`CENDORYX_ATTESTATION_ROOTS`) yang belum tersedia offline di mesin ini, sehingga e2e
+  fisik berjalan tanpa attestation. Rekey (kunci baru tiap perpanjangan) juga masih terbuka.
