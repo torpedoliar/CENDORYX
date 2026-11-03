@@ -99,3 +99,14 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
   sintetis. Di perangkat nyata ia memerlukan bundle root attestation Google
   (`CENDORYX_ATTESTATION_ROOTS`) yang belum tersedia offline di mesin ini, sehingga e2e
   fisik berjalan tanpa attestation. Rekey (kunci baru tiap perpanjangan) juga masih terbuka.
+
+## Status rekey (2026-11-03): selesai
+- Renewal kini **rekey**: kunci baru dibuat di alias cadangan (`cdx_device_key_v1`/`v2`
+  bergantian), sertifikat baru dipasang di sana, alias aktif ditukar, baru kunci lama
+  dihapus. Renewal gagal tidak menyentuh identitas yang sedang bekerja.
+- Bukti host: 11 check hijau termasuk "renewal accepted", "renewed certificate
+  authenticates 200", "renewal revoked the previous certificate 401".
+- Bukti fisik TC22 pada build final: **15/15, failures 0**.
+- **Catatan:** rekey di perangkat belum terpicu otomatis karena sertifikat baru berumur 30
+  hari dan ambang renew 10 hari; jalur renew diuji pada host (rantai+probe) dan secara
+  logika di tes JVM. Uji perangkat untuk ambang renew memerlukan manipulasi waktu/sertifikat.
