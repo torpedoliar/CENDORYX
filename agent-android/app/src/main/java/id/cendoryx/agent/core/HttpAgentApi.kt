@@ -31,6 +31,10 @@ class HttpAgentApi(
         }
     }
 
+    /** Asks for the attestation nonce before the key is created (ADR 0032 §2). */
+    fun beginEnrollment(token: String): AgentResponse<AgentWire.EnrollmentChallenge> =
+        call(AgentWire.beginEnrollment(serverUrl, token, userAgent), AgentWire::interpretBegin)
+
     override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<Unit> =
         call(AgentWire.heartbeat(serverUrl, credential, facts, userAgent), AgentWire::interpretHeartbeat)
 

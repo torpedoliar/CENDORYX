@@ -84,7 +84,26 @@ object AgentSync {
             // Crash window: a successful enroll may have left the spent token on disk.
             store.clearEnrollmentToken()
         } else if (token != null) {
-            enrollReport = engine.enroll(token, deviceFacts(context, store))
+            // Ask for the attestation nonce before the key exists (ADR 0032 §2); a server
+            // without attestation roots answers attestation_required=false and the agent
+            // enrolls without a challenge, exactly as before.
+            var enrollmentNonce: String? = null
+            var challenge: ByteArray? = null
+            when (val begin = api.beginEnrollment(token)) {
+                is AgentResponse.Success -> if (begin.value.attestationRequired) {
+                    enrollmentNonce = begin.value.nonce
+                    challenge = begin.value.nonce.toByteArray(Charsets.UTF_8)
+                    // A key created before an attested enrollment cannot carry the nonce;
+                    // regenerate it while no client certificate is installed yet.
+                    if (store.clientCertificate() == null) DeviceKeyStore.deleteKey()
+                }
+                is AgentResponse.Unauthorized -> {
+                    session.onUnauthorized("enrollment begin refused (HTTP " + begin.status + ")")
+                    return RunReport(RunKind.REENROLL_REQUIRED, "credential rejected")
+                }
+                else -> Unit // no nonce: enroll without attestation
+            }
+            enrollReport = engine.enroll(token, deviceFacts(context, store, enrollmentNonce, challenge))
             if (enrollReport.outcome == EnrollOutcome.ENROLLED) {
                 store.clearEnrollmentToken()
                 // The server may have issued a client certificate in the same response;
@@ -175,12 +194,17 @@ object AgentSync {
         return UrlConnectionTransport(pinnedSslContext = ctx)
     }
 
-    fun deviceFacts(context: Context, store: AgentStore): DeviceFacts {
+    fun deviceFacts(
+        context: Context,
+        store: AgentStore,
+        enrollmentNonce: String? = null,
+        attestationChallenge: ByteArray? = null,
+    ): DeviceFacts {
         val serial = readSerial(context)
         // A CSR lets the server issue a client certificate (ADR 0032 §3). Keygen/CSR failure
         // must not block enrollment: the agent falls back to bearer and reports no csr_der.
         val csr = try {
-            val (pub, priv) = DeviceKeyStore.ensureKey()
+            val (pub, priv) = DeviceKeyStore.ensureKey(attestationChallenge)
             android.util.Base64.encodeToString(Pkcs10.build("cendoryx-device", pub, priv), android.util.Base64.NO_WRAP)
         } catch (e: Exception) {
             Log.w(TAG, "could not build a CSR; enrolling without one: " + e.javaClass.simpleName)
@@ -196,6 +220,8 @@ object AgentSync {
             deviceKey = store.deviceKey(serial),
             csrDerBase64 = csr,
             keySecurityLevel = DeviceKeyStore.keySecurityLevel(),
+            enrollmentNonce = enrollmentNonce,
+            attestationChain = if (attestationChallenge != null) DeviceKeyStore.attestationChainPEM() else null,
         )
     }
 

@@ -31,8 +31,12 @@ object DeviceKeyStore {
 
     private fun keystore(): KeyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
 
-    /** EC P-256 key pair, generated once and reused. Returns public + signing key. */
-    fun ensureKey(): Pair<PublicKey, PrivateKey> {
+    /**
+     * EC P-256 key pair, generated once and reused. [attestationChallenge], when present,
+     * is baked into the key so the attestation certificate proves this key was created for
+     * that server-issued nonce (ADR 0032 §2).
+     */
+    fun ensureKey(attestationChallenge: ByteArray? = null): Pair<PublicKey, PrivateKey> {
         val ks = keystore()
         if (ks.containsAlias(ALIAS)) {
             val entry = ks.getEntry(ALIAS, null) as KeyStore.PrivateKeyEntry
@@ -42,21 +46,49 @@ object DeviceKeyStore {
         // the TEE-backed keystore, which every Android 8+ device has.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
-                val kp = generate(strongBox = true)
+                val kp = generate(strongBox = true, challenge = attestationChallenge)
                 return kp.public to kp.private
             } catch (e: Exception) {
                 // fall through
             }
         }
-        val kp = generate(strongBox = false)
+        val kp = generate(strongBox = false, challenge = attestationChallenge)
         return kp.public to kp.private
     }
 
-    private fun generate(strongBox: Boolean): java.security.KeyPair {
+    /** Replaces the key entirely, e.g. before a fresh enrollment that must be attested. */
+    fun deleteKey() {
+        val ks = keystore()
+        if (ks.containsAlias(ALIAS)) ks.deleteEntry(ALIAS)
+    }
+
+    /** The attestation certificate chain (leaf + intermediates) as PEM, or null. */
+    fun attestationChainPEM(): String? {
+        val ks = keystore()
+        val chain = ks.getCertificateChain(ALIAS) ?: return null
+        if (chain.isEmpty()) return null
+        val sb = StringBuilder()
+        for (cert in chain) {
+            val body = android.util.Base64.encodeToString(cert.encoded, android.util.Base64.NO_WRAP)
+            sb.append("-----BEGIN CERTIFICATE-----\n")
+            // Wrap at 64 characters so the PEM is conventional.
+            var i = 0
+            while (i < body.length) {
+                val end = minOf(i + 64, body.length)
+                sb.append(body, i, end).append('\n')
+                i = end
+            }
+            sb.append("-----END CERTIFICATE-----\n")
+        }
+        return sb.toString()
+    }
+
+    private fun generate(strongBox: Boolean, challenge: ByteArray?): java.security.KeyPair {
         val builder = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setDigests(KeyProperties.DIGEST_SHA256)
             .setUserAuthenticationRequired(false) // perangkat shift tanpa pemilik layar kunci
+        if (challenge != null) builder.setAttestationChallenge(challenge)
         if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) builder.setIsStrongBoxBacked(true)
         val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE)
         kpg.initialize(builder.build())

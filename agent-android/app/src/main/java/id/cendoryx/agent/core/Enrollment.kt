@@ -17,6 +17,10 @@ data class DeviceFacts(
     val csrDerBase64: String? = null,
     /** Platform-reported key level (software|trusted_environment|strong_box), a claim. */
     val keySecurityLevel: String? = null,
+    /** Server-issued attestation nonce, when the server asked for attestation. */
+    val enrollmentNonce: String? = null,
+    /** PEM attestation chain for the device key, when the server asked for attestation. */
+    val attestationChain: String? = null,
 )
 
 /**
@@ -108,6 +112,8 @@ object EnrollmentRequestBuilder {
         (facts.deviceKey ?: DeviceKey.derive(facts.serialNumber))?.let { device["device_key"] = it }
         facts.csrDerBase64?.takeIf { it.isNotBlank() }?.let { device["csr_der"] = it }
         facts.keySecurityLevel?.takeIf { it.isNotBlank() }?.let { device["key_security_level"] = it }
+        facts.enrollmentNonce?.takeIf { it.isNotBlank() }?.let { device["enrollment_nonce"] = it }
+        facts.attestationChain?.takeIf { it.isNotBlank() }?.let { device["attestation_chain"] = it }
         val body = Json.encode(linkedMapOf("device" to device))
         return HttpRequest(
             method = "POST",

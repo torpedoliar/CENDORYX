@@ -259,6 +259,9 @@ func denyEnrollment(w http.ResponseWriter, opts Options, reason, client string) 
 type beginEnrollResponse struct {
 	EnrollmentNonce string `json:"enrollment_nonce"`
 	ExpiresAt       string `json:"expires_at"`
+	// AttestationRequired tells the agent the server can verify a chain, so it should
+	// generate its key with the nonce as the attestation challenge.
+	AttestationRequired bool `json:"attestation_required"`
 }
 
 // handleAgentEnrollBegin issues the attestation nonce for a token (ADR 0032 §2). It is
@@ -290,7 +293,10 @@ func handleAgentEnrollBegin(w http.ResponseWriter, r *http.Request, opts Options
 		}
 		return
 	}
-	writeJSON(w, http.StatusOK, beginEnrollResponse{EnrollmentNonce: nonce, ExpiresAt: until.UTC().Format(time.RFC3339)})
+	writeJSON(w, http.StatusOK, beginEnrollResponse{
+		EnrollmentNonce: nonce, ExpiresAt: until.UTC().Format(time.RFC3339),
+		AttestationRequired: opts.AttestationRoots != nil,
+	})
 }
 
 // parsePEMChain reads one or more certificates from a PEM bundle (leaf first).

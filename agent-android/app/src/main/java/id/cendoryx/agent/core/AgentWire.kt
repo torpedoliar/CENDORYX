@@ -87,6 +87,7 @@ object AgentWire {
     const val POLICY_PATH = "/v1/agent/policy"
     const val RENEW_PATH = "/v1/agent/credentials/renew"
     const val ENROLL_PATH = EnrollmentRequestBuilder.ENROLL_PATH
+    const val ENROLL_BEGIN_PATH = "/v1/agent/enroll/begin"
     const val DEFAULT_COMMAND_LIMIT = 5
     const val MAX_COMMAND_LIMIT = 50
     const val CONTENT_TYPE = "application/json; charset=utf-8"
@@ -191,6 +192,37 @@ object AgentWire {
         headers = headers(credential, userAgent),
         body = "",
     )
+
+    /** The server-issued attestation challenge plus whether it can verify a chain. */
+    data class EnrollmentChallenge(val nonce: String, val attestationRequired: Boolean) {
+        override fun toString(): String = "EnrollmentChallenge(attestationRequired=$attestationRequired)"
+    }
+
+    fun beginEnrollment(serverUrl: String, token: String, userAgent: String): HttpRequest = HttpRequest(
+        method = "POST",
+        url = serverUrl + ENROLL_BEGIN_PATH,
+        headers = linkedMapOf(
+            "Authorization" to "Bearer " + token,
+            "Content-Type" to CONTENT_TYPE,
+            "Accept" to "application/json",
+            "User-Agent" to userAgent,
+        ),
+        body = "{}",
+    )
+
+    fun interpretBegin(response: HttpResponse): AgentResponse<EnrollmentChallenge> = when (response.status) {
+        in 200..299 -> try {
+            val obj = Json.parseObject(response.body)
+            val nonce = (obj["enrollment_nonce"] as? String)?.takeIf { it.isNotBlank() }
+                ?: throw JsonException("missing enrollment_nonce")
+            AgentResponse.Success(EnrollmentChallenge(nonce, obj["attestation_required"] as? Boolean ?: false))
+        } catch (e: JsonException) {
+            AgentResponse.Rejected(response.status, "malformed begin response")
+        }
+        401, 403 -> AgentResponse.Unauthorized(response.status)
+        408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
+        else -> AgentResponse.Rejected(response.status, "HTTP " + response.status)
+    }
 
     fun renew(serverUrl: String, credential: String, csrDerBase64: String, userAgent: String): HttpRequest = HttpRequest(
         method = "POST",
