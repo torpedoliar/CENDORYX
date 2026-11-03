@@ -108,7 +108,7 @@ const check = (label, actual, expected) => {
   // The UI guards a mismatched wipe confirm client-side (the send button stays disabled),
   // so the server rule itself is exercised directly in the replay block below (wipeWrong).
   // Here we assert the guard: a wrong confirm must not enable dispatch.
-  await page.getByRole('button', { name: 'Wipe device' }).click();
+  await page.getByRole('button', { name: 'Factory reset & wipe' }).click();
   await page.getByLabel('Type the device serial number or device ID to confirm').fill('not-the-device');
   const queueBtn = page.getByRole('button', { name: 'Queue command' }).last();
   check('a mismatched wipe confirm keeps dispatch disabled', await queueBtn.isDisabled(), true);
