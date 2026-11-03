@@ -74,4 +74,7 @@ GRANT UPDATE (applied_policy_version, policy_apply_state, policy_apply_detail) O
 GRANT USAGE ON SEQUENCE public.command_signal_seq TO cendoryx_app;
 GRANT SELECT, INSERT ON public.device_event TO cendoryx_app;
 GRANT UPDATE (event_seq) ON public.device TO cendoryx_app;
+-- Device renewal nonces (migration 0016, ADR 0032 §2/§3): issued with tenant context,
+-- consumed under the same narrow hash-GUC discipline as the enrollment nonce.
+GRANT SELECT, INSERT, UPDATE ON public.device_nonce TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;

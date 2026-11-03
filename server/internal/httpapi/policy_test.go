@@ -107,6 +107,12 @@ func (f *fakeEnrollment) BeginEnrollmentNonce(context.Context, string, time.Time
 func (f *fakeEnrollment) ConsumeEnrollmentNonce(context.Context, string, string, time.Time) error {
 	return errors.New("not used by the admin HTTP layer")
 }
+func (f *fakeEnrollment) BeginDeviceNonce(context.Context, string, string, time.Time) (string, time.Time, error) {
+	return "device-nonce", time.Now().Add(10 * time.Minute), nil
+}
+func (f *fakeEnrollment) ConsumeDeviceNonce(context.Context, string, string, string, time.Time) error {
+	return nil
+}
 
 func policyServer(t *testing.T, pol *fakePolicies, en *fakeEnrollment, role string) (http.Handler, *fakeAuth, *http.Cookie) {
 	t.Helper()

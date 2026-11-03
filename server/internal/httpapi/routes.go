@@ -122,6 +122,9 @@ func registerAgentRoutes(mux *http.ServeMux, opts Options) {
 	}))
 	// Renewal rotates the client certificate; the current device credential authenticates it.
 	if opts.DeviceIssuer != nil {
+		mux.Handle("POST /v1/agent/credentials/renew/begin", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
+			handleRenewCredentialBegin(w, req, opts, dev)
+		}))
 		mux.Handle("POST /v1/agent/credentials/renew", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
 			handleRenewCredential(w, req, opts, dev)
 		}))

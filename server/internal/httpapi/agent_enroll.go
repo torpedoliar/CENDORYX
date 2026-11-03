@@ -172,6 +172,10 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 				writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "attestation was refused"})
 				return
 			}
+			if !checkAttestationStatus(opts, chain, "enroll") {
+				writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "attestation was refused"})
+				return
+			}
 			if err := sameKeyAsCSR(chain[0], req.CSRDER); err != nil {
 				writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "attestation key does not match the csr"})
 				return

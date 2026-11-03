@@ -5,12 +5,14 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/attestation"
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
@@ -83,6 +85,29 @@ type Options struct {
 	// Signals fans PostgreSQL NOTIFY notes out to long-poll waiters (ADR 0031). Nil — in
 	// tests or a degraded start — never holds: WaitForSignal answers from the cursor alone.
 	Signals *store.SignalHub
+	// AttestationStatus is Google's revocation status list (ADR 0032 §1). Nil disables the
+	// check; Mode "enforce" refuses a chain whose serial appears on the list, "warn" logs.
+	AttestationStatus     *attestation.RevocationList
+	AttestationStatusMode string
+}
+
+// checkAttestationStatus returns true when the chain may proceed. A hit in enforce mode
+// refuses; in warn mode (the default) it only logs, because a stale snapshot must not lock
+// a whole fleet out of enrollment.
+func checkAttestationStatus(opts Options, chain []*x509.Certificate, what string) bool {
+	if opts.AttestationStatus == nil {
+		return true
+	}
+	err := opts.AttestationStatus.Check(chain)
+	if err == nil {
+		return true
+	}
+	if opts.AttestationStatusMode == "enforce" {
+		slog.Warn("attestation chain refused by the status list", "where", what, "error", err)
+		return false
+	}
+	slog.Warn("attestation chain appears revoked; continuing in warn mode", "where", what, "error", err)
+	return true
 }
 
 type statusResponse struct {

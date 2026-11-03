@@ -33,6 +33,19 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
 - ADR: [0044](decisions/0044-doorbell-and-outbox-mvp.md) — termasuk keterbatasan jujur
   (revocation tidak membangunkan hold; hold global bukan per-SSID; event shift menyusul).
 
+## Status attested rekey + CRL attestation (2026-11-04): selesai
+- **Attested rekey**: `POST /v1/agent/credentials/renew/begin` menerbitkan nonce perangkat
+  (migrasi 0016, 10 menit, sekali pakai, terikat device, RLS hash sempit seperti 0014);
+  agent membuat kunci cadangan dengan challenge itu dan mengirim chain + nonce bersama CSR;
+  server memverifikasi sebelum kredensial lama dicabut — attestation ditolak berarti
+  identitas lama tetap hidup. Bukti TC22: kunci hasil rekey tercatat
+  `trusted_environment`, nonce terpakai, **27/27 checks, failures 0**.
+- **CRL attestation**: daftar status Google (revoke/suspend) dimuat dari file
+  (`CENDORYX_ATTESTATION_STATUS_FILE`) atau URL (fetch sekali saat start), mode `warn`
+  (default) atau `enforce`; serial tidak dikenal selalu lolos. Snapshot kedaluwarsa tidak
+  mengunci armada (default warn) — enforce untuk yang mau ketat.
+- Gap tersisa: daftar status belum di-refresh berkala di background (fetch sekali per start).
+
 ## Fase C — Validasi OEM & cycle hidup
 - Doze/power manager Zebra, FGS `specialUse`, latency (diukur ulang setelah Fase D).
 - Factory reset & enterprise reset; re-enroll otomatis via StageNow.

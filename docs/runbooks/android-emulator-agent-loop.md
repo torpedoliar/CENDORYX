@@ -157,9 +157,16 @@ identity untouched. The harness asserts the public key hash changed, the previou
 is revoked, exactly one live credential remains, and the device still heartbeats over mTLS
 afterwards.
 
-Known gap, recorded honestly: the renewed key is **not attested** (no challenge is baked in),
-so `key_security_level`/`attestation` on the renewed credential come back empty until
-attested rekey is implemented.
+The renewed key **is attested** (2026-11-04): the agent asks
+`POST /v1/agent/credentials/renew/begin` for a single-use device nonce (10 minutes, bound to
+the device), generates the spare key with it as the attestation challenge, and sends chain +
+nonce with the CSR. The server consumes the nonce and verifies the chain BEFORE the old
+credential is revoked — a refused attestation leaves the working identity untouched. The
+harness asserts the renewed credential carries `trusted_environment`/`strong_box` and that
+the nonce was consumed. Google's attestation status list (revoked/suspended serials) is
+checked at every verified attestation: load it from
+`CENDORYX_ATTESTATION_STATUS_FILE`/`_URL`, with `CENDORYX_ATTESTATION_STATUS_MODE=warn`
+(default; stale snapshot must not lock a fleet out) or `enforce`.
 
 Verified result on 2026-11-04 with the physical **Zebra TC22**: **22 checks, `failures: 0`**
 — host CSR → mTLS heartbeat → renewal → revocation, device attested enrollment

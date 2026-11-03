@@ -52,12 +52,21 @@ class HttpAgentApi(
      * sync pass when the current certificate nears expiry; the current credential (mTLS
      * certificate in production) authenticates it.
      */
-    fun renew(credential: String, csrDerBase64: String): AgentResponse<AgentWire.ClientCertificateGrant> =
-        call(AgentWire.renew(serverUrl, credential, csrDerBase64, userAgent), AgentWire::interpretRenew)
+    fun renew(
+        credential: String,
+        csrDerBase64: String,
+        renewalNonce: String? = null,
+        attestationChain: String? = null,
+    ): AgentResponse<AgentWire.ClientCertificateGrant> =
+        call(AgentWire.renew(serverUrl, credential, csrDerBase64, userAgent, renewalNonce, attestationChain), AgentWire::interpretRenew)
 
     /** Doorbell long-poll: holds up to the requested hold, then reports what moved. */
     fun signal(credential: String, cursor: String?, holdSeconds: Int): AgentResponse<SignalReply> =
         call(AgentWire.signal(serverUrl, credential, cursor, holdSeconds, userAgent), AgentWire::interpretSignal)
+
+    /** Asks for the attestation nonce for a renewed key (ADR 0032 §2/§3). */
+    fun beginRenewal(credential: String): AgentResponse<AgentWire.RenewalChallenge> =
+        call(AgentWire.beginRenewal(serverUrl, credential, userAgent), AgentWire::interpretRenewBegin)
 
     /** Uploads one outbox batch; dispositions decide what the agent may forget. */
     fun uploadEvents(credential: String, events: List<OutboxEvent>): AgentResponse<List<EventDisposition>> =

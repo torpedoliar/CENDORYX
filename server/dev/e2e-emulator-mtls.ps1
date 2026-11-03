@@ -222,6 +222,13 @@ try {
           Check 'device rekeyed (public key changed)' ($pubAfter.Length -eq 64 -and $pubAfter -ne $pubBefore) True
           Check 'rekey retired the previous key material' (Psql "SELECT count(*) FROM device_credential WHERE device_id='$deviceId' AND kind='mtls-cert' AND revoked_at IS NOT NULL") '1'
           Check 'exactly one live credential after rekey' (Psql "SELECT count(*) FROM device_credential WHERE device_id='$deviceId' AND revoked_at IS NULL") '1'
+          # The renewed key is attested like the enrolled one (ADR 0032 §2/§3): the server
+          # issued a device nonce, the spare key carried it as the challenge, and the
+          # verified facts land on the new credential.
+          $att2 = (Psql "SELECT COALESCE(attestation->>'security_level','none') FROM device_credential WHERE device_id='$deviceId' AND kind='mtls-cert' AND revoked_at IS NULL").Trim()
+          Check 'renewed key is attested' ($att2 -match '^(trusted_environment|strong_box)$') True
+          $nonceUsed = (Psql "SELECT count(*) FROM device_nonce WHERE device_id='$deviceId' AND used_at IS NOT NULL").Trim()
+          Check 'renewal nonce consumed' ($nonceUsed -ge '1') True
           & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
           $seenAfter = $seenBefore
           for ($i=0; $i -lt 20; $i++) { Start-Sleep -Seconds 2; $seenAfter = (Psql "SELECT COALESCE(last_seen_at::text,'') FROM device WHERE id='$deviceId'").Trim(); if ($seenAfter -ne $seenBefore) { break } }

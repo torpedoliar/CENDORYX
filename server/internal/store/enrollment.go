@@ -95,6 +95,11 @@ type EnrollmentStore interface {
 	// IssueDeviceCertificate persists a freshly issued mTLS client certificate as the
 	// device's single live credential (revokes the previous one in the same transaction).
 	IssueDeviceCertificate(ctx context.Context, tenantID, deviceID string, cert DeviceCertificate, now time.Time) error
+	// BeginDeviceNonce issues a single-use attestation challenge for an enrolled device's
+	// RENEWED key (ADR 0032 §2/§3): same ten-minute single-use discipline, device-bound.
+	BeginDeviceNonce(ctx context.Context, tenantID, deviceID string, now time.Time) (string, time.Time, error)
+	// ConsumeDeviceNonce marks one device nonce used for the same device.
+	ConsumeDeviceNonce(ctx context.Context, tenantID, deviceID, rawNonce string, now time.Time) error
 	// BeginEnrollmentNonce issues a single-use attestation challenge bound to the token.
 	BeginEnrollmentNonce(ctx context.Context, rawToken string, now time.Time) (string, time.Time, error)
 	// ConsumeEnrollmentNonce marks one nonce used for the same token.

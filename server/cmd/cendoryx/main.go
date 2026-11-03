@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/attestation"
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/config"
 	"github.com/cendoryx/cendoryx/server/internal/httpapi"
@@ -84,6 +86,42 @@ func main() {
 			os.Exit(2)
 		}
 		opts.AttestationRoots = pool
+	}
+	// Google's attestation status list (ADR 0032 §1): a local snapshot is authoritative for
+	// offline/on-prem; a URL is fetched once at startup. A failed fetch only means the check
+	// is skipped this run (warn in the log) — the list must never wedge enrollment.
+	switch {
+	case cfg.AttestationStatusFile != "":
+		data, err := os.ReadFile(cfg.AttestationStatusFile)
+		if err != nil {
+			slog.Error("cannot read attestation status file", "error", err)
+			os.Exit(2)
+		}
+		list, err := attestation.LoadRevocationStatus(data)
+		if err != nil {
+			slog.Error("cannot parse attestation status file", "error", err)
+			os.Exit(2)
+		}
+		opts.AttestationStatus = list
+		opts.AttestationStatusMode = cfg.AttestationStatusMode
+	case cfg.AttestationStatusURL != "":
+		client := &http.Client{Timeout: 15 * time.Second}
+		resp, err := client.Get(cfg.AttestationStatusURL)
+		if err != nil {
+			slog.Warn("cannot fetch the attestation status list; the check is skipped this run", "error", err)
+		} else {
+			data, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+			_ = resp.Body.Close()
+			if readErr != nil || resp.StatusCode != http.StatusOK {
+				slog.Warn("attestation status fetch failed; the check is skipped this run", "status", resp.StatusCode)
+			} else if list, err := attestation.LoadRevocationStatus(data); err != nil {
+				slog.Warn("attestation status list unusable", "error", err)
+			} else {
+				opts.AttestationStatus = list
+				opts.AttestationStatusMode = cfg.AttestationStatusMode
+				slog.Info("attestation status list loaded", "mode", cfg.AttestationStatusMode, "url", cfg.AttestationStatusURL)
+			}
+		}
 	}
 	if cfg.AuthEnabled || cfg.DemoReadAPI {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

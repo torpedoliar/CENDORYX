@@ -149,3 +149,82 @@ func TestSignalAndEventPipeline(t *testing.T) {
 		t.Fatalf("oversize batch err=%v", err)
 	}
 }
+
+// The device nonce (ADR 0032 §2/§3): issued for an enrolled device, single use, bound to
+// that device, ten minutes.
+func TestDeviceNonceLifecycle(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const groupA = "00000000-0000-0000-0000-000000000031"
+	suffix := time.Now().UnixNano()
+	serial := fmt.Sprintf("LOOP-%d", suffix)
+	now := time.Now().UTC()
+	actor := AuditActor{Kind: "cli", Identifier: fmt.Sprintf("nonce-test-%d", suffix)}
+	cleanup := func() {
+		bg := context.Background()
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_nonce WHERE device_id IN (SELECT id FROM device WHERE serial_number = $1)", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE serial_number = $1", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
+	}
+	cleanup()
+	defer cleanup()
+
+	raw, _, err := newDeviceCredential()
+	if err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	if _, err := pApp.IssueEnrollmentToken(ctx, tenantA, IssueEnrollment{
+		GroupID: groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(raw),
+		ExpiresAt: now.Add(time.Hour), MaxUses: 1,
+	}, now, actor); err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	enrolled, err := pApp.EnrollDevice(ctx, raw, EnrollmentRequest{DeviceKey: fmt.Sprintf("nonce-%d", suffix), Platform: "android"}, now)
+	if err != nil {
+		t.Fatalf("enroll: %v", err)
+	}
+
+	nonce, until, err := pApp.BeginDeviceNonce(ctx, tenantA, enrolled.DeviceID, now)
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	if until.Sub(now) > 11*time.Minute {
+		t.Fatalf("nonce window too long: %v", until.Sub(now))
+	}
+	// The right device consumes it exactly once.
+	if err := pApp.ConsumeDeviceNonce(ctx, tenantA, enrolled.DeviceID, nonce, now.Add(time.Minute)); err != nil {
+		t.Fatalf("consume: %v", err)
+	}
+	if err := pApp.ConsumeDeviceNonce(ctx, tenantA, enrolled.DeviceID, nonce, now.Add(time.Minute)); err == nil {
+		t.Fatal("a replayed nonce must fail")
+	}
+	// A fresh nonce is bound to its device: another device cannot consume it.
+	nonce2, _, err := pApp.BeginDeviceNonce(ctx, tenantA, enrolled.DeviceID, now)
+	if err != nil {
+		t.Fatalf("begin 2: %v", err)
+	}
+	if err := pApp.ConsumeDeviceNonce(ctx, tenantA, "00000000-0000-0000-0000-000000000099", nonce2, now.Add(time.Minute)); err == nil {
+		t.Fatal("a foreign device must not consume the nonce")
+	}
+	// Garbage never consumes anything.
+	if err := pApp.ConsumeDeviceNonce(ctx, tenantA, enrolled.DeviceID, "not-a-nonce", now); err == nil {
+		t.Fatal("garbage nonce must fail")
+	}
+}

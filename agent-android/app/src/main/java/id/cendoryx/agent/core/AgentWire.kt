@@ -86,6 +86,7 @@ object AgentWire {
     const val COMMANDS_PATH = "/v1/agent/commands"
     const val POLICY_PATH = "/v1/agent/policy"
     const val RENEW_PATH = "/v1/agent/credentials/renew"
+    const val RENEW_BEGIN_PATH = "/v1/agent/credentials/renew/begin"
     const val ENROLL_PATH = EnrollmentRequestBuilder.ENROLL_PATH
     const val ENROLL_BEGIN_PATH = "/v1/agent/enroll/begin"
     const val SIGNAL_PATH = "/v1/agent/signal"
@@ -318,12 +319,58 @@ object AgentWire {
         else -> AgentResponse.Rejected(response.status, "HTTP " + response.status)
     }
 
-    fun renew(serverUrl: String, credential: String, csrDerBase64: String, userAgent: String): HttpRequest = HttpRequest(
+    fun renew(
+        serverUrl: String,
+        credential: String,
+        csrDerBase64: String,
+        userAgent: String,
+        renewalNonce: String? = null,
+        attestationChain: String? = null,
+    ): HttpRequest {
+        val body = linkedMapOf<String, Any?>("csr_der" to csrDerBase64)
+        if (!renewalNonce.isNullOrBlank()) body["renewal_nonce"] = renewalNonce
+        if (!attestationChain.isNullOrBlank()) body["attestation_chain"] = attestationChain
+        return HttpRequest(
+            method = "POST",
+            url = serverUrl + RENEW_PATH,
+            headers = headers(credential, userAgent),
+            body = Json.encode(body),
+        )
+    }
+
+    /**
+     * Asks for the attestation nonce for a RENEWED key (ADR 0032 §2/§3): the agent bakes it
+     * into the spare key before calling renew, so the new identity is attested like the
+     * enrolled one. A server without attestation roots answers attestation_required=false.
+     */
+    fun beginRenewal(serverUrl: String, credential: String, userAgent: String): HttpRequest = HttpRequest(
         method = "POST",
-        url = serverUrl + RENEW_PATH,
+        url = serverUrl + RENEW_BEGIN_PATH,
         headers = headers(credential, userAgent),
-        body = Json.encode(linkedMapOf<String, Any?>("csr_der" to csrDerBase64)),
+        body = "{}",
     )
+
+    data class RenewalChallenge(val nonce: String?, val expiresAtEpochMs: Long?, val attestationRequired: Boolean) {
+        override fun toString(): String = "RenewalChallenge(nonce=<hidden>, attestationRequired=$attestationRequired)"
+    }
+
+    fun interpretRenewBegin(response: HttpResponse): AgentResponse<RenewalChallenge> = when (response.status) {
+        in 200..299 -> try {
+            val obj = Json.parseObject(response.body)
+            AgentResponse.Success(
+                RenewalChallenge(
+                    nonce = obj["renewal_nonce"] as? String,
+                    expiresAtEpochMs = parseTimestampMs(obj["expires_at"] as? String),
+                    attestationRequired = obj["attestation_required"] as? Boolean ?: false,
+                ),
+            )
+        } catch (e: JsonException) {
+            AgentResponse.Rejected(response.status, "malformed renewal begin: " + (e.message ?: "invalid JSON"))
+        }
+        401, 403 -> AgentResponse.Unauthorized(response.status)
+        408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
+        else -> AgentResponse.Rejected(response.status, "HTTP " + response.status)
+    }
 
     /** The renewed certificate plus its expiry, as returned by POST /v1/agent/credentials/renew. */
     data class ClientCertificateGrant(val certificatePEM: String, val expiresAtEpochMs: Long?) {

@@ -172,14 +172,29 @@ object AgentSync {
         ) {
             // Rekey (ADR 0032 §3): build the next key under the SPARE alias first, install
             // the new certificate there, switch the active alias, and only then delete the
-            // old key. A failed renewal leaves the working identity untouched.
+            // old key. A failed renewal leaves the working identity untouched. The renewed
+            // key is ATTESTED like the enrolled one: the server issues a device nonce, the
+            // spare key is generated with it as the challenge, and chain + nonce travel
+            // with the CSR. A refused attestation leaves the old certificate live.
             val activeAlias = store.deviceKeyAlias()
             val nextAlias = KeyAliases.next(activeAlias)
             try {
                 DeviceKeyStore.deleteKey(nextAlias)
-                val (pub, priv) = DeviceKeyStore.ensureKey(alias = nextAlias)
+                var renewalNonce: String? = null
+                var challenge: ByteArray? = null
+                when (val begin = api.beginRenewal(current.secret)) {
+                    is AgentResponse.Success -> if (begin.value.attestationRequired && begin.value.nonce != null) {
+                        renewalNonce = begin.value.nonce
+                        challenge = begin.value.nonce.toByteArray(Charsets.UTF_8)
+                    }
+                    // A refused/unavailable begin is not fatal: renew unattested, the
+                    // server records whatever it can verify (ADR 0032 §1).
+                    else -> Log.i(TAG, "renewal begin without attestation; rekeying unattested")
+                }
+                val (pub, priv) = DeviceKeyStore.ensureKey(challenge, nextAlias)
                 val csr = android.util.Base64.encodeToString(Pkcs10.build("cendoryx-device", pub, priv), android.util.Base64.NO_WRAP)
-                when (val renewal = api.renew(current.secret, csr)) {
+                val chain = if (challenge != null) DeviceKeyStore.attestationChainPEM(nextAlias) else null
+                when (val renewal = api.renew(current.secret, csr, renewalNonce, chain)) {
                     is AgentResponse.Success -> {
                         store.saveDeviceCertificate(renewal.value.certificatePEM, renewal.value.expiresAtEpochMs)
                         DeviceKeyStore.installClientCertificate(renewal.value.certificatePEM, nextAlias)

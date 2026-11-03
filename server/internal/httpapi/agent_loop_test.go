@@ -17,9 +17,13 @@ import (
 // fakeDevice is an EnrollmentStore whose credential always resolves, so the agent handlers
 // can be exercised without a database.
 type fakeDevice struct {
-	err        error
-	issuedCert *store.DeviceCertificate
+	err         error
+	nonceErr    error
+	deviceNonce string
+	issuedCert  *store.DeviceCertificate
 }
+
+var errNonceUsed = errors.New("device nonce already used")
 
 func (f *fakeDevice) AuthenticateDevice(context.Context, string, time.Time) (store.EnrolledDevice, error) {
 	if f.err != nil {
@@ -32,6 +36,12 @@ func (f *fakeDevice) AuthenticateDeviceByCert(context.Context, []byte, time.Time
 		return store.EnrolledDevice{}, f.err
 	}
 	return store.EnrolledDevice{DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1"}, nil
+}
+func (f *fakeDevice) BeginDeviceNonce(context.Context, string, string, time.Time) (string, time.Time, error) {
+	return f.deviceNonce, time.Now().Add(10 * time.Minute), nil
+}
+func (f *fakeDevice) ConsumeDeviceNonce(context.Context, string, string, string, time.Time) error {
+	return f.nonceErr
 }
 func (f *fakeDevice) IssueDeviceCertificate(_ context.Context, _, _ string, cert store.DeviceCertificate, _ time.Time) error {
 	f.issuedCert = &cert

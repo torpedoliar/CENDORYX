@@ -58,6 +58,10 @@ type Config struct {
 	// AttestationRootsFile is a PEM bundle of the attestation roots (the Google roots in
 	// production). When set, an enrollment that carries an attestation chain is verified.
 	AttestationRootsFile string
+	// AttestationStatusFile/URL load Google's attestation status list; Mode is warn|enforce.
+	AttestationStatusFile string
+	AttestationStatusURL  string
+	AttestationStatusMode string
 }
 
 func Load() (Config, error) {
@@ -124,9 +128,20 @@ func Load() (Config, error) {
 		return Config{}, errors.New("CENDORYX_DEVICE_CA_CERT and CENDORYX_DEVICE_CA_KEY must be set together")
 	}
 	c.AttestationRootsFile = strings.TrimSpace(os.Getenv("CENDORYX_ATTESTATION_ROOTS"))
+	// Google's attestation status list (revoked/suspended keys): a local snapshot and/or a
+	// URL fetched at startup; mode decides whether a hit only logs (warn) or refuses
+	// (enforce). Unknown serials are always fine — the list only names bad keys.
+	c.AttestationStatusFile = strings.TrimSpace(os.Getenv("CENDORYX_ATTESTATION_STATUS_FILE"))
+	c.AttestationStatusURL = strings.TrimSpace(os.Getenv("CENDORYX_ATTESTATION_STATUS_URL"))
+	c.AttestationStatusMode = strings.TrimSpace(os.Getenv("CENDORYX_ATTESTATION_STATUS_MODE"))
 	c.AgentRequireMTLS = os.Getenv("CENDORYX_AGENT_REQUIRE_MTLS") == "1"
 	if c.AgentRequireMTLS && c.DeviceClientCAFile == "" {
 		return Config{}, errors.New("CENDORYX_AGENT_REQUIRE_MTLS requires CENDORYX_DEVICE_CLIENT_CA: mTLS must be verifiable")
+	}
+	switch c.AttestationStatusMode {
+	case "", "warn", "enforce":
+	default:
+		return Config{}, errors.New("CENDORYX_ATTESTATION_STATUS_MODE must be warn or enforce")
 	}
 
 	maxAttempts, err := envInt("CENDORYX_LOGIN_MAX_ATTEMPTS", c.LoginMaxAttempts, 1, 20)
