@@ -27,6 +27,7 @@ import javax.net.ssl.KeyManagerFactory
  */
 object DeviceKeyStore {
     private const val KEYSTORE = "AndroidKeyStore"
+    /** Default alias; the active one can be one of [id.cendoryx.agent.core.KeyAliases]. */
     const val ALIAS = "cdx_device_key_v1"
 
     private fun keystore(): KeyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }
@@ -36,36 +37,36 @@ object DeviceKeyStore {
      * is baked into the key so the attestation certificate proves this key was created for
      * that server-issued nonce (ADR 0032 §2).
      */
-    fun ensureKey(attestationChallenge: ByteArray? = null): Pair<PublicKey, PrivateKey> {
+    fun ensureKey(attestationChallenge: ByteArray? = null, alias: String = ALIAS): Pair<PublicKey, PrivateKey> {
         val ks = keystore()
-        if (ks.containsAlias(ALIAS)) {
-            val entry = ks.getEntry(ALIAS, null) as KeyStore.PrivateKeyEntry
+        if (ks.containsAlias(alias)) {
+            val entry = ks.getEntry(alias, null) as KeyStore.PrivateKeyEntry
             return entry.certificate.publicKey to entry.privateKey
         }
         // StrongBox first where the platform offers it (API 28+); any failure falls back to
         // the TEE-backed keystore, which every Android 8+ device has.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
-                val kp = generate(strongBox = true, challenge = attestationChallenge)
+                val kp = generate(strongBox = true, challenge = attestationChallenge, alias = alias)
                 return kp.public to kp.private
             } catch (e: Exception) {
                 // fall through
             }
         }
-        val kp = generate(strongBox = false, challenge = attestationChallenge)
+        val kp = generate(strongBox = false, challenge = attestationChallenge, alias = alias)
         return kp.public to kp.private
     }
 
     /** Replaces the key entirely, e.g. before a fresh enrollment that must be attested. */
-    fun deleteKey() {
+    fun deleteKey(alias: String = ALIAS) {
         val ks = keystore()
-        if (ks.containsAlias(ALIAS)) ks.deleteEntry(ALIAS)
+        if (ks.containsAlias(alias)) ks.deleteEntry(alias)
     }
 
     /** The attestation certificate chain (leaf + intermediates) as PEM, or null. */
-    fun attestationChainPEM(): String? {
+    fun attestationChainPEM(alias: String = ALIAS): String? {
         val ks = keystore()
-        val chain = ks.getCertificateChain(ALIAS) ?: return null
+        val chain = ks.getCertificateChain(alias) ?: return null
         if (chain.isEmpty()) return null
         val sb = StringBuilder()
         for (cert in chain) {
@@ -83,8 +84,8 @@ object DeviceKeyStore {
         return sb.toString()
     }
 
-    private fun generate(strongBox: Boolean, challenge: ByteArray?): java.security.KeyPair {
-        val builder = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
+    private fun generate(strongBox: Boolean, challenge: ByteArray?, alias: String): java.security.KeyPair {
+        val builder = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setDigests(KeyProperties.DIGEST_SHA256)
             .setUserAuthenticationRequired(false) // perangkat shift tanpa pemilik layar kunci
@@ -100,10 +101,10 @@ object DeviceKeyStore {
      * trusted_environment or strong_box. Null when it cannot be determined; the server
      * records it as a client claim, never as proof (ADR 0032 §1).
      */
-    fun keySecurityLevel(): String? {
+    fun keySecurityLevel(alias: String = ALIAS): String? {
         val ks = keystore()
-        if (!ks.containsAlias(ALIAS)) return null
-        val key = (ks.getEntry(ALIAS, null) as? KeyStore.PrivateKeyEntry)?.privateKey ?: return null
+        if (!ks.containsAlias(alias)) return null
+        val key = (ks.getEntry(alias, null) as? KeyStore.PrivateKeyEntry)?.privateKey ?: return null
         return try {
             val info = KeyFactory.getInstance(key.algorithm, KEYSTORE).getKeySpec(key, KeyInfo::class.java) as KeyInfo
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -124,21 +125,21 @@ object DeviceKeyStore {
     }
 
     /** Associates the server-issued client certificate (PEM chain) with the Keystore key. */
-    fun installClientCertificate(certPEM: String) {
+    fun installClientCertificate(certPEM: String, alias: String = ALIAS) {
         val ks = keystore()
-        require(ks.containsAlias(ALIAS)) { "device key must exist before a certificate is installed" }
-        val entry = ks.getEntry(ALIAS, null) as KeyStore.PrivateKeyEntry
+        require(ks.containsAlias(alias)) { "device key must exist before a certificate is installed" }
+        val entry = ks.getEntry(alias, null) as KeyStore.PrivateKeyEntry
         val chain = parseChain(certPEM)
-        ks.setKeyEntry(ALIAS, entry.privateKey, null, chain)
+        ks.setKeyEntry(alias, entry.privateKey, null, chain)
     }
 
     /**
      * A KeyManager that presents the installed client certificate. Null while the agent is
      * still on bearer (nothing to present).
      */
-    fun keyManagers(): Array<KeyManager>? {
+    fun keyManagers(alias: String = ALIAS): Array<KeyManager>? {
         val ks = keystore()
-        if (!ks.containsAlias(ALIAS)) return null
+        if (!ks.containsAlias(alias)) return null
         val kmf = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm())
         kmf.init(ks, null)
         return kmf.keyManagers

@@ -21,6 +21,7 @@ import id.cendoryx.agent.core.EnrollOutcome
 import id.cendoryx.agent.core.EnrollReport
 import id.cendoryx.agent.core.HeartbeatFacts
 import id.cendoryx.agent.core.HttpAgentApi
+import id.cendoryx.agent.core.KeyAliases
 import id.cendoryx.agent.core.PinnedTrust
 import id.cendoryx.agent.core.Pkcs10
 import id.cendoryx.agent.core.Retrier
@@ -95,7 +96,7 @@ object AgentSync {
                     challenge = begin.value.nonce.toByteArray(Charsets.UTF_8)
                     // A key created before an attested enrollment cannot carry the nonce;
                     // regenerate it while no client certificate is installed yet.
-                    if (store.clientCertificate() == null) DeviceKeyStore.deleteKey()
+                    if (store.clientCertificate() == null) DeviceKeyStore.deleteKey(store.deviceKeyAlias())
                 }
                 is AgentResponse.Unauthorized -> {
                     session.onUnauthorized("enrollment begin refused (HTTP " + begin.status + ")")
@@ -112,7 +113,7 @@ object AgentSync {
                 var installed = false
                 enrollReport.clientCertificate?.let { cert ->
                     try {
-                        DeviceKeyStore.installClientCertificate(cert)
+                        DeviceKeyStore.installClientCertificate(cert, store.deviceKeyAlias())
                         installed = true
                     } catch (e: Exception) {
                         Log.w(TAG, "failed to install the client certificate: " + e.javaClass.simpleName)
@@ -139,24 +140,34 @@ object AgentSync {
         if (current != null && store.clientCertificate() != null &&
             CredentialRenewal.needsRenewal(store.clientCertificateExpiresAtEpochMs(), System.currentTimeMillis())
         ) {
+            // Rekey (ADR 0032 §3): build the next key under the SPARE alias first, install
+            // the new certificate there, switch the active alias, and only then delete the
+            // old key. A failed renewal leaves the working identity untouched.
+            val activeAlias = store.deviceKeyAlias()
+            val nextAlias = KeyAliases.next(activeAlias)
             try {
-                val (pub, priv) = DeviceKeyStore.ensureKey()
+                DeviceKeyStore.deleteKey(nextAlias)
+                val (pub, priv) = DeviceKeyStore.ensureKey(alias = nextAlias)
                 val csr = android.util.Base64.encodeToString(Pkcs10.build("cendoryx-device", pub, priv), android.util.Base64.NO_WRAP)
                 when (val renewal = api.renew(current.secret, csr)) {
                     is AgentResponse.Success -> {
                         store.saveDeviceCertificate(renewal.value.certificatePEM, renewal.value.expiresAtEpochMs)
-                        DeviceKeyStore.installClientCertificate(renewal.value.certificatePEM)
+                        DeviceKeyStore.installClientCertificate(renewal.value.certificatePEM, nextAlias)
+                        store.setDeviceKeyAlias(nextAlias)
+                        DeviceKeyStore.deleteKey(activeAlias)
                         transportFor(store, serverUrl)?.let { rebuilt ->
                             transport = rebuilt
                             api = HttpAgentApi(transport, serverUrl, BuildConfig.VERSION_NAME)
                             engine = buildEngine(api)
                         }
-                        Log.i(TAG, "client certificate renewed")
+                        Log.i(TAG, "client certificate renewed with a new key")
                     }
                     is AgentResponse.Unauthorized -> session.onUnauthorized("certificate renewal refused (HTTP " + renewal.status + ")")
                     else -> Log.w(TAG, "certificate renewal deferred; the current certificate still works")
                 }
             } catch (e: Exception) {
+                // Keep the working identity: the spare key is discarded, the active one stays.
+                DeviceKeyStore.deleteKey(nextAlias)
                 Log.w(TAG, "certificate renewal failed locally: " + e.javaClass.simpleName)
             }
         }
@@ -189,7 +200,7 @@ object AgentSync {
         }
         // Present the device client certificate once enrollment issued one; keep bearer
         // otherwise (the server listener is VerifyClientCertIfGiven during the sunset).
-        val keyManagers = if (store.clientCertificate() != null) DeviceKeyStore.keyManagers() else null
+        val keyManagers = if (store.clientCertificate() != null) DeviceKeyStore.keyManagers(store.deviceKeyAlias()) else null
         val ctx = PinnedTrust.sslContext(pins, keyManagers) ?: return null
         return UrlConnectionTransport(pinnedSslContext = ctx)
     }
@@ -204,7 +215,7 @@ object AgentSync {
         // A CSR lets the server issue a client certificate (ADR 0032 §3). Keygen/CSR failure
         // must not block enrollment: the agent falls back to bearer and reports no csr_der.
         val csr = try {
-            val (pub, priv) = DeviceKeyStore.ensureKey(attestationChallenge)
+            val (pub, priv) = DeviceKeyStore.ensureKey(attestationChallenge, store.deviceKeyAlias())
             android.util.Base64.encodeToString(Pkcs10.build("cendoryx-device", pub, priv), android.util.Base64.NO_WRAP)
         } catch (e: Exception) {
             Log.w(TAG, "could not build a CSR; enrolling without one: " + e.javaClass.simpleName)
@@ -219,9 +230,9 @@ object AgentSync {
             serialNumber = serial,
             deviceKey = store.deviceKey(serial),
             csrDerBase64 = csr,
-            keySecurityLevel = DeviceKeyStore.keySecurityLevel(),
+            keySecurityLevel = DeviceKeyStore.keySecurityLevel(store.deviceKeyAlias()),
             enrollmentNonce = enrollmentNonce,
-            attestationChain = if (attestationChallenge != null) DeviceKeyStore.attestationChainPEM() else null,
+            attestationChain = if (attestationChallenge != null) DeviceKeyStore.attestationChainPEM(store.deviceKeyAlias()) else null,
         )
     }
 

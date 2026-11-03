@@ -13,6 +13,7 @@ import id.cendoryx.agent.core.DeviceKey
 import id.cendoryx.agent.core.EnrollmentConfig
 import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
+import id.cendoryx.agent.core.KeyAliases
 
 /** Result of the most recent sync, shown on the status screen and never containing secrets. */
 data class RunInfo(val outcome: String, val detail: String?, val atEpochMs: Long)
@@ -65,6 +66,7 @@ class AgentStore(context: Context) {
                 .remove(KEY_PENDING_WIPE_EXPIRES_AT)
                 .remove(KEY_CLIENT_CERT)
                 .remove(KEY_CLIENT_CERT_EXPIRES)
+                .remove(KEY_DEVICE_KEY_ALIAS)
                 .apply()
             saveState(AgentStateMachine.Initial)
         }
@@ -151,6 +153,7 @@ class AgentStore(context: Context) {
                 .remove(KEY_APPLIED_POLICY_VERSION)
                 .remove(KEY_CLIENT_CERT)
                 .remove(KEY_CLIENT_CERT_EXPIRES)
+                .remove(KEY_DEVICE_KEY_ALIAS)
                 .apply()
         } else {
             writeCredential(credential)
@@ -158,6 +161,15 @@ class AgentStore(context: Context) {
     }
 
     fun deviceId(): String? = prefs.getString(KEY_DEVICE_ID, null)
+
+    /** Which Keystore alias currently holds the device identity (rekey alternates two). */
+    fun deviceKeyAlias(): String =
+        prefs.getString(KEY_DEVICE_KEY_ALIAS, null)?.takeIf { it.isNotBlank() } ?: KeyAliases.DEFAULT
+
+    @Synchronized
+    fun setDeviceKeyAlias(alias: String) {
+        prefs.edit().putString(KEY_DEVICE_KEY_ALIAS, alias).apply()
+    }
 
     fun credentialExpiresAtEpochMs(): Long? =
         prefs.getLong(KEY_CREDENTIAL_EXPIRES_AT, 0L).takeIf { it > 0L }
@@ -353,6 +365,7 @@ class AgentStore(context: Context) {
         const val KEY_SERVER = "server_url"
         const val KEY_SERVER_PINS = "server_spki_pins"
         const val KEY_CLIENT_CERT = "client_certificate"
+        const val KEY_DEVICE_KEY_ALIAS = "device_key_alias"
         const val KEY_CLIENT_CERT_EXPIRES = "client_certificate_expires"
         const val KEY_TOKEN = "enrollment_token"
         const val KEY_CREDENTIAL = "device_credential"

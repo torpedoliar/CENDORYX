@@ -93,9 +93,29 @@ try {
     Check 'heartbeat accepted over mTLS' $hb '200'
     $anon = & curl.exe -k -s -o NUL -w '%{http_code}' -X POST "$base/v1/agent/heartbeat" -H 'Content-Type: application/json' -d '{}'
     Check 'anonymous agent request rejected' $anon '401'
-    # Revocation is immediate: the next request with the same certificate is refused.
+
+    # Renewal rekeys: a fresh CSR presented over the current certificate yields a new one,
+    # and the previous certificate stops working (ADR 0032 §3).
+    $nk = Join-Path $env:TEMP 'cdx-renew-key.pem'
+    $ncsrDer = Join-Path $env:TEMP 'cdx-renew.csr.der'
+    openssl ecparam -name prime256v1 -genkey -noout -out $nk 2>$null
+    openssl req -new -key $nk -out ($ncsrDer + '.csr') -subj '//CN=host-renew-probe' 2>$null
+    openssl req -in ($ncsrDer + '.csr') -outform DER -out $ncsrDer 2>$null
+    $nb64 = [Convert]::ToBase64String([IO.File]::ReadAllBytes($ncsrDer))
+    $renewOut = Join-Path $env:TEMP 'cdx-renew.json'
+    $rc = (& go run ./dev/agentprobe -url "$base/v1/agent/credentials/renew" -cert $hostCert -key $ck -body "{`"csr_der`":`"$nb64`"}" -out $renewOut 2>$null | Select-Object -Last 1)
+    Check 'renewal accepted over mTLS' $rc '200'
+    $renewed = Get-Content $renewOut -Raw | ConvertFrom-Json
+    $newCert = Join-Path $env:TEMP 'cdx-host-cert2.pem'
+    [IO.File]::WriteAllText($newCert, $renewed.certificate)
+    $hbNew = (& go run ./dev/agentprobe -url "$base/v1/agent/heartbeat" -cert $newCert -key $nk 2>$null | Select-Object -Last 1)
+    Check 'renewed certificate authenticates' $hbNew '200'
+    $hbOld = (& go run ./dev/agentprobe -url "$base/v1/agent/heartbeat" -cert $hostCert -key $ck 2>$null | Select-Object -Last 1)
+    Check 'renewal revoked the previous certificate' $hbOld '401'
+
+    # Revocation is immediate: the next request with the current certificate is refused.
     Psql "UPDATE device_credential SET revoked_at = now() WHERE device_id='$hostDevice' AND kind='mtls-cert'" | Out-Null
-    $after = (& go run ./dev/agentprobe -url "$base/v1/agent/heartbeat" -cert $hostCert -key $ck 2>$null | Select-Object -Last 1)
+    $after = (& go run ./dev/agentprobe -url "$base/v1/agent/heartbeat" -cert $newCert -key $nk 2>$null | Select-Object -Last 1)
     Check 'revoked certificate is refused on the next request' $after '401'
   } finally { Pop-Location }
 
