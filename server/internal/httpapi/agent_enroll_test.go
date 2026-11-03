@@ -336,3 +336,42 @@ func TestRenewCredentialIssuesANewCertificate(t *testing.T) {
 		t.Fatalf("renew without issuer = %d, want 404 (route not mounted)", rr.Code)
 	}
 }
+
+// The platform key level is a client claim; known values are recorded, anything else is
+// stored as unknown rather than trusted (ADR 0032 §1).
+func TestAgentEnrollRecordsTheKeySecurityLevelAsAClaim(t *testing.T) {
+	issuer, err := pki.NewIssuerForTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "dev-1"}}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeAgentEnroll{out: store.EnrolledDevice{
+		DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1",
+		Credential: "secret", CredentialUntil: time.Now().Add(time.Hour),
+	}}
+	h := New(Options{Devices: &fakeReader{}, Enrollment: f, DeviceIssuer: issuer, Now: time.Now})
+	body := `{"device":{"device_key":"TC22-Y","platform":"android","key_security_level":"strong_box","csr_der":"` + base64.StdEncoding.EncodeToString(csrDER) + `"}}`
+	if rr := enrollPost(h, "raw-token", body); rr.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if f.issuedCert == nil || f.issuedCert.KeySecurityLevel != "strong_box" {
+		t.Fatalf("key level = %+v, want strong_box", f.issuedCert)
+	}
+	// Unknown values are dropped, not stored.
+	f.issuedCert = nil
+	f.out = store.EnrolledDevice{DeviceID: "dev-2", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1", Credential: "s", CredentialUntil: time.Now().Add(time.Hour)}
+	bad := `{"device":{"device_key":"TC22-Z","platform":"android","key_security_level":"quantum","csr_der":"` + base64.StdEncoding.EncodeToString(csrDER) + `"}}`
+	if rr := enrollPost(h, "raw-token", bad); rr.Code != http.StatusCreated {
+		t.Fatalf("status=%d", rr.Code)
+	}
+	if f.issuedCert == nil || f.issuedCert.KeySecurityLevel != "" {
+		t.Fatalf("unknown key level was stored: %+v", f.issuedCert)
+	}
+}

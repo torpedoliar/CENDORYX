@@ -1,8 +1,11 @@
 package id.cendoryx.agent.sync
 
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyInfo
 import android.security.keystore.KeyProperties
 import java.io.ByteArrayInputStream
+import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
@@ -19,8 +22,8 @@ import javax.net.ssl.KeyManagerFactory
  * public half. After enrollment issues a client certificate, the same key presents it over
  * mTLS as the device identity.
  *
- * StrongBox is preferred and falls back to the TEE when the device lacks it; the actual
- * level is homework to the server later — this object never claims which level it got.
+ * StrongBox is preferred and falls back to the TEE when unavailable; [keySecurityLevel]
+ * reports what the platform actually gave us, and that claim is what the server records.
  */
 object DeviceKeyStore {
     private const val KEYSTORE = "AndroidKeyStore"
@@ -35,15 +38,57 @@ object DeviceKeyStore {
             val entry = ks.getEntry(ALIAS, null) as KeyStore.PrivateKeyEntry
             return entry.certificate.publicKey to entry.privateKey
         }
-        val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE)
-        val spec = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
+        // StrongBox first where the platform offers it (API 28+); any failure falls back to
+        // the TEE-backed keystore, which every Android 8+ device has.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                val kp = generate(strongBox = true)
+                return kp.public to kp.private
+            } catch (e: Exception) {
+                // fall through
+            }
+        }
+        val kp = generate(strongBox = false)
+        return kp.public to kp.private
+    }
+
+    private fun generate(strongBox: Boolean): java.security.KeyPair {
+        val builder = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
             .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
             .setDigests(KeyProperties.DIGEST_SHA256)
             .setUserAuthenticationRequired(false) // perangkat shift tanpa pemilik layar kunci
-            .build()
-        kpg.initialize(spec)
-        val kp = kpg.generateKeyPair()
-        return kp.public to kp.private
+        if (strongBox && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) builder.setIsStrongBoxBacked(true)
+        val kpg = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, KEYSTORE)
+        kpg.initialize(builder.build())
+        return kpg.generateKeyPair()
+    }
+
+    /**
+     * The hardware level the platform reports for the device key: software,
+     * trusted_environment or strong_box. Null when it cannot be determined; the server
+     * records it as a client claim, never as proof (ADR 0032 §1).
+     */
+    fun keySecurityLevel(): String? {
+        val ks = keystore()
+        if (!ks.containsAlias(ALIAS)) return null
+        val key = (ks.getEntry(ALIAS, null) as? KeyStore.PrivateKeyEntry)?.privateKey ?: return null
+        return try {
+            val info = KeyFactory.getInstance(key.algorithm, KEYSTORE).getKeySpec(key, KeyInfo::class.java) as KeyInfo
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                when (info.securityLevel) {
+                    KeyProperties.SECURITY_LEVEL_SOFTWARE -> "software"
+                    KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT -> "trusted_environment"
+                    KeyProperties.SECURITY_LEVEL_STRONGBOX -> "strong_box"
+                    else -> null
+                }
+            } else {
+                // getSecurityLevel is API 31+; below that the boolean is the best signal, and
+                // it cannot distinguish StrongBox from the TEE.
+                if (info.isInsideSecureHardware) "trusted_environment" else "software"
+            }
+        } catch (e: Exception) {
+            null
+        }
     }
 
     /** Associates the server-issued client certificate (PEM chain) with the Keystore key. */
@@ -57,8 +102,7 @@ object DeviceKeyStore {
 
     /**
      * A KeyManager that presents the installed client certificate. Null while the agent is
-     * still on bearer (nothing to present) — the caller must not hand null to a
-     * REQUIRED-client-auth listener, only to an if-given one.
+     * still on bearer (nothing to present).
      */
     fun keyManagers(): Array<KeyManager>? {
         val ks = keystore()

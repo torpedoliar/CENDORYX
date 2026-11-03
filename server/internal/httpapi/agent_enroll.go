@@ -32,6 +32,8 @@ type enrollRequest struct {
 	// CSRDER is an optional base64 PKCS#10 request; when present the server issues a
 	// short-lived mTLS client certificate for the device's key (ADR 0032 §3).
 	CSRDER string `json:"csr_der"`
+	// KeySecurityLevel is the platform-reported key level; recorded as a client claim.
+	KeySecurityLevel string `json:"key_security_level"`
 }
 
 type agentFacts struct {
@@ -45,7 +47,8 @@ type agentFacts struct {
 	AgentVersion   string `json:"agent_version"`
 	// CSRDER travels inside the nested device object as the Android agent sends it; it is
 	// folded into the canonical top-level field below.
-	CSRDER string `json:"csr_der"`
+	CSRDER           string `json:"csr_der"`
+	KeySecurityLevel string `json:"key_security_level"`
 }
 
 // normalise folds the nested shape into the canonical fields, preferring explicit ones.
@@ -68,6 +71,9 @@ func (r enrollRequest) normalise() enrollRequest {
 	}
 	if r.CSRDER == "" {
 		r.CSRDER = d.CSRDER
+	}
+	if r.KeySecurityLevel == "" {
+		r.KeySecurityLevel = d.KeySecurityLevel
 	}
 	// The agent does not mint a device_key yet. Deriving it from the serial keeps it stable
 	// across retries and opaque on the wire, and avoids the length/charset limits that a raw
@@ -164,7 +170,7 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 		}
 		if err := opts.Enrollment.IssueDeviceCertificate(ctx, out.TenantID, out.DeviceID, store.DeviceCertificate{
 			CertDER: issued.CertDER, SerialHex: issued.SerialHex, NotBefore: issued.NotBefore, NotAfter: issued.NotAfter,
-			PublicKeySHA: issued.PublicKeySHA,
+			PublicKeySHA: issued.PublicKeySHA, KeySecurityLevel: validKeyLevel(req.KeySecurityLevel),
 		}, opts.Now()); err != nil {
 			slog.Error("persist device certificate failed", "error", err)
 			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "enrollment failed"})
@@ -187,6 +193,16 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 func denyEnrollment(w http.ResponseWriter, opts Options, reason, client string) {
 	slog.Info("enrollment refused", "reason", reason, "client", client)
 	writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "enrollment was refused"})
+}
+
+// validKeyLevel whitelists the platform key level; anything else is recorded as unknown
+// rather than trusted (ADR 0032 §1: the level is a claim, not proof).
+func validKeyLevel(v string) string {
+	switch v {
+	case "software", "trusted_environment", "strong_box":
+		return v
+	}
+	return ""
 }
 
 func bearerToken(r *http.Request) string {

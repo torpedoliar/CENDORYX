@@ -195,6 +195,7 @@ object AgentSync {
             serialNumber = serial,
             deviceKey = store.deviceKey(serial),
             csrDerBase64 = csr,
+            keySecurityLevel = DeviceKeyStore.keySecurityLevel(),
         )
     }
 

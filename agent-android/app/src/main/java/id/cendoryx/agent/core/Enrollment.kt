@@ -15,6 +15,8 @@ data class DeviceFacts(
     val deviceKey: String? = null,
     /** Base64 PKCS#10 for the device's Keystore key, so the server can issue a client cert. */
     val csrDerBase64: String? = null,
+    /** Platform-reported key level (software|trusted_environment|strong_box), a claim. */
+    val keySecurityLevel: String? = null,
 )
 
 /**
@@ -105,6 +107,7 @@ object EnrollmentRequestBuilder {
         facts.serialNumber?.takeIf { it.isNotBlank() }?.let { device["serial_number"] = it }
         (facts.deviceKey ?: DeviceKey.derive(facts.serialNumber))?.let { device["device_key"] = it }
         facts.csrDerBase64?.takeIf { it.isNotBlank() }?.let { device["csr_der"] = it }
+        facts.keySecurityLevel?.takeIf { it.isNotBlank() }?.let { device["key_security_level"] = it }
         val body = Json.encode(linkedMapOf("device" to device))
         return HttpRequest(
             method = "POST",
