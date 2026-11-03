@@ -32,6 +32,16 @@ export type ApiDevice = {
   applied_policy_version?: number
   policy_apply_state?: "pending" | "applied" | "partial" | string
   policy_rule_status?: ApiPolicyRuleStatus[]
+  credential_kind?: "mtls-cert" | "bearer" | string
+  credential_not_after?: string
+  credential_key_level?: "trusted_environment" | "strong_box" | "software" | string
+  credential_attestation?: {
+    security_level?: string
+    verified_boot_state?: number
+    device_locked?: boolean
+    attestation_version?: number
+    keymaster_version?: number
+  }
 }
 
 export type ApiPolicyRuleStatus = {

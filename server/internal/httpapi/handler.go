@@ -139,6 +139,12 @@ type deviceDTO struct {
 	AppliedPolicyVersion *uint64         `json:"applied_policy_version,omitempty"`
 	PolicyApplyState     *string         `json:"policy_apply_state,omitempty"`
 	PolicyRuleStatus     json.RawMessage `json:"policy_rule_status,omitempty"`
+	// Live device credential facts (ADR 0032/0043): the dashboard shows the identity a
+	// device actually holds, including the VERIFIED attestation summary — never a claim.
+	CredentialKind        *string         `json:"credential_kind,omitempty"`
+	CredentialNotAfter    *string         `json:"credential_not_after,omitempty"`
+	CredentialKeyLevel    *string         `json:"credential_key_level,omitempty"`
+	CredentialAttestation json.RawMessage `json:"credential_attestation,omitempty"`
 }
 
 type listDevicesResponse struct {
@@ -295,6 +301,19 @@ func toDeviceDTO(d store.Device) deviceDTO {
 	if d.LastSeenAt != nil {
 		s := d.LastSeenAt.UTC().Format(time.RFC3339)
 		dto.LastSeenAt = &s
+	}
+	if d.CredentialKind != nil {
+		dto.CredentialKind = d.CredentialKind
+	}
+	if d.CredentialNotAfter != nil {
+		s := d.CredentialNotAfter.UTC().Format(time.RFC3339)
+		dto.CredentialNotAfter = &s
+	}
+	if d.CredentialKeyLevel != nil {
+		dto.CredentialKeyLevel = d.CredentialKeyLevel
+	}
+	if len(d.CredentialAttestation) > 0 {
+		dto.CredentialAttestation = json.RawMessage(d.CredentialAttestation)
 	}
 	return dto
 }

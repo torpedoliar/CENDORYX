@@ -50,6 +50,13 @@ type Device struct {
 	AppliedPolicyVersion *uint64
 	PolicyApplyState     *string
 	PolicyApplyDetail    []byte
+	// Live device credential (mTLS, ADR 0032/0043): kind, expiry and the VERIFIED
+	// attestation facts the server recorded at enrollment/rekey. Nil while the device
+	// still authenticates with a bearer or has no live credential.
+	CredentialKind        *string
+	CredentialNotAfter    *time.Time
+	CredentialKeyLevel    *string
+	CredentialAttestation []byte
 }
 
 // PageResult carries one page plus an opaque token for the next one.

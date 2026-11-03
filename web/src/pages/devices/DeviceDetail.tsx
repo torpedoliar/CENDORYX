@@ -164,6 +164,21 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           </span>
           <span>{t('device.lastSeen')}: <span className="font-mono">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : '—'}</span></span>
         </div>}
+        {d && d.credential_kind === 'mtls-cert' &&
+          <div className="mt-3 rounded-lg border border-line bg-surface px-3 py-2 text-[12px] text-ink-2" aria-label={t('device.identityTitle')}>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="font-medium text-ink">{t('device.identityTitle')}</span>
+              <span>{t('device.identityKind')}: <span className="font-mono">mTLS</span></span>
+              <span>{t('device.identityExpires')}: <span className="font-mono">{d.credential_not_after ? fmtAgo(Date.parse(d.credential_not_after)) : '—'}</span></span>
+              {d.credential_key_level && <span>{t('device.identityKeyLevel')}: <Badge tone={d.credential_key_level === 'software' ? 'warn' : 'ok'}>{t('device.identityLevel.' + d.credential_key_level, { defaultValue: d.credential_key_level })}</Badge></span>}
+            </div>
+            {d.credential_attestation && d.credential_attestation.security_level &&
+              <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span>{t('device.identityAttested')}: <Badge tone="ok">{t('device.identityLevel.' + d.credential_attestation.security_level, { defaultValue: d.credential_attestation.security_level })}</Badge></span>
+                {typeof d.credential_attestation.verified_boot_state === 'number' &&
+                  <span>{t('device.identityBoot')}: {d.credential_attestation.verified_boot_state === 0 ? t('device.identityBootVerified') : t('device.identityBootState', { v: d.credential_attestation.verified_boot_state })}</span>}
+              </div>}
+          </div>}
         {d && d.policy_rule_status && d.policy_rule_status.some((r) => r.state !== 'applied') &&
           <ul className="mt-3 space-y-1" aria-label={t('device.policyRuleIssues')}>
             {d.policy_rule_status.filter((r) => r.state !== 'applied').map((r, i) => (

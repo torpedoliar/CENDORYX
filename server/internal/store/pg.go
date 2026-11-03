@@ -137,11 +137,15 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 		       CASE WHEN d.last_seen_at IS NULL OR d.last_seen_at < now() - interval '5 minutes'
 		            THEN 'offline' ELSE 'online' END,
 		       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen,
-		       d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail
-		  FROM device d WHERE d.id = $1`, ids.Normalize(deviceID)).
+		       d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,
+		       c.kind, c.not_after, c.key_security_level, c.attestation
+		  FROM device d
+		  LEFT JOIN device_credential c ON c.device_id = d.id AND c.revoked_at IS NULL
+		 WHERE d.id = $1`, ids.Normalize(deviceID)).
 			Scan(&out.ID, &out.TenantID, &out.SiteID, &out.GroupID, &out.Name, &out.Platform,
 				&out.ConnectionState, &out.LastSeenAt, &out.SerialNumber, &out.BatteryPercent, &out.AgentVersion, &out.PolicyVersionSeen,
-				&out.AppliedPolicyVersion, &out.PolicyApplyState, &out.PolicyApplyDetail)
+				&out.AppliedPolicyVersion, &out.PolicyApplyState, &out.PolicyApplyDetail,
+				&out.CredentialKind, &out.CredentialNotAfter, &out.CredentialKeyLevel, &out.CredentialAttestation)
 	})
 	if errors.Is(err, pgxErrNoRows) {
 		return Device{}, ErrDeviceNotFound
