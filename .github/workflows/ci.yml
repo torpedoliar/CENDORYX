@@ -282,7 +282,7 @@ jobs:
       - name: Start the dashboard (vite dev server)
         run: |
           set -euo pipefail
-          cd web
+          cd ../web
           pnpm install --frozen-lockfile
           nohup pnpm dev --port 5173 --strictPort > /tmp/vite.log 2>&1 &
           for i in $(seq 1 60); do
@@ -294,7 +294,7 @@ jobs:
         run: |
           set -euo pipefail
           code="$(go run ./cmd/totp -secret JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP)"
-          cd web
+          cd ../web
           # The runner's system Chrome backs playwright-core's channel: 'chrome'.
           for h in e2e-login e2e-alerts e2e-audit e2e-commands e2e-demo-gate; do
             echo "::group::$h"
