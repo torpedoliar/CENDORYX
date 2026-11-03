@@ -267,6 +267,7 @@ jobs:
           # The harnesses derive their codes from this dev-fixture secret; without it the
           # seed would mint a random one nobody can type.
           CENDORYX_SEED_ADMIN_TOTP_SECRET: JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP
+        run: |
           set -euo pipefail
           export LC_ALL=C
           for f in migrations/*.sql; do psql -v ON_ERROR_STOP=1 -q -f "$f"; done
