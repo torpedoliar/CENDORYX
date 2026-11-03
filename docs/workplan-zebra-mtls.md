@@ -54,3 +54,15 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
 - Bug ditemukan & diperbaiki: `csr_der` nested vs top-level (server), dan transport tidak
   dibangun ulang setelah cert dipasang (agent).
 - Sisa: `RenewCertificate`/rekey otomatis, sunset bearer penuh, attestation chain verification.
+
+## Status tambahan (2026-11-03): renewal, sunset bearer, key level
+- `POST /v1/agent/credentials/renew`: perpanjangan cert diautentikasi kredensial perangkat
+  saat ini, sertifikat lama dicabut atomik. Agent memperpanjang pada 2/3 umur (10 hari
+  sebelum kedaluwarsa) lalu menyimpan+memasang cert baru dan membangun ulang transport.
+- `CENDORYX_AGENT_REQUIRE_MTLS=1` menonaktifkan jalur bearer untuk endpoint perangkat
+  (enrollment tetap berbasis token). Divalidasi wajib bersama client CA.
+- `key_security_level` (StrongBox→TEE, fallback `isInsideSecureHardware` di API <31)
+  dilaporkan sebagai klaim dan disimpan pada kredensial (whitelist server).
+- **e2e fisik dijalankan ulang pada build final: 12/12, failures 0.**
+- Masih terbuka: verifikasi rantai attestation (root Google offline), rekey (kunci baru tiap
+  perpanjangan), dan sunset default (flag masih opt-in).
