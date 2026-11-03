@@ -296,10 +296,11 @@ jobs:
       - name: Run the browser end-to-end checks
         run: |
           set -euo pipefail
-          code="$(go run ./cmd/totp -secret JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP)"
           cd ../web
-          # The runner's system Chrome backs playwright-core's channel: 'chrome'.
+          # The runner's system Chrome backs playwright-core's channel: 'chrome'. A FRESH
+          # TOTP code per harness: a single pre-computed code goes stale mid-loop (30 s).
           for h in e2e-login e2e-alerts e2e-audit e2e-commands e2e-demo-gate; do
+            code="$(go run ./cmd/totp -secret JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP)"
             echo "::group::$h"
             node "dev/$h.cjs" "$code"
             echo "::endgroup::"
