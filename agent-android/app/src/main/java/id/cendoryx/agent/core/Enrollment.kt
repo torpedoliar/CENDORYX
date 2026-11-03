@@ -13,6 +13,8 @@ data class DeviceFacts(
     val serialNumber: String? = null,
     /** Stable identity minted from the serial; null when the serial cannot be read. */
     val deviceKey: String? = null,
+    /** Base64 PKCS#10 for the device's Keystore key, so the server can issue a client cert. */
+    val csrDerBase64: String? = null,
 )
 
 /**
@@ -102,6 +104,7 @@ object EnrollmentRequestBuilder {
         )
         facts.serialNumber?.takeIf { it.isNotBlank() }?.let { device["serial_number"] = it }
         (facts.deviceKey ?: DeviceKey.derive(facts.serialNumber))?.let { device["device_key"] = it }
+        facts.csrDerBase64?.takeIf { it.isNotBlank() }?.let { device["csr_der"] = it }
         val body = Json.encode(linkedMapOf("device" to device))
         return HttpRequest(
             method = "POST",

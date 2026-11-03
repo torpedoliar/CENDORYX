@@ -240,14 +240,21 @@ func TestAgentEnrollWithCSRIssuesACertificate(t *testing.T) {
 	}
 }
 
-func TestAgentEnrollCSRRejectedWhenIssuerAbsent(t *testing.T) {
+func TestAgentEnrollCSRDegradesToBearerWhenIssuerAbsent(t *testing.T) {
 	f := &fakeAgentEnroll{out: store.EnrolledDevice{
 		DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1",
 		Credential: "secret", CredentialUntil: time.Now().Add(time.Hour),
 	}}
 	h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
 	rr := enrollPost(h, "raw-token", `{"device_key":"TC52-X","platform":"android","csr_der":"`+base64.StdEncoding.EncodeToString([]byte("not-a-csr"))+`"}`)
-	if rr.Code != http.StatusInternalServerError {
-		t.Fatalf("status=%d, want 500 without an issuer", rr.Code)
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("status=%d, want 201 bearer fallback without an issuer", rr.Code)
+	}
+	var resp enrollResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Credential != "secret" || resp.Certificate != "" {
+		t.Fatalf("expected bearer fallback (credential set, no cert), got %s", rr.Body.String())
 	}
 }

@@ -143,13 +143,9 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 		Credential: out.Credential, CredentialExpiresAt: out.CredentialUntil.UTC().Format(time.RFC3339),
 		Rotated: out.Rotated,
 	}
-	if req.CSRDER != "" {
+	if req.CSRDER != "" && opts.DeviceIssuer != nil {
 		// ADR 0032 §3: bootstrap-certificate flow. The bearer was just issued by EnrollDevice;
 		// IssueDeviceCertificate revokes it and makes the certificate the one live credential.
-		if opts.DeviceIssuer == nil {
-			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "certificate issuance is unavailable"})
-			return
-		}
 		csrDER, err := base64.StdEncoding.DecodeString(req.CSRDER)
 		if err != nil {
 			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "csr_der must be base64"})
@@ -173,6 +169,10 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 		// The bearer was revoked by the issuance: do not hand a dead secret back to the agent.
 		resp.Credential = ""
 		resp.CredentialExpiresAt = ""
+	} else if req.CSRDER != "" {
+		// No Device Issuing CA configured: degrade gracefully to a bearer enrollment rather
+		// than strand a handset; the operator must configure the CA to get certificates.
+		slog.Warn("enrollment carried a CSR but no Device Issuing CA is configured; issuing bearer only", "client", client)
 	}
 	writeJSON(w, http.StatusCreated, resp)
 }

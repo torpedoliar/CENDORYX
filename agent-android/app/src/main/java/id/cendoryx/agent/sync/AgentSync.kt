@@ -20,6 +20,7 @@ import id.cendoryx.agent.core.EnrollReport
 import id.cendoryx.agent.core.HeartbeatFacts
 import id.cendoryx.agent.core.HttpAgentApi
 import id.cendoryx.agent.core.PinnedTrust
+import id.cendoryx.agent.core.Pkcs10
 import id.cendoryx.agent.core.Retrier
 import id.cendoryx.agent.core.SyncEngine
 import id.cendoryx.agent.core.SyncOutcome
@@ -83,8 +84,16 @@ object AgentSync {
             if (enrollReport.outcome == EnrollOutcome.ENROLLED) {
                 store.clearEnrollmentToken()
                 // The server may have issued a client certificate in the same response;
-                // persist it so the next pass can move from bearer to mTLS (ADR 0032 §3).
+                // persist it for the next pass and install it into the Keystore so the
+                // transport can present it over mTLS (ADR 0032 §3).
                 store.saveDeviceCertificate(enrollReport.clientCertificate, enrollReport.certificateExpiresAtEpochMs)
+                enrollReport.clientCertificate?.let { cert ->
+                    try {
+                        DeviceKeyStore.installClientCertificate(cert)
+                    } catch (e: Exception) {
+                        Log.w(TAG, "failed to install the client certificate: " + e.javaClass.simpleName)
+                    }
+                }
                 Log.i(TAG, "device enrolled; enrollment token discarded")
             }
         }
@@ -124,6 +133,15 @@ object AgentSync {
 
     fun deviceFacts(context: Context, store: AgentStore): DeviceFacts {
         val serial = readSerial(context)
+        // A CSR lets the server issue a client certificate (ADR 0032 §3). Keygen/CSR failure
+        // must not block enrollment: the agent falls back to bearer and reports no csr_der.
+        val csr = try {
+            val (pub, priv) = DeviceKeyStore.ensureKey()
+            android.util.Base64.encodeToString(Pkcs10.build("cendoryx-device", pub, priv), android.util.Base64.NO_WRAP)
+        } catch (e: Exception) {
+            Log.w(TAG, "could not build a CSR; enrolling without one: " + e.javaClass.simpleName)
+            null
+        }
         return DeviceFacts(
             manufacturer = Build.MANUFACTURER ?: UNKNOWN,
             model = Build.MODEL ?: UNKNOWN,
@@ -132,6 +150,7 @@ object AgentSync {
             agentVersion = BuildConfig.VERSION_NAME,
             serialNumber = serial,
             deviceKey = store.deviceKey(serial),
+            csrDerBase64 = csr,
         )
     }
 
