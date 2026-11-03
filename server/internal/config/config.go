@@ -52,6 +52,9 @@ type Config struct {
 	// same way TLSCert/TLSKey are.
 	DeviceCACertFile string
 	DeviceCAKeyFile  string
+	// AgentRequireMTLS retires the bearer path for device endpoints: only a client
+	// certificate authenticates (enrollment stays token-based). Requires the client CA.
+	AgentRequireMTLS bool
 }
 
 func Load() (Config, error) {
@@ -116,6 +119,10 @@ func Load() (Config, error) {
 	c.DeviceCAKeyFile = strings.TrimSpace(os.Getenv("CENDORYX_DEVICE_CA_KEY"))
 	if (c.DeviceCACertFile == "") != (c.DeviceCAKeyFile == "") {
 		return Config{}, errors.New("CENDORYX_DEVICE_CA_CERT and CENDORYX_DEVICE_CA_KEY must be set together")
+	}
+	c.AgentRequireMTLS = os.Getenv("CENDORYX_AGENT_REQUIRE_MTLS") == "1"
+	if c.AgentRequireMTLS && c.DeviceClientCAFile == "" {
+		return Config{}, errors.New("CENDORYX_AGENT_REQUIRE_MTLS requires CENDORYX_DEVICE_CLIENT_CA: mTLS must be verifiable")
 	}
 
 	maxAttempts, err := envInt("CENDORYX_LOGIN_MAX_ATTEMPTS", c.LoginMaxAttempts, 1, 20)

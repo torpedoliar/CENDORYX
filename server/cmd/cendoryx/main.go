@@ -52,9 +52,10 @@ func main() {
 		LoginLimiter: ratelimit.New(cfg.LoginIPBurst, cfg.LoginIPPerMinute),
 		// Enrollment is unauthenticated by design. A token is 256 bits, so this brake only
 		// stops noise and casual guessing, not a determined attacker.
-		EnrollLimiter:  ratelimit.New(10, 6),
-		TrustProxy:     cfg.TrustProxy,
-		AllowedOrigins: cfg.AllowedOrigins,
+		EnrollLimiter:    ratelimit.New(10, 6),
+		TrustProxy:       cfg.TrustProxy,
+		AllowedOrigins:   cfg.AllowedOrigins,
+		RequireAgentCert: cfg.AgentRequireMTLS,
 	}
 	// The Device Issuing CA signs mTLS client certificates when an enrollment carries a CSR
 	// (ADR 0032 §3); it is optional until the agent can present one.

@@ -43,6 +43,14 @@ class HttpAgentApi(
     override fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckDisposition> =
         call(AgentWire.ack(serverUrl, credential, commandId, ack, userAgent), AgentWire::interpretAck)
 
+    /**
+     * Replaces the client certificate with a freshly issued one (ADR 0032 §3). Called by the
+     * sync pass when the current certificate nears expiry; the current credential (mTLS
+     * certificate in production) authenticates it.
+     */
+    fun renew(credential: String, csrDerBase64: String): AgentResponse<AgentWire.ClientCertificateGrant> =
+        call(AgentWire.renew(serverUrl, credential, csrDerBase64, userAgent), AgentWire::interpretRenew)
+
     private fun <T> call(request: HttpRequest, interpret: (HttpResponse) -> AgentResponse<T>): AgentResponse<T> =
         try {
             interpret(transport.execute(request))

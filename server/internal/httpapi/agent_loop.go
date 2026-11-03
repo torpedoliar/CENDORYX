@@ -28,6 +28,12 @@ func requireDevice(opts Options, next func(http.ResponseWriter, *http.Request, s
 		if certDER := deviceCertDER(r); len(certDER) > 0 {
 			dev, err = opts.Enrollment.AuthenticateDeviceByCert(ctx, certDER, opts.Now())
 		} else {
+			if opts.RequireAgentCert {
+				// The bearer path is retired: enrollment is the only token-based step, and
+				// every device endpoint under requireDevice needs mTLS (ADR 0032 §5).
+				writeJSON(w, http.StatusUnauthorized, statusResponse{Status: "unauthenticated", Reason: "client certificate required"})
+				return
+			}
 			raw := bearerToken(r)
 			if raw == "" {
 				writeJSON(w, http.StatusUnauthorized, statusResponse{Status: "unauthenticated", Reason: "device credential required"})

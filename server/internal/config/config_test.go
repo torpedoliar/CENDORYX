@@ -298,3 +298,22 @@ func TestDemoModeRefusesAnOriginAllowlist(t *testing.T) {
 		t.Fatal("demo mode accepted an allowlist it cannot honour")
 	}
 }
+
+// Retiring the bearer path is only meaningful when mTLS can be verified.
+func TestRequireMTLSNeedsAClientCA(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_AUTH_ENABLED", "1")
+	t.Setenv("CENDORYX_LISTEN_ADDR", "127.0.0.1:18779")
+	t.Setenv("CENDORYX_DATABASE_URL", "postgres://x")
+	t.Setenv("CENDORYX_TLS_CERT", "cert.pem")
+	t.Setenv("CENDORYX_TLS_KEY", "key.pem")
+	t.Setenv("CENDORYX_AGENT_REQUIRE_MTLS", "1")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CENDORYX_DEVICE_CLIENT_CA") {
+		t.Fatalf("err = %v, want a client-CA requirement", err)
+	}
+	t.Setenv("CENDORYX_DEVICE_CLIENT_CA", "ca.pem")
+	got, err := Load()
+	if err != nil || !got.AgentRequireMTLS {
+		t.Fatalf("got = %+v, %v", got, err)
+	}
+}

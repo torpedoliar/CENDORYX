@@ -293,3 +293,46 @@ func TestAgentEnrollReadsCSRFromTheNestedDeviceObject(t *testing.T) {
 		t.Fatalf("nested csr_der was ignored: %s", rr.Body.String())
 	}
 }
+
+func TestRenewCredentialIssuesANewCertificate(t *testing.T) {
+	issuer, err := pki.NewIssuerForTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: "dev-1"}}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeDevice{}
+	ag := &fakeAgent{}
+	h := New(Options{Devices: &fakeReader{}, Enrollment: f, Agent: ag, DeviceIssuer: issuer, Now: time.Now})
+	body := `{"csr_der":"` + base64.StdEncoding.EncodeToString(csrDER) + `"}`
+	rr := agentDo(h, http.MethodPost, "/v1/agent/credentials/renew", body, "cred")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var resp renewResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Certificate == "" || resp.ExpiresAt == "" {
+		t.Fatalf("renewal response incomplete: %s", rr.Body.String())
+	}
+	if f.issuedCert == nil {
+		t.Fatal("the renewed certificate never reached the store")
+	}
+	// Bad CSR is a 400, not a 500.
+	if rr := agentDo(h, http.MethodPost, "/v1/agent/credentials/renew", `{"csr_der":"AAAA"}`, "cred"); rr.Code != http.StatusBadRequest {
+		t.Fatalf("invalid csr = %d, want 400", rr.Code)
+	}
+	// No issuer configured: explicit 503.
+	h2 := New(Options{Devices: &fakeReader{}, Enrollment: f, Agent: ag, Now: time.Now})
+	if rr := agentDo(h2, http.MethodPost, "/v1/agent/credentials/renew", body, "cred"); rr.Code != http.StatusNotFound {
+		// The route is not mounted without an issuer; the mux answers 404.
+		t.Fatalf("renew without issuer = %d, want 404 (route not mounted)", rr.Code)
+	}
+}

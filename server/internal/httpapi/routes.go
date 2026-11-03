@@ -108,4 +108,10 @@ func registerAgentRoutes(mux *http.ServeMux, opts Options) {
 	mux.Handle("POST /v1/agent/commands/{id}/ack", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
 		handleAckCommand(w, req, opts, dev)
 	}))
+	// Renewal rotates the client certificate; the current device credential authenticates it.
+	if opts.DeviceIssuer != nil {
+		mux.Handle("POST /v1/agent/credentials/renew", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
+			handleRenewCredential(w, req, opts, dev)
+		}))
+	}
 }

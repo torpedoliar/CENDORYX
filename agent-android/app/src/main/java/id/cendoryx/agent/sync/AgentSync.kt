@@ -12,8 +12,10 @@ import id.cendoryx.agent.BuildConfig
 import id.cendoryx.agent.admin.CendoryxAdminReceiver
 import id.cendoryx.agent.core.AckLedger
 import id.cendoryx.agent.core.AckOutcome
+import id.cendoryx.agent.core.AgentResponse
 import id.cendoryx.agent.core.AgentSession
 import id.cendoryx.agent.core.BackoffPolicy
+import id.cendoryx.agent.core.CredentialRenewal
 import id.cendoryx.agent.core.DeviceFacts
 import id.cendoryx.agent.core.EnrollOutcome
 import id.cendoryx.agent.core.EnrollReport
@@ -108,6 +110,35 @@ object AgentSync {
                     }
                 }
                 Log.i(TAG, "device enrolled; enrollment token discarded")
+            }
+        }
+
+        // Renew the client certificate as it approaches expiry (2/3 of a 30-day life).
+        // A failed renewal is not fatal: the current certificate still authenticates until
+        // its own notAfter, and the next pass tries again.
+        val current = store.state().credential
+        if (current != null && store.clientCertificate() != null &&
+            CredentialRenewal.needsRenewal(store.clientCertificateExpiresAtEpochMs(), System.currentTimeMillis())
+        ) {
+            try {
+                val (pub, priv) = DeviceKeyStore.ensureKey()
+                val csr = android.util.Base64.encodeToString(Pkcs10.build("cendoryx-device", pub, priv), android.util.Base64.NO_WRAP)
+                when (val renewal = api.renew(current.secret, csr)) {
+                    is AgentResponse.Success -> {
+                        store.saveDeviceCertificate(renewal.value.certificatePEM, renewal.value.expiresAtEpochMs)
+                        DeviceKeyStore.installClientCertificate(renewal.value.certificatePEM)
+                        transportFor(store, serverUrl)?.let { rebuilt ->
+                            transport = rebuilt
+                            api = HttpAgentApi(transport, serverUrl, BuildConfig.VERSION_NAME)
+                            engine = buildEngine(api)
+                        }
+                        Log.i(TAG, "client certificate renewed")
+                    }
+                    is AgentResponse.Unauthorized -> session.onUnauthorized("certificate renewal refused (HTTP " + renewal.status + ")")
+                    else -> Log.w(TAG, "certificate renewal deferred; the current certificate still works")
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "certificate renewal failed locally: " + e.javaClass.simpleName)
             }
         }
 

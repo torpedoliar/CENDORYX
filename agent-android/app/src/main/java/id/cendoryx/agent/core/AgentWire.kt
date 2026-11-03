@@ -85,6 +85,7 @@ object AgentWire {
     const val HEARTBEAT_PATH = "/v1/agent/heartbeat"
     const val COMMANDS_PATH = "/v1/agent/commands"
     const val POLICY_PATH = "/v1/agent/policy"
+    const val RENEW_PATH = "/v1/agent/credentials/renew"
     const val ENROLL_PATH = EnrollmentRequestBuilder.ENROLL_PATH
     const val DEFAULT_COMMAND_LIMIT = 5
     const val MAX_COMMAND_LIMIT = 50
@@ -190,6 +191,32 @@ object AgentWire {
         headers = headers(credential, userAgent),
         body = "",
     )
+
+    fun renew(serverUrl: String, credential: String, csrDerBase64: String, userAgent: String): HttpRequest = HttpRequest(
+        method = "POST",
+        url = serverUrl + RENEW_PATH,
+        headers = headers(credential, userAgent),
+        body = Json.encode(linkedMapOf<String, Any?>("csr_der" to csrDerBase64)),
+    )
+
+    /** The renewed certificate plus its expiry, as returned by POST /v1/agent/credentials/renew. */
+    data class ClientCertificateGrant(val certificatePEM: String, val expiresAtEpochMs: Long?) {
+        override fun toString(): String = "ClientCertificateGrant(cert=<hidden>, expiresAt=$expiresAtEpochMs)"
+    }
+
+    fun interpretRenew(response: HttpResponse): AgentResponse<ClientCertificateGrant> = when (response.status) {
+        in 200..299 -> try {
+            val obj = Json.parseObject(response.body)
+            val pem = obj["certificate"] as? String
+            if (pem.isNullOrBlank()) throw JsonException("missing certificate")
+            AgentResponse.Success(ClientCertificateGrant(pem, parseTimestampMs(obj["expires_at"] as? String)))
+        } catch (e: JsonException) {
+            AgentResponse.Rejected(response.status, "malformed renewal: " + (e.message ?: "invalid JSON"))
+        }
+        401, 403 -> AgentResponse.Unauthorized(response.status)
+        408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
+        else -> AgentResponse.Rejected(response.status, "HTTP " + response.status)
+    }
 
     fun interpretPolicy(response: HttpResponse): AgentResponse<PublishedAgentPolicy?> = when (response.status) {
         204 -> AgentResponse.Success(null)

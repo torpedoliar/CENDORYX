@@ -16,7 +16,10 @@ import (
 
 // fakeDevice is an EnrollmentStore whose credential always resolves, so the agent handlers
 // can be exercised without a database.
-type fakeDevice struct{ err error }
+type fakeDevice struct {
+	err        error
+	issuedCert *store.DeviceCertificate
+}
 
 func (f *fakeDevice) AuthenticateDevice(context.Context, string, time.Time) (store.EnrolledDevice, error) {
 	if f.err != nil {
@@ -30,7 +33,8 @@ func (f *fakeDevice) AuthenticateDeviceByCert(context.Context, []byte, time.Time
 	}
 	return store.EnrolledDevice{DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1"}, nil
 }
-func (f *fakeDevice) IssueDeviceCertificate(context.Context, string, string, store.DeviceCertificate, time.Time) error {
+func (f *fakeDevice) IssueDeviceCertificate(_ context.Context, _, _ string, cert store.DeviceCertificate, _ time.Time) error {
+	f.issuedCert = &cert
 	return f.err
 }
 
@@ -260,5 +264,22 @@ func TestDeviceCertDER(t *testing.T) {
 	req := &http.Request{TLS: &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}}
 	if got := deviceCertDER(req); len(got) != 3 {
 		t.Fatalf("cert DER = %v", got)
+	}
+}
+
+// With the bearer path retired, a device endpoint must refuse a bearer token and accept
+// only a verified client certificate (ADR 0032 §5).
+func TestRequireDeviceRetiresTheBearerPath(t *testing.T) {
+	h := New(Options{Enrollment: &fakeDevice{}, Agent: &fakeAgent{}, RequireAgentCert: true, Now: time.Now})
+	rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", `{}`, "a-live-bearer")
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("bearer with RequireAgentCert = %d, want 401", rr.Code)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/v1/agent/heartbeat", strings.NewReader(`{}`))
+	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{{Raw: []byte("cert")}}}
+	rr2 := httptest.NewRecorder()
+	h.ServeHTTP(rr2, req)
+	if rr2.Code != http.StatusOK {
+		t.Fatalf("client cert with RequireAgentCert = %d, want 200", rr2.Code)
 	}
 }

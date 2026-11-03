@@ -73,6 +73,9 @@ type Options struct {
 	// DeviceIssuer signs mTLS client certificates when an enrollment arrives with a CSR
 	// (ADR 0032 §3). Nil until a Device Issuing CA is configured.
 	DeviceIssuer *pki.Issuer
+	// RequireAgentCert makes every device endpoint (enrollment stays token-based) refuse a
+	// bearer credential: mTLS is the identity and the bearer path is retired.
+	RequireAgentCert bool
 }
 
 type statusResponse struct {
