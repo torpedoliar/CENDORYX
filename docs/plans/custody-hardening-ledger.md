@@ -22,7 +22,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | 13 | Alert: sanitasi employee ID; dedup open 1 jam; i18n tipe alert | 3 | selesai (CI pending) | (Turn 13) | lihat Log turn 13 |
 | 14 | Perbaikan kecil (UUID logoutPayload, commit(), page token, 501 mati, dll.) | 3 | selesai (CI pending) | 630a6f6 | lihat Log turn 14 |
 | 15 | Test hardening (route gate, tenant isolasi, RBAC positif, clientEventId) | 3 | selesai (CI pending) | (Turn 15) | lihat Log turn 15 |
-| 16 | Wave 4: **16B Usage report API + CSV** (dipilih; 16A tidak diambil — maks 2, satu cukup) | 4 | selesai (CI pending) | 81dfa95 | lihat Log turn 16 |
+| 16 | Wave 4: **16A Operator CRUD** + **16B Usage report API + CSV** (keduanya) | 4 | 16B selesai; **16A selesai (CI pending)** | 81dfa95 / (Turn 17) | lihat Log turn 16–17 |
 
 ## Temuan audit (P0/P1/P2/P3)
 
@@ -290,12 +290,32 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
   terbuka "so far"), web typecheck+build.
 - Status: **selesai**. Commit: `81dfa95` feat(reports); ledger `7853ff2`.
 
-## Status akhir (2026-11-05)
+### Turn 17 — Wave 4: Operator CRUD (Task 16A)
+
+- Audit turn 16: CI `41883207660` hijau. Temuan baru: tidak ada.
+- Implementasi:
+  - Store (`store/operator.go`): `ListOperators` (paged, tanpa pin_verifier),
+    `CreateOperator`/`UpdateOperator`/`DeleteOperator` — semua menulis `operator.create`
+    /`operator.update`/`operator.delete` di transaksi yang sama; employee_id insert-once
+    (perubahan id = deactivate-and-create); delete dengan FK RESTRICT → `ErrOperatorInUse`.
+  - HTTP (`httpapi/operators.go`): 4 verb di balik `people.manage`, tulisan lewat origin
+    guard, `DisallowUnknownFields` (typo = 400, `pin_verifier` ditolak), 400/404/409.
+  - Grant (app-role.sql): INSERT/UPDATE level-kolom tanpa `pin_verifier`, DELETE tabel;
+    konvergen via REVOKE.
+  - Web: panel live di OperatorsPage (daftar + form tambah + site selector live) hanya
+    untuk role people.manage; `ops.live.*` i18n EN/ID.
+- Test: matriks 5 peran (200/201 vs 403), validasi (site UUID, employee 1–64, name 1–128,
+  field tak dikenal 400), pemetaan error 404/409 (HTTP); CRUD penuh + baris audit +
+  duplikat + FK in-use + isolasi tenant + probe pin_verifier 42501 (PG).
+- Verifikasi: gofmt/vet hijau, 9 paket ok, integration ok, web typecheck+build ok.
+- Status: **selesai** menunggu CI. Commit: (Turn 17).
+
+## Status akhir (2026-11-05) — diperbarui Turn 17
 
 - **Semua Wave 1–3 selesai** (task 1–15) dan **Wave 4 task 16B selesai** (usage report + CSV;
   16A tidak diambil — aturan maksimal dua, satu cukup untuk kriteria berhenti).
-- CI head `174f6f4`: run `41882238089` **success** (mencakup seluruh 33 commit sejak
-  `9ac9503`, termasuk usage report dan perbaikan flake web-e2e).
+- CI head `174f6f4`: run `41882238089` **success**; run berikutnya juga hijau hingga
+  Turn 16. Turn 17 (16A) menunggu run-nya.
 - Verifikasi lokal terakhir di HEAD: gofmt/vet bersih, 9 paket Go test ok, integration
   store+httpapi ok, Android testDebugUnitTest/assembleDebug/lintDebug exit 0, web
   typecheck+build ok.
@@ -304,7 +324,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 - Keputusan produk tercatat: open-questions.md #14 (bucket UTC untuk laporan usage);
   penamaan alert `shift.not_shared_mode` dipertahankan (log turn 13).
 - **GOAL SELESAI** menurut kriteria berhenti: Wave 1–3 hijau + audit bersih + Wave 4
-  minimal satu item.
+  dua-duanya (16A dan 16B, melebihi "minimal satu").
 
 ### Temuan CI antar-turn
 
