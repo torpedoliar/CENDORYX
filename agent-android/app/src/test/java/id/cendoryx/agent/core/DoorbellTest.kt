@@ -101,10 +101,14 @@ class DoorbellTest {
         assertEquals(1, box.size())
     }
 
-    /** Breaks the cipher contract on purpose: encryption is unavailable. */
+    /**
+     * Breaks the cipher contract on purpose: encryption is unavailable (like a Keystore
+     * failure). Decrypt mirrors the real cipher — an unreadable line reads as nothing —
+     * so the tests exercise the WRITE path, not the read path.
+     */
     private class ThrowingCipher : EventOutbox.OutboxCipher {
         override fun encrypt(plain: String): String = throw java.security.GeneralSecurityException("keystore unavailable")
-        override fun decrypt(stored: String): String = throw java.security.GeneralSecurityException("unreadable")
+        override fun decrypt(stored: String): String = ""
     }
 
     /** Breaks the cipher contract by returning an empty ciphertext instead of throwing. */
@@ -298,5 +302,22 @@ class DoorbellTest {
         val garbage = AgentWire.interpretHeartbeat(HttpResponse(200, "not json"))
         assertEquals(null, (garbage as AgentResponse.Success).value.deviceMode)
         assertTrue(AgentWire.interpretHeartbeat(HttpResponse(401, "{}")) is AgentResponse.Unauthorized)
+    }
+    @Test fun aFailedAppendConsumesItsSequenceAndTheNextAppendDoesNotReuseIt() {
+        val now = System.currentTimeMillis()
+        val box = outbox()
+        val a = box.append(ShiftEvents.LOGIN, mapOf("operator" to "E-1042"), now)
+        // The failing cipher burns the sequence it allocated: the counter advanced before
+        // the write was refused (a crash may leave a harmless gap, never a reuse — a reused
+        // sequence would make the server answer RETRY out_of_order forever).
+        val hardened = EventOutbox(java.io.File(tmp.root, "outbox.jsonl"), cipher = ThrowingCipher())
+        try {
+            hardened.append("agent_lifecycle", mapOf("event" to "started"), now + 1)
+            throw AssertionError("the failing cipher must fail the append")
+        } catch (expected: java.security.GeneralSecurityException) {
+            // the append failed loudly, as required
+        }
+        val b = outbox().append("agent_lifecycle", mapOf("event" to "started"), now + 2)
+        assertEquals(a.sequence + 2, b.sequence)
     }
 }

@@ -139,3 +139,31 @@ func TestCustodyRouteAbsentWithoutCustodyReader(t *testing.T) {
 		t.Fatalf("status = %d, want 404 when the store has no custody reader", rr.Code)
 	}
 }
+
+// The full custody route role matrix (ADR 0046): owner/admin/operator_manager hold
+// custody.read and read; viewer/helpdesk hold only devices.read and are refused at the
+// route before any store call.
+func TestListCustodySessionsRoleMatrix(t *testing.T) {
+	started := time.Date(2026, 11, 4, 1, 30, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		role string
+		want int
+	}{{"owner", http.StatusOK}, {"admin", http.StatusOK}, {"operator_manager", http.StatusOK},
+		{"helpdesk", http.StatusForbidden}, {"viewer", http.StatusForbidden}} {
+		t.Run(tc.role, func(t *testing.T) {
+			cr := &custodyReader{fakeReader: &fakeReader{}, page: store.CustodyPage{Sessions: []store.ShiftSession{{
+				ID: "00000000-0000-0000-0000-000000000401", DeviceID: "00000000-0000-0000-0000-0000000000aa",
+				DeviceName: "TC5200123", SiteID: "00000000-0000-0000-0000-000000000021", SiteTimeZone: "Asia/Jakarta",
+				OperatorEmployeeID: "EMP-001", OperatorName: "Operator One", StartedAt: started,
+			}}}}
+			h, cookies := custodyServer(t, cr, tc.role)
+			req := httptest.NewRequest("GET", "/v1/custody/sessions", nil)
+			req.AddCookie(cookies[0])
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, req)
+			if rr.Code != tc.want {
+				t.Fatalf("%s status=%d want=%d body=%s", tc.role, rr.Code, tc.want, rr.Body.String())
+			}
+		})
+	}
+}

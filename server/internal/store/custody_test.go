@@ -214,6 +214,13 @@ func TestListShiftSessions(t *testing.T) {
 	if err != nil || len(isolated.Sessions) != 0 {
 		t.Fatalf("tenant isolation: %+v err=%v", isolated, err)
 	}
+	// Isolation without an explicit predicate on the filtered value: naming tenantA's
+	// DEVICE under tenantB's session context returns nothing — RLS decides what is
+	// visible, the filter only narrows within it.
+	foreign, err := pApp.ListShiftSessions(ctx, tenantB, CustodyFilter{DeviceID: deviceID}, 10, "")
+	if err != nil || len(foreign.Sessions) != 0 {
+		t.Fatalf("foreign device filter leaked tenantA rows: %+v err=%v", foreign, err)
+	}
 	if _, err := pApp.ListShiftSessions(ctx, "not-a-uuid", CustodyFilter{}, 10, ""); !errors.Is(err, ErrInvalidTenant) {
 		t.Fatalf("invalid tenant: %v", err)
 	}
