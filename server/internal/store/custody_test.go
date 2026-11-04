@@ -5,9 +5,59 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
+
+// Migration 0022 promises the tenant-wide keyset index for the custody history page and
+// its partial twin for the ActiveOnly filter. A missing index fails this test, not only
+// production dashboards (mirrors the least-privilege tests' "prove it exists" style).
+func TestCustodyHistoryIndexesExist(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("CENDORYX_TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	p, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer p.Close()
+
+	definitions := map[string]string{}
+	rows, err := p.pool.Query(ctx, `SELECT indexname, indexdef FROM pg_indexes
+		WHERE tablename = 'shift_session' AND indexname IN ('shift_session_history_tenant', 'shift_session_active_tenant')`)
+	if err != nil {
+		t.Fatalf("read indexes (is migration 0022 applied?): %v", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, def string
+		if err := rows.Scan(&name, &def); err != nil {
+			t.Fatalf("scan index: %v", err)
+		}
+		definitions[name] = def
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("read indexes: %v", err)
+	}
+	for _, name := range []string{"shift_session_history_tenant", "shift_session_active_tenant"} {
+		def, ok := definitions[name]
+		if !ok {
+			t.Fatalf("index %s missing (is migration 0022 applied?)", name)
+		}
+		for _, want := range []string{"tenant_id", "started_at DESC", "id DESC"} {
+			if !strings.Contains(def, want) {
+				t.Fatalf("index %s = %s, missing %q", name, def, want)
+			}
+		}
+	}
+	if !strings.Contains(definitions["shift_session_active_tenant"], "ended_at IS NULL") {
+		t.Fatalf("active index is not partial: %s", definitions["shift_session_active_tenant"])
+	}
+}
 
 // Live custody history (ADR 0009): ListShiftSessions reads shift_session newest-first
 // inside the tenant scope, with device/employee/active filters and token paging.

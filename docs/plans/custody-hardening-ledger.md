@@ -10,7 +10,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | 1 | Redaksi `current_shift` berbasis `custody.read` + `holder_present` selalu ada | 1 | **selesai (CI pending)** | 2afce7a | lihat Log turn 1 |
 | 2 | Outbox gagal keras saat enkripsi gagal; rollback marker; StatusActivity error + guard | 1 | **selesai (CI pending)** | (Turn 2) | lihat Log turn 2 |
 | 3 | Recovery `out_of_order` dengan watermark server (`renumberAfter`) | 1 | **selesai (CI pending)** | (Turn 3) | lihat Log turn 3 |
-| 4 | Migrasi index custody: (tenant_id, started_at DESC, id DESC) + partial active | 2 | open | — | — |
+| 4 | Migrasi index custody: (tenant_id, started_at DESC, id DESC) + partial active | 2 | selesai (CI pending) | (Turn 4) | lihat Log turn 4 |
 | 5 | Grant column-level: shift_session, alert, operator tanpa pin_verifier + test penolakan | 2 | open | — | — |
 | 6 | Batas 72 jam sesi aktif → close_reason `late_offline` | 2 | open | — | — |
 | 7 | Snapshot operator_employee_id + operator_name pada shift_session + backfill | 2 | open | — | — |
@@ -109,4 +109,20 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
   typecheck+build hijau.
 - P3 (dicatat): logout untuk login yang hilang permanen tetap RETRY `login_missing` tiap
   pass (perilaku lama, tidak diparahkan renumber); ditangani lintas task 6/13 Wave 2–3.
-- Status: **selesai** menunggu CI. Commit: `b3da62c` feat(custody).
+- Status: **selesai** menunggu CI. Commit: `b3da62c` feat(custody); ledger `8089dff`;
+  CI run `41870076709` success.
+
+### Turn 4 — Index custody tenant-wide + partial active (Task 4, Wave 2)
+
+- Audit turn 3: CI hijau; jalur throw `renumberAfter` tertangkap di
+  `AgentSyncWorker.doWork` (catch Throwable → retry WorkManager) — bukan regression;
+  biaya O(file) renumber hanya pada jalur refusal. Temuan baru: tidak ada.
+- Perubahan: migrasi `0022_custody_indexes.sql` — `shift_session_history_tenant
+  (tenant_id, started_at DESC, id DESC)` + `shift_session_active_tenant` partial
+  `WHERE ended_at IS NULL` (query keyset ADR 0046 tanpa filter device/operator sebelumnya
+  tidak punya index penutup). Tanpa grant baru (maintenance index otomatis).
+- Test: `TestCustodyHistoryIndexesExist` (pg_indexes; gagal tanpa migrasi — dibuktikan
+  dengan DROP INDEX → FAIL, re-apply → PASS; asersi diperkuat karena pg memformat
+  `WHERE (ended_at IS NULL)`). init-test-db.ps1 dijalankan ulang (DB test segar).
+- Verifikasi: gofmt/vet hijau, go test semua ok (9 paket), integration store+httpapi ok.
+- Status: **selesai** menunggu CI. Commit: (Turn 4).
