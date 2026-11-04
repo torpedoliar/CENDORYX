@@ -11,7 +11,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | 2 | Outbox gagal keras saat enkripsi gagal; rollback marker; StatusActivity error + guard | 1 | **selesai (CI pending)** | (Turn 2) | lihat Log turn 2 |
 | 3 | Recovery `out_of_order` dengan watermark server (`renumberAfter`) | 1 | **selesai (CI pending)** | (Turn 3) | lihat Log turn 3 |
 | 4 | Migrasi index custody: (tenant_id, started_at DESC, id DESC) + partial active | 2 | selesai (CI pending) | (Turn 4) | lihat Log turn 4 |
-| 5 | Grant column-level: shift_session, alert, operator tanpa pin_verifier + test penolakan | 2 | open | — | — |
+| 5 | Grant column-level: shift_session, alert, operator tanpa pin_verifier + test penolakan | 2 | selesai (CI pending) | a2ccf6d | lihat Log turn 5 |
 | 6 | Batas 72 jam sesi aktif → close_reason `late_offline` | 2 | open | — | — |
 | 7 | Snapshot operator_employee_id + operator_name pada shift_session + backfill | 2 | open | — | — |
 | 8 | Tutup sesi terbuka saat re_enroll / wiped | 2 | open | — | — |
@@ -125,4 +125,21 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
   dengan DROP INDEX → FAIL, re-apply → PASS; asersi diperkuat karena pg memformat
   `WHERE (ended_at IS NULL)`). init-test-db.ps1 dijalankan ulang (DB test segar).
 - Verifikasi: gofmt/vet hijau, go test semua ok (9 paket), integration store+httpapi ok.
-- Status: **selesai** menunggu CI. Commit: (Turn 4).
+- Status: **selesai**. Commit: `508c355` perf(custody); CI run `41871112318` success.
+
+### Turn 5 — Grant column-level custody (Task 5, Wave 2)
+
+- Audit turn 4: CI hijau; migrasi 0022 terbukti merah/hijau lewat DROP INDEX.
+- Perubahan (`server/dev/app-role.sql`, bentuk least-privilege yang juga dipakai produksi):
+  - `shift_session`: UPDATE level-tabel → level-kolom `(ended_at, close_reason)`; SELECT/INSERT
+    tetap (sejarah & pembukaan sesi).
+  - `alert`: UPDATE level-tabel → level-kolom `(status, acknowledged_at, resolved_at)`.
+  - `operator`: SELECT level-tabel → level-kolom tanpa `pin_verifier` (pipeline hanya
+    membaca id/site/employee/name/active).
+  - REVOKE eksplisit sebelum GRANT agar re-run file konvergen.
+- Test: `TestLeastPrivilegeCustodyGrants` — MERAH sebelum perubahan (bukti:
+  `read pin_verifier: runtime role must not be allowed`), HIJAU sesudah; 3 penolakan
+  (42501) + 2 jalur sah via `withTenantWrite`; seluruh `TestShiftEvents` lolos dengan
+  grant sempit (kode produksi cocok).
+- Verifikasi: gofmt/vet hijau, seluruh go test ok (9 paket), integration ok.
+- Status: **selesai** menunggu CI. Commit: `a2ccf6d` fix(security).
