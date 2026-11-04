@@ -13,7 +13,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | 4 | Migrasi index custody: (tenant_id, started_at DESC, id DESC) + partial active | 2 | selesai (CI pending) | (Turn 4) | lihat Log turn 4 |
 | 5 | Grant column-level: shift_session, alert, operator tanpa pin_verifier + test penolakan | 2 | selesai (CI pending) | a2ccf6d | lihat Log turn 5 |
 | 6 | Batas 72 jam sesi aktif → close_reason `late_offline` | 2 | selesai (CI pending) | 5962fc6 | lihat Log turn 6 |
-| 7 | Snapshot operator_employee_id + operator_name pada shift_session + backfill | 2 | open | — | — |
+| 7 | Snapshot operator_employee_id + operator_name pada shift_session + backfill | 2 | selesai (CI pending) | ebe1889 | lihat Log turn 7 |
 | 8 | Tutup sesi terbuka saat re_enroll / wiped | 2 | open | — | — |
 | 9 | Tolak batch event sequence tidak monoton (400) | 2 | open | — | — |
 | 10 | device_mode pada heartbeat response; Check In hanya pada shared_login | 3 | open | — | — |
@@ -159,4 +159,20 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
   = started_at+72h; sesi 1 jam & histori tertutup tidak disentuh (fixt ure 3 perangkat +
   2 operator karena index unik parsial per perangkat & per operator).
 - Verifikasi: gofmt/vet hijau, 9 paket go test ok, integration ok, web typecheck+build ok.
-- Status: **selesai** menunggu CI. Commit: `5962fc6` feat(custody).
+- Status: **selesai**. Commit: `5962fc6` feat(custody); ledger `f461a8c`; CI run `41873150613` success.
+
+### Turn 7 — Snapshot identitas operator (Task 7, Wave 2)
+
+- Audit turn 6: CI hijau; sweep test mengunci ended_at tepat; tidak ada regression.
+- Perubahan:
+  - Migrasi `0023_shift_session_snapshot.sql`: kolom `operator_employee_id`/`operator_name`,
+    backfill dari operator, lalu NOT NULL (FK menjamin tak ada baris NULL).
+  - Jalur login (`processShiftEvent`) menulis snapshot saat pembukaan; `ListShiftSessions`
+    dan `GetDevice` membaca snapshot dan membuang join operator (employee filter membaca
+    snapshot).
+- Test: asersi rename di `TestListShiftSessions` (nama + employee id lama tetap; filter
+  snapshot tetap cocok); semua fixture test diperbarui dengan kolom snapshot;
+  `TestShiftEvents` (jalur upload nyata) membuktikan snapshot ditulis — INSERT tanpa
+  snapshot akan gagal NOT NULL.
+- Verifikasi: gofmt/vet hijau, 9 paket ok, integration ok (init-test-db diulang).
+- Status: **selesai** menunggu CI. Commit: `ebe1889` feat(custody).
