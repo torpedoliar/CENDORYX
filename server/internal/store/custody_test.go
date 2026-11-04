@@ -398,3 +398,142 @@ func TestLeastPrivilegeCustodyGrants(t *testing.T) {
 		t.Fatalf("allowed custody writes: %v", err)
 	}
 }
+
+// A device that goes offline mid-shift leaves a session no logout will ever close. After
+// ShiftSessionMaxOpenHours the sweeper closes it as late_offline, with ended_at capped at
+// started_at + the limit (the real end is unknown; the close_reason says so). Fresh open
+// sessions and closed history are never touched. Each open session sits on its own device
+// and its own operator: the partial unique indexes of 0001 allow exactly one of each.
+func TestSweepStaleShiftSessions(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	suffix := time.Now().UnixNano()
+	now := time.Now().UTC()
+	var siteID, groupID string
+	deviceIDs := make([]string, 0, 3)
+	operatorIDs := make([]string, 0, 2)
+	bg := context.Background()
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO site (id, tenant_id, name, time_zone)
+		VALUES (gen_random_uuid(), $1, $2, 'Asia/Jakarta') RETURNING id::text`,
+		tenantA, fmt.Sprintf("Sweep site %d", suffix)).Scan(&siteID); err != nil {
+		t.Fatalf("site: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device_group (id, tenant_id, site_id, name, device_mode)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'shared_login') RETURNING id::text`,
+		tenantA, siteID, fmt.Sprintf("Sweep group %d", suffix)).Scan(&groupID); err != nil {
+		t.Fatalf("group: %v", err)
+	}
+	insertDevice := func(tag string) string {
+		var id string
+		if err := pMig.pool.QueryRow(bg, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number)
+			VALUES (gen_random_uuid(), $1, $2, $3, 'android', $4) RETURNING id::text`,
+			tenantA, siteID, groupID, fmt.Sprintf("%s-%d", tag, suffix)).Scan(&id); err != nil {
+			t.Fatalf("device %s: %v", tag, err)
+		}
+		deviceIDs = append(deviceIDs, id)
+		return id
+	}
+	insertOperator := func(tag string) string {
+		var id string
+		if err := pMig.pool.QueryRow(bg, `INSERT INTO operator (id, tenant_id, site_id, employee_id, name)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4) RETURNING id::text`,
+			tenantA, siteID, fmt.Sprintf("%s-%d", tag, suffix), "Sweep Tester").Scan(&id); err != nil {
+			t.Fatalf("operator %s: %v", tag, err)
+		}
+		operatorIDs = append(operatorIDs, id)
+		return id
+	}
+	// Inserts one session and returns its id; startedAt is microsecond-truncated so the
+	// capped end (started_at + 72h) can be asserted exactly.
+	insertSession := func(devID, opID string, started time.Time, ended *time.Time, reason *string) (string, time.Time) {
+		started = started.Truncate(time.Microsecond)
+		var id string
+		if ended == nil {
+			if err := pMig.pool.QueryRow(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at)
+				VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), $5) RETURNING id::text`,
+				tenantA, siteID, devID, opID, started).Scan(&id); err != nil {
+				t.Fatalf("open session: %v", err)
+			}
+		} else {
+			if err := pMig.pool.QueryRow(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, ended_at, close_reason)
+				VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), $5, $6, $7) RETURNING id::text`,
+				tenantA, siteID, devID, opID, started, ended, reason).Scan(&id); err != nil {
+				t.Fatalf("closed session: %v", err)
+			}
+		}
+		return id, started
+	}
+
+	staleDev := insertDevice("SWEEPDEV1")
+	freshDev := insertDevice("SWEEPDEV2")
+	historyDev := insertDevice("SWEEPDEV3")
+	staleOp := insertOperator("SWEEPOP1")
+	freshOp := insertOperator("SWEEPOP2")
+	staleID, staleStart := insertSession(staleDev, staleOp, now.Add(-100*time.Hour), nil, nil)
+	freshID, _ := insertSession(freshDev, freshOp, now.Add(-1*time.Hour), nil, nil)
+	closedStart := now.Add(-200 * time.Hour).Truncate(time.Microsecond)
+	closedEnd := closedStart.Add(time.Hour)
+	logout := "logout"
+	historyID, _ := insertSession(historyDev, staleOp, closedStart, &closedEnd, &logout)
+	defer func() {
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id = ANY($1::uuid[])", deviceIDs)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE id = ANY($1::uuid[])", operatorIDs)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE id = ANY($1::uuid[])", deviceIDs)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_group WHERE id = $1", groupID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM site WHERE id = $1", siteID)
+	}()
+
+	n, err := pApp.SweepStaleShiftSessions(ctx, tenantA, now, 100)
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("sweep closed %d sessions, want 1", n)
+	}
+	var endedAt time.Time
+	var reason string
+	if err := pMig.pool.QueryRow(bg, `SELECT ended_at, close_reason FROM shift_session WHERE id = $1::uuid`, staleID).
+		Scan(&endedAt, &reason); err != nil {
+		t.Fatalf("read stale: %v", err)
+	}
+	if reason != "late_offline" {
+		t.Fatalf("close_reason = %q, want late_offline", reason)
+	}
+	if want := staleStart.Add(ShiftSessionMaxOpenHours * time.Hour); !endedAt.Equal(want) {
+		t.Fatalf("ended_at = %v, want capped at started_at+72h = %v", endedAt, want)
+	}
+	// A fresh open session stays open; a closed history row keeps its own end and reason.
+	var stillOpen int
+	if err := pMig.pool.QueryRow(bg, `SELECT count(*) FROM shift_session WHERE id = $1::uuid AND ended_at IS NULL`, freshID).Scan(&stillOpen); err != nil {
+		t.Fatalf("read fresh: %v", err)
+	}
+	if stillOpen != 1 {
+		t.Fatal("the fresh open session must not be closed")
+	}
+	var gotEnded time.Time
+	var gotReason string
+	if err := pMig.pool.QueryRow(bg, `SELECT ended_at, close_reason FROM shift_session WHERE id = $1::uuid`, historyID).
+		Scan(&gotEnded, &gotReason); err != nil {
+		t.Fatalf("read history: %v", err)
+	}
+	if !gotEnded.Equal(closedEnd) || gotReason != "logout" {
+		t.Fatalf("history row changed: %v %q", gotEnded, gotReason)
+	}
+}

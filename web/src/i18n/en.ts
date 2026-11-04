@@ -740,7 +740,8 @@ export const en = {
     "closeReason": {
       "logout": "Ended shift",
       "replaced": "Replaced on this device",
-      "replaced_on_other_device": "Replaced on another device"
+      "replaced_on_other_device": "Replaced on another device",
+      "late_offline": "Closed automatically — device offline too long"
     }
   },
   "kiosk": {

@@ -743,7 +743,8 @@ export const id: Shape<typeof en> = {
     "closeReason": {
       "logout": "Shift diakhiri",
       "replaced": "Digantikan di perangkat ini",
-      "replaced_on_other_device": "Digantikan di perangkat lain"
+      "replaced_on_other_device": "Digantikan di perangkat lain",
+      "late_offline": "Ditutup otomatis — perangkat terlalu lama luring"
     }
   },
   "kiosk": {

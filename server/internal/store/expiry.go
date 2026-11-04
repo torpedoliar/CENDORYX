@@ -229,6 +229,47 @@ const nonceRetention = 24 * time.Hour
 // bounded storage.
 const EventRetentionDays = 90
 
+// ShiftSessionMaxOpenHours caps how long a shift_session may stay open. A device that goes
+// offline mid-shift leaves a session no logout will ever close; left alone, the custody
+// history would report an operator holding a device for weeks. After the limit the sweeper
+// closes it as late_offline.
+const ShiftSessionMaxOpenHours = 72
+
+// SweepStaleShiftSessions closes one tenant's shift sessions that have been open past
+// ShiftSessionMaxOpenHours, bounded per call like the other sweeps. ended_at is set to
+// started_at plus the limit — not to the sweep time — because the real end is unknown:
+// a capped duration plus the late_offline close_reason is honest about that, and the value
+// stays deterministic if a sweep ever re-runs. It runs inside the tenant's RLS scope and
+// only writes the columns the runtime role holds (ended_at, close_reason).
+func (p *PG) SweepStaleShiftSessions(ctx context.Context, tenantID string, now time.Time, limit int) (int, error) {
+	if !ids.IsUUID(tenantID) {
+		return 0, ErrInvalidTenant
+	}
+	if limit < 1 {
+		limit = 5000
+	}
+	closed := 0
+	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE shift_session
+			   SET ended_at = started_at + make_interval(hours => $2),
+			       close_reason = 'late_offline'
+			 WHERE id IN (
+			   SELECT id FROM shift_session
+			    WHERE tenant_id = $1::uuid
+			      AND ended_at IS NULL
+			      AND started_at < $3
+			    ORDER BY started_at
+			    LIMIT $4)`,
+			ids.Normalize(tenantID), ShiftSessionMaxOpenHours, now.UTC().Add(-time.Duration(ShiftSessionMaxOpenHours)*time.Hour), limit)
+		if err != nil {
+			return fmt.Errorf("close stale shift sessions: %w", err)
+		}
+		closed = int(tag.RowsAffected())
+		return nil
+	})
+	return closed, err
+}
+
 // SweepEvents deletes one tenant's telemetry older than cutoff, bounded per call so a large
 // backlog is drained over several sweeps instead of one huge transaction. It runs inside the
 // tenant's RLS scope: the DELETE only ever sees that tenant's rows.
@@ -292,9 +333,11 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 		sweepCtx, cancel := context.WithTimeout(ctx, expirySweepTimeout)
 		n, err := p.SweepExpired(sweepCtx, time.Now())
 		enrollN, deviceN, nonceErr := p.SweepNonces(sweepCtx, time.Now())
-		// Event telemetry retention, per tenant, bounded per sweep.
+		// Event telemetry retention, per tenant, bounded per sweep. The same tenant walk
+		// closes shift sessions left open past the custody limit (late_offline).
 		eventCutoff := time.Now().UTC().Add(-time.Duration(EventRetentionDays) * 24 * time.Hour)
 		eventsDeleted := 0
+		staleShifts := 0
 		for _, tenantID := range p.tenantIDsForSweep(sweepCtx) {
 			n, err := p.SweepEvents(sweepCtx, tenantID, eventCutoff, 5000)
 			if err != nil {
@@ -302,6 +345,12 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 				break
 			}
 			eventsDeleted += n
+			m, err := p.SweepStaleShiftSessions(sweepCtx, tenantID, time.Now(), 5000)
+			if err != nil {
+				nonceErr = errors.Join(nonceErr, err)
+				continue
+			}
+			staleShifts += m
 		}
 		cancel()
 		if err != nil {
@@ -317,6 +366,9 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 		}
 		if eventsDeleted > 0 {
 			slog.Info("dropped expired events", "count", eventsDeleted)
+		}
+		if staleShifts > 0 {
+			slog.Info("closed stale shift sessions as late_offline", "count", staleShifts)
 		}
 		select {
 		case <-ctx.Done():
