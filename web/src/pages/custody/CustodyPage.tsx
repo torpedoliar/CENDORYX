@@ -370,10 +370,21 @@ function SessionTable({ rows }: { rows: Row[] }) {
 }
 
 /* ── 0. Live custody: real shift sessions from /v1/custody/sessions ──── */
+
+/**
+ * The roles the server grants custody.read (server/internal/auth/rbac.go, ADR 0046). The
+ * server is the enforcement boundary — this only decides whether the panel renders at all.
+ */
+const CUSTODY_READ_ROLES = new Set(['owner', 'admin', 'operator_manager'])
+
 function LiveCustodyPanel() {
   const { t } = useTranslation()
-  const { mode } = useSession()
+  const { mode, admin } = useSession()
   const base = useMemo(resolveApiBase, [])
+  // Operator identity is PII (ADR 0046): the live panel is hidden outside an authenticated
+  // API session whose role holds custody.read, and in demo mode there is no session to
+  // prove anything — the sample tools below stay clearly labelled as sample data.
+  const canReadCustody = mode === 'api' && admin != null && CUSTODY_READ_ROLES.has(admin.role)
   const credentials: RequestCredentials = mode === 'api' ? 'include' : 'omit'
   const [deviceId, setDeviceId] = useState('')
   const [employeeId, setEmployeeId] = useState('')
@@ -423,12 +434,14 @@ function LiveCustodyPanel() {
   }, [base, credentials, applied])
 
   // Mount and every applied-filter change run a fresh full fetch (dropping stale rows from
-  // the previous filter). The cleanup aborts whatever is still in flight.
+  // the previous filter). The cleanup aborts whatever is still in flight. A hidden panel
+  // (demo, or a role without custody.read) must not fetch operator PII at all.
   useEffect(() => {
+    if (!base || !canReadCustody) return
     void run('', true)
     return () => abortRef.current?.abort()
-  }, [run])
-  if (!base) return null
+  }, [run, base, canReadCustody])
+  if (!base || !canReadCustody) return null
   return (
     <Card className="overflow-hidden">
       <div className="p-5">

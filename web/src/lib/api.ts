@@ -130,6 +130,13 @@ export type ApiCustodyPage = {
 }
 
 /** Live custody history (ADR 0009): shift sessions, newest first. */
+/**
+ * Custody is operator PII behind a slower history query: one request may take a moment,
+ * but a hung dashboard is worse than a late one — every custody fetch gets a hard 6 s
+ * deadline, composed with the caller's own abort signal if it has one.
+ */
+const CUSTODY_TIMEOUT_MS = 6_000
+
 export async function fetchCustodySessions(
   base: string,
   opts: {
@@ -148,11 +155,21 @@ export async function fetchCustodySessions(
   if (opts.deviceId) q.set("device_id", opts.deviceId)
   if (opts.employeeId) q.set("employee_id", opts.employeeId)
   if (opts.activeOnly) q.set("active", "true")
-  const res = await fetch(base + "/v1/custody/sessions" + (q.toString() ? "?" + q.toString() : ""), {
-    signal: opts.signal,
-    credentials: opts.credentials ?? "omit",
-    headers: { Accept: "application/json" },
-  })
+  const controller = new AbortController()
+  const onCallerAbort = () => controller.abort()
+  opts.signal?.addEventListener("abort", onCallerAbort)
+  const timer = setTimeout(() => controller.abort(), CUSTODY_TIMEOUT_MS)
+  let res: Response
+  try {
+    res = await fetch(base + "/v1/custody/sessions" + (q.toString() ? "?" + q.toString() : ""), {
+      signal: controller.signal,
+      credentials: opts.credentials ?? "omit",
+      headers: { Accept: "application/json" },
+    })
+  } finally {
+    clearTimeout(timer)
+    opts.signal?.removeEventListener("abort", onCallerAbort)
+  }
   if (!res.ok) throw await readApiError(res)
   const body = (await res.json()) as ApiCustodyPage
   if (!Array.isArray(body.sessions)) throw new Error("Malformed response")
