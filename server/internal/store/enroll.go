@@ -42,10 +42,13 @@ type EnrollmentRequest struct {
 // EnrolledDevice is what a successful enrollment hands back. Credential is the raw secret
 // and exists only in this response; the database keeps its SHA-256.
 type EnrolledDevice struct {
-	DeviceID        string
-	TenantID        string
-	SiteID          string
-	GroupID         string
+	DeviceID string
+	TenantID string
+	SiteID   string
+	GroupID  string
+	// DeviceMode is the group's custody mode (ADR 0009): the agent shows named Check In
+	// only on shared_login, so it learns the mode with every authenticated request.
+	DeviceMode      string
 	Credential      string
 	CredentialUntil time.Time
 	Rotated         bool
@@ -294,8 +297,11 @@ func (p *PG) authenticateByHash(ctx context.Context, hash []byte, kind string, n
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenantID); err != nil {
 		return EnrolledDevice{}, fmt.Errorf("set tenant context: %w", err)
 	}
-	if err := tx.QueryRow(ctx, "SELECT tenant_id::text, site_id::text, group_id::text FROM device WHERE id = $1", d.DeviceID).
-		Scan(&d.TenantID, &d.SiteID, &d.GroupID); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT d.tenant_id::text, d.site_id::text, d.group_id::text, g.device_mode
+		  FROM device d
+		  JOIN device_group g ON g.tenant_id = d.tenant_id AND g.id = d.group_id
+		 WHERE d.id = $1`, d.DeviceID).
+		Scan(&d.TenantID, &d.SiteID, &d.GroupID, &d.DeviceMode); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return EnrolledDevice{}, ErrDeviceUnauthenticated
 		}

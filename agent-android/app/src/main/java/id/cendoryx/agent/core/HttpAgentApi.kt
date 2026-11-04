@@ -35,7 +35,7 @@ class HttpAgentApi(
     fun beginEnrollment(token: String): AgentResponse<AgentWire.EnrollmentChallenge> =
         call(AgentWire.beginEnrollment(serverUrl, token, userAgent), AgentWire::interpretBegin)
 
-    override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<Unit> =
+    override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<AgentWire.HeartbeatReply> =
         call(AgentWire.heartbeat(serverUrl, credential, facts, userAgent), AgentWire::interpretHeartbeat)
 
     override fun fetchPolicy(credential: String): AgentResponse<PublishedAgentPolicy?> =

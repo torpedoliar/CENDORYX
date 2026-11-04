@@ -67,7 +67,7 @@ Urutan saat koneksi pulih (boot, jaringan kembali, setelah sinyal): **Heartbeat 
 | `outbox_pending_count`, `outbox_oldest_occurred_at` | outbox lokal | dashboard: "N event antre" |
 | `current_session_client_event_id` | sesi shift aktif | rekonsiliasi custody |
 
-**Server**: memperbarui `device.last_seen_at` (waktu server) dan snapshot terakhir; **tidak** menyimpan riwayat penuh (ADR 0010 — hanya ringkasan harian). Respons: `state`, `desired_policy_version`, `commands_pending`, `next_heartbeat_seconds`, `renewal_challenge`, `trust_anchors`, `signal_transports`, `agent_update_required`.
+**Server**: memperbarui `device.last_seen_at` (waktu server) dan snapshot terakhir; **tidak** menyimpan riwayat penuh (ADR 0010 — hanya ringkasan harian). Respons: `state`, `desired_policy_version`, `commands_pending`, `next_heartbeat_seconds`, `renewal_challenge`, `trust_anchors`, `signal_transports`, `agent_update_required`, `device_mode` (mode custody grup perangkat, ADR 0009 — agent hanya menawarkan Check In bernama saat nilainya `shared_login`; tidak ada/hilang berarti tertutup).
 
 **Online/offline** (Gelombang 2, aliran G): perangkat **online** bila ada request terautentikasi apa pun (termasuk long-poll yang sedang ditahan) dalam `2 × interval + 60 s`; selain itu **offline**. Alert offline memakai ambang terpisah per tenant (mis. 1 jam) agar perangkat yang sekadar Doze tidak memicu alert.
 

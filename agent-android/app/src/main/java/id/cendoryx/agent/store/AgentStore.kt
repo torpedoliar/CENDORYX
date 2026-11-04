@@ -72,6 +72,7 @@ class AgentStore(context: Context) {
                 .remove(KEY_INVENTORY_AT)
                 .remove(KEY_SHIFT_EMPLOYEE)
                 .remove(KEY_SHIFT_EVENT)
+                .remove(KEY_DEVICE_MODE)
                 .remove(KEY_DEVICE_KEY_ALIAS)
                 .apply()
             saveState(AgentStateMachine.Initial)
@@ -125,6 +126,20 @@ class AgentStore(context: Context) {
     fun doorbellCursor(): String? = prefs.getString(KEY_DOORBELL_CURSOR, null)?.takeIf { it.isNotBlank() }
 
     // ---- shift custody (ADR 0009) -----------------------------------------------------
+
+    /**
+     * The device group's custody mode as the last heartbeat reported it (ADR 0009): named
+     * Check In is offered only on shared_login. Null until a heartbeat names it — the
+     * operator screen stays closed until then.
+     */
+    fun deviceMode(): String? = prefs.getString(KEY_DEVICE_MODE, null)?.takeIf { it.isNotBlank() }
+
+    @Synchronized
+    fun saveDeviceMode(mode: String?) {
+        val ed = prefs.edit()
+        if (mode.isNullOrBlank()) ed.remove(KEY_DEVICE_MODE) else ed.putString(KEY_DEVICE_MODE, mode)
+        ed.apply()
+    }
 
     /** The login event id is what a later logout must reference. */
     fun activeShift(): Pair<String, String>? {
@@ -233,6 +248,7 @@ class AgentStore(context: Context) {
                 .remove(KEY_INVENTORY_AT)
                 .remove(KEY_SHIFT_EMPLOYEE)
                 .remove(KEY_SHIFT_EVENT)
+                .remove(KEY_DEVICE_MODE)
                 .remove(KEY_DEVICE_KEY_ALIAS)
                 .apply()
         } else {
@@ -454,6 +470,7 @@ class AgentStore(context: Context) {
         const val KEY_DOORBELL_CURSOR = "doorbell_cursor"
         const val KEY_SHIFT_EMPLOYEE = "shift_employee_id"
         const val KEY_SHIFT_EVENT = "shift_login_event_id"
+        const val KEY_DEVICE_MODE = "device_mode"
         const val KEY_INVENTORY_HASH = "inventory_hash"
         const val KEY_INVENTORY_AT = "inventory_reported_at"
         const val KEY_TOKEN = "enrollment_token"

@@ -310,8 +310,22 @@ object AgentWire {
         }
     }
 
-    fun interpretHeartbeat(response: HttpResponse): AgentResponse<Unit> = when (response.status) {
-        in 200..299 -> AgentResponse.Success(Unit)
+    /** The heartbeat answer: presence recorded, plus the device's custody mode (ADR 0009). */
+    data class HeartbeatReply(val deviceMode: String?) {
+        override fun toString(): String = "HeartbeatReply(deviceMode=" + (deviceMode ?: "<none>") + ")"
+    }
+
+    fun interpretHeartbeat(response: HttpResponse): AgentResponse<HeartbeatReply> = when (response.status) {
+        in 200..299 -> {
+            // A body this server always sends; a missing or unreadable one only means the
+            // mode is unknown (the screen stays closed until a good heartbeat names it).
+            val deviceMode = try {
+                Json.parseObject(response.body)["device_mode"] as? String
+            } catch (e: JsonException) {
+                null
+            }
+            AgentResponse.Success(HeartbeatReply(deviceMode = deviceMode))
+        }
         401, 403, 404, 410 -> AgentResponse.Unauthorized(response.status)
         408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
         else -> AgentResponse.Rejected(response.status, "HTTP " + response.status)

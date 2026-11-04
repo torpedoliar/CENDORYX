@@ -92,6 +92,9 @@ object AgentSync {
                 ok
             },
             onLedgerChanged = { store.saveAckLedger(ledger) },
+            // The heartbeat names the device's custody mode (ADR 0009): the status screen
+            // offers named Check In only on shared_login groups.
+            onHeartbeat = { reply -> store.saveDeviceMode(reply.deviceMode) },
         )
 
         var engine = buildEngine(api)

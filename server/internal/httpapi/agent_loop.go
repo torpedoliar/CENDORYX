@@ -187,7 +187,13 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "heartbeat failed"})
 		return
 	}
-	writeJSON(w, http.StatusOK, statusResponse{Status: "ok"})
+	// heartbeatResponse answers the agent's heartbeat. DeviceMode drives the operator
+	// screen: named Check In is only offered on shared_login groups (ADR 0009).
+	type heartbeatResponse struct {
+		Status     string `json:"status"`
+		DeviceMode string `json:"device_mode"`
+	}
+	writeJSON(w, http.StatusOK, heartbeatResponse{Status: "ok", DeviceMode: dev.DeviceMode})
 }
 
 type agentCommandDTO struct {

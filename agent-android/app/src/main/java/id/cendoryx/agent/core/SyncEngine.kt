@@ -3,7 +3,7 @@ package id.cendoryx.agent.core
 /** The device-facing calls the sync loop needs. Implemented by [HttpAgentApi]; faked in tests. */
 interface AgentApi {
     fun enroll(token: String, facts: DeviceFacts): AgentResponse<EnrollmentGrant>
-    fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<Unit>
+    fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<AgentWire.HeartbeatReply>
     fun fetchPolicy(credential: String): AgentResponse<PublishedAgentPolicy?>
     fun claimCommands(credential: String, limit: Int): AgentResponse<List<AgentCommand>>
     fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckDisposition>
@@ -77,6 +77,9 @@ class SyncEngine(
     private val policyApplier: PolicyApplier? = null,
     private val persistApplyState: (PolicyApplyResult) -> Boolean = { true },
     private val onLedgerChanged: () -> Unit = {},
+    // The heartbeat answer names the device's custody mode (ADR 0009); the caller persists
+    // it so the operator screen can gate Check In on shared_login even before any shift.
+    private val onHeartbeat: (AgentWire.HeartbeatReply) -> Unit = {},
 ) {
     fun enroll(token: String?, facts: DeviceFacts): EnrollReport {
         if (token.isNullOrBlank()) return EnrollReport(EnrollOutcome.NO_TOKEN, "no enrollment token")
@@ -152,7 +155,7 @@ class SyncEngine(
         )
         val heartbeat = retrier.run({ api.heartbeat(credential.secret, heartbeatFacts) }, ::isRetryable)
         when (heartbeat) {
-            is AgentResponse.Success -> Unit
+            is AgentResponse.Success -> onHeartbeat(heartbeat.value)
             is AgentResponse.Unauthorized -> {
                 session.onUnauthorized("heartbeat refused (HTTP " + heartbeat.status + ")")
                 return SyncReport(SyncOutcome.REENROLL_REQUIRED, detail = "credential rejected")

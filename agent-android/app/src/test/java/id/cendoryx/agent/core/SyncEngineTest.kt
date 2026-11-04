@@ -282,7 +282,7 @@ class SyncEngineTest {
         api.policyResponses.add(AgentResponse.Success(PublishedAgentPolicy("p-1", 8, "2026-11-02T10:00:00Z", emptyMap())))
         var heartbeatCalls = 0
         val wrapped = object : AgentApi by api {
-            override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<Unit> {
+            override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<AgentWire.HeartbeatReply> {
                 heartbeatCalls++
                 return api.heartbeat(credential, facts)
             }
@@ -390,7 +390,7 @@ class SyncEngineTest {
         api.policyResponses.add(AgentResponse.Success(enforcedPolicy))
         var heartbeatCalls = 0
         val wrapped = object : AgentApi by api {
-            override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<Unit> {
+            override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<AgentWire.HeartbeatReply> {
                 heartbeatCalls++
                 return api.heartbeat(credential, facts)
             }
@@ -465,7 +465,7 @@ class SyncEngineTest {
         val calls = mutableListOf<String>()
         val acks = mutableListOf<Pair<String, AckOutcome>>()
         val enrollResponses = ArrayDeque<AgentResponse<EnrollmentGrant>>()
-        val heartbeatResponses = ArrayDeque<AgentResponse<Unit>>()
+        val heartbeatResponses = ArrayDeque<AgentResponse<AgentWire.HeartbeatReply>>()
         val policyResponses = ArrayDeque<AgentResponse<PublishedAgentPolicy?>>()
         var policyAttempts = 0
         var lastHeartbeatFacts: HeartbeatFacts? = null
@@ -479,10 +479,10 @@ class SyncEngineTest {
             return enrollResponses.removeFirstOrNull() ?: AgentResponse.Rejected(500, "unscripted enroll")
         }
 
-        override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<Unit> {
+        override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<AgentWire.HeartbeatReply> {
             calls += "heartbeat"
             lastHeartbeatFacts = facts
-            return heartbeatResponses.removeFirstOrNull() ?: AgentResponse.Success(Unit)
+            return heartbeatResponses.removeFirstOrNull() ?: AgentResponse.Success(AgentWire.HeartbeatReply(deviceMode = null))
         }
 
         override fun fetchPolicy(credential: String): AgentResponse<PublishedAgentPolicy?> {

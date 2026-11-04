@@ -288,4 +288,15 @@ class DoorbellTest {
         assertTrue(box.renumberAfter(2L))
         assertEquals(listOf(3L), box.snapshot().map { it.sequence })
     }
+    @Test fun heartbeatReplyCarriesDeviceModeAndSurvivesItsAbsence() {
+        val withMode = AgentWire.interpretHeartbeat(HttpResponse(200, """{"status":"ok","device_mode":"shared_login"}"""))
+        assertEquals("shared_login", (withMode as AgentResponse.Success).value.deviceMode)
+        // An older server without the field, or an unreadable body: the mode is unknown,
+        // and the operator screen stays closed until a good heartbeat names it.
+        val withoutMode = AgentWire.interpretHeartbeat(HttpResponse(200, """{"status":"ok"}"""))
+        assertEquals(null, (withoutMode as AgentResponse.Success).value.deviceMode)
+        val garbage = AgentWire.interpretHeartbeat(HttpResponse(200, "not json"))
+        assertEquals(null, (garbage as AgentResponse.Success).value.deviceMode)
+        assertTrue(AgentWire.interpretHeartbeat(HttpResponse(401, "{}")) is AgentResponse.Unauthorized)
+    }
 }

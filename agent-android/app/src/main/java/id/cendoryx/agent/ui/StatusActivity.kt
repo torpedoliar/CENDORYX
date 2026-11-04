@@ -183,6 +183,13 @@ class StatusActivity : Activity() {
 
         val activeShift = store.activeShift() != null
         text(R.id.shift_status, R.string.shift_status, getString(if (activeShift) R.string.shift_active else R.string.shift_none))
+        // Named Check In only exists on shared_login groups (ADR 0009): the server would
+        // reject the login anywhere else with an alert, and until a heartbeat has named the
+        // mode the screen stays closed (fail closed on an unknown mode). End Shift remains
+        // so a locally queued shift can still be ended.
+        val sharedLogin = store.deviceMode() == "shared_login"
+        findViewById<EditText>(R.id.shift_employee).visibility = if (sharedLogin) View.VISIBLE else View.GONE
+        findViewById<Button>(R.id.check_in).visibility = if (sharedLogin) View.VISIBLE else View.GONE
         findViewById<EditText>(R.id.shift_employee).isEnabled = !activeShift
         findViewById<Button>(R.id.check_in).isEnabled = !activeShift
         findViewById<Button>(R.id.end_shift).isEnabled = activeShift

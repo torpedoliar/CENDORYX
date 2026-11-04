@@ -29,13 +29,13 @@ func (f *fakeDevice) AuthenticateDevice(context.Context, string, time.Time) (sto
 	if f.err != nil {
 		return store.EnrolledDevice{}, f.err
 	}
-	return store.EnrolledDevice{DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1"}, nil
+	return store.EnrolledDevice{DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1", DeviceMode: "shared_login"}, nil
 }
 func (f *fakeDevice) AuthenticateDeviceByCert(context.Context, []byte, time.Time) (store.EnrolledDevice, error) {
 	if f.err != nil {
 		return store.EnrolledDevice{}, f.err
 	}
-	return store.EnrolledDevice{DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1"}, nil
+	return store.EnrolledDevice{DeviceID: "dev-1", TenantID: "00000000-0000-0000-0000-000000000011", GroupID: "grp-1", DeviceMode: "shared_login"}, nil
 }
 func (f *fakeDevice) BeginDeviceNonce(context.Context, string, string, time.Time) (string, time.Time, error) {
 	return f.deviceNonce, time.Now().Add(10 * time.Minute), nil
@@ -169,6 +169,19 @@ func TestHeartbeatWithoutABodyStillRecordsPresence(t *testing.T) {
 	}
 	if ag.hb.BatteryPercent != nil || ag.hb.AgentVersion != "" {
 		t.Fatalf("an empty heartbeat invented facts: %+v", ag.hb)
+	}
+}
+
+// The heartbeat answer names the device's custody mode so the agent only offers named
+// Check In on shared_login groups (ADR 0009).
+func TestHeartbeatCarriesDeviceMode(t *testing.T) {
+	h := New(Options{Enrollment: &fakeDevice{}, Agent: &fakeAgent{}, Now: time.Now})
+	rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", "", "cred")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), `"device_mode":"shared_login"`) {
+		t.Fatalf("heartbeat response must carry device_mode: %s", rr.Body.String())
 	}
 }
 
