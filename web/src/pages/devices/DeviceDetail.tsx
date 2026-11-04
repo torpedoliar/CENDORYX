@@ -179,6 +179,10 @@ function LiveDevice({ deviceId, base, source, onSource }: {
               {d.current_shift.name && <span> · {d.current_shift.name}</span>}
               <span className="text-ink-3"> · {t('device.since', { time: fmtDateTime(Date.parse(d.current_shift.started_at)) })}</span>
             </span>
+          ) : d.holder_present ? (
+            // The role lacks custody.read: the server confirms a holder exists but hides
+            // the identity (ADR 0047). Show the fact, never a placeholder ID.
+            <span>{t('device.currentHolder')}: {t('device.holderHidden')}</span>
           ) : (
             <span>{t('device.noHolder')}</span>
           )}

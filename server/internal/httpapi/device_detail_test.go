@@ -89,5 +89,75 @@ func TestGetDeviceRoleGateAndNotFound(t *testing.T) {
 	}
 }
 
+// The holder's identity is personal data (ADR 0046): device detail may only emit it to
+// roles holding custody.read. Every role still learns holder_present, so the dashboard
+// can show "held" without showing who (ADR 0047).
+func TestGetDeviceRedactsShiftWithoutCustodyRead(t *testing.T) {
+	shift := &store.ActiveShift{
+		OperatorEmployeeID: "E-1001",
+		OperatorName:       "Budi Santoso",
+		StartedAt:          time.Date(2026, 11, 4, 8, 0, 0, 0, time.UTC),
+	}
+	for _, tc := range []struct {
+		role      string
+		wantShift bool
+	}{
+		{"owner", true},
+		{"admin", true},
+		{"operator_manager", true},
+		{"helpdesk", false},
+		{"viewer", false},
+	} {
+		t.Run(tc.role, func(t *testing.T) {
+			f := &fakeDetailReader{fakeReader: &fakeReader{}, device: store.Device{ID: detailDeviceID, CurrentShift: shift}}
+			h, cookie := deviceDetailServer(t, f, tc.role)
+			req := httptest.NewRequest(http.MethodGet, "/v1/devices/"+detailDeviceID, nil)
+			req.AddCookie(cookie)
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, req)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+			}
+			body := rr.Body.String()
+			if !strings.Contains(body, `"holder_present":true`) {
+				t.Fatalf("body must always report holder_present: %s", body)
+			}
+			if tc.wantShift {
+				for _, want := range []string{`"current_shift"`, "E-1001", "Budi Santoso"} {
+					if !strings.Contains(body, want) {
+						t.Fatalf("body missing %q: %s", want, body)
+					}
+				}
+				return
+			}
+			for _, leaked := range []string{"current_shift", "E-1001", "Budi Santoso"} {
+				if strings.Contains(body, leaked) {
+					t.Fatalf("role %s must not see operator identity (%q leaked): %s", tc.role, leaked, body)
+				}
+			}
+		})
+	}
+}
+
+// A free device reports holder_present=false for every role, including ones that would
+// normally see the shift object.
+func TestGetDeviceHolderPresentFalseWhenFree(t *testing.T) {
+	f := &fakeDetailReader{fakeReader: &fakeReader{}, device: store.Device{ID: detailDeviceID}}
+	h, cookie := deviceDetailServer(t, f, "operator_manager")
+	req := httptest.NewRequest(http.MethodGet, "/v1/devices/"+detailDeviceID, nil)
+	req.AddCookie(cookie)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), `"holder_present":false`) {
+		t.Fatalf("body must report holder_present=false: %s", rr.Body.String())
+	}
+	if strings.Contains(rr.Body.String(), "current_shift") {
+		t.Fatalf("free device must not carry current_shift: %s", rr.Body.String())
+	}
+}
+
 func strPtrDetail(v string) *string { return &v }
 func intPtrDetail(v int) *int       { return &v }

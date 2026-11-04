@@ -48,6 +48,11 @@ export type ApiDevice = {
     attestation_version?: number
     keymaster_version?: number
   }
+  /**
+   * True while an operator holds the device. Always present; `current_shift` carries the
+   * identity and is only emitted to roles with custody.read (ADR 0046/0047).
+   */
+  holder_present: boolean
   current_shift?: ApiCurrentShift
 }
 

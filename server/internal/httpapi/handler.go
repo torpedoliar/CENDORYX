@@ -154,8 +154,13 @@ type deviceDTO struct {
 	CredentialNotAfter    *string         `json:"credential_not_after,omitempty"`
 	CredentialKeyLevel    *string         `json:"credential_key_level,omitempty"`
 	CredentialAttestation json.RawMessage `json:"credential_attestation,omitempty"`
-	// CurrentShift is the operator holding the device (ADR 0009 custody), nil when free.
+	// CurrentShift is the operator holding the device (ADR 0009 custody) and carries
+	// personal data, so it is only emitted to roles holding custody.read (ADR 0046/0047);
+	// other roles learn only HolderPresent, never who the operator is.
 	CurrentShift *shiftDTO `json:"current_shift,omitempty"`
+	// HolderPresent is always present in the JSON: true when an open shift exists,
+	// independent of whether the caller may see the operator behind it.
+	HolderPresent bool `json:"holder_present"`
 }
 
 type shiftDTO struct {
@@ -258,7 +263,9 @@ func secureCookie(r *http.Request) bool {
 }
 
 // handleListDevices serves a tenant scope decided by the caller (session or config).
-func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, tenantID string, demo bool) {
+// includeShift is false whenever the caller's role lacks custody.read and on the demo
+// path, which has no session to prove any capability (ADR 0047: fail closed).
+func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, tenantID string, demo, includeShift bool) {
 	q := r.URL.Query()
 	pageSize, err := parsePageSize(q.Get("page_size"))
 	if err != nil {
@@ -290,12 +297,15 @@ func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, ten
 		w.Header().Set(DemoModeHeader, DemoModeValue)
 	}
 	for _, d := range page.Devices {
-		out.Devices = append(out.Devices, toDeviceDTO(d))
+		out.Devices = append(out.Devices, toDeviceDTO(d, includeShift))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
 
-func toDeviceDTO(d store.Device) deviceDTO {
+// toDeviceDTO shapes the device read model. includeShift gates the operator identity:
+// only callers whose role holds custody.read may see who is holding the device; every
+// caller always learns whether the device is held at all (ADR 0047).
+func toDeviceDTO(d store.Device, includeShift bool) deviceDTO {
 	dto := deviceDTO{
 		ID: d.ID, TenantID: d.TenantID, SiteID: d.SiteID, GroupID: d.GroupID, Name: d.Name,
 		Platform: d.Platform, ConnectionState: d.ConnectionState, ComplianceState: d.ComplianceState,
@@ -333,7 +343,8 @@ func toDeviceDTO(d store.Device) deviceDTO {
 	if len(d.CredentialAttestation) > 0 {
 		dto.CredentialAttestation = json.RawMessage(d.CredentialAttestation)
 	}
-	if d.CurrentShift != nil {
+	dto.HolderPresent = d.CurrentShift != nil || d.HolderPresent
+	if d.CurrentShift != nil && includeShift {
 		dto.CurrentShift = &shiftDTO{
 			EmployeeID: d.CurrentShift.OperatorEmployeeID,
 			Name:       d.CurrentShift.OperatorName,

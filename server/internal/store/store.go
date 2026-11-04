@@ -57,8 +57,13 @@ type Device struct {
 	CredentialNotAfter    *time.Time
 	CredentialKeyLevel    *string
 	CredentialAttestation []byte
-	// CurrentShift is the open shift_session of the device, if any (ADR 0009 custody).
+	// CurrentShift is the open shift_session of the device with its operator identity
+	// (ADR 0009 custody). Only the single-device read fills it; the HTTP layer redacts it
+	// for roles without custody.read (ADR 0047), so callers must not assume it is always set.
 	CurrentShift *ActiveShift
+	// HolderPresent mirrors CurrentShift != nil without the operator identity, so the
+	// device list can answer "is someone holding this?" truthfully without fetching PII.
+	HolderPresent bool
 }
 
 // ActiveShift is the operator currently holding a device.

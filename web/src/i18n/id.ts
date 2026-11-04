@@ -519,6 +519,7 @@ export const id: Shape<typeof en> = {
     "currentHolder": "Pemegang saat ini",
     "since": "sejak {{time}}",
     "noHolder": "Tidak dipegang siapa pun",
+    "holderHidden": "Perangkat sedang dipegang operator (identitas disembunyikan untuk peran Anda)",
     "anonHolder": "Bergantian tanpa login — operator tidak dicatat",
     "issues": "Perlu perhatian",
     "noIssues": "Sehat · patuh kebijakan",

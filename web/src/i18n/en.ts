@@ -516,6 +516,7 @@ export const en = {
     "currentHolder": "Current holder",
     "since": "since {{time}}",
     "noHolder": "Not held by anyone",
+    "holderHidden": "An operator holds this device (identity hidden for your role)",
     "anonHolder": "Shared without login — operator not recorded",
     "issues": "Needs attention",
     "noIssues": "Healthy · compliant with policy",

@@ -139,3 +139,99 @@ func TestListShiftSessions(t *testing.T) {
 		t.Fatalf("invalid tenant: %v", err)
 	}
 }
+
+// The device read models must answer "is the device held?" (holder_present) truthfully
+// without exposing the operator identity, which the HTTP layer redacts per ADR 0047.
+// This pins the open-session EXISTS in the list query and the flag on GetDevice.
+func TestDeviceReadModelsReportHolderPresent(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	suffix := time.Now().UnixNano()
+	employee := fmt.Sprintf("HOLD-%d", suffix)
+	var siteID, groupID, deviceID, operatorID string
+	bg := context.Background()
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO site (id, tenant_id, name, time_zone)
+		VALUES (gen_random_uuid(), $1, $2, 'Asia/Jakarta') RETURNING id::text`,
+		tenantA, fmt.Sprintf("Holder site %d", suffix)).Scan(&siteID); err != nil {
+		t.Fatalf("site: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device_group (id, tenant_id, site_id, name, device_mode)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'shared_login') RETURNING id::text`,
+		tenantA, siteID, fmt.Sprintf("Holder group %d", suffix)).Scan(&groupID); err != nil {
+		t.Fatalf("group: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'android', $4) RETURNING id::text`,
+		tenantA, siteID, groupID, fmt.Sprintf("HOLDDEV-%d", suffix)).Scan(&deviceID); err != nil {
+		t.Fatalf("device: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO operator (id, tenant_id, site_id, employee_id, name)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4) RETURNING id::text`,
+		tenantA, siteID, employee, "Holder Tester").Scan(&operatorID); err != nil {
+		t.Fatalf("operator: %v", err)
+	}
+	defer func() {
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id = $1", deviceID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE id = $1", operatorID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE id = $1", deviceID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_group WHERE id = $1", groupID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM site WHERE id = $1", siteID)
+	}()
+
+	// The group filter scopes the page to exactly this device.
+	listOf := func() []Device {
+		t.Helper()
+		page, err := pApp.ListDevices(ctx, tenantA, Filter{GroupID: groupID}, 10, "")
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		return page.Devices
+	}
+	if devs := listOf(); len(devs) != 1 || devs[0].HolderPresent {
+		t.Fatalf("free device must report holder_present=false, got %+v", devs)
+	}
+
+	if _, err := pMig.pool.Exec(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), now())`,
+		tenantA, siteID, deviceID, operatorID); err != nil {
+		t.Fatalf("open shift: %v", err)
+	}
+
+	devs := listOf()
+	if len(devs) != 1 || !devs[0].HolderPresent {
+		t.Fatalf("held device must report holder_present=true, got %+v", devs)
+	}
+	d, err := pApp.GetDevice(ctx, tenantA, deviceID)
+	if err != nil {
+		t.Fatalf("get device: %v", err)
+	}
+	if !d.HolderPresent || d.CurrentShift == nil || d.CurrentShift.OperatorEmployeeID != employee {
+		t.Fatalf("detail = holder=%v shift=%+v", d.HolderPresent, d.CurrentShift)
+	}
+
+	// Only an OPEN session counts: ending the shift frees the device again.
+	if _, err := pMig.pool.Exec(bg, `UPDATE shift_session SET ended_at = now(), close_reason = 'logout'
+		WHERE device_id = $1 AND ended_at IS NULL`, deviceID); err != nil {
+		t.Fatalf("end shift: %v", err)
+	}
+	if devs := listOf(); len(devs) != 1 || devs[0].HolderPresent {
+		t.Fatalf("closed shift must free the device, got %+v", devs)
+	}
+}
