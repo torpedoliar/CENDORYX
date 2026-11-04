@@ -288,7 +288,14 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
     opsi bucket per zona site ditunda.
 - Test: matriks peran HTTP, validasi parameter (4 kasus 400), agregasi PG (2 hari, sesi
   terbuka "so far"), web typecheck+build.
-- Status: **selesai** menunggu CI. Commit: `81dfa95` feat(reports).
+- Status: **selesai**. Commit: `81dfa95` feat(reports); ledger `7853ff2`.
+
+### Temuan CI antar-turn
+
+- Run Turn 12 `41878147575` GAGAL sekali di job web-e2e ("the message is in the command
+  list"): asersi count() langsung balapan dengan refetch daftar — Turn 13/14/15 (superset
+  kode) hijau 3x → flake, bukan regresi. Diperbaiki dengan waitFor bounded
+  (e2e-commands.cjs). Klasifikasi P2 → selesai.
 
 ### Turn 13 — Alert dedup + sanitasi (Task 13, Wave 3)
 
