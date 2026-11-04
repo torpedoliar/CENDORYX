@@ -22,7 +22,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | 13 | Alert: sanitasi employee ID; dedup open 1 jam; i18n tipe alert | 3 | selesai (CI pending) | (Turn 13) | lihat Log turn 13 |
 | 14 | Perbaikan kecil (UUID logoutPayload, commit(), page token, 501 mati, dll.) | 3 | selesai (CI pending) | 630a6f6 | lihat Log turn 14 |
 | 15 | Test hardening (route gate, tenant isolasi, RBAC positif, clientEventId) | 3 | selesai (CI pending) | (Turn 15) | lihat Log turn 15 |
-| 16 | Wave 4: pilih maks 2 (Operator CRUD / Usage report CSV) | 4 | open | — | — |
+| 16 | Wave 4: **16B Usage report API + CSV** (dipilih; 16A tidak diambil — maks 2, satu cukup) | 4 | selesai (CI pending) | 81dfa95 | lihat Log turn 16 |
 
 ## Temuan audit (P0/P1/P2/P3)
 
@@ -270,7 +270,25 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
   `aFailedAppendConsumesItsSequence...` (sequence terbakar saat append gagal —
   tanpa reuse).
 - Verifikasi: gofmt/vet hijau, 9 paket ok, JVM tests ok.
-- Status: **selesai** menunggu CI. Commit: (Turn 15).
+- Status: **selesai**. Commit: `7f6a2a9` test(custody); ledger `644eb93`.
+
+### Turn 16 — Wave 4: Usage report API + CSV (Task 16B)
+
+- Audit turn 15: CI antre (backlog); battery lokal hijau; fake cipher diperbaiki.
+- Pemilihan: **16B (Usage report + CSV)** saja dari dua pilihan (aturan: maksimal dua;
+  satu cukup untuk kriteria berhenti). 16A (Operator CRUD) tidak dimulai.
+- Implementasi:
+  - Store: `CustodyUsage` (agregat per hari UTC, durasi detik, sesi terbuka dihitung
+    sampai now — dibatasi sweep 72h), `UsageMaxRangeDays = 366`.
+  - HTTP: `GET /v1/reports/usage?from=&to=` di balik `custody.read` (ADR 0046); 400 untuk
+    tanggal rusak, rentang terbalik, >366 hari.
+  - Web: panel live di ReportsPage (gating CUSTODY_READ_ROLES — demo/role lain tidak
+    fetch), CSV client-side; helper deadline 6 dtk dibagi dengan fetch custody.
+  - Keputusan produk (open-questions.md #14): bucket hari = UTC (default konservatif);
+    opsi bucket per zona site ditunda.
+- Test: matriks peran HTTP, validasi parameter (4 kasus 400), agregasi PG (2 hari, sesi
+  terbuka "so far"), web typecheck+build.
+- Status: **selesai** menunggu CI. Commit: `81dfa95` feat(reports).
 
 ### Turn 13 — Alert dedup + sanitasi (Task 13, Wave 3)
 
