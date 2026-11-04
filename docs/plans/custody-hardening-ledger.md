@@ -19,7 +19,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | 10 | device_mode pada heartbeat response; Check In hanya pada shared_login | 3 | selesai (CI pending) | fc3aba8 | lihat Log turn 10 |
 | 11 | Live custody panel: timeout 6 dtk; sembunyi pada demo/role tanpa custody.read | 3 | open | — | — |
 | 12 | site_time_zone pada custody response; formatter zona site | 3 | selesai (CI pending) | (Turn 12) | lihat Log turn 12 |
-| 13 | Alert not_shared_login; sanitasi employee ID; dedup 1 jam; i18n tipe alert | 3 | open | — | — |
+| 13 | Alert: sanitasi employee ID; dedup open 1 jam; i18n tipe alert | 3 | selesai (CI pending) | (Turn 13) | lihat Log turn 13 |
 | 14 | Perbaikan kecil (UUID logoutPayload, commit(), page token, 501 mati, dll.) | 3 | open | — | — |
 | 15 | Test hardening (route gate, tenant isolasi, RBAC positif, clientEventId) | 3 | open | — | — |
 | 16 | Wave 4: pilih maks 2 (Operator CRUD / Usage report CSV) | 4 | open | — | — |
@@ -243,3 +243,18 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 - Test: asersi zona di `TestListShiftSessions` (PG) dan `TestListCustodySessions...`
   (HTTP pass-through). Verifikasi lengkap hijau.
 - Status: **selesai** menunggu CI. Commit: (Turn 12).
+
+### Turn 13 — Alert dedup + sanitasi (Task 13, Wave 3)
+
+- Audit turn 12: CI `41878147575` hijau. Temuan baru: tidak ada.
+- Keputusan (konservatif, dicatat): nama tipe `shift.not_shared_mode` dari commit 9ac9503
+  DIPERTAHANKAN — item wave menyebut "not_shared_login" tetapi tipe tsb sudah ada sebagai
+  data (alert tercatat, runbook, i18n); mengganti nama berarti migrasi data tanpa manfaat.
+  Inten item (alert khusus mode salah) sudah terpenuhi.
+- Perubahan: `raiseCustodyAlert` (dedup 1 open alert per device+type per jam, dalam
+  transaksi upload) dipakai kedua cabang; `sanitizeAlertEmployeeID` (buang kontrol,
+  cap 64 rune) sebelum interopolasi summary; i18n tipe alert EN/ID; runbook.
+- Test: `TestCustodyAlertDedupAndSanitization` — karakter kontrol tak sampai ke summary,
+  dedup dalam jam, buka kembali setelah jam, dedup cabang mode-mismatch.
+- Verifikasi: gofmt/vet hijau, 9 paket ok, integration ok, web build ok.
+- Status: **selesai** menunggu CI. Commit: (Turn 13).
