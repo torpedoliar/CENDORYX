@@ -9,7 +9,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 |---|------|------|--------|--------|------------|
 | 1 | Redaksi `current_shift` berbasis `custody.read` + `holder_present` selalu ada | 1 | **selesai (CI pending)** | 2afce7a | lihat Log turn 1 |
 | 2 | Outbox gagal keras saat enkripsi gagal; rollback marker; StatusActivity error + guard | 1 | **selesai (CI pending)** | (Turn 2) | lihat Log turn 2 |
-| 3 | Recovery `out_of_order` dengan watermark server (`renumberAfter`) | 1 | **open** | — | — |
+| 3 | Recovery `out_of_order` dengan watermark server (`renumberAfter`) | 1 | **selesai (CI pending)** | (Turn 3) | lihat Log turn 3 |
 | 4 | Migrasi index custody: (tenant_id, started_at DESC, id DESC) + partial active | 2 | open | — | — |
 | 5 | Grant column-level: shift_session, alert, operator tanpa pin_verifier + test penolakan | 2 | open | — | — |
 | 6 | Batas 72 jam sesi aktif → close_reason `late_offline` | 2 | open | — | — |
@@ -85,4 +85,28 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 - Verifikasi: testDebugUnitTest/assembleDebug/lintDebug exit 0.
 - Catatan: KeystoreOutboxCipher sendiri (perangkat) tidak bisa diuji di JVM (KeyStore
   Android); kontraknya dipatok lewat fake cipher di EventOutbox.
-- Status: **selesai** menunggu CI. Commit: `0dd590c` fix(agent).
+- Status: **selesai**. Commit: `0dd590c` fix(agent); ledger `18ea943`; CI run `41867455309` success.
+
+### Turn 3 — Recovery out_of_order dengan watermark (Task 3)
+
+- Audit turn 2: CI hijau; diff hanya fail-hard + rollback; uji mutasi membuktikan guard
+  writeAll diperlukan; tidak ada regression.
+- Perbaikan/fitur:
+  - Server: `UploadEvents` mengembalikan watermark (`device.event_seq` setelah batch,
+    satu transaksi) — interface + PG + 2 fake; `eventsResponse.Watermark` dikirim ke agent.
+  - Agent: `UploadReply(dispositions, watermark)`; `AgentWire.interpretUpload` membaca
+    `watermark` (absen → -1, kompatibel server lama); `EventOutbox.renumberAfter(watermark)`
+    menomori ulang event yang belum terlihat melewatinya, mempertahankan `client_event_id`
+    dan urutan, memajukan counter; `AgentSync.flushOutbox` memanggilnya hanya saat ada
+    disposition non-removable (biaya O(file) hanya pada jalur recovery) lalu mengakhiri pass.
+  - Docs: agent-v1 §8 (pengiriman + recovery), runbook shift-custody (verifikasi).
+- Test: Go `TestSignalAndEventPipeline` (watermark respons = 1 saat out_of_order; upload
+  watermark+1 diterima), `TestAgentUploadEventsCarriesTheWatermark` (HTTP), JVM
+  `renumberAfterMovesUnseenEventsPastTheWatermarkKeepingIdsAndOrder`,
+  `renumberAfterWithoutStaleSequencesOrNegativeWatermarkIsANoOp`,
+  `uploadBatchIsOrdered...` (watermark + legacy -1).
+- Verifikasi: gofmt/vet/tests hijau (+PG), Android test/assemble/lint exit 0, web
+  typecheck+build hijau.
+- P3 (dicatat): logout untuk login yang hilang permanen tetap RETRY `login_missing` tiap
+  pass (perilaku lama, tidak diparahkan renumber); ditangani lintas task 6/13 Wave 2–3.
+- Status: **selesai** menunggu CI. Commit: `b3da62c` feat(custody).
