@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -671,5 +672,135 @@ func TestWipeAckClosesShiftSession(t *testing.T) {
 	}
 	if stillOpen != 1 {
 		t.Fatal("a failed wipe must not close the session")
+	}
+}
+
+// Refused custody logins raise alerts, but a device retrying every minute must not flood
+// the admin's queue: one open alert per device+type per hour (dedup), and the agent-supplied
+// employee id is sanitized before it is quoted in the summary.
+func TestCustodyAlertDedupAndSanitization(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	suffix := time.Now().UnixNano()
+	now := time.Now().UTC()
+	var siteID, groupID, deviceID, operatorID string
+	bg := context.Background()
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO site (id, tenant_id, name, time_zone)
+		VALUES (gen_random_uuid(), $1, $2, 'Asia/Jakarta') RETURNING id::text`,
+		tenantA, fmt.Sprintf("Alert site %d", suffix)).Scan(&siteID); err != nil {
+		t.Fatalf("site: %v", err)
+	}
+	// A dedicated group: every named login is refused as a mode mismatch.
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device_group (id, tenant_id, site_id, name, device_mode)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'dedicated') RETURNING id::text`,
+		tenantA, siteID, fmt.Sprintf("Alert group %d", suffix)).Scan(&groupID); err != nil {
+		t.Fatalf("group: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'android', $4) RETURNING id::text`,
+		tenantA, siteID, groupID, fmt.Sprintf("ALERTDEV-%d", suffix)).Scan(&deviceID); err != nil {
+		t.Fatalf("device: %v", err)
+	}
+	defer func() {
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM alert WHERE device_id = $1", deviceID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id = $1", deviceID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_event WHERE device_id = $1", deviceID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE id = $1", operatorID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE id = $1", deviceID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_group WHERE id = $1", groupID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM site WHERE id = $1", siteID)
+	}()
+	ev := func(seq int64, id, payload string, at time.Time) AgentEvent {
+		return AgentEvent{ClientEventID: id, Kind: "shift_login", Sequence: seq,
+			Payload: json.RawMessage(payload), OccurredAt: at}
+	}
+	alertCount := func(alertType string) int {
+		t.Helper()
+		var n int
+		if err := pMig.pool.QueryRow(bg, `SELECT count(*) FROM alert WHERE device_id = $1::uuid AND type = $2`,
+			deviceID, alertType).Scan(&n); err != nil {
+			t.Fatalf("alert count: %v", err)
+		}
+		return n
+	}
+
+	// A control character in the employee id must not reach the alert summary.
+	results, _, err := pApp.UploadEvents(ctx, tenantA, deviceID, []AgentEvent{
+		ev(1, "11111111-1111-4111-8111-111111111111", `{"operator":"BAD\u0007EMP-1"}`, now),
+	}, now)
+	if err != nil || results[0].Disposition != EventRejected || results[0].Reason != "unknown_operator" {
+		t.Fatalf("sanitized refusal: %+v err=%v", results, err)
+	}
+	if alertCount("operator.unknown") != 1 {
+		t.Fatalf("operator.unknown alerts=%d, want 1", alertCount("operator.unknown"))
+	}
+	var summary string
+	if err := pMig.pool.QueryRow(bg, `SELECT summary FROM alert WHERE device_id = $1::uuid AND type = 'operator.unknown'`,
+		deviceID).Scan(&summary); err != nil {
+		t.Fatalf("read summary: %v", err)
+	}
+	if strings.ContainsRune(summary, '\u0007') || strings.Contains(summary, "BAD\u0007EMP-1") {
+		t.Fatalf("alert summary kept a control character: %q", summary)
+	}
+	if !strings.Contains(summary, "BADEMP-1") {
+		t.Fatalf("alert summary lost the sanitized id: %q", summary)
+	}
+
+	// A second refusal five minutes later dedups: one open alert per device+type per hour.
+	results, _, err = pApp.UploadEvents(ctx, tenantA, deviceID, []AgentEvent{
+		ev(2, "22222222-2222-4222-8222-222222222222", `{"operator":"BAD-EMP-2"}`, now.Add(5*time.Minute)),
+	}, now.Add(5*time.Minute))
+	if err != nil || results[0].Disposition != EventRejected {
+		t.Fatalf("second refusal: %+v err=%v", results, err)
+	}
+	if got := alertCount("operator.unknown"); got != 1 {
+		t.Fatalf("dedup failed: operator.unknown alerts=%d, want 1", got)
+	}
+
+	// After the hour the tap reopens: the next refusal raises a fresh alert.
+	results, _, err = pApp.UploadEvents(ctx, tenantA, deviceID, []AgentEvent{
+		ev(3, "33333333-3333-4333-8333-333333333333", `{"operator":"BAD-EMP-3"}`, now.Add(61*time.Minute)),
+	}, now.Add(61*time.Minute))
+	if err != nil || results[0].Disposition != EventRejected {
+		t.Fatalf("hour-later refusal: %+v err=%v", results, err)
+	}
+	if got := alertCount("operator.unknown"); got != 2 {
+		t.Fatalf("operator.unknown alerts=%d, want 2 after the dedup window", got)
+	}
+
+	// The mode-mismatch branch dedups the same way.
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO operator (id, tenant_id, site_id, employee_id, name)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4) RETURNING id::text`,
+		tenantA, siteID, fmt.Sprintf("ALERT-OP-%d", suffix), "Alert Tester").Scan(&operatorID); err != nil {
+		t.Fatalf("operator: %v", err)
+	}
+	for i, at := range []time.Time{now.Add(2 * time.Hour), now.Add(2*time.Hour + 5*time.Minute)} {
+		results, _, err = pApp.UploadEvents(ctx, tenantA, deviceID, []AgentEvent{
+			ev(int64(4+i), fmt.Sprintf("44444444-4444-4333-8333-33333333333%d", i+1),
+				`{"operator":"`+fmt.Sprintf("ALERT-OP-%d", suffix)+`"}`, at),
+		}, at)
+		if err != nil || results[0].Disposition != EventRejected || results[0].Reason != "unknown_operator" {
+			t.Fatalf("mode-mismatch refusal %d: %+v err=%v", i, results, err)
+		}
+	}
+	if got := alertCount("shift.not_shared_mode"); got != 1 {
+		t.Fatalf("shift.not_shared_mode alerts=%d, want 1 (dedup)", got)
 	}
 }

@@ -229,7 +229,9 @@ export const id: Shape<typeof en> = {
       "outdated_agent": "Agent versi lama",
       "v_devOptions": "Opsi developer aktif",
       "v_unapprovedApp": "Aplikasi tidak diizinkan terpasang",
-      "v_usbDebug": "USB debugging aktif"
+      "v_usbDebug": "USB debugging aktif",
+      "operator.unknown": "Operator tak dikenal saat check-in",
+      "shift.not_shared_mode": "Check In di perangkat non-shared"
     }
   },
   "reports": {

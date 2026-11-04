@@ -168,10 +168,8 @@ func processShiftEvent(ctx context.Context, tx pgx.Tx, tenantID, deviceID string
 			// a configuration mismatch, not an unknown employee, so it gets its own alert
 			// type rather than reusing operator.unknown (which a later unknown-employee
 			// rejection still raises below).
-			summary := "Shift login refused: device is not in shared-login mode"
-			if _, aerr := tx.Exec(ctx, `INSERT INTO alert (id, tenant_id, device_id, type, severity, status, summary, raised_at)
-				VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'shift.not_shared_mode', 'warning', 'open', $3, $4)`,
-				tn, dn, summary, now.UTC()); aerr != nil {
+			if aerr := raiseCustodyAlert(ctx, tx, tn, dn, "shift.not_shared_mode", "warning",
+				"Shift login refused: device is not in shared-login mode", now.UTC()); aerr != nil {
 				return "", "", fmt.Errorf("raise non-login-mode alert: %w", aerr)
 			}
 			return EventRejected, "unknown_operator", nil
@@ -179,10 +177,8 @@ func processShiftEvent(ctx context.Context, tx pgx.Tx, tenantID, deviceID string
 		if errors.Is(err, pgxErrNoRows) {
 			// ADR 0009: an employee the server does not know cannot be stored (operator_id
 			// is NOT NULL), so the event is rejected AND the admin is told about it.
-			summary := "Shift login refused: unknown or inactive operator " + employeeID
-			if _, aerr := tx.Exec(ctx, `INSERT INTO alert (id, tenant_id, device_id, type, severity, status, summary, raised_at)
-				VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'operator.unknown', 'warning', 'open', $3, $4)`,
-				tn, dn, summary, now.UTC()); aerr != nil {
+			if aerr := raiseCustodyAlert(ctx, tx, tn, dn, "operator.unknown", "warning",
+				"Shift login refused: unknown or inactive operator "+sanitizeAlertEmployeeID(employeeID), now.UTC()); aerr != nil {
 				return "", "", fmt.Errorf("raise unknown-operator alert: %w", aerr)
 			}
 			return EventRejected, "unknown_operator", nil
@@ -261,6 +257,47 @@ func processShiftEvent(ctx context.Context, tx pgx.Tx, tenantID, deviceID string
 		return EventRetry, "login_missing", nil
 	}
 	return "", "", nil
+}
+
+// sanitizeAlertEmployeeID makes an agent-supplied employee id safe to quote in an alert
+// summary: control characters are dropped (a malformed payload must not smuggle terminal
+// junk into the admin's alert list) and the text is capped at 64 runes, mirroring the
+// validation bound.
+func sanitizeAlertEmployeeID(raw string) string {
+	clean := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, raw)
+	if runes := []rune(clean); len(runes) > 64 {
+		clean = string(runes[:64])
+	}
+	return clean
+}
+
+// raiseCustodyAlert inserts an open alert unless the same device already has an open alert
+// of the same type raised within the last hour: a device retrying a refused login every
+// minute must not flood the admin's queue, and one open alert is all the attention an
+// ongoing misconfiguration needs. Acknowledging or resolving the alert reopens the tap, and
+// so does waiting an hour. Runs inside the upload transaction.
+func raiseCustodyAlert(ctx context.Context, tx pgx.Tx, tenantID, deviceID, alertType, severity, summary string, now time.Time) error {
+	var open bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM alert
+		    WHERE tenant_id = $1::uuid AND device_id = $2::uuid AND type = $3
+		      AND status = 'open' AND raised_at > $4)`,
+		tenantID, deviceID, alertType, now.Add(-time.Hour)).Scan(&open); err != nil {
+		return fmt.Errorf("check open alert: %w", err)
+	}
+	if open {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO alert (id, tenant_id, device_id, type, severity, status, summary, raised_at)
+			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, 'open', $5, $6)`,
+		tenantID, deviceID, alertType, severity, summary, now.UTC()); err != nil {
+		return fmt.Errorf("raise alert: %w", err)
+	}
+	return nil
 }
 
 // UploadEvents stores a batch in order. The per-event dispositions follow agent-v1 §8:
