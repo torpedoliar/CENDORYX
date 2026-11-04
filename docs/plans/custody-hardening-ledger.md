@@ -16,7 +16,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | 7 | Snapshot operator_employee_id + operator_name pada shift_session + backfill | 2 | selesai (CI pending) | ebe1889 | lihat Log turn 7 |
 | 8 | Tutup sesi terbuka saat re_enroll / wiped | 2 | selesai (CI pending) | 1761b96 | lihat Log turn 8 |
 | 9 | Tolak batch event sequence tidak monoton (400) | 2 | selesai (CI pending) | (Turn 9) | lihat Log turn 9 |
-| 10 | device_mode pada heartbeat response; Check In hanya pada shared_login | 3 | open | — | — |
+| 10 | device_mode pada heartbeat response; Check In hanya pada shared_login | 3 | selesai (CI pending) | (Turn 10) | lihat Log turn 10 |
 | 11 | Live custody panel: timeout 6 dtk; sembunyi pada demo/role tanpa custody.read | 3 | open | — | — |
 | 12 | site_time_zone pada custody response; formatter zona site | 3 | open | — | — |
 | 13 | Alert not_shared_login; sanitasi employee ID; dedup 1 jam; i18n tipe alert | 3 | open | — | — |
@@ -203,4 +203,19 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
   tidak dipanggil; menaik 200 dan mendarat). Guard hanya menghasilkan 400 yang test
   tuntut — tanpa guard test gagal (handler menjawab 200).
 - Verifikasi: gofmt/vet hijau, 9 paket ok, integration ok.
-- Status: **selesai** menunggu CI. Commit: (Turn 9).
+- Status: **selesai**. Commit: `91b9f93` fix(custody); ledger `28cac17`; CI run `41875719938` success.
+
+### Turn 10 — device_mode pada heartbeat (Task 10, Wave 3)
+
+- Audit turn 9: CI hijau; guard monoton membungkus seluruh batch. Temuan baru: tidak ada.
+- Perubahan:
+  - Server: `EnrolledDevice.DeviceMode` diisi `authenticateByHash` (join device_group);
+    respons heartbeat `{status, device_mode}`.
+  - Agent: `AgentWire.HeartbeatReply` + `interpretHeartbeat` (absen/gagal baca → null);
+    `SyncEngine.onHeartbeat` menyimpan ke `AgentStore` (dibersihkan saat reset identitas);
+    `StatusActivity` hanya menampilkan Check In + input Employee ID saat mode
+    `shared_login` (fail closed); End Shift tetap untuk shift lokal yang antre.
+- Test: `TestHeartbeatCarriesDeviceMode` (HTTP), `heartbeatReplyCarriesDeviceMode...`
+  (JVM: ada/tidak ada/korup/401); fake AgentApi diperbarui.
+- Verifikasi: gofmt/vet hijau, 9 paket ok, integration ok, Android test/assemble/lint ok.
+- Status: **selesai** menunggu CI. Commit: (Turn 10).
