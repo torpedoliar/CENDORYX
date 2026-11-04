@@ -18,9 +18,9 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | 9 | Tolak batch event sequence tidak monoton (400) | 2 | selesai (CI pending) | (Turn 9) | lihat Log turn 9 |
 | 10 | device_mode pada heartbeat response; Check In hanya pada shared_login | 3 | selesai (CI pending) | fc3aba8 | lihat Log turn 10 |
 | 11 | Live custody panel: timeout 6 dtk; sembunyi pada demo/role tanpa custody.read | 3 | open | — | — |
-| 12 | site_time_zone pada custody response; formatter zona site | 3 | selesai (CI pending) | (Turn 12) | lihat Log turn 12 |
+| 12 | site_time_zone pada custody response; formatter zona site | 3 | selesai (CI pending) | 121164f | lihat Log turn 12 |
 | 13 | Alert: sanitasi employee ID; dedup open 1 jam; i18n tipe alert | 3 | selesai (CI pending) | (Turn 13) | lihat Log turn 13 |
-| 14 | Perbaikan kecil (UUID logoutPayload, commit(), page token, 501 mati, dll.) | 3 | open | — | — |
+| 14 | Perbaikan kecil (UUID logoutPayload, commit(), page token, 501 mati, dll.) | 3 | selesai (CI pending) | 630a6f6 | lihat Log turn 14 |
 | 15 | Test hardening (route gate, tenant isolasi, RBAC positif, clientEventId) | 3 | open | — | — |
 | 16 | Wave 4: pilih maks 2 (Operator CRUD / Usage report CSV) | 4 | open | — | — |
 
@@ -242,7 +242,23 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
   timeZone site; fallback viewer locale; zona tak dikenal tidak melempar).
 - Test: asersi zona di `TestListShiftSessions` (PG) dan `TestListCustodySessions...`
   (HTTP pass-through). Verifikasi lengkap hijau.
-- Status: **selesai** menunggu CI. Commit: (Turn 12).
+- Status: **selesai**. Commit: `121164f` feat(custody); ledger `97eb217`.
+
+### Turn 14 — Perbaikan kecil (Task 14, Wave 3)
+
+- Audit turn 13: CI `41878931665` queued antrean panjang; local battery hijau.
+- Item: page-token offset dibatasi 1.000.000 (`maxPageOffset`, over-cap = ErrInvalidToken);
+  guard store `ErrInvalidFilter` untuk custody device filter bukan UUID (handler memetakan
+  400); cabang 501 mati dihapus (custody + single-device — registrasi sudah menjamin
+  reader-nya); `logoutPayload` Android menuntut UUID (pasangan login/logout tak nyangkut);
+  `saveActiveShift` mengembalikan hasil commit() dan kegagalan mengalir ke rollback marker;
+  reload detail perangkat refresh in place (halaman tak terhapus saat fetch); durasi live
+  custody berdetak tiap 30 dtk; item "active hanya true|false" SUDAH ada (ParseBool + 400,
+  dikonfirmasi); komentar usang disinkronkan sepanjang turn; runbook terus diperbarui.
+- Test: token over-cap (pg_test), ErrInvalidFilter (custody_test), logoutPayload non-UUID
+  (ShiftEventsTest). Verifikasi lengkap hijau (server 9 paket + integration, Android,
+  web typecheck+build).
+- Status: **selesai** menunggu CI. Commit: `630a6f6` fix(custody).
 
 ### Turn 13 — Alert dedup + sanitasi (Task 13, Wave 3)
 
