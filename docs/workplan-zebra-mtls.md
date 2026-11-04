@@ -65,6 +65,20 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
 - Batas jujur: sertifikat klien berumur 30 hari dan direkey otomatis, jadi angka "berakhir
   ≤30 hari" normal; yang penting `expired` harus 0 (kalau tidak, jalur renewal macet).
 
+## Status A1 (2026-11-04): wipe fisik TC22 — DITOLAK PLATFORM (temuan jujur)
+- Harness fisik baru `dev/e2e-device-wipe.ps1` (guard `-ConfirmWipe` = serial, menolak
+  emulator): enroll mTLS + attestation + CRL enforce, dispatch wipe, konfirmasi dua dialog,
+  verifikasi reset. UI dialog berjalan, tetapi `wipeData` **ditolak platform**:
+  `DevicePolicyManagerService.enforcePermissionsAndGetEnforcingAdmin` → SecurityException,
+  dengan WTF platform "Not holding DPMS lock" (Android 14, build Zebra TC22). Terjadi
+  konsisten (3 percobaan + reboot); agent meng-ack `failed` dengan alasan jujur — tidak ada
+  klaim sukses, perangkat tidak berubah.
+- Bukti wipe yang valid tetap dari emulator (`e2e-emulator-wipe.ps1`, 11/11). Untuk fisik:
+  perlu firmware Zebra yang memperbaiki bug DPM, atau factory reset via recovery (di luar
+  alur MDM, bukan bukti wipe end-to-end).
+- Catatan operasional: dialog wipe di layar StatusActivity bisa berada di bawah lipatan pada
+  layar ponsel — harness kini scroll sebelum mencari tombol.
+
 ## Status B6 + B8 (2026-11-04): inventaris aplikasi & retensi event
 - **B6 Inventaris aplikasi**: agent melaporkan snapshot paket terpasang (≤500, nama+versi+
   system) ke `POST /v1/agent/inventory` (mTLS); server mengganti snapshot per perangkat
