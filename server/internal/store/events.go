@@ -76,11 +76,6 @@ func validateAgentEvent(e AgentEvent, now time.Time) (json.RawMessage, string) {
 	if e.Kind == "shift_login" || e.Kind == "shift_logout" {
 		pastBound = 365 * 24 * time.Hour
 	}
-	if e.Kind == "shift_login" || e.Kind == "shift_logout" {
-		if e.Sequence < 0 {
-			return nil, "sequence must be >= 0"
-		}
-	}
 	if e.OccurredAt.IsZero() || e.OccurredAt.After(now.Add(maxClockSkew)) ||
 		e.OccurredAt.Before(now.Add(-pastBound)) {
 		return nil, "occurred_at is outside the accepted window"
@@ -334,7 +329,7 @@ func (p *PG) UploadEvents(ctx context.Context, tenantID, deviceID string, events
 						if disp != "" {
 							res.Disposition = disp
 							res.Reason = why
-							if disp == EventRejected && why == "unknown_operator" || disp == EventRetry && why == "login_missing" {
+							if (disp == EventRejected && why == "unknown_operator") || (disp == EventRetry && why == "login_missing") {
 								// A permanently refused or never-arriving custody event still consumes its
 								// sequence. Keep a minimal receipt (not the supplied employee ID) so later
 								// events are not wedged and a lost response replays idempotently. The
