@@ -23,15 +23,18 @@ if (-not (Test-Path $caCert)) {
     -subj '//CN=Cendoryx Dev Agent CA' -addext 'basicConstraints=critical,CA:TRUE' 2>$null | Out-Null
   Write-Output "generated dev CA -> $caCert"
 }
-if (-not (Test-Path $leafCert)) {
-  openssl req -newkey rsa:2048 -nodes -keyout $leafKey -out $leafCsr `
-    -subj '//CN=cendoryx-dev-server' 2>$null | Out-Null
-  $ext = Join-Path $OutDir 'dev-server-ext.cnf'
-  Set-Content -Path $ext -Value 'subjectAltName=DNS:localhost,IP:127.0.0.1,IP:10.0.2.2'
-  openssl x509 -req -in $leafCsr -CA $caCert -CAkey $caKey -CAcreateserial -days $Days `
-    -extfile $ext -out $leafCert 2>$null | Out-Null
-  Write-Output "generated dev server leaf -> $leafCert"
-}
+# The leaf is regenerated on every run: agents pin the CA, never the leaf, so rotating the
+# leaf costs nothing and lets the SAN list follow the host it is reached at (a device on
+# WiFi reaches the server by LAN IP; the emulator uses 10.0.2.2).
+openssl req -newkey rsa:2048 -nodes -keyout $leafKey -out $leafCsr `
+  -subj '//CN=cendoryx-dev-server' 2>$null | Out-Null
+$san = 'subjectAltName=DNS:localhost,IP:127.0.0.1,IP:10.0.2.2'
+if ($env:CENDORYX_DEV_EXTRA_SAN) { $san = $san + ',' + $env:CENDORYX_DEV_EXTRA_SAN }
+$ext = Join-Path $OutDir 'dev-server-ext.cnf'
+Set-Content -Path $ext -Value $san
+openssl x509 -req -in $leafCsr -CA $caCert -CAkey $caKey -CAcreateserial -days $Days `
+  -extfile $ext -out $leafCert 2>$null | Out-Null
+Write-Output "generated dev server leaf -> $leafCert ($san)"
 
 $pinCA = (openssl x509 -in $caCert -pubkey -noout | openssl pkey -pubin -outform DER 2>$null | openssl dgst -sha256 -binary | base64)
 $pinLeaf = (openssl x509 -in $leafCert -pubkey -noout | openssl pkey -pubin -outform DER 2>$null | openssl dgst -sha256 -binary | base64)

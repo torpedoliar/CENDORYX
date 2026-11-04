@@ -56,6 +56,24 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
 - Bukti fisik TC22: `mLockTaskModeState=LOCKED` saat v2 (pin agent) dan `NONE` setelah v3
   (allowlist kosong) — **29 checks, failures 0** pada harness mTLS.
 
+## Status A1–A5 (2026-11-04): keputusan operator dieksekusi
+- **CRL enforce**: mode default kini `enforce` saat daftar status dikonfigurasi; harness
+  memakai URL Google + enforce. **Temuan kritis**: file status Google memakai serial
+  **desimal**, sedangkan verifier mencari hex — pemeriksaan tidak pernah cocok. Verifier
+  kini mencocokkan keduanya; e2e TC22 lulus dengan enforce aktif.
+- **Kunci signing**: folder `keys/` (gitignored) berisi `cendoryx-release.jks` (RSA 4096,
+  alias `cendoryx-release`) + `keystore.properties`; Gradle release bertanda tangan bila
+  file ada, unsigned di CI. Runbook: [release-keys.md](runbooks/release-keys.md).
+- **Zebra**: runbook [zebra-stagenow-oemconfig.md](runbooks/zebra-stagenow-oemconfig.md)
+  (fakta terverifikasi StageNow 5.22 / OEMConfig 15.x, resep staging, batas jujur).
+- **Jaringan nyata**: harness mendukung `-DeviceServer https://<lan-ip>:<port>` tanpa adb
+  reverse; leaf dev membawa SAN IP host. Bukti TC22 via WiFi 10.10.6.9: **30 cek,
+  failures 0** (attestation, CRL enforce, doorbell 3 s, kiosk LOCKED→NONE, rekey attested).
+- **Kiosk hold**: Android membuang launch activity dari background worker (BAL), jadi
+  pola yang dipakai adalah kiosk app mem-pin dirinya (`StatusActivity.startLockTask()`);
+  applier hanya mengelola allowlist. Terbukti LOCKED di WiFi.
+- Wipe fisik TC22 menyusul di akhir rangkaian (disetujui operator).
+
 ## Runbook kunci CA (2026-11-04)
 - [ca-backup-and-rotation.md](runbooks/ca-backup-and-rotation.md): inventaris kunci, backup
   wajib (dua salinan offline, uji restore), rotasi Device Issuing CA (armada re-enroll),

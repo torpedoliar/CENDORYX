@@ -77,6 +77,15 @@ func TestRevocationListFailsOnRevokedAndSuspended(t *testing.T) {
 	if err := list.Check([]*x509.Certificate{clean}); err != nil {
 		t.Fatalf("unknown serial must pass: %v", err)
 	}
+	// The live Google file keys entries by DECIMAL serial; both forms must match.
+	decCert := statusTestCert(t, "ff")
+	decList, err := LoadRevocationStatus([]byte(`{"entries":{"255":{"status":"REVOKED"}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := decList.Check([]*x509.Certificate{decCert}); err == nil {
+		t.Fatal("a decimal-keyed revoked serial must fail")
+	}
 	// A nil list checks nothing (feature off).
 	var none *RevocationList
 	if err := none.Check([]*x509.Certificate{revoked}); err != nil {

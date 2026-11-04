@@ -10,9 +10,12 @@ import (
 )
 
 // RevocationList is Google's attestation certificate status list
-// (https://android.googleapis.com/attestation/status): serial numbers (lowercase hex) that
-// are REVOKED or SUSPENDED. A healthy chain touches none of them; the list is loaded out of
-// band and checked at every verified attestation (agent-v1 §, ADR 0032 §1).
+// (https://android.googleapis.com/attestation/status): serial numbers that are REVOKED or
+// SUSPENDED. A healthy chain touches none of them; the list is loaded out of band and
+// checked at every verified attestation (ADR 0032 §1). The live file keys entries by
+// DECIMAL serial even though the documentation says lowercase hex, so Check matches BOTH
+// representations — a mismatch here would silently disable the check (2026-11-04 audit,
+// found by fetching the real list).
 type RevocationList struct {
 	entries map[string]statusEntry
 }
@@ -52,14 +55,19 @@ func (l *RevocationList) Check(chain []*x509.Certificate) error {
 		return nil
 	}
 	for _, cert := range chain {
-		serial := strings.ToLower(hex.EncodeToString(cert.SerialNumber.Bytes()))
-		entry, ok := l.entries[serial]
-		if !ok {
-			continue
-		}
-		switch entry.Status {
-		case "REVOKED", "SUSPENDED":
-			return fmt.Errorf("%w: serial %s (%s)", ErrAttestationRevoked, serial, entry.Status)
+		// The published file uses decimal serials; the documented format is lowercase hex.
+		// Match both so neither representation can silently miss a revoked key.
+		hexSerial := strings.ToLower(hex.EncodeToString(cert.SerialNumber.Bytes()))
+		decSerial := cert.SerialNumber.String()
+		for _, serial := range []string{hexSerial, decSerial} {
+			entry, ok := l.entries[strings.ToLower(serial)]
+			if !ok {
+				continue
+			}
+			switch entry.Status {
+			case "REVOKED", "SUSPENDED":
+				return fmt.Errorf("%w: serial %s (%s)", ErrAttestationRevoked, serial, entry.Status)
+			}
 		}
 	}
 	return nil

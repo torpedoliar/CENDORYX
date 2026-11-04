@@ -5,7 +5,12 @@
 # generates its Keystore key + CSR, receives a certificate and heartbeats over mTLS.
 param(
     [int]$Port = 18782,
-    [string]$Serial = ''
+    [string]$Serial = '',
+    # When set (e.g. https://10.10.6.9:18782) the device reaches the API over the LAN instead
+    # of an adb reverse tunnel; the dev leaf then also carries that IP as a SAN.
+    [string]$DeviceServer = '',
+    # Google's attestation status list is fetched (and enforced) unless switched off.
+    [switch]$NoStatus
 )
 $ErrorActionPreference = 'Stop'
 $serverRoot = Split-Path $PSScriptRoot -Parent
@@ -28,12 +33,16 @@ function Psql([string]$sql) {
 if (((docker compose -f "$serverRoot\docker-compose.yml" ps --format '{{.Status}}') -join ' ') -notmatch 'healthy') { Write-Output 'SKIPPED: Postgres not healthy'; exit 2 }
 # Regenerate the dev TLS material only when missing: the pin stays stable and we avoid the
 # occasional child-pwsh startup stall. Fresh checkouts get a bounded regeneration attempt.
-if (Test-Path (Join-Path $tlsDir 'dev-server-fullchain.pem')) {
-  Write-Output 'TLS material present; generation skipped'
-} else {
+if ($DeviceServer) {
+  try { $env:CENDORYX_DEV_EXTRA_SAN = 'IP:' + (([uri]$DeviceServer).Host) } catch { }
+}
+$needGen = ($DeviceServer -ne '') -or -not (Test-Path (Join-Path $tlsDir 'dev-server-fullchain.pem'))
+if ($needGen) {
   $gen = Start-Job -ScriptBlock { param($d) & pwsh -NoProfile -File "$d\gen-dev-tls.ps1" } -ArgumentList $PSScriptRoot
   if (Wait-Job $gen -Timeout 120) { Receive-Job $gen | Out-Null } else { Stop-Job $gen; Write-Output 'WARNING: gen-dev-tls timed out' }
   Remove-Job $gen -Force -ErrorAction SilentlyContinue
+} else {
+  Write-Output 'TLS material present; generation skipped'
 }
 $fullchain = Join-Path $tlsDir 'dev-server-fullchain.pem'
 $leafKey = Join-Path $tlsDir 'dev-server-key.pem'
@@ -65,6 +74,13 @@ $envs = @(
 # Real Google attestation roots when the bundle is present: the server then asks the agent
 # for an attested key at enrollment (ADR 0032 §1–2) and records the verified facts.
 if (Test-Path $attestationRoots) { $envs += "CENDORYX_ATTESTATION_ROOTS=$attestationRoots" }
+# Google's revocation status list, enforced: a revoked device key must be refused. The
+# server fetches it at startup and refreshes it in the background; offline it only logs.
+if (-not $NoStatus) {
+  $envs += "CENDORYX_ATTESTATION_STATUS_URL=https://android.googleapis.com/attestation/status"
+  $envs += "CENDORYX_ATTESTATION_STATUS_MODE=enforce"
+  Write-Output 'attestation status list: enforce (Google)'
+}
 Write-Output ("attestation roots: " + $(if (Test-Path $attestationRoots) { 'enabled' } else { 'absent (server ignores chains)' }))
 foreach ($kv in $envs) { $k, $v = $kv -split '=', 2; $psi.Environment[$k] = $v }
 $srv = [System.Diagnostics.Process]::Start($psi)
@@ -167,13 +183,18 @@ try {
           Write-Output "removed stale probe device $d"
         }
       }
-      & $adb -s $Serial reverse tcp:$Port tcp:$Port | Out-Null
+      $devUrl = if ($DeviceServer) { $DeviceServer.TrimEnd('/') } else { "https://127.0.0.1:$Port" }
+      if (-not $DeviceServer) {
+        & $adb -s $Serial reverse tcp:$Port tcp:$Port | Out-Null
+      } else {
+        Write-Output ("device reaches the API over the LAN at " + $devUrl)
+      }
       & $adb -s $Serial shell svc power stayon true | Out-Null
       $tok2 = (& curl.exe -k -s -b $cookie -X POST "$base/v1/enrollment-tokens" -H 'Content-Type: application/json' -d "{`"group_id`":`"$group`",`"ttl_seconds`":3600,`"max_uses`":1}") | ConvertFrom-Json
       Check 'device enrollment token issued' ($null -ne $tok2.token -and $tok2.token.Length -ge 32) True
       if (-not $tok2.token) { throw 'the device enrollment token was not issued; aborting before provisioning' }
       & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_RESET | Out-Null
-      & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_PROVISION --es server "https://127.0.0.1:$Port" --es token $tok2.token --es server_spki_pins $pinCA | Out-Null
+      & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_PROVISION --es server $devUrl --es token $tok2.token --es server_spki_pins $pinCA | Out-Null
       for ($i=0; $i -lt 45; $i++) { Start-Sleep -Seconds 2; $deviceId=(Psql "SELECT id::text FROM device WHERE enrolled_via_token_id='$($tok2.id)' LIMIT 1").Trim(); if ($deviceId) { break } }
       Check 'device enrolled over pinned TLS' ($null -ne $deviceId -and $deviceId.Length -eq 36) True
       if ($deviceId) {
@@ -221,17 +242,29 @@ try {
             $applied = ''
             for ($i=0; $i -lt 30; $i++) { Start-Sleep -Seconds 2; & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null; $applied=(Psql "SELECT COALESCE(applied_policy_version::text,'') FROM device WHERE id='$deviceId'").Trim(); if ($applied -eq '2') { break } }
             Check 'kiosk policy v2 applied' $applied '2'
-            Start-Sleep -Seconds 3
+            # The kiosk app pins itself when it is in front (Android drops background
+            # activity launches), so bring it to the foreground like an operator would.
+            & $adb -s $Serial shell am start -n id.cendoryx.agent/.ui.StatusActivity 2>$null | Out-Null
             # Device-side grep keeps the answer to one line: a full dumpsys over a busy USB
-            # link can time out and return nothing.
-            $lockState = (& $adb -s $Serial shell "dumpsys activity activities | grep -o 'mLockTaskModeState=[A-Z]*'" 2>$null)
+            # link can time out and return nothing. Poll: the launch takes a moment.
+            $lockState = ''
+            for ($i=0; $i -lt 15; $i++) {
+              Start-Sleep -Seconds 1
+              $lockState = (& $adb -s $Serial shell "dumpsys activity activities | grep -o 'mLockTaskModeState=[A-Z]*'" 2>$null)
+              if ("$lockState" -match 'LOCKED') { break }
+            }
             Write-Output ("locktask state: " + $lockState)
             Check 'kiosk single-app hold engaged' ("$lockState" -match 'LOCKED') True
             Psql "INSERT INTO policy_version(id,tenant_id,policy_id,version_number,state,rules,published_at) VALUES (gen_random_uuid(),'00000000-0000-0000-0000-000000000011','$policy',3,'published','{`"kiosk`":{`"allowlist`":[]}}'::jsonb,now())" | Out-Null
             $applied3 = ''
             for ($i=0; $i -lt 30; $i++) { Start-Sleep -Seconds 2; & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null; $applied3=(Psql "SELECT COALESCE(applied_policy_version::text,'') FROM device WHERE id='$deviceId'").Trim(); if ($applied3 -eq '3') { break } }
             Check 'kiosk cleared (v3 applied)' $applied3 '3'
-            $lock3 = (& $adb -s $Serial shell "dumpsys activity activities | grep -o 'mLockTaskModeState=[A-Z]*'" 2>$null)
+            $lock3 = ''
+            for ($i=0; $i -lt 15; $i++) {
+              Start-Sleep -Seconds 1
+              $lock3 = (& $adb -s $Serial shell "dumpsys activity activities | grep -o 'mLockTaskModeState=[A-Z]*'" 2>$null)
+              if ("$lock3" -match 'NONE') { break }
+            }
             Check 'kiosk cleared releases the hold' ("$lock3" -match 'NONE') True
           } else {
             Check 'kiosk single-app hold engaged' 'agent package not found' True

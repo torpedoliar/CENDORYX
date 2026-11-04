@@ -2,7 +2,9 @@ package id.cendoryx.agent.ui
 
 import android.Manifest
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.AlertDialog
+import android.app.admin.DevicePolicyManager
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -14,6 +16,10 @@ import id.cendoryx.agent.R
 import id.cendoryx.agent.admin.CendoryxAdminReceiver
 import id.cendoryx.agent.core.AgentPhase
 import id.cendoryx.agent.core.EnrollmentConfig
+import id.cendoryx.agent.core.Json
+import id.cendoryx.agent.core.JsonException
+import id.cendoryx.agent.core.KioskRule
+import id.cendoryx.agent.core.PolicyRules
 import id.cendoryx.agent.service.HeartbeatService
 import id.cendoryx.agent.store.AgentStore
 import id.cendoryx.agent.sync.AgentSync
@@ -65,6 +71,41 @@ class StatusActivity : Activity() {
     override fun onResume() {
         super.onResume()
         render()
+        applyKioskSelfPin()
+    }
+
+    /**
+     * Kiosk single-app UX (ADR 0045 follow-up): a background worker cannot reliably launch
+     * another app into lock task — Android's background-activity-launch rules silently drop
+     * it — so the platform-standard pattern is used instead: the allowlisted app itself calls
+     * startLockTask() when it is in front. With a single-package allowlist that names THIS
+     * app, the status screen pins itself; any other shape releases the pin it set.
+     */
+    private fun applyKioskSelfPin() {
+        val dpm = getSystemService(DevicePolicyManager::class.java) ?: return
+        if (!dpm.isDeviceOwnerApp(packageName)) return
+        val snapshot = store.policySnapshot() ?: return
+        val rules = try {
+            val obj = Json.parseObject(snapshot)
+            @Suppress("UNCHECKED_CAST")
+            (obj["rules"] as? Map<String, Any?>) ?: emptyMap()
+        } catch (e: JsonException) {
+            return
+        }
+        val kiosk = PolicyRules.parse(rules).rules.filterIsInstance<KioskRule>().firstOrNull()
+        val pinSelf = kiosk?.allowlist?.singleOrNull() == packageName
+        val manager = getSystemService(ActivityManager::class.java)
+        val locked = manager?.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED
+        try {
+            if (pinSelf && !locked) {
+                startLockTask() // the app is allowlisted by the applied policy, so this holds
+            } else if (!pinSelf && locked) {
+                stopLockTask()
+            }
+        } catch (e: Exception) {
+            // Not allowlisted yet (policy still applying) or the platform refused; the next
+            // resume retries, and the applied-state report already records the rule outcome.
+        }
     }
 
     override fun onDestroy() {

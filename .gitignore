@@ -16,6 +16,9 @@ dist-file/
 *.key
 .env
 .env.*
+# Release signing material lives in keys/ (see docs/runbooks/release-keys.md).
+keys/
+agent-android/keystore.properties
 
 # OS / editor
 .DS_Store

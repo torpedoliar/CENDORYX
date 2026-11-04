@@ -126,6 +126,15 @@ func main() {
 	}
 	opts.AttestationStatus = statusCache
 	opts.AttestationStatusMode = cfg.AttestationStatusMode
+	if opts.AttestationStatusMode == "" && statusCache != nil {
+		// A configured list is for enforcement unless the operator explicitly downgrades to
+		// warn. A failed fetch leaves the cache empty, which checks nothing — the fail-open
+		// path stays visible in the startup log either way.
+		opts.AttestationStatusMode = "enforce"
+	}
+	if statusCache != nil {
+		slog.Info("attestation status checking enabled", "mode", opts.AttestationStatusMode)
+	}
 	if statusCache != nil && cfg.AttestationStatusURL != "" && cfg.AttestationStatusRefreshMinutes > 0 {
 		refreshCtx, refreshCancel := context.WithCancel(context.Background())
 		defer refreshCancel()

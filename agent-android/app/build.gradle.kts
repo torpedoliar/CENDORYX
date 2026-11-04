@@ -1,7 +1,17 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+// Release signing is opt-in: the build reads ../keys/keystore.properties (gitignored, see
+// docs/runbooks/release-keys.md) when present and falls back to an UNSIGNED release build
+// otherwise, so CI and fresh clones still build. The property file is never committed.
+val releaseProps = rootProject.file("../keys/keystore.properties")
+val releaseSigning = if (releaseProps.exists()) {
+    Properties().apply { releaseProps.inputStream().use { load(it) } }
+} else null
 
 android {
     namespace = "id.cendoryx.agent"
@@ -16,6 +26,17 @@ android {
         versionName = "0.2.0-agent-loop"
     }
 
+    signingConfigs {
+        if (releaseSigning != null) {
+            create("release") {
+                storeFile = rootProject.file(releaseSigning.getProperty("storeFile"))
+                storePassword = releaseSigning.getProperty("storePassword")
+                keyAlias = releaseSigning.getProperty("keyAlias")
+                keyPassword = releaseSigning.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         debug {
             // Debug builds may enroll against a cleartext dev server on loopback/emulator hosts only.
@@ -24,7 +45,11 @@ android {
         release {
             isMinifyEnabled = false
             buildConfigField("boolean", "ALLOW_CLEARTEXT_DEV", "false")
-            // No release signing config on purpose: the production key is not created yet (ADR 0030).
+            // Signed only when keys/keystore.properties is present (operator machine / release
+            // pipeline with the secret mounted). CI without the key still builds unsigned.
+            if (releaseSigning != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 
