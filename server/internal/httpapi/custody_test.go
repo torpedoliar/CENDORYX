@@ -47,7 +47,7 @@ func TestListCustodySessionsUsesSessionTenantAndFilters(t *testing.T) {
 	started := time.Date(2026, 11, 4, 1, 30, 0, 0, time.UTC)
 	cr := &custodyReader{fakeReader: &fakeReader{}, page: store.CustodyPage{Sessions: []store.ShiftSession{{
 		ID: "00000000-0000-0000-0000-000000000401", DeviceID: "00000000-0000-0000-0000-0000000000aa",
-		DeviceName: "TC5200123", SiteID: "00000000-0000-0000-0000-000000000021",
+		DeviceName: "TC5200123", SiteID: "00000000-0000-0000-0000-000000000021", SiteTimeZone: "Asia/Jakarta",
 		OperatorEmployeeID: "EMP-001", OperatorName: "Operator One", StartedAt: started,
 	}}, NextToken: "o:25"}}
 	h, cookies := custodyServer(t, cr, "operator_manager")
@@ -73,6 +73,10 @@ func TestListCustodySessionsUsesSessionTenantAndFilters(t *testing.T) {
 	}
 	if len(resp.Sessions) != 1 || resp.Sessions[0].EmployeeID != "EMP-001" || resp.Sessions[0].StartedAt != "2026-11-04T01:30:00Z" {
 		t.Fatalf("sessions = %+v", resp.Sessions)
+	}
+	// The site's IANA zone travels with every row so the dashboard renders site-local times.
+	if resp.Sessions[0].SiteTimeZone != "Asia/Jakarta" {
+		t.Fatalf("site_time_zone = %q", resp.Sessions[0].SiteTimeZone)
 	}
 	if !resp.Sessions[0].Active || resp.Sessions[0].EndedAt != nil || resp.NextPageToken != "o:25" {
 		t.Fatalf("session flags = %+v next=%q", resp.Sessions[0], resp.NextPageToken)

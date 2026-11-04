@@ -34,6 +34,7 @@ type custodySessionDTO struct {
 	DeviceID     string  `json:"device_id"`
 	DeviceName   string  `json:"device_name"`
 	SiteID       string  `json:"site_id"`
+	SiteTimeZone string  `json:"site_time_zone"`
 	EmployeeID   string  `json:"employee_id"`
 	OperatorName string  `json:"operator_name"`
 	StartedAt    string  `json:"started_at"`
@@ -107,6 +108,7 @@ func handleListCustodySessions(w http.ResponseWriter, r *http.Request, opts Opti
 			DeviceID:     s.DeviceID,
 			DeviceName:   s.DeviceName,
 			SiteID:       s.SiteID,
+			SiteTimeZone: s.SiteTimeZone,
 			EmployeeID:   s.OperatorEmployeeID,
 			OperatorName: s.OperatorName,
 			StartedAt:    s.StartedAt.UTC().Format(time.RFC3339),

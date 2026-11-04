@@ -144,6 +144,10 @@ func TestListShiftSessions(t *testing.T) {
 	if page.Sessions[0].DeviceID != deviceID || page.Sessions[0].SiteID != siteID {
 		t.Fatalf("session device/site wrong: %+v", page.Sessions[0])
 	}
+	// The site's IANA zone travels with every row (the dashboard renders site-local times).
+	if page.Sessions[0].SiteTimeZone != "Asia/Jakarta" {
+		t.Fatalf("site time zone = %q, want Asia/Jakarta", page.Sessions[0].SiteTimeZone)
+	}
 
 	filtered, err := pApp.ListShiftSessions(ctx, tenantA, CustodyFilter{DeviceID: deviceID, ActiveOnly: true}, 10, "")
 	if err != nil || len(filtered.Sessions) != 1 || filtered.Sessions[0].EndedAt != nil {

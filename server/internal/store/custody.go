@@ -19,6 +19,7 @@ type ShiftSession struct {
 	DeviceID           string
 	DeviceName         string
 	SiteID             string
+	SiteTimeZone       string
 	OperatorEmployeeID string
 	OperatorName       string
 	StartedAt          time.Time
@@ -69,11 +70,14 @@ func (p *PG) ListShiftSessions(ctx context.Context, tenantID string, f CustodyFi
 	}
 	// The identity comes from the session's own snapshot (migration 0023): history shows
 	// who held the device at the time, not who the operator is today. No operator join.
+	// The site's IANA zone travels along so the dashboard can render times in the site's
+	// local time instead of the viewer's browser zone.
 	query := `SELECT s.id::text, s.device_id::text,
-	       COALESCE(NULLIF(d.serial_number, ''), d.id::text), s.site_id::text,
+	       COALESCE(NULLIF(d.serial_number, ''), d.id::text), s.site_id::text, st.time_zone,
 	       s.operator_employee_id, s.operator_name, s.started_at, s.ended_at, s.close_reason
 	  FROM shift_session s
 	  JOIN device d ON d.id = s.device_id
+	  JOIN site st ON st.id = s.site_id
 	 WHERE s.tenant_id = $1::uuid`
 	args := []any{ids.Normalize(tenantID)}
 	next := 2
@@ -109,7 +113,7 @@ func (p *PG) ListShiftSessions(ctx context.Context, tenantID string, f CustodyFi
 		defer rows.Close()
 		for rows.Next() {
 			var s ShiftSession
-			if err := rows.Scan(&s.ID, &s.DeviceID, &s.DeviceName, &s.SiteID,
+			if err := rows.Scan(&s.ID, &s.DeviceID, &s.DeviceName, &s.SiteID, &s.SiteTimeZone,
 				&s.OperatorEmployeeID, &s.OperatorName, &s.StartedAt, &s.EndedAt, &s.CloseReason); err != nil {
 				return err
 			}

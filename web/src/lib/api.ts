@@ -116,6 +116,8 @@ export type ApiCustodySession = {
   device_id: string
   device_name: string
   site_id: string
+  /** The site's IANA zone; the dashboard renders session times in the site's local time. */
+  site_time_zone?: string
   employee_id: string
   operator_name: string
   started_at: string

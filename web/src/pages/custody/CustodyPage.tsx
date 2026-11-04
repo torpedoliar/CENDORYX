@@ -18,6 +18,20 @@ const SHIFT_BG = { 1: 'bg-shift-1', 2: 'bg-shift-2', 3: 'bg-shift-3' } as const
 const toLocalInput = (ts: number) => new Date(ts + 7 * HOUR).toISOString().slice(0, 16)
 const fromLocalInput = (v: string) => Date.parse(v + ':00Z') - 7 * HOUR
 
+/**
+ * Custody is where the device lives, so the live panel renders session times in the site's
+ * own IANA zone (the server sends it per row); without a zone it falls back to the viewer's
+ * locale. A zone the runtime does not know degrades to the fallback instead of throwing.
+ */
+function fmtSiteTime(ts: number, timeZone?: string): string {
+  if (!timeZone) return fmtDateTime(ts)
+  try {
+    return new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short', timeZone }).format(ts)
+  } catch {
+    return fmtDateTime(ts)
+  }
+}
+
 /** Matches the server's ids.IsUUID: canonical RFC 4122 (8-4-4-4-12 hex). */
 const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 
@@ -511,8 +525,8 @@ function LiveCustodyPanel() {
                       <Link to="/devices/$deviceId" params={{ deviceId: s.device_id }} className="font-mono text-[12px] text-ink-2 hover:text-ink">{s.device_name}</Link>
                     </td>
                     <td className="px-5 py-2.5">{s.operator_name} <span className="font-mono text-[12px] text-ink-3">{s.employee_id}</span></td>
-                    <td className="px-5 py-2.5 font-mono text-[12px]">{fmtDateTime(start)}</td>
-                    <td className="px-5 py-2.5 font-mono text-[12px]">{end ? fmtDateTime(end) : <Badge tone="ok">{t('custody.inUse')}</Badge>}</td>
+                    <td className="px-5 py-2.5 font-mono text-[12px]">{fmtSiteTime(start, s.site_time_zone)}</td>
+                    <td className="px-5 py-2.5 font-mono text-[12px]">{end ? fmtSiteTime(end, s.site_time_zone) : <Badge tone="ok">{t('custody.inUse')}</Badge>}</td>
                     <td className="px-5 py-2.5 font-mono text-[12px] text-ink-2">{durLabel}</td>
                     <td className="px-5 py-2.5">
                       {s.close_reason && <span className="text-[12px] text-ink-3">{t('custody.closeReason.' + s.close_reason, { defaultValue: s.close_reason })}</span>}
