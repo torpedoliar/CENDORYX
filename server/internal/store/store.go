@@ -12,6 +12,10 @@ var ErrInvalidToken = errors.New("invalid page token")
 // ErrInvalidTenant is returned when the tenant scope is not a UUID.
 var ErrInvalidTenant = errors.New("tenant id must be a UUID")
 
+// ErrInvalidFilter is returned when a list filter is malformed (e.g. a device id that is
+// not a UUID). The HTTP layer answers 400; the guard keeps direct store callers honest.
+var ErrInvalidFilter = errors.New("filter is malformed")
+
 // ErrTenantNotFound is returned when the session's tenant has no row, which means the
 // session outlived its tenant rather than that the caller asked for someone else's.
 var ErrTenantNotFound = errors.New("tenant not found")

@@ -272,7 +272,11 @@ object AgentSync {
         // order could strand a login in the outbox with no marker, so no logout would ever be
         // sent and the session would leak open server-side.
         val eventId = java.util.UUID.randomUUID().toString()
-        store.saveActiveShift(employeeId, eventId)
+        if (!store.saveActiveShift(employeeId, eventId)) {
+            // The marker did not land: claiming a checked-in shift the device cannot
+            // remember is worse than refusing the Check In.
+            throw java.io.IOException("shift marker could not be persisted")
+        }
         try {
             outbox(context).append(ShiftEvents.LOGIN, ShiftEvents.loginPayload(employeeId), System.currentTimeMillis(), eventId)
         } catch (e: Exception) {

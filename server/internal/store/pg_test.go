@@ -65,6 +65,10 @@ func TestListDevicesIsolatesTenants(t *testing.T) {
 	if _, err := p.ListDevices(ctx, tenantA, Filter{}, 10, "not-a-token"); err != ErrInvalidToken {
 		t.Fatalf("bad token err = %v", err)
 	}
+	// An offset far beyond any real fleet is refused, not scanned: the API pages forward.
+	if _, err := p.ListDevices(ctx, tenantA, Filter{}, 10, encodeToken(maxPageOffset+1)); err != ErrInvalidToken {
+		t.Fatalf("over-cap token err = %v, want ErrInvalidToken", err)
+	}
 	if _, err := p.ListDevices(ctx, "short", Filter{}, 10, ""); err != ErrInvalidTenant {
 		t.Fatalf("tenant validation err = %v", err)
 	}

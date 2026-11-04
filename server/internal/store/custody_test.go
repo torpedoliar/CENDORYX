@@ -217,6 +217,10 @@ func TestListShiftSessions(t *testing.T) {
 	if _, err := pApp.ListShiftSessions(ctx, "not-a-uuid", CustodyFilter{}, 10, ""); !errors.Is(err, ErrInvalidTenant) {
 		t.Fatalf("invalid tenant: %v", err)
 	}
+	// A malformed device filter is refused by the store itself (the ::uuid cast would 500).
+	if _, err := pApp.ListShiftSessions(ctx, tenantA, CustodyFilter{DeviceID: "not-a-uuid"}, 10, ""); !errors.Is(err, ErrInvalidFilter) {
+		t.Fatalf("malformed device filter err = %v, want ErrInvalidFilter", err)
+	}
 }
 
 // The device read models must answer "is the device held?" (holder_present) truthfully

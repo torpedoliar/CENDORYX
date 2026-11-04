@@ -62,6 +62,11 @@ func (p *PG) ListShiftSessions(ctx context.Context, tenantID string, f CustodyFi
 	if !ids.IsUUID(tenantID) {
 		return CustodyPage{}, ErrInvalidTenant
 	}
+	if f.DeviceID != "" && !ids.IsUUID(f.DeviceID) {
+		// A malformed device filter would otherwise reach the query as a failing ::uuid
+		// cast (a 500). The HTTP handler validates first; this guards direct callers.
+		return CustodyPage{}, ErrInvalidFilter
+	}
 	if pageSize < 1 {
 		pageSize = 25
 	}

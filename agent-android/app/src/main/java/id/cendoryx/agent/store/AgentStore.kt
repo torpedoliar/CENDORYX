@@ -151,10 +151,11 @@ class AgentStore(context: Context) {
     /**
      * Durable (synchronous) shift marker: the login's client_event_id is what a later
      * logout must reference, so it must be on disk before the outbox append that follows.
+     * Returns whether the commit actually landed; false means the shift is NOT durably
+     * checked in and the caller must treat the login as failed.
      */
-    fun saveActiveShift(employeeId: String, loginEventId: String) {
+    fun saveActiveShift(employeeId: String, loginEventId: String): Boolean =
         prefs.edit().putString(KEY_SHIFT_EMPLOYEE, employeeId).putString(KEY_SHIFT_EVENT, loginEventId).commit()
-    }
 
     /** Durable removal: a queued logout must not leave a half-cleared marker on crash. */
     fun clearActiveShift() {

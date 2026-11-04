@@ -22,5 +22,10 @@ class ShiftEventsTest {
         failed = false
         try { ShiftEvents.logoutPayload("") } catch (e: IllegalArgumentException) { failed = true }
         assertTrue(failed)
+        // The server references the login by UUID: a non-UUID logout would be rejected
+        // forever, wedging the pair.
+        failed = false
+        try { ShiftEvents.logoutPayload("not-a-uuid") } catch (e: IllegalArgumentException) { failed = true }
+        assertTrue(failed)
     }
 }

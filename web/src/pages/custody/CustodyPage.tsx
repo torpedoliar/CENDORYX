@@ -413,6 +413,13 @@ function LiveCustodyPanel() {
   const [applied, setApplied] = useState({ deviceId: '', employeeId: '', activeOnly: false })
   const abortRef = useRef<AbortController | null>(null)
   const seqRef = useRef(0)
+  // Live duration: re-render every 30 s so a held session's "in use" minutes tick while
+  // the page is open instead of freezing at the time it was rendered.
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    const i = setInterval(() => setTick((n) => n + 1), 30_000)
+    return () => clearInterval(i)
+  }, [])
 
   /** One request wins at a time: a newer call aborts the previous one and outranks it. */
   const run = useCallback(async (token: string, reset: boolean) => {

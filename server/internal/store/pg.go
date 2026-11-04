@@ -43,6 +43,11 @@ func encodeToken(offset int) string {
 	return base64.RawURLEncoding.EncodeToString([]byte("o:" + strconv.Itoa(offset)))
 }
 
+// maxPageOffset bounds how deep an offset token may reach: the API pages forward one
+// page at a time, so a token far beyond the fleet size is malformed or hostile, and an
+// unbounded offset would let a client drive ever-larger scans.
+const maxPageOffset = 1_000_000
+
 func decodeToken(token string) (int, error) {
 	if token == "" {
 		return 0, nil
@@ -56,7 +61,7 @@ func decodeToken(token string) (int, error) {
 		return 0, ErrInvalidToken
 	}
 	n, err := strconv.Atoi(s[2:])
-	if err != nil || n < 0 {
+	if err != nil || n < 0 || n > maxPageOffset {
 		return 0, ErrInvalidToken
 	}
 	return n, nil

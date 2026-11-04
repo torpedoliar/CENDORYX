@@ -53,11 +53,8 @@ type custodySessionsResponse struct {
 // active=true narrows the list to open sessions; active=false and an absent active are
 // both "no active filter", matching the other boolean filters in this API.
 func handleListCustodySessions(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
-	reader, ok := opts.Devices.(store.CustodyReader)
-	if !ok {
-		writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "not_implemented", Reason: "custody read is unavailable"})
-		return
-	}
+	// The route is only registered for stores implementing CustodyReader, so the
+	// narrowing assertion would be dead code here.
 	q := r.URL.Query()
 	pageSize, err := parsePageSize(q.Get("page_size"))
 	if err != nil {
@@ -89,13 +86,16 @@ func handleListCustodySessions(w http.ResponseWriter, r *http.Request, opts Opti
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	page, err := reader.ListShiftSessions(ctx, tenantID, filter, pageSize, q.Get("page_token"))
+	page, err := opts.Devices.(store.CustodyReader).ListShiftSessions(ctx, tenantID, filter, pageSize, q.Get("page_token"))
 	if err != nil {
-		if errors.Is(err, store.ErrInvalidToken) {
+		switch {
+		case errors.Is(err, store.ErrInvalidToken):
 			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "page_token is not valid"})
-			return
+		case errors.Is(err, store.ErrInvalidFilter):
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "filter is malformed"})
+		default:
+			writeStoreError(w, "list custody sessions", err)
 		}
-		writeStoreError(w, "list custody sessions", err)
 		return
 	}
 	resp := custodySessionsResponse{

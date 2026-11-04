@@ -14,11 +14,9 @@ import (
 // operator identity (current_shift) is redacted unless the session's role holds
 // custody.read; every role still learns holder_present (ADR 0047).
 func handleGetDevice(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
-	detail, ok := opts.Devices.(store.DeviceDetailReader)
-	if !ok {
-		writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "not_implemented", Reason: "single-device read is unavailable"})
-		return
-	}
+	// The route is only registered for stores implementing DeviceDetailReader, so the
+	// narrowing assertion would be dead code here.
+	detail := opts.Devices.(store.DeviceDetailReader)
 	id := r.PathValue("id")
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()

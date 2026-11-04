@@ -123,12 +123,14 @@ function LiveDevice({ deviceId, base, source, onSource }: {
   const credentials: RequestCredentials = mode === 'api' ? 'include' : 'omit'
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!base) return
-    setDetail({ k: 'loading' })
+    // A reload refreshes in place: the page stays on screen while the fetch runs, and
+    // only a first load (nothing on screen yet) shows the loading state.
+    setDetail((prev) => (prev.k === 'ready' ? prev : { k: 'loading' }))
     try {
       const d = await fetchDevice(base, deviceId, { credentials, signal })
       if (!signal?.aborted) setDetail({ k: 'ready', device: d })
     } catch {
-      if (!signal?.aborted) setDetail({ k: 'error' })
+      if (!signal?.aborted) setDetail((prev) => (prev.k === 'ready' ? prev : { k: 'error' }))
     }
   }, [base, deviceId, credentials])
   useEffect(() => {
