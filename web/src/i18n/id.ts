@@ -744,7 +744,9 @@ export const id: Shape<typeof en> = {
       "logout": "Shift diakhiri",
       "replaced": "Digantikan di perangkat ini",
       "replaced_on_other_device": "Digantikan di perangkat lain",
-      "late_offline": "Ditutup otomatis — perangkat terlalu lama luring"
+      "late_offline": "Ditutup otomatis — perangkat terlalu lama luring",
+      "re_enrolled": "Ditutup — perangkat di-enroll ulang",
+      "wiped": "Ditutup — perangkat di-wipe"
     }
   },
   "kiosk": {

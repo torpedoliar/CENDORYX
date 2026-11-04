@@ -741,7 +741,9 @@ export const en = {
       "logout": "Ended shift",
       "replaced": "Replaced on this device",
       "replaced_on_other_device": "Replaced on another device",
-      "late_offline": "Closed automatically — device offline too long"
+      "late_offline": "Closed automatically — device offline too long",
+      "re_enrolled": "Closed — device was re-enrolled",
+      "wiped": "Closed — device was wiped"
     }
   },
   "kiosk": {

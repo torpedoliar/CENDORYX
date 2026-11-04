@@ -326,6 +326,8 @@ func TestReenrollResetsTheEventWatermark(t *testing.T) {
 	actor := AuditActor{Kind: "cli", Identifier: fmt.Sprintf("reenroll-test-%d", suffix)}
 	cleanup := func() {
 		bg := context.Background()
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id IN (SELECT id FROM device WHERE serial_number = $1)", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE employee_id = $1", serial)
 		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_event WHERE device_id IN (SELECT id FROM device WHERE serial_number = $1)", serial)
 		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE serial_number = $1", serial)
 		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
@@ -356,9 +358,35 @@ func TestReenrollResetsTheEventWatermark(t *testing.T) {
 	if _, _, err := pApp.UploadEvents(ctx, tenantA, first.DeviceID, []AgentEvent{ev(5, "12121212-1212-4212-8212-121212121212")}, now); err != nil {
 		t.Fatalf("upload: %v", err)
 	}
+	// An open shift session before the re-enroll: reinstalling ended that custody too.
+	var siteID string
+	if err := pMig.pool.QueryRow(context.Background(), "SELECT site_id::text FROM device WHERE id = $1", first.DeviceID).Scan(&siteID); err != nil {
+		t.Fatalf("site: %v", err)
+	}
+	var operatorID string
+	if err := pMig.pool.QueryRow(context.Background(), `INSERT INTO operator (id, tenant_id, site_id, employee_id, name)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4) RETURNING id::text`,
+		tenantA, siteID, fmt.Sprintf("LOOP-%d", suffix), "Loop Tester").Scan(&operatorID); err != nil {
+		t.Fatalf("operator: %v", err)
+	}
+	var sessionID string
+	if err := pMig.pool.QueryRow(context.Background(), `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, operator_employee_id, operator_name)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), now(), $5, $6) RETURNING id::text`,
+		tenantA, siteID, first.DeviceID, operatorID, fmt.Sprintf("LOOP-%d", suffix), "Loop Tester").Scan(&sessionID); err != nil {
+		t.Fatalf("open session: %v", err)
+	}
 	// Re-enroll with the SAME token: a rotation of the same device row.
 	if _, err := pApp.EnrollDevice(ctx, raw, req, now.Add(time.Minute)); err != nil {
 		t.Fatalf("re-enroll: %v", err)
+	}
+	var reason string
+	var endedAt *time.Time
+	if err := pMig.pool.QueryRow(context.Background(), `SELECT ended_at, close_reason FROM shift_session WHERE id = $1`, sessionID).
+		Scan(&endedAt, &reason); err != nil {
+		t.Fatalf("read session: %v", err)
+	}
+	if endedAt == nil || reason != "re_enrolled" {
+		t.Fatalf("re-enroll must close the open session as re_enrolled, got ended=%v reason=%q", endedAt, reason)
 	}
 	var watermarkAfter int64
 	if err := pMig.pool.QueryRow(context.Background(), "SELECT event_seq FROM device WHERE id=$1", first.DeviceID).Scan(&watermarkAfter); err != nil {
@@ -485,6 +513,8 @@ func TestSweepEventsRetention(t *testing.T) {
 	actor := AuditActor{Kind: "cli", Identifier: fmt.Sprintf("retention-%d", suffix)}
 	cleanup := func() {
 		bg := context.Background()
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id IN (SELECT id FROM device WHERE serial_number = $1)", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE employee_id = $1", serial)
 		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_event WHERE device_id IN (SELECT id FROM device WHERE serial_number = $1)", serial)
 		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE serial_number = $1", serial)
 		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)

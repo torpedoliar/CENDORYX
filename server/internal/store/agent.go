@@ -188,6 +188,16 @@ func (p *PG) AcknowledgeCommand(ctx context.Context, tenantID, deviceID, command
 		if err != nil {
 			return err
 		}
+		if c.Type == CommandWipe && result == "succeeded" {
+			// A successful wipe destroyed the operator's session along with everything
+			// else on the device (ADR 0032). Close it in the same transaction, so custody
+			// history does not keep a holder waiting for a logout that can never come.
+			if _, err := tx.Exec(ctx, `UPDATE shift_session
+				   SET ended_at = GREATEST($2::timestamptz, started_at), close_reason = 'wiped'
+				 WHERE device_id = $1 AND ended_at IS NULL`, ids.Normalize(deviceID), now); err != nil {
+				return fmt.Errorf("close shift session on wipe: %w", err)
+			}
+		}
 		out = c
 		return nil
 	})

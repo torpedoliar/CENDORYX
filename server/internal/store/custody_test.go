@@ -558,3 +558,114 @@ func TestSweepStaleShiftSessions(t *testing.T) {
 		t.Fatalf("history row changed: %v %q", gotEnded, gotReason)
 	}
 }
+
+// A successful wipe destroyed the operator's session along with the device's memory
+// (ADR 0032): acknowledging the wipe command closes the open session as wiped, in the
+// same transaction as the ack. A failed wipe closes nothing.
+func TestWipeAckClosesShiftSession(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	suffix := time.Now().UnixNano()
+	var siteID, groupID string
+	deviceIDs := make([]string, 0, 2)
+	bg := context.Background()
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO site (id, tenant_id, name, time_zone)
+		VALUES (gen_random_uuid(), $1, $2, 'Asia/Jakarta') RETURNING id::text`,
+		tenantA, fmt.Sprintf("Wipe site %d", suffix)).Scan(&siteID); err != nil {
+		t.Fatalf("site: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device_group (id, tenant_id, site_id, name, device_mode)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'shared_login') RETURNING id::text`,
+		tenantA, siteID, fmt.Sprintf("Wipe group %d", suffix)).Scan(&groupID); err != nil {
+		t.Fatalf("group: %v", err)
+	}
+	insertDevice := func(tag string) string {
+		var id string
+		if err := pMig.pool.QueryRow(bg, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number)
+			VALUES (gen_random_uuid(), $1, $2, $3, 'android', $4) RETURNING id::text`,
+			tenantA, siteID, groupID, fmt.Sprintf("%s-%d", tag, suffix)).Scan(&id); err != nil {
+			t.Fatalf("device %s: %v", tag, err)
+		}
+		deviceIDs = append(deviceIDs, id)
+		return id
+	}
+	wipedDev := insertDevice("WIPEDEV1")
+	failedDev := insertDevice("WIPEDEV2")
+	openSession := func(devID string) string {
+		var operatorID, sessionID string
+		if err := pMig.pool.QueryRow(bg, `INSERT INTO operator (id, tenant_id, site_id, employee_id, name)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4) RETURNING id::text`,
+			tenantA, siteID, fmt.Sprintf("WIPE-%s-%d", devID[:8], suffix), "Wipe Tester").Scan(&operatorID); err != nil {
+			t.Fatalf("operator: %v", err)
+		}
+		if err := pMig.pool.QueryRow(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, operator_employee_id, operator_name)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), now(), $5, $6) RETURNING id::text`,
+			tenantA, siteID, devID, operatorID, fmt.Sprintf("WIPE-%s-%d", devID[:8], suffix), "Wipe Tester").Scan(&sessionID); err != nil {
+			t.Fatalf("open session: %v", err)
+		}
+		return sessionID
+	}
+	wipeCommand := func(devID string) string {
+		var id string
+		if err := pMig.pool.QueryRow(bg, `INSERT INTO command (id, tenant_id, device_id, idempotency_key, command_type, status, sent_at, expires_at, created_by_type, created_by_identifier)
+			VALUES (gen_random_uuid(), $1, $2, $3, 'wipe', 'sent', now(), now() + interval '1 hour', 'admin', 'wipe-session-test') RETURNING id::text`,
+			tenantA, devID, fmt.Sprintf("wipe-%d-%s", suffix, devID[:8])).Scan(&id); err != nil {
+			t.Fatalf("command: %v", err)
+		}
+		return id
+	}
+	succeededSession := openSession(wipedDev)
+	succeededCmd := wipeCommand(wipedDev)
+	failedSession := openSession(failedDev)
+	failedCmd := wipeCommand(failedDev)
+	defer func() {
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id = ANY($1::uuid[])", deviceIDs)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM command WHERE device_id = ANY($1::uuid[])", deviceIDs)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE employee_id LIKE 'WIPE-%' AND tenant_id = $1", tenantA)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE id = ANY($1::uuid[])", deviceIDs)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_group WHERE id = $1", groupID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM site WHERE id = $1", siteID)
+	}()
+
+	if _, err := pApp.AcknowledgeCommand(ctx, tenantA, wipedDev, succeededCmd, "succeeded", "", time.Now().UTC()); err != nil {
+		t.Fatalf("ack succeeded: %v", err)
+	}
+	var reason string
+	var endedAt *time.Time
+	if err := pMig.pool.QueryRow(bg, `SELECT ended_at, close_reason FROM shift_session WHERE id = $1::uuid`, succeededSession).
+		Scan(&endedAt, &reason); err != nil {
+		t.Fatalf("read wiped session: %v", err)
+	}
+	if endedAt == nil || reason != "wiped" {
+		t.Fatalf("wipe ack must close the session as wiped, got ended=%v reason=%q", endedAt, reason)
+	}
+
+	// A failed wipe is not a wipe: the session stays open, still awaiting a logout.
+	if _, err := pApp.AcknowledgeCommand(ctx, tenantA, failedDev, failedCmd, "failed", "wipe rejected by the device", time.Now().UTC()); err != nil {
+		t.Fatalf("ack failed: %v", err)
+	}
+	var stillOpen int
+	if err := pMig.pool.QueryRow(bg, `SELECT count(*) FROM shift_session WHERE id = $1::uuid AND ended_at IS NULL`, failedSession).Scan(&stillOpen); err != nil {
+		t.Fatalf("read failed-wipe session: %v", err)
+	}
+	if stillOpen != 1 {
+		t.Fatal("a failed wipe must not close the session")
+	}
+}

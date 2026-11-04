@@ -144,6 +144,14 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 		if _, err := tx.Exec(ctx, "UPDATE device SET event_seq = -1 WHERE id = $1", existingID); err != nil {
 			return EnrolledDevice{}, fmt.Errorf("reset event watermark: %w", err)
 		}
+		// Re-installing or re-provisioning also ended any custody the device was holding:
+		// the operator's session is closed in the same transaction, so history cannot keep
+		// reporting a holder on a handset that just forgot everything.
+		if _, err := tx.Exec(ctx, `UPDATE shift_session
+			   SET ended_at = GREATEST($2::timestamptz, started_at), close_reason = 're_enrolled'
+			 WHERE device_id = $1 AND ended_at IS NULL`, existingID, now); err != nil {
+			return EnrolledDevice{}, fmt.Errorf("close shift session on re-enroll: %w", err)
+		}
 		until := now.Add(credentialTTL)
 		if _, err := tx.Exec(ctx, `INSERT INTO device_credential (id, tenant_id, device_id, kind, secret_hash, created_at, expires_at)
 			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'bearer', $3, $4, $5)`, tok.TenantID, existingID, sum, now, until); err != nil {
