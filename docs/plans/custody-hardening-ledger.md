@@ -18,7 +18,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | 9 | Tolak batch event sequence tidak monoton (400) | 2 | selesai (CI pending) | (Turn 9) | lihat Log turn 9 |
 | 10 | device_mode pada heartbeat response; Check In hanya pada shared_login | 3 | selesai (CI pending) | fc3aba8 | lihat Log turn 10 |
 | 11 | Live custody panel: timeout 6 dtk; sembunyi pada demo/role tanpa custody.read | 3 | open | — | — |
-| 12 | site_time_zone pada custody response; formatter zona site | 3 | open | — | — |
+| 12 | site_time_zone pada custody response; formatter zona site | 3 | selesai (CI pending) | (Turn 12) | lihat Log turn 12 |
 | 13 | Alert not_shared_login; sanitasi employee ID; dedup 1 jam; i18n tipe alert | 3 | open | — | — |
 | 14 | Perbaikan kecil (UUID logoutPayload, commit(), page token, 501 mati, dll.) | 3 | open | — | — |
 | 15 | Test hardening (route gate, tenant isolasi, RBAC positif, clientEventId) | 3 | open | — | — |
@@ -231,4 +231,15 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
   viewer/helpdesk hanya melihat alat sample berlabel.
 - Test: web tidak punya test runner (typecheck+build saja); enforcement tetap di server
   (requireCap custody.read, teruji di httpapi). typecheck+build hijau.
-- Status: **selesai** menunggu CI. Commit: `2476da0` fix(custody).
+- Status: **selesai** menunggu CI. Commit: `2476da0` fix(custody); ledger `d4578ee`.
+
+### Turn 12 — site_time_zone (Task 12, Wave 3)
+
+- Audit turn 11: CI `41877608520` hijau; gate panel + deadline 6 dtk sesuai. Temuan baru:
+  tidak ada.
+- Perubahan: `ListShiftSessions` JOIN site mengirim `st.time_zone`; DTO
+  `site_time_zone`; web `ApiCustodySession.site_time_zone` + `fmtSiteTime` (Intl dengan
+  timeZone site; fallback viewer locale; zona tak dikenal tidak melempar).
+- Test: asersi zona di `TestListShiftSessions` (PG) dan `TestListCustodySessions...`
+  (HTTP pass-through). Verifikasi lengkap hijau.
+- Status: **selesai** menunggu CI. Commit: (Turn 12).
