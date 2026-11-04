@@ -290,6 +290,22 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
   terbuka "so far"), web typecheck+build.
 - Status: **selesai**. Commit: `81dfa95` feat(reports); ledger `7853ff2`.
 
+## Status akhir (2026-11-05)
+
+- **Semua Wave 1–3 selesai** (task 1–15) dan **Wave 4 task 16B selesai** (usage report + CSV;
+  16A tidak diambil — aturan maksimal dua, satu cukup untuk kriteria berhenti).
+- CI head `174f6f4`: run `41882238089` **success** (mencakup seluruh 33 commit sejak
+  `9ac9503`, termasuk usage report dan perbaikan flake web-e2e).
+- Verifikasi lokal terakhir di HEAD: gofmt/vet bersih, 9 paket Go test ok, integration
+  store+httpapi ok, Android testDebugUnitTest/assembleDebug/lintDebug exit 0, web
+  typecheck+build ok.
+- Temuan audit terbuka: tidak ada P0/P1. P3 tercatat (login_missing loop — tercakup task
+  6/13). Flake web-e2e Turn 12 diperbaiki (`8eb3c3c`).
+- Keputusan produk tercatat: open-questions.md #14 (bucket UTC untuk laporan usage);
+  penamaan alert `shift.not_shared_mode` dipertahankan (log turn 13).
+- **GOAL SELESAI** menurut kriteria berhenti: Wave 1–3 hijau + audit bersih + Wave 4
+  minimal satu item.
+
 ### Temuan CI antar-turn
 
 - Run Turn 12 `41878147575` GAGAL sekali di job web-e2e ("the message is in the command
