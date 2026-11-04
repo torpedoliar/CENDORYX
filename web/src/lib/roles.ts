@@ -3,3 +3,6 @@
  * The server is the enforcement boundary — this only decides whether a panel renders.
  */
 export const CUSTODY_READ_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'operator_manager'])
+
+/** The roles the server grants people.manage (server/internal/auth/rbac.go). */
+export const PEOPLE_MANAGE_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'operator_manager'])

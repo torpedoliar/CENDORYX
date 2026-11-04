@@ -1068,6 +1068,20 @@ export const id: Shape<typeof en> = {
     }
   },
   "ops": {
+    "live": {
+      "title": "Operator (live)",
+      "list": "Operator terdaftar",
+      "add": "Tambah operator",
+      "employeeId": "Employee ID",
+      "name": "Nama",
+      "department": "Departemen",
+      "site": "Site",
+      "empty": "Belum ada operator terdaftar.",
+      "inactive": "nonaktif",
+      "invalid": "Employee ID, nama, dan site wajib diisi (Employee ID 1-64 karakter).",
+      "error": "Gagal menghubungi API operator.",
+      "created": "Operator terdaftar"
+    },
     "title": "Operator & shift",
     "subtitle": "Orang yang memakai perangkat bergantian, dan jadwal shift per lokasi",
     "tabs": {

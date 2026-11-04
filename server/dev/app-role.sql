@@ -105,6 +105,14 @@ GRANT INSERT ON public.alert TO cendoryx_app;
 REVOKE SELECT ON public.operator FROM cendoryx_app;
 GRANT SELECT (id, tenant_id, site_id, employee_id, name, department, active, preferred_language, created_at)
     ON public.operator TO cendoryx_app;
+-- Operator CRUD (wave task 16A): the people.manage API creates, edits and removes
+-- operators. Column-level: pin_verifier is not insertable or updatable through the runtime
+-- role (it is derived out of band), employee_id is insert-once (a rename is
+-- deactivate-and-create, keeping custody pairing legible), and created_at keeps its default.
+GRANT INSERT (id, tenant_id, site_id, employee_id, name, department, preferred_language, active)
+    ON public.operator TO cendoryx_app;
+GRANT UPDATE (name, department, preferred_language, active) ON public.operator TO cendoryx_app;
+GRANT DELETE ON public.operator TO cendoryx_app;
 REVOKE UPDATE ON public.shift_session FROM cendoryx_app;
 GRANT SELECT, INSERT ON public.shift_session TO cendoryx_app;
 GRANT UPDATE (ended_at, close_reason) ON public.shift_session TO cendoryx_app;

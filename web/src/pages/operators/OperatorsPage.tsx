@@ -1,15 +1,18 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { AlertTriangle, Check, Download, FileSpreadsheet, Moon, Search, Sun, Sunset, Upload, UserPlus, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, Badge, Button, Card, Led, Segmented, cx } from '../../components/ui'
+import { AssetTag, Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
 import { FilterSelect, PageHeader } from '../../components/ui2'
 import { FormRow, Modal, inputCls } from '../../components/Modal'
 import { deviceCustody, devices, operators as seedOps, sites, siteById, type Operator, type SiteId } from '../../mock/data'
 import { fmtAgo, fmtNum } from '../../lib/format'
 import { useToast } from '../../app/toast'
 import { sampleCsv, template, toOperator, validate, type ImportRow } from './csv'
+import { createOperator, fetchOperators, fetchSites, resolveApiBase, type ApiOperator, type ApiSite } from '../../lib/api'
+import { PEOPLE_MANAGE_ROLES } from '../../lib/roles'
+import { useSession } from '../../app/AuthSession'
 
 const DEPTS = ['Warehouse', 'Receiving', 'Production', 'Quality', 'Logistics', 'Maintenance']
 
@@ -20,10 +23,123 @@ export function OperatorsPage() {
     <div className="flex h-full flex-col">
       <PageHeader title={t('ops.title')} subtitle={t('ops.subtitle')}
         actions={<Segmented size="md" label="Tab" value={tab} onChange={setTab} options={[{ value: 'operators', label: t('ops.tabs.operators') }, { value: 'shifts', label: t('ops.tabs.shifts') }]} />} />
+      <LiveOperatorsPanel />
       {tab === 'operators' ? <OperatorsTab /> : <ShiftsTab />}
     </div>
   )
 }
+
+/* ── Live operators: real operator rows from /v1/operators (wave task 16A) ──────────── */
+
+function LiveOperatorsPanel() {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const { mode, admin } = useSession()
+  const base = useMemo(resolveApiBase, [])
+  // Managing the people named in custody records is a people.manage decision (ADR 0046):
+  // the panel is hidden outside an authenticated API session holding it, and a hidden
+  // panel fetches nothing. The sample tabs below stay clearly labelled.
+  const canManage = mode === 'api' && admin != null && PEOPLE_MANAGE_ROLES.has(admin.role)
+  const [ops, setOps] = useState<ApiOperator[] | null>(null)
+  const [failure, setFailure] = useState(false)
+  const [employeeId, setEmployeeId] = useState('')
+  const [name, setName] = useState('')
+  const [siteId, setSiteId] = useState('')
+  const [sites, setSites] = useState<ApiSite[]>([])
+  const [department, setDepartment] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [formError, setFormError] = useState('')
+  const load = useCallback(async (signal?: AbortSignal) => {
+    if (!base) return
+    try {
+      const page = await fetchOperators(base, { signal, credentials: 'include' })
+      setOps(page.operators)
+      setFailure(false)
+    } catch {
+      if (!signal?.aborted) setFailure(true)
+    }
+  }, [base])
+  useEffect(() => {
+    if (!base || !canManage) return
+    const c = new AbortController()
+    void load(c.signal)
+    void fetchSites(base, c.signal).then((r) => setSites(r.sites)).catch(() => { /* the create form degrades to a manual uuid */ })
+    return () => c.abort()
+  }, [load, base, canManage])
+  if (!base || !canManage) return null
+  const submit = async () => {
+    if (submitting) return
+    const emp = employeeId.trim()
+    const nm = name.trim()
+    if (!emp || !nm) { setFormError(t('ops.live.invalid')); return }
+    setSubmitting(true)
+    setFormError('')
+    try {
+      if (!siteId) { setFormError(t('ops.live.invalid')); setSubmitting(false); return }
+      await createOperator(base, {
+        site_id: siteId,
+        employee_id: emp,
+        name: nm,
+        department: department.trim() || undefined,
+      }, 'include')
+      setEmployeeId(''); setName(''); setDepartment('')
+      toast({ tone: 'ok', title: t('ops.live.created') })
+      await load()
+    } catch {
+      setFormError(t('ops.live.error'))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+  return (
+    <div className="px-6 pt-4">
+      <Card className="overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+          <MechLabel>{t('ops.live.title')}</MechLabel>
+          <Badge tone="ok">{t('shell.live')}</Badge>
+          <Button size="sm" className="ml-auto" onClick={() => void load()}>{t('live.reload')}</Button>
+        </div>
+        {failure && <p role="alert" className="px-5 py-3 text-[13px] text-danger">{t('ops.live.error')}</p>}
+        <div className="grid gap-4 p-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <div>
+            <MechLabel>{t('ops.live.list')}</MechLabel>
+            {ops && ops.length === 0 && <p className="mt-2 text-[13px] text-ink-3">{t('ops.live.empty')}</p>}
+            {ops && ops.length > 0 &&
+              <ul className="mt-2 max-h-56 divide-y divide-line overflow-auto">
+                {ops.map((o) => (
+                  <li key={o.id} className="flex items-center gap-2 py-1.5 text-[13px]">
+                    <Led tone={o.active ? 'online' : 'offline'} size={6} />
+                    <span className="font-mono text-[12px] text-ink-2">{o.employee_id}</span>
+                    <span>{o.name}</span>
+                    {o.department && <span className="text-ink-3">· {o.department}</span>}
+                    {!o.active && <Badge tone="neutral">{t('ops.live.inactive')}</Badge>}
+                  </li>
+                ))}
+              </ul>}
+          </div>
+          <form className="space-y-2" onSubmit={(e) => { e.preventDefault(); void submit() }}>
+            <MechLabel>{t('ops.live.add')}</MechLabel>
+            <input value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} placeholder={t('ops.live.employeeId')} spellCheck={false}
+              className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink" />
+            <input value={name} onChange={(e) => setName(e.target.value)} placeholder={t('ops.live.name')} spellCheck={false}
+              className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[13px] outline-none focus:border-ink" />
+            <select value={siteId} onChange={(e) => setSiteId(e.target.value)} aria-label={t('ops.live.site')}
+              className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-2 text-[13px] outline-none focus:border-ink">
+              <option value="">{t('ops.live.site')}</option>
+              {sites.map((st) => <option key={st.id} value={st.id}>{st.name}</option>)}
+            </select>
+            <input value={department} onChange={(e) => setDepartment(e.target.value)} placeholder={t('ops.live.department')} spellCheck={false}
+              className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[13px] outline-none focus:border-ink" />
+            {formError && <p role="alert" className="text-[12px] text-danger">{formError}</p>}
+            <Button type="submit" variant="primary" size="sm" disabled={submitting}><UserPlus className="size-4" />{t('ops.live.add')}</Button>
+          </form>
+        </div>
+      </Card>
+    </div>
+  )
+}
+
+
 
 /* ── Operators ──────────────────────────────────────────────────────── */
 function OperatorsTab() {

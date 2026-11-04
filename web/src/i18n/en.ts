@@ -1065,6 +1065,20 @@ export const en = {
     }
   },
   "ops": {
+    "live": {
+      "title": "Operators (live)",
+      "list": "Registered operators",
+      "add": "Add operator",
+      "employeeId": "Employee ID",
+      "name": "Name",
+      "department": "Department",
+      "site": "Site",
+      "empty": "No operators registered yet.",
+      "inactive": "inactive",
+      "invalid": "Employee ID, name and site are required (Employee ID 1-64 characters).",
+      "error": "Could not reach the operator API.",
+      "created": "Operator registered"
+    },
     "title": "Operators & shifts",
     "subtitle": "People who use shared devices, and the shift schedule per site",
     "tabs": {

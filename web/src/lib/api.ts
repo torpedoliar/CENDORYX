@@ -605,3 +605,63 @@ export async function fetchUsageReport(
   if (!Array.isArray(body.days)) throw new Error("Malformed response")
   return body
 }
+
+/** One operator as the API carries it (pin_verifier never crosses the wire, ADR 0047). */
+export type ApiOperator = {
+  id: string
+  tenant_id: string
+  site_id: string
+  employee_id: string
+  name: string
+  department?: string
+  preferred_language?: string
+  active: boolean
+  created_at: string
+}
+
+export type ApiOperatorsPage = {
+  operators: ApiOperator[]
+  next_page_token: string
+}
+
+export async function fetchOperators(
+  base: string,
+  opts: { siteId?: string; signal?: AbortSignal; credentials?: RequestCredentials } = {},
+): Promise<ApiOperatorsPage> {
+  const q = new URLSearchParams()
+  if (opts.siteId) q.set("site_id", opts.siteId)
+  const res = await fetchWithDeadline(base + "/v1/operators" + (q.toString() ? "?" + q.toString() : ""), opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as ApiOperatorsPage
+  if (!Array.isArray(body.operators)) throw new Error("Malformed response")
+  return body
+}
+
+export async function createOperator(
+  base: string,
+  body: { site_id: string; employee_id: string; name: string; department?: string; preferred_language?: string },
+  credentials?: RequestCredentials,
+): Promise<ApiOperator> {
+  const res = await fetchWithDeadlineInit(base + "/v1/operators", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials: credentials ?? "omit",
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiOperator
+}
+
+/**
+ * Same 6 s deadline as the other custody-surface reads, for a write with no caller signal
+ * (form submissions are one-shot).
+ */
+async function fetchWithDeadlineInit(url: string, init: RequestInit): Promise<Response> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), CUSTODY_TIMEOUT_MS)
+  try {
+    return await fetch(url, { ...init, signal: controller.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}

@@ -918,3 +918,151 @@ func TestCustodyUsageAggregatesPerUTCDay(t *testing.T) {
 		t.Fatalf("open session counted %v, want 1800 (so far)", days[1].TotalSeconds)
 	}
 }
+
+// The operator CRUD (wave task 16A): every write lands with an audit row in the same
+// transaction, the employee id is unique per tenant (409 via ErrOperatorExists), an
+// operator with custody history cannot be deleted (FK RESTRICT -> ErrOperatorInUse), and
+// the runtime role can never write (or read) pin_verifier.
+func TestOperatorCrudWithLeastPrivilegeRole(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	suffix := time.Now().UnixNano()
+	now := time.Now().UTC()
+	actor := AuditActor{Kind: "admin", Identifier: fmt.Sprintf("operator-crud-%d@example.com", suffix), ID: "00000000-0000-0000-0000-0000000000aa"}
+	var siteID string
+	bg := context.Background()
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO site (id, tenant_id, name, time_zone)
+		VALUES (gen_random_uuid(), $1, $2, 'Asia/Jakarta') RETURNING id::text`,
+		tenantA, fmt.Sprintf("OpCRUD site %d", suffix)).Scan(&siteID); err != nil {
+		t.Fatalf("site: %v", err)
+	}
+	defer func() {
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE operator_id IN (SELECT id FROM operator WHERE employee_id LIKE 'OPCRUD-%')")
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE employee_id LIKE 'OPCRUD-%'")
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM site WHERE id = $1", siteID)
+	}()
+
+	dept := "Packaging"
+	created, err := pApp.CreateOperator(ctx, tenantA, Operator{
+		SiteID: siteID, EmployeeID: fmt.Sprintf("OPCRUD-%d", suffix), Name: "Crud Tester",
+		Department: &dept, Active: true,
+	}, actor, now)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if created.ID == "" || created.EmployeeID != fmt.Sprintf("OPCRUD-%d", suffix) || created.Active != true {
+		t.Fatalf("created = %+v", created)
+	}
+	// The create is audited in the same transaction.
+	auditCount := func(action string) int {
+		t.Helper()
+		var n int
+		if err := pMig.pool.QueryRow(bg, `SELECT count(*) FROM audit_event WHERE actor_identifier = $1 AND action = $2`,
+			actor.Identifier, action).Scan(&n); err != nil {
+			t.Fatalf("audit count: %v", err)
+		}
+		return n
+	}
+	if got := auditCount("operator.create"); got != 1 {
+		t.Fatalf("operator.create audit rows = %d, want 1", got)
+	}
+
+	// Duplicate employee id: 409 semantics.
+	if _, err := pApp.CreateOperator(ctx, tenantA, Operator{
+		SiteID: siteID, EmployeeID: created.EmployeeID, Name: "Duplicate", Active: true,
+	}, actor, now); !errors.Is(err, ErrOperatorExists) {
+		t.Fatalf("duplicate err = %v, want ErrOperatorExists", err)
+	}
+
+	// List inside the tenant finds it; another tenant sees nothing (RLS).
+	page, err := pApp.ListOperators(ctx, tenantA, siteID, 10, "")
+	if err != nil || len(page.Operators) != 1 || page.Operators[0].ID != created.ID {
+		t.Fatalf("list = %+v err=%v", page, err)
+	}
+	if _, err := pApp.ListOperators(ctx, tenantA, "not-a-uuid", 10, ""); !errors.Is(err, ErrInvalidFilter) {
+		t.Fatalf("malformed site filter err = %v, want ErrInvalidFilter", err)
+	}
+	other := "00000000-0000-0000-0000-000000000012"
+	foreign, err := pApp.ListOperators(ctx, other, siteID, 10, "")
+	if err != nil || len(foreign.Operators) != 0 {
+		t.Fatalf("foreign tenant leaked operators: %+v err=%v", foreign, err)
+	}
+
+	// Update (rename + deactivate) lands and is audited.
+	falsy := false
+	updated, err := pApp.UpdateOperator(ctx, tenantA, created.ID, OperatorPatch{
+		Name: strPtrO("Renamed Tester"), Active: &falsy,
+	}, actor, now.Add(time.Minute))
+	if err != nil || updated.Name != "Renamed Tester" || updated.Active {
+		t.Fatalf("update = %+v err=%v", updated, err)
+	}
+	if got := auditCount("operator.update"); got != 1 {
+		t.Fatalf("operator.update audit rows = %d, want 1", got)
+	}
+	if _, err := pApp.UpdateOperator(ctx, tenantA, "00000000-0000-0000-0000-0000000000e2", OperatorPatch{Name: strPtrO("Ghost")}, actor, now); !errors.Is(err, ErrOperatorNotFound) {
+		t.Fatalf("update missing err = %v, want ErrOperatorNotFound", err)
+	}
+
+	// An operator referenced by custody history cannot be deleted (FK RESTRICT).
+	var groupID, deviceID string
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device_group (id, tenant_id, site_id, name, device_mode)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'shared_login') RETURNING id::text`,
+		tenantA, siteID, fmt.Sprintf("OpCRUD group %d", suffix)).Scan(&groupID); err != nil {
+		t.Fatalf("group: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'android', $4) RETURNING id::text`,
+		tenantA, siteID, groupID, fmt.Sprintf("OPCRUDDEV-%d", suffix)).Scan(&deviceID); err != nil {
+		t.Fatalf("device: %v", err)
+	}
+	defer func() { _, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE id = $1", deviceID) }()
+	defer func() { _, _ = pMig.pool.Exec(bg, "DELETE FROM device_group WHERE id = $1", groupID) }()
+	if _, err := pMig.pool.Exec(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, operator_employee_id, operator_name)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4::uuid, gen_random_uuid(), now(), $5, $6)`,
+		tenantA, siteID, deviceID, created.ID, created.EmployeeID, "Renamed Tester"); err != nil {
+		t.Fatalf("open session: %v", err)
+	}
+	if err := pApp.DeleteOperator(ctx, tenantA, created.ID, actor, now); !errors.Is(err, ErrOperatorInUse) {
+		t.Fatalf("delete in-use err = %v, want ErrOperatorInUse", err)
+	}
+	// Free the reference, then delete: audited once.
+	if _, err := pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id = $1", deviceID); err != nil {
+		t.Fatalf("close session: %v", err)
+	}
+	if err := pApp.DeleteOperator(ctx, tenantA, created.ID, actor, now); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if got := auditCount("operator.delete"); got != 1 {
+		t.Fatalf("operator.delete audit rows = %d, want 1", got)
+	}
+	if err := pApp.DeleteOperator(ctx, tenantA, created.ID, actor, now); !errors.Is(err, ErrOperatorNotFound) {
+		t.Fatalf("delete missing err = %v, want ErrOperatorNotFound", err)
+	}
+
+	// The grant probe: pin_verifier is neither writable nor updatable through the runtime
+	// role (42501, checked before RLS).
+	if _, err := pApp.pool.Exec(bg, `INSERT INTO operator (id, tenant_id, site_id, employee_id, name, pin_verifier)
+		VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'OPCRUD-PIN', 'Probe', 'verifier')`, tenantA, siteID); err == nil {
+		t.Fatal("pin_verifier must not be insertable by the runtime role")
+	}
+}
+
+func strPtrO(v string) *string { return &v }
