@@ -13,8 +13,13 @@ $$;
 
 GRANT USAGE ON SCHEMA public TO cendoryx_app;
 GRANT SELECT ON public.partner, public.tenant, public.site, public.device_group, public.device TO cendoryx_app;
--- Alerts: the service reads and acknowledges them (migrations/0005_alert.sql).
-GRANT SELECT, UPDATE ON public.alert TO cendoryx_app;
+-- Alerts: the service reads and acknowledges them (migrations/0005_alert.sql). Column-level
+-- UPDATE: a transition moves exactly the lifecycle columns (resolved_at reserved for the
+-- resolve path); type, severity and summary are written once at INSERT time and are never
+-- rewritten by the runtime role. The REVOKE keeps re-running this file convergent.
+REVOKE UPDATE ON public.alert FROM cendoryx_app;
+GRANT SELECT ON public.alert TO cendoryx_app;
+GRANT UPDATE (status, acknowledged_at, resolved_at) ON public.alert TO cendoryx_app;
 -- Audit is append-only: the runtime role may insert and read (RLS scopes the read to the
 -- session tenant) but can never alter or delete a past event. Reading was withheld until the
 -- dashboard endpoint existed; ADR 0026 records the change.
@@ -93,7 +98,14 @@ GRANT SELECT, INSERT, DELETE ON public.device_app TO cendoryx_app;
 GRANT INSERT ON public.alert TO cendoryx_app;
 -- Shift custody (migration 0021, ADR 0009): the pipeline resolves an employee id and
 -- opens/closes shift sessions. Operators are read-only to the runtime (an admin manages
--- them); sessions are history and are never deleted by the service.
-GRANT SELECT ON public.operator TO cendoryx_app;
-GRANT SELECT, INSERT, UPDATE ON public.shift_session TO cendoryx_app;
+-- them), and the PIN verifier — a derived secret — is not even readable: the pipeline
+-- matches employee ids, it never checks PINs. Sessions are history and are never deleted
+-- by the service; closing moves exactly the end-of-session columns, never the facts
+-- written at open time. The REVOKEs keep re-running this file convergent.
+REVOKE SELECT ON public.operator FROM cendoryx_app;
+GRANT SELECT (id, tenant_id, site_id, employee_id, name, department, active, preferred_language, created_at)
+    ON public.operator TO cendoryx_app;
+REVOKE UPDATE ON public.shift_session FROM cendoryx_app;
+GRANT SELECT, INSERT ON public.shift_session TO cendoryx_app;
+GRANT UPDATE (ended_at, close_reason) ON public.shift_session TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;

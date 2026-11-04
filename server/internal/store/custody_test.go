@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Migration 0022 promises the tenant-wide keyset index for the custody history page and
@@ -283,5 +286,115 @@ func TestDeviceReadModelsReportHolderPresent(t *testing.T) {
 	}
 	if devs := listOf(); len(devs) != 1 || devs[0].HolderPresent {
 		t.Fatalf("closed shift must free the device, got %+v", devs)
+	}
+}
+
+// Least privilege for custody (ADR 0009/0047): the runtime role closes sessions and
+// acknowledges alerts, but must never rewrite session facts (started_at, operator), alert
+// prose (summary), or even READ the operator PIN verifier. Permission denials are checked
+// before RLS, so the probe does not need a tenant GUC; the allowed paths run under
+// withTenant like production.
+func TestLeastPrivilegeCustodyGrants(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	suffix := time.Now().UnixNano()
+	var siteID, groupID, deviceID, operatorID, sessionID, alertID string
+	bg := context.Background()
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO site (id, tenant_id, name, time_zone)
+		VALUES (gen_random_uuid(), $1, $2, 'Asia/Jakarta') RETURNING id::text`,
+		tenantA, fmt.Sprintf("Grant site %d", suffix)).Scan(&siteID); err != nil {
+		t.Fatalf("site: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device_group (id, tenant_id, site_id, name, device_mode)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'shared_login') RETURNING id::text`,
+		tenantA, siteID, fmt.Sprintf("Grant group %d", suffix)).Scan(&groupID); err != nil {
+		t.Fatalf("group: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'android', $4) RETURNING id::text`,
+		tenantA, siteID, groupID, fmt.Sprintf("GRANTDEV-%d", suffix)).Scan(&deviceID); err != nil {
+		t.Fatalf("device: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO operator (id, tenant_id, site_id, employee_id, name)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4) RETURNING id::text`,
+		tenantA, siteID, fmt.Sprintf("GRANT-%d", suffix), "Grant Tester").Scan(&operatorID); err != nil {
+		t.Fatalf("operator: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), now()) RETURNING id::text`,
+		tenantA, siteID, deviceID, operatorID).Scan(&sessionID); err != nil {
+		t.Fatalf("session: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO alert (id, tenant_id, device_id, type, summary)
+		VALUES (gen_random_uuid(), $1, $2, 'operator.unknown', 'grant probe') RETURNING id::text`,
+		tenantA, deviceID).Scan(&alertID); err != nil {
+		t.Fatalf("alert: %v", err)
+	}
+	defer func() {
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM alert WHERE id = $1", alertID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id = $1", deviceID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE id = $1", operatorID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE id = $1", deviceID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_group WHERE id = $1", groupID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM site WHERE id = $1", siteID)
+	}()
+
+	// A forbidden write or read must fail with insufficient_privilege (42501), which the
+	// permission system answers before RLS is even consulted.
+	mustDeny := func(label, sql string, args ...any) {
+		t.Helper()
+		if _, err := pApp.pool.Exec(bg, sql, args...); err == nil {
+			t.Fatalf("%s: runtime role must not be allowed: %s", label, sql)
+		} else {
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+				t.Fatalf("%s: err = %v, want insufficient_privilege (42501)", label, err)
+			}
+		}
+	}
+	mustDeny("read pin_verifier", `SELECT pin_verifier FROM operator WHERE id = $1`, operatorID)
+	mustDeny("rewrite session start", `UPDATE shift_session SET started_at = started_at WHERE id = $1::uuid`, sessionID)
+	mustDeny("rewrite alert summary", `UPDATE alert SET summary = summary WHERE id = $1::uuid`, alertID)
+
+	// The allowed paths, under the ordinary tenant-scoped transaction: closing a session
+	// touches exactly the end-of-session columns, acknowledging exactly the lifecycle ones.
+	err = pApp.withTenantWrite(bg, tenantA, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(bg, `UPDATE shift_session SET ended_at = now(), close_reason = 'logout'
+			 WHERE id = $1::uuid AND ended_at IS NULL`, sessionID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			t.Fatalf("session close touched %d rows", tag.RowsAffected())
+		}
+		tag, err = tx.Exec(bg, `UPDATE alert SET status = 'acknowledged', acknowledged_at = now()
+			 WHERE id = $1::uuid AND status = 'open'`, alertID)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			t.Fatalf("alert acknowledge touched %d rows", tag.RowsAffected())
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("allowed custody writes: %v", err)
 	}
 }
