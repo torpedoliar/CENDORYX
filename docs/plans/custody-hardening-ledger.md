@@ -12,7 +12,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | 3 | Recovery `out_of_order` dengan watermark server (`renumberAfter`) | 1 | **selesai (CI pending)** | (Turn 3) | lihat Log turn 3 |
 | 4 | Migrasi index custody: (tenant_id, started_at DESC, id DESC) + partial active | 2 | selesai (CI pending) | (Turn 4) | lihat Log turn 4 |
 | 5 | Grant column-level: shift_session, alert, operator tanpa pin_verifier + test penolakan | 2 | selesai (CI pending) | a2ccf6d | lihat Log turn 5 |
-| 6 | Batas 72 jam sesi aktif → close_reason `late_offline` | 2 | open | — | — |
+| 6 | Batas 72 jam sesi aktif → close_reason `late_offline` | 2 | selesai (CI pending) | 5962fc6 | lihat Log turn 6 |
 | 7 | Snapshot operator_employee_id + operator_name pada shift_session + backfill | 2 | open | — | — |
 | 8 | Tutup sesi terbuka saat re_enroll / wiped | 2 | open | — | — |
 | 9 | Tolak batch event sequence tidak monoton (400) | 2 | open | — | — |
@@ -142,4 +142,21 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
   (42501) + 2 jalur sah via `withTenantWrite`; seluruh `TestShiftEvents` lolos dengan
   grant sempit (kode produksi cocok).
 - Verifikasi: gofmt/vet hijau, seluruh go test ok (9 paket), integration ok.
-- Status: **selesai** menunggu CI. Commit: `a2ccf6d` fix(security).
+- Status: **selesai**. Commit: `a2ccf6d` fix(security); ledger `bc0d2b1`; CI run `41872064767` success.
+
+### Turn 6 — Batas 72 jam sesi aktif (Task 6, Wave 2)
+
+- Audit turn 5: CI hijau; grant test merah/hijau terbukti; TestShiftEvents lolos dengan
+  grant sempit — bukti kode produksi cocok. Temuan baru: tidak ada.
+- Perubahan:
+  - `store.SweepStaleShiftSessions` menutup sesi terbuka > 72 jam (`late_offline`,
+    `ended_at = started_at + 72h` — durasi dipatok, bukan dikarang; deterministik saat
+    re-sweep), bounded 5000/call, dalam scope RLS tenant.
+  - Dijalankan `RunExpirySweeper` dalam walk tenant yang sama dengan retensi event
+    (gabungan error, satu tenant gagal tidak menghentikan yang lain).
+  - i18n `late_offline` EN/ID; runbook menjelaskan aturan.
+- Test: `TestSweepStaleShiftSessions` — sesi 100 jam ditutup dengan ended_at tepat
+  = started_at+72h; sesi 1 jam & histori tertutup tidak disentuh (fixt ure 3 perangkat +
+  2 operator karena index unik parsial per perangkat & per operator).
+- Verifikasi: gofmt/vet hijau, 9 paket go test ok, integration ok, web typecheck+build ok.
+- Status: **selesai** menunggu CI. Commit: `5962fc6` feat(custody).
