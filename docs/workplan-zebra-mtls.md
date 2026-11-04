@@ -56,6 +56,19 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
 - Bukti fisik TC22: `mLockTaskModeState=LOCKED` saat v2 (pin agent) dan `NONE` setelah v3
   (allowlist kosong) — **29 checks, failures 0** pada harness mTLS.
 
+## Status B6 + B8 (2026-11-04): inventaris aplikasi & retensi event
+- **B6 Inventaris aplikasi**: agent melaporkan snapshot paket terpasang (≤500, nama+versi+
+  system) ke `POST /v1/agent/inventory` (mTLS); server mengganti snapshot per perangkat
+  dalam satu transaksi ber-RLS (migrasi 0020, `device_app`); dashboard menampilkan jumlah +
+  daftar (EN/ID, 1288 kunci). Laporan dikirim saat sync pertama, saat daftar berubah, atau
+  sekali sehari (`InventoryReport` — hash + interval, diuji JVM). Bukti TC22: **199 paket**
+  dilaporkan, satu baris per paket.
+- **B8 Retensi event**: `device_event` (telemetri, bukan audit) disapu per tenant setelah
+  `EventRetentionDays` (default 90, migrasi 0019 + index); DELETE hanya untuk sweeper dan
+  tetap dibatasi RLS tenant. Test: event lama terhapus, event baru bertahan.
+- Kedua endpoint baru tetap di belakang `requireDevice`/`requireCap`; grant runtime minimal
+  (INSERT/DELETE `device_app`, DELETE `device_event`).
+
 ## Status A1–A5 (2026-11-04): keputusan operator dieksekusi
 - **CRL enforce**: mode default kini `enforce` saat daftar status dikonfigurasi; harness
   memakai URL Google + enforce. **Temuan kritis**: file status Google memakai serial

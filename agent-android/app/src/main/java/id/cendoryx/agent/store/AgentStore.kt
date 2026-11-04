@@ -68,6 +68,8 @@ class AgentStore(context: Context) {
                 .remove(KEY_CLIENT_CERT_EXPIRES)
                 .remove(KEY_FORCE_RENEW)
                 .remove(KEY_DOORBELL_CURSOR)
+                .remove(KEY_INVENTORY_HASH)
+                .remove(KEY_INVENTORY_AT)
                 .remove(KEY_DEVICE_KEY_ALIAS)
                 .apply()
             saveState(AgentStateMachine.Initial)
@@ -119,6 +121,15 @@ class AgentStore(context: Context) {
     fun doorbellLastGoodSeconds(): Int = prefs.getInt(KEY_DOORBELL_LAST_GOOD, 0).takeIf { it > 0 } ?: 60
     fun doorbellLockedUntil(): Long = prefs.getLong(KEY_DOORBELL_LOCKED_UNTIL, 0L)
     fun doorbellCursor(): String? = prefs.getString(KEY_DOORBELL_CURSOR, null)?.takeIf { it.isNotBlank() }
+
+    // ---- application inventory (roadmap Fase 1) --------------------------------------
+
+    fun inventoryReportedAt(): Long? = prefs.getLong(KEY_INVENTORY_AT, 0L).takeIf { it > 0L }
+    fun inventoryHash(): String? = prefs.getString(KEY_INVENTORY_HASH, null)?.takeIf { it.isNotBlank() }
+
+    fun saveInventoryReport(hash: String, atEpochMs: Long) {
+        prefs.edit().putString(KEY_INVENTORY_HASH, hash).putLong(KEY_INVENTORY_AT, atEpochMs).apply()
+    }
 
     /** Persists one round of the adaptive hold: the next hold, its last-good value and any revert lock. */
     @Synchronized
@@ -194,6 +205,8 @@ class AgentStore(context: Context) {
                 .remove(KEY_CLIENT_CERT_EXPIRES)
                 .remove(KEY_FORCE_RENEW)
                 .remove(KEY_DOORBELL_CURSOR)
+                .remove(KEY_INVENTORY_HASH)
+                .remove(KEY_INVENTORY_AT)
                 .remove(KEY_DEVICE_KEY_ALIAS)
                 .apply()
         } else {
@@ -413,6 +426,8 @@ class AgentStore(context: Context) {
         const val KEY_DOORBELL_LAST_GOOD = "doorbell_last_good_seconds"
         const val KEY_DOORBELL_LOCKED_UNTIL = "doorbell_locked_until"
         const val KEY_DOORBELL_CURSOR = "doorbell_cursor"
+        const val KEY_INVENTORY_HASH = "inventory_hash"
+        const val KEY_INVENTORY_AT = "inventory_reported_at"
         const val KEY_TOKEN = "enrollment_token"
         const val KEY_CREDENTIAL = "device_credential"
         const val KEY_CONFIG_ERROR = "config_error"

@@ -427,3 +427,167 @@ func TestNonceSweepAndDeletePolicy(t *testing.T) {
 		t.Fatalf("live nonce must survive; left=%d", left)
 	}
 }
+
+// Event telemetry has a retention window (migration 0019): old rows are deleted inside the
+// tenant scope, fresh ones stay, and one call is bounded.
+func TestSweepEventsRetention(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const groupA = "00000000-0000-0000-0000-000000000031"
+	suffix := time.Now().UnixNano()
+	serial := fmt.Sprintf("LOOP-%d", suffix)
+	now := time.Now().UTC()
+	actor := AuditActor{Kind: "cli", Identifier: fmt.Sprintf("retention-%d", suffix)}
+	cleanup := func() {
+		bg := context.Background()
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_event WHERE device_id IN (SELECT id FROM device WHERE serial_number = $1)", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE serial_number = $1", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
+	}
+	cleanup()
+	defer cleanup()
+
+	raw, _, err := newDeviceCredential()
+	if err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	if _, err := pApp.IssueEnrollmentToken(ctx, tenantA, IssueEnrollment{
+		GroupID: groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(raw),
+		ExpiresAt: now.Add(time.Hour), MaxUses: 1,
+	}, now, actor); err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	enrolled, err := pApp.EnrollDevice(ctx, raw, EnrollmentRequest{DeviceKey: fmt.Sprintf("retention-%d", suffix), Platform: "android"}, now)
+	if err != nil {
+		t.Fatalf("enroll: %v", err)
+	}
+	ev := func(seq int64, id string) AgentEvent {
+		return AgentEvent{ClientEventID: id, Kind: "agent_lifecycle", Sequence: seq,
+			Payload: json.RawMessage(`{"event":"started"}`), OccurredAt: now}
+	}
+	if _, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{ev(0, "aaaa1111-1111-4111-8111-111111111111")}, now); err != nil {
+		t.Fatalf("upload old: %v", err)
+	}
+	if _, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{ev(1, "bbbb2222-2222-4222-8222-222222222222")}, now); err != nil {
+		t.Fatalf("upload fresh: %v", err)
+	}
+	// Backdate one row past the window (created_at is the sweep key).
+	if _, err := pMig.pool.Exec(context.Background(), `UPDATE device_event SET created_at = now() - interval '120 days'
+		    WHERE client_event_id = 'aaaa1111-1111-4111-8111-111111111111'`); err != nil {
+		t.Fatalf("backdate: %v", err)
+	}
+	cutoff := time.Now().UTC().Add(-90 * 24 * time.Hour)
+	n, err := pApp.SweepEvents(ctx, tenantA, cutoff, 5000)
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("swept %d events, want 1", n)
+	}
+	var left int
+	if err := pMig.pool.QueryRow(context.Background(),
+		"SELECT count(*) FROM device_event WHERE device_id=$1", enrolled.DeviceID).Scan(&left); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if left != 1 {
+		t.Fatalf("fresh event must survive; left=%d", left)
+	}
+}
+
+// Application inventory: a report replaces the device's snapshot atomically, RLS keeps it
+// inside the tenant, and a foreign device id reads as not found.
+func TestReplaceAndListApps(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const groupA = "00000000-0000-0000-0000-000000000031"
+	suffix := time.Now().UnixNano()
+	serial := fmt.Sprintf("LOOP-%d", suffix)
+	now := time.Now().UTC()
+	actor := AuditActor{Kind: "cli", Identifier: fmt.Sprintf("inventory-%d", suffix)}
+	cleanup := func() {
+		bg := context.Background()
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_app WHERE device_id IN (SELECT id FROM device WHERE serial_number = $1)", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE serial_number = $1", serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
+	}
+	cleanup()
+	defer cleanup()
+
+	raw, _, err := newDeviceCredential()
+	if err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	if _, err := pApp.IssueEnrollmentToken(ctx, tenantA, IssueEnrollment{
+		GroupID: groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(raw),
+		ExpiresAt: now.Add(time.Hour), MaxUses: 1,
+	}, now, actor); err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	enrolled, err := pApp.EnrollDevice(ctx, raw, EnrollmentRequest{DeviceKey: fmt.Sprintf("inventory-%d", suffix), Platform: "android"}, now)
+	if err != nil {
+		t.Fatalf("enroll: %v", err)
+	}
+
+	if _, err := pApp.ReplaceApps(ctx, tenantA, enrolled.DeviceID, []AppInfo{
+		{Package: "com.example.b", VersionName: "2.0", VersionCode: 20, System: false},
+		{Package: "com.example.a", VersionName: "1.0", VersionCode: 10, System: true},
+	}, now); err != nil {
+		t.Fatalf("replace: %v", err)
+	}
+	apps, err := pApp.ListApps(ctx, tenantA, enrolled.DeviceID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(apps) != 2 || apps[0].Package != "com.example.a" || !apps[0].System || apps[1].VersionCode != 20 {
+		t.Fatalf("apps=%+v", apps)
+	}
+	// A second report REPLACES: the removed package disappears.
+	if _, err := pApp.ReplaceApps(ctx, tenantA, enrolled.DeviceID, []AppInfo{{Package: "com.example.c", VersionCode: 30}}, now); err != nil {
+		t.Fatalf("replace 2: %v", err)
+	}
+	apps, err = pApp.ListApps(ctx, tenantA, enrolled.DeviceID)
+	if err != nil || len(apps) != 1 || apps[0].Package != "com.example.c" {
+		t.Fatalf("after replace apps=%+v err=%v", apps, err)
+	}
+	// The snapshot is tenant-scoped: the foreign tenant sees nothing (and cannot replace).
+	if _, err := pApp.ReplaceApps(ctx, "00000000-0000-0000-0000-000000000012", enrolled.DeviceID, []AppInfo{{Package: "x"}}, now); !errors.Is(err, ErrDeviceNotFound) {
+		t.Fatalf("foreign replace err=%v", err)
+	}
+	if apps, err := pApp.ListApps(ctx, "00000000-0000-0000-0000-000000000012", enrolled.DeviceID); err != nil || len(apps) != 0 {
+		t.Fatalf("foreign list apps=%+v err=%v", apps, err)
+	}
+}

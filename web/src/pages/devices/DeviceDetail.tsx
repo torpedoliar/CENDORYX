@@ -15,6 +15,7 @@ import { fmtAgo, fmtDate, fmtDateTime, fmtDay, fmtTime } from '../../lib/format'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
 import { fetchDevice, resolveApiBase, type ApiDeviceDetail } from '../../lib/api'
+import { fetchDeviceApps, type ApiDeviceApps } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
 import { LiveCommandsPanel } from './LiveCommandsPanel'
 import { CommandSummary } from './CommandSummary'
@@ -116,6 +117,8 @@ function LiveDevice({ deviceId, base, source, onSource }: {
   const { t } = useTranslation()
   const { mode } = useSession()
   const [detail, setDetail] = useState<{ k: 'loading' } | { k: 'error' } | { k: 'ready'; device: ApiDeviceDetail }>({ k: 'loading' })
+  const [apps, setApps] = useState<ApiDeviceApps | null>(null)
+  const [appsOpen, setAppsOpen] = useState(false)
   const [summaryRevision, setSummaryRevision] = useState(0)
   const credentials: RequestCredentials = mode === 'api' ? 'include' : 'omit'
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -133,6 +136,14 @@ function LiveDevice({ deviceId, base, source, onSource }: {
     void load(c.signal)
     return () => c.abort()
   }, [load])
+  useEffect(() => {
+    if (!base) return
+    const c = new AbortController()
+    fetchDeviceApps(base, deviceId, { credentials, signal: c.signal })
+      .then((v) => { if (!c.signal.aborted) setApps(v) })
+      .catch(() => { /* inventory is optional: a device that never reported shows nothing */ })
+    return () => c.abort()
+  }, [base, deviceId, credentials])
   const d = detail.k === 'ready' ? detail.device : null
   return (
     <div className="pb-10">
@@ -164,6 +175,26 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           </span>
           <span>{t('device.lastSeen')}: <span className="font-mono">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : '—'}</span></span>
         </div>}
+        {apps && apps.count > 0 &&
+          <div className="mt-3 rounded-lg border border-line bg-surface px-3 py-2 text-[12px] text-ink-2" aria-label={t('device.appsTitle')}>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="font-medium text-ink">{t('device.appsTitle')}</span>
+              <span>{t('device.appsCount', { count: apps.count })}</span>
+              <button type="button" className="text-[12px] underline" onClick={() => setAppsOpen((v) => !v)}>
+                {appsOpen ? t('device.appsHide') : t('device.appsShow')}
+              </button>
+            </div>
+            {appsOpen &&
+              <ul className="mt-2 max-h-64 space-y-0.5 overflow-auto font-mono text-[11px]">
+                {apps.apps.map((a) => (
+                  <li key={a.package} className="flex items-center gap-2">
+                    <span>{a.package}</span>
+                    {a.version_name && <span className="text-ink-3">{a.version_name}</span>}
+                    {a.system && <Badge tone="neutral">{t('device.appsSystem')}</Badge>}
+                  </li>
+                ))}
+              </ul>}
+          </div>}
         {d && d.credential_kind === 'mtls-cert' &&
           <div className="mt-3 rounded-lg border border-line bg-surface px-3 py-2 text-[12px] text-ink-2" aria-label={t('device.identityTitle')}>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">

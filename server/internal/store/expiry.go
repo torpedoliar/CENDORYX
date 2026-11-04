@@ -184,6 +184,16 @@ func (p *PG) CommandSummary(ctx context.Context, tenantID string) (CommandSummar
 	return s, nil
 }
 
+// tenantIDsForSweep lists the tenants the retention sweep visits. The existing tenant list
+// read is reused; errors yield no tenants (the next sweep retries).
+func (p *PG) tenantIDsForSweep(ctx context.Context) []string {
+	tenants, err := p.ExpiryTenants(ctx)
+	if err != nil {
+		return nil
+	}
+	return tenants
+}
+
 // SweepExpired runs one pass over every tenant, in bounded batches, and returns how many
 // commands it expired. One tenant failing does not stop the others: the errors are joined
 // and reported together.
@@ -213,6 +223,39 @@ func (p *PG) SweepExpired(ctx context.Context, now time.Time) (int, error) {
 // nonceRetention keeps an expired nonce for a day of slack before the sweeper drops it:
 // clock skew and the server's own ten-minute windows must never race a cleanup.
 const nonceRetention = 24 * time.Hour
+
+// EventRetentionDays is the default window device_event telemetry is kept (migration 0019).
+// Events are not the audit log; keeping a quarter of history is enough for the dashboard and
+// bounded storage.
+const EventRetentionDays = 90
+
+// SweepEvents deletes one tenant's telemetry older than cutoff, bounded per call so a large
+// backlog is drained over several sweeps instead of one huge transaction. It runs inside the
+// tenant's RLS scope: the DELETE only ever sees that tenant's rows.
+func (p *PG) SweepEvents(ctx context.Context, tenantID string, cutoff time.Time, limit int) (int, error) {
+	if !ids.IsUUID(tenantID) {
+		return 0, ErrInvalidTenant
+	}
+	if limit < 1 {
+		limit = 5000
+	}
+	deleted := 0
+	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM device_event
+			 WHERE id IN (
+			   SELECT id FROM device_event
+			    WHERE tenant_id = $1::uuid AND created_at < $2
+			    ORDER BY created_at
+			    LIMIT $3)`,
+			ids.Normalize(tenantID), cutoff.UTC(), limit)
+		if err != nil {
+			return fmt.Errorf("delete old events: %w", err)
+		}
+		deleted = int(tag.RowsAffected())
+		return nil
+	})
+	return deleted, err
+}
 
 // SweepNonces deletes single-use nonces whose window closed more than nonceRetention ago.
 // It is cross-tenant by design: nonces are operational secrets keyed by hash, not tenant
@@ -249,6 +292,17 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 		sweepCtx, cancel := context.WithTimeout(ctx, expirySweepTimeout)
 		n, err := p.SweepExpired(sweepCtx, time.Now())
 		enrollN, deviceN, nonceErr := p.SweepNonces(sweepCtx, time.Now())
+		// Event telemetry retention, per tenant, bounded per sweep.
+		eventCutoff := time.Now().UTC().Add(-time.Duration(EventRetentionDays) * 24 * time.Hour)
+		eventsDeleted := 0
+		for _, tenantID := range p.tenantIDsForSweep(sweepCtx) {
+			n, err := p.SweepEvents(sweepCtx, tenantID, eventCutoff, 5000)
+			if err != nil {
+				nonceErr = errors.Join(nonceErr, err)
+				break
+			}
+			eventsDeleted += n
+		}
 		cancel()
 		if err != nil {
 			slog.Error("expiry sweep finished with errors", "expired", n, "error", err)
@@ -256,9 +310,13 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 			slog.Info("expired stale commands", "count", n)
 		}
 		if nonceErr != nil {
-			slog.Error("nonce sweep finished with errors", "error", nonceErr)
-		} else if enrollN+deviceN > 0 {
+			slog.Error("retention sweep finished with errors", "error", nonceErr)
+		}
+		if enrollN+deviceN > 0 {
 			slog.Info("dropped expired nonces", "enrollment", enrollN, "device", deviceN)
+		}
+		if eventsDeleted > 0 {
+			slog.Info("dropped expired events", "count", eventsDeleted)
 		}
 		select {
 		case <-ctx.Done():

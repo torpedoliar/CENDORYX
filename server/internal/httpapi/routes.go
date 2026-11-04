@@ -69,6 +69,9 @@ func registerDeviceRoutes(mux *http.ServeMux, opts Options) {
 	switch {
 	case opts.Devices != nil && opts.Auth != nil:
 		if _, ok := opts.Devices.(store.DeviceDetailReader); ok {
+			mux.Handle("GET /v1/devices/{id}/apps", requireCap(opts, auth.CapDevicesRead, "role cannot read devices", func(w http.ResponseWriter, req *http.Request, s store.Session) {
+				handleListDeviceApps(w, req, opts, s)
+			}))
 			mux.Handle("GET /v1/devices/{id}", requireCap(opts, auth.CapDevicesRead, "role cannot read devices", func(w http.ResponseWriter, req *http.Request, s store.Session) {
 				handleGetDevice(w, req, opts, s.TenantID)
 			}))
@@ -119,6 +122,10 @@ func registerAgentRoutes(mux *http.ServeMux, opts Options) {
 	}))
 	mux.Handle("POST /v1/agent/events", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
 		handleAgentUploadEvents(w, req, opts, dev)
+	}))
+	// Installed-application inventory (roadmap Fase 1): a full snapshot per report.
+	mux.Handle("POST /v1/agent/inventory", requireDevice(opts, func(w http.ResponseWriter, req *http.Request, dev store.EnrolledDevice) {
+		handleAgentInventory(w, req, opts, dev)
 	}))
 	// Renewal rotates the client certificate; the current device credential authenticates it.
 	if opts.DeviceIssuer != nil {

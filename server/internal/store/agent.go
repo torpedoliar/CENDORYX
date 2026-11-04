@@ -54,6 +54,10 @@ type AgentStore interface {
 	AcknowledgeCommand(ctx context.Context, tenantID, deviceID, commandID, result, reason string, now time.Time) (AgentCommand, error)
 	SignalReasons(ctx context.Context, tenantID, deviceID string, cur Cursor) ([]string, Cursor, error)
 	UploadEvents(ctx context.Context, tenantID, deviceID string, events []AgentEvent, now time.Time) ([]EventResult, error)
+	// ReplaceApps stores the device's application inventory snapshot (roadmap Fase 1);
+	// ListApps reads it back for the dashboard.
+	ReplaceApps(ctx context.Context, tenantID, deviceID string, apps []AppInfo, now time.Time) (int, error)
+	ListApps(ctx context.Context, tenantID, deviceID string) ([]AppInfo, error)
 }
 
 // withTenantWrite is withTenant for the few paths that must change rows. Read-only remains

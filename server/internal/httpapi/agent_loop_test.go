@@ -77,6 +77,7 @@ type fakeAgent struct {
 	ackErr   error
 	gotID    string
 	gotDev   string
+	apps     []store.AppInfo
 }
 
 func (f *fakeAgent) RecordHeartbeat(_ context.Context, _, deviceID string, hb store.Heartbeat, _ time.Time) error {
@@ -104,6 +105,13 @@ func (f *fakeAgent) UploadEvents(_ context.Context, _, _ string, events []store.
 	}
 	return out, nil
 }
+func (f *fakeAgent) ReplaceApps(_ context.Context, _, _ string, apps []store.AppInfo, _ time.Time) (int, error) {
+	f.apps = apps
+	return len(apps), nil
+}
+func (f *fakeAgent) ListApps(_ context.Context, _, _ string) ([]store.AppInfo, error) {
+	return f.apps, nil
+}
 
 func agentDo(h http.Handler, method, path, body, token string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -122,6 +130,7 @@ func TestAgentEndpointsRequireADeviceCredential(t *testing.T) {
 		{http.MethodPost, "/v1/agent/commands/c-1/ack"},
 		{http.MethodPost, "/v1/agent/signal"},
 		{http.MethodPost, "/v1/agent/events"},
+		{http.MethodPost, "/v1/agent/inventory"},
 	} {
 		h := New(Options{Enrollment: &fakeDevice{}, Agent: &fakeAgent{}, Now: time.Now})
 		if rr := agentDo(h, ep.method, ep.path, `{}`, ""); rr.Code != http.StatusUnauthorized {

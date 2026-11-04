@@ -200,3 +200,102 @@ func (p *PG) UploadEvents(ctx context.Context, tenantID, deviceID string, events
 	}
 	return results, nil
 }
+
+// AppInfo is one installed package as the agent reports it.
+type AppInfo struct {
+	Package     string
+	VersionName string
+	VersionCode int64
+	System      bool
+}
+
+// maxInventoryApps bounds one report (protocol: a phone has a few hundred packages at most).
+const maxInventoryApps = 500
+
+// ReplaceApps stores one device's application inventory as a snapshot: the old list is
+// deleted and the new one inserted in the same tenant-scoped transaction, so a half report
+// never leaves a mixed list. Returns how many packages were stored.
+func (p *PG) ReplaceApps(ctx context.Context, tenantID, deviceID string, apps []AppInfo, now time.Time) (int, error) {
+	if !ids.IsUUID(tenantID) {
+		return 0, ErrInvalidTenant
+	}
+	if !ids.IsUUID(deviceID) {
+		return 0, ErrDeviceNotFound
+	}
+	if len(apps) > maxInventoryApps {
+		return 0, ErrEventBatchTooLarge
+	}
+	tn, dn := ids.Normalize(tenantID), ids.Normalize(deviceID)
+	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
+		var exists bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM device WHERE id = $1)", dn).Scan(&exists); err != nil {
+			return fmt.Errorf("check device: %w", err)
+		}
+		if !exists {
+			return ErrDeviceNotFound
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM device_app WHERE device_id = $1", dn); err != nil {
+			return fmt.Errorf("clear inventory: %w", err)
+		}
+		// One row per package: a payload that repeats a package keeps the last entry. The
+		// runtime role has no UPDATE grant on this table (a report is replace, not upsert),
+		// so duplicates are collapsed here instead of relying on ON CONFLICT DO UPDATE.
+		seen := make(map[string]AppInfo, len(apps))
+		for _, app := range apps {
+			seen[app.Package] = app
+		}
+		for _, app := range seen {
+			if _, err := tx.Exec(ctx, `INSERT INTO device_app
+			            (id, tenant_id, device_id, package_name, version_name, version_code, is_system, reported_at)
+			            VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, NULLIF($4, ''), $5, $6, $7)`,
+				tn, dn, app.Package, app.VersionName, app.VersionCode, app.System, now.UTC()); err != nil {
+				return fmt.Errorf("store app: %w", err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return len(apps), nil
+}
+
+// ListApps returns one device's inventory, package name order, tenant-scoped by RLS.
+func (p *PG) ListApps(ctx context.Context, tenantID, deviceID string) ([]AppInfo, error) {
+	if !ids.IsUUID(deviceID) {
+		return nil, ErrDeviceNotFound
+	}
+	out := make([]AppInfo, 0, 64)
+	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT package_name, COALESCE(version_name, ''), COALESCE(version_code, 0), is_system
+		    FROM device_app WHERE device_id = $1 ORDER BY package_name`, ids.Normalize(deviceID))
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var app AppInfo
+			if err := rows.Scan(&app.Package, &app.VersionName, &app.VersionCode, &app.System); err != nil {
+				return err
+			}
+			out = append(out, app)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// CountApps returns how many packages were last reported for a device (0 when never).
+func (p *PG) CountApps(ctx context.Context, tenantID, deviceID string) (int, error) {
+	var n int
+	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, "SELECT count(*) FROM device_app WHERE device_id = $1", ids.Normalize(deviceID)).Scan(&n)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}

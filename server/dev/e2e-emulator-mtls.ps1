@@ -212,6 +212,12 @@ try {
         # last_seen_at itself, so equality would only prove the enroll, not a heartbeat.
         for ($i=0; $i -lt 45; $i++) { Start-Sleep -Seconds 2; $seen=(Psql "SELECT CASE WHEN last_seen_at IS NULL THEN 'null' WHEN last_seen_at = enrolled_at THEN 'stale' ELSE 'landed' END FROM device WHERE id='$deviceId'").Trim(); if ($seen -eq 'landed') { break }; & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null }
         Check 'device heartbeat over mTLS' $seen 'landed'
+        # Application inventory (roadmap Fase 1): the first successful sync reports the
+        # installed packages as a snapshot.
+        $appsReported = (Psql "SELECT count(*) FROM device_app WHERE device_id='$deviceId'").Trim()
+        Write-Output ("apps reported: " + $appsReported)
+        Check 'application inventory reported' ([int]$appsReported -gt 0) True
+        Check 'inventory rows are unique per package' (Psql "SELECT count(*) - count(DISTINCT package_name) FROM device_app WHERE device_id='$deviceId'") '0'
         if ($deviceId) {
           # Doorbell (ADR 0031): a command dispatched while the device holds its long-poll is
           # picked up within seconds, and the applied policy lands as an idempotent event.

@@ -81,4 +81,11 @@ GRANT SELECT, INSERT, UPDATE ON public.device_nonce TO cendoryx_app;
 -- delete policies in the migration enforce that bound even if the query is wrong. Nonces
 -- are operational secrets keyed by hash, not tenant rows, so the grant is not per-tenant.
 GRANT DELETE ON public.enrollment_nonce, public.device_nonce TO cendoryx_app;
+-- Event retention (migration 0019): the background sweeper deletes telemetry older than
+-- the configured window. device_event stays otherwise append-only; only the sweeper issues
+-- DELETE, and RLS still scopes every row to its tenant.
+GRANT DELETE ON public.device_event TO cendoryx_app;
+-- Application inventory (migration 0020): a report replaces the device's snapshot, so the
+-- agent path inserts and deletes its own rows; the dashboard reads.
+GRANT SELECT, INSERT, DELETE ON public.device_app TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;

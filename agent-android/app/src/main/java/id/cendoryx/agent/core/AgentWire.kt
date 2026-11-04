@@ -91,6 +91,7 @@ object AgentWire {
     const val ENROLL_BEGIN_PATH = "/v1/agent/enroll/begin"
     const val SIGNAL_PATH = "/v1/agent/signal"
     const val EVENTS_PATH = "/v1/agent/events"
+    const val INVENTORY_PATH = "/v1/agent/inventory"
     const val DEFAULT_COMMAND_LIMIT = 5
     const val MAX_COMMAND_LIMIT = 50
     const val CONTENT_TYPE = "application/json; charset=utf-8"
@@ -238,6 +239,36 @@ object AgentWire {
         401, 403, 404, 410 -> AgentResponse.Unauthorized(response.status)
         408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
         else -> AgentResponse.Rejected(response.status, "unexpected status")
+    }
+
+    /** One full application-inventory snapshot (roadmap Fase 1). */
+    fun inventory(serverUrl: String, credential: String, apps: List<InstalledApp>, userAgent: String): HttpRequest {
+        val wire = apps.map { a ->
+            linkedMapOf<String, Any?>(
+                "package" to a.packageName,
+                "version_name" to a.versionName,
+                "version_code" to a.versionCode,
+                "system" to a.system,
+            )
+        }
+        return HttpRequest(
+            method = "POST",
+            url = serverUrl + INVENTORY_PATH,
+            headers = headers(credential, userAgent),
+            body = Json.encode(linkedMapOf<String, Any?>("apps" to wire)),
+        )
+    }
+
+    fun interpretInventory(response: HttpResponse): AgentResponse<Int> = when (response.status) {
+        in 200..299 -> try {
+            val obj = Json.parseObject(response.body)
+            AgentResponse.Success(((obj["stored"] as? Long) ?: (obj["stored"] as? Int)?.toLong() ?: 0L).toInt())
+        } catch (e: JsonException) {
+            AgentResponse.Rejected(response.status, "malformed inventory response")
+        }
+        401, 403, 404, 410 -> AgentResponse.Unauthorized(response.status)
+        408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
+        else -> AgentResponse.Rejected(response.status, "HTTP " + response.status)
     }
 
     /** RFC3339 UTC for one epoch-millisecond value; the clock never carries the zone. */

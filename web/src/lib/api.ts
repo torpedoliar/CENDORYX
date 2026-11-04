@@ -450,6 +450,23 @@ export async function fetchDevice(base: string, id: string, opts: ApiRequestOpti
   return (await res.json()) as ApiDeviceDetail
 }
 
+export type ApiDeviceApp = {
+  package: string
+  version_name?: string
+  version_code?: number
+  system: boolean
+}
+
+export type ApiDeviceApps = { apps: ApiDeviceApp[]; count: number }
+
+export async function fetchDeviceApps(base: string, id: string, opts: ApiRequestOptions = {}): Promise<ApiDeviceApps> {
+  const res = await fetch(base + "/v1/devices/" + encodeURIComponent(id) + "/apps", {
+    signal: opts.signal, credentials: opts.credentials ?? "omit", headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiDeviceApps
+}
+
 export type ApiCommandSummary = {
   queued: number; sent: number; acknowledged: number; succeeded: number; failed: number; cancelled: number; expired: number; total: number
 }

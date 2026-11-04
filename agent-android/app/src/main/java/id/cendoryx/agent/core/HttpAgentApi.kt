@@ -68,6 +68,10 @@ class HttpAgentApi(
     fun beginRenewal(credential: String): AgentResponse<AgentWire.RenewalChallenge> =
         call(AgentWire.beginRenewal(serverUrl, credential, userAgent), AgentWire::interpretRenewBegin)
 
+    /** Replaces the server's application-inventory snapshot for this device. */
+    fun reportInventory(credential: String, apps: List<InstalledApp>): AgentResponse<Int> =
+        call(AgentWire.inventory(serverUrl, credential, apps, userAgent), AgentWire::interpretInventory)
+
     /** Uploads one outbox batch; dispositions decide what the agent may forget. */
     fun uploadEvents(credential: String, events: List<OutboxEvent>): AgentResponse<List<EventDisposition>> =
         call(AgentWire.uploadEvents(serverUrl, credential, events, userAgent), AgentWire::interpretUpload)

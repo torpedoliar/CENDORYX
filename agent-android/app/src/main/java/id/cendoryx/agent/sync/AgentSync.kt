@@ -21,6 +21,7 @@ import id.cendoryx.agent.core.DeviceFacts
 import id.cendoryx.agent.core.EnrollOutcome
 import id.cendoryx.agent.core.EnrollReport
 import id.cendoryx.agent.core.HeartbeatFacts
+import id.cendoryx.agent.core.InventoryReport
 import id.cendoryx.agent.core.HttpAgentApi
 import id.cendoryx.agent.core.KeyAliases
 import id.cendoryx.agent.core.PinnedTrust
@@ -225,6 +226,7 @@ object AgentSync {
         // without a healthy sync falls back to the plain periodic cadence.
         if (sync.outcome == SyncOutcome.SYNCED) {
             flushOutbox(api, session, outbox)
+            reportInventory(context, api, session, store)
             sync = holdDoorbell(context, store, api, engine, session, ledger, outbox, sync)
             store.saveAckLedger(ledger)
         }
@@ -271,6 +273,24 @@ object AgentSync {
                 }
                 else -> return // network or server hiccup: the outbox keeps everything
             }
+        }
+    }
+
+    /**
+     * Reports the installed-application snapshot when due (roadmap Fase 1): on the first
+     * sync after enrollment, when the list changed, or once a day. Large and stable, so it
+     * is not part of the heartbeat.
+     */
+    private fun reportInventory(context: Context, api: HttpAgentApi, session: AgentSession, store: AgentStore) {
+        val credential = session.state.credential?.secret ?: return
+        val apps = InstalledApps.collect(context)
+        if (apps.isEmpty()) return
+        val hash = InventoryReport.hashOf(apps)
+        if (!InventoryReport.isDue(store.inventoryReportedAt(), store.inventoryHash(), hash, System.currentTimeMillis())) return
+        when (val result = api.reportInventory(credential, apps)) {
+            is AgentResponse.Success -> store.saveInventoryReport(hash, System.currentTimeMillis())
+            is AgentResponse.Unauthorized -> session.onUnauthorized("inventory refused (HTTP " + result.status + ")")
+            else -> Unit // transient; the next pass retries
         }
     }
 
