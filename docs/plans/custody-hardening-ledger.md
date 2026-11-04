@@ -15,7 +15,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | 6 | Batas 72 jam sesi aktif → close_reason `late_offline` | 2 | selesai (CI pending) | 5962fc6 | lihat Log turn 6 |
 | 7 | Snapshot operator_employee_id + operator_name pada shift_session + backfill | 2 | selesai (CI pending) | ebe1889 | lihat Log turn 7 |
 | 8 | Tutup sesi terbuka saat re_enroll / wiped | 2 | selesai (CI pending) | 1761b96 | lihat Log turn 8 |
-| 9 | Tolak batch event sequence tidak monoton (400) | 2 | open | — | — |
+| 9 | Tolak batch event sequence tidak monoton (400) | 2 | selesai (CI pending) | (Turn 9) | lihat Log turn 9 |
 | 10 | device_mode pada heartbeat response; Check In hanya pada shared_login | 3 | open | — | — |
 | 11 | Live custody panel: timeout 6 dtk; sembunyi pada demo/role tanpa custody.read | 3 | open | — | — |
 | 12 | site_time_zone pada custody response; formatter zona site | 3 | open | — | — |
@@ -191,4 +191,16 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
   `TestWipeAckClosesShiftSession` (succeeded menutup, failed tidak). Uji mutasi: kedua
   close dihapus → kedua test GAGAL (sesi tetap terbuka), dipulihkan.
 - Verifikasi: gofmt/vet hijau, 9 paket ok, integration ok, web typecheck+build ok.
-- Status: **selesai** menunggu CI. Commit: `1761b96` feat(custody).
+- Status: **selesai**. Commit: `1761b96` feat(custody); ledger `171d07b`; CI run `41875247457` success (dikonfirmasi sebelum commit Turn 9).
+
+### Turn 9 — Tolak batch tidak monoton (Task 9, Wave 2)
+
+- Audit turn 8: CI hijau; lifecycle closes terbukti via uji mutasi. Temuan baru: tidak ada.
+- Perubahan: `handleAgentUploadEvents` menolak seluruh batch (400) bila sequence tidak
+  menaik ketat (menurun atau ganda) — tidak ada event yang mendarat; agent nyata selalu
+  mengirim menaik (outbox snapshot diurutkan). Protocol agent-v1 §8 diperbarui.
+- Test: `TestAgentUploadEventsRejectsNonMonotonicBatch` (menurun 400, ganda 400, store
+  tidak dipanggil; menaik 200 dan mendarat). Guard hanya menghasilkan 400 yang test
+  tuntut — tanpa guard test gagal (handler menjawab 200).
+- Verifikasi: gofmt/vet hijau, 9 paket ok, integration ok.
+- Status: **selesai** menunggu CI. Commit: (Turn 9).
