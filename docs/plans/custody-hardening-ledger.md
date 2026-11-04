@@ -16,7 +16,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | 7 | Snapshot operator_employee_id + operator_name pada shift_session + backfill | 2 | selesai (CI pending) | ebe1889 | lihat Log turn 7 |
 | 8 | Tutup sesi terbuka saat re_enroll / wiped | 2 | selesai (CI pending) | 1761b96 | lihat Log turn 8 |
 | 9 | Tolak batch event sequence tidak monoton (400) | 2 | selesai (CI pending) | (Turn 9) | lihat Log turn 9 |
-| 10 | device_mode pada heartbeat response; Check In hanya pada shared_login | 3 | selesai (CI pending) | (Turn 10) | lihat Log turn 10 |
+| 10 | device_mode pada heartbeat response; Check In hanya pada shared_login | 3 | selesai (CI pending) | fc3aba8 | lihat Log turn 10 |
 | 11 | Live custody panel: timeout 6 dtk; sembunyi pada demo/role tanpa custody.read | 3 | open | — | — |
 | 12 | site_time_zone pada custody response; formatter zona site | 3 | open | — | — |
 | 13 | Alert not_shared_login; sanitasi employee ID; dedup 1 jam; i18n tipe alert | 3 | open | — | — |
@@ -218,4 +218,17 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 - Test: `TestHeartbeatCarriesDeviceMode` (HTTP), `heartbeatReplyCarriesDeviceMode...`
   (JVM: ada/tidak ada/korup/401); fake AgentApi diperbarui.
 - Verifikasi: gofmt/vet hijau, 9 paket ok, integration ok, Android test/assemble/lint ok.
-- Status: **selesai** menunggu CI. Commit: (Turn 10).
+- Status: **selesai** menunggu CI. Commit: `fc3aba8` feat(custody); ledger `ea728dd`.
+
+### Turn 11 — Live panel: 6s + gating (Task 11, Wave 3)
+
+- Audit turn 10: CI `41877133406` hijau (dikonfirmasi). Temuan baru: panel live lama
+  melakukan fetch sebelum gate (effect tanpa kondisi) dan fetch tanpa deadline — keduanya
+  diperbaiki di task ini.
+- Perubahan: `fetchCustodySessions` memakai deadline 6 dtk yang digabung dengan signal
+  pemanggil; `LiveCustodyPanel` hanya render (dan fetch) untuk sesi API terautentikasi
+  dengan role custody.read (owner/admin/operator_manager, mirror rbac.go); demo dan
+  viewer/helpdesk hanya melihat alat sample berlabel.
+- Test: web tidak punya test runner (typecheck+build saja); enforcement tetap di server
+  (requireCap custody.read, teruji di httpapi). typecheck+build hijau.
+- Status: **selesai** menunggu CI. Commit: `2476da0` fix(custody).
