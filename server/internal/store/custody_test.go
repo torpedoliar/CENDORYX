@@ -1,0 +1,130 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+)
+
+// Live custody history (ADR 0009): ListShiftSessions reads shift_session newest-first
+// inside the tenant scope, with device/employee/active filters and token paging.
+func TestListShiftSessions(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const tenantB = "00000000-0000-0000-0000-000000000012"
+	suffix := time.Now().UnixNano()
+	employee := fmt.Sprintf("CUST-%d", suffix)
+	var siteID, groupID, deviceID, operatorID string
+	bg := context.Background()
+	insert := func(sql string, args ...any) {
+		if _, err := pMig.pool.Exec(bg, sql, args...); err != nil {
+			t.Fatalf("fixture: %v", err)
+		}
+	}
+	// Own fixtures under tenantA so cleanup is exact.
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO site (id, tenant_id, name, time_zone)
+		VALUES (gen_random_uuid(), $1, $2, 'Asia/Jakarta') RETURNING id::text`,
+		tenantA, fmt.Sprintf("Custody site %d", suffix)).Scan(&siteID); err != nil {
+		t.Fatalf("site: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device_group (id, tenant_id, site_id, name, device_mode)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'shared_login') RETURNING id::text`,
+		tenantA, siteID, fmt.Sprintf("Custody group %d", suffix)).Scan(&groupID); err != nil {
+		t.Fatalf("group: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'android', $4) RETURNING id::text`,
+		tenantA, siteID, groupID, fmt.Sprintf("CUSTDEV-%d", suffix)).Scan(&deviceID); err != nil {
+		t.Fatalf("device: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO operator (id, tenant_id, site_id, employee_id, name)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4) RETURNING id::text`,
+		tenantA, siteID, employee, "Custody Tester").Scan(&operatorID); err != nil {
+		t.Fatalf("operator: %v", err)
+	}
+	now := time.Now().UTC()
+	// One closed session (older) and one open session (newer).
+	insert(`INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, ended_at, close_reason)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), $5, $6, 'logout')`,
+		tenantA, siteID, deviceID, operatorID, now.Add(-2*time.Hour), now.Add(-1*time.Hour))
+	insert(`INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), $5)`,
+		tenantA, siteID, deviceID, operatorID, now)
+	defer func() {
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id = $1", deviceID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE id = $1", operatorID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE id = $1", deviceID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_group WHERE id = $1", groupID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM site WHERE id = $1", siteID)
+	}()
+
+	page, err := pApp.ListShiftSessions(ctx, tenantA, CustodyFilter{DeviceID: deviceID}, 10, "")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(page.Sessions) != 2 || page.Sessions[0].EndedAt != nil || page.Sessions[1].EndedAt == nil {
+		t.Fatalf("newest-first open session expected, got %+v", page.Sessions)
+	}
+	if page.Sessions[0].OperatorEmployeeID != employee || page.Sessions[0].DeviceName != fmt.Sprintf("CUSTDEV-%d", suffix) {
+		t.Fatalf("session identity wrong: %+v", page.Sessions[0])
+	}
+	if page.Sessions[0].DeviceID != deviceID || page.Sessions[0].SiteID != siteID {
+		t.Fatalf("session device/site wrong: %+v", page.Sessions[0])
+	}
+
+	filtered, err := pApp.ListShiftSessions(ctx, tenantA, CustodyFilter{DeviceID: deviceID, ActiveOnly: true}, 10, "")
+	if err != nil || len(filtered.Sessions) != 1 || filtered.Sessions[0].EndedAt != nil {
+		t.Fatalf("active filter: %+v err=%v", filtered, err)
+	}
+	byEmployee, err := pApp.ListShiftSessions(ctx, tenantA, CustodyFilter{EmployeeID: employee}, 10, "")
+	if err != nil || len(byEmployee.Sessions) != 2 {
+		t.Fatalf("employee filter: %+v err=%v", byEmployee, err)
+	}
+	other, err := pApp.ListShiftSessions(ctx, tenantA, CustodyFilter{EmployeeID: "NOPE-NOPE"}, 10, "")
+	if err != nil || len(other.Sessions) != 0 {
+		t.Fatalf("unknown employee must be empty: %+v err=%v", other, err)
+	}
+
+	// Token paging walks both rows of this device exactly once.
+	first, err := pApp.ListShiftSessions(ctx, tenantA, CustodyFilter{DeviceID: deviceID}, 1, "")
+	if err != nil || len(first.Sessions) != 1 || first.NextToken == "" {
+		t.Fatalf("first page: %+v err=%v", first, err)
+	}
+	second, err := pApp.ListShiftSessions(ctx, tenantA, CustodyFilter{DeviceID: deviceID}, 1, first.NextToken)
+	if err != nil || len(second.Sessions) != 1 || second.NextToken != "" || second.Sessions[0].ID == first.Sessions[0].ID {
+		t.Fatalf("second page: %+v err=%v", second, err)
+	}
+	if _, err := pApp.ListShiftSessions(ctx, tenantA, CustodyFilter{}, 10, "bogus-token"); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("bad token: %v", err)
+	}
+
+	// Another tenant sees none of tenantA's custody (RLS isolation), even with the
+	// same employee id filter.
+	isolated, err := pApp.ListShiftSessions(ctx, tenantB, CustodyFilter{EmployeeID: employee}, 10, "")
+	if err != nil || len(isolated.Sessions) != 0 {
+		t.Fatalf("tenant isolation: %+v err=%v", isolated, err)
+	}
+	if _, err := pApp.ListShiftSessions(ctx, "not-a-uuid", CustodyFilter{}, 10, ""); !errors.Is(err, ErrInvalidTenant) {
+		t.Fatalf("invalid tenant: %v", err)
+	}
+}

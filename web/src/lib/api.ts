@@ -106,6 +106,54 @@ async function readApiError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, reason, retryAfterSeconds)
 }
 
+export type ApiCustodySession = {
+  id: string
+  device_id: string
+  device_name: string
+  site_id: string
+  employee_id: string
+  operator_name: string
+  started_at: string
+  ended_at?: string
+  close_reason?: string
+  active: boolean
+}
+
+export type ApiCustodyPage = {
+  sessions: ApiCustodySession[]
+  next_page_token: string
+}
+
+/** Live custody history (ADR 0009): shift sessions newest-first, newest first. */
+export async function fetchCustodySessions(
+  base: string,
+  opts: {
+    pageSize?: number
+    pageToken?: string
+    deviceId?: string
+    employeeId?: string
+    activeOnly?: boolean
+    signal?: AbortSignal
+    credentials?: RequestCredentials
+  } = {},
+): Promise<ApiCustodyPage> {
+  const q = new URLSearchParams()
+  if (opts.pageSize) q.set("page_size", String(opts.pageSize))
+  if (opts.pageToken) q.set("page_token", opts.pageToken)
+  if (opts.deviceId) q.set("device_id", opts.deviceId)
+  if (opts.employeeId) q.set("employee_id", opts.employeeId)
+  if (opts.activeOnly) q.set("active", "true")
+  const res = await fetch(base + "/v1/custody/sessions" + (q.toString() ? "?" + q.toString() : ""), {
+    signal: opts.signal,
+    credentials: opts.credentials ?? "omit",
+    headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as ApiCustodyPage
+  if (!Array.isArray(body.sessions)) throw new Error("Malformed response")
+  return body
+}
+
 export async function fetchDevices(
   base: string,
   opts: {

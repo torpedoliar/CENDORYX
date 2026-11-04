@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { AnimatePresence, motion } from 'motion/react'
@@ -8,6 +8,8 @@ import { AssetTag, Badge, BatteryGauge, Button, Card, Led, MechLabel, Segmented,
 import { FilterSelect, PageHeader } from '../../components/ui2'
 import { NOW, devices, groupById, groups, siteById, sites, type Device, type SiteId } from '../../mock/data'
 import { fmtDateTime, fmtDay, fmtNum, fmtTime } from '../../lib/format'
+import { fetchCustodySessions, resolveApiBase, type ApiCustodySession } from '../../lib/api'
+import { useSession } from '../../app/AuthSession'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
 import { DAY, HOUR, dayStart, durationLabel, examples, opName, sessionsIn, whoHeld, type Answer, type Row } from './custodyData'
@@ -22,6 +24,8 @@ export function CustodyPage() {
     <div className="pb-8">
       <PageHeader title={t('custody.title')} subtitle={t('custody.subtitle')} />
       <div className="space-y-4 px-6">
+        <LiveCustodyPanel />
+        <p className="flex items-center gap-2 text-[12px] text-ink-3"><Info className="size-3.5" />{t('custody.sampleNote')}</p>
         <WhoHeld />
         <Explorer />
       </div>
@@ -359,6 +363,125 @@ function SessionTable({ rows }: { rows: Row[] }) {
         </div>
       </div>
     </div>
+  )
+}
+
+/* ── 0. Live custody: real shift sessions from /v1/custody/sessions ──── */
+function LiveCustodyPanel() {
+  const { t } = useTranslation()
+  const { mode } = useSession()
+  const base = useMemo(resolveApiBase, [])
+  const credentials: RequestCredentials = mode === 'api' ? 'include' : 'omit'
+  const [deviceId, setDeviceId] = useState('')
+  const [employeeId, setEmployeeId] = useState('')
+  const [activeOnly, setActiveOnly] = useState(false)
+  const [sessions, setSessions] = useState<ApiCustodySession[]>([])
+  const [nextToken, setNextToken] = useState('')
+  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [applied, setApplied] = useState({ deviceId: '', employeeId: '', activeOnly: false })
+  const load = useCallback(async (token: string, signal?: AbortSignal) => {
+    if (!base) return
+    if (!token) setState('loading')
+    try {
+      const page = await fetchCustodySessions(base, {
+        pageSize: 25,
+        pageToken: token || undefined,
+        deviceId: applied.deviceId || undefined,
+        employeeId: applied.employeeId || undefined,
+        activeOnly: applied.activeOnly,
+        credentials,
+        signal,
+      })
+      if (signal?.aborted) return
+      setSessions((prev) => (token ? [...prev, ...page.sessions] : page.sessions))
+      setNextToken(page.next_page_token)
+      setState('ready')
+    } catch {
+      if (!signal?.aborted) setState('error')
+    }
+  }, [base, credentials, applied])
+  useEffect(() => {
+    const c = new AbortController()
+    void load('', c.signal)
+    return () => c.abort()
+  }, [load])
+  if (!base) return null
+  return (
+    <Card className="overflow-hidden">
+      <div className="p-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <MechLabel>{t('custody.liveTitle')}</MechLabel>
+          <Badge tone="ok">{t('shell.live')}</Badge>
+          {mode === 'api' && <Badge tone="neutral">{t('live.authenticated')}</Badge>}
+          <Button size="sm" className="ml-auto" onClick={() => void load('')}>{t('live.reload')}</Button>
+        </div>
+        <p className="mt-1.5 text-[13px] text-ink-2">{t('custody.liveHint')}</p>
+        <form
+          className="mt-4 flex flex-wrap items-end gap-2"
+          onSubmit={(e) => { e.preventDefault(); setApplied({ deviceId: deviceId.trim(), employeeId: employeeId.trim(), activeOnly }) }}
+        >
+          <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-[12px] text-ink-3">
+            {t('custody.deviceId')}
+            <input value={deviceId} onChange={(e) => setDeviceId(e.target.value)} placeholder="00000000-0000-0000-0000-000000000000" spellCheck={false} className="h-9 rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink" />
+          </label>
+          <label className="flex min-w-[160px] flex-col gap-1 text-[12px] text-ink-3">
+            {t('custody.employeeId')}
+            <input value={employeeId} onChange={(e) => setEmployeeId(e.target.value)} placeholder="EMP-001" spellCheck={false} className="h-9 rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink" />
+          </label>
+          <label className="flex h-9 items-center gap-2 text-[12px] text-ink-2">
+            <input type="checkbox" checked={activeOnly} onChange={(e) => setActiveOnly(e.target.checked)} />
+            {t('custody.activeOnly')}
+          </label>
+          <Button type="submit" variant="primary" size="sm">{t('custody.find')}</Button>
+        </form>
+      </div>
+      {state === 'loading' && <p className="px-5 pb-5 text-[13px] text-ink-3">{t('custody.liveLoading')}</p>}
+      {state === 'error' && <p role="alert" className="px-5 pb-5 text-[13px] text-danger">{t('custody.liveError')}</p>}
+      {state === 'ready' && sessions.length === 0 && <p className="px-5 pb-5 text-[13px] text-ink-3">{t('custody.liveEmpty')}</p>}
+      {state === 'ready' && sessions.length > 0 && (
+        <div className="overflow-x-auto border-t border-line">
+          <table className="w-full min-w-[760px] text-left text-[13px]">
+            <thead>
+              <tr className="border-b border-line text-[12px] text-ink-3">
+                <th className="px-5 py-2 font-medium">{t('custody.col.device')}</th>
+                <th className="px-5 py-2 font-medium">{t('custody.col.operator')}</th>
+                <th className="px-5 py-2 font-medium">{t('custody.col.start')}</th>
+                <th className="px-5 py-2 font-medium">{t('custody.col.end')}</th>
+                <th className="px-5 py-2 font-medium">{t('custody.col.duration')}</th>
+                <th className="px-5 py-2 font-medium">{t('custody.col.flags')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sessions.map((s) => {
+                const start = Date.parse(s.started_at)
+                const end = s.ended_at ? Date.parse(s.ended_at) : null
+                const mins = Math.max(0, Math.round(((end ?? Date.now()) - start) / 60000))
+                const dur = Math.floor(mins / 60) + 'h ' + String(mins % 60).padStart(2, '0') + 'm'
+                return (
+                  <tr key={s.id} className="border-b border-line last:border-0">
+                    <td className="px-5 py-2.5">
+                      <Link to="/devices/$deviceId" params={{ deviceId: s.device_id }} className="font-mono text-[12px] text-ink-2 hover:text-ink">{s.device_name}</Link>
+                    </td>
+                    <td className="px-5 py-2.5">{s.operator_name} <span className="font-mono text-[12px] text-ink-3">{s.employee_id}</span></td>
+                    <td className="px-5 py-2.5 font-mono text-[12px]">{fmtDateTime(start)}</td>
+                    <td className="px-5 py-2.5 font-mono text-[12px]">{end ? fmtDateTime(end) : <Badge tone="ok">{t('custody.inUse')}</Badge>}</td>
+                    <td className="px-5 py-2.5 font-mono text-[12px] text-ink-2">{dur}</td>
+                    <td className="px-5 py-2.5">
+                      {s.close_reason && <span className="text-[12px] text-ink-3">{s.close_reason}</span>}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {state === 'ready' && nextToken && (
+        <div className="px-5 py-3">
+          <Button size="sm" onClick={() => void load(nextToken)}>{t('custody.loadMore')}</Button>
+        </div>
+      )}
+    </Card>
   )
 }
 
