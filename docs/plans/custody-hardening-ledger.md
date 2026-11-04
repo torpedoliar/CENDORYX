@@ -14,7 +14,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | 5 | Grant column-level: shift_session, alert, operator tanpa pin_verifier + test penolakan | 2 | selesai (CI pending) | a2ccf6d | lihat Log turn 5 |
 | 6 | Batas 72 jam sesi aktif → close_reason `late_offline` | 2 | selesai (CI pending) | 5962fc6 | lihat Log turn 6 |
 | 7 | Snapshot operator_employee_id + operator_name pada shift_session + backfill | 2 | selesai (CI pending) | ebe1889 | lihat Log turn 7 |
-| 8 | Tutup sesi terbuka saat re_enroll / wiped | 2 | open | — | — |
+| 8 | Tutup sesi terbuka saat re_enroll / wiped | 2 | selesai (CI pending) | 1761b96 | lihat Log turn 8 |
 | 9 | Tolak batch event sequence tidak monoton (400) | 2 | open | — | — |
 | 10 | device_mode pada heartbeat response; Check In hanya pada shared_login | 3 | open | — | — |
 | 11 | Live custody panel: timeout 6 dtk; sembunyi pada demo/role tanpa custody.read | 3 | open | — | — |
@@ -175,4 +175,20 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
   `TestShiftEvents` (jalur upload nyata) membuktikan snapshot ditulis — INSERT tanpa
   snapshot akan gagal NOT NULL.
 - Verifikasi: gofmt/vet hijau, 9 paket ok, integration ok (init-test-db diulang).
-- Status: **selesai** menunggu CI. Commit: `ebe1889` feat(custody).
+- Status: **selesai**. Commit: `ebe1889` feat(custody); ledger `dbde1c7`; CI run `41874016028` success.
+
+### Turn 8 — Tutup sesi saat re-enroll & wipe (Task 8, Wave 2)
+
+- Audit turn 7: CI hijau; snapshot terbukti via TestShiftEvents (INSERT tanpa snapshot
+  akan gagal NOT NULL). Temuan baru: tidak ada.
+- Perubahan:
+  - `EnrollDevice` (cabang rotasi perangkat lama): sesi terbuka ditutup `re_enrolled`
+    dalam transaksi yang sama dengan rotasi kredensial & reset watermark.
+  - `AcknowledgeCommand`: ack wipe **succeeded** menutup sesi `wiped` dalam transaksi
+    yang sama; ack `failed` tidak menutup apa pun.
+  - i18n `re_enrolled`/`wiped` EN/ID; runbook menjelaskan lifecycle closes.
+- Test: `TestReenrollResetsTheEventWatermark` diperluas (sesi terbuka → re_enrolled);
+  `TestWipeAckClosesShiftSession` (succeeded menutup, failed tidak). Uji mutasi: kedua
+  close dihapus → kedua test GAGAL (sesi tetap terbuka), dipulihkan.
+- Verifikasi: gofmt/vet hijau, 9 paket ok, integration ok, web typecheck+build ok.
+- Status: **selesai** menunggu CI. Commit: `1761b96` feat(custody).
