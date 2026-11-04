@@ -235,6 +235,19 @@ export const id: Shape<typeof en> = {
     }
   },
   "reports": {
+    "usage": {
+      "title": "Pemakaian custody (live)",
+      "hint": "Sesi shift nyata dari server, diagregasi per hari UTC. Sesi terbuka dihitung sampai sekarang. Tanggal inklusif.",
+      "from": "Dari",
+      "to": "Sampai",
+      "day": "Hari (UTC)",
+      "sessions": "Sesi",
+      "total": "Total dipegang",
+      "avg": "Rata-rata",
+      "empty": "Tidak ada sesi shift pada rentang ini.",
+      "error": "Gagal memuat laporan pemakaian dari API.",
+      "exported": "CSV pemakaian diekspor ({{n}} sesi)"
+    },
     "title": "Laporan",
     "subtitle": "Ketersediaan, kepatuhan, dan tren shift di seluruh armada",
     "mockLabel": "HANYA DATA CONTOH —",

@@ -815,3 +815,106 @@ func TestCustodyAlertDedupAndSanitization(t *testing.T) {
 		t.Fatalf("shift.not_shared_mode alerts=%d, want 1 (dedup)", got)
 	}
 }
+
+// The usage report aggregates custody sessions per UTC day: closed sessions count their
+// exact duration, an open session counts "so far" (up to the query moment), and days with
+// no sessions are absent from the result. Buckets follow the server's UTC calendar — the
+// conservative single-clock default recorded in open-questions.md.
+func TestCustodyUsageAggregatesPerUTCDay(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	suffix := time.Now().UnixNano()
+	// Day 1: 2026-01-10 UTC. Two closed sessions (1h and 2h) = 3h total, avg 1.5h.
+	// Day 2: 2026-01-11 UTC. One open session started 30 min before `now`.
+	day1 := time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 1, 11, 0, 0, 0, 0, time.UTC)
+	var siteID, groupID, deviceID, operatorID string
+	bg := context.Background()
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO site (id, tenant_id, name, time_zone)
+		VALUES (gen_random_uuid(), $1, $2, 'Asia/Jakarta') RETURNING id::text`,
+		tenantA, fmt.Sprintf("Usage site %d", suffix)).Scan(&siteID); err != nil {
+		t.Fatalf("site: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device_group (id, tenant_id, site_id, name, device_mode)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'shared_login') RETURNING id::text`,
+		tenantA, siteID, fmt.Sprintf("Usage group %d", suffix)).Scan(&groupID); err != nil {
+		t.Fatalf("group: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'android', $4) RETURNING id::text`,
+		tenantA, siteID, groupID, fmt.Sprintf("USAGEDEV-%d", suffix)).Scan(&deviceID); err != nil {
+		t.Fatalf("device: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO operator (id, tenant_id, site_id, employee_id, name)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4) RETURNING id::text`,
+		tenantA, siteID, fmt.Sprintf("USAGE-%d", suffix), "Usage Tester").Scan(&operatorID); err != nil {
+		t.Fatalf("operator: %v", err)
+	}
+	defer func() {
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id = $1", deviceID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE id = $1", operatorID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE id = $1", deviceID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_group WHERE id = $1", groupID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM site WHERE id = $1", siteID)
+	}()
+	open := func(clientEventID string, started, ended *time.Time) {
+		if ended == nil {
+			if _, err := pMig.pool.Exec(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, operator_employee_id, operator_name)
+				VALUES (gen_random_uuid(), $1, $2, $3, $4, $5::uuid, $6, $7, $8)`,
+				tenantA, siteID, deviceID, operatorID, clientEventID, started, "USAGE", "Usage Tester"); err != nil {
+				t.Fatalf("open session: %v", err)
+			}
+		} else {
+			if _, err := pMig.pool.Exec(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, ended_at, close_reason, operator_employee_id, operator_name)
+				VALUES (gen_random_uuid(), $1, $2, $3, $4, $5::uuid, $6, $7, 'logout', $8, $9)`,
+				tenantA, siteID, deviceID, operatorID, clientEventID, started, ended, "USAGE", "Usage Tester"); err != nil {
+				t.Fatalf("closed session: %v", err)
+			}
+		}
+	}
+	h := func(d time.Time, dur time.Duration) *time.Time { t2 := d.Add(dur); return &t2 }
+	started1 := day1.Add(1 * time.Hour)
+	open("11111111-1111-4111-8111-111111111111", &started1, h(started1, 1*time.Hour))
+	started2 := day1.Add(5 * time.Hour)
+	open("22222222-2222-4222-8222-222222222222", &started2, h(started2, 2*time.Hour))
+	queryNow := day2.Add(30 * time.Minute)
+	started3 := queryNow.Add(-30 * time.Minute)
+	open("33333333-3333-4333-8333-333333333333", &started3, nil)
+
+	days, err := pApp.CustodyUsage(ctx, tenantA, day1, day2, queryNow)
+	if err != nil {
+		t.Fatalf("usage: %v", err)
+	}
+	if len(days) != 2 {
+		t.Fatalf("days = %+v, want 2", days)
+	}
+	if days[0].Date != "2026-01-10" || days[0].Sessions != 2 {
+		t.Fatalf("day1 = %+v", days[0])
+	}
+	if days[0].TotalSeconds != 3*3600 || days[0].AvgSeconds != 1.5*3600 {
+		t.Fatalf("day1 durations = %v/%v, want 10800/5400", days[0].TotalSeconds, days[0].AvgSeconds)
+	}
+	if days[1].Date != "2026-01-11" || days[1].Sessions != 1 {
+		t.Fatalf("day2 = %+v", days[1])
+	}
+	if days[1].TotalSeconds != 1800 {
+		t.Fatalf("open session counted %v, want 1800 (so far)", days[1].TotalSeconds)
+	}
+}

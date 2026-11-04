@@ -9,6 +9,7 @@ import { FilterSelect, PageHeader } from '../../components/ui2'
 import { NOW, devices, groupById, groups, siteById, sites, type Device, type SiteId } from '../../mock/data'
 import { fmtDateTime, fmtDay, fmtNum, fmtTime } from '../../lib/format'
 import { fetchCustodySessions, resolveApiBase, type ApiCustodySession } from '../../lib/api'
+import { CUSTODY_READ_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
@@ -384,12 +385,6 @@ function SessionTable({ rows }: { rows: Row[] }) {
 }
 
 /* ── 0. Live custody: real shift sessions from /v1/custody/sessions ──── */
-
-/**
- * The roles the server grants custody.read (server/internal/auth/rbac.go, ADR 0046). The
- * server is the enforcement boundary — this only decides whether the panel renders at all.
- */
-const CUSTODY_READ_ROLES = new Set(['owner', 'admin', 'operator_manager'])
 
 function LiveCustodyPanel() {
   const { t } = useTranslation()

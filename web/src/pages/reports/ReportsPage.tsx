@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   ArrowDownRight, ArrowUpRight, CalendarClock, Clock3, Download, Info, Mail, Minus, Pause, Play, Send,
 } from 'lucide-react'
@@ -6,6 +6,9 @@ import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
 import { FilterSelect, PageHeader } from '../../components/ui2'
 import { NOW, devices, siteById, sites } from '../../mock/data'
+import { fetchUsageReport, resolveApiBase, type ApiUsageDay } from '../../lib/api'
+import { CUSTODY_READ_ROLES } from '../../lib/roles'
+import { useSession } from '../../app/AuthSession'
 import { fmtDate, fmtDateTime, fmtNum, fmtTime } from '../../lib/format'
 import {
   COMPLIANCE_TARGET, RANGES, reportFor, scheduledReports,
@@ -53,6 +56,7 @@ export function ReportsPage() {
 
   return (
     <div className="pb-8">
+      <LiveUsagePanel />
       <PageHeader
         title={t('reports.title')}
         subtitle={t('reports.subtitle')}
@@ -397,6 +401,99 @@ function Recipients({ email, telegram }: { email: string[]; telegram: string[] }
     <div className="space-y-1">
       <ChannelRow list={email} label={t('reports.channel.email')} icon={<Mail aria-hidden className="size-3.5 shrink-0 text-ink-3" />} />
       <ChannelRow list={telegram} label={t('reports.channel.telegram')} icon={<Send aria-hidden className="size-3.5 shrink-0 text-ink-3" />} />
+    </div>
+  )
+}
+
+/* ── Live usage: real custody aggregates from /v1/reports/usage (wave task 16B) ─────── */
+
+const isoDayOf = (ts: number) => new Date(ts).toISOString().slice(0, 10)
+
+function LiveUsagePanel() {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const { mode, admin } = useSession()
+  const base = useMemo(resolveApiBase, [])
+  // Custody aggregates are operator-derived data: the panel follows the custody gate
+  // (ADR 0046) — hidden in demo mode and for roles without custody.read, and a hidden
+  // panel fetches nothing.
+  const canRead = mode === 'api' && admin != null && CUSTODY_READ_ROLES.has(admin.role)
+  const [from, setFrom] = useState(() => isoDayOf(Date.now() - 6 * 86_400_000))
+  const [to, setTo] = useState(() => isoDayOf(Date.now()))
+  const [days, setDays] = useState<ApiUsageDay[] | null>(null)
+  const [failure, setFailure] = useState(false)
+  const load = useCallback(async (signal?: AbortSignal) => {
+    if (!base) return
+    try {
+      const r = await fetchUsageReport(base, { from, to, signal, credentials: 'include' })
+      setDays(r.days)
+      setFailure(false)
+    } catch {
+      if (!signal?.aborted) setFailure(true)
+    }
+  }, [base, from, to])
+  useEffect(() => {
+    if (!base || !canRead) return
+    const c = new AbortController()
+    void load(c.signal)
+    return () => c.abort()
+  }, [load, base, canRead])
+  if (!base || !canRead) return null
+  const totalSessions = days?.reduce((a, d) => a + d.sessions, 0) ?? 0
+  const exportCsv = () => {
+    if (!days) return
+    const head = ['date', 'sessions', 'total_seconds', 'avg_seconds']
+    const lines = days.map((d) => [d.date, d.sessions, d.total_seconds, Math.round(d.avg_seconds * 10) / 10].map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(','))
+    const blob = new Blob([head.join(',') + '\n' + lines.join('\n')], { type: 'text/csv;charset=utf-8' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = 'custody-usage-' + from + '_' + to + '.csv'
+    a.click()
+    URL.revokeObjectURL(a.href)
+    toast({ tone: 'ok', title: t('reports.usage.exported', { n: totalSessions }) })
+  }
+  return (
+    <div className="px-6 pt-5">
+      <Card className="overflow-hidden">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+          <MechLabel>{t('reports.usage.title')}</MechLabel>
+          <Badge tone="ok">{t('shell.live')}</Badge>
+          <label className="ml-2 flex items-center gap-1.5 text-[12px] text-ink-3">
+            {t('reports.usage.from')}
+            <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
+          </label>
+          <label className="flex items-center gap-1.5 text-[12px] text-ink-3">
+            {t('reports.usage.to')}
+            <input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
+          </label>
+          <Button size="sm" onClick={() => void load()}>{t('live.reload')}</Button>
+          <Button size="sm" className="ml-auto" onClick={exportCsv} disabled={!days || days.length === 0}><Download className="size-4" />{t('reports.usage.exportCsv')}</Button>
+        </div>
+        <p className="px-5 pt-3 text-[12px] text-ink-3">{t('reports.usage.hint')}</p>
+        {failure && <p role="alert" className="px-5 py-3 text-[13px] text-danger">{t('reports.usage.error')}</p>}
+        {days && days.length === 0 && <p className="px-5 py-3 text-[13px] text-ink-3">{t('reports.usage.empty')}</p>}
+        {days && days.length > 0 &&
+          <table className="w-full max-w-[640px] text-left text-[13px]">
+            <thead>
+              <tr className="border-b border-line text-[12px] text-ink-3">
+                <th className="px-5 py-2 font-medium">{t('reports.usage.day')}</th>
+                <th className="px-5 py-2 font-medium">{t('reports.usage.sessions')}</th>
+                <th className="px-5 py-2 font-medium">{t('reports.usage.total')}</th>
+                <th className="px-5 py-2 font-medium">{t('reports.usage.avg')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {days.map((d) => (
+                <tr key={d.date} className="border-b border-line last:border-0">
+                  <td className="px-5 py-2 font-mono text-[12px]">{d.date}</td>
+                  <td className="px-5 py-2">{d.sessions}</td>
+                  <td className="px-5 py-2 font-mono text-[12px]">{Math.round(d.total_seconds / 60)} min</td>
+                  <td className="px-5 py-2 font-mono text-[12px]">{Math.round(d.avg_seconds / 60)} min</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>}
+      </Card>
     </div>
   )
 }

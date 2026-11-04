@@ -26,5 +26,5 @@ The unit test `DoorbellTest.removeAckedDropsOnlyNamedEventsAndSequenceSurvivesAn
 
 - There is no scanner or PIN workflow yet. Production operators must not use the debug broadcast seam.
 - The agent status text is a queued local state, not custody proof. A rejected login may not become visible until the server alert / dashboard `current_shift` says so.
-- The dashboard custody view remains sample data and must not be presented as live shift history. Live device detail shows `current_shift` for `custody.read` roles and `holder_present` for the rest (ADR 0047); a live custody-history view is not yet implemented.
+- The dashboard custody view mixes clearly-labelled sample tools with live reads: the live history panel and the custody usage report (`GET /v1/reports/usage`, daily UTC aggregates, 366-day cap, CSV export) render only for `custody.read` roles in an authenticated session (ADR 0046). Live device detail shows `current_shift` for `custody.read` roles and `holder_present` for the rest (ADR 0047).
 - An accepted outbox event means server acknowledgement, not independent verification that a human physically handed custody over. Continue to follow local handoff controls.

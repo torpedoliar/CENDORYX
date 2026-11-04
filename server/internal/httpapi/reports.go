@@ -1,0 +1,89 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/store"
+)
+
+// registerUsageReportRoutes mounts the custody usage report (wave task 16B). It is read-only
+// and gated on custody.read like the custody history itself: the aggregates are derived from
+// operator holding data, so viewer/helpdesk do not get them either. RLS still pins the
+// tenant; the range is capped at 366 days.
+func registerUsageReportRoutes(mux *http.ServeMux, opts Options) {
+	if opts.Devices == nil || opts.Auth == nil {
+		return
+	}
+	if _, ok := opts.Devices.(store.UsageReader); !ok {
+		return
+	}
+	mux.Handle("GET /v1/reports/usage", requireCap(opts, auth.CapCustodyRead, "role cannot read custody reports", func(w http.ResponseWriter, r *http.Request, s store.Session) {
+		handleCustodyUsage(w, r, opts, s.TenantID)
+	}))
+}
+
+type usageDayDTO struct {
+	Date         string  `json:"date"`
+	Sessions     int64   `json:"sessions"`
+	TotalSeconds float64 `json:"total_seconds"`
+	AvgSeconds   float64 `json:"avg_seconds"`
+}
+
+type usageReportResponse struct {
+	From string        `json:"from"`
+	To   string        `json:"to"`
+	Days []usageDayDTO `json:"days"`
+}
+
+// handleCustodyUsage answers one [from, to] daily aggregate. Dates are plain YYYY-MM-DD
+// (UTC days, see store.CustodyUsage); the range is inclusive and capped at 366 days.
+func handleCustodyUsage(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
+	reader, ok := opts.Devices.(store.UsageReader)
+	if !ok {
+		writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "not_implemented", Reason: "usage report is unavailable"})
+		return
+	}
+	q := r.URL.Query()
+	from, err := time.Parse(time.DateOnly, q.Get("from"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "from must be YYYY-MM-DD"})
+		return
+	}
+	to, err := time.Parse(time.DateOnly, q.Get("to"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "to must be YYYY-MM-DD"})
+		return
+	}
+	if to.Before(from) {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "to must not be before from"})
+		return
+	}
+	if to.Sub(from) > time.Duration(store.UsageMaxRangeDays)*24*time.Hour {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "range must be at most 366 days"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	days, err := reader.CustodyUsage(ctx, tenantID, from, to, opts.Now())
+	if err != nil {
+		if errors.Is(err, store.ErrInvalidTenant) {
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "tenant scope is not configured correctly"})
+			return
+		}
+		writeStoreError(w, "custody usage", err)
+		return
+	}
+	out := usageReportResponse{
+		From: from.Format(time.DateOnly),
+		To:   to.Format(time.DateOnly),
+		Days: make([]usageDayDTO, 0, len(days)),
+	}
+	for _, d := range days {
+		out.Days = append(out.Days, usageDayDTO{Date: d.Date, Sessions: d.Sessions, TotalSeconds: d.TotalSeconds, AvgSeconds: d.AvgSeconds})
+	}
+	writeJSON(w, http.StatusOK, out)
+}

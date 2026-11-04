@@ -133,11 +133,24 @@ export type ApiCustodyPage = {
 
 /** Live custody history (ADR 0009): shift sessions, newest first. */
 /**
- * Custody is operator PII behind a slower history query: one request may take a moment,
- * but a hung dashboard is worse than a late one — every custody fetch gets a hard 6 s
- * deadline, composed with the caller's own abort signal if it has one.
+ * Custody reads are operator PII behind slower queries: one request may take a moment,
+ * but a hung dashboard is worse than a late one — every custody/usage fetch gets a hard
+ * 6 s deadline, composed with the caller's own abort signal if it has one.
  */
 const CUSTODY_TIMEOUT_MS = 6_000
+
+async function fetchWithDeadline(url: string, signal: AbortSignal | undefined, credentials: RequestCredentials): Promise<Response> {
+  const controller = new AbortController()
+  const onCallerAbort = () => controller.abort()
+  signal?.addEventListener("abort", onCallerAbort)
+  const timer = setTimeout(() => controller.abort(), CUSTODY_TIMEOUT_MS)
+  try {
+    return await fetch(url, { signal: controller.signal, credentials, headers: { Accept: "application/json" } })
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener("abort", onCallerAbort)
+  }
+}
 
 export async function fetchCustodySessions(
   base: string,
@@ -157,21 +170,7 @@ export async function fetchCustodySessions(
   if (opts.deviceId) q.set("device_id", opts.deviceId)
   if (opts.employeeId) q.set("employee_id", opts.employeeId)
   if (opts.activeOnly) q.set("active", "true")
-  const controller = new AbortController()
-  const onCallerAbort = () => controller.abort()
-  opts.signal?.addEventListener("abort", onCallerAbort)
-  const timer = setTimeout(() => controller.abort(), CUSTODY_TIMEOUT_MS)
-  let res: Response
-  try {
-    res = await fetch(base + "/v1/custody/sessions" + (q.toString() ? "?" + q.toString() : ""), {
-      signal: controller.signal,
-      credentials: opts.credentials ?? "omit",
-      headers: { Accept: "application/json" },
-    })
-  } finally {
-    clearTimeout(timer)
-    opts.signal?.removeEventListener("abort", onCallerAbort)
-  }
+  const res = await fetchWithDeadline(base + "/v1/custody/sessions" + (q.toString() ? "?" + q.toString() : ""), opts.signal, opts.credentials ?? "omit")
   if (!res.ok) throw await readApiError(res)
   const body = (await res.json()) as ApiCustodyPage
   if (!Array.isArray(body.sessions)) throw new Error("Malformed response")
@@ -575,3 +574,34 @@ export async function fetchCommandSummary(base: string, opts: ApiRequestOptions 
 }
 /** Short stable label for an opaque UUID: first 8 characters. */
 export const shortId = (id: string) => id.slice(0, 8)
+
+/** One UTC day of custody usage (wave task 16B). */
+export type ApiUsageDay = {
+  date: string
+  sessions: number
+  total_seconds: number
+  avg_seconds: number
+}
+
+export type ApiUsageReport = {
+  from: string
+  to: string
+  days: ApiUsageDay[]
+}
+
+export async function fetchUsageReport(
+  base: string,
+  opts: {
+    from: string
+    to: string
+    signal?: AbortSignal
+    credentials?: RequestCredentials
+  },
+): Promise<ApiUsageReport> {
+  const q = new URLSearchParams({ from: opts.from, to: opts.to })
+  const res = await fetchWithDeadline(base + "/v1/reports/usage?" + q.toString(), opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as ApiUsageReport
+  if (!Array.isArray(body.days)) throw new Error("Malformed response")
+  return body
+}

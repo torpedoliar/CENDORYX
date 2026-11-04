@@ -31,3 +31,4 @@ Hal-hal yang belum diputuskan. Hapus dari daftar setelah dibuat ADR / masuk doku
 2. ~~Kiosk launcher~~ → **grid tile besar berlabel** + header logo + status strip.
 3. ~~Custody Report~~ → **pencarian "siapa pegang?" → Timeline (Gantt) → Tabel/export**.
 4. ~~Bahasa agent~~ → **policy per Group** (default ikut perangkat) + preferensi bahasa per operator.
+14. **Bucket hari pada laporan pemakaian custody:** `GET /v1/reports/usage` memakai hari kalender **UTC** (satu jam untuk semua site, dinyatakan eksplisit di API dan UI). Default konservatif dipilih karena satu tenant bisa memegang site di beberapa zona waktu; jika kelak ada tenant yang butuh agregasi per zona site, bucket per `site.time_zone` bisa ditambahkan tanpa mengubah kontrak (tambahkan parameter `bucket=site_zone`).

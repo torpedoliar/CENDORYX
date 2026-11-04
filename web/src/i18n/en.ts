@@ -232,6 +232,19 @@ export const en = {
     }
   },
   "reports": {
+    "usage": {
+      "title": "Custody usage (live)",
+      "hint": "Real shift sessions from the server, aggregated per UTC day. Open sessions count up to now. Dates are inclusive.",
+      "from": "From",
+      "to": "To",
+      "day": "Day (UTC)",
+      "sessions": "Sessions",
+      "total": "Total held",
+      "avg": "Average",
+      "empty": "No shift sessions in this range.",
+      "error": "Cannot load the usage report from the API.",
+      "exported": "Usage CSV exported ({{n}} sessions)"
+    },
     "title": "Reports",
     "subtitle": "Availability, compliance and shift trends across your fleet",
     "mockLabel": "SAMPLE DATA ONLY —",
