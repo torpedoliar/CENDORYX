@@ -103,6 +103,9 @@ const check = (label, actual, expected) => {
   check('two dispatch requests were sent', keys.length, 2);
   check('retry reused the same Idempotency-Key', keys.length === 2 && keys[0] === keys[1], true);
   check('the key is a v4 UUID', UUID_V4.test(keys[0] || ''), true);
+  // The list refetch runs after the dispatch resolves; an immediate count races it
+  // (observed as a one-off CI failure). Wait for the row like every other async step.
+  await page.getByText(message, { exact: true }).first().waitFor({ timeout: 15000 });
   check('the message is in the command list', await page.getByText(message, { exact: true }).count() >= 1, true);
 
   // The UI guards a mismatched wipe confirm client-side (the send button stays disabled),
