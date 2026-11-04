@@ -67,13 +67,14 @@ func (p *PG) ListShiftSessions(ctx context.Context, tenantID string, f CustodyFi
 	if pageSize > 100 {
 		pageSize = 100
 	}
+	// The identity comes from the session's own snapshot (migration 0023): history shows
+	// who held the device at the time, not who the operator is today. No operator join.
 	query := `SELECT s.id::text, s.device_id::text,
-		       COALESCE(NULLIF(d.serial_number, ''), d.id::text), s.site_id::text,
-		       o.employee_id, o.name, s.started_at, s.ended_at, s.close_reason
-		  FROM shift_session s
-		  JOIN device d ON d.id = s.device_id
-		  JOIN operator o ON o.id = s.operator_id
-		 WHERE s.tenant_id = $1::uuid`
+	       COALESCE(NULLIF(d.serial_number, ''), d.id::text), s.site_id::text,
+	       s.operator_employee_id, s.operator_name, s.started_at, s.ended_at, s.close_reason
+	  FROM shift_session s
+	  JOIN device d ON d.id = s.device_id
+	 WHERE s.tenant_id = $1::uuid`
 	args := []any{ids.Normalize(tenantID)}
 	next := 2
 	if f.DeviceID != "" {
@@ -82,7 +83,7 @@ func (p *PG) ListShiftSessions(ctx context.Context, tenantID string, f CustodyFi
 		next++
 	}
 	if f.EmployeeID != "" {
-		query += fmt.Sprintf(" AND o.employee_id = $%d", next)
+		query += fmt.Sprintf(" AND s.operator_employee_id = $%d", next)
 		args = append(args, f.EmployeeID)
 		next++
 	}

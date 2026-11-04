@@ -117,12 +117,12 @@ func TestListShiftSessions(t *testing.T) {
 	}
 	now := time.Now().UTC()
 	// One closed session (older) and one open session (newer).
-	insert(`INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, ended_at, close_reason)
-		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), $5, $6, 'logout')`,
-		tenantA, siteID, deviceID, operatorID, now.Add(-2*time.Hour), now.Add(-1*time.Hour))
-	insert(`INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at)
-		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), $5)`,
-		tenantA, siteID, deviceID, operatorID, now)
+	insert(`INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, ended_at, close_reason, operator_employee_id, operator_name)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), $5, $6, 'logout', $7, $8)`,
+		tenantA, siteID, deviceID, operatorID, now.Add(-2*time.Hour), now.Add(-1*time.Hour), employee, "Custody Tester")
+	insert(`INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, operator_employee_id, operator_name)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), $5, $6, $7)`,
+		tenantA, siteID, deviceID, operatorID, now, employee, "Custody Tester")
 	defer func() {
 		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id = $1", deviceID)
 		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE id = $1", operatorID)
@@ -171,15 +171,36 @@ func TestListShiftSessions(t *testing.T) {
 	// still returns the same (older) row, never the one already seen or the brand-new one.
 	// A closed (non-active) session keeps the one-active-per-device index happy while
 	// still sorting above the open session because its started_at is later.
-	insert(`INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, ended_at, close_reason)
-		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), $5, $6, 'logout')`,
-		tenantA, siteID, deviceID, operatorID, now.Add(time.Hour), now.Add(2*time.Hour))
+	insert(`INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, ended_at, close_reason, operator_employee_id, operator_name)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), $5, $6, 'logout', $7, $8)`,
+		tenantA, siteID, deviceID, operatorID, now.Add(time.Hour), now.Add(2*time.Hour), employee, "Custody Tester")
 	again, err := pApp.ListShiftSessions(ctx, tenantA, CustodyFilter{DeviceID: deviceID}, 1, first.NextToken)
 	if err != nil || len(again.Sessions) != 1 || again.Sessions[0].ID != second.Sessions[0].ID || again.Sessions[0].ID == first.Sessions[0].ID {
 		t.Fatalf("page shifted after a newer session opened: %+v err=%v", again, err)
 	}
 	if _, err := pApp.ListShiftSessions(ctx, tenantA, CustodyFilter{}, 10, "bogus-token"); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("bad token: %v", err)
+	}
+
+	// History is a snapshot (migration 0023): renaming the operator and changing the
+	// employee id afterwards must not rewrite what was recorded at open time.
+	if _, err := pMig.pool.Exec(bg, `UPDATE operator SET name = 'Renamed After The Fact', employee_id = $2 WHERE id = $1`,
+		operatorID, employee+"X"); err != nil {
+		t.Fatalf("rename operator: %v", err)
+	}
+	afterRename, err := pApp.ListShiftSessions(ctx, tenantA, CustodyFilter{DeviceID: deviceID}, 10, "")
+	if err != nil || len(afterRename.Sessions) != 3 {
+		t.Fatalf("list after rename: %+v err=%v", afterRename, err)
+	}
+	for _, sess := range afterRename.Sessions {
+		if sess.OperatorName != "Custody Tester" || sess.OperatorEmployeeID != employee {
+			t.Fatalf("history rewritten by rename: %+v", sess)
+		}
+	}
+	// The employee filter reads the snapshot, so the ORIGINAL id still matches every row.
+	bySnapshot, err := pApp.ListShiftSessions(ctx, tenantA, CustodyFilter{EmployeeID: employee}, 10, "")
+	if err != nil || len(bySnapshot.Sessions) != 3 {
+		t.Fatalf("snapshot employee filter: %+v err=%v", bySnapshot, err)
 	}
 
 	// Another tenant sees none of tenantA's custody (RLS isolation), even with the
@@ -261,9 +282,9 @@ func TestDeviceReadModelsReportHolderPresent(t *testing.T) {
 		t.Fatalf("free device must report holder_present=false, got %+v", devs)
 	}
 
-	if _, err := pMig.pool.Exec(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at)
-		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), now())`,
-		tenantA, siteID, deviceID, operatorID); err != nil {
+	if _, err := pMig.pool.Exec(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, operator_employee_id, operator_name)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), now(), $5, $6)`,
+		tenantA, siteID, deviceID, operatorID, employee, "Holder Tester"); err != nil {
 		t.Fatalf("open shift: %v", err)
 	}
 
@@ -337,9 +358,9 @@ func TestLeastPrivilegeCustodyGrants(t *testing.T) {
 		tenantA, siteID, fmt.Sprintf("GRANT-%d", suffix), "Grant Tester").Scan(&operatorID); err != nil {
 		t.Fatalf("operator: %v", err)
 	}
-	if err := pMig.pool.QueryRow(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at)
-		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), now()) RETURNING id::text`,
-		tenantA, siteID, deviceID, operatorID).Scan(&sessionID); err != nil {
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, operator_employee_id, operator_name)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), now(), $5, $6) RETURNING id::text`,
+		tenantA, siteID, deviceID, operatorID, fmt.Sprintf("GRANT-%d", suffix), "Grant Tester").Scan(&sessionID); err != nil {
 		t.Fatalf("session: %v", err)
 	}
 	if err := pMig.pool.QueryRow(bg, `INSERT INTO alert (id, tenant_id, device_id, type, summary)
@@ -462,19 +483,19 @@ func TestSweepStaleShiftSessions(t *testing.T) {
 	}
 	// Inserts one session and returns its id; startedAt is microsecond-truncated so the
 	// capped end (started_at + 72h) can be asserted exactly.
-	insertSession := func(devID, opID string, started time.Time, ended *time.Time, reason *string) (string, time.Time) {
+	insertSession := func(devID, opID, employee string, started time.Time, ended *time.Time, reason *string) (string, time.Time) {
 		started = started.Truncate(time.Microsecond)
 		var id string
 		if ended == nil {
-			if err := pMig.pool.QueryRow(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at)
-				VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), $5) RETURNING id::text`,
-				tenantA, siteID, devID, opID, started).Scan(&id); err != nil {
+			if err := pMig.pool.QueryRow(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, operator_employee_id, operator_name)
+				VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), $5, $6, $7) RETURNING id::text`,
+				tenantA, siteID, devID, opID, started, employee, "Sweep Tester").Scan(&id); err != nil {
 				t.Fatalf("open session: %v", err)
 			}
 		} else {
-			if err := pMig.pool.QueryRow(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, ended_at, close_reason)
-				VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), $5, $6, $7) RETURNING id::text`,
-				tenantA, siteID, devID, opID, started, ended, reason).Scan(&id); err != nil {
+			if err := pMig.pool.QueryRow(bg, `INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, ended_at, close_reason, operator_employee_id, operator_name)
+				VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), $5, $6, $7, $8, $9) RETURNING id::text`,
+				tenantA, siteID, devID, opID, started, ended, reason, employee, "Sweep Tester").Scan(&id); err != nil {
 				t.Fatalf("closed session: %v", err)
 			}
 		}
@@ -486,12 +507,12 @@ func TestSweepStaleShiftSessions(t *testing.T) {
 	historyDev := insertDevice("SWEEPDEV3")
 	staleOp := insertOperator("SWEEPOP1")
 	freshOp := insertOperator("SWEEPOP2")
-	staleID, staleStart := insertSession(staleDev, staleOp, now.Add(-100*time.Hour), nil, nil)
-	freshID, _ := insertSession(freshDev, freshOp, now.Add(-1*time.Hour), nil, nil)
+	staleID, staleStart := insertSession(staleDev, staleOp, fmt.Sprintf("SWEEPOP1-%d", suffix), now.Add(-100*time.Hour), nil, nil)
+	freshID, _ := insertSession(freshDev, freshOp, fmt.Sprintf("SWEEPOP2-%d", suffix), now.Add(-1*time.Hour), nil, nil)
 	closedStart := now.Add(-200 * time.Hour).Truncate(time.Microsecond)
 	closedEnd := closedStart.Add(time.Hour)
 	logout := "logout"
-	historyID, _ := insertSession(historyDev, staleOp, closedStart, &closedEnd, &logout)
+	historyID, _ := insertSession(historyDev, staleOp, fmt.Sprintf("SWEEPOP1-%d", suffix), closedStart, &closedEnd, &logout)
 	defer func() {
 		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id = ANY($1::uuid[])", deviceIDs)
 		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE id = ANY($1::uuid[])", operatorIDs)

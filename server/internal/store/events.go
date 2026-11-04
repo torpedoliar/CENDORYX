@@ -155,14 +155,14 @@ func processShiftEvent(ctx context.Context, tx pgx.Tx, tenantID, deviceID string
 	switch e.Kind {
 	case "shift_login":
 		employeeID, _ := payload["operator"].(string)
-		var operatorID, siteID string
+		var operatorID, siteID, operatorEmployeeID, operatorName string
 		var deviceMode string
-		err := tx.QueryRow(ctx, `SELECT o.id::text, o.site_id::text, g.device_mode
+		err := tx.QueryRow(ctx, `SELECT o.id::text, o.site_id::text, o.employee_id, o.name, g.device_mode
 			  FROM operator o
 			  JOIN device d ON d.tenant_id = o.tenant_id AND d.site_id = o.site_id
 			  JOIN device_group g ON g.tenant_id = d.tenant_id AND g.id = d.group_id
 			 WHERE d.id = $1 AND o.employee_id = $2 AND o.active`, dn, employeeID).
-			Scan(&operatorID, &siteID, &deviceMode)
+			Scan(&operatorID, &siteID, &operatorEmployeeID, &operatorName, &deviceMode)
 		if err == nil && deviceMode != "shared_login" {
 			// Named custody must not be recorded on dedicated or anonymous devices. This is
 			// a configuration mismatch, not an unknown employee, so it gets its own alert
@@ -216,11 +216,14 @@ func processShiftEvent(ctx context.Context, tx pgx.Tx, tenantID, deviceID string
 			   AND client_event_id <> $4::uuid`, tn, dn, started, ids.Normalize(e.ClientEventID)); err != nil {
 			return "", "", fmt.Errorf("close device session: %w", err)
 		}
+		// The identity the session opens with is snapshotted (migration 0023): custody
+		// history records who held the device at the time, so a later rename or
+		// employee-id change must never rewrite it.
 		if _, err := tx.Exec(ctx, `INSERT INTO shift_session
-				(id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at)
-				VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6)
+				(id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, operator_employee_id, operator_name)
+				VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6, $7, $8)
 				ON CONFLICT (tenant_id, device_id, client_event_id) DO NOTHING`,
-			tn, siteID, dn, operatorID, ids.Normalize(e.ClientEventID), started); err != nil {
+			tn, siteID, dn, operatorID, ids.Normalize(e.ClientEventID), started, operatorEmployeeID, operatorName); err != nil {
 			return "", "", fmt.Errorf("open shift session: %w", err)
 		}
 		return "", "", nil

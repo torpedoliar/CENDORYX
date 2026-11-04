@@ -136,6 +136,8 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 	var shiftStarted *time.Time
 	var shiftEmployee, shiftName *string
 	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		// The holder's identity is the session's snapshot (migration 0023): what was
+		// recorded at check-in, not the operator's current record.
 		return tx.QueryRow(ctx, `SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
 		       COALESCE(NULLIF(d.serial_number, ''), d.id::text), d.platform,
 		       CASE WHEN d.last_seen_at IS NULL OR d.last_seen_at < now() - interval '5 minutes'
@@ -143,11 +145,10 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 		       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen,
 		       d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,
 		       c.kind, c.not_after, c.key_security_level, c.attestation,
-		       s.started_at, o.employee_id, o.name
+		       s.started_at, s.operator_employee_id, s.operator_name
 		  FROM device d
 		  LEFT JOIN device_credential c ON c.device_id = d.id AND c.revoked_at IS NULL
 		  LEFT JOIN shift_session s ON s.device_id = d.id AND s.ended_at IS NULL
-		  LEFT JOIN operator o ON o.id = s.operator_id
 		 WHERE d.id = $1`, ids.Normalize(deviceID)).
 			Scan(&out.ID, &out.TenantID, &out.SiteID, &out.GroupID, &out.Name, &out.Platform,
 				&out.ConnectionState, &out.LastSeenAt, &out.SerialNumber, &out.BatteryPercent, &out.AgentVersion, &out.PolicyVersionSeen,
