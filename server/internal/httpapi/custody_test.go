@@ -50,7 +50,7 @@ func TestListCustodySessionsUsesSessionTenantAndFilters(t *testing.T) {
 		DeviceName: "TC5200123", SiteID: "00000000-0000-0000-0000-000000000021",
 		OperatorEmployeeID: "EMP-001", OperatorName: "Operator One", StartedAt: started,
 	}}, NextToken: "o:25"}}
-	h, cookies := custodyServer(t, cr, "viewer")
+	h, cookies := custodyServer(t, cr, "operator_manager")
 	req := httptest.NewRequest("GET", "/v1/custody/sessions?device_id=00000000-0000-0000-0000-0000000000aa&employee_id=EMP-001&active=true&page_size=5&page_token=x", nil)
 	req.AddCookie(cookies[0])
 	rr := httptest.NewRecorder()
@@ -81,7 +81,7 @@ func TestListCustodySessionsUsesSessionTenantAndFilters(t *testing.T) {
 
 func TestListCustodySessionsRejectsBadParams(t *testing.T) {
 	cr := &custodyReader{fakeReader: &fakeReader{}, page: store.CustodyPage{Sessions: []store.ShiftSession{}}}
-	h, cookies := custodyServer(t, cr, "viewer")
+	h, cookies := custodyServer(t, cr, "operator_manager")
 	for _, path := range []string{
 		"/v1/custody/sessions?device_id=not-a-uuid",
 		"/v1/custody/sessions?employee_id=%20EMP-001",
@@ -100,13 +100,30 @@ func TestListCustodySessionsRejectsBadParams(t *testing.T) {
 
 func TestListCustodySessionsRequiresSession(t *testing.T) {
 	cr := &custodyReader{fakeReader: &fakeReader{}, page: store.CustodyPage{Sessions: []store.ShiftSession{}}}
-	h, _ := custodyServer(t, cr, "viewer")
-	// Every known role holds devices.read, so an unauthenticated request is the
-	// meaningful guard: it must not reach the store.
+	h, _ := custodyServer(t, cr, "operator_manager")
+	// An unauthenticated request must not reach the store (the session guard runs before
+	// the custody.read capability check).
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, httptest.NewRequest("GET", "/v1/custody/sessions", nil))
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401 without a session", rr.Code)
+	}
+}
+
+func TestListCustodySessionsForbiddenForViewer(t *testing.T) {
+	cr := &custodyReader{fakeReader: &fakeReader{}, page: store.CustodyPage{Sessions: []store.ShiftSession{}}}
+	h, cookies := custodyServer(t, cr, "viewer")
+	// A viewer holds devices.read but not custody.read; custody history exposes operator
+	// employee ids and names, so the read-only device role must not reach the store.
+	req := httptest.NewRequest("GET", "/v1/custody/sessions", nil)
+	req.AddCookie(cookies[0])
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403 for a viewer", rr.Code)
+	}
+	if cr.gotTenant != "" {
+		t.Fatalf("store was reached for a viewer (tenant=%q)", cr.gotTenant)
 	}
 }
 

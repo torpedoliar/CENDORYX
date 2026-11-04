@@ -46,6 +46,7 @@ Bahasa bersama untuk produk, kode, dan dokumentasi. Gunakan istilah ini secara k
 | `people.manage` | ✅ | ✅ | ✅ | — | — |
 | `settings.write` | ✅ | — | — | — | — |
 | `reports.read` | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `custody.read` | ✅ | ✅ | ✅ | — | — |
 | `alerts.read` | ✅ | ✅ | ✅ | ✅ | ✅ |
 | `alerts.acknowledge` | ✅ | ✅ | ✅ | ✅ | — |
 | `audit.read` | ✅ | ✅ | — | — | — |

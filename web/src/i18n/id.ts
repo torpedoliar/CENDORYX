@@ -674,12 +674,14 @@ export const id: Shape<typeof en> = {
     "liveHint": "Sesi shift nyata dari server, terbaru dulu. Explorer di bawah adalah mockup contoh.",
     "sampleNote": "Mockup contoh di bawah (bukan data live)",
     "deviceId": "ID perangkat (UUID)",
+    "deviceIdInvalid": "ID perangkat harus UUID (contoh 00000000-0000-0000-0000-000000000000).",
     "employeeId": "ID pegawai",
     "activeOnly": "Hanya aktif",
     "liveLoading": "Memuat custody live…",
     "liveError": "Tidak dapat memuat custody live dari server.",
     "liveEmpty": "Tidak ada sesi shift yang cocok dengan filter ini.",
     "loadMore": "Muat lagi",
+    "loadingMore": "Memuat lagi…",
     "ask": "Siapa yang pegang?",
     "askHint": "Cari perangkat atau operator, pilih waktu — langsung dapat jawabannya.",
     "placeholder": "Tag perangkat, serial, ID pegawai, atau nama…",
@@ -736,7 +738,12 @@ export const id: Shape<typeof en> = {
     },
     "inUse": "Dipakai",
     "emptyDay": "Tidak ada sesi pada hari ini untuk pilihan ini.",
-    "anonymous": "Tidak dicatat"
+    "anonymous": "Tidak dicatat",
+    "closeReason": {
+      "logout": "Shift diakhiri",
+      "replaced": "Digantikan di perangkat ini",
+      "replaced_on_other_device": "Digantikan di perangkat lain"
+    }
   },
   "kiosk": {
     "title": "Kiosk builder",

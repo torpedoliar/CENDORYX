@@ -742,11 +742,13 @@ func TestShiftEvents(t *testing.T) {
 			ids = append(ids, id)
 		}
 		if len(ids) > 0 {
-			_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id = ANY($1)", ids)
-			_, _ = pMig.pool.Exec(bg, "DELETE FROM alert WHERE device_id = ANY($1)", ids)
-			_, _ = pMig.pool.Exec(bg, "DELETE FROM device_event WHERE device_id = ANY($1)", ids)
-			_, _ = pMig.pool.Exec(bg, "DELETE FROM device_credential WHERE device_id = ANY($1)", ids)
-			_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE id = ANY($1)", ids)
+			// device_id is a uuid; the explicit array type is what lets pgx encode the
+			// []string as uuid[] rather than erroring and silently leaking each run.
+			_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id = ANY($1::uuid[])", ids)
+			_, _ = pMig.pool.Exec(bg, "DELETE FROM alert WHERE device_id = ANY($1::uuid[])", ids)
+			_, _ = pMig.pool.Exec(bg, "DELETE FROM device_event WHERE device_id = ANY($1::uuid[])", ids)
+			_, _ = pMig.pool.Exec(bg, "DELETE FROM device_credential WHERE device_id = ANY($1::uuid[])", ids)
+			_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE id = ANY($1::uuid[])", ids)
 		}
 		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE employee_id LIKE $1", "EMP-"+fmt.Sprint(suffix)+"%")
 		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
@@ -975,6 +977,22 @@ func TestShiftEvents(t *testing.T) {
 	}, now.Add(10*time.Minute))
 	if err != nil || results[0].Disposition != EventRejected || results[0].Reason != "unknown_operator" {
 		t.Fatalf("anonymous group login: %+v err=%v", results, err)
+	}
+	// The refusal is a configuration mismatch, not an unknown employee: it must raise
+	// shift.not_shared_mode (never operator.unknown, which describes a different cause).
+	var notShared int
+	if err := pMig.pool.QueryRow(context.Background(), "SELECT count(*) FROM alert WHERE device_id=$1 AND type='shift.not_shared_mode'", devC.DeviceID).Scan(&notShared); err != nil {
+		t.Fatalf("not-shared alert count: %v", err)
+	}
+	if notShared != 1 {
+		t.Fatalf("non-login-mode refusals=%d, want 1 shift.not_shared_mode alert", notShared)
+	}
+	var wrongType int
+	if err := pMig.pool.QueryRow(context.Background(), "SELECT count(*) FROM alert WHERE device_id=$1 AND type='operator.unknown'", devC.DeviceID).Scan(&wrongType); err != nil {
+		t.Fatalf("wrong alert count: %v", err)
+	}
+	if wrongType != 0 {
+		t.Fatalf("non-login-mode raised %d operator.unknown alerts, want 0", wrongType)
 	}
 	var anonOpen int
 	if err := pMig.pool.QueryRow(context.Background(), "SELECT count(*) FROM shift_session WHERE device_id=$1 AND ended_at IS NULL", devC.DeviceID).Scan(&anonOpen); err != nil {

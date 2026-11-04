@@ -114,10 +114,13 @@ func TestRoleMatrix(t *testing.T) {
 		{"admin", CapSettingsWrite, false},
 		{"admin", CapPoliciesWrite, true},
 		{"operator_manager", CapPeopleManage, true},
+		{"operator_manager", CapCustodyRead, true},
 		{"operator_manager", CapPoliciesWrite, false},
 		{"helpdesk", CapDevicesManage, true},
 		{"helpdesk", CapPeopleManage, false},
 		{"viewer", CapDevicesRead, true},
+		{"viewer", CapCustodyRead, false},
+		{"helpdesk", CapCustodyRead, false},
 		{"viewer", CapDevicesManage, false},
 		{"unknown", CapDevicesRead, false},
 	}

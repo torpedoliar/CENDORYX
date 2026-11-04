@@ -6,6 +6,7 @@ This runbook describes the production Shift Mode v1 contained in the agent statu
 
 - An enrolled device sends `shift_login` with an employee ID. The server resolves it against an active operator at the device's site, then opens `shift_session` in the same transaction as the accepted `device_event`.
 - An unknown or inactive employee ID is rejected and raises an `operator.unknown` alert.
+- A shift login on a device whose group is not `shared_login` (dedicated or shared–anonymous) is rejected and raises a `shift.not_shared_mode` alert — a configuration mismatch, kept distinct from `operator.unknown`.
 - `shift_logout` refers to the login event UUID (`session_client_event_id`) and closes that device's matching open session. A logout received before its login is retained for retry; replaying a completed logout is harmless.
 - A login on another device closes the employee's previous active session. Device detail includes the current holder when present.
 - Production operators use **Check In** and **End Shift** in `StatusActivity`. Check In accepts keyboard or Zebra DataWedge-injected Employee ID text. Both actions are offline-first: the device queues `shift_login`/`shift_logout` and shows a local queued status until the next sync; only the server's `current_shift` confirms that it processed the event.

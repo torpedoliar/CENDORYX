@@ -21,6 +21,7 @@ const (
 	CapPeopleManage  Capability = "people.manage"
 	CapSettingsWrite Capability = "settings.write"
 	CapReportsRead   Capability = "reports.read"
+	CapCustodyRead   Capability = "custody.read"
 	CapAlertsRead    Capability = "alerts.read"
 	CapAlertsAck     Capability = "alerts.acknowledge"
 	CapAuditRead     Capability = "audit.read"
@@ -35,16 +36,17 @@ var capabilities = map[Role]map[Capability]bool{
 	RoleOwner: {
 		CapDevicesRead: true, CapDevicesManage: true, CapPoliciesWrite: true,
 		CapPeopleManage: true, CapSettingsWrite: true, CapReportsRead: true,
-		CapAlertsRead: true, CapAlertsAck: true, CapAuditRead: true,
+		CapCustodyRead: true,
+		CapAlertsRead:  true, CapAlertsAck: true, CapAuditRead: true,
 		CapDevicesCommand: true, CapPoliciesPublish: true, CapEnrollmentIssue: true,
 	},
 	RoleAdmin: {
 		CapDevicesRead: true, CapDevicesManage: true, CapPoliciesWrite: true,
-		CapPeopleManage: true, CapReportsRead: true,
+		CapPeopleManage: true, CapReportsRead: true, CapCustodyRead: true,
 		CapAlertsRead: true, CapAlertsAck: true, CapAuditRead: true,
 		CapDevicesCommand: true, CapPoliciesPublish: true, CapEnrollmentIssue: true,
 	},
-	RoleOperatorManager: {CapDevicesRead: true, CapPeopleManage: true, CapReportsRead: true, CapAlertsRead: true, CapAlertsAck: true},
+	RoleOperatorManager: {CapDevicesRead: true, CapPeopleManage: true, CapReportsRead: true, CapCustodyRead: true, CapAlertsRead: true, CapAlertsAck: true},
 	RoleHelpdesk:        {CapDevicesRead: true, CapDevicesManage: true, CapReportsRead: true, CapAlertsRead: true, CapAlertsAck: true, CapDevicesCommand: true},
 	RoleViewer:          {CapDevicesRead: true, CapReportsRead: true, CapAlertsRead: true},
 }

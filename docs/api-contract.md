@@ -10,7 +10,7 @@ Sumber kontrak: [proto/cendoryx/v1](../proto/cendoryx/v1). Modul Buf berada di [
 | Policy | Baca draft & versi terbit per Group, simpan draft dengan revision token, terbitkan versi berikutnya. Field pembatasan berbentuk `allowed`; minimum Android API dicatat per fitur. |
 | EnrollmentToken | List/detail, buat dan cabut token yang tertuju ke satu Group; expiry/kuota opsional. Rahasia bearer hanya ditampilkan pada respons create. |
 | Command | List/detail status queued, sent, acknowledged, succeeded, failed; tidak menyediakan dispatch. |
-| Operator, Custody | List/detail operator, list catatan custody. Employee ID unik per Tenant bukan credential. Custody anonymous tidak mencantumkan operator. |
+| Operator, Custody | List/detail operator, list catatan custody. Employee ID unik per Tenant bukan credential. Custody anonymous tidak mencantumkan operator. Implementasi HTTP live `GET /v1/custody/sessions` (shift session Shared–Login, kapabilitas `custody.read`) didokumentasikan di [server/README.md](../server/README.md). |
 | ApkRelease | List/detail metadata rilis Pilot/Stabil, tanpa tautan publik atau upload/rollout. |
 | Alert | List/detail/acknowledge; notifikasi dan deduplikasi di luar kontrak ini. |
 

@@ -114,7 +114,7 @@ class EventOutbox(
      * cap forces a drop, ONE `agent_lifecycle` event records how many went (agent-v1 §8:
      * "catat satu AGENT_LIFECYCLE_KIND_OUTBOX_OVERFLOW dengan jumlahnya").
      */
-    fun append(kind: String, payload: Map<String, Any?>, occurredAtEpochMs: Long): OutboxEvent {
+    fun append(kind: String, payload: Map<String, Any?>, occurredAtEpochMs: Long, clientEventId: String? = null): OutboxEvent {
         synchronized(lock) {
             val all = readAll()
             // ACKed events disappear from JSONL, so keep the last allocated sequence in a
@@ -124,7 +124,7 @@ class EventOutbox(
             check(lastSequence < Long.MAX_VALUE) { "event sequence exhausted" }
             val nextSeq = lastSequence + 1
             val event = OutboxEvent(
-                clientEventId = java.util.UUID.randomUUID().toString(),
+                clientEventId = clientEventId ?: java.util.UUID.randomUUID().toString(),
                 kind = kind,
                 sequence = nextSeq,
                 payload = payload,
@@ -213,7 +213,9 @@ class EventOutbox(
         // allow temporary over-capacity instead of inventing partial custody state.
         val custodyEvents = events.filter { isCustodyEvent(it) }.sortedBy { it.sequence }
         val overflowNote = events.lastOrNull { it.payload["event"] == "outbox_overflow" }
-        return custodyEvents + listOfNotNull(overflowNote) + events.filterNot { isCustodyEvent(it) || it.payload["event"] == "outbox_overflow" }.takeLast((maxEvents - custodyEvents.size - if (overflowNote != null) 1 else 0).coerceAtLeast(0))
+        val trailing = events.filterNot { isCustodyEvent(it) || it.payload["event"] == "outbox_overflow" }
+        val tailRoom = (maxEvents - custodyEvents.size - if (overflowNote != null) 1 else 0).coerceAtLeast(0)
+        return custodyEvents + listOfNotNull(overflowNote) + trailing.takeLast(tailRoom)
     }
 
     private fun ageMs(occurredAtEpochMs: Long): Long = System.currentTimeMillis() - occurredAtEpochMs

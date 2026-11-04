@@ -259,8 +259,14 @@ object AgentSync {
      */
     fun shiftLogin(context: Context, employeeId: String) {
         val store = AgentStore(context)
-        val event = outbox(context).append(ShiftEvents.LOGIN, ShiftEvents.loginPayload(employeeId), System.currentTimeMillis())
-        store.saveActiveShift(employeeId, event.clientEventId)
+        // Reserve the login id and persist the local marker BEFORE the outbox append. If the
+        // process dies between the marker and the append, the device shows a queued shift it
+        // can still End Shift (the server treats that logout as a harmless no-op). The reverse
+        // order could strand a login in the outbox with no marker, so no logout would ever be
+        // sent and the session would leak open server-side.
+        val eventId = java.util.UUID.randomUUID().toString()
+        store.saveActiveShift(employeeId, eventId)
+        outbox(context).append(ShiftEvents.LOGIN, ShiftEvents.loginPayload(employeeId), System.currentTimeMillis(), eventId)
         AgentScheduler.syncNow(context)
     }
 

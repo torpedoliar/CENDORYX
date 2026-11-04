@@ -671,12 +671,14 @@ export const en = {
     "liveHint": "Real shift sessions from the server, newest first. The explorer below is a sample mockup.",
     "sampleNote": "Sample mockup below (not live data)",
     "deviceId": "Device ID (UUID)",
+    "deviceIdInvalid": "Device ID must be a UUID (for example 00000000-0000-0000-0000-000000000000).",
     "employeeId": "Employee ID",
     "activeOnly": "Active only",
     "liveLoading": "Loading live custody…",
     "liveError": "Could not load live custody from the server.",
     "liveEmpty": "No shift sessions match these filters.",
     "loadMore": "Load more",
+    "loadingMore": "Loading more…",
     "ask": "Who held it?",
     "askHint": "Search a device or an operator, pick a time — get the answer.",
     "placeholder": "Device tag, serial, employee ID or name…",
@@ -733,7 +735,12 @@ export const en = {
     },
     "inUse": "In use",
     "emptyDay": "No sessions on this day for this selection.",
-    "anonymous": "Not recorded"
+    "anonymous": "Not recorded",
+    "closeReason": {
+      "logout": "Ended shift",
+      "replaced": "Replaced on this device",
+      "replaced_on_other_device": "Replaced on another device"
+    }
   },
   "kiosk": {
     "title": "Kiosk builder",

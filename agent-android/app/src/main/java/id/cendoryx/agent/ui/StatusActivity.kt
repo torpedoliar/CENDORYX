@@ -206,10 +206,17 @@ class StatusActivity : Activity() {
             return
         }
         employeeInput.error = null
-        AgentSync.shiftLogin(this, employeeId)
-        employeeInput.setText("")
-        toast(R.string.shift_queued)
-        render()
+        val appContext = applicationContext
+        // The outbox append does file I/O plus Keystore encryption and must not run on the
+        // main thread (the dialog's click handler).
+        io.execute {
+            AgentSync.shiftLogin(appContext, employeeId)
+            runOnUiThread {
+                employeeInput.setText("")
+                toast(R.string.shift_queued)
+                render()
+            }
+        }
     }
 
     private fun endShiftDialog() {
@@ -219,9 +226,14 @@ class StatusActivity : Activity() {
             .setMessage(R.string.shift_logout_dialog_message)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.shift_confirm) { _, _ ->
-                AgentSync.shiftLogout(this)
-                toast(R.string.shift_queued)
-                render()
+                val appContext = applicationContext
+                io.execute {
+                    AgentSync.shiftLogout(appContext)
+                    runOnUiThread {
+                        toast(R.string.shift_queued)
+                        render()
+                    }
+                }
             }
             .show()
     }

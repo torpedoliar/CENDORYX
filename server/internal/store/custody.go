@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
@@ -45,8 +48,13 @@ type CustodyReader interface {
 // ListShiftSessions returns custody history newest-first inside the tenant-scoped
 // transaction, so row-level security decides what is visible. The caller passes its
 // session tenant; no request-supplied tenant is ever trusted.
+//
+// Pagination is keyset, not offset: the token carries the (started_at, id) of the last row
+// on the previous page. A session that opens while the caller pages therefore cannot shift
+// the window and duplicate a row — with an offset, new sessions sort to the top of "newest
+// first" and push every later page down by one.
 func (p *PG) ListShiftSessions(ctx context.Context, tenantID string, f CustodyFilter, pageSize int, pageToken string) (CustodyPage, error) {
-	offset, err := decodeToken(pageToken)
+	cursorStartedAt, cursorID, err := decodeCustodyToken(pageToken)
 	if err != nil {
 		return CustodyPage{}, err
 	}
@@ -81,8 +89,15 @@ func (p *PG) ListShiftSessions(ctx context.Context, tenantID string, f CustodyFi
 	if f.ActiveOnly {
 		query += " AND s.ended_at IS NULL"
 	}
-	query += fmt.Sprintf(" ORDER BY s.started_at DESC, s.id DESC LIMIT $%d OFFSET $%d", next, next+1)
-	args = append(args, pageSize+1, offset)
+	if cursorID != "" {
+		// Under ORDER BY started_at DESC, id DESC the rows "after" the cursor are exactly
+		// those whose (started_at, id) compares lower in ascending tuple order.
+		query += fmt.Sprintf(" AND (s.started_at, s.id) < ($%d::timestamptz, $%d::uuid)", next, next+1)
+		args = append(args, cursorStartedAt, ids.Normalize(cursorID))
+		next += 2
+	}
+	query += fmt.Sprintf(" ORDER BY s.started_at DESC, s.id DESC LIMIT $%d", next)
+	args = append(args, pageSize+1)
 
 	out := CustodyPage{Sessions: make([]ShiftSession, 0, pageSize)}
 	err = p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
@@ -106,7 +121,39 @@ func (p *PG) ListShiftSessions(ctx context.Context, tenantID string, f CustodyFi
 	}
 	if len(out.Sessions) > pageSize {
 		out.Sessions = out.Sessions[:pageSize]
-		out.NextToken = encodeToken(offset + pageSize)
+		last := out.Sessions[pageSize-1]
+		out.NextToken = encodeCustodyToken(last.StartedAt, last.ID)
 	}
 	return out, nil
+}
+
+// encodeCustodyToken packs the keyset cursor (started_at, id) into the opaque page token.
+// Its "c:" prefix keeps it distinct from the "o:" offset tokens the other list endpoints use.
+func encodeCustodyToken(startedAt time.Time, id string) string {
+	payload := "c:" + strconv.FormatInt(startedAt.UnixNano(), 10) + ":" + ids.Normalize(id)
+	return base64.RawURLEncoding.EncodeToString([]byte(payload))
+}
+
+// decodeCustodyToken reverses encodeCustodyToken. An empty token means "first page" (no
+// cursor); a malformed token is ErrInvalidToken so the handler can answer 400.
+func decodeCustodyToken(token string) (time.Time, string, error) {
+	if token == "" {
+		return time.Time{}, "", nil
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return time.Time{}, "", ErrInvalidToken
+	}
+	parts := strings.Split(string(raw), ":")
+	if len(parts) != 3 || parts[0] != "c" {
+		return time.Time{}, "", ErrInvalidToken
+	}
+	nanos, err := strconv.ParseInt(parts[1], 10, 64)
+	if err != nil || nanos < 0 {
+		return time.Time{}, "", ErrInvalidToken
+	}
+	if !ids.IsUUID(parts[2]) {
+		return time.Time{}, "", ErrInvalidToken
+	}
+	return time.Unix(0, nanos).UTC(), ids.Normalize(parts[2]), nil
 }

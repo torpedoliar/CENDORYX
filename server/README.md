@@ -18,6 +18,7 @@ The Go process exposes **operational endpoints**, an optional **authenticated re
 | `GET /v1/alerts/{id}` | cookie | One alert. |
 | `POST /v1/alerts/{id}/acknowledge` | cookie | The first write: `open` → `acknowledged`, idempotent, `409` once resolved. Guarded by the origin check (ADR 0024). |
 | `GET /v1/audit-events` | cookie | The tenant's audit trail, newest first; `audit.read` (owner/admin only); paginated. |
+| `GET /v1/custody/sessions` | cookie | Shift custody history, newest first; optional `device_id` (UUID), `employee_id` (1–64 chars, no surrounding blanks), `active=true` (only open sessions; an absent or `active=false` parameter means no active filter). Exposes operator employee ids/names, so it is gated on `custody.read` (owner/admin/operator-manager), not `devices.read`. Opaque keyset page token — stable when a session opens while paging. |
 | `POST /v1/devices/{id}/commands` | cookie | Queue `lock`/`reboot`/`message` (`text`, 1–500 chars)/`wipe` (`confirm` = device serial or id). `Idempotency-Key` header required; `201` new, `200` replay, `409` key reused for another command, `404` foreign device. `devices.command`, origin guard (ADR 0028). |
 | `GET /v1/devices/{id}/commands` | cookie | That device's commands, newest first; `devices.read`; paginated; `404` for a foreign device. |
 | `POST /v1/commands/{id}/cancel` | cookie | `queued` → `cancelled`; `409` once sent or expired. `devices.command`, origin guard. |
@@ -166,9 +167,9 @@ Every response carries `X-Cendoryx-Mode: demo-unauthenticated`. CORS is limited 
 
 | Status | When |
 |---|---|
-| 400 | Body is not JSON with `email`, `password`, `totp_code`; `page_size` not a positive integer; `page_token` malformed; `site_id`/`group_id` not a UUID (also on `/v1/groups`) |
+| 400 | Body is not JSON with `email`, `password`, `totp_code`; `page_size` not a positive integer; `page_token` malformed; `site_id`/`group_id` not a UUID (also on `/v1/groups`); on `/v1/custody/sessions`, `device_id` not a UUID, `employee_id` out of 1–64 chars or with surrounding blanks, or `active` not `true`/`false` |
 | 401 | Missing or invalid session; wrong password or code. The message never says which. A 401 that trips a lock also carries `retry_after_seconds`. |
-| 403 | Authenticated role lacks the capability, or a foreign origin asks for the demo endpoint |
+| 403 | Authenticated role lacks the capability (for example a `viewer` on `/v1/custody/sessions`, which needs `custody.read`), or a foreign origin asks for the demo endpoint |
 | 404 | Endpoint not mounted (demo mode off) |
 | 429 | Per-client quota spent, or the address is briefly locked. Carries `Retry-After`. |
 | 500 | Storage failure, unusable decoy hash, or the throttle cannot be read. Details are logged, never returned. |
@@ -197,8 +198,8 @@ pwsh -File ../deploy/backup.ps1                      # or deploy/backup.sh; rest
 ```powershell
 go test ./...                       # unit tests, hermetic
 $env:CENDORYX_TEST_DATABASE_URL="postgres://cendoryx_app:local-development-only@127.0.0.1:5432/cendoryx_test?sslmode=disable"
-- Database test terisolasi: `bash dev/init-test-db.sh` menyiapkan `cendoryx_test` (migrasi + role + seed) sekali, lalu arahkan `CENDORYX_TEST_*` ke sana — database dev tidak lagi menerima sampah fixture test.
-$env:CENDORYX_TEST_MIGRATOR_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx?sslmode=disable"
+- Database test terisolasi: `bash dev/init-test-db.sh` (Linux/CI) atau `pwsh -File dev/init-test-db.ps1` (Windows, memakai psql di dalam container Docker) menyiapkan `cendoryx_test` (migrasi + role + seed) dari nol, lalu arahkan `CENDORYX_TEST_*` ke sana — database dev tidak lagi menerima sampah fixture test.
+$env:CENDORYX_TEST_MIGRATOR_URL="postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/cendoryx_test?sslmode=disable"
 go test ./internal/store -count=1 -v   # RLS isolation, grants, constraints on real PostgreSQL (the migrator URL proves writes are rejected)
 pwsh -File dev/e2e-throttle.ps1        # lock, expiry, client quota, spelling variants (exit 2 when no database)
 pwsh -File dev/e2e-recovery.ps1        # unlock, password reset, TOTP reset (exit 2 when no database)

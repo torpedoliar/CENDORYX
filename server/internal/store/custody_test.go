@@ -114,6 +114,17 @@ func TestListShiftSessions(t *testing.T) {
 	if err != nil || len(second.Sessions) != 1 || second.NextToken != "" || second.Sessions[0].ID == first.Sessions[0].ID {
 		t.Fatalf("second page: %+v err=%v", second, err)
 	}
+	// A session that opens between the two pages must not shift the window: the same token
+	// still returns the same (older) row, never the one already seen or the brand-new one.
+	// A closed (non-active) session keeps the one-active-per-device index happy while
+	// still sorting above the open session because its started_at is later.
+	insert(`INSERT INTO shift_session (id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, ended_at, close_reason)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, gen_random_uuid(), $5, $6, 'logout')`,
+		tenantA, siteID, deviceID, operatorID, now.Add(time.Hour), now.Add(2*time.Hour))
+	again, err := pApp.ListShiftSessions(ctx, tenantA, CustodyFilter{DeviceID: deviceID}, 1, first.NextToken)
+	if err != nil || len(again.Sessions) != 1 || again.Sessions[0].ID != second.Sessions[0].ID || again.Sessions[0].ID == first.Sessions[0].ID {
+		t.Fatalf("page shifted after a newer session opened: %+v err=%v", again, err)
+	}
 	if _, err := pApp.ListShiftSessions(ctx, tenantA, CustodyFilter{}, 10, "bogus-token"); !errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("bad token: %v", err)
 	}

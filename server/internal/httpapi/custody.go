@@ -14,8 +14,9 @@ import (
 )
 
 // registerCustodyRoutes mounts the live custody-history read. It is read-only and runs
-// behind the same session/capability guard as the other device reads; RLS still pins
-// the tenant in the store.
+// behind the session guard plus a capability of its own (custody.read, owner/admin/
+// operator-manager): custody exposes operator employee ids and names, so it is not gated
+// on the broader devices.read that viewers and helpdesk hold. RLS still pins the tenant.
 func registerCustodyRoutes(mux *http.ServeMux, opts Options) {
 	if opts.Devices == nil || opts.Auth == nil {
 		return
@@ -23,7 +24,7 @@ func registerCustodyRoutes(mux *http.ServeMux, opts Options) {
 	if _, ok := opts.Devices.(store.CustodyReader); !ok {
 		return
 	}
-	mux.Handle("GET /v1/custody/sessions", requireCap(opts, auth.CapDevicesRead, "role cannot read devices", func(w http.ResponseWriter, r *http.Request, s store.Session) {
+	mux.Handle("GET /v1/custody/sessions", requireCap(opts, auth.CapCustodyRead, "role cannot read custody history", func(w http.ResponseWriter, r *http.Request, s store.Session) {
 		handleListCustodySessions(w, r, opts, s.TenantID)
 	}))
 }
@@ -47,7 +48,9 @@ type custodySessionsResponse struct {
 }
 
 // handleListCustodySessions returns newest-first custody history. Filters:
-// device_id (UUID), employee_id (1..64 chars, no surrounding blanks), active (true/false).
+// device_id (UUID), employee_id (1..64 chars, no surrounding blanks), active. Only
+// active=true narrows the list to open sessions; active=false and an absent active are
+// both "no active filter", matching the other boolean filters in this API.
 func handleListCustodySessions(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
 	reader, ok := opts.Devices.(store.CustodyReader)
 	if !ok {

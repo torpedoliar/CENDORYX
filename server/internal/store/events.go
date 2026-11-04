@@ -164,10 +164,13 @@ func processShiftEvent(ctx context.Context, tx pgx.Tx, tenantID, deviceID string
 			 WHERE d.id = $1 AND o.employee_id = $2 AND o.active`, dn, employeeID).
 			Scan(&operatorID, &siteID, &deviceMode)
 		if err == nil && deviceMode != "shared_login" {
-			// Named custody must not be recorded on dedicated or anonymous devices.
+			// Named custody must not be recorded on dedicated or anonymous devices. This is
+			// a configuration mismatch, not an unknown employee, so it gets its own alert
+			// type rather than reusing operator.unknown (which a later unknown-employee
+			// rejection still raises below).
 			summary := "Shift login refused: device is not in shared-login mode"
 			if _, aerr := tx.Exec(ctx, `INSERT INTO alert (id, tenant_id, device_id, type, severity, status, summary, raised_at)
-				VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'operator.unknown', 'warning', 'open', $3, $4)`,
+				VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'shift.not_shared_mode', 'warning', 'open', $3, $4)`,
 				tn, dn, summary, now.UTC()); aerr != nil {
 				return "", "", fmt.Errorf("raise non-login-mode alert: %w", aerr)
 			}

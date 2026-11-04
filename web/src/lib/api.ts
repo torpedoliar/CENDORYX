@@ -124,7 +124,7 @@ export type ApiCustodyPage = {
   next_page_token: string
 }
 
-/** Live custody history (ADR 0009): shift sessions newest-first, newest first. */
+/** Live custody history (ADR 0009): shift sessions, newest first. */
 export async function fetchCustodySessions(
   base: string,
   opts: {

@@ -18,6 +18,9 @@ const SHIFT_BG = { 1: 'bg-shift-1', 2: 'bg-shift-2', 3: 'bg-shift-3' } as const
 const toLocalInput = (ts: number) => new Date(ts + 7 * HOUR).toISOString().slice(0, 16)
 const fromLocalInput = (v: string) => Date.parse(v + ':00Z') - 7 * HOUR
 
+/** Matches the server's ids.IsUUID: canonical RFC 4122 (8-4-4-4-12 hex). */
+const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
+
 export function CustodyPage() {
   const { t } = useTranslation()
   return (
@@ -377,11 +380,26 @@ function LiveCustodyPanel() {
   const [activeOnly, setActiveOnly] = useState(false)
   const [sessions, setSessions] = useState<ApiCustodySession[]>([])
   const [nextToken, setNextToken] = useState('')
-  const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [loading, setLoading] = useState(false)
+  // failure === 'fetch' shows the generic load error plus a technical detail; 'uuid' is a
+  // client-side validation message (translated at render, so t is not a dependency of run).
+  const [failure, setFailure] = useState<'none' | 'fetch' | 'uuid'>('none')
+  const [detail, setDetail] = useState('')
   const [applied, setApplied] = useState({ deviceId: '', employeeId: '', activeOnly: false })
-  const load = useCallback(async (token: string, signal?: AbortSignal) => {
+  const abortRef = useRef<AbortController | null>(null)
+  const seqRef = useRef(0)
+
+  /** One request wins at a time: a newer call aborts the previous one and outranks it. */
+  const run = useCallback(async (token: string, reset: boolean) => {
     if (!base) return
-    if (!token) setState('loading')
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    const seq = ++seqRef.current
+    if (reset) { setSessions([]); setNextToken('') }
+    setLoading(true)
+    setFailure('none')
+    setDetail('')
     try {
       const page = await fetchCustodySessions(base, {
         pageSize: 25,
@@ -390,21 +408,26 @@ function LiveCustodyPanel() {
         employeeId: applied.employeeId || undefined,
         activeOnly: applied.activeOnly,
         credentials,
-        signal,
+        signal: controller.signal,
       })
-      if (signal?.aborted) return
+      if (controller.signal.aborted || seq !== seqRef.current) return
       setSessions((prev) => (token ? [...prev, ...page.sessions] : page.sessions))
       setNextToken(page.next_page_token)
-      setState('ready')
-    } catch {
-      if (!signal?.aborted) setState('error')
+    } catch (e) {
+      if (controller.signal.aborted || seq !== seqRef.current) return
+      setFailure('fetch')
+      setDetail(e instanceof Error ? e.message : String(e))
+    } finally {
+      if (seq === seqRef.current) setLoading(false)
     }
   }, [base, credentials, applied])
+
+  // Mount and every applied-filter change run a fresh full fetch (dropping stale rows from
+  // the previous filter). The cleanup aborts whatever is still in flight.
   useEffect(() => {
-    const c = new AbortController()
-    void load('', c.signal)
-    return () => c.abort()
-  }, [load])
+    void run('', true)
+    return () => abortRef.current?.abort()
+  }, [run])
   if (!base) return null
   return (
     <Card className="overflow-hidden">
@@ -413,12 +436,18 @@ function LiveCustodyPanel() {
           <MechLabel>{t('custody.liveTitle')}</MechLabel>
           <Badge tone="ok">{t('shell.live')}</Badge>
           {mode === 'api' && <Badge tone="neutral">{t('live.authenticated')}</Badge>}
-          <Button size="sm" className="ml-auto" onClick={() => void load('')}>{t('live.reload')}</Button>
+          <Button size="sm" className="ml-auto" onClick={() => void run('', false)}>{t('live.reload')}</Button>
         </div>
         <p className="mt-1.5 text-[13px] text-ink-2">{t('custody.liveHint')}</p>
         <form
           className="mt-4 flex flex-wrap items-end gap-2"
-          onSubmit={(e) => { e.preventDefault(); setApplied({ deviceId: deviceId.trim(), employeeId: employeeId.trim(), activeOnly }) }}
+          onSubmit={(e) => {
+            e.preventDefault()
+            const dev = deviceId.trim()
+            const emp = employeeId.trim()
+            if (dev && !UUID_RE.test(dev)) { setFailure('uuid'); setDetail(''); return }
+            setApplied({ deviceId: dev, employeeId: emp, activeOnly })
+          }}
         >
           <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-[12px] text-ink-3">
             {t('custody.deviceId')}
@@ -435,10 +464,16 @@ function LiveCustodyPanel() {
           <Button type="submit" variant="primary" size="sm">{t('custody.find')}</Button>
         </form>
       </div>
-      {state === 'loading' && <p className="px-5 pb-5 text-[13px] text-ink-3">{t('custody.liveLoading')}</p>}
-      {state === 'error' && <p role="alert" className="px-5 pb-5 text-[13px] text-danger">{t('custody.liveError')}</p>}
-      {state === 'ready' && sessions.length === 0 && <p className="px-5 pb-5 text-[13px] text-ink-3">{t('custody.liveEmpty')}</p>}
-      {state === 'ready' && sessions.length > 0 && (
+      {loading && sessions.length === 0 && <p className="px-5 pb-5 text-[13px] text-ink-3">{t('custody.liveLoading')}</p>}
+      {failure === 'uuid' && <p role="alert" className="px-5 pb-3 text-[13px] text-danger">{t('custody.deviceIdInvalid')}</p>}
+      {failure === 'fetch' && (
+        <div role="alert" className="px-5 pb-3 text-[13px] text-danger">
+          <p>{t('custody.liveError')}</p>
+          {detail && <p className="font-mono text-[12px] text-danger/70">{detail}</p>}
+        </div>
+      )}
+      {!loading && failure === 'none' && sessions.length === 0 && <p className="px-5 pb-5 text-[13px] text-ink-3">{t('custody.liveEmpty')}</p>}
+      {sessions.length > 0 && (
         <div className="overflow-x-auto border-t border-line">
           <table className="w-full min-w-[760px] text-left text-[13px]">
             <thead>
@@ -456,7 +491,7 @@ function LiveCustodyPanel() {
                 const start = Date.parse(s.started_at)
                 const end = s.ended_at ? Date.parse(s.ended_at) : null
                 const mins = Math.max(0, Math.round(((end ?? Date.now()) - start) / 60000))
-                const dur = Math.floor(mins / 60) + 'h ' + String(mins % 60).padStart(2, '0') + 'm'
+                const durLabel = Math.floor(mins / 60) + 'h ' + String(mins % 60).padStart(2, '0') + 'm'
                 return (
                   <tr key={s.id} className="border-b border-line last:border-0">
                     <td className="px-5 py-2.5">
@@ -465,9 +500,9 @@ function LiveCustodyPanel() {
                     <td className="px-5 py-2.5">{s.operator_name} <span className="font-mono text-[12px] text-ink-3">{s.employee_id}</span></td>
                     <td className="px-5 py-2.5 font-mono text-[12px]">{fmtDateTime(start)}</td>
                     <td className="px-5 py-2.5 font-mono text-[12px]">{end ? fmtDateTime(end) : <Badge tone="ok">{t('custody.inUse')}</Badge>}</td>
-                    <td className="px-5 py-2.5 font-mono text-[12px] text-ink-2">{dur}</td>
+                    <td className="px-5 py-2.5 font-mono text-[12px] text-ink-2">{durLabel}</td>
                     <td className="px-5 py-2.5">
-                      {s.close_reason && <span className="text-[12px] text-ink-3">{s.close_reason}</span>}
+                      {s.close_reason && <span className="text-[12px] text-ink-3">{t('custody.closeReason.' + s.close_reason, { defaultValue: s.close_reason })}</span>}
                     </td>
                   </tr>
                 )
@@ -476,9 +511,10 @@ function LiveCustodyPanel() {
           </table>
         </div>
       )}
-      {state === 'ready' && nextToken && (
-        <div className="px-5 py-3">
-          <Button size="sm" onClick={() => void load(nextToken)}>{t('custody.loadMore')}</Button>
+      {sessions.length > 0 && nextToken && (
+        <div className="flex items-center gap-3 px-5 py-3">
+          <Button size="sm" onClick={() => void run(nextToken, false)} disabled={loading}>{t('custody.loadMore')}</Button>
+          {loading && <span className="text-[12px] text-ink-3">{t('custody.loadingMore')}</span>}
         </div>
       )}
     </Card>
