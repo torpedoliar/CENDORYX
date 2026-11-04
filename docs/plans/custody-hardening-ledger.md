@@ -8,7 +8,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | # | Task | Wave | Status | Commit | Bukti test |
 |---|------|------|--------|--------|------------|
 | 1 | Redaksi `current_shift` berbasis `custody.read` + `holder_present` selalu ada | 1 | **selesai (CI pending)** | 2afce7a | lihat Log turn 1 |
-| 2 | Outbox gagal keras saat enkripsi gagal; rollback marker; StatusActivity error + guard | 1 | **open** | — | — |
+| 2 | Outbox gagal keras saat enkripsi gagal; rollback marker; StatusActivity error + guard | 1 | **selesai (CI pending)** | (Turn 2) | lihat Log turn 2 |
 | 3 | Recovery `out_of_order` dengan watermark server (`renumberAfter`) | 1 | **open** | — | — |
 | 4 | Migrasi index custody: (tenant_id, started_at DESC, id DESC) + partial active | 2 | open | — | — |
 | 5 | Grant column-level: shift_session, alert, operator tanpa pin_verifier + test penolakan | 2 | open | — | — |
@@ -62,4 +62,27 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
   melihat `current_shift` bocor → test GAGAL (bukti perbaikan diperlukan).
 - Verifikasi: gofmt/vet/test Go hijau (+PG integration), web typecheck+build hijau,
   Android testDebugUnitTest/assembleDebug/lintDebug exit 0, `git diff --check` bersih.
-- Status: **selesai** menunggu CI. Commit: `2afce7a` feat(custody).
+- Status: **selesai**. Commit: `2afce7a` feat(custody); ledger `6f6f05d`; CI run
+  `41864620423` success.
+
+### Turn 2 — Outbox gagal keras saat enkripsi gagal (Task 2)
+
+- Audit turn 1: CI hijau, uji mutasi membuktikan guard diperlukan; tidak ada regression
+  baru yang ditemukan (diff turn 1 hanya menambah gate + field; SQL pakai EXISTS tanpa
+  nilai user; tenant tetap dari sesi).
+- Temuan inti (P1, sudah dicatat saat orientasi): `KeystoreOutboxCipher.encrypt` tadinya
+  mengembalikan `""` → baris kosong → event custody hilang diam-diam.
+- Perbaikan:
+  - `EventOutbox.writeAll` menolak ciphertext kosong (fail sebelum rename; file lama utuh).
+  - `KeystoreOutboxCipher.encrypt` melempar `GeneralSecurityException` alih-alih `""`.
+  - `AgentSync.shiftLogin` rollback marker (`clearActiveShift`) saat append gagal, lalu
+    rethrow; `shiftLogout` mempertahankan marker agar bisa dicoba ulang.
+  - `StatusActivity`: guard `shiftBusy` (double-tap), toast `shift_queue_failed` saat
+    gagal (EN/ID), sukses tetap `shift_queued`.
+- Test: `DoorbellTest.aCipherFailureFailsTheAppendAndLeavesTheQueueUnchanged`,
+  `DoorbellTest.anEmptyCiphertextIsRejectedInsteadOfSilentlyStored`. Uji mutasi: guard
+  writeAll dihapus → test `anEmptyCiphertext...` GAGAL (bukti diperlukan), dipulihkan.
+- Verifikasi: testDebugUnitTest/assembleDebug/lintDebug exit 0.
+- Catatan: KeystoreOutboxCipher sendiri (perangkat) tidak bisa diuji di JVM (KeyStore
+  Android); kontraknya dipatok lewat fake cipher di EventOutbox.
+- Status: **selesai** menunggu CI. Commit: `0dd590c` fix(agent).
