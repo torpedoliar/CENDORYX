@@ -21,7 +21,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | 12 | site_time_zone pada custody response; formatter zona site | 3 | selesai (CI pending) | 121164f | lihat Log turn 12 |
 | 13 | Alert: sanitasi employee ID; dedup open 1 jam; i18n tipe alert | 3 | selesai (CI pending) | (Turn 13) | lihat Log turn 13 |
 | 14 | Perbaikan kecil (UUID logoutPayload, commit(), page token, 501 mati, dll.) | 3 | selesai (CI pending) | 630a6f6 | lihat Log turn 14 |
-| 15 | Test hardening (route gate, tenant isolasi, RBAC positif, clientEventId) | 3 | open | — | — |
+| 15 | Test hardening (route gate, tenant isolasi, RBAC positif, clientEventId) | 3 | selesai (CI pending) | (Turn 15) | lihat Log turn 15 |
 | 16 | Wave 4: pilih maks 2 (Operator CRUD / Usage report CSV) | 4 | open | — | — |
 
 ## Temuan audit (P0/P1/P2/P3)
@@ -258,7 +258,19 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 - Test: token over-cap (pg_test), ErrInvalidFilter (custody_test), logoutPayload non-UUID
   (ShiftEventsTest). Verifikasi lengkap hijau (server 9 paket + integration, Android,
   web typecheck+build).
-- Status: **selesai** menunggu CI. Commit: `630a6f6` fix(custody).
+- Status: **selesai** menunggu CI. Commit: `630a6f6` fix(custody); ledger `ce554e5`.
+
+### Turn 15 — Test hardening (Task 15, Wave 3)
+
+- Audit turn 14: CI antre panjang; battery lokal hijau. Temuan: fake ThrowingCipher
+  membocorkan bug uji sendiri (decrypt ikut melempar → jalur baca, bukan tulis) —
+  diperbaiki (decrypt = "" seperti cipher asli; hanya encrypt yang melempar).
+- Penambahan: `TestListCustodySessionsRoleMatrix` (5 peran, 403/200);
+  isolasi foreign-device filter di `TestListShiftSessions` (RLS memutuskan, bukan filter);
+  `aFailedAppendConsumesItsSequence...` (sequence terbakar saat append gagal —
+  tanpa reuse).
+- Verifikasi: gofmt/vet hijau, 9 paket ok, JVM tests ok.
+- Status: **selesai** menunggu CI. Commit: (Turn 15).
 
 ### Turn 13 — Alert dedup + sanitasi (Task 13, Wave 3)
 
