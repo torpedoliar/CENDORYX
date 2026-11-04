@@ -126,6 +126,16 @@ func handleAgentUploadEvents(w http.ResponseWriter, r *http.Request, opts Option
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "at most 100 events per batch"})
 		return
 	}
+	// agent-v1 §8: a batch is oldest sequence first, strictly increasing. A batch that
+	// is not cannot be a real agent — accepting it would land later events before
+	// earlier ones and wedge the queue behind out_of_order retries — so the whole batch
+	// is refused and nothing lands.
+	for i := 1; i < len(req.Events); i++ {
+		if req.Events[i].Sequence <= req.Events[i-1].Sequence {
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "events must be ordered by ascending sequence"})
+			return
+		}
+	}
 	events := make([]store.AgentEvent, 0, len(req.Events))
 	for i, we := range req.Events {
 		occurred := opts.Now()

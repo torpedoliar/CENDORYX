@@ -182,6 +182,38 @@ func TestAgentUploadEventsEnforcesTheBatchEnvelope(t *testing.T) {
 	}
 }
 
+// agent-v1 §8: a batch is oldest sequence first, strictly increasing. A descending or
+// duplicated sequence is not a real agent batch — refuse the WHOLE batch with 400 and
+// land nothing, rather than wedging the queue behind out_of_order retries.
+func TestAgentUploadEventsRejectsNonMonotonicBatch(t *testing.T) {
+	ag := &signalFake{}
+	h := signalHandler(t, ag)
+	descending := `{"events":[
+		{"client_event_id":"11111111-1111-4111-8111-111111111111","kind":"agent_lifecycle","sequence":3,"occurred_at":"2026-11-04T01:00:00Z","payload":{"event":"started"}},
+		{"client_event_id":"22222222-2222-4222-8222-222222222222","kind":"agent_lifecycle","sequence":2,"occurred_at":"2026-11-04T01:00:01Z","payload":{"event":"started"}}]}`
+	if rr := eventsPost(h, descending, "raw-token"); rr.Code != http.StatusBadRequest {
+		t.Fatalf("descending batch status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	duplicated := `{"events":[
+		{"client_event_id":"11111111-1111-4111-8111-111111111111","kind":"agent_lifecycle","sequence":3,"occurred_at":"2026-11-04T01:00:00Z","payload":{"event":"started"}},
+		{"client_event_id":"22222222-2222-4222-8222-222222222222","kind":"agent_lifecycle","sequence":3,"occurred_at":"2026-11-04T01:00:01Z","payload":{"event":"started"}}]}`
+	if rr := eventsPost(h, duplicated, "raw-token"); rr.Code != http.StatusBadRequest {
+		t.Fatalf("duplicated sequence status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if len(ag.uploaded) != 0 {
+		t.Fatalf("a refused batch must land nothing, store saw %d events", len(ag.uploaded))
+	}
+	ordered := `{"events":[
+		{"client_event_id":"11111111-1111-4111-8111-111111111111","kind":"agent_lifecycle","sequence":2,"occurred_at":"2026-11-04T01:00:00Z","payload":{"event":"started"}},
+		{"client_event_id":"22222222-2222-4222-8222-222222222222","kind":"agent_lifecycle","sequence":3,"occurred_at":"2026-11-04T01:00:01Z","payload":{"event":"started"}}]}`
+	if rr := eventsPost(h, ordered, "raw-token"); rr.Code != http.StatusOK {
+		t.Fatalf("ordered batch status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if len(ag.uploaded) != 2 {
+		t.Fatalf("an ordered batch must land: %d", len(ag.uploaded))
+	}
+}
+
 func TestAgentUploadEventsPassesStoreResultsThrough(t *testing.T) {
 	ag := &signalFake{}
 	body := `{"events":[{"client_event_id":"11111111-1111-1111-1111-111111111111","kind":"policy_applied","sequence":4,` +
