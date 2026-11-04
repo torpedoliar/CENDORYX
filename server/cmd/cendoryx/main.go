@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"io"
 	"log/slog"
@@ -191,6 +192,23 @@ func main() {
 		}
 	}
 
+	// Certificate health for the dashboard (ADR 0045 follow-up): the listener leaf and the
+	// device issuing CA expiries come from the files the server was started with.
+	if opts.ServerTLSNotAfter == nil && cfg.TLSCertFile != "" {
+		if notAfter, err := certNotAfterOf(cfg.TLSCertFile); err == nil {
+			opts.ServerTLSNotAfter = &notAfter
+		} else {
+			slog.Warn("cannot read the server certificate expiry", "error", err)
+		}
+	}
+	if opts.DeviceCANotAfter == nil && cfg.DeviceCACertFile != "" {
+		if notAfter, err := certNotAfterOf(cfg.DeviceCACertFile); err == nil {
+			opts.DeviceCANotAfter = &notAfter
+		} else {
+			slog.Warn("cannot read the device CA expiry", "error", err)
+		}
+	}
+
 	server := &http.Server{
 		Addr: cfg.ListenAddr, Handler: httpapi.New(opts), ReadHeaderTimeout: cfg.ReadTimeout,
 		ReadTimeout: cfg.ReadTimeout, WriteTimeout: cfg.WriteTimeout,
@@ -242,4 +260,21 @@ func main() {
 			os.Exit(1)
 		}
 	}
+}
+
+// certNotAfterOf reads the FIRST certificate in a PEM file and returns its notAfter.
+func certNotAfterOf(path string) (time.Time, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return time.Time{}, err
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return time.Time{}, errors.New("no certificate PEM block")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return cert.NotAfter.UTC(), nil
 }

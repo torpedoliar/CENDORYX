@@ -56,6 +56,15 @@ Prinsip: validasi fisik sedini mungkin, keamanan dulu, setiap fase punya Definit
 - Bukti fisik TC22: `mLockTaskModeState=LOCKED` saat v2 (pin agent) dan `NONE` setelah v3
   (allowlist kosong) — **29 checks, failures 0** pada harness mTLS.
 
+## Status B11 (2026-11-04): pemantauan umur sertifikat/CA
+- `GET /v1/certificates` (devices.read): kedaluwarsa leaf TLS server + Device Issuing CA
+  (dibaca dari file saat start) dan hitungan kredensial mTLS tenant (live / berakhir ≤30
+  hari / sudah lewat). Tidak pernah merotasi apa pun — rotasi tetap prosedur runbook.
+- Dashboard: strip di panel Devices menampilkan kedua tanggal + badge peringatan untuk
+  kredensial yang akan/ sudah kedaluwarsa; EN/ID seimbang.
+- Batas jujur: sertifikat klien berumur 30 hari dan direkey otomatis, jadi angka "berakhir
+  ≤30 hari" normal; yang penting `expired` harus 0 (kalau tidak, jalur renewal macet).
+
 ## Status B6 + B8 (2026-11-04): inventaris aplikasi & retensi event
 - **B6 Inventaris aplikasi**: agent melaporkan snapshot paket terpasang (≤500, nama+versi+
   system) ke `POST /v1/agent/inventory` (mTLS); server mengganti snapshot per perangkat

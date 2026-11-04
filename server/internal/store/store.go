@@ -70,6 +70,12 @@ type Reader interface {
 	ListDevices(ctx context.Context, tenantID string, f Filter, pageSize int, pageToken string) (PageResult, error)
 }
 
+// CredentialSummaryReader is an optional extension for the certificate-health card (the
+// dashboard works without it: expiries are returned, counts stay null).
+type CredentialSummaryReader interface {
+	CredentialExpirySummary(ctx context.Context, tenantID string) (CredentialExpiry, error)
+}
+
 // DeviceDetailReader is an optional extension for a single-device read. Kept separate from
 // Reader so existing narrow test/demo readers need not implement detail semantics.
 type DeviceDetailReader interface {

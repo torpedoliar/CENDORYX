@@ -90,6 +90,10 @@ type Options struct {
 	// serial appears on the list, "warn" logs.
 	AttestationStatus     *attestation.StatusCache
 	AttestationStatusMode string
+	// ServerTLSNotAfter / DeviceCANotAfter feed the dashboard's certificate-health card.
+	// Nil when the server runs without TLS files (dev http) or the file was unreadable.
+	ServerTLSNotAfter *time.Time
+	DeviceCANotAfter  *time.Time
 }
 
 // checkAttestationStatus returns true when the chain may proceed. A hit in enforce mode

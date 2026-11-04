@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { AlertTriangle, ChevronLeft, ChevronRight, RefreshCw, ServerCog } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
-import { ApiError, fetchDevices, shortId, type ApiDevice, type ApiDevicesPage } from '../../lib/api'
+import { ApiError, fetchCertificates, fetchDevices, shortId, type ApiCertificates, type ApiDevice, type ApiDevicesPage } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
 import { useTaxonomy } from '../../app/Taxonomy'
 import { fmtAgo, fmtNum } from '../../lib/format'
@@ -34,6 +34,7 @@ export function LiveDevicesPanel({ base }: { base: string }) {
   const [modeLabel, setModeLabel] = useState('')
   const [tokens, setTokens] = useState<string[]>([''])
   const [pageIndex, setPageIndex] = useState(0)
+  const [certs, setCerts] = useState<ApiCertificates | null>(null)
 
   const load = useCallback(async (token: string) => {
     setState({ k: 'loading' })
@@ -66,6 +67,15 @@ export function LiveDevicesPanel({ base }: { base: string }) {
     setTokens((prev) => { const copy = [...prev]; copy[pageIndex + 1] = state.page.next_page_token; return copy })
     setPageIndex((i) => i + 1)
   }
+  useEffect(() => {
+    if (!base) return
+    const c = new AbortController()
+    fetchCertificates(base, { credentials: mode === 'api' ? 'include' : 'omit', signal: c.signal })
+      .then((v) => { if (!c.signal.aborted) setCerts(v) })
+      .catch(() => { /* the demo API has no certificate route; the strip stays hidden */ })
+    return () => c.abort()
+  }, [base, mode])
+
   const prev = () => setPageIndex((i) => Math.max(0, i - 1))
 
   const hint = source === 'demo' ? t('live.hintDemo') : source === 'session' ? t('live.hintAuth') : t('live.hint')
@@ -87,6 +97,14 @@ export function LiveDevicesPanel({ base }: { base: string }) {
       </div>
       <p className="border-b border-line px-5 py-2 text-[12px] text-ink-3">{hint}</p>
       <p className="border-b border-line px-5 py-2 text-[12px] text-safety-ink">{t('live.missingFields')}</p>
+      {certs && (certs.server_tls_not_after || certs.device_ca_not_after || typeof certs.live_credentials === 'number') &&
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-5 py-2 text-[12px] text-ink-2">
+          {certs.server_tls_not_after && <span>{t('live.certsTls')}: <span className="font-mono">{fmtAgo(Date.parse(certs.server_tls_not_after))}</span></span>}
+          {certs.device_ca_not_after && <span>{t('live.certsDeviceCa')}: <span className="font-mono">{fmtAgo(Date.parse(certs.device_ca_not_after))}</span></span>}
+          {typeof certs.live_credentials === 'number' && <span>{t('live.certsLive', { count: certs.live_credentials })}</span>}
+          {typeof certs.expiring_in_30_days === 'number' && certs.expiring_in_30_days > 0 && <Badge tone="warn">{t('live.certsExpiring', { count: certs.expiring_in_30_days })}</Badge>}
+          {typeof certs.expired === 'number' && certs.expired > 0 && <Badge tone="warn">{t('live.certsExpired', { count: certs.expired })}</Badge>}
+        </div>}
       {state.k === 'loading' && (
         <div className="space-y-2 p-5" aria-busy="true">
           {[0, 1, 2].map((i) => <div key={i} className="h-9 animate-pulse rounded-ctl bg-sunken" />)}

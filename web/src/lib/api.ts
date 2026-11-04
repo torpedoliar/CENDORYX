@@ -450,6 +450,22 @@ export async function fetchDevice(base: string, id: string, opts: ApiRequestOpti
   return (await res.json()) as ApiDeviceDetail
 }
 
+export type ApiCertificates = {
+  server_tls_not_after?: string
+  device_ca_not_after?: string
+  live_credentials?: number
+  expiring_in_30_days?: number
+  expired?: number
+}
+
+export async function fetchCertificates(base: string, opts: ApiRequestOptions = {}): Promise<ApiCertificates> {
+  const res = await fetch(base + "/v1/certificates", {
+    signal: opts.signal, credentials: opts.credentials ?? "omit", headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiCertificates
+}
+
 export type ApiDeviceApp = {
   package: string
   version_name?: string

@@ -1485,6 +1485,11 @@ export const id: Shape<typeof en> = {
     "unreachable": "Halaman ini tidak bisa menghubungi API (jaringan atau CORS). Periksa alamatnya dan pastikan API menerima origin ini.",
     "empty": "Belum ada perangkat untuk tenant ini — jalankan perintah seed.",
     "missingFields": "Baterai, versi kebijakan, dan kepatuhan belum ada di backend sehingga tidak ditampilkan di sini.",
+    "certsTls": "TLS server berakhir",
+    "certsDeviceCa": "CA perangkat berakhir",
+    "certsLive": "{{count}} kredensial perangkat live",
+    "certsExpiring": "{{count}} berakhir dalam 30 hari",
+    "certsExpired": "{{count}} sudah kedaluwarsa",
     "subtitle": "API langsung · tenant ditentukan server"
   }
 }

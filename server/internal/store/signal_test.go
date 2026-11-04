@@ -591,3 +591,100 @@ func TestReplaceAndListApps(t *testing.T) {
 		t.Fatalf("foreign list apps=%+v err=%v", apps, err)
 	}
 }
+
+// Certificate health counts for the dashboard card: live, expiring within 30 days, expired.
+func TestCredentialExpirySummary(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const tenantB = "00000000-0000-0000-0000-000000000012"
+	now := time.Now().UTC()
+	// Rows are inserted as the owner: the summary must not depend on the writer.
+	siteOf := map[string]string{tenantA: "00000000-0000-0000-0000-000000000021"}
+	groupOf := map[string]string{tenantA: "00000000-0000-0000-0000-000000000031"}
+	mk := func(tenant, serial string, notAfter *time.Time, revoked bool) {
+		if tenant == tenantB {
+			siteOf[tenantB] = "00000000-0000-0000-0000-0000000000b2"
+			groupOf[tenantB] = "00000000-0000-0000-0000-0000000000b3"
+		}
+		var deviceID string
+		if err := pMig.pool.QueryRow(context.Background(), `
+			INSERT INTO device(id,tenant_id,site_id,group_id,platform,serial_number,device_key)
+			VALUES (gen_random_uuid(),$1::uuid,$3::uuid,$4::uuid,'android',$2,$2)
+			RETURNING id::text`, tenant, serial, siteOf[tenant], groupOf[tenant]).Scan(&deviceID); err != nil {
+			t.Fatalf("device: %v", err)
+		}
+		revokedAt := "NULL"
+		if revoked {
+			revokedAt = "now()"
+		}
+		if _, err := pMig.pool.Exec(context.Background(), `
+			INSERT INTO device_credential(id,tenant_id,device_id,kind,secret_hash,created_at,expires_at,not_after,revoked_at)
+			VALUES (gen_random_uuid(),$1::uuid,$2::uuid,'mtls-cert',sha256($3::bytea),now(),now()+interval '30 days',$4,`+revokedAt+`)`,
+			tenant, deviceID, serial, notAfter); err != nil {
+			t.Fatalf("credential: %v", err)
+		}
+	}
+	// Tenant B has no site/group in the seed; create its own so the composite FK holds.
+	siteB := "00000000-0000-0000-0000-0000000000b2"
+	groupB := "00000000-0000-0000-0000-0000000000b3"
+	if _, err := pMig.pool.Exec(context.Background(), `INSERT INTO site(id,tenant_id,name,time_zone)
+		    VALUES ($1::uuid,$2::uuid,'Tenant B site','Asia/Jakarta') ON CONFLICT (id) DO NOTHING`, siteB, tenantB); err != nil {
+		t.Fatalf("tenant B site: %v", err)
+	}
+	if _, err := pMig.pool.Exec(context.Background(), `INSERT INTO device_group(id,tenant_id,site_id,name,device_mode)
+		    VALUES ($1::uuid,$2::uuid,$3::uuid,'Tenant B group','dedicated') ON CONFLICT (id) DO NOTHING`, groupB, tenantB, siteB); err != nil {
+		t.Fatalf("tenant B group: %v", err)
+	}
+	defer func() {
+		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM device_group WHERE id=$1::uuid", groupB)
+		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM site WHERE id=$1::uuid", siteB)
+	}()
+	// The test database is shared with other tests that create credentials, so the
+	// assertions below use the DELTA this test adds.
+	before, err := pApp.CredentialExpirySummary(ctx, tenantA)
+	if err != nil {
+		t.Fatalf("summary before: %v", err)
+	}
+	sfx := fmt.Sprintf("%d", now.UnixNano())
+	mk(tenantA, "EXP-SOON-"+sfx, ptrTime(now.Add(10*24*time.Hour)), false)
+	mk(tenantA, "EXP-LATER-"+sfx, ptrTime(now.Add(100*24*time.Hour)), false)
+	mk(tenantA, "EXP-PAST-"+sfx, ptrTime(now.Add(-time.Hour)), false)
+	mk(tenantA, "EXP-REVOKED-"+sfx, ptrTime(now.Add(5*24*time.Hour)), true)
+	mk(tenantB, "EXP-OTHER-"+sfx, ptrTime(now.Add(5*24*time.Hour)), false)
+	defer func() {
+		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM device_credential WHERE device_id IN (SELECT id FROM device WHERE serial_number LIKE $1)", "EXP-%-"+sfx)
+		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM device WHERE serial_number LIKE $1", "EXP-%-"+sfx)
+	}()
+
+	summary, err := pApp.CredentialExpirySummary(ctx, tenantA)
+	if err != nil {
+		t.Fatalf("summary: %v", err)
+	}
+	if summary.Live-before.Live != 3 || summary.ExpiringIn30d-before.ExpiringIn30d != 1 || summary.Expired-before.Expired != 1 {
+		t.Fatalf("delta live=%d expiring=%d expired=%d (want 3/1/1)", summary.Live-before.Live, summary.ExpiringIn30d-before.ExpiringIn30d, summary.Expired-before.Expired)
+	}
+	// Tenant isolation: tenant B counts only its own credential.
+	other, err := pApp.CredentialExpirySummary(ctx, tenantB)
+	if err != nil || other.Live != 1 {
+		t.Fatalf("other=%+v err=%v", other, err)
+	}
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }

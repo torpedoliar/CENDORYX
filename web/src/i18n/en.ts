@@ -1482,6 +1482,11 @@ export const en = {
     "unreachable": "This page cannot reach the API (network or CORS). Check the address, and that the API accepts this origin.",
     "empty": "No devices for this tenant yet — run the seed command.",
     "missingFields": "Battery, policy version and compliance are not in the backend yet, so they are not shown here.",
+    "certsTls": "Server TLS expires",
+    "certsDeviceCa": "Device CA expires",
+    "certsLive": "{{count}} live device credentials",
+    "certsExpiring": "{{count}} expiring in 30 days",
+    "certsExpired": "{{count}} already expired",
     "subtitle": "Live API · tenant decided by the server"
   }
 } as const

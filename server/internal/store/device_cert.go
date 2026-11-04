@@ -74,3 +74,33 @@ func (p *PG) IssueDeviceCertificate(ctx context.Context, tenantID, deviceID stri
 		return nil
 	})
 }
+
+// CredentialExpiry summarises the tenant's live mTLS credentials for the dashboard's
+// certificate health card (ADR 0045 follow-up): how many are live, how many expire within
+// thirty days, and how many are already past notAfter (a misconfiguration or a stopped
+// renewal path — it should be zero).
+type CredentialExpiry struct {
+	Live          int
+	ExpiringIn30d int
+	Expired       int
+}
+
+// CredentialExpirySummary computes the counts in one tenant-scoped query.
+func (p *PG) CredentialExpirySummary(ctx context.Context, tenantID string) (CredentialExpiry, error) {
+	if !ids.IsUUID(tenantID) {
+		return CredentialExpiry{}, ErrInvalidTenant
+	}
+	var out CredentialExpiry
+	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT
+		       count(*) FILTER (WHERE revoked_at IS NULL),
+		       count(*) FILTER (WHERE revoked_at IS NULL AND not_after IS NOT NULL
+		                         AND not_after > now() AND not_after <= now() + interval '30 days'),
+		       count(*) FILTER (WHERE revoked_at IS NULL AND not_after IS NOT NULL AND not_after <= now())
+		  FROM device_credential WHERE kind = 'mtls-cert'`).Scan(&out.Live, &out.ExpiringIn30d, &out.Expired)
+	})
+	if err != nil {
+		return CredentialExpiry{}, err
+	}
+	return out, nil
+}

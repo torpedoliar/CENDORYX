@@ -68,10 +68,18 @@ func registerTaxonomyRoutes(mux *http.ServeMux, opts Options) {
 func registerDeviceRoutes(mux *http.ServeMux, opts Options) {
 	switch {
 	case opts.Devices != nil && opts.Auth != nil:
-		if _, ok := opts.Devices.(store.DeviceDetailReader); ok {
+		// Certificate health only needs an optional summary reader; the handler degrades to
+		// expiries when the store cannot count credentials.
+		mux.Handle("GET /v1/certificates", requireCap(opts, auth.CapDevicesRead, "role cannot read devices", func(w http.ResponseWriter, req *http.Request, s store.Session) {
+			handleCertificates(w, req, opts, s)
+		}))
+		// The app snapshot lives in the agent store (same PG in production).
+		if opts.Agent != nil {
 			mux.Handle("GET /v1/devices/{id}/apps", requireCap(opts, auth.CapDevicesRead, "role cannot read devices", func(w http.ResponseWriter, req *http.Request, s store.Session) {
 				handleListDeviceApps(w, req, opts, s)
 			}))
+		}
+		if _, ok := opts.Devices.(store.DeviceDetailReader); ok {
 			mux.Handle("GET /v1/devices/{id}", requireCap(opts, auth.CapDevicesRead, "role cannot read devices", func(w http.ResponseWriter, req *http.Request, s store.Session) {
 				handleGetDevice(w, req, opts, s.TenantID)
 			}))
