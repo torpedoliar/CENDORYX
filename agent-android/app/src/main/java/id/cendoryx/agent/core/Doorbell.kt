@@ -77,6 +77,11 @@ class EventOutbox(
     private val maxAgeDays: Int = 30,
 ) {
     interface OutboxCipher {
+        /**
+         * Must throw on failure and never return an empty string: an empty stored line
+         * would read back as nothing, silently dropping the event (agent-v1 §8 — a custody
+         * event that vanishes is worse than a sync that fails loudly).
+         */
         fun encrypt(plain: String): String
         fun decrypt(stored: String): String
 
@@ -269,7 +274,13 @@ class EventOutbox(
         try {
             tmp.bufferedWriter().use { w ->
                 for (e in events) {
-                    w.write(cipher.encrypt(encodeLine(e)))
+                    val line = cipher.encrypt(encodeLine(e))
+                    // Defence in depth against a cipher that breaks its contract: a blank
+                    // line would read back as nothing, so storing one is a silent event
+                    // drop. Failing here leaves the previous file untouched (the rename
+                    // never happens) and lets the caller tell the operator.
+                    if (line.isEmpty()) throw IOException("outbox cipher produced no ciphertext for " + e.clientEventId)
+                    w.write(line)
                     w.write("\n")
                 }
             }

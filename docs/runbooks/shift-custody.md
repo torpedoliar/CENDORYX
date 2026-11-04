@@ -18,7 +18,7 @@ The Go integration test `TestShiftEvents` exercises login, holder lookup, cross-
 
 The physical/emulator harness is `server/dev/e2e-emulator-mtls.ps1 -Serial <adb-serial> -DeviceServer https://<host-ip>:18782`; its shift section checks that the server session opens and closes. Run only against the disposable development database and a test device.
 
-The unit test `DoorbellTest.removeAckedDropsOnlyNamedEventsAndSequenceSurvivesAnEmptyQueue` covers the persistent event sequence after the queue is drained, the failure mode that previously caused subsequent shift events to be retried as out of order.
+The unit test `DoorbellTest.removeAckedDropsOnlyNamedEventsAndSequenceSurvivesAnEmptyQueue` covers the persistent event sequence after the queue is drained, the failure mode that previously caused subsequent shift events to be retried as out of order. `DoorbellTest.aCipherFailureFailsTheAppendAndLeavesTheQueueUnchanged` and `DoorbellTest.anEmptyCiphertextIsRejectedInsteadOfSilentlyStored` pin the fail-hard contract: a Keystore or disk failure refuses to queue the event, leaves the previous outbox intact, and the shift login rolls its local marker back with a visible error instead of showing a shift the server never heard about.
 
 ## Operational gaps
 

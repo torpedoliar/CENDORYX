@@ -65,5 +65,6 @@
     <string name="shift_logout_dialog_message">Akhiri shift ini? Logout diantre secara lokal sampai sinkron berikutnya.</string>
     <string name="shift_confirm">Konfirmasi</string>
     <string name="shift_queued">Diantre untuk sinkron</string>
+    <string name="shift_queue_failed">Gagal mengantre event shift. Coba lagi — belum ada yang tercatat.</string>
     <string name="shift_invalid_employee">Masukkan Employee ID yang valid (1 sampai 64 karakter).</string>
 </resources>

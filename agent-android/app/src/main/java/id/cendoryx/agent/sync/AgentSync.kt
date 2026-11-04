@@ -256,6 +256,10 @@ object AgentSync {
     /**
      * Queues a shift login (ADR 0009): the local event id is kept so the logout can
      * reference it, and the sync pass uploads it. The server resolves the employee id.
+     *
+     * Throws when the login cannot be durably queued (encryption or disk failure) after
+     * rolling the marker back, so the operator sees the failure instead of a shift that
+     * exists only on this device.
      */
     fun shiftLogin(context: Context, employeeId: String) {
         val store = AgentStore(context)
@@ -266,7 +270,14 @@ object AgentSync {
         // sent and the session would leak open server-side.
         val eventId = java.util.UUID.randomUUID().toString()
         store.saveActiveShift(employeeId, eventId)
-        outbox(context).append(ShiftEvents.LOGIN, ShiftEvents.loginPayload(employeeId), System.currentTimeMillis(), eventId)
+        try {
+            outbox(context).append(ShiftEvents.LOGIN, ShiftEvents.loginPayload(employeeId), System.currentTimeMillis(), eventId)
+        } catch (e: Exception) {
+            // A live failure (Keystore, disk) must not leave the marker behind: the shift
+            // would look checked in locally while its login event never left the device.
+            store.clearActiveShift()
+            throw e
+        }
         AgentScheduler.syncNow(context)
     }
 

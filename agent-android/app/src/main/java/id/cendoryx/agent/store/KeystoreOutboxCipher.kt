@@ -29,8 +29,11 @@ class KeystoreOutboxCipher : EventOutbox.OutboxCipher {
         Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + "." +
             Base64.encodeToString(ciphertext, Base64.NO_WRAP)
     } catch (e: GeneralSecurityException) {
-        Log.w(TAG, "outbox encryption failed; storing the line unreadable", e)
-        ""
+        // Fail hard (agent-v1 §8): a stored empty line would read back as nothing and the
+        // event — possibly a custody login — would be silently lost. The outbox rejects
+        // empty output, the shift marker rolls back, and the operator sees the failure.
+        Log.w(TAG, "outbox encryption failed; refusing to store the event unreadable", e)
+        throw e
     }
 
     override fun decrypt(stored: String): String {

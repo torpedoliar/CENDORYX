@@ -65,5 +65,6 @@
     <string name="shift_logout_dialog_message">End this shift? The logout is queued locally until the next sync.</string>
     <string name="shift_confirm">Confirm</string>
     <string name="shift_queued">Queued for sync</string>
+    <string name="shift_queue_failed">Could not queue the shift event. Try again — nothing was recorded.</string>
     <string name="shift_invalid_employee">Enter a valid Employee ID (1 to 64 characters).</string>
 </resources>

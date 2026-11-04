@@ -100,6 +100,49 @@ class DoorbellTest {
         assertEquals(1, box.size())
     }
 
+    /** Breaks the cipher contract on purpose: encryption is unavailable. */
+    private class ThrowingCipher : EventOutbox.OutboxCipher {
+        override fun encrypt(plain: String): String = throw java.security.GeneralSecurityException("keystore unavailable")
+        override fun decrypt(stored: String): String = throw java.security.GeneralSecurityException("unreadable")
+    }
+
+    /** Breaks the cipher contract by returning an empty ciphertext instead of throwing. */
+    private class EmptyCipher : EventOutbox.OutboxCipher {
+        override fun encrypt(plain: String): String = ""
+        override fun decrypt(stored: String): String = ""
+    }
+
+    @Test fun aCipherFailureFailsTheAppendAndLeavesTheQueueUnchanged() {
+        val now = System.currentTimeMillis()
+        val box = outbox()
+        box.append(ShiftEvents.LOGIN, mapOf("operator" to "E-1042"), now)
+        // A Keystore failure surfaces instead of being swallowed: the caller rolls the
+        // shift marker back and tells the operator, so custody is never half-claimed.
+        val hardened = EventOutbox(java.io.File(tmp.root, "outbox.jsonl"), cipher = ThrowingCipher())
+        try {
+            hardened.append(ShiftEvents.LOGOUT, mapOf("session_client_event_id" to "11111111-1111-4111-8111-111111111111"), now + 1)
+            throw AssertionError("append must fail when encryption fails")
+        } catch (expected: java.security.GeneralSecurityException) {
+            // the append failed loudly, as required
+        }
+        // The queue written before the failure is still intact and readable.
+        assertEquals(1, outbox().size())
+    }
+
+    @Test fun anEmptyCiphertextIsRejectedInsteadOfSilentlyStored() {
+        val file = java.io.File(tmp.root, "outbox.jsonl")
+        val box = EventOutbox(file, cipher = EmptyCipher())
+        try {
+            box.append(ShiftEvents.LOGIN, mapOf("operator" to "E-1042"), System.currentTimeMillis())
+            throw AssertionError("an empty ciphertext must be rejected")
+        } catch (expected: java.io.IOException) {
+            // the write was refused
+        }
+        // A blank line would read back as nothing — the silent event drop this rejects.
+        assertEquals(0, box.size())
+        assertTrue(!file.exists() || file.readText().isBlank())
+    }
+
     @Test fun eventsPastTheirTtlAreDroppedOnRead() {
         val box = outbox()
         box.append("agent_lifecycle", mapOf("event" to "old"), System.currentTimeMillis() - 31L * 24 * 60 * 60 * 1000)

@@ -46,6 +46,13 @@ class StatusActivity : Activity() {
     /** wipeData and the acknowledgement both block; neither may run on the main thread. */
     private val io = Executors.newSingleThreadExecutor()
 
+    /**
+     * True while a Check In / End Shift write is on the io executor. The shift marker is
+     * persisted on that thread, so render()'s button state lags the tap: without this
+     * guard a double-tap queues two logins (or two logouts) before the marker lands.
+     */
+    private var shiftBusy = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_status)
@@ -205,15 +212,30 @@ class StatusActivity : Activity() {
             employeeInput.error = getString(R.string.shift_invalid_employee)
             return
         }
+        if (shiftBusy || store.activeShift() != null) return
         employeeInput.error = null
         val appContext = applicationContext
         // The outbox append does file I/O plus Keystore encryption and must not run on the
-        // main thread (the dialog's click handler).
+        // main thread (the dialog's click handler). A failure must surface, not vanish:
+        // shiftLogin rolls its marker back, and a silent success toast here would claim
+        // custody the server never heard about.
+        shiftBusy = true
         io.execute {
-            AgentSync.shiftLogin(appContext, employeeId)
+            var failed = false
+            try {
+                AgentSync.shiftLogin(appContext, employeeId)
+            } catch (e: Exception) {
+                failed = true
+                android.util.Log.w("CendoryxStatus", "shift login could not be queued", e)
+            }
             runOnUiThread {
-                employeeInput.setText("")
-                toast(R.string.shift_queued)
+                shiftBusy = false
+                if (failed) {
+                    toast(R.string.shift_queue_failed)
+                } else {
+                    employeeInput.setText("")
+                    toast(R.string.shift_queued)
+                }
                 render()
             }
         }
@@ -226,11 +248,21 @@ class StatusActivity : Activity() {
             .setMessage(R.string.shift_logout_dialog_message)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.shift_confirm) { _, _ ->
+                if (shiftBusy || store.activeShift() == null) return@setPositiveButton
                 val appContext = applicationContext
+                shiftBusy = true
                 io.execute {
-                    AgentSync.shiftLogout(appContext)
+                    var failed = false
+                    try {
+                        AgentSync.shiftLogout(appContext)
+                    } catch (e: Exception) {
+                        failed = true
+                        android.util.Log.w("CendoryxStatus", "shift logout could not be queued", e)
+                    }
                     runOnUiThread {
-                        toast(R.string.shift_queued)
+                        shiftBusy = false
+                        // On failure the marker was kept, so End Shift can simply be retried.
+                        toast(if (failed) R.string.shift_queue_failed else R.string.shift_queued)
                         render()
                     }
                 }
