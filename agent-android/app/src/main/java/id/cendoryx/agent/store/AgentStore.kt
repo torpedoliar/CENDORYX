@@ -70,6 +70,8 @@ class AgentStore(context: Context) {
                 .remove(KEY_DOORBELL_CURSOR)
                 .remove(KEY_INVENTORY_HASH)
                 .remove(KEY_INVENTORY_AT)
+                .remove(KEY_SHIFT_EMPLOYEE)
+                .remove(KEY_SHIFT_EVENT)
                 .remove(KEY_DEVICE_KEY_ALIAS)
                 .apply()
             saveState(AgentStateMachine.Initial)
@@ -121,6 +123,23 @@ class AgentStore(context: Context) {
     fun doorbellLastGoodSeconds(): Int = prefs.getInt(KEY_DOORBELL_LAST_GOOD, 0).takeIf { it > 0 } ?: 60
     fun doorbellLockedUntil(): Long = prefs.getLong(KEY_DOORBELL_LOCKED_UNTIL, 0L)
     fun doorbellCursor(): String? = prefs.getString(KEY_DOORBELL_CURSOR, null)?.takeIf { it.isNotBlank() }
+
+    // ---- shift custody (ADR 0009) -----------------------------------------------------
+
+    /** The login event id is what a later logout must reference. */
+    fun activeShift(): Pair<String, String>? {
+        val employee = prefs.getString(KEY_SHIFT_EMPLOYEE, null)?.takeIf { it.isNotBlank() } ?: return null
+        val eventId = prefs.getString(KEY_SHIFT_EVENT, null)?.takeIf { it.isNotBlank() } ?: return null
+        return employee to eventId
+    }
+
+    fun saveActiveShift(employeeId: String, loginEventId: String) {
+        prefs.edit().putString(KEY_SHIFT_EMPLOYEE, employeeId).putString(KEY_SHIFT_EVENT, loginEventId).apply()
+    }
+
+    fun clearActiveShift() {
+        prefs.edit().remove(KEY_SHIFT_EMPLOYEE).remove(KEY_SHIFT_EVENT).apply()
+    }
 
     // ---- application inventory (roadmap Fase 1) --------------------------------------
 
@@ -207,6 +226,8 @@ class AgentStore(context: Context) {
                 .remove(KEY_DOORBELL_CURSOR)
                 .remove(KEY_INVENTORY_HASH)
                 .remove(KEY_INVENTORY_AT)
+                .remove(KEY_SHIFT_EMPLOYEE)
+                .remove(KEY_SHIFT_EVENT)
                 .remove(KEY_DEVICE_KEY_ALIAS)
                 .apply()
         } else {
@@ -426,6 +447,8 @@ class AgentStore(context: Context) {
         const val KEY_DOORBELL_LAST_GOOD = "doorbell_last_good_seconds"
         const val KEY_DOORBELL_LOCKED_UNTIL = "doorbell_locked_until"
         const val KEY_DOORBELL_CURSOR = "doorbell_cursor"
+        const val KEY_SHIFT_EMPLOYEE = "shift_employee_id"
+        const val KEY_SHIFT_EVENT = "shift_login_event_id"
         const val KEY_INVENTORY_HASH = "inventory_hash"
         const val KEY_INVENTORY_AT = "inventory_reported_at"
         const val KEY_TOKEN = "enrollment_token"

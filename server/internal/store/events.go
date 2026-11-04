@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
@@ -26,6 +27,9 @@ const (
 	EventRetry      = "RETRY"
 	maxEventBatch   = 100
 	maxEventPayload = 16 << 10 // 16 KiB per event payload
+	// maxClockSkew is how far a device clock may be ahead before its event is refused
+	// outright; anything above a five-minute margin (below this bound) is clamped.
+	maxClockSkew = 24 * time.Hour
 )
 
 // AgentEvent is one event from the device outbox.
@@ -66,10 +70,19 @@ func validateAgentEvent(e AgentEvent, now time.Time) (json.RawMessage, string) {
 	}
 	// A device clock that is far in the future would poison every ordering that trusts
 	// occurred_at; telemetry older than the agent's own 30-day outbox cap is refused too.
-	// Late custody uploads are accepted by design (they are marked late), so the past bound
-	// is generous.
-	if e.OccurredAt.IsZero() || e.OccurredAt.After(now.Add(time.Hour)) ||
-		e.OccurredAt.Before(now.Add(-31*24*time.Hour)) {
+	// Late custody uploads are accepted by design (they are marked late), so custody uses a
+	// generous 365-day backstop before refusing; telemetry remains bounded to 31 days.
+	pastBound := 31 * 24 * time.Hour
+	if e.Kind == "shift_login" || e.Kind == "shift_logout" {
+		pastBound = 365 * 24 * time.Hour
+	}
+	if e.Kind == "shift_login" || e.Kind == "shift_logout" {
+		if e.Sequence < 0 {
+			return nil, "sequence must be >= 0"
+		}
+	}
+	if e.OccurredAt.IsZero() || e.OccurredAt.After(now.Add(maxClockSkew)) ||
+		e.OccurredAt.Before(now.Add(-pastBound)) {
 		return nil, "occurred_at is outside the accepted window"
 	}
 	var raw map[string]any
@@ -109,9 +122,144 @@ func validateAgentEvent(e AgentEvent, now time.Time) (json.RawMessage, string) {
 			return nil, "payload encoding failed"
 		}
 		return out, ""
+	case "shift_login":
+		operator, ok := raw["operator"].(string)
+		if !ok || len(operator) == 0 || len(operator) > 64 || strings.TrimSpace(operator) != operator {
+			return nil, "shift_login requires an operator employee id of 1..64 characters"
+		}
+		out, err := json.Marshal(map[string]any{"operator": operator})
+		if err != nil {
+			return nil, "payload encoding failed"
+		}
+		return out, ""
+	case "shift_logout":
+		session, ok := raw["session_client_event_id"].(string)
+		if !ok || !ids.IsUUID(session) {
+			return nil, "shift_logout requires a session_client_event_id UUID"
+		}
+		out, err := json.Marshal(map[string]any{"session_client_event_id": ids.Normalize(session)})
+		if err != nil {
+			return nil, "payload encoding failed"
+		}
+		return out, ""
 	default:
 		return nil, "unknown event kind"
 	}
+}
+
+// processShiftEvent applies one custody event INSIDE the upload transaction, so the stored
+// event and the session change are atomic (ADR 0009, agent-v1 §8). A non-empty disposition
+// means "do not store the event" (REJECTED for an unknown operator, RETRY when a logout
+// references a login that has not arrived).
+func processShiftEvent(ctx context.Context, tx pgx.Tx, tenantID, deviceID string, e AgentEvent, now time.Time) (string, string, error) {
+	var payload map[string]any
+	if err := json.Unmarshal(e.Payload, &payload); err != nil {
+		return EventRejected, "payload is not an object", nil
+	}
+	tn, dn := ids.Normalize(tenantID), ids.Normalize(deviceID)
+	switch e.Kind {
+	case "shift_login":
+		employeeID, _ := payload["operator"].(string)
+		var operatorID, siteID string
+		var deviceMode string
+		err := tx.QueryRow(ctx, `SELECT o.id::text, o.site_id::text, g.device_mode
+			  FROM operator o
+			  JOIN device d ON d.tenant_id = o.tenant_id AND d.site_id = o.site_id
+			  JOIN device_group g ON g.tenant_id = d.tenant_id AND g.id = d.group_id
+			 WHERE d.id = $1 AND o.employee_id = $2 AND o.active`, dn, employeeID).
+			Scan(&operatorID, &siteID, &deviceMode)
+		if err == nil && deviceMode != "shared_login" {
+			// Named custody must not be recorded on dedicated or anonymous devices.
+			summary := "Shift login refused: device is not in shared-login mode"
+			if _, aerr := tx.Exec(ctx, `INSERT INTO alert (id, tenant_id, device_id, type, severity, status, summary, raised_at)
+				VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'operator.unknown', 'warning', 'open', $3, $4)`,
+				tn, dn, summary, now.UTC()); aerr != nil {
+				return "", "", fmt.Errorf("raise non-login-mode alert: %w", aerr)
+			}
+			return EventRejected, "unknown_operator", nil
+		}
+		if errors.Is(err, pgxErrNoRows) {
+			// ADR 0009: an employee the server does not know cannot be stored (operator_id
+			// is NOT NULL), so the event is rejected AND the admin is told about it.
+			summary := "Shift login refused: unknown or inactive operator " + employeeID
+			if _, aerr := tx.Exec(ctx, `INSERT INTO alert (id, tenant_id, device_id, type, severity, status, summary, raised_at)
+				VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'operator.unknown', 'warning', 'open', $3, $4)`,
+				tn, dn, summary, now.UTC()); aerr != nil {
+				return "", "", fmt.Errorf("raise unknown-operator alert: %w", aerr)
+			}
+			return EventRejected, "unknown_operator", nil
+		}
+		if err != nil {
+			return "", "", fmt.Errorf("resolve operator: %w", err)
+		}
+		started := e.OccurredAt.UTC()
+		var latestStarted *time.Time
+		if err := tx.QueryRow(ctx, `SELECT started_at FROM shift_session
+			  WHERE tenant_id = $1::uuid AND ended_at IS NULL AND started_at > $2::timestamptz
+			  AND (operator_id = $3::uuid OR device_id = $4::uuid)
+			  ORDER BY started_at DESC LIMIT 1`, tn, started, operatorID, dn).Scan(&latestStarted); err != nil && !errors.Is(err, pgxErrNoRows) {
+			return "", "", fmt.Errorf("check newer shift: %w", err)
+		}
+		if latestStarted != nil {
+			return "", "", nil // stale offline login never replaces newer custody for the same operator/device
+		}
+		// One operator on one device and one operator per device (partial unique indexes of
+		// 0001): close the sessions this login replaces before inserting. GREATEST keeps the
+		// CHECK (ended_at >= started_at) satisfied under device clock skew.
+		if _, err := tx.Exec(ctx, `UPDATE shift_session
+			   SET ended_at = GREATEST($3::timestamptz, started_at), close_reason = 'replaced_on_other_device'
+			 WHERE tenant_id = $1::uuid AND operator_id = $2::uuid AND ended_at IS NULL
+			   AND client_event_id <> $4::uuid`, tn, operatorID, started, ids.Normalize(e.ClientEventID)); err != nil {
+			return "", "", fmt.Errorf("close operator session: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE shift_session
+			   SET ended_at = GREATEST($3::timestamptz, started_at), close_reason = 'replaced'
+			 WHERE tenant_id = $1::uuid AND device_id = $2::uuid AND ended_at IS NULL
+			   AND client_event_id <> $4::uuid`, tn, dn, started, ids.Normalize(e.ClientEventID)); err != nil {
+			return "", "", fmt.Errorf("close device session: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO shift_session
+				(id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at)
+				VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6)
+				ON CONFLICT (tenant_id, device_id, client_event_id) DO NOTHING`,
+			tn, siteID, dn, operatorID, ids.Normalize(e.ClientEventID), started); err != nil {
+			return "", "", fmt.Errorf("open shift session: %w", err)
+		}
+		return "", "", nil
+	case "shift_logout":
+		sessionRef, _ := payload["session_client_event_id"].(string)
+		tag, err := tx.Exec(ctx, `UPDATE shift_session
+			   SET ended_at = GREATEST($4::timestamptz, started_at), close_reason = 'logout'
+			 WHERE tenant_id = $1::uuid AND device_id = $2::uuid AND client_event_id = $3::uuid
+			   AND ended_at IS NULL`, tn, dn, ids.Normalize(sessionRef), e.OccurredAt.UTC())
+		if err != nil {
+			return "", "", fmt.Errorf("close shift session: %w", err)
+		}
+		if tag.RowsAffected() > 0 {
+			return "", "", nil
+		}
+		var exists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM shift_session
+			   WHERE tenant_id = $1::uuid AND device_id = $2::uuid AND client_event_id = $3::uuid)`,
+			tn, dn, ids.Normalize(sessionRef)).Scan(&exists); err != nil {
+			return "", "", fmt.Errorf("check shift session: %w", err)
+		}
+		if exists {
+			return "", "", nil // already closed: a replay of the same logout is harmless
+		}
+		var rejectedLogin bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM device_event
+			   WHERE tenant_id = $1::uuid AND device_id = $2::uuid AND client_event_id = $3::uuid
+			   AND kind = 'shift_login' AND payload @> '{"rejected":"unknown_operator"}'::jsonb)`,
+			tn, dn, ids.Normalize(sessionRef)).Scan(&rejectedLogin); err != nil {
+			return "", "", fmt.Errorf("check rejected shift login: %w", err)
+		}
+		if rejectedLogin {
+			return "", "", nil // rejected login is permanent: close is a harmless no-op
+		}
+		return EventRetry, "login_missing", nil
+	}
+	return "", "", nil
 }
 
 // UploadEvents stores a batch in order. The per-event dispositions follow agent-v1 §8:
@@ -139,6 +287,12 @@ func (p *PG) UploadEvents(ctx context.Context, tenantID, deviceID string, events
 		}
 		results = results[:0]
 		for _, e := range events {
+			// Clamp a device clock that is ahead by more than a margin (but within the skew
+			// tolerance) to server time BEFORE validation and processing; shift sessions use
+			// this value, so a wrong clock cannot open a session in the future.
+			if e.OccurredAt.After(now.Add(5*time.Minute)) && !e.OccurredAt.After(now.Add(maxClockSkew)) {
+				e.OccurredAt = now.UTC()
+			}
 			res := EventResult{ClientEventID: e.ClientEventID, Disposition: EventRetry}
 			payload, why := validateAgentEvent(e, now)
 			if why != "" {
@@ -150,18 +304,55 @@ func (p *PG) UploadEvents(ctx context.Context, tenantID, deviceID string, events
 					// Already covered (or older than anything stored): replay of an
 					// accepted batch answers DUPLICATE, genuinely stale data RETRYs.
 					var seen bool
+					var rejectedReason string
 					if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM device_event
-					            WHERE device_id = $1 AND client_event_id = $2)`,
-						ids.Normalize(deviceID), ids.Normalize(e.ClientEventID)).Scan(&seen); err != nil {
+						            WHERE device_id = $1 AND client_event_id = $2),
+						            COALESCE((SELECT payload->>'rejected' FROM device_event
+						                WHERE device_id = $1 AND client_event_id = $2), '')`,
+						ids.Normalize(deviceID), ids.Normalize(e.ClientEventID)).Scan(&seen, &rejectedReason); err != nil {
 						return fmt.Errorf("check event replay: %w", err)
 					}
 					if seen {
-						res.Disposition = EventDuplicate
+						if rejectedReason != "" {
+							res.Disposition = EventRejected
+							res.Reason = rejectedReason
+						} else {
+							res.Disposition = EventDuplicate
+						}
 					} else {
 						res.Disposition = EventRetry
 						res.Reason = "out_of_order"
 					}
 				default:
+					// Custody events change shift_session in the SAME transaction; a refusal
+					// (unknown operator, logout before login) is reported without storing it.
+					if e.Kind == "shift_login" || e.Kind == "shift_logout" {
+						disp, why, perr := processShiftEvent(ctx, tx, tenantID, deviceID, e, now)
+						if perr != nil {
+							return fmt.Errorf("process shift event: %w", perr)
+						}
+						if disp != "" {
+							res.Disposition = disp
+							res.Reason = why
+							if disp == EventRejected && why == "unknown_operator" || disp == EventRetry && why == "login_missing" {
+								// A permanently refused or never-arriving custody event still consumes its
+								// sequence. Keep a minimal receipt (not the supplied employee ID) so later
+								// events are not wedged and a lost response replays idempotently. The
+								// logout case prevents a permanently missing login from causing an infinite
+								// RETRY loop around a rejected/missing reference.
+								if _, err := tx.Exec(ctx, `INSERT INTO device_event
+								    (id, tenant_id, device_id, client_event_id, kind, sequence, payload, occurred_at, created_at)
+								    VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8)
+								    ON CONFLICT (tenant_id, device_id, client_event_id) DO NOTHING`,
+									ids.Normalize(tenantID), ids.Normalize(deviceID), ids.Normalize(e.ClientEventID),
+									e.Kind, e.Sequence, []byte(`{"rejected":"`+why+`"}`), e.OccurredAt.UTC(), now.UTC()); err != nil {
+									return fmt.Errorf("store rejected shift receipt: %w", err)
+								}
+								lastSeq = e.Sequence
+							}
+							break
+						}
+					}
 					_, err := tx.Exec(ctx, `INSERT INTO device_event
 					            (id, tenant_id, device_id, client_event_id, kind, sequence, payload, occurred_at, created_at)
 					            VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8)

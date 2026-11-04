@@ -88,13 +88,19 @@ class EventOutbox(
         }
     }
 
-    private val lock = Any()
+    // WorkManager and debug receivers can construct separate EventOutbox instances for the
+    // same file. A process-wide lock keeps their read/modify/write operations serialized.
+    private val lock: Any = PROCESS_LOCK
+    private val sequenceFile: File get() = File(file.parentFile, file.name + ".sequence")
 
-    /** Loads everything queued, oldest sequence first, dropping events past their TTL. */
+    private fun isCustodyEvent(e: OutboxEvent): Boolean =
+        e.kind == ShiftEvents.LOGIN || e.kind == ShiftEvents.LOGOUT
+
+    /** Loads everything queued, oldest sequence first, dropping non-custody events past their TTL. */
     fun snapshot(): List<OutboxEvent> {
         synchronized(lock) {
             return readAll().asSequence()
-                .filter { ageMs(it.occurredAtEpochMs) <= maxAgeDays.toLong() * 24 * 60 * 60 * 1000 }
+                .filter { isCustodyEvent(it) || ageMs(it.occurredAtEpochMs) <= maxAgeDays.toLong() * 24 * 60 * 60 * 1000 }
                 .sortedBy { it.sequence }
                 .toList()
         }
@@ -111,7 +117,12 @@ class EventOutbox(
     fun append(kind: String, payload: Map<String, Any?>, occurredAtEpochMs: Long): OutboxEvent {
         synchronized(lock) {
             val all = readAll()
-            val nextSeq = (all.maxOfOrNull { it.sequence } ?: -1) + 1
+            // ACKed events disappear from JSONL, so keep the last allocated sequence in a
+            // separate atomic file. Otherwise a drained queue would restart at zero and the
+            // server would RETRY every subsequent event as out_of_order.
+            val lastSequence = maxOf(readLastSequence(), all.maxOfOrNull { it.sequence } ?: -1L)
+            check(lastSequence < Long.MAX_VALUE) { "event sequence exhausted" }
+            val nextSeq = lastSequence + 1
             val event = OutboxEvent(
                 clientEventId = java.util.UUID.randomUUID().toString(),
                 kind = kind,
@@ -120,18 +131,28 @@ class EventOutbox(
                 occurredAtEpochMs = occurredAtEpochMs,
             )
             val (trimmed, dropped) = trimToLimit(all + event)
-            writeAll(trimmed)
-            if (dropped > 0) {
-                val overflow = OutboxEvent(
+            val overflow = if (dropped > 0) {
+                OutboxEvent(
                     clientEventId = java.util.UUID.randomUUID().toString(),
                     kind = "agent_lifecycle",
                     sequence = nextSeq + 1,
                     payload = mapOf("event" to "outbox_overflow", "count" to dropped),
                     occurredAtEpochMs = occurredAtEpochMs,
                 )
-                writeAll(fitWithOverflow(trimmed + overflow))
-            }
+            } else null
+            // Persist the sequence first: a crash can create a harmless gap, but can never
+            // reuse a sequence that may already have reached the server.
+            writeLastSequence(overflow?.sequence ?: event.sequence)
+            writeAll(if (overflow == null) trimmed else fitWithOverflow(trimmed + overflow))
             return event
+        }
+    }
+
+    /** Empties the queue and restarts sequencing when the device identity changes. */
+    fun clear() {
+        synchronized(lock) {
+            if (file.exists()) writeAll(emptyList())
+            if (sequenceFile.exists() && !sequenceFile.delete()) throw IOException("outbox sequence reset failed")
         }
     }
 
@@ -153,34 +174,73 @@ class EventOutbox(
     private fun trimToLimit(events: List<OutboxEvent>): Pair<List<OutboxEvent>, Int> {
         if (events.size <= maxEvents) return events to 0
         val overflow = events.size - maxEvents
-        val lifecycle = events.filter { it.kind != "policy_applied" }.sortedBy { it.sequence }
+        val lifecycle = events.filter { !isCustodyEvent(it) && it.kind != "policy_applied" }.sortedBy { it.sequence }
         if (lifecycle.isNotEmpty()) {
             val drop = lifecycle.take(overflow).map { it.clientEventId }.toSet()
             val kept = events.filter { it.clientEventId !in drop }
             if (kept.size <= maxEvents) return kept to overflow
-            return kept.takeLast(maxEvents) to (events.size - maxEvents)
         }
-        return events.sortedBy { it.sequence }.takeLast(maxEvents) to overflow
+        val custody = events.filter { isCustodyEvent(it) }.sortedBy { it.sequence }
+        val nonCustody = events.filterNot { isCustodyEvent(it) }.sortedBy { it.sequence }
+        if (custody.size <= maxEvents) {
+            return (custody + nonCustody.takeLast(maxEvents - custody.size)) to (events.size - maxOf(maxEvents, custody.size))
+        }
+        // Custody alone can exceed the configured cap in tests or in an extreme offline
+        // backlog. Never invent a partially intact custody state, and never let the generated
+        // overflow note displace a custody event; allow temporary over-capacity instead.
+        return events to 0
     }
 
     /**
      * Adding the overflow note may itself push the list over the cap; drop the oldest
-     * lifecycle first (never the note we just wrote), then the oldest event, once.
+     * non-custody, non-policy event first (never the note we just wrote), then the oldest
+     * event, once.
      */
     private fun fitWithOverflow(events: List<OutboxEvent>): List<OutboxEvent> {
         if (events.size <= maxEvents) return events
         val overflow = events.size - maxEvents
-        val droppable = events.filter { e -> e.kind != "policy_applied" && e.payload["event"] != "outbox_overflow" }
+        val droppable = events.filter { e -> !isCustodyEvent(e) && e.kind != "policy_applied" && e.payload["event"] != "outbox_overflow" }
             .sortedBy { it.sequence }
         if (droppable.size >= overflow) {
             val drop = droppable.take(overflow).map { it.clientEventId }.toSet()
             val kept = events.filter { it.clientEventId !in drop }
             if (kept.size <= maxEvents) return kept
         }
-        return events.sortedBy { it.sequence }.takeLast(maxEvents)
+        val custody = events.filter { isCustodyEvent(it) }.sortedBy { it.sequence }
+        val nonCustody = events.filterNot { isCustodyEvent(it) }.sortedBy { it.sequence }
+        if (custody.size <= maxEvents) return custody + nonCustody.takeLast(maxEvents - custody.size)
+        // A custody-only overflow must not drop custody or displace the overflow note;
+        // allow temporary over-capacity instead of inventing partial custody state.
+        val custodyEvents = events.filter { isCustodyEvent(it) }.sortedBy { it.sequence }
+        val overflowNote = events.lastOrNull { it.payload["event"] == "outbox_overflow" }
+        return custodyEvents + listOfNotNull(overflowNote) + events.filterNot { isCustodyEvent(it) || it.payload["event"] == "outbox_overflow" }.takeLast((maxEvents - custodyEvents.size - if (overflowNote != null) 1 else 0).coerceAtLeast(0))
     }
 
     private fun ageMs(occurredAtEpochMs: Long): Long = System.currentTimeMillis() - occurredAtEpochMs
+
+    private fun readLastSequence(): Long {
+        if (!sequenceFile.exists()) return -1L
+        return try {
+            sequenceFile.readText().trim().toLong().coerceAtLeast(-1L)
+        } catch (e: Exception) {
+            // Recover from a corrupt counter using queued events; next append rewrites it.
+            -1L
+        }
+    }
+
+    private fun writeLastSequence(sequence: Long) {
+        sequenceFile.parentFile?.mkdirs()
+        val tmp = File(sequenceFile.parentFile, sequenceFile.name + ".tmp")
+        try {
+            tmp.writeText(sequence.toString())
+            if (!tmp.renameTo(sequenceFile)) {
+                if (sequenceFile.exists() && !sequenceFile.delete()) throw IOException("outbox sequence replace failed")
+                if (!tmp.renameTo(sequenceFile)) throw IOException("outbox sequence rename failed")
+            }
+        } finally {
+            tmp.delete()
+        }
+    }
 
     private fun readAll(): List<OutboxEvent> {
         if (!file.exists()) return emptyList()
@@ -251,4 +311,8 @@ class EventOutbox(
             "occurred_at" to e.occurredAtEpochMs,
         ),
     )
+
+    companion object {
+        private val PROCESS_LOCK = Any()
+    }
 }

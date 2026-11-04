@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -106,11 +107,11 @@ func TestRevocationListAcceptsAnEmptyFile(t *testing.T) {
 	}
 }
 
-func TestStatusCacheSwapsListsAndChecksNothingWhenEmpty(t *testing.T) {
+func TestStatusCacheReportsUnavailableUntilAListLoads(t *testing.T) {
 	revoked := statusTestCert(t, "2c8cdddfd5e03bfc")
 	cache := NewStatusCache(nil)
-	if err := cache.Check([]*x509.Certificate{revoked}); err != nil {
-		t.Fatalf("empty cache must pass: %v", err)
+	if err := cache.Check([]*x509.Certificate{revoked}); !errors.Is(err, ErrStatusUnavailable) {
+		t.Fatalf("empty cache must report unavailable: %v", err)
 	}
 	list, err := LoadRevocationStatus([]byte(`{"entries":{"2c8cdddfd5e03bfc":{"status":"REVOKED"}}}`))
 	if err != nil {

@@ -531,7 +531,7 @@ export const en = {
     "policyVersion": "v{{v}} · applied",
     "policyRules": "Rules in effect",
     "editPolicy": "Open policy",
-    "custodyTitle": "Last 3 days",
+    "custodyTitle": "Sample custody · last 3 days (not live data)",
     "operator": "Operator",
     "shiftCol": "Shift",
     "start": "Start",

@@ -88,4 +88,12 @@ GRANT DELETE ON public.device_event TO cendoryx_app;
 -- Application inventory (migration 0020): a report replaces the device's snapshot, so the
 -- agent path inserts and deletes its own rows; the dashboard reads.
 GRANT SELECT, INSERT, DELETE ON public.device_app TO cendoryx_app;
+-- Shift custody (migration 0021): an unknown operator is rejected AND raises an alert
+-- (ADR 0009), so the event pipeline needs INSERT on alert; acknowledging reuses UPDATE.
+GRANT INSERT ON public.alert TO cendoryx_app;
+-- Shift custody (migration 0021, ADR 0009): the pipeline resolves an employee id and
+-- opens/closes shift sessions. Operators are read-only to the runtime (an admin manages
+-- them); sessions are history and are never deleted by the service.
+GRANT SELECT ON public.operator TO cendoryx_app;
+GRANT SELECT, INSERT, UPDATE ON public.shift_session TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;

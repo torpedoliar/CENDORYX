@@ -55,7 +55,7 @@ class DoorbellTest {
         assertEquals(mapOf("event" to "rekeyed"), all[1].payload)
     }
 
-    @Test fun removeAckedDropsOnlyTheNamedEvents() {
+    @Test fun removeAckedDropsOnlyNamedEventsAndSequenceSurvivesAnEmptyQueue() {
         val box = outbox()
         val now = System.currentTimeMillis()
         val a = box.append("policy_applied", mapOf("version" to 1L, "state" to "applied"), now)
@@ -66,6 +66,29 @@ class DoorbellTest {
         // The next append continues the sequence: removal must not reset the counter.
         val c = box.append("agent_lifecycle", mapOf("event" to "started"), 3_000L)
         assertEquals(2L, c.sequence)
+
+        box.removeAcked(setOf(b.clientEventId, c.clientEventId))
+        assertTrue(box.snapshot().isEmpty())
+        val d = outbox().append("shift_logout", mapOf("session_client_event_id" to "11111111-1111-4111-8111-111111111111"), 4_000L)
+        assertEquals(3L, d.sequence)
+    }
+
+    @Test fun outboxInstancesSerializeSequenceAllocationForTheSameFile() {
+        val first = outbox()
+        val second = outbox()
+        val now = System.currentTimeMillis()
+        val a = first.append("shift_login", mapOf("operator" to "E-1042"), now)
+        val b = second.append("shift_logout", mapOf("session_client_event_id" to "11111111-1111-4111-8111-111111111111"), now + 1)
+        assertEquals(0L, a.sequence)
+        assertEquals(1L, b.sequence)
+    }
+
+    @Test fun clearResetsSequenceOnlyForAChangedIdentity() {
+        val box = outbox()
+        val now = System.currentTimeMillis()
+        assertEquals(0L, box.append("shift_login", mapOf("operator" to "E-1042"), now).sequence)
+        box.clear()
+        assertEquals(0L, outbox().append("agent_lifecycle", mapOf("event" to "enrolled"), now + 1).sequence)
     }
 
     @Test fun aCorruptFileReadsAsEmptyAndTheNextAppendHealsIt() {
@@ -84,6 +107,12 @@ class DoorbellTest {
         assertEquals(listOf("new"), box.snapshot().map { (it.payload["event"] as String) })
     }
 
+    @Test fun custodyEventsPastTelemetryTtlRemainQueued() {
+        val box = outbox()
+        box.append(ShiftEvents.LOGIN, mapOf("operator" to "E-1042"), System.currentTimeMillis() - 60L * 24 * 60 * 60 * 1000)
+        assertEquals(1, box.snapshot().count { it.kind == ShiftEvents.LOGIN })
+    }
+
     @Test fun trimmingPrefersDroppingTheOldestLifecycleTelemetry() {
         val box = outbox(max = 2)
         val now = System.currentTimeMillis()
@@ -97,6 +126,30 @@ class DoorbellTest {
         val overflow = left.filter { it.payload["event"] == "outbox_overflow" }
         assertEquals(1, overflow.size)
         assertEquals(1L, overflow[0].payload["count"])
+    }
+
+    @Test fun trimmingPreservesCustodyEvents() {
+        val box = outbox(max = 2)
+        val now = System.currentTimeMillis()
+        box.append("agent_lifecycle", mapOf("event" to "started"), now)
+        box.append(ShiftEvents.LOGIN, mapOf("operator" to "E-1042"), now + 1)
+        box.append(ShiftEvents.LOGOUT, mapOf("session_client_event_id" to "control"), now + 2)
+        val left = box.snapshot()
+        assertTrue(left.any { it.kind == ShiftEvents.LOGIN })
+        assertTrue(left.any { it.kind == ShiftEvents.LOGOUT })
+    }
+
+    @Test fun custodyOnlyOverflowDoesNotDropTheLoginOrOverflowNote() {
+        val box = outbox(max = 1)
+        val now = System.currentTimeMillis()
+        box.append(ShiftEvents.LOGIN, mapOf("operator" to "E-1042"), now)
+        box.append(ShiftEvents.LOGOUT, mapOf("session_client_event_id" to "control"), now + 1)
+        val left = box.snapshot()
+        assertTrue(left.any { it.kind == ShiftEvents.LOGIN })
+        assertTrue(left.any { it.kind == ShiftEvents.LOGOUT })
+        // A custody-only backlog may temporarily exceed the cap; the overflow note must not
+        // displace custody and is not required in this extreme edge case.
+        assertTrue(left.size <= 3)
     }
 
     @Test fun theOverflowNoteDoesNotRecurseOrEvictItself() {

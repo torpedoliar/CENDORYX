@@ -177,6 +177,8 @@ try {
           & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_RESET | Out-Null
           Psql "DELETE FROM audit_event WHERE device_id='$d'" | Out-Null
           Psql "DELETE FROM command WHERE device_id='$d'" | Out-Null
+          Psql "DELETE FROM shift_session WHERE device_id='$d'" | Out-Null
+          Psql "DELETE FROM alert WHERE device_id='$d'" | Out-Null
           Psql "DELETE FROM device_event WHERE device_id='$d'" | Out-Null
           Psql "DELETE FROM device_credential WHERE device_id='$d'" | Out-Null
           Psql "DELETE FROM device WHERE id='$d'" | Out-Null
@@ -218,6 +220,26 @@ try {
         Write-Output ("apps reported: " + $appsReported)
         Check 'application inventory reported' ([int]$appsReported -gt 0) True
         Check 'inventory rows are unique per package' (Psql "SELECT count(*) - count(DISTINCT package_name) FROM device_app WHERE device_id='$deviceId'") '0'
+        # Shift custody (ADR 0009): a login opens the session, the device detail exposes the
+        # holder, a logout closes it, and an unknown employee is refused with an alert.
+        $employee = "EMP-$sfx"
+        Psql "INSERT INTO operator(id,tenant_id,site_id,employee_id,name) VALUES (gen_random_uuid(),'00000000-0000-0000-0000-000000000011','00000000-0000-0000-0000-000000000021','$employee','Shift Operator')" | Out-Null
+        & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SHIFT_LOGIN --es employee $employee | Out-Null
+        # A queued sync pass waits behind an active long-poll (max 3 min), so the shift
+        # window is generous on purpose.
+        $holder = ''
+        for ($i=0; $i -lt 110; $i++) { Start-Sleep -Seconds 2; $holder=(Psql "SELECT COALESCE(o.employee_id,'') FROM shift_session s JOIN operator o ON o.id=s.operator_id WHERE s.device_id='$deviceId' AND s.ended_at IS NULL").Trim(); if ($holder) { break } }
+        Check 'shift login opened a custody session' $holder $employee
+        $detail = (& curl.exe -k -s -b $cookie "$base/v1/devices/$deviceId") | ConvertFrom-Json
+        Check 'device detail exposes the current holder' $detail.current_shift.employee_id $employee
+        & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SHIFT_LOGOUT | Out-Null
+        $open = '1'
+        for ($i=0; $i -lt 110; $i++) { Start-Sleep -Seconds 2; $open=(Psql "SELECT count(*) FROM shift_session WHERE device_id='$deviceId' AND ended_at IS NULL").Trim(); if ($open -eq '0') { break } }
+        Check 'shift logout closed the session' $open '0'
+        & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SHIFT_LOGIN --es employee "NO-SUCH-$sfx" | Out-Null
+        $alert = '0'
+        for ($i=0; $i -lt 110; $i++) { Start-Sleep -Seconds 2; $alert=(Psql "SELECT count(*) FROM alert WHERE device_id='$deviceId' AND type='operator.unknown'").Trim(); if ($alert -eq '1') { break } }
+        Check 'unknown operator refused with an alert' $alert '1'
         if ($deviceId) {
           # Doorbell (ADR 0031): a command dispatched while the device holds its long-poll is
           # picked up within seconds, and the applied policy lands as an idempotent event.
@@ -321,9 +343,10 @@ try {
     }
   }
 } finally {
-  if ($deviceId) { Psql "DELETE FROM device_event WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM audit_event WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM command WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM device_credential WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM device WHERE id='$deviceId'" | Out-Null }
+  if ($deviceId) { Psql "DELETE FROM shift_session WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM alert WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM device_app WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM device_event WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM audit_event WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM command WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM device_credential WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM device WHERE id='$deviceId'" | Out-Null }
   if ($tokenId) { Psql "DELETE FROM audit_event WHERE details->>'token_id'='$tokenId'" | Out-Null; Psql "DELETE FROM enrollment_token WHERE id='$tokenId'" | Out-Null }
   if ($policy) { Psql "DELETE FROM policy_version WHERE policy_id='$policy'" | Out-Null; Psql "DELETE FROM policy WHERE id='$policy'" | Out-Null }
+  Psql "DELETE FROM operator WHERE employee_id='EMP-$sfx'" | Out-Null
   if ($group) {
     # The device part issues its own token; clear every token of this probe group first or
     # the group delete hits the enrollment_token FK.

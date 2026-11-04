@@ -174,6 +174,14 @@ function LiveDevice({ deviceId, base, source, onSource }: {
             {d.policy_apply_state && <Badge tone={d.policy_apply_state === 'applied' ? 'ok' : d.policy_apply_state === 'partial' ? 'warn' : 'neutral'}>{t('device.policyApplyState.' + d.policy_apply_state, { defaultValue: d.policy_apply_state })}</Badge>}
           </span>
           <span>{t('device.lastSeen')}: <span className="font-mono">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : '—'}</span></span>
+          {d.current_shift ? (
+            <span>{t('device.currentHolder')}: <span className="font-mono">{d.current_shift.employee_id}</span>
+              {d.current_shift.name && <span> · {d.current_shift.name}</span>}
+              <span className="text-ink-3"> · {t('device.since', { time: fmtDateTime(Date.parse(d.current_shift.started_at)) })}</span>
+            </span>
+          ) : (
+            <span>{t('device.noHolder')}</span>
+          )}
         </div>}
         {apps && apps.count > 0 &&
           <div className="mt-3 rounded-lg border border-line bg-surface px-3 py-2 text-[12px] text-ink-2" aria-label={t('device.appsTitle')}>

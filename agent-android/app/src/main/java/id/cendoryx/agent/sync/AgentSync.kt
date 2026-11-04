@@ -27,6 +27,7 @@ import id.cendoryx.agent.core.KeyAliases
 import id.cendoryx.agent.core.PinnedTrust
 import id.cendoryx.agent.core.Pkcs10
 import id.cendoryx.agent.core.Retrier
+import id.cendoryx.agent.core.ShiftEvents
 import id.cendoryx.agent.core.SyncEngine
 import id.cendoryx.agent.core.SyncOutcome
 import id.cendoryx.agent.core.SyncReport
@@ -35,6 +36,7 @@ import id.cendoryx.agent.core.AgentPhase
 import id.cendoryx.agent.core.Doorbell
 import id.cendoryx.agent.core.EventOutbox
 import id.cendoryx.agent.store.AgentStore
+import id.cendoryx.agent.work.AgentScheduler
 import id.cendoryx.agent.store.KeystoreOutboxCipher
 
 /**
@@ -125,6 +127,11 @@ object AgentSync {
             }
             enrollReport = engine.enroll(token, deviceFacts(context, store, enrollmentNonce, challenge, enrollmentAlias))
             if (enrollReport.outcome == EnrollOutcome.ENROLLED) {
+                // Events queued before this enrollment belonged to the previous identity
+                // (a different device id after a re-enroll); they must not replay into the
+                // new one — a stale shift_login would open a custody session for the wrong
+                // handset. The queue starts clean under the new identity.
+                outbox.clear()
                 store.clearEnrollmentToken()
                 // The server may have issued a client certificate in the same response;
                 // persist it for later passes and install it into the Keystore (ADR 0032 §3).
@@ -243,8 +250,37 @@ object AgentSync {
         return RunReport(kind, sync.detail ?: enrollReport?.detail, sync, enrollReport)
     }
 
-    /** One doorbell visit per pass at most: 8 minutes keeps the WorkManager window safe. */
+    /** One doorbell visit per pass at most: 3 minutes keeps the WorkManager window safe. */
     private const val DOORBELL_LOOP_MAX_MS = 3 * 60_000L
+
+    /**
+     * Queues a shift login (ADR 0009): the local event id is kept so the logout can
+     * reference it, and the sync pass uploads it. The server resolves the employee id.
+     */
+    fun shiftLogin(context: Context, employeeId: String) {
+        val store = AgentStore(context)
+        val event = outbox(context).append(ShiftEvents.LOGIN, ShiftEvents.loginPayload(employeeId), System.currentTimeMillis())
+        store.saveActiveShift(employeeId, event.clientEventId)
+        AgentScheduler.syncNow(context)
+    }
+
+    /** Debug reset: the queue belongs to the identity being discarded. */
+    fun clearOutbox(context: Context) {
+        outbox(context).clear()
+    }
+
+    /** Queues the logout for the active shift, if any. */
+    fun shiftLogout(context: Context) {
+        val store = AgentStore(context)
+        val active = store.activeShift()
+        if (active == null) {
+            Log.w(TAG, "shift logout skipped: no active shift on this device")
+            return
+        }
+        outbox(context).append(ShiftEvents.LOGOUT, ShiftEvents.logoutPayload(active.second), System.currentTimeMillis())
+        store.clearActiveShift()
+        AgentScheduler.syncNow(context)
+    }
 
     /** The outbox file lives in app-private storage, encrypted with its own Keystore key. */
     private fun outbox(context: Context): EventOutbox =

@@ -13,6 +13,12 @@ export function resolveApiBase(): string | null {
   }
 }
 
+export type ApiCurrentShift = {
+  employee_id: string
+  name?: string
+  started_at: string
+}
+
 export type ApiDevice = {
   id: string
   tenant_id: string
@@ -42,6 +48,7 @@ export type ApiDevice = {
     attestation_version?: number
     keymaster_version?: number
   }
+  current_shift?: ApiCurrentShift
 }
 
 export type ApiPolicyRuleStatus = {

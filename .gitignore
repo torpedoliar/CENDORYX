@@ -20,6 +20,9 @@ dist-file/
 keys/
 agent-android/keystore.properties
 
+# local session/workspace metadata
+.zcode/
+
 # OS / editor
 .DS_Store
 Thumbs.db

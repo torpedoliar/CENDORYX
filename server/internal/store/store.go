@@ -57,6 +57,15 @@ type Device struct {
 	CredentialNotAfter    *time.Time
 	CredentialKeyLevel    *string
 	CredentialAttestation []byte
+	// CurrentShift is the open shift_session of the device, if any (ADR 0009 custody).
+	CurrentShift *ActiveShift
+}
+
+// ActiveShift is the operator currently holding a device.
+type ActiveShift struct {
+	OperatorEmployeeID string
+	OperatorName       string
+	StartedAt          time.Time
 }
 
 // PageResult carries one page plus an opaque token for the next one.

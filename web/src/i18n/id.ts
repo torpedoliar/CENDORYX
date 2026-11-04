@@ -534,7 +534,7 @@ export const id: Shape<typeof en> = {
     "policyVersion": "v{{v}} · diterapkan",
     "policyRules": "Aturan yang berlaku",
     "editPolicy": "Buka kebijakan",
-    "custodyTitle": "3 hari terakhir",
+    "custodyTitle": "Custody contoh · 3 hari terakhir (bukan data live)",
     "operator": "Operator",
     "shiftCol": "Shift",
     "start": "Mulai",

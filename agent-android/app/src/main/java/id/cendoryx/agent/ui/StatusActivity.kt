@@ -10,12 +10,14 @@ import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import id.cendoryx.agent.R
 import id.cendoryx.agent.admin.CendoryxAdminReceiver
 import id.cendoryx.agent.core.AgentPhase
 import id.cendoryx.agent.core.EnrollmentConfig
+import id.cendoryx.agent.core.ShiftEvents
 import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
 import id.cendoryx.agent.core.KioskRule
@@ -31,12 +33,12 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * Operator status screen. Read-only except for three actions: schedule a sync, start the
- * (cosmetic) foreground service, and confirm a pending `wipe` — the only place a wipe can be
- * triggered, and it always takes two dialogs (ADR 0028 §4, ADR 0035).
+ * Operator status screen. Schedule a sync, start the (cosmetic) foreground service,
+ * confirm a pending `wipe` (two dialogs, ADR 0028 §4), and use Shift Check In / End Shift.
+ * Shift status is a local queued state, not a server-confirmed custody claim.
  *
- * Never renders a token or a credential: only "present/absent", the masked enrollment token,
- * and the credential expiry.
+ * Never renders a token, credential, or stored shift employee ID: only "present/absent",
+ * the masked enrollment token, and whether a shift is locally checked in.
  */
 class StatusActivity : Activity() {
     private lateinit var store: AgentStore
@@ -60,6 +62,8 @@ class StatusActivity : Activity() {
             AgentScheduler.syncNow(this)
             toast(R.string.sync_scheduled)
         }
+        findViewById<Button>(R.id.check_in).setOnClickListener { checkInDialog() }
+        findViewById<Button>(R.id.end_shift).setOnClickListener { endShiftDialog() }
         findViewById<Button>(R.id.wipe_confirm).setOnClickListener { firstWipeDialog() }
         findViewById<Button>(R.id.wipe_dismiss).setOnClickListener {
             store.pendingWipeId()?.let { AgentSync.dismissWipe(this, it) }
@@ -170,8 +174,56 @@ class StatusActivity : Activity() {
         }
         text(R.id.service, R.string.status_service, getString(if (HeartbeatService.isRunning) R.string.running else R.string.stopped))
 
+        val activeShift = store.activeShift() != null
+        text(R.id.shift_status, R.string.shift_status, getString(if (activeShift) R.string.shift_active else R.string.shift_none))
+        findViewById<EditText>(R.id.shift_employee).isEnabled = !activeShift
+        findViewById<Button>(R.id.check_in).isEnabled = !activeShift
+        findViewById<Button>(R.id.end_shift).isEnabled = activeShift
+
         val pendingWipe = store.pendingWipeId()
         findViewById<View>(R.id.wipe_section).visibility = if (pendingWipe == null) View.GONE else View.VISIBLE
+    }
+
+    // ---- shift custody: the server resolves operators and custody state ----------------
+
+    private fun checkInDialog() {
+        if (store.activeShift() != null) return
+        AlertDialog.Builder(this)
+            .setTitle(R.string.shift_login_dialog_title)
+            .setMessage(R.string.shift_login_dialog_message)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.shift_confirm) { _, _ -> submitCheckIn() }
+            .show()
+    }
+
+    private fun submitCheckIn() {
+        val employeeInput = findViewById<EditText>(R.id.shift_employee)
+        val employeeId = employeeInput.text.toString().trim()
+        try {
+            ShiftEvents.loginPayload(employeeId)
+        } catch (e: IllegalArgumentException) {
+            employeeInput.error = getString(R.string.shift_invalid_employee)
+            return
+        }
+        employeeInput.error = null
+        AgentSync.shiftLogin(this, employeeId)
+        employeeInput.setText("")
+        toast(R.string.shift_queued)
+        render()
+    }
+
+    private fun endShiftDialog() {
+        if (store.activeShift() == null) return
+        AlertDialog.Builder(this)
+            .setTitle(R.string.shift_logout_dialog_title)
+            .setMessage(R.string.shift_logout_dialog_message)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.shift_confirm) { _, _ ->
+                AgentSync.shiftLogout(this)
+                toast(R.string.shift_queued)
+                render()
+            }
+            .show()
     }
 
     // ---- wipe: two dialogs, then the DevicePolicyManager call -----------------------------

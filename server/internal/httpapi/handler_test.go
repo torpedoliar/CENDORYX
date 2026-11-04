@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/attestation"
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
@@ -26,6 +27,26 @@ type fakeReader struct {
 func (f *fakeReader) ListDevices(ctx context.Context, tenantID string, filter store.Filter, pageSize int, token string) (store.PageResult, error) {
 	f.gotTenant, f.gotFilter, f.gotSize, f.gotToken = tenantID, filter, pageSize, token
 	return f.page, f.err
+}
+
+func TestAttestationStatusEnforceFailsClosedWhenListIsUnavailable(t *testing.T) {
+	cache := attestation.NewStatusCache(nil)
+	if checkAttestationStatus(Options{AttestationStatus: cache, AttestationStatusMode: "enforce"}, nil, "test") {
+		t.Fatal("enforce must reject when no status list has loaded")
+	}
+}
+
+func TestAttestationStatusWarnAllowsWhenListIsUnavailable(t *testing.T) {
+	cache := attestation.NewStatusCache(nil)
+	if !checkAttestationStatus(Options{AttestationStatus: cache, AttestationStatusMode: "warn"}, nil, "test") {
+		t.Fatal("warn mode should allow when no status list has loaded")
+	}
+}
+
+func TestAttestationStatusDisabledWithoutCache(t *testing.T) {
+	if !checkAttestationStatus(Options{}, nil, "test") {
+		t.Fatal("unconfigured status checking must preserve the disabled behavior")
+	}
 }
 
 func TestHealthAndReadinessWithoutStore(t *testing.T) {

@@ -111,19 +111,20 @@ func main() {
 		client := &http.Client{Timeout: 15 * time.Second}
 		resp, err := client.Get(cfg.AttestationStatusURL)
 		if err != nil {
-			slog.Warn("cannot fetch the attestation status list; checking stays off until a refresh lands", "error", err)
+			slog.Warn("cannot fetch the attestation status list; enforce mode will refuse attested enrollments until a refresh lands", "error", err)
 		} else {
 			data, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 			_ = resp.Body.Close()
 			if readErr != nil || resp.StatusCode != http.StatusOK {
-				slog.Warn("attestation status fetch failed; checking stays off until a refresh lands", "status", resp.StatusCode)
+				slog.Warn("attestation status fetch failed; enforce mode will refuse attested enrollments until a refresh lands", "status", resp.StatusCode)
 			} else if list, err := attestation.LoadRevocationStatus(data); err != nil {
-				slog.Warn("attestation status list unusable", "error", err)
+				slog.Warn("attestation status list unusable; enforce mode will refuse attested enrollments until a refresh lands", "error", err)
 			} else {
 				statusCache.Replace(list)
 				slog.Info("attestation status list loaded", "mode", cfg.AttestationStatusMode, "url", cfg.AttestationStatusURL)
 			}
 		}
+
 	}
 	opts.AttestationStatus = statusCache
 	opts.AttestationStatusMode = cfg.AttestationStatusMode

@@ -1,0 +1,27 @@
+# Shift custody on shared devices
+
+This runbook describes the production Shift Mode v1 contained in the agent status screen, plus the server pipeline. It is not a custody-history dashboard.
+
+## Current behavior
+
+- An enrolled device sends `shift_login` with an employee ID. The server resolves it against an active operator at the device's site, then opens `shift_session` in the same transaction as the accepted `device_event`.
+- An unknown or inactive employee ID is rejected and raises an `operator.unknown` alert.
+- `shift_logout` refers to the login event UUID (`session_client_event_id`) and closes that device's matching open session. A logout received before its login is retained for retry; replaying a completed logout is harmless.
+- A login on another device closes the employee's previous active session. Device detail includes the current holder when present.
+- Production operators use **Check In** and **End Shift** in `StatusActivity`. Check In accepts keyboard or Zebra DataWedge-injected Employee ID text. Both actions are offline-first: the device queues `shift_login`/`shift_logout` and shows a local queued status until the next sync; only the server's `current_shift` confirms that it processed the event.
+- The debug APK's `DEBUG_SHIFT_LOGIN` / `DEBUG_SHIFT_LOGOUT` broadcasts remain for e2e testing only. The receiver is not in the release manifest.
+
+## Verification
+
+The Go integration test `TestShiftEvents` exercises login, holder lookup, cross-device replacement, logout replay, and unknown-operator alerting against PostgreSQL, but skips when `CENDORYX_TEST_DATABASE_URL` and `CENDORYX_TEST_MIGRATOR_URL` are unset.
+
+The physical/emulator harness is `server/dev/e2e-emulator-mtls.ps1 -Serial <adb-serial> -DeviceServer https://<host-ip>:18782`; its shift section checks that the server session opens and closes. Run only against the disposable development database and a test device.
+
+The unit test `DoorbellTest.removeAckedDropsOnlyNamedEventsAndSequenceSurvivesAnEmptyQueue` covers the persistent event sequence after the queue is drained, the failure mode that previously caused subsequent shift events to be retried as out of order.
+
+## Operational gaps
+
+- There is no scanner or PIN workflow yet. Production operators must not use the debug broadcast seam.
+- The agent status text is a queued local state, not custody proof. A rejected login may not become visible until the server alert / dashboard `current_shift` says so.
+- The dashboard custody view remains sample data and must not be presented as live shift history. Live device detail shows `current_shift`; a live custody-history view is not yet implemented.
+- An accepted outbox event means server acknowledgement, not independent verification that a human physically handed custody over. Continue to follow local handoff controls.

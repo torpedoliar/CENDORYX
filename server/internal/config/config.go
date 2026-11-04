@@ -146,6 +146,12 @@ func Load() (Config, error) {
 	default:
 		return Config{}, errors.New("CENDORYX_ATTESTATION_STATUS_MODE must be warn or enforce")
 	}
+	if c.AttestationStatusMode == "enforce" && c.AttestationStatusFile == "" && c.AttestationStatusURL == "" {
+		return Config{}, errors.New("CENDORYX_ATTESTATION_STATUS_MODE=enforce requires a status file or URL")
+	}
+	if c.AttestationStatusMode == "enforce" && c.AttestationRootsFile == "" {
+		return Config{}, errors.New("CENDORYX_ATTESTATION_STATUS_MODE=enforce requires CENDORYX_ATTESTATION_ROOTS")
+	}
 	refresh, err := envInt("CENDORYX_ATTESTATION_STATUS_REFRESH_MINUTES", c.AttestationStatusRefreshMinutes, 0, 10080)
 	if err != nil {
 		return Config{}, err

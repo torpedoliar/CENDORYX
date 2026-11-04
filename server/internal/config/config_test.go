@@ -300,6 +300,33 @@ func TestDemoModeRefusesAnOriginAllowlist(t *testing.T) {
 }
 
 // Retiring the bearer path is only meaningful when mTLS can be verified.
+func TestAttestationStatusModeAndRefreshConfiguration(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_ATTESTATION_STATUS_MODE", "enforce")
+	if _, err := Load(); err == nil {
+		t.Fatal("enforce mode without a status source was accepted")
+	}
+	t.Setenv("CENDORYX_ATTESTATION_STATUS_URL", "https://status.example/list.json")
+	if _, err := Load(); err == nil {
+		t.Fatal("enforce mode without attestation roots was accepted")
+	}
+	t.Setenv("CENDORYX_ATTESTATION_ROOTS", "attestation-roots.pem")
+	got, err := Load()
+	if err != nil || got.AttestationStatusMode != "enforce" || got.AttestationStatusRefreshMinutes != 60 {
+		t.Fatalf("default status config = %+v, %v", got, err)
+	}
+	t.Setenv("CENDORYX_ATTESTATION_STATUS_MODE", "warn")
+	t.Setenv("CENDORYX_ATTESTATION_STATUS_REFRESH_MINUTES", "0")
+	got, err = Load()
+	if err != nil || got.AttestationStatusMode != "warn" || got.AttestationStatusRefreshMinutes != 0 {
+		t.Fatalf("overridden status config = %+v, %v", got, err)
+	}
+	t.Setenv("CENDORYX_ATTESTATION_STATUS_MODE", "fail-open")
+	if _, err := Load(); err == nil {
+		t.Fatal("invalid status mode was accepted")
+	}
+}
+
 func TestRequireMTLSNeedsAClientCA(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("CENDORYX_AUTH_ENABLED", "1")

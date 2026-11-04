@@ -139,8 +139,24 @@ func TestSignalAndEventPipeline(t *testing.T) {
 	if err != nil || results[0].Disposition != EventRejected {
 		t.Fatalf("future occurred_at: %+v err=%v", results, err)
 	}
+	// A plausible clock skew (2h ahead) is CLAMPED to server time, not dropped: offline
+	// warehouse devices run wrong clocks and must not lose telemetry.
+	skewed := event("99999999-9999-4999-8999-999999999999", 6, "agent_lifecycle", `{"event":"started"}`)
+	skewed.OccurredAt = now.Add(2 * time.Hour)
+	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{skewed}, now)
+	if err != nil || results[0].Disposition != EventAccepted {
+		t.Fatalf("skewed occurred_at: %+v err=%v", results, err)
+	}
+	var storedAt time.Time
+	if err := pMig.pool.QueryRow(context.Background(), `SELECT occurred_at FROM device_event WHERE client_event_id=$1`,
+		skewed.ClientEventID).Scan(&storedAt); err != nil {
+		t.Fatalf("read skewed event: %v", err)
+	}
+	if storedAt.After(now.Add(2 * time.Minute)) {
+		t.Fatalf("skewed occurred_at was not clamped: %v", storedAt)
+	}
 	// A policy_applied with extra keys is normalised, not stored raw.
-	extra := event("88888888-8888-4888-8888-888888888888", 6, "policy_applied", `{"version":3,"state":"applied","note":"free text"}`)
+	extra := event("88888888-8888-4888-8888-888888888888", 7, "policy_applied", `{"version":3,"state":"applied","note":"free text"}`)
 	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{extra}, now)
 	if err != nil || results[0].Disposition != EventAccepted {
 		t.Fatalf("extra keys: %+v err=%v", results, err)
@@ -158,7 +174,7 @@ func TestSignalAndEventPipeline(t *testing.T) {
 	if _, ok := normalized["note"]; ok || len(normalized) != 2 {
 		t.Fatalf("payload not normalised: %s", normalizedRaw)
 	}
-	lifecycle := event("44444444-4444-4444-8444-444444444444", 7, "agent_lifecycle", `{"event":"outbox_overflow","count":12}`)
+	lifecycle := event("44444444-4444-4444-8444-444444444444", 8, "agent_lifecycle", `{"event":"outbox_overflow","count":12}`)
 	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{lifecycle}, now)
 	if err != nil || results[0].Disposition != EventAccepted {
 		t.Fatalf("lifecycle: %+v err=%v", results, err)
@@ -181,7 +197,7 @@ func TestSignalAndEventPipeline(t *testing.T) {
 	if err := pMig.pool.QueryRow(context.Background(), "SELECT event_seq FROM device WHERE id=$1", enrolled.DeviceID).Scan(&watermark); err != nil {
 		t.Fatalf("watermark: %v", err)
 	}
-	if watermark != 7 {
+	if watermark != 8 {
 		t.Fatalf("watermark=%d", watermark)
 	}
 	if _, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, make([]AgentEvent, 101), now); !errors.Is(err, ErrEventBatchTooLarge) {
@@ -688,3 +704,283 @@ func TestCredentialExpirySummary(t *testing.T) {
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+// Shift custody events (ADR 0009, migration 0021): a login opens a session, a logout closes
+// it, an unknown operator is rejected with an alert, and a second device replaces the first.
+func TestShiftEvents(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const groupA = "00000000-0000-0000-0000-000000000031"
+	const siteA = "00000000-0000-0000-0000-000000000021"
+	suffix := time.Now().UnixNano()
+	now := time.Now().UTC()
+	actor := AuditActor{Kind: "cli", Identifier: fmt.Sprintf("shift-%d", suffix)}
+	const anonymousGroup = "00000000-0000-0000-0000-000000000033"
+	deviceIDs := make(map[string]bool)
+	recordDevice := func(dev EnrolledDevice) { deviceIDs[dev.DeviceID] = true }
+	cleanup := func() {
+		bg := context.Background()
+		ids := make([]string, 0, len(deviceIDs))
+		for id := range deviceIDs {
+			ids = append(ids, id)
+		}
+		if len(ids) > 0 {
+			_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id = ANY($1)", ids)
+			_, _ = pMig.pool.Exec(bg, "DELETE FROM alert WHERE device_id = ANY($1)", ids)
+			_, _ = pMig.pool.Exec(bg, "DELETE FROM device_event WHERE device_id = ANY($1)", ids)
+			_, _ = pMig.pool.Exec(bg, "DELETE FROM device_credential WHERE device_id = ANY($1)", ids)
+			_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE id = ANY($1)", ids)
+		}
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE employee_id LIKE $1", "EMP-"+fmt.Sprint(suffix)+"%")
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
+	}
+	cleanup()
+	defer cleanup()
+
+	// An operator the device's site knows.
+	employee := fmt.Sprintf("EMP-%d", suffix)
+	if _, err := pMig.pool.Exec(context.Background(), `INSERT INTO operator (id, tenant_id, site_id, employee_id, name)
+		    VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, 'Shift Tester')`, tenantA, siteA, employee); err != nil {
+		t.Fatalf("operator: %v", err)
+	}
+	// Two devices in the same group (the second proves the replace-on-other-device rule).
+	mkDevice := func(key string) EnrolledDevice {
+		raw, _, err := newDeviceCredential()
+		if err != nil {
+			t.Fatalf("token: %v", err)
+		}
+		if _, err := pApp.IssueEnrollmentToken(ctx, tenantA, IssueEnrollment{
+			GroupID: groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(raw),
+			ExpiresAt: now.Add(time.Hour), MaxUses: 1,
+		}, now, actor); err != nil {
+			t.Fatalf("issue: %v", err)
+		}
+		dev, err := pApp.EnrollDevice(ctx, raw, EnrollmentRequest{DeviceKey: fmt.Sprintf("%s-%d", key, suffix), Platform: "android"}, now)
+		if err != nil {
+			t.Fatalf("enroll: %v", err)
+		}
+		return dev
+	}
+	devA, devB := mkDevice("shift-a"), mkDevice("shift-b")
+	recordDevice(devA)
+	recordDevice(devB)
+
+	ev := func(kind string, seq int64, id string, payload string) AgentEvent {
+		return AgentEvent{ClientEventID: id, Kind: kind, Sequence: seq, Payload: json.RawMessage(payload), OccurredAt: now}
+	}
+	loginID := "aaaa0000-0000-4000-8000-000000000001"
+	logoutID := "aaaa0000-0000-4000-8000-000000000002"
+	// The e2e device clock runs ahead: a login two hours in the future must still open the
+	// session (the timestamp is clamped to server time, not dropped).
+	skewedLogin := ev("shift_login", 0, loginID, `{"operator":"`+employee+`"}`)
+	skewedLogin.OccurredAt = now.Add(2 * time.Hour)
+	results, err := pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{skewedLogin}, now)
+	if err != nil || results[0].Disposition != EventAccepted {
+		t.Fatalf("skewed login: %+v err=%v", results, err)
+	}
+	var startedAt time.Time
+	var opName string
+	if err := pMig.pool.QueryRow(context.Background(), `SELECT s.started_at, o.name FROM shift_session s JOIN operator o ON o.id=s.operator_id
+		    WHERE s.device_id=$1 AND s.ended_at IS NULL`, devA.DeviceID).Scan(&startedAt, &opName); err != nil {
+		t.Fatalf("active session: %v", err)
+	}
+	if opName != "Shift Tester" {
+		t.Fatalf("session operator=%q", opName)
+	}
+	// The device detail exposes the holder.
+	if detail, err := pApp.GetDevice(ctx, tenantA, devA.DeviceID); err != nil || detail.CurrentShift == nil || detail.CurrentShift.OperatorEmployeeID != employee {
+		t.Fatalf("detail holder: %+v err=%v", detail.CurrentShift, err)
+	}
+
+	// The same operator logging in on the other device replaces the first session.
+	if _, err := pApp.UploadEvents(ctx, tenantA, devB.DeviceID, []AgentEvent{
+		ev("shift_login", 0, "aaaa0000-0000-4000-8000-000000000003", `{"operator":"`+employee+`"}`),
+	}, now.Add(3*time.Hour)); err != nil {
+		t.Fatalf("login B: %v", err)
+	}
+	var reason string
+	if err := pMig.pool.QueryRow(context.Background(), `SELECT close_reason FROM shift_session WHERE device_id=$1 AND ended_at IS NOT NULL`, devA.DeviceID).Scan(&reason); err != nil {
+		t.Fatalf("closed session: %v", err)
+	}
+	if reason != "replaced_on_other_device" {
+		t.Fatalf("close_reason=%q", reason)
+	}
+
+	// Logout closes the session and a replay is harmless.
+	if _, err := pApp.UploadEvents(ctx, tenantA, devB.DeviceID, []AgentEvent{
+		ev("shift_logout", 1, logoutID, `{"session_client_event_id":"aaaa0000-0000-4000-8000-000000000003"}`),
+	}, now.Add(2*time.Minute)); err != nil {
+		t.Fatalf("logout: %v", err)
+	}
+	if _, err := pApp.UploadEvents(ctx, tenantA, devB.DeviceID, []AgentEvent{
+		ev("shift_logout", 1, logoutID, `{"session_client_event_id":"aaaa0000-0000-4000-8000-000000000003"}`),
+	}, now.Add(3*time.Minute)); err != nil {
+		t.Fatalf("logout replay: %v", err)
+	}
+	var open int
+	if err := pMig.pool.QueryRow(context.Background(), "SELECT count(*) FROM shift_session WHERE device_id=$1 AND ended_at IS NULL", devB.DeviceID).Scan(&open); err != nil {
+		t.Fatalf("open count: %v", err)
+	}
+	if open != 0 {
+		t.Fatalf("open sessions=%d, want 0", open)
+	}
+
+	// An unknown employee is refused AND raises an alert (ADR 0009).
+	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{
+		ev("shift_login", 1, "aaaa0000-0000-4000-8000-000000000004", `{"operator":"NO-SUCH-EMP"}`),
+	}, now.Add(4*time.Minute))
+	if err != nil || results[0].Disposition != EventRejected || results[0].Reason != "unknown_operator" {
+		t.Fatalf("unknown operator: %+v err=%v", results, err)
+	}
+	var alerts int
+	if err := pMig.pool.QueryRow(context.Background(), "SELECT count(*) FROM alert WHERE device_id=$1 AND type='operator.unknown'", devA.DeviceID).Scan(&alerts); err != nil {
+		t.Fatalf("alert count: %v", err)
+	}
+	if alerts != 1 {
+		t.Fatalf("operator.unknown alerts=%d, want 1", alerts)
+	}
+	// A permanently refused login still consumes its sequence and records only a minimal
+	// receipt, so later events progress without persisting the unknown employee ID.
+	var rejectedPayload []byte
+	var rejectedSequence int64
+	if err := pMig.pool.QueryRow(context.Background(), `SELECT payload, sequence FROM device_event WHERE device_id=$1 AND client_event_id=$2`,
+		devA.DeviceID, "aaaa0000-0000-4000-8000-000000000004").Scan(&rejectedPayload, &rejectedSequence); err != nil {
+		t.Fatalf("read rejected receipt: %v", err)
+	}
+	if string(rejectedPayload) != `{"rejected": "unknown_operator"}` && string(rejectedPayload) != `{"rejected":"unknown_operator"}` {
+		t.Fatalf("unknown employee id must not be stored: %s", rejectedPayload)
+	}
+	if rejectedSequence != 1 {
+		t.Fatalf("rejected login sequence=%d, want 1", rejectedSequence)
+	}
+	var watermark int64
+	if err := pMig.pool.QueryRow(context.Background(), "SELECT event_seq FROM device WHERE id=$1", devA.DeviceID).Scan(&watermark); err != nil {
+		t.Fatalf("read rejected event watermark: %v", err)
+	}
+	if watermark != 1 {
+		t.Fatalf("rejected login watermark=%d, want 1", watermark)
+	}
+	// Replay preserves the original rejection rather than degrading to DUPLICATE.
+	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{
+		ev("shift_login", 1, "aaaa0000-0000-4000-8000-000000000004", `{"operator":"NO-SUCH-EMP"}`),
+	}, now.Add(5*time.Minute))
+	if err != nil || results[0].Disposition != EventRejected || results[0].Reason != "unknown_operator" {
+		t.Fatalf("unknown operator replay: %+v err=%v", results, err)
+	}
+	if err := pMig.pool.QueryRow(context.Background(), "SELECT count(*) FROM alert WHERE device_id=$1 AND type='operator.unknown'", devA.DeviceID).Scan(&alerts); err != nil {
+		t.Fatalf("alert recount: %v", err)
+	}
+	if alerts != 1 {
+		t.Fatalf("rejected login replay raised operator.unknown alerts=%d, want 1", alerts)
+	}
+	// The rejected login still consumed its sequence, so the next valid event advances.
+	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{
+		ev("agent_lifecycle", 2, "aaaa0000-0000-4000-8000-000000000005", `{"event":"started"}`),
+	}, now.Add(6*time.Minute))
+	if err != nil || results[0].Disposition != EventAccepted {
+		t.Fatalf("next sequence after rejection: %+v err=%v", results, err)
+	}
+	// A logout for a rejected login must be accepted as a harmless no-op, not wedge forever.
+	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{
+		ev("shift_logout", 3, "aaaa0000-0000-4000-8000-000000000006", `{"session_client_event_id":"aaaa0000-0000-4000-8000-000000000004"}`),
+	}, now.Add(7*time.Minute))
+	if err != nil || results[0].Disposition != EventAccepted {
+		t.Fatalf("logout after rejected login: %+v err=%v", results, err)
+	}
+	// Start a real active session, then prove an older delayed login cannot reopen over it.
+	otherEmployee := fmt.Sprintf("EMP-%d-OTHER", suffix)
+	if _, err := pMig.pool.Exec(context.Background(), `INSERT INTO operator (id, tenant_id, site_id, employee_id, name)
+	    VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, 'Other Shift Tester')`, tenantA, siteA, otherEmployee); err != nil {
+		t.Fatalf("other operator: %v", err)
+	}
+	activeOther := ev("shift_login", 4, "aaaa0000-0000-4000-8000-000000000007", `{"operator":"`+otherEmployee+`"}`)
+	activeOther.OccurredAt = now.Add(time.Minute)
+	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{activeOther}, now.Add(8*time.Minute))
+	if err != nil || results[0].Disposition != EventAccepted {
+		t.Fatalf("other active login: %+v err=%v", results, err)
+	}
+	activeLogin := ev("shift_login", 5, "aaaa0000-0000-4000-8000-000000000008", `{"operator":"`+employee+`"}`)
+	activeLogin.OccurredAt = now.Add(time.Minute)
+	activeLogin.Sequence = 6
+	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{activeLogin}, now.Add(8*time.Minute))
+	if err != nil || results[0].Disposition != EventAccepted {
+		t.Fatalf("active login for stale test: %+v err=%v", results, err)
+	}
+	if err := pMig.pool.QueryRow(context.Background(), "SELECT count(*) FROM shift_session WHERE device_id=$1 AND ended_at IS NULL", devA.DeviceID).Scan(&open); err != nil || open != 1 {
+		t.Fatalf("active login setup: open=%d err=%v", open, err)
+	}
+	// The delayed login is now stale relative to the active session and must be a no-op receipt.
+	late := ev("shift_login", 7, "aaaa0000-0000-4000-8000-00000000000b", `{"operator":"`+employee+`"}`)
+	late.OccurredAt = now.Add(-time.Hour)
+	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{late}, now.Add(8*time.Minute))
+	if err != nil || results[0].Disposition != EventAccepted {
+		t.Fatalf("stale offline login: %+v err=%v", results, err)
+	}
+	if err := pMig.pool.QueryRow(context.Background(), "SELECT count(*) FROM shift_session WHERE device_id=$1 AND ended_at IS NULL", devA.DeviceID).Scan(&open); err != nil {
+		t.Fatalf("open after stale login: %v", err)
+	}
+	if open != 1 {
+		t.Fatalf("stale login reopened custody; open sessions=%d", open)
+	}
+	// Late custody upload is accepted beyond the telemetry 31-day bound.
+	old := ev("shift_login", 8, "aaaa0000-0000-4000-8000-00000000000c", `{"operator":"`+employee+`"}`)
+	old.OccurredAt = now.Add(-60 * 24 * time.Hour)
+	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{old}, now.Add(9*time.Minute))
+	if err != nil || results[0].Disposition != EventAccepted {
+		t.Fatalf("late custody login: %+v err=%v", results, err)
+	}
+	// Named custody must not be recorded when the device group is not shared-login.
+	if _, err := pMig.pool.Exec(context.Background(), `INSERT INTO device_group(id,tenant_id,site_id,name,device_mode)
+	    VALUES ($1::uuid,$2::uuid,$3::uuid,'Anonymous test','shared_anonymous') ON CONFLICT (id) DO NOTHING`, anonymousGroup, tenantA, siteA); err != nil {
+		t.Fatalf("anonymous group: %v", err)
+	}
+	mkModeDevice := func() EnrolledDevice {
+		raw, _, err := newDeviceCredential()
+		if err != nil {
+			t.Fatalf("token: %v", err)
+		}
+		if _, err := pApp.IssueEnrollmentToken(ctx, tenantA, IssueEnrollment{
+			GroupID: anonymousGroup, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(raw),
+			ExpiresAt: now.Add(time.Hour), MaxUses: 1,
+		}, now, actor); err != nil {
+			t.Fatalf("issue: %v", err)
+		}
+		dev, err := pApp.EnrollDevice(ctx, raw, EnrollmentRequest{DeviceKey: fmt.Sprintf("anonymous-%d", suffix), Platform: "android"}, now)
+		if err != nil {
+			t.Fatalf("enroll: %v", err)
+		}
+		return dev
+	}
+	devC := mkModeDevice()
+	recordDevice(devC)
+	results, err = pApp.UploadEvents(ctx, tenantA, devC.DeviceID, []AgentEvent{
+		ev("shift_login", 0, "aaaa0000-0000-4000-8000-00000000000a", `{"operator":"`+employee+`"}`),
+	}, now.Add(10*time.Minute))
+	if err != nil || results[0].Disposition != EventRejected || results[0].Reason != "unknown_operator" {
+		t.Fatalf("anonymous group login: %+v err=%v", results, err)
+	}
+	var anonOpen int
+	if err := pMig.pool.QueryRow(context.Background(), "SELECT count(*) FROM shift_session WHERE device_id=$1 AND ended_at IS NULL", devC.DeviceID).Scan(&anonOpen); err != nil {
+		t.Fatalf("anonymous open count: %v", err)
+	}
+	if anonOpen != 0 {
+		t.Fatalf("anonymous group recorded custody; open=%d", anonOpen)
+	}
+}

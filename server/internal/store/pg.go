@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/jackc/pgx/v5"
@@ -131,6 +132,8 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 		return Device{}, ErrDeviceNotFound
 	}
 	var out Device
+	var shiftStarted *time.Time
+	var shiftEmployee, shiftName *string
 	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
 		       COALESCE(NULLIF(d.serial_number, ''), d.id::text), d.platform,
@@ -138,14 +141,18 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 		            THEN 'offline' ELSE 'online' END,
 		       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen,
 		       d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,
-		       c.kind, c.not_after, c.key_security_level, c.attestation
+		       c.kind, c.not_after, c.key_security_level, c.attestation,
+		       s.started_at, o.employee_id, o.name
 		  FROM device d
 		  LEFT JOIN device_credential c ON c.device_id = d.id AND c.revoked_at IS NULL
+		  LEFT JOIN shift_session s ON s.device_id = d.id AND s.ended_at IS NULL
+		  LEFT JOIN operator o ON o.id = s.operator_id
 		 WHERE d.id = $1`, ids.Normalize(deviceID)).
 			Scan(&out.ID, &out.TenantID, &out.SiteID, &out.GroupID, &out.Name, &out.Platform,
 				&out.ConnectionState, &out.LastSeenAt, &out.SerialNumber, &out.BatteryPercent, &out.AgentVersion, &out.PolicyVersionSeen,
 				&out.AppliedPolicyVersion, &out.PolicyApplyState, &out.PolicyApplyDetail,
-				&out.CredentialKind, &out.CredentialNotAfter, &out.CredentialKeyLevel, &out.CredentialAttestation)
+				&out.CredentialKind, &out.CredentialNotAfter, &out.CredentialKeyLevel, &out.CredentialAttestation,
+				&shiftStarted, &shiftEmployee, &shiftName)
 	})
 	if errors.Is(err, pgxErrNoRows) {
 		return Device{}, ErrDeviceNotFound
@@ -153,7 +160,17 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 	if err != nil {
 		return Device{}, fmt.Errorf("read device: %w", err)
 	}
+	if shiftStarted != nil && shiftEmployee != nil {
+		out.CurrentShift = &ActiveShift{OperatorEmployeeID: *shiftEmployee, OperatorName: derefOr(shiftName, ""), StartedAt: *shiftStarted}
+	}
 	out.ComplianceState = "unspecified"
 	out.AttentionReasons = []string{}
 	return out, nil
+}
+
+func derefOr(v *string, fallback string) string {
+	if v == nil {
+		return fallback
+	}
+	return *v
 }

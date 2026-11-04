@@ -8,6 +8,7 @@ import android.util.Log
 import id.cendoryx.agent.admin.Provisioning
 import id.cendoryx.agent.core.AgentStateMachine
 import id.cendoryx.agent.store.AgentStore
+import id.cendoryx.agent.sync.AgentSync
 import id.cendoryx.agent.work.AgentScheduler
 
 /** Debug-only emulator seam. This receiver is not packaged in the release manifest. */
@@ -35,6 +36,15 @@ class DebugProvisionReceiver : BroadcastReceiver() {
                 AgentScheduler.syncNow(context, retryOnFailure = false)
                 Log.i(TAG, "debug sync requested")
             }
+            ACTION_SHIFT_LOGIN -> {
+                val employee = intent.getStringExtra(EXTRA_EMPLOYEE) ?: return
+                AgentSync.shiftLogin(context, employee)
+                Log.i(TAG, "debug shift login queued")
+            }
+            ACTION_SHIFT_LOGOUT -> {
+                AgentSync.shiftLogout(context)
+                Log.i(TAG, "debug shift logout queued")
+            }
             ACTION_FORCE_RENEW -> {
                 // Debug-only: prove the rekey path on demand (the certificate is nowhere near
                 // expiry; only the debug build carries this receiver).
@@ -47,7 +57,9 @@ class DebugProvisionReceiver : BroadcastReceiver() {
                 AgentStore(context).apply {
                     saveState(AgentStateMachine.Initial)
                     clearEnrollmentToken()
+                    clearActiveShift()
                 }
+                AgentSync.clearOutbox(context)
                 Log.i(TAG, "debug agent state cleared; credential redacted")
             }
         }
@@ -57,10 +69,13 @@ class DebugProvisionReceiver : BroadcastReceiver() {
         const val ACTION_PROVISION = "id.cendoryx.agent.DEBUG_PROVISION"
         const val ACTION_SYNC = "id.cendoryx.agent.DEBUG_SYNC"
         const val ACTION_FORCE_RENEW = "id.cendoryx.agent.DEBUG_FORCE_RENEW"
+        const val ACTION_SHIFT_LOGIN = "id.cendoryx.agent.DEBUG_SHIFT_LOGIN"
+        const val ACTION_SHIFT_LOGOUT = "id.cendoryx.agent.DEBUG_SHIFT_LOGOUT"
         const val ACTION_RESET = "id.cendoryx.agent.DEBUG_RESET"
         const val EXTRA_SERVER = "server"
         const val EXTRA_TOKEN = "token"
         const val EXTRA_PINS = "server_spki_pins"
+        const val EXTRA_EMPLOYEE = "employee"
         private const val TAG = "CendoryxDebugProvision"
     }
 }

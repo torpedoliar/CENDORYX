@@ -111,7 +111,11 @@ func checkAttestationStatus(opts Options, chain []*x509.Certificate, what string
 		slog.Warn("attestation chain refused by the status list", "where", what, "error", err)
 		return false
 	}
-	slog.Warn("attestation chain appears revoked; continuing in warn mode", "where", what, "error", err)
+	if errors.Is(err, attestation.ErrStatusUnavailable) {
+		slog.Warn("attestation status list unavailable; continuing in warn mode", "where", what)
+	} else {
+		slog.Warn("attestation chain appears revoked; continuing in warn mode", "where", what, "error", err)
+	}
 	return true
 }
 
@@ -150,6 +154,14 @@ type deviceDTO struct {
 	CredentialNotAfter    *string         `json:"credential_not_after,omitempty"`
 	CredentialKeyLevel    *string         `json:"credential_key_level,omitempty"`
 	CredentialAttestation json.RawMessage `json:"credential_attestation,omitempty"`
+	// CurrentShift is the operator holding the device (ADR 0009 custody), nil when free.
+	CurrentShift *shiftDTO `json:"current_shift,omitempty"`
+}
+
+type shiftDTO struct {
+	EmployeeID string `json:"employee_id"`
+	Name       string `json:"name,omitempty"`
+	StartedAt  string `json:"started_at"`
 }
 
 type listDevicesResponse struct {
@@ -319,6 +331,13 @@ func toDeviceDTO(d store.Device) deviceDTO {
 	}
 	if len(d.CredentialAttestation) > 0 {
 		dto.CredentialAttestation = json.RawMessage(d.CredentialAttestation)
+	}
+	if d.CurrentShift != nil {
+		dto.CurrentShift = &shiftDTO{
+			EmployeeID: d.CurrentShift.OperatorEmployeeID,
+			Name:       d.CurrentShift.OperatorName,
+			StartedAt:  d.CurrentShift.StartedAt.UTC().Format(time.RFC3339),
+		}
 	}
 	return dto
 }

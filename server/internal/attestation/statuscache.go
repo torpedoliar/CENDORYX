@@ -3,6 +3,7 @@ package attestation
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -10,21 +11,23 @@ import (
 	"time"
 )
 
+// ErrStatusUnavailable reports that enforce mode has no successfully loaded status list.
+var ErrStatusUnavailable = errors.New("attestation status list is unavailable")
+
 // StatusCache holds the current attestation status list and lets a background refresher
-// swap it without blocking verification (ADR 0032 §1, ADR 0045). A cache without a list
-// checks nothing, which is the pre-existing behaviour when the feature is off.
+// swap it without blocking verification (ADR 0032 §1, ADR 0045).
 type StatusCache struct {
 	cur atomic.Pointer[RevocationList]
 }
 
-// NewStatusCache wraps an initial list (nil is fine: checks pass until a refresh lands).
+// NewStatusCache wraps an initial list (nil is fine until a refresh lands).
 func NewStatusCache(list *RevocationList) *StatusCache {
 	c := &StatusCache{}
 	c.Replace(list)
 	return c
 }
 
-// Replace swaps the current list; a nil list turns checking off until the next refresh.
+// Replace swaps the current list; a nil list marks the status source unavailable.
 func (c *StatusCache) Replace(list *RevocationList) {
 	if c == nil {
 		return
@@ -40,9 +43,17 @@ func (c *StatusCache) Current() *RevocationList {
 	return c.cur.Load()
 }
 
-// Check is the nil-safe verification hook: no cache or no list means "nothing known bad".
+// Check is the nil-safe verification hook. An unavailable list is not proof that a key is
+// healthy; handlers decide whether that means refuse (enforce) or allow (warn).
 func (c *StatusCache) Check(chain []*x509.Certificate) error {
-	return c.Current().Check(chain)
+	if c == nil {
+		return nil // A nil cache means the feature was not configured.
+	}
+	list := c.Current()
+	if list == nil {
+		return ErrStatusUnavailable
+	}
+	return list.Check(chain)
 }
 
 // StartStatusRefresher fetches the published status list immediately and then every
@@ -60,6 +71,7 @@ func StartStatusRefresher(ctx context.Context, url string, interval time.Duratio
 	refresh := func() {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
+			slog.Warn("attestation status refresh failed; keeping the previous list", "error", err)
 			return
 		}
 		resp, err := client.Do(req)
