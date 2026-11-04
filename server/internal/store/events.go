@@ -262,17 +262,21 @@ func processShiftEvent(ctx context.Context, tx pgx.Tx, tenantID, deviceID string
 
 // UploadEvents stores a batch in order. The per-event dispositions follow agent-v1 §8:
 // ACCEPTED / DUPLICATE (safe to drop) / REJECTED (drop, log) / RETRY (keep, resend).
-func (p *PG) UploadEvents(ctx context.Context, tenantID, deviceID string, events []AgentEvent, now time.Time) ([]EventResult, error) {
+// The second return value is the device's event-sequence watermark after the batch; the
+// upload response carries it so an agent whose local counter fell behind (identity kept,
+// counter reset) can renumber its unseen events past it (agent-v1 §8 recovery).
+func (p *PG) UploadEvents(ctx context.Context, tenantID, deviceID string, events []AgentEvent, now time.Time) ([]EventResult, int64, error) {
 	if !ids.IsUUID(tenantID) {
-		return nil, ErrInvalidTenant
+		return nil, 0, ErrInvalidTenant
 	}
 	if !ids.IsUUID(deviceID) {
-		return nil, ErrDeviceNotFound
+		return nil, 0, ErrDeviceNotFound
 	}
 	if len(events) > maxEventBatch {
-		return nil, ErrEventBatchTooLarge
+		return nil, 0, ErrEventBatchTooLarge
 	}
 	results := make([]EventResult, 0, len(events))
+	watermark := int64(0)
 	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
 		// Serialize concurrent uploads of one device on its event_seq row. The watermark
 		// starts at -1 (migration 0018) because sequence 0 is a valid first event.
@@ -382,12 +386,13 @@ func (p *PG) UploadEvents(ctx context.Context, tenantID, deviceID string, events
 			lastSeq, ids.Normalize(deviceID)); err != nil {
 			return fmt.Errorf("advance event_seq: %w", err)
 		}
+		watermark = lastSeq
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return results, nil
+	return results, watermark, nil
 }
 
 // AppInfo is one installed package as the agent reports it.

@@ -315,9 +315,19 @@ object AgentSync {
             val batch = pending.subList(index, minOf(index + 100, pending.size))
             when (val res = api.uploadEvents(credential, batch)) {
                 is AgentResponse.Success -> {
-                    val done = res.value.filter { it.isRemovable() }.map { it.clientEventId }.toSet()
+                    val reply = res.value
+                    val done = reply.dispositions.filter { it.isRemovable() }.map { it.clientEventId }.toSet()
                     outbox.removeAcked(done)
-                    if (res.value.any { !it.isRemovable() }) return
+                    if (reply.dispositions.any { !it.isRemovable() }) {
+                        // The only recoverable refusal here is a stale sequence: the device
+                        // kept its identity but its counter fell behind, so the server
+                        // answers out_of_order forever. Renumber the unseen events past the
+                        // watermark (no-op when nothing is stale) and end the pass — the
+                        // snapshot in hand is stale; the next sync uploads fresh numbers
+                        // (agent-v1 §8).
+                        outbox.renumberAfter(reply.watermark)
+                        return
+                    }
                     index += batch.size
                 }
                 is AgentResponse.Unauthorized -> {

@@ -102,40 +102,52 @@ func TestSignalAndEventPipeline(t *testing.T) {
 			Payload: json.RawMessage(payload), OccurredAt: now}
 	}
 	first := event("11111111-1111-4111-8111-111111111111", 1, "policy_applied", `{"version":2,"state":"applied"}`)
-	results, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{first}, now)
+	results, _, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{first}, now)
 	if err != nil || len(results) != 1 || results[0].Disposition != EventAccepted {
 		t.Fatalf("first upload: %+v err=%v", results, err)
 	}
-	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{first}, now)
+	results, _, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{first}, now)
 	if err != nil || results[0].Disposition != EventDuplicate {
 		t.Fatalf("replay: %+v err=%v", results, err)
 	}
 	stale := event("22222222-2222-4222-8222-222222222222", 1, "agent_lifecycle", `{"event":"rekeyed"}`)
-	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{stale}, now)
+	results, responseWatermark, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{stale}, now)
 	if err != nil || results[0].Disposition != EventRetry || results[0].Reason != "out_of_order" {
 		t.Fatalf("out of order: %+v err=%v", results, err)
 	}
+	// The response carries the watermark (highest accepted sequence) so the agent can
+	// renumber its unseen events past it instead of retrying out_of_order forever.
+	if responseWatermark != 1 {
+		t.Fatalf("out-of-order response watermark=%d, want 1", responseWatermark)
+	}
+	// The recovery the agent performs after renumbering: the next unseen event lands at
+	// watermark+1 and is accepted, keeping the same device identity.
+	renumbered := event("2b222222-2222-4222-8222-222222222222", 2, "agent_lifecycle", `{"event":"rekeyed"}`)
+	results, responseWatermark, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{renumbered}, now)
+	if err != nil || results[0].Disposition != EventAccepted || responseWatermark != 2 {
+		t.Fatalf("renumbered upload: %+v watermark=%d err=%v", results, responseWatermark, err)
+	}
 	bad := event("33333333-3333-4333-8333-333333333333", 5, "unknown_kind", `{}`)
-	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{bad}, now)
+	results, _, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{bad}, now)
 	if err != nil || results[0].Disposition != EventRejected {
 		t.Fatalf("unknown kind: %+v err=%v", results, err)
 	}
 	// The lifecycle name set is closed: agent-chosen text must not land in jsonb.
 	unknownLifecycle := event("55555555-5555-4555-8555-555555555555", 6, "agent_lifecycle", `{"event":"whatever"}`)
-	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{unknownLifecycle}, now)
+	results, _, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{unknownLifecycle}, now)
 	if err != nil || results[0].Disposition != EventRejected {
 		t.Fatalf("unknown lifecycle: %+v err=%v", results, err)
 	}
 	// Oversized payloads and far-future clocks are refused, never stored.
 	big := event("66666666-6666-4666-8666-666666666666", 6, "policy_applied",
 		`{"version":1,"state":"applied","pad":"`+strings.Repeat("x", maxEventPayload)+`"}`)
-	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{big}, now)
+	results, _, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{big}, now)
 	if err != nil || results[0].Disposition != EventRejected {
 		t.Fatalf("oversize payload: %+v err=%v", results, err)
 	}
 	future := event("77777777-7777-4777-8777-777777777777", 6, "agent_lifecycle", `{"event":"started"}`)
 	future.OccurredAt = now.Add(48 * time.Hour)
-	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{future}, now)
+	results, _, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{future}, now)
 	if err != nil || results[0].Disposition != EventRejected {
 		t.Fatalf("future occurred_at: %+v err=%v", results, err)
 	}
@@ -143,7 +155,7 @@ func TestSignalAndEventPipeline(t *testing.T) {
 	// warehouse devices run wrong clocks and must not lose telemetry.
 	skewed := event("99999999-9999-4999-8999-999999999999", 6, "agent_lifecycle", `{"event":"started"}`)
 	skewed.OccurredAt = now.Add(2 * time.Hour)
-	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{skewed}, now)
+	results, _, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{skewed}, now)
 	if err != nil || results[0].Disposition != EventAccepted {
 		t.Fatalf("skewed occurred_at: %+v err=%v", results, err)
 	}
@@ -157,7 +169,7 @@ func TestSignalAndEventPipeline(t *testing.T) {
 	}
 	// A policy_applied with extra keys is normalised, not stored raw.
 	extra := event("88888888-8888-4888-8888-888888888888", 7, "policy_applied", `{"version":3,"state":"applied","note":"free text"}`)
-	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{extra}, now)
+	results, _, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{extra}, now)
 	if err != nil || results[0].Disposition != EventAccepted {
 		t.Fatalf("extra keys: %+v err=%v", results, err)
 	}
@@ -175,7 +187,7 @@ func TestSignalAndEventPipeline(t *testing.T) {
 		t.Fatalf("payload not normalised: %s", normalizedRaw)
 	}
 	lifecycle := event("44444444-4444-4444-8444-444444444444", 8, "agent_lifecycle", `{"event":"outbox_overflow","count":12}`)
-	results, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{lifecycle}, now)
+	results, _, err = pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{lifecycle}, now)
 	if err != nil || results[0].Disposition != EventAccepted {
 		t.Fatalf("lifecycle: %+v err=%v", results, err)
 	}
@@ -200,7 +212,7 @@ func TestSignalAndEventPipeline(t *testing.T) {
 	if watermark != 8 {
 		t.Fatalf("watermark=%d", watermark)
 	}
-	if _, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, make([]AgentEvent, 101), now); !errors.Is(err, ErrEventBatchTooLarge) {
+	if _, _, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, make([]AgentEvent, 101), now); !errors.Is(err, ErrEventBatchTooLarge) {
 		t.Fatalf("oversize batch err=%v", err)
 	}
 }
@@ -341,7 +353,7 @@ func TestReenrollResetsTheEventWatermark(t *testing.T) {
 		return AgentEvent{ClientEventID: id, Kind: "agent_lifecycle", Sequence: seq,
 			Payload: json.RawMessage(`{"event":"started"}`), OccurredAt: now}
 	}
-	if _, err := pApp.UploadEvents(ctx, tenantA, first.DeviceID, []AgentEvent{ev(5, "12121212-1212-4212-8212-121212121212")}, now); err != nil {
+	if _, _, err := pApp.UploadEvents(ctx, tenantA, first.DeviceID, []AgentEvent{ev(5, "12121212-1212-4212-8212-121212121212")}, now); err != nil {
 		t.Fatalf("upload: %v", err)
 	}
 	// Re-enroll with the SAME token: a rotation of the same device row.
@@ -356,7 +368,7 @@ func TestReenrollResetsTheEventWatermark(t *testing.T) {
 		t.Fatalf("re-enroll must reset the event watermark to the -1 sentinel; got %d", watermarkAfter)
 	}
 	// A reinstalled agent starts its sequence at 0 again; it must be accepted.
-	results, err := pApp.UploadEvents(ctx, tenantA, first.DeviceID, []AgentEvent{ev(0, "13131313-1313-4313-8313-131313131313")}, now.Add(2*time.Minute))
+	results, _, err := pApp.UploadEvents(ctx, tenantA, first.DeviceID, []AgentEvent{ev(0, "13131313-1313-4313-8313-131313131313")}, now.Add(2*time.Minute))
 	if err != nil || results[0].Disposition != EventAccepted {
 		t.Fatalf("post-reinstall sequence: %+v err=%v", results, err)
 	}
@@ -498,10 +510,10 @@ func TestSweepEventsRetention(t *testing.T) {
 		return AgentEvent{ClientEventID: id, Kind: "agent_lifecycle", Sequence: seq,
 			Payload: json.RawMessage(`{"event":"started"}`), OccurredAt: now}
 	}
-	if _, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{ev(0, "aaaa1111-1111-4111-8111-111111111111")}, now); err != nil {
+	if _, _, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{ev(0, "aaaa1111-1111-4111-8111-111111111111")}, now); err != nil {
 		t.Fatalf("upload old: %v", err)
 	}
-	if _, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{ev(1, "bbbb2222-2222-4222-8222-222222222222")}, now); err != nil {
+	if _, _, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{ev(1, "bbbb2222-2222-4222-8222-222222222222")}, now); err != nil {
 		t.Fatalf("upload fresh: %v", err)
 	}
 	// Backdate one row past the window (created_at is the sweep key).
@@ -793,7 +805,7 @@ func TestShiftEvents(t *testing.T) {
 	// session (the timestamp is clamped to server time, not dropped).
 	skewedLogin := ev("shift_login", 0, loginID, `{"operator":"`+employee+`"}`)
 	skewedLogin.OccurredAt = now.Add(2 * time.Hour)
-	results, err := pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{skewedLogin}, now)
+	results, _, err := pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{skewedLogin}, now)
 	if err != nil || results[0].Disposition != EventAccepted {
 		t.Fatalf("skewed login: %+v err=%v", results, err)
 	}
@@ -812,7 +824,7 @@ func TestShiftEvents(t *testing.T) {
 	}
 
 	// The same operator logging in on the other device replaces the first session.
-	if _, err := pApp.UploadEvents(ctx, tenantA, devB.DeviceID, []AgentEvent{
+	if _, _, err := pApp.UploadEvents(ctx, tenantA, devB.DeviceID, []AgentEvent{
 		ev("shift_login", 0, "aaaa0000-0000-4000-8000-000000000003", `{"operator":"`+employee+`"}`),
 	}, now.Add(3*time.Hour)); err != nil {
 		t.Fatalf("login B: %v", err)
@@ -826,12 +838,12 @@ func TestShiftEvents(t *testing.T) {
 	}
 
 	// Logout closes the session and a replay is harmless.
-	if _, err := pApp.UploadEvents(ctx, tenantA, devB.DeviceID, []AgentEvent{
+	if _, _, err := pApp.UploadEvents(ctx, tenantA, devB.DeviceID, []AgentEvent{
 		ev("shift_logout", 1, logoutID, `{"session_client_event_id":"aaaa0000-0000-4000-8000-000000000003"}`),
 	}, now.Add(2*time.Minute)); err != nil {
 		t.Fatalf("logout: %v", err)
 	}
-	if _, err := pApp.UploadEvents(ctx, tenantA, devB.DeviceID, []AgentEvent{
+	if _, _, err := pApp.UploadEvents(ctx, tenantA, devB.DeviceID, []AgentEvent{
 		ev("shift_logout", 1, logoutID, `{"session_client_event_id":"aaaa0000-0000-4000-8000-000000000003"}`),
 	}, now.Add(3*time.Minute)); err != nil {
 		t.Fatalf("logout replay: %v", err)
@@ -845,7 +857,7 @@ func TestShiftEvents(t *testing.T) {
 	}
 
 	// An unknown employee is refused AND raises an alert (ADR 0009).
-	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{
+	results, _, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{
 		ev("shift_login", 1, "aaaa0000-0000-4000-8000-000000000004", `{"operator":"NO-SUCH-EMP"}`),
 	}, now.Add(4*time.Minute))
 	if err != nil || results[0].Disposition != EventRejected || results[0].Reason != "unknown_operator" {
@@ -880,7 +892,7 @@ func TestShiftEvents(t *testing.T) {
 		t.Fatalf("rejected login watermark=%d, want 1", watermark)
 	}
 	// Replay preserves the original rejection rather than degrading to DUPLICATE.
-	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{
+	results, _, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{
 		ev("shift_login", 1, "aaaa0000-0000-4000-8000-000000000004", `{"operator":"NO-SUCH-EMP"}`),
 	}, now.Add(5*time.Minute))
 	if err != nil || results[0].Disposition != EventRejected || results[0].Reason != "unknown_operator" {
@@ -893,14 +905,14 @@ func TestShiftEvents(t *testing.T) {
 		t.Fatalf("rejected login replay raised operator.unknown alerts=%d, want 1", alerts)
 	}
 	// The rejected login still consumed its sequence, so the next valid event advances.
-	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{
+	results, _, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{
 		ev("agent_lifecycle", 2, "aaaa0000-0000-4000-8000-000000000005", `{"event":"started"}`),
 	}, now.Add(6*time.Minute))
 	if err != nil || results[0].Disposition != EventAccepted {
 		t.Fatalf("next sequence after rejection: %+v err=%v", results, err)
 	}
 	// A logout for a rejected login must be accepted as a harmless no-op, not wedge forever.
-	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{
+	results, _, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{
 		ev("shift_logout", 3, "aaaa0000-0000-4000-8000-000000000006", `{"session_client_event_id":"aaaa0000-0000-4000-8000-000000000004"}`),
 	}, now.Add(7*time.Minute))
 	if err != nil || results[0].Disposition != EventAccepted {
@@ -914,14 +926,14 @@ func TestShiftEvents(t *testing.T) {
 	}
 	activeOther := ev("shift_login", 4, "aaaa0000-0000-4000-8000-000000000007", `{"operator":"`+otherEmployee+`"}`)
 	activeOther.OccurredAt = now.Add(time.Minute)
-	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{activeOther}, now.Add(8*time.Minute))
+	results, _, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{activeOther}, now.Add(8*time.Minute))
 	if err != nil || results[0].Disposition != EventAccepted {
 		t.Fatalf("other active login: %+v err=%v", results, err)
 	}
 	activeLogin := ev("shift_login", 5, "aaaa0000-0000-4000-8000-000000000008", `{"operator":"`+employee+`"}`)
 	activeLogin.OccurredAt = now.Add(time.Minute)
 	activeLogin.Sequence = 6
-	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{activeLogin}, now.Add(8*time.Minute))
+	results, _, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{activeLogin}, now.Add(8*time.Minute))
 	if err != nil || results[0].Disposition != EventAccepted {
 		t.Fatalf("active login for stale test: %+v err=%v", results, err)
 	}
@@ -931,7 +943,7 @@ func TestShiftEvents(t *testing.T) {
 	// The delayed login is now stale relative to the active session and must be a no-op receipt.
 	late := ev("shift_login", 7, "aaaa0000-0000-4000-8000-00000000000b", `{"operator":"`+employee+`"}`)
 	late.OccurredAt = now.Add(-time.Hour)
-	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{late}, now.Add(8*time.Minute))
+	results, _, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{late}, now.Add(8*time.Minute))
 	if err != nil || results[0].Disposition != EventAccepted {
 		t.Fatalf("stale offline login: %+v err=%v", results, err)
 	}
@@ -944,7 +956,7 @@ func TestShiftEvents(t *testing.T) {
 	// Late custody upload is accepted beyond the telemetry 31-day bound.
 	old := ev("shift_login", 8, "aaaa0000-0000-4000-8000-00000000000c", `{"operator":"`+employee+`"}`)
 	old.OccurredAt = now.Add(-60 * 24 * time.Hour)
-	results, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{old}, now.Add(9*time.Minute))
+	results, _, err = pApp.UploadEvents(ctx, tenantA, devA.DeviceID, []AgentEvent{old}, now.Add(9*time.Minute))
 	if err != nil || results[0].Disposition != EventAccepted {
 		t.Fatalf("late custody login: %+v err=%v", results, err)
 	}
@@ -972,7 +984,7 @@ func TestShiftEvents(t *testing.T) {
 	}
 	devC := mkModeDevice()
 	recordDevice(devC)
-	results, err = pApp.UploadEvents(ctx, tenantA, devC.DeviceID, []AgentEvent{
+	results, _, err = pApp.UploadEvents(ctx, tenantA, devC.DeviceID, []AgentEvent{
 		ev("shift_login", 0, "aaaa0000-0000-4000-8000-00000000000a", `{"operator":"`+employee+`"}`),
 	}, now.Add(10*time.Minute))
 	if err != nil || results[0].Disposition != EventRejected || results[0].Reason != "unknown_operator" {

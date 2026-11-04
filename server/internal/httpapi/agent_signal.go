@@ -102,6 +102,11 @@ type eventResult struct {
 
 type eventsResponse struct {
 	Results []eventResult `json:"results"`
+	// Watermark is the device's highest accepted event sequence after this batch. An
+	// agent whose local sequence counter fell behind renumbers its still-unseen events
+	// past it (keeping client_event_id and order) instead of retrying out_of_order
+	// forever (agent-v1 §8).
+	Watermark int64 `json:"watermark"`
 }
 
 // handleAgentUploadEvents validates the batch envelope and hands the rest to the store,
@@ -137,7 +142,7 @@ func handleAgentUploadEvents(w http.ResponseWriter, r *http.Request, opts Option
 			Payload: we.Payload, OccurredAt: occurred,
 		})
 	}
-	results, err := opts.Agent.UploadEvents(r.Context(), dev.TenantID, dev.DeviceID, events, opts.Now())
+	results, watermark, err := opts.Agent.UploadEvents(r.Context(), dev.TenantID, dev.DeviceID, events, opts.Now())
 	if err != nil {
 		if errors.Is(err, store.ErrEventBatchTooLarge) {
 			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "batch too large"})
@@ -151,7 +156,7 @@ func handleAgentUploadEvents(w http.ResponseWriter, r *http.Request, opts Option
 		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "upload failed"})
 		return
 	}
-	out := eventsResponse{Results: make([]eventResult, 0, len(results))}
+	out := eventsResponse{Results: make([]eventResult, 0, len(results)), Watermark: watermark}
 	for _, res := range results {
 		out.Results = append(out.Results, eventResult{ClientEventID: res.ClientEventID, Disposition: res.Disposition, Reason: res.Reason})
 	}

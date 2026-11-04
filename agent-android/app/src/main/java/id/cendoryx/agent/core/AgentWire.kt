@@ -215,7 +215,7 @@ object AgentWire {
         )
     }
 
-    fun interpretUpload(response: HttpResponse): AgentResponse<List<EventDisposition>> = when (response.status) {
+    fun interpretUpload(response: HttpResponse): AgentResponse<UploadReply> = when (response.status) {
         in 200..299 -> {
             val obj = try {
                 Json.parseObject(response.body)
@@ -234,7 +234,12 @@ object AgentWire {
                     ),
                 )
             }
-            AgentResponse.Success(out)
+            // The watermark is the server's highest accepted sequence (agent-v1 §8). An
+            // absent field (older server) reads as -1: never renumber on it.
+            val watermark = (obj["watermark"] as? Long)
+                ?: (obj["watermark"] as? Int)?.toLong()
+                ?: -1L
+            AgentResponse.Success(UploadReply(dispositions = out, watermark = watermark))
         }
         401, 403, 404, 410 -> AgentResponse.Unauthorized(response.status)
         408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)

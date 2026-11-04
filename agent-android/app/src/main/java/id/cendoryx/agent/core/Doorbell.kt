@@ -55,6 +55,13 @@ data class EventDisposition(val clientEventId: String, val disposition: String, 
     fun isRemovable(): Boolean = disposition == "ACCEPTED" || disposition == "DUPLICATE" || disposition == "REJECTED"
 }
 
+/**
+ * The upload answer: per-event dispositions plus the server's event-sequence watermark
+ * (the highest sequence it has accepted for this device, agent-v1 §8). A watermark of -1
+ * means the server did not say (older server) and the agent must not renumber.
+ */
+data class UploadReply(val dispositions: List<EventDisposition>, val watermark: Long)
+
 /** One queued event; [sequence] is a per-device persistent monotonic counter. */
 data class OutboxEvent(
     val clientEventId: String,
@@ -158,6 +165,30 @@ class EventOutbox(
         synchronized(lock) {
             if (file.exists()) writeAll(emptyList())
             if (sequenceFile.exists() && !sequenceFile.delete()) throw IOException("outbox sequence reset failed")
+        }
+    }
+
+    /**
+     * Recovers when the server's watermark is ahead of queued sequences (agent-v1 §8):
+     * the device kept its identity but its local counter fell behind (e.g. re-provisioned
+     * on the same device row), so the server refuses every unseen event as out_of_order
+     * forever. Events the server already answered for are gone by now (removeAcked runs
+     * first); the rest keep their client_event_id (idempotency) and relative order, and
+     * are renumbered contiguously past the watermark — including the ones already above
+     * it, so no duplicate sequence can appear. A negative watermark (server did not say)
+     * is a no-op, and the persistent counter is moved past the new numbers.
+     */
+    fun renumberAfter(watermark: Long): Boolean {
+        if (watermark < 0) return false
+        synchronized(lock) {
+            val all = readAll()
+            // Nothing at or below the watermark: the queue is already past it.
+            if (all.none { it.sequence <= watermark }) return false
+            var next = watermark + 1
+            val renumbered = all.map { it.copy(sequence = next++) }
+            writeAll(renumbered)
+            writeLastSequence(next - 1)
+            return true
         }
     }
 

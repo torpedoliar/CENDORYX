@@ -98,12 +98,12 @@ func (f *fakeAgent) AcknowledgeCommand(_ context.Context, _, _, id, _, _ string,
 func (f *fakeAgent) SignalReasons(_ context.Context, _, _ string, cur store.Cursor) ([]string, store.Cursor, error) {
 	return []string{}, store.Cursor{SignalSeq: 7, PolicyVersion: 1, GroupID: "grp"}, nil
 }
-func (f *fakeAgent) UploadEvents(_ context.Context, _, _ string, events []store.AgentEvent, _ time.Time) ([]store.EventResult, error) {
+func (f *fakeAgent) UploadEvents(_ context.Context, _, _ string, events []store.AgentEvent, _ time.Time) ([]store.EventResult, int64, error) {
 	out := make([]store.EventResult, 0, len(events))
 	for _, e := range events {
 		out = append(out, store.EventResult{ClientEventID: e.ClientEventID, Disposition: store.EventAccepted})
 	}
-	return out, nil
+	return out, 0, nil
 }
 func (f *fakeAgent) ReplaceApps(_ context.Context, _, _ string, apps []store.AppInfo, _ time.Time) (int, error) {
 	f.apps = apps

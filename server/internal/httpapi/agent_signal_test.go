@@ -22,6 +22,7 @@ type signalFake struct {
 	calls     int
 	uploadErr error
 	uploaded  []store.AgentEvent
+	watermark int64
 }
 
 func (f *signalFake) SignalReasons(_ context.Context, _, _ string, cur store.Cursor) ([]string, store.Cursor, error) {
@@ -36,16 +37,16 @@ func (f *signalFake) SignalReasons(_ context.Context, _, _ string, cur store.Cur
 	return reasons, next, nil
 }
 
-func (f *signalFake) UploadEvents(_ context.Context, _, _ string, events []store.AgentEvent, _ time.Time) ([]store.EventResult, error) {
+func (f *signalFake) UploadEvents(_ context.Context, _, _ string, events []store.AgentEvent, _ time.Time) ([]store.EventResult, int64, error) {
 	if f.uploadErr != nil {
-		return nil, f.uploadErr
+		return nil, 0, f.uploadErr
 	}
 	f.uploaded = append(f.uploaded, events...)
 	out := make([]store.EventResult, 0, len(events))
 	for _, e := range events {
 		out = append(out, store.EventResult{ClientEventID: e.ClientEventID, Disposition: store.EventAccepted})
 	}
-	return out, nil
+	return out, f.watermark, nil
 }
 
 func signalHandler(t *testing.T, ag *signalFake) http.Handler {
@@ -194,6 +195,26 @@ func TestAgentUploadEventsPassesStoreResultsThrough(t *testing.T) {
 	}
 	if !strings.Contains(rr.Body.String(), "ACCEPTED") {
 		t.Fatalf("body=%s", rr.Body.String())
+	}
+}
+
+// The upload response carries the device's event-sequence watermark so an agent whose
+// counter fell behind can renumber its unseen events (agent-v1 §8 recovery).
+func TestAgentUploadEventsCarriesTheWatermark(t *testing.T) {
+	ag := &signalFake{}
+	ag.watermark = 7
+	body := `{"events":[{"client_event_id":"11111111-1111-1111-1111-111111111111","kind":"policy_applied","sequence":4,` +
+		`"occurred_at":"2026-11-04T01:00:00Z","payload":{"version":3,"state":"applied"}}]}`
+	rr := eventsPost(signalHandler(t, ag), body, "raw-token")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	var out eventsResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Watermark != 7 {
+		t.Fatalf("watermark=%d, want 7", out.Watermark)
 	}
 }
 

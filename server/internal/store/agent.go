@@ -53,7 +53,10 @@ type AgentStore interface {
 	ClaimCommands(ctx context.Context, tenantID, deviceID string, limit int, now time.Time) ([]AgentCommand, error)
 	AcknowledgeCommand(ctx context.Context, tenantID, deviceID, commandID, result, reason string, now time.Time) (AgentCommand, error)
 	SignalReasons(ctx context.Context, tenantID, deviceID string, cur Cursor) ([]string, Cursor, error)
-	UploadEvents(ctx context.Context, tenantID, deviceID string, events []AgentEvent, now time.Time) ([]EventResult, error)
+	// UploadEvents lands one batch and returns, besides the per-event dispositions, the
+	// device's event-sequence watermark AFTER the batch (the highest accepted sequence).
+	// The agent renumbers unseen events past it instead of retrying out_of_order forever.
+	UploadEvents(ctx context.Context, tenantID, deviceID string, events []AgentEvent, now time.Time) ([]EventResult, int64, error)
 	// ReplaceApps stores the device's application inventory snapshot (roadmap Fase 1);
 	// ListApps reads it back for the dashboard.
 	ReplaceApps(ctx context.Context, tenantID, deviceID string, apps []AppInfo, now time.Time) (int, error)

@@ -1,6 +1,7 @@
 package id.cendoryx.agent.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -236,11 +237,55 @@ class DoorbellTest {
         assertTrue(req.body.contains("\"occurred_at\""))
         val res = AgentWire.interpretUpload(
             HttpResponse(200, """{"results":[{"client_event_id":"${a.clientEventId}","disposition":"ACCEPTED"},
-                {"client_event_id":"${b.clientEventId}","disposition":"DUPLICATE"}]}""".replace("\n", "")),
+                {"client_event_id":"${b.clientEventId}","disposition":"DUPLICATE"}],"watermark":41}""".replace("\n", "")),
         )
-        val list = (res as AgentResponse.Success).value
-        assertEquals(listOf("ACCEPTED", "DUPLICATE"), list.map { it.disposition })
-        assertTrue(list.all { it.isRemovable() })
+        val reply = (res as AgentResponse.Success).value
+        assertEquals(listOf("ACCEPTED", "DUPLICATE"), reply.dispositions.map { it.disposition })
+        assertTrue(reply.dispositions.all { it.isRemovable() })
+        assertEquals(41L, reply.watermark)
+        // A server without the watermark field reads as -1: never renumber on it.
+        val legacy = AgentWire.interpretUpload(
+            HttpResponse(200, """{"results":[{"client_event_id":"${a.clientEventId}","disposition":"ACCEPTED"}]}"""),
+        )
+        assertEquals(-1L, (legacy as AgentResponse.Success).value.watermark)
         assertTrue(AgentWire.interpretUpload(HttpResponse(500, "{}")) is AgentResponse.Retryable)
+    }
+
+    // ---- watermark recovery (agent-v1 §8) ----------------------------------------------
+
+    @Test fun renumberAfterMovesUnseenEventsPastTheWatermarkKeepingIdsAndOrder() {
+        val box = outbox()
+        val now = System.currentTimeMillis()
+        val seen = box.append("agent_lifecycle", mapOf("event" to "started"), now)
+        val login = box.append(ShiftEvents.LOGIN, mapOf("operator" to "E-1042"), now + 1)
+        val logout = box.append(ShiftEvents.LOGOUT, mapOf("session_client_event_id" to "11111111-1111-4111-8111-111111111111"), now + 2)
+        // The server answered for the first event; the rest were never seen (identity kept,
+        // counter reset) and the watermark sits at 2 — ahead of the login's sequence 1.
+        box.removeAcked(setOf(seen.clientEventId))
+        assertTrue(box.renumberAfter(2L))
+        val after = box.snapshot()
+        assertEquals(listOf(login.clientEventId, logout.clientEventId), after.map { it.clientEventId })
+        assertEquals(listOf(3L, 4L), after.map { it.sequence })
+        // The counter moved too: the next append must not reuse a renumbered value.
+        val nextSeq = box.append("agent_lifecycle", mapOf("event" to "started"), now + 3).sequence
+        assertEquals(5L, nextSeq)
+    }
+
+    @Test fun renumberAfterWithoutStaleSequencesOrNegativeWatermarkIsANoOp() {
+        val box = outbox()
+        val now = System.currentTimeMillis()
+        box.append("agent_lifecycle", mapOf("event" to "started"), now)
+        box.append("agent_lifecycle", mapOf("event" to "rekeyed"), now + 1)
+        box.append("agent_lifecycle", mapOf("event" to "started"), now + 2)
+        box.removeAcked(box.snapshot().take(2).map { it.clientEventId }.toSet())
+        // Queue now starts at sequence 2: a watermark the queue is already past — and a
+        // legacy -1 — must leave every sequence untouched.
+        val before = box.snapshot()
+        assertFalse(box.renumberAfter(-1L))
+        assertFalse(box.renumberAfter(0L))
+        assertEquals(before.map { it.sequence }, box.snapshot().map { it.sequence })
+        // But a watermark at or above the queue's lowest sequence renumbers it.
+        assertTrue(box.renumberAfter(2L))
+        assertEquals(listOf(3L), box.snapshot().map { it.sequence })
     }
 }

@@ -72,8 +72,8 @@ class HttpAgentApi(
     fun reportInventory(credential: String, apps: List<InstalledApp>): AgentResponse<Int> =
         call(AgentWire.inventory(serverUrl, credential, apps, userAgent), AgentWire::interpretInventory)
 
-    /** Uploads one outbox batch; dispositions decide what the agent may forget. */
-    fun uploadEvents(credential: String, events: List<OutboxEvent>): AgentResponse<List<EventDisposition>> =
+    /** Uploads one outbox batch; dispositions decide what the agent may forget, the watermark drives recovery. */
+    fun uploadEvents(credential: String, events: List<OutboxEvent>): AgentResponse<UploadReply> =
         call(AgentWire.uploadEvents(serverUrl, credential, events, userAgent), AgentWire::interpretUpload)
 
     private fun <T> call(request: HttpRequest, interpret: (HttpResponse) -> AgentResponse<T>): AgentResponse<T> =
