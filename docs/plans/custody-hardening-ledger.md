@@ -22,7 +22,7 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 | 13 | Alert: sanitasi employee ID; dedup open 1 jam; i18n tipe alert | 3 | selesai (CI pending) | (Turn 13) | lihat Log turn 13 |
 | 14 | Perbaikan kecil (UUID logoutPayload, commit(), page token, 501 mati, dll.) | 3 | selesai (CI pending) | 630a6f6 | lihat Log turn 14 |
 | 15 | Test hardening (route gate, tenant isolasi, RBAC positif, clientEventId) | 3 | selesai (CI pending) | (Turn 15) | lihat Log turn 15 |
-| 16 | Wave 4: **16A Operator CRUD** + **16B Usage report API + CSV** (keduanya) | 4 | 16B selesai; **16A selesai (CI pending)** | 81dfa95 / (Turn 17) | lihat Log turn 16–17 |
+| 16 | Wave 4: **16A Operator CRUD** + **16B Usage report API + CSV** (keduanya) | 4 | **selesai** | 81dfa95 / 3b64f1c | lihat Log turn 16–17 |
 
 ## Temuan audit (P0/P1/P2/P3)
 
@@ -308,14 +308,15 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
   field tak dikenal 400), pemetaan error 404/409 (HTTP); CRUD penuh + baris audit +
   duplikat + FK in-use + isolasi tenant + probe pin_verifier 42501 (PG).
 - Verifikasi: gofmt/vet hijau, 9 paket ok, integration ok, web typecheck+build ok.
-- Status: **selesai** menunggu CI. Commit: (Turn 17).
+- Status: **selesai**. Commit: `3b64f1c` feat(operators); ledger `c4de414`; CI run `41915037512` success.
 
 ## Status akhir (2026-11-05) — diperbarui Turn 17
 
 - **Semua Wave 1–3 selesai** (task 1–15) dan **Wave 4 task 16B selesai** (usage report + CSV;
   16A tidak diambil — aturan maksimal dua, satu cukup untuk kriteria berhenti).
-- CI head `174f6f4`: run `41882238089` **success**; run berikutnya juga hijau hingga
-  Turn 16. Turn 17 (16A) menunggu run-nya.
+- CI: run `41882238089` (head `174f6f4`) **success**; run `41915037512` (head `c4de414`,
+  mencakup 16A) **success**. Baterai lokal di HEAD hijau penuh (server+integration,
+  Android, web).
 - Verifikasi lokal terakhir di HEAD: gofmt/vet bersih, 9 paket Go test ok, integration
   store+httpapi ok, Android testDebugUnitTest/assembleDebug/lintDebug exit 0, web
   typecheck+build ok.
