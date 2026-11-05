@@ -53,6 +53,28 @@ func main() {
 		setPassword(ctx, db, arg(2))
 	case "reset-totp":
 		resetTOTP(ctx, db, arg(2))
+	case "partner":
+		if len(os.Args) < 3 {
+			usage()
+		}
+		switch os.Args[2] {
+		case "create":
+			partnerCreate(ctx, db, os.Args[3:])
+		case "tenants":
+			partnerTenants(ctx, db, os.Args[3:])
+		default:
+			usage()
+		}
+	case "tenant":
+		if len(os.Args) < 3 {
+			usage()
+		}
+		switch os.Args[2] {
+		case "create":
+			tenantCreate(ctx, db, os.Args[3:])
+		default:
+			usage()
+		}
 	case "license":
 		if len(os.Args) < 3 {
 			usage()
