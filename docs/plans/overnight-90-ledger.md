@@ -45,8 +45,8 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 22 | Alert otomatis offline/baterai/storage | 0,5 | 1 | T4 | migrasi 0027; PG test + harness hijau (841ae63) |
 | 23 | OEMConfig Zebra (managed config dari server) | 0 | 0 | T15 | |
 | 24 | Staging StageNow (profil + runbook terbukti) | 0 | 0 | T15 | |
-| 25 | Lokasi GPS + riwayat | 0 | 0 | T10 | |
-| 26 | Geofence + alert | 0 | 0 | T10 | |
+| 25 | Lokasi GPS + riwayat | 0 | 0.5 | T10 | server+agent lengkap; bukti perangkat terblokir konsen lokasi emulator (dd57037) |
+| 26 | Geofence + alert | 0 | 0.5 | T10 | jalur server terbukti PG (UploadEvents→alert→resolve); bukti perangkat tertunda |
 | 27 | Remote view/control | 0 | 0 | T17 | |
 | 28 | File push | 0 | 0.5 | T9 | server+agent lengkap + tes; ack emulator belum terbukti (6f15496) |
 | 29 | Self-update agent | 0 | 1 | T8 | bukti emulator: version_code 2→3, DO tetap (3851529) |
@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 0,5 | T14 | event + notifikasi saja |
-| | **Total** | **17,5 (44%)** | **26,5 (66,25%)** | | |
+| | **Total** | **17,5 (44%)** | **27,5 (68,75%)** | | |
 
 ## 2. Urutan task
 
@@ -194,7 +194,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T7 | **selesai** | `5d4b34d` | kanal + uninstall E2E + **P0: install_app tak pernah bisa tersimpan — diperbaiki**; lihat Turn 7 |
 | T8 | **selesai** | `3851529` | self-update via jalur stabil; konfirmasi bukti versi; lihat Turn 8 |
 | T9 | **terblokir (parsial)** | `6f15496` | server+agent+tes hijau; ack E2E macet — lihat Turn 9 |
-| T10 | pending | | |
+| T10 | **terblokir (parsial)** | `dd57037` | pipeline lengkap + tes PG; bukti geo fix ditahan konsen lokasi emulator — lihat Turn 10 |
 | T11 | pending | | |
 | T12 | pending | | |
 | T13 | pending | | |
@@ -522,3 +522,27 @@ StageNow · T16 agent Windows · T17 remote view. Setiap satu butuh sesi fokus t
   berikutnya merah di job server → diperbaiki (`fakeAudit` mengikuti kontrak), baterai
   penuh diulang hijau, **CI success 5/5** (`42119068245`). Pelajaran dicatat: baterai
   penuh WAJIB berjalan sebelum push, bukan setelahnya.
+
+### Turn 10 — T10 Lokasi + geofence — parsial (server terbukti, perangkat terblokir)
+- Audit: CI T8/T9 hijau; koreksi mandiri: sisipan blok geofence salah cabang → struktural
+  diperbaiki; import device_alerts; constraint `device_event_kind_check` diperluas di
+  migrasi 0032 (ditemukan lewat PG test yang merah dulu — pola yang benar).
+- Task T10 — **server terbukti, perangkat terblokir** (`dd57037`):
+  - Rule `location {mode: on|off}` — absence = off (konservatif, ADR consent): server
+    validator + tes; agent mem-parse + Device Owner meng-grant/mencabut izin
+    fine-location miliknya sendiri dengan rule; penolakan platform = `failed`, tidak
+    pernah koleksi diam-diam tanpa gerbang.
+  - Agent: satu fix per pass (`requestSingleUpdate`, fallback last-known hanya bila < 1
+    jam) → outbox `location`; tanpa fix = tanpa event (kejujuran data).
+  - Server: kind `location` masuk whitelist; geofence dievaluasi DI DALAM transaksi
+    upload terhadap lingkaran site (migrasi 0032: site lat/lng/radius, lengkap-atau-kosong)
+    → alert `device.geofence` dedup + resolve saat kembali; site tanpa fence tidak pernah
+    raise.
+- Bukti: PG test membuktikan seluruh jalur server lewat UploadEvents sungguhan — di
+  dalam lingkaran tanpa alert, di luar raise, kembali resolve, site tanpa fence diam.
+  Baterai penuh hijau (server, agent JVM+lint).
+- **Blokir bukti perangkat**: DO grant sukses (rule `applied`), tetapi switch lokasi
+  master emulator menahan appops di `ignore` (fresh wipe-data; `settings put secure
+  location_mode 3` + `cmd location set-location-enabled` belum mengubahnya) → koleksi
+  tidak berjalan di perangkat. Reproduksi + langkah tercatat; bukan regresi kode.
+- Skor: 26,5 → **27,5/40 (68,75%)** (baris 25 → 0,5; baris 26 → 0,5).
