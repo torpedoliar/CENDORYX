@@ -313,3 +313,61 @@ func TestCommandRoutesAbsentWithoutStore(t *testing.T) {
 		t.Fatalf("status = %d, want 404 when no command store is wired", rr.Code)
 	}
 }
+
+// ADR 0015: install_app by package+channel resolves the newest release of that lane on
+// the server side, and uninstall_app carries exactly one package. Both need the catalog
+// wired; the fake records what the handler resolved.
+func TestDispatchInstallByChannelAndUninstall(t *testing.T) {
+	fs := &fakeAppStore{releases: []store.APKRelease{
+		{ID: "00000000-0000-0000-0000-0000000000a1", TenantID: "00000000-0000-0000-0000-000000000011",
+			Package: "com.wms.app", VersionCode: 7, SHA256: strings.Repeat("a", 64), SizeBytes: 1024, Channel: "stable"},
+		{ID: "00000000-0000-0000-0000-0000000000a2", TenantID: "00000000-0000-0000-0000-000000000011",
+			Package: "com.wms.app", VersionCode: 9, SHA256: strings.Repeat("b", 64), SizeBytes: 2048, Channel: "pilot"},
+	}}
+	fc := &fakeCommands{cmd: queuedCommand(), created: true}
+	secret, _ := auth.NewTOTPSecret()
+	fa := newFakeAuth(t, testPassword, secret, "owner")
+	fa.session = store.Session{AdminID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011",
+		Email: "owner@example.com", DisplayName: "Owner", Role: "admin", ExpiresAt: time.Now().Add(time.Hour)}
+	h := New(Options{Auth: fa, Devices: &fakeReader{}, Commands: fc, Apps: fs, AllowedOrigins: []string{"http://localhost:5173"}, Now: time.Now})
+	code, _ := auth.TOTPCode(secret, uint64(time.Now().Unix()/30))
+	cookies := loginReq(t, h, "owner@example.com", testPassword, code).Result().Cookies()
+
+	// Package+stable resolves the version-7 release, not the pilot build.
+	rr := doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), key: "k1",
+		body: `{"type":"install_app","package":"com.wms.app","channel":"stable"}`})
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("install by channel = %d body=%s", rr.Code, rr.Body.String())
+	}
+	if fc.gotInput.Release == nil || fc.gotInput.Release.VersionCode != 7 {
+		t.Fatalf("resolved release = %+v, want the stable v7", fc.gotInput.Release)
+	}
+
+	// Package+pilot resolves v9.
+	rr = doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), key: "k2",
+		body: `{"type":"install_app","package":"com.wms.app","channel":"pilot"` + `}`})
+	if rr.Code != http.StatusCreated || fc.gotInput.Release == nil || fc.gotInput.Release.VersionCode != 9 {
+		t.Fatalf("install by pilot channel = %d release=%+v", rr.Code, fc.gotInput.Release)
+	}
+
+	// An unknown package+channel is 404, not a 500 or a silent resolve.
+	rr = doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), key: "k3",
+		body: `{"type":"install_app","package":"com.absent","channel":"stable"}`})
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("unknown package = %d, want 404", rr.Code)
+	}
+
+	// uninstall_app carries one package through to the store input.
+	rr = doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), key: "k4",
+		body: `{"type":"uninstall_app","package":"com.old.app"}`})
+	if rr.Code != http.StatusCreated || fc.gotInput.Package != "com.old.app" {
+		t.Fatalf("uninstall = %d input=%+v", rr.Code, fc.gotInput)
+	}
+
+	// uninstall_app without a package is 400.
+	rr = doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), key: "k5",
+		body: `{"type":"uninstall_app"}`})
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("uninstall without package = %d, want 400", rr.Code)
+	}
+}

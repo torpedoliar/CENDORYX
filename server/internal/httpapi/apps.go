@@ -162,7 +162,7 @@ func handleUploadApp(w http.ResponseWriter, r *http.Request, opts Options, s sto
 			return
 		}
 		switch name := part.FormName(); name {
-		case "package", "version_name", "version_code":
+		case "package", "version_name", "version_code", "channel":
 			raw, rerr := io.ReadAll(io.LimitReader(part, maxApkFieldBytes+1))
 			if rerr != nil || len(raw) > maxApkFieldBytes {
 				_ = part.Close()
@@ -252,7 +252,7 @@ func handleUploadApp(w http.ResponseWriter, r *http.Request, opts Options, s sto
 	actor := sessionActor(s)
 	release, err := opts.Apps.CreateAPKRelease(ctx, store.APKRelease{
 		TenantID: s.TenantID, Package: pkg, VersionName: versionName, VersionCode: versionCode,
-		SHA256: sum, SizeBytes: size, StoredName: stored,
+		SHA256: sum, SizeBytes: size, StoredName: stored, Channel: fields["channel"],
 	}, actor, opts.Now())
 	if err != nil {
 		// The row did not land, so the bytes must not either.

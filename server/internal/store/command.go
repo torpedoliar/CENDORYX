@@ -24,12 +24,16 @@ import (
 
 // Command types accepted by the MVP.
 const (
-	CommandLock       = "lock"
-	CommandReboot     = "reboot"
-	CommandMessage    = "message"
-	CommandWipe       = "wipe"
-	CommandInstallApp = "install_app"
+	CommandLock         = "lock"
+	CommandReboot       = "reboot"
+	CommandMessage      = "message"
+	CommandWipe         = "wipe"
+	CommandInstallApp   = "install_app"
+	CommandUninstallApp = "uninstall_app"
 )
+
+// MaxCommandPackageLength bounds the package name of an app command, counted in characters.
+const MaxCommandPackageLength = 200
 
 // MaxCommandMessageLength bounds the text of a message command, counted in characters.
 const MaxCommandMessageLength = 500
@@ -77,8 +81,10 @@ type CommandInput struct {
 	// ReleaseID (install_app only): the catalog release the handler resolves into Release.
 	ReleaseID string
 	Release   *CommandRelease
-	Text      string // message only
-	Confirm   string // wipe only: the device serial number or id
+	// Package (uninstall_app only) names the application id to remove.
+	Package string
+	Text    string // message only
+	Confirm string // wipe only: the device serial number or id
 }
 
 // Command is the stored command as the dashboard reads it.
@@ -188,10 +194,19 @@ func ValidateCommand(commandType string, in CommandInput) (map[string]any, error
 			"size_bytes":   in.Release.SizeBytes,
 			"url":          "/v1/agent/apps/" + ids.Normalize(in.ReleaseID) + "/apk",
 		}, nil
+	case CommandUninstallApp:
+		if in.Text != "" || in.Confirm != "" {
+			return nil, invalidCommand("text and confirm are not allowed for uninstall_app")
+		}
+		pkg := strings.TrimSpace(in.Package)
+		if len(pkg) < 1 || len(pkg) > MaxCommandPackageLength {
+			return nil, invalidCommand("uninstall_app requires package set to an application id (1..200 characters)")
+		}
+		return map[string]any{"package": pkg}, nil
 	case "":
 		return nil, invalidCommand("type is required")
 	default:
-		return nil, invalidCommand("type must be lock, reboot, message, wipe or install_app")
+		return nil, invalidCommand("type must be lock, reboot, message, wipe, install_app or uninstall_app")
 	}
 }
 

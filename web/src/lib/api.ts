@@ -761,6 +761,8 @@ export type ApiAppRelease = {
   version_code: number
   sha256: string
   size_bytes: number
+  /** Rollout lane (ADR 0015): pilot or stable. */
+  channel?: "pilot" | "stable" | string
   created_at: string
 }
 
@@ -782,13 +784,14 @@ export async function listApkReleases(
 export async function uploadApk(
   base: string,
   file: File,
-  fields: { package: string; versionName: string; versionCode: number },
+  fields: { package: string; versionName: string; versionCode: number; channel?: string },
   credentials: RequestCredentials = "include",
 ): Promise<ApiAppRelease> {
   const form = new FormData()
   form.set("package", fields.package)
   form.set("version_name", fields.versionName)
   form.set("version_code", String(fields.versionCode))
+  if (fields.channel) form.set("channel", fields.channel)
   form.set("apk", file)
   const res = await fetch(base + "/v1/apps", { method: "POST", credentials, body: form })
   if (!res.ok) throw await readApiError(res)

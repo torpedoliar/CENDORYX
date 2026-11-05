@@ -29,7 +29,10 @@ type APKRelease struct {
 	SHA256      string
 	SizeBytes   int64
 	StoredName  string
-	CreatedAt   time.Time
+	// Channel is the rollout lane (ADR 0015): pilot gets risky builds first, stable is
+	// what the fleet installs. Existing rows are stable (migration 0029 default).
+	Channel   string
+	CreatedAt time.Time
 }
 
 // APKReleasePage carries one page of the catalog.
@@ -43,9 +46,10 @@ type AppReleaseStore interface {
 	ListAPKReleases(ctx context.Context, tenantID string, pageSize int, pageToken string) (APKReleasePage, error)
 	CreateAPKRelease(ctx context.Context, release APKRelease, actor AuditActor, now time.Time) (APKRelease, error)
 	GetAPKRelease(ctx context.Context, tenantID, releaseID string) (APKRelease, error)
+	GetLatestReleaseForChannel(ctx context.Context, tenantID, pkg, channel string) (APKRelease, error)
 }
 
-const apkReleaseColumns = `id::text, tenant_id::text, package, version_name, version_code, sha256, size_bytes, stored_name, created_at`
+const apkReleaseColumns = `id::text, tenant_id::text, package, version_name, version_code, sha256, size_bytes, stored_name, channel, created_at`
 
 // ListAPKReleases returns the newest uploads first, paged with the shared offset token.
 func (p *PG) ListAPKReleases(ctx context.Context, tenantID string, pageSize int, pageToken string) (APKReleasePage, error) {
@@ -66,7 +70,7 @@ func (p *PG) ListAPKReleases(ctx context.Context, tenantID string, pageSize int,
 		defer rows.Close()
 		for rows.Next() {
 			var r APKRelease
-			if err := rows.Scan(&r.ID, &r.TenantID, &r.Package, &r.VersionName, &r.VersionCode, &r.SHA256, &r.SizeBytes, &r.StoredName, &r.CreatedAt); err != nil {
+			if err := rows.Scan(&r.ID, &r.TenantID, &r.Package, &r.VersionName, &r.VersionCode, &r.SHA256, &r.SizeBytes, &r.StoredName, &r.Channel, &r.CreatedAt); err != nil {
 				return err
 			}
 			out.Releases = append(out.Releases, r)
@@ -93,12 +97,19 @@ func (p *PG) CreateAPKRelease(ctx context.Context, release APKRelease, actor Aud
 	tn := ids.Normalize(release.TenantID)
 	var out APKRelease
 	err := p.withTenantWrite(ctx, release.TenantID, func(tx pgx.Tx) error {
+		channel := release.Channel
+		if channel == "" {
+			channel = "stable"
+		}
+		if channel != "pilot" && channel != "stable" {
+			return fmt.Errorf("channel must be pilot or stable")
+		}
 		row := tx.QueryRow(ctx, `INSERT INTO apk_release
-				(id, tenant_id, package, version_name, version_code, sha256, size_bytes, stored_name, created_by_type, created_by_identifier)
-				VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, $5, $6, $7, $8, $9)
+				(id, tenant_id, package, version_name, version_code, sha256, size_bytes, stored_name, channel, created_by_type, created_by_identifier)
+				VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 				RETURNING `+apkReleaseColumns,
-			tn, release.Package, release.VersionName, release.VersionCode, release.SHA256, release.SizeBytes, release.StoredName, actor.Kind, actor.Identifier)
-		if err := row.Scan(&out.ID, &out.TenantID, &out.Package, &out.VersionName, &out.VersionCode, &out.SHA256, &out.SizeBytes, &out.StoredName, &out.CreatedAt); err != nil {
+			tn, release.Package, release.VersionName, release.VersionCode, release.SHA256, release.SizeBytes, release.StoredName, channel, actor.Kind, actor.Identifier)
+		if err := row.Scan(&out.ID, &out.TenantID, &out.Package, &out.VersionName, &out.VersionCode, &out.SHA256, &out.SizeBytes, &out.StoredName, &out.Channel, &out.CreatedAt); err != nil {
 			var pgErr *pgconn.PgError
 			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 				return ErrReleaseExists
@@ -118,6 +129,31 @@ func (p *PG) CreateAPKRelease(ctx context.Context, release APKRelease, actor Aud
 	return out, nil
 }
 
+// GetLatestReleaseForChannel resolves the newest release of one package on one channel
+// (ADR 0015): the fleet installs "the stable build of the WMS app", not an id.
+func (p *PG) GetLatestReleaseForChannel(ctx context.Context, tenantID, pkg, channel string) (APKRelease, error) {
+	if !ids.IsUUID(tenantID) {
+		return APKRelease{}, ErrInvalidTenant
+	}
+	var out APKRelease
+	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT `+apkReleaseColumns+`
+			  FROM apk_release
+			 WHERE tenant_id = $1::uuid AND package = $2 AND channel = $3
+			 ORDER BY version_code DESC, created_at DESC LIMIT 1`,
+			ids.Normalize(tenantID), pkg, channel).Scan(
+			&out.ID, &out.TenantID, &out.Package, &out.VersionName, &out.VersionCode,
+			&out.SHA256, &out.SizeBytes, &out.StoredName, &out.Channel, &out.CreatedAt)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return APKRelease{}, ErrReleaseNotFound
+	}
+	if err != nil {
+		return APKRelease{}, fmt.Errorf("read latest release: %w", err)
+	}
+	return out, nil
+}
+
 // GetAPKRelease resolves one release inside the tenant scope.
 func (p *PG) GetAPKRelease(ctx context.Context, tenantID, releaseID string) (APKRelease, error) {
 	if !ids.IsUUID(tenantID) {
@@ -130,7 +166,7 @@ func (p *PG) GetAPKRelease(ctx context.Context, tenantID, releaseID string) (APK
 	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT `+apkReleaseColumns+` FROM apk_release WHERE id = $1::uuid`,
 			ids.Normalize(releaseID)).
-			Scan(&out.ID, &out.TenantID, &out.Package, &out.VersionName, &out.VersionCode, &out.SHA256, &out.SizeBytes, &out.StoredName, &out.CreatedAt)
+			Scan(&out.ID, &out.TenantID, &out.Package, &out.VersionName, &out.VersionCode, &out.SHA256, &out.SizeBytes, &out.StoredName, &out.Channel, &out.CreatedAt)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return APKRelease{}, ErrReleaseNotFound

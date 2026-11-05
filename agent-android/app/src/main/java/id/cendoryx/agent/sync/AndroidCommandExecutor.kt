@@ -50,6 +50,7 @@ class AndroidCommandExecutor(
         is CommandAction.Reboot -> reboot()
         is CommandAction.Wipe -> ExecutionResult.Failed("wipe is never executed by the sync loop")
         is CommandAction.InstallApp -> installApp(action)
+        is CommandAction.UninstallApp -> uninstallApp(action)
         is CommandAction.Unsupported -> ExecutionResult.Failed(action.reason)
     }
 
@@ -210,6 +211,72 @@ class AndroidCommandExecutor(
         }
     }
 
+    /**
+     * Silent uninstall as Device Owner (ADR 0015). The broadcast is the platform's word;
+     * the package manager is the fact. A package that was never installed reaches the
+     * desired end state, so it reports succeeded rather than pretending it removed one.
+     */
+    private fun uninstallApp(action: CommandAction.UninstallApp): ExecutionResult {
+        val dpm = devicePolicy() ?: return ExecutionResult.Failed("device policy service unavailable")
+        if (!isDeviceOwner(dpm)) return ExecutionResult.Failed("device owner required")
+        val installer = context.packageManager.packageInstaller
+            ?: return ExecutionResult.Failed("package installer unavailable")
+        // The command's goal is "this package is not on the device". A device that never
+        // had it is already there, so the platform is not asked to remove anything —
+        // PackageInstaller answers FAILURE for an absent package, which would turn an
+        // already-satisfied request into a false alarm.
+        if (installedVersionCode(action.packageName) == null) {
+            return ExecutionResult.Succeeded
+        }
+        val status = AtomicInteger(PackageInstaller.STATUS_FAILURE)
+        val message = AtomicReference<String?>(null)
+        val latch = CountDownLatch(1)
+        val actionName = context.packageName + ".UNINSTALL_RESULT"
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(c: Context?, intent: Intent?) {
+                status.set(intent?.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE) ?: PackageInstaller.STATUS_FAILURE)
+                message.set(intent?.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
+                latch.countDown()
+            }
+        }
+        val filter = IntentFilter(actionName)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            context.registerReceiver(receiver, filter)
+        }
+        try {
+            val intent = Intent(actionName).setPackage(context.packageName)
+            val pending = PendingIntent.getBroadcast(
+                context, UNINSTALL_REQUEST_CODE, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            installer.uninstall(action.packageName, pending.intentSender)
+            if (!latch.await(INSTALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                return ExecutionResult.Failed("uninstall timed out")
+            }
+        } catch (e: SecurityException) {
+            return ExecutionResult.Failed("uninstall rejected by the device")
+        } catch (e: IllegalArgumentException) {
+            return ExecutionResult.Failed("uninstaller rejected the package name")
+        } finally {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+        val finalStatus = status.get()
+        if (finalStatus == PackageInstaller.STATUS_SUCCESS) {
+            if (installedVersionCode(action.packageName) == null) return ExecutionResult.Succeeded
+            return ExecutionResult.Failed("uninstall reported success but the package is present")
+        }
+        val why = message.get()?.trim()?.take(120)
+        return ExecutionResult.Failed(
+            when (finalStatus) {
+                PackageInstaller.STATUS_PENDING_USER_ACTION -> "uninstall requires user action"
+                else -> "uninstall failed: " + (if (why.isNullOrEmpty()) "status " + finalStatus else why)
+            },
+        )
+    }
+
     /** The version code the platform reports for [pkg], or null when it is not installed. */
     @Suppress("DEPRECATION")
     private fun installedVersionCode(pkg: String): Long? = try {
@@ -246,5 +313,6 @@ class AndroidCommandExecutor(
         const val COMMAND_CHANNEL_ID = "agent_commands"
         const val COMMAND_NOTIFICATION_ID = 2
         const val INSTALL_TIMEOUT_SECONDS = 120L
+        const val UNINSTALL_REQUEST_CODE = 4712
     }
 }

@@ -187,6 +187,15 @@ try {
     for ($i=0; $i -lt 40; $i++) { Start-Sleep -Seconds 2; $status=(Psql "SELECT status FROM command WHERE id='$lockId'").Trim(); if ($status -eq 'succeeded' -or $status -eq 'failed') { break } }
     Check 'lock executed and acked' $status 'succeeded'
     & $adb -e shell input keyevent 82 | Out-Null   # wake/unlock the emulator again
+    # ADR 0015 silent uninstall: a package that is not installed already satisfies the
+    # desired end state, so the agent acks succeeded rather than pretending it removed one.
+    $unBody = @{type='uninstall_app';package='com.probe.absent'} | ConvertTo-Json -Compress
+    $unDispatch = Invoke-WebRequest "$base/v1/devices/$deviceId/commands" -Method Post -ContentType 'application/json' -Headers @{'Idempotency-Key'=[guid]::NewGuid().ToString()} -Body $unBody -WebSession $apiSession -SkipHttpErrorCheck
+    Check 'uninstall_app dispatched' $unDispatch.StatusCode 201
+    $unId = ($unDispatch.Content | ConvertFrom-Json).id
+    & $adb -e shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
+    for ($i=0; $i -lt 40; $i++) { Start-Sleep -Seconds 2; $status=(Psql "SELECT status FROM command WHERE id='$unId'").Trim(); if ($status -eq 'succeeded' -or $status -eq 'failed') { break } }
+    Check 'uninstall_app acked for an absent package' $status 'succeeded'
     # Agent endpoints refuse bad credentials with one identical 401 (ADR 0034 §7).
     $hb401 = Invoke-WebRequest "$base/v1/agent/heartbeat" -Method Post -ContentType 'application/json' -Headers @{Authorization='Bearer not-a-credential'} -Body '{}' -SkipHttpErrorCheck
     $cmd401 = Invoke-WebRequest "$base/v1/agent/commands" -Headers @{Authorization='Bearer not-a-credential'} -SkipHttpErrorCheck

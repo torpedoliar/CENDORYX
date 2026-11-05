@@ -88,6 +88,22 @@ class CommandMappingTest {
         assertEquals("/v1/agent/apps/11111111-1111-4111-8111-111111111111/apk", action.url)
     }
 
+    @Test fun uninstallAppMapsASingleWellFormedPackage() {
+        val action = CommandMapping.actionFor(command("uninstall_app", mapOf("package" to "com.example.old")))
+        assertEquals(CommandAction.UninstallApp("com.example.old"), action)
+    }
+
+    @Test fun malformedUninstallAppNeverExecutes() {
+        // Extra fields would smuggle data past the server's shape check on an older server.
+        val extra = CommandMapping.actionFor(command("uninstall_app", mapOf("package" to "com.a", "url" to "x")))
+        assertTrue(extra is CommandAction.Unsupported)
+        // No package, no removal.
+        val empty = CommandMapping.actionFor(command("uninstall_app", emptyMap()))
+        assertTrue(empty is CommandAction.Unsupported)
+        val long = CommandMapping.actionFor(command("uninstall_app", mapOf("package" to "x".repeat(201))))
+        assertTrue(long is CommandAction.Unsupported)
+    }
+
     @Test fun malformedInstallAppNeverExecutes() {
         val cases = listOf(
             installPayload(mapOf("release_id" to "")),

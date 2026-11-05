@@ -63,10 +63,14 @@ type listCommandsResponse struct {
 }
 
 type dispatchCommandRequest struct {
-	Type      string `json:"type"`
-	Text      string `json:"text"`
-	Confirm   string `json:"confirm"`
+	Type    string `json:"type"`
+	Text    string `json:"text"`
+	Confirm string `json:"confirm"`
+	// ReleaseID names an explicit catalog release (install_app). Package+Channel is the
+	// alternative (ADR 0015): the server resolves the newest release of that channel.
 	ReleaseID string `json:"release_id"`
+	Package   string `json:"package"`
+	Channel   string `json:"channel"`
 }
 
 func fmtTime(t *time.Time) *string {
@@ -129,19 +133,41 @@ func handleDispatchCommand(w http.ResponseWriter, r *http.Request, opts Options,
 		invalid(w, "body must be a single JSON object")
 		return
 	}
-	in := store.CommandInput{Text: req.Text, Confirm: req.Confirm, ReleaseID: req.ReleaseID}
-	// install_app names a catalog release; resolve it before validation so the payload the
-	// agent receives carries the server-trusted package, hash and size.
+	in := store.CommandInput{Text: req.Text, Confirm: req.Confirm, ReleaseID: req.ReleaseID, Package: req.Package}
+	// install_app names a catalog release — explicitly by id, or by package+channel (ADR
+	// 0015: the newest release of that lane) — and is resolved before validation so the
+	// payload the agent receives carries the server-trusted package, hash and size.
 	if req.Type == store.CommandInstallApp {
 		if opts.Apps == nil {
 			writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "not_implemented", Reason: "app catalog is unavailable"})
 			return
 		}
-		if !ids.IsUUID(req.ReleaseID) {
-			invalid(w, "install_app requires release_id set to a catalog release UUID")
+		var release store.APKRelease
+		var rerr error
+		switch {
+		case req.ReleaseID == "" && req.Package == "":
+			invalid(w, "install_app requires release_id, or package together with channel")
 			return
+		case req.ReleaseID != "" && req.Package != "":
+			invalid(w, "install_app takes release_id or package+channel, not both")
+			return
+		case req.ReleaseID != "":
+			if !ids.IsUUID(req.ReleaseID) {
+				invalid(w, "install_app requires release_id set to a catalog release UUID")
+				return
+			}
+			release, rerr = opts.Apps.GetAPKRelease(r.Context(), s.TenantID, req.ReleaseID)
+		default:
+			channel := req.Channel
+			if channel == "" {
+				channel = "stable"
+			}
+			if channel != "pilot" && channel != "stable" {
+				invalid(w, "channel must be pilot or stable")
+				return
+			}
+			release, rerr = opts.Apps.GetLatestReleaseForChannel(r.Context(), s.TenantID, req.Package, channel)
 		}
-		release, rerr := opts.Apps.GetAPKRelease(r.Context(), s.TenantID, req.ReleaseID)
 		if rerr != nil {
 			if errors.Is(rerr, store.ErrReleaseNotFound) {
 				writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "app release not found"})
@@ -150,8 +176,13 @@ func handleDispatchCommand(w http.ResponseWriter, r *http.Request, opts Options,
 			writeStoreError(w, "read app release", rerr)
 			return
 		}
+		in.ReleaseID = release.ID
 		in.Release = &store.CommandRelease{Package: release.Package, VersionCode: release.VersionCode,
 			SHA256: release.SHA256, SizeBytes: release.SizeBytes}
+	}
+	if req.Type == store.CommandUninstallApp && req.Package == "" {
+		invalid(w, "uninstall_app requires package set to an application id")
+		return
 	}
 	// Validate before touching the database so a malformed request costs nothing.
 	if _, err := store.ValidateCommand(req.Type, in); err != nil {

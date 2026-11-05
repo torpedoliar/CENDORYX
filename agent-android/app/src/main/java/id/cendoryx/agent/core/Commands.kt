@@ -25,6 +25,12 @@ sealed class CommandAction {
         val url: String,
     ) : CommandAction()
 
+    /**
+     * Silent uninstall of one application id (ADR 0015). Device Owner removes it without
+     * a prompt; a package that is not installed reports succeeded with the absence noted.
+     */
+    data class UninstallApp(val packageName: String) : CommandAction()
+
     data class Unsupported(val reason: String) : CommandAction()
 }
 
@@ -88,6 +94,7 @@ object CommandMapping {
         "reboot" -> CommandAction.Reboot
         "wipe" -> CommandAction.Wipe
         "install_app" -> installApp(command)
+        "uninstall_app" -> uninstallApp(command)
         else -> CommandAction.Unsupported("unsupported command type: " + safeType(command.type))
     }
 
@@ -116,6 +123,19 @@ object CommandMapping {
             sizeBytes <= 0 || sizeBytes > MAX_APK_BYTES
         if (malformed) return CommandAction.Unsupported("install_app command is malformed")
         return CommandAction.InstallApp(releaseId, pkg, versionCode, sha, sizeBytes, url)
+    }
+
+    /**
+     * A malformed uninstall_app becomes Unsupported instead of removing something the
+     * admin did not name: exactly one well-formed package field, nothing else.
+     */
+    private fun uninstallApp(command: AgentCommand): CommandAction {
+        val pkg = (command.payload["package"] as? String)?.trim().orEmpty()
+        val extra = command.payload.keys - "package"
+        if (pkg.isEmpty() || pkg.length > 200 || extra.isNotEmpty()) {
+            return CommandAction.Unsupported("uninstall_app command is malformed")
+        }
+        return CommandAction.UninstallApp(pkg)
     }
 
     /** Types come from the server but are echoed into an ack reason: keep them tame. */

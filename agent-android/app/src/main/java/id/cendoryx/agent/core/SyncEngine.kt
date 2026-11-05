@@ -293,7 +293,7 @@ class SyncEngine(
                 MappedOutcome(ack, executedSomething = true)
             }
             is CommandAction.Unsupported -> MappedOutcome(AckOutcome.failed(action.reason), executedSomething = false)
-            is CommandAction.ShowMessage, is CommandAction.Lock, is CommandAction.InstallApp -> {
+            is CommandAction.ShowMessage, is CommandAction.Lock, is CommandAction.InstallApp, is CommandAction.UninstallApp -> {
                 val ack = when (val result = executor.execute(action)) {
                     is ExecutionResult.Succeeded -> AckOutcome.Succeeded
                     is ExecutionResult.Failed -> AckOutcome.failed(result.reason)

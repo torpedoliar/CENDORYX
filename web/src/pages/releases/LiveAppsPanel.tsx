@@ -113,6 +113,7 @@ export function LiveAppsPanel() {
                 <tr className="border-b border-line text-[12px] text-ink-3">
                   <th className="py-1.5 pr-4 font-medium">{t('apps.live.package')}</th>
                   <th className="py-1.5 pr-4 font-medium">{t('apps.live.version')}</th>
+                  <th className="py-1.5 pr-4 font-medium">{t('apps.live.channel')}</th>
                   <th className="py-1.5 pr-4 font-medium">{t('apps.live.size')}</th>
                   <th className="py-1.5 font-medium" />
                 </tr>
@@ -122,6 +123,9 @@ export function LiveAppsPanel() {
                   <tr key={r.id} className="border-b border-line last:border-0">
                     <td className="py-1.5 pr-4 font-mono text-[12px]">{r.package}</td>
                     <td className="py-1.5 pr-4 font-mono text-[12px]">{r.version_name || '—'} ({r.version_code})</td>
+                    <td className="py-1.5 pr-4">{r.channel === 'pilot'
+                      ? <Badge tone="warn">{t('apps.live.channelPilot')}</Badge>
+                      : <Badge>{t('apps.live.channelStable')}</Badge>}</td>
                     <td className="py-1.5 pr-4 font-mono text-[12px]">{sizeLabel(r.size_bytes)}</td>
                     <td className="py-1.5 text-right">
                       <Button size="sm" disabled={busy || !canCommand} onClick={() => void install(r)}>{t('apps.live.install')}</Button>

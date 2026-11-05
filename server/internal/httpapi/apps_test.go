@@ -49,6 +49,22 @@ func (f *fakeAppStore) GetAPKRelease(_ context.Context, _, _ string) (store.APKR
 	return f.releases[0], nil
 }
 
+// GetLatestReleaseForChannel resolves the newest release of one package on one channel;
+// the fake mirrors that contract so the dispatch tests exercise the real decision.
+func (f *fakeAppStore) GetLatestReleaseForChannel(_ context.Context, _, pkg, channel string) (store.APKRelease, error) {
+	var best *store.APKRelease
+	for i := range f.releases {
+		r := &f.releases[i]
+		if r.Package == pkg && r.Channel == channel && (best == nil || r.VersionCode > best.VersionCode) {
+			best = r
+		}
+	}
+	if best == nil {
+		return store.APKRelease{}, store.ErrReleaseNotFound
+	}
+	return *best, nil
+}
+
 func appsServer(t *testing.T, role string, store_ *fakeAppStore, dir string) (http.Handler, *http.Cookie) {
 	t.Helper()
 	secret, err := auth.NewTOTPSecret()
