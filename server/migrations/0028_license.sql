@@ -26,4 +26,6 @@ CREATE POLICY license_tenant_isolation ON license
 
 -- The runtime role reads the license for enforcement and updates nothing: activation is a
 -- CLI path under the migrator, so a compromised runtime process cannot forge entitlement.
-GRANT SELECT ON public.license TO cendoryx_app;
+-- The SELECT grant lives in dev/app-role.sql: this migration runs before the role exists
+-- on a fresh database (CI applies migrations, then the role file).
+

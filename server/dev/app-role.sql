@@ -55,6 +55,9 @@ GRANT UPDATE (uses_count, revoked_at) ON public.enrollment_token TO cendoryx_app
 GRANT INSERT ON public.device TO cendoryx_app;
 GRANT SELECT, INSERT ON public.device_credential TO cendoryx_app;
 GRANT UPDATE (revoked_at) ON public.device_credential TO cendoryx_app;
+-- License (migration 0028, ADR 0050): read-only for the runtime role — activation is the
+-- CLI's job, so a compromised process cannot forge entitlement.
+GRANT SELECT ON public.license TO cendoryx_app;
 -- The agent loop (migrations/0009_agent_loop.sql, ADR 0034): a heartbeat may refresh exactly
 -- telemetry columns (the policy version was added in migration 0011); a command claim moves
 -- queued -> sent and an ack records the result.
