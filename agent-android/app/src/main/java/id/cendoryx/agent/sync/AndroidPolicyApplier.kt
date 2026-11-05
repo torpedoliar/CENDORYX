@@ -18,6 +18,7 @@ import id.cendoryx.agent.core.KioskDecision
 import id.cendoryx.agent.core.KioskMode
 import id.cendoryx.agent.core.KioskPlan
 import id.cendoryx.agent.core.KioskRule
+import id.cendoryx.agent.core.LocationRule
 import id.cendoryx.agent.core.PasswordRule
 import id.cendoryx.agent.core.PolicyRule
 import id.cendoryx.agent.core.PolicyApplier
@@ -58,6 +59,7 @@ class AndroidPolicyApplier(
         var factoryResetSeen = false
         var installSeen = false
         var kioskSeen = false
+        var locationSeen = false
         var passwordSeen = false
         var screenCaptureSeen = false
         var statusBarSeen = false
@@ -71,6 +73,7 @@ class AndroidPolicyApplier(
                 is FactoryResetRule -> { factoryResetSeen = true; outcomes.add(applyFactoryReset(dpm, rule)) }
                 is InstallRule -> { installSeen = true; outcomes.add(applyInstall(dpm, rule)) }
                 is KioskRule -> { kioskSeen = true; outcomes.add(applyKiosk(dpm, rule)) }
+                is LocationRule -> { locationSeen = true; outcomes.add(applyLocation(dpm, rule)) }
                 is PasswordRule -> { passwordSeen = true; outcomes.add(applyPassword(dpm, rule)) }
                 is ScreenCaptureRule -> { screenCaptureSeen = true; outcomes.add(applyScreenCapture(dpm, rule)) }
                 is StatusBarRule -> { statusBarSeen = true; outcomes.add(applyStatusBar(dpm, rule)) }
@@ -85,6 +88,7 @@ class AndroidPolicyApplier(
         if (!factoryResetSeen) outcomes.add(clearFactoryReset(dpm))
         if (!installSeen) outcomes.add(clearInstall(dpm))
         if (!kioskSeen) outcomes.add(clearKiosk(dpm))
+        if (!locationSeen) outcomes.add(clearLocation(dpm))
         if (!passwordSeen) outcomes.add(clearPassword(dpm))
         if (!screenCaptureSeen) outcomes.add(clearScreenCapture(dpm))
         if (!statusBarSeen) outcomes.add(clearStatusBar(dpm))
@@ -302,6 +306,25 @@ class AndroidPolicyApplier(
         }
     }
 
+    /**
+     * Location collection is opt-in per policy (T10): "on" has the Device Owner grant the
+     * agent its own fine-location permission; "off"/absent revokes it. A platform that
+     * refuses the grant reports FAILED — collection never silently runs ungated.
+     */
+    private fun applyLocation(dpm: DevicePolicyManager, rule: LocationRule): RuleOutcome = guard(rule.name) {
+        val state = if (rule.on) DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED
+        else DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED
+        if (!dpm.setPermissionGrantState(admin, context.packageName,
+                android.Manifest.permission.ACCESS_FINE_LOCATION, state)) {
+            throw IllegalStateException("location grant refused")
+        }
+    }
+
+    private fun clearLocation(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyLocation) {
+        dpm.setPermissionGrantState(admin, context.packageName,
+            android.Manifest.permission.ACCESS_FINE_LOCATION, DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED)
+    }
+
     private fun applyPassword(dpm: DevicePolicyManager, rule: PasswordRule): RuleOutcome = guard(rule.name) {
         val quality = when (rule.quality) {
             "none" -> DevicePolicyManager.PASSWORD_QUALITY_UNSPECIFIED
@@ -356,6 +379,7 @@ class AndroidPolicyApplier(
         const val PolicyFactoryReset = "factory_reset"
         const val PolicyInstall = "install"
         const val PolicyKiosk = "kiosk"
+        const val PolicyLocation = "location"
         const val PolicyPassword = "password"
         const val PolicyScreenCapture = "screen_capture"
         const val PolicyStatusBar = "status_bar"

@@ -17,6 +17,7 @@ object PolicyRuleNames {
     const val FACTORY_RESET = "factory_reset"
     const val INSTALL = "install"
     const val KIOSK = "kiosk"
+    const val LOCATION = "location"
     const val PASSWORD = "password"
     const val SCREEN_CAPTURE = "screen_capture"
     const val STATUS_BAR = "status_bar"
@@ -24,11 +25,16 @@ object PolicyRuleNames {
 
     val ALL = listOf(
         AUTO_TIME, BLUETOOTH, CAMERA, DEVELOPER_OPTIONS, FACTORY_RESET,
-        INSTALL, KIOSK, PASSWORD, SCREEN_CAPTURE, STATUS_BAR, USB,
+        INSTALL, KIOSK, LOCATION, PASSWORD, SCREEN_CAPTURE, STATUS_BAR, USB,
     )
 }
 
 /** `kiosk`: lock task packages. An empty allowlist clears the kiosk. */
+/** `location`: opt-in collection (T10). "on" collects fixes per sync pass; absent = off. */
+data class LocationRule(val on: Boolean) : PolicyRule() {
+    override val name: String get() = PolicyRuleNames.LOCATION
+}
+
 data class KioskRule(val allowlist: List<String>) : PolicyRule() {
     override val name: String get() = PolicyRuleNames.KIOSK
 }
@@ -141,6 +147,7 @@ object PolicyRules {
                     InstallRule(blocked)
                 }?.let { parsed.add(it) }
                 PolicyRuleNames.KIOSK -> parseKiosk(value, key, unsupported)?.let { parsed.add(it) }
+                PolicyRuleNames.LOCATION -> parseLocation(value, key, unsupported)?.let { parsed.add(it) }
                 PolicyRuleNames.PASSWORD -> parsePassword(value, key, unsupported)?.let { parsed.add(it) }
                 PolicyRuleNames.SCREEN_CAPTURE -> parseSimple(value, key, "blocked", unsupported) { blocked ->
                     ScreenCaptureRule(blocked)
@@ -173,6 +180,23 @@ object PolicyRules {
             return null
         }
         return build(flag)
+    }
+
+    /** `location` carries a string mode ("on"/"off") instead of a boolean. */
+    private fun parseLocation(value: Any?, key: String, unsupported: MutableList<UnsupportedRule>): PolicyRule? {
+        val obj = value as? Map<*, *> ?: run {
+            unsupported.add(UnsupportedRule(key, "not an object"))
+            return null
+        }
+        val mode = obj["mode"] as? String ?: run {
+            unsupported.add(UnsupportedRule(key, "mode must be on or off"))
+            return null
+        }
+        if (mode != "on" && mode != "off") {
+            unsupported.add(UnsupportedRule(key, "mode must be on or off"))
+            return null
+        }
+        return LocationRule(mode == "on")
     }
 
     private fun parseKiosk(value: Any?, key: String, unsupported: MutableList<UnsupportedRule>): PolicyRule? {

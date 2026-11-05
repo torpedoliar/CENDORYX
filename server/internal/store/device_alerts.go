@@ -2,7 +2,10 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
@@ -166,4 +169,68 @@ func (p *PG) raiseConditionAlert(ctx context.Context, tx pgx.Tx, tenantID, devic
 		return fmt.Errorf("raise condition alert: %w", err)
 	}
 	return p.enqueueAlertNotifications(ctx, tx, tenantID, alertID, alertType, severity, summary, now)
+}
+
+// checkGeofence evaluates one location event against the device site's circular fence
+// (roadmap T10): outside raises one deduplicated device.geofence alert, coming back
+// inside resolves it. A site without coordinates has no fence — nothing is raised, and
+// the location events remain plain history. Haversine over the stored event payload.
+func (p *PG) checkGeofence(ctx context.Context, tx pgx.Tx, tenantID, deviceID string, payload []byte) error {
+	var lat, lng float64
+	if err := json.Unmarshal(payload, &struct {
+		Lat *float64 `json:"lat"`
+		Lng *float64 `json:"lng"`
+	}{Lat: &lat, Lng: &lng}); err != nil {
+		return nil // the whitelist already validated the shape; nothing to check
+	}
+	var slat, slng *float64
+	var radius *int
+	if err := tx.QueryRow(ctx, `SELECT s.latitude, s.longitude, s.radius_m
+		  FROM site s JOIN device d ON d.site_id = s.id
+		 WHERE d.id = $1::uuid AND s.tenant_id = $2::uuid`,
+		ids.Normalize(deviceID), ids.Normalize(tenantID)).Scan(&slat, &slng, &radius); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return fmt.Errorf("read site fence: %w", err)
+	}
+	if slat == nil || slng == nil || radius == nil {
+		return nil // no fence on this site
+	}
+	var open bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM alert
+		    WHERE device_id = $1::uuid AND type = 'device.geofence' AND status IN ('open','acknowledged'))`,
+		ids.Normalize(deviceID)).Scan(&open); err != nil {
+		return fmt.Errorf("check open geofence alert: %w", err)
+	}
+	outside := haversineMeters(lat, lng, *slat, *slng) > float64(*radius)
+	switch {
+	case outside && !open:
+		var name string
+		_ = tx.QueryRow(ctx, `SELECT COALESCE(NULLIF(serial_number,''), id::text) FROM device WHERE id = $1::uuid`,
+			ids.Normalize(deviceID)).Scan(&name)
+		if err := p.raiseConditionAlert(ctx, tx, tenantID, deviceID, "device.geofence", "warning",
+			fmt.Sprintf("%s left the site geofence (%.0f m from centre)", name, haversineMeters(lat, lng, *slat, *slng)), time.Now().UTC()); err != nil {
+			return err
+		}
+	case !outside && open:
+		if _, err := tx.Exec(ctx, `UPDATE alert SET status = 'resolved', resolved_at = $1,
+			       acknowledged_at = COALESCE(acknowledged_at, $1)
+			  WHERE device_id = $2::uuid AND type = 'device.geofence' AND status = 'open'`,
+			time.Now().UTC(), ids.Normalize(deviceID)); err != nil {
+			return fmt.Errorf("resolve geofence alert: %w", err)
+		}
+	}
+	return nil
+}
+
+// haversineMeters is the great-circle distance in meters between two WGS-84 points.
+func haversineMeters(lat1, lng1, lat2, lng2 float64) float64 {
+	const r = 6371000.0
+	rad := math.Pi / 180
+	dLat := (lat2 - lat1) * rad
+	dLng := (lng2 - lng1) * rad
+	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
+		math.Cos(lat1*rad)*math.Cos(lat2*rad)*math.Sin(dLng/2)*math.Sin(dLng/2)
+	return 2 * r * math.Asin(math.Sqrt(a))
 }

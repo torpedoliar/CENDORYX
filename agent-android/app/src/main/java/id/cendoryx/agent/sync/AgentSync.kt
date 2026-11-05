@@ -20,6 +20,11 @@ import id.cendoryx.agent.core.AgentResponse
 import id.cendoryx.agent.core.AgentSession
 import id.cendoryx.agent.core.AgentWire.AgentUpdate
 import id.cendoryx.agent.core.BackoffPolicy
+import id.cendoryx.agent.core.CommandAction
+import id.cendoryx.agent.core.Json
+import id.cendoryx.agent.core.JsonException
+import id.cendoryx.agent.core.LocationRule
+import id.cendoryx.agent.core.PolicyRules
 import id.cendoryx.agent.core.CredentialRenewal
 import id.cendoryx.agent.core.DeviceFacts
 import id.cendoryx.agent.core.EnrollOutcome
@@ -33,7 +38,6 @@ import id.cendoryx.agent.core.Pkcs10
 import id.cendoryx.agent.core.Retrier
 import id.cendoryx.agent.core.ShiftEvents
 import id.cendoryx.agent.core.ApkDownloader
-import id.cendoryx.agent.core.CommandAction
 import id.cendoryx.agent.core.SyncEngine
 import id.cendoryx.agent.core.SyncOutcome
 import id.cendoryx.agent.core.SyncReport
@@ -249,6 +253,9 @@ object AgentSync {
         }
 
         var sync = engine.sync(heartbeatFacts(context, store.policyVersionSeen()))
+        if (sync.outcome == SyncOutcome.SYNCED) {
+            collectLocationIfPolicyAsks(context, store, outbox)
+        }
         store.saveAckLedger(ledger)
         // Fase D (ADR 0031, agent-v1 §5/§8): flush the outbox, then hold the doorbell and
         // sync again on wake. Bounded so the WorkManager pass still ends on time; a device
@@ -564,6 +571,74 @@ object AgentSync {
         } finally {
             dest.delete()
         }
+    }
+
+    /**
+     * Location collection (T10): when the applied policy's location rule is on, take ONE
+     * fix per sync pass and queue it through the outbox (same durability as custody
+     * events). No fix within the wait — indoors, radio off — queues nothing: absence of
+     * data is reported honestly, never invented. The server owns the fence evaluation.
+     */
+    private fun collectLocationIfPolicyAsks(context: Context, store: AgentStore, outbox: EventOutbox) {
+        val snapshot = store.policySnapshot() ?: return
+        val rules = try {
+            val obj = Json.parseObject(snapshot)
+            @Suppress("UNCHECKED_CAST")
+            (obj["rules"] as? Map<String, Any?>) ?: emptyMap()
+        } catch (e: JsonException) {
+            return
+        }
+        val on = PolicyRules.parse(rules).rules.filterIsInstance<LocationRule>().firstOrNull()?.on ?: false
+        if (!on) return
+        val fix = currentFix(context) ?: return
+        outbox.append("location", fix, System.currentTimeMillis())
+    }
+
+    /** One fix from any enabled provider; null when none arrives inside the wait. */
+    // The DO grant (applyLocation) is what makes this call legal; the guard keeps lint
+    // and the platform both honest about who checked.
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun currentFix(context: Context): Map<String, Any?>? {
+        val lm = context.getSystemService(android.location.LocationManager::class.java) ?: return null
+        val providers = lm.getProviders(true).filter { it != android.location.LocationManager.PASSIVE_PROVIDER }
+        if (providers.isEmpty()) return null
+        var best: android.location.Location? = null
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val listener = object : android.location.LocationListener {
+            override fun onLocationChanged(location: android.location.Location) {
+                if (best == null) best = location
+                latch.countDown()
+            }
+            @Deprecated("unused on API 30+")
+            override fun onStatusChanged(p: String?, s: Int, e: android.os.Bundle?) {}
+            override fun onProviderEnabled(p: String) {}
+            override fun onProviderDisabled(p: String) {}
+        }
+        try {
+            for (p in providers) {
+                try { lm.requestSingleUpdate(p, listener, null) } catch (_: Exception) {}
+            }
+            if (!latch.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
+                // Fall back to the provider's last known fix only if it is fresh enough to
+                // be this pass's report (under an hour old), never a stale invention.
+                for (p in providers) {
+                    val last = try { lm.getLastKnownLocation(p) } catch (_: Exception) { null } ?: continue
+                    if (best == null || last.time > best!!.time) best = last
+                }
+                val fresh = best?.let { System.currentTimeMillis() - it.time < 60 * 60_000L }
+                if (fresh != true) return null
+            }
+        } catch (_: InterruptedException) {
+            return null
+        } finally {
+            try { lm.removeUpdates(listener) } catch (_: Exception) {}
+        }
+        val loc = best ?: return null
+        val out = linkedMapOf<String, Any?>(
+            "lat" to loc.latitude, "lng" to loc.longitude,
+        )
+        if (loc.hasAccuracy()) out["accuracy_m"] = loc.accuracy.toDouble()
+        return out
     }
 
     /** Plug state from the sticky battery intent; null when the device cannot report it. */

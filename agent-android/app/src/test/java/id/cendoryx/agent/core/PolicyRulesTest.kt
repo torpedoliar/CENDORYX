@@ -130,6 +130,15 @@ class PolicyApplyTest {
         assertTrue(result.toString().contains("camera:applied"))
     }
 
+    @Test fun parsesTheOptInLocationRule() {
+        val on = PolicyRules.parse(mapOf("location" to mapOf<String, Any?>("mode" to "on")))
+        assertEquals(listOf<PolicyRule>(LocationRule(true)), on.rules)
+        val off = PolicyRules.parse(mapOf("location" to mapOf<String, Any?>("mode" to "off")))
+        assertEquals(listOf<PolicyRule>(LocationRule(false)), off.rules)
+        val bad = PolicyRules.parse(mapOf("location" to mapOf<String, Any?>("mode" to "always")))
+        assertTrue(bad.rules.isEmpty() && bad.unsupported.size == 1)
+    }
+
     @Test fun parsesEveryAdr0048RestrictionRule() {
         val parsed = PolicyRules.parse(
             mapOf(

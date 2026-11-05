@@ -21,6 +21,8 @@ func TestValidateAcceptsSupportedRules(t *testing.T) {
 		`{"screen_capture":{"blocked":true}}`,
 		`{"factory_reset":{"blocked":true}}`,
 		`{"auto_time":{"required":true}}`,
+		`{"location":{"mode":"on"}}`,
+		`{"location":{"mode":"off"}}`,
 		`{"camera":{"disabled":true},"password":{"quality":"complex","min_length":8},"install":{"unknown_sources_blocked":false},"kiosk":{"allowlist":["com.a.b"]},"usb":{"blocked":true},"bluetooth":{"blocked":true},"status_bar":{"disabled":false},"developer_options":{"blocked":true},"screen_capture":{"blocked":false},"factory_reset":{"blocked":true},"auto_time":{"required":true}}`,
 	}
 	for _, rules := range cases {
@@ -68,6 +70,9 @@ func TestValidateRejectsUnknownAndMalformedRules(t *testing.T) {
 		{`{"factory_reset":{"blocked":"true"}}`, "factory_reset blocked must be true or false"},
 		{`{"auto_time":{"required":2}}`, "auto_time required must be true or false"},
 		{`{"auto_time":{"blocked":true}}`, `auto_time unknown field "blocked"`},
+		{`{"location":{"mode":"always"}}`, "location mode must be on or off"},
+		{`{"location":{}}`, "location mode must be on or off"},
+		{`{"location":{"on":true}}`, `location unknown field "on"`},
 	}
 	for _, c := range cases {
 		err := Validate([]byte(c.rules))

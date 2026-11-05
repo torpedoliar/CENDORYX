@@ -6,6 +6,7 @@
 // Supported rules:
 //
 //	"kiosk":           {"allowlist": ["com.example.app"]}   lock task packages; [] clears kiosk
+//	"location":        {"mode": "on"}                        opt-in collection (ADR consent, T10)
 //	"camera":          {"disabled": true}
 //	"password":        {"quality": "numeric", "min_length": 8}
 //	"install":         {"unknown_sources_blocked": true}
@@ -84,6 +85,8 @@ func Validate(rules []byte) error {
 			err = validateInstall(obj[k])
 		case "kiosk":
 			err = validateKiosk(obj[k])
+		case "location":
+			err = validateLocation(obj[k])
 		case "password":
 			err = validatePassword(obj[k])
 		case "screen_capture":
@@ -174,6 +177,23 @@ func validateInstall(raw json.RawMessage) error {
 	var blocked bool
 	if err := json.Unmarshal(obj["unknown_sources_blocked"], &blocked); err != nil {
 		return fmt.Errorf("install unknown_sources_blocked must be true or false")
+	}
+	return nil
+}
+
+// validateLocation covers the opt-in collection rule (T10): mode "on" collects; the rule
+// being absent (or mode "off") is the conservative default — no location, no consent.
+func validateLocation(raw json.RawMessage) error {
+	obj, err := object(raw)
+	if err != nil {
+		return fmt.Errorf("location %w", err)
+	}
+	if err := checkKeys(obj, "mode"); err != nil {
+		return fmt.Errorf("location %w", err)
+	}
+	var mode string
+	if err := json.Unmarshal(obj["mode"], &mode); err != nil || (mode != "on" && mode != "off") {
+		return fmt.Errorf("location mode must be on or off")
 	}
 	return nil
 }

@@ -2,11 +2,14 @@ package store
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"fmt"
 	"os"
 	"testing"
 	"time"
 )
+
+func cryptoRandRead(b []byte) (int, error) { return cryptorand.Read(b) }
 
 // The condition-alert sweeper (roadmap Fase 1): offline past the threshold, a low battery
 // that is not on charge, low storage — deduplicated per device+type and auto-resolved when
@@ -163,4 +166,112 @@ func countAlerts(t *testing.T, p *PG, tenant string) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// Geofence (T10): a location event outside the site's circle raises one deduplicated
+// device.geofence alert; coming back inside resolves it. A site without coordinates never
+// raises anything — the fence is the admin's to draw, never the server's to invent.
+func TestLocationGeofenceAlerts(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenant = "00000000-0000-0000-0000-000000000011"
+	const group = "00000000-0000-0000-0000-000000000031"
+	now := time.Now().UTC()
+	suffix := now.UnixNano()
+	serial := fmt.Sprintf("GEO-%d", suffix)
+	cleanup := func() {
+		bg := context.Background()
+		_, _ = pMig.pool.Exec(bg, `DELETE FROM alert WHERE device_id IN (SELECT id FROM device WHERE serial_number = $1)`, serial)
+		_, _ = pMig.pool.Exec(bg, `DELETE FROM device_event WHERE device_id IN (SELECT id FROM device WHERE serial_number = $1)`, serial)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE serial_number = $1", serial)
+		_, _ = pMig.pool.Exec(bg, `UPDATE site SET latitude = NULL, longitude = NULL, radius_m = NULL WHERE id = '00000000-0000-0000-0000-000000000021'`)
+	}
+	cleanup()
+	defer cleanup()
+
+	// Fenced site: the harness site with a circle around a Bekasi-ish point.
+	if _, err := pMig.pool.Exec(ctx, `UPDATE site SET latitude = -6.23827, longitude = 107.0, radius_m = 500 WHERE id = '00000000-0000-0000-0000-000000000021' AND tenant_id = $1::uuid`, tenant); err != nil {
+		t.Fatalf("fence site: %v", err)
+	}
+	var deviceID string
+	if err := pMig.pool.QueryRow(ctx, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number, enrolled_at, last_seen_at, device_key)
+		VALUES (gen_random_uuid(), $1::uuid, '00000000-0000-0000-0000-000000000021'::uuid, $2::uuid, 'android', $3, now(), now(), $4) RETURNING id::text`,
+		tenant, group, serial, "geo:"+fmt.Sprint(suffix)).Scan(&deviceID); err != nil {
+		t.Fatalf("seed device: %v", err)
+	}
+
+	uploadLocation := func(lat, lng float64) {
+		ev := []AgentEvent{{ClientEventID: newGeoUUID(), Kind: "location", Sequence: nextGeoSeq(&suffix), Payload: jsonPayload(t, lat, lng), OccurredAt: now}}
+		_, _, err := pApp.UploadEvents(ctx, tenant, deviceID, ev, now)
+		if err != nil {
+			t.Fatalf("upload location: %v", err)
+		}
+	}
+	openGeofence := func() bool {
+		var open bool
+		if err := pMig.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM alert WHERE device_id = $1::uuid AND type = 'device.geofence' AND status = 'open')`, deviceID).Scan(&open); err != nil {
+			t.Fatal(err)
+		}
+		return open
+	}
+
+	uploadLocation(-6.23827, 107.0) // centre: no alert
+	if openGeofence() {
+		t.Fatal("an inside fix raised a geofence alert")
+	}
+	uploadLocation(-6.30, 107.05) // ~7 km away: outside the 500 m circle
+	if !openGeofence() {
+		t.Fatal("an outside fix did not raise the geofence alert")
+	}
+	uploadLocation(-6.23827, 107.0) // back inside: resolved
+	var resolved int
+	if err := pMig.pool.QueryRow(ctx, `SELECT count(*) FROM alert WHERE device_id = $1::uuid AND type = 'device.geofence' AND status = 'resolved'`, deviceID).Scan(&resolved); err != nil {
+		t.Fatal(err)
+	}
+	if resolved != 1 {
+		t.Fatalf("resolved geofence alerts = %d, want 1", resolved)
+	}
+
+	// A site without coordinates never raises: remove the fence and go far away.
+	if _, err := pMig.pool.Exec(ctx, `UPDATE site SET latitude = NULL, longitude = NULL, radius_m = NULL WHERE id = '00000000-0000-0000-0000-000000000021'`); err != nil {
+		t.Fatal(err)
+	}
+	uploadLocation(-6.9, 107.6)
+	if openGeofence() {
+		t.Fatal("an unfenced site raised a geofence alert")
+	}
+}
+
+func newGeoUUID() string {
+	b := make([]byte, 16)
+	_, _ = cryptoRandRead(b)
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+func nextGeoSeq(suffix *int64) int64 {
+	*suffix++
+	return *suffix
+}
+
+func jsonPayload(t *testing.T, lat, lng float64) []byte {
+	t.Helper()
+	return []byte(fmt.Sprintf(`{"lat":%v,"lng":%v,"accuracy_m":20}`, lat, lng))
 }

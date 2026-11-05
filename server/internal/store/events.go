@@ -117,6 +117,21 @@ func validateAgentEvent(e AgentEvent, now time.Time) (json.RawMessage, string) {
 			return nil, "payload encoding failed"
 		}
 		return out, ""
+	case "location":
+		lat, latOk := raw["lat"].(float64)
+		lng, lngOk := raw["lng"].(float64)
+		if !latOk || !lngOk || lat < -90 || lat > 90 || lng < -180 || lng > 180 {
+			return nil, "location requires lat within -90..90 and lng within -180..180"
+		}
+		clean := map[string]any{"lat": lat, "lng": lng}
+		if acc, ok := raw["accuracy_m"].(float64); ok && acc >= 0 && acc <= 100000 {
+			clean["accuracy_m"] = acc
+		}
+		out, err := json.Marshal(clean)
+		if err != nil {
+			return nil, "payload encoding failed"
+		}
+		return out, ""
 	case "shift_login":
 		operator, ok := raw["operator"].(string)
 		if !ok || len(operator) == 0 || len(operator) > 64 || strings.TrimSpace(operator) != operator {
@@ -433,6 +448,14 @@ func (p *PG) UploadEvents(ctx context.Context, tenantID, deviceID string, events
 					            WHERE device_id = $1 AND client_event_id = $2)`,
 						ids.Normalize(deviceID), ids.Normalize(e.ClientEventID)).Scan(&stored); err != nil {
 						return fmt.Errorf("confirm event stored: %w", err)
+					}
+					if stored && e.Kind == "location" {
+						// Geofence (T10): the server owns the fence — the site's circle —
+						// and evaluates INSIDE the upload transaction, so the alert and the
+						// event that triggered it are atomic.
+						if gerr := p.checkGeofence(ctx, tx, tenantID, deviceID, payload); gerr != nil {
+							return fmt.Errorf("geofence check: %w", gerr)
+						}
 					}
 					if stored {
 						res.Disposition = EventAccepted
