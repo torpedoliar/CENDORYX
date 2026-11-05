@@ -49,7 +49,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 26 | Geofence + alert | 0 | 0 | T10 | |
 | 27 | Remote view/control | 0 | 0 | T17 | |
 | 28 | File push | 0 | 0 | T9 | |
-| 29 | Self-update agent | 0 | 0 | T8 | |
+| 29 | Self-update agent | 0 | 1 | T8 | bukti emulator: version_code 2→3, DO tetap (3851529) |
 | 30 | Lisensi: verifikasi Ed25519 + seat + gating edisi + read-only | 0 | 1 | T5 | ADR 0050; seat limit terbukti hidup di harness (cf8a0a9) |
 | 31 | Aktivasi lisensi offline (file) + online (Central) | 0 | 0.5 | T5, T11 | CLI file E2E terbukti (Turn 5); aktivasi online menunggu T11 |
 | 32 | Central: registry instance + monitoring + otoritas lisensi | 0 | 0 | T11 | |
@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 0,5 | T14 | event + notifikasi saja |
-| | **Total** | **17,5 (44%)** | **25 (62,5%)** | | |
+| | **Total** | **17,5 (44%)** | **26 (65%)** | | |
 
 ## 2. Urutan task
 
@@ -192,7 +192,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T5 | **selesai** | `cf8a0a9` | Ed25519+seat+edisi+read-only; CLI E2E; kartu dashboard; lihat Turn 5 |
 | T6 | **selesai** | `889988f` | CLI partner/tenant ter-audit; runbook; lihat Turn 6 |
 | T7 | **selesai** | `5d4b34d` | kanal + uninstall E2E + **P0: install_app tak pernah bisa tersimpan — diperbaiki**; lihat Turn 7 |
-| T8 | pending | | |
+| T8 | **selesai** | `3851529` | self-update via jalur stabil; konfirmasi bukti versi; lihat Turn 8 |
 | T9 | pending | | |
 | T10 | pending | | |
 | T11 | pending | | |
@@ -203,8 +203,20 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T16 | pending | | |
 | T17 | pending | | |
 
-Keputusan saat run:
-- (belum ada)
+Keputusan saat run (default konservatif, diambil tanpa menunggu):
+
+1. **Turn 1–7**: ambang offline 1 jam konstanta global (per-tenant menyusul dengan
+   lisensi/konfigurasi); auto-resolve alert mengisi `acknowledged_at` sistem (satu-satunya
+   jalur yang skema izinkan) — dicatat di komentar kode.
+2. **Turn 5 (lisensi)**: tanpa lisensi = dev mode terbuka (bukan blokir); seat dihitung per
+   tenant; grace 14 hari konstanta; gerbang edisi baru untuk fitur yang faktual ada
+   (`app_catalog`) — Shift Mode de-facto masih Essential sampai pricing final.
+3. **Turn 6 (bootstrap)**: partner create tidak ter-audit di `audit_event` (tenant_id NOT
+   NULL) — invokasi CLI adalah rekamannya; tenant create ter-audit ke trail tenant baru.
+4. **Turn 8 (self-update)**: konfirmasi update memakai **bukti versi** (heartbeat
+   berikutnya), bukan ack yang pasti mati saat self-reinstall; guard 3 percobaan per
+   versi, jeda 30 menit; lane update = **stable** (`CENDORYX_AGENT_PACKAGE` mengatur paket,
+   default `id.cendoryx.agent`).
 
 Blocker:
 - (belum ada)
@@ -457,3 +469,26 @@ StageNow · T16 agent Windows · T17 remote view. Setiap satu butuh sesi fokus t
 5. **Skor vs 90%**: 62,5% dengan 6 task tersisa besar (Windows, Central, lokasi, web
    filter). Estimasi lanjut: 2–3 malam kerja dengan ritme yang sama untuk mencapai ~80%;
    90% butuh keputusan pemilik (payment, pricing, perangkat) lebih dulu.
+
+### Turn 8 — T8 Self-update agent — selesai
+- Audit: CI head sebelumnya hijau (`42112387871`); baterai turn-7 hijau. Koreksi mandiri
+  saat implementasi: import nested `AgentWire.AgentUpdate`, parameter `expectedVersionCode`
+  pada `installSession`, dan grant `agent_version_code` yang sempat tertinggal dari DB uji
+  (ditemukan lewat tes permission 42501 — persis skenario yang tes itu jagakan).
+- Task T8 **selesai** (`3851529`):
+  - Heartbeat membawa `agent_version_code` (migrasi 0030 + grant kolom); respons memuat
+    `agent_update_required` + payload update terpercaya (bentuk sama dengan payload
+    install_app) saat jalur **stable** lebih baru dari perangkat pelapor.
+  - Agent: hook heartbeat → unduh via kredensial + verifikasi SHA-256 (pola install_app
+    dipakai ulang) → PackageInstaller commit lewat `installApk` executor yang kini bisa
+    dipakai ulang. Proses mati saat commit sendiri → **konfirmasi = bukti versi** di
+    heartbeat berikutnya; server berhenti menandai.
+  - Guard anti-loop di store: maks 3 percobaan per version code, jeda 30 menit; versi
+    lebih tinggi menyetel ulang penghitung.
+  - `build.gradle` menerima `-PcdxVersionCode` — build lebih baru adalah flag, bukan edit.
+- Bukti E2E emulator: perangkat terdaftar dengan `agent_version_code=2` → satu pass
+  sinkron → `dumpsys versionCode=3`, **Device Owner tetap**, `agent_version_code=3` di DB
+  (server berhenti menandai — tidak ada churn reinstall). Tes: wire (payload + parse +
+  payload rusak diabaikan), httpapi (stale ditandai / current tidak / tanpa katalog tidak),
+  guard store; baterai penuh hijau (server 11 paket, agent JVM+assemble+lint 0 error).
+- Skor: 25 → **26/40 (65%)** (baris 29 → 1).
