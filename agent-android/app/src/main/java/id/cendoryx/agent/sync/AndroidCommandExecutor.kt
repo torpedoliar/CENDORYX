@@ -51,6 +51,7 @@ class AndroidCommandExecutor(
         is CommandAction.Wipe -> ExecutionResult.Failed("wipe is never executed by the sync loop")
         is CommandAction.InstallApp -> installApp(action)
         is CommandAction.UninstallApp -> uninstallApp(action)
+        is CommandAction.PushFile -> pushFile(action)
         is CommandAction.Unsupported -> ExecutionResult.Failed(action.reason)
     }
 
@@ -227,6 +228,38 @@ class AndroidCommandExecutor(
         } finally {
             // A committed session is owned by the system; only an abandoned one is cleaned.
             if (!committed) runCatching { installer.abandonSession(sessionId) }
+        }
+    }
+
+    /**
+     * Pushed file (T9): download through the same credential + digest verification, then
+     * move it into the agent's own external files dir under the command's name. The name
+     * arrived path-separator-free (mapping), and the move stays inside the app dir, so a
+     * hostile name cannot write outside it.
+     */
+    private fun pushFile(action: CommandAction.PushFile): ExecutionResult {
+        val downloader = apkDownloader ?: return ExecutionResult.Failed("file download is unavailable")
+        val dir = context.getExternalFilesDir("pushed")
+            ?: return ExecutionResult.Failed("external storage unavailable")
+        if (!dir.exists() && !dir.mkdirs()) return ExecutionResult.Failed("external storage unavailable")
+        val dest = File(context.cacheDir, "push-" + action.sha256 + ".tmp")
+        val final = File(dir, action.name)
+        return try {
+            val proxy = CommandAction.InstallApp(action.name, "push", 1, action.sha256, action.sizeBytes, action.url)
+            when (val res = downloader.download(proxy, dest)) {
+                is AgentResponse.Success -> Unit
+                is AgentResponse.Unauthorized -> return ExecutionResult.Failed("file download refused (HTTP " + res.status + ")")
+                is AgentResponse.Retryable -> return ExecutionResult.Failed("file download failed: " + (res.reason ?: "network"))
+                is AgentResponse.Rejected -> return ExecutionResult.Failed("file download rejected: " + (res.reason ?: "refused"))
+            }
+            if (!dest.renameTo(final)) return ExecutionResult.Failed("could not place the file")
+            // The move is the fact; the digest was verified during the download.
+            if (final.length() != action.sizeBytes) return ExecutionResult.Failed("stored file size mismatch")
+            ExecutionResult.Succeeded
+        } catch (e: java.io.IOException) {
+            ExecutionResult.Failed("file write failed")
+        } finally {
+            dest.delete()
         }
     }
 

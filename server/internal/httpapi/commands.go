@@ -71,6 +71,11 @@ type dispatchCommandRequest struct {
 	ReleaseID string `json:"release_id"`
 	Package   string `json:"package"`
 	Channel   string `json:"channel"`
+	// PushFile (push_file only): the upload response copied verbatim by the dashboard.
+	PushName   string `json:"name"`
+	PushSHA256 string `json:"sha256"`
+	PushSize   *int64 `json:"size_bytes"`
+	PushURL    string `json:"url"`
 }
 
 func fmtTime(t *time.Time) *string {
@@ -134,6 +139,13 @@ func handleDispatchCommand(w http.ResponseWriter, r *http.Request, opts Options,
 		return
 	}
 	in := store.CommandInput{Text: req.Text, Confirm: req.Confirm, ReleaseID: req.ReleaseID, Package: req.Package}
+	if req.Type == store.CommandPushFile {
+		if req.PushSize == nil {
+			invalid(w, "push_file requires the upload response fields (name, sha256, size_bytes, url)")
+			return
+		}
+		in.PushFile = &store.CommandFilePush{Name: req.PushName, SHA256: req.PushSHA256, SizeBytes: *req.PushSize, URL: req.PushURL}
+	}
 	// install_app names a catalog release — explicitly by id, or by package+channel (ADR
 	// 0015: the newest release of that lane) — and is resolved before validation so the
 	// payload the agent receives carries the server-trusted package, hash and size.

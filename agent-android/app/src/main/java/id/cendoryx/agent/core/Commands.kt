@@ -31,6 +31,12 @@ sealed class CommandAction {
      */
     data class UninstallApp(val packageName: String) : CommandAction()
 
+    /**
+     * One pushed file (T9): the download verifies [sha256] and the file lands inside the
+     * agent's own storage as [name] — never anywhere else on the device.
+     */
+    data class PushFile(val name: String, val sha256: String, val sizeBytes: Long, val url: String) : CommandAction()
+
     data class Unsupported(val reason: String) : CommandAction()
 }
 
@@ -95,6 +101,7 @@ object CommandMapping {
         "wipe" -> CommandAction.Wipe
         "install_app" -> installApp(command)
         "uninstall_app" -> uninstallApp(command)
+        "push_file" -> pushFile(command)
         else -> CommandAction.Unsupported("unsupported command type: " + safeType(command.type))
     }
 
@@ -102,6 +109,7 @@ object CommandMapping {
     const val MAX_APK_BYTES = 100L * 1024 * 1024
     private val SHA256_RE = Regex("^[0-9a-f]{64}$")
     private val RELEASE_PATH_RE = Regex("^/v1/agent/apps/[0-9a-fA-F-]{36}/apk$")
+    private val FILES_PATH_RE = Regex("^/v1/agent/files/[0-9a-f]{64}$")
 
     /**
      * A malformed install_app becomes Unsupported (acked failed with a reason) instead of
@@ -136,6 +144,25 @@ object CommandMapping {
             return CommandAction.Unsupported("uninstall_app command is malformed")
         }
         return CommandAction.UninstallApp(pkg)
+    }
+
+    /**
+     * A malformed push_file becomes Unsupported instead of writing somewhere unexpected:
+     * one name without path separators, a well-formed digest and the files URL shape.
+     */
+    private fun pushFile(command: AgentCommand): CommandAction {
+        val name = (command.payload["name"] as? String)?.trim().orEmpty()
+        val sha = (command.payload["sha256"] as? String)?.trim()?.lowercase().orEmpty()
+        val url = (command.payload["url"] as? String)?.trim().orEmpty()
+        val size = (command.payload["size_bytes"] as? Number)?.toLong() ?: 0L
+        val extra = command.payload.keys - setOf("name", "sha256", "size_bytes", "url")
+        val malformed = extra.isNotEmpty() ||
+            name.isEmpty() || name.length > 200 || name.contains('/') || name.contains('\\') ||
+            !SHA256_RE.matches(sha) ||
+            !FILES_PATH_RE.matches(url) ||
+            size <= 0 || size > MAX_APK_BYTES
+        if (malformed) return CommandAction.Unsupported("push_file command is malformed")
+        return CommandAction.PushFile(name, sha, size, url)
     }
 
     /** Types come from the server but are echoed into an ack reason: keep them tame. */

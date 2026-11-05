@@ -230,6 +230,7 @@ func New(opts Options) http.Handler {
 		registerAlertRoutes,
 		registerAuditRoutes,
 		registerLicenseRoutes,
+		registerFileRoutes,
 		registerTaxonomyRoutes,
 		registerDeviceRoutes,
 		registerCustodyRoutes,

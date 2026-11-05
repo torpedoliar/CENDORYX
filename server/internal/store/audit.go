@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/cendoryx/cendoryx/server/internal/ids"
 )
 
 // AuditActor names the initiator of an audited action. Identifier is what an operator
@@ -67,6 +69,7 @@ type AuditPage struct {
 // mutation they describe (recordAudit), never through a separate call.
 type AuditStore interface {
 	ListAuditEvents(ctx context.Context, tenantID string, pageSize int, pageToken string) (AuditPage, error)
+	RecordAdminAudit(ctx context.Context, tenantID string, actor AuditActor, action string, details map[string]string, now time.Time) error
 }
 
 const auditColumns = `id::text, tenant_id::text, device_id::text, actor_type, actor_identifier, action, details, occurred_at`
@@ -113,4 +116,16 @@ func (p *PG) ListAuditEvents(ctx context.Context, tenantID string, pageSize int,
 		out.NextToken = encodeToken(offset + pageSize)
 	}
 	return out, nil
+}
+
+// RecordAdminAudit writes one admin action into the trail under its own transaction
+// (ADR 0025). It exists for the rare admin mutation that has no other row to be atomic
+// with — the file upload — where the audit IS the record of the action.
+func (p *PG) RecordAdminAudit(ctx context.Context, tenantID string, actor AuditActor, action string, details map[string]string, now time.Time) error {
+	if !ids.IsUUID(tenantID) {
+		return ErrInvalidTenant
+	}
+	return p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
+		return recordAudit(ctx, tx, ids.Normalize(tenantID), nil, actor, action, details)
+	})
 }

@@ -88,6 +88,30 @@ class CommandMappingTest {
         assertEquals("/v1/agent/apps/11111111-1111-4111-8111-111111111111/apk", action.url)
     }
 
+    @Test fun pushFileMapsTheUploadResponseVerbatim() {
+        val action = CommandMapping.actionFor(command("push_file", mapOf(
+            "name" to "config.txt",
+            "sha256" to "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "size_bytes" to 128,
+            "url" to "/v1/agent/files/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        )))
+        assertEquals(CommandAction.PushFile("config.txt", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 128, "/v1/agent/files/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), action)
+    }
+
+    @Test fun malformedPushFileNeverExecutes() {
+        // A path separator in the name would write outside the agent storage.
+        assertTrue(CommandMapping.actionFor(command("push_file", mapOf(
+            "name" to "../escape.txt", "sha256" to "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "size_bytes" to 1,
+            "url" to "/v1/agent/files/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))) is CommandAction.Unsupported)
+        // A wrong digest or a foreign URL shape is refused too.
+        assertTrue(CommandMapping.actionFor(command("push_file", mapOf(
+            "name" to "ok.txt", "sha256" to "zz", "size_bytes" to 1,
+            "url" to "/v1/agent/files/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"))) is CommandAction.Unsupported)
+        assertTrue(CommandMapping.actionFor(command("push_file", mapOf(
+            "name" to "ok.txt", "sha256" to "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "size_bytes" to 1,
+            "url" to "/etc/passwd"))) is CommandAction.Unsupported)
+    }
+
     @Test fun uninstallAppMapsASingleWellFormedPackage() {
         val action = CommandMapping.actionFor(command("uninstall_app", mapOf("package" to "com.example.old")))
         assertEquals(CommandAction.UninstallApp("com.example.old"), action)

@@ -30,6 +30,7 @@ const (
 	CommandWipe         = "wipe"
 	CommandInstallApp   = "install_app"
 	CommandUninstallApp = "uninstall_app"
+	CommandPushFile     = "push_file"
 )
 
 // MaxCommandPackageLength bounds the package name of an app command, counted in characters.
@@ -68,6 +69,15 @@ func invalidCommand(reason string) error { return &CommandValidationError{Reason
 // CommandRelease is the trusted catalog metadata an install_app payload carries to the
 // agent: the handler resolves it from the release id, so the agent never has to trust a
 // client-supplied package or hash.
+// CommandFilePush is the trusted file-push metadata: the admin copies it from the upload
+// response; the agent re-verifies the SHA-256 while downloading.
+type CommandFilePush struct {
+	Name      string
+	SHA256    string
+	SizeBytes int64
+	URL       string
+}
+
 type CommandRelease struct {
 	Package     string
 	VersionCode int64
@@ -83,6 +93,10 @@ type CommandInput struct {
 	Release   *CommandRelease
 	// Package (uninstall_app only) names the application id to remove.
 	Package string
+	// PushFile (push_file only) names the file, its digest, size and its agent URL; the
+	// dispatcher passes through the upload response, the DB shape check pins the shape.
+	PushFile *CommandFilePush
+
 	Text    string // message only
 	Confirm string // wipe only: the device serial number or id
 }
@@ -203,10 +217,23 @@ func ValidateCommand(commandType string, in CommandInput) (map[string]any, error
 			return nil, invalidCommand("uninstall_app requires package set to an application id (1..200 characters)")
 		}
 		return map[string]any{"package": pkg}, nil
+	case CommandPushFile:
+		if in.Text != "" || in.Confirm != "" || in.PushFile == nil {
+			return nil, invalidCommand("push_file requires the upload response fields (name, sha256, size_bytes, url)")
+		}
+		f := in.PushFile
+		name := strings.TrimSpace(f.Name)
+		if len(name) < 1 || len(name) > MaxCommandPackageLength || strings.ContainsAny(name, "/\\") {
+			return nil, invalidCommand("push_file name must be 1..200 characters without path separators")
+		}
+		if len(f.SHA256) != 64 || f.SizeBytes <= 0 || len(f.URL) == 0 || len(f.URL) > 300 {
+			return nil, invalidCommand("push_file requires the upload response fields (name, sha256, size_bytes, url)")
+		}
+		return map[string]any{"name": name, "sha256": f.SHA256, "size_bytes": f.SizeBytes, "url": f.URL}, nil
 	case "":
 		return nil, invalidCommand("type is required")
 	default:
-		return nil, invalidCommand("type must be lock, reboot, message, wipe, install_app or uninstall_app")
+		return nil, invalidCommand("type must be lock, reboot, message, wipe, install_app, uninstall_app or push_file")
 	}
 }
 
