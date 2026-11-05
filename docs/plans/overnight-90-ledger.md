@@ -42,7 +42,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 19 | Shift Mode + custody | 1 | 1 | — | ledger custody |
 | 20 | Laporan pemakaian + CSV | 1 | 1 | — | |
 | 21 | Alert Email + Telegram | 1 | 1 | — | |
-| 22 | Alert otomatis offline/baterai/storage | 0,5 | 0,5 | T4 | |
+| 22 | Alert otomatis offline/baterai/storage | 0,5 | 1 | T4 | migrasi 0027; PG test + harness hijau (841ae63) |
 | 23 | OEMConfig Zebra (managed config dari server) | 0 | 0 | T15 | |
 | 24 | Staging StageNow (profil + runbook terbukti) | 0 | 0 | T15 | |
 | 25 | Lokasi GPS + riwayat | 0 | 0 | T10 | |
@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 0,5 | T14 | event + notifikasi saja |
-| | **Total** | **17,5 (44%)** | **20 (50%)** | | |
+| | **Total** | **17,5 (44%)** | **21 (52,5%)** | | |
 
 ## 2. Urutan task
 
@@ -188,7 +188,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T1 | **selesai** | `dad7fcb`+`a9cb42d` | harness 48 check 0 fail; dumpsys membuktikan 5 rule di platform; developer_options fase opt-in; lihat Turn 1 |
 | T2 | **selesai** | `55957cb` | launcher jadi home terkelola, hold + switch + clear terbukti di emulator; lihat Turn 2 |
 | T3 | **selesai** | `094372b` | hardware facts enroll+heartbeat+UI; tes store + harness hijau; lihat Turn 3 |
-| T4 | pending | | |
+| T4 | **selesai** | `841ae63` | offline/baterai/storage terderivasi + auto-resolve + notifikasi; lihat Turn 4 |
 | T5 | pending | | |
 | T6 | pending | | |
 | T7 | pending | | |
@@ -301,3 +301,25 @@ Blocker:
 - Batas jujur: siklus baterai butuh API 34+ / OEM Zebra (additive); patch di bawah
   itu dilaporkan kosong, bukan dikarang.
 - Skor: 19 → **20/40 (50%)** (baris 14 → 1).
+
+### Turn 4 — T4 Alert otomatis offline/baterai/storage — selesai
+- Audit: CI push turn-3 hijau (`42092024033`); tidak ada temuan baru selain dua koreksi
+  sendiri saat implementasi (kunci device_key unik per fixture; constraint 0005 menuntut
+  acknowledged_at sebelum status non-open).
+- Task T4 **selesai** (`841ae63`):
+  - `DeriveConditionAlerts` per tenant dalam sweep yang ada: offline > 1 jam
+    (`device.offline`), baterai ≤ 15% saat `charging IS NOT TRUE` (`device.battery_low`;
+    migrasi 0027 menambah flag charging agar perangkat di dock tidak menjerit), storage
+    < 1 GiB (`device.storage_low`). Ringkasan dibangun server dari identitas perangkat.
+  - Dedup per perangkat+tipe terhadap alert open/acknowledged; kondisi yang pulih
+    me-resolve alert-nya sendiri (acknowledged_at sistem mencatat saat kondisi pulih)
+    dan membuka kembali tap; notifikasi Email/Telegram mengantre dalam transaksi yang
+    sama (pipeline ADR 0010 dipakai ulang).
+  - Agent melaporkan `charging` dari intent baterai sticky; i18n EN/ID tipe alert baru.
+- Bukti: PG test (raise, dedup sweep kedua, docked diam, resolve otomatis) hijau;
+  `go test ./...` 10 paket ok; web paritas 1419 + tsc ok; agent JVM + assemble ok;
+  harness penuh **failures: 0** dengan API baru + APK baru.
+- Keputusan saat run (konservatif): ambang offline 1 jam konstanta global (per-tenant
+  menunggu lisensi/konfigurasi); auto-resolve mengisi acknowledged_at sistem — satu-satunya
+  jalur yang skema izinkan, dicatat jujur di komentar.
+- Skor: 20 → **21/40 (52,5%)** (baris 22 → 1).
