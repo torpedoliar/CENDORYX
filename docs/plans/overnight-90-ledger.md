@@ -211,6 +211,8 @@ Blocker:
 
 ## 8. Log turn
 
+> Turn 8 = Status akhir run di atas (audit final).
+
 ### Turn 0 — Preflight (selesai)
 - `git status` bersih di `main` setelah commit kedua file plan (`68e3404`, di-push).
 - Postgres `server-postgres-1` healthy; `cendoryx_test` dibuat ulang via `dev/init-test-db.sh`.
@@ -393,3 +395,65 @@ Blocker:
   sama dan tidak di-probe terpisah malam ini; ack self-reinstall bisa memakai pola
   pre-record reboot (agent-v1 §6) — dicatat sebagai perbaikan lanjutan.
 - Skor: 24 → **25/40 (62,5%)** (baris 17 → 1).
+
+---
+
+## Status akhir run (2026-11-06, pagi) — Turn 8: Audit final
+
+Angka jujur dulu: **62,5% (25/40)**, bukan 90%. Enam task selesai (T1–T7), sepuluh task
+(T8–T17) **belum dikerjakan** — bukan terblokir; masing-masing butuh 1–3 jam dan jendela
+malam habis sebelum semuanya. Ledger ini melarang skor naik tanpa bukti, dan tidak ada
+bukti untuk menaikkan apa pun lagi malam ini.
+
+### Verifikasi akhir
+
+| Lapisan | Hasil |
+|---|---|
+| CI head final `42112387871` | **success, 5/5 job** (proto, server+PostgreSQL, android, web+i18n, web-e2e) |
+| Server | gofmt/vet bersih; `go test ./...` **11 paket ok** (unit + integrasi PG) |
+| Web | paritas i18n **1435** + tsc + build hijau |
+| Android | JVM + assembleDebug + **lintDebug** hijau |
+| Emulator | harness `e2e-emulator.ps1` **failures: 0** (kebijakan ADR 0048/0049, perintah, reboot, kiosk multi-app) |
+| **TC22 fisik** | `e2e-emulator-mtls.ps1` **30/32** — attested enrollment, mTLS heartbeat, inventaris, rekey attested, kiosk hold dengan launcher baru; 2 kegagalan = P1 di bawah |
+| Perangkat | `adb devices`: TC22 `25315524700876` + emulator `5554` **keduanya online** (§4.1 terjaga — TC22 tidak pernah menerima rule berisiko) |
+
+### Skor per lapisan (44% → 62,5%)
+
+- Kebijakan: 4 rule → **11 rule** enforced + re-assert tiap pass + editor terstruktur (ADR 0048)
+- Kiosk multi-app: launcher jadi home terkelola (ADR 0049)
+- Inventaris: fakta hardware enroll+heartbeat+UI
+- Alert: offline/baterai/storage otomatis + auto-resolve + notifikasi
+- Lisensi: Ed25519 + seat + edisi + read-only + CLI (ADR 0050) — **seat limit terbukti hidup**
+- Bootstrap: partner/tenant CLI ter-audit
+- App catalog: kanal pilot/stable + uninstall_app + **P0: install_app tak pernah bisa tersimpan — diperbaiki**
+
+### P1 terbuka (besok pagi)
+
+1. **TC22: shift login tidak membuka sesi** — konsisten 2 run (30/32). Pipeline shift
+   (upload, alert operator tak dikenal, logout menutup sesi) TERBUKTI bekerja di run yang
+   sama; hanya login-valid → sesi yang gagal. Bukti terhapus oleh `finally` harness —
+   langkah: jalankan harness dengan cleanup ditunda, baca disposition login di DB,
+   periksa jalur validasi login server (belum berubah malam ini → diduga interaksi
+   device_mode/cache operator, bukan regresi kode).
+2. **Ack install_app hilang saat agent memasang dirinya sendiri** (proses mati saat
+   reinstall; platform `lastUpdateTime` membuktikan install sukses). Perbaikan kandidat:
+   pre-record ledger seperti `reboot` (agent-v1 §6).
+
+### Sisa pekerjaan (belum disentuh, urutan sesuai §2)
+
+T8 self-update agent · T9 file push · T10 lokasi+geofence · T11 Central MVP · T12 web
+filter · T13 sisa layar mock → live · T14 installer on-prem + retensi · T15 OEMConfig/
+StageNow · T16 agent Windows · T17 remote view. Setiap satu butuh sesi fokus tersendiri.
+
+### Keputusan yang menunggu pemilik (pagi ini)
+
+1. **Kunci signing rilis** (B1/T8 prasyarat): kustodi kunci — HSM/KMS vs file+offline.
+2. **Harga & edisi**: gerbang edisi baru mengikat `app_catalog` (Professional+); Shift Mode
+   de-facto masih Essential — pasang gerbangnya setelah pricing final.
+3. **Grace lisensi 14 hari** dan ambang offline 1 jam: konstanta konservatif malam ini;
+   jadikan konfigurasi per tenant bila perlu.
+4. **Perangkat uji kedua** (Honeywell): Fase 2 OEMConfig masih menunggu; TC22 cukup untuk
+   T8–T12.
+5. **Skor vs 90%**: 62,5% dengan 6 task tersisa besar (Windows, Central, lokasi, web
+   filter). Estimasi lanjut: 2–3 malam kerja dengan ritme yang sama untuk mencapai ~80%;
+   90% butuh keputusan pemilik (payment, pricing, perangkat) lebih dulu.
