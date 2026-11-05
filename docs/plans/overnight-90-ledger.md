@@ -51,6 +51,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 28 | File push | 0 | 0 | T9 | |
 | 29 | Self-update agent | 0 | 0 | T8 | |
 | 30 | Lisensi: verifikasi Ed25519 + seat + gating edisi + read-only | 0 | 1 | T5 | ADR 0050; seat limit terbukti hidup di harness (cf8a0a9) |
+| 31 | Aktivasi lisensi offline (file) + online (Central) | 0 | 0.5 | T5, T11 | CLI file E2E terbukti (Turn 5); aktivasi online menunggu T11 |
 | 32 | Central: registry instance + monitoring + otoritas lisensi | 0 | 0 | T11 | |
 | 33 | Billing / portal pelanggan | 0 | 0 | — | di luar run (butuh akun payment) |
 | 34 | Agent Windows: enroll + heartbeat | 0 | 0 | T16 | |
