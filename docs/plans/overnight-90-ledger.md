@@ -50,8 +50,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 27 | Remote view/control | 0 | 0 | T17 | |
 | 28 | File push | 0 | 0 | T9 | |
 | 29 | Self-update agent | 0 | 0 | T8 | |
-| 30 | Lisensi: verifikasi Ed25519 + seat + gating edisi + read-only | 0 | 0 | T5 | |
-| 31 | Aktivasi lisensi offline (file) + online (Central) | 0 | 0 | T5, T11 | |
+| 30 | Lisensi: verifikasi Ed25519 + seat + gating edisi + read-only | 0 | 1 | T5 | ADR 0050; seat limit terbukti hidup di harness (cf8a0a9) |
 | 32 | Central: registry instance + monitoring + otoritas lisensi | 0 | 0 | T11 | |
 | 33 | Billing / portal pelanggan | 0 | 0 | — | di luar run (butuh akun payment) |
 | 34 | Agent Windows: enroll + heartbeat | 0 | 0 | T16 | |
@@ -61,7 +60,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 0,5 | T14 | event + notifikasi saja |
-| | **Total** | **17,5 (44%)** | **21 (52,5%)** | | |
+| | **Total** | **17,5 (44%)** | **22,5 (56%)** | | |
 
 ## 2. Urutan task
 
@@ -189,7 +188,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T2 | **selesai** | `55957cb` | launcher jadi home terkelola, hold + switch + clear terbukti di emulator; lihat Turn 2 |
 | T3 | **selesai** | `094372b` | hardware facts enroll+heartbeat+UI; tes store + harness hijau; lihat Turn 3 |
 | T4 | **selesai** | `841ae63` | offline/baterai/storage terderivasi + auto-resolve + notifikasi; lihat Turn 4 |
-| T5 | pending | | |
+| T5 | **selesai** | `cf8a0a9` | Ed25519+seat+edisi+read-only; CLI E2E; kartu dashboard; lihat Turn 5 |
 | T6 | pending | | |
 | T7 | pending | | |
 | T8 | pending | | |
@@ -323,3 +322,26 @@ Blocker:
   menunggu lisensi/konfigurasi); auto-resolve mengisi acknowledged_at sistem — satu-satunya
   jalur yang skema izinkan, dicatat jujur di komentar.
 - Skor: 20 → **21/40 (52,5%)** (baris 22 → 1).
+
+### Turn 5 — T5 Lisensi di server distribusi (ADR 0050) — selesai
+- Audit: CI turn-3/4 hijau; dua koreksi mandiri (gofmt menyusun ulang struct → edit
+  ulang; deklarasi ganda ErrSeatLimitReached; struct AktivasiLicense ditulis ulang
+  dengan field eksplisit).
+- Task T5 **selesai** (`cf8a0a9`):
+  - `internal/license`: verifikasi Ed25519 atas payload kanonik; bounds/vocabulary;
+    Evaluate valid/grace(14h)/expired; perpetual tak berakhir; matriks edisi.
+  - Migrasi 0028: satu lisensi hidup per tenant, RLS, runtime SELECT-only.
+  - Seat limit di transaksi enrollment (403 penolakan identik); **terbukti hidup**:
+    harness menolak enroll pada 50 seat vs 70 device, normal kembali di 500 seat.
+  - Read-only di `requireSession` (non-GET, `/v1/auth/*` bebas); agent tak tersentuh.
+  - Gerbang edisi pada unggah katalog APK; `GET /v1/license` + kartu dashboard.
+  - CLI `cendoryx-admin license keygen|issue|activate`; E2E di dev (kunci di /tmp,
+    produksi nanti di keys/ yang gitignored).
+- Bukti: unit license 4 tes; store seat test; gate test (valid/grace/expired/GET/logout/
+  kegagalan baca); CLI E2E; `GET /v1/license` JSON benar; harness **failures: 0** dengan
+  lisensi aktif; `go test ./...` 11 paket ok; web paritas 1432 + build ok.
+- Keputusan saat run (konservatif): tanpa lisensi = dev mode terbuka (bukan blokir);
+  seat dihitung per tenant; grace 14 hari konstanta; gerbang edisi baru untuk fitur yang
+  faktual ada (app_catalog) — Shift Mode de-facto Essential sampai gerbangnya dipasang
+  (dicatat jujur di ADR untuk pricing).
+- Skor: 21 → **22,5/40 (56%)** (baris 30 → 1; baris 31 → 0,5).
