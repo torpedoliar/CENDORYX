@@ -153,3 +153,9 @@ func TestListAuditValidatesAndHidesFailures(t *testing.T) {
 		t.Fatalf("response leaked the store error: %s", rr.Body.String())
 	}
 }
+
+// RecordAdminAudit (T9) joined the interface for the file-upload audit; the fake mirrors
+// the contract so the audit tests keep compiling.
+func (f *fakeAudit) RecordAdminAudit(_ context.Context, _ string, _ store.AuditActor, _ string, _ map[string]string, _ time.Time) error {
+	return nil
+}
