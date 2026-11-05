@@ -28,6 +28,10 @@ func TestOverviewCounts(t *testing.T) {
 		t.Fatalf("open migrator: %v", err)
 	}
 	defer pMig.Close()
+	before, err := pApp.Overview(ctx, "00000000-0000-0000-0000-000000000011", time.Now().UTC())
+	if err != nil {
+		t.Fatalf("baseline overview: %v", err)
+	}
 
 	const tenantA = "00000000-0000-0000-0000-000000000011"
 	const tenantB = "00000000-0000-0000-0000-000000000012"
@@ -55,8 +59,10 @@ func TestOverviewCounts(t *testing.T) {
 		return id
 	}
 	recent := now.Add(-time.Minute)
-	deviceID = device(fmt.Sprintf("OVDEV-%d", suffix), &recent)
-	device2ID = device(fmt.Sprintf("OVDEV2-%d", suffix), nil)
+	stale := now.Add(-10 * time.Minute)
+	deviceID = device(fmt.Sprintf("OVDEV-%d", suffix), &recent) // online
+	device2ID = device(fmt.Sprintf("OVDEV2-%d", suffix), nil)   // never seen: offline
+	staleID := device(fmt.Sprintf("OVDEV3-%d", suffix), &stale) // 10 min: offline by rule
 	if err := pMig.pool.QueryRow(bg, `INSERT INTO operator (id, tenant_id, site_id, employee_id, name)
 		VALUES (gen_random_uuid(), $1, $2, $3, $4) RETURNING id::text`,
 		tenantA, siteID, fmt.Sprintf("OV-%d", suffix), "Overview Tester").Scan(&operatorID); err != nil {
@@ -76,10 +82,10 @@ func TestOverviewCounts(t *testing.T) {
 		t.Fatalf("shift: %v", err)
 	}
 	defer func() {
-		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id IN ($1::uuid, $2::uuid)", deviceID, device2ID)
-		_, _ = pMig.pool.Exec(bg, "DELETE FROM alert WHERE device_id IN ($1::uuid, $2::uuid)", deviceID, device2ID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id IN ($1::uuid, $2::uuid, $3::uuid)", deviceID, device2ID, staleID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM alert WHERE device_id IN ($1::uuid, $2::uuid, $3::uuid)", deviceID, device2ID, staleID)
 		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE id = $1", operatorID)
-		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE id IN ($1::uuid, $2::uuid)", deviceID, device2ID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE id IN ($1::uuid, $2::uuid, $3::uuid)", deviceID, device2ID, staleID)
 		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_group WHERE id = $1", groupID)
 		_, _ = pMig.pool.Exec(bg, "DELETE FROM site WHERE id = $1", siteID)
 	}()
@@ -88,15 +94,29 @@ func TestOverviewCounts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("overview: %v", err)
 	}
-	// The seeded demo fleet already exists, so assert the deltas this test contributes.
-	if got.DevicesTotal < 2 || got.DevicesOnline < 1 || got.DevicesOffline < 1 {
-		t.Fatalf("device counts implausible: %+v", got)
+	// Exact deltas against the baseline: three devices (1-minute online, 10-minute and
+	// never-seen offline), one open + one acknowledged alert, one active shift, and no
+	// catalog change. A wrong cutoff or a missing subquery fails here.
+	if got.DevicesTotal != before.DevicesTotal+3 {
+		t.Fatalf("devices total delta = %d, want +3 (before %+v after %+v)", got.DevicesTotal-before.DevicesTotal, before, got)
+	}
+	if got.DevicesOnline != before.DevicesOnline+1 {
+		t.Fatalf("online delta = %d, want +1 (the 10-minute device is offline by rule)", got.DevicesOnline-before.DevicesOnline)
+	}
+	if got.DevicesOffline != before.DevicesOffline+2 {
+		t.Fatalf("offline delta = %d, want +2", got.DevicesOffline-before.DevicesOffline)
 	}
 	if got.DevicesOnline+got.DevicesOffline != got.DevicesTotal {
 		t.Fatalf("online+offline != total: %+v", got)
 	}
-	if got.AlertsOpen < 1 || got.AlertsAcknowledged < 1 || got.ShiftsActive < 1 {
-		t.Fatalf("alert/shift counts missing fixtures: %+v", got)
+	if got.AlertsOpen != before.AlertsOpen+1 || got.AlertsAcknowledged != before.AlertsAcknowledged+1 {
+		t.Fatalf("alert deltas open=%d ack=%d", got.AlertsOpen-before.AlertsOpen, got.AlertsAcknowledged-before.AlertsAcknowledged)
+	}
+	if got.ShiftsActive != before.ShiftsActive+1 {
+		t.Fatalf("shift delta = %d, want +1", got.ShiftsActive-before.ShiftsActive)
+	}
+	if got.AppReleases != before.AppReleases {
+		t.Fatalf("catalog must not change: %d -> %d", before.AppReleases, got.AppReleases)
 	}
 	// Tenant isolation: tenant B sees none of these rows and no devices from tenant A.
 	other, err := pApp.Overview(ctx, tenantB, now)

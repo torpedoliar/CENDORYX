@@ -477,7 +477,16 @@ test/assemble/lint OK, `docker compose config` OK.
   animasi; i18n EN/ID (paritas 1378); tes store (delta + isolasi tenant) dan HTTP
   (matriks peran + 401).
 
-## Status akhir (2026-11-05) — Turn 25
+### Turn 26 — Perkuat tes Overview (bukti mutasi)
+
+- Asersi lama hanya "plausibel" (total/online/offline ≥ …), sehingga cutoff yang salah
+  bisa lolos. Tes kini mengambil baseline, menambah tiga perangkat (1 menit online,
+  10 menit dan belum pernah terlihat offline), dua alert (open + acknowledged), satu
+  shift aktif, lalu menuntut **delta eksak** untuk setiap hitungan dan katalog tetap.
+- Uji mutasi: cutoff 5 menit → 5 jam membuat perangkat 10 menit terhitung online
+  (delta 2, bukan 1) → tes GAGAL; dipulihkan → hijau.
+
+## Status akhir (2026-11-05) — Turn 26
 
 - Head `94159be` = `origin/main`; run CI `41997280086` **success di kelima job**
   (proto, server+PostgreSQL, android, web+i18n parity, web-e2e).
