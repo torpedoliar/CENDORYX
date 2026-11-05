@@ -60,8 +60,8 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 37 | Layar dashboard tersisa live (settings, release channel, kiosk builder, chart report) | 0,5 | 0,5 | T13 | |
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
-| 40 | Retensi per kategori | 0,5 | 0,5 | T14 | event + notifikasi saja |
-| | **Total** | **17,5 (44%)** | **28,5 (71,25%)** | | |
+| 40 | Retensi per kategori | 0,5 | 1 | T14 | kustodi 5thn (job terpisah) + event/notif 90h + audit 7thn (dok terdokumentasi) (bfa23aa) |
+| | **Total** | **17,5 (44%)** | **29 (72,5%)** | | |
 
 ## 2. Urutan task
 
@@ -198,7 +198,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T11 | **selesai** | `0da9614` | Central MVP: registry+telemetri+otoritas lisensi; lihat Turn 11 |
 | T12 | pending | | |
 | T13 | pending | | |
-| T14 | pending | | |
+| T14 | **selesai (retensi)** | `bfa23aa` | jendela per kategori + CLI pemangkasan; installer/upgrade sudah ada (ADR 0027) — lihat Turn 14 |
 | T15 | pending | | |
 | T16 | pending | | |
 | T17 | pending | | |
@@ -564,3 +564,16 @@ StageNow · T16 agent Windows · T17 remote view. Setiap satu butuh sesi fokus t
   otomatis (worker goroutine + config), jadi halaman pemilik menunjukkan "never reported"
   sampai worker itu ada; dicatat sebagai tindak lanjut.
 - Skor: 27,5 → **28,5/40 (71,25%)** (baris 31 → 1; baris 32 → 0,5).
+
+### Turn 14 — T14 Retensi per kategori — selesai (bagian retain)
+- Audit: CI T11 hijau; koreksi mandiri: DELETE kustodi di role runtime melanggar postur
+  (Turn 5 tanpa DELETE) — dipindah ke job berprivilese; fixture `client_event_id` NOT NULL.
+- Task T14 **retensi selesai** (`bfa23aa`): jendela per kategori ADR 0010 — event 90h
+  (runtime), notifikasi 90h (runtime), kustodi `CENDORYX_RETENTION_CUSTODY_DAYS` default
+  1825 = 5 tahun via `cendoryx-admin retention custody` (PRIVILEGED; -days/-tenant), audit
+  append-only dengan purge 7 tahun = keputusan pemilik (doktrin ADR 0025). Runbook
+  on-prem-upgrade mendokumentasikan empat kategori. Tes PG: hanya sesi TERTUTUP lewat
+  cutoff yang terhapus (sesi terbuka + histori baru selamat).
+- Bagian installer/upgrade T14 sudah ada sejak ADR 0027 (compose + job migrate + backup)
+  dan runbook on-prem-upgrade — tidak ada kode baru yang dibutuhkan di sana.
+- Skor: 28,5 → **29/40 (72,5%)** (baris 40 → 1).
