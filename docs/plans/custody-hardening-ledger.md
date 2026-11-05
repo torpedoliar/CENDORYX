@@ -47,24 +47,39 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 - (belum ada — tidak ada blocker yang memerlukan keputusan manusia untuk menuntaskan
   Wave 1–4.)
 
-## Pekerjaan di luar wave ini (tercatat, belum dikerjakan)
+## Pekerjaan di luar wave ini
 
-1. **P3 — `login_missing` loop:** logout yang merujuk login yang hilang permanen
-   (mis. login ditolak validasi sehingga tidak ada receipt) tetap di-RETRY tiap pass.
-   Tidak memblokir event lain; perlu receipt untuk login yang ditolak validasi, atau
-   batas usia RETRY. Prioritas rendah, tercatat sejak Turn 3.
-2. **Keputusan produk terbuka** (docs/open-questions.md): #5 perangkat uji fisik,
-   #7 identitas visual, #4 kunci signing APK, #7 operasional on-prem, #8 WebAuthn/pemulihan
-   mandiri, #9 bootstrap tenant, #11 alamat email internasional, #12 kunci throttle HMAC,
-   #13 kuota sign-in multi-replika, #14 (baru) opsi bucket per zona site untuk laporan usage.
-3. **Worktree `ws/a-agent` & `ws/b-device`:** 0 commit di luar `main` (seluruh isinya sudah
-   termuat); hanya tertinggal 99 commit — kandidat pembersihan, tanpa risiko kehilangan kerja.
+### Selesai setelah rekomendasi (Turn 19–21)
 
-## Next step
+1. **UI Policies live** (`7f494c7`): panel daftar/detail/draft/publish memakai API yang
+   sebelumnya tanpa konsumen; revision-conflict 409, validasi rule dari server, gating
+   owner/admin, EN/ID.
+2. **Alert Email + Telegram** (`cc94309`, migrasi 0024): antrean notifikasi dalam transaksi
+   event (RLS FORCE), worker lease+retry (maks 5 → `failed`), retensi 90 hari, sender SMTP
+   dan Telegram (token tidak pernah di log/error/DB), config opt-in yang menolak setengah
+   konfigurasi, audit tetap utuh.
+3. **App Catalog + silent install** (`f100b36` server, `84783c6` agent, `fd24ebd` web):
+   migrasi 0025 `apk_release` (RLS, unik package+version_code), upload multipart ≤100 MiB
+   dengan hash server-side, download agent ber-SHA-256, command `install_app` membawa
+   metadata tepercaya, PackageInstaller silent install (Device Owner, timeout 120 dtk,
+   pending-user-action = gagal jujur), panel katalog + unggah + dispatch di web.
 
-- Turn 1: Task 1 (redaksi current_shift) — server + web + i18n + test viewer vs operator_manager.
+### Masih terbuka (global, di luar custody)
 
-## Log turn
+1. **P3 custody** — logout yang merujuk login hilang permanen tetap RETRY `login_missing`.
+2. **Roadmap belum ada implementasinya**: OEMConfig Zebra/Honeywell + StageNow/barcode
+   (runbook saja), web/DNS filter, kiosk multi-app, licensing + edisi, installer on-prem,
+   GPS/geofence, remote view/control, file push, agent Windows, portal SaaS/billing.
+3. **UI masih mock** meski/ketika API ada: Overview/peta, Kiosk builder, Release channels
+   (APK katalog kini live; kanal rilis belum), WebFilter, Settings, chart Reports.
+4. **Keputusan produk terbuka** (docs/open-questions.md): #5 perangkat uji, #7 identitas
+   visual, #4 kunci signing, #7 operasional on-prem, #8 WebAuthn/pemulihan mandiri,
+   #9 bootstrap tenant, #11 email EAI, #12 HMAC throttle, #13 kuota multi-replika,
+   #14 bucket per zona site.
+5. **Housekeeping**: worktree `ws/a-agent`/`ws/b-device` sudah termuat penuh di main
+   (0 commit di luar main) — kandidat pembersihan aman.
+
+## Log turn## Log turn
 
 ### Turn 1 — Redaksi current_shift berbasis custody.read (Task 1)
 
@@ -355,7 +370,47 @@ Hasil verifikasi independen di HEAD `14d2535`:
 
 Perbaikan turn ini (test-only): `web/dev/e2e-login.cjs` 5 asersi async → waitFor bounded.
 
-## Status akhir (2026-11-05) — diperbarui Turn 18
+### Turn 19 — Rekomendasi global #1: UI Policies live
+
+- Audit: API `GET/PUT/POST /v1/policies*` ada dan teruji tanpa konsumen UI (0 fetch).
+- Perubahan: `LivePoliciesPanel` (list+select, badge published/draft, editor JSON rule,
+  simpan draf, terbitkan, konflik 409 → minta reload, validasi dari server), gating
+  owner/admin (`POLICY_WRITE_ROLES`), client API + i18n EN/ID (paritas 1352).
+- Test: web typecheck+build; API server sudah teruji (policy_test.go + integrasi SQL).
+
+### Turn 20 — Rekomendasi global #2: Alert Email + Telegram (ADR 0010)
+
+- Migrasi 0024 `alert_notification` (RLS FORCE, status queued→sending→sent|failed,
+  lease 5 menit, retensi 90 hari); enqueue di transaksi alert yang sama (dedup alert
+  berlaku dulu → tidak ada notifikasi untuk alert yang ditahan).
+- Worker `RunNotificationWorker` per tenant (claim SKIP LOCKED, attempts maks 5);
+  sender `internal/notify` (SMTP auth opsional + header-injection dibersihkan; Telegram
+  Bot API dengan token hanya di URL, tidak pernah di error/log/DB).
+- Config opt-in: `CENDORYX_ALERT_EMAIL_TO/SMTP_*`, `CENDORYX_ALERT_TELEGRAM_CHAT_ID/
+  CENDORYX_TELEGRAM_BOT_TOKEN`; setengah konfigurasi menolak start.
+- Grant: SELECT/INSERT, UPDATE kolom status/attempts/locked_until/last_error/sent_at, DELETE.
+- Test: lifecycle enqueue→claim→retry→sent/failed, isolasi tenant, channel kosong tidak
+  mengantre, sweep retensi (PG); bentuk request Telegram tanpa bocor token, email header
+  injection, routing channel (unit); validasi config.
+
+### Turn 21 — Rekomendasi global #3: App Catalog + silent install
+
+- Server (`f100b36`): migrasi 0025, upload multipart streaming ≤100 MiB (hash server-side,
+  temp tersembunyi → nama acak, duplikat 409 + file dibersihkan), list, download agent
+  dengan `X-Cendoryx-Sha256`, command `install_app` (release diresolusi → payload membawa
+  package/hash/size/url tepercaya), grant SELECT/INSERT saja, audit `app.upload`.
+- Agent (`84783c6`): mapping `install_app` ketat (UUID path, package, sha256 hex, versi,
+  size ≤100 MiB), transport streaming dengan pinning + batas ukuran, verifikasi SHA-256
+  file sebelum instalasi (mismatch → hapus + gagal), PackageInstaller MODE_FULL_INSTALL
+  INSTALL_REASON_POLICY khusus Device Owner, menunggu broadcast commit ≤120 dtk,
+  pending-user-action = gagal jujur; tes JVM mapping + vektor SHA-256.
+- Web (`fd24ebd`): panel katalog live (list untuk semua sesi API, unggah untuk
+  devices.manage, install ke UUID perangkat via `install_app` + Idempotency-Key baru);
+  upload melewati deadline 6 dtk; i18n EN/ID (paritas 1368).
+- Verifikasi: server 9 paket + integrasi PG, Android test/assemble/lint, web typecheck+build,
+  CI run `41991299671` (server) dan `41992331886` (agent) hijau.
+
+## Status akhir (2026-11-05) — diperbarui Turn 21
 
 - **Semua Wave 1–3 selesai** (task 1–15) dan **Wave 4 task 16B selesai** (usage report + CSV;
   16A tidak diambil — aturan maksimal dua, satu cukup untuk kriteria berhenti).

@@ -14,6 +14,7 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 - ✅ Rilis APK, unduhan manual di Enrollment, dan pengaturan pembaruan otomatis di Aplikasi (mockup, ADR 0015).
 - ✅ Mockup Login + 2FA, Alerts, Settings (ADR 0016): demonstrasi lokal; autentikasi, notifikasi, dan penyimpanan pengaturan sungguhan memerlukan backend.
 - ✅ Mockup **Web filter**, **Reports**, dan **Audit log** — seluruh 19 layar di design-system §12 kini punya mockup (sebagian sebagai pratinjau lokal).
+- ✅ **Wiring live** bertahap: Devices+detail+komands, Alerts, Audit log, Custody history, operator CRUD, enrollment, laporan pemakaian, katalog aplikasi (unggah+install), dan **editor kebijakan** (draft/publish) memakai API sungguhan; mode demo tetap berlabel sampel.
 - ⏳ Review menyeluruh; lanjut layar prioritas 3 tersisa atau hubungkan dashboard ke backend.
 - Mockup layar prioritas 2 & 3 (lihat design-system §12).
 - Hasil: frontend yang bisa diklik dan nantinya disambungkan ke backend.
@@ -29,7 +30,7 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 - ✅ **Nama dari API**: `/v1/tenant`, `/v1/sites`, `/v1/groups` (RLS, tenant dari sesi). Sidebar menampilkan nama tenant nyata dan tabel perangkat menampilkan nama site/group, bukan UUID pendek. Kuota kursi tetap tersembunyi karena lisensi belum ada.
 - ✅ **Pemulihan akun offline**: `cendoryx-admin list|unlock|set-password|reset-totp`, reset mencabut sesi hidup (ADR 0023). Pemulihan mandiri menunggu email.
 - ✅ **Operasi tulis pertama**: acknowledge alert (`post /v1/alerts/{id}/acknowledge`) dengan guard origin CSRF (ADR 0024). Tabel `alert` ditambahkan (migrasi 0005) untuk menutup gap antara proto `AlertService` dan skema.
-- ⏳ Berikutnya: kirim perintah perangkat (dispatch) — di luar proto v1 — lalu lisensi/kursi saat Fase 3.
+- ✅ Kirim perintah perangkat (dispatch lock/reboot/message/wipe/install_app) dengan Idempotency-Key + audit. Berikutnya: lisensi/kursi saat Fase 3.
 - ✅ **Audit log admin append-only**: acknowledge dan aksi CLI (`unlock`/`set-password`/`reset-totp`) menulis baris `audit_event` yang immutabel, atomik dengan mutasinya, aktor dari sesi atau OS user; role runtime hanya `INSERT` (ADR 0025). Halaman Audit log & hash-chain menyusul.
 - ✅ **Baca jejak audit di dashboard**: `GET /v1/audit-events` + kapabilitas `audit.read` (owner/admin) + mode live di halaman Audit log; role runtime mendapat `SELECT` ber-RLS tetapi tetap tanpa `UPDATE`/`DELETE` (ADR 0026).
 - ⏳ Setelah itu: CI (`buf lint`, `go test`, migrasi di Postgres target).
@@ -40,14 +41,14 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 - Inventaris perangkat & aplikasi.
 - Command: lock, reboot, wipe, pesan.
 - Policy keamanan dasar + allowlist/blocklist aplikasi.
-- Kiosk single-app & multi-app.
+- Kiosk single-app ✅; kiosk multi-app belum (allowlist tanpa pin otomatis, disengaja).
 
 ## Fase 2 — Factory Pack
 - Shift Mode: login operator dengan Employee ID (scan/ketik), mode Anonymous, laporan pemakaian & custody (ADR 0009).
-- App Catalog + silent install/update.
+- ✅ App Catalog + silent install (unggah APK, hash SHA-256, command `install_app`, PackageInstaller Device Owner). Update otomatis menyusul.
 - OEMConfig Zebra & Honeywell; enrollment via StageNow / Honeywell barcode.
 - Kontrol website (VPN lokal + filter DNS).
-- Alert Email + Telegram & laporan dasar (ADR 0010).
+- ✅ Alert Email + Telegram (ADR 0010, antrean + retry); laporan dasar: pemakaian custody live ✅, laporan lain masih mock.
 
 ## Fase 3 — Lisensi & On-Prem
 - License service (Ed25519), aktivasi online/offline.
