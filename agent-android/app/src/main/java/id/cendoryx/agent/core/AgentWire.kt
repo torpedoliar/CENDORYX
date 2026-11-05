@@ -43,6 +43,8 @@ data class HeartbeatFacts(
     // The plug state the server's battery alert depends on: a docked device at 10% is not
     // an emergency. Null = not readable on this device.
     val charging: Boolean? = null,
+    // The numeric build code (T8): the server compares it against the stable agent lane.
+    val agentVersionCode: Long = 0L,
     val policyVersionSeen: Long? = null,
     // Enforcement report (ADR 0041). appliedPolicyVersion is only sent once every rule of
     // that version reached a terminal state; applyState is pending/applied/partial.
@@ -116,6 +118,7 @@ object AgentWire {
         facts.securityPatch?.let { body["security_patch"] = it }
         facts.batteryCycleCount?.let { body["battery_cycle_count"] = it }
         facts.charging?.let { body["charging"] = it }
+        if (facts.agentVersionCode > 0) body["agent_version_code"] = facts.agentVersionCode
         facts.policyVersionSeen?.let { body["policy_version_seen"] = it }
         facts.appliedPolicyVersion?.let { body["applied_policy_version"] = it }
         facts.policyApplyState?.let { body["policy_apply_state"] = it }
@@ -335,8 +338,21 @@ object AgentWire {
         }
     }
 
-    /** The heartbeat answer: presence recorded, plus the device's custody mode (ADR 0009). */
-    data class HeartbeatReply(val deviceMode: String?) {
+    /**
+     * The trusted self-update payload (T8, ADR 0015): the server resolved the newest
+     * stable agent release; the shape mirrors an install_app command payload.
+     */
+    data class AgentUpdate(
+        val releaseId: String,
+        val packageName: String,
+        val versionCode: Long,
+        val sha256: String,
+        val sizeBytes: Long,
+        val url: String,
+    )
+
+    /** The heartbeat answer: presence recorded, custody mode, and a pending self-update. */
+    data class HeartbeatReply(val deviceMode: String?, val agentUpdate: AgentUpdate? = null) {
         override fun toString(): String = "HeartbeatReply(deviceMode=" + (deviceMode ?: "<none>") + ")"
     }
 
@@ -344,12 +360,27 @@ object AgentWire {
         in 200..299 -> {
             // A body this server always sends; a missing or unreadable one only means the
             // mode is unknown (the screen stays closed until a good heartbeat names it).
-            val deviceMode = try {
-                Json.parseObject(response.body)["device_mode"] as? String
+            var deviceMode: String? = null
+            var update: AgentUpdate? = null
+            try {
+                val body = Json.parseObject(response.body)
+                deviceMode = body["device_mode"] as? String
+                (body["agent_update"] as? Map<*, *>)?.let { raw ->
+                    val releaseId = raw["release_id"] as? String ?: return@let
+                    val pkg = raw["package"] as? String ?: return@let
+                    val sha = (raw["sha256"] as? String)?.lowercase() ?: return@let
+                    val url = raw["url"] as? String ?: return@let
+                    val versionCode = (raw["version_code"] as? Number)?.toLong() ?: return@let
+                    val size = (raw["size_bytes"] as? Number)?.toLong() ?: return@let
+                    if (releaseId.length == 36 && pkg.isNotEmpty() && sha.length == 64 &&
+                        url.startsWith("/v1/agent/apps/") && versionCode > 0 && size > 0) {
+                        update = AgentUpdate(releaseId, pkg, versionCode, sha, size, url)
+                    }
+                }
             } catch (e: JsonException) {
-                null
+                // The mode stays unknown; a broken body never turns into an install.
             }
-            AgentResponse.Success(HeartbeatReply(deviceMode = deviceMode))
+            AgentResponse.Success(HeartbeatReply(deviceMode = deviceMode, agentUpdate = update))
         }
         401, 403, 404, 410 -> AgentResponse.Unauthorized(response.status)
         408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)

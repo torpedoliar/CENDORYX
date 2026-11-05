@@ -84,6 +84,11 @@ type Config struct {
 	// Licensing (ADR 0008, roadmap Fase 3): base64 Ed25519 public key of the central
 	// license authority. Empty = licensing off (dev mode); set = enforcement is live.
 	LicensePublicKey string
+
+	// AgentPackage (T8): the application id whose stable catalog lane carries agent
+	// updates. Defaults to the product agent; a deployment that never uploads agent
+	// releases simply never triggers the flag.
+	AgentPackage string
 }
 
 func Load() (Config, error) {
@@ -193,6 +198,10 @@ func Load() (Config, error) {
 	}
 	if c.AlertTelegramChatID != "" && c.TelegramBotToken == "" {
 		return Config{}, errors.New("CENDORYX_ALERT_TELEGRAM_CHAT_ID requires CENDORYX_TELEGRAM_BOT_TOKEN")
+	}
+	c.AgentPackage = strings.TrimSpace(os.Getenv("CENDORYX_AGENT_PACKAGE"))
+	if c.AgentPackage == "" {
+		c.AgentPackage = "id.cendoryx.agent"
 	}
 	c.LicensePublicKey = strings.TrimSpace(os.Getenv("CENDORYX_LICENSE_PUBLIC_KEY"))
 	if c.LicensePublicKey != "" {

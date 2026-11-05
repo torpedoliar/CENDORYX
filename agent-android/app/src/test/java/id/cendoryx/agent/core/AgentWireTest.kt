@@ -171,4 +171,30 @@ class AgentWireTest {
         assertNull(AgentWire.parseTimestampMs(""))
         assertNull(AgentWire.parseTimestampMs("kemarin"))
     }
+    @Test fun heartbeatCarriesVersionCodeAndParsesTheUpdate() {
+        val request = AgentWire.heartbeat(server, credential, HeartbeatFacts(
+            batteryPercent = 50, storageFreeBytes = 1, agentVersion = "0.2.0",
+            agentVersionCode = 2,
+        ), userAgent)
+        assertTrue(request.body.contains("agent_version_code"))
+        assertTrue(request.body.contains("2"))
+
+        val replyJson = """{"status":"ok","device_mode":"shared_login","agent_update_required":true,
+            "agent_update":{"release_id":"11111111-1111-4111-8111-111111111111","package":"id.cendoryx.agent",
+            "version_code":3,"sha256":"${"b".repeat(64)}","size_bytes":2048,"url":"/v1/agent/apps/11111111-1111-4111-8111-111111111111/apk"}}"""
+        val reply = AgentWire.interpretHeartbeat(HttpResponse(200, replyJson))
+        require(reply is AgentResponse.Success)
+        val update = reply.value.agentUpdate
+        requireNotNull(update)
+        assertEquals(3L, update.versionCode)
+        assertEquals("id.cendoryx.agent", update.packageName)
+        assertEquals("/v1/agent/apps/11111111-1111-4111-8111-111111111111/apk", update.url)
+    }
+
+    @Test fun aBrokenUpdatePayloadIsIgnoredNotInstalled() {
+        val reply = AgentWire.interpretHeartbeat(HttpResponse(200,
+            """{"status":"ok","agent_update":{"release_id":"short","package":"x","version_code":3,"sha256":"zz","size_bytes":1,"url":"nope"}}"""))
+        require(reply is AgentResponse.Success)
+        assertNull(reply.value.agentUpdate)
+    }
 }

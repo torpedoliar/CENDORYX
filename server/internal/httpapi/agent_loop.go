@@ -81,7 +81,10 @@ type heartbeatRequest struct {
 	SecurityPatch     *string `json:"security_patch"`
 	BatteryCycleCount *int    `json:"battery_cycle_count"`
 	Charging          *bool   `json:"charging"`
-	PolicyVersionSeen *int64  `json:"policy_version_seen"`
+	// AgentVersionCode (T8): the numeric build the device runs; the server compares it
+	// against the stable agent lane to decide agent_update_required.
+	AgentVersionCode  *int64 `json:"agent_version_code"`
+	PolicyVersionSeen *int64 `json:"policy_version_seen"`
 	// AppliedPolicyVersion, PolicyApplyState and PolicyRuleStatus carry the enforcement
 	// report (ADR 0041). PolicyRuleStatus is validated here and stored as the device's
 	// policy_apply_detail, so the dashboard never renders agent-authored JSON verbatim.
@@ -193,7 +196,7 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 	err := opts.Agent.RecordHeartbeat(ctx, dev.TenantID, dev.DeviceID, store.Heartbeat{
 		BatteryPercent: req.BatteryPercent, StorageFreeBytes: req.StorageFreeBytes, AgentVersion: req.AgentVersion,
 		OsVersion: req.OsVersion, SecurityPatch: req.SecurityPatch, BatteryCycleCount: req.BatteryCycleCount,
-		Charging:             req.Charging,
+		Charging: req.Charging, AgentVersionCode: req.AgentVersionCode,
 		PolicyVersionSeen:    uint64Ptr(req.PolicyVersionSeen),
 		AppliedPolicyVersion: uint64Ptr(req.AppliedPolicyVersion), PolicyApplyState: statePtr,
 		PolicyApplyDetail: stringPtr(detail),
@@ -209,11 +212,37 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 	}
 	// heartbeatResponse answers the agent's heartbeat. DeviceMode drives the operator
 	// screen: named Check In is only offered on shared_login groups (ADR 0009).
-	type heartbeatResponse struct {
-		Status     string `json:"status"`
-		DeviceMode string `json:"device_mode"`
+	// AgentUpdate (T8, ADR 0015): when the stable agent lane is newer than the reporting
+	// device's numeric build code, the response carries the trusted update payload — the
+	// same shape an install_app command carries, resolved server-side so the agent never
+	// trusts a client-named package or hash. Confirmation is version evidence, not an ack:
+	// the process dies reinstalling itself, and the NEXT heartbeat reports the new code.
+	type agentUpdateDTO struct {
+		ReleaseID   string `json:"release_id"`
+		Package     string `json:"package"`
+		VersionCode int64  `json:"version_code"`
+		SHA256      string `json:"sha256"`
+		SizeBytes   int64  `json:"size_bytes"`
+		URL         string `json:"url"`
 	}
-	writeJSON(w, http.StatusOK, heartbeatResponse{Status: "ok", DeviceMode: dev.DeviceMode})
+	type heartbeatResponse struct {
+		Status              string          `json:"status"`
+		DeviceMode          string          `json:"device_mode"`
+		AgentUpdateRequired bool            `json:"agent_update_required,omitempty"`
+		AgentUpdate         *agentUpdateDTO `json:"agent_update,omitempty"`
+	}
+	resp := heartbeatResponse{Status: "ok", DeviceMode: dev.DeviceMode}
+	if opts.Apps != nil && opts.AgentPackage != "" && req.AgentVersionCode != nil {
+		if rel, err := opts.Apps.GetLatestReleaseForChannel(ctx, dev.TenantID, opts.AgentPackage, "stable"); err == nil && rel.VersionCode > *req.AgentVersionCode {
+			resp.AgentUpdateRequired = true
+			resp.AgentUpdate = &agentUpdateDTO{
+				ReleaseID: rel.ID, Package: rel.Package, VersionCode: rel.VersionCode,
+				SHA256: rel.SHA256, SizeBytes: rel.SizeBytes,
+				URL: "/v1/agent/apps/" + rel.ID + "/apk",
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 type agentCommandDTO struct {

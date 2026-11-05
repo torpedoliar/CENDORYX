@@ -18,6 +18,7 @@ import id.cendoryx.agent.core.AckLedger
 import id.cendoryx.agent.core.AckOutcome
 import id.cendoryx.agent.core.AgentResponse
 import id.cendoryx.agent.core.AgentSession
+import id.cendoryx.agent.core.AgentWire.AgentUpdate
 import id.cendoryx.agent.core.BackoffPolicy
 import id.cendoryx.agent.core.CredentialRenewal
 import id.cendoryx.agent.core.DeviceFacts
@@ -88,9 +89,10 @@ object AgentSync {
                 ?: return@ApkDownloader AgentResponse.Rejected(0, "no credential")
             apiDownload(api, secret, action, dest)
         }
+        val executor = AndroidCommandExecutor(context, store, apkDownloader)
         fun buildEngine(client: HttpAgentApi): SyncEngine = SyncEngine(
             api = client,
-            executor = AndroidCommandExecutor(context, store, apkDownloader),
+            executor = executor,
             ledger = ledger,
             session = session,
             retrier = Retrier(BackoffPolicy(baseMs = 2_000, maxMs = 60_000, maxAttempts = 4)),
@@ -106,7 +108,12 @@ object AgentSync {
             onLedgerChanged = { store.saveAckLedger(ledger) },
             // The heartbeat names the device's custody mode (ADR 0009): the status screen
             // offers named Check In only on shared_login groups.
-            onHeartbeat = { reply -> store.saveDeviceMode(reply.deviceMode) },
+            onHeartbeat = { reply ->
+                store.saveDeviceMode(reply.deviceMode)
+                reply.agentUpdate?.let { update ->
+                    selfUpdateIfDue(context, store, executor, apkDownloader, update)
+                }
+            },
         )
 
         var engine = buildEngine(api)
@@ -505,6 +512,7 @@ object AgentSync {
             securityPatch = Build.VERSION.SECURITY_PATCH.ifBlank { null },
             batteryCycleCount = batteryCycleCount(context),
             charging = isCharging(context),
+            agentVersionCode = BuildConfig.VERSION_CODE.toLong(),
             policyVersionSeen = policyVersionSeen,
             appliedPolicyVersion = apply?.takeIf { it.allTerminal }?.version,
             policyApplyState = apply?.level(),
@@ -518,6 +526,46 @@ object AgentSync {
      * level that cannot report it sends null and the dashboard shows nothing, not a claim.
      * OEM extras (Zebra) are additive and deliberately not guessed at.
      */
+    /**
+     * Self-update (T8, ADR 0015): the server resolved the newest stable agent release and
+     * the running build is older. Download through the same credential + SHA-256
+     * verification as install_app, then commit a PackageInstaller session — the process
+     * DIES committing its own update, so there is no ack to lose: the next heartbeat's
+     * version code is the confirmation, and the server stops flagging. The store keeps a
+     * hot-loop guard (3 attempts per version, 30 minutes apart) so a broken build cannot
+     * turn into an endless reinstall cycle.
+     */
+    private fun selfUpdateIfDue(
+        context: Context,
+        store: AgentStore,
+        executor: AndroidCommandExecutor,
+        downloader: ApkDownloader?,
+        update: AgentUpdate,
+    ) {
+        val now = System.currentTimeMillis()
+        if (update.versionCode <= BuildConfig.VERSION_CODE.toLong()) return
+        if (!store.selfUpdateDue(update.versionCode, now)) return
+        store.recordSelfUpdateAttempt(update.versionCode, now)
+        if (downloader == null) return
+        val dest = File(context.cacheDir, "self-update-" + update.versionCode + ".apk")
+        try {
+            val action = CommandAction.InstallApp(
+                releaseId = update.releaseId, packageName = update.packageName, versionCode = update.versionCode,
+                sha256 = update.sha256, sizeBytes = update.sizeBytes, url = update.url,
+            )
+            when (val res = downloader.download(action, dest)) {
+                is AgentResponse.Success -> executor.installApk(update.packageName, dest, update.versionCode)
+                is AgentResponse.Unauthorized -> Log.w(TAG, "self-update refused (HTTP " + res.status + ")")
+                is AgentResponse.Retryable -> Log.w(TAG, "self-update download failed: " + (res.reason ?: "network"))
+                is AgentResponse.Rejected -> Log.w(TAG, "self-update download rejected: " + (res.reason ?: "refused"))
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "self-update attempt failed", e)
+        } finally {
+            dest.delete()
+        }
+    }
+
     /** Plug state from the sticky battery intent; null when the device cannot report it. */
     private fun isCharging(context: Context): Boolean? {
         val intent = try {

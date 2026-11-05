@@ -316,6 +316,41 @@ class AgentStore(context: Context) {
         null
     }
 
+    /**
+     * Self-update hot-loop guard (T8): at most [SELF_UPDATE_MAX_ATTEMPTS] attempts per
+     * version code, spaced [SELF_UPDATE_RETRY_MINUTES] apart. A higher offered version
+     * resets the counter — a genuinely new build is a new chance, not a retry.
+     */
+    fun selfUpdateDue(offered: Long, now: Long): Boolean {
+        val raw = prefs.getString(KEY_SELF_UPDATE, null) ?: return true
+        val state = try { Json.parseObject(raw) } catch (e: JsonException) { return true }
+        val lastCode = (state["version"] as? Long) ?: (state["version"] as? Int)?.toLong() ?: return true
+        if (offered > lastCode) return true
+        val attempts = (state["attempts"] as? Long) ?: (state["attempts"] as? Int)?.toLong() ?: 0L
+        if (attempts >= SELF_UPDATE_MAX_ATTEMPTS) return false
+        val lastAt = (state["at"] as? Long) ?: 0L
+        return now - lastAt >= SELF_UPDATE_RETRY_MINUTES * 60_000L
+    }
+
+    fun recordSelfUpdateAttempt(offered: Long, now: Long) {
+        val raw = prefs.getString(KEY_SELF_UPDATE, null)
+        var attempts = 0L
+        var lastCode = -1L
+        if (raw != null) {
+            try {
+                val state = Json.parseObject(raw)
+                lastCode = (state["version"] as? Long) ?: (state["version"] as? Int)?.toLong() ?: -1L
+                attempts = (state["attempts"] as? Long) ?: (state["attempts"] as? Int)?.toLong() ?: 0L
+            } catch (e: JsonException) {
+                attempts = 0L
+            }
+        }
+        val next = if (offered > lastCode) 1L else attempts + 1
+        prefs.edit().putString(KEY_SELF_UPDATE, Json.encode(linkedMapOf<String, Any?>(
+            "version" to offered, "attempts" to next, "at" to now,
+        ))).apply()
+    }
+
     /** The last version whose apply completed (applied or partial); null while never applied. */
     fun appliedPolicyVersion(): Long? = prefs.getLong(KEY_APPLIED_POLICY_VERSION, -1L).takeIf { it >= 0L }
 
@@ -467,6 +502,9 @@ class AgentStore(context: Context) {
         const val KEY_FORCE_RENEW = "debug_force_renew"
         const val KEY_DOORBELL_HOLD = "doorbell_hold_seconds"
         const val KEY_DOORBELL_LAST_GOOD = "doorbell_last_good_seconds"
+        const val KEY_SELF_UPDATE = "self_update_state"
+        const val SELF_UPDATE_MAX_ATTEMPTS = 3L
+        const val SELF_UPDATE_RETRY_MINUTES = 30L
         const val KEY_DOORBELL_LOCKED_UNTIL = "doorbell_locked_until"
         const val KEY_DOORBELL_CURSOR = "doorbell_cursor"
         const val KEY_SHIFT_EMPLOYEE = "shift_employee_id"

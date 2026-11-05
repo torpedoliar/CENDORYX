@@ -111,18 +111,37 @@ class AndroidCommandExecutor(
                 is AgentResponse.Retryable -> return ExecutionResult.Failed("apk download failed: " + (res.reason ?: "network"))
                 is AgentResponse.Rejected -> return ExecutionResult.Failed("apk download rejected: " + (res.reason ?: "refused"))
             }
-            installSession(action, dest)
+            installSession(installerFor(), action.packageName, dest, action.versionCode)
         } finally {
             dest.delete()
         }
     }
 
-    private fun installSession(action: CommandAction.InstallApp, apk: File): ExecutionResult {
+    private fun installerFor(): android.content.pm.PackageInstaller =
+        context.packageManager.packageInstaller ?: throw IOException("package installer unavailable")
+
+    /**
+     * Installs one already-verified APK file (T8): the self-update path calls this from the
+     * heartbeat hook with the server-resolved package name; install_app reaches it through
+     * its downloaded file. The process dies committing its own update — confirmation is
+     * the next heartbeat's version code, never an ack (ADR 0015).
+     */
+    fun installApk(packageName: String, apk: File, expectedVersionCode: Long): ExecutionResult {
         val installer = context.packageManager.packageInstaller
             ?: return ExecutionResult.Failed("package installer unavailable")
+        return try {
+            installSession(installer, packageName, apk, expectedVersionCode)
+        } catch (e: SecurityException) {
+            ExecutionResult.Failed("install rejected by the device")
+        } catch (e: IOException) {
+            ExecutionResult.Failed("install stream failed")
+        }
+    }
+
+    private fun installSession(installer: android.content.pm.PackageInstaller, packageName: String, apk: File, expectedVersionCode: Long): ExecutionResult {
         val params = try {
             PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-                setAppPackageName(action.packageName)
+                setAppPackageName(packageName)
                 // Policy installs are the Device Owner's job; the platform records the reason.
                 setInstallReason(PackageManager.INSTALL_REASON_POLICY)
             }
@@ -186,9 +205,9 @@ class AndroidCommandExecutor(
                     // The broadcast is the platform's word; the package manager is the
                     // fact. A spoofed or stale SUCCESS on API<33 must not become a
                     // succeeded ack, and this also catches a silent downgrade.
-                    val installed = installedVersionCode(action.packageName)
+                    val installed = installedVersionCode(packageName)
                     if (installed == null) return ExecutionResult.Failed("install reported success but the package is missing")
-                    if (installed < action.versionCode) {
+                    if (installed < expectedVersionCode) {
                         return ExecutionResult.Failed("install reported success but version " + installed + " is installed")
                     }
                     return ExecutionResult.Succeeded

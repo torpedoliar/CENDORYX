@@ -29,6 +29,9 @@ type Heartbeat struct {
 	// Charging is the plug state the battery alert depends on (roadmap Fase 1): a docked
 	// device at 10% is not an emergency. Nil = not reported; the alert stays silent.
 	Charging *bool
+	// AgentVersionCode is the numeric build code the self-update comparison needs (T8):
+	// the server flags agent_update_required when the stable lane is newer.
+	AgentVersionCode *int64
 	// PolicyVersionSeen is the latest published revision the agent fetched and retained. This is NOT proof of enforcement (ADR 0038).
 	PolicyVersionSeen *uint64
 	// AppliedPolicyVersion, PolicyApplyState and PolicyApplyDetail are the enforcement
@@ -107,13 +110,14 @@ func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb 
 			       security_patch = COALESCE(NULLIF($7, ''), security_patch),
 			       battery_cycle_count = COALESCE($8, battery_cycle_count),
 			       charging = COALESCE($9, charging),
-			       policy_version_seen = COALESCE($10, policy_version_seen),
-			       applied_policy_version = COALESCE($11, applied_policy_version),
-			       policy_apply_state = COALESCE($12, policy_apply_state),
-			       policy_apply_detail = COALESCE($13::jsonb, policy_apply_detail)
+			       agent_version_code = COALESCE($10, agent_version_code),
+			       policy_version_seen = COALESCE($11, policy_version_seen),
+			       applied_policy_version = COALESCE($12, applied_policy_version),
+			       policy_apply_state = COALESCE($13, policy_apply_state),
+			       policy_apply_detail = COALESCE($14::jsonb, policy_apply_detail)
 			 WHERE id = $1`,
 			ids.Normalize(deviceID), now, hb.BatteryPercent, hb.StorageFreeBytes, hb.AgentVersion,
-			hb.OsVersion, hb.SecurityPatch, hb.BatteryCycleCount, hb.Charging, hb.PolicyVersionSeen,
+			hb.OsVersion, hb.SecurityPatch, hb.BatteryCycleCount, hb.Charging, hb.AgentVersionCode, hb.PolicyVersionSeen,
 			hb.AppliedPolicyVersion, hb.PolicyApplyState, hb.PolicyApplyDetail)
 		if err != nil {
 			return fmt.Errorf("record heartbeat: %w", err)

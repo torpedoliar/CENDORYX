@@ -333,3 +333,37 @@ func TestRequireDeviceRetiresTheBearerPath(t *testing.T) {
 		t.Fatalf("client cert with RequireAgentCert = %d, want 200", rr2.Code)
 	}
 }
+
+// T8 (ADR 0015): the heartbeat reports the device's numeric agent version code; when the
+// stable agent lane on the catalog is newer, the response carries the trusted update
+// payload. An equal-or-newer device (or no catalog) must NOT be flagged.
+func TestHeartbeatFlagsAgentUpdateOnlyWhenStale(t *testing.T) {
+	apps := &fakeAppStore{releases: []store.APKRelease{{
+		ID: "00000000-0000-0000-0000-0000000000a1", Package: "id.cendoryx.agent",
+		VersionCode: 3, SHA256: strings.Repeat("b", 64), SizeBytes: 2048, Channel: "stable",
+	}}}
+	base := func() Options {
+		return Options{Enrollment: &fakeDevice{}, Agent: &fakeAgent{}, Apps: apps, AgentPackage: "id.cendoryx.agent", Now: time.Now}
+	}
+
+	h := New(base())
+	rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", `{"agent_version_code":2}`, "cred")
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"agent_update_required":true`) {
+		t.Fatalf("stale device not flagged: %d %s", rr.Code, rr.Body.String())
+	}
+	if !strings.Contains(rr.Body.String(), `"version_code":3`) {
+		t.Fatalf("update payload missing the target version: %s", rr.Body.String())
+	}
+
+	// A device already on version 3 is not flagged.
+	rr = agentDo(New(base()), http.MethodPost, "/v1/agent/heartbeat", `{"agent_version_code":3}`, "cred")
+	if strings.Contains(rr.Body.String(), "agent_update_required") {
+		t.Fatalf("current device flagged: %s", rr.Body.String())
+	}
+
+	// No catalog (or no agent package configured): never flagged.
+	rr = agentDo(New(Options{Enrollment: &fakeDevice{}, Agent: &fakeAgent{}, Now: time.Now}), http.MethodPost, "/v1/agent/heartbeat", `{"agent_version_code":2}`, "cred")
+	if strings.Contains(rr.Body.String(), "agent_update_required") {
+		t.Fatalf("flagged without a catalog: %s", rr.Body.String())
+	}
+}

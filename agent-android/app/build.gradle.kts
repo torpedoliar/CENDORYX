@@ -22,7 +22,9 @@ android {
         applicationId = "id.cendoryx.agent"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
+        // -PcdxVersionCode=N lets the release pipeline and the self-update proof build a
+        // strictly newer agent without editing this file (T8, ADR 0015).
+        versionCode = (project.findProperty("cdxVersionCode") as String?)?.toInt() ?: 2
         versionName = "0.2.0-agent-loop"
     }
 

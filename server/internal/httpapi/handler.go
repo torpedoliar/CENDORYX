@@ -87,6 +87,9 @@ type Options struct {
 	// not configured — dev mode allows everything and the UI says "unlicensed" honestly.
 	License    store.LicenseStore
 	LicenseKey ed25519.PublicKey
+	// AgentPackage (T8): the application id whose stable catalog lane carries agent
+	// updates. Empty disables the self-update flag even with a catalog mounted.
+	AgentPackage string
 	// RequireAgentCert makes every device endpoint (enrollment stays token-based) refuse a
 	// bearer credential: mTLS is the identity and the bearer path is retired.
 	RequireAgentCert bool

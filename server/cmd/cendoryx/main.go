@@ -182,6 +182,10 @@ func main() {
 				opts.LicenseKey = ed25519.PublicKey(raw)
 				opts.License = reader
 			}
+			// Self-update lane (T8, ADR 0015): the heartbeat flags a newer stable agent
+			// release; the agent confirms by evidence (its next heartbeat reports the new
+			// version code), never by an ack that dies with the reinstall.
+			opts.AgentPackage = cfg.AgentPackage
 			// The doorbell hub (ADR 0031) listens for NOTIFY and wakes held long-polls; a
 			// degraded start only means the hold falls through to its timeout, never wrong
 			// data, because the cursor — not the note — decides what the agent does.
