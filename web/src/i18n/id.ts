@@ -97,6 +97,7 @@ export const id: Shape<typeof en> = {
       "version": "Versi",
       "size": "Ukuran",
       "install": "Pasang",
+      "install_app": "Pasang aplikasi",
       "targetDevice": "ID perangkat tujuan",
       "upload": "Unggah APK",
       "versionName": "Nama versi",

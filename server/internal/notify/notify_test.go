@@ -1,12 +1,15 @@
 package notify
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTelegramPostsTheMessageAndNeverLeaksTheToken(t *testing.T) {
@@ -84,6 +87,118 @@ func TestEmailRendersHeadersAndStripsInjection(t *testing.T) {
 	}
 	if err := (Email{}).Send(context.Background(), Message{Channel: "email"}); err == nil {
 		t.Fatal("an unconfigured SMTP channel must fail")
+	}
+}
+
+// fakeSMTP is a minimal relay: enough of the protocol for net/smtp, recording the envelope
+// so the test can assert what the sender actually transmitted.
+func fakeSMTP(t *testing.T) (addr string, got chan string, stop func()) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = make(chan string, 8)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		reader := bufio.NewReader(conn)
+		write := func(line string) { _, _ = conn.Write([]byte(line + "\r\n")) }
+		write("220 fake ESMTP")
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			line = strings.TrimRight(line, "\r\n")
+			switch {
+			case strings.HasPrefix(line, "EHLO"), strings.HasPrefix(line, "HELO"):
+				write("250 fake")
+			case strings.HasPrefix(line, "MAIL FROM:"):
+				got <- line
+				write("250 OK")
+			case strings.HasPrefix(line, "RCPT TO:"):
+				got <- line
+				write("250 OK")
+			case line == "DATA":
+				write("354 go ahead")
+				var body strings.Builder
+				for {
+					l, err := reader.ReadString('\n')
+					if err != nil {
+						return
+					}
+					if l == ".\r\n" {
+						break
+					}
+					body.WriteString(l)
+				}
+				got <- body.String()
+				write("250 queued")
+			case line == "QUIT":
+				write("221 bye")
+				return
+			default:
+				write("250 OK")
+			}
+		}
+	}()
+	return ln.Addr().String(), got, func() { ln.Close(); <-done }
+}
+
+func TestEmailDeliversThroughSMTP(t *testing.T) {
+	addr, got, stop := fakeSMTP(t)
+	defer stop()
+	sender := Email{Addr: addr, From: "cendoryx@example.test"}
+	if err := sender.Send(context.Background(), Message{
+		Channel: "email", Destination: "oncall@example.test", Subject: "[Cendoryx] warning: operator.unknown", Body: "refused",
+	}); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	mail := <-got
+	rcpt := <-got
+	data := <-got
+	if !strings.Contains(mail, "cendoryx@example.test") || !strings.Contains(rcpt, "oncall@example.test") {
+		t.Fatalf("envelope = %q / %q", mail, rcpt)
+	}
+	for _, want := range []string{"Subject: [Cendoryx] warning: operator.unknown", "refused"} {
+		if !strings.Contains(data, want) {
+			t.Fatalf("message missing %q: %q", want, data)
+		}
+	}
+}
+
+// A relay that accepts the connection and then goes silent must fail within the caller's
+// deadline, not leak a goroutine forever (the reason bare smtp.SendMail was replaced).
+func TestEmailTimesOutOnASilentRelay(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err == nil {
+			defer conn.Close()
+			select {} // stay silent until the client gives up
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err = Email{Addr: ln.Addr().String(), From: "cendoryx@example.test"}.Send(ctx, Message{
+		Channel: "email", Destination: "oncall@example.test", Subject: "s", Body: "b",
+	})
+	if err == nil {
+		t.Fatal("a silent relay must fail")
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("send blocked for %v; the deadline was not applied", elapsed)
 	}
 }
 

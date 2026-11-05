@@ -94,6 +94,7 @@ export const en = {
       "version": "Version",
       "size": "Size",
       "install": "Install",
+      "install_app": "Install app",
       "targetDevice": "Target device id",
       "upload": "Upload APK",
       "versionName": "Version name",

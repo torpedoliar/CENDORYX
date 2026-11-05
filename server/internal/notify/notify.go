@@ -6,9 +6,11 @@ package notify
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/smtp"
 	"strings"
@@ -42,26 +44,57 @@ func (e Email) Send(ctx context.Context, msg Message) error {
 	if e.Addr == "" || e.From == "" {
 		return fmt.Errorf("email channel is not configured")
 	}
-	var auth smtp.Auth
-	if e.User != "" {
-		auth = smtp.PlainAuth("", e.User, e.Pass, hostOf(e.Addr))
+	// smtp.SendMail has no timeouts, so a hung relay would leak a goroutine forever. Do the
+	// exchange on this goroutine with a hard deadline on the connection: connect bounded at
+	// 10 s, and the whole conversation bounded by the caller's deadline (or 30 s).
+	deadline := time.Now().Add(30 * time.Second)
+	if dl, ok := ctx.Deadline(); ok && dl.Before(deadline) {
+		deadline = dl
 	}
-	raw := buildEmail(e.From, msg.Destination, msg.Subject, msg.Body)
-	// net/smtp has no context support; run it under the caller's deadline and let the
-	// goroutine finish on its own if the context expires.
-	done := make(chan error, 1)
-	go func() {
-		done <- smtp.SendMail(e.Addr, auth, e.From, []string{msg.Destination}, raw)
-	}()
-	select {
-	case err := <-done:
-		if err != nil {
-			return fmt.Errorf("smtp delivery failed: %w", err)
+	host := hostOf(e.Addr)
+	conn, err := net.DialTimeout("tcp", e.Addr, 10*time.Second)
+	if err != nil {
+		return fmt.Errorf("smtp connect failed: %w", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(deadline)
+	client, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return fmt.Errorf("smtp handshake failed: %w", err)
+	}
+	defer client.Close()
+	if ok, _ := client.Extension("STARTTLS"); ok {
+		if err := client.StartTLS(&tls.Config{ServerName: host}); err != nil {
+			return fmt.Errorf("smtp starttls failed: %w", err)
 		}
-		return nil
-	case <-ctx.Done():
-		return fmt.Errorf("smtp delivery timed out")
 	}
+	if e.User != "" {
+		// PlainAuth refuses to send credentials over a cleartext connection that is not
+		// loopback, so a misconfigured relay fails loudly instead of leaking the password.
+		if err := client.Auth(smtp.PlainAuth("", e.User, e.Pass, host)); err != nil {
+			return fmt.Errorf("smtp auth failed: %w", err)
+		}
+	}
+	if err := client.Mail(e.From); err != nil {
+		return fmt.Errorf("smtp mail-from failed: %w", err)
+	}
+	if err := client.Rcpt(msg.Destination); err != nil {
+		return fmt.Errorf("smtp rcpt failed: %w", err)
+	}
+	writer, err := client.Data()
+	if err != nil {
+		return fmt.Errorf("smtp data failed: %w", err)
+	}
+	if _, err := writer.Write(buildEmail(e.From, msg.Destination, msg.Subject, msg.Body)); err != nil {
+		return fmt.Errorf("smtp write failed: %w", err)
+	}
+	if err := writer.Close(); err != nil {
+		return fmt.Errorf("smtp message close failed: %w", err)
+	}
+	if err := client.Quit(); err != nil {
+		return fmt.Errorf("smtp quit failed: %w", err)
+	}
+	return nil
 }
 
 func hostOf(addr string) string {

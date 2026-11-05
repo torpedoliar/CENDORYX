@@ -157,17 +157,23 @@ func TestUploadApkValidationAndRoleGate(t *testing.T) {
 			}
 		})
 	}
-	// A duplicate build surfaces as 409 and the temp file is removed.
-	h, cookie := appsServer(t, "owner", &fakeAppStore{createErr: store.ErrReleaseExists}, dir)
+	// A duplicate build surfaces as 409 and the bytes are removed with it: the rename
+	// happened before the insert, so the cleanup must delete the final file too.
+	dupDir := t.TempDir()
+	h, cookie := appsServer(t, "owner", &fakeAppStore{createErr: store.ErrReleaseExists}, dupDir)
 	rr := uploadApk(t, h, cookie, map[string]string{"package": "com.example.app", "version_code": "1"}, []byte("x"))
 	if rr.Code != http.StatusConflict {
-		t.Fatalf("duplicate status=%d", rr.Code)
+		t.Fatalf("duplicate status=%d body=%s", rr.Code, rr.Body.String())
 	}
-	entries, _ := os.ReadDir(filepath.Join(dir, "00000000-0000-0000-0000-000000000011"))
-	for _, e := range entries {
-		if strings.HasPrefix(e.Name(), "upload-") {
-			t.Fatalf("temp file left behind: %s", e.Name())
-		}
+	entries, _ := os.ReadDir(filepath.Join(dupDir, "00000000-0000-0000-0000-000000000011"))
+	if len(entries) != 0 {
+		t.Fatalf("duplicate left %d file(s) behind", len(entries))
+	}
+	// An unknown form field is refused rather than silently ignored.
+	h2, cookie2 := appsServer(t, "owner", &fakeAppStore{}, t.TempDir())
+	rr = uploadApk(t, h2, cookie2, map[string]string{"package": "com.example.app", "version_code": "1", "note": "x"}, []byte("x"))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("unknown field status=%d body=%s", rr.Code, rr.Body.String())
 	}
 }
 

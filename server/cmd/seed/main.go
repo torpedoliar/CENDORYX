@@ -19,6 +19,7 @@ const (
 	otherID   = "00000000-0000-0000-0000-000000000012"
 	siteID    = "00000000-0000-0000-0000-000000000021"
 	groupID   = "00000000-0000-0000-0000-000000000031"
+	policyID  = "00000000-0000-0000-0000-000000000041"
 )
 
 func ptr[T any](v T) *T { return &v }
@@ -49,6 +50,19 @@ func main() {
 	}
 	if _, err := conn.Exec(ctx, "INSERT INTO device_group (id,tenant_id,site_id,name,device_mode) VALUES ($1,$2,$3,$4,$5) ON CONFLICT (id) DO NOTHING", groupID, tenantID, siteID, "Warehouse Scanners", "shared_login"); err != nil {
 		log.Fatalf("group: %v", err)
+	}
+	// The dashboard's live policy editor edits existing policies (creating one is not an
+	// API operation yet, ADR 0029), so the dev seed ships one with a published v1.
+	if _, err := conn.Exec(ctx, `INSERT INTO policy (id, tenant_id, group_id, name)
+		VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING`,
+		policyID, tenantID, groupID, "Warehouse baseline"); err != nil {
+		log.Fatalf("policy: %v", err)
+	}
+	if _, err := conn.Exec(ctx, `INSERT INTO policy_version (id, tenant_id, policy_id, version_number, state, rules, published_at)
+		VALUES ($1, $2, $3, 1, 'published', '{"camera": {"disabled": true}}'::jsonb, now())
+		ON CONFLICT (id) DO NOTHING`,
+		"00000000-0000-0000-0000-000000000042", tenantID, policyID); err != nil {
+		log.Fatalf("policy version: %v", err)
 	}
 
 	for i, serial := range []string{"TC52000101", "TC52000102", "CT45000103", "TC21000104", "EDA52000105"} {

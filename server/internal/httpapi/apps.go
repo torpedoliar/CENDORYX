@@ -113,6 +113,12 @@ func handleUploadApp(w http.ResponseWriter, r *http.Request, opts Options, s sto
 		writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "not_implemented", Reason: "app catalog storage is not configured"})
 		return
 	}
+	// The server's global ReadTimeout (10 s) is far too small for a 100 MiB upload; this
+	// route extends its own connection deadline. Best-effort: a wrapper without support
+	// leaves the global deadline in place.
+	if rc := http.NewResponseController(w); rc != nil {
+		_ = rc.SetReadDeadline(time.Now().Add(10 * time.Minute))
+	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "multipart/form-data" {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "body must be multipart/form-data"})
@@ -230,6 +236,14 @@ func handleUploadApp(w http.ResponseWriter, r *http.Request, opts Options, s sto
 	}
 	stored := hex.EncodeToString(raw[:]) + ".apk"
 	final := filepath.Join(tenantDir, stored)
+	// The bytes move into place BEFORE the row is written: a crash between the two leaves
+	// an orphan file (harmless, no row points at it), never a row whose bytes are missing.
+	if err := os.Rename(tmpPath, final); err != nil {
+		slog.Error("app catalog rename", "error", err)
+		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "app catalog storage is unavailable"})
+		return
+	}
+	tmpPath = ""
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	actor := sessionActor(s)
@@ -238,8 +252,8 @@ func handleUploadApp(w http.ResponseWriter, r *http.Request, opts Options, s sto
 		SHA256: sum, SizeBytes: size, StoredName: stored,
 	}, actor, opts.Now())
 	if err != nil {
-		_ = os.Remove(tmpPath)
-		tmpPath = ""
+		// The row did not land, so the bytes must not either.
+		_ = os.Remove(final)
 		if errors.Is(err, store.ErrReleaseExists) {
 			writeJSON(w, http.StatusConflict, statusResponse{Status: "conflict", Reason: "an apk with this package and version code already exists"})
 			return
@@ -247,15 +261,6 @@ func handleUploadApp(w http.ResponseWriter, r *http.Request, opts Options, s sto
 		writeStoreError(w, "create app release", err)
 		return
 	}
-	// The temp file already has the final name (os.CreateTemp with a random suffix); the
-	// atomic rename only makes the linkage explicit and survives a crash between insert
-	// and rename as an orphan the operator can clean up.
-	if err := os.Rename(tmpPath, final); err != nil {
-		slog.Error("app catalog rename", "error", err)
-		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "app catalog storage is unavailable"})
-		return
-	}
-	tmpPath = ""
 	writeJSON(w, http.StatusCreated, toAppReleaseDTO(release))
 }
 
@@ -266,6 +271,10 @@ func handleDownloadApp(w http.ResponseWriter, r *http.Request, opts Options, dev
 	if opts.APKDir == "" {
 		writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "app release not found"})
 		return
+	}
+	// Streaming a build takes longer than the global WriteTimeout; extend this connection.
+	if rc := http.NewResponseController(w); rc != nil {
+		_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Minute))
 	}
 	release, err := opts.Apps.GetAPKRelease(r.Context(), dev.TenantID, r.PathValue("id"))
 	if err != nil {
