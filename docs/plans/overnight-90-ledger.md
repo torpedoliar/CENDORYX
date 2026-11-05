@@ -34,7 +34,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 11 | Policy enforcement keamanan lengkap | 0,5 | 1 | T1 | ADR 0048; harness 48 check 0 fail (a9cb42d) |
 | 12 | Kiosk single-app | 1 | 1 | — | TC22 LOCKED/NONE |
 | 13 | Kiosk multi-app + launcher | 0 | 1 | T2 | ADR 0049; harness fase kiosk hijau (55957cb) |
-| 14 | Inventaris perangkat lengkap | 0,5 | 0,5 | T3 | |
+| 14 | Inventaris perangkat lengkap | 0,5 | 1 | T3 | migrasi 0026; harness check `heartbeat hardware facts land` (094372b) |
 | 15 | Inventaris aplikasi terpasang | 0,5 | 0,5 | T3 | migrasi 0020 |
 | 16 | App catalog + silent install | 1 | 1 | — | |
 | 17 | Update/uninstall app + kanal Pilot/Stable | 0 | 0 | T7 | |
@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 0,5 | T14 | event + notifikasi saja |
-| | **Total** | **17,5 (44%)** | **19 (47,5%)** | | |
+| | **Total** | **17,5 (44%)** | **20 (50%)** | | |
 
 ## 2. Urutan task
 
@@ -187,7 +187,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 |---|---|---|---|
 | T1 | **selesai** | `dad7fcb`+`a9cb42d` | harness 48 check 0 fail; dumpsys membuktikan 5 rule di platform; developer_options fase opt-in; lihat Turn 1 |
 | T2 | **selesai** | `55957cb` | launcher jadi home terkelola, hold + switch + clear terbukti di emulator; lihat Turn 2 |
-| T3 | pending | | |
+| T3 | **selesai** | `094372b` | hardware facts enroll+heartbeat+UI; tes store + harness hijau; lihat Turn 3 |
 | T4 | pending | | |
 | T5 | pending | | |
 | T6 | pending | | |
@@ -280,3 +280,24 @@ Blocker:
 - Batas jujur: role HOME tetap menunjuk agent pasca-clear (satu lompatan redirect);
   TC22 tidak disentuh.
 - Skor: 18 → **19/40 (47,5%)** (baris 13 → 1).
+
+### Turn 3 — T3 Inventaris perangkat lengkap — selesai
+- Audit: CI push turn-1/2 hijau; temuan: dev DB kekurangan migrasi (0026) dan API 18778
+  berjalan di build lama — keduanya diperbarui; eksekusi exe build baru diblokir
+  (Permission denied) → API dijalankan via `go run`; flake tunggal harness "home press"
+  (polling kalah cepat transisi aktivitas) terbukti hijau pada run ulang.
+- Task T3 **selesai** (`094372b`):
+  - Migrasi 0026: kolom hardware di `device` (manufacturer, model, os_version, sdk_int,
+    security_patch, battery_cycle_count) dengan CHECK bounds.
+  - Enrollment menyimpan fakta nested `device{manufacturer, android_release, sdk}`;
+    heartbeat me-refresh os/patch/cycle (perubahan OTA) via COALESCE + grant kolom.
+  - Detail perangkat menampilkan hardware + Android SDK + patch + siklus baterai;
+    jalur baca inventaris aplikasi yang sudah ada kini terbukti ujung-ke-ujung.
+  - Agent mengumpulkan Build facts + siklus baterai (refleksi aman compileSdk; null
+    jujur bila perangkat tak bisa membacanya).
+- Bukti: tes store (enroll + refresh + bare-heartbeat mempertahankan nilai) hijau,
+  `go test ./...` 10 paket ok, web paritas 1416 + tsc ok, agent JVM + assemble ok,
+  harness `heartbeat hardware facts land = t` + failures: 0 (run ulang setelah flake).
+- Batas jujur: siklus baterai butuh API 34+ / OEM Zebra (additive); patch di bawah
+  itu dilaporkan kosong, bukan dikarang.
+- Skor: 19 → **20/40 (50%)** (baris 14 → 1).
