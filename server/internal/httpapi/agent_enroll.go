@@ -184,8 +184,10 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 		}
 	}
 
+	manufacturer, osVersion, sdkInt := hardwareFacts(req)
 	out, err := opts.Enrollment.EnrollDevice(ctx, raw, store.EnrollmentRequest{
 		DeviceKey: req.DeviceKey, Platform: req.Platform, SerialNumber: req.SerialNumber, Model: req.Model,
+		Manufacturer: manufacturer, OsVersion: osVersion, SdkInt: sdkInt,
 	}, opts.Now())
 	if err != nil {
 		switch {
@@ -392,4 +394,24 @@ func bearerToken(r *http.Request) string {
 		return strings.TrimSpace(h[len(prefix):])
 	}
 	return ""
+}
+
+// hardwareFacts folds the nested device facts into the enrollment request: the dashboard
+// should show what the handset really is, not just the model string from the QR payload.
+func hardwareFacts(req enrollRequest) (manufacturer, osVersion string, sdkInt *int) {
+	if req.Device == nil {
+		return "", "", nil
+	}
+	f := req.Device
+	if f.Manufacturer != "" {
+		manufacturer = f.Manufacturer
+	}
+	if f.AndroidRelease != "" {
+		osVersion = f.AndroidRelease
+	}
+	if f.AndroidSDKInt != 0 {
+		sdk := f.AndroidSDKInt
+		sdkInt = &sdk
+	}
+	return manufacturer, osVersion, sdkInt
 }

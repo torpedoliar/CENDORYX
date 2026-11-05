@@ -34,19 +34,27 @@ type Filter struct {
 // Device is the read model exposed to the dashboard. Compliance is derived by the
 // server from telemetry; it is never written by clients.
 type Device struct {
-	ID                string
-	TenantID          string
-	SiteID            string
-	GroupID           string
-	Name              string
-	Platform          string
-	ConnectionState   string
-	ComplianceState   string
-	AttentionReasons  []string
-	LastSeenAt        *time.Time
-	SerialNumber      *string
-	BatteryPercent    *int
-	AgentVersion      *string
+	ID               string
+	TenantID         string
+	SiteID           string
+	GroupID          string
+	Name             string
+	Platform         string
+	ConnectionState  string
+	ComplianceState  string
+	AttentionReasons []string
+	LastSeenAt       *time.Time
+	SerialNumber     *string
+	BatteryPercent   *int
+	AgentVersion     *string
+	// Hardware facts (roadmap Fase 1): what the device reported at enrollment and the
+	// newest heartbeat. Nil until an agent that knows the field reports it.
+	Manufacturer      *string
+	Model             *string
+	OsVersion         *string
+	SdkInt            *int
+	SecurityPatch     *string
+	BatteryCycleCount *int
 	PolicyVersionSeen *uint64
 	// AppliedPolicyVersion, PolicyApplyState and PolicyApplyDetail are the agent's
 	// enforcement report (ADR 0041). Detail is the raw jsonb object, already shaped and

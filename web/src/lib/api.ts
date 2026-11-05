@@ -33,6 +33,13 @@ export type ApiDevice = {
   serial_number?: string
   battery_percent?: number
   agent_version?: string
+  /** Hardware facts (roadmap Fase 1): reported by the device, omitted while unknown. */
+  manufacturer?: string
+  model?: string
+  os_version?: string
+  sdk_int?: number
+  security_patch?: string
+  battery_cycle_count?: number
   policy_version_seen?: number
   /** Enforcement report (ADR 0041): applied is only set once every rule reached a terminal state. */
   applied_policy_version?: number

@@ -35,6 +35,11 @@ data class HeartbeatFacts(
     val batteryPercent: Int?,
     val storageFreeBytes: Long?,
     val agentVersion: String,
+    // Hardware refresh facts (roadmap Fase 1): an OTA changes the OS without a re-enroll,
+    // so these ride every heartbeat and the server keeps the last reported value.
+    val osVersion: String? = null,
+    val securityPatch: String? = null,
+    val batteryCycleCount: Int? = null,
     val policyVersionSeen: Long? = null,
     // Enforcement report (ADR 0041). appliedPolicyVersion is only sent once every rule of
     // that version reached a terminal state; applyState is pending/applied/partial.
@@ -104,6 +109,9 @@ object AgentWire {
             "storage_free_bytes" to facts.storageFreeBytes,
             "agent_version" to facts.agentVersion,
         )
+        facts.osVersion?.let { body["os_version"] = it }
+        facts.securityPatch?.let { body["security_patch"] = it }
+        facts.batteryCycleCount?.let { body["battery_cycle_count"] = it }
         facts.policyVersionSeen?.let { body["policy_version_seen"] = it }
         facts.appliedPolicyVersion?.let { body["applied_policy_version"] = it }
         facts.policyApplyState?.let { body["policy_apply_state"] = it }

@@ -152,17 +152,19 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 		       COALESCE(NULLIF(d.serial_number, ''), d.id::text), d.platform,
 		       CASE WHEN d.last_seen_at IS NULL OR d.last_seen_at < now() - interval '5 minutes'
 		            THEN 'offline' ELSE 'online' END,
-		       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen,
-		       d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,
-		       c.kind, c.not_after, c.key_security_level, c.attestation,
-		       s.started_at, s.operator_employee_id, s.operator_name
-		  FROM device d
-		  LEFT JOIN device_credential c ON c.device_id = d.id AND c.revoked_at IS NULL
-		  LEFT JOIN shift_session s ON s.device_id = d.id AND s.ended_at IS NULL
-		 WHERE d.id = $1`, ids.Normalize(deviceID)).
+	       d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen,
+	       d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,
+	       d.manufacturer, d.model, d.os_version, d.sdk_int, d.security_patch, d.battery_cycle_count,
+	       c.kind, c.not_after, c.key_security_level, c.attestation,
+	       s.started_at, s.operator_employee_id, s.operator_name
+	  FROM device d
+	  LEFT JOIN device_credential c ON c.device_id = d.id AND c.revoked_at IS NULL
+	  LEFT JOIN shift_session s ON s.device_id = d.id AND s.ended_at IS NULL
+	 WHERE d.id = $1`, ids.Normalize(deviceID)).
 			Scan(&out.ID, &out.TenantID, &out.SiteID, &out.GroupID, &out.Name, &out.Platform,
 				&out.ConnectionState, &out.LastSeenAt, &out.SerialNumber, &out.BatteryPercent, &out.AgentVersion, &out.PolicyVersionSeen,
 				&out.AppliedPolicyVersion, &out.PolicyApplyState, &out.PolicyApplyDetail,
+				&out.Manufacturer, &out.Model, &out.OsVersion, &out.SdkInt, &out.SecurityPatch, &out.BatteryCycleCount,
 				&out.CredentialKind, &out.CredentialNotAfter, &out.CredentialKeyLevel, &out.CredentialAttestation,
 				&shiftStarted, &shiftEmployee, &shiftName)
 	})

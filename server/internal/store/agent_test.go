@@ -61,6 +61,7 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 	}
 	enrolled, err := pApp.EnrollDevice(ctx, raw, EnrollmentRequest{
 		DeviceKey: fmt.Sprintf("loop:%d", suffix), Platform: "android", SerialNumber: serial,
+		Manufacturer: "Zebra Technologies", OsVersion: "13", SdkInt: func() *int { v := 33; return &v }(),
 	}, now)
 	if err != nil {
 		t.Fatalf("enroll: %v", err)
@@ -317,6 +318,49 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 		d, err := pApp.AuthenticateDevice(ctx, credential, now)
 		if err != nil || d.DeviceID != deviceID {
 			t.Fatalf("authenticate: %+v, %v", d, err)
+		}
+	})
+	t.Run("hardware facts land at enrollment and refresh via heartbeat", func(t *testing.T) {
+		d, err := pApp.GetDevice(ctx, tenantA, deviceID)
+		if err != nil {
+			t.Fatalf("get device: %v", err)
+		}
+		if d.Manufacturer == nil || *d.Manufacturer != "Zebra Technologies" {
+			t.Fatalf("manufacturer = %v, want Zebra Technologies", d.Manufacturer)
+		}
+		if d.OsVersion == nil || *d.OsVersion != "13" || d.SdkInt == nil || *d.SdkInt != 33 {
+			t.Fatalf("os facts = %v/%v, want 13/33", d.OsVersion, d.SdkInt)
+		}
+		if d.SecurityPatch != nil || d.BatteryCycleCount != nil {
+			t.Fatalf("unreported hardware facts must stay nil, got %v/%v", d.SecurityPatch, d.BatteryCycleCount)
+		}
+		os, patch, cycles := "14", "2026-10-01", 412
+		if err := pApp.RecordHeartbeat(ctx, tenantA, deviceID, Heartbeat{
+			BatteryPercent: func() *int { v := 61; return &v }(),
+			OsVersion:      &os, SecurityPatch: &patch, BatteryCycleCount: &cycles,
+		}, now); err != nil {
+			t.Fatalf("heartbeat: %v (a missing UPDATE grant on the hardware columns fails here)", err)
+		}
+		d2, err := pApp.GetDevice(ctx, tenantA, deviceID)
+		if err != nil {
+			t.Fatalf("get device after heartbeat: %v", err)
+		}
+		if d2.OsVersion == nil || *d2.OsVersion != "14" {
+			t.Fatalf("os_version after heartbeat = %v, want 14 (OTA refresh)", d2.OsVersion)
+		}
+		if d2.SecurityPatch == nil || *d2.SecurityPatch != "2026-10-01" || d2.BatteryCycleCount == nil || *d2.BatteryCycleCount != 412 {
+			t.Fatalf("hardware refresh = %v/%v, want 2026-10-01/412", d2.SecurityPatch, d2.BatteryCycleCount)
+		}
+		// An older agent that reports nothing must not erase the last known values.
+		if err := pApp.RecordHeartbeat(ctx, tenantA, deviceID, Heartbeat{}, now); err != nil {
+			t.Fatalf("bare heartbeat: %v", err)
+		}
+		d3, err := pApp.GetDevice(ctx, tenantA, deviceID)
+		if err != nil {
+			t.Fatalf("get device after bare heartbeat: %v", err)
+		}
+		if d3.OsVersion == nil || *d3.OsVersion != "14" || d3.BatteryCycleCount == nil || *d3.BatteryCycleCount != 412 {
+			t.Fatalf("bare heartbeat erased hardware facts: %v/%v", d3.OsVersion, d3.BatteryCycleCount)
 		}
 	})
 }

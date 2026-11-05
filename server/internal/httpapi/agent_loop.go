@@ -72,10 +72,15 @@ func deviceCertDER(r *http.Request) []byte {
 }
 
 type heartbeatRequest struct {
-	BatteryPercent    *int   `json:"battery_percent"`
-	StorageFreeBytes  *int64 `json:"storage_free_bytes"`
-	AgentVersion      string `json:"agent_version"`
-	PolicyVersionSeen *int64 `json:"policy_version_seen"`
+	BatteryPercent   *int   `json:"battery_percent"`
+	StorageFreeBytes *int64 `json:"storage_free_bytes"`
+	AgentVersion     string `json:"agent_version"`
+	// Hardware refresh facts (roadmap Fase 1): nil means the device did not report it, so
+	// an older agent never erases the last known value.
+	OsVersion         *string `json:"os_version"`
+	SecurityPatch     *string `json:"security_patch"`
+	BatteryCycleCount *int    `json:"battery_cycle_count"`
+	PolicyVersionSeen *int64  `json:"policy_version_seen"`
 	// AppliedPolicyVersion, PolicyApplyState and PolicyRuleStatus carry the enforcement
 	// report (ADR 0041). PolicyRuleStatus is validated here and stored as the device's
 	// policy_apply_detail, so the dashboard never renders agent-authored JSON verbatim.
@@ -161,6 +166,18 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "policy_version_seen must not be negative"})
 		return
 	}
+	if req.OsVersion != nil && (strings.TrimSpace(*req.OsVersion) == "" || len(*req.OsVersion) > 64) {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "os_version must be 1..64 characters"})
+		return
+	}
+	if req.SecurityPatch != nil && (strings.TrimSpace(*req.SecurityPatch) == "" || len(*req.SecurityPatch) > 32) {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "security_patch must be 1..32 characters"})
+		return
+	}
+	if req.BatteryCycleCount != nil && *req.BatteryCycleCount < 0 {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "battery_cycle_count must not be negative"})
+		return
+	}
 	detail, ok := buildApplyDetail(req)
 	if !ok {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: detail})
@@ -174,6 +191,7 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 	defer cancel()
 	err := opts.Agent.RecordHeartbeat(ctx, dev.TenantID, dev.DeviceID, store.Heartbeat{
 		BatteryPercent: req.BatteryPercent, StorageFreeBytes: req.StorageFreeBytes, AgentVersion: req.AgentVersion,
+		OsVersion: req.OsVersion, SecurityPatch: req.SecurityPatch, BatteryCycleCount: req.BatteryCycleCount,
 		PolicyVersionSeen:    uint64Ptr(req.PolicyVersionSeen),
 		AppliedPolicyVersion: uint64Ptr(req.AppliedPolicyVersion), PolicyApplyState: statePtr,
 		PolicyApplyDetail: stringPtr(detail),

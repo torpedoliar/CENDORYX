@@ -37,6 +37,11 @@ type EnrollmentRequest struct {
 	Platform     string
 	SerialNumber string
 	Model        string
+	// Hardware facts from the enrollment report (roadmap Fase 1). Empty when the agent
+	// could not read them; the heartbeat refreshes them either way.
+	Manufacturer string
+	OsVersion    string
+	SdkInt       *int
 }
 
 // EnrolledDevice is what a successful enrollment hands back. Credential is the raw secret
@@ -212,9 +217,12 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 		serial = &s
 	}
 	var deviceID string
-	if err := tx.QueryRow(ctx, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number, enrolled_at, last_seen_at, device_key, enrolled_via_token_id)
-			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $6, $7, $8::uuid)
-			RETURNING id::text`, tok.TenantID, siteID, tok.GroupID, req.Platform, serial, now, req.DeviceKey, tok.ID).Scan(&deviceID); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number, enrolled_at, last_seen_at, device_key, enrolled_via_token_id,
+			manufacturer, model, os_version, sdk_int)
+			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $6, $7, $8::uuid,
+			        NULLIF($9, ''), NULLIF($10, ''), NULLIF($11, ''), $12)
+			RETURNING id::text`, tok.TenantID, siteID, tok.GroupID, req.Platform, serial, now, req.DeviceKey, tok.ID,
+		req.Manufacturer, req.Model, req.OsVersion, req.SdkInt).Scan(&deviceID); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "device_serial_unique" {
 			return EnrolledDevice{}, ErrDeviceSerialConflict

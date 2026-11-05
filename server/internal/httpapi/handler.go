@@ -132,20 +132,28 @@ type statusResponse struct {
 }
 
 type deviceDTO struct {
-	ID                string   `json:"id"`
-	TenantID          string   `json:"tenant_id"`
-	SiteID            string   `json:"site_id"`
-	GroupID           string   `json:"group_id"`
-	Name              string   `json:"name"`
-	Platform          string   `json:"platform"`
-	ConnectionState   string   `json:"connection_state"`
-	ComplianceState   string   `json:"compliance_state"`
-	AttentionReasons  []string `json:"attention_reasons"`
-	LastSeenAt        *string  `json:"last_seen_at,omitempty"`
-	SerialNumber      *string  `json:"serial_number,omitempty"`
-	BatteryPercent    *int     `json:"battery_percent,omitempty"`
-	AgentVersion      *string  `json:"agent_version,omitempty"`
-	PolicyVersionSeen *uint64  `json:"policy_version_seen,omitempty"`
+	ID               string   `json:"id"`
+	TenantID         string   `json:"tenant_id"`
+	SiteID           string   `json:"site_id"`
+	GroupID          string   `json:"group_id"`
+	Name             string   `json:"name"`
+	Platform         string   `json:"platform"`
+	ConnectionState  string   `json:"connection_state"`
+	ComplianceState  string   `json:"compliance_state"`
+	AttentionReasons []string `json:"attention_reasons"`
+	LastSeenAt       *string  `json:"last_seen_at,omitempty"`
+	SerialNumber     *string  `json:"serial_number,omitempty"`
+	BatteryPercent   *int     `json:"battery_percent,omitempty"`
+	AgentVersion     *string  `json:"agent_version,omitempty"`
+	// Hardware facts (roadmap Fase 1): what the handset reported at enrollment and the
+	// newest heartbeat. Omitted while unknown, never invented.
+	Manufacturer      *string `json:"manufacturer,omitempty"`
+	Model             *string `json:"model,omitempty"`
+	OsVersion         *string `json:"os_version,omitempty"`
+	SdkInt            *int    `json:"sdk_int,omitempty"`
+	SecurityPatch     *string `json:"security_patch,omitempty"`
+	BatteryCycleCount *int    `json:"battery_cycle_count,omitempty"`
+	PolicyVersionSeen *uint64 `json:"policy_version_seen,omitempty"`
 	// AppliedPolicyVersion, PolicyApplyState and PolicyRuleStatus expose the
 	// enforcement report (ADR 0041). PolicyRuleStatus is passed through as raw JSON
 	// because the server itself shaped and validated it at heartbeat time.
@@ -319,6 +327,8 @@ func toDeviceDTO(d store.Device, includeShift bool) deviceDTO {
 		Platform: d.Platform, ConnectionState: d.ConnectionState, ComplianceState: d.ComplianceState,
 		AttentionReasons: d.AttentionReasons, SerialNumber: d.SerialNumber, BatteryPercent: d.BatteryPercent,
 		AgentVersion: d.AgentVersion, PolicyVersionSeen: d.PolicyVersionSeen,
+		Manufacturer: d.Manufacturer, Model: d.Model, OsVersion: d.OsVersion, SdkInt: d.SdkInt,
+		SecurityPatch: d.SecurityPatch, BatteryCycleCount: d.BatteryCycleCount,
 		AppliedPolicyVersion: d.AppliedPolicyVersion, PolicyApplyState: d.PolicyApplyState,
 	}
 	if len(d.PolicyApplyDetail) > 0 {

@@ -511,6 +511,7 @@ export const id: Shape<typeof en> = {
     "imei": "IMEI",
     "android": "Android",
     "patch": "Patch keamanan",
+    "cycles": "{{n}} siklus",
     "agent": "Agent",
     "ssid": "Wi-Fi",
     "signal": "Sinyal",

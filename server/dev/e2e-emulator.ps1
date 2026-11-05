@@ -86,6 +86,9 @@ try {
   Check 'device enrolled by emulator' ($null -ne $deviceId -and $deviceId.Length -eq 36) True
   if ($deviceId) {
     Check 'agent fetched and reported policy version seen' (DeviceCol 'policy_version_seen') '1'
+    # Hardware facts (roadmap Fase 1): the heartbeat reports the OS it runs on; the columns
+    # must be filled right after the first heartbeat, never null until an OTA.
+    Check 'heartbeat hardware facts land' ((Psql "SELECT (manufacturer IS NOT NULL AND os_version IS NOT NULL AND sdk_int IS NOT NULL) FROM device WHERE id='$deviceId'" 2>$null | ForEach-Object { "$_".Trim() }) -join '') 't'
     # Enforcement (ADR 0041): the agent applies each rule and reports the version only
     # once every rule reached a terminal state. Wait for the applied marker.
     $applied = $false

@@ -508,6 +508,7 @@ export const en = {
     "imei": "IMEI",
     "android": "Android",
     "patch": "Security patch",
+    "cycles": "{{n}} cycles",
     "agent": "Agent",
     "ssid": "Wi-Fi",
     "signal": "Signal",

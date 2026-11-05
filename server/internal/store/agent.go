@@ -21,6 +21,11 @@ type Heartbeat struct {
 	BatteryPercent   *int
 	StorageFreeBytes *int64
 	AgentVersion     string
+	// Hardware refresh facts (roadmap Fase 1): nil means "not reported", so an older
+	// agent or a device that cannot read a fact never erases the last known value.
+	OsVersion         *string
+	SecurityPatch     *string
+	BatteryCycleCount *int
 	// PolicyVersionSeen is the latest published revision the agent fetched and retained. This is NOT proof of enforcement (ADR 0038).
 	PolicyVersionSeen *uint64
 	// AppliedPolicyVersion, PolicyApplyState and PolicyApplyDetail are the enforcement
@@ -95,12 +100,16 @@ func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb 
 			       battery_percent = COALESCE($3, battery_percent),
 			       storage_free_bytes = COALESCE($4, storage_free_bytes),
 			       agent_version = COALESCE(NULLIF($5, ''), agent_version),
-			       policy_version_seen = COALESCE($6, policy_version_seen),
-			       applied_policy_version = COALESCE($7, applied_policy_version),
-			       policy_apply_state = COALESCE($8, policy_apply_state),
-			       policy_apply_detail = COALESCE($9::jsonb, policy_apply_detail)
+			       os_version = COALESCE(NULLIF($6, ''), os_version),
+			       security_patch = COALESCE(NULLIF($7, ''), security_patch),
+			       battery_cycle_count = COALESCE($8, battery_cycle_count),
+			       policy_version_seen = COALESCE($9, policy_version_seen),
+			       applied_policy_version = COALESCE($10, applied_policy_version),
+			       policy_apply_state = COALESCE($11, policy_apply_state),
+			       policy_apply_detail = COALESCE($12::jsonb, policy_apply_detail)
 			 WHERE id = $1`,
-			ids.Normalize(deviceID), now, hb.BatteryPercent, hb.StorageFreeBytes, hb.AgentVersion, hb.PolicyVersionSeen,
+			ids.Normalize(deviceID), now, hb.BatteryPercent, hb.StorageFreeBytes, hb.AgentVersion,
+			hb.OsVersion, hb.SecurityPatch, hb.BatteryCycleCount, hb.PolicyVersionSeen,
 			hb.AppliedPolicyVersion, hb.PolicyApplyState, hb.PolicyApplyDetail)
 		if err != nil {
 			return fmt.Errorf("record heartbeat: %w", err)

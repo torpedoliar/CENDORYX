@@ -169,7 +169,10 @@ function LiveDevice({ deviceId, base, source, onSource }: {
         {d && <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-[12px] text-ink-2">
           <span>{t('device.serial')}: <span className="font-mono">{d.serial_number ?? '—'}</span></span>
           <span>{t('device.platform')}: <span className="font-mono">{d.platform}</span></span>
-          <span>{t('device.battery')}: <span className="font-mono">{d.battery_percent == null ? '—' : d.battery_percent + '%'}</span></span>
+          {(d.manufacturer || d.model) && <span>{t('device.hardware')}: <span className="font-mono">{[d.manufacturer, d.model].filter(Boolean).join(' ')}</span></span>}
+          <span>{t('device.android')}: <span className="font-mono">{d.os_version ? `${d.os_version}${d.sdk_int != null ? ` (SDK ${d.sdk_int})` : ''}` : '—'}</span></span>
+          {d.security_patch && <span>{t('device.patch')}: <span className="font-mono">{d.security_patch}</span></span>}
+          <span>{t('device.battery')}: <span className="font-mono">{d.battery_percent == null ? '—' : d.battery_percent + '%'}{d.battery_cycle_count != null ? ` · ${t('device.cycles', { n: d.battery_cycle_count })}` : ''}</span></span>
           <span>{t('device.agent')}: <span className="font-mono">{d.agent_version ?? '—'}</span></span>
           <span>{t('device.policySeen')}: <span className="font-mono">{d.policy_version_seen ?? '—'}</span></span>
           <span>{t('device.policyApplied')}: <span className="font-mono">{d.applied_policy_version ?? '—'}</span>

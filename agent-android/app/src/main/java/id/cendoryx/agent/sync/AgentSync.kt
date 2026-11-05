@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.BatteryManager
 import android.os.Build
 import android.os.StatFs
 import android.util.Log
@@ -498,11 +499,31 @@ object AgentSync {
             batteryPercent = batteryPercent(context),
             storageFreeBytes = storageFreeBytes(context),
             agentVersion = BuildConfig.VERSION_NAME,
+            osVersion = Build.VERSION.RELEASE.ifBlank { null },
+            securityPatch = Build.VERSION.SECURITY_PATCH.ifBlank { null },
+            batteryCycleCount = batteryCycleCount(context),
             policyVersionSeen = policyVersionSeen,
             appliedPolicyVersion = apply?.takeIf { it.allTerminal }?.version,
             policyApplyState = apply?.level(),
             policyRuleStatus = apply?.toWire() ?: emptyList(),
         )
+    }
+
+    /**
+     * The rugged-battery health signal (roadmap Fase 1). The property id is read via
+     * reflection because this compileSdk does not ship the constant yet; a device or API
+     * level that cannot report it sends null and the dashboard shows nothing, not a claim.
+     * OEM extras (Zebra) are additive and deliberately not guessed at.
+     */
+    private fun batteryCycleCount(context: Context): Int? {
+        val bm = context.getSystemService(BatteryManager::class.java) ?: return null
+        val propertyId = try {
+            BatteryManager::class.java.getField("BATTERY_PROPERTY_CYCLE_COUNT").getInt(null)
+        } catch (_: Exception) {
+            return null
+        }
+        val cycles = bm.getLongProperty(propertyId)
+        return if (cycles > 0) cycles.toInt() else null
     }
 
     /**
