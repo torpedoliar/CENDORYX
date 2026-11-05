@@ -516,3 +516,8 @@ StageNow · T16 agent Windows · T17 remote view. Setiap satu butuh sesi fokus t
   investigasi: clear data agent → enroll segar → satu dispatch push_file → baca
   disposition; bila ledger lokal memang sumbernya, kunci perilaku dengan tes JVM.
 - Skor: 26 → **26,5/40 (66,25%)** (baris 28 → 0,5).
+- **P0 (CI menangkap, baterai saya terlewat)**: `fakeAudit` tidak mengimplementasi
+  `RecordAdminAudit` yang baru masuk interface — run T9 dibatalkan push ledger lalu run
+  berikutnya merah di job server → diperbaiki (`fakeAudit` mengikuti kontrak), baterai
+  penuh diulang hijau, **CI success 5/5** (`42119068245`). Pelajaran dicatat: baterai
+  penuh WAJIB berjalan sebelum push, bukan setelahnya.
