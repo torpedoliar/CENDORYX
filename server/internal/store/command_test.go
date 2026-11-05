@@ -31,6 +31,14 @@ func TestValidateCommand(t *testing.T) {
 		{"message rejects confirm", CommandMessage, CommandInput{Text: "x", Confirm: "y"}, true},
 		{"unknown type", "install", CommandInput{}, true},
 		{"missing type", "", CommandInput{}, true},
+		{"install_app needs release", CommandInstallApp, CommandInput{}, true},
+		{"install_app needs resolution", CommandInstallApp, CommandInput{ReleaseID: "11111111-1111-4111-8111-111111111111"}, true},
+		{"install_app with release", CommandInstallApp, CommandInput{
+			ReleaseID: "11111111-1111-4111-8111-111111111111",
+			Release:   &CommandRelease{Package: "com.example.app", VersionCode: 7, SHA256: strings.Repeat("a", 64), SizeBytes: 1024},
+		}, false},
+		{"install_app rejects text", CommandInstallApp, CommandInput{Text: "x", ReleaseID: "11111111-1111-4111-8111-111111111111",
+			Release: &CommandRelease{Package: "com.example.app", VersionCode: 7, SHA256: strings.Repeat("a", 64), SizeBytes: 1024}}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

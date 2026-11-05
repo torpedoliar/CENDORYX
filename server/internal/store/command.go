@@ -24,10 +24,11 @@ import (
 
 // Command types accepted by the MVP.
 const (
-	CommandLock    = "lock"
-	CommandReboot  = "reboot"
-	CommandMessage = "message"
-	CommandWipe    = "wipe"
+	CommandLock       = "lock"
+	CommandReboot     = "reboot"
+	CommandMessage    = "message"
+	CommandWipe       = "wipe"
+	CommandInstallApp = "install_app"
 )
 
 // MaxCommandMessageLength bounds the text of a message command, counted in characters.
@@ -60,11 +61,24 @@ func (e *CommandValidationError) Error() string { return "invalid command: " + e
 
 func invalidCommand(reason string) error { return &CommandValidationError{Reason: reason} }
 
+// CommandRelease is the trusted catalog metadata an install_app payload carries to the
+// agent: the handler resolves it from the release id, so the agent never has to trust a
+// client-supplied package or hash.
+type CommandRelease struct {
+	Package     string
+	VersionCode int64
+	SHA256      string
+	SizeBytes   int64
+}
+
 // CommandInput is what an admin asks for. Confirm is only meaningful for wipe and is never
 // stored: it proves intent at dispatch time, it is not part of what the agent executes.
 type CommandInput struct {
-	Text    string // message only
-	Confirm string // wipe only: the device serial number or id
+	// ReleaseID (install_app only): the catalog release the handler resolves into Release.
+	ReleaseID string
+	Release   *CommandRelease
+	Text      string // message only
+	Confirm   string // wipe only: the device serial number or id
 }
 
 // Command is the stored command as the dashboard reads it.
@@ -155,10 +169,29 @@ func ValidateCommand(commandType string, in CommandInput) (map[string]any, error
 			return nil, invalidCommand("wipe requires confirm set to the device serial number or id")
 		}
 		return map[string]any{}, nil
+	case CommandInstallApp:
+		if in.Text != "" || in.Confirm != "" {
+			return nil, invalidCommand("text and confirm are not allowed for install_app")
+		}
+		if !ids.IsUUID(in.ReleaseID) {
+			return nil, invalidCommand("install_app requires release_id set to a catalog release UUID")
+		}
+		if in.Release == nil {
+			return nil, invalidCommand("install_app release could not be resolved")
+		}
+		// The agent gets everything it needs to fetch and verify the build in one payload.
+		return map[string]any{
+			"release_id":   ids.Normalize(in.ReleaseID),
+			"package":      in.Release.Package,
+			"version_code": in.Release.VersionCode,
+			"sha256":       in.Release.SHA256,
+			"size_bytes":   in.Release.SizeBytes,
+			"url":          "/v1/agent/apps/" + ids.Normalize(in.ReleaseID) + "/apk",
+		}, nil
 	case "":
 		return nil, invalidCommand("type is required")
 	default:
-		return nil, invalidCommand("type must be lock, reboot, message or wipe")
+		return nil, invalidCommand("type must be lock, reboot, message, wipe or install_app")
 	}
 }
 

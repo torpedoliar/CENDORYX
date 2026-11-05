@@ -63,9 +63,10 @@ type listCommandsResponse struct {
 }
 
 type dispatchCommandRequest struct {
-	Type    string `json:"type"`
-	Text    string `json:"text"`
-	Confirm string `json:"confirm"`
+	Type      string `json:"type"`
+	Text      string `json:"text"`
+	Confirm   string `json:"confirm"`
+	ReleaseID string `json:"release_id"`
 }
 
 func fmtTime(t *time.Time) *string {
@@ -128,7 +129,30 @@ func handleDispatchCommand(w http.ResponseWriter, r *http.Request, opts Options,
 		invalid(w, "body must be a single JSON object")
 		return
 	}
-	in := store.CommandInput{Text: req.Text, Confirm: req.Confirm}
+	in := store.CommandInput{Text: req.Text, Confirm: req.Confirm, ReleaseID: req.ReleaseID}
+	// install_app names a catalog release; resolve it before validation so the payload the
+	// agent receives carries the server-trusted package, hash and size.
+	if req.Type == store.CommandInstallApp {
+		if opts.Apps == nil {
+			writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "not_implemented", Reason: "app catalog is unavailable"})
+			return
+		}
+		if !ids.IsUUID(req.ReleaseID) {
+			invalid(w, "install_app requires release_id set to a catalog release UUID")
+			return
+		}
+		release, rerr := opts.Apps.GetAPKRelease(r.Context(), s.TenantID, req.ReleaseID)
+		if rerr != nil {
+			if errors.Is(rerr, store.ErrReleaseNotFound) {
+				writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "app release not found"})
+				return
+			}
+			writeStoreError(w, "read app release", rerr)
+			return
+		}
+		in.Release = &store.CommandRelease{Package: release.Package, VersionCode: release.VersionCode,
+			SHA256: release.SHA256, SizeBytes: release.SizeBytes}
+	}
 	// Validate before touching the database so a malformed request costs nothing.
 	if _, err := store.ValidateCommand(req.Type, in); err != nil {
 		var ve *store.CommandValidationError

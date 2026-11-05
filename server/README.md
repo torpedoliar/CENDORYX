@@ -24,6 +24,9 @@ The Go process exposes **operational endpoints**, an optional **authenticated re
 | `POST /v1/operators` | cookie | Create an operator (`site_id` UUID, `employee_id` 1–64, `name` 1–128, optional `department`/`preferred_language`/`active`). `201`, duplicate id `409`. `people.manage`, origin guard, audited (`operator.create`). |
 | `PATCH /v1/operators/{id}` | cookie | Update `name`/`department`/`preferred_language`/`active` (employee id is insert-once). `people.manage`, origin guard, audited (`operator.update`). |
 | `DELETE /v1/operators/{id}` | cookie | Delete an operator with no custody history; a referenced operator answers `409` (history keeps its FK). `people.manage`, origin guard, audited (`operator.delete`). |
+| `GET /v1/apps` | cookie | APK catalog, newest first; `devices.read`. |
+| `POST /v1/apps` | multipart | Upload an APK (`package`, `version_name`, `version_code`, `apk` ≤100 MiB). `devices.manage`, origin guard, audited (`app.upload`); a duplicate package+version_code answers `409`. |
+| `GET /v1/agent/apps/{id}/apk` | device credential | Streams the APK of the device's tenant with `X-Cendoryx-Sha256`; the agent verifies it before installing. |
 | `POST /v1/devices/{id}/commands` | cookie | Queue `lock`/`reboot`/`message` (`text`, 1–500 chars)/`wipe` (`confirm` = device serial or id). `Idempotency-Key` header required; `201` new, `200` replay, `409` key reused for another command, `404` foreign device. `devices.command`, origin guard (ADR 0028). |
 | `GET /v1/devices/{id}/commands` | cookie | That device's commands, newest first; `devices.read`; paginated; `404` for a foreign device. |
 | `POST /v1/commands/{id}/cancel` | cookie | `queued` → `cancelled`; `409` once sent or expired. `devices.command`, origin guard. |
@@ -106,6 +109,7 @@ Only **failed** attempts spend the per-client quota, and a successful sign-in cl
 | `CENDORYX_ATTESTATION_ROOTS` | empty | PEM bundle of attestation roots (Google roots in production). When set, `POST /v1/agent/enroll/begin` issues a nonce and an enrollment carrying an attestation chain is verified. |
 - `CENDORYX_ATTESTATION_STATUS_FILE` / `CENDORYX_ATTESTATION_STATUS_URL` / `CENDORYX_ATTESTATION_STATUS_MODE` — daftar status (revoke/suspend) kunci attestation Google. Bila daftar dikonfigurasi, mode default **`enforce`** (chain yang serialnya terdaftar ditolak); set `warn` untuk hanya mencatat. Daftar memakai serial **desimal** (file Google saat ini) — verifier mencocokkan desimal dan hex.
 - `CENDORYX_ATTESTATION_STATUS_REFRESH_MINUTES` — interval refresh daftar status dari URL (default 60, 0 = tanpa refresh berkala).
+- `CENDORYX_APK_DIR` — direktori penyimpanan berkas APK katalog aplikasi (Fase 2). Kosong = unggah menjawab 501; daftar/baca tetap jalan. Nama berkas dibuat server, per tenant, dan hash SHA-256 diverifikasi agent sebelum instalasi.
 - `CENDORYX_ALERT_EMAIL_TO` + `CENDORYX_SMTP_ADDR` + `CENDORYX_SMTP_FROM` (opsional `CENDORYX_SMTP_USER`/`CENDORYX_SMTP_PASS`) — kirim alert ke email (ADR 0010). Channel hanya aktif bila target dan relay lengkap; alert diantrekan dalam transaksi event dan dikirim worker dengan retry (maks 5, lalu `failed`).
 - `CENDORYX_ALERT_TELEGRAM_CHAT_ID` + `CENDORYX_TELEGRAM_BOT_TOKEN` — kirim alert ke Telegram (ADR 0010). Token hanya dipakai di URL Bot API dan tidak pernah ikut ke error/log/baris database.
 

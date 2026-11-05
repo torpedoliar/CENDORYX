@@ -1,0 +1,300 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/store"
+)
+
+// App Catalog (Fase 2): the dashboard uploads an APK, the catalog lists it, and an
+// `install_app` command points the agent at /v1/agent/apps/{id}/apk. The bytes live on disk
+// under the configured directory; the server never trusts a client-supplied path, and the
+// agent verifies the SHA-256 before installing.
+const (
+	// MaxAPKBytes bounds one upload. APKs are tens of megabytes; 100 MiB leaves room
+	// without letting one request fill the disk.
+	MaxAPKBytes = 100 << 20
+	// maxApkFieldBytes bounds the small form fields around the file.
+	maxApkFieldBytes = 1 << 10
+	// MaxVersionNameLength mirrors the column check.
+	MaxVersionNameLength = 64
+)
+
+// packageNameRE is Android's applicationId shape: dot-separated segments starting with a
+// letter, each a letter/digit/underscore.
+var packageNameRE = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$`)
+
+// registerAppRoutes mounts the catalog. The dashboard half needs Auth; the agent download
+// half needs the device credential path (Enrollment), so each half is gated separately.
+func registerAppRoutes(mux *http.ServeMux, opts Options) {
+	if opts.Apps == nil {
+		return
+	}
+	if opts.Auth != nil {
+		mux.Handle("GET /v1/apps", requireCap(opts, auth.CapDevicesRead, "role cannot read app releases", func(w http.ResponseWriter, r *http.Request, s store.Session) {
+			handleListApps(w, r, opts, s.TenantID)
+		}))
+		mux.Handle("POST /v1/apps", requireWriteOrigin(requireCap(opts, auth.CapDevicesManage, "role cannot upload app releases", func(w http.ResponseWriter, r *http.Request, s store.Session) {
+			handleUploadApp(w, r, opts, s)
+		}), opts))
+	}
+	if opts.Enrollment != nil {
+		mux.Handle("GET /v1/agent/apps/{id}/apk", requireDevice(opts, func(w http.ResponseWriter, r *http.Request, dev store.EnrolledDevice) {
+			handleDownloadApp(w, r, opts, dev)
+		}))
+	}
+}
+
+type appReleaseDTO struct {
+	ID          string `json:"id"`
+	Package     string `json:"package"`
+	VersionName string `json:"version_name"`
+	VersionCode int64  `json:"version_code"`
+	SHA256      string `json:"sha256"`
+	SizeBytes   int64  `json:"size_bytes"`
+	CreatedAt   string `json:"created_at"`
+}
+
+func toAppReleaseDTO(r store.APKRelease) appReleaseDTO {
+	return appReleaseDTO{ID: r.ID, Package: r.Package, VersionName: r.VersionName, VersionCode: r.VersionCode,
+		SHA256: r.SHA256, SizeBytes: r.SizeBytes, CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339)}
+}
+
+func handleListApps(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
+	pageSize, err := parsePageSize(r.URL.Query().Get("page_size"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: err.Error()})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	page, err := opts.Apps.ListAPKReleases(ctx, tenantID, pageSize, r.URL.Query().Get("page_token"))
+	if err != nil {
+		if errors.Is(err, store.ErrInvalidToken) {
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "page_token is not valid"})
+			return
+		}
+		writeStoreError(w, "list app releases", err)
+		return
+	}
+	out := struct {
+		Releases      []appReleaseDTO `json:"releases"`
+		NextPageToken string          `json:"next_page_token"`
+	}{Releases: make([]appReleaseDTO, 0, len(page.Releases)), NextPageToken: page.NextToken}
+	for _, rel := range page.Releases {
+		out.Releases = append(out.Releases, toAppReleaseDTO(rel))
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// handleUploadApp streams one multipart upload: the small fields are collected, the file is
+// copied to a temp file while its SHA-256 is computed, and only a validated, complete upload
+// is renamed into place and recorded. The declared size is never trusted; the copy is
+// capped at MaxAPKBytes.
+func handleUploadApp(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
+	if opts.APKDir == "" {
+		writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "not_implemented", Reason: "app catalog storage is not configured"})
+		return
+	}
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || mediaType != "multipart/form-data" {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "body must be multipart/form-data"})
+		return
+	}
+	reader, err := r.MultipartReader()
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "malformed multipart body"})
+		return
+	}
+	tenantDir := filepath.Join(opts.APKDir, ids.Normalize(s.TenantID))
+	if err := os.MkdirAll(tenantDir, 0o700); err != nil {
+		slog.Error("app catalog directory", "error", err)
+		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "app catalog storage is unavailable"})
+		return
+	}
+	fields := map[string]string{}
+	var tmp *os.File
+	tmpPath := ""
+	cleanupTmp := func() {
+		if tmp != nil {
+			_ = tmp.Close()
+		}
+		if tmpPath != "" {
+			_ = os.Remove(tmpPath)
+		}
+	}
+	defer cleanupTmp()
+	var size int64
+	var sum string
+	for {
+		part, perr := reader.NextPart()
+		if errors.Is(perr, io.EOF) {
+			break
+		}
+		if perr != nil {
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "malformed multipart body"})
+			return
+		}
+		switch name := part.FormName(); name {
+		case "package", "version_name", "version_code":
+			raw, rerr := io.ReadAll(io.LimitReader(part, maxApkFieldBytes+1))
+			if rerr != nil || len(raw) > maxApkFieldBytes {
+				_ = part.Close()
+				writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: name + " is too long"})
+				return
+			}
+			fields[name] = strings.TrimSpace(string(raw))
+		case "apk":
+			if tmp != nil {
+				_ = part.Close()
+				writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "exactly one apk part is allowed"})
+				return
+			}
+			f, ferr := os.CreateTemp(tenantDir, ".upload-*.tmp")
+			if ferr != nil {
+				_ = part.Close()
+				slog.Error("app catalog temp file", "error", ferr)
+				writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "app catalog storage is unavailable"})
+				return
+			}
+			tmp, tmpPath = f, f.Name()
+			hasher := sha256.New()
+			n, cerr := io.Copy(io.MultiWriter(f, hasher), io.LimitReader(part, MaxAPKBytes+1))
+			_ = part.Close()
+			if cerr != nil {
+				writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "apk upload was interrupted"})
+				return
+			}
+			if n > MaxAPKBytes {
+				writeJSON(w, http.StatusRequestEntityTooLarge, statusResponse{Status: "invalid_request", Reason: fmt.Sprintf("apk must be at most %d MiB", MaxAPKBytes>>20)})
+				return
+			}
+			size, sum = n, hex.EncodeToString(hasher.Sum(nil))
+		default:
+			_ = part.Close()
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "unknown form field " + strconv.Quote(name)})
+			return
+		}
+	}
+	pkg := fields["package"]
+	if !packageNameRE.MatchString(pkg) || len(pkg) > 200 {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "package must be a valid application id"})
+		return
+	}
+	versionName := fields["version_name"]
+	if len(versionName) > MaxVersionNameLength {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "version_name must be at most 64 characters"})
+		return
+	}
+	versionCode, err := strconv.ParseInt(fields["version_code"], 10, 64)
+	if err != nil || versionCode < 1 {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "version_code must be a positive integer"})
+		return
+	}
+	if tmp == nil || size == 0 {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "the apk part is required"})
+		return
+	}
+	if err := tmp.Sync(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "app catalog storage is unavailable"})
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "app catalog storage is unavailable"})
+		return
+	}
+	tmp = nil
+	// The stored name is server-generated and unrelated to the client's filename; the temp
+	// file lives in the same directory so the rename cannot cross filesystems.
+	var raw [16]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "app catalog storage is unavailable"})
+		return
+	}
+	stored := hex.EncodeToString(raw[:]) + ".apk"
+	final := filepath.Join(tenantDir, stored)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	actor := sessionActor(s)
+	release, err := opts.Apps.CreateAPKRelease(ctx, store.APKRelease{
+		TenantID: s.TenantID, Package: pkg, VersionName: versionName, VersionCode: versionCode,
+		SHA256: sum, SizeBytes: size, StoredName: stored,
+	}, actor, opts.Now())
+	if err != nil {
+		_ = os.Remove(tmpPath)
+		tmpPath = ""
+		if errors.Is(err, store.ErrReleaseExists) {
+			writeJSON(w, http.StatusConflict, statusResponse{Status: "conflict", Reason: "an apk with this package and version code already exists"})
+			return
+		}
+		writeStoreError(w, "create app release", err)
+		return
+	}
+	// The temp file already has the final name (os.CreateTemp with a random suffix); the
+	// atomic rename only makes the linkage explicit and survives a crash between insert
+	// and rename as an orphan the operator can clean up.
+	if err := os.Rename(tmpPath, final); err != nil {
+		slog.Error("app catalog rename", "error", err)
+		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "app catalog storage is unavailable"})
+		return
+	}
+	tmpPath = ""
+	writeJSON(w, http.StatusCreated, toAppReleaseDTO(release))
+}
+
+// handleDownloadApp streams one APK to an enrolled device of the same tenant. It is the
+// agent path (requireDevice): the tenant comes from the credential, never the request. A
+// large file is streamed, so no artificial request deadline is applied.
+func handleDownloadApp(w http.ResponseWriter, r *http.Request, opts Options, dev store.EnrolledDevice) {
+	if opts.APKDir == "" {
+		writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "app release not found"})
+		return
+	}
+	release, err := opts.Apps.GetAPKRelease(r.Context(), dev.TenantID, r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, store.ErrReleaseNotFound) {
+			writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "app release not found"})
+			return
+		}
+		writeStoreError(w, "read app release", err)
+		return
+	}
+	path := filepath.Join(opts.APKDir, ids.Normalize(release.TenantID), release.StoredName)
+	f, err := os.Open(path)
+	if err != nil {
+		slog.Error("app catalog bytes unavailable", "release", release.ID, "error", err)
+		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "app release bytes are unavailable"})
+		return
+	}
+	defer f.Close()
+	stat, err := f.Stat()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "app release bytes are unavailable"})
+		return
+	}
+	w.Header().Set("Content-Type", "application/vnd.android.package-archive")
+	w.Header().Set("Content-Length", strconv.FormatInt(stat.Size(), 10))
+	w.Header().Set("X-Cendoryx-Sha256", release.SHA256)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+release.Package+`-`+strconv.FormatInt(release.VersionCode, 10)+`.apk"`)
+	w.WriteHeader(http.StatusOK)
+	if _, err := io.Copy(w, f); err != nil {
+		slog.Warn("apk stream interrupted", "release", release.ID, "error", err)
+	}
+}

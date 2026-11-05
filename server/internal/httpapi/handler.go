@@ -73,6 +73,10 @@ type Options struct {
 	// summary and the background expiry sweeper (ADR 0036).
 	AgentPolicy store.AgentPolicyStore
 	Expiry      store.ExpiryStore
+	// Apps is the APK catalog (Fase 2). Mounted when set; APKDir must point at the
+	// directory holding the uploaded bytes (empty = the upload answers 501).
+	Apps   store.AppReleaseStore
+	APKDir string
 	// DeviceIssuer signs mTLS client certificates when an enrollment arrives with a CSR
 	// (ADR 0032 §3). Nil until a Device Issuing CA is configured.
 	DeviceIssuer *pki.Issuer
@@ -212,6 +216,7 @@ func New(opts Options) http.Handler {
 		registerCustodyRoutes,
 		registerUsageReportRoutes,
 		registerOperatorsRoutes,
+		registerAppRoutes,
 		registerAgentRoutes,
 		registerCommandRoutes,
 		registerPolicyRoutes,

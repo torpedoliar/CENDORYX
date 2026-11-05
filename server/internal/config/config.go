@@ -65,6 +65,10 @@ type Config struct {
 	// AttestationStatusRefreshMinutes is how often the URL is re-fetched (0 disables).
 	AttestationStatusRefreshMinutes int
 
+	// APKDir is where uploaded APK bytes live (Fase 2 app catalog). Empty disables the
+	// upload (501) while the catalog still lists any existing releases.
+	APKDir string
+
 	// Alert delivery (ADR 0010): Email and Telegram, each enabled only when fully
 	// configured. Destinations are captured per notification at enqueue time.
 	AlertEmailTo        string
@@ -170,6 +174,7 @@ func Load() (Config, error) {
 
 	// Alert delivery (ADR 0010). Off by default: a deployment that has not configured a
 	// channel must not pretend to notify anyone.
+	c.APKDir = strings.TrimSpace(os.Getenv("CENDORYX_APK_DIR"))
 	c.AlertEmailTo = strings.TrimSpace(os.Getenv("CENDORYX_ALERT_EMAIL_TO"))
 	c.SMTPAddr = strings.TrimSpace(os.Getenv("CENDORYX_SMTP_ADDR"))
 	c.SMTPFrom = strings.TrimSpace(os.Getenv("CENDORYX_SMTP_FROM"))

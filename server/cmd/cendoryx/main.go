@@ -166,6 +166,8 @@ func main() {
 			opts.Agent = reader
 			opts.AgentPolicy = reader
 			opts.Expiry = reader
+			opts.Apps = reader
+			opts.APKDir = cfg.APKDir
 			// The doorbell hub (ADR 0031) listens for NOTIFY and wakes held long-polls; a
 			// degraded start only means the hold falls through to its timeout, never wrong
 			// data, because the cursor — not the note — decides what the agent does.

@@ -116,6 +116,9 @@ GRANT DELETE ON public.operator TO cendoryx_app;
 REVOKE UPDATE ON public.shift_session FROM cendoryx_app;
 GRANT SELECT, INSERT ON public.shift_session TO cendoryx_app;
 GRANT UPDATE (ended_at, close_reason) ON public.shift_session TO cendoryx_app;
+-- App catalog (migration 0025, Fase 2): the dashboard uploads and lists builds; the agent
+-- downloads one. Rows are immutable history — no UPDATE/DELETE for the runtime role.
+GRANT SELECT, INSERT ON public.apk_release TO cendoryx_app;
 -- Alert notifications (migration 0024, ADR 0010): the event pipeline enqueues one row per
 -- configured channel; the worker leases rows (status/attempts/locked_until/last_error/
 -- sent_at) and the retention sweep deletes finished ones. Bodies carry the alert summary
