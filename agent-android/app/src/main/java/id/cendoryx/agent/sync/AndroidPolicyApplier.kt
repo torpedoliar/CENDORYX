@@ -3,6 +3,8 @@ package id.cendoryx.agent.sync
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.UserManager
 import androidx.annotation.RequiresApi
@@ -12,6 +14,9 @@ import id.cendoryx.agent.core.CameraRule
 import id.cendoryx.agent.core.DeveloperOptionsRule
 import id.cendoryx.agent.core.FactoryResetRule
 import id.cendoryx.agent.core.InstallRule
+import id.cendoryx.agent.core.KioskDecision
+import id.cendoryx.agent.core.KioskMode
+import id.cendoryx.agent.core.KioskPlan
 import id.cendoryx.agent.core.KioskRule
 import id.cendoryx.agent.core.PasswordRule
 import id.cendoryx.agent.core.PolicyRule
@@ -21,6 +26,7 @@ import id.cendoryx.agent.core.RuleOutcome
 import id.cendoryx.agent.core.ScreenCaptureRule
 import id.cendoryx.agent.core.StatusBarRule
 import id.cendoryx.agent.core.UsbRule
+import id.cendoryx.agent.ui.KioskLauncherActivity
 import id.cendoryx.agent.core.outcome
 
 /**
@@ -221,20 +227,79 @@ class AndroidPolicyApplier(
         dpm.setAutoTimeRequired(admin, false)
     }
 
-    private fun applyKiosk(dpm: DevicePolicyManager, rule: KioskRule): RuleOutcome = guard(rule.name) {
-        dpm.setLockTaskPackages(admin, rule.allowlist.toTypedArray())
-        // The allowlist is the platform state this rule owns; the HOLD UX comes from the
-        // allowlisted app pinning itself with startLockTask() when it is in front (see
-        // StatusActivity). Launching another app into lock task from a background worker is
-        // silently dropped by Android's background-activity-launch rules, so pretending to
-        // do it here would report APPLIED without a hold. Clearing the allowlist makes the
-        // system exit lock task by itself.
+    /**
+     * The allowlist is the platform state this rule owns. The HOLD UX follows the kiosk
+     * shape (ADR 0049): single agent package pins itself (StatusActivity), multi-package
+     * makes the Cendoryx launcher the home target where it pins and switches apps, other
+     * single packages pin themselves when in front. A FAILED plan never leaves a half
+     * state: the previous kiosk state is cleared and the rule reports why it cannot hold.
+     */
+    private fun applyKiosk(dpm: DevicePolicyManager, rule: KioskRule): RuleOutcome {
+        val plan = KioskPlan.forAllowlist(rule.allowlist, context.packageName, ::isLaunchable)
+        return when (plan.mode) {
+            KioskMode.FAILED -> { clearKioskState(dpm); RuleOutcome(rule.name, RuleApplyState.FAILED, plan.reason) }
+            KioskMode.NONE -> { clearKioskState(dpm); RuleOutcome(rule.name, RuleApplyState.APPLIED, null) }
+            else -> guard(rule.name) {
+                dpm.setLockTaskPackages(admin, rule.allowlist.toTypedArray())
+                if (plan.mode == KioskMode.LAUNCHER) setLauncherHome(dpm) else clearLauncherHome(dpm)
+            }
+        }
     }
 
     private fun clearKiosk(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyKiosk) {
-        // An emptied allowlist also releases an active single-app hold: the system exits
-        // lock task mode once the pinned package is no longer allowlisted.
+        clearKioskState(dpm)
+    }
+
+    /** Emptying the allowlist releases any hold: the system exits lock task by itself. */
+    private fun clearKioskState(dpm: DevicePolicyManager) {
         dpm.setLockTaskPackages(admin, arrayOf())
+        clearLauncherHome(dpm)
+        restoreSystemHome(dpm)
+    }
+
+    private fun isLaunchable(pkg: String): Boolean = try {
+        context.packageManager.getLaunchIntentForPackage(pkg) != null
+    } catch (_: Exception) {
+        false
+    }
+
+    private fun setLauncherHome(dpm: DevicePolicyManager) {
+        dpm.addPersistentPreferredActivity(admin, homeFilter, ComponentName(context, KioskLauncherActivity::class.java))
+    }
+
+    private fun clearLauncherHome(dpm: DevicePolicyManager) {
+        try {
+            dpm.clearPackagePersistentPreferredActivities(admin, context.packageName)
+        } catch (_: Exception) {
+            // No preference was ever set; nothing to restore.
+        }
+    }
+
+    /**
+     * Clearing the DO preference does not undo the user-level "always" default that
+     * addPersistentPreferredActivity created, so the home would keep resolving to the
+     * (now finishing) kiosk launcher. Point the persistent preference at the stock system
+     * home instead — the kiosk EMM pattern — and leave it alone when none can be found.
+     */
+    private fun restoreSystemHome(dpm: DevicePolicyManager) {
+        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val systemHome = try {
+            context.packageManager.queryIntentActivities(homeIntent, 0)
+                .mapNotNull { it.activityInfo }
+                .firstOrNull { info ->
+                    info.packageName != context.packageName &&
+                        info.packageName != "com.android.settings" &&
+                        !info.name.endsWith(".FallbackHome") &&
+                        (info.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+                }
+        } catch (_: Exception) {
+            null
+        } ?: return
+        try {
+            dpm.addPersistentPreferredActivity(admin, homeFilter, ComponentName(systemHome.packageName, systemHome.name))
+        } catch (_: Exception) {
+            // The platform refused; the cleared DO preference is still the honest state.
+        }
     }
 
     private fun applyPassword(dpm: DevicePolicyManager, rule: PasswordRule): RuleOutcome = guard(rule.name) {
@@ -273,6 +338,12 @@ class AndroidPolicyApplier(
         RuleOutcome(rule, RuleApplyState.FAILED, "rejected: " + e.javaClass.simpleName)
     } catch (e: IllegalArgumentException) {
         RuleOutcome(rule, RuleApplyState.FAILED, "rejected: " + e.javaClass.simpleName)
+    }
+
+    private val homeFilter: IntentFilter = IntentFilter().apply {
+        addAction(Intent.ACTION_MAIN)
+        addCategory(Intent.CATEGORY_HOME)
+        addCategory(Intent.CATEGORY_DEFAULT)
     }
 
     // Reset outcome labels: the reset rules are not part of the published policy, but

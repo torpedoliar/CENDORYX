@@ -29,6 +29,22 @@
             </intent-filter>
         </activity>
 
+        <!-- Multi-app kiosk home target (ADR 0049). The Device Owner makes it the preferred
+             home only while a LAUNCHER-plan kiosk rule is in force and clears the preference
+             when the rule goes; the HOME filter itself never makes it the default. -->
+        <activity
+            android:name=".ui.KioskLauncherActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:theme="@android:style/Theme.Material.NoActionBar">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <!-- Device Owner admin component. QR payload: id.cendoryx.agent/.admin.CendoryxAdminReceiver -->
         <receiver
             android:name=".admin.CendoryxAdminReceiver"

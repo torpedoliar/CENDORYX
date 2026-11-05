@@ -50,3 +50,4 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0046: Kapabilitas baca riwayat custody (`custody.read`)](0046-custody-history-capability.md)
 - [ADR 0047: Identitas pemegang pada detail perangkat butuh `custody.read`](0047-device-detail-holder-redaction.md)
 - [ADR 0048: Rule pembatasan keamanan — usb, bluetooth, status_bar, developer_options, screen_capture, factory_reset, auto_time](0048-policy-restriction-rules.md)
+- [ADR 0049: Kiosk multi-app — launcher Cendoryx sebagai home terkelola](0049-multi-app-kiosk-launcher.md)

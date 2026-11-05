@@ -201,7 +201,9 @@ try {
     $booted = $false
     for ($i=0; $i -lt 90; $i++) {
       Start-Sleep -Seconds 2
-      $boot = (& $adb -e shell getprop sys.boot_completed 2>$null).Trim()
+      # During the restart adb briefly reports "no emulators" on stderr and nothing on
+      # stdout; string-coerce so a null never reaches .Trim() and kills the harness.
+      $boot = "$(& $adb -e shell getprop sys.boot_completed 2>$null)".Trim()
       if ("$boot" -eq '1') { $booted = $true; break }
     }
     Check 'emulator rebooted' $booted True
@@ -223,6 +225,59 @@ try {
       Check 'device owner survives reboot' ((& $adb -e shell dumpsys device_policy | Select-String 'id.cendoryx.agent' | Measure-Object).Count -gt 0) True
     }
     Write-Output ('agent logs:'); & $adb -e logcat -d -s CendoryxSync:I CendoryxProvisioning:I AndroidRuntime:E '*:S' | Select-Object -Last 15
+
+    # ADR 0049 multi-app kiosk: several allowlisted packages make the Cendoryx launcher the
+    # home target, where it pins itself and switches between the allowed apps. Revisions so
+    # far: v2 draft+publish moved 0->1->2, the schema-only status_bar draft 2->3. The kiosk
+    # draft (rev 3) publishes as version 3; the clearing cycle publishes version 4.
+    $kioskDraft = @{revision=3;rules=@{kiosk=@{allowlist=@('id.cendoryx.agent','com.android.settings')}}} | ConvertTo-Json -Depth 5 -Compress
+    $kd = Invoke-WebRequest "$base/v1/policies/$policy/draft" -Method Put -ContentType 'application/json' -Body $kioskDraft -WebSession $apiSession -SkipHttpErrorCheck
+    Check 'multi-app kiosk draft accepted' $kd.StatusCode 200
+    $kp = Invoke-WebRequest "$base/v1/policies/$policy/publish" -Method Post -ContentType 'application/json' -Body (@{revision=4} | ConvertTo-Json -Compress) -WebSession $apiSession -SkipHttpErrorCheck
+    Check 'multi-app kiosk publish accepted' $kp.StatusCode 200
+    $kconverged = $false
+    for ($i=0; $i -lt 30; $i++) {
+      Start-Sleep -Seconds 2
+      & $adb -e shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
+      if ((DeviceCol 'applied_policy_version') -eq '3') { $kconverged = $true; break }
+    }
+    Check 'agent applied multi-app kiosk version' $(if ($kconverged) { DeviceCol 'applied_policy_version' } else { 'timeout' }) '3'
+    $homeRes = (& $adb -e shell "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME" 2>$null) -join ' '
+    Check 'home resolves to the kiosk launcher' ($homeRes -match 'id\.cendoryx\.agent/\.ui\.KioskLauncherActivity').ToString().ToLower() 'true'
+    & $adb -e shell am start -n id.cendoryx.agent/.ui.KioskLauncherActivity | Out-Null
+    Start-Sleep -Seconds 3
+    $lockState = (& $adb -e shell "dumpsys activity activities | grep -o 'mLockTaskModeState=[A-Z]*'" 2>$null) -join ''
+    Check 'kiosk launcher holds lock task' ($lockState -match 'LOCKED').ToString().ToLower() 'true'
+    & $adb -e shell am start -n com.android.settings/.Settings | Out-Null
+    Start-Sleep -Seconds 3
+    $lockState2 = (& $adb -e shell "dumpsys activity activities | grep -o 'mLockTaskModeState=[A-Z]*'" 2>$null) -join ''
+    Check 'allowed app switch stays inside lock task' ($lockState2 -match 'LOCKED').ToString().ToLower() 'true'
+    $kClear = @{revision=5;rules=@{kiosk=@{allowlist=@()}}} | ConvertTo-Json -Depth 5 -Compress
+    $kc = Invoke-WebRequest "$base/v1/policies/$policy/draft" -Method Put -ContentType 'application/json' -Body $kClear -WebSession $apiSession -SkipHttpErrorCheck
+    Check 'kiosk clear draft accepted' $kc.StatusCode 200
+    $kp2 = Invoke-WebRequest "$base/v1/policies/$policy/publish" -Method Post -ContentType 'application/json' -Body (@{revision=6} | ConvertTo-Json -Compress) -WebSession $apiSession -SkipHttpErrorCheck
+    Check 'kiosk clear publish accepted' $kp2.StatusCode 200
+    $kcDone = $false
+    for ($i=0; $i -lt 30; $i++) {
+      Start-Sleep -Seconds 2
+      & $adb -e shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SYNC | Out-Null
+      if ((DeviceCol 'applied_policy_version') -eq '4') { $kcDone = $true; break }
+    }
+    Check 'agent applied kiosk-clear version' $(if ($kcDone) { DeviceCol 'applied_policy_version' } else { 'timeout' }) '4'
+    # The cleared rule cannot revoke the HOME role a DO preferred activity registers (no
+    # public API), so the launcher hands off to the stock home instead — the honest
+    # end-user contract is "pressing home lands on the system launcher", tested here.
+    & $adb -e shell am start -a android.intent.action.MAIN -c android.intent.category.HOME | Out-Null
+    $landed = $false
+    for ($i=0; $i -lt 10; $i++) {
+      Start-Sleep -Seconds 2
+      $topHome = (& $adb -e shell "dumpsys activity activities | grep -E 'topResumedActivity'" 2>$null) -join ' '
+      if ("$topHome" -notmatch 'id\.cendoryx\.agent/\.ui\.KioskLauncherActivity') { $landed = $true; break }
+    }
+    Check 'home press lands on the system launcher' $landed True
+    Start-Sleep -Seconds 2
+    $lockState3 = (& $adb -e shell "dumpsys activity activities | grep -o 'mLockTaskModeState=[A-Z]*'" 2>$null) -join ''
+    Check 'lock task released after clear' (($lockState3 -match 'LOCKED') -eq $false).ToString().ToLower() 'true'
 
     # Opt-in ADR 0048 tail proof: developer_options really enforces. When the agent applies
     # DISALLOW_DEBUGGING_FEATURES, the platform's adbd is switched off — the harness loses
@@ -249,13 +304,12 @@ try {
     }
   }
 } finally {
-  # Clear the debug agent credential/work before removing its server-side device.
+  # Clear the debug agent credential/work before removing its server-side device. Never
+  # `pm clear` the agent here: clearing the Device Owner's data drops device ownership.
+  # Without a credential the agent cannot sync, so no policy re-assert runs either; a
+  # device still enforcing a debug-lockout policy needs a wipe-data setup (see the opt-in
+  # phase note below).
   if ($deviceId) { & $adb -e shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_RESET | Out-Null }
-  # The agent keeps enforcing the last applied policy across boots (ADR 0048 re-assert), so a
-  # developer_options rule would kill adbd on every later boot and lock adb out. pm clear
-  # wipes the local policy snapshot (Device Owner survives a data clear); each run enrolls a
-  # fresh device anyway.
-  if ($deviceId) { & $adb -e shell pm clear id.cendoryx.agent | Out-Null }
   # Audit rows and device events RESTRICT device deletion: history first, then
   # command/event/credential/device (a leaked device row would block the next run because
   # the emulator's serial-derived device_key collides with it).
