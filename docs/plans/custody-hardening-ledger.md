@@ -7,22 +7,28 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 
 | # | Task | Wave | Status | Commit | Bukti test |
 |---|------|------|--------|--------|------------|
-| 1 | Redaksi `current_shift` berbasis `custody.read` + `holder_present` selalu ada | 1 | **selesai (CI pending)** | 2afce7a | lihat Log turn 1 |
-| 2 | Outbox gagal keras saat enkripsi gagal; rollback marker; StatusActivity error + guard | 1 | **selesai (CI pending)** | (Turn 2) | lihat Log turn 2 |
-| 3 | Recovery `out_of_order` dengan watermark server (`renumberAfter`) | 1 | **selesai (CI pending)** | (Turn 3) | lihat Log turn 3 |
-| 4 | Migrasi index custody: (tenant_id, started_at DESC, id DESC) + partial active | 2 | selesai (CI pending) | (Turn 4) | lihat Log turn 4 |
-| 5 | Grant column-level: shift_session, alert, operator tanpa pin_verifier + test penolakan | 2 | selesai (CI pending) | a2ccf6d | lihat Log turn 5 |
-| 6 | Batas 72 jam sesi aktif → close_reason `late_offline` | 2 | selesai (CI pending) | 5962fc6 | lihat Log turn 6 |
-| 7 | Snapshot operator_employee_id + operator_name pada shift_session + backfill | 2 | selesai (CI pending) | ebe1889 | lihat Log turn 7 |
-| 8 | Tutup sesi terbuka saat re_enroll / wiped | 2 | selesai (CI pending) | 1761b96 | lihat Log turn 8 |
-| 9 | Tolak batch event sequence tidak monoton (400) | 2 | selesai (CI pending) | (Turn 9) | lihat Log turn 9 |
-| 10 | device_mode pada heartbeat response; Check In hanya pada shared_login | 3 | selesai (CI pending) | fc3aba8 | lihat Log turn 10 |
-| 11 | Live custody panel: timeout 6 dtk; sembunyi pada demo/role tanpa custody.read | 3 | open | — | — |
-| 12 | site_time_zone pada custody response; formatter zona site | 3 | selesai (CI pending) | 121164f | lihat Log turn 12 |
-| 13 | Alert: sanitasi employee ID; dedup open 1 jam; i18n tipe alert | 3 | selesai (CI pending) | (Turn 13) | lihat Log turn 13 |
-| 14 | Perbaikan kecil (UUID logoutPayload, commit(), page token, 501 mati, dll.) | 3 | selesai (CI pending) | 630a6f6 | lihat Log turn 14 |
-| 15 | Test hardening (route gate, tenant isolasi, RBAC positif, clientEventId) | 3 | selesai (CI pending) | (Turn 15) | lihat Log turn 15 |
-| 16 | Wave 4: **16A Operator CRUD** + **16B Usage report API + CSV** (keduanya) | 4 | **selesai** | 81dfa95 / 3b64f1c | lihat Log turn 16–17 |
+| 1 | Redaksi `current_shift` berbasis `custody.read` + `holder_present` selalu ada | 1 | **selesai** | `2afce7a` | Log turn 1 |
+| 2 | Outbox gagal keras saat enkripsi gagal; rollback marker; StatusActivity error + guard | 1 | **selesai** | `0dd590c` | Log turn 2 |
+| 3 | Recovery `out_of_order` dengan watermark server (`renumberAfter`) | 1 | **selesai** | `b3da62c` | Log turn 3 |
+| 4 | Migrasi index custody: (tenant_id, started_at DESC, id DESC) + partial active | 2 | **selesai** | `508c355` | Log turn 4 |
+| 5 | Grant column-level: shift_session, alert, operator tanpa pin_verifier + test penolakan | 2 | **selesai** | `a2ccf6d` | Log turn 5 |
+| 6 | Batas 72 jam sesi aktif → close_reason `late_offline` | 2 | **selesai** | `5962fc6` | Log turn 6 |
+| 7 | Snapshot operator_employee_id + operator_name pada shift_session + backfill | 2 | **selesai** | `ebe1889` | Log turn 7 |
+| 8 | Tutup sesi terbuka saat re_enroll / wiped | 2 | **selesai** | `1761b96` | Log turn 8 |
+| 9 | Tolak batch event sequence tidak monoton (400) | 2 | **selesai** | `91b9f93` | Log turn 9 |
+| 10 | device_mode pada heartbeat response; Check In hanya pada shared_login | 3 | **selesai** | `fc3aba8` | Log turn 10 |
+| 11 | Live custody panel: timeout 6 dtk; sembunyi pada demo/role tanpa custody.read | 3 | **selesai** | `2476da0` | Log turn 11 + verifikasi Turn 18 |
+| 12 | site_time_zone pada custody response; formatter zona site | 3 | **selesai** | `121164f` | Log turn 12 |
+| 13 | Alert: sanitasi employee ID; dedup open 1 jam; i18n tipe alert | 3 | **selesai** | `9aae1cc` | Log turn 13 |
+| 14 | Perbaikan kecil (UUID logoutPayload, commit(), page token, 501 mati, dll.) | 3 | **selesai** | `630a6f6` | Log turn 14 |
+| 15 | Test hardening (route gate, tenant isolasi, RBAC positif, clientEventId) | 3 | **selesai** | `7f6a2a9` | Log turn 15 |
+| 16 | Wave 4: **16A Operator CRUD** + **16B Usage report API + CSV** (keduanya) | 4 | **selesai** | `81dfa95` / `3b64f1c` | Log turn 16–17 |
+
+> Catatan: status "selesai (CI pending)" yang muncul selama pengerjaan sudah
+> dinormalisasi menjadi **selesai** — setiap run CI tercatat di Log turn masing-masing,
+> dan head final `f522a34` (run `41947726329`) hijau di kelima job. Koreksi tabel ini
+> dilakukan pada verifikasi/laporan lanjutan setelah pemeriksaan menemukan baris Task 11
+> masih "open" (salah ketik penggantian tabel saat Turn 11) dan label "CI pending" basi.
 
 ## Temuan audit (P0/P1/P2/P3)
 
@@ -38,7 +44,21 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 
 ## Blocker
 
-- (belum ada)
+- (belum ada — tidak ada blocker yang memerlukan keputusan manusia untuk menuntaskan
+  Wave 1–4.)
+
+## Pekerjaan di luar wave ini (tercatat, belum dikerjakan)
+
+1. **P3 — `login_missing` loop:** logout yang merujuk login yang hilang permanen
+   (mis. login ditolak validasi sehingga tidak ada receipt) tetap di-RETRY tiap pass.
+   Tidak memblokir event lain; perlu receipt untuk login yang ditolak validasi, atau
+   batas usia RETRY. Prioritas rendah, tercatat sejak Turn 3.
+2. **Keputusan produk terbuka** (docs/open-questions.md): #5 perangkat uji fisik,
+   #7 identitas visual, #4 kunci signing APK, #7 operasional on-prem, #8 WebAuthn/pemulihan
+   mandiri, #9 bootstrap tenant, #11 alamat email internasional, #12 kunci throttle HMAC,
+   #13 kuota sign-in multi-replika, #14 (baru) opsi bucket per zona site untuk laporan usage.
+3. **Worktree `ws/a-agent` & `ws/b-device`:** 0 commit di luar `main` (seluruh isinya sudah
+   termuat); hanya tertinggal 99 commit — kandidat pembersihan, tanpa risiko kehilangan kerja.
 
 ## Next step
 
