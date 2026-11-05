@@ -7,6 +7,7 @@ import { FormRow, inputCls } from '../../components/Modal'
 import { useReleases, PRODUCTS, type Release } from '../../app/releases'
 import { useToast } from '../../app/toast'
 import { fmtDateTime } from '../../lib/format'
+import { LiveAppsPanel } from './LiveAppsPanel'
 
 const size = (n: number) => (n / 1_000_000).toFixed(1) + ' MB'
 const MAX_SIZE = 120_000_000
@@ -56,6 +57,7 @@ export function ReleasesPage() {
     toast({ tone: 'ok', title: t('releases.added', { version: v }), body: t('releases.localOnly') })
   }
   return <div className="pb-10">
+      <LiveAppsPanel />
     <PageHeader title={t('releases.title')} subtitle={t('releases.subtitle')} />
     <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('releases.localOnly')}</div>
     <div className="grid gap-4 px-6 xl:grid-cols-[minmax(340px,0.9fr)_minmax(0,1.4fr)]">

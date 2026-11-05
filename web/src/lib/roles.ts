@@ -9,3 +9,6 @@ export const PEOPLE_MANAGE_ROLES: ReadonlySet<string> = new Set(['owner', 'admin
 
 /** The roles the server grants policies.write/policies.publish (rbac.go, ADR 0029). */
 export const POLICY_WRITE_ROLES: ReadonlySet<string> = new Set(['owner', 'admin'])
+
+/** The roles the server grants devices.manage (rbac.go): APK uploads ride on it. */
+export const DEVICES_MANAGE_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'helpdesk'])

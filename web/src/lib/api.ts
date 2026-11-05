@@ -364,7 +364,7 @@ export async function fetchAuditEvents(
 }
 /* ── Device commands (ADR 0028) ─────────────────────────────────────── */
 
-export type ApiCommandType = "lock" | "reboot" | "message" | "wipe"
+export type ApiCommandType = "lock" | "reboot" | "message" | "wipe" | "install_app"
 
 /** A /v1/devices/{id}/commands row. Field names match the server DTO exactly. */
 export type ApiCommand = {
@@ -423,13 +423,14 @@ export async function fetchDeviceCommands(
 export async function dispatchDeviceCommand(
   base: string,
   deviceId: string,
-  input: { type: ApiCommandType; text?: string; confirm?: string },
+  input: { type: ApiCommandType; text?: string; confirm?: string; releaseId?: string },
   idempotencyKey: string,
   opts: ApiRequestOptions = {},
 ): Promise<{ command: ApiCommand; replayed: boolean }> {
   const body: Record<string, string> = { type: input.type }
   if (input.type === "message") body.text = input.text ?? ""
   if (input.type === "wipe") body.confirm = input.confirm ?? ""
+  if (input.type === "install_app") body.release_id = input.releaseId ?? ""
   const res = await fetch(base + "/v1/devices/" + encodeURIComponent(deviceId) + "/commands", {
     method: "POST",
     signal: opts.signal,
@@ -742,4 +743,47 @@ export async function publishPolicy(
   })
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiPolicyDetail
+}
+
+/* ── App catalog (Fase 2) ──────────────────────────────────────────────────────────── */
+
+export type ApiAppRelease = {
+  id: string
+  package: string
+  version_name: string
+  version_code: number
+  sha256: string
+  size_bytes: number
+  created_at: string
+}
+
+export async function listApkReleases(
+  base: string,
+  opts: { signal?: AbortSignal; credentials?: RequestCredentials } = {},
+): Promise<{ releases: ApiAppRelease[]; next_page_token: string }> {
+  const res = await fetchWithDeadline(base + "/v1/apps?page_size=100", opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as { releases: ApiAppRelease[]; next_page_token: string }
+  if (!Array.isArray(body.releases)) throw new Error("Malformed response")
+  return body
+}
+
+/**
+ * Uploads one APK. A build is tens of megabytes, so this deliberately bypasses the 6 s
+ * JSON deadline; the browser reports progress only through the request lifetime.
+ */
+export async function uploadApk(
+  base: string,
+  file: File,
+  fields: { package: string; versionName: string; versionCode: number },
+  credentials: RequestCredentials = "include",
+): Promise<ApiAppRelease> {
+  const form = new FormData()
+  form.set("package", fields.package)
+  form.set("version_name", fields.versionName)
+  form.set("version_code", String(fields.versionCode))
+  form.set("apk", file)
+  const res = await fetch(base + "/v1/apps", { method: "POST", credentials, body: form })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiAppRelease
 }

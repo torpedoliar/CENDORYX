@@ -88,6 +88,24 @@ export const en = {
     "discard": "Discard changes"
   },
   "releases": {
+    "live": {
+      "title": "App catalog (live)",
+      "package": "Package",
+      "version": "Version",
+      "size": "Size",
+      "install": "Install",
+      "targetDevice": "Target device id",
+      "upload": "Upload APK",
+      "versionName": "Version name",
+      "versionCode": "Version code",
+      "uploaded": "APK uploaded",
+      "dispatched": "Install dispatched for {{pkg}}",
+      "empty": "No APKs in the catalog yet.",
+      "invalid": "Package, version code and file are required.",
+      "invalidDevice": "Enter the target device's UUID.",
+      "readOnly": "Your role can read the catalog but not upload.",
+      "error": "Cannot load the app catalog from the API."
+    },
     "autoTitle": "Automatic updates",
     "autoHint": "After a stable release is published, eligible devices download and install it in their maintenance window. Pilot releases are manual until promoted.",
     "autoEnabled": "Automatically update {{product}}",

@@ -91,6 +91,24 @@ export const id: Shape<typeof en> = {
     "discard": "Batalkan perubahan"
   },
   "releases": {
+    "live": {
+      "title": "Katalog aplikasi (live)",
+      "package": "Paket",
+      "version": "Versi",
+      "size": "Ukuran",
+      "install": "Pasang",
+      "targetDevice": "ID perangkat tujuan",
+      "upload": "Unggah APK",
+      "versionName": "Nama versi",
+      "versionCode": "Kode versi",
+      "uploaded": "APK terunggah",
+      "dispatched": "Pemasangan dikirim untuk {{pkg}}",
+      "empty": "Belum ada APK di katalog.",
+      "invalid": "Paket, kode versi, dan berkas wajib diisi.",
+      "invalidDevice": "Masukkan UUID perangkat tujuan.",
+      "readOnly": "Peran Anda dapat membaca katalog tetapi tidak mengunggah.",
+      "error": "Gagal memuat katalog aplikasi dari API."
+    },
     "autoTitle": "Pembaruan otomatis",
     "autoHint": "Setelah rilis stabil diterbitkan, perangkat yang memenuhi syarat mengunduh dan memasangnya di jendela perawatan. Rilis uji coba tetap manual sampai dipromosikan.",
     "autoEnabled": "Perbarui {{product}} secara otomatis",
