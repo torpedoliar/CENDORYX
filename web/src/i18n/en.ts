@@ -972,6 +972,23 @@ export const en = {
     "empty": "Select a token to show its QR code."
   },
   "pol": {
+    "live": {
+      "title": "Policies (live)",
+      "policy": "Policy",
+      "revision": "revision {{n}}",
+      "publishedBadge": "published v{{v}}",
+      "draftBadge": "draft",
+      "saveDraft": "Save draft",
+      "publish": "Publish",
+      "rules": "Rules (JSON)",
+      "rulesHint": "Supported rules: kiosk {allowlist}, camera {disabled}, password {quality, min_length}, install {unknown_sources_blocked}. The server rejects anything else.",
+      "saved": "Draft saved.",
+      "published": "Published v{{v}}.",
+      "invalidJson": "Rules must be a valid JSON object.",
+      "conflict": "The policy changed since you loaded it. Reload and retry.",
+      "empty": "No policies exist for this tenant yet.",
+      "error": "Cannot load policies from the API."
+    },
     "title": "Policies",
     "subtitle": "Rules enforced on devices, assigned per group",
     "assigned": "Assigned to",

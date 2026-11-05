@@ -665,3 +665,81 @@ async function fetchWithDeadlineInit(url: string, init: RequestInit): Promise<Re
     clearTimeout(timer)
   }
 }
+
+/* ── Policies (ADR 0029): the admin API the dashboard drives ───────────────────────── */
+
+export type ApiPolicy = {
+  id: string
+  group_id: string
+  name: string
+  revision: number
+  published_version?: number
+  has_draft: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type ApiPolicyVersion = {
+  id: string
+  version_number: number
+  state: string
+  rules: Record<string, unknown>
+  published_at?: string
+  created_at: string
+}
+
+export type ApiPolicyDetail = ApiPolicy & { versions: ApiPolicyVersion[] }
+
+export async function fetchPolicies(
+  base: string,
+  opts: { signal?: AbortSignal; credentials?: RequestCredentials } = {},
+): Promise<{ policies: ApiPolicy[]; next_page_token: string }> {
+  const res = await fetchWithDeadline(base + "/v1/policies?page_size=100", opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as { policies: ApiPolicy[]; next_page_token: string }
+  if (!Array.isArray(body.policies)) throw new Error("Malformed response")
+  return body
+}
+
+export async function fetchPolicyDetail(
+  base: string,
+  id: string,
+  opts: { signal?: AbortSignal; credentials?: RequestCredentials } = {},
+): Promise<ApiPolicyDetail> {
+  const res = await fetchWithDeadline(base + "/v1/policies/" + encodeURIComponent(id), opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiPolicyDetail
+}
+
+export async function savePolicyDraft(
+  base: string,
+  id: string,
+  revision: number,
+  rules: Record<string, unknown>,
+  credentials?: RequestCredentials,
+): Promise<ApiPolicyDetail> {
+  const res = await fetchWithDeadlineInit(base + "/v1/policies/" + encodeURIComponent(id) + "/draft", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials: credentials ?? "omit",
+    body: JSON.stringify({ revision, rules }),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiPolicyDetail
+}
+
+export async function publishPolicy(
+  base: string,
+  id: string,
+  revision: number,
+  credentials?: RequestCredentials,
+): Promise<ApiPolicyDetail> {
+  const res = await fetchWithDeadlineInit(base + "/v1/policies/" + encodeURIComponent(id) + "/publish", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials: credentials ?? "omit",
+    body: JSON.stringify({ revision }),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiPolicyDetail
+}

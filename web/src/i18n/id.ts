@@ -975,6 +975,23 @@ export const id: Shape<typeof en> = {
     "empty": "Pilih token untuk menampilkan kode QR-nya."
   },
   "pol": {
+    "live": {
+      "title": "Kebijakan (live)",
+      "policy": "Kebijakan",
+      "revision": "revisi {{n}}",
+      "publishedBadge": "terbit v{{v}}",
+      "draftBadge": "draf",
+      "saveDraft": "Simpan draf",
+      "publish": "Terbitkan",
+      "rules": "Aturan (JSON)",
+      "rulesHint": "Aturan yang didukung: kiosk {allowlist}, camera {disabled}, password {quality, min_length}, install {unknown_sources_blocked}. Server menolak selain itu.",
+      "saved": "Draf tersimpan.",
+      "published": "Terbit v{{v}}.",
+      "invalidJson": "Aturan harus berupa objek JSON yang valid.",
+      "conflict": "Kebijakan berubah sejak dimuat. Muat ulang lalu coba lagi.",
+      "empty": "Belum ada kebijakan untuk tenant ini.",
+      "error": "Gagal memuat kebijakan dari API."
+    },
     "title": "Kebijakan",
     "subtitle": "Aturan yang diterapkan ke perangkat, ditetapkan per grup",
     "assigned": "Diterapkan ke",

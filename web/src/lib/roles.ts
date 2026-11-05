@@ -6,3 +6,6 @@ export const CUSTODY_READ_ROLES: ReadonlySet<string> = new Set(['owner', 'admin'
 
 /** The roles the server grants people.manage (server/internal/auth/rbac.go). */
 export const PEOPLE_MANAGE_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'operator_manager'])
+
+/** The roles the server grants policies.write/policies.publish (rbac.go, ADR 0029). */
+export const POLICY_WRITE_ROLES: ReadonlySet<string> = new Set(['owner', 'admin'])
