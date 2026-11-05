@@ -31,7 +31,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 8 | Enrollment DO + attestation + mTLS | 1 | 1 | — | TC22 22 check |
 | 9 | Heartbeat + status online | 1 | 1 | — | |
 | 10 | Command lock/reboot/wipe/message | 1 | 1 | — | emulator 35 + wipe 11 |
-| 11 | Policy enforcement keamanan lengkap | 0,5 | 0,5 | T1 | 4 rule saja |
+| 11 | Policy enforcement keamanan lengkap | 0,5 | 1 | T1 | ADR 0048; harness 48 check 0 fail (a9cb42d) |
 | 12 | Kiosk single-app | 1 | 1 | — | TC22 LOCKED/NONE |
 | 13 | Kiosk multi-app + launcher | 0 | 0 | T2 | |
 | 14 | Inventaris perangkat lengkap | 0,5 | 0,5 | T3 | |
@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 0,5 | T14 | event + notifikasi saja |
-| | **Total** | **17,5 (44%)** | **17,5 (44%)** | | |
+| | **Total** | **17,5 (44%)** | **18 (45%)** | | |
 
 ## 2. Urutan task
 
@@ -185,7 +185,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 
 | T | Status | Commit | Catatan |
 |---|---|---|---|
-| T1 | pending | | |
+| T1 | **selesai** | `dad7fcb`+`a9cb42d` | harness 48 check 0 fail; dumpsys membuktikan 5 rule di platform; developer_options fase opt-in; lihat Turn 1 |
 | T2 | pending | | |
 | T3 | pending | | |
 | T4 | pending | | |
@@ -211,9 +211,48 @@ Blocker:
 
 ## 8. Log turn
 
-### Turn 0 — Preflight (wajib sebelum T1)
-- `git status` bersih di `main`; commit kedua file plan ini.
-- `docker compose up -d` di `server/`; Postgres sehat; DB uji diinisialisasi.
-- `adb devices` menampilkan TC22 + `emulator-5554`.
-- Baterai penuh hijau sebagai baseline; CI head terakhir hijau.
+### Turn 0 — Preflight (selesai)
+- `git status` bersih di `main` setelah commit kedua file plan (`68e3404`, di-push).
+- Postgres `server-postgres-1` healthy; `cendoryx_test` dibuat ulang via `dev/init-test-db.sh`.
+- `adb devices`: TC22 `25315524700876` + `emulator-5554` keduanya `device`.
+- Baterai baseline hijau: gofmt/vet/build bersih; `go test ./... -count=1` **10 paket ok**
+  (unit + integrasi PG sebagai `cendoryx_app`); web i18n paritas 1378 + `tsc` bersih;
+  Android `testDebugUnitTest` exit 0.
+- CI head `36001d8` run `42003144844` **success**.
+- Catatan lingkungan (bukan kode): shell lokal butuh `ANDROID_HOME=%LOCALAPPDATA%\Android\Sdk`
+  dan `JAVA_HOME=%LOCALAPPDATA%\cendoryx-tools\jdk-17.0.20.1+1` untuk Gradle; test env
+  `CENDORYX_TEST_DATABASE_URL` harus role **cendoryx_app** (bukan migrator — migrator
+  bypass RLS dan membuat 6 tes isolasi gagal palsu; dicek ulang dan hijau dengan role benar).
 - Skor baseline: 17,5/40 (44%).
+
+### Turn 1 — T1 Policy enforcement lengkap (ADR 0048) — selesai
+- Audit: CI head `36001d8` hijau (`42003144844`); baterai baseline penuh hijau (server 10
+  paket + integrasi PG, web paritas 1378 + tsc, Android JVM). Temuan lingkungan: dev DB
+  kekurangan migrasi 0023–0025 → diterapkan; baris device yatim (device_event RESTRICT)
+  dari run lama mengunci enrollment baru → dibersihkan + finally harness kini menghapus
+  `device_event`/`shift_session` juga.
+- Perbaikan: `local.properties`/`ANDROID_HOME` env untuk Gradle (bukan kode); harness
+  `e2e-emulator.ps1` diperbaiki (revisi draft 0→1→2, cek platform, fase opt-in, cleanup).
+- Task T1 **selesai** (`dad7fcb` server+agent+web+ADR 0048, `a9cb42d` harness):
+  - Rule baru: `usb`, `bluetooth`, `factory_reset`, `auto_time`, `screen_capture`,
+    `status_bar`, `developer_options` — validator server menolak `null` (bukan false
+    diam-diam); agent menerapkan lewat jalur DPM konkret; kategori yang hilang direset
+    ke default platform.
+  - Re-assert: dipatok tes JVM — policy terbit di-apply ulang pada setiap pass sinkron
+    (termasuk pasca-boot). Bukan fitur baru; perilaku lama yang kini dijamin tes.
+  - Editor terstruktur di panel Policies live (3-keadaan per rule, password quality/
+    length, kiosk packages); kunci asing dipertahankan + ditandai, tidak dibuang.
+- Insiden platform (terdokumentasi, justru bukti): `developer_options` mematikan adbd —
+  adb "offline" persis saat rule diterapkan dan tetap mati lintas boot (re-assert boot
+  bekerja). Pemulihan: wipe-data AVD + install + set-device-owner (trik unprovisioned).
+  Karena itu developer_options diuji di fase opt-in `-IncludeDebugLockout`; §4.1 diperbarui
+  secara efektif: rule ini tidak pernah boleh ke TC22 (mematikan adb debugging).
+- Bukti: harness emulator **48 check, failures: 0** — dumpsys `no_usb_file_transfer`,
+  `no_bluetooth`, `no_factory_reset`, `settings auto_time=1`, kamera; v2 memulihkan
+  default; gerbang authoring (unknown/null/status_bar 200 tanpa publish); detail
+  perangkat seen≠applied; semua cek lama (perintah, reboot, idempotensi, 401) tetap
+  hijau. Server `go test ./...` 10 paket ok; JVM ok; web paritas **1415** + tsc ok.
+- Batas jujur: `screen_capture` di bawah API 34 hanya tercakup parser (JVM); branch
+  API-floor applier butuh perangkat API<34 untuk bukti runtime. `status_bar` hanya
+  dibuktikan diterima skema (dev AVD ber-kredensial layar kunci akan jujur gagal).
+- Skor: 17,5 → **18/40 (45%)** (baris 11 → 1).
