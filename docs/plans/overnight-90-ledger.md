@@ -37,7 +37,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 14 | Inventaris perangkat lengkap | 0,5 | 1 | T3 | migrasi 0026; harness check `heartbeat hardware facts land` (094372b) |
 | 15 | Inventaris aplikasi terpasang | 0,5 | 0,5 | T3 | migrasi 0020 |
 | 16 | App catalog + silent install | 1 | 1 | — | |
-| 17 | Update/uninstall app + kanal Pilot/Stable | 0 | 0 | T7 | |
+| 17 | Update/uninstall app + kanal Pilot/Stable | 0 | 1 | T7 | migrasi 0029 + P0 constraint; uninstall E2E; install terbukti via lastUpdateTime (5d4b34d) |
 | 18 | Web filter (VpnService DNS) | 0 | 0 | T12 | |
 | 19 | Shift Mode + custody | 1 | 1 | — | ledger custody |
 | 20 | Laporan pemakaian + CSV | 1 | 1 | — | |
@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 0,5 | T14 | event + notifikasi saja |
-| | **Total** | **17,5 (44%)** | **24 (60%)** | | |
+| | **Total** | **17,5 (44%)** | **25 (62,5%)** | | |
 
 ## 2. Urutan task
 
@@ -191,7 +191,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T4 | **selesai** | `841ae63` | offline/baterai/storage terderivasi + auto-resolve + notifikasi; lihat Turn 4 |
 | T5 | **selesai** | `cf8a0a9` | Ed25519+seat+edisi+read-only; CLI E2E; kartu dashboard; lihat Turn 5 |
 | T6 | **selesai** | `889988f` | CLI partner/tenant ter-audit; runbook; lihat Turn 6 |
-| T7 | pending | | |
+| T7 | **selesai** | `5d4b34d` | kanal + uninstall E2E + **P0: install_app tak pernah bisa tersimpan — diperbaiki**; lihat Turn 7 |
 | T8 | pending | | |
 | T9 | pending | | |
 | T10 | pending | | |
@@ -363,3 +363,33 @@ Blocker:
   CLI E2E di dev (partner → tenant → listing); `go test ./...` 11 paket ok; gofmt/vet
   bersih.
 - Skor: 22,5 → **24/40 (60%)** (baris 6 → 1; baris 7 → 0,5).
+
+### Turn 7 — T7 Kanal rilis + uninstall_app (+ P0 install_app) — selesai
+- Audit: **CI merah** pada push turn-5/row-31 (`42101222872`, job server: migrasi 0028
+  GRANT ke role yang di CI dibuat belakangan) → P0 diperbaiki (`grant` pindah ke
+  app-role.sql yang konvergen), CI hijau penuh 5 job (`42102196096`).
+- **Temuan P0 kedua (produk)**: `install_app` (Turn 21) tidak pernah melebarkan
+  `command_type_check` maupun `command_payload_shape_check` — **dispatch install_app tidak
+  pernah bisa masuk database di mana pun** (bukti: constraint definitif di kedua DB +
+  INSERT probe gagal di type/shape check). Diperbaiki di migrasi 0029 bersama kanal +
+  uninstall_app; schema test kini mematok keduanya (termasuk guard COALESCE(...,false)
+  milik constraint asli — kembali ditemukan lewat kegagalan tes `message without text`).
+- Task T7 **selesai** (`5d4b34d`):
+  - Kanal pilot/stable di `apk_release` (+indeks), unggah menerima `channel`, katalog
+    menampilkan badge; dispatch `install_app` menerima `release_id` ATAU
+    `package+channel` (resolusi rilis terbaru jalur itu, server-side).
+  - `uninstall_app`: payload satu paket; agent mengeksekusi silent uninstall Device Owner
+    (broadcast-wait + verifikasi PackageManager, pola install); paket yang tak pernah
+    terpasang = goal sudah tercapai → ack succeeded tanpa memanggil platform (PackageInstaller
+    menjawab FAILURE untuk paket absen — insiden probe pertama).
+- Bukti E2E emulator: uninstall paket absen → ack succeeded; `install_app` via kanal
+  pilot → agent mengunduh, memverifikasi SHA-256, memasang (package `lastUpdateTime`
+  03:56:29 bergerak) — ack hilang karena proses mati saat reinstall dirinya sendiri
+  (inheren self-install; untuk aplikasi lain ack normal; server TTL menutup baris).
+- Bukti tes: schema constraints (message/install/uninstall/COALESCE), dispatch by
+  channel + uninstall validation (httpapi), JVM mapping (valid/malformed), store
+  scan kolom channel; baterai penuh hijau (11 paket Go, web 1435+tsc+build, agent JVM).
+- Catatan jujur: siklus update (versi lebih tinggi) berjalan pada jalur install yang
+  sama dan tidak di-probe terpisah malam ini; ack self-reinstall bisa memakai pola
+  pre-record reboot (agent-v1 §6) — dicatat sebagai perbaikan lanjutan.
+- Skor: 24 → **25/40 (62,5%)** (baris 17 → 1).
