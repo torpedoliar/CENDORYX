@@ -68,4 +68,42 @@ class CommandMappingTest {
         assertTrue(rendered.contains("message"))
         assertTrue("payload text must not be logged", !rendered.contains("rahasia"))
     }
+    private fun installPayload(overrides: Map<String, Any?> = emptyMap()): Map<String, Any?> =
+        mapOf(
+            "release_id" to "11111111-1111-4111-8111-111111111111",
+            "package" to "com.example.app",
+            "version_code" to 42,
+            "sha256" to "a".repeat(64),
+            "size_bytes" to 1024,
+            "url" to "/v1/agent/apps/11111111-1111-4111-8111-111111111111/apk",
+        ) + overrides
+
+    @Test fun mapsInstallAppWithEveryTrustedField() {
+        val action = CommandMapping.actionFor(command("install_app", installPayload())) as CommandAction.InstallApp
+        assertEquals("11111111-1111-4111-8111-111111111111", action.releaseId)
+        assertEquals("com.example.app", action.packageName)
+        assertEquals(42L, action.versionCode)
+        assertEquals("a".repeat(64), action.sha256)
+        assertEquals(1024L, action.sizeBytes)
+        assertEquals("/v1/agent/apps/11111111-1111-4111-8111-111111111111/apk", action.url)
+    }
+
+    @Test fun malformedInstallAppNeverExecutes() {
+        val cases = listOf(
+            installPayload(mapOf("release_id" to "")),
+            installPayload(mapOf("package" to " ")),
+            installPayload(mapOf("sha256" to "not-a-hash")),
+            installPayload(mapOf("sha256" to "a".repeat(63))),
+            installPayload(mapOf("url" to "https://evil.example/apk")),
+            installPayload(mapOf("url" to "/v1/agent/apps/not-a-uuid/apk")),
+            installPayload(mapOf("version_code" to 0)),
+            installPayload(mapOf("size_bytes" to 0)),
+            installPayload(mapOf("size_bytes" to CommandMapping.MAX_APK_BYTES + 1)),
+            installPayload().minus("package"),
+        )
+        for (payload in cases) {
+            val action = CommandMapping.actionFor(command("install_app", payload))
+            assertTrue("payload $payload must not execute", action is CommandAction.Unsupported)
+        }
+    }
 }

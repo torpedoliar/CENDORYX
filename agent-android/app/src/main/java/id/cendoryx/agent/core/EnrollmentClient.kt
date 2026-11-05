@@ -8,6 +8,16 @@ import java.net.URL
 fun interface HttpTransport {
     @Throws(IOException::class)
     fun execute(request: HttpRequest): HttpResponse
+
+    /**
+     * Streams a 2xx response body into [dest] (at most [maxBytes]) and returns the number of
+     * bytes written. The default refuses so a one-liner fake stays enough for the JSON
+     * paths; the real transport implements it for APK downloads, where buffering the body
+     * as a String would corrupt a binary file.
+     */
+    @Throws(IOException::class)
+    fun download(request: HttpRequest, dest: java.io.File, maxBytes: Long): Long =
+        throw IOException("this transport cannot stream downloads")
 }
 
 /** HttpURLConnection transport (no third-party HTTP stack in the skeleton). */
@@ -52,6 +62,44 @@ class UrlConnectionTransport(
                 String(buf, Charsets.UTF_8)
             } ?: ""
             return HttpResponse(status, body)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    override fun download(request: HttpRequest, dest: java.io.File, maxBytes: Long): Long {
+        val conn = URL(request.url).openConnection() as HttpURLConnection
+        try {
+            conn.requestMethod = request.method
+            conn.connectTimeout = connectTimeoutMs
+            conn.readTimeout = request.readTimeoutOverrideMs ?: readTimeoutMs
+            conn.instanceFollowRedirects = false
+            conn.useCaches = false
+            if (conn is javax.net.ssl.HttpsURLConnection) {
+                val ctx = pinnedSslContext
+                    ?: throw IOException("https requires pinned Cendoryx CA anchors (no TOFU)")
+                conn.sslSocketFactory = ctx.socketFactory
+            }
+            request.headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+            val status = conn.responseCode
+            if (status < 200 || status > 299) {
+                conn.errorStream?.close()
+                throw IOException("HTTP " + status)
+            }
+            var total = 0L
+            dest.outputStream().use { out ->
+                conn.inputStream.use { input ->
+                    val chunk = ByteArray(8192)
+                    while (true) {
+                        val n = input.read(chunk)
+                        if (n < 0) break
+                        total += n
+                        if (total > maxBytes) throw IOException("download exceeds the size bound")
+                        out.write(chunk, 0, n)
+                    }
+                }
+            }
+            return total
         } finally {
             conn.disconnect()
         }

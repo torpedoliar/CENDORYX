@@ -3,25 +3,45 @@ package id.cendoryx.agent.sync
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.os.Build
 import id.cendoryx.agent.R
 import id.cendoryx.agent.admin.CendoryxAdminReceiver
 import id.cendoryx.agent.core.AgentCommand
+import id.cendoryx.agent.core.AgentResponse
+import id.cendoryx.agent.core.ApkDownloader
 import id.cendoryx.agent.core.CommandAction
 import id.cendoryx.agent.core.CommandExecutor
 import id.cendoryx.agent.core.ExecutionResult
 import id.cendoryx.agent.store.AgentStore
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Turns a [CommandAction] into an Android effect. `lock`/`reboot` need Device Owner;
  * `message` needs notifications to be enabled (the agent grants itself POST_NOTIFICATIONS as
  * Device Owner). `wipe` is refused here by construction — [id.cendoryx.agent.core.SyncEngine]
  * only ever asks the UI to confirm it.
+ *
+ * `install_app` downloads a catalog build through [ApkDownloader] (which verifies the
+ * SHA-256), then commits it through a PackageInstaller session. Blocking is intentional:
+ * the executor runs on the sync worker thread, never the main thread.
  */
 class AndroidCommandExecutor(
     private val context: Context,
     private val store: AgentStore,
+    private val apkDownloader: ApkDownloader? = null,
 ) : CommandExecutor {
 
     override fun execute(action: CommandAction): ExecutionResult = when (action) {
@@ -29,6 +49,7 @@ class AndroidCommandExecutor(
         is CommandAction.Lock -> lockNow()
         is CommandAction.Reboot -> reboot()
         is CommandAction.Wipe -> ExecutionResult.Failed("wipe is never executed by the sync loop")
+        is CommandAction.InstallApp -> installApp(action)
         is CommandAction.Unsupported -> ExecutionResult.Failed(action.reason)
     }
 
@@ -76,6 +97,109 @@ class AndroidCommandExecutor(
     private fun isDeviceOwner(dpm: DevicePolicyManager): Boolean =
         dpm.isDeviceOwnerApp(context.packageName)
 
+    /** Download, verify (inside the downloader), then silent-install one catalog build. */
+    private fun installApp(action: CommandAction.InstallApp): ExecutionResult {
+        val dpm = devicePolicy() ?: return ExecutionResult.Failed("device policy service unavailable")
+        if (!isDeviceOwner(dpm)) return ExecutionResult.Failed("device owner required")
+        val downloader = apkDownloader ?: return ExecutionResult.Failed("apk download is unavailable")
+        val dest = File(context.cacheDir, "command-" + action.releaseId + ".apk")
+        return try {
+            when (val res = downloader.download(action, dest)) {
+                is AgentResponse.Success -> Unit
+                is AgentResponse.Unauthorized -> return ExecutionResult.Failed("apk download refused (HTTP " + res.status + ")")
+                is AgentResponse.Retryable -> return ExecutionResult.Failed("apk download failed: " + (res.reason ?: "network"))
+                is AgentResponse.Rejected -> return ExecutionResult.Failed("apk download rejected: " + (res.reason ?: "refused"))
+            }
+            installSession(action, dest)
+        } finally {
+            dest.delete()
+        }
+    }
+
+    private fun installSession(action: CommandAction.InstallApp, apk: File): ExecutionResult {
+        val installer = context.packageManager.packageInstaller
+            ?: return ExecutionResult.Failed("package installer unavailable")
+        val params = try {
+            PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+                setAppPackageName(action.packageName)
+                // Policy installs are the Device Owner's job; the platform records the reason.
+                setInstallReason(PackageManager.INSTALL_REASON_POLICY)
+            }
+        } catch (e: IllegalArgumentException) {
+            return ExecutionResult.Failed("installer rejected the package name")
+        }
+        val sessionId = try {
+            installer.createSession(params)
+        } catch (e: IOException) {
+            return ExecutionResult.Failed("could not open an install session")
+        } catch (e: SecurityException) {
+            return ExecutionResult.Failed("install session refused by the device")
+        }
+        var committed = false
+        try {
+            installer.openSession(sessionId).use { session ->
+                apk.inputStream().use { input ->
+                    session.openWrite("base.apk", 0, apk.length()).use { out ->
+                        input.copyTo(out)
+                        session.fsync(out)
+                    }
+                }
+                // The commit result arrives as a broadcast; block this worker thread until
+                // it lands or the timeout fires (the command ack must reflect the real end).
+                val status = AtomicInteger(PackageInstaller.STATUS_FAILURE)
+                val message = AtomicReference<String?>(null)
+                val latch = CountDownLatch(1)
+                val actionName = context.packageName + ".INSTALL_RESULT"
+                val receiver = object : BroadcastReceiver() {
+                    override fun onReceive(c: Context?, intent: Intent?) {
+                        status.set(intent?.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE) ?: PackageInstaller.STATUS_FAILURE)
+                        message.set(intent?.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
+                        latch.countDown()
+                    }
+                }
+                val filter = IntentFilter(actionName)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    // API 33+ requires explicit receiver export flags; this broadcast is
+                    // package-internal.
+                    context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    @Suppress("UnspecifiedRegisterReceiverFlag")
+                    context.registerReceiver(receiver, filter)
+                }
+                try {
+                    val intent = Intent(actionName).setPackage(context.packageName)
+                    val pending = PendingIntent.getBroadcast(
+                        context, sessionId, intent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                    )
+                    session.commit(pending.intentSender)
+                    committed = true
+                    if (!latch.await(INSTALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                        return ExecutionResult.Failed("install timed out")
+                    }
+                } finally {
+                    runCatching { context.unregisterReceiver(receiver) }
+                }
+                val finalStatus = status.get()
+                if (finalStatus == PackageInstaller.STATUS_SUCCESS) return ExecutionResult.Succeeded
+                val why = message.get()?.trim()?.take(120)
+                return ExecutionResult.Failed(
+                    when (finalStatus) {
+                        PackageInstaller.STATUS_PENDING_USER_ACTION -> "install requires user action"
+                        else -> "install failed: " + (if (why.isNullOrEmpty()) "status " + finalStatus else why)
+                    },
+                )
+            }
+        } catch (e: SecurityException) {
+            return ExecutionResult.Failed("install rejected by the device")
+        } catch (e: IOException) {
+            return ExecutionResult.Failed("install stream failed")
+        } finally {
+            // A committed session is owned by the system; only an abandoned one is cleaned.
+            if (!committed) runCatching { installer.abandonSession(sessionId) }
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun lockNow(): ExecutionResult {
         val dpm = devicePolicy() ?: return ExecutionResult.Failed("device policy service unavailable")
@@ -102,5 +226,6 @@ class AndroidCommandExecutor(
     private companion object {
         const val COMMAND_CHANNEL_ID = "agent_commands"
         const val COMMAND_NOTIFICATION_ID = 2
+        const val INSTALL_TIMEOUT_SECONDS = 120L
     }
 }

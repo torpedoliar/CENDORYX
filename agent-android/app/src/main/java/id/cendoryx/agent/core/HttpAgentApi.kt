@@ -68,6 +68,31 @@ class HttpAgentApi(
     fun beginRenewal(credential: String): AgentResponse<AgentWire.RenewalChallenge> =
         call(AgentWire.beginRenewal(serverUrl, credential, userAgent), AgentWire::interpretRenewBegin)
 
+    /**
+     * Streams one catalog APK (Fase 2) into [dest] and verifies its SHA-256 before the
+     * executor may install it. A mismatch deletes the file and refuses — an install that
+     * cannot be verified must never start.
+     */
+    fun downloadApk(credential: String, path: String, dest: java.io.File, expectedSha256: String, maxBytes: Long): AgentResponse<Unit> =
+        try {
+            val copied = transport.download(AgentWire.downloadApk(serverUrl, credential, path, userAgent), dest, maxBytes)
+            if (copied <= 0) {
+                dest.delete()
+                AgentResponse.Rejected(0, "empty apk")
+            } else {
+                val actual = ApkDigest.sha256Hex(dest)
+                if (!actual.equals(expectedSha256, ignoreCase = true)) {
+                    dest.delete()
+                    AgentResponse.Rejected(0, "apk hash mismatch")
+                } else {
+                    AgentResponse.Success(Unit)
+                }
+            }
+        } catch (e: java.io.IOException) {
+            dest.delete()
+            AgentResponse.Retryable(0, "download I/O: " + (e.message ?: e.javaClass.simpleName))
+        }
+
     /** Replaces the server's application-inventory snapshot for this device. */
     fun reportInventory(credential: String, apps: List<InstalledApp>): AgentResponse<Int> =
         call(AgentWire.inventory(serverUrl, credential, apps, userAgent), AgentWire::interpretInventory)

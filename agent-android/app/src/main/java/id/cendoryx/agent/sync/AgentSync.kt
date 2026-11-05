@@ -28,6 +28,8 @@ import id.cendoryx.agent.core.PinnedTrust
 import id.cendoryx.agent.core.Pkcs10
 import id.cendoryx.agent.core.Retrier
 import id.cendoryx.agent.core.ShiftEvents
+import id.cendoryx.agent.core.ApkDownloader
+import id.cendoryx.agent.core.CommandAction
 import id.cendoryx.agent.core.SyncEngine
 import id.cendoryx.agent.core.SyncOutcome
 import id.cendoryx.agent.core.SyncReport
@@ -76,9 +78,16 @@ object AgentSync {
         // The outbox is created before the engine so a finished policy apply can queue its
         // event synchronously (agent-v1 §8); the same store survives process death.
         val outbox = outbox(context)
+        // install_app downloads through the same credential and pinned transport as every
+        // other agent call; the downloader verifies the catalog SHA-256 before installing.
+        val apkDownloader = ApkDownloader { action, dest ->
+            val secret = session.state.credential?.secret
+                ?: return@ApkDownloader AgentResponse.Rejected(0, "no credential")
+            apiDownload(api, secret, action, dest)
+        }
         fun buildEngine(client: HttpAgentApi): SyncEngine = SyncEngine(
             api = client,
-            executor = AndroidCommandExecutor(context, store),
+            executor = AndroidCommandExecutor(context, store, apkDownloader),
             ledger = ledger,
             session = session,
             retrier = Retrier(BackoffPolicy(baseMs = 2_000, maxMs = 60_000, maxAttempts = 4)),
@@ -252,6 +261,10 @@ object AgentSync {
             (sync.detail?.let { " detail=" + it } ?: ""))
         return RunReport(kind, sync.detail ?: enrollReport?.detail, sync, enrollReport)
     }
+
+    /** The downloader may outlive a rebuilt api (rekey), so resolve it at call time. */
+    private fun apiDownload(api: HttpAgentApi, secret: String, action: CommandAction.InstallApp, dest: java.io.File): AgentResponse<Unit> =
+        api.downloadApk(secret, action.url, dest, action.sha256, action.sizeBytes)
 
     /** One doorbell visit per pass at most: 3 minutes keeps the WorkManager window safe. */
     private const val DOORBELL_LOOP_MAX_MS = 3 * 60_000L

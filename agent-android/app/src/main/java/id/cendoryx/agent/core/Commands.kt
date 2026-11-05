@@ -10,6 +10,21 @@ sealed class CommandAction {
     object Lock : CommandAction()
     object Reboot : CommandAction()
     object Wipe : CommandAction()
+
+    /**
+     * Silent install of one catalog build (Fase 2, App Catalog). The payload is fully
+     * self-describing: the agent downloads [url] (a path on its own server), verifies
+     * [sha256], and the install must land [packageName]/[versionCode].
+     */
+    data class InstallApp(
+        val releaseId: String,
+        val packageName: String,
+        val versionCode: Long,
+        val sha256: String,
+        val sizeBytes: Long,
+        val url: String,
+    ) : CommandAction()
+
     data class Unsupported(val reason: String) : CommandAction()
 }
 
@@ -42,6 +57,15 @@ data class AckOutcome(val result: String, val reason: String?) {
     }
 }
 
+/**
+ * Fetches one catalog APK into [dest] and verifies its hash. Injected into the executor so
+ * the network stack and the Device Owner install path stay separable (and the JVM tests can
+ * fake the download).
+ */
+fun interface ApkDownloader {
+    fun download(action: CommandAction.InstallApp, dest: java.io.File): AgentResponse<Unit>
+}
+
 object CommandMapping {
     const val WIPE_CONFIRMATION_REASON = "wipe requires on-device confirmation"
     const val MAX_MESSAGE_CHARS = 500
@@ -63,7 +87,35 @@ object CommandMapping {
         "lock" -> CommandAction.Lock
         "reboot" -> CommandAction.Reboot
         "wipe" -> CommandAction.Wipe
+        "install_app" -> installApp(command)
         else -> CommandAction.Unsupported("unsupported command type: " + safeType(command.type))
+    }
+
+    /** Upper bound mirrors the server's 100 MiB upload cap; a larger build is not real. */
+    const val MAX_APK_BYTES = 100L * 1024 * 1024
+    private val SHA256_RE = Regex("^[0-9a-f]{64}$")
+    private val RELEASE_PATH_RE = Regex("^/v1/agent/apps/[0-9a-fA-F-]{36}/apk$")
+
+    /**
+     * A malformed install_app becomes Unsupported (acked failed with a reason) instead of
+     * executing half an install: the package, the hash and the URL all have to be present
+     * and well-formed before anything touches the disk.
+     */
+    private fun installApp(command: AgentCommand): CommandAction {
+        val releaseId = (command.payload["release_id"] as? String)?.trim().orEmpty()
+        val pkg = (command.payload["package"] as? String)?.trim().orEmpty()
+        val sha = (command.payload["sha256"] as? String)?.trim()?.lowercase().orEmpty()
+        val url = (command.payload["url"] as? String)?.trim().orEmpty()
+        val versionCode = (command.payload["version_code"] as? Number)?.toLong() ?: 0L
+        val sizeBytes = (command.payload["size_bytes"] as? Number)?.toLong() ?: 0L
+        val malformed = releaseId.isEmpty() ||
+            pkg.isEmpty() || pkg.length > 200 ||
+            !SHA256_RE.matches(sha) ||
+            !RELEASE_PATH_RE.matches(url) ||
+            versionCode <= 0 ||
+            sizeBytes <= 0 || sizeBytes > MAX_APK_BYTES
+        if (malformed) return CommandAction.Unsupported("install_app command is malformed")
+        return CommandAction.InstallApp(releaseId, pkg, versionCode, sha, sizeBytes, url)
     }
 
     /** Types come from the server but are echoed into an ack reason: keep them tame. */

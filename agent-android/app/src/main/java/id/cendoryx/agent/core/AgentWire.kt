@@ -246,6 +246,19 @@ object AgentWire {
         else -> AgentResponse.Rejected(response.status, "unexpected status")
     }
 
+    /** One catalog APK, streamed to disk (Fase 2); the agent verifies the SHA-256. */
+    fun downloadApk(serverUrl: String, credential: String, path: String, userAgent: String): HttpRequest {
+        require(path.startsWith("/v1/agent/apps/")) { "an apk path must target the agent app route" }
+        return HttpRequest(
+            method = "GET",
+            url = serverUrl + path,
+            headers = headers(credential, userAgent),
+            body = "",
+            // A 100 MiB build over a slow plant link needs more than the JSON read timeout.
+            readTimeoutOverrideMs = 120_000,
+        )
+    }
+
     /** One full application-inventory snapshot (roadmap Fase 1). */
     fun inventory(serverUrl: String, credential: String, apps: List<InstalledApp>, userAgent: String): HttpRequest {
         val wire = apps.map { a ->
