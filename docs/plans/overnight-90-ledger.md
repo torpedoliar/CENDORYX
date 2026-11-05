@@ -51,8 +51,8 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 28 | File push | 0 | 0.5 | T9 | server+agent lengkap + tes; ack emulator belum terbukti (6f15496) |
 | 29 | Self-update agent | 0 | 1 | T8 | bukti emulator: version_code 2→3, DO tetap (3851529) |
 | 30 | Lisensi: verifikasi Ed25519 + seat + gating edisi + read-only | 0 | 1 | T5 | ADR 0050; seat limit terbukti hidup di harness (cf8a0a9) |
-| 31 | Aktivasi lisensi offline (file) + online (Central) | 0 | 0.5 | T5, T11 | CLI file E2E terbukti (Turn 5); aktivasi online menunggu T11 |
-| 32 | Central: registry instance + monitoring + otoritas lisensi | 0 | 0 | T11 | |
+| 31 | Aktivasi lisensi offline (file) + online (Central) | 0 | 1 | T5, T11 | register→terbitkan→aktif terbukti E2E (0da9614) |
+| 32 | Central: registry instance + monitoring + otoritas lisensi | 0 | 0.5 | T11 | register+telemetri+halaman pemilik+otoritas (0da9614); auto phone-home menyusul |
 | 33 | Billing / portal pelanggan | 0 | 0 | — | di luar run (butuh akun payment) |
 | 34 | Agent Windows: enroll + heartbeat | 0 | 0 | T16 | |
 | 35 | Agent Windows: command + inventaris | 0 | 0 | T16 | |
@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 0,5 | T14 | event + notifikasi saja |
-| | **Total** | **17,5 (44%)** | **27,5 (68,75%)** | | |
+| | **Total** | **17,5 (44%)** | **28,5 (71,25%)** | | |
 
 ## 2. Urutan task
 
@@ -195,7 +195,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T8 | **selesai** | `3851529` | self-update via jalur stabil; konfirmasi bukti versi; lihat Turn 8 |
 | T9 | **terblokir (parsial)** | `6f15496` | server+agent+tes hijau; ack E2E macet — lihat Turn 9 |
 | T10 | **terblokir (parsial)** | `dd57037` | pipeline lengkap + tes PG; bukti geo fix ditahan konsen lokasi emulator — lihat Turn 10 |
-| T11 | pending | | |
+| T11 | **selesai** | `0da9614` | Central MVP: registry+telemetri+otoritas lisensi; lihat Turn 11 |
 | T12 | pending | | |
 | T13 | pending | | |
 | T14 | pending | | |
@@ -546,3 +546,21 @@ StageNow · T16 agent Windows · T17 remote view. Setiap satu butuh sesi fokus t
   location_mode 3` + `cmd location set-location-enabled` belum mengubahnya) → koleksi
   tidak berjalan di perangkat. Reproduksi + langkah tercatat; bukan regresi kode.
 - Skor: 26,5 → **27,5/40 (68,75%)** (baris 25 → 0,5; baris 26 → 0,5).
+
+### Turn 11 — T11 Central MVP — selesai (intinya)
+- Audit: CI T10 hijau penuh (`42122574016`); koreksi mandiri: helper berantakan di ekor
+  main (io/rand/sh) dibersihkan; import hex/pgxpool base64; DB central_dev dibuat ulang
+  dengan cara psql non-transaksional yang benar.
+- Task T11 **selesai** (`0da9614`):
+  - `cmd/central`: binary otoritas terpisah + DB sendiri (migrasi `migrations-central/0001`):
+    `POST /v1/central/register` (kunci sekali-tampil, disimpan hashed),
+    `POST /v1/central/telemetry` (kunci bearer), `POST /v1/central/licenses` (Ed25519
+    ditandatangani otoritas), halaman pemilik satu tabel HTML di `/`.
+  - **Loop kontrak dibuktikan**: register → telemetri → terbitkan → **lisensi yang keluar
+    diaktifkan pada server distribusi dev lewat CLI yang sama** (verifier T5 identik).
+  - Tes integrasi hijau (register/auth salah kunci ditolak/telemetri+monitor/terbitkan →
+    verifikasi) di DB `central_test`; CI server job menyiapkan DB itu.
+- Batas jujur: telemetri diterima per panggilan — server distribusi **belum** phone-home
+  otomatis (worker goroutine + config), jadi halaman pemilik menunjukkan "never reported"
+  sampai worker itu ada; dicatat sebagai tindak lanjut.
+- Skor: 27,5 → **28,5/40 (71,25%)** (baris 31 → 1; baris 32 → 0,5).
