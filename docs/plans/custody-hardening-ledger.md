@@ -445,7 +445,21 @@ Audit implementasi Turn 19–21 menemukan dan memperbaiki:
 Verifikasi: server 10 paket + integrasi OK, web typecheck/build/paritas OK, Android
 test/assemble/lint OK, `docker compose config` OK.
 
-## Status akhir (2026-11-05) — diverifikasi Turn 22
+### Turn 23 — P3 `login_missing` ditutup
+
+- Temuan (tercatat sejak Turn 3): logout yang merujuk login yang **ditolak validasi**
+  (payload rusak) tidak menemukan receipt, sehingga `processShiftEvent` menjawab
+  `RETRY login_missing` setiap pass — loop abadi untuk pasangan itu.
+- Perbaikan: jalur validasi `UploadEvents` kini menyimpan receipt minimal
+  `{"rejected":"invalid_login"}` untuk setiap `shift_login` yang ditolak (tanpa data
+  payload, tanpa memajukan watermark); pemeriksaan logout menerima **semua** receipt
+  `rejected` (`payload ? 'rejected'`), bukan hanya `unknown_operator`.
+- Test: `TestRejectedLoginReceiptPreventsLogoutRetryLoop` — login rusak REJECTED,
+  logout-nya ACCEPTED (no-op, tanpa sesi), replay tetap REJECTED dengan pesan validasi.
+  Uji mutasi (predikat lama) → logout RETRY `login_missing` → test GAGAL; dipulihkan.
+- Runbook shift-custody diperbarui.
+
+## Status akhir (2026-11-05) — Turn 23
 
 - Head `94159be` = `origin/main`; run CI `41997280086` **success di kelima job**
   (proto, server+PostgreSQL, android, web+i18n parity, web-e2e).

@@ -1044,3 +1044,85 @@ func TestShiftEvents(t *testing.T) {
 		t.Fatalf("anonymous group recorded custody; open=%d", anonOpen)
 	}
 }
+
+// A shift_login refused at validation leaves a receipt, so a logout that references it is
+// a harmless no-op instead of RETRY login_missing forever (the P3 loop recorded in the
+// custody ledger).
+func TestRejectedLoginReceiptPreventsLogoutRetryLoop(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	suffix := time.Now().UnixNano()
+	now := time.Now().UTC()
+	var siteID, groupID, deviceID string
+	bg := context.Background()
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO site (id, tenant_id, name, time_zone)
+		VALUES (gen_random_uuid(), $1, $2, 'Asia/Jakarta') RETURNING id::text`,
+		tenantA, fmt.Sprintf("Loop site %d", suffix)).Scan(&siteID); err != nil {
+		t.Fatalf("site: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device_group (id, tenant_id, site_id, name, device_mode)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'shared_login') RETURNING id::text`,
+		tenantA, siteID, fmt.Sprintf("Loop group %d", suffix)).Scan(&groupID); err != nil {
+		t.Fatalf("group: %v", err)
+	}
+	if err := pMig.pool.QueryRow(bg, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number)
+		VALUES (gen_random_uuid(), $1, $2, $3, 'android', $4) RETURNING id::text`,
+		tenantA, siteID, groupID, fmt.Sprintf("LOOPDEV-%d", suffix)).Scan(&deviceID); err != nil {
+		t.Fatalf("device: %v", err)
+	}
+	defer func() {
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id = $1", deviceID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_event WHERE device_id = $1", deviceID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE id = $1", deviceID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_group WHERE id = $1", groupID)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM site WHERE id = $1", siteID)
+	}()
+	loginID := "cccccccc-1111-4111-8111-111111111111"
+	logoutID := "dddddddd-1111-4111-8111-111111111111"
+	ev := func(id, kind, payload string, seq int64) AgentEvent {
+		return AgentEvent{ClientEventID: id, Kind: kind, Sequence: seq, Payload: json.RawMessage(payload), OccurredAt: now}
+	}
+	// A malformed login is refused before it ever reaches the shift pipeline.
+	results, _, err := pApp.UploadEvents(ctx, tenantA, deviceID, []AgentEvent{
+		ev(loginID, "shift_login", `{"operator":"   "}`, 1),
+	}, now)
+	if err != nil || results[0].Disposition != EventRejected {
+		t.Fatalf("malformed login: %+v err=%v", results, err)
+	}
+	// Its logout must be accepted as a no-op, not retried forever.
+	results, _, err = pApp.UploadEvents(ctx, tenantA, deviceID, []AgentEvent{
+		ev(logoutID, "shift_logout", `{"session_client_event_id":"`+loginID+`"}`, 2),
+	}, now)
+	if err != nil || results[0].Disposition != EventAccepted {
+		t.Fatalf("logout after invalid login: %+v err=%v (want ACCEPTED, not RETRY login_missing)", results, err)
+	}
+	var open int
+	if err := pMig.pool.QueryRow(bg, "SELECT count(*) FROM shift_session WHERE device_id = $1", deviceID).Scan(&open); err != nil || open != 0 {
+		t.Fatalf("a refused login must not open a session: open=%d err=%v", open, err)
+	}
+	// A replay is re-validated (the malformed payload fails the same check again) and stays
+	// REJECTED — the receipt exists for the logout reference, not to change this answer.
+	results, _, err = pApp.UploadEvents(ctx, tenantA, deviceID, []AgentEvent{
+		ev(loginID, "shift_login", `{"operator":"   "}`, 1),
+	}, now)
+	if err != nil || results[0].Disposition != EventRejected || !strings.Contains(results[0].Reason, "requires an operator") {
+		t.Fatalf("replay of invalid login: %+v err=%v", results, err)
+	}
+}

@@ -245,9 +245,11 @@ func (p *PG) processShiftEvent(ctx context.Context, tx pgx.Tx, tenantID, deviceI
 			return "", "", nil // already closed: a replay of the same logout is harmless
 		}
 		var rejectedLogin bool
+		// Any refused shift_login — unknown operator or validation failure — is permanent:
+		// closing a session that never opened is a harmless no-op, never an infinite RETRY.
 		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM device_event
 			   WHERE tenant_id = $1::uuid AND device_id = $2::uuid AND client_event_id = $3::uuid
-			   AND kind = 'shift_login' AND payload @> '{"rejected":"unknown_operator"}'::jsonb)`,
+			   AND kind = 'shift_login' AND payload ? 'rejected')`,
 			tn, dn, ids.Normalize(sessionRef)).Scan(&rejectedLogin); err != nil {
 			return "", "", fmt.Errorf("check rejected shift login: %w", err)
 		}
@@ -346,6 +348,20 @@ func (p *PG) UploadEvents(ctx context.Context, tenantID, deviceID string, events
 			if why != "" {
 				res.Disposition = EventRejected
 				res.Reason = why
+				// A refused shift_login must leave a receipt even when it never reached the
+				// shift pipeline: a later logout that references this client_event_id would
+				// otherwise RETRY login_missing forever. The receipt mirrors the
+				// unknown_operator case and carries no payload data.
+				if e.Kind == "shift_login" {
+					if _, rerr := tx.Exec(ctx, `INSERT INTO device_event
+					    (id, tenant_id, device_id, client_event_id, kind, sequence, payload, occurred_at, created_at)
+					    VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8)
+					    ON CONFLICT (tenant_id, device_id, client_event_id) DO NOTHING`,
+						ids.Normalize(tenantID), ids.Normalize(deviceID), ids.Normalize(e.ClientEventID),
+						e.Kind, e.Sequence, []byte(`{"rejected":"invalid_login"}`), e.OccurredAt.UTC(), now.UTC()); rerr != nil {
+						return fmt.Errorf("store invalid-login receipt: %w", rerr)
+					}
+				}
 			} else {
 				switch {
 				case e.Sequence <= lastSeq:
