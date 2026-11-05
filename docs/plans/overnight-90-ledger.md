@@ -48,7 +48,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 25 | Lokasi GPS + riwayat | 0 | 0 | T10 | |
 | 26 | Geofence + alert | 0 | 0 | T10 | |
 | 27 | Remote view/control | 0 | 0 | T17 | |
-| 28 | File push | 0 | 0 | T9 | |
+| 28 | File push | 0 | 0.5 | T9 | server+agent lengkap + tes; ack emulator belum terbukti (6f15496) |
 | 29 | Self-update agent | 0 | 1 | T8 | bukti emulator: version_code 2→3, DO tetap (3851529) |
 | 30 | Lisensi: verifikasi Ed25519 + seat + gating edisi + read-only | 0 | 1 | T5 | ADR 0050; seat limit terbukti hidup di harness (cf8a0a9) |
 | 31 | Aktivasi lisensi offline (file) + online (Central) | 0 | 0.5 | T5, T11 | CLI file E2E terbukti (Turn 5); aktivasi online menunggu T11 |
@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 0,5 | T14 | event + notifikasi saja |
-| | **Total** | **17,5 (44%)** | **26 (65%)** | | |
+| | **Total** | **17,5 (44%)** | **26,5 (66,25%)** | | |
 
 ## 2. Urutan task
 
@@ -193,7 +193,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T6 | **selesai** | `889988f` | CLI partner/tenant ter-audit; runbook; lihat Turn 6 |
 | T7 | **selesai** | `5d4b34d` | kanal + uninstall E2E + **P0: install_app tak pernah bisa tersimpan — diperbaiki**; lihat Turn 7 |
 | T8 | **selesai** | `3851529` | self-update via jalur stabil; konfirmasi bukti versi; lihat Turn 8 |
-| T9 | pending | | |
+| T9 | **terblokir (parsial)** | `6f15496` | server+agent+tes hijau; ack E2E macet — lihat Turn 9 |
 | T10 | pending | | |
 | T11 | pending | | |
 | T12 | pending | | |
@@ -217,6 +217,9 @@ Keputusan saat run (default konservatif, diambil tanpa menunggu):
    berikutnya), bukan ack yang pasti mati saat self-reinstall; guard 3 percobaan per
    versi, jeda 30 menit; lane update = **stable** (`CENDORYX_AGENT_PACKAGE` mengatur paket,
    default `id.cendoryx.agent`).
+5. **Turn 9 (file push)**: penyimpanan content-addressed (`<sha256>.bin`) tanpa tabel —
+   audit unggahan ditulis lewat `RecordAdminAudit` baru; `file_push` digerbangi
+   Professional+ mengikuti editions.md.
 
 Blocker:
 - (belum ada)
@@ -492,3 +495,24 @@ StageNow · T16 agent Windows · T17 remote view. Setiap satu butuh sesi fokus t
   payload rusak diabaikan), httpapi (stale ditandai / current tidak / tanpa katalog tidak),
   guard store; baterai penuh hijau (server 11 paket, agent JVM+assemble+lint 0 error).
 - Skor: 25 → **26/40 (65%)** (baris 29 → 1).
+
+### Turn 9 — T9 File push — parsial (server+agent selesai, ack E2E terblokir)
+- Audit: CI T8 hijau penuh (`42115513959`); koreksi mandiri: bentrok nama
+  `CommandPushFile` (konstanta vs struct → struct jadi `CommandFilePush`), import `ids`
+  di audit.go, dan escape backslash pada char literal mapping (diperbaiki via replace
+  codepoint).
+- Task T9 — **implementasi lengkap, terblokir di bukti E2E** (`6f15496`):
+  - `POST /v1/files` (Professional+, ADR 0025 ter-audit via `RecordAdminAudit` baru),
+    penyimpanan `<sha256>.bin` content-addressed; `GET /v1/agent/files/{sha}` untuk
+    kredensial perangkat (digest wajib 64 hex — tanpa traversal).
+  - `push_file`: migrasi 0031 (type check + payload shape `{name, sha256, size_bytes,
+    url}` dengan URL dipatok ke endpoint files); validasi nama tanpa pemisah path.
+  - Agent: mapping ketat (tanpa field ekstra; menolak `../`, digest salah, URL asing) +
+    eksekusi: unduh via kredensial + verifikasi digest, pindah ke storage milik agent.
+- Bukti: dispatch 201 + baris tersimpan + terkirim (status `sent`); JVM mapping tes;
+  baterai server hijau. **Blokir**: ack emulator tidak pernah mendarat setelah barisan
+  reinstall v3→v4 (dugaan: ledger command lokal agent menganggap id sudah tercatat dari
+  proses v3 yang meng-ack `unsupported`; bukti terhapus oleh reinstall). Jalur
+  investigasi: clear data agent → enroll segar → satu dispatch push_file → baca
+  disposition; bila ledger lokal memang sumbernya, kunci perilaku dengan tes JVM.
+- Skor: 26 → **26,5/40 (66,25%)** (baris 28 → 0,5).
