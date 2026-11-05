@@ -459,7 +459,25 @@ test/assemble/lint OK, `docker compose config` OK.
   Uji mutasi (predikat lama) → logout RETRY `login_missing` → test GAGAL; dipulihkan.
 - Runbook shift-custody diperbarui.
 
-## Status akhir (2026-11-05) — Turn 23
+### Turn 24 — Review worker notifikasi & jalur instalasi
+
+- Temuan: budget sweep 30 dtk untuk batch 50×10 dtk → context mati di tengah, baris
+  tertinggal `sending`; lease dikirim sebagai string durasi ke `::interval`.
+- Perbaikan: budget 10 menit + batch berhenti bersih saat budget habis; lease via
+  `make_interval(secs => ...)`; `version_name` disanitasi; agent memverifikasi hasil
+  instalasi lewat PackageManager (bukan hanya broadcast) — menutup spoofing broadcast
+  API<33 dan downgrade senyap.
+
+### Turn 25 — Overview live (landing page)
+
+- Temuan: halaman Overview sepenuhnya mock + counter "online" memakai jitter acak.
+- Implementasi: `GET /v1/overview` (devices.read) — satu query ber-RLS: total/online
+  (aturan 5 menit)/offline, alert open/acknowledged, shift aktif, entri katalog;
+  strip "Overview (live)" di halaman depan untuk sesi API (demo tidak fetch), tanpa
+  animasi; i18n EN/ID (paritas 1378); tes store (delta + isolasi tenant) dan HTTP
+  (matriks peran + 401).
+
+## Status akhir (2026-11-05) — Turn 25
 
 - Head `94159be` = `origin/main`; run CI `41997280086` **success di kelima job**
   (proto, server+PostgreSQL, android, web+i18n parity, web-e2e).

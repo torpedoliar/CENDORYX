@@ -10,6 +10,7 @@ The Go process exposes **operational endpoints**, an optional **authenticated re
 | `POST /v1/auth/logout` | cookie | Revokes the session row and clears the cookie; `204`. |
 | `GET /v1/auth/me` | cookie | Current admin, tenant and role. |
 | `GET /v1/devices` | cookie | Tenant comes from the **session**, never from the request. `holder_present` is always included; `current_shift` needs `custody.read` (ADR 0047). |
+| `GET /v1/overview` | cookie | Tenant-scoped aggregates for the landing page: devices total/online (5-minute rule)/offline, open and acknowledged alerts, active custody sessions, catalog entries. `devices.read`. |
 | `GET /v1/devices/{id}` | cookie | One device in the session tenant; malformed, absent and foreign ids all return `404` (`devices.read`, ADR 0039). `current_shift` (operator identity) is only emitted with `custody.read`; every role gets `holder_present` (ADR 0047). |
 | `GET /v1/tenant` | cookie | The session's tenant: `id`, `name`. No licence or seat figures exist in the schema yet. |
 | `GET /v1/sites` | cookie | `id`, `name`, `time_zone`; paginated. |

@@ -636,6 +636,17 @@ export const en = {
     "back": "Go to Devices"
   },
   "overview": {
+    "live": {
+      "title": "Overview (live)",
+      "hint": "Real counts from the server for this tenant.",
+      "devices": "Devices",
+      "online": "Online",
+      "offline": "Offline",
+      "alertsOpen": "Open alerts",
+      "activeShifts": "Active shifts",
+      "appReleases": "APKs",
+      "error": "Cannot load the overview from the API."
+    },
     "title": "Overview",
     "subtitle": "{{tenant}} · live fleet status",
     "online": "Devices online",

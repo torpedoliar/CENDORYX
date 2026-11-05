@@ -639,6 +639,17 @@ export const id: Shape<typeof en> = {
     "back": "Ke Perangkat"
   },
   "overview": {
+    "live": {
+      "title": "Ringkasan (live)",
+      "hint": "Angka nyata dari server untuk tenant ini.",
+      "devices": "Perangkat",
+      "online": "Online",
+      "offline": "Offline",
+      "alertsOpen": "Alert terbuka",
+      "activeShifts": "Shift aktif",
+      "appReleases": "APK",
+      "error": "Gagal memuat ringkasan dari API."
+    },
     "title": "Ringkasan",
     "subtitle": "{{tenant}} · status armada langsung",
     "online": "Perangkat online",

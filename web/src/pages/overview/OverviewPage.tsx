@@ -9,6 +9,7 @@ import { SiteMap, type MapSite } from '../../components/SiteMap'
 import { LATEST_AGENT, NOW, activity, deviceCustody, devices, groupById, operatorById, policyById, shiftAt, shiftStart, shifts, siteById, sites, tenant, type Device, type DeviceStatus } from '../../mock/data'
 import { fmtAgo, fmtDate, fmtNum, fmtTime } from '../../lib/format'
 import { useToast } from '../../app/toast'
+import { LiveOverviewStrip } from './LiveOverviewStrip'
 
 const RANK: Record<DeviceStatus, number> = { danger: 3, warning: 2, offline: 1, online: 0 }
 
@@ -40,6 +41,7 @@ export function OverviewPage() {
 
   return (
     <div className="pb-8">
+      <LiveOverviewStrip />
       <PageHeader
         title={t('overview.title')}
         subtitle={t('overview.subtitle', { tenant: tenant.name })}

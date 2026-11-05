@@ -787,3 +787,26 @@ export async function uploadApk(
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiAppRelease
 }
+
+/* ── Overview (dashboard landing): real, tenant-scoped counts ──────────────────────── */
+
+export type ApiOverview = {
+  devices_total: number
+  devices_online: number
+  devices_offline: number
+  alerts_open: number
+  alerts_acknowledged: number
+  shifts_active: number
+  app_releases: number
+}
+
+export async function fetchOverview(
+  base: string,
+  opts: { signal?: AbortSignal; credentials?: RequestCredentials } = {},
+): Promise<ApiOverview> {
+  const res = await fetchWithDeadline(base + "/v1/overview", opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as ApiOverview
+  if (typeof body.devices_total !== "number") throw new Error("Malformed response")
+  return body
+}
