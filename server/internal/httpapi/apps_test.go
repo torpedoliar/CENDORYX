@@ -123,6 +123,10 @@ func TestUploadApkStoresBytesAndMetadata(t *testing.T) {
 	if fs.created.Package != "com.example.app" || fs.created.VersionCode != 42 || fs.created.VersionName != "1.2.3" {
 		t.Fatalf("metadata = %+v", fs.created)
 	}
+	// Control characters never travel from a client into a display field.
+	if got := sanitizeDisplay("1.23"); strings.ContainsRune(got, '') {
+		t.Fatalf("sanitizeDisplay kept a control character: %q", got)
+	}
 	path := filepath.Join(dir, "00000000-0000-0000-0000-000000000011", fs.created.StoredName)
 	data, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(data, apk) {

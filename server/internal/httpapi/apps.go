@@ -204,7 +204,7 @@ func handleUploadApp(w http.ResponseWriter, r *http.Request, opts Options, s sto
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "package must be a valid application id"})
 		return
 	}
-	versionName := fields["version_name"]
+	versionName := sanitizeDisplay(fields["version_name"])
 	if len(versionName) > MaxVersionNameLength {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "version_name must be at most 64 characters"})
 		return
@@ -262,6 +262,18 @@ func handleUploadApp(w http.ResponseWriter, r *http.Request, opts Options, s sto
 		return
 	}
 	writeJSON(w, http.StatusCreated, toAppReleaseDTO(release))
+}
+
+// sanitizeDisplay strips control characters from a display-only field (the version name):
+// the value is shown in the dashboard and quoted into a Content-Disposition-free context,
+// so it must not carry terminal junk.
+func sanitizeDisplay(raw string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, raw)
 }
 
 // handleDownloadApp streams one APK to an enrolled device of the same tenant. It is the

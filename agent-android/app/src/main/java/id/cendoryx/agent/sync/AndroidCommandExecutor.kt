@@ -181,7 +181,17 @@ class AndroidCommandExecutor(
                     runCatching { context.unregisterReceiver(receiver) }
                 }
                 val finalStatus = status.get()
-                if (finalStatus == PackageInstaller.STATUS_SUCCESS) return ExecutionResult.Succeeded
+                if (finalStatus == PackageInstaller.STATUS_SUCCESS) {
+                    // The broadcast is the platform's word; the package manager is the
+                    // fact. A spoofed or stale SUCCESS on API<33 must not become a
+                    // succeeded ack, and this also catches a silent downgrade.
+                    val installed = installedVersionCode(action.packageName)
+                    if (installed == null) return ExecutionResult.Failed("install reported success but the package is missing")
+                    if (installed < action.versionCode) {
+                        return ExecutionResult.Failed("install reported success but version " + installed + " is installed")
+                    }
+                    return ExecutionResult.Succeeded
+                }
                 val why = message.get()?.trim()?.take(120)
                 return ExecutionResult.Failed(
                     when (finalStatus) {
@@ -198,6 +208,15 @@ class AndroidCommandExecutor(
             // A committed session is owned by the system; only an abandoned one is cleaned.
             if (!committed) runCatching { installer.abandonSession(sessionId) }
         }
+    }
+
+    /** The version code the platform reports for [pkg], or null when it is not installed. */
+    @Suppress("DEPRECATION")
+    private fun installedVersionCode(pkg: String): Long? = try {
+        val info = context.packageManager.getPackageInfo(pkg, 0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else info.versionCode.toLong()
+    } catch (e: PackageManager.NameNotFoundException) {
+        null
     }
 
     @Suppress("DEPRECATION")

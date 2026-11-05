@@ -101,7 +101,7 @@ func (p *PG) ClaimAlertNotifications(ctx context.Context, tenantID string, now t
 	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
 		// RLS (withTenantWrite) pins the tenant; the parameters are time and bounds only.
 		rows, err := tx.Query(ctx, `UPDATE alert_notification
-			   SET status = 'sending', attempts = attempts + 1, locked_until = $1::timestamptz + $2::interval
+			   SET status = 'sending', attempts = attempts + 1, locked_until = $1::timestamptz + make_interval(secs => $2)
 			 WHERE id IN (
 			   SELECT id FROM alert_notification
 			    WHERE status = 'queued'
@@ -110,7 +110,7 @@ func (p *PG) ClaimAlertNotifications(ctx context.Context, tenantID string, now t
 			    LIMIT $3
 			    FOR UPDATE SKIP LOCKED)
 			 RETURNING id::text, tenant_id::text, alert_id::text, channel, destination, subject, body, attempts`,
-			now.UTC(), notificationLease.String(), limit)
+			now.UTC(), notificationLease.Seconds(), limit)
 		if err != nil {
 			return fmt.Errorf("claim notifications: %w", err)
 		}
@@ -157,6 +157,11 @@ func (p *PG) ProcessPendingNotifications(ctx context.Context, tenantID string, n
 	}
 	var failures []error
 	for _, n := range claimed {
+		if ctx.Err() != nil {
+			// Out of budget: stop claiming more work. Unfinished attempts stay 'sending'
+			// and are reclaimed after the lease, never half-finished silently.
+			break
+		}
 		sendCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		sendErr := send(sendCtx, n)
 		cancel()
@@ -211,7 +216,9 @@ func (p *PG) RunNotificationWorker(ctx context.Context, interval time.Duration, 
 		interval = time.Minute
 	}
 	for {
-		sweepCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		// One round may legitimately run 50 sends x 10 s; the old 30 s budget killed the
+		// batch mid-way and left rows leased instead of finished.
+		sweepCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 		cutoff := time.Now().UTC().Add(-time.Duration(notificationRetentionDays) * 24 * time.Hour)
 		sent, failed := 0, 0
 		var failures []error
