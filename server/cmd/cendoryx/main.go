@@ -19,6 +19,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/config"
 	"github.com/cendoryx/cendoryx/server/internal/httpapi"
+	"github.com/cendoryx/cendoryx/server/internal/notify"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
 	"github.com/cendoryx/cendoryx/server/internal/store"
@@ -175,6 +176,25 @@ func main() {
 			// Expiry is derived state, not an admin decision: an in-process sweeper keeps
 			// the command status honest without an external scheduler (ADR 0036).
 			go reader.RunExpirySweeper(store.ExpirySweepInterval)
+			// Alert delivery (ADR 0010): Email and/or Telegram, each only when configured.
+			// Alerts enqueue inside their event transaction; this worker owns the network.
+			if cfg.AlertEmailTo != "" || cfg.AlertTelegramChatID != "" {
+				reader.SetAlertDelivery(store.AlertDelivery{EmailTo: cfg.AlertEmailTo, TelegramChat: cfg.AlertTelegramChatID})
+				senders := map[string]notify.Sender{}
+				if cfg.AlertEmailTo != "" {
+					senders["email"] = notify.Email{Addr: cfg.SMTPAddr, From: cfg.SMTPFrom, User: cfg.SMTPUser, Pass: cfg.SMTPPass}
+				}
+				if cfg.AlertTelegramChatID != "" {
+					senders["telegram"] = notify.Telegram{Token: cfg.TelegramBotToken}
+				}
+				notifier := notify.NewMulti(senders)
+				notifyCtx, notifyCancel := context.WithCancel(context.Background())
+				defer notifyCancel()
+				go reader.RunNotificationWorker(notifyCtx, store.ExpirySweepInterval, func(ctx context.Context, n store.AlertNotification) error {
+					return notifier.Send(ctx, notify.Message{Channel: n.Channel, Destination: n.Destination, Subject: n.Subject, Body: n.Body})
+				})
+				slog.Info("alert notifications enabled", "email", cfg.AlertEmailTo != "", "telegram", cfg.AlertTelegramChatID != "")
+			}
 			slog.Info("authenticated API enabled; writes are audited and every agent endpoint requires a device credential",
 				"session_hours", cfg.SessionTTL.Hours(),
 				"login_max_attempts", cfg.LoginMaxAttempts,

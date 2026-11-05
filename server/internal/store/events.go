@@ -146,7 +146,7 @@ func validateAgentEvent(e AgentEvent, now time.Time) (json.RawMessage, string) {
 // event and the session change are atomic (ADR 0009, agent-v1 §8). A non-empty disposition
 // means "do not store the event" (REJECTED for an unknown operator, RETRY when a logout
 // references a login that has not arrived).
-func processShiftEvent(ctx context.Context, tx pgx.Tx, tenantID, deviceID string, e AgentEvent, now time.Time) (string, string, error) {
+func (p *PG) processShiftEvent(ctx context.Context, tx pgx.Tx, tenantID, deviceID string, e AgentEvent, now time.Time) (string, string, error) {
 	var payload map[string]any
 	if err := json.Unmarshal(e.Payload, &payload); err != nil {
 		return EventRejected, "payload is not an object", nil
@@ -168,7 +168,7 @@ func processShiftEvent(ctx context.Context, tx pgx.Tx, tenantID, deviceID string
 			// a configuration mismatch, not an unknown employee, so it gets its own alert
 			// type rather than reusing operator.unknown (which a later unknown-employee
 			// rejection still raises below).
-			if aerr := raiseCustodyAlert(ctx, tx, tn, dn, "shift.not_shared_mode", "warning",
+			if aerr := p.raiseCustodyAlert(ctx, tx, tn, dn, "shift.not_shared_mode", "warning",
 				"Shift login refused: device is not in shared-login mode", now.UTC()); aerr != nil {
 				return "", "", fmt.Errorf("raise non-login-mode alert: %w", aerr)
 			}
@@ -177,7 +177,7 @@ func processShiftEvent(ctx context.Context, tx pgx.Tx, tenantID, deviceID string
 		if errors.Is(err, pgxErrNoRows) {
 			// ADR 0009: an employee the server does not know cannot be stored (operator_id
 			// is NOT NULL), so the event is rejected AND the admin is told about it.
-			if aerr := raiseCustodyAlert(ctx, tx, tn, dn, "operator.unknown", "warning",
+			if aerr := p.raiseCustodyAlert(ctx, tx, tn, dn, "operator.unknown", "warning",
 				"Shift login refused: unknown or inactive operator "+sanitizeAlertEmployeeID(employeeID), now.UTC()); aerr != nil {
 				return "", "", fmt.Errorf("raise unknown-operator alert: %w", aerr)
 			}
@@ -280,8 +280,9 @@ func sanitizeAlertEmployeeID(raw string) string {
 // of the same type raised within the last hour: a device retrying a refused login every
 // minute must not flood the admin's queue, and one open alert is all the attention an
 // ongoing misconfiguration needs. Acknowledging or resolving the alert reopens the tap, and
-// so does waiting an hour. Runs inside the upload transaction.
-func raiseCustodyAlert(ctx context.Context, tx pgx.Tx, tenantID, deviceID, alertType, severity, summary string, now time.Time) error {
+// so does waiting an hour. Runs inside the upload transaction; a freshly raised alert also
+// enqueues the configured Email/Telegram notifications (ADR 0010) in the same transaction.
+func (p *PG) raiseCustodyAlert(ctx context.Context, tx pgx.Tx, tenantID, deviceID, alertType, severity, summary string, now time.Time) error {
 	var open bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM alert
 		    WHERE tenant_id = $1::uuid AND device_id = $2::uuid AND type = $3
@@ -292,10 +293,15 @@ func raiseCustodyAlert(ctx context.Context, tx pgx.Tx, tenantID, deviceID, alert
 	if open {
 		return nil
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO alert (id, tenant_id, device_id, type, severity, status, summary, raised_at)
-			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, 'open', $5, $6)`,
-		tenantID, deviceID, alertType, severity, summary, now.UTC()); err != nil {
+	var alertID string
+	if err := tx.QueryRow(ctx, `INSERT INTO alert (id, tenant_id, device_id, type, severity, status, summary, raised_at)
+			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, 'open', $5, $6)
+			RETURNING id::text`,
+		tenantID, deviceID, alertType, severity, summary, now.UTC()).Scan(&alertID); err != nil {
 		return fmt.Errorf("raise alert: %w", err)
+	}
+	if err := p.enqueueAlertNotifications(ctx, tx, tenantID, alertID, alertType, severity, summary, now); err != nil {
+		return err
 	}
 	return nil
 }
@@ -369,7 +375,7 @@ func (p *PG) UploadEvents(ctx context.Context, tenantID, deviceID string, events
 					// Custody events change shift_session in the SAME transaction; a refusal
 					// (unknown operator, logout before login) is reported without storing it.
 					if e.Kind == "shift_login" || e.Kind == "shift_logout" {
-						disp, why, perr := processShiftEvent(ctx, tx, tenantID, deviceID, e, now)
+						disp, why, perr := p.processShiftEvent(ctx, tx, tenantID, deviceID, e, now)
 						if perr != nil {
 							return fmt.Errorf("process shift event: %w", perr)
 						}

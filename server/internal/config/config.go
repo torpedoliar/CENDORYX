@@ -64,6 +64,16 @@ type Config struct {
 	AttestationStatusMode string
 	// AttestationStatusRefreshMinutes is how often the URL is re-fetched (0 disables).
 	AttestationStatusRefreshMinutes int
+
+	// Alert delivery (ADR 0010): Email and Telegram, each enabled only when fully
+	// configured. Destinations are captured per notification at enqueue time.
+	AlertEmailTo        string
+	AlertTelegramChatID string
+	SMTPAddr            string
+	SMTPFrom            string
+	SMTPUser            string
+	SMTPPass            string
+	TelegramBotToken    string
 }
 
 func Load() (Config, error) {
@@ -157,6 +167,22 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	c.AttestationStatusRefreshMinutes = refresh
+
+	// Alert delivery (ADR 0010). Off by default: a deployment that has not configured a
+	// channel must not pretend to notify anyone.
+	c.AlertEmailTo = strings.TrimSpace(os.Getenv("CENDORYX_ALERT_EMAIL_TO"))
+	c.SMTPAddr = strings.TrimSpace(os.Getenv("CENDORYX_SMTP_ADDR"))
+	c.SMTPFrom = strings.TrimSpace(os.Getenv("CENDORYX_SMTP_FROM"))
+	c.SMTPUser = strings.TrimSpace(os.Getenv("CENDORYX_SMTP_USER"))
+	c.SMTPPass = os.Getenv("CENDORYX_SMTP_PASS")
+	c.AlertTelegramChatID = strings.TrimSpace(os.Getenv("CENDORYX_ALERT_TELEGRAM_CHAT_ID"))
+	c.TelegramBotToken = strings.TrimSpace(os.Getenv("CENDORYX_TELEGRAM_BOT_TOKEN"))
+	if c.AlertEmailTo != "" && (c.SMTPAddr == "" || c.SMTPFrom == "") {
+		return Config{}, errors.New("CENDORYX_ALERT_EMAIL_TO requires CENDORYX_SMTP_ADDR and CENDORYX_SMTP_FROM")
+	}
+	if c.AlertTelegramChatID != "" && c.TelegramBotToken == "" {
+		return Config{}, errors.New("CENDORYX_ALERT_TELEGRAM_CHAT_ID requires CENDORYX_TELEGRAM_BOT_TOKEN")
+	}
 
 	maxAttempts, err := envInt("CENDORYX_LOGIN_MAX_ATTEMPTS", c.LoginMaxAttempts, 1, 20)
 	if err != nil {

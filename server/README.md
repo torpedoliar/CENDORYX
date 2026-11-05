@@ -106,6 +106,8 @@ Only **failed** attempts spend the per-client quota, and a successful sign-in cl
 | `CENDORYX_ATTESTATION_ROOTS` | empty | PEM bundle of attestation roots (Google roots in production). When set, `POST /v1/agent/enroll/begin` issues a nonce and an enrollment carrying an attestation chain is verified. |
 - `CENDORYX_ATTESTATION_STATUS_FILE` / `CENDORYX_ATTESTATION_STATUS_URL` / `CENDORYX_ATTESTATION_STATUS_MODE` — daftar status (revoke/suspend) kunci attestation Google. Bila daftar dikonfigurasi, mode default **`enforce`** (chain yang serialnya terdaftar ditolak); set `warn` untuk hanya mencatat. Daftar memakai serial **desimal** (file Google saat ini) — verifier mencocokkan desimal dan hex.
 - `CENDORYX_ATTESTATION_STATUS_REFRESH_MINUTES` — interval refresh daftar status dari URL (default 60, 0 = tanpa refresh berkala).
+- `CENDORYX_ALERT_EMAIL_TO` + `CENDORYX_SMTP_ADDR` + `CENDORYX_SMTP_FROM` (opsional `CENDORYX_SMTP_USER`/`CENDORYX_SMTP_PASS`) — kirim alert ke email (ADR 0010). Channel hanya aktif bila target dan relay lengkap; alert diantrekan dalam transaksi event dan dikirim worker dengan retry (maks 5, lalu `failed`).
+- `CENDORYX_ALERT_TELEGRAM_CHAT_ID` + `CENDORYX_TELEGRAM_BOT_TOKEN` — kirim alert ke Telegram (ADR 0010). Token hanya dipakai di URL Bot API dan tidak pernah ikut ke error/log/baris database.
 
 Still missing before exposing this beyond loopback: notifying the account owner about a lock, session rotation and idle timeout, and a shared throttle store for more than one replica. Recovery and unlock exist, but offline — see below.
 

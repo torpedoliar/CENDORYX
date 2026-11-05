@@ -344,3 +344,49 @@ func TestRequireMTLSNeedsAClientCA(t *testing.T) {
 		t.Fatalf("got = %+v, %v", got, err)
 	}
 }
+
+// Alert delivery (ADR 0010) is opt-in per channel and refuses half-configured pairs: a
+// deployment must not believe it notifies anyone when the SMTP relay or bot token is
+// missing.
+func TestLoadAlertDelivery(t *testing.T) {
+	clearEnv(t)
+	c, err := Load()
+	if err != nil || c.AlertEmailTo != "" || c.AlertTelegramChatID != "" {
+		t.Fatalf("defaults must leave alert delivery off: %+v %v", c, err)
+	}
+
+	clearEnv(t)
+	t.Setenv("CENDORYX_ALERT_EMAIL_TO", "ops@example.test")
+	t.Setenv("CENDORYX_SMTP_ADDR", "smtp.example.test:587")
+	t.Setenv("CENDORYX_SMTP_FROM", "cendoryx@example.test")
+	c, err = Load()
+	if err != nil || c.AlertEmailTo != "ops@example.test" || c.SMTPAddr != "smtp.example.test:587" {
+		t.Fatalf("email delivery = %+v, %v", c, err)
+	}
+
+	clearEnv(t)
+	t.Setenv("CENDORYX_ALERT_TELEGRAM_CHAT_ID", "-1001")
+	t.Setenv("CENDORYX_TELEGRAM_BOT_TOKEN", "token")
+	if c, err = Load(); err != nil || c.AlertTelegramChatID != "-1001" || c.TelegramBotToken != "token" {
+		t.Fatalf("telegram delivery = %+v, %v", c, err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+	}{
+		{"email target without relay", map[string]string{"CENDORYX_ALERT_EMAIL_TO": "ops@example.test"}},
+		{"email target without from", map[string]string{"CENDORYX_ALERT_EMAIL_TO": "ops@example.test", "CENDORYX_SMTP_ADDR": "smtp.example.test:587"}},
+		{"telegram target without token", map[string]string{"CENDORYX_ALERT_TELEGRAM_CHAT_ID": "-1001"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearEnv(t)
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			if _, err := Load(); err == nil {
+				t.Fatal("a half-configured channel must refuse to start")
+			}
+		})
+	}
+}

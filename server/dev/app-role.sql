@@ -116,4 +116,11 @@ GRANT DELETE ON public.operator TO cendoryx_app;
 REVOKE UPDATE ON public.shift_session FROM cendoryx_app;
 GRANT SELECT, INSERT ON public.shift_session TO cendoryx_app;
 GRANT UPDATE (ended_at, close_reason) ON public.shift_session TO cendoryx_app;
+-- Alert notifications (migration 0024, ADR 0010): the event pipeline enqueues one row per
+-- configured channel; the worker leases rows (status/attempts/locked_until/last_error/
+-- sent_at) and the retention sweep deletes finished ones. Bodies carry the alert summary
+-- only, never a credential.
+GRANT SELECT, INSERT ON public.alert_notification TO cendoryx_app;
+GRANT UPDATE (status, attempts, locked_until, last_error, sent_at) ON public.alert_notification TO cendoryx_app;
+GRANT DELETE ON public.alert_notification TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;

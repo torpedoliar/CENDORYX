@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
@@ -17,6 +18,10 @@ import (
 // SET LOCAL so pooled connections never leak one tenant's scope into another request.
 type PG struct {
 	pool *pgxpool.Pool
+	// delivery is the alert-notification configuration (ADR 0010); empty targets disable
+	// their channel. Guarded because SetAlertDelivery may run after Open.
+	deliveryMu sync.RWMutex
+	delivery   AlertDelivery
 }
 
 func Open(ctx context.Context, databaseURL string) (*PG, error) {
