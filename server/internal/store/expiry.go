@@ -338,6 +338,7 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 		eventCutoff := time.Now().UTC().Add(-time.Duration(EventRetentionDays) * 24 * time.Hour)
 		eventsDeleted := 0
 		staleShifts := 0
+		conditionAlerts := 0
 		for _, tenantID := range p.tenantIDsForSweep(sweepCtx) {
 			n, err := p.SweepEvents(sweepCtx, tenantID, eventCutoff, 5000)
 			if err != nil {
@@ -351,6 +352,14 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 				continue
 			}
 			staleShifts += m
+			// Device-condition alerts (roadmap Fase 1): offline / low battery / low storage,
+			// deduplicated per device+type and auto-resolved when the condition clears.
+			a, err := p.DeriveConditionAlerts(sweepCtx, tenantID, time.Now())
+			if err != nil {
+				nonceErr = errors.Join(nonceErr, err)
+				continue
+			}
+			conditionAlerts += a
 		}
 		cancel()
 		if err != nil {
@@ -369,6 +378,9 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 		}
 		if staleShifts > 0 {
 			slog.Info("closed stale shift sessions as late_offline", "count", staleShifts)
+		}
+		if conditionAlerts > 0 {
+			slog.Info("raised device condition alerts", "count", conditionAlerts)
 		}
 		select {
 		case <-ctx.Done():

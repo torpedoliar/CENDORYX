@@ -40,6 +40,9 @@ data class HeartbeatFacts(
     val osVersion: String? = null,
     val securityPatch: String? = null,
     val batteryCycleCount: Int? = null,
+    // The plug state the server's battery alert depends on: a docked device at 10% is not
+    // an emergency. Null = not readable on this device.
+    val charging: Boolean? = null,
     val policyVersionSeen: Long? = null,
     // Enforcement report (ADR 0041). appliedPolicyVersion is only sent once every rule of
     // that version reached a terminal state; applyState is pending/applied/partial.
@@ -112,6 +115,7 @@ object AgentWire {
         facts.osVersion?.let { body["os_version"] = it }
         facts.securityPatch?.let { body["security_patch"] = it }
         facts.batteryCycleCount?.let { body["battery_cycle_count"] = it }
+        facts.charging?.let { body["charging"] = it }
         facts.policyVersionSeen?.let { body["policy_version_seen"] = it }
         facts.appliedPolicyVersion?.let { body["applied_policy_version"] = it }
         facts.policyApplyState?.let { body["policy_apply_state"] = it }

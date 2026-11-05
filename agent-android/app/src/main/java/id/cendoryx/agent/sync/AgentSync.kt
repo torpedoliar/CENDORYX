@@ -4,6 +4,8 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.admin.DevicePolicyManager
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
@@ -502,6 +504,7 @@ object AgentSync {
             osVersion = Build.VERSION.RELEASE.ifBlank { null },
             securityPatch = Build.VERSION.SECURITY_PATCH.ifBlank { null },
             batteryCycleCount = batteryCycleCount(context),
+            charging = isCharging(context),
             policyVersionSeen = policyVersionSeen,
             appliedPolicyVersion = apply?.takeIf { it.allTerminal }?.version,
             policyApplyState = apply?.level(),
@@ -515,6 +518,18 @@ object AgentSync {
      * level that cannot report it sends null and the dashboard shows nothing, not a claim.
      * OEM extras (Zebra) are additive and deliberately not guessed at.
      */
+    /** Plug state from the sticky battery intent; null when the device cannot report it. */
+    private fun isCharging(context: Context): Boolean? {
+        val intent = try {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        val plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
+        return plugged != 0 || status == BatteryManager.BATTERY_STATUS_FULL
+    }
+
     private fun batteryCycleCount(context: Context): Int? {
         val bm = context.getSystemService(BatteryManager::class.java) ?: return null
         val propertyId = try {

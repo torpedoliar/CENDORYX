@@ -62,7 +62,7 @@ GRANT UPDATE (revoked_at) ON public.device_credential TO cendoryx_app;
 -- given.
 GRANT UPDATE (last_seen_at, battery_percent, storage_free_bytes, agent_version) ON public.device TO cendoryx_app;
 -- Hardware refresh facts (migration 0026, roadmap Fase 1): heartbeat-only columns, nil-safe.
-GRANT UPDATE (os_version, security_patch, battery_cycle_count) ON public.device TO cendoryx_app;
+GRANT UPDATE (os_version, security_patch, battery_cycle_count, charging) ON public.device TO cendoryx_app;
 GRANT UPDATE (policy_version_seen) ON public.device TO cendoryx_app;
 -- Enrollment nonces (migration 0014, ADR 0032 §2): the agent creates and consumes them
 -- under the same narrow hash policies as the token itself.

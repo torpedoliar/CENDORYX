@@ -26,6 +26,9 @@ type Heartbeat struct {
 	OsVersion         *string
 	SecurityPatch     *string
 	BatteryCycleCount *int
+	// Charging is the plug state the battery alert depends on (roadmap Fase 1): a docked
+	// device at 10% is not an emergency. Nil = not reported; the alert stays silent.
+	Charging *bool
 	// PolicyVersionSeen is the latest published revision the agent fetched and retained. This is NOT proof of enforcement (ADR 0038).
 	PolicyVersionSeen *uint64
 	// AppliedPolicyVersion, PolicyApplyState and PolicyApplyDetail are the enforcement
@@ -103,13 +106,14 @@ func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb 
 			       os_version = COALESCE(NULLIF($6, ''), os_version),
 			       security_patch = COALESCE(NULLIF($7, ''), security_patch),
 			       battery_cycle_count = COALESCE($8, battery_cycle_count),
-			       policy_version_seen = COALESCE($9, policy_version_seen),
-			       applied_policy_version = COALESCE($10, applied_policy_version),
-			       policy_apply_state = COALESCE($11, policy_apply_state),
-			       policy_apply_detail = COALESCE($12::jsonb, policy_apply_detail)
+			       charging = COALESCE($9, charging),
+			       policy_version_seen = COALESCE($10, policy_version_seen),
+			       applied_policy_version = COALESCE($11, applied_policy_version),
+			       policy_apply_state = COALESCE($12, policy_apply_state),
+			       policy_apply_detail = COALESCE($13::jsonb, policy_apply_detail)
 			 WHERE id = $1`,
 			ids.Normalize(deviceID), now, hb.BatteryPercent, hb.StorageFreeBytes, hb.AgentVersion,
-			hb.OsVersion, hb.SecurityPatch, hb.BatteryCycleCount, hb.PolicyVersionSeen,
+			hb.OsVersion, hb.SecurityPatch, hb.BatteryCycleCount, hb.Charging, hb.PolicyVersionSeen,
 			hb.AppliedPolicyVersion, hb.PolicyApplyState, hb.PolicyApplyDetail)
 		if err != nil {
 			return fmt.Errorf("record heartbeat: %w", err)

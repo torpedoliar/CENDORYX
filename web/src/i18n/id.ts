@@ -250,7 +250,10 @@ export const id: Shape<typeof en> = {
       "v_unapprovedApp": "Aplikasi tidak diizinkan terpasang",
       "v_usbDebug": "USB debugging aktif",
       "operator.unknown": "Operator tak dikenal saat check-in",
-      "shift.not_shared_mode": "Check In di perangkat non-shared"
+      "shift.not_shared_mode": "Check In di perangkat non-shared",
+      "device.offline": "Perangkat offline",
+      "device.battery_low": "Baterai lemah",
+      "device.storage_low": "Penyimpanan tinggal sedikit"
     }
   },
   "reports": {

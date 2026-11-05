@@ -247,7 +247,10 @@ export const en = {
       "v_unapprovedApp": "Unapproved app installed",
       "v_usbDebug": "USB debugging enabled",
       "operator.unknown": "Unknown operator at check-in",
-      "shift.not_shared_mode": "Check In on a non-shared device"
+      "shift.not_shared_mode": "Check In on a non-shared device",
+      "device.offline": "Device offline",
+      "device.battery_low": "Battery low",
+      "device.storage_low": "Storage low"
     }
   },
   "reports": {
