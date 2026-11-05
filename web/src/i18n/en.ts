@@ -4,6 +4,23 @@ export const en = {
     "subtitle": "Company identity, access preview, notifications and license configuration",
     "localOnly": "Local preview only",
     "localDetail": "Changes stay in this page until you leave or refresh. No service, device or recipient is contacted.",
+    "license": {
+      "title": "License (live)",
+      "state": {
+        "valid": "Valid",
+        "grace": "Grace period",
+        "expired": "Expired — read-only",
+        "unlicensed": "Unlicensed",
+        "none": "Not configured"
+      },
+      "seats": "Seats (used/total)",
+      "edition": "Edition",
+      "term": "Term",
+      "expires": "Expires",
+      "maintenance": "Maintenance until",
+      "none": "—",
+      "unavailable": "License state could not be read from the API."
+    },
     "companyTitle": "Company & tenant",
     "companyHint": "Sample identity; this does not update the rest of the app.",
     "company": "Company name",

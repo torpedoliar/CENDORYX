@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/attestation"
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
 	"github.com/cendoryx/cendoryx/server/internal/store"
@@ -80,6 +82,11 @@ type Options struct {
 	// DeviceIssuer signs mTLS client certificates when an enrollment arrives with a CSR
 	// (ADR 0032 §3). Nil until a Device Issuing CA is configured.
 	DeviceIssuer *pki.Issuer
+	// Licensing (ADR 0008, roadmap Fase 3): License reads the tenant's activated license
+	// and LicenseKey is the embedded-authority public key. A nil key means licensing is
+	// not configured — dev mode allows everything and the UI says "unlicensed" honestly.
+	License    store.LicenseStore
+	LicenseKey ed25519.PublicKey
 	// RequireAgentCert makes every device endpoint (enrollment stays token-based) refuse a
 	// bearer credential: mTLS is the identity and the bearer path is retired.
 	RequireAgentCert bool
@@ -219,6 +226,7 @@ func New(opts Options) http.Handler {
 		registerAuthRoutes,
 		registerAlertRoutes,
 		registerAuditRoutes,
+		registerLicenseRoutes,
 		registerTaxonomyRoutes,
 		registerDeviceRoutes,
 		registerCustodyRoutes,
@@ -267,9 +275,58 @@ func requireSession(opts Options, next func(http.ResponseWriter, *http.Request, 
 			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "session lookup failed"})
 			return
 		}
+		// License read-only mode (ADR 0008, roadmap Fase 3): with a configured license key and
+		// an expired lease (grace consumed), the dashboard may read but not mutate. Agents are
+		// untouched — policy keeps enforcing on the device — and /v1/auth/* stays available so
+		// the admin can always sign out.
+		r = r.WithContext(context.WithValue(r.Context(), sessionKey{}, sess))
+		if opts.licenseWriteBlocked(r) {
+			writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "license expired — the dashboard is in read-only mode"})
+			return
+		}
 		next(w, r, sess)
 	})
 }
+
+// licenseWriteBlocked reports whether this admin request is a mutation that the tenant's
+// expired license forbids. Nil store/key means licensing is not configured (dev mode).
+func (o Options) licenseWriteBlocked(r *http.Request) bool {
+	if o.License == nil || o.LicenseKey == nil {
+		return false
+	}
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return false
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/auth/") {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	rec, err := o.License.GetLicense(ctx, o.authTenantID(r))
+	if err != nil || rec == nil {
+		return false // read failure or unlicensed tenant never locks a dashboard out
+	}
+	var lp license.Payload
+	if json.Unmarshal(rec.Payload, &lp) != nil {
+		return false
+	}
+	return lp.Evaluate(time.Now(), true) == license.StateExpired
+}
+
+// authTenantID returns the session tenant stashed by the auth middleware; the license
+// gate runs after requireSession resolved it.
+func (o Options) authTenantID(r *http.Request) string {
+	if s := r.Context().Value(sessionKey{}); s != nil {
+		if sess, ok := s.(store.Session); ok {
+			return sess.TenantID
+		}
+	}
+	return ""
+}
+
+// sessionKey carries the authenticated session through the request context.
+type sessionKey struct{}
 
 // secureCookie marks the cookie Secure when the connection is TLS, or when a reverse
 // proxy terminated TLS. The proxy must set X-Forwarded-Proto and strip client-supplied

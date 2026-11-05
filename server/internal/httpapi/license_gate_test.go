@@ -1,0 +1,110 @@
+package httpapi
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/license"
+	"github.com/cendoryx/cendoryx/server/internal/store"
+)
+
+type fakeLicenseStore struct {
+	rec *store.LicenseRecord
+}
+
+func (f *fakeLicenseStore) GetLicense(context.Context, string) (*store.LicenseRecord, error) {
+	return f.rec, nil
+}
+
+func (f *fakeLicenseStore) CountTenantDevices(context.Context, string) (int, error) { return 0, nil }
+
+func (f *fakeLicenseStore) LicenseState(context.Context, string) (store.LicenseState, error) {
+	return store.LicenseState{Record: f.rec}, nil
+}
+
+func licensePayload(t *testing.T, expiresAt *time.Time) store.LicenseRecord {
+	t.Helper()
+	lp := license.Payload{
+		InstanceID: "0f0e0d0c-1111-4222-8333-444455556666", Seats: 5, Edition: "professional",
+		Term: "annual", IssuedAt: time.Now().UTC(), ExpiresAt: expiresAt,
+	}
+	payload, err := json.Marshal(lp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store.LicenseRecord{TenantID: "00000000-0000-0000-0000-000000000011", Payload: payload, Seats: 5, Edition: "professional", Term: "annual"}
+}
+
+func TestLicenseWriteBlockedOnlyWhenExpiredAndConfigured(t *testing.T) {
+	key := ed25519.PublicKey{}
+	if _, k, err := ed25519.GenerateKey(rand.Reader); err != nil {
+		t.Fatal(err)
+	} else {
+		key = k.Public().(ed25519.PublicKey)
+	}
+	post := httptest.NewRequest("POST", "/v1/policies/p/draft", nil)
+	get := httptest.NewRequest("GET", "/v1/devices", nil)
+
+	t.Run("no license configured never blocks", func(t *testing.T) {
+		opts := Options{License: &fakeLicenseStore{}}
+		if opts.licenseWriteBlocked(post) {
+			t.Fatal("dev mode must not block writes")
+		}
+	})
+
+	t.Run("valid and grace licenses allow writes", func(t *testing.T) {
+		valid := licensePayload(t, ptrLicenseTime(time.Now().UTC().Add(24*time.Hour)))
+		grace := licensePayload(t, ptrLicenseTime(time.Now().UTC().Add(-time.Hour)))
+		for name, rec := range map[string]*store.LicenseRecord{"valid": &valid, "grace": &grace} {
+			opts := Options{License: &fakeLicenseStore{rec: rec}, LicenseKey: key}
+			if opts.licenseWriteBlocked(post) {
+				t.Fatalf("%s license blocked a write", name)
+			}
+		}
+	})
+
+	t.Run("an expired license blocks mutations but never reads or auth", func(t *testing.T) {
+		expired := licensePayload(t, ptrLicenseTime(time.Now().UTC().Add(-license.GracePeriod-time.Hour)))
+		opts := Options{License: &fakeLicenseStore{rec: &expired}, LicenseKey: key}
+		if !opts.licenseWriteBlocked(post) {
+			t.Fatal("expired license let a write through")
+		}
+		if opts.licenseWriteBlocked(get) {
+			t.Fatal("expired license blocked a read")
+		}
+		if opts.licenseWriteBlocked(httptest.NewRequest("POST", "/v1/auth/logout", nil)) {
+			t.Fatal("expired license blocked sign-out — that is a lock-in back door")
+		}
+	})
+
+	t.Run("a read failure or unlicensed tenant never locks out", func(t *testing.T) {
+		opts := Options{License: &fakeLicenseStore{}, LicenseKey: key}
+		if opts.licenseWriteBlocked(post) {
+			t.Fatal("unlicensed tenant blocked")
+		}
+		broken := Options{License: brokenLicenseStore{}, LicenseKey: key}
+		if broken.licenseWriteBlocked(post) {
+			t.Fatal("storage failure locked a dashboard out")
+		}
+	})
+}
+
+type brokenLicenseStore struct{}
+
+func (brokenLicenseStore) GetLicense(context.Context, string) (*store.LicenseRecord, error) {
+	return nil, errors.New("db down")
+}
+func (brokenLicenseStore) CountTenantDevices(context.Context, string) (int, error) {
+	return 0, nil
+}
+func (brokenLicenseStore) LicenseState(context.Context, string) (store.LicenseState, error) {
+	return store.LicenseState{}, errors.New("db down")
+}
+
+func ptrLicenseTime(t time.Time) *time.Time { return &t }

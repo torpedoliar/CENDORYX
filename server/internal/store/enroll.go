@@ -130,6 +130,27 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 	}
 	actor := AuditActor{Kind: "agent", Identifier: "device:" + req.DeviceKey}
 
+	// Seat enforcement (roadmap Fase 3, ADR 0008): a tenant with an activated license may
+	// enroll up to its seat count. No license row means licensing is not in force for this
+	// tenant (dev, or a SaaS tenant awaiting activation) and nothing is refused — the
+	// dashboard shows the unlicensed state honestly rather than blocking pilots.
+	var seats int
+	err = tx.QueryRow(ctx, "SELECT seats FROM license WHERE tenant_id = $1::uuid", tok.TenantID).Scan(&seats)
+	switch {
+	case err == nil:
+		var used int
+		if err := tx.QueryRow(ctx, "SELECT count(*) FROM device WHERE tenant_id = $1::uuid", tok.TenantID).Scan(&used); err != nil {
+			return EnrolledDevice{}, fmt.Errorf("count seats: %w", err)
+		}
+		if used >= seats {
+			return EnrolledDevice{}, ErrSeatLimitReached
+		}
+	case errors.Is(err, pgx.ErrNoRows):
+		// unlicensed: allowed
+	default:
+		return EnrolledDevice{}, fmt.Errorf("read license: %w", err)
+	}
+
 	var existingID, existingToken string
 	err = tx.QueryRow(ctx, "SELECT id::text, COALESCE(enrolled_via_token_id::text, '') FROM device WHERE device_key = $1", req.DeviceKey).Scan(&existingID, &existingToken)
 	switch {

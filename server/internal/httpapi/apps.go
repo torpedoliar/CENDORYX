@@ -109,6 +109,9 @@ func handleListApps(w http.ResponseWriter, r *http.Request, opts Options, tenant
 // is renamed into place and recorded. The declared size is never trusted; the copy is
 // capped at MaxAPKBytes.
 func handleUploadApp(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
+	if !editionGate(opts, w, r, s, "app_catalog") {
+		return
+	}
 	if opts.APKDir == "" {
 		writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "not_implemented", Reason: "app catalog storage is not configured"})
 		return

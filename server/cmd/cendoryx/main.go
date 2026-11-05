@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -168,6 +170,18 @@ func main() {
 			opts.Expiry = reader
 			opts.Apps = reader
 			opts.APKDir = cfg.APKDir
+			// Licensing (ADR 0008): the authority's public key enables enforcement — seat
+			// limits at enrollment, edition gates and the expired-grace read-only mode.
+			// Without it the server runs unlicensed (dev mode) and says so on the dashboard.
+			if cfg.LicensePublicKey != "" {
+				raw, err := base64.StdEncoding.DecodeString(cfg.LicensePublicKey)
+				if err != nil || len(raw) != ed25519.PublicKeySize {
+					slog.Error("invalid license public key")
+					os.Exit(2)
+				}
+				opts.LicenseKey = ed25519.PublicKey(raw)
+				opts.License = reader
+			}
 			// The doorbell hub (ADR 0031) listens for NOTIFY and wakes held long-polls; a
 			// degraded start only means the hold falls through to its timeout, never wrong
 			// data, because the cursor — not the note — decides what the agent does.

@@ -53,6 +53,20 @@ func main() {
 		setPassword(ctx, db, arg(2))
 	case "reset-totp":
 		resetTOTP(ctx, db, arg(2))
+	case "license":
+		if len(os.Args) < 3 {
+			usage()
+		}
+		switch os.Args[2] {
+		case "keygen":
+			licenseKeygen(os.Args[3:])
+		case "issue":
+			licenseIssue(os.Args[3:])
+		case "activate":
+			licenseActivate(ctx, db, os.Args[3:])
+		default:
+			usage()
+		}
 	default:
 		usage()
 	}
@@ -72,6 +86,7 @@ func usage() {
 		"  cendoryx-admin unlock <email>",
 		"  CENDORYX_ADMIN_PASSWORD=... cendoryx-admin set-password <email>",
 		"  cendoryx-admin reset-totp <email>",
+		"  cendoryx-admin license keygen|issue|activate  (ADR 0008)",
 		"",
 		"Every command except 'list' and 'unlock' revokes the admin's live sessions.",
 	}, "\n"))

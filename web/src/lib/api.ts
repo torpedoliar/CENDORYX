@@ -817,3 +817,27 @@ export async function fetchOverview(
   if (typeof body.devices_total !== "number") throw new Error("Malformed response")
   return body
 }
+
+/** License state for the dashboard card (roadmap Fase 3, ADR 0008). Read-only: activation is the CLI's job. */
+export type ApiLicense = {
+  configured: boolean
+  state: "valid" | "grace" | "expired" | "unlicensed" | "none" | string
+  instance_id?: string
+  edition?: string
+  term?: string
+  seats?: number
+  devices_used: number
+  expires_at?: string
+  maintenance_until?: string
+}
+
+export async function fetchLicense(
+  base: string,
+  opts: { signal?: AbortSignal; credentials?: RequestCredentials } = {},
+): Promise<ApiLicense> {
+  const res = await fetchWithDeadline(base + "/v1/license", opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as ApiLicense
+  if (typeof body.state !== "string") throw new Error("Malformed response")
+  return body
+}

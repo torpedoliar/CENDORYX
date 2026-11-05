@@ -7,6 +7,23 @@ export const id: Shape<typeof en> = {
     "subtitle": "Identitas perusahaan, pratinjau akses, notifikasi, dan konfigurasi lisensi",
     "localOnly": "Pratinjau lokal saja",
     "localDetail": "Perubahan hanya ada di halaman ini sampai Anda keluar atau memuat ulang. Tidak ada layanan, perangkat, atau penerima yang dihubungi.",
+    "license": {
+      "title": "Lisensi (live)",
+      "state": {
+        "valid": "Berlaku",
+        "grace": "Masa tenggang",
+        "expired": "Kedaluwarsa — hanya baca",
+        "unlicensed": "Tanpa lisensi",
+        "none": "Belum diatur"
+      },
+      "seats": "Seat (terpakai/total)",
+      "edition": "Edisi",
+      "term": "Jangka",
+      "expires": "Berakhir",
+      "maintenance": "Pemeliharaan sampai",
+      "none": "—",
+      "unavailable": "Status lisensi gagal dibaca dari API."
+    },
     "companyTitle": "Perusahaan & tenant",
     "companyHint": "Identitas contoh; tidak mengubah bagian lain aplikasi.",
     "company": "Nama perusahaan",

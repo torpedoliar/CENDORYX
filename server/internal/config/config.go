@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/ed25519"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net"
@@ -78,6 +80,10 @@ type Config struct {
 	SMTPUser            string
 	SMTPPass            string
 	TelegramBotToken    string
+
+	// Licensing (ADR 0008, roadmap Fase 3): base64 Ed25519 public key of the central
+	// license authority. Empty = licensing off (dev mode); set = enforcement is live.
+	LicensePublicKey string
 }
 
 func Load() (Config, error) {
@@ -187,6 +193,13 @@ func Load() (Config, error) {
 	}
 	if c.AlertTelegramChatID != "" && c.TelegramBotToken == "" {
 		return Config{}, errors.New("CENDORYX_ALERT_TELEGRAM_CHAT_ID requires CENDORYX_TELEGRAM_BOT_TOKEN")
+	}
+	c.LicensePublicKey = strings.TrimSpace(os.Getenv("CENDORYX_LICENSE_PUBLIC_KEY"))
+	if c.LicensePublicKey != "" {
+		raw, err := base64.StdEncoding.DecodeString(c.LicensePublicKey)
+		if err != nil || len(raw) != ed25519.PublicKeySize {
+			return Config{}, errors.New("CENDORYX_LICENSE_PUBLIC_KEY must be base64 ed25519 (32 bytes)")
+		}
 	}
 
 	maxAttempts, err := envInt("CENDORYX_LOGIN_MAX_ATTEMPTS", c.LoginMaxAttempts, 1, 20)

@@ -20,6 +20,10 @@ var ErrInvalidFilter = errors.New("filter is malformed")
 // session outlived its tenant rather than that the caller asked for someone else's.
 var ErrTenantNotFound = errors.New("tenant not found")
 
+// ErrSeatLimitReached is returned by enrollment when the tenant's activated license has
+// no seat left (ADR 0008). The HTTP layer answers 403 naming the limit.
+var ErrSeatLimitReached = errors.New("seat limit reached")
+
 // ErrAlertNotFound and ErrAlertResolved describe acknowledge outcomes. The resolution is
 // deliberately an error: acknowledging a resolved alert would be a silent second write.
 var ErrAlertNotFound = errors.New("alert not found")

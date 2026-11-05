@@ -5,6 +5,7 @@ import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { FormRow, inputCls } from '../../components/Modal'
 import { tenant } from '../../mock/data'
+import { LicenseCard } from './LicenseCard'
 
 type Role = 'owner' | 'admin' | 'operatorManager' | 'helpdesk' | 'viewer'
 type Deployment = 'cloud' | 'onPrem'
@@ -72,6 +73,7 @@ export function SettingsPage() {
 
   return <div className="pb-10">
     <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
+    <LicenseCard />
     <form onSubmit={save} className="mx-auto max-w-[1180px] space-y-5 px-6">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">
         <span className="font-medium">{t('settings.localOnly')}</span>
