@@ -42,11 +42,9 @@ type usageReportResponse struct {
 // handleCustodyUsage answers one [from, to] daily aggregate. Dates are plain YYYY-MM-DD
 // (UTC days, see store.CustodyUsage); the range is inclusive and capped at 366 days.
 func handleCustodyUsage(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
-	reader, ok := opts.Devices.(store.UsageReader)
-	if !ok {
-		writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "not_implemented", Reason: "usage report is unavailable"})
-		return
-	}
+	// The route is only registered for stores implementing UsageReader; the narrowing
+	// assertion cannot fail here (same rule as the custody handler).
+	reader := opts.Devices.(store.UsageReader)
 	q := r.URL.Query()
 	from, err := time.Parse(time.DateOnly, q.Get("from"))
 	if err != nil {

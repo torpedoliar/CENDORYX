@@ -62,11 +62,9 @@ func toOperatorDTO(o store.Operator) operatorDTO {
 }
 
 func handleListOperators(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
-	store_, ok := opts.Devices.(store.OperatorReader)
-	if !ok {
-		writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "not_implemented", Reason: "operator read is unavailable"})
-		return
-	}
+	// The route is only registered for OperatorStore (which embeds OperatorReader); the
+	// narrowing assertion cannot fail here.
+	store_ := opts.Devices.(store.OperatorReader)
 	pageSize, err := parsePageSize(r.URL.Query().Get("page_size"))
 	if err != nil {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: err.Error()})
@@ -102,11 +100,7 @@ type operatorInput struct {
 }
 
 func handleCreateOperator(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
-	store_, ok := opts.Devices.(store.OperatorStore)
-	if !ok {
-		writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "not_implemented", Reason: "operator write is unavailable"})
-		return
-	}
+	store_ := opts.Devices.(store.OperatorStore)
 	var in operatorInput
 	dec := json.NewDecoder(io.LimitReader(r.Body, 4<<10))
 	dec.DisallowUnknownFields()
@@ -130,11 +124,7 @@ func handleCreateOperator(w http.ResponseWriter, r *http.Request, opts Options, 
 }
 
 func handleUpdateOperator(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
-	store_, ok := opts.Devices.(store.OperatorStore)
-	if !ok {
-		writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "not_implemented", Reason: "operator write is unavailable"})
-		return
-	}
+	store_ := opts.Devices.(store.OperatorStore)
 	var in struct {
 		Name              *string `json:"name"`
 		Department        *string `json:"department"`
@@ -171,11 +161,7 @@ func handleUpdateOperator(w http.ResponseWriter, r *http.Request, opts Options, 
 }
 
 func handleDeleteOperator(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
-	store_, ok := opts.Devices.(store.OperatorStore)
-	if !ok {
-		writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "not_implemented", Reason: "operator write is unavailable"})
-		return
-	}
+	store_ := opts.Devices.(store.OperatorStore)
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	if err := store_.DeleteOperator(ctx, s.TenantID, r.PathValue("id"), sessionActor(s), opts.Now()); err != nil {
