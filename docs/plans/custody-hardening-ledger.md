@@ -436,7 +436,11 @@ Audit implementasi Turn 19–21 menemukan dan memperbaiki:
    `deploy/.env.example` mendokumentasikannya. `docker compose config` valid.
 6. **Tes agent**: `ApkDownloadTest` — hash cocok diterima, mismatch menghapus berkas dan
    menolak, stream melebihi batas gagal sebagai Retryable.
-7. **Web**: tipe command `install_app` diterjemahkan EN/ID (paritas 1369).
+7. **Web**: tipe command `install_app` diterjemahkan EN/ID (paritas 1369); tombol Install
+   kini digating `devices.command` (viewer tidak ditawari aksi yang akan ditolak server).
+8. **Docs bootstrap**: daftar migrasi manual di server/README berhenti di 0014 (database
+   dev baru dari README akan kehilangan 0015–0025). Diganti loop berurutan dengan
+   `ON_ERROR_STOP`, sama seperti `dev/init-test-db.ps1`.
 
 Verifikasi: server 10 paket + integrasi OK, web typecheck/build/paritas OK, Android
 test/assemble/lint OK, `docker compose config` OK.

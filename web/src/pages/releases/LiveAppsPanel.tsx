@@ -3,7 +3,7 @@ import { UploadCloud } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import { dispatchDeviceCommand, listApkReleases, resolveApiBase, uploadApk, type ApiAppRelease } from '../../lib/api'
-import { DEVICES_MANAGE_ROLES } from '../../lib/roles'
+import { DEVICES_COMMAND_ROLES, DEVICES_MANAGE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
 
@@ -22,6 +22,9 @@ export function LiveAppsPanel() {
   const base = useMemo(resolveApiBase, [])
   const signedIn = mode === 'api' && admin != null
   const canUpload = signedIn && admin != null && DEVICES_MANAGE_ROLES.has(admin.role)
+  // Dispatch (install) is devices.command, not devices.read: a viewer must not be offered
+  // a button the server would refuse.
+  const canCommand = signedIn && admin != null && DEVICES_COMMAND_ROLES.has(admin.role)
   const [releases, setReleases] = useState<ApiAppRelease[] | null>(null)
   const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
@@ -121,7 +124,7 @@ export function LiveAppsPanel() {
                     <td className="py-1.5 pr-4 font-mono text-[12px]">{r.version_name || '—'} ({r.version_code})</td>
                     <td className="py-1.5 pr-4 font-mono text-[12px]">{sizeLabel(r.size_bytes)}</td>
                     <td className="py-1.5 text-right">
-                      <Button size="sm" disabled={busy} onClick={() => void install(r)}>{t('apps.live.install')}</Button>
+                      <Button size="sm" disabled={busy || !canCommand} onClick={() => void install(r)}>{t('apps.live.install')}</Button>
                     </td>
                   </tr>
                 ))}
