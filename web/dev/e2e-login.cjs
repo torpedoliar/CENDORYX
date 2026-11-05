@@ -47,15 +47,20 @@ const check = (label, actual, expected) => {
 
   await page.goto(`${dashboard}/?api=${api}#/devices`, { waitUntil: 'domcontentloaded' });
   await signInForm('000000');
-  await page.waitForTimeout(1500);
+  // Every wait here is a bounded waitFor on the state being asserted: a fixed sleep plus
+  // count() raced the API under CI load (observed once as a one-off failure), the same
+  // class as the command-list flake.
+  await page.getByText('Email, password, or code is wrong.', { exact: true }).first().waitFor({ timeout: 15000 });
   check('wrong code refused', await page.getByText('Email, password, or code is wrong.', { exact: true }).count(), 1);
   check('still on the sign-in page', await page.getByText('Sign in to Cendoryx', { exact: false }).count() >= 1, true);
 
   await page.getByLabel('Authenticator code').fill(code);
   await page.getByRole('button', { name: 'Verify code' }).click();
-  await page.waitForTimeout(2500);
+  await page.getByText('Devices', { exact: true }).first().waitFor({ timeout: 15000 });
   check('signed in', await page.getByText('Devices', { exact: true }).count() >= 1, true);
+  await page.locator('table tbody tr').first().waitFor({ timeout: 15000 });
   check('live rows', await page.locator('table tbody tr').count(), 5);
+  await page.getByText('Authenticated', { exact: true }).first().waitFor({ timeout: 15000 });
   check('session mode badge', await page.getByText('Authenticated', { exact: true }).count(), 1);
   check('tenant comes from the session', await page.getByText('Tenant from session', { exact: true }).count(), 1);
   check('seat meter hidden in session mode', await page.getByText('Seats', { exact: true }).count(), 0);
@@ -64,14 +69,14 @@ const check = (label, actual, expected) => {
   check('group name resolved', await page.getByText('Warehouse Scanners', { exact: true }).count() >= 1, true);
 
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(2000);
+  await page.locator('table tbody tr').first().waitFor({ timeout: 15000 });
   check('session survives a reload', await page.locator('table tbody tr').count(), 5);
 
   await page.getByRole('button', { name: 'Sign out' }).click();
-  await page.waitForTimeout(1500);
+  await page.getByText('Sign in to Cendoryx', { exact: false }).first().waitFor({ timeout: 15000 });
   check('sign out returns to the sign-in page', await page.getByText('Sign in to Cendoryx', { exact: false }).count() >= 1, true);
   await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(1500);
+  await page.getByText('Sign in to Cendoryx', { exact: false }).first().waitFor({ timeout: 15000 });
   check('session stays revoked after reload', await page.getByText('Sign in to Cendoryx', { exact: false }).count() >= 1, true);
 
   check('no page errors', pageErrors.length, 0);

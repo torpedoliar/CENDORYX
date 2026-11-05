@@ -222,7 +222,8 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 
 ### Turn 11 — Live panel: 6s + gating (Task 11, Wave 3)
 
-- Audit turn 10: CI `41877133406` hijau (dikonfirmasi). Temuan baru: panel live lama
+- Audit turn 10: CI `41877133406` ("hijau" pada catatan awal — KOREKSI Turn 18: ternyata
+  FAILED di web-e2e, lihat bagian Verifikasi). Temuan baru: panel live lama
   melakukan fetch sebelum gate (effect tanpa kondisi) dan fetch tanpa deadline — keduanya
   diperbaiki di task ini.
 - Perubahan: `fetchCustodySessions` memakai deadline 6 dtk yang digabung dengan signal
@@ -310,13 +311,39 @@ Dibuat dari HEAD `9ac9503` (2026-11-04). Format laporan per turn ada di bagian b
 - Verifikasi: gofmt/vet hijau, 9 paket ok, integration ok, web typecheck+build ok.
 - Status: **selesai**. Commit: `3b64f1c` feat(operators); ledger `c4de414`; CI run `41915037512` success.
 
-## Status akhir (2026-11-05) — diperbarui Turn 17
+### Turn 18 — Verifikasi pekerjaan (permintaan pengguna)
+
+Hasil verifikasi independen di HEAD `14d2535`:
+
+1. **Artefak per task**: 16/16 task diverifikasi ADA di kode HEAD (grep terarah per task:
+   redaksi+keputusan, fail-hard, watermark, migrasi 0022/0023, grant, sweep, lifecycle,
+   monoton, device_mode, gating panel, site tz, dedup alert, perbaikan kecil, test
+   hardening, operator CRUD, usage report) — semua PASS.
+2. **Perilaku (baterai segar di HEAD)**: gofmt kosong, vet bersih, 9 paket Go test ok,
+   integration PG store+httpapi ok (13 tes kunci custody PASS verbose), web
+   typecheck+build ok, Android testDebugUnitTest/assembleDebug/lintDebug exit 0.
+3. **CI**: 17 run ID tercatat diverifikasi lewat `gh run view`; 15 success, dan 2 failure
+   yang keduanya **flake web-e2e**, bukan regresi produk:
+   - `41878147575` (head `97eb217`): asersi command-list balapan refetch → diperbaiki
+     `8eb3c3c` (waitFor).
+   - `41877133406` (head `ea728dd`, Turn 10): login harness — asersi `count()` setelah
+     `waitForTimeout` tetap balapan respons API di CI sibuk. **Catatan ledger Turn 11 yang
+     menyebut run ini hijau adalah KELIRU — diverifikasi dan dikoreksi di turn ini.**
+     Diperbaiki di turn ini: semua asersi pasca-login `e2e-login.cjs` memakai `waitFor`
+     bounded (bukan sleep + count), sama kelasnya dengan flake Turn 12.
+4. **Tidak ada klaim lain yang tidak akurat** ditemukan; commit map ↔ ledger cocok.
+
+Perbaikan turn ini (test-only): `web/dev/e2e-login.cjs` 5 asersi async → waitFor bounded.
+
+## Status akhir (2026-11-05) — diperbarui Turn 18
 
 - **Semua Wave 1–3 selesai** (task 1–15) dan **Wave 4 task 16B selesai** (usage report + CSV;
   16A tidak diambil — aturan maksimal dua, satu cukup untuk kriteria berhenti).
 - CI: run `41882238089` (head `174f6f4`) **success**; run `41915037512` (head `c4de414`,
-  mencakup 16A) **success**. Baterai lokal di HEAD hijau penuh (server+integration,
-  Android, web).
+  mencakup 16A) **success**; `41915564483` (head `14d2535`) **success**. Baterai lokal di
+  HEAD hijau penuh (server+integration, Android, web).
+- Verifikasi Turn 18 menemukan 1 klaim ledger keliru (Turn 10) — dikoreksi; kelas flake
+  web-e2e kedua (login harness) diperbaiki di turn ini; run baru menunggu konfirmasi.
 - Verifikasi lokal terakhir di HEAD: gofmt/vet bersih, 9 paket Go test ok, integration
   store+httpapi ok, Android testDebugUnitTest/assembleDebug/lintDebug exit 0, web
   typecheck+build ok.
