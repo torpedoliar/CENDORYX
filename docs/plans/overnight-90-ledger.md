@@ -1,0 +1,219 @@
+# Overnight Goal Ledger — menuju 90% global
+
+Disusun 2026-11-05 untuk satu run goal tanpa pengawasan. File ini adalah **sumber kebenaran**
+run tersebut: scoreboard, urutan task, aturan keselamatan, protokol per turn, dan log turn.
+Rencana konteks: [pilot-enforcement-license-plan.md](pilot-enforcement-license-plan.md).
+
+> **Ekspektasi jujur.** 90% dari visi penuh dalam satu malam tidak realistis: agent Windows,
+> remote view, dan billing masing-masing proyek berminggu-minggu. Run ini mengurutkan task
+> menurut **poin per usaha**, jadi setiap jam menaikkan skor sebanyak mungkin, dan ledger
+> melaporkan skor *nyata* berbasis bukti. Perkiraan pendaratan realistis: **65–75%**. Run
+> TIDAK BOLEH menaikkan skor tanpa bukti demi mendekati 90%.
+
+## 1. Scoreboard (40 kapabilitas, bobot sama)
+
+Nilai per baris: **0** = tidak ada / mock saja · **0,5** = server + tes ada, tetapi jalur
+ujung-ke-ujung (UI atau agent) belum · **1** = ujung-ke-ujung bekerja + tes + verifikasi
+(CI hijau; perangkat/emulator bila menyentuh agent). Skor = jumlah / 40.
+
+Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bukti
+(commit + nama tes / run harness / run CI).
+
+| # | Kapabilitas | Awal | Sekarang | Task | Bukti |
+|---|---|---|---|---|---|
+| 1 | Skema multi-tenant RLS | 1 | 1 | — | migrasi 0001+, tes isolasi |
+| 2 | Auth admin + 2FA + RBAC | 1 | 1 | — | ADR 0019/0020 |
+| 3 | Audit log append-only + baca | 1 | 1 | — | ADR 0025/0026 |
+| 4 | CI (5 job) | 1 | 1 | — | ci.yml |
+| 5 | Deploy compose produksi + backup | 1 | 1 | — | deploy/ |
+| 6 | CLI bootstrap tenant/partner | 0 | 0 | T6 | |
+| 7 | Hierarki Partner → Tenant (API + UI minimal) | 0 | 0 | T6 | |
+| 8 | Enrollment DO + attestation + mTLS | 1 | 1 | — | TC22 22 check |
+| 9 | Heartbeat + status online | 1 | 1 | — | |
+| 10 | Command lock/reboot/wipe/message | 1 | 1 | — | emulator 35 + wipe 11 |
+| 11 | Policy enforcement keamanan lengkap | 0,5 | 0,5 | T1 | 4 rule saja |
+| 12 | Kiosk single-app | 1 | 1 | — | TC22 LOCKED/NONE |
+| 13 | Kiosk multi-app + launcher | 0 | 0 | T2 | |
+| 14 | Inventaris perangkat lengkap | 0,5 | 0,5 | T3 | |
+| 15 | Inventaris aplikasi terpasang | 0,5 | 0,5 | T3 | migrasi 0020 |
+| 16 | App catalog + silent install | 1 | 1 | — | |
+| 17 | Update/uninstall app + kanal Pilot/Stable | 0 | 0 | T7 | |
+| 18 | Web filter (VpnService DNS) | 0 | 0 | T12 | |
+| 19 | Shift Mode + custody | 1 | 1 | — | ledger custody |
+| 20 | Laporan pemakaian + CSV | 1 | 1 | — | |
+| 21 | Alert Email + Telegram | 1 | 1 | — | |
+| 22 | Alert otomatis offline/baterai/storage | 0,5 | 0,5 | T4 | |
+| 23 | OEMConfig Zebra (managed config dari server) | 0 | 0 | T15 | |
+| 24 | Staging StageNow (profil + runbook terbukti) | 0 | 0 | T15 | |
+| 25 | Lokasi GPS + riwayat | 0 | 0 | T10 | |
+| 26 | Geofence + alert | 0 | 0 | T10 | |
+| 27 | Remote view/control | 0 | 0 | T17 | |
+| 28 | File push | 0 | 0 | T9 | |
+| 29 | Self-update agent | 0 | 0 | T8 | |
+| 30 | Lisensi: verifikasi Ed25519 + seat + gating edisi + read-only | 0 | 0 | T5 | |
+| 31 | Aktivasi lisensi offline (file) + online (Central) | 0 | 0 | T5, T11 | |
+| 32 | Central: registry instance + monitoring + otoritas lisensi | 0 | 0 | T11 | |
+| 33 | Billing / portal pelanggan | 0 | 0 | — | di luar run (butuh akun payment) |
+| 34 | Agent Windows: enroll + heartbeat | 0 | 0 | T16 | |
+| 35 | Agent Windows: command + inventaris | 0 | 0 | T16 | |
+| 36 | Installer MSI Windows | 0 | 0 | T16 | |
+| 37 | Layar dashboard tersisa live (settings, release channel, kiosk builder, chart report) | 0,5 | 0,5 | T13 | |
+| 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
+| 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
+| 40 | Retensi per kategori | 0,5 | 0,5 | T14 | event + notifikasi saja |
+| | **Total** | **17,5 (44%)** | **17,5 (44%)** | | |
+
+## 2. Urutan task
+
+Diurutkan menurut poin per usaha dan dependensi. Kerjakan berurutan. Task yang macet
+(lihat §4 aturan 9) dicatat sebagai blocker lalu dilewati — jangan menghabiskan malam di satu task.
+
+| T | Task | Baris | Definition of Done (selain baterai §5) |
+|---|---|---|---|
+| T1 | **Policy lengkap**: rule `usb`, `bluetooth`, `status_bar`, `developer_options`, `screen_capture`, `factory_reset`, `auto_time` di `internal/policyrules` + `AndroidPolicyApplier`; re-assert saat boot + tiap N heartbeat; editor rule terstruktur (form, bukan JSON) di panel Policies live | 11 | tiap rule: tes parser server + JVM; `applied` terbukti di emulator via `dumpsys`; rule versi-/OEM-dependent dilaporkan `unsupported` + alasan; ADR 0048 |
+| T2 | **Kiosk multi-app**: allowlist >1 paket + activity launcher grid (Clean Industrial) yang di-pin; paket tidak terpasang = `failed` | 13 | hold + pindah aplikasi terbukti di emulator; di TC22 hanya bila dipulihkan ke `NONE` di `finally` |
+| T3 | **Inventaris**: model/serial/OS/patch/storage/baterai (cycle count bila ada) + daftar aplikasi terpasang di heartbeat → API → detail perangkat | 14, 15 | tes HTTP + PG + JVM; data nyata dari emulator tampil di UI live |
+| T4 | **Alert otomatis**: offline (ambang per tenant), baterai rendah, storage rendah — sweeper server, dedup, masuk antrean notifikasi | 22 | tes PG lifecycle + dedup; UI alert menampilkan tipe baru EN/ID |
+| T5 | **Lisensi di server distribusi**: `internal/license` (Ed25519, public key tertanam, field ADR 0008), hitung seat, tolak enrollment melebihi seat, gating edisi, grace → read-only (mutasi 403, agent tetap jalan), aktivasi file offline, CLI dev `cendoryx-admin license issue` dengan kunci dev di path gitignored, kartu lisensi di dashboard | 30, 31(½) | tes unit (tanda tangan rusak/kedaluwarsa/instance salah) + HTTP (seat penuh 4xx, read-only 403); ADR 0049 |
+| T6 | **Bootstrap**: `cendoryx-admin tenant create` / `partner create` (teraudit), API partner → daftar tenant, layar minimal | 6, 7 | tes PG + CLI; runbook bootstrap |
+| T7 | **Kanal rilis**: Pilot/Stable per group, command `uninstall_app`, update = install versi lebih tinggi; UI Release channels live | 17 | tes server + JVM; install → update → uninstall terbukti di emulator |
+| T8 | **Self-update agent**: rilis paket `id.cendoryx.agent` lewat katalog + `agent_update_required` → agent memperbarui diri | 29 | terbukti di emulator (version_code naik, DO tetap) |
+| T9 | **File push**: unggah file → command `push_file` (hash SHA-256, path terbatas di storage app) | 28 | tes server + JVM; terbukti di emulator |
+| T10 | **Lokasi + geofence**: rule `location` (opt-in, ADR consent UU PDP), event lokasi via outbox, riwayat, geofence lingkaran per site → alert keluar area; peta riwayat di detail perangkat | 25, 26 | tes PG + JVM; lokasi emulator (`geo fix`) masuk & memicu alert |
+| T11 | **Central MVP**: binary baru `server/cmd/central` (atau `central/`), DB sendiri: registrasi instance, phone-home telemetri (seat, versi, status lisensi), penerbitan/perpanjangan/cabut lisensi bertanda tangan, aktivasi online, halaman web pemilik minimal; instance offline tetap pakai file (T5) | 31(½), 32 | tes unit + integrasi (instance daftar → telemetri → lisensi terbit → diverifikasi server distribusi); ADR 0050 |
+| T12 | **Web filter**: `VpnService` lokal penyaring DNS, rule `web_filter` allowlist/blocklist domain, layar WebFilter live | 18 | tes JVM parser/matcher; domain diblokir terbukti di emulator |
+| T13 | **Sisa layar mock → live**: Settings (alert channel, ambang offline), Kiosk builder → policy, chart Reports dari API | 37 | e2e web untuk minimal satu alur baru; label demo tetap pada mode demo |
+| T14 | **On-prem + retensi**: skrip install/upgrade (compose + migrate + health check + backup sebelum upgrade), retensi per kategori (ADR 0010) | 38, 40 | `docker compose config` valid; tes PG retensi; runbook upgrade diperbarui |
+| T15 | **OEMConfig/StageNow**: spike `setApplicationRestrictions` ke paket Zebra OEMConfig Powered by MX dari policy rule `oem_config`; dokumen profil StageNow | 23, 24(½) | hanya naik bila restriction terbukti terbaca di TC22 dan dipulihkan; StageNow tetap ½ sampai staging manual pemilik |
+| T16 | **Agent Windows MVP**: `agent-windows/` Go service — enroll (token), heartbeat, inventaris, command lock/reboot/message; MSI hanya bila WiX tersedia | 34, 35, 36 | tes unit Go + CI job; enroll+heartbeat terbukti dari host Windows ini ke API lokal |
+| T17 | **Remote view** (opsional, terakhir): tangkapan layar on-demand via command — bukan WebRTC | 27(½) | hanya bila semua di atas selesai/terblokir |
+
+Billing/portal pelanggan (baris 33) **tidak** dikerjakan: butuh akun penyedia pembayaran
+dan keputusan harga — keduanya milik pemilik.
+
+## 3. Asumsi produk yang dipakai (dari plan, bisa dibalik pemilik besok)
+
+- On-prem 100% offline: aktivasi file terikat Instance ID, tanpa telemetri live.
+- Central tahap pertama: surface operasional pemilik, bukan self-service pelanggan.
+- Bucket laporan tetap UTC (open-questions #14).
+- Keputusan baru yang terpaksa diambil saat run: pilih **default konservatif**, catat di
+  §7 "Keputusan saat run" + open-questions.md, jangan berhenti menunggu.
+
+## 4. Aturan keselamatan (WAJIB, berlaku setiap turn)
+
+1. **TC22 fisik (`25315524700876`) tidak boleh dibuat tak terjangkau.** Dilarang mengirim ke
+   TC22: `wipe`, factory reset, rule `developer_options`/`usb` yang mematikan USB debugging,
+   rule `password` yang memaksa kredensial layar kunci, `status_bar` atau kiosk tanpa
+   pemulihan di `finally`. Rule berisiko diuji di **emulator** saja. Setiap harness yang
+   menyentuh TC22 memulihkan policy ke versi tanpa restriksi di `finally` dan memverifikasi
+   `adb devices` masih melihat TC22 sesudahnya. Bila TC22 hilang dari `adb devices`:
+   berhenti menyentuh perangkat, catat P0 di ledger, lanjutkan task tanpa perangkat.
+2. **Wipe** hanya lewat `e2e-emulator-wipe.ps1` pada AVD terpisah (skrip menolak AVD utama).
+3. **Rahasia**: jangan pernah commit `keys/`, `.env*`, `*.pem`, `*.key`, `*.jks`, kunci
+   privat lisensi. Kunci lisensi dev dibuat di path yang di-gitignore; kunci produksi
+   **tidak** dibuat malam ini. Periksa `git status`/`git diff --cached --stat` sebelum commit.
+4. **Git**: satu commit per task/perbaikan (conventional commits, gaya repo). Push ke
+   `origin/main` diizinkan (praktik repo; CI adalah bukti). **Dilarang**: force push,
+   rewrite history, hapus branch/worktree, `git reset --hard` atas kerja yang belum di-commit.
+5. **Migrasi**: hanya file baru berurutan mulai `0026_*`; jangan ubah migrasi bernomor yang
+   sudah ada. Grant baru lewat `dev/app-role.sql` (least-privilege, REVOKE dulu).
+6. **ADR**: jangan ubah ADR yang diterima; buat ADR baru mulai `0048`. Daftarkan di
+   `docs/decisions/README.md`.
+7. **Layanan eksternal**: tidak ada SMTP/Telegram/payment sungguhan; pakai fake/relay uji.
+   Tidak mengubah konfigurasi jaringan/DNS host.
+8. **Kejujuran**: tidak ada fitur "jadi" tanpa jalur nyata. UI untuk kemampuan yang belum
+   ada tetap berlabel demo. README/PRODUCT "truth constraints" diperbarui bila status berubah.
+9. **Anti-macet**: bila satu task gagal mencapai DoD setelah **3 percobaan perbaikan**
+   atau ±90 menit, commit bagian yang hijau (bila ada dan aman), catat blocker + langkah
+   selanjutnya di §7, set status `terblokir`, lanjut ke task berikutnya.
+10. **CI merah** di push terakhir = P0 yang diperbaiki sebelum task baru. Flake dibuktikan
+    dengan run ulang + penjelasan, bukan diasumsikan.
+
+## 5. Baterai verifikasi
+
+Jalankan dari root repo. JDK 17 portabel: `%LOCALAPPDATA%\cendoryx-tools\jdk-17.0.20.1+1`.
+ADB: `%LOCALAPPDATA%\Android\Sdk\platform-tools\adb.exe`.
+
+| Lapisan | Perintah | Kapan |
+|---|---|---|
+| Server | `cd server && gofmt -l . && go vet ./... && go build ./... && go test ./... -count=1` + integrasi PostgreSQL dengan env yang sama seperti job `server` di `.github/workflows/ci.yml` (DB uji via `dev/init-test-db.ps1`) | setiap turn |
+| Web | `cd web && node dev/check-i18n.mjs && pnpm exec tsc --noEmit && pnpm build` | setiap turn yang menyentuh web |
+| Android | `cd agent-android && ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug` | setiap turn yang menyentuh agent |
+| Proto | `cd proto && buf lint && buf build` | bila proto berubah |
+| Emulator | `pwsh -File server/dev/e2e-emulator.ps1` (+ harness baru per task) | bila perilaku agent berubah |
+| TC22 | `pwsh -File server/dev/e2e-emulator-mtls.ps1 -Serial 25315524700876` | setelah T1, T2, T3 dan sebelum status akhir — patuhi §4.1 |
+| CI | `gh run list --limit 3` lalu `gh run view <id>` untuk push terakhir | awal setiap turn |
+
+## 6. Protokol per turn
+
+Setiap turn melakukan tiga fase **berurutan**, lalu mencatat:
+
+1. **Audit** (sebelum apa pun):
+   - Baca log turn sebelumnya; pastikan commit yang diklaim ada (`git show --stat`).
+   - Cek CI push terakhir (§5). Merah → P0.
+   - Jalankan baterai untuk lapisan yang disentuh turn sebelumnya.
+   - Cari celah di scope task sebelumnya: `501`, `TODO`, `not implemented`, `Soon`, data
+     sample di jalur live, tombol tanpa handler, i18n kunci hilang, tes yang hanya
+     "plausibel" (tanpa asersi eksak). Klasifikasikan P0–P3.
+   - Nilai ulang baris scoreboard yang terdampak dengan bukti.
+2. **Perbaikan**: tutup semua P0/P1 dan setiap bagian DoD task sebelumnya yang belum
+   terimplementasi. P2/P3 dicatat; diperbaiki bila murah.
+3. **Task berikutnya**: ambil task `pending` pertama di §2, implementasikan sampai DoD,
+   jalankan baterai, commit, push.
+4. **Catat** di §8: format di bawah. Perbarui scoreboard §1 dan status task §7.
+
+Format log turn:
+
+```
+### Turn N — <judul>
+- Audit: CI <run id> <status>; temuan: <P0..P3 atau "tidak ada">
+- Perbaikan: <apa> (<commit>)
+- Task: T<k> <status> — <ringkasan perubahan> (<commit>)
+- Bukti: <tes/harness/CI>
+- Skor: <sebelum> → <sesudah> (<baris yang berubah + alasan>)
+```
+
+**Kriteria berhenti** (cek di akhir setiap turn):
+- skor ≥ 36/40 (90%) dengan bukti, **atau**
+- setiap task T1–T17 berstatus `selesai` atau `terblokir`, **atau**
+- P0 yang tidak bisa diperbaiki tanpa manusia (mis. TC22 hilang + CI merah karena infra).
+
+Sebelum berhenti: satu **turn audit akhir** — baterai penuh, TC22 harness (bila terjangkau),
+CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemilik besok pagi".
+
+## 7. Status task & keputusan saat run
+
+| T | Status | Commit | Catatan |
+|---|---|---|---|
+| T1 | pending | | |
+| T2 | pending | | |
+| T3 | pending | | |
+| T4 | pending | | |
+| T5 | pending | | |
+| T6 | pending | | |
+| T7 | pending | | |
+| T8 | pending | | |
+| T9 | pending | | |
+| T10 | pending | | |
+| T11 | pending | | |
+| T12 | pending | | |
+| T13 | pending | | |
+| T14 | pending | | |
+| T15 | pending | | |
+| T16 | pending | | |
+| T17 | pending | | |
+
+Keputusan saat run:
+- (belum ada)
+
+Blocker:
+- (belum ada)
+
+## 8. Log turn
+
+### Turn 0 — Preflight (wajib sebelum T1)
+- `git status` bersih di `main`; commit kedua file plan ini.
+- `docker compose up -d` di `server/`; Postgres sehat; DB uji diinisialisasi.
+- `adb devices` menampilkan TC22 + `emulator-5554`.
+- Baterai penuh hijau sebagai baseline; CI head terakhir hijau.
+- Skor baseline: 17,5/40 (44%).
