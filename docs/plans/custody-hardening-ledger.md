@@ -410,7 +410,38 @@ Perbaikan turn ini (test-only): `web/dev/e2e-login.cjs` 5 asersi async → waitF
 - Verifikasi: server 9 paket + integrasi PG, Android test/assemble/lint, web typecheck+build,
   CI run `41991299671` (server) dan `41992331886` (agent) hijau.
 
-## Status akhir (2026-11-05) — diperbarui Turn 21
+### Turn 22 — Verifikasi pasca-rekomendasi: perbaikan yang terlewat
+
+Audit implementasi Turn 19–21 menemukan dan memperbaiki:
+
+1. **Sender email** (`notify`): `smtp.SendMail` polos tanpa timeout di goroutine bisa
+   menggantung selamanya pada relay diam. Kini exchange berjalan dengan dial terbatas +
+   deadline koneksi (deadline ctx atau 30 dtk), STARTTLS, dan auth optional; tes memakai
+   relay SMTP palsu dan relay diam untuk membuktikan deadline berlaku (0,30 dtk).
+2. **Urutan unggah APK**: baris DB ditulis sebelum rename → kegagalan rename meninggalkan
+   baris tanpa berkas. Kini bytes dipindahkan dulu; kegagalan insert menghapus berkas;
+   tes duplikat memakai direktori bersih dan menuntut direktori kosong (sebelumnya prefix
+   temp tersembunyi lolos dari asersi).
+3. **Timeout route APK**: global `Read/WriteTimeout` 10 dtk membunuh unggah/unduh 100 MiB.
+   Kedua route memperpanjang deadline koneksinya sendiri ke 10 menit
+   (`http.ResponseController`); berlaku best-effort.
+4. **Seed policy**: editor live hanya bisa mengubah policy yang ada (belum ada API create,
+   ADR 0029) dan seed tidak membuatnya → panel kosong di DB segar. Seed kini membuat satu
+   policy "Warehouse baseline" + versi 1 terbit (ON CONFLICT, idempoten); diverifikasi via
+   psql.
+5. **Deploy**: `compose.prod.yml` tidak meneruskan env baru dan tidak punya volume APK;
+   container `read_only` + USER 10001 tidak bisa menulis. Dockerfile membuat
+   `/var/lib/cendoryx/apk` milik 10001 (named volume mewarisi ownership), compose memasang
+   volume `cendoryx_apk`, dan env alert diteruskan dengan default kosong;
+   `deploy/.env.example` mendokumentasikannya. `docker compose config` valid.
+6. **Tes agent**: `ApkDownloadTest` — hash cocok diterima, mismatch menghapus berkas dan
+   menolak, stream melebihi batas gagal sebagai Retryable.
+7. **Web**: tipe command `install_app` diterjemahkan EN/ID (paritas 1369).
+
+Verifikasi: server 10 paket + integrasi OK, web typecheck/build/paritas OK, Android
+test/assemble/lint OK, `docker compose config` OK.
+
+## Status akhir (2026-11-05) — diperbarui Turn 22
 
 - **Semua Wave 1–3 selesai** (task 1–15) dan **Wave 4 task 16B selesai** (usage report + CSV;
   16A tidak diambil — aturan maksimal dua, satu cukup untuk kriteria berhenti).

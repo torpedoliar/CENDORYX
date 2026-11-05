@@ -23,6 +23,9 @@ RUN apk add --no-cache ca-certificates tzdata \
  && addgroup -S -g 10001 cendoryx \
  && adduser -S -D -H -u 10001 -G cendoryx -s /sbin/nologin cendoryx
 COPY --from=build /out/cendoryx /out/cendoryx-admin /usr/local/bin/
+# App catalog storage (Fase 2). A named volume mounted here inherits this ownership on
+# first use, so the non-root process can write despite the read-only root filesystem.
+RUN mkdir -p /var/lib/cendoryx/apk && chown -R 10001:10001 /var/lib/cendoryx
 USER 10001:10001
 # The process defaults to 127.0.0.1:8080, unreachable from outside the container.
 ENV CENDORYX_LISTEN_ADDR=0.0.0.0:8080

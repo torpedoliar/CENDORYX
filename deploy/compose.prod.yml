@@ -62,6 +62,18 @@ services:
       CENDORYX_ALLOWED_ORIGINS: ${CENDORYX_ALLOWED_ORIGINS:-}
       CENDORYX_TRUST_PROXY: ${CENDORYX_TRUST_PROXY:-0}
       CENDORYX_SESSION_HOURS: ${CENDORYX_SESSION_HOURS:-8}
+      # App catalog (Fase 2): uploaded APKs live on the named volume below.
+      CENDORYX_APK_DIR: /var/lib/cendoryx/apk
+      # Alert delivery (ADR 0010): an empty value disables that channel.
+      CENDORYX_ALERT_EMAIL_TO: ${CENDORYX_ALERT_EMAIL_TO:-}
+      CENDORYX_SMTP_ADDR: ${CENDORYX_SMTP_ADDR:-}
+      CENDORYX_SMTP_FROM: ${CENDORYX_SMTP_FROM:-}
+      CENDORYX_SMTP_USER: ${CENDORYX_SMTP_USER:-}
+      CENDORYX_SMTP_PASS: ${CENDORYX_SMTP_PASS:-}
+      CENDORYX_ALERT_TELEGRAM_CHAT_ID: ${CENDORYX_ALERT_TELEGRAM_CHAT_ID:-}
+      CENDORYX_TELEGRAM_BOT_TOKEN: ${CENDORYX_TELEGRAM_BOT_TOKEN:-}
+    volumes:
+      - cendoryx_apk:/var/lib/cendoryx/apk
     # Loopback only: a TLS-terminating reverse proxy on the host fronts the API.
     ports:
       - "127.0.0.1:${CENDORYX_API_PORT:-8080}:8080"
@@ -78,3 +90,5 @@ services:
 
 volumes:
   pgdata:
+  # Uploaded APK bytes; rebuildable by re-upload, so it is not part of the database backup.
+  cendoryx_apk:
