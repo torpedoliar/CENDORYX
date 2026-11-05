@@ -33,7 +33,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 10 | Command lock/reboot/wipe/message | 1 | 1 | — | emulator 35 + wipe 11 |
 | 11 | Policy enforcement keamanan lengkap | 0,5 | 1 | T1 | ADR 0048; harness 48 check 0 fail (a9cb42d) |
 | 12 | Kiosk single-app | 1 | 1 | — | TC22 LOCKED/NONE |
-| 13 | Kiosk multi-app + launcher | 0 | 0 | T2 | |
+| 13 | Kiosk multi-app + launcher | 0 | 1 | T2 | ADR 0049; harness fase kiosk hijau (55957cb) |
 | 14 | Inventaris perangkat lengkap | 0,5 | 0,5 | T3 | |
 | 15 | Inventaris aplikasi terpasang | 0,5 | 0,5 | T3 | migrasi 0020 |
 | 16 | App catalog + silent install | 1 | 1 | — | |
@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 0,5 | T14 | event + notifikasi saja |
-| | **Total** | **17,5 (44%)** | **18 (45%)** | | |
+| | **Total** | **17,5 (44%)** | **19 (47,5%)** | | |
 
 ## 2. Urutan task
 
@@ -186,7 +186,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T | Status | Commit | Catatan |
 |---|---|---|---|
 | T1 | **selesai** | `dad7fcb`+`a9cb42d` | harness 48 check 0 fail; dumpsys membuktikan 5 rule di platform; developer_options fase opt-in; lihat Turn 1 |
-| T2 | pending | | |
+| T2 | **selesai** | `55957cb` | launcher jadi home terkelola, hold + switch + clear terbukti di emulator; lihat Turn 2 |
 | T3 | pending | | |
 | T4 | pending | | |
 | T5 | pending | | |
@@ -256,3 +256,27 @@ Blocker:
   API-floor applier butuh perangkat API<34 untuk bukti runtime. `status_bar` hanya
   dibuktikan diterima skema (dev AVD ber-kredensial layar kunci akan jujur gagal).
 - Skor: 17,5 → **18/40 (45%)** (baris 11 → 1).
+
+### Turn 2 — T2 Kiosk multi-app + launcher (ADR 0049) — selesai
+- Audit: CI `68e3404`/`dad7fcb`/turn-1 push hijau; emulator pulih (wipe-data + DO trik
+  unprovisioned) setelah insiden Turn 1; temuan baru: race `.Trim()` pada reboot-wait
+  harness saat adb "no emulators" (flake lama, diperbaiki) dan `$home` = variabel
+  read-only PowerShell (crash harness, diganti nama).
+- Perbaikan: harness reboot-wait null-safe; pembersihan baris yatim `device_event` di
+  finally (akar "device already enrolled" dari device_key turunan serial).
+- Task T2 **selesai** (`55957cb`):
+  - `KioskPlan` murni (8 tes JVM): NONE / SELF_PIN / LAUNCHER / FAILED+judi alasan
+    (target tunggal tak terpasang; multi-list tanpa launcher).
+  - `KioskLauncherActivity`: grid Clean Industrial, tile besar, target belum terpasang
+    redup; pin dirinya di lock task; rencana FAILED tidak pernah setengah-apply.
+  - Applier: LAUNCHER → `addPersistentPreferredActivity` (home DO); clear → reset state
+    + hand-off ke home sistem (DO preferred juga mendaftarkan role HOME yang tidak bisa
+    dicabut API publik — dijawab dengan redirect, diuji end-to-end).
+- Temuan platform penting: `cmd package resolve-activity` bisa berbohong setelah clear;
+  yang diuji adalah aktivitas yang benar-benar muncul di depan (topResumedActivity).
+- Bukti: harness **failures: 0** termasuk fase kiosk (applied v3 → LOCKED → switch
+  Settings tetap LOCKED → clear → home mendarat di launcher sistem → NONE); agent JVM +
+  assembleDebug ok; CI turn-1 success (`42078609626`).
+- Batas jujur: role HOME tetap menunjuk agent pasca-clear (satu lompatan redirect);
+  TC22 tidak disentuh.
+- Skor: 18 → **19/40 (47,5%)** (baris 13 → 1).
