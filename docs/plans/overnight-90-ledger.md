@@ -413,12 +413,11 @@ Blocker:
 
 ---
 
-## Status akhir run (2026-11-06, pagi) — Turn 8: Audit final
+## Status akhir run (diperbarui Turn 9, 2026-11-06)
 
-Angka jujur dulu: **62,5% (25/40)**, bukan 90%. Enam task selesai (T1–T7), sepuluh task
-(T8–T17) **belum dikerjakan** — bukan terblokir; masing-masing butuh 1–3 jam dan jendela
-malam habis sebelum semuanya. Ledger ini melarang skor naik tanpa bukti, dan tidak ada
-bukti untuk menaikkan apa pun lagi malam ini.
+Angka berjalan: **66,25% (26,5/40)** — T1–T8 selesai penuh, T9 parsial (server+agent+tes
+hijau; ack E2E terblokir dengan jalur investigasi). Sisa task (T10–T17) belum dikerjakan.
+CI head terakhir hijau 5/5 (`42119068245`).
 
 ### Verifikasi akhir
 
@@ -435,6 +434,8 @@ bukti untuk menaikkan apa pun lagi malam ini.
 ### Skor per lapisan (44% → 62,5%)
 
 - Kebijakan: 4 rule → **11 rule** enforced + re-assert tiap pass + editor terstruktur (ADR 0048)
+- Self-update: jalur stable + konfirmasi bukti versi (Turn 8)
+- File push: server + agent lengkap, ack E2E menunggu investigasi (Turn 9)
 - Kiosk multi-app: launcher jadi home terkelola (ADR 0049)
 - Inventaris: fakta hardware enroll+heartbeat+UI
 - Alert: offline/baterai/storage otomatis + auto-resolve + notifikasi
