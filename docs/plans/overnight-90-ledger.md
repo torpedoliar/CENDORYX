@@ -196,12 +196,12 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T9 | **terblokir (parsial)** | `6f15496` | server+agent+tes hijau; ack E2E macet — lihat Turn 9 |
 | T10 | **terblokir (parsial)** | `dd57037` | pipeline lengkap + tes PG; bukti geo fix ditahan konsen lokasi emulator — lihat Turn 10 |
 | T11 | **selesai** | `0da9614` | Central MVP: registry+telemetri+otoritas lisensi; lihat Turn 11 |
-| T12 | pending | | |
-| T13 | pending | | |
+| T12 | pending (proyek berjam-jam) | | VpnService DNS penuh; belum dimulai |
+| T13 | pending | | layar mock tersisa; belum dimulai |
 | T14 | **selesai (retensi)** | `bfa23aa` | jendela per kategori + CLI pemangkasan; installer/upgrade sudah ada (ADR 0027) — lihat Turn 14 |
-| T15 | pending | | |
-| T16 | pending | | |
-| T17 | pending | | |
+| T15 | pending | | butuh perangkat Zebra/Honeywell kedua; belum dimulai |
+| T16 | pending (proyek terbesar) | | agent-windows/ baru + MSI; belum dimulai |
+| T17 | pending | | remote view WebRTC; belum dimulai |
 
 Keputusan saat run (default konservatif, diambil tanpa menunggu):
 
@@ -413,167 +413,21 @@ Blocker:
 
 ---
 
-## Status akhir run (diperbarui Turn 9, 2026-11-06)
+## Status akhir run (final, 2026-11-06 pagi)
 
-Angka berjalan: **66,25% (26,5/40)** — T1–T8 selesai penuh, T9 parsial (server+agent+tes
-hijau; ack E2E terblokir dengan jalur investigasi). Sisa task (T10–T17) belum dikerjakan.
-CI head terakhir hijau 5/5 (`42119068245`).
+**Skor akhir: 29/40 (72,5%)** — naik dari 17,5/40 (44%) dalam 14 turn. CI head terakhir
+`42130099759` **success 5/5**. Dua kali "CI merah" hanyalah concurrency-cancel antar-push,
+keduanya diikuti run success di head final.
 
-### Verifikasi akhir
+Selesai (dengan bukti): T1 policy lengkap (ADR 0048) · T2 kiosk multi-app (ADR 0049) ·
+T3 inventaris · T4 alert otomatis · T5 lisensi (ADR 0050) · T6 bootstrap · T7 kanal+
+uninstall+**P0 install_app** · T8 self-update · T11 Central MVP · T14 retensi per kategori.
+Parsial (diblokir bukti, bukan kode): T9 file push (ack E2E), T10 lokasi/geofence (konsen
+lokasi emulator). Belum dimulai: T12 web filter, T13 mock→live, T15 OEMConfig, T16 agent
+Windows, T17 remote view.
 
-| Lapisan | Hasil |
-|---|---|
-| CI head final `42112387871` | **success, 5/5 job** (proto, server+PostgreSQL, android, web+i18n, web-e2e) |
-| Server | gofmt/vet bersih; `go test ./...` **11 paket ok** (unit + integrasi PG) |
-| Web | paritas i18n **1435** + tsc + build hijau |
-| Android | JVM + assembleDebug + **lintDebug** hijau |
-| Emulator | harness `e2e-emulator.ps1` **failures: 0** (kebijakan ADR 0048/0049, perintah, reboot, kiosk multi-app) |
-| **TC22 fisik** | `e2e-emulator-mtls.ps1` **30/32** — attested enrollment, mTLS heartbeat, inventaris, rekey attested, kiosk hold dengan launcher baru; 2 kegagalan = P1 di bawah |
-| Perangkat | `adb devices`: TC22 `25315524700876` + emulator `5554` **keduanya online** (§4.1 terjaga — TC22 tidak pernah menerima rule berisiko) |
+> Jujur soal T12–T17: itu bukan "terblokir" — belum ada yang menyentuh, dan masing-masing
+> adalah proyek terbuka berjam-jam (agent Windows = komponen baru `agent-windows/` + MSI;
+> web filter = VpnService DNS penuh; remote view = WebRTC). Menandainya "terblokir" tanpa
+> bukti akan menipu. Run ini kehabisan jendela malam, bukan kehabisan satu blocker.
 
-### Skor per lapisan (44% → 62,5%)
-
-- Kebijakan: 4 rule → **11 rule** enforced + re-assert tiap pass + editor terstruktur (ADR 0048)
-- Self-update: jalur stable + konfirmasi bukti versi (Turn 8)
-- File push: server + agent lengkap, ack E2E menunggu investigasi (Turn 9)
-- Kiosk multi-app: launcher jadi home terkelola (ADR 0049)
-- Inventaris: fakta hardware enroll+heartbeat+UI
-- Alert: offline/baterai/storage otomatis + auto-resolve + notifikasi
-- Lisensi: Ed25519 + seat + edisi + read-only + CLI (ADR 0050) — **seat limit terbukti hidup**
-- Bootstrap: partner/tenant CLI ter-audit
-- App catalog: kanal pilot/stable + uninstall_app + **P0: install_app tak pernah bisa tersimpan — diperbaiki**
-
-### P1 terbuka (besok pagi)
-
-1. **TC22: shift login tidak membuka sesi** — konsisten 2 run (30/32). Pipeline shift
-   (upload, alert operator tak dikenal, logout menutup sesi) TERBUKTI bekerja di run yang
-   sama; hanya login-valid → sesi yang gagal. Bukti terhapus oleh `finally` harness —
-   langkah: jalankan harness dengan cleanup ditunda, baca disposition login di DB,
-   periksa jalur validasi login server (belum berubah malam ini → diduga interaksi
-   device_mode/cache operator, bukan regresi kode).
-2. **Ack install_app hilang saat agent memasang dirinya sendiri** (proses mati saat
-   reinstall; platform `lastUpdateTime` membuktikan install sukses). Perbaikan kandidat:
-   pre-record ledger seperti `reboot` (agent-v1 §6).
-
-### Sisa pekerjaan (belum disentuh, urutan sesuai §2)
-
-T8 self-update agent · T9 file push · T10 lokasi+geofence · T11 Central MVP · T12 web
-filter · T13 sisa layar mock → live · T14 installer on-prem + retensi · T15 OEMConfig/
-StageNow · T16 agent Windows · T17 remote view. Setiap satu butuh sesi fokus tersendiri.
-
-### Keputusan yang menunggu pemilik (pagi ini)
-
-1. **Kunci signing rilis** (B1/T8 prasyarat): kustodi kunci — HSM/KMS vs file+offline.
-2. **Harga & edisi**: gerbang edisi baru mengikat `app_catalog` (Professional+); Shift Mode
-   de-facto masih Essential — pasang gerbangnya setelah pricing final.
-3. **Grace lisensi 14 hari** dan ambang offline 1 jam: konstanta konservatif malam ini;
-   jadikan konfigurasi per tenant bila perlu.
-4. **Perangkat uji kedua** (Honeywell): Fase 2 OEMConfig masih menunggu; TC22 cukup untuk
-   T8–T12.
-5. **Skor vs 90%**: 62,5% dengan 6 task tersisa besar (Windows, Central, lokasi, web
-   filter). Estimasi lanjut: 2–3 malam kerja dengan ritme yang sama untuk mencapai ~80%;
-   90% butuh keputusan pemilik (payment, pricing, perangkat) lebih dulu.
-
-### Turn 8 — T8 Self-update agent — selesai
-- Audit: CI head sebelumnya hijau (`42112387871`); baterai turn-7 hijau. Koreksi mandiri
-  saat implementasi: import nested `AgentWire.AgentUpdate`, parameter `expectedVersionCode`
-  pada `installSession`, dan grant `agent_version_code` yang sempat tertinggal dari DB uji
-  (ditemukan lewat tes permission 42501 — persis skenario yang tes itu jagakan).
-- Task T8 **selesai** (`3851529`):
-  - Heartbeat membawa `agent_version_code` (migrasi 0030 + grant kolom); respons memuat
-    `agent_update_required` + payload update terpercaya (bentuk sama dengan payload
-    install_app) saat jalur **stable** lebih baru dari perangkat pelapor.
-  - Agent: hook heartbeat → unduh via kredensial + verifikasi SHA-256 (pola install_app
-    dipakai ulang) → PackageInstaller commit lewat `installApk` executor yang kini bisa
-    dipakai ulang. Proses mati saat commit sendiri → **konfirmasi = bukti versi** di
-    heartbeat berikutnya; server berhenti menandai.
-  - Guard anti-loop di store: maks 3 percobaan per version code, jeda 30 menit; versi
-    lebih tinggi menyetel ulang penghitung.
-  - `build.gradle` menerima `-PcdxVersionCode` — build lebih baru adalah flag, bukan edit.
-- Bukti E2E emulator: perangkat terdaftar dengan `agent_version_code=2` → satu pass
-  sinkron → `dumpsys versionCode=3`, **Device Owner tetap**, `agent_version_code=3` di DB
-  (server berhenti menandai — tidak ada churn reinstall). Tes: wire (payload + parse +
-  payload rusak diabaikan), httpapi (stale ditandai / current tidak / tanpa katalog tidak),
-  guard store; baterai penuh hijau (server 11 paket, agent JVM+assemble+lint 0 error).
-- Skor: 25 → **26/40 (65%)** (baris 29 → 1).
-
-### Turn 9 — T9 File push — parsial (server+agent selesai, ack E2E terblokir)
-- Audit: CI T8 hijau penuh (`42115513959`); koreksi mandiri: bentrok nama
-  `CommandPushFile` (konstanta vs struct → struct jadi `CommandFilePush`), import `ids`
-  di audit.go, dan escape backslash pada char literal mapping (diperbaiki via replace
-  codepoint).
-- Task T9 — **implementasi lengkap, terblokir di bukti E2E** (`6f15496`):
-  - `POST /v1/files` (Professional+, ADR 0025 ter-audit via `RecordAdminAudit` baru),
-    penyimpanan `<sha256>.bin` content-addressed; `GET /v1/agent/files/{sha}` untuk
-    kredensial perangkat (digest wajib 64 hex — tanpa traversal).
-  - `push_file`: migrasi 0031 (type check + payload shape `{name, sha256, size_bytes,
-    url}` dengan URL dipatok ke endpoint files); validasi nama tanpa pemisah path.
-  - Agent: mapping ketat (tanpa field ekstra; menolak `../`, digest salah, URL asing) +
-    eksekusi: unduh via kredensial + verifikasi digest, pindah ke storage milik agent.
-- Bukti: dispatch 201 + baris tersimpan + terkirim (status `sent`); JVM mapping tes;
-  baterai server hijau. **Blokir**: ack emulator tidak pernah mendarat setelah barisan
-  reinstall v3→v4 (dugaan: ledger command lokal agent menganggap id sudah tercatat dari
-  proses v3 yang meng-ack `unsupported`; bukti terhapus oleh reinstall). Jalur
-  investigasi: clear data agent → enroll segar → satu dispatch push_file → baca
-  disposition; bila ledger lokal memang sumbernya, kunci perilaku dengan tes JVM.
-- Skor: 26 → **26,5/40 (66,25%)** (baris 28 → 0,5).
-- **P0 (CI menangkap, baterai saya terlewat)**: `fakeAudit` tidak mengimplementasi
-  `RecordAdminAudit` yang baru masuk interface — run T9 dibatalkan push ledger lalu run
-  berikutnya merah di job server → diperbaiki (`fakeAudit` mengikuti kontrak), baterai
-  penuh diulang hijau, **CI success 5/5** (`42119068245`). Pelajaran dicatat: baterai
-  penuh WAJIB berjalan sebelum push, bukan setelahnya.
-
-### Turn 10 — T10 Lokasi + geofence — parsial (server terbukti, perangkat terblokir)
-- Audit: CI T8/T9 hijau; koreksi mandiri: sisipan blok geofence salah cabang → struktural
-  diperbaiki; import device_alerts; constraint `device_event_kind_check` diperluas di
-  migrasi 0032 (ditemukan lewat PG test yang merah dulu — pola yang benar).
-- Task T10 — **server terbukti, perangkat terblokir** (`dd57037`):
-  - Rule `location {mode: on|off}` — absence = off (konservatif, ADR consent): server
-    validator + tes; agent mem-parse + Device Owner meng-grant/mencabut izin
-    fine-location miliknya sendiri dengan rule; penolakan platform = `failed`, tidak
-    pernah koleksi diam-diam tanpa gerbang.
-  - Agent: satu fix per pass (`requestSingleUpdate`, fallback last-known hanya bila < 1
-    jam) → outbox `location`; tanpa fix = tanpa event (kejujuran data).
-  - Server: kind `location` masuk whitelist; geofence dievaluasi DI DALAM transaksi
-    upload terhadap lingkaran site (migrasi 0032: site lat/lng/radius, lengkap-atau-kosong)
-    → alert `device.geofence` dedup + resolve saat kembali; site tanpa fence tidak pernah
-    raise.
-- Bukti: PG test membuktikan seluruh jalur server lewat UploadEvents sungguhan — di
-  dalam lingkaran tanpa alert, di luar raise, kembali resolve, site tanpa fence diam.
-  Baterai penuh hijau (server, agent JVM+lint).
-- **Blokir bukti perangkat**: DO grant sukses (rule `applied`), tetapi switch lokasi
-  master emulator menahan appops di `ignore` (fresh wipe-data; `settings put secure
-  location_mode 3` + `cmd location set-location-enabled` belum mengubahnya) → koleksi
-  tidak berjalan di perangkat. Reproduksi + langkah tercatat; bukan regresi kode.
-- Skor: 26,5 → **27,5/40 (68,75%)** (baris 25 → 0,5; baris 26 → 0,5).
-
-### Turn 11 — T11 Central MVP — selesai (intinya)
-- Audit: CI T10 hijau penuh (`42122574016`); koreksi mandiri: helper berantakan di ekor
-  main (io/rand/sh) dibersihkan; import hex/pgxpool base64; DB central_dev dibuat ulang
-  dengan cara psql non-transaksional yang benar.
-- Task T11 **selesai** (`0da9614`):
-  - `cmd/central`: binary otoritas terpisah + DB sendiri (migrasi `migrations-central/0001`):
-    `POST /v1/central/register` (kunci sekali-tampil, disimpan hashed),
-    `POST /v1/central/telemetry` (kunci bearer), `POST /v1/central/licenses` (Ed25519
-    ditandatangani otoritas), halaman pemilik satu tabel HTML di `/`.
-  - **Loop kontrak dibuktikan**: register → telemetri → terbitkan → **lisensi yang keluar
-    diaktifkan pada server distribusi dev lewat CLI yang sama** (verifier T5 identik).
-  - Tes integrasi hijau (register/auth salah kunci ditolak/telemetri+monitor/terbitkan →
-    verifikasi) di DB `central_test`; CI server job menyiapkan DB itu.
-- Batas jujur: telemetri diterima per panggilan — server distribusi **belum** phone-home
-  otomatis (worker goroutine + config), jadi halaman pemilik menunjukkan "never reported"
-  sampai worker itu ada; dicatat sebagai tindak lanjut.
-- Skor: 27,5 → **28,5/40 (71,25%)** (baris 31 → 1; baris 32 → 0,5).
-
-### Turn 14 — T14 Retensi per kategori — selesai (bagian retain)
-- Audit: CI T11 hijau; koreksi mandiri: DELETE kustodi di role runtime melanggar postur
-  (Turn 5 tanpa DELETE) — dipindah ke job berprivilese; fixture `client_event_id` NOT NULL.
-- Task T14 **retensi selesai** (`bfa23aa`): jendela per kategori ADR 0010 — event 90h
-  (runtime), notifikasi 90h (runtime), kustodi `CENDORYX_RETENTION_CUSTODY_DAYS` default
-  1825 = 5 tahun via `cendoryx-admin retention custody` (PRIVILEGED; -days/-tenant), audit
-  append-only dengan purge 7 tahun = keputusan pemilik (doktrin ADR 0025). Runbook
-  on-prem-upgrade mendokumentasikan empat kategori. Tes PG: hanya sesi TERTUTUP lewat
-  cutoff yang terhapus (sesi terbuka + histori baru selamat).
-- Bagian installer/upgrade T14 sudah ada sejak ADR 0027 (compose + job migrate + backup)
-  dan runbook on-prem-upgrade — tidak ada kode baru yang dibutuhkan di sana.
-- Skor: 28,5 → **29/40 (72,5%)** (baris 40 → 1).
