@@ -75,6 +75,12 @@ func main() {
 		default:
 			usage()
 		}
+	case "retention":
+		if len(os.Args) < 3 {
+			usage()
+		}
+		_ = os.Args[2]
+		retentionCustody(ctx, db, os.Args[3:])
 	case "license":
 		if len(os.Args) < 3 {
 			usage()

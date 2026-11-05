@@ -89,6 +89,11 @@ type Config struct {
 	// updates. Defaults to the product agent; a deployment that never uploads agent
 	// releases simply never triggers the flag.
 	AgentPackage string
+
+	// CustodyRetentionDays (T14, ADR 0010): how long closed custody session history is
+	// kept. Default 5 years. Audit events are intentionally not swept here: they are
+	// append-only (ADR 0025) and their 7-year window is a purge decision for the owner.
+	CustodyRetentionDays int
 }
 
 func Load() (Config, error) {
@@ -202,6 +207,14 @@ func Load() (Config, error) {
 	c.AgentPackage = strings.TrimSpace(os.Getenv("CENDORYX_AGENT_PACKAGE"))
 	if c.AgentPackage == "" {
 		c.AgentPackage = "id.cendoryx.agent"
+	}
+	c.CustodyRetentionDays = 1825 // 5 years, ADR 0010
+	if v := strings.TrimSpace(os.Getenv("CENDORYX_RETENTION_CUSTODY_DAYS")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 30 {
+			return Config{}, errors.New("CENDORYX_RETENTION_CUSTODY_DAYS must be an integer >= 30")
+		}
+		c.CustodyRetentionDays = n
 	}
 	c.LicensePublicKey = strings.TrimSpace(os.Getenv("CENDORYX_LICENSE_PUBLIC_KEY"))
 	if c.LicensePublicKey != "" {

@@ -156,3 +156,91 @@ func (e *expiryTools) summary(tenantID string) CommandSummary {
 	}
 	return s
 }
+
+// Custody retention (T14, ADR 0010): closed sessions past the window are gone; open ones
+// and recent history stay. The 5-year window is config, so the test sweeps a tiny recent
+// cutoff to keep itself fast.
+func TestSweepCustodyRetention(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenant = "00000000-0000-0000-0000-000000000011"
+	const group = "00000000-0000-0000-0000-000000000031"
+	now := time.Now().UTC()
+	suffix := now.UnixNano()
+	mk := func(started, ended time.Time, serial string) string {
+		var did string
+		if err := pMig.pool.QueryRow(ctx, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number, enrolled_at, last_seen_at, device_key)
+			VALUES (gen_random_uuid(), $1::uuid, '00000000-0000-0000-0000-000000000021'::uuid, $2::uuid, 'android', $3, now(), now(), $4) RETURNING id::text`,
+			tenant, group, serial, "crett:"+serial).Scan(&did); err != nil {
+			t.Fatalf("seed device: %v", err)
+		}
+		var oid string
+		if err := pMig.pool.QueryRow(ctx, `INSERT INTO operator (id, tenant_id, site_id, employee_id, name) VALUES (gen_random_uuid(), $1::uuid, '00000000-0000-0000-0000-000000000021'::uuid, $2, $3) RETURNING id::text`,
+			tenant, "E-"+serial, "Retention Probe").Scan(&oid); err != nil {
+			t.Fatalf("seed operator: %v", err)
+		}
+		if _, err := pMig.pool.Exec(ctx, `INSERT INTO shift_session (id, tenant_id, device_id, operator_id, site_id, started_at, ended_at, close_reason, operator_employee_id, operator_name, client_event_id)
+			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, '00000000-0000-0000-0000-000000000021'::uuid, $4, $5, 'late_offline', $6, $7, gen_random_uuid())`,
+			tenant, did, oid, started, ended, "E-"+serial, "Retention Probe"); err != nil {
+			t.Fatalf("seed session: %v", err)
+		}
+		return did
+	}
+	oldSerial := fmt.Sprintf("CRETT-OLD-%d", suffix)
+	recentSerial := fmt.Sprintf("CRETT-NEW-%d", suffix)
+	openSerial := fmt.Sprintf("CRETT-OPEN-%d", suffix)
+	oldDev := mk(now.AddDate(0, 0, -400), now.AddDate(0, 0, -399), oldSerial)
+	recentDev := mk(now.AddDate(0, 0, -60), now.AddDate(0, 0, -59), recentSerial)
+	openDev := mk(now.AddDate(0, 0, -30), now.AddDate(0, 0, -30), openSerial)
+	// leave the open one open (ended_at handles it) — set it NULL separately
+	_, _ = pMig.pool.Exec(ctx, `UPDATE shift_session SET ended_at = NULL, close_reason = NULL WHERE device_id = $1::uuid`, openDev)
+
+	cleanup := func() {
+		bg := context.Background()
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM shift_session WHERE device_id = ANY($1)", []string{oldDev, recentDev, openDev})
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE id = ANY($1)", []string{oldDev, recentDev, openDev})
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM operator WHERE employee_id IN ($1, $2, $3)", "E-"+oldSerial, "E-"+recentSerial, "E-"+openSerial)
+	}
+	defer cleanup()
+
+	cutoff := now.AddDate(0, 0, -200) // 200-day window: the -399-day session is history
+	n, err := pMig.SweepCustodyRetention(ctx, tenant, cutoff, 100)
+	if err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	if n < 1 {
+		t.Fatalf("swept = %d, want the ancient session gone", n)
+	}
+	remaining := func(dev string) int {
+		var c int
+		if err := pMig.pool.QueryRow(ctx, "SELECT count(*) FROM shift_session WHERE device_id = $1::uuid", dev).Scan(&c); err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if remaining(oldDev) != 0 {
+		t.Fatal("ancient closed session was not swept")
+	}
+	if remaining(recentDev) != 1 {
+		t.Fatal("recent history was swept")
+	}
+	if remaining(openDev) != 1 {
+		t.Fatal("the open session was swept")
+	}
+}

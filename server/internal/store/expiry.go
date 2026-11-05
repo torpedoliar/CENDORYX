@@ -389,3 +389,39 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 		}
 	}
 }
+
+// SweepCustodyRetention deletes CLOSED custody sessions older than the tenant's window
+// (T14, ADR 0010). Open sessions are never touched — a live shift is in-progress custody,
+// not history. Bounded per sweep so one very old tenant cannot monopolize the walk.
+func (p *PG) SweepCustodyRetention(ctx context.Context, tenantID string, cutoff time.Time, limit int) (int, error) {
+	if !ids.IsUUID(tenantID) {
+		return 0, ErrInvalidTenant
+	}
+	tag, err := p.pool.Exec(ctx, `DELETE FROM shift_session
+		 WHERE tenant_id = $1::uuid AND ended_at IS NOT NULL AND ended_at < $2
+		   AND id IN (SELECT id FROM shift_session WHERE tenant_id = $1::uuid AND ended_at < $2 LIMIT $3)`,
+		ids.Normalize(tenantID), cutoff, limit)
+	if err != nil {
+		return 0, fmt.Errorf("sweep custody retention: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+// TenantIDs lists every tenant the retention/ops jobs visit. Mirrors tenantIDsForSweep but
+// exported for the privileged CLI (T14).
+func (p *PG) TenantIDs(ctx context.Context) ([]string, error) {
+	rows, err := p.pool.Query(ctx, "SELECT id::text FROM tenant ORDER BY id")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}

@@ -205,3 +205,22 @@ RUN 6 (0098 diperbaiki): apply 0098, apply 0099 → exit 0
 ```
 
 Container dan network probe dihapus setelah uji; database dev bersama tidak disentuh.
+
+## Retensi data per kategori (ADR 0010)
+
+Runtime tidak boleh menghapus riwayat kustodi (doktrin ADR 0025: birthday trail
+append-only). Pemangkasan adalah pekerjaan pemilik/operator dengan peran berprivilese:
+
+```bash
+# Jendela kustodi (default 5 tahun) — sesi tertutup yang lebih tua dihapus.
+CENDORYX_DATABASE_URL="postgres://cendoryx_migrator:...@127.0.0.1:5432/cendoryx?sslmode=disable" \
+  cendoryx-admin retention custody --days 1825
+```
+
+Kategori dan jendela:
+- `device_event` (telemetri): 90 hari, otomatis di sweep runtime.
+- `alert_notification`: 90 hari, otomatis di sweep runtime.
+- `shift_session` (kustodi): `CENDORYX_RETENTION_CUSTODY_DAYS` (default 1825 = 5 tahun),
+  via job berprivilese di atas — BUKAN runtime.
+- `audit_event`: append-only; jendela 7 tahun adalah KEPUTUSAN PEMILIK untuk di-purge,
+  tidak diotomasi (imutabilitas ADR 0025).

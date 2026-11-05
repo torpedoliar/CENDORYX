@@ -195,6 +195,7 @@ func main() {
 			defer opts.Signals.Close()
 			// Expiry is derived state, not an admin decision: an in-process sweeper keeps
 			// the command status honest without an external scheduler (ADR 0036).
+			reader.CustodyRetentionDays = cfg.CustodyRetentionDays
 			go reader.RunExpirySweeper(store.ExpirySweepInterval)
 			// Alert delivery (ADR 0010): Email and/or Telegram, each only when configured.
 			// Alerts enqueue inside their event transaction; this worker owns the network.
