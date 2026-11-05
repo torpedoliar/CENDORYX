@@ -26,8 +26,8 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 3 | Audit log append-only + baca | 1 | 1 | — | ADR 0025/0026 |
 | 4 | CI (5 job) | 1 | 1 | — | ci.yml |
 | 5 | Deploy compose produksi + backup | 1 | 1 | — | deploy/ |
-| 6 | CLI bootstrap tenant/partner | 0 | 0 | T6 | |
-| 7 | Hierarki Partner → Tenant (API + UI minimal) | 0 | 0 | T6 | |
+| 6 | CLI bootstrap tenant/partner | 0 | 1 | T6 | runbook bootstrap.md; CLI E2E + PG test (889988f) |
+| 7 | Hierarki Partner → Tenant (API + UI minimal) | 0 | 0.5 | T6 | CLI daftar tenant; surface HTTP partner menunggu auth partner (Fase 6) |
 | 8 | Enrollment DO + attestation + mTLS | 1 | 1 | — | TC22 22 check |
 | 9 | Heartbeat + status online | 1 | 1 | — | |
 | 10 | Command lock/reboot/wipe/message | 1 | 1 | — | emulator 35 + wipe 11 |
@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 0,5 | T14 | event + notifikasi saja |
-| | **Total** | **17,5 (44%)** | **22,5 (56%)** | | |
+| | **Total** | **17,5 (44%)** | **24 (60%)** | | |
 
 ## 2. Urutan task
 
@@ -190,7 +190,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T3 | **selesai** | `094372b` | hardware facts enroll+heartbeat+UI; tes store + harness hijau; lihat Turn 3 |
 | T4 | **selesai** | `841ae63` | offline/baterai/storage terderivasi + auto-resolve + notifikasi; lihat Turn 4 |
 | T5 | **selesai** | `cf8a0a9` | Ed25519+seat+edisi+read-only; CLI E2E; kartu dashboard; lihat Turn 5 |
-| T6 | pending | | |
+| T6 | **selesai** | `889988f` | CLI partner/tenant ter-audit; runbook; lihat Turn 6 |
 | T7 | pending | | |
 | T8 | pending | | |
 | T9 | pending | | |
@@ -346,3 +346,20 @@ Blocker:
   faktual ada (app_catalog) — Shift Mode de-facto Essential sampai gerbangnya dipasang
   (dicatat jujur di ADR untuk pricing).
 - Skor: 21 → **22,5/40 (56%)** (baris 30 → 1; baris 31 → 0,5).
+
+### Turn 6 — T6 Bootstrap tenant/partner — selesai
+- Audit: CI push turn-5 in-progress saat turn dimulai; tidak ada temuan produk. Koreksi
+  mandiri: switch sub-CLI membaca indeks argumen yang salah (usage untuk input valid) —
+  diperbaiki sebelum commit.
+- Task T6 **selesai** (`889988f`):
+  - `cendoryx-admin partner create|tenants`, `tenant create <partner> <name>` — jalur
+    bootstrap berprivilese (doktrin ADR 0023: tanpa permukaan HTTP).
+  - `tenant.create` ter-audit di dalam trail tenant barunya (aktor `cli:os:<user>`);
+    partner create tidak ter-audit di tabel (tenant_id NOT NULL) — jujur didokumentasikan
+    di runbook bootstrap.md.
+  - Surface HTTP partner sengaja tidak dibuat: butuh autentikasi partner (Fase 6) — baris
+    7 diberi nilai 0,5, bukan 1.
+- Bukti: PG test (partner, baris audit lahir, listing, penolakan tenant yatim) hijau;
+  CLI E2E di dev (partner → tenant → listing); `go test ./...` 11 paket ok; gofmt/vet
+  bersih.
+- Skor: 22,5 → **24/40 (60%)** (baris 6 → 1; baris 7 → 0,5).
