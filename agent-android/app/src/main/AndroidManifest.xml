@@ -10,6 +10,7 @@
     <!-- Device Owner grants this to itself at provisioning so the serial can seed device_key. -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 
+
     <application
         android:allowBackup="false"
         android:fullBackupContent="false"

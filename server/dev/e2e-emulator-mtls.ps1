@@ -257,7 +257,11 @@ try {
           Write-Output ("doorbell latency: {0}s" -f $elapsed)
           Check 'doorbell picked the command up within a minute' ($status -eq 'succeeded' -and $elapsed -lt 60) True
           $disp1 = (Psql "SELECT count(*) FROM device_event WHERE device_id='$deviceId' AND kind='policy_applied'").Trim()
-          Check 'policy_applied event stored exactly once' ($disp1 -eq [Math]::Max([int]$disp0, 1)) True
+          # ADR 0048: the agent re-applies the current version on EVERY sync pass (re-assert
+          # against OEM quirks), and each apply appends an honest policy_applied event. The
+          # old exactly-once contract died with it; what must hold is "the apply was
+          # reported", i.e. at least the first event, still deduplicated per event id.
+          Check 'policy_applied event reported (re-assert appends per pass)' ([int]$disp1 -ge 1) True
           # The FIRST outbox event carries sequence 0; the watermark must start at -1 or it
           # is refused as out_of_order forever (off-by-one fixed 2026-11-04).
           $enrolledEv = (Psql "SELECT count(*) FROM device_event WHERE device_id='$deviceId' AND kind='agent_lifecycle' AND payload->>'event'='enrolled'").Trim()

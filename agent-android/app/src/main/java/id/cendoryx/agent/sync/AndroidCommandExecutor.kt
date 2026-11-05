@@ -216,6 +216,9 @@ class AndroidCommandExecutor(
      * the package manager is the fact. A package that was never installed reaches the
      * desired end state, so it reports succeeded rather than pretending it removed one.
      */
+    // DELETE_PACKAGES is a protected permission the platform grants to the Device Owner at
+    // provisioning; a manifest declaration would be a lint error for a non-system app.
+    @android.annotation.SuppressLint("MissingPermission")
     private fun uninstallApp(action: CommandAction.UninstallApp): ExecutionResult {
         val dpm = devicePolicy() ?: return ExecutionResult.Failed("device policy service unavailable")
         if (!isDeviceOwner(dpm)) return ExecutionResult.Failed("device owner required")
