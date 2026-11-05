@@ -10,12 +10,22 @@ package id.cendoryx.agent.core
  * instead of being executed half-way or crashing the sync pass (agent-v1 §11).
  */
 object PolicyRuleNames {
+    const val AUTO_TIME = "auto_time"
+    const val BLUETOOTH = "bluetooth"
     const val CAMERA = "camera"
+    const val DEVELOPER_OPTIONS = "developer_options"
+    const val FACTORY_RESET = "factory_reset"
     const val INSTALL = "install"
     const val KIOSK = "kiosk"
     const val PASSWORD = "password"
+    const val SCREEN_CAPTURE = "screen_capture"
+    const val STATUS_BAR = "status_bar"
+    const val USB = "usb"
 
-    val ALL = listOf(CAMERA, INSTALL, KIOSK, PASSWORD)
+    val ALL = listOf(
+        AUTO_TIME, BLUETOOTH, CAMERA, DEVELOPER_OPTIONS, FACTORY_RESET,
+        INSTALL, KIOSK, PASSWORD, SCREEN_CAPTURE, STATUS_BAR, USB,
+    )
 }
 
 /** `kiosk`: lock task packages. An empty allowlist clears the kiosk. */
@@ -43,6 +53,39 @@ data class PasswordRule(val quality: String, val minLength: Int?) : PolicyRule()
     companion object {
         val QUALITIES = linkedSetOf("none", "something", "numeric", "alphabetic", "alphanumeric", "complex")
     }
+}
+
+/**
+ * The single-boolean restriction rules of ADR 0048. Each maps to a concrete Device Owner
+ * call; [AndroidPolicyApplier] owns the translation. `screen_capture` additionally carries
+ * a platform floor (API 34) the applier reports as unsupported below it.
+ */
+data class UsbRule(val blocked: Boolean) : PolicyRule() {
+    override val name: String get() = PolicyRuleNames.USB
+}
+
+data class BluetoothRule(val blocked: Boolean) : PolicyRule() {
+    override val name: String get() = PolicyRuleNames.BLUETOOTH
+}
+
+data class StatusBarRule(val disabled: Boolean) : PolicyRule() {
+    override val name: String get() = PolicyRuleNames.STATUS_BAR
+}
+
+data class DeveloperOptionsRule(val blocked: Boolean) : PolicyRule() {
+    override val name: String get() = PolicyRuleNames.DEVELOPER_OPTIONS
+}
+
+data class ScreenCaptureRule(val blocked: Boolean) : PolicyRule() {
+    override val name: String get() = PolicyRuleNames.SCREEN_CAPTURE
+}
+
+data class FactoryResetRule(val blocked: Boolean) : PolicyRule() {
+    override val name: String get() = PolicyRuleNames.FACTORY_RESET
+}
+
+data class AutoTimeRule(val required: Boolean) : PolicyRule() {
+    override val name: String get() = PolicyRuleNames.AUTO_TIME
 }
 
 sealed class PolicyRule {
@@ -79,14 +122,35 @@ object PolicyRules {
                 continue
             }
             when (key) {
+                PolicyRuleNames.AUTO_TIME -> parseSimple(value, key, "required", unsupported) { required ->
+                    AutoTimeRule(required)
+                }?.let { parsed.add(it) }
+                PolicyRuleNames.BLUETOOTH -> parseSimple(value, key, "blocked", unsupported) { blocked ->
+                    BluetoothRule(blocked)
+                }?.let { parsed.add(it) }
                 PolicyRuleNames.CAMERA -> parseSimple(value, key, "disabled", unsupported) { disabled ->
                     CameraRule(disabled)
+                }?.let { parsed.add(it) }
+                PolicyRuleNames.DEVELOPER_OPTIONS -> parseSimple(value, key, "blocked", unsupported) { blocked ->
+                    DeveloperOptionsRule(blocked)
+                }?.let { parsed.add(it) }
+                PolicyRuleNames.FACTORY_RESET -> parseSimple(value, key, "blocked", unsupported) { blocked ->
+                    FactoryResetRule(blocked)
                 }?.let { parsed.add(it) }
                 PolicyRuleNames.INSTALL -> parseSimple(value, key, "unknown_sources_blocked", unsupported) { blocked ->
                     InstallRule(blocked)
                 }?.let { parsed.add(it) }
                 PolicyRuleNames.KIOSK -> parseKiosk(value, key, unsupported)?.let { parsed.add(it) }
                 PolicyRuleNames.PASSWORD -> parsePassword(value, key, unsupported)?.let { parsed.add(it) }
+                PolicyRuleNames.SCREEN_CAPTURE -> parseSimple(value, key, "blocked", unsupported) { blocked ->
+                    ScreenCaptureRule(blocked)
+                }?.let { parsed.add(it) }
+                PolicyRuleNames.STATUS_BAR -> parseSimple(value, key, "disabled", unsupported) { disabled ->
+                    StatusBarRule(disabled)
+                }?.let { parsed.add(it) }
+                PolicyRuleNames.USB -> parseSimple(value, key, "blocked", unsupported) { blocked ->
+                    UsbRule(blocked)
+                }?.let { parsed.add(it) }
                 else -> unsupported.add(UnsupportedRule(key, "unknown rule"))
             }
         }

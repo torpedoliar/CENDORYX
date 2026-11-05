@@ -129,4 +129,43 @@ class PolicyApplyTest {
         val result = PolicyApplyResult(2, listOf(RuleOutcome("camera", RuleApplyState.APPLIED, null)))
         assertTrue(result.toString().contains("camera:applied"))
     }
+
+    @Test fun parsesEveryAdr0048RestrictionRule() {
+        val parsed = PolicyRules.parse(
+            mapOf(
+                "usb" to mapOf<String, Any?>("blocked" to true),
+                "bluetooth" to mapOf<String, Any?>("blocked" to false),
+                "status_bar" to mapOf<String, Any?>("disabled" to true),
+                "developer_options" to mapOf<String, Any?>("blocked" to true),
+                "screen_capture" to mapOf<String, Any?>("blocked" to true),
+                "factory_reset" to mapOf<String, Any?>("blocked" to true),
+                "auto_time" to mapOf<String, Any?>("required" to true),
+            ),
+        )
+        assertEquals(7, parsed.rules.size)
+        assertTrue(parsed.complete)
+        assertEquals(UsbRule(true), parsed.rules[0])
+        assertEquals(BluetoothRule(false), parsed.rules[1])
+        assertEquals(StatusBarRule(true), parsed.rules[2])
+        assertEquals(DeveloperOptionsRule(true), parsed.rules[3])
+        assertEquals(ScreenCaptureRule(true), parsed.rules[4])
+        assertEquals(FactoryResetRule(true), parsed.rules[5])
+        assertEquals(AutoTimeRule(true), parsed.rules[6])
+    }
+
+    @Test fun adr0048MalformedPayloadsAreUnsupportedWithAReason() {
+        val parsed = PolicyRules.parse(
+            mapOf(
+                "usb" to mapOf<String, Any?>("disabled" to true),
+                "usb2" to mapOf<String, Any?>("blocked" to null),
+                "bluetooth" to "blocked",
+                "status_bar" to mapOf<String, Any?>("blocked" to true),
+                "auto_time" to mapOf<String, Any?>("required" to "yes"),
+                "screen_capture" to mapOf<String, Any?>(),
+            ),
+        )
+        assertTrue(parsed.rules.isEmpty())
+        assertEquals(6, parsed.unsupported.size)
+        assertTrue(parsed.unsupported.all { it.reason != null })
+    }
 }

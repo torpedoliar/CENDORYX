@@ -3,8 +3,14 @@ package id.cendoryx.agent.sync
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.os.UserManager
+import androidx.annotation.RequiresApi
+import id.cendoryx.agent.core.AutoTimeRule
+import id.cendoryx.agent.core.BluetoothRule
 import id.cendoryx.agent.core.CameraRule
+import id.cendoryx.agent.core.DeveloperOptionsRule
+import id.cendoryx.agent.core.FactoryResetRule
 import id.cendoryx.agent.core.InstallRule
 import id.cendoryx.agent.core.KioskRule
 import id.cendoryx.agent.core.PasswordRule
@@ -12,6 +18,9 @@ import id.cendoryx.agent.core.PolicyRule
 import id.cendoryx.agent.core.PolicyApplier
 import id.cendoryx.agent.core.RuleApplyState
 import id.cendoryx.agent.core.RuleOutcome
+import id.cendoryx.agent.core.ScreenCaptureRule
+import id.cendoryx.agent.core.StatusBarRule
+import id.cendoryx.agent.core.UsbRule
 import id.cendoryx.agent.core.outcome
 
 /**
@@ -36,23 +45,44 @@ class AndroidPolicyApplier(
             return rules.map { it.outcome(RuleApplyState.FAILED, "device owner required") }
         }
         val outcomes = ArrayList<RuleOutcome>(rules.size)
+        var autoTimeSeen = false
+        var bluetoothSeen = false
         var cameraSeen = false
+        var developerOptionsSeen = false
+        var factoryResetSeen = false
         var installSeen = false
         var kioskSeen = false
         var passwordSeen = false
+        var screenCaptureSeen = false
+        var statusBarSeen = false
+        var usbSeen = false
         for (rule in rules) {
             when (rule) {
+                is AutoTimeRule -> { autoTimeSeen = true; outcomes.add(applyAutoTime(dpm, rule)) }
+                is BluetoothRule -> { bluetoothSeen = true; outcomes.add(applyBluetooth(dpm, rule)) }
                 is CameraRule -> { cameraSeen = true; outcomes.add(applyCamera(dpm, rule)) }
+                is DeveloperOptionsRule -> { developerOptionsSeen = true; outcomes.add(applyDeveloperOptions(dpm, rule)) }
+                is FactoryResetRule -> { factoryResetSeen = true; outcomes.add(applyFactoryReset(dpm, rule)) }
                 is InstallRule -> { installSeen = true; outcomes.add(applyInstall(dpm, rule)) }
                 is KioskRule -> { kioskSeen = true; outcomes.add(applyKiosk(dpm, rule)) }
                 is PasswordRule -> { passwordSeen = true; outcomes.add(applyPassword(dpm, rule)) }
+                is ScreenCaptureRule -> { screenCaptureSeen = true; outcomes.add(applyScreenCapture(dpm, rule)) }
+                is StatusBarRule -> { statusBarSeen = true; outcomes.add(applyStatusBar(dpm, rule)) }
+                is UsbRule -> { usbSeen = true; outcomes.add(applyUsb(dpm, rule)) }
             }
         }
         // Categories the new policy dropped go back to the platform default.
+        if (!autoTimeSeen) outcomes.add(clearAutoTime(dpm))
+        if (!bluetoothSeen) outcomes.add(clearBluetooth(dpm))
         if (!cameraSeen) outcomes.add(clearCamera(dpm))
+        if (!developerOptionsSeen) outcomes.add(clearDeveloperOptions(dpm))
+        if (!factoryResetSeen) outcomes.add(clearFactoryReset(dpm))
         if (!installSeen) outcomes.add(clearInstall(dpm))
         if (!kioskSeen) outcomes.add(clearKiosk(dpm))
         if (!passwordSeen) outcomes.add(clearPassword(dpm))
+        if (!screenCaptureSeen) outcomes.add(clearScreenCapture(dpm))
+        if (!statusBarSeen) outcomes.add(clearStatusBar(dpm))
+        if (!usbSeen) outcomes.add(clearUsb(dpm))
         return outcomes
     }
 
@@ -74,6 +104,121 @@ class AndroidPolicyApplier(
 
     private fun clearInstall(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyInstall) {
         dpm.clearUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES)
+    }
+
+    // ADR 0048: the restriction rules below each own a fixed set of UserManager restrictions
+    // or one DPM switch. Adding is idempotent, clearing is idempotent, and a category the
+    // policy dropped is cleared wholesale by the matching clear* function.
+
+    private fun applyUsb(dpm: DevicePolicyManager, rule: UsbRule): RuleOutcome = guard(rule.name) {
+        if (rule.blocked) {
+            dpm.addUserRestriction(admin, UserManager.DISALLOW_USB_FILE_TRANSFER)
+            dpm.addUserRestriction(admin, UserManager.DISALLOW_MOUNT_PHYSICAL_MEDIA)
+        } else {
+            dpm.clearUserRestriction(admin, UserManager.DISALLOW_USB_FILE_TRANSFER)
+            dpm.clearUserRestriction(admin, UserManager.DISALLOW_MOUNT_PHYSICAL_MEDIA)
+        }
+    }
+
+    private fun clearUsb(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyUsb) {
+        dpm.clearUserRestriction(admin, UserManager.DISALLOW_USB_FILE_TRANSFER)
+        dpm.clearUserRestriction(admin, UserManager.DISALLOW_MOUNT_PHYSICAL_MEDIA)
+    }
+
+    private fun applyBluetooth(dpm: DevicePolicyManager, rule: BluetoothRule): RuleOutcome = guard(rule.name) {
+        if (rule.blocked) {
+            dpm.addUserRestriction(admin, UserManager.DISALLOW_BLUETOOTH)
+            dpm.addUserRestriction(admin, UserManager.DISALLOW_BLUETOOTH_SHARING)
+            dpm.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_BLUETOOTH)
+        } else {
+            dpm.clearUserRestriction(admin, UserManager.DISALLOW_BLUETOOTH)
+            dpm.clearUserRestriction(admin, UserManager.DISALLOW_BLUETOOTH_SHARING)
+            dpm.clearUserRestriction(admin, UserManager.DISALLOW_CONFIG_BLUETOOTH)
+        }
+    }
+
+    private fun clearBluetooth(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyBluetooth) {
+        dpm.clearUserRestriction(admin, UserManager.DISALLOW_BLUETOOTH)
+        dpm.clearUserRestriction(admin, UserManager.DISALLOW_BLUETOOTH_SHARING)
+        dpm.clearUserRestriction(admin, UserManager.DISALLOW_CONFIG_BLUETOOTH)
+    }
+
+    private fun applyDeveloperOptions(dpm: DevicePolicyManager, rule: DeveloperOptionsRule): RuleOutcome = guard(rule.name) {
+        if (rule.blocked) {
+            dpm.addUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES)
+            dpm.addUserRestriction(admin, UserManager.DISALLOW_SAFE_BOOT)
+        } else {
+            dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES)
+            dpm.clearUserRestriction(admin, UserManager.DISALLOW_SAFE_BOOT)
+        }
+    }
+
+    private fun clearDeveloperOptions(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyDeveloperOptions) {
+        dpm.clearUserRestriction(admin, UserManager.DISALLOW_DEBUGGING_FEATURES)
+        dpm.clearUserRestriction(admin, UserManager.DISALLOW_SAFE_BOOT)
+    }
+
+    private fun applyFactoryReset(dpm: DevicePolicyManager, rule: FactoryResetRule): RuleOutcome = guard(rule.name) {
+        if (rule.blocked) {
+            dpm.addUserRestriction(admin, UserManager.DISALLOW_FACTORY_RESET)
+        } else {
+            dpm.clearUserRestriction(admin, UserManager.DISALLOW_FACTORY_RESET)
+        }
+    }
+
+    private fun clearFactoryReset(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyFactoryReset) {
+        dpm.clearUserRestriction(admin, UserManager.DISALLOW_FACTORY_RESET)
+    }
+
+    /**
+     * The platform can refuse a status-bar lock (a keyguard password blocks it by design);
+     * the boolean return is the only honest signal, so `false` is FAILED, never APPLIED.
+     */
+    private fun applyStatusBar(dpm: DevicePolicyManager, rule: StatusBarRule): RuleOutcome = try {
+        if (dpm.setStatusBarDisabled(admin, rule.disabled)) {
+            RuleOutcome(rule.name, RuleApplyState.APPLIED, null)
+        } else {
+            RuleOutcome(rule.name, RuleApplyState.FAILED, "rejected: platform refused the status bar lock")
+        }
+    } catch (e: SecurityException) {
+        RuleOutcome(rule.name, RuleApplyState.FAILED, "rejected: " + e.javaClass.simpleName)
+    } catch (e: IllegalStateException) {
+        RuleOutcome(rule.name, RuleApplyState.FAILED, "rejected: " + e.javaClass.simpleName)
+    } catch (e: IllegalArgumentException) {
+        RuleOutcome(rule.name, RuleApplyState.FAILED, "rejected: " + e.javaClass.simpleName)
+    }
+
+    private fun clearStatusBar(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyStatusBar) {
+        dpm.setStatusBarDisabled(admin, false)
+    }
+
+    /** `setScreenCaptureDisabled` exists from API 34; below it the rule is unsupported. */
+    private fun applyScreenCapture(dpm: DevicePolicyManager, rule: ScreenCaptureRule): RuleOutcome {
+        if (Build.VERSION.SDK_INT < 34) {
+            return RuleOutcome(rule.name, RuleApplyState.UNSUPPORTED, "requires Android 14 (API 34)")
+        }
+        return guard(rule.name) { setScreenCaptureDisabledApi34(dpm, rule.blocked) }
+    }
+
+    private fun clearScreenCapture(dpm: DevicePolicyManager): RuleOutcome {
+        if (Build.VERSION.SDK_INT < 34) {
+            // Never applied on this API level, so the reset is already the platform default.
+            return RuleOutcome(PolicyScreenCapture, RuleApplyState.APPLIED, null)
+        }
+        return guard(PolicyScreenCapture) { setScreenCaptureDisabledApi34(dpm, false) }
+    }
+
+    @RequiresApi(34)
+    private fun setScreenCaptureDisabledApi34(dpm: DevicePolicyManager, blocked: Boolean) {
+        dpm.setScreenCaptureDisabled(admin, blocked)
+    }
+
+    private fun applyAutoTime(dpm: DevicePolicyManager, rule: AutoTimeRule): RuleOutcome = guard(rule.name) {
+        dpm.setAutoTimeRequired(admin, rule.required)
+    }
+
+    private fun clearAutoTime(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyAutoTime) {
+        dpm.setAutoTimeRequired(admin, false)
     }
 
     private fun applyKiosk(dpm: DevicePolicyManager, rule: KioskRule): RuleOutcome = guard(rule.name) {
@@ -133,9 +278,16 @@ class AndroidPolicyApplier(
     // Reset outcome labels: the reset rules are not part of the published policy, but
     // reporting them keeps the outcome list complete for the dashboard.
     private companion object {
+        const val PolicyAutoTime = "auto_time"
+        const val PolicyBluetooth = "bluetooth"
         const val PolicyCamera = "camera"
+        const val PolicyDeveloperOptions = "developer_options"
+        const val PolicyFactoryReset = "factory_reset"
         const val PolicyInstall = "install"
         const val PolicyKiosk = "kiosk"
         const val PolicyPassword = "password"
+        const val PolicyScreenCapture = "screen_capture"
+        const val PolicyStatusBar = "status_bar"
+        const val PolicyUsb = "usb"
     }
 }

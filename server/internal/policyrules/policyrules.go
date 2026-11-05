@@ -5,10 +5,17 @@
 //
 // Supported rules:
 //
-//	"kiosk":    {"allowlist": ["com.example.app"]}   lock task packages; [] clears kiosk
-//	"camera":   {"disabled": true}
-//	"password": {"quality": "numeric", "min_length": 8}
-//	"install":  {"unknown_sources_blocked": true}
+//	"kiosk":           {"allowlist": ["com.example.app"]}   lock task packages; [] clears kiosk
+//	"camera":          {"disabled": true}
+//	"password":        {"quality": "numeric", "min_length": 8}
+//	"install":         {"unknown_sources_blocked": true}
+//	"usb":             {"blocked": true}    file transfer + physical media mounting (ADR 0048)
+//	"bluetooth":       {"blocked": true}    bluetooth + its configuration/sharing (ADR 0048)
+//	"status_bar":      {"disabled": true}   DPM.setStatusBarDisabled (ADR 0048)
+//	"developer_options": {"blocked": true}  debugging features + safe boot (ADR 0048)
+//	"screen_capture":  {"blocked": true}    DPM.setScreenCaptureDisabled, API 34+ (ADR 0048)
+//	"factory_reset":   {"blocked": true}    DISALLOW_FACTORY_RESET; strength varies by OEM (ADR 0048)
+//	"auto_time":       {"required": true}   DPM.setAutoTimeRequired (ADR 0048)
 //
 // Unknown rules are rejected with a message naming them. The agent separately treats a
 // rule it cannot interpret as unsupported (agent-v1 §11), which is the forward-compat
@@ -63,16 +70,30 @@ func Validate(rules []byte) error {
 	for _, k := range keys {
 		var err error
 		switch k {
+		case "auto_time":
+			err = validateFlag(obj[k], k, "required")
+		case "bluetooth":
+			err = validateFlag(obj[k], k, "blocked")
 		case "camera":
 			err = validateCamera(obj[k])
+		case "developer_options":
+			err = validateFlag(obj[k], k, "blocked")
+		case "factory_reset":
+			err = validateFlag(obj[k], k, "blocked")
 		case "install":
 			err = validateInstall(obj[k])
 		case "kiosk":
 			err = validateKiosk(obj[k])
 		case "password":
 			err = validatePassword(obj[k])
+		case "screen_capture":
+			err = validateFlag(obj[k], k, "blocked")
+		case "status_bar":
+			err = validateFlag(obj[k], k, "disabled")
+		case "usb":
+			err = validateFlag(obj[k], k, "blocked")
 		default:
-			return fmt.Errorf("unknown rule %q (supported: camera, install, kiosk, password)", k)
+			return fmt.Errorf("unknown rule %q (supported: auto_time, bluetooth, camera, developer_options, factory_reset, install, kiosk, password, screen_capture, status_bar, usb)", k)
 		}
 		if err != nil {
 			return err
@@ -101,6 +122,28 @@ func checkKeys(obj map[string]json.RawMessage, allowed ...string) error {
 		if !ok {
 			return fmt.Errorf("unknown field %q", k)
 		}
+	}
+	return nil
+}
+
+// validateFlag covers the single-boolean restriction rules (ADR 0048): every rule maps to
+// one concrete Device Owner call in the agent, and the field name is the rule's only knob.
+func validateFlag(raw json.RawMessage, rule, field string) error {
+	obj, err := object(raw)
+	if err != nil {
+		return fmt.Errorf("%s %w", rule, err)
+	}
+	if err := checkKeys(obj, field); err != nil {
+		return fmt.Errorf("%s %w", rule, err)
+	}
+	var flag bool
+	// A literal true/false only: JSON null would silently unmarshal to false and publish a
+	// rule the author never chose.
+	if raw := string(bytes.TrimSpace(obj[field])); raw != "true" && raw != "false" {
+		return fmt.Errorf("%s %s must be true or false", rule, field)
+	}
+	if err := json.Unmarshal(obj[field], &flag); err != nil {
+		return fmt.Errorf("%s %s must be true or false", rule, field)
 	}
 	return nil
 }

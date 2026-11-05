@@ -47,3 +47,6 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0043: Lookup identitas perangkat sebelum konteks tenant — reuse pola hash sempit, bukan SECURITY DEFINER](0043-device-credential-lookup.md)
 - [ADR 0044: Doorbell long-poll dan pipeline outbox event (MVP)](0044-doorbell-and-outbox-mvp.md)
 - [ADR 0045: Pengerasan hasil audit doorbell, outbox, dan status attestation](0045-doorbell-outbox-hardening.md)
+- [ADR 0046: Kapabilitas baca riwayat custody (`custody.read`)](0046-custody-history-capability.md)
+- [ADR 0047: Identitas pemegang pada detail perangkat butuh `custody.read`](0047-device-detail-holder-redaction.md)
+- [ADR 0048: Rule pembatasan keamanan — usb, bluetooth, status_bar, developer_options, screen_capture, factory_reset, auto_time](0048-policy-restriction-rules.md)

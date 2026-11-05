@@ -417,6 +417,41 @@ class SyncEngineTest {
         assertTrue(api.lastHeartbeatFacts?.policyRuleStatus.isNullOrEmpty())
     }
 
+    @Test fun theSamePolicyReappliesOnEveryPassSoRestrictionsReassert() {
+        // The server answers the published policy on every fetch (agent_policy.go), so every
+        // sync pass re-applies and re-reports the current version: OEM quirks that loosen a
+        // restriction are corrected on the next pass without a new version being published.
+        val api = FakeApi()
+        val always = object : AgentApi by api {
+            override fun fetchPolicy(credential: String): AgentResponse<PublishedAgentPolicy?> =
+                AgentResponse.Success(
+                    PublishedAgentPolicy(
+                        "p-1", 7, "2026-11-02T10:00:00Z",
+                        mapOf("camera" to mapOf<String, Any?>("disabled" to true)),
+                    ),
+                )
+        }
+        var calls = 0
+        val persisted = mutableListOf<PolicyApplyResult>()
+        val engine = SyncEngine(
+            always, FakeExecutor(), AckLedger(), session(), retrier(), now = { 10_000L },
+            retainPolicy = { true },
+            policyApplier = object : PolicyApplier {
+                override fun applyAll(rules: List<PolicyRule>): List<RuleOutcome> {
+                    calls++
+                    return rules.map { RuleOutcome(it.name, RuleApplyState.APPLIED, null) }
+                }
+            },
+            persistApplyState = { persisted.add(it); true },
+        )
+        engine.sync(heartbeatFacts)
+        engine.sync(heartbeatFacts)
+        assertEquals(2, calls)
+        assertEquals(2, persisted.size)
+        assertEquals(7L, api.lastHeartbeatFacts?.appliedPolicyVersion)
+        assertEquals("applied", api.lastHeartbeatFacts?.policyApplyState)
+    }
+
     // ---- reboot idempotency (agent-v1 §6) ----------------------------------------------
 
     @Test fun rebootIsRecordedBeforeThePlatformCallSoRedeliveryCannotLoop() {

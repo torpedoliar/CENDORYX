@@ -13,7 +13,15 @@ func TestValidateAcceptsSupportedRules(t *testing.T) {
 		`{"kiosk":{"allowlist":["com.example.app","org.other.pkg2"]}}`,
 		`{"password":{"quality":"numeric","min_length":4}}`,
 		`{"password":{"quality":"none"}}`,
-		`{"camera":{"disabled":true},"password":{"quality":"complex","min_length":8},"install":{"unknown_sources_blocked":false},"kiosk":{"allowlist":["com.a.b"]}}`,
+		`{"usb":{"blocked":true}}`,
+		`{"usb":{"blocked":false}}`,
+		`{"bluetooth":{"blocked":true}}`,
+		`{"status_bar":{"disabled":true}}`,
+		`{"developer_options":{"blocked":true}}`,
+		`{"screen_capture":{"blocked":true}}`,
+		`{"factory_reset":{"blocked":true}}`,
+		`{"auto_time":{"required":true}}`,
+		`{"camera":{"disabled":true},"password":{"quality":"complex","min_length":8},"install":{"unknown_sources_blocked":false},"kiosk":{"allowlist":["com.a.b"]},"usb":{"blocked":true},"bluetooth":{"blocked":true},"status_bar":{"disabled":false},"developer_options":{"blocked":true},"screen_capture":{"blocked":false},"factory_reset":{"blocked":true},"auto_time":{"required":true}}`,
 	}
 	for _, rules := range cases {
 		if err := Validate([]byte(rules)); err != nil {
@@ -47,6 +55,19 @@ func TestValidateRejectsUnknownAndMalformedRules(t *testing.T) {
 		{`{"password":{"quality":"numeric","min_length":65}}`, "password min_length must be an integer"},
 		{`{"password":{"quality":"none","min_length":4}}`, "min_length needs a quality other than none"},
 		{`{"password":{"quality":"numeric","extra":1}}`, `password unknown field "extra"`},
+		// ADR 0048: the single-boolean restriction rules each carry exactly one knob.
+		{`{"usb":{"blocked":"yes"}}`, "usb blocked must be true or false"},
+		{`{"usb":{}}`, "usb blocked must be true or false"},
+		{`{"usb":{"blocked":true,"extra":1}}`, `usb unknown field "extra"`},
+		{`{"usb":{"unknown_sources_blocked":true}}`, `usb unknown field "unknown_sources_blocked"`},
+		{`{"bluetooth":{"blocked":1}}`, "bluetooth blocked must be true or false"},
+		{`{"status_bar":{"blocked":true}}`, `status_bar unknown field "blocked"`},
+		{`{"status_bar":{"disabled":0}}`, "status_bar disabled must be true or false"},
+		{`{"developer_options":{}}`, "developer_options blocked must be true or false"},
+		{`{"screen_capture":{"blocked":null}}`, "screen_capture blocked must be true or false"},
+		{`{"factory_reset":{"blocked":"true"}}`, "factory_reset blocked must be true or false"},
+		{`{"auto_time":{"required":2}}`, "auto_time required must be true or false"},
+		{`{"auto_time":{"blocked":true}}`, `auto_time unknown field "blocked"`},
 	}
 	for _, c := range cases {
 		err := Validate([]byte(c.rules))

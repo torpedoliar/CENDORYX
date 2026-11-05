@@ -13,6 +13,7 @@ import { ApiError, fetchPolicies, fetchPolicyDetail, publishPolicy, resolveApiBa
 import { POLICY_WRITE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { CATS, diffCount, draftByPolicy, minApi, type PolicyDraft } from './policyModel'
+import { RuleEditor, unknownRuleKeys } from './RuleEditor'
 
 export function PoliciesPage() {
   const { t } = useTranslation()
@@ -257,10 +258,11 @@ function LivePoliciesPanel() {
   const [list, setList] = useState<ApiPolicy[] | null>(null)
   const [selected, setSelected] = useState("")
   const [detail, setDetail] = useState<ApiPolicyDetail | null>(null)
-  const [rulesText, setRulesText] = useState("")
+  const [rules, setRules] = useState<Record<string, unknown>>({})
   const [failure, setFailure] = useState("")
   const [notice, setNotice] = useState("")
   const [busy, setBusy] = useState(false)
+  const unknownKeys = unknownRuleKeys(rules)
 
   const loadDetail = useCallback(async (id: string, signal?: AbortSignal) => {
     if (!base || !id) return
@@ -268,7 +270,7 @@ function LivePoliciesPanel() {
       const d = await fetchPolicyDetail(base, id, { signal, credentials: "include" })
       if (signal?.aborted) return
       setDetail(d)
-      setRulesText(JSON.stringify(rulesOf(d), null, 2))
+      setRules(rulesOf(d))
       setFailure("")
     } catch {
       if (!signal?.aborted) setFailure(t("pol.live.error"))
@@ -300,22 +302,14 @@ function LivePoliciesPanel() {
     setNotice("")
     try {
       if (action === "save") {
-        let rules: Record<string, unknown>
-        try {
-          rules = JSON.parse(rulesText) as Record<string, unknown>
-        } catch {
-          setFailure(t("pol.live.invalidJson"))
-          setBusy(false)
-          return
-        }
         const d = await savePolicyDraft(base, detail.id, detail.revision, rules, "include")
         setDetail(d)
-        setRulesText(JSON.stringify(rulesOf(d), null, 2))
+        setRules(rulesOf(d))
         setNotice(t("pol.live.saved"))
       } else {
         const d = await publishPolicy(base, detail.id, detail.revision, "include")
         setDetail(d)
-        setRulesText(JSON.stringify(rulesOf(d), null, 2))
+        setRules(rulesOf(d))
         setNotice(t("pol.live.published", { v: d.published_version ?? "?" }))
         toast({ tone: "ok", title: t("pol.live.published", { v: d.published_version ?? "?" }) })
       }
@@ -349,11 +343,10 @@ function LivePoliciesPanel() {
         </div>
         {list && list.length === 0 && <p className="px-5 py-3 text-[13px] text-ink-3">{t("pol.live.empty")}</p>}
         {detail && <div className="p-5">
-          <label className="block text-[12px] text-ink-3">{t("pol.live.rules")}
-            <textarea value={rulesText} onChange={(e) => setRulesText(e.target.value)} spellCheck={false} rows={10}
-              className="mt-1 w-full rounded-ctl border border-line-strong bg-surface px-3 py-2 font-mono text-[12px] outline-none focus:border-ink" />
-          </label>
-          <p className="mt-1 text-[11px] text-ink-3">{t("pol.live.rulesHint")}</p>
+          <div className="text-[12px] text-ink-3">{t("pol.live.rules")}</div>
+          <RuleEditor rules={rules} onChange={setRules} />
+          {unknownKeys.length > 0 && <p className="mt-2 text-[11px] text-safety-ink">{t("pol.live.rawPreserved", { keys: unknownKeys.join(", ") })}</p>}
+          <p className="mt-2 text-[11px] text-ink-3">{t("pol.live.rulesHint")}</p>
         </div>}
         {failure && <p role="alert" className="px-5 pb-3 text-[13px] text-danger">{failure}</p>}
         {notice && <p role="status" className="px-5 pb-3 text-[13px] text-ok">{notice}</p>}

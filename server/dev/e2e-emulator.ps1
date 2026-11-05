@@ -45,7 +45,7 @@ function PolicyRestrictionBlock {
 }
 function DeviceCol([string]$col) { (Psql "SELECT coalesce($col::text,'null') FROM device WHERE id='$deviceId'").Trim() }
 if (((docker compose -f .\docker-compose.yml ps --format '{{.Status}}') -join ' ') -notmatch 'healthy') { Write-Output 'SKIPPED: Postgres not healthy'; exit 2 }
-if ((& $adb devices | Select-String 'emulator-5554.*device').Count -eq 0) { Write-Output 'SKIPPED: emulator-5554 is not booted'; exit 2 }
+if ((& $adb devices | Select-String 'emulator-\d+.*device').Count -eq 0) { Write-Output 'SKIPPED: no booted emulator found'; exit 2 }
 $owner = (& $adb -e shell dumpsys device_policy | Select-String 'id.cendoryx.agent/admin|id.cendoryx.agent/id.cendoryx.agent.admin' | Measure-Object).Count
 if ($owner -eq 0) { Write-Output 'SKIPPED: the emulator is not a Cendoryx Device Owner'; exit 2 }
 try {
@@ -59,7 +59,11 @@ try {
   $group = (Psql "INSERT INTO device_group(id,tenant_id,site_id,name,device_mode) VALUES (gen_random_uuid(),'$tenant','$site','$groupName','dedicated') RETURNING id::text").Trim()
   Check 'probe group created' ($group.Length -eq 36) True
   $policy = (Psql "INSERT INTO policy(id,tenant_id,group_id,name) VALUES (gen_random_uuid(),'$tenant','$group','Probe policy $suffix') RETURNING id::text").Trim()
-  $rulesV1 = '{"camera":{"disabled":true},"kiosk":{"allowlist":[]},"password":{"quality":"numeric","min_length":4},"install":{"unknown_sources_blocked":true}}'
+  # ADR 0048 rules ride along in v1: every one of them maps to a DPM call the emulator
+  # honours (API 34+). status_bar is intentionally absent — this dev AVD carries a
+  # lock-screen credential, so the platform refuses status-bar locks and v1 would honestly
+  # report 'partial'; its authoring acceptance is asserted below without publishing.
+  $rulesV1 = '{"camera":{"disabled":true},"kiosk":{"allowlist":[]},"password":{"quality":"numeric","min_length":4},"install":{"unknown_sources_blocked":true},"usb":{"blocked":true},"bluetooth":{"blocked":true},"developer_options":{"blocked":true},"factory_reset":{"blocked":true},"auto_time":{"required":true},"screen_capture":{"blocked":true}}'
   Psql "INSERT INTO policy_version(id,tenant_id,policy_id,version_number,state,rules,published_at) VALUES (gen_random_uuid(),'$tenant','$policy',1,'published','$rulesV1'::jsonb,now())" | Out-Null
   # Sign in and issue a one-use token for the isolated group.
   $totp = (& .\totp.exe -secret $totpSecret).Trim()
@@ -91,10 +95,19 @@ try {
     Check 'policy apply state reported' $(if ($applied) { DeviceCol 'policy_apply_state' } else { 'timeout' }) 'applied'
     Check 'applied policy version reported' $(if ($applied) { DeviceCol 'applied_policy_version' } else { 'timeout' }) '1'
     Check 'apply detail carries per-rule outcomes' ((DeviceCol 'policy_apply_detail') -match '"rule":\s*"camera"').ToString().ToLower() 'true'
+    Check 'apply detail carries ADR 0048 rules' ((((DeviceCol 'policy_apply_detail') -match '"rule":\s*"usb"') -and ((DeviceCol 'policy_apply_detail') -match '"rule":\s*"screen_capture"')).ToString().ToLower()) 'true'
     # Platform proof: the Device Owner really disabled the camera, not just the DB column.
     Check 'platform camera disabled by policy' (((PolicyRestrictionBlock) -match 'no_camera').ToString().ToLower()) 'true'
+    # Platform proof for the ADR 0048 restriction rules (dumpsys user is the platform record).
+    Check 'platform usb blocked by policy' (((PolicyRestrictionBlock) -match 'no_usb_file_transfer').ToString().ToLower()) 'true'
+    Check 'platform bluetooth blocked by policy' (((PolicyRestrictionBlock) -match 'no_bluetooth').ToString().ToLower()) 'true'
+    Check 'platform developer options blocked by policy' (((PolicyRestrictionBlock) -match 'no_debugging_features').ToString().ToLower()) 'true'
+    Check 'platform safe boot blocked by policy' (((PolicyRestrictionBlock) -match 'no_safe_boot').ToString().ToLower()) 'true'
+    Check 'platform factory reset blocked by policy' (((PolicyRestrictionBlock) -match 'no_factory_reset').ToString().ToLower()) 'true'
+    Check 'platform auto time required by policy' ("$(& $adb -e shell settings get global auto_time 2>$null)".Trim()) '1'
+    Write-Output ("device_policy screen-capture lines: " + (((& $adb -e shell dumpsys device_policy) | Select-String -Pattern 'capture' | ForEach-Object { "$_" }) -join ' | '))
     # Publish version 2 with the platform defaults restored; the agent must converge again.
-    $draftBody = @{revision=0;rules=@{camera=@{disabled=$false};kiosk=@{allowlist=@()};password=@{quality='numeric';min_length=4};install=@{unknown_sources_blocked=$false}}} | ConvertTo-Json -Depth 6 -Compress
+    $draftBody = @{revision=0;rules=@{camera=@{disabled=$false};kiosk=@{allowlist=@()};password=@{quality='numeric';min_length=4};install=@{unknown_sources_blocked=$false};usb=@{blocked=$false};bluetooth=@{blocked=$false};developer_options=@{blocked=$false};factory_reset=@{blocked=$false};auto_time=@{required=$false};screen_capture=@{blocked=$false}}} | ConvertTo-Json -Depth 6 -Compress
     $draft = Invoke-WebRequest "$base/v1/policies/$policy/draft" -Method Put -ContentType 'application/json' -Body $draftBody -WebSession $apiSession -SkipHttpErrorCheck
     Check 'draft v2 accepted (schema-valid)' $draft.StatusCode 200
     $pubBody = @{revision=1} | ConvertTo-Json -Compress
@@ -108,11 +121,28 @@ try {
     }
     Check 'agent converged to policy v2' $(if ($converged) { DeviceCol 'applied_policy_version' } else { 'timeout' }) '2'
     Check 'platform camera restored by v2' ((((PolicyRestrictionBlock) -match 'no_camera') -eq $false).ToString().ToLower()) 'true'
+    # ADR 0048: clearing the rule in v2 must restore the platform default too.
+    $block2 = PolicyRestrictionBlock
+    Check 'platform usb restored by v2' (($block2 -match 'no_usb_file_transfer').ToString().ToLower()) 'false'
+    Check 'platform bluetooth restored by v2' (($block2 -match 'no_bluetooth').ToString().ToLower()) 'false'
+    Check 'platform developer options restored by v2' (($block2 -match 'no_debugging_features').ToString().ToLower()) 'false'
+    Check 'platform factory reset restored by v2' (($block2 -match 'no_factory_reset').ToString().ToLower()) 'false'
+    Check 'platform auto time restored by v2' ("$(& $adb -e shell settings get global auto_time 2>$null)".Trim()) '0'
     # Invalid rules are rejected with a message that names the rule (authoring gate).
     $badBody = @{revision=1;rules=@{probe=$true}} | ConvertTo-Json -Depth 4 -Compress
     $bad = Invoke-WebRequest "$base/v1/policies/$policy/draft" -Method Put -ContentType 'application/json' -Body $badBody -WebSession $apiSession -SkipHttpErrorCheck
     Check 'unknown rule rejected' $bad.StatusCode 400
     Check 'rejection names the rule' (($bad.Content | ConvertFrom-Json).reason -like '*probe*') True
+    # ADR 0048 authoring gate: a JSON null flag is not a silent false, and status_bar plus a
+    # screen_capture pair is a valid draft (accepted but deliberately not published — the
+    # dev AVD would honestly report status_bar failed under its lock-screen credential).
+    $nullBody = @{revision=1;rules=@{usb=@{blocked=$null}}} | ConvertTo-Json -Depth 4 -Compress
+    $nullDraft = Invoke-WebRequest "$base/v1/policies/$policy/draft" -Method Put -ContentType 'application/json' -Body $nullBody -WebSession $apiSession -SkipHttpErrorCheck
+    Check 'null flag rejected' $nullDraft.StatusCode 400
+    Check 'null rejection names the rule' (($nullDraft.Content | ConvertFrom-Json).reason -like '*usb*') True
+    $sbBody = @{revision=1;rules=@{status_bar=@{disabled=$true};screen_capture=@{blocked=$false}}} | ConvertTo-Json -Depth 4 -Compress
+    $sbDraft = Invoke-WebRequest "$base/v1/policies/$policy/draft" -Method Put -ContentType 'application/json' -Body $sbBody -WebSession $apiSession -SkipHttpErrorCheck
+    Check 'status_bar draft accepted by schema' $sbDraft.StatusCode 200
     # Device detail distinguishes seen vs applied.
     $detail = Invoke-WebRequest "$base/v1/devices/$deviceId" -WebSession $apiSession -SkipHttpErrorCheck
     $d = $detail.Content | ConvertFrom-Json
@@ -188,6 +218,11 @@ try {
 } finally {
   # Clear the debug agent credential/work before removing its server-side device.
   if ($deviceId) { & $adb -e shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_RESET | Out-Null }
+  # The agent keeps enforcing the last applied policy across boots (ADR 0048 re-assert), so a
+  # developer_options rule would kill adbd on every later boot and lock adb out. pm clear
+  # wipes the local policy snapshot (Device Owner survives a data clear); each run enrolls a
+  # fresh device anyway.
+  if ($deviceId) { & $adb -e shell pm clear id.cendoryx.agent | Out-Null }
   # Audit rows RESTRICT device deletion: history first, then command/credential/device.
   if ($deviceId) { Psql "DELETE FROM audit_event WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM command WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM device_credential WHERE device_id='$deviceId'" | Out-Null; Psql "DELETE FROM device WHERE id='$deviceId'" | Out-Null }
   if ($tokenId) { Psql "DELETE FROM audit_event WHERE details->>'token_id'='$tokenId'" | Out-Null; Psql "DELETE FROM enrollment_token WHERE id='$tokenId'" | Out-Null }
