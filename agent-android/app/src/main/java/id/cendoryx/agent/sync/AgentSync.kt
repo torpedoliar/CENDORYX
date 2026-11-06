@@ -24,6 +24,7 @@ import id.cendoryx.agent.core.CommandAction
 import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
 import id.cendoryx.agent.core.LocationRule
+import id.cendoryx.agent.core.WebFilterRule
 import id.cendoryx.agent.core.PolicyRules
 import id.cendoryx.agent.core.CredentialRenewal
 import id.cendoryx.agent.core.DeviceFacts
@@ -255,6 +256,7 @@ object AgentSync {
         var sync = engine.sync(heartbeatFacts(context, store.policyVersionSeen()))
         if (sync.outcome == SyncOutcome.SYNCED) {
             collectLocationIfPolicyAsks(context, store, outbox)
+            reconcileWebFilter(context, store)
         }
         store.saveAckLedger(ledger)
         // Fase D (ADR 0031, agent-v1 §5/§8): flush the outbox, then hold the doorbell and
@@ -571,6 +573,38 @@ object AgentSync {
         } finally {
             dest.delete()
         }
+    }
+
+    /**
+     * Web filter lifecycle (T12): when the applied policy carries a non-off web_filter rule,
+     * the Device Owner grants itself always-on VPN and starts the DNS filter; otherwise it
+     * stops the loop and clears the flag so the applier reports the honest state. Starting an
+     * already-running filter is an idempotent no-op (the service guards its thread by a flag).
+     */
+    private fun reconcileWebFilter(context: Context, store: AgentStore) {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return
+        if (!dpm.isDeviceOwnerApp(context.packageName)) return
+        val admin = CendoryxAdminReceiver.component(context)
+        val wf = webFilterRule(store)
+        if (wf != null && wf.mode != "off") {
+            try { dpm.setAlwaysOnVpnPackage(admin, context.packageName, false) } catch (e: Exception) { Log.w(TAG, "setAlwaysOnVpnPackage failed", e) }
+            runCatching { context.startService(Intent(context, DnsFilterVpnService::class.java).setAction(DnsFilterVpnService.ACTION_START)) }
+        } else {
+            runCatching { context.startService(Intent(context, DnsFilterVpnService::class.java).setAction(DnsFilterVpnService.ACTION_STOP)) }
+            try { dpm.setAlwaysOnVpnPackage(admin, null, false) } catch (_: Exception) {}
+        }
+    }
+
+    private fun webFilterRule(store: AgentStore): WebFilterRule? {
+        val snapshot = store.policySnapshot() ?: return null
+        val rules = try {
+            val obj = Json.parseObject(snapshot)
+            @Suppress("UNCHECKED_CAST")
+            (obj["rules"] as? Map<String, Any?>) ?: emptyMap()
+        } catch (e: JsonException) {
+            return null
+        }
+        return PolicyRules.parse(rules).rules.filterIsInstance<WebFilterRule>().firstOrNull()
     }
 
     /**

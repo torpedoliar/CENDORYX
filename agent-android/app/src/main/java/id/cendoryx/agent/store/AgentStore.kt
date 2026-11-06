@@ -351,12 +351,16 @@ class AgentStore(context: Context) {
         ))).apply()
     }
 
-    private var webFilterActive = false
+    /**
+     * The VpnService flips this when it actually routes DNS and clears it on stop (T12).
+     * Persisted, because the VPN loop and the policy applier hold different AgentStore
+     * instances on the same process — the apply state must not depend on one object's memory.
+     */
+    @Synchronized fun setWebFilterActive(active: Boolean) {
+        prefs.edit().putBoolean(KEY_WEB_FILTER_ACTIVE, active).apply()
+    }
 
-    /** The VpnService flips this when it actually routes DNS, and clears it on stop (T12). */
-    @Synchronized fun setWebFilterActive(active: Boolean) { webFilterActive = active }
-
-    @Synchronized fun webFilterActive(): Boolean = webFilterActive
+    @Synchronized fun webFilterActive(): Boolean = prefs.getBoolean(KEY_WEB_FILTER_ACTIVE, false)
 
     /** The last version whose apply completed (applied or partial); null while never applied. */
     fun appliedPolicyVersion(): Long? = prefs.getLong(KEY_APPLIED_POLICY_VERSION, -1L).takeIf { it >= 0L }
@@ -510,6 +514,7 @@ class AgentStore(context: Context) {
         const val KEY_DOORBELL_HOLD = "doorbell_hold_seconds"
         const val KEY_DOORBELL_LAST_GOOD = "doorbell_last_good_seconds"
         const val KEY_SELF_UPDATE = "self_update_state"
+        const val KEY_WEB_FILTER_ACTIVE = "web_filter_active"
         const val SELF_UPDATE_MAX_ATTEMPTS = 3L
         const val SELF_UPDATE_RETRY_MINUTES = 30L
         const val KEY_DOORBELL_LOCKED_UNTIL = "doorbell_locked_until"
