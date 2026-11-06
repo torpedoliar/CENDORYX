@@ -624,8 +624,13 @@ object AgentSync {
         }
         val on = PolicyRules.parse(rules).rules.filterIsInstance<LocationRule>().firstOrNull()?.on ?: false
         if (!on) return
-        val fix = currentFix(context) ?: return
+        val fix = currentFix(context)
+        if (fix == null) {
+            Log.i(TAG, "location: policy is on but no fix arrived (provider/permission)")
+            return
+        }
         outbox.append("location", fix, System.currentTimeMillis())
+        Log.i(TAG, "location: queued a fix (" + fix["lat"] + "," + fix["lng"] + ")")
     }
 
     /** One fix from any enabled provider; null when none arrives inside the wait. */
@@ -640,7 +645,9 @@ object AgentSync {
         val latch = java.util.concurrent.CountDownLatch(1)
         val listener = object : android.location.LocationListener {
             override fun onLocationChanged(location: android.location.Location) {
-                if (best == null) best = location
+                // Keep the newest fix, not the first callback: providers race, and a stale
+                // last-known from one must not beat a fresh fix from another.
+                if (best == null || location.time > best!!.time) best = location
                 latch.countDown()
             }
             @Deprecated("unused on API 30+")
@@ -649,10 +656,22 @@ object AgentSync {
             override fun onProviderDisabled(p: String) {}
         }
         try {
+            // A null Looper would require the CALLING thread to have one; WorkManager threads
+            // do not, so every request threw and the fix was never collected. The callback only
+            // counts down the latch, so the main looper is enough and stays cheap.
+            val looper = android.os.Looper.getMainLooper()
             for (p in providers) {
-                try { lm.requestSingleUpdate(p, listener, null) } catch (_: Exception) {}
+                try { lm.requestSingleUpdate(p, listener, looper) } catch (e: Exception) {
+                    Log.w(TAG, "location request to " + p + " failed", e)
+                }
             }
-            if (!latch.await(10, java.util.concurrent.TimeUnit.SECONDS)) {
+            val gotOne = latch.await(10, java.util.concurrent.TimeUnit.SECONDS)
+            if (gotOne) {
+                // A second provider may answer moments later with a fresher fix; a short
+                // grace period lets the newest win without paying the full timeout.
+                Thread.sleep(300)
+            }
+            if (!gotOne) {
                 // Fall back to the provider's last known fix only if it is fresh enough to
                 // be this pass's report (under an hour old), never a stale invention.
                 for (p in providers) {

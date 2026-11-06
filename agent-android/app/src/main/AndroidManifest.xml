@@ -9,6 +9,14 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Device Owner grants this to itself at provisioning so the serial can seed device_key. -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- Location (T10): the location policy grants these through DevicePolicyManager; without
+         the manifest declaration the grant is a no-op and every fix request throws. The agent
+         never shows a runtime prompt — the DO decides. Coarse rides along because Android
+         requires it alongside fine. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- The location fix is collected from a background sync pass, not an activity. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
 
     <application

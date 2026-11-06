@@ -322,11 +322,19 @@ class AndroidPolicyApplier(
                 android.Manifest.permission.ACCESS_FINE_LOCATION, state)) {
             throw IllegalStateException("location grant refused")
         }
+        // The heartbeat's fix runs from a background WorkManager pass. Without the
+        // background grant Android answers the app op as "foreground" and every provider
+        // request is silently denied — the agent saw "no fix" while the permission looked
+        // granted. A Device Owner may grant this alongside fine location.
+        dpm.setPermissionGrantState(admin, context.packageName,
+            android.Manifest.permission.ACCESS_BACKGROUND_LOCATION, state)
     }
 
     private fun clearLocation(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyLocation) {
         dpm.setPermissionGrantState(admin, context.packageName,
             android.Manifest.permission.ACCESS_FINE_LOCATION, DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED)
+        dpm.setPermissionGrantState(admin, context.packageName,
+            android.Manifest.permission.ACCESS_BACKGROUND_LOCATION, DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED)
     }
 
     /**

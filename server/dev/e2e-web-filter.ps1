@@ -28,7 +28,7 @@ $script:failures = 0
 $group = $null; $policy = $null; $tokenId = $null; $deviceId = $null
 function Check([string]$label, $actual, $expected) { if ("$actual" -eq "$expected") { Write-Output ("ok   {0} = {1}" -f $label,$actual) } else { Write-Output ("FAIL {0} = {1}, want {2}" -f $label,$actual,$expected); $script:failures++ } }
 function Psql([string]$sql) {
-  $raw = $sql | docker compose -f "$serverRoot\docker-compose.yml" exec -T postgres psql -U cendoryx_migrator -d cendoryx -t -q 2>&1
+  $raw = $sql | docker compose -f "$serverRoot\docker-compose.yml" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d cendoryx -t -q 2>&1
   if ($LASTEXITCODE -ne 0) { throw ("psql failed: " + ($raw -join " ")) }
   return (($raw -join "").Trim())
 }
