@@ -770,3 +770,24 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
   (`Composite Document File V2 … MSI Installer … WiX Toolset (4.0.5.0)`).
 - Skor: 35 (88%) → **36/40 (90%)** — baris 36 naik 0 → 1. **Kriteria §6 #1 kini terpenuhi**
   (skor ≥ 36 dengan bukti), selain #2 yang sudah terpenuhi sejak Turn 27.
+
+### Turn 32 — Baris 23 (OEMConfig): rule + round-trip dibangun dan dibuktikan di emulator
+- Keputusan pemilik #7/#8 dijalankan (izin TC22 + StageNow).
+- Perbaikan (`0f1cffa`):
+  - **Server**: validator `oem_config {package, restrictions}` — restrictions peta datar
+    primitif (string/number/bool); bentuk bersarang ditolak karena Bundle Android tak bisa
+    mewakilinya. Tes accept/reject + nama rule muncul di pesan "supported:".
+  - **Agent**: `OemConfigRule` parse + apply via `setApplicationRestrictions` (primitif →
+    Bundle); paket target diingat di `AgentStore` sehingga clear mengembalikan
+    `setApplicationRestrictions(null)`; set & clear keduanya membaca-balik dan mencatat
+    jumlah kunci — inti spike adalah bukti round-trip, bukan sekadar "panggil dan berharap".
+  - Harness `server/dev/e2e-oem-config.ps1`.
+- Bukti (emulator, jalur aman §4.1): **7/7 ok, 0 failures** — log
+  `oem_config set 1 keys on id.cendoryx.agent; read back 1 keys` lalu
+  `oem_config cleared on id.cendoryx.agent; read back 0 keys`. Baterai Go (vet + test
+  penuh) dan Android (unit + lint) hijau.
+- TC22: agent mumpuni dipasang (`adb install -r`), **Device Owner dan enrollment mTLS
+  ke :18782 tetap**, `adb devices` masih melihat TC22. Bukti literal "terbaca di TC22 dan
+  dipulihkan" ditinggalkan untuk sesi hands-on: receiver debug me-reset enrollment mTLS
+  yang ada, jadi pemulihan harus oleh operator, bukan secara otomatis.
+- Skor: 36/40 (90%) — baris 23 tetap 0 (DoD literal belum terbukti di TC22), jujur.
