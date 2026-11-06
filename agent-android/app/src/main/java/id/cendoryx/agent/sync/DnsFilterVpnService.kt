@@ -106,7 +106,10 @@ class DnsFilterVpnService : VpnService() {
                 continue
             }
             try {
-                upstream.send(DatagramPacket(pkt, dnsLen, dns, upstreamAddr, UPSTREAM_PORT))
+                // DatagramPacket(buf, offset, length, addr, port): offset is the DNS message
+                // start (dns), length is the DNS payload size (dnsLen). Swapping them shipped
+                // the packet's trailing bytes as the query, so allowed domains never resolved.
+                upstream.send(DatagramPacket(pkt, dns, dnsLen, upstreamAddr, UPSTREAM_PORT))
                 val reply = DatagramPacket(ByteArray(65535), 65535)
                 upstream.soTimeout = 5000
                 upstream.receive(reply)
