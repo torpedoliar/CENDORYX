@@ -57,11 +57,11 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 34 | Agent Windows: enroll + heartbeat | 0 | 1 | T16 | enroll+heartbeat+OS facts E2E dari host (c5c5ce4) |
 | 35 | Agent Windows: command + inventaris | 0 | 1 | T16 | lock/reboot/message + OS inventory; message ack E2E (c5c5ce4) |
 | 36 | Installer MSI Windows | 0 | 0 | T16 | |
-| 37 | Layar dashboard tersisa live (settings, release channel, kiosk builder, chart report) | 0,5 | 0,5 | T13 | |
+| 37 | Layar dashboard tersisa live (settings, release channel, kiosk builder, chart report) | 0,5 | 1 | T13 | kiosk→policy, chart fleet, settings API semua live + e2e browser (d215db7, f8424cd, a222e32) |
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 1 | T14 | kustodi 5thn (job terpisah) + event/notif 90h + audit 7thn (dok terdokumentasi) (bfa23aa) |
-| | **Total** | **17,5 (44%)** | **33 (83%)** | | |
+| | **Total** | **17,5 (44%)** | **34 (85%)** | | |
 
 ## 2. Urutan task
 
@@ -197,7 +197,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T10 | **terblokir (parsial)** | `dd57037` | pipeline lengkap + tes PG; bukti geo fix ditahan konsen lokasi emulator — lihat Turn 10 |
 | T11 | **selesai** | `0da9614` | Central MVP: registry+telemetri+otoritas lisensi; lihat Turn 11 |
 | T12 | **selesai** | `247382f` | VpnService DNS terbukti E2E: blokir NXDOMAIN + forward domain diizinkan; 3 bug transport diperbaiki + JVM tests — Turn 22 |
-| T13 | **OBE (sisa mock terikat backend belum ada)** | | layar layak-live sudah live; sisanya mock karena benar |
+| T13 | **selesai** | `d215db7`, `f8424cd`, `a222e32` | kiosk builder→policy, chart fleet live, Settings API (migrasi 0033); e2e browser 10/10 — Turn 24/25 |
 | T14 | **selesai (retensi)** | `bfa23aa` | jendela per kategori + CLI pemangkasan; installer/upgrade sudah ada (ADR 0027) — lihat Turn 14 |
 | T15 | **terblokir (perangkat kedua)** | | butuh perangkat Zebra/Honeywell kedua; belum dimulai |
 | T16 | **selesai (intinya); MSI terblokir WiX** | `c5c5ce4` | enroll+heartbeat+command+inventory; MSI (baris 36) menyusul — lihat Turn 16 |
@@ -600,3 +600,36 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
   untuk harness.
 - Skor: 33/40 (83%) — tidak berubah; baris 37 menunggu Settings live (T13.a) sebelum
   naik.
+
+### Turn 25 — T13.a: Settings jadi live (ambang offline + kanal alert per tenant)
+- Audit: halaman Settings sepenuhnya state lokal; server hanya punya konfigurasi env
+  (SMTP/Telegram/ambang global), jadi "live" memang butuh backend dulu — persis seperti
+  dicatat di continuation-plan.
+- Perbaikan (`a222e32`):
+  - **Migrasi 0033** `tenant_settings`: offline_threshold_minutes (5–1440), alert_email_to,
+    alert_telegram_chat_id, updated_by/updated_at; RLS per tenant; grant kolom di
+    `dev/app-role.sql`; tanpa DELETE. NULL = default deployment, string kosong =
+    kanal dimatikan untuk tenant itu.
+  - **Store**: `GetTenantSettings`/`UpsertTenantSettings` (+audit `tenant.settings_update`
+    dalam transaksi yang sama), `tenantOfflineThreshold` dipakai sweeper
+    `DeriveConditionAlerts` (pesan alert kini memakai last_seen sebenarnya + ambang),
+    `tenantAlertDelivery` dipakai `enqueueAlertNotifications` (destinasi tenant menang
+    atas default proses).
+  - **HTTP**: `GET /v1/settings` (semua role login) + `PUT /v1/settings`
+    (`settings.write` = owner, origin-guard, validasi 400 yang menyebut field).
+  - **Web**: kartu "Server settings (live)" di Settings (owner mengedit, role lain
+    membaca; default/custom/off per kanal), kunci EN/ID (paritas 1488).
+- Bukti:
+  - PG integrasi `TestTenantSettings`: default tanpa row; upsert+audit+RLS; ambang 5 menit
+    membuat perangkat stale 20 menit jadi `device.offline` (sebelumnya tidak dengan
+    default 60); destinasi email/Telegram tenant menang atas fallback proses.
+  - HTTP `TestSettings*`: matrix role (owner 200; admin/operator/helpdesk/viewer 403),
+    validasi (ambang, email, chat, field asing), origin lintas-situs 403, dan override
+    string kosong.
+  - Browser `e2e-kiosk-publish.cjs` diperluas: 10/10 check, 0 failure — publish kiosk,
+    chart fleet dari API, lalu UI Settings menyimpan ambang 25 + email kustom dan
+    `GET /v1/settings` membuktikannya; nilai awal dipulihkan di `finally`.
+  - Baterai: `gofmt`/`go vet`/`go test ./...` (PG integrasi) hijau; i18n/tsc/build hijau.
+- Lingkungan: migrasi 0033 + grant diterapkan ke DB dev; API :18778 di-restart dari kode
+  terkini; row settings dev dipulihkan ke default setelah harness.
+- Skor: 33/40 (83%) → **34/40 (85%)** — baris 37 naik 0,5 → 1.
