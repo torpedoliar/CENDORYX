@@ -252,8 +252,15 @@ class AndroidCommandExecutor(
                 is AgentResponse.Retryable -> return ExecutionResult.Failed("file download failed: " + (res.reason ?: "network"))
                 is AgentResponse.Rejected -> return ExecutionResult.Failed("file download rejected: " + (res.reason ?: "refused"))
             }
-            if (!dest.renameTo(final)) return ExecutionResult.Failed("could not place the file")
-            // The move is the fact; the digest was verified during the download.
+            // Cross-directory renameTo is unreliable between cache and external-files on
+            // some builds (FUSE/storage); copy + delete is the honest, portable move. The
+            // digest was verified during the download, and the final size is re-checked.
+            try {
+                dest.copyTo(final, overwrite = true)
+                dest.delete()
+            } catch (e: java.io.IOException) {
+                return ExecutionResult.Failed("could not place the file: " + (e.message ?: e.javaClass.simpleName))
+            }
             if (final.length() != action.sizeBytes) return ExecutionResult.Failed("stored file size mismatch")
             ExecutionResult.Succeeded
         } catch (e: java.io.IOException) {

@@ -44,7 +44,10 @@ func registerFileRoutes(mux *http.ServeMux, opts Options) {
 			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "file digest must be 64 hex characters"})
 			return
 		}
-		path := filepath.Join(opts.APKDir, sha+".bin")
+		// The bytes live under the tenant's subdirectory, matching the upload path; a device
+		// can only fetch what an admin pushed into ITS tenant (requireDevice binds the id,
+		// this join binds the fence).
+		path := filepath.Join(opts.APKDir, "files", dev.TenantID, sha+".bin")
 		f, err := os.Open(path)
 		if err != nil {
 			writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "file not found"})

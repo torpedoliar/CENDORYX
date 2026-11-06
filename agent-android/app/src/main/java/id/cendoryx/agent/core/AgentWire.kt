@@ -263,7 +263,11 @@ object AgentWire {
 
     /** One catalog APK, streamed to disk (Fase 2); the agent verifies the SHA-256. */
     fun downloadApk(serverUrl: String, credential: String, path: String, userAgent: String): HttpRequest {
-        require(path.startsWith("/v1/agent/apps/")) { "an apk path must target the agent app route" }
+        // The verifier and this route are pinned to the two server-owned download paths;
+        // a push_file reuses the same SHA-256 + size-bounded downloader for /v1/agent/files.
+        require(path.startsWith("/v1/agent/apps/") || path.startsWith("/v1/agent/files/")) {
+            "a download must target the agent app or file route"
+        }
         return HttpRequest(
             method = "GET",
             url = serverUrl + path,
