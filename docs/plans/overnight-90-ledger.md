@@ -515,3 +515,16 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
   environment (emulator + gradle daemon) juga mulai melemah. Row 18 karenanya **tetap 0**
   (belum ada E2E "domain yang diizinkan tetap jalan").
 - Lingkungan: daemon gradle basi dibersihkan; WiX tetap tak tersedia (T16-MSI toolchain).
+
+### Turn 21 — T12 web filter: akar forward-path ditemukan & diperbaiki, E2E tertunda env
+- Audit: temuan P0 pada transmit forward DNS — `DatagramPacket(buf, offset, length, addr,
+  port)` dipanggil dengan offset/length tertukar (`offset=dnsLen, length=dns`), sehingga
+  byte ekor paket IPv4 dikirim sebagai query; upstream menjawab transaction-ID sampah yang
+  dibuang resolver perangkat → domain yang DIIZINKAN menggantung. Blokir tidak kena karena
+  jalur NXDOMAIN tidak melewati socket upstream.
+- Perbaikan: `offset=dns, length=dnsLen` (`f7f779e`); `compileDebugKotlin` + `testDebugUnitTest`
+  hijau. Komentar inline menjelaskan jebakan pemanggilan.
+- Batas jujur: bukti E2E "domain diizinkan tetap ter-resolve" belum re-run — shell emulator
+  `adb` menggantung (environment melemah, §4 aturan 9: catat blocker, jangan bakar malam).
+  Row 18 tetap 0 sampai forward-path dibuktikan ulang di emulator yang pulih.
+- Skor: 32/40 (80%) — tidak berubah (kolom 18 butuh bukti E2E, belum bisa diambil malam ini).
