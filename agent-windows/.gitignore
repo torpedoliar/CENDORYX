@@ -4,4 +4,5 @@ cendoryx-agent-windows.exe
 *.exe
 # MSI build artifact (rebuilt from installer/agent.wxs)
 installer/*.msi
+installer/*.wixpdb
 installer/obj/
