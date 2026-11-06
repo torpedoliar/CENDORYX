@@ -54,14 +54,14 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 31 | Aktivasi lisensi offline (file) + online (Central) | 0 | 1 | T5, T11 | register→terbitkan→aktif terbukti E2E (0da9614) |
 | 32 | Central: registry instance + monitoring + otoritas lisensi | 0 | 0.5 | T11 | register+telemetri+halaman pemilik+otoritas (0da9614); auto phone-home menyusul |
 | 33 | Billing / portal pelanggan | 0 | 0 | — | di luar run (butuh akun payment) |
-| 34 | Agent Windows: enroll + heartbeat | 0 | 0 | T16 | |
-| 35 | Agent Windows: command + inventaris | 0 | 0 | T16 | |
+| 34 | Agent Windows: enroll + heartbeat | 0 | 1 | T16 | enroll+heartbeat+OS facts E2E dari host (c5c5ce4) |
+| 35 | Agent Windows: command + inventaris | 0 | 1 | T16 | lock/reboot/message + OS inventory; message ack E2E (c5c5ce4) |
 | 36 | Installer MSI Windows | 0 | 0 | T16 | |
 | 37 | Layar dashboard tersisa live (settings, release channel, kiosk builder, chart report) | 0,5 | 0,5 | T13 | |
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 1 | T14 | kustodi 5thn (job terpisah) + event/notif 90h + audit 7thn (dok terdokumentasi) (bfa23aa) |
-| | **Total** | **17,5 (44%)** | **29 (72,5%)** | | |
+| | **Total** | **17,5 (44%)** | **31 (77,5%)** | | |
 
 ## 2. Urutan task
 
@@ -200,7 +200,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T13 | pending | | layar mock tersisa; belum dimulai |
 | T14 | **selesai (retensi)** | `bfa23aa` | jendela per kategori + CLI pemangkasan; installer/upgrade sudah ada (ADR 0027) — lihat Turn 14 |
 | T15 | pending | | butuh perangkat Zebra/Honeywell kedua; belum dimulai |
-| T16 | pending (proyek terbesar) | | agent-windows/ baru + MSI; belum dimulai |
+| T16 | **selesai (intinya)** | `c5c5ce4` | enroll+heartbeat+command+inventory; MSI (baris 36) menyusul — lihat Turn 16 |
 | T17 | pending | | remote view WebRTC; belum dimulai |
 
 Keputusan saat run (default konservatif, diambil tanpa menunggu):
@@ -431,3 +431,21 @@ Windows, T17 remote view.
 > web filter = VpnService DNS penuh; remote view = WebRTC). Menandainya "terblokir" tanpa
 > bukti akan menipu. Run ini kehabisan jendela malam, bukan kehabisan satu blocker.
 
+### Turn 16 — T16 Agent Windows MVP — selesai (intinya)
+- Audit: CI hijau di head sebelumnya; **akar P1#2 ditemukan**: lisensi dev jadi 50 seat saat
+  proof Central (T11) menggantikan lisensi 500 — server mencatat `seat limit reached` tepat
+  pada detik-detik repro push_file dijalankan. Artinya "clean enroll" untuk repro push_file
+  selama ini DITOLAK lisensi, bukan bug produk; seat dikembalikan 500. Path produk
+  (mapping+executor) tetap teruji unit.
+- Task T16 **selesai** (`c5c5ce4`): modul Go `agent-windows/` — enroll sekali-pakai via
+  header `Authorization: bearer <token>` (jalur yang sama dengan agent Android), simpan
+  kredensial, loop heartbeat → claim → eksekusi (lock=LockWorkStation, reboot= shutdown /r,
+  message=log) → ack. Inventaris OS nyata via `cmd /c ver`; storage **sengaja tidak
+  dilaporkan** sampai ada GetDiskFreeSpaceEx nyata (tidak mengarang angka).
+- Bukti E2E dari host: platform=windows + build string nyata (`Windows 10.0.26300.9711`),
+  heartbeat → online, command `message` diklaim-dieksekusi-diak **succeeded**. Tes unit
+  (mapping jujur + device key deterministik) hijau.
+- Batas jujur: MSI (baris 36) belum — WiX tidak dicoba; `ci.yml` untuk agent-windows TIDAK
+  bisa di-push (token OAuth git tanpa scope `workflow`) — perubahan central T11 sudah di
+  remote, jadi hanya step agent-windows yang menunggu scope; dicatat sebagai tindak lanjut.
+- Skor: 29 → **31/40 (77,5%)** (baris 34 → 1; baris 35 → 1).
