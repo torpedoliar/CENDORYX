@@ -868,3 +868,40 @@ export async function fetchLicense(
   if (typeof body.state !== "string") throw new Error("Malformed response")
   return body
 }
+
+/* ── Tenant settings (T13) ─────────────────────────────────────────────────────────── */
+
+export type ApiSettings = {
+  /** null = use the deployment default (60 minutes). */
+  offline_threshold_minutes: number | null
+  /** null = deployment default; "" = channel disabled for this tenant. */
+  alert_email_to: string | null
+  alert_telegram_chat_id: string | null
+  default_offline_threshold_minutes: number
+  updated_by?: string
+  updated_at?: string
+}
+
+export async function fetchSettings(
+  base: string,
+  opts: { signal?: AbortSignal; credentials?: RequestCredentials } = {},
+): Promise<ApiSettings> {
+  const res = await fetchWithDeadline(base + "/v1/settings", opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiSettings
+}
+
+export async function saveSettings(
+  base: string,
+  settings: Pick<ApiSettings, "offline_threshold_minutes" | "alert_email_to" | "alert_telegram_chat_id">,
+  credentials?: RequestCredentials,
+): Promise<ApiSettings> {
+  const res = await fetchWithDeadlineInit(base + "/v1/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials: credentials ?? "omit",
+    body: JSON.stringify(settings),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiSettings
+}

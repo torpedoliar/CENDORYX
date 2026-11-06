@@ -69,6 +69,9 @@ type Options struct {
 	// (ADR 0029). Mounted only with Auth.
 	Policies   store.PolicyStore
 	Enrollment store.EnrollmentStore
+	// Settings is the per-tenant operational row (T13): the offline threshold and the
+	// alert destinations. Mounted only with Auth; writes need settings.write.
+	Settings store.SettingsStore
 	// Agent backs the heartbeat and command-delivery endpoints the enrolled agent calls.
 	Agent store.AgentStore
 	// AgentPolicy backs the agent's read-only policy fetch; Expiry backs the command-status
@@ -242,6 +245,7 @@ func New(opts Options) http.Handler {
 		registerCommandRoutes,
 		registerPolicyRoutes,
 		registerEnrollmentRoutes,
+		registerSettingsRoutes,
 	} {
 		register(mux, opts)
 	}

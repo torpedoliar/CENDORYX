@@ -166,6 +166,7 @@ func main() {
 			opts.Commands = reader
 			opts.Policies = reader
 			opts.Enrollment = reader
+			opts.Settings = reader
 			opts.Agent = reader
 			opts.AgentPolicy = reader
 			opts.Expiry = reader

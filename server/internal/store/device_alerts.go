@@ -31,27 +31,34 @@ func (p *PG) DeriveConditionAlerts(ctx context.Context, tenantID string, now tim
 	}
 	raised := 0
 	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
+		// The offline window is per tenant when configured (T13), else the deployment default.
+		threshold, err := tenantOfflineThreshold(ctx, tx, tenantID)
+		if err != nil {
+			return err
+		}
 		// A device whose last heartbeat is older than the threshold is offline. A device
 		// that has never sent a heartbeat is not offline — it was never online.
 		rows, err := tx.Query(ctx, `SELECT d.id::text, COALESCE(NULLIF(d.serial_number, ''), d.id::text),
-			       floor(extract(epoch FROM ($2 - d.last_seen_at)) / 3600)::int
+			       d.last_seen_at,
+			       floor(extract(epoch FROM ($2 - d.last_seen_at)) / 60)::int
 			  FROM device d
 			 WHERE d.last_seen_at IS NOT NULL AND d.last_seen_at < $1
 			   AND NOT EXISTS (SELECT 1 FROM alert a
 			                    WHERE a.device_id = d.id AND a.type = 'device.offline'
 			                      AND a.status IN ('open', 'acknowledged'))`,
-			now.Add(-DeviceOfflineThreshold), now)
+			now.Add(-threshold), now)
 		if err != nil {
 			return fmt.Errorf("query offline devices: %w", err)
 		}
 		type offlineRow struct {
 			id, name string
-			hours    int
+			lastSeen time.Time
+			minutes  int
 		}
 		var offline []offlineRow
 		for rows.Next() {
 			var r offlineRow
-			if err := rows.Scan(&r.id, &r.name, &r.hours); err != nil {
+			if err := rows.Scan(&r.id, &r.name, &r.lastSeen, &r.minutes); err != nil {
 				rows.Close()
 				return fmt.Errorf("scan offline device: %w", err)
 			}
@@ -59,7 +66,8 @@ func (p *PG) DeriveConditionAlerts(ctx context.Context, tenantID string, now tim
 		}
 		rows.Close()
 		for _, r := range offline {
-			summary := fmt.Sprintf("%s offline for %dh (no heartbeat since %s)", r.name, r.hours, now.Add(-DeviceOfflineThreshold).UTC().Format("15:04"))
+			summary := fmt.Sprintf("%s offline since %s (%dm without a heartbeat, threshold %dm)",
+				r.name, r.lastSeen.UTC().Format("2006-01-02 15:04"), r.minutes, int(threshold.Minutes()))
 			if err := p.raiseConditionAlert(ctx, tx, tenantID, r.id, "device.offline", "warning", summary, now); err != nil {
 				return err
 			}

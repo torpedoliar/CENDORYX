@@ -1,5 +1,25 @@
 export const en = {
   "settings": {
+    "live": {
+      "title": "Server settings (live)",
+      "hint": "Saved to this tenant on the server: how long silence counts as offline, and where alerts are delivered. The SMTP and Telegram transport credentials stay deployment configuration.",
+      "threshold": "Offline threshold (minutes)",
+      "thresholdHint": "Empty uses the deployment default of {{n}} minutes. Range 5–1440.",
+      "thresholdRange": "The offline threshold must be a whole number of minutes between 5 and 1440.",
+      "email": "Alert email",
+      "telegram": "Telegram chat",
+      "channelDefault": "Deployment default",
+      "channelCustom": "Custom",
+      "channelOff": "Off",
+      "saved": "Settings saved.",
+      "saveButton": "Save to server",
+      "saveError": "The settings could not be saved.",
+      "loadError": "Cannot load the settings from the API.",
+      "loading": "Loading settings…",
+      "ownerNote": "Only the owner can change these.",
+      "readOnly": "Read-only for your role.",
+      "updated": "updated by {{who}} · {{when}} UTC"
+    },
     "title": "Settings",
     "subtitle": "Company identity, access preview, notifications and license configuration",
     "localOnly": "Local preview only",

@@ -133,4 +133,12 @@ GRANT SELECT, INSERT ON public.apk_release TO cendoryx_app;
 GRANT SELECT, INSERT ON public.alert_notification TO cendoryx_app;
 GRANT UPDATE (status, attempts, locked_until, last_error, sent_at) ON public.alert_notification TO cendoryx_app;
 GRANT DELETE ON public.alert_notification TO cendoryx_app;
+-- Tenant settings (migration 0033, T13): the owner reads and writes the operational row
+-- through /v1/settings; updated_by/updated_at are written with every change. No DELETE —
+-- dropping the row is not a dashboard operation (it would silently reset alerting).
+GRANT SELECT ON public.tenant_settings TO cendoryx_app;
+GRANT INSERT (tenant_id, offline_threshold_minutes, alert_email_to, alert_telegram_chat_id, updated_by, updated_at)
+    ON public.tenant_settings TO cendoryx_app;
+GRANT UPDATE (offline_threshold_minutes, alert_email_to, alert_telegram_chat_id, updated_by, updated_at)
+    ON public.tenant_settings TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;

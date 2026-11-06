@@ -87,9 +87,39 @@ const check = (label, actual, expectedValue) => {
     const list = JSON.parse((await apiFetch('/v1/devices?page_size=100')).body);
     await page.goto(`${dashboard}/?api=${api}#/reports`, { waitUntil: 'domcontentloaded' });
     await page.getByText('Live fleet snapshot', { exact: true }).first().waitFor({ timeout: 20000 });
-    const total = await page.locator('text=/^' + list.devices.length + '$/').count();
-    check('fleet chart shows the API device count', total >= 1, true);
+    const countText = String(list.devices.length);
+    let shown = false;
+    for (let i = 0; i < 30; i++) {
+      shown = (await page.getByText(new RegExp('^' + countText + '$')).count()) > 0;
+      if (shown) break;
+      await page.waitForTimeout(500);
+    }
+    check('fleet chart shows the API device count', shown, true);
     check('fleet chart is not the sample banner', await page.getByText('Live fleet snapshot', { exact: true }).count(), 1);
+
+    // T13.a: the settings card reads and writes the server row.
+    await page.goto(`${dashboard}/?api=${api}#/settings`, { waitUntil: 'domcontentloaded' });
+    await page.getByText('Server settings (live)', { exact: true }).first().waitFor({ timeout: 20000 });
+    const beforeSettings = JSON.parse((await apiFetch('/v1/settings')).body);
+    try {
+      await page.locator('input[aria-label="Offline threshold (minutes)"]').fill('25');
+      await page.getByRole('radiogroup', { name: 'Alert email' }).getByRole('radio', { name: 'Custom' }).click();
+      await page.locator('input[aria-label="Alert email"]').fill('ops-e2e@example.test');
+      await page.getByRole('button', { name: 'Save to server', exact: true }).click();
+      await page.getByText('Settings saved.', { exact: true }).first().waitFor({ timeout: 20000 });
+      const afterSettings = JSON.parse((await apiFetch('/v1/settings')).body);
+      check('settings persisted the threshold', afterSettings.offline_threshold_minutes, 25);
+      check('settings persisted the alert email', afterSettings.alert_email_to, 'ops-e2e@example.test');
+    } finally {
+      await apiFetch('/v1/settings', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          offline_threshold_minutes: beforeSettings.offline_threshold_minutes,
+          alert_email_to: beforeSettings.alert_email_to,
+          alert_telegram_chat_id: beforeSettings.alert_telegram_chat_id,
+        }),
+      });
+    }
     check('no page errors', pageErrors.length, 0);
   } finally {
     // Restore the policy's original rules so the dev tenant is left as found.

@@ -3,6 +3,26 @@ import type { en } from './en'
 type Shape<T> = { [K in keyof T]: T[K] extends string ? string : Shape<T[K]> }
 export const id: Shape<typeof en> = {
   "settings": {
+    "live": {
+      "title": "Pengaturan server (live)",
+      "hint": "Tersimpan per tenant di server: berapa lama diam dianggap offline, dan ke mana alert dikirim. Kredensial transport SMTP dan Telegram tetap konfigurasi deployment.",
+      "threshold": "Ambang offline (menit)",
+      "thresholdHint": "Kosong memakai default deployment {{n}} menit. Rentang 5–1440.",
+      "thresholdRange": "Ambang offline harus bilangan bulat menit antara 5 dan 1440.",
+      "email": "Email alert",
+      "telegram": "Chat Telegram",
+      "channelDefault": "Default deployment",
+      "channelCustom": "Kustom",
+      "channelOff": "Mati",
+      "saved": "Pengaturan tersimpan.",
+      "saveButton": "Simpan ke server",
+      "saveError": "Pengaturan gagal disimpan.",
+      "loadError": "Gagal memuat pengaturan dari API.",
+      "loading": "Memuat pengaturan…",
+      "ownerNote": "Hanya owner yang dapat mengubah ini.",
+      "readOnly": "Hanya-baca untuk peran Anda.",
+      "updated": "diubah oleh {{who}} · {{when}} UTC"
+    },
     "title": "Pengaturan",
     "subtitle": "Identitas perusahaan, pratinjau akses, notifikasi, dan konfigurasi lisensi",
     "localOnly": "Pratinjau lokal saja",

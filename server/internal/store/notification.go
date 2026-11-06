@@ -61,9 +61,14 @@ func (p *PG) alertDelivery() AlertDelivery {
 }
 
 // enqueueAlertNotifications inserts one queued row per configured channel, inside the
-// caller's alert transaction. It is a no-op when no channel is configured.
+// caller's alert transaction. It is a no-op when no channel is configured. A per-tenant
+// destination (T13 settings) wins over the deployment default, and an explicit empty value
+// disables that channel for the tenant.
 func (p *PG) enqueueAlertNotifications(ctx context.Context, tx pgx.Tx, tenantID, alertID, alertType, severity, summary string, now time.Time) error {
-	d := p.alertDelivery()
+	d, err := tenantAlertDelivery(ctx, tx, tenantID, p.alertDelivery())
+	if err != nil {
+		return err
+	}
 	subject := "[Cendoryx] " + severity + ": " + alertType
 	body := summary + "\n\nalert " + alertID + " raised at " + now.UTC().Format(time.RFC3339)
 	insert := func(channel, destination string) error {
