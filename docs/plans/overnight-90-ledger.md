@@ -48,7 +48,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 25 | Lokasi GPS + riwayat | 0 | 0.5 | T10 | server+agent lengkap; bukti perangkat terblokir konsen lokasi emulator (dd57037) |
 | 26 | Geofence + alert | 0 | 0.5 | T10 | jalur server terbukti PG (UploadEvents→alert→resolve); bukti perangkat tertunda |
 | 27 | Remote view/control | 0 | 0 | T17 | |
-| 28 | File push | 0 | 0.5 | T9 | server+agent lengkap + tes; ack emulator belum terbukti (6f15496) |
+| 28 | File push | 0 | 1 | T9 | E2E terbukti: command succeeded + file di perangkat (3064e8e) |
 | 29 | Self-update agent | 0 | 1 | T8 | bukti emulator: version_code 2→3, DO tetap (3851529) |
 | 30 | Lisensi: verifikasi Ed25519 + seat + gating edisi + read-only | 0 | 1 | T5 | ADR 0050; seat limit terbukti hidup di harness (cf8a0a9) |
 | 31 | Aktivasi lisensi offline (file) + online (Central) | 0 | 1 | T5, T11 | register→terbitkan→aktif terbukti E2E (0da9614) |
@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 1 | T14 | kustodi 5thn (job terpisah) + event/notif 90h + audit 7thn (dok terdokumentasi) (bfa23aa) |
-| | **Total** | **17,5 (44%)** | **31 (77,5%)** | | |
+| | **Total** | **17,5 (44%)** | **31,5 (78,75%)** | | |
 
 ## 2. Urutan task
 
@@ -193,7 +193,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T6 | **selesai** | `889988f` | CLI partner/tenant ter-audit; runbook; lihat Turn 6 |
 | T7 | **selesai** | `5d4b34d` | kanal + uninstall E2E + **P0: install_app tak pernah bisa tersimpan — diperbaiki**; lihat Turn 7 |
 | T8 | **selesai** | `3851529` | self-update via jalur stabil; konfirmasi bukti versi; lihat Turn 8 |
-| T9 | **terblokir (parsial)** | `6f15496` | server+agent+tes hijau; ack E2E macet — lihat Turn 9 |
+| T9 | **selesai** | `3064e8e` | TIGA bug nyata ditemukan+m diperbaiki via repro bersih; ack E2E terbukti — Turn 9/17 |
 | T10 | **terblokir (parsial)** | `dd57037` | pipeline lengkap + tes PG; bukti geo fix ditahan konsen lokasi emulator — lihat Turn 10 |
 | T11 | **selesai** | `0da9614` | Central MVP: registry+telemetri+otoritas lisensi; lihat Turn 11 |
 | T12 | pending (proyek berjam-jam) | | VpnService DNS penuh; belum dimulai |
@@ -440,3 +440,16 @@ kiosk-builder visual) atau sengaja lokal (Settings).
 > MediaProjection; MSI = toolchain WiX; OEMConfig = perangkat kedua), bukan blocker satu
 > baris. Skor ini realistis dan seluruhnya berbasis bukti — tanpa menginflasi.
 
+### Turn 17 — T9 push_file dituntaskan (tiga bug nyata via repro bersih)
+- Audit: CI hijau head sebelumnya; lingkungan Docker sempat mati (Postgres down) → dihidupkan
+  ulang; ratusan device probe `loop:*`/`sn:*` bocor (enrollment manual tak dibersihkan) →
+  purge FK-urut; pemicu "device already enrolled" sudah teratasi.
+- **Repro bersih** (wipe emulator + Device Owner + APK default) membongkar rantai akar T9
+  yang selama ini tertutup kebingungan seat-limit:
+  1. unggah menulis `APKDir/files/<tenant>/<sha>.bin` tapi unduh membaca `APKDir/<sha>.bin`
+     → setiap unduhan agent 404;
+  2. rute unduh ter-pin menolak `/v1/agent/files/*` (menuntut `/v1/agent/apps/*`) →
+     `require` melempar dan mematikan pass sinkron sebelum ack;
+  3. `renameTo` cache→external-files gagal di device ini → `copyTo`+delete yang portabel.
+- Bukti: command `push_file` **succeeded** dan byte-file persis mendarat di perangkat.
+- Skor: 31 → **31,5/40 (78,75%)** (baris 28 → 1).
