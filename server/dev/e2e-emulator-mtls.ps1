@@ -222,6 +222,11 @@ try {
         Check 'inventory rows are unique per package' (Psql "SELECT count(*) - count(DISTINCT package_name) FROM device_app WHERE device_id='$deviceId'") '0'
         # Shift custody (ADR 0009): a login opens the session, the device detail exposes the
         # holder, a logout closes it, and an unknown employee is refused with an alert.
+        # The probe group is created dedicated, but named custody is REFUSED on non-shared
+        # devices (shift.not_shared_mode gate) — that refusal made this phase red ever since
+        # the gate landed. Flip the group to shared_login for exactly this phase so the gate
+        # is exercised the way a shared scanner fleet is configured, then restore dedicated.
+        Psql "UPDATE device_group SET device_mode='shared_login' WHERE id='$group'" | Out-Null
         $employee = "EMP-$sfx"
         Psql "INSERT INTO operator(id,tenant_id,site_id,employee_id,name) VALUES (gen_random_uuid(),'00000000-0000-0000-0000-000000000011','00000000-0000-0000-0000-000000000021','$employee','Shift Operator')" | Out-Null
         & $adb -s $Serial shell am broadcast -n id.cendoryx.agent/.debug.DebugProvisionReceiver -a id.cendoryx.agent.DEBUG_SHIFT_LOGIN --es employee $employee | Out-Null
@@ -240,6 +245,7 @@ try {
         $alert = '0'
         for ($i=0; $i -lt 110; $i++) { Start-Sleep -Seconds 2; $alert=(Psql "SELECT count(*) FROM alert WHERE device_id='$deviceId' AND type='operator.unknown'").Trim(); if ($alert -eq '1') { break } }
         Check 'unknown operator refused with an alert' $alert '1'
+        Psql "UPDATE device_group SET device_mode='dedicated' WHERE id='$group'" | Out-Null
         if ($deviceId) {
           # Doorbell (ADR 0031): a command dispatched while the device holds its long-poll is
           # picked up within seconds, and the applied policy lands as an idempotent event.

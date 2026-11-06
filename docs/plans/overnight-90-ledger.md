@@ -883,3 +883,47 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
   paritas **1519**, `tsc` + `pnpm build` hijau.
 - Skor: 36,5/40 (91%) — tidak berubah (rows 25/26 sudah 1 dengan bukti harness; turn ini
   menutup sisi baca DoD T10 yang tertinggal, bukan baris baru).
+
+### Turn 36 — Audit akhir: baterai penuh, TC22 harness kembali 0 failures (bug harness)
+- Audit akhir (kriteria berhenti goal audit-mockup terpenuhi — semua 19 layar §12 berstatus
+  audit, skor ter-rekonsiliasi):
+  - CI head `3c8b790` **success 5/5 job**; baterai penuh diulang: server **12 paket ok**,
+    web i18n **1519** + tsc + build, Android `testDebugUnitTest+assembleDebug+lintDebug`
+    exit 0. Proto tidak berubah.
+  - Paritas visual `Cendoryx-Mockup.html` vs build saat ini (Turn 34): 15 layar identik;
+    custody & settings hanya beda label demo yang disyaratkan. Layar berubah turn 35/36
+    (device detail + lokasi, web filter live) tercakup harness E2E masing-masing; mode
+    demo-nya tak berubah sehingga paritas beku tetap berlaku.
+  - **TC22 harness (mTLS) awalnya 2 FAIL** — "shift login opened a custody session" dan
+    "device detail exposes the current holder". Diklasifikasi bukan flake (reproduksi
+    konsisten), lalu **dibuktikan bukan regresi run ini** via bisect: commit pra-sesi
+    `434623e` gagal identik.
+  - **Akar (bug harness, bukan bug produk)**: grup probe dibuat `device_mode='dedicated'`,
+    padahal server sejak hardening custody **secara desain** menolak shift login bernama di
+    perangkat non-`shared_login` (alert `shift.not_shared_mode`). Harness custody tak akan
+    pernah hijau sejak gerbang itu mendarat — bukti bahwa produk berperilaku benar justru
+    terlihat di run yang salah: alert moda ditolak, sesi tidak pernah terbuka.
+- Perbaikan: harness `e2e-emulator-mtls.ps1` mem-fliip grup probe ke `shared_login` hanya
+  untuk fase custody lalu mengembalikan `dedicated` (fase kiosk/doorbell tetap pada mode
+  asalnya). Produk tidak diubah satu baris pun.
+- Bukti TC22: harness penuh **failures: 0** — enroll mTLS pinned + attestation
+  (trusted_environment|verified boot 0), heartbeat, inventaris, **custody 4/4 hijau**
+  (login buka sesi `EMP-…`, detail perangkat mengekspos holder, logout menutup, operator
+  tak dikenal ditolak dengan alert), doorbell command, rekey + rotasi kredensial.
+  `adb devices` tetap melihat `25315524700876` sepanjang run (§4.1).
+- Ringkasan keputusan yang perlu pemilik ambil (pagi ini):
+  1. **TC22**: harness mTLS kini me-reset lalu mem-provision ulang enrollment TC22 ke
+     server probe-nya sendiri dan berakhir `DEBUG_RESET` — perangkat terjangkau tapi
+     enrollment mTLS produksi (:18782) perlu dipulihkan operator (kondisi yang sudah
+     didokumentasikan sejak Turn 32).
+  2. **Sisa skor 3,5** tetap milik pemilik: baris 23 (bukti literal OEMConfig di TC22 —
+     software + emulator sudah terbukti), 24 (staging StageNow manual), 27 (remote view
+     via MX, bergantung 23), 33 (billing: akun payment + harga).
+  3. **workflow scope GitHub** untuk menerapkan `ci-pending.patch` (job CI agent-windows +
+     e2e web filter baru) — re-auth token dengan scope `workflow`.
+  4. **Scheduled reports & app allow/block** di layar Reports/Apps tetap mock berlabel —
+     backend-nya memang belum ada (fitur baru, bukan drift); jadwalkan bila diinginkan.
+  5. `license-dev.key` adalah kunci privat penerbit (64 byte) — jangan dipakai sebagai
+     `CENDORYX_LICENSE_PUBLIC_KEY` (32 byte base64); server dev berjalan tanpa itu
+     (dev mode terbuka, keputusan Turn 5).
+- Skor: 36,5/40 (91%) — tidak berubah; kriteria berhenti goal audit: **terpenuhi**.
