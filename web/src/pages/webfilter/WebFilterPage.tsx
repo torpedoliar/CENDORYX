@@ -12,6 +12,7 @@ import {
 } from '../../mock/webFilter'
 import { fmtAgo, fmtNum } from '../../lib/format'
 import { useToast } from '../../app/toast'
+import { LiveWebFilterPanel } from './LiveWebFilterPanel'
 
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i
 
@@ -66,6 +67,7 @@ export function WebFilterPage() {
       />
 
       <div className="space-y-4 px-6">
+        <LiveWebFilterPanel />
         <div className="flex items-start gap-2.5 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">
           <ShieldOff className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>{t('webFilter.mockBanner')}</span>

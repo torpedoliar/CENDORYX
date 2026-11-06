@@ -464,7 +464,9 @@ export const id: Shape<typeof en> = {
     "audit": "Log audit",
     "settings": "Pengaturan",
     "agent": "Simulator agent",
-    "releases": "Rilis APK"
+    "releases": "Rilis APK",
+    "partner": "Konsol partner",
+    "design": "Sistem desain"
   },
   "shell": {
     "search": "Cari perangkat, IMEI, ID pegawai…",
@@ -1385,7 +1387,18 @@ export const id: Shape<typeof en> = {
   "webFilter": {
     "title": "Filter web",
     "subtitle": "Domain dan kategori yang diblokir oleh filter DNS lokal di agent",
-    "mockBanner": "Aturan contoh. Tidak ada yang ditegakkan di perangkat sampai VPN agent dan pipeline kebijakan tersedia.",
+    "mockBanner": "KPI, kategori, jumlah hit, dan sakelar bypass di bawah adalah data contoh. Penegakannya nyata: rule web_filter pada policy terbit menggerakkan VPN DNS agent — tersalin di panel live di atas. Atur rule di halaman Policies.",
+    "live": {
+      "title": "Rule policy live",
+      "hint": "rule web_filter dari policy terbit — yang ditegakkan VPN DNS agent",
+      "error": "Tidak bisa membaca policy.",
+      "loading": "Membaca policy terbit…",
+      "empty": "Belum ada policy terbit yang membawa rule web_filter.",
+      "emptyCta": "Buka Policies",
+      "policies": "Policy terfilter",
+      "colAction": "Aksi",
+      "colPolicy": "Policy"
+    },
     "kpi": {
       "allowed": "Domain diizinkan",
       "blocked": "Domain diblokir",

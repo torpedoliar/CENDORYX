@@ -461,7 +461,9 @@ export const en = {
     "audit": "Audit log",
     "settings": "Settings",
     "agent": "Agent simulator",
-    "releases": "APK releases"
+    "releases": "APK releases",
+    "partner": "Partner console",
+    "design": "Design system"
   },
   "shell": {
     "search": "Search devices, IMEI, employee ID…",
@@ -1382,7 +1384,18 @@ export const en = {
   "webFilter": {
     "title": "Web filter",
     "subtitle": "Domains and categories blocked by the agent’s local DNS filter",
-    "mockBanner": "Sample rules. Nothing is enforced on a device until the agent VPN and policy pipeline exist.",
+    "mockBanner": "The KPIs, categories, hit counts and bypass toggles below are sample data. Enforcement itself is real: the web_filter rule of a published policy drives the agent's DNS VPN — it is mirrored in the live panel above. Author rules in Policies.",
+    "live": {
+      "title": "Live policy rules",
+      "hint": "web_filter rules from published policies — what the agent's DNS VPN enforces",
+      "error": "Could not read policies.",
+      "loading": "Reading published policies…",
+      "empty": "No published policy carries a web_filter rule yet.",
+      "emptyCta": "Open policies",
+      "policies": "Filtered policies",
+      "colAction": "Action",
+      "colPolicy": "Policy"
+    },
     "kpi": {
       "allowed": "Allowed domains",
       "blocked": "Blocked domains",

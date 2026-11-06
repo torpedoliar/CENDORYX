@@ -802,3 +802,53 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
 - Perbaikan: baris 24 naik 0 → **0,5** (bagian "profil + runbook terbukti"); sisa 0,5
   adalah staging manual oleh pemilik (sesuai DoD T15).
 - Skor: 36 (90%) → **36,5 (91%)** — baris 24 naik.
+
+### Turn 34 — Audit fitur vs mockup: 17 layar diparalelkan, gap Web Filter live ditutup
+- Audit baru (goal: seluruh fitur vs mockup `Cendoryx-Mockup.html` + rencana):
+  - CI head `434623e` **success**; git bersih; baterai web hijau (i18n 1498, tsc, build).
+  - **Paritas visual**: `Cendoryx-Mockup.html` (build beku) vs build `web` saat ini
+    dirender berdampingan untuk 17 rute (harness baru `web/dev/mockup-parity.cjs` +
+    `web/dev/serve-static.cjs`, diff piksel `web/dev/parity-diff.cjs` via ffmpeg).
+    Hasil: 15 layar identik (YAVG ≤ 0,09); custody beda hanya banner "Sample mockup
+    below (not live data)" (label demo yang disyaratkan); settings beda hanya teks
+    banner yang kini menyebut kartu server live — keduanya perbaikan kejujuran, bukan
+    penyimpangan.
+  - **Koreksi audit sendiri**: dugaan "Overview mock-murni" SALAH — wiring live ada di
+    komponen anak `LiveOverviewStrip.tsx` (fetchOverview). Pola lama berulang: audit yang
+    hanya grep halaman induk meleset ke komponen anak.
+  - **Temuan nyata**:
+    1. **P1 — layar Web Filter (§12 #7) mock penuh**: `WebFilterPage` tanpa satu pun
+       jalur API padahal rule `web_filter` server+agent live sejak T12; banner sampelnya
+       basah ("Nothing is enforced … until the agent VPN and policy pipeline exist" —
+       pipeline SUDAH ada sejak Turn 22, jadi teks itu menyangkal kemampuan yang nyata).
+    2. **P1 — riwayat lokasi tidak punya permukaan UI**: server menyimpan event
+       `location` + geofence (rows 25/26 terbukti via harness), tapi tidak ada endpoint
+       baca untuk dashboard dan tidak ada panel di DeviceDetail (DoD T10 menyebut "peta
+       riwayat di detail perangkat"). Belum dikerjakan turn ini — butuh endpoint baru +
+       UI; dicatat sebagai kandidat turn berikutnya.
+    3. **P2 — `/partner` (§12 #14) tidak terdaftar di nav** (halaman + API live tapi tak
+       bisa ditemukan dari sidebar); kunci `nav.design` hilang di kedua locale ( tertutupi
+       `defaultValue` di Shell).
+    4. Agent simulator tanpa API = by design (berlabel); AppsPage sampel berlabel — OK.
+- Perbaikan (`feat` ini):
+  - **Panel live Web Filter** (`LiveWebFilterPanel.tsx`): membaca policy terbit →
+    menyalin rule `web_filter` (domain, aksi blocklist/allowlist, scope grup, policy
+    sumber) ke halaman Web Filter saat sesi API terautentikasi; KPI live (diblokir/
+    diizinkan/jumlah policy terfilter); state loading/error/empty + CTA ke /policies;
+    mode demo tetap tak mengambil apa pun. Authoring tetap di editor policy — halaman
+    ini cerminan apa yang benar-benar diterima perangkat.
+  - **Banner sampel ditulis jujur**: KPI/kategori/hit/bypass di bawah = contoh;
+    penegakan nyata lewat rule `web_filter` policy terbit (kunci `webFilter.mockBanner`
+    EN/ID ditulis ulang).
+  - **Nav**: `/partner` masuk sidebar (ikon Network) + kunci `nav.partner` EN/ID;
+    `nav.design` ditambahkan ke kedua locale (menghapus ketergantungan defaultValue).
+  - **Harness E2E baru**: `server/dev/e2e-webfilter-live.ps1` + `web/dev/
+    e2e-webfilter-live.cjs` — membuat group+policy+versi terbit ber-web_filter via psql
+    (disposable, dihapus di finally), login browser, dan memverifikasi panel live.
+    Pelajaran lingkungan: API base harness harus `http://localhost:18778` (bukan
+    `127.0.0.1`) agar cookie sesi terkirim — sama seperti pola harness kiosk.
+- Bukti: E2E **7/7 ok, 0 failures** (panel live tampil, domain probe termirror, label
+  "Blocked", scope grup benar, banner basah hilang, 0 page error); i18n paritas **1509**;
+  `tsc --noEmit` + `pnpm build` hijau. Server Go dan Android tidak tersentuh turn ini.
+- Skor: 36,5/40 (91%) — tidak berubah (baris 18 sudah 1 sejak Turn 22; turn ini menutup
+  permukaan UI-nya, bukan baris baru).
