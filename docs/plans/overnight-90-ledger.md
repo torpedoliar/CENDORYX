@@ -557,3 +557,23 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
   pernah muncul sebagai forwarded (NXDOMAIN disintesis).
 - Baterai Android: `testDebugUnitTest` + `assembleDebug` + `lintDebug` hijau.
 - Skor: 32/40 (80%) → **33/40 (83%)** — baris 18 naik 0 → 1 dengan bukti E2E.
+
+### Turn 23 — T13.d: web_filter + location masuk editor policy live
+- Audit: ditemukan drift nyata — validator server menerima `web_filter` (T12) dan
+  `location` (T10), tetapi `RuleEditor.KNOWN_RULES` di web hanya memuat 11 rule lama,
+  sehingga policy yang memuat keduanya jatuh ke panel "unknown rule" (JSON mentah) di
+  halaman Policies live. Pesan penolakan server pun masih mendaftar 11 rule (tanpa
+  location/web_filter) — menyesatkan penulis policy.
+- Perbaikan (`9324c65`): editor terstruktur `web_filter` (mode blocklist/allowlist +
+  textarea satu domain per baris, normalisasi kosmetik skema/path; server tetap
+  validator) dan `location` (opt-in → `{mode:on|off}`); kunci EN/ID ditambah (paritas
+  1445). Pesan "supported:" server diperbaiki + tes regresi yang memastikan setiap rule
+  yang diterima muncul di pesan itu.
+- Bukti: `check-i18n` (paritas 1445), `tsc --noEmit`, `pnpm build` hijau; `go test ./...`
+  dengan PG integrasi hijau (12 paket); instance API dari kode terkini menerima
+  `PUT /v1/policies/<id>/draft` berisi `web_filter` + `location` → **200** dan
+  menyimpannya (revision 0→1, versi draft 2 memuat kedua rule).
+- Catatan lingkungan: API dev di :18778 masih binary lama (tolak `web_filter`); dipakai
+  instance sementara :18779 dari kode terkini untuk bukti HTTP, lalu dihentikan. API
+  :18778 sebaiknya di-restart pemilik agar sesuai kode.
+- Skor: 33/40 (83%) — tidak berubah (T13 butuh alur baru live; lihat T13.b/c/a).
