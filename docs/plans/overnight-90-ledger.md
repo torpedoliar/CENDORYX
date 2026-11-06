@@ -44,7 +44,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 21 | Alert Email + Telegram | 1 | 1 | — | |
 | 22 | Alert otomatis offline/baterai/storage | 0,5 | 1 | T4 | migrasi 0027; PG test + harness hijau (841ae63) |
 | 23 | OEMConfig Zebra (managed config dari server) | 0 | 0 | T15 | |
-| 24 | Staging StageNow (profil + runbook terbukti) | 0 | 0 | T15 | |
+| 24 | Staging StageNow (profil + runbook terbukti) | 0 | 0.5 | T15 | runbook zebra-stagenow-oemconfig.md (1825b68); staging manual tersisa 0,5 |
 | 25 | Lokasi GPS + riwayat | 0 | 1 | T10 | e2e-location.ps1 10/10: fix masuk & event lokasi tersimpan (133e36f) |
 | 26 | Geofence + alert | 0 | 1 | T10 | fence 5 km: di dalam tanpa alert, fix jauh menaikkan device.geofence (133e36f) |
 | 27 | Remote view/control | 0 | 0 | T17 | |
@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 1 | T14 | `docker compose config` valid + migrate.sh idempoten + runbook upgrade + backup (Turn 26) |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 1 | T14 | kustodi 5thn (job terpisah) + event/notif 90h + audit 7thn (dok terdokumentasi) (bfa23aa) |
-| | **Total** | **17,5 (44%)** | **36 (90%)** | | per Turn 31 |
+| | **Total** | **17,5 (44%)** | **36,5 (91%)** | | per Turn 33 |
 
 ## 2. Urutan task
 
@@ -791,3 +791,14 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
   dipulihkan" ditinggalkan untuk sesi hands-on: receiver debug me-reset enrollment mTLS
   yang ada, jadi pemulihan harus oleh operator, bukan secara otomatis.
 - Skor: 36/40 (90%) — baris 23 tetap 0 (DoD literal belum terbukti di TC22), jujur.
+
+### Turn 33 — Baris 24 ditutup setengahnya: runbook StageNow/OEMConfig terdokumentasi
+- Audit: dokumen `docs/runbooks/zebra-stagenow-oemconfig.md` ternyata sudah ada (commit
+  `1825b68`) tapi baris 24 masih 0 dan catatannya kosong — drift audit yang sama dengan
+  tren sebelumnya. Dokumen itu memuat fakta Zebra bersumber (StageNow 5.22, OEMConfig
+  Powered by MX 15.x, `com.zebra.oemconfig.common` tidak kompatibel Android 13+), resep
+  staging dua jalur (StageNow + EMM), key provisioning extras, langkah bukti, dan batas
+  jujur (server kita belum jadi pengirim managed configuration).
+- Perbaikan: baris 24 naik 0 → **0,5** (bagian "profil + runbook terbukti"); sisa 0,5
+  adalah staging manual oleh pemilik (sesuai DoD T15).
+- Skor: 36 (90%) → **36,5 (91%)** — baris 24 naik.
