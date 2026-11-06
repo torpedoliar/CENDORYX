@@ -351,6 +351,13 @@ class AgentStore(context: Context) {
         ))).apply()
     }
 
+    private var webFilterActive = false
+
+    /** The VpnService flips this when it actually routes DNS, and clears it on stop (T12). */
+    @Synchronized fun setWebFilterActive(active: Boolean) { webFilterActive = active }
+
+    @Synchronized fun webFilterActive(): Boolean = webFilterActive
+
     /** The last version whose apply completed (applied or partial); null while never applied. */
     fun appliedPolicyVersion(): Long? = prefs.getLong(KEY_APPLIED_POLICY_VERSION, -1L).takeIf { it >= 0L }
 

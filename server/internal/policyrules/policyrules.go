@@ -28,6 +28,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 )
 
 // Bounds keep a rule set small enough that the agent can echo every apply result back in
@@ -87,6 +88,8 @@ func Validate(rules []byte) error {
 			err = validateKiosk(obj[k])
 		case "location":
 			err = validateLocation(obj[k])
+		case "web_filter":
+			err = validateWebFilter(obj[k])
 		case "password":
 			err = validatePassword(obj[k])
 		case "screen_capture":
@@ -179,6 +182,62 @@ func validateInstall(raw json.RawMessage) error {
 		return fmt.Errorf("install unknown_sources_blocked must be true or false")
 	}
 	return nil
+}
+
+// validateWebFilter covers the DNS filtering rule (T12): mode off/blocklist/allowlist and
+// a bounded list of lower-case domains. Absence or "off" is the default — no filtering.
+func validateWebFilter(raw json.RawMessage) error {
+	obj, err := object(raw)
+	if err != nil {
+		return fmt.Errorf("web_filter %w", err)
+	}
+	if err := checkKeys(obj, "mode", "domains"); err != nil {
+		return fmt.Errorf("web_filter %w", err)
+	}
+	var mode string
+	if err := json.Unmarshal(obj["mode"], &mode); err != nil || (mode != "off" && mode != "blocklist" && mode != "allowlist") {
+		return fmt.Errorf("web_filter mode must be off, blocklist or allowlist")
+	}
+	rawDomains, ok := obj["domains"]
+	if !ok {
+		return fmt.Errorf("web_filter domains is required (an empty array means no list)")
+	}
+	var domains []string
+	if err := json.Unmarshal(rawDomains, &domains); err != nil {
+		return fmt.Errorf("web_filter domains must be an array of domain names")
+	}
+	if len(domains) > 100 {
+		return fmt.Errorf("web_filter domains must hold at most 100 entries")
+	}
+	for _, d := range domains {
+		if !validDomain(d) {
+			return fmt.Errorf("web_filter domain %q is not a valid domain name", d)
+		}
+	}
+	return nil
+}
+
+// validDomain accepts a bare domain or hostname: lower-case labels of letters, digits and
+// hyphens, dot-separated, no wildcard, no scheme, no port.
+func validDomain(d string) bool {
+	if d == "" || len(d) > 253 {
+		return false
+	}
+	labels := strings.Split(d, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, l := range labels {
+		if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+			return false
+		}
+		for _, c := range l {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // validateLocation covers the opt-in collection rule (T10): mode "on" collects; the rule

@@ -101,7 +101,7 @@ object AgentSync {
             session = session,
             retrier = Retrier(BackoffPolicy(baseMs = 2_000, maxMs = 60_000, maxAttempts = 4)),
             retainPolicy = store::savePolicy,
-            policyApplier = AndroidPolicyApplier(context, admin),
+            policyApplier = AndroidPolicyApplier(context, admin, store),
             persistApplyState = { result ->
                 val ok = store.savePolicyApply(result)
                 if (ok && result.allTerminal) {

@@ -27,6 +27,7 @@ import id.cendoryx.agent.core.RuleOutcome
 import id.cendoryx.agent.core.ScreenCaptureRule
 import id.cendoryx.agent.core.StatusBarRule
 import id.cendoryx.agent.core.UsbRule
+import id.cendoryx.agent.core.WebFilterRule
 import id.cendoryx.agent.ui.KioskLauncherActivity
 import id.cendoryx.agent.core.outcome
 
@@ -43,6 +44,7 @@ import id.cendoryx.agent.core.outcome
 class AndroidPolicyApplier(
     private val context: Context,
     private val admin: ComponentName,
+    private val store: id.cendoryx.agent.store.AgentStore,
 ) : PolicyApplier {
 
     override fun applyAll(rules: List<PolicyRule>): List<RuleOutcome> {
@@ -64,6 +66,7 @@ class AndroidPolicyApplier(
         var screenCaptureSeen = false
         var statusBarSeen = false
         var usbSeen = false
+        var webFilterSeen = false
         for (rule in rules) {
             when (rule) {
                 is AutoTimeRule -> { autoTimeSeen = true; outcomes.add(applyAutoTime(dpm, rule)) }
@@ -78,6 +81,7 @@ class AndroidPolicyApplier(
                 is ScreenCaptureRule -> { screenCaptureSeen = true; outcomes.add(applyScreenCapture(dpm, rule)) }
                 is StatusBarRule -> { statusBarSeen = true; outcomes.add(applyStatusBar(dpm, rule)) }
                 is UsbRule -> { usbSeen = true; outcomes.add(applyUsb(dpm, rule)) }
+                is WebFilterRule -> { webFilterSeen = true; outcomes.add(applyWebFilter(dpm, rule)) }
             }
         }
         // Categories the new policy dropped go back to the platform default.
@@ -324,6 +328,19 @@ class AndroidPolicyApplier(
         dpm.setPermissionGrantState(admin, context.packageName,
             android.Manifest.permission.ACCESS_FINE_LOCATION, DevicePolicyManager.PERMISSION_GRANT_STATE_DENIED)
     }
+
+    /**
+     * web_filter is enforced OUTSIDE DevicePolicyManager — by the VpnService transport. The
+     * applier can only report whether that transport is live; when it is not, "failed" is
+     * the honest state (no filtering is happening), never a silent applied. The VpnService
+     * flips [store.webFilterActive] when it actually routes DNS and clears it on stop.
+     */
+    private fun applyWebFilter(dpm: DevicePolicyManager, rule: WebFilterRule): RuleOutcome =
+        if (store.webFilterActive()) {
+            RuleOutcome(rule.name, RuleApplyState.APPLIED, null)
+        } else {
+            RuleOutcome(rule.name, RuleApplyState.FAILED, "web filter VPN service is not running")
+        }
 
     private fun applyPassword(dpm: DevicePolicyManager, rule: PasswordRule): RuleOutcome = guard(rule.name) {
         val quality = when (rule.quality) {

@@ -23,6 +23,9 @@ func TestValidateAcceptsSupportedRules(t *testing.T) {
 		`{"auto_time":{"required":true}}`,
 		`{"location":{"mode":"on"}}`,
 		`{"location":{"mode":"off"}}`,
+		`{"web_filter":{"mode":"blocklist","domains":["ads.example.com","badsite.example"]}}`,
+		`{"web_filter":{"mode":"allowlist","domains":["corp.example.com"]}}`,
+		`{"web_filter":{"mode":"off","domains":[]}}`,
 		`{"camera":{"disabled":true},"password":{"quality":"complex","min_length":8},"install":{"unknown_sources_blocked":false},"kiosk":{"allowlist":["com.a.b"]},"usb":{"blocked":true},"bluetooth":{"blocked":true},"status_bar":{"disabled":false},"developer_options":{"blocked":true},"screen_capture":{"blocked":false},"factory_reset":{"blocked":true},"auto_time":{"required":true}}`,
 	}
 	for _, rules := range cases {
@@ -73,6 +76,11 @@ func TestValidateRejectsUnknownAndMalformedRules(t *testing.T) {
 		{`{"location":{"mode":"always"}}`, "location mode must be on or off"},
 		{`{"location":{}}`, "location mode must be on or off"},
 		{`{"location":{"on":true}}`, `location unknown field "on"`},
+		{`{"web_filter":{"mode":"block"}}`, "web_filter mode must be off, blocklist or allowlist"},
+		{`{"web_filter":{"mode":"blocklist"}}`, "web_filter domains is required"},
+		{`{"web_filter":{"mode":"blocklist","domains":["UPPER.example"]}}`, `domain "UPPER.example" is not a valid domain name`},
+		{`{"web_filter":{"mode":"blocklist","domains":["bad site.example"]}}`, `is not a valid domain name`},
+		{`{"web_filter":{"mode":"blocklist","domains":["*.example.com"]}}`, `is not a valid domain name`},
 	}
 	for _, c := range cases {
 		err := Validate([]byte(c.rules))

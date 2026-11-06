@@ -177,4 +177,17 @@ class PolicyApplyTest {
         assertEquals(6, parsed.unsupported.size)
         assertTrue(parsed.unsupported.all { it.reason != null })
     }
+
+    @Test fun parsesTheWebFilterRule() {
+        val parsed = PolicyRules.parse(mapOf(
+            "web_filter" to mapOf<String, Any?>("mode" to "blocklist", "domains" to listOf("ads.example.com", "badsite.example")),
+        ))
+        assertEquals(listOf<PolicyRule>(WebFilterRule("blocklist", listOf("ads.example.com", "badsite.example"))), parsed.rules)
+        assertTrue(parsed.complete)
+
+        val bad = PolicyRules.parse(mapOf(
+            "web_filter" to mapOf<String, Any?>("mode" to "always", "domains" to emptyList<String>()),
+        ))
+        assertTrue(bad.rules.isEmpty() && bad.unsupported.size == 1)
+    }
 }
