@@ -29,6 +29,9 @@ func TestValidateAcceptsSupportedRules(t *testing.T) {
 		`{"web_filter":{"mode":"blocklist","domains":["ads.example.com","badsite.example"]}}`,
 		`{"web_filter":{"mode":"allowlist","domains":["corp.example.com"]}}`,
 		`{"web_filter":{"mode":"off","domains":[]}}`,
+		`{"oem_config":{"package":"com.zebra.oemconfig.common","restrictions":{"mx_mode":"off"}}}`,
+		`{"oem_config":{"package":"com.symbol.mxmf","restrictions":{"int":7,"bool":true,"str":"x"}}}`,
+		`{"oem_config":{"package":"com.a.b","restrictions":{}}}`,
 		`{"camera":{"disabled":true},"password":{"quality":"complex","min_length":8},"install":{"unknown_sources_blocked":false},"kiosk":{"allowlist":["com.a.b"]},"usb":{"blocked":true},"bluetooth":{"blocked":true},"status_bar":{"disabled":false},"developer_options":{"blocked":true},"screen_capture":{"blocked":false},"factory_reset":{"blocked":true},"auto_time":{"required":true}}`,
 	}
 	for _, rules := range cases {
@@ -84,6 +87,12 @@ func TestValidateRejectsUnknownAndMalformedRules(t *testing.T) {
 		{`{"web_filter":{"mode":"blocklist","domains":["UPPER.example"]}}`, `domain "UPPER.example" is not a valid domain name`},
 		{`{"web_filter":{"mode":"blocklist","domains":["bad site.example"]}}`, `is not a valid domain name`},
 		{`{"web_filter":{"mode":"blocklist","domains":["*.example.com"]}}`, `is not a valid domain name`},
+		{`{"oem_config":{"restrictions":{}}}`, "oem_config package is required"},
+		{`{"oem_config":{"package":"not a package","restrictions":{}}}`, "oem_config package must be a valid package name"},
+		{`{"oem_config":{"package":"com.a.b"}}`, "oem_config restrictions is required"},
+		{`{"oem_config":{"package":"com.a.b","restrictions":"x"}}`, "oem_config restrictions must be a JSON object"},
+		{`{"oem_config":{"package":"com.a.b","restrictions":{"nested":{"a":1}}}}`, "nested values are unsupported"},
+		{`{"oem_config":{"package":"com.a.b","restrictions":{"arr":[1,2]}}}`, "nested values are unsupported"},
 	}
 	for _, c := range cases {
 		err := Validate([]byte(c.rules))
@@ -148,8 +157,8 @@ func TestUnknownRuleMessageNamesEverySupportedRule(t *testing.T) {
 	msg := err.Error()
 	for _, rule := range []string{
 		"auto_time", "bluetooth", "camera", "developer_options", "factory_reset",
-		"install", "kiosk", "location", "password", "screen_capture", "status_bar",
-		"usb", "web_filter",
+		"install", "kiosk", "location", "oem_config", "password", "screen_capture",
+		"status_bar", "usb", "web_filter",
 	} {
 		if !strings.Contains(msg, rule) {
 			t.Errorf("unknown-rule message omits %q: %s", rule, msg)

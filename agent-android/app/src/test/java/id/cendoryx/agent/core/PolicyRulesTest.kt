@@ -190,4 +190,25 @@ class PolicyApplyTest {
         ))
         assertTrue(bad.rules.isEmpty() && bad.unsupported.size == 1)
     }
+
+    @Test fun parsesTheOemConfigRule() {
+        val parsed = PolicyRules.parse(mapOf(
+            "oem_config" to mapOf<String, Any?>(
+                "package" to "com.zebra.oemconfig.common",
+                "restrictions" to mapOf<String, Any?>("mx_mode" to "off", "int" to 7, "flag" to true),
+            ),
+        ))
+        assertEquals(
+            listOf<PolicyRule>(OemConfigRule("com.zebra.oemconfig.common",
+                linkedMapOf("mx_mode" to "off", "int" to 7, "flag" to true))),
+            parsed.rules,
+        )
+        assertTrue(parsed.complete)
+
+        // A nested restriction no Bundle can carry must be unsupported, not silently dropped.
+        val nested = PolicyRules.parse(mapOf(
+            "oem_config" to mapOf<String, Any?>("package" to "com.a.b", "restrictions" to mapOf<String, Any?>("x" to mapOf("a" to 1))),
+        ))
+        assertTrue(nested.rules.isEmpty() && nested.unsupported.size == 1)
+    }
 }

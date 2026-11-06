@@ -19,6 +19,7 @@ import id.cendoryx.agent.core.KioskMode
 import id.cendoryx.agent.core.KioskPlan
 import id.cendoryx.agent.core.KioskRule
 import id.cendoryx.agent.core.LocationRule
+import id.cendoryx.agent.core.OemConfigRule
 import id.cendoryx.agent.core.PasswordRule
 import id.cendoryx.agent.core.PolicyRule
 import id.cendoryx.agent.core.PolicyApplier
@@ -62,6 +63,7 @@ class AndroidPolicyApplier(
         var installSeen = false
         var kioskSeen = false
         var locationSeen = false
+        var oemConfigSeen = false
         var passwordSeen = false
         var screenCaptureSeen = false
         var statusBarSeen = false
@@ -77,6 +79,7 @@ class AndroidPolicyApplier(
                 is InstallRule -> { installSeen = true; outcomes.add(applyInstall(dpm, rule)) }
                 is KioskRule -> { kioskSeen = true; outcomes.add(applyKiosk(dpm, rule)) }
                 is LocationRule -> { locationSeen = true; outcomes.add(applyLocation(dpm, rule)) }
+                is OemConfigRule -> { oemConfigSeen = true; outcomes.add(applyOemConfig(dpm, rule)) }
                 is PasswordRule -> { passwordSeen = true; outcomes.add(applyPassword(dpm, rule)) }
                 is ScreenCaptureRule -> { screenCaptureSeen = true; outcomes.add(applyScreenCapture(dpm, rule)) }
                 is StatusBarRule -> { statusBarSeen = true; outcomes.add(applyStatusBar(dpm, rule)) }
@@ -93,6 +96,7 @@ class AndroidPolicyApplier(
         if (!installSeen) outcomes.add(clearInstall(dpm))
         if (!kioskSeen) outcomes.add(clearKiosk(dpm))
         if (!locationSeen) outcomes.add(clearLocation(dpm))
+        if (!oemConfigSeen) outcomes.add(clearOemConfig(dpm))
         if (!passwordSeen) outcomes.add(clearPassword(dpm))
         if (!screenCaptureSeen) outcomes.add(clearScreenCapture(dpm))
         if (!statusBarSeen) outcomes.add(clearStatusBar(dpm))
@@ -338,6 +342,42 @@ class AndroidPolicyApplier(
     }
 
     /**
+     * `oem_config` (row 23): managed-config restrictions pushed to an OEMConfig app via
+     * [DevicePolicyManager.setApplicationRestrictions]. Values are the primitives the schema
+     * allows; the target package is remembered so clearing the rule can restore it.
+     */
+    private fun applyOemConfig(dpm: DevicePolicyManager, rule: OemConfigRule): RuleOutcome = guard(rule.name) {
+        val bundle = android.os.Bundle()
+        for ((k, v) in rule.restrictions) {
+            when (v) {
+                is String -> bundle.putString(k, v)
+                is Boolean -> bundle.putBoolean(k, v)
+                is Int -> bundle.putInt(k, v)
+                is Long -> bundle.putLong(k, v)
+                is Double -> bundle.putDouble(k, v)
+                is Number -> bundle.putLong(k, v.toLong())
+            }
+        }
+        dpm.setApplicationRestrictions(admin, rule.packageName, bundle)
+        store.setOemConfigPackage(rule.packageName)
+        // Read it straight back: the spike's whole point (row 23) is that a restriction
+        // survives the DPM round-trip, not that we issued the call and hoped.
+        val readBack = dpm.getApplicationRestrictions(admin, rule.packageName)
+        android.util.Log.i("CendoryxApply", "oem_config set " + rule.restrictions.size + " keys on " +
+            rule.packageName + "; read back " + (readBack?.size() ?: 0) + " keys")
+    }
+
+    private fun clearOemConfig(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyOemConfig) {
+        val pkg = store.oemConfigPackage()
+        if (pkg != null) {
+            dpm.setApplicationRestrictions(admin, pkg, null)
+            val after = dpm.getApplicationRestrictions(admin, pkg)
+            android.util.Log.i("CendoryxApply", "oem_config cleared on " + pkg + "; read back " + (after?.size() ?: 0) + " keys")
+        }
+        store.setOemConfigPackage(null)
+    }
+
+    /**
      * web_filter is enforced OUTSIDE DevicePolicyManager — by the VpnService transport. The
      * applier can only report whether that transport is live; when it is not, "failed" is
      * the honest state (no filtering is happening), never a silent applied. The VpnService
@@ -405,6 +445,7 @@ class AndroidPolicyApplier(
         const val PolicyInstall = "install"
         const val PolicyKiosk = "kiosk"
         const val PolicyLocation = "location"
+        const val PolicyOemConfig = "oem_config"
         const val PolicyPassword = "password"
         const val PolicyScreenCapture = "screen_capture"
         const val PolicyStatusBar = "status_bar"

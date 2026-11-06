@@ -88,6 +88,8 @@ func Validate(rules []byte) error {
 			err = validateKiosk(obj[k])
 		case "location":
 			err = validateLocation(obj[k])
+		case "oem_config":
+			err = validateOemConfig(obj[k])
 		case "web_filter":
 			err = validateWebFilter(obj[k])
 		case "password":
@@ -99,7 +101,7 @@ func Validate(rules []byte) error {
 		case "usb":
 			err = validateFlag(obj[k], k, "blocked")
 		default:
-			return fmt.Errorf("unknown rule %q (supported: auto_time, bluetooth, camera, developer_options, factory_reset, install, kiosk, location, password, screen_capture, status_bar, usb, web_filter)", k)
+			return fmt.Errorf("unknown rule %q (supported: auto_time, bluetooth, camera, developer_options, factory_reset, install, kiosk, location, oem_config, password, screen_capture, status_bar, usb, web_filter)", k)
 		}
 		if err != nil {
 			return err
@@ -285,6 +287,55 @@ func validateKiosk(raw json.RawMessage) error {
 			return fmt.Errorf("kiosk allowlist repeats %q", p)
 		}
 		seen[p] = true
+	}
+	return nil
+}
+
+// validateOemConfig accepts the OEM-config rule (row 23): a target package and a flat map
+// of primitive restrictions. Nested arrays/objects are deliberately rejected — the agent
+// cannot represent them as a Bundle value, so accepting them would be a silent no-op.
+func validateOemConfig(raw json.RawMessage) error {
+	obj, err := object(raw)
+	if err != nil {
+		return fmt.Errorf("oem_config %w", err)
+	}
+	if err := checkKeys(obj, "package", "restrictions"); err != nil {
+		return fmt.Errorf("oem_config %w", err)
+	}
+	rawPkg, ok := obj["package"]
+	if !ok {
+		return fmt.Errorf("oem_config package is required")
+	}
+	var pkg string
+	if err := json.Unmarshal(rawPkg, &pkg); err != nil || !validPackageName(pkg) {
+		return fmt.Errorf("oem_config package must be a valid package name")
+	}
+	rawRest, ok := obj["restrictions"]
+	if !ok {
+		return fmt.Errorf("oem_config restrictions is required (use {} to clear)")
+	}
+	var restrictions map[string]json.RawMessage
+	if err := json.Unmarshal(rawRest, &restrictions); err != nil {
+		return fmt.Errorf("oem_config restrictions must be a JSON object")
+	}
+	if len(restrictions) > 100 {
+		return fmt.Errorf("oem_config restrictions must hold at most 100 keys")
+	}
+	for k, v := range restrictions {
+		if k == "" || len(k) > 200 {
+			return fmt.Errorf("oem_config restriction key %q is invalid", k)
+		}
+		var probe any
+		dec := json.NewDecoder(bytes.NewReader(v))
+		dec.UseNumber()
+		if err := dec.Decode(&probe); err != nil {
+			return fmt.Errorf("oem_config restriction %q must be a JSON value", k)
+		}
+		switch probe.(type) {
+		case string, bool, json.Number:
+		default:
+			return fmt.Errorf("oem_config restriction %q must be a string, number or boolean (nested values are unsupported)", k)
+		}
 	}
 	return nil
 }

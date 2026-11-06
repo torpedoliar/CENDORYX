@@ -18,6 +18,7 @@ object PolicyRuleNames {
     const val INSTALL = "install"
     const val KIOSK = "kiosk"
     const val LOCATION = "location"
+    const val OEM_CONFIG = "oem_config"
     const val WEB_FILTER = "web_filter"
     const val PASSWORD = "password"
     const val SCREEN_CAPTURE = "screen_capture"
@@ -26,7 +27,7 @@ object PolicyRuleNames {
 
     val ALL = listOf(
         AUTO_TIME, BLUETOOTH, CAMERA, DEVELOPER_OPTIONS, FACTORY_RESET,
-        INSTALL, KIOSK, LOCATION, PASSWORD, SCREEN_CAPTURE, STATUS_BAR, USB, WEB_FILTER,
+        INSTALL, KIOSK, LOCATION, OEM_CONFIG, PASSWORD, SCREEN_CAPTURE, STATUS_BAR, USB, WEB_FILTER,
     )
 }
 
@@ -39,6 +40,11 @@ data class WebFilterRule(val mode: String, val domains: List<String>) : PolicyRu
 /** `location`: opt-in collection (T10). "on" collects fixes per sync pass; absent = off. */
 data class LocationRule(val on: Boolean) : PolicyRule() {
     override val name: String get() = PolicyRuleNames.LOCATION
+}
+
+/** `oem_config`: managed-config restrictions pushed to an OEMConfig app (row 23). */
+data class OemConfigRule(val packageName: String, val restrictions: Map<String, Any?>) : PolicyRule() {
+    override val name: String get() = PolicyRuleNames.OEM_CONFIG
 }
 
 data class KioskRule(val allowlist: List<String>) : PolicyRule() {
@@ -154,6 +160,7 @@ object PolicyRules {
                 }?.let { parsed.add(it) }
                 PolicyRuleNames.KIOSK -> parseKiosk(value, key, unsupported)?.let { parsed.add(it) }
                 PolicyRuleNames.LOCATION -> parseLocation(value, key, unsupported)?.let { parsed.add(it) }
+                PolicyRuleNames.OEM_CONFIG -> parseOemConfig(value, key, unsupported)?.let { parsed.add(it) }
                 PolicyRuleNames.WEB_FILTER -> parseWebFilter(value, key, unsupported)?.let { parsed.add(it) }
                 PolicyRuleNames.PASSWORD -> parsePassword(value, key, unsupported)?.let { parsed.add(it) }
                 PolicyRuleNames.SCREEN_CAPTURE -> parseSimple(value, key, "blocked", unsupported) { blocked ->
@@ -241,6 +248,37 @@ object PolicyRules {
             return null
         }
         return LocationRule(mode == "on")
+    }
+
+    /** `oem_config`: a target package plus a flat map of primitive restrictions. */
+    private fun parseOemConfig(value: Any?, key: String, unsupported: MutableList<UnsupportedRule>): PolicyRule? {
+        val obj = value as? Map<*, *> ?: run {
+            unsupported.add(UnsupportedRule(key, "not an object"))
+            return null
+        }
+        val pkg = obj["package"] as? String ?: run {
+            unsupported.add(UnsupportedRule(key, "package is required"))
+            return null
+        }
+        val raw = obj["restrictions"] as? Map<*, *> ?: run {
+            unsupported.add(UnsupportedRule(key, "restrictions must be an object"))
+            return null
+        }
+        val restrictions = LinkedHashMap<String, Any?>()
+        for ((k, v) in raw) {
+            if (k !is String || k.isBlank()) {
+                unsupported.add(UnsupportedRule(key, "restriction key is not a string"))
+                return null
+            }
+            when (v) {
+                is String, is Boolean, is Number -> restrictions[k] = v
+                else -> {
+                    unsupported.add(UnsupportedRule(key, "restriction value must be a string, number or boolean"))
+                    return null
+                }
+            }
+        }
+        return OemConfigRule(pkg, restrictions)
     }
 
     private fun parseKiosk(value: Any?, key: String, unsupported: MutableList<UnsupportedRule>): PolicyRule? {

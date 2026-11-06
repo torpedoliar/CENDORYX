@@ -362,6 +362,14 @@ class AgentStore(context: Context) {
 
     @Synchronized fun webFilterActive(): Boolean = prefs.getBoolean(KEY_WEB_FILTER_ACTIVE, false)
 
+    /** The package the oem_config rule last targeted, so clearing the rule can restore it. */
+    @Synchronized fun setOemConfigPackage(pkg: String?) {
+        if (pkg == null) prefs.edit().remove(KEY_OEM_CONFIG_PACKAGE).apply()
+        else prefs.edit().putString(KEY_OEM_CONFIG_PACKAGE, pkg).apply()
+    }
+
+    @Synchronized fun oemConfigPackage(): String? = prefs.getString(KEY_OEM_CONFIG_PACKAGE, null)
+
     /** The last version whose apply completed (applied or partial); null while never applied. */
     fun appliedPolicyVersion(): Long? = prefs.getLong(KEY_APPLIED_POLICY_VERSION, -1L).takeIf { it >= 0L }
 
@@ -515,6 +523,7 @@ class AgentStore(context: Context) {
         const val KEY_DOORBELL_LAST_GOOD = "doorbell_last_good_seconds"
         const val KEY_SELF_UPDATE = "self_update_state"
         const val KEY_WEB_FILTER_ACTIVE = "web_filter_active"
+        const val KEY_OEM_CONFIG_PACKAGE = "oem_config_package"
         const val SELF_UPDATE_MAX_ATTEMPTS = 3L
         const val SELF_UPDATE_RETRY_MINUTES = 30L
         const val KEY_DOORBELL_LOCKED_UNTIL = "doorbell_locked_until"
