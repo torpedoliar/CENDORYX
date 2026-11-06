@@ -1055,6 +1055,12 @@ export const id: Shape<typeof en> = {
         "kioskOn": "Atur allowlist",
         "kioskPackages": "Paket lock task, satu per baris",
         "kioskEmpty": "Daftar kosong mematikan kiosk.",
+        "locationOn": "Kumpulkan",
+        "locationOff": "Jangan kumpulkan",
+        "webBlocklist": "Daftar blokir",
+        "webAllowlist": "Daftar izin",
+        "webDomains": "Domain, satu per baris",
+        "webHint": "Hanya nama host (tanpa skema, path, atau wildcard). Subdomain tercakup oleh induknya.",
         "remove": "Hapus",
         "r_auto_time": "Tanggal & jam otomatis",
         "r_auto_time_yes": "Wajibkan",
@@ -1084,7 +1090,9 @@ export const id: Shape<typeof en> = {
         "r_status_bar_no": "Aktifkan",
         "r_usb": "Transfer berkas USB & media",
         "r_usb_yes": "Blokir",
-        "r_usb_no": "Izinkan"
+        "r_usb_no": "Izinkan",
+        "r_location": "Koleksi lokasi",
+        "r_web_filter": "Filter web (DNS)"
       }
     },
     "title": "Kebijakan",

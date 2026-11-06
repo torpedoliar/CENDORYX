@@ -1052,6 +1052,12 @@ export const en = {
         "kioskOn": "Set an allowlist",
         "kioskPackages": "Lock task packages, one per line",
         "kioskEmpty": "An empty list clears the kiosk.",
+        "locationOn": "Collect",
+        "locationOff": "Do not collect",
+        "webBlocklist": "Block list",
+        "webAllowlist": "Allow list",
+        "webDomains": "Domains, one per line",
+        "webHint": "Bare hostnames only (no scheme, path or wildcard). A subdomain is covered by its parent.",
         "remove": "Remove",
         "r_auto_time": "Automatic date & time",
         "r_auto_time_yes": "Require",
@@ -1081,7 +1087,9 @@ export const en = {
         "r_status_bar_no": "Enable",
         "r_usb": "USB file transfer & media",
         "r_usb_yes": "Block",
-        "r_usb_no": "Allow"
+        "r_usb_no": "Allow",
+        "r_location": "Location collection",
+        "r_web_filter": "Web filter (DNS)"
       }
     },
     "title": "Policies",

@@ -99,7 +99,7 @@ func Validate(rules []byte) error {
 		case "usb":
 			err = validateFlag(obj[k], k, "blocked")
 		default:
-			return fmt.Errorf("unknown rule %q (supported: auto_time, bluetooth, camera, developer_options, factory_reset, install, kiosk, password, screen_capture, status_bar, usb)", k)
+			return fmt.Errorf("unknown rule %q (supported: auto_time, bluetooth, camera, developer_options, factory_reset, install, kiosk, location, password, screen_capture, status_bar, usb, web_filter)", k)
 		}
 		if err != nil {
 			return err

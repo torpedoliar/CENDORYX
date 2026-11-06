@@ -1,6 +1,9 @@
 package policyrules
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestValidateAcceptsSupportedRules(t *testing.T) {
 	cases := []string{
@@ -132,4 +135,24 @@ func itoa(n int) string {
 		n /= 10
 	}
 	return string(b)
+}
+
+// The rejection names the rules the validator accepts; every accepted rule must appear in
+// that list, otherwise the message misleads whoever is authoring a policy. It omitted
+// location and web_filter until T13.d found the drift.
+func TestUnknownRuleMessageNamesEverySupportedRule(t *testing.T) {
+	err := Validate([]byte(`{"probe":true}`))
+	if err == nil {
+		t.Fatal("Validate(probe) accepted an unknown rule")
+	}
+	msg := err.Error()
+	for _, rule := range []string{
+		"auto_time", "bluetooth", "camera", "developer_options", "factory_reset",
+		"install", "kiosk", "location", "password", "screen_capture", "status_bar",
+		"usb", "web_filter",
+	} {
+		if !strings.Contains(msg, rule) {
+			t.Errorf("unknown-rule message omits %q: %s", rule, msg)
+		}
+	}
 }

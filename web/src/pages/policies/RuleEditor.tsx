@@ -9,7 +9,8 @@ import { Segmented, cx } from '../../components/ui'
  */
 export const KNOWN_RULES = [
   'auto_time', 'bluetooth', 'camera', 'developer_options', 'factory_reset',
-  'install', 'kiosk', 'password', 'screen_capture', 'status_bar', 'usb',
+  'install', 'kiosk', 'location', 'password', 'screen_capture', 'status_bar', 'usb',
+  'web_filter',
 ] as const
 export type KnownRule = (typeof KNOWN_RULES)[number]
 
@@ -78,6 +79,12 @@ export function RuleEditor({ rules, onChange }: { rules: Rules; onChange: (next:
       </RuleRow>
       <RuleRow label={t('pol.live.rule.r_kiosk')}>
         <KioskEditor rules={rules} onChange={onChange} />
+      </RuleRow>
+      <RuleRow label={t('pol.live.rule.r_location')}>
+        <LocationEditor rules={rules} onChange={onChange} />
+      </RuleRow>
+      <RuleRow label={t('pol.live.rule.r_web_filter')}>
+        <WebFilterEditor rules={rules} onChange={onChange} />
       </RuleRow>
     </div>
   )
@@ -153,6 +160,78 @@ function KioskEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules
         {t('pol.live.rule.kioskEmpty')}
         <button onClick={() => onChange(without(rules, 'kiosk'))} className="text-[12px] text-ink-3 underline hover:text-ink">{t('pol.live.rule.remove')}</button>
       </span>
+    </span>
+  )
+}
+
+/**
+ * Location collection (T10): a plain opt-in. The schema only carries `mode`, and an absent
+ * rule resets the permission to denied, so two states cover the contract honestly.
+ */
+function LocationEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules) => void }) {
+  const { t } = useTranslation()
+  const obj = (rules['location'] ?? null) as Record<string, unknown> | null
+  const mode = obj != null && typeof obj === 'object' ? (obj['mode'] as string | undefined) : undefined
+  if (mode == null) {
+    return (
+      <Segmented label={t('pol.live.rule.r_location')} value="absent" onChange={(v) => { if (v !== 'absent') onChange({ ...rules, location: { mode: 'on' } }) }}
+        options={[
+          { value: 'absent', label: t('pol.live.rule.default') },
+          { value: 'on', label: t('pol.live.rule.locationOn') },
+        ]} />
+    )
+  }
+  return (
+    <span className="flex items-center gap-2">
+      <Segmented label={t('pol.live.rule.r_location')} value={mode} onChange={(v) => onChange({ ...rules, location: { mode: v } })}
+        options={[{ value: 'on', label: t('pol.live.rule.locationOn') }, { value: 'off', label: t('pol.live.rule.locationOff') }]} />
+      <button onClick={() => onChange(without(rules, 'location'))} className="h-9 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>
+    </span>
+  )
+}
+
+/** Accept what an operator pastes: drop a scheme and any path, then lower-case. */
+function cleanDomain(raw: string): string {
+  return raw.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '')
+}
+
+/**
+ * Web filter (T12): the VpnService enforces the list, so the editor only shapes the rule.
+ * The server validates every domain and rejects wildcards/schemes/ports; nothing is silently
+ * dropped here beyond the cosmetic normalisation above.
+ */
+function WebFilterEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules) => void }) {
+  const { t } = useTranslation()
+  const obj = (rules['web_filter'] ?? null) as Record<string, unknown> | null
+  const mode = obj != null && typeof obj === 'object' ? (obj['mode'] as string | undefined) : undefined
+  const domains = obj != null && typeof obj === 'object' && Array.isArray(obj['domains'])
+    ? (obj['domains'] as unknown[]).filter((x): x is string => typeof x === 'string')
+    : []
+  if (mode == null || mode === 'off') {
+    return (
+      <Segmented label={t('pol.live.rule.r_web_filter')} value="absent" onChange={(v) => { if (v !== 'absent') onChange({ ...rules, web_filter: { mode: v, domains: [] } }) }}
+        options={[
+          { value: 'absent', label: t('pol.live.rule.default') },
+          { value: 'blocklist', label: t('pol.live.rule.webBlocklist') },
+          { value: 'allowlist', label: t('pol.live.rule.webAllowlist') },
+        ]} />
+    )
+  }
+  const text = domains.join('\n')
+  return (
+    <span className="flex flex-col items-stretch gap-1">
+      <span className="flex flex-wrap items-center gap-2">
+        <Segmented label={t('pol.live.rule.r_web_filter')} value={mode} onChange={(v) => onChange({ ...rules, web_filter: { mode: v, domains } })}
+          options={[{ value: 'blocklist', label: t('pol.live.rule.webBlocklist') }, { value: 'allowlist', label: t('pol.live.rule.webAllowlist') }]} />
+        <button onClick={() => onChange(without(rules, 'web_filter'))} className="h-9 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>
+      </span>
+      <textarea aria-label={t('pol.live.rule.webDomains')} value={text} rows={3} spellCheck={false} placeholder={'example.com\ncorp.example.com'}
+        onChange={(e) => {
+          const list = e.target.value.split('\n').map(cleanDomain).filter((s) => s !== '')
+          onChange({ ...rules, web_filter: { mode, domains: list } })
+        }}
+        className="w-64 rounded-ctl border border-line-strong bg-surface px-3 py-2 font-mono text-[12px] outline-none focus:border-ink" />
+      <span className="text-[11px] text-ink-3">{t('pol.live.rule.webHint')}</span>
     </span>
   )
 }
