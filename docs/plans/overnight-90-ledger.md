@@ -196,12 +196,12 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T9 | **selesai** | `3064e8e` | TIGA bug nyata ditemukan+m diperbaiki via repro bersih; ack E2E terbukti — Turn 9/17 |
 | T10 | **terblokir (parsial)** | `dd57037` | pipeline lengkap + tes PG; bukti geo fix ditahan konsen lokasi emulator — lihat Turn 10 |
 | T11 | **selesai** | `0da9614` | Central MVP: registry+telemetri+otoritas lisensi; lihat Turn 11 |
-| T12 | pending (proyek berjam-jam) | | VpnService DNS penuh; belum dimulai |
+| T12 | **selesai (kode); E2E forward tertunda env** | `5d5da4d`, `f7f779e` | VpnService DNS: establish+blokir(NXDOMAIN)+forward; bug forward offset/length diperbaiki; lihat Turn 20–21 |
 | T13 | **OBE (sisa mock terikat backend belum ada)** | | layar layak-live sudah live; sisanya mock karena benar |
 | T14 | **selesai (retensi)** | `bfa23aa` | jendela per kategori + CLI pemangkasan; installer/upgrade sudah ada (ADR 0027) — lihat Turn 14 |
-| T15 | pending | | butuh perangkat Zebra/Honeywell kedua; belum dimulai |
-| T16 | **selesai (intinya)** | `c5c5ce4` | enroll+heartbeat+command+inventory; MSI (baris 36) menyusul — lihat Turn 16 |
-| T17 | pending | | remote view WebRTC; belum dimulai |
+| T15 | **terblokir (perangkat kedua)** | | butuh perangkat Zebra/Honeywell kedua; belum dimulai |
+| T16 | **selesai (intinya); MSI terblokir WiX** | `c5c5ce4` | enroll+heartbeat+command+inventory; MSI (baris 36) menyusul — lihat Turn 16 |
+| T17 | **terblokir (konsen MediaProjection)** | | remote view WebRTC; belum dimulai |
 
 Keputusan saat run (default konservatif, diambil tanpa menunggu):
 
