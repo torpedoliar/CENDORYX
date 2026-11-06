@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
 import { FilterSelect, PageHeader } from '../../components/ui2'
 import { NOW, devices, siteById, sites } from '../../mock/data'
-import { fetchUsageReport, resolveApiBase, type ApiUsageDay } from '../../lib/api'
+import { fetchDevices, fetchUsageReport, resolveApiBase, type ApiDevice, type ApiUsageDay } from '../../lib/api'
 import { CUSTODY_READ_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { fmtDate, fmtDateTime, fmtNum, fmtTime } from '../../lib/format'
@@ -57,6 +57,7 @@ export function ReportsPage() {
   return (
     <div className="pb-8">
       <LiveUsagePanel />
+      <LiveFleetPanel />
       <PageHeader
         title={t('reports.title')}
         subtitle={t('reports.subtitle')}
@@ -493,6 +494,119 @@ function LiveUsagePanel() {
               ))}
             </tbody>
           </table>}
+      </Card>
+    </div>
+  )
+}
+
+/* ── Live fleet snapshot: the device API drives a real chart (T13.c) ────────────────── */
+
+const MAX_FLEET_PAGES = 10
+
+function LiveFleetPanel() {
+  const { t } = useTranslation()
+  const { mode, admin } = useSession()
+  const base = useMemo(resolveApiBase, [])
+  // devices.read is granted to every role, so an authenticated API session is the gate;
+  // demo mode keeps the labelled sample charts only.
+  const canRead = mode === 'api' && admin != null
+  const [devices, setDevices] = useState<ApiDevice[] | null>(null)
+  const [failure, setFailure] = useState(false)
+  const [busy, setBusy] = useState(false)
+
+  const load = useCallback(async (signal?: AbortSignal) => {
+    if (!base) return
+    setBusy(true)
+    setFailure(false)
+    try {
+      const all: ApiDevice[] = []
+      let token = ''
+      for (let page = 0; page < MAX_FLEET_PAGES; page++) {
+        const r = await fetchDevices(base, { pageSize: 100, pageToken: token || undefined, signal, credentials: 'include' })
+        all.push(...r.devices)
+        token = r.next_page_token
+        if (!token) break
+      }
+      if (!signal?.aborted) setDevices(all)
+    } catch {
+      if (!signal?.aborted) setFailure(true)
+    } finally {
+      if (!signal?.aborted) setBusy(false)
+    }
+  }, [base])
+
+  useEffect(() => {
+    if (!base || !canRead) return
+    const c = new AbortController()
+    void load(c.signal)
+    return () => c.abort()
+  }, [load, base, canRead])
+
+  if (!base || !canRead) return null
+
+  const list = devices ?? []
+  const total = list.length
+  const online = list.filter((d) => d.connection_state === 'online').length
+  const attention = list.filter((d) => (d.attention_reasons?.length ?? 0) > 0 || ['noncompliant', 'non_compliant', 'failed'].includes(d.compliance_state)).length
+  const offline = total - online
+  const buckets = [
+    { key: 'b0', label: t('reports.fleet.b0'), max: 20, count: 0 },
+    { key: 'b1', label: t('reports.fleet.b1'), max: 50, count: 0 },
+    { key: 'b2', label: t('reports.fleet.b2'), max: 80, count: 0 },
+    { key: 'b3', label: t('reports.fleet.b3'), max: 101, count: 0 },
+  ]
+  let withoutBattery = 0
+  for (const d of list) {
+    if (d.battery_percent == null) { withoutBattery++; continue }
+    const b = buckets.find((x) => d.battery_percent! < x.max) ?? buckets[3]
+    b.count++
+  }
+  const withBattery = total - withoutBattery
+  const pct = (n: number, of: number) => (of === 0 ? 0 : Math.round((n / of) * 100))
+  const Row = ({ label, count, of, tone }: { label: string; count: number; of: number; tone: string }) => (
+    <div>
+      <div className="flex items-baseline justify-between gap-2 text-[12px]">
+        <span className="text-ink-2">{label}</span>
+        <span className="font-mono tnum text-ink-3">{fmtNum(count)} · {pct(count, of)}%</span>
+      </div>
+      <div className="mt-1 h-2 overflow-hidden rounded-full bg-sunken">
+        <div className={'h-full ' + tone} style={{ width: Math.max(count > 0 ? 2 : 0, pct(count, of)) + '%' }} />
+      </div>
+    </div>
+  )
+
+  return (
+    <div className="px-6 pt-5">
+      <Card className="p-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <MechLabel>{t('reports.fleet.title')}</MechLabel>
+          <Badge tone="ok">{t('shell.live')}</Badge>
+          <Button size="sm" className="ml-auto" onClick={() => void load()} disabled={busy}>{t('live.reload')}</Button>
+        </div>
+        <p className="mt-1 text-[12px] text-ink-3">{t('reports.fleet.hint')}</p>
+        {failure && <p role="alert" className="mt-3 text-[13px] text-danger">{t('reports.fleet.error')}</p>}
+        {!failure && devices == null && <p className="mt-3 text-[13px] text-ink-3">{t('reports.fleet.loading')}</p>}
+        {!failure && devices != null && total === 0 && <p className="mt-3 text-[13px] text-ink-3">{t('reports.fleet.empty')}</p>}
+        {!failure && devices != null && total > 0 &&
+          <div className="mt-4 grid gap-5 lg:grid-cols-2">
+            <div className="space-y-2.5">
+              <div className="flex items-baseline gap-2">
+                <span className="font-display text-[28px] leading-none font-semibold tnum">{fmtNum(total)}</span>
+                <span className="text-[12px] text-ink-3">{t('reports.fleet.total')}</span>
+              </div>
+              <Row label={t('reports.fleet.online')} count={online} of={total} tone="bg-ok/80" />
+              <Row label={t('reports.fleet.offline')} count={offline} of={total} tone="bg-ink-3/50" />
+              <Row label={t('reports.fleet.attention')} count={attention} of={total} tone="bg-danger/70" />
+            </div>
+            <div className="space-y-2.5">
+              <div className="flex items-baseline gap-2">
+                <span className="text-[12px] font-medium text-ink-2">{t('reports.fleet.battery')}</span>
+                <span className="ml-auto font-mono text-[11px] text-ink-3">{t('reports.fleet.reported', { n: fmtNum(withBattery) })}</span>
+              </div>
+              {buckets.map((b) => <Row key={b.key} label={b.label} count={b.count} of={withBattery} tone="bg-graphite/70" />)}
+              {withoutBattery > 0 && <p className="text-[11px] text-ink-3">{t('reports.fleet.unknown', { n: fmtNum(withoutBattery) })}</p>}
+            </div>
+          </div>}
       </Card>
     </div>
   )
