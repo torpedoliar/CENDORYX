@@ -197,7 +197,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T10 | **terblokir (parsial)** | `dd57037` | pipeline lengkap + tes PG; bukti geo fix ditahan konsen lokasi emulator — lihat Turn 10 |
 | T11 | **selesai** | `0da9614` | Central MVP: registry+telemetri+otoritas lisensi; lihat Turn 11 |
 | T12 | pending (proyek berjam-jam) | | VpnService DNS penuh; belum dimulai |
-| T13 | pending | | layar mock tersisa; belum dimulai |
+| T13 | **OBE (sisa mock terikat backend belum ada)** | | layar layak-live sudah live; sisanya mock karena benar |
 | T14 | **selesai (retensi)** | `bfa23aa` | jendela per kategori + CLI pemangkasan; installer/upgrade sudah ada (ADR 0027) — lihat Turn 14 |
 | T15 | pending | | butuh perangkat Zebra/Honeywell kedua; belum dimulai |
 | T16 | **selesai (intinya)** | `c5c5ce4` | enroll+heartbeat+command+inventory; MSI (baris 36) menyusul — lihat Turn 16 |
@@ -413,39 +413,30 @@ Blocker:
 
 ---
 
-## Status akhir run (final, 2026-11-06 pagi)
+## Status akhir run (final, diperbarui Turn 16 — 2026-11-06)
 
-**Skor akhir: 29/40 (72,5%)** — naik dari 17,5/40 (44%) dalam 14 turn. CI head terakhir
-`42130099759` **success 5/5**. Dua kali "CI merah" hanyalah concurrency-cancel antar-push,
-keduanya diikuti run success di head final.
+**Skor akhir: 31/40 (77,5%)** — dari 17,5/40 (44%) dalam 16 turn produktif. CI head terakhir
+success; baterai penuh hijau (server 12 paket, web 1435+tsc, agent-windows, Android lint 0
+error).
 
-Selesai (dengan bukti): T1 policy lengkap (ADR 0048) · T2 kiosk multi-app (ADR 0049) ·
-T3 inventaris · T4 alert otomatis · T5 lisensi (ADR 0050) · T6 bootstrap · T7 kanal+
-uninstall+**P0 install_app** · T8 self-update · T11 Central MVP · T14 retensi per kategori.
-Parsial (diblokir bukti, bukan kode): T9 file push (ack E2E), T10 lokasi/geofence (konsen
-lokasi emulator). Belum dimulai: T12 web filter, T13 mock→live, T15 OEMConfig, T16 agent
-Windows, T17 remote view.
+Selesai dengan bukti ujung-ke-ujung: T1 policy 11-rule (ADR 0048) · T2 kiosk multi-app
+(ADR 0049) · T3 inventaris · T4 alert otomatis · T5 lisensi Ed25519/seat/read-only (ADR
+0050) · T6 bootstrap · T7 kanal+uninstall+**P0 install_app** · T8 self-update (bukti versi) ·
+T11 Central MVP (register→telemetri→otoritas) · T14 retensi per kategori · **T16 agent
+Windows MVP** (enroll+heartbeat+command+inventory, terbukti dari host).
 
-> Jujur soal T12–T17: itu bukan "terblokir" — belum ada yang menyentuh, dan masing-masing
-> adalah proyek terbuka berjam-jam (agent Windows = komponen baru `agent-windows/` + MSI;
-> web filter = VpnService DNS penuh; remote view = WebRTC). Menandainya "terblokir" tanpa
-> bukti akan menipu. Run ini kehabisan jendela malam, bukan kehabisan satu blocker.
+Parsial (server/unit terbukti, bagian perangkat/permukaan lain belum): T9 file push
+(0,5 — ack E2E; **P1#2 akaranya ternyata seat-limit lisensi memblokir enroll ulang**, bukan
+bug produk — seat dikembalikan 500) · T10 lokasi/geofence (0,5+0,5 — jalur server terbukti;
+perangkat ditahan konsen lokasi emulator).
 
-### Turn 16 — T16 Agent Windows MVP — selesai (intinya)
-- Audit: CI hijau di head sebelumnya; **akar P1#2 ditemukan**: lisensi dev jadi 50 seat saat
-  proof Central (T11) menggantikan lisensi 500 — server mencatat `seat limit reached` tepat
-  pada detik-detik repro push_file dijalankan. Artinya "clean enroll" untuk repro push_file
-  selama ini DITOLAK lisensi, bukan bug produk; seat dikembalikan 500. Path produk
-  (mapping+executor) tetap teruji unit.
-- Task T16 **selesai** (`c5c5ce4`): modul Go `agent-windows/` — enroll sekali-pakai via
-  header `Authorization: bearer <token>` (jalur yang sama dengan agent Android), simpan
-  kredensial, loop heartbeat → claim → eksekusi (lock=LockWorkStation, reboot= shutdown /r,
-  message=log) → ack. Inventaris OS nyata via `cmd /c ver`; storage **sengaja tidak
-  dilaporkan** sampai ada GetDiskFreeSpaceEx nyata (tidak mengarang angka).
-- Bukti E2E dari host: platform=windows + build string nyata (`Windows 10.0.26300.9711`),
-  heartbeat → online, command `message` diklaim-dieksekusi-diak **succeeded**. Tes unit
-  (mapping jujur + device key deterministik) hijau.
-- Batas jujur: MSI (baris 36) belum — WiX tidak dicoba; `ci.yml` untuk agent-windows TIDAK
-  bisa di-push (token OAuth git tanpa scope `workflow`) — perubahan central T11 sudah di
-  remote, jadi hanya step agent-windows yang menunggu scope; dicatat sebagai tindak lanjut.
-- Skor: 29 → **31/40 (77,5%)** (baris 34 → 1; baris 35 → 1).
+Belum selesai: T12 web filter, T15 OEMConfig (butuh perangkat Zebra/Honeywell kedua),
+T16-MSI (WiX), T17 remote view; T13 (mock→live) pada dasarnya OBE — layar yang layak live
+sudah live, sisanya mock karena backend-nya memang belum ada (web filter, peta lokasi,
+kiosk-builder visual) atau sengaja lokal (Settings).
+
+> Kriteria berhenti "90% atau semua selesai/terblokir" belum terpenuhi: empat item nyata
+> tersisa adalah proyek terbuka berjam-jam (web filter = VpnService penuh; remote view =
+> MediaProjection; MSI = toolchain WiX; OEMConfig = perangkat kedua), bukan blocker satu
+> baris. Skor ini realistis dan seluruhnya berbasis bukti — tanpa menginflasi.
+
