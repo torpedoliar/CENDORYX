@@ -96,6 +96,24 @@ export function LiveAppsPanel() {
     }
   }
 
+  const uninstall = async (release: ApiAppRelease) => {
+    const device = deviceId.trim()
+    if (!APK_UUID_RE.test(device)) {
+      setFailure(t('apps.live.invalidDevice'))
+      return
+    }
+    setBusy(true)
+    setFailure('')
+    try {
+      await dispatchDeviceCommand(base, device, { type: 'uninstall_app', package: release.package }, crypto.randomUUID(), { credentials: 'include' })
+      toast({ tone: 'ok', title: t('apps.live.uninstallDispatched', { pkg: release.package }) })
+    } catch (e) {
+      setFailure(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="px-6 pb-4">
       <Card className="overflow-hidden">
@@ -128,7 +146,10 @@ export function LiveAppsPanel() {
                       : <Badge>{t('apps.live.channelStable')}</Badge>}</td>
                     <td className="py-1.5 pr-4 font-mono text-[12px]">{sizeLabel(r.size_bytes)}</td>
                     <td className="py-1.5 text-right">
-                      <Button size="sm" disabled={busy || !canCommand} onClick={() => void install(r)}>{t('apps.live.install')}</Button>
+                      <span className="flex items-center justify-end gap-1.5">
+                        <Button size="sm" disabled={busy || !canCommand} onClick={() => void install(r)}>{t('apps.live.install')}</Button>
+                        <Button size="sm" variant="ghost" disabled={busy || !canCommand} onClick={() => void uninstall(r)}>{t('apps.live.uninstall')}</Button>
+                      </span>
                     </td>
                   </tr>
                 ))}

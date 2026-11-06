@@ -117,6 +117,8 @@ export const id: Shape<typeof en> = {
       "channelStable": "Stabil",
       "size": "Ukuran",
       "install": "Pasang",
+      "uninstall": "Hapus aplikasi",
+      "uninstallDispatched": "Penghapusan dikirim untuk {{pkg}}",
       "install_app": "Pasang aplikasi",
       "targetDevice": "ID perangkat tujuan",
       "upload": "Unggah APK",

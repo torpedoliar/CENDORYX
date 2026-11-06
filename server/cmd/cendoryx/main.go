@@ -19,6 +19,7 @@ import (
 
 	"github.com/cendoryx/cendoryx/server/internal/attestation"
 	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/central"
 	"github.com/cendoryx/cendoryx/server/internal/config"
 	"github.com/cendoryx/cendoryx/server/internal/httpapi"
 	"github.com/cendoryx/cendoryx/server/internal/notify"
@@ -197,6 +198,18 @@ func main() {
 			// the command status honest without an external scheduler (ADR 0036).
 			reader.CustodyRetentionDays = cfg.CustodyRetentionDays
 			go reader.RunExpirySweeper(store.ExpirySweepInterval)
+			// Central phone-home (T11): report this installation to the owner's authority.
+			// Disabled unless both URL and the registration key are configured; a failure
+			// is logged and the loop backs off — telemetry never takes the server down.
+			phoneHome := &central.Client{URL: cfg.CentralURL, Key: cfg.CentralRegistrationKey, HTTP: &http.Client{Timeout: 15 * time.Second}}
+			go central.RunLoops(ctx, phoneHome, func() central.Facts {
+				devices, state, err := reader.InstallationTelemetry(ctx)
+				if err != nil {
+					slog.Warn("installation telemetry failed", "error", err)
+					return central.Facts{LicenseState: "unknown"}
+				}
+				return central.Facts{SeatsUsed: devices, DeviceCount: devices, AgentVersion: central.AgentVersionLabel, LicenseState: state}
+			}, time.Hour)
 			// Alert delivery (ADR 0010): Email and/or Telegram, each only when configured.
 			// Alerts enqueue inside their event transaction; this worker owns the network.
 			if cfg.AlertEmailTo != "" || cfg.AlertTelegramChatID != "" {

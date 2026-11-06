@@ -114,6 +114,8 @@ export const en = {
       "channelStable": "Stable",
       "size": "Size",
       "install": "Install",
+"uninstall": "Uninstall app",
+      "uninstallDispatched": "Uninstall dispatched for {{pkg}}",
       "install_app": "Install app",
       "targetDevice": "Target device id",
       "upload": "Upload APK",

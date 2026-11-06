@@ -94,6 +94,11 @@ type Config struct {
 	// kept. Default 5 years. Audit events are intentionally not swept here: they are
 	// append-only (ADR 0025) and their 7-year window is a purge decision for the owner.
 	CustodyRetentionDays int
+
+	// Central phone-home (T11): the distribution server registers with the authority and
+	// phones telemetry in. Empty URL disables it entirely (default, dev-safe).
+	CentralURL             string
+	CentralRegistrationKey string
 }
 
 func Load() (Config, error) {
@@ -207,6 +212,11 @@ func Load() (Config, error) {
 	c.AgentPackage = strings.TrimSpace(os.Getenv("CENDORYX_AGENT_PACKAGE"))
 	if c.AgentPackage == "" {
 		c.AgentPackage = "id.cendoryx.agent"
+	}
+	c.CentralURL = strings.TrimSpace(os.Getenv("CENDORYX_CENTRAL_URL"))
+	c.CentralRegistrationKey = strings.TrimSpace(os.Getenv("CENDORYX_CENTRAL_REGISTRATION_KEY"))
+	if (c.CentralURL == "") != (c.CentralRegistrationKey == "") {
+		return Config{}, errors.New("CENDORYX_CENTRAL_URL and CENDORYX_CENTRAL_REGISTRATION_KEY must be set together")
 	}
 	c.CustodyRetentionDays = 1825 // 5 years, ADR 0010
 	if v := strings.TrimSpace(os.Getenv("CENDORYX_RETENTION_CUSTODY_DAYS")); v != "" {

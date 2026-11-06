@@ -371,7 +371,7 @@ export async function fetchAuditEvents(
 }
 /* ── Device commands (ADR 0028) ─────────────────────────────────────── */
 
-export type ApiCommandType = "lock" | "reboot" | "message" | "wipe" | "install_app"
+export type ApiCommandType = "lock" | "reboot" | "message" | "wipe" | "install_app" | "uninstall_app" | "push_file"
 
 /** A /v1/devices/{id}/commands row. Field names match the server DTO exactly. */
 export type ApiCommand = {
@@ -427,17 +427,41 @@ export async function fetchDeviceCommands(
  * (tenant, device): a retry with the same key and the same type/payload answers 200 with
  * the original row instead of writing a second one. A 201 means this call created it.
  */
+export type ApiCommandInput = {
+  type: ApiCommandType
+  text?: string
+  confirm?: string
+  releaseId?: string
+  // install_app by lane, uninstall_app, and push_file (T7/T9).
+  package?: string
+  channel?: string
+  name?: string
+  sha256?: string
+  sizeBytes?: number
+  url?: string
+}
+
 export async function dispatchDeviceCommand(
   base: string,
   deviceId: string,
-  input: { type: ApiCommandType; text?: string; confirm?: string; releaseId?: string },
+  input: ApiCommandInput,
   idempotencyKey: string,
   opts: ApiRequestOptions = {},
 ): Promise<{ command: ApiCommand; replayed: boolean }> {
-  const body: Record<string, string> = { type: input.type }
+  const body: Record<string, string | number> = { type: input.type }
   if (input.type === "message") body.text = input.text ?? ""
   if (input.type === "wipe") body.confirm = input.confirm ?? ""
-  if (input.type === "install_app") body.release_id = input.releaseId ?? ""
+  if (input.type === "install_app") {
+    if (input.releaseId) body.release_id = input.releaseId
+    else if (input.package) { body.package = input.package; body.channel = input.channel ?? "stable" }
+  }
+  if (input.type === "uninstall_app") body.package = input.package ?? ""
+  if (input.type === "push_file") {
+    body.name = input.name ?? ""
+    body.sha256 = input.sha256 ?? ""
+    body.size_bytes = input.sizeBytes ?? 0
+    body.url = input.url ?? ""
+  }
   const res = await fetch(base + "/v1/devices/" + encodeURIComponent(deviceId) + "/commands", {
     method: "POST",
     signal: opts.signal,

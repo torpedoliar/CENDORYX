@@ -100,6 +100,12 @@ type operatorInput struct {
 }
 
 func handleCreateOperator(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
+	// Shift Mode is a Professional+ feature (editions.md); the gate only binds when a
+	// license is actually configured — dev mode stays open, honestly labelled.
+	if !editionGate(opts, w, r, s, "shift_mode") {
+		return
+	}
+
 	store_ := opts.Devices.(store.OperatorStore)
 	var in operatorInput
 	dec := json.NewDecoder(io.LimitReader(r.Body, 4<<10))
@@ -124,6 +130,12 @@ func handleCreateOperator(w http.ResponseWriter, r *http.Request, opts Options, 
 }
 
 func handleUpdateOperator(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
+	// Shift Mode is a Professional+ feature (editions.md); the gate only binds when a
+	// license is actually configured — dev mode stays open, honestly labelled.
+	if !editionGate(opts, w, r, s, "shift_mode") {
+		return
+	}
+
 	store_ := opts.Devices.(store.OperatorStore)
 	var in struct {
 		Name              *string `json:"name"`
@@ -161,6 +173,12 @@ func handleUpdateOperator(w http.ResponseWriter, r *http.Request, opts Options, 
 }
 
 func handleDeleteOperator(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
+	// Shift Mode is a Professional+ feature (editions.md); the gate only binds when a
+	// license is actually configured — dev mode stays open, honestly labelled.
+	if !editionGate(opts, w, r, s, "shift_mode") {
+		return
+	}
+
 	store_ := opts.Devices.(store.OperatorStore)
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
