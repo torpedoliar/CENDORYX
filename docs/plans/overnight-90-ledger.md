@@ -501,3 +501,17 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
   proyek Android yang signifikan dan berisiko; skor row 18 karenanya tetap 0.
 - Lingkungan: WiX tidak terpasang (T16-MSI terblokir toolchain); dotnet ada.
 - Skor: 32/40 (80%) — tidak berubah (web filter belum punya bukti ujung-ke-ujung).
+
+### Turn 20 — T12 web filter: transport diimplementasikan, forward-path masih bug
+- Implementasi penuh (`5d5da4d`): DnsFilterVpnService yang me-route HANYA alamat DNS
+  cadangan lewat tunnel (tanpa NAT penuh), parse DNS UDP di layer 3, blokir via NXDOMAIN
+  sintetis, dan forward query yang diizinkan ke DNS jaringan lewat socket ter-proteksi.
+- Bukti: VPN establish (peek `dumpsys connectivity` VPN aktif), web_filter `applied`
+  (flag dipersistenkan lintas instance VPN/applier), dan **domain yang diblokir terbukti
+  `unknown host`** (NXDOMAIN).
+- **Bug sisa (jujur)**: forward domain yang DIIZINKAN belum mengembalikan jawaban ke
+  resolver perangkat (ping ke www.google.com menggantung; response upstream tak sampai ke
+  tun). Perlu debugging paket (tcpdump tun / log response upstream) di sesi terpisah —
+  environment (emulator + gradle daemon) juga mulai melemah. Row 18 karenanya **tetap 0**
+  (belum ada E2E "domain yang diizinkan tetap jalan").
+- Lingkungan: daemon gradle basi dibersihkan; WiX tetap tak tersedia (T16-MSI toolchain).
