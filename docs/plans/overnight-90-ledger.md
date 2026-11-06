@@ -577,3 +577,26 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
   instance sementara :18779 dari kode terkini untuk bukti HTTP, lalu dihentikan. API
   :18778 sebaiknya di-restart pemilik agar sesuai kode.
 - Skor: 33/40 (83%) — tidak berubah (T13 butuh alur baru live; lihat T13.b/c/a).
+
+### Turn 24 — T13.b/c: kiosk builder menerbitkan policy + chart fleet live (bukti browser)
+- Audit: skrin Kiosk builder dan chart Reports masih mock; API policy publish dan
+  `/v1/devices` sudah ada sejak lama, jadi keduanya bisa dijadikan alur nyata.
+- Perbaikan:
+  - `d215db7` — panel "Publish to a live policy" di Kiosk builder (hanya dalam sesi API
+    dengan `policies.write`): menulis `kiosk.allowlist` dari app yang dipilih ke policy
+    target, save draft lalu publish, mempertahankan rule lain; error server ditampilkan
+    apa adanya. Mode demo tetap memakai publish sampel berlabel.
+  - `f8424cd` — panel "Live fleet snapshot" di Reports: memaginasi `/v1/devices` dan
+    meng-chart online/offline/attention + bucket baterai dari data yang benar-benar
+    dilaporkan (compliance "unspecified" tidak dihitung sebagai masalah).
+- Bukti: harness baru `web/dev/e2e-kiosk-publish.cjs` (Chrome headless) — 8/8 check,
+  0 failure, 0 page error: login → publish allowlist ke policy disposable → versi terbit
+  memuat 7 paket yang benar + rule kamera lama utuh → chart fleet menampilkan jumlah
+  perangkat dari API. Policy probe dipulihkan di `finally`; group/policy disposable
+  dihapus setelah run. i18n paritas 1470, `tsc` + `pnpm build` hijau.
+- Lingkungan: API dev :18778 di-restart dari kode terkini dengan
+  `CENDORYX_ALLOWED_ORIGINS=http://localhost:5173` + `CENDORYX_APK_DIR` (sebelumnya
+  binary lama menolak `web_filter` dan origin dashboard). Vite dev :5173 dijalankan
+  untuk harness.
+- Skor: 33/40 (83%) — tidak berubah; baris 37 menunggu Settings live (T13.a) sebelum
+  naik.
