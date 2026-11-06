@@ -222,7 +222,10 @@ Keputusan saat run (default konservatif, diambil tanpa menunggu):
    Professional+ mengikuti editions.md.
 
 Blocker:
-- (belum ada)
+- **ci.yml** (`agent-windows` job + `e2e-kiosk-publish` di `web-e2e`): perubahan siap tapi
+  push ditolak GitHub karena token tidak punya scope `workflow` ("refusing to allow an OAuth
+  App to create or update workflow without `workflow` scope"). Patch tersimpan di
+  `%LOCALAPPDATA%\cendoryx-tools\ci-pending.patch`; perlu re-auth pemilik dengan scope itu.
 
 ## 8. Log turn
 
@@ -709,3 +712,18 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
 - Skor akhir: **34,5/40 (86%)** dengan bukti; sisa 5,5 poin seluruhnya terblokir
   hardware/toolchain/konsen/keputusan pemilik: baris 23, 24, 27, 33, 36 = 5,0 dan
   baris 7 = 0,5 (menunggu auth partner).
+
+### Turn 28 — Audit susulan: celah CI agent-windows ditemukan, setengah dibuka
+- Audit tambahan (setelah Turn 27) menemukan T16 belum punya job CI: `ci.yml` tidak punya
+  step `agent-windows` walau modulnya (Go, stdlib-only) dan `main_test.go` ada. Sekaligus
+  ditemukan tes agen tidak portabel: `TestExecuteMapsCommandsHonestly` menegaskan
+  `lock == succeeded` tanpa pandang OS, padahal `rundll32.exe` hanya ada di Windows —
+  job Linux akan gagal sebelum sempat menguji apa pun.
+- Perbaikan (di-push, `361a92f`): tes lock kini menegaskan pemetaan yang jujur per platform
+  (succeeded hanya bila tool ada, failed+dengan alasan di Linux). `go vet`/`go build`/
+  `go test` pada modul hijau.
+- **Blocker (eksternal, bukan kode)**: commit `ci:` untuk menambah job `agent-windows` dan
+  menggabungkan `e2e-kiosk-publish` ke `web-e2e` ditolak `git push` karena token GitHub
+  tanpa scope `workflow`; patch sudah disimpan (lihat §7 Blocker). Begitu scope ada, patch
+  tinggal di-apply + push — tidak ada kerja kode tersisa.
+- Skor: 34,5/40 (86%) — tidak berubah (ini menutup celah proses, bukan baris baru).
