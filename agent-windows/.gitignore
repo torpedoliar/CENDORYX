@@ -1,0 +1,4 @@
+# agent identity + build output — never commit either
+.cendoryx-agent.json
+cendoryx-agent-windows.exe
+*.exe
