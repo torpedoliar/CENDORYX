@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 1 | T14 | `docker compose config` valid + migrate.sh idempoten + runbook upgrade + backup (Turn 26) |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 1 | T14 | kustodi 5thn (job terpisah) + event/notif 90h + audit 7thn (dok terdokumentasi) (bfa23aa) |
-| | **Total** | **17,5 (44%)** | **36 (90%)** | | |
+| | **Total** | **17,5 (44%)** | **34,5 (86%)** | | dihitung ulang di Turn 27 (baris-baris = 34,5, bukan 36) |
 
 ## 2. Urutan task
 
@@ -666,5 +666,46 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
     (baris 38; runbook upgrade + backup sudah ada).
   - Baterai: `go vet`/`go test ./...` (PG integrasi) hijau; Android
     `testDebugUnitTest+assembleDebug+lintDebug` hijau; i18n/tsc/build hijau.
-- Skor: 34/40 (85%) → **36/40 (90%)** — baris 25, 26, 32, 38 naik 0,5 → 1.
-  Kriteria berhenti §6 #1 (skor ≥ 36 dengan bukti) **terpenuhi**.
+- Skor: baris 25, 26, 32, 38 naik 0,5 → 1 menjadi **34,5/40 (86%)**. (Angka total
+  sebelumnya 34 adalah kesalahan penjumlahan; dikoreksi di Turn 27.) Kriteria berhenti
+  yang terpenuhi adalah §6 #2: setiap task T1–T17 `selesai` atau `terblokir`.
+
+### Turn 27 — Audit final: skor direkonsiliasi, semua task selesai/terblokir
+- Audit:
+  - CI: run terakhir `42217930227` (Turn 26) **success**; 5 job hijau. Push sebelumnya
+    (Turn 22–25) juga hijau.
+  - Baterai diulang di turn ini: `gofmt` bersih, `go vet` bersih, `go test ./...` dengan
+    PG integrasi hijau (8 paket, termasuk `store`); Android `testDebugUnitTest +
+    assembleDebug + lintDebug` hijau; web `check-i18n` (paritas 1488), `tsc --noEmit`,
+    `pnpm build` hijau.
+  - **Rekonsiliasi skor**: penjumlahan baris §1 = **34,5**, bukan 36. Total sebelumnya
+    (32→33→34) ikut salah karena kenaikan baris dan total tidak selalu sinkron. Total
+    dikoreksi ke 34,5 (86%); entri Turn 26 dikoreksi. Tidak ada baris yang diturunkan:
+    empat baris yang naik turn ini (25, 26, 32, 38) memang punya bukti.
+  - §4 dipatuhi: TC22 `25315524700876` tidak pernah disentuh dan masih terlihat di
+    `adb devices`; tidak ada kunci/rahasia yang di-commit (`git log -- keys/ *.pem *.key
+    *.jks .env` kosong); migrasi 0033 adalah file baru berurutan; ADR tidak diubah.
+  - Temuan P2 yang belum dikerjakan (dicatat, bukan blocker): baris 7 (partner→tenant)
+    tetap 0,5 sampai auth partner (Fase 6) ada; aktivasi lisensi Central masih manual
+    (penerbitan online sudah, tarik-otomatis belum) — keputusan produk.
+- Status task (§7): T1–T14 selesai (T10 kini selesai), T15 terblokir (perangkat kedua),
+  T16 selesai kecuali MSI terblokir toolchain, T17 terblokir (konsen MediaProjection).
+  **Kriteria berhenti §6 #2 terpenuhi.**
+- Ringkasan untuk pemilik (keputusan yang perlu diambil):
+  1. **T15 OEMConfig/StageNow**: butuh perangkat Zebra/Honeywell kedua + izin eksplisit
+     untuk menyentuh TC22 (protokol restore sudah disiapkan di rencana).
+  2. **T16 MSI**: instal .NET SDK + WiX (`dotnet tool install --global wix`), lalu
+     `agent-windows` bisa dibungkus MSI; inti agent sudah selesai.
+  3. **T17 Remote view**: tidak ada API silent-capture untuk Device Owner standar —
+     pilih jalur MX Zebra (perlu T15) atau terima batasan dan dokumentasikan.
+  4. **Billing/portal (baris 33)**: di luar run; butuh akun payment + keputusan harga.
+  5. **Kanal alert + ambang offline** kini per tenant (migrasi 0033); transport
+     SMTP/Telegram tetap env deployment. Putuskan apakah kredensial transport juga
+     harus per tenant (perubahan lebih besar).
+  6. **API dev** di :18778 sudah di-restart dari kode terkini dengan
+     `CENDORYX_ALLOWED_ORIGINS=http://localhost:5173`; Vite dev :5173 masih berjalan
+     untuk harness. Emulator memakai kunci dev `%LOCALAPPDATA%\cendoryx-tools\
+     license-dev.key` (gitignored, dev-only — jangan dipakai produksi).
+- Skor akhir: **34,5/40 (86%)** dengan bukti; sisa 5,5 poin seluruhnya terblokir
+  hardware/toolchain/konsen/keputusan pemilik (23, 24, 27, 33, 36 = 3,0; baris 7 = 0,5
+  menunggu auth partner; MSI 36 sudah termasuk).
