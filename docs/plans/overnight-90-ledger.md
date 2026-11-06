@@ -707,5 +707,5 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
      untuk harness. Emulator memakai kunci dev `%LOCALAPPDATA%\cendoryx-tools\
      license-dev.key` (gitignored, dev-only — jangan dipakai produksi).
 - Skor akhir: **34,5/40 (86%)** dengan bukti; sisa 5,5 poin seluruhnya terblokir
-  hardware/toolchain/konsen/keputusan pemilik (23, 24, 27, 33, 36 = 3,0; baris 7 = 0,5
-  menunggu auth partner; MSI 36 sudah termasuk).
+  hardware/toolchain/konsen/keputusan pemilik: baris 23, 24, 27, 33, 36 = 5,0 dan
+  baris 7 = 0,5 (menunggu auth partner).
