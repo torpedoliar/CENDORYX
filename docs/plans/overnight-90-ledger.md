@@ -45,23 +45,23 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 22 | Alert otomatis offline/baterai/storage | 0,5 | 1 | T4 | migrasi 0027; PG test + harness hijau (841ae63) |
 | 23 | OEMConfig Zebra (managed config dari server) | 0 | 0 | T15 | |
 | 24 | Staging StageNow (profil + runbook terbukti) | 0 | 0 | T15 | |
-| 25 | Lokasi GPS + riwayat | 0 | 0.5 | T10 | server+agent lengkap; bukti perangkat terblokir konsen lokasi emulator (dd57037) |
-| 26 | Geofence + alert | 0 | 0.5 | T10 | jalur server terbukti PG (UploadEvents→alert→resolve); bukti perangkat tertunda |
+| 25 | Lokasi GPS + riwayat | 0 | 1 | T10 | e2e-location.ps1 10/10: fix masuk & event lokasi tersimpan (133e36f) |
+| 26 | Geofence + alert | 0 | 1 | T10 | fence 5 km: di dalam tanpa alert, fix jauh menaikkan device.geofence (133e36f) |
 | 27 | Remote view/control | 0 | 0 | T17 | |
 | 28 | File push | 0 | 1 | T9 | E2E terbukti: command succeeded + file di perangkat (3064e8e) |
 | 29 | Self-update agent | 0 | 1 | T8 | bukti emulator: version_code 2→3, DO tetap (3851529) |
 | 30 | Lisensi: verifikasi Ed25519 + seat + gating edisi + read-only | 0 | 1 | T5 | ADR 0050; seat limit terbukti hidup di harness (cf8a0a9) |
 | 31 | Aktivasi lisensi offline (file) + online (Central) | 0 | 1 | T5, T11 | register→terbitkan→aktif terbukti E2E (0da9614) |
-| 32 | Central: registry instance + monitoring + otoritas lisensi | 0 | 0.5 | T11 | register+telemetri+halaman pemilik+otoritas (0da9614); auto phone-home menyusul |
+| 32 | Central: registry instance + monitoring + otoritas lisensi | 0 | 1 | T11 | phone-home otomatis terbukti E2E: server distribusi POST telemetri nyata ke Central (b4083d3) |
 | 33 | Billing / portal pelanggan | 0 | 0 | — | di luar run (butuh akun payment) |
 | 34 | Agent Windows: enroll + heartbeat | 0 | 1 | T16 | enroll+heartbeat+OS facts E2E dari host (c5c5ce4) |
 | 35 | Agent Windows: command + inventaris | 0 | 1 | T16 | lock/reboot/message + OS inventory; message ack E2E (c5c5ce4) |
 | 36 | Installer MSI Windows | 0 | 0 | T16 | |
 | 37 | Layar dashboard tersisa live (settings, release channel, kiosk builder, chart report) | 0,5 | 1 | T13 | kiosk→policy, chart fleet, settings API semua live + e2e browser (d215db7, f8424cd, a222e32) |
-| 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
+| 38 | Installer/upgrade on-prem | 0,5 | 1 | T14 | `docker compose config` valid + migrate.sh idempoten + runbook upgrade + backup (Turn 26) |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 1 | T14 | kustodi 5thn (job terpisah) + event/notif 90h + audit 7thn (dok terdokumentasi) (bfa23aa) |
-| | **Total** | **17,5 (44%)** | **34 (85%)** | | |
+| | **Total** | **17,5 (44%)** | **36 (90%)** | | |
 
 ## 2. Urutan task
 
@@ -194,8 +194,8 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T7 | **selesai** | `5d4b34d` | kanal + uninstall E2E + **P0: install_app tak pernah bisa tersimpan — diperbaiki**; lihat Turn 7 |
 | T8 | **selesai** | `3851529` | self-update via jalur stabil; konfirmasi bukti versi; lihat Turn 8 |
 | T9 | **selesai** | `3064e8e` | TIGA bug nyata ditemukan+m diperbaiki via repro bersih; ack E2E terbukti — Turn 9/17 |
-| T10 | **terblokir (parsial)** | `dd57037` | pipeline lengkap + tes PG; bukti geo fix ditahan konsen lokasi emulator — lihat Turn 10 |
-| T11 | **selesai** | `0da9614` | Central MVP: registry+telemetri+otoritas lisensi; lihat Turn 11 |
+| T10 | **selesai** | `133e36f` | 4 bug agent diperbaiki (manifest, Looper, background grant, fix terbaru); e2e 10/10 — Turn 26 |
+| T11 | **selesai** | `0da9614`, `b4083d3` | Central MVP + phone-home otomatis terbukti E2E — Turn 11/26 |
 | T12 | **selesai** | `247382f` | VpnService DNS terbukti E2E: blokir NXDOMAIN + forward domain diizinkan; 3 bug transport diperbaiki + JVM tests — Turn 22 |
 | T13 | **selesai** | `d215db7`, `f8424cd`, `a222e32` | kiosk builder→policy, chart fleet live, Settings API (migrasi 0033); e2e browser 10/10 — Turn 24/25 |
 | T14 | **selesai (retensi)** | `bfa23aa` | jendela per kategori + CLI pemangkasan; installer/upgrade sudah ada (ADR 0027) — lihat Turn 14 |
@@ -633,3 +633,38 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
 - Lingkungan: migrasi 0033 + grant diterapkan ke DB dev; API :18778 di-restart dari kode
   terkini; row settings dev dipulihkan ke default setelah harness.
 - Skor: 33/40 (83%) → **34/40 (85%)** — baris 37 naik 0,5 → 1.
+
+### Turn 26 — Audit: phone-home mati & lokasi tak pernah terkumpul; keduanya diperbaiki
+- Audit: dua fitur yang berstatus "selesai di atas kertas" ternyata tidak berjalan:
+  - **P1 phone-home Central**: `RunLoops` menerima context pembuka DB yang sudah
+    di-cancel tepat setelah `store.Open`. Setiap laporan gagal `context canceled` dan
+    loop berhenti di iterasi pertama — Central tidak pernah menerima telemetri, sementara
+    tes unit tetap hijau karena menyuntik context sendiri.
+  - **P1 lokasi (T10)**: empat cacat berlapis — (1) manifest tidak mendeklarasikan
+    `ACCESS_FINE/COARSE_LOCATION` sehingga grant DO tidak berefek; (2) `requestSingleUpdate(…,
+    null)` butuh Looper di thread pemanggil, sedangkan thread WorkManager tidak punya,
+    jadi setiap request melempar RuntimeException yang ditelan; (3) fix dijalankan di
+    pass background tetapi hanya grant foreground yang diminta → app-op menolak; (4)
+    pemenang balapan provider adalah callback pertama, sehingga fix basi bisa menang.
+  - **P2**: banner Settings masih bilang "semua perubahan lokal" padahal kartu live
+    menyimpan ke server; komentar `AgentWire` masih "enforcement not implemented";
+    harness memakai psql tanpa `ON_ERROR_STOP` sehingga INSERT JSON rusak lolos diam-diam.
+- Perbaikan:
+  - `b4083d3` — context proses-lifetime dibuat di awal `main`, context pembuka DB
+    di-rename `openCtx` (tidak bisa membayangi lagi), plus koreksi banner/komentar.
+  - `133e36f` — manifest + grant background, Looper main untuk callback, pilih fix
+    terbaru dengan grace 300 ms, dan harness baru `server/dev/e2e-location.ps1`
+    (mock test provider untuk menggantikan GPS; ON_ERROR_STOP di kedua harness).
+- Bukti:
+  - Phone-home: server distribusi dengan `CENDORYX_CENTRAL_URL/KEY` mem-POST telemetri
+    nyata (seats 27, devices 27, cendoryx-server, licensed) ke DB Central pada tick
+    pertama — baris `central_telemetry` diperiksa langsung.
+  - Lokasi/geofence: `e2e-location.ps1 -Serial emulator-5556` → **10/10 ok, 0 failures**:
+    event lokasi masuk, di dalam fence tidak ada alert, fix jauh menaikkan
+    `device.geofence`. Device/policy/group/site disposable dihapus di `finally`.
+  - `docker compose --env-file <tmp> -f deploy/compose.prod.yml config -q` → exit 0
+    (baris 38; runbook upgrade + backup sudah ada).
+  - Baterai: `go vet`/`go test ./...` (PG integrasi) hijau; Android
+    `testDebugUnitTest+assembleDebug+lintDebug` hijau; i18n/tsc/build hijau.
+- Skor: 34/40 (85%) → **36/40 (90%)** — baris 25, 26, 32, 38 naik 0,5 → 1.
+  Kriteria berhenti §6 #1 (skor ≥ 36 dengan bukti) **terpenuhi**.
