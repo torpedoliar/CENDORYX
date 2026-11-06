@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AnimatePresence, Reorder, motion, useDragControls } from 'motion/react'
 import { Check, Eye, EyeOff, GripVertical, Info, KeyRound, Lock, Plus, Rocket, Smartphone, Tablet, Undo2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -8,6 +8,12 @@ import { groupById, siteById, tenant } from '../../mock/data'
 import { fmtNum } from '../../lib/format'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
+import { useSession } from '../../app/AuthSession'
+import { POLICY_WRITE_ROLES } from '../../lib/roles'
+import {
+  ApiError, fetchPolicies, fetchPolicyDetail, publishPolicy, resolveApiBase, savePolicyDraft,
+  type ApiPolicy, type ApiPolicyDetail,
+} from '../../lib/api'
 import { appById, catalog, kioskProfiles, type KioskConfig, type KioskProfile } from './kioskModel'
 import { KioskPreview } from './KioskPreview'
 
@@ -74,6 +80,8 @@ export function KioskBuilderPage() {
           <Button variant="primary" disabled={!dirty} onClick={publish}><Rocket className="size-4" />{t('kiosk.publish', { n: fmtNum(deviceCount) })}</Button>
         </div>
       </div>
+
+      <LiveKioskPublish packages={kioskPackages(draft)} />
 
       <div className="grid gap-4 px-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
         <div className="space-y-4">
@@ -260,6 +268,101 @@ function Summary({ cfg, lang }: { cfg: KioskConfig; lang: 'en' | 'id' }) {
       <ul className="mt-1.5 space-y-1 text-[13px]">
         {items.map((s) => <li key={s} className="flex items-center gap-2"><Check className="size-3.5 text-ok" />{s}</li>)}
       </ul>
+    </div>
+  )
+}
+
+/** The packages a kiosk config pins, in catalog order, deduplicated. */
+function kioskPackages(config: KioskConfig): string[] {
+  const out: string[] = []
+  for (const id of config.apps) {
+    const pkg = appById[id]?.pkg
+    if (pkg && !out.includes(pkg)) out.push(pkg)
+  }
+  return out
+}
+
+/** The rules a live policy currently carries (its draft when present, else the newest published). */
+function currentRules(d: ApiPolicyDetail): Record<string, unknown> {
+  const draft = [...d.versions].find((v) => v.state === 'draft')
+  const published = [...d.versions].filter((v) => v.state !== 'draft').sort((a, b) => b.version_number - a.version_number)[0]
+  return (draft ?? published)?.rules ?? {}
+}
+
+const NO_POLICIES: ApiPolicy[] = []
+
+/**
+ * Kiosk builder → live policy (T13). The preview above stays a local design surface; this
+ * panel writes the resulting `kiosk.allowlist` into a real policy: draft first, then publish.
+ * Rendered only inside an authenticated API session holding policies.write, so the demo mode
+ * keeps its clearly labelled sample editor and never pretends to save.
+ */
+function LiveKioskPublish({ packages }: { packages: string[] }) {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const { mode, admin } = useSession()
+  const base = useMemo(resolveApiBase, [])
+  const canWrite = mode === 'api' && admin != null && POLICY_WRITE_ROLES.has(admin.role)
+  const [policies, setPolicies] = useState<ApiPolicy[]>(NO_POLICIES)
+  const [policyId, setPolicyId] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [version, setVersion] = useState<number | null>(null)
+
+  useEffect(() => {
+    if (!base || !canWrite) return
+    const c = new AbortController()
+    fetchPolicies(base, { signal: c.signal, credentials: 'include' })
+      .then((r) => {
+        if (c.signal.aborted) return
+        setPolicies(r.policies)
+        setPolicyId((prev) => prev || r.policies[0]?.id || '')
+      })
+      .catch(() => { if (!c.signal.aborted) setError(t('kiosk.liveError')) })
+    return () => c.abort()
+  }, [base, canWrite, t])
+
+  if (!base || !canWrite) return null
+
+  const publish = async () => {
+    if (!policyId || busy || packages.length === 0) return
+    setBusy(true)
+    setError('')
+    setVersion(null)
+    try {
+      const detail = await fetchPolicyDetail(base, policyId, { credentials: 'include' })
+      const saved = await savePolicyDraft(base, policyId, detail.revision, { ...currentRules(detail), kiosk: { allowlist: packages } }, 'include')
+      const published = await publishPolicy(base, policyId, saved.revision, 'include')
+      setVersion(published.published_version ?? null)
+      toast({ tone: 'ok', title: t('kiosk.livePublished', { v: published.published_version ?? '?' }) })
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : t('kiosk.liveError'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mx-6 mb-4 rounded-card border border-line bg-surface px-5 py-3">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="min-w-0">
+          <MechLabel>{t('kiosk.liveTitle')}</MechLabel>
+          <p className="mt-0.5 text-[12px] text-ink-3">{t('kiosk.liveHint')}</p>
+        </div>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <select aria-label={t('kiosk.livePick')} value={policyId} onChange={(e) => setPolicyId(e.target.value)}
+            className="h-9 min-w-[200px] rounded-ctl border border-line-strong bg-surface px-3 text-[13px]">
+            {policies.length === 0 && <option value="">{t('kiosk.liveNone')}</option>}
+            {policies.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          <Button variant="primary" disabled={!policyId || busy || packages.length === 0} onClick={publish}>
+            <Rocket className="size-4" />{t('kiosk.livePublish')}
+          </Button>
+        </div>
+      </div>
+      {packages.length === 0 && <p className="mt-2 text-[12px] text-safety-ink">{t('kiosk.liveNoApps')}</p>}
+      {version != null && <p className="mt-2 font-mono text-[12px] text-ok">{t('kiosk.liveVersion', { v: version })}</p>}
+      {error && <p role="alert" className="mt-2 text-[12px] text-danger">{error}</p>}
     </div>
   )
 }
