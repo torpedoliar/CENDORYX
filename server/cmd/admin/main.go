@@ -117,8 +117,13 @@ func usage() {
 		"  CENDORYX_ADMIN_PASSWORD=... cendoryx-admin set-password <email>",
 		"  cendoryx-admin reset-totp <email>",
 		"  cendoryx-admin license keygen|issue|activate  (ADR 0008)",
+		"  cendoryx-admin retention [args...]  (per-category windows, ADR 0010)",
+		"  cendoryx-admin partner create <name>|tenants <uuid>|key <uuid>  (bootstrap, ADR 0023)",
+		"  cendoryx-admin tenant create <partner-uuid> <name>",
 		"",
-		"Every command except 'list' and 'unlock' revokes the admin's live sessions.",
+		"Every command except 'list', 'unlock' and 'partner tenants' revokes the admin's live sessions.",
+		"Bootstrap (partner/tenant) needs a role that may write partner/tenant (cendoryx_migrator in",
+		"development); account recovery needs one that may write admin_user — both deliberate, ADR 0023.",
 	}, "\n"))
 	os.Exit(2)
 }

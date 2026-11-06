@@ -927,3 +927,39 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
      `CENDORYX_LICENSE_PUBLIC_KEY` (32 byte base64); server dev berjalan tanpa itu
      (dev mode terbuka, keputusan Turn 5).
 - Skor: 36,5/40 (91%) — tidak berubah; kriteria berhenti goal audit: **terpenuhi**.
+
+### Turn 37 — Verifikasi fungsional I: server/web/CLI tanpa emulator (goal re-run 40 fitur)
+- Audit: CI head `4ec644c` **success**; git bersih. Goal baru: buktikan setiap fitur **berjalan
+  sekarang** dengan jalur nyata yang di-re-run, bukan klaim ledger.
+- Bukti yang dijalankan ulang (status):
+  - **#4 CI** — run `42263913380` 5/5 job ✓.
+  - **#1 RLS** — `go test ./... -count=1` **12 paket ok** (isolasasi store termasuk di dalamnya);
+    gofmt/vet/build bersih.
+  - **#21 notify**, **#22 alert otomatis**, **#30 lisensi (tes)**, **#40 retensi (tes)** — paket
+    `notify`/`store`/`license` hijau dalam battery yang sama.
+  - **Android battery** — `testDebugUnitTest+assembleDebug+lintDebug` exit 0.
+  - **#39 i18n** — paritas **1519** EN/ID + tsc + build hijau.
+  - **#5/#38 deploy** — `docker compose --env-file <tmp> -f deploy/compose.prod.yml config -q`
+    exit 0 + `bash -n migrate.sh backup.sh` OK + runbook on-prem-upgrade ada.
+  - **#6 CLI bootstrap live** — `partner create` → partner + kunci sekali-tampil;
+    `tenant create` → tenant ter-audit; `partner tenants` → baris benar. **Pelajaran**: CLI
+    bootstrap harus jalan sebagai `cendoryx_migrator` (runbook bootstrap.md baris 9) — sebagai
+    `cendoryx_app` jawabannya `permission denied for table partner`, sesuai desain ADR 0023
+    (bootstrap berprivilese). Probe rows dibersihkan setelah bukti.
+  - **#7 partner API live** — `GET /v1/partner/tenants` Bearer kunci baru → **200** dengan
+    payload persis partner+tenant itu; kunci salah → 401; tanpa kunci → 401.
+  - **#2 auth live** — `e2e-login.cjs` **0 failures** (login, TOTP, me, reload, sign-out,
+    revoke) + `e2e-demo-gate.cjs` 0 failures.
+  - **#3 audit live** — `e2e-audit.cjs` 0 failures (aktor tercatat).
+  - **#10 commands (sisi browser)** — `e2e-commands.cjs` 0 failures (dispatch/cancel probe).
+- **Temuan + perbaikan**:
+  - **P2 (lingkungan)**: 9 perangkat probe basi dari 2026-11-03 (`mtlsdbg*`/`sig-*`/`nonce-*`/
+    `sweep-*`/`reenroll-*`/`probe-cert:*`) menempel di DB dev dan memecah asersi persis-5-baris
+    di `e2e-login.cjs` ("live rows = 10 want 5"). Purge FK-ordered → kembali **5 seed**;
+    harness kembali hijau. Bukan cacat produk.
+  - **P3 (dokumen CLI, diperbaiki)**: teks `usage` `cendoryx-admin` tidak mencantumkan
+    subcommand `retention`/`partner`/`tenant` yang sudah ada sejak Turn 6/30 — diperbaiki
+    (`cmd/admin/main.go`) + catatan role per perintah.
+- Status fitur malam ini: **#1,2,3,4,5,6,7,10(sebagian),21,22,30(tes),38,39,40(tes) = (a)
+  berjalan**; sisanya mengikuti turn berikutnya.
+- Skor: 36,5/40 (91%) — tidak berubah (verifikasi ulang, bukan baris baru).
