@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
+import id.cendoryx.agent.core.DnsReply
 import id.cendoryx.agent.core.WebFilterPlan
 import id.cendoryx.agent.store.AgentStore
 import java.io.FileInputStream
@@ -33,8 +34,12 @@ class DnsFilterVpnService : VpnService() {
         const val ACTION_STOP = "id.cendoryx.agent.DNS_FILTER_STOP"
         const val UPSTREAM_HOST = "8.8.8.8"
         const val UPSTREAM_PORT = 53
-        const val TUN_ADDRESS = "10.255.255.1"
-        private const val HEADER_BYTES = 28
+        // The device's own address on the tunnel. It must NOT be the DNS server address:
+        // a query to an address assigned to the interface is delivered locally by the
+        // kernel and never appears on the tun, so the filter would see zero queries and
+        // every lookup would simply time out (which looks like "blocking works").
+        const val TUN_ADDRESS = "10.255.255.2"
+        const val DNS_SERVER = "10.255.255.53"
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -65,8 +70,10 @@ class DnsFilterVpnService : VpnService() {
         try {
             tun = Builder()
                 .addAddress(TUN_ADDRESS, 32)
-                .addRoute(TUN_ADDRESS, 32)
-                .addDnsServer(TUN_ADDRESS)
+                // Route only the DNS server address into the tunnel: queries to it are read
+                // from the tun, everything else stays on the plant network (no full NAT).
+                .addRoute(DNS_SERVER, 32)
+                .addDnsServer(DNS_SERVER)
                 .setSession("cendoryx-web-filter")
                 .establish() ?: throw IllegalStateException("VPN establish returned null")
             store.setWebFilterActive(true)
@@ -84,15 +91,17 @@ class DnsFilterVpnService : VpnService() {
         val output = FileOutputStream(fd.fileDescriptor)
         val upstream = DatagramSocket(null) // unbound; binds lazily on the first send
         upstream.reuseAddress = true
-        protect(upstream)
+        val protectedOk = protect(upstream)
+        android.util.Log.i("CendoryxVpn", "upstream socket protected=" + protectedOk)
         val upstreamAddr = InetAddress.getByName(upstreamHost)
         val pkt = ByteArray(65535)
+        var seen = 0
         while (running.get()) {
             val n = try { input.read(pkt) } catch (e: Exception) {
                 if (!running.get()) break
                 continue
             }
-            if (n < HEADER_BYTES) continue
+            if (n < DnsReply.HEADER_BYTES) continue
             val version = (pkt[0].toInt() shr 4) and 0xF
             val ihl = (pkt[0].toInt() and 0xF) * 4
             val protocol = pkt[9].toInt() and 0xFF
@@ -101,6 +110,7 @@ class DnsFilterVpnService : VpnService() {
             val dnsLen = n - dns
             if (dnsLen < 12) continue
             val qname = QName.parse(pkt, dns, n) ?: continue
+            if (seen < 20) { seen++; android.util.Log.i("CendoryxVpn", "query " + qname) }
             if (WebFilterPlan.blocked(qname, rules.mode, rules.domains)) {
                 writeNxDomainBack(pkt, dns, output)
                 continue
@@ -113,53 +123,47 @@ class DnsFilterVpnService : VpnService() {
                 val reply = DatagramPacket(ByteArray(65535), 65535)
                 upstream.soTimeout = 5000
                 upstream.receive(reply)
+                android.util.Log.i("CendoryxVpn", "forwarded " + qname + " -> " + reply.length + " bytes from upstream")
                 writeBack(pkt, reply.data, reply.length, output)
             } catch (e: Exception) {
                 // transient DNS failure, never a silent allow
+                android.util.Log.w("CendoryxVpn", "forward " + qname + " failed: " + e.javaClass.simpleName + ": " + e.message)
             }
         }
         upstream.close()
     }
 
     private fun writeBack(request: ByteArray, answer: ByteArray, answerLen: Int, output: FileOutputStream) {
-        if (request.size < HEADER_BYTES || answerLen < 12) return
-        val reply = ByteArray(HEADER_BYTES + answerLen)
-        reply[0] = request[0]
-        reply[2] = ((HEADER_BYTES + answerLen) shr 8).toByte()
-        reply[3] = ((HEADER_BYTES + answerLen) and 0xFF).toByte()
-        reply[8] = 64.toByte()
-        reply[9] = 17.toByte()
-        System.arraycopy(request, 16, reply, 12, 4) // dst <- request src
-        System.arraycopy(request, 12, reply, 16, 4) // src <- request dst
-        reply[20] = request[22]; reply[21] = request[23]
-        reply[22] = request[20]; reply[23] = request[21]
-        val udpLen = answerLen + 8
-        reply[24] = ((udpLen) shr 8).toByte(); reply[25] = (udpLen and 0xFF).toByte()
-        System.arraycopy(answer, 0, reply, HEADER_BYTES, answerLen)
+        val reply = DnsReply.build(request, answer, answerLen) ?: return
         try {
-            output.write(reply, 0, HEADER_BYTES + answerLen)
+            output.write(reply, 0, reply.size)
             output.flush()
         } catch (e: Exception) {
         }
     }
 
     private fun writeNxDomainBack(request: ByteArray, dns: Int, output: FileOutputStream) {
-        if (request.size < dns + 12) return
-        val answer = ByteArray(12)
-        answer[0] = request[dns]; answer[1] = request[dns + 1]
-        answer[2] = (request[dns + 2].toInt() and 0x80 or 0x80).toByte()
-        answer[3] = (request[dns + 3].toInt() and 0x01 or 0x03).toByte()
-        answer[4] = request[dns + 4]; answer[5] = request[dns + 5]
-        writeBack(request, answer, 12, output)
+        val answer = DnsReply.nxDomain(request, dns) ?: return
+        writeBack(request, answer, answer.size, output)
     }
 
     /** Discover the network's real DNS server (the emulator's is 10.0.2.3, not 8.8.8.8). */
     private fun systemDns(): String {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return UPSTREAM_HOST
-        val active = cm.activeNetwork ?: return UPSTREAM_HOST
-        val props = try { cm.getLinkProperties(active) } catch (e: Exception) { null } ?: return UPSTREAM_HOST
-        val first = props.dnsServers.firstOrNull()
-        return first?.hostAddress ?: UPSTREAM_HOST
+        // Scan every network and skip tunnel interfaces: right after setAlwaysOnVpnPackage the
+        // "active" network can be momentarily null (the default is being re-evaluated) or can
+        // already be our own tun, whose DNS is 10.255.255.53 — forwarding there would loop.
+        val candidates = ArrayList<String>(4)
+        for (network in cm.allNetworks) {
+            val props = try { cm.getLinkProperties(network) } catch (e: Exception) { null } ?: continue
+            val iface = props.interfaceName.orEmpty()
+            if (iface.startsWith("tun") || iface.startsWith("ppp")) continue
+            val dns = props.dnsServers.firstOrNull()?.hostAddress ?: continue
+            if (!candidates.contains(dns)) candidates.add(dns)
+        }
+        val picked = candidates.firstOrNull() ?: UPSTREAM_HOST
+        android.util.Log.i("CendoryxVpn", "upstream DNS " + picked + " (candidates=" + candidates + ")")
+        return picked
     }
 
     private data class RuleSet(val mode: String, val domains: List<String>)
