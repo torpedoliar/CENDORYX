@@ -25,8 +25,8 @@ export const id: Shape<typeof en> = {
     },
     "title": "Pengaturan",
     "subtitle": "Identitas perusahaan, pratinjau akses, notifikasi, dan konfigurasi lisensi",
-    "localOnly": "Pratinjau lokal saja",
-    "localDetail": "Perubahan hanya ada di halaman ini sampai Anda keluar atau memuat ulang. Tidak ada layanan, perangkat, atau penerima yang dihubungi.",
+    "localOnly": "Bagian sampel di bawah",
+    "localDetail": "Semua di bawah banner ini adalah sampel: perubahan hanya ada di halaman sampai Anda keluar atau memuat ulang, dan tidak ada layanan atau perangkat yang dihubungi. Kartu server live di atas adalah pengecualian — ia tersimpan untuk tenant ini.",
     "license": {
       "title": "Lisensi (live)",
       "state": {

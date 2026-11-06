@@ -48,6 +48,12 @@ func main() {
 		os.Exit(2)
 	}
 
+	// The process-lifetime context: cancelled on SIGINT/SIGTERM. Everything that must
+	// outlive startup (the API server, the phone-home loop) hangs off this one; the
+	// short DB-open context below is a separate variable so it can never shadow it.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	opts := httpapi.Options{
 		SessionTTL: cfg.SessionTTL,
 		LoginPolicy: auth.LoginPolicy{
@@ -148,9 +154,9 @@ func main() {
 			time.Duration(cfg.AttestationStatusRefreshMinutes)*time.Minute, statusCache)
 	}
 	if cfg.AuthEnabled || cfg.DemoReadAPI {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		reader, err := store.Open(ctx, cfg.DatabaseURL)
-		cancel()
+		openCtx, openCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		reader, err := store.Open(openCtx, cfg.DatabaseURL)
+		openCancel()
 		if err != nil {
 			slog.Error("cannot open database", "error", err)
 			os.Exit(1)
@@ -272,8 +278,6 @@ func main() {
 		// address). 32 KiB keeps a hostile header block from becoming a large map key.
 		MaxHeaderBytes: 32 << 10,
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	errs := make(chan error, 1)
 	if cfg.TLSCertFile != "" {
 		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}

@@ -22,8 +22,8 @@ export const en = {
     },
     "title": "Settings",
     "subtitle": "Company identity, access preview, notifications and license configuration",
-    "localOnly": "Local preview only",
-    "localDetail": "Changes stay in this page until you leave or refresh. No service, device or recipient is contacted.",
+    "localOnly": "Sample sections below",
+    "localDetail": "Everything below this banner is a sample: edits stay in the page until you leave or refresh, and no service or device is contacted. The live server card above is the exception — it saves to this tenant.",
     "license": {
       "title": "License (live)",
       "state": {

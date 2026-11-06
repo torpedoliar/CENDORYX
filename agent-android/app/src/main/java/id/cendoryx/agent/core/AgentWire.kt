@@ -53,7 +53,8 @@ data class HeartbeatFacts(
     val policyRuleStatus: List<Map<String, Any?>> = emptyList(),
 )
 
-/** A published policy the agent fetched and retained. Rules are data only; enforcement is not implemented yet. */
+/** A published policy the agent fetched and retained. Rules are data only; the policy
+ *  applier (AndroidPolicyApplier) enforces them and reports a per-rule outcome (ADR 0041). */
 data class PublishedAgentPolicy(
     val policyId: String,
     val version: Long,
