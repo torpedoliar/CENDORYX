@@ -415,7 +415,7 @@ Blocker:
 
 ## Status akhir run (final, diperbarui Turn 16 — 2026-11-06)
 
-**Skor akhir: 31/40 (77,5%)** — dari 17,5/40 (44%) dalam 16 turn produktif. CI head terakhir
+**Skor akhir: 31,5/40 (78,75%)** — dari 17,5/40 (44%) dalam 16 turn produktif. CI head terakhir
 success; baterai penuh hijau (server 12 paket, web 1435+tsc, agent-windows, Android lint 0
 error).
 
@@ -425,10 +425,10 @@ Selesai dengan bukti ujung-ke-ujung: T1 policy 11-rule (ADR 0048) · T2 kiosk mu
 T11 Central MVP (register→telemetri→otoritas) · T14 retensi per kategori · **T16 agent
 Windows MVP** (enroll+heartbeat+command+inventory, terbukti dari host).
 
-Parsial (server/unit terbukti, bagian perangkat/permukaan lain belum): T9 file push
-(0,5 — ack E2E; **P1#2 akaranya ternyata seat-limit lisensi memblokir enroll ulang**, bukan
-bug produk — seat dikembalikan 500) · T10 lokasi/geofence (0,5+0,5 — jalur server terbukti;
-perangkat ditahan konsen lokasi emulator).
+Parsial (bagian perangkat/lingkungan tertahan): T10 lokasi/geofence (0,5+0,5 — jalur server
+terbukti; perangkat ditahan konsen lokasi emulator). T9 file push kini **selesai penuh** —
+repro bersih membongkar TIGA bug nyata (path unduh/unggah beda tenant; rute download
+ter-pin menolak /files; renameTo cache→external) dan ack E2E terbukti succeeded.
 
 Belum selesai: T12 web filter, T15 OEMConfig (butuh perangkat Zebra/Honeywell kedua),
 T16-MSI (WiX), T17 remote view; T13 (mock→live) pada dasarnya OBE — layar yang layak live
