@@ -221,6 +221,18 @@ Keputusan saat run (default konservatif, diambil tanpa menunggu):
    audit unggahan ditulis lewat `RecordAdminAudit` baru; `file_push` digerbangi
    Professional+ mengikuti editions.md.
 
+Keputusan pemilik (diambil langsung, Turn 29 — mengubah status task dari terblokir):
+
+6. **Baris 7 (partner → tenant)**: **bangun role partner** — surface HTTP auth partner
+   (API key) + `GET /v1/partner/tenants` + UI minimal; bukan cuma CLI.
+7. **Baris 23 (OEMConfig)** + **T15**: **izin eksplisit menyentuh TC22** dengan protokol
+   restore di `finally` dan verifikasi `adb devices` sesudahnya (§4.1).
+8. **Baris 24 (StageNow)**: lanjut; StageNow tetap ½ sampai staging manual pemilik.
+9. **Baris 27 (remote view)**: jalur **MX Zebra** (bergantung pada baris 23 OEMConfig).
+10. **Baris 33 (billing)**: **hold** — catat di progress global, tidak dikerjakan run ini
+    (butuh akun payment + keputusan harga).
+11. **Baris 36 (MSI)**: lanjut — instal .NET SDK + WiX, bungkus `agent-windows`.
+
 Blocker:
 - **ci.yml** (`agent-windows` job + `e2e-kiosk-publish` di `web-e2e`): perubahan siap tapi
   push ditolak GitHub karena token tidak punya scope `workflow` ("refusing to allow an OAuth
