@@ -56,12 +56,12 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 33 | Billing / portal pelanggan | 0 | 0 | — | di luar run (butuh akun payment) |
 | 34 | Agent Windows: enroll + heartbeat | 0 | 1 | T16 | enroll+heartbeat+OS facts E2E dari host (c5c5ce4) |
 | 35 | Agent Windows: command + inventaris | 0 | 1 | T16 | lock/reboot/message + OS inventory; message ack E2E (c5c5ce4) |
-| 36 | Installer MSI Windows | 0 | 0 | T16 | |
+| 36 | Installer MSI Windows | 0 | 1 | T16 | WiX 4 agent.wxs → cendoryx-agent.msi valid (0d007b9) |
 | 37 | Layar dashboard tersisa live (settings, release channel, kiosk builder, chart report) | 0,5 | 1 | T13 | kiosk→policy, chart fleet, settings API semua live + e2e browser (d215db7, f8424cd, a222e32) |
 | 38 | Installer/upgrade on-prem | 0,5 | 1 | T14 | `docker compose config` valid + migrate.sh idempoten + runbook upgrade + backup (Turn 26) |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 1 | T14 | kustodi 5thn (job terpisah) + event/notif 90h + audit 7thn (dok terdokumentasi) (bfa23aa) |
-| | **Total** | **17,5 (44%)** | **35 (88%)** | | per Turn 30 |
+| | **Total** | **17,5 (44%)** | **36 (90%)** | | per Turn 31 |
 
 ## 2. Urutan task
 
@@ -200,7 +200,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T13 | **selesai** | `d215db7`, `f8424cd`, `a222e32` | kiosk builder→policy, chart fleet live, Settings API (migrasi 0033); e2e browser 10/10 — Turn 24/25 |
 | T14 | **selesai (retensi)** | `bfa23aa` | jendela per kategori + CLI pemangkasan; installer/upgrade sudah ada (ADR 0027) — lihat Turn 14 |
 | T15 | **terblokir (perangkat kedua)** | | butuh perangkat Zebra/Honeywell kedua; belum dimulai |
-| T16 | **selesai (intinya); MSI terblokir WiX** | `c5c5ce4` | enroll+heartbeat+command+inventory; MSI (baris 36) menyusul — lihat Turn 16 |
+| T16 | **selesai** | `c5c5ce4`, `0d007b9` | enroll+heartbeat+command+inventory + MSI (WiX 4) — Turn 16/31 |
 | T17 | **terblokir (konsen MediaProjection)** | | remote view WebRTC; belum dimulai |
 
 Keputusan saat run (default konservatif, diambil tanpa menunggu):
@@ -756,3 +756,17 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
   benar); live curl: kunci Demo Partner → 200 partner + 2 tenant, kunci salah → 401. Baterai
   Go (vet + test penuh) dan web (i18n 1498 + tsc + build) hijau.
 - Skor: 34,5 (86%) → **35/40 (88%)** — baris 7 naik 0,5 → 1.
+
+### Turn 31 — Baris 36 selesai: MSI agent Windows terbangun (WiX 4)
+- Keputusan pemilik #11 dijalankan: MSI dilanjutkan (instal toolchain + bungkus agent).
+- Lingkungan: .NET SDK 8.0.427 dipasang ke dir user-local (`cendoryx-tools/dotnet`) — tanpa
+  pencabutan admin; tool global WiX dipasang di versi **4.0.5** (v5+ minta EULA maintenance
+  fee berbayar → default konservatif pin ke v4); v7 sempat tertolak EULA lalu diganti.
+- Perbaikan (`0d007b9`): `agent-windows/installer/agent.wxs` (WiX v4) membungkus
+  `cendoryx-agent-windows.exe` (Go) menjadi MSI per-machine di `Program Files\Cendoryx Agent`,
+  dengan `MajorUpgrade` + README langkah build/install/upgrade yang reproduktif. `.msi`
+  di-gitignore (artefak; sumber kebenaran = `agent.wxs`).
+- Bukti: `cendoryx-agent.msi` terbangun 4,6 MB dengan tanda tangan OLE/MSI valid
+  (`Composite Document File V2 … MSI Installer … WiX Toolset (4.0.5.0)`).
+- Skor: 35 (88%) → **36/40 (90%)** — baris 36 naik 0 → 1. **Kriteria §6 #1 kini terpenuhi**
+  (skor ≥ 36 dengan bukti), selain #2 yang sudah terpenuhi sejak Turn 27.
