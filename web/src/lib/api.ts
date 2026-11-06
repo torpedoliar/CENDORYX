@@ -593,6 +593,24 @@ export async function fetchDeviceApps(base: string, id: string, opts: ApiRequest
   return (await res.json()) as ApiDeviceApps
 }
 
+export type ApiDeviceLocation = {
+  lat: number
+  lng: number
+  accuracy_m?: number
+  occurred_at: string
+}
+
+/** The device's recorded fixes, newest first (T10). */
+export async function fetchDeviceLocations(base: string, id: string, opts: ApiRequestOptions = {}): Promise<ApiDeviceLocation[]> {
+  const res = await fetch(base + "/v1/devices/" + encodeURIComponent(id) + "/locations?page_size=200", {
+    signal: opts.signal, credentials: opts.credentials ?? "omit", headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as { device_id: string; locations: ApiDeviceLocation[] }
+  if (!Array.isArray(body.locations)) throw new Error("Malformed response")
+  return body.locations
+}
+
 export type ApiCommandSummary = {
   queued: number; sent: number; acknowledged: number; succeeded: number; failed: number; cancelled: number; expired: number; total: number
 }

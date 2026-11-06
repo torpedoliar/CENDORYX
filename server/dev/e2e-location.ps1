@@ -123,6 +123,18 @@ try {
       if ((Psql "SELECT count(*) FROM alert WHERE device_id='$deviceId' AND type='device.geofence' AND status='open'").Trim() -ne '0') { $alerted = $true; break }
     }
     Check 'geofence alert raised outside' $alerted True
+    # Read side (Turn 35): the new dashboard endpoint must mirror the fixes the device
+    # uploaded, with the session cookie of a logged-in admin and 401 without one.
+    $totp = (& "$serverRoot\totp.exe" -secret $totpSecret).Trim()
+    $loginBody = @{email=$admin;password=$password;totp_code=$totp} | ConvertTo-Json -Compress
+    $login = Invoke-WebRequest "$base/v1/auth/login" -Method Post -ContentType 'application/json' -Body $loginBody -SessionVariable adminSession -SkipHttpErrorCheck
+    Check 'admin login for read endpoint' $login.StatusCode 200
+    $read = Invoke-WebRequest "$base/v1/devices/$deviceId/locations" -WebSession $adminSession -SkipHttpErrorCheck
+    Check 'locations read endpoint' $read.StatusCode 200
+    $fixes = ($read.Content | ConvertFrom-Json).locations
+    Check 'endpoint mirrors uploaded fixes' (($fixes | Measure-Object).Count -gt 0) True
+    $anon = Invoke-WebRequest "$base/v1/devices/$deviceId/locations" -SkipHttpErrorCheck
+    Check 'locations endpoint anonymous 401' $anon.StatusCode 401
     Write-Output ('agent logs:'); & $adb -s $Serial logcat -d -s CendoryxSync:I AndroidRuntime:E '*:S' | Select-Object -Last 10
   }
 } finally {

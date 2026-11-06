@@ -111,3 +111,19 @@ type CredentialSummaryReader interface {
 type DeviceDetailReader interface {
 	GetDevice(ctx context.Context, tenantID, deviceID string) (Device, error)
 }
+
+// DeviceLocationReader is an optional extension for a device's recorded location fixes
+// (T10). Optional for the same reason: the dashboard degrades to no location tab when the
+// store cannot read them.
+type DeviceLocationReader interface {
+	ListDeviceLocations(ctx context.Context, tenantID, deviceID string, limit int) ([]DeviceLocation, error)
+}
+
+// DeviceLocation is one recorded fix. Lat/Lng are the validated payload of a `location`
+// device_event; accuracy is present only when the device reported it.
+type DeviceLocation struct {
+	Lat        float64   `json:"lat"`
+	Lng        float64   `json:"lng"`
+	AccuracyM  *float64  `json:"accuracy_m,omitempty"`
+	OccurredAt time.Time `json:"occurred_at"`
+}

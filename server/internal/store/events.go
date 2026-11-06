@@ -578,3 +578,44 @@ func (p *PG) CountApps(ctx context.Context, tenantID, deviceID string) (int, err
 	}
 	return n, nil
 }
+
+// ListDeviceLocations returns a device's recorded fixes, newest first, bounded by limit
+// (T10). Location events are append-only device_event rows; the dashboard mirrors the
+// tail, so there is no pagination — a device reports a handful of fixes per sync pass.
+// An unknown or foreign-tenant device yields an empty list, exactly like ListApps: RLS
+// already hides rows it should not see.
+func (p *PG) ListDeviceLocations(ctx context.Context, tenantID, deviceID string, limit int) ([]DeviceLocation, error) {
+	if !ids.IsUUID(deviceID) {
+		return nil, ErrDeviceNotFound
+	}
+	if limit < 1 || limit > 500 {
+		limit = 200
+	}
+	out := make([]DeviceLocation, 0, 16)
+	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT (payload->>'lat')::float8, (payload->>'lng')::float8,
+		       (payload->>'accuracy_m')::float8, occurred_at
+		  FROM device_event
+		 WHERE device_id = $1 AND kind = 'location'
+		 ORDER BY occurred_at DESC, sequence DESC
+		 LIMIT $2`, ids.Normalize(deviceID), limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var loc DeviceLocation
+			var accuracy *float64
+			if err := rows.Scan(&loc.Lat, &loc.Lng, &accuracy, &loc.OccurredAt); err != nil {
+				return err
+			}
+			loc.AccuracyM = accuracy
+			out = append(out, loc)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}

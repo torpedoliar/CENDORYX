@@ -852,3 +852,34 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
   `tsc --noEmit` + `pnpm build` hijau. Server Go dan Android tidak tersentuh turn ini.
 - Skor: 36,5/40 (91%) — tidak berubah (baris 18 sudah 1 sejak Turn 22; turn ini menutup
   permukaan UI-nya, bukan baris baru).
+
+### Turn 35 — Riwayat lokasi tampil di dashboard (sisi baca T10 yang hilang)
+- Audit: lanjutan temuan Turn 34 no. 2 — event `location` + geofence sudah live (rows 25/26)
+  tapi tidak ada endpoint baca untuk dashboard dan tidak ada permukaan UI (DoD T10: "peta
+  riwayat di detail perangkat"). CI push Turn 34 (`65b4ff6`) **success**.
+- Perbaikan:
+  - **Server**: `GET /v1/devices/{id}/locations?page_size=N` (1–500, default 200) —
+    `DeviceLocationReader` opsional (pola yang sama dengan `DeviceDetailReader`), di-gate
+    `devices.read`, tenant-scoped RLS via sesi; daftar fix newest-first
+    `{lat, lng, accuracy_m?, occurred_at}` dari `device_event kind='location'`; non-UUID →
+    404, perangkat tenant lain → daftar kosong (RLS), anonim → 401.
+  - **Web**: `fetchDeviceLocations` + kartu **Riwayat lokasi (live)** di detail perangkat
+    (`LiveLocationPanel.tsx`): daftar fix (waktu + lat/lng mono + akurasi), badge "Terbaru",
+    dan plot jejak SVG tanpa skala (tanpa basemap — jujur tentang apa yang server punya;
+    keputusan konservatif: basemap offline penuh = pekerjaan terpisah), empty state yang
+    menjelaskan bahwa pengumpulan opt-in per policy. Mode demo tidak mengambil apa pun.
+  - **Harness**: `e2e-location.ps1` diperluas 4 cek — login admin, `GET .../locations` 200
+    dengan fix nyata dari emulator, 401 tanpa sesi.
+  - Lingkungan: API dev :18778 di-restart dari kode terkini (`go run`,
+    `CENDORYX_LISTEN_ADDR=0.0.0.0:18778 CENDORYX_AUTH_ENABLED=1 CENDORYX_ALLOWED_ORIGINS=
+    http://localhost:5173 CENDORYX_APK_DIR=...`). Catatan: `license-dev.key` adalah kunci
+    privat penerbit CLI (64 byte) — bukan nilai `CENDORYX_LICENSE_PUBLIC_KEY` (32 byte
+    base64); server dev berjalan tanpa itu sesuai keputusan "tanpa lisensi = dev mode".
+- Bukti: PG `TestListDeviceLocations` (urutan newest-first, akurasi round-trip, limit
+  menjaga yang terbaru, non-UUID 404, tenant asing kosong) + 2 tes HTTP (mirror payload,
+  gate role/anonim) hijau; `go test ./...` **12 paket ok**; emulator **15/15 ok, 0
+  failures** — termasuk fix nyata yang diunggah agent terbaca balik lewat endpoint baru;
+  TC22 `25315524700876` tetap terlihat di `adb devices` (tidak disentuh). Web: i18n
+  paritas **1519**, `tsc` + `pnpm build` hijau.
+- Skor: 36,5/40 (91%) — tidak berubah (rows 25/26 sudah 1 dengan bukti harness; turn ini
+  menutup sisi baca DoD T10 yang tertinggal, bukan baris baru).

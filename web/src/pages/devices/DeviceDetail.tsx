@@ -18,6 +18,7 @@ import { fetchDevice, resolveApiBase, type ApiDeviceDetail } from '../../lib/api
 import { fetchDeviceApps, type ApiDeviceApps } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
 import { LiveCommandsPanel } from './LiveCommandsPanel'
+import { LiveLocationPanel } from './LiveLocationPanel'
 import { CommandSummary } from './CommandSummary'
 
 type Tab = 'overview' | 'apps' | 'policy' | 'custody' | 'commands' | 'danger'
@@ -236,6 +237,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
               </li>
             ))}
           </ul>}
+        {d && base && <LiveLocationPanel base={base} deviceId={deviceId} credentials={credentials} />}
       </div>
       {base && <CommandSummary base={base} refreshKey={summaryRevision} />}
       {base
