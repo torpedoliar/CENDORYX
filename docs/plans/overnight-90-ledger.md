@@ -38,7 +38,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 15 | Inventaris aplikasi terpasang | 0,5 | 1 | T3 | store 0020 + agent + handleListDeviceApps + AppsTab list UI; harness "application inventory reported" (koreksi audit) |
 | 16 | App catalog + silent install | 1 | 1 | — | |
 | 17 | Update/uninstall app + kanal Pilot/Stable | 0 | 1 | T7 | migrasi 0029 + P0 constraint; uninstall E2E; install terbukti via lastUpdateTime (5d4b34d) |
-| 18 | Web filter (VpnService DNS) | 0 | 0 | T12 | |
+| 18 | Web filter (VpnService DNS) | 0 | 1 | T12 | harness `e2e-web-filter.ps1` 12/12: blokir NXDOMAIN + forward domain diizinkan (247382f) |
 | 19 | Shift Mode + custody | 1 | 1 | — | ledger custody |
 | 20 | Laporan pemakaian + CSV | 1 | 1 | — | |
 | 21 | Alert Email + Telegram | 1 | 1 | — | |
@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 1 | T14 | kustodi 5thn (job terpisah) + event/notif 90h + audit 7thn (dok terdokumentasi) (bfa23aa) |
-| | **Total** | **17,5 (44%)** | **32 (80%)** | | |
+| | **Total** | **17,5 (44%)** | **33 (83%)** | | |
 
 ## 2. Urutan task
 
@@ -196,7 +196,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T9 | **selesai** | `3064e8e` | TIGA bug nyata ditemukan+m diperbaiki via repro bersih; ack E2E terbukti — Turn 9/17 |
 | T10 | **terblokir (parsial)** | `dd57037` | pipeline lengkap + tes PG; bukti geo fix ditahan konsen lokasi emulator — lihat Turn 10 |
 | T11 | **selesai** | `0da9614` | Central MVP: registry+telemetri+otoritas lisensi; lihat Turn 11 |
-| T12 | **selesai (kode); E2E forward tertunda env** | `5d5da4d`, `f7f779e` | VpnService DNS: establish+blokir(NXDOMAIN)+forward; bug forward offset/length diperbaiki; lihat Turn 20–21 |
+| T12 | **selesai** | `247382f` | VpnService DNS terbukti E2E: blokir NXDOMAIN + forward domain diizinkan; 3 bug transport diperbaiki + JVM tests — Turn 22 |
 | T13 | **OBE (sisa mock terikat backend belum ada)** | | layar layak-live sudah live; sisanya mock karena benar |
 | T14 | **selesai (retensi)** | `bfa23aa` | jendela per kategori + CLI pemangkasan; installer/upgrade sudah ada (ADR 0027) — lihat Turn 14 |
 | T15 | **terblokir (perangkat kedua)** | | butuh perangkat Zebra/Honeywell kedua; belum dimulai |
@@ -528,3 +528,32 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
   `adb` menggantung (environment melemah, §4 aturan 9: catat blocker, jangan bakar malam).
   Row 18 tetap 0 sampai forward-path dibuktikan ulang di emulator yang pulih.
 - Skor: 32/40 (80%) — tidak berubah (kolom 18 butuh bukti E2E, belum bisa diambil malam ini).
+
+### Turn 22 — T12 web filter: E2E hijau, tiga bug transport nyata ditutup
+- Audit: emulator-5554 (Pixel_9_Pro_XL) menggantung, tapi emulator-5556 (Pixel_8_Pro)
+  hidup; dipakai sebagai perangkat bukti. Ditemukan device row basi dari run lama
+  (device_key `sn-3101…` untuk serial `EMULATOR36X4X10X0`) yang menolak enrollment
+  ("serial already in use") — dipurge FK-ordered.
+- Temuan P0 (semuanya terbukti di perangkat, bukan teori):
+  1. **Checksum IPv4 header dibiarkan 0** di setiap reply yang ditulis ke tun. Kernel
+     memvalidasinya saat ingress, jadi balasan (forward maupun NXDOMAIN sintetis)
+     di-drop diam-diam → semua lookup timeout. Ini juga membatalkan "bukti blokir"
+     Turn 20/21: yang terlihat sebagai blokir sebenarnya DNS mati total.
+  2. **Alamat DNS server = alamat interface tun** (10.255.255.1) sehingga kernel
+     mengirim query secara lokal dan VpnService tidak pernah menerima paket.
+     Dipisah: klien `10.255.255.2`, server `10.255.255.53` (hanya server yang
+     di-route ke tunnel; tidak ada NAT penuh).
+  3. **`systemDns()` membaca activeNetwork** yang bisa null / sudah menunjuk tun
+     tepat setelah `setAlwaysOnVpnPackage`. Sekarang memindai semua network non-tun
+     dan memilih resolver nyata (emulator: 10.0.2.3).
+- Perbaikan + tes: builder paket dipindah ke `core/DnsReply.kt` (pure) dengan
+  `DnsReplyTest` (checksum, swap IP/port, panjang, NXDOMAIN, tolak sampah);
+  harness baru `server/dev/e2e-web-filter.ps1` (12 check) — anonim, reversible,
+  memulihkan credential/policy/group di `finally` (`247382f`).
+- Bukti: `e2e-web-filter.ps1 -Serial emulator-5556` → 12/12 ok, 0 failures
+  (baseline resolves → policy applied → always-on VPN = agent → VPN up →
+  `example.com` berhenti resolve → `www.google.com` tetap resolve). Logcat:
+  `forwarded www.google.com -> 112 bytes from upstream`; `example.com` tidak
+  pernah muncul sebagai forwarded (NXDOMAIN disintesis).
+- Baterai Android: `testDebugUnitTest` + `assembleDebug` + `lintDebug` hijau.
+- Skor: 32/40 (80%) → **33/40 (83%)** — baris 18 naik 0 → 1 dengan bukti E2E.
