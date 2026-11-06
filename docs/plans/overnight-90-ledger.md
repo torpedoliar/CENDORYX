@@ -487,3 +487,17 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
 - Sedang: **aktivasi online tarik-otomatis** (distribusi server memanggil Central) + **auto
   phone-home** — menuntaskan T11 secara utuh.
 - Besar: web filter (T12) atau Windows MSI (WiX) atau perangkat kedua untuk OEMConfig.
+
+### Turn 19 — T12 web filter: inti keputusan selesai, transport VPN tersisa
+- Audit (dari Turn 18): tiga gap T5/T7/T11 ditutup (`84c5917`): tombol uninstall di
+  dashboard, gating edisi Shift Mode, phone-home Central (client + worker + config +
+  store.InstallationTelemetry, tes unit).
+- T12 **inti selesai** (`0940fcf`): rule `web_filter {mode: off|blocklist|allowlist,
+  domains:[]}` di policyrules (validator domain tanp wildcard/scheme/port + tes); agent
+  `WebFilterRule` + `WebFilterPlan.blocked` (exact + subdomain batas-label; allowlist
+  fail-closed, JVM-tested); applier jujur melaporkan `failed` "VPN service not running"
+  sampai VpnService benar-benar menyaring DNS dan menyalakan `webFilterActive`.
+- Batas jujur: separuh besar T12 (transport VpnService intercept-DNS) **belum** — masih
+  proyek Android yang signifikan dan berisiko; skor row 18 karenanya tetap 0.
+- Lingkungan: WiX tidak terpasang (T16-MSI terblokir toolchain); dotnet ada.
+- Skor: 32/40 (80%) — tidak berubah (web filter belum punya bukti ujung-ke-ujung).
