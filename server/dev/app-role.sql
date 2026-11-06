@@ -141,4 +141,8 @@ GRANT INSERT (tenant_id, offline_threshold_minutes, alert_email_to, alert_telegr
     ON public.tenant_settings TO cendoryx_app;
 GRANT UPDATE (offline_threshold_minutes, alert_email_to, alert_telegram_chat_id, updated_by, updated_at)
     ON public.tenant_settings TO cendoryx_app;
+-- Partner access keys (migration 0034): the runtime verifies a bearer by hash and reads the
+-- partner row + its tenants under the app.partner_id GUC. No INSERT/UPDATE/DELETE — keys are
+-- minted and revoked only by the privileged CLI (cendoryx-admin), never the HTTP surface.
+GRANT SELECT ON public.partner_key TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;

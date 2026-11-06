@@ -1,5 +1,17 @@
 export const en = {
-  "settings": {
+  "settings": {"partner": {
+    "title": "Partner tenants",
+    "subtitle": "Read the tenants provisioned under your partner account",
+    "needsApi": "This page needs a running API. Open the dashboard with ?api=<your API URL>.",
+    "key": "Access key",
+    "keyHint": "Minted by cendoryx-admin partner create. Kept in memory only — never written to storage.",
+    "fetch": "List tenants",
+    "badKey": "The access key was not accepted.",
+    "loadError": "Could not reach the partner API.",
+    "partner": "Partner",
+    "empty": "No tenants are provisioned under this partner yet."
+  },
+
     "live": {
       "title": "Server settings (live)",
       "hint": "Saved to this tenant on the server: how long silence counts as offline, and where alerts are delivered. The SMTP and Telegram transport credentials stay deployment configuration.",

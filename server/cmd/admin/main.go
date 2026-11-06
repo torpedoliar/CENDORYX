@@ -62,6 +62,8 @@ func main() {
 			partnerCreate(ctx, db, os.Args[3:])
 		case "tenants":
 			partnerTenants(ctx, db, os.Args[3:])
+		case "key":
+			partnerKey(ctx, db, os.Args[3:])
 		default:
 			usage()
 		}

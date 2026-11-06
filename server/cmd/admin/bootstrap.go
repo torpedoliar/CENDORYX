@@ -5,6 +5,7 @@ package main
 // admin recovery path (ADR 0023) — and are deliberately absent from the HTTP surface.
 //
 //	cendoryx-admin partner create <name>
+//	cendoryx-admin partner key <partner-uuid>
 //	cendoryx-admin tenant create <partner-uuid> <name>
 //	cendoryx-admin partner tenants <partner-uuid>
 
@@ -41,7 +42,27 @@ func partnerCreate(ctx context.Context, db *store.PG, args []string) {
 	if err != nil {
 		log.Fatalf("create partner: %v", err)
 	}
+	key, err := db.MintPartnerKey(ctx, p.ID, nowUTC())
+	if err != nil {
+		log.Fatalf("mint partner key: %v", err)
+	}
 	fmt.Printf("partner created: %s  %s\n", p.ID, p.Name)
+	fmt.Printf("partner access key (shown once): %s\n", key)
+}
+
+// partnerKey mints a fresh access key for an existing partner (rotation) and prints it once.
+func partnerKey(ctx context.Context, db *store.PG, args []string) {
+	fs := flag.NewFlagSet("partner key", flag.ExitOnError)
+	_ = fs.Parse(args)
+	rest := fs.Args()
+	if len(rest) != 1 {
+		usage()
+	}
+	key, err := db.MintPartnerKey(ctx, rest[0], nowUTC())
+	if err != nil {
+		log.Fatalf("mint partner key: %v", err)
+	}
+	fmt.Printf("partner access key (shown once): %s\n", key)
 }
 
 func tenantCreate(ctx context.Context, db *store.PG, args []string) {

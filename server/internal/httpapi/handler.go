@@ -72,6 +72,9 @@ type Options struct {
 	// Settings is the per-tenant operational row (T13): the offline threshold and the
 	// alert destinations. Mounted only with Auth; writes need settings.write.
 	Settings store.SettingsStore
+	// Partners backs the read-only partner surface (row 7): a bearer-key-authenticated
+	// parent listing the tenants it provisions. Mounted whenever set.
+	Partners store.PartnerStore
 	// Agent backs the heartbeat and command-delivery endpoints the enrolled agent calls.
 	Agent store.AgentStore
 	// AgentPolicy backs the agent's read-only policy fetch; Expiry backs the command-status
@@ -246,6 +249,7 @@ func New(opts Options) http.Handler {
 		registerPolicyRoutes,
 		registerEnrollmentRoutes,
 		registerSettingsRoutes,
+		registerPartnerRoutes,
 	} {
 		register(mux, opts)
 	}
@@ -495,7 +499,7 @@ func withCORS(next http.Handler, opts Options) http.Handler {
 		if credentials {
 			h.Set("Access-Control-Allow-Credentials", "true")
 			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
-			h.Set("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key")
+			h.Set("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key, Authorization")
 		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

@@ -2,7 +2,19 @@ import type { en } from './en'
 
 type Shape<T> = { [K in keyof T]: T[K] extends string ? string : Shape<T[K]> }
 export const id: Shape<typeof en> = {
-  "settings": {
+  "settings": {"partner": {
+    "title": "Tenant partner",
+    "subtitle": "Baca tenant yang di-provisioning di bawah akun partner Anda",
+    "needsApi": "Halaman ini butuh API yang berjalan. Buka dashboard dengan ?api=<URL API Anda>.",
+    "key": "Access key",
+    "keyHint": "Diterbitkan oleh cendoryx-admin partner create. Disimpan di memori saja — tidak pernah ditulis ke storage.",
+    "fetch": "Daftar tenant",
+    "badKey": "Access key tidak diterima.",
+    "loadError": "Tidak dapat menghubungi API partner.",
+    "partner": "Partner",
+    "empty": "Belum ada tenant yang di-provisioning di bawah partner ini."
+  },
+
     "live": {
       "title": "Pengaturan server (live)",
       "hint": "Tersimpan per tenant di server: berapa lama diam dianggap offline, dan ke mana alert dikirim. Kredensial transport SMTP dan Telegram tetap konfigurasi deployment.",

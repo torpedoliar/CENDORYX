@@ -905,3 +905,24 @@ export async function saveSettings(
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiSettings
 }
+
+/* ── Partner surface (row 7): the cross-tenant parent listing its tenants ────────────── */
+
+export type ApiPartnerTenants = {
+  partner: { id: string; name: string }
+  tenants: { id: string; name: string }[]
+}
+
+export async function fetchPartnerTenants(
+  base: string,
+  key: string,
+  signal?: AbortSignal,
+): Promise<ApiPartnerTenants> {
+  const res = await fetchWithDeadlineInit(base + "/v1/partner/tenants", {
+    method: "GET",
+    headers: { Accept: "application/json", Authorization: "Bearer " + key.trim() },
+    signal,
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiPartnerTenants
+}
