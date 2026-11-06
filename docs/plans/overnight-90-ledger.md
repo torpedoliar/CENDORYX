@@ -27,7 +27,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 4 | CI (5 job) | 1 | 1 | — | ci.yml |
 | 5 | Deploy compose produksi + backup | 1 | 1 | — | deploy/ |
 | 6 | CLI bootstrap tenant/partner | 0 | 1 | T6 | runbook bootstrap.md; CLI E2E + PG test (889988f) |
-| 7 | Hierarki Partner → Tenant (API + UI minimal) | 0 | 0.5 | T6 | CLI daftar tenant; surface HTTP partner menunggu auth partner (Fase 6) |
+| 7 | Hierarki Partner → Tenant (API + UI minimal) | 0 | 1 | T6 | auth key bearer + GET /v1/partner/tenants + UI #/partner; e2e live 200/401 (63fad53) |
 | 8 | Enrollment DO + attestation + mTLS | 1 | 1 | — | TC22 22 check |
 | 9 | Heartbeat + status online | 1 | 1 | — | |
 | 10 | Command lock/reboot/wipe/message | 1 | 1 | — | emulator 35 + wipe 11 |
@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 1 | T14 | `docker compose config` valid + migrate.sh idempoten + runbook upgrade + backup (Turn 26) |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 1 | T14 | kustodi 5thn (job terpisah) + event/notif 90h + audit 7thn (dok terdokumentasi) (bfa23aa) |
-| | **Total** | **17,5 (44%)** | **34,5 (86%)** | | dihitung ulang di Turn 27 (baris-baris = 34,5, bukan 36) |
+| | **Total** | **17,5 (44%)** | **35 (88%)** | | per Turn 30 |
 
 ## 2. Urutan task
 
@@ -739,3 +739,20 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
   tanpa scope `workflow`; patch sudah disimpan (lihat §7 Blocker). Begitu scope ada, patch
   tinggal di-apply + push — tidak ada kerja kode tersisa.
 - Skor: 34,5/40 (86%) — tidak berubah (ini menutup celah proses, bukan baris baru).
+
+### Turn 30 — Baris 7 selesai: role partner (key bearer + daftar tenant + UI)
+- Keputusan pemilik dijalankan: bangun role partner (keputusan #6 di §7).
+- Perbaikan (`63fad53`):
+  - **Migrasi 0034** `partner_key` (SHA-256 kunci 256-bit, tidak pernah mentah) + policy RLS
+    `partner_self_view`/`partner_tenant_list` di atas GUC baru `app.partner_id`: partner yang
+    terautentikasi hanya melihat barisnya sendiri dan tenant yang ia provisioning.
+  - `GET /v1/partner/tenants` (Authorization: Bearer; di-rate-limit seperti enrollment; setiap
+    kunci salah menjawab 401 identik). CORS menambah header `Authorization` untuk halaman partner.
+  - CLI: `partner create` mencetak kunci sekali; `partner key <uuid>` untuk rotasi. Kunci
+    hanya di-mint lewat CLI (migrator), tidak pernah HTTP.
+  - Web: halaman mandiri `#/partner` (kunci di memori saja) + kunci EN/ID.
+- Bukti: tes store (resolve kunci, kunci salah/salah-bentuk seragam unknown, revoked mati,
+  partner A tidak melihat tenant B), tes HTTP (401 tanpa kunci, 401 kunci salah, 200 bentuk
+  benar); live curl: kunci Demo Partner → 200 partner + 2 tenant, kunci salah → 401. Baterai
+  Go (vet + test penuh) dan web (i18n 1498 + tsc + build) hijau.
+- Skor: 34,5 (86%) → **35/40 (88%)** — baris 7 naik 0,5 → 1.
