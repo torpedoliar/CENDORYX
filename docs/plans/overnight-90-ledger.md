@@ -35,7 +35,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 12 | Kiosk single-app | 1 | 1 | — | TC22 LOCKED/NONE |
 | 13 | Kiosk multi-app + launcher | 0 | 1 | T2 | ADR 0049; harness fase kiosk hijau (55957cb) |
 | 14 | Inventaris perangkat lengkap | 0,5 | 1 | T3 | migrasi 0026; harness check `heartbeat hardware facts land` (094372b) |
-| 15 | Inventaris aplikasi terpasang | 0,5 | 0,5 | T3 | migrasi 0020 |
+| 15 | Inventaris aplikasi terpasang | 0,5 | 1 | T3 | store 0020 + agent + handleListDeviceApps + AppsTab list UI; harness "application inventory reported" (koreksi audit) |
 | 16 | App catalog + silent install | 1 | 1 | — | |
 | 17 | Update/uninstall app + kanal Pilot/Stable | 0 | 1 | T7 | migrasi 0029 + P0 constraint; uninstall E2E; install terbukti via lastUpdateTime (5d4b34d) |
 | 18 | Web filter (VpnService DNS) | 0 | 0 | T12 | |
@@ -61,7 +61,7 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 38 | Installer/upgrade on-prem | 0,5 | 0,5 | T14 | compose + migrate.sh |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
 | 40 | Retensi per kategori | 0,5 | 1 | T14 | kustodi 5thn (job terpisah) + event/notif 90h + audit 7thn (dok terdokumentasi) (bfa23aa) |
-| | **Total** | **17,5 (44%)** | **31,5 (78,75%)** | | |
+| | **Total** | **17,5 (44%)** | **32 (80%)** | | |
 
 ## 2. Urutan task
 
@@ -453,3 +453,37 @@ kiosk-builder visual) atau sengaja lokal (Settings).
   3. `renameTo` cache→external-files gagal di device ini → `copyTo`+delete yang portabel.
 - Bukti: command `push_file` **succeeded** dan byte-file persis mendarat di perangkat.
 - Skor: 31 → **31,5/40 (78,75%)** (baris 28 → 1).
+
+### Turn 18 — Verifikasi & audit (permintaan pemilik)
+Audit independen terhadap klaim ledger vs kode aktual, baterai penuh hijau, CI `42157706347`
+success 5/5.
+
+**Koreksi skor (audit menemukan fitur yang selesai tapi salah nilai):**
+- **Baris 15 (inventaris aplikasi) → 1.** Jalur lengkap ada dan terverifikasi: store 0020 +
+  agent `reportInventory` + `handleListDeviceApps` (routes.go:79) + `fetchDeviceApps` +
+  tab **Apps** di DeviceDetail merender daftar (package + version + badge system, bisa
+  collapse) + harness TC22 `application inventory reported = True`. Skor: 31,5 → **32/40 (80%)**.
+
+**Fiturnya-belum-diimplementasikan (gap nyata, bukan skor):**
+1. **Tombol uninstall di dashboard tidak ada.** `uninstall_app` sudah jalan server+agent+ack
+   (T7), tapi tidak ada tombol di UI untuk dispatch-nya — satu-satunya dispatch UI yang ada
+   adalah `install_app` (LiveAppsPanel). Admin tidak bisa uninstall dari dashboard.
+2. **Gating edisi tidak lengkap (T5).** Mekanisme `HasFeature` teruji dan terpasang hanya di
+   `app_catalog` + `file_push`; Shift Mode, geofence, remote view **belum** digerbangi
+   (ditunda demi pricing). Row 30 "gating edisi" karenanya parsial secara fungsional.
+3. **Aktivasi online Central = penerbitan online + aktivasi manual.** Central menandatangani
+   dan menerbitkan lisensi via HTTP, tapi server distribusi masih mengaktifkan lewat CLI
+   (bukan tarik otomatis). Row 31 menangkap "online" hanya pada sisi penerbitan.
+4. **Central phone-home otomatis belum ada** (row 32 memang 0,5) — telemetri hanya per-panggilan.
+5. **Policy schema belum punya `web_filter` dan `wifi`** — defer ke T12; `location` sudah masuk (T10).
+
+**Sisa yang sengaja dikecualikan (jujur):** web filter (18), OEMConfig (23/24, butuh
+perangkat kedua), remote view (27, konsen MediaProjection), MSI (36, WiX), T13 mock→live (37
+tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar run).
+
+**Rekomendasi lanjutan (lampir pemilik):**
+- Cepat+berdampak: **tombol uninstall** di UI (~30m) + **gating edisi** untuk Shift
+  Mode/geofence (beberapa baris, menunggu keputusan pricing).
+- Sedang: **aktivasi online tarik-otomatis** (distribusi server memanggil Central) + **auto
+  phone-home** — menuntaskan T11 secara utuh.
+- Besar: web filter (T12) atau Windows MSI (WiX) atau perangkat kedua untuk OEMConfig.
