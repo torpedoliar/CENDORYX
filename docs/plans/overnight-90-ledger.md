@@ -1004,3 +1004,44 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
     Cendoryx Agent".
 - Status fitur malam ini: **#8, 19, 34, 35, 36 = (a) berjalan**.
 - Skor: 36,5/40 (91%) — tidak berubah (verifikasi ulang).
+
+### Turn 40 — Verifikasi fungsional IV: lisensi, central, laporan, dashboard live, self-update (final)
+- Audit: CI push Turn 39 (`793502c`) hijau; emulator + server dev dari kode terkini.
+- Bukti yang dijalankan ulang:
+  - **#31 lisensi CLI E2E penuh** — `license keygen` (kunci di /tmp, di luar repo) →
+    `license issue` (file bertanda tangan, 50 seats professional) → `license activate` →
+    baris DB benar → server di-restart **dengan kunci publik probe** → `GET /v1/license`:
+    `state=valid, edition=professional, seats=50, devices_used=5`, instance cocok. Pelajaran:
+    `license-dev.key` (64 byte) = kunci privat penerbit CLI; `CENDORYX_LICENSE_PUBLIC_KEY`
+    harus 32-byte base64 dari `keygen .pub`. Server lalu dikembalikan ke dev mode + baris
+    lisensi probe dihapus.
+  - **#20 laporan pemakaian live** — `GET /v1/reports/usage?from&to` JSON benar; dengan satu
+    sesi probe (1 jam) bucket harian persis: `{sessions:1, total_seconds:3600}`; sesi probe
+    dihapus setelahnya. Ekspor CSV dashboard sisi klien dari data ini.
+  - **#5/#38 backup mekanisme nyata** — `pg_dump -Fc` → 20.990 byte dump → `pg_restore -l`
+    membaca arsip (pelajaran: env `MSYS_NO_PATHCONV=1` wajib untuk path /tmp di dalam
+    container). Skrip `backup.sh` sendiri tidak dieksekusi (menarget stack prod).
+  - **#37 dashboard live** — `e2e-kiosk-publish.cjs` **0 failures**: publish kiosk ke policy
+    live (rule kamera pra-ada dipertahankan), chart fleet dari API, Settings live menyimpan
+    ambang 25 + email dan `GET /v1/settings` membuktikan. Fixture policy dibuat/dihapus.
+  - **#32 central phone-home live** — instance baru didaftarkan ke Central (`POST
+    /v1/central/register`, kunci sekali-tampil) → server distribusi kedua (:18779) dengan
+    `CENDORYX_CENTRAL_URL/KEY` mem-POST telemetri pada tick pertama → baris
+    `central_telemetry` baru (`seats_used=5, device_count=5, license_state=unlicensed`).
+    Instance + telemetri probe dihapus; central Turn 26 tetap berjalan.
+- **P1 nyata ditemukan dan diperbaiki (produk)** — jalur self-update Android memakai
+  `cacheDir`, dan installd dapat mempurge file cache di antara download-sukses dan sesi
+  PackageInstaller → install ENOENT (`self-update download failed: … ENOENT` di logcat;
+  bereproduksi). Perbaikan: unduh ke `filesDir` (tidak purgeable), tetap dihapus di `finally`
+  (`AgentSync.kt`). Harness baru `server/dev/e2e-self-update.ps1` (+ pelajaran: version_code
+  metadata rilis harus = manifest APK yang diunggah — PackageInstaller menolak
+  bukan-upgrade; 409 duplikat package+code harus dihindari dengan kode unik per run).
+- Bukti self-update (#16, #17, #29) — **8/8 ok, 0 failures**: rilis v100 (build
+  `-PcdxVersionCode=100`) di kanal stable → perangkat di-flag `agent_update_required` →
+  mengunduh + menginstal dirinya → **Device Owner bertahan** → heartbeat berikutnya
+  melaporkan `version_code=100`. `testDebugUnitTest` + `assembleDebug` (v100) +
+  `lintDebug` hijau. Perangkat probe dihapus di `finally` (APK perangkat tetap di v100 —
+  catatan jujur untuk run berikutnya: bangun versionCode lebih tinggi).
+- Status fitur malam ini: **#20, 31, 32, 37 = (a)**; **#16, 17, 29 = (a)** via jalur
+  katalog/self-update; **#5/#38 = (a)** (config + syntax + dump/restorasi nyata).
+- Skor: 36,5/40 (91%) — tidak berubah (verifikasi ulang + satu perbaikan produk P1).

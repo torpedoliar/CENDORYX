@@ -556,7 +556,11 @@ object AgentSync {
         if (!store.selfUpdateDue(update.versionCode, now)) return
         store.recordSelfUpdateAttempt(update.versionCode, now)
         if (downloader == null) return
-        val dest = File(context.cacheDir, "self-update-" + update.versionCode + ".apk")
+        // filesDir, not cacheDir: installd may purge cache files at any moment, and a purge
+        // landing between download-success and the PackageInstaller session deleted the APK
+        // out from under the install (ENOENT observed on the emulator). filesDir is not
+        // purgeable; the finally below still removes it.
+        val dest = File(context.filesDir, "self-update-" + update.versionCode + ".apk")
         try {
             val action = CommandAction.InstallApp(
                 releaseId = update.releaseId, packageName = update.packageName, versionCode = update.versionCode,
