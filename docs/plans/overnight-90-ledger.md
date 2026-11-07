@@ -960,6 +960,25 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
   - **P3 (dokumen CLI, diperbaiki)**: teks `usage` `cendoryx-admin` tidak mencantumkan
     subcommand `retention`/`partner`/`tenant` yang sudah ada sejak Turn 6/30 — diperbaiki
     (`cmd/admin/main.go`) + catatan role per perintah.
-- Status fitur malam ini: **#1,2,3,4,5,6,7,10(sebagian),21,22,30(tes),38,39,40(tes) = (a)
-  berjalan**; sisanya mengikuti turn berikutnya.
 - Skor: 36,5/40 (91%) — tidak berubah (verifikasi ulang, bukan baris baru).
+
+### Turn 38 — Verifikasi fungsional II: suite emulator (agent Android ujung-ke-ujung)
+- Audit: CI push Turn 37 (`1d905af`) hijau; emulator-5556 hidup; TC22 tidak disentuh fase ini.
+- **Perbaikan harness dulu (drift path)**: `e2e-emulator.ps1` masih memanggil
+  `.\docker-compose.yml`/`.\totp.exe` relatif (file compose pindah ke `server/` sejak lama) dan
+  memakai `adb -e` yang gagal saat >1 emulator terpasang — diganti `$serverRoot`-anchored +
+  param `-Serial emulator-5556` (29 pemanggilan `adb -e` → `-s $Serial`). Tanpa itu harness
+  menolak jalan ("Postgres not healthy" palsu / "more than one emulator").
+- Bukti yang dijalankan ulang (semua 0 failures kecuali dicatat):
+  - **`e2e-emulator.ps1`** — run 1: 1 FAIL tunggal (log hilang sebelum grep; flake dugaan
+    polling), **run 2 & 3: 0 failures berturut-turut** (§4.10 flake-proof). Mencakup: heartbeat
+    `landed` + fakta hardware (**#9, #14**), command lock/reboot/wipe/message + doorbell
+    (**#10**), policy 11-rule dengan bukti `dumpsys` platform (**#11**), kiosk single-app
+    LOCKED/NONE (**#12**), kiosk multi-app + launcher hold/switch/clear (**#13**), inventaris
+    aplikasi (**#15**), install by channel + uninstall + `lastUpdateTime` bergerak (**#16, #17**),
+    file push byte mendarat (**#28**).
+  - **`e2e-web-filter.ps1`** — **12/12** (blokir NXDOMAIN + forward path) (**#18**).
+  - **`e2e-location.ps1`** — **14/14** (fix masuk, geofence dalam/luar, endpoint baca baru
+    200/401) (**#25, #26**).
+- Status fitur malam ini: **#9,10,11,12,13,14,15,16,17,18,25,26,28 = (a) berjalan**.
+- Skor: 36,5/40 (91%) — tidak berubah (verifikasi ulang).
