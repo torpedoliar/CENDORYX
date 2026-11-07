@@ -5,8 +5,9 @@ import { AlertTriangle, Building2, MapPin, Rocket } from 'lucide-react'
 import { Badge, Button, Card, Led, MechLabel } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { useSession } from '../../app/AuthSession'
-import { fetchAlerts, fetchOverview, fetchSites, fetchTenant, resolveApiBase, type ApiAlert, type ApiSite } from '../../lib/api'
+import { fetchAlerts, fetchDevices, fetchOverview, fetchSites, fetchTenant, resolveApiBase, type ApiAlert, type ApiDevice, type ApiSite } from '../../lib/api'
 import { fmtAgo } from '../../lib/format'
+import { SiteMap, type MapSite } from '../../components/SiteMap'
 import { LiveOverviewStrip } from './LiveOverviewStrip'
 
 /**
@@ -25,6 +26,7 @@ export function LiveOverviewBody() {
   const [alerts, setAlerts] = useState<ApiAlert[] | null>(null)
   const [sites, setSites] = useState<ApiSite[] | null>(null)
   const [overview, setOverview] = useState<{ devices_total: number } | null>(null)
+  const [devices, setDevices] = useState<ApiDevice[] | null>(null)
 
   useEffect(() => {
     if (!live || !base) return
@@ -33,8 +35,37 @@ export function LiveOverviewBody() {
     fetchAlerts(base, { status: 'open', signal: c.signal }).then((v) => { if (!c.signal.aborted) setAlerts(v) }).catch(() => {})
     fetchSites(base, c.signal).then((v) => { if (!c.signal.aborted) setSites(v.sites) }).catch(() => {})
     fetchOverview(base, { signal: c.signal, credentials: 'include' }).then((v) => { if (!c.signal.aborted) setOverview(v) }).catch(() => {})
+    void (async () => {
+      // The map's per-site counts need the fleet; page with the same cap the reports panel
+      // uses so a very large fleet cannot stall the landing page.
+      try {
+        const all: ApiDevice[] = []
+        let token = ''
+        for (let page = 0; page < 10; page++) {
+          const r = await fetchDevices(base, { pageSize: 100, pageToken: token || undefined, signal: c.signal, credentials: 'include' })
+          all.push(...r.devices)
+          token = r.next_page_token
+          if (!token) break
+        }
+        if (!c.signal.aborted) setDevices(all)
+      } catch { /* counts stay absent; the basemap and site pins still render */ }
+    })()
     return () => c.abort()
   }, [live, base])
+
+  const mapSites: MapSite[] = useMemo(() => {
+    if (!sites) return []
+    const fleet = devices ?? []
+    return sites
+      .filter((s) => s.latitude != null && s.longitude != null)
+      .map((s) => {
+        const own = fleet.filter((d) => d.site_id === s.id)
+        const online = own.filter((d) => d.connection_state === 'online').length
+        const attention = own.some((d) => (d.attention_reasons?.length ?? 0) > 0 || ['noncompliant', 'non_compliant', 'failed'].includes(d.compliance_state))
+        const worst: MapSite['worst'] = attention ? 'warning' : own.length > 0 && online === 0 ? 'offline' : 'online'
+        return { id: s.id, name: s.name, lat: s.latitude!, lng: s.longitude!, total: own.length, online, worst }
+      })
+  }, [sites, devices])
 
   const emptyFleet = overview != null && overview.devices_total === 0 && (sites?.length ?? 0) === 0
 
@@ -65,6 +96,18 @@ export function LiveOverviewBody() {
           </Card>
         </div>
       )}
+
+      <div className="mt-4 px-6">
+        <Card className="overflow-hidden">
+          <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
+            <h2 className="text-[15px] font-semibold">{t('overview.map')}</h2>
+            <span className="font-mono text-[12px] text-ink-3">{t('overview.sitesN', { n: mapSites.length })}</span>
+            {sites != null && mapSites.length < sites.length &&
+              <span className="text-[12px] text-ink-3">{t('overview.liveBody.noCoords', { n: sites.length - mapSites.length })}</span>}
+          </div>
+          <SiteMap sites={mapSites} selected={null} onSelect={() => { /* pins are informational on this screen */ }} className="h-[380px]" />
+        </Card>
+      </div>
 
       <div className="mt-4 grid gap-4 px-6 lg:grid-cols-2">
         <Card className="p-5">

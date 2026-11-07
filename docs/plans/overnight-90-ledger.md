@@ -1163,3 +1163,30 @@ cacheDir → filesDir, Turn 40).
   `SITES 0`, `NEEDS ATTENTION (LIVE) — No open alerts.`; pencarian teks `1,238` dan
   `violations` = tidak ada; 0 page error. Baterai web hijau (i18n 1548, tsc, build).
 - Skor: 36,5/40 (91%) — tidak berubah (koreksi kejujuran UI + jalur live, bukan baris baru).
+
+### Turn 44 — Peta 2D/3D live (MapLibre) di Overview
+- Permintaan: "untuk map apakah bisa diganti ke libre map karena bisa 2D dan 3D agar lebih
+  menarik". Klarifikasi: peta sudah MapLibre GL (ADR 0013, `SiteMap.tsx`) dengan basemap
+  offline Natural Earth; yang kurang adalah (a) peta tampil di Overview **live** dan
+  (b) kontrol tilt 2D/3D.
+- Perbaikan:
+  - **Server**: `GET /v1/sites` kini menyertakan `latitude`/`longitude` (kolom geofence T10,
+    nullable) — `store.Site` + `listSitesSQL` + `siteDTO` (omitempty). Tes penuh hijau.
+  - **Web `SiteMap`**: aktifkan `dragRotate` + `pitchWithRotate`; tombol **3D/2D**
+    (`map.easeTo({pitch:55, bearing:-20})` ↔ top-down), "fit all" mengembalikan ke 2D.
+    Jujur di komentar & respons: ini **perspektif/tilt 3D** pada basemap yang sama, bukan
+    terrain/ekstrusi bangunan — yang butuh tile DEM/vektor eksternal (dihindari demi
+    offline-first).
+  - **Web Overview live**: kartu peta penuh menampilkan site nyata yang punya koordinat +
+    hitungan per site (total/online, LED terburuk) dihitung dari `/v1/devices` (paginated,
+    cap 10 halaman seperti Reports); pesan `noCoords` bila ada site tanpa koordinat.
+  - i18n `overview.map3d/map2d` + `overview.liveBody.noCoords` EN/ID (paritas 1551).
+- Bukti (stack Docker live, browser headless): `/v1/sites` mengembalikan `latitude/
+  longitude`; canvas MapLibre render, pin site nyata muncul, tombol 3D/2D toggle
+  (`aria-pressed=true` setelah klik), 0 page error; tangkapan layar memperlihatkan peta
+  Indonesia miring (pitch). Site probe dihapus setelah verifikasi (DB kembali bersih);
+  baterai server (12 paket) + web (i18n/tsc/build) hijau.
+- Batas jujur: site berkoordinat hanya bisa dibuat lewat bootstrap/geofence (belum ada
+  endpoint tulis site); pin muncul begitu operator mengisi lat/lng. Catatan paritas mockup:
+  map demo kini punya satu tombol tambahan (3D) — penambahan disengaja, bukan regresi.
+- Skor: 36,5/40 (91%) — tidak berubah (fitur visual + jalur live, bukan baris scoreboard).

@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { LngLatBounds, Map as MlMap, Marker, setWorkerUrl, type StyleSpecification } from 'maplibre-gl'
 import workerSrc from 'maplibre-gl/dist/maplibre-gl-worker.mjs?raw'
 import 'maplibre-gl/dist/maplibre-gl.css'
-import { Maximize2, Minus, Plus } from 'lucide-react'
+import { Box, Maximize2, Minus, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { usePrefs } from '../lib/prefs'
 import { cx } from './ui'
@@ -48,6 +48,9 @@ function styleFor(theme: 'light' | 'dark'): StyleSpecification {
   }
 }
 
+const TILT_PITCH = 55
+const TILT_BEARING = -20
+
 export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSite[]; onSelect: (id: string) => void; selected: string | null; className?: string }) {
   const { t } = useTranslation()
   const { theme } = usePrefs()
@@ -55,19 +58,32 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
   const map = useRef<MlMap | null>(null)
   const markers = useRef<{ m: Marker; root: Root }[]>([])
   const [view, setView] = useState(0)
+  // 2D/3D: MapLibre tilts the same offline basemap into a perspective view. No terrain or
+  // extrusions — those need external DEM/vector tiles, which the air-gapped install avoids.
+  const [tilted, setTilted] = useState(false)
 
   const fit = (animate = true) => {
     if (!map.current || sites.length === 0) return
     const b = new LngLatBounds()
     sites.forEach((s) => b.extend([s.lng, s.lat]))
-    map.current.fitBounds(b, { padding: { top: 110, bottom: 50, left: 110, right: 110 }, maxZoom: 9, duration: animate ? 600 : 0 })
+    // "Fit all" returns to the top-down view: a tilted camera and fitted bounds fight each other.
+    setTilted(false)
+    map.current.fitBounds(b, { padding: { top: 110, bottom: 50, left: 110, right: 110 }, maxZoom: 9, duration: animate ? 600 : 0, bearing: 0, pitch: 0 })
+  }
+
+  const toggleTilt = () => {
+    const m = map.current
+    if (!m) return
+    const next = !tilted
+    setTilted(next)
+    m.easeTo({ pitch: next ? TILT_PITCH : 0, bearing: next ? TILT_BEARING : 0, duration: 600 })
   }
 
   useEffect(() => {
     if (!el.current) return
     const m = new MlMap({
       container: el.current, style: styleFor(theme), center: [110, -6.5], zoom: 4.6,
-      attributionControl: false, dragRotate: false, pitchWithRotate: false, renderWorldCopies: false,
+      attributionControl: false, dragRotate: true, pitchWithRotate: true, renderWorldCopies: false,
       maxBounds: [[85, -20], [150, 16]],
     })
     m.touchZoomRotate.disableRotation()
@@ -131,14 +147,15 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
       <div className="absolute top-3 right-3 flex flex-col overflow-hidden rounded-ctl border border-line bg-surface shadow-sm">
         <MapBtn label={t('overview.zoomIn')} onClick={() => map.current?.zoomIn()}><Plus className="size-4" /></MapBtn>
         <MapBtn label={t('overview.zoomOut')} onClick={() => map.current?.zoomOut()}><Minus className="size-4" /></MapBtn>
+        <MapBtn label={tilted ? t('overview.map2d') : t('overview.map3d')} onClick={toggleTilt} active={tilted}><Box className="size-4" /></MapBtn>
         <MapBtn label={t('overview.fitAll')} onClick={() => fit()}><Maximize2 className="size-3.5" /></MapBtn>
       </div>
       <div className="pointer-events-none absolute bottom-2 left-3 font-mono text-[10px] text-ink-3">{t('overview.mapNote')}</div>
     </div>
   )
 }
-function MapBtn({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
-  return <button aria-label={label} title={label} onClick={onClick} className="flex size-8 items-center justify-center border-b border-line text-ink-2 last:border-0 hover:bg-sunken hover:text-ink">{children}</button>
+function MapBtn({ label, onClick, active, children }: { label: string; onClick: () => void; active?: boolean; children: React.ReactNode }) {
+  return <button aria-label={label} aria-pressed={active} title={label} onClick={onClick} className={cx('flex size-8 items-center justify-center border-b border-line last:border-0 hover:bg-sunken hover:text-ink', active ? 'bg-safety-soft text-safety-ink' : 'text-ink-2')}>{children}</button>
 }
 
 const RANK = { online: 0, offline: 1, warning: 2, danger: 3 } as const

@@ -21,6 +21,9 @@ type Site struct {
 	ID       string
 	Name     string
 	TimeZone string // IANA name; times are still stored as UTC instants
+	// Optional circular geofence centre (T10): NULL until the operator draws the fence.
+	Latitude  *float64
+	Longitude *float64
 }
 
 // Group is a set of devices at one site that share a policy and an operating mode.
@@ -82,7 +85,7 @@ func (p *PG) Tenant(ctx context.Context, tenantID string) (Tenant, error) {
 }
 
 const listSitesSQL = `
-SELECT id::text, name, time_zone
+SELECT id::text, name, time_zone, latitude, longitude
   FROM site
  ORDER BY name, id
  LIMIT $1 OFFSET $2`
@@ -101,7 +104,7 @@ func (p *PG) ListSites(ctx context.Context, tenantID string, pageSize int, pageT
 		defer rows.Close()
 		for rows.Next() {
 			var s Site
-			if err := rows.Scan(&s.ID, &s.Name, &s.TimeZone); err != nil {
+			if err := rows.Scan(&s.ID, &s.Name, &s.TimeZone, &s.Latitude, &s.Longitude); err != nil {
 				return err
 			}
 			out.Sites = append(out.Sites, s)

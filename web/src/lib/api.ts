@@ -315,7 +315,7 @@ export async function signOut(base: string): Promise<void> {
 }
 
 export type ApiTenant = { id: string; name: string }
-export type ApiSite = { id: string; name: string; time_zone: string }
+export type ApiSite = { id: string; name: string; time_zone: string; latitude?: number; longitude?: number }
 export type ApiGroup = { id: string; site_id: string; name: string; device_mode: string }
 
 export async function fetchTenant(base: string, signal?: AbortSignal): Promise<ApiTenant> {
