@@ -57,13 +57,19 @@ type AuthStore interface {
 	RecordLoginFailure(ctx context.Context, key []byte, now time.Time, window time.Duration) (LoginThrottle, error)
 	LockLogin(ctx context.Context, key []byte, until time.Time) error
 	ClearLoginFailures(ctx context.Context, key []byte) error
+	// Self-service second-factor management (ADR 0051). Both revoke live sessions, so the
+	// next sign-in is the first one that meets the new posture.
+	EnableAdminTOTP(ctx context.Context, adminID, secret string, actor AuditActor) (int64, error)
+	DisableAdminTOTP(ctx context.Context, adminID string, actor AuditActor) (int64, error)
 }
 
 // The comparison is exact: callers pass auth.NormalizeEmail(email) and migration 0004
 // constrains stored addresses to that same lowercase ASCII form. Leaving the folding
 // to the database as well would mean two implementations deciding one identity, and a
 // locale-aware lower() could map one account to two throttle keys (ADR 0021).
-const findAdminSQL = `SELECT id::text, tenant_id::text, email, display_name, password_hash, totp_secret, role, active
+// COALESCE maps a NULL secret (2FA off, ADR 0051) to the empty string: one sentinel for
+// "no second factor" for everything above this query.
+const findAdminSQL = `SELECT id::text, tenant_id::text, email, display_name, password_hash, COALESCE(totp_secret, ''), role, active
   FROM admin_user WHERE email = $1`
 
 // FindAdminByEmail resolves an address the caller has already normalised with

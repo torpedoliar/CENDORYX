@@ -250,6 +250,9 @@ type fakeAuth struct {
 	lookups      int
 	resets       int
 	adminLookups int
+	// ADR 0051 transitions, tracked for the account-security tests.
+	enableTOTPCalls  int
+	disableTOTPCalls int
 }
 
 func newFakeAuth(t *testing.T, password, secret, role string) *fakeAuth {
@@ -348,6 +351,20 @@ func (f *fakeAuth) ClearLoginFailures(ctx context.Context, key []byte) error {
 	delete(f.throttles, string(key))
 	delete(f.firstFailure, string(key))
 	return nil
+}
+
+// EnableAdminTOTP / DisableAdminTOTP mirror the SQL store (ADR 0051): they flip the fake's
+// secret and count the call so tests can assert the transition happened.
+func (f *fakeAuth) EnableAdminTOTP(ctx context.Context, adminID, secret string, actor store.AuditActor) (int64, error) {
+	f.enableTOTPCalls++
+	f.admin.TOTPSecret = secret
+	return 1, nil
+}
+
+func (f *fakeAuth) DisableAdminTOTP(ctx context.Context, adminID string, actor store.AuditActor) (int64, error) {
+	f.disableTOTPCalls++
+	f.admin.TOTPSecret = ""
+	return 1, nil
 }
 
 // failures reports how many failed attempts the fake has stored for an address.

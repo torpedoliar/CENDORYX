@@ -59,6 +59,53 @@ func (p *PG) SetAdminTOTPSecret(ctx context.Context, adminID, secret string, act
 	return p.resetAdminCredential(ctx, adminID, "totp_secret", secret, "admin.totp_reset", actor)
 }
 
+// EnableAdminTOTP stores a freshly verified secret (ADR 0051) and revokes live sessions,
+// so the next sign-in is the first one that demands the new factor.
+func (p *PG) EnableAdminTOTP(ctx context.Context, adminID, secret string, actor AuditActor) (int64, error) {
+	return p.resetAdminCredential(ctx, adminID, "totp_secret", secret, "admin.totp_enabled", actor)
+}
+
+// DisableAdminTOTP clears the second factor (NULL, not the empty string) and revokes live
+// sessions: the session that switched the factor off must not outlive that decision.
+func (p *PG) DisableAdminTOTP(ctx context.Context, adminID string, actor AuditActor) (int64, error) {
+	if !ids.IsUUID(adminID) {
+		return 0, ErrInvalidTenant
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var tenantID, email string
+	err = tx.QueryRow(ctx, "UPDATE admin_user SET totp_secret = NULL WHERE id = $1 RETURNING tenant_id::text, email", ids.Normalize(adminID)).Scan(&tenantID, &email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, ErrAdminNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("clear totp: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenantID); err != nil {
+		return 0, fmt.Errorf("set tenant context: %w", err)
+	}
+	revoked, err := tx.Exec(ctx, "UPDATE admin_session SET revoked_at = now() WHERE admin_user_id = $1 AND revoked_at IS NULL", ids.Normalize(adminID))
+	if err != nil {
+		return 0, fmt.Errorf("revoke sessions: %w", err)
+	}
+	details := map[string]string{
+		"target_admin_id":  ids.Normalize(adminID),
+		"target_email":     email,
+		"sessions_revoked": strconv.FormatInt(revoked.RowsAffected(), 10),
+	}
+	if err := recordAudit(ctx, tx, tenantID, nil, actor, "admin.totp_disabled", details); err != nil {
+		return 0, fmt.Errorf("record audit: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return revoked.RowsAffected(), nil
+}
+
 // resetAdminCredential updates one credential column, revokes sessions and writes the audit
 // row atomically. The column name is chosen by the caller, never by input, so it cannot be
 // injected.

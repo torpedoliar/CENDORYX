@@ -30,6 +30,10 @@ GRANT SELECT, INSERT ON public.audit_event TO cendoryx_app;
 -- grant here; the REVOKE keeps re-running this file convergent.
 REVOKE INSERT, UPDATE, DELETE ON public.admin_user FROM cendoryx_app;
 GRANT SELECT ON public.admin_user TO cendoryx_app;
+-- ADR 0051 self-service 2FA: the runtime role may flip only its own account's totp_secret
+-- (the handler resolves the session's own admin id — never client input). Column-level so a
+-- bug can never touch password_hash, role or active, and UPDATE stays revoked otherwise.
+GRANT UPDATE (totp_secret) ON public.admin_user TO cendoryx_app;
 -- DELETE is limited to expired/revoked sessions (housekeeping on sign-in).
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.admin_session TO cendoryx_app;
 -- Sign-in throttling (migrations/0003_login_throttle.sql): read and rewrite one row

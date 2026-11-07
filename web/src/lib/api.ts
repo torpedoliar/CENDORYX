@@ -97,25 +97,30 @@ export type ApiSession = {
 export class ApiError extends Error {
   readonly status: number
   readonly retryAfterSeconds?: number
-  constructor(status: number, message: string, retryAfterSeconds?: number) {
+  /** The machine-readable `status` string the server sent (e.g. "totp_required"). */
+  readonly code?: string
+  constructor(status: number, message: string, retryAfterSeconds?: number, code?: string) {
     super(message)
     this.name = "ApiError"
     this.status = status
     this.retryAfterSeconds = retryAfterSeconds
+    this.code = code
   }
 }
 
 async function readApiError(res: Response): Promise<ApiError> {
   let reason = "HTTP " + res.status
   let retryAfterSeconds: number | undefined
+  let code: string | undefined
   try {
     const body = await res.json()
     if (body && typeof body.reason === "string") reason = body.reason
+    if (body && typeof body.status === "string") code = body.status
     if (body && typeof body.retry_after_seconds === "number") retryAfterSeconds = body.retry_after_seconds
   } catch {
     // keep the status-only reason
   }
-  return new ApiError(res.status, reason, retryAfterSeconds)
+  return new ApiError(res.status, reason, retryAfterSeconds, code)
 }
 
 export type ApiCustodySession = {
@@ -248,16 +253,57 @@ export async function probeAuth(base: string, signal?: AbortSignal): Promise<Api
 }
 export async function signIn(
   base: string,
-  body: { email: string; password: string; totp: string },
+  body: { email: string; password: string; totp?: string },
 ): Promise<ApiSession> {
   const res = await fetch(base + "/v1/auth/login", {
     method: "POST",
     credentials: "include",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ email: body.email, password: body.password, totp_code: body.totp }),
+    body: JSON.stringify({ email: body.email, password: body.password, totp_code: body.totp ?? "" }),
   })
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiSession
+}
+
+export type ApiTwoFactorState = { two_factor_enabled: boolean }
+
+/** The caller's own second-factor state (ADR 0051). */
+export async function fetchTwoFactor(base: string, signal?: AbortSignal): Promise<ApiTwoFactorState> {
+  const res = await fetch(base + "/v1/auth/2fa", { signal, credentials: "include", headers: { Accept: "application/json" } })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiTwoFactorState
+}
+
+export type ApiTwoFactorBegin = { secret: string; otpauth_uri: string }
+
+export async function beginTwoFactor(base: string, password: string): Promise<ApiTwoFactorBegin> {
+  const res = await fetch(base + "/v1/auth/2fa/begin", {
+    method: "POST", credentials: "include",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ password }),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiTwoFactorBegin
+}
+
+export async function confirmTwoFactor(base: string, secret: string, code: string): Promise<ApiTwoFactorState> {
+  const res = await fetch(base + "/v1/auth/2fa/confirm", {
+    method: "POST", credentials: "include",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ secret, code }),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiTwoFactorState
+}
+
+export async function disableTwoFactor(base: string, password: string): Promise<ApiTwoFactorState> {
+  const res = await fetch(base + "/v1/auth/2fa/disable", {
+    method: "POST", credentials: "include",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ password }),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiTwoFactorState
 }
 
 export async function signOut(base: string): Promise<void> {

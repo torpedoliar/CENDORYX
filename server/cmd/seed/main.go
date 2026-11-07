@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
@@ -112,19 +113,29 @@ func main() {
 		log.Fatalf("admin password: %v", err)
 	}
 	secret := os.Getenv("CENDORYX_SEED_ADMIN_TOTP_SECRET")
-	if secret == "" {
+	// ADR 0051: TOTP is opt-in. When the operator seeds with 2FA off, the admin signs in
+	// with the password alone and can enrol a second factor from the dashboard later.
+	twoFAOff := strings.EqualFold(strings.TrimSpace(os.Getenv("CENDORYX_SEED_ADMIN_2FA")), "off")
+	var secretArg any = secret
+	if secret == "" && !twoFAOff {
 		secret, err = auth.NewTOTPSecret()
 		if err != nil {
 			log.Fatalf("totp secret: %v", err)
 		}
+		secretArg = secret
 	}
 	const adminID = "00000000-0000-0000-0000-0000000000a1"
 	_, err = conn.Exec(ctx, `INSERT INTO admin_user (id, tenant_id, email, display_name, password_hash, totp_secret, role)
 	 VALUES ($1,$2,$3,$4,$5,$6,'owner')
 	 ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, password_hash = EXCLUDED.password_hash, totp_secret = EXCLUDED.totp_secret`,
-		adminID, tenantID, email, "Rizky Yohanes", hash, secret)
+		adminID, tenantID, email, "Rizky Yohanes", hash, secretArg)
 	if err != nil {
 		log.Fatalf("admin: %v", err)
+	}
+	if twoFAOff {
+		log.Printf("seeded tenant %s with 5 devices (demo admin has no second factor)", tenantID)
+		log.Printf("demo admin: %s (password from CENDORYX_SEED_ADMIN_PASSWORD; 2FA off)", email)
+		return
 	}
 	code, err := auth.TOTPCode(secret, uint64(time.Now().Unix()/30))
 	if err != nil {

@@ -7,6 +7,7 @@ import { FormRow, inputCls } from '../../components/Modal'
 import { tenant } from '../../mock/data'
 import { LicenseCard } from './LicenseCard'
 import { LiveSettingsCard } from './LiveSettingsCard'
+import { SecurityCard } from './SecurityCard'
 
 type Role = 'owner' | 'admin' | 'operatorManager' | 'helpdesk' | 'viewer'
 type Deployment = 'cloud' | 'onPrem'
@@ -76,6 +77,7 @@ export function SettingsPage() {
     <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
     <LicenseCard />
     <LiveSettingsCard />
+    <SecurityCard />
     <form onSubmit={save} className="mx-auto max-w-[1180px] space-y-5 px-6">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">
         <span className="font-medium">{t('settings.localOnly')}</span>

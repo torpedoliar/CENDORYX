@@ -29,7 +29,26 @@ export function LoginPage() {
     if (busy) return
     if (step === 'credentials') {
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || password.length < 8) { setError(t('auth.invalid')); return }
-      setStep('code'); setError(''); return
+      // Demo mode has no server to ask; its local code step follows. In live mode the
+      // password is tried first so the code step only appears when the account actually
+      // holds a second factor (ADR 0051).
+      if (!live) { setStep('code'); setError(''); return }
+      setError(''); setBusy(true)
+      try {
+        await signIn({ email, password })
+      } catch (err) {
+        if (err instanceof ApiError) {
+          if (err.status === 429) setError(t('auth.throttled', { seconds: err.retryAfterSeconds ?? 60 }))
+          else if (err.code === 'totp_required') { setStep('code'); setError('') }
+          else if (err.status === 401) setError(t('auth.badCredentials'))
+          else setError(t('auth.failed'))
+        } else {
+          setError(t('auth.unreachable'))
+        }
+      } finally {
+        setBusy(false)
+      }
+      return
     }
     if (!live && code !== DEMO_CODE) { setError(t('auth.invalidOtp')); return }
     setError('')

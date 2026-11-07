@@ -117,9 +117,19 @@ func (a *loginAttempt) run(ctx context.Context, req loginRequest) {
 		a.reject(ctx)
 		return
 	}
-	if terr := auth.VerifyTOTP(admin.TOTPSecret, req.TOTPCode, a.now); terr != nil {
-		a.reject(ctx)
-		return
+	// ADR 0051: TOTP is opt-in per administrator. A blank secret means the password alone
+	// authenticates. An empty code for an account that DOES hold a secret is a distinct
+	// answer so the client can show the code step only when one is truly needed; saying so
+	// after a correct password reveals nothing to someone who does not already know it.
+	if admin.TOTPSecret != "" {
+		if strings.TrimSpace(req.TOTPCode) == "" {
+			writeJSON(a.w, http.StatusUnauthorized, statusResponse{Status: "totp_required", Reason: "two-factor code required"})
+			return
+		}
+		if terr := auth.VerifyTOTP(admin.TOTPSecret, req.TOTPCode, a.now); terr != nil {
+			a.reject(ctx)
+			return
+		}
 	}
 	if _, ok := auth.ParseRole(admin.Role); !ok {
 		a.reject(ctx)

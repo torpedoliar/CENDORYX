@@ -1014,6 +1014,25 @@ export const id: Shape<typeof en> = {
     "pref": "Bahasa pilihan: {{l}}",
     "prefNone": "ikut perangkat"
   },
+  "security": {
+    "title": "Autentikasi dua faktor",
+    "on": "Aktif",
+    "off": "Nonaktif",
+    "hint": "Opt-in (ADR 0051). Saat 2FA aktif, login meminta kode dari aplikasi authenticator setelah password. Mengaktifkan atau menonaktifkan akan mengeluarkan sesi Anda.",
+    "enable": "Aktifkan 2FA",
+    "enableTitle": "Aktifkan autentikasi dua faktor",
+    "disable": "Nonaktifkan 2FA",
+    "disableTitle": "Nonaktifkan autentikasi dua faktor",
+    "disableBody": "Login berikutnya hanya memakai password. Konfirmasi dengan password Anda saat ini.",
+    "passwordToContinue": "Password Anda saat ini",
+    "scanHint": "Pindai QR ini dengan aplikasi authenticator (atau ketik secret-nya), lalu masukkan kode 6 digit saat ini untuk konfirmasi.",
+    "manual": "Secret (entri manual)",
+    "wrongPassword": "Password tidak cocok.",
+    "badCode": "Kode tidak cocok dengan secret (periksa jam aplikasi).",
+    "failed": "Tidak bisa mengubah faktor kedua.",
+    "enabled": "Autentikasi dua faktor aktif. Login lagi dengan kode.",
+    "disabled": "Autentikasi dua faktor nonaktif. Login lagi dengan password."
+  },
   "common": {
     "save": "Simpan",
     "saved": "Tersimpan",

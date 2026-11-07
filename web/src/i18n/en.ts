@@ -1011,6 +1011,25 @@ export const en = {
     "pref": "Preferred language: {{l}}",
     "prefNone": "follows device"
   },
+  "security": {
+    "title": "Two-factor authentication",
+    "on": "Enabled",
+    "off": "Disabled",
+    "hint": "Opt-in (ADR 0051). With 2FA on, sign-in asks for a code from your authenticator app after the password. Enabling or disabling signs you out.",
+    "enable": "Enable 2FA",
+    "enableTitle": "Enable two-factor authentication",
+    "disable": "Disable 2FA",
+    "disableTitle": "Disable two-factor authentication",
+    "disableBody": "Sign-in will then stop after the password. Confirm with your current password.",
+    "passwordToContinue": "Your current password",
+    "scanHint": "Scan this QR with your authenticator app (or type the secret), then enter the current 6-digit code to confirm.",
+    "manual": "Secret (manual entry)",
+    "wrongPassword": "The password did not match.",
+    "badCode": "That code does not match the secret (check the app clock).",
+    "failed": "Could not update the second factor.",
+    "enabled": "Two-factor authentication is on. Sign in again with a code.",
+    "disabled": "Two-factor authentication is off. Sign in again with your password."
+  },
   "common": {
     "save": "Save",
     "saved": "Saved",

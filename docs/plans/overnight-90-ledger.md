@@ -1079,3 +1079,42 @@ cacheDir → filesDir, Turn 40).
   4. `workflow` scope GitHub untuk menerapkan `ci-pending.patch`.
   5. Perbaikan P1 self-update (filesDir) sudah di-push (`a3ac945`) — tanpa itu, self-update
      bisa gagal sesekali dengan ENOENT saat installd mempurge cache.
+
+### Turn 41 — 2FA opsional per akun (ADR 0051) — fitur produk atas permintaan pemilik
+- Permintaan: "...2FA ini apakah bisa dibuat opsional saja bila user ingin mengaktifkan baru
+  diaktifkan saja" — 2FA menjadi opt-in: akun tanpa TOTP login cukup password; pemilik akun
+  mengaktifkan/nonaktifkan sendiri.
+- Implementasi (ADR 0051 baru; mengubah ADR 0019 hanya pada opt-in):
+  - **Migrasi 0035**: `admin_user.totp_secret` nullable; `COALESCE(totp_secret,'')` di
+    `findAdminSQL` = satu sentinel "tanpa faktor kedua".
+  - **Login adaptif** (`signin.go`): password benar + tanpa secret → masuk; password benar +
+    memegang secret + kode kosong → `401 {status:"totp_required"}` (klien baru menampilkan
+    langkah kode); kode salah → 401 generik (tanpa bocor).
+  - **Self-service** (`account_security.go`): `GET /v1/auth/2fa` (status),
+    `POST /v1/auth/2fa/begin` (password → secret + otpauth, belum tersimpan),
+    `/confirm` (verifikasi satu kode → simpan → cabut sesi), `/disable` (password → NULL →
+    cabut sesi). Semua ber-origin-guard; password diwajibkan ulang agar kuki sesi curian
+    saja tak bisa mengubah postur.
+  - **Store**: `EnableAdminTOTP` (aksi audit `admin.totp_enabled`), `DisableAdminTOTP`
+    (NULL, audit `admin.totp_disabled`) — keduanya cabut sesi hidup.
+  - **CLI** (pemulihan offline, ADR 0023): `cendoryx-admin enable-2fa|disable-2fa`.
+  - **Seed**: `CENDORYX_SEED_ADMIN_2FA=off` membuat admin demo tanpa faktor kedua.
+  - **Grant least-privilege** (`dev/app-role.sql`): `GRANT UPDATE (totp_secret)` kolom-tingkat
+    ke `cendoryx_app` (perbaikan akar: tanpa ini confirm balas 500 "permission denied"); kolom
+    lain (password_hash/role/active) tetap ter-revoke.
+  - **Web**: kartu "Two-factor authentication" di Settings (status, enable via QR/secret+kode,
+    disable via password; keduanya mengakhiri dengan sign-out); halaman login dua-fase adaptif
+    (`totp` opsional di `signIn`); i18n EN/ID (paritas 1536).
+- **Temuan saat verifikasi (produk nyata, diperbaiki)**:
+  - confirm 500 → `permission denied for table admin_user` (grant kolom hilang) — ditambah
+    di app-role.sql + diterapkan ke DB deploy dan dev.
+  - Gotcha SameSite: dashboard di `localhost:8902` + API `127.0.0.1:18780` = beda host →
+    kuki `SameSite=Strict` tak terkirim (sama seperti bug harness Turn 35). Konvensi: host
+    halaman dan host `?api=` harus sama — URL uji coba harus `...?api=http://localhost:18780`.
+- Bukti: tes httpapi (login tanpa secret → 200; tanpa kode + punya secret → `totp_required`;
+  kode salah → 401; alur begin/confirm/disable) + baterai penuh hijau (server 12 paket,
+  web i18n 1536/tsc/build). **E2E browser `web/dev/e2e-2fa.cjs` 10/10, 0 failures** di stack
+  Docker yang berjalan: password-only → enable (QR/kode) → sign-out → kode sign-in → enable
+  dilaporkan → disable → password-only lagi. Akun demo dikembalikan ke **2FA off**.
+- Skor: 36,5/40 (91%) — tidak berubah (fitur produk baru, bukan baris scoreboard; aksi audit
+  baru dicatat).

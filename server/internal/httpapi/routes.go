@@ -20,6 +20,7 @@ func registerAuthRoutes(mux *http.ServeMux, opts Options) {
 	mux.Handle("GET /v1/auth/me", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
 		writeJSON(w, http.StatusOK, loginResponse{Admin: toAdminDTO(s), ExpiresAt: s.ExpiresAt.UTC().Format(time.RFC3339)})
 	}))
+	registerAccountSecurityRoutes(mux, opts)
 }
 
 func registerAlertRoutes(mux *http.ServeMux, opts Options) {

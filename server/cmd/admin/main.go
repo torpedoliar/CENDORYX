@@ -53,6 +53,10 @@ func main() {
 		setPassword(ctx, db, arg(2))
 	case "reset-totp":
 		resetTOTP(ctx, db, arg(2))
+	case "enable-2fa":
+		enable2FA(ctx, db, arg(2))
+	case "disable-2fa":
+		disable2FA(ctx, db, arg(2))
 	case "partner":
 		if len(os.Args) < 3 {
 			usage()
@@ -116,6 +120,8 @@ func usage() {
 		"  cendoryx-admin unlock <email>",
 		"  CENDORYX_ADMIN_PASSWORD=... cendoryx-admin set-password <email>",
 		"  cendoryx-admin reset-totp <email>",
+		"  cendoryx-admin enable-2fa <email>   (mint + print the secret, ADR 0051)",
+		"  cendoryx-admin disable-2fa <email>  (turn the second factor off)",
 		"  cendoryx-admin license keygen|issue|activate  (ADR 0008)",
 		"  cendoryx-admin retention [args...]  (per-category windows, ADR 0010)",
 		"  cendoryx-admin partner create <name>|tenants <uuid>|key <uuid>  (bootstrap, ADR 0023)",
@@ -224,4 +230,46 @@ func resetTOTP(ctx context.Context, db *store.PG, raw string) {
 	fmt.Printf("TOTP secret replaced for %s; %d live session(s) revoked\n", admin.Email, revoked)
 	fmt.Printf("new secret: %s\n", secret)
 	fmt.Printf("current code: %s (enrol it before the next step)\n", code)
+}
+
+// enable2FA mints a fresh secret for an account that does not have one yet and prints it
+// once (ADR 0051, offline recovery path — the same doctrine as reset-totp, ADR 0023).
+func enable2FA(ctx context.Context, db *store.PG, raw string) {
+	secret := strings.TrimSpace(os.Getenv("CENDORYX_ADMIN_TOTP_SECRET"))
+	if secret == "" {
+		var err error
+		if secret, err = auth.NewTOTPSecret(); err != nil {
+			log.Fatalf("generate secret: %v", err)
+		}
+	}
+	admin := findAdmin(ctx, db, raw)
+	if admin.TOTPSecret != "" {
+		log.Fatalf("%s already has a second factor — use reset-totp to rotate it", admin.Email)
+	}
+	revoked, err := db.EnableAdminTOTP(ctx, admin.ID, secret, cliActor())
+	if err != nil {
+		log.Fatalf("enable 2fa: %v", err)
+	}
+	code, err := auth.TOTPCode(secret, uint64(time.Now().Unix()/30))
+	if err != nil {
+		log.Fatalf("current code: %v", err)
+	}
+	fmt.Printf("two-factor enabled for %s; %d live session(s) revoked\n", admin.Email, revoked)
+	fmt.Printf("new secret: %s\n", secret)
+	fmt.Printf("current code: %s\n", code)
+}
+
+// disable2FA turns the second factor off (ADR 0051). Result must not be run through the
+// IPv4-only CLI in production unless the operator explicitly means to weaken the account.
+func disable2FA(ctx context.Context, db *store.PG, raw string) {
+	admin := findAdmin(ctx, db, raw)
+	if admin.TOTPSecret == "" {
+		fmt.Printf("%s has no second factor; nothing to disable\n", admin.Email)
+		return
+	}
+	revoked, err := db.DisableAdminTOTP(ctx, admin.ID, cliActor())
+	if err != nil {
+		log.Fatalf("disable 2fa: %v", err)
+	}
+	fmt.Printf("two-factor disabled for %s; %d live session(s) revoked — sign in now uses the password only\n", admin.Email, revoked)
 }

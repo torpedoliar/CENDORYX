@@ -25,7 +25,7 @@ type State =
 type Ctx = {
   mode: SessionMode
   admin: ApiAdmin | null
-  signIn: (c: { email: string; password: string; totp: string }) => Promise<void>
+  signIn: (c: { email: string; password: string; totp?: string }) => Promise<void>
   signOut: () => void
 }
 
@@ -53,9 +53,9 @@ export function AuthSession({ children }: { children: ReactNode }) {
     return () => { cancelled = true; clearTimeout(timer); controller.abort() }
   }, [base])
 
-  const signIn = useCallback(async (c: { email: string; password: string; totp: string }) => {
+  const signIn = useCallback(async (c: { email: string; password: string; totp?: string }) => {
     if (!base) { setState({ k: 'signedIn', mode: 'demo', admin: null }); return }
-    const session = await apiSignIn(base, c)
+    const session = await apiSignIn(base, { email: c.email, password: c.password, totp: c.totp ?? "" })
     setState({ k: 'signedIn', mode: 'api', admin: session.admin })
   }, [base])
 
