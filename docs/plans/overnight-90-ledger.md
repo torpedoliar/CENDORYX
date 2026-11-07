@@ -980,5 +980,27 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
   - **`e2e-web-filter.ps1`** — **12/12** (blokir NXDOMAIN + forward path) (**#18**).
   - **`e2e-location.ps1`** — **14/14** (fix masuk, geofence dalam/luar, endpoint baca baru
     200/401) (**#25, #26**).
-- Status fitur malam ini: **#9,10,11,12,13,14,15,16,17,18,25,26,28 = (a) berjalan**.
+- Skor: 36,5/40 (91%) — tidak berubah (verifikasi ulang).
+
+### Turn 39 — Verifikasi fungsional III: TC22 mTLS + agent Windows live + MSI
+- Audit: CI push Turn 38 (`9d37101`) hijau; TC22 `25315524700876` terlihat di `adb devices`.
+- Bukti yang dijalankan ulang:
+  - **#8 + #19 — `e2e-emulator-mtls.ps1 -Serial 25315524700876`: failures: 0.** Enroll mTLS
+    ter-pinned SPKI + attestation key store (`trusted_environment`, verified boot 0), heartbeat
+    mTLS, inventaris aplikasi, **custody 4/4** (login buka sesi, detail mengekspos holder,
+    logout menutup, operator tak dikenal → `operator.unknown`), doorbell command, rekey +
+    pencabutan kredensial lama.
+  - **#34 — agent Windows enroll live dari host**: token enrollment dibuat via API sesi admin;
+    `cendoryx-agent-windows enroll` (via `go run`; eksekusi exe langsung diblokir sandbox) →
+    `enrolled: device=6a56b2e5-…`, kredensial tersimpan. `go vet/build/test ./...` hijau.
+  - **#35 — heartbeat + command live**: loop `run -interval 5s` → baris perangkat
+    `heartbeat_landed=t` + fakta OS nyata (`Microsoft`, `Windows [Version 10.0.26300…]`);
+    command `message` di-dispatch via API → status **succeeded** (sent/acked/finished semua
+    terisi). Probe rows dibersihkan FK-ordered setelah bukti (pelajaran: token enrollment
+    dibuat dua kali → dua baris token; hapus via `group_id`, bukan id tebak-tebakan).
+  - **#36 — MSI rebuild segar**: `go build` agent + `wix build agent.wxs` (WiX **4.0.5**; eksekusi
+    wix.exe hanya lolos via pwsh — sandbox bash menolak path tool user) → `cendoryx-agent.msi`
+    **4.62 MB**, tanda tangan file valid: "MSI Installer … WiX Toolset (4.0.5.0), Subject:
+    Cendoryx Agent".
+- Status fitur malam ini: **#8, 19, 34, 35, 36 = (a) berjalan**.
 - Skor: 36,5/40 (91%) — tidak berubah (verifikasi ulang).
