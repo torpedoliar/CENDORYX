@@ -735,6 +735,20 @@ export const en = {
       "appReleases": "APKs",
       "error": "Cannot load the overview from the API."
     },
+    "liveBody": {
+      "getStarted": "Get started",
+      "step1": "Create a site and a device group (bootstrap CLI).",
+      "step2": "Prepare a baseline policy in Policies.",
+      "step3": "Create an enrollment token and enroll your first device.",
+      "enroll": "Enroll a device",
+      "policies": "Open policies",
+      "sites": "Sites",
+      "noSites": "No sites registered yet — add one via the bootstrap CLI, then enroll a device.",
+      "attention": "Needs attention (live)",
+      "noAlerts": "No open alerts.",
+      "raised": "raised",
+      "viewAlerts": "View all alerts"
+    },
     "title": "Overview",
     "subtitle": "{{tenant}} · live fleet status",
     "online": "Devices online",

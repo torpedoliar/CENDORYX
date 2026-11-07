@@ -738,6 +738,20 @@ export const id: Shape<typeof en> = {
       "appReleases": "APK",
       "error": "Gagal memuat ringkasan dari API."
     },
+    "liveBody": {
+      "getStarted": "Mulai dari awal",
+      "step1": "Buat site dan device group (bootstrap CLI).",
+      "step2": "Siapkan policy baseline di halaman Policies.",
+      "step3": "Buat token enrollment dan daftarkan perangkat pertama Anda.",
+      "enroll": "Daftarkan perangkat",
+      "policies": "Buka Policies",
+      "sites": "Site",
+      "noSites": "Belum ada site terdaftar — tambahkan lewat bootstrap CLI, lalu daftarkan perangkat.",
+      "attention": "Perlu perhatian (live)",
+      "noAlerts": "Tidak ada alert terbuka.",
+      "raised": "muncul",
+      "viewAlerts": "Lihat semua alert"
+    },
     "title": "Ringkasan",
     "subtitle": "{{tenant}} · status armada langsung",
     "online": "Perangkat online",

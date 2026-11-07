@@ -10,10 +10,24 @@ import { LATEST_AGENT, NOW, activity, deviceCustody, devices, groupById, operato
 import { fmtAgo, fmtDate, fmtNum, fmtTime } from '../../lib/format'
 import { useToast } from '../../app/toast'
 import { LiveOverviewStrip } from './LiveOverviewStrip'
+import { LiveOverviewBody } from './LiveOverviewBody'
+import { useSession } from '../../app/AuthSession'
 
 const RANK: Record<DeviceStatus, number> = { danger: 3, warning: 2, offline: 1, online: 0 }
 
+/**
+ * The landing page has two faces: an API-connected session gets the live body (server
+ * counts, real sites, open alerts — no sample numbers at all), while the standalone demo
+ * keeps the labelled sample cards. Mixing the two was how sample data leaked into live
+ * screens as if it were production.
+ */
 export function OverviewPage() {
+  const { mode, admin } = useSession()
+  if (mode === 'api' && admin != null) return <LiveOverviewBody />
+  return <SampleOverviewPage />
+}
+
+function SampleOverviewPage() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const [site, setSite] = useState<string | null>(null)

@@ -1139,3 +1139,27 @@ cacheDir → filesDir, Turn 40).
   sukses** (password-only → kartu 2FA "Disabled", 0 page error); baterai web hijau (i18n 1536,
   tsc, build). URL uji coba kini satu: `http://localhost:8902/#/overview`.
 - Skor: 36,5/40 (91%) — tidak berubah (deployment, bukan kapabilitas scoreboard).
+
+### Turn 43 — Overview bersih: mode API tidak lagi merender satu pun data sampel
+- Laporan pemilik: "kenapa masih data mockup seperti devices online policy warning" di
+  halaman Overview padahal database sudah di-wipe — "mau bersih total".
+- Akar: seluruh isi `OverviewPage` (KPI 1.238 devices, POLICY VIOLATIONS, NEED ATTENTION,
+  peta, license sync, agent version) adalah contoh dari `mock/data.ts` yang **selalu**
+  dirender; hanya strip kecil `LiveOverviewStrip` yang live. Di mode API angka sampel itu
+  tampil seolah produksi — pelanggaran aturan kejujuran yang sama polanya dengan temuan
+  web-filter Turn 34.
+- Perbaikan:
+  - `OverviewPage` dipecah: sesi API → `LiveOverviewBody` (hanya data server), mode demo →
+    `SampleOverviewPage` (halaman sampel lama, tetap untuk mockup/demo).
+  - `LiveOverviewBody.tsx` baru: panggung live = strip angka nyata + kartu "Get Started"
+    (muncul saat fleet kosong; langkah bootstrap → policy → enrollment, tautan ke
+    /enrollment & /policies) + daftar site nyata (`/v1/sites`, empty state jujur) + "Needs
+    attention (live)" dari `/v1/alerts?status=open` (empty state "No open alerts.").
+    Tidak ada satu pun angka contoh. Kunci i18n `overview.liveBody.*` EN/ID (paritas 1548).
+  - Perbaikan kecil saat verifikasi: `fetchOverview` dipanggil tanpa `credentials:'include'`
+    → 401 senyap → kartu Get Started tak muncul; diperbaiki.
+- Bukti (browser headless di stack Docker): setelah login, Overview hanya berisi
+  `DEICES 0 / ONLINE 0 / OFFLINE 0 / OPEN ALERTS 0 / SHIFTS 0 / APKS 0`, `GET STARTED`,
+  `SITES 0`, `NEEDS ATTENTION (LIVE) — No open alerts.`; pencarian teks `1,238` dan
+  `violations` = tidak ada; 0 page error. Baterai web hijau (i18n 1548, tsc, build).
+- Skor: 36,5/40 (91%) — tidak berubah (koreksi kejujuran UI + jalur live, bukan baris baru).
