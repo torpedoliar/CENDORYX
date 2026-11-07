@@ -1118,3 +1118,24 @@ cacheDir → filesDir, Turn 40).
   dilaporkan → disable → password-only lagi. Akun demo dikembalikan ke **2FA off**.
 - Skor: 36,5/40 (91%) — tidak berubah (fitur produk baru, bukan baris scoreboard; aksi audit
   baru dicatat).
+
+### Turn 42 — Dashboard one-origin di compose (service web nginx, tanpa ?api=)
+- Permintaan: sertakan frontend ke compose (nginx sajikan `web/dist` + proxy `/v1`) supaya satu
+  URL tanpa `?api=`; "biar rapi".
+- Perbaikan:
+  - `web/Dockerfile` (multi-stage): build `VITE_API_BASE=.` → nginx:1.27-alpine menyajikan
+    `dist`; `web/.dockerignore` (node_modules/dist) — tanpa itu `COPY . .` menimpa
+    node_modules Linux dengan milik host Windows dan `tsc` gagal `Cannot find vite/client`.
+  - `web/web.conf`: SPA fallback + `location /v1/` proxy ke `http://api:8080` (X-Forwarded-*,
+    Origin diteruskan) + `/healthz`/`/readyz`.
+  - `deploy/compose.prod.yml`: service `web` (loopback `${CENDORYX_WEB_PORT:-8902}:80`,
+    `depends_on api: service_healthy`).
+  - `web/src/lib/api.ts`: `resolveApiBase` menerima sentinel `.`/`same-origin` →
+    `window.location.origin` (dari `VITE_API_BASE` build-time); `?api=` tetap menang untuk
+    harness/dev.
+  - `deploy/.env.example`: `CENDORYX_WEB_PORT`; runbook on-prem-upgrade: paragraf service web.
+- Bukti (stack Docker yang berjalan): `docker compose config -q` exit 0; image web terbangun;
+  `web root` + `proxied healthz` → **200**; lurik headless **login same-origin tanpa `?api=`
+  sukses** (password-only → kartu 2FA "Disabled", 0 page error); baterai web hijau (i18n 1536,
+  tsc, build). URL uji coba kini satu: `http://localhost:8902/#/overview`.
+- Skor: 36,5/40 (91%) — tidak berubah (deployment, bukan kapabilitas scoreboard).

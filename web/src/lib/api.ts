@@ -4,6 +4,9 @@ export function resolveApiBase(): string | null {
   const fromEnv = (import.meta.env.VITE_API_BASE as string | undefined) ?? null
   const raw = (fromQuery ?? fromEnv ?? "").trim()
   if (!raw) return null
+  // "same-origin" (or a bare ".") means the page and the API share one origin — the
+  // reverse-proxy deployment (ADR 0051 / compose web service) serves both without ?api=.
+  if (raw === "." || raw.toLowerCase() === "same-origin") return window.location.origin
   try {
     const u = new URL(raw)
     if (u.protocol !== "http:" && u.protocol !== "https:") return null

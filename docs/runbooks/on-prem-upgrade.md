@@ -85,6 +85,12 @@ restart supaya proses memakai koneksi/skema yang baru:
 docker compose --env-file deploy/.env -f deploy/compose.prod.yml restart api
 ```
 
+Stack ini juga membawa service **`web`** (nginx): menyajikan build dashboard (`web/dist`) dan
+mem-proxy `/v1` ke `api` pada origin yang sama, sehingga dashboard dibuka tanpa `?api=`.
+Buka `http://127.0.0.1:${CENDORYX_WEB_PORT}` (default 8902). Bila kode dashboard berubah,
+bangun ulang gambarnya: `docker compose --env-file deploy/.env -f deploy/compose.prod.yml
+up -d --build web`.
+
 ## 4. Membuktikan migrasi benar-benar masuk
 
 ### 4a. Log job `migrate`

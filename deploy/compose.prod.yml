@@ -88,6 +88,21 @@ services:
       start_period: 10s
       retries: 3
 
+# The dashboard build + reverse proxy. One host serves both the SPA and /v1, so the app
+  # needs no ?api= parameter (same-origin API base, ADR 0051).
+  web:
+    build:
+      context: ../web
+      dockerfile: Dockerfile
+    image: cendoryx-web:${CENDORYX_IMAGE_TAG:-local}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      # Loopback only, like the API: front it with the real TLS terminator in production.
+      - "127.0.0.1:${CENDORYX_WEB_PORT:-8902}:80"
+
 volumes:
   pgdata:
   # Uploaded APK bytes; rebuildable by re-upload, so it is not part of the database backup.
