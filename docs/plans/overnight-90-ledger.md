@@ -1045,3 +1045,37 @@ tetap 0,5 — sisa mock terikat backend yang belum ada), billing (33, di luar ru
 - Status fitur malam ini: **#20, 31, 32, 37 = (a)**; **#16, 17, 29 = (a)** via jalur
   katalog/self-update; **#5/#38 = (a)** (config + syntax + dump/restorasi nyata).
 - Skor: 36,5/40 (91%) — tidak berubah (verifikasi ulang + satu perbaikan produk P1).
+
+## Status akhir run verifikasi fungsional (Turn 40 — 2026-11-07, final)
+
+**Ke-40 fitur berstatus (a) berjalan atau (c) terblokir, semuanya dengan bukti yang
+dijalankan ulang malam ini** (Turn 37–40, push `1d905af`→`a3ac945`, CI head `42325488779`
+success 5/5). Satu bug produk P1 ditemukan dan diperbaiki di jalur nyata (self-update
+cacheDir → filesDir, Turn 40).
+
+- **(a) berjalan — 36 fitur**: #1 RLS · #2 auth/2FA/RBAC · #3 audit append-only · #4 CI 5 job ·
+  #5 deploy+backup (dump/pg_restore nyata) · #6 CLI bootstrap · #7 partner API+UI ·
+  #9 heartbeat · #10 command lock/reboot/wipe/message · #11 policy 11-rule (dumpsys) ·
+  #12 kiosk single · #13 kiosk multi+launcher · #14 inventaris hardware · #15 inventaris
+  aplikasi · #16 katalog+install (jalur self-update) · #17 update/uninstall+kanal ·
+  #18 web filter DNS · #19 shift+custody (TC22) · #20 laporan pemakaian · #21 alert
+  email/telegram (pipeline) · #22 alert otomatis · #25 lokasi+riwayat · #26 geofence+alert ·
+  #28 file push · #29 self-update (v100, DO bertahan) · #30 lisensi Ed25519+seat (tes) ·
+  #31 aktivasi CLI E2E (valid/professional/50) · #32 central phone-home (telemetri nyata) ·
+  #34 agent Windows enroll+heartbeat (host live) · #35 agent Windows command (message
+  succeeded) · #36 MSI rebuild (WiX 4.0.5 valid) · #37 layar dashboard live (kiosk publish +
+  fleet chart + settings + web filter panel) · #38 install/upgrade on-prem (compose+migrate
+  idempoten) · #39 i18n paritas 1519 · #40 retensi (tes).
+- **(c) terblokir — 4 fitur, alasan terverifikasi**: #23 OEMConfig (bukti literal butuh
+  hands-on TC22; software + emulator 7/7 sudah terbukti) · #24 StageNow (staging manual
+  pemilik; runbook ada) · #27 remote view (butuh jalur MX/T15 atau keputusan produk) ·
+  #33 billing (akun payment + keputusan harga).
+- **Keputusan yang perlu pemilik ambil**:
+  1. TC22: enrollment mTLS produksi (:18782) perlu dipulihkan operator (harness mTLS me-reset
+     dan mem-provision ulang ke server probe-nya sendiri); perangkat terjangkau sepanjang run.
+  2. Emulator-5556 kini memakai agent v100 (akibat probe self-update); build berikutnya
+     harus `-PcdxVersionCode>100`.
+  3. Sisa 3,5 poin skor tetap milik pemilik: baris 23/24/27/33 (hardware/keputusan).
+  4. `workflow` scope GitHub untuk menerapkan `ci-pending.patch`.
+  5. Perbaikan P1 self-update (filesDir) sudah di-push (`a3ac945`) — tanpa itu, self-update
+     bisa gagal sesekali dengan ENOENT saat installd mempurge cache.
