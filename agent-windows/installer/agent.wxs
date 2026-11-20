@@ -1,31 +1,48 @@
-<!-- Cendoryx Agent for Windows — installer MVP (row 36).
-     Packages the Go-built agent into a per-machine MSI under Program Files. This is the
-     honest stepping stone: it installs the binary and nothing else — service registration
-     and enrollment UX are later items, exactly as the T16 DoD scopes "MSI only". -->
+<!-- Cendoryx Agent for Windows — per-machine MSI.
+     Installs the agent under Program Files and registers it as the auto-start Windows
+     Service "CendoryxAgent" (LocalSystem); the MSI owns install, start, stop and removal.
+     Crash-restart recovery actions need the WiX Util extension and are not set here (the
+     `cendoryx-agent-windows install` path sets them when the MSI is not used).
+     The service waits until the device is enrolled: run `cendoryx-agent-windows enroll ...`
+     elevated once (or from the deployment tool) and it reports on its next pass. -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
   <Package
     Name="Cendoryx Agent"
     Manufacturer="Cendoryx"
-    Version="0.1.0.0"
+    Version="0.2.0.0"
     UpgradeCode="688C0EA6-0FDE-4F5A-85DB-3B7804A476DD"
-    Language="1033">
-
+    Language="1033"
+    Scope="perMachine">
     <MajorUpgrade DowngradeErrorMessage="A newer version of Cendoryx Agent is already installed." />
     <MediaTemplate EmbedCab="yes" />
-
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Cendoryx Agent" />
     </StandardDirectory>
-
     <Feature Id="Main" Title="Cendoryx Agent" Level="1">
       <ComponentGroupRef Id="AgentFiles" />
     </Feature>
   </Package>
-
   <Fragment>
     <ComponentGroup Id="AgentFiles" Directory="INSTALLFOLDER">
       <Component Id="AgentExe" Guid="{63B94A6D-1B22-4E2D-9A6E-2F0A41C0D2B7}">
         <File Id="AgentExeFile" Source="..\cendoryx-agent-windows.exe" KeyPath="yes" />
+        <ServiceInstall
+          Id="AgentService"
+          Name="CendoryxAgent"
+          DisplayName="Cendoryx Agent"
+          Description="Manages this device on behalf of your organisation (Cendoryx MDM)."
+          Type="ownProcess"
+          Start="auto"
+          ErrorControl="normal"
+          Account="LocalSystem"
+          Vital="yes" />
+        <ServiceControl
+          Id="AgentServiceControl"
+          Name="CendoryxAgent"
+          Start="install"
+          Stop="both"
+          Remove="uninstall"
+          Wait="yes" />
       </Component>
     </ComponentGroup>
   </Fragment>

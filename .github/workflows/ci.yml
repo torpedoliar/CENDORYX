@@ -118,6 +118,33 @@ jobs:
       - name: Build
         run: pnpm build
 
+  agent-windows:
+    name: agent-windows (gofmt, vet, test on Windows)
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: agent-windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: agent-windows/go.mod
+          cache-dependency-path: agent-windows/go.sum
+      - name: gofmt
+        shell: bash
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then echo "gofmt needed:"; echo "$unformatted"; exit 1; fi
+      - name: go vet (windows and linux builds)
+        shell: bash
+        run: |
+          go vet ./...
+          GOOS=linux go vet ./...
+      # The suite uses a fake platform: it never locks, messages or reboots the runner.
+      - name: go test
+        run: go test ./... -count=1
+
   proto:
     name: proto (buf lint, buf build)
     runs-on: ubuntu-latest
