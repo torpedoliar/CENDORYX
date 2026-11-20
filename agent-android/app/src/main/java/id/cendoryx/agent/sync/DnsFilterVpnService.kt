@@ -68,14 +68,18 @@ class DnsFilterVpnService : VpnService() {
         // tunnel — reading it after establish would hand us our own 10.255.255.1 and loop.
         val upstreamHost = systemDns()
         try {
-            tun = Builder()
+            val builder = Builder()
                 .addAddress(TUN_ADDRESS, 32)
-                // Route only the DNS server address into the tunnel: queries to it are read
-                // from the tun, everything else stays on the plant network (no full NAT).
+                // Route only DNS destinations into the tunnel: our own resolver address plus
+                // the public resolvers apps hard-code, so "dig @8.8.8.8" cannot skip the
+                // filter. Everything else stays on the plant network (no full NAT).
                 .addRoute(DNS_SERVER, 32)
                 .addDnsServer(DNS_SERVER)
                 .setSession("cendoryx-web-filter")
-                .establish() ?: throw IllegalStateException("VPN establish returned null")
+            for (resolver in WebFilterPlan.PUBLIC_RESOLVERS_V4) {
+                try { builder.addRoute(resolver, 32) } catch (e: IllegalArgumentException) { /* skip */ }
+            }
+            tun = builder.establish() ?: throw IllegalStateException("VPN establish returned null")
             store.setWebFilterActive(true)
             interceptDns(rules, upstreamHost)
         } catch (e: Exception) {
@@ -93,7 +97,8 @@ class DnsFilterVpnService : VpnService() {
         upstream.reuseAddress = true
         val protectedOk = protect(upstream)
         android.util.Log.i("CendoryxVpn", "upstream socket protected=" + protectedOk)
-        val upstreamAddr = InetAddress.getByName(upstreamHost)
+        var upstreamAddr = InetAddress.getByName(upstreamHost)
+        var failuresInARow = 0
         val pkt = ByteArray(65535)
         var seen = 0
         while (running.get()) {
@@ -106,6 +111,10 @@ class DnsFilterVpnService : VpnService() {
             val ihl = (pkt[0].toInt() and 0xF) * 4
             val protocol = pkt[9].toInt() and 0xFF
             if (version != 4 || ihl < 20 || protocol != 17 || n < ihl + 8) continue
+            // Only port 53 is DNS. Other UDP that reaches the tunnel is traffic to a routed
+            // public resolver (DoH over QUIC, DoT is TCP and already dropped above): drop it.
+            val dstPort = ((pkt[ihl + 2].toInt() and 0xFF) shl 8) or (pkt[ihl + 3].toInt() and 0xFF)
+            if (!WebFilterPlan.isDnsDatagram(dstPort)) continue
             val dns = ihl + 8
             val dnsLen = n - dns
             if (dnsLen < 12) continue
@@ -125,9 +134,17 @@ class DnsFilterVpnService : VpnService() {
                 upstream.receive(reply)
                 android.util.Log.i("CendoryxVpn", "forwarded " + qname + " -> " + reply.length + " bytes from upstream")
                 writeBack(pkt, reply.data, reply.length, output)
+                failuresInARow = 0
             } catch (e: Exception) {
                 // transient DNS failure, never a silent allow
                 android.util.Log.w("CendoryxVpn", "forward " + qname + " failed: " + e.javaClass.simpleName + ": " + e.message)
+                // The plant network may have changed (Wi-Fi roam, DHCP renew): after repeated
+                // failures look up the network's resolver again instead of insisting on the
+                // one captured at start. Offline on-prem networks never had 8.8.8.8 anyway.
+                if (++failuresInARow >= 3) {
+                    failuresInARow = 0
+                    runCatching { InetAddress.getByName(systemDns()) }.getOrNull()?.let { upstreamAddr = it }
+                }
             }
         }
         upstream.close()

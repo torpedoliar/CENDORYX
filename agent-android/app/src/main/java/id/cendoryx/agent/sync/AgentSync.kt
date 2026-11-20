@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.StatFs
+import android.os.UserManager
 import android.util.Log
 import java.io.File
 import id.cendoryx.agent.BuildConfig
@@ -591,11 +592,37 @@ object AgentSync {
         val admin = CendoryxAdminReceiver.component(context)
         val wf = webFilterRule(store)
         if (wf != null && wf.mode != "off") {
+            // lockdown=false on purpose: lockdown would cut ALL plant traffic (WMS/MES) the
+            // moment the filter process dies. The filter is hardened instead: hard-coded
+            // public resolvers are routed into the tunnel, encrypted-DNS hosts are refused,
+            // and Private DNS is pinned so a user cannot point it at a DoT server.
             try { dpm.setAlwaysOnVpnPackage(admin, context.packageName, false) } catch (e: Exception) { Log.w(TAG, "setAlwaysOnVpnPackage failed", e) }
+            pinPrivateDns(dpm, admin, true)
             runCatching { context.startService(Intent(context, DnsFilterVpnService::class.java).setAction(DnsFilterVpnService.ACTION_START)) }
         } else {
             runCatching { context.startService(Intent(context, DnsFilterVpnService::class.java).setAction(DnsFilterVpnService.ACTION_STOP)) }
             try { dpm.setAlwaysOnVpnPackage(admin, null, false) } catch (_: Exception) {}
+            pinPrivateDns(dpm, admin, false)
+        }
+    }
+
+    /**
+     * Private DNS (DoT, API 29+) would send lookups past the tunnel. While the filter runs the
+     * Device Owner sets the global mode to opportunistic (the Android default, which falls back
+     * to the network resolver — our tunnel — when no DoT server answers there) and forbids the
+     * user from choosing a specific DoT host. Turning the filter off lifts the restriction.
+     */
+    private fun pinPrivateDns(dpm: DevicePolicyManager, admin: android.content.ComponentName, on: Boolean) {
+        if (Build.VERSION.SDK_INT < 29) return
+        try {
+            if (on) {
+                dpm.setGlobalPrivateDnsModeOpportunistic(admin)
+                dpm.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_PRIVATE_DNS)
+            } else {
+                dpm.clearUserRestriction(admin, UserManager.DISALLOW_CONFIG_PRIVATE_DNS)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "private DNS pin failed", e)
         }
     }
 

@@ -25,6 +25,27 @@ class WebFilterPlanTest {
         assertTrue(WebFilterPlan.blocked("corp.example.org", "allowlist", listOf("corp.example.com")))
     }
 
+    @Test fun blocklistAlsoStopsEncryptedDnsBootstrap() {
+        assertTrue(WebFilterPlan.blocked("dns.google", "blocklist", listOf("ads.example.com")))
+        assertTrue(WebFilterPlan.blocked("mozilla.cloudflare-dns.com", "blocklist", emptyList()))
+        // Firefox canary: NXDOMAIN keeps Firefox on the system resolver.
+        assertTrue(WebFilterPlan.blocked("use-application-dns.net", "blocklist", emptyList()))
+        assertFalse(WebFilterPlan.blocked("google.com", "blocklist", emptyList()))
+        // Off still means off: no hidden blocking without a rule.
+        assertFalse(WebFilterPlan.blocked("dns.google", "off", emptyList()))
+    }
+
+    @Test fun allowlistBlocksEncryptedDnsUnlessListed() {
+        assertTrue(WebFilterPlan.blocked("cloudflare-dns.com", "allowlist", listOf("corp.example.com")))
+        assertFalse(WebFilterPlan.blocked("dns.google", "allowlist", listOf("dns.google")))
+    }
+
+    @Test fun onlyPort53IsTreatedAsDns() {
+        assertTrue(WebFilterPlan.isDnsDatagram(53))
+        assertFalse(WebFilterPlan.isDnsDatagram(443))
+        assertFalse(WebFilterPlan.isDnsDatagram(853))
+    }
+
     @Test fun hostnameIsNormalized() {
         assertTrue(WebFilterPlan.blocked("Ads.Example.Com.", "blocklist", listOf("example.com")))
     }
