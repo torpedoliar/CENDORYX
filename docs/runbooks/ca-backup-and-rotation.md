@@ -89,6 +89,27 @@ openssl x509 -in ca-baru.pem -pubkey -noout | openssl pkey -pubin -outform DER |
 Untuk perangkat fisik, jalankan harness mTLS penuh (`-Serial <serial>`); ia memeriksa
 attestation, heartbeat mTLS, rekey, dan pencabutan sekaligus.
 
+## 5b. Materi CA untuk deployment compose (`deploy/compose.prod.yml`)
+
+Sejak 2026-11-20 compose produksi membuka **listener perangkat terpisah** (`CENDORYX_AGENT_LISTEN_ADDR=0.0.0.0:8443`,
+dipublikasikan di `${CENDORYX_AGENT_BIND:-0.0.0.0}:${CENDORYX_AGENT_PORT:-8443}`) yang mengakhiri TLS dan
+mTLS di dalam proses API, dan mewajibkan sertifikat klien (`CENDORYX_AGENT_REQUIRE_MTLS=1`, fail closed).
+Listener dashboard (8080) tetap HTTP polos di belakang proxy di host yang sama. API **menolak start**
+bila file di bawah belum ada:
+
+| File di `deploy/tls/` | Isi |
+|---|---|
+| `server-fullchain.pem` | leaf TLS server + rantai sampai Agent Server CA (yang dipin agent) |
+| `server-key.pem` | kunci privat leaf |
+| `device-ca.pem` | sertifikat Device Issuing CA (juga dipakai sebagai `CENDORYX_DEVICE_CLIENT_CA`) |
+| `device-ca-key.pem` | kunci privat Device Issuing CA |
+
+- File harus terbaca oleh uid **10001** di container (`chown 10001` atau mode `0640` dengan grup yang sesuai);
+  `deploy/tls/` di-gitignore.
+- URL server di payload provisioning/QR harus menunjuk ke listener perangkat (`https://<host>:8443`),
+  dengan `server_spki_pins` = SPKI Agent Server CA (§5).
+- `CENDORYX_AGENT_REQUIRE_MTLS=0` di `deploy/.env` menghidupkan kembali fallback bearer — hanya untuk lab.
+
 ## 6. Yang belum ada (jujur)
 
 - Belum ada alat rotasi otomatis (script cutover pin) — prosedur ini manual dan sengaja

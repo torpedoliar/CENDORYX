@@ -1,6 +1,6 @@
 # ADR 0019: Autentikasi admin — argon2id, TOTP, sesi server-side, dan RBAC
 
-**Status:** Diterima (2026-10-31). Membuka jalan masuk **terautentikasi** untuk data perangkat; operasi tulis belum ada. Catatan "belum ada rate limiting / lockout" pada Konsekuensi kini digantikan [ADR 0020](0020-login-throttling.md); keputusan lain tetap berlaku.
+**Status:** Diterima (2026-10-31). Membuka jalan masuk **terautentikasi** untuk data perangkat; operasi tulis belum ada. Catatan "belum ada rate limiting / lockout" pada Konsekuensi kini digantikan [ADR 0020](0020-login-throttling.md); keputusan lain tetap berlaku. **§2 "2FA wajib" diubah oleh [ADR 0051](0051-optional-two-factor.md)**: TOTP kini opsional per akun (self-service), password tetap argon2id.
 
 ## Keputusan
 1. **Password**: argon2id dengan parameter OWASP minimum (19 MiB, t=2, p=1, salt 16 byte, key 32 byte) dalam format PHC. Panjang minimum 12 karakter. Verifikasi memakai perbandingan waktu-konstan.

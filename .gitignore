@@ -30,7 +30,7 @@ Thumbs.db
 .vscode/
 
 # generated standalone mockup
-Cendoryx-Mockup.html
+Cendoryx-Mockup*.html
 *.tsbuildinfo
 dist-debug/
 

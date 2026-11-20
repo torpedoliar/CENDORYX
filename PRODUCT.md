@@ -24,10 +24,14 @@ Two deployments from one codebase: **Cendoryx Cloud** (multi-tenant SaaS, hosted
 iOS/macOS, BYOD/work profile, external integrations (AD/ERP), public API, native Windows OMA-DM.
 
 ## Truth constraints
-- The dashboard in `web/` is a **clickable mockup with sample data**: no authentication, no persistence, no device communication.
-- `server/` is a **foundation plus one demo read endpoint**: health/readiness, a v1 protobuf contract, a tenant-safe schema, and `GET /v1/devices` that only runs with an explicit flag, a loopback bind and a server-configured tenant. Authentication (argon2id + TOTP, server-side sessions, role-based access) exists for reading devices; there is still **no write path and no agent**, and the dashboard login screen is not yet wired to it.
-- The Devices screen can read that endpoint (`?api=…`) but falls back to sample data; never present the demo API as production or as multi-tenant-safe.
-- Never describe the mockup as a working MDM.
+_Updated 2026-11-20 (see [audit](docs/audits/2026-11-20-audit.md))._
+- **Pre-pilot, not production.** The parts below run end to end in development and on one physical Zebra TC22; they have not run on a customer's factory network.
+- `server/` is a working API: tenant isolation with forced row-level security, sign-in (argon2id, optional per-account TOTP, server-side sessions, roles), about 25 audited write routes (commands, policies, enrollment, operators, apps, files, settings), device enrollment with mTLS + Android key attestation, long-poll doorbell, licensing with seats, and Email/Telegram alerts.
+- `agent-android/` is a Device Owner agent: enrollment, heartbeat, policy enforcement per rule, commands (lock, reboot, message, wipe with on-device confirmation, install/uninstall, file push), kiosk, DNS web filter, location, Shift Mode check-in. Remote wipe still needs an operator tap; app block lists, reset-password, alarm, remote view and OEMConfig are not done.
+- `agent-windows/` is an early console program (enroll, heartbeat, basic commands), **not** yet a Windows service.
+- The dashboard in `web/` runs in two modes: **live** when served with the API (same origin or `?api=…`), and **demo** with labelled sample data when opened as the standalone file. Several screens are still partly sample even in live mode; they carry a sample badge. Never present sample numbers as live data.
+- The wire format is hand-written JSON, not protobuf (ADR 0003 partly revised); `proto/` is a reference model.
+- Never describe Cendoryx as production-ready MDM until a pilot has run.
 
 ## Where the truth lives
 [vision](docs/vision.md) · [architecture](docs/architecture.md) · [domain glossary](docs/glossary.md) · [decisions](docs/decisions/README.md) · [roadmap](docs/roadmap.md) · [API contract](docs/api-contract.md)

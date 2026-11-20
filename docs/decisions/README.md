@@ -4,8 +4,8 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 
 - [ADR 0001: Monorepo tunggal](0001-monorepo.md)
 - [ADR 0002: Backend Go sebagai single binary](0002-backend-go.md)
-- [ADR 0003: Protobuf + Buf sebagai kontrak](0003-protobuf-contract.md)
-- [ADR 0004: NATS JetStream untuk komunikasi agent](0004-messaging-nats.md)
+- [ADR 0003: Protobuf + Buf sebagai kontrak](0003-protobuf-contract.md) — *direvisi sebagian: wire saat ini JSON*
+- [ADR 0004: NATS JetStream untuk komunikasi agent](0004-messaging-nats.md) — *digantikan oleh 0031/0044*
 - [ADR 0005: Model multi-tenant](0005-tenancy.md)
 - [ADR 0006: Agent Android native Kotlin sebagai Device Owner](0006-android-agent.md)
 - [ADR 0007: Filter website via VPN lokal (DNS)](0007-web-filtering.md)
@@ -20,7 +20,7 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0016: Alur admin akhir pada mockup frontend](0016-admin-screens.md)
 - [ADR 0017: Fondasi backend Fase 0 — kontrak, skema, dan proses yang belum siap produksi](0017-backend-foundation.md)
 - [ADR 0018: Irisan vertikal pertama — read API demo dan role aplikasi least-privilege](0018-first-vertical-slice.md)
-- [ADR 0019: Autentikasi admin — argon2id, TOTP, sesi server-side, dan RBAC](0019-admin-authentication.md)
+- [ADR 0019: Autentikasi admin — argon2id, TOTP, sesi server-side, dan RBAC](0019-admin-authentication.md) — *§2 diubah oleh 0051 (2FA opsional)*
 - [ADR 0020: Throttling sign-in — kunci per alamat dan kuota per klien](0020-login-throttling.md)
 - [ADR 0021: Satu aturan normalisasi email admin](0021-admin-email-normalisation.md)
 - [ADR 0022: Kebijakan origin API terautentikasi dan login dashboard](0022-authenticated-origin-policy.md)

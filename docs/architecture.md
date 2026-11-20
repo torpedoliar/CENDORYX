@@ -30,7 +30,7 @@
 | Modul | Tugas |
 |---|---|
 | **API** | Connect-RPC untuk dashboard (gRPC + HTTP/JSON) |
-| **Agent Gateway** | Koneksi agent via MQTT (NATS), enrollment, heartbeat, presence |
+| **Agent Gateway** | Koneksi agent via HTTPS + mTLS: enrollment, heartbeat, long-poll doorbell, outbox event (ADR 0031/0044) |
 | **Command Service** | Antrian perintah per Device (JetStream), status, TTL, retry |
 | **Policy Engine** | Resolusi Policy Tenant → Group → Device, versioning, compliance |
 | **App Catalog** | Upload APK/MSI, metadata, distribusi |
@@ -48,7 +48,7 @@
 | Backend | **Go** · Connect-RPC · sqlc · pgx · golang-migrate |
 | Kontrak | **Protobuf + Buf** (codegen Go, TypeScript, Kotlin; `buf breaking`) |
 | Database | **PostgreSQL 17** · Row Level Security · partisi bulanan untuk time-series |
-| Messaging | **NATS + JetStream** (MQTT listener untuk agent) · FCM opsional untuk wake-up |
+| Messaging | HTTPS long-poll (`/v1/agent/signal`) + PostgreSQL `LISTEN/NOTIFY`; NATS (ADR 0004) digantikan, belum dipakai |
 | Object storage | S3 (Cloud) / MinIO atau disk lokal (on-prem) |
 | Peta | **MapLibre GL JS** · tile vector (Cloud) / **PMTiles Indonesia** disajikan server (on-prem offline) |
 | Dashboard | **React + TypeScript + Vite** · TanStack Router/Query · Tailwind v4 · shadcn/ui · i18next (EN default, ID) |

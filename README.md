@@ -13,7 +13,7 @@ Tersedia dalam dua mode deployment dengan satu codebase:
 ## Dokumentasi
 - [PRODUCT.md](PRODUCT.md) — ringkasan produk, pengguna, dan batas kebenaran
 - [DESIGN.md](DESIGN.md) — kontrak visual ringkas
-- [Audit terakhir](docs/audits/2026-10-31-audit.md) — temuan & perbaikan
+- [Audit terakhir](docs/audits/2026-11-20-audit.md) — temuan & perbaikan
 - [Log Brainstorming](docs/brainstorming-log.md) — ringkasan semua keputusan
 - [Visi & Ruang Lingkup](docs/vision.md)
 - [Arsitektur & Tech Stack](docs/architecture.md)
@@ -28,24 +28,24 @@ Tersedia dalam dua mode deployment dengan satu codebase:
 ## Struktur repo
 ```
 cendoryx/
-├── proto/            # ✅ kontrak Protobuf v1 (belum ada codegen)
-├── server/           # ✅ Go: skema tenant-safe, login+2FA, throttling, baca perangkat (belum ada operasi tulis)
-├── web/              # ✅ mockup dashboard React (data contoh)
-├── agent-android/    # ⏳ rencana — agent Kotlin (Device Owner)
-├── agent-windows/    # ⏳ rencana — agent Go (Windows Service)
-├── portal/           # ⏳ rencana — portal pusat: billing, lisensi, partner
-├── deploy/           # ⏳ rencana — Helm/installer on-prem (dev compose ada di server/)
+├── proto/            # kontrak rujukan Protobuf v1 (wire saat ini JSON; belum ada codegen, ADR 0003)
+├── server/           # ✅ Go API: RLS per tenant, login + 2FA opsional, perintah, policy, enrollment mTLS, lisensi, alert
+│   └── cmd/central/  # ✅ otoritas lisensi pusat (token operator wajib)
+├── web/              # ✅ dashboard React: mode live (API) dan mode demo berlabel sampel
+├── agent-android/    # ✅ agent Kotlin Device Owner (pra-pilot; teruji di emulator + Zebra TC22)
+├── agent-windows/    # ⏳ awal — program konsol Go (belum Windows Service)
+├── deploy/           # ✅ compose produksi satu host (listener mTLS untuk perangkat)
 └── docs/
 ```
 
-## Backend (fondasi)
-`server/` belum siap produksi. Ada `/healthz`, `/readyz`, dan **API demo baca** `GET /v1/devices` yang hanya aktif dengan flag + bind loopback + tenant dari konfigurasi (tanpa autentikasi). Ada juga mode **terautentikasi**: login password + TOTP, sesi server-side, RBAC, serta pembatasan login (kunci bertahap per alamat + kuota per klien); tenant diambil dari sesi, bukan dari klien (ADR 0019, 0020). Dashboard menampilkan data nyata bila dibuka dengan `?api=…` (masih memakai halaman login demo, belum tersambung ke `/v1/auth/*`). Lihat [ADR 0017](docs/decisions/0017-backend-foundation.md), [ADR 0018](docs/decisions/0018-first-vertical-slice.md), [ADR 0019](docs/decisions/0019-admin-authentication.md), [ADR 0020](docs/decisions/0020-login-throttling.md).
+## Status (2026-11-20)
+**Pra-pilot.** Server, dashboard, dan agent Android berjalan end-to-end di lingkungan pengembangan dan di satu Zebra TC22 fisik; belum pernah berjalan di jaringan pabrik pelanggan. Ringkasan jujur ada di [PRODUCT.md](PRODUCT.md) (Truth constraints) dan [audit 2026-11-20](docs/audits/2026-11-20-audit.md).
 
-## Status
-**Fase D — Mockup Frontend.** Selesai: shell aplikasi, **Overview**, **Devices** (daftar & detail), **Custody Report**, **Kiosk Builder**, **Agent simulator** (Shift Login di perangkat), **Enrollment**, **Policies**, **Operators & Shifts**, **Apps**, **Rilis APK**, **Alerts**, **Settings**, **Web filter**, **Reports**, **Audit log**, dan demo **Login + 2FA** — 16 rute, semuanya frontend-only.
-Buka `Cendoryx-Mockup.html` (dibuat dengan `pnpm build:file` di folder `web/`).
+`Cendoryx-Mockup.html` di root adalah build mandiri dashboard (`pnpm build:file` di `web/`) dalam mode demo dengan data contoh; file ini di-gitignore. Mockup yang disetujui 2026-10-31 disimpan sebagai `Cendoryx-Mockup.approved-2026-10-31.html`.
 
-## Menjalankan dashboard (mockup)
+## Deployment
+Lihat `deploy/compose.prod.yml` dan `deploy/.env.example`. Perangkat terhubung ke listener mTLS terpisah (port 8443) yang membutuhkan materi CA di `deploy/tls/` sebelum `docker compose up` (lihat [runbook CA](docs/runbooks/ca-backup-and-rotation.md)).
+## Menjalankan dashboard
 ```
 cd web
 pnpm install

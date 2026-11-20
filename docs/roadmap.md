@@ -1,6 +1,6 @@
 # Roadmap — Cendoryx
 
-Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa didemokan. Eksekusi paralel per gelombang: [workplan-parallel.md](workplan-parallel.md).
+Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa didemokan. **Status per item yang paling mutakhir ada di [overnight-90-ledger](plans/overnight-90-ledger.md) dan [audit 2026-11-20](audits/2026-11-20-audit.md)**; centang di bawah tidak selalu diperbarui. Eksekusi paralel per gelombang: [workplan-parallel.md](workplan-parallel.md).
 
 ## Fase D — Desain & Mockup Frontend (SEDANG BERJALAN)
 - ✅ Arah visual "Clean Industrial", design system v1.0, style tile disetujui (ADR 0011, 0012).
@@ -21,13 +21,13 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 
 ## Fase 0 — Fondasi (SEDANG BERJALAN)
 - ✅ Kontrak Protobuf v1 (`proto/cendoryx/v1`): tenant/site/group/device, policy draft+publish, enrollment token, command status, operator/custody, APK release, alert. Belum ada binding HTTP/JSON atau codegen.
-- ✅ Skema PostgreSQL tenant-safe (`server/migrations/0001_cendoryx_fase0.sql`): 13 tabel, composite FK ber-tenant, RLS FORCE fail-closed; teruji isolasi lintas tenant.
+- ✅ Skema PostgreSQL tenant-safe (`server/migrations/0001_cendoryx_fase0.sql`): tabel awal 13 (kini 27 setelah migrasi lanjutan), composite FK ber-tenant, RLS FORCE fail-closed; teruji isolasi lintas tenant.
 - ✅ Fondasi proses Go: `/healthz` 200, `/readyz` 503, path produk 404, `go vet` + unit test lulus. Docker Compose dev Postgres.
 - ✅ **Irisan vertikal pertama**: `GET /v1/devices` (demo, loopback-only, tenant dari konfigurasi), store pgx ber-RLS, seed dev, role least-privilege, dan panel “Live read API” di halaman Devices (ADR 0018).
-- ✅ **Autentikasi admin**: argon2id + TOTP wajib, sesi server-side dengan cookie HttpOnly, tenant dari sesi, dan RBAC fail-closed (ADR 0019).
+- ✅ **Autentikasi admin**: argon2id + TOTP (wajib di ADR 0019, kini opsional per akun sejak ADR 0051), sesi server-side dengan cookie HttpOnly, tenant dari sesi, dan RBAC fail-closed (ADR 0019).
 - ✅ **Throttling sign-in**: kunci bertahap per alamat (persisten) + kuota per klien, tanpa membocorkan keberadaan akun (ADR 0020).
 - ✅ **Login dashboard tersambung**: kebijakan origin allowlist ber-credentials + layar login memanggil `/v1/auth/*`, sesi dipulihkan lewat `/v1/auth/me`, dan sign-out mencabut sesi (ADR 0022).
-- ✅ **Nama dari API**: `/v1/tenant`, `/v1/sites`, `/v1/groups` (RLS, tenant dari sesi). Sidebar menampilkan nama tenant nyata dan tabel perangkat menampilkan nama site/group, bukan UUID pendek. Kuota kursi tetap tersembunyi karena lisensi belum ada.
+- ✅ **Nama dari API**: `/v1/tenant`, `/v1/sites`, `/v1/groups` (RLS, tenant dari sesi). Sidebar menampilkan nama tenant nyata dan tabel perangkat menampilkan nama site/group, bukan UUID pendek. (Kuota kursi kini dari lisensi aktif, ADR 0050.)
 - ✅ **Pemulihan akun offline**: `cendoryx-admin list|unlock|set-password|reset-totp`, reset mencabut sesi hidup (ADR 0023). Pemulihan mandiri menunggu email.
 - ✅ **Operasi tulis pertama**: acknowledge alert (`post /v1/alerts/{id}/acknowledge`) dengan guard origin CSRF (ADR 0024). Tabel `alert` ditambahkan (migrasi 0005) untuk menutup gap antara proto `AlertService` dan skema.
 - ✅ Kirim perintah perangkat (dispatch lock/reboot/message/wipe/install_app) dengan Idempotency-Key + audit. Berikutnya: lisensi/kursi saat Fase 3.
@@ -37,7 +37,7 @@ Disusun untuk developer tunggal. Setiap fase menghasilkan sesuatu yang bisa dide
 
 ## Fase 1 — Android Core (MVP)
 - Agent Kotlin sebagai Device Owner, enrollment QR.
-- Koneksi agent ↔ server: HTTPS + mTLS dengan long-poll, heartbeat, status online (ADR 0031; MQTT via NATS menyusul bila latensi menuntut).
+- ✅ Koneksi agent ↔ server: HTTPS + mTLS dengan long-poll doorbell, heartbeat, status online (ADR 0031, 0032, 0044). NATS (ADR 0004) digantikan.
 - Inventaris perangkat & aplikasi.
 - Command: lock, reboot, wipe, pesan.
 - Policy keamanan dasar + allowlist/blocklist aplikasi.

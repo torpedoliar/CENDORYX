@@ -1,6 +1,6 @@
 # ADR 0032: Identitas perangkat — kunci di Android Keystore, sertifikat klien berumur pendek, mTLS, dan pinning server
 
-**Status:** Diusulkan (2026-11-02), aliran F. Menjawab open-questions B3. Pasangan dari [ADR 0031](0031-agent-protocol.md); detail pesan di [agent-v1](../protocol/agent-v1.md).
+**Status:** Diterima dan diimplementasikan (2026-11-04; lihat [ADR 0042](0042-agent-server-spki-pinning.md), [ADR 0043](0043-device-credential-lookup.md), audit 2026-11-03 addendum). Sejak 2026-11-20 deployment compose mewajibkan mTLS untuk perangkat secara default (`CENDORYX_AGENT_REQUIRE_MTLS=1`, listener agen terpisah `CENDORYX_AGENT_LISTEN_ADDR`). Diusulkan 2026-11-02, aliran F. Menjawab open-questions B3. Pasangan dari [ADR 0031](0031-agent-protocol.md); detail pesan di [agent-v1](../protocol/agent-v1.md).
 
 ## Konteks
 - Perangkat corporate-owned, Device Owner (ADR 0006), di-enroll via QR yang memuat token sekali pakai (ADR 0014, tabel `enrollment_token` menyimpan hash token).

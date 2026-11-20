@@ -1,6 +1,6 @@
 # ADR 0050: Enforcement lisensi di server distribusi — Ed25519, seat, edisi, read-only
 
-**Status:** Diterima (2026-11-06). Mengimplementasikan [ADR 0008](0008-licensing.md) di sisi server distribusi; otoritas pusat penerbitnya menyusul (roadmap Fase 3/6, rencana T11).
+**Status:** Diterima (2026-11-06). *Addendum 2026-11-20:* otoritas Central (`server/cmd/central`) kini mewajibkan **token operator** (`CENDORYX_CENTRAL_OPERATOR_TOKEN`, ≥ 32 karakter) untuk registrasi instance, penerbitan lisensi, dan halaman monitoring; kunci registrasi instance hanya bisa mengirim telemetri, sehingga instance tidak bisa menerbitkan lisensinya sendiri. Mengimplementasikan [ADR 0008](0008-licensing.md) di sisi server distribusi; otoritas pusat penerbitnya menyusul (roadmap Fase 3/6, rencana T11).
 
 ## Keputusan
 
