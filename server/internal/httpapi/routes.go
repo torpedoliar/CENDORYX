@@ -15,8 +15,11 @@ func registerAuthRoutes(mux *http.ServeMux, opts Options) {
 	if opts.Auth == nil {
 		return
 	}
-	mux.HandleFunc("POST /v1/auth/login", func(w http.ResponseWriter, r *http.Request) { handleLogin(w, r, opts) })
-	mux.HandleFunc("POST /v1/auth/logout", func(w http.ResponseWriter, r *http.Request) { handleLogout(w, r, opts) })
+	// Sign-in and sign-out change state too (a session cookie appears or disappears), so
+	// they sit behind the same origin guard as every other write: no login CSRF (an
+	// attacker's page signing the victim into the attacker's account) and no forced logout.
+	mux.Handle("POST /v1/auth/login", requireWriteOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handleLogin(w, r, opts) }), opts))
+	mux.Handle("POST /v1/auth/logout", requireWriteOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { handleLogout(w, r, opts) }), opts))
 	mux.Handle("GET /v1/auth/me", requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
 		writeJSON(w, http.StatusOK, loginResponse{Admin: toAdminDTO(s), ExpiresAt: s.ExpiresAt.UTC().Format(time.RFC3339)})
 	}))

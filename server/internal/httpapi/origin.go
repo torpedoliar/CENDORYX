@@ -20,7 +20,7 @@ import (
 func requireWriteOrigin(next http.Handler, opts Options) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		if origin != "" && !sameOrigin(origin, r.Host) && !containsOrigin(opts.AllowedOrigins, origin) {
+		if origin != "" && !sameOrigin(origin, r.Host, r.TLS != nil) && !containsOrigin(opts.AllowedOrigins, origin) {
 			writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "cross-origin state change is not allowed"})
 			return
 		}
@@ -29,10 +29,16 @@ func requireWriteOrigin(next http.Handler, opts Options) http.Handler {
 }
 
 // sameOrigin reports whether origin is the request's own origin, tolerating the default
-// port spelling (the browser omits :80/:443).
-func sameOrigin(origin, requestHost string) bool {
+// port spelling (the browser omits :80/:443). The scheme is compared only when this process
+// terminated TLS itself (requestTLS): then an http:// origin is a different origin and is
+// refused. Behind a TLS-terminating proxy the hop to us is plain HTTP and the original
+// scheme is not reliably known, so only host and port are compared there.
+func sameOrigin(origin, requestHost string, requestTLS bool) bool {
 	u, err := url.Parse(origin)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	if requestTLS && u.Scheme != "https" {
 		return false
 	}
 	oh := strings.ToLower(u.Host)

@@ -146,6 +146,21 @@ func (a *loginAttempt) run(ctx context.Context, req loginRequest) {
 		a.serverError("creating a session failed", err)
 		return
 	}
+	// ADR 0025: a successful sign-in is an admin action and lands in the audit trail. The
+	// session and the audit row cannot share a transaction here, so the sign-in fails
+	// closed: without its audit row the fresh session is revoked and the caller gets an
+	// error. Failed attempts carry no trustworthy tenant and stay in the throttle table.
+	if a.opts.Audit != nil {
+		actor := store.AuditActor{Kind: "admin", Identifier: admin.Email, ID: admin.ID}
+		details := map[string]string{"client": a.client, "two_factor": strconv.FormatBool(admin.TOTPSecret != "")}
+		if err := a.opts.Audit.RecordAdminAudit(ctx, admin.TenantID, actor, "admin.login", details, a.now); err != nil {
+			if rerr := a.opts.Auth.RevokeSession(ctx, hash); rerr != nil {
+				slog.Error("revoking an unaudited session failed", "error", rerr)
+			}
+			a.serverError("recording the sign-in audit failed", err)
+			return
+		}
+	}
 	// The session exists; a failed reset only makes a later lockout stricter, so it
 	// must not turn a successful sign-in into an error.
 	if err := a.opts.Auth.ClearLoginFailures(ctx, a.key); err != nil {

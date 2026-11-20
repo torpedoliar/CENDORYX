@@ -9,19 +9,23 @@ import (
 func TestSameOrigin(t *testing.T) {
 	for _, tc := range []struct {
 		origin, host string
+		tls          bool
 		want         bool
 	}{
-		{"http://localhost:5173", "localhost:5173", true},
-		{"https://api.example.com", "api.example.com", true},
-		{"http://api.example.com", "api.example.com:80", true},   // default port omitted in Origin
-		{"https://api.example.com", "api.example.com:443", true}, // default port omitted in Origin
-		{"http://evil.example.com", "api.example.com", false},
-		{"http://localhost:5173", "localhost:5174", false},
-		{"ftp://api.example.com", "api.example.com", false},
-		{"not a url", "api.example.com", false},
+		{"http://localhost:5173", "localhost:5173", false, true},
+		{"https://api.example.com", "api.example.com", false, true},
+		{"https://api.example.com", "api.example.com", true, true},
+		{"http://api.example.com", "api.example.com", true, false},         // http page vs a TLS server
+		{"http://api.example.com", "api.example.com:80", false, true},      // default port omitted in Origin
+		{"https://api.example.com", "api.example.com:443", false, true},    // default port omitted in Origin
+		{"http://api.example.com:443", "api.example.com:443", true, false}, // scheme still differs
+		{"http://evil.example.com", "api.example.com", false, false},
+		{"http://localhost:5173", "localhost:5174", false, false},
+		{"ftp://api.example.com", "api.example.com", false, false},
+		{"not a url", "api.example.com", false, false},
 	} {
-		if got := sameOrigin(tc.origin, tc.host); got != tc.want {
-			t.Errorf("sameOrigin(%q, %q) = %v, want %v", tc.origin, tc.host, got, tc.want)
+		if got := sameOrigin(tc.origin, tc.host, tc.tls); got != tc.want {
+			t.Errorf("sameOrigin(%q, %q, tls=%v) = %v, want %v", tc.origin, tc.host, tc.tls, got, tc.want)
 		}
 	}
 }
