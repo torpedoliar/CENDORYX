@@ -20,6 +20,9 @@ type fakeAudit struct {
 	gotTenant string
 	gotSize   int
 	gotToken  string
+	// RecordAdminAudit: recordErr fails the write; recorded collects actions written.
+	recordErr error
+	recorded  []string
 }
 
 func (f *fakeAudit) ListAuditEvents(_ context.Context, tenantID string, pageSize int, pageToken string) (store.AuditPage, error) {
@@ -156,6 +159,10 @@ func TestListAuditValidatesAndHidesFailures(t *testing.T) {
 
 // RecordAdminAudit (T9) joined the interface for the file-upload audit; the fake mirrors
 // the contract so the audit tests keep compiling.
-func (f *fakeAudit) RecordAdminAudit(_ context.Context, _ string, _ store.AuditActor, _ string, _ map[string]string, _ time.Time) error {
+func (f *fakeAudit) RecordAdminAudit(_ context.Context, _ string, _ store.AuditActor, action string, _ map[string]string, _ time.Time) error {
+	if f.recordErr != nil {
+		return f.recordErr
+	}
+	f.recorded = append(f.recorded, action)
 	return nil
 }

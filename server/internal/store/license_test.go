@@ -61,14 +61,19 @@ func TestLicenseSeatLimit(t *testing.T) {
 		}
 		return raw, id
 	}
-	enroll := func(n int) error {
-		raw, _ := issue(n)
+	tokens := map[int]string{}
+	enrollWith := func(raw string, n int) error {
 		_, err := pApp.EnrollDevice(ctx, raw, EnrollmentRequest{
 			DeviceKey:    fmt.Sprintf("lic:%d:%d", suffix, n),
 			Platform:     "android",
 			SerialNumber: fmt.Sprintf("LIC-%d-%d", suffix, n),
 		}, now)
 		return err
+	}
+	enroll := func(n int) error {
+		raw, _ := issue(n)
+		tokens[n] = raw
+		return enrollWith(raw, n)
 	}
 
 	// Unlicensed: enrollment is not refused (dev / awaiting activation).
@@ -92,6 +97,11 @@ func TestLicenseSeatLimit(t *testing.T) {
 	// The seat is taken by the device from step 1: the next enrollment is refused.
 	if err := enroll(2); !errors.Is(err, ErrSeatLimitReached) {
 		t.Fatalf("enroll over seat limit = %v, want ErrSeatLimitReached", err)
+	}
+	// The device that already holds the only seat may still retry/rotate its own
+	// enrollment: re-enrolling takes no new seat, so a full tenant cannot strand it.
+	if err := enrollWith(tokens[1], 1); err != nil {
+		t.Fatalf("re-enroll of a seated device at full seats = %v, want success", err)
 	}
 
 	// The runtime role can read the license but can never write it.

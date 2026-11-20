@@ -130,27 +130,6 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 	}
 	actor := AuditActor{Kind: "agent", Identifier: "device:" + req.DeviceKey}
 
-	// Seat enforcement (roadmap Fase 3, ADR 0008): a tenant with an activated license may
-	// enroll up to its seat count. No license row means licensing is not in force for this
-	// tenant (dev, or a SaaS tenant awaiting activation) and nothing is refused — the
-	// dashboard shows the unlicensed state honestly rather than blocking pilots.
-	var seats int
-	err = tx.QueryRow(ctx, "SELECT seats FROM license WHERE tenant_id = $1::uuid", tok.TenantID).Scan(&seats)
-	switch {
-	case err == nil:
-		var used int
-		if err := tx.QueryRow(ctx, "SELECT count(*) FROM device WHERE tenant_id = $1::uuid", tok.TenantID).Scan(&used); err != nil {
-			return EnrolledDevice{}, fmt.Errorf("count seats: %w", err)
-		}
-		if used >= seats {
-			return EnrolledDevice{}, ErrSeatLimitReached
-		}
-	case errors.Is(err, pgx.ErrNoRows):
-		// unlicensed: allowed
-	default:
-		return EnrolledDevice{}, fmt.Errorf("read license: %w", err)
-	}
-
 	var existingID, existingToken string
 	err = tx.QueryRow(ctx, "SELECT id::text, COALESCE(enrolled_via_token_id::text, '') FROM device WHERE device_key = $1", req.DeviceKey).Scan(&existingID, &existingToken)
 	switch {
@@ -208,6 +187,14 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 	// A new handset needs a use, so exhaustion is only fatal here.
 	if tok.Status(now) == "exhausted" {
 		return EnrolledDevice{}, ErrEnrollmentExhausted
+	}
+
+	// Seat enforcement (roadmap Fase 3, ADR 0008/0050) applies to NEW devices only: a
+	// handset retrying or rotating its own enrollment (handled above) already holds its
+	// seat. No license row means licensing is not in force for this tenant (dev, or a SaaS
+	// tenant awaiting activation) and nothing is refused.
+	if err := checkSeat(ctx, tx, tok.TenantID); err != nil {
+		return EnrolledDevice{}, err
 	}
 
 	// A new handset: spend one use, then create the device. Both happen in this transaction,
@@ -340,4 +327,31 @@ func (p *PG) authenticateByHash(ctx context.Context, hash []byte, kind string, n
 		return EnrolledDevice{}, err
 	}
 	return d, nil
+}
+
+// checkSeat refuses a new device once the tenant's activated license is full. A
+// transaction-scoped advisory lock per tenant serialises concurrent enrollments, so two
+// handsets enrolling at once cannot both take the last seat: the second waits, then counts
+// the first one's committed row (READ COMMITTED takes a fresh snapshot per statement). The
+// lock needs no table privilege, keeping the runtime role read-only on license.
+func checkSeat(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	var seats int
+	err := tx.QueryRow(ctx, "SELECT seats FROM license WHERE tenant_id = $1::uuid", tenantID).Scan(&seats)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil // unlicensed: allowed
+	}
+	if err != nil {
+		return fmt.Errorf("read license: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('cendoryx.seat:' || $1::text, 0))", tenantID); err != nil {
+		return fmt.Errorf("lock seats: %w", err)
+	}
+	var used int
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM device WHERE tenant_id = $1::uuid", tenantID).Scan(&used); err != nil {
+		return fmt.Errorf("count seats: %w", err)
+	}
+	if used >= seats {
+		return ErrSeatLimitReached
+	}
+	return nil
 }

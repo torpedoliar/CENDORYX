@@ -113,21 +113,31 @@ func handleUploadFile(w http.ResponseWriter, r *http.Request, opts Options, s st
 	}
 	sha := hex.EncodeToString(sum.Sum(nil))
 	final := filepath.Join(tenantDir, sha+".bin")
+	created := false
 	if _, err := os.Stat(final); errors.Is(err, os.ErrNotExist) {
 		if err := os.Rename(tmpPath, final); err != nil {
 			slog.Error("push file rename", "error", err)
 			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "file storage is unavailable"})
 			return
 		}
+		created = true
 	} else {
 		_ = os.Remove(tmpPath) // identical bytes already stored
 	}
 	// The upload itself is audited (ADR 0025): which admin pushed what digest. The audit
-	// IS the record — the bytes are content-addressed and carry no row of their own.
+	// IS the record — the bytes are content-addressed and carry no row of their own. A file
+	// write and a database row cannot share a transaction, so the upload fails closed: when
+	// the audit row cannot be written, bytes this request stored are removed and the admin
+	// gets an error, so no file is ever servable without its audit trail.
 	auditCtx, auditCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer auditCancel()
 	if err := opts.Audit.RecordAdminAudit(auditCtx, s.TenantID, store.AuditActor{Kind: "admin", Identifier: s.Email, ID: s.AdminID}, "file.upload", map[string]string{"sha256": sha, "size_bytes": strconv.FormatInt(n, 10)}, time.Now().UTC()); err != nil {
 		slog.Error("file upload audit", "error", err)
+		if created {
+			_ = os.Remove(final)
+		}
+		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "upload could not be recorded"})
+		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"sha256":     sha,
