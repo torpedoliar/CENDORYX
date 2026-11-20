@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Operator feedback (design §8): success/failure buzz on shift check in. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Device Owner grants this to itself at provisioning so the serial can seed device_key. -->
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
     <!-- Location (T10): the location policy grants these through DevicePolicyManager; without
@@ -27,7 +29,7 @@
         android:icon="@android:drawable/ic_lock_lock"
         android:networkSecurityConfig="@xml/network_security_config"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.DarkActionBar">
+        android:theme="@style/Theme.Cendoryx.Operator">
 
         <activity
             android:name=".ui.StatusActivity"
@@ -46,7 +48,7 @@
             android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTask"
-            android:theme="@android:style/Theme.Material.NoActionBar">
+            android:theme="@style/Theme.Cendoryx.Operator">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.HOME" />

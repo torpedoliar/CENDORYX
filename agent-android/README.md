@@ -80,8 +80,14 @@ mengirim konfigurasi. Jalankan [harness e2e](../server/dev/e2e-emulator.ps1) men
 - Provisioning QR dan `lock`/`reboot` belum diuji di perangkat nyata; `wipe` belum dijalankan
   end-to-end. Enrollment, heartbeat, policy fetch, dan `message` sudah diuji di emulator (lihat
   [runbook](../docs/runbooks/android-emulator-agent-loop.md)).
-- Belum mTLS/pinning (ADR 0032); kredensial bearer 90 hari.
-- Policy diambil dan disimpan, tetapi **rules belum diterapkan** (ADR 0038). Tidak ada
-  doorbell/long-poll/FCM dan tidak ada outbox event.
-- Latensi perintah = periode 15 menit + Doze (lihat [runbook pengerasan](../docs/runbooks/agent-hardening.md)).
+- *(Diperbarui 2026-11-20)* mTLS dengan kunci Keystore + attestation dan pin SPKI server
+  sudah ada (ADR 0032, 0042, 0043); bearer hanya fallback bila server tidak mewajibkan mTLS.
+- Rule policy diterapkan per rule dan dilaporkan applied/partial (ADR 0041, 0048);
+  doorbell long-poll + outbox event ada (ADR 0044). Tanpa FCM.
+- Layar operator mengikuti design-system §8: Shift Login scan-first (siaran scanner
+  `id.cendoryx.agent.SCAN` dari DataWedge/Honeywell, atau keyboard-wedge + Enter), umpan balik
+  warna + getar + bunyi, target ≥ 56dp, progres enrollment; launcher kiosk terang dengan
+  status strip. Belum ada: keluar kiosk "logo 5× + PIN", layar app/situs diblokir, izin
+  remote view (pratinjau desain ada di Agent simulator dashboard).
+- Latensi perintah tanpa long-poll aktif = periode 15 menit + Doze (lihat [runbook pengerasan](../docs/runbooks/agent-hardening.md)).
 - `device_key` hasil minted (saat serial tidak terbaca) tidak stabil setelah factory reset.

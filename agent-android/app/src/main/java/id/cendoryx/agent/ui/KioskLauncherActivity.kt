@@ -4,18 +4,18 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
-import android.os.Bundle
+import android.os.BatteryManager
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextClock
 import android.widget.TextView
+import id.cendoryx.agent.R
 import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
 import id.cendoryx.agent.core.KioskMode
@@ -26,8 +26,9 @@ import id.cendoryx.agent.store.AgentStore
 /**
  * Multi-app kiosk launcher (ADR 0049): the home target while a multi-package kiosk rule is
  * in force. It pins itself with startLockTask() (it is in the allowlist by definition of
- * the LAUNCHER plan) and offers one big tile per allowlisted, installed app — Clean
- * Industrial: dark graphite, large labels, no decoration, glove-sized targets. When the
+ * the LAUNCHER plan) and offers one big tile per allowlisted app — Clean Industrial operator
+ * screen (design-system §8/§12b): light paper, fixed colours, a graphite status strip, large
+ * labels and glove-sized tiles that always fit the screen width. When the
  * policy no longer plans a launcher the activity finishes immediately; clearing the home
  * preference (AndroidPolicyApplier) restores the platform home.
  */
@@ -96,39 +97,96 @@ class KioskLauncherActivity : Activity() {
         false
     }
 
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    /** design-system §12b: 2 columns on a handheld, 3 on a small tablet, 4 on a large one. */
+    private fun columnsFor(widthDp: Int): Int = when {
+        widthDp >= 840 -> 4
+        widthDp >= 600 -> 3
+        else -> 2
+    }
+
     private fun buildTiles(allowlist: List<String>) {
-        val grid = GridLayout(this).apply {
-            columnCount = 2
-            useDefaultMargins = true
-        }
+        val widthDp = resources.configuration.screenWidthDp
+        val columns = columnsFor(widthDp)
+        val outer = dp(16)
+        val gap = dp(12)
+        // Tiles share the width so they always fit the screen; never narrower than 96dp.
+        val tileWidth = maxOf(dp(96), (dp(widthDp) - 2 * outer - (columns - 1) * gap) / columns)
+        val grid = GridLayout(this).apply { columnCount = columns }
+        var index = 0
         for (pkg in allowlist.distinct()) {
             if (pkg == packageName) continue // the launcher itself is not a tile
             val launch = try { packageManager.getLaunchIntentForPackage(pkg) } catch (_: Exception) { null }
-            grid.addView(tile(pkg, launch))
+            val params = GridLayout.LayoutParams().apply {
+                width = tileWidth
+                height = ViewGroup.LayoutParams.WRAP_CONTENT
+                if (index % columns != 0) leftMargin = gap
+                topMargin = gap
+            }
+            grid.addView(tile(pkg, launch), params)
+            index++
+        }
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(LinearLayout(this@KioskLauncherActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(outer, dp(8), outer, outer)
+                addView(grid)
+            })
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#141414"))
-            gravity = Gravity.CENTER
-            addView(header())
-            addView(grid)
+            setBackgroundColor(getColor(R.color.op_paper))
+            addView(statusStrip())
+            addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
         setContentView(root)
     }
 
-    private fun header(): View = TextView(this).apply {
-        text = packageManager.getApplicationLabel(try {
-            packageManager.getApplicationInfo(packageName, 0)
-        } catch (_: PackageManager.NameNotFoundException) { throw IllegalStateException() })
-        textSize = 18f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        setTextColor(Color.WHITE)
-        setPadding(0, 48, 0, 24)
+    /**
+     * Fixed status strip (design-system §12b): organisation label on the left, clock and
+     * battery on the right, graphite so it reads as system chrome rather than an app tile.
+     */
+    private fun statusStrip(): View {
+        val onGraphite = getColor(R.color.op_on_graphite)
+        val label = TextView(this).apply {
+            // applicationInfo is always available for our own package; no lookup can fail.
+            text = applicationInfo.loadLabel(packageManager)
+            textSize = 16f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(onGraphite)
+        }
+        val clock = TextClock(this).apply {
+            format12Hour = null
+            format24Hour = "HH:mm"
+            textSize = 16f
+            typeface = Typeface.MONOSPACE
+            setTextColor(onGraphite)
+        }
+        val battery = TextView(this).apply {
+            val pct = getSystemService(BatteryManager::class.java)
+                ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+            text = if (pct in 0..100) "  $pct%" else ""
+            textSize = 16f
+            typeface = Typeface.MONOSPACE
+            setTextColor(onGraphite)
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(getColor(R.color.op_graphite))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            minimumHeight = dp(56)
+            addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            addView(clock)
+            addView(battery)
+        }
     }
 
     private fun tile(pkg: String, launch: Intent?): View {
         val icon = ImageView(this).apply {
-            val size = (96 * resources.displayMetrics.density).toInt()
+            val size = dp(64)
             layoutParams = LinearLayout.LayoutParams(size, size)
             if (launch != null) {
                 try { setImageDrawable(packageManager.getApplicationIcon(pkg)) } catch (_: Exception) {}
@@ -142,26 +200,32 @@ class KioskLauncherActivity : Activity() {
             } catch (_: Exception) { pkg }
             text = name
             textSize = 16f
-            setTextColor(if (launch == null) Color.parseColor("#8a8a8a") else Color.WHITE)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(getColor(R.color.op_ink))
             gravity = Gravity.CENTER
             maxLines = 2
+            setPadding(0, dp(8), 0, 0)
         }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(24, 24, 24, 24)
-            background = GradientDrawable().apply {
-                cornerRadius = 24f
-                setColor(Color.parseColor("#1f1f1f"))
-            }
+            minimumHeight = dp(120)
+            setPadding(dp(12), dp(16), dp(12), dp(16))
+            setBackgroundResource(R.drawable.op_tile)
             addView(icon)
             addView(label)
-            layoutParams = ViewGroup.LayoutParams(
-                (280 * resources.displayMetrics.density).toInt(),
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            )
-            if (launch != null) setOnClickListener { startActivity(launch) }
-            else alpha = 0.45f // honest: still in the allowlist, just not installed (yet)
+            if (launch != null) {
+                setOnClickListener { startActivity(launch) }
+            } else {
+                // Honest: still in the allowlist, just not installed yet. Said in words with
+                // full-contrast ink, never by fading the tile below readable contrast.
+                addView(TextView(this@KioskLauncherActivity).apply {
+                    setText(R.string.kiosk_not_installed)
+                    textSize = 13f
+                    setTextColor(getColor(R.color.op_ink2))
+                    gravity = Gravity.CENTER
+                })
+            }
         }
         return box
     }

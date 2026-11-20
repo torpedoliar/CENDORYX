@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Operator screens: light paper background, ink text, fixed colours (design §8). -->
+    <style name="Theme.Cendoryx.Operator" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/op_paper</item>
+        <item name="android:colorBackground">@color/op_paper</item>
+        <item name="android:textColorPrimary">@color/op_ink</item>
+        <item name="android:textColorSecondary">@color/op_ink2</item>
+        <item name="android:colorAccent">@color/op_graphite</item>
+        <item name="android:colorPrimary">@color/op_graphite</item>
+        <item name="android:colorPrimaryDark">@color/op_graphite</item>
+        <item name="android:statusBarColor">@color/op_graphite</item>
+    </style>
+
+    <!-- Glove-sized targets: every operator button is at least 56dp tall. -->
+    <style name="Op.Button" parent="@android:style/Widget.Material.Button">
+        <item name="android:minHeight">56dp</item>
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textAllCaps">true</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="android:elevation">0dp</item>
+    </style>
+    <style name="Op.Button.Primary">
+        <item name="android:minHeight">64dp</item>
+        <item name="android:textSize">19sp</item>
+        <item name="android:background">@drawable/op_btn_primary</item>
+        <item name="android:textColor">@color/op_ink</item>
+    </style>
+    <style name="Op.Button.Secondary">
+        <item name="android:background">@drawable/op_btn_secondary</item>
+        <item name="android:textColor">@color/op_ink</item>
+    </style>
+    <!-- Root of the operator text styles (dot-named children inherit from it). -->
+    <style name="Op" />
+    <style name="Op.Info">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">8dp</item>
+        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">@color/op_ink2</item>
+    </style>
+    <style name="Op.Step">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">10dp</item>
+        <item name="android:minHeight">40dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/op_ink</item>
+    </style>
+    <style name="Op.Button.Dark">
+        <item name="android:background">@drawable/op_btn_dark</item>
+        <item name="android:textColor">@color/op_on_graphite</item>
+    </style>
+</resources>

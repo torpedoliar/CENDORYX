@@ -1,4 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Operator palette (design-system §8): fixed device colours that never follow a theme,
+     the same values the dashboard's agent simulator uses (web/src/pages/agent). Text pairs
+     are chosen for >= 7:1 contrast on paper/white. -->
 <resources>
-    <color name="status_error">#B3261E</color>
+    <color name="op_paper">#F6F5F2</color>
+    <color name="op_surface">#FFFFFF</color>
+    <color name="op_ink">#1A1C1E</color>
+    <color name="op_ink2">#4D5156</color>
+    <color name="op_line">#CBC8BF</color>
+    <color name="op_safety">#FFC20E</color>
+    <color name="op_graphite">#1F2328</color>
+    <color name="op_on_graphite">#ECEAE5</color>
+    <color name="op_ok">#1B5E20</color>
+    <color name="op_danger">#B71C1C</color>
+    <color name="status_error">#B71C1C</color>
 </resources>

@@ -1,14 +1,21 @@
 package id.cendoryx.agent.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.AlertDialog
 import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
@@ -22,6 +29,7 @@ import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
 import id.cendoryx.agent.core.KioskRule
 import id.cendoryx.agent.core.PolicyRules
+import id.cendoryx.agent.core.ScanInput
 import id.cendoryx.agent.service.HeartbeatService
 import id.cendoryx.agent.store.AgentStore
 import id.cendoryx.agent.sync.AgentSync
@@ -42,6 +50,7 @@ import java.util.concurrent.Executors
  */
 class StatusActivity : Activity() {
     private lateinit var store: AgentStore
+    private val feedback by lazy { OperatorFeedback(this) }
 
     /** wipeData and the acknowledgement both block; neither may run on the main thread. */
     private val io = Executors.newSingleThreadExecutor()
@@ -69,7 +78,14 @@ class StatusActivity : Activity() {
             AgentScheduler.syncNow(this)
             toast(R.string.sync_scheduled)
         }
-        findViewById<Button>(R.id.check_in).setOnClickListener { checkInDialog() }
+        // Scan first (design §8): one tap or one scan checks in — no confirmation dialog in
+        // the way of a gloved operator. A keyboard-wedge scanner types the ID and sends
+        // Enter, which submits like the button does.
+        findViewById<Button>(R.id.check_in).setOnClickListener { submitCheckIn() }
+        findViewById<EditText>(R.id.shift_employee).setOnEditorActionListener { _, actionId, event ->
+            val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
+            if (actionId == EditorInfo.IME_ACTION_DONE || enter) { submitCheckIn(); true } else false
+        }
         findViewById<Button>(R.id.end_shift).setOnClickListener { endShiftDialog() }
         findViewById<Button>(R.id.wipe_confirm).setOnClickListener { firstWipeDialog() }
         findViewById<Button>(R.id.wipe_dismiss).setOnClickListener {
@@ -83,6 +99,41 @@ class StatusActivity : Activity() {
         super.onResume()
         render()
         applyKioskSelfPin()
+        registerScanReceiver()
+    }
+
+    override fun onPause() {
+        try { unregisterReceiver(scanReceiver) } catch (_: IllegalArgumentException) { /* not registered */ }
+        super.onPause()
+    }
+
+    /**
+     * Scanner broadcasts ([ScanInput.ACTION]) while this screen is in front: DataWedge or a
+     * Honeywell intent wedge delivers the ID card barcode and the shift starts at once. The
+     * receiver must be exported for the scanner service to reach it; a forged broadcast can
+     * only type an Employee ID, which anyone holding the device could type anyway, and the
+     * server still resolves and may reject the operator.
+     */
+    private val scanReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != ScanInput.ACTION) return
+            val employeeId = ScanInput.employeeIdFrom { intent.getStringExtra(it) } ?: return
+            if (store.deviceMode() != "shared_login" || store.activeShift() != null) return
+            findViewById<EditText>(R.id.shift_employee).setText(employeeId)
+            submitCheckIn()
+        }
+    }
+
+    // Below API 33 the flag does not exist and runtime receivers are exported, which is what
+    // the scanner service needs; API 33+ passes RECEIVER_EXPORTED explicitly.
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private fun registerScanReceiver() {
+        val filter = IntentFilter(ScanInput.ACTION).apply { addCategory(Intent.CATEGORY_DEFAULT) }
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(scanReceiver, filter, Context.RECEIVER_EXPORTED)
+        } else {
+            registerReceiver(scanReceiver, filter)
+        }
     }
 
     /**
@@ -193,30 +244,52 @@ class StatusActivity : Activity() {
         findViewById<EditText>(R.id.shift_employee).isEnabled = !activeShift
         findViewById<Button>(R.id.check_in).isEnabled = !activeShift
         findViewById<Button>(R.id.end_shift).isEnabled = activeShift
+        findViewById<TextView>(R.id.shift_title).setText(if (activeShift) R.string.shift_active_title else R.string.shift_start_title)
+        findViewById<View>(R.id.shift_scan_hint).visibility = if (sharedLogin && !activeShift) View.VISIBLE else View.GONE
+        // Keep the ID field focused so a keyboard-wedge scanner types straight into it.
+        if (sharedLogin && !activeShift) findViewById<EditText>(R.id.shift_employee).requestFocus()
+
+        renderEnrollProgress(state.phase == AgentPhase.ENROLLED, state.credential != null, apply != null && apply.version == seen && seen != null)
 
         val pendingWipe = store.pendingWipeId()
         findViewById<View>(R.id.wipe_section).visibility = if (pendingWipe == null) View.GONE else View.VISIBLE
     }
 
-    // ---- shift custody: the server resolves operators and custody state ----------------
-
-    private fun checkInDialog() {
-        if (store.activeShift() != null) return
-        AlertDialog.Builder(this)
-            .setTitle(R.string.shift_login_dialog_title)
-            .setMessage(R.string.shift_login_dialog_message)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.shift_confirm) { _, _ -> submitCheckIn() }
-            .show()
+    /**
+     * Screen 15 (design-system §12): enrollment progress, visible until the device is
+     * enrolled with a credential and its policy is applied. Each step reflects stored agent
+     * state, never an optimistic guess.
+     */
+    private fun renderEnrollProgress(enrolled: Boolean, hasCredential: Boolean, policyApplied: Boolean) {
+        val steps = listOf(
+            R.id.enroll_step_owner to (R.string.enroll_step_owner to CendoryxAdminReceiver.isDeviceOwner(this)),
+            R.id.enroll_step_server to (R.string.enroll_step_server to (store.serverUrl() != null)),
+            R.id.enroll_step_identity to (R.string.enroll_step_identity to (enrolled && hasCredential)),
+            R.id.enroll_step_policy to (R.string.enroll_step_policy to policyApplied),
+        )
+        val allDone = steps.all { it.second.second }
+        findViewById<View>(R.id.enroll_progress).visibility = if (allDone) View.GONE else View.VISIBLE
+        if (allDone) return
+        for ((viewId, step) in steps) {
+            val (label, done) = step
+            findViewById<TextView>(viewId).apply {
+                text = getString(if (done) R.string.enroll_step_done else R.string.enroll_step_todo, getString(label))
+                setTextColor(getColor(if (done) R.color.op_ok else R.color.op_ink2))
+            }
+        }
     }
 
+    // ---- shift custody: the server resolves operators and custody state ----------------
+
     private fun submitCheckIn() {
+        if (store.deviceMode() != "shared_login") return
         val employeeInput = findViewById<EditText>(R.id.shift_employee)
         val employeeId = employeeInput.text.toString().trim()
         try {
             ShiftEvents.loginPayload(employeeId)
         } catch (e: IllegalArgumentException) {
             employeeInput.error = getString(R.string.shift_invalid_employee)
+            showFeedback(ok = false, getString(R.string.shift_invalid_employee))
             return
         }
         if (shiftBusy || store.activeShift() != null) return
@@ -238,10 +311,12 @@ class StatusActivity : Activity() {
             runOnUiThread {
                 shiftBusy = false
                 if (failed) {
-                    toast(R.string.shift_queue_failed)
+                    showFeedback(ok = false, getString(R.string.shift_queue_failed))
                 } else {
                     employeeInput.setText("")
-                    toast(R.string.shift_queued)
+                    // Honest wording: the check in is queued locally; only the server's
+                    // current_shift confirms custody (runbooks/shift-custody.md).
+                    showFeedback(ok = true, getString(R.string.shift_feedback_ok))
                 }
                 render()
             }
@@ -269,7 +344,10 @@ class StatusActivity : Activity() {
                     runOnUiThread {
                         shiftBusy = false
                         // On failure the marker was kept, so End Shift can simply be retried.
-                        toast(if (failed) R.string.shift_queue_failed else R.string.shift_queued)
+                        showFeedback(
+                            ok = !failed,
+                            getString(if (failed) R.string.shift_queue_failed else R.string.shift_feedback_ended),
+                        )
                         render()
                     }
                 }
@@ -339,6 +417,20 @@ class StatusActivity : Activity() {
         findViewById<TextView>(viewId).text = getString(fmt, arg)
     }
 
+    /** Three-channel feedback: colour banner here, vibration + tone in [OperatorFeedback]. */
+    private fun showFeedback(ok: Boolean, message: String) {
+        findViewById<TextView>(R.id.shift_feedback).apply {
+            text = message
+            setBackgroundColor(getColor(if (ok) R.color.op_ok else R.color.op_danger))
+            visibility = View.VISIBLE
+            removeCallbacks(hideFeedback)
+            postDelayed(hideFeedback, FEEDBACK_MS)
+        }
+        if (ok) feedback.success() else feedback.failure()
+    }
+
+    private val hideFeedback = Runnable { findViewById<TextView>(R.id.shift_feedback).visibility = View.GONE }
+
     private fun toast(message: Int) {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
@@ -350,5 +442,6 @@ class StatusActivity : Activity() {
 
     private companion object {
         const val REQUEST_NOTIFICATIONS = 1
+        const val FEEDBACK_MS = 3_000L
     }
 }
