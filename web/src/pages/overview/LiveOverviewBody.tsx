@@ -121,13 +121,24 @@ export function LiveOverviewBody() {
             : sites.length === 0
               ? <p className="mt-3 flex items-start gap-2 text-[13px] text-ink-3"><MapPin className="mt-0.5 size-4 shrink-0" />{t('overview.liveBody.noSites')}</p>
               : <ul className="mt-3 divide-y divide-line/60">
-                  {sites.map((s) => (
-                    <li key={s.id} className="flex items-center gap-2 py-2 text-[14px]">
-<Led tone="offline" size={7} />
-                    <span className="font-medium">{s.name}</span>
-                      <span className="ml-auto font-mono text-[12px] text-ink-3">{s.time_zone}</span>
-                    </li>
-                  ))}
+                  {sites.map((s) => {
+                    // Status is LED + words from the site's real devices, never a fixed colour.
+                    const own = (devices ?? []).filter((d) => d.site_id === s.id)
+                    const online = own.filter((d) => d.connection_state === 'online').length
+                    return (
+                      <li key={s.id} className="flex items-center gap-2 py-2 text-[14px]">
+                        <span className="font-medium">{s.name}</span>
+                        <span className="ml-auto flex items-center gap-2 text-[12px] text-ink-2">
+                          {devices == null
+                            ? t('live.loading')
+                            : own.length === 0
+                              ? t('overview.liveBody.siteEmpty')
+                              : <><Led tone={online > 0 ? 'online' : 'offline'} size={7} />{t('overview.onlineOf', { on: online, total: own.length })}</>}
+                        </span>
+                        <span className="font-mono text-[12px] text-ink-3">{s.time_zone}</span>
+                      </li>
+                    )
+                  })}
                 </ul>}
         </Card>
 
@@ -145,9 +156,9 @@ export function LiveOverviewBody() {
                   <ul className="mt-3 divide-y divide-line/60">
                     {alerts.slice(0, 8).map((a) => (
                       <li key={a.id} className="flex items-start gap-2 py-2">
-                        <Led tone={a.severity === 'critical' ? 'danger' : a.severity === 'warning' ? 'warning' : 'info'} size={7} />
+                        <span className="mt-1"><Led tone={a.severity === 'critical' ? 'danger' : a.severity === 'warning' ? 'warning' : 'info'} size={7} /></span>
                         <div className="min-w-0">
-                          <div className="text-[13px] text-ink">{a.summary}</div>
+                          <div className="text-[13px] text-ink"><span className="mr-1.5 font-semibold">{t('severity.' + a.severity, { defaultValue: a.severity })}</span>{a.summary}</div>
                           <div className="font-mono text-[11.5px] text-ink-3">{t('overview.liveBody.raised')} {fmtAgo(Date.parse(a.raised_at))}</div>
                         </div>
                       </li>

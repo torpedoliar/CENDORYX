@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { ChevronsUpDown, Search, LogOut } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Button, Led, LogoMark, MechLabel, cx } from '../components/ui'
+import { Badge, Button, LogoMark, MechLabel, cx } from '../components/ui'
 import { devices, shiftAt, shifts, tenant } from '../mock/data'
 import { shortId } from '../lib/api'
 import { fmtNum, fmtTime } from '../lib/format'
@@ -41,11 +41,13 @@ function Sidebar() {
   const { tenant: liveTenant } = useTaxonomy()
   const liveSession = mode === 'api'
   const displayName = admin?.display_name ?? 'Rizky Yohanes'
-  const roleLabel = admin ? admin.role.charAt(0).toUpperCase() + admin.role.slice(1).replace(/_/g, ' ') : 'Owner'
+  const roleLabel = admin ? t('shell.role.' + admin.role, { defaultValue: admin.role.replace(/_/g, ' ') }) : t('shell.role.owner')
   const initials = displayName.split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase()
   // The real tenant name when the API answered, the short id while it loads, and the
   // sample tenant in demo mode.
   const tenantLabel = liveTenant?.name ?? (admin ? shortId(admin.tenant_id) : tenant.name)
+  // The badge shows the real tenant's initials in API mode, never the sample tenant's.
+  const tenantBadge = admin ? tenantLabel.split(/\s+/).filter(Boolean).map((p) => p[0]).slice(0, 3).join('').toUpperCase() : tenant.short
   const path = useRouterState({ select: (s) => s.location.pathname })
   const used = devices.length
   const pct = used / tenant.seats
@@ -56,7 +58,7 @@ function Sidebar() {
         <span className="font-display text-[19px] leading-none font-semibold tracking-[0.12em]">CENDORYX</span>
       </div>
       <button className="mx-3 mt-3 flex items-center gap-2.5 rounded-ctl border border-line px-2.5 py-2 text-left hover:bg-sunken">
-        <span className="flex size-7 items-center justify-center rounded-[4px] bg-graphite font-display text-[13px] font-semibold text-on-graphite">{tenant.short}</span>
+        <span className="flex size-7 items-center justify-center rounded-[4px] bg-graphite font-display text-[13px] font-semibold text-on-graphite">{tenantBadge}</span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-semibold">{tenantLabel}</span>
           <span className="block text-[11px] text-ink-3">{admin ? t('auth.tenantFromSession') : tenant.edition}</span>
@@ -113,8 +115,18 @@ function Sidebar() {
   )
 }
 
+/** The browser's own zone abbreviation (WIB, WITA, GMT+7 …) instead of a hard-coded one. */
+function zoneLabel(at: number): string {
+  try {
+    return new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(at).find((p) => p.type === 'timeZoneName')?.value ?? ''
+  } catch {
+    return ''
+  }
+}
+
 function Topbar({ onSearch }: { onSearch: () => void }) {
   const { t } = useTranslation()
+  const { mode } = useSession()
   const [now, setNow] = useState(Date.now())
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id) }, [])
   const sh = shifts.find((s) => s.no === shiftAt(now))!
@@ -126,13 +138,16 @@ function Topbar({ onSearch }: { onSearch: () => void }) {
         <kbd className="rounded-[3px] border border-line px-1.5 font-mono text-[11px]">Ctrl K</kbd>
       </button>
       <div className="ml-auto flex items-center gap-4">
-        <span className="hidden items-center gap-2 text-[13px] text-ink-2 md:flex">
-          <Led tone="online" live size={7} label={t('shell.live')} />
-          <MechLabel className="text-ink-2">{t('shell.shift', { n: sh.no })}</MechLabel>
-          <span className="font-mono text-[12px] text-ink-3">{String(sh.start).padStart(2, '0')}:00–{String(sh.end).padStart(2, '0')}:00</span>
-        </span>
-        <span className="h-5 w-px bg-line-strong" />
-        <span className="font-mono text-[13px] text-ink tnum">{fmtTime(now, true)} <span className="text-ink-3">WIB</span></span>
+        {/* The shift schedule is sample data (no shift-schedule API yet): demo mode only, labelled. */}
+        {mode !== 'api' && <>
+          <span className="hidden items-center gap-2 text-[13px] text-ink-2 md:flex">
+            <MechLabel className="text-ink-2">{t('shell.shift', { n: sh.no })}</MechLabel>
+            <span className="font-mono text-[12px] text-ink-3">{String(sh.start).padStart(2, '0')}:00–{String(sh.end).padStart(2, '0')}:00</span>
+            <Badge tone="neutral">{t('shell.sample')}</Badge>
+          </span>
+          <span className="h-5 w-px bg-line-strong" />
+        </>}
+        <span className="font-mono text-[13px] text-ink tnum">{fmtTime(now, true)} <span className="text-ink-3">{zoneLabel(now)}</span></span>
         <PrefsMenu />
       </div>
     </header>

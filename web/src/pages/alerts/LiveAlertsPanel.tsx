@@ -108,9 +108,10 @@ export function LiveAlertsPanel({ base }: { base: string }) {
         <div className="divide-y divide-line">
           {alerts.map((a) => (
             <div key={a.id} className="flex flex-wrap items-center gap-3 px-5 py-3.5">
-              <Led tone={severityTone(a.severity)} size={9} label={a.severity} />
+              <Led tone={severityTone(a.severity)} size={9} label={t('severity.' + a.severity, { defaultValue: a.severity })} />
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[12px] font-semibold tracking-[0.04em] text-ink-2 uppercase">{t('severity.' + a.severity, { defaultValue: a.severity })}</span>
                   <span className="text-[14px] font-semibold">{t('alerts.type.' + a.type, { defaultValue: a.type })}</span>
                   <Badge tone={a.status === 'open' ? 'warn' : a.status === 'acknowledged' ? 'ok' : 'neutral'}>{t('alerts.status.' + a.status)}</Badge>
                 </div>

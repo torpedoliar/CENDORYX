@@ -466,6 +466,14 @@ export const en = {
     "design": "Design system"
   },
   "shell": {
+    "sample": "Sample",
+    "role": {
+      "owner": "Owner",
+      "admin": "Admin",
+      "operator_manager": "Operator manager",
+      "helpdesk": "Helpdesk",
+      "viewer": "Viewer"
+    },
     "search": "Search devices, IMEI, employee ID…",
     "allSites": "All sites",
     "seats": "{{used}} / {{total}} seats",
@@ -494,7 +502,17 @@ export const en = {
     "navigate": "to navigate",
     "close": "to close",
     "holding": "holding {{id}}",
-    "notHolding": "not holding a device"
+    "notHolding": "not holding a device",
+    "liveCap": "Searching the first {{n}} devices"
+  },
+  "conn": {
+    "online": "Online",
+    "offline": "Offline"
+  },
+  "severity": {
+    "info": "Info",
+    "warning": "Warning",
+    "critical": "Critical"
   },
   "status": {
     "online": "Online",
@@ -744,6 +762,7 @@ export const en = {
       "policies": "Open policies",
       "sites": "Sites",
       "noSites": "No sites registered yet — add one via the bootstrap CLI, then enroll a device.",
+    "siteEmpty": "No devices yet",
       "noCoords": "{{n}} site(s) have no coordinates yet — set them to pin them on the map.",
       "attention": "Needs attention (live)",
       "noAlerts": "No open alerts.",
@@ -752,6 +771,7 @@ export const en = {
     },
     "title": "Overview",
     "subtitle": "{{tenant}} · live fleet status",
+    "subtitleSample": "{{tenant}} · sample fleet (demo data, not a real fleet)",
     "online": "Devices online",
     "ofEnrolled": "of {{n}} enrolled",
     "compliance": "Compliance",
@@ -1747,6 +1767,9 @@ export const en = {
     "noExpiry": "No expiry",
     "revoke": "Revoke",
     "revokeConfirm": "Revoke this token? Devices already enrolled stay managed; new scans will be refused.",
+    "revokeType": "Type {{id}} to confirm",
+    "revokeIn": "Revoking in {{s}} s",
+    "revokeCancel": "Cancel",
     "revoked": "Token revoked",
     "issueTitle": "Issue a token",
     "group": "Target group",

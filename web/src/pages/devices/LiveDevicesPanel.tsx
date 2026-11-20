@@ -148,7 +148,7 @@ export function LiveDevicesPanel({ base }: { base: string }) {
                     <td className="px-5">
                       <span className="flex items-center gap-2">
                         <Led tone={d.connection_state === 'online' ? 'online' : 'offline'} live={d.connection_state === 'online'} size={7} />
-                        {d.connection_state}
+                        {t('conn.' + d.connection_state, { defaultValue: d.connection_state })}
                       </span>
                     </td>
                     <td className="px-5 font-mono text-[12px] text-ink-2">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : t('live.unknown')}</td>

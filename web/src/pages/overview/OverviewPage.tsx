@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ArrowUpCircle, KeyRound, RefreshCw } from 'lucide-react'
 import { ArrowRight, BatteryWarning, ShieldAlert, WifiOff } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { AssetTag, Button, Card, Led, MechLabel, RollingCounter, cx } from '../../components/ui'
+import { AssetTag, Badge, Button, Card, Led, MechLabel, RollingCounter, cx } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { SiteMap, type MapSite } from '../../components/SiteMap'
 import { LATEST_AGENT, NOW, activity, deviceCustody, devices, groupById, operatorById, policyById, shiftAt, shiftStart, shifts, siteById, sites, tenant, type Device, type DeviceStatus } from '../../mock/data'
@@ -33,11 +33,8 @@ function SampleOverviewPage() {
   const [site, setSite] = useState<string | null>(null)
   const scope = useMemo(() => (site ? devices.filter((d) => d.siteId === site) : devices), [site])
 
-  // gentle "live" jitter on the online counter
-  const baseOnline = scope.filter((d) => d.status !== 'offline').length
-  const [jitter, setJitter] = useState(0)
-  useEffect(() => { setJitter(0); const id = setInterval(() => setJitter((j) => Math.max(-6, Math.min(3, j + Math.round((Math.random() - 0.5) * 4)))), 2600); return () => clearInterval(id) }, [site])
-  const online = baseOnline + jitter
+  // Sample data stays still: a counter that drifts on its own would pretend to be live.
+  const online = scope.filter((d) => d.status !== 'offline').length
 
   const c = useMemo(() => {
     const by = (s: DeviceStatus) => scope.filter((d) => d.status === s).length
@@ -58,7 +55,7 @@ function SampleOverviewPage() {
       <LiveOverviewStrip />
       <PageHeader
         title={t('overview.title')}
-        subtitle={t('overview.subtitle', { tenant: tenant.name })}
+        subtitle={<span className="flex flex-wrap items-center gap-2">{t('overview.subtitleSample', { tenant: tenant.name })}<Badge tone="neutral">{t('shell.sample')}</Badge></span>}
         actions={
           <div className="flex rounded-ctl border border-line bg-sunken p-[2px]">
             {[null, ...sites.map((s) => s.id)].map((id) => (
@@ -76,7 +73,7 @@ function SampleOverviewPage() {
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <Card className="col-span-2 p-5">
-              <div className="flex items-center gap-2"><Led tone="online" live /><MechLabel>{t('overview.online')}</MechLabel></div>
+              <div className="flex items-center gap-2"><Led tone="online" /><MechLabel>{t('overview.online')}</MechLabel></div>
               <RollingCounter value={online} className="mt-2 font-display text-[58px] font-semibold" />
               <div className="mt-1 font-mono text-[12px] text-ink-3">{t('overview.ofEnrolled', { n: fmtNum(scope.length) })}</div>
               <div className="mt-4 flex h-2 gap-[2px] overflow-hidden rounded-full">

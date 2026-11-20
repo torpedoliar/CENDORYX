@@ -469,6 +469,14 @@ export const id: Shape<typeof en> = {
     "design": "Sistem desain"
   },
   "shell": {
+    "sample": "Contoh",
+    "role": {
+      "owner": "Pemilik",
+      "admin": "Admin",
+      "operator_manager": "Manajer operator",
+      "helpdesk": "Helpdesk",
+      "viewer": "Pengamat"
+    },
     "search": "Cari perangkat, IMEI, ID pegawai…",
     "allSites": "Semua lokasi",
     "seats": "{{used}} / {{total}} lisensi",
@@ -497,7 +505,17 @@ export const id: Shape<typeof en> = {
     "navigate": "pilih",
     "close": "tutup",
     "holding": "memegang {{id}}",
-    "notHolding": "tidak memegang perangkat"
+    "notHolding": "tidak memegang perangkat",
+    "liveCap": "Mencari di {{n}} perangkat pertama"
+  },
+  "conn": {
+    "online": "Online",
+    "offline": "Offline"
+  },
+  "severity": {
+    "info": "Info",
+    "warning": "Peringatan",
+    "critical": "Kritis"
   },
   "status": {
     "online": "Online",
@@ -747,6 +765,7 @@ export const id: Shape<typeof en> = {
       "policies": "Buka Policies",
       "sites": "Site",
       "noSites": "Belum ada site terdaftar — tambahkan lewat bootstrap CLI, lalu daftarkan perangkat.",
+    "siteEmpty": "Belum ada perangkat",
       "noCoords": "{{n}} site belum punya koordinat — isi dulu agar tampil di peta.",
       "attention": "Perlu perhatian (live)",
       "noAlerts": "Tidak ada alert terbuka.",
@@ -755,6 +774,7 @@ export const id: Shape<typeof en> = {
     },
     "title": "Ringkasan",
     "subtitle": "{{tenant}} · status armada langsung",
+    "subtitleSample": "{{tenant}} · armada contoh (data demo, bukan armada nyata)",
     "online": "Perangkat online",
     "ofEnrolled": "dari {{n}} terdaftar",
     "compliance": "Kepatuhan",
@@ -1750,6 +1770,9 @@ export const id: Shape<typeof en> = {
     "noExpiry": "Tanpa kedaluwarsa",
     "revoke": "Cabut",
     "revokeConfirm": "Cabut token ini? Perangkat yang sudah terdaftar tetap terkelola; pemindaian baru akan ditolak.",
+    "revokeType": "Ketik {{id}} untuk konfirmasi",
+    "revokeIn": "Token dicabut dalam {{s}} dtk",
+    "revokeCancel": "Batal",
     "revoked": "Token dicabut",
     "issueTitle": "Terbitkan token",
     "group": "Grup tujuan",

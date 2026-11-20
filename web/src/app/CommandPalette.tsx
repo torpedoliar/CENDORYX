@@ -5,24 +5,54 @@ import { useNavigate } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { AssetTag, Led, MechLabel, cx } from '../components/ui'
 import { devices, operators, type Device, type Operator } from '../mock/data'
+import { fetchDevices, resolveApiBase, type ApiDevice } from '../lib/api'
+import { useSession } from './AuthSession'
 import { allNavItems, type NavItem } from './nav'
 import { dur, snap } from '../lib/motion'
 
 type Result =
   | { kind: 'device'; d: Device }
+  | { kind: 'live'; d: ApiDevice }
   | { kind: 'operator'; o: Operator; holding: Device | undefined }
   | { kind: 'page'; p: NavItem }
 
 const holderIndex = new Map(devices.filter((d) => d.holderId).map((d) => [d.holderId!, d]))
 
+/** API mode searches the tenant's real fleet, loaded once per open and capped. */
+const LIVE_PAGES = 3
+const LIVE_PAGE_SIZE = 100
+
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const { mode } = useSession()
+  const base = useMemo(resolveApiBase, [])
+  const live = mode === 'api' && base != null
   const [q, setQ] = useState('')
   const [active, setActive] = useState(0)
+  const [fleet, setFleet] = useState<ApiDevice[] | null>(null)
+  const [capped, setCapped] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => { if (open) { setQ(''); setActive(0); setTimeout(() => inputRef.current?.focus(), 10) } }, [open])
+  useEffect(() => {
+    if (!open || !live || !base) return
+    const c = new AbortController()
+    void (async () => {
+      try {
+        const all: ApiDevice[] = []
+        let token = ''
+        for (let page = 0; page < LIVE_PAGES; page++) {
+          const r = await fetchDevices(base, { pageSize: LIVE_PAGE_SIZE, pageToken: token || undefined, signal: c.signal, credentials: 'include' })
+          all.push(...r.devices)
+          token = r.next_page_token
+          if (!token) break
+        }
+        if (!c.signal.aborted) { setFleet(all); setCapped(token !== '') }
+      } catch { if (!c.signal.aborted) setFleet([]) }
+    })()
+    return () => c.abort()
+  }, [open, live, base])
 
   const results = useMemo<Result[]>(() => {
     const s = q.trim().toLowerCase()
@@ -31,6 +61,14 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       .slice(0, s ? 4 : 6)
       .map((p) => ({ kind: 'page', p }))
     if (!s) return pages
+    // Live mode never offers sample devices or operators: their ids do not exist on the server.
+    if (live) {
+      const ls: Result[] = (fleet ?? [])
+        .filter((d) => [d.id, d.name, d.serial_number ?? '', d.model ?? '', d.manufacturer ?? ''].some((v) => v.toLowerCase().includes(s)))
+        .slice(0, 8)
+        .map((d) => ({ kind: 'live', d }))
+      return [...ls, ...pages]
+    }
     const ds: Result[] = devices
       .filter((d) => d.id.toLowerCase().includes(s) || d.serial.toLowerCase().includes(s) || (d.imei ?? '').includes(s) || d.model.toLowerCase().includes(s))
       .slice(0, 6)
@@ -40,13 +78,13 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       .slice(0, 5)
       .map((o) => ({ kind: 'operator', o, holding: holderIndex.get(o.id) }))
     return [...ds, ...os, ...pages]
-  }, [q, t])
+  }, [q, t, live, fleet])
 
   useEffect(() => setActive(0), [q])
 
   const go = (r: Result | undefined) => {
     if (!r) return
-    if (r.kind === 'device') navigate({ to: '/devices/$deviceId', params: { deviceId: r.d.id } })
+    if (r.kind === 'device' || r.kind === 'live') navigate({ to: '/devices/$deviceId', params: { deviceId: r.d.id } })
     else if (r.kind === 'operator') { if (r.holding) navigate({ to: '/devices/$deviceId', params: { deviceId: r.holding.id } }); else return }
     else navigate({ to: r.p.to })
     onClose()
@@ -89,7 +127,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
                 const on = i === active
                 return (
                   <div key={r.kind + i}>
-                    {header && <MechLabel className="block px-3 pt-2.5 pb-1.5">{t(r.kind === 'device' ? 'cmdk.devices' : r.kind === 'operator' ? 'cmdk.operators' : 'cmdk.pages')}</MechLabel>}
+                    {header && <MechLabel className="block px-3 pt-2.5 pb-1.5">{t(r.kind === 'device' || r.kind === 'live' ? 'cmdk.devices' : r.kind === 'operator' ? 'cmdk.operators' : 'cmdk.pages')}</MechLabel>}
                     <button
                       role="option" aria-selected={on}
                       onMouseEnter={() => setActive(i)} onClick={() => go(r)}
@@ -101,6 +139,12 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
                         <AssetTag id={r.d.id} />
                         <span className="truncate text-ink-2">{r.d.model}</span>
                         <span className="ml-auto flex items-center gap-2 text-[13px] text-ink-3"><Led tone={r.d.status} size={7} />{t('status.' + r.d.status)}</span>
+                      </>)}
+                      {r.kind === 'live' && (<>
+                        <Smartphone className="size-4 text-ink-3" />
+                        <span className="font-medium">{r.d.name}</span>
+                        <span className="truncate text-ink-2">{[r.d.manufacturer, r.d.model].filter(Boolean).join(' ')}</span>
+                        <span className="ml-auto flex items-center gap-2 text-[13px] text-ink-3"><Led tone={r.d.connection_state === 'online' ? 'online' : 'offline'} size={7} />{t('conn.' + r.d.connection_state, { defaultValue: r.d.connection_state })}</span>
                       </>)}
                       {r.kind === 'operator' && (<>
                         <UserRound className="size-4 text-ink-3" />
@@ -122,6 +166,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
               <span><Kbd>↑</Kbd><Kbd>↓</Kbd> {t('cmdk.navigate')}</span>
               <span><Kbd>↵</Kbd> {t('cmdk.hint')}</span>
               <span><Kbd>Esc</Kbd> {t('cmdk.close')}</span>
+              {live && capped && <span className="ml-auto">{t('cmdk.liveCap', { n: LIVE_PAGES * LIVE_PAGE_SIZE })}</span>}
             </div>
           </motion.div>
         </motion.div>
