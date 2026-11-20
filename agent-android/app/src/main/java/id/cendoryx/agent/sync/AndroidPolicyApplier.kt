@@ -5,9 +5,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.os.Build
 import android.os.UserManager
-import androidx.annotation.RequiresApi
 import id.cendoryx.agent.core.AutoTimeRule
 import id.cendoryx.agent.core.BluetoothRule
 import id.cendoryx.agent.core.CameraRule
@@ -210,26 +208,15 @@ class AndroidPolicyApplier(
         dpm.setStatusBarDisabled(admin, false)
     }
 
-    /** `setScreenCaptureDisabled` exists from API 34; below it the rule is unsupported. */
-    private fun applyScreenCapture(dpm: DevicePolicyManager, rule: ScreenCaptureRule): RuleOutcome {
-        if (Build.VERSION.SDK_INT < 34) {
-            return RuleOutcome(rule.name, RuleApplyState.UNSUPPORTED, "requires Android 14 (API 34)")
-        }
-        return guard(rule.name) { setScreenCaptureDisabledApi34(dpm, rule.blocked) }
-    }
+    /**
+     * `setScreenCaptureDisabled` is a Device Owner API since API 21, so it applies on every
+     * supported level (minSdk 26). ADR 0048 originally gated it to API 34 by mistake.
+     */
+    private fun applyScreenCapture(dpm: DevicePolicyManager, rule: ScreenCaptureRule): RuleOutcome =
+        guard(rule.name) { dpm.setScreenCaptureDisabled(admin, rule.blocked) }
 
-    private fun clearScreenCapture(dpm: DevicePolicyManager): RuleOutcome {
-        if (Build.VERSION.SDK_INT < 34) {
-            // Never applied on this API level, so the reset is already the platform default.
-            return RuleOutcome(PolicyScreenCapture, RuleApplyState.APPLIED, null)
-        }
-        return guard(PolicyScreenCapture) { setScreenCaptureDisabledApi34(dpm, false) }
-    }
-
-    @RequiresApi(34)
-    private fun setScreenCaptureDisabledApi34(dpm: DevicePolicyManager, blocked: Boolean) {
-        dpm.setScreenCaptureDisabled(admin, blocked)
-    }
+    private fun clearScreenCapture(dpm: DevicePolicyManager): RuleOutcome =
+        guard(PolicyScreenCapture) { dpm.setScreenCaptureDisabled(admin, false) }
 
     private fun applyAutoTime(dpm: DevicePolicyManager, rule: AutoTimeRule): RuleOutcome = guard(rule.name) {
         dpm.setAutoTimeRequired(admin, rule.required)

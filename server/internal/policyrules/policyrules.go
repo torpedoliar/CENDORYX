@@ -14,7 +14,7 @@
 //	"bluetooth":       {"blocked": true}    bluetooth + its configuration/sharing (ADR 0048)
 //	"status_bar":      {"disabled": true}   DPM.setStatusBarDisabled (ADR 0048)
 //	"developer_options": {"blocked": true}  debugging features + safe boot (ADR 0048)
-//	"screen_capture":  {"blocked": true}    DPM.setScreenCaptureDisabled, API 34+ (ADR 0048)
+//	"screen_capture":  {"blocked": true}    DPM.setScreenCaptureDisabled, API 21+ (ADR 0048)
 //	"factory_reset":   {"blocked": true}    DISALLOW_FACTORY_RESET; strength varies by OEM (ADR 0048)
 //	"auto_time":       {"required": true}   DPM.setAutoTimeRequired (ADR 0048)
 //

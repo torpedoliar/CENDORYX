@@ -22,7 +22,7 @@ Setiap rule memetakan ke panggilan Device Owner konkret; tidak ada rule tanpa ja
 | `bluetooth` | `{"blocked": true}` | `addUserRestriction(DISALLOW_BLUETOOTH, DISALLOW_BLUETOOTH_SHARING, DISALLOW_CONFIG_BLUETOOTH)` |
 | `developer_options` | `{"blocked": true}` | `addUserRestriction(DISALLOW_DEBUGGING_FEATURES, DISALLOW_SAFE_BOOT)` |
 | `factory_reset` | `{"blocked": true}` | `addUserRestriction(DISALLOW_FACTORY_RESET)` — kekuatannya tergantung OEM; lapisan MX/OEMConfig disarankan untuk perangkat Zebra/Honeywell |
-| `screen_capture` | `{"blocked": true}` | `setScreenCaptureDisabled` — **API 34+**; di bawahnya agent melaporkan `unsupported` dengan alasan, bukan mengklaim applied |
+| `screen_capture` | `{"blocked": true}` | `setScreenCaptureDisabled` — tersedia untuk Device Owner sejak **API 21**, jadi berlaku di semua level yang didukung (minSdk 26). *Koreksi 2026-11-20: versi awal ADR ini keliru menyebut API 34+.* |
 | `status_bar` | `{"disabled": true}` | `setStatusBarDisabled` — platform bisa menolak (keyguard ber-password); boolean kembalian `false` dilaporkan **failed**, bukan applied |
 | `auto_time` | `{"required": true}` | `setAutoTimeRequired` — menegakkan ADR 0032 §4 |
 
@@ -54,8 +54,8 @@ catatan di UI, sehingga draft yang ditulis klien API tidak terpotong diam-diam.
   kuat butuh OEM (MX). Rule ini berlaku sebagai lapisan pertama, bukan jaminan.
 - `status_bar` tidak ber efek bila perangkat memakai kredensial layar kunci (dokumentasi
   platform); penolakan dilaporkan `failed` dengan alasannya.
-- `screen_capture` di bawah API 34 dilaporkan `unsupported` — dashboard tidak boleh
-  menampilkannya sebagai applied.
+- `screen_capture` berlaku di semua API yang didukung (koreksi 2026-11-20; sebelumnya
+  keliru dilaporkan `unsupported` di bawah API 34).
 
 ## Verifikasi
 
