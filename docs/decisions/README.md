@@ -53,3 +53,4 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0049: Kiosk multi-app — launcher Cendoryx sebagai home terkelola](0049-multi-app-kiosk-launcher.md)
 - [ADR 0050: Enforcement lisensi di server distribusi — Ed25519, seat, edisi, read-only](0050-license-enforcement.md)
 - [ADR 0051: Autentikasi dua faktor opsional per akun — opt-in, self-service, pemulihan CLI](0051-optional-two-factor.md)
+- [ADR 0052: Blocklist aplikasi lewat suspend, dan perintah ring](0052-app-blocklist-and-ring.md)

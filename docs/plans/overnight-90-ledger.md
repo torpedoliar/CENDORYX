@@ -55,8 +55,8 @@ Hanya **audit** yang boleh mengubah nilai, dan setiap kenaikan wajib menyebut bu
 | 32 | Central: registry instance + monitoring + otoritas lisensi | 0 | 1 | T11 | phone-home otomatis terbukti E2E: server distribusi POST telemetri nyata ke Central (b4083d3) |
 | 33 | Billing / portal pelanggan | 0 | 0 | — | di luar run (butuh akun payment) |
 | 34 | Agent Windows: enroll + heartbeat | 0 | 1 | T16 | enroll+heartbeat+OS facts E2E dari host (c5c5ce4) |
-| 35 | Agent Windows: command + inventaris | 0 | 0.5 | T16 | lock/reboot + OS inventory (c5c5ce4). *Audit 2026-11-20:* `message` hanya di-log lalu di-ack `succeeded` tanpa tampil ke pengguna; `lock` via rundll32 tidak bekerja dari service session 0 |
-| 36 | Installer MSI Windows | 0 | 0.5 | T16 | WiX 4 agent.wxs → MSI valid (0d007b9). *Audit 2026-11-20:* MSI hanya memasang exe; agent belum Windows Service, belum ada alur enrollment saat install |
+| 35 | Agent Windows: command + inventaris | 0 | 0.5 | T16 | lock/reboot + OS inventory (c5c5ce4). *Audit 2026-11-20:* `message` hanya di-log lalu di-ack `succeeded` tanpa tampil ke pengguna; `lock` via rundll32 tidak bekerja dari service session 0. *Perbaikan 8042665:* `message` via WTSSendMessage, `lock` via WTSDisconnectSession, ack `failed` tanpa sesi konsol; belum diuji di sesi konsol nyata |
+| 36 | Installer MSI Windows | 0 | 0.5 | T16 | WiX 4 agent.wxs → MSI valid (0d007b9). *Audit 2026-11-20:* MSI hanya memasang exe; agent belum Windows Service, belum ada alur enrollment saat install. *Perbaikan 8042665:* MSI mendaftarkan service `CendoryxAgent` (dibangun, belum dipasang), enrollment tetap langkah CLI elevated; exe/MSI belum ditandatangani |
 | 37 | Layar dashboard tersisa live (settings, release channel, kiosk builder, chart report) | 0,5 | 1 | T13 | kiosk→policy, chart fleet, settings API semua live + e2e browser (d215db7, f8424cd, a222e32) |
 | 38 | Installer/upgrade on-prem | 0,5 | 1 | T14 | `docker compose config` valid + migrate.sh idempoten + runbook upgrade + backup (Turn 26) |
 | 39 | i18n EN/ID | 1 | 1 | — | paritas 1378 |
@@ -200,7 +200,7 @@ CI hijau di head final, scoreboard final, ringkasan "yang perlu keputusan pemili
 | T13 | **selesai** | `d215db7`, `f8424cd`, `a222e32` | kiosk builder→policy, chart fleet live, Settings API (migrasi 0033); e2e browser 10/10 — Turn 24/25 |
 | T14 | **selesai (retensi)** | `bfa23aa` | jendela per kategori + CLI pemangkasan; installer/upgrade sudah ada (ADR 0027) — lihat Turn 14 |
 | T15 | **terblokir (perangkat kedua)** | | butuh perangkat Zebra/Honeywell kedua; belum dimulai |
-| T16 | **parsial** (audit 2026-11-20) | `c5c5ce4`, `0d007b9` | enroll+heartbeat+inventory jalan sebagai program konsol; belum Windows Service, `message` belum tampil, transport belum pinning/timeout, tanpa job CI — lihat docs/audits/2026-11-20-audit.md |
+| T16 | **MVP, belum dipilot** (audit 2026-11-20) | `c5c5ce4`, `0d007b9`, `8042665` | Windows Service + MSI, mTLS + rekey, pin SPKI, message/lock ke sesi konsol, job CI; E2E mTLS lulus. Sisa: uji sesi konsol nyata, pasang MSI, tanda tangan Authenticode, AppLocker/DNS/USB/deploy software |
 | T17 | **terblokir (konsen MediaProjection)** | | remote view WebRTC; belum dimulai |
 
 Keputusan saat run (default konservatif, diambil tanpa menunggu):
