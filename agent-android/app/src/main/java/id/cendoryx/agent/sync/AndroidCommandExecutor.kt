@@ -48,6 +48,7 @@ class AndroidCommandExecutor(
         is CommandAction.ShowMessage -> showMessage(action.text)
         is CommandAction.Lock -> lockNow()
         is CommandAction.Reboot -> reboot()
+        is CommandAction.Ring -> ring()
         is CommandAction.Wipe -> ExecutionResult.Failed("wipe is never executed by the sync loop")
         is CommandAction.InstallApp -> installApp(action)
         is CommandAction.UninstallApp -> uninstallApp(action)
@@ -78,6 +79,45 @@ class AndroidCommandExecutor(
             ExecutionResult.Succeeded
         } catch (e: SecurityException) {
             ExecutionResult.Failed("notification permission denied")
+        }
+    }
+
+    /**
+     * Ring to find a device: the alarm stream at full volume for [RING_SECONDS], then the
+     * previous volume is restored. It plays on the alarm stream so silent/vibrate mode does
+     * not mute it. Succeeded means the sound started, which is what the admin can rely on.
+     */
+    private fun ring(): ExecutionResult {
+        val audio = context.getSystemService(android.media.AudioManager::class.java)
+            ?: return ExecutionResult.Failed("audio service unavailable")
+        val uri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM)
+            ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE)
+            ?: return ExecutionResult.Failed("no alarm sound on this device")
+        val stream = android.media.AudioManager.STREAM_ALARM
+        val previous = audio.getStreamVolume(stream)
+        return try {
+            audio.setStreamVolume(stream, audio.getStreamMaxVolume(stream), 0)
+            val player = android.media.MediaPlayer().apply {
+                setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build(),
+                )
+                setDataSource(context, uri)
+                isLooping = true
+                prepare()
+                start()
+            }
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                try { player.stop() } catch (_: Exception) {}
+                player.release()
+                try { audio.setStreamVolume(stream, previous, 0) } catch (_: Exception) {}
+            }, RING_SECONDS * 1000L)
+            ExecutionResult.Succeeded
+        } catch (e: Exception) {
+            try { audio.setStreamVolume(stream, previous, 0) } catch (_: Exception) {}
+            ExecutionResult.Failed("alarm could not play: " + e.javaClass.simpleName)
         }
     }
 
@@ -374,6 +414,7 @@ class AndroidCommandExecutor(
     private companion object {
         const val COMMAND_CHANNEL_ID = "agent_commands"
         const val COMMAND_NOTIFICATION_ID = 2
+        const val RING_SECONDS = 30
         const val INSTALL_TIMEOUT_SECONDS = 120L
         const val UNINSTALL_REQUEST_CODE = 4712
     }

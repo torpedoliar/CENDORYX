@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Check, Copy, Loader2, Lock, MessageSquare, RefreshCw, RotateCcw, Send, ServerCog, Trash2 } from 'lucide-react'
+import { AlertTriangle, BellRing, Check, Copy, Loader2, Lock, MessageSquare, RefreshCw, RotateCcw, Send, ServerCog, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, cx } from '../../components/ui'
 import { ApiError, dispatchDeviceCommand, fetchDeviceCommands, shortId, type ApiCommand, type ApiCommandType } from '../../lib/api'
@@ -257,6 +257,7 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
             {([
               { value: 'lock', icon: <Lock className="size-3.5" />, label: t('device.cmdType.lock') },
               { value: 'reboot', icon: <RotateCcw className="size-3.5" />, label: t('device.cmdType.reboot') },
+              { value: 'ring', icon: <BellRing className="size-3.5" />, label: t('device.cmdType.ring') },
               { value: 'message', icon: <MessageSquare className="size-3.5" />, label: t('device.cmdType.message') },
               { value: 'wipe', icon: <Trash2 className="size-3.5" />, label: t('device.cmdType.wipe') },
             ] as const).map((option) => {

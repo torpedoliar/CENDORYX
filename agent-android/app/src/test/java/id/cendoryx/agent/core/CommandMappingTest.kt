@@ -13,6 +13,7 @@ class CommandMappingTest {
         assertEquals(CommandAction.ShowMessage("halo"), CommandMapping.actionFor(command("message", mapOf("text" to "halo"))))
         assertEquals(CommandAction.Lock, CommandMapping.actionFor(command("lock")))
         assertEquals(CommandAction.Reboot, CommandMapping.actionFor(command("reboot")))
+        assertEquals(CommandAction.Ring, CommandMapping.actionFor(command("ring")))
         assertEquals(CommandAction.Wipe, CommandMapping.actionFor(command("wipe")))
     }
 

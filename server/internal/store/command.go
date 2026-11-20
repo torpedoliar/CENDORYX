@@ -31,6 +31,9 @@ const (
 	CommandInstallApp   = "install_app"
 	CommandUninstallApp = "uninstall_app"
 	CommandPushFile     = "push_file"
+	// CommandRing sounds the device alarm at full volume for a short, fixed time so a
+	// misplaced handset can be found on the floor (vision §5 "bunyikan alarm").
+	CommandRing = "ring"
 )
 
 // MaxCommandPackageLength bounds the package name of an app command, counted in characters.
@@ -156,7 +159,7 @@ func ValidIdempotencyKey(key string) bool {
 // it must merely be present.
 func ValidateCommand(commandType string, in CommandInput) (map[string]any, error) {
 	switch commandType {
-	case CommandLock, CommandReboot:
+	case CommandLock, CommandReboot, CommandRing:
 		if in.Text != "" {
 			return nil, invalidCommand("text is only allowed for message commands")
 		}
@@ -233,7 +236,7 @@ func ValidateCommand(commandType string, in CommandInput) (map[string]any, error
 	case "":
 		return nil, invalidCommand("type is required")
 	default:
-		return nil, invalidCommand("type must be lock, reboot, message, wipe, install_app, uninstall_app or push_file")
+		return nil, invalidCommand("type must be lock, reboot, ring, message, wipe, install_app, uninstall_app or push_file")
 	}
 }
 

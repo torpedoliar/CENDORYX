@@ -9,6 +9,9 @@ sealed class CommandAction {
     data class ShowMessage(val text: String) : CommandAction()
     object Lock : CommandAction()
     object Reboot : CommandAction()
+
+    /** Sound the alarm at full volume for a fixed time so a misplaced device can be found. */
+    object Ring : CommandAction()
     object Wipe : CommandAction()
 
     /**
@@ -98,6 +101,7 @@ object CommandMapping {
         }
         "lock" -> CommandAction.Lock
         "reboot" -> CommandAction.Reboot
+        "ring" -> CommandAction.Ring
         "wipe" -> CommandAction.Wipe
         "install_app" -> installApp(command)
         "uninstall_app" -> uninstallApp(command)

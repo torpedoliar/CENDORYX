@@ -20,6 +20,8 @@ func TestValidateCommand(t *testing.T) {
 	}{
 		{"lock", CommandLock, CommandInput{}, false},
 		{"reboot", CommandReboot, CommandInput{}, false},
+		{"ring", CommandRing, CommandInput{}, false},
+		{"ring rejects text", CommandRing, CommandInput{Text: "x"}, true},
 		{"message", CommandMessage, CommandInput{Text: "Return to dock"}, false},
 		{"message at limit counts characters not bytes", CommandMessage, CommandInput{Text: long}, false},
 		{"message over limit", CommandMessage, CommandInput{Text: long + "x"}, true},
@@ -219,6 +221,22 @@ func TestWipeRequiresMatchingConfirmation(t *testing.T) {
 	}
 	if _, _, err := pApp.DispatchCommand(ctx, cmdTenantA, cmdDevice, CommandWipe, CommandInput{Confirm: strings.ToUpper(cmdDevice)}, run+"-id", actor, now); err != nil {
 		t.Fatalf("wipe by id: %v", err)
+	}
+}
+
+// The ring command passes the database constraints (migration 0036) with an empty payload.
+func TestDispatchRingCommand(t *testing.T) {
+	ctx, pApp, pMig, done := commandFixture(t)
+	defer done()
+	run := fmt.Sprintf("b-commands-ring-%d", time.Now().UnixNano())
+	actor := AuditActor{Kind: "admin", Identifier: run + "@example.com"}
+	defer func() {
+		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
+		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM command WHERE idempotency_key LIKE $1", run+"%")
+	}()
+	cmd, _, err := pApp.DispatchCommand(ctx, cmdTenantA, cmdDevice, CommandRing, CommandInput{}, run+"-r", actor, time.Now().UTC())
+	if err != nil || cmd.Type != CommandRing || cmd.Status != "queued" {
+		t.Fatalf("dispatch ring = %+v, %v", cmd, err)
 	}
 }
 

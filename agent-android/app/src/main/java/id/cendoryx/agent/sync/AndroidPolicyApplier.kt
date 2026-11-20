@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.UserManager
+import id.cendoryx.agent.core.AppBlockPlan
+import id.cendoryx.agent.core.AppsRule
 import id.cendoryx.agent.core.AutoTimeRule
 import id.cendoryx.agent.core.BluetoothRule
 import id.cendoryx.agent.core.CameraRule
@@ -53,6 +55,7 @@ class AndroidPolicyApplier(
             return rules.map { it.outcome(RuleApplyState.FAILED, "device owner required") }
         }
         val outcomes = ArrayList<RuleOutcome>(rules.size)
+        var appsSeen = false
         var autoTimeSeen = false
         var bluetoothSeen = false
         var cameraSeen = false
@@ -69,6 +72,7 @@ class AndroidPolicyApplier(
         var webFilterSeen = false
         for (rule in rules) {
             when (rule) {
+                is AppsRule -> { appsSeen = true; outcomes.add(applyApps(dpm, rule.blocked, rule.name)) }
                 is AutoTimeRule -> { autoTimeSeen = true; outcomes.add(applyAutoTime(dpm, rule)) }
                 is BluetoothRule -> { bluetoothSeen = true; outcomes.add(applyBluetooth(dpm, rule)) }
                 is CameraRule -> { cameraSeen = true; outcomes.add(applyCamera(dpm, rule)) }
@@ -86,6 +90,7 @@ class AndroidPolicyApplier(
             }
         }
         // Categories the new policy dropped go back to the platform default.
+        if (!appsSeen) outcomes.add(applyApps(dpm, emptyList(), PolicyApps))
         if (!autoTimeSeen) outcomes.add(clearAutoTime(dpm))
         if (!bluetoothSeen) outcomes.add(clearBluetooth(dpm))
         if (!cameraSeen) outcomes.add(clearCamera(dpm))
@@ -100,6 +105,45 @@ class AndroidPolicyApplier(
         if (!statusBarSeen) outcomes.add(clearStatusBar(dpm))
         if (!usbSeen) outcomes.add(clearUsb(dpm))
         return outcomes
+    }
+
+    /**
+     * App blocklist: suspend the listed packages and release the ones a previous apply
+     * suspended but the policy no longer lists. Suspension keeps the app installed; its icon
+     * greys out and opening it shows the platform's "blocked by your admin" notice, which is
+     * the blocked-app screen (design-system §12 #18) without a custom activity. Packages that
+     * are not installed yet cannot be suspended now; the periodic re-assert covers them once
+     * they are. The agent and the platform itself are never suspended.
+     */
+    private fun applyApps(dpm: DevicePolicyManager, wanted: List<String>, name: String): RuleOutcome {
+        val plan = AppBlockPlan.of(store.suspendedPackages(), wanted, context.packageName)
+        return try {
+            if (plan.release.isNotEmpty()) {
+                dpm.setPackagesSuspended(admin, plan.release.toTypedArray(), false)
+            }
+            val notSuspended = if (plan.suspend.isEmpty()) emptyList()
+            else dpm.setPackagesSuspended(admin, plan.suspend.toTypedArray(), true).toList()
+            val installedFailures = notSuspended.filter(::isInstalled)
+            store.setSuspendedPackages(plan.suspend.filter { it !in notSuspended }.toSet())
+            when {
+                plan.refused.isNotEmpty() ->
+                    RuleOutcome(name, RuleApplyState.FAILED, "refused to block " + plan.refused.joinToString())
+                installedFailures.isNotEmpty() ->
+                    RuleOutcome(name, RuleApplyState.FAILED, "platform refused " + installedFailures.joinToString())
+                else -> RuleOutcome(name, RuleApplyState.APPLIED, null)
+            }
+        } catch (e: SecurityException) {
+            RuleOutcome(name, RuleApplyState.FAILED, "rejected: " + e.javaClass.simpleName)
+        } catch (e: RuntimeException) {
+            RuleOutcome(name, RuleApplyState.FAILED, "rejected: " + e.javaClass.simpleName)
+        }
+    }
+
+    private fun isInstalled(pkg: String): Boolean = try {
+        context.packageManager.getPackageInfo(pkg, 0)
+        true
+    } catch (_: Exception) {
+        false
     }
 
     private fun applyCamera(dpm: DevicePolicyManager, rule: CameraRule): RuleOutcome = guard(rule.name) {
@@ -435,6 +479,7 @@ class AndroidPolicyApplier(
         const val PolicyOemConfig = "oem_config"
         const val PolicyPassword = "password"
         const val PolicyScreenCapture = "screen_capture"
+        const val PolicyApps = "apps"
         const val PolicyStatusBar = "status_bar"
         const val PolicyUsb = "usb"
     }

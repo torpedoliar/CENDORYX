@@ -25,6 +25,14 @@ class PolicyRulesTest {
         assertEquals(PasswordRule("numeric", 4), parsed.rules[3])
     }
 
+    @Test fun parsesTheAppBlocklist() {
+        val parsed = PolicyRules.parse(mapOf("apps" to mapOf("blocked" to listOf("com.game", " com.video "))))
+        assertTrue(parsed.complete)
+        assertEquals(AppsRule(listOf("com.game", "com.video")), parsed.rules.single())
+        val bad = PolicyRules.parse(mapOf("apps" to mapOf("blocked" to "com.game")))
+        assertEquals("apps", bad.unsupported.single().rule)
+    }
+
     @Test fun anEmptyPolicyParsesToNothingAndIsComplete() {
         val parsed = PolicyRules.parse(emptyMap())
         assertTrue(parsed.rules.isEmpty())

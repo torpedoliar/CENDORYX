@@ -590,6 +590,7 @@ export const id: Shape<typeof en> = {
     "actions": {
       "lock": "Kunci",
       "reboot": "Restart",
+      "ring": "Bunyikan (cari perangkat)",
       "locate": "Bunyikan & lacak",
       "message": "Pesan",
       "remote": "Lihat layar",
@@ -696,6 +697,7 @@ export const id: Shape<typeof en> = {
     "cmdType": {
       "lock": "Kunci perangkat",
       "reboot": "Restart",
+      "ring": "Bunyikan (cari perangkat)",
       "locate": "Bunyikan & lacak",
       "message": "Kirim pesan",
       "install": "Pasang {{arg}}",
@@ -1216,6 +1218,9 @@ export const id: Shape<typeof en> = {
         "kioskOn": "Atur allowlist",
         "kioskPackages": "Paket lock task, satu per baris",
         "kioskEmpty": "Daftar kosong mematikan kiosk.",
+    "appsOn": "Blokir aplikasi",
+    "appsPackages": "Paket aplikasi yang diblokir, satu per baris",
+    "appsHint": "Aplikasi yang diblokir tetap terpasang tetapi tidak bisa dibuka. Agent sendiri tidak pernah bisa diblokir.",
         "locationOn": "Kumpulkan",
         "locationOff": "Jangan kumpulkan",
         "webBlocklist": "Daftar blokir",
@@ -1242,6 +1247,7 @@ export const id: Shape<typeof en> = {
         "r_install_yes": "Blokir",
         "r_install_no": "Izinkan",
         "r_kiosk": "Allowlist aplikasi kiosk",
+    "r_apps": "Blocklist aplikasi",
         "r_password": "Password layar kunci",
         "r_screen_capture": "Tangkapan layar",
         "r_screen_capture_yes": "Blokir",

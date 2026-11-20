@@ -420,7 +420,7 @@ export async function fetchAuditEvents(
 }
 /* ── Device commands (ADR 0028) ─────────────────────────────────────── */
 
-export type ApiCommandType = "lock" | "reboot" | "message" | "wipe" | "install_app" | "uninstall_app" | "push_file"
+export type ApiCommandType = "lock" | "reboot" | "ring" | "message" | "wipe" | "install_app" | "uninstall_app" | "push_file"
 
 /** A /v1/devices/{id}/commands row. Field names match the server DTO exactly. */
 export type ApiCommand = {

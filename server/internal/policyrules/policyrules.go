@@ -17,6 +17,7 @@
 //	"screen_capture":  {"blocked": true}    DPM.setScreenCaptureDisabled, API 21+ (ADR 0048)
 //	"factory_reset":   {"blocked": true}    DISALLOW_FACTORY_RESET; strength varies by OEM (ADR 0048)
 //	"auto_time":       {"required": true}   DPM.setAutoTimeRequired (ADR 0048)
+//	"apps":            {"blocked": ["com.example.game"]}  DPM.setPackagesSuspended (app blocklist)
 //
 // Unknown rules are rejected with a message naming them. The agent separately treats a
 // rule it cannot interpret as unsupported (agent-v1 §11), which is the forward-compat
@@ -72,6 +73,8 @@ func Validate(rules []byte) error {
 	for _, k := range keys {
 		var err error
 		switch k {
+		case "apps":
+			err = validateApps(obj[k])
 		case "auto_time":
 			err = validateFlag(obj[k], k, "required")
 		case "bluetooth":
@@ -101,7 +104,7 @@ func Validate(rules []byte) error {
 		case "usb":
 			err = validateFlag(obj[k], k, "blocked")
 		default:
-			return fmt.Errorf("unknown rule %q (supported: auto_time, bluetooth, camera, developer_options, factory_reset, install, kiosk, location, oem_config, password, screen_capture, status_bar, usb, web_filter)", k)
+			return fmt.Errorf("unknown rule %q (supported: apps, auto_time, bluetooth, camera, developer_options, factory_reset, install, kiosk, location, oem_config, password, screen_capture, status_bar, usb, web_filter)", k)
 		}
 		if err != nil {
 			return err
@@ -255,6 +258,54 @@ func validateLocation(raw json.RawMessage) error {
 	var mode string
 	if err := json.Unmarshal(obj["mode"], &mode); err != nil || (mode != "on" && mode != "off") {
 		return fmt.Errorf("location mode must be on or off")
+	}
+	return nil
+}
+
+// MaxBlockedApps bounds the app blocklist so its apply report fits one heartbeat.
+const MaxBlockedApps = 100
+
+// protectedPackages can never be blocked: suspending the agent would cut the device off
+// from management, and suspending the platform itself would brick the session.
+var protectedPackages = map[string]bool{
+	"id.cendoryx.agent":    true,
+	"android":              true,
+	"com.android.systemui": true,
+}
+
+// validateApps covers the app blocklist: listed packages are suspended by the Device Owner
+// (the app stays installed, its icon greys out and opening it shows the admin notice).
+func validateApps(raw json.RawMessage) error {
+	obj, err := object(raw)
+	if err != nil {
+		return fmt.Errorf("apps %w", err)
+	}
+	if err := checkKeys(obj, "blocked"); err != nil {
+		return fmt.Errorf("apps %w", err)
+	}
+	rawList, ok := obj["blocked"]
+	if !ok {
+		return fmt.Errorf("apps blocked is required (an empty array unblocks everything)")
+	}
+	var pkgs []string
+	if err := json.Unmarshal(rawList, &pkgs); err != nil {
+		return fmt.Errorf("apps blocked must be an array of package names")
+	}
+	if len(pkgs) > MaxBlockedApps {
+		return fmt.Errorf("apps blocked must hold at most %d packages", MaxBlockedApps)
+	}
+	seen := make(map[string]bool, len(pkgs))
+	for _, p := range pkgs {
+		if !validPackageName(p) {
+			return fmt.Errorf("apps blocked entry %q is not a valid package name", p)
+		}
+		if protectedPackages[p] {
+			return fmt.Errorf("apps blocked entry %q cannot be blocked (the agent or the platform itself)", p)
+		}
+		if seen[p] {
+			return fmt.Errorf("apps blocked repeats %q", p)
+		}
+		seen[p] = true
 	}
 	return nil
 }

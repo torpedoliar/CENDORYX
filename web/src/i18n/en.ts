@@ -587,6 +587,7 @@ export const en = {
     "actions": {
       "lock": "Lock",
       "reboot": "Reboot",
+      "ring": "Ring (find device)",
       "locate": "Ring & locate",
       "message": "Message",
       "remote": "Remote view",
@@ -693,6 +694,7 @@ export const en = {
     "cmdType": {
       "lock": "Lock device",
       "reboot": "Reboot",
+      "ring": "Ring (find device)",
       "locate": "Ring & locate",
       "message": "Send message",
       "install": "Install {{arg}}",
@@ -1213,6 +1215,9 @@ export const en = {
         "kioskOn": "Set an allowlist",
         "kioskPackages": "Lock task packages, one per line",
         "kioskEmpty": "An empty list clears the kiosk.",
+    "appsOn": "Block apps",
+    "appsPackages": "Blocked app packages, one per line",
+    "appsHint": "Blocked apps stay installed but cannot open. The agent itself can never be blocked.",
         "locationOn": "Collect",
         "locationOff": "Do not collect",
         "webBlocklist": "Block list",
@@ -1239,6 +1244,7 @@ export const en = {
         "r_install_yes": "Block",
         "r_install_no": "Allow",
         "r_kiosk": "Kiosk app allowlist",
+    "r_apps": "App blocklist",
         "r_password": "Screen-lock password",
         "r_screen_capture": "Screenshots",
         "r_screen_capture_yes": "Block",

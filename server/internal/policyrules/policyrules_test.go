@@ -165,3 +165,28 @@ func TestUnknownRuleMessageNamesEverySupportedRule(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateAppsBlocklist(t *testing.T) {
+	for _, ok := range []string{
+		`{"apps":{"blocked":[]}}`,
+		`{"apps":{"blocked":["com.example.game","org.video.player"]}}`,
+	} {
+		if err := Validate([]byte(ok)); err != nil {
+			t.Errorf("Validate(%s) = %v, want nil", ok, err)
+		}
+	}
+	for _, tc := range []struct{ rules, want string }{
+		{`{"apps":{}}`, "apps blocked is required"},
+		{`{"apps":{"blocked":"com.a"}}`, "apps blocked must be an array"},
+		{`{"apps":{"blocked":["not a package"]}}`, "not a valid package name"},
+		{`{"apps":{"blocked":["com.a.b","com.a.b"]}}`, `repeats "com.a.b"`},
+		{`{"apps":{"blocked":["id.cendoryx.agent"]}}`, "cannot be blocked"},
+		{`{"apps":{"blocked":["android"]}}`, "cannot be blocked"},
+		{`{"apps":{"blocked":[],"allow":[]}}`, `apps unknown field "allow"`},
+	} {
+		err := Validate([]byte(tc.rules))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("Validate(%s) = %v, want error containing %q", tc.rules, err, tc.want)
+		}
+	}
+}

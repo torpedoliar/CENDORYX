@@ -10,6 +10,7 @@ package id.cendoryx.agent.core
  * instead of being executed half-way or crashing the sync pass (agent-v1 §11).
  */
 object PolicyRuleNames {
+    const val APPS = "apps"
     const val AUTO_TIME = "auto_time"
     const val BLUETOOTH = "bluetooth"
     const val CAMERA = "camera"
@@ -26,9 +27,14 @@ object PolicyRuleNames {
     const val USB = "usb"
 
     val ALL = listOf(
-        AUTO_TIME, BLUETOOTH, CAMERA, DEVELOPER_OPTIONS, FACTORY_RESET,
+        APPS, AUTO_TIME, BLUETOOTH, CAMERA, DEVELOPER_OPTIONS, FACTORY_RESET,
         INSTALL, KIOSK, LOCATION, OEM_CONFIG, PASSWORD, SCREEN_CAPTURE, STATUS_BAR, USB, WEB_FILTER,
     )
+}
+
+/** `apps`: the app blocklist. Listed packages are suspended; an empty list unblocks all. */
+data class AppsRule(val blocked: List<String>) : PolicyRule() {
+    override val name: String get() = PolicyRuleNames.APPS
 }
 
 /** `kiosk`: lock task packages. An empty allowlist clears the kiosk. */
@@ -124,6 +130,7 @@ data class ParsedRules(
 object PolicyRules {
     private const val MAX_RULES = 32
     private const val MAX_ALLOWLIST = 50
+    private const val MAX_BLOCKED_APPS = 100
     private const val MAX_MIN_LENGTH = 64
 
     /**
@@ -140,6 +147,7 @@ object PolicyRules {
                 continue
             }
             when (key) {
+                PolicyRuleNames.APPS -> parseApps(value, key, unsupported)?.let { parsed.add(it) }
                 PolicyRuleNames.AUTO_TIME -> parseSimple(value, key, "required", unsupported) { required ->
                     AutoTimeRule(required)
                 }?.let { parsed.add(it) }
@@ -279,6 +287,31 @@ object PolicyRules {
             }
         }
         return OemConfigRule(pkg, restrictions)
+    }
+
+    private fun parseApps(value: Any?, key: String, unsupported: MutableList<UnsupportedRule>): PolicyRule? {
+        val obj = value as? Map<*, *> ?: run {
+            unsupported.add(UnsupportedRule(key, "not an object"))
+            return null
+        }
+        val raw = obj["blocked"] as? List<*> ?: run {
+            unsupported.add(UnsupportedRule(key, "blocked must be an array"))
+            return null
+        }
+        if (raw.size > MAX_BLOCKED_APPS) {
+            unsupported.add(UnsupportedRule(key, "blocked holds more than " + MAX_BLOCKED_APPS + " packages"))
+            return null
+        }
+        val packages = ArrayList<String>(raw.size)
+        for (item in raw) {
+            val p = (item as? String)?.trim()
+            if (p.isNullOrEmpty()) {
+                unsupported.add(UnsupportedRule(key, "blocked entry is not a package name"))
+                return null
+            }
+            packages.add(p)
+        }
+        return AppsRule(packages)
     }
 
     private fun parseKiosk(value: Any?, key: String, unsupported: MutableList<UnsupportedRule>): PolicyRule? {

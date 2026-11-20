@@ -370,6 +370,16 @@ class AgentStore(context: Context) {
 
     @Synchronized fun oemConfigPackage(): String? = prefs.getString(KEY_OEM_CONFIG_PACKAGE, null)
 
+    /** Packages the `apps` rule suspended at the last apply, so a later apply can release them. */
+    @Synchronized fun setSuspendedPackages(pkgs: Set<String>) {
+        // commit(): the set must survive a crash between the platform call and the next pass,
+        // or a dropped package would stay suspended forever.
+        prefs.edit().putStringSet(KEY_SUSPENDED_PACKAGES, HashSet(pkgs)).commit()
+    }
+
+    @Synchronized fun suspendedPackages(): Set<String> =
+        prefs.getStringSet(KEY_SUSPENDED_PACKAGES, null)?.toSet() ?: emptySet()
+
     /** The last version whose apply completed (applied or partial); null while never applied. */
     fun appliedPolicyVersion(): Long? = prefs.getLong(KEY_APPLIED_POLICY_VERSION, -1L).takeIf { it >= 0L }
 
@@ -524,6 +534,7 @@ class AgentStore(context: Context) {
         const val KEY_SELF_UPDATE = "self_update_state"
         const val KEY_WEB_FILTER_ACTIVE = "web_filter_active"
         const val KEY_OEM_CONFIG_PACKAGE = "oem_config_package"
+        const val KEY_SUSPENDED_PACKAGES = "suspended_packages"
         const val SELF_UPDATE_MAX_ATTEMPTS = 3L
         const val SELF_UPDATE_RETRY_MINUTES = 30L
         const val KEY_DOORBELL_LOCKED_UNTIL = "doorbell_locked_until"

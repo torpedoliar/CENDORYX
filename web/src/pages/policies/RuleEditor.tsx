@@ -8,7 +8,7 @@ import { Segmented, cx } from '../../components/ui'
  * The server stays the validator: a bad payload still comes back as a 400 naming the rule.
  */
 export const KNOWN_RULES = [
-  'auto_time', 'bluetooth', 'camera', 'developer_options', 'factory_reset',
+  'apps', 'auto_time', 'bluetooth', 'camera', 'developer_options', 'factory_reset',
   'install', 'kiosk', 'location', 'password', 'screen_capture', 'status_bar', 'usb',
   'web_filter',
 ] as const
@@ -80,6 +80,9 @@ export function RuleEditor({ rules, onChange }: { rules: Rules; onChange: (next:
       <RuleRow label={t('pol.live.rule.r_kiosk')}>
         <KioskEditor rules={rules} onChange={onChange} />
       </RuleRow>
+      <RuleRow label={t('pol.live.rule.r_apps')}>
+        <AppsEditor rules={rules} onChange={onChange} />
+      </RuleRow>
       <RuleRow label={t('pol.live.rule.r_location')}>
         <LocationEditor rules={rules} onChange={onChange} />
       </RuleRow>
@@ -130,6 +133,37 @@ function PasswordEditor({ rules, onChange }: { rules: Rules; onChange: (next: Ru
         onChange={(e) => { const n = e.target.value === '' ? undefined : Number(e.target.value); put(quality, n) }}
         className={cx('h-9 w-20 rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink', quality === 'none' && 'opacity-40')} />
       <button onClick={() => put(undefined, undefined)} className="h-9 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>
+    </span>
+  )
+}
+
+/** App blocklist: one package per line; the agent suspends them (they stay installed). */
+function AppsEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules) => void }) {
+  const { t } = useTranslation()
+  const obj = (rules['apps'] ?? null) as Record<string, unknown> | null
+  const list = obj != null && typeof obj === 'object' && Array.isArray(obj['blocked']) ? (obj['blocked'] as unknown[]) : null
+  if (list == null) {
+    return (
+      <Segmented label={t('pol.live.rule.r_apps')} value="absent" onChange={(v) => { if (v !== 'absent') onChange({ ...rules, apps: { blocked: [] } }) }}
+        options={[
+          { value: 'absent', label: t('pol.live.rule.default') },
+          { value: 'on', label: t('pol.live.rule.appsOn') },
+        ]} />
+    )
+  }
+  const text = list.filter((x): x is string => typeof x === 'string').join('\n')
+  return (
+    <span className="flex flex-col items-stretch gap-1">
+      <textarea aria-label={t('pol.live.rule.appsPackages')} value={text} rows={3} spellCheck={false}
+        onChange={(e) => {
+          const pkgs = e.target.value.split('\n').map((s) => s.trim()).filter((s) => s !== '')
+          onChange({ ...rules, apps: { blocked: pkgs } })
+        }}
+        className="w-64 rounded-ctl border border-line-strong bg-surface px-3 py-2 font-mono text-[12px] outline-none focus:border-ink" />
+      <span className="flex items-center gap-2 text-[11px] text-ink-3">
+        {t('pol.live.rule.appsHint')}
+        <button onClick={() => onChange(without(rules, 'apps'))} className="text-[12px] text-ink-3 underline hover:text-ink">{t('pol.live.rule.remove')}</button>
+      </span>
     </span>
   )
 }
