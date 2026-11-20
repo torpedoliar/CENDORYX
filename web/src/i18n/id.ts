@@ -999,7 +999,31 @@ export const id: Shape<typeof en> = {
     "endConfirm": "Akhiri shift",
     "endCancel": "Lanjut bekerja",
     "ended": "Shift selesai",
-    "endedBody": "Terima kasih. Kembalikan perangkat ke charger."
+    "endedBody": "Terima kasih. Kembalikan perangkat ke charger.",
+    "enrollTitle": "Menyiapkan perangkat ini",
+    "enrollBody": "Dikelola oleh {{org}}. Biarkan perangkat terhubung Wi-Fi dan jangan dimatikan.",
+    "enrollStep": {
+      "owner": "Device Owner terpasang",
+      "server": "Koneksi aman ke server",
+      "identity": "Identitas perangkat diterbitkan",
+      "policy": "Kebijakan diterapkan",
+      "ready": "Siap dipakai operator"
+    },
+    "enrollDone": "Perangkat siap",
+    "enrollFailed": "Penyiapan tidak selesai. Minta IT memindai QR enrollment baru.",
+    "blockedApp": "Aplikasi tidak diizinkan",
+    "blockedAppBody": "{{app}} tidak diizinkan di perangkat ini oleh kebijakan {{org}}.",
+    "blockedSite": "Situs diblokir",
+    "blockedSiteBody": "{{host}} diblokir oleh kebijakan {{org}}.",
+    "blockedHelp": "Perlu untuk kerja? Minta supervisor mengajukan akses.",
+    "blockedBack": "Kembali ke aplikasi kerja",
+    "remoteTitle": "Permintaan lihat layar",
+    "remoteBody": "{{admin}} dari IT ingin melihat layar ini untuk membantu Anda.",
+    "remoteNote": "IT hanya bisa melihat selama Anda mengizinkan. Bilah kuning tetap tampil selama itu.",
+    "remoteAllow": "Izinkan",
+    "remoteDeny": "Tolak",
+    "remoteActive": "IT sedang melihat layar ini",
+    "remoteStop": "Hentikan berbagi"
   },
   "sim": {
     "title": "Simulator agent",
@@ -1029,7 +1053,17 @@ export const id: Shape<typeof en> = {
     "feedback": "Umpan balik",
     "feedbackBody": "Berhasil: layar hijau penuh, getar, bunyi. Gagal: merah, getar dua kali. Bahasa berganti ke pilihan operator setelah login.",
     "pref": "Bahasa pilihan: {{l}}",
-    "prefNone": "ikut perangkat"
+    "prefNone": "ikut perangkat",
+    "otherScreens": "Layar agent lainnya",
+    "otherHint": "Pratinjau desain. Progres enrollment sudah ditampilkan agent; layar diblokir dan lihat layar belum dibangun di agent.",
+    "screen": {
+      "enroll": "Progres enrollment",
+      "blockedApp": "Aplikasi diblokir",
+      "blockedSite": "Situs diblokir",
+      "remote": "Izin lihat layar"
+    },
+    "preview": "Pratinjau · belum ada di agent",
+    "backToLogin": "Kembali ke Shift Login"
   },
   "security": {
     "title": "Autentikasi dua faktor",

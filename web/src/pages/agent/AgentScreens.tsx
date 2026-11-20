@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
-import { Check, Delete, Info, LogOut, ScanLine, X } from 'lucide-react'
+import { Ban, Check, Delete, Info, LogOut, MonitorUp, ScanLine, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { cx } from '../../components/ui'
 import { dur, snap } from '../../lib/motion'
@@ -155,5 +155,94 @@ export function EndedScreen({ lang, onDone }: { lang: 'en' | 'id'; onDone: () =>
       <div className="mt-5 font-display text-[28px] font-semibold uppercase">{tl('agent.ended')}</div>
       <p className="mt-2 text-[14px] opacity-80">{tl('agent.endedBody')}</p>
     </button>
+  )
+}
+
+const ENROLL_STEPS = ['owner', 'server', 'identity', 'policy', 'ready'] as const
+
+/** Screen 15 — enrollment progress after the QR scan (design-system §12). */
+export function EnrollScreen({ lang, org, onDone }: { lang: 'en' | 'id'; org: string; onDone: () => void }) {
+  const { i18n } = useTranslation()
+  const tl = i18n.getFixedT(lang)
+  const [step, setStep] = useState(0)
+  useEffect(() => {
+    if (step >= ENROLL_STEPS.length) return
+    const id = setTimeout(() => setStep((s) => s + 1), 900)
+    return () => clearTimeout(id)
+  }, [step])
+  const done = step >= ENROLL_STEPS.length
+  return (
+    <div className="flex h-full flex-col px-5 pt-6 pb-4" style={{ background: C.bg, color: C.ink }}>
+      <div className="font-display text-[28px] leading-tight font-semibold">{done ? tl('agent.enrollDone') : tl('agent.enrollTitle')}</div>
+      <p className="mt-1 text-[14px]" style={{ color: C.ink2 }}>{tl('agent.enrollBody', { org })}</p>
+      <ol className="mt-5 space-y-2.5">
+        {ENROLL_STEPS.map((k, i) => {
+          const state = i < step ? 'done' : i === step ? 'active' : 'todo'
+          return (
+            <li key={k} className="flex items-center gap-3 rounded-[10px] border-2 bg-white px-3 py-3 text-[15px] font-semibold" style={{ borderColor: state === 'active' ? C.ink : C.line, color: state === 'todo' ? C.ink3 : C.ink }}>
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-full text-[13px] font-bold"
+                style={state === 'done' ? { background: C.ok, color: '#fff' } : state === 'active' ? { background: C.safety, color: C.ink } : { border: '2px solid ' + C.line }}>
+                {state === 'done' ? <Check className="size-4" strokeWidth={3} /> : i + 1}
+              </span>
+              {tl(`agent.enrollStep.${k}`)}
+            </li>
+          )
+        })}
+      </ol>
+      <div className="mt-auto">
+        <button onClick={onDone} disabled={!done} className="h-16 w-full rounded-[10px] text-[18px] font-bold tracking-[0.04em] uppercase disabled:opacity-40" style={{ background: C.safety, color: C.ink }}>{tl('agent.ok')}</button>
+      </div>
+    </div>
+  )
+}
+
+/** Screen 18 — an app or website stopped by policy. Calm, not alarming: it is policy, not a fault. */
+export function BlockedScreen({ lang, kind, org, target, onBack }: { lang: 'en' | 'id'; kind: 'app' | 'site'; org: string; target: string; onBack: () => void }) {
+  const { i18n } = useTranslation()
+  const tl = i18n.getFixedT(lang)
+  return (
+    <div className="flex h-full flex-col px-5 pt-8 pb-4" style={{ background: C.bg, color: C.ink }}>
+      <span className="flex size-16 items-center justify-center rounded-[12px]" style={{ background: C.graphite, color: C.safety }}><Ban className="size-9" strokeWidth={2.5} /></span>
+      <div className="mt-5 font-display text-[28px] leading-tight font-semibold">{kind === 'app' ? tl('agent.blockedApp') : tl('agent.blockedSite')}</div>
+      <p className="mt-2 text-[15px]" style={{ color: C.ink2 }}>
+        {kind === 'app' ? tl('agent.blockedAppBody', { app: target, org }) : tl('agent.blockedSiteBody', { host: target, org })}
+      </p>
+      <p className="mt-4 rounded-[8px] border-2 bg-white px-3 py-2.5 text-[13px]" style={{ borderColor: C.line, color: C.ink2 }}>{tl('agent.blockedHelp')}</p>
+      <div className="mt-auto">
+        <button onClick={onBack} className="h-16 w-full rounded-[10px] text-[17px] font-bold tracking-[0.04em] uppercase" style={{ background: C.safety, color: C.ink }}>{tl('agent.blockedBack')}</button>
+      </div>
+    </div>
+  )
+}
+
+/** Screen 19 — consent before IT may view the screen; a persistent bar while sharing. */
+export function RemoteConsentScreen({ lang, admin, onDone }: { lang: 'en' | 'id'; admin: string; onDone: () => void }) {
+  const { i18n } = useTranslation()
+  const tl = i18n.getFixedT(lang)
+  const [sharing, setSharing] = useState(false)
+  if (sharing) {
+    return (
+      <div className="flex h-full flex-col" style={{ background: C.bg, color: C.ink }}>
+        <div className="flex items-center gap-2 px-4 py-3 text-[14px] font-bold" style={{ background: C.safety, color: C.ink }}>
+          <MonitorUp className="size-5" /><span className="flex-1">{tl('agent.remoteActive')}</span>
+        </div>
+        <div className="flex flex-1 items-center justify-center px-6 text-center text-[14px]" style={{ color: C.ink3 }}>{admin}</div>
+        <div className="px-5 pb-4">
+          <button onClick={onDone} className="h-14 w-full rounded-[10px] text-[16px] font-bold uppercase text-white" style={{ background: C.graphite }}>{tl('agent.remoteStop')}</button>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="flex h-full flex-col px-5 pt-8 pb-4" style={{ background: C.bg, color: C.ink }}>
+      <span className="flex size-16 items-center justify-center rounded-[12px]" style={{ background: C.graphite, color: C.safety }}><MonitorUp className="size-9" /></span>
+      <div className="mt-5 font-display text-[28px] leading-tight font-semibold">{tl('agent.remoteTitle')}</div>
+      <p className="mt-2 text-[15px]" style={{ color: C.ink2 }}>{tl('agent.remoteBody', { admin })}</p>
+      <p className="mt-4 rounded-[8px] border-2 bg-white px-3 py-2.5 text-[13px]" style={{ borderColor: C.line, color: C.ink2 }}>{tl('agent.remoteNote')}</p>
+      <div className="mt-auto space-y-2.5">
+        <button onClick={() => setSharing(true)} className="h-16 w-full rounded-[10px] text-[18px] font-bold tracking-[0.04em] uppercase" style={{ background: C.safety, color: C.ink }}>{tl('agent.remoteAllow')}</button>
+        <button onClick={onDone} className="h-14 w-full rounded-[10px] border-2 bg-white text-[16px] font-semibold" style={{ borderColor: C.line }}>{tl('agent.remoteDeny')}</button>
+      </div>
+    </div>
   )
 }

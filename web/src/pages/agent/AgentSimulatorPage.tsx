@@ -11,7 +11,7 @@ import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
 import { DeviceFrame, KioskPreview, SystemBar, WALL } from '../kiosk/KioskPreview'
 import { kioskProfiles } from '../kiosk/kioskModel'
-import { EndShiftSheet, EndedScreen, ErrorScreen, LoginScreen, SuccessScreen } from './AgentScreens'
+import { BlockedScreen, EndShiftSheet, EndedScreen, EnrollScreen, ErrorScreen, LoginScreen, RemoteConsentScreen, SuccessScreen } from './AgentScreens'
 
 type Screen =
   | { k: 'login' }
@@ -19,6 +19,10 @@ type Screen =
   | { k: 'error'; title: string; body: string }
   | { k: 'kiosk'; op: Operator; since: number; confirmEnd?: boolean }
   | { k: 'ended' }
+  | { k: 'enroll' }
+  | { k: 'blocked'; kind: 'app' | 'site' }
+  | { k: 'remote' }
+type Preview = 'enroll' | 'blockedApp' | 'blockedSite' | 'remote'
 type Ev = { id: number; at: number; type: 'login' | 'logout' | 'login_rejected' | 'session_closed'; text: string; queued: boolean }
 type Scenario = 'valid' | 'holding' | 'wrongSite' | 'unknown'
 
@@ -126,6 +130,12 @@ export function AgentSimulatorPage() {
   const toLogin = useCallback(() => { setScreen({ k: 'login' }); setLang((i18n.language as 'en' | 'id') ?? 'en') }, [i18n.language])
   const reset = () => { setScreen({ k: 'login' }); setEvents([]); used.current.clear(); setLang((i18n.language as 'en' | 'id') ?? 'en') }
 
+  const preview = (p: Preview) => {
+    if (screen.k === 'kiosk' || screen.k === 'success') { toast({ tone: 'info', title: t('sim.busy') }); return }
+    setScreen(p === 'enroll' ? { k: 'enroll' } : p === 'remote' ? { k: 'remote' } : { k: 'blocked', kind: p === 'blockedApp' ? 'app' : 'site' })
+  }
+  const previewing = screen.k === 'enroll' || screen.k === 'blocked' || screen.k === 'remote'
+
   const trigger = screen.k === 'login' ? () => run('valid') : undefined
   const op = screen.k === 'kiosk' ? screen.op : null
 
@@ -171,6 +181,19 @@ export function AgentSimulatorPage() {
               <p className="mt-1">{t('sim.feedbackBody')}</p>
             </div>
           </Card>
+          <Card className="p-5">
+            <MechLabel>{t('sim.otherScreens')}</MechLabel>
+            <div className="mt-2 grid gap-2">
+              {(['enroll', 'blockedApp', 'blockedSite', 'remote'] as const).map((p) => (
+                <button key={p} onClick={() => preview(p)} className="flex items-center gap-2.5 rounded-ctl border border-line bg-surface px-3 py-2.5 text-left text-[14px] hover:border-line-strong">
+                  <span className="flex-1">{t(`sim.screen.${p}`)}</span>
+                  {p !== 'enroll' && <Badge tone="warn">{t('sim.preview')}</Badge>}
+                </button>
+              ))}
+              {previewing && <Button size="sm" variant="ghost" onClick={toLogin}>{t('sim.backToLogin')}</Button>}
+            </div>
+            <p className="mt-3 text-[12px] text-ink-3">{t('sim.otherHint')}</p>
+          </Card>
         </div>
 
         {/* device */}
@@ -199,6 +222,9 @@ export function AgentSimulatorPage() {
                     {screen.k === 'success' && <SuccessScreen lang={lang} name={screen.op.name} emp={screen.op.emp} shift={shift} at={screen.at} offline={offline} prevDevice={screen.prevDevice} onContinue={toKiosk} />}
                     {screen.k === 'error' && <ErrorScreen lang={lang} title={screen.title} body={screen.body} onRetry={() => setScreen({ k: 'login' })} />}
                     {screen.k === 'ended' && <EndedScreen lang={lang} onDone={toLogin} />}
+                    {screen.k === 'enroll' && <EnrollScreen lang={lang} org={tenant.name} onDone={toLogin} />}
+                    {screen.k === 'blocked' && <BlockedScreen lang={lang} kind={screen.kind} org={tenant.short} target={screen.kind === 'app' ? 'YouTube' : 'social.example.com'} onBack={toLogin} />}
+                    {screen.k === 'remote' && <RemoteConsentScreen lang={lang} admin="Rina (IT Helpdesk)" onDone={toLogin} />}
                   </motion.div>
                 </AnimatePresence>
               </div>

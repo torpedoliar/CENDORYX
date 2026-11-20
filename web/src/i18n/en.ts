@@ -996,7 +996,31 @@ export const en = {
     "endConfirm": "End shift",
     "endCancel": "Keep working",
     "ended": "Shift ended",
-    "endedBody": "Thank you. Place the device back on the charger."
+    "endedBody": "Thank you. Place the device back on the charger.",
+    "enrollTitle": "Setting up this device",
+    "enrollBody": "Managed by {{org}}. Keep the device on Wi-Fi and do not turn it off.",
+    "enrollStep": {
+      "owner": "Device Owner set",
+      "server": "Secure connection to server",
+      "identity": "Device identity issued",
+      "policy": "Policy applied",
+      "ready": "Ready for operators"
+    },
+    "enrollDone": "Device ready",
+    "enrollFailed": "Setup could not finish. Ask IT to scan a new enrollment QR.",
+    "blockedApp": "App not allowed",
+    "blockedAppBody": "{{app}} is not allowed on this device by {{org}} policy.",
+    "blockedSite": "Website blocked",
+    "blockedSiteBody": "{{host}} is blocked by {{org}} policy.",
+    "blockedHelp": "Need it for work? Ask your supervisor to request access.",
+    "blockedBack": "Back to work apps",
+    "remoteTitle": "Remote view request",
+    "remoteBody": "{{admin}} from IT wants to see this screen to help you.",
+    "remoteNote": "IT can only watch while you allow it. A yellow bar stays on screen the whole time.",
+    "remoteAllow": "Allow",
+    "remoteDeny": "Decline",
+    "remoteActive": "IT is viewing this screen",
+    "remoteStop": "Stop sharing"
   },
   "sim": {
     "title": "Agent simulator",
@@ -1026,7 +1050,17 @@ export const en = {
     "feedback": "Feedback",
     "feedbackBody": "Success: full-screen green, vibration, beep. Failure: red, double buzz. Language switches to the operator’s preference after login.",
     "pref": "Preferred language: {{l}}",
-    "prefNone": "follows device"
+    "prefNone": "follows device",
+    "otherScreens": "Other agent screens",
+    "otherHint": "Design previews. Enrollment progress is shown by the agent today; the blocked and remote-view screens are not built in the agent yet.",
+    "screen": {
+      "enroll": "Enrollment progress",
+      "blockedApp": "App blocked",
+      "blockedSite": "Website blocked",
+      "remote": "Remote view consent"
+    },
+    "preview": "Preview · not in the agent yet",
+    "backToLogin": "Back to Shift Login"
   },
   "security": {
     "title": "Two-factor authentication",
