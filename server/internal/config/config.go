@@ -45,6 +45,10 @@ type Config struct {
 	// Empty keeps plain HTTP for local development and same-host reverse proxies.
 	TLSCertFile string
 	TLSKeyFile  string
+	// AgentListenAddr, when set, opens a second listener that serves TLS (and mTLS) for
+	// devices, while ListenAddr stays plain HTTP for the same-host dashboard proxy. Empty
+	// keeps one listener, which serves TLS when TLSCertFile is set.
+	AgentListenAddr string
 	// DeviceClientCAFile is the PEM CA (or bundle) that signed the devices' client
 	// certificates. When set together with TLS, the listener asks for a client cert and
 	// the agent path authenticates mTLS by certificate fingerprint (ADR 0043).
@@ -153,6 +157,18 @@ func Load() (Config, error) {
 	c.TLSKeyFile = strings.TrimSpace(os.Getenv("CENDORYX_TLS_KEY"))
 	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
 		return Config{}, errors.New("CENDORYX_TLS_CERT and CENDORYX_TLS_KEY must be set together")
+	}
+	c.AgentListenAddr = strings.TrimSpace(os.Getenv("CENDORYX_AGENT_LISTEN_ADDR"))
+	if c.AgentListenAddr != "" {
+		if c.TLSCertFile == "" {
+			return Config{}, errors.New("CENDORYX_AGENT_LISTEN_ADDR requires CENDORYX_TLS_CERT and CENDORYX_TLS_KEY: the agent listener never serves cleartext")
+		}
+		if _, _, err := net.SplitHostPort(c.AgentListenAddr); err != nil {
+			return Config{}, fmt.Errorf("invalid CENDORYX_AGENT_LISTEN_ADDR: %w", err)
+		}
+		if c.AgentListenAddr == c.ListenAddr {
+			return Config{}, errors.New("CENDORYX_AGENT_LISTEN_ADDR must differ from CENDORYX_LISTEN_ADDR")
+		}
 	}
 	c.DeviceClientCAFile = strings.TrimSpace(os.Getenv("CENDORYX_DEVICE_CLIENT_CA"))
 	// A client CA only means something once TLS is on; a client CA alone is a misconfig.

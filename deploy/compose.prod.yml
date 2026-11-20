@@ -1,7 +1,10 @@
 # Production-shaped single-host deployment (ADR 0027).
 #   cp deploy/.env.example deploy/.env   # then fill in real secrets
 #   docker compose -f deploy/compose.prod.yml up -d --build
-# Not covered here: TLS termination, a secrets manager, more than one API replica.
+# Devices connect to a dedicated mTLS listener terminated inside the API (ADR 0032 §4/§5).
+# Put the CA material in deploy/tls/ first (see .env.example and
+# docs/runbooks/ca-backup-and-rotation.md); the API refuses to start without it.
+# Not covered here: dashboard TLS termination, a secrets manager, more than one API replica.
 name: cendoryx
 
 services:
@@ -62,6 +65,18 @@ services:
       CENDORYX_ALLOWED_ORIGINS: ${CENDORYX_ALLOWED_ORIGINS:-}
       CENDORYX_TRUST_PROXY: ${CENDORYX_TRUST_PROXY:-0}
       CENDORYX_SESSION_HOURS: ${CENDORYX_SESSION_HOURS:-8}
+      # Device transport (ADR 0032, 0042, 0043): devices reach a separate TLS listener that
+      # verifies their client certificate in this process; the dashboard listener above
+      # stays plain HTTP behind the same-host proxy. The bearer path is retired by default
+      # (fail closed); CENDORYX_AGENT_REQUIRE_MTLS=0 is for a lab only.
+      CENDORYX_AGENT_LISTEN_ADDR: 0.0.0.0:8443
+      CENDORYX_TLS_CERT: /run/cendoryx/tls/server-fullchain.pem
+      CENDORYX_TLS_KEY: /run/cendoryx/tls/server-key.pem
+      CENDORYX_DEVICE_CLIENT_CA: /run/cendoryx/tls/device-ca.pem
+      CENDORYX_DEVICE_CA_CERT: /run/cendoryx/tls/device-ca.pem
+      CENDORYX_DEVICE_CA_KEY: /run/cendoryx/tls/device-ca-key.pem
+      CENDORYX_AGENT_REQUIRE_MTLS: ${CENDORYX_AGENT_REQUIRE_MTLS:-1}
+      CENDORYX_ATTESTATION_ROOTS: ${CENDORYX_ATTESTATION_ROOTS:-}
       # App catalog (Fase 2): uploaded APKs live on the named volume below.
       CENDORYX_APK_DIR: /var/lib/cendoryx/apk
       # Alert delivery (ADR 0010): an empty value disables that channel.
@@ -74,9 +89,13 @@ services:
       CENDORYX_TELEGRAM_BOT_TOKEN: ${CENDORYX_TELEGRAM_BOT_TOKEN:-}
     volumes:
       - cendoryx_apk:/var/lib/cendoryx/apk
-    # Loopback only: a TLS-terminating reverse proxy on the host fronts the API.
+      # CA and server key material (readable by uid 10001), never baked into the image.
+      - ./tls:/run/cendoryx/tls:ro
     ports:
+      # Dashboard API: loopback only; a TLS-terminating reverse proxy on the host fronts it.
       - "127.0.0.1:${CENDORYX_API_PORT:-8080}:8080"
+      # Device listener: reachable from the factory network; TLS and mTLS end in the API.
+      - "${CENDORYX_AGENT_BIND:-0.0.0.0}:${CENDORYX_AGENT_PORT:-8443}:8443"
     read_only: true
     cap_drop: [ALL]
     security_opt:

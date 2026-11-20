@@ -272,16 +272,19 @@ func main() {
 		}
 	}
 
-	server := &http.Server{
-		Addr: cfg.ListenAddr, Handler: httpapi.New(opts), ReadHeaderTimeout: cfg.ReadTimeout,
-		ReadTimeout: cfg.ReadTimeout, WriteTimeout: cfg.WriteTimeout,
-		// Headers here are tiny (a session cookie and, behind a proxy, one forwarded
-		// address). 32 KiB keeps a hostile header block from becoming a large map key.
-		MaxHeaderBytes: 32 << 10,
+	handler := httpapi.New(opts)
+	newServer := func(addr string) *http.Server {
+		return &http.Server{
+			Addr: addr, Handler: handler, ReadHeaderTimeout: cfg.ReadTimeout,
+			ReadTimeout: cfg.ReadTimeout, WriteTimeout: cfg.WriteTimeout,
+			// Headers here are tiny (a session cookie and, behind a proxy, one forwarded
+			// address). 32 KiB keeps a hostile header block from becoming a large map key.
+			MaxHeaderBytes: 32 << 10,
+		}
 	}
-	errs := make(chan error, 1)
+	var tlsCfg *tls.Config
 	if cfg.TLSCertFile != "" {
-		tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+		tlsCfg = &tls.Config{MinVersion: tls.VersionTLS12}
 		cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
 		if err != nil {
 			slog.Error("invalid TLS certificate", "error", err)
@@ -300,11 +303,31 @@ func main() {
 			tlsCfg.ClientCAs = pool
 			tlsCfg.ClientAuth = tls.VerifyClientCertIfGiven
 		}
-		server.TLSConfig = tlsCfg
-		go func() { errs <- server.ListenAndServeTLS("", "") }()
-		slog.Info("Cendoryx listening on TLS", "address", cfg.ListenAddr, "mtls", cfg.DeviceClientCAFile != "")
-	} else {
-		go func() { errs <- server.ListenAndServe() }()
+	}
+
+	errs := make(chan error, 2)
+	servers := []*http.Server{}
+	serveTLS := func(srv *http.Server, role string) {
+		srv.TLSConfig = tlsCfg
+		go func() { errs <- srv.ListenAndServeTLS("", "") }()
+		slog.Info("Cendoryx listening on TLS", "role", role, "address", srv.Addr, "mtls", cfg.DeviceClientCAFile != "")
+	}
+	primary := newServer(cfg.ListenAddr)
+	servers = append(servers, primary)
+	switch {
+	case cfg.AgentListenAddr != "":
+		// Split listeners (compose deployment): the dashboard listener stays plain HTTP
+		// behind the same-host reverse proxy, and devices reach a dedicated TLS listener
+		// that terminates mTLS in this process (ADR 0032 §4) — a proxy cannot.
+		go func() { errs <- primary.ListenAndServe() }()
+		slog.Info("Cendoryx listening", "role", "dashboard", "address", cfg.ListenAddr)
+		agent := newServer(cfg.AgentListenAddr)
+		servers = append(servers, agent)
+		serveTLS(agent, "agent")
+	case tlsCfg != nil:
+		serveTLS(primary, "all")
+	default:
+		go func() { errs <- primary.ListenAndServe() }()
 		slog.Info("Cendoryx listening", "address", cfg.ListenAddr, "demo_read_api", cfg.DemoReadAPI)
 	}
 	select {
@@ -316,8 +339,14 @@ func main() {
 	case <-ctx.Done():
 		shutCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 		defer cancel()
-		if err := server.Shutdown(shutCtx); err != nil {
-			slog.Error("shutdown failed", "error", err)
+		failed := false
+		for _, srv := range servers {
+			if err := srv.Shutdown(shutCtx); err != nil {
+				slog.Error("shutdown failed", "address", srv.Addr, "error", err)
+				failed = true
+			}
+		}
+		if failed {
 			os.Exit(1)
 		}
 	}

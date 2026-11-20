@@ -6,7 +6,7 @@ The Go process exposes **operational endpoints**, an optional **authenticated re
 |---|---|---|
 | `GET /healthz` | — | Process is alive. |
 | `GET /readyz` | — | 503 until a store is configured; still reports which capabilities exist. |
-| `POST /v1/auth/login` | body | Password + TOTP. `200` sets the session cookie, `401` is generic, `429` when throttled. |
+| `POST /v1/auth/login` | body | Password, plus TOTP when the account enabled 2FA (optional per account, ADR 0051). `200` sets the session cookie, `401` is generic, `429` when throttled. |
 | `POST /v1/auth/logout` | cookie | Revokes the session row and clears the cookie; `204`. |
 | `GET /v1/auth/me` | cookie | Current admin, tenant and role. |
 | `GET /v1/devices` | cookie | Tenant comes from the **session**, never from the request. `holder_present` is always included; `current_shift` needs `custody.read` (ADR 0047). |
@@ -97,6 +97,7 @@ Only **failed** attempts spend the per-client quota, and a successful sign-in cl
 | `CENDORYX_SESSION_HOURS` | 8 | Session lifetime (1–72). |
 | `CENDORYX_ALLOWED_ORIGINS` | empty | Comma-separated dashboard origins allowed to call the API **with** the session cookie, e.g. `http://localhost:5173`. Empty means same-origin only. Wildcards, paths and credentials in the URL are refused at start. See [ADR 0022](../docs/decisions/0022-authenticated-origin-policy.md). |
 | `CENDORYX_TLS_CERT` / `CENDORYX_TLS_KEY` | empty | Optional PEM pair that makes the process serve TLS itself (ADR 0042, ADR 0031 §4). Both must be set together; the cert file must carry the **full chain** (leaf + CA). Dev material: `dev/gen-dev-tls.ps1`. |
+| `CENDORYX_AGENT_LISTEN_ADDR` | empty | Optional second listener for devices. When set, it serves TLS (and mTLS with `CENDORYX_DEVICE_CLIENT_CA`) while `CENDORYX_LISTEN_ADDR` stays plain HTTP for the same-host dashboard proxy. Requires `CENDORYX_TLS_CERT`/`KEY`; must differ from the main address. Used by `deploy/compose.prod.yml`. |
 | `CENDORYX_DEVICE_CLIENT_CA` | empty | PEM CA (or bundle) that signed device client certificates. Sets mTLS client-cert verification. Requires TLS. |
 | `CENDORYX_DEVICE_CA_CERT` / `CENDORYX_DEVICE_CA_KEY` | empty | Device Issuing CA for signing client certificates (paired). |
 | `CENDORYX_ATTESTATION_ROOTS` | empty | PEM bundle of attestation roots (Google roots in production). When set, `POST /v1/agent/enroll/begin` issues a nonce and an enrollment carrying an attestation chain is verified. |

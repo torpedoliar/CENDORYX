@@ -390,3 +390,26 @@ func TestLoadAlertDelivery(t *testing.T) {
 		})
 	}
 }
+
+// The dedicated agent listener (compose deployment) never serves cleartext and must not
+// collide with the dashboard listener.
+func TestAgentListenerRequiresTLS(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_AUTH_ENABLED", "1")
+	t.Setenv("CENDORYX_LISTEN_ADDR", "0.0.0.0:8080")
+	t.Setenv("CENDORYX_DATABASE_URL", "postgres://x")
+	t.Setenv("CENDORYX_AGENT_LISTEN_ADDR", "0.0.0.0:8443")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "cleartext") {
+		t.Fatalf("err = %v, want an agent-listener-requires-TLS error", err)
+	}
+	t.Setenv("CENDORYX_TLS_CERT", "cert.pem")
+	t.Setenv("CENDORYX_TLS_KEY", "key.pem")
+	got, err := Load()
+	if err != nil || got.AgentListenAddr != "0.0.0.0:8443" {
+		t.Fatalf("got = %+v, %v", got, err)
+	}
+	t.Setenv("CENDORYX_AGENT_LISTEN_ADDR", "0.0.0.0:8080")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "differ") {
+		t.Fatalf("err = %v, want a same-address error", err)
+	}
+}
