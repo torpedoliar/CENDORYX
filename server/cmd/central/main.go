@@ -5,6 +5,14 @@
 //	CENDORYX_CENTRAL_DATABASE_URL=postgres://... go run ./cmd/central
 //	CENDORYX_CENTRAL_LISTEN_ADDR=127.0.0.1:18800
 //	CENDORYX_CENTRAL_AUTHORITY_KEY=base64-ed25519-private-key   (created by cendoryx-admin license keygen)
+//	CENDORYX_CENTRAL_OPERATOR_TOKEN=<random, >= 32 chars>         (the owner's credential)
+//
+// Two credentials, two jobs:
+//   - the operator token (owner only) registers instances, issues licenses and opens the
+//     monitoring view;
+//   - a registration key (one per instance, shown once) only posts that instance's telemetry.
+//
+// An instance therefore can never mint its own license.
 package main
 
 import (
@@ -12,11 +20,12 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"html/template"
 	"io"
 	"log"
 	"log/slog"
@@ -27,10 +36,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/cendoryx/cendoryx/server/internal/license"
 )
+
+// minOperatorTokenLen keeps the owner credential out of guessing range.
+const minOperatorTokenLen = 32
 
 type centralStore struct{ pool *pgxpool.Pool }
 
@@ -48,6 +61,17 @@ type instance struct {
 	ReportedAt   *time.Time
 }
 
+// backend is what the HTTP surface needs from storage; centralStore implements it.
+type backend interface {
+	register(ctx context.Context, name, platform, region, keyHash string, now time.Time) (instance, error)
+	authenticate(ctx context.Context, keyHash string) (instance, error)
+	instanceByID(ctx context.Context, id string) (instance, error)
+	reportTelemetry(ctx context.Context, instanceID string, seats, devices int, agentVersion, licenseState string, now time.Time) error
+	listInstances(ctx context.Context) ([]instance, error)
+}
+
+var errNoInstance = errors.New("no such instance")
+
 func (c *centralStore) register(ctx context.Context, name, platform, region, keyHash string, now time.Time) (instance, error) {
 	var out instance
 	err := c.pool.QueryRow(ctx, `INSERT INTO central_instance (id, name, platform, region, registration_key_hash, created_at)
@@ -62,6 +86,18 @@ func (c *centralStore) authenticate(ctx context.Context, keyHash string) (instan
 	err := c.pool.QueryRow(ctx, `SELECT id::text, name, platform, region, created_at
 		  FROM central_instance WHERE registration_key_hash = $1`, keyHash).
 		Scan(&out.ID, &out.Name, &out.Platform, &out.Region, &out.CreatedAt)
+	return out, err
+}
+
+// instanceByID resolves a registered instance; the id must be a UUID.
+func (c *centralStore) instanceByID(ctx context.Context, id string) (instance, error) {
+	var out instance
+	err := c.pool.QueryRow(ctx, `SELECT id::text, name, platform, region, created_at
+		  FROM central_instance WHERE id::text = $1`, id).
+		Scan(&out.ID, &out.Name, &out.Platform, &out.Region, &out.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return out, errNoInstance
+	}
 	return out, err
 }
 
@@ -100,9 +136,10 @@ func (c *centralStore) listInstances(ctx context.Context) ([]instance, error) {
 
 func main() {
 	cfg := struct {
-		db      string
-		addr    string
-		authKey string
+		db       string
+		addr     string
+		authKey  string
+		operator string
 	}{}
 	cfg.db = os.Getenv("CENDORYX_CENTRAL_DATABASE_URL")
 	cfg.addr = os.Getenv("CENDORYX_CENTRAL_LISTEN_ADDR")
@@ -110,11 +147,15 @@ func main() {
 		cfg.addr = "127.0.0.1:18800"
 	}
 	cfg.authKey = strings.TrimSpace(os.Getenv("CENDORYX_CENTRAL_AUTHORITY_KEY"))
+	cfg.operator = strings.TrimSpace(os.Getenv("CENDORYX_CENTRAL_OPERATOR_TOKEN"))
 	if cfg.db == "" {
 		log.Fatal("CENDORYX_CENTRAL_DATABASE_URL is required")
 	}
 	if cfg.authKey == "" {
 		log.Fatal("CENDORYX_CENTRAL_AUTHORITY_KEY is required (the base64 ed25519 PRIVATE key that signs licenses)")
+	}
+	if len(cfg.operator) < minOperatorTokenLen {
+		log.Fatalf("CENDORYX_CENTRAL_OPERATOR_TOKEN is required (at least %d characters); it guards registration, license issuance and the monitoring view", minOperatorTokenLen)
 	}
 	privRaw, err := base64.StdEncoding.DecodeString(cfg.authKey)
 	if err != nil || len(privRaw) != ed25519.PrivateKeySize {
@@ -132,11 +173,33 @@ func main() {
 	if err := pool.Ping(ctx); err != nil {
 		log.Fatalf("ping: %v", err)
 	}
-	c := &centralStore{pool: pool}
 
+	srv := &http.Server{Addr: cfg.addr, Handler: newMux(&centralStore{pool: pool}, priv, cfg.operator),
+		ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		_ = srv.Shutdown(context.Background())
+	}()
+	slog.Info("Cendoryx Central listening", "address", cfg.addr)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("serve: %v", err)
+	}
+}
+
+var monitorPage = template.Must(template.New("monitor").Parse(`<!doctype html><title>Cendoryx Central</title><h1>Cendoryx Central</h1>
+<table border=1 cellpadding=6><tr><th>Instance</th><th>Platform</th><th>Region</th><th>Seats</th><th>Devices</th><th>Agent</th><th>License</th><th>Last report</th></tr>
+{{range .}}<tr><td>{{.Name}}<br><small>{{.ID}}</small></td><td>{{.Platform}}</td><td>{{.Region}}</td><td>{{.SeatsUsed}}</td><td>{{.DeviceCount}}</td><td>{{.AgentVersion}}</td><td>{{.LicenseState}}</td><td>{{if .ReportedAt}}{{.ReportedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}{{else}}never{{end}}</td></tr>
+{{end}}</table>`))
+
+// newMux builds the HTTP surface. operatorToken guards everything except telemetry.
+func newMux(c backend, priv ed25519.PrivateKey, operatorToken string) *http.ServeMux {
 	mux := http.NewServeMux()
-	// A distribution server registers once and keeps its registration key (bearer).
+	// The owner registers a distribution server once; the instance keeps the returned
+	// registration key (bearer) for telemetry only.
 	mux.HandleFunc("POST /v1/central/register", func(w http.ResponseWriter, r *http.Request) {
+		if !requireOperator(w, r, operatorToken) {
+			return
+		}
 		var req struct{ Name, Platform, Region string }
 		if err := json.NewDecoder(io2limit(r)).Decode(&req); err != nil {
 			httpError(w, http.StatusBadRequest, "malformed body")
@@ -144,8 +207,8 @@ func main() {
 		}
 		req.Name = strings.TrimSpace(req.Name)
 		req.Platform = strings.TrimSpace(req.Platform)
-		if req.Name == "" || (req.Platform != "saas" && req.Platform != "onprem") {
-			httpError(w, http.StatusBadRequest, "name and platform (saas|onprem) are required")
+		if req.Name == "" || len(req.Name) > 200 || (req.Platform != "saas" && req.Platform != "onprem") {
+			httpError(w, http.StatusBadRequest, "name (<= 200 chars) and platform (saas|onprem) are required")
 			return
 		}
 		key := randKey()
@@ -160,7 +223,7 @@ func main() {
 			"instance_id": inst.ID, "registration_key": key,
 		})
 	})
-	// Phone-home telemetry: bearer = the registration key.
+	// Phone-home telemetry: bearer = the instance's registration key.
 	mux.HandleFunc("POST /v1/central/telemetry", func(w http.ResponseWriter, r *http.Request) {
 		inst, ok := authInstance(w, r, c)
 		if !ok {
@@ -181,29 +244,32 @@ func main() {
 			return
 		}
 		if err := c.reportTelemetry(r.Context(), inst.ID, req.SeatsUsed, req.DeviceCount,
-			strings.TrimSpace(req.AgentVersion), strings.TrimSpace(req.LicenseState), time.Now().UTC()); err != nil {
+			truncate(strings.TrimSpace(req.AgentVersion), 64), truncate(strings.TrimSpace(req.LicenseState), 64), time.Now().UTC()); err != nil {
 			slog.Error("telemetry", "error", err)
 			httpError(w, http.StatusInternalServerError, "telemetry failed")
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-	// Issue a license for one registered instance: signed with the authority key, ready to
-	// activate through cendoryx-admin license activate (T5 activation is unchanged).
+	// The owner issues a license for one registered instance: signed with the authority
+	// key, ready to activate through cendoryx-admin license activate (T5 is unchanged).
 	mux.HandleFunc("POST /v1/central/licenses", func(w http.ResponseWriter, r *http.Request) {
-		inst, ok := authInstance(w, r, c)
-		if !ok {
+		if !requireOperator(w, r, operatorToken) {
 			return
 		}
 		var req struct {
-			TenantID string `json:"tenant_id"`
-			Seats    int    `json:"seats"`
-			Edition  string `json:"edition"`
-			Term     string `json:"term"`
-			Months   int    `json:"months"`
+			InstanceID string `json:"instance_id"`
+			Seats      int    `json:"seats"`
+			Edition    string `json:"edition"`
+			Term       string `json:"term"`
+			Months     int    `json:"months"`
 		}
 		if err := json.NewDecoder(io2limit(r)).Decode(&req); err != nil {
 			httpError(w, http.StatusBadRequest, "malformed body")
+			return
+		}
+		if strings.TrimSpace(req.InstanceID) == "" {
+			httpError(w, http.StatusBadRequest, "instance_id is required")
 			return
 		}
 		if req.Seats < 1 || !license.Editions[req.Edition] || !license.Terms[req.Term] {
@@ -212,6 +278,16 @@ func main() {
 		}
 		if req.Term == "perpetual" {
 			httpError(w, http.StatusBadRequest, "perpetual licenses are issued by hand (maintenance window is a contract)")
+			return
+		}
+		inst, err := c.instanceByID(r.Context(), strings.TrimSpace(req.InstanceID))
+		if errors.Is(err, errNoInstance) {
+			httpError(w, http.StatusNotFound, "unknown instance")
+			return
+		}
+		if err != nil {
+			slog.Error("lookup instance", "error", err)
+			httpError(w, http.StatusInternalServerError, "lookup failed")
 			return
 		}
 		months := req.Months
@@ -235,41 +311,49 @@ func main() {
 			httpError(w, http.StatusInternalServerError, "encode failed")
 			return
 		}
+		slog.Info("license issued", "instance_id", inst.ID, "seats", req.Seats, "edition", req.Edition, "term", req.Term)
 		writeJSON(w, http.StatusCreated, json.RawMessage(file))
 	})
-	// The owner's monitoring view: one page, no auth beyond the network — bind it to a
-	// private address and put TLS in front for anything else (ADR 0027 posture).
+	// The owner's monitoring view. Browsers authenticate with HTTP Basic (any user name,
+	// password = operator token); scripts may send the token as a bearer. Still bind it to a
+	// private address and put TLS in front (ADR 0027 posture).
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		if !requireOperator(w, r, operatorToken) {
+			return
+		}
 		insts, err := c.listInstances(r.Context())
 		if err != nil {
 			httpError(w, http.StatusInternalServerError, "monitoring query failed")
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		fmt.Fprint(w, "<!doctype html><title>Cendoryx Central</title><h1>Cendoryx Central</h1><table border=1 cellpadding=6><tr><th>Instance</th><th>Platform</th><th>Region</th><th>Seats</th><th>Devices</th><th>Agent</th><th>License</th><th>Last report</th></tr>")
-		for _, i := range insts {
-			last := "never"
-			if i.ReportedAt != nil {
-				last = i.ReportedAt.UTC().Format(time.RFC3339)
-			}
-			fmt.Fprintf(w, "<tr><td>%s<br><small>%s</small></td><td>%s</td><td>%s</td><td>%d</td><td>%d</td><td>%s</td><td>%s</td><td>%s</td></tr>",
-				i.Name, i.ID, i.Platform, i.Region, i.SeatsUsed, i.DeviceCount, i.AgentVersion, i.LicenseState, last)
+		w.Header().Set("Content-Security-Policy", "default-src 'none'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		if err := monitorPage.Execute(w, insts); err != nil {
+			slog.Error("render monitoring view", "error", err)
 		}
-		fmt.Fprint(w, "</table>")
 	})
-
-	srv := &http.Server{Addr: cfg.addr, Handler: mux, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}
-	go func() {
-		<-ctx.Done()
-		_ = srv.Shutdown(context.Background())
-	}()
-	slog.Info("Cendoryx Central listening", "address", cfg.addr)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatalf("serve: %v", err)
-	}
+	return mux
 }
 
-func authInstance(w http.ResponseWriter, r *http.Request, c *centralStore) (instance, bool) {
+// requireOperator accepts the operator token as a bearer or as the Basic-auth password,
+// compared in constant time. On failure it writes 401 and returns false.
+func requireOperator(w http.ResponseWriter, r *http.Request, token string) bool {
+	got := ""
+	if _, pass, ok := r.BasicAuth(); ok {
+		got = pass
+	} else if h := r.Header.Get("Authorization"); len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
+		got = strings.TrimSpace(h[7:])
+	}
+	if token == "" || got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+		w.Header().Set("WWW-Authenticate", `Basic realm="Cendoryx Central", charset="UTF-8"`)
+		httpError(w, http.StatusUnauthorized, "operator token required")
+		return false
+	}
+	return true
+}
+
+func authInstance(w http.ResponseWriter, r *http.Request, c backend) (instance, bool) {
 	h := r.Header.Get("Authorization")
 	const prefix = "bearer "
 	if len(h) <= len(prefix) || !strings.EqualFold(h[:len(prefix)], prefix) {
@@ -282,6 +366,13 @@ func authInstance(w http.ResponseWriter, r *http.Request, c *centralStore) (inst
 		return instance{}, false
 	}
 	return inst, true
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
 }
 
 func io2limit(r *http.Request) io.Reader { return io.LimitReader(r.Body, 1<<20) }

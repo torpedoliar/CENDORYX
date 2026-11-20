@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -45,6 +46,13 @@ func TestCentralRegisterTelemetryIssue(t *testing.T) {
 	}
 	if _, err := c.authenticate(ctx, sha256Hex("wrong")); err == nil {
 		t.Fatal("a wrong key authenticated")
+	}
+	// The operator issues licenses by instance id; an unknown id is a clean miss.
+	if got, err := c.instanceByID(ctx, inst.ID); err != nil || got.ID != inst.ID {
+		t.Fatalf("instanceByID = %+v, %v", got, err)
+	}
+	if _, err := c.instanceByID(ctx, "00000000-0000-0000-0000-0000000000ff"); !errors.Is(err, errNoInstance) {
+		t.Fatalf("unknown instance = %v, want errNoInstance", err)
 	}
 
 	// Telemetry lands and the monitoring view reads the latest one.
