@@ -157,9 +157,14 @@ func buildApplyDetail(req heartbeatRequest) (detail string, ok bool) {
 	return string(body), true
 }
 
+const maxHeartbeatBody = 64 << 10
+
 func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, dev store.EnrolledDevice) {
 	var req heartbeatRequest
-	dec := json.NewDecoder(io.LimitReader(r.Body, 4<<10))
+	// The enforcement report may carry 32 rules with a reason each (truncated to 200 chars
+	// only after decoding), which overflows 4 KiB: a cut body failed to decode, the heartbeat
+	// answered 400, and a device with several failing rules looked offline.
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxHeartbeatBody))
 	if err := dec.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "malformed body"})
 		return

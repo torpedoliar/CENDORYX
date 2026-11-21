@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -273,6 +274,24 @@ func TestHeartbeatEnforcementReport(t *testing.T) {
 	}
 	if strings.Contains(*ag.hb.PolicyApplyDetail, strings.Repeat("x", 201)) {
 		t.Fatal("the reason was not truncated to 200 characters")
+	}
+
+	// A full report (32 failing rules, each with a long reason) is far over 4 KiB and must
+	// still be accepted: a 400 here makes the device look offline.
+	var full strings.Builder
+	full.WriteString(`{"battery_percent":50,"policy_rule_status":[`)
+	for i := 0; i < 32; i++ {
+		if i > 0 {
+			full.WriteString(",")
+		}
+		fmt.Fprintf(&full, `{"rule":"rule_%02d","state":"failed","reason":"%s"}`, i, strings.Repeat("y", 400))
+	}
+	full.WriteString(`]}`)
+	if full.Len() < 12<<10 {
+		t.Fatalf("test body is only %d bytes; it must exceed the old 4 KiB limit by far", full.Len())
+	}
+	if rr = agentDo(h, http.MethodPost, "/v1/agent/heartbeat", full.String(), "cred"); rr.Code != http.StatusOK {
+		t.Fatalf("full 32-rule report = %d %s, want 200", rr.Code, rr.Body.String())
 	}
 
 	for name, body := range map[string]string{
