@@ -16,6 +16,8 @@ type Taxonomy = {
   groups: ApiGroup[]
   siteName: (id: string) => string
   groupName: (id: string) => string
+  /** Re-read the names after a site or group was created, renamed or deleted. */
+  reload: () => void
 }
 
 const fallback: Taxonomy = {
@@ -24,6 +26,7 @@ const fallback: Taxonomy = {
   groups: [],
   siteName: (id) => shortId(id),
   groupName: (id) => shortId(id),
+  reload: () => {},
 }
 
 const Ctx = createContext<Taxonomy>(fallback)
@@ -34,6 +37,7 @@ export function TaxonomyProvider({ children }: { children: ReactNode }) {
   const [names, setNames] = useState<{ tenant: ApiTenant | null; sites: ApiSite[]; groups: ApiGroup[] }>({
     tenant: null, sites: [], groups: [],
   })
+  const [version, setVersion] = useState(0)
 
   useEffect(() => {
     if (mode !== 'api' || !base) return
@@ -49,7 +53,7 @@ export function TaxonomyProvider({ children }: { children: ReactNode }) {
       })
       .finally(() => clearTimeout(timer))
     return () => { cancelled = true; clearTimeout(timer); controller.abort() }
-  }, [mode, base])
+  }, [mode, base, version])
 
   const value = useMemo<Taxonomy>(() => {
     const siteById = new Map(names.sites.map((s) => [s.id, s.name]))
@@ -58,6 +62,7 @@ export function TaxonomyProvider({ children }: { children: ReactNode }) {
       ...names,
       siteName: (id) => siteById.get(id) ?? shortId(id),
       groupName: (id) => groupById.get(id) ?? shortId(id),
+      reload: () => setVersion((v) => v + 1),
     }
   }, [names])
 

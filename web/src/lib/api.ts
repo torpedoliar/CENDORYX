@@ -1268,3 +1268,71 @@ export async function fetchPartnerTenants(
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiPartnerTenants
 }
+
+/* ── Organization and admins (pilot plan Task 6) ──────────────────────── */
+
+async function jsonWrite<T>(base: string, method: string, path: string, body?: unknown): Promise<T | null> {
+  const res = await fetchWithDeadlineInit(base + path, {
+    method,
+    headers: body === undefined ? { Accept: "application/json" } : { "Content-Type": "application/json", Accept: "application/json" },
+    credentials: "include",
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  if (!res.ok) throw await readApiError(res)
+  if (res.status === 204) return null
+  return (await res.json()) as T
+}
+
+export const createSite = (base: string, body: { name: string; time_zone: string }) =>
+  jsonWrite<ApiSite>(base, "POST", "/v1/sites", body) as Promise<ApiSite>
+export const updateSite = (base: string, id: string, patch: { name?: string; time_zone?: string }) =>
+  jsonWrite<ApiSite>(base, "PATCH", "/v1/sites/" + encodeURIComponent(id), patch) as Promise<ApiSite>
+export const deleteSite = (base: string, id: string) => jsonWrite<void>(base, "DELETE", "/v1/sites/" + encodeURIComponent(id)).then(() => undefined)
+
+export type DeviceMode = "dedicated" | "shared_login" | "shared_anonymous"
+export const createGroup = (base: string, body: { site_id: string; name: string; device_mode: DeviceMode }) =>
+  jsonWrite<ApiGroup>(base, "POST", "/v1/groups", body) as Promise<ApiGroup>
+export const updateGroup = (base: string, id: string, patch: { name?: string; device_mode?: DeviceMode }) =>
+  jsonWrite<ApiGroup>(base, "PATCH", "/v1/groups/" + encodeURIComponent(id), patch) as Promise<ApiGroup>
+export const deleteGroup = (base: string, id: string) => jsonWrite<void>(base, "DELETE", "/v1/groups/" + encodeURIComponent(id)).then(() => undefined)
+
+export type AdminRole = "owner" | "admin" | "operator_manager" | "helpdesk" | "viewer"
+export type ApiTenantAdmin = {
+  id: string
+  email: string
+  display_name: string
+  role: AdminRole
+  active: boolean
+  two_factor: boolean
+  instance_admin: boolean
+  locked: boolean
+  created_at: string
+}
+/** reset_url is present only when the link could not be emailed: show it once. */
+export type ApiResetLink = { reset_url?: string; emailed: boolean; email_error?: string }
+
+export async function fetchAdmins(base: string, signal?: AbortSignal): Promise<ApiTenantAdmin[]> {
+  const res = await fetchWithDeadline(base + "/v1/admins", signal, "include")
+  if (!res.ok) throw await readApiError(res)
+  return ((await res.json()) as { admins: ApiTenantAdmin[] }).admins
+}
+export const inviteAdmin = (base: string, body: { email: string; display_name: string; role: AdminRole }) =>
+  jsonWrite<{ admin: ApiTenantAdmin } & ApiResetLink>(base, "POST", "/v1/admins", body) as Promise<{ admin: ApiTenantAdmin } & ApiResetLink>
+export const updateAdmin = (base: string, id: string, patch: { role?: AdminRole; display_name?: string; active?: boolean }) =>
+  jsonWrite<ApiTenantAdmin>(base, "PATCH", "/v1/admins/" + encodeURIComponent(id), patch) as Promise<ApiTenantAdmin>
+export const resetAdminPassword = (base: string, id: string) =>
+  jsonWrite<ApiResetLink>(base, "POST", "/v1/admins/" + encodeURIComponent(id) + "/password-reset") as Promise<ApiResetLink>
+export const resetAdminTwoFactor = (base: string, id: string) =>
+  jsonWrite<void>(base, "POST", "/v1/admins/" + encodeURIComponent(id) + "/2fa/reset").then(() => undefined)
+
+/** Sets a password from a one-time link; no session involved. */
+export async function setPasswordFromLink(base: string, token: string, password: string): Promise<{ email: string }> {
+  const res = await fetchWithDeadlineInit(base + "/v1/auth/password-reset", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials: "omit",
+    body: JSON.stringify({ token, password }),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as { email: string }
+}

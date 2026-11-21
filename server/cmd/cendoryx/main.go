@@ -233,6 +233,7 @@ func main() {
 			opts.Expiry = reader
 			opts.Apps = reader
 			opts.APKDir = cfg.APKDir
+			opts.Org = reader
 			// Licensing (ADR 0008): the authority's public key enables enforcement — seat
 			// limits at enrollment, edition gates and the expired-grace read-only mode.
 			// Without it the server runs unlicensed (dev mode) and says so on the dashboard.

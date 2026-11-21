@@ -15,3 +15,9 @@ export const DEVICES_MANAGE_ROLES: ReadonlySet<string> = new Set(['owner', 'admi
 
 /** The roles the server grants devices.command (rbac.go): the Install action rides on it. */
 export const DEVICES_COMMAND_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'helpdesk'])
+
+/** The roles the server grants org.manage (rbac.go, pilot Task 6): sites and groups. */
+export const ORG_MANAGE_ROLES: ReadonlySet<string> = new Set(['owner', 'admin'])
+
+/** The roles the server grants admins.manage (rbac.go, pilot Task 6): owner only. */
+export const ADMINS_MANAGE_ROLES: ReadonlySet<string> = new Set(['owner'])

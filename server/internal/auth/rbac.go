@@ -32,6 +32,11 @@ const (
 	// CapDevicesRetire takes a device out of the fleet (revokes its credentials, frees its
 	// seat). It is the inverse of enrollment, so it follows enrollment.issue: owner and admin.
 	CapDevicesRetire Capability = "devices.retire"
+	// CapOrgManage creates, edits and deletes sites and device groups (pilot plan Task 6).
+	CapOrgManage Capability = "org.manage"
+	// CapAdminsManage creates admins, changes their role, deactivates them and hands out
+	// password reset links. Owner only: whoever holds it can make themselves anything.
+	CapAdminsManage Capability = "admins.manage"
 )
 
 // capabilities mirrors the approved role matrix (docs/glossary.md).
@@ -42,14 +47,14 @@ var capabilities = map[Role]map[Capability]bool{
 		CapCustodyRead: true,
 		CapAlertsRead:  true, CapAlertsAck: true, CapAuditRead: true,
 		CapDevicesCommand: true, CapPoliciesPublish: true, CapEnrollmentIssue: true,
-		CapDevicesRetire: true,
+		CapDevicesRetire: true, CapOrgManage: true, CapAdminsManage: true,
 	},
 	RoleAdmin: {
 		CapDevicesRead: true, CapDevicesManage: true, CapPoliciesWrite: true,
 		CapPeopleManage: true, CapReportsRead: true, CapCustodyRead: true,
 		CapAlertsRead: true, CapAlertsAck: true, CapAuditRead: true,
 		CapDevicesCommand: true, CapPoliciesPublish: true, CapEnrollmentIssue: true,
-		CapDevicesRetire: true,
+		CapDevicesRetire: true, CapOrgManage: true,
 	},
 	RoleOperatorManager: {CapDevicesRead: true, CapPeopleManage: true, CapReportsRead: true, CapCustodyRead: true, CapAlertsRead: true, CapAlertsAck: true},
 	RoleHelpdesk:        {CapDevicesRead: true, CapDevicesManage: true, CapReportsRead: true, CapAlertsRead: true, CapAlertsAck: true, CapDevicesCommand: true},

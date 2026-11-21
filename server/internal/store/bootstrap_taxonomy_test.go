@@ -11,7 +11,8 @@ import (
 
 // A fresh installation must reach "first device enrolled" without SQL: partner → tenant →
 // site → group (+ its policy) → admin, all from the CLI, audited into the tenant. The
-// runtime role can then read what was created, and cannot create any of it itself.
+// runtime role can then read what was created (since pilot Task 6 it may also manage sites,
+// groups and admins; partners and tenants stay privileged).
 func TestBootstrapSiteGroupAdmin(t *testing.T) {
 	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
 	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
@@ -109,8 +110,12 @@ func TestBootstrapSiteGroupAdmin(t *testing.T) {
 		AND action IN ('site.create', 'group.create', 'admin.create')`, tenant.ID, actor.Identifier).Scan(&audits); err != nil || audits != 3 {
 		t.Fatalf("bootstrap audit rows = %d, %v; want 3", audits, err)
 	}
-	// The runtime role cannot create sites: bootstrap stays a privileged path.
-	if _, err := pApp.CreateSite(ctx, tenant.ID, "Rogue", "Asia/Jakarta", actor); err == nil {
-		t.Fatal("the runtime role created a site")
+	// Since pilot Task 6 the runtime role manages sites, groups and admins inside a tenant,
+	// but partners and tenants stay a privileged path, and it can never grant instance admin.
+	if _, err := pApp.CreatePartner(ctx, "Rogue partner", time.Now().UTC()); err == nil {
+		t.Fatal("the runtime role created a partner")
+	}
+	if _, err := pApp.pool.Exec(ctx, "UPDATE admin_user SET instance_admin = true WHERE tenant_id = $1::uuid", tenant.ID); err == nil {
+		t.Fatal("the runtime role granted instance admin")
 	}
 }

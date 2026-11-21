@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import { SESSION_EXPIRED_EVENT, SETUP_REQUIRED, probeAuth, resolveApiBase, signIn as apiSignIn, signOut as apiSignOut, type ApiAdmin } from '../lib/api'
 import { LoginPage } from '../pages/auth/LoginPage'
 import { SetupPage } from '../pages/setup/SetupPage'
+import { ResetPasswordPage, resetTokenFromHash } from '../pages/auth/ResetPasswordPage'
 import { LogoMark, MechLabel } from '../components/ui'
 import { useTranslation } from 'react-i18next'
 
@@ -96,6 +97,8 @@ export function AuthSession({ children }: { children: ReactNode }) {
   }, [base, state])
 
   const [setupEmail, setSetupEmail] = useState('')
+  // A one-time password link (pilot Task 6) works without a session, whatever the state.
+  const [resetToken, setResetToken] = useState(() => resetTokenFromHash(window.location.hash))
   const value = useMemo<Ctx>(() => ({
     mode: state.k === 'checking' || state.k === 'setup' ? 'api' : state.mode,
     admin: state.k === 'signedIn' ? state.admin : null,
@@ -104,7 +107,11 @@ export function AuthSession({ children }: { children: ReactNode }) {
   }), [state, signIn, signOut])
 
   return <Ctx.Provider value={value}>
-    {state.k === 'checking' ? <Checking />
+    {resetToken !== null && base ? <ResetPasswordPage base={base} token={resetToken} onDone={(email) => {
+      window.location.hash = '#/overview'
+      setResetToken(null); setSetupEmail(email); setState({ k: 'anonymous', mode: 'api' })
+    }} />
+      : state.k === 'checking' ? <Checking />
       : state.k === 'setup' && base ? <SetupPage base={base} onDone={(email) => { setSetupEmail(email); setState({ k: 'anonymous', mode: 'api' }) }} />
       : state.k === 'anonymous' ? <>{expired && <ExpiredNotice />}<LoginPage initialEmail={setupEmail} /></>
       : children}

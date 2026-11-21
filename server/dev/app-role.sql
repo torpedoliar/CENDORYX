@@ -13,6 +13,19 @@ $$;
 
 GRANT USAGE ON SCHEMA public TO cendoryx_app;
 GRANT SELECT ON public.partner, public.tenant, public.site, public.device_group, public.device TO cendoryx_app;
+-- Sites and groups are managed in the dashboard (pilot plan Task 6, org.manage). RLS scopes
+-- every row to the session tenant; foreign keys (RESTRICT) refuse deleting a site or group
+-- that devices, operators or enrollment tokens still point at. A group is created with its
+-- policy (one per group), and a group without devices, tokens or policy history can be
+-- deleted together with its empty policy.
+GRANT INSERT (id, tenant_id, name, time_zone) ON public.site TO cendoryx_app;
+GRANT UPDATE (name, time_zone) ON public.site TO cendoryx_app;
+GRANT DELETE ON public.site TO cendoryx_app;
+GRANT INSERT (id, tenant_id, site_id, name, device_mode) ON public.device_group TO cendoryx_app;
+GRANT UPDATE (name, device_mode) ON public.device_group TO cendoryx_app;
+GRANT DELETE ON public.device_group TO cendoryx_app;
+GRANT INSERT (id, tenant_id, group_id, name) ON public.policy TO cendoryx_app;
+GRANT DELETE ON public.policy TO cendoryx_app;
 -- Alerts: the service reads and acknowledges them (migrations/0005_alert.sql). Column-level
 -- UPDATE: a transition moves exactly the lifecycle columns (resolved_at reserved for the
 -- resolve path); type, severity and summary are written once at INSERT time and are never
@@ -31,9 +44,16 @@ GRANT SELECT, INSERT ON public.audit_event TO cendoryx_app;
 REVOKE INSERT, UPDATE, DELETE ON public.admin_user FROM cendoryx_app;
 GRANT SELECT ON public.admin_user TO cendoryx_app;
 -- ADR 0051 self-service 2FA: the runtime role may flip only its own account's totp_secret
--- (the handler resolves the session's own admin id — never client input). Column-level so a
--- bug can never touch password_hash, role or active, and UPDATE stays revoked otherwise.
+-- (the handler resolves the session's own admin id — never client input).
 GRANT UPDATE (totp_secret) ON public.admin_user TO cendoryx_app;
+-- Admin management in the dashboard (pilot plan Task 6): an owner creates admins, changes
+-- role, name and active, and a one-time reset link sets a password. Column-level: the runtime
+-- role can never set instance_admin (only the setup function does) nor move an admin to
+-- another tenant, and there is no DELETE (deactivate instead; sessions cascade on delete).
+GRANT INSERT (id, tenant_id, email, display_name, password_hash, totp_secret, role) ON public.admin_user TO cendoryx_app;
+GRANT UPDATE (display_name, role, active, password_hash) ON public.admin_user TO cendoryx_app;
+GRANT SELECT, INSERT ON public.admin_password_reset TO cendoryx_app;
+GRANT UPDATE (used_at) ON public.admin_password_reset TO cendoryx_app;
 -- DELETE is limited to expired/revoked sessions (housekeeping on sign-in).
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.admin_session TO cendoryx_app;
 -- Sign-in throttling (migrations/0003_login_throttle.sql): read and rewrite one row

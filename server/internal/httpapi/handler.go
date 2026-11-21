@@ -99,6 +99,8 @@ type Options struct {
 	SecretBox *secretbox.Box
 	// Setup is the first-run wizard gate (Task 5); nil means setup is not managed here.
 	Setup *SetupGate
+	// Org manages sites, groups and admins (Task 6). Mounted only with Auth.
+	Org OrgStore
 	// TrustProxy makes the client limiters read X-Forwarded-For (see TrustProxyHops).
 	// Leave it off unless the API is only reachable through reverse proxies.
 	TrustProxy bool
@@ -330,6 +332,7 @@ func New(opts Options) http.Handler {
 		registerNetworkRoutes,
 		registerAgentAPKRoutes,
 		registerSetupRoutes,
+		registerOrgRoutes,
 		registerPartnerRoutes,
 	} {
 		register(mux, opts)
