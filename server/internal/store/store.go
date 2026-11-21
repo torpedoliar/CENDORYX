@@ -33,6 +33,8 @@ var ErrAlertResolved = errors.New("alert is already resolved")
 type Filter struct {
 	SiteID  string
 	GroupID string
+	// Query matches a substring of the serial number, model or device id (case-insensitive).
+	Query string
 }
 
 // Device is the read model exposed to the dashboard. Compliance is derived by the

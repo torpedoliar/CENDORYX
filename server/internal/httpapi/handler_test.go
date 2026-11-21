@@ -223,6 +223,23 @@ func TestCORSLimitedToLoopbackOrigins(t *testing.T) {
 	}
 }
 
+// ?q= reaches the store trimmed; an over-long term is refused before any query runs.
+func TestListDevicesSearchParameter(t *testing.T) {
+	f := &fakeReader{}
+	h := New(Options{Devices: f, TenantID: "t"})
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest("GET", "/v1/devices?q=+TC22-0042+", nil))
+	if rr.Code != 200 || f.gotFilter.Query != "TC22-0042" {
+		t.Fatalf("status=%d filter=%+v", rr.Code, f.gotFilter)
+	}
+	f.gotFilter = store.Filter{}
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest("GET", "/v1/devices?q="+strings.Repeat("x", 65), nil))
+	if rr.Code != http.StatusBadRequest || f.gotFilter.Query != "" {
+		t.Fatalf("long q: status=%d filter=%+v, want 400 and no store call", rr.Code, f.gotFilter)
+	}
+}
+
 func TestReadyReflectsStorePresence(t *testing.T) {
 	h := New(Options{Devices: &fakeReader{}, TenantID: "t"})
 	rr := httptest.NewRecorder()

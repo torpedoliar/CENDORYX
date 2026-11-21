@@ -392,6 +392,15 @@ func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, ten
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: ferr.Error()})
 		return
 	}
+	// q searches serial number, model and device id; bounded so a pasted blob cannot
+	// become an expensive pattern.
+	if search := strings.TrimSpace(q.Get("q")); search != "" {
+		if len(search) > 64 {
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "q must be at most 64 characters"})
+			return
+		}
+		filter.Query = search
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	page, err := opts.Devices.ListDevices(ctx, tenantID, filter, pageSize, q.Get("page_token"))

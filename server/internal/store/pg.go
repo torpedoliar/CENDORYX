@@ -124,6 +124,7 @@ SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
  WHERE d.retired_at IS NULL
    AND ($1::text = '' OR d.site_id = NULLIF($1, '')::uuid)
    AND ($2::text = '' OR d.group_id = NULLIF($2, '')::uuid)
+   AND ($5::text = '' OR d.serial_number ILIKE $5 ESCAPE '\' OR d.model ILIKE $5 ESCAPE '\' OR d.id::text ILIKE $5 ESCAPE '\')
  ORDER BY d.id
  LIMIT $3 OFFSET $4
 `
@@ -138,7 +139,7 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 	}
 	out := PageResult{Devices: make([]Device, 0, pageSize)}
 	err = p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, listDevicesSQL, normalizeFilter(f.SiteID), normalizeFilter(f.GroupID), pageSize+1, offset)
+		rows, err := tx.Query(ctx, listDevicesSQL, normalizeFilter(f.SiteID), normalizeFilter(f.GroupID), pageSize+1, offset, likePattern(f.Query))
 		if err != nil {
 			return err
 		}
@@ -164,6 +165,18 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 		out.NextToken = encodeToken(offset + pageSize)
 	}
 	return out, nil
+}
+
+// likePattern turns a search term into a substring ILIKE pattern with the wildcards the
+// user typed escaped, so "50%" searches for "50%" rather than everything starting with 50.
+// An empty term disables the filter.
+func likePattern(q string) string {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return ""
+	}
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(q) + "%"
 }
 
 func normalizeFilter(v string) string {
