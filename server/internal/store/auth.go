@@ -22,6 +22,8 @@ type Admin struct {
 	TOTPSecret   string
 	Role         string
 	Active       bool
+	// InstanceAdmin may change the installation's own settings (migration 0041).
+	InstanceAdmin bool
 }
 
 // Session is the resolved identity attached to an authenticated request.
@@ -32,6 +34,8 @@ type Session struct {
 	DisplayName string
 	Role        string
 	ExpiresAt   time.Time
+	// InstanceAdmin may change the installation's own settings (migration 0041).
+	InstanceAdmin bool
 }
 
 // LoginThrottle is the failure state persisted for one sign-in address. The row is
@@ -69,7 +73,7 @@ type AuthStore interface {
 // locale-aware lower() could map one account to two throttle keys (ADR 0021).
 // COALESCE maps a NULL secret (2FA off, ADR 0051) to the empty string: one sentinel for
 // "no second factor" for everything above this query.
-const findAdminSQL = `SELECT id::text, tenant_id::text, email, display_name, password_hash, COALESCE(totp_secret, ''), role, active
+const findAdminSQL = `SELECT id::text, tenant_id::text, email, display_name, password_hash, COALESCE(totp_secret, ''), role, active, instance_admin
   FROM admin_user WHERE email = $1`
 
 // FindAdminByEmail resolves an address the caller has already normalised with
@@ -77,7 +81,7 @@ const findAdminSQL = `SELECT id::text, tenant_id::text, email, display_name, pas
 // no account can be reached through a spelling the throttle does not also see.
 func (p *PG) FindAdminByEmail(ctx context.Context, email string) (Admin, error) {
 	var a Admin
-	err := p.pool.QueryRow(ctx, findAdminSQL, email).Scan(&a.ID, &a.TenantID, &a.Email, &a.DisplayName, &a.PasswordHash, &a.TOTPSecret, &a.Role, &a.Active)
+	err := p.pool.QueryRow(ctx, findAdminSQL, email).Scan(&a.ID, &a.TenantID, &a.Email, &a.DisplayName, &a.PasswordHash, &a.TOTPSecret, &a.Role, &a.Active, &a.InstanceAdmin)
 	if errors.Is(err, pgxErrNoRows) {
 		return Admin{}, ErrAdminNotFound
 	}
@@ -107,9 +111,9 @@ func (p *PG) CreateSession(ctx context.Context, tenantID, adminID string, tokenH
 
 func (p *PG) LookupSession(ctx context.Context, tokenHash []byte) (Session, error) {
 	var s Session
-	err := p.pool.QueryRow(ctx, `SELECT u.id::text, u.tenant_id::text, u.email, u.display_name, u.role, s.expires_at
+	err := p.pool.QueryRow(ctx, `SELECT u.id::text, u.tenant_id::text, u.email, u.display_name, u.role, s.expires_at, u.instance_admin
   FROM admin_session s JOIN admin_user u ON u.id = s.admin_user_id
- WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND u.active`, tokenHash).Scan(&s.AdminID, &s.TenantID, &s.Email, &s.DisplayName, &s.Role, &s.ExpiresAt)
+ WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now() AND u.active`, tokenHash).Scan(&s.AdminID, &s.TenantID, &s.Email, &s.DisplayName, &s.Role, &s.ExpiresAt, &s.InstanceAdmin)
 	if errors.Is(err, pgxErrNoRows) {
 		return Session{}, ErrSessionInvalid
 	}

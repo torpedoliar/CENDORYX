@@ -88,6 +88,8 @@ export type ApiAdmin = {
   display_name: string
   role: string
   tenant_id: string
+  /** May change the installation's own settings (pilot plan Task 2). */
+  instance_admin?: boolean
 }
 
 export type ApiSession = {
@@ -1069,6 +1071,62 @@ export async function saveSettings(
   })
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiSettings
+}
+
+/* ── Instance settings (pilot plan Task 2): installation-wide, instance admin only ──── */
+
+export type ApiInstanceSettings = {
+  smtp_addr: string
+  smtp_from: string
+  smtp_user: string
+  /** Secrets are write-only: the server only says whether one is stored. */
+  smtp_password_set: boolean
+  telegram_bot_token_set: boolean
+  alert_email_to: string
+  alert_telegram_chat_id: string
+  session_hours: number
+  login_max_attempts: number
+  login_lock_seconds: number
+  login_lock_max_seconds: number
+  login_ip_burst: number
+  login_ip_per_minute: number
+  custody_retention_days: number
+  /** false when the installation has no master key: secrets cannot be saved. */
+  secrets_writable: boolean
+}
+
+/** Only the fields present change; a secret sent as "" is cleared. */
+export type ApiInstanceSettingsPatch = Partial<Omit<ApiInstanceSettings, "smtp_password_set" | "telegram_bot_token_set" | "secrets_writable">> & {
+  smtp_password?: string
+  telegram_bot_token?: string
+}
+
+export async function fetchInstanceSettings(base: string, opts: ApiRequestOptions = {}): Promise<ApiInstanceSettings> {
+  const res = await fetchWithDeadline(base + "/v1/instance/settings", opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiInstanceSettings
+}
+
+export async function saveInstanceSettings(base: string, patch: ApiInstanceSettingsPatch, credentials?: RequestCredentials): Promise<ApiInstanceSettings> {
+  const res = await fetchWithDeadlineInit(base + "/v1/instance/settings", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials: credentials ?? "omit",
+    body: JSON.stringify(patch),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiInstanceSettings
+}
+
+/** Sends one message through the saved transport now; rejects with the relay's reason. */
+export async function testInstanceNotification(base: string, channel: "email" | "telegram", destination: string, credentials?: RequestCredentials): Promise<void> {
+  const res = await fetch(base + "/v1/instance/settings/test", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials: credentials ?? "omit",
+    body: JSON.stringify({ channel, destination }),
+  })
+  if (!res.ok) throw await readApiError(res)
 }
 
 /* ── Partner surface (row 7): the cross-tenant parent listing its tenants ────────────── */

@@ -308,6 +308,7 @@ func New(opts Options) http.Handler {
 		registerPolicyRoutes,
 		registerEnrollmentRoutes,
 		registerSettingsRoutes,
+		registerInstanceSettingsRoutes,
 		registerPartnerRoutes,
 	} {
 		register(mux, opts)

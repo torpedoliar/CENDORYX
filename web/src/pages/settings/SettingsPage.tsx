@@ -7,6 +7,7 @@ import { FormRow, inputCls } from '../../components/Modal'
 import { tenant } from '../../mock/data'
 import { LicenseCard } from './LicenseCard'
 import { LiveSettingsCard } from './LiveSettingsCard'
+import { InstanceSettingsCard } from './InstanceSettingsCard'
 import { SecurityCard } from './SecurityCard'
 import { useSession } from '../../app/AuthSession'
 
@@ -80,6 +81,7 @@ export function SettingsPage() {
   return <div className="pb-10">
     <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
     <LicenseCard />
+    <InstanceSettingsCard />
     <LiveSettingsCard />
     <SecurityCard />
     <form onSubmit={save} className="mx-auto max-w-[1180px] space-y-5 px-6">

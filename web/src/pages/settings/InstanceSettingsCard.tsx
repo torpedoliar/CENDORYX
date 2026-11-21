@@ -1,0 +1,213 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { Mail, Send, Server } from 'lucide-react'
+import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
+import { FormRow, inputCls } from '../../components/Modal'
+import {
+  ApiError, fetchInstanceSettings, resolveApiBase, saveInstanceSettings, testInstanceNotification,
+  type ApiInstanceSettings, type ApiInstanceSettingsPatch,
+} from '../../lib/api'
+import { useSession } from '../../app/AuthSession'
+
+type Tab = 'notify' | 'security' | 'retention'
+
+/** Editable copy of the settings; secrets start empty and are only sent when typed. */
+type Draft = Omit<ApiInstanceSettings, 'smtp_password_set' | 'telegram_bot_token_set' | 'secrets_writable'> & {
+  smtp_password: string
+  telegram_bot_token: string
+  clear_smtp_password: boolean
+  clear_telegram_bot_token: boolean
+}
+
+const NUMBER_FIELDS = ['session_hours', 'login_max_attempts', 'login_lock_seconds', 'login_lock_max_seconds', 'login_ip_burst', 'login_ip_per_minute', 'custody_retention_days'] as const
+const TEXT_FIELDS = ['smtp_addr', 'smtp_from', 'smtp_user', 'alert_email_to', 'alert_telegram_chat_id'] as const
+
+function draftOf(s: ApiInstanceSettings): Draft {
+  return {
+    smtp_addr: s.smtp_addr, smtp_from: s.smtp_from, smtp_user: s.smtp_user,
+    alert_email_to: s.alert_email_to, alert_telegram_chat_id: s.alert_telegram_chat_id,
+    session_hours: s.session_hours, login_max_attempts: s.login_max_attempts, login_lock_seconds: s.login_lock_seconds,
+    login_lock_max_seconds: s.login_lock_max_seconds, login_ip_burst: s.login_ip_burst, login_ip_per_minute: s.login_ip_per_minute,
+    custody_retention_days: s.custody_retention_days,
+    smtp_password: '', telegram_bot_token: '', clear_smtp_password: false, clear_telegram_bot_token: false,
+  }
+}
+
+/** Only what changed: unchanged fields stay out of the PUT, so nothing is overwritten by accident. */
+function patchOf(loaded: ApiInstanceSettings, d: Draft): ApiInstanceSettingsPatch {
+  const p: ApiInstanceSettingsPatch = {}
+  for (const k of TEXT_FIELDS) if (d[k].trim() !== loaded[k]) p[k] = d[k].trim()
+  for (const k of NUMBER_FIELDS) if (d[k] !== loaded[k]) p[k] = d[k]
+  if (d.clear_smtp_password) p.smtp_password = ''
+  else if (d.smtp_password !== '') p.smtp_password = d.smtp_password
+  if (d.clear_telegram_bot_token) p.telegram_bot_token = ''
+  else if (d.telegram_bot_token !== '') p.telegram_bot_token = d.telegram_bot_token
+  return p
+}
+
+/**
+ * Installation settings (pilot plan Task 2): mail and Telegram transport, sign-in security
+ * and retention. They configure the server itself, so only an instance admin sees this card;
+ * a change applies at once on every API process, no restart and no file to edit.
+ */
+export function InstanceSettingsCard() {
+  const { t } = useTranslation()
+  const { mode, admin } = useSession()
+  const base = useMemo(resolveApiBase, [])
+  const allowed = mode === 'api' && admin?.instance_admin === true
+  const [tab, setTab] = useState<Tab>('notify')
+  const [loaded, setLoaded] = useState<ApiInstanceSettings | null>(null)
+  const [draft, setDraft] = useState<Draft | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [failure, setFailure] = useState('')
+  const [testTo, setTestTo] = useState({ email: '', telegram: '' })
+  const [testing, setTesting] = useState<'' | 'email' | 'telegram'>('')
+
+  const apply = useCallback((s: ApiInstanceSettings) => { setLoaded(s); setDraft(draftOf(s)) }, [])
+
+  useEffect(() => {
+    if (!base || !allowed) return
+    const c = new AbortController()
+    fetchInstanceSettings(base, { signal: c.signal, credentials: 'include' })
+      .then((s) => { if (!c.signal.aborted) apply(s) })
+      .catch(() => { if (!c.signal.aborted) setFailure(t('instance.loadError')) })
+    return () => c.abort()
+  }, [apply, base, allowed, t])
+
+  if (!base || !allowed) return null
+
+  const set = <K extends keyof Draft>(k: K, v: Draft[K]) => { setDraft((d) => d ? { ...d, [k]: v } : d); setMessage('') }
+  const patch = loaded && draft ? patchOf(loaded, draft) : {}
+  const dirty = Object.keys(patch).length > 0
+
+  const save = async () => {
+    if (!dirty || busy) return
+    setBusy(true); setMessage(''); setFailure('')
+    try {
+      apply(await saveInstanceSettings(base, patch, 'include'))
+      setMessage(t('instance.saved'))
+    } catch (e) {
+      setFailure(e instanceof ApiError ? e.message : t('instance.saveError'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const sendTest = async (channel: 'email' | 'telegram') => {
+    setTesting(channel); setMessage(''); setFailure('')
+    try {
+      await testInstanceNotification(base, channel, testTo[channel].trim(), 'include')
+      setMessage(t('instance.testSent', { to: testTo[channel].trim() }))
+    } catch (e) {
+      setFailure(t('instance.testFailed', { reason: e instanceof ApiError ? e.message : String(e) }))
+    } finally {
+      setTesting('')
+    }
+  }
+
+  const num = (k: typeof NUMBER_FIELDS[number], min: number, max: number) => draft && (
+    <FormRow label={t('instance.field.' + k)} hint={t('instance.fieldHint.' + k, { min, max })}>
+      <input className={inputCls} type="number" min={min} max={max} value={draft[k]} aria-label={t('instance.field.' + k)}
+        onChange={(e) => set(k, Number(e.target.value))} />
+    </FormRow>
+  )
+  const text = (k: typeof TEXT_FIELDS[number], placeholder: string) => draft && (
+    <FormRow label={t('instance.field.' + k)}>
+      <input className={inputCls} value={draft[k]} placeholder={placeholder} spellCheck={false} aria-label={t('instance.field.' + k)}
+        onChange={(e) => set(k, e.target.value)} />
+    </FormRow>
+  )
+  const secret = (k: 'smtp_password' | 'telegram_bot_token', isSet: boolean) => draft && (
+    <FormRow label={t('instance.field.' + k)} hint={isSet ? t('instance.secretSet') : t('instance.secretUnset')}>
+      <input className={inputCls} type="password" autoComplete="new-password" value={draft[k]} aria-label={t('instance.field.' + k)}
+        disabled={!loaded?.secrets_writable || draft[k === 'smtp_password' ? 'clear_smtp_password' : 'clear_telegram_bot_token']}
+        placeholder={isSet ? '••••••••' : ''} onChange={(e) => set(k, e.target.value)} />
+      {isSet && (
+        <label className="mt-1 flex items-center gap-2 text-[12px] text-ink-2">
+          <input type="checkbox" checked={draft[k === 'smtp_password' ? 'clear_smtp_password' : 'clear_telegram_bot_token']}
+            onChange={(e) => set(k === 'smtp_password' ? 'clear_smtp_password' : 'clear_telegram_bot_token', e.target.checked)} />
+          {t('instance.clearSecret')}
+        </label>
+      )}
+    </FormRow>
+  )
+
+  return (
+    <div className="mx-auto max-w-[1180px] px-6 pb-5">
+      <Card className="p-5 sm:p-6">
+        <div className="flex flex-wrap items-center gap-2">
+          <Server className="size-4 text-ink-3" aria-hidden />
+          <MechLabel>{t('instance.title')}</MechLabel>
+          <Badge tone="ok">{t('shell.live')}</Badge>
+          <div className="ml-auto">
+            <Segmented label={t('instance.title')} value={tab} onChange={setTab} options={[
+              { value: 'notify', label: t('instance.tab.notify') },
+              { value: 'security', label: t('instance.tab.security') },
+              { value: 'retention', label: t('instance.tab.retention') },
+            ]} />
+          </div>
+        </div>
+        <p className="mt-1 text-[12px] text-ink-3">{t('instance.hint')}</p>
+        {loaded && !loaded.secrets_writable && <p className="mt-3 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[12px] text-safety-ink">{t('instance.noMasterKey')}</p>}
+        {failure && <p role="alert" className="mt-3 text-[13px] text-danger">{failure}</p>}
+        {draft == null && !failure && <p className="mt-3 text-[13px] text-ink-3">{t('instance.loading')}</p>}
+        {draft && loaded && tab === 'notify' && (
+          <div className="mt-4 grid gap-6 lg:grid-cols-2">
+            <fieldset className="min-w-0 space-y-3">
+              <legend className="mb-2 flex items-center gap-2 font-semibold"><Mail className="size-4" aria-hidden />{t('instance.smtpTitle')}</legend>
+              {text('smtp_addr', 'smtp.example.com:587')}
+              {text('smtp_from', 'cendoryx@example.com')}
+              {text('smtp_user', '')}
+              {secret('smtp_password', loaded.smtp_password_set)}
+              {text('alert_email_to', 'ops@example.com')}
+              <div className="flex gap-2">
+                <input className={inputCls} value={testTo.email} placeholder={t('instance.testTo')} aria-label={t('instance.testEmailTo')}
+                  onChange={(e) => setTestTo({ ...testTo, email: e.target.value })} />
+                <Button type="button" disabled={testing !== '' || dirty || !testTo.email.trim()} onClick={() => void sendTest('email')}>
+                  <Send className="size-4" />{t('instance.testButton')}
+                </Button>
+              </div>
+            </fieldset>
+            <fieldset className="min-w-0 space-y-3">
+              <legend className="mb-2 flex items-center gap-2 font-semibold"><Send className="size-4" aria-hidden />{t('instance.telegramTitle')}</legend>
+              {secret('telegram_bot_token', loaded.telegram_bot_token_set)}
+              {text('alert_telegram_chat_id', '-100123456789')}
+              <div className="flex gap-2">
+                <input className={inputCls} value={testTo.telegram} placeholder="-100123456789" aria-label={t('instance.testTelegramTo')}
+                  onChange={(e) => setTestTo({ ...testTo, telegram: e.target.value })} />
+                <Button type="button" disabled={testing !== '' || dirty || !testTo.telegram.trim()} onClick={() => void sendTest('telegram')}>
+                  <Send className="size-4" />{t('instance.testButton')}
+                </Button>
+              </div>
+              <p className="text-[12px] text-ink-3">{t('instance.testNote')}</p>
+            </fieldset>
+          </div>
+        )}
+        {draft && tab === 'security' && (
+          <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {num('session_hours', 1, 72)}
+            {num('login_max_attempts', 1, 20)}
+            {num('login_lock_seconds', 1, 3600)}
+            {num('login_lock_max_seconds', 1, 86400)}
+            {num('login_ip_burst', 1, 10000)}
+            {num('login_ip_per_minute', 1, 100000)}
+          </div>
+        )}
+        {draft && tab === 'retention' && (
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            {num('custody_retention_days', 30, 36500)}
+            <p className="self-end pb-2 text-[12px] text-ink-3">{t('instance.retentionNote')}</p>
+          </div>
+        )}
+        <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-3">
+          <span className="text-[13px] text-ink-2" role="status" aria-live="polite">{message || (dirty ? t('instance.unsaved') : '')}</span>
+          <div className="ml-auto flex gap-2">
+            <Button type="button" disabled={!dirty || busy} onClick={() => loaded && apply(loaded)}>{t('instance.discard')}</Button>
+            <Button type="button" variant="primary" disabled={!dirty || busy} onClick={() => void save()}>{t('instance.save')}</Button>
+          </div>
+        </div>
+      </Card>
+    </div>
+  )
+}

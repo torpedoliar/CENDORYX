@@ -26,6 +26,8 @@ type adminDTO struct {
 	DisplayName string `json:"display_name"`
 	Role        string `json:"role"`
 	TenantID    string `json:"tenant_id"`
+	// InstanceAdmin tells the dashboard to offer the installation settings (Task 2).
+	InstanceAdmin bool `json:"instance_admin"`
 }
 
 type loginResponse struct {
@@ -40,7 +42,7 @@ type loginRequest struct {
 }
 
 func toAdminDTO(s store.Session) adminDTO {
-	return adminDTO{ID: s.AdminID, Email: s.Email, DisplayName: s.DisplayName, Role: s.Role, TenantID: s.TenantID}
+	return adminDTO{ID: s.AdminID, Email: s.Email, DisplayName: s.DisplayName, Role: s.Role, TenantID: s.TenantID, InstanceAdmin: s.InstanceAdmin}
 }
 
 // handleLogin charges the caller's budget, then verifies password, code and role before
@@ -175,7 +177,7 @@ func (a *loginAttempt) run(ctx context.Context, req loginRequest) {
 		Secure: secureCookie(a.r, a.opts), Expires: expires, MaxAge: int(a.opts.sessionTTL().Seconds()),
 	})
 	writeJSON(a.w, http.StatusOK, loginResponse{
-		Admin:     adminDTO{ID: admin.ID, Email: admin.Email, DisplayName: admin.DisplayName, Role: admin.Role, TenantID: admin.TenantID},
+		Admin:     adminDTO{ID: admin.ID, Email: admin.Email, DisplayName: admin.DisplayName, Role: admin.Role, TenantID: admin.TenantID, InstanceAdmin: admin.InstanceAdmin},
 		ExpiresAt: expires.UTC().Format(time.RFC3339),
 	})
 }
