@@ -89,11 +89,6 @@ class StatusActivity : Activity() {
             if (actionId == EditorInfo.IME_ACTION_DONE || enter) { submitCheckIn(); true } else false
         }
         findViewById<Button>(R.id.end_shift).setOnClickListener { endShiftDialog() }
-        findViewById<Button>(R.id.wipe_confirm).setOnClickListener { firstWipeDialog() }
-        findViewById<Button>(R.id.wipe_dismiss).setOnClickListener {
-            store.pendingWipeId()?.let { AgentSync.dismissWipe(this, it) }
-            render()
-        }
         requestNotificationPermissionIfNeeded()
     }
 
@@ -254,8 +249,6 @@ class StatusActivity : Activity() {
 
         renderEnrollProgress(state.phase == AgentPhase.ENROLLED, state.credential != null, apply != null && apply.version == seen && seen != null)
 
-        val pendingWipe = store.pendingWipeId()
-        findViewById<View>(R.id.wipe_section).visibility = if (pendingWipe == null) View.GONE else View.VISIBLE
     }
 
     /**
@@ -356,56 +349,6 @@ class StatusActivity : Activity() {
                 }
             }
             .show()
-    }
-
-    // ---- wipe: two dialogs, then the DevicePolicyManager call -----------------------------
-
-    private fun firstWipeDialog() {
-        if (store.pendingWipeId() == null) {
-            toast(R.string.wipe_not_pending)
-            render()
-            return
-        }
-        AlertDialog.Builder(this)
-            .setTitle(R.string.wipe_dialog_title)
-            .setMessage(R.string.wipe_dialog_message)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.wipe_continue) { _, _ -> secondWipeDialog() }
-            .show()
-    }
-
-    private fun secondWipeDialog() {
-        AlertDialog.Builder(this)
-            .setTitle(R.string.wipe_dialog_second_title)
-            .setMessage(R.string.wipe_dialog_second)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.wipe_confirm_final) { _, _ -> startWipe() }
-            .show()
-    }
-
-    private fun startWipe() {
-        val commandId = store.pendingWipeId()
-        if (commandId == null) {
-            toast(R.string.wipe_not_pending)
-            return
-        }
-        val appContext = applicationContext
-        io.execute {
-            // NetworkOnMainThreadException here would swallow the ack after a real wipe.
-            val result = AgentSync.confirmWipe(appContext, commandId)
-            runOnUiThread {
-                toast(wipeMessage(result))
-                render()
-            }
-        }
-    }
-
-    private fun wipeMessage(result: AgentSync.WipeResult): Int = when (result) {
-        AgentSync.WipeResult.STARTED -> R.string.wipe_started
-        AgentSync.WipeResult.NO_PENDING -> R.string.wipe_not_pending
-        AgentSync.WipeResult.EXPIRED -> R.string.wipe_expired
-        AgentSync.WipeResult.NOT_DEVICE_OWNER -> R.string.wipe_not_owner
-        AgentSync.WipeResult.FAILED -> R.string.wipe_failed
     }
 
     // ---- helpers -------------------------------------------------------------------------

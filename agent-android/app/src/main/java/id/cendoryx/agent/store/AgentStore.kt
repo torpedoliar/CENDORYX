@@ -20,7 +20,7 @@ data class RunInfo(val outcome: String, val detail: String?, val atEpochMs: Long
 
 /**
  * The agent's persistent memory. Two kinds of data, two places:
- *  - non-secret bookkeeping (server URL, phase, device/tenant ids, ack ids, pending wipe,
+ *  - non-secret bookkeeping (server URL, phase, device/tenant ids, ack ids,
  *    last run) in app-private SharedPreferences;
  *  - the enrollment token and the device credential in [SecureStore] (Keystore AES-GCM).
  *
@@ -470,32 +470,6 @@ class AgentStore(context: Context) {
         } catch (e: JsonException) {
             emptyMap()
         }
-    }
-
-    // ---- pending wipe ----------------------------------------------------------------
-
-    /** The server issued a wipe; only an in-app confirmation may execute it (ADR 0028). */
-    fun savePendingWipe(command: AgentCommand) {
-        prefs.edit()
-            .putString(KEY_PENDING_WIPE_ID, command.id)
-            .putLong(KEY_PENDING_WIPE_AT, System.currentTimeMillis())
-            .putLong(KEY_PENDING_WIPE_EXPIRES_AT, command.expiresAtEpochMs ?: 0L)
-            .apply()
-    }
-
-    /** `command.expires_at`; 0 means the server did not send one. */
-    fun pendingWipeExpiresAtEpochMs(): Long? = prefs.getLong(KEY_PENDING_WIPE_EXPIRES_AT, 0L).takeIf { it > 0L }
-
-    fun pendingWipeId(): String? = prefs.getString(KEY_PENDING_WIPE_ID, null)?.takeIf { it.isNotBlank() }
-
-    fun pendingWipeAtEpochMs(): Long? = prefs.getLong(KEY_PENDING_WIPE_AT, 0L).takeIf { it > 0L }
-
-    fun clearPendingWipe() {
-        prefs.edit()
-            .remove(KEY_PENDING_WIPE_ID)
-            .remove(KEY_PENDING_WIPE_AT)
-            .remove(KEY_PENDING_WIPE_EXPIRES_AT)
-            .apply()
     }
 
     // ---- device identity -------------------------------------------------------------

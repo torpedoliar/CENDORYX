@@ -92,7 +92,6 @@ fun interface ApkDownloader {
 }
 
 object CommandMapping {
-    const val WIPE_CONFIRMATION_REASON = "wipe requires on-device confirmation"
     const val MAX_MESSAGE_CHARS = 500
 
     /**

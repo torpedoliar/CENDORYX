@@ -35,7 +35,6 @@ data class SyncReport(
     val executed: Int = 0,
     val acked: Int = 0,
     val skipped: Int = 0,
-    val pendingWipe: AgentCommand? = null,
     val appliedPolicy: PolicyApplyResult? = null,
     val detail: String? = null,
 )
@@ -179,7 +178,6 @@ class SyncEngine(
         var executed = 0
         var acked = 0
         var skipped = 0
-        var pendingWipe: AgentCommand? = null
         var detail: String? = null
         val nowMs = now()
 
@@ -194,13 +192,13 @@ class SyncEngine(
                         return SyncReport(
                             SyncOutcome.REENROLL_REQUIRED,
                             heartbeat = true, claimed = commands.size, skipped = skipped + 1,
-                            pendingWipe = pendingWipe, detail = "credential rejected",
+                            detail = "credential rejected",
                         )
                     }
                     is AgentResponse.Retryable -> return SyncReport(
                         SyncOutcome.RETRY_LATER,
                         heartbeat = true, claimed = commands.size, skipped = skipped,
-                        pendingWipe = pendingWipe, detail = ack.reason,
+                        detail = ack.reason,
                     )
                     else -> Unit // 200 (the earlier ack was lost) or 404 (already recorded): done either way
                 }
@@ -240,14 +238,14 @@ class SyncEngine(
                     return SyncReport(
                         SyncOutcome.REENROLL_REQUIRED,
                         heartbeat = true, claimed = commands.size, executed = executed,
-                        acked = acked, skipped = skipped, pendingWipe = pendingWipe,
+                        acked = acked, skipped = skipped,
                         detail = "credential rejected",
                     )
                 }
                 is AgentResponse.Retryable -> return SyncReport(
                     SyncOutcome.RETRY_LATER,
                     heartbeat = true, claimed = commands.size, executed = executed,
-                    acked = acked, skipped = skipped, pendingWipe = pendingWipe,
+                    acked = acked, skipped = skipped,
                     detail = ack.reason,
                 )
                 is AgentResponse.Rejected -> {
@@ -262,7 +260,7 @@ class SyncEngine(
         return SyncReport(
             SyncOutcome.SYNCED,
             heartbeat = true, claimed = commands.size, executed = executed,
-            acked = acked, skipped = skipped, pendingWipe = pendingWipe, appliedPolicy = applyResult, detail = detail,
+            acked = acked, skipped = skipped, appliedPolicy = applyResult, detail = detail,
         )
     }
 

@@ -35,12 +35,16 @@ class DnsFilterVpnService : VpnService() {
     private val running = AtomicBoolean(false)
     private var tun: ParcelFileDescriptor? = null
     @Volatile private var rules: RuleSet = RuleSet("off", emptyList())
+    @Volatile private var upstreamAddr: InetAddress = InetAddress.getLoopbackAddress()
+    private val failuresInARow = java.util.concurrent.atomic.AtomicInteger(0)
 
     companion object {
         const val ACTION_START = "id.cendoryx.agent.DNS_FILTER_START"
         const val ACTION_STOP = "id.cendoryx.agent.DNS_FILTER_STOP"
         const val UPSTREAM_HOST = "8.8.8.8"
         const val UPSTREAM_PORT = 53
+        private const val FORWARD_THREADS = 4
+        private const val FORWARD_QUEUE = 64
         // The device's own address on the tunnel. It must NOT be the DNS server address:
         // a query to an address assigned to the interface is delivered locally by the
         // kernel and never appears on the tun, so the filter would see zero queries and
@@ -158,70 +162,90 @@ class DnsFilterVpnService : VpnService() {
         val fd = tun ?: return
         val input = FileInputStream(fd.fileDescriptor)
         val output = FileOutputStream(fd.fileDescriptor)
-        val upstream = DatagramSocket(null) // unbound; binds lazily on the first send
-        upstream.reuseAddress = true
-        val protectedOk = protect(upstream)
-        android.util.Log.i("CendoryxVpn", "upstream socket protected=" + protectedOk)
-        var upstreamAddr = InetAddress.getByName(upstreamHost)
-        var failuresInARow = 0
+        upstreamAddr = InetAddress.getByName(upstreamHost)
+        // Forwarding runs on a small pool: one slow or lost upstream answer (5 s timeout)
+        // used to stall every other lookup on the device behind it. Each query gets its own
+        // protected socket, so answers can never be matched to the wrong question.
+        val forwarders = java.util.concurrent.ThreadPoolExecutor(
+            FORWARD_THREADS, FORWARD_THREADS, 30L, java.util.concurrent.TimeUnit.SECONDS,
+            java.util.concurrent.ArrayBlockingQueue(FORWARD_QUEUE),
+            java.util.concurrent.ThreadPoolExecutor.DiscardPolicy(), // overload: drop, the client retries
+        )
         val pkt = ByteArray(65535)
-        var seen = 0
-        while (running.get()) {
-            val n = try { input.read(pkt) } catch (e: Exception) {
-                if (!running.get()) break
-                continue
-            }
-            if (n < DnsReply.HEADER_BYTES) continue
-            val version = (pkt[0].toInt() shr 4) and 0xF
-            val ihl = (pkt[0].toInt() and 0xF) * 4
-            val protocol = pkt[9].toInt() and 0xFF
-            if (version != 4 || ihl < 20 || protocol != 17 || n < ihl + 8) continue
-            // Only port 53 is DNS. Other UDP that reaches the tunnel is traffic to a routed
-            // public resolver (DoH over QUIC, DoT is TCP and already dropped above): drop it.
-            val dstPort = ((pkt[ihl + 2].toInt() and 0xFF) shl 8) or (pkt[ihl + 3].toInt() and 0xFF)
-            if (!WebFilterPlan.isDnsDatagram(dstPort)) continue
-            val dns = ihl + 8
-            val dnsLen = n - dns
-            if (dnsLen < 12) continue
-            val qname = QName.parse(pkt, dns, n) ?: continue
-            if (seen < 20) { seen++; android.util.Log.i("CendoryxVpn", "query " + qname) }
-            // Read the volatile rule set per query: a policy update swaps it in place.
-            val current = rules
-            if (WebFilterPlan.blocked(qname, current.mode, current.domains)) {
-                writeNxDomainBack(pkt, dns, output)
-                continue
-            }
-            try {
-                // DatagramPacket(buf, offset, length, addr, port): offset is the DNS message
-                // start (dns), length is the DNS payload size (dnsLen). Swapping them shipped
-                // the packet's trailing bytes as the query, so allowed domains never resolved.
-                upstream.send(DatagramPacket(pkt, dns, dnsLen, upstreamAddr, UPSTREAM_PORT))
-                val reply = DatagramPacket(ByteArray(65535), 65535)
-                upstream.soTimeout = 5000
-                upstream.receive(reply)
-                android.util.Log.i("CendoryxVpn", "forwarded " + qname + " -> " + reply.length + " bytes from upstream")
-                writeBack(pkt, reply.data, reply.length, output)
-                failuresInARow = 0
-            } catch (e: Exception) {
-                // transient DNS failure, never a silent allow
-                android.util.Log.w("CendoryxVpn", "forward " + qname + " failed: " + e.javaClass.simpleName + ": " + e.message)
-                // The plant network may have changed (Wi-Fi roam, DHCP renew): after repeated
-                // failures look up the network's resolver again instead of insisting on the
-                // one captured at start. Offline on-prem networks never had 8.8.8.8 anyway.
-                if (++failuresInARow >= 3) {
-                    failuresInARow = 0
-                    runCatching { InetAddress.getByName(systemDns()) }.getOrNull()?.let { upstreamAddr = it }
+        try {
+            while (running.get()) {
+                val n = try { input.read(pkt) } catch (e: Exception) {
+                    if (!running.get()) break
+                    continue
                 }
+                if (n < DnsReply.HEADER_BYTES) continue
+                val version = (pkt[0].toInt() shr 4) and 0xF
+                val ihl = (pkt[0].toInt() and 0xF) * 4
+                val protocol = pkt[9].toInt() and 0xFF
+                if (version != 4 || ihl < 20 || protocol != 17 || n < ihl + 8) continue
+                // Only port 53 is DNS. Other UDP that reaches the tunnel is traffic to a routed
+                // public resolver (DoH over QUIC; DoT is TCP and never answered): drop it.
+                val dstPort = ((pkt[ihl + 2].toInt() and 0xFF) shl 8) or (pkt[ihl + 3].toInt() and 0xFF)
+                if (!WebFilterPlan.isDnsDatagram(dstPort)) continue
+                val dns = ihl + 8
+                val dnsLen = n - dns
+                if (dnsLen < 12) continue
+                val qname = QName.parse(pkt, dns, n) ?: continue
+                // Read the volatile rule set per query: a policy update swaps it in place.
+                // Query names are never logged: they are the operator's browsing history.
+                val current = rules
+                if (WebFilterPlan.blocked(qname, current.mode, current.domains)) {
+                    writeNxDomainBack(pkt, dns, output)
+                    continue
+                }
+                // The read buffer is reused for the next packet: the task owns a copy.
+                val request = pkt.copyOf(n)
+                forwarders.execute { forward(request, dns, dnsLen, output) }
             }
+        } finally {
+            forwarders.shutdownNow()
         }
-        upstream.close()
+    }
+
+    private fun forward(request: ByteArray, dns: Int, dnsLen: Int, output: FileOutputStream) {
+        val socket = DatagramSocket()
+        try {
+            if (!protect(socket)) {
+                // An unprotected socket would route back into this tunnel and loop.
+                android.util.Log.w("CendoryxVpn", "could not protect an upstream socket")
+                return
+            }
+            socket.soTimeout = 5000
+            // DatagramPacket(buf, offset, length, addr, port): offset is the DNS message
+            // start (dns), length is the DNS payload size (dnsLen).
+            socket.send(DatagramPacket(request, dns, dnsLen, upstreamAddr, UPSTREAM_PORT))
+            val reply = DatagramPacket(ByteArray(65535), 65535)
+            socket.receive(reply)
+            writeBack(request, reply.data, reply.length, output)
+            failuresInARow.set(0)
+        } catch (e: Exception) {
+            // A transient DNS failure, never a silent allow: the client times out and retries.
+            // The plant network may have changed (Wi-Fi roam, DHCP renew): after repeated
+            // failures look the network's resolver up again instead of insisting on the one
+            // captured at start.
+            if (failuresInARow.incrementAndGet() >= 3) {
+                failuresInARow.set(0)
+                android.util.Log.w("CendoryxVpn", "upstream DNS failing (" + e.javaClass.simpleName + "); re-reading the network resolver")
+                runCatching { InetAddress.getByName(systemDns()) }.getOrNull()?.let { upstreamAddr = it }
+            }
+        } finally {
+            socket.close()
+        }
     }
 
     private fun writeBack(request: ByteArray, answer: ByteArray, answerLen: Int, output: FileOutputStream) {
         val reply = DnsReply.build(request, answer, answerLen) ?: return
         try {
-            output.write(reply, 0, reply.size)
-            output.flush()
+            // Forwarders answer concurrently; one tun write must not interleave with another.
+            synchronized(output) {
+                output.write(reply, 0, reply.size)
+                output.flush()
+            }
         } catch (e: Exception) {
         }
     }

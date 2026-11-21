@@ -71,7 +71,6 @@ class AndroidCommandExecutor(
     private fun wipe(): ExecutionResult {
         val dpm = devicePolicy() ?: return ExecutionResult.Failed("device policy service unavailable")
         if (!isDeviceOwner(dpm)) return ExecutionResult.Failed("device owner required")
-        store.clearPendingWipe()
         return try {
             factoryReset(dpm)
             ExecutionResult.Succeeded

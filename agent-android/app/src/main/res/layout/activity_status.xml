@@ -124,31 +124,6 @@
                 android:text="@string/end_shift" />
         </LinearLayout>
 
-        <LinearLayout
-            android:id="@+id/wipe_section"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:orientation="vertical"
-            android:visibility="gone">
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/wipe_pending"
-                android:textColor="@color/status_error"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-            <Button
-                android:id="@+id/wipe_confirm"
-                style="@style/Op.Button.Dark"
-                android:layout_marginTop="8dp"
-                android:text="@string/wipe_confirm" />
-            <Button
-                android:id="@+id/wipe_dismiss"
-                style="@style/Op.Button.Secondary"
-                android:layout_marginTop="8dp"
-                android:text="@string/wipe_dismiss" />
-        </LinearLayout>
 
         <!-- Technical status for IT. -->
         <TextView
