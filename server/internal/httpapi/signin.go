@@ -234,9 +234,16 @@ func clientKey(r *http.Request, opts Options) string {
 	}
 	// A TLS connection was terminated by this process, so no proxy stands in front of it
 	// (the device listener): any forwarded header there is the client's own invention.
-	if opts.TrustProxy && r.TLS == nil {
-		if ip := forwardedClient(r.Header.Values("X-Forwarded-For"), opts.TrustProxyHops); ip != "" {
-			return ip
+	if r.TLS == nil {
+		// Trusted proxy addresses (Task 3) win over the hop count: they hold however the
+		// chain in front of the API changes, and a direct caller can never spoof them.
+		if nets := opts.trustedProxies(); len(nets) > 0 {
+			return proxiedClient(r, nets)
+		}
+		if opts.TrustProxy {
+			if ip := forwardedClient(r.Header.Values("X-Forwarded-For"), opts.TrustProxyHops); ip != "" {
+				return ip
+			}
 		}
 	}
 	return canonicalHost(r.RemoteAddr)

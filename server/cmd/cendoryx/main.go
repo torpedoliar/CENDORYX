@@ -25,6 +25,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/notify"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
+	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 	"github.com/cendoryx/cendoryx/server/internal/settings"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
@@ -66,7 +67,10 @@ func main() {
 		LoginLimiter: ratelimit.New(cfg.LoginIPBurst, cfg.LoginIPPerMinute),
 		// Enrollment is unauthenticated by design. A token is 256 bits, so this brake only
 		// stops noise and casual guessing, not a determined attacker.
-		EnrollLimiter:             ratelimit.New(10, 6),
+		// Limits per token and globally (Task 3); the live settings reconfigure both.
+		EnrollLimiter:             ratelimit.New(300, 300),
+		EnrollCeiling:             ratelimit.New(1200, 1200),
+		PartnerLimiter:            ratelimit.New(10, 6),
 		TrustProxy:                cfg.TrustProxy,
 		TrustProxyHops:            cfg.TrustProxyHops,
 		ForceSecureCookie:         cfg.CookieSecure,
@@ -76,6 +80,25 @@ func main() {
 		AgentAPKSignatureChecksum: cfg.AgentAPKSignatureChecksum,
 		AllowedOrigins:            cfg.AllowedOrigins,
 		RequireAgentCert:          cfg.AgentRequireMTLS,
+	}
+	// Managed PKI (Task 3, ADR 0057): the CAs live in the data dir, sealed under the master
+	// key, and are created on first start. Nobody hands the server a certificate file.
+	var managed *pki.Managed
+	if cfg.ManagedPKI {
+		box, err := secretbox.New(cfg.MasterKey)
+		if err != nil {
+			slog.Error("invalid master key", "error", err)
+			os.Exit(2)
+		}
+		m, created, err := pki.OpenManaged(cfg.DataDir, box, time.Now)
+		if err != nil {
+			slog.Error("managed certificates unavailable", "error", err)
+			os.Exit(2)
+		}
+		managed = m
+		opts.DeviceIssuer = m.DeviceIssuer()
+		slog.Info("managed certificates ready", "created", created, "data_dir", cfg.DataDir, "pin", m.Pins()[0],
+			"server_ca_not_after", m.ServerCANotAfter().Format(time.DateOnly))
 	}
 	// The Device Issuing CA signs mTLS client certificates when an enrollment carries a CSR
 	// (ADR 0032 §3); it is optional until the agent can present one.
@@ -222,8 +245,21 @@ func main() {
 			}
 			opts.InstanceSettings = live
 			opts.Live = liveAuth{live}
+			opts.Network = liveNetwork{s: live, pki: managed}
+			opts.NetworkStatus = networkStatus(cfg, live, managed)
 			live.OnChange(func(s settings.Snapshot) {
 				opts.LoginLimiter.Reconfigure(s.LoginIPBurst, float64(s.LoginIPPerMinute))
+				opts.EnrollLimiter.Reconfigure(s.EnrollPerTokenPerMinute, float64(s.EnrollPerTokenPerMinute))
+				opts.EnrollCeiling.Reconfigure(s.EnrollGlobalPerMinute, float64(s.EnrollGlobalPerMinute))
+				if managed != nil {
+					// A new agent hostname gets a new leaf now; the listener serves it on
+					// the next handshake.
+					if changed, err := managed.SetHosts(s.AgentLeafHosts()); err != nil {
+						slog.Error("listener certificate not reissued", "error", err)
+					} else if changed {
+						slog.Info("listener certificate issued", "hosts", strings.Join(managed.LeafHosts(), ","), "not_after", managed.LeafNotAfter().Format(time.RFC3339))
+					}
+				}
 				reader.SetAlertDelivery(store.AlertDelivery{EmailTo: s.AlertEmailTo, TelegramChat: s.AlertTelegramChatID,
 					EmailTransport: s.EmailReady(), TelegramTransport: s.TelegramReady()})
 			})
@@ -298,7 +334,14 @@ func main() {
 		}
 	}
 	var tlsCfg *tls.Config
-	if cfg.TLSCertFile != "" {
+	mtls := cfg.DeviceClientCAFile != ""
+	if managed != nil {
+		// The leaf comes from the managed PKI on every handshake (renewed, reissued when
+		// the hostname changes); device certificates verify against the managed CA.
+		tlsCfg = &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: managed.GetCertificate,
+			ClientCAs: managed.DeviceCAPool(), ClientAuth: tls.VerifyClientCertIfGiven}
+		mtls = true
+	} else if cfg.TLSCertFile != "" {
 		tlsCfg = &tls.Config{MinVersion: tls.VersionTLS12}
 		cert, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
 		if err != nil {
@@ -325,7 +368,7 @@ func main() {
 	serveTLS := func(srv *http.Server, role string) {
 		srv.TLSConfig = tlsCfg
 		go func() { errs <- srv.ListenAndServeTLS("", "") }()
-		slog.Info("Cendoryx listening on TLS", "role", role, "address", srv.Addr, "mtls", cfg.DeviceClientCAFile != "")
+		slog.Info("Cendoryx listening on TLS", "role", role, "address", srv.Addr, "mtls", mtls, "managed_pki", managed != nil)
 	}
 	primary := newServer(cfg.ListenAddr)
 	servers = append(servers, primary)

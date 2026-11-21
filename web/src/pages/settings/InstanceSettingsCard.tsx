@@ -4,12 +4,13 @@ import { Mail, Send, Server } from 'lucide-react'
 import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
 import { FormRow, inputCls } from '../../components/Modal'
 import {
-  ApiError, fetchInstanceSettings, resolveApiBase, saveInstanceSettings, testInstanceNotification,
-  type ApiInstanceSettings, type ApiInstanceSettingsPatch,
+  ApiError, fetchInstanceNetwork, fetchInstanceSettings, resolveApiBase, saveInstanceSettings, testInstanceNotification,
+  type ApiInstanceNetwork, type ApiInstanceSettings, type ApiInstanceSettingsPatch,
 } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
+import { ProxyGuide } from './ProxyGuide'
 
-type Tab = 'notify' | 'security' | 'retention'
+type Tab = 'notify' | 'security' | 'network' | 'retention'
 
 /** Editable copy of the settings; secrets start empty and are only sent when typed. */
 type Draft = Omit<ApiInstanceSettings, 'smtp_password_set' | 'telegram_bot_token_set' | 'secrets_writable'> & {
@@ -19,8 +20,10 @@ type Draft = Omit<ApiInstanceSettings, 'smtp_password_set' | 'telegram_bot_token
   clear_telegram_bot_token: boolean
 }
 
-const NUMBER_FIELDS = ['session_hours', 'login_max_attempts', 'login_lock_seconds', 'login_lock_max_seconds', 'login_ip_burst', 'login_ip_per_minute', 'custody_retention_days'] as const
-const TEXT_FIELDS = ['smtp_addr', 'smtp_from', 'smtp_user', 'alert_email_to', 'alert_telegram_chat_id'] as const
+const NUMBER_FIELDS = ['session_hours', 'login_max_attempts', 'login_lock_seconds', 'login_lock_max_seconds', 'login_ip_burst', 'login_ip_per_minute', 'custody_retention_days',
+  'enroll_per_token_per_minute', 'enroll_global_per_minute'] as const
+const TEXT_FIELDS = ['smtp_addr', 'smtp_from', 'smtp_user', 'alert_email_to', 'alert_telegram_chat_id',
+  'dashboard_url', 'dashboard_internal_url', 'agent_host', 'agent_extra_hosts', 'trusted_proxies'] as const
 
 function draftOf(s: ApiInstanceSettings): Draft {
   return {
@@ -29,6 +32,9 @@ function draftOf(s: ApiInstanceSettings): Draft {
     session_hours: s.session_hours, login_max_attempts: s.login_max_attempts, login_lock_seconds: s.login_lock_seconds,
     login_lock_max_seconds: s.login_lock_max_seconds, login_ip_burst: s.login_ip_burst, login_ip_per_minute: s.login_ip_per_minute,
     custody_retention_days: s.custody_retention_days,
+    dashboard_url: s.dashboard_url, dashboard_internal_url: s.dashboard_internal_url, agent_host: s.agent_host,
+    agent_extra_hosts: s.agent_extra_hosts, trusted_proxies: s.trusted_proxies,
+    enroll_per_token_per_minute: s.enroll_per_token_per_minute, enroll_global_per_minute: s.enroll_global_per_minute,
     smtp_password: '', telegram_bot_token: '', clear_smtp_password: false, clear_telegram_bot_token: false,
   }
 }
@@ -64,6 +70,9 @@ export function InstanceSettingsCard() {
   const [testTo, setTestTo] = useState({ email: '', telegram: '' })
   const [testing, setTesting] = useState<'' | 'email' | 'telegram'>('')
 
+  const [network, setNetwork] = useState<ApiInstanceNetwork | null>(null)
+  const [networkRev, setNetworkRev] = useState(0)
+
   const apply = useCallback((s: ApiInstanceSettings) => { setLoaded(s); setDraft(draftOf(s)) }, [])
 
   useEffect(() => {
@@ -74,6 +83,17 @@ export function InstanceSettingsCard() {
       .catch(() => { if (!c.signal.aborted) setFailure(t('instance.loadError')) })
     return () => c.abort()
   }, [apply, base, allowed, t])
+
+  // Listener and certificate facts; refetched after a save, since a new agent hostname
+  // issues a new leaf.
+  useEffect(() => {
+    if (!base || !allowed || tab !== 'network') return
+    const c = new AbortController()
+    fetchInstanceNetwork(base, { signal: c.signal, credentials: 'include' })
+      .then((n) => { if (!c.signal.aborted) setNetwork(n) })
+      .catch(() => { /* the guide still renders from the draft */ })
+    return () => c.abort()
+  }, [base, allowed, tab, networkRev])
 
   if (!base || !allowed) return null
 
@@ -86,6 +106,7 @@ export function InstanceSettingsCard() {
     setBusy(true); setMessage(''); setFailure('')
     try {
       apply(await saveInstanceSettings(base, patch, 'include'))
+      setNetworkRev((n) => n + 1)
       setMessage(t('instance.saved'))
     } catch (e) {
       setFailure(e instanceof ApiError ? e.message : t('instance.saveError'))
@@ -112,8 +133,8 @@ export function InstanceSettingsCard() {
         onChange={(e) => set(k, Number(e.target.value))} />
     </FormRow>
   )
-  const text = (k: typeof TEXT_FIELDS[number], placeholder: string) => draft && (
-    <FormRow label={t('instance.field.' + k)}>
+  const text = (k: typeof TEXT_FIELDS[number], placeholder: string, hint = false) => draft && (
+    <FormRow label={t('instance.field.' + k)} hint={hint ? t('instance.fieldHint.' + k) : undefined}>
       <input className={inputCls} value={draft[k]} placeholder={placeholder} spellCheck={false} aria-label={t('instance.field.' + k)}
         onChange={(e) => set(k, e.target.value)} />
     </FormRow>
@@ -144,6 +165,7 @@ export function InstanceSettingsCard() {
             <Segmented label={t('instance.title')} value={tab} onChange={setTab} options={[
               { value: 'notify', label: t('instance.tab.notify') },
               { value: 'security', label: t('instance.tab.security') },
+              { value: 'network', label: t('instance.tab.network') },
               { value: 'retention', label: t('instance.tab.retention') },
             ]} />
           </div>
@@ -192,6 +214,23 @@ export function InstanceSettingsCard() {
             {num('login_lock_max_seconds', 1, 86400)}
             {num('login_ip_burst', 1, 10000)}
             {num('login_ip_per_minute', 1, 100000)}
+          </div>
+        )}
+        {draft && tab === 'network' && (
+          <div className="mt-4 grid gap-6 lg:grid-cols-2">
+            <fieldset className="min-w-0 space-y-3">
+              <legend className="mb-2 font-semibold">{t('instance.networkTitle')}</legend>
+              {text('dashboard_url', 'https://mdm.example.com', true)}
+              {text('dashboard_internal_url', 'http://10.0.0.5:8080', true)}
+              {text('agent_host', 'mdm-agent.example.com:8443', true)}
+              {text('agent_extra_hosts', 'cendoryx.lan, 10.0.0.5', true)}
+              {text('trusted_proxies', '10.0.0.2, 192.168.10.0/24', true)}
+              <div className="grid gap-3 sm:grid-cols-2">
+                {num('enroll_per_token_per_minute', 1, 100000)}
+                {num('enroll_global_per_minute', 10, 1000000)}
+              </div>
+            </fieldset>
+            <ProxyGuide draft={draft} network={network} />
           </div>
         )}
         {draft && tab === 'retention' && (

@@ -23,6 +23,16 @@ type certificatesResponse struct {
 
 func handleCertificates(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
 	out := certificatesResponse{}
+	if opts.NetworkStatus != nil {
+		// Managed PKI (Task 3): the leaf renews itself, so read the live values.
+		st := opts.NetworkStatus()
+		if st.LeafNotAfter != nil {
+			opts.ServerTLSNotAfter = st.LeafNotAfter
+		}
+		if st.DeviceCANotAfter != nil {
+			opts.DeviceCANotAfter = st.DeviceCANotAfter
+		}
+	}
 	if opts.ServerTLSNotAfter != nil {
 		v := opts.ServerTLSNotAfter.UTC().Format(time.RFC3339)
 		out.ServerTLSNotAfter = &v

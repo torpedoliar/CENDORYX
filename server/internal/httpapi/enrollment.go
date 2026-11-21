@@ -158,7 +158,7 @@ func handleIssueEnrollmentToken(w http.ResponseWriter, r *http.Request, opts Opt
 		return
 	}
 	writeJSON(w, http.StatusCreated, issueEnrollmentResponse{
-		enrollmentTokenDTO: toEnrollmentDTO(t, now), Token: raw, ServerSPKIPins: opts.AgentSPKIPins,
+		enrollmentTokenDTO: toEnrollmentDTO(t, now), Token: raw, ServerSPKIPins: opts.agentPins(),
 		AgentAPKURL: opts.AgentAPKURL, AgentAPKSignatureChecksum: opts.AgentAPKSignatureChecksum,
 	})
 }
@@ -199,8 +199,8 @@ func newEnrollmentToken() (string, error) {
 // because the dashboard request that issues the token arrives through a different
 // listener and proxy. Without it (development) it is derived from that request.
 func serverAddress(r *http.Request, opts Options) string {
-	if opts.AgentPublicURL != "" {
-		return opts.AgentPublicURL
+	if u := opts.agentPublicURL(); u != "" {
+		return u
 	}
 	scheme := "http"
 	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {

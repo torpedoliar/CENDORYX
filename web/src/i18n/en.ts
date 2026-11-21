@@ -1845,7 +1845,41 @@ export const en = {
   "instance": {
     "title": "Installation settings",
     "hint": "Applies to this whole Cendoryx server, immediately and without a restart. Only an instance admin sees this card.",
-    "tab": { "notify": "Email & Telegram", "security": "Security", "retention": "Retention" },
+    "tab": { "notify": "Email & Telegram", "security": "Security", "network": "Network", "retention": "Retention" },
+    "networkTitle": "Addresses and reverse proxy",
+    "cert": {
+      "title": "Certificates",
+      "managed": "Created and renewed by this server; nothing to upload.",
+      "files": "Loaded from certificate files.",
+      "download": "Download CA",
+      "agentUrl": "Device URL in new QR codes",
+      "pins": "Pin in new QR codes",
+      "leafHosts": "Listener certificate names",
+      "expiry": "Valid until",
+      "expiryValue": "listener {{leaf}} (renews itself) · server CA {{ca}} · device CA {{device}}",
+      "listeners": "Listeners on this server"
+    },
+    "guide": {
+      "title": "Reverse proxy guide",
+      "serverIp": "<Cendoryx server IP>",
+      "proxyIp": "<proxy IP>",
+      "zoraxy": {
+        "1": "HTTP Proxy → Create proxy rule: matching domain {{dashHost}}, target {{upstream}}:{{dashPort}}, target is TLS off. Turn on WebSocket and \"Refresh timeout on activity\".",
+        "2": "TLS / SSL certificates: get a certificate for {{dashHost}} with ACME, so admins open https://{{dashHost}}.",
+        "3": "Stream Proxy → Add: listening port {{agentPort}}, proxy target {{upstream}}:{{agentListenPort}}, TCP on, UDP off, timeout at least 600 seconds. Do not terminate TLS here: the server checks the device certificate itself.",
+        "4": "DNS: point {{agentHost}} and {{dashHost}} at the Zoraxy server.",
+        "5": "On the Cendoryx server, allow port {{agentListenPort}} only from {{proxyIp}} (Windows Firewall or ufw).",
+        "6": "Here, put {{proxyIp}} in \"Trusted proxies\" so sign-in limits see the real client address."
+      },
+      "npm": {
+        "1": "Hosts → Proxy Hosts → Add: domain {{dashHost}}, scheme http, forward {{upstream}} port {{dashPort}}, Websockets Support on. SSL tab: request a new certificate, Force SSL. Advanced: proxy_read_timeout 600s;",
+        "2": "Streams → Add Stream: incoming port {{agentPort}}, forward {{upstream}} port {{agentListenPort}}, TCP on. No SSL certificate on the stream.",
+        "3": "DNS: point {{agentHost}} and {{dashHost}} at the NPM server.",
+        "4": "On the Cendoryx server, allow port {{agentListenPort}} only from {{proxyIp}}.",
+        "5": "Here, put {{proxyIp}} in \"Trusted proxies\"."
+      },
+      "note": "Devices pin the server CA, not the proxy: the agent port must pass through as raw TCP."
+    },
     "loading": "Loading installation settings…",
     "loadError": "Cannot load the installation settings.",
     "saveError": "The settings could not be saved.",
@@ -1881,7 +1915,14 @@ export const en = {
       "login_lock_max_seconds": "Longest lock (seconds)",
       "login_ip_burst": "Sign-in attempts per client at once",
       "login_ip_per_minute": "Sign-in attempts per client per minute",
-      "custody_retention_days": "Custody history kept (days)"
+      "custody_retention_days": "Custody history kept (days)",
+      "dashboard_url": "Dashboard URL (through the proxy)",
+      "dashboard_internal_url": "Dashboard URL on the LAN (optional)",
+      "agent_host": "Device address (host or host:port)",
+      "agent_extra_hosts": "More names for the device certificate",
+      "trusted_proxies": "Trusted proxies (IP or CIDR)",
+      "enroll_per_token_per_minute": "Enrollments per token per minute",
+      "enroll_global_per_minute": "Enrollments per minute (all tokens)"
     },
     "fieldHint": {
       "session_hours": "{{min}}–{{max}}. Applies to the next sign-in.",
@@ -1890,7 +1931,14 @@ export const en = {
       "login_lock_max_seconds": "{{min}}–{{max}}; at least the first lock.",
       "login_ip_burst": "{{min}}–{{max}}.",
       "login_ip_per_minute": "{{min}}–{{max}}.",
-      "custody_retention_days": "{{min}}–{{max}}. Default 1825 (5 years)."
+      "custody_retention_days": "{{min}}–{{max}}. Default 1825 (5 years).",
+      "dashboard_url": "With https the session cookie is always Secure.",
+      "dashboard_internal_url": "Also used as the upstream address in the guide.",
+      "agent_host": "The proxy's stream port as devices dial it; port 8443 when omitted. New QR codes use it.",
+      "agent_extra_hosts": "Comma-separated, e.g. a LAN name devices use directly.",
+      "trusted_proxies": "Comma-separated. Only these may set X-Forwarded-For.",
+      "enroll_per_token_per_minute": "{{min}}–{{max}}. Limits one token, not one address.",
+      "enroll_global_per_minute": "{{min}}–{{max}}. Ceiling for the whole server."
     }
   },
   "live": {

@@ -78,9 +78,18 @@ type Options struct {
 	Live LiveAuthSettings
 	// InstanceSettings is the live settings service; the settings API (Task 2) edits it.
 	InstanceSettings *settings.Service
-	// EnrollLimiter bounds enrollment attempts per client. The agent holds a one-time token,
-	// so this is the only brake on guessing one. Nil disables the layer (tests only).
+	// EnrollLimiter bounds enrollment attempts per token hash, EnrollCeiling all of them
+	// together (Task 3). Never per address: a site enrolls through one NAT and every device
+	// reaches the listener through the proxy's single address. Nil disables a layer.
 	EnrollLimiter *ratelimit.Limiter
+	EnrollCeiling *ratelimit.Limiter
+	// PartnerLimiter bounds partner key verification per client address.
+	PartnerLimiter *ratelimit.Limiter
+	// Network supplies the live agent URL, pins, trusted proxies and dashboard scheme
+	// (Task 3); unset values fall back to the static fields below.
+	Network LiveNetwork
+	// NetworkStatus describes listeners and certificates for the settings page.
+	NetworkStatus func() NetworkStatus
 	// TrustProxy makes the client limiters read X-Forwarded-For (see TrustProxyHops).
 	// Leave it off unless the API is only reachable through reverse proxies.
 	TrustProxy bool
@@ -309,6 +318,7 @@ func New(opts Options) http.Handler {
 		registerEnrollmentRoutes,
 		registerSettingsRoutes,
 		registerInstanceSettingsRoutes,
+		registerNetworkRoutes,
 		registerPartnerRoutes,
 	} {
 		register(mux, opts)
@@ -407,6 +417,9 @@ type sessionKey struct{}
 // behind a TLS proxy) wins: a proxy chain that rewrites X-Forwarded-Proto to "http" must not
 // silently downgrade the cookie.
 func secureCookie(r *http.Request, opts Options) bool {
+	if opts.Network != nil && opts.Network.DashboardHTTPS() {
+		return true
+	}
 	return opts.ForceSecureCookie || r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 

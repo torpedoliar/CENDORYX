@@ -43,6 +43,11 @@ func (b *settingsBackend) PutInstanceSettings(_ context.Context, values map[stri
 
 func instanceSettingsServer(t *testing.T, instanceAdmin bool) (http.Handler, *http.Cookie, *settingsBackend) {
 	t.Helper()
+	return instanceSettingsServerWith(t, instanceAdmin, nil)
+}
+
+func instanceSettingsServerWith(t *testing.T, instanceAdmin bool, tweak func(*Options)) (http.Handler, *http.Cookie, *settingsBackend) {
+	t.Helper()
 	secret, err := auth.NewTOTPSecret()
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +59,11 @@ func instanceSettingsServer(t *testing.T, instanceAdmin bool) (http.Handler, *ht
 	box, _ := secretbox.New(key)
 	be := &settingsBackend{rows: map[string][]byte{}}
 	svc := settings.New(be, box, settings.Defaults())
-	h := New(Options{Auth: fa, Devices: &fakeReader{}, AllowedOrigins: []string{"http://localhost:5173"}, Now: time.Now, InstanceSettings: svc})
+	opts := Options{Auth: fa, Devices: &fakeReader{}, AllowedOrigins: []string{"http://localhost:5173"}, Now: time.Now, InstanceSettings: svc}
+	if tweak != nil {
+		tweak(&opts)
+	}
+	h := New(opts)
 	code, _ := auth.TOTPCode(secret, uint64(time.Now().Unix()/30))
 	login := loginReq(t, h, "owner@example.com", testPassword, code)
 	if login.Code != http.StatusOK {

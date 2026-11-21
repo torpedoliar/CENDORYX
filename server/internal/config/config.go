@@ -116,6 +116,12 @@ type Config struct {
 	// cannot be stored in the dashboard and environment secrets keep applying.
 	MasterKey []byte
 
+	// DataDir holds installation files (managed CAs; later APKs and backups). ManagedPKI is
+	// on when DataDir is set and no certificate files are: the CAs and the listener leaf are
+	// created and renewed by the server (pilot plan Task 3).
+	DataDir    string
+	ManagedPKI bool
+
 	// Central phone-home (T11): the distribution server registers with the authority and
 	// phones telemetry in. Empty URL disables it entirely (default, dev-safe).
 	CentralURL             string
@@ -184,6 +190,10 @@ func Load() (Config, error) {
 		return Config{}, errors.New("CENDORYX_TLS_CERT and CENDORYX_TLS_KEY must be set together")
 	}
 	c.CookieSecure = os.Getenv("CENDORYX_COOKIE_SECURE") == "1"
+	// The data dir (pilot plan Task 3) holds the managed CAs; without certificate files it
+	// turns the managed PKI on. The bootstrap file sets it from Task 5 on.
+	c.DataDir = strings.TrimSpace(os.Getenv("CENDORYX_DATA_DIR"))
+	managed := c.DataDir != "" && c.TLSCertFile == ""
 	if v := strings.TrimRight(strings.TrimSpace(os.Getenv("CENDORYX_AGENT_PUBLIC_URL")), "/"); v != "" {
 		u, err := url.Parse(v)
 		if err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
@@ -227,8 +237,11 @@ func Load() (Config, error) {
 		}
 	}
 	c.AgentListenAddr = strings.TrimSpace(os.Getenv("CENDORYX_AGENT_LISTEN_ADDR"))
+	if c.AgentListenAddr == "" && managed {
+		c.AgentListenAddr = ":8443"
+	}
 	if c.AgentListenAddr != "" {
-		if c.TLSCertFile == "" {
+		if c.TLSCertFile == "" && !managed {
 			return Config{}, errors.New("CENDORYX_AGENT_LISTEN_ADDR requires CENDORYX_TLS_CERT and CENDORYX_TLS_KEY: the agent listener never serves cleartext")
 		}
 		if _, _, err := net.SplitHostPort(c.AgentListenAddr); err != nil {
@@ -257,7 +270,15 @@ func Load() (Config, error) {
 	c.AttestationStatusMode = strings.TrimSpace(os.Getenv("CENDORYX_ATTESTATION_STATUS_MODE"))
 	c.AttestationStatusRefreshMinutes = 60
 	c.AgentRequireMTLS = os.Getenv("CENDORYX_AGENT_REQUIRE_MTLS") == "1"
-	if c.AgentRequireMTLS && c.DeviceClientCAFile == "" {
+	if managed {
+		// The managed Device Issuing CA always exists, so mTLS is the default; "0" keeps
+		// the bearer path for an agent that cannot send a CSR yet.
+		c.AgentRequireMTLS = os.Getenv("CENDORYX_AGENT_REQUIRE_MTLS") != "0"
+		if c.DeviceCACertFile != "" {
+			return Config{}, errors.New("CENDORYX_DEVICE_CA_CERT applies with CENDORYX_TLS_CERT; the managed PKI in CENDORYX_DATA_DIR creates its own CAs")
+		}
+	}
+	if c.AgentRequireMTLS && c.DeviceClientCAFile == "" && !managed {
 		return Config{}, errors.New("CENDORYX_AGENT_REQUIRE_MTLS requires CENDORYX_DEVICE_CLIENT_CA: mTLS must be verifiable")
 	}
 	switch c.AttestationStatusMode {
@@ -316,6 +337,12 @@ func Load() (Config, error) {
 			return Config{}, errors.New("CENDORYX_MASTER_KEY must be base64 of 32 bytes")
 		}
 		c.MasterKey = key
+	}
+	if managed {
+		if c.MasterKey == nil {
+			return Config{}, errors.New("CENDORYX_DATA_DIR without certificate files needs CENDORYX_MASTER_KEY: the managed CA keys are sealed with it")
+		}
+		c.ManagedPKI = true
 	}
 	c.LicensePublicKey = strings.TrimSpace(os.Getenv("CENDORYX_LICENSE_PUBLIC_KEY"))
 	if c.LicensePublicKey != "" {

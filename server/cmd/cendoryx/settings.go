@@ -3,10 +3,14 @@ package main
 import (
 	"context"
 	"log/slog"
+	"net/netip"
+	"net/url"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/config"
+	"github.com/cendoryx/cendoryx/server/internal/httpapi"
+	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 	"github.com/cendoryx/cendoryx/server/internal/settings"
 	"github.com/cendoryx/cendoryx/server/internal/store"
@@ -24,6 +28,51 @@ func envSnapshot(cfg config.Config) settings.Snapshot {
 		LoginLockSeconds: int(cfg.LoginLockBase / time.Second), LoginLockMaxSeconds: int(cfg.LoginLockCap / time.Second),
 		LoginIPBurst: cfg.LoginIPBurst, LoginIPPerMinute: int(cfg.LoginIPPerMinute),
 		CustodyRetentionDays: cfg.CustodyRetentionDays,
+		AgentHost:            agentHostOf(cfg.AgentPublicURL),
+	}
+}
+
+// agentHostOf turns CENDORYX_AGENT_PUBLIC_URL into the host[:port] setting.
+func agentHostOf(publicURL string) string {
+	u, err := url.Parse(publicURL)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Host
+}
+
+// liveNetwork adapts the settings and the managed PKI to the API's network accessors.
+type liveNetwork struct {
+	s   *settings.Service
+	pki *pki.Managed
+}
+
+func (l liveNetwork) AgentPublicURL() string { return l.s.Current().AgentPublicURL() }
+func (l liveNetwork) AgentSPKIPins() []string {
+	if l.pki == nil {
+		return nil
+	}
+	return l.pki.Pins()
+}
+func (l liveNetwork) TrustedProxies() []netip.Prefix { return l.s.Current().TrustedProxyPrefixes() }
+func (l liveNetwork) DashboardHTTPS() bool           { return l.s.Current().DashboardHTTPS() }
+
+// networkStatus reports listeners and certificates for the settings page and its reverse
+// proxy guide.
+func networkStatus(cfg config.Config, live *settings.Service, m *pki.Managed) func() httpapi.NetworkStatus {
+	return func() httpapi.NetworkStatus {
+		st := httpapi.NetworkStatus{DashboardListen: cfg.ListenAddr, AgentListen: cfg.AgentListenAddr,
+			AgentPublicURL: live.Current().AgentPublicURL()}
+		if m == nil {
+			return st
+		}
+		ca, leaf, dev := m.ServerCANotAfter(), m.LeafNotAfter(), m.DeviceCANotAfter()
+		st.ManagedPKI = true
+		st.ServerSPKIPins = m.Pins()
+		st.ServerCANotAfter, st.LeafNotAfter, st.DeviceCANotAfter = &ca, &leaf, &dev
+		st.LeafHosts = m.LeafHosts()
+		st.ServerCAPEM = string(m.ServerCAPEM())
+		return st
 	}
 }
 

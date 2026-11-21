@@ -62,6 +62,14 @@ type instanceSettingsPatch struct {
 	LoginIPBurst         *int    `json:"login_ip_burst"`
 	LoginIPPerMinute     *int    `json:"login_ip_per_minute"`
 	CustodyRetentionDays *int    `json:"custody_retention_days"`
+	// Network (Task 3).
+	DashboardURL            *string `json:"dashboard_url"`
+	DashboardInternalURL    *string `json:"dashboard_internal_url"`
+	AgentHost               *string `json:"agent_host"`
+	AgentExtraHosts         *string `json:"agent_extra_hosts"`
+	TrustedProxies          *string `json:"trusted_proxies"`
+	EnrollPerTokenPerMinute *int    `json:"enroll_per_token_per_minute"`
+	EnrollGlobalPerMinute   *int    `json:"enroll_global_per_minute"`
 }
 
 func handlePutInstanceSettings(w http.ResponseWriter, r *http.Request, svc *settings.Service, s store.Session) {
@@ -81,6 +89,9 @@ func handlePutInstanceSettings(w http.ResponseWriter, r *http.Request, svc *sett
 		SessionHours: in.SessionHours, LoginMaxAttempts: in.LoginMaxAttempts, LoginLockSeconds: in.LoginLockSeconds,
 		LoginLockMaxSeconds: in.LoginLockMaxSeconds, LoginIPBurst: in.LoginIPBurst, LoginIPPerMinute: in.LoginIPPerMinute,
 		CustodyRetentionDays: in.CustodyRetentionDays,
+		DashboardURL:         in.DashboardURL, DashboardInternalURL: in.DashboardInternalURL, AgentHost: in.AgentHost,
+		AgentExtraHosts: in.AgentExtraHosts, TrustedProxies: in.TrustedProxies,
+		EnrollPerTokenPerMinute: in.EnrollPerTokenPerMinute, EnrollGlobalPerMinute: in.EnrollGlobalPerMinute,
 	}, "admin:"+s.Email, store.SettingsAudit{TenantID: s.TenantID, Actor: actor})
 	var ve *settings.ValidationError
 	switch {

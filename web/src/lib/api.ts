@@ -1093,6 +1093,34 @@ export type ApiInstanceSettings = {
   custody_retention_days: number
   /** false when the installation has no master key: secrets cannot be saved. */
   secrets_writable: boolean
+  /* Network (pilot plan Task 3). Lists are comma-separated. */
+  dashboard_url: string
+  dashboard_internal_url: string
+  agent_host: string
+  agent_extra_hosts: string
+  trusted_proxies: string
+  enroll_per_token_per_minute: number
+  enroll_global_per_minute: number
+}
+
+/** Listeners and certificates (Task 3): read-only, fills the reverse proxy guide. */
+export type ApiInstanceNetwork = {
+  managed_pki: boolean
+  dashboard_listen: string
+  agent_listen?: string
+  agent_public_url?: string
+  server_spki_pins: string[]
+  server_ca_not_after?: string
+  leaf_not_after?: string
+  leaf_hosts: string[]
+  device_ca_not_after?: string
+  server_ca_pem?: string
+}
+
+export async function fetchInstanceNetwork(base: string, opts: ApiRequestOptions = {}): Promise<ApiInstanceNetwork> {
+  const res = await fetchWithDeadline(base + "/v1/instance/network", opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiInstanceNetwork
 }
 
 /** Only the fields present change; a secret sent as "" is cleared. */

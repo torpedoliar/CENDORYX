@@ -90,9 +90,15 @@ try {
     $tok = (Api POST '/v1/enrollment-tokens' "{`"group_id`":`"$group`",`"ttl_seconds`":3600,`"max_uses`":1}") | ConvertFrom-Json
     Check 'admin signed in and token issued' ($null -ne $tok.token) True
     if (-not $tok.token) { throw 'no enrollment token' }
-    # Pin = base64 SHA-256 of the dev CA's SubjectPublicKeyInfo (no openssl needed).
-    $ca = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $PSScriptRoot 'tls\dev-ca.pem'))
-    $pin = [Convert]::ToBase64String([Security.Cryptography.SHA256]::HashData($ca.PublicKey.ExportSubjectPublicKeyInfo()))
+    # Pins: the ones the token carries (managed PKI, Task 3), else base64 SHA-256 of the dev
+    # CA's SubjectPublicKeyInfo (file mode; no openssl needed).
+    if ($tok.server_spki_pins) {
+        $pin = ($tok.server_spki_pins -join ',')
+        Write-Output "pins from the token (managed PKI): $pin"
+    } else {
+        $ca = [Security.Cryptography.X509Certificates.X509Certificate2]::new((Join-Path $PSScriptRoot 'tls\dev-ca.pem'))
+        $pin = [Convert]::ToBase64String([Security.Cryptography.SHA256]::HashData($ca.PublicKey.ExportSubjectPublicKeyInfo()))
+    }
     $devSerial = (Adb shell getprop ro.serialno).Trim()
     foreach ($d in ((Psql "SELECT d.id::text FROM device d JOIN device_group g ON g.id=d.group_id WHERE d.serial_number='$devSerial' AND g.name LIKE '%probe%'") -split '\s+' | Where-Object { $_ })) {
         foreach ($t in 'audit_event', 'command', 'shift_session', 'alert', 'device_event', 'device_app', 'device_location', 'device_credential') { try { Psql "DELETE FROM $t WHERE device_id='$d'" | Out-Null } catch { } }

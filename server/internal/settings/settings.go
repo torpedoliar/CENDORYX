@@ -15,11 +15,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/mail"
+	"net/netip"
+	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
@@ -40,12 +45,24 @@ const (
 	KeyLoginIPBurst       = "security.login_ip_burst"
 	KeyLoginIPPerMinute   = "security.login_ip_per_minute"
 	KeyCustodyRetentionDy = "retention.custody_days"
+	// Network (pilot plan Task 3).
+	KeyDashboardURL         = "network.dashboard_url"
+	KeyDashboardInternalURL = "network.dashboard_internal_url"
+	KeyAgentHost            = "network.agent_host"
+	KeyAgentExtraHosts      = "network.agent_extra_hosts"
+	KeyTrustedProxies       = "network.trusted_proxies"
+	KeyEnrollPerToken       = "enrollment.per_token_per_minute"
+	KeyEnrollGlobal         = "enrollment.global_per_minute"
 )
+
+// DefaultAgentPort is the device listener port when the agent host names none.
+const DefaultAgentPort = "8443"
 
 var secretKeys = map[string]bool{KeySMTPPassword: true, KeyTelegramBotToken: true}
 
 var stringKeys = map[string]bool{KeySMTPAddr: true, KeySMTPFrom: true, KeySMTPUser: true,
-	KeyAlertEmailTo: true, KeyAlertTelegramChat: true}
+	KeyAlertEmailTo: true, KeyAlertTelegramChat: true,
+	KeyDashboardURL: true, KeyDashboardInternalURL: true, KeyAgentHost: true, KeyAgentExtraHosts: true, KeyTrustedProxies: true}
 
 // ErrNoMasterKey means a secret was written but this installation has no master key to
 // seal it with (dev without CENDORYX_MASTER_KEY; installers always write one).
@@ -70,14 +87,121 @@ type Snapshot struct {
 	LoginLockSeconds, LoginLockMaxSeconds      int
 	LoginIPBurst, LoginIPPerMinute             int
 	CustodyRetentionDays                       int
+	// Network (Task 3). DashboardURL/DashboardInternalURL are how admins reach the
+	// dashboard (through the proxy, and directly on the LAN); AgentHost is host[:port] the
+	// devices dial (the proxy's stream port); AgentExtraHosts are more names for the leaf;
+	// TrustedProxies are comma-separated IPs/CIDRs whose X-Forwarded-For is believed.
+	DashboardURL, DashboardInternalURL string
+	AgentHost, AgentExtraHosts         string
+	TrustedProxies                     string
+	EnrollPerTokenPerMinute            int
+	EnrollGlobalPerMinute              int
 }
 
-// Defaults are the built-in values (ADR 0020 throttling, ADR 0010 retention).
+// Defaults are the built-in values (ADR 0020 throttling, ADR 0010 retention). Enrollment is
+// limited per token and globally, never per address: a whole site enrolls through one NAT
+// and every device reaches the listener through the proxy's single address.
 func Defaults() Snapshot {
 	return Snapshot{
 		SessionHours: 8, LoginMaxAttempts: 5, LoginLockSeconds: 60, LoginLockMaxSeconds: 900,
 		LoginIPBurst: 10, LoginIPPerMinute: 20, CustodyRetentionDays: 1825,
+		EnrollPerTokenPerMinute: 300, EnrollGlobalPerMinute: 1200,
 	}
+}
+
+// withDefaults fills zero numbers from Defaults, so a base built before a key existed
+// still validates.
+func withDefaults(s Snapshot) Snapshot {
+	d := Defaults()
+	for _, p := range []struct{ v, d *int }{
+		{&s.SessionHours, &d.SessionHours}, {&s.LoginMaxAttempts, &d.LoginMaxAttempts},
+		{&s.LoginLockSeconds, &d.LoginLockSeconds}, {&s.LoginLockMaxSeconds, &d.LoginLockMaxSeconds},
+		{&s.LoginIPBurst, &d.LoginIPBurst}, {&s.LoginIPPerMinute, &d.LoginIPPerMinute},
+		{&s.CustodyRetentionDays, &d.CustodyRetentionDays},
+		{&s.EnrollPerTokenPerMinute, &d.EnrollPerTokenPerMinute}, {&s.EnrollGlobalPerMinute, &d.EnrollGlobalPerMinute},
+	} {
+		if *p.v == 0 {
+			*p.v = *p.d
+		}
+	}
+	return s
+}
+
+// AgentPublicURL is the device listener URL written into enrollment tokens, or "" when
+// no agent host is set.
+func (s Snapshot) AgentPublicURL() string {
+	if s.AgentHost == "" {
+		return ""
+	}
+	host, port := splitAgentHost(s.AgentHost)
+	return "https://" + net.JoinHostPort(host, port)
+}
+
+// AgentLeafHosts are the names the listener certificate must carry.
+func (s Snapshot) AgentLeafHosts() []string {
+	var out []string
+	if s.AgentHost != "" {
+		h, _ := splitAgentHost(s.AgentHost)
+		out = append(out, h)
+	}
+	for _, h := range splitList(s.AgentExtraHosts) {
+		out = append(out, h)
+	}
+	for _, u := range []string{s.DashboardURL, s.DashboardInternalURL} {
+		if p, err := url.Parse(u); err == nil && p.Hostname() != "" {
+			out = append(out, p.Hostname())
+		}
+	}
+	return out
+}
+
+// TrustedProxyPrefixes parses TrustedProxies (validated on write).
+func (s Snapshot) TrustedProxyPrefixes() []netip.Prefix {
+	var out []netip.Prefix
+	for _, v := range splitList(s.TrustedProxies) {
+		if p, ok := parseProxy(v); ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// DashboardHTTPS reports whether admins reach the dashboard over https, so the session
+// cookie must be Secure.
+func (s Snapshot) DashboardHTTPS() bool { return strings.HasPrefix(s.DashboardURL, "https://") }
+
+func splitAgentHost(v string) (string, string) {
+	if h, p, err := net.SplitHostPort(v); err == nil {
+		return h, p
+	}
+	return strings.Trim(v, "[]"), DefaultAgentPort
+}
+
+func splitList(v string) []string {
+	var out []string
+	for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == ';' }) {
+		if f = strings.TrimSpace(f); f != "" {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func parseProxy(v string) (netip.Prefix, bool) {
+	if p, err := netip.ParsePrefix(v); err == nil {
+		return p.Masked(), true
+	}
+	if a, err := netip.ParseAddr(v); err == nil {
+		a = a.Unmap()
+		return netip.PrefixFrom(a, a.BitLen()), true
+	}
+	return netip.Prefix{}, false
+}
+
+func validBaseURL(v string) bool {
+	u, err := url.Parse(v)
+	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && pki.ValidHost(u.Hostname()) &&
+		(u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.User == nil
 }
 
 // EmailReady reports whether the SMTP transport can send.
@@ -113,6 +237,8 @@ func (s Snapshot) Validate() error {
 		{"login ip burst", s.LoginIPBurst, 1, 10000},
 		{"login ip per minute", s.LoginIPPerMinute, 1, 100000},
 		{"custody retention days", s.CustodyRetentionDays, 30, 36500},
+		{"enrollments per token per minute", s.EnrollPerTokenPerMinute, 1, 100000},
+		{"enrollments per minute", s.EnrollGlobalPerMinute, 10, 1000000},
 	} {
 		if v.val < v.min || v.val > v.max {
 			return invalid("%s must be %d..%d", v.name, v.min, v.max)
@@ -120,6 +246,34 @@ func (s Snapshot) Validate() error {
 	}
 	if s.LoginLockMaxSeconds < s.LoginLockSeconds {
 		return invalid("login lock max seconds must be at least login lock seconds")
+	}
+	if s.EnrollGlobalPerMinute < s.EnrollPerTokenPerMinute {
+		return invalid("enrollments per minute must be at least the per-token limit")
+	}
+	for _, u := range []struct{ name, v string }{{"dashboard url", s.DashboardURL}, {"internal dashboard url", s.DashboardInternalURL}} {
+		if u.v != "" && !validBaseURL(u.v) {
+			return invalid("%s must be http(s)://host[:port] without a path", u.name)
+		}
+	}
+	if s.AgentHost != "" {
+		h, p := splitAgentHost(s.AgentHost)
+		if n, err := strconv.Atoi(p); err != nil || n < 1 || n > 65535 || !pki.ValidHost(h) {
+			return invalid("agent host must be host or host:port")
+		}
+	}
+	for _, h := range splitList(s.AgentExtraHosts) {
+		if !pki.ValidHost(h) {
+			return invalid("%q is not a hostname or IP address", h)
+		}
+	}
+	proxies := splitList(s.TrustedProxies)
+	if len(proxies) > 32 {
+		return invalid("at most 32 trusted proxies")
+	}
+	for _, v := range proxies {
+		if _, ok := parseProxy(v); !ok {
+			return invalid("%q is not an IP address or CIDR", v)
+		}
 	}
 	return nil
 }
@@ -134,6 +288,11 @@ type Patch struct {
 	LoginLockSeconds, LoginLockMaxSeconds      *int
 	LoginIPBurst, LoginIPPerMinute             *int
 	CustodyRetentionDays                       *int
+	DashboardURL, DashboardInternalURL         *string
+	AgentHost, AgentExtraHosts                 *string
+	TrustedProxies                             *string
+	EnrollPerTokenPerMinute                    *int
+	EnrollGlobalPerMinute                      *int
 }
 
 // Public is what the dashboard may see: every value except secrets, which are reduced to
@@ -154,6 +313,14 @@ type Public struct {
 	LoginIPPerMinute     int    `json:"login_ip_per_minute"`
 	CustodyRetentionDays int    `json:"custody_retention_days"`
 	SecretsWritable      bool   `json:"secrets_writable"`
+	// Network (Task 3).
+	DashboardURL            string `json:"dashboard_url"`
+	DashboardInternalURL    string `json:"dashboard_internal_url"`
+	AgentHost               string `json:"agent_host"`
+	AgentExtraHosts         string `json:"agent_extra_hosts"`
+	TrustedProxies          string `json:"trusted_proxies"`
+	EnrollPerTokenPerMinute int    `json:"enroll_per_token_per_minute"`
+	EnrollGlobalPerMinute   int    `json:"enroll_global_per_minute"`
 }
 
 // Backend is the storage the service needs (store.PG implements it).
@@ -177,6 +344,7 @@ type Service struct {
 // New builds a service. base is what applies for keys the database does not hold (the
 // built-in defaults overlaid with any environment values). box may be nil (no master key).
 func New(backend Backend, box *secretbox.Box, base Snapshot) *Service {
+	base = withDefaults(base)
 	return &Service{backend: backend, box: box, base: base, cur: base, now: time.Now}
 }
 
@@ -196,6 +364,9 @@ func (s *Service) Public() Public {
 		SessionHours: c.SessionHours, LoginMaxAttempts: c.LoginMaxAttempts, LoginLockSeconds: c.LoginLockSeconds,
 		LoginLockMaxSeconds: c.LoginLockMaxSeconds, LoginIPBurst: c.LoginIPBurst, LoginIPPerMinute: c.LoginIPPerMinute,
 		CustodyRetentionDays: c.CustodyRetentionDays, SecretsWritable: s.box != nil,
+		DashboardURL: c.DashboardURL, DashboardInternalURL: c.DashboardInternalURL, AgentHost: c.AgentHost,
+		AgentExtraHosts: c.AgentExtraHosts, TrustedProxies: c.TrustedProxies,
+		EnrollPerTokenPerMinute: c.EnrollPerTokenPerMinute, EnrollGlobalPerMinute: c.EnrollGlobalPerMinute,
 	}
 }
 
@@ -312,6 +483,9 @@ func (s *Service) Apply(ctx context.Context, p Patch, updatedBy string, audit st
 		{KeySMTPUser, p.SMTPUser, &next.SMTPUser}, {KeySMTPPassword, p.SMTPPassword, &next.SMTPPassword},
 		{KeyTelegramBotToken, p.TelegramBotToken, &next.TelegramBotToken},
 		{KeyAlertEmailTo, p.AlertEmailTo, &next.AlertEmailTo}, {KeyAlertTelegramChat, p.AlertTelegramChatID, &next.AlertTelegramChatID},
+		{KeyDashboardURL, p.DashboardURL, &next.DashboardURL}, {KeyDashboardInternalURL, p.DashboardInternalURL, &next.DashboardInternalURL},
+		{KeyAgentHost, p.AgentHost, &next.AgentHost}, {KeyAgentExtraHosts, p.AgentExtraHosts, &next.AgentExtraHosts},
+		{KeyTrustedProxies, p.TrustedProxies, &next.TrustedProxies},
 	} {
 		if err := putStr(f.key, f.v, f.dst); err != nil {
 			return Snapshot{}, err
@@ -324,6 +498,8 @@ func (s *Service) Apply(ctx context.Context, p Patch, updatedBy string, audit st
 	putInt(KeyLoginIPBurst, p.LoginIPBurst, &next.LoginIPBurst)
 	putInt(KeyLoginIPPerMinute, p.LoginIPPerMinute, &next.LoginIPPerMinute)
 	putInt(KeyCustodyRetentionDy, p.CustodyRetentionDays, &next.CustodyRetentionDays)
+	putInt(KeyEnrollPerToken, p.EnrollPerTokenPerMinute, &next.EnrollPerTokenPerMinute)
+	putInt(KeyEnrollGlobal, p.EnrollGlobalPerMinute, &next.EnrollGlobalPerMinute)
 	if err := next.Validate(); err != nil {
 		return Snapshot{}, err
 	}
@@ -372,6 +548,7 @@ func (s *Service) Seed(ctx context.Context, env Snapshot) (skipped []string, err
 		{KeySMTPUser, env.SMTPUser, def.SMTPUser}, {KeySMTPPassword, env.SMTPPassword, ""},
 		{KeyTelegramBotToken, env.TelegramBotToken, ""}, {KeyAlertEmailTo, env.AlertEmailTo, ""},
 		{KeyAlertTelegramChat, env.AlertTelegramChatID, ""},
+		{KeyAgentHost, env.AgentHost, ""}, {KeyTrustedProxies, env.TrustedProxies, ""},
 	} {
 		if err := str(f[0], f[1], f[2]); err != nil {
 			return nil, err
@@ -436,6 +613,16 @@ func setString(dst *Snapshot, key, v string) error {
 		dst.AlertEmailTo = v
 	case KeyAlertTelegramChat:
 		dst.AlertTelegramChatID = v
+	case KeyDashboardURL:
+		dst.DashboardURL = v
+	case KeyDashboardInternalURL:
+		dst.DashboardInternalURL = v
+	case KeyAgentHost:
+		dst.AgentHost = v
+	case KeyAgentExtraHosts:
+		dst.AgentExtraHosts = v
+	case KeyTrustedProxies:
+		dst.TrustedProxies = v
 	default:
 		// A key a newer version wrote: ignored, so a rollback to this binary keeps working
 		// (expand/contract).
@@ -459,6 +646,10 @@ func intField(dst *Snapshot, key string) *int {
 		return &dst.LoginIPPerMinute
 	case KeyCustodyRetentionDy:
 		return &dst.CustodyRetentionDays
+	case KeyEnrollPerToken:
+		return &dst.EnrollPerTokenPerMinute
+	case KeyEnrollGlobal:
+		return &dst.EnrollGlobalPerMinute
 	}
 	return nil
 }

@@ -488,3 +488,33 @@ func TestMasterKeyParsing(t *testing.T) {
 		t.Fatal("a short master key was accepted")
 	}
 }
+
+// A data dir without certificate files turns the managed PKI on (Task 3): it needs the
+// master key, opens the agent listener on :8443 by default and requires mTLS unless "0".
+func TestDataDirTurnsOnTheManagedPKI(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_DATA_DIR", t.TempDir())
+	if _, err := Load(); err == nil {
+		t.Fatal("a data dir without a master key was accepted")
+	}
+	t.Setenv("CENDORYX_MASTER_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	got, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.ManagedPKI || got.AgentListenAddr != ":8443" || !got.AgentRequireMTLS {
+		t.Fatalf("managed=%v agent=%q mtls=%v", got.ManagedPKI, got.AgentListenAddr, got.AgentRequireMTLS)
+	}
+	t.Setenv("CENDORYX_AGENT_REQUIRE_MTLS", "0")
+	t.Setenv("CENDORYX_AGENT_LISTEN_ADDR", "127.0.0.1:18783")
+	got, err = Load()
+	if err != nil || got.AgentRequireMTLS || got.AgentListenAddr != "127.0.0.1:18783" {
+		t.Fatalf("overrides: mtls=%v agent=%q err=%v", got.AgentRequireMTLS, got.AgentListenAddr, err)
+	}
+	// Certificate files keep the file mode (dev material still works).
+	t.Setenv("CENDORYX_TLS_CERT", "cert.pem")
+	t.Setenv("CENDORYX_TLS_KEY", "key.pem")
+	if got, err := Load(); err != nil || got.ManagedPKI {
+		t.Fatalf("files mode: managed=%v err=%v", got.ManagedPKI, err)
+	}
+}

@@ -1848,7 +1848,41 @@ export const id: Shape<typeof en> = {
   "instance": {
     "title": "Pengaturan instalasi",
     "hint": "Berlaku untuk seluruh server Cendoryx ini, langsung dan tanpa restart. Hanya instance admin yang melihat kartu ini.",
-    "tab": { "notify": "Email & Telegram", "security": "Keamanan", "retention": "Retensi" },
+    "tab": { "notify": "Email & Telegram", "security": "Keamanan", "network": "Jaringan", "retention": "Retensi" },
+    "networkTitle": "Alamat dan reverse proxy",
+    "cert": {
+      "title": "Sertifikat",
+      "managed": "Dibuat dan diperbarui otomatis oleh server ini; tidak ada yang perlu diunggah.",
+      "files": "Dimuat dari file sertifikat.",
+      "download": "Unduh CA",
+      "agentUrl": "URL perangkat di QR baru",
+      "pins": "Pin di QR baru",
+      "leafHosts": "Nama di sertifikat listener",
+      "expiry": "Berlaku sampai",
+      "expiryValue": "listener {{leaf}} (diperbarui otomatis) · CA server {{ca}} · CA perangkat {{device}}",
+      "listeners": "Listener di server ini"
+    },
+    "guide": {
+      "title": "Panduan reverse proxy",
+      "serverIp": "<IP server Cendoryx>",
+      "proxyIp": "<IP proxy>",
+      "zoraxy": {
+        "1": "HTTP Proxy → Create proxy rule: matching domain {{dashHost}}, target {{upstream}}:{{dashPort}}, target is TLS mati. Nyalakan WebSocket dan \"Refresh timeout on activity\".",
+        "2": "TLS / SSL certificates: ambil sertifikat untuk {{dashHost}} lewat ACME, agar admin membuka https://{{dashHost}}.",
+        "3": "Stream Proxy → Add: listening port {{agentPort}}, proxy target {{upstream}}:{{agentListenPort}}, TCP nyala, UDP mati, timeout minimal 600 detik. Jangan putus TLS di sini: server sendiri yang memeriksa sertifikat perangkat.",
+        "4": "DNS: arahkan {{agentHost}} dan {{dashHost}} ke server Zoraxy.",
+        "5": "Di server Cendoryx, izinkan port {{agentListenPort}} hanya dari {{proxyIp}} (Windows Firewall atau ufw).",
+        "6": "Di sini, isi {{proxyIp}} di \"Proxy tepercaya\" agar batas sign-in melihat alamat klien yang sebenarnya."
+      },
+      "npm": {
+        "1": "Hosts → Proxy Hosts → Add: domain {{dashHost}}, scheme http, forward {{upstream}} port {{dashPort}}, Websockets Support nyala. Tab SSL: request a new certificate, Force SSL. Advanced: proxy_read_timeout 600s;",
+        "2": "Streams → Add Stream: incoming port {{agentPort}}, forward {{upstream}} port {{agentListenPort}}, TCP nyala. Tanpa sertifikat SSL di stream.",
+        "3": "DNS: arahkan {{agentHost}} dan {{dashHost}} ke server NPM.",
+        "4": "Di server Cendoryx, izinkan port {{agentListenPort}} hanya dari {{proxyIp}}.",
+        "5": "Di sini, isi {{proxyIp}} di \"Proxy tepercaya\"."
+      },
+      "note": "Perangkat mem-pin CA server, bukan proxy: port agent harus diteruskan sebagai TCP mentah."
+    },
     "loading": "Memuat pengaturan instalasi…",
     "loadError": "Pengaturan instalasi tidak bisa dimuat.",
     "saveError": "Pengaturan gagal disimpan.",
@@ -1884,7 +1918,14 @@ export const id: Shape<typeof en> = {
       "login_lock_max_seconds": "Kunci terlama (detik)",
       "login_ip_burst": "Percobaan login per klien sekaligus",
       "login_ip_per_minute": "Percobaan login per klien per menit",
-      "custody_retention_days": "Riwayat custody disimpan (hari)"
+      "custody_retention_days": "Riwayat custody disimpan (hari)",
+      "dashboard_url": "URL dashboard (lewat proxy)",
+      "dashboard_internal_url": "URL dashboard di LAN (opsional)",
+      "agent_host": "Alamat perangkat (host atau host:port)",
+      "agent_extra_hosts": "Nama tambahan untuk sertifikat perangkat",
+      "trusted_proxies": "Proxy tepercaya (IP atau CIDR)",
+      "enroll_per_token_per_minute": "Enrollment per token per menit",
+      "enroll_global_per_minute": "Enrollment per menit (semua token)"
     },
     "fieldHint": {
       "session_hours": "{{min}}–{{max}}. Berlaku untuk login berikutnya.",
@@ -1893,7 +1934,14 @@ export const id: Shape<typeof en> = {
       "login_lock_max_seconds": "{{min}}–{{max}}; minimal sama dengan kunci pertama.",
       "login_ip_burst": "{{min}}–{{max}}.",
       "login_ip_per_minute": "{{min}}–{{max}}.",
-      "custody_retention_days": "{{min}}–{{max}}. Default 1825 (5 tahun)."
+      "custody_retention_days": "{{min}}–{{max}}. Default 1825 (5 tahun).",
+      "dashboard_url": "Dengan https, cookie sesi selalu Secure.",
+      "dashboard_internal_url": "Juga dipakai sebagai alamat upstream di panduan.",
+      "agent_host": "Port stream proxy seperti yang dihubungi perangkat; port 8443 bila kosong. QR baru memakainya.",
+      "agent_extra_hosts": "Dipisah koma, misalnya nama LAN yang dipakai perangkat langsung.",
+      "trusted_proxies": "Dipisah koma. Hanya alamat ini yang boleh mengisi X-Forwarded-For.",
+      "enroll_per_token_per_minute": "{{min}}–{{max}}. Membatasi satu token, bukan satu alamat.",
+      "enroll_global_per_minute": "{{min}}–{{max}}. Plafon untuk seluruh server."
     }
   },
   "live": {

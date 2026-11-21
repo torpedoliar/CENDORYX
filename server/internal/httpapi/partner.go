@@ -82,11 +82,11 @@ func bearerKey(r *http.Request) string {
 // Guessing a 256-bit key is already infeasible; this is the same brake the enrollment
 // endpoint uses, so a flood of rejects costs the attacker and not the partner.
 func rateLimitPartner(opts Options, next http.Handler) http.Handler {
-	if opts.EnrollLimiter == nil {
+	if opts.PartnerLimiter == nil {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ok, retry := opts.EnrollLimiter.Take(clientKey(r, opts)); !ok {
+		if ok, retry := opts.PartnerLimiter.Take(clientKey(r, opts)); !ok {
 			writeTooManyRequests(w, retry)
 			return
 		}

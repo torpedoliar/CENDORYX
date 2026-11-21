@@ -118,12 +118,8 @@ type enrollResponse struct {
 // detail stays in the server log.
 func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 	client := clientKey(r, opts)
-	if opts.EnrollLimiter != nil {
-		if ok, retry := opts.EnrollLimiter.Take(client); !ok {
-			w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())))
-			writeJSON(w, http.StatusTooManyRequests, statusResponse{Status: "rate_limited", Reason: "too many enrollment attempts", RetryAfterSeconds: int(retry.Seconds())})
-			return
-		}
+	if !enrollAllowed(w, r, opts, "enroll") {
+		return
 	}
 	raw := bearerToken(r)
 	if raw == "" {
@@ -260,6 +256,35 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 	writeJSON(w, http.StatusCreated, resp)
 }
 
+// enrollAllowed charges the global ceiling, then the bucket of this token (Task 3). The
+// token hash is the key, not the address: through a stream proxy every device arrives from
+// the proxy's address, and a site enrolls through one NAT. A guesser minting a new token
+// per attempt is stopped by the ceiling (and a 256-bit token is not guessable anyway).
+// begin and enroll have separate buckets so one enrollment costs one unit of each.
+func enrollAllowed(w http.ResponseWriter, r *http.Request, opts Options, step string) bool {
+	refuse := func(retry time.Duration) bool {
+		secs := secondsFor(retry)
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		writeJSON(w, http.StatusTooManyRequests, statusResponse{Status: "rate_limited", Reason: "too many enrollment attempts", RetryAfterSeconds: secs})
+		return false
+	}
+	if opts.EnrollCeiling != nil {
+		if ok, retry := opts.EnrollCeiling.Take(step); !ok {
+			return refuse(retry)
+		}
+	}
+	if opts.EnrollLimiter != nil {
+		key := step + ":" + hex.EncodeToString(store.HashEnrollmentToken(bearerToken(r)))
+		if ok, retry := opts.EnrollLimiter.Take(key); !ok {
+			if opts.EnrollCeiling != nil {
+				opts.EnrollCeiling.Refund(step)
+			}
+			return refuse(retry)
+		}
+	}
+	return true
+}
+
 // denyEnrollment keeps the response identical whatever the reason, and logs the real one.
 func denyEnrollment(w http.ResponseWriter, opts Options, reason, client string) {
 	slog.Info("enrollment refused", "reason", reason, "client", client)
@@ -281,12 +306,8 @@ type beginEnrollResponse struct {
 // rate-limited like enrollment and answers every token problem with the generic refusal.
 func handleAgentEnrollBegin(w http.ResponseWriter, r *http.Request, opts Options) {
 	client := clientKey(r, opts)
-	if opts.EnrollLimiter != nil {
-		if ok, retry := opts.EnrollLimiter.Take(client); !ok {
-			w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())))
-			writeJSON(w, http.StatusTooManyRequests, statusResponse{Status: "rate_limited", Reason: "too many enrollment attempts", RetryAfterSeconds: int(retry.Seconds())})
-			return
-		}
+	if !enrollAllowed(w, r, opts, "begin") {
+		return
 	}
 	raw := bearerToken(r)
 	if raw == "" {
