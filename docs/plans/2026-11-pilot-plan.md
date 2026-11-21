@@ -168,13 +168,27 @@ flowchart LR
   - Kata sandi Wi-Fi disimpan tersegel untuk lembar QR cetak di Task 20; QR hanya bisa ditampilkan saat token diterbitkan.
   - Bukti QR diterima setup wizard di perangkat yang baru di-reset tetap di Task 24.
 
-### Task 5: File bootstrap + wizard setup pertama — `[ ]`
+### Task 5: File bootstrap + wizard setup pertama — `[x]`
 - **Tujuan:** instalasi baru sampai login pertama tanpa CLI.
 - **Arahan:** binary bisa start dari file bootstrap (flag atau data dir default), env tetap untuk dev; tanpa admin, semua rute kecuali `/setup` dan aset statis menjawab "setup required"; kode setup sekali pakai (dicetak installer dan log, di-hash di DB); langkah wizard: organisasi (partner + tenant implisit), site pertama + zona waktu, admin pertama (instance_admin, 2FA opsional), URL dashboard + hostname agent (Task 3), SMTP opsional; placeholder `instance_id` untuk Task 10; `/setup` tertutup permanen setelah selesai.
 - **Tes:** kode salah ditolak; tidak bisa dijalankan dua kali; e2e dari DB kosong sampai token enrollment.
 - **Demo:** DB kosong → wizard → login → token terbit.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi (2026-11-22, commit `bac440c`):**
+  - `go vet ./...` dan `go test ./...` di `server` lulus semua (16 paket, dengan Postgres tes). Tes baru:
+    - `internal/store` `TestSetupFromAnEmptyDatabase`: membuat database kosong sendiri (semua migrasi + `app-role.sql`), lalu sebagai role runtime: setup pending; kode baru menggantikan kode lama; kode salah ditolak tanpa membuat tenant; kode benar membuat partner, tenant, site (Asia/Jakarta), grup + policy, owner dengan `instance_admin`, 4 baris audit `setup`, dan `instance.id`; setelahnya setup tidak pending, jalan kedua `ErrSetupComplete`, kode baru ditolak; role runtime tetap tidak bisa INSERT partner (`permission denied`).
+    - `internal/httpapi` `setup_test.go`: selama pending semua `/v1/*` dan `/agent/*` → 503 `setup_required`, `/v1/setup` dan `/healthz` lolos; kode salah 403; kode diketik longgar (huruf kecil, spasi) diterima; isian buruk (kata sandi pendek, zona salah, email, URL, mode grup, kode TOTP salah, field tak dikenal) → 400 sebelum store dipanggil; kode benar → 201, email dinormalisasi, hash argon2id, rahasia TOTP diteruskan, URL dashboard dan alamat perangkat tersimpan dengan audit di tenant baru; jalan kedua 410; `/v1/auth/me` lalu 401 (login biasa); origin asing ditolak.
+    - `internal/config` `TestBootstrapFile`: file bootstrap mengisi konfigurasi (PKI terkelola, alamat, URL DB), variabel lingkungan menang, kunci non-`CENDORYX_` ditolak, file eksplisit yang hilang ditolak.
+  - Migrasi 0043 dan `app-role.sql` diterapkan ke DB dev dan tes; DB dev yang sudah punya admin otomatis `completed` (`/v1/setup` → `required:false`).
+  - Web: `tsc -b`; paritas i18n 1811 key; `pnpm build`, `pnpm build:file`, `e2e-demo-gate` lulus; mockup diperbarui.
+  - E2E Chrome `web/dev/e2e-setup.cjs` 17/17 dari database kosong (`server/dev/fresh-db.ps1`), server dijalankan **hanya dari file bootstrap** (`cendoryx.exe -config …\cendoryx.conf`, tanpa variabel lingkungan): file `setup-code.txt` berisi kode; API digerbang (503); dashboard membuka wizard; kode salah ditolak; organisasi, site, grup, owner dengan 2FA (kode TOTP dihitung terpisah di skrip), URL dashboard dan alamat perangkat; setup selesai; `required:false`; jalan kedua 410; `setup-code.txt` terhapus; login dengan kata sandi + kode authenticator; token terbit di halaman Enrollment dengan alamat perangkat dari wizard dan pin PKI terkelola; admin baru owner dan instance admin.
+  - Regresi web live (`e2e-instance-settings`, `e2e-live-admin`, `e2e-instance-network`): 0 gagal. Harness TC22 lewat stream proxy: **28/28** (gerbang membungkus rute agent).
+- **Catatan/penyimpangan:**
+  - Pintu untuk role runtime adalah fungsi `SECURITY DEFINER` `cendoryx_complete_setup()`, bukan grant baru (ADR 0058). Partner dan tenant mendapat policy INSERT yang hanya terbuka di dalam transaksi fungsi itu (`app.setup_mode`).
+  - Kode setup diperbarui setiap kali server start selama setup belum selesai; installer (Task 7/8) mencetak isi `setup-code.txt`.
+  - Grup pertama memakai mode `dedicated`; mode lain diatur di Task 6 (CRUD grup).
+  - Setelah wizard, admin login sendiri (tidak ada sesi otomatis) agar 2FA langsung teruji.
+  - ADR 0058 dipakai untuk setup; ADR lisensi v2 (Task 11) bergeser ke 0059.
+  - `instance.id` hanya placeholder; identitas instalasi yang sesungguhnya di Task 10.
 
 ### Task 6: Manajemen organisasi dan admin di UI — `[ ]`
 - **Tujuan:** CLI bootstrap hanya untuk pemulihan darurat.
@@ -218,7 +232,7 @@ flowchart LR
 
 ### Task 11: Lisensi v2 — `[ ]`
 - **Tujuan:** lisensi terverifikasi offline, tidak bisa dipindah antar instalasi, tetap sah saat Server Lisensi diganti.
-- **Arahan:** kunci publik otoritas ditanam saat build (daftar, rotasi); `CENDORYX_LICENSE_PUBLIC_KEY` jadi override dev; payload v2 menambah `format_version`, `instance_key_fingerprint`, `key_id`; verifikasi mencocokkan `instance_id` dan fingerprint; tabel `instance_license` (satu baris), migrasi baris per tenant; seat dihitung seluruh instalasi; enforcement (`checkSeat`, `editionGate`, write block) membaca lisensi instalasi; v1 diterima selama transisi; ADR 0058.
+- **Arahan:** kunci publik otoritas ditanam saat build (daftar, rotasi); `CENDORYX_LICENSE_PUBLIC_KEY` jadi override dev; payload v2 menambah `format_version`, `instance_key_fingerprint`, `key_id`; verifikasi mencocokkan `instance_id` dan fingerprint; tabel `instance_license` (satu baris), migrasi baris per tenant; seat dihitung seluruh instalasi; enforcement (`checkSeat`, `editionGate`, write block) membaca lisensi instalasi; v1 diterima selama transisi; ADR 0059.
 - **Tes:** lisensi untuk `instance_id`/fingerprint lain ditolak; key_id tak dikenal ditolak; v1 tetap jalan; seat seluruh instalasi; tes lisensi lama tetap hijau.
 - **Demo:** lisensi instalasi lain ditolak, yang benar diterima.
 - **Bukti verifikasi:** —
