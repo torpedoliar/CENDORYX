@@ -202,6 +202,35 @@ func TestEmailTimesOutOnASilentRelay(t *testing.T) {
 	}
 }
 
+// The live sender reads its configuration per message: switching the relay applies to the
+// very next delivery, with no new sender and no restart (pilot plan Task 1).
+func TestLiveSenderUsesTheCurrentRelayForEachMessage(t *testing.T) {
+	addrA, gotA, stopA := fakeSMTP(t)
+	defer stopA()
+	addrB, gotB, stopB := fakeSMTP(t)
+	defer stopB()
+	cfg := Transports{SMTPAddr: addrA, SMTPFrom: "cdx@example.test"}
+	sender := Live(func() Transports { return cfg })
+	msg := Message{Channel: "email", Destination: "oncall@example.test", Subject: "s", Body: "b"}
+	if err := sender.Send(context.Background(), msg); err != nil {
+		t.Fatalf("send via A: %v", err)
+	}
+	if from := <-gotA; !strings.Contains(from, "cdx@example.test") {
+		t.Fatalf("relay A got %q", from)
+	}
+	cfg.SMTPAddr = addrB
+	if err := sender.Send(context.Background(), msg); err != nil {
+		t.Fatalf("send via B: %v", err)
+	}
+	if from := <-gotB; !strings.Contains(from, "cdx@example.test") {
+		t.Fatalf("relay B got %q", from)
+	}
+	cfg = Transports{}
+	if err := sender.Send(context.Background(), msg); err == nil {
+		t.Fatal("an unconfigured channel must fail the row")
+	}
+}
+
 type fakeSender struct{ got []Message }
 
 func (f *fakeSender) Send(_ context.Context, m Message) error {

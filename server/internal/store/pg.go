@@ -23,9 +23,6 @@ type PG struct {
 	// their channel. Guarded because SetAlertDelivery may run after Open.
 	deliveryMu sync.RWMutex
 	delivery   AlertDelivery
-	// CustodyRetentionDays (T14, ADR 0010): the custody-history sweep window, set by the
-	// server from config. Zero keeps the sweep a no-op for direct/direct test uses.
-	CustodyRetentionDays int
 }
 
 const (

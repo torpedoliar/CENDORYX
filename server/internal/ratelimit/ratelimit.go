@@ -88,6 +88,26 @@ func (l *Limiter) Clear(key string) {
 	delete(l.buckets, key)
 }
 
+// Reconfigure changes burst and refill rate in place (settings edited in the dashboard).
+// Existing buckets keep their tokens, capped at the new burst.
+func (l *Limiter) Reconfigure(burst int, perMinute float64) {
+	if burst < 1 {
+		burst = 1
+	}
+	if perMinute < 1 {
+		perMinute = 1
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.capacity = float64(burst)
+	l.perSecond = perMinute / 60
+	for _, b := range l.buckets {
+		if b.tokens > l.capacity {
+			b.tokens = l.capacity
+		}
+	}
+}
+
 // Keys reports how many clients are tracked; used by tests and diagnostics.
 func (l *Limiter) Keys() int {
 	l.mu.Lock()

@@ -160,3 +160,21 @@ func TestConcurrentKeysStayBounded(t *testing.T) {
 		t.Fatalf("keys = %d, want at most 32", l.Keys())
 	}
 }
+
+// A burst lowered in the dashboard applies to clients already being tracked.
+func TestReconfigureAppliesToExistingBuckets(t *testing.T) {
+	l, _ := newTestLimiter(10, 60)
+	if ok, _ := l.Take("client"); !ok {
+		t.Fatal("first attempt denied")
+	}
+	l.Reconfigure(2, 60)
+	allowed := 0
+	for i := 0; i < 10; i++ {
+		if ok, _ := l.Take("client"); ok {
+			allowed++
+		}
+	}
+	if allowed != 2 {
+		t.Fatalf("after lowering the burst to 2, %d attempts passed", allowed)
+	}
+}

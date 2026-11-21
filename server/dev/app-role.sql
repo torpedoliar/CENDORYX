@@ -90,6 +90,9 @@ GRANT UPDATE (applied_policy_version, policy_apply_state, policy_apply_detail) O
 GRANT USAGE ON SEQUENCE public.command_signal_seq TO cendoryx_app;
 GRANT SELECT, INSERT ON public.device_event TO cendoryx_app;
 GRANT UPDATE (event_seq) ON public.device TO cendoryx_app;
+-- Instance settings (migration 0040, pilot plan Task 1): the API reads and writes the
+-- installation's own configuration. No DELETE: a cleared setting is an explicit empty value.
+GRANT SELECT, INSERT, UPDATE ON public.instance_settings TO cendoryx_app;
 -- Device retirement (migration 0038): an admin retires a device, and a retired handset that
 -- enrolls again is reactivated into the new token's group. Still no DELETE on device.
 -- The site never changes: shift_session history is keyed by (site, device).

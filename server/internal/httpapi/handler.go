@@ -19,6 +19,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
+	"github.com/cendoryx/cendoryx/server/internal/settings"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
@@ -29,6 +30,32 @@ const (
 	DemoModeValue   = "demo-unauthenticated"
 	SessionCookie   = "cendoryx_session"
 )
+
+// LiveAuthSettings is the part of the instance settings sign-in reads per request.
+type LiveAuthSettings interface {
+	SessionTTL() time.Duration
+	LoginPolicy() auth.LoginPolicy
+}
+
+// sessionTTL and loginPolicy prefer the live settings; an unusable live value falls back
+// to the static option so a bad row can never disable throttling.
+func (o Options) sessionTTL() time.Duration {
+	if o.Live != nil {
+		if d := o.Live.SessionTTL(); d > 0 {
+			return d
+		}
+	}
+	return o.SessionTTL
+}
+
+func (o Options) loginPolicy() auth.LoginPolicy {
+	if o.Live != nil {
+		if p := o.Live.LoginPolicy(); p.Valid() {
+			return p
+		}
+	}
+	return o.LoginPolicy
+}
 
 // Options wires the API. When Auth is set, product endpoints require a session and
 // ignore every client-supplied tenant. Devices alone keeps the unauthenticated demo
@@ -46,6 +73,11 @@ type Options struct {
 	// LoginLimiter bounds failures per client. Nil disables that layer, which is
 	// only appropriate for tests.
 	LoginLimiter *ratelimit.Limiter
+	// Live, when set, supplies the session length and sign-in policy from the dashboard
+	// settings (pilot plan Task 1) for every request, overriding SessionTTL/LoginPolicy.
+	Live LiveAuthSettings
+	// InstanceSettings is the live settings service; the settings API (Task 2) edits it.
+	InstanceSettings *settings.Service
 	// EnrollLimiter bounds enrollment attempts per client. The agent holds a one-time token,
 	// so this is the only brake on guessing one. Nil disables the layer (tests only).
 	EnrollLimiter *ratelimit.Limiter

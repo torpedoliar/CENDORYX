@@ -141,7 +141,7 @@ func (a *loginAttempt) run(ctx context.Context, req loginRequest) {
 		a.serverError("creating a session token failed", err)
 		return
 	}
-	expires := a.now.Add(a.opts.SessionTTL)
+	expires := a.now.Add(a.opts.sessionTTL())
 	if err := a.opts.Auth.CreateSession(ctx, admin.TenantID, admin.ID, hash, expires); err != nil {
 		a.serverError("creating a session failed", err)
 		return
@@ -172,7 +172,7 @@ func (a *loginAttempt) run(ctx context.Context, req loginRequest) {
 	http.SetCookie(a.w, &http.Cookie{
 		Name: SessionCookie, Value: token, Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		Secure: secureCookie(a.r, a.opts), Expires: expires, MaxAge: int(a.opts.SessionTTL.Seconds()),
+		Secure: secureCookie(a.r, a.opts), Expires: expires, MaxAge: int(a.opts.sessionTTL().Seconds()),
 	})
 	writeJSON(a.w, http.StatusOK, loginResponse{
 		Admin:     adminDTO{ID: admin.ID, Email: admin.Email, DisplayName: admin.DisplayName, Role: admin.Role, TenantID: admin.TenantID},
@@ -198,14 +198,14 @@ func (a *loginAttempt) reject(ctx context.Context) {
 	body := statusResponse{Status: "unauthenticated", Reason: "invalid credentials or code"}
 	// The store returns the exact count after applying the window, so the schedule
 	// is computed here, once, from a number this attempt cannot have guessed.
-	state, err := a.opts.Auth.RecordLoginFailure(ctx, a.key, a.now, a.opts.LoginPolicy.Window)
+	state, err := a.opts.Auth.RecordLoginFailure(ctx, a.key, a.now, a.opts.loginPolicy().Window)
 	if err != nil {
 		// The attempt is already refused; losing the counter must not change that.
 		slog.Error("recording a failed sign-in failed", "error", err)
 		writeJSON(a.w, http.StatusUnauthorized, body)
 		return
 	}
-	if lockFor := a.opts.LoginPolicy.Lockout(state.Failures); lockFor > 0 {
+	if lockFor := a.opts.loginPolicy().Lockout(state.Failures); lockFor > 0 {
 		if err := a.opts.Auth.LockLogin(ctx, a.key, a.now.Add(lockFor)); err != nil {
 			slog.Error("locking an address after repeated failures failed", "error", err)
 		} else {

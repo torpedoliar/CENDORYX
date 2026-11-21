@@ -475,3 +475,16 @@ func TestAgentAPKProvisioningConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestMasterKeyParsing(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_MASTER_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	got, err := Load()
+	if err != nil || len(got.MasterKey) != 32 {
+		t.Fatalf("master key = %d bytes, %v", len(got.MasterKey), err)
+	}
+	t.Setenv("CENDORYX_MASTER_KEY", "short")
+	if _, err := Load(); err == nil {
+		t.Fatal("a short master key was accepted")
+	}
+}

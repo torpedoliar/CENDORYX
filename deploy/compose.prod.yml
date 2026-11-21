@@ -80,6 +80,9 @@ services:
       CENDORYX_ALLOWED_ORIGINS: ${CENDORYX_ALLOWED_ORIGINS:-}
       CENDORYX_TRUST_PROXY: ${CENDORYX_TRUST_PROXY:-0}
       CENDORYX_SESSION_HOURS: ${CENDORYX_SESSION_HOURS:-8}
+      # Seals secrets saved in the dashboard settings (SMTP password, bot token). Without it
+      # those secrets cannot be stored. The native installers generate it automatically.
+      CENDORYX_MASTER_KEY: ${CENDORYX_MASTER_KEY:-}
       # The dashboard listener is plain HTTP behind the TLS proxy, so the request alone cannot
       # prove HTTPS: production forces the Secure flag on the session cookie.
       CENDORYX_COOKIE_SECURE: ${CENDORYX_COOKIE_SECURE:-1}

@@ -40,7 +40,9 @@ func TestLicenseAndSettingsAreTenantIsolated(t *testing.T) {
 		if _, err := pMig.pool.Exec(ctx, `INSERT INTO tenant_settings (tenant_id, offline_threshold_minutes, updated_by, updated_at) VALUES ($1::uuid, 60, 'rls-test', now())`, tenantA); err != nil {
 			t.Fatalf("seed settings: %v", err)
 		}
-		defer func() { _, _ = pMig.pool.Exec(context.Background(), "DELETE FROM tenant_settings WHERE tenant_id = $1::uuid", tenantA) }()
+		defer func() {
+			_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM tenant_settings WHERE tenant_id = $1::uuid", tenantA)
+		}()
 	}
 
 	count := func(table, tenant string) int {

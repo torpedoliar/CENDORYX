@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 )
 
 // Config contains process-level settings. No tenant identity is ever inferred from a
@@ -109,6 +110,11 @@ type Config struct {
 	// kept. Default 5 years. Audit events are intentionally not swept here: they are
 	// append-only (ADR 0025) and their 7-year window is a purge decision for the owner.
 	CustodyRetentionDays int
+
+	// MasterKey seals secrets stored in instance_settings (pilot plan Task 1). The installer
+	// writes it into the bootstrap file; CENDORYX_MASTER_KEY is the dev/CI path. Nil: secrets
+	// cannot be stored in the dashboard and environment secrets keep applying.
+	MasterKey []byte
 
 	// Central phone-home (T11): the distribution server registers with the authority and
 	// phones telemetry in. Empty URL disables it entirely (default, dev-safe).
@@ -303,6 +309,13 @@ func Load() (Config, error) {
 			return Config{}, errors.New("CENDORYX_RETENTION_CUSTODY_DAYS must be an integer >= 30")
 		}
 		c.CustodyRetentionDays = n
+	}
+	if v := strings.TrimSpace(os.Getenv("CENDORYX_MASTER_KEY")); v != "" {
+		key, err := secretbox.ParseKey(v)
+		if err != nil {
+			return Config{}, errors.New("CENDORYX_MASTER_KEY must be base64 of 32 bytes")
+		}
+		c.MasterKey = key
 	}
 	c.LicensePublicKey = strings.TrimSpace(os.Getenv("CENDORYX_LICENSE_PUBLIC_KEY"))
 	if c.LicensePublicKey != "" {

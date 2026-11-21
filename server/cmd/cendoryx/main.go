@@ -25,6 +25,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/notify"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
+	"github.com/cendoryx/cendoryx/server/internal/settings"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
@@ -210,8 +211,22 @@ func main() {
 			defer opts.Signals.Close()
 			// Expiry is derived state, not an admin decision: an in-process sweeper keeps
 			// the command status honest without an external scheduler (ADR 0036).
-			reader.CustodyRetentionDays = cfg.CustodyRetentionDays
 			go reader.RunExpirySweeper(store.ExpirySweepInterval)
+			// Instance settings (pilot plan Task 1): SMTP/Telegram, session length, sign-in
+			// throttling and retention are edited in the dashboard and applied without a
+			// restart. The environment only seeds the table on first start.
+			live, err := startSettings(ctx, reader, cfg)
+			if err != nil {
+				slog.Error("instance settings unavailable", "error", err)
+				os.Exit(2)
+			}
+			opts.InstanceSettings = live
+			opts.Live = liveAuth{live}
+			live.OnChange(func(s settings.Snapshot) {
+				opts.LoginLimiter.Reconfigure(s.LoginIPBurst, float64(s.LoginIPPerMinute))
+				reader.SetAlertDelivery(store.AlertDelivery{EmailTo: s.AlertEmailTo, TelegramChat: s.AlertTelegramChatID,
+					EmailTransport: s.EmailReady(), TelegramTransport: s.TelegramReady()})
+			})
 			// Central phone-home (T11): report this installation to the owner's authority.
 			// Disabled unless both URL and the registration key are configured; a failure
 			// is logged and the loop backs off — telemetry never takes the server down.
@@ -224,43 +239,26 @@ func main() {
 				}
 				return central.Facts{SeatsUsed: devices, DeviceCount: devices, AgentVersion: central.AgentVersionLabel, LicenseState: state}
 			}, time.Hour)
-			// Alert delivery (ADR 0010): Email and/or Telegram, each only when configured.
-			// Alerts enqueue inside their event transaction; this worker owns the network.
-			// The worker runs whenever a transport exists, not only when a deployment-wide
-			// recipient is set: a tenant may set its own recipients in Settings (T13), and
-			// those rows must have something to drain them.
-			emailTransport, telegramTransport := cfg.SMTPAddr != "", cfg.TelegramBotToken != ""
-			reader.SetAlertDelivery(store.AlertDelivery{EmailTo: cfg.AlertEmailTo, TelegramChat: cfg.AlertTelegramChatID,
-				EmailTransport: emailTransport, TelegramTransport: telegramTransport})
-			if (cfg.AlertEmailTo != "" && !emailTransport) || (cfg.AlertTelegramChatID != "" && !telegramTransport) {
-				slog.Warn("an alert recipient is configured without its transport; that channel stays off",
-					"email_without_smtp", cfg.AlertEmailTo != "" && !emailTransport,
-					"telegram_without_bot_token", cfg.AlertTelegramChatID != "" && !telegramTransport)
-			}
-			if emailTransport || telegramTransport {
-				senders := map[string]notify.Sender{}
-				if emailTransport {
-					senders["email"] = notify.Email{Addr: cfg.SMTPAddr, From: cfg.SMTPFrom, User: cfg.SMTPUser, Pass: cfg.SMTPPass}
-				}
-				if telegramTransport {
-					senders["telegram"] = notify.Telegram{Token: cfg.TelegramBotToken}
-				}
-				notifier := notify.NewMulti(senders)
-				notifyCtx, notifyCancel := context.WithCancel(context.Background())
-				defer notifyCancel()
-				go reader.RunNotificationWorker(notifyCtx, store.ExpirySweepInterval, func(ctx context.Context, n store.AlertNotification) error {
-					return notifier.Send(ctx, notify.Message{Channel: n.Channel, Destination: n.Destination, Subject: n.Subject, Body: n.Body})
-				})
-				slog.Info("alert notification worker started", "email", emailTransport, "telegram", telegramTransport,
-					"default_email_to", cfg.AlertEmailTo != "", "default_telegram_chat", cfg.AlertTelegramChatID != "")
-			}
+			// Alert delivery (ADR 0010): the worker always runs and the sender reads the live
+			// transports for every message, so configuring SMTP or a bot token in the
+			// dashboard starts delivery without a restart. Rows are only queued for channels
+			// whose transport is ready (SetAlertDelivery above), so an idle worker is cheap.
+			sender := notify.Live(func() notify.Transports {
+				s := live.Current()
+				return notify.Transports{SMTPAddr: s.SMTPAddr, SMTPFrom: s.SMTPFrom, SMTPUser: s.SMTPUser,
+					SMTPPass: s.SMTPPassword, TelegramBotToken: s.TelegramBotToken}
+			})
+			notifyCtx, notifyCancel := context.WithCancel(context.Background())
+			defer notifyCancel()
+			go reader.RunNotificationWorker(notifyCtx, store.ExpirySweepInterval, func(ctx context.Context, n store.AlertNotification) error {
+				return sender.Send(ctx, notify.Message{Channel: n.Channel, Destination: n.Destination, Subject: n.Subject, Body: n.Body})
+			})
 			slog.Info("authenticated API enabled; writes are audited and every agent endpoint requires a device credential",
-				"session_hours", cfg.SessionTTL.Hours(),
-				"login_max_attempts", cfg.LoginMaxAttempts,
-				"login_lock_seconds", cfg.LoginLockBase.Seconds(),
-				"login_lock_max_seconds", cfg.LoginLockCap.Seconds(),
-				"login_ip_burst", cfg.LoginIPBurst,
-				"login_ip_per_minute", cfg.LoginIPPerMinute)
+				"session_hours", live.Current().SessionHours,
+				"login_max_attempts", live.Current().LoginMaxAttempts,
+				"email_ready", live.Current().EmailReady(),
+				"telegram_ready", live.Current().TelegramReady(),
+				"secrets_writable", live.Public().SecretsWritable)
 			if len(cfg.AllowedOrigins) > 0 {
 				slog.Info("cross-origin dashboard allowed", "origins", strings.Join(cfg.AllowedOrigins, ","))
 			}

@@ -168,6 +168,31 @@ func (t Telegram) Send(ctx context.Context, msg Message) error {
 	return nil
 }
 
+// Transports is the live delivery configuration (pilot plan Task 1: edited in the
+// dashboard, applied without a restart).
+type Transports struct {
+	SMTPAddr, SMTPFrom, SMTPUser, SMTPPass string
+	TelegramBotToken                       string
+}
+
+// Live returns a sender that reads the configuration for every message, so a changed SMTP
+// relay or bot token applies to the very next delivery. A channel whose transport is not
+// configured fails that row (the worker retries it with backoff) instead of vanishing.
+func Live(current func() Transports) Sender { return liveSender{current: current} }
+
+type liveSender struct{ current func() Transports }
+
+func (l liveSender) Send(ctx context.Context, msg Message) error {
+	t := l.current()
+	switch msg.Channel {
+	case "email":
+		return Email{Addr: t.SMTPAddr, From: t.SMTPFrom, User: t.SMTPUser, Pass: t.SMTPPass}.Send(ctx, msg)
+	case "telegram":
+		return Telegram{Token: t.TelegramBotToken}.Send(ctx, msg)
+	}
+	return fmt.Errorf("no sender configured for channel %q", msg.Channel)
+}
+
 // Multi routes a message to the sender for its channel. A channel with no configured
 // sender fails that row instead of silently succeeding.
 type Multi struct {
