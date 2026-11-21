@@ -6,6 +6,7 @@ import { dispatchDeviceCommand, listApkReleases, resolveApiBase, uploadApk, type
 import { DEVICES_COMMAND_ROLES, DEVICES_MANAGE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
+import { newIdempotencyKey } from '../devices/LiveCommandsPanel'
 
 const APK_UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const sizeLabel = (n: number) => (n / 1_000_000).toFixed(1) + ' MB'
@@ -87,7 +88,7 @@ export function LiveAppsPanel() {
     setBusy(true)
     setFailure('')
     try {
-      await dispatchDeviceCommand(base, device, { type: 'install_app', releaseId: release.id }, crypto.randomUUID(), { credentials: 'include' })
+      await dispatchDeviceCommand(base, device, { type: 'install_app', releaseId: release.id }, newIdempotencyKey(), { credentials: 'include' })
       toast({ tone: 'ok', title: t('apps.live.dispatched', { pkg: release.package }) })
     } catch (e) {
       setFailure(e instanceof Error ? e.message : String(e))
@@ -105,7 +106,7 @@ export function LiveAppsPanel() {
     setBusy(true)
     setFailure('')
     try {
-      await dispatchDeviceCommand(base, device, { type: 'uninstall_app', package: release.package }, crypto.randomUUID(), { credentials: 'include' })
+      await dispatchDeviceCommand(base, device, { type: 'uninstall_app', package: release.package }, newIdempotencyKey(), { credentials: 'include' })
       toast({ tone: 'ok', title: t('apps.live.uninstallDispatched', { pkg: release.package }) })
     } catch (e) {
       setFailure(e instanceof Error ? e.message : String(e))

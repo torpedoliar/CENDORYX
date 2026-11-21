@@ -1497,6 +1497,7 @@ export const id: Shape<typeof en> = {
     "liveNotice": "Formulir ini mengirim ke API. Sesi berupa cookie HttpOnly dan percobaan gagal dibatasi.",
     "logoutLive": "Keluar",
     "tenantFromSession": "Tenant dari sesi",
+    "sessionExpired": "Sesi Anda sudah berakhir. Masuk lagi untuk melanjutkan.",
     "role": "Owner · PT Sinar Logam Industri"
   },
   "webFilter": {

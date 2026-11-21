@@ -1494,6 +1494,7 @@ export const en = {
     "liveNotice": "This form posts to the API. The session is an HttpOnly cookie and failed attempts are rate-limited.",
     "logoutLive": "Sign out",
     "tenantFromSession": "Tenant from session",
+    "sessionExpired": "Your session has ended. Sign in again to continue.",
     "role": "Owner · PT Sinar Logam Industri"
   },
   "webFilter": {

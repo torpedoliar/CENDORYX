@@ -1,7 +1,10 @@
 /** Base URL of a running Cendoryx API, or null when the app runs as a standalone demo. */
 export function resolveApiBase(): string | null {
-  const fromQuery = new URLSearchParams(window.location.search).get('api')
   const fromEnv = (import.meta.env.VITE_API_BASE as string | undefined) ?? null
+  // ?api= is a development aid. A production build that names its API (the compose image
+  // sets VITE_API_BASE=.) ignores it: otherwise a link like ?api=https://evil would show
+  // the real sign-in page and post the admin's password to someone else.
+  const fromQuery = fromEnv && !import.meta.env.DEV ? null : new URLSearchParams(window.location.search).get('api')
   const raw = (fromQuery ?? fromEnv ?? "").trim()
   if (!raw) return null
   // "same-origin" (or a bare ".") means the page and the API share one origin — the
@@ -111,7 +114,24 @@ export class ApiError extends Error {
   }
 }
 
+/** Fired when an authenticated call comes back 401: the session ended (expiry, revoke). */
+export const SESSION_EXPIRED_EVENT = "cendoryx:session-expired"
+
 async function readApiError(res: Response): Promise<ApiError> {
+  // A 401 from anything but the sign-in calls means the server-side session is gone.
+  // One app-wide signal sends the admin back to sign-in instead of every panel showing
+  // "HTTP 401" on its own.
+  if (res.status === 401 && typeof window !== "undefined") {
+    let path = ""
+    try { path = new URL(res.url).pathname } catch { /* opaque url */ }
+    if (path && !path.startsWith("/v1/auth/") && !path.startsWith("/v1/agent/")) {
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
+    }
+  }
+  return readApiErrorBody(res)
+}
+
+async function readApiErrorBody(res: Response): Promise<ApiError> {
   let reason = "HTTP " + res.status
   let retryAfterSeconds: number | undefined
   let code: string | undefined

@@ -29,8 +29,11 @@ function toFailure(e: unknown): Failure {
   return { kind: 'other', message: e instanceof Error ? e.message : '' }
 }
 
-/** UUID v4 for the Idempotency-Key. crypto.randomUUID needs a secure context; this page only runs against an http(s) API. */
-function newIdempotencyKey(): string {
+/**
+ * UUID v4 for the Idempotency-Key. crypto.randomUUID needs a secure context (HTTPS or
+ * localhost); getRandomValues works everywhere, so plain-HTTP LAN access still works.
+ */
+export function newIdempotencyKey(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
   const bytes = crypto.getRandomValues(new Uint8Array(16))
   bytes[6] = (bytes[6] & 0x0f) | 0x40

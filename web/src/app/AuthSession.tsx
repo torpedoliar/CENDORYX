@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { probeAuth, resolveApiBase, signIn as apiSignIn, signOut as apiSignOut, type ApiAdmin } from '../lib/api'
+import { SESSION_EXPIRED_EVENT, probeAuth, resolveApiBase, signIn as apiSignIn, signOut as apiSignOut, type ApiAdmin } from '../lib/api'
 import { LoginPage } from '../pages/auth/LoginPage'
 import { LogoMark, MechLabel } from '../components/ui'
 import { useTranslation } from 'react-i18next'
@@ -53,9 +53,22 @@ export function AuthSession({ children }: { children: ReactNode }) {
     return () => { cancelled = true; clearTimeout(timer); controller.abort() }
   }, [base])
 
+  // An authenticated call answered 401: the session expired or was revoked. Drop to the
+  // sign-in page once, with a notice, instead of leaving every panel on "HTTP 401".
+  const [expired, setExpired] = useState(false)
+  useEffect(() => {
+    const onExpired = () => {
+      setState((s) => (s.k === 'signedIn' && s.mode === 'api' ? { k: 'anonymous', mode: 'api' } : s))
+      setExpired(true)
+    }
+    window.addEventListener(SESSION_EXPIRED_EVENT, onExpired)
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, onExpired)
+  }, [])
+
   const signIn = useCallback(async (c: { email: string; password: string; totp?: string }) => {
     if (!base) { setState({ k: 'signedIn', mode: 'demo', admin: null }); return }
     const session = await apiSignIn(base, { email: c.email, password: c.password, totp: c.totp ?? "" })
+    setExpired(false)
     setState({ k: 'signedIn', mode: 'api', admin: session.admin })
   }, [base])
 
@@ -86,8 +99,15 @@ export function AuthSession({ children }: { children: ReactNode }) {
   }), [state, signIn, signOut])
 
   return <Ctx.Provider value={value}>
-    {state.k === 'checking' ? <Checking /> : state.k === 'anonymous' ? <LoginPage /> : children}
+    {state.k === 'checking' ? <Checking /> : state.k === 'anonymous' ? <>{expired && <ExpiredNotice />}<LoginPage /></> : children}
   </Ctx.Provider>
+}
+
+function ExpiredNotice() {
+  const { t } = useTranslation()
+  return <div role="alert" className="fixed inset-x-0 top-0 z-50 bg-safety px-4 py-2 text-center text-[13px] font-semibold text-ink">
+    {t('auth.sessionExpired')}
+  </div>
 }
 
 function Checking() {
