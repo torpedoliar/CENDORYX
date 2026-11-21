@@ -81,6 +81,18 @@ func main() {
 		default:
 			usage()
 		}
+	case "site", "group", "admin":
+		if len(os.Args) < 3 || os.Args[2] != "create" {
+			usage()
+		}
+		switch os.Args[1] {
+		case "site":
+			siteCreate(ctx, db, os.Args[3:])
+		case "group":
+			groupCreate(ctx, db, os.Args[3:])
+		case "admin":
+			adminCreate(ctx, db, os.Args[3:])
+		}
 	case "retention":
 		if len(os.Args) < 3 {
 			usage()
@@ -126,6 +138,11 @@ func usage() {
 		"  cendoryx-admin retention [args...]  (per-category windows, ADR 0010)",
 		"  cendoryx-admin partner create <name>|tenants <uuid>|key <uuid>  (bootstrap, ADR 0023)",
 		"  cendoryx-admin tenant create <partner-uuid> <name>",
+		"  cendoryx-admin site create <tenant-uuid> <name> <IANA time zone, e.g. Asia/Jakarta>",
+		"  cendoryx-admin group create <tenant-uuid> <site-uuid> <name> <dedicated|shared_login|shared_anonymous>",
+		"     (also creates the group's empty policy; edit and publish it in the dashboard)",
+		"  CENDORYX_ADMIN_PASSWORD=... cendoryx-admin admin create <tenant-uuid> <email> <role> <display name>",
+		"     (roles: owner, admin, operator_manager, helpdesk, viewer; 2FA starts off)",
 		"",
 		"Every command except 'list', 'unlock' and 'partner tenants' revokes the admin's live sessions.",
 		"Bootstrap (partner/tenant) needs a role that may write partner/tenant (cendoryx_migrator in",

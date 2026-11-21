@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // Bootstrap is the audited privileged path that creates the first Partner/Tenant of an
@@ -67,6 +70,153 @@ func (p *PG) CreateTenant(ctx context.Context, partnerID, name string, actor Aud
 		return Partner{}, fmt.Errorf("audit tenant create: %w", err)
 	}
 	return Partner{ID: tenantID, Name: name, CreatedAt: now}, nil
+}
+
+// Bootstrapped is one row the bootstrap CLI created.
+type Bootstrapped struct {
+	ID   string
+	Name string
+}
+
+// ErrBootstrapDuplicate means a row with that name (or address) already exists in scope.
+var ErrBootstrapDuplicate = errors.New("already exists")
+
+// AdminRoles are the roles admin_user accepts (migration 0002).
+var AdminRoles = []string{"owner", "admin", "operator_manager", "helpdesk", "viewer"}
+
+// DeviceModes are the custody modes a group accepts (ADR 0009).
+var DeviceModes = []string{"dedicated", "shared_login", "shared_anonymous"}
+
+func contains(list []string, v string) bool {
+	for _, s := range list {
+		if s == v {
+			return true
+		}
+	}
+	return false
+}
+
+func validBootstrapName(name string) error {
+	if n := len(strings.TrimSpace(name)); n == 0 || n > 200 {
+		return fmt.Errorf("name must be 1..200 characters")
+	}
+	return nil
+}
+
+// bootstrapTx runs fn with the tenant context set, so RLS-scoped inserts and the audit row
+// land in that tenant whichever role the CLI connects with. A unique violation reads as
+// ErrBootstrapDuplicate, a foreign-key or check violation as a validation error.
+func (p *PG) bootstrapTx(ctx context.Context, tenantID string, fn func(pgx.Tx) error) error {
+	if !ids.IsUUID(tenantID) {
+		return ErrInvalidTenant
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", ids.Normalize(tenantID)); err != nil {
+		return fmt.Errorf("set tenant context: %w", err)
+	}
+	var exists bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM tenant WHERE id = $1::uuid)", ids.Normalize(tenantID)).Scan(&exists); err != nil {
+		return fmt.Errorf("look up tenant: %w", err)
+	}
+	if !exists {
+		return ErrInvalidTenant
+	}
+	if err := fn(tx); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			switch pgErr.Code {
+			case "23505":
+				return ErrBootstrapDuplicate
+			case "23503":
+				return fmt.Errorf("referenced row does not exist in this tenant (%s)", pgErr.ConstraintName)
+			case "23514":
+				return fmt.Errorf("value rejected by %s", pgErr.ConstraintName)
+			}
+		}
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// CreateSite adds a site (a plant or warehouse) to a tenant. The time zone must be an IANA
+// name: usage reports bucket shifts by the site's local day.
+func (p *PG) CreateSite(ctx context.Context, tenantID, name, timeZone string, actor AuditActor) (Bootstrapped, error) {
+	if err := validBootstrapName(name); err != nil {
+		return Bootstrapped{}, err
+	}
+	if _, err := time.LoadLocation(timeZone); err != nil || timeZone == "" || timeZone == "Local" {
+		return Bootstrapped{}, fmt.Errorf("time zone %q is not an IANA name such as Asia/Jakarta", timeZone)
+	}
+	var out Bootstrapped
+	err := p.bootstrapTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `INSERT INTO site (id, tenant_id, name, time_zone) VALUES (gen_random_uuid(), $1::uuid, $2, $3)
+			RETURNING id::text, name`, ids.Normalize(tenantID), strings.TrimSpace(name), timeZone).Scan(&out.ID, &out.Name); err != nil {
+			return err
+		}
+		return recordAudit(ctx, tx, ids.Normalize(tenantID), nil, actor, "site.create",
+			map[string]string{"site_id": out.ID, "name": out.Name, "time_zone": timeZone})
+	})
+	return out, err
+}
+
+// CreateGroup adds a device group under a site together with its (empty) policy, because
+// the dashboard edits a group's policy but never creates one (one policy per group). The
+// policy starts without versions; the first save in the dashboard creates draft 1.
+func (p *PG) CreateGroup(ctx context.Context, tenantID, siteID, name, deviceMode string, actor AuditActor) (group, policy Bootstrapped, err error) {
+	if err := validBootstrapName(name); err != nil {
+		return Bootstrapped{}, Bootstrapped{}, err
+	}
+	if !contains(DeviceModes, deviceMode) {
+		return Bootstrapped{}, Bootstrapped{}, fmt.Errorf("device mode must be one of %s", strings.Join(DeviceModes, ", "))
+	}
+	if !ids.IsUUID(siteID) {
+		return Bootstrapped{}, Bootstrapped{}, fmt.Errorf("site id must be a UUID")
+	}
+	tn := ids.Normalize(tenantID)
+	err = p.bootstrapTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `INSERT INTO device_group (id, tenant_id, site_id, name, device_mode)
+			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4) RETURNING id::text, name`,
+			tn, ids.Normalize(siteID), strings.TrimSpace(name), deviceMode).Scan(&group.ID, &group.Name); err != nil {
+			return err
+		}
+		policyName := group.Name + " policy"
+		if err := tx.QueryRow(ctx, `INSERT INTO policy (id, tenant_id, group_id, name) VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3)
+			RETURNING id::text, name`, tn, group.ID, policyName).Scan(&policy.ID, &policy.Name); err != nil {
+			return err
+		}
+		return recordAudit(ctx, tx, tn, nil, actor, "group.create", map[string]string{
+			"group_id": group.ID, "site_id": ids.Normalize(siteID), "name": group.Name, "device_mode": deviceMode, "policy_id": policy.ID})
+	})
+	return group, policy, err
+}
+
+// CreateAdmin adds a dashboard administrator. passwordHash comes from auth.HashPassword;
+// two-factor starts off (migration 0035) and is turned on by the admin or `enable-2fa`.
+func (p *PG) CreateAdmin(ctx context.Context, tenantID, email, displayName, role, passwordHash string, actor AuditActor) (Bootstrapped, error) {
+	if !contains(AdminRoles, role) {
+		return Bootstrapped{}, fmt.Errorf("role must be one of %s", strings.Join(AdminRoles, ", "))
+	}
+	if err := validBootstrapName(displayName); err != nil {
+		return Bootstrapped{}, err
+	}
+	if passwordHash == "" {
+		return Bootstrapped{}, errors.New("password hash is required")
+	}
+	tn := ids.Normalize(tenantID)
+	var out Bootstrapped
+	err := p.bootstrapTx(ctx, tenantID, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `INSERT INTO admin_user (id, tenant_id, email, display_name, password_hash, totp_secret, role)
+			VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, NULL, $5) RETURNING id::text, email`,
+			tn, email, strings.TrimSpace(displayName), passwordHash, role).Scan(&out.ID, &out.Name); err != nil {
+			return err
+		}
+		return recordAudit(ctx, tx, tn, nil, actor, "admin.create", map[string]string{"admin_id": out.ID, "email": out.Name, "role": role})
+	})
+	return out, err
 }
 
 // ListTenants returns a partner's tenants, oldest first.
