@@ -44,6 +44,15 @@
    `cendoryx-*-files.tar.gz` berisi `deploy/tls` (kunci CA perangkat dan kunci server yang
    di-pin agent), `.env`, dan volume APK. Arsip ini memuat rahasia dan disimpan seketat kunci CA.
 
+7. **File push mendarat di `Download/Cendoryx/`** (keputusan pemilik produk, 2026-11-21).
+   Folder khusus agent (`Android/data/id.cendoryx.agent/files/pushed`) tidak terbaca aplikasi
+   lain sejak Android 11, padahal file push umumnya config atau daftar untuk aplikasi WMS.
+   Android 10+ menulis lewat MediaStore (tanpa izin); Android 8–9 menulis folder publik dengan
+   `WRITE_EXTERNAL_STORAGE` yang diberikan Device Owner ke dirinya sendiri. Push ulang dengan
+   nama sama menggantikan file lama. Unduhan di-stage di `filesDir`, bukan cache yang bisa
+   dibersihkan sistem di tengah transfer. Aplikasi pembaca tetap butuh akses storage-nya
+   sendiri. Terbukti di TC22 (`server/dev/e2e-push-file.ps1`, 5/5).
+
 ## Konsekuensi
 
 - Perangkat yang offline lebih lama dari masa berlaku sertifikat (30 hari, pemulihan 180 hari
