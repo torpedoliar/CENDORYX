@@ -234,6 +234,18 @@ func New(opts Options) http.Handler {
 		writeJSON(w, http.StatusOK, statusResponse{Status: "ok"})
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		// Ready means the database answers now. A load balancer or monitor must see a lost
+		// database as not ready, instead of a 200 that only proves the wiring.
+		if pinger, ok := opts.Devices.(store.Pinger); ok {
+			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+			err := pinger.Ping(ctx)
+			cancel()
+			if err != nil {
+				slog.Error("readiness: database ping failed", "error", err)
+				writeJSON(w, http.StatusServiceUnavailable, statusResponse{Status: "not_ready", Reason: "database is not answering"})
+				return
+			}
+		}
 		switch {
 		case opts.Auth != nil && opts.Devices != nil:
 			writeJSON(w, http.StatusOK, statusResponse{Status: "ready", Reason: "authenticated API; writes are audited, and health only proves the stores are wired"})

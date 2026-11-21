@@ -226,13 +226,23 @@ func main() {
 			}, time.Hour)
 			// Alert delivery (ADR 0010): Email and/or Telegram, each only when configured.
 			// Alerts enqueue inside their event transaction; this worker owns the network.
-			if cfg.AlertEmailTo != "" || cfg.AlertTelegramChatID != "" {
-				reader.SetAlertDelivery(store.AlertDelivery{EmailTo: cfg.AlertEmailTo, TelegramChat: cfg.AlertTelegramChatID})
+			// The worker runs whenever a transport exists, not only when a deployment-wide
+			// recipient is set: a tenant may set its own recipients in Settings (T13), and
+			// those rows must have something to drain them.
+			emailTransport, telegramTransport := cfg.SMTPAddr != "", cfg.TelegramBotToken != ""
+			reader.SetAlertDelivery(store.AlertDelivery{EmailTo: cfg.AlertEmailTo, TelegramChat: cfg.AlertTelegramChatID,
+				EmailTransport: emailTransport, TelegramTransport: telegramTransport})
+			if (cfg.AlertEmailTo != "" && !emailTransport) || (cfg.AlertTelegramChatID != "" && !telegramTransport) {
+				slog.Warn("an alert recipient is configured without its transport; that channel stays off",
+					"email_without_smtp", cfg.AlertEmailTo != "" && !emailTransport,
+					"telegram_without_bot_token", cfg.AlertTelegramChatID != "" && !telegramTransport)
+			}
+			if emailTransport || telegramTransport {
 				senders := map[string]notify.Sender{}
-				if cfg.AlertEmailTo != "" {
+				if emailTransport {
 					senders["email"] = notify.Email{Addr: cfg.SMTPAddr, From: cfg.SMTPFrom, User: cfg.SMTPUser, Pass: cfg.SMTPPass}
 				}
-				if cfg.AlertTelegramChatID != "" {
+				if telegramTransport {
 					senders["telegram"] = notify.Telegram{Token: cfg.TelegramBotToken}
 				}
 				notifier := notify.NewMulti(senders)
@@ -241,7 +251,8 @@ func main() {
 				go reader.RunNotificationWorker(notifyCtx, store.ExpirySweepInterval, func(ctx context.Context, n store.AlertNotification) error {
 					return notifier.Send(ctx, notify.Message{Channel: n.Channel, Destination: n.Destination, Subject: n.Subject, Body: n.Body})
 				})
-				slog.Info("alert notifications enabled", "email", cfg.AlertEmailTo != "", "telegram", cfg.AlertTelegramChatID != "")
+				slog.Info("alert notification worker started", "email", emailTransport, "telegram", telegramTransport,
+					"default_email_to", cfg.AlertEmailTo != "", "default_telegram_chat", cfg.AlertTelegramChatID != "")
 			}
 			slog.Info("authenticated API enabled; writes are audited and every agent endpoint requires a device credential",
 				"session_hours", cfg.SessionTTL.Hours(),

@@ -154,7 +154,7 @@ func TestTenantSettings(t *testing.T) {
 			tenant, group, batterySerial, "set:"+batterySerial, site); err != nil {
 			t.Fatalf("seed battery device: %v", err)
 		}
-		pApp.SetAlertDelivery(AlertDelivery{EmailTo: "fallback@example.test", TelegramChat: "fallback-chat"})
+		pApp.SetAlertDelivery(AlertDelivery{EmailTo: "fallback@example.test", TelegramChat: "fallback-chat", EmailTransport: true, TelegramTransport: true})
 		defer pApp.SetAlertDelivery(AlertDelivery{})
 		if _, err := pApp.DeriveConditionAlerts(ctx, tenant, time.Now().UTC()); err != nil {
 			t.Fatalf("derive: %v", err)

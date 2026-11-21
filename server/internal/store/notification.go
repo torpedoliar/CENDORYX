@@ -18,7 +18,12 @@ import (
 const (
 	// NotificationMaxAttempts bounds the retries of one notification before it is marked
 	// failed (the alert itself stays visible in the dashboard either way).
-	NotificationMaxAttempts = 5
+	NotificationMaxAttempts = 8
+	// notificationRetryBase doubles per failed attempt up to notificationRetryCap, so the 8
+	// attempts span about two hours (1+2+4+8+16+32+60 min): a mail-server or Telegram outage
+	// of that length still delivers, instead of burning every attempt within minutes.
+	notificationRetryBase = time.Minute
+	notificationRetryCap  = time.Hour
 	// notificationLease is how long a claim protects a row from a second claim. A worker
 	// that dies mid-send leaves the row reclaimable after the lease.
 	notificationLease = 5 * time.Minute
@@ -32,6 +37,12 @@ const (
 type AlertDelivery struct {
 	EmailTo      string
 	TelegramChat string
+	// EmailTransport/TelegramTransport say whether the deployment can actually send on that
+	// channel (SMTP server / bot token configured). A tenant recipient set in the dashboard
+	// is only queued when its channel has a transport; otherwise the row would sit in the
+	// queue with nothing to drain it.
+	EmailTransport    bool
+	TelegramTransport bool
 }
 
 // AlertNotification is one queued delivery.
@@ -80,12 +91,12 @@ func (p *PG) enqueueAlertNotifications(ctx context.Context, tx pgx.Tx, tenantID,
 		}
 		return nil
 	}
-	if d.EmailTo != "" {
+	if d.EmailTo != "" && d.EmailTransport {
 		if err := insert("email", d.EmailTo); err != nil {
 			return err
 		}
 	}
-	if d.TelegramChat != "" {
+	if d.TelegramChat != "" && d.TelegramTransport {
 		if err := insert("telegram", d.TelegramChat); err != nil {
 			return err
 		}
@@ -109,7 +120,7 @@ func (p *PG) ClaimAlertNotifications(ctx context.Context, tenantID string, now t
 			   SET status = 'sending', attempts = attempts + 1, locked_until = $1::timestamptz + make_interval(secs => $2)
 			 WHERE id IN (
 			   SELECT id FROM alert_notification
-			    WHERE status = 'queued'
+			    WHERE (status = 'queued' AND (locked_until IS NULL OR locked_until <= $1::timestamptz))
 			       OR (status = 'sending' AND locked_until IS NOT NULL AND locked_until < $1::timestamptz)
 			    ORDER BY created_at
 			    LIMIT $3
@@ -143,11 +154,16 @@ func (p *PG) FinishAlertNotification(ctx context.Context, tenantID, id string, s
 			   SET status = CASE WHEN $3 THEN 'sent'
 			                     WHEN attempts >= $4 THEN 'failed'
 			                     ELSE 'queued' END,
-			       locked_until = NULL,
+			       -- A queued retry waits out its backoff in locked_until (the claim skips it):
+			       -- base * 2^(attempts-1), capped.
+			       locked_until = CASE WHEN $3 OR attempts >= $4 THEN NULL
+			                           ELSE $6::timestamptz + make_interval(secs => LEAST($8::float8, $7::float8 * power(2, GREATEST(attempts - 1, 0))))
+			                      END,
 			       last_error = CASE WHEN $3 THEN NULL ELSE NULLIF($5, '') END,
 			       sent_at = CASE WHEN $3 THEN $6::timestamptz ELSE NULL END
 			 WHERE id = $1::uuid AND tenant_id = $2::uuid`,
-			ids.Normalize(id), ids.Normalize(tenantID), sent, NotificationMaxAttempts, lastError, now.UTC())
+			ids.Normalize(id), ids.Normalize(tenantID), sent, NotificationMaxAttempts, lastError, now.UTC(),
+			notificationRetryBase.Seconds(), notificationRetryCap.Seconds())
 		return err
 	})
 }

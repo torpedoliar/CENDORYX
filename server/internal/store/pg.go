@@ -47,6 +47,17 @@ func Open(ctx context.Context, databaseURL string) (*PG, error) {
 
 func (p *PG) Close() { p.pool.Close() }
 
+// Ping proves the database answers a query right now (readiness, not just wiring).
+func (p *PG) Ping(ctx context.Context) error {
+	var one int
+	return p.pool.QueryRow(ctx, "SELECT 1").Scan(&one)
+}
+
+// Pinger is the optional readiness probe a store may offer to /readyz.
+type Pinger interface {
+	Ping(ctx context.Context) error
+}
+
 func encodeToken(offset int) string {
 	return base64.RawURLEncoding.EncodeToString([]byte("o:" + strconv.Itoa(offset)))
 }

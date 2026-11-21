@@ -67,16 +67,18 @@ func TestAlertNotificationLifecycle(t *testing.T) {
 			Payload: json.RawMessage(payload), OccurredAt: at}
 	}
 	// One refused login with both channels configured: an alert plus two notifications.
-	pApp.SetAlertDelivery(AlertDelivery{EmailTo: "ops@example.test", TelegramChat: "-1001"})
+	pApp.SetAlertDelivery(AlertDelivery{EmailTo: "ops@example.test", TelegramChat: "-1001", EmailTransport: true, TelegramTransport: true})
 	results, _, err := pApp.UploadEvents(ctx, tenantA, deviceID, []AgentEvent{
 		ev(1, "aaaaaaaa-1111-4111-8111-111111111111", `{"operator":"NOBODY-1"}`, now),
 	}, now)
 	if err != nil || results[0].Disposition != EventRejected {
 		t.Fatalf("refused login: %+v err=%v", results, err)
 	}
+	// clock is the worker's "now": retries wait out a backoff, so the test walks time forward.
+	clock := time.Now().UTC()
 	rows := func() []AlertNotification {
 		t.Helper()
-		claimed, err := pApp.ClaimAlertNotifications(ctx, tenantA, time.Now().UTC(), 10)
+		claimed, err := pApp.ClaimAlertNotifications(ctx, tenantA, clock, 10)
 		if err != nil {
 			t.Fatalf("claim: %v", err)
 		}
@@ -108,8 +110,20 @@ func TestAlertNotificationLifecycle(t *testing.T) {
 	if err := pApp.FinishAlertNotification(ctx, tenantA, byChannel["email"].ID, true, "", time.Now().UTC()); err != nil {
 		t.Fatalf("finish sent: %v", err)
 	}
-	if err := pApp.FinishAlertNotification(ctx, tenantA, byChannel["telegram"].ID, false, "HTTP 500", time.Now().UTC()); err != nil {
+	if err := pApp.FinishAlertNotification(ctx, tenantA, byChannel["telegram"].ID, false, "HTTP 500", clock); err != nil {
 		t.Fatalf("finish retry: %v", err)
+	}
+	// The failed row backs off: not claimable now, claimable once the first delay (1 min)
+	// has passed.
+	if early := rows(); len(early) != 0 {
+		t.Fatalf("a failed row was retried before its backoff: %+v", early)
+	}
+	var waitUntil time.Time
+	if err := pMig.pool.QueryRow(bg, `SELECT locked_until FROM alert_notification WHERE id = $1::uuid`, byChannel["telegram"].ID).Scan(&waitUntil); err != nil {
+		t.Fatalf("read backoff: %v", err)
+	}
+	if d := waitUntil.Sub(clock); d < 59*time.Second || d > 61*time.Second {
+		t.Fatalf("first backoff = %v, want 1m", d)
 	}
 	var status string
 	var sentAt *time.Time
@@ -121,14 +135,26 @@ func TestAlertNotificationLifecycle(t *testing.T) {
 	}
 
 	// Retry until the attempt cap: each claim + failure walks attempts to 5, then failed.
+	var span time.Duration
 	for i := 0; i < NotificationMaxAttempts-1; i++ {
+		// Jump past whatever backoff the last failure set (it doubles, capped at 1h).
+		var next time.Time
+		if err := pMig.pool.QueryRow(bg, `SELECT locked_until FROM alert_notification WHERE id = $1::uuid`, byChannel["telegram"].ID).Scan(&next); err != nil {
+			t.Fatalf("read backoff %d: %v", i, err)
+		}
+		span += next.Sub(clock)
+		clock = next.Add(time.Second)
 		retry := rows()
 		if len(retry) != 1 || retry[0].Channel != "telegram" {
 			t.Fatalf("retry claim %d = %+v", i, retry)
 		}
-		if err := pApp.FinishAlertNotification(ctx, tenantA, retry[0].ID, false, "HTTP 500", time.Now().UTC()); err != nil {
+		if err := pApp.FinishAlertNotification(ctx, tenantA, retry[0].ID, false, "HTTP 500", clock); err != nil {
 			t.Fatalf("retry finish: %v", err)
 		}
+	}
+	// 1+2+4+8+16+32+60 minutes: an outage of about two hours still gets a delivery attempt.
+	if span < 2*time.Hour || span > 2*time.Hour+5*time.Minute {
+		t.Fatalf("retries spanned %v, want about 2h3m", span)
 	}
 	if err := pMig.pool.QueryRow(bg, `SELECT status FROM alert_notification WHERE id = $1::uuid`, byChannel["telegram"].ID).Scan(&status); err != nil {
 		t.Fatalf("read failed row: %v", err)

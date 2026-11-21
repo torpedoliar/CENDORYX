@@ -232,6 +232,31 @@ func TestReadyReflectsStorePresence(t *testing.T) {
 	}
 }
 
+type pingingReader struct {
+	fakeReader
+	err error
+}
+
+func (p *pingingReader) Ping(context.Context) error { return p.err }
+
+// /readyz pings the database: a lost database is 503, so a monitor or load balancer sees it.
+func TestReadyPingsTheDatabase(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{{nil, http.StatusOK}, {errors.New("connection refused"), http.StatusServiceUnavailable}} {
+		h := New(Options{Devices: &pingingReader{err: tc.err}, TenantID: "t"})
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest("GET", "/readyz", nil))
+		if rr.Code != tc.want {
+			t.Fatalf("ping err=%v: status=%d body=%s, want %d", tc.err, rr.Code, rr.Body.String(), tc.want)
+		}
+		if tc.err != nil && strings.Contains(rr.Body.String(), "connection refused") {
+			t.Fatalf("readiness leaked the database error: %s", rr.Body.String())
+		}
+	}
+}
+
 type fakeAuth struct {
 	admin          store.Admin
 	adminErr       error
