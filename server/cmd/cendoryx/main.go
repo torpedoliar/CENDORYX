@@ -65,10 +65,14 @@ func main() {
 		LoginLimiter: ratelimit.New(cfg.LoginIPBurst, cfg.LoginIPPerMinute),
 		// Enrollment is unauthenticated by design. A token is 256 bits, so this brake only
 		// stops noise and casual guessing, not a determined attacker.
-		EnrollLimiter:    ratelimit.New(10, 6),
-		TrustProxy:       cfg.TrustProxy,
-		AllowedOrigins:   cfg.AllowedOrigins,
-		RequireAgentCert: cfg.AgentRequireMTLS,
+		EnrollLimiter:     ratelimit.New(10, 6),
+		TrustProxy:        cfg.TrustProxy,
+		TrustProxyHops:    cfg.TrustProxyHops,
+		ForceSecureCookie: cfg.CookieSecure,
+		AgentPublicURL:    cfg.AgentPublicURL,
+		AgentSPKIPins:     cfg.AgentSPKIPins,
+		AllowedOrigins:    cfg.AllowedOrigins,
+		RequireAgentCert:  cfg.AgentRequireMTLS,
 	}
 	// The Device Issuing CA signs mTLS client certificates when an enrollment carries a CSR
 	// (ADR 0032 §3); it is optional until the agent can present one.
@@ -248,7 +252,7 @@ func main() {
 				slog.Info("cross-origin dashboard allowed", "origins", strings.Join(cfg.AllowedOrigins, ","))
 			}
 			if cfg.TrustProxy {
-				slog.Warn("X-Forwarded-For is trusted for sign-in throttling; enable it only behind a proxy that overwrites the header")
+				slog.Info("X-Forwarded-For is trusted for client throttling", "proxies", cfg.TrustProxyHops)
 			}
 		} else {
 			slog.Warn("DEMO READ API ENABLED: unauthenticated, loopback-only, single tenant", "tenant", cfg.DemoTenantID)

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"crypto/tls"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -26,9 +27,10 @@ func TestClientKeyOnlyTrustsParseableForwardedAddresses(t *testing.T) {
 	trusted := Options{TrustProxy: true}
 	for _, tc := range []struct{ name, xff, remote, want string }{
 		{"forwarded ipv4", "203.0.113.9", "10.0.0.1:5000", "203.0.113.9"},
-		{"forwarded ipv4 padded", " 203.0.113.9 , 10.0.0.1", "10.0.0.1:5000", "203.0.113.9"},
+		// One trusted proxy appends the real peer last; the client-written prefix is ignored.
+		{"spoofed prefix is ignored", " 6.6.6.6 , 203.0.113.9", "10.0.0.1:5000", "203.0.113.9"},
 		{"junk falls back to the peer", "not-an-ip", "10.0.0.1:5000", "10.0.0.1"},
-		{"empty first entry falls back", ", 203.0.113.9", "10.0.0.1:5000", "10.0.0.1"},
+		{"empty last entry falls back", "203.0.113.9, ", "10.0.0.1:5000", "10.0.0.1"},
 		{"missing header falls back", "", "10.0.0.1:5000", "10.0.0.1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -48,6 +50,21 @@ func TestClientKeyOnlyTrustsParseableForwardedAddresses(t *testing.T) {
 	big := clientKey(clientRequest(strings.Repeat("A", 4096), "10.0.0.1:1"), trusted)
 	if big != "10.0.0.1" {
 		t.Fatalf("oversized junk became the key: %d bytes", len(big))
+	}
+
+	// Two proxies (host TLS proxy + bundled nginx): the client is second from the right, and
+	// a client rotating its own prefix still lands on one key.
+	two := Options{TrustProxy: true, TrustProxyHops: 2}
+	a := clientKey(clientRequest("1.1.1.1, 203.0.113.9, 172.18.0.1", "172.18.0.5:1"), two)
+	b := clientKey(clientRequest("9.9.9.9, 203.0.113.9, 172.18.0.1", "172.18.0.5:1"), two)
+	if a != "203.0.113.9" || a != b {
+		t.Fatalf("two-hop client = %q / %q, want 203.0.113.9 for both", a, b)
+	}
+	// The device listener terminates TLS itself: no proxy, so the header is never trusted.
+	tlsReq := clientRequest("203.0.113.9", "10.0.0.1:1")
+	tlsReq.TLS = &tls.ConnectionState{}
+	if got := clientKey(tlsReq, trusted); got != "10.0.0.1" {
+		t.Fatalf("forwarded header trusted on a TLS listener: %q", got)
 	}
 
 	if got := clientKey(clientRequest("203.0.113.9", "10.0.0.1:1"), Options{}); got != "10.0.0.1" {

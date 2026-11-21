@@ -413,3 +413,39 @@ func TestAgentListenerRequiresTLS(t *testing.T) {
 		t.Fatalf("err = %v, want a same-address error", err)
 	}
 }
+
+func TestTrustProxyHopsAndAgentPublicURL(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_TRUST_PROXY", "2")
+	got, err := Load()
+	if err != nil || !got.TrustProxy || got.TrustProxyHops != 2 {
+		t.Fatalf("hops = %+v, %v", got.TrustProxyHops, err)
+	}
+	t.Setenv("CENDORYX_TRUST_PROXY", "yes")
+	if _, err := Load(); err == nil {
+		t.Fatal("non-numeric TRUST_PROXY accepted")
+	}
+	t.Setenv("CENDORYX_TRUST_PROXY", "")
+	pin := "9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70="
+	t.Setenv("CENDORYX_AGENT_PUBLIC_URL", "https://mdm.example:8443/")
+	t.Setenv("CENDORYX_AGENT_SPKI_PINS", pin)
+	got, err = Load()
+	if err != nil || got.AgentPublicURL != "https://mdm.example:8443" || len(got.AgentSPKIPins) != 1 {
+		t.Fatalf("agent url = %q pins=%v, %v", got.AgentPublicURL, got.AgentSPKIPins, err)
+	}
+	for _, bad := range []string{"http://mdm.example:8443", "https://mdm.example/v1", "mdm.example"} {
+		t.Setenv("CENDORYX_AGENT_PUBLIC_URL", bad)
+		if _, err := Load(); err == nil {
+			t.Errorf("agent public url %q accepted", bad)
+		}
+	}
+	t.Setenv("CENDORYX_AGENT_PUBLIC_URL", "https://mdm.example:8443")
+	t.Setenv("CENDORYX_AGENT_SPKI_PINS", "")
+	if _, err := Load(); err == nil {
+		t.Fatal("public URL without pins accepted")
+	}
+	t.Setenv("CENDORYX_AGENT_SPKI_PINS", "AAAA")
+	if _, err := Load(); err == nil {
+		t.Fatal("malformed pin accepted")
+	}
+}

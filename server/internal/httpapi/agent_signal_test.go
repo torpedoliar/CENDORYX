@@ -126,6 +126,43 @@ func TestAgentSignalHoldsUntilTheHubWakes(t *testing.T) {
 	}
 }
 
+// A real server's WriteTimeout (10 s in production) must not cut a longer hold: the reply
+// would be dropped and the agent would see EOF instead of its cursor.
+func TestAgentSignalHoldOutlivesTheServerWriteTimeout(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("database URL not set")
+	}
+	ag := &signalFake{}
+	hub := store.NewSignalHub(context.Background(), url)
+	defer hub.Close()
+	select {
+	case <-hub.Ready():
+	case <-time.After(5 * time.Second):
+		t.Skip("listen did not come up in time")
+	}
+	srv := httptest.NewUnstartedServer(New(Options{Enrollment: &fakeDevice{}, Agent: ag, Now: time.Now, Signals: hub}))
+	srv.Config.WriteTimeout = time.Second
+	srv.Start()
+	defer srv.Close()
+	req, _ := http.NewRequest(http.MethodPost, srv.URL+"/v1/agent/signal", strings.NewReader(`{"cursor":"","hold_seconds":3}`))
+	req.Header.Set("Authorization", "Bearer raw-token")
+	req.Header.Set("Content-Type", "application/json")
+	start := time.Now()
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("held request failed after %s: %v (write deadline not extended)", time.Since(start).Round(time.Millisecond), err)
+	}
+	defer resp.Body.Close()
+	var out signalResponse
+	if resp.StatusCode != http.StatusOK || json.NewDecoder(resp.Body).Decode(&out) != nil || out.Cursor == "" {
+		t.Fatalf("status=%d cursor=%q", resp.StatusCode, out.Cursor)
+	}
+	if out.HoldSeconds != 3 || time.Since(start) < 2500*time.Millisecond {
+		t.Fatalf("hold=%d after %s, want the full 3 s hold", out.HoldSeconds, time.Since(start))
+	}
+}
+
 func TestAgentSignalHoldElapsesWithNoReasons(t *testing.T) {
 	ag := &signalFake{}
 	// A nil hub never holds: the handler must fall through to the timeout answer (and the

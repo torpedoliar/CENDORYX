@@ -54,9 +54,9 @@ func registerFileRoutes(mux *http.ServeMux, opts Options) {
 			return
 		}
 		defer f.Close()
-		if rc := http.NewResponseController(w); rc != nil {
-			_ = rc.SetReadDeadline(time.Now().Add(10 * time.Minute))
-		}
+		// A download is a long WRITE: the server-wide 10 s WriteTimeout would cut any file
+		// that takes longer over factory Wi-Fi.
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("X-Cendoryx-Sha256", sha)
 		_, _ = io.Copy(w, f)
@@ -66,19 +66,33 @@ func registerFileRoutes(mux *http.ServeMux, opts Options) {
 // handleUploadFile streams one multipart upload (field "file") and answers with the
 // digest, size and the agent URL the push_file payload carries.
 func handleUploadFile(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
-	if err := r.ParseMultipartForm(4 << 20); err != nil {
+	// Extend both deadlines BEFORE reading: the 10 s server timeouts would otherwise cut a
+	// slow upload mid-body or drop the reply. The part is streamed straight to the tenant
+	// directory — never spooled to /tmp, which is read-only in the production container.
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(time.Now().Add(10 * time.Minute))
+	_ = rc.SetWriteDeadline(time.Now().Add(11 * time.Minute))
+	r.Body = http.MaxBytesReader(w, r.Body, MaxPushFileBytes+(1<<20))
+	mr, err := r.MultipartReader()
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "body must be multipart/form-data"})
 		return
 	}
-	defer func() { _ = r.MultipartForm.RemoveAll() }()
-	file, _, err := r.FormFile("file")
-	if err != nil {
+	var file io.Reader
+	for {
+		part, perr := mr.NextPart()
+		if perr != nil {
+			break
+		}
+		if part.FormName() == "file" {
+			file = part
+			break
+		}
+		_ = part.Close()
+	}
+	if file == nil {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "a file part is required"})
 		return
-	}
-	defer file.Close()
-	if rc := http.NewResponseController(w); rc != nil {
-		_ = rc.SetReadDeadline(time.Now().Add(10 * time.Minute))
 	}
 	tenantDir := filepath.Join(opts.APKDir, "files", s.TenantID)
 	if err := os.MkdirAll(tenantDir, 0o755); err != nil {

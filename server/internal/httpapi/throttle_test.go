@@ -251,7 +251,8 @@ func TestForwardedForIsIgnoredUnlessTheProxyIsDeclared(t *testing.T) {
 	})
 	t.Run("trusted", func(t *testing.T) {
 		h := newThrottleHarness(t, ratelimit.New(1, 1))
-		h.h = New(Options{Auth: h.auth, Devices: &fakeReader{}, TrustProxy: true, LoginLimiter: ratelimit.New(1, 1), Now: h.clock})
+		// Two proxies: the host proxy appended the client, the inner one appended 10.0.8.1.
+		h.h = New(Options{Auth: h.auth, Devices: &fakeReader{}, TrustProxy: true, TrustProxyHops: 2, LoginLimiter: ratelimit.New(1, 1), Now: h.clock})
 		for _, forwarded := range []string{"203.0.113.9", "203.0.113.10"} {
 			body, _ := json.Marshal(loginRequest{Email: "x@example.com", Password: "wrong", TOTPCode: h.code})
 			req := httptest.NewRequest("POST", "/v1/auth/login", strings.NewReader(string(body)))

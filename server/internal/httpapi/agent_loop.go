@@ -53,7 +53,13 @@ func requireDevice(opts Options, next func(http.ResponseWriter, *http.Request, s
 		}
 		if err != nil {
 			if !errors.Is(err, store.ErrDeviceUnauthenticated) {
+				// Our fault (database restart, pool exhausted, timeout), not the device's: a
+				// 401 here would make every agent drop its credential and strand the fleet.
+				// 503 is retryable; the agent keeps its identity and tries again.
 				slog.Error("device authentication failed", "error", err)
+				w.Header().Set("Retry-After", "30")
+				writeJSON(w, http.StatusServiceUnavailable, statusResponse{Status: "unavailable", Reason: "try again later"})
+				return
 			}
 			writeJSON(w, http.StatusUnauthorized, statusResponse{Status: "unauthenticated", Reason: "device credential required"})
 			return

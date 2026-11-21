@@ -35,6 +35,13 @@ type Config struct {
 	LoginIPBurst     int
 	LoginIPPerMinute float64
 	TrustProxy       bool // read X-Forwarded-For for the per-client limit
+	TrustProxyHops   int  // how many proxies append to X-Forwarded-For in front of the API
+	// CookieSecure forces the session cookie's Secure flag (production behind HTTPS).
+	CookieSecure bool
+	// AgentPublicURL/AgentSPKIPins are written into enrollment tokens so the QR names the
+	// device listener and carries the pins a release agent requires (ADR 0042).
+	AgentPublicURL string
+	AgentSPKIPins  []string
 
 	// AllowedOrigins lists the dashboard origins that may call the API with the session
 	// cookie. Empty means "same origin only".
@@ -144,7 +151,15 @@ func Load() (Config, error) {
 	}
 	c.DatabaseURL = strings.TrimSpace(os.Getenv("CENDORYX_DATABASE_URL"))
 	c.DemoReadAPI = os.Getenv("CENDORYX_DEMO_READ_API") == "1"
-	c.TrustProxy = os.Getenv("CENDORYX_TRUST_PROXY") == "1"
+	// CENDORYX_TRUST_PROXY is the number of reverse proxies in front of the API: 1 = only the
+	// bundled nginx, 2 = a host TLS proxy plus the bundled nginx. 0/empty = trust none.
+	if v := strings.TrimSpace(os.Getenv("CENDORYX_TRUST_PROXY")); v != "" && v != "0" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 5 {
+			return Config{}, errors.New("CENDORYX_TRUST_PROXY must be the number of proxies in front of the API (0-5)")
+		}
+		c.TrustProxy, c.TrustProxyHops = true, n
+	}
 	origins, err := parseOrigins(os.Getenv("CENDORYX_ALLOWED_ORIGINS"))
 	if err != nil {
 		return Config{}, err
@@ -157,6 +172,31 @@ func Load() (Config, error) {
 	c.TLSKeyFile = strings.TrimSpace(os.Getenv("CENDORYX_TLS_KEY"))
 	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
 		return Config{}, errors.New("CENDORYX_TLS_CERT and CENDORYX_TLS_KEY must be set together")
+	}
+	c.CookieSecure = os.Getenv("CENDORYX_COOKIE_SECURE") == "1"
+	if v := strings.TrimRight(strings.TrimSpace(os.Getenv("CENDORYX_AGENT_PUBLIC_URL")), "/"); v != "" {
+		u, err := url.Parse(v)
+		if err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+			return Config{}, errors.New("CENDORYX_AGENT_PUBLIC_URL must be https://host[:port] (the device listener), without a path")
+		}
+		c.AgentPublicURL = u.Scheme + "://" + u.Host
+	}
+	for _, p := range strings.Split(os.Getenv("CENDORYX_AGENT_SPKI_PINS"), ",") {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			continue
+		}
+		raw, err := base64.StdEncoding.DecodeString(p)
+		if err != nil || len(raw) != 32 {
+			return Config{}, errors.New("CENDORYX_AGENT_SPKI_PINS must be comma-separated base64 SHA-256 SPKI pins")
+		}
+		c.AgentSPKIPins = append(c.AgentSPKIPins, p)
+	}
+	if len(c.AgentSPKIPins) > 3 {
+		return Config{}, errors.New("CENDORYX_AGENT_SPKI_PINS holds at most 3 pins")
+	}
+	if c.AgentPublicURL != "" && len(c.AgentSPKIPins) == 0 {
+		return Config{}, errors.New("CENDORYX_AGENT_PUBLIC_URL requires CENDORYX_AGENT_SPKI_PINS: release agents refuse https without pins")
 	}
 	c.AgentListenAddr = strings.TrimSpace(os.Getenv("CENDORYX_AGENT_LISTEN_ADDR"))
 	if c.AgentListenAddr != "" {

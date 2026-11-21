@@ -121,6 +121,9 @@ func handleUploadApp(w http.ResponseWriter, r *http.Request, opts Options, s sto
 	// leaves the global deadline in place.
 	if rc := http.NewResponseController(w); rc != nil {
 		_ = rc.SetReadDeadline(time.Now().Add(10 * time.Minute))
+		// The reply comes after the whole body: without a matching write deadline a slow
+		// upload is stored but its 201 is dropped, and the retry then hits 409.
+		_ = rc.SetWriteDeadline(time.Now().Add(11 * time.Minute))
 	}
 	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
 	if err != nil || mediaType != "multipart/form-data" {

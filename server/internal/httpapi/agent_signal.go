@@ -61,6 +61,16 @@ func handleAgentSignal(w http.ResponseWriter, r *http.Request, opts Options, dev
 		return
 	}
 	if len(reasons) == 0 && hold > 0 && opts.Signals != nil {
+		// The server-wide WriteTimeout (10 s) would cut every hold longer than that: the
+		// reply is dropped and the agent sees EOF, backs off and loses push delivery.
+		// Extend this one response's write deadline to cover the hold plus a margin.
+		// ErrNotSupported means the writer has no deadline at all (test recorders): nothing to extend.
+		if err := http.NewResponseController(w).SetWriteDeadline(time.Now().Add(hold + signalWriteMargin)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+			slog.Warn("cannot extend the doorbell write deadline; answering without hold", "error", err)
+			hold = 0
+		}
+	}
+	if len(reasons) == 0 && hold > 0 && opts.Signals != nil {
 		opts.Signals.Wait(r.Context(), dev.TenantID, dev.DeviceID, next.GroupID, hold)
 		// Re-check after the wake: the note itself is not trusted, the state is.
 		reasons, next, err = opts.Agent.SignalReasons(r.Context(), dev.TenantID, dev.DeviceID, cur)
@@ -79,6 +89,10 @@ func handleAgentSignal(w http.ResponseWriter, r *http.Request, opts Options, dev
 	}
 	writeJSON(w, http.StatusOK, signalResponse{Reasons: reasons, Cursor: store.EncodeCursor(next), HoldSeconds: int(hold / time.Second)})
 }
+
+// signalWriteMargin is added to a doorbell hold for the per-response write deadline, so the
+// re-check and the reply still fit after the full hold elapsed.
+const signalWriteMargin = 30 * time.Second
 
 // eventsRequest is the outbox batch: at most 100 events, oldest sequence first, each with a
 // client-generated UUID that makes replays idempotent (agent-v1 §8).

@@ -39,6 +39,9 @@ type enrollmentTokenDTO struct {
 type issueEnrollmentResponse struct {
 	enrollmentTokenDTO
 	Token string `json:"token"`
+	// ServerSPKIPins are the Agent Server CA pins the QR must carry (ADR 0042): a release
+	// agent refuses https without them. Empty when the deployment did not configure them.
+	ServerSPKIPins []string `json:"server_spki_pins,omitempty"`
 }
 
 type listEnrollmentResponse struct {
@@ -139,7 +142,7 @@ func handleIssueEnrollmentToken(w http.ResponseWriter, r *http.Request, opts Opt
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	t, err := opts.Enrollment.IssueEnrollmentToken(ctx, s.TenantID, store.IssueEnrollment{
-		GroupID: req.GroupID, ServerAddress: serverAddress(r), TokenHash: store.HashEnrollmentToken(raw),
+		GroupID: req.GroupID, ServerAddress: serverAddress(r, opts), TokenHash: store.HashEnrollmentToken(raw),
 		ExpiresAt: now.Add(ttl), MaxUses: maxUses,
 	}, now, sessionActor(s))
 	if err != nil {
@@ -150,7 +153,9 @@ func handleIssueEnrollmentToken(w http.ResponseWriter, r *http.Request, opts Opt
 		writeStoreError(w, "issue enrollment token", err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, issueEnrollmentResponse{enrollmentTokenDTO: toEnrollmentDTO(t, now), Token: raw})
+	writeJSON(w, http.StatusCreated, issueEnrollmentResponse{
+		enrollmentTokenDTO: toEnrollmentDTO(t, now), Token: raw, ServerSPKIPins: opts.AgentSPKIPins,
+	})
 }
 
 func handleRevokeEnrollmentToken(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
@@ -184,12 +189,16 @@ func newEnrollmentToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
-// serverAddress is the API base the agent should call back, derived from the request the
-// admin made. Behind a proxy it relies on the same X-Forwarded-Proto rule as the cookie;
-// a configured public URL should replace this once deployment defines one.
-func serverAddress(r *http.Request) string {
+// serverAddress is the base URL the agent must call. Production configures it
+// (CENDORYX_AGENT_PUBLIC_URL, the mTLS device listener such as https://mdm.example:8443),
+// because the dashboard request that issues the token arrives through a different
+// listener and proxy. Without it (development) it is derived from that request.
+func serverAddress(r *http.Request, opts Options) string {
+	if opts.AgentPublicURL != "" {
+		return opts.AgentPublicURL
+	}
 	scheme := "http"
-	if secureCookie(r) {
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
 		scheme = "https"
 	}
 	return scheme + "://" + strings.ToLower(r.Host)

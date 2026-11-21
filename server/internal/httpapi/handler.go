@@ -49,9 +49,19 @@ type Options struct {
 	// EnrollLimiter bounds enrollment attempts per client. The agent holds a one-time token,
 	// so this is the only brake on guessing one. Nil disables the layer (tests only).
 	EnrollLimiter *ratelimit.Limiter
-	// TrustProxy makes the sign-in limiter read the first X-Forwarded-For entry.
-	// Leave it off unless a reverse proxy overwrites that header.
+	// TrustProxy makes the client limiters read X-Forwarded-For (see TrustProxyHops).
+	// Leave it off unless the API is only reachable through reverse proxies.
 	TrustProxy bool
+	// TrustProxyHops is how many proxies stand in front of the API (each appends to
+	// X-Forwarded-For); the client is that many entries from the right. 0 means 1.
+	TrustProxyHops int
+	// ForceSecureCookie marks the session cookie Secure regardless of how the request
+	// arrived (the dashboard is only ever served over HTTPS in production).
+	ForceSecureCookie bool
+	// AgentPublicURL is the device listener's public base URL written into enrollment
+	// tokens; AgentSPKIPins are the pins the QR must carry. Both come from configuration.
+	AgentPublicURL string
+	AgentSPKIPins  []string
 	// ClientIP overrides how the caller is identified; tests use it.
 	ClientIP func(*http.Request) string
 	// AllowedOrigins are the dashboard origins allowed to call the API with the session
@@ -343,8 +353,11 @@ type sessionKey struct{}
 // secureCookie marks the cookie Secure when the connection is TLS, or when a reverse
 // proxy terminated TLS. The proxy must set X-Forwarded-Proto and strip client-supplied
 // values; otherwise a direct HTTP caller could weaken the flag.
-func secureCookie(r *http.Request) bool {
-	return r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+// secureCookie decides the session cookie's Secure flag. ForceSecureCookie (production
+// behind a TLS proxy) wins: a proxy chain that rewrites X-Forwarded-Proto to "http" must not
+// silently downgrade the cookie.
+func secureCookie(r *http.Request, opts Options) bool {
+	return opts.ForceSecureCookie || r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
 // handleListDevices serves a tenant scope decided by the caller (session or config).

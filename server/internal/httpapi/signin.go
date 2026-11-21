@@ -172,7 +172,7 @@ func (a *loginAttempt) run(ctx context.Context, req loginRequest) {
 	http.SetCookie(a.w, &http.Cookie{
 		Name: SessionCookie, Value: token, Path: "/",
 		HttpOnly: true, SameSite: http.SameSiteStrictMode,
-		Secure: secureCookie(a.r), Expires: expires, MaxAge: int(a.opts.SessionTTL.Seconds()),
+		Secure: secureCookie(a.r, a.opts), Expires: expires, MaxAge: int(a.opts.SessionTTL.Seconds()),
 	})
 	writeJSON(a.w, http.StatusOK, loginResponse{
 		Admin:     adminDTO{ID: admin.ID, Email: admin.Email, DisplayName: admin.DisplayName, Role: admin.Role, TenantID: admin.TenantID},
@@ -230,15 +230,37 @@ func clientKey(r *http.Request, opts Options) string {
 	if opts.ClientIP != nil {
 		return opts.ClientIP(r)
 	}
-	if opts.TrustProxy {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			first, _, _ := strings.Cut(xff, ",")
-			if ip := net.ParseIP(strings.TrimSpace(first)); ip != nil {
-				return ip.String()
-			}
+	// A TLS connection was terminated by this process, so no proxy stands in front of it
+	// (the device listener): any forwarded header there is the client's own invention.
+	if opts.TrustProxy && r.TLS == nil {
+		if ip := forwardedClient(r.Header.Values("X-Forwarded-For"), opts.TrustProxyHops); ip != "" {
+			return ip
 		}
 	}
 	return canonicalHost(r.RemoteAddr)
+}
+
+// forwardedClient picks the address the trusted proxies saw. Every proxy APPENDS the peer
+// it received the request from, so with N trusted proxies in front of the API the client
+// is the N-th entry from the right; everything left of it is client-controlled and is
+// never used (taking the first entry let a client mint a fresh limiter budget per
+// request). hops < 1 is treated as one proxy. Too few entries or junk yields "".
+func forwardedClient(headers []string, hops int) string {
+	if hops < 1 {
+		hops = 1
+	}
+	var entries []string
+	for _, h := range headers {
+		entries = append(entries, strings.Split(h, ",")...)
+	}
+	idx := len(entries) - hops
+	if idx < 0 || len(entries) == 0 {
+		return ""
+	}
+	if ip := net.ParseIP(strings.TrimSpace(entries[idx])); ip != nil {
+		return ip.String()
+	}
+	return ""
 }
 
 // canonicalHost strips the port and normalises an IP, so the same peer always maps to
@@ -286,7 +308,7 @@ func handleLogout(w http.ResponseWriter, r *http.Request, opts Options) {
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: SessionCookie, Value: "", Path: "/", MaxAge: -1,
-		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secureCookie(r),
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: secureCookie(r, opts),
 	})
 	w.WriteHeader(http.StatusNoContent)
 }
