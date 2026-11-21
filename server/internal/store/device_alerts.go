@@ -42,7 +42,7 @@ func (p *PG) DeriveConditionAlerts(ctx context.Context, tenantID string, now tim
 			       d.last_seen_at,
 			       floor(extract(epoch FROM ($2 - d.last_seen_at)) / 60)::int
 			  FROM device d
-			 WHERE d.last_seen_at IS NOT NULL AND d.last_seen_at < $1
+			 WHERE d.retired_at IS NULL AND d.last_seen_at IS NOT NULL AND d.last_seen_at < $1
 			   AND NOT EXISTS (SELECT 1 FROM alert a
 			                    WHERE a.device_id = d.id AND a.type = 'device.offline'
 			                      AND a.status IN ('open', 'acknowledged'))`,
@@ -78,7 +78,7 @@ func (p *PG) DeriveConditionAlerts(ctx context.Context, tenantID string, now tim
 		// charge (charging IS NOT TRUE keeps not-reported devices silent rather than noisy).
 		rows, err = tx.Query(ctx, `SELECT d.id::text, COALESCE(NULLIF(d.serial_number, ''), d.id::text), d.battery_percent
 			  FROM device d
-			 WHERE d.battery_percent IS NOT NULL AND d.battery_percent <= $1
+			 WHERE d.retired_at IS NULL AND d.battery_percent IS NOT NULL AND d.battery_percent <= $1
 			   AND (d.charging IS NOT TRUE)
 			   AND NOT EXISTS (SELECT 1 FROM alert a
 			                    WHERE a.device_id = d.id AND a.type = 'device.battery_low'
@@ -117,7 +117,7 @@ func (p *PG) DeriveConditionAlerts(ctx context.Context, tenantID string, now tim
 		rows, err = tx.Query(ctx, `SELECT d.id::text, COALESCE(NULLIF(d.serial_number, ''), d.id::text),
 			       floor(d.storage_free_bytes / 1048576)::int AS free_mib
 			  FROM device d
-			 WHERE d.storage_free_bytes IS NOT NULL AND d.storage_free_bytes < $1
+			 WHERE d.retired_at IS NULL AND d.storage_free_bytes IS NOT NULL AND d.storage_free_bytes < $1
 			   AND NOT EXISTS (SELECT 1 FROM alert a
 			                    WHERE a.device_id = d.id AND a.type = 'device.storage_low'
 			                      AND a.status IN ('open', 'acknowledged'))`,

@@ -23,6 +23,9 @@ var (
 	// ErrDeviceSerialConflict means another device in this tenant already claims that serial.
 	// Two handsets sharing a serial is a data problem the operator must resolve, not a bug.
 	ErrDeviceSerialConflict = errors.New("another device already uses that serial number")
+	// ErrDeviceSiteMismatch refuses reactivating a retired device through a token of another
+	// site: its custody history is keyed by (site, device), so the row cannot move sites.
+	ErrDeviceSiteMismatch = errors.New("retired device belongs to another site")
 )
 
 // credentialTTL bounds the interim bearer credential. ADR 0032 replaces it with 30-day
@@ -131,8 +134,15 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 	actor := AuditActor{Kind: "agent", Identifier: "device:" + req.DeviceKey}
 
 	var existingID, existingToken string
-	err = tx.QueryRow(ctx, "SELECT id::text, COALESCE(enrolled_via_token_id::text, '') FROM device WHERE device_key = $1", req.DeviceKey).Scan(&existingID, &existingToken)
+	var existingRetired *time.Time
+	err = tx.QueryRow(ctx, "SELECT id::text, COALESCE(enrolled_via_token_id::text, ''), retired_at FROM device WHERE device_key = $1 FOR UPDATE", req.DeviceKey).
+		Scan(&existingID, &existingToken, &existingRetired)
 	switch {
+	case err == nil && existingRetired != nil:
+		// A retired handset enrolling again (migration 0038): reactivate the same row in the
+		// token's group so the hardware keeps one history. It needs a token use and a seat
+		// exactly like a new device, because retirement gave both back.
+		return p.reactivateDevice(ctx, tx, tok, existingID, req, actor, now)
 	case err == nil:
 		// Same handset, retrying the same enrollment: rotate, never duplicate.
 		if existingToken != tok.ID {
@@ -262,6 +272,71 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 		Credential: raw, CredentialUntil: until}, nil
 }
 
+// reactivateDevice brings a retired device back with a fresh token: one token use, one seat,
+// the token's group and site, a reset event watermark and policy report, a new credential and
+// a device.reenroll audit row marked reactivated. The caller holds the row lock.
+func (p *PG) reactivateDevice(ctx context.Context, tx pgx.Tx, tok EnrollmentToken, deviceID string, req EnrollmentRequest, actor AuditActor, now time.Time) (EnrolledDevice, error) {
+	if tok.Status(now) == "exhausted" {
+		return EnrolledDevice{}, ErrEnrollmentExhausted
+	}
+	if err := checkSeat(ctx, tx, tok.TenantID); err != nil {
+		return EnrolledDevice{}, err
+	}
+	var uses int
+	err := tx.QueryRow(ctx, `UPDATE enrollment_token SET uses_count = uses_count + 1
+		 WHERE id = $1 AND revoked_at IS NULL
+		   AND (expires_at IS NULL OR expires_at > $2)
+		   AND (max_uses IS NULL OR uses_count < max_uses)
+		RETURNING uses_count`, tok.ID, now).Scan(&uses)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return EnrolledDevice{}, ErrEnrollmentExhausted
+	}
+	if err != nil {
+		return EnrolledDevice{}, fmt.Errorf("consume enrollment token: %w", err)
+	}
+	var siteID string
+	if err := tx.QueryRow(ctx, "SELECT site_id::text FROM device_group WHERE id = $1", tok.GroupID).Scan(&siteID); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return EnrolledDevice{}, ErrGroupNotFound
+		}
+		return EnrolledDevice{}, fmt.Errorf("resolve group site: %w", err)
+	}
+	var currentSite string
+	if err := tx.QueryRow(ctx, "SELECT site_id::text FROM device WHERE id = $1", deviceID).Scan(&currentSite); err != nil {
+		return EnrolledDevice{}, fmt.Errorf("read device site: %w", err)
+	}
+	if currentSite != siteID {
+		return EnrolledDevice{}, ErrDeviceSiteMismatch
+	}
+	// The handset forgot everything when it was reset, so the watermark and the last policy
+	// report describe a previous life: start them again.
+	if _, err := tx.Exec(ctx, `UPDATE device SET retired_at = NULL, enrolled_at = $2, last_seen_at = $2,
+		       group_id = $3::uuid, enrolled_via_token_id = $4::uuid, event_seq = -1,
+		       policy_version_seen = NULL, applied_policy_version = NULL, policy_apply_state = NULL, policy_apply_detail = NULL
+		 WHERE id = $1`, deviceID, now, tok.GroupID, tok.ID); err != nil {
+		return EnrolledDevice{}, fmt.Errorf("reactivate device: %w", err)
+	}
+	raw, sum, err := newDeviceCredential()
+	if err != nil {
+		return EnrolledDevice{}, err
+	}
+	until := now.Add(credentialTTL)
+	if _, err := tx.Exec(ctx, `INSERT INTO device_credential (id, tenant_id, device_id, kind, secret_hash, created_at, expires_at)
+		VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'bearer', $3, $4, $5)`, tok.TenantID, deviceID, sum, now, until); err != nil {
+		return EnrolledDevice{}, fmt.Errorf("issue credential: %w", err)
+	}
+	details := map[string]string{"device_id": deviceID, "token_id": tok.ID, "reactivated": "true",
+		"platform": req.Platform, "uses_count": fmt.Sprint(uses)}
+	if err := recordAudit(ctx, tx, tok.TenantID, &deviceID, actor, "device.reenroll", details); err != nil {
+		return EnrolledDevice{}, fmt.Errorf("record audit: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return EnrolledDevice{}, err
+	}
+	return EnrolledDevice{DeviceID: deviceID, TenantID: tok.TenantID, SiteID: siteID, GroupID: tok.GroupID,
+		Credential: raw, CredentialUntil: until}, nil
+}
+
 // AuthenticateDevice resolves a raw bearer secret to its device. kind is pinned to
 // 'bearer' so a certificate fingerprint can never authenticate down the secret path.
 func (p *PG) AuthenticateDevice(ctx context.Context, raw string, now time.Time) (EnrolledDevice, error) {
@@ -316,7 +391,7 @@ func (p *PG) authenticateByHash(ctx context.Context, hash []byte, kind string, n
 	if err := tx.QueryRow(ctx, `SELECT d.tenant_id::text, d.site_id::text, d.group_id::text, g.device_mode
 		  FROM device d
 		  JOIN device_group g ON g.tenant_id = d.tenant_id AND g.id = d.group_id
-		 WHERE d.id = $1`, d.DeviceID).
+		 WHERE d.id = $1 AND d.retired_at IS NULL`, d.DeviceID).
 		Scan(&d.TenantID, &d.SiteID, &d.GroupID, &d.DeviceMode); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return EnrolledDevice{}, ErrDeviceUnauthenticated
@@ -347,7 +422,7 @@ func checkSeat(ctx context.Context, tx pgx.Tx, tenantID string) error {
 		return fmt.Errorf("lock seats: %w", err)
 	}
 	var used int
-	if err := tx.QueryRow(ctx, "SELECT count(*) FROM device WHERE tenant_id = $1::uuid", tenantID).Scan(&used); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT count(*) FROM device WHERE tenant_id = $1::uuid AND retired_at IS NULL", tenantID).Scan(&used); err != nil {
 		return fmt.Errorf("count seats: %w", err)
 	}
 	if used >= seats {

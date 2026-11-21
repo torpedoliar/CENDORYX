@@ -90,6 +90,10 @@ GRANT UPDATE (applied_policy_version, policy_apply_state, policy_apply_detail) O
 GRANT USAGE ON SEQUENCE public.command_signal_seq TO cendoryx_app;
 GRANT SELECT, INSERT ON public.device_event TO cendoryx_app;
 GRANT UPDATE (event_seq) ON public.device TO cendoryx_app;
+-- Device retirement (migration 0038): an admin retires a device, and a retired handset that
+-- enrolls again is reactivated into the new token's group. Still no DELETE on device.
+-- The site never changes: shift_session history is keyed by (site, device).
+GRANT UPDATE (retired_at, enrolled_at, group_id, enrolled_via_token_id) ON public.device TO cendoryx_app;
 -- Device renewal nonces (migration 0016, ADR 0032 §2/§3): issued with tenant context,
 -- consumed under the same narrow hash-GUC discipline as the enrollment nonce.
 GRANT SELECT, INSERT, UPDATE ON public.device_nonce TO cendoryx_app;

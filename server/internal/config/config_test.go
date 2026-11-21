@@ -449,3 +449,29 @@ func TestTrustProxyHopsAndAgentPublicURL(t *testing.T) {
 		t.Fatal("malformed pin accepted")
 	}
 }
+
+// The QR provisioning extras: both or neither, an https URL, and a 32-byte URL-safe base64
+// checksum (what `apksigner`-derived SHA-256 of the signing cert encodes to).
+func TestAgentAPKProvisioningConfig(t *testing.T) {
+	clearEnv(t)
+	sum := "2Hu8SBsZ1pdRCrKUG1W-iVGzyo-5a3XpYyEXnwmT8AY"
+	t.Setenv("CENDORYX_AGENT_APK_URL", "https://mdm.example/agent/cendoryx-agent.apk")
+	t.Setenv("CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM", sum)
+	got, err := Load()
+	if err != nil || got.AgentAPKURL == "" || got.AgentAPKSignatureChecksum != sum {
+		t.Fatalf("apk config = %q %q, %v", got.AgentAPKURL, got.AgentAPKSignatureChecksum, err)
+	}
+	for name, env := range map[string][2]string{
+		"url only":      {"https://mdm.example/a.apk", ""},
+		"checksum only": {"", sum},
+		"http url":      {"http://mdm.example/a.apk", sum},
+		"short sum":     {"https://mdm.example/a.apk", "AAAA"},
+		"std base64":    {"https://mdm.example/a.apk", "2Hu8SBsZ1pdRCrKUG1W+iVGzyo+5a3XpYyEXnwmT8AY"},
+	} {
+		t.Setenv("CENDORYX_AGENT_APK_URL", env[0])
+		t.Setenv("CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM", env[1])
+		if _, err := Load(); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}

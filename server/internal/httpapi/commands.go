@@ -220,6 +220,8 @@ func handleDispatchCommand(w http.ResponseWriter, r *http.Request, opts Options,
 			invalid(w, ve.Reason)
 		case errors.Is(err, store.ErrDeviceNotFound):
 			deviceNotFound(w)
+		case errors.Is(err, store.ErrDeviceRetired):
+			writeJSON(w, http.StatusConflict, statusResponse{Status: "retired", Reason: "device is retired; enroll it again to command it"})
 		case errors.Is(err, store.ErrWipeConfirmMismatch):
 			invalid(w, "confirm must equal the device serial number or id")
 		case errors.Is(err, store.ErrIdempotencyKeyReused):

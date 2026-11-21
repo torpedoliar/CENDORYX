@@ -71,7 +71,7 @@ func (p *PG) CountTenantDevices(ctx context.Context, tenantID string) (int, erro
 	}
 	var n int
 	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, "SELECT count(*) FROM device WHERE tenant_id = $1::uuid", ids.Normalize(tenantID)).Scan(&n)
+		return tx.QueryRow(ctx, "SELECT count(*) FROM device WHERE tenant_id = $1::uuid AND retired_at IS NULL", ids.Normalize(tenantID)).Scan(&n)
 	})
 	return n, err
 }

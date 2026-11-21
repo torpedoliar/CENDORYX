@@ -198,6 +198,11 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 			denyEnrollment(w, opts, "invalid device_key", client)
 		case errors.Is(err, store.ErrDeviceSerialConflict):
 			denyEnrollment(w, opts, "serial already in use", client)
+		case errors.Is(err, store.ErrSeatLimitReached):
+			// ADR 0050: a full license is the same 403 as any other refusal, not a 500.
+			denyEnrollment(w, opts, "seat limit reached", client)
+		case errors.Is(err, store.ErrDeviceSiteMismatch):
+			denyEnrollment(w, opts, "retired device belongs to another site", client)
 		case errors.Is(err, store.ErrEnrollmentNotFound), errors.Is(err, store.ErrEnrollmentExpired),
 			errors.Is(err, store.ErrEnrollmentRevoked), errors.Is(err, store.ErrEnrollmentExhausted),
 			errors.Is(err, store.ErrGroupNotFound):

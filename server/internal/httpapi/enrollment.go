@@ -42,6 +42,10 @@ type issueEnrollmentResponse struct {
 	// ServerSPKIPins are the Agent Server CA pins the QR must carry (ADR 0042): a release
 	// agent refuses https without them. Empty when the deployment did not configure them.
 	ServerSPKIPins []string `json:"server_spki_pins,omitempty"`
+	// AgentAPKURL/AgentAPKSignatureChecksum let the QR provision a factory-reset handset.
+	// Omitted when the deployment hosts no release APK.
+	AgentAPKURL               string `json:"agent_apk_url,omitempty"`
+	AgentAPKSignatureChecksum string `json:"agent_apk_signature_checksum,omitempty"`
 }
 
 type listEnrollmentResponse struct {
@@ -155,6 +159,7 @@ func handleIssueEnrollmentToken(w http.ResponseWriter, r *http.Request, opts Opt
 	}
 	writeJSON(w, http.StatusCreated, issueEnrollmentResponse{
 		enrollmentTokenDTO: toEnrollmentDTO(t, now), Token: raw, ServerSPKIPins: opts.AgentSPKIPins,
+		AgentAPKURL: opts.AgentAPKURL, AgentAPKSignatureChecksum: opts.AgentAPKSignatureChecksum,
 	})
 }
 

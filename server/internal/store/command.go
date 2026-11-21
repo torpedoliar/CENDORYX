@@ -355,11 +355,15 @@ func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandTyp
 
 	// RLS hides another tenant's device, so foreign and unknown read the same: not found.
 	var serial *string
-	if err := tx.QueryRow(ctx, "SELECT serial_number FROM device WHERE id = $1", dn).Scan(&serial); err != nil {
+	var retiredAt *time.Time
+	if err := tx.QueryRow(ctx, "SELECT serial_number, retired_at FROM device WHERE id = $1", dn).Scan(&serial, &retiredAt); err != nil {
 		if errors.Is(err, pgxErrNoRows) {
 			return Command{}, false, ErrDeviceNotFound
 		}
 		return Command{}, false, fmt.Errorf("read device: %w", err)
+	}
+	if retiredAt != nil {
+		return Command{}, false, ErrDeviceRetired
 	}
 	if commandType == CommandWipe && !wipeConfirmed(in.Confirm, dn, serial) {
 		return Command{}, false, ErrWipeConfirmMismatch

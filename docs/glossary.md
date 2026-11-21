@@ -53,5 +53,6 @@ Bahasa bersama untuk produk, kode, dan dokumentasi. Gunakan istilah ini secara k
 | `devices.command` | ✅ | ✅ | — | ✅ | — |
 | `policies.publish` | ✅ | ✅ | — | — | — |
 | `enrollment.issue` | ✅ | ✅ | — | — | — |
+| `devices.retire` | ✅ | ✅ | — | — | — |
 
 `server/internal/auth/rbac.go` adalah satu-satunya sumber implementasi matriks ini; fasilitas tidak dikenal ditolak (fail closed).

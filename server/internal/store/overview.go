@@ -37,8 +37,8 @@ func (p *PG) Overview(ctx context.Context, tenantID string, now time.Time) (Over
 	var out OverviewCounts
 	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `SELECT
-			   (SELECT count(*) FROM device),
-			   (SELECT count(*) FROM device WHERE last_seen_at IS NOT NULL AND last_seen_at >= $1::timestamptz),
+			   (SELECT count(*) FROM device WHERE retired_at IS NULL),
+			   (SELECT count(*) FROM device WHERE retired_at IS NULL AND last_seen_at IS NOT NULL AND last_seen_at >= $1::timestamptz),
 			   (SELECT count(*) FROM alert WHERE status = 'open'),
 			   (SELECT count(*) FROM alert WHERE status = 'acknowledged'),
 			   (SELECT count(*) FROM shift_session WHERE ended_at IS NULL),

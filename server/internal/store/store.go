@@ -80,6 +80,9 @@ type Device struct {
 	// HolderPresent mirrors CurrentShift != nil without the operator identity, so the
 	// device list can answer "is someone holding this?" truthfully without fetching PII.
 	HolderPresent bool
+	// RetiredAt is set once an admin retired the device (migration 0038). Only the
+	// single-device read returns retired devices; the list leaves them out.
+	RetiredAt *time.Time
 }
 
 // ActiveShift is the operator currently holding a device.

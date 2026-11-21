@@ -42,6 +42,10 @@ type Config struct {
 	// device listener and carries the pins a release agent requires (ADR 0042).
 	AgentPublicURL string
 	AgentSPKIPins  []string
+	// AgentAPKURL/AgentAPKSignatureChecksum let the dashboard QR provision a factory-reset
+	// handset (download + verify the agent). Empty: the QR only enrolls an installed agent.
+	AgentAPKURL               string
+	AgentAPKSignatureChecksum string
 
 	// AllowedOrigins lists the dashboard origins that may call the API with the session
 	// cookie. Empty means "same origin only".
@@ -197,6 +201,24 @@ func Load() (Config, error) {
 	}
 	if c.AgentPublicURL != "" && len(c.AgentSPKIPins) == 0 {
 		return Config{}, errors.New("CENDORYX_AGENT_PUBLIC_URL requires CENDORYX_AGENT_SPKI_PINS: release agents refuse https without pins")
+	}
+	// QR provisioning of a factory-reset handset needs the agent APK's download location and
+	// its signing-certificate checksum (the Android PROVISIONING_DEVICE_ADMIN_* extras). Both
+	// or neither: one without the other produces a QR the setup wizard rejects.
+	c.AgentAPKURL = strings.TrimSpace(os.Getenv("CENDORYX_AGENT_APK_URL"))
+	c.AgentAPKSignatureChecksum = strings.TrimSpace(os.Getenv("CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM"))
+	if (c.AgentAPKURL == "") != (c.AgentAPKSignatureChecksum == "") {
+		return Config{}, errors.New("CENDORYX_AGENT_APK_URL and CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM must be set together")
+	}
+	if c.AgentAPKURL != "" {
+		u, err := url.Parse(c.AgentAPKURL)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return Config{}, errors.New("CENDORYX_AGENT_APK_URL must be an https URL the setup wizard can download")
+		}
+		sum, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(c.AgentAPKSignatureChecksum, "="))
+		if err != nil || len(sum) != 32 {
+			return Config{}, errors.New("CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM must be the URL-safe base64 SHA-256 of the APK signing certificate")
+		}
 	}
 	c.AgentListenAddr = strings.TrimSpace(os.Getenv("CENDORYX_AGENT_LISTEN_ADDR"))
 	if c.AgentListenAddr != "" {

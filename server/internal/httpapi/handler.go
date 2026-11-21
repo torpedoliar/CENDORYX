@@ -62,6 +62,9 @@ type Options struct {
 	// tokens; AgentSPKIPins are the pins the QR must carry. Both come from configuration.
 	AgentPublicURL string
 	AgentSPKIPins  []string
+	// AgentAPKURL/AgentAPKSignatureChecksum are the QR's device-admin download extras.
+	AgentAPKURL               string
+	AgentAPKSignatureChecksum string
 	// ClientIP overrides how the caller is identified; tests use it.
 	ClientIP func(*http.Request) string
 	// AllowedOrigins are the dashboard origins allowed to call the API with the session
@@ -199,6 +202,8 @@ type deviceDTO struct {
 	// HolderPresent is always present in the JSON: true when an open shift exists,
 	// independent of whether the caller may see the operator behind it.
 	HolderPresent bool `json:"holder_present"`
+	// RetiredAt marks a device taken out of the fleet (migration 0038).
+	RetiredAt *string `json:"retired_at,omitempty"`
 }
 
 type shiftDTO struct {
@@ -444,6 +449,10 @@ func toDeviceDTO(d store.Device, includeShift bool) deviceDTO {
 		dto.CredentialAttestation = json.RawMessage(d.CredentialAttestation)
 	}
 	dto.HolderPresent = d.CurrentShift != nil || d.HolderPresent
+	if d.RetiredAt != nil {
+		s := d.RetiredAt.UTC().Format(time.RFC3339)
+		dto.RetiredAt = &s
+	}
 	if d.CurrentShift != nil && includeShift {
 		dto.CurrentShift = &shiftDTO{
 			EmployeeID: d.CurrentShift.OperatorEmployeeID,
@@ -511,7 +520,7 @@ func withCORS(next http.Handler, opts Options) http.Handler {
 		h.Set("Vary", "Origin")
 		if credentials {
 			h.Set("Access-Control-Allow-Credentials", "true")
-			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 			h.Set("Access-Control-Allow-Headers", "Content-Type, Idempotency-Key, Authorization")
 		}
 		if r.Method == http.MethodOptions {

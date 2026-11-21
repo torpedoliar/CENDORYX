@@ -29,6 +29,9 @@ const (
 	CapDevicesCommand  Capability = "devices.command"
 	CapPoliciesPublish Capability = "policies.publish"
 	CapEnrollmentIssue Capability = "enrollment.issue"
+	// CapDevicesRetire takes a device out of the fleet (revokes its credentials, frees its
+	// seat). It is the inverse of enrollment, so it follows enrollment.issue: owner and admin.
+	CapDevicesRetire Capability = "devices.retire"
 )
 
 // capabilities mirrors the approved role matrix (docs/glossary.md).
@@ -39,12 +42,14 @@ var capabilities = map[Role]map[Capability]bool{
 		CapCustodyRead: true,
 		CapAlertsRead:  true, CapAlertsAck: true, CapAuditRead: true,
 		CapDevicesCommand: true, CapPoliciesPublish: true, CapEnrollmentIssue: true,
+		CapDevicesRetire: true,
 	},
 	RoleAdmin: {
 		CapDevicesRead: true, CapDevicesManage: true, CapPoliciesWrite: true,
 		CapPeopleManage: true, CapReportsRead: true, CapCustodyRead: true,
 		CapAlertsRead: true, CapAlertsAck: true, CapAuditRead: true,
 		CapDevicesCommand: true, CapPoliciesPublish: true, CapEnrollmentIssue: true,
+		CapDevicesRetire: true,
 	},
 	RoleOperatorManager: {CapDevicesRead: true, CapPeopleManage: true, CapReportsRead: true, CapCustodyRead: true, CapAlertsRead: true, CapAlertsAck: true},
 	RoleHelpdesk:        {CapDevicesRead: true, CapDevicesManage: true, CapReportsRead: true, CapAlertsRead: true, CapAlertsAck: true, CapDevicesCommand: true},

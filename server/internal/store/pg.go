@@ -88,7 +88,8 @@ SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
        d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,
        EXISTS (SELECT 1 FROM shift_session s WHERE s.device_id = d.id AND s.ended_at IS NULL) AS holder_present
   FROM device d
- WHERE ($1::text = '' OR d.site_id = NULLIF($1, '')::uuid)
+ WHERE d.retired_at IS NULL
+   AND ($1::text = '' OR d.site_id = NULLIF($1, '')::uuid)
    AND ($2::text = '' OR d.group_id = NULLIF($2, '')::uuid)
  ORDER BY d.id
  LIMIT $3 OFFSET $4
@@ -159,7 +160,7 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 	       d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,
 	       d.manufacturer, d.model, d.os_version, d.sdk_int, d.security_patch, d.battery_cycle_count,
 	       c.kind, c.not_after, c.key_security_level, c.attestation,
-	       s.started_at, s.operator_employee_id, s.operator_name
+	       s.started_at, s.operator_employee_id, s.operator_name, d.retired_at
 	  FROM device d
 	  LEFT JOIN device_credential c ON c.device_id = d.id AND c.revoked_at IS NULL
 	  LEFT JOIN shift_session s ON s.device_id = d.id AND s.ended_at IS NULL
@@ -169,7 +170,7 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 				&out.AppliedPolicyVersion, &out.PolicyApplyState, &out.PolicyApplyDetail,
 				&out.Manufacturer, &out.Model, &out.OsVersion, &out.SdkInt, &out.SecurityPatch, &out.BatteryCycleCount,
 				&out.CredentialKind, &out.CredentialNotAfter, &out.CredentialKeyLevel, &out.CredentialAttestation,
-				&shiftStarted, &shiftEmployee, &shiftName)
+				&shiftStarted, &shiftEmployee, &shiftName, &out.RetiredAt)
 	})
 	if errors.Is(err, pgxErrNoRows) {
 		return Device{}, ErrDeviceNotFound

@@ -89,6 +89,7 @@ func registerDeviceRoutes(mux *http.ServeMux, opts Options) {
 			}))
 		}
 		registerDeviceLocationsRoute(mux, opts)
+		registerDeviceRetireRoute(mux, opts)
 		mux.Handle("GET /v1/devices", requireCap(opts, auth.CapDevicesRead, "role cannot read devices", func(w http.ResponseWriter, r *http.Request, s store.Session) {
 			// Operator identity travels with custody.read (ADR 0046), not devices.read.
 			handleListDevices(w, r, opts, s.TenantID, false, auth.Role(s.Role).Can(auth.CapCustodyRead))
