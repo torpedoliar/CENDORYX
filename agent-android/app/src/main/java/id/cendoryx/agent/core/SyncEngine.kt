@@ -225,7 +225,7 @@ class SyncEngine(
                     if (outcome?.wipeAfterAck == true) {
                         // The server now holds the result; erase the device. Nothing after
                         // this line is expected to run when the platform accepts the wipe.
-                        val result = executor.execute(CommandAction.Wipe)
+                        val result = safeExecute(CommandAction.Wipe)
                         executed++
                         return SyncReport(
                             SyncOutcome.SYNCED,
@@ -266,6 +266,17 @@ class SyncEngine(
         )
     }
 
+    /**
+     * An executor that throws must not leave the command un-acked (it would be redelivered
+     * and fail again every pass until it expires): any runtime failure becomes a failed ack
+     * naming the exception class, never its message.
+     */
+    private fun safeExecute(action: CommandAction): ExecutionResult = try {
+        executor.execute(action)
+    } catch (e: RuntimeException) {
+        ExecutionResult.Failed("execution failed: " + e.javaClass.simpleName)
+    }
+
     private class MappedOutcome(val ack: AckOutcome?, val executedSomething: Boolean, val wipeAfterAck: Boolean = false)
 
     private fun executeAndMap(
@@ -289,7 +300,7 @@ class SyncEngine(
                 // if reboot() throws, the recorded outcome is corrected to failed.
                 ledger.record(command.id, AckOutcome.SUCCEEDED)
                 onLedgerChanged()
-                val result = executor.execute(action)
+                val result = safeExecute(action)
                 val ack = if (result is ExecutionResult.Failed) {
                     ledger.record(command.id, AckOutcome.FAILED)
                     onLedgerChanged()
@@ -302,7 +313,7 @@ class SyncEngine(
             is CommandAction.Unsupported -> MappedOutcome(AckOutcome.failed(action.reason), executedSomething = false)
             is CommandAction.ShowMessage, is CommandAction.Lock, is CommandAction.Ring, is CommandAction.ResetPassword,
             is CommandAction.InstallApp, is CommandAction.UninstallApp, is CommandAction.PushFile -> {
-                val ack = when (val result = executor.execute(action)) {
+                val ack = when (val result = safeExecute(action)) {
                     is ExecutionResult.Succeeded -> AckOutcome.Succeeded
                     is ExecutionResult.Failed -> AckOutcome.failed(result.reason)
                 }

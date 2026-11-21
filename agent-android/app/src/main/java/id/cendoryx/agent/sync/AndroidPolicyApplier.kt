@@ -432,8 +432,11 @@ class AndroidPolicyApplier(
         }
         if (rule.quality == "none" || rule.minLength == null) {
             // Relax the length while the old (possibly higher) quality is still in force:
-            // lowering the quality first would make a later non-zero length illegal.
-            dpm.setPasswordMinimumLength(admin, 0)
+            // lowering the quality first would make a later non-zero length illegal. Android
+            // 12+ refuses any length call while the quality is UNSPECIFIED, so skip it then.
+            if (dpm.getPasswordQuality(admin) != DevicePolicyManager.PASSWORD_QUALITY_UNSPECIFIED) {
+                dpm.setPasswordMinimumLength(admin, 0)
+            }
             dpm.setPasswordQuality(admin, quality)
         } else {
             // Raising: the quality must be in force before a non-zero length is legal.

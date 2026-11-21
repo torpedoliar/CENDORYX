@@ -57,13 +57,39 @@ object PinnedTrust {
     }
 
     /** True when at least one certificate in the chain matches one of the pins. */
-    fun verify(chain: Array<X509Certificate>, pins: List<ByteArray>): Boolean {
-        if (pins.isEmpty()) return false
-        for (cert in chain) {
+    fun verify(chain: Array<X509Certificate>, pins: List<ByteArray>): Boolean = anchorIndex(chain, pins) >= 0
+
+    /** Index of the first chain certificate whose SPKI is pinned, or -1. */
+    private fun anchorIndex(chain: Array<X509Certificate>, pins: List<ByteArray>): Int {
+        if (pins.isEmpty()) return -1
+        chain.forEachIndexed { i, cert ->
             val digest = MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded)
-            if (pins.any { it.contentEquals(digest) }) return true
+            if (pins.any { it.contentEquals(digest) }) return i
         }
-        return false
+        return -1
+    }
+
+    /**
+     * The real trust decision: a pinned certificate must be present AND the leaf must chain
+     * to it cryptographically. Each certificate below the anchor has to be signed by the next
+     * one, name it as issuer, and that issuer has to be a CA. Without this, a forged leaf
+     * shipped next to the (public) pinned CA certificate would pass — a full MITM.
+     */
+    fun verifyChain(chain: Array<X509Certificate>, pins: List<ByteArray>): Boolean {
+        val anchor = anchorIndex(chain, pins)
+        if (anchor < 0) return false
+        for (i in 0 until anchor) {
+            val subject = chain[i]
+            val issuer = chain[i + 1]
+            if (subject.issuerX500Principal != issuer.subjectX500Principal) return false
+            if (issuer.basicConstraints < 0) return false // the issuer is not a CA
+            try {
+                subject.verify(issuer.publicKey)
+            } catch (e: Exception) {
+                return false
+            }
+        }
+        return true
     }
 
     /**
@@ -121,8 +147,8 @@ object PinnedTrust {
                 for (cert in chain) {
                     cert.checkValidity()
                 }
-                if (!verify(chain, pins)) {
-                    throw CertificateException("server chain does not match the pinned Cendoryx CA")
+                if (!verifyChain(chain, pins)) {
+                    throw CertificateException("server chain does not chain to the pinned Cendoryx CA")
                 }
             }
 

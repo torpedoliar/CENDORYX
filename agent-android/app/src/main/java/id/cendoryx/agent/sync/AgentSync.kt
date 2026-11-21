@@ -820,15 +820,15 @@ object AgentSync {
             return WipeResult.NOT_DEVICE_OWNER
         }
         return try {
-            dpm.wipeData(0)
+            AndroidCommandExecutor.factoryReset(dpm)
             // Ack only after the platform accepted the wipe. The device may reset before this
             // request lands, so the server must not rely on it alone (ADR 0032: 24 h fallback
             // revokes the credential regardless).
             ackQuietly(context, commandId, AckOutcome.Succeeded)
             store.clearPendingWipe()
             WipeResult.STARTED
-        } catch (e: SecurityException) {
-            Log.w(TAG, "the platform rejected wipeData")
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "the platform rejected the wipe: " + e.javaClass.simpleName)
             ackQuietly(context, commandId, AckOutcome.failed("wipe rejected by the device"))
             store.clearPendingWipe()
             WipeResult.FAILED

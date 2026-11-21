@@ -73,11 +73,11 @@ class AndroidCommandExecutor(
         if (!isDeviceOwner(dpm)) return ExecutionResult.Failed("device owner required")
         store.clearPendingWipe()
         return try {
-            dpm.wipeData(0)
+            factoryReset(dpm)
             ExecutionResult.Succeeded
-        } catch (e: SecurityException) {
-            android.util.Log.e("CendoryxWipe", "the platform rejected wipeData after the ack", e)
-            ExecutionResult.Failed("wipe rejected by the device")
+        } catch (e: RuntimeException) {
+            android.util.Log.e("CendoryxWipe", "the platform rejected the wipe after the ack", e)
+            ExecutionResult.Failed("wipe rejected by the device: " + e.javaClass.simpleName)
         }
     }
 
@@ -455,11 +455,19 @@ class AndroidCommandExecutor(
         }
     }
 
-    private companion object {
-        const val COMMAND_CHANNEL_ID = "agent_commands"
-        const val COMMAND_NOTIFICATION_ID = 2
-        const val RING_SECONDS = 30
-        const val INSTALL_TIMEOUT_SECONDS = 120L
-        const val UNINSTALL_REQUEST_CODE = 4712
+    companion object {
+        /**
+         * Factory reset as Device Owner. Android 14 (API 34) refuses wipeData on the system
+         * user for apps targeting 34+ (IllegalStateException); wipeDevice is the replacement.
+         */
+        fun factoryReset(dpm: DevicePolicyManager) {
+            if (android.os.Build.VERSION.SDK_INT >= 34) dpm.wipeDevice(0) else dpm.wipeData(0)
+        }
+
+        private const val COMMAND_CHANNEL_ID = "agent_commands"
+        private const val COMMAND_NOTIFICATION_ID = 2
+        private const val RING_SECONDS = 30
+        private const val INSTALL_TIMEOUT_SECONDS = 120L
+        private const val UNINSTALL_REQUEST_CODE = 4712
     }
 }

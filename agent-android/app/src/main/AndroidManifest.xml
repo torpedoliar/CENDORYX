@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -7,6 +8,13 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android 11+ package visibility applies to the Device Owner too: without this the agent
+         cannot see most installed apps, so inventory is incomplete, kiosk allowlists look
+         "not launchable" and uninstall_app misreports. An MDM agent outside Google Play
+         legitimately needs the full package list. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
     <!-- Operator feedback (design §8): success/failure buzz on shift check in. -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Device Owner grants this to itself at provisioning so the serial can seed device_key. -->

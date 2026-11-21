@@ -129,6 +129,17 @@ class SyncEngineTest {
         assertEquals("device owner required", api.acks.single().second.reason)
     }
 
+    @Test fun anExecutorExceptionIsAckedFailedInsteadOfAbortingThePass() {
+        val api = FakeApi()
+        api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("c-1", "lock", emptyMap(), null), AgentCommand("c-2", "ring", emptyMap(), null))))
+        val executor = FakeExecutor().apply { throwOnExecute = IllegalStateException("boom") }
+        engine(api, executor).sync(heartbeatFacts)
+
+        assertEquals(2, api.acks.size)
+        assertEquals("failed", api.acks[0].second.result)
+        assertEquals("execution failed: IllegalStateException", api.acks[0].second.reason)
+    }
+
     @Test fun remoteWipeIsAckedFirstThenExecuted() {
         val api = FakeApi()
         val wipe = AgentCommand("w-1", "wipe", emptyMap(), null)
@@ -570,9 +581,12 @@ class SyncEngineTest {
         var wipeAfterCalls = -1
         var apiForOrdering: FakeApi? = null
 
+        var throwOnExecute: RuntimeException? = null
+
         override fun execute(action: CommandAction): ExecutionResult {
             if (action == CommandAction.Wipe) wipeAfterCalls = apiForOrdering?.calls?.size ?: -1
             actions += action
+            throwOnExecute?.let { throw it }
             return result
         }
 
