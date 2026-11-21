@@ -95,6 +95,27 @@ func TestIssueClientCertRejectsNonP256(t *testing.T) {
 	}
 }
 
+// A CSR whose signature does not verify (here: the last signature byte flipped) proves no
+// possession of the key and must not be certified.
+func TestIssueClientCertRejectsABadCSRSignature(t *testing.T) {
+	issuer, err := NewIssuerForTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	der := ecCSR(t, "device")
+	if _, err := x509.ParseCertificateRequest(der); err != nil {
+		t.Fatal(err)
+	}
+	tampered := append([]byte(nil), der...)
+	tampered[len(tampered)-1] ^= 0x01
+	if _, err := x509.ParseCertificateRequest(tampered); err != nil {
+		t.Fatalf("the tampered CSR must still parse, so only the signature check can catch it: %v", err)
+	}
+	if _, err := issuer.IssueClientCert(tampered, "device", time.Now()); err == nil || !strings.Contains(err.Error(), "signature") {
+		t.Fatalf("err = %v, want a signature rejection", err)
+	}
+}
+
 func TestIssueClientCertRejectsEmptyDevice(t *testing.T) {
 	issuer, err := NewIssuerForTest()
 	if err != nil {

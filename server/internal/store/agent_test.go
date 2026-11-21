@@ -76,9 +76,19 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 		}, now); err != nil {
 			t.Fatalf("heartbeat: %v (a missing UPDATE grant fails here)", err)
 		}
-		page, err := pApp.ListDevices(ctx, tenantA, Filter{}, 100, "")
-		if err != nil {
-			t.Fatalf("list: %v", err)
+		// Walk every page: the shared test tenant holds devices from other tests, so the new
+		// device need not be on the first one.
+		var page PageResult
+		for token := ""; ; {
+			next, err := pApp.ListDevices(ctx, tenantA, Filter{}, 100, token)
+			if err != nil {
+				t.Fatalf("list: %v", err)
+			}
+			page.Devices = append(page.Devices, next.Devices...)
+			if next.NextToken == "" {
+				break
+			}
+			token = next.NextToken
 		}
 		found := false
 		for _, d := range page.Devices {

@@ -106,6 +106,12 @@ func (i *Issuer) IssueClientCert(csrDER []byte, deviceID string, now time.Time) 
 	if err != nil {
 		return IssuedCertificate{}, fmt.Errorf("pki: parse CSR: %w", err)
 	}
+	// Proof of possession: the CSR must be signed by the key it asks a certificate for.
+	// Parsing alone accepts any public key, so a caller could otherwise bind a device id to
+	// a key it does not hold.
+	if err := req.CheckSignature(); err != nil {
+		return IssuedCertificate{}, fmt.Errorf("pki: CSR signature does not verify: %w", err)
+	}
 	pub, ok := req.PublicKey.(*ecdsa.PublicKey)
 	if !ok || pub.Curve != elliptic.P256() {
 		return IssuedCertificate{}, errors.New("pki: CSR public key must be EC P-256")
