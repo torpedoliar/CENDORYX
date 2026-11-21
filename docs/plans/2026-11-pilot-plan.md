@@ -79,13 +79,28 @@ flowchart LR
 
 ## Task
 
-### Task 1: Penyimpanan pengaturan instance — `[ ]`
+### Task 1: Penyimpanan pengaturan instance — `[x]`
 - **Tujuan:** pengaturan operasional pindah dari env ke DB dan berlaku tanpa restart.
 - **Arahan:** migrasi `instance_settings` (key PK, value jsonb, updated_by, updated_at) + grant; rahasia (password SMTP, token Telegram, kunci privat nanti) dienkripsi AES-256-GCM dengan master key dari bootstrap; `internal/settings` Service (getter bertipe, cache, `LISTEN/NOTIFY settings_changed`); pindahkan SMTP/Telegram, jam sesi, throttle login, retensi custody; worker notifikasi, sign-in, dan sweep retensi membaca dari service; nilai env mengisi tabel sekali saat start pertama.
 - **Tes:** roundtrip; rahasia tidak pernah keluar dalam plaintext; instance kedua melihat perubahan lewat NOTIFY; master key salah → error jelas tanpa panic; worker notifikasi memakai SMTP baru tanpa restart.
 - **Demo:** ubah SMTP lewat API, alert berikutnya memakainya tanpa restart.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi (2026-11-21, commit `540e2e8`):**
+  - `go test ./...` di `server` lulus semua (dengan Postgres tes). Tes baru:
+    - `internal/secretbox`: roundtrip tanpa plaintext; kunci lain, label lain, atau data dirusak → `ErrWrongKey`.
+    - `internal/settings` (backend memori): roundtrip; rahasia tersegel di tabel dan hanya `*_set` di tampilan publik; patch tidak valid tidak menulis apa pun; master key salah → error yang menyebut nama key, tanpa panic; tanpa master key rahasia ditolak (`ErrNoMasterKey`); seed dari env hanya sekali dan nilai dashboard menang; key tak dikenal diabaikan (aman untuk rollback).
+    - `TestSecondInstanceSeesChangesThroughNotify` (Postgres): instance kedua memuat ulang lewat NOTIFY; audit memuat nama key tanpa nilai rahasia.
+    - `notify.TestLiveSenderUsesTheCurrentRelayForEachMessage`: relay diganti, pesan berikutnya lewat relay baru.
+    - `httpapi.TestLiveSessionLengthAppliesWithoutARestart`: max-age cookie ikut nilai live; nilai tidak valid jatuh ke nilai statis.
+    - `ratelimit.TestReconfigureAppliesToExistingBuckets`, `config.TestMasterKeyParsing`.
+  - Demo langsung: server berjalan dengan `CENDORYX_MASTER_KEY`, `email_ready=false` saat start. SMTP diisi ke `instance_settings` + `pg_notify` tanpa restart; worker langsung mencoba relay baru, lalu setelah relay diganti lagi email terkirim ke `dev/smtpsink` (`status=sent`, `attempts=3`, isi pesan tampil di sink). Baris demo dihapus setelahnya.
+  - Compose prod tervalidasi (`docker compose config --quiet`).
+  - Harness TC22 tidak dijalankan: task ini tidak menyentuh agent atau endpoint agent.
+- **Catatan/penyimpangan:**
+  - Belum ada endpoint HTTP untuk mengubah pengaturan (itu Task 2), jadi demo menulis tabel langsung + NOTIFY, persis jalur yang dipakai service.
+  - Master key sementara dari `CENDORYX_MASTER_KEY` (compose + `.env.example`); file bootstrap menggantikannya di Task 5.
+  - Temuan: retensi custody tidak pernah berjalan otomatis (field `CustodyRetentionDays` tidak dipakai), dan role runtime memang tidak boleh menghapus riwayat custody (ADR 0025). Field yang mati dihapus; CLI `retention` kini memakai nilai dashboard. Penjadwalan hariannya masuk installer (Task 7/8).
+  - Port 2525 dicadangkan Windows di mesin ini; sink demo memakai 31025.
+  - Worker notifikasi kini selalu berjalan; baris hanya diantrekan untuk kanal yang transport-nya siap.
 
 ### Task 2: Halaman Pengaturan Instance + peran instance admin — `[ ]`
 - **Tujuan:** pengaturan Task 1 bisa diubah dari UI.
