@@ -7,9 +7,20 @@
 # Not covered here: dashboard TLS termination, a secrets manager, more than one API replica.
 name: cendoryx
 
+# Docker's json-file driver keeps container logs forever by default; a plant server that
+# runs for months fills its disk with them. 5 x 10 MB per container is enough to debug.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   postgres:
-    image: postgres:16
+    logging: *default-logging
+    # Pinned by digest so a rebuild or a new host gets exactly the tested database image.
+    # To upgrade: docker pull postgres:16, test, then copy the new RepoDigest here.
+    image: postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c
     restart: unless-stopped
     environment:
       POSTGRES_DB: cendoryx
@@ -28,7 +39,10 @@ services:
   # One-shot: applies pending migrations, then the least-privilege runtime role, then
   # sets that role's password from the environment. Safe to re-run on every deploy.
   migrate:
-    image: postgres:16
+    logging: *default-logging
+    # Pinned by digest so a rebuild or a new host gets exactly the tested database image.
+    # To upgrade: docker pull postgres:16, test, then copy the new RepoDigest here.
+    image: postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c
     restart: "no"
     depends_on:
       postgres:
@@ -46,6 +60,7 @@ services:
     entrypoint: ["bash", "/cendoryx/migrate.sh"]
 
   api:
+    logging: *default-logging
     build:
       context: ../server
       dockerfile: Dockerfile
@@ -120,6 +135,7 @@ services:
 # The dashboard build + reverse proxy. One host serves both the SPA and /v1, so the app
   # needs no ?api= parameter (same-origin API base, ADR 0051).
   web:
+    logging: *default-logging
     build:
       context: ../web
       dockerfile: Dockerfile
