@@ -186,6 +186,7 @@ object AgentWire {
             body = Json.encode(body),
             // Client timeout = hold + 30 s (agent-v1 §5); connect stays at the default.
             readTimeoutOverrideMs = (holdSeconds + 30) * 1000,
+            wakeable = true,
         )
     }
 

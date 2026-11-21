@@ -34,6 +34,9 @@ class UrlConnectionTransport(
 ) : HttpTransport {
     override fun execute(request: HttpRequest): HttpResponse {
         val conn = URL(request.url).openConnection() as HttpURLConnection
+        if (request.wakeable && !DoorbellWake.attach(java.io.Closeable { conn.disconnect() })) {
+            throw IOException("doorbell hold skipped: a local wake is pending")
+        }
         try {
             conn.requestMethod = request.method
             conn.connectTimeout = connectTimeoutMs
@@ -63,6 +66,7 @@ class UrlConnectionTransport(
             } ?: ""
             return HttpResponse(status, body)
         } finally {
+            if (request.wakeable) DoorbellWake.detach()
             conn.disconnect()
         }
     }

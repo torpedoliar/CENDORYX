@@ -35,6 +35,8 @@ object AgentScheduler {
 
     /** One pass now: after provisioning, after boot, or when the operator taps "sync". */
     fun syncNow(context: Context, retryOnFailure: Boolean = true) {
+        // A running pass may be parked in a doorbell hold; cut it so this pass starts now.
+        id.cendoryx.agent.core.DoorbellWake.wake()
         val request = OneTimeWorkRequestBuilder<AgentSyncWorker>()
             .setConstraints(networkOnly())
             .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, RETRY_BACKOFF_SECONDS, TimeUnit.SECONDS)

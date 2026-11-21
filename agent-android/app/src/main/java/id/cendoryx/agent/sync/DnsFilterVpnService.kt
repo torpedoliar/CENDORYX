@@ -1,8 +1,14 @@
 package id.cendoryx.agent.sync
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.os.Build
+import id.cendoryx.agent.R
 import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import id.cendoryx.agent.core.DnsReply
@@ -28,6 +34,7 @@ class DnsFilterVpnService : VpnService() {
 
     private val running = AtomicBoolean(false)
     private var tun: ParcelFileDescriptor? = null
+    @Volatile private var rules: RuleSet = RuleSet("off", emptyList())
 
     companion object {
         const val ACTION_START = "id.cendoryx.agent.DNS_FILTER_START"
@@ -40,12 +47,40 @@ class DnsFilterVpnService : VpnService() {
         // every lookup would simply time out (which looks like "blocking works").
         const val TUN_ADDRESS = "10.255.255.2"
         const val DNS_SERVER = "10.255.255.53"
+        // Same channel as the agent status notification; its own id so both can show.
+        private const val CHANNEL_ID = "agent_status"
+        private const val NOTIFICATION_ID = 2
+
+        /**
+         * Starts (or reloads) the filter. startForegroundService is allowed from the
+         * background for a Device Owner (Android 12 FGS exemptions); startService is not.
+         */
+        fun start(context: Context) {
+            context.startForegroundService(Intent(context, DnsFilterVpnService::class.java).setAction(ACTION_START))
+        }
+
+        fun stop(context: Context) {
+            context.startForegroundService(Intent(context, DnsFilterVpnService::class.java).setAction(ACTION_STOP))
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Every start goes foreground first: the agent starts this service with
+        // startForegroundService (a plain startService from the background sync worker is
+        // refused on Android 8+), which obliges startForeground within seconds even for STOP.
+        // Foreground also keeps the cached-app freezer from parking the DNS loop.
+        goForeground()
         when (intent?.action) {
             ACTION_STOP -> { teardown(); return START_NOT_STICKY }
-            ACTION_START -> {
+            // ACTION_START comes from every sync pass. A null intent is the system restarting
+            // this START_STICKY service after the process died, and SERVICE_INTERFACE is the
+            // system bringing the always-on VPN up at boot. All three mean "filter per the
+            // stored policy": reload the rules so a changed domain list takes effect without
+            // a restart, and start the loop if it is not running.
+            ACTION_START, null, SERVICE_INTERFACE -> {
+                val next = currentWebFilter(AgentStore(this))
+                if (next.mode == "off") { teardown(); return START_NOT_STICKY }
+                rules = next
                 if (running.compareAndSet(false, true)) Thread { runFilter() }.start()
                 return START_STICKY
             }
@@ -53,17 +88,47 @@ class DnsFilterVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
+    /** The user or the system took the VPN away: report the filter as down, honestly. */
+    override fun onRevoke() {
+        teardown()
+    }
+
     private fun teardown() {
         AgentStore(this).setWebFilterActive(false)
         tun?.close()
         tun = null
         running.set(false)
+        stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    private fun goForeground() {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+            nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW))
+        }
+        val n = Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle(getString(R.string.web_filter_notif_title))
+            .setContentText(getString(R.string.web_filter_notif_text))
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setOngoing(true)
+            .build()
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SYSTEM_EXEMPTED)
+            } else {
+                startForeground(NOTIFICATION_ID, n)
+            }
+        } catch (e: Exception) {
+            // Not fatal for a start the system itself made (always-on); the loop still runs,
+            // it is just exposed to background limits again.
+            android.util.Log.w("CendoryxVpn", "startForeground failed: " + e.javaClass.simpleName)
+        }
     }
 
     private fun runFilter() {
         val store = AgentStore(this)
-        val rules = currentWebFilter(store).takeIf { it.mode != "off" } ?: run { teardown(); return }
+        if (rules.mode == "off") { teardown(); return }
         // Capture the REAL network DNS BEFORE the VPN re-points the active network at the
         // tunnel — reading it after establish would hand us our own 10.255.255.1 and loop.
         val upstreamHost = systemDns()
@@ -81,7 +146,7 @@ class DnsFilterVpnService : VpnService() {
             }
             tun = builder.establish() ?: throw IllegalStateException("VPN establish returned null")
             store.setWebFilterActive(true)
-            interceptDns(rules, upstreamHost)
+            interceptDns(upstreamHost)
         } catch (e: Exception) {
             android.util.Log.w("CendoryxVpn", "filter loop failed", e)
         } finally {
@@ -89,7 +154,7 @@ class DnsFilterVpnService : VpnService() {
         }
     }
 
-    private fun interceptDns(rules: RuleSet, upstreamHost: String) {
+    private fun interceptDns(upstreamHost: String) {
         val fd = tun ?: return
         val input = FileInputStream(fd.fileDescriptor)
         val output = FileOutputStream(fd.fileDescriptor)
@@ -120,7 +185,9 @@ class DnsFilterVpnService : VpnService() {
             if (dnsLen < 12) continue
             val qname = QName.parse(pkt, dns, n) ?: continue
             if (seen < 20) { seen++; android.util.Log.i("CendoryxVpn", "query " + qname) }
-            if (WebFilterPlan.blocked(qname, rules.mode, rules.domains)) {
+            // Read the volatile rule set per query: a policy update swaps it in place.
+            val current = rules
+            if (WebFilterPlan.blocked(qname, current.mode, current.domains)) {
                 writeNxDomainBack(pkt, dns, output)
                 continue
             }

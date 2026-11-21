@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- The web filter VPN runs in the foreground so the cached-app freezer and background
+         service limits cannot silently stop it. systemExempted is allowed for a Device Owner (lint only
+         knows the exact-alarm route, hence tools:ignore on the service). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Android 11+ package visibility applies to the Device Owner too: without this the agent
          cannot see most installed apps, so inventory is incomplete, kiosk allowlists look
@@ -30,6 +34,7 @@
 
 
     <application
+        android:name=".CendoryxApp"
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -121,6 +126,8 @@
         <service
             android:name=".sync.DnsFilterVpnService"
             android:exported="false"
+            android:foregroundServiceType="systemExempted"
+            tools:ignore="ForegroundServicePermission"
             android:permission="android.permission.BIND_VPN_SERVICE">
             <intent-filter>
                 <action android:name="android.net.VpnService" />

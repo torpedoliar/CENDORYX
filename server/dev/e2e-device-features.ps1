@@ -103,7 +103,9 @@ try {
     Adb shell input keyevent KEYCODE_WAKEUP | Out-Null
     Adb shell am broadcast -n $receiver -a "$agentPkg.DEBUG_RESET" | Out-Null
     Adb shell am broadcast -n $receiver -a "$agentPkg.DEBUG_PROVISION" --es server "https://127.0.0.1:$AgentPort" --es token $tok.token --es server_spki_pins $pin | Out-Null
-    for ($i = 0; $i -lt 45; $i++) { Start-Sleep -Seconds 2; $deviceId = Psql "SELECT id::text FROM device WHERE enrolled_via_token_id='$($tok.id)' LIMIT 1"; if ($deviceId) { break } }
+    # Up to 300 s: a doorbell hold from the previous identity (up to 270 s since long-polls
+    # are no longer cut at 10 s) finishes before the agent's next pass enrolls.
+    for ($i = 0; $i -lt 150; $i++) { Start-Sleep -Seconds 2; $deviceId = Psql "SELECT id::text FROM device WHERE enrolled_via_token_id='$($tok.id)' LIMIT 1"; if ($deviceId) { break } }
     Check 'device enrolled' ($deviceId.Length -eq 36) True
     if (-not $deviceId) { throw 'device did not enroll' }
     Check 'credential is a client certificate' (Psql "SELECT count(*) FROM device_credential WHERE device_id='$deviceId' AND kind='mtls-cert' AND revoked_at IS NULL") '1'
@@ -202,6 +204,31 @@ try {
     Check 'DoH bootstrap host refused by the filter' ($doh -match 'unknown host|bad address') True
     $allowed = "$(Adb shell 'ping -c 1 -W 3 www.google.com 2>&1')"
     Check 'allowed host still resolves' ($allowed -notmatch 'unknown host|bad address') True
+    # A changed blocklist must take effect on the RUNNING filter (rules reload on start):
+    # a domain only the NEW list names (never resolved before, so no DNS cache hides it) is refused.
+    $v = Publish $policy '{"web_filter":{"mode":"blocklist","domains":["blocked.example","wikipedia.org"]}}'
+    Check 'web filter update applied' (WaitApplied $deviceId $v) True
+    Start-Sleep -Seconds 3
+    $nowBlocked = "$(Adb shell 'ping -c 1 -W 3 www.wikipedia.org 2>&1')"
+    Check 'updated blocklist enforced without restart' ($nowBlocked -match 'unknown host|bad address') True
+    # The process dies (crash, low-memory kill): the system restarts the sticky / always-on
+    # VPN service with a null or SERVICE_INTERFACE intent, which must bring the filter back.
+    # `am crash` refuses a Device Owner ("protected package"), so the debug build kills its
+    # own process with run-as (same uid). The probe names are fresh subdomains of a blocked
+    # domain that resolve publicly: "unknown host" can only come from a running filter.
+    $pidBefore = "$(Adb shell pidof $agentPkg)".Trim()
+    Adb shell run-as $agentPkg kill -9 $pidBefore | Out-Null
+    $back = $false; $pidAfter = ''
+    for ($i = 0; $i -lt 30; $i++) {
+        Start-Sleep -Seconds 3
+        $pidAfter = "$(Adb shell pidof $agentPkg)".Trim()
+        if (-not $pidAfter -or $pidAfter -eq $pidBefore) { continue }
+        $lang = @('en','de','fr','ja','es','it','nl','pl','pt','ru','sv','zh','id','ko','ar','fa','he','hi','tr','uk','vi','cs','fi','hu','no','ro','da','el','th','ms')[$i]
+        $probe = "$(Adb shell "ping -c 1 -W 3 $lang.wikipedia.org 2>&1")"
+        if ($probe -match 'unknown host|bad address') { $back = $true; break }
+    }
+    Check 'agent process was really killed' ($pidBefore -and $pidAfter -ne $pidBefore) True
+    Check 'filter restored after the agent process died' $back True
     $v = Publish $policy '{}'
     Check 'web filter cleared' (WaitApplied $deviceId $v) True
 }

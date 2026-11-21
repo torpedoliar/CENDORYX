@@ -55,6 +55,8 @@ data class HttpRequest(
     val body: String,
     /** Per-request read timeout for long-polls; null keeps the transport default. */
     val readTimeoutOverrideMs: Int? = null,
+    /** The doorbell long-poll: [DoorbellWake] may close it to start a pass sooner. */
+    val wakeable: Boolean = false,
 ) {
     override fun toString(): String = "HttpRequest($method $url, headers=${headers.keys}, body=<${body.length} bytes>)"
 }

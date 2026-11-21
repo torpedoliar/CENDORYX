@@ -84,4 +84,6 @@
     <string name="kiosk_exit_wrong">Wrong PIN</string>
     <string name="kiosk_exit_locked">Too many wrong PINs. Try again in 5 minutes.</string>
     <string name="kiosk_exit_no_pin">No exit PIN is set for this kiosk. Ask IT.</string>
+    <string name="web_filter_notif_title">Web filter active</string>
+    <string name="web_filter_notif_text">Website access on this device is filtered by your organisation.</string>
 </resources>

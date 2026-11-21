@@ -46,6 +46,7 @@ import id.cendoryx.agent.core.SyncReport
 import id.cendoryx.agent.core.UrlConnectionTransport
 import id.cendoryx.agent.core.AgentPhase
 import id.cendoryx.agent.core.Doorbell
+import id.cendoryx.agent.core.DoorbellWake
 import id.cendoryx.agent.core.EventOutbox
 import id.cendoryx.agent.store.AgentStore
 import id.cendoryx.agent.work.AgentScheduler
@@ -76,6 +77,9 @@ object AgentSync {
      */
     @Synchronized
     fun runOnce(context: Context): RunReport {
+        // This pass fulfils every wake requested before it started; only a wake that arrives
+        // while it runs may cut its doorbell hold short.
+        DoorbellWake.consume()
         val store = AgentStore(context)
         val serverUrl = store.serverUrl() ?: return RunReport(RunKind.NO_CONFIG, store.configError())
         var transport = transportFor(store, serverUrl)
@@ -420,6 +424,9 @@ object AgentSync {
         var sync = first
         val deadline = System.currentTimeMillis() + DOORBELL_LOOP_MAX_MS
         while (System.currentTimeMillis() < deadline && session.state.phase == AgentPhase.ENROLLED) {
+            // Local work is waiting (a Check In, provisioning): end the pass so the next one
+            // starts now instead of after a full hold (up to Doorbell.MAX_HOLD_SECONDS).
+            if (DoorbellWake.consume()) return sync
             val started = System.currentTimeMillis()
             val reply = api.signal(credential, store.doorbellCursor(), hold)
             when (reply) {
@@ -450,6 +457,9 @@ object AgentSync {
                     return sync
                 }
                 else -> {
+                    // Our own wake closed the connection: not a proxy cutting long requests,
+                    // so the hold length stays as it is.
+                    if (DoorbellWake.consume()) return sync
                     // Dropped before the hold finished: revert and lock (agent-v1 §5).
                     lockedUntil = System.currentTimeMillis() + Doorbell.LOCK_HOURS * 3_600_000L
                     store.saveDoorbell(hold, lastGood, lockedUntil)
@@ -599,9 +609,13 @@ object AgentSync {
             // and Private DNS is pinned so a user cannot point it at a DoT server.
             try { dpm.setAlwaysOnVpnPackage(admin, context.packageName, false) } catch (e: Exception) { Log.w(TAG, "setAlwaysOnVpnPackage failed", e) }
             pinPrivateDns(dpm, admin, true)
-            runCatching { context.startService(Intent(context, DnsFilterVpnService::class.java).setAction(DnsFilterVpnService.ACTION_START)) }
-        } else {
-            runCatching { context.startService(Intent(context, DnsFilterVpnService::class.java).setAction(DnsFilterVpnService.ACTION_STOP)) }
+            runCatching { DnsFilterVpnService.start(context) }.onFailure { Log.w(TAG, "web filter start refused: " + it.javaClass.simpleName) }
+        } else if (store.webFilterActive()) {
+            // Only a running filter needs a stop: a foreground start just to stop would flash
+            // a notification on every sync of a device without a filter.
+            runCatching { DnsFilterVpnService.stop(context) }.onFailure { Log.w(TAG, "web filter stop refused: " + it.javaClass.simpleName) }
+        }
+        if (wf == null || wf.mode == "off") {
             try { dpm.setAlwaysOnVpnPackage(admin, null, false) } catch (_: Exception) {}
             pinPrivateDns(dpm, admin, false)
         }
