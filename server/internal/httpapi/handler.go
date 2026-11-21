@@ -13,12 +13,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/agentapk"
 	"github.com/cendoryx/cendoryx/server/internal/attestation"
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
+	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 	"github.com/cendoryx/cendoryx/server/internal/settings"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
@@ -90,6 +92,11 @@ type Options struct {
 	Network LiveNetwork
 	// NetworkStatus describes listeners and certificates for the settings page.
 	NetworkStatus func() NetworkStatus
+	// AgentAPK is the provisioning APK uploaded in the dashboard (Task 4); nil disables the
+	// upload and the public download.
+	AgentAPK *agentapk.Store
+	// SecretBox seals per-token secrets (the Wi-Fi password). Nil: none can be stored.
+	SecretBox *secretbox.Box
 	// TrustProxy makes the client limiters read X-Forwarded-For (see TrustProxyHops).
 	// Leave it off unless the API is only reachable through reverse proxies.
 	TrustProxy bool
@@ -319,6 +326,7 @@ func New(opts Options) http.Handler {
 		registerSettingsRoutes,
 		registerInstanceSettingsRoutes,
 		registerNetworkRoutes,
+		registerAgentAPKRoutes,
 		registerPartnerRoutes,
 	} {
 		register(mux, opts)

@@ -56,6 +56,7 @@ func (l liveNetwork) AgentSPKIPins() []string {
 }
 func (l liveNetwork) TrustedProxies() []netip.Prefix { return l.s.Current().TrustedProxyPrefixes() }
 func (l liveNetwork) DashboardHTTPS() bool           { return l.s.Current().DashboardHTTPS() }
+func (l liveNetwork) DashboardURL() string           { return l.s.Current().DashboardURL }
 
 // networkStatus reports listeners and certificates for the settings page and its reverse
 // proxy guide.

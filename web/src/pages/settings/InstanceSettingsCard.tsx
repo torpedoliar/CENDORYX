@@ -9,8 +9,9 @@ import {
 } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
 import { ProxyGuide } from './ProxyGuide'
+import { AgentApkPanel } from './AgentApkPanel'
 
-type Tab = 'notify' | 'security' | 'network' | 'retention'
+type Tab = 'notify' | 'security' | 'network' | 'agent' | 'retention'
 
 /** Editable copy of the settings; secrets start empty and are only sent when typed. */
 type Draft = Omit<ApiInstanceSettings, 'smtp_password_set' | 'telegram_bot_token_set' | 'secrets_writable'> & {
@@ -166,6 +167,7 @@ export function InstanceSettingsCard() {
               { value: 'notify', label: t('instance.tab.notify') },
               { value: 'security', label: t('instance.tab.security') },
               { value: 'network', label: t('instance.tab.network') },
+              { value: 'agent', label: t('instance.tab.agent') },
               { value: 'retention', label: t('instance.tab.retention') },
             ]} />
           </div>
@@ -233,6 +235,7 @@ export function InstanceSettingsCard() {
             <ProxyGuide draft={draft} network={network} />
           </div>
         )}
+        {tab === 'agent' && <AgentApkPanel base={base} />}
         {draft && tab === 'retention' && (
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             {num('custody_retention_days', 30, 36500)}

@@ -9,8 +9,11 @@
  *   - `server_spki_pins`: comma-separated base64 SHA-256 SPKI pins. A release agent refuses
  *     an https server without them, so the QR must carry what the server returned.
  *
- * The device-admin download extras are added only when the deployment hosts a release APK
- * (CENDORYX_AGENT_APK_URL + CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM): then the setup wizard of
+ * Wi-Fi extras (PROVISIONING_WIFI_*) are added when the token names a network, so a blank
+ * device joins it before downloading the agent (pilot plan Task 4).
+ *
+ * The device-admin download extras are added only when the installation hosts the agent APK
+ * (uploaded in Settings → Agent APK, or the older CENDORYX_AGENT_APK_URL): then the setup wizard of
  * a factory-reset handset downloads and verifies the agent itself. Without them the QR still
  * enrolls an agent that is already installed (adb / StageNow), but cannot provision a blank
  * device. System apps stay enabled on that path: Zebra's scanner stack (DataWedge, OEMConfig)
@@ -30,6 +33,10 @@ export type ProvisioningPayload = {
   "android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION"?: string
   "android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM"?: string
   "android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED"?: boolean
+  "android.app.extra.PROVISIONING_WIFI_SSID"?: string
+  "android.app.extra.PROVISIONING_WIFI_PASSWORD"?: string
+  "android.app.extra.PROVISIONING_WIFI_SECURITY_TYPE"?: "WPA" | "WEP" | "NONE"
+  "android.app.extra.PROVISIONING_WIFI_HIDDEN"?: boolean
 }
 
 /** The subset of the token issue response the QR is built from. */
@@ -39,6 +46,11 @@ export type ProvisioningSource = {
   server_spki_pins?: string[]
   agent_apk_url?: string
   agent_apk_signature_checksum?: string
+  /** Wi-Fi the setup wizard joins before it downloads the agent (Task 4). */
+  wifi_ssid?: string
+  wifi_password?: string
+  wifi_security?: "WPA" | "WEP" | "NONE"
+  wifi_hidden?: boolean
 }
 
 export function provisioningPayload(src: ProvisioningSource): ProvisioningPayload {
@@ -53,6 +65,12 @@ export function provisioningPayload(src: ProvisioningSource): ProvisioningPayloa
     payload["android.app.extra.PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION"] = src.agent_apk_url
     payload["android.app.extra.PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM"] = src.agent_apk_signature_checksum
     payload["android.app.extra.PROVISIONING_LEAVE_ALL_SYSTEM_APPS_ENABLED"] = true
+  }
+  if (src.wifi_ssid) {
+    payload["android.app.extra.PROVISIONING_WIFI_SSID"] = src.wifi_ssid
+    payload["android.app.extra.PROVISIONING_WIFI_SECURITY_TYPE"] = src.wifi_security ?? (src.wifi_password ? "WPA" : "NONE")
+    if (src.wifi_password) payload["android.app.extra.PROVISIONING_WIFI_PASSWORD"] = src.wifi_password
+    if (src.wifi_hidden) payload["android.app.extra.PROVISIONING_WIFI_HIDDEN"] = true
   }
   return payload
 }

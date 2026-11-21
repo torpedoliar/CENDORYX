@@ -580,6 +580,10 @@ export type ApiEnrollmentToken = {
   uses_count: number
   revoked_at?: string
   created_at: string
+  /** Wi-Fi the setup wizard joins (Task 4); the password is never listed. */
+  wifi_ssid?: string
+  wifi_security?: "WPA" | "WEP" | "NONE"
+  wifi_hidden?: boolean
 }
 
 /** The issue response is the only place the raw bearer token is ever sent. */
@@ -590,6 +594,8 @@ export type ApiIssuedEnrollmentToken = ApiEnrollmentToken & {
   /** Release APK download + signing-cert checksum for QR provisioning of a blank device. */
   agent_apk_url?: string
   agent_apk_signature_checksum?: string
+  /** Echoed once, like the token, so the QR can carry it. */
+  wifi_password?: string
 }
 
 export type ApiEnrollmentTokensPage = {
@@ -617,7 +623,10 @@ export async function fetchEnrollmentTokens(
 
 export async function issueEnrollmentToken(
   base: string,
-  input: { group_id: string; ttl_seconds?: number; max_uses?: number },
+  input: {
+    group_id: string; ttl_seconds?: number; max_uses?: number
+    wifi_ssid?: string; wifi_password?: string; wifi_security?: "WPA" | "WEP" | "NONE"; wifi_hidden?: boolean
+  },
   opts: ApiRequestOptions = {},
 ): Promise<ApiIssuedEnrollmentToken> {
   const res = await fetch(base + "/v1/enrollment-tokens", {
@@ -1115,6 +1124,39 @@ export type ApiInstanceNetwork = {
   leaf_hosts: string[]
   device_ca_not_after?: string
   server_ca_pem?: string
+}
+
+/** The provisioning agent APK (Task 4), instance admin only. */
+export type ApiAgentAPK = {
+  present: boolean
+  package?: string
+  version_code?: number
+  version_name?: string
+  sha256?: string
+  size_bytes?: number
+  signature_checksum?: string
+  signature_scheme?: number
+  uploaded_at?: string
+  uploaded_by?: string
+  download_url?: string
+  catalog_release_id?: string
+  catalog_note?: string
+}
+
+export async function fetchAgentAPK(base: string, opts: ApiRequestOptions = {}): Promise<ApiAgentAPK> {
+  const res = await fetchWithDeadline(base + "/v1/instance/agent-apk", opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiAgentAPK
+}
+
+/** Uploads the agent APK; channel "none" keeps it out of the update catalog. */
+export async function uploadAgentAPK(base: string, file: File, channel: "none" | "pilot" | "stable", credentials?: RequestCredentials): Promise<ApiAgentAPK> {
+  const form = new FormData()
+  form.set("channel", channel)
+  form.set("apk", file)
+  const res = await fetch(base + "/v1/instance/agent-apk", { method: "POST", credentials: credentials ?? "omit", body: form })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiAgentAPK
 }
 
 export async function fetchInstanceNetwork(base: string, opts: ApiRequestOptions = {}): Promise<ApiInstanceNetwork> {

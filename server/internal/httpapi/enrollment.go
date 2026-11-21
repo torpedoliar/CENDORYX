@@ -33,6 +33,9 @@ type enrollmentTokenDTO struct {
 	UsesCount     int     `json:"uses_count"`
 	RevokedAt     *string `json:"revoked_at,omitempty"`
 	CreatedAt     string  `json:"created_at"`
+	WifiSSID      string  `json:"wifi_ssid,omitempty"`
+	WifiSecurity  string  `json:"wifi_security,omitempty"`
+	WifiHidden    bool    `json:"wifi_hidden,omitempty"`
 }
 
 // issueEnrollmentResponse is the only place the raw token ever appears.
@@ -46,6 +49,9 @@ type issueEnrollmentResponse struct {
 	// Omitted when the deployment hosts no release APK.
 	AgentAPKURL               string `json:"agent_apk_url,omitempty"`
 	AgentAPKSignatureChecksum string `json:"agent_apk_signature_checksum,omitempty"`
+	// WifiPassword is echoed once, like the token, so the QR can carry it (Task 4). The
+	// stored copy is sealed and never returned again.
+	WifiPassword string `json:"wifi_password,omitempty"`
 }
 
 type listEnrollmentResponse struct {
@@ -57,11 +63,54 @@ type issueEnrollmentRequest struct {
 	GroupID    string `json:"group_id"`
 	TTLSeconds *int64 `json:"ttl_seconds"`
 	MaxUses    *int   `json:"max_uses"`
+	// Wi-Fi the setup wizard joins before it downloads the agent (Task 4). Optional.
+	WifiSSID     string `json:"wifi_ssid"`
+	WifiPassword string `json:"wifi_password"`
+	WifiSecurity string `json:"wifi_security"`
+	WifiHidden   bool   `json:"wifi_hidden"`
+}
+
+// validateWifi checks the Wi-Fi fields against what Android's provisioning accepts and
+// fills the security type: WPA with a password, open without.
+func validateWifi(req *issueEnrollmentRequest) string {
+	if req.WifiSSID == "" {
+		if req.WifiPassword != "" || req.WifiSecurity != "" || req.WifiHidden {
+			return "wifi_ssid is required with the other Wi-Fi fields"
+		}
+		return ""
+	}
+	if len(req.WifiSSID) > 32 || strings.ContainsFunc(req.WifiSSID, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
+		return "wifi_ssid must be 1-32 bytes without control characters"
+	}
+	if req.WifiSecurity == "" {
+		req.WifiSecurity = "NONE"
+		if req.WifiPassword != "" {
+			req.WifiSecurity = "WPA"
+		}
+	}
+	switch req.WifiSecurity {
+	case "NONE":
+		if req.WifiPassword != "" {
+			return "an open network (wifi_security NONE) takes no password"
+		}
+	case "WPA":
+		if len(req.WifiPassword) < 8 || len(req.WifiPassword) > 63 {
+			return "a WPA password must be 8-63 characters"
+		}
+	case "WEP":
+		if req.WifiPassword == "" || len(req.WifiPassword) > 64 {
+			return "a WEP key must be 1-64 characters"
+		}
+	default:
+		return "wifi_security must be WPA, WEP or NONE"
+	}
+	return ""
 }
 
 func toEnrollmentDTO(t store.EnrollmentToken, now time.Time) enrollmentTokenDTO {
 	d := enrollmentTokenDTO{ID: t.ID, GroupID: t.GroupID, ServerAddress: t.ServerAddress, Status: t.Status(now),
-		MaxUses: t.MaxUses, UsesCount: t.UsesCount, CreatedAt: formatTime(t.CreatedAt)}
+		MaxUses: t.MaxUses, UsesCount: t.UsesCount, CreatedAt: formatTime(t.CreatedAt),
+		WifiSSID: t.WifiSSID, WifiSecurity: t.WifiSecurity, WifiHidden: t.WifiHidden}
 	if t.ExpiresAt != nil {
 		s := formatTime(*t.ExpiresAt)
 		d.ExpiresAt = &s
@@ -137,6 +186,23 @@ func handleIssueEnrollmentToken(w http.ResponseWriter, r *http.Request, opts Opt
 			return
 		}
 	}
+	if reason := validateWifi(&req); reason != "" {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: reason})
+		return
+	}
+	var sealedWifi []byte
+	if req.WifiPassword != "" {
+		if opts.SecretBox == nil {
+			writeJSON(w, http.StatusConflict, statusResponse{Status: "conflict", Reason: "this installation has no master key, so a Wi-Fi password cannot be stored"})
+			return
+		}
+		sealed, err := opts.SecretBox.Seal([]byte(req.WifiPassword), "enrollment_token.wifi_password")
+		if err != nil {
+			writeStoreError(w, "seal wifi password", err)
+			return
+		}
+		sealedWifi = []byte(sealed)
+	}
 	raw, err := newEnrollmentToken()
 	if err != nil {
 		writeStoreError(w, "generate enrollment token", err)
@@ -148,6 +214,7 @@ func handleIssueEnrollmentToken(w http.ResponseWriter, r *http.Request, opts Opt
 	t, err := opts.Enrollment.IssueEnrollmentToken(ctx, s.TenantID, store.IssueEnrollment{
 		GroupID: req.GroupID, ServerAddress: serverAddress(r, opts), TokenHash: store.HashEnrollmentToken(raw),
 		ExpiresAt: now.Add(ttl), MaxUses: maxUses,
+		WifiSSID: req.WifiSSID, WifiPasswordSealed: sealedWifi, WifiSecurity: req.WifiSecurity, WifiHidden: req.WifiHidden,
 	}, now, sessionActor(s))
 	if err != nil {
 		if errors.Is(err, store.ErrGroupNotFound) {
@@ -157,9 +224,10 @@ func handleIssueEnrollmentToken(w http.ResponseWriter, r *http.Request, opts Opt
 		writeStoreError(w, "issue enrollment token", err)
 		return
 	}
+	apkURL, apkChecksum := provisioningAPK(r, opts)
 	writeJSON(w, http.StatusCreated, issueEnrollmentResponse{
 		enrollmentTokenDTO: toEnrollmentDTO(t, now), Token: raw, ServerSPKIPins: opts.agentPins(),
-		AgentAPKURL: opts.AgentAPKURL, AgentAPKSignatureChecksum: opts.AgentAPKSignatureChecksum,
+		AgentAPKURL: apkURL, AgentAPKSignatureChecksum: apkChecksum, WifiPassword: req.WifiPassword,
 	})
 }
 

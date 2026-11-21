@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -121,6 +122,9 @@ type Config struct {
 	// created and renewed by the server (pilot plan Task 3).
 	DataDir    string
 	ManagedPKI bool
+	// AgentAPKDir holds the provisioning agent APK uploaded in the dashboard (Task 4):
+	// <data dir>/agent, or <APK dir>/_agent in development. Empty disables the upload.
+	AgentAPKDir string
 
 	// Central phone-home (T11): the distribution server registers with the authority and
 	// phones telemetry in. Empty URL disables it entirely (default, dev-safe).
@@ -194,6 +198,9 @@ func Load() (Config, error) {
 	// turns the managed PKI on. The bootstrap file sets it from Task 5 on.
 	c.DataDir = strings.TrimSpace(os.Getenv("CENDORYX_DATA_DIR"))
 	managed := c.DataDir != "" && c.TLSCertFile == ""
+	if c.DataDir != "" {
+		c.AgentAPKDir = filepath.Join(c.DataDir, "agent")
+	}
 	if v := strings.TrimRight(strings.TrimSpace(os.Getenv("CENDORYX_AGENT_PUBLIC_URL")), "/"); v != "" {
 		u, err := url.Parse(v)
 		if err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
@@ -301,6 +308,13 @@ func Load() (Config, error) {
 	// Alert delivery (ADR 0010). Off by default: a deployment that has not configured a
 	// channel must not pretend to notify anyone.
 	c.APKDir = strings.TrimSpace(os.Getenv("CENDORYX_APK_DIR"))
+	switch {
+	case c.APKDir == "" && c.DataDir != "":
+		c.APKDir = filepath.Join(c.DataDir, "apk")
+	case c.AgentAPKDir == "" && c.APKDir != "":
+		// Dev without a data dir: the provisioning APK sits next to the catalog.
+		c.AgentAPKDir = filepath.Join(c.APKDir, "_agent")
+	}
 	c.AlertEmailTo = strings.TrimSpace(os.Getenv("CENDORYX_ALERT_EMAIL_TO"))
 	c.SMTPAddr = strings.TrimSpace(os.Getenv("CENDORYX_SMTP_ADDR"))
 	c.SMTPFrom = strings.TrimSpace(os.Getenv("CENDORYX_SMTP_FROM"))

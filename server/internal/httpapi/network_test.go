@@ -15,16 +15,18 @@ import (
 )
 
 type fakeNetwork struct {
-	url     string
-	pins    []string
-	proxies []netip.Prefix
-	https   bool
+	url       string
+	pins      []string
+	proxies   []netip.Prefix
+	https     bool
+	dashboard string
 }
 
 func (f fakeNetwork) AgentPublicURL() string         { return f.url }
 func (f fakeNetwork) AgentSPKIPins() []string        { return f.pins }
 func (f fakeNetwork) TrustedProxies() []netip.Prefix { return f.proxies }
 func (f fakeNetwork) DashboardHTTPS() bool           { return f.https }
+func (f fakeNetwork) DashboardURL() string           { return f.dashboard }
 
 // 300 devices behind one address (a site NAT, or every device through the stream proxy)
 // enroll in one burst with the default limits; the per-token bucket only stops one token

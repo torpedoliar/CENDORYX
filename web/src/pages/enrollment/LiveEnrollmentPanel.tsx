@@ -28,6 +28,10 @@ const TTL_OPTIONS = [
 
 const USE_OPTIONS = [1, 10, 50, 100] as const
 
+type WifiSecurity = 'WPA' | 'WEP' | 'NONE'
+
+const inputCls = 'h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink disabled:opacity-60'
+
 /**
  * Issues and lists real enrollment tokens (ADR 0029). The raw bearer token is returned by
  * POST /v1/enrollment-tokens exactly once; the list endpoint only ever carries its id and
@@ -49,6 +53,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
   const [issueError, setIssueError] = useState<string | null>(null)
   const [issued, setIssued] = useState<ApiIssuedEnrollmentToken | null>(null)
   const [revoking, setRevoking] = useState<string | null>(null)
+  const [wifi, setWifi] = useState<{ ssid: string; password: string; security: WifiSecurity; hidden: boolean }>({ ssid: '', password: '', security: 'WPA', hidden: false })
 
   const loadGroups = useCallback(async () => {
     const controller = new AbortController()
@@ -94,7 +99,14 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
     setIssuing(true)
     setIssueError(null)
     try {
-      const token = await issueEnrollmentToken(base, { group_id: groupId, ttl_seconds: ttlSeconds, max_uses: maxUses }, { credentials })
+      const ssid = wifi.ssid.trim()
+      const token = await issueEnrollmentToken(base, {
+        group_id: groupId, ttl_seconds: ttlSeconds, max_uses: maxUses,
+        ...(ssid ? {
+          wifi_ssid: ssid, wifi_security: wifi.security, wifi_hidden: wifi.hidden,
+          ...(wifi.security !== 'NONE' && wifi.password ? { wifi_password: wifi.password } : {}),
+        } : {}),
+      }, { credentials })
       setIssued(token)
       toast({ tone: 'ok', title: t('enrollLive.issued') })
       await loadTokens()
@@ -298,6 +310,37 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
               </label>
             </div>
             <p className="text-[11px] text-ink-3">{t('enrollLive.ttlNote')}</p>
+            <details className="rounded-ctl border border-line px-3 py-2" open={wifi.ssid !== ''}>
+              <summary className="cursor-pointer text-[12px] font-semibold text-ink-2">{t('enrollLive.wifi.title')}</summary>
+              <div className="mt-2 space-y-2">
+                <label className="flex flex-col gap-1.5">
+                  <span className="label-mech">{t('enrollLive.wifi.ssid')}</span>
+                  <input className={inputCls} value={wifi.ssid} maxLength={32} disabled={issuing} aria-label={t('enrollLive.wifi.ssid')}
+                    onChange={(e) => setWifi({ ...wifi, ssid: e.target.value })} />
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className="flex flex-col gap-1.5">
+                    <span className="label-mech">{t('enrollLive.wifi.security')}</span>
+                    <select value={wifi.security} disabled={issuing || !wifi.ssid} onChange={(e) => setWifi({ ...wifi, security: e.target.value as WifiSecurity })}
+                      aria-label={t('enrollLive.wifi.security')} className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink">
+                      <option value="WPA">WPA/WPA2</option>
+                      <option value="WEP">WEP</option>
+                      <option value="NONE">{t('enrollLive.wifi.open')}</option>
+                    </select>
+                  </label>
+                  <label className="flex flex-col gap-1.5">
+                    <span className="label-mech">{t('enrollLive.wifi.password')}</span>
+                    <input className={inputCls} type="password" autoComplete="new-password" value={wifi.password} aria-label={t('enrollLive.wifi.password')}
+                      disabled={issuing || !wifi.ssid || wifi.security === 'NONE'} onChange={(e) => setWifi({ ...wifi, password: e.target.value })} />
+                  </label>
+                </div>
+                <label className="flex items-center gap-2 text-[12px] text-ink-2">
+                  <input type="checkbox" checked={wifi.hidden} disabled={issuing || !wifi.ssid} onChange={(e) => setWifi({ ...wifi, hidden: e.target.checked })} />
+                  {t('enrollLive.wifi.hidden')}
+                </label>
+                <p className="text-[11px] text-ink-3">{t('enrollLive.wifi.note')}</p>
+              </div>
+            </details>
             <Button variant="primary" className="w-full" disabled={!groupId || issuing || groups.k !== 'ready'} onClick={() => void issue()}>
               {issuing ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
               {issuing ? t('enrollLive.issuing') : t('enrollLive.issue')}
@@ -351,6 +394,12 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                     <dt className="label-mech">{t('enrollLive.maxUses')}</dt>
                     <dd className="font-mono text-[12px]">{issued.uses_count} / {issued.max_uses ?? '—'}</dd>
                   </div>
+                  {issued.wifi_ssid && (
+                    <div>
+                      <dt className="label-mech">{t('enrollLive.wifi.title')}</dt>
+                      <dd className="text-[12px]">{issued.wifi_ssid} · {issued.wifi_security === 'NONE' ? t('enrollLive.wifi.open') : issued.wifi_security}{issued.wifi_hidden ? ` · ${t('enrollLive.wifi.hiddenShort')}` : ''}</dd>
+                    </div>
+                  )}
                 </dl>
               </div>
               {issued.status === 'active'

@@ -21,6 +21,8 @@ type LiveNetwork interface {
 	TrustedProxies() []netip.Prefix
 	// DashboardHTTPS reports an https dashboard URL: the session cookie is Secure.
 	DashboardHTTPS() bool
+	// DashboardURL is the public dashboard base URL ("" = not configured).
+	DashboardURL() string
 }
 
 // NetworkStatus is what the dashboard shows about listeners and certificates; the reverse

@@ -93,6 +93,13 @@ rilis memang belum ada. Yang sudah dipastikan: APK rilis keluar tanpa tanda tang
 
 ## Langkah 5 — checksum tanda tangan untuk QR
 
+**Sejak pilot Task 4 (2026-11-22) langkah ini otomatis.** Unggah APK rilis di Pengaturan →
+Pengaturan instalasi → APK Agent. Server membaca sertifikat dari APK Signing Block (v3, lalu v2),
+menampilkan checksum-nya, menyajikan APK di `/agent/cendoryx-agent.apk` tanpa login, dan
+menaruh URL serta checksum itu di setiap token baru. APK tanpa tanda tangan v2/v3 ditolak.
+Checksum dari server sudah dicocokkan dengan `apksigner verify --print-certs` untuk APK debug
+(`web/dev/e2e-agent-apk.cjs`). Cara manual di bawah tetap berguna sebagai pembanding.
+
 `PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM` adalah SHA-256 dari **sertifikat signing dalam
 bentuk DER**, di-encode Base64 URL-safe **tanpa padding** (dokumentasi Android untuk
 `DevicePolicyManager.EXTRA_PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM`). Cara menghitungnya dari
@@ -128,9 +135,13 @@ berarti QR lama harus dianggap kedaluwarsa (ADR 0015).
 | Kunci payload | Isi | Status |
 |---|---|---|
 | `PROVISIONING_DEVICE_ADMIN_COMPONENT_NAME` | `id.cendoryx.agent/.admin.CendoryxAdminReceiver` | ada di manifest; belum pernah dipakai QR nyata |
-| `PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION` | URL HTTPS APK rilis | **belum ada hosting** (ADR 0015 backend belum dibuat) |
-| `PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM` | hasil Langkah 5 | dihitung manual, belum otomatis |
-| `PROVISIONING_ADMIN_EXTRAS_BUNDLE` | `server`, `token` (+ `server_spki_pins` per ADR 0032) | agent baru membaca `server` dan `token` (`core/EnrollmentConfig.kt`); pinning SPKI belum ada |
+| `PROVISIONING_DEVICE_ADMIN_PACKAGE_DOWNLOAD_LOCATION` | `<URL dashboard>/agent/cendoryx-agent.apk` | disajikan server sejak Task 4; lewat proxy HTTP dengan sertifikat publik |
+| `PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM` | hasil Langkah 5 | dihitung server dari APK yang diunggah (Task 4) |
+| `PROVISIONING_ADMIN_EXTRAS_BUNDLE` | `server`, `token`, `server_spki_pins` | dibaca agent (`core/EnrollmentConfig.kt`); pin dari PKI terkelola (Task 3) |
+| `PROVISIONING_WIFI_*` | SSID, kata sandi, keamanan, tersembunyi | opsional per token (Task 4); kata sandi disimpan tersegel |
+
+Bukti bahwa setup wizard menerima QR ini pada perangkat yang baru di-reset ada di Task 24
+(butuh izin reset pabrik dari pengguna).
 
 Build rilis menolak `http://` (`ALLOW_CLEARTEXT_DEV=false`): `server` di extras **wajib** HTTPS.
 URL unduhan APK juga harus dijangkau perangkat saat setup wizard berjalan — sebelum perangkat

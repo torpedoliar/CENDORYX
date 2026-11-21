@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/agentapk"
 	"github.com/cendoryx/cendoryx/server/internal/attestation"
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/central"
@@ -81,15 +82,30 @@ func main() {
 		AllowedOrigins:            cfg.AllowedOrigins,
 		RequireAgentCert:          cfg.AgentRequireMTLS,
 	}
-	// Managed PKI (Task 3, ADR 0057): the CAs live in the data dir, sealed under the master
-	// key, and are created on first start. Nobody hands the server a certificate file.
-	var managed *pki.Managed
-	if cfg.ManagedPKI {
-		box, err := secretbox.New(cfg.MasterKey)
+	var box *secretbox.Box
+	if cfg.MasterKey != nil {
+		b, err := secretbox.New(cfg.MasterKey)
 		if err != nil {
 			slog.Error("invalid master key", "error", err)
 			os.Exit(2)
 		}
+		box = b
+		opts.SecretBox = b
+	}
+	// The provisioning agent APK (Task 4): uploaded in the dashboard, served to the setup
+	// wizard of factory-reset devices.
+	if cfg.AgentAPKDir != "" {
+		apkStore, err := agentapk.Open(cfg.AgentAPKDir)
+		if err != nil {
+			slog.Error("agent APK storage unavailable", "error", err)
+			os.Exit(2)
+		}
+		opts.AgentAPK = apkStore
+	}
+	// Managed PKI (Task 3, ADR 0057): the CAs live in the data dir, sealed under the master
+	// key, and are created on first start. Nobody hands the server a certificate file.
+	var managed *pki.Managed
+	if cfg.ManagedPKI {
 		m, created, err := pki.OpenManaged(cfg.DataDir, box, time.Now)
 		if err != nil {
 			slog.Error("managed certificates unavailable", "error", err)

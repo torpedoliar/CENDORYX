@@ -36,6 +36,10 @@ type EnrollmentToken struct {
 	UsesCount     int
 	RevokedAt     *time.Time
 	CreatedAt     time.Time
+	// WifiSSID is shown in the list; the sealed password never leaves the store's callers.
+	WifiSSID     string
+	WifiSecurity string
+	WifiHidden   bool
 }
 
 // Status derives the lifecycle label shown in the dashboard (ADR 0014): revoked wins over
@@ -61,6 +65,12 @@ type IssueEnrollment struct {
 	TokenHash     []byte
 	ExpiresAt     time.Time
 	MaxUses       int
+	// Wi-Fi for factory-reset provisioning (Task 4). The password arrives sealed with the
+	// master key; the store never sees it in the clear. Empty SSID = no Wi-Fi.
+	WifiSSID           string
+	WifiPasswordSealed []byte
+	WifiSecurity       string // WPA, WEP or NONE
+	WifiHidden         bool
 }
 
 // EnrollmentPage carries one page plus an opaque next token.
@@ -106,11 +116,13 @@ type EnrollmentStore interface {
 	ConsumeEnrollmentNonce(ctx context.Context, rawToken, rawNonce string, now time.Time) error
 }
 
-const enrollmentColumns = `id::text, tenant_id::text, group_id::text, server_address, expires_at, max_uses, uses_count, revoked_at, created_at`
+const enrollmentColumns = `id::text, tenant_id::text, group_id::text, server_address, expires_at, max_uses, uses_count, revoked_at, created_at,
+	COALESCE(wifi_ssid, ''), COALESCE(wifi_security, ''), wifi_hidden`
 
 func scanEnrollment(row pgx.Row) (EnrollmentToken, error) {
 	var t EnrollmentToken
-	err := row.Scan(&t.ID, &t.TenantID, &t.GroupID, &t.ServerAddress, &t.ExpiresAt, &t.MaxUses, &t.UsesCount, &t.RevokedAt, &t.CreatedAt)
+	err := row.Scan(&t.ID, &t.TenantID, &t.GroupID, &t.ServerAddress, &t.ExpiresAt, &t.MaxUses, &t.UsesCount, &t.RevokedAt, &t.CreatedAt,
+		&t.WifiSSID, &t.WifiSecurity, &t.WifiHidden)
 	if errors.Is(err, pgxErrNoRows) {
 		return EnrollmentToken{}, ErrEnrollmentNotFound
 	}
@@ -142,10 +154,20 @@ func (p *PG) IssueEnrollmentToken(ctx context.Context, tenantID string, req Issu
 		if !exists {
 			return ErrGroupNotFound
 		}
+		var ssid, security any
+		var sealed []byte
+		if req.WifiSSID != "" {
+			ssid, security, sealed = req.WifiSSID, req.WifiSecurity, req.WifiPasswordSealed
+			if security == "" {
+				security = "NONE"
+			}
+		}
 		t, err := scanEnrollment(tx.QueryRow(ctx, `INSERT INTO enrollment_token
-			(id, tenant_id, group_id, token_hash, server_address, expires_at, max_uses, created_at)
-			VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7)
-			RETURNING `+enrollmentColumns, tn, gid, req.TokenHash, req.ServerAddress, req.ExpiresAt, req.MaxUses, now))
+			(id, tenant_id, group_id, token_hash, server_address, expires_at, max_uses, created_at,
+			 wifi_ssid, wifi_password_ciphertext, wifi_security, wifi_hidden)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+			RETURNING `+enrollmentColumns, tn, gid, req.TokenHash, req.ServerAddress, req.ExpiresAt, req.MaxUses, now,
+			ssid, sealed, security, req.WifiHidden && req.WifiSSID != ""))
 		if err != nil {
 			return fmt.Errorf("issue enrollment token: %w", err)
 		}
