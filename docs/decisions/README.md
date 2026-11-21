@@ -57,3 +57,4 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0053: Wipe jarak jauh tanpa konfirmasi operator](0053-remote-wipe-without-operator.md)
 - [ADR 0054: Reset kunci layar dengan token yang disiapkan saat enrollment](0054-reset-password-token.md)
 - [ADR 0055: Keluar kiosk dengan PIN admin](0055-kiosk-exit-pin.md)
+- [ADR 0056: Pengerasan go-live (re-enroll, web filter, doorbell, notifikasi, readiness, backup)](0056-go-live-hardening.md)
