@@ -66,6 +66,9 @@ flowchart LR
 4. Setelah selesai: centang `[x]`, isi Bukti verifikasi (perintah, hasil, hash commit, tanggal), catat penyimpangan. Commit dokumen. Lapor singkat ke pengguna, lalu lanjut.
 5. Verifikasi gagal: jangan lanjut. Task tetap `[~]` dengan penyebabnya, perbaiki, verifikasi ulang.
 6. `Cendoryx-Mockup.html` diperbarui dari `web/dist-file/index.html` setelah perubahan web.
+7. **Selalu verifikasi sebelum menandai.** `[x]` hanya boleh dipasang setelah setiap butir "Tes" dan "Demo" task itu dijalankan sungguhan dan hasilnya tercatat. Perintah yang selesai tanpa error bukan bukti; bukti adalah pemeriksaan yang menegaskan hasil yang diminta (angka lulus/gagal, nilai yang dicek). Butir yang tidak bisa diuji ditulis terang-terangan di "Catatan/penyimpangan" beserta alasannya, dan task tetap `[~]` kecuali pengguna setuju menerimanya.
+8. **Tandai pekerjaan begitu dimulai.** Saat mulai, ubah status ke `[~]` dan isi "Progres" (apa yang sudah dibuat, file, apa yang belum, apa yang belum diuji). Perbarui setiap kali berhenti, termasuk saat sesi berakhir atau diserahkan ke agent lain, lalu commit dokumen. Pekerjaan yang belum di-commit disebut jelas di "Progres".
+9. **Serah terima.** Bila sesi berakhir di tengah task, tulis `docs/plans/handoff-<tanggal>.md` (status, file yang belum di-commit, perintah verifikasi, lingkungan, jebakan) dan rujuk dari task yang sedang berjalan.
 
 ## Batasan yang dinyatakan terbuka
 
@@ -238,11 +241,20 @@ flowchart LR
   - Compose Docker tetap ada sebagai varian opsional dengan nginx; belum dipindah ke binary ter-embed.
   - Pemeriksaan file kode setup di `e2e-setup.cjs` bisa dilewati (`CENDORYX_SETUP_CODE_COPY=1`) bila skrip hanya memegang salinan file dari server lain.
 
-### Task 8: Installer Windows Server (MSI) — `[ ]`
+### Task 8: Installer Windows Server (MSI) — `[~]`
 - **Tujuan:** padanan Windows dari Task 7.
 - **Arahan:** MSI WiX v4 berisi binary PostgreSQL (initdb + service), service Cendoryx, bootstrap di `%ProgramData%\Cendoryx` dengan ACL hanya untuk akun service; aturan Windows Firewall 8443 dari IP proxy; upgrade dengan backup otomatis; mode restore; verifikasi di Windows Server 2019/2022 (VM atau Windows Sandbox; catat yang diuji).
 - **Tes:** instal, upgrade, uninstall; service bertahan setelah reboot.
 - **Demo:** MSI di Windows Server bersih → wizard.
+- **Progres (2026-11-22, belum di-commit, belum diuji; serah terima: `docs/plans/handoff-2026-11-22.md`):**
+  - [x] Server bisa berjalan sebagai Windows Service: `main()` memilih `runAsService()` atau `run(ctx)` (`server/cmd/cendoryx/main.go`, `service_windows.go`, `service_other.go`); log service ke `%ProgramData%\Cendoryx\logs\cendoryx.log`. `go vet` lulus untuk windows dan linux. `golang.org/x/sys` jadi dependensi langsung (`go.mod`).
+  - [x] `deploy/windows/setup.ps1` ditulis (Windows PowerShell 5.1; mode install, upgrade, preupgrade, uninstall [-Purge], restore, backup, start): cluster PostgreSQL privat di `%ProgramData%\Cendoryx\pgdata` (port 54329, service `CendoryxPostgreSQL`), migrasi dengan pencatatan yang sama seperti `deploy/migrate.sh`, file bootstrap, service `Cendoryx` sebagai `NT SERVICE\Cendoryx`, ACL icacls, aturan firewall (IP proxy, atau LocalSubnet bila kosong), task retensi harian (`retention.ps1`), backup zip, kode setup dicatat di `logs\setup.log`.
+  - [x] `deploy/windows/cendoryx-server.wxs` (WiX v4, custom action deferred sebagai SYSTEM: preupgrade, install, uninstall/purge; properti PROXYIP, DASHBOARDPORT, AGENTPORT, PURGE) dan `deploy/build-windows-release.ps1` (binary windows/amd64 dengan dashboard ter-embed, PostgreSQL 16.8 dipangkas ke bin/lib/share + runtime MSVC app-local).
+  - [x] MSI pernah ter-build: `release/cendoryx-server-0.2.0-x64.msi` (35 MB).
+  - [ ] `setup.ps1` diubah setelah build itu (`InitCluster`, guard dot-source): cek parse dan build ulang MSI. Guard merujuk `deploy/windows/test/check-unelevated.ps1` yang belum ada: buat atau hapus rujukannya.
+  - [ ] Belum diuji sama sekali: shell tidak elevated dan Windows Sandbox tidak terpasang. Butuh uji sebagai administrator, atau container Windows Server Core (menghentikan container Postgres Linux dev, minta izin pengguna dulu).
+  - [ ] Uji yang harus dilakukan: instal bersih → kode setup di log → wizard (`web/dev/e2e-setup.cjs` dengan `CENDORYX_SETUP_CODE_COPY=1`); upgrade dengan backup; uninstall menyimpan data; restore; service bertahan setelah reboot.
+  - [ ] Belum ada rollback binary otomatis bila versi baru tidak siap (Linux sudah punya). Tambahkan di sini atau catat sebagai bagian Task 16.
 - **Bukti verifikasi:** —
 - **Catatan/penyimpangan:** —
 
