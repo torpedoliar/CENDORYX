@@ -19,6 +19,7 @@ import { fetchDeviceApps, type ApiDeviceApps } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
 import { LiveCommandsPanel } from './LiveCommandsPanel'
 import { LiveLocationPanel } from './LiveLocationPanel'
+import { LiveRetirePanel } from './LiveRetirePanel'
 import { CommandSummary } from './CommandSummary'
 
 type Tab = 'overview' | 'apps' | 'policy' | 'custody' | 'commands' | 'danger'
@@ -240,9 +241,10 @@ function LiveDevice({ deviceId, base, source, onSource }: {
         {d && base && <LiveLocationPanel base={base} deviceId={deviceId} credentials={credentials} />}
       </div>
       {base && <CommandSummary base={base} refreshKey={summaryRevision} />}
-      {base
-        ? <LiveCommandsPanel base={base} deviceId={deviceId} onChanged={() => setSummaryRevision((n) => n + 1)} />
-        : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+      {base && d?.retired_at == null
+        && <LiveCommandsPanel base={base} deviceId={deviceId} onChanged={() => setSummaryRevision((n) => n + 1)} />}
+      {base && d && <LiveRetirePanel base={base} device={d} onRetired={() => { void load(); setSummaryRevision((n) => n + 1) }} />}
+      {!base && <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
     </div>
   )
 }

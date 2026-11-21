@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Ban, Copy, Loader2, Plus, RefreshCw, RotateCcw, ServerCog } from 'lucide-react'
+import { AlertTriangle, Ban, CheckCircle2, Copy, Loader2, Plus, RefreshCw, RotateCcw, ServerCog } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import { QrCode } from '../../components/QrCode'
@@ -8,7 +8,7 @@ import {
   type ApiEnrollmentToken, type ApiGroup, type ApiIssuedEnrollmentToken,
 } from '../../lib/api'
 import { fmtDateTime } from '../../lib/format'
-import { provisionalProvisioningPayload } from '../../lib/enrollmentQr'
+import { canProvisionBlankDevice, provisioningPayload } from '../../lib/enrollmentQr'
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
 
@@ -140,11 +140,11 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
   revokeRef.current = revoke
 
   const qrValue = useMemo(
-    () => issued ? JSON.stringify(provisionalProvisioningPayload(issued.server_address, issued.token)) : '',
+    () => issued ? JSON.stringify(provisioningPayload(issued)) : '',
     [issued],
   )
   const prettyPayload = useMemo(
-    () => issued ? JSON.stringify(provisionalProvisioningPayload(issued.server_address, issued.token), null, 2) : '',
+    () => issued ? JSON.stringify(provisioningPayload(issued), null, 2) : '',
     [issued],
   )
 
@@ -317,9 +317,15 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
               <span className="ml-auto"><Badge tone={statusTone(issued.status)}>{t('enroll.status.' + issued.status, { defaultValue: issued.status })}</Badge></span>
             </div>
             <div className="p-5">
-              <p className="mb-3 flex items-start gap-1.5 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[12px] text-safety-ink">
-                <AlertTriangle className="mt-[1px] size-3.5 shrink-0" aria-hidden />{t('enrollLive.provisional')}
-              </p>
+              {canProvisionBlankDevice(issued) ? (
+                <p className="mb-3 flex items-start gap-1.5 rounded-ctl border border-line bg-sunken px-3 py-2 text-[12px] text-ink-2">
+                  <CheckCircle2 className="mt-[1px] size-3.5 shrink-0" aria-hidden />{t('enrollLive.blankReady')}
+                </p>
+              ) : (
+                <p className="mb-3 flex items-start gap-1.5 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[12px] text-safety-ink">
+                  <AlertTriangle className="mt-[1px] size-3.5 shrink-0" aria-hidden />{t('enrollLive.provisional')}
+                </p>
+              )}
               <div className="flex flex-wrap gap-5">
                 <div className={issued.status === 'active' ? 'shrink-0 rounded-[6px] border border-line bg-white p-1.5' : 'shrink-0 rounded-[6px] border border-line bg-white p-1.5 opacity-30 grayscale'}>
                   <QrCode value={qrValue} size={208} />

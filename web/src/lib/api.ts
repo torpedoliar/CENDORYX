@@ -566,7 +566,14 @@ export type ApiEnrollmentToken = {
 }
 
 /** The issue response is the only place the raw bearer token is ever sent. */
-export type ApiIssuedEnrollmentToken = ApiEnrollmentToken & { token: string }
+export type ApiIssuedEnrollmentToken = ApiEnrollmentToken & {
+  token: string
+  /** Agent Server CA pins the QR must carry (ADR 0042); absent when not configured. */
+  server_spki_pins?: string[]
+  /** Release APK download + signing-cert checksum for QR provisioning of a blank device. */
+  agent_apk_url?: string
+  agent_apk_signature_checksum?: string
+}
 
 export type ApiEnrollmentTokensPage = {
   tokens: ApiEnrollmentToken[]
@@ -622,7 +629,31 @@ export async function revokeEnrollmentToken(
   return (await res.json()) as ApiEnrollmentToken
 }
 
-export type ApiDeviceDetail = ApiDevice
+export type ApiDeviceDetail = ApiDevice & {
+  /** Set once an admin retired the device (migration 0038); only the detail read returns it. */
+  retired_at?: string
+}
+
+export type ApiRetiredDevice = {
+  device_id: string
+  retired_at: string
+  credentials_revoked: number
+  shifts_closed: number
+  commands_cancelled: number
+  alerts_resolved: number
+}
+
+/** DELETE /v1/devices/{id}: retire (owner/admin). The row and its history stay. */
+export async function retireDevice(base: string, id: string, opts: ApiRequestOptions = {}): Promise<ApiRetiredDevice> {
+  const res = await fetch(base + "/v1/devices/" + encodeURIComponent(id), {
+    method: "DELETE",
+    signal: opts.signal,
+    credentials: opts.credentials ?? "omit",
+    headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiRetiredDevice
+}
 
 export async function fetchDevice(base: string, id: string, opts: ApiRequestOptions = {}): Promise<ApiDeviceDetail> {
   const res = await fetch(base + "/v1/devices/" + encodeURIComponent(id), {
