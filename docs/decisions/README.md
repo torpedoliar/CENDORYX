@@ -29,7 +29,7 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0025: Jejak audit admin — append-only dan atomik dengan mutasi](0025-admin-audit-trail.md)
 - [ADR 0026: Membaca jejak audit lewat API — SELECT untuk role runtime](0026-audit-read-endpoint.md)
 - [ADR 0027: CI di GitHub Actions dan deployment single-host berbentuk produksi](0027-ci-and-deployment.md)
-- [ADR 0028: Perintah perangkat — dispatch, idempotensi, dan pengaman wipe](0028-device-commands.md)
+- [ADR 0028: Perintah perangkat — dispatch, idempotensi, dan pengaman wipe](0028-device-commands.md) — *§4 digantikan oleh 0053*
 - [ADR 0029: Policy publish dan token enrollment sekali pakai](0029-policy-publish-and-enrollment.md)
 - [ADR 0030: Kerangka agent Android dan jalur provisioning Device Owner](0030-android-agent-skeleton.md)
 - [ADR 0031: Transport agent — HTTPS + mTLS dengan long-poll, MQTT menyusul](0031-agent-protocol.md)
@@ -54,3 +54,6 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0050: Enforcement lisensi di server distribusi — Ed25519, seat, edisi, read-only](0050-license-enforcement.md)
 - [ADR 0051: Autentikasi dua faktor opsional per akun — opt-in, self-service, pemulihan CLI](0051-optional-two-factor.md)
 - [ADR 0052: Blocklist aplikasi lewat suspend, dan perintah ring](0052-app-blocklist-and-ring.md)
+- [ADR 0053: Wipe jarak jauh tanpa konfirmasi operator](0053-remote-wipe-without-operator.md)
+- [ADR 0054: Reset kunci layar dengan token yang disiapkan saat enrollment](0054-reset-password-token.md)
+- [ADR 0055: Keluar kiosk dengan PIN admin](0055-kiosk-exit-pin.md)

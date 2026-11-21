@@ -1,6 +1,6 @@
 # ADR 0028: Perintah perangkat — dispatch, idempotensi, dan pengaman wipe
 
-**Status:** Diterima (2026-11-02). Aliran B, Gelombang 1 ([rencana kerja paralel](../workplan-parallel.md)).
+**Status:** Diterima (2026-11-02). Aliran B, Gelombang 1 ([rencana kerja paralel](../workplan-parallel.md)). **§4 (konfirmasi wipe di perangkat) digantikan oleh [ADR 0053](0053-remote-wipe-without-operator.md)** (2026-11-21): wipe kini berjalan tanpa operator; pengaman di dashboard tetap.
 
 ## Masalah
 Admin perlu mengirim perintah satu kali ke sebuah perangkat. Perintah MVP yang sudah diputuskan: `lock`, `reboot`, `message`, dan `wipe`. Tabel `command` sudah ada sejak migrasi 0001 (dengan kunci idempotensi dan RLS `command_tenant_isolation`), tetapi tipe, isi payload, status pembatalan/kedaluwarsa, dan pembuat perintah belum dibatasi. Selain itu belum ada jalur tulis apa pun. `wipe` tidak bisa dibatalkan, jadi harus ada pengaman yang ditegakkan server, bukan cuma UI.
