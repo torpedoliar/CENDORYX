@@ -65,6 +65,16 @@ services:
       CENDORYX_ALLOWED_ORIGINS: ${CENDORYX_ALLOWED_ORIGINS:-}
       CENDORYX_TRUST_PROXY: ${CENDORYX_TRUST_PROXY:-0}
       CENDORYX_SESSION_HOURS: ${CENDORYX_SESSION_HOURS:-8}
+      # The dashboard listener is plain HTTP behind the TLS proxy, so the request alone cannot
+      # prove HTTPS: production forces the Secure flag on the session cookie.
+      CENDORYX_COOKIE_SECURE: ${CENDORYX_COOKIE_SECURE:-1}
+      # Written into every enrollment token / QR: the device listener's public URL, the
+      # Agent Server CA pins release agents require, and (optional) the release APK that a
+      # factory-reset handset downloads during QR provisioning.
+      CENDORYX_AGENT_PUBLIC_URL: ${CENDORYX_AGENT_PUBLIC_URL:-}
+      CENDORYX_AGENT_SPKI_PINS: ${CENDORYX_AGENT_SPKI_PINS:-}
+      CENDORYX_AGENT_APK_URL: ${CENDORYX_AGENT_APK_URL:-}
+      CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM: ${CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM:-}
       # Device transport (ADR 0032, 0042, 0043): devices reach a separate TLS listener that
       # verifies their client certificate in this process; the dashboard listener above
       # stays plain HTTP behind the same-host proxy. The bearer path is retired by default
