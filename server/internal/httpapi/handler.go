@@ -101,6 +101,8 @@ type Options struct {
 	Setup *SetupGate
 	// Org manages sites, groups and admins (Task 6). Mounted only with Auth.
 	Org OrgStore
+	// WebUI serves the embedded dashboard for every non-API path (Task 7); nil = none.
+	WebUI http.Handler
 	// TrustProxy makes the client limiters read X-Forwarded-For (see TrustProxyHops).
 	// Leave it off unless the API is only reachable through reverse proxies.
 	TrustProxy bool
@@ -337,7 +339,15 @@ func New(opts Options) http.Handler {
 	} {
 		register(mux, opts)
 	}
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// The embedded dashboard (Task 7) owns every path the API does not; API and agent
+		// prefixes stay 404 so a typo never answers with the app's HTML.
+		if opts.WebUI != nil && !strings.HasPrefix(r.URL.Path, "/v1/") && !strings.HasPrefix(r.URL.Path, "/agent/") {
+			opts.WebUI.ServeHTTP(w, r)
+			return
+		}
+		http.NotFound(w, r)
+	})
 	return withCORS(withSetupGate(mux, opts), opts)
 }
 

@@ -51,3 +51,9 @@ web/dist-audit/
 # dev TLS keys (never commit)
 server/dev/tls/
 *.srl
+
+# Dashboard build copied into the server binary by deploy/build-release.* (pilot Task 7).
+server/internal/webui/site/*
+!server/internal/webui/site/README.txt
+# Release output.
+release/

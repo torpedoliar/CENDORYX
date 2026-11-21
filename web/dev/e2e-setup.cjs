@@ -94,7 +94,9 @@ function totp(secret, at = Date.now()) {
       body: JSON.stringify({ code, organization: 'X', site_name: 'X', time_zone: 'Asia/Jakarta', group_name: 'X', admin_name: 'X', admin_email: 'x@example.com', password: 'another-password-1' }),
     });
     check('setup cannot run twice', again.status, 410);
-    check('the setup code file is removed', fs.existsSync(codeFile), false);
+    // With a copy of a remote server's file (CENDORYX_SETUP_CODE_COPY=1) the caller checks
+    // the original on that server instead.
+    if (!process.env.CENDORYX_SETUP_CODE_COPY) check('the setup code file is removed', fs.existsSync(codeFile), false);
 
     // --- sign in as the new owner and issue a token ------------------------------------------
     await page.getByRole('button', { name: 'Go to sign-in' }).click();

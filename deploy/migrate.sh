@@ -8,6 +8,10 @@
 set -euo pipefail
 export LC_ALL=C
 : "${CENDORYX_APP_DB_PASSWORD:?CENDORYX_APP_DB_PASSWORD is required}"
+# The compose service mounts the files under /cendoryx; the Linux installer passes its own
+# package paths (pilot plan Task 7).
+MIGRATIONS_DIR="${CENDORYX_MIGRATIONS_DIR:-/cendoryx/migrations}"
+APP_ROLE_SQL="${CENDORYX_APP_ROLE_SQL:-/cendoryx/app-role.sql}"
 
 psql_run() { psql -v ON_ERROR_STOP=1 -q "$@"; }
 
@@ -16,7 +20,7 @@ psql_run -c "CREATE SCHEMA IF NOT EXISTS cendoryx_deploy" \
   -c "CREATE TABLE IF NOT EXISTS cendoryx_deploy.applied_migration (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())" \
   -c "REVOKE ALL ON SCHEMA cendoryx_deploy FROM PUBLIC"
 
-for f in /cendoryx/migrations/*.sql; do
+for f in "$MIGRATIONS_DIR"/*.sql; do
   name=$(basename "$f")
   done_already=$(psql -tA -v ON_ERROR_STOP=1 -v name="$name" <<'SQL'
 SELECT count(*) FROM cendoryx_deploy.applied_migration WHERE name = :'name';
@@ -51,7 +55,7 @@ SELECT format('CREATE ROLE cendoryx_app LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_app')
 \gexec
 SQL
-psql_run -f /cendoryx/app-role.sql
+psql_run -f "$APP_ROLE_SQL"
 psql_run -v app_password="$CENDORYX_APP_DB_PASSWORD" <<'SQL'
 ALTER ROLE cendoryx_app PASSWORD :'app_password';
 SQL

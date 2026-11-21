@@ -30,6 +30,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 	"github.com/cendoryx/cendoryx/server/internal/settings"
 	"github.com/cendoryx/cendoryx/server/internal/store"
+	"github.com/cendoryx/cendoryx/server/internal/webui"
 )
 
 // loadCertPool reads one or more PEM certificates into a verification pool.
@@ -356,6 +357,13 @@ func main() {
 		}
 	}
 
+	// The dashboard ships inside the binary (Task 7): same origin, no nginx needed.
+	if ui, ok := webui.Handler(); ok {
+		opts.WebUI = ui
+		slog.Info("embedded dashboard enabled")
+	} else {
+		slog.Info("this binary carries no dashboard build; serving the API only")
+	}
 	handler := httpapi.New(opts)
 	newServer := func(addr string) *http.Server {
 		return &http.Server{
