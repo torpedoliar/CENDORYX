@@ -31,8 +31,7 @@ import java.util.concurrent.atomic.AtomicReference
 /**
  * Turns a [CommandAction] into an Android effect. `lock`/`reboot` need Device Owner;
  * `message` needs notifications to be enabled (the agent grants itself POST_NOTIFICATIONS as
- * Device Owner). `wipe` is refused here by construction — [id.cendoryx.agent.core.SyncEngine]
- * only ever asks the UI to confirm it.
+ * Device Owner). `wipe` runs after its success ack reached the server (ADR 0053).
  *
  * `install_app` downloads a catalog build through [ApkDownloader] (which verifies the
  * SHA-256), then commits it through a PackageInstaller session. Blocking is intentional:
@@ -315,18 +314,17 @@ class AndroidCommandExecutor(
     }
 
     /**
-     * Pushed file (T9): download through the same credential + digest verification, then
-     * move it into the agent's own external files dir under the command's name. The name
-     * arrived path-separator-free (mapping), and the move stays inside the app dir, so a
-     * hostile name cannot write outside it.
+     * Pushed file (T9): download through the same credential + digest verification into
+     * the agent's private files dir (not the cache, which the system may purge mid-transfer),
+     * then publish it to the shared Download/Cendoryx folder where the plant's apps and the
+     * file manager can open it ([PublicDownloads]). The name arrived path-separator-free
+     * (mapping), so it cannot escape that folder.
      */
     private fun pushFile(action: CommandAction.PushFile): ExecutionResult {
         val downloader = apkDownloader ?: return ExecutionResult.Failed("file download is unavailable")
-        val dir = context.getExternalFilesDir("pushed")
-            ?: return ExecutionResult.Failed("external storage unavailable")
-        if (!dir.exists() && !dir.mkdirs()) return ExecutionResult.Failed("external storage unavailable")
-        val dest = File(context.cacheDir, "push-" + action.sha256 + ".tmp")
-        val final = File(dir, action.name)
+        val staging = File(context.filesDir, "push-staging")
+        if (!staging.exists() && !staging.mkdirs()) return ExecutionResult.Failed("could not stage the file")
+        val dest = File(staging, action.sha256 + ".tmp")
         return try {
             val proxy = CommandAction.InstallApp(action.name, "push", 1, action.sha256, action.sizeBytes, action.url)
             when (val res = downloader.download(proxy, dest)) {
@@ -335,18 +333,15 @@ class AndroidCommandExecutor(
                 is AgentResponse.Retryable -> return ExecutionResult.Failed("file download failed: " + (res.reason ?: "network"))
                 is AgentResponse.Rejected -> return ExecutionResult.Failed("file download rejected: " + (res.reason ?: "refused"))
             }
-            // Cross-directory renameTo is unreliable between cache and external-files on
-            // some builds (FUSE/storage); copy + delete is the honest, portable move. The
-            // digest was verified during the download, and the final size is re-checked.
-            try {
-                dest.copyTo(final, overwrite = true)
-                dest.delete()
-            } catch (e: java.io.IOException) {
-                return ExecutionResult.Failed("could not place the file: " + (e.message ?: e.javaClass.simpleName))
+            // The digest was verified during the download; the published size is re-checked.
+            val written = try {
+                PublicDownloads.place(context, action.name, dest)
+            } catch (e: IOException) {
+                return ExecutionResult.Failed("could not place the file in Download/" + PublicDownloads.FOLDER + ": " + (e.message ?: e.javaClass.simpleName))
             }
-            if (final.length() != action.sizeBytes) return ExecutionResult.Failed("stored file size mismatch")
+            if (written != action.sizeBytes) return ExecutionResult.Failed("stored file size mismatch")
             ExecutionResult.Succeeded
-        } catch (e: java.io.IOException) {
+        } catch (e: IOException) {
             ExecutionResult.Failed("file write failed")
         } finally {
             dest.delete()
