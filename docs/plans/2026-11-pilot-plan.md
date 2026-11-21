@@ -102,13 +102,25 @@ flowchart LR
   - Port 2525 dicadangkan Windows di mesin ini; sink demo memakai 31025.
   - Worker notifikasi kini selalu berjalan; baris hanya diantrekan untuk kanal yang transport-nya siap.
 
-### Task 2: Halaman Pengaturan Instance + peran instance admin — `[ ]`
+### Task 2: Halaman Pengaturan Instance + peran instance admin — `[x]`
 - **Tujuan:** pengaturan Task 1 bisa diubah dari UI.
 - **Arahan:** `admin_user.instance_admin` (migrasi; owner dev diset); `GET/PUT /v1/instance/settings` (instance admin saja, cek origin, teraudit, rahasia write-only); halaman bertab: Email & Telegram ("Kirim tes"), Keamanan (sesi, throttle), Retensi; paritas i18n en/id.
 - **Tes:** RBAC; baris audit; rahasia disamarkan; e2e Chrome ubah → kirim tes → muat ulang.
 - **Demo:** isi SMTP di UI, "Kirim tes", email tiba (SMTP sink lokal).
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi (2026-11-21, commit `14596b1`):**
+  - `go vet ./...` dan `go test ./...` di `server` lulus semua (15 paket, dengan Postgres tes). Tes baru di `internal/httpapi`:
+    - `TestInstanceSettingsRequireTheInstanceAdminFlag`: owner tenant tanpa flag mendapat 403 untuk GET/PUT.
+    - `TestInstanceSettingsPutAuditsAndNeverReturnsSecrets`: PUT menulis baris audit di tenant admin; password tidak pernah ada di respons, hanya `smtp_password_set`; field tak dikenal ditolak 400.
+    - `TestInstanceSettingsTestEmail`: "Kirim tes" tanpa transport → 409; dengan relay → terkirim; relay gagal → 502 dengan pesan error relay.
+  - Web: `tsc -b` lulus; paritas i18n 1692 key en/id; `pnpm build`, `pnpm build:file`, `e2e-demo-gate` lulus (0 gagal); mockup diperbarui.
+  - E2E Chrome `web/dev/e2e-instance-settings.cjs` terhadap API live (master key aktif) + SMTP sink di dalam skrip: 13/13 lulus. Isi SMTP di UI → Simpan → "Kirim tes" → email diterima sink; password disimpan (hanya tampil "tersimpan", tidak pernah dikembalikan API) lalu dihapus; lama sesi diubah; nilai di luar rentang ditolak; semua nilai bertahan setelah reload; nilai awal dikembalikan.
+  - Regresi `dev/e2e-live-admin.cjs`: 0 gagal.
+  - Harness TC22 tidak dijalankan: task ini tidak menyentuh agent atau endpoint agent.
+- **Catatan/penyimpangan:**
+  - Instance admin adalah flag di `admin_user` (migrasi 0041), bukan peran tenant, sehingga owner tenant mitra tidak bisa mengubah server. Migrasi memberi flag ke owner aktif tertua bila belum ada yang punya.
+  - Kartu hanya tampil untuk instance admin dalam mode API live. Tanpa master key, kolom rahasia dinonaktifkan dan ada peringatan.
+  - "Kirim tes" memakai pengaturan yang sudah tersimpan, jadi tombolnya nonaktif selama ada perubahan yang belum disimpan.
+  - Rahasia yang dihapus disimpan sebagai nilai kosong (`{"sealed":""}`) dan dibaca sebagai "tidak diset".
 
 ### Task 3: Jaringan dan sertifikat dari UI (siap Zoraxy) — `[ ]`
 - **Tujuan:** tidak ada CA, pin, atau sertifikat manual.
