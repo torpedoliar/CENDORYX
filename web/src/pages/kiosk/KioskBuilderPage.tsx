@@ -331,7 +331,11 @@ function LiveKioskPublish({ packages }: { packages: string[] }) {
     setVersion(null)
     try {
       const detail = await fetchPolicyDetail(base, policyId, { credentials: 'include' })
-      const saved = await savePolicyDraft(base, policyId, detail.revision, { ...currentRules(detail), kiosk: { allowlist: packages } }, 'include')
+      // Keep the admin's exit PIN verifier (ADR 0055) when only the app list changes.
+      const prior = currentRules(detail)['kiosk'] as Record<string, unknown> | undefined
+      const kiosk: Record<string, unknown> = { allowlist: packages }
+      if (prior && typeof prior === 'object' && prior['exit_pin']) kiosk['exit_pin'] = prior['exit_pin']
+      const saved = await savePolicyDraft(base, policyId, detail.revision, { ...currentRules(detail), kiosk }, 'include')
       const published = await publishPolicy(base, policyId, saved.revision, 'include')
       setVersion(published.published_version ?? null)
       toast({ tone: 'ok', title: t('kiosk.livePublished', { v: published.published_version ?? '?' }) })

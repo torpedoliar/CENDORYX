@@ -53,7 +53,7 @@ data class OemConfigRule(val packageName: String, val restrictions: Map<String, 
     override val name: String get() = PolicyRuleNames.OEM_CONFIG
 }
 
-data class KioskRule(val allowlist: List<String>) : PolicyRule() {
+data class KioskRule(val allowlist: List<String>, val exitPin: KioskExitPin? = null) : PolicyRule() {
     override val name: String get() = PolicyRuleNames.KIOSK
 }
 
@@ -336,7 +336,14 @@ object PolicyRules {
             }
             packages.add(p)
         }
-        return KioskRule(packages)
+        var exitPin: KioskExitPin? = null
+        if (obj.containsKey("exit_pin")) {
+            exitPin = KioskExitPin.parse(obj["exit_pin"]) ?: run {
+                unsupported.add(UnsupportedRule(key, "exit_pin is malformed"))
+                return null
+            }
+        }
+        return KioskRule(packages, exitPin)
     }
 
     private fun parsePassword(value: Any?, key: String, unsupported: MutableList<UnsupportedRule>): PolicyRule? {

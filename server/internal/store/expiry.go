@@ -80,7 +80,8 @@ func (p *PG) ExpireCommands(ctx context.Context, tenantID string, now time.Time,
 	expired := 0
 	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `UPDATE command
-			   SET status = 'expired', finished_at = GREATEST($2::timestamptz, created_at)
+			   SET status = 'expired', finished_at = GREATEST($2::timestamptz, created_at),
+			       payload = CASE WHEN command_type = 'reset_password' THEN '{}'::jsonb ELSE payload END
 			 WHERE id IN (
 			   SELECT id FROM command
 			    WHERE tenant_id = $1::uuid

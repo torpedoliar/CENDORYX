@@ -34,6 +34,15 @@ const (
 	// CommandRing sounds the device alarm at full volume for a short, fixed time so a
 	// misplaced handset can be found on the floor (vision §5 "bunyikan alarm").
 	CommandRing = "ring"
+	// CommandResetPassword sets a new screen-lock PIN/password with the reset token the agent
+	// armed at enrollment (ADR 0054). The password is scrubbed once the command finishes.
+	CommandResetPassword = "reset_password"
+)
+
+// Bounds of a reset_password value: at least 4 characters (a PIN), at most 64.
+const (
+	MinResetPasswordLength = 4
+	MaxResetPasswordLength = 64
 )
 
 // MaxCommandPackageLength bounds the package name of an app command, counted in characters.
@@ -102,6 +111,9 @@ type CommandInput struct {
 
 	Text    string // message only
 	Confirm string // wipe only: the device serial number or id
+	// Password (reset_password only): the new screen-lock PIN/password. It lives in the
+	// command row only until the command finishes, never in the audit trail or API reads.
+	Password string
 }
 
 // Command is the stored command as the dashboard reads it.
@@ -158,6 +170,9 @@ func ValidIdempotencyKey(key string) bool {
 // The wipe confirmation can only be compared with the device once the row is read, so here
 // it must merely be present.
 func ValidateCommand(commandType string, in CommandInput) (map[string]any, error) {
+	if in.Password != "" && commandType != CommandResetPassword {
+		return nil, invalidCommand("password is only allowed for reset_password commands")
+	}
 	switch commandType {
 	case CommandLock, CommandReboot, CommandRing:
 		if in.Text != "" {
@@ -167,6 +182,16 @@ func ValidateCommand(commandType string, in CommandInput) (map[string]any, error
 			return nil, invalidCommand("confirm is only allowed for wipe commands")
 		}
 		return map[string]any{}, nil
+	case CommandResetPassword:
+		if in.Text != "" || in.Confirm != "" {
+			return nil, invalidCommand("text and confirm are not allowed for reset_password")
+		}
+		n := utf8.RuneCountInString(in.Password)
+		if !utf8.ValidString(in.Password) || n < MinResetPasswordLength || n > MaxResetPasswordLength ||
+			strings.TrimSpace(in.Password) != in.Password || strings.ContainsRune(in.Password, 0) {
+			return nil, invalidCommand(fmt.Sprintf("reset_password requires password of %d to %d characters without surrounding spaces", MinResetPasswordLength, MaxResetPasswordLength))
+		}
+		return map[string]any{"password": in.Password}, nil
 	case CommandMessage:
 		if in.Confirm != "" {
 			return nil, invalidCommand("confirm is only allowed for wipe commands")
@@ -236,7 +261,7 @@ func ValidateCommand(commandType string, in CommandInput) (map[string]any, error
 	case "":
 		return nil, invalidCommand("type is required")
 	default:
-		return nil, invalidCommand("type must be lock, reboot, ring, message, wipe, install_app, uninstall_app or push_file")
+		return nil, invalidCommand("type must be lock, reboot, ring, message, wipe, reset_password, install_app, uninstall_app or push_file")
 	}
 }
 
@@ -377,7 +402,10 @@ func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandTyp
 	if err != nil {
 		return Command{}, false, fmt.Errorf("read replayed command: %w", err)
 	}
-	if existing.Type != commandType || !samePayload(existing.Payload, payload) {
+	// A finished reset_password has had its password scrubbed; the replay is still the same
+	// request, so the scrubbed row counts as a match rather than a reused key.
+	scrubbed := existing.Type == CommandResetPassword && len(existing.Payload) == 0
+	if existing.Type != commandType || (!scrubbed && !samePayload(existing.Payload, payload)) {
 		return Command{}, false, ErrIdempotencyKeyReused
 	}
 	_ = tx.Commit(ctx) // nothing changed; nothing to audit
@@ -452,7 +480,9 @@ func (p *PG) CancelCommand(ctx context.Context, tenantID, commandID string, acto
 	now = now.UTC()
 	// The WHERE re-evaluates after a concurrent winner commits, so two cancels (or a cancel
 	// racing a future delivery) produce exactly one transition and one audit row.
-	cmd, upErr := scanCommand(tx.QueryRow(ctx, "UPDATE command SET status = 'cancelled', cancelled_at = GREATEST($2::timestamptz, created_at) "+
+	// A cancelled reset_password also drops its password (ADR 0054).
+	cmd, upErr := scanCommand(tx.QueryRow(ctx, "UPDATE command SET status = 'cancelled', cancelled_at = GREATEST($2::timestamptz, created_at), "+
+		"payload = CASE WHEN command_type = 'reset_password' THEN '{}'::jsonb ELSE payload END "+
 		"WHERE id = $1 AND status = 'queued' AND expires_at > $2 RETURNING "+commandColumns, cn, now))
 	if upErr == nil {
 		details := map[string]string{"command_id": cmd.ID, "command_type": cmd.Type}

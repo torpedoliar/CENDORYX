@@ -190,3 +190,24 @@ func TestValidateAppsBlocklist(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateKioskExitPin(t *testing.T) {
+	salt := "AAECAwQFBgcICQoLDA0ODw=="                     // 16 bytes
+	hash := "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=" // 32 bytes
+	ok := `{"kiosk":{"allowlist":["com.a.b"],"exit_pin":{"salt":"` + salt + `","hash":"` + hash + `","iterations":120000}}}`
+	if err := Validate([]byte(ok)); err != nil {
+		t.Fatalf("valid exit_pin refused: %v", err)
+	}
+	for _, tc := range []struct{ pin, want string }{
+		{`{"salt":"` + salt + `","hash":"` + hash + `","iterations":1000}`, "iterations must be"},
+		{`{"salt":"AAEC","hash":"` + hash + `","iterations":120000}`, "salt must be 16 bytes"},
+		{`{"salt":"` + salt + `","hash":"AAEC","iterations":120000}`, "hash must be 32 bytes"},
+		{`{"salt":"` + salt + `","hash":"` + hash + `","iterations":120000,"pin":"1234"}`, `unknown field "pin"`},
+		{`"1234"`, "exit_pin must be a JSON object"},
+	} {
+		err := Validate([]byte(`{"kiosk":{"allowlist":[],"exit_pin":` + tc.pin + `}}`))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("exit_pin %s = %v, want %q", tc.pin, err, tc.want)
+		}
+	}
+}

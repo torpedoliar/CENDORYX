@@ -215,6 +215,13 @@ func (p *PG) AcknowledgeCommand(ctx context.Context, tenantID, deviceID, command
 				return fmt.Errorf("close shift session on wipe: %w", err)
 			}
 		}
+		if c.Type == CommandResetPassword {
+			// The device has the password now (or refused it): it must not outlive the
+			// command in the database (ADR 0054).
+			if _, err := tx.Exec(ctx, `UPDATE command SET payload = '{}'::jsonb WHERE id = $1`, c.ID); err != nil {
+				return fmt.Errorf("scrub reset_password payload: %w", err)
+			}
+		}
 		out = c
 		return nil
 	})

@@ -16,11 +16,8 @@ import android.widget.ScrollView
 import android.widget.TextClock
 import android.widget.TextView
 import id.cendoryx.agent.R
-import id.cendoryx.agent.core.Json
-import id.cendoryx.agent.core.JsonException
 import id.cendoryx.agent.core.KioskMode
 import id.cendoryx.agent.core.KioskPlan
-import id.cendoryx.agent.core.PolicyRules
 import id.cendoryx.agent.store.AgentStore
 
 /**
@@ -40,6 +37,12 @@ class KioskLauncherActivity : Activity() {
         super.onResume()
         val dpm = getSystemService(DevicePolicyManager::class.java)
         if (dpm == null || !dpm.isDeviceOwnerApp(packageName)) { finish(); return }
+        if (KioskExitGesture.paused(store)) {
+            // The admin unlocked the kiosk with the exit PIN (ADR 0055): stay out of the way
+            // until the pause ends; the next resume after that holds again.
+            leaveKiosk()
+            return
+        }
         val allowlist = kioskAllowlist()
         val plan = KioskPlan.forAllowlist(allowlist, packageName, ::isLaunchable)
         if (plan.mode != KioskMode.LAUNCHER) {
@@ -57,6 +60,12 @@ class KioskLauncherActivity : Activity() {
             try { startLockTask() } catch (_: Exception) { /* next resume retries */ }
         }
         buildTiles(allowlist)
+    }
+
+    private fun leaveKiosk() {
+        try { stopLockTask() } catch (_: Exception) { /* not pinned */ }
+        handOffToSystemHome()
+        finish()
     }
 
     private fun handOffToSystemHome() {
@@ -78,18 +87,7 @@ class KioskLauncherActivity : Activity() {
         }
     }
 
-    private fun kioskAllowlist(): List<String> {
-        val snapshot = store.policySnapshot() ?: return emptyList()
-        val rules = try {
-            val obj = Json.parseObject(snapshot)
-            @Suppress("UNCHECKED_CAST")
-            (obj["rules"] as? Map<String, Any?>) ?: emptyMap()
-        } catch (e: JsonException) {
-            return emptyList()
-        }
-        val kiosk = PolicyRules.parse(rules).rules.filterIsInstance<id.cendoryx.agent.core.KioskRule>().firstOrNull()
-        return kiosk?.allowlist ?: emptyList()
-    }
+    private fun kioskAllowlist(): List<String> = KioskExitGesture.kioskRule(store)?.allowlist ?: emptyList()
 
     private fun isLaunchable(pkg: String): Boolean = try {
         packageManager.getLaunchIntentForPackage(pkg) != null
@@ -172,6 +170,8 @@ class KioskLauncherActivity : Activity() {
             typeface = Typeface.MONOSPACE
             setTextColor(onGraphite)
         }
+        // The organisation label is the exit gesture target: five taps open the admin PIN.
+        KioskExitGesture(this, store) { leaveKiosk() }.attach(label)
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL

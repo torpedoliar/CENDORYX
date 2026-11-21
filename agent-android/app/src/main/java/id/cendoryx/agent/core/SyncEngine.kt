@@ -14,10 +14,11 @@ interface CommandExecutor {
     fun execute(action: CommandAction): ExecutionResult
 
     /**
-     * A `wipe` arrived. It is never executed here: the operator must confirm in the app
-     * (ADR 0028 §4, ADR 0035). The implementation stores the pending command for the UI.
+     * Why a remote wipe cannot run right now (not Device Owner, no policy service), or null
+     * when it can. Asked BEFORE the ack: a wipe is acked first and executed second, because
+     * the reset erases the agent before any later ack could leave the device (ADR 0053).
      */
-    fun requestWipeConfirmation(command: AgentCommand)
+    fun wipeBlockedReason(): String?
 }
 
 sealed class ExecutionResult {
@@ -206,7 +207,7 @@ class SyncEngine(
                 skipped++
                 continue
             }
-            val outcome = executeAndMap(command, nowMs) { pendingWipe = it }
+            val outcome = executeAndMap(command, nowMs)
             if (outcome == null) {
                 // Executed nothing: the loop already accounted for it (expired command).
                 skipped++
@@ -214,11 +215,6 @@ class SyncEngine(
                 if (outcome.executedSomething) executed++
             }
 
-            // A wipe is not acknowledged here. The server must keep it claimable until the
-            // operator either confirms (ack succeeded/failed after wipeData) or declines
-            // (dismissWipe acks failed). Acking failed on delivery would make that later
-            // confirmation impossible because AcknowledgeCommand only accepts status='sent'.
-            // null ack means "wait for the operator": keep the server command claimable.
             if (outcome != null && outcome.ack == null) continue
             val ackOutcome = outcome?.ack ?: AckOutcome.failed("command expired before execution")
             when (val ack = retrier.run({ api.ack(credential.secret, command.id, ackOutcome) }, ::isRetryable)) {
@@ -226,6 +222,18 @@ class SyncEngine(
                     if (!ledger.contains(command.id)) ledger.record(command.id, ackOutcome.result)
                     onLedgerChanged()
                     acked++
+                    if (outcome?.wipeAfterAck == true) {
+                        // The server now holds the result; erase the device. Nothing after
+                        // this line is expected to run when the platform accepts the wipe.
+                        val result = executor.execute(CommandAction.Wipe)
+                        executed++
+                        return SyncReport(
+                            SyncOutcome.SYNCED,
+                            heartbeat = true, claimed = commands.size, executed = executed,
+                            acked = acked, skipped = skipped, appliedPolicy = applyResult,
+                            detail = (result as? ExecutionResult.Failed)?.let { "wipe failed after ack: " + it.reason } ?: "wipe started",
+                        )
+                    }
                 }
                 is AgentResponse.Unauthorized -> {
                     session.onUnauthorized("ack refused (HTTP " + ack.status + ")")
@@ -258,23 +266,22 @@ class SyncEngine(
         )
     }
 
-    private class MappedOutcome(val ack: AckOutcome?, val executedSomething: Boolean)
+    private class MappedOutcome(val ack: AckOutcome?, val executedSomething: Boolean, val wipeAfterAck: Boolean = false)
 
     private fun executeAndMap(
         command: AgentCommand,
         nowMs: Long,
-        onWipe: (AgentCommand) -> Unit,
     ): MappedOutcome? {
         val expiresAt = command.expiresAtEpochMs
         if (expiresAt != null && expiresAt <= nowMs) return null
         return when (val action = CommandMapping.actionFor(command)) {
             is CommandAction.Wipe -> {
-                // Two things, one of them deliberately absent: the command is handed to the
-                // UI layer for an explicit confirmation and reported to the caller; the loop
-                // itself never calls wipeData.
-                executor.requestWipeConfirmation(command)
-                onWipe(command)
-                MappedOutcome(null, executedSomething = false)
+                // Remote wipe (ADR 0053): the admin's typed confirmation and 5-second undo on
+                // the dashboard are the decision; no operator tap is needed. The ack goes out
+                // first (the reset erases the agent), and the loop wipes only once it landed.
+                val blocked = executor.wipeBlockedReason()
+                if (blocked != null) MappedOutcome(AckOutcome.failed(blocked), executedSomething = false)
+                else MappedOutcome(AckOutcome.Succeeded, executedSomething = false, wipeAfterAck = true)
             }
             is CommandAction.Reboot -> {
                 // agent-v1 §6: record the id as executed BEFORE the platform call. If the
@@ -293,7 +300,7 @@ class SyncEngine(
                 MappedOutcome(ack, executedSomething = true)
             }
             is CommandAction.Unsupported -> MappedOutcome(AckOutcome.failed(action.reason), executedSomething = false)
-            is CommandAction.ShowMessage, is CommandAction.Lock, is CommandAction.Ring,
+            is CommandAction.ShowMessage, is CommandAction.Lock, is CommandAction.Ring, is CommandAction.ResetPassword,
             is CommandAction.InstallApp, is CommandAction.UninstallApp, is CommandAction.PushFile -> {
                 val ack = when (val result = executor.execute(action)) {
                     is ExecutionResult.Succeeded -> AckOutcome.Succeeded

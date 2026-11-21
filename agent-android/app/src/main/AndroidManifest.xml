@@ -31,9 +31,12 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Cendoryx.Operator">
 
+        <!-- stateHidden: scan-first (design §8). The ID field holds focus for the scanner,
+             but the soft keyboard only appears when the operator taps the field to type. -->
         <activity
             android:name=".ui.StatusActivity"
-            android:exported="true">
+            android:exported="true"
+            android:windowSoftInputMode="stateHidden|adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

@@ -420,7 +420,7 @@ export async function fetchAuditEvents(
 }
 /* ── Device commands (ADR 0028) ─────────────────────────────────────── */
 
-export type ApiCommandType = "lock" | "reboot" | "ring" | "message" | "wipe" | "install_app" | "uninstall_app" | "push_file"
+export type ApiCommandType = "lock" | "reboot" | "ring" | "message" | "wipe" | "reset_password" | "install_app" | "uninstall_app" | "push_file"
 
 /** A /v1/devices/{id}/commands row. Field names match the server DTO exactly. */
 export type ApiCommand = {
@@ -488,6 +488,8 @@ export type ApiCommandInput = {
   sha256?: string
   sizeBytes?: number
   url?: string
+  /** reset_password only: the new screen-lock PIN/password (write-only, ADR 0054). */
+  password?: string
 }
 
 export async function dispatchDeviceCommand(
@@ -500,6 +502,7 @@ export async function dispatchDeviceCommand(
   const body: Record<string, string | number> = { type: input.type }
   if (input.type === "message") body.text = input.text ?? ""
   if (input.type === "wipe") body.confirm = input.confirm ?? ""
+  if (input.type === "reset_password") body.password = input.password ?? ""
   if (input.type === "install_app") {
     if (input.releaseId) body.release_id = input.releaseId
     else if (input.package) { body.package = input.package; body.channel = input.channel ?? "stable" }

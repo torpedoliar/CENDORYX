@@ -370,6 +370,29 @@ class AgentStore(context: Context) {
 
     @Synchronized fun oemConfigPackage(): String? = prefs.getString(KEY_OEM_CONFIG_PACKAGE, null)
 
+    /** The reset-password token (ADR 0054), Keystore-encrypted like the credential. */
+    fun resetPasswordToken(): ByteArray? =
+        secure.get(SECURE_RESET_TOKEN)?.let { android.util.Base64.decode(it, android.util.Base64.NO_WRAP) }
+
+    fun setResetPasswordToken(token: ByteArray) {
+        secure.put(SECURE_RESET_TOKEN, android.util.Base64.encodeToString(token, android.util.Base64.NO_WRAP))
+    }
+
+    /** Kiosk exit (ADR 0055): until when the hold is paused after a correct admin PIN. */
+    fun kioskPausedUntil(): Long = prefs.getLong(KEY_KIOSK_PAUSED_UNTIL, 0L)
+
+    fun setKioskPausedUntil(epochMs: Long) {
+        prefs.edit().putLong(KEY_KIOSK_PAUSED_UNTIL, epochMs).commit()
+    }
+
+    fun exitPinThrottle(): id.cendoryx.agent.core.ExitPinThrottle = id.cendoryx.agent.core.ExitPinThrottle(
+        prefs.getInt(KEY_EXIT_PIN_FAILURES, 0), prefs.getLong(KEY_EXIT_PIN_LOCKED_UNTIL, 0L),
+    )
+
+    fun setExitPinThrottle(t: id.cendoryx.agent.core.ExitPinThrottle) {
+        prefs.edit().putInt(KEY_EXIT_PIN_FAILURES, t.failures).putLong(KEY_EXIT_PIN_LOCKED_UNTIL, t.lockedUntilMs).commit()
+    }
+
     /** Packages the `apps` rule suspended at the last apply, so a later apply can release them. */
     @Synchronized fun setSuspendedPackages(pkgs: Set<String>) {
         // commit(): the set must survive a crash between the platform call and the next pass,
@@ -535,6 +558,10 @@ class AgentStore(context: Context) {
         const val KEY_WEB_FILTER_ACTIVE = "web_filter_active"
         const val KEY_OEM_CONFIG_PACKAGE = "oem_config_package"
         const val KEY_SUSPENDED_PACKAGES = "suspended_packages"
+        const val SECURE_RESET_TOKEN = "reset_password_token"
+        const val KEY_KIOSK_PAUSED_UNTIL = "kiosk_paused_until"
+        const val KEY_EXIT_PIN_FAILURES = "exit_pin_failures"
+        const val KEY_EXIT_PIN_LOCKED_UNTIL = "exit_pin_locked_until"
         const val SELF_UPDATE_MAX_ATTEMPTS = 3L
         const val SELF_UPDATE_RETRY_MINUTES = 30L
         const val KEY_DOORBELL_LOCKED_UNTIL = "doorbell_locked_until"

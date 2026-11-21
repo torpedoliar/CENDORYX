@@ -443,7 +443,12 @@ class AndroidPolicyApplier(
     }
 
     private fun clearPassword(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyPassword) {
-        dpm.setPasswordMinimumLength(admin, 0)
+        // Android 12+ refuses setPasswordMinimumLength while the quality is UNSPECIFIED
+        // (IllegalStateException, seen on the TC22): the length only means something under a
+        // real quality, so reset it only then, before dropping the quality itself.
+        if (dpm.getPasswordQuality(admin) != DevicePolicyManager.PASSWORD_QUALITY_UNSPECIFIED) {
+            dpm.setPasswordMinimumLength(admin, 0)
+        }
         dpm.setPasswordQuality(admin, DevicePolicyManager.PASSWORD_QUALITY_UNSPECIFIED)
     }
 

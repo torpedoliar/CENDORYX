@@ -12,6 +12,16 @@ sealed class CommandAction {
 
     /** Sound the alarm at full volume for a fixed time so a misplaced device can be found. */
     object Ring : CommandAction()
+
+    /**
+     * Set a new screen-lock PIN/password with the reset token armed after enrollment
+     * (ADR 0054). [toString] never prints the password, so a stray log line cannot leak it.
+     */
+    class ResetPassword(val password: String) : CommandAction() {
+        override fun toString(): String = "ResetPassword(password=***)"
+        override fun equals(other: Any?): Boolean = other is ResetPassword && other.password == password
+        override fun hashCode(): Int = password.hashCode()
+    }
     object Wipe : CommandAction()
 
     /**
@@ -102,6 +112,14 @@ object CommandMapping {
         "lock" -> CommandAction.Lock
         "reboot" -> CommandAction.Reboot
         "ring" -> CommandAction.Ring
+        "reset_password" -> {
+            val password = command.payload["password"] as? String
+            if (password == null || password.length < 4 || password.length > 64) {
+                CommandAction.Unsupported("reset_password without a 4..64 character password")
+            } else {
+                CommandAction.ResetPassword(password)
+            }
+        }
         "wipe" -> CommandAction.Wipe
         "install_app" -> installApp(command)
         "uninstall_app" -> uninstallApp(command)

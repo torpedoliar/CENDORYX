@@ -77,4 +77,11 @@
     <string name="enroll_step_done">✓  %1$s</string>
     <string name="enroll_step_todo">○  %1$s</string>
     <string name="kiosk_not_installed">Not installed yet</string>
+    <string name="kiosk_exit_title">Admin PIN</string>
+    <string name="kiosk_exit_hint">Enter the kiosk exit PIN</string>
+    <string name="kiosk_exit_ok">Exit kiosk</string>
+    <string name="kiosk_exit_done">Kiosk paused for 15 minutes</string>
+    <string name="kiosk_exit_wrong">Wrong PIN</string>
+    <string name="kiosk_exit_locked">Too many wrong PINs. Try again in 5 minutes.</string>
+    <string name="kiosk_exit_no_pin">No exit PIN is set for this kiosk. Ask IT.</string>
 </resources>

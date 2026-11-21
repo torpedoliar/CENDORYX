@@ -22,6 +22,11 @@ func TestValidateCommand(t *testing.T) {
 		{"reboot", CommandReboot, CommandInput{}, false},
 		{"ring", CommandRing, CommandInput{}, false},
 		{"ring rejects text", CommandRing, CommandInput{Text: "x"}, true},
+		{"reset_password", CommandResetPassword, CommandInput{Password: "4821"}, false},
+		{"reset_password too short", CommandResetPassword, CommandInput{Password: "123"}, true},
+		{"reset_password surrounding space", CommandResetPassword, CommandInput{Password: " 4821"}, true},
+		{"reset_password missing", CommandResetPassword, CommandInput{}, true},
+		{"password on another type", CommandLock, CommandInput{Password: "4821"}, true},
 		{"message", CommandMessage, CommandInput{Text: "Return to dock"}, false},
 		{"message at limit counts characters not bytes", CommandMessage, CommandInput{Text: long}, false},
 		{"message over limit", CommandMessage, CommandInput{Text: long + "x"}, true},
@@ -237,6 +242,69 @@ func TestDispatchRingCommand(t *testing.T) {
 	cmd, _, err := pApp.DispatchCommand(ctx, cmdTenantA, cmdDevice, CommandRing, CommandInput{}, run+"-r", actor, time.Now().UTC())
 	if err != nil || cmd.Type != CommandRing || cmd.Status != "queued" {
 		t.Fatalf("dispatch ring = %+v, %v", cmd, err)
+	}
+}
+
+// ADR 0054: the new password reaches the agent once and is scrubbed when the command
+// finishes or is cancelled; the audit row never carries it.
+func TestResetPasswordIsScrubbed(t *testing.T) {
+	ctx, pApp, pMig, done := commandFixture(t)
+	defer done()
+	run := fmt.Sprintf("b-commands-resetpw-%d", time.Now().UnixNano())
+	actor := AuditActor{Kind: "admin", Identifier: run + "@example.com"}
+	defer func() {
+		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM audit_event WHERE actor_identifier = $1", actor.Identifier)
+		_, _ = pMig.pool.Exec(context.Background(), "DELETE FROM command WHERE idempotency_key LIKE $1", run+"%")
+	}()
+	now := time.Now().UTC()
+	cmd, _, err := pApp.DispatchCommand(ctx, cmdTenantA, cmdDevice, CommandResetPassword, CommandInput{Password: "4821"}, run+"-a", actor, now)
+	if err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	var auditDetails string
+	_ = pMig.pool.QueryRow(ctx, "SELECT details::text FROM audit_event WHERE actor_identifier = $1 AND action = 'device.command.dispatch'", actor.Identifier).Scan(&auditDetails)
+	if auditDetails == "" || strings.Contains(auditDetails, "4821") {
+		t.Fatalf("audit details = %q, must exist and never carry the password", auditDetails)
+	}
+	claimed, err := pApp.ClaimCommands(ctx, cmdTenantA, cmdDevice, 10, now.Add(time.Second))
+	if err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	found := false
+	for _, c := range claimed {
+		if c.ID == cmd.ID {
+			found = true
+			if c.Payload["password"] != "4821" {
+				t.Fatalf("the agent did not receive the password: %v", c.Payload)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("reset_password was not delivered")
+	}
+	if _, err := pApp.AcknowledgeCommand(ctx, cmdTenantA, cmdDevice, cmd.ID, "succeeded", "", now.Add(2*time.Second)); err != nil {
+		t.Fatalf("ack: %v", err)
+	}
+	var payload string
+	_ = pMig.pool.QueryRow(ctx, "SELECT payload::text FROM command WHERE id = $1", cmd.ID).Scan(&payload)
+	if payload != "{}" {
+		t.Fatalf("payload after ack = %s, want {} (scrubbed)", payload)
+	}
+	// Replaying the same request after the scrub is still the same command, not a reused key.
+	if _, created, err := pApp.DispatchCommand(ctx, cmdTenantA, cmdDevice, CommandResetPassword, CommandInput{Password: "4821"}, run+"-a", actor, now); err != nil || created {
+		t.Fatalf("replay = created:%v err:%v, want the original", created, err)
+	}
+	// Cancelling a queued one scrubs too.
+	c2, _, err := pApp.DispatchCommand(ctx, cmdTenantA, cmdDevice, CommandResetPassword, CommandInput{Password: "9999"}, run+"-b", actor, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pApp.CancelCommand(ctx, cmdTenantA, c2.ID, actor, now.Add(time.Second)); err != nil {
+		t.Fatalf("cancel: %v", err)
+	}
+	_ = pMig.pool.QueryRow(ctx, "SELECT payload::text FROM command WHERE id = $1", c2.ID).Scan(&payload)
+	if payload != "{}" {
+		t.Fatalf("payload after cancel = %s, want {}", payload)
 	}
 }
 

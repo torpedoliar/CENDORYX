@@ -1,5 +1,7 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Segmented, cx } from '../../components/ui'
+import { deriveExitPin, validExitPin, type ExitPinVerifier } from '../../lib/exitPin'
 
 /**
  * Structured editor for the rule schema (ADR 0041/0048). Every supported rule edits as a
@@ -182,18 +184,68 @@ function KioskEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules
     )
   }
   const text = list.filter((x): x is string => typeof x === 'string').join('\n')
+  const exitPin = obj != null && typeof obj === 'object' ? obj['exit_pin'] : undefined
+  const put = (next: Record<string, unknown>) => onChange({ ...rules, kiosk: next })
   return (
     <span className="flex flex-col items-stretch gap-1">
       <textarea aria-label={t('pol.live.rule.kioskPackages')} value={text} rows={3} spellCheck={false}
         onChange={(e) => {
           const pkgs = e.target.value.split('\n').map((s) => s.trim()).filter((s) => s !== '')
-          onChange({ ...rules, kiosk: { allowlist: pkgs } })
+          put(exitPin ? { allowlist: pkgs, exit_pin: exitPin } : { allowlist: pkgs })
         }}
         className="w-64 rounded-ctl border border-line-strong bg-surface px-3 py-2 font-mono text-[12px] outline-none focus:border-ink" />
       <span className="flex items-center gap-2 text-[11px] text-ink-3">
         {t('pol.live.rule.kioskEmpty')}
         <button onClick={() => onChange(without(rules, 'kiosk'))} className="text-[12px] text-ink-3 underline hover:text-ink">{t('pol.live.rule.remove')}</button>
       </span>
+      <ExitPinControl
+        set={exitPin != null}
+        onSet={(v) => put({ allowlist: list, exit_pin: v })}
+        onClear={() => put({ allowlist: list })}
+      />
+    </span>
+  )
+}
+
+/**
+ * Kiosk exit PIN (ADR 0055): the admin types a 4–8 digit PIN; only its PBKDF2 verifier is
+ * stored in the policy. The PIN itself is never shown again — it can only be replaced.
+ */
+function ExitPinControl({ set, onSet, onClear }: { set: boolean; onSet: (v: ExitPinVerifier) => void; onClear: () => void }) {
+  const { t } = useTranslation()
+  const [pin, setPin] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const save = async () => {
+    if (!validExitPin(pin)) { setError(t('pol.live.rule.exitPinInvalid')); return }
+    setBusy(true)
+    setError('')
+    try {
+      onSet(await deriveExitPin(pin))
+      setPin('')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <span className="mt-1 flex flex-col gap-1 border-t border-line pt-2">
+      <span className="flex items-center gap-2 text-[12px]">
+        <span className="label-mech">{t('pol.live.rule.exitPin')}</span>
+        <span className="text-ink-2">{set ? t('pol.live.rule.exitPinSet') : t('pol.live.rule.exitPinNone')}</span>
+        {set && <button onClick={onClear} className="text-[12px] text-ink-3 underline hover:text-ink">{t('pol.live.rule.remove')}</button>}
+      </span>
+      <span className="flex items-center gap-2">
+        <input aria-label={t('pol.live.rule.exitPin')} type="password" inputMode="numeric" autoComplete="new-password" maxLength={8}
+          value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+          className="h-9 w-32 rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[14px] outline-none focus:border-ink" />
+        <button onClick={() => void save()} disabled={busy || pin === ''} className="h-9 rounded-ctl border border-line px-3 text-[13px] hover:border-ink disabled:opacity-40">
+          {set ? t('pol.live.rule.exitPinReplace') : t('pol.live.rule.exitPinSave')}
+        </button>
+      </span>
+      <span className="text-[11px] text-ink-3">{t('pol.live.rule.exitPinHint')}</span>
+      {error && <span role="alert" className="text-[12px] text-danger">{error}</span>}
     </span>
   )
 }

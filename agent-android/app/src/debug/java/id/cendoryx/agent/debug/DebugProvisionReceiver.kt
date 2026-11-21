@@ -58,6 +58,9 @@ class DebugProvisionReceiver : BroadcastReceiver() {
                     saveState(AgentStateMachine.Initial)
                     clearEnrollmentToken()
                     clearActiveShift()
+                    // A kiosk pause from an earlier run would make the next kiosk check vacuous.
+                    setKioskPausedUntil(0L)
+                    setExitPinThrottle(id.cendoryx.agent.core.ExitPinThrottle())
                 }
                 AgentSync.clearOutbox(context)
                 Log.i(TAG, "debug agent state cleared; credential redacted")

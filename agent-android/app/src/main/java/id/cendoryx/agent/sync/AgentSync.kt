@@ -256,6 +256,7 @@ object AgentSync {
 
         var sync = engine.sync(heartbeatFacts(context, store.policyVersionSeen()))
         if (sync.outcome == SyncOutcome.SYNCED) {
+            armResetPasswordToken(context, store)
             collectLocationIfPolicyAsks(context, store, outbox)
             reconcileWebFilter(context, store)
         }
@@ -623,6 +624,28 @@ object AgentSync {
             }
         } catch (e: Exception) {
             Log.w(TAG, "private DNS pin failed", e)
+        }
+    }
+
+    /**
+     * ADR 0054: arm the reset-password token on the first synced pass after enrollment (and
+     * once on any device enrolled before this existed). Android activates it at once when no
+     * lock is set, or after the next unlock otherwise; a stored token is never replaced,
+     * because re-arming would restart that wait.
+     */
+    private fun armResetPasswordToken(context: Context, store: AgentStore) {
+        if (store.resetPasswordToken() != null) return
+        val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return
+        if (!dpm.isDeviceOwnerApp(context.packageName)) return
+        val admin = CendoryxAdminReceiver.component(context)
+        val token = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        try {
+            if (dpm.setResetPasswordToken(admin, token)) {
+                store.setResetPasswordToken(token)
+                Log.i(TAG, "reset-password token armed (active=" + dpm.isResetPasswordTokenActive(admin) + ")")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "arming the reset-password token failed: " + e.javaClass.simpleName)
         }
     }
 

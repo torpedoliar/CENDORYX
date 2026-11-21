@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, BellRing, Check, Copy, Loader2, Lock, MessageSquare, RefreshCw, RotateCcw, Send, ServerCog, Trash2 } from 'lucide-react'
+import { AlertTriangle, BellRing, Check, Copy, KeyRound, Loader2, Lock, MessageSquare, RefreshCw, RotateCcw, Send, ServerCog, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, cx } from '../../components/ui'
 import { ApiError, dispatchDeviceCommand, fetchDeviceCommands, shortId, type ApiCommand, type ApiCommandType } from '../../lib/api'
@@ -64,6 +64,7 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
   const [type, setType] = useState<ApiCommandType>('lock')
   const [text, setText] = useState('')
   const [confirm, setConfirm] = useState('')
+  const [password, setPassword] = useState('')
   const [wipeCountdown, setWipeCountdown] = useState<number | null>(null)
   const [pendingKey, setPendingKey] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -102,7 +103,8 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
   const messageChars = [...text].length
   const messageValid = type !== 'message' || (messageChars >= 1 && messageChars <= 500 && text.trim() !== '')
   const wipeConfirmValid = type !== 'wipe' || confirm.trim().toLowerCase() === deviceId.toLowerCase()
-  const canSend = !busy && wipeCountdown === null && messageValid && wipeConfirmValid
+  const passwordValid = type !== 'reset_password' || (password.length >= 4 && password.length <= 64 && password.trim() === password)
+  const canSend = !busy && wipeCountdown === null && messageValid && wipeConfirmValid && passwordValid
 
   const resetAttempt = () => {
     setPendingKey(null)
@@ -117,13 +119,14 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
     setBusy(true)
     setFailure(null)
     setOutcome(null)
-    const input = type === 'message' ? { type, text } : type === 'wipe' ? { type, confirm } : { type }
+    const input = type === 'message' ? { type, text } : type === 'wipe' ? { type, confirm } : type === 'reset_password' ? { type, password } : { type }
     try {
       const result = await dispatchDeviceCommand(base, deviceId, input, key, { credentials })
       setOutcome({ replayed: result.replayed, command: result.command })
       setPendingKey(null)
       if (type === 'message') setText('')
       if (type === 'wipe') setConfirm('')
+      if (type === 'reset_password') setPassword('')
       await load()
       onChanged?.()
     } catch (e) {
@@ -258,6 +261,7 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
               { value: 'lock', icon: <Lock className="size-3.5" />, label: t('device.cmdType.lock') },
               { value: 'reboot', icon: <RotateCcw className="size-3.5" />, label: t('device.cmdType.reboot') },
               { value: 'ring', icon: <BellRing className="size-3.5" />, label: t('device.cmdType.ring') },
+              { value: 'reset_password', icon: <KeyRound className="size-3.5" />, label: t('device.cmdType.reset_password') },
               { value: 'message', icon: <MessageSquare className="size-3.5" />, label: t('device.cmdType.message') },
               { value: 'wipe', icon: <Trash2 className="size-3.5" />, label: t('device.cmdType.wipe') },
             ] as const).map((option) => {
@@ -288,6 +292,18 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
               <span className={cx('text-right font-mono text-[11px]', messageChars > 500 ? 'text-danger' : 'text-ink-3')}>
                 {t('commands.form.messageCount', { n: messageChars })}
               </span>
+            </label>
+          )}
+
+          {type === 'reset_password' && (
+            <label className="mt-4 flex flex-col gap-1.5">
+              <span className="label-mech">{t('commands.form.passwordLabel')}</span>
+              <input
+                type="password" autoComplete="new-password" value={password} disabled={busy}
+                onChange={(e) => { setPassword(e.target.value); resetAttempt() }}
+                className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[13px] outline-none focus:border-ink"
+              />
+              <span className="text-[11px] text-ink-3">{t('commands.form.passwordHint')}</span>
             </label>
           )}
 

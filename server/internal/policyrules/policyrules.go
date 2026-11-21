@@ -5,7 +5,9 @@
 //
 // Supported rules:
 //
-//	"kiosk":           {"allowlist": ["com.example.app"]}   lock task packages; [] clears kiosk
+//	"kiosk":           {"allowlist": ["com.example.app"], "exit_pin": {salt, hash, iterations}}
+//	                   lock task packages; [] clears kiosk; exit_pin is the optional admin
+//	                   PIN verifier for leaving the kiosk on the device (ADR 0055)
 //	"location":        {"mode": "on"}                        opt-in collection (ADR consent, T10)
 //	"camera":          {"disabled": true}
 //	"password":        {"quality": "numeric", "min_length": 8}
@@ -26,6 +28,7 @@ package policyrules
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -315,8 +318,13 @@ func validateKiosk(raw json.RawMessage) error {
 	if err != nil {
 		return fmt.Errorf("kiosk %w", err)
 	}
-	if err := checkKeys(obj, "allowlist"); err != nil {
+	if err := checkKeys(obj, "allowlist", "exit_pin"); err != nil {
 		return fmt.Errorf("kiosk %w", err)
+	}
+	if rawPin, ok := obj["exit_pin"]; ok {
+		if err := validateExitPin(rawPin); err != nil {
+			return err
+		}
 	}
 	rawList, ok := obj["allowlist"]
 	if !ok {
@@ -338,6 +346,46 @@ func validateKiosk(raw json.RawMessage) error {
 			return fmt.Errorf("kiosk allowlist repeats %q", p)
 		}
 		seen[p] = true
+	}
+	return nil
+}
+
+// Kiosk exit PIN bounds (ADR 0055): PBKDF2-HMAC-SHA256 with a 16-byte salt and a 32-byte
+// derived key. The dashboard derives it in the browser; the plain PIN never reaches the
+// server or the policy, only this verifier does.
+const (
+	ExitPinMinIterations = 100_000
+	ExitPinMaxIterations = 2_000_000
+)
+
+func validateExitPin(raw json.RawMessage) error {
+	obj, err := object(raw)
+	if err != nil {
+		return fmt.Errorf("kiosk exit_pin %w", err)
+	}
+	if err := checkKeys(obj, "salt", "hash", "iterations"); err != nil {
+		return fmt.Errorf("kiosk exit_pin %w", err)
+	}
+	decode := func(field string, size int) error {
+		var s string
+		if err := json.Unmarshal(obj[field], &s); err != nil {
+			return fmt.Errorf("kiosk exit_pin %s must be base64", field)
+		}
+		b, err := base64.StdEncoding.DecodeString(s)
+		if err != nil || len(b) != size {
+			return fmt.Errorf("kiosk exit_pin %s must be %d bytes of base64", field, size)
+		}
+		return nil
+	}
+	if err := decode("salt", 16); err != nil {
+		return err
+	}
+	if err := decode("hash", 32); err != nil {
+		return err
+	}
+	n, err := jsonNumber(obj["iterations"])
+	if err != nil || n < ExitPinMinIterations || n > ExitPinMaxIterations {
+		return fmt.Errorf("kiosk exit_pin iterations must be an integer between %d and %d", ExitPinMinIterations, ExitPinMaxIterations)
 	}
 	return nil
 }

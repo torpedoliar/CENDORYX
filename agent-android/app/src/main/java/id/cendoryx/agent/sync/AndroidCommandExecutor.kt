@@ -49,15 +49,36 @@ class AndroidCommandExecutor(
         is CommandAction.Lock -> lockNow()
         is CommandAction.Reboot -> reboot()
         is CommandAction.Ring -> ring()
-        is CommandAction.Wipe -> ExecutionResult.Failed("wipe is never executed by the sync loop")
+        is CommandAction.ResetPassword -> resetPassword(action.password)
+        is CommandAction.Wipe -> wipe()
         is CommandAction.InstallApp -> installApp(action)
         is CommandAction.UninstallApp -> uninstallApp(action)
         is CommandAction.PushFile -> pushFile(action)
         is CommandAction.Unsupported -> ExecutionResult.Failed(action.reason)
     }
 
-    override fun requestWipeConfirmation(command: AgentCommand) {
-        store.savePendingWipe(command)
+    override fun wipeBlockedReason(): String? {
+        val dpm = devicePolicy() ?: return "device policy service unavailable"
+        if (!isDeviceOwner(dpm)) return "device owner required"
+        return null
+    }
+
+    /**
+     * Remote factory reset (ADR 0053). Runs only after the success ack reached the server;
+     * on success the process dies with the data. A refusal here is logged — the ack already
+     * left, so the next enrollment (or the 24 h credential fallback) tells the real story.
+     */
+    private fun wipe(): ExecutionResult {
+        val dpm = devicePolicy() ?: return ExecutionResult.Failed("device policy service unavailable")
+        if (!isDeviceOwner(dpm)) return ExecutionResult.Failed("device owner required")
+        store.clearPendingWipe()
+        return try {
+            dpm.wipeData(0)
+            ExecutionResult.Succeeded
+        } catch (e: SecurityException) {
+            android.util.Log.e("CendoryxWipe", "the platform rejected wipeData after the ack", e)
+            ExecutionResult.Failed("wipe rejected by the device")
+        }
     }
 
     private fun showMessage(text: String): ExecutionResult {
@@ -79,6 +100,29 @@ class AndroidCommandExecutor(
             ExecutionResult.Succeeded
         } catch (e: SecurityException) {
             ExecutionResult.Failed("notification permission denied")
+        }
+    }
+
+    /**
+     * New screen-lock PIN/password through the reset token armed after enrollment (ADR 0054).
+     * The token only works once it is active: immediately when the device had no lock at
+     * arming time, otherwise after the next unlock — the failure reason says which.
+     */
+    private fun resetPassword(password: String): ExecutionResult {
+        val dpm = devicePolicy() ?: return ExecutionResult.Failed("device policy service unavailable")
+        if (!isDeviceOwner(dpm)) return ExecutionResult.Failed("device owner required")
+        val admin = id.cendoryx.agent.admin.CendoryxAdminReceiver.component(context)
+        val token = store.resetPasswordToken() ?: return ExecutionResult.Failed("reset token is not armed yet")
+        if (!dpm.isResetPasswordTokenActive(admin)) {
+            return ExecutionResult.Failed("reset token is not active yet: unlock the device once")
+        }
+        return try {
+            if (dpm.resetPasswordWithToken(admin, password, token, 0)) ExecutionResult.Succeeded
+            else ExecutionResult.Failed("password does not meet the device password policy")
+        } catch (e: SecurityException) {
+            ExecutionResult.Failed("reset rejected by the device")
+        } catch (e: IllegalStateException) {
+            ExecutionResult.Failed("reset token is not usable")
         }
     }
 

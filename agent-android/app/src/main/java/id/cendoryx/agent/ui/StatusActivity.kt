@@ -82,6 +82,8 @@ class StatusActivity : Activity() {
         // the way of a gloved operator. A keyboard-wedge scanner types the ID and sends
         // Enter, which submits like the button does.
         findViewById<Button>(R.id.check_in).setOnClickListener { submitCheckIn() }
+        // Single-app kiosk on this screen: five taps on the title open the admin exit PIN.
+        KioskExitGesture(this, store) { applyKioskSelfPin() }.attach(findViewById(R.id.shift_title))
         findViewById<EditText>(R.id.shift_employee).setOnEditorActionListener { _, actionId, event ->
             val enter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
             if (actionId == EditorInfo.IME_ACTION_DONE || enter) { submitCheckIn(); true } else false
@@ -155,7 +157,8 @@ class StatusActivity : Activity() {
             return
         }
         val kiosk = PolicyRules.parse(rules).rules.filterIsInstance<KioskRule>().firstOrNull()
-        val pinSelf = kiosk?.allowlist?.singleOrNull() == packageName
+        // A correct admin exit PIN pauses the hold (ADR 0055).
+        val pinSelf = kiosk?.allowlist?.singleOrNull() == packageName && !KioskExitGesture.paused(store)
         val manager = getSystemService(ActivityManager::class.java)
         val locked = manager?.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED
         try {

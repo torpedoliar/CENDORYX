@@ -76,6 +76,8 @@ type dispatchCommandRequest struct {
 	PushSHA256 string `json:"sha256"`
 	PushSize   *int64 `json:"size_bytes"`
 	PushURL    string `json:"url"`
+	// Password (reset_password only): the new screen-lock PIN/password. Write-only.
+	Password string `json:"password"`
 }
 
 func fmtTime(t *time.Time) *string {
@@ -88,7 +90,8 @@ func fmtTime(t *time.Time) *string {
 
 func toCommandDTO(c store.Command) commandDTO {
 	payload := c.Payload
-	if payload == nil {
+	if payload == nil || c.Type == store.CommandResetPassword {
+		// The new password is write-only: no admin read ever returns it (ADR 0054).
 		payload = map[string]any{}
 	}
 	return commandDTO{
@@ -138,7 +141,7 @@ func handleDispatchCommand(w http.ResponseWriter, r *http.Request, opts Options,
 		invalid(w, "body must be a single JSON object")
 		return
 	}
-	in := store.CommandInput{Text: req.Text, Confirm: req.Confirm, ReleaseID: req.ReleaseID, Package: req.Package}
+	in := store.CommandInput{Text: req.Text, Confirm: req.Confirm, ReleaseID: req.ReleaseID, Package: req.Package, Password: req.Password}
 	if req.Type == store.CommandPushFile {
 		if req.PushSize == nil {
 			invalid(w, "push_file requires the upload response fields (name, sha256, size_bytes, url)")

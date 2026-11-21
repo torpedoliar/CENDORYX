@@ -17,6 +17,14 @@ class CommandMappingTest {
         assertEquals(CommandAction.Wipe, CommandMapping.actionFor(command("wipe")))
     }
 
+    @Test fun resetPasswordMapsAndNeverPrintsThePassword() {
+        val ok = CommandMapping.actionFor(AgentCommand("r", "reset_password", mapOf("password" to "4821"), null))
+        assertEquals(CommandAction.ResetPassword("4821"), ok)
+        assertEquals(false, ok.toString().contains("4821"))
+        val short = CommandMapping.actionFor(AgentCommand("r", "reset_password", mapOf("password" to "12"), null))
+        assertEquals(true, short is CommandAction.Unsupported)
+    }
+
     @Test fun trimsMessageAndCapsItsLength() {
         val padded = CommandMapping.actionFor(command("message", mapOf("text" to "  halo  ")))
         assertEquals(CommandAction.ShowMessage("halo"), padded)

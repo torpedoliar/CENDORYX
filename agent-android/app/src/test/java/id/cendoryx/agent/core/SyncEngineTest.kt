@@ -129,18 +129,43 @@ class SyncEngineTest {
         assertEquals("device owner required", api.acks.single().second.reason)
     }
 
-    @Test fun wipeIsNeverExecutedAndStaysUnackedForOperatorConfirmation() {
+    @Test fun remoteWipeIsAckedFirstThenExecuted() {
         val api = FakeApi()
         val wipe = AgentCommand("w-1", "wipe", emptyMap(), null)
-        api.claimResponses.add(AgentResponse.Success(listOf(wipe)))
-        val executor = FakeExecutor()
+        val later = AgentCommand("c-2", "lock", emptyMap(), null)
+        api.claimResponses.add(AgentResponse.Success(listOf(wipe, later)))
+        val executor = FakeExecutor().apply { apiForOrdering = api }
         val report = engine(api, executor).sync(heartbeatFacts)
 
-        assertTrue("the loop must never execute a wipe", executor.actions.isEmpty())
-        assertEquals(listOf(wipe), executor.wipes)
-        assertEquals(wipe, report.pendingWipe)
-        assertEquals(0, report.executed)
-        assertTrue("a wipe must stay claimable until the operator decides", api.acks.isEmpty())
+        // ADR 0053: no operator tap. The success ack must leave BEFORE wipeData erases the agent.
+        assertEquals(listOf("w-1" to AckOutcome.Succeeded), api.acks)
+        assertEquals(listOf<CommandAction>(CommandAction.Wipe), executor.actions)
+        val ackIndex = api.calls.indexOf("ack:w-1")
+        assertTrue("ack before wipe", ackIndex >= 0 && executor.wipeAfterCalls == ackIndex + 1)
+        // Nothing runs after a wipe: the lock behind it is left for a device that no longer exists.
+        assertEquals(1, report.executed)
+        assertEquals("wipe started", report.detail)
+    }
+
+    @Test fun remoteWipeWithoutDeviceOwnerIsAckedFailedAndNotExecuted() {
+        val api = FakeApi()
+        api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("w-1", "wipe", emptyMap(), null))))
+        val executor = FakeExecutor().apply { wipeBlocked = "device owner required" }
+        engine(api, executor).sync(heartbeatFacts)
+
+        assertTrue(executor.actions.isEmpty())
+        assertEquals("failed", api.acks.single().second.result)
+        assertEquals("device owner required", api.acks.single().second.reason)
+    }
+
+    @Test fun remoteWipeWaitsWhenTheAckDoesNotLand() {
+        val api = FakeApi()
+        api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("w-1", "wipe", emptyMap(), null))))
+        repeat(5) { api.ackResponses.add(AgentResponse.Retryable(503, "offline")) }
+        val executor = FakeExecutor()
+        engine(api, executor).sync(heartbeatFacts)
+
+        assertTrue("no wipe while the server has not heard the result", executor.actions.isEmpty())
     }
 
     @Test fun unknownCommandTypeIsAckedFailed() {
@@ -539,16 +564,18 @@ class SyncEngineTest {
 
     private class FakeExecutor : CommandExecutor {
         val actions = mutableListOf<CommandAction>()
-        val wipes = mutableListOf<AgentCommand>()
         var result: ExecutionResult = ExecutionResult.Succeeded
+        var wipeBlocked: String? = null
+        /** How many API calls had happened when the wipe executed (ordering proof). */
+        var wipeAfterCalls = -1
+        var apiForOrdering: FakeApi? = null
 
         override fun execute(action: CommandAction): ExecutionResult {
+            if (action == CommandAction.Wipe) wipeAfterCalls = apiForOrdering?.calls?.size ?: -1
             actions += action
             return result
         }
 
-        override fun requestWipeConfirmation(command: AgentCommand) {
-            wipes += command
-        }
+        override fun wipeBlockedReason(): String? = wipeBlocked
     }
 }
