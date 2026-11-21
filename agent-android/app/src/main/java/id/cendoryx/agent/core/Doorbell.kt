@@ -128,6 +128,7 @@ class EventOutbox(
      */
     fun append(kind: String, payload: Map<String, Any?>, occurredAtEpochMs: Long, clientEventId: String? = null): OutboxEvent {
         synchronized(lock) {
+            appendFast(kind, payload, occurredAtEpochMs, clientEventId)?.let { return it }
             val all = readAll()
             // ACKed events disappear from JSONL, so keep the last allocated sequence in a
             // separate atomic file. Otherwise a drained queue would restart at zero and the
@@ -186,8 +187,10 @@ class EventOutbox(
             if (all.none { it.sequence <= watermark }) return false
             var next = watermark + 1
             val renumbered = all.map { it.copy(sequence = next++) }
-            writeAll(renumbered)
+            // Counter first: the append fast path trusts it to be at or above every queued
+            // sequence, so a crash between the two writes must leave it ahead, never behind.
             writeLastSequence(next - 1)
+            writeAll(renumbered)
             return true
         }
     }
@@ -196,9 +199,12 @@ class EventOutbox(
     fun removeAcked(acked: Set<String>) {
         if (acked.isEmpty()) return
         synchronized(lock) {
-            val all = readAll()
-            val kept = all.filter { it.clientEventId !in acked }
-            if (kept.size != all.size) writeAll(kept)
+            // Rewrites keep every surviving line's ciphertext as stored: re-encrypting the whole
+            // backlog through the Keystore on every ACK cost one hardware operation per queued
+            // event (thousands on a device that was offline for a shift).
+            val stored = readStored()
+            val kept = stored.filter { it.first.clientEventId !in acked }
+            if (kept.size != stored.size) writeLines(kept.map { it.second })
         }
     }
 
@@ -280,14 +286,21 @@ class EventOutbox(
         }
     }
 
-    private fun readAll(): List<OutboxEvent> {
+    private fun readAll(): List<OutboxEvent> = readStored().map { it.first }
+
+    /** Each queued event with the exact line it is stored as (ciphertext when encrypted). */
+    private fun readStored(): List<Pair<OutboxEvent, String>> {
         if (!file.exists()) return emptyList()
-        val out = ArrayList<OutboxEvent>()
+        val out = ArrayList<Pair<OutboxEvent, String>>()
         try {
             file.useLines { lines ->
                 for (line in lines) {
                     if (line.isBlank()) continue
-                    parseLine(cipher.decrypt(line))?.let { out.add(it) }
+                    // A line that does not decrypt or parse is skipped, not fatal: with the
+                    // append fast path a crash can leave a torn last line, and one bad line
+                    // must not hide every other event (or wedge the sync loop).
+                    val plain = try { cipher.decrypt(line) } catch (e: Exception) { continue }
+                    parseLine(plain)?.let { out.add(it to line) }
                 }
             }
         } catch (e: IOException) {
@@ -296,6 +309,63 @@ class EventOutbox(
             return emptyList()
         }
         return out
+    }
+
+    /**
+     * O(1) append: encrypt only the new event and add one line. Taken only when the
+     * persistent sequence counter exists (it is always at or above every queued sequence)
+     * and the cap is not reached; otherwise the full path below handles numbering, trimming
+     * and the overflow note.
+     */
+    private fun appendFast(kind: String, payload: Map<String, Any?>, occurredAtEpochMs: Long, clientEventId: String?): OutboxEvent? {
+        if (!sequenceFile.exists() || !file.exists()) return null
+        val last = readLastSequence()
+        if (last < 0 || last == Long.MAX_VALUE) return null
+        val lines = try { file.useLines { s -> s.count { it.isNotBlank() } } } catch (e: IOException) { return null }
+        if (lines + 1 > maxEvents) return null
+        val event = OutboxEvent(
+            clientEventId = clientEventId ?: java.util.UUID.randomUUID().toString(),
+            kind = kind,
+            sequence = last + 1,
+            payload = payload,
+            occurredAtEpochMs = occurredAtEpochMs,
+        )
+        // Sequence first, like the full path: a failed or crashed append leaves a harmless
+        // gap, never a reused number.
+        writeLastSequence(event.sequence)
+        val line = cipher.encrypt(encodeLine(event))
+        if (line.isEmpty()) throw IOException("outbox cipher produced no ciphertext for " + event.clientEventId)
+        // A torn last line (crash mid-append) has no newline; start on a fresh line so the
+        // new event is not glued onto the fragment and lost with it.
+        val needsBreak = file.length() > 0 && java.io.RandomAccessFile(file, "r").use { raf ->
+            raf.seek(raf.length() - 1)
+            raf.read() != '\n'.code
+        }
+        java.io.FileOutputStream(file, true).use { out ->
+            out.write(((if (needsBreak) "\n" else "") + line + "\n").toByteArray(Charsets.UTF_8))
+            out.fd.sync()
+        }
+        return event
+    }
+
+    /** Atomically replaces the file with already-encoded lines (no re-encryption). */
+    private fun writeLines(lines: List<String>) {
+        file.parentFile?.mkdirs()
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        try {
+            tmp.bufferedWriter().use { w ->
+                for (line in lines) {
+                    w.write(line)
+                    w.write("\n")
+                }
+            }
+            if (!tmp.renameTo(file)) {
+                if (file.exists() && !file.delete()) throw IOException("outbox replace failed")
+                if (!tmp.renameTo(file)) throw IOException("outbox rename failed")
+            }
+        } finally {
+            tmp.delete()
+        }
     }
 
     private fun writeAll(events: List<OutboxEvent>) {

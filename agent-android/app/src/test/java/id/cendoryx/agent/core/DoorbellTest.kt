@@ -148,6 +148,48 @@ class DoorbellTest {
         assertTrue(!file.exists() || file.readText().isBlank())
     }
 
+    /** Reversible "encryption" that counts how often the Keystore would be asked. */
+    private class CountingCipher : EventOutbox.OutboxCipher {
+        var encrypts = 0
+        override fun encrypt(plain: String): String { encrypts++; return "enc:" + plain }
+        override fun decrypt(stored: String): String {
+            require(stored.startsWith("enc:")) { "not ciphertext" }
+            return stored.removePrefix("enc:")
+        }
+    }
+
+    // A backlog must not be re-encrypted on every append or ACK: that is one hardware
+    // Keystore operation per queued event, thousands after an offline shift.
+    @Test fun appendsAndAcksEncryptOnlyNewEvents() {
+        val cipher = CountingCipher()
+        val box = EventOutbox(java.io.File(tmp.root, "outbox.jsonl"), cipher = cipher)
+        val now = System.currentTimeMillis()
+        val events = (0 until 200).map { box.append("location", mapOf("i" to it), now + it) }
+        assertEquals(200, cipher.encrypts)
+        assertEquals((0L until 200L).toList(), box.snapshot().map { it.sequence })
+        box.removeAcked(events.take(150).map { it.clientEventId }.toSet())
+        assertEquals("an ACK rewrite reuses the stored ciphertext", 200, cipher.encrypts)
+        assertEquals(50, box.size())
+        val next = box.append("location", mapOf("i" to 200), now + 200)
+        assertEquals(200L, next.sequence)
+        assertEquals(201, cipher.encrypts)
+    }
+
+    // The fast path appends in place, so a crash can tear the last line; the torn line is
+    // skipped and every complete event is still delivered.
+    @Test fun aTornLastLineIsSkippedNotFatal() {
+        val cipher = CountingCipher()
+        val file = java.io.File(tmp.root, "outbox.jsonl")
+        val box = EventOutbox(file, cipher = cipher)
+        val now = System.currentTimeMillis()
+        box.append(ShiftEvents.LOGIN, mapOf("operator" to "E-1042"), now)
+        box.append("location", mapOf("lat" to 1), now + 1)
+        file.appendText("enc:{\"client_event_id\":\"torn")
+        assertEquals(2, box.size())
+        box.append("location", mapOf("lat" to 2), now + 2)
+        assertEquals(listOf(0L, 1L, 2L), box.snapshot().map { it.sequence })
+    }
+
     @Test fun eventsPastTheirTtlAreDroppedOnRead() {
         val box = outbox()
         box.append("agent_lifecycle", mapOf("event" to "old"), System.currentTimeMillis() - 31L * 24 * 60 * 60 * 1000)
