@@ -1,0 +1,289 @@
+# Rencana Pilot Cendoryx (4 site × ≤1000 perangkat) + Server Lisensi + Updater
+
+Dibuat 2026-11-21. Dokumen kerja: setiap task diperbarui setelah diverifikasi.
+
+Status: `[ ]` belum mulai · `[~]` sedang dikerjakan · `[x]` selesai dan terverifikasi · `⏸ menunggu pengguna`.
+
+## Keputusan
+
+| Topik | Keputusan |
+|---|---|
+| Skala | 4 site, hingga 1000 perangkat per site (±4000). Android 9+, merek universal (Samsung, Xiaomi, Honeywell, Zebra, dll.). Belum ada MDM sebelumnya. |
+| Pengaturan | Tidak ada edit `.env` manual. Installer membuat file bootstrap sekali (URL DB, alamat listener, data dir, master key) yang tidak pernah dibuka operator. Semua lainnya dari UI: wizard setup, admin pertama, site, group, admin, jaringan, sertifikat, SMTP/Telegram, lisensi, APK agent, retensi, sesi, backup, update. Env var hanya untuk dev dan CI. |
+| Server | Satu server lokal, dua varian: **Linux** (script install native, systemd + PostgreSQL distro) dan **Windows Server** (MSI, PostgreSQL bawaan + Windows Service). Satu binary dengan dashboard ter-embed. Compose Docker tetap sebagai varian opsional. |
+| Reverse proxy | **Zoraxy** (utama), Nginx Proxy Manager (alternatif). Dashboard dan WebSocket remote lewat *HTTP Proxy* 443 (SSL, WebSocket, centang **Refresh timeout on activity**). Jalur agent lewat *Stream Proxy (TCP)* proxy:8443 → cendoryx:8443, tanpa membuka TLS. Port 8443 di server Cendoryx hanya untuk IP proxy. Rate limit enrollment per token; IP/CIDR proxy tepercaya. |
+| Enrollment | QR dari dashboard untuk semua merek, ditambah barcode StageNow untuk Zebra. Admin yang mendaftarkan perangkat. |
+| Fitur pilot | Semua wajib: inventaris IMEI dan jaringan, OEMConfig/managed config bertingkat, enrollment massal, remote **view dan control**, manajemen admin di UI, install ke group (sudah, `51f5b37`). |
+| Remote | Relay WebSocket lewat server. Perangkat non-Zebra butuh izin rekam layar per sesi dan Aksesibilitas sekali per perangkat; Zebra lewat MX. Fitur edisi Enterprise. |
+| Peluncuran | Bertahap: lab (1 perangkat per merek, 1 minggu) → site 1 ±50 perangkat (2 minggu) → site 1 penuh → 4 site. |
+| Metrik gerbang | Online > 99%, pengiriman perintah p95 < 10 s, Check In < 3 s, 0 reset manual karena bug agent, latihan restore lulus. |
+| Server Lisensi | Produk terpisah (pengembangan `cmd/central`) untuk semua pelanggan. Data lisensi disimpan lokal di tiap instalasi, bertanda tangan, bisa diverifikasi offline. |
+| Kunci lisensi (1=b) | Kunci otoritas disimpan di DB Server Lisensi, terenkripsi master key. Kunci publiknya ditanam di binary Cendoryx (daftar, untuk rotasi). Mitigasi: paket pemulihan terenkripsi wajib diunduh, backup memuat kunci, 2FA operator wajib, setiap penerbitan teraudit, panduan IP allowlist di Zoraxy. |
+| Identitas instalasi | `instance_id` + pasangan kunci Ed25519 per instalasi, dibuat di wizard, ikut backup/restore. Lisensi v2 diikat ke `instance_id` dan fingerprint kunci; lisensi tingkat instalasi. File v1 tetap diterima selama transisi. |
+| Siklus lisensi | Aktivasi online dengan kode sekali pakai; check-in harian bertanda tangan; jalur offline (file permintaan → file lisensi); tombol "Ganti server lisensi". Server lisensi mati: tetap jalan sampai `expires_at` + 14 hari, peringatan 30 hari sebelumnya. |
+| Update (2=a) | Dipicu admin tiap instalasi ("Update sekarang" atau jendela pemeliharaan). Manifest rilis bertanda tangan (kunci rilis ditanam di binary) berisi binary Linux, MSI Windows, APK agent rilis. Perpetual hanya versi sebelum `maintenance_until`. `cendoryx-updater` dengan rollback otomatis. Migrasi expand/contract. Server Lisensi memakai updater yang sama. |
+
+## Arsitektur
+
+```mermaid
+flowchart LR
+  subgraph Dev["Perangkat Android 9+ (4 site × ≤1000)"]
+    A[Agent Cendoryx]
+  end
+  subgraph RP["Reverse proxy (Zoraxy / NPM)"]
+    H["HTTP Proxy 443 mdm.&lt;domain&gt; (SSL, WebSocket, refresh on activity)"]
+    S["Stream Proxy TCP 8443 mdm-agent.&lt;domain&gt; (passthrough)"]
+    HL["HTTP Proxy 443 license.&lt;domain&gt;"]
+  end
+  subgraph C["Server Cendoryx (Linux atau Windows)"]
+    API["binary cendoryx: dashboard + API :8080, agent mTLS :8443, relay remote"]
+    UPD[cendoryx-updater]
+    PG[(PostgreSQL)]
+    DD[data dir: bootstrap, CA, APK, backup]
+  end
+  subgraph L["Server Lisensi (Linux atau Windows)"]
+    LS["server lisensi: UI operator, pelanggan, lisensi, kode aktivasi, rilis"]
+    LPG[(PostgreSQL + kunci otoritas terenkripsi)]
+  end
+  Admin[Browser admin] --> H --> API
+  A --> S --> API
+  API -->|check-in harian bertanda tangan| HL --> LS
+  LS -->|lisensi + manifest rilis bertanda tangan| API
+  UPD --> API
+  API --> PG
+  LS --> LPG
+```
+
+## Aturan kerja
+
+1. Satu task dalam satu waktu, berurutan. Task yang butuh kehadiran fisik pengguna ditandai `⏸ menunggu pengguna`, lalu lanjut ke task berikutnya yang tidak bergantung.
+2. Setiap task diawali tes (merah dulu bila memperbaiki bug), lalu implementasi, lalu disambungkan ke kode yang ada. Tidak ada kode yatim.
+3. Task **selesai** hanya bila:
+   - suite relevan lulus: tes Go server (store butuh Postgres), Android `assembleDebug testDebugUnitTest lintDebug`, web `tsc -b` + `check-i18n` + `pnpm build` + `pnpm build:file` + `e2e-demo-gate`;
+   - e2e/demo task terbukti;
+   - harness TC22 tetap 28/28 bila task menyentuh agent atau kode server yang dipakai agent (dan TC22 tersambung);
+   - sudah di-commit dalam commit yang fokus.
+4. Setelah selesai: centang `[x]`, isi Bukti verifikasi (perintah, hasil, hash commit, tanggal), catat penyimpangan. Commit dokumen. Lapor singkat ke pengguna, lalu lanjut.
+5. Verifikasi gagal: jangan lanjut. Task tetap `[~]` dengan penyebabnya, perbaiki, verifikasi ulang.
+6. `Cendoryx-Mockup.html` diperbarui dari `web/dist-file/index.html` setelah perubahan web.
+
+## Batasan yang dinyatakan terbuka
+
+- Remote di perangkat non-Zebra butuh persetujuan di perangkat (per sesi untuk rekam layar, sekali untuk Aksesibilitas). Remote tanpa orang hanya di Zebra.
+- Perangkat butuh port 8443 di **proxy** (Stream Proxy Zoraxy tidak bisa berbagi 443). Port 8443 server hanya untuk proxy.
+- StageNow hanya untuk Zebra; merek lain memakai QR setelah reset pabrik.
+- Kunci otoritas di Server Lisensi: bila Server Lisensi dibobol, lisensi bisa dipalsukan.
+- Instalasi offline tidak bisa dicabut lebih cepat dari masa berlaku lisensinya.
+
+---
+
+## Task
+
+### Task 1: Penyimpanan pengaturan instance — `[ ]`
+- **Tujuan:** pengaturan operasional pindah dari env ke DB dan berlaku tanpa restart.
+- **Arahan:** migrasi `instance_settings` (key PK, value jsonb, updated_by, updated_at) + grant; rahasia (password SMTP, token Telegram, kunci privat nanti) dienkripsi AES-256-GCM dengan master key dari bootstrap; `internal/settings` Service (getter bertipe, cache, `LISTEN/NOTIFY settings_changed`); pindahkan SMTP/Telegram, jam sesi, throttle login, retensi custody; worker notifikasi, sign-in, dan sweep retensi membaca dari service; nilai env mengisi tabel sekali saat start pertama.
+- **Tes:** roundtrip; rahasia tidak pernah keluar dalam plaintext; instance kedua melihat perubahan lewat NOTIFY; master key salah → error jelas tanpa panic; worker notifikasi memakai SMTP baru tanpa restart.
+- **Demo:** ubah SMTP lewat API, alert berikutnya memakainya tanpa restart.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 2: Halaman Pengaturan Instance + peran instance admin — `[ ]`
+- **Tujuan:** pengaturan Task 1 bisa diubah dari UI.
+- **Arahan:** `admin_user.instance_admin` (migrasi; owner dev diset); `GET/PUT /v1/instance/settings` (instance admin saja, cek origin, teraudit, rahasia write-only); halaman bertab: Email & Telegram ("Kirim tes"), Keamanan (sesi, throttle), Retensi; paritas i18n en/id.
+- **Tes:** RBAC; baris audit; rahasia disamarkan; e2e Chrome ubah → kirim tes → muat ulang.
+- **Demo:** isi SMTP di UI, "Kirim tes", email tiba (SMTP sink lokal).
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 3: Jaringan dan sertifikat dari UI (siap Zoraxy) — `[ ]`
+- **Tujuan:** tidak ada CA, pin, atau sertifikat manual.
+- **Arahan:** Agent Server CA dan Device Issuing CA dibuat otomatis di data dir (kunci terenkripsi master key) bila belum ada; file dev tetap bisa dipakai; leaf untuk hostname agent diterbitkan otomatis, listener memakai `GetCertificate`; pin SPKI diturunkan otomatis ke token dan QR; pengaturan URL dashboard publik dan internal (cookie Secure otomatis bila https), hostname:port agent, daftar IP/CIDR proxy tepercaya (hop count jadi cadangan); rate limit enrollment per hash token + plafon global; panel "Panduan reverse proxy" untuk Zoraxy dan NPM yang terisi otomatis.
+- **Tes:** ganti hostname → leaf baru tanpa restart; pin di QR cocok CA; 300 enrollment dari satu IP lolos; IP klien benar dari CIDR tepercaya; harness TC22 lulus lewat proxy TCP lokal.
+- **Demo:** TC22 enroll lewat stream proxy; dashboard terbuka lewat HTTP proxy.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 4: APK agent dikelola dari UI — `[ ]`
+- **Tujuan:** payload QR provisioning lengkap tanpa checksum manual.
+- **Arahan:** unggah APK rilis di Pengaturan; server mem-parse APK Signing Block v2/v3, menghitung checksum SHA-256 base64url, menyajikan APK di `/agent/cendoryx-agent.apk`; token membawa URL dan checksum (menggantikan env Tahap 2); Wi-Fi SSID/kata sandi per token (terenkripsi) ke extra `PROVISIONING_WIFI_*`; APK yang sama masuk katalog self-update.
+- **Tes:** checksum sama dengan `apksigner`/keytool untuk APK debug; APK tanpa tanda tangan ditolak; bentuk payload QR.
+- **Demo:** unggah APK, terbitkan token, QR menampilkan "siap untuk perangkat baru di-reset".
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 5: File bootstrap + wizard setup pertama — `[ ]`
+- **Tujuan:** instalasi baru sampai login pertama tanpa CLI.
+- **Arahan:** binary bisa start dari file bootstrap (flag atau data dir default), env tetap untuk dev; tanpa admin, semua rute kecuali `/setup` dan aset statis menjawab "setup required"; kode setup sekali pakai (dicetak installer dan log, di-hash di DB); langkah wizard: organisasi (partner + tenant implisit), site pertama + zona waktu, admin pertama (instance_admin, 2FA opsional), URL dashboard + hostname agent (Task 3), SMTP opsional; placeholder `instance_id` untuk Task 10; `/setup` tertutup permanen setelah selesai.
+- **Tes:** kode salah ditolak; tidak bisa dijalankan dua kali; e2e dari DB kosong sampai token enrollment.
+- **Demo:** DB kosong → wizard → login → token terbit.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 6: Manajemen organisasi dan admin di UI — `[ ]`
+- **Tujuan:** CLI bootstrap hanya untuk pemulihan darurat.
+- **Arahan:** CRUD site (zona IANA), group (beserta policy), admin (buat, ubah peran, nonaktifkan, reset password lewat tautan sekali pakai via email atau ditampilkan sekali tanpa SMTP, reset 2FA); semua teraudit, RBAC sesuai matriks; owner terakhir tidak bisa dihapus/diturunkan; fungsi store bisa memakai ulang `store/bootstrap.go` tetapi berjalan sebagai app role (tambah grant).
+- **Tes:** per peran (store + httpapi); pengaman owner terakhir; e2e buat site, group, admin → admin baru bisa login.
+- **Demo:** owner menambah site 2, group, dan admin helpdesk dari UI.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 7: Satu binary dengan dashboard ter-embed + installer Linux — `[ ]`
+- **Tujuan:** instalasi Linux satu perintah.
+- **Arahan:** `go:embed` `web/dist` dengan header setara `web/web.conf` (CSP, cache, gzip), fallback SPA; `deploy/linux/install.sh` untuk Ubuntu/Debian (RHEL best-effort): pasang PostgreSQL, role, migrasi, bootstrap dengan master key dan password acak (0600, user service), unit systemd, firewall 8443 dari IP proxy (interaktif + flag unattended); mode install, upgrade (backup dulu), restore, uninstall (data disimpan kecuali dikonfirmasi); uji di VM atau container Ubuntu 24.04 dengan systemd (catat yang diuji).
+- **Tes:** instal bersih → wizard terbuka; upgrade menyimpan data; uninstall menyimpan data.
+- **Demo:** Linux bersih → satu perintah → `/setup` terbuka.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 8: Installer Windows Server (MSI) — `[ ]`
+- **Tujuan:** padanan Windows dari Task 7.
+- **Arahan:** MSI WiX v4 berisi binary PostgreSQL (initdb + service), service Cendoryx, bootstrap di `%ProgramData%\Cendoryx` dengan ACL hanya untuk akun service; aturan Windows Firewall 8443 dari IP proxy; upgrade dengan backup otomatis; mode restore; verifikasi di Windows Server 2019/2022 (VM atau Windows Sandbox; catat yang diuji).
+- **Tes:** instal, upgrade, uninstall; service bertahan setelah reboot.
+- **Demo:** MSI di Windows Server bersih → wizard.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 9: Backup terjadwal, restore, halaman Kesehatan — `[ ]`
+- **Tujuan:** ketahanan operasional tanpa script.
+- **Arahan:** pengaturan backup di UI (jam, tujuan folder lokal atau UNC/SMB/NFS, retensi); isi: `pg_dump` + data dir (CA, APK) + bootstrap terenkripsi; "Backup sekarang", riwayat, alert bila gagal; restore lewat mode restore installer; halaman Kesehatan: DB, disk, masa berlaku CA/leaf, antrean notifikasi, perangkat offline, versi agent.
+- **Tes:** backup → restore di server bersih, perangkat tetap tersambung (CA sama); backup gagal memicu alert.
+- **Demo:** latihan restore; TC22 tersambung lagi.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 10: Versi build + identitas instalasi — `[ ]`
+- **Tujuan:** versi dan identitas yang bisa dibuktikan.
+- **Arahan:** versi lewat `-ldflags`, di `/v1/version`, halaman Kesehatan, dan telemetri (mengganti konstanta); `instance_id` (UUID) + kunci Ed25519 dibuat sekali di wizard (instalasi lama: saat start pertama), disimpan di `instance_settings` dengan kunci privat terenkripsi.
+- **Tes:** tetap setelah restart; ikut backup/restore; instalasi baru dapat identitas baru.
+- **Demo:** halaman Kesehatan menampilkan versi dan `instance_id`.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 11: Lisensi v2 — `[ ]`
+- **Tujuan:** lisensi terverifikasi offline, tidak bisa dipindah antar instalasi, tetap sah saat Server Lisensi diganti.
+- **Arahan:** kunci publik otoritas ditanam saat build (daftar, rotasi); `CENDORYX_LICENSE_PUBLIC_KEY` jadi override dev; payload v2 menambah `format_version`, `instance_key_fingerprint`, `key_id`; verifikasi mencocokkan `instance_id` dan fingerprint; tabel `instance_license` (satu baris), migrasi baris per tenant; seat dihitung seluruh instalasi; enforcement (`checkSeat`, `editionGate`, write block) membaca lisensi instalasi; v1 diterima selama transisi; ADR 0057.
+- **Tes:** lisensi untuk `instance_id`/fingerprint lain ditolak; key_id tak dikenal ditolak; v1 tetap jalan; seat seluruh instalasi; tes lisensi lama tetap hijau.
+- **Demo:** lisensi instalasi lain ditolak, yang benar diterima.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 12: Server Lisensi — inti aplikasi — `[ ]`
+- **Tujuan:** vendor mengelola semua pelanggan dari satu UI.
+- **Arahan:** kembangkan `cmd/central` menjadi Server Lisensi (nama binary didokumentasikan); auth admin operator dengan 2FA wajib (pakai ulang `internal/auth`), menggantikan token; pelanggan; instalasi (versi, perangkat, check-in terakhir, peringatan identitas ganda, lisensi akan habis); lisensi: terbitkan, perpanjang, ubah seat/edisi, cabut, perpetual dengan maintenance; kode aktivasi sekali pakai berbatas waktu; log audit; UI ter-embed; kunci otoritas dibuat dan disimpan terenkripsi; API instalasi: activate (kode + kunci publik instalasi), check-in (ditandatangani kunci instalasi; respons: lisensi terbaru + pencabutan + update), permintaan/respons offline.
+- **Tes:** RBAC dan 2FA operator; kode aktivasi sekali pakai; tanda tangan diverifikasi; pencabutan tercatat; e2e pelanggan baru → kode aktivasi.
+- **Demo:** buat "PT X" dan kode aktivasi di UI.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 13: Server Lisensi — installer, wizard, pengaturan dari UI — `[ ]`
+- **Tujuan:** instalasi Server Lisensi tanpa langkah manual.
+- **Arahan:** script Linux dan MSI Windows memakai ulang Task 7/8 (mode install/upgrade/restore); wizard dengan kode sekali pakai: operator pertama + 2FA wajib, URL publik, pembuatan kunci otoritas, **wajib unduh paket pemulihan terenkripsi**, SMTP/Telegram opsional, jadwal backup; Pengaturan: jaringan/proxy tepercaya, operator, email/Telegram, backup/restore, penyimpanan rilis, rotasi kunci (key_id baru + pengingat unduh ulang), self-update (Task 16).
+- **Tes:** instal bersih Linux dan Windows; restore dari backup atau paket pemulihan memulihkan kunci yang sama; wizard tidak selesai tanpa unduh paket.
+- **Demo:** Server Lisensi terpasang di kedua OS; restore di mesin baru menandatangani lisensi yang diterima instalasi lama.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 14: Aktivasi, check-in, ganti server dari UI instalasi — `[ ]`
+- **Tujuan:** siklus lisensi tanpa CLI.
+- **Arahan:** Pengaturan → Lisensi: aktivasi online (URL + kode), unduh permintaan offline / unggah lisensi, status (check-in terakhir, URL, kedaluwarsa), "Ganti server lisensi"; loop check-in harian bertanda tangan (mengganti phone-home lama); peringatan 30 hari sebelum kedaluwarsa bila server tak terjangkau (banner + email/Telegram); LicenseCard diperbarui.
+- **Tes:** Server Lisensi mati → fungsi penuh sampai kedaluwarsa + tenggang, peringatan tampil; pindah ke server B hasil restore → perpanjangan diterima; jalur offline bolak-balik; respons check-in palsu diabaikan.
+- **Demo:** matikan server A, Cendoryx tetap jalan, pindah ke B dari UI, perpanjangan tiba.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 15: Pipeline rilis bertanda tangan — `[ ]`
+- **Tujuan:** setiap rilis satu paket yang bisa diverifikasi.
+- **Arahan:** script/CI membangun binary Linux (amd64, arm64), MSI Windows, APK agent rilis (kunci di `keys/` di luar repo, versionCode wajib naik; perbarui `release-android.md`); manifest (versi, kanal, min_from_version, artefak + sha256, tanggal, catatan) ditandatangani kunci rilis yang publiknya ditanam di binary; unggah ke penyimpanan rilis Server Lisensi; tes penjaga expand/contract: binary N-1 menjalankan smoke test terhadap skema N.
+- **Tes:** manifest diubah atau sha256 tidak cocok ditolak; versionCode mundur gagal; tes kompatibilitas mundur.
+- **Demo:** rilis v0.2.0 terlihat dan terverifikasi di Server Lisensi.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 16: Updater (Cendoryx + Server Lisensi) — `[ ]`
+- **Tujuan:** update satu klik di VPS dan on-prem dengan rollback otomatis.
+- **Arahan:** service `cendoryx-updater` (systemd / Windows Service) dengan kanal lokal terautentikasi; Pengaturan → Pembaruan: versi tersedia + catatan, hak update per lisensi, "Update sekarang", jendela pemeliharaan, unggah paket offline, riwayat; langkah: verifikasi → cek awal (disk, DB) → backup otomatis → stop → ganti binary (simpan yang lama) → migrasi → start → cek kesehatan (`/readyz` + versi) → rollback otomatis (binary; restore DB bila migrasi jalan); APK agent masuk katalog kanal pilot; rollout persen untuk self-update agent; varian Docker pull per digest; Server Lisensi memakai updater yang sama.
+- **Tes:** v0.1 → v0.2 di Linux dan Windows; migrasi gagal dan cek kesehatan gagal sama-sama rollback; paket palsu ditolak; perpetual lewat maintenance hanya melihat versi yang boleh.
+- **Demo:** update dari UI di kedua OS + satu update yang sengaja dirusak lalu kembali.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 17: Latihan DR Server Lisensi + runbook — `[ ]`
+- **Tujuan:** prosedur pemulihan yang teruji.
+- **Arahan:** runbook berbahasa Indonesia: instal Server Lisensi, backup, penyimpanan paket pemulihan; DR (server B mode restore, arahkan instalasi atau DNS); penerbitan lisensi offline darurat dari kunci yang dipulihkan; update Cendoryx; latihan nyata dengan dua instalasi uji.
+- **Tes:** checklist latihan selesai.
+- **Demo:** laporan latihan dengan waktu pemulihan; instalasi tetap jalan selama gangguan.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 18: Uji beban 4000 perangkat — `[ ]`
+- **Tujuan:** angka nyata untuk skala pilot.
+- **Arahan:** `cmd/loadagent` mensimulasikan N agent dengan protokol sungguhan (enroll + CSR mTLS, heartbeat, long-poll, event, ack) lewat proxy TCP; skenario 4000 tersambung, 300 enrollment/jam, broadcast ke 1000, daftar 4000 baris; perbaiki bottleneck (indeks, keyset pagination, cache auth kredensial); varian CI kecil 200 agent.
+- **Target:** heartbeat p95 < 200 ms; perintah p95 < 10 s; CPU < 50% di 8 vCPU; RAM < 4 GB; koneksi DB stabil.
+- **Tes:** run kecil di CI; laporan run penuh di `docs/`.
+- **Demo:** laporan untuk Linux (dan Windows bila memungkinkan).
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 19: Inventaris IMEI dan jaringan — `[ ]`
+- **Tujuan:** IMEI/MEID, MAC Wi-Fi, SSID, IP, operator, sinyal terlihat dan bisa dicari.
+- **Arahan:** agent membaca lewat API Device Owner (izin telepon dan lokasi diberikan ke diri sendiri); SSID dilaporkan tidak diketahui bila lokasi mati; migrasi dan field heartbeat; kolom detail dan daftar; `?q=` mencakup IMEI dan MAC; IMEI disembunyikan dari peran tanpa `devices.manage`.
+- **Tes:** parsing dan izin (JVM); validasi dan pencarian (store/httpapi); harness TC22 mengecek IMEI dan SSID.
+- **Demo:** cari perangkat berdasarkan IMEI.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 20: Enrollment massal — `[ ]`
+- **Tujuan:** admin mendaftarkan ratusan perangkat per hari.
+- **Arahan:** token batch (group, kuota, kedaluwarsa, Wi-Fi); lembar QR siap cetak (PDF); halaman progres batch; Zebra: ekspor profil StageNow (XML + barcode) untuk Wi-Fi, install agent, izin MX Aksesibilitas/MediaProjection setelah QR DO (diawali spike di TC22); non-Zebra: checklist onboarding di agent (tombol ke pengaturan Aksesibilitas).
+- **Tes:** kuota token batch; render PDF; XML StageNow; e2e progres dengan loadagent.
+- **Demo:** cetak lembar QR; 50 perangkat simulasi + TC22 terlihat di progres.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 21: Managed config / OEMConfig bertingkat — `[ ]`
+- **Tujuan:** atur scanner, tombol, Wi-Fi lewat aplikasi OEMConfig apa pun.
+- **Arahan:** agent melaporkan skema `RestrictionsManager.getManifestRestrictions` (termasuk bundle dan bundle_array); rule policy `managed_config` dengan nilai bertingkat; editor dashboard dibangkitkan dari skema; agent menerapkan lewat `setApplicationRestrictions` dengan Bundle/Bundle[] dan melaporkan status per rule.
+- **Tes:** JSON ↔ Bundle (JVM); validasi skema server; e2e TC22 dengan Zebra OEMConfig.
+- **Demo:** ubah satu pengaturan bertingkat Zebra OEMConfig dari dashboard, berlaku di TC22.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 22: Remote view — `[ ]`
+- **Tujuan:** helpdesk melihat layar perangkat secara langsung.
+- **Arahan:** perintah `remote_session`, kapabilitas `remote.control` (owner/admin/helpdesk), gate edisi Enterprise; agent menampilkan izin MediaProjection (MX di Zebra), encode H.264 MediaCodec (cadangan JPEG), WebSocket lewat jalur agent mTLS; browser lewat 443; server merelay dengan backpressure, satu viewer per perangkat; player WebCodecs dengan cadangan JPEG; banner "Sesi remote aktif" dengan Stop; idle 5 menit; mulai/selesai teraudit.
+- **Tes:** relay dengan agent palsu (auth, satu viewer, tutup bersih); framing (JVM); e2e TC22 lewat proxy dengan latensi tercatat.
+- **Demo:** buka layar TC22 dari dashboard.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 23: Remote control — `[ ]`
+- **Tujuan:** ketuk, geser, ketik, Back/Home/Recents dari dashboard.
+- **Arahan:** AccessibilityService agent (`dispatchGesture`, `ACTION_SET_TEXT`, global action); `setPermittedAccessibilityServices`; "kontrol tersedia" di inventaris; aktivasi lewat MX di Zebra; penskalaan koordinat; input hanya saat sesi aktif.
+- **Tes:** pemetaan koordinat dan protokol input (JVM); otorisasi input di relay; e2e buka Pengaturan dan mengetik di TC22.
+- **Demo:** kendalikan TC22 dari dashboard.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 24: Reset pabrik + provisioning TC22 dengan APK rilis — `⏸ menunggu pengguna`
+- **Tujuan:** provisioning dari QR saja untuk perangkat yang baru di-reset.
+- **Arahan:** butuh pengguna hadir dan izin eksplisit (destruktif). Pakai APK rilis Task 15 dan QR Task 4.
+- **Tes:** perangkat enroll dari QR saja; harness lulus dengan build rilis.
+- **Demo:** langsung bersama pengguna.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 25: Uji kompatibilitas per merek — `⏸ menunggu pengguna`
+- **Tujuan:** bukti di Samsung, Xiaomi, Honeywell, Zebra, dan lainnya, Android 9–14.
+- **Arahan:** harness digeneralisasi (langkah Zebra opsional); matriks: enroll QR, heartbeat/long-poll setelah 8 jam layar mati, kiosk, web filter, push_file, inventaris, remote view/control, reboot; perhatikan manajemen baterai Xiaomi; perbaikan per merek. Butuh perangkat pengguna.
+- **Tes:** harness per perangkat; laporan matriks.
+- **Demo:** tabel matriks.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
+
+### Task 26: Runbook pilot + laporan metrik + gerbang fase — `[ ]`
+- **Tujuan:** pilot bisa dijalankan dan diukur.
+- **Arahan:** runbook berbahasa Indonesia (instal Linux/Windows, Zoraxy/NPM, enrollment massal, remote, backup/restore, update, Server Lisensi, insiden); halaman "Laporan Pilot" (online %, latensi perintah p95, durasi Check In, reset manual, keberhasilan sesi remote); checklist gerbang fase dengan metrik di atas.
+- **Tes:** nilai laporan cocok dengan data seed; e2e.
+- **Demo:** laporan pilot menampilkan metrik nyata fase lab.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
