@@ -93,6 +93,14 @@ GRANT UPDATE (event_seq) ON public.device TO cendoryx_app;
 -- Instance settings (migration 0040, pilot plan Task 1): the API reads and writes the
 -- installation's own configuration. No DELETE: a cleared setting is an explicit empty value.
 GRANT SELECT, INSERT, UPDATE ON public.instance_settings TO cendoryx_app;
+-- First-run setup (migration 0043, pilot plan Task 5): the server stores the hash of the
+-- one-time setup code it printed; completing setup goes through the SECURITY DEFINER
+-- function, which refuses once an admin exists. The runtime role still cannot insert a
+-- partner, tenant, site, group or admin directly.
+GRANT SELECT ON public.setup_state TO cendoryx_app;
+GRANT INSERT (singleton, code_hash, code_created_at) ON public.setup_state TO cendoryx_app;
+GRANT UPDATE (code_hash, code_created_at) ON public.setup_state TO cendoryx_app;
+GRANT EXECUTE ON FUNCTION public.cendoryx_complete_setup(bytea, text, text, text, text, text, text, text, text, text) TO cendoryx_app;
 -- Device retirement (migration 0038): an admin retires a device, and a retired handset that
 -- enrolls again is reactivated into the new token's group. Still no DELETE on device.
 -- The site never changes: shift_session history is keyed by (site, device).

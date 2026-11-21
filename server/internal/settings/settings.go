@@ -448,6 +448,32 @@ func (s *Service) applyStored(dst *Snapshot, key string, value []byte) error {
 // Apply validates the merged result, stores the changed keys, and reloads. Nothing is
 // written when validation fails.
 func (s *Service) Apply(ctx context.Context, p Patch, updatedBy string, audit store.SettingsAudit) (Snapshot, error) {
+	next, values, err := s.prepare(p)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if len(values) == 0 {
+		return next, nil
+	}
+	if _, err := s.backend.PutInstanceSettings(ctx, values, updatedBy, audit, false, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	if err := s.Load(ctx); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Current(), nil
+}
+
+// Check validates p against the current settings without writing anything: the setup
+// wizard checks its network and mail values before it creates the organization.
+func (s *Service) Check(p Patch) error {
+	_, _, err := s.prepare(p)
+	return err
+}
+
+// prepare merges p into the current snapshot, validates the result and encodes the changed
+// keys.
+func (s *Service) prepare(p Patch) (Snapshot, map[string][]byte, error) {
 	next := s.Current()
 	values := map[string][]byte{}
 	putStr := func(key string, v *string, dst *string) error {
@@ -488,7 +514,7 @@ func (s *Service) Apply(ctx context.Context, p Patch, updatedBy string, audit st
 		{KeyTrustedProxies, p.TrustedProxies, &next.TrustedProxies},
 	} {
 		if err := putStr(f.key, f.v, f.dst); err != nil {
-			return Snapshot{}, err
+			return Snapshot{}, nil, err
 		}
 	}
 	putInt(KeySessionHours, p.SessionHours, &next.SessionHours)
@@ -501,18 +527,9 @@ func (s *Service) Apply(ctx context.Context, p Patch, updatedBy string, audit st
 	putInt(KeyEnrollPerToken, p.EnrollPerTokenPerMinute, &next.EnrollPerTokenPerMinute)
 	putInt(KeyEnrollGlobal, p.EnrollGlobalPerMinute, &next.EnrollGlobalPerMinute)
 	if err := next.Validate(); err != nil {
-		return Snapshot{}, err
+		return Snapshot{}, nil, err
 	}
-	if len(values) == 0 {
-		return next, nil
-	}
-	if _, err := s.backend.PutInstanceSettings(ctx, values, updatedBy, audit, false, s.now()); err != nil {
-		return Snapshot{}, err
-	}
-	if err := s.Load(ctx); err != nil {
-		return Snapshot{}, err
-	}
-	return s.Current(), nil
+	return next, values, nil
 }
 
 // Seed writes, once, every value of env that differs from the built-in defaults and that

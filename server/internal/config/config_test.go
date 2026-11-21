@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -517,4 +518,42 @@ func TestDataDirTurnsOnTheManagedPKI(t *testing.T) {
 	if got, err := Load(); err != nil || got.ManagedPKI {
 		t.Fatalf("files mode: managed=%v err=%v", got.ManagedPKI, err)
 	}
+}
+
+// The bootstrap file (Task 5) supplies what the environment does not; a real environment
+// variable still wins, junk lines are refused, and a missing default file is fine.
+func TestBootstrapFile(t *testing.T) {
+	clearEnv(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "cendoryx.conf")
+	body := "# written by the installer\n" +
+		"CENDORYX_AUTH_ENABLED=1\n" +
+		"CENDORYX_DATABASE_URL=\"postgres://cendoryx_app:secret@127.0.0.1:5432/cendoryx\"\n" +
+		"CENDORYX_LISTEN_ADDR=127.0.0.1:18999\n" +
+		"CENDORYX_DATA_DIR=" + dir + "\n" +
+		"CENDORYX_MASTER_KEY=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, used, err := LoadBootstrap(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if used != path || !cfg.AuthEnabled || cfg.ListenAddr != "127.0.0.1:18999" || !cfg.ManagedPKI ||
+		cfg.DatabaseURL != "postgres://cendoryx_app:secret@127.0.0.1:5432/cendoryx" {
+		t.Fatalf("cfg = listen %s managed %v db %s (from %s)", cfg.ListenAddr, cfg.ManagedPKI, cfg.DatabaseURL, used)
+	}
+	t.Setenv("CENDORYX_LISTEN_ADDR", "127.0.0.1:18998")
+	if cfg, _, _ := LoadBootstrap(path); cfg.ListenAddr != "127.0.0.1:18998" {
+		t.Fatalf("the environment must win over the file: %s", cfg.ListenAddr)
+	}
+	bad := filepath.Join(dir, "bad.conf")
+	_ = os.WriteFile(bad, []byte("DATABASE_URL=x\n"), 0o600)
+	if _, _, err := LoadBootstrap(bad); err == nil {
+		t.Fatal("a non-CENDORYX key was accepted")
+	}
+	if _, _, err := LoadBootstrap(filepath.Join(dir, "missing.conf")); err == nil {
+		t.Fatal("a missing explicit file was accepted")
+	}
+	bootstrapValues = nil
 }

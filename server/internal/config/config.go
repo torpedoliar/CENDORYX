@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -138,10 +137,10 @@ func Load() (Config, error) {
 		LoginMaxAttempts: 5, LoginLockBase: time.Minute, LoginLockCap: 15 * time.Minute,
 		LoginIPBurst: 10, LoginIPPerMinute: 20,
 	}
-	if v := os.Getenv("CENDORYX_LISTEN_ADDR"); v != "" {
+	if v := getenv("CENDORYX_LISTEN_ADDR"); v != "" {
 		c.ListenAddr = v
 	}
-	if v := os.Getenv("CENDORYX_SHUTDOWN_SECONDS"); v != "" {
+	if v := getenv("CENDORYX_SHUTDOWN_SECONDS"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || n > 120 {
 			return Config{}, errors.New("CENDORYX_SHUTDOWN_SECONDS must be an integer from 1 to 120")
@@ -160,27 +159,27 @@ func Load() (Config, error) {
 		return Config{}, errors.New("listen port must be 1..65535")
 	}
 
-	c.AuthEnabled = os.Getenv("CENDORYX_AUTH_ENABLED") == "1"
+	c.AuthEnabled = getenv("CENDORYX_AUTH_ENABLED") == "1"
 	c.SessionTTL = 8 * time.Hour
-	if v := os.Getenv("CENDORYX_SESSION_HOURS"); v != "" {
+	if v := getenv("CENDORYX_SESSION_HOURS"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || n > 72 {
 			return Config{}, errors.New("CENDORYX_SESSION_HOURS must be an integer from 1 to 72")
 		}
 		c.SessionTTL = time.Duration(n) * time.Hour
 	}
-	c.DatabaseURL = strings.TrimSpace(os.Getenv("CENDORYX_DATABASE_URL"))
-	c.DemoReadAPI = os.Getenv("CENDORYX_DEMO_READ_API") == "1"
+	c.DatabaseURL = strings.TrimSpace(getenv("CENDORYX_DATABASE_URL"))
+	c.DemoReadAPI = getenv("CENDORYX_DEMO_READ_API") == "1"
 	// CENDORYX_TRUST_PROXY is the number of reverse proxies in front of the API: 1 = only the
 	// bundled nginx, 2 = a host TLS proxy plus the bundled nginx. 0/empty = trust none.
-	if v := strings.TrimSpace(os.Getenv("CENDORYX_TRUST_PROXY")); v != "" && v != "0" {
+	if v := strings.TrimSpace(getenv("CENDORYX_TRUST_PROXY")); v != "" && v != "0" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 1 || n > 5 {
 			return Config{}, errors.New("CENDORYX_TRUST_PROXY must be the number of proxies in front of the API (0-5)")
 		}
 		c.TrustProxy, c.TrustProxyHops = true, n
 	}
-	origins, err := parseOrigins(os.Getenv("CENDORYX_ALLOWED_ORIGINS"))
+	origins, err := parseOrigins(getenv("CENDORYX_ALLOWED_ORIGINS"))
 	if err != nil {
 		return Config{}, err
 	}
@@ -188,27 +187,27 @@ func Load() (Config, error) {
 
 	// Both files or neither: a half-configured listener must refuse to start instead of
 	// silently serving cleartext.
-	c.TLSCertFile = strings.TrimSpace(os.Getenv("CENDORYX_TLS_CERT"))
-	c.TLSKeyFile = strings.TrimSpace(os.Getenv("CENDORYX_TLS_KEY"))
+	c.TLSCertFile = strings.TrimSpace(getenv("CENDORYX_TLS_CERT"))
+	c.TLSKeyFile = strings.TrimSpace(getenv("CENDORYX_TLS_KEY"))
 	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
 		return Config{}, errors.New("CENDORYX_TLS_CERT and CENDORYX_TLS_KEY must be set together")
 	}
-	c.CookieSecure = os.Getenv("CENDORYX_COOKIE_SECURE") == "1"
+	c.CookieSecure = getenv("CENDORYX_COOKIE_SECURE") == "1"
 	// The data dir (pilot plan Task 3) holds the managed CAs; without certificate files it
 	// turns the managed PKI on. The bootstrap file sets it from Task 5 on.
-	c.DataDir = strings.TrimSpace(os.Getenv("CENDORYX_DATA_DIR"))
+	c.DataDir = strings.TrimSpace(getenv("CENDORYX_DATA_DIR"))
 	managed := c.DataDir != "" && c.TLSCertFile == ""
 	if c.DataDir != "" {
 		c.AgentAPKDir = filepath.Join(c.DataDir, "agent")
 	}
-	if v := strings.TrimRight(strings.TrimSpace(os.Getenv("CENDORYX_AGENT_PUBLIC_URL")), "/"); v != "" {
+	if v := strings.TrimRight(strings.TrimSpace(getenv("CENDORYX_AGENT_PUBLIC_URL")), "/"); v != "" {
 		u, err := url.Parse(v)
 		if err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
 			return Config{}, errors.New("CENDORYX_AGENT_PUBLIC_URL must be https://host[:port] (the device listener), without a path")
 		}
 		c.AgentPublicURL = u.Scheme + "://" + u.Host
 	}
-	for _, p := range strings.Split(os.Getenv("CENDORYX_AGENT_SPKI_PINS"), ",") {
+	for _, p := range strings.Split(getenv("CENDORYX_AGENT_SPKI_PINS"), ",") {
 		p = strings.TrimSpace(p)
 		if p == "" {
 			continue
@@ -228,8 +227,8 @@ func Load() (Config, error) {
 	// QR provisioning of a factory-reset handset needs the agent APK's download location and
 	// its signing-certificate checksum (the Android PROVISIONING_DEVICE_ADMIN_* extras). Both
 	// or neither: one without the other produces a QR the setup wizard rejects.
-	c.AgentAPKURL = strings.TrimSpace(os.Getenv("CENDORYX_AGENT_APK_URL"))
-	c.AgentAPKSignatureChecksum = strings.TrimSpace(os.Getenv("CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM"))
+	c.AgentAPKURL = strings.TrimSpace(getenv("CENDORYX_AGENT_APK_URL"))
+	c.AgentAPKSignatureChecksum = strings.TrimSpace(getenv("CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM"))
 	if (c.AgentAPKURL == "") != (c.AgentAPKSignatureChecksum == "") {
 		return Config{}, errors.New("CENDORYX_AGENT_APK_URL and CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM must be set together")
 	}
@@ -243,7 +242,7 @@ func Load() (Config, error) {
 			return Config{}, errors.New("CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM must be the URL-safe base64 SHA-256 of the APK signing certificate")
 		}
 	}
-	c.AgentListenAddr = strings.TrimSpace(os.Getenv("CENDORYX_AGENT_LISTEN_ADDR"))
+	c.AgentListenAddr = strings.TrimSpace(getenv("CENDORYX_AGENT_LISTEN_ADDR"))
 	if c.AgentListenAddr == "" && managed {
 		c.AgentListenAddr = ":8443"
 	}
@@ -258,29 +257,29 @@ func Load() (Config, error) {
 			return Config{}, errors.New("CENDORYX_AGENT_LISTEN_ADDR must differ from CENDORYX_LISTEN_ADDR")
 		}
 	}
-	c.DeviceClientCAFile = strings.TrimSpace(os.Getenv("CENDORYX_DEVICE_CLIENT_CA"))
+	c.DeviceClientCAFile = strings.TrimSpace(getenv("CENDORYX_DEVICE_CLIENT_CA"))
 	// A client CA only means something once TLS is on; a client CA alone is a misconfig.
 	if c.DeviceClientCAFile != "" && c.TLSCertFile == "" {
 		return Config{}, errors.New("CENDORYX_DEVICE_CLIENT_CA requires CENDORYX_TLS_CERT and CENDORYX_TLS_KEY")
 	}
-	c.DeviceCACertFile = strings.TrimSpace(os.Getenv("CENDORYX_DEVICE_CA_CERT"))
-	c.DeviceCAKeyFile = strings.TrimSpace(os.Getenv("CENDORYX_DEVICE_CA_KEY"))
+	c.DeviceCACertFile = strings.TrimSpace(getenv("CENDORYX_DEVICE_CA_CERT"))
+	c.DeviceCAKeyFile = strings.TrimSpace(getenv("CENDORYX_DEVICE_CA_KEY"))
 	if (c.DeviceCACertFile == "") != (c.DeviceCAKeyFile == "") {
 		return Config{}, errors.New("CENDORYX_DEVICE_CA_CERT and CENDORYX_DEVICE_CA_KEY must be set together")
 	}
-	c.AttestationRootsFile = strings.TrimSpace(os.Getenv("CENDORYX_ATTESTATION_ROOTS"))
+	c.AttestationRootsFile = strings.TrimSpace(getenv("CENDORYX_ATTESTATION_ROOTS"))
 	// Google's attestation status list (revoked/suspended keys): a local snapshot and/or a
 	// URL fetched at startup; mode decides whether a hit only logs (warn) or refuses
 	// (enforce). Unknown serials are always fine — the list only names bad keys.
-	c.AttestationStatusFile = strings.TrimSpace(os.Getenv("CENDORYX_ATTESTATION_STATUS_FILE"))
-	c.AttestationStatusURL = strings.TrimSpace(os.Getenv("CENDORYX_ATTESTATION_STATUS_URL"))
-	c.AttestationStatusMode = strings.TrimSpace(os.Getenv("CENDORYX_ATTESTATION_STATUS_MODE"))
+	c.AttestationStatusFile = strings.TrimSpace(getenv("CENDORYX_ATTESTATION_STATUS_FILE"))
+	c.AttestationStatusURL = strings.TrimSpace(getenv("CENDORYX_ATTESTATION_STATUS_URL"))
+	c.AttestationStatusMode = strings.TrimSpace(getenv("CENDORYX_ATTESTATION_STATUS_MODE"))
 	c.AttestationStatusRefreshMinutes = 60
-	c.AgentRequireMTLS = os.Getenv("CENDORYX_AGENT_REQUIRE_MTLS") == "1"
+	c.AgentRequireMTLS = getenv("CENDORYX_AGENT_REQUIRE_MTLS") == "1"
 	if managed {
 		// The managed Device Issuing CA always exists, so mTLS is the default; "0" keeps
 		// the bearer path for an agent that cannot send a CSR yet.
-		c.AgentRequireMTLS = os.Getenv("CENDORYX_AGENT_REQUIRE_MTLS") != "0"
+		c.AgentRequireMTLS = getenv("CENDORYX_AGENT_REQUIRE_MTLS") != "0"
 		if c.DeviceCACertFile != "" {
 			return Config{}, errors.New("CENDORYX_DEVICE_CA_CERT applies with CENDORYX_TLS_CERT; the managed PKI in CENDORYX_DATA_DIR creates its own CAs")
 		}
@@ -307,7 +306,7 @@ func Load() (Config, error) {
 
 	// Alert delivery (ADR 0010). Off by default: a deployment that has not configured a
 	// channel must not pretend to notify anyone.
-	c.APKDir = strings.TrimSpace(os.Getenv("CENDORYX_APK_DIR"))
+	c.APKDir = strings.TrimSpace(getenv("CENDORYX_APK_DIR"))
 	switch {
 	case c.APKDir == "" && c.DataDir != "":
 		c.APKDir = filepath.Join(c.DataDir, "apk")
@@ -315,37 +314,37 @@ func Load() (Config, error) {
 		// Dev without a data dir: the provisioning APK sits next to the catalog.
 		c.AgentAPKDir = filepath.Join(c.APKDir, "_agent")
 	}
-	c.AlertEmailTo = strings.TrimSpace(os.Getenv("CENDORYX_ALERT_EMAIL_TO"))
-	c.SMTPAddr = strings.TrimSpace(os.Getenv("CENDORYX_SMTP_ADDR"))
-	c.SMTPFrom = strings.TrimSpace(os.Getenv("CENDORYX_SMTP_FROM"))
-	c.SMTPUser = strings.TrimSpace(os.Getenv("CENDORYX_SMTP_USER"))
-	c.SMTPPass = os.Getenv("CENDORYX_SMTP_PASS")
-	c.AlertTelegramChatID = strings.TrimSpace(os.Getenv("CENDORYX_ALERT_TELEGRAM_CHAT_ID"))
-	c.TelegramBotToken = strings.TrimSpace(os.Getenv("CENDORYX_TELEGRAM_BOT_TOKEN"))
+	c.AlertEmailTo = strings.TrimSpace(getenv("CENDORYX_ALERT_EMAIL_TO"))
+	c.SMTPAddr = strings.TrimSpace(getenv("CENDORYX_SMTP_ADDR"))
+	c.SMTPFrom = strings.TrimSpace(getenv("CENDORYX_SMTP_FROM"))
+	c.SMTPUser = strings.TrimSpace(getenv("CENDORYX_SMTP_USER"))
+	c.SMTPPass = getenv("CENDORYX_SMTP_PASS")
+	c.AlertTelegramChatID = strings.TrimSpace(getenv("CENDORYX_ALERT_TELEGRAM_CHAT_ID"))
+	c.TelegramBotToken = strings.TrimSpace(getenv("CENDORYX_TELEGRAM_BOT_TOKEN"))
 	if c.AlertEmailTo != "" && (c.SMTPAddr == "" || c.SMTPFrom == "") {
 		return Config{}, errors.New("CENDORYX_ALERT_EMAIL_TO requires CENDORYX_SMTP_ADDR and CENDORYX_SMTP_FROM")
 	}
 	if c.AlertTelegramChatID != "" && c.TelegramBotToken == "" {
 		return Config{}, errors.New("CENDORYX_ALERT_TELEGRAM_CHAT_ID requires CENDORYX_TELEGRAM_BOT_TOKEN")
 	}
-	c.AgentPackage = strings.TrimSpace(os.Getenv("CENDORYX_AGENT_PACKAGE"))
+	c.AgentPackage = strings.TrimSpace(getenv("CENDORYX_AGENT_PACKAGE"))
 	if c.AgentPackage == "" {
 		c.AgentPackage = "id.cendoryx.agent"
 	}
-	c.CentralURL = strings.TrimSpace(os.Getenv("CENDORYX_CENTRAL_URL"))
-	c.CentralRegistrationKey = strings.TrimSpace(os.Getenv("CENDORYX_CENTRAL_REGISTRATION_KEY"))
+	c.CentralURL = strings.TrimSpace(getenv("CENDORYX_CENTRAL_URL"))
+	c.CentralRegistrationKey = strings.TrimSpace(getenv("CENDORYX_CENTRAL_REGISTRATION_KEY"))
 	if (c.CentralURL == "") != (c.CentralRegistrationKey == "") {
 		return Config{}, errors.New("CENDORYX_CENTRAL_URL and CENDORYX_CENTRAL_REGISTRATION_KEY must be set together")
 	}
 	c.CustodyRetentionDays = 1825 // 5 years, ADR 0010
-	if v := strings.TrimSpace(os.Getenv("CENDORYX_RETENTION_CUSTODY_DAYS")); v != "" {
+	if v := strings.TrimSpace(getenv("CENDORYX_RETENTION_CUSTODY_DAYS")); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 30 {
 			return Config{}, errors.New("CENDORYX_RETENTION_CUSTODY_DAYS must be an integer >= 30")
 		}
 		c.CustodyRetentionDays = n
 	}
-	if v := strings.TrimSpace(os.Getenv("CENDORYX_MASTER_KEY")); v != "" {
+	if v := strings.TrimSpace(getenv("CENDORYX_MASTER_KEY")); v != "" {
 		key, err := secretbox.ParseKey(v)
 		if err != nil {
 			return Config{}, errors.New("CENDORYX_MASTER_KEY must be base64 of 32 bytes")
@@ -358,7 +357,7 @@ func Load() (Config, error) {
 		}
 		c.ManagedPKI = true
 	}
-	c.LicensePublicKey = strings.TrimSpace(os.Getenv("CENDORYX_LICENSE_PUBLIC_KEY"))
+	c.LicensePublicKey = strings.TrimSpace(getenv("CENDORYX_LICENSE_PUBLIC_KEY"))
 	if c.LicensePublicKey != "" {
 		raw, err := base64.StdEncoding.DecodeString(c.LicensePublicKey)
 		if err != nil || len(raw) != ed25519.PublicKeySize {
@@ -411,7 +410,7 @@ func Load() (Config, error) {
 	if !isLoopback(host) {
 		return Config{}, errors.New("CENDORYX_DEMO_READ_API only runs with a loopback listen address; authentication is not implemented")
 	}
-	c.DemoTenantID = strings.TrimSpace(os.Getenv("CENDORYX_DEMO_TENANT_ID"))
+	c.DemoTenantID = strings.TrimSpace(getenv("CENDORYX_DEMO_TENANT_ID"))
 	if !ids.IsUUID(c.DemoTenantID) {
 		return Config{}, errors.New("CENDORYX_DEMO_TENANT_ID must be a tenant UUID when the demo read API is enabled")
 	}
@@ -461,7 +460,7 @@ func parseOrigins(raw string) ([]string, error) {
 
 // envInt reads a bounded integer, keeping def when the variable is unset.
 func envInt(name string, def, min, max int) (int, error) {
-	raw := strings.TrimSpace(os.Getenv(name))
+	raw := strings.TrimSpace(getenv(name))
 	if raw == "" {
 		return def, nil
 	}

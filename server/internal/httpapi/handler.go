@@ -97,6 +97,8 @@ type Options struct {
 	AgentAPK *agentapk.Store
 	// SecretBox seals per-token secrets (the Wi-Fi password). Nil: none can be stored.
 	SecretBox *secretbox.Box
+	// Setup is the first-run wizard gate (Task 5); nil means setup is not managed here.
+	Setup *SetupGate
 	// TrustProxy makes the client limiters read X-Forwarded-For (see TrustProxyHops).
 	// Leave it off unless the API is only reachable through reverse proxies.
 	TrustProxy bool
@@ -327,12 +329,13 @@ func New(opts Options) http.Handler {
 		registerInstanceSettingsRoutes,
 		registerNetworkRoutes,
 		registerAgentAPKRoutes,
+		registerSetupRoutes,
 		registerPartnerRoutes,
 	} {
 		register(mux, opts)
 	}
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
-	return withCORS(mux, opts)
+	return withCORS(withSetupGate(mux, opts), opts)
 }
 
 // requireCap wraps a session handler with one capability check that fails closed.

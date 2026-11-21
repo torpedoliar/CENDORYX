@@ -268,17 +268,66 @@ export async function fetchSession(base: string, signal?: AbortSignal): Promise<
  * asking with the cookie first would fail as a network error instead of "no auth here".
  * Only once the server is known to have auth do we ask again with the cookie.
  */
-export async function probeAuth(base: string, signal?: AbortSignal): Promise<ApiSession | null | undefined> {
+/** probeAuth answers "setup" when the installation still needs its first-run wizard. */
+export const SETUP_REQUIRED = "setup" as const
+
+export async function probeAuth(base: string, signal?: AbortSignal): Promise<ApiSession | null | undefined | typeof SETUP_REQUIRED> {
   const head = await fetch(base + "/v1/auth/me", {
     signal,
     credentials: "omit",
     headers: { Accept: "application/json" },
   })
   if (head.status === 404) return undefined
+  if (head.status === 503) {
+    const body = (await head.json().catch(() => null)) as { status?: string } | null
+    if (body?.status === "setup_required") return SETUP_REQUIRED
+    throw new ApiError(503, "server not ready", undefined, body?.status)
+  }
   if (head.ok) return (await head.json()) as ApiSession
   if (head.status !== 401) throw await readApiError(head)
   return fetchSession(base, signal)
 }
+/* ── First-run setup (pilot plan Task 5) ─────────────────────────────── */
+
+export type ApiSetupInput = {
+  code: string
+  organization: string
+  site_name: string
+  time_zone: string
+  group_name: string
+  device_mode: "dedicated" | "shared_login" | "shared_anonymous"
+  admin_name: string
+  admin_email: string
+  password: string
+  totp_secret?: string
+  totp_code?: string
+  dashboard_url?: string
+  agent_host?: string
+  smtp_addr?: string
+  smtp_from?: string
+}
+
+async function setupPost<T>(base: string, path: string, body: unknown): Promise<T> {
+  const res = await fetchWithDeadlineInit(base + "/v1/setup/" + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials: "omit",
+    body: JSON.stringify(body),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as T
+}
+
+/** Checks the one-time setup code without spending it. */
+export const verifySetupCode = (base: string, code: string) => setupPost<{ status: string }>(base, "verify", { code })
+
+/** A fresh authenticator secret for the first admin. */
+export const beginSetupTOTP = (base: string, code: string, email: string) =>
+  setupPost<{ secret: string; otpauth_uri: string }>(base, "totp", { code, email })
+
+export const completeSetup = (base: string, input: ApiSetupInput) =>
+  setupPost<{ status: string; admin_email: string }>(base, "complete", input)
+
 export async function signIn(
   base: string,
   body: { email: string; password: string; totp?: string },

@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
+	"flag"
 	"io"
 	"log/slog"
 	"net/http"
@@ -45,10 +46,17 @@ func loadCertPool(path string) (*x509.CertPool, error) {
 }
 
 func main() {
-	cfg, err := config.Load()
+	// The installers write a bootstrap file (Task 5); dev and CI keep using the environment,
+	// which always wins over the file.
+	configPath := flag.String("config", "", "bootstrap file (default: CENDORYX_CONFIG, then "+config.DefaultBootstrapPath()+" when it exists)")
+	flag.Parse()
+	cfg, usedFile, err := config.LoadBootstrap(*configPath)
 	if err != nil {
 		slog.Error("invalid configuration", "error", err)
 		os.Exit(2)
+	}
+	if usedFile != "" {
+		slog.Info("bootstrap file loaded", "path", usedFile)
 	}
 
 	// The process-lifetime context: cancelled on SIGINT/SIGTERM. Everything that must
@@ -261,6 +269,14 @@ func main() {
 			}
 			opts.InstanceSettings = live
 			opts.Live = liveAuth{live}
+			// First-run setup (Task 5): without an admin, a one-time code is printed and
+			// everything but the wizard answers "setup required".
+			gate, err := startSetup(ctx, reader, cfg)
+			if err != nil {
+				slog.Error("setup state unavailable", "error", err)
+				os.Exit(2)
+			}
+			opts.Setup = gate
 			opts.Network = liveNetwork{s: live, pki: managed}
 			opts.NetworkStatus = networkStatus(cfg, live, managed)
 			live.OnChange(func(s settings.Snapshot) {

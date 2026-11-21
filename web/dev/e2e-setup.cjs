@@ -1,0 +1,130 @@
+#!/usr/bin/env node
+// End-to-end proof of the first-run setup (pilot plan Task 5): from an EMPTY database the
+// dashboard shows the setup wizard, refuses a wrong code, creates the organization, site,
+// group and an owner with two-factor from the right code, then closes setup for good; the
+// new admin signs in (password + authenticator code) and issues an enrollment token.
+//
+//   node dev/e2e-setup.cjs <path to setup-code.txt>
+//
+// Prerequisites: an API started from a bootstrap file on an empty database
+// (server/dev/fresh-db.ps1), dashboard listener on 18791, CENDORYX_ALLOWED_ORIGINS
+// containing http://localhost:5173; `pnpm dev` on 5173.
+const fs = require('node:fs');
+const crypto = require('node:crypto');
+const { chromium } = require('playwright-core');
+const dashboard = process.env.CENDORYX_DASHBOARD || 'http://localhost:5173';
+const api = process.env.CENDORYX_API || 'http://localhost:18791';
+const codeFile = process.argv[2];
+const email = 'it.admin@sinarlogam.example';
+const password = 'setup-e2e-password-123';
+let failures = 0;
+const check = (label, actual, expected) => {
+  const ok = String(actual) === String(expected);
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label} = ${actual}${ok ? '' : ` (want ${expected})`}`);
+  if (!ok) failures++;
+};
+
+// RFC 6238 TOTP (SHA-1, 6 digits, 30 s), computed independently of the server.
+function totp(secret, at = Date.now()) {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const c of secret.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(c).toString(2).padStart(5, '0');
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const counter = Buffer.alloc(8);
+  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30000)));
+  const h = crypto.createHmac('sha1', key).update(counter).digest();
+  const o = h[h.length - 1] & 0xf;
+  return String((h.readUInt32BE(o) & 0x7fffffff) % 1000000).padStart(6, '0');
+}
+
+(async () => {
+  const code = fs.readFileSync(codeFile, 'utf8').trim();
+  check('setup code file has a code', /^[A-Z2-7]{5}(-[A-Z2-7]{5}){3}$/.test(code), true);
+  const status = await (await fetch(api + '/v1/setup')).json();
+  check('server reports setup required', status.required, true);
+  const gated = await fetch(api + '/v1/devices');
+  check('the API is gated before setup', gated.status, 503);
+
+  const browser = await chromium.launch({ channel: 'chrome', headless: true });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+  const pageErrors = [];
+  page.on('pageerror', (e) => pageErrors.push(String(e)));
+  const next = () => page.getByRole('button', { name: /^(Next|Finish setup)$/ }).click();
+  try {
+    await page.goto(`${dashboard}/?api=${api}`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('heading', { name: 'Setup code' }).waitFor({ timeout: 20000 });
+    check('the dashboard opens the setup wizard', true, true);
+
+    await page.getByLabel('Setup code').fill('AAAAA-BBBBB-CCCCC-DDDDD');
+    await next();
+    await page.getByRole('alert').filter({ hasText: 'not valid' }).waitFor({ timeout: 10000 });
+    check('a wrong code is refused', true, true);
+    await page.getByLabel('Setup code').fill(code.toLowerCase().replace(/-/g, ' '));
+    await next();
+
+    await page.getByLabel('Organization name').fill('PT Sinar Logam E2E');
+    await page.getByLabel('First site').fill('Cikarang');
+    await page.getByLabel('Site time zone').fill('Asia/Jakarta');
+    await page.getByLabel('First device group').fill('Gudang Scanner');
+    await next();
+
+    await page.getByLabel('Your name').fill('IT Admin');
+    await page.getByLabel('Email (sign-in)').fill(email);
+    await page.getByLabel('Password', { exact: true }).fill(password);
+    await page.getByLabel('Repeat the password').fill(password);
+    await page.getByLabel('Turn on two-factor sign-in now').check();
+    const secret = (await page.getByTestId('setup-totp-secret').innerText({ timeout: 10000 })).trim();
+    await page.getByLabel('Current 6-digit code').fill(totp(secret));
+    await next();
+
+    check('dashboard URL prefilled', await page.getByLabel('Dashboard URL').inputValue(), dashboard);
+    await page.getByLabel('Dashboard URL').fill('https://mdm.sinarlogam.example');
+    await page.getByLabel('Device address (host:port)').fill('mdm-agent.sinarlogam.example:8443');
+    await next();
+    await page.getByText('PT Sinar Logam E2E').waitFor({ timeout: 10000 });
+    await next(); // Finish setup
+    await page.getByText('Setup is complete and closed', { exact: false }).waitFor({ timeout: 30000 });
+    check('setup completed', true, true);
+
+    // --- closed for good ---------------------------------------------------------------------
+    const after = await (await fetch(api + '/v1/setup')).json();
+    check('setup no longer required', after.required, false);
+    const again = await fetch(api + '/v1/setup/complete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Origin: dashboard },
+      body: JSON.stringify({ code, organization: 'X', site_name: 'X', time_zone: 'Asia/Jakarta', group_name: 'X', admin_name: 'X', admin_email: 'x@example.com', password: 'another-password-1' }),
+    });
+    check('setup cannot run twice', again.status, 410);
+    check('the setup code file is removed', fs.existsSync(codeFile), false);
+
+    // --- sign in as the new owner and issue a token ------------------------------------------
+    await page.getByRole('button', { name: 'Go to sign-in' }).click();
+    await page.getByText('Sign in to Cendoryx', { exact: false }).first().waitFor({ timeout: 20000 });
+    check('sign-in email prefilled', await page.locator('input[autocomplete="username"]').inputValue(), email);
+    await page.locator('input[autocomplete="current-password"]').fill(password);
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await page.getByLabel('Authenticator code').fill(totp(secret));
+    await page.getByRole('button', { name: 'Verify code' }).click();
+    await page.waitForTimeout(1500);
+    await page.goto(`${dashboard}/?api=${api}#/enrollment`, { waitUntil: 'domcontentloaded' });
+    await page.getByRole('button', { name: 'Issue token' }).click({ timeout: 20000 });
+    await page.getByText('QR payload (JSON)').waitFor({ timeout: 20000 });
+    await page.getByText('QR payload (JSON)').click();
+    const payload = JSON.parse(await page.locator('details pre').last().innerText());
+    const extras = payload['android.app.extra.PROVISIONING_ADMIN_EXTRAS_BUNDLE'];
+    check('token issued for the new group', (extras.token || '').length > 30, true);
+    check('the token names the device address from setup', extras.server, 'https://mdm-agent.sinarlogam.example:8443');
+    check('the token carries the managed pin', (extras.server_spki_pins || '').length > 40, true);
+    const me = await page.evaluate(async (base) => (await fetch(base + '/v1/auth/me', { credentials: 'include' })).json(), api);
+    check('the new admin is owner', me.admin.role, 'owner');
+    check('the new admin is instance admin', me.admin.instance_admin, true);
+  } catch (e) {
+    console.error('aborted: ' + (e && e.message ? e.message : e));
+    if (process.env.CENDORYX_E2E_SHOT) await page.screenshot({ path: process.env.CENDORYX_E2E_SHOT, fullPage: true }).catch(() => {});
+    failures++;
+  } finally {
+    check('no page errors', pageErrors.length, 0);
+    await browser.close();
+    console.log(`failures: ${failures}`);
+    process.exit(failures ? 1 : 0);
+  }
+})();

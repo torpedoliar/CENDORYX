@@ -11,13 +11,13 @@ type Step = 'credentials' | 'code'
 
 const DEMO_CODE = '123456'
 
-export function LoginPage() {
+export function LoginPage({ initialEmail = '' }: { initialEmail?: string } = {}) {
   const { t } = useTranslation()
   const toast = useToast()
   const { mode, signIn } = useSession()
   const live = mode === 'api'
   const [step, setStep] = useState<Step>('credentials')
-  const [email, setEmail] = useState('')
+  const [email, setEmail] = useState(initialEmail)
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [show, setShow] = useState(false)

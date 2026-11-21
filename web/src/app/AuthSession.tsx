@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { SESSION_EXPIRED_EVENT, probeAuth, resolveApiBase, signIn as apiSignIn, signOut as apiSignOut, type ApiAdmin } from '../lib/api'
+import { SESSION_EXPIRED_EVENT, SETUP_REQUIRED, probeAuth, resolveApiBase, signIn as apiSignIn, signOut as apiSignOut, type ApiAdmin } from '../lib/api'
 import { LoginPage } from '../pages/auth/LoginPage'
+import { SetupPage } from '../pages/setup/SetupPage'
 import { LogoMark, MechLabel } from '../components/ui'
 import { useTranslation } from 'react-i18next'
 
@@ -21,6 +22,8 @@ type State =
   // must still show the demo notice, not the one that promises a real API call.
   | { k: 'anonymous'; mode: SessionMode }
   | { k: 'signedIn'; mode: SessionMode; admin: ApiAdmin | null }
+  // A fresh installation without an admin runs the first-run wizard (pilot plan Task 5).
+  | { k: 'setup' }
 
 type Ctx = {
   mode: SessionMode
@@ -45,6 +48,7 @@ export function AuthSession({ children }: { children: ReactNode }) {
       .then((session) => {
         if (cancelled) return
         if (session === undefined) setState({ k: 'signedIn', mode: 'demo', admin: null })
+        else if (session === SETUP_REQUIRED) setState({ k: 'setup' })
         else if (session === null) setState({ k: 'anonymous', mode: 'api' })
         else setState({ k: 'signedIn', mode: 'api', admin: session.admin })
       })
@@ -87,19 +91,23 @@ export function AuthSession({ children }: { children: ReactNode }) {
       }
       // Signing out of a demo session must show the sign-in page too; only an API session
       // has to be revoked on the server first. The mode stays the one we were in.
-      setState({ k: 'anonymous', mode: state.k === 'checking' ? 'api' : state.mode })
+      setState({ k: 'anonymous', mode: state.k === 'checking' || state.k === 'setup' ? 'api' : state.mode })
     })()
   }, [base, state])
 
+  const [setupEmail, setSetupEmail] = useState('')
   const value = useMemo<Ctx>(() => ({
-    mode: state.k === 'checking' ? 'api' : state.mode,
+    mode: state.k === 'checking' || state.k === 'setup' ? 'api' : state.mode,
     admin: state.k === 'signedIn' ? state.admin : null,
     signIn,
     signOut,
   }), [state, signIn, signOut])
 
   return <Ctx.Provider value={value}>
-    {state.k === 'checking' ? <Checking /> : state.k === 'anonymous' ? <>{expired && <ExpiredNotice />}<LoginPage /></> : children}
+    {state.k === 'checking' ? <Checking />
+      : state.k === 'setup' && base ? <SetupPage base={base} onDone={(email) => { setSetupEmail(email); setState({ k: 'anonymous', mode: 'api' }) }} />
+      : state.k === 'anonymous' ? <>{expired && <ExpiredNotice />}<LoginPage initialEmail={setupEmail} /></>
+      : children}
   </Ctx.Provider>
 }
 

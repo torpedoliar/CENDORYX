@@ -1,0 +1,165 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
+	"github.com/cendoryx/cendoryx/server/internal/settings"
+	"github.com/cendoryx/cendoryx/server/internal/store"
+)
+
+type fakeSetup struct {
+	pending bool
+	code    []byte
+	got     store.SetupInput
+	calls   int
+}
+
+func (f *fakeSetup) SetupPending(context.Context) (bool, error) { return f.pending, nil }
+func (f *fakeSetup) CheckSetupCode(_ context.Context, h []byte) (bool, error) {
+	return f.pending && bytes.Equal(h, f.code), nil
+}
+func (f *fakeSetup) CompleteSetup(_ context.Context, h []byte, in store.SetupInput) (store.SetupResult, error) {
+	f.calls++
+	if !f.pending {
+		return store.SetupResult{}, store.ErrSetupComplete
+	}
+	if !bytes.Equal(h, f.code) {
+		return store.SetupResult{}, store.ErrSetupCode
+	}
+	f.got, f.pending = in, false
+	return store.SetupResult{TenantID: "00000000-0000-0000-0000-000000000011", GroupID: testGroupID, AdminID: "admin-1"}, nil
+}
+
+const testSetupCode = "ABCDE-FGHIJ-KLMNO-PQRST"
+
+func setupServer(t *testing.T) (http.Handler, *fakeSetup, *settingsBackend) {
+	t.Helper()
+	fs := &fakeSetup{pending: true, code: SetupCodeHash(testSetupCode)}
+	be := &settingsBackend{rows: map[string][]byte{}}
+	svc := settings.New(be, nil, settings.Defaults())
+	fa := newFakeAuth(t, testPassword, "", "owner")
+	h := New(Options{Auth: fa, Devices: &fakeReader{}, Enrollment: &fakeEnrollment{}, Now: time.Now, InstanceSettings: svc,
+		AllowedOrigins: []string{"http://localhost:5173"}, LoginLimiter: ratelimit.New(50, 50),
+		Setup: NewSetupGate(fs, true)})
+	return h, fs, be
+}
+
+func setupPost(h http.Handler, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "http://localhost:5173")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	return rr
+}
+
+func completeBody(code string, extra map[string]any) string {
+	b := map[string]any{"code": code, "organization": "PT Sinar Logam", "site_name": "Cikarang", "time_zone": "Asia/Jakarta",
+		"group_name": "Gudang", "admin_name": "IT Admin", "admin_email": "IT@SinarLogam.example", "password": "a-long-enough-password",
+		"dashboard_url": "https://mdm.example.com", "agent_host": "mdm-agent.example.com"}
+	for k, v := range extra {
+		b[k] = v
+	}
+	raw, _ := json.Marshal(b)
+	return string(raw)
+}
+
+// While setup is pending everything but the wizard answers 503 setup_required.
+func TestSetupGateBlocksTheAPIUntilSetupCompletes(t *testing.T) {
+	h, _, _ := setupServer(t)
+	for _, p := range []string{"/v1/auth/me", "/v1/devices", "/v1/agent/heartbeat", "/agent/cendoryx-agent.apk"} {
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, p, nil))
+		if rr.Code != http.StatusServiceUnavailable || !strings.Contains(rr.Body.String(), "setup_required") {
+			t.Fatalf("%s = %d %s", p, rr.Code, rr.Body.String())
+		}
+	}
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/v1/setup", nil))
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"required":true`) {
+		t.Fatalf("status = %d %s", rr.Code, rr.Body.String())
+	}
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rr.Code == http.StatusServiceUnavailable && strings.Contains(rr.Body.String(), "setup_required") {
+		t.Fatal("the health probe is gated")
+	}
+}
+
+// A wrong code is refused and creates nothing; bad input is refused before the code is
+// spent; the right code completes setup once, saves the network settings, and opens the API.
+func TestSetupCompletesOnceWithTheRightCode(t *testing.T) {
+	h, fs, be := setupServer(t)
+	if rr := setupPost(h, "/v1/setup/verify", `{"code":"WRONG-CODE"}`); rr.Code != http.StatusForbidden {
+		t.Fatalf("verify wrong = %d", rr.Code)
+	}
+	if rr := setupPost(h, "/v1/setup/verify", `{"code":"abcde fghij klmno pqrst"}`); rr.Code != http.StatusOK {
+		t.Fatalf("verify right (typed loosely) = %d %s", rr.Code, rr.Body.String())
+	}
+	if rr := setupPost(h, "/v1/setup/complete", completeBody("WRONG", nil)); rr.Code != http.StatusForbidden || fs.calls != 0 {
+		t.Fatalf("complete wrong code = %d calls=%d", rr.Code, fs.calls)
+	}
+	for name, extra := range map[string]map[string]any{
+		"short password": {"password": "short"},
+		"bad zone":       {"time_zone": "Mars/Base"},
+		"bad email":      {"admin_email": "not-an-email"},
+		"bad url":        {"dashboard_url": "ftp://x"},
+		"bad mode":       {"device_mode": "kiosk"},
+		"bad totp":       {"totp_secret": "JBSWY3DPEHPK3PXP", "totp_code": "000000"},
+		"unknown field":  {"tenant_id": "x"},
+	} {
+		if rr := setupPost(h, "/v1/setup/complete", completeBody(testSetupCode, extra)); rr.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d %s", name, rr.Code, rr.Body.String())
+		}
+	}
+	if fs.calls != 0 {
+		t.Fatalf("invalid input reached the store %d times", fs.calls)
+	}
+	secret, _ := auth.NewTOTPSecret()
+	code, _ := auth.TOTPCode(secret, uint64(time.Now().Unix()/30))
+	rr := setupPost(h, "/v1/setup/complete", completeBody(testSetupCode, map[string]any{"totp_secret": secret, "totp_code": code}))
+	if rr.Code != http.StatusCreated {
+		t.Fatalf("complete = %d %s", rr.Code, rr.Body.String())
+	}
+	if fs.got.AdminEmail != "it@sinarlogam.example" || fs.got.DeviceMode != "dedicated" || fs.got.TOTPSecret != secret ||
+		!strings.HasPrefix(fs.got.PasswordHash, "$argon2id$") {
+		t.Fatalf("store got %+v", fs.got)
+	}
+	if !strings.Contains(string(be.rows[settings.KeyDashboardURL]), "mdm.example.com") || !strings.Contains(string(be.rows[settings.KeyAgentHost]), "mdm-agent") {
+		t.Fatalf("network settings not saved: %v", be.rows)
+	}
+	if be.lastAudit.TenantID != "00000000-0000-0000-0000-000000000011" {
+		t.Fatalf("settings audit tenant = %s", be.lastAudit.TenantID)
+	}
+	// Closed for good, and the API is open.
+	if rr := setupPost(h, "/v1/setup/complete", completeBody(testSetupCode, nil)); rr.Code != http.StatusGone {
+		t.Fatalf("second run = %d", rr.Code)
+	}
+	me := httptest.NewRecorder()
+	h.ServeHTTP(me, httptest.NewRequest(http.MethodGet, "/v1/auth/me", nil))
+	if me.Code != http.StatusUnauthorized {
+		t.Fatalf("after setup /v1/auth/me = %d, want 401 (sign in)", me.Code)
+	}
+}
+
+// The wizard's writes need the dashboard origin like every other write.
+func TestSetupWritesRequireTheOrigin(t *testing.T) {
+	h, _, _ := setupServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/v1/setup/complete", strings.NewReader(completeBody(testSetupCode, nil)))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "https://evil.example")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("foreign origin = %d", rr.Code)
+	}
+}
