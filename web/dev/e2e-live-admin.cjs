@@ -77,6 +77,32 @@ const check = (label, actual, expected) => {
     check('the queued lock is now cancelled', row && row.status, 'cancelled');
     check('the retire card is offered to the owner', await page.getByText('Retire device', { exact: true }).count() >= 1, true);
 
+    // --- install a release on a whole group from the Apps page ---------------------------
+    const releases = await call('GET', '/v1/apps?page_size=100');
+    const groups = await call('GET', '/v1/groups?page_size=100');
+    const group = (groups.json.groups || []).find((g) => g.name === 'Warehouse Scanners') || (groups.json.groups || [])[0];
+    if ((releases.json.releases || []).length > 0 && group) {
+      const members = await call('GET', `/v1/devices?page_size=100&group_id=${group.id}`);
+      const memberIds = (members.json.devices || []).map((d) => d.id);
+      await page.goto(`${dashboard}/?api=${api}#/apps`, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('radio', { name: 'Device group' }).check({ timeout: 20000 });
+      await page.getByLabel('Device group', { exact: true }).last().selectOption(group.id);
+      await page.getByRole('button', { name: 'Install', exact: true }).first().click();
+      await page.getByText(`of ${memberIds.length} devices`, { exact: false }).first().waitFor({ timeout: 30000 });
+      let queuedInstalls = 0;
+      for (const id of memberIds) {
+        const cmds = await call('GET', `/v1/devices/${id}/commands?page_size=5`);
+        const mine = (cmds.json.commands || []).find((c) => c.type === 'install_app' && c.status === 'queued');
+        if (mine) {
+          queuedInstalls++;
+          await call('POST', `/v1/commands/${mine.id}/cancel`); // leave no install running on the dev fleet
+        }
+      }
+      check('group install queued one command per device', queuedInstalls, memberIds.length);
+    } else {
+      console.log('skip group install: no release or group in the dev tenant');
+    }
+
     // --- operator deactivate + delete -----------------------------------------------------
     const sites = await call('GET', '/v1/sites');
     const siteId = sites.json.sites[0].id;
@@ -96,6 +122,7 @@ const check = (label, actual, expected) => {
     check('the operator is gone on the server', (afterDelete.json.operators || []).some((o) => o.employee_id === tag), false);
   } catch (e) {
     console.error('aborted: ' + (e && e.message ? e.message : e));
+    if (process.env.CENDORYX_E2E_SHOT) await page.screenshot({ path: process.env.CENDORYX_E2E_SHOT, fullPage: true }).catch(() => {});
     failures++;
   } finally {
     check('no page errors', pageErrors.length, 0);

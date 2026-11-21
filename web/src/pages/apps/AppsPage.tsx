@@ -5,6 +5,7 @@ import { PageHeader } from '../../components/ui2'
 import { Button, Card, Badge, MechLabel } from '../../components/ui'
 import { apps } from '../../mock/data'
 import { PRODUCTS, useReleases, type Release } from '../../app/releases'
+import { LiveAppsPanel } from '../releases/LiveAppsPanel'
 
 const managed: { product: Release['product']; pkg: string; assignment: string }[] = [
   { product: 'agent', pkg: 'io.cendoryx.agent', assignment: 'All managed Android devices' },
@@ -15,6 +16,8 @@ export function AppsPage() {
   const { t } = useTranslation()
   const store = useReleases()
   return <div className="pb-10"><PageHeader title={t('appCatalog.title')} subtitle={t('appCatalog.subtitle')} actions={<Link to="/releases"><Button variant="primary"><UploadCloud className="size-4" />{t('appCatalog.upload')}</Button></Link>} />
+    {/* The real catalog (API mode only; renders nothing in demo). The card below is sample data. */}
+    <LiveAppsPanel />
     <div className="px-6"><Card className="overflow-hidden"><div className="border-b border-line px-5 py-3"><h2 className="font-semibold">{t('appCatalog.managed')}</h2></div>
       <div className="divide-y divide-line">{managed.map((item) => {
         const releases = store.releases.filter((r) => r.product === item.product && r.state === 'published')
