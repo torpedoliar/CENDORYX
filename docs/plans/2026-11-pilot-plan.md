@@ -211,13 +211,32 @@ flowchart LR
   - Basis tautan: URL dashboard dari tab Jaringan, atau origin browser owner bila belum diisi.
   - Halaman baru "Organisasi" (`#/organization`) di grup menu Sistem; daftar site/grup memakai data taksonomi yang dimuat ulang setelah setiap perubahan.
 
-### Task 7: Satu binary dengan dashboard ter-embed + installer Linux — `[ ]`
+### Task 7: Satu binary dengan dashboard ter-embed + installer Linux — `[x]`
 - **Tujuan:** instalasi Linux satu perintah.
 - **Arahan:** `go:embed` `web/dist` dengan header setara `web/web.conf` (CSP, cache, gzip), fallback SPA; `deploy/linux/install.sh` untuk Ubuntu/Debian (RHEL best-effort): pasang PostgreSQL, role, migrasi, bootstrap dengan master key dan password acak (0600, user service), unit systemd, firewall 8443 dari IP proxy (interaktif + flag unattended); mode install, upgrade (backup dulu), restore, uninstall (data disimpan kecuali dikonfirmasi); uji di VM atau container Ubuntu 24.04 dengan systemd (catat yang diuji).
 - **Tes:** instal bersih → wizard terbuka; upgrade menyimpan data; uninstall menyimpan data.
 - **Demo:** Linux bersih → satu perintah → `/setup` terbuka.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi (2026-11-22, commit `fd4eb19`):**
+  - `go vet ./...` dan `go test ./...` lulus (17 paket). Tes baru `internal/webui`: header setara `web/web.conf` (CSP, `X-Frame-Options: DENY`, nosniff, `no-cache` untuk index, `immutable` untuk `assets/`, HSTS hanya di belakang https), fallback SPA, aset hash yang hilang → 404, path traversal tetap index, POST → 405, gzip untuk teks ≥ 1 KiB, build tanpa `index.html` tidak disajikan.
+  - Web: `tsc -b`, paritas i18n 1879 key, `pnpm build`, `pnpm build:file`, `e2e-demo-gate` lulus.
+  - `deploy/build-release.ps1 -Version 0.2.0-pilot1` menghasilkan `release/cendoryx-0.2.0-pilot1-linux-{amd64,arm64}.tar.gz` (dashboard same-origin ter-embed).
+  - Diuji di container Ubuntu 24.04 dengan systemd sebagai PID 1 (`deploy/linux/test/Dockerfile`, `--privileged --cgroupns=host`), tanpa PostgreSQL terpasang sebelumnya:
+    - `bash install.sh --unattended` memasang PostgreSQL 16, menerapkan 44 migrasi, menulis bootstrap 0640 `root:cendoryx`, menjalankan service sebagai user `cendoryx`, `/readyz` siap, dan mencetak kode setup. `/` menyajikan dashboard ter-embed dengan CSP; `/v1/devices` → 503 `setup_required`.
+    - E2E Chrome `web/dev/e2e-setup.cjs` terhadap dashboard ter-embed di container (`http://localhost:18800`, same origin): 16/16. Pemeriksaan file kode setup dilakukan di server: `setup-code.txt` terhapus.
+    - `deploy/linux/test/lifecycle.sh` **28/28**:
+      - Upgrade ke paket `0.2.0-pilot2`: backup pre-upgrade dibuat, binary lama `.old`, data tetap (jumlah admin dan token, hash CA dan file bootstrap sama), setup tetap tertutup.
+      - Upgrade dengan paket rusak (binary keluar dengan kode 3) → exit non-zero, rollback otomatis ke binary ELF sebelumnya, server siap, data tetap.
+      - Uninstall menyimpan data dir dan database; instal ulang memakai semuanya tanpa setup baru.
+      - `uninstall --purge` menghapus data dan database; `restore <backup>` di mesin yang sudah dibersihkan mengembalikan admin, token, CA dan file bootstrap yang sama, dan listener 8443 menyajikan CA dengan pin yang sama seperti sebelum upgrade.
+      - Timer retensi aktif dan job retensi berjalan sukses.
+    - Dengan ufw aktif, `--proxy-ip 172.17.0.1` membuat aturan 8443/tcp dan 8080/tcp hanya dari IP itu.
+- **Catatan/penyimpangan:**
+  - Diuji di container Ubuntu 24.04 dengan systemd, bukan VM. Debian 12 dan RHEL belum diuji.
+  - Migrasi dijalankan sebagai `postgres` lewat peer auth, jadi instalasi Linux tidak menyimpan kata sandi role migrasi. Tabel dimiliki `postgres`.
+  - Listener dashboard default `0.0.0.0:8080` (proxy berada di mesin lain), dibatasi firewall ke IP proxy.
+  - Paket dibuat di Windows; skrip shell dipaksa berakhiran LF. Jalankan dengan `sudo bash install.sh` (bit eksekusi dari tar Windows tidak dijamin).
+  - Compose Docker tetap ada sebagai varian opsional dengan nginx; belum dipindah ke binary ter-embed.
+  - Pemeriksaan file kode setup di `e2e-setup.cjs` bisa dilewati (`CENDORYX_SETUP_CODE_COPY=1`) bila skrip hanya memegang salinan file dari server lain.
 
 ### Task 8: Installer Windows Server (MSI) — `[ ]`
 - **Tujuan:** padanan Windows dari Task 7.
