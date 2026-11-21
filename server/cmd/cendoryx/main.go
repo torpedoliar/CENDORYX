@@ -356,6 +356,12 @@ func main() {
 	case <-ctx.Done():
 		shutCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 		defer cancel()
+		// Held doorbell long-polls (up to 270 s) would otherwise keep Shutdown waiting until
+		// its timeout and then be cut. Closing the hub answers every waiter now; the agents
+		// run their sync and reconnect to the next instance.
+		if opts.Signals != nil {
+			opts.Signals.Close()
+		}
 		failed := false
 		for _, srv := range servers {
 			if err := srv.Shutdown(shutCtx); err != nil {

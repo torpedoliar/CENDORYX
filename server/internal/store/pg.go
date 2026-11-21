@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,13 +28,34 @@ type PG struct {
 	CustodyRetentionDays int
 }
 
+const (
+	defaultMaxConns         = 20
+	defaultStatementTimeout = "30000" // ms
+	defaultIdleInTxTimeout  = "60000" // ms
+)
+
 func Open(ctx context.Context, databaseURL string) (*PG, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
-	cfg.MaxConns = 4
+	// A fleet heartbeats concurrently and the doorbell listener holds one connection for
+	// good, so the old fixed 4 queued every request behind a handful of slow ones. The
+	// default is 20; `pool_max_conns` in the URL overrides it (pgx reads it natively).
+	if !strings.Contains(databaseURL, "pool_max_conns") {
+		cfg.MaxConns = defaultMaxConns
+	}
 	cfg.ConnConfig.RuntimeParams["application_name"] = "cendoryx-read"
+	// A runaway query or a transaction left open must not pin a connection (and its row
+	// locks) forever. Both can be overridden as URL parameters, e.g. statement_timeout=60000.
+	for name, value := range map[string]string{
+		"statement_timeout":                   defaultStatementTimeout,
+		"idle_in_transaction_session_timeout": defaultIdleInTxTimeout,
+	} {
+		if _, set := cfg.ConnConfig.RuntimeParams[name]; !set {
+			cfg.ConnConfig.RuntimeParams[name] = value
+		}
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect: %w", err)

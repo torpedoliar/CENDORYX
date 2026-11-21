@@ -27,12 +27,23 @@ SQL
     continue
   fi
   echo "apply $name"
-  # Each migration carries its own BEGIN/COMMIT; recording it is a separate statement.
-  # A crash between the two would re-run the file and fail loudly, never silently skip it.
-  psql_run -f "$f"
-  psql_run -v name="$name" <<'SQL'
+  if grep -qiE '^[[:space:]]*BEGIN[[:space:]]*;' "$f"; then
+    # The file carries its own BEGIN/COMMIT (0001-0025); recording it is a separate
+    # statement. A crash between the two re-runs the file and fails loudly, never skips it.
+    psql_run -f "$f"
+    psql_run -v name="$name" <<'SQL'
 INSERT INTO cendoryx_deploy.applied_migration (name) VALUES (:'name');
 SQL
+  else
+    # No explicit transaction (0026 onward): -1 wraps the file AND its bookkeeping row in
+    # one transaction, so a failing statement rolls the whole migration back instead of
+    # leaving half of it applied and unrecorded.
+    case "$name" in
+      *[!A-Za-z0-9_.-]*) echo "refusing migration with an unexpected file name: $name" >&2; exit 1 ;;
+    esac
+    psql_run -1 -f "$f" \
+      -c "INSERT INTO cendoryx_deploy.applied_migration (name) VALUES ('$name')"
+  fi
 done
 
 psql_run -v app_password="$CENDORYX_APP_DB_PASSWORD" <<'SQL'
