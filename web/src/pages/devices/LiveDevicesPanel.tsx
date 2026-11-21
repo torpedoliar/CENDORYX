@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { AlertTriangle, ChevronLeft, ChevronRight, RefreshCw, ServerCog } from 'lucide-react'
+import { AlertTriangle, ChevronLeft, ChevronRight, RefreshCw, Search, ServerCog } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
 import { ApiError, fetchCertificates, fetchDevices, shortId, type ApiCertificates, type ApiDevice, type ApiDevicesPage } from '../../lib/api'
@@ -35,6 +35,18 @@ export function LiveDevicesPanel({ base }: { base: string }) {
   const [tokens, setTokens] = useState<string[]>([''])
   const [pageIndex, setPageIndex] = useState(0)
   const [certs, setCerts] = useState<ApiCertificates | null>(null)
+  // Search by serial / model / id. Typing is debounced, and a new term starts again at
+  // page 1 because page tokens are offsets into one specific result set.
+  const [search, setSearch] = useState('')
+  const [query, setQuery] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setQuery(search.trim())
+      setTokens([''])
+      setPageIndex(0)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [search])
 
   const load = useCallback(async (token: string) => {
     setState({ k: 'loading' })
@@ -42,7 +54,7 @@ export function LiveDevicesPanel({ base }: { base: string }) {
     const timer = setTimeout(() => controller.abort(), 5000)
     try {
       const page = await fetchDevices(base, {
-        pageSize: PAGE, pageToken: token, signal: controller.signal,
+        pageSize: PAGE, pageToken: token, query, signal: controller.signal,
         // Only a listed origin may carry the session cookie (ADR 0022); the demo API
         // explicitly refuses credentials, so sending them there would fail CORS.
         credentials: mode === 'api' ? 'include' : 'omit',
@@ -58,7 +70,7 @@ export function LiveDevicesPanel({ base }: { base: string }) {
     } finally {
       clearTimeout(timer)
     }
-  }, [base, mode, pageIndex, t])
+  }, [base, mode, pageIndex, query, t])
 
   useEffect(() => { void load(tokens[pageIndex] ?? '') }, [load, tokens, pageIndex])
 
@@ -89,6 +101,12 @@ export function LiveDevicesPanel({ base }: { base: string }) {
         {source === 'session' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
         <span className="font-mono text-[12px] text-ink-3">{base}</span>
         <div className="ml-auto flex items-center gap-1.5">
+          <label className="flex h-8 w-[220px] items-center gap-2 rounded-ctl border border-line-strong bg-surface px-2.5 focus-within:border-ink">
+            <Search className="size-3.5 text-ink-3" aria-hidden />
+            <input value={search} onChange={(e) => setSearch(e.target.value)} maxLength={64} spellCheck={false}
+              placeholder={t('live.search')} aria-label={t('live.search')}
+              className="w-full bg-transparent font-mono text-[12px] outline-none placeholder:text-ink-3" />
+          </label>
           <Button size="sm" onClick={() => void load(tokens[pageIndex] ?? '')}><RefreshCw className="size-3.5" />{t('live.reload')}</Button>
           <Button size="sm" onClick={prev} disabled={pageIndex === 0} aria-label={t('live.previous')}><ChevronLeft className="size-3.5" /></Button>
           <span className="font-mono text-[12px] text-ink-2 tnum">{pageIndex + 1}</span>

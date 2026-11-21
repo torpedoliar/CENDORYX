@@ -1382,6 +1382,14 @@ export const id: Shape<typeof en> = {
       "site": "Site",
       "empty": "Belum ada operator terdaftar.",
       "inactive": "nonaktif",
+      "deactivate": "Nonaktifkan",
+      "activate": "Aktifkan",
+      "deactivated": "{{name}} tidak bisa Check In lagi",
+      "activated": "{{name}} bisa Check In lagi",
+      "delete": "Hapus {{name}}",
+      "deleteConfirm": "Hapus {{name}} ({{emp}})? Hanya bisa bila operator ini belum pernah memegang perangkat.",
+      "deleted": "{{name}} dihapus",
+      "deleteInUse": "Operator ini punya riwayat custody dan tidak bisa dihapus. Nonaktifkan saja.",
       "invalid": "Employee ID, nama, dan site wajib diisi (Employee ID 1-64 karakter).",
       "error": "Gagal menghubungi API operator.",
       "created": "Operator terdaftar"
@@ -1728,6 +1736,9 @@ export const id: Shape<typeof en> = {
   "commands": {
     "title": "Perintah",
     "summaryScope": "Status perintah seluruh tenant",
+    "cancel": "Batalkan",
+    "cancelled": "{{type}} dibatalkan sebelum diambil perangkat",
+    "cancelTooLate": "Sudah terlambat: perangkat sudah mengambil perintah ini",
     "summary": {"queued":"Dalam antrean","sent":"Terkirim","acknowledged":"Diterima","succeeded":"Berhasil","failed":"Gagal","cancelled":"Dibatalkan","expired":"Kedaluwarsa","total":"Total"},
     "note": "Server mencatat setiap perintah. Status pengiriman hanya berubah saat agent menarik perintah dan melaporkan hasilnya; layar ini tidak menyimulasikan kemajuan.",
     "reload": "Muat ulang",
@@ -1839,6 +1850,7 @@ export const id: Shape<typeof en> = {
     "authRequired": "Halaman ini belum punya sesi. Masuk untuk memuat perangkat.",
     "reload": "Muat ulang",
     "previous": "Halaman sebelumnya",
+    "search": "Cari seri, model, atau ID",
     "next": "Halaman berikutnya",
     "col": {
       "device": "Perangkat",

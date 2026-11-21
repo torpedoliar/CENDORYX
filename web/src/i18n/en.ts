@@ -1379,6 +1379,14 @@ export const en = {
       "site": "Site",
       "empty": "No operators registered yet.",
       "inactive": "inactive",
+      "deactivate": "Deactivate",
+      "activate": "Activate",
+      "deactivated": "{{name}} can no longer check in",
+      "activated": "{{name}} can check in again",
+      "delete": "Delete {{name}}",
+      "deleteConfirm": "Delete {{name}} ({{emp}})? Only possible when they never held a device.",
+      "deleted": "{{name}} deleted",
+      "deleteInUse": "This operator has custody history and cannot be deleted. Deactivate them instead.",
       "invalid": "Employee ID, name and site are required (Employee ID 1-64 characters).",
       "error": "Could not reach the operator API.",
       "created": "Operator registered"
@@ -1725,6 +1733,9 @@ export const en = {
   "commands": {
     "title": "Commands",
     "summaryScope": "Tenant-wide command status",
+    "cancel": "Cancel",
+    "cancelled": "{{type}} cancelled before the device picked it up",
+    "cancelTooLate": "Too late to cancel: the device already picked the command up",
     "summary": {"queued":"Queued","sent":"Sent","acknowledged":"Acknowledged","succeeded":"Succeeded","failed":"Failed","cancelled":"Cancelled","expired":"Expired","total":"Total"},
     "note": "The server records every command. Delivery state moves only when an agent pulls the command and reports the result; this screen never simulates progress.",
     "reload": "Reload",
@@ -1836,6 +1847,7 @@ export const en = {
     "authRequired": "This page has no session. Sign in to load devices.",
     "reload": "Reload",
     "previous": "Previous page",
+    "search": "Search serial, model or ID",
     "next": "Next page",
     "col": {
       "device": "Device",

@@ -219,12 +219,15 @@ export async function fetchDevices(
     pageToken?: string
     siteId?: string
     groupId?: string
+    /** Substring of serial number, model or device id. */
+    query?: string
     signal?: AbortSignal
     /** "include" only where the server allows credentials for this origin (ADR 0022). */
     credentials?: RequestCredentials
   } = {},
 ): Promise<ApiDevicesPage> {
   const q = new URLSearchParams()
+  if (opts.query?.trim()) q.set("q", opts.query.trim())
   if (opts.pageSize) q.set("page_size", String(opts.pageSize))
   if (opts.pageToken) q.set("page_token", opts.pageToken)
   if (opts.siteId) q.set("site_id", opts.siteId)
@@ -550,6 +553,18 @@ export async function dispatchDeviceCommand(
   return { command: (await res.json()) as ApiCommand, replayed: res.status === 200 }
 }
 
+/** POST /v1/commands/{id}/cancel: only a queued, unexpired command; 409 otherwise. */
+export async function cancelDeviceCommand(base: string, commandId: string, opts: ApiRequestOptions = {}): Promise<ApiCommand> {
+  const res = await fetch(base + "/v1/commands/" + encodeURIComponent(commandId) + "/cancel", {
+    method: "POST",
+    signal: opts.signal,
+    credentials: opts.credentials ?? "omit",
+    headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiCommand
+}
+
 /* ── Enrollment tokens (ADR 0029) ───────────────────────────────────── */
 
 export type ApiEnrollmentToken = {
@@ -805,6 +820,33 @@ export async function createOperator(
   })
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiOperator
+}
+
+/** PATCH /v1/operators/{id}: only the fields given change (people.manage). */
+export async function updateOperator(
+  base: string,
+  id: string,
+  patch: { name?: string; department?: string; preferred_language?: string; active?: boolean },
+  credentials?: RequestCredentials,
+): Promise<ApiOperator> {
+  const res = await fetchWithDeadlineInit(base + "/v1/operators/" + encodeURIComponent(id), {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials: credentials ?? "omit",
+    body: JSON.stringify(patch),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiOperator
+}
+
+/** DELETE /v1/operators/{id}: 409 when the operator has custody history (deactivate instead). */
+export async function deleteOperator(base: string, id: string, credentials?: RequestCredentials): Promise<void> {
+  const res = await fetchWithDeadlineInit(base + "/v1/operators/" + encodeURIComponent(id), {
+    method: "DELETE",
+    headers: { Accept: "application/json" },
+    credentials: credentials ?? "omit",
+  })
+  if (!res.ok) throw await readApiError(res)
 }
 
 /**

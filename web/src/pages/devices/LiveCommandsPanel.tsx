@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, BellRing, Check, Copy, KeyRound, Loader2, Lock, MessageSquare, RefreshCw, RotateCcw, Send, ServerCog, Trash2 } from 'lucide-react'
+import { AlertTriangle, BellRing, Check, Copy, KeyRound, Loader2, Lock, MessageSquare, RefreshCw, RotateCcw, Send, ServerCog, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, cx } from '../../components/ui'
-import { ApiError, dispatchDeviceCommand, fetchDeviceCommands, shortId, type ApiCommand, type ApiCommandType } from '../../lib/api'
+import { ApiError, cancelDeviceCommand, dispatchDeviceCommand, fetchDeviceCommands, shortId, type ApiCommand, type ApiCommandType } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
 import { fmtDateTime } from '../../lib/format'
@@ -71,6 +71,7 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
   const [wipeCountdown, setWipeCountdown] = useState<number | null>(null)
   const [pendingKey, setPendingKey] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [cancelling, setCancelling] = useState<string | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [failure, setFailure] = useState<Failure | null>(null)
 
@@ -140,7 +141,7 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
   }
 
   // The countdown is the documented 5-second undo. It runs before the command is queued,
-  // not after: a queued wipe cannot be recalled from the dashboard.
+  // not after. A queued wipe can still be cancelled from the list until the agent claims it.
   const executeRef = useRef(execute)
   executeRef.current = execute
   useEffect(() => {
@@ -177,6 +178,23 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
     if (f.kind === 'network') return t('commands.error.network')
     if (f.kind === 'timeout') return t('commands.error.timeout')
     return t('commands.error.failed', { message: f.message })
+  }
+
+  // A queued command (including a wipe) can be recalled until the agent claims it; once
+  // sent, the server answers 409 and the list shows the real state after reload.
+  const cancelQueued = async (c: ApiCommand) => {
+    setCancelling(c.id)
+    try {
+      await cancelDeviceCommand(base, c.id, { credentials })
+      toast({ tone: 'ok', title: t('commands.cancelled', { type: t('device.cmdType.' + c.type, { defaultValue: c.type }) }) })
+      onChanged?.()
+    } catch (e) {
+      const f = toFailure(e)
+      toast({ tone: 'info', title: f.kind === 'api' && f.status === 409 ? t('commands.cancelTooLate') : failureText(f) })
+    } finally {
+      setCancelling(null)
+      await load()
+    }
   }
 
   const copyId = () => {
@@ -235,6 +253,13 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
                       <td className="px-5 py-2.5">
                         <Badge tone={statusTone(c.status)}>{t('device.cmdStatus.' + c.status, { defaultValue: c.status })}</Badge>
                         {c.failure_reason && <div className="mt-1 max-w-[220px] text-[11px] text-danger">{c.failure_reason}</div>}
+                        {c.status === 'queued' && (
+                          <div className="mt-1.5">
+                            <Button size="sm" disabled={cancelling === c.id} onClick={() => void cancelQueued(c)}>
+                              {cancelling === c.id ? <Loader2 className="size-3.5 animate-spin" /> : <X className="size-3.5" />}{t('commands.cancel')}
+                            </Button>
+                          </div>
+                        )}
                       </td>
                       <td className="px-5 py-2.5 font-mono text-[12px] text-ink-2" title={fmtDateTime(Date.parse(c.created_at))}>
                         {fmtDateTime(Date.parse(c.created_at))}

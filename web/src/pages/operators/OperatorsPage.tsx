@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
-import { AlertTriangle, Check, Download, FileSpreadsheet, Moon, Search, Sun, Sunset, Upload, UserPlus, X } from 'lucide-react'
+import { AlertTriangle, Check, Download, FileSpreadsheet, Moon, Search, Sun, Sunset, Trash2, Upload, UserPlus, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { AssetTag, Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
 import { FilterSelect, PageHeader } from '../../components/ui2'
@@ -10,7 +10,7 @@ import { deviceCustody, devices, operators as seedOps, sites, siteById, type Ope
 import { fmtAgo, fmtNum } from '../../lib/format'
 import { useToast } from '../../app/toast'
 import { sampleCsv, template, toOperator, validate, type ImportRow } from './csv'
-import { createOperator, fetchOperators, fetchSites, resolveApiBase, type ApiOperator, type ApiSite } from '../../lib/api'
+import { ApiError, createOperator, deleteOperator, fetchOperators, fetchSites, resolveApiBase, updateOperator, type ApiOperator, type ApiSite } from '../../lib/api'
 import { PEOPLE_MANAGE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 
@@ -49,6 +49,7 @@ function LiveOperatorsPanel() {
   const [department, setDepartment] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
+  const [rowBusy, setRowBusy] = useState<string | null>(null)
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!base) return
     try {
@@ -67,6 +68,33 @@ function LiveOperatorsPanel() {
     return () => c.abort()
   }, [load, base, canManage])
   if (!base || !canManage) return null
+  // Deactivating keeps the operator (and the custody history that names them) but stops new
+  // Check Ins; deleting is only possible for an operator who never held a device.
+  const toggleActive = async (o: ApiOperator) => {
+    setRowBusy(o.id)
+    try {
+      await updateOperator(base, o.id, { active: !o.active }, 'include')
+      toast({ tone: 'ok', title: o.active ? t('ops.live.deactivated', { name: o.name }) : t('ops.live.activated', { name: o.name }) })
+      await load()
+    } catch {
+      toast({ tone: 'info', title: t('ops.live.error') })
+    } finally {
+      setRowBusy(null)
+    }
+  }
+  const remove = async (o: ApiOperator) => {
+    if (!window.confirm(t('ops.live.deleteConfirm', { name: o.name, emp: o.employee_id }))) return
+    setRowBusy(o.id)
+    try {
+      await deleteOperator(base, o.id, 'include')
+      toast({ tone: 'ok', title: t('ops.live.deleted', { name: o.name }) })
+      await load()
+    } catch (e) {
+      toast({ tone: 'info', title: e instanceof ApiError && e.status === 409 ? t('ops.live.deleteInUse') : t('ops.live.error') })
+    } finally {
+      setRowBusy(null)
+    }
+  }
   const submit = async () => {
     if (submitting) return
     const emp = employeeId.trim()
@@ -113,6 +141,13 @@ function LiveOperatorsPanel() {
                     <span>{o.name}</span>
                     {o.department && <span className="text-ink-3">· {o.department}</span>}
                     {!o.active && <Badge tone="neutral">{t('ops.live.inactive')}</Badge>}
+                    <span className="ml-auto flex gap-1">
+                      <Button size="sm" disabled={rowBusy === o.id} onClick={() => void toggleActive(o)}>
+                        {o.active ? t('ops.live.deactivate') : t('ops.live.activate')}
+                      </Button>
+                      <Button size="sm" variant="ghost" disabled={rowBusy === o.id} aria-label={t('ops.live.delete', { name: o.name })}
+                        onClick={() => void remove(o)}><Trash2 className="size-3.5" /></Button>
+                    </span>
                   </li>
                 ))}
               </ul>}
