@@ -75,6 +75,21 @@ func TestRetireDeviceAndReactivate(t *testing.T) {
 		t.Fatalf("enroll: %v", err)
 	}
 	dev := first.DeviceID
+	// A lost-response retry with the same token rotates while the device has not been seen…
+	if first, err = enroll(tokenA); err != nil || !first.Rotated || first.DeviceID != dev {
+		t.Fatalf("same-token retry before any heartbeat = %+v, %v; want a rotation", first, err)
+	}
+	// …but once the device has used its credential, a replay of the token is refused, so a
+	// photographed QR plus the serial cannot take the identity over.
+	if err := pApp.RecordHeartbeat(ctx, tenant, dev, Heartbeat{}, now.Add(30*time.Second)); err != nil {
+		t.Fatalf("heartbeat: %v", err)
+	}
+	if _, err := enroll(tokenA); !errors.Is(err, ErrDeviceCredentialInUse) {
+		t.Fatalf("same-token replay after a heartbeat = %v, want ErrDeviceCredentialInUse", err)
+	}
+	if _, err := pApp.AuthenticateDevice(ctx, first.Credential, now.Add(time.Minute)); err != nil {
+		t.Fatalf("the refused replay must leave the live credential working: %v", err)
+	}
 	if _, _, err := pApp.DispatchCommand(ctx, tenant, dev, CommandLock, CommandInput{}, run+"-lock", actor, now); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}

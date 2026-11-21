@@ -26,6 +26,9 @@ var (
 	// ErrDeviceSiteMismatch refuses reactivating a retired device through a token of another
 	// site: its custody history is keyed by (site, device), so the row cannot move sites.
 	ErrDeviceSiteMismatch = errors.New("retired device belongs to another site")
+	// ErrDeviceCredentialInUse refuses a same-token re-enroll after the device already used
+	// its credential: only a lost-response retry may rotate (re-enroll hijack, go-live audit).
+	ErrDeviceCredentialInUse = errors.New("device already used its credential; retire it to re-enroll")
 )
 
 // credentialTTL bounds the interim bearer credential. ADR 0032 replaces it with 30-day
@@ -147,6 +150,19 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 		// Same handset, retrying the same enrollment: rotate, never duplicate.
 		if existingToken != tok.ID {
 			return EnrolledDevice{}, ErrDeviceAlreadyEnrolled
+		}
+		// The same-token retry exists for one case only: the enroll response was lost, so the
+		// handset never received (let alone used) its credential. The agent discards the token
+		// after a successful enroll and never presents it again. Once the device has
+		// authenticated even once, a replay of the token is someone else holding the QR plus
+		// the serial-derived device key; rotating would hand them the identity and cut the
+		// real handset off. Recovery for a dead credential is retire + a new token.
+		var used bool
+		if err := tx.QueryRow(ctx, "SELECT last_seen_at IS NOT NULL AND last_seen_at > enrolled_at FROM device WHERE id = $1", existingID).Scan(&used); err != nil {
+			return EnrolledDevice{}, fmt.Errorf("read device activity: %w", err)
+		}
+		if used {
+			return EnrolledDevice{}, ErrDeviceCredentialInUse
 		}
 		raw, sum, err := newDeviceCredential()
 		if err != nil {

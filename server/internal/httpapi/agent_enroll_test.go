@@ -133,6 +133,7 @@ func TestAgentEnrollRefusalsAreIndistinguishable(t *testing.T) {
 		"badkey":    store.ErrDeviceKeyInvalid,
 		"seats":     store.ErrSeatLimitReached,
 		"site":      store.ErrDeviceSiteMismatch,
+		"replay":    store.ErrDeviceCredentialInUse,
 	} {
 		f := &fakeAgentEnroll{err: err}
 		h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
