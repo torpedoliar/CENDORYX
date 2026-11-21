@@ -122,13 +122,30 @@ flowchart LR
   - "Kirim tes" memakai pengaturan yang sudah tersimpan, jadi tombolnya nonaktif selama ada perubahan yang belum disimpan.
   - Rahasia yang dihapus disimpan sebagai nilai kosong (`{"sealed":""}`) dan dibaca sebagai "tidak diset".
 
-### Task 3: Jaringan dan sertifikat dari UI (siap Zoraxy) — `[ ]`
+### Task 3: Jaringan dan sertifikat dari UI (siap Zoraxy) — `[x]`
 - **Tujuan:** tidak ada CA, pin, atau sertifikat manual.
 - **Arahan:** Agent Server CA dan Device Issuing CA dibuat otomatis di data dir (kunci terenkripsi master key) bila belum ada; file dev tetap bisa dipakai; leaf untuk hostname agent diterbitkan otomatis, listener memakai `GetCertificate`; pin SPKI diturunkan otomatis ke token dan QR; pengaturan URL dashboard publik dan internal (cookie Secure otomatis bila https), hostname:port agent, daftar IP/CIDR proxy tepercaya (hop count jadi cadangan); rate limit enrollment per hash token + plafon global; panel "Panduan reverse proxy" untuk Zoraxy dan NPM yang terisi otomatis.
 - **Tes:** ganti hostname → leaf baru tanpa restart; pin di QR cocok CA; 300 enrollment dari satu IP lolos; IP klien benar dari CIDR tepercaya; harness TC22 lulus lewat proxy TCP lokal.
 - **Demo:** TC22 enroll lewat stream proxy; dashboard terbuka lewat HTTP proxy.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi (2026-11-22, commit `238ead4`):**
+  - `go vet ./...` dan `go test ./...` di `server` lulus semua (15 paket, dengan Postgres tes). Tes baru:
+    - `internal/pki` (`managed_test.go`): CA dibuat sekali dan dimuat ulang dengan pin sama; tidak ada kunci privat plaintext di data dir; master key lain → `ErrWrongKey`, tanpa CA baru; pin = SPKI CA di rantai yang disajikan, leaf terverifikasi untuk host agent dan `127.0.0.1`; ganti hostname → handshake berikutnya di listener yang sama memakai leaf baru tanpa restart; leaf dekat kedaluwarsa diperbarui; host tidak valid ditolak.
+    - `internal/settings` (`network_test.go`): URL agent (port default 8443), nama leaf, CIDR proxy, cookie Secure dari URL https; nilai buruk ditolak tanpa menulis; base lama tanpa key baru mendapat default.
+    - `internal/httpapi` (`network_test.go`): 300 enrollment dari satu alamat lolos dengan batas default, ke-301 pada token yang sama 429, token lain tetap lolos; plafon global menghentikan banyak token; IP klien dari CIDR tepercaya (spoof dari klien langsung diabaikan, junk → peer, listener TLS tidak membaca header, daftar menang atas hop count); token memakai URL dan pin live dengan fallback statis; status jaringan hanya untuk instance admin.
+    - `internal/config`: `CENDORYX_DATA_DIR` tanpa file sertifikat → PKI terkelola, butuh master key, listener agent `:8443`, mTLS wajib kecuali `=0`; file sertifikat tetap mode file.
+  - Web: `tsc -b` lulus; paritas i18n 1733 key; `pnpm build`, `pnpm build:file`, `e2e-demo-gate` lulus; mockup diperbarui.
+  - Demo langsung: API dengan `CENDORYX_DATA_DIR` kosong + master key (dashboard 18781, agent 18783) → log `managed certificates ready created=true`. `dev/devproxy` sebagai pengganti Zoraxy: Stream Proxy TCP 18782 → 18783 dan HTTP Proxy 18790 → 18781 (menambah `X-Forwarded-For`, `X-Forwarded-Proto: https`).
+    - `web/dev/e2e-instance-network.cjs` 17/17: login dashboard lewat HTTP proxy; tab Jaringan mengisi alamat perangkat, nama tambahan, proxy tepercaya; handshake lewat stream proxy menyajikan leaf baru dengan nama itu tanpa restart; CA yang disajikan cocok dengan pin di halaman; token baru membawa `https://127.0.0.1:18782` dan pin; daftar proxy buruk → 400; nilai dikembalikan.
+    - Harness TC22 `dev/e2e-device-features.ps1` lewat stream proxy dengan pin dari token (bukan file dev): **28/28**. `dev/e2e-push-file.ps1`: 5/5.
+    - Restart API: `created=false`, pin sama, TC22 tersinkron lagi lewat mTLS.
+    - Regresi web live `e2e-instance-settings.cjs` dan `e2e-live-admin.cjs`: 0 gagal.
+- **Catatan/penyimpangan:**
+  - `dev/devproxy` menggantikan Zoraxy di mesin dev. Zoraxy/NPM sungguhan diuji saat instalasi pilot (Task 7/8 dan runbook Task 26).
+  - ADR 0057 dipakai untuk PKI terkelola; ADR lisensi v2 (Task 11) bergeser ke 0058.
+  - Compose Docker opsional masih memakai mode file sampai Task 7. `.env.example` menyebut mode data dir.
+  - Batas enrollment default: 300 per token per menit dan 1200 per menit global. Partner API kini punya limiter per alamat sendiri.
+  - URL dashboard belum dipakai di luar cookie Secure dan panduan; tautan email (Task 6) dan wizard (Task 5) akan memakainya.
+  - Port 18780 dipakai Docker Desktop di mesin ini; HTTP proxy demo memakai 18790.
 
 ### Task 4: APK agent dikelola dari UI — `[ ]`
 - **Tujuan:** payload QR provisioning lengkap tanpa checksum manual.
@@ -188,7 +205,7 @@ flowchart LR
 
 ### Task 11: Lisensi v2 — `[ ]`
 - **Tujuan:** lisensi terverifikasi offline, tidak bisa dipindah antar instalasi, tetap sah saat Server Lisensi diganti.
-- **Arahan:** kunci publik otoritas ditanam saat build (daftar, rotasi); `CENDORYX_LICENSE_PUBLIC_KEY` jadi override dev; payload v2 menambah `format_version`, `instance_key_fingerprint`, `key_id`; verifikasi mencocokkan `instance_id` dan fingerprint; tabel `instance_license` (satu baris), migrasi baris per tenant; seat dihitung seluruh instalasi; enforcement (`checkSeat`, `editionGate`, write block) membaca lisensi instalasi; v1 diterima selama transisi; ADR 0057.
+- **Arahan:** kunci publik otoritas ditanam saat build (daftar, rotasi); `CENDORYX_LICENSE_PUBLIC_KEY` jadi override dev; payload v2 menambah `format_version`, `instance_key_fingerprint`, `key_id`; verifikasi mencocokkan `instance_id` dan fingerprint; tabel `instance_license` (satu baris), migrasi baris per tenant; seat dihitung seluruh instalasi; enforcement (`checkSeat`, `editionGate`, write block) membaca lisensi instalasi; v1 diterima selama transisi; ADR 0058.
 - **Tes:** lisensi untuk `instance_id`/fingerprint lain ditolak; key_id tak dikenal ditolak; v1 tetap jalan; seat seluruh instalasi; tes lisensi lama tetap hijau.
 - **Demo:** lisensi instalasi lain ditolak, yang benar diterima.
 - **Bukti verifikasi:** —
