@@ -190,13 +190,26 @@ flowchart LR
   - ADR 0058 dipakai untuk setup; ADR lisensi v2 (Task 11) bergeser ke 0059.
   - `instance.id` hanya placeholder; identitas instalasi yang sesungguhnya di Task 10.
 
-### Task 6: Manajemen organisasi dan admin di UI — `[ ]`
+### Task 6: Manajemen organisasi dan admin di UI — `[x]`
 - **Tujuan:** CLI bootstrap hanya untuk pemulihan darurat.
 - **Arahan:** CRUD site (zona IANA), group (beserta policy), admin (buat, ubah peran, nonaktifkan, reset password lewat tautan sekali pakai via email atau ditampilkan sekali tanpa SMTP, reset 2FA); semua teraudit, RBAC sesuai matriks; owner terakhir tidak bisa dihapus/diturunkan; fungsi store bisa memakai ulang `store/bootstrap.go` tetapi berjalan sebagai app role (tambah grant).
 - **Tes:** per peran (store + httpapi); pengaman owner terakhir; e2e buat site, group, admin → admin baru bisa login.
 - **Demo:** owner menambah site 2, group, dan admin helpdesk dari UI.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi (2026-11-22, commit `73ec664`):**
+  - `go vet ./...` dan `go test ./...` di `server` lulus semua (16 paket, dengan Postgres tes). Tes baru:
+    - `internal/store` `TestOrgAndAdminManagementAsRuntimeRole` (sebagai `cendoryx_app`): buat/ubah/hapus site dan grup (grup bersama policy-nya); nama ganda → `ErrDuplicate`; site berisi grup dan grup yang dirujuk token → `ErrInUse`; tenant lain tidak bisa mengubah; buat admin, daftar per tenant; owner terakhir tidak bisa diturunkan atau dinonaktifkan (`ErrLastOwner`), bisa setelah ada owner kedua; tautan reset sekali pakai menyetel kata sandi, kedua kali dan yang kedaluwarsa ditolak; reset 2FA; baris audit tercatat.
+    - `TestBootstrapSiteGroupAdmin` diperbarui: role runtime tetap tidak bisa membuat partner dan tidak bisa menyetel `instance_admin`.
+    - `internal/httpapi` `org_test.go`: matriks peran (site/grup: owner dan admin; admin: hanya owner; operator_manager, helpdesk, viewer 403); validasi (zona, nama, mode, role, email, field tak dikenal) → 400; site dipakai → 409 `in_use`; owner terakhir → 409 `last_owner`; origin asing 403; undangan tanpa SMTP memberi tautan sekali tampil, store hanya menerima hash token, kata sandi pendek ditolak, tautan dipakai sekali; dengan SMTP tautan dikirim lewat email (relay uji menerima `To:` dan URL) dan tidak dikembalikan.
+  - Migrasi 0044 dan `app-role.sql` diterapkan ke DB dev dan tes. Matriks peran di `docs/glossary.md` ditambah `org.manage` dan `admins.manage`.
+  - Web: `tsc -b`; paritas i18n 1879 key; `pnpm build`, `pnpm build:file`, `e2e-demo-gate` lulus; mockup diperbarui.
+  - E2E Chrome `web/dev/e2e-organization.cjs` 16/16: owner menambah site kedua (Asia/Makassar) dan grup `shared_login` di bawahnya (policy ikut dibuat); hapus site yang masih punya perangkat → 409; menurunkan owner terakhir ditolak dengan pesan di UI; mengundang admin helpdesk menampilkan tautan sekali pakai; di browser lain admin baru menyetel kata sandi dari tautan, tautan kedua kali → 403, login sebagai helpdesk, `/v1/admins` dan buat site → 403; menonaktifkan admin itu langsung mengakhiri sesinya (401); grup dan site e2e dihapus dari UI; semua perubahan ada di log audit.
+  - Regresi web live (`e2e-live-admin`, `e2e-instance-settings`): 0 gagal.
+  - Harness TC22 tidak dijalankan: task ini tidak menyentuh agent atau endpoint agent (hanya grant tambahan pada tabel site/grup/admin).
+- **Catatan/penyimpangan:**
+  - Admin tidak dihapus, hanya dinonaktifkan (sesi ikut dicabut; riwayat audit tetap utuh).
+  - Admin baru selalu diundang lewat tautan; owner tidak pernah memilih atau melihat kata sandinya. Tautan undangan berlaku 72 jam, tautan reset 24 jam.
+  - Basis tautan: URL dashboard dari tab Jaringan, atau origin browser owner bila belum diisi.
+  - Halaman baru "Organisasi" (`#/organization`) di grup menu Sistem; daftar site/grup memakai data taksonomi yang dimuat ulang setelah setiap perubahan.
 
 ### Task 7: Satu binary dengan dashboard ter-embed + installer Linux — `[ ]`
 - **Tujuan:** instalasi Linux satu perintah.
