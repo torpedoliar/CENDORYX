@@ -147,13 +147,26 @@ flowchart LR
   - URL dashboard belum dipakai di luar cookie Secure dan panduan; tautan email (Task 6) dan wizard (Task 5) akan memakainya.
   - Port 18780 dipakai Docker Desktop di mesin ini; HTTP proxy demo memakai 18790.
 
-### Task 4: APK agent dikelola dari UI — `[ ]`
+### Task 4: APK agent dikelola dari UI — `[x]`
 - **Tujuan:** payload QR provisioning lengkap tanpa checksum manual.
 - **Arahan:** unggah APK rilis di Pengaturan; server mem-parse APK Signing Block v2/v3, menghitung checksum SHA-256 base64url, menyajikan APK di `/agent/cendoryx-agent.apk`; token membawa URL dan checksum (menggantikan env Tahap 2); Wi-Fi SSID/kata sandi per token (terenkripsi) ke extra `PROVISIONING_WIFI_*`; APK yang sama masuk katalog self-update.
 - **Tes:** checksum sama dengan `apksigner`/keytool untuk APK debug; APK tanpa tanda tangan ditolak; bentuk payload QR.
 - **Demo:** unggah APK, terbitkan token, QR menampilkan "siap untuk perangkat baru di-reset".
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi (2026-11-22, commit `5d24549`):**
+  - `go vet ./...` dan `go test ./...` di `server` lulus semua (16 paket, dengan Postgres tes). Tes baru:
+    - `internal/apkinfo`: APK sintetis (manifest biner + APK Signing Block v2 dan v3) → package, versionCode, versionName, checksum = base64url SHA-256 sertifikat; APK tanpa tanda tangan → `ErrUnsigned`; bukan zip, zip tanpa manifest, manifest rusak → `ErrNotAPK`. APK debug sungguhan: digest sertifikat sama dengan `apksigner verify --print-certs` (`25df28c0…20bc`) dan checksum `Jd8owDalSOWO5S-5miodEon75mUCWtbEU-dKpv40ILw`, sama dengan hasil keytool di runbook.
+    - `internal/httpapi` (`agent_apk_test.go`): unggah oleh instance admin → versi dan checksum terbaca, URL `https://<URL dashboard>/agent/cendoryx-agent.apk`, salinan masuk katalog kanal stable; unduhan GET/HEAD tanpa sesi; APK tanpa tanda tangan, paket lain, dan junk → 400 tanpa mengganti APK aktif; owner tenant tanpa flag → 403; token membawa URL + checksum APK dan Wi-Fi (kata sandi dikembalikan sekali, sampai di store hanya tersegel); validasi Wi-Fi (WPA 8–63, jaringan terbuka tanpa kata sandi, SSID ≤ 32 byte); kata sandi tanpa master key → 409.
+    - `internal/store` (`enrollment_wifi_test.go`, Postgres): kolom Wi-Fi tersimpan, ciphertext apa adanya, daftar token menampilkan SSID tanpa kata sandi.
+  - Migrasi 0042 diterapkan ke DB dev dan tes.
+  - Web: `tsc -b`; paritas i18n 1765 key; `pnpm build`, `pnpm build:file`, `e2e-demo-gate` lulus; mockup diperbarui.
+  - E2E Chrome `web/dev/e2e-agent-apk.cjs` 18/18: build tanpa tanda tangan (Signing Block dibuang dari APK debug) dan file bukan APK ditolak di UI; APK debug diunggah di tab APK Agent; checksum di UI sama dengan `apksigner`; versi `0.2.0-agent-loop (2)` terbaca dari manifest; unduhan tanpa sesi memberi byte yang sama (SHA-256); token dengan Wi-Fi dari halaman Enrollment menampilkan "This QR provisions a factory-reset device", payload berisi lokasi unduhan, checksum, `PROVISIONING_WIFI_SSID/PASSWORD/SECURITY_TYPE` dan pin; daftar token menampilkan SSID tanpa kata sandi.
+  - Harness TC22 lewat stream proxy: **28/28** (task ini mengubah query token yang dipakai jalur enroll agent).
+- **Catatan/penyimpangan:**
+  - Tanda tangan APK tidak diverifikasi kriptografis di server; setup wizard dan installer di perangkat yang memverifikasi. Server hanya memastikan checksum di QR berasal dari sertifikat dalam file yang disajikan.
+  - APK agent satu per instalasi (di `<data dir>/agent`, atau `<APK dir>/_agent` di dev). Salinan katalog masuk ke tenant admin yang mengunggah; tenant lain mengunggah ke katalognya sendiri bila perlu (pilot memakai satu tenant).
+  - URL unduhan memakai URL dashboard dari tab Jaringan (proxy dengan sertifikat publik), atau alamat permintaan admin bila kosong.
+  - Kata sandi Wi-Fi disimpan tersegel untuk lembar QR cetak di Task 20; QR hanya bisa ditampilkan saat token diterbitkan.
+  - Bukti QR diterima setup wizard di perangkat yang baru di-reset tetap di Task 24.
 
 ### Task 5: File bootstrap + wizard setup pertama — `[ ]`
 - **Tujuan:** instalasi baru sampai login pertama tanpa CLI.
