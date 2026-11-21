@@ -422,12 +422,14 @@ function LiveUsagePanel() {
   const [from, setFrom] = useState(() => isoDayOf(Date.now() - 6 * 86_400_000))
   const [to, setTo] = useState(() => isoDayOf(Date.now()))
   const [days, setDays] = useState<ApiUsageDay[] | null>(null)
+  const [zone, setZone] = useState('UTC')
   const [failure, setFailure] = useState(false)
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!base) return
     try {
       const r = await fetchUsageReport(base, { from, to, signal, credentials: 'include' })
       setDays(r.days)
+      setZone(r.time_zone || 'UTC')
       setFailure(false)
     } catch {
       if (!signal?.aborted) setFailure(true)
@@ -470,14 +472,14 @@ function LiveUsagePanel() {
           <Button size="sm" onClick={() => void load()}>{t('live.reload')}</Button>
           <Button size="sm" className="ml-auto" onClick={exportCsv} disabled={!days || days.length === 0}><Download className="size-4" />{t('reports.usage.exportCsv')}</Button>
         </div>
-        <p className="px-5 pt-3 text-[12px] text-ink-3">{t('reports.usage.hint')}</p>
+        <p className="px-5 pt-3 text-[12px] text-ink-3">{t('reports.usage.hint', { zone })}</p>
         {failure && <p role="alert" className="px-5 py-3 text-[13px] text-danger">{t('reports.usage.error')}</p>}
         {days && days.length === 0 && <p className="px-5 py-3 text-[13px] text-ink-3">{t('reports.usage.empty')}</p>}
         {days && days.length > 0 &&
           <table className="w-full max-w-[640px] text-left text-[13px]">
             <thead>
               <tr className="border-b border-line text-[12px] text-ink-3">
-                <th className="px-5 py-2 font-medium">{t('reports.usage.day')}</th>
+                <th className="px-5 py-2 font-medium">{t('reports.usage.day', { zone })}</th>
                 <th className="px-5 py-2 font-medium">{t('reports.usage.sessions')}</th>
                 <th className="px-5 py-2 font-medium">{t('reports.usage.total')}</th>
                 <th className="px-5 py-2 font-medium">{t('reports.usage.avg')}</th>

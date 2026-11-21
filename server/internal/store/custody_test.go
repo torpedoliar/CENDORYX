@@ -820,7 +820,7 @@ func TestCustodyAlertDedupAndSanitization(t *testing.T) {
 // exact duration, an open session counts "so far" (up to the query moment), and days with
 // no sessions are absent from the result. Buckets follow the server's UTC calendar — the
 // conservative single-clock default recorded in open-questions.md.
-func TestCustodyUsageAggregatesPerUTCDay(t *testing.T) {
+func TestCustodyUsageAggregatesPerLocalDay(t *testing.T) {
 	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
 	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
 	if url == "" || migrator == "" {
@@ -897,6 +897,13 @@ func TestCustodyUsageAggregatesPerUTCDay(t *testing.T) {
 	queryNow := day2.Add(30 * time.Minute)
 	started3 := queryNow.Add(-30 * time.Minute)
 	open("33333333-3333-4333-8333-333333333333", &started3, nil)
+	// A night shift: 2026-01-10 20:00 UTC is 2026-01-11 03:00 in Asia/Jakarta, the zone of
+	// every site of this tenant. It belongs to the 11th, where a UTC bucket would misfile it.
+	started4 := day1.Add(20 * time.Hour)
+	open("44444444-4444-4444-8444-444444444444", &started4, h(started4, 1*time.Hour))
+	if zone, err := pApp.UsageTimeZone(ctx, tenantA); err != nil || zone != "Asia/Jakarta" {
+		t.Fatalf("usage zone = %q, %v; want Asia/Jakarta", zone, err)
+	}
 
 	days, err := pApp.CustodyUsage(ctx, tenantA, day1, day2, queryNow)
 	if err != nil {
@@ -911,11 +918,11 @@ func TestCustodyUsageAggregatesPerUTCDay(t *testing.T) {
 	if days[0].TotalSeconds != 3*3600 || days[0].AvgSeconds != 1.5*3600 {
 		t.Fatalf("day1 durations = %v/%v, want 10800/5400", days[0].TotalSeconds, days[0].AvgSeconds)
 	}
-	if days[1].Date != "2026-01-11" || days[1].Sessions != 1 {
-		t.Fatalf("day2 = %+v", days[1])
+	if days[1].Date != "2026-01-11" || days[1].Sessions != 2 {
+		t.Fatalf("day2 = %+v, want the open session plus the local-night shift", days[1])
 	}
-	if days[1].TotalSeconds != 1800 {
-		t.Fatalf("open session counted %v, want 1800 (so far)", days[1].TotalSeconds)
+	if days[1].TotalSeconds != 1800+3600 {
+		t.Fatalf("day2 counted %v, want 5400 (night shift 1h + open session so far)", days[1].TotalSeconds)
 	}
 }
 

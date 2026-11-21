@@ -313,10 +313,10 @@ export const id: Shape<typeof en> = {
   "reports": {
     "usage": {
       "title": "Pemakaian custody (live)",
-      "hint": "Sesi shift nyata dari server, diagregasi per hari UTC. Sesi terbuka dihitung sampai sekarang. Tanggal inklusif.",
+      "hint": "Sesi shift nyata dari server, diagregasi per hari kalender {{zone}} (zona waktu site; UTC bila site memakai zona berbeda). Sesi terbuka dihitung sampai sekarang. Tanggal inklusif.",
       "from": "Dari",
       "to": "Sampai",
-      "day": "Hari (UTC)",
+      "day": "Hari ({{zone}})",
       "sessions": "Sesi",
       "total": "Total dipegang",
       "avg": "Rata-rata",

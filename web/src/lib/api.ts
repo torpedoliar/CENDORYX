@@ -739,6 +739,8 @@ export type ApiUsageDay = {
 export type ApiUsageReport = {
   from: string
   to: string
+  /** The clock the days are counted in: the sites' zone, or UTC for a mixed-zone tenant. */
+  time_zone?: string
   days: ApiUsageDay[]
 }
 

@@ -310,10 +310,10 @@ export const en = {
   "reports": {
     "usage": {
       "title": "Custody usage (live)",
-      "hint": "Real shift sessions from the server, aggregated per UTC day. Open sessions count up to now. Dates are inclusive.",
+      "hint": "Real shift sessions from the server, aggregated per calendar day in {{zone}} (the sites' time zone; UTC when sites use different zones). Open sessions count up to now. Dates are inclusive.",
       "from": "From",
       "to": "To",
-      "day": "Day (UTC)",
+      "day": "Day ({{zone}})",
       "sessions": "Sessions",
       "total": "Total held",
       "avg": "Average",

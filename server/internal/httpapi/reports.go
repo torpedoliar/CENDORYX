@@ -34,9 +34,12 @@ type usageDayDTO struct {
 }
 
 type usageReportResponse struct {
-	From string        `json:"from"`
-	To   string        `json:"to"`
-	Days []usageDayDTO `json:"days"`
+	From string `json:"from"`
+	To   string `json:"to"`
+	// TimeZone is the clock the days are counted in (the sites' zone, or UTC for a
+	// mixed-zone tenant), so the dashboard can label the series honestly.
+	TimeZone string        `json:"time_zone,omitempty"`
+	Days     []usageDayDTO `json:"days"`
 }
 
 // handleCustodyUsage answers one [from, to] daily aggregate. Dates are plain YYYY-MM-DD
@@ -82,6 +85,11 @@ func handleCustodyUsage(w http.ResponseWriter, r *http.Request, opts Options, te
 	}
 	for _, d := range days {
 		out.Days = append(out.Days, usageDayDTO{Date: d.Date, Sessions: d.Sessions, TotalSeconds: d.TotalSeconds, AvgSeconds: d.AvgSeconds})
+	}
+	if zr, ok := opts.Devices.(store.UsageZoneReader); ok {
+		if zone, err := zr.UsageTimeZone(ctx, tenantID); err == nil {
+			out.TimeZone = zone
+		}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
