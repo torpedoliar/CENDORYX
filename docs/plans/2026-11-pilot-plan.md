@@ -242,19 +242,33 @@ flowchart LR
   - Compose Docker tetap ada sebagai varian opsional dengan nginx; belum dipindah ke binary ter-embed.
   - Pemeriksaan file kode setup di `e2e-setup.cjs` bisa dilewati (`CENDORYX_SETUP_CODE_COPY=1`) bila skrip hanya memegang salinan file dari server lain.
 
-### Task 7b: Paket Linux offline (PostgreSQL ikut di paket) — `[~]`
+### Task 7b: Paket Linux offline (PostgreSQL ikut di paket) — `[x]`
 - **Tujuan:** instalasi Linux tanpa internet (keputusan paket installer, opsi C).
 - **Arahan:** `deploy/build-release.ps1 -Offline` mengunduh saat build paket `.deb` PostgreSQL 16 beserta dependensinya untuk Ubuntu 22.04, 24.04 dan Debian 12 (dari repositori distro atau PGDG, dengan checksum tercatat) ke `debs/<distro>/` di dalam paket. `install.sh` memakai folder yang cocok dengan `/etc/os-release` lewat `apt-get install ./*.deb` tanpa jaringan, dan baru jatuh ke repositori online bila tidak ada yang cocok. Nama file paket menyebut variannya (`-offline` / `-online`). README menjelaskan bedanya dan soal update keamanan.
 - **Tes:** container Ubuntu 24.04 dengan systemd dan **jaringan diputus** (`--network none`) → instal offline sukses, wizard terbuka, `lifecycle.sh` tetap 28/28; varian online tetap lulus seperti Task 7; distro yang tidak cocok tanpa jaringan gagal dengan pesan jelas.
 - **Demo:** instal Linux tanpa internet sampai `/setup` terbuka.
 - **Progres (2026-11-22):**
-  - [ ] Tes: tambah skenario `--network none`, distro tidak cocok, serta cek checksum/install `ubuntu-22.04` dan `debian-12` di `deploy/linux/test/`.
-  - [ ] `deploy/build-release.ps1`: dukungan `-Offline`, cache `.deb` + `SHA256SUMS`, dan penamaan `-offline` / `-online`.
-  - [ ] `deploy/linux/install.sh`: pemasangan PostgreSQL offline dari `debs/<distro>/`, `wait_ready` tanpa `curl`, fallback pesan jelas.
-  - [ ] `deploy/linux/README.md`: dokumentasi varian `-offline`/`-online` dan update keamanan.
-  - [ ] Verifikasi: `run.ps1 -Variant offline` dan `run.ps1 -Variant online` lulus (`failures=0`).
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+  - [x] Tes: tambah skenario `--network none`, distro tidak cocok, serta cek checksum/install `ubuntu-22.04` dan `debian-12` di `deploy/linux/test/`.
+  - [x] `deploy/build-release.ps1`: dukungan `-Offline`, cache `.deb` + `SHA256SUMS`, dan penamaan `-offline` / `-online`.
+  - [x] `deploy/linux/install.sh`: pemasangan PostgreSQL offline dari `debs/<distro>/`, `wait_ready` tanpa `curl`, fallback pesan jelas.
+  - [x] `deploy/linux/README.md`: dokumentasi varian `-offline`/`-online` dan update keamanan.
+  - [x] Verifikasi: `run.ps1 -Variant offline` dan `run.ps1 -Variant online` lulus (`failures=0`).
+- **Bukti verifikasi (2026-11-22, commit `bf3e4d4`):**
+  - `pwsh -File deploy/linux/test/run.ps1 -Variant offline` → `release/linux-offline-result.txt`: **`SUMMARY: failures=0`**:
+    - Paket `cendoryx-0.2.0-pilot1-linux-amd64-offline` memuat `debs/{ubuntu-22.04,ubuntu-24.04,debian-12}` masing-masing dengan `SHA256SUMS` dan `postgresql-16_*.deb`.
+    - Container Ubuntu 24.04 systemd (`cdx-linux-offline`) dijalankan dengan `--network none` (interface hanya `lo`, `ufw` aktif, port 9555 sibuk).
+    - Instal interaktif: penolakan port sibuk/IP salah/port kembar lalu menerima 9080/9443 dan proxy `172.17.0.1`, log `installing PostgreSQL offline (ubuntu-24.04)`, exit 0; `/readyz` 200 dan listener TLS agent aktif.
+    - Wizard setup Chrome dari host (`web/dev/e2e-setup.cjs`) lewat bridge sementara Node → `socat` ke container `--network none`: **16/16** (`failures: 0`), `setup-code.txt` terhapus di server.
+    - `deploy/linux/test/lifecycle.sh` di container `--network none`: **38/38** (`failures: 0`) — upgrade ke `pilot2-offline`, rollback binary rusak, penolakan port sibuk, uninstall + reinstall ke port 9180, purge, restore backup, dan timer/job retensi.
+    - Distro tidak cocok tanpa jaringan (`ID=ubuntu`, `VERSION_ID=20.04` di container `--network none`): exit non-zero dengan pesan error yang menyebut `ubuntu-20.04`, bundel tersedia (`debian-12, ubuntu-22.04, ubuntu-24.04`), dan `online repository` tak terjangkau.
+    - Container `ubuntu:22.04` dan `debian:12` terpisah dengan `--network none`: `sha256sum -c SHA256SUMS` dan instalasi `.deb` `apt-get --no-download` lulus (`rc=0`, `psql (PostgreSQL) 16.16`).
+  - Regresi varian online: `pwsh -File deploy/linux/test/run.ps1 -Variant online` → `release/linux-lifecycle-result.txt`: **`SUMMARY: failures=0`** (instal interaktif `cendoryx-0.2.0-pilot1-linux-amd64-online`, Chrome `e2e-setup.cjs` 16/16, `lifecycle.sh` 38/38).
+  - Kebersihan: `docker ps -a` tanpa sisa container uji `cdx-linux*` / `cdx-offline-*`. Kode Go/Web/Android tidak diubah; TC22 tidak dijalankan.
+- **Catatan/penyimpangan:**
+  - Build dan uji dijalankan untuk arsitektur `amd64`; varian `arm64` offline belum dibangun/diuji di host ini.
+  - Uji systemd penuh + `lifecycle.sh` dijalankan di Ubuntu 24.04 (`--network none`); untuk `ubuntu-22.04` dan `debian-12` yang diverifikasi adalah `SHA256SUMS` dan instalasi paket `.deb` PostgreSQL 16 tanpa jaringan di container dasar masing-masing.
+  - Untuk `apt-get install --no-download` offline tanpa daftar repo di sistem bersih, `install.sh` mengarahkan `Dir::Cache::archives` ke `debs/<distro>/` serta `Dir::Etc::sourcelist`/`sourceparts` ke direktori kosong sementara (lalu membersihkan file `partial`/`lock`).
+  - Pengambilan paket `.deb` PostgreSQL 16 saat build (`-Offline`) untuk Ubuntu 22.04 dan Debian 12 memakai repo PGDG `http://apt.postgresql.org/pub/repos/apt` + kunci ASCII `pgdg.asc`, sedangkan Ubuntu 24.04 memakai repo bawaan distro.
 
 ### Task 8: Installer Windows Server (MSI) — `[x]`
 - **Tujuan:** padanan Windows dari Task 7.
