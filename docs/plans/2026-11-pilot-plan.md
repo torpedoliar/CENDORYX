@@ -306,11 +306,18 @@ flowchart LR
   - Rollback di Windows adalah rollback MSI (versi lama dipasang lagi); tidak ada rollback binary tersendiri seperti `*.old` di Linux.
   - Restart Manager MSI dimatikan (`MSIRESTARTMANAGERCONTROL=Disable`) karena mematikan postgres di tengah pembuatan backend dan meninggalkan proses suspended yang memegang shared memory.
   - Custom action port memakai WiX DTF 4.0.5 dari NuGet (hash SHA-256 di-pin di `build-ca.ps1`), dikompilasi dengan `csc` .NET Framework 4 bawaan Windows.
-### Task 9: Backup terjadwal, restore, halaman Kesehatan — `[ ]`
+### Task 9: Backup terjadwal, restore, halaman Kesehatan — `[~]`
 - **Tujuan:** ketahanan operasional tanpa script.
 - **Arahan:** pengaturan backup di UI (jam, tujuan folder lokal atau UNC/SMB/NFS, retensi); isi: `pg_dump` + data dir (CA, APK) + bootstrap terenkripsi; "Backup sekarang", riwayat, alert bila gagal; restore lewat mode restore installer; halaman Kesehatan: DB, disk, masa berlaku CA/leaf, antrean notifikasi, perangkat offline, versi agent.
 - **Tes:** backup → restore di server bersih, perangkat tetap tersambung (CA sama); backup gagal memicu alert.
 - **Demo:** latihan restore; TC22 tersambung lagi.
+- **Progres (2026-11-23):**
+  - [ ] Migrasi `0045_backup_history.sql`, `app-role.sql`, dan store `backup_run` + metrik kesehatan + alert gagal.
+  - [ ] Pengaturan `backup.*` di `internal/settings` & `internal/config`.
+  - [ ] Engine `internal/backup` (bootstrap terenkripsi Argon2id + secretbox, `DiskUsage`, `Runner`, scheduler) + `cmd/admin decrypt-bootstrap` + dukungan restore di `install.sh` & `setup.ps1`.
+  - [ ] HTTP API (`/v1/instance/backups`, `/v1/instance/backups/run`, `/v1/instance/health`) & wiring di `cmd/cendoryx`.
+  - [ ] Web UI (tab Backup di Pengaturan Instance, halaman `/health` di menu Sistem, i18n en/id).
+  - [ ] Verifikasi: Go `go vet`/`go test`, web checks + mockup, live e2e + latihan restore ke DB/data dir bersih (serta cek TC22 bila tersambung).
 - **Bukti verifikasi:** —
 - **Catatan/penyimpangan:** —
 
