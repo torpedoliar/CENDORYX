@@ -246,15 +246,13 @@ flowchart LR
 - **Arahan:** MSI WiX v4 berisi binary PostgreSQL (initdb + service), service Cendoryx, bootstrap di `%ProgramData%\Cendoryx` dengan ACL hanya untuk akun service; aturan Windows Firewall 8443 dari IP proxy; upgrade dengan backup otomatis; mode restore; verifikasi di Windows Server 2019/2022 (VM atau Windows Sandbox; catat yang diuji).
 - **Tes:** instal, upgrade, uninstall; service bertahan setelah reboot.
 - **Demo:** MSI di Windows Server bersih → wizard.
-- **Progres (2026-11-22, belum di-commit, belum diuji; serah terima: `docs/plans/handoff-2026-11-22.md`):**
-  - [x] Server bisa berjalan sebagai Windows Service: `main()` memilih `runAsService()` atau `run(ctx)` (`server/cmd/cendoryx/main.go`, `service_windows.go`, `service_other.go`); log service ke `%ProgramData%\Cendoryx\logs\cendoryx.log`. `go vet` lulus untuk windows dan linux. `golang.org/x/sys` jadi dependensi langsung (`go.mod`).
-  - [x] `deploy/windows/setup.ps1` ditulis (Windows PowerShell 5.1; mode install, upgrade, preupgrade, uninstall [-Purge], restore, backup, start): cluster PostgreSQL privat di `%ProgramData%\Cendoryx\pgdata` (port 54329, service `CendoryxPostgreSQL`), migrasi dengan pencatatan yang sama seperti `deploy/migrate.sh`, file bootstrap, service `Cendoryx` sebagai `NT SERVICE\Cendoryx`, ACL icacls, aturan firewall (IP proxy, atau LocalSubnet bila kosong), task retensi harian (`retention.ps1`), backup zip, kode setup dicatat di `logs\setup.log`.
-  - [x] `deploy/windows/cendoryx-server.wxs` (WiX v4, custom action deferred sebagai SYSTEM: preupgrade, install, uninstall/purge; properti PROXYIP, DASHBOARDPORT, AGENTPORT, PURGE) dan `deploy/build-windows-release.ps1` (binary windows/amd64 dengan dashboard ter-embed, PostgreSQL 16.8 dipangkas ke bin/lib/share + runtime MSVC app-local).
-  - [x] MSI pernah ter-build: `release/cendoryx-server-0.2.0-x64.msi` (35 MB).
-  - [ ] `setup.ps1` diubah setelah build itu (`InitCluster`, guard dot-source): cek parse dan build ulang MSI. Guard merujuk `deploy/windows/test/check-unelevated.ps1` yang belum ada: buat atau hapus rujukannya.
-  - [ ] Belum diuji sama sekali: shell tidak elevated dan Windows Sandbox tidak terpasang. Butuh uji sebagai administrator, atau container Windows Server Core (menghentikan container Postgres Linux dev, minta izin pengguna dulu).
-  - [ ] Uji yang harus dilakukan: instal bersih → kode setup di log → wizard (`web/dev/e2e-setup.cjs` dengan `CENDORYX_SETUP_CODE_COPY=1`); upgrade dengan backup; uninstall menyimpan data; restore; service bertahan setelah reboot.
-  - [ ] Belum ada rollback binary otomatis bila versi baru tidak siap (Linux sudah punya). Tambahkan di sini atau catat sebagai bagian Task 16.
+- **Progres (2026-11-22, belum di-commit, menunggu uji elevated):**
+  - [x] Server bisa berjalan sebagai Windows Service: `main()` memilih `runAsService()` atau `run(ctx)` (`server/cmd/cendoryx/main.go`, `service_windows.go`, `service_other.go`); log service ke `%ProgramData%\Cendoryx\logs\cendoryx.log`. `go vet ./...` dan `go test -count=1 ./...` lulus (17 paket, dengan Postgres tes). `golang.org/x/sys` jadi dependensi langsung (`go.mod`).
+  - [x] `deploy/windows/setup.ps1` diperbaiki & lolos `Parser::ParseFile` (0 error): rujukan `check-unelevated.ps1` dihapus, `WaitReady` baca port dari `cendoryx.conf`, `StartAll` tunggu `WaitPostgres`, `DoPreUpgrade` hentikan `CendoryxPostgreSQL` sebelum upgrade, `DoBackup` aman bila `data` kosong.
+  - [x] `deploy/windows/cendoryx-server.wxs` ditambah rollback `RunRollbackStart` (`Execute="rollback"`, `setup.ps1 -Mode start`) sebelum `RunPreUpgrade` (`Before="RemoveExistingProducts"`).
+  - [x] Skrip uji elevated disiapkan: `deploy/windows/test/lifecycle.ps1` dan `deploy/windows/test/build-broken-msi.ps1` (lolos parse 0 error).
+  - [x] Build 3 MSI selesai: `release/cendoryx-server-0.2.0-x64.msi` (35 MB), `release/cendoryx-server-0.2.1-x64.msi` (35 MB), `release/cendoryx-server-0.2.2-broken-x64.msi` (31 MB).
+  - [ ] Uji elevated: instal bersih → kode setup di log → wizard (`web/dev/e2e-setup.cjs` dengan `CENDORYX_SETUP_CODE_COPY=1`); upgrade dengan backup; rollback upgrade rusak; uninstall menyimpan data; purge + restore; retensi; service bertahan setelah reboot.
 - **Bukti verifikasi:** —
 - **Catatan/penyimpangan:** —
 
