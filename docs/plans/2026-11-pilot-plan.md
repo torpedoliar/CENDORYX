@@ -242,11 +242,17 @@ flowchart LR
   - Compose Docker tetap ada sebagai varian opsional dengan nginx; belum dipindah ke binary ter-embed.
   - Pemeriksaan file kode setup di `e2e-setup.cjs` bisa dilewati (`CENDORYX_SETUP_CODE_COPY=1`) bila skrip hanya memegang salinan file dari server lain.
 
-### Task 7b: Paket Linux offline (PostgreSQL ikut di paket) — `[ ]`
+### Task 7b: Paket Linux offline (PostgreSQL ikut di paket) — `[~]`
 - **Tujuan:** instalasi Linux tanpa internet (keputusan paket installer, opsi C).
 - **Arahan:** `deploy/build-release.ps1 -Offline` mengunduh saat build paket `.deb` PostgreSQL 16 beserta dependensinya untuk Ubuntu 22.04, 24.04 dan Debian 12 (dari repositori distro atau PGDG, dengan checksum tercatat) ke `debs/<distro>/` di dalam paket. `install.sh` memakai folder yang cocok dengan `/etc/os-release` lewat `apt-get install ./*.deb` tanpa jaringan, dan baru jatuh ke repositori online bila tidak ada yang cocok. Nama file paket menyebut variannya (`-offline` / `-online`). README menjelaskan bedanya dan soal update keamanan.
 - **Tes:** container Ubuntu 24.04 dengan systemd dan **jaringan diputus** (`--network none`) → instal offline sukses, wizard terbuka, `lifecycle.sh` tetap 28/28; varian online tetap lulus seperti Task 7; distro yang tidak cocok tanpa jaringan gagal dengan pesan jelas.
 - **Demo:** instal Linux tanpa internet sampai `/setup` terbuka.
+- **Progres (2026-11-22):**
+  - [ ] Tes: tambah skenario `--network none`, distro tidak cocok, serta cek checksum/install `ubuntu-22.04` dan `debian-12` di `deploy/linux/test/`.
+  - [ ] `deploy/build-release.ps1`: dukungan `-Offline`, cache `.deb` + `SHA256SUMS`, dan penamaan `-offline` / `-online`.
+  - [ ] `deploy/linux/install.sh`: pemasangan PostgreSQL offline dari `debs/<distro>/`, `wait_ready` tanpa `curl`, fallback pesan jelas.
+  - [ ] `deploy/linux/README.md`: dokumentasi varian `-offline`/`-online` dan update keamanan.
+  - [ ] Verifikasi: `run.ps1 -Variant offline` dan `run.ps1 -Variant online` lulus (`failures=0`).
 - **Bukti verifikasi:** —
 - **Catatan/penyimpangan:** —
 
