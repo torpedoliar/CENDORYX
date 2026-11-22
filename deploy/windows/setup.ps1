@@ -119,6 +119,24 @@ public static class CdxProc {
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr p, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool LookupPrivilegeValue(string sys, string name, out long luid);
+    [StructLayout(LayoutKind.Sequential, Pack = 4)] struct TOKEN_PRIVILEGES { public int Count; public long Luid; public int Attr; }
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TOKEN_PRIVILEGES p, int len, IntPtr prev, IntPtr retLen);
+    // PostgreSQL runs as NetworkService, whose processes grant Administrators neither query
+    // nor terminate rights. SYSTEM (the MSI) has them; an administrator running setup.ps1 by
+    // hand needs SeDebugPrivilege enabled. Returns 0, or the Win32 error (1300 = not held).
+    public static int EnableDebug() {
+        IntPtr tok;
+        if (!OpenProcessToken(GetCurrentProcess(), 0x28, out tok)) return Marshal.GetLastWin32Error();
+        try {
+            var tp = new TOKEN_PRIVILEGES { Count = 1, Attr = 2 };
+            if (!LookupPrivilegeValue(null, "SeDebugPrivilege", out tp.Luid)) return Marshal.GetLastWin32Error();
+            AdjustTokenPrivileges(tok, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
+            return Marshal.GetLastWin32Error();
+        } finally { CloseHandle(tok); }
+    }
     public static string ImagePath(int pid) {
         IntPtr h = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
         if (h == IntPtr.Zero) return null;
@@ -127,6 +145,7 @@ public static class CdxProc {
     }
 }
 '@
+        [void][CdxProc]::EnableDebug()
     }
     return [CdxProc]::ImagePath($processId)
 }
@@ -163,7 +182,10 @@ function StopStrayPostgres {
         $kill = @(if ($i -ge 10) { $left } else { $left | Where-Object { $_.Orphan } })
         if ($kill.Count -gt 0) {
             Log "stopping $($kill.Count) leftover postgres processes ($(($kill | ForEach-Object { $_.Id }) -join ', '))"
-            $kill | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
+            foreach ($k in $kill) {
+                try { Stop-Process -Id $k.Id -Force -ErrorAction Stop }
+                catch { Log "cannot stop postgres.exe $($k.Id): $($_.Exception.Message)" }
+            }
         }
         Start-Sleep -Seconds 1
     }

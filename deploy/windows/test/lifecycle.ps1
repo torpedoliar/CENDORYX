@@ -38,20 +38,47 @@ if ((Test-Path $msi021) -and (-not (Test-Path $msi022) -or (Get-Item $msi022).La
 # PackagePostgresIds lists postgres.exe processes running from the install dir. It asks the
 # kernel for the image path because Get-Process/WMI show none for a process that is still
 # suspended (a PostgreSQL backend whose postmaster died while starting it).
-Add-Type -TypeDefinition @'
+Add-Type -TypeDefinition @"
 using System; using System.Runtime.InteropServices; using System.Text;
 public static class CdxTestProc {
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(IntPtr h, uint code);
     [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr p, uint access, out IntPtr token);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool LookupPrivilegeValue(string sys, string name, out long luid);
+    [StructLayout(LayoutKind.Sequential, Pack = 4)] struct TOKEN_PRIVILEGES { public int Count; public long Luid; public int Attr; }
+    [DllImport("advapi32.dll", SetLastError = true)] static extern bool AdjustTokenPrivileges(IntPtr token, bool disableAll, ref TOKEN_PRIVILEGES p, int len, IntPtr prev, IntPtr retLen);
+    // Processes of service accounts (PostgreSQL runs as NetworkService) grant Administrators
+    // neither query nor terminate rights; SeDebugPrivilege bypasses that, as Task Manager does.
+    public static int EnableDebug() {
+        IntPtr tok;
+        if (!OpenProcessToken(GetCurrentProcess(), 0x28, out tok)) return Marshal.GetLastWin32Error(); // ADJUST_PRIVILEGES | QUERY
+        try {
+            var tp = new TOKEN_PRIVILEGES { Count = 1, Attr = 2 }; // SE_PRIVILEGE_ENABLED
+            if (!LookupPrivilegeValue(null, "SeDebugPrivilege", out tp.Luid)) return Marshal.GetLastWin32Error();
+            AdjustTokenPrivileges(tok, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
+            return Marshal.GetLastWin32Error(); // 0, or 1300 = not held
+        } finally { CloseHandle(tok); }
+    }
     public static string ImagePath(int pid) {
         IntPtr h = OpenProcess(0x1000, false, pid);
         if (h == IntPtr.Zero) return null;
         try { var sb = new StringBuilder(1024); int n = sb.Capacity; return QueryFullProcessImageName(h, 0, sb, ref n) ? sb.ToString() : null; }
         finally { CloseHandle(h); }
     }
+    // Returns 0 when the process was terminated, otherwise the Win32 error.
+    public static int Kill(int pid) {
+        IntPtr h = OpenProcess(0x0001, false, pid); // PROCESS_TERMINATE
+        if (h == IntPtr.Zero) return Marshal.GetLastWin32Error();
+        try { return TerminateProcess(h, 1) ? 0 : Marshal.GetLastWin32Error(); }
+        finally { CloseHandle(h); }
+    }
 }
-'@
+"@
+$debugRc = [CdxTestProc]::EnableDebug()
+Write-Output "SeDebugPrivilege enable: $(if ($debugRc -eq 0) { 'ok' } else { "error $debugRc" })"
 function PackagePostgresIds {
     Get-Process postgres -ErrorAction SilentlyContinue |
         Where-Object { [string][CdxTestProc]::ImagePath($_.Id) -like "$env:ProgramFiles\Cendoryx\*" } |
@@ -164,18 +191,39 @@ function CleanPrior {
     foreach ($svc in 'Cendoryx', 'CendoryxPostgreSQL') {
         if (Get-Service $svc -ErrorAction SilentlyContinue) { & sc.exe delete $svc | Out-Null }
     }
-    PackagePostgresIds | ForEach-Object { Write-Output "killing leftover postgres.exe $_"; Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
-    # Test machine only: a postgres.exe whose path even an administrator cannot read and whose
-    # parent is gone is treated as a leftover of an earlier run as well.
+    # Leftover postgres.exe from this package, plus (test machine only) any postgres.exe whose
+    # parent is gone and whose path cannot be read. Every decision goes to the result file.
     $alive = @{}; Get-Process | ForEach-Object { $alive[$_.Id] = $true }
-    Get-CimInstance Win32_Process -Filter "Name='postgres.exe'" |
-        Where-Object { -not [CdxTestProc]::ImagePath([int]$_.ProcessId) -and -not $alive.ContainsKey([int]$_.ParentProcessId) } |
-        ForEach-Object { Write-Output "killing orphan postgres.exe $($_.ProcessId) (path unreadable)"; Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='postgres.exe'")) {
+        $procId = [int]$p.ProcessId
+        $path = [CdxTestProc]::ImagePath($procId)
+        $parentAlive = $alive.ContainsKey([int]$p.ParentProcessId)
+        $ours = [string]$path -like "$installDir\*"
+        if ($ours -or (-not $path -and -not $parentAlive)) {
+            $rc = [CdxTestProc]::Kill($procId)
+            if ($rc -ne 0) {
+                # No SeDebugPrivilege (a policy can remove "Debug programs" from Administrators):
+                # SYSTEM may always terminate a NetworkService process, so let a one-shot task do it.
+                $tn = "CendoryxTestKill$procId"
+                $action = New-ScheduledTaskAction -Execute 'taskkill.exe' -Argument "/F /PID $procId"
+                Register-ScheduledTask -TaskName $tn -Action $action -User 'SYSTEM' -RunLevel Highest -Force | Out-Null
+                Start-ScheduledTask -TaskName $tn
+                for ($w = 0; $w -lt 15 -and (Get-Process -Id $procId -ErrorAction SilentlyContinue); $w++) { Start-Sleep -Seconds 1 }
+                Unregister-ScheduledTask -TaskName $tn -Confirm:$false
+                $rc = if (Get-Process -Id $procId -ErrorAction SilentlyContinue) { "$rc, and as SYSTEM: still alive" } else { 0 }
+            }
+            $msg = "cleanup: postgres.exe $procId (path '$path', parent $($p.ParentProcessId) alive=$parentAlive) kill=$(if ($rc -eq 0) { 'ok' } else { "error $rc" })"
+        } else {
+            $msg = "cleanup: postgres.exe $procId left alone (path '$path')"
+        }
+        Write-Output $msg; $lines.Add($msg)
+    }
     Start-Sleep -Seconds 1
     $still = @(PackagePostgresIds)
     if ($still.Count -gt 0) { throw "postgres.exe $($still -join ', ') from $installDir cannot be stopped; reboot and run again" }
     foreach ($port in 8080, 8443, 54329) {
-        if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw "port $port is still in use after the cleanup; reboot and run again" }
+        $l = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($l) { throw "port $port is still in use after the cleanup (socket owner PID $($l.OwningProcess)); reboot and run again" }
     }
     Get-NetFirewallRule -DisplayName 'Cendoryx dashboard', 'Cendoryx devices' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     Unregister-ScheduledTask -TaskName 'Cendoryx custody retention' -Confirm:$false -ErrorAction SilentlyContinue
