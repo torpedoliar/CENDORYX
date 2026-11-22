@@ -207,7 +207,7 @@ function ScBinPath {
 
 # Sc runs sc.exe with a command line passed verbatim. PowerShell's own argument passing
 # mangles the embedded quotes of binPath= (sc.exe then prints its usage, exit 1639).
-function Sc([string]$commandLine) {
+function Invoke-ScExe([string]$commandLine) {
     $out = Join-Path $env:TEMP ('cdx-sc-' + [guid]::NewGuid().ToString('N') + '.txt')
     $p = Start-Process -FilePath (Join-Path $env:windir 'System32\sc.exe') -ArgumentList $commandLine -NoNewWindow -Wait -PassThru -RedirectStandardOutput $out
     $text = (Get-Content -Raw $out -ErrorAction SilentlyContinue)
@@ -219,11 +219,11 @@ function EnsureService {
     $bin = ScBinPath
     if (-not (Get-Service $Service -ErrorAction SilentlyContinue)) {
         Log 'registering the Cendoryx service'
-        Sc ('create {0} binPath= {1} start= delayed-auto obj= "{2}" depend= {3} DisplayName= "Cendoryx MDM server"' -f $Service, $bin, $ServiceAccount, $PgService)
-        Sc ('description {0} "Cendoryx device management server (dashboard and device API)."' -f $Service)
-        Sc ('failure {0} reset= 86400 actions= restart/5000/restart/10000/restart/30000' -f $Service)
+        Invoke-ScExe ('create {0} binPath= {1} start= delayed-auto obj= "{2}" depend= {3} DisplayName= "Cendoryx MDM server"' -f $Service, $bin, $ServiceAccount, $PgService)
+        Invoke-ScExe ('description {0} "Cendoryx device management server (dashboard and device API)."' -f $Service)
+        Invoke-ScExe ('failure {0} reset= 86400 actions= restart/5000/restart/10000/restart/30000' -f $Service)
     } else {
-        Sc ('config {0} binPath= {1}' -f $Service, $bin)
+        Invoke-ScExe ('config {0} binPath= {1}' -f $Service, $bin)
     }
     $path = (Get-CimInstance Win32_Service -Filter "Name='$Service'").PathName
     Log "service command line: $path"
