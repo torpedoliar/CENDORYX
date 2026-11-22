@@ -70,6 +70,12 @@ $gen = Join-Path $release 'cendoryx-server-broken-files.wxs'
 [IO.File]::WriteAllText($gen, $comps.Replace('<Fragment>', '<Fragment>' + ($dirs -join "`n")))
 
 $msi = Join-Path $release "cendoryx-server-$BrokenVersion-broken-x64.msi"
+# wix reports a locked output file as "1631 The Windows Installer service failed to start";
+# say what is really wrong instead.
+if (Test-Path $msi) {
+    try { [IO.File]::Open($msi, 'Open', 'ReadWrite', 'None').Dispose() }
+    catch { throw "$msi is open in another process (an MSI viewer, an msiexec, or a shell holding a WindowsInstaller COM object); close it and build again" }
+}
 wix build -arch x64 -ext WixToolset.Util.wixext -d "Version=$BrokenVersion" -d "Stage=$stage" `
     (Join-Path $repo 'deploy/windows/cendoryx-server.wxs') $gen -o $msi
 if ($LASTEXITCODE -ne 0) { throw 'wix build broken MSI failed' }

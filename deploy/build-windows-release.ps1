@@ -84,6 +84,12 @@ Write-Output "generated $script:n file/dir entries"
 
 $msi = Join-Path $out "cendoryx-server-$Version-x64.msi"
 wix extension add -g WixToolset.Util.wixext/4.0.5 | Out-Null
+# wix reports a locked output file as "1631 The Windows Installer service failed to start";
+# say what is really wrong instead.
+if (Test-Path $msi) {
+    try { [IO.File]::Open($msi, 'Open', 'ReadWrite', 'None').Dispose() }
+    catch { throw "$msi is open in another process (an MSI viewer, an msiexec, or a shell holding a WindowsInstaller COM object); close it and build again" }
+}
 wix build -arch x64 -ext WixToolset.Util.wixext -d "Version=$msiVersion" -d "Stage=$stage" `
     (Join-Path $PSScriptRoot 'windows/cendoryx-server.wxs') $gen -o $msi
 if ($LASTEXITCODE -ne 0) { throw 'wix build failed' }
