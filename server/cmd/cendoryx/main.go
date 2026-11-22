@@ -46,11 +46,24 @@ func loadCertPool(path string) (*x509.CertPool, error) {
 	return pool, nil
 }
 
+var configPath = flag.String("config", "", "bootstrap file (default: CENDORYX_CONFIG, then "+config.DefaultBootstrapPath()+" when it exists)")
+
 func main() {
+	flag.Parse()
+	// Under the Windows service manager (Task 8) the service handler supplies the context
+	// and cancels it on Stop; everywhere else SIGINT/SIGTERM do.
+	if runAsService() {
+		return
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	run(ctx)
+}
+
+// run is the whole server: configuration, database, listeners, until ctx ends.
+func run(ctx context.Context) {
 	// The installers write a bootstrap file (Task 5); dev and CI keep using the environment,
 	// which always wins over the file.
-	configPath := flag.String("config", "", "bootstrap file (default: CENDORYX_CONFIG, then "+config.DefaultBootstrapPath()+" when it exists)")
-	flag.Parse()
 	cfg, usedFile, err := config.LoadBootstrap(*configPath)
 	if err != nil {
 		slog.Error("invalid configuration", "error", err)
@@ -60,12 +73,9 @@ func main() {
 		slog.Info("bootstrap file loaded", "path", usedFile)
 	}
 
-	// The process-lifetime context: cancelled on SIGINT/SIGTERM. Everything that must
-	// outlive startup (the API server, the phone-home loop) hangs off this one; the
-	// short DB-open context below is a separate variable so it can never shadow it.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
+	// ctx is the process lifetime. Everything that must outlive startup (the API server,
+	// the phone-home loop) hangs off it; the short DB-open context below is a separate
+	// variable so it can never shadow it.
 	opts := httpapi.Options{
 		SessionTTL: cfg.SessionTTL,
 		LoginPolicy: auth.LoginPolicy{

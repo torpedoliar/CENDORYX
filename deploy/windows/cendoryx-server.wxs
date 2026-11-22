@@ -1,0 +1,90 @@
+<!-- Cendoryx server for Windows Server — per-machine MSI (pilot plan Task 8).
+     The MSI lays the files down under Program Files\Cendoryx (server, admin CLI, a private
+     PostgreSQL 16, migrations) and runs setup.ps1 as SYSTEM: it initialises the database
+     cluster in ProgramData\Cendoryx, registers the CendoryxPostgreSQL and Cendoryx services,
+     applies the migrations, writes the bootstrap file and firewall rules, and logs the
+     one-time setup code to ProgramData\Cendoryx\logs\setup.log.
+
+       msiexec /i cendoryx-server.msi PROXYIP=10.0.0.2 /qn /l*v install.log
+       msiexec /x cendoryx-server.msi /qn            (keeps the data; PURGE=1 removes it)
+
+     A newer MSI over an older one backs up first (setup.ps1 -Mode preupgrade), replaces the
+     files, migrates and starts again. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Cendoryx Server"
+    Manufacturer="Cendoryx"
+    Version="$(var.Version)"
+    UpgradeCode="3F1C2B8E-6A0D-4C55-9E21-7B4D0F6A9C13"
+    Language="1033"
+    Scope="perMachine">
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of Cendoryx Server is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Property Id="PROXYIP" Secure="yes" />
+    <Property Id="DASHBOARDPORT" Value="8080" Secure="yes" />
+    <Property Id="AGENTPORT" Value="8443" Secure="yes" />
+    <Property Id="PURGE" Secure="yes" />
+    <Property Id="POWERSHELLEXE" Value="powershell.exe" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Cendoryx" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="Cendoryx Server" Level="1">
+      <ComponentGroupRef Id="ServerFiles" />
+      <ComponentGroupRef Id="GeneratedFiles" />
+    </Feature>
+
+    <!-- Deferred, as SYSTEM. setup.ps1 logs to ProgramData\Cendoryx\logs\setup.log. -->
+    <SetProperty Id="RunSetup" Sequence="execute" Before="RunSetup"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup.ps1&quot; -Mode install -ProxyIp &quot;[PROXYIP]&quot; -DashboardPort [DASHBOARDPORT] -AgentPort [AGENTPORT]" />
+    <CustomAction Id="RunSetup" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
+
+    <SetProperty Id="RunPreUpgrade" Sequence="execute" Before="RunPreUpgrade"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup.ps1&quot; -Mode preupgrade" />
+    <CustomAction Id="RunPreUpgrade" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <SetProperty Id="RunRollbackStart" Sequence="execute" Before="RunRollbackStart"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup.ps1&quot; -Mode start" />
+    <CustomAction Id="RunRollbackStart" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
+
+    <SetProperty Id="RunUninstall" Sequence="execute" Before="RunUninstall"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup.ps1&quot; -Mode uninstall" />
+    <SetProperty Id="RunUninstallPurge" Sequence="execute" Before="RunUninstallPurge"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup.ps1&quot; -Mode uninstall -Purge" />
+    <CustomAction Id="RunUninstall" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="RunUninstallPurge" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <InstallExecuteSequence>
+      <!-- Before the old product's files go: back up and stop both services. -->
+      <Custom Action="RunRollbackStart" Before="RunPreUpgrade" Condition="WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="RunPreUpgrade" Before="RemoveExistingProducts" Condition="WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="RunSetup" Before="InstallFinalize" Condition="NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="RunUninstall" Before="RemoveFiles" Condition="(REMOVE~=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE AND NOT PURGE" />
+      <Custom Action="RunUninstallPurge" Before="RemoveFiles" Condition="(REMOVE~=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE AND PURGE" />
+    </InstallExecuteSequence>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="ServerFiles" Directory="INSTALLFOLDER">
+      <Component Id="ServerExe" Guid="{5B7E1D2C-3F44-4A1B-9C77-2E8D6F0B1A35}">
+        <File Id="ServerExeFile" Source="$(var.Stage)\cendoryx.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="AdminExe" Guid="{8C2F4E61-7B9A-4D03-A5E8-1F6C3B2D9E40}">
+        <File Id="AdminExeFile" Source="$(var.Stage)\cendoryx-admin.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="SetupScript" Guid="{1E9A7C35-6D2B-4F88-B041-9A3E5C7D2F16}">
+        <File Id="SetupScriptFile" Source="$(var.Stage)\setup.ps1" KeyPath="yes" />
+      </Component>
+      <Component Id="RetentionScript" Guid="{4D6B8A20-1C3E-4E75-8F92-6B0A7D5C3E81}">
+        <File Id="RetentionScriptFile" Source="$(var.Stage)\retention.ps1" KeyPath="yes" />
+      </Component>
+      <Component Id="AppRoleSql" Guid="{9F3C5E17-2A8D-4B60-A1D4-7E2B9C0F5A63}">
+        <File Id="AppRoleSqlFile" Source="$(var.Stage)\app-role.sql" KeyPath="yes" />
+      </Component>
+      <Component Id="VersionFile" Guid="{2B4D6F81-9E0A-4C35-B7A2-5D1E8F3C6B90}">
+        <File Id="VersionFileFile" Source="$(var.Stage)\VERSION" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

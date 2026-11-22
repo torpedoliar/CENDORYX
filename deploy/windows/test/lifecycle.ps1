@@ -1,0 +1,227 @@
+# Elevated Windows Server MSI lifecycle test for pilot plan Task 8.
+# Run from an elevated PowerShell prompt:
+#   pwsh -File "E:\Vibe\Mobile Device Management\deploy\windows\test\lifecycle.ps1"
+$ErrorActionPreference = 'Stop'
+
+$id = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = New-Object Security.Principal.WindowsPrincipal($id)
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Error 'Must be run as Administrator (elevated PowerShell).'
+    exit 1
+}
+
+$repo = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
+$release = Join-Path $repo 'release'
+$msi020 = Join-Path $release 'cendoryx-server-0.2.0-x64.msi'
+$msi021 = Join-Path $release 'cendoryx-server-0.2.1-x64.msi'
+$msi022 = Join-Path $release 'cendoryx-server-0.2.2-broken-x64.msi'
+foreach ($m in $msi020, $msi021, $msi022) {
+    if (-not (Test-Path $m)) { throw "Missing MSI: $m" }
+}
+
+$installDir = Join-Path $env:ProgramFiles 'Cendoryx'
+$programData = Join-Path $env:ProgramData 'Cendoryx'
+$resultFile = Join-Path $release 'windows-lifecycle-result.txt'
+$lines = New-Object System.Collections.Generic.List[string]
+$script:failures = 0
+
+function Check([string]$label, $actual, $expected) {
+    $ok = ([string]$actual -eq [string]$expected)
+    $msg = if ($ok) { "ok   $label = $actual" } else { "FAIL $label = $actual (want $expected)" }
+    if (-not $ok) { $script:failures++ }
+    Write-Output $msg
+    $lines.Add($msg)
+}
+
+function CheckTrue([string]$label, [bool]$cond, [string]$detail = '') {
+    $msg = if ($cond) { "ok   $label" + $(if ($detail) { " ($detail)" } else { '' }) } else { "FAIL $label" + $(if ($detail) { " ($detail)" } else { '' }) }
+    if (-not $cond) { $script:failures++ }
+    Write-Output $msg
+    $lines.Add($msg)
+}
+
+function RunMsi([string[]]$msiArgs) {
+    $quoted = $msiArgs | ForEach-Object { if ($_ -match '\s') { '"{0}"' -f $_ } else { $_ } }
+    $p = Start-Process -FilePath 'msiexec.exe' -ArgumentList ($quoted -join ' ') -Wait -PassThru -NoNewWindow
+    return $p.ExitCode
+}
+
+function SvcStatus([string]$name) {
+    $s = Get-Service $name -ErrorAction SilentlyContinue
+    if ($null -eq $s) { return 'Missing' }
+    return [string]$s.Status
+}
+
+function DbScalar([string]$sql) {
+    $pw = (Get-Content -Raw (Join-Path $programData 'pgsuper.pw')).Trim()
+    $env:PGPASSWORD = $pw
+    try {
+        $psql = Join-Path $installDir 'pgsql\bin\psql.exe'
+        $out = & $psql -h 127.0.0.1 -p 54329 -U postgres -d cendoryx -tAc $sql 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "psql failed: $out" }
+        return ($out -join '').Trim()
+    } finally {
+        Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+    }
+}
+
+function HttpStatus([string]$url) {
+    try {
+        $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 $url
+        return [int]$r.StatusCode
+    } catch {
+        if ($_.Exception.Response) { return [int]$_.Exception.Response.StatusCode }
+        return 0
+    }
+}
+
+function CleanPrior {
+    # Ensure a clean starting slate if a previous run left Cendoryx installed.
+    foreach ($svc in 'Cendoryx', 'CendoryxPostgreSQL') {
+        if (Get-Service $svc -ErrorAction SilentlyContinue) {
+            Stop-Service $svc -Force -ErrorAction SilentlyContinue
+        }
+    }
+    if (Test-Path (Join-Path $installDir 'setup.ps1')) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installDir 'setup.ps1') -Mode uninstall -Purge | Out-Null
+    }
+    # Uninstall any existing MSI product matching UpgradeCode via msiexec /x
+    foreach ($m in $msi020, $msi021) {
+        RunMsi @('/x', $m, 'PURGE=1', '/qn') | Out-Null
+    }
+    if (Test-Path $programData) {
+        & takeown.exe /F $programData /A /R /D Y 2>$null | Out-Null
+        & icacls.exe $programData /reset /T /Q 2>$null | Out-Null
+        Remove-Item -Recurse -Force $programData
+    }
+    if (Test-Path $installDir) { Remove-Item -Recurse -Force $installDir -ErrorAction SilentlyContinue }
+}
+
+try {
+    $lines.Add("=== Cendoryx Windows MSI Lifecycle Test ($(Get-Date -Format 'o')) ===")
+    CleanPrior
+
+    # 1. Clean install 0.2.0
+    Write-Output '--- 1. Clean install 0.2.0 ---'
+    $rc = RunMsi @('/i', $msi020, 'PROXYIP=127.0.0.1', '/qn', '/l*v', (Join-Path $release 'msi-install.log'))
+    Check 'install 0.2.0 msiexec exit' $rc 0
+    Check 'service CendoryxPostgreSQL running' (SvcStatus 'CendoryxPostgreSQL') 'Running'
+    Check 'service Cendoryx running' (SvcStatus 'Cendoryx') 'Running'
+    Check 'VERSION file after install' (Get-Content -Raw (Join-Path $installDir 'VERSION')).Trim() '0.2.0'
+    Check 'GET /readyz status' (HttpStatus 'http://127.0.0.1:8080/readyz') 200
+    $indexHtml = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 'http://127.0.0.1:8080/').Content
+    CheckTrue 'GET / serves embedded dashboard HTML' ($indexHtml -match '<!doctype html>|<html')
+    Check 'GET /v1/devices before setup is 503' (HttpStatus 'http://127.0.0.1:8080/v1/devices') 503
+    $setupLog = Get-Content -Raw (Join-Path $programData 'logs\setup.log')
+    CheckTrue 'setup.log records SETUP CODE' ($setupLog -match 'SETUP CODE for the dashboard wizard:')
+    $fwDash = Get-NetFirewallRule -DisplayName 'Cendoryx dashboard' -ErrorAction SilentlyContinue | Get-NetFirewallAddressFilter
+    $fwDev = Get-NetFirewallRule -DisplayName 'Cendoryx devices' -ErrorAction SilentlyContinue | Get-NetFirewallAddressFilter
+    Check 'firewall dashboard remote address' $fwDash.RemoteAddress '127.0.0.1'
+    Check 'firewall devices remote address' $fwDev.RemoteAddress '127.0.0.1'
+    $schedTask = Get-ScheduledTask -TaskName 'Cendoryx custody retention' -ErrorAction SilentlyContinue
+    CheckTrue 'retention scheduled task exists' ($null -ne $schedTask)
+
+    # 2. First-run setup wizard E2E
+    Write-Output '--- 2. Setup wizard E2E ---'
+    $codeSrc = Join-Path $programData 'data\setup-code.txt'
+    CheckTrue 'setup-code.txt exists before wizard' (Test-Path $codeSrc)
+    $codeTmp = Join-Path $env:TEMP ('cdx-setup-code-' + [guid]::NewGuid().ToString('N') + '.txt')
+    Copy-Item $codeSrc $codeTmp -Force
+    Push-Location (Join-Path $repo 'web')
+    try {
+        $env:CENDORYX_DASHBOARD = 'http://localhost:8080'
+        $env:CENDORYX_API = 'http://localhost:8080'
+        $env:CENDORYX_SETUP_CODE_COPY = '1'
+        $e2eOut = & node dev/e2e-setup.cjs $codeTmp 2>&1
+        $e2eRc = $LASTEXITCODE
+        $e2eOut | ForEach-Object { Write-Output $_ }
+        Check 'e2e-setup.cjs exit code' $e2eRc 0
+    } finally {
+        Remove-Item Env:CENDORYX_DASHBOARD, Env:CENDORYX_API, Env:CENDORYX_SETUP_CODE_COPY -ErrorAction SilentlyContinue
+        Remove-Item $codeTmp -Force -ErrorAction SilentlyContinue
+        Pop-Location
+    }
+    Check 'setup-code.txt removed after wizard' (Test-Path $codeSrc) $false
+
+    $confHash = (Get-FileHash (Join-Path $programData 'cendoryx.conf') -Algorithm SHA256).Hash
+    $caPath = Join-Path $programData 'data\pki\agent-ca.pem'
+    CheckTrue 'agent-ca.pem created' (Test-Path $caPath)
+    $caHash = (Get-FileHash $caPath -Algorithm SHA256).Hash
+    $adminCount = DbScalar 'SELECT count(*) FROM admin_user'
+    $tokenCount = DbScalar 'SELECT count(*) FROM enrollment_token'
+    Check 'admin_user count after wizard' $adminCount '1'
+    Check 'enrollment_token count after wizard' $tokenCount '1'
+    $lines.Add("info confHash=$confHash caHash=$caHash")
+
+    # 3. Upgrade 0.2.0 -> 0.2.1
+    Write-Output '--- 3. Upgrade 0.2.0 -> 0.2.1 ---'
+    $rc = RunMsi @('/i', $msi021, 'PROXYIP=127.0.0.1', '/qn', '/l*v', (Join-Path $release 'msi-upgrade.log'))
+    Check 'upgrade 0.2.1 msiexec exit' $rc 0
+    Check 'VERSION file after upgrade' (Get-Content -Raw (Join-Path $installDir 'VERSION')).Trim() '0.2.1'
+    Check 'service CendoryxPostgreSQL running after upgrade' (SvcStatus 'CendoryxPostgreSQL') 'Running'
+    Check 'service Cendoryx running after upgrade' (SvcStatus 'Cendoryx') 'Running'
+    Check 'GET /readyz after upgrade' (HttpStatus 'http://127.0.0.1:8080/readyz') 200
+    $setupAfterUpgrade = (Invoke-RestMethod -TimeoutSec 5 'http://127.0.0.1:8080/v1/setup').required
+    Check 'setup required after upgrade' $setupAfterUpgrade $false
+    $preUpgrades = Get-ChildItem (Join-Path $programData 'backups') -Filter 'cendoryx-pre-upgrade-*.zip' | Sort-Object LastWriteTime -Descending
+    CheckTrue 'pre-upgrade backup created' ($preUpgrades.Count -ge 1)
+    Check 'conf hash preserved on upgrade' (Get-FileHash (Join-Path $programData 'cendoryx.conf') -Algorithm SHA256).Hash $confHash
+    Check 'CA hash preserved on upgrade' (Get-FileHash $caPath -Algorithm SHA256).Hash $caHash
+    Check 'admin_user count preserved on upgrade' (DbScalar 'SELECT count(*) FROM admin_user') $adminCount
+    Check 'enrollment_token count preserved on upgrade' (DbScalar 'SELECT count(*) FROM enrollment_token') $tokenCount
+
+    # 4. Broken upgrade 0.2.1 -> 0.2.2-broken rolls back
+    Write-Output '--- 4. Broken upgrade rollback ---'
+    $rc = RunMsi @('/i', $msi022, 'PROXYIP=127.0.0.1', '/qn', '/l*v', (Join-Path $release 'msi-broken.log'))
+    CheckTrue 'broken upgrade fails non-zero' ($rc -ne 0) "exit=$rc"
+    Check 'VERSION rolled back to 0.2.1' (Get-Content -Raw (Join-Path $installDir 'VERSION')).Trim() '0.2.1'
+    Check 'service CendoryxPostgreSQL running after rollback' (SvcStatus 'CendoryxPostgreSQL') 'Running'
+    Check 'service Cendoryx running after rollback' (SvcStatus 'Cendoryx') 'Running'
+    Check 'GET /readyz after rollback' (HttpStatus 'http://127.0.0.1:8080/readyz') 200
+    Check 'CA hash preserved after rollback' (Get-FileHash $caPath -Algorithm SHA256).Hash $caHash
+    Check 'admin_user count preserved after rollback' (DbScalar 'SELECT count(*) FROM admin_user') $adminCount
+
+    # 5. Uninstall keeps data, reinstall picks it up
+    Write-Output '--- 5. Uninstall keeps data & reinstall ---'
+    $rc = RunMsi @('/x', $msi021, '/qn', '/l*v', (Join-Path $release 'msi-uninstall.log'))
+    Check 'uninstall msiexec exit' $rc 0
+    Check 'Cendoryx service removed on uninstall' ($null -eq (Get-Service 'Cendoryx' -ErrorAction SilentlyContinue)) $true
+    Check 'ProgramData kept on uninstall' (Test-Path (Join-Path $programData 'cendoryx.conf')) $true
+    Check 'pgdata kept on uninstall' (Test-Path (Join-Path $programData 'pgdata\PG_VERSION')) $true
+
+    $rc = RunMsi @('/i', $msi021, 'PROXYIP=127.0.0.1', '/qn', '/l*v', (Join-Path $release 'msi-reinstall.log'))
+    Check 'reinstall 0.2.1 msiexec exit' $rc 0
+    Check 'GET /readyz after reinstall' (HttpStatus 'http://127.0.0.1:8080/readyz') 200
+    Check 'setup required after reinstall' ((Invoke-RestMethod -TimeoutSec 5 'http://127.0.0.1:8080/v1/setup').required) $false
+    Check 'CA hash preserved after reinstall' (Get-FileHash $caPath -Algorithm SHA256).Hash $caHash
+
+    # 6. Purge + clean install + restore + retention
+    Write-Output '--- 6. Purge, clean install, restore & retention ---'
+    $backupCopy = Join-Path $env:TEMP 'cdx-restore-test.zip'
+    Copy-Item $preUpgrades[0].FullName $backupCopy -Force
+    $rc = RunMsi @('/x', $msi021, 'PURGE=1', '/qn', '/l*v', (Join-Path $release 'msi-purge.log'))
+    Check 'uninstall purge msiexec exit' $rc 0
+    Check 'ProgramData removed on purge' (Test-Path $programData) $false
+
+    $rc = RunMsi @('/i', $msi021, 'PROXYIP=127.0.0.1', '/qn', '/l*v', (Join-Path $release 'msi-clean-for-restore.log'))
+    Check 'clean install before restore msiexec exit' $rc 0
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installDir 'setup.ps1') -Mode restore -Backup $backupCopy
+    Check 'setup.ps1 -Mode restore exit' $LASTEXITCODE 0
+    Remove-Item $backupCopy -Force -ErrorAction SilentlyContinue
+    Check 'GET /readyz after restore' (HttpStatus 'http://127.0.0.1:8080/readyz') 200
+    Check 'setup required after restore' ((Invoke-RestMethod -TimeoutSec 5 'http://127.0.0.1:8080/v1/setup').required) $false
+    Check 'conf hash restored' (Get-FileHash (Join-Path $programData 'cendoryx.conf') -Algorithm SHA256).Hash $confHash
+    Check 'CA hash restored' (Get-FileHash $caPath -Algorithm SHA256).Hash $caHash
+    Check 'admin_user count restored' (DbScalar 'SELECT count(*) FROM admin_user') $adminCount
+    Check 'enrollment_token count restored' (DbScalar 'SELECT count(*) FROM enrollment_token') $tokenCount
+
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installDir 'retention.ps1')
+    Check 'retention.ps1 exit' $LASTEXITCODE 0
+
+    $lines.Add("=== SUMMARY: failures=$($script:failures) ===")
+    Write-Output "=== SUMMARY: failures=$($script:failures) ==="
+} finally {
+    [IO.File]::WriteAllLines($resultFile, $lines, (New-Object Text.UTF8Encoding $false))
+    Write-Output "Results written to: $resultFile"
+}
+exit $(if ($script:failures -eq 0) { 0 } else { 1 })
