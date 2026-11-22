@@ -214,6 +214,7 @@ try {
     # 6. Purge + clean install + restore + retention
     Write-Output '--- 6. Purge, clean install, restore & retention ---'
     $backupCopy = Join-Path $env:TEMP 'cdx-restore-test.zip'
+    if (-not $preUpgrades) { throw 'no pre-upgrade backup to restore from (see section 3); stopping here' }
     Copy-Item $preUpgrades[0].FullName $backupCopy -Force
     $rc = RunMsi @('/x', $msi021, 'PURGE=1', '/qn', '/l*v', (Join-Path $release 'msi-purge.log'))
     Check 'uninstall purge msiexec exit' $rc 0

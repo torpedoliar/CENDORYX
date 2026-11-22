@@ -18,7 +18,7 @@
     UpgradeCode="3F1C2B8E-6A0D-4C55-9E21-7B4D0F6A9C13"
     Language="1033"
     Scope="perMachine">
-    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of Cendoryx Server is already installed." />
+    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer version of Cendoryx Server is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Property Id="PROXYIP" Secure="yes" />
     <Property Id="DASHBOARDPORT" Value="8080" Secure="yes" />
@@ -65,8 +65,8 @@
       <Custom Action="RunInstallRollback" Before="RunSetup" Condition="NOT WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
       <!-- Before the old product's files go: back up and stop both services. -->
       <Custom Action="RunRollbackStart" Before="RunPreUpgrade" Condition="WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
-      <Custom Action="RunPreUpgrade" Before="RemoveExistingProducts" Condition="WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
-      <Custom Action="RunSetup" Before="InstallFinalize" Condition="NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="RunPreUpgrade" Before="InstallFiles" Condition="WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="RunSetup" After="RemoveExistingProducts" Condition="NOT (REMOVE~=&quot;ALL&quot;)" />
       <Custom Action="RunUninstall" Before="RemoveFiles" Condition="(REMOVE~=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE AND NOT PURGE" />
       <Custom Action="RunUninstallPurge" Before="RemoveFiles" Condition="(REMOVE~=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE AND PURGE" />
     </InstallExecuteSequence>
