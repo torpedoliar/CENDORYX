@@ -140,20 +140,28 @@ try {
         $env:CENDORYX_DASHBOARD = 'http://localhost:8080'
         $env:CENDORYX_API = 'http://localhost:8080'
         $env:CENDORYX_SETUP_CODE_COPY = '1'
+        $env:CENDORYX_E2E_SHOT = (Join-Path $release 'msi-setup-failure.png')
         $e2eOut = & node dev/e2e-setup.cjs $codeTmp 2>&1
         $e2eRc = $LASTEXITCODE
-        $e2eOut | ForEach-Object { Write-Output $_ }
+        $e2eOut | ForEach-Object { Write-Output $_; $lines.Add("     e2e: $_") }
         Check 'e2e-setup.cjs exit code' $e2eRc 0
+        if ($e2eRc -ne 0) {
+            # The agent shell cannot read ProgramData: copy what explains the failure.
+            $svcLog = Join-Path $programData 'logs\cendoryx.log'
+            if (Test-Path $svcLog) { Get-Content $svcLog -Tail 40 | ForEach-Object { $lines.Add("     svc: $_") } }
+            $lines.Add("     code in file now: $((Get-Content -Raw $codeSrc -ErrorAction SilentlyContinue).Trim())")
+            $lines.Add("     code copied for e2e: $((Get-Content -Raw $codeTmp -ErrorAction SilentlyContinue).Trim())")
+        }
     } finally {
-        Remove-Item Env:CENDORYX_DASHBOARD, Env:CENDORYX_API, Env:CENDORYX_SETUP_CODE_COPY -ErrorAction SilentlyContinue
+        Remove-Item Env:CENDORYX_DASHBOARD, Env:CENDORYX_API, Env:CENDORYX_SETUP_CODE_COPY, Env:CENDORYX_E2E_SHOT -ErrorAction SilentlyContinue
         Remove-Item $codeTmp -Force -ErrorAction SilentlyContinue
         Pop-Location
     }
     Check 'setup-code.txt removed after wizard' (Test-Path $codeSrc) $false
 
     $confHash = (Get-FileHash (Join-Path $programData 'cendoryx.conf') -Algorithm SHA256).Hash
-    $caPath = Join-Path $programData 'data\pki\agent-ca.pem'
-    CheckTrue 'agent-ca.pem created' (Test-Path $caPath)
+    $caPath = Join-Path $programData 'data\pki\agent-server-ca.pem'
+    CheckTrue 'agent-server-ca.pem created' (Test-Path $caPath)
     $caHash = (Get-FileHash $caPath -Algorithm SHA256).Hash
     $adminCount = DbScalar 'SELECT count(*) FROM admin_user'
     $tokenCount = DbScalar 'SELECT count(*) FROM enrollment_token'
