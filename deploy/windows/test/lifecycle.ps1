@@ -108,6 +108,13 @@ foreach ($port in 8080, 8443, 54329) {
         if ($proc -notlike "$env:ProgramFiles\Cendoryx\*") { $problems.Add("port $port is used by $proc") }
     }
 }
+foreach ($line in (& netsh.exe int ipv4 show excludedportrange protocol=tcp)) {
+    if ($line -match '^\s*(\d+)\s+(\d+)') {
+        foreach ($port in 8080, 8443, 54329) {
+            if ($port -ge [int]$Matches[1] -and $port -le [int]$Matches[2]) { $problems.Add("port $port is reserved by Windows (range $($Matches[1])-$($Matches[2]), Hyper-V/WSL/Docker)") }
+        }
+    }
+}
 if ((Get-Service msiserver).StartType -eq 'Disabled') { $problems.Add('the Windows Installer service is disabled') }
 if ($problems.Count -gt 0) {
     Write-Output 'PREFLIGHT FAILED, nothing was installed:'

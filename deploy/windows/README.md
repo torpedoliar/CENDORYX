@@ -57,5 +57,10 @@ setup wizard. No file has to be edited afterwards.
 - **PostgreSQL does not start** ("pre-existing shared memory block is still in use" in the
   Application event log, source PostgreSQL). A postgres.exe from an earlier run is still
   alive. Setup stops those itself; if one survives, reboot.
-- **Port already in use.** Another program listens on 8080, 8443 or 54329. Install with
-  other `DASHBOARDPORT`/`AGENTPORT` values or stop that program.
+- **Port already in use or reserved.** Another program listens on 8080, 8443 or 54329, or
+  Windows reserved the port for Hyper-V, WSL 2 or Docker Desktop. Reserved ports show up in
+  `netsh int ipv4 show excludedportrange protocol=tcp`; the server log then says
+  `bind: An attempt was made to access a socket in a way forbidden by its access
+  permissions`, and setup stops before installing with "Windows reserves port(s)". The
+  reserved blocks are chosen at boot and can move after a reboot. Install with other
+  `DASHBOARDPORT`/`AGENTPORT` values, or do not run Hyper-V/WSL/Docker on the server.

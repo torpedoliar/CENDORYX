@@ -415,7 +415,28 @@ function DoPreUpgrade {
     StopStrayPostgres
 }
 
+# ReservedPorts returns the ports Windows will not let any program bind. Hyper-V, WSL 2 and
+# Docker Desktop reserve blocks of TCP ports at boot (netsh int ipv4 show excludedportrange);
+# a server there fails with "bind: An attempt was made to access a socket in a way forbidden
+# by its access permissions", which is how the elevated MSI test met it after a reboot.
+function ReservedPorts([int[]]$ports) {
+    $ErrorActionPreference = 'Continue'
+    $out = & netsh.exe int ipv4 show excludedportrange protocol=tcp 2>$null
+    $ErrorActionPreference = 'Stop'
+    foreach ($line in $out) {
+        if ($line -match '^\s*(\d+)\s+(\d+)') {
+            $lo = [int]$Matches[1]; $hi = [int]$Matches[2]
+            foreach ($p in $ports) { if ($p -ge $lo -and $p -le $hi) { "$p (reserved range $lo-$hi)" } }
+        }
+    }
+}
+
 function DoInstall {
+    $reserved = @(ReservedPorts @($DashboardPort, $AgentPort, $PgPort))
+    if ($reserved.Count -gt 0) {
+        Fail ("Windows reserves port(s) $($reserved -join ', ') for Hyper-V/WSL/Docker (netsh int ipv4 show excludedportrange protocol=tcp); " +
+            'install with other DASHBOARDPORT/AGENTPORT values, see README.md "Port already in use or reserved"')
+    }
     EnsurePostgres
     if ((Get-Service $Service -ErrorAction SilentlyContinue) -and (Get-Service $Service).Status -ne 'Stopped') { Stop-Service $Service -Force }
     $pw = AppPassword
