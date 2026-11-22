@@ -13,11 +13,21 @@ param(
     [string]$ProxyIp = '127.0.0.1'
 )
 $ErrorActionPreference = 'Stop'
+$Msi = (Resolve-Path $Msi).Path   # absolute: [IO.File] does not follow the PowerShell location
 $log = Join-Path (Split-Path $Msi -Parent) 'msi-test.log'
 $Root = Join-Path $env:ProgramData 'Cendoryx'
 $App = Join-Path $env:ProgramFiles 'Cendoryx'
 $script:fails = 0
-function Say([string]$m) { $l = '{0} [{1}] {2}' -f (Get-Date).ToString('s'), $Phase, $m; Add-Content $log $l; Write-Host $l }
+# The log can be held open for a moment by another reader (indexer, antivirus, an editor);
+# retry, and never let logging stop a check.
+function Say([string]$m) {
+    $l = '{0} [{1}] {2}' -f (Get-Date).ToString('s'), $Phase, $m
+    Write-Host $l
+    for ($i = 0; $i -lt 10; $i++) {
+        try { [IO.File]::AppendAllText($log, $l + "`r`n"); return } catch { Start-Sleep -Milliseconds 300 }
+    }
+    Write-Host "(could not write $log)"
+}
 function Check([string]$label, $actual, $expected) {
     if ("$actual" -eq "$expected") { Say ('ok   {0} = {1}' -f $label, $actual) } else { Say ('FAIL {0} = {1} (want {2})' -f $label, $actual, $expected); $script:fails++ }
 }

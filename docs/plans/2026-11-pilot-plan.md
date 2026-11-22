@@ -250,7 +250,7 @@ flowchart LR
 - **Bukti verifikasi:** —
 - **Catatan/penyimpangan:** —
 
-### Task 8: Installer Windows Server (MSI) — `[~]`
+### Task 8: Installer Windows Server (MSI) — `[x]`
 - **Tujuan:** padanan Windows dari Task 7.
 - **Arahan:** MSI WiX v4 berisi binary PostgreSQL (initdb + service), service Cendoryx, bootstrap di `%ProgramData%\Cendoryx` dengan ACL hanya untuk akun service; aturan Windows Firewall 8443 dari IP proxy; upgrade dengan backup otomatis; mode restore; verifikasi di Windows Server 2019/2022 (VM atau Windows Sandbox; catat yang diuji).
 - **Tes:** instal, upgrade, uninstall; service bertahan setelah reboot.
@@ -273,10 +273,19 @@ flowchart LR
     - Uji: `build-ca.ps1` menjalankan 15 tes `PortRules`/probe sebelum mengemas (termasuk listener dual-stack `[::]` seperti server Go); `check-unelevated.ps1` **29/29** (dua kali berturut-turut; memilih port bebas sendiri); `deploy/windows/test/ui-dialog.ps1` mengendalikan dialog MSI sungguhan tanpa admin sampai halaman Ready lalu batal: dialog terbuka dengan 9080/9443 karena 8080/8443 dipesan di mesin ini, port dipesan/sama/bukan angka/proxy salah ditolak dengan pesan yang benar, nilai valid lanjut ke Ready, exit 1602, **10/10**. `lifecycle.ps1` sekarang memilih port bebas non-default, menguji upgrade tanpa properti (port dan proxy tetap), instal ulang dengan port dashboard baru (bootstrap dan firewall ikut), dan purge menghapus nilai yang diingat.
   - [x] **Uji elevated lulus (2026-11-22 21:01, akun SJA\IT10, EDR mati, MSI dari `aaf49f4`): `lifecycle.ps1` 65/65, failures=0** (`release/windows-lifecycle-result.txt`). Port 9080/9443 (bukan default), instal 0.2.0 → wizard e2e 16/16 → upgrade 0.2.1 tanpa properti (port, proxy, hash conf dan CA tetap) → 0.2.2 rusak exit 1603 dan kembali ke 0.2.1 → uninstall menyimpan data → instal ulang dengan port dashboard 9180 (bootstrap dan firewall ikut, port perangkat dan proxy tetap) → purge (data dan nilai yang diingat terhapus, tidak ada postgres.exe tersisa) → instal bersih → restore (conf, CA, admin, token sama) → retensi.
   - [x] Linux mendapat perlakuan yang sama (permintaan pengguna): `install.sh` menanyakan port dashboard, port perangkat, dan IP proxy (atau `--dashboard-port/--agent-port/--proxy-ip`), menolak port terpakai (dibaca dari `/proc/net/tcp*`), port di bawah `ip_unprivileged_port_start`, 5432, port kembar, dan IP bukan IPv4, dengan saran port bebas; mode unattended berhenti sebelum mengubah apa pun. Instal ulang/upgrade tanpa opsi memakai port di file bootstrap dan proxy di `/etc/cendoryx/installer.conf`; opsi baru mengubah bootstrap dan firewall (aturan lama dihapus); purge menghapus aturan firewall yang dibuatnya; restore memakai port dari backup. `deploy/linux/test/run.ps1` menjalankan seluruh uji di container Ubuntu 24.04 + systemd + ufw: instal interaktif (port terpakai, IP salah, port kembar ditolak lalu 9080/9443 diterima), wizard e2e dari host 16/16, `lifecycle.sh` **38/38**; SUMMARY failures=0 (`release/linux-lifecycle-result.txt`).
-  - [ ] Uji elevated (shell agent tidak elevated): pengguna menjalankan `lifecycle.ps1` sebagai Administrator, lalu restart Windows dan menjalankan `msi-elevated.ps1 -Phase afterreboot`, lalu `-Phase cleanup`. Agent membaca hasilnya dan mencatatnya di sini.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
-
+  - [x] Reboot (2026-11-22 21:36): `msi-elevated.ps1 -Phase afterreboot` 4/4 (kedua service Running/Automatic, `/readyz` 200, setup tetap tertutup); `-Phase cleanup` purge exit 0, lalu dicek manual: `ProgramData\Cendoryx`, `Program Files\Cendoryx`, `HKLM\SOFTWARE\Cendoryx`, service, proses postgres, aturan firewall dan scheduled task tidak tersisa. Pesan `msi-test.log` terkunci sesaat setelah purge hanya kegagalan penulisan log; `Say` sekarang mencoba ulang dan memakai path absolut.
+- **Bukti verifikasi (2026-11-22, commit `aaf49f4` untuk MSI yang diuji; Linux `7096755`):**
+  - Uji elevated `deploy/windows/test/lifecycle.ps1` di Windows 11 Pro (SJA\IT10): **65/65**, `release/windows-lifecycle-result.txt` (rincian di Progres di atas).
+  - Setelah reboot: `msi-elevated.ps1 -Phase afterreboot` 4/4; cleanup purge bersih.
+  - Tanpa admin: `check-unelevated.ps1` 29/29 (Windows PowerShell 5.1), tes custom action port 15/15 (`build-ca.ps1`), dialog MSI sungguhan lewat `ui-dialog.ps1` 10/10.
+  - Linux (pemilihan port yang sama): `deploy/linux/test/run.ps1` failures=0 (instal interaktif, wizard 16/16, `lifecycle.sh` 38/38).
+- **Catatan/penyimpangan:**
+  - Diuji di Windows 11 Pro (laptop kerja), bukan Windows Server 2019/2022. Windows PowerShell 5.1 dipakai seperti di Server; uji di Server masih perlu sebelum pilot.
+  - Port dipilih di wizard installer (keputusan pengguna 2026-11-22), karena Hyper-V/WSL/Docker memesan blok port saat boot (di mesin ini 7535–8634 dan 18684–19783, jadi 8080/8443 tidak bisa dipakai). Blok bisa berpindah setelah reboot; README menjelaskan cara pindah port.
+  - EDR/antivirus bisa memblokir `cendoryx.exe` (event 7000, kode 5). Folder `C:\Program Files\Cendoryx\` harus di-allowlist (README).
+  - Rollback di Windows adalah rollback MSI (versi lama dipasang lagi); tidak ada rollback binary tersendiri seperti `*.old` di Linux.
+  - Restart Manager MSI dimatikan (`MSIRESTARTMANAGERCONTROL=Disable`) karena mematikan postgres di tengah pembuatan backend dan meninggalkan proses suspended yang memegang shared memory.
+  - Custom action port memakai WiX DTF 4.0.5 dari NuGet (hash SHA-256 di-pin di `build-ca.ps1`), dikompilasi dengan `csc` .NET Framework 4 bawaan Windows.
 ### Task 9: Backup terjadwal, restore, halaman Kesehatan — `[ ]`
 - **Tujuan:** ketahanan operasional tanpa script.
 - **Arahan:** pengaturan backup di UI (jam, tujuan folder lokal atau UNC/SMB/NFS, retensi); isi: `pg_dump` + data dir (CA, APK) + bootstrap terenkripsi; "Backup sekarang", riwayat, alert bila gagal; restore lewat mode restore installer; halaman Kesehatan: DB, disk, masa berlaku CA/leaf, antrean notifikasi, perangkat offline, versi agent.
