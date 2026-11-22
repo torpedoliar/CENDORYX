@@ -11,6 +11,7 @@ Status: `[ ]` belum mulai · `[~]` sedang dikerjakan · `[x]` selesai dan terver
 | Skala | 4 site, hingga 1000 perangkat per site (±4000). Android 9+, merek universal (Samsung, Xiaomi, Honeywell, Zebra, dll.). Belum ada MDM sebelumnya. |
 | Pengaturan | Tidak ada edit `.env` manual. Installer membuat file bootstrap sekali (URL DB, alamat listener, data dir, master key) yang tidak pernah dibuka operator. Semua lainnya dari UI: wizard setup, admin pertama, site, group, admin, jaringan, sertifikat, SMTP/Telegram, lisensi, APK agent, retensi, sesi, backup, update. Env var hanya untuk dev dan CI. |
 | Server | Satu server lokal, dua varian: **Linux** (script install native, systemd + PostgreSQL distro) dan **Windows Server** (MSI, PostgreSQL bawaan + Windows Service). Satu binary dengan dashboard ter-embed. Compose Docker tetap sebagai varian opsional. |
+| Paket installer (keputusan 2026-11-22, opsi C) | **Windows:** satu MSI all-in-one (server, dashboard, PostgreSQL 16, runtime VC++), tanpa unduhan saat instalasi. **Linux:** dua varian. *Offline* berisi paket `.deb` PostgreSQL untuk Ubuntu 22.04/24.04 dan Debian 12, dipakai bila cocok dengan OS, internet hanya sebagai cadangan; update keamanan PostgreSQL ikut rilis Cendoryx (Task 15/16). *Online* (lebih kecil) memasang PostgreSQL dari repositori distro dan mendapat update lewat `apt`/`dnf`. Dikerjakan di Task 7b setelah Task 8. |
 | Reverse proxy | **Zoraxy** (utama), Nginx Proxy Manager (alternatif). Dashboard dan WebSocket remote lewat *HTTP Proxy* 443 (SSL, WebSocket, centang **Refresh timeout on activity**). Jalur agent lewat *Stream Proxy (TCP)* proxy:8443 → cendoryx:8443, tanpa membuka TLS. Port 8443 di server Cendoryx hanya untuk IP proxy. Rate limit enrollment per token; IP/CIDR proxy tepercaya. |
 | Enrollment | QR dari dashboard untuk semua merek, ditambah barcode StageNow untuk Zebra. Admin yang mendaftarkan perangkat. |
 | Fitur pilot | Semua wajib: inventaris IMEI dan jaringan, OEMConfig/managed config bertingkat, enrollment massal, remote **view dan control**, manajemen admin di UI, install ke group (sudah, `51f5b37`). |
@@ -240,6 +241,14 @@ flowchart LR
   - Paket dibuat di Windows; skrip shell dipaksa berakhiran LF. Jalankan dengan `sudo bash install.sh` (bit eksekusi dari tar Windows tidak dijamin).
   - Compose Docker tetap ada sebagai varian opsional dengan nginx; belum dipindah ke binary ter-embed.
   - Pemeriksaan file kode setup di `e2e-setup.cjs` bisa dilewati (`CENDORYX_SETUP_CODE_COPY=1`) bila skrip hanya memegang salinan file dari server lain.
+
+### Task 7b: Paket Linux offline (PostgreSQL ikut di paket) — `[ ]`
+- **Tujuan:** instalasi Linux tanpa internet (keputusan paket installer, opsi C).
+- **Arahan:** `deploy/build-release.ps1 -Offline` mengunduh saat build paket `.deb` PostgreSQL 16 beserta dependensinya untuk Ubuntu 22.04, 24.04 dan Debian 12 (dari repositori distro atau PGDG, dengan checksum tercatat) ke `debs/<distro>/` di dalam paket. `install.sh` memakai folder yang cocok dengan `/etc/os-release` lewat `apt-get install ./*.deb` tanpa jaringan, dan baru jatuh ke repositori online bila tidak ada yang cocok. Nama file paket menyebut variannya (`-offline` / `-online`). README menjelaskan bedanya dan soal update keamanan.
+- **Tes:** container Ubuntu 24.04 dengan systemd dan **jaringan diputus** (`--network none`) → instal offline sukses, wizard terbuka, `lifecycle.sh` tetap 28/28; varian online tetap lulus seperti Task 7; distro yang tidak cocok tanpa jaringan gagal dengan pesan jelas.
+- **Demo:** instal Linux tanpa internet sampai `/setup` terbuka.
+- **Bukti verifikasi:** —
+- **Catatan/penyimpangan:** —
 
 ### Task 8: Installer Windows Server (MSI) — `[~]`
 - **Tujuan:** padanan Windows dari Task 7.
