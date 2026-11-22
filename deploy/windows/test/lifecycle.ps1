@@ -15,6 +15,17 @@ $release = Join-Path $repo 'release'
 $msi020 = Join-Path $release 'cendoryx-server-0.2.0-x64.msi'
 $msi021 = Join-Path $release 'cendoryx-server-0.2.1-x64.msi'
 $msi022 = Join-Path $release 'cendoryx-server-0.2.2-broken-x64.msi'
+# Build the three packages from the current source first, so the test never runs stale MSIs
+# (pass -NoBuild to reuse the ones in release\).
+if ($args -notcontains '-NoBuild') {
+    $pgZip = 'E:\gotmp-k2\pg16-win.zip'
+    foreach ($v in '0.2.0', '0.2.1') {
+        & pwsh -NoProfile -File (Join-Path $repo 'deploy\build-windows-release.ps1') -Version $v -PgZip $pgZip
+        if ($LASTEXITCODE -ne 0) { throw "building MSI $v failed" }
+    }
+    & pwsh -NoProfile -File (Join-Path $repo 'deploy\windows\test\build-broken-msi.ps1')
+    if ($LASTEXITCODE -ne 0) { throw 'building the broken MSI failed' }
+}
 foreach ($m in $msi020, $msi021, $msi022) {
     if (-not (Test-Path $m)) { throw "Missing MSI: $m" }
 }

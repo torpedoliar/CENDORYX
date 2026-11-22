@@ -25,9 +25,9 @@ New-Item -ItemType Directory -Force $stage | Out-Null
 Push-Location (Join-Path $root 'server')
 try {
     $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
-    go build -trimpath -ldflags '-s -w' -o (Join-Path $stage 'cendoryx.exe') ./cmd/cendoryx
+    go build -buildvcs=false -trimpath -ldflags '-s -w' -o (Join-Path $stage 'cendoryx.exe') ./cmd/cendoryx
     if ($LASTEXITCODE -ne 0) { throw 'build cendoryx.exe failed' }
-    go build -trimpath -ldflags '-s -w' -o (Join-Path $stage 'cendoryx-admin.exe') ./cmd/admin
+    go build -buildvcs=false -trimpath -ldflags '-s -w' -o (Join-Path $stage 'cendoryx-admin.exe') ./cmd/admin
     if ($LASTEXITCODE -ne 0) { throw 'build cendoryx-admin.exe failed' }
 } finally { Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue; Pop-Location }
 Copy-Item (Join-Path $PSScriptRoot 'windows/setup.ps1'), (Join-Path $PSScriptRoot 'windows/retention.ps1') $stage

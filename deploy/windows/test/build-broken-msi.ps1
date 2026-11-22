@@ -8,7 +8,9 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
 $release = Join-Path $repo 'release'
 $baseStage = Join-Path $release "cendoryx-server-$BaseVersion-windows"
-if (-not (Test-Path $baseStage)) { throw "missing base stage $baseStage (build $BaseVersion first)" }
+foreach ($need in 'cendoryx.exe', 'setup.ps1', 'pgsql\bin\postgres.exe', 'migrations') {
+    if (-not (Test-Path (Join-Path $baseStage $need))) { throw "base stage $baseStage is incomplete ($need missing): build $BaseVersion first" }
+}
 
 $stage = Join-Path $release "cendoryx-server-$BrokenVersion-broken-windows"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
@@ -29,7 +31,7 @@ func main() { os.Exit(3) }
     Push-Location $stubDir
     try {
         $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
-        go build -o (Join-Path $stage 'cendoryx.exe') .
+        go build -buildvcs=false -o (Join-Path $stage 'cendoryx.exe') .
         if ($LASTEXITCODE -ne 0) { throw 'build broken stub failed' }
     } finally {
         Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue
