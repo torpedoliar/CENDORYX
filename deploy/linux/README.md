@@ -1,24 +1,38 @@
 # Instalasi Cendoryx di Linux
 
-Ubuntu 22.04/24.04 dan Debian 12 didukung. Keluarga RHEL (dnf) best effort. Butuh systemd dan
-akses internet untuk memasang PostgreSQL dari repositori distro.
+Ubuntu 22.04/24.04 dan Debian 12 didukung. Keluarga RHEL (dnf) best effort. Butuh systemd.
+
+Tersedia dua varian paket:
+
+- **Online** (`-online`, lebih kecil): memasang PostgreSQL dari repositori distro (`apt`/`dnf`)
+  dan menerima pembaruan keamanan PostgreSQL lewat `apt upgrade` / `dnf upgrade`.
+- **Offline** (`-offline`, tanpa akses internet): menyertakan paket `.deb` PostgreSQL 16 beserta
+  dependensi dan `SHA256SUMS` untuk Ubuntu 22.04, Ubuntu 24.04, dan Debian 12 di `debs/<distro>/`.
+  `install.sh` memverifikasi checksum lalu memasang folder yang cocok dengan `/etc/os-release`
+  tanpa jaringan; repositori online hanya dipakai sebagai cadangan bila OS tidak ada di bundel.
+  Pembaruan keamanan PostgreSQL pada varian offline mengikuti rilis paket Cendoryx berikutnya.
 
 ## Membuat paket
 
-Di mesin build (Windows, butuh Go, pnpm, tar):
+Di mesin build (Windows, butuh Go, pnpm, tar; `-Offline` juga butuh Docker Desktop dan internet
+saat build untuk mengunduh `.deb` PostgreSQL 16 ke cache):
 
 ```powershell
 pwsh -File deploy/build-release.ps1 -Version 0.2.0
-# hasil: release/cendoryx-0.2.0-linux-amd64.tar.gz dan ...-linux-arm64.tar.gz
+# hasil: release/cendoryx-0.2.0-linux-amd64-online.tar.gz dan ...-linux-arm64-online.tar.gz
+
+pwsh -File deploy/build-release.ps1 -Version 0.2.0 -Offline
+# hasil: release/cendoryx-0.2.0-linux-amd64-offline.tar.gz dan ...-linux-arm64-offline.tar.gz
 ```
 
 Paket berisi `cendoryx` (dashboard sudah ter-embed), `cendoryx-admin`, `install.sh`,
-`migrate.sh`, `migrations/`, `app-role.sql`, dan `VERSION`.
+`migrate.sh`, `migrations/`, `app-role.sql`, `VERSION`, dan `VARIANT` (ditambah `debs/<distro>/`
+pada varian offline).
 
 ## Instal
 
 ```bash
-tar xzf cendoryx-0.2.0-linux-amd64.tar.gz && cd cendoryx-0.2.0-linux-amd64
+tar xzf cendoryx-0.2.0-linux-amd64-offline.tar.gz && cd cendoryx-0.2.0-linux-amd64-offline
 sudo bash install.sh                                   # menanyakan port dan IP proxy
 sudo bash install.sh --unattended --proxy-ip 10.0.0.2 --dashboard-port 8080 --agent-port 8443
 ```
@@ -69,3 +83,12 @@ dengan systemd sebagai PID 1 (`deploy/linux/test/Dockerfile`) dan ufw aktif, ins
 (jawaban lewat pipe: port terpakai, IP salah, dan port kembar harus ditolak), wizard setup dari host
 (Chrome), lalu `deploy/linux/test/lifecycle.sh` (upgrade, rollback, port terpakai ditolak,
 uninstall/instal ulang di port baru, purge, restore). Hasil: `release/linux-lifecycle-result.txt`.
+
+Untuk menguji varian offline (`--network none`, cek pesan error distro tidak cocok, serta verifikasi
+checksum dan pemasangan `.deb` PostgreSQL 16 di container `ubuntu:22.04` dan `debian:12` tanpa
+jaringan):
+
+```powershell
+pwsh -File deploy/linux/test/run.ps1 -Variant offline
+# hasil: release/linux-offline-result.txt
+```

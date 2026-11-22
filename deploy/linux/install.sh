@@ -63,8 +63,8 @@ command -v systemctl >/dev/null || die "systemd is required"
 
 pkg_install() {
   if command -v apt-get >/dev/null; then
-    DEBIAN_FRONTEND=noninteractive apt-get update -qq
-    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null
+    DEBIAN_FRONTEND=noninteractive apt-get update -qq &&
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null
   elif command -v dnf >/dev/null; then
     dnf install -y -q "$@" >/dev/null
   else
@@ -195,12 +195,93 @@ sync_bootstrap() {
 }
 OLD_DASHBOARD_PORT=""; OLD_AGENT_PORT=""; OLD_PROXY_IP=""
 
+os_distro() {
+  [ -r /etc/os-release ] || return 0
+  local id="" ver=""
+  id="$(sed -n 's/^ID=//p' /etc/os-release | head -1 | tr -d "\"' " | tr 'A-Z' 'a-z')"
+  ver="$(sed -n 's/^VERSION_ID=//p' /etc/os-release | head -1 | tr -d "\"' ")"
+  [ -n "$id" ] && [ -n "$ver" ] && echo "${id}-${ver}"
+  return 0
+}
+
+bundled_distros() {
+  local d list=""
+  for d in "$PKG_DIR/debs"/*; do
+    [ -d "$d" ] && list="${list:+$list, }$(basename "$d")"
+  done
+  echo "${list:-none}"
+}
+
+install_postgres_offline() {
+  local deb_dir="$1" deb pkg ver cur st found=0
+  local -a to_install=()
+  if [ -f "$deb_dir/SHA256SUMS" ]; then
+    (cd "$deb_dir" && sha256sum -c SHA256SUMS >/dev/null) || die "checksum mismatch in $deb_dir (corrupted offline package)"
+  fi
+  shopt -s nullglob
+  for deb in "$deb_dir"/*.deb; do
+    found=$((found + 1))
+    pkg="$(dpkg-deb -f "$deb" Package)"
+    ver="$(dpkg-deb -f "$deb" Version)"
+    st="$(dpkg-query -W -f='${Status}\t${Version}\n' "$pkg" 2>/dev/null || true)"
+    case "$st" in
+      "install ok installed"*)
+        cur="${st#*$'\t'}"
+        if dpkg --compare-versions "$cur" ge "$ver"; then
+          continue
+        fi
+        ;;
+    esac
+    to_install+=("$deb")
+  done
+  shopt -u nullglob
+  [ "$found" -gt 0 ] || die "no .deb packages found in $deb_dir"
+  if [ "${#to_install[@]}" -gt 0 ]; then
+    local apt_empty rc=0
+    apt_empty="$(mktemp -d)"
+    : >"$apt_empty/sources.list"
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-download \
+      -o APT::Sandbox::User=root \
+      -o Dir::Cache::archives="$deb_dir" \
+      -o Dir::Etc::sourcelist="$apt_empty/sources.list" \
+      -o Dir::Etc::sourceparts="$apt_empty" \
+      "${to_install[@]}" >/dev/null || rc=$?
+    rm -rf "$apt_empty" "$deb_dir/partial" "$deb_dir/lock" 2>/dev/null || true
+    return "$rc"
+  fi
+}
+
 ensure_postgres() {
   if ! command -v psql >/dev/null || ! command -v pg_dump >/dev/null; then
-    say "installing PostgreSQL"
-    if command -v apt-get >/dev/null; then pkg_install postgresql; else
-      pkg_install postgresql-server postgresql
-      [ -f /var/lib/pgsql/data/PG_VERSION ] || postgresql-setup --initdb
+    local distro deb_dir
+    distro="$(os_distro)"
+    deb_dir="$PKG_DIR/debs/$distro"
+    if [ -n "$distro" ] && [ -d "$deb_dir" ] && compgen -G "$deb_dir/*.deb" >/dev/null && command -v apt-get >/dev/null; then
+      say "installing PostgreSQL offline ($distro)"
+      install_postgres_offline "$deb_dir"
+    else
+      if [ -d "$PKG_DIR/debs" ]; then
+        warn "no offline PostgreSQL bundle matches this OS (${distro:-unknown}; bundled: $(bundled_distros)); trying the online repository"
+      fi
+      say "installing PostgreSQL"
+      if command -v apt-get >/dev/null; then
+        if ! pkg_install postgresql; then
+          if [ -d "$PKG_DIR/debs" ]; then
+            die "PostgreSQL install failed: OS ${distro:-unknown} is not in this offline bundle (bundled: $(bundled_distros)) and the online repository is unreachable"
+          else
+            die "PostgreSQL install failed: the online repository is unreachable (use the -offline package if this host has no internet access)"
+          fi
+        fi
+      else
+        if ! pkg_install postgresql-server postgresql; then
+          if [ -d "$PKG_DIR/debs" ]; then
+            die "PostgreSQL install failed: OS ${distro:-unknown} is not in this offline bundle (bundled: $(bundled_distros)) and the online repository is unreachable"
+          else
+            die "PostgreSQL install failed: the online repository is unreachable (use the -offline package if this host has no internet access)"
+          fi
+        fi
+        [ -f /var/lib/pgsql/data/PG_VERSION ] || postgresql-setup --initdb
+      fi
     fi
   fi
   systemctl enable --now postgresql >/dev/null 2>&1 || true
@@ -371,12 +452,28 @@ firewall() {
   fi
 }
 
+http_ready() {
+  local port="$1" line
+  if command -v curl >/dev/null; then
+    curl -fsS "http://127.0.0.1:${port}/readyz" >/dev/null 2>&1
+    return $?
+  fi
+  exec 3<>"/dev/tcp/127.0.0.1/${port}" 2>/dev/null || return 1
+  printf 'GET /readyz HTTP/1.0\r\nHost: 127.0.0.1\r\n\r\n' >&3 2>/dev/null || { exec 3>&- 3<&-; return 1; }
+  IFS= read -r line <&3 || line=""
+  exec 3>&- 3<&-
+  case "$line" in
+    *" 200 "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 wait_ready() {
   local port
   port="$(conf_port CENDORYX_LISTEN_ADDR)"
   [ -n "$port" ] || port="$DASHBOARD_PORT"
   for _ in $(seq 1 60); do
-    if curl -fsS "http://127.0.0.1:${port}/readyz" >/dev/null 2>&1; then return 0; fi
+    if http_ready "$port"; then return 0; fi
     sleep 1
   done
   return 1
@@ -411,7 +508,6 @@ print_setup_code() {
 
 do_install() {
   ensure_postgres
-  command -v curl >/dev/null || pkg_install curl
   ensure_user_and_dirs
   choose_network
   local pw
@@ -425,7 +521,9 @@ do_install() {
   systemctl enable "$SERVICE" >/dev/null 2>&1
   systemctl restart "$SERVICE"
   wait_ready || { journalctl -u "$SERVICE" -n 40 --no-pager >&2 || true; die "the server did not become ready"; }
-  say "Cendoryx is running: http://$(hostname -I 2>/dev/null | awk '{print $1}'):${DASHBOARD_PORT}/ (devices: port $AGENT_PORT)"
+  local host_ip
+  host_ip="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  say "Cendoryx is running: http://${host_ip:-127.0.0.1}:${DASHBOARD_PORT}/ (devices: port $AGENT_PORT)"
   print_setup_code
 }
 
