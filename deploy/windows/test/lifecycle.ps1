@@ -26,6 +26,15 @@ if ($args -contains '-Build') {
     & pwsh -NoProfile -File (Join-Path $repo 'deploy\windows\test\build-broken-msi.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'building the broken MSI failed' }
 }
+# The broken MSI is only a repack of the 0.2.1 stage with a stub cendoryx.exe; it needs the
+# Windows Installer service, which an unelevated developer shell cannot start (wix error
+# 1631). Build it here when it is older than the 0.2.1 MSI; the output goes to a log.
+if ((Test-Path $msi021) -and (-not (Test-Path $msi022) -or (Get-Item $msi022).LastWriteTime -lt (Get-Item $msi021).LastWriteTime)) {
+    $buildLog = Join-Path $release 'build-broken.log'
+    Write-Output "building the broken MSI (log: $buildLog)"
+    & pwsh -NoProfile -File (Join-Path $repo 'deploy\windows\test\build-broken-msi.ps1') *> $buildLog
+    if ($LASTEXITCODE -ne 0) { Get-Content $buildLog -Tail 15; throw "building the broken MSI failed, see $buildLog" }
+}
 # PackagePostgresIds lists postgres.exe processes running from the install dir. It asks the
 # kernel for the image path because Get-Process/WMI show none for a process that is still
 # suspended (a PostgreSQL backend whose postmaster died while starting it).
