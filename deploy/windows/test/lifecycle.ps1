@@ -15,9 +15,9 @@ $release = Join-Path $repo 'release'
 $msi020 = Join-Path $release 'cendoryx-server-0.2.0-x64.msi'
 $msi021 = Join-Path $release 'cendoryx-server-0.2.1-x64.msi'
 $msi022 = Join-Path $release 'cendoryx-server-0.2.2-broken-x64.msi'
-# Build the three packages from the current source first, so the test never runs stale MSIs
-# (pass -NoBuild to reuse the ones in release\).
-if ($args -notcontains '-NoBuild') {
+# The MSIs are built by the developer account (Go, pnpm, WiX live in its profile); this
+# elevated test only installs them. -Build rebuilds them here when that account is the same.
+if ($args -contains '-Build') {
     $pgZip = 'E:\gotmp-k2\pg16-win.zip'
     foreach ($v in '0.2.0', '0.2.1') {
         & pwsh -NoProfile -File (Join-Path $repo 'deploy\build-windows-release.ps1') -Version $v -PgZip $pgZip
@@ -26,9 +26,33 @@ if ($args -notcontains '-NoBuild') {
     & pwsh -NoProfile -File (Join-Path $repo 'deploy\windows\test\build-broken-msi.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'building the broken MSI failed' }
 }
+# Preflight: everything this test depends on, checked before anything is installed, so a
+# run never fails halfway for a reason that was knowable up front.
+$problems = New-Object System.Collections.Generic.List[string]
+Write-Output ("account: {0}  profile: {1}" -f [Security.Principal.WindowsIdentity]::GetCurrent().Name, $env:USERPROFILE)
+$newestSource = (Get-ChildItem (Join-Path $repo 'deploy\windows') -Recurse -File -Include *.ps1, *.wxs | Where-Object { $_.FullName -notlike '*\test\*' } |
+        Measure-Object LastWriteTime -Maximum).Maximum
 foreach ($m in $msi020, $msi021, $msi022) {
-    if (-not (Test-Path $m)) { throw "Missing MSI: $m" }
+    if (-not (Test-Path $m)) { $problems.Add("missing MSI $m") }
+    elseif ((Get-Item $m).LastWriteTime -lt $newestSource) { $problems.Add("stale MSI $(Split-Path $m -Leaf): built $((Get-Item $m).LastWriteTime), source changed $newestSource") }
 }
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) { $problems.Add('node is not on PATH for this account (needed for the setup wizard e2e)') }
+if (-not (Test-Path (Join-Path $repo 'web\node_modules\playwright-core'))) { $problems.Add('web\node_modules\playwright-core is missing') }
+foreach ($port in 8080, 8443, 54329) {
+    $owner = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($owner) {
+        $proc = (Get-Process -Id $owner.OwningProcess -ErrorAction SilentlyContinue).Path
+        if ($proc -notlike "$env:ProgramFiles\Cendoryx\*") { $problems.Add("port $port is used by $proc") }
+    }
+}
+if ((Get-Service msiserver).StartType -eq 'Disabled') { $problems.Add('the Windows Installer service is disabled') }
+if ($problems.Count -gt 0) {
+    Write-Output 'PREFLIGHT FAILED, nothing was installed:'
+    $problems | ForEach-Object { Write-Output "  - $_" }
+    [IO.File]::WriteAllLines((Join-Path $release 'windows-lifecycle-result.txt'), (@('PREFLIGHT FAILED') + $problems))
+    exit 2
+}
+Write-Output 'preflight ok'
 
 $installDir = Join-Path $env:ProgramFiles 'Cendoryx'
 $programData = Join-Path $env:ProgramData 'Cendoryx'
