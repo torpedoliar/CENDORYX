@@ -55,7 +55,14 @@
     <CustomAction Id="RunUninstall" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
     <CustomAction Id="RunUninstallPurge" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
 
+    <!-- A failed first install undoes what setup.ps1 registered (services, firewall, task);
+         the data folder is kept, so a retry reuses the cluster. Rollback actions run before
+         the files are rolled back, so setup.ps1 is still there. -->
+    <SetProperty Id="RunInstallRollback" Sequence="execute" Before="RunInstallRollback"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup.ps1&quot; -Mode uninstall" />
+    <CustomAction Id="RunInstallRollback" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
     <InstallExecuteSequence>
+      <Custom Action="RunInstallRollback" Before="RunSetup" Condition="NOT WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
       <!-- Before the old product's files go: back up and stop both services. -->
       <Custom Action="RunRollbackStart" Before="RunPreUpgrade" Condition="WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
       <Custom Action="RunPreUpgrade" Before="RemoveExistingProducts" Condition="WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />

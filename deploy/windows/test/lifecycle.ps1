@@ -89,6 +89,14 @@ function CleanPrior {
     foreach ($m in $msi020, $msi021) {
         RunMsi @('/x', $m, 'PURGE=1', '/qn') | Out-Null
     }
+    # A failed earlier run can leave the services registered without their files.
+    foreach ($svc in 'Cendoryx', 'CendoryxPostgreSQL') {
+        if (Get-Service $svc -ErrorAction SilentlyContinue) { & sc.exe delete $svc | Out-Null }
+    }
+    Get-Process postgres -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$installDir*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-NetFirewallRule -DisplayName 'Cendoryx dashboard', 'Cendoryx devices' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    Unregister-ScheduledTask -TaskName 'Cendoryx custody retention' -Confirm:$false -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 2
     if (Test-Path $programData) {
         & takeown.exe /F $programData /A /R /D Y 2>$null | Out-Null
         & icacls.exe $programData /reset /T /Q 2>$null | Out-Null
