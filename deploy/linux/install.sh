@@ -2,8 +2,8 @@
 # Cendoryx installer for Linux (pilot plan Task 7). Ubuntu 22.04/24.04 and Debian 12 are
 # supported; RHEL-family (dnf) is best effort.
 #
-#   sudo ./install.sh                       install (asks for the reverse proxy address)
-#   sudo ./install.sh --unattended --proxy-ip 10.0.0.2
+#   sudo ./install.sh                       install (asks for the ports and the proxy address)
+#   sudo ./install.sh --unattended --proxy-ip 10.0.0.2 [--dashboard-port 8080] [--agent-port 8443]
 #   sudo ./install.sh upgrade               back up, replace the binaries, migrate, check
 #   sudo ./install.sh restore <backup.tar.gz>
 #   sudo ./install.sh uninstall [--purge]   data and database are kept unless --purge
@@ -19,6 +19,8 @@ PKG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREFIX=/opt/cendoryx
 CONF_DIR=/etc/cendoryx
 CONF="$CONF_DIR/cendoryx.conf"
+# What the installer remembers for the next run (the proxy address); the ports live in $CONF.
+INSTALLER_CONF="$CONF_DIR/installer.conf"
 DATA_DIR=/var/lib/cendoryx
 BACKUP_DIR="$DATA_DIR/backups"
 SERVICE=cendoryx
@@ -29,15 +31,16 @@ MODE=install
 UNATTENDED=0
 PURGE=0
 PROXY_IP=""
-LISTEN_ADDR="0.0.0.0:8080"
-AGENT_PORT=8443
+# Empty: the port this installation already uses ($CONF), else the default.
+DASHBOARD_PORT=""
+AGENT_PORT=""
 RESTORE_FILE=""
 
 say()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -46,7 +49,8 @@ while [ $# -gt 0 ]; do
     --unattended) UNATTENDED=1 ;;
     --purge) PURGE=1 ;;
     --proxy-ip) PROXY_IP="${2:-}"; shift ;;
-    --listen) LISTEN_ADDR="${2:-}"; shift ;;
+    --dashboard-port) DASHBOARD_PORT="${2:-}"; shift ;;
+    --listen) DASHBOARD_PORT="${2:-}"; DASHBOARD_PORT="${DASHBOARD_PORT##*:}"; shift ;;   # older spelling: host:port
     --agent-port) AGENT_PORT="${2:-}"; shift ;;
     -h|--help) usage ;;
     *) die "unknown argument: $1 (see --help)" ;;
@@ -72,6 +76,124 @@ random_b64() { head -c "$1" /dev/urandom | base64 | tr -d '\n'; }
 random_pw() { head -c 32 /dev/urandom | base64 | tr -d '\n/+=' | cut -c1-32; }
 as_pg() { (cd / && runuser -u postgres -- "$@"); }
 psql_db() { as_pg psql -v ON_ERROR_STOP=1 -q -d "$DB" "$@"; }
+# Questions are asked on a terminal only. CENDORYX_INSTALL_INTERACTIVE=1 asks them on piped
+# input too (deploy/linux/test/run.ps1 answers them that way).
+interactive() { [ "$UNATTENDED" -eq 0 ] && { [ -t 0 ] || [ "${CENDORYX_INSTALL_INTERACTIVE:-}" = 1 ]; }; }
+
+# --- network settings ------------------------------------------------------------------------
+# The ports are chosen at install time (asked interactively, or --dashboard-port/--agent-port)
+# and everything follows them: the bootstrap file, the firewall rules, the printed address.
+# Each one comes from the command line, else what this installation already uses, else the
+# default. The proxy address is remembered in $INSTALLER_CONF for the next run.
+
+conf_port() { [ -f "$CONF" ] && sed -n "s/^$1=.*:\([0-9][0-9]*\)[[:space:]]*\$/\1/p" "$CONF" | tail -1; return 0; }
+remembered_proxy() { [ -f "$INSTALLER_CONF" ] && sed -n 's/^PROXY_IP=//p' "$INSTALLER_CONF" | tail -1; return 0; }
+
+# listening PORT: true when something listens on the TCP port (IPv4 or IPv6). Reads /proc so
+# it needs no ss/netstat.
+listening() {
+  local hex
+  hex="$(printf ':%04X' "$1")"
+  awk -v h="$hex" '$4 == "0A" && substr($2, length($2) - 4) == h { f = 1 } END { exit !f }' /proc/net/tcp /proc/net/tcp6 2>/dev/null
+}
+
+# port_problem PORT: prints nothing when the server can listen on PORT, otherwise why not.
+port_problem() {
+  local p="$1" start
+  case "$p" in ''|*[!0-9]*) echo "must be a number from 1 to 65535"; return ;; esac
+  if [ "$p" -lt 1 ] || [ "$p" -gt 65535 ]; then echo "must be a number from 1 to 65535"; return; fi
+  start="$(cat /proc/sys/net/ipv4/ip_unprivileged_port_start 2>/dev/null || echo 1024)"
+  if [ "$p" -lt "$start" ]; then echo "is below $start: the service runs without root rights and cannot listen there"; return; fi
+  if [ "$p" -eq 5432 ]; then echo "is the PostgreSQL port"; return; fi
+  # A running Cendoryx holds its own ports; it is restarted on them, so they are fine.
+  if { [ "$p" = "$OLD_DASHBOARD_PORT" ] || [ "$p" = "$OLD_AGENT_PORT" ]; } && systemctl is-active -q "$SERVICE" 2>/dev/null; then return; fi
+  if listening "$p"; then echo "is already used by another program"; fi
+}
+
+# free_port START AVOID...: the first port from START up without a problem and not in AVOID.
+free_port() {
+  local p="$1" a skip; shift
+  for _ in $(seq 1 200); do
+    skip=0
+    for a in "$@"; do [ "$p" = "$a" ] && skip=1; done
+    if [ "$skip" -eq 0 ] && [ -z "$(port_problem "$p")" ]; then echo "$p"; return; fi
+    p=$((p + 1))
+  done
+}
+
+valid_ipv4() {
+  local ip="$1" o
+  [[ "$ip" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]] || return 1
+  IFS=. read -r -a o <<<"$ip"
+  for x in "${o[@]}"; do [ "$x" -le 255 ] || return 1; done
+}
+
+# port_errors: prints one line per problem with the chosen settings (nothing when they work).
+port_errors() {
+  local why
+  why="$(port_problem "$DASHBOARD_PORT")"
+  [ -n "$why" ] && echo "dashboard port $DASHBOARD_PORT $why$(suggest "$DASHBOARD_PORT" "$AGENT_PORT")"
+  why="$(port_problem "$AGENT_PORT")"
+  [ -n "$why" ] && echo "device port $AGENT_PORT $why$(suggest "$AGENT_PORT" "$DASHBOARD_PORT")"
+  [ "$DASHBOARD_PORT" = "$AGENT_PORT" ] && echo "the dashboard and the devices need different ports (both $AGENT_PORT)"
+  if [ -n "$PROXY_IP" ] && ! valid_ipv4 "$PROXY_IP"; then echo "proxy address $PROXY_IP is not an IPv4 address such as 10.0.0.2"; fi
+  return 0
+}
+suggest() {
+  case "$1" in ''|*[!0-9]*) return ;; esac
+  local f
+  f="$(free_port $(( $1 < 1024 ? 8080 : $1 + 1000 )) "$2")"
+  [ -n "$f" ] && echo " (free: $f)"
+}
+
+# choose_network decides the ports and the proxy address. Interactive: asks, with the current
+# or a usable default, until the answers work. Unattended: refuses settings that do not work.
+# The Cendoryx service is stopped before this, so its own ports count as free.
+choose_network() {
+  local d a errs
+  d="$(conf_port CENDORYX_LISTEN_ADDR)"; a="$(conf_port CENDORYX_AGENT_LISTEN_ADDR)"
+  OLD_DASHBOARD_PORT="$d"; OLD_AGENT_PORT="$a"; OLD_PROXY_IP="$(remembered_proxy)"
+  [ -n "$DASHBOARD_PORT" ] || DASHBOARD_PORT="${d:-8080}"
+  [ -n "$AGENT_PORT" ] || AGENT_PORT="${a:-8443}"
+  [ -n "$PROXY_IP" ] || PROXY_IP="$OLD_PROXY_IP"
+  if interactive; then
+    # A default nobody can use is replaced by a free port before asking.
+    [ -z "$(port_problem "$DASHBOARD_PORT")" ] || DASHBOARD_PORT="$(free_port 9080 "$AGENT_PORT")"
+    [ -z "$(port_problem "$AGENT_PORT")" ] || AGENT_PORT="$(free_port 9443 "$DASHBOARD_PORT")"
+    while :; do
+      echo
+      say "network settings (any free ports work; the reverse proxy must forward to them)"
+      read -r -p "  dashboard port (the proxy forwards HTTPS here) [$DASHBOARD_PORT]: " ans || true
+      [ -z "${ans:-}" ] || DASHBOARD_PORT="$ans"
+      read -r -p "  device port (the proxy passes device TLS here) [$AGENT_PORT]: " ans || true
+      [ -z "${ans:-}" ] || AGENT_PORT="$ans"
+      read -r -p "  IP address of the reverse proxy, the only host allowed to reach both ports (- for none) [${PROXY_IP:-none}]: " ans || true
+      if [ "${ans:-}" = "-" ]; then PROXY_IP=""; elif [ -n "${ans:-}" ]; then PROXY_IP="$ans"; fi
+      errs="$(port_errors)"
+      [ -z "$errs" ] && break
+      printf '%s\n' "$errs" | while read -r l; do warn "$l"; done
+    done
+  else
+    errs="$(port_errors)"
+    [ -z "$errs" ] || die "cannot use these settings: $(printf '%s; ' "$errs")run again with other --dashboard-port/--agent-port values"
+  fi
+  say "ports: dashboard $DASHBOARD_PORT, devices $AGENT_PORT; proxy ${PROXY_IP:-none (local firewall not restricted)}"
+}
+
+remember_network() {
+  umask 077
+  printf '# Written by the Cendoryx installer; read again by the next install or upgrade.\nPROXY_IP=%s\n' "$PROXY_IP" >"$INSTALLER_CONF"
+  chmod 0600 "$INSTALLER_CONF"
+}
+
+# sync_bootstrap makes an existing bootstrap file use the chosen ports; secrets stay.
+sync_bootstrap() {
+  sed -i -e "s|^CENDORYX_LISTEN_ADDR=.*|CENDORYX_LISTEN_ADDR=0.0.0.0:${DASHBOARD_PORT}|" \
+    -e "s|^CENDORYX_AGENT_LISTEN_ADDR=.*|CENDORYX_AGENT_LISTEN_ADDR=0.0.0.0:${AGENT_PORT}|" "$CONF"
+  [ "$OLD_DASHBOARD_PORT" = "$DASHBOARD_PORT" ] || say "bootstrap file: dashboard port is now $DASHBOARD_PORT"
+  [ "$OLD_AGENT_PORT" = "$AGENT_PORT" ] || say "bootstrap file: device port is now $AGENT_PORT"
+}
+OLD_DASHBOARD_PORT=""; OLD_AGENT_PORT=""; OLD_PROXY_IP=""
 
 ensure_postgres() {
   if ! command -v psql >/dev/null || ! command -v pg_dump >/dev/null; then
@@ -139,6 +261,7 @@ write_bootstrap() {
   local pw="$1"
   if [ -f "$CONF" ]; then
     say "keeping the existing bootstrap file $CONF"
+    sync_bootstrap
     return
   fi
   say "writing the bootstrap file $CONF (database URL, listeners, data dir, master key)"
@@ -149,7 +272,7 @@ write_bootstrap() {
 # the master key, stored secrets and the device certificates cannot be read.
 CENDORYX_AUTH_ENABLED=1
 CENDORYX_DATABASE_URL=postgres://cendoryx_app:${pw}@127.0.0.1:5432/${DB}?sslmode=disable
-CENDORYX_LISTEN_ADDR=${LISTEN_ADDR}
+CENDORYX_LISTEN_ADDR=0.0.0.0:${DASHBOARD_PORT}
 CENDORYX_AGENT_LISTEN_ADDR=0.0.0.0:${AGENT_PORT}
 CENDORYX_DATA_DIR=${DATA_DIR}
 CENDORYX_MASTER_KEY=$(random_b64 32)
@@ -216,32 +339,42 @@ EOF
   systemctl enable --now cendoryx-retention.timer >/dev/null 2>&1 || true
 }
 
+# firewall allows both ports from the proxy only, and drops the rules this installer made for
+# ports or a proxy address it no longer uses.
 firewall() {
-  if [ -z "$PROXY_IP" ] && [ "$UNATTENDED" -eq 0 ] && [ -t 0 ]; then
-    read -r -p "IP address of the reverse proxy (Zoraxy/NPM) that may reach port $AGENT_PORT [skip]: " PROXY_IP || true
+  local ufw_on=0 fwd_on=0 p
+  command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active" && ufw_on=1
+  command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1 && fwd_on=1
+  if [ -n "$OLD_PROXY_IP" ]; then
+    for p in $OLD_DASHBOARD_PORT $OLD_AGENT_PORT; do
+      [ "$OLD_PROXY_IP" = "$PROXY_IP" ] && { [ "$p" = "$DASHBOARD_PORT" ] || [ "$p" = "$AGENT_PORT" ]; } && continue
+      [ "$ufw_on" -eq 1 ] && ufw delete allow from "$OLD_PROXY_IP" to any port "$p" proto tcp >/dev/null 2>&1 || true
+      [ "$fwd_on" -eq 1 ] && firewall-cmd -q --permanent --remove-rich-rule="rule family=ipv4 source address=$OLD_PROXY_IP port port=$p protocol=tcp accept" 2>/dev/null || true
+    done
   fi
   if [ -z "$PROXY_IP" ]; then
-    warn "no proxy address given: allow port $AGENT_PORT only from the reverse proxy in your firewall"
-    return
+    [ "$fwd_on" -eq 1 ] && { firewall-cmd -q --reload || true; }
+    warn "no proxy address given: allow ports $DASHBOARD_PORT and $AGENT_PORT only from the reverse proxy in your firewall"
+    return 0
   fi
-  if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q "Status: active"; then
-    ufw allow from "$PROXY_IP" to any port "$AGENT_PORT" proto tcp >/dev/null
-    ufw allow from "$PROXY_IP" to any port "${LISTEN_ADDR##*:}" proto tcp >/dev/null
-    say "ufw: ports $AGENT_PORT and ${LISTEN_ADDR##*:} allowed from $PROXY_IP only"
-  elif command -v firewall-cmd >/dev/null && firewall-cmd --state >/dev/null 2>&1; then
-    for p in "$AGENT_PORT" "${LISTEN_ADDR##*:}"; do
+  if [ "$ufw_on" -eq 1 ]; then
+    for p in "$DASHBOARD_PORT" "$AGENT_PORT"; do ufw allow from "$PROXY_IP" to any port "$p" proto tcp >/dev/null; done
+    say "ufw: ports $DASHBOARD_PORT and $AGENT_PORT allowed from $PROXY_IP only"
+  elif [ "$fwd_on" -eq 1 ]; then
+    for p in "$DASHBOARD_PORT" "$AGENT_PORT"; do
       firewall-cmd -q --permanent --add-rich-rule="rule family=ipv4 source address=$PROXY_IP port port=$p protocol=tcp accept"
     done
     firewall-cmd -q --reload
-    say "firewalld: ports $AGENT_PORT and ${LISTEN_ADDR##*:} allowed from $PROXY_IP only"
+    say "firewalld: ports $DASHBOARD_PORT and $AGENT_PORT allowed from $PROXY_IP only"
   else
-    warn "no active ufw/firewalld: allow ports $AGENT_PORT and ${LISTEN_ADDR##*:} only from $PROXY_IP in your firewall"
+    warn "no active ufw/firewalld: allow ports $DASHBOARD_PORT and $AGENT_PORT only from $PROXY_IP in your firewall"
   fi
 }
 
 wait_ready() {
-  local port="${LISTEN_ADDR##*:}"
-  if [ -f "$CONF" ]; then port="$(sed -n 's/^CENDORYX_LISTEN_ADDR=.*:\([0-9]*\)$/\1/p' "$CONF")"; fi
+  local port
+  port="$(conf_port CENDORYX_LISTEN_ADDR)"
+  [ -n "$port" ] || port="$DASHBOARD_PORT"
   for _ in $(seq 1 60); do
     if curl -fsS "http://127.0.0.1:${port}/readyz" >/dev/null 2>&1; then return 0; fi
     sleep 1
@@ -280,6 +413,7 @@ do_install() {
   ensure_postgres
   command -v curl >/dev/null || pkg_install curl
   ensure_user_and_dirs
+  choose_network
   local pw
   pw="$(app_password)"
   install_files
@@ -287,10 +421,11 @@ do_install() {
   write_bootstrap "$pw"
   write_units
   firewall
+  remember_network
   systemctl enable "$SERVICE" >/dev/null 2>&1
   systemctl restart "$SERVICE"
   wait_ready || { journalctl -u "$SERVICE" -n 40 --no-pager >&2 || true; die "the server did not become ready"; }
-  say "Cendoryx is running: http://$(hostname -I 2>/dev/null | awk '{print $1}'):${LISTEN_ADDR##*:}/ (devices: port $AGENT_PORT)"
+  say "Cendoryx is running: http://$(hostname -I 2>/dev/null | awk '{print $1}'):${DASHBOARD_PORT}/ (devices: port $AGENT_PORT)"
   print_setup_code
 }
 
@@ -301,9 +436,14 @@ do_upgrade() {
   local bk
   bk="$(backup pre-upgrade)"
   say "backup: $bk"
+  local change=0
+  [ -n "$DASHBOARD_PORT$AGENT_PORT$PROXY_IP" ] && change=1
   systemctl stop "$SERVICE"
+  # An upgrade keeps the network settings unless new ones are given.
+  if [ "$change" -eq 1 ]; then UNATTENDED=1 choose_network; fi
   install_files
   migrate "$(app_password)"
+  if [ "$change" -eq 1 ]; then sync_bootstrap; firewall; remember_network; fi
   write_units
   systemctl start "$SERVICE"
   if wait_ready; then
@@ -351,6 +491,12 @@ SQL
   chown root:root "$BACKUP_DIR"
   install -m 0640 -o root -g "$SVC_USER" "$tmp/cendoryx.conf" "$CONF"
   rm -rf "$tmp"
+  # The devices know the backed-up ports, so those come back unless others are given; they
+  # are checked again because this machine may use them for something else.
+  choose_network
+  sync_bootstrap
+  firewall
+  remember_network
   # The runtime role (cluster-wide) gets the password the restored bootstrap file names.
   migrate "$(app_password)"
   write_units
@@ -370,6 +516,10 @@ do_uninstall() {
       read -r -p "Delete the database, $DATA_DIR (CAs, backups) and $CONF for good? Type DELETE: " answer
       [ "$answer" = "DELETE" ] || die "kept everything"
     fi
+    # The firewall rules this installer made go too.
+    OLD_DASHBOARD_PORT="$(conf_port CENDORYX_LISTEN_ADDR)"; OLD_AGENT_PORT="$(conf_port CENDORYX_AGENT_LISTEN_ADDR)"
+    OLD_PROXY_IP="$(remembered_proxy)"; PROXY_IP=""; DASHBOARD_PORT=""; AGENT_PORT=""
+    [ -z "$OLD_PROXY_IP" ] || firewall 2>/dev/null || true
     as_pg psql -qc "DROP DATABASE IF EXISTS $DB WITH (FORCE)" || true
     as_pg psql -qc "DROP ROLE IF EXISTS cendoryx_app" || true
     rm -rf "$DATA_DIR" "$CONF_DIR"
