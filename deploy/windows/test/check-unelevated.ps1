@@ -97,6 +97,19 @@ try {
     DoRestore
     Check 'restore brings back the same migrations, setup state and CA' (Facts) $before
     Check 'restored server still waits for the wizard' (Setup '/v1/setup') '{"required":true}'
+    # --- leftover postgres.exe after a stop -------------------------------------------------
+    ServerStop
+    $running = @(PackagePostgres)
+    Check 'running postmaster and backends are found, none counted as orphan' ("{0}/{1}" -f ($running.Count -gt 0), @($running | Where-Object { $_.Orphan }).Count) 'True/0'
+    PgStop
+    $orphanPid = [int](& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'spawn-suspended.ps1') -Exe (Join-Path $PgBin 'postgres.exe'))
+    $found = @(PackagePostgres)
+    Check 'suspended backend without a postmaster is found as orphan' (@($found | Where-Object { $_.Id -eq $orphanPid -and $_.Orphan }).Count) 1
+    $t = [Diagnostics.Stopwatch]::StartNew()
+    StopStrayPostgres
+    Check 'StopStrayPostgres kills it at once' ("{0}/{1}" -f (@(PackagePostgres).Count), ($t.Elapsed.TotalSeconds -lt 5)) '0/True'
+    PgStart
+    Check 'cluster starts again afterwards' (Scalar 'postgres' 'SELECT 1') 1
 } catch {
     Write-Output ('FAIL aborted: ' + $_.Exception.Message)
     $script:fails++

@@ -26,6 +26,29 @@ if ($args -contains '-Build') {
     & pwsh -NoProfile -File (Join-Path $repo 'deploy\windows\test\build-broken-msi.ps1')
     if ($LASTEXITCODE -ne 0) { throw 'building the broken MSI failed' }
 }
+# PackagePostgresIds lists postgres.exe processes running from the install dir. It asks the
+# kernel for the image path because Get-Process/WMI show none for a process that is still
+# suspended (a PostgreSQL backend whose postmaster died while starting it).
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class CdxTestProc {
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    public static string ImagePath(int pid) {
+        IntPtr h = OpenProcess(0x1000, false, pid);
+        if (h == IntPtr.Zero) return null;
+        try { var sb = new StringBuilder(1024); int n = sb.Capacity; return QueryFullProcessImageName(h, 0, sb, ref n) ? sb.ToString() : null; }
+        finally { CloseHandle(h); }
+    }
+}
+'@
+function PackagePostgresIds {
+    Get-Process postgres -ErrorAction SilentlyContinue |
+        Where-Object { [string][CdxTestProc]::ImagePath($_.Id) -like "$env:ProgramFiles\Cendoryx\*" } |
+        ForEach-Object { $_.Id }
+}
+
 # Preflight: everything this test depends on, checked before anything is installed, so a
 # run never fails halfway for a reason that was knowable up front.
 $problems = New-Object System.Collections.Generic.List[string]
@@ -41,7 +64,11 @@ if (-not (Test-Path (Join-Path $repo 'web\node_modules\playwright-core'))) { $pr
 foreach ($port in 8080, 8443, 54329) {
     $owner = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($owner) {
-        $proc = (Get-Process -Id $owner.OwningProcess -ErrorAction SilentlyContinue).Path
+        # A socket whose creator is gone is held by a child that inherited it (a leftover
+        # postgres backend); CleanPrior removes those and checks the ports again.
+        if (-not (Get-Process -Id $owner.OwningProcess -ErrorAction SilentlyContinue)) { continue }
+        $proc = [CdxTestProc]::ImagePath([int]$owner.OwningProcess)
+        if (-not $proc) { $proc = "PID $($owner.OwningProcess) (path unreadable: run elevated)" }
         if ($proc -notlike "$env:ProgramFiles\Cendoryx\*") { $problems.Add("port $port is used by $proc") }
     }
 }
@@ -128,7 +155,19 @@ function CleanPrior {
     foreach ($svc in 'Cendoryx', 'CendoryxPostgreSQL') {
         if (Get-Service $svc -ErrorAction SilentlyContinue) { & sc.exe delete $svc | Out-Null }
     }
-    Get-Process postgres -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$installDir*" } | Stop-Process -Force -ErrorAction SilentlyContinue
+    PackagePostgresIds | ForEach-Object { Write-Output "killing leftover postgres.exe $_"; Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
+    # Test machine only: a postgres.exe whose path even an administrator cannot read and whose
+    # parent is gone is treated as a leftover of an earlier run as well.
+    $alive = @{}; Get-Process | ForEach-Object { $alive[$_.Id] = $true }
+    Get-CimInstance Win32_Process -Filter "Name='postgres.exe'" |
+        Where-Object { -not [CdxTestProc]::ImagePath([int]$_.ProcessId) -and -not $alive.ContainsKey([int]$_.ParentProcessId) } |
+        ForEach-Object { Write-Output "killing orphan postgres.exe $($_.ProcessId) (path unreadable)"; Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Seconds 1
+    $still = @(PackagePostgresIds)
+    if ($still.Count -gt 0) { throw "postgres.exe $($still -join ', ') from $installDir cannot be stopped; reboot and run again" }
+    foreach ($port in 8080, 8443, 54329) {
+        if (Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue) { throw "port $port is still in use after the cleanup; reboot and run again" }
+    }
     Get-NetFirewallRule -DisplayName 'Cendoryx dashboard', 'Cendoryx devices' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     Unregister-ScheduledTask -TaskName 'Cendoryx custody retention' -Confirm:$false -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
@@ -255,8 +294,11 @@ try {
     Check 'uninstall purge msiexec exit' $rc 0
     Check 'ProgramData removed on purge' (Test-Path $programData) $false
 
+    Check 'no postgres.exe of the package left after purge' (@(PackagePostgresIds).Count) 0
+
     $rc = RunMsi @('/i', $msi021, 'PROXYIP=127.0.0.1', '/qn', '/l*v', (Join-Path $release 'msi-clean-for-restore.log'))
     Check 'clean install before restore msiexec exit' $rc 0
+    if ($rc -ne 0) { throw 'the clean install failed, so there is nothing to restore into (see msi-clean-for-restore.log); stopping here' }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installDir 'setup.ps1') -Mode restore -Backup $backupCopy
     Check 'setup.ps1 -Mode restore exit' $LASTEXITCODE 0
     Remove-Item $backupCopy -Force -ErrorAction SilentlyContinue

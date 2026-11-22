@@ -107,17 +107,63 @@ function WaitPostgres {
     Fail 'PostgreSQL does not answer'
 }
 
-# StopStrayPostgres makes sure no postgres.exe of this installation outlives its service. A
-# service stop can return while backends are still exiting; the next start then fails with
-# "pre-existing shared memory block is still in use" (found by the elevated MSI test).
-function StopStrayPostgres {
+# ImagePath asks the kernel for a process's executable. WMI's ExecutablePath and .NET's
+# Process.Path read the process's module list, which is empty for a process that was created
+# suspended: PostgreSQL starts every backend suspended and resumes it after handing over the
+# shared memory, so a postmaster killed in that window leaves a child nothing can identify.
+function ImagePath([int]$processId) {
+    if (-not ('CdxProc' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Text;
+public static class CdxProc {
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    public static string ImagePath(int pid) {
+        IntPtr h = OpenProcess(0x1000, false, pid); // PROCESS_QUERY_LIMITED_INFORMATION
+        if (h == IntPtr.Zero) return null;
+        try { var sb = new StringBuilder(1024); int n = sb.Capacity; return QueryFullProcessImageName(h, 0, sb, ref n) ? sb.ToString() : null; }
+        finally { CloseHandle(h); }
+    }
+}
+'@
+    }
+    return [CdxProc]::ImagePath($processId)
+}
+
+# PackagePostgres lists the postgres.exe processes started from this package's pgsql\bin.
+function PackagePostgres {
     $pgExe = Join-Path $PgBin 'postgres.exe'
+    $all = @(Get-CimInstance Win32_Process -Filter "Name='postgres.exe'")
+    $alive = @{}
+    Get-Process | ForEach-Object { $alive[$_.Id] = $true }
+    foreach ($p in $all) {
+        $path = ImagePath ([int]$p.ProcessId)
+        if (-not $path) { $path = $p.ExecutablePath }
+        if ($path -eq $pgExe) {
+            # Only a forked child (postgres.exe --forkbackend/--forkchild ...) counts as an
+            # orphan; a postmaster whose pg_ctl parent left is still shutting down.
+            $forked = [string]$p.CommandLine -match '--fork'
+            [pscustomobject]@{ Id = [int]$p.ProcessId; Orphan = $forked -and -not $alive.ContainsKey([int]$p.ParentProcessId) }
+        }
+    }
+}
+
+# StopStrayPostgres makes sure no postgres.exe of this installation outlives its service. A
+# leftover process keeps the cluster's shared memory, and the next start fails with
+# "pre-existing shared memory block is still in use" (found by the elevated MSI test). A child
+# whose postmaster is gone never exits on its own, so it is killed at once; anything else gets
+# ten seconds to finish its shutdown.
+function StopStrayPostgres {
     for ($i = 0; $i -lt 20; $i++) {
-        $left = @(Get-CimInstance Win32_Process -Filter "Name='postgres.exe'" | Where-Object { $_.ExecutablePath -eq $pgExe })
+        $left = @(PackagePostgres)
         if ($left.Count -eq 0) { return }
-        if ($i -eq 10) {
-            Log "stopping $($left.Count) leftover postgres processes"
-            $left | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        # @() around the if: PowerShell 5.1 unrolls a one-element result to the object itself,
+        # and a [pscustomobject] there has no .Count.
+        $kill = @(if ($i -ge 10) { $left } else { $left | Where-Object { $_.Orphan } })
+        if ($kill.Count -gt 0) {
+            Log "stopping $($kill.Count) leftover postgres processes ($(($kill | ForEach-Object { $_.Id }) -join ', '))"
+            $kill | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
         }
         Start-Sleep -Seconds 1
     }
@@ -338,6 +384,7 @@ function DoPreUpgrade {
     }
     if ((Get-Service $Service).Status -ne 'Stopped') { Stop-Service $Service -Force }
     if ((Get-Service $PgService -ErrorAction SilentlyContinue) -and (Get-Service $PgService).Status -ne 'Stopped') { Stop-Service $PgService -Force }
+    StopStrayPostgres
 }
 
 function DoInstall {

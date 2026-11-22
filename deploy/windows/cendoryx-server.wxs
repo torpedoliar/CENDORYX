@@ -25,6 +25,11 @@
     <Property Id="AGENTPORT" Value="8443" Secure="yes" />
     <Property Id="PURGE" Secure="yes" />
     <Property Id="POWERSHELLEXE" Value="powershell.exe" />
+    <!-- Keep the Restart Manager away from our processes. In a quiet install it terminates
+         whatever holds a package file, including postgres.exe in the middle of starting a
+         backend, which leaves a suspended child that holds the cluster's shared memory.
+         setup.ps1 stops both services itself before any file is replaced or removed. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Cendoryx" />
