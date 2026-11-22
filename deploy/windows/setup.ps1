@@ -107,8 +107,27 @@ function WaitPostgres {
     Fail 'PostgreSQL does not answer'
 }
 
+# StopStrayPostgres makes sure no postgres.exe of this installation outlives its service. A
+# service stop can return while backends are still exiting; the next start then fails with
+# "pre-existing shared memory block is still in use" (found by the elevated MSI test).
+function StopStrayPostgres {
+    $pgExe = Join-Path $PgBin 'postgres.exe'
+    for ($i = 0; $i -lt 20; $i++) {
+        $left = @(Get-CimInstance Win32_Process -Filter "Name='postgres.exe'" | Where-Object { $_.ExecutablePath -eq $pgExe })
+        if ($left.Count -eq 0) { return }
+        if ($i -eq 10) {
+            Log "stopping $($left.Count) leftover postgres processes"
+            $left | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        }
+        Start-Sleep -Seconds 1
+    }
+    Fail 'postgres processes of this installation do not stop'
+}
+
 function EnsurePostgres {
     InitCluster
+    $svc = Get-Service $PgService -ErrorAction SilentlyContinue
+    if (-not $svc -or $svc.Status -ne 'Running') { StopStrayPostgres }
     if (-not (Get-Service $PgService -ErrorAction SilentlyContinue)) {
         Log 'registering the PostgreSQL service'
         Exec (Join-Path $PgBin 'pg_ctl.exe') @('register', '-N', $PgService, '-D', $PgData, '-S', 'auto', '-w') | Out-Null
@@ -351,6 +370,7 @@ function DoUninstall {
     Get-NetFirewallRule -DisplayName 'Cendoryx dashboard', 'Cendoryx devices' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
     if (Get-Service $PgService -ErrorAction SilentlyContinue) {
         Stop-Service $PgService -Force -ErrorAction SilentlyContinue
+        StopStrayPostgres
         $ErrorActionPreference = 'Continue'; & (Join-Path $PgBin 'pg_ctl.exe') unregister -N $PgService 2>$null | Out-Null; $ErrorActionPreference = 'Stop'
         if (Get-Service $PgService -ErrorAction SilentlyContinue) { & sc.exe delete $PgService | Out-Null }
     }
