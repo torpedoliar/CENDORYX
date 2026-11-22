@@ -198,7 +198,9 @@ function CleanPrior {
         $procId = [int]$p.ProcessId
         $path = [CdxTestProc]::ImagePath($procId)
         $parentAlive = $alive.ContainsKey([int]$p.ParentProcessId)
-        $ours = [string]$path -like "$installDir\*"
+        # Config.Msi: Windows Installer moved the in-use postgres.exe there (*.rbf) when it
+        # removed the package, so a leftover runs from there.
+        $ours = ([string]$path -like "$installDir\*") -or ([string]$path -like '*\Config.Msi\*' -and -not $parentAlive)
         if ($ours -or (-not $path -and -not $parentAlive)) {
             $rc = [CdxTestProc]::Kill($procId)
             if ($rc -ne 0) {

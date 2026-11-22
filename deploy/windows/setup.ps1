@@ -159,11 +159,17 @@ function PackagePostgres {
     foreach ($p in $all) {
         $path = ImagePath ([int]$p.ProcessId)
         if (-not $path) { $path = $p.ExecutablePath }
+        $parentGone = -not $alive.ContainsKey([int]$p.ParentProcessId)
         if ($path -eq $pgExe) {
             # Only a forked child (postgres.exe --forkbackend/--forkchild ...) counts as an
             # orphan; a postmaster whose pg_ctl parent left is still shutting down.
             $forked = [string]$p.CommandLine -match '--fork'
-            [pscustomobject]@{ Id = [int]$p.ProcessId; Orphan = $forked -and -not $alive.ContainsKey([int]$p.ParentProcessId) }
+            [pscustomobject]@{ Id = [int]$p.ProcessId; Orphan = $forked -and $parentGone }
+        } elseif ($path -like '*\Config.Msi\*' -and $parentGone) {
+            # Windows Installer moves a file that is in use into Config.Msi (as *.rbf) before
+            # it removes or replaces it, so a leftover postgres.exe of an uninstalled or
+            # upgraded package runs from there. Its parent being gone makes it ours to stop.
+            [pscustomobject]@{ Id = [int]$p.ProcessId; Orphan = $true }
         }
     }
 }

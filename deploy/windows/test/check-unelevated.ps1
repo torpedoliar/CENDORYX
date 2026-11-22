@@ -108,6 +108,17 @@ try {
     $t = [Diagnostics.Stopwatch]::StartNew()
     StopStrayPostgres
     Check 'StopStrayPostgres kills it at once' ("{0}/{1}" -f (@(PackagePostgres).Count), ($t.Elapsed.TotalSeconds -lt 5)) '0/True'
+    # Same, but the executable was moved into Config.Msi the way Windows Installer moves a file
+    # in use before removing it (seen on the elevated run: C:\Config.Msi\22e327.rbf).
+    $copyDir = Join-Path $testRoot 'pgcopy'
+    $msiDir = Join-Path $testRoot 'Config.Msi'
+    New-Item -ItemType Directory -Force -Path $copyDir, $msiDir | Out-Null
+    Copy-Item (Join-Path $PgBin 'postgres.exe') $copyDir
+    $movedPid = [int](& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'spawn-suspended.ps1') -Exe (Join-Path $copyDir 'postgres.exe'))
+    Move-Item (Join-Path $copyDir 'postgres.exe') (Join-Path $msiDir '1a2b3c.rbf')
+    Check 'suspended backend moved into Config.Msi is found as orphan' (@(PackagePostgres | Where-Object { $_.Id -eq $movedPid -and $_.Orphan }).Count) 1
+    StopStrayPostgres
+    Check 'StopStrayPostgres kills it too' ([bool](Get-Process -Id $movedPid -ErrorAction SilentlyContinue)) False
     PgStart
     Check 'cluster starts again afterwards' (Scalar 'postgres' 'SELECT 1') 1
 } catch {
