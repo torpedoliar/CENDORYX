@@ -76,7 +76,9 @@ if (Test-Path $msi) {
     try { [IO.File]::Open($msi, 'Open', 'ReadWrite', 'None').Dispose() }
     catch { throw "$msi is open in another process (an MSI viewer, an msiexec, or a shell holding a WindowsInstaller COM object); close it and build again" }
 }
-wix build -arch x64 -ext WixToolset.Util.wixext -d "Version=$BrokenVersion" -d "Stage=$stage" `
-    (Join-Path $repo 'deploy/windows/cendoryx-server.wxs') $gen -o $msi
+$caDll = Join-Path $release 'ca/CendoryxSetupCA.dll'
+if (-not (Test-Path $caDll)) { & (Join-Path $repo 'deploy/windows/ca/build-ca.ps1') -OutDir (Join-Path $release 'ca') }
+wix build -arch x64 -ext WixToolset.Util.wixext -ext WixToolset.UI.wixext -d "Version=$BrokenVersion" -d "Stage=$stage" -d "CaDll=$caDll" `
+    (Join-Path $repo 'deploy/windows/cendoryx-server.wxs') (Join-Path $repo 'deploy/windows/ui.wxs') $gen -o $msi
 if ($LASTEXITCODE -ne 0) { throw 'wix build broken MSI failed' }
 Write-Output ("broken msi: {0} ({1:N0} MB)" -f $msi, ((Get-Item $msi).Length / 1MB))

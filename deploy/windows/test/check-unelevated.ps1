@@ -9,7 +9,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Stage,
     [int]$PgPortTest = 54339,
-    [int]$HttpPort = 18891
+    [int]$HttpPort = 0
 )
 $ErrorActionPreference = 'Stop'
 $Stage = (Resolve-Path $Stage).Path
@@ -26,8 +26,12 @@ function Check([string]$label, $actual, $expected) {
 # Point the functions at the built package instead of the source folder.
 $App = $Stage
 $PgBin = Join-Path $Stage 'pgsql\bin'
+# Free ports picked now: Windows moves its reserved blocks (Hyper-V/WSL/Docker) at every boot.
+if ($HttpPort -le 0) { $HttpPort = FreePort 28891 @() }
 $DashboardPort = $HttpPort
-$AgentPort = $HttpPort + 1
+$AgentPort = FreePort ($HttpPort + 1) @($HttpPort)
+if (PortProblem $PgPort) { $PgPort = FreePort ($PgPort + 1) @($HttpPort, $AgentPort) }
+Write-Output "ports: dashboard $HttpPort, devices $AgentPort, database $PgPort"
 # Stubs for what needs administrator rights.
 function Restrict([string]$path, [string[]]$extraModify) { }
 function SecureFiles { New-Item -ItemType Directory -Force -Path $DataDir, $Backups | Out-Null }
@@ -66,7 +70,7 @@ try {
     WriteBootstrap $pw
     $confLines = Get-Content $Conf
     Check 'bootstrap file has the six settings' (@($confLines | Where-Object { $_ -match '^CENDORYX_' })).Count 6
-    Check 'bootstrap names the private cluster port' ([bool]($confLines -match ":$PgPortTest/cendoryx\?sslmode=disable")) True
+    Check 'bootstrap names the private cluster port' ([bool]($confLines -match ":$PgPort/cendoryx\?sslmode=disable")) True
     SecureFiles
     Check 'server starts from the bootstrap file and is ready' (ServerStart) True
     Check 'setup wizard pending' (Setup '/v1/setup') '{"required":true}'
@@ -76,6 +80,32 @@ try {
     $before = Facts
     Write-Output "facts (migrations/code pending/ca): $before"
 
+    # --- ports ------------------------------------------------------------------------------
+    $msg = try { CheckPorts; 'passed' } catch { $_.Exception.Message }
+    Write-Output "     CheckPorts said: $msg"
+    Check 'CheckPorts refuses a dashboard port another program holds, and names a free one' ([bool]($msg -match "dashboard port $HttpPort is already used by another program \(free: \d+\)")) True
+    $msg = try { $DashboardPort = $AgentPort; CheckPorts; 'passed' } catch { $_.Exception.Message } finally { $DashboardPort = $HttpPort }
+    Check 'CheckPorts refuses the same port twice' ([bool]($msg -match 'need different ports')) True
+    # A reserved port nothing listens on (port 80, for one, is reserved and held by http.sys).
+    $listeners = @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | ForEach-Object { $_.Port })
+    $reservedPort = 0
+    foreach ($line in (& netsh.exe int ipv4 show excludedportrange protocol=tcp)) {
+        if ($reservedPort -eq 0 -and $line -match '^\s*(\d+)\s+(\d+)\s*$') {
+            for ($p = [int]$Matches[1]; $p -le [int]$Matches[2]; $p++) { if ($listeners -notcontains $p) { $reservedPort = $p; break } }
+        }
+    }
+    if ($reservedPort -gt 0) {
+        Check "PortProblem names a port Windows reserved ($reservedPort)" (PortProblem $reservedPort) 'is reserved by Windows (Hyper-V, WSL or Docker)'
+    } else { Write-Output 'skip PortProblem on a reserved port: this machine reserves none' }
+    $keyBefore = (Select-String -Path $Conf -Pattern '^CENDORYX_MASTER_KEY=').Line
+    $DashboardPort = $HttpPort + 5
+    WriteBootstrap 'unused'
+    Check 'existing bootstrap file follows a new dashboard port' ((Select-String -Path $Conf -Pattern '^CENDORYX_LISTEN_ADDR=').Line) "CENDORYX_LISTEN_ADDR=0.0.0.0:$($HttpPort + 5)"
+    Check 'and keeps its secrets' ((Select-String -Path $Conf -Pattern '^CENDORYX_MASTER_KEY=').Line) $keyBefore
+    $DashboardPort = $HttpPort
+    WriteBootstrap 'unused'
+    Check 'and moves back' ((Select-String -Path $Conf -Pattern '^CENDORYX_LISTEN_ADDR=').Line) "CENDORYX_LISTEN_ADDR=0.0.0.0:$HttpPort"
+
     # --- backup, wipe, restore --------------------------------------------------------------
     ServerStop
     $bk = DoBackup 'check'
@@ -83,7 +113,13 @@ try {
     PgStop
     Remove-Item -Recurse -Force $PgData, $DataDir
     Remove-Item $Conf
-    InitCluster
+    # Another program holds the database port: the new cluster takes the next free one, and the
+    # restore below points the restored bootstrap file at it.
+    $oldPgPort = $PgPort
+    $blocker = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, $PgPort)
+    $blocker.Start()
+    try { InitCluster } finally { $blocker.Stop() }
+    Check 'new cluster moves off a database port that is taken' ($PgPort -ne $oldPgPort) True
     PgStart
     Check 'wiped cluster has no cendoryx database' (Scalar 'postgres' "SELECT count(*) FROM pg_database WHERE datname='$Db'") 0
     # DoRestore with the service calls replaced by the console server.
@@ -96,6 +132,7 @@ try {
     $Backup = $bk
     DoRestore
     Check 'restore brings back the same migrations, setup state and CA' (Facts) $before
+    Check 'restored bootstrap file names the new database port' ([bool](Select-String -Path $Conf -Pattern ":$PgPort/cendoryx\?sslmode=disable" -Quiet)) True
     Check 'restored server still waits for the wizard' (Setup '/v1/setup') '{"required":true}'
     # --- leftover postgres.exe after a stop -------------------------------------------------
     ServerStop
@@ -103,8 +140,14 @@ try {
     Check 'running postmaster and backends are found, none counted as orphan' ("{0}/{1}" -f ($running.Count -gt 0), @($running | Where-Object { $_.Orphan }).Count) 'True/0'
     PgStop
     $orphanPid = [int](& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'spawn-suspended.ps1') -Exe (Join-Path $PgBin 'postgres.exe'))
-    $found = @(PackagePostgres)
-    Check 'suspended backend without a postmaster is found as orphan' (@($found | Where-Object { $_.Id -eq $orphanPid -and $_.Orphan }).Count) 1
+    # The spawning process can take a moment to disappear from the process list; until then the
+    # child still has a parent (StopStrayPostgres polls for 20 s for the same reason).
+    for ($w = 0; $w -lt 10; $w++) {
+        $found = @(PackagePostgres | Where-Object { $_.Id -eq $orphanPid -and $_.Orphan })
+        if ($found.Count -gt 0) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    Check 'suspended backend without a postmaster is found as orphan' $found.Count 1
     $t = [Diagnostics.Stopwatch]::StartNew()
     StopStrayPostgres
     Check 'StopStrayPostgres kills it at once' ("{0}/{1}" -f (@(PackagePostgres).Count), ($t.Elapsed.TotalSeconds -lt 5)) '0/True'
@@ -124,6 +167,10 @@ try {
 } catch {
     Write-Output ('FAIL aborted: ' + $_.Exception.Message)
     $script:fails++
+    # The test root is removed below: show what explains the failure first.
+    foreach ($f in $pgLog, $LogFile, (Join-Path $testRoot 'server.err.log')) {
+        if (Test-Path $f) { Write-Output "--- tail of $f"; Get-Content $f -Tail 15 | ForEach-Object { "    $_" } }
+    }
 } finally {
     ServerStop
     PgStop

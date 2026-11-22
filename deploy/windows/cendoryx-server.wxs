@@ -20,9 +20,35 @@
     Scope="perMachine">
     <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer version of Cendoryx Server is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
-    <Property Id="PROXYIP" Secure="yes" />
-    <Property Id="DASHBOARDPORT" Value="8080" Secure="yes" />
-    <Property Id="AGENTPORT" Value="8443" Secure="yes" />
+    <!-- Network settings. The installer's network dialog asks for them; a quiet install takes
+         them from the command line. Each value comes from, in order: the command line, what
+         the installed version uses (setup.ps1 records it under HKLM\SOFTWARE\Cendoryx\Server),
+         the default. An empty PROXYIP opens the ports to the local subnet. -->
+    <Property Id="PROXYIP" Secure="yes">
+      <RegistrySearch Id="RememberedProxyIp" Root="HKLM" Key="SOFTWARE\Cendoryx\Server" Name="ProxyIp" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="DASHBOARDPORT" Secure="yes">
+      <RegistrySearch Id="RememberedDashboardPort" Root="HKLM" Key="SOFTWARE\Cendoryx\Server" Name="DashboardPort" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="AGENTPORT" Secure="yes">
+      <RegistrySearch Id="RememberedAgentPort" Root="HKLM" Key="SOFTWARE\Cendoryx\Server" Name="AgentPort" Type="raw" Bitness="always64" />
+    </Property>
+    <!-- The installed version's ports: its running service holds them, so the port check
+         accepts them without probing. -->
+    <Property Id="CDX_INSTALLED_DASHBOARDPORT">
+      <RegistrySearch Id="InstalledDashboardPort" Root="HKLM" Key="SOFTWARE\Cendoryx\Server" Name="DashboardPort" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="CDX_INSTALLED_AGENTPORT">
+      <RegistrySearch Id="InstalledAgentPort" Root="HKLM" Key="SOFTWARE\Cendoryx\Server" Name="AgentPort" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Id="CDX_CMD_PROXYIP" Value="[PROXYIP]" Before="AppSearch" Sequence="first" Condition="PROXYIP" />
+    <SetProperty Id="CDX_CMD_DASHBOARDPORT" Value="[DASHBOARDPORT]" Before="AppSearch" Sequence="first" Condition="DASHBOARDPORT" />
+    <SetProperty Id="CDX_CMD_AGENTPORT" Value="[AGENTPORT]" Before="AppSearch" Sequence="first" Condition="AGENTPORT" />
+    <SetProperty Id="PROXYIP" Action="CdxCmdProxyIp" Value="[CDX_CMD_PROXYIP]" After="AppSearch" Sequence="first" Condition="CDX_CMD_PROXYIP" />
+    <SetProperty Id="DASHBOARDPORT" Action="CdxCmdDashboardPort" Value="[CDX_CMD_DASHBOARDPORT]" After="AppSearch" Sequence="first" Condition="CDX_CMD_DASHBOARDPORT" />
+    <SetProperty Id="AGENTPORT" Action="CdxCmdAgentPort" Value="[CDX_CMD_AGENTPORT]" After="AppSearch" Sequence="first" Condition="CDX_CMD_AGENTPORT" />
+    <SetProperty Id="DASHBOARDPORT" Action="CdxDefaultDashboardPort" Value="8080" After="CdxCmdDashboardPort" Sequence="first" Condition="NOT DASHBOARDPORT" />
+    <SetProperty Id="AGENTPORT" Action="CdxDefaultAgentPort" Value="8443" After="CdxCmdAgentPort" Sequence="first" Condition="NOT AGENTPORT" />
     <Property Id="PURGE" Secure="yes" />
     <Property Id="POWERSHELLEXE" Value="powershell.exe" />
     <!-- Keep the Restart Manager away from our processes. In a quiet install it terminates
@@ -75,6 +101,9 @@
       <Custom Action="RunUninstall" Before="RemoveFiles" Condition="(REMOVE~=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE AND NOT PURGE" />
       <Custom Action="RunUninstallPurge" Before="RemoveFiles" Condition="(REMOVE~=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE AND PURGE" />
     </InstallExecuteSequence>
+
+    <!-- Installer dialogs, including the network dialog and its port check (ui.wxs). -->
+    <UIRef Id="CdxUI" />
   </Package>
 
   <Fragment>

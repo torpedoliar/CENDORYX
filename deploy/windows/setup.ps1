@@ -3,6 +3,7 @@
 # an elevated Windows PowerShell 5.1 (Windows Server 2019/2022 have no PowerShell 7).
 #
 #   setup.ps1 -Mode install [-ProxyIp 10.0.0.2] [-DashboardPort 8080] [-AgentPort 8443]
+#                  (a port left out keeps the one in cendoryx.conf; a new install uses 8080/8443)
 #   setup.ps1 -Mode upgrade        (the MSI runs it on a major upgrade: backup, migrate, check)
 #   setup.ps1 -Mode uninstall [-Purge]
 #   setup.ps1 -Mode restore -Backup C:\path\cendoryx-backup.zip
@@ -16,8 +17,8 @@
 param(
     [ValidateSet('install', 'upgrade', 'preupgrade', 'uninstall', 'restore', 'backup', 'start')][string]$Mode = 'install',
     [string]$ProxyIp = '',
-    [int]$DashboardPort = 8080,
-    [int]$AgentPort = 8443,
+    [int]$DashboardPort = 0,
+    [int]$AgentPort = 0,
     [string]$Backup = '',
     [switch]$Purge
 )
@@ -35,7 +36,23 @@ $Logs = Join-Path $Root 'logs'
 $Backups = Join-Path $Root 'backups'
 $SuperPw = Join-Path $Root 'pgsuper.pw'
 $PgBin = Join-Path $App 'pgsql\bin'
-$PgPort = 54329
+# ConfPort reads a port from an existing file: cendoryx.conf (KEY=host:port) or
+# postgresql.conf (port = N, the last one wins as in PostgreSQL). 0 when absent.
+function ConfPort([string]$path, [string]$pattern) {
+    if (-not (Test-Path $path)) { return 0 }
+    $m = @(Select-String -Path $path -Pattern $pattern)
+    if ($m.Count -eq 0) { return 0 }
+    return [int]$m[-1].Matches[0].Groups[1].Value
+}
+# Ports: what the caller asked for, else what this installation already uses, else defaults.
+if ($DashboardPort -le 0) { $DashboardPort = ConfPort $Conf '^CENDORYX_LISTEN_ADDR=.*:(\d+)\s*$' }
+if ($DashboardPort -le 0) { $DashboardPort = 8080 }
+if ($AgentPort -le 0) { $AgentPort = ConfPort $Conf '^CENDORYX_AGENT_LISTEN_ADDR=.*:(\d+)\s*$' }
+if ($AgentPort -le 0) { $AgentPort = 8443 }
+# The private cluster keeps the port it was created with; a new one starts at 54329 and moves
+# on when Windows reserved that port or another program holds it (see InitCluster).
+$PgPort = ConfPort (Join-Path $PgData 'postgresql.conf') '^\s*port\s*=\s*(\d+)'
+if ($PgPort -le 0) { $PgPort = 54329 }
 if ($env:CENDORYX_SETUP_TEST_PGPORT) { $PgPort = [int]$env:CENDORYX_SETUP_TEST_PGPORT }
 $PgService = 'CendoryxPostgreSQL'
 $Service = 'Cendoryx'
@@ -163,7 +180,9 @@ function PackagePostgres {
         if ($path -eq $pgExe) {
             # Only a forked child (postgres.exe --forkbackend/--forkchild ...) counts as an
             # orphan; a postmaster whose pg_ctl parent left is still shutting down.
-            $forked = [string]$p.CommandLine -match '--fork'
+            # A child that is still suspended may show no command line at all (the elevated
+            # run's leftover did not), so an unreadable one counts as a child too.
+            $forked = ([string]$p.CommandLine -match '--fork') -or [string]::IsNullOrEmpty([string]$p.CommandLine)
             [pscustomobject]@{ Id = [int]$p.ProcessId; Orphan = $forked -and $parentGone }
         } elseif ($path -like '*\Config.Msi\*' -and $parentGone) {
             # Windows Installer moves a file that is in use into Config.Msi (as *.rbf) before
@@ -221,6 +240,11 @@ function InitCluster {
         Set-Content -Path $pwFile -Value (SuperPassword) -NoNewline -Encoding ASCII
         try { Exec (Join-Path $PgBin 'initdb.exe') @('-D', $PgData, '-U', 'postgres', '-E', 'UTF8', '--locale=C', '-A', 'scram-sha-256', "--pwfile=$pwFile") | Out-Null }
         finally { Remove-Item $pwFile -Force -ErrorAction SilentlyContinue }
+        if (PortProblem $PgPort) {
+            $was = $PgPort
+            $script:PgPort = FreePort ($PgPort + 1) @($DashboardPort, $AgentPort)
+            Log "database port $was $(PortProblem $was); the cluster uses port $PgPort"
+        }
         Add-Content -Path (Join-Path $PgData 'postgresql.conf') -Value "`nlisten_addresses = '127.0.0.1'`nport = $PgPort`n"
     }
     # The cluster runs as NetworkService (pg_ctl register default); it owns pgdata.
@@ -262,8 +286,30 @@ function Migrate([string]$appPw) {
     Psql 'postgres' @('-c', "ALTER ROLE cendoryx_app PASSWORD '$appPw'") | Out-Null
 }
 
+# SetConfLine replaces KEY=... in the bootstrap file, keeping every other line as it is.
+function SetConfLine([string]$key, [string]$value) {
+    $lines = [IO.File]::ReadAllLines($Conf)
+    $want = "$key=$value"
+    $changed = $false
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        if ($lines[$i].StartsWith("$key=") -and $lines[$i] -ne $want) { $lines[$i] = $want; $changed = $true }
+    }
+    if ($changed) { [IO.File]::WriteAllText($Conf, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false)) }
+    return $changed
+}
+
+# SyncBootstrap makes an existing bootstrap file match the chosen ports and the cluster's
+# port; secrets and every other line stay.
+function SyncBootstrap {
+    $url = (Select-String -Path $Conf -Pattern '^CENDORYX_DATABASE_URL=(.*)$').Matches[0].Groups[1].Value
+    $newUrl = $url -replace '@127\.0\.0\.1:\d+/', "@127.0.0.1:$PgPort/"
+    if (SetConfLine 'CENDORYX_DATABASE_URL' $newUrl) { Log "bootstrap file: database port is now $PgPort" }
+    if (SetConfLine 'CENDORYX_LISTEN_ADDR' "0.0.0.0:$DashboardPort") { Log "bootstrap file: dashboard port is now $DashboardPort" }
+    if (SetConfLine 'CENDORYX_AGENT_LISTEN_ADDR' "0.0.0.0:$AgentPort") { Log "bootstrap file: device port is now $AgentPort" }
+}
+
 function WriteBootstrap([string]$appPw) {
-    if (Test-Path $Conf) { Log "keeping the existing bootstrap file $Conf"; return }
+    if (Test-Path $Conf) { Log "keeping the existing bootstrap file $Conf"; SyncBootstrap; return }
     Log "writing the bootstrap file $Conf"
     $lines = @(
         "# Written once by the Cendoryx installer on $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')). Do not edit:",
@@ -415,30 +461,76 @@ function DoPreUpgrade {
     StopStrayPostgres
 }
 
-# ReservedPorts returns the ports Windows will not let any program bind. Hyper-V, WSL 2 and
-# Docker Desktop reserve blocks of TCP ports at boot (netsh int ipv4 show excludedportrange);
-# a server there fails with "bind: An attempt was made to access a socket in a way forbidden
-# by its access permissions", which is how the elevated MSI test met it after a reboot.
-function ReservedPorts([int[]]$ports) {
-    $ErrorActionPreference = 'Continue'
-    $out = & netsh.exe int ipv4 show excludedportrange protocol=tcp 2>$null
-    $ErrorActionPreference = 'Stop'
-    foreach ($line in $out) {
-        if ($line -match '^\s*(\d+)\s+(\d+)') {
-            $lo = [int]$Matches[1]; $hi = [int]$Matches[2]
-            foreach ($p in $ports) { if ($p -ge $lo -and $p -le $hi) { "$p (reserved range $lo-$hi)" } }
-        }
+# PortProblem tries to bind the port on all IPv4 addresses, as the server will. It returns
+# $null when that works, otherwise the reason. Hyper-V, WSL 2 and Docker Desktop reserve blocks
+# of TCP ports at boot (netsh int ipv4 show excludedportrange protocol=tcp); binding one fails
+# with "access denied", which is how the elevated MSI test met 8080/8443 after a reboot.
+# The MSI's network dialog does the same check (deploy/windows/ca/PortCheck.cs).
+function PortProblem([int]$port) {
+    # Listeners first, IPv4 and IPv6: a Go server (Cendoryx itself) listens on a dual-stack [::]
+    # socket, which an IPv4 bind does not collide with.
+    if (@([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object { $_.Port -eq $port }).Count -gt 0) {
+        return 'is already used by another program'
     }
+    $s = New-Object Net.Sockets.Socket([Net.Sockets.AddressFamily]::InterNetwork, [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
+    try {
+        $s.ExclusiveAddressUse = $true
+        $s.Bind((New-Object Net.IPEndPoint([Net.IPAddress]::Any, $port)))
+        return $null
+    } catch {
+        $code = $_.Exception.InnerException.SocketErrorCode
+        if (-not $code) { $code = $_.Exception.SocketErrorCode }
+        # An exclusive bind over another program's wildcard listener also fails with "access
+        # denied", so a listener decides between "in use" and "reserved".
+        $listening = @([Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object { $_.Port -eq $port }).Count -gt 0
+        if ($listening) { return 'is already used by another program' }
+        if ("$code" -eq 'AccessDenied') { return 'is reserved by Windows (Hyper-V, WSL or Docker)' }
+        if ("$code" -eq 'AddressAlreadyInUse') { return 'is already used by another program' }
+        return "cannot be used ($code)"
+    } finally { $s.Close() }
 }
 
-function DoInstall {
-    $reserved = @(ReservedPorts @($DashboardPort, $AgentPort, $PgPort))
-    if ($reserved.Count -gt 0) {
-        Fail ("Windows reserves port(s) $($reserved -join ', ') for Hyper-V/WSL/Docker (netsh int ipv4 show excludedportrange protocol=tcp); " +
-            'install with other DASHBOARDPORT/AGENTPORT values, see README.md "Port already in use or reserved"')
+# FreePort returns the first port from $start up that can be bound and is not in $avoid.
+function FreePort([int]$start, [int[]]$avoid) {
+    for ($p = $start; $p -lt $start + 200; $p++) {
+        if ($avoid -contains $p) { continue }
+        if (-not (PortProblem $p)) { return $p }
     }
-    EnsurePostgres
+    Fail "no free port found from $start to $($start + 199)"
+}
+
+# RememberSettings records the network settings where the next MSI (upgrade, reinstall) reads
+# them back (RegistrySearch in cendoryx-server.wxs), so a quiet upgrade keeps them.
+$SettingsKey = 'HKLM:\SOFTWARE\Cendoryx\Server'
+function RememberSettings {
+    if ($env:CENDORYX_SETUP_TEST_ROOT) { return }
+    New-Item -Path $SettingsKey -Force | Out-Null
+    Set-ItemProperty -Path $SettingsKey -Name DashboardPort -Value "$DashboardPort"
+    Set-ItemProperty -Path $SettingsKey -Name AgentPort -Value "$AgentPort"
+    Set-ItemProperty -Path $SettingsKey -Name ProxyIp -Value "$ProxyIp"
+}
+function RememberedProxyIp {
+    if ($env:CENDORYX_SETUP_TEST_ROOT -or -not (Test-Path $SettingsKey)) { return '' }
+    return [string](Get-ItemProperty -Path $SettingsKey -Name ProxyIp -ErrorAction SilentlyContinue).ProxyIp
+}
+
+# CheckPorts runs with the Cendoryx service stopped, so its own ports are free again.
+function CheckPorts {
+    if ($DashboardPort -eq $AgentPort) { Fail "the dashboard and the devices need different ports (both $DashboardPort)" }
+    $problems = @()
+    foreach ($p in @(@('dashboard', $DashboardPort), @('device', $AgentPort))) {
+        $why = PortProblem $p[1]
+        if ($why) { $problems += "$($p[0]) port $($p[1]) $why (free: $(FreePort ($p[1] + 1000) @($DashboardPort, $AgentPort, $PgPort)))" }
+    }
+    if ($problems.Count -gt 0) {
+        Fail ("cannot use the chosen ports: " + ($problems -join '; ') + '. Run the installer again and pick other ports (DASHBOARDPORT/AGENTPORT).')
+    }
+}
+function DoInstall {
     if ((Get-Service $Service -ErrorAction SilentlyContinue) -and (Get-Service $Service).Status -ne 'Stopped') { Stop-Service $Service -Force }
+    Log "ports: dashboard $DashboardPort, devices $AgentPort"
+    CheckPorts
+    EnsurePostgres
     $pw = AppPassword
     Migrate $pw
     WriteBootstrap $pw
@@ -453,6 +545,7 @@ function DoInstall {
         if (Test-Path $svcLog) { $tail = (Get-Content $svcLog -Tail 20) -join "`n" }
         Fail ("the server did not become ready on port $DashboardPort`n" + $tail)
     }
+    RememberSettings
     Log "Cendoryx is running on port $DashboardPort (devices: port $AgentPort)"
     PrintSetupCode
 }
@@ -472,6 +565,7 @@ function DoUninstall {
     }
     if ($Purge) {
         Remove-Item -Recurse -Force $Root -ErrorAction SilentlyContinue
+        if (-not $env:CENDORYX_SETUP_TEST_ROOT) { Remove-Item -Recurse -Force 'HKLM:\SOFTWARE\Cendoryx' -ErrorAction SilentlyContinue }
         Write-Output 'Cendoryx and its data were removed'
     } else {
         Log "Cendoryx was removed; the database and $Root were kept (installing again picks them up)"
@@ -486,6 +580,13 @@ function DoRestore {
     EnsurePostgres
     if (Get-Service $Service -ErrorAction SilentlyContinue) { Stop-Service $Service -Force -ErrorAction SilentlyContinue }
     Copy-Item (Join-Path $stage 'cendoryx.conf') $Conf -Force
+    # The devices know the backed-up ports, so those come back; the cluster here may have been
+    # created on another port than the one in the backup.
+    $script:DashboardPort = ConfPort $Conf '^CENDORYX_LISTEN_ADDR=.*:(\d+)\s*$'
+    $script:AgentPort = ConfPort $Conf '^CENDORYX_AGENT_LISTEN_ADDR=.*:(\d+)\s*$'
+    SyncBootstrap
+    CheckPorts
+    if (-not $ProxyIp) { $script:ProxyIp = RememberedProxyIp }
     $pw = AppPassword
     if ((Scalar 'postgres' "SELECT count(*) FROM pg_roles WHERE rolname = 'cendoryx_app'") -ne '1') {
         Psql 'postgres' @('-c', "CREATE ROLE cendoryx_app LOGIN PASSWORD '$pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT") | Out-Null
@@ -513,6 +614,7 @@ function DoRestore {
     EnsureRetentionTask
     Start-Service $Service
     if (-not (WaitReady)) { Fail 'the restored server did not become ready' }
+    RememberSettings
     Log 'restore complete'
 }
 

@@ -97,24 +97,7 @@ foreach ($m in $msi020, $msi021, $msi022) {
 }
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { $problems.Add('node is not on PATH for this account (needed for the setup wizard e2e)') }
 if (-not (Test-Path (Join-Path $repo 'web\node_modules\playwright-core'))) { $problems.Add('web\node_modules\playwright-core is missing') }
-foreach ($port in 8080, 8443, 54329) {
-    $owner = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($owner) {
-        # A socket whose creator is gone is held by a child that inherited it (a leftover
-        # postgres backend); CleanPrior removes those and checks the ports again.
-        if (-not (Get-Process -Id $owner.OwningProcess -ErrorAction SilentlyContinue)) { continue }
-        $proc = [CdxTestProc]::ImagePath([int]$owner.OwningProcess)
-        if (-not $proc) { $proc = "PID $($owner.OwningProcess) (path unreadable: run elevated)" }
-        if ($proc -notlike "$env:ProgramFiles\Cendoryx\*") { $problems.Add("port $port is used by $proc") }
-    }
-}
-foreach ($line in (& netsh.exe int ipv4 show excludedportrange protocol=tcp)) {
-    if ($line -match '^\s*(\d+)\s+(\d+)') {
-        foreach ($port in 8080, 8443, 54329) {
-            if ($port -ge [int]$Matches[1] -and $port -le [int]$Matches[2]) { $problems.Add("port $port is reserved by Windows (range $($Matches[1])-$($Matches[2]), Hyper-V/WSL/Docker)") }
-        }
-    }
-}
+# Ports are not checked here: the test picks free ones after the cleanup (PickPort).
 if ((Get-Service msiserver).StartType -eq 'Disabled') { $problems.Add('the Windows Installer service is disabled') }
 if ($problems.Count -gt 0) {
     Write-Output 'PREFLIGHT FAILED, nothing was installed:'
@@ -162,7 +145,7 @@ function DbScalar([string]$sql) {
     $env:PGPASSWORD = $pw
     try {
         $psql = Join-Path $installDir 'pgsql\bin\psql.exe'
-        $out = & $psql -h 127.0.0.1 -p 54329 -U postgres -d cendoryx -tAc $sql 2>&1
+        $out = & $psql -h 127.0.0.1 -p (PgPortNow) -U postgres -d cendoryx -tAc $sql 2>&1
         if ($LASTEXITCODE -ne 0) { throw "psql failed: $out" }
         return ($out -join '').Trim()
     } finally {
@@ -179,6 +162,25 @@ function HttpStatus([string]$url) {
         return 0
     }
 }
+
+# PickPort returns the first port from $start up that a server can bind on all addresses now
+# (not reserved by Windows, not used by another program) and that is not in $avoid. The test
+# deliberately avoids the defaults, so it proves that chosen ports are used everywhere.
+function PickPort([int]$start, [int[]]$avoid) {
+    for ($p = $start; $p -lt $start + 500; $p++) {
+        if ($avoid -contains $p) { continue }
+        $s = New-Object Net.Sockets.Socket([Net.Sockets.AddressFamily]::InterNetwork, [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
+        try { $s.ExclusiveAddressUse = $true; $s.Bind((New-Object Net.IPEndPoint([Net.IPAddress]::Any, $p))); return $p } catch { } finally { $s.Close() }
+    }
+    throw "no free port from $start"
+}
+function ConfValue([string]$key) {
+    $m = Select-String -Path (Join-Path $programData 'cendoryx.conf') -Pattern "^$key=(.*)$"
+    if ($m) { return $m.Matches[0].Groups[1].Value } else { return '' }
+}
+function Remembered([string]$name) { return [string](Get-ItemProperty -Path 'HKLM:\SOFTWARE\Cendoryx\Server' -Name $name -ErrorAction SilentlyContinue).$name }
+function FirewallPort([string]$rule) { return [string](Get-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue | Get-NetFirewallPortFilter).LocalPort }
+function PgPortNow { return [int]((Select-String -Path (Join-Path $programData 'pgdata\postgresql.conf') -Pattern '^\s*port\s*=\s*(\d+)' | Select-Object -Last 1).Matches[0].Groups[1].Value) }
 
 function CleanPrior {
     # Ensure a clean starting slate if a previous run left Cendoryx installed.
@@ -230,7 +232,7 @@ function CleanPrior {
     Start-Sleep -Seconds 1
     $still = @(PackagePostgresIds)
     if ($still.Count -gt 0) { throw "postgres.exe $($still -join ', ') from $installDir cannot be stopped; reboot and run again" }
-    foreach ($port in 8080, 8443, 54329) {
+    foreach ($port in @(54329)) {
         $l = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($l) { throw "port $port is still in use after the cleanup (socket owner PID $($l.OwningProcess)); reboot and run again" }
     }
@@ -248,24 +250,35 @@ function CleanPrior {
 try {
     $lines.Add("=== Cendoryx Windows MSI Lifecycle Test ($(Get-Date -Format 'o')) ===")
     CleanPrior
+    $dash = PickPort 9080 @()
+    $agent = PickPort 9443 @($dash)
+    $dash2 = PickPort 9180 @($dash, $agent)
+    $base = "http://127.0.0.1:$dash"
+    $lines.Add("info ports: dashboard $dash, devices $agent, dashboard after the reinstall $dash2")
+    Write-Output "ports: dashboard $dash, devices $agent, dashboard after the reinstall $dash2"
 
     # 1. Clean install 0.2.0
     Write-Output '--- 1. Clean install 0.2.0 ---'
-    $rc = RunMsi @('/i', $msi020, 'PROXYIP=127.0.0.1', '/qn', '/l*v', (Join-Path $release 'msi-install.log'))
+    $rc = RunMsi @('/i', $msi020, 'PROXYIP=127.0.0.1', "DASHBOARDPORT=$dash", "AGENTPORT=$agent", '/qn', '/l*v', (Join-Path $release 'msi-install.log'))
     Check 'install 0.2.0 msiexec exit' $rc 0
     Check 'service CendoryxPostgreSQL running' (SvcStatus 'CendoryxPostgreSQL') 'Running'
     Check 'service Cendoryx running' (SvcStatus 'Cendoryx') 'Running'
     Check 'VERSION file after install' (Get-Content -Raw (Join-Path $installDir 'VERSION')).Trim() '0.2.0'
-    Check 'GET /readyz status' (HttpStatus 'http://127.0.0.1:8080/readyz') 200
-    $indexHtml = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 'http://127.0.0.1:8080/').Content
+    Check 'GET /readyz status' (HttpStatus "$base/readyz") 200
+    $indexHtml = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "$base/").Content
     CheckTrue 'GET / serves embedded dashboard HTML' ($indexHtml -match '<!doctype html>|<html')
-    Check 'GET /v1/devices before setup is 503' (HttpStatus 'http://127.0.0.1:8080/v1/devices') 503
+    Check 'GET /v1/devices before setup is 503' (HttpStatus "$base/v1/devices") 503
     $setupLog = Get-Content -Raw (Join-Path $programData 'logs\setup.log')
     CheckTrue 'setup.log records SETUP CODE' ($setupLog -match 'SETUP CODE for the dashboard wizard:')
     $fwDash = Get-NetFirewallRule -DisplayName 'Cendoryx dashboard' -ErrorAction SilentlyContinue | Get-NetFirewallAddressFilter
     $fwDev = Get-NetFirewallRule -DisplayName 'Cendoryx devices' -ErrorAction SilentlyContinue | Get-NetFirewallAddressFilter
     Check 'firewall dashboard remote address' $fwDash.RemoteAddress '127.0.0.1'
     Check 'firewall devices remote address' $fwDev.RemoteAddress '127.0.0.1'
+    Check 'bootstrap dashboard address' (ConfValue 'CENDORYX_LISTEN_ADDR') "0.0.0.0:$dash"
+    Check 'bootstrap device address' (ConfValue 'CENDORYX_AGENT_LISTEN_ADDR') "0.0.0.0:$agent"
+    Check 'firewall dashboard port' (FirewallPort 'Cendoryx dashboard') "$dash"
+    Check 'firewall devices port' (FirewallPort 'Cendoryx devices') "$agent"
+    Check 'settings remembered for the next MSI' ('{0}/{1}/{2}' -f (Remembered 'DashboardPort'), (Remembered 'AgentPort'), (Remembered 'ProxyIp')) "$dash/$agent/127.0.0.1"
     $schedTask = Get-ScheduledTask -TaskName 'Cendoryx custody retention' -ErrorAction SilentlyContinue
     CheckTrue 'retention scheduled task exists' ($null -ne $schedTask)
 
@@ -277,8 +290,8 @@ try {
     Copy-Item $codeSrc $codeTmp -Force
     Push-Location (Join-Path $repo 'web')
     try {
-        $env:CENDORYX_DASHBOARD = 'http://localhost:8080'
-        $env:CENDORYX_API = 'http://localhost:8080'
+        $env:CENDORYX_DASHBOARD = "$base"
+        $env:CENDORYX_API = "$base"
         $env:CENDORYX_SETUP_CODE_COPY = '1'
         $env:CENDORYX_E2E_SHOT = (Join-Path $release 'msi-setup-failure.png')
         $e2eOut = & node dev/e2e-setup.cjs $codeTmp 2>&1
@@ -311,16 +324,17 @@ try {
 
     # 3. Upgrade 0.2.0 -> 0.2.1
     Write-Output '--- 3. Upgrade 0.2.0 -> 0.2.1 ---'
-    $rc = RunMsi @('/i', $msi021, 'PROXYIP=127.0.0.1', '/qn', '/l*v', (Join-Path $release 'msi-upgrade.log'))
+    $rc = RunMsi @('/i', $msi021, '/qn', '/l*v', (Join-Path $release 'msi-upgrade.log'))
     Check 'upgrade 0.2.1 msiexec exit' $rc 0
     Check 'VERSION file after upgrade' (Get-Content -Raw (Join-Path $installDir 'VERSION')).Trim() '0.2.1'
     Check 'service CendoryxPostgreSQL running after upgrade' (SvcStatus 'CendoryxPostgreSQL') 'Running'
     Check 'service Cendoryx running after upgrade' (SvcStatus 'Cendoryx') 'Running'
-    Check 'GET /readyz after upgrade' (HttpStatus 'http://127.0.0.1:8080/readyz') 200
-    $setupAfterUpgrade = (Invoke-RestMethod -TimeoutSec 5 'http://127.0.0.1:8080/v1/setup').required
+    Check 'GET /readyz after upgrade' (HttpStatus "$base/readyz") 200
+    $setupAfterUpgrade = (Invoke-RestMethod -TimeoutSec 5 "$base/v1/setup").required
     Check 'setup required after upgrade' $setupAfterUpgrade $false
     $preUpgrades = Get-ChildItem (Join-Path $programData 'backups') -Filter 'cendoryx-pre-upgrade-*.zip' | Sort-Object LastWriteTime -Descending
     CheckTrue 'pre-upgrade backup created' ($preUpgrades.Count -ge 1)
+    Check 'quiet upgrade without settings keeps ports and proxy' ('{0} {1} {2}' -f (ConfValue 'CENDORYX_LISTEN_ADDR'), (ConfValue 'CENDORYX_AGENT_LISTEN_ADDR'), ((Get-NetFirewallRule -DisplayName 'Cendoryx dashboard' | Get-NetFirewallAddressFilter).RemoteAddress)) "0.0.0.0:$dash 0.0.0.0:$agent 127.0.0.1"
     Check 'conf hash preserved on upgrade' (Get-FileHash (Join-Path $programData 'cendoryx.conf') -Algorithm SHA256).Hash $confHash
     Check 'CA hash preserved on upgrade' (Get-FileHash $caPath -Algorithm SHA256).Hash $caHash
     Check 'admin_user count preserved on upgrade' (DbScalar 'SELECT count(*) FROM admin_user') $adminCount
@@ -328,12 +342,12 @@ try {
 
     # 4. Broken upgrade 0.2.1 -> 0.2.2-broken rolls back
     Write-Output '--- 4. Broken upgrade rollback ---'
-    $rc = RunMsi @('/i', $msi022, 'PROXYIP=127.0.0.1', '/qn', '/l*v', (Join-Path $release 'msi-broken.log'))
+    $rc = RunMsi @('/i', $msi022, '/qn', '/l*v', (Join-Path $release 'msi-broken.log'))
     CheckTrue 'broken upgrade fails non-zero' ($rc -ne 0) "exit=$rc"
     Check 'VERSION rolled back to 0.2.1' (Get-Content -Raw (Join-Path $installDir 'VERSION')).Trim() '0.2.1'
     Check 'service CendoryxPostgreSQL running after rollback' (SvcStatus 'CendoryxPostgreSQL') 'Running'
     Check 'service Cendoryx running after rollback' (SvcStatus 'Cendoryx') 'Running'
-    Check 'GET /readyz after rollback' (HttpStatus 'http://127.0.0.1:8080/readyz') 200
+    Check 'GET /readyz after rollback' (HttpStatus "$base/readyz") 200
     Check 'CA hash preserved after rollback' (Get-FileHash $caPath -Algorithm SHA256).Hash $caHash
     Check 'admin_user count preserved after rollback' (DbScalar 'SELECT count(*) FROM admin_user') $adminCount
 
@@ -345,10 +359,15 @@ try {
     Check 'ProgramData kept on uninstall' (Test-Path (Join-Path $programData 'cendoryx.conf')) $true
     Check 'pgdata kept on uninstall' (Test-Path (Join-Path $programData 'pgdata\PG_VERSION')) $true
 
-    $rc = RunMsi @('/i', $msi021, 'PROXYIP=127.0.0.1', '/qn', '/l*v', (Join-Path $release 'msi-reinstall.log'))
+    $rc = RunMsi @('/i', $msi021, "DASHBOARDPORT=$dash2", '/qn', '/l*v', (Join-Path $release 'msi-reinstall.log'))
     Check 'reinstall 0.2.1 msiexec exit' $rc 0
-    Check 'GET /readyz after reinstall' (HttpStatus 'http://127.0.0.1:8080/readyz') 200
-    Check 'setup required after reinstall' ((Invoke-RestMethod -TimeoutSec 5 'http://127.0.0.1:8080/v1/setup').required) $false
+    # The reinstall moves the dashboard to another port: the server and firewall follow.
+    $base = "http://127.0.0.1:$dash2"
+    Check 'reinstall: bootstrap file follows the new dashboard port' (ConfValue 'CENDORYX_LISTEN_ADDR') "0.0.0.0:$dash2"
+    Check 'reinstall: firewall follows the new dashboard port' (FirewallPort 'Cendoryx dashboard') "$dash2"
+    Check 'reinstall: device port and proxy kept' ('{0} {1}' -f (ConfValue 'CENDORYX_AGENT_LISTEN_ADDR'), (Remembered 'ProxyIp')) "0.0.0.0:$agent 127.0.0.1"
+    Check 'GET /readyz after reinstall' (HttpStatus "$base/readyz") 200
+    Check 'setup required after reinstall' ((Invoke-RestMethod -TimeoutSec 5 "$base/v1/setup").required) $false
     Check 'CA hash preserved after reinstall' (Get-FileHash $caPath -Algorithm SHA256).Hash $caHash
 
     # 6. Purge + clean install + restore + retention
@@ -359,17 +378,20 @@ try {
     $rc = RunMsi @('/x', $msi021, 'PURGE=1', '/qn', '/l*v', (Join-Path $release 'msi-purge.log'))
     Check 'uninstall purge msiexec exit' $rc 0
     Check 'ProgramData removed on purge' (Test-Path $programData) $false
+    Check 'remembered settings removed on purge' (Test-Path 'HKLM:\SOFTWARE\Cendoryx') $false
 
     Check 'no postgres.exe of the package left after purge' (@(PackagePostgresIds).Count) 0
 
-    $rc = RunMsi @('/i', $msi021, 'PROXYIP=127.0.0.1', '/qn', '/l*v', (Join-Path $release 'msi-clean-for-restore.log'))
+    $rc = RunMsi @('/i', $msi021, 'PROXYIP=127.0.0.1', "DASHBOARDPORT=$dash", "AGENTPORT=$agent", '/qn', '/l*v', (Join-Path $release 'msi-clean-for-restore.log'))
     Check 'clean install before restore msiexec exit' $rc 0
     if ($rc -ne 0) { throw 'the clean install failed, so there is nothing to restore into (see msi-clean-for-restore.log); stopping here' }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installDir 'setup.ps1') -Mode restore -Backup $backupCopy
     Check 'setup.ps1 -Mode restore exit' $LASTEXITCODE 0
     Remove-Item $backupCopy -Force -ErrorAction SilentlyContinue
-    Check 'GET /readyz after restore' (HttpStatus 'http://127.0.0.1:8080/readyz') 200
-    Check 'setup required after restore' ((Invoke-RestMethod -TimeoutSec 5 'http://127.0.0.1:8080/v1/setup').required) $false
+    # The backup was taken before the dashboard moved: the restored server is back on $dash.
+    $base = "http://127.0.0.1:$dash"
+    Check 'GET /readyz after restore' (HttpStatus "$base/readyz") 200
+    Check 'setup required after restore' ((Invoke-RestMethod -TimeoutSec 5 "$base/v1/setup").required) $false
     Check 'conf hash restored' (Get-FileHash (Join-Path $programData 'cendoryx.conf') -Algorithm SHA256).Hash $confHash
     Check 'CA hash restored' (Get-FileHash $caPath -Algorithm SHA256).Hash $caHash
     Check 'admin_user count restored' (DbScalar 'SELECT count(*) FROM admin_user') $adminCount

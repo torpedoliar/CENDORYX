@@ -21,8 +21,11 @@ function Say([string]$m) { $l = '{0} [{1}] {2}' -f (Get-Date).ToString('s'), $Ph
 function Check([string]$label, $actual, $expected) {
     if ("$actual" -eq "$expected") { Say ('ok   {0} = {1}' -f $label, $actual) } else { Say ('FAIL {0} = {1} (want {2})' -f $label, $actual, $expected); $script:fails++ }
 }
-function Ready { try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 http://127.0.0.1:8080/readyz).StatusCode } catch { 0 } }
-function SetupState { try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 http://127.0.0.1:8080/v1/setup).Content.Trim() } catch { 'error' } }
+# The ports are whatever the installation was given: read them from its own files.
+function DashPort { $m = Select-String -Path (Join-Path $Root 'cendoryx.conf') -Pattern '^CENDORYX_LISTEN_ADDR=.*:(\d+)' -ErrorAction SilentlyContinue; if ($m) { $m.Matches[0].Groups[1].Value } else { '8080' } }
+function PgPort { $m = Select-String -Path (Join-Path $Root 'pgdata\postgresql.conf') -Pattern '^\s*port\s*=\s*(\d+)' -ErrorAction SilentlyContinue | Select-Object -Last 1; if ($m) { $m.Matches[0].Groups[1].Value } else { '54329' } }
+function Ready { try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$(DashPort)/readyz").StatusCode } catch { 0 } }
+function SetupState { try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 3 "http://127.0.0.1:$(DashPort)/v1/setup").Content.Trim() } catch { 'error' } }
 function Svc([string]$n) { $s = Get-Service $n -ErrorAction SilentlyContinue; if ($s) { "$($s.Status)/$($s.StartType)" } else { 'missing' } }
 function Msiexec([string[]]$a, [string]$name) {
     $l = Join-Path (Split-Path $Msi -Parent) "msiexec-$name.log"
@@ -32,7 +35,7 @@ function Msiexec([string[]]$a, [string]$name) {
 function Facts {
     $pw = (Get-Content -Raw (Join-Path $Root 'pgsuper.pw')).Trim()
     $env:PGPASSWORD = $pw
-    $admins = & (Join-Path $App 'pgsql\bin\psql.exe') -h 127.0.0.1 -p 54329 -U postgres -d cendoryx -tAc 'SELECT count(*) FROM admin_user' 2>$null
+    $admins = & (Join-Path $App 'pgsql\bin\psql.exe') -h 127.0.0.1 -p (PgPort) -U postgres -d cendoryx -tAc 'SELECT count(*) FROM admin_user' 2>$null
     Remove-Item Env:PGPASSWORD
     $ca = (Get-FileHash (Join-Path $Root 'data\pki\agent-server-ca.pem')).Hash.Substring(0, 16)
     $conf = (Get-FileHash (Join-Path $Root 'cendoryx.conf')).Hash.Substring(0, 16)
@@ -61,7 +64,7 @@ switch ($Phase) {
         $acl = (Get-Acl (Join-Path $Root 'cendoryx.conf')).Access | ForEach-Object { $_.IdentityReference.Value } | Sort-Object -Unique
         Check 'bootstrap readable only by SYSTEM, Administrators, the service' (($acl | Where-Object { $_ -notin @('NT AUTHORITY\SYSTEM', 'BUILTIN\Administrators', 'NT SERVICE\Cendoryx') }).Count) 0
         Check 'Users cannot read pgsuper.pw' ([bool]((Get-Acl (Join-Path $Root 'pgsuper.pw')).Access | Where-Object { $_.IdentityReference.Value -like '*Users*' })) False
-        Check 'postgres listens on loopback only' ((Get-NetTCPConnection -LocalPort 54329 -State Listen | ForEach-Object { $_.LocalAddress } | Sort-Object -Unique) -join ',') '127.0.0.1'
+        Check 'postgres listens on loopback only' ((Get-NetTCPConnection -LocalPort (PgPort) -State Listen | ForEach-Object { $_.LocalAddress } | Sort-Object -Unique) -join ',') '127.0.0.1'
     }
     'lifecycle' {
         $before = Facts
