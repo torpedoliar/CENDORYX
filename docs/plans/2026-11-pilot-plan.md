@@ -428,15 +428,16 @@ flowchart LR
 
 ### Task 14: Aktivasi, check-in, ganti server dari UI instalasi — `[~]`
 - **Progres (2026-11-23):**
-  - [ ] Tes siklus lisensi dan autentikasi respons.
-  - [ ] Implementasi + wiring API, check-in, peringatan, dan UI.
-  - [ ] Verifikasi Go, web, jalur offline, dan demo pindah server A ke B.
+  - [~] Tes protokol di `server/internal/licenseserver`: aktivasi online dengan kode sekali pakai, respons check-in dengan nonce dan tanda tangan otoritas, penolakan respons yang diubah atau diputar ulang, serta ekspor permintaan offline yang bisa ditandatangani. Siklus instalasi penuh belum diuji.
+  - [~] Kode protokol tersedia di working tree (belum di-commit); belum disambungkan ke penyimpanan, API instalasi, loop harian, peringatan, atau UI.
+  - [ ] Verifikasi Go penuh, web, jalur offline lewat dashboard, dan demo pindah server A ke B.
+  - Serah terima: [handoff-2026-11-23.md](handoff-2026-11-23.md).
 - **Tujuan:** siklus lisensi tanpa CLI.
 - **Arahan:** Pengaturan → Lisensi: aktivasi online (URL + kode), unduh permintaan offline / unggah lisensi, status (check-in terakhir, URL, kedaluwarsa), "Ganti server lisensi"; loop check-in harian bertanda tangan (mengganti phone-home lama); peringatan 30 hari sebelum kedaluwarsa bila server tak terjangkau (banner + email/Telegram); LicenseCard diperbarui.
 - **Tes:** Server Lisensi mati → fungsi penuh sampai kedaluwarsa + tenggang, peringatan tampil; pindah ke server B hasil restore → perpanjangan diterima; jalur offline bolak-balik; respons check-in palsu diabaikan.
 - **Demo:** matikan server A, Cendoryx tetap jalan, pindah ke B dari UI, perpanjangan tiba.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi (2026-11-23, kode protokol belum di-commit):** `go vet .` di `server/internal/licenseserver` lulus. `go test -c -buildvcs=false -o E:/gotmp-k2/t14-licenseserver.test.exe .` lalu `& E:/gotmp-k2/t14-licenseserver.test.exe '-test.v'`: 11 lulus, 0 gagal, 1 dilewati (`TestPGStoreEndToEnd`: variabel DB belum diset). Tes tanda tangan respons gagal sebelum implementasi dan lulus sesudahnya.
+- **Catatan/penyimpangan:** Aktivasi dashboard akan mengubah batas kepercayaan penyimpanan lisensi (ADR 0059). `instance_license` masih read-only bagi role runtime. Belum ada perubahan grant atau enforcement. Uji outage + tenggang, peringatan, unggah offline, dan demo A → B belum dijalankan.
 
 ### Task 15: Pipeline rilis bertanda tangan — `[ ]`
 - **Tujuan:** setiap rilis satu paket yang bisa diverifikasi.
