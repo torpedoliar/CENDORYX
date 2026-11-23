@@ -1,0 +1,41 @@
+# Runbook DR Server Lisensi
+
+## Sebelum insiden
+
+- Pasang Server Lisensi sesuai [panduan instalasi](license-server.md). Gunakan HTTPS, batasi akses konsol operator, aktifkan 2FA, dan simpan daftar `key_id` serta kunci publik yang tertanam pada biner MDM. Jangan arahkan MDM ke otoritas baru dengan kunci yang tidak dipercaya biner.
+- Di Pengaturan, jadwalkan backup, isi passphrase untuk mengenkripsi bootstrap, lalu pilih **Backup sekarang**. Pastikan status sukses, ukuran tidak nol, dan SHA-256 salinan cocok dengan riwayat. Arsip dapat memuat data sensitif walau bootstrap terenkripsi; simpan pada media terenkripsi, terpisah dari A, dengan hak akses minimum dan retensi yang disepakati.
+- Unduh paket pemulihan terenkripsi dan unduh lagi setiap rotasi kunci. Simpan paket, arsip DB, dan passphrase di lokasi terpisah. Salin juga artefak rilis yang ditandatangani dari direktori penyimpanan rilis; backup aplikasi ZIP tidak mencakup direktori rilis. Uji bahwa operator cadangan dapat mengambil backup dan passphrase.
+
+## Pulihkan layanan ke B
+
+1. Catat waktu awal insiden dan waktu backup terakhir. Jangan reset atau enroll ulang perangkat. MDM terus memakai lisensi lokal sampai kedaluwarsa, lalu masa tenggang 14 hari. Pantau peringatan dan jangan mengandalkan tenggang sebagai pengganti DR.
+2. Pisahkan A dari jaringan jika masih hidup. Siapkan B **kosong dan terisolasi**, versi sama dengan A, disk cukup, PostgreSQL kompatibel, serta akses ke backup dan master key asal melalui bootstrap backup. Jangan jalankan restore pada DB produksi yang sedang dipakai: mode restore mengganti DB tujuan.
+3. Jalankan mode `restore` dari paket installer: Linux `sudo bash install-license-server.sh restore <backup.zip>`; Windows dari PowerShell Administrator `& '<folder-instalasi>\setup-license-server.ps1' -Mode restore -Backup '<backup.zip>'`. Berikan passphrase lewat jalur rahasia yang didukung installer, bukan literal di riwayat shell. Ikuti [panduan instalasi](license-server.md) untuk opsi per platform. Jangan menayangkan B bila restore melaporkan error walaupun `/readyz` sukses.
+4. Cek `/readyz`, login operator dengan 2FA, cocokkan `key_id` dan kunci publik dengan A. Periksa pelanggan, instalasi, lisensi/pencabutan dan audit sampai waktu backup. Sesuaikan port, URL publik, daftar proxy, tujuan backup dan direktori rilis sesuai B. Pulihkan artefak rilis bila perlu; verifikasi hash dan manifest sebelum menyajikannya.
+5. Alihkan DNS/proxy ke B bila hostname dan sertifikat tetap sah; jika alamat berubah, pada MDM buka **Pengaturan → Lisensi → Ganti Server Lisensi**. Periksa check-in terverifikasi di dua instalasi uji dan terima perpanjangan dari B. Catat waktu B siap dan waktu kedua instalasi berhasil. Jangan menyalakan kembali A sebagai otoritas aktif sebelum rekonsiliasi agar data penerbitan tidak bercabang.
+
+## Darurat: hanya paket pemulihan tersedia
+
+- Pulihkan paket pada Server Lisensi B yang terisolasi lewat wizard atau CLI `restore-recovery-pack` sesuai [panduan](license-server.md). Paket hanya mengembalikan kunci, bukan pelanggan, histori, pencabutan, atau registrasi. Verifikasi status kontrak/pencabutan dengan sumber terpisah sebelum menerbitkan ulang.
+- Dari MDM yang tetap berjalan, unduh permintaan offline bertanda tangan. Operator membuka penerbitan offline, memilih pelanggan, seat, edisi dan jangka, lalu menandatangani permintaan. Kembalikan berkas lewat saluran tepercaya. Instance admin mengunggah lisensi di MDM yang mengeluarkan permintaan dan memeriksa perubahan status. Jangan unggah berkas yang sama ke instalasi lain. Impor offline memutus check-in online; sambungkan lagi setelah registrasi tersedia dan B siap.
+
+## Pembaruan Cendoryx setelah DR
+
+Pulihkan fungsi lisensi dulu; jangan gabungkan perubahan versi dan failover. Pastikan backup terbaru dapat dibaca dan kedua instalasi check-in. Buka **Pengaturan → Pembaruan**, pilih rilis bertanda tangan yang sesuai kanal dan hak maintenance, lalu jadwalkan atau jalankan pada satu instalasi uji. Cek `/readyz`, `/v1/version`, operasi dashboard dan check-in; perluas rollout setelah lulus. Jika updater rollback, baca alasan di riwayat, cek versi lama dan data tetap tersedia, lalu hentikan rollout sampai penyebab jelas. Mekanisme dan bukti upgrade/rollback tercatat di Task 16 pada [rencana pilot](plans/2026-11-pilot-plan.md).
+
+## Hasil latihan dan checklist — 2026-11-23
+
+Lab lokal Windows 11, PostgreSQL 16 Docker, dua proses MDM dengan database dan identitas Ed25519 berbeda. A dan B memakai database terpisah; C memakai database dan master key baru untuk skenario hanya paket pemulihan.
+
+- [x] Kedua MDM aktif secara independen di A dengan 50 seat.
+- [x] Backup aplikasi sukses, SHA-256 cocok, bootstrap di arsip terenkripsi, paket pemulihan bisa dibuka dengan passphrase uji.
+- [x] A dihentikan. Kedua MDM tetap memiliki lisensi `valid` dan menjawab `GET /v1/devices` dengan HTTP 200.
+- [x] Restore DB ke B dengan `pg_restore --exit-on-error` dan dekripsi bootstrap. B siap, login 2FA berhasil, dan kunci publik otoritas cocok dalam **1,36 detik** sejak mulai menghentikan A.
+- [x] Kedua MDM pindah ke B lewat API yang dipakai dashboard, check-in terverifikasi, dan lisensi naik ke 80 seat dalam **1,42 detik** sejak mulai menghentikan A.
+- [x] C memulihkan kunci dari paket dengan master key berbeda. Berkas darurat diterima MDM tujuan (90 seat) dan ditolak MDM lainnya (HTTP 422).
+
+Waktu ini hasil lab dengan backup tersedia lokal, bukan target RTO produksi; tidak termasuk instal bersih, pengambilan arsip dari lokasi terpisah, perubahan DNS, atau respons operator. Backup dibuat setelah dua aktivasi; keduanya ada di B. Latihan memverifikasi kontinuitas API dashboard, bukan koneksi perangkat fisik. Jalur restore lab memakai operasi inti dekripsi dan `pg_restore`, bukan installer elevated. Demo browser failover tercatat di Task 14; upgrade/rollback tercatat di Task 16.
+
+### Ulangi latihan lab
+
+Gunakan DB PostgreSQL 16 **khusus tes** di loopback 5432. Buat lima DB kosong dengan prefix `t17` (atau set `T17_DB_PREFIX` ke prefix baru seperti `t17ulang`): `_a` dan `_c` diberi seluruh migrasi central, `_b` tetap kosong, `_one` dan `_two` diberi seluruh migrasi MDM, `server/dev/app-role.sql`, serta seed dev. Hanya di dua DB fixture itu, tandai owner seed sebagai `instance_admin` dan kosongkan `totp_secret` untuk login harness. Operator Server Lisensi tetap diuji dengan 2FA. Bangun `./cmd/central` dan `./cmd/cendoryx` dari `server/` dengan `go build -buildvcs=false` ke folder biner uji. Pastikan port 17831–17835 bebas. Set `T17_PG` ke direktori `bin` PostgreSQL 16, `T17_CENTRAL` dan `T17_MDM` ke masing-masing biner uji, lalu dari root repo jalankan `node server/dev/dr-license-server.cjs`. Gunakan DB baru setiap pengulangan, jangan arahkan harness ke data operasional.
