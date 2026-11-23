@@ -467,7 +467,13 @@ flowchart LR
   - `web/` tidak diubah sehingga suite web tidak dijalankan ulang (build dashboard terbaru dari `fc8540b` dipakai ulang via `-SkipWeb`). Tes perangkat fisik TC22 tidak dijalankan karena tidak ada perubahan perilaku runtime agent; uji provisioning APK rilis penuh menunggu Task 24.
   - Sama seperti Task 9–14, biner tes Go dikompilasi ke `E:\gotmp-k2\` (`-buildvcs=false`) dan memakai klaster PG16 sementara (`E:\gotmp-k2\pgdata-t15`, port `55435`) yang sudah dihentikan dan dibersihkan setelah pengujian.
 
-### Task 16: Updater (Cendoryx + Server Lisensi) — `[ ]`
+### Task 16: Updater (Cendoryx + Server Lisensi) — `[~]`
+- **Progres (2026-11-23):**
+  - Spec & rencana implementasi di `docs/superpowers/specs/2026-11-23-task16-updater-design.md` dan `docs/superpowers/plans/2026-11-23-task16-updater.md`.
+  - [ ] `internal/release` entitlement (`maintenance_until`) + paket arsip/digest Docker.
+  - [ ] `internal/updater` & `cmd/updater` (`cendoryx-updater`, auth Bearer lokal, backup → stop → swap `.old` → migrate → start → `/readyz`+versi → rollback atomik termasuk restore DB, publish APK agent ke kanal `pilot` semua tenant aktif).
+  - [ ] Integrasi backend MDM (`migrations/0047`, `settings`, `agent_loop` rollout persen, API `/v1/instance/updates*`) & Server Lisensi (`migrations-central/0005`, signed `/v1/installations/releases*`, self-update via updater yang sama).
+  - [ ] UI Pengaturan → Pembaruan (`web/` + Server Lisensi UI) + installer Linux/Windows + varian Docker digest + verifikasi penuh Linux & Windows + demo UI update & rollback.
 - **Tujuan:** update satu klik di VPS dan on-prem dengan rollback otomatis.
 - **Arahan:** service `cendoryx-updater` (systemd / Windows Service) dengan kanal lokal terautentikasi; Pengaturan → Pembaruan: versi tersedia + catatan, hak update per lisensi, "Update sekarang", jendela pemeliharaan, unggah paket offline, riwayat; langkah: verifikasi → cek awal (disk, DB) → backup otomatis → stop → ganti binary (simpan yang lama) → migrasi → start → cek kesehatan (`/readyz` + versi) → rollback otomatis (binary; restore DB bila migrasi jalan); APK agent masuk katalog kanal pilot; rollout persen untuk self-update agent; varian Docker pull per digest; Server Lisensi memakai updater yang sama.
 - **Tes:** v0.1 → v0.2 di Linux dan Windows; migrasi gagal dan cek kesehatan gagal sama-sama rollback; paket palsu ditolak; perpetual lewat maintenance hanya melihat versi yang boleh.
