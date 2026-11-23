@@ -467,19 +467,25 @@ flowchart LR
   - `web/` tidak diubah sehingga suite web tidak dijalankan ulang (build dashboard terbaru dari `fc8540b` dipakai ulang via `-SkipWeb`). Tes perangkat fisik TC22 tidak dijalankan karena tidak ada perubahan perilaku runtime agent; uji provisioning APK rilis penuh menunggu Task 24.
   - Sama seperti Task 9–14, biner tes Go dikompilasi ke `E:\gotmp-k2\` (`-buildvcs=false`) dan memakai klaster PG16 sementara (`E:\gotmp-k2\pgdata-t15`, port `55435`) yang sudah dihentikan dan dibersihkan setelah pengujian.
 
-### Task 16: Updater (Cendoryx + Server Lisensi) — `[~]`
+### Task 16: Updater (Cendoryx + Server Lisensi) — `[x]` (commit `3bb6fad`, ADR 0062)
 - **Progres (2026-11-23):**
   - Spec & rencana implementasi di `docs/superpowers/specs/2026-11-23-task16-updater-design.md` dan `docs/superpowers/plans/2026-11-23-task16-updater.md`.
-  - [ ] `internal/release` entitlement (`maintenance_until`) + paket arsip/digest Docker.
-  - [ ] `internal/updater` & `cmd/updater` (`cendoryx-updater`, auth Bearer lokal, backup → stop → swap `.old` → migrate → start → `/readyz`+versi → rollback atomik termasuk restore DB, publish APK agent ke kanal `pilot` semua tenant aktif).
-  - [ ] Integrasi backend MDM (`migrations/0047`, `settings`, `agent_loop` rollout persen, API `/v1/instance/updates*`) & Server Lisensi (`migrations-central/0005`, signed `/v1/installations/releases*`, self-update via updater yang sama).
-  - [ ] UI Pengaturan → Pembaruan (`web/` + Server Lisensi UI) + installer Linux/Windows + varian Docker digest + verifikasi penuh Linux & Windows + demo UI update & rollback.
+  - [x] `internal/release` entitlement (`maintenance_until`) + paket arsip/digest Docker.
+  - [x] `internal/updater` & `cmd/updater` (`cendoryx-updater`, auth Bearer lokal, backup → stop → swap `.old` → migrate → start → `/readyz`+versi → rollback atomik termasuk restore DB, publish APK agent ke kanal `pilot` semua tenant aktif).
+  - [x] Integrasi backend MDM (`migrations/0047`, `settings`, `agent_loop` rollout persen, API `/v1/instance/updates*`) & Server Lisensi (`migrations-central/0005`, signed `/v1/installations/releases*`, self-update via updater yang sama).
+  - [x] UI Pengaturan → Pembaruan (`web/` + Server Lisensi UI) + installer Linux/Windows + varian Docker digest + verifikasi penuh Linux & Windows + demo UI update & rollback.
 - **Tujuan:** update satu klik di VPS dan on-prem dengan rollback otomatis.
 - **Arahan:** service `cendoryx-updater` (systemd / Windows Service) dengan kanal lokal terautentikasi; Pengaturan → Pembaruan: versi tersedia + catatan, hak update per lisensi, "Update sekarang", jendela pemeliharaan, unggah paket offline, riwayat; langkah: verifikasi → cek awal (disk, DB) → backup otomatis → stop → ganti binary (simpan yang lama) → migrasi → start → cek kesehatan (`/readyz` + versi) → rollback otomatis (binary; restore DB bila migrasi jalan); APK agent masuk katalog kanal pilot; rollout persen untuk self-update agent; varian Docker pull per digest; Server Lisensi memakai updater yang sama.
 - **Tes:** v0.1 → v0.2 di Linux dan Windows; migrasi gagal dan cek kesehatan gagal sama-sama rollback; paket palsu ditolak; perpetual lewat maintenance hanya melihat versi yang boleh.
 - **Demo:** update dari UI di kedua OS + satu update yang sengaja dirusak lalu kembali.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi:**
+  - Suite Go setelah edit final (`-buildvcs=false` ke `E:\gotmp-k2\*.test.exe` + PostgreSQL 16): `go vet ./...`, `internal/release` (5/5 PASS), `internal/settings` (PASS), `internal/httpapi` (PASS), `internal/licenseserver` (14/14 PASS termasuk `TestPGStoreEndToEnd` & `TestInstallationReleasesSignedEntitlementAndDownload`), `internal/updater` (3/3 PASS: `TestUpdaterUpgradeRollbackAndAuth`, `TestUpdaterDockerDigestPullAndAgentPilotPublish`, `TestPublishPilotAPKAllTenantsPG`).
+  - `server/dev/test-expand-contract.ps1 -PrevRef c69c0b4`: `PASS expand-contract guard (N-1=c69c0b4 against schema N)` (47 migrasi MDM + 5 migrasi central).
+  - Web & Playwright Chrome E2E: `pnpm build` (`VITE_API_BASE=.`), `pnpm build:file`, `web/dev/check-i18n.mjs` (2010 key `en`/`id`), `web/dev/e2e-demo-gate.cjs` (`failures: 0`), serta live E2E Chrome terhadap biner `cendoryx` + `cendoryx-license-server` + bundle bertanda tangan Ed25519 (aktivasi lisensi `perpetual`, filter `maintenance_until`, jadwal maintenance + rollout agent 25%, live upgrade `0.1.0 -> 0.2.0`, rollback otomatis bundle rusak `0.2.1-broken`, self-update License Server UI `0.1.0 -> 0.2.0`, 0 `pageerror`, `failures: 0`).
+  - Paket & installer: `deploy/build-windows-release.ps1` (`cendoryx-server-0.2.0-x64.msi`, 40 MB), `deploy/build-license-server-windows.ps1` (`cendoryx-license-server-0.2.0-x64.msi`, 35 MB), `deploy/windows/test/check-unelevated.ps1` (`failures: 0`), `deploy/windows/test/check-license-server-unelevated.ps1` (`PASS`), serta uji systemd container Ubuntu 24.04 (`deploy/linux/test/run.ps1 -Variant online` `failures=0`, `deploy/linux/test/run-license-server.ps1 -Variant online` `/readyz=200`, dan upgrade/rollback live `cendoryx-updater.service` `LINUX_UPDATER_SYSTEMD_OK`).
+- **Catatan/penyimpangan:**
+  - `Cendoryx-Mockup.html` tidak berubah status git-nya karena file standalone berada di luar tracking atau diabaikan; build single-file disalin ke root sesuai aturan proyek dan lolos `e2e-demo-gate.cjs`.
+  - Seluruh biner dan data PG16 sementara di `E:\gotmp-k2\t16-*` dan `E:\gotmp-k2\pgdata-t16` sudah dihentikan dan dihapus setelah verifikasi; commit tetap di `main` lokal tanpa push (`git add`/`git commit` mengecualikan `keys/`, `release/`, `graphify-out/`).
 
 ### Task 17: Latihan DR Server Lisensi + runbook — `[ ]`
 - **Tujuan:** prosedur pemulihan yang teruji.
