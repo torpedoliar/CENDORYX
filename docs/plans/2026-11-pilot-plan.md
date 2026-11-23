@@ -400,11 +400,17 @@ flowchart LR
   - Sama seperti Task 9–11, biner tes Go dikompilasi ke `E:\gotmp-k2\` (`-buildvcs=false`) agar tidak terblokir EDR; karena service Docker Desktop dalam status `Stopped`, verifikasi Postgres dijalankan menggunakan klaster PostgreSQL 16 lokal sementara (`E:\gotmp-k2\pg16-full\pgsql\bin`) yang dihentikan dan dibersihkan setelah uji selesai.
   - CLI `bootstrap-operator` disediakan sebagai langkah sementara sebelum wizard setup web dan installer penuh Server Lisensi dibangun di Task 13; penyimpanan rilis / `latest_release` pada check-in menggunakan struktur `ReleaseNotice` opsional sampai pipeline rilis bertanda tangan hadir di Task 15.
 
-### Task 13: Server Lisensi — installer, wizard, pengaturan dari UI — `[ ]`
+### Task 13: Server Lisensi — installer, wizard, pengaturan dari UI — `[~]`
 - **Tujuan:** instalasi Server Lisensi tanpa langkah manual.
 - **Arahan:** script Linux dan MSI Windows memakai ulang Task 7/8 (mode install/upgrade/restore); wizard dengan kode sekali pakai: operator pertama + 2FA wajib, URL publik, pembuatan kunci otoritas, **wajib unduh paket pemulihan terenkripsi**, SMTP/Telegram opsional, jadwal backup; Pengaturan: jaringan/proxy tepercaya, operator, email/Telegram, backup/restore, penyimpanan rilis, rotasi kunci (key_id baru + pengingat unduh ulang), self-update (Task 16).
 - **Tes:** instal bersih Linux dan Windows; restore dari backup atau paket pemulihan memulihkan kunci yang sama; wizard tidak selesai tanpa unduh paket.
 - **Demo:** Server Lisensi terpasang di kedua OS; restore di mesin baru menandatangani lisensi yang diterima instalasi lama.
+- **Progres (2026-11-23):**
+  - [ ] Skema `server/migrations-central/0003_license_server_setup_settings.sql`.
+  - [ ] Tes `setup_recovery_settings_test.go` (paket pemulihan lintas server, gerbang wizard + wajib unduh paket, pengaturan, rotasi + pengingat, riwayat backup).
+  - [ ] Implementasi wizard setup, paket pemulihan terenkripsi, pengaturan UI, backup, service Windows, CLI `restore-recovery-pack`.
+  - [ ] Installer Linux (`install-license-server.sh`, `build-license-server-release.ps1`) & MSI Windows (`setup-license-server.ps1`, `cendoryx-license-server.wxs`, `build-license-server-windows.ps1`, `check-license-server-unelevated.ps1`).
+  - [ ] Verifikasi Go, E2E Chrome (wizard + restore lintas server + rotasi/pengaturan), build paket Linux & Windows, uji Windows tanpa elevasi.
 - **Bukti verifikasi:** —
 - **Catatan/penyimpangan:** —
 
