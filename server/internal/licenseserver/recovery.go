@@ -1,0 +1,138 @@
+package licenseserver
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/secretbox"
+	"golang.org/x/crypto/argon2"
+)
+
+const recoverySealLabel = "cendoryx-license-recovery-v1"
+
+// RecoveryKeyEntry holds one authority Ed25519 key inside a decrypted recovery pack.
+type RecoveryKeyEntry struct {
+	KeyID          string    `json:"key_id"`
+	PublicKey      string    `json:"public_key"`
+	PrivateSeedB64 string    `json:"private_seed_b64"`
+	Active         bool      `json:"active"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// RecoveryPackPayload is the plaintext structure sealed into an encrypted recovery pack.
+type RecoveryPackPayload struct {
+	FormatVersion int                `json:"format_version"`
+	CreatedAt     time.Time          `json:"created_at"`
+	PublicURL     string             `json:"public_url,omitempty"`
+	Keys          []RecoveryKeyEntry `json:"keys"`
+}
+
+type sealedRecoveryPack struct {
+	Version    int    `json:"v"`
+	Kind       string `json:"kind"`
+	Salt       string `json:"salt"`
+	Ciphertext string `json:"ciphertext"`
+}
+
+// SealRecoveryPack encrypts all authority private seeds with Argon2id + AES-256-GCM under passphrase.
+func SealRecoveryPack(payload RecoveryPackPayload, passphrase string) ([]byte, error) {
+	if len(passphrase) < 12 {
+		return nil, errors.New("recovery passphrase must be at least 12 characters")
+	}
+	if len(payload.Keys) == 0 {
+		return nil, errors.New("recovery pack requires at least one authority key")
+	}
+	payload.FormatVersion = 1
+	plain, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, err
+	}
+	key := argon2.IDKey([]byte(passphrase), salt, 1, 64*1024, 1, secretbox.KeySize)
+	box, err := secretbox.New(key)
+	if err != nil {
+		return nil, err
+	}
+	ct, err := box.Seal(plain, recoverySealLabel)
+	if err != nil {
+		return nil, err
+	}
+	out, err := json.MarshalIndent(sealedRecoveryPack{
+		Version:    1,
+		Kind:       "cendoryx-license-recovery-pack",
+		Salt:       base64.StdEncoding.EncodeToString(salt),
+		Ciphertext: ct,
+	}, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(out, '\n'), nil
+}
+
+// OpenRecoveryPack decrypts and validates an encrypted recovery pack.
+func OpenRecoveryPack(data []byte, passphrase string) (RecoveryPackPayload, error) {
+	if passphrase == "" {
+		return RecoveryPackPayload{}, errors.New("recovery passphrase is required")
+	}
+	var env sealedRecoveryPack
+	if err := json.Unmarshal(data, &env); err != nil {
+		return RecoveryPackPayload{}, fmt.Errorf("invalid recovery pack format: %w", err)
+	}
+	if env.Version != 1 || env.Kind != "cendoryx-license-recovery-pack" || env.Salt == "" || env.Ciphertext == "" {
+		return RecoveryPackPayload{}, errors.New("unsupported recovery pack envelope")
+	}
+	salt, err := base64.StdEncoding.DecodeString(env.Salt)
+	if err != nil || len(salt) != 16 {
+		return RecoveryPackPayload{}, errors.New("invalid recovery pack salt")
+	}
+	key := argon2.IDKey([]byte(passphrase), salt, 1, 64*1024, 1, secretbox.KeySize)
+	box, err := secretbox.New(key)
+	if err != nil {
+		return RecoveryPackPayload{}, err
+	}
+	plain, err := box.Open(env.Ciphertext, recoverySealLabel)
+	if err != nil {
+		return RecoveryPackPayload{}, errors.New("wrong recovery passphrase or corrupted recovery pack")
+	}
+	var payload RecoveryPackPayload
+	if err := json.Unmarshal(plain, &payload); err != nil {
+		return RecoveryPackPayload{}, fmt.Errorf("invalid decrypted recovery payload: %w", err)
+	}
+	if payload.FormatVersion != 1 || len(payload.Keys) == 0 {
+		return RecoveryPackPayload{}, errors.New("recovery pack contains no authority keys")
+	}
+	activeCount := 0
+	for _, k := range payload.Keys {
+		if strings.TrimSpace(k.KeyID) == "" {
+			return RecoveryPackPayload{}, errors.New("recovery pack entry missing key_id")
+		}
+		pubRaw, err := base64.StdEncoding.DecodeString(k.PublicKey)
+		if err != nil || len(pubRaw) != ed25519.PublicKeySize {
+			return RecoveryPackPayload{}, fmt.Errorf("recovery pack key %s has invalid public key", k.KeyID)
+		}
+		seed, err := base64.StdEncoding.DecodeString(k.PrivateSeedB64)
+		if err != nil || len(seed) != ed25519.SeedSize {
+			return RecoveryPackPayload{}, fmt.Errorf("recovery pack key %s has invalid private seed", k.KeyID)
+		}
+		priv := ed25519.NewKeyFromSeed(seed)
+		if derived, ok := priv.Public().(ed25519.PublicKey); !ok || !derived.Equal(ed25519.PublicKey(pubRaw)) {
+			return RecoveryPackPayload{}, fmt.Errorf("recovery pack key %s public/private mismatch", k.KeyID)
+		}
+		if k.Active {
+			activeCount++
+		}
+	}
+	if activeCount != 1 {
+		return RecoveryPackPayload{}, errors.New("recovery pack must designate exactly one active key")
+	}
+	return payload, nil
+}

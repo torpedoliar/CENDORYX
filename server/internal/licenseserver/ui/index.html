@@ -8,7 +8,133 @@
 </head>
 <body>
   <div id="app">
-    <section id="login-view" class="auth-shell">
+    <!-- WIZARD SETUP PERTAMA -->
+    <section id="setup-view" class="auth-shell hidden">
+      <div class="card wizard-card">
+        <div class="brand-row">
+          <span class="brand-badge">CDX</span>
+          <div>
+            <h1>Setup Awal Server Lisensi</h1>
+            <p class="muted">Konfigurasi pertama kali — kunci otoritas &amp; paket pemulihan terenkripsi wajib dibuat sebelum selesai.</p>
+          </div>
+        </div>
+        <div id="wiz-error" class="alert error hidden" role="alert"></div>
+        <div id="wiz-ok" class="alert ok hidden" role="status"></div>
+
+        <form id="wiz-verify-form" class="stack">
+          <label for="wiz-code">Kode Setup Sekali Pakai (dari output installer / setup.log / setup-code.txt)</label>
+          <input id="wiz-code" type="text" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" required />
+          <button type="submit" id="wiz-verify-btn" class="btn primary">Verifikasi Kode Setup</button>
+        </form>
+
+        <div id="wiz-steps" class="hidden">
+          <form id="wiz-complete-form" class="stack">
+            <h2>1. Operator Pertama (2FA Wajib) &amp; Jaringan</h2>
+            <div class="grid-form">
+              <div>
+                <label for="wiz-email">Email Owner</label>
+                <input id="wiz-email" type="email" required />
+              </div>
+              <div>
+                <label for="wiz-name">Nama Tampilan</label>
+                <input id="wiz-name" type="text" required />
+              </div>
+              <div>
+                <label for="wiz-password">Kata Sandi (min 12 karakter)</label>
+                <input id="wiz-password" type="password" minlength="12" required />
+              </div>
+            </div>
+            <div class="notice">
+              <div><strong>Rahasia 2FA TOTP (daftarkan ke aplikasi authenticator):</strong></div>
+              <code id="wiz-totp-secret" data-testid="wiz-totp-secret"></code>
+              <label for="wiz-totp-code">Kode 6-digit saat ini dari Authenticator</label>
+              <input id="wiz-totp-code" type="text" inputmode="numeric" maxlength="6" placeholder="123456" required />
+            </div>
+            <div class="grid-form">
+              <div>
+                <label for="wiz-public-url">URL Publik Server Lisensi</label>
+                <input id="wiz-public-url" type="url" placeholder="https://license.perusahaan.id" />
+              </div>
+              <div>
+                <label for="wiz-trusted-proxies">Proxy Tepercaya (IP/CIDR, pisah koma)</label>
+                <input id="wiz-trusted-proxies" type="text" placeholder="10.0.0.2/32" />
+              </div>
+            </div>
+
+            <h2>2. Kunci Otoritas &amp; Paket Pemulihan Terenkripsi (Wajib)</h2>
+            <p class="muted">Simpan paket pemulihan terenkripsi ini di tempat aman di luar server. Wizard tidak dapat diselesaikan sebelum Anda mengunduh atau memulihkan paket pemulihan.</p>
+            <div class="pill-row">
+              <span id="wiz-pack-status" class="pill warn" data-testid="wiz-pack-status">Belum diunduh</span>
+            </div>
+
+            <div class="card subcard">
+              <h3>Opsi A: Unduh Paket Pemulihan Terenkripsi Baru</h3>
+              <div class="grid-form">
+                <div>
+                  <label for="wiz-recovery-pass">Frasa Sandi Paket Pemulihan (min 12 karakter)</label>
+                  <input id="wiz-recovery-pass" type="password" minlength="12" placeholder="frasa sandi kuat" />
+                </div>
+                <div>
+                  <button type="button" id="wiz-download-pack-btn" class="btn primary">Unduh Paket Pemulihan</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card subcard">
+              <h3>Opsi B: Pulihkan Kunci dari Paket Pemulihan Lama (DR)</h3>
+              <label for="wiz-restore-json">Tempel JSON Paket Pemulihan</label>
+              <textarea id="wiz-restore-json" rows="4" placeholder='{"v":1,"kind":"cendoryx-license-recovery-pack",...}'></textarea>
+              <div class="grid-form">
+                <div>
+                  <label for="wiz-restore-pass">Frasa Sandi Paket Pemulihan</label>
+                  <input id="wiz-restore-pass" type="password" />
+                </div>
+                <div>
+                  <button type="button" id="wiz-restore-pack-btn" class="btn">Pulihkan Kunci Otoritas</button>
+                </div>
+              </div>
+            </div>
+
+            <h2>3. Notifikasi &amp; Jadwal Backup (Opsional)</h2>
+            <div class="grid-form">
+              <div>
+                <label for="wiz-smtp-addr">SMTP Server (host:port)</label>
+                <input id="wiz-smtp-addr" type="text" placeholder="smtp.example.com:587" />
+              </div>
+              <div>
+                <label for="wiz-smtp-from">Email Pengirim</label>
+                <input id="wiz-smtp-from" type="email" />
+              </div>
+              <div>
+                <label for="wiz-alert-email">Email Penerima Alert</label>
+                <input id="wiz-alert-email" type="email" />
+              </div>
+              <div>
+                <label for="wiz-backup-time">Jam Backup Harian (HH:MM)</label>
+                <input id="wiz-backup-time" type="text" value="02:30" />
+              </div>
+              <div>
+                <label for="wiz-backup-dir">Folder Backup (opsional)</label>
+                <input id="wiz-backup-dir" type="text" />
+              </div>
+              <div>
+                <label for="wiz-backup-retention">Simpan Backup (jumlah)</label>
+                <input id="wiz-backup-retention" type="number" min="1" max="365" value="7" />
+              </div>
+            </div>
+            <label class="checkbox-row">
+              <input id="wiz-backup-enabled" type="checkbox" checked />
+              <span>Aktifkan backup harian otomatis</span>
+            </label>
+
+            <button type="submit" id="wiz-complete-btn" class="btn primary">Selesaikan Setup Server Lisensi</button>
+          </form>
+        </div>
+      </div>
+    </section>
+
+    <!-- LOGIN -->
+    <section id="login-view" class="auth-shell hidden">
       <div class="card auth-card">
         <div class="brand-row">
           <span class="brand-badge">CDX</span>
@@ -30,6 +156,7 @@
       </div>
     </section>
 
+    <!-- KONSOL UTAMA -->
     <section id="console-view" class="hidden">
       <header class="topbar">
         <div class="topbar-left">
@@ -52,6 +179,7 @@
         <button type="button" class="tab" data-tab="offline">Lisensi Offline</button>
         <button type="button" class="tab owner-only hidden" data-tab="operators">Operator</button>
         <button type="button" class="tab" data-tab="keys">Kunci Otoritas</button>
+        <button type="button" class="tab owner-only hidden" data-tab="settings">Pengaturan</button>
         <button type="button" class="tab" data-tab="audit">Log Audit</button>
       </nav>
 
@@ -278,6 +406,9 @@
 
         <!-- TAB: KUNCI OTORITAS -->
         <section id="tab-keys" class="tab-panel hidden">
+          <div id="stale-pack-banner" class="alert error hidden" role="alert">
+            Kunci otoritas baru saja dirotasi. Segera unduh ulang paket pemulihan terenkripsi di tab Pengaturan agar kunci terbaru ikut tersimpan!
+          </div>
           <div class="card">
             <div class="row-between">
               <h2>Kunci Publik Otoritas</h2>
@@ -288,6 +419,118 @@
                 <thead><tr><th>Key ID</th><th>Public Key (Base64 Ed25519)</th><th>Status</th><th>Dibuat</th></tr></thead>
                 <tbody></tbody>
               </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: PENGATURAN -->
+        <section id="tab-settings" class="tab-panel hidden">
+          <div class="card">
+            <h2>Pengaturan Server Lisensi</h2>
+            <form id="settings-form" class="stack">
+              <h3>Jaringan &amp; Proxy Tepercaya</h3>
+              <div class="grid-form">
+                <div>
+                  <label for="set-public-url">URL Publik Server Lisensi</label>
+                  <input id="set-public-url" type="url" placeholder="https://license.perusahaan.id" />
+                </div>
+                <div>
+                  <label for="set-trusted-proxies">Proxy Tepercaya (IP/CIDR, pisah koma)</label>
+                  <input id="set-trusted-proxies" type="text" placeholder="10.0.0.2/32" />
+                </div>
+                <div>
+                  <label for="set-release-dir">Direktori Penyimpanan Rilis (Task 15)</label>
+                  <input id="set-release-dir" type="text" />
+                </div>
+              </div>
+
+              <h3>Email (SMTP) &amp; Telegram</h3>
+              <div class="grid-form">
+                <div>
+                  <label for="set-smtp-addr">SMTP Server (host:port)</label>
+                  <input id="set-smtp-addr" type="text" />
+                </div>
+                <div>
+                  <label for="set-smtp-from">Email Pengirim</label>
+                  <input id="set-smtp-from" type="email" />
+                </div>
+                <div>
+                  <label for="set-smtp-user">User SMTP</label>
+                  <input id="set-smtp-user" type="text" />
+                </div>
+                <div>
+                  <label for="set-smtp-pass">Password SMTP (kosongkan jika tetap)</label>
+                  <input id="set-smtp-pass" type="password" />
+                </div>
+                <div>
+                  <label for="set-alert-email">Email Penerima Alert</label>
+                  <input id="set-alert-email" type="email" />
+                </div>
+                <div>
+                  <label for="set-tg-token">Bot Token Telegram (kosongkan jika tetap)</label>
+                  <input id="set-tg-token" type="password" />
+                </div>
+                <div>
+                  <label for="set-tg-chat">Telegram Chat ID</label>
+                  <input id="set-tg-chat" type="text" />
+                </div>
+              </div>
+
+              <h3>Jadwal Backup Otomatis</h3>
+              <div class="grid-form">
+                <div>
+                  <label for="set-backup-time">Jam Backup (HH:MM)</label>
+                  <input id="set-backup-time" type="text" placeholder="02:30" />
+                </div>
+                <div>
+                  <label for="set-backup-dir">Folder Backup</label>
+                  <input id="set-backup-dir" type="text" />
+                </div>
+                <div>
+                  <label for="set-backup-retention">Simpan Backup (jumlah)</label>
+                  <input id="set-backup-retention" type="number" min="1" max="365" />
+                </div>
+                <div>
+                  <label for="set-backup-pass">Frasa Sandi Enkripsi Bootstrap Backup</label>
+                  <input id="set-backup-pass" type="password" />
+                </div>
+              </div>
+              <label class="checkbox-row">
+                <input id="set-backup-enabled" type="checkbox" />
+                <span>Aktifkan backup harian otomatis</span>
+              </label>
+              <div>
+                <button type="submit" id="settings-save-btn" class="btn primary">Simpan Pengaturan</button>
+              </div>
+            </form>
+          </div>
+
+          <div class="grid-2">
+            <div class="card">
+              <h2>Paket Pemulihan Terenkripsi</h2>
+              <p class="muted">Simpan salinan kunci otoritas terbaru di luar server. Jika kunci baru saja dirotasi, unduh ulang paket ini.</p>
+              <div class="pill-row">
+                <span id="settings-stale-pill" class="pill ok">Mutakhir</span>
+              </div>
+              <form id="settings-recovery-form" class="stack">
+                <label for="settings-recovery-pass">Frasa Sandi Enkripsi (min 12 karakter)</label>
+                <input id="settings-recovery-pass" type="password" minlength="12" required />
+                <button type="submit" id="settings-download-pack-btn" class="btn primary">Unduh Paket Pemulihan</button>
+              </form>
+            </div>
+
+            <div class="card">
+              <div class="row-between">
+                <h2>Backup &amp; Self-Update</h2>
+                <button type="button" id="backup-run-now-btn" class="btn primary">Backup Sekarang</button>
+              </div>
+              <p class="muted">Self-update menggunakan <code>cendoryx-updater</code> (Task 16).</p>
+              <div class="table-wrap">
+                <table id="backups-table">
+                  <thead><tr><th>Waktu</th><th>Pemicu</th><th>Status</th><th>File</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </section>

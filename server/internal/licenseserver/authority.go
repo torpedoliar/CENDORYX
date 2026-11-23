@@ -208,6 +208,63 @@ func (a *Authority) RotateKey(ctx context.Context, now time.Time) (AuthorityKeyR
 	return rec, nil
 }
 
+// ExportRecoveryPack seals all authority keys (active and archived) under passphrase.
+func (a *Authority) ExportRecoveryPack(passphrase, publicURL string, now time.Time) ([]byte, error) {
+	a.mu.RLock()
+	entries := make([]RecoveryKeyEntry, 0, len(a.keys))
+	for _, k := range a.keys {
+		entries = append(entries, RecoveryKeyEntry{
+			KeyID:          k.info.KeyID,
+			PublicKey:      k.info.PublicKey,
+			PrivateSeedB64: base64.StdEncoding.EncodeToString(k.priv.Seed()),
+			Active:         k.info.Active,
+			CreatedAt:      k.info.CreatedAt,
+		})
+	}
+	a.mu.RUnlock()
+	sort.Slice(entries, func(i, j int) bool { return entries[i].KeyID < entries[j].KeyID })
+	return SealRecoveryPack(RecoveryPackPayload{
+		FormatVersion: 1,
+		CreatedAt:     now.UTC(),
+		PublicURL:     strings.TrimSpace(publicURL),
+		Keys:          entries,
+	}, passphrase)
+}
+
+// ImportRecoveryPack decrypts data with passphrase, re-seals all authority private seeds
+// under this installation's master key (a.box), persists them atomically, and reloads memory.
+func (a *Authority) ImportRecoveryPack(ctx context.Context, data []byte, passphrase string, _ time.Time) (RecoveryPackPayload, error) {
+	payload, err := OpenRecoveryPack(data, passphrase)
+	if err != nil {
+		return RecoveryPackPayload{}, err
+	}
+	recs := make([]AuthorityKeyRecord, 0, len(payload.Keys))
+	for _, k := range payload.Keys {
+		seed, err := base64.StdEncoding.DecodeString(k.PrivateSeedB64)
+		if err != nil {
+			return RecoveryPackPayload{}, err
+		}
+		sealed, err := a.box.Seal(seed, authorityKeyLabel(k.KeyID))
+		if err != nil {
+			return RecoveryPackPayload{}, fmt.Errorf("re-seal authority key %s: %w", k.KeyID, err)
+		}
+		recs = append(recs, AuthorityKeyRecord{
+			KeyID:            k.KeyID,
+			PublicKey:        k.PublicKey,
+			PrivateKeySealed: sealed,
+			Active:           k.Active,
+			CreatedAt:        k.CreatedAt,
+		})
+	}
+	if err := a.store.ReplaceAuthorityKeys(ctx, recs); err != nil {
+		return RecoveryPackPayload{}, fmt.Errorf("persist imported authority keys: %w", err)
+	}
+	if err := a.loadAll(recs); err != nil {
+		return RecoveryPackPayload{}, err
+	}
+	return payload, nil
+}
+
 func nextAuthorityKeyID(existing map[string]loadedKey) string {
 	maxN := 0
 	for id := range existing {

@@ -29,6 +29,11 @@ type Options struct {
 	Store          Store
 	Authority      *Authority
 	Box            *secretbox.Box
+	DataDir        string
+	BootstrapPath  string
+	DatabaseURL    string
+	PgDumpPath     string
+	BackupDumpFunc func(context.Context, string) error
 	AllowedOrigins []string
 	TrustProxy     bool
 	TrustProxyHops int
@@ -572,7 +577,12 @@ func NewHandler(opts Options) http.Handler {
 	// Authority keys & Audit
 	mux.Handle("GET /v1/authority-keys", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
 		keys := opts.Authority.PublicKeys()
-		writeJSON(w, http.StatusOK, map[string]any{"keys": keys, "active_key_id": opts.Authority.ActiveKeyID()})
+		pubSet, _ := readPublicSettings(r.Context(), opts.Store, opts.DataDir)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"keys":                keys,
+			"active_key_id":       opts.Authority.ActiveKeyID(),
+			"recovery_pack_stale": pubSet.RecoveryPackStale,
+		})
 	}))
 	mux.Handle("POST /v1/authority-keys/rotate", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
 		now := opts.now()
@@ -581,13 +591,19 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusInternalServerError, "error", "failed to rotate authority key")
 			return
 		}
+		staleJSON, _ := json.Marshal(true)
+		_ = opts.Store.PutServerSettings(r.Context(), map[string][]byte{SettingRecoveryPackStale: staleJSON}, actor.Email, now)
 		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
 			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
 			Action: "authority_key.rotate", TargetType: "authority_key", TargetID: rec.KeyID,
 			Details: mustAuditJSON(map[string]any{"key_id": rec.KeyID, "public_key": rec.PublicKey}),
 		})
-		writeJSON(w, http.StatusCreated, AuthorityKeyInfo{
-			KeyID: rec.KeyID, PublicKey: rec.PublicKey, Active: rec.Active, CreatedAt: rec.CreatedAt,
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"key_id":              rec.KeyID,
+			"public_key":          rec.PublicKey,
+			"active":              rec.Active,
+			"created_at":          rec.CreatedAt,
+			"recovery_pack_stale": true,
 		})
 	})))
 	mux.Handle("GET /v1/audit", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
@@ -598,6 +614,101 @@ func NewHandler(opts Options) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
 	}))
+
+	// First-run Setup Wizard routes
+	registerSetupRoutes(mux, opts)
+
+	// Settings, Recovery Pack & Backups (owner only)
+	mux.Handle("GET /v1/settings", requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		s, err := readPublicSettings(r.Context(), opts.Store, opts.DataDir)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to read settings")
+			return
+		}
+		writeJSON(w, http.StatusOK, s)
+	}))
+	mux.Handle("PUT /v1/settings", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		var patch SettingsPatch
+		if err := decodeJSON(w, r, &patch); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		values, keys, err := validateAndPrepareSettingsPatch(patch, opts.Box)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		now := opts.now()
+		if len(values) > 0 {
+			if err := opts.Store.PutServerSettings(r.Context(), values, actor.Email, now); err != nil {
+				writeError(w, http.StatusInternalServerError, "error", "failed to persist settings")
+				return
+			}
+			_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+				OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+				Action: "settings.update", TargetType: "settings", TargetID: "server",
+				Details: mustAuditJSON(map[string]any{"keys": keys}),
+			})
+		}
+		s, err := readPublicSettings(r.Context(), opts.Store, opts.DataDir)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to reload settings")
+			return
+		}
+		writeJSON(w, http.StatusOK, s)
+	})))
+	mux.Handle("POST /v1/recovery-pack", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		var req struct {
+			Passphrase string `json:"passphrase"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		now := opts.now()
+		pubSet, _ := readPublicSettings(r.Context(), opts.Store, opts.DataDir)
+		packBytes, err := opts.Authority.ExportRecoveryPack(req.Passphrase, pubSet.PublicURL, now)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		staleFalse, _ := json.Marshal(false)
+		tsJSON, _ := json.Marshal(now.UTC().Format(time.RFC3339))
+		_ = opts.Store.PutServerSettings(r.Context(), map[string][]byte{
+			SettingRecoveryPackStale:  staleFalse,
+			SettingLastRecoveryPackAt: tsJSON,
+		}, actor.Email, now)
+		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+			Action: "authority_key.recovery_pack_downloaded", TargetType: "authority_key", TargetID: opts.Authority.ActiveKeyID(),
+			Details: mustAuditJSON(map[string]any{"key_count": len(opts.Authority.PublicKeys())}),
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"filename":      "cendoryx-license-recovery-pack.json",
+			"recovery_pack": json.RawMessage(packBytes),
+		})
+	})))
+	mux.Handle("GET /v1/backups", requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		runs, err := opts.Store.ListBackupRuns(r.Context(), 30)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to list backups")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"runs": runs})
+	}))
+	mux.Handle("POST /v1/backups/run", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		run, err := RunBackup(r.Context(), opts, "manual")
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "backup_failed", err.Error())
+			return
+		}
+		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+			OccurredAt: opts.now(), ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+			Action: "backup.run", TargetType: "backup", TargetID: run.ID,
+			Details: mustAuditJSON(map[string]any{"file_name": run.FileName, "size_bytes": run.SizeBytes}),
+		})
+		writeJSON(w, http.StatusCreated, run)
+	})))
 
 	// Installation-facing endpoints (signed with installation Ed25519 key; no operator session)
 	mux.HandleFunc("POST /v1/installations/activate", func(w http.ResponseWriter, r *http.Request) {
@@ -610,7 +721,7 @@ func NewHandler(opts Options) http.Handler {
 	// Embedded License Server UI
 	mux.Handle("/", embeddedUIHandler())
 
-	return mux
+	return withSetupGate(opts, mux)
 }
 
 func handleLogin(w http.ResponseWriter, r *http.Request, opts Options) {

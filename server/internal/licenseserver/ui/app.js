@@ -5,8 +5,13 @@
     installations: [],
     codes: [],
     keys: [],
+    recoveryPackStale: false,
     operators: [],
-    audit: []
+    settings: null,
+    backups: [],
+    audit: [],
+    setupCode: '',
+    setupTotpSecret: ''
   };
 
   const $ = (id) => document.getElementById(id);
@@ -20,6 +25,17 @@
 
   function clearAlert() {
     $('global-alert').classList.add('hidden');
+  }
+
+  function showWizMsg(msg, isError) {
+    const err = $('wiz-error');
+    const ok = $('wiz-ok');
+    err.classList.add('hidden');
+    ok.classList.add('hidden');
+    if (!msg) return;
+    const target = isError ? err : ok;
+    target.textContent = msg;
+    target.classList.remove('hidden');
   }
 
   async function api(method, path, body) {
@@ -39,6 +55,18 @@
       throw new Error(data.reason || ('HTTP ' + res.status));
     }
     return { ok: true, status: res.status, data };
+  }
+
+  function triggerDownload(filename, jsonObj) {
+    const blob = new Blob([JSON.stringify(jsonObj, null, 2) + '\n'], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
   }
 
   function fmtDate(iso) {
@@ -246,6 +274,7 @@
   }
 
   function renderKeys() {
+    $('stale-pack-banner').classList.toggle('hidden', !state.recoveryPackStale);
     const tbody = $('keys-table').querySelector('tbody');
     clearEl(tbody);
     for (const k of state.keys) {
@@ -293,6 +322,48 @@
     }
   }
 
+  function renderSettingsAndBackups() {
+    if (!state.operator || state.operator.role !== 'owner' || !state.settings) return;
+    const s = state.settings;
+    $('set-public-url').value = s.public_url || '';
+    $('set-trusted-proxies').value = s.trusted_proxies || '';
+    $('set-release-dir').value = s.release_storage_dir || '';
+    $('set-smtp-addr').value = s.smtp_addr || '';
+    $('set-smtp-from').value = s.smtp_from || '';
+    $('set-smtp-user').value = s.smtp_user || '';
+    $('set-smtp-pass').placeholder = s.smtp_password_set ? '(tersimpan)' : '';
+    $('set-alert-email').value = s.alert_email_to || '';
+    $('set-tg-token').placeholder = s.telegram_bot_token_set ? '(tersimpan)' : '';
+    $('set-tg-chat').value = s.telegram_chat_id || '';
+    $('set-backup-time').value = s.backup_time || '02:30';
+    $('set-backup-dir').value = s.backup_dir || '';
+    $('set-backup-retention').value = String(s.backup_retention_count || 7);
+    $('set-backup-pass').placeholder = s.backup_passphrase_set ? '(tersimpan)' : '';
+    $('set-backup-enabled').checked = Boolean(s.backup_enabled);
+
+    const stalePill = $('settings-stale-pill');
+    if (s.recovery_pack_stale) {
+      stalePill.className = 'pill bad';
+      stalePill.textContent = 'Perlu Unduh Ulang (kunci dirotasi)';
+    } else {
+      stalePill.className = 'pill ok';
+      stalePill.textContent = 'Mutakhir';
+    }
+
+    const tbody = $('backups-table').querySelector('tbody');
+    clearEl(tbody);
+    for (const r of state.backups) {
+      const tr = document.createElement('tr');
+      tr.appendChild(cell(fmtDate(r.started_at)));
+      tr.appendChild(cell(r.trigger));
+      const tdSt = document.createElement('td');
+      tdSt.appendChild(pill(r.status, r.status === 'succeeded' ? 'ok' : (r.status === 'failed' ? 'bad' : 'warn')));
+      tr.appendChild(tdSt);
+      tr.appendChild(cell(r.file_name || r.error_message || '—'));
+      tbody.appendChild(tr);
+    }
+  }
+
   function renderAudit() {
     const tbody = $('audit-table').querySelector('tbody');
     clearEl(tbody);
@@ -319,11 +390,19 @@
     state.installations = inst.data.installations || [];
     state.codes = codes.data.activation_codes || [];
     state.keys = keys.data.keys || [];
+    state.recoveryPackStale = Boolean(keys.data.recovery_pack_stale);
     state.audit = aud.data.entries || [];
     if (state.operator && state.operator.role === 'owner') {
-      const ops = await api('GET', '/v1/operators');
+      const [ops, sets, bks] = await Promise.all([
+        api('GET', '/v1/operators'),
+        api('GET', '/v1/settings'),
+        api('GET', '/v1/backups')
+      ]);
       state.operators = ops.data.operators || [];
+      state.settings = sets.data;
+      state.backups = bks.data.runs || [];
       renderOperators();
+      renderSettingsAndBackups();
     }
     renderCustomers();
     renderInstallations();
@@ -334,6 +413,7 @@
 
   async function enterConsole(op) {
     state.operator = op;
+    $('setup-view').classList.add('hidden');
     $('login-view').classList.add('hidden');
     $('console-view').classList.remove('hidden');
     $('operator-badge').textContent = `${op.email} (${op.role})`;
@@ -347,6 +427,108 @@
     } catch { /* ignore */ }
     await loadAll();
   }
+
+  function showSetupWizard(statusData) {
+    $('login-view').classList.add('hidden');
+    $('console-view').classList.add('hidden');
+    $('setup-view').classList.remove('hidden');
+    if (statusData && statusData.recovery_pack_downloaded) {
+      $('wiz-pack-status').className = 'pill ok';
+      $('wiz-pack-status').textContent = 'Paket pemulihan tersimpan';
+    }
+  }
+
+  function showLoginView() {
+    $('setup-view').classList.add('hidden');
+    $('console-view').classList.add('hidden');
+    $('login-view').classList.remove('hidden');
+  }
+
+  $('wiz-verify-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    showWizMsg('', false);
+    const code = $('wiz-code').value.trim();
+    try {
+      await api('POST', '/v1/setup/verify', { code });
+      state.setupCode = code;
+      const totpRes = await api('POST', '/v1/setup/totp', { email: $('wiz-email').value || '' });
+      state.setupTotpSecret = totpRes.data.totp_secret;
+      $('wiz-totp-secret').textContent = totpRes.data.totp_secret + ' (' + totpRes.data.otpauth_uri + ')';
+      $('wiz-verify-form').classList.add('hidden');
+      $('wiz-steps').classList.remove('hidden');
+      if (!$('wiz-public-url').value) {
+        $('wiz-public-url').value = window.location.origin;
+      }
+      showWizMsg('Kode setup valid. Lanjutkan konfigurasi awal di bawah ini.', false);
+    } catch (e) {
+      showWizMsg(e.message, true);
+    }
+  });
+
+  $('wiz-download-pack-btn').addEventListener('click', async () => {
+    showWizMsg('', false);
+    try {
+      const res = await api('POST', '/v1/setup/recovery-pack', {
+        code: state.setupCode,
+        passphrase: $('wiz-recovery-pass').value,
+        public_url: $('wiz-public-url').value
+      });
+      triggerDownload(res.data.filename || 'cendoryx-license-recovery-pack.json', res.data.recovery_pack);
+      $('wiz-pack-status').className = 'pill ok';
+      $('wiz-pack-status').textContent = 'Paket pemulihan terunduh';
+      showWizMsg('Paket pemulihan terenkripsi diunduh. Simpan di lokasi aman.', false);
+    } catch (e) {
+      showWizMsg(e.message, true);
+    }
+  });
+
+  $('wiz-restore-pack-btn').addEventListener('click', async () => {
+    showWizMsg('', false);
+    try {
+      const parsed = JSON.parse($('wiz-restore-json').value);
+      const res = await api('POST', '/v1/setup/restore-recovery', {
+        code: state.setupCode,
+        passphrase: $('wiz-restore-pass').value,
+        recovery_pack: parsed
+      });
+      if (res.data.public_url && !$('wiz-public-url').value) {
+        $('wiz-public-url').value = res.data.public_url;
+      }
+      $('wiz-pack-status').className = 'pill ok';
+      $('wiz-pack-status').textContent = `Dipulihkan (${res.data.restored_keys} kunci, aktif: ${res.data.active_key_id})`;
+      showWizMsg('Kunci otoritas dipulihkan dari paket pemulihan.', false);
+    } catch (e) {
+      showWizMsg(e.message, true);
+    }
+  });
+
+  $('wiz-complete-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    showWizMsg('', false);
+    try {
+      await api('POST', '/v1/setup/complete', {
+        code: state.setupCode,
+        email: $('wiz-email').value,
+        display_name: $('wiz-name').value,
+        password: $('wiz-password').value,
+        totp_secret: state.setupTotpSecret,
+        totp_code: $('wiz-totp-code').value,
+        public_url: $('wiz-public-url').value,
+        trusted_proxies: $('wiz-trusted-proxies').value,
+        smtp_addr: $('wiz-smtp-addr').value,
+        smtp_from: $('wiz-smtp-from').value,
+        alert_email_to: $('wiz-alert-email').value,
+        backup_enabled: $('wiz-backup-enabled').checked,
+        backup_time: $('wiz-backup-time').value,
+        backup_dir: $('wiz-backup-dir').value,
+        backup_retention_count: Number($('wiz-backup-retention').value || 7)
+      });
+      $('login-email').value = $('wiz-email').value;
+      showLoginView();
+    } catch (e) {
+      showWizMsg(e.message, true);
+    }
+  });
 
   $('login-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -493,15 +675,87 @@
     clearAlert();
     try {
       const res = await api('POST', '/v1/authority-keys/rotate', {});
-      showAlert('Kunci otoritas dirotasi ke ' + res.data.key_id, false);
+      showAlert('Kunci otoritas dirotasi ke ' + res.data.key_id + '. Segera unduh ulang paket pemulihan!', false);
       await loadAll();
     } catch (e) {
       showAlert(e.message, true);
     }
   });
 
+  $('settings-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    clearAlert();
+    const payload = {
+      public_url: $('set-public-url').value,
+      trusted_proxies: $('set-trusted-proxies').value,
+      release_storage_dir: $('set-release-dir').value,
+      smtp_addr: $('set-smtp-addr').value,
+      smtp_from: $('set-smtp-from').value,
+      smtp_user: $('set-smtp-user').value,
+      alert_email_to: $('set-alert-email').value,
+      telegram_chat_id: $('set-tg-chat').value,
+      backup_enabled: $('set-backup-enabled').checked,
+      backup_time: $('set-backup-time').value,
+      backup_dir: $('set-backup-dir').value,
+      backup_retention_count: Number($('set-backup-retention').value || 7)
+    };
+    if ($('set-smtp-pass').value) payload.smtp_password = $('set-smtp-pass').value;
+    if ($('set-tg-token').value) payload.telegram_bot_token = $('set-tg-token').value;
+    if ($('set-backup-pass').value) payload.backup_passphrase = $('set-backup-pass').value;
+    try {
+      await api('PUT', '/v1/settings', payload);
+      $('set-smtp-pass').value = '';
+      $('set-tg-token').value = '';
+      $('set-backup-pass').value = '';
+      showAlert('Pengaturan disimpan.', false);
+      await loadAll();
+    } catch (e) {
+      showAlert(e.message, true);
+    }
+  });
+
+  $('settings-recovery-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    clearAlert();
+    try {
+      const res = await api('POST', '/v1/recovery-pack', { passphrase: $('settings-recovery-pass').value });
+      triggerDownload(res.data.filename || 'cendoryx-license-recovery-pack.json', res.data.recovery_pack);
+      $('settings-recovery-pass').value = '';
+      showAlert('Paket pemulihan terenkripsi terbaru diunduh.', false);
+      await loadAll();
+    } catch (e) {
+      showAlert(e.message, true);
+    }
+  });
+
+  $('backup-run-now-btn').addEventListener('click', async () => {
+    clearAlert();
+    try {
+      const res = await api('POST', '/v1/backups/run', {});
+      showAlert('Backup selesai: ' + (res.data.file_name || res.data.id), false);
+      await loadAll();
+    } catch (e) {
+      showAlert(e.message, true);
+      await loadAll();
+    }
+  });
+
   $('refresh-installations').addEventListener('click', loadAll);
   $('refresh-audit').addEventListener('click', loadAll);
 
-  api('GET', '/v1/auth/me').then((r) => enterConsole(r.data.operator)).catch(() => {});
+  (async () => {
+    try {
+      const st = await api('GET', '/v1/setup');
+      if (st.data && st.data.required) {
+        showSetupWizard(st.data);
+        return;
+      }
+    } catch { /* fallback to auth check */ }
+    try {
+      const me = await api('GET', '/v1/auth/me');
+      await enterConsole(me.data.operator);
+    } catch {
+      showLoginView();
+    }
+  })();
 })();

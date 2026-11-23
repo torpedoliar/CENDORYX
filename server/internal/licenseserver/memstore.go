@@ -24,6 +24,9 @@ type MemStore struct {
 	installations map[string]Installation
 	codes         map[string]ActivationCode
 	licenses      map[string]IssuedLicense
+	setupState    SetupState
+	settings      map[string][]byte
+	backupRuns    []BackupRun
 	audit         []AuditEntry
 	nextAuditID   int64
 }
@@ -39,6 +42,7 @@ func NewMemStore() *MemStore {
 		installations: make(map[string]Installation),
 		codes:         make(map[string]ActivationCode),
 		licenses:      make(map[string]IssuedLicense),
+		settings:      make(map[string][]byte),
 	}
 }
 
@@ -692,6 +696,134 @@ func (m *MemStore) ListAudit(_ context.Context, limit int) ([]AuditEntry, error)
 	out := make([]AuditEntry, 0, min(limit, len(m.audit)))
 	for i := len(m.audit) - 1; i >= 0 && len(out) < limit; i-- {
 		out = append(out, m.audit[i])
+	}
+	return out, nil
+}
+
+func (m *MemStore) ReplaceAuthorityKeys(_ context.Context, recs []AuthorityKeyRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, k := range m.authorityKeys {
+		k.Active = false
+		m.authorityKeys[id] = k
+	}
+	for _, r := range recs {
+		m.authorityKeys[r.KeyID] = r
+	}
+	return nil
+}
+
+func (m *MemStore) CountOperators(context.Context) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.operators), nil
+}
+
+func (m *MemStore) GetSetupState(context.Context) (SetupState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.setupState, nil
+}
+
+func (m *MemStore) SetSetupCodeHash(_ context.Context, hash []byte, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.setupState.CodeHash = append([]byte(nil), hash...)
+	t := now
+	m.setupState.CodeCreatedAt = &t
+	return nil
+}
+
+func (m *MemStore) MarkRecoveryPackDownloaded(_ context.Context, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := now
+	m.setupState.RecoveryPackDownloadedAt = &t
+	return nil
+}
+
+func (m *MemStore) CompleteSetup(_ context.Context, in OperatorCreate, initialSettings map[string][]byte, now time.Time) (Operator, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.operators) > 0 || m.setupState.CompletedAt != nil {
+		return Operator{}, ErrDuplicate
+	}
+	op := Operator{
+		ID:               newUUIDString(),
+		Email:            auth.NormalizeEmail(in.Email),
+		DisplayName:      strings.TrimSpace(in.DisplayName),
+		Role:             in.Role,
+		PasswordHash:     in.PasswordHash,
+		TOTPSecretSealed: in.TOTPSecretSealed,
+		Active:           true,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	}
+	m.operators[op.ID] = op
+	for k, v := range initialSettings {
+		m.settings[k] = append([]byte(nil), v...)
+	}
+	m.setupState.CodeHash = nil
+	t := now
+	m.setupState.CompletedAt = &t
+	m.appendAuditLocked(now, "operator", op.ID, op.Email, "setup.complete", "operator", op.ID, map[string]any{"email": op.Email})
+	return op, nil
+}
+
+func (m *MemStore) GetAllServerSettings(context.Context) (map[string][]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string][]byte, len(m.settings))
+	for k, v := range m.settings {
+		out[k] = append([]byte(nil), v...)
+	}
+	return out, nil
+}
+
+func (m *MemStore) PutServerSettings(_ context.Context, values map[string][]byte, _ string, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, v := range values {
+		m.settings[k] = append([]byte(nil), v...)
+	}
+	return nil
+}
+
+func (m *MemStore) InsertBackupRun(_ context.Context, run BackupRun) (BackupRun, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	run.ID = newUUIDString()
+	m.backupRuns = append(m.backupRuns, run)
+	return run, nil
+}
+
+func (m *MemStore) FinishBackupRun(_ context.Context, id, status, fileName string, sizeBytes int64, sha256, errMsg string, finishedAt time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.backupRuns {
+		if m.backupRuns[i].ID == id {
+			m.backupRuns[i].Status = status
+			m.backupRuns[i].FileName = fileName
+			m.backupRuns[i].SizeBytes = sizeBytes
+			m.backupRuns[i].SHA256 = sha256
+			m.backupRuns[i].ErrorMessage = errMsg
+			t := finishedAt
+			m.backupRuns[i].FinishedAt = &t
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+func (m *MemStore) ListBackupRuns(_ context.Context, limit int) ([]BackupRun, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	out := make([]BackupRun, 0, min(limit, len(m.backupRuns)))
+	for i := len(m.backupRuns) - 1; i >= 0 && len(out) < limit; i-- {
+		out = append(out, m.backupRuns[i])
 	}
 	return out, nil
 }

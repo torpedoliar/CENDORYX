@@ -20,6 +20,20 @@ type Store interface {
 	ListAuthorityKeys(ctx context.Context) ([]AuthorityKeyRecord, error)
 	CreateAuthorityKey(ctx context.Context, rec AuthorityKeyRecord) error
 	RotateAuthorityKey(ctx context.Context, rec AuthorityKeyRecord) error
+	ReplaceAuthorityKeys(ctx context.Context, recs []AuthorityKeyRecord) error
+
+	CountOperators(ctx context.Context) (int, error)
+	GetSetupState(ctx context.Context) (SetupState, error)
+	SetSetupCodeHash(ctx context.Context, hash []byte, now time.Time) error
+	MarkRecoveryPackDownloaded(ctx context.Context, now time.Time) error
+	CompleteSetup(ctx context.Context, in OperatorCreate, initialSettings map[string][]byte, now time.Time) (Operator, error)
+
+	GetAllServerSettings(ctx context.Context) (map[string][]byte, error)
+	PutServerSettings(ctx context.Context, values map[string][]byte, updatedBy string, now time.Time) error
+
+	InsertBackupRun(ctx context.Context, run BackupRun) (BackupRun, error)
+	FinishBackupRun(ctx context.Context, id, status, fileName string, sizeBytes int64, sha256, errMsg string, finishedAt time.Time) error
+	ListBackupRuns(ctx context.Context, limit int) ([]BackupRun, error)
 
 	GetOperatorByEmail(ctx context.Context, email string) (Operator, error)
 	GetOperator(ctx context.Context, id string) (Operator, error)
@@ -903,6 +917,182 @@ func (s *PGStore) ListAudit(ctx context.Context, limit int) ([]AuditEntry, error
 			return nil, err
 		}
 		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) ReplaceAuthorityKeys(ctx context.Context, recs []AuthorityKeyRecord) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE license_authority_key SET active = false WHERE active = true`); err != nil {
+		return err
+	}
+	for _, r := range recs {
+		if _, err := tx.Exec(ctx, `INSERT INTO license_authority_key (key_id, public_key, private_key_sealed, active, created_at)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (key_id) DO UPDATE SET
+				public_key = EXCLUDED.public_key,
+				private_key_sealed = EXCLUDED.private_key_sealed,
+				active = EXCLUDED.active,
+				created_at = EXCLUDED.created_at`,
+			r.KeyID, r.PublicKey, r.PrivateKeySealed, r.Active, r.CreatedAt); err != nil {
+			return mapPGErr(err)
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PGStore) CountOperators(ctx context.Context) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `SELECT count(*)::int FROM license_operator`).Scan(&n)
+	return n, err
+}
+
+func (s *PGStore) GetSetupState(ctx context.Context) (SetupState, error) {
+	var st SetupState
+	err := s.pool.QueryRow(ctx, `SELECT code_hash, code_created_at, recovery_pack_downloaded_at, completed_at FROM license_setup_state WHERE singleton = true`).
+		Scan(&st.CodeHash, &st.CodeCreatedAt, &st.RecoveryPackDownloadedAt, &st.CompletedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SetupState{}, nil
+	}
+	return st, err
+}
+
+func (s *PGStore) SetSetupCodeHash(ctx context.Context, hash []byte, now time.Time) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO license_setup_state (singleton, code_hash, code_created_at)
+		VALUES (true, $1, $2)
+		ON CONFLICT (singleton) DO UPDATE SET code_hash = EXCLUDED.code_hash, code_created_at = EXCLUDED.code_created_at`, hash, now)
+	return err
+}
+
+func (s *PGStore) MarkRecoveryPackDownloaded(ctx context.Context, now time.Time) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO license_setup_state (singleton, recovery_pack_downloaded_at)
+		VALUES (true, $1)
+		ON CONFLICT (singleton) DO UPDATE SET recovery_pack_downloaded_at = EXCLUDED.recovery_pack_downloaded_at`, now)
+	return err
+}
+
+func (s *PGStore) CompleteSetup(ctx context.Context, in OperatorCreate, initialSettings map[string][]byte, now time.Time) (Operator, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Operator{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var count int
+	if err := tx.QueryRow(ctx, `SELECT count(*)::int FROM license_operator`).Scan(&count); err != nil {
+		return Operator{}, err
+	}
+	var completedAt *time.Time
+	_ = tx.QueryRow(ctx, `SELECT completed_at FROM license_setup_state WHERE singleton = true FOR UPDATE`).Scan(&completedAt)
+	if count > 0 || completedAt != nil {
+		return Operator{}, ErrDuplicate
+	}
+
+	id := newUUIDString()
+	email := auth.NormalizeEmail(in.Email)
+	var op Operator
+	if err := tx.QueryRow(ctx, `INSERT INTO license_operator (id, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, true, $7, $7)
+		RETURNING id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at`,
+		id, email, strings.TrimSpace(in.DisplayName), in.Role, in.PasswordHash, in.TOTPSecretSealed, now).
+		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.Active, &op.CreatedAt, &op.UpdatedAt); err != nil {
+		return Operator{}, mapPGErr(err)
+	}
+
+	for k, v := range initialSettings {
+		if _, err := tx.Exec(ctx, `INSERT INTO license_server_settings (key, value, updated_by, updated_at)
+			VALUES ($1, $2::jsonb, $3, $4)
+			ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
+			k, string(v), op.Email, now); err != nil {
+			return Operator{}, err
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `INSERT INTO license_setup_state (singleton, code_hash, completed_at)
+		VALUES (true, NULL, $1)
+		ON CONFLICT (singleton) DO UPDATE SET code_hash = NULL, completed_at = EXCLUDED.completed_at`, now); err != nil {
+		return Operator{}, err
+	}
+
+	if err := insertAuditTx(ctx, tx, now, "operator", op.ID, op.Email, "setup.complete", "operator", op.ID, map[string]any{"email": op.Email}); err != nil {
+		return Operator{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Operator{}, err
+	}
+	return op, nil
+}
+
+func (s *PGStore) GetAllServerSettings(ctx context.Context) (map[string][]byte, error) {
+	rows, err := s.pool.Query(ctx, `SELECT key, value FROM license_server_settings`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string][]byte)
+	for rows.Next() {
+		var k string
+		var v []byte
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) PutServerSettings(ctx context.Context, values map[string][]byte, updatedBy string, now time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	for k, v := range values {
+		if _, err := tx.Exec(ctx, `INSERT INTO license_server_settings (key, value, updated_by, updated_at)
+			VALUES ($1, $2::jsonb, $3, $4)
+			ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
+			k, string(v), updatedBy, now); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PGStore) InsertBackupRun(ctx context.Context, run BackupRun) (BackupRun, error) {
+	run.ID = newUUIDString()
+	_, err := s.pool.Exec(ctx, `INSERT INTO license_backup_run (id, trigger, status, started_at) VALUES ($1::uuid, $2, $3, $4)`,
+		run.ID, run.Trigger, run.Status, run.StartedAt)
+	return run, err
+}
+
+func (s *PGStore) FinishBackupRun(ctx context.Context, id, status, fileName string, sizeBytes int64, sha256, errMsg string, finishedAt time.Time) error {
+	_, err := s.pool.Exec(ctx, `UPDATE license_backup_run
+		SET status = $2, file_name = $3, size_bytes = $4, sha256 = $5, error_message = $6, finished_at = $7
+		WHERE id = $1::uuid`, id, status, fileName, sizeBytes, sha256, errMsg, finishedAt)
+	return err
+}
+
+func (s *PGStore) ListBackupRuns(ctx context.Context, limit int) ([]BackupRun, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id::text, trigger, status, file_name, size_bytes, sha256, error_message, started_at, finished_at
+		FROM license_backup_run ORDER BY started_at DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []BackupRun{}
+	for rows.Next() {
+		var r BackupRun
+		if err := rows.Scan(&r.ID, &r.Trigger, &r.Status, &r.FileName, &r.SizeBytes, &r.SHA256, &r.ErrorMessage, &r.StartedAt, &r.FinishedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
 	}
 	return out, rows.Err()
 }

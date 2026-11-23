@@ -1,0 +1,668 @@
+package licenseserver
+
+import (
+	"archive/zip"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/backup"
+	"github.com/cendoryx/cendoryx/server/internal/secretbox"
+)
+
+const (
+	SettingPublicURL           = "network.public_url"
+	SettingTrustedProxies      = "network.trusted_proxies"
+	SettingSMTPAddr            = "notify.smtp_addr"
+	SettingSMTPFrom            = "notify.smtp_from"
+	SettingSMTPUser            = "notify.smtp_user"
+	SettingSMTPPassword        = "notify.smtp_password"
+	SettingAlertEmailTo        = "notify.alert_email_to"
+	SettingTelegramBotToken    = "notify.telegram_bot_token"
+	SettingTelegramChatID      = "notify.telegram_chat_id"
+	SettingReleaseStorageDir   = "releases.storage_dir"
+	SettingBackupEnabled       = "backup.enabled"
+	SettingBackupTime          = "backup.time"
+	SettingBackupDir           = "backup.dir"
+	SettingBackupRetention     = "backup.retention_count"
+	SettingBackupPassphrase    = "backup.passphrase"
+	SettingRecoveryPackStale   = "authority.recovery_pack_stale"
+	SettingLastRecoveryPackAt  = "authority.last_recovery_pack_at"
+	SettingLastBackupAt        = "backup.last_run_at"
+	SetupCodeFilename          = "setup-code.txt"
+	defaultBackupRetentionDays = 7
+)
+
+type SetupState struct {
+	CodeHash                 []byte
+	CodeCreatedAt            *time.Time
+	RecoveryPackDownloadedAt *time.Time
+	CompletedAt              *time.Time
+}
+
+type SetupStatus struct {
+	Required               bool               `json:"required"`
+	RecoveryPackDownloaded bool               `json:"recovery_pack_downloaded"`
+	OperatorCount          int                `json:"operator_count"`
+	PublicKeys             []AuthorityKeyInfo `json:"public_keys,omitempty"`
+}
+
+type BackupRun struct {
+	ID           string     `json:"id"`
+	Trigger      string     `json:"trigger"`
+	Status       string     `json:"status"`
+	FileName     string     `json:"file_name"`
+	SizeBytes    int64      `json:"size_bytes"`
+	SHA256       string     `json:"sha256"`
+	ErrorMessage string     `json:"error_message,omitempty"`
+	StartedAt    time.Time  `json:"started_at"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+}
+
+type ServerSettingsPublic struct {
+	PublicURL            string     `json:"public_url"`
+	TrustedProxies       string     `json:"trusted_proxies"`
+	SMTPAddr             string     `json:"smtp_addr"`
+	SMTPFrom             string     `json:"smtp_from"`
+	SMTPUser             string     `json:"smtp_user"`
+	SMTPPasswordSet      bool       `json:"smtp_password_set"`
+	AlertEmailTo         string     `json:"alert_email_to"`
+	TelegramBotTokenSet  bool       `json:"telegram_bot_token_set"`
+	TelegramChatID       string     `json:"telegram_chat_id"`
+	ReleaseStorageDir    string     `json:"release_storage_dir"`
+	BackupEnabled        bool       `json:"backup_enabled"`
+	BackupTime           string     `json:"backup_time"`
+	BackupDir            string     `json:"backup_dir"`
+	BackupRetentionCount int        `json:"backup_retention_count"`
+	BackupPassphraseSet  bool       `json:"backup_passphrase_set"`
+	RecoveryPackStale    bool       `json:"recovery_pack_stale"`
+	LastRecoveryPackAt   *time.Time `json:"last_recovery_pack_at,omitempty"`
+	LastBackupAt         *time.Time `json:"last_backup_at,omitempty"`
+}
+
+type SettingsPatch struct {
+	PublicURL            *string `json:"public_url"`
+	TrustedProxies       *string `json:"trusted_proxies"`
+	SMTPAddr             *string `json:"smtp_addr"`
+	SMTPFrom             *string `json:"smtp_from"`
+	SMTPUser             *string `json:"smtp_user"`
+	SMTPPassword         *string `json:"smtp_password"`
+	AlertEmailTo         *string `json:"alert_email_to"`
+	TelegramBotToken     *string `json:"telegram_bot_token"`
+	TelegramChatID       *string `json:"telegram_chat_id"`
+	ReleaseStorageDir    *string `json:"release_storage_dir"`
+	BackupEnabled        *bool   `json:"backup_enabled"`
+	BackupTime           *string `json:"backup_time"`
+	BackupDir            *string `json:"backup_dir"`
+	BackupRetentionCount *int    `json:"backup_retention_count"`
+	BackupPassphrase     *string `json:"backup_passphrase"`
+}
+
+type sealedSetting struct {
+	Sealed string `json:"sealed"`
+}
+
+const setupAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+func generateSetupCode() (string, error) {
+	var raw [20]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	chars := make([]byte, 20)
+	for i, b := range raw {
+		chars[i] = setupAlphabet[int(b)%len(setupAlphabet)]
+	}
+	return fmt.Sprintf("%s-%s-%s-%s", string(chars[0:5]), string(chars[5:10]), string(chars[10:15]), string(chars[15:20])), nil
+}
+
+func normalizeSetupCode(s string) string {
+	var b strings.Builder
+	for _, r := range strings.ToUpper(s) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func hashSetupCode(code string) []byte {
+	sum := sha256.Sum256([]byte(normalizeSetupCode(code)))
+	return sum[:]
+}
+
+// EnsureSetupCode checks if first-run setup is needed (no operators yet). If needed, it
+// generates a fresh 100-bit one-time setup code, stores its SHA-256 hash, and writes
+// <dataDir>/setup-code.txt (0600).
+func EnsureSetupCode(ctx context.Context, st Store, dataDir string, now time.Time) (string, bool, error) {
+	count, err := st.CountOperators(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	state, err := st.GetSetupState(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	if count > 0 || state.CompletedAt != nil {
+		RemoveSetupCodeFile(dataDir)
+		return "", false, nil
+	}
+	code, err := generateSetupCode()
+	if err != nil {
+		return "", false, err
+	}
+	if err := st.SetSetupCodeHash(ctx, hashSetupCode(code), now); err != nil {
+		return "", false, err
+	}
+	if strings.TrimSpace(dataDir) != "" {
+		if err := os.MkdirAll(dataDir, 0o750); err != nil {
+			return "", false, err
+		}
+		p := filepath.Join(dataDir, SetupCodeFilename)
+		if err := os.WriteFile(p, []byte(code+"\n"), 0o600); err != nil {
+			return "", false, err
+		}
+	}
+	return code, true, nil
+}
+
+func RemoveSetupCodeFile(dataDir string) {
+	if strings.TrimSpace(dataDir) == "" {
+		return
+	}
+	_ = os.Remove(filepath.Join(dataDir, SetupCodeFilename))
+}
+
+func defaultBackupDir(dataDir string) string {
+	if strings.TrimSpace(dataDir) == "" {
+		return ""
+	}
+	return filepath.Join(dataDir, "backups")
+}
+
+func defaultReleasesDir(dataDir string) string {
+	if strings.TrimSpace(dataDir) == "" {
+		return ""
+	}
+	return filepath.Join(dataDir, "releases")
+}
+
+func readPublicSettings(ctx context.Context, st Store, dataDir string) (ServerSettingsPublic, error) {
+	rows, err := st.GetAllServerSettings(ctx)
+	if err != nil {
+		return ServerSettingsPublic{}, err
+	}
+	out := ServerSettingsPublic{
+		ReleaseStorageDir:    defaultReleasesDir(dataDir),
+		BackupTime:           "02:30",
+		BackupDir:            defaultBackupDir(dataDir),
+		BackupRetentionCount: defaultBackupRetentionDays,
+	}
+	decodeString(rows[SettingPublicURL], &out.PublicURL)
+	decodeString(rows[SettingTrustedProxies], &out.TrustedProxies)
+	decodeString(rows[SettingSMTPAddr], &out.SMTPAddr)
+	decodeString(rows[SettingSMTPFrom], &out.SMTPFrom)
+	decodeString(rows[SettingSMTPUser], &out.SMTPUser)
+	out.SMTPPasswordSet = isSealedSet(rows[SettingSMTPPassword])
+	decodeString(rows[SettingAlertEmailTo], &out.AlertEmailTo)
+	out.TelegramBotTokenSet = isSealedSet(rows[SettingTelegramBotToken])
+	decodeString(rows[SettingTelegramChatID], &out.TelegramChatID)
+	if v := ""; decodeString(rows[SettingReleaseStorageDir], &v) && v != "" {
+		out.ReleaseStorageDir = v
+	}
+	decodeBool(rows[SettingBackupEnabled], &out.BackupEnabled)
+	if v := ""; decodeString(rows[SettingBackupTime], &v) && v != "" {
+		out.BackupTime = v
+	}
+	if v := ""; decodeString(rows[SettingBackupDir], &v) && v != "" {
+		out.BackupDir = v
+	}
+	if n := 0; decodeInt(rows[SettingBackupRetention], &n) && n > 0 {
+		out.BackupRetentionCount = n
+	}
+	out.BackupPassphraseSet = isSealedSet(rows[SettingBackupPassphrase])
+	decodeBool(rows[SettingRecoveryPackStale], &out.RecoveryPackStale)
+	out.LastRecoveryPackAt = decodeTime(rows[SettingLastRecoveryPackAt])
+	out.LastBackupAt = decodeTime(rows[SettingLastBackupAt])
+	return out, nil
+}
+
+func validateAndPrepareSettingsPatch(patch SettingsPatch, box *secretbox.Box) (map[string][]byte, []string, error) {
+	out := make(map[string][]byte)
+	var keys []string
+	setStr := func(key, val string) {
+		b, _ := json.Marshal(strings.TrimSpace(val))
+		out[key] = b
+		keys = append(keys, key)
+	}
+	setSealed := func(key, plain string) error {
+		plain = strings.TrimSpace(plain)
+		if plain == "" {
+			b, _ := json.Marshal(sealedSetting{Sealed: ""})
+			out[key] = b
+			keys = append(keys, key)
+			return nil
+		}
+		if box == nil {
+			return errors.New("master key is not configured")
+		}
+		ct, err := box.Seal([]byte(plain), "ls_setting:"+key)
+		if err != nil {
+			return err
+		}
+		b, _ := json.Marshal(sealedSetting{Sealed: ct})
+		out[key] = b
+		keys = append(keys, key)
+		return nil
+	}
+
+	if patch.PublicURL != nil {
+		u := strings.TrimRight(strings.TrimSpace(*patch.PublicURL), "/")
+		if u != "" {
+			parsed, err := url.Parse(u)
+			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+				return nil, nil, errors.New("public_url must be a valid http:// or https:// URL")
+			}
+		}
+		setStr(SettingPublicURL, u)
+	}
+	if patch.TrustedProxies != nil {
+		raw := strings.TrimSpace(*patch.TrustedProxies)
+		if raw != "" {
+			for _, tok := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' }) {
+				if _, _, err := net.ParseCIDR(tok); err != nil {
+					if ip := net.ParseIP(tok); ip == nil {
+						return nil, nil, fmt.Errorf("trusted_proxies entry %q must be an IP or CIDR", tok)
+					}
+				}
+			}
+		}
+		setStr(SettingTrustedProxies, raw)
+	}
+	if patch.SMTPAddr != nil {
+		addr := strings.TrimSpace(*patch.SMTPAddr)
+		if addr != "" {
+			if _, _, err := net.SplitHostPort(addr); err != nil {
+				return nil, nil, errors.New("smtp_addr must be host:port")
+			}
+		}
+		setStr(SettingSMTPAddr, addr)
+	}
+	if patch.SMTPFrom != nil {
+		setStr(SettingSMTPFrom, *patch.SMTPFrom)
+	}
+	if patch.SMTPUser != nil {
+		setStr(SettingSMTPUser, *patch.SMTPUser)
+	}
+	if patch.SMTPPassword != nil {
+		if err := setSealed(SettingSMTPPassword, *patch.SMTPPassword); err != nil {
+			return nil, nil, err
+		}
+	}
+	if patch.AlertEmailTo != nil {
+		setStr(SettingAlertEmailTo, *patch.AlertEmailTo)
+	}
+	if patch.TelegramBotToken != nil {
+		if err := setSealed(SettingTelegramBotToken, *patch.TelegramBotToken); err != nil {
+			return nil, nil, err
+		}
+	}
+	if patch.TelegramChatID != nil {
+		setStr(SettingTelegramChatID, *patch.TelegramChatID)
+	}
+	if patch.ReleaseStorageDir != nil {
+		setStr(SettingReleaseStorageDir, *patch.ReleaseStorageDir)
+	}
+	if patch.BackupEnabled != nil {
+		b, _ := json.Marshal(*patch.BackupEnabled)
+		out[SettingBackupEnabled] = b
+		keys = append(keys, SettingBackupEnabled)
+	}
+	if patch.BackupTime != nil {
+		bt := strings.TrimSpace(*patch.BackupTime)
+		if err := validateHHMM(bt); err != nil {
+			return nil, nil, err
+		}
+		setStr(SettingBackupTime, bt)
+	}
+	if patch.BackupDir != nil {
+		setStr(SettingBackupDir, *patch.BackupDir)
+	}
+	if patch.BackupRetentionCount != nil {
+		if *patch.BackupRetentionCount < 1 || *patch.BackupRetentionCount > 365 {
+			return nil, nil, errors.New("backup_retention_count must be between 1 and 365")
+		}
+		b, _ := json.Marshal(*patch.BackupRetentionCount)
+		out[SettingBackupRetention] = b
+		keys = append(keys, SettingBackupRetention)
+	}
+	if patch.BackupPassphrase != nil {
+		if err := setSealed(SettingBackupPassphrase, *patch.BackupPassphrase); err != nil {
+			return nil, nil, err
+		}
+	}
+	sort.Strings(keys)
+	return out, keys, nil
+}
+
+func validateHHMM(v string) error {
+	parts := strings.Split(v, ":")
+	if len(parts) != 2 || len(parts[0]) != 2 || len(parts[1]) != 2 {
+		return errors.New("backup_time must be HH:MM")
+	}
+	h, err1 := strconv.Atoi(parts[0])
+	m, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+		return errors.New("backup_time must be valid 24-hour HH:MM")
+	}
+	return nil
+}
+
+func openSealedSetting(raw []byte, box *secretbox.Box, key string) string {
+	if len(raw) == 0 || box == nil {
+		return ""
+	}
+	var sw sealedSetting
+	if json.Unmarshal(raw, &sw) != nil || sw.Sealed == "" {
+		return ""
+	}
+	plain, err := box.Open(sw.Sealed, "ls_setting:"+key)
+	if err != nil {
+		return ""
+	}
+	return string(plain)
+}
+
+func RunBackup(ctx context.Context, opts Options, trigger string) (BackupRun, error) {
+	now := opts.now()
+	pubSet, err := readPublicSettings(ctx, opts.Store, opts.DataDir)
+	if err != nil {
+		return BackupRun{}, err
+	}
+	destDir := pubSet.BackupDir
+	if strings.TrimSpace(destDir) == "" {
+		return BackupRun{}, errors.New("backup destination directory is not configured")
+	}
+	rows, err := opts.Store.GetAllServerSettings(ctx)
+	if err != nil {
+		return BackupRun{}, err
+	}
+	passphrase := openSealedSetting(rows[SettingBackupPassphrase], opts.Box, SettingBackupPassphrase)
+
+	run := BackupRun{
+		Trigger:   trigger,
+		Status:    "running",
+		StartedAt: now,
+	}
+	run, err = opts.Store.InsertBackupRun(ctx, run)
+	if err != nil {
+		return BackupRun{}, err
+	}
+
+	finishErr := func(e error) (BackupRun, error) {
+		fin := opts.now()
+		_ = opts.Store.FinishBackupRun(ctx, run.ID, "failed", "", 0, "", e.Error(), fin)
+		run.Status = "failed"
+		run.ErrorMessage = e.Error()
+		run.FinishedAt = &fin
+		return run, e
+	}
+
+	if err := os.MkdirAll(destDir, 0o750); err != nil {
+		return finishErr(fmt.Errorf("create backup directory: %w", err))
+	}
+	tmpDir, err := os.MkdirTemp("", "cdx-ls-bk-*")
+	if err != nil {
+		return finishErr(err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	dumpPath := filepath.Join(tmpDir, "db.dump")
+	if opts.BackupDumpFunc != nil {
+		if err := opts.BackupDumpFunc(ctx, dumpPath); err != nil {
+			return finishErr(err)
+		}
+	} else if opts.DatabaseURL != "" {
+		if err := execPgDump(ctx, opts.PgDumpPath, opts.DatabaseURL, dumpPath); err != nil {
+			return finishErr(err)
+		}
+	} else {
+		if err := os.WriteFile(dumpPath, []byte{}, 0o600); err != nil {
+			return finishErr(err)
+		}
+	}
+
+	fileName := fmt.Sprintf("cendoryx-license-%s-%s.zip", trigger, now.UTC().Format("20060102T150405Z"))
+	outPath := filepath.Join(destDir, fileName)
+	if err := writeLicenseBackupZip(outPath, dumpPath, opts.BootstrapPath, passphrase); err != nil {
+		return finishErr(err)
+	}
+
+	size, digest, err := fileSizeAndSHA256(outPath)
+	if err != nil {
+		return finishErr(err)
+	}
+	fin := opts.now()
+	if err := opts.Store.FinishBackupRun(ctx, run.ID, "succeeded", fileName, size, digest, "", fin); err != nil {
+		return BackupRun{}, err
+	}
+	tsJSON, _ := json.Marshal(fin.UTC().Format(time.RFC3339))
+	_ = opts.Store.PutServerSettings(ctx, map[string][]byte{SettingLastBackupAt: tsJSON}, "backup", fin)
+	pruneOldBackups(destDir, pubSet.BackupRetentionCount)
+
+	run.Status = "succeeded"
+	run.FileName = fileName
+	run.SizeBytes = size
+	run.SHA256 = digest
+	run.FinishedAt = &fin
+	return run, nil
+}
+
+func execPgDump(ctx context.Context, pgDumpPath, dbURL, outFile string) error {
+	bin := strings.TrimSpace(pgDumpPath)
+	if bin == "" {
+		var err error
+		bin, err = exec.LookPath("pg_dump")
+		if err != nil {
+			if runtime.GOOS == "windows" {
+				exe, _ := os.Executable()
+				cand := filepath.Join(filepath.Dir(exe), "pgsql", "bin", "pg_dump.exe")
+				if _, stErr := os.Stat(cand); stErr == nil {
+					bin = cand
+				}
+			}
+			if bin == "" {
+				return errors.New("pg_dump binary not found")
+			}
+		}
+	}
+	cmd := exec.CommandContext(ctx, bin, "-Fc", "-d", dbURL, "-f", outFile)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("pg_dump failed: %v (%s)", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func writeLicenseBackupZip(zipPath, dumpPath, bootstrapPath, passphrase string) error {
+	f, err := os.OpenFile(zipPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	zw := zip.NewWriter(f)
+	addBytes := func(name string, b []byte) error {
+		w, err := zw.Create(name)
+		if err != nil {
+			return err
+		}
+		_, err = w.Write(b)
+		return err
+	}
+	dumpBytes, err := os.ReadFile(dumpPath)
+	if err != nil {
+		_ = zw.Close()
+		_ = f.Close()
+		return err
+	}
+	if err := addBytes("db.dump", dumpBytes); err != nil {
+		_ = zw.Close()
+		_ = f.Close()
+		return err
+	}
+	if strings.TrimSpace(bootstrapPath) != "" {
+		if confBytes, err := os.ReadFile(bootstrapPath); err == nil {
+			if passphrase != "" {
+				sealed, err := backup.SealBootstrap(confBytes, passphrase)
+				if err != nil {
+					_ = zw.Close()
+					_ = f.Close()
+					return err
+				}
+				if err := addBytes("license-server.conf.enc", sealed); err != nil {
+					_ = zw.Close()
+					_ = f.Close()
+					return err
+				}
+			} else {
+				if err := addBytes("license-server.conf", confBytes); err != nil {
+					_ = zw.Close()
+					_ = f.Close()
+					return err
+				}
+			}
+		}
+	}
+	if err := zw.Close(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func fileSizeAndSHA256(path string) (int64, string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return 0, "", err
+	}
+	return n, hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func pruneOldBackups(dir string, keep int) {
+	if keep <= 0 {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type item struct {
+		name string
+		mod  time.Time
+	}
+	var list []item
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasPrefix(e.Name(), "cendoryx-license-") || !strings.HasSuffix(e.Name(), ".zip") {
+			continue
+		}
+		if info, err := e.Info(); err == nil {
+			list = append(list, item{name: e.Name(), mod: info.ModTime()})
+		}
+	}
+	if len(list) <= keep {
+		return
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].mod.After(list[j].mod) })
+	for _, old := range list[keep:] {
+		_ = os.Remove(filepath.Join(dir, old.name))
+	}
+}
+
+// StartBackupScheduler polls every 30s and runs a daily scheduled backup when enabled.
+func StartBackupScheduler(ctx context.Context, opts Options) {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	lastDay := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s, err := readPublicSettings(ctx, opts.Store, opts.DataDir)
+			if err != nil || !s.BackupEnabled {
+				continue
+			}
+			nowLocal := opts.now().Local()
+			day := nowLocal.Format("2006-01-02")
+			if day == lastDay {
+				continue
+			}
+			if nowLocal.Format("15:04") == s.BackupTime {
+				lastDay = day
+				if _, err := RunBackup(ctx, opts, "scheduled"); err != nil {
+					slog.Warn("scheduled license server backup failed", "error", err)
+				}
+			}
+		}
+	}
+}
+
+func decodeString(raw []byte, dst *string) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	return json.Unmarshal(raw, dst) == nil
+}
+
+func decodeBool(raw []byte, dst *bool) {
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, dst)
+	}
+}
+
+func decodeInt(raw []byte, dst *int) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	return json.Unmarshal(raw, dst) == nil
+}
+
+func decodeTime(raw []byte) *time.Time {
+	var s string
+	if !decodeString(raw, &s) || s == "" {
+		return nil
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return nil
+	}
+	return &t
+}
+
+func isSealedSet(raw []byte) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var sw sealedSetting
+	return json.Unmarshal(raw, &sw) == nil && sw.Sealed != ""
+}

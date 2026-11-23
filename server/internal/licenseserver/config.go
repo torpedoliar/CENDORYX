@@ -17,15 +17,18 @@ import (
 )
 
 type Config struct {
-	DatabaseURL     string
-	ListenAddr      string
-	MasterKey       []byte
-	AllowedOrigins  []string
-	TrustProxy      bool
-	TrustProxyHops  int
-	CookieSecure    bool
-	SessionTTL      time.Duration
-	ShutdownTimeout time.Duration
+	DatabaseURL       string
+	BackupDatabaseURL string
+	ListenAddr        string
+	DataDir           string
+	PgDumpPath        string
+	MasterKey         []byte
+	AllowedOrigins    []string
+	TrustProxy        bool
+	TrustProxyHops    int
+	CookieSecure      bool
+	SessionTTL        time.Duration
+	ShutdownTimeout   time.Duration
 }
 
 // DefaultBootstrapPath is where installers place the License Server bootstrap config.
@@ -92,6 +95,12 @@ func LoadConfig(path string) (Config, string, error) {
 	if cfg.DatabaseURL == "" {
 		return Config{}, path, errors.New("CENDORYX_CENTRAL_DATABASE_URL is required")
 	}
+	cfg.BackupDatabaseURL = strings.TrimSpace(get("CENDORYX_CENTRAL_BACKUP_DATABASE_URL"))
+	if cfg.BackupDatabaseURL == "" {
+		cfg.BackupDatabaseURL = cfg.DatabaseURL
+	}
+	cfg.DataDir = strings.TrimSpace(get("CENDORYX_CENTRAL_DATA_DIR"))
+	cfg.PgDumpPath = strings.TrimSpace(get("CENDORYX_CENTRAL_PG_DUMP"))
 
 	rawMK := strings.TrimSpace(get("CENDORYX_CENTRAL_MASTER_KEY"))
 	if rawMK == "" {

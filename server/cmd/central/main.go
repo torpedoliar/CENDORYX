@@ -1,7 +1,8 @@
 // Command central builds the Cendoryx License Server binary (`cendoryx-license-server` /
 // `cendoryx-license-server.exe`). It manages customers, installations, Ed25519 v2 license
 // issuance/revocation, one-time activation codes, signed installation check-ins, offline
-// license signing, mandatory-2FA operator accounts, and an embedded operator UI.
+// license signing, mandatory-2FA operator accounts, first-run setup wizard with mandatory
+// encrypted recovery pack export/restore, scheduled backups, and an embedded operator UI.
 //
 // See docs/license-server.md for configuration, CLI usage, and API endpoints.
 package main
@@ -26,6 +27,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/backup"
 	"github.com/cendoryx/cendoryx/server/internal/buildinfo"
 	"github.com/cendoryx/cendoryx/server/internal/licenseserver"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
@@ -34,6 +36,9 @@ import (
 
 func main() {
 	configPath, rest := extractConfigFlag(os.Args[1:])
+	if len(rest) == 0 && runAsService(configPath) {
+		return
+	}
 	sub := "serve"
 	if len(rest) > 0 && !strings.HasPrefix(rest[0], "-") {
 		sub = rest[0]
@@ -49,8 +54,16 @@ func main() {
 		if err := runBootstrapOperator(configPath, rest, os.Stdout); err != nil {
 			log.Fatal(err)
 		}
+	case "restore-recovery-pack":
+		if err := runRestoreRecoveryPack(configPath, rest, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+	case "decrypt-bootstrap":
+		if err := runDecryptBootstrap(rest); err != nil {
+			log.Fatal(err)
+		}
 	default:
-		log.Fatalf("unknown subcommand %q (expected serve or bootstrap-operator)", sub)
+		log.Fatalf("unknown subcommand %q (expected serve, bootstrap-operator, restore-recovery-pack, or decrypt-bootstrap)", sub)
 	}
 }
 
@@ -82,6 +95,12 @@ func runServe(configPath string, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return serveContext(ctx, configPath)
+}
+
+func serveContext(ctx context.Context, configPath string) error {
 	cfg, loadedPath, err := licenseserver.LoadConfig(configPath)
 	if err != nil {
 		return err
@@ -90,9 +109,6 @@ func runServe(configPath string, args []string) error {
 	if err != nil {
 		return err
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -104,15 +120,28 @@ func runServe(configPath string, args []string) error {
 	}
 
 	st := licenseserver.NewPGStore(pool)
-	authMgr, err := licenseserver.LoadOrInitAuthority(ctx, st, box, time.Now().UTC())
+	now := time.Now().UTC()
+	authMgr, err := licenseserver.LoadOrInitAuthority(ctx, st, box, now)
 	if err != nil {
 		return fmt.Errorf("initialize authority key: %w", err)
 	}
 
-	handler := licenseserver.NewHandler(licenseserver.Options{
+	code, needed, err := licenseserver.EnsureSetupCode(ctx, st, cfg.DataDir, now)
+	if err != nil {
+		return fmt.Errorf("prepare setup state: %w", err)
+	}
+	if needed {
+		slog.Info("first-run setup required", "code", code, "data_dir", cfg.DataDir)
+	}
+
+	opts := licenseserver.Options{
 		Store:          st,
 		Authority:      authMgr,
 		Box:            box,
+		DataDir:        cfg.DataDir,
+		BootstrapPath:  loadedPath,
+		DatabaseURL:    cfg.BackupDatabaseURL,
+		PgDumpPath:     cfg.PgDumpPath,
 		AllowedOrigins: cfg.AllowedOrigins,
 		TrustProxy:     cfg.TrustProxy,
 		TrustProxyHops: cfg.TrustProxyHops,
@@ -121,11 +150,13 @@ func runServe(configPath string, args []string) error {
 		LoginPolicy:    auth.DefaultLoginPolicy,
 		LoginLimiter:   ratelimit.New(15, 30),
 		CheckReady:     pool.Ping,
-	})
+	}
+
+	go licenseserver.StartBackupScheduler(ctx, opts)
 
 	srv := &http.Server{
 		Addr:         cfg.ListenAddr,
-		Handler:      handler,
+		Handler:      licenseserver.NewHandler(opts),
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 30 * time.Second,
 	}
@@ -227,4 +258,75 @@ func bootstrapOperatorWithStore(ctx context.Context, st licenseserver.Store, box
 	uri := fmt.Sprintf("otpauth://totp/Cendoryx%%20License%%20Server:%s?secret=%s&issuer=Cendoryx+License+Server", url.QueryEscape(op.Email), totpSecret)
 	_, _ = fmt.Fprintf(out, "Operator created: %s (%s)\nTOTP_SECRET=%s\nOTPAUTH_URI=%s\n", op.Email, op.Role, totpSecret, uri)
 	return nil
+}
+
+func runRestoreRecoveryPack(configPath string, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("restore-recovery-pack", flag.ContinueOnError)
+	file := fs.String("file", "", "path to cendoryx-license-recovery-pack.json")
+	passphrase := fs.String("passphrase", "", "recovery pack passphrase")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*file) == "" {
+		return errors.New("--file is required")
+	}
+	pass := strings.TrimSpace(*passphrase)
+	if pass == "" {
+		pass = strings.TrimSpace(os.Getenv("CENDORYX_RECOVERY_PASSPHRASE"))
+	}
+	if pass == "" {
+		return errors.New("--passphrase or CENDORYX_RECOVERY_PASSPHRASE is required")
+	}
+	data, err := os.ReadFile(*file)
+	if err != nil {
+		return err
+	}
+	cfg, _, err := licenseserver.LoadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	box, err := secretbox.New(cfg.MasterKey)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("connect database: %w", err)
+	}
+	defer pool.Close()
+
+	st := licenseserver.NewPGStore(pool)
+	now := time.Now().UTC()
+	authMgr, err := licenseserver.LoadOrInitAuthority(ctx, st, box, now)
+	if err != nil {
+		return err
+	}
+	payload, err := authMgr.ImportRecoveryPack(ctx, data, pass, now)
+	if err != nil {
+		return err
+	}
+	_ = st.MarkRecoveryPackDownloaded(ctx, now)
+	_, _ = fmt.Fprintf(out, "Restored %d authority keys (active: %s)\n", len(payload.Keys), authMgr.ActiveKeyID())
+	return nil
+}
+
+func runDecryptBootstrap(args []string) error {
+	if len(args) != 2 {
+		return errors.New("usage: decrypt-bootstrap <encrypted.conf.enc> <out.conf>")
+	}
+	pass := os.Getenv("CENDORYX_BACKUP_PASSPHRASE")
+	if pass == "" {
+		return errors.New("CENDORYX_BACKUP_PASSPHRASE is required")
+	}
+	sealed, err := os.ReadFile(args[0])
+	if err != nil {
+		return err
+	}
+	plain, err := backup.OpenBootstrap(sealed, pass)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(args[1], plain, 0o600)
 }

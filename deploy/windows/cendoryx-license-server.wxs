@@ -1,0 +1,87 @@
+<!-- Cendoryx License Server for Windows Server — per-machine MSI (pilot plan Task 13). -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Cendoryx License Server"
+    Manufacturer="Cendoryx"
+    Version="$(var.Version)"
+    UpgradeCode="8E7B4D0F-6A9C-4C55-9E21-3F1C2B8E6A0D"
+    Language="1033"
+    Scope="perMachine">
+    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer version of Cendoryx License Server is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Property Id="PROXYIP" Secure="yes">
+      <RegistrySearch Id="LsRememberedProxyIp" Root="HKLM" Key="SOFTWARE\Cendoryx\LicenseServer" Name="ProxyIp" Type="raw" Bitness="always64" />
+    </Property>
+    <Property Id="PORT" Secure="yes">
+      <RegistrySearch Id="LsRememberedPort" Root="HKLM" Key="SOFTWARE\Cendoryx\LicenseServer" Name="Port" Type="raw" Bitness="always64" />
+    </Property>
+    <SetProperty Id="CDX_LS_CMD_PROXYIP" Value="[PROXYIP]" Before="AppSearch" Sequence="first" Condition="PROXYIP" />
+    <SetProperty Id="CDX_LS_CMD_PORT" Value="[PORT]" Before="AppSearch" Sequence="first" Condition="PORT" />
+    <SetProperty Id="PROXYIP" Action="LsCmdProxyIp" Value="[CDX_LS_CMD_PROXYIP]" After="AppSearch" Sequence="first" Condition="CDX_LS_CMD_PROXYIP" />
+    <SetProperty Id="PORT" Action="LsCmdPort" Value="[CDX_LS_CMD_PORT]" After="AppSearch" Sequence="first" Condition="CDX_LS_CMD_PORT" />
+    <SetProperty Id="PORT" Action="LsDefaultPort" Value="18800" After="LsCmdPort" Sequence="first" Condition="NOT PORT" />
+    <Property Id="PURGE" Secure="yes" />
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Cendoryx License Server" />
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="Cendoryx License Server" Level="1">
+      <ComponentGroupRef Id="LicenseServerFiles" />
+      <ComponentGroupRef Id="GeneratedFiles" />
+    </Feature>
+
+    <SetProperty Id="RunSetup" Sequence="execute" Before="RunSetup"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup-license-server.ps1&quot; -Mode install -ProxyIp &quot;[PROXYIP]&quot; -Port [PORT]" />
+    <CustomAction Id="RunSetup" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
+
+    <SetProperty Id="RunPreUpgrade" Sequence="execute" Before="RunPreUpgrade"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup-license-server.ps1&quot; -Mode preupgrade" />
+    <CustomAction Id="RunPreUpgrade" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <SetProperty Id="RunRollbackStart" Sequence="execute" Before="RunRollbackStart"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup-license-server.ps1&quot; -Mode start" />
+    <CustomAction Id="RunRollbackStart" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
+
+    <SetProperty Id="RunUninstall" Sequence="execute" Before="RunUninstall"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup-license-server.ps1&quot; -Mode uninstall" />
+    <SetProperty Id="RunUninstallPurge" Sequence="execute" Before="RunUninstallPurge"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup-license-server.ps1&quot; -Mode uninstall -Purge" />
+    <CustomAction Id="RunUninstall" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="RunUninstallPurge" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <SetProperty Id="RunInstallRollback" Sequence="execute" Before="RunInstallRollback"
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup-license-server.ps1&quot; -Mode uninstall" />
+    <CustomAction Id="RunInstallRollback" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="rollback" Impersonate="no" Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="RunInstallRollback" Before="RunSetup" Condition="NOT WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="RunRollbackStart" Before="RunPreUpgrade" Condition="WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="RunPreUpgrade" Before="InstallFiles" Condition="WIX_UPGRADE_DETECTED AND NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="RunSetup" After="RemoveExistingProducts" Condition="NOT (REMOVE~=&quot;ALL&quot;)" />
+      <Custom Action="RunUninstall" Before="RemoveFiles" Condition="(REMOVE~=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE AND NOT PURGE" />
+      <Custom Action="RunUninstallPurge" Before="RemoveFiles" Condition="(REMOVE~=&quot;ALL&quot;) AND NOT UPGRADINGPRODUCTCODE AND PURGE" />
+    </InstallExecuteSequence>
+
+    <UIRef Id="CdxLsUI" />
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="LicenseServerFiles" Directory="INSTALLFOLDER">
+      <Component Id="LsExe" Guid="{912277B1-4C5D-48C0-B2B2-3D2E5E4F0001}">
+        <File Id="LsExeFile" Source="$(var.Stage)\cendoryx-license-server.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="LsSetupScript" Guid="{912277B1-4C5D-48C0-B2B2-3D2E5E4F0002}">
+        <File Id="LsSetupScriptFile" Source="$(var.Stage)\setup-license-server.ps1" KeyPath="yes" />
+      </Component>
+      <Component Id="LsRoleSql" Guid="{912277B1-4C5D-48C0-B2B2-3D2E5E4F0003}">
+        <File Id="LsRoleSqlFile" Source="$(var.Stage)\license-server-role.sql" KeyPath="yes" />
+      </Component>
+      <Component Id="LsVersionFile" Guid="{912277B1-4C5D-48C0-B2B2-3D2E5E4F0004}">
+        <File Id="LsVersionFileFile" Source="$(var.Stage)\VERSION" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

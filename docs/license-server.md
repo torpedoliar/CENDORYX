@@ -6,79 +6,79 @@ Server Lisensi adalah produk terpisah bagi vendor untuk mengelola pelanggan, ins
 
 - **Paket sumber:** `server/cmd/central`
 - **Nama binary:** `cendoryx-license-server` (Linux) / `cendoryx-license-server.exe` (Windows)
-- **Contoh build:**
+- **Build manual:**
   ```bash
   go build -buildvcs=false -ldflags "-X github.com/cendoryx/cendoryx/server/internal/buildinfo.Version=0.2.0" -o cendoryx-license-server ./cmd/central
   ```
 
+## Instalasi Native
+
+### Linux (Ubuntu 22.04/24.04, Debian 12, RHEL best-effort)
+
+```powershell
+# Bangun paket rilis (online / offline):
+pwsh -File deploy/build-license-server-release.ps1 -Version 0.2.0 [-Offline]
+```
+
+```bash
+tar xzf cendoryx-license-server-0.2.0-linux-amd64-online.tar.gz && cd cendoryx-license-server-0.2.0-linux-amd64-online
+sudo bash install-license-server.sh
+sudo bash install-license-server.sh --unattended --proxy-ip 10.0.0.2 --port 18800
+sudo bash install-license-server.sh upgrade
+sudo bash install-license-server.sh restore <backup.tar.gz|backup.zip> [--passphrase ...]
+sudo bash install-license-server.sh uninstall [--purge]
+```
+
+### Windows Server (MSI All-in-One)
+
+```powershell
+pwsh -File deploy/build-license-server-windows.ps1 -Version 0.2.0 -PgZip E:\gotmp-k2\pg16-win.zip
+msiexec /i release\cendoryx-license-server-0.2.0-x64.msi PROXYIP=10.0.0.2 PORT=18800 /qn /l*v install-ls.log
+```
+
+Lokasi Windows:
+- Program: `C:\Program Files\Cendoryx License Server\`
+- Bootstrap: `%ProgramData%\CendoryxLicenseServer\license-server.conf`
+- Data & setup code: `%ProgramData%\CendoryxLicenseServer\data\`
+- Database cluster: `%ProgramData%\CendoryxLicenseServer\pgdata\` (port 54330+, `127.0.0.1`)
+- Log & kode setup: `%ProgramData%\CendoryxLicenseServer\logs\setup.log`, `license-server.log`
+- Services: `CendoryxLicenseServerPG`, `CendoryxLicenseServer`
+
+## Wizard Setup Pertama & Paket Pemulihan Terenkripsi
+
+Pada instalasi baru tanpa operator:
+1. Semua endpoint `/v1/*` selain `/v1/setup*`, `/v1/version`, `/healthz`, dan `/readyz` menjawab `503 setup_required`.
+2. Binary mencetak kode setup sekali pakai di log dan di `<data_dir>/setup-code.txt` (`0600`).
+3. Di UI browser, operator memverifikasi kode setup, membuat akun **owner** pertama dengan **2FA TOTP wajib**, menyetel URL publik & proxy tepercaya, serta **wajib mengunduh paket pemulihan terenkripsi** (Argon2id + AES-256-GCM) atau memulihkan kunci dari paket pemulihan DR lama (`POST /v1/setup/restore-recovery`).
+4. Wizard menolak selesai (`409 recovery_pack_required`) sebelum paket pemulihan diunduh atau dipulihkan.
+5. Setelah rotasi kunci (`k2`, dst.), UI menampilkan pengingat untuk mengunduh ulang paket pemulihan terbaru (`POST /v1/recovery-pack`).
+
 ## Konfigurasi
 
-`cendoryx-license-server` menerima file bootstrap melalui flag `-config <path>` atau variabel lingkungan `CENDORYX_CENTRAL_CONFIG` (nilai environment menang atas file):
+`cendoryx-license-server` membaca file bootstrap lewat `-config <path>`, `CENDORYX_CENTRAL_CONFIG`, atau path default (`/etc/cendoryx/license-server.conf` / `%ProgramData%\Cendoryx\license-server.conf`), ditimpa variabel lingkungan:
 
 | Kunci | Wajib | Default | Keterangan |
 |---|---|---|---|
-| `CENDORYX_CENTRAL_DATABASE_URL` | Ya | — | URL koneksi PostgreSQL Server Lisensi |
-| `CENDORYX_CENTRAL_MASTER_KEY` | Ya | — | Kunci AES-256 base64 (32 byte) untuk menyegel kunci otoritas & seed TOTP |
+| `CENDORYX_CENTRAL_DATABASE_URL` | Ya | — | URL PostgreSQL Server Lisensi |
+| `CENDORYX_CENTRAL_MASTER_KEY` | Ya | — | Kunci AES-256 base64 (32 byte) untuk kunci otoritas, seed 2FA & rahasia pengaturan |
 | `CENDORYX_CENTRAL_LISTEN_ADDR` | Tidak | `127.0.0.1:18800` | Alamat dan port HTTP listener |
-| `CENDORYX_CENTRAL_ALLOWED_ORIGINS` | Tidak | `""` | Daftar origin CORS/CSRF tambahan (dipisah koma) |
-| `CENDORYX_CENTRAL_TRUST_PROXY` | Tidak | `0` | Jumlah reverse proxy tepercaya untuk `X-Forwarded-For` (`0–5`) |
-| `CENDORYX_CENTRAL_COOKIE_SECURE` | Tidak | `0` | Paksa atribut `Secure` pada cookie sesi (`1` di balik HTTPS proxy) |
+| `CENDORYX_CENTRAL_DATA_DIR` | Tidak | `""` | Direktori `setup-code.txt`, backup default, dan penyimpanan rilis |
+| `CENDORYX_CENTRAL_BACKUP_DATABASE_URL` | Tidak | `CENDORYX_CENTRAL_DATABASE_URL` | URL PostgreSQL untuk `pg_dump` saat backup |
+| `CENDORYX_CENTRAL_PG_DUMP` | Tidak | auto | Path eksplisit binary `pg_dump` |
+| `CENDORYX_CENTRAL_ALLOWED_ORIGINS` | Tidak | `""` | Origin CORS/CSRF tambahan (pisah koma) |
+| `CENDORYX_CENTRAL_TRUST_PROXY` | Tidak | `0` | Jumlah proxy tepercaya untuk `X-Forwarded-For` (`0–5`) |
+| `CENDORYX_CENTRAL_COOKIE_SECURE` | Tidak | `0` | Paksa `Secure` pada cookie sesi |
 | `CENDORYX_CENTRAL_SESSION_HOURS` | Tidak | `8` | Lama sesi operator dalam jam (`1–72`) |
 
-## Bootstrap Operator Pertama
+## CLI Darurat & Pemulihan
 
-Setiap akun operator mewajibkan 2FA (TOTP RFC 6238). Untuk instalasi tanpa wizard (Task 12), operator pertama dapat dibuat lewat CLI:
+- `bootstrap-operator --email ... --password ... [--name ...] [--role owner]` — membuat operator + mencetak `TOTP_SECRET` dan `OTPAUTH_URI`.
+- `restore-recovery-pack --file cendoryx-license-recovery-pack.json --passphrase ...` — memulihkan seluruh pasangan kunci otoritas ke DB dan menyegel ulang di bawah master key instalasi aktif.
+- `decrypt-bootstrap <in.conf.enc> <out.conf>` — mendekripsi bootstrap terenkripsi dari arsip backup (`CENDORYX_BACKUP_PASSPHRASE`).
 
-```bash
-cendoryx-license-server -config /etc/cendoryx/license-server.conf bootstrap-operator \
-  --email ops@cendoryx.example \
-  --name "Vendor Owner" \
-  --role owner \
-  --password "<kata-sandi-minimal-12-karakter>"
-```
+## Peran RBAC & Permukaan API
 
-Perintah tersebut mencetak rahasia TOTP Base32 dan URI `otpauth://` satu kali untuk didaftarkan ke aplikasi authenticator.
-
-## Peran RBAC Operator
-
-| Peran | Hak Akses |
-|---|---|
-| `viewer` | Membaca dashboard, pelanggan, instalasi, kode aktivasi, kunci publik otoritas, dan log audit |
-| `operator` | Semua hak `viewer`, ditambah mengelola pelanggan, kode aktivasi, menerbitkan/memperpanjang/mengubah/mencabut lisensi, serta menandatangani permintaan lisensi offline |
-| `owner` | Semua hak `operator`, ditambah mengelola akun operator (`POST/PATCH /v1/operators`, reset 2FA) dan rotasi kunci otoritas |
-
-## Keamanan & Penyimpanan Kunci
-
-- **Kunci Otoritas:** Saat pertama start, Server Lisensi menghasilkan pasangan kunci Ed25519 (`k1`, dan `k2`, dst. saat rotasi). Kunci privat dienkripsi AES-256-GCM memakai `internal/secretbox` dengan label `license_authority/<key_id>` sebelum disimpan ke `license_authority_key`.
-- **Sesi & CSRF:** Cookie `cendoryx_license_session` bertanda `HttpOnly`, `SameSite=Strict`, terikat ke token acak 256-bit yang di-hash SHA-256 di database. Mutasi memeriksa header `Origin` terhadap host permintaan atau `CENDORYX_CENTRAL_ALLOWED_ORIGINS`.
-- **Throttling Login:** Menggunakan `auth.DefaultLoginPolicy` (5 gagal dalam 1 jam → kunci bertingkat 1–15 menit) ditambah pembatas per alamat klien.
-
-## Permukaan API
-
-### Kesehatan & Versi
-- `GET /healthz`, `GET /readyz`, `GET /v1/version`
-
-### Autentikasi & Operator
-- `POST /v1/auth/login` (`email`, `password`, `totp_code`)
-- `POST /v1/auth/logout`
-- `GET /v1/auth/me`
-- `GET /v1/operators`, `POST /v1/operators`, `PATCH /v1/operators/{id}` (khusus `owner`)
-
-### Pelanggan, Kode Aktivasi, Lisensi, Audit (UI / Operator)
-- `GET /v1/customers`, `POST /v1/customers`, `PATCH /v1/customers/{id}`
-- `GET /v1/activation-codes`, `POST /v1/activation-codes`, `POST /v1/activation-codes/{id}/revoke`
-- `GET /v1/installations`, `GET /v1/installations/{id}`
-- `POST /v1/installations/{id}/licenses` (terbitkan / perpanjang / ubah seat & edisi, termasuk `perpetual` + `maintenance_months`)
-- `POST /v1/licenses/{id}/revoke` (`reason`)
-- `POST /v1/offline/sign` (verifikasi tanda tangan permintaan offline instalasi → kembalikan file lisensi v2 bertanda tangan)
-- `GET /v1/authority-keys`, `POST /v1/authority-keys/rotate`
-- `GET /v1/audit`
-
-### API Instalasi Cendoryx (Tertandatangani Kunci Ed25519 Instalasi)
-- `POST /v1/installations/activate`
-  - Payload JSON: `activation_code`, `instance_id`, `public_key` (base64 Ed25519 32 byte), `key_fingerprint` (64-hex SHA-256), `name`, `platform`, `region`, `server_version`, `timestamp`, dan `signature` (Ed25519 atas canonical JSON payload aktivasi tanpa `signature`).
-  - Memverifikasi tanda tangan dengan `public_key`, mencocokkan `key_fingerprint`, menukarkan kode aktivasi secara atomik (sekali pakai), mendaftarkan/mengikat instalasi ke pelanggan, dan mengembalikan file lisensi v2 bertanda tangan kunci otoritas.
-- `POST /v1/installations/checkin`
-  - Payload JSON: `instance_id`, `key_fingerprint`, `server_version`, `agent_version`, `device_count`, `seats_used`, `license_state`, `timestamp`, dan `signature` (Ed25519 atas canonical JSON payload check-in tanpa `signature`).
-  - Memverifikasi jendela waktu (±15 menit) dan tanda tangan terhadap kunci publik instalasi terdaftar. Mencatat peringatan identitas ganda apabila fingerprint tidak cocok atau terjadi perpindahan alamat IP drastis berulang dalam selang singkat.
-  - Mengembalikan status instalasi, file lisensi v2 aktif terbaru (bila ada), status pencabutan (`revoked`, `revoked_at`, `revoked_reason`), serta metadata `latest_release` (placeholder hingga Task 15).
+- **RBAC:** `viewer` (baca konsol & audit), `operator` (+ pelanggan, kode aktivasi, terbit/ubah/cabut lisensi, signing offline), `owner` (+ operator, rotasi kunci, pengaturan, paket pemulihan, backup).
+- **Setup & Pengaturan:** `GET /v1/setup`, `POST /v1/setup/{verify,totp,recovery-pack,restore-recovery,complete}`, `GET/PUT /v1/settings`, `POST /v1/recovery-pack`, `GET /v1/backups`, `POST /v1/backups/run`.
+- **Auth & Konsol:** `POST /v1/auth/{login,logout}`, `GET /v1/auth/me`, `GET/POST/PATCH /v1/operators*`, `GET/POST/PATCH /v1/customers*`, `GET /v1/installations*`, `POST /v1/installations/{id}/licenses`, `POST /v1/licenses/{id}/revoke`, `GET/POST /v1/activation-codes*`, `POST /v1/offline/sign`, `GET /v1/authority-keys`, `POST /v1/authority-keys/rotate`, `GET /v1/audit`.
+- **Instalasi Cendoryx (Ed25519):** `POST /v1/installations/activate` dan `POST /v1/installations/checkin`.
