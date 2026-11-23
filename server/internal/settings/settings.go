@@ -53,16 +53,25 @@ const (
 	KeyTrustedProxies       = "network.trusted_proxies"
 	KeyEnrollPerToken       = "enrollment.per_token_per_minute"
 	KeyEnrollGlobal         = "enrollment.global_per_minute"
+	// Backup (pilot plan Task 9).
+	KeyBackupEnabled        = "backup.enabled"
+	KeyBackupTime           = "backup.time"
+	KeyBackupDir            = "backup.dir"
+	KeyBackupRetentionCount = "backup.retention_count"
+	KeyBackupPassphrase     = "backup.passphrase" // secret
 )
 
 // DefaultAgentPort is the device listener port when the agent host names none.
 const DefaultAgentPort = "8443"
 
-var secretKeys = map[string]bool{KeySMTPPassword: true, KeyTelegramBotToken: true}
+var secretKeys = map[string]bool{KeySMTPPassword: true, KeyTelegramBotToken: true, KeyBackupPassphrase: true}
+
+var boolKeys = map[string]bool{KeyBackupEnabled: true}
 
 var stringKeys = map[string]bool{KeySMTPAddr: true, KeySMTPFrom: true, KeySMTPUser: true,
 	KeyAlertEmailTo: true, KeyAlertTelegramChat: true,
-	KeyDashboardURL: true, KeyDashboardInternalURL: true, KeyAgentHost: true, KeyAgentExtraHosts: true, KeyTrustedProxies: true}
+	KeyDashboardURL: true, KeyDashboardInternalURL: true, KeyAgentHost: true, KeyAgentExtraHosts: true, KeyTrustedProxies: true,
+	KeyBackupTime: true, KeyBackupDir: true}
 
 // ErrNoMasterKey means a secret was written but this installation has no master key to
 // seal it with (dev without CENDORYX_MASTER_KEY; installers always write one).
@@ -96,6 +105,12 @@ type Snapshot struct {
 	TrustedProxies                     string
 	EnrollPerTokenPerMinute            int
 	EnrollGlobalPerMinute              int
+	// Backup (Task 9).
+	BackupEnabled        bool
+	BackupTime           string
+	BackupDir            string
+	BackupRetentionCount int
+	BackupPassphrase     string
 }
 
 // Defaults are the built-in values (ADR 0020 throttling, ADR 0010 retention). Enrollment is
@@ -106,6 +121,7 @@ func Defaults() Snapshot {
 		SessionHours: 8, LoginMaxAttempts: 5, LoginLockSeconds: 60, LoginLockMaxSeconds: 900,
 		LoginIPBurst: 10, LoginIPPerMinute: 20, CustodyRetentionDays: 1825,
 		EnrollPerTokenPerMinute: 300, EnrollGlobalPerMinute: 1200,
+		BackupEnabled: false, BackupTime: "02:00", BackupRetentionCount: 14,
 	}
 }
 
@@ -119,10 +135,14 @@ func withDefaults(s Snapshot) Snapshot {
 		{&s.LoginIPBurst, &d.LoginIPBurst}, {&s.LoginIPPerMinute, &d.LoginIPPerMinute},
 		{&s.CustodyRetentionDays, &d.CustodyRetentionDays},
 		{&s.EnrollPerTokenPerMinute, &d.EnrollPerTokenPerMinute}, {&s.EnrollGlobalPerMinute, &d.EnrollGlobalPerMinute},
+		{&s.BackupRetentionCount, &d.BackupRetentionCount},
 	} {
 		if *p.v == 0 {
 			*p.v = *p.d
 		}
+	}
+	if s.BackupTime == "" {
+		s.BackupTime = d.BackupTime
 	}
 	return s
 }
@@ -239,6 +259,7 @@ func (s Snapshot) Validate() error {
 		{"custody retention days", s.CustodyRetentionDays, 30, 36500},
 		{"enrollments per token per minute", s.EnrollPerTokenPerMinute, 1, 100000},
 		{"enrollments per minute", s.EnrollGlobalPerMinute, 10, 1000000},
+		{"backup retention count", s.BackupRetentionCount, 1, 365},
 	} {
 		if v.val < v.min || v.val > v.max {
 			return invalid("%s must be %d..%d", v.name, v.min, v.max)
@@ -275,7 +296,27 @@ func (s Snapshot) Validate() error {
 			return invalid("%q is not an IP address or CIDR", v)
 		}
 	}
+	if !validHHMM(s.BackupTime) {
+		return invalid("backup time must be HH:MM (00:00..23:59)")
+	}
+	if len(s.BackupDir) > 512 || strings.ContainsAny(s.BackupDir, "\x00\r\n") {
+		return invalid("backup directory must be at most 512 characters without line breaks")
+	}
 	return nil
+}
+
+func validHHMM(v string) bool {
+	if len(v) != 5 || v[2] != ':' {
+		return false
+	}
+	for _, idx := range []int{0, 1, 3, 4} {
+		if v[idx] < '0' || v[idx] > '9' {
+			return false
+		}
+	}
+	hh := int(v[0]-'0')*10 + int(v[1]-'0')
+	mm := int(v[3]-'0')*10 + int(v[4]-'0')
+	return hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59
 }
 
 // Patch changes only the fields that are set. A secret set to "" clears it.
@@ -293,6 +334,11 @@ type Patch struct {
 	TrustedProxies                             *string
 	EnrollPerTokenPerMinute                    *int
 	EnrollGlobalPerMinute                      *int
+	BackupEnabled                              *bool
+	BackupTime                                 *string
+	BackupDir                                  *string
+	BackupRetentionCount                       *int
+	BackupPassphrase                           *string
 }
 
 // Public is what the dashboard may see: every value except secrets, which are reduced to
@@ -321,6 +367,12 @@ type Public struct {
 	TrustedProxies          string `json:"trusted_proxies"`
 	EnrollPerTokenPerMinute int    `json:"enroll_per_token_per_minute"`
 	EnrollGlobalPerMinute   int    `json:"enroll_global_per_minute"`
+	// Backup (Task 9).
+	BackupEnabled        bool   `json:"backup_enabled"`
+	BackupTime           string `json:"backup_time"`
+	BackupDir            string `json:"backup_dir"`
+	BackupRetentionCount int    `json:"backup_retention_count"`
+	BackupPassphraseSet  bool   `json:"backup_passphrase_set"`
 }
 
 // Backend is the storage the service needs (store.PG implements it).
@@ -367,6 +419,8 @@ func (s *Service) Public() Public {
 		DashboardURL: c.DashboardURL, DashboardInternalURL: c.DashboardInternalURL, AgentHost: c.AgentHost,
 		AgentExtraHosts: c.AgentExtraHosts, TrustedProxies: c.TrustedProxies,
 		EnrollPerTokenPerMinute: c.EnrollPerTokenPerMinute, EnrollGlobalPerMinute: c.EnrollGlobalPerMinute,
+		BackupEnabled: c.BackupEnabled, BackupTime: c.BackupTime, BackupDir: c.BackupDir,
+		BackupRetentionCount: c.BackupRetentionCount, BackupPassphraseSet: c.BackupPassphrase != "",
 	}
 }
 
@@ -435,6 +489,14 @@ func (s *Service) applyStored(dst *Snapshot, key string, value []byte) error {
 		*p = n
 		return nil
 	}
+	if bp := boolField(dst, key); bp != nil {
+		var b bool
+		if err := json.Unmarshal(value, &b); err != nil {
+			return fmt.Errorf("setting %s is not a boolean", key)
+		}
+		*bp = b
+		return nil
+	}
 	if !stringKeys[key] {
 		return nil // a key a newer version wrote: ignored, so a rollback keeps working
 	}
@@ -500,6 +562,14 @@ func (s *Service) prepare(p Patch) (Snapshot, map[string][]byte, error) {
 		b, _ := json.Marshal(*v)
 		values[key] = b
 	}
+	putBool := func(key string, v *bool, dst *bool) {
+		if v == nil {
+			return
+		}
+		*dst = *v
+		b, _ := json.Marshal(*v)
+		values[key] = b
+	}
 	for _, f := range []struct {
 		key string
 		v   *string
@@ -512,11 +582,14 @@ func (s *Service) prepare(p Patch) (Snapshot, map[string][]byte, error) {
 		{KeyDashboardURL, p.DashboardURL, &next.DashboardURL}, {KeyDashboardInternalURL, p.DashboardInternalURL, &next.DashboardInternalURL},
 		{KeyAgentHost, p.AgentHost, &next.AgentHost}, {KeyAgentExtraHosts, p.AgentExtraHosts, &next.AgentExtraHosts},
 		{KeyTrustedProxies, p.TrustedProxies, &next.TrustedProxies},
+		{KeyBackupTime, p.BackupTime, &next.BackupTime}, {KeyBackupDir, p.BackupDir, &next.BackupDir},
+		{KeyBackupPassphrase, p.BackupPassphrase, &next.BackupPassphrase},
 	} {
 		if err := putStr(f.key, f.v, f.dst); err != nil {
 			return Snapshot{}, nil, err
 		}
 	}
+	putBool(KeyBackupEnabled, p.BackupEnabled, &next.BackupEnabled)
 	putInt(KeySessionHours, p.SessionHours, &next.SessionHours)
 	putInt(KeyLoginMaxAttempts, p.LoginMaxAttempts, &next.LoginMaxAttempts)
 	putInt(KeyLoginLockSeconds, p.LoginLockSeconds, &next.LoginLockSeconds)
@@ -526,6 +599,7 @@ func (s *Service) prepare(p Patch) (Snapshot, map[string][]byte, error) {
 	putInt(KeyCustodyRetentionDy, p.CustodyRetentionDays, &next.CustodyRetentionDays)
 	putInt(KeyEnrollPerToken, p.EnrollPerTokenPerMinute, &next.EnrollPerTokenPerMinute)
 	putInt(KeyEnrollGlobal, p.EnrollGlobalPerMinute, &next.EnrollGlobalPerMinute)
+	putInt(KeyBackupRetentionCount, p.BackupRetentionCount, &next.BackupRetentionCount)
 	if err := next.Validate(); err != nil {
 		return Snapshot{}, nil, err
 	}
@@ -640,6 +714,12 @@ func setString(dst *Snapshot, key, v string) error {
 		dst.AgentExtraHosts = v
 	case KeyTrustedProxies:
 		dst.TrustedProxies = v
+	case KeyBackupTime:
+		dst.BackupTime = v
+	case KeyBackupDir:
+		dst.BackupDir = v
+	case KeyBackupPassphrase:
+		dst.BackupPassphrase = v
 	default:
 		// A key a newer version wrote: ignored, so a rollback to this binary keeps working
 		// (expand/contract).
@@ -667,6 +747,16 @@ func intField(dst *Snapshot, key string) *int {
 		return &dst.EnrollPerTokenPerMinute
 	case KeyEnrollGlobal:
 		return &dst.EnrollGlobalPerMinute
+	case KeyBackupRetentionCount:
+		return &dst.BackupRetentionCount
+	}
+	return nil
+}
+
+func boolField(dst *Snapshot, key string) *bool {
+	switch key {
+	case KeyBackupEnabled:
+		return &dst.BackupEnabled
 	}
 	return nil
 }

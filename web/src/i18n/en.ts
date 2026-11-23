@@ -469,6 +469,7 @@ export const en = {
     "audit": "Audit log",
     "organization": "Organization",
     "settings": "Settings",
+    "health": "System health",
     "agent": "Agent simulator",
     "releases": "APK releases",
     "partner": "Partner console",
@@ -1964,7 +1965,23 @@ export const en = {
   "instance": {
     "title": "Installation settings",
     "hint": "Applies to this whole Cendoryx server, immediately and without a restart. Only an instance admin sees this card.",
-    "tab": { "notify": "Email & Telegram", "security": "Security", "network": "Network", "agent": "Agent APK", "retention": "Retention" },
+    "tab": { "notify": "Email & Telegram", "security": "Security", "network": "Network", "agent": "Agent APK", "backup": "Backups", "retention": "Retention" },
+    "backup": {
+      "scheduleTitle": "Scheduled backups",
+      "manualTitle": "Manual backup and restore",
+      "contentsNote": "Includes PostgreSQL dump, data directory (CAs, agent APK, catalog) and bootstrap configuration.",
+      "runNow": "Back up now",
+      "running": "Backing up…",
+      "saveFirst": "Save settings changes before backing up.",
+      "runSuccess": "Backup written: {{file}}",
+      "runError": "Backup failed.",
+      "loadError": "Cannot load backup history.",
+      "restoreTitle": "Restoring on a clean server",
+      "restoreHint": "Use the installer restore mode; encrypted bootstrap files (cendoryx.conf.enc) are decrypted with cendoryx-admin decrypt-bootstrap.",
+      "historyTitle": "Recent backup runs",
+      "emptyHistory": "No backup runs recorded yet.",
+      "col": { "time": "Started", "trigger": "Trigger", "status": "Status", "detail": "Archive / Error", "size": "Size" }
+    },
     "agent": {
       "current": "Agent for new QR codes",
       "none": "No agent APK yet. New QR codes only enroll devices that already run the agent.",
@@ -2066,7 +2083,12 @@ export const en = {
       "agent_extra_hosts": "More names for the device certificate",
       "trusted_proxies": "Trusted proxies (IP or CIDR)",
       "enroll_per_token_per_minute": "Enrollments per token per minute",
-      "enroll_global_per_minute": "Enrollments per minute (all tokens)"
+      "enroll_global_per_minute": "Enrollments per minute (all tokens)",
+      "backup_enabled": "Enable daily scheduled backup",
+      "backup_time": "Schedule time (HH:MM)",
+      "backup_dir": "Destination folder",
+      "backup_retention_count": "Backups kept",
+      "backup_passphrase": "Bootstrap encryption passphrase (optional)"
     },
     "fieldHint": {
       "session_hours": "{{min}}–{{max}}. Applies to the next sign-in.",
@@ -2082,8 +2104,32 @@ export const en = {
       "agent_extra_hosts": "Comma-separated, e.g. a LAN name devices use directly.",
       "trusted_proxies": "Comma-separated. Only these may set X-Forwarded-For.",
       "enroll_per_token_per_minute": "{{min}}–{{max}}. Limits one token, not one address.",
-      "enroll_global_per_minute": "{{min}}–{{max}}. Ceiling for the whole server."
+      "enroll_global_per_minute": "{{min}}–{{max}}. Ceiling for the whole server.",
+      "backup_time": "24-hour local server time, e.g. 02:00.",
+      "backup_dir": "Local directory, UNC share (\\\\nas\\share) or mounted NFS path. Empty uses the default folder.",
+      "backup_retention_count": "{{min}}–{{max}} archives kept in the folder.",
+      "backup_passphrase": "When set, cendoryx.conf is sealed inside the archive as cendoryx.conf.enc."
     }
+  },
+  "health": {
+    "title": "System health",
+    "subtitle": "Database, disk capacity, certificate expiry, notification queue, device status and backups",
+    "refresh": "Refresh",
+    "liveOnly": "Open the dashboard against a running API (?api=...) to inspect system health.",
+    "noAccess": "Only an instance admin can view server health.",
+    "loadError": "Cannot load system health.",
+    "loading": "Checking system health…",
+    "ok": "OK",
+    "down": "Down",
+    "error": "Error",
+    "checkedAt": "Checked {{time}}",
+    "db": { "title": "PostgreSQL" },
+    "disk": { "title": "Disk capacity", "freeLabel": "free" },
+    "backup": { "title": "Last backup", "none": "None", "never": "No backup has been recorded yet." },
+    "certs": { "title": "Certificates", "managed": "Managed PKI", "files": "Files", "serverCa": "Server CA", "deviceCa": "Device CA", "leaf": "Listener leaf" },
+    "notifications": { "title": "Notification queue", "queued": "Queued", "sending": "Sending", "failed": "Failed", "sent24h": "Sent (24h)" },
+    "devices": { "title": "Device connectivity", "total": "Total active", "online": "Online", "offline": "Offline", "neverSeen": "Never seen" },
+    "versions": { "title": "Agent versions", "empty": "No active devices yet.", "version": "Version", "code": "Version code", "count": "Devices" }
   },
   "live": {
     "toggle": "Data source",

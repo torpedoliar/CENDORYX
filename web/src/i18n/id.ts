@@ -472,6 +472,7 @@ export const id: Shape<typeof en> = {
     "audit": "Log audit",
     "organization": "Organisasi",
     "settings": "Pengaturan",
+    "health": "Kesehatan sistem",
     "agent": "Simulator agent",
     "releases": "Rilis APK",
     "partner": "Konsol partner",
@@ -1967,7 +1968,23 @@ export const id: Shape<typeof en> = {
   "instance": {
     "title": "Pengaturan instalasi",
     "hint": "Berlaku untuk seluruh server Cendoryx ini, langsung dan tanpa restart. Hanya instance admin yang melihat kartu ini.",
-    "tab": { "notify": "Email & Telegram", "security": "Keamanan", "network": "Jaringan", "agent": "APK Agent", "retention": "Retensi" },
+    "tab": { "notify": "Email & Telegram", "security": "Keamanan", "network": "Jaringan", "agent": "APK Agent", "backup": "Backup", "retention": "Retensi" },
+    "backup": {
+      "scheduleTitle": "Backup terjadwal",
+      "manualTitle": "Backup manual dan restore",
+      "contentsNote": "Berisi dump PostgreSQL, folder data (CA, APK agent, katalog), dan file bootstrap.",
+      "runNow": "Backup sekarang",
+      "running": "Sedang mem-backup…",
+      "saveFirst": "Simpan perubahan pengaturan sebelum menjalankan backup.",
+      "runSuccess": "Backup tersimpan: {{file}}",
+      "runError": "Backup gagal.",
+      "loadError": "Gagal memuat riwayat backup.",
+      "restoreTitle": "Restore di server bersih",
+      "restoreHint": "Gunakan mode restore installer; file bootstrap terenkripsi (cendoryx.conf.enc) didekripsi memakai cendoryx-admin decrypt-bootstrap.",
+      "historyTitle": "Riwayat backup terbaru",
+      "emptyHistory": "Belum ada riwayat backup.",
+      "col": { "time": "Mulai", "trigger": "Pemicu", "status": "Status", "detail": "Arsip / Error", "size": "Ukuran" }
+    },
     "agent": {
       "current": "Agent untuk QR baru",
       "none": "Belum ada APK agent. QR baru hanya mendaftarkan perangkat yang sudah menjalankan agent.",
@@ -2069,7 +2086,12 @@ export const id: Shape<typeof en> = {
       "agent_extra_hosts": "Nama tambahan untuk sertifikat perangkat",
       "trusted_proxies": "Proxy tepercaya (IP atau CIDR)",
       "enroll_per_token_per_minute": "Enrollment per token per menit",
-      "enroll_global_per_minute": "Enrollment per menit (semua token)"
+      "enroll_global_per_minute": "Enrollment per menit (semua token)",
+      "backup_enabled": "Aktifkan backup terjadwal harian",
+      "backup_time": "Jam jadwal (HH:MM)",
+      "backup_dir": "Folder tujuan",
+      "backup_retention_count": "Backup disimpan",
+      "backup_passphrase": "Frasa sandi enkripsi bootstrap (opsional)"
     },
     "fieldHint": {
       "session_hours": "{{min}}–{{max}}. Berlaku untuk login berikutnya.",
@@ -2085,8 +2107,32 @@ export const id: Shape<typeof en> = {
       "agent_extra_hosts": "Dipisah koma, misalnya nama LAN yang dipakai perangkat langsung.",
       "trusted_proxies": "Dipisah koma. Hanya alamat ini yang boleh mengisi X-Forwarded-For.",
       "enroll_per_token_per_minute": "{{min}}–{{max}}. Membatasi satu token, bukan satu alamat.",
-      "enroll_global_per_minute": "{{min}}–{{max}}. Plafon untuk seluruh server."
+      "enroll_global_per_minute": "{{min}}–{{max}}. Plafon untuk seluruh server.",
+      "backup_time": "Waktu lokal server 24 jam, misalnya 02:00.",
+      "backup_dir": "Folder lokal, share UNC (\\\\nas\\share), atau mount NFS. Kosong memakai folder default.",
+      "backup_retention_count": "{{min}}–{{max}} arsip disimpan di folder.",
+      "backup_passphrase": "Bila diisi, cendoryx.conf disegel di dalam arsip sebagai cendoryx.conf.enc."
     }
+  },
+  "health": {
+    "title": "Kesehatan sistem",
+    "subtitle": "Database, kapasitas disk, masa berlaku sertifikat, antrean notifikasi, status perangkat, dan backup",
+    "refresh": "Muat ulang",
+    "liveOnly": "Buka dashboard terhadap API yang berjalan (?api=...) untuk melihat kesehatan sistem.",
+    "noAccess": "Hanya instance admin yang bisa melihat kesehatan server.",
+    "loadError": "Gagal memuat kesehatan sistem.",
+    "loading": "Memeriksa kesehatan sistem…",
+    "ok": "Normal",
+    "down": "Mati",
+    "error": "Error",
+    "checkedAt": "Diperiksa {{time}}",
+    "db": { "title": "PostgreSQL" },
+    "disk": { "title": "Kapasitas disk", "freeLabel": "kosong" },
+    "backup": { "title": "Backup terakhir", "none": "Belum ada", "never": "Belum ada riwayat backup." },
+    "certs": { "title": "Sertifikat", "managed": "PKI Terkelola", "files": "File", "serverCa": "CA Server", "deviceCa": "CA Perangkat", "leaf": "Leaf Listener" },
+    "notifications": { "title": "Antrean notifikasi", "queued": "Antre", "sending": "Mengirim", "failed": "Gagal", "sent24h": "Terkirim (24j)" },
+    "devices": { "title": "Konektivitas perangkat", "total": "Total aktif", "online": "Online", "offline": "Offline", "neverSeen": "Belum melapor" },
+    "versions": { "title": "Versi agent", "empty": "Belum ada perangkat aktif.", "version": "Versi", "code": "Kode versi", "count": "Perangkat" }
   },
   "live": {
     "toggle": "Sumber data",

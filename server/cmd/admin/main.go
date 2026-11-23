@@ -31,6 +31,10 @@ func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
+	if os.Args[1] == "decrypt-bootstrap" {
+		decryptBootstrap(os.Args[2:])
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -135,6 +139,7 @@ func usage() {
 		"  cendoryx-admin enable-2fa <email>   (mint + print the secret, ADR 0051)",
 		"  cendoryx-admin disable-2fa <email>  (turn the second factor off)",
 		"  cendoryx-admin license keygen|issue|activate  (ADR 0008)",
+		"  cendoryx-admin decrypt-bootstrap [--passphrase <pass>] <in.enc> <out.conf>",
 		"  cendoryx-admin retention [args...]  (per-category windows, ADR 0010)",
 		"  cendoryx-admin partner create <name>|tenants <uuid>|key <uuid>  (bootstrap, ADR 0023)",
 		"  cendoryx-admin tenant create <partner-uuid> <name>",

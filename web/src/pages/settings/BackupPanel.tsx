@@ -1,0 +1,185 @@
+import { useCallback, useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { HardDriveDownload, Play } from 'lucide-react'
+import { Badge, Button, MechLabel } from '../../components/ui'
+import { FormRow, inputCls } from '../../components/Modal'
+import {
+  ApiError, fetchInstanceBackups, runInstanceBackup,
+  type ApiBackupRun, type ApiBackupsList, type ApiInstanceSettings,
+} from '../../lib/api'
+import { fmtDateTime } from '../../lib/format'
+
+export type BackupDraftFields = {
+  backup_enabled: boolean
+  backup_time: string
+  backup_dir: string
+  backup_retention_count: number
+  backup_passphrase: string
+  clear_backup_passphrase: boolean
+}
+
+type Props = {
+  base: string
+  loaded: ApiInstanceSettings
+  draft: BackupDraftFields
+  dirty: boolean
+  onUpdate: (patch: Partial<BackupDraftFields>) => void
+}
+
+function fmtBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
+  let i = 0
+  let v = bytes
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024
+    i++
+  }
+  return `${v >= 10 || i === 0 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`
+}
+
+function runTone(status: string): 'ok' | 'danger' | 'warn' {
+  if (status === 'succeeded') return 'ok'
+  if (status === 'failed') return 'danger'
+  return 'warn'
+}
+
+export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
+  const { t } = useTranslation()
+  const [list, setList] = useState<ApiBackupsList | null>(null)
+  const [running, setRunning] = useState(false)
+  const [msg, setMsg] = useState('')
+  const [err, setErr] = useState('')
+
+  const reload = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const data = await fetchInstanceBackups(base, { signal, credentials: 'include' })
+      if (!signal?.aborted) setList(data)
+    } catch {
+      if (!signal?.aborted) setErr(t('instance.backup.loadError'))
+    }
+  }, [base, t])
+
+  useEffect(() => {
+    const c = new AbortController()
+    void reload(c.signal)
+    return () => c.abort()
+  }, [reload])
+
+  const triggerNow = async () => {
+    if (dirty || running) return
+    setRunning(true); setMsg(''); setErr('')
+    try {
+      const res = await runInstanceBackup(base, 'include')
+      setMsg(t('instance.backup.runSuccess', { file: res.run.file_name || 'archive' }))
+      await reload()
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : t('instance.backup.runError'))
+      await reload()
+    } finally {
+      setRunning(false)
+    }
+  }
+
+  return (
+    <div className="mt-4 space-y-5">
+      <div className="grid gap-6 lg:grid-cols-2">
+        <fieldset className="min-w-0 space-y-3">
+          <legend className="mb-2 flex items-center gap-2 font-semibold">
+            <HardDriveDownload className="size-4" aria-hidden />{t('instance.backup.scheduleTitle')}
+          </legend>
+          <label className="flex items-center gap-2 text-[13px] font-medium">
+            <input type="checkbox" checked={draft.backup_enabled} aria-label={t('instance.field.backup_enabled')}
+              onChange={(e) => onUpdate({ backup_enabled: e.target.checked })} />
+            {t('instance.field.backup_enabled')}
+          </label>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <FormRow label={t('instance.field.backup_time')} hint={t('instance.fieldHint.backup_time')}>
+              <input className={inputCls} value={draft.backup_time} placeholder="02:00" spellCheck={false}
+                aria-label={t('instance.field.backup_time')}
+                onChange={(e) => onUpdate({ backup_time: e.target.value })} />
+            </FormRow>
+            <FormRow label={t('instance.field.backup_retention_count')} hint={t('instance.fieldHint.backup_retention_count', { min: 1, max: 365 })}>
+              <input className={inputCls} type="number" min={1} max={365} value={draft.backup_retention_count}
+                aria-label={t('instance.field.backup_retention_count')}
+                onChange={(e) => onUpdate({ backup_retention_count: Number(e.target.value) })} />
+            </FormRow>
+          </div>
+          <FormRow label={t('instance.field.backup_dir')} hint={t('instance.fieldHint.backup_dir')}>
+            <input className={inputCls} value={draft.backup_dir} placeholder={list?.default_dir || '/var/lib/cendoryx/backups'} spellCheck={false}
+              aria-label={t('instance.field.backup_dir')}
+              onChange={(e) => onUpdate({ backup_dir: e.target.value })} />
+          </FormRow>
+          <FormRow label={t('instance.field.backup_passphrase')} hint={loaded.backup_passphrase_set ? t('instance.secretSet') : t('instance.fieldHint.backup_passphrase')}>
+            <input className={inputCls} type="password" autoComplete="new-password" value={draft.backup_passphrase}
+              aria-label={t('instance.field.backup_passphrase')}
+              disabled={!loaded.secrets_writable || draft.clear_backup_passphrase}
+              placeholder={loaded.backup_passphrase_set ? '••••••••' : ''}
+              onChange={(e) => onUpdate({ backup_passphrase: e.target.value })} />
+            {loaded.backup_passphrase_set && (
+              <label className="mt-1 flex items-center gap-2 text-[12px] text-ink-2">
+                <input type="checkbox" checked={draft.clear_backup_passphrase}
+                  onChange={(e) => onUpdate({ clear_backup_passphrase: e.target.checked })} />
+                {t('instance.clearSecret')}
+              </label>
+            )}
+          </FormRow>
+        </fieldset>
+
+        <div className="space-y-3">
+          <MechLabel>{t('instance.backup.manualTitle')}</MechLabel>
+          <p className="text-[12px] text-ink-3">{t('instance.backup.contentsNote')}</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="button" variant="primary" disabled={dirty || running || list?.running}
+              data-testid="backup-run-now" onClick={() => void triggerNow()}>
+              <Play className="size-4" />{running || list?.running ? t('instance.backup.running') : t('instance.backup.runNow')}
+            </Button>
+            {dirty && <span className="text-[12px] text-ink-3">{t('instance.backup.saveFirst')}</span>}
+          </div>
+          {msg && <p role="status" aria-live="polite" className="text-[13px] text-ink-2">{msg}</p>}
+          {err && <p role="alert" className="text-[13px] text-danger">{err}</p>}
+          <div className="rounded-ctl border border-line bg-sunken px-3 py-2 text-[12px] text-ink-2 space-y-1">
+            <p className="font-semibold">{t('instance.backup.restoreTitle')}</p>
+            <p>{t('instance.backup.restoreHint')}</p>
+            <p className="font-mono text-[11px] break-all">sudo bash install.sh restore &lt;backup.tar.gz&gt; [--passphrase ...]</p>
+            <p className="font-mono text-[11px] break-all">setup.ps1 -Mode restore -Backup &lt;file.zip&gt; [-Passphrase ...]</p>
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-2 border-t border-line pt-4">
+        <MechLabel>{t('instance.backup.historyTitle')}</MechLabel>
+        {list == null && !err && <p className="text-[13px] text-ink-3">{t('instance.loading')}</p>}
+        {list && list.runs.length === 0 && <p className="text-[13px] text-ink-3">{t('instance.backup.emptyHistory')}</p>}
+        {list && list.runs.length > 0 && (
+          <div className="overflow-x-auto rounded-ctl border border-line">
+            <table className="w-full text-left text-[12px]" data-testid="backup-history-table">
+              <thead className="border-b border-line bg-sunken text-ink-3">
+                <tr>
+                  <th className="px-3 py-2 font-medium">{t('instance.backup.col.time')}</th>
+                  <th className="px-3 py-2 font-medium">{t('instance.backup.col.trigger')}</th>
+                  <th className="px-3 py-2 font-medium">{t('instance.backup.col.status')}</th>
+                  <th className="px-3 py-2 font-medium">{t('instance.backup.col.detail')}</th>
+                  <th className="px-3 py-2 font-medium text-right">{t('instance.backup.col.size')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {list.runs.map((r: ApiBackupRun) => (
+                  <tr key={r.id}>
+                    <td className="whitespace-nowrap px-3 py-2 font-mono">{fmtDateTime(Date.parse(r.started_at))}</td>
+                    <td className="px-3 py-2">{r.trigger}</td>
+                    <td className="px-3 py-2"><Badge tone={runTone(r.status)}>{r.status}</Badge></td>
+                    <td className="px-3 py-2 font-mono break-all">
+                      {r.status === 'failed' ? (r.error_message || '—') : (r.file_name || r.destination)}
+                    </td>
+                    <td className="whitespace-nowrap px-3 py-2 text-right font-mono">{r.size_bytes > 0 ? fmtBytes(r.size_bytes) : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}

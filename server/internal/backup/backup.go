@@ -1,0 +1,698 @@
+// Package backup implements scheduled and manual installation backups (pilot plan Task 9),
+// encrypting the bootstrap file with Argon2id + AES-256-GCM when a passphrase is set.
+package backup
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"compress/gzip"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log/slog"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/secretbox"
+	"github.com/cendoryx/cendoryx/server/internal/settings"
+	"github.com/cendoryx/cendoryx/server/internal/store"
+	"golang.org/x/crypto/argon2"
+)
+
+const bootstrapSealLabel = "cendoryx-bootstrap-v1"
+
+// ErrAlreadyRunning is returned when a backup is requested while another is in progress.
+var ErrAlreadyRunning = errors.New("a backup is already running")
+
+type sealedBootstrap struct {
+	Version    int    `json:"v"`
+	Salt       string `json:"salt"`
+	Ciphertext string `json:"ciphertext"`
+}
+
+// SealBootstrap encrypts bootstrap file bytes under a passphrase using Argon2id + secretbox.
+func SealBootstrap(plain []byte, passphrase string) ([]byte, error) {
+	if passphrase == "" {
+		return nil, errors.New("backup passphrase must not be empty")
+	}
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, err
+	}
+	key := argon2.IDKey([]byte(passphrase), salt, 1, 64*1024, 1, secretbox.KeySize)
+	box, err := secretbox.New(key)
+	if err != nil {
+		return nil, err
+	}
+	ct, err := box.Seal(plain, bootstrapSealLabel)
+	if err != nil {
+		return nil, err
+	}
+	b, err := json.Marshal(sealedBootstrap{
+		Version:    1,
+		Salt:       base64.StdEncoding.EncodeToString(salt),
+		Ciphertext: ct,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
+// OpenBootstrap decrypts a cendoryx.conf.enc produced by SealBootstrap.
+func OpenBootstrap(sealed []byte, passphrase string) ([]byte, error) {
+	if passphrase == "" {
+		return nil, errors.New("backup passphrase is required")
+	}
+	var env sealedBootstrap
+	if err := json.Unmarshal(sealed, &env); err != nil {
+		return nil, fmt.Errorf("invalid encrypted bootstrap format: %w", err)
+	}
+	if env.Version != 1 || env.Salt == "" || env.Ciphertext == "" {
+		return nil, errors.New("unsupported encrypted bootstrap envelope")
+	}
+	salt, err := base64.StdEncoding.DecodeString(env.Salt)
+	if err != nil || len(salt) != 16 {
+		return nil, errors.New("invalid encrypted bootstrap salt")
+	}
+	key := argon2.IDKey([]byte(passphrase), salt, 1, 64*1024, 1, secretbox.KeySize)
+	box, err := secretbox.New(key)
+	if err != nil {
+		return nil, err
+	}
+	plain, err := box.Open(env.Ciphertext, bootstrapSealLabel)
+	if err != nil {
+		return nil, errors.New("wrong backup passphrase or corrupted cendoryx.conf.enc")
+	}
+	return plain, nil
+}
+
+// Store is the persistence subset Runner needs.
+type Store interface {
+	InsertBackupRun(ctx context.Context, run store.BackupRun) (store.BackupRun, error)
+	FinishBackupRun(ctx context.Context, id, status, fileName string, sizeBytes int64, sha256, errMsg string, finishedAt time.Time) error
+	ListBackupRuns(ctx context.Context, limit int) ([]store.BackupRun, error)
+	RaiseBackupFailedAlert(ctx context.Context, summary string, now time.Time) error
+}
+
+// Runner creates installation backups (DB dump + data dir + bootstrap) and runs the daily scheduler.
+type Runner struct {
+	DatabaseURL   string
+	PgDumpPath    string
+	DataDir       string
+	BootstrapPath string
+	DefaultDir    string
+	DumpFunc      func(ctx context.Context, outFile string) error
+	Store         Store
+	Settings      *settings.Service
+	Now           func() time.Time
+
+	// Test overrides when Settings is nil.
+	DirOverride            string
+	PassphraseOverride     string
+	RetentionCountOverride int
+
+	mu      sync.Mutex
+	running bool
+}
+
+// Running reports whether a backup is currently executing.
+func (r *Runner) Running() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.running
+}
+
+// DefaultDestination returns the default backup directory when backup.dir is empty.
+func (r *Runner) DefaultDestination() string {
+	return r.DefaultDir
+}
+
+func (r *Runner) now() time.Time {
+	if r.Now != nil {
+		return r.Now()
+	}
+	return time.Now()
+}
+
+// StartScheduler polls every 30 seconds and triggers a scheduled backup once per calendar day
+// when backup.enabled is true and local HH:MM matches backup.time.
+func (r *Runner) StartScheduler(ctx context.Context) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	lastDay := ""
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			r.tickSchedule(ctx, &lastDay)
+		}
+	}
+}
+
+func (r *Runner) tickSchedule(ctx context.Context, lastDay *string) {
+	if r.Settings == nil {
+		return
+	}
+	snap := r.Settings.Current()
+	if !snap.BackupEnabled {
+		return
+	}
+	localNow := r.now().Local()
+	day := localNow.Format("2006-01-02")
+	if localNow.Format("15:04") == snap.BackupTime && day != *lastDay {
+		*lastDay = day
+		if _, err := r.RunNow(ctx, "scheduled", "scheduler"); err != nil {
+			slog.Warn("scheduled backup failed", "error", err)
+		}
+	}
+}
+
+// RunNow executes one backup immediately and persists its result in backup_run.
+func (r *Runner) RunNow(ctx context.Context, trigger, triggeredBy string) (store.BackupRun, error) {
+	r.mu.Lock()
+	if r.running {
+		r.mu.Unlock()
+		return store.BackupRun{}, ErrAlreadyRunning
+	}
+	r.running = true
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		r.running = false
+		r.mu.Unlock()
+	}()
+
+	snap := settings.Defaults()
+	if r.Settings != nil {
+		snap = r.Settings.Current()
+	}
+	if r.DirOverride != "" {
+		snap.BackupDir = r.DirOverride
+	}
+	if r.PassphraseOverride != "" {
+		snap.BackupPassphrase = r.PassphraseOverride
+	}
+	if r.RetentionCountOverride > 0 {
+		snap.BackupRetentionCount = r.RetentionCountOverride
+	}
+	dest := strings.TrimSpace(snap.BackupDir)
+	if dest == "" {
+		dest = strings.TrimSpace(r.DefaultDir)
+	}
+	if dest == "" {
+		return store.BackupRun{}, errors.New("no backup destination directory configured")
+	}
+
+	startedAt := r.now().UTC()
+	var run store.BackupRun
+	if r.Store != nil {
+		var err error
+		run, err = r.Store.InsertBackupRun(ctx, store.BackupRun{
+			Trigger:     trigger,
+			Status:      "running",
+			StartedAt:   startedAt,
+			Destination: dest,
+			TriggeredBy: triggeredBy,
+		})
+		if err != nil {
+			return store.BackupRun{}, err
+		}
+	} else {
+		run = store.BackupRun{Trigger: trigger, Status: "running", StartedAt: startedAt, Destination: dest, TriggeredBy: triggeredBy}
+	}
+
+	failRun := func(err error) (store.BackupRun, error) {
+		msg := sanitizeError(err.Error(), r.DatabaseURL, snap.BackupPassphrase)
+		fin := r.now().UTC()
+		run.Status = "failed"
+		run.FinishedAt = &fin
+		run.ErrorMessage = msg
+		if r.Store != nil {
+			bg, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = r.Store.FinishBackupRun(bg, run.ID, "failed", "", 0, "", msg, fin)
+			_ = r.Store.RaiseBackupFailedAlert(bg, fmt.Sprintf("Backup failed (%s): %s", trigger, msg), fin)
+		}
+		return run, errors.New(msg)
+	}
+
+	if err := os.MkdirAll(dest, 0o750); err != nil {
+		return failRun(fmt.Errorf("prepare backup directory %s: %w", dest, err))
+	}
+
+	stage, err := os.MkdirTemp("", "cdx-bk-*")
+	if err != nil {
+		return failRun(fmt.Errorf("create staging directory: %w", err))
+	}
+	defer func() { _ = os.RemoveAll(stage) }()
+
+	dumpPath := filepath.Join(stage, "db.dump")
+	if r.DumpFunc != nil {
+		if err := r.DumpFunc(ctx, dumpPath); err != nil {
+			return failRun(err)
+		}
+	} else if err := r.runPgDump(ctx, dumpPath); err != nil {
+		return failRun(err)
+	}
+
+	dataArchiveName := "data.tar.gz"
+	if runtime.GOOS == "windows" {
+		dataArchiveName = "data.zip"
+	}
+	dataArchivePath := filepath.Join(stage, dataArchiveName)
+	if err := packDataDir(r.DataDir, dataArchivePath, runtime.GOOS == "windows"); err != nil {
+		return failRun(fmt.Errorf("archive data directory: %w", err))
+	}
+
+	var confBytes []byte
+	if r.BootstrapPath != "" {
+		confBytes, err = os.ReadFile(r.BootstrapPath)
+		if err != nil {
+			return failRun(fmt.Errorf("read bootstrap file: %w", err))
+		}
+	} else {
+		confBytes = []byte("# Cendoryx bootstrap placeholder (started without -config)\n")
+	}
+
+	confEntryName := "cendoryx.conf"
+	if snap.BackupPassphrase != "" {
+		confBytes, err = SealBootstrap(confBytes, snap.BackupPassphrase)
+		if err != nil {
+			return failRun(fmt.Errorf("encrypt bootstrap file: %w", err))
+		}
+		confEntryName = "cendoryx.conf.enc"
+	}
+	confStagePath := filepath.Join(stage, confEntryName)
+	if err := os.WriteFile(confStagePath, confBytes, 0o600); err != nil {
+		return failRun(fmt.Errorf("stage bootstrap file: %w", err))
+	}
+
+	ts := startedAt.UTC().Format("20060102T150405Z")
+	ext := ".tar.gz"
+	if runtime.GOOS == "windows" {
+		ext = ".zip"
+	}
+	fileName := fmt.Sprintf("cendoryx-%s-%s%s", trigger, ts, ext)
+	finalPath := filepath.Join(dest, fileName)
+	tmpFile, err := os.CreateTemp(dest, ".cendoryx-bk-*")
+	if err != nil {
+		return failRun(fmt.Errorf("create backup archive in %s: %w", dest, err))
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	entries := []string{dumpPath, confStagePath, dataArchivePath}
+	if runtime.GOOS == "windows" {
+		err = writeZipFiles(tmpPath, entries)
+	} else {
+		err = writeTarGzFiles(tmpPath, entries)
+	}
+	if err != nil {
+		return failRun(fmt.Errorf("write backup archive: %w", err))
+	}
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(tmpPath, 0o600)
+	}
+	if err := moveFile(tmpPath, finalPath); err != nil {
+		return failRun(fmt.Errorf("finalize backup archive: %w", err))
+	}
+	cleanupTmp = false
+
+	sumHex, sizeBytes, err := fileSHA256AndSize(finalPath)
+	if err != nil {
+		return failRun(fmt.Errorf("hash backup archive: %w", err))
+	}
+	pruneOldBackups(dest, snap.BackupRetentionCount)
+
+	fin := r.now().UTC()
+	run.Status = "succeeded"
+	run.FinishedAt = &fin
+	run.FileName = fileName
+	run.SizeBytes = sizeBytes
+	run.SHA256 = sumHex
+	if r.Store != nil {
+		if err := r.Store.FinishBackupRun(ctx, run.ID, "succeeded", fileName, sizeBytes, sumHex, "", fin); err != nil {
+			return run, err
+		}
+	}
+	return run, nil
+}
+
+func (r *Runner) runPgDump(ctx context.Context, outFile string) error {
+	if strings.TrimSpace(r.DatabaseURL) == "" {
+		return errors.New("database URL is empty for pg_dump")
+	}
+	bin, err := r.findPgDump()
+	if err != nil {
+		return err
+	}
+	cmd := exec.CommandContext(ctx, bin, "-Fc", "-d", r.DatabaseURL, "-f", outFile)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		detail := strings.TrimSpace(string(out))
+		if detail == "" {
+			detail = err.Error()
+		}
+		return fmt.Errorf("pg_dump failed: %s", detail)
+	}
+	return nil
+}
+
+func (r *Runner) findPgDump() (string, error) {
+	if r.PgDumpPath != "" {
+		if _, err := os.Stat(r.PgDumpPath); err == nil {
+			return r.PgDumpPath, nil
+		}
+		return "", fmt.Errorf("pg_dump not found at %s", r.PgDumpPath)
+	}
+	if p, err := exec.LookPath("pg_dump"); err == nil {
+		return p, nil
+	}
+	var candidates []string
+	if exe, err := os.Executable(); err == nil {
+		name := "pg_dump"
+		if runtime.GOOS == "windows" {
+			name = "pg_dump.exe"
+		}
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "pgsql", "bin", name))
+	}
+	if runtime.GOOS == "windows" {
+		candidates = append(candidates, `C:\Program Files\PostgreSQL\16\bin\pg_dump.exe`)
+	} else {
+		candidates = append(candidates, "/usr/bin/pg_dump")
+	}
+	for _, c := range candidates {
+		if _, err := os.Stat(c); err == nil {
+			return c, nil
+		}
+	}
+	return "", errors.New("pg_dump executable not found (set CENDORYX_PG_DUMP)")
+}
+
+func packDataDir(dataDir, destPath string, useZip bool) error {
+	var files []string
+	if strings.TrimSpace(dataDir) != "" {
+		if _, err := os.Stat(dataDir); err == nil {
+			err = filepath.WalkDir(dataDir, func(path string, d fs.DirEntry, walkErr error) error {
+				if walkErr != nil {
+					return walkErr
+				}
+				rel, err := filepath.Rel(dataDir, path)
+				if err != nil || rel == "." {
+					return err
+				}
+				slash := filepath.ToSlash(rel)
+				if slash == "backups" || strings.HasPrefix(slash, "backups/") || slash == "setup-code.txt" {
+					if d.IsDir() {
+						return filepath.SkipDir
+					}
+					return nil
+				}
+				if d.IsDir() {
+					return nil
+				}
+				if d.Type().IsRegular() {
+					files = append(files, slash)
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+		}
+	}
+	sort.Strings(files)
+	if useZip {
+		f, err := os.Create(destPath)
+		if err != nil {
+			return err
+		}
+		zw := zip.NewWriter(f)
+		for _, rel := range files {
+			if err := addFileToZip(zw, filepath.Join(dataDir, filepath.FromSlash(rel)), rel); err != nil {
+				_ = zw.Close()
+				_ = f.Close()
+				return err
+			}
+		}
+		if err := zw.Close(); err != nil {
+			_ = f.Close()
+			return err
+		}
+		return f.Close()
+	}
+	f, err := os.Create(destPath)
+	if err != nil {
+		return err
+	}
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	for _, rel := range files {
+		if err := addFileToTar(tw, filepath.Join(dataDir, filepath.FromSlash(rel)), rel); err != nil {
+			_ = tw.Close()
+			_ = gz.Close()
+			_ = f.Close()
+			return err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		_ = gz.Close()
+		_ = f.Close()
+		return err
+	}
+	if err := gz.Close(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func writeZipFiles(destPath string, files []string) error {
+	f, err := os.Create(destPath)
+	if err != nil {
+		return err
+	}
+	zw := zip.NewWriter(f)
+	for _, p := range files {
+		if err := addFileToZip(zw, p, filepath.Base(p)); err != nil {
+			_ = zw.Close()
+			_ = f.Close()
+			return err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func writeTarGzFiles(destPath string, files []string) error {
+	f, err := os.Create(destPath)
+	if err != nil {
+		return err
+	}
+	gz := gzip.NewWriter(f)
+	tw := tar.NewWriter(gz)
+	for _, p := range files {
+		if err := addFileToTar(tw, p, filepath.Base(p)); err != nil {
+			_ = tw.Close()
+			_ = gz.Close()
+			_ = f.Close()
+			return err
+		}
+	}
+	if err := tw.Close(); err != nil {
+		_ = gz.Close()
+		_ = f.Close()
+		return err
+	}
+	if err := gz.Close(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+func addFileToZip(zw *zip.Writer, srcPath, entryName string) error {
+	info, err := os.Stat(srcPath)
+	if err != nil {
+		return err
+	}
+	hdr, err := zip.FileInfoHeader(info)
+	if err != nil {
+		return err
+	}
+	hdr.Name = entryName
+	hdr.Method = zip.Deflate
+	w, err := zw.CreateHeader(hdr)
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.Copy(w, f)
+	return err
+}
+
+func addFileToTar(tw *tar.Writer, srcPath, entryName string) error {
+	info, err := os.Stat(srcPath)
+	if err != nil {
+		return err
+	}
+	hdr, err := tar.FileInfoHeader(info, "")
+	if err != nil {
+		return err
+	}
+	hdr.Name = entryName
+	if err := tw.WriteHeader(hdr); err != nil {
+		return err
+	}
+	f, err := os.Open(srcPath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.Copy(tw, f)
+	return err
+}
+
+func moveFile(src, dst string) error {
+	if err := os.Rename(src, dst); err == nil {
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		_ = out.Close()
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+	_ = os.Remove(src)
+	return nil
+}
+
+func fileSHA256AndSize(path string) (string, int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", 0, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil {
+		return "", 0, err
+	}
+	return hex.EncodeToString(h.Sum(nil)), n, nil
+}
+
+func pruneOldBackups(dir string, keep int) {
+	if keep < 1 {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	type item struct {
+		name string
+		mod  time.Time
+	}
+	var list []item
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		n := e.Name()
+		if !strings.HasPrefix(n, "cendoryx-") || (!strings.HasSuffix(n, ".zip") && !strings.HasSuffix(n, ".tar.gz")) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		list = append(list, item{name: n, mod: info.ModTime()})
+	}
+	if len(list) <= keep {
+		return
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if !list[i].mod.Equal(list[j].mod) {
+			return list[i].mod.After(list[j].mod)
+		}
+		return list[i].name > list[j].name
+	})
+	for _, old := range list[keep:] {
+		if err := os.Remove(filepath.Join(dir, old.name)); err != nil {
+			slog.Warn("prune old backup failed", "file", old.name, "error", err)
+		}
+	}
+}
+
+func sanitizeError(msg, dbURL, passphrase string) string {
+	if dbURL != "" {
+		if u, err := url.Parse(dbURL); err == nil && u.User != nil {
+			if pw, ok := u.User.Password(); ok && pw != "" {
+				msg = strings.ReplaceAll(msg, pw, "***")
+			}
+		}
+		msg = strings.ReplaceAll(msg, dbURL, "<database>")
+	}
+	if passphrase != "" {
+		msg = strings.ReplaceAll(msg, passphrase, "***")
+	}
+	msg = strings.Join(strings.Fields(msg), " ")
+	runes := []rune(msg)
+	if len(runes) > 500 {
+		msg = string(runes[:500]) + "..."
+	}
+	return msg
+}
+
+func existingAncestor(path string) string {
+	p := filepath.Clean(path)
+	for {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return path
+		}
+		p = parent
+	}
+}

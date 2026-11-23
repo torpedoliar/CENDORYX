@@ -557,3 +557,25 @@ func TestBootstrapFile(t *testing.T) {
 	}
 	bootstrapValues = nil
 }
+
+func TestBackupConfigFields(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_AUTH_ENABLED", "1")
+	t.Setenv("CENDORYX_DATABASE_URL", "postgres://app@127.0.0.1:5432/cendoryx")
+	got, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.BackupDatabaseURL != got.DatabaseURL || got.PgDumpPath != "" {
+		t.Fatalf("defaults mismatch: backup=%q pgdump=%q", got.BackupDatabaseURL, got.PgDumpPath)
+	}
+	t.Setenv("CENDORYX_BACKUP_DATABASE_URL", "postgres://migrator@127.0.0.1:5432/cendoryx")
+	t.Setenv("CENDORYX_PG_DUMP", `E:\pgsql\bin\pg_dump.exe`)
+	got, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.BackupDatabaseURL != "postgres://migrator@127.0.0.1:5432/cendoryx" || got.PgDumpPath != `E:\pgsql\bin\pg_dump.exe` {
+		t.Fatalf("overrides mismatch: backup=%q pgdump=%q", got.BackupDatabaseURL, got.PgDumpPath)
+	}
+}

@@ -20,6 +20,7 @@ param(
     [int]$DashboardPort = 0,
     [int]$AgentPort = 0,
     [string]$Backup = '',
+    [string]$Passphrase = '',
     [switch]$Purge
 )
 $ErrorActionPreference = 'Stop'
@@ -333,7 +334,7 @@ function SecureFiles {
     Exec 'icacls.exe' @($DataDir, '/grant', ($ServiceAccount + ':(OI)(CI)M')) | Out-Null
     Exec 'icacls.exe' @($Logs, '/grant', ($ServiceAccount + ':(OI)(CI)M')) | Out-Null
     Exec 'icacls.exe' @($PgData, '/grant', '*S-1-5-20:(OI)(CI)M') | Out-Null
-    Exec 'icacls.exe' @($Backups, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '/grant:r', '*S-1-5-32-544:(OI)(CI)F') | Out-Null
+    Exec 'icacls.exe' @($Backups, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '/grant:r', ($ServiceAccount + ':(OI)(CI)M')) | Out-Null
     Exec 'icacls.exe' @($SuperPw, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/grant:r', '*S-1-5-32-544:F') | Out-Null
 }
 
@@ -576,7 +577,20 @@ function DoRestore {
     if (-not (Test-Path $Backup)) { Fail 'usage: setup.ps1 -Mode restore -Backup <file.zip>' }
     $stage = Join-Path $env:TEMP ('cdx-restore-' + [guid]::NewGuid().ToString('N'))
     Expand-Archive -Path $Backup -DestinationPath $stage
-    foreach ($f in 'db.dump', 'cendoryx.conf', 'data.zip') { if (-not (Test-Path (Join-Path $stage $f))) { Fail "not a Cendoryx backup: $f missing" } }
+    foreach ($f in 'db.dump', 'data.zip') { if (-not (Test-Path (Join-Path $stage $f))) { Fail "not a Cendoryx backup: $f missing" } }
+    $plainConf = Join-Path $stage 'cendoryx.conf'
+    $encConf = Join-Path $stage 'cendoryx.conf.enc'
+    if (-not (Test-Path $plainConf)) {
+        if (-not (Test-Path $encConf)) { Fail 'not a Cendoryx backup: cendoryx.conf(.enc) missing' }
+        $pass = if ($Passphrase) { $Passphrase } else { $env:CENDORYX_BACKUP_PASSPHRASE }
+        if (-not $pass) { Fail 'encrypted bootstrap cendoryx.conf.enc requires -Passphrase or CENDORYX_BACKUP_PASSPHRASE' }
+        $env:CENDORYX_BACKUP_PASSPHRASE = $pass
+        try {
+            Exec (Join-Path $App 'cendoryx-admin.exe') @('decrypt-bootstrap', $encConf, $plainConf) | Out-Null
+        } finally {
+            Remove-Item Env:CENDORYX_BACKUP_PASSPHRASE -ErrorAction SilentlyContinue
+        }
+    }
     EnsurePostgres
     if (Get-Service $Service -ErrorAction SilentlyContinue) { Stop-Service $Service -Force -ErrorAction SilentlyContinue }
     Copy-Item (Join-Path $stage 'cendoryx.conf') $Conf -Force

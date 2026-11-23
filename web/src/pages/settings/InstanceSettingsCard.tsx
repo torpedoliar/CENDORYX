@@ -10,21 +10,25 @@ import {
 import { useSession } from '../../app/AuthSession'
 import { ProxyGuide } from './ProxyGuide'
 import { AgentApkPanel } from './AgentApkPanel'
+import { BackupPanel } from './BackupPanel'
 
-type Tab = 'notify' | 'security' | 'network' | 'agent' | 'retention'
+type Tab = 'notify' | 'security' | 'network' | 'agent' | 'backup' | 'retention'
 
 /** Editable copy of the settings; secrets start empty and are only sent when typed. */
-type Draft = Omit<ApiInstanceSettings, 'smtp_password_set' | 'telegram_bot_token_set' | 'secrets_writable'> & {
+type Draft = Omit<ApiInstanceSettings, 'smtp_password_set' | 'telegram_bot_token_set' | 'backup_passphrase_set' | 'secrets_writable'> & {
   smtp_password: string
   telegram_bot_token: string
+  backup_passphrase: string
   clear_smtp_password: boolean
   clear_telegram_bot_token: boolean
+  clear_backup_passphrase: boolean
 }
 
 const NUMBER_FIELDS = ['session_hours', 'login_max_attempts', 'login_lock_seconds', 'login_lock_max_seconds', 'login_ip_burst', 'login_ip_per_minute', 'custody_retention_days',
-  'enroll_per_token_per_minute', 'enroll_global_per_minute'] as const
+  'enroll_per_token_per_minute', 'enroll_global_per_minute', 'backup_retention_count'] as const
 const TEXT_FIELDS = ['smtp_addr', 'smtp_from', 'smtp_user', 'alert_email_to', 'alert_telegram_chat_id',
-  'dashboard_url', 'dashboard_internal_url', 'agent_host', 'agent_extra_hosts', 'trusted_proxies'] as const
+  'dashboard_url', 'dashboard_internal_url', 'agent_host', 'agent_extra_hosts', 'trusted_proxies',
+  'backup_time', 'backup_dir'] as const
 
 function draftOf(s: ApiInstanceSettings): Draft {
   return {
@@ -36,7 +40,9 @@ function draftOf(s: ApiInstanceSettings): Draft {
     dashboard_url: s.dashboard_url, dashboard_internal_url: s.dashboard_internal_url, agent_host: s.agent_host,
     agent_extra_hosts: s.agent_extra_hosts, trusted_proxies: s.trusted_proxies,
     enroll_per_token_per_minute: s.enroll_per_token_per_minute, enroll_global_per_minute: s.enroll_global_per_minute,
-    smtp_password: '', telegram_bot_token: '', clear_smtp_password: false, clear_telegram_bot_token: false,
+    backup_enabled: s.backup_enabled, backup_time: s.backup_time, backup_dir: s.backup_dir, backup_retention_count: s.backup_retention_count,
+    smtp_password: '', telegram_bot_token: '', backup_passphrase: '',
+    clear_smtp_password: false, clear_telegram_bot_token: false, clear_backup_passphrase: false,
   }
 }
 
@@ -45,10 +51,13 @@ function patchOf(loaded: ApiInstanceSettings, d: Draft): ApiInstanceSettingsPatc
   const p: ApiInstanceSettingsPatch = {}
   for (const k of TEXT_FIELDS) if (d[k].trim() !== loaded[k]) p[k] = d[k].trim()
   for (const k of NUMBER_FIELDS) if (d[k] !== loaded[k]) p[k] = d[k]
+  if (d.backup_enabled !== loaded.backup_enabled) p.backup_enabled = d.backup_enabled
   if (d.clear_smtp_password) p.smtp_password = ''
   else if (d.smtp_password !== '') p.smtp_password = d.smtp_password
   if (d.clear_telegram_bot_token) p.telegram_bot_token = ''
   else if (d.telegram_bot_token !== '') p.telegram_bot_token = d.telegram_bot_token
+  if (d.clear_backup_passphrase) p.backup_passphrase = ''
+  else if (d.backup_passphrase !== '') p.backup_passphrase = d.backup_passphrase
   return p
 }
 
@@ -168,6 +177,7 @@ export function InstanceSettingsCard() {
               { value: 'security', label: t('instance.tab.security') },
               { value: 'network', label: t('instance.tab.network') },
               { value: 'agent', label: t('instance.tab.agent') },
+              { value: 'backup', label: t('instance.tab.backup') },
               { value: 'retention', label: t('instance.tab.retention') },
             ]} />
           </div>
@@ -236,6 +246,15 @@ export function InstanceSettingsCard() {
           </div>
         )}
         {tab === 'agent' && <AgentApkPanel base={base} />}
+        {draft && loaded && tab === 'backup' && (
+          <BackupPanel
+            base={base}
+            loaded={loaded}
+            draft={draft}
+            dirty={dirty}
+            onUpdate={(p) => { setDraft((d) => d ? { ...d, ...p } : d); setMessage('') }}
+          />
+        )}
         {draft && tab === 'retention' && (
           <div className="mt-4 grid gap-4 sm:grid-cols-2">
             {num('custody_retention_days', 30, 36500)}

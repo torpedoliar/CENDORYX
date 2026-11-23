@@ -191,3 +191,63 @@ func TestOnChangeRunsAfterEveryReloadAndUnknownKeysAreIgnored(t *testing.T) {
 		t.Fatalf("subscriber saw %v, want [8 8 6]", seen)
 	}
 }
+
+func boolPtr(b bool) *bool { return &b }
+
+func TestBackupSettingsRoundTripAndValidation(t *testing.T) {
+	ctx := context.Background()
+	be := &memBackend{rows: map[string][]byte{}}
+	svc := New(be, newBox(t), Defaults())
+	if d := svc.Current(); d.BackupEnabled || d.BackupTime != "02:00" || d.BackupRetentionCount != 14 {
+		t.Fatalf("unexpected defaults: %+v", d)
+	}
+
+	if _, err := svc.Apply(ctx, Patch{
+		BackupEnabled:        boolPtr(true),
+		BackupTime:           str("03:45"),
+		BackupDir:            str(`\\nas\backups\cendoryx`),
+		BackupRetentionCount: num(30),
+		BackupPassphrase:     str("hunter2-backup-pass"),
+	}, "admin:test", store.SettingsAudit{}); err != nil {
+		t.Fatalf("apply backup settings: %v", err)
+	}
+	if strings.Contains(string(be.rows[KeyBackupPassphrase]), "hunter2") {
+		t.Fatalf("backup passphrase stored in plaintext: %s", be.rows[KeyBackupPassphrase])
+	}
+	pub, _ := json.Marshal(svc.Public())
+	if strings.Contains(string(pub), "hunter2") || !svc.Public().BackupPassphraseSet || !svc.Public().BackupEnabled {
+		t.Fatalf("public view mismatch: %s", pub)
+	}
+
+	reloaded := New(be, svc.box, Defaults())
+	if err := reloaded.Load(ctx); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	if got := reloaded.Current(); !got.BackupEnabled || got.BackupTime != "03:45" || got.BackupDir != `\\nas\backups\cendoryx` || got.BackupRetentionCount != 30 || got.BackupPassphrase != "hunter2-backup-pass" {
+		t.Fatalf("reloaded = %+v", got)
+	}
+
+	for name, bad := range map[string]Patch{
+		"empty time":       {BackupTime: str("")},
+		"bad time hour":    {BackupTime: str("24:00")},
+		"bad time min":     {BackupTime: str("12:60")},
+		"bad time format":  {BackupTime: str("2:00")},
+		"retention zero":   {BackupRetentionCount: num(0)},
+		"retention high":   {BackupRetentionCount: num(366)},
+		"dir newline":      {BackupDir: str("/tmp/a\nb")},
+		"dir too long":     {BackupDir: str(strings.Repeat("a", 513))},
+	} {
+		var ve *ValidationError
+		if _, err := svc.Apply(ctx, bad, "admin:test", store.SettingsAudit{}); !errors.As(err, &ve) {
+			t.Errorf("%s: err = %v, want ValidationError", name, err)
+		}
+	}
+
+	// Clearing passphrase works.
+	if _, err := svc.Apply(ctx, Patch{BackupPassphrase: str("")}, "admin:test", store.SettingsAudit{}); err != nil {
+		t.Fatalf("clear passphrase: %v", err)
+	}
+	if svc.Current().BackupPassphrase != "" || svc.Public().BackupPassphraseSet {
+		t.Fatal("clearing backup passphrase failed")
+	}
+}

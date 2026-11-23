@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/agentapk"
 	"github.com/cendoryx/cendoryx/server/internal/attestation"
 	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/backup"
 	"github.com/cendoryx/cendoryx/server/internal/central"
 	"github.com/cendoryx/cendoryx/server/internal/config"
 	"github.com/cendoryx/cendoryx/server/internal/httpapi"
@@ -291,6 +293,31 @@ func run(ctx context.Context) {
 			opts.Setup = gate
 			opts.Network = liveNetwork{s: live, pki: managed}
 			opts.NetworkStatus = networkStatus(cfg, live, managed)
+			defaultBackupDir := ""
+			if cfg.DataDir != "" {
+				defaultBackupDir = filepath.Join(cfg.DataDir, "backups")
+			} else if cfg.APKDir != "" {
+				defaultBackupDir = filepath.Join(cfg.APKDir, "_backups")
+			}
+			diskPath := cfg.DataDir
+			if diskPath == "" {
+				diskPath = defaultBackupDir
+			}
+			backupRunner := &backup.Runner{
+				DatabaseURL:   cfg.BackupDatabaseURL,
+				PgDumpPath:    cfg.PgDumpPath,
+				DataDir:       cfg.DataDir,
+				BootstrapPath: usedFile,
+				DefaultDir:    defaultBackupDir,
+				Store:         reader,
+				Settings:      live,
+				Now:           time.Now,
+			}
+			opts.BackupRunner = backupRunner
+			opts.BackupStore = reader
+			opts.HealthReader = reader
+			opts.DiskPath = diskPath
+			go backupRunner.StartScheduler(ctx)
 			live.OnChange(func(s settings.Snapshot) {
 				opts.LoginLimiter.Reconfigure(s.LoginIPBurst, float64(s.LoginIPPerMinute))
 				opts.EnrollLimiter.Reconfigure(s.EnrollPerTokenPerMinute, float64(s.EnrollPerTokenPerMinute))

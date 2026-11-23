@@ -35,6 +35,7 @@ PROXY_IP=""
 DASHBOARD_PORT=""
 AGENT_PORT=""
 RESTORE_FILE=""
+PASSPHRASE=""
 
 say()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
@@ -52,6 +53,7 @@ while [ $# -gt 0 ]; do
     --dashboard-port) DASHBOARD_PORT="${2:-}"; shift ;;
     --listen) DASHBOARD_PORT="${2:-}"; DASHBOARD_PORT="${DASHBOARD_PORT##*:}"; shift ;;   # older spelling: host:port
     --agent-port) AGENT_PORT="${2:-}"; shift ;;
+    --passphrase) PASSPHRASE="${2:-}"; shift ;;
     -h|--help) usage ;;
     *) die "unknown argument: $1 (see --help)" ;;
   esac
@@ -294,7 +296,7 @@ ensure_user_and_dirs() {
   install -d -m 0755 "$PREFIX" "$PREFIX/bin" "$PREFIX/share"
   install -d -m 0750 -o root -g "$SVC_USER" "$CONF_DIR"
   install -d -m 0750 -o "$SVC_USER" -g "$SVC_USER" "$DATA_DIR"
-  install -d -m 0700 -o root -g root "$BACKUP_DIR"
+  install -d -m 0750 -o "$SVC_USER" -g "$SVC_USER" "$BACKUP_DIR"
 }
 
 install_files() {
@@ -566,8 +568,18 @@ do_restore() {
   tmp="$(mktemp -d)"
   chmod 0755 "$tmp"
   tar -C "$tmp" -xzf "$RESTORE_FILE"
-  for f in db.dump cendoryx.conf data.tar.gz; do [ -f "$tmp/$f" ] || die "not a Cendoryx backup: $f missing"; done
-  [ -x "$PREFIX/bin/cendoryx" ] || install_files
+  for f in db.dump data.tar.gz; do [ -f "$tmp/$f" ] || die "not a Cendoryx backup: $f missing"; done
+  [ -f "$tmp/cendoryx.conf" ] || [ -f "$tmp/cendoryx.conf.enc" ] || die "not a Cendoryx backup: cendoryx.conf(.enc) missing"
+  [ -x "$PREFIX/bin/cendoryx" ] && [ -x "$PREFIX/bin/cendoryx-admin" ] || install_files
+  if [ ! -f "$tmp/cendoryx.conf" ] && [ -f "$tmp/cendoryx.conf.enc" ]; then
+    local pass="${PASSPHRASE:-${CENDORYX_BACKUP_PASSPHRASE:-}}"
+    if [ -z "$pass" ] && interactive; then
+      read -r -s -p "Backup passphrase (to decrypt cendoryx.conf.enc): " pass || true
+      echo
+    fi
+    [ -n "$pass" ] || die "encrypted bootstrap cendoryx.conf.enc requires --passphrase or CENDORYX_BACKUP_PASSPHRASE"
+    CENDORYX_BACKUP_PASSPHRASE="$pass" "$PREFIX/bin/cendoryx-admin" decrypt-bootstrap "$tmp/cendoryx.conf.enc" "$tmp/cendoryx.conf" || die "failed to decrypt cendoryx.conf.enc (wrong passphrase?)"
+  fi
   systemctl stop "$SERVICE" 2>/dev/null || true
   say "restoring the database"
   # On a fresh machine the runtime role does not exist yet; the dump's grants need it.
@@ -586,7 +598,7 @@ SQL
   find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name backups -exec rm -rf {} +
   tar -C "$DATA_DIR" -xzf "$tmp/data.tar.gz"
   chown -R "$SVC_USER:$SVC_USER" "$DATA_DIR"
-  chown root:root "$BACKUP_DIR"
+  chmod 0750 "$BACKUP_DIR"
   install -m 0640 -o root -g "$SVC_USER" "$tmp/cendoryx.conf" "$CONF"
   rm -rf "$tmp"
   # The devices know the backed-up ports, so those come back unless others are given; they

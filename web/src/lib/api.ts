@@ -1159,6 +1159,12 @@ export type ApiInstanceSettings = {
   trusted_proxies: string
   enroll_per_token_per_minute: number
   enroll_global_per_minute: number
+  /* Backup (pilot plan Task 9). */
+  backup_enabled: boolean
+  backup_time: string
+  backup_dir: string
+  backup_retention_count: number
+  backup_passphrase_set: boolean
 }
 
 /** Listeners and certificates (Task 3): read-only, fills the reverse proxy guide. */
@@ -1215,9 +1221,68 @@ export async function fetchInstanceNetwork(base: string, opts: ApiRequestOptions
 }
 
 /** Only the fields present change; a secret sent as "" is cleared. */
-export type ApiInstanceSettingsPatch = Partial<Omit<ApiInstanceSettings, "smtp_password_set" | "telegram_bot_token_set" | "secrets_writable">> & {
+export type ApiInstanceSettingsPatch = Partial<Omit<ApiInstanceSettings, "smtp_password_set" | "telegram_bot_token_set" | "backup_passphrase_set" | "secrets_writable">> & {
   smtp_password?: string
   telegram_bot_token?: string
+  backup_passphrase?: string
+}
+
+export type ApiBackupRun = {
+  id: string
+  trigger: string
+  status: string
+  started_at: string
+  finished_at?: string
+  destination: string
+  file_name?: string
+  size_bytes: number
+  sha256?: string
+  error_message?: string
+  triggered_by?: string
+}
+
+export type ApiBackupsList = {
+  runs: ApiBackupRun[]
+  running: boolean
+  default_dir: string
+}
+
+export type ApiInstanceHealth = {
+  database: { ok: boolean; latency_ms: number; error?: string }
+  disk: { path: string; total_bytes: number; free_bytes: number; used_bytes: number; error?: string }
+  certificates: {
+    managed_pki: boolean
+    server_ca_not_after?: string
+    device_ca_not_after?: string
+    leaf_not_after?: string
+  }
+  notifications: { queued: number; sending: number; failed: number; sent_24h: number }
+  devices: { total: number; online: number; offline: number; never_seen: number }
+  agent_versions: { version: string; version_code?: number; count: number }[]
+  last_backup?: ApiBackupRun
+  checked_at: string
+}
+
+export async function fetchInstanceBackups(base: string, opts: ApiRequestOptions = {}): Promise<ApiBackupsList> {
+  const res = await fetchWithDeadline(base + "/v1/instance/backups", opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiBackupsList
+}
+
+export async function runInstanceBackup(base: string, credentials?: RequestCredentials): Promise<{ run: ApiBackupRun }> {
+  const res = await fetch(base + "/v1/instance/backups/run", {
+    method: "POST",
+    headers: { Accept: "application/json" },
+    credentials: credentials ?? "omit",
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as { run: ApiBackupRun }
+}
+
+export async function fetchInstanceHealth(base: string, opts: ApiRequestOptions = {}): Promise<ApiInstanceHealth> {
+  const res = await fetchWithDeadline(base + "/v1/instance/health", opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiInstanceHealth
 }
 
 export async function fetchInstanceSettings(base: string, opts: ApiRequestOptions = {}): Promise<ApiInstanceSettings> {

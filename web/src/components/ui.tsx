@@ -1,4 +1,4 @@
-import { useId, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useId, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from 'react'
 import { motion } from 'motion/react'
 import { Zap } from 'lucide-react'
 import { dur, snap } from '../lib/motion'
@@ -43,8 +43,8 @@ export function MechLabel({ children, className }: { children: ReactNode; classN
 }
 
 /* ── Card ───────────────────────────────────────────────────────────── */
-export function Card({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cx('rounded-card border border-line bg-surface', className)}>{children}</div>
+export function Card({ children, className, ...rest }: HTMLAttributes<HTMLDivElement>) {
+  return <div className={cx('rounded-card border border-line bg-surface', className)} {...rest}>{children}</div>
 }
 
 /* ── LED status indicator ───────────────────────────────────────────── */

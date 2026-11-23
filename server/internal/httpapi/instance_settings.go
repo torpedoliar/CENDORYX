@@ -70,6 +70,12 @@ type instanceSettingsPatch struct {
 	TrustedProxies          *string `json:"trusted_proxies"`
 	EnrollPerTokenPerMinute *int    `json:"enroll_per_token_per_minute"`
 	EnrollGlobalPerMinute   *int    `json:"enroll_global_per_minute"`
+	// Backup (Task 9).
+	BackupEnabled        *bool   `json:"backup_enabled"`
+	BackupTime           *string `json:"backup_time"`
+	BackupDir            *string `json:"backup_dir"`
+	BackupRetentionCount *int    `json:"backup_retention_count"`
+	BackupPassphrase     *string `json:"backup_passphrase"`
 }
 
 func handlePutInstanceSettings(w http.ResponseWriter, r *http.Request, svc *settings.Service, s store.Session) {
@@ -92,6 +98,8 @@ func handlePutInstanceSettings(w http.ResponseWriter, r *http.Request, svc *sett
 		DashboardURL:         in.DashboardURL, DashboardInternalURL: in.DashboardInternalURL, AgentHost: in.AgentHost,
 		AgentExtraHosts: in.AgentExtraHosts, TrustedProxies: in.TrustedProxies,
 		EnrollPerTokenPerMinute: in.EnrollPerTokenPerMinute, EnrollGlobalPerMinute: in.EnrollGlobalPerMinute,
+		BackupEnabled: in.BackupEnabled, BackupTime: in.BackupTime, BackupDir: in.BackupDir,
+		BackupRetentionCount: in.BackupRetentionCount, BackupPassphrase: in.BackupPassphrase,
 	}, "admin:"+s.Email, store.SettingsAudit{TenantID: s.TenantID, Actor: actor})
 	var ve *settings.ValidationError
 	switch {

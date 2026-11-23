@@ -184,4 +184,6 @@ GRANT UPDATE (offline_threshold_minutes, alert_email_to, alert_telegram_chat_id,
 -- partner row + its tenants under the app.partner_id GUC. No INSERT/UPDATE/DELETE — keys are
 -- minted and revoked only by the privileged CLI (cendoryx-admin), never the HTTP surface.
 GRANT SELECT ON public.partner_key TO cendoryx_app;
+-- Instance backups (migration 0045, pilot plan Task 9): installation-wide backup history.
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.backup_run TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;

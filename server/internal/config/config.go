@@ -129,6 +129,11 @@ type Config struct {
 	// phones telemetry in. Empty URL disables it entirely (default, dev-safe).
 	CentralURL             string
 	CentralRegistrationKey string
+
+	// Backup (Task 9): optional privileged DB URL for pg_dump (defaults to DatabaseURL)
+	// and explicit pg_dump binary path (auto-discovered otherwise).
+	BackupDatabaseURL string
+	PgDumpPath        string
 }
 
 func Load() (Config, error) {
@@ -169,6 +174,11 @@ func Load() (Config, error) {
 		c.SessionTTL = time.Duration(n) * time.Hour
 	}
 	c.DatabaseURL = strings.TrimSpace(getenv("CENDORYX_DATABASE_URL"))
+	c.BackupDatabaseURL = strings.TrimSpace(getenv("CENDORYX_BACKUP_DATABASE_URL"))
+	if c.BackupDatabaseURL == "" {
+		c.BackupDatabaseURL = c.DatabaseURL
+	}
+	c.PgDumpPath = strings.TrimSpace(getenv("CENDORYX_PG_DUMP"))
 	c.DemoReadAPI = getenv("CENDORYX_DEMO_READ_API") == "1"
 	// CENDORYX_TRUST_PROXY is the number of reverse proxies in front of the API: 1 = only the
 	// bundled nginx, 2 = a host TLS proxy plus the bundled nginx. 0/empty = trust none.

@@ -1,5 +1,5 @@
 import {
-  Bell, Building2, ChartColumn, Network, ScanLine, ServerCog, Globe, History, LayoutDashboard, LayoutGrid, Package, Palette, QrCode, ScrollText, Settings, ShieldCheck, Smartphone, Users,
+  Activity, Bell, Building2, ChartColumn, Network, ScanLine, ServerCog, Globe, History, LayoutDashboard, LayoutGrid, Package, Palette, QrCode, ScrollText, Settings, ShieldCheck, Smartphone, Users,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -27,6 +27,7 @@ export const navSections: { key: string; items: NavItem[] }[] = [
     { to: '/audit', key: 'audit', icon: ScrollText, ready: true },
     { to: '/organization', key: 'organization', icon: Building2, ready: true },
     { to: '/settings', key: 'settings', icon: Settings, ready: true },
+    { to: '/health', key: 'health', icon: Activity, ready: true },
     { to: '/releases', key: 'releases', icon: ServerCog, ready: true },
     { to: '/partner', key: 'partner', icon: Network, ready: true },
     { to: '/design', key: 'design', icon: Palette, ready: true },

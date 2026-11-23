@@ -181,6 +181,11 @@ type Options struct {
 	// Nil when the server runs without TLS files (dev http) or the file was unreadable.
 	ServerTLSNotAfter *time.Time
 	DeviceCANotAfter  *time.Time
+	// Backups & Health (pilot plan Task 9).
+	BackupRunner BackupRunner
+	BackupStore  BackupStore
+	HealthReader HealthReader
+	DiskPath     string
 }
 
 // checkAttestationStatus returns true when the chain may proceed. A hit in enforce mode
@@ -331,6 +336,7 @@ func New(opts Options) http.Handler {
 		registerEnrollmentRoutes,
 		registerSettingsRoutes,
 		registerInstanceSettingsRoutes,
+		registerBackupHealthRoutes,
 		registerNetworkRoutes,
 		registerAgentAPKRoutes,
 		registerSetupRoutes,
