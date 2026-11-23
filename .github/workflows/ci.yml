@@ -72,10 +72,13 @@ jobs:
           psql -v ON_ERROR_STOP=1 -q -f dev/app-role.sql
       - name: Prepare the isolated test database (schema, role, fixtures)
         run: bash dev/init-test-db.sh
-      - name: Prepare the Central authority database (T11)
+      - name: Prepare the Central authority database (T11 / Task 12)
         run: |
           psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE central_test"
-          psql -v ON_ERROR_STOP=1 -q -d central_test -f migrations-central/0001_central.sql
+          export LC_ALL=C
+          for f in migrations-central/*.sql; do
+            psql -v ON_ERROR_STOP=1 -q -d central_test -f "$f"
+          done
       - name: gofmt
         run: |
           unformatted=$(gofmt -l .)

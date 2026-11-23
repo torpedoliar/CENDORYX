@@ -1,0 +1,697 @@
+package licenseserver
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/auth"
+)
+
+// MemStore is an in-memory Store for unit and HTTP surface tests.
+type MemStore struct {
+	mu            sync.Mutex
+	authorityKeys map[string]AuthorityKeyRecord
+	operators     map[string]Operator
+	sessions      map[string]OperatorSession
+	throttle      map[string]ThrottleState
+	throttleLast  map[string]time.Time
+	customers     map[string]Customer
+	installations map[string]Installation
+	codes         map[string]ActivationCode
+	licenses      map[string]IssuedLicense
+	audit         []AuditEntry
+	nextAuditID   int64
+}
+
+func NewMemStore() *MemStore {
+	return &MemStore{
+		authorityKeys: make(map[string]AuthorityKeyRecord),
+		operators:     make(map[string]Operator),
+		sessions:      make(map[string]OperatorSession),
+		throttle:      make(map[string]ThrottleState),
+		throttleLast:  make(map[string]time.Time),
+		customers:     make(map[string]Customer),
+		installations: make(map[string]Installation),
+		codes:         make(map[string]ActivationCode),
+		licenses:      make(map[string]IssuedLicense),
+	}
+}
+
+func (m *MemStore) appendAuditLocked(at time.Time, actorType, actorID, actorLabel, action, targetType, targetID string, details map[string]any) {
+	m.nextAuditID++
+	b, _ := json.Marshal(details)
+	m.audit = append(m.audit, AuditEntry{
+		ID:         m.nextAuditID,
+		OccurredAt: at,
+		ActorType:  actorType,
+		ActorID:    actorID,
+		ActorLabel: actorLabel,
+		Action:     action,
+		TargetType: targetType,
+		TargetID:   targetID,
+		Details:    b,
+	})
+}
+
+func (m *MemStore) ListAuthorityKeys(context.Context) ([]AuthorityKeyRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]AuthorityKeyRecord, 0, len(m.authorityKeys))
+	for _, r := range m.authorityKeys {
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].KeyID < out[j].KeyID })
+	return out, nil
+}
+
+func (m *MemStore) CreateAuthorityKey(_ context.Context, rec AuthorityKeyRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, exists := m.authorityKeys[rec.KeyID]; exists {
+		return ErrDuplicate
+	}
+	m.authorityKeys[rec.KeyID] = rec
+	return nil
+}
+
+func (m *MemStore) RotateAuthorityKey(_ context.Context, rec AuthorityKeyRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, k := range m.authorityKeys {
+		k.Active = false
+		m.authorityKeys[id] = k
+	}
+	rec.Active = true
+	m.authorityKeys[rec.KeyID] = rec
+	return nil
+}
+
+func (m *MemStore) GetOperatorByEmail(_ context.Context, email string) (Operator, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	norm := auth.NormalizeEmail(email)
+	for _, op := range m.operators {
+		if op.Email == norm {
+			return op, nil
+		}
+	}
+	return Operator{}, ErrNotFound
+}
+
+func (m *MemStore) GetOperator(_ context.Context, id string) (Operator, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	op, ok := m.operators[id]
+	if !ok {
+		return Operator{}, ErrNotFound
+	}
+	return op, nil
+}
+
+func (m *MemStore) ListOperators(context.Context) ([]Operator, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Operator, 0, len(m.operators))
+	for _, op := range m.operators {
+		out = append(out, op)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Email < out[j].Email })
+	return out, nil
+}
+
+func (m *MemStore) CreateOperator(_ context.Context, in OperatorCreate, now time.Time) (Operator, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	norm := auth.NormalizeEmail(in.Email)
+	for _, op := range m.operators {
+		if op.Email == norm {
+			return Operator{}, ErrDuplicate
+		}
+	}
+	op := Operator{
+		ID:               newUUIDString(),
+		Email:            norm,
+		DisplayName:      strings.TrimSpace(in.DisplayName),
+		Role:             in.Role,
+		PasswordHash:     in.PasswordHash,
+		TOTPSecretSealed: in.TOTPSecretSealed,
+		Active:           true,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	}
+	m.operators[op.ID] = op
+	return op, nil
+}
+
+func (m *MemStore) UpdateOperator(_ context.Context, id string, in OperatorUpdate, now time.Time) (Operator, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	op, ok := m.operators[id]
+	if !ok {
+		return Operator{}, ErrNotFound
+	}
+	if in.DisplayName != nil {
+		op.DisplayName = strings.TrimSpace(*in.DisplayName)
+	}
+	if in.Role != nil {
+		op.Role = *in.Role
+	}
+	if in.Active != nil {
+		op.Active = *in.Active
+	}
+	if in.TOTPSecretSealed != nil {
+		op.TOTPSecretSealed = *in.TOTPSecretSealed
+	}
+	op.UpdatedAt = now
+	m.operators[id] = op
+	if !op.Active {
+		for k, s := range m.sessions {
+			if s.Operator.ID == id {
+				delete(m.sessions, k)
+			}
+		}
+	}
+	return op, nil
+}
+
+func (m *MemStore) CreateSession(_ context.Context, operatorID string, tokenHash []byte, expiresAt, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	op, ok := m.operators[operatorID]
+	if !ok {
+		return ErrNotFound
+	}
+	m.sessions[string(tokenHash)] = OperatorSession{
+		TokenHash: append([]byte(nil), tokenHash...),
+		Operator:  op,
+		ExpiresAt: expiresAt,
+	}
+	return nil
+}
+
+func (m *MemStore) LookupSession(_ context.Context, tokenHash []byte, now time.Time) (OperatorSession, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s, ok := m.sessions[string(tokenHash)]
+	if !ok || !now.Before(s.ExpiresAt) {
+		return OperatorSession{}, ErrNotFound
+	}
+	op, ok := m.operators[s.Operator.ID]
+	if !ok || !op.Active {
+		return OperatorSession{}, ErrNotFound
+	}
+	s.Operator = op
+	return s, nil
+}
+
+func (m *MemStore) RevokeSession(_ context.Context, tokenHash []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.sessions, string(tokenHash))
+	return nil
+}
+
+func (m *MemStore) RevokeOperatorSessions(_ context.Context, operatorID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for k, s := range m.sessions {
+		if s.Operator.ID == operatorID {
+			delete(m.sessions, k)
+		}
+	}
+	return nil
+}
+
+func (m *MemStore) LoginThrottleState(_ context.Context, keyHash []byte) (ThrottleState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.throttle[string(keyHash)], nil
+}
+
+func (m *MemStore) RecordLoginFailure(_ context.Context, keyHash []byte, now time.Time, window time.Duration) (ThrottleState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := string(keyHash)
+	st := m.throttle[k]
+	last := m.throttleLast[k]
+	if last.IsZero() || last.Before(now.Add(-window)) {
+		st.Failures = 1
+	} else {
+		st.Failures++
+	}
+	m.throttleLast[k] = now
+	m.throttle[k] = st
+	return st, nil
+}
+
+func (m *MemStore) LockLogin(_ context.Context, keyHash []byte, until time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	k := string(keyHash)
+	st := m.throttle[k]
+	u := until
+	st.LockedUntil = &u
+	m.throttle[k] = st
+	return nil
+}
+
+func (m *MemStore) ClearLoginFailures(_ context.Context, keyHash []byte) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.throttle, string(keyHash))
+	delete(m.throttleLast, string(keyHash))
+	return nil
+}
+
+func (m *MemStore) ListCustomers(context.Context) ([]Customer, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Customer, 0, len(m.customers))
+	for _, c := range m.customers {
+		count := 0
+		for _, i := range m.installations {
+			if i.CustomerID == c.ID {
+				count++
+			}
+		}
+		c.InstallationCount = count
+		out = append(out, c)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (m *MemStore) GetCustomer(_ context.Context, id string) (Customer, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.customers[id]
+	if !ok {
+		return Customer{}, ErrNotFound
+	}
+	for _, i := range m.installations {
+		if i.CustomerID == c.ID {
+			c.InstallationCount++
+		}
+	}
+	return c, nil
+}
+
+func (m *MemStore) CreateCustomer(_ context.Context, in CustomerInput, actorID, actorLabel string, now time.Time) (Customer, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := Customer{
+		ID:           newUUIDString(),
+		Name:         strings.TrimSpace(in.Name),
+		ContactName:  strings.TrimSpace(in.ContactName),
+		ContactEmail: strings.TrimSpace(in.ContactEmail),
+		Notes:        strings.TrimSpace(in.Notes),
+		Active:       true,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	m.customers[c.ID] = c
+	m.appendAuditLocked(now, "operator", actorID, actorLabel, "customer.create", "customer", c.ID, map[string]any{"name": c.Name})
+	return c, nil
+}
+
+func (m *MemStore) UpdateCustomer(_ context.Context, id string, in CustomerInput, actorID, actorLabel string, now time.Time) (Customer, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.customers[id]
+	if !ok {
+		return Customer{}, ErrNotFound
+	}
+	if strings.TrimSpace(in.Name) != "" {
+		c.Name = strings.TrimSpace(in.Name)
+	}
+	c.ContactName = strings.TrimSpace(in.ContactName)
+	c.ContactEmail = strings.TrimSpace(in.ContactEmail)
+	c.Notes = strings.TrimSpace(in.Notes)
+	if in.Active != nil {
+		c.Active = *in.Active
+	}
+	c.UpdatedAt = now
+	m.customers[id] = c
+	m.appendAuditLocked(now, "operator", actorID, actorLabel, "customer.update", "customer", c.ID, map[string]any{"name": c.Name, "active": c.Active})
+	return c, nil
+}
+
+func (m *MemStore) buildInstallationLocked(inst Installation, now time.Time) Installation {
+	if c, ok := m.customers[inst.CustomerID]; ok {
+		inst.CustomerName = c.Name
+	}
+	var latest *IssuedLicense
+	for _, l := range m.licenses {
+		if l.InstallationID != inst.ID {
+			continue
+		}
+		if latest == nil || l.IssuedAt.After(latest.IssuedAt) || (l.IssuedAt.Equal(latest.IssuedAt) && l.CreatedAt.After(latest.CreatedAt)) {
+			cp := l
+			latest = &cp
+		}
+	}
+	inst.LatestLicense = latest
+	return enrichInstallation(inst, now)
+}
+
+func (m *MemStore) ListInstallations(_ context.Context, now time.Time) ([]Installation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]Installation, 0, len(m.installations))
+	for _, inst := range m.installations {
+		out = append(out, m.buildInstallationLocked(inst, now))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (m *MemStore) GetInstallation(_ context.Context, id string, now time.Time) (Installation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, ok := m.installations[id]
+	if !ok {
+		return Installation{}, ErrNotFound
+	}
+	return m.buildInstallationLocked(inst, now), nil
+}
+
+func (m *MemStore) UpsertOfflineInstallationAndLicense(_ context.Context, customerID string, req OfflineLicenseRequest, lic IssuedLicense, actorID, actorLabel string, now time.Time) (Installation, IssuedLicense, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.customers[customerID]; !ok {
+		return Installation{}, IssuedLicense{}, ErrNotFound
+	}
+	inst, exists := m.installations[req.InstanceID]
+	if !exists {
+		inst = Installation{
+			ID:           req.InstanceID,
+			LicenseState: "valid",
+			CreatedAt:    now,
+		}
+	}
+	inst.CustomerID = customerID
+	if req.Name != "" {
+		inst.Name = req.Name
+	}
+	if req.Platform != "" {
+		inst.Platform = req.Platform
+	}
+	if req.Region != "" {
+		inst.Region = req.Region
+	}
+	if req.ServerVersion != "" {
+		inst.ServerVersion = req.ServerVersion
+	}
+	inst.PublicKey = req.PublicKey
+	inst.KeyFingerprint = strings.ToLower(req.KeyFingerprint)
+	inst.UpdatedAt = now
+	m.installations[inst.ID] = inst
+
+	lic.ID = newUUIDString()
+	lic.InstallationID = inst.ID
+	lic.CreatedAt = now
+	m.licenses[lic.ID] = lic
+	m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.offline_sign", "installation", inst.ID, map[string]any{
+		"license_id": lic.ID, "seats": lic.Seats, "edition": lic.Edition, "term": lic.Term, "key_id": lic.KeyID,
+	})
+	return m.buildInstallationLocked(inst, now), lic, nil
+}
+
+func (m *MemStore) IssueLicense(_ context.Context, lic IssuedLicense, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, ok := m.installations[lic.InstallationID]
+	if !ok {
+		return IssuedLicense{}, ErrNotFound
+	}
+	lic.ID = newUUIDString()
+	lic.CreatedAt = now
+	m.licenses[lic.ID] = lic
+	inst.LicenseState = "valid"
+	inst.UpdatedAt = now
+	m.installations[inst.ID] = inst
+	m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.issue", "installation", inst.ID, map[string]any{
+		"license_id": lic.ID, "seats": lic.Seats, "edition": lic.Edition, "term": lic.Term, "key_id": lic.KeyID,
+	})
+	return lic, nil
+}
+
+func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	lic, ok := m.licenses[licenseID]
+	if !ok {
+		return IssuedLicense{}, ErrNotFound
+	}
+	if lic.RevokedAt != nil {
+		return IssuedLicense{}, ErrAlreadyRevoked
+	}
+	r := strings.TrimSpace(reason)
+	lic.RevokedAt = &now
+	lic.RevokedReason = r
+	lic.RevokedBy = actorID
+	m.licenses[licenseID] = lic
+	if inst, ok := m.installations[lic.InstallationID]; ok {
+		inst.LicenseState = "revoked"
+		inst.UpdatedAt = now
+		m.installations[inst.ID] = inst
+	}
+	m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.revoke", "license", lic.ID, map[string]any{
+		"installation_id": lic.InstallationID, "reason": r,
+	})
+	return lic, nil
+}
+
+func (m *MemStore) ClearDuplicateWarning(_ context.Context, instID, actorID, actorLabel string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, ok := m.installations[instID]
+	if !ok {
+		return ErrNotFound
+	}
+	inst.DuplicateWarning = false
+	inst.DuplicateWarningReason = ""
+	inst.DuplicateWarningAt = nil
+	inst.UpdatedAt = now
+	m.installations[instID] = inst
+	m.appendAuditLocked(now, "operator", actorID, actorLabel, "installation.clear_duplicate_warning", "installation", instID, map[string]any{})
+	return nil
+}
+
+func (m *MemStore) ListActivationCodes(context.Context) ([]ActivationCode, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]ActivationCode, 0, len(m.codes))
+	for _, ac := range m.codes {
+		if c, ok := m.customers[ac.CustomerID]; ok {
+			ac.CustomerName = c.Name
+		}
+		out = append(out, ac)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (m *MemStore) CreateActivationCode(_ context.Context, in ActivationCodeCreate, now time.Time) (ActivationCode, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.customers[in.CustomerID]
+	if !ok {
+		return ActivationCode{}, ErrNotFound
+	}
+	ac := ActivationCode{
+		ID:             newUUIDString(),
+		CustomerID:     in.CustomerID,
+		CustomerName:   c.Name,
+		CodeHash:       in.CodeHash,
+		CodePrefix:     in.CodePrefix,
+		Label:          strings.TrimSpace(in.Label),
+		Seats:          in.Seats,
+		Edition:        in.Edition,
+		Term:           in.Term,
+		DurationMonths: in.DurationMonths,
+		ExpiresAt:      in.ExpiresAt,
+		CreatedBy:      in.CreatedBy,
+		CreatedAt:      now,
+	}
+	m.codes[ac.ID] = ac
+	m.appendAuditLocked(now, "operator", in.CreatedBy, in.ActorLabel, "activation_code.create", "activation_code", ac.ID, map[string]any{
+		"customer_id": ac.CustomerID, "customer_name": c.Name, "seats": ac.Seats, "edition": ac.Edition, "term": ac.Term, "code_prefix": ac.CodePrefix,
+	})
+	return ac, nil
+}
+
+func (m *MemStore) RevokeActivationCode(_ context.Context, id, actorID, actorLabel string, now time.Time) (ActivationCode, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ac, ok := m.codes[id]
+	if !ok {
+		return ActivationCode{}, ErrNotFound
+	}
+	if ac.RevokedAt != nil {
+		return ActivationCode{}, ErrAlreadyRevoked
+	}
+	if ac.UsedAt != nil {
+		return ActivationCode{}, ErrCodeUsed
+	}
+	ac.RevokedAt = &now
+	m.codes[id] = ac
+	m.appendAuditLocked(now, "operator", actorID, actorLabel, "activation_code.revoke", "activation_code", ac.ID, map[string]any{"code_prefix": ac.CodePrefix})
+	return ac, nil
+}
+
+func (m *MemStore) RedeemActivationCode(_ context.Context, codeHash string, payload ActivationPayload, clientIP string, now time.Time, issueFn func(code ActivationCode) (IssuedLicense, error)) (Installation, IssuedLicense, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var target *ActivationCode
+	for id, ac := range m.codes {
+		if ac.CodeHash == codeHash {
+			cp := ac
+			cp.ID = id
+			target = &cp
+			break
+		}
+	}
+	if target == nil {
+		return Installation{}, IssuedLicense{}, ErrNotFound
+	}
+	if target.UsedAt != nil {
+		return Installation{}, IssuedLicense{}, ErrCodeUsed
+	}
+	if target.RevokedAt != nil {
+		return Installation{}, IssuedLicense{}, ErrCodeRevoked
+	}
+	if now.After(target.ExpiresAt) {
+		return Installation{}, IssuedLicense{}, ErrCodeExpired
+	}
+
+	inst, exists := m.installations[payload.InstanceID]
+	if !exists {
+		inst = Installation{
+			ID:        payload.InstanceID,
+			CreatedAt: now,
+		}
+	} else if !strings.EqualFold(inst.KeyFingerprint, payload.KeyFingerprint) {
+		inst.DuplicateWarning = true
+		inst.DuplicateWarningReason = "activation with different public key on existing instance_id"
+		inst.DuplicateWarningAt = &now
+	}
+	inst.CustomerID = target.CustomerID
+	if payload.Name != "" {
+		inst.Name = payload.Name
+	}
+	if payload.Platform != "" {
+		inst.Platform = payload.Platform
+	}
+	if payload.Region != "" {
+		inst.Region = payload.Region
+	}
+	if payload.ServerVersion != "" {
+		inst.ServerVersion = payload.ServerVersion
+	}
+	inst.PublicKey = payload.PublicKey
+	inst.KeyFingerprint = strings.ToLower(payload.KeyFingerprint)
+	inst.LicenseState = "valid"
+	inst.LastIP = clientIP
+	inst.UpdatedAt = now
+
+	lic, err := issueFn(*target)
+	if err != nil {
+		return Installation{}, IssuedLicense{}, err
+	}
+	lic.ID = newUUIDString()
+	lic.InstallationID = inst.ID
+	lic.CreatedAt = now
+
+	m.installations[inst.ID] = inst
+	m.licenses[lic.ID] = lic
+	target.UsedAt = &now
+	target.UsedByInstallationID = inst.ID
+	m.codes[target.ID] = *target
+	m.appendAuditLocked(now, "installation", inst.ID, payload.Name, "installation.activate", "installation", inst.ID, map[string]any{
+		"customer_id": target.CustomerID, "code_prefix": target.CodePrefix, "license_id": lic.ID, "client_ip": clientIP,
+	})
+	return m.buildInstallationLocked(inst, now), lic, nil
+}
+
+func (m *MemStore) RecordCheckIn(_ context.Context, payload CheckInPayload, clientIP string, now time.Time) (Installation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, ok := m.installations[payload.InstanceID]
+	if !ok {
+		return Installation{}, ErrNotFound
+	}
+	if inst.LastIP != "" && clientIP != "" && inst.LastIP != clientIP && inst.LastCheckinAt != nil && now.Sub(*inst.LastCheckinAt) < RapidIPChangeWindow {
+		inst.DuplicateWarning = true
+		inst.DuplicateWarningReason = fmt.Sprintf("check-in IP changed rapidly (%s -> %s)", inst.LastIP, clientIP)
+		inst.DuplicateWarningAt = &now
+		m.appendAuditLocked(now, "installation", inst.ID, inst.ID, "installation.duplicate_identity", "installation", inst.ID, map[string]any{
+			"reason": inst.DuplicateWarningReason, "client_ip": clientIP,
+		})
+	}
+	if payload.ServerVersion != "" {
+		inst.ServerVersion = payload.ServerVersion
+	}
+	if payload.AgentVersion != "" {
+		inst.AgentVersion = payload.AgentVersion
+	}
+	inst.DeviceCount = payload.DeviceCount
+	inst.SeatsUsed = payload.SeatsUsed
+	if payload.LicenseState != "" {
+		inst.LicenseState = payload.LicenseState
+	}
+	t := now
+	inst.LastCheckinAt = &t
+	inst.LastIP = clientIP
+	inst.UpdatedAt = now
+	m.installations[inst.ID] = inst
+	return m.buildInstallationLocked(inst, now), nil
+}
+
+func (m *MemStore) FlagDuplicateIdentity(_ context.Context, instID, reason, clientIP string, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, ok := m.installations[instID]
+	if !ok {
+		return ErrNotFound
+	}
+	inst.DuplicateWarning = true
+	inst.DuplicateWarningReason = reason
+	inst.DuplicateWarningAt = &now
+	inst.UpdatedAt = now
+	m.installations[instID] = inst
+	m.appendAuditLocked(now, "installation", instID, instID, "installation.duplicate_identity", "installation", instID, map[string]any{
+		"reason": reason, "client_ip": clientIP,
+	})
+	return nil
+}
+
+func (m *MemStore) RecordAudit(_ context.Context, entry AuditEntry) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.nextAuditID++
+	entry.ID = m.nextAuditID
+	if len(entry.Details) == 0 {
+		entry.Details = json.RawMessage(`{}`)
+	}
+	m.audit = append(m.audit, entry)
+	return nil
+}
+
+func (m *MemStore) ListAudit(_ context.Context, limit int) ([]AuditEntry, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	out := make([]AuditEntry, 0, min(limit, len(m.audit)))
+	for i := len(m.audit) - 1; i >= 0 && len(out) < limit; i-- {
+		out = append(out, m.audit[i])
+	}
+	return out, nil
+}

@@ -1,0 +1,452 @@
+package licenseserver
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/ids"
+)
+
+const (
+	RoleOwner    = "owner"
+	RoleOperator = "operator"
+	RoleViewer   = "viewer"
+
+	// CheckInSkew bounds signed check-in timestamp drift to limit replay attacks.
+	CheckInSkew = 15 * time.Minute
+	// ExpiringSoonWindow flags licenses expiring within 30 days.
+	ExpiringSoonWindow = 30 * 24 * time.Hour
+	// RapidIPChangeWindow flags sudden IP changes for duplicate identity review.
+	RapidIPChangeWindow = 5 * time.Minute
+)
+
+var (
+	ErrNotFound         = errors.New("not found")
+	ErrDuplicate        = errors.New("already exists")
+	ErrCodeUsed         = errors.New("activation code already used")
+	ErrCodeExpired      = errors.New("activation code expired")
+	ErrCodeRevoked      = errors.New("activation code revoked")
+	ErrAlreadyRevoked   = errors.New("already revoked")
+	ErrInvalidSignature = errors.New("invalid signature")
+)
+
+func ValidRole(role string) bool {
+	return role == RoleOwner || role == RoleOperator || role == RoleViewer
+}
+
+type AuthorityKeyRecord struct {
+	KeyID            string    `json:"key_id"`
+	PublicKey        string    `json:"public_key"`
+	PrivateKeySealed string    `json:"-"`
+	Active           bool      `json:"active"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+type AuthorityKeyInfo struct {
+	KeyID     string    `json:"key_id"`
+	PublicKey string    `json:"public_key"`
+	Active    bool      `json:"active"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type Operator struct {
+	ID               string    `json:"id"`
+	Email            string    `json:"email"`
+	DisplayName      string    `json:"display_name"`
+	Role             string    `json:"role"`
+	PasswordHash     string    `json:"-"`
+	TOTPSecretSealed string    `json:"-"`
+	Active           bool      `json:"active"`
+	CreatedAt        time.Time `json:"created_at"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+type OperatorCreate struct {
+	Email            string
+	DisplayName      string
+	Role             string
+	PasswordHash     string
+	TOTPSecretSealed string
+}
+
+type OperatorUpdate struct {
+	DisplayName      *string
+	Role             *string
+	Active           *bool
+	TOTPSecretSealed *string
+}
+
+type OperatorSession struct {
+	TokenHash []byte
+	Operator  Operator
+	ExpiresAt time.Time
+}
+
+type ThrottleState struct {
+	Failures    int
+	LockedUntil *time.Time
+}
+
+func (s ThrottleState) LockedAt(now time.Time) bool {
+	return s.LockedUntil != nil && now.Before(*s.LockedUntil)
+}
+
+type Customer struct {
+	ID                string    `json:"id"`
+	Name              string    `json:"name"`
+	ContactName       string    `json:"contact_name"`
+	ContactEmail      string    `json:"contact_email"`
+	Notes             string    `json:"notes"`
+	Active            bool      `json:"active"`
+	InstallationCount int       `json:"installation_count"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
+}
+
+type CustomerInput struct {
+	Name         string `json:"name"`
+	ContactName  string `json:"contact_name"`
+	ContactEmail string `json:"contact_email"`
+	Notes        string `json:"notes"`
+	Active       *bool  `json:"active,omitempty"`
+}
+
+type Installation struct {
+	ID                     string         `json:"id"`
+	CustomerID             string         `json:"customer_id"`
+	CustomerName           string         `json:"customer_name,omitempty"`
+	Name                   string         `json:"name"`
+	Platform               string         `json:"platform"`
+	Region                 string         `json:"region"`
+	PublicKey              string         `json:"public_key"`
+	KeyFingerprint         string         `json:"key_fingerprint"`
+	ServerVersion          string         `json:"server_version"`
+	AgentVersion           string         `json:"agent_version"`
+	DeviceCount            int            `json:"device_count"`
+	SeatsUsed              int            `json:"seats_used"`
+	LicenseState           string         `json:"license_state"`
+	LastCheckinAt          *time.Time     `json:"last_checkin_at,omitempty"`
+	LastIP                 string         `json:"last_ip,omitempty"`
+	DuplicateWarning       bool           `json:"duplicate_warning"`
+	DuplicateWarningReason string         `json:"duplicate_warning_reason,omitempty"`
+	DuplicateWarningAt     *time.Time     `json:"duplicate_warning_at,omitempty"`
+	LatestLicense          *IssuedLicense `json:"latest_license,omitempty"`
+	ExpiringSoon           bool           `json:"expiring_soon"`
+	CreatedAt              time.Time      `json:"created_at"`
+	UpdatedAt              time.Time      `json:"updated_at"`
+}
+
+type ActivationCode struct {
+	ID                   string     `json:"id"`
+	CustomerID           string     `json:"customer_id"`
+	CustomerName         string     `json:"customer_name,omitempty"`
+	CodeHash             string     `json:"-"`
+	CodePrefix           string     `json:"code_prefix"`
+	Label                string     `json:"label"`
+	Seats                int        `json:"seats"`
+	Edition              string     `json:"edition"`
+	Term                 string     `json:"term"`
+	DurationMonths       int        `json:"duration_months"`
+	ExpiresAt            time.Time  `json:"expires_at"`
+	UsedAt               *time.Time `json:"used_at,omitempty"`
+	UsedByInstallationID string     `json:"used_by_installation_id,omitempty"`
+	RevokedAt            *time.Time `json:"revoked_at,omitempty"`
+	CreatedBy            string     `json:"created_by,omitempty"`
+	CreatedAt            time.Time  `json:"created_at"`
+}
+
+type ActivationCodeCreate struct {
+	CustomerID     string
+	CodeHash       string
+	CodePrefix     string
+	Label          string
+	Seats          int
+	Edition        string
+	Term           string
+	DurationMonths int
+	ExpiresAt      time.Time
+	CreatedBy      string
+	ActorLabel     string
+}
+
+type IssuedLicense struct {
+	ID               string          `json:"id"`
+	InstallationID   string          `json:"installation_id"`
+	KeyID            string          `json:"key_id"`
+	FormatVersion    int             `json:"format_version"`
+	Seats            int             `json:"seats"`
+	Edition          string          `json:"edition"`
+	Term             string          `json:"term"`
+	IssuedAt         time.Time       `json:"issued_at"`
+	ExpiresAt        *time.Time      `json:"expires_at,omitempty"`
+	MaintenanceUntil *time.Time      `json:"maintenance_until,omitempty"`
+	SignedFile       json.RawMessage `json:"signed_file"`
+	RevokedAt        *time.Time      `json:"revoked_at,omitempty"`
+	RevokedReason    string          `json:"revoked_reason,omitempty"`
+	RevokedBy        string          `json:"revoked_by,omitempty"`
+	IssuedBy         string          `json:"issued_by,omitempty"`
+	CreatedAt        time.Time       `json:"created_at"`
+}
+
+type AuditEntry struct {
+	ID         int64           `json:"id"`
+	OccurredAt time.Time       `json:"occurred_at"`
+	ActorType  string          `json:"actor_type"`
+	ActorID    string          `json:"actor_id"`
+	ActorLabel string          `json:"actor_label"`
+	Action     string          `json:"action"`
+	TargetType string          `json:"target_type"`
+	TargetID   string          `json:"target_id"`
+	Details    json.RawMessage `json:"details"`
+}
+
+// ActivationPayload is the canonical signed body sent by an installation to redeem an activation code.
+type ActivationPayload struct {
+	ActivationCode string `json:"activation_code"`
+	InstanceID     string `json:"instance_id"`
+	PublicKey      string `json:"public_key"`
+	KeyFingerprint string `json:"key_fingerprint"`
+	Name           string `json:"name,omitempty"`
+	Platform       string `json:"platform,omitempty"`
+	Region         string `json:"region,omitempty"`
+	ServerVersion  string `json:"server_version,omitempty"`
+	Timestamp      string `json:"timestamp"`
+}
+
+type ActivationRequest struct {
+	ActivationPayload
+	Signature string `json:"signature"`
+}
+
+// CheckInPayload is the canonical signed body sent periodically by an activated installation.
+type CheckInPayload struct {
+	InstanceID     string `json:"instance_id"`
+	KeyFingerprint string `json:"key_fingerprint"`
+	ServerVersion  string `json:"server_version,omitempty"`
+	AgentVersion   string `json:"agent_version,omitempty"`
+	DeviceCount    int    `json:"device_count"`
+	SeatsUsed      int    `json:"seats_used"`
+	LicenseState   string `json:"license_state,omitempty"`
+	Timestamp      string `json:"timestamp"`
+}
+
+type CheckInRequest struct {
+	CheckInPayload
+	Signature string `json:"signature"`
+}
+
+type ReleaseNotice struct {
+	Version    string     `json:"version"`
+	Channel    string     `json:"channel"`
+	ReleasedAt *time.Time `json:"released_at,omitempty"`
+	Notes      string     `json:"notes,omitempty"`
+}
+
+type CheckInResponse struct {
+	Status        string          `json:"status"`
+	License       json.RawMessage `json:"license,omitempty"`
+	Revoked       bool            `json:"revoked"`
+	RevokedAt     *time.Time      `json:"revoked_at,omitempty"`
+	RevokedReason string          `json:"revoked_reason,omitempty"`
+	LatestRelease *ReleaseNotice  `json:"latest_release,omitempty"`
+	CheckedInAt   time.Time       `json:"checked_in_at"`
+}
+
+// OfflineRequestPayload is the signed request file exported from an air-gapped installation.
+type OfflineRequestPayload struct {
+	InstanceID     string `json:"instance_id"`
+	PublicKey      string `json:"public_key"`
+	KeyFingerprint string `json:"key_fingerprint"`
+	Name           string `json:"name,omitempty"`
+	Platform       string `json:"platform,omitempty"`
+	Region         string `json:"region,omitempty"`
+	ServerVersion  string `json:"server_version,omitempty"`
+	Timestamp      string `json:"timestamp"`
+}
+
+type OfflineLicenseRequest struct {
+	OfflineRequestPayload
+	Signature string `json:"signature"`
+}
+
+func SignActivationRequest(p ActivationPayload, priv ed25519.PrivateKey) (ActivationRequest, error) {
+	p.InstanceID = ids.Normalize(p.InstanceID)
+	p.KeyFingerprint = strings.ToLower(strings.TrimSpace(p.KeyFingerprint))
+	b, err := json.Marshal(p)
+	if err != nil {
+		return ActivationRequest{}, err
+	}
+	sig := ed25519.Sign(priv, b)
+	return ActivationRequest{ActivationPayload: p, Signature: base64.StdEncoding.EncodeToString(sig)}, nil
+}
+
+func VerifyActivationRequest(req ActivationRequest, now time.Time) (ed25519.PublicKey, error) {
+	if strings.TrimSpace(req.ActivationCode) == "" {
+		return nil, errors.New("activation_code is required")
+	}
+	normID := ids.Normalize(req.InstanceID)
+	if !ids.IsUUID(normID) {
+		return nil, errors.New("instance_id must be a canonical UUID")
+	}
+	pub, err := parseEd25519PublicAndFingerprint(req.PublicKey, req.KeyFingerprint)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkTimestamp(req.Timestamp, now, CheckInSkew); err != nil {
+		return nil, err
+	}
+	canonical, err := json.Marshal(req.ActivationPayload)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyEd25519Sig(pub, canonical, req.Signature); err != nil {
+		return nil, err
+	}
+	return pub, nil
+}
+
+func SignCheckIn(p CheckInPayload, priv ed25519.PrivateKey) (CheckInRequest, error) {
+	p.InstanceID = ids.Normalize(p.InstanceID)
+	p.KeyFingerprint = strings.ToLower(strings.TrimSpace(p.KeyFingerprint))
+	b, err := json.Marshal(p)
+	if err != nil {
+		return CheckInRequest{}, err
+	}
+	sig := ed25519.Sign(priv, b)
+	return CheckInRequest{CheckInPayload: p, Signature: base64.StdEncoding.EncodeToString(sig)}, nil
+}
+
+func VerifyCheckIn(req CheckInRequest, pubB64 string, now time.Time) error {
+	if !ids.IsUUID(ids.Normalize(req.InstanceID)) {
+		return errors.New("instance_id must be a canonical UUID")
+	}
+	if err := checkTimestamp(req.Timestamp, now, CheckInSkew); err != nil {
+		return err
+	}
+	rawPub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pubB64))
+	if err != nil || len(rawPub) != ed25519.PublicKeySize {
+		return errors.New("stored installation public key is invalid")
+	}
+	canonical, err := json.Marshal(req.CheckInPayload)
+	if err != nil {
+		return err
+	}
+	return verifyEd25519Sig(ed25519.PublicKey(rawPub), canonical, req.Signature)
+}
+
+func SignOfflineRequest(p OfflineRequestPayload, priv ed25519.PrivateKey) (OfflineLicenseRequest, error) {
+	p.InstanceID = ids.Normalize(p.InstanceID)
+	p.KeyFingerprint = strings.ToLower(strings.TrimSpace(p.KeyFingerprint))
+	b, err := json.Marshal(p)
+	if err != nil {
+		return OfflineLicenseRequest{}, err
+	}
+	sig := ed25519.Sign(priv, b)
+	return OfflineLicenseRequest{OfflineRequestPayload: p, Signature: base64.StdEncoding.EncodeToString(sig)}, nil
+}
+
+func VerifyOfflineRequest(req OfflineLicenseRequest) (ed25519.PublicKey, error) {
+	if !ids.IsUUID(ids.Normalize(req.InstanceID)) {
+		return nil, errors.New("instance_id must be a canonical UUID")
+	}
+	pub, err := parseEd25519PublicAndFingerprint(req.PublicKey, req.KeyFingerprint)
+	if err != nil {
+		return nil, err
+	}
+	canonical, err := json.Marshal(req.OfflineRequestPayload)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyEd25519Sig(pub, canonical, req.Signature); err != nil {
+		return nil, err
+	}
+	return pub, nil
+}
+
+func parseEd25519PublicAndFingerprint(pubB64, fp string) (ed25519.PublicKey, error) {
+	rawPub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pubB64))
+	if err != nil || len(rawPub) != ed25519.PublicKeySize {
+		return nil, errors.New("public_key must be base64 ed25519 (32 bytes)")
+	}
+	sum := sha256.Sum256(rawPub)
+	wantFP := hex.EncodeToString(sum[:])
+	if !strings.EqualFold(strings.TrimSpace(fp), wantFP) {
+		return nil, errors.New("key_fingerprint does not match public_key")
+	}
+	return ed25519.PublicKey(rawPub), nil
+}
+
+func verifyEd25519Sig(pub ed25519.PublicKey, msg []byte, sigB64 string) error {
+	sig, err := base64.StdEncoding.DecodeString(strings.TrimSpace(sigB64))
+	if err != nil || len(sig) != ed25519.SignatureSize {
+		return ErrInvalidSignature
+	}
+	if !ed25519.Verify(pub, msg, sig) {
+		return ErrInvalidSignature
+	}
+	return nil
+}
+
+func checkTimestamp(raw string, now time.Time, skew time.Duration) error {
+	ts, err := time.Parse(time.RFC3339, strings.TrimSpace(raw))
+	if err != nil {
+		return fmt.Errorf("%w: invalid timestamp", ErrInvalidSignature)
+	}
+	diff := now.Sub(ts)
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff > skew {
+		return fmt.Errorf("%w: timestamp outside allowed skew", ErrInvalidSignature)
+	}
+	return nil
+}
+
+func enrichInstallation(inst Installation, now time.Time) Installation {
+	inst.ExpiringSoon = false
+	if inst.LatestLicense != nil && inst.LatestLicense.RevokedAt == nil && inst.LatestLicense.ExpiresAt != nil {
+		if !inst.LatestLicense.ExpiresAt.After(now.Add(ExpiringSoonWindow)) {
+			inst.ExpiringSoon = true
+		}
+	}
+	return inst
+}
+
+func sha256HexString(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func newUUIDString() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+const codeAlphabet = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+
+func generateActivationCode() (string, error) {
+	var buf [15]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
+	}
+	chars := make([]byte, 15)
+	for i, b := range buf {
+		chars[i] = codeAlphabet[int(b)%len(codeAlphabet)]
+	}
+	return fmt.Sprintf("CDX-%s-%s-%s", string(chars[0:5]), string(chars[5:10]), string(chars[10:15])), nil
+}
+
+func normalizeActivationCode(code string) string {
+	return strings.ToUpper(strings.TrimSpace(code))
+}

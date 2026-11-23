@@ -1,0 +1,1006 @@
+package licenseserver
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/buildinfo"
+	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/license"
+	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
+	"github.com/cendoryx/cendoryx/server/internal/secretbox"
+)
+
+const SessionCookie = "cendoryx_license_session"
+
+type Options struct {
+	Store          Store
+	Authority      *Authority
+	Box            *secretbox.Box
+	AllowedOrigins []string
+	TrustProxy     bool
+	TrustProxyHops int
+	CookieSecure   bool
+	SessionTTL     time.Duration
+	LoginPolicy    auth.LoginPolicy
+	LoginLimiter   *ratelimit.Limiter
+	Now            func() time.Time
+	CheckReady     func(context.Context) error
+}
+
+func (o Options) now() time.Time {
+	if o.Now != nil {
+		return o.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (o Options) sessionTTL() time.Duration {
+	if o.SessionTTL > 0 {
+		return o.SessionTTL
+	}
+	return 8 * time.Hour
+}
+
+func (o Options) loginPolicy() auth.LoginPolicy {
+	if o.LoginPolicy.Valid() {
+		return o.LoginPolicy
+	}
+	return auth.DefaultLoginPolicy
+}
+
+func NewHandler(opts Options) http.Handler {
+	if opts.LoginLimiter == nil {
+		opts.LoginLimiter = ratelimit.New(15, 30)
+	}
+	mux := http.NewServeMux()
+
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if opts.CheckReady != nil {
+			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+			defer cancel()
+			if err := opts.CheckReady(ctx); err != nil {
+				writeError(w, http.StatusServiceUnavailable, "not_ready", "database unavailable")
+				return
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	})
+	mux.HandleFunc("GET /v1/version", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, buildinfo.Current())
+	})
+
+	// Auth routes (2FA mandatory)
+	mux.Handle("POST /v1/auth/login", requireWriteOrigin(opts, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handleLogin(w, r, opts)
+	})))
+	mux.Handle("POST /v1/auth/logout", requireWriteOrigin(opts, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		handleLogout(w, r, opts)
+	})))
+	mux.Handle("GET /v1/auth/me", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, op Operator) {
+		writeJSON(w, http.StatusOK, map[string]any{"operator": op})
+	}))
+
+	// Operator management (owner only)
+	mux.Handle("GET /v1/operators", requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		ops, err := opts.Store.ListOperators(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to list operators")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"operators": ops})
+	}))
+	mux.Handle("POST /v1/operators", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		var req struct {
+			Email       string `json:"email"`
+			DisplayName string `json:"display_name"`
+			Role        string `json:"role"`
+			Password    string `json:"password"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		email := auth.NormalizeEmail(req.Email)
+		if !strings.Contains(email, "@") || len(email) > 254 || strings.TrimSpace(req.DisplayName) == "" {
+			writeError(w, http.StatusBadRequest, "invalid_request", "valid email and display_name are required")
+			return
+		}
+		if !ValidRole(req.Role) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "role must be owner, operator, or viewer")
+			return
+		}
+		passHash, err := auth.HashPassword(req.Password)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		totpSecret, err := auth.NewTOTPSecret()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to generate 2FA secret")
+			return
+		}
+		sealed, err := opts.Box.Seal([]byte(totpSecret), operatorTOTPLabel(email))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to seal 2FA secret")
+			return
+		}
+		now := opts.now()
+		op, err := opts.Store.CreateOperator(r.Context(), OperatorCreate{
+			Email:            email,
+			DisplayName:      req.DisplayName,
+			Role:             req.Role,
+			PasswordHash:     passHash,
+			TOTPSecretSealed: sealed,
+		}, now)
+		if errors.Is(err, ErrDuplicate) {
+			writeError(w, http.StatusConflict, "duplicate", "operator email already exists")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to create operator")
+			return
+		}
+		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+			Action: "operator.create", TargetType: "operator", TargetID: op.ID,
+			Details: mustAuditJSON(map[string]any{"email": op.Email, "role": op.Role}),
+		})
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"operator":    op,
+			"totp_secret": totpSecret,
+			"otpauth_uri": fmt.Sprintf("otpauth://totp/Cendoryx%%20License%%20Server:%s?secret=%s&issuer=Cendoryx+License+Server", url.QueryEscape(op.Email), totpSecret),
+		})
+	})))
+	mux.Handle("PATCH /v1/operators/{id}", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid operator id")
+			return
+		}
+		var req struct {
+			DisplayName *string `json:"display_name"`
+			Role        *string `json:"role"`
+			Active      *bool   `json:"active"`
+			Reset2FA    bool    `json:"reset_2fa"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		if req.Role != nil && !ValidRole(*req.Role) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid role")
+			return
+		}
+		if id == actor.ID && req.Active != nil && !*req.Active {
+			writeError(w, http.StatusConflict, "invalid_operation", "cannot deactivate your own operator account")
+			return
+		}
+		existing, err := opts.Store.GetOperator(r.Context(), id)
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "operator not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to load operator")
+			return
+		}
+		var newSecret string
+		upd := OperatorUpdate{DisplayName: req.DisplayName, Role: req.Role, Active: req.Active}
+		if req.Reset2FA {
+			sec, err := auth.NewTOTPSecret()
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "error", "failed to rotate 2FA secret")
+				return
+			}
+			sealed, err := opts.Box.Seal([]byte(sec), operatorTOTPLabel(existing.Email))
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "error", "failed to seal 2FA secret")
+				return
+			}
+			newSecret = sec
+			upd.TOTPSecretSealed = &sealed
+		}
+		now := opts.now()
+		op, err := opts.Store.UpdateOperator(r.Context(), id, upd, now)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to update operator")
+			return
+		}
+		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+			Action: "operator.update", TargetType: "operator", TargetID: op.ID,
+			Details: mustAuditJSON(map[string]any{"role": op.Role, "active": op.Active, "reset_2fa": req.Reset2FA}),
+		})
+		resp := map[string]any{"operator": op}
+		if newSecret != "" {
+			resp["totp_secret"] = newSecret
+			resp["otpauth_uri"] = fmt.Sprintf("otpauth://totp/Cendoryx%%20License%%20Server:%s?secret=%s&issuer=Cendoryx+License+Server", url.QueryEscape(op.Email), newSecret)
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})))
+
+	// Customers
+	mux.Handle("GET /v1/customers", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		list, err := opts.Store.ListCustomers(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to list customers")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"customers": list})
+	}))
+	mux.Handle("POST /v1/customers", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		var req CustomerInput
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		if strings.TrimSpace(req.Name) == "" || len(req.Name) > 200 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "customer name is required (<= 200 chars)")
+			return
+		}
+		c, err := opts.Store.CreateCustomer(r.Context(), req, actor.ID, actor.Email, opts.now())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to create customer")
+			return
+		}
+		writeJSON(w, http.StatusCreated, c)
+	})))
+	mux.Handle("PATCH /v1/customers/{id}", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid customer id")
+			return
+		}
+		var req CustomerInput
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		c, err := opts.Store.UpdateCustomer(r.Context(), id, req, actor.ID, actor.Email, opts.now())
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "customer not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to update customer")
+			return
+		}
+		writeJSON(w, http.StatusOK, c)
+	})))
+
+	// Activation codes (operator/owner)
+	mux.Handle("GET /v1/activation-codes", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		list, err := opts.Store.ListActivationCodes(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to list activation codes")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"activation_codes": list})
+	}))
+	mux.Handle("POST /v1/activation-codes", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		var req struct {
+			CustomerID     string `json:"customer_id"`
+			Label          string `json:"label"`
+			Seats          int    `json:"seats"`
+			Edition        string `json:"edition"`
+			Term           string `json:"term"`
+			DurationMonths int    `json:"duration_months"`
+			ValidHours     int    `json:"valid_hours"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		custID := ids.Normalize(req.CustomerID)
+		if !ids.IsUUID(custID) || req.Seats < 1 || req.Seats > 1_000_000 || !license.Editions[req.Edition] || !license.Terms[req.Term] {
+			writeError(w, http.StatusBadRequest, "invalid_request", "valid customer_id, seats (1..1000000), edition, and term are required")
+			return
+		}
+		months := req.DurationMonths
+		if months <= 0 {
+			if req.Term == "monthly" {
+				months = 1
+			} else {
+				months = 12
+			}
+		}
+		if months > 120 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "duration_months must be <= 120")
+			return
+		}
+		validHours := req.ValidHours
+		if validHours <= 0 {
+			validHours = 72
+		}
+		if validHours > 24*365 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "valid_hours must be <= 8760")
+			return
+		}
+		rawCode, err := generateActivationCode()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to generate code")
+			return
+		}
+		now := opts.now()
+		ac, err := opts.Store.CreateActivationCode(r.Context(), ActivationCodeCreate{
+			CustomerID:     custID,
+			CodeHash:       sha256HexString(normalizeActivationCode(rawCode)),
+			CodePrefix:     rawCode[:9],
+			Label:          req.Label,
+			Seats:          req.Seats,
+			Edition:        req.Edition,
+			Term:           req.Term,
+			DurationMonths: months,
+			ExpiresAt:      now.Add(time.Duration(validHours) * time.Hour),
+			CreatedBy:      actor.ID,
+			ActorLabel:     actor.Email,
+		}, now)
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "customer not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to create activation code")
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"code":            rawCode,
+			"activation_code": ac,
+		})
+	})))
+	mux.Handle("POST /v1/activation-codes/{id}/revoke", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid activation code id")
+			return
+		}
+		ac, err := opts.Store.RevokeActivationCode(r.Context(), id, actor.ID, actor.Email, opts.now())
+		switch {
+		case errors.Is(err, ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "activation code not found")
+		case errors.Is(err, ErrCodeUsed):
+			writeError(w, http.StatusConflict, "code_used", "activation code already redeemed")
+		case errors.Is(err, ErrAlreadyRevoked):
+			writeError(w, http.StatusConflict, "already_revoked", "activation code already revoked")
+		case err != nil:
+			writeError(w, http.StatusInternalServerError, "error", "failed to revoke activation code")
+		default:
+			writeJSON(w, http.StatusOK, ac)
+		}
+	})))
+
+	// Installations & license issuance/revocation
+	mux.Handle("GET /v1/installations", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		list, err := opts.Store.ListInstallations(r.Context(), opts.now())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to list installations")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"installations": list})
+	}))
+	mux.Handle("GET /v1/installations/{id}", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid installation id")
+			return
+		}
+		inst, err := opts.Store.GetInstallation(r.Context(), id, opts.now())
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "installation not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to load installation")
+			return
+		}
+		writeJSON(w, http.StatusOK, inst)
+	}))
+	mux.Handle("POST /v1/installations/{id}/clear-warning", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid installation id")
+			return
+		}
+		err := opts.Store.ClearDuplicateWarning(r.Context(), id, actor.ID, actor.Email, opts.now())
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "installation not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to clear warning")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})))
+	mux.Handle("POST /v1/installations/{id}/licenses", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid installation id")
+			return
+		}
+		var req struct {
+			Seats             int    `json:"seats"`
+			Edition           string `json:"edition"`
+			Term              string `json:"term"`
+			Months            int    `json:"months"`
+			MaintenanceMonths int    `json:"maintenance_months"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		now := opts.now()
+		inst, err := opts.Store.GetInstallation(r.Context(), id, now)
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "installation not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to load installation")
+			return
+		}
+		lf, raw, keyID, err := opts.Authority.SignLicenseV2(inst.ID, inst.KeyFingerprint, req.Seats, req.Edition, req.Term, req.Months, req.MaintenanceMonths, now)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		lic, err := opts.Store.IssueLicense(r.Context(), IssuedLicense{
+			InstallationID:   inst.ID,
+			KeyID:            keyID,
+			FormatVersion:    2,
+			Seats:            lf.License.Seats,
+			Edition:          lf.License.Edition,
+			Term:             lf.License.Term,
+			IssuedAt:         lf.License.IssuedAt,
+			ExpiresAt:        lf.License.ExpiresAt,
+			MaintenanceUntil: lf.License.MaintenanceUntil,
+			SignedFile:       raw,
+			IssuedBy:         actor.ID,
+		}, actor.ID, actor.Email, now)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to store issued license")
+			return
+		}
+		writeJSON(w, http.StatusCreated, lic)
+	})))
+	mux.Handle("POST /v1/licenses/{id}/revoke", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid license id")
+			return
+		}
+		var req struct {
+			Reason string `json:"reason"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		if strings.TrimSpace(req.Reason) == "" {
+			writeError(w, http.StatusBadRequest, "invalid_request", "revocation reason is required")
+			return
+		}
+		lic, err := opts.Store.RevokeLicense(r.Context(), id, req.Reason, actor.ID, actor.Email, opts.now())
+		switch {
+		case errors.Is(err, ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "license not found")
+		case errors.Is(err, ErrAlreadyRevoked):
+			writeError(w, http.StatusConflict, "already_revoked", "license already revoked")
+		case err != nil:
+			writeError(w, http.StatusInternalServerError, "error", "failed to revoke license")
+		default:
+			writeJSON(w, http.StatusOK, lic)
+		}
+	})))
+
+	// Offline request signing
+	mux.Handle("POST /v1/offline/sign", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		var req struct {
+			CustomerID        string                `json:"customer_id"`
+			Seats             int                   `json:"seats"`
+			Edition           string                `json:"edition"`
+			Term              string                `json:"term"`
+			Months            int                   `json:"months"`
+			MaintenanceMonths int                   `json:"maintenance_months"`
+			Request           OfflineLicenseRequest `json:"request"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		custID := ids.Normalize(req.CustomerID)
+		if !ids.IsUUID(custID) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "valid customer_id is required")
+			return
+		}
+		req.Request.InstanceID = ids.Normalize(req.Request.InstanceID)
+		req.Request.KeyFingerprint = strings.ToLower(strings.TrimSpace(req.Request.KeyFingerprint))
+		if _, err := VerifyOfflineRequest(req.Request); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "offline request signature verification failed: "+err.Error())
+			return
+		}
+		now := opts.now()
+		lf, raw, keyID, err := opts.Authority.SignLicenseV2(req.Request.InstanceID, req.Request.KeyFingerprint, req.Seats, req.Edition, req.Term, req.Months, req.MaintenanceMonths, now)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		inst, lic, err := opts.Store.UpsertOfflineInstallationAndLicense(r.Context(), custID, req.Request, IssuedLicense{
+			InstallationID:   req.Request.InstanceID,
+			KeyID:            keyID,
+			FormatVersion:    2,
+			Seats:            lf.License.Seats,
+			Edition:          lf.License.Edition,
+			Term:             lf.License.Term,
+			IssuedAt:         lf.License.IssuedAt,
+			ExpiresAt:        lf.License.ExpiresAt,
+			MaintenanceUntil: lf.License.MaintenanceUntil,
+			SignedFile:       raw,
+			IssuedBy:         actor.ID,
+		}, actor.ID, actor.Email, now)
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "customer not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to persist offline signed license")
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"installation":   inst,
+			"issued_license": lic,
+			"license":        json.RawMessage(raw),
+		})
+	})))
+
+	// Authority keys & Audit
+	mux.Handle("GET /v1/authority-keys", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		keys := opts.Authority.PublicKeys()
+		writeJSON(w, http.StatusOK, map[string]any{"keys": keys, "active_key_id": opts.Authority.ActiveKeyID()})
+	}))
+	mux.Handle("POST /v1/authority-keys/rotate", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		now := opts.now()
+		rec, err := opts.Authority.RotateKey(r.Context(), now)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to rotate authority key")
+			return
+		}
+		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+			Action: "authority_key.rotate", TargetType: "authority_key", TargetID: rec.KeyID,
+			Details: mustAuditJSON(map[string]any{"key_id": rec.KeyID, "public_key": rec.PublicKey}),
+		})
+		writeJSON(w, http.StatusCreated, AuthorityKeyInfo{
+			KeyID: rec.KeyID, PublicKey: rec.PublicKey, Active: rec.Active, CreatedAt: rec.CreatedAt,
+		})
+	})))
+	mux.Handle("GET /v1/audit", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		entries, err := opts.Store.ListAudit(r.Context(), 200)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to load audit log")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
+	}))
+
+	// Installation-facing endpoints (signed with installation Ed25519 key; no operator session)
+	mux.HandleFunc("POST /v1/installations/activate", func(w http.ResponseWriter, r *http.Request) {
+		handleInstallationActivate(w, r, opts)
+	})
+	mux.HandleFunc("POST /v1/installations/checkin", func(w http.ResponseWriter, r *http.Request) {
+		handleInstallationCheckIn(w, r, opts)
+	})
+
+	// Embedded License Server UI
+	mux.Handle("/", embeddedUIHandler())
+
+	return mux
+}
+
+func handleLogin(w http.ResponseWriter, r *http.Request, opts Options) {
+	now := opts.now()
+	client := clientIP(r, opts)
+	if opts.LoginLimiter != nil {
+		if ok, retry := opts.LoginLimiter.Take(client); !ok {
+			writeTooManyRequests(w, retry)
+			return
+		}
+	}
+	var req struct {
+		Email    string `json:"email"`
+		Password string `json:"password"`
+		TOTPCode string `json:"totp_code"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "JSON body with email, password, and totp_code is required")
+		return
+	}
+	email := auth.NormalizeEmail(req.Email)
+	key := auth.EmailKey(email)
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	st, err := opts.Store.LoginThrottleState(ctx, key)
+	if err != nil {
+		if opts.LoginLimiter != nil {
+			opts.LoginLimiter.Refund(client)
+		}
+		writeError(w, http.StatusInternalServerError, "error", "sign-in unavailable")
+		return
+	}
+	if st.LockedAt(now) {
+		writeTooManyRequests(w, st.LockedUntil.Sub(now))
+		return
+	}
+
+	op, findErr := opts.Store.GetOperatorByEmail(ctx, email)
+	stored := auth.DecoyHash
+	if findErr == nil {
+		stored = op.PasswordHash
+	}
+	passOK, verr := auth.VerifyPassword(stored, req.Password)
+	if verr != nil && !errors.Is(verr, auth.ErrInvalidHash) {
+		if opts.LoginLimiter != nil {
+			opts.LoginLimiter.Refund(client)
+		}
+		writeError(w, http.StatusInternalServerError, "error", "password verification error")
+		return
+	}
+	reject := func() {
+		fstate, rerr := opts.Store.RecordLoginFailure(ctx, key, now, opts.loginPolicy().Window)
+		if rerr == nil {
+			if lockFor := opts.loginPolicy().Lockout(fstate.Failures); lockFor > 0 {
+				_ = opts.Store.LockLogin(ctx, key, now.Add(lockFor))
+			}
+		}
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "invalid credentials or authenticator code")
+	}
+
+	if findErr != nil || !passOK || !op.Active {
+		reject()
+		return
+	}
+	if strings.TrimSpace(req.TOTPCode) == "" {
+		reject()
+		return
+	}
+	totpRaw, err := opts.Box.Open(op.TOTPSecretSealed, operatorTOTPLabel(op.Email))
+	if err != nil {
+		slog.Error("failed to decrypt operator 2FA secret", "operator_id", op.ID, "error", err)
+		writeError(w, http.StatusInternalServerError, "error", "two-factor verification failed")
+		return
+	}
+	if err := auth.VerifyTOTP(string(totpRaw), req.TOTPCode, now); err != nil {
+		reject()
+		return
+	}
+
+	token, hash, err := auth.NewSessionToken()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "error", "session creation failed")
+		return
+	}
+	expires := now.Add(opts.sessionTTL())
+	if err := opts.Store.CreateSession(ctx, op.ID, hash, expires, now); err != nil {
+		writeError(w, http.StatusInternalServerError, "error", "session creation failed")
+		return
+	}
+	_ = opts.Store.ClearLoginFailures(ctx, key)
+	if opts.LoginLimiter != nil {
+		opts.LoginLimiter.Clear(client)
+	}
+	_ = opts.Store.RecordAudit(ctx, AuditEntry{
+		OccurredAt: now, ActorType: "operator", ActorID: op.ID, ActorLabel: op.Email,
+		Action: "operator.login", TargetType: "operator", TargetID: op.ID,
+		Details: mustAuditJSON(map[string]any{"client_ip": client}),
+	})
+	http.SetCookie(w, &http.Cookie{
+		Name: SessionCookie, Value: token, Path: "/",
+		HttpOnly: true, SameSite: http.SameSiteStrictMode,
+		Secure: isSecureCookie(r, opts), Expires: expires, MaxAge: int(opts.sessionTTL().Seconds()),
+	})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"operator":   op,
+		"expires_at": expires.UTC().Format(time.RFC3339),
+	})
+}
+
+func handleLogout(w http.ResponseWriter, r *http.Request, opts Options) {
+	if c, err := r.Cookie(SessionCookie); err == nil && c.Value != "" {
+		_ = opts.Store.RevokeSession(r.Context(), auth.HashToken(c.Value))
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: SessionCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: isSecureCookie(r, opts),
+	})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func handleInstallationActivate(w http.ResponseWriter, r *http.Request, opts Options) {
+	var req ActivationRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	req.InstanceID = ids.Normalize(req.InstanceID)
+	req.KeyFingerprint = strings.ToLower(strings.TrimSpace(req.KeyFingerprint))
+	now := opts.now()
+	if _, err := VerifyActivationRequest(req, now); err != nil {
+		if errors.Is(err, ErrInvalidSignature) {
+			writeError(w, http.StatusUnauthorized, "invalid_signature", err.Error())
+		} else {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		}
+		return
+	}
+	codeHash := sha256HexString(normalizeActivationCode(req.ActivationCode))
+	ip := clientIP(r, opts)
+	inst, lic, err := opts.Store.RedeemActivationCode(r.Context(), codeHash, req.ActivationPayload, ip, now, func(ac ActivationCode) (IssuedLicense, error) {
+		maintMonths := 0
+		if ac.Term == "perpetual" {
+			maintMonths = ac.DurationMonths
+		}
+		lf, raw, keyID, err := opts.Authority.SignLicenseV2(req.InstanceID, req.KeyFingerprint, ac.Seats, ac.Edition, ac.Term, ac.DurationMonths, maintMonths, now)
+		if err != nil {
+			return IssuedLicense{}, err
+		}
+		return IssuedLicense{
+			InstallationID:   req.InstanceID,
+			KeyID:            keyID,
+			FormatVersion:    2,
+			Seats:            lf.License.Seats,
+			Edition:          lf.License.Edition,
+			Term:             lf.License.Term,
+			IssuedAt:         lf.License.IssuedAt,
+			ExpiresAt:        lf.License.ExpiresAt,
+			MaintenanceUntil: lf.License.MaintenanceUntil,
+			SignedFile:       raw,
+		}, nil
+	})
+	switch {
+	case errors.Is(err, ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "unknown activation code")
+	case errors.Is(err, ErrCodeUsed):
+		writeError(w, http.StatusConflict, "code_used", "activation code has already been redeemed")
+	case errors.Is(err, ErrCodeExpired):
+		writeError(w, http.StatusGone, "code_expired", "activation code has expired")
+	case errors.Is(err, ErrCodeRevoked):
+		writeError(w, http.StatusGone, "code_revoked", "activation code has been revoked")
+	case err != nil:
+		slog.Error("redeem activation code failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "error", "activation failed")
+	default:
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"installation":   inst,
+			"issued_license": lic,
+			"license":        lic.SignedFile,
+		})
+	}
+}
+
+func handleInstallationCheckIn(w http.ResponseWriter, r *http.Request, opts Options) {
+	var req CheckInRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	req.InstanceID = ids.Normalize(req.InstanceID)
+	req.KeyFingerprint = strings.ToLower(strings.TrimSpace(req.KeyFingerprint))
+	if !ids.IsUUID(req.InstanceID) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "instance_id must be a canonical UUID")
+		return
+	}
+	if req.DeviceCount < 0 || req.SeatsUsed < 0 {
+		writeError(w, http.StatusBadRequest, "invalid_request", "device_count and seats_used must be >= 0")
+		return
+	}
+
+	now := opts.now()
+	ip := clientIP(r, opts)
+	inst, err := opts.Store.GetInstallation(r.Context(), req.InstanceID, now)
+	if errors.Is(err, ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "unknown installation")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "error", "installation lookup failed")
+		return
+	}
+
+	if !strings.EqualFold(req.KeyFingerprint, inst.KeyFingerprint) {
+		_ = opts.Store.FlagDuplicateIdentity(r.Context(), inst.ID, "check-in key fingerprint mismatch ("+truncateStr(req.KeyFingerprint, 12)+")", ip, now)
+		writeError(w, http.StatusUnauthorized, "invalid_signature", "installation public key fingerprint does not match registered identity")
+		return
+	}
+	if err := VerifyCheckIn(req, inst.PublicKey, now); err != nil {
+		writeError(w, http.StatusUnauthorized, "invalid_signature", err.Error())
+		return
+	}
+
+	updated, err := opts.Store.RecordCheckIn(r.Context(), req.CheckInPayload, ip, now)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "error", "check-in persistence failed")
+		return
+	}
+
+	resp := CheckInResponse{
+		Status:      "ok",
+		CheckedInAt: now,
+	}
+	if updated.LatestLicense != nil {
+		if updated.LatestLicense.RevokedAt != nil {
+			resp.Revoked = true
+			resp.RevokedAt = updated.LatestLicense.RevokedAt
+			resp.RevokedReason = updated.LatestLicense.RevokedReason
+		} else {
+			resp.License = updated.LatestLicense.SignedFile
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func requireRole(opts Options, minRole string, next func(http.ResponseWriter, *http.Request, Operator)) http.Handler {
+	rank := func(role string) int {
+		switch role {
+		case RoleOwner:
+			return 3
+		case RoleOperator:
+			return 2
+		case RoleViewer:
+			return 1
+		default:
+			return 0
+		}
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := r.Cookie(SessionCookie)
+		if err != nil || c.Value == "" {
+			writeError(w, http.StatusUnauthorized, "unauthenticated", "sign-in required")
+			return
+		}
+		sess, err := opts.Store.LookupSession(r.Context(), auth.HashToken(c.Value), opts.now())
+		if err != nil {
+			writeError(w, http.StatusUnauthorized, "unauthenticated", "session invalid or expired")
+			return
+		}
+		if rank(sess.Operator.Role) < rank(minRole) {
+			writeError(w, http.StatusForbidden, "forbidden", "insufficient operator role")
+			return
+		}
+		next(w, r, sess.Operator)
+	})
+}
+
+func requireWriteOrigin(opts Options, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := r.Header.Get("Origin")
+		if origin != "" && !sameOrigin(origin, r.Host, r.TLS != nil) && !containsOrigin(opts.AllowedOrigins, origin) {
+			writeError(w, http.StatusForbidden, "forbidden", "cross-origin state change is not allowed")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func sameOrigin(origin, requestHost string, requestTLS bool) bool {
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	if requestTLS && u.Scheme != "https" {
+		return false
+	}
+	oh := strings.ToLower(u.Host)
+	rh := strings.ToLower(requestHost)
+	if oh == rh {
+		return true
+	}
+	if u.Port() == "" {
+		return oh == strings.TrimSuffix(rh, ":80") || oh == strings.TrimSuffix(rh, ":443")
+	}
+	return false
+}
+
+func containsOrigin(list []string, origin string) bool {
+	norm := strings.TrimRight(origin, "/")
+	for _, o := range list {
+		if o == norm {
+			return true
+		}
+	}
+	return false
+}
+
+func clientIP(r *http.Request, opts Options) string {
+	if r.TLS == nil && opts.TrustProxy && opts.TrustProxyHops > 0 {
+		var entries []string
+		for _, h := range r.Header.Values("X-Forwarded-For") {
+			entries = append(entries, strings.Split(h, ",")...)
+		}
+		idx := len(entries) - opts.TrustProxyHops
+		if idx >= 0 && idx < len(entries) {
+			if ip := net.ParseIP(strings.TrimSpace(entries[idx])); ip != nil {
+				return ip.String()
+			}
+		}
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.String()
+	}
+	return host
+}
+
+func isSecureCookie(r *http.Request, opts Options) bool {
+	return opts.CookieSecure || r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+}
+
+func operatorTOTPLabel(email string) string {
+	return "operator_totp:" + auth.NormalizeEmail(email)
+}
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return fmt.Errorf("malformed JSON body: %v", err)
+	}
+	return nil
+}
+
+func writeJSON(w http.ResponseWriter, code int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func writeError(w http.ResponseWriter, code int, status, reason string) {
+	writeJSON(w, code, map[string]string{"status": status, "reason": reason})
+}
+
+func writeTooManyRequests(w http.ResponseWriter, retry time.Duration) {
+	secs := int(math.Ceil(retry.Seconds()))
+	if secs < 1 {
+		secs = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	writeJSON(w, http.StatusTooManyRequests, map[string]any{
+		"status":              "too_many_requests",
+		"reason":              "too many failed sign-in attempts; try again later",
+		"retry_after_seconds": secs,
+	})
+}
+
+func mustAuditJSON(v map[string]any) json.RawMessage {
+	b, _ := json.Marshal(v)
+	return b
+}
+
+func truncateStr(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
+// Unused compile guard ensuring ed25519 stays imported when needed by tests/helpers.
+var _ = ed25519.PublicKeySize

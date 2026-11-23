@@ -1,0 +1,929 @@
+package licenseserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/cendoryx/cendoryx/server/internal/auth"
+)
+
+// Store defines the persistence contract of the License Server.
+type Store interface {
+	ListAuthorityKeys(ctx context.Context) ([]AuthorityKeyRecord, error)
+	CreateAuthorityKey(ctx context.Context, rec AuthorityKeyRecord) error
+	RotateAuthorityKey(ctx context.Context, rec AuthorityKeyRecord) error
+
+	GetOperatorByEmail(ctx context.Context, email string) (Operator, error)
+	GetOperator(ctx context.Context, id string) (Operator, error)
+	ListOperators(ctx context.Context) ([]Operator, error)
+	CreateOperator(ctx context.Context, in OperatorCreate, now time.Time) (Operator, error)
+	UpdateOperator(ctx context.Context, id string, in OperatorUpdate, now time.Time) (Operator, error)
+
+	CreateSession(ctx context.Context, operatorID string, tokenHash []byte, expiresAt, now time.Time) error
+	LookupSession(ctx context.Context, tokenHash []byte, now time.Time) (OperatorSession, error)
+	RevokeSession(ctx context.Context, tokenHash []byte) error
+	RevokeOperatorSessions(ctx context.Context, operatorID string) error
+
+	LoginThrottleState(ctx context.Context, keyHash []byte) (ThrottleState, error)
+	RecordLoginFailure(ctx context.Context, keyHash []byte, now time.Time, window time.Duration) (ThrottleState, error)
+	LockLogin(ctx context.Context, keyHash []byte, until time.Time) error
+	ClearLoginFailures(ctx context.Context, keyHash []byte) error
+
+	ListCustomers(ctx context.Context) ([]Customer, error)
+	GetCustomer(ctx context.Context, id string) (Customer, error)
+	CreateCustomer(ctx context.Context, in CustomerInput, actorID, actorLabel string, now time.Time) (Customer, error)
+	UpdateCustomer(ctx context.Context, id string, in CustomerInput, actorID, actorLabel string, now time.Time) (Customer, error)
+
+	ListInstallations(ctx context.Context, now time.Time) ([]Installation, error)
+	GetInstallation(ctx context.Context, id string, now time.Time) (Installation, error)
+	UpsertOfflineInstallationAndLicense(ctx context.Context, customerID string, req OfflineLicenseRequest, lic IssuedLicense, actorID, actorLabel string, now time.Time) (Installation, IssuedLicense, error)
+	IssueLicense(ctx context.Context, lic IssuedLicense, actorID, actorLabel string, now time.Time) (IssuedLicense, error)
+	RevokeLicense(ctx context.Context, licenseID, reason, actorID, actorLabel string, now time.Time) (IssuedLicense, error)
+	ClearDuplicateWarning(ctx context.Context, instID, actorID, actorLabel string, now time.Time) error
+
+	ListActivationCodes(ctx context.Context) ([]ActivationCode, error)
+	CreateActivationCode(ctx context.Context, in ActivationCodeCreate, now time.Time) (ActivationCode, error)
+	RevokeActivationCode(ctx context.Context, id, actorID, actorLabel string, now time.Time) (ActivationCode, error)
+	RedeemActivationCode(ctx context.Context, codeHash string, payload ActivationPayload, clientIP string, now time.Time, issueFn func(code ActivationCode) (IssuedLicense, error)) (Installation, IssuedLicense, error)
+
+	RecordCheckIn(ctx context.Context, payload CheckInPayload, clientIP string, now time.Time) (Installation, error)
+	FlagDuplicateIdentity(ctx context.Context, instID, reason, clientIP string, now time.Time) error
+
+	RecordAudit(ctx context.Context, entry AuditEntry) error
+	ListAudit(ctx context.Context, limit int) ([]AuditEntry, error)
+}
+
+type PGStore struct {
+	pool *pgxpool.Pool
+}
+
+func NewPGStore(pool *pgxpool.Pool) *PGStore {
+	return &PGStore{pool: pool}
+}
+
+func (s *PGStore) ListAuthorityKeys(ctx context.Context) ([]AuthorityKeyRecord, error) {
+	rows, err := s.pool.Query(ctx, `SELECT key_id, public_key, private_key_sealed, active, created_at FROM license_authority_key ORDER BY created_at, key_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AuthorityKeyRecord{}
+	for rows.Next() {
+		var r AuthorityKeyRecord
+		if err := rows.Scan(&r.KeyID, &r.PublicKey, &r.PrivateKeySealed, &r.Active, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) CreateAuthorityKey(ctx context.Context, rec AuthorityKeyRecord) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO license_authority_key (key_id, public_key, private_key_sealed, active, created_at) VALUES ($1, $2, $3, $4, $5)`,
+		rec.KeyID, rec.PublicKey, rec.PrivateKeySealed, rec.Active, rec.CreatedAt)
+	return mapPGErr(err)
+}
+
+func (s *PGStore) RotateAuthorityKey(ctx context.Context, rec AuthorityKeyRecord) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE license_authority_key SET active = false WHERE active = true`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO license_authority_key (key_id, public_key, private_key_sealed, active, created_at) VALUES ($1, $2, $3, true, $4)`,
+		rec.KeyID, rec.PublicKey, rec.PrivateKeySealed, rec.CreatedAt); err != nil {
+		return mapPGErr(err)
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PGStore) GetOperatorByEmail(ctx context.Context, email string) (Operator, error) {
+	norm := auth.NormalizeEmail(email)
+	var op Operator
+	err := s.pool.QueryRow(ctx, `SELECT id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at
+		FROM license_operator WHERE email = $1`, norm).
+		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.Active, &op.CreatedAt, &op.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Operator{}, ErrNotFound
+	}
+	return op, err
+}
+
+func (s *PGStore) GetOperator(ctx context.Context, id string) (Operator, error) {
+	var op Operator
+	err := s.pool.QueryRow(ctx, `SELECT id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at
+		FROM license_operator WHERE id = $1::uuid`, id).
+		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.Active, &op.CreatedAt, &op.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Operator{}, ErrNotFound
+	}
+	return op, mapPGErr(err)
+}
+
+func (s *PGStore) ListOperators(ctx context.Context) ([]Operator, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at
+		FROM license_operator ORDER BY created_at, email`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Operator{}
+	for rows.Next() {
+		var op Operator
+		if err := rows.Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.Active, &op.CreatedAt, &op.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, op)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) CreateOperator(ctx context.Context, in OperatorCreate, now time.Time) (Operator, error) {
+	id := newUUIDString()
+	email := auth.NormalizeEmail(in.Email)
+	var op Operator
+	err := s.pool.QueryRow(ctx, `INSERT INTO license_operator (id, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, true, $7, $7)
+		RETURNING id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at`,
+		id, email, strings.TrimSpace(in.DisplayName), in.Role, in.PasswordHash, in.TOTPSecretSealed, now).
+		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.Active, &op.CreatedAt, &op.UpdatedAt)
+	return op, mapPGErr(err)
+}
+
+func (s *PGStore) UpdateOperator(ctx context.Context, id string, in OperatorUpdate, now time.Time) (Operator, error) {
+	cur, err := s.GetOperator(ctx, id)
+	if err != nil {
+		return Operator{}, err
+	}
+	if in.DisplayName != nil {
+		cur.DisplayName = strings.TrimSpace(*in.DisplayName)
+	}
+	if in.Role != nil {
+		cur.Role = *in.Role
+	}
+	if in.Active != nil {
+		cur.Active = *in.Active
+	}
+	if in.TOTPSecretSealed != nil {
+		cur.TOTPSecretSealed = *in.TOTPSecretSealed
+	}
+	var op Operator
+	err = s.pool.QueryRow(ctx, `UPDATE license_operator
+		SET display_name = $2, role = $3, active = $4, totp_secret_sealed = $5, updated_at = $6
+		WHERE id = $1::uuid
+		RETURNING id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at`,
+		id, cur.DisplayName, cur.Role, cur.Active, cur.TOTPSecretSealed, now).
+		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.Active, &op.CreatedAt, &op.UpdatedAt)
+	if err != nil {
+		return Operator{}, mapPGErr(err)
+	}
+	if !op.Active {
+		_ = s.RevokeOperatorSessions(ctx, op.ID)
+	}
+	return op, nil
+}
+
+func (s *PGStore) CreateSession(ctx context.Context, operatorID string, tokenHash []byte, expiresAt, now time.Time) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO license_operator_session (token_hash, operator_id, expires_at, created_at) VALUES ($1, $2::uuid, $3, $4)`,
+		tokenHash, operatorID, expiresAt, now)
+	return err
+}
+
+func (s *PGStore) LookupSession(ctx context.Context, tokenHash []byte, now time.Time) (OperatorSession, error) {
+	var out OperatorSession
+	out.TokenHash = tokenHash
+	err := s.pool.QueryRow(ctx, `SELECT s.expires_at, o.id::text, o.email, o.display_name, o.role, o.password_hash, o.totp_secret_sealed, o.active, o.created_at, o.updated_at
+		FROM license_operator_session s
+		JOIN license_operator o ON o.id = s.operator_id
+		WHERE s.token_hash = $1 AND s.expires_at > $2 AND o.active = true`, tokenHash, now).
+		Scan(&out.ExpiresAt, &out.Operator.ID, &out.Operator.Email, &out.Operator.DisplayName, &out.Operator.Role,
+			&out.Operator.PasswordHash, &out.Operator.TOTPSecretSealed, &out.Operator.Active, &out.Operator.CreatedAt, &out.Operator.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return OperatorSession{}, ErrNotFound
+	}
+	return out, err
+}
+
+func (s *PGStore) RevokeSession(ctx context.Context, tokenHash []byte) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM license_operator_session WHERE token_hash = $1`, tokenHash)
+	return err
+}
+
+func (s *PGStore) RevokeOperatorSessions(ctx context.Context, operatorID string) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM license_operator_session WHERE operator_id = $1::uuid`, operatorID)
+	return err
+}
+
+func (s *PGStore) LoginThrottleState(ctx context.Context, keyHash []byte) (ThrottleState, error) {
+	var st ThrottleState
+	err := s.pool.QueryRow(ctx, `SELECT failures, locked_until FROM license_login_throttle WHERE key_hash = $1`, keyHash).
+		Scan(&st.Failures, &st.LockedUntil)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ThrottleState{}, nil
+	}
+	return st, err
+}
+
+func (s *PGStore) RecordLoginFailure(ctx context.Context, keyHash []byte, now time.Time, window time.Duration) (ThrottleState, error) {
+	var st ThrottleState
+	cutoff := now.Add(-window)
+	err := s.pool.QueryRow(ctx, `INSERT INTO license_login_throttle (key_hash, failures, last_failure_at)
+		VALUES ($1, 1, $2)
+		ON CONFLICT (key_hash) DO UPDATE SET
+			failures = CASE WHEN license_login_throttle.last_failure_at IS NULL OR license_login_throttle.last_failure_at < $3 THEN 1 ELSE license_login_throttle.failures + 1 END,
+			last_failure_at = $2
+		RETURNING failures, locked_until`, keyHash, now, cutoff).Scan(&st.Failures, &st.LockedUntil)
+	return st, err
+}
+
+func (s *PGStore) LockLogin(ctx context.Context, keyHash []byte, until time.Time) error {
+	_, err := s.pool.Exec(ctx, `UPDATE license_login_throttle SET locked_until = $2 WHERE key_hash = $1`, keyHash, until)
+	return err
+}
+
+func (s *PGStore) ClearLoginFailures(ctx context.Context, keyHash []byte) error {
+	_, err := s.pool.Exec(ctx, `DELETE FROM license_login_throttle WHERE key_hash = $1`, keyHash)
+	return err
+}
+
+func (s *PGStore) ListCustomers(ctx context.Context) ([]Customer, error) {
+	rows, err := s.pool.Query(ctx, `SELECT c.id::text, c.name, c.contact_name, c.contact_email, c.notes, c.active,
+			COALESCE((SELECT count(*) FROM license_installation i WHERE i.customer_id = c.id), 0)::int,
+			c.created_at, c.updated_at
+		FROM license_customer c ORDER BY c.created_at DESC, c.name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Customer{}
+	for rows.Next() {
+		var c Customer
+		if err := rows.Scan(&c.ID, &c.Name, &c.ContactName, &c.ContactEmail, &c.Notes, &c.Active, &c.InstallationCount, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) GetCustomer(ctx context.Context, id string) (Customer, error) {
+	var c Customer
+	err := s.pool.QueryRow(ctx, `SELECT c.id::text, c.name, c.contact_name, c.contact_email, c.notes, c.active,
+			COALESCE((SELECT count(*) FROM license_installation i WHERE i.customer_id = c.id), 0)::int,
+			c.created_at, c.updated_at
+		FROM license_customer c WHERE c.id = $1::uuid`, id).
+		Scan(&c.ID, &c.Name, &c.ContactName, &c.ContactEmail, &c.Notes, &c.Active, &c.InstallationCount, &c.CreatedAt, &c.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Customer{}, ErrNotFound
+	}
+	return c, mapPGErr(err)
+}
+
+func (s *PGStore) CreateCustomer(ctx context.Context, in CustomerInput, actorID, actorLabel string, now time.Time) (Customer, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Customer{}, err
+	}
+	defer tx.Rollback(ctx)
+	id := newUUIDString()
+	var c Customer
+	err = tx.QueryRow(ctx, `INSERT INTO license_customer (id, name, contact_name, contact_email, notes, active, created_at, updated_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, true, $6, $6)
+		RETURNING id::text, name, contact_name, contact_email, notes, active, 0, created_at, updated_at`,
+		id, strings.TrimSpace(in.Name), strings.TrimSpace(in.ContactName), strings.TrimSpace(in.ContactEmail), strings.TrimSpace(in.Notes), now).
+		Scan(&c.ID, &c.Name, &c.ContactName, &c.ContactEmail, &c.Notes, &c.Active, &c.InstallationCount, &c.CreatedAt, &c.UpdatedAt)
+	if err != nil {
+		return Customer{}, mapPGErr(err)
+	}
+	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "customer.create", "customer", c.ID, map[string]any{"name": c.Name}); err != nil {
+		return Customer{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Customer{}, err
+	}
+	return c, nil
+}
+
+func (s *PGStore) UpdateCustomer(ctx context.Context, id string, in CustomerInput, actorID, actorLabel string, now time.Time) (Customer, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Customer{}, err
+	}
+	defer tx.Rollback(ctx)
+	cur, err := s.GetCustomer(ctx, id)
+	if err != nil {
+		return Customer{}, err
+	}
+	name := cur.Name
+	if strings.TrimSpace(in.Name) != "" {
+		name = strings.TrimSpace(in.Name)
+	}
+	active := cur.Active
+	if in.Active != nil {
+		active = *in.Active
+	}
+	var c Customer
+	err = tx.QueryRow(ctx, `UPDATE license_customer
+		SET name = $2, contact_name = $3, contact_email = $4, notes = $5, active = $6, updated_at = $7
+		WHERE id = $1::uuid
+		RETURNING id::text, name, contact_name, contact_email, notes, active, created_at, updated_at`,
+		id, name, strings.TrimSpace(in.ContactName), strings.TrimSpace(in.ContactEmail), strings.TrimSpace(in.Notes), active, now).
+		Scan(&c.ID, &c.Name, &c.ContactName, &c.ContactEmail, &c.Notes, &c.Active, &c.CreatedAt, &c.UpdatedAt)
+	if err != nil {
+		return Customer{}, mapPGErr(err)
+	}
+	c.InstallationCount = cur.InstallationCount
+	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "customer.update", "customer", c.ID, map[string]any{"name": c.Name, "active": c.Active}); err != nil {
+		return Customer{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Customer{}, err
+	}
+	return c, nil
+}
+
+func (s *PGStore) ListInstallations(ctx context.Context, now time.Time) ([]Installation, error) {
+	rows, err := s.pool.Query(ctx, `SELECT i.id::text, i.customer_id::text, c.name, i.name, i.platform, i.region,
+			i.public_key, i.key_fingerprint, i.server_version, i.agent_version, i.device_count, i.seats_used,
+			i.license_state, i.last_checkin_at, i.last_ip, i.duplicate_warning, i.duplicate_warning_reason,
+			i.duplicate_warning_at, i.created_at, i.updated_at,
+			l.id::text, l.key_id, l.format_version, l.seats, l.edition, l.term, l.issued_at, l.expires_at,
+			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.created_at
+		FROM license_installation i
+		JOIN license_customer c ON c.id = i.customer_id
+		LEFT JOIN LATERAL (
+			SELECT * FROM license_issued li WHERE li.installation_id = i.id ORDER BY li.issued_at DESC, li.created_at DESC LIMIT 1
+		) l ON true
+		ORDER BY i.created_at DESC, i.id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Installation{}
+	for rows.Next() {
+		inst, err := scanInstallationWithLatest(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, enrichInstallation(inst, now))
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) GetInstallation(ctx context.Context, id string, now time.Time) (Installation, error) {
+	row := s.pool.QueryRow(ctx, `SELECT i.id::text, i.customer_id::text, c.name, i.name, i.platform, i.region,
+			i.public_key, i.key_fingerprint, i.server_version, i.agent_version, i.device_count, i.seats_used,
+			i.license_state, i.last_checkin_at, i.last_ip, i.duplicate_warning, i.duplicate_warning_reason,
+			i.duplicate_warning_at, i.created_at, i.updated_at,
+			l.id::text, l.key_id, l.format_version, l.seats, l.edition, l.term, l.issued_at, l.expires_at,
+			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.created_at
+		FROM license_installation i
+		JOIN license_customer c ON c.id = i.customer_id
+		LEFT JOIN LATERAL (
+			SELECT * FROM license_issued li WHERE li.installation_id = i.id ORDER BY li.issued_at DESC, li.created_at DESC LIMIT 1
+		) l ON true
+		WHERE i.id = $1::uuid`, id)
+	inst, err := scanInstallationWithLatest(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Installation{}, ErrNotFound
+	}
+	if err != nil {
+		return Installation{}, mapPGErr(err)
+	}
+	return enrichInstallation(inst, now), nil
+}
+
+type pgScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanInstallationWithLatest(sc pgScanner) (Installation, error) {
+	var inst Installation
+	var licID, keyID, edition, term, revReason, revBy, issBy *string
+	var fmtVer, seats *int
+	var issuedAt, expiresAt, maintUntil, revAt, licCreated *time.Time
+	var signedFile []byte
+	err := sc.Scan(
+		&inst.ID, &inst.CustomerID, &inst.CustomerName, &inst.Name, &inst.Platform, &inst.Region,
+		&inst.PublicKey, &inst.KeyFingerprint, &inst.ServerVersion, &inst.AgentVersion, &inst.DeviceCount, &inst.SeatsUsed,
+		&inst.LicenseState, &inst.LastCheckinAt, &inst.LastIP, &inst.DuplicateWarning, &inst.DuplicateWarningReason,
+		&inst.DuplicateWarningAt, &inst.CreatedAt, &inst.UpdatedAt,
+		&licID, &keyID, &fmtVer, &seats, &edition, &term, &issuedAt, &expiresAt,
+		&maintUntil, &signedFile, &revAt, &revReason, &revBy, &issBy, &licCreated,
+	)
+	if err != nil {
+		return Installation{}, err
+	}
+	if licID != nil {
+		lic := &IssuedLicense{
+			ID:               *licID,
+			InstallationID:   inst.ID,
+			KeyID:            strVal(keyID),
+			FormatVersion:    intVal(fmtVer),
+			Seats:            intVal(seats),
+			Edition:          strVal(edition),
+			Term:             strVal(term),
+			ExpiresAt:        expiresAt,
+			MaintenanceUntil: maintUntil,
+			SignedFile:       json.RawMessage(signedFile),
+			RevokedAt:        revAt,
+			RevokedReason:    strVal(revReason),
+			RevokedBy:        strVal(revBy),
+			IssuedBy:         strVal(issBy),
+		}
+		if issuedAt != nil {
+			lic.IssuedAt = *issuedAt
+		}
+		if licCreated != nil {
+			lic.CreatedAt = *licCreated
+		}
+		inst.LatestLicense = lic
+	}
+	return inst, nil
+}
+
+func strVal(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func intVal(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+func (s *PGStore) UpsertOfflineInstallationAndLicense(ctx context.Context, customerID string, req OfflineLicenseRequest, lic IssuedLicense, actorID, actorLabel string, now time.Time) (Installation, IssuedLicense, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Installation{}, IssuedLicense{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT true FROM license_customer WHERE id = $1::uuid`, customerID).Scan(&exists); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Installation{}, IssuedLicense{}, ErrNotFound
+		}
+		return Installation{}, IssuedLicense{}, mapPGErr(err)
+	}
+
+	if _, err := tx.Exec(ctx, `INSERT INTO license_installation (id, customer_id, name, platform, region, public_key, key_fingerprint, server_version, license_state, created_at, updated_at)
+		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, 'valid', $9, $9)
+		ON CONFLICT (id) DO UPDATE SET
+			customer_id = EXCLUDED.customer_id,
+			name = COALESCE(NULLIF(EXCLUDED.name, ''), license_installation.name),
+			platform = COALESCE(NULLIF(EXCLUDED.platform, ''), license_installation.platform),
+			region = COALESCE(NULLIF(EXCLUDED.region, ''), license_installation.region),
+			public_key = EXCLUDED.public_key,
+			key_fingerprint = EXCLUDED.key_fingerprint,
+			server_version = COALESCE(NULLIF(EXCLUDED.server_version, ''), license_installation.server_version),
+			updated_at = EXCLUDED.updated_at`,
+		req.InstanceID, customerID, strings.TrimSpace(req.Name), strings.TrimSpace(req.Platform), strings.TrimSpace(req.Region),
+		strings.TrimSpace(req.PublicKey), strings.ToLower(strings.TrimSpace(req.KeyFingerprint)), strings.TrimSpace(req.ServerVersion), now); err != nil {
+		return Installation{}, IssuedLicense{}, mapPGErr(err)
+	}
+
+	lic.ID = newUUIDString()
+	lic.InstallationID = req.InstanceID
+	lic.CreatedAt = now
+	if _, err := tx.Exec(ctx, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, maintenance_until, signed_file, issued_by, created_at)
+		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, NULLIF($12, '')::uuid, $13)`,
+		lic.ID, lic.InstallationID, lic.KeyID, lic.FormatVersion, lic.Seats, lic.Edition, lic.Term,
+		lic.IssuedAt, lic.ExpiresAt, lic.MaintenanceUntil, string(lic.SignedFile), actorID, now); err != nil {
+		return Installation{}, IssuedLicense{}, mapPGErr(err)
+	}
+	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.offline_sign", "installation", req.InstanceID, map[string]any{
+		"license_id": lic.ID, "seats": lic.Seats, "edition": lic.Edition, "term": lic.Term, "key_id": lic.KeyID,
+	}); err != nil {
+		return Installation{}, IssuedLicense{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Installation{}, IssuedLicense{}, err
+	}
+	inst, err := s.GetInstallation(ctx, req.InstanceID, now)
+	return inst, lic, err
+}
+
+func (s *PGStore) IssueLicense(ctx context.Context, lic IssuedLicense, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return IssuedLicense{}, err
+	}
+	defer tx.Rollback(ctx)
+	lic.ID = newUUIDString()
+	lic.CreatedAt = now
+	if _, err := tx.Exec(ctx, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, maintenance_until, signed_file, issued_by, created_at)
+		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, NULLIF($12, '')::uuid, $13)`,
+		lic.ID, lic.InstallationID, lic.KeyID, lic.FormatVersion, lic.Seats, lic.Edition, lic.Term,
+		lic.IssuedAt, lic.ExpiresAt, lic.MaintenanceUntil, string(lic.SignedFile), actorID, now); err != nil {
+		return IssuedLicense{}, mapPGErr(err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE license_installation SET license_state = 'valid', updated_at = $2 WHERE id = $1::uuid`, lic.InstallationID, now); err != nil {
+		return IssuedLicense{}, err
+	}
+	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.issue", "installation", lic.InstallationID, map[string]any{
+		"license_id": lic.ID, "seats": lic.Seats, "edition": lic.Edition, "term": lic.Term, "key_id": lic.KeyID,
+	}); err != nil {
+		return IssuedLicense{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return IssuedLicense{}, err
+	}
+	return lic, nil
+}
+
+func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return IssuedLicense{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var lic IssuedLicense
+	var revAt *time.Time
+	err = tx.QueryRow(ctx, `SELECT id::text, installation_id::text, key_id, format_version, seats, edition, term, issued_at, expires_at, maintenance_until, signed_file, revoked_at, revoked_reason, created_at
+		FROM license_issued WHERE id = $1::uuid FOR UPDATE`, licenseID).
+		Scan(&lic.ID, &lic.InstallationID, &lic.KeyID, &lic.FormatVersion, &lic.Seats, &lic.Edition, &lic.Term, &lic.IssuedAt, &lic.ExpiresAt, &lic.MaintenanceUntil, &lic.SignedFile, &revAt, &lic.RevokedReason, &lic.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return IssuedLicense{}, ErrNotFound
+	}
+	if err != nil {
+		return IssuedLicense{}, mapPGErr(err)
+	}
+	if revAt != nil {
+		return IssuedLicense{}, ErrAlreadyRevoked
+	}
+	reason = strings.TrimSpace(reason)
+	if _, err := tx.Exec(ctx, `UPDATE license_issued SET revoked_at = $2, revoked_reason = $3, revoked_by = NULLIF($4, '')::uuid WHERE id = $1::uuid`,
+		licenseID, now, reason, actorID); err != nil {
+		return IssuedLicense{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE license_installation SET license_state = 'revoked', updated_at = $2 WHERE id = $1::uuid`, lic.InstallationID, now); err != nil {
+		return IssuedLicense{}, err
+	}
+	lic.RevokedAt = &now
+	lic.RevokedReason = reason
+	lic.RevokedBy = actorID
+	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.revoke", "license", lic.ID, map[string]any{
+		"installation_id": lic.InstallationID, "reason": reason,
+	}); err != nil {
+		return IssuedLicense{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return IssuedLicense{}, err
+	}
+	return lic, nil
+}
+
+func (s *PGStore) ClearDuplicateWarning(ctx context.Context, instID, actorID, actorLabel string, now time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE license_installation SET duplicate_warning = false, duplicate_warning_reason = '', duplicate_warning_at = NULL, updated_at = $2 WHERE id = $1::uuid`, instID, now)
+	if err != nil {
+		return mapPGErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "installation.clear_duplicate_warning", "installation", instID, map[string]any{}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PGStore) ListActivationCodes(ctx context.Context) ([]ActivationCode, error) {
+	rows, err := s.pool.Query(ctx, `SELECT a.id::text, a.customer_id::text, c.name, a.code_prefix, a.label, a.seats, a.edition, a.term,
+			a.duration_months, a.expires_at, a.used_at, COALESCE(a.used_by_installation_id::text, ''), a.revoked_at, COALESCE(a.created_by::text, ''), a.created_at
+		FROM license_activation_code a
+		JOIN license_customer c ON c.id = a.customer_id
+		ORDER BY a.created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ActivationCode{}
+	for rows.Next() {
+		var ac ActivationCode
+		if err := rows.Scan(&ac.ID, &ac.CustomerID, &ac.CustomerName, &ac.CodePrefix, &ac.Label, &ac.Seats, &ac.Edition, &ac.Term,
+			&ac.DurationMonths, &ac.ExpiresAt, &ac.UsedAt, &ac.UsedByInstallationID, &ac.RevokedAt, &ac.CreatedBy, &ac.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, ac)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) CreateActivationCode(ctx context.Context, in ActivationCodeCreate, now time.Time) (ActivationCode, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ActivationCode{}, err
+	}
+	defer tx.Rollback(ctx)
+	var custName string
+	if err := tx.QueryRow(ctx, `SELECT name FROM license_customer WHERE id = $1::uuid`, in.CustomerID).Scan(&custName); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ActivationCode{}, ErrNotFound
+		}
+		return ActivationCode{}, mapPGErr(err)
+	}
+	id := newUUIDString()
+	var ac ActivationCode
+	err = tx.QueryRow(ctx, `INSERT INTO license_activation_code
+		(id, customer_id, code_hash, code_prefix, label, seats, edition, term, duration_months, expires_at, created_by, created_at)
+		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, '')::uuid, $12)
+		RETURNING id::text, customer_id::text, code_prefix, label, seats, edition, term, duration_months, expires_at, COALESCE(created_by::text, ''), created_at`,
+		id, in.CustomerID, in.CodeHash, in.CodePrefix, strings.TrimSpace(in.Label), in.Seats, in.Edition, in.Term, in.DurationMonths, in.ExpiresAt, in.CreatedBy, now).
+		Scan(&ac.ID, &ac.CustomerID, &ac.CodePrefix, &ac.Label, &ac.Seats, &ac.Edition, &ac.Term, &ac.DurationMonths, &ac.ExpiresAt, &ac.CreatedBy, &ac.CreatedAt)
+	if err != nil {
+		return ActivationCode{}, mapPGErr(err)
+	}
+	ac.CustomerName = custName
+	if err := insertAuditTx(ctx, tx, now, "operator", in.CreatedBy, in.ActorLabel, "activation_code.create", "activation_code", ac.ID, map[string]any{
+		"customer_id": ac.CustomerID, "customer_name": custName, "seats": ac.Seats, "edition": ac.Edition, "term": ac.Term, "code_prefix": ac.CodePrefix,
+	}); err != nil {
+		return ActivationCode{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ActivationCode{}, err
+	}
+	return ac, nil
+}
+
+func (s *PGStore) RevokeActivationCode(ctx context.Context, id, actorID, actorLabel string, now time.Time) (ActivationCode, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ActivationCode{}, err
+	}
+	defer tx.Rollback(ctx)
+	var ac ActivationCode
+	err = tx.QueryRow(ctx, `SELECT id::text, customer_id::text, code_prefix, label, seats, edition, term, duration_months, expires_at, used_at, revoked_at, created_at
+		FROM license_activation_code WHERE id = $1::uuid FOR UPDATE`, id).
+		Scan(&ac.ID, &ac.CustomerID, &ac.CodePrefix, &ac.Label, &ac.Seats, &ac.Edition, &ac.Term, &ac.DurationMonths, &ac.ExpiresAt, &ac.UsedAt, &ac.RevokedAt, &ac.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ActivationCode{}, ErrNotFound
+	}
+	if err != nil {
+		return ActivationCode{}, mapPGErr(err)
+	}
+	if ac.RevokedAt != nil {
+		return ActivationCode{}, ErrAlreadyRevoked
+	}
+	if ac.UsedAt != nil {
+		return ActivationCode{}, ErrCodeUsed
+	}
+	if _, err := tx.Exec(ctx, `UPDATE license_activation_code SET revoked_at = $2 WHERE id = $1::uuid`, id, now); err != nil {
+		return ActivationCode{}, err
+	}
+	ac.RevokedAt = &now
+	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "activation_code.revoke", "activation_code", ac.ID, map[string]any{"code_prefix": ac.CodePrefix}); err != nil {
+		return ActivationCode{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ActivationCode{}, err
+	}
+	return ac, nil
+}
+
+func (s *PGStore) RedeemActivationCode(ctx context.Context, codeHash string, payload ActivationPayload, clientIP string, now time.Time, issueFn func(code ActivationCode) (IssuedLicense, error)) (Installation, IssuedLicense, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Installation{}, IssuedLicense{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var ac ActivationCode
+	err = tx.QueryRow(ctx, `SELECT id::text, customer_id::text, code_prefix, label, seats, edition, term, duration_months, expires_at, used_at, revoked_at, created_at
+		FROM license_activation_code WHERE code_hash = $1 FOR UPDATE`, codeHash).
+		Scan(&ac.ID, &ac.CustomerID, &ac.CodePrefix, &ac.Label, &ac.Seats, &ac.Edition, &ac.Term, &ac.DurationMonths, &ac.ExpiresAt, &ac.UsedAt, &ac.RevokedAt, &ac.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Installation{}, IssuedLicense{}, ErrNotFound
+	}
+	if err != nil {
+		return Installation{}, IssuedLicense{}, err
+	}
+	if ac.UsedAt != nil {
+		return Installation{}, IssuedLicense{}, ErrCodeUsed
+	}
+	if ac.RevokedAt != nil {
+		return Installation{}, IssuedLicense{}, ErrCodeRevoked
+	}
+	if now.After(ac.ExpiresAt) {
+		return Installation{}, IssuedLicense{}, ErrCodeExpired
+	}
+
+	// Check existing installation for duplicate identity (different public key claiming the same instance_id).
+	var prevFP string
+	dupWarn := false
+	dupReason := ""
+	var dupAt *time.Time
+	err = tx.QueryRow(ctx, `SELECT key_fingerprint FROM license_installation WHERE id = $1::uuid`, payload.InstanceID).Scan(&prevFP)
+	if err == nil && !strings.EqualFold(prevFP, payload.KeyFingerprint) {
+		dupWarn = true
+		dupReason = "activation with different public key on existing instance_id"
+		dupAt = &now
+	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return Installation{}, IssuedLicense{}, err
+	}
+
+	if _, err := tx.Exec(ctx, `INSERT INTO license_installation
+		(id, customer_id, name, platform, region, public_key, key_fingerprint, server_version, license_state, last_ip, duplicate_warning, duplicate_warning_reason, duplicate_warning_at, created_at, updated_at)
+		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, 'valid', $9, $10, $11, $12, $13, $13)
+		ON CONFLICT (id) DO UPDATE SET
+			customer_id = EXCLUDED.customer_id,
+			name = COALESCE(NULLIF(EXCLUDED.name, ''), license_installation.name),
+			platform = COALESCE(NULLIF(EXCLUDED.platform, ''), license_installation.platform),
+			region = COALESCE(NULLIF(EXCLUDED.region, ''), license_installation.region),
+			public_key = EXCLUDED.public_key,
+			key_fingerprint = EXCLUDED.key_fingerprint,
+			server_version = COALESCE(NULLIF(EXCLUDED.server_version, ''), license_installation.server_version),
+			license_state = 'valid',
+			last_ip = EXCLUDED.last_ip,
+			duplicate_warning = CASE WHEN $10 THEN true ELSE license_installation.duplicate_warning END,
+			duplicate_warning_reason = CASE WHEN $10 THEN $11 ELSE license_installation.duplicate_warning_reason END,
+			duplicate_warning_at = CASE WHEN $10 THEN $12 ELSE license_installation.duplicate_warning_at END,
+			updated_at = $13`,
+		payload.InstanceID, ac.CustomerID, strings.TrimSpace(payload.Name), strings.TrimSpace(payload.Platform), strings.TrimSpace(payload.Region),
+		strings.TrimSpace(payload.PublicKey), strings.ToLower(strings.TrimSpace(payload.KeyFingerprint)), strings.TrimSpace(payload.ServerVersion),
+		clientIP, dupWarn, dupReason, dupAt, now); err != nil {
+		return Installation{}, IssuedLicense{}, mapPGErr(err)
+	}
+
+	lic, err := issueFn(ac)
+	if err != nil {
+		return Installation{}, IssuedLicense{}, err
+	}
+	lic.ID = newUUIDString()
+	lic.InstallationID = payload.InstanceID
+	lic.CreatedAt = now
+	if _, err := tx.Exec(ctx, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, maintenance_until, signed_file, created_at)
+		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)`,
+		lic.ID, lic.InstallationID, lic.KeyID, lic.FormatVersion, lic.Seats, lic.Edition, lic.Term,
+		lic.IssuedAt, lic.ExpiresAt, lic.MaintenanceUntil, string(lic.SignedFile), now); err != nil {
+		return Installation{}, IssuedLicense{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE license_activation_code SET used_at = $2, used_by_installation_id = $3::uuid WHERE id = $1::uuid`,
+		ac.ID, now, payload.InstanceID); err != nil {
+		return Installation{}, IssuedLicense{}, err
+	}
+	if err := insertAuditTx(ctx, tx, now, "installation", payload.InstanceID, payload.Name, "installation.activate", "installation", payload.InstanceID, map[string]any{
+		"customer_id": ac.CustomerID, "code_prefix": ac.CodePrefix, "license_id": lic.ID, "client_ip": clientIP,
+	}); err != nil {
+		return Installation{}, IssuedLicense{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Installation{}, IssuedLicense{}, err
+	}
+	inst, err := s.GetInstallation(ctx, payload.InstanceID, now)
+	return inst, lic, err
+}
+
+func (s *PGStore) RecordCheckIn(ctx context.Context, payload CheckInPayload, clientIP string, now time.Time) (Installation, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Installation{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var prevIP string
+	var prevCheckin *time.Time
+	err = tx.QueryRow(ctx, `SELECT last_ip, last_checkin_at FROM license_installation WHERE id = $1::uuid FOR UPDATE`, payload.InstanceID).
+		Scan(&prevIP, &prevCheckin)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Installation{}, ErrNotFound
+	}
+	if err != nil {
+		return Installation{}, mapPGErr(err)
+	}
+
+	dupWarn := false
+	dupReason := ""
+	var dupAt *time.Time
+	if prevIP != "" && clientIP != "" && prevIP != clientIP && prevCheckin != nil && now.Sub(*prevCheckin) < RapidIPChangeWindow {
+		dupWarn = true
+		dupReason = fmt.Sprintf("check-in IP changed rapidly (%s -> %s)", prevIP, clientIP)
+		dupAt = &now
+	}
+
+	if _, err := tx.Exec(ctx, `UPDATE license_installation SET
+		server_version = COALESCE(NULLIF($2, ''), server_version),
+		agent_version = COALESCE(NULLIF($3, ''), agent_version),
+		device_count = $4,
+		seats_used = $5,
+		license_state = COALESCE(NULLIF($6, ''), license_state),
+		last_checkin_at = $7,
+		last_ip = $8,
+		duplicate_warning = CASE WHEN $9 THEN true ELSE duplicate_warning END,
+		duplicate_warning_reason = CASE WHEN $9 THEN $10 ELSE duplicate_warning_reason END,
+		duplicate_warning_at = CASE WHEN $9 THEN $11 ELSE duplicate_warning_at END,
+		updated_at = $7
+		WHERE id = $1::uuid`,
+		payload.InstanceID, strings.TrimSpace(payload.ServerVersion), strings.TrimSpace(payload.AgentVersion),
+		payload.DeviceCount, payload.SeatsUsed, strings.TrimSpace(payload.LicenseState), now, clientIP,
+		dupWarn, dupReason, dupAt); err != nil {
+		return Installation{}, err
+	}
+	if dupWarn {
+		if err := insertAuditTx(ctx, tx, now, "installation", payload.InstanceID, payload.InstanceID, "installation.duplicate_identity", "installation", payload.InstanceID, map[string]any{
+			"reason": dupReason, "client_ip": clientIP,
+		}); err != nil {
+			return Installation{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Installation{}, err
+	}
+	return s.GetInstallation(ctx, payload.InstanceID, now)
+}
+
+func (s *PGStore) FlagDuplicateIdentity(ctx context.Context, instID, reason, clientIP string, now time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE license_installation SET duplicate_warning = true, duplicate_warning_reason = $2, duplicate_warning_at = $3, updated_at = $3 WHERE id = $1::uuid`,
+		instID, reason, now)
+	if err != nil {
+		return mapPGErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	if err := insertAuditTx(ctx, tx, now, "installation", instID, instID, "installation.duplicate_identity", "installation", instID, map[string]any{
+		"reason": reason, "client_ip": clientIP,
+	}); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *PGStore) RecordAudit(ctx context.Context, entry AuditEntry) error {
+	details := entry.Details
+	if len(details) == 0 {
+		details = json.RawMessage(`{}`)
+	}
+	_, err := s.pool.Exec(ctx, `INSERT INTO license_audit_log (occurred_at, actor_type, actor_id, actor_label, action, target_type, target_id, details)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+		entry.OccurredAt, entry.ActorType, entry.ActorID, entry.ActorLabel, entry.Action, entry.TargetType, entry.TargetID, string(details))
+	return err
+}
+
+func (s *PGStore) ListAudit(ctx context.Context, limit int) ([]AuditEntry, error) {
+	if limit <= 0 || limit > 500 {
+		limit = 200
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id, occurred_at, actor_type, actor_id, actor_label, action, target_type, target_id, details
+		FROM license_audit_log ORDER BY occurred_at DESC, id DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []AuditEntry{}
+	for rows.Next() {
+		var e AuditEntry
+		if err := rows.Scan(&e.ID, &e.OccurredAt, &e.ActorType, &e.ActorID, &e.ActorLabel, &e.Action, &e.TargetType, &e.TargetID, &e.Details); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+func insertAuditTx(ctx context.Context, tx pgx.Tx, at time.Time, actorType, actorID, actorLabel, action, targetType, targetID string, details map[string]any) error {
+	b, _ := json.Marshal(details)
+	_, err := tx.Exec(ctx, `INSERT INTO license_audit_log (occurred_at, actor_type, actor_id, actor_label, action, target_type, target_id, details)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+		at, actorType, actorID, actorLabel, action, targetType, targetID, string(b))
+	return err
+}
+
+func mapPGErr(err error) error {
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) {
+		switch pgErr.Code {
+		case "23505":
+			return ErrDuplicate
+		case "22P02":
+			return ErrNotFound
+		}
+	}
+	return err
+}

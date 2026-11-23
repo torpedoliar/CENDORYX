@@ -1,0 +1,157 @@
+package licenseserver
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/license"
+)
+
+func TestPGStoreEndToEnd(t *testing.T) {
+	url := os.Getenv("CENDORYX_CENTRAL_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("CENDORYX_CENTRAL_TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer pool.Close()
+
+	st := NewPGStore(pool)
+	box := testBox(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	suffix := time.Now().UnixNano()
+
+	// Authority key persistence.
+	authMgr, err := LoadOrInitAuthority(ctx, st, box, now)
+	if err != nil {
+		t.Fatalf("LoadOrInitAuthority: %v", err)
+	}
+	if authMgr.ActiveKeyID() == "" {
+		t.Fatal("empty active key id")
+	}
+
+	// Operator create + session + login throttle.
+	passHash, _ := auth.HashPassword("pg-operator-password-123")
+	totpSec, _ := auth.NewTOTPSecret()
+	email := fmt.Sprintf("pg-op-%d@vendor.example", suffix)
+	sealedTOTP, _ := box.Seal([]byte(totpSec), "operator_totp:"+email)
+	op, err := st.CreateOperator(ctx, OperatorCreate{
+		Email:            email,
+		DisplayName:      "PG Op",
+		Role:             RoleOwner,
+		PasswordHash:     passHash,
+		TOTPSecretSealed: sealedTOTP,
+	}, now)
+	if err != nil {
+		t.Fatalf("CreateOperator: %v", err)
+	}
+	_, tokHash, _ := auth.NewSessionToken()
+	if err := st.CreateSession(ctx, op.ID, tokHash, now.Add(time.Hour), now); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	if got, err := st.LookupSession(ctx, tokHash, now); err != nil || got.Operator.ID != op.ID {
+		t.Fatalf("LookupSession = %+v, %v", got, err)
+	}
+	if err := st.RevokeSession(ctx, tokHash); err != nil {
+		t.Fatalf("RevokeSession: %v", err)
+	}
+	if _, err := st.LookupSession(ctx, tokHash, now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("LookupSession after revoke = %v, want ErrNotFound", err)
+	}
+
+	// Customer + activation code atomic one-time redemption.
+	cust, err := st.CreateCustomer(ctx, CustomerInput{Name: fmt.Sprintf("PT PG %d", suffix)}, op.ID, op.Email, now)
+	if err != nil {
+		t.Fatalf("CreateCustomer: %v", err)
+	}
+	rawCode := fmt.Sprintf("CDX-%d", suffix)
+	codeHash := sha256HexString(rawCode)
+	_, err = st.CreateActivationCode(ctx, ActivationCodeCreate{
+		CustomerID:     cust.ID,
+		CodeHash:       codeHash,
+		CodePrefix:     rawCode[:8],
+		Label:          "PG Test",
+		Seats:          75,
+		Edition:        "enterprise",
+		Term:           "annual",
+		DurationMonths: 12,
+		ExpiresAt:      now.Add(24 * time.Hour),
+		CreatedBy:      op.ID,
+		ActorLabel:     op.Email,
+	}, now)
+	if err != nil {
+		t.Fatalf("CreateActivationCode: %v", err)
+	}
+
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	sum := sha256.Sum256(pub)
+	fp := hex.EncodeToString(sum[:])
+	instID := newUUIDString()
+
+	issueFn := func(code ActivationCode) (IssuedLicense, error) {
+		lf, raw, keyID, err := authMgr.SignLicenseV2(instID, fp, code.Seats, code.Edition, code.Term, code.DurationMonths, 0, now)
+		if err != nil {
+			return IssuedLicense{}, err
+		}
+		return IssuedLicense{
+			InstallationID: instID,
+			KeyID:          keyID,
+			FormatVersion:  2,
+			Seats:          lf.License.Seats,
+			Edition:        lf.License.Edition,
+			Term:           lf.License.Term,
+			IssuedAt:       lf.License.IssuedAt,
+			ExpiresAt:      lf.License.ExpiresAt,
+			SignedFile:     raw,
+			IssuedBy:       op.ID,
+		}, nil
+	}
+
+	inst, lic, err := st.RedeemActivationCode(ctx, codeHash, ActivationPayload{
+		InstanceID:     instID,
+		PublicKey:      base64.StdEncoding.EncodeToString(pub),
+		KeyFingerprint: fp,
+		Name:           "PG Inst",
+		Platform:       "linux",
+		ServerVersion:  "0.2.0",
+	}, "127.0.0.1", now, issueFn)
+	if err != nil {
+		t.Fatalf("RedeemActivationCode: %v", err)
+	}
+	if _, err := license.VerifyForInstallation(lic.SignedFile, authMgr.KeyRing(), inst.ID, fp); err != nil {
+		t.Fatalf("VerifyForInstallation: %v", err)
+	}
+	if _, _, err := st.RedeemActivationCode(ctx, codeHash, ActivationPayload{
+		InstanceID:     newUUIDString(),
+		PublicKey:      base64.StdEncoding.EncodeToString(pub),
+		KeyFingerprint: fp,
+	}, "127.0.0.1", now, issueFn); !errors.Is(err, ErrCodeUsed) {
+		t.Fatalf("second redeem = %v, want ErrCodeUsed", err)
+	}
+
+	// Revoke license & audit log check.
+	if _, err := st.RevokeLicense(ctx, lic.ID, "pg test revoke", op.ID, op.Email, now); err != nil {
+		t.Fatalf("RevokeLicense: %v", err)
+	}
+	audit, err := st.ListAudit(ctx, 20)
+	if err != nil || len(audit) == 0 {
+		t.Fatalf("ListAudit = %d, %v", len(audit), err)
+	}
+}
