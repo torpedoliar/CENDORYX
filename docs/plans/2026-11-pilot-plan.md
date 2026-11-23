@@ -499,7 +499,11 @@ flowchart LR
 - **Bukti verifikasi (2026-11-23, commit `298db95`):** `go build -buildvcs=false` untuk `./cmd/central` dan `./cmd/cendoryx`; `node --check server/dev/dr-license-server.cjs`; `T17_DB_PREFIX=t17r node server/dev/dr-license-server.cjs` dengan `T17_PG`, `T17_CENTRAL`, dan `T17_MDM` sesuai runbook: **6/6 pemeriksaan lulus**. Backup aplikasi cocok SHA-256 dan bootstrap terenkripsi; kedua MDM masih `valid` dan `GET /v1/devices` tetap HTTP 200 ketika A mati. B siap dengan kunci yang sama dalam **1,36 detik**, kedua MDM menerima 80 seat dalam **1,42 detik**. Kunci dari paket pemulihan di C menandatangani lisensi offline 90 seat, hanya diterima instalasi tujuan.
 - **Catatan/penyimpangan:** Windows 11, PostgreSQL 16 Docker, dua MDM uji; restore lab memakai dekripsi bootstrap dan `pg_restore --exit-on-error`. Perpindahan diuji lewat API yang dipakai UI, bukan perubahan DNS; waktu lab bukan RTO produksi. Uji tambahan `deploy/windows/test/check-license-server-unelevated.ps1` lulus 14/14 setelah `PSModulePath` Windows PowerShell 5.1 dikembalikan ke nilai mesin; restore mengembalikan 5 migrasi, status setup, dan kunci otoritas. Uji ini tidak mencakup layanan/ACL elevated. Tidak ada perangkat fisik atau data produksi yang diubah.
 
-### Task 18: Uji beban 4000 perangkat — `[ ]`
+### Task 18: Uji beban 4000 perangkat — `[~]`
+- **Progres:**
+  - [ ] Simulator protokol agent dengan TLS/mTLS dan batas lab lokal.
+  - [ ] Skenario kapasitas, pengukuran, dan smoke CI.
+  - [ ] Laporan Linux dan bukti regresi.
 - **Tujuan:** angka nyata untuk skala pilot.
 - **Arahan:** `cmd/loadagent` mensimulasikan N agent dengan protokol sungguhan (enroll + CSR mTLS, heartbeat, long-poll, event, ack) lewat proxy TCP; skenario 4000 tersambung, 300 enrollment/jam, broadcast ke 1000, daftar 4000 baris; perbaiki bottleneck (indeks, keyset pagination, cache auth kredensial); varian CI kecil 200 agent.
 - **Target:** heartbeat p95 < 200 ms; perintah p95 < 10 s; CPU < 50% di 8 vCPU; RAM < 4 GB; koneksi DB stabil.
