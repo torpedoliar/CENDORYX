@@ -44,6 +44,8 @@ type Options struct {
 	LoginLimiter   *ratelimit.Limiter
 	Now            func() time.Time
 	CheckReady     func(context.Context) error
+	UpdaterURL     string
+	UpdaterToken   string
 }
 
 func (o Options) now() time.Time {
@@ -725,6 +727,7 @@ func NewHandler(opts Options) http.Handler {
 	mux.HandleFunc("POST /v1/installations/checkin", func(w http.ResponseWriter, r *http.Request) {
 		handleInstallationCheckIn(w, r, opts)
 	})
+	registerUpdateRoutes(mux, opts)
 
 	// Embedded License Server UI
 	mux.Handle("/", embeddedUIHandler())

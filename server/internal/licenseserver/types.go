@@ -39,6 +39,7 @@ var (
 	ErrAlreadyRevoked        = errors.New("already revoked")
 	ErrInvalidSignature      = errors.New("invalid signature")
 	ErrVersionCodeRegression = errors.New("android version_code must strictly increase")
+	ErrUpdaterUnconfigured   = errors.New("updater service is not configured")
 )
 
 func ValidRole(role string) bool {
@@ -510,4 +511,93 @@ func generateActivationCode() (string, error) {
 
 func normalizeActivationCode(code string) string {
 	return strings.ToUpper(strings.TrimSpace(code))
+}
+
+// UpdateRun records a self-update or rollback attempt in license_update_run (Task 16).
+type UpdateRun struct {
+	ID             string     `json:"id"`
+	Product        string     `json:"product"`
+	FromVersion    string     `json:"from_version"`
+	ToVersion      string     `json:"to_version"`
+	Trigger        string     `json:"trigger"`
+	Status         string     `json:"status"`
+	BackupPath     string     `json:"backup_path,omitempty"`
+	RollbackReason string     `json:"rollback_reason,omitempty"`
+	ErrorMessage   string     `json:"error_message,omitempty"`
+	TriggeredBy    string     `json:"triggered_by,omitempty"`
+	StartedAt      time.Time  `json:"started_at"`
+	FinishedAt     *time.Time `json:"finished_at,omitempty"`
+}
+
+// InstallationReleasesPayload is signed by an MDM installation when querying or downloading releases.
+type InstallationReleasesPayload struct {
+	InstanceID     string `json:"instance_id"`
+	KeyFingerprint string `json:"key_fingerprint"`
+	Product        string `json:"product"`
+	CurrentVersion string `json:"current_version,omitempty"`
+	Timestamp      string `json:"timestamp"`
+}
+
+type SignedInstallationReleasesRequest struct {
+	InstallationReleasesPayload
+	Signature string `json:"signature"`
+}
+
+// AvailableReleaseDTO describes one catalog release along with entitlement eligibility for an installation.
+type AvailableReleaseDTO struct {
+	ID                 string                 `json:"id"`
+	Product            string                 `json:"product"`
+	Version            string                 `json:"version"`
+	Channel            string                 `json:"channel"`
+	MinFromVersion     string                 `json:"min_from_version,omitempty"`
+	ReleaseNotes       string                 `json:"release_notes,omitempty"`
+	ReleasedAt         time.Time              `json:"released_at"`
+	SignerKeyID        string                 `json:"signer_key_id"`
+	Eligible           bool                   `json:"eligible"`
+	IneligibleReason   string                 `json:"ineligible_reason,omitempty"`
+	AndroidPackage     string                 `json:"android_package,omitempty"`
+	AndroidVersionCode int64                  `json:"android_version_code,omitempty"`
+	AndroidVersionName string                 `json:"android_version_name,omitempty"`
+	Artifacts          []release.ArtifactSpec `json:"artifacts,omitempty"`
+}
+
+type InstallationReleasesResponse struct {
+	CurrentVersion   string                `json:"current_version"`
+	MaintenanceUntil *time.Time            `json:"maintenance_until,omitempty"`
+	Term             string                `json:"term,omitempty"`
+	Edition          string                `json:"edition,omitempty"`
+	Releases         []AvailableReleaseDTO `json:"releases"`
+}
+
+func SignInstallationReleasesRequest(p InstallationReleasesPayload, priv ed25519.PrivateKey) (SignedInstallationReleasesRequest, error) {
+	p.InstanceID = ids.Normalize(p.InstanceID)
+	p.KeyFingerprint = strings.ToLower(strings.TrimSpace(p.KeyFingerprint))
+	b, err := json.Marshal(p)
+	if err != nil {
+		return SignedInstallationReleasesRequest{}, err
+	}
+	sig := ed25519.Sign(priv, b)
+	return SignedInstallationReleasesRequest{InstallationReleasesPayload: p, Signature: base64.StdEncoding.EncodeToString(sig)}, nil
+}
+
+func VerifyInstallationReleasesRequest(req SignedInstallationReleasesRequest, pubB64, storedFingerprint string, now time.Time) error {
+	normID := ids.Normalize(req.InstanceID)
+	if !ids.IsUUID(normID) {
+		return errors.New("instance_id must be a canonical UUID")
+	}
+	if !strings.EqualFold(strings.TrimSpace(req.KeyFingerprint), strings.TrimSpace(storedFingerprint)) {
+		return fmt.Errorf("%w: key fingerprint mismatch", ErrInvalidSignature)
+	}
+	if err := checkTimestamp(req.Timestamp, now, CheckInSkew); err != nil {
+		return err
+	}
+	rawPub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pubB64))
+	if err != nil || len(rawPub) != ed25519.PublicKeySize {
+		return errors.New("stored installation public key is invalid")
+	}
+	canonical, err := json.Marshal(req.InstallationReleasesPayload)
+	if err != nil {
+		return err
+	}
+	return verifyEd25519Sig(ed25519.PublicKey(rawPub), canonical, req.Signature)
 }

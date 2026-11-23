@@ -57,6 +57,9 @@ if ($PgPort -le 0) { $PgPort = 54329 }
 if ($env:CENDORYX_SETUP_TEST_PGPORT) { $PgPort = [int]$env:CENDORYX_SETUP_TEST_PGPORT }
 $PgService = 'CendoryxPostgreSQL'
 $Service = 'Cendoryx'
+$UpdaterService = 'CendoryxUpdater'
+$UpdaterConf = Join-Path $Root 'updater.conf'
+$UpdaterPort = 18910
 $ServiceAccount = 'NT SERVICE\Cendoryx'
 $Db = 'cendoryx'
 $Task = 'Cendoryx custody retention'
@@ -307,6 +310,36 @@ function SyncBootstrap {
     if (SetConfLine 'CENDORYX_DATABASE_URL' $newUrl) { Log "bootstrap file: database port is now $PgPort" }
     if (SetConfLine 'CENDORYX_LISTEN_ADDR' "0.0.0.0:$DashboardPort") { Log "bootstrap file: dashboard port is now $DashboardPort" }
     if (SetConfLine 'CENDORYX_AGENT_LISTEN_ADDR' "0.0.0.0:$AgentPort") { Log "bootstrap file: device port is now $AgentPort" }
+    EnsureUpdaterConfig
+}
+
+function EnsureUpdaterConfig {
+    if (-not (Test-Path (Join-Path $App 'cendoryx-updater.exe'))) { return }
+    $tok = ''
+    $m = Select-String -Path $Conf -Pattern '^CENDORYX_UPDATER_TOKEN=(.+)$' -ErrorAction SilentlyContinue
+    if ($m) { $tok = $m.Matches[0].Groups[1].Value.Trim() }
+    if (-not $tok) {
+        $tok = RandomPassword
+        Add-Content -Path $Conf -Value ("CENDORYX_UPDATER_URL=http://127.0.0.1:$UpdaterPort`r`nCENDORYX_UPDATER_TOKEN=$tok") -Encoding ASCII
+    }
+    $spw = if (Test-Path $SuperPw) { SuperPassword } else { '' }
+    $ulines = @(
+        "CENDORYX_UPDATER_PRODUCT=cendoryx",
+        "CENDORYX_UPDATER_LISTEN_ADDR=127.0.0.1:$UpdaterPort",
+        "CENDORYX_UPDATER_TOKEN=$tok",
+        "CENDORYX_UPDATER_MODE=native",
+        "CENDORYX_UPDATER_DATA_DIR=$DataDir",
+        "CENDORYX_UPDATER_BIN_DIR=$App",
+        "CENDORYX_UPDATER_MIGRATIONS_DIR=$(Join-Path $App 'migrations')",
+        "CENDORYX_UPDATER_APP_ROLE_SQL=$(Join-Path $App 'app-role.sql')",
+        "CENDORYX_UPDATER_PG_BIN_DIR=$PgBin",
+        "CENDORYX_UPDATER_DATABASE_URL=postgres://postgres:${spw}@127.0.0.1:${PgPort}/${Db}?sslmode=disable",
+        "CENDORYX_UPDATER_TARGET_SERVICE=$Service",
+        "CENDORYX_UPDATER_READY_URL=http://127.0.0.1:$DashboardPort/readyz",
+        "CENDORYX_UPDATER_VERSION_URL=http://127.0.0.1:$DashboardPort/v1/version",
+        "CENDORYX_UPDATER_APK_DIR=$(Join-Path $DataDir 'apk')"
+    )
+    [IO.File]::WriteAllText($UpdaterConf, ($ulines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
 }
 
 function WriteBootstrap([string]$appPw) {
@@ -323,6 +356,7 @@ function WriteBootstrap([string]$appPw) {
         "CENDORYX_MASTER_KEY=$(RandomString 32)"
     )
     [IO.File]::WriteAllText($Conf, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
+    EnsureUpdaterConfig
 }
 
 function SecureFiles {
@@ -336,6 +370,9 @@ function SecureFiles {
     Exec 'icacls.exe' @($PgData, '/grant', '*S-1-5-20:(OI)(CI)M') | Out-Null
     Exec 'icacls.exe' @($Backups, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '/grant:r', ($ServiceAccount + ':(OI)(CI)M')) | Out-Null
     Exec 'icacls.exe' @($SuperPw, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/grant:r', '*S-1-5-32-544:F') | Out-Null
+    if (Test-Path $UpdaterConf) {
+        Exec 'icacls.exe' @($UpdaterConf, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/grant:r', '*S-1-5-32-544:F') | Out-Null
+    }
 }
 
 # ScBinPath is the binPath= value as sc.exe must receive it: the whole service command line
@@ -367,6 +404,18 @@ function EnsureService {
     }
     $path = (Get-CimInstance Win32_Service -Filter "Name='$Service'").PathName
     Log "service command line: $path"
+    $updExe = Join-Path $App 'cendoryx-updater.exe'
+    if (Test-Path $updExe) {
+        $updBin = '"\"{0}\" -config \"{1}\""' -f $updExe, $UpdaterConf
+        if (-not (Get-Service $UpdaterService -ErrorAction SilentlyContinue)) {
+            Log 'registering CendoryxUpdater service'
+            Invoke-ScExe ('create {0} binPath= {1} start= delayed-auto depend= {2} DisplayName= "Cendoryx MDM Updater"' -f $UpdaterService, $updBin, $PgService)
+            Invoke-ScExe ('description {0} "Cendoryx MDM transactional updater service."' -f $UpdaterService)
+            Invoke-ScExe ('failure {0} reset= 86400 actions= restart/5000/restart/10000/restart/30000' -f $UpdaterService)
+        } else {
+            Invoke-ScExe ('config {0} binPath= {1}' -f $UpdaterService, $updBin)
+        }
+    }
 }
 
 function EnsureFirewall {
@@ -457,6 +506,7 @@ function DoPreUpgrade {
         Log 'existing installation found: backing up before the upgrade'
         DoBackup 'pre-upgrade' | Out-Null
     }
+    if ((Get-Service $UpdaterService -ErrorAction SilentlyContinue) -and (Get-Service $UpdaterService).Status -ne 'Stopped') { Stop-Service $UpdaterService -Force }
     if ((Get-Service $Service).Status -ne 'Stopped') { Stop-Service $Service -Force }
     if ((Get-Service $PgService -ErrorAction SilentlyContinue) -and (Get-Service $PgService).Status -ne 'Stopped') { Stop-Service $PgService -Force }
     StopStrayPostgres
@@ -529,6 +579,7 @@ function CheckPorts {
 }
 function DoInstall {
     if ((Get-Service $Service -ErrorAction SilentlyContinue) -and (Get-Service $Service).Status -ne 'Stopped') { Stop-Service $Service -Force }
+    if ((Get-Service $UpdaterService -ErrorAction SilentlyContinue) -and (Get-Service $UpdaterService).Status -ne 'Stopped') { Stop-Service $UpdaterService -Force }
     Log "ports: dashboard $DashboardPort, devices $AgentPort"
     CheckPorts
     EnsurePostgres
@@ -540,6 +591,7 @@ function DoInstall {
     EnsureFirewall
     EnsureRetentionTask
     Start-Service $Service
+    if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
     if (-not (WaitReady)) {
         $tail = ''
         $svcLog = Join-Path $Logs 'cendoryx.log'
@@ -552,6 +604,10 @@ function DoInstall {
 }
 
 function DoUninstall {
+    if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) {
+        Stop-Service $UpdaterService -Force -ErrorAction SilentlyContinue
+        Exec 'sc.exe' @('delete', $UpdaterService) | Out-Null
+    }
     if (Get-Service $Service -ErrorAction SilentlyContinue) {
         Stop-Service $Service -Force -ErrorAction SilentlyContinue
         Exec 'sc.exe' @('delete', $Service) | Out-Null
@@ -627,6 +683,7 @@ function DoRestore {
     EnsureFirewall
     EnsureRetentionTask
     Start-Service $Service
+    if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
     if (-not (WaitReady)) { Fail 'the restored server did not become ready' }
     RememberSettings
     Log 'restore complete'

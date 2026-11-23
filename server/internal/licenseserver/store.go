@@ -84,6 +84,10 @@ type Store interface {
 	CreateRelease(ctx context.Context, rec ReleaseRecord, actorType, actorID, actorLabel string, now time.Time) (ReleaseRecord, error)
 	ListReleases(ctx context.Context, product string) ([]ReleaseRecord, error)
 	GetRelease(ctx context.Context, id string) (ReleaseRecord, error)
+
+	InsertUpdateRun(ctx context.Context, run UpdateRun) (UpdateRun, error)
+	FinishUpdateRun(ctx context.Context, id, status, toVersion, backupPath, rollbackReason, errMsg string, finishedAt time.Time) error
+	ListUpdateRuns(ctx context.Context, limit int) ([]UpdateRun, error)
 }
 
 type PGStore struct {
@@ -1308,4 +1312,60 @@ func (s *PGStore) GetRelease(ctx context.Context, id string) (ReleaseRecord, err
 	r.Manifest = json.RawMessage(manifestBytes)
 	_ = json.Unmarshal(artifactsBytes, &r.Artifacts)
 	return r, nil
+}
+
+func (s *PGStore) InsertUpdateRun(ctx context.Context, run UpdateRun) (UpdateRun, error) {
+	if run.ID == "" {
+		run.ID = newUUIDString()
+	}
+	if run.StartedAt.IsZero() {
+		run.StartedAt = time.Now().UTC()
+	}
+	if run.Status == "" {
+		run.Status = "running"
+	}
+	if run.Product == "" {
+		run.Product = release.ProductLicenseServer
+	}
+	_, err := s.pool.Exec(ctx, `INSERT INTO license_update_run
+		(id, product, from_version, to_version, trigger, status, backup_path, rollback_reason, error_message, triggered_by, started_at, finished_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		run.ID, run.Product, run.FromVersion, run.ToVersion, run.Trigger, run.Status,
+		run.BackupPath, run.RollbackReason, run.ErrorMessage, run.TriggeredBy, run.StartedAt.UTC(), run.FinishedAt)
+	return run, err
+}
+
+func (s *PGStore) FinishUpdateRun(ctx context.Context, id, status, toVersion, backupPath, rollbackReason, errMsg string, finishedAt time.Time) error {
+	if finishedAt.IsZero() {
+		finishedAt = time.Now().UTC()
+	}
+	_, err := s.pool.Exec(ctx, `UPDATE license_update_run
+		SET status = $2, to_version = COALESCE(NULLIF($3, ''), to_version),
+			backup_path = COALESCE(NULLIF($4, ''), backup_path),
+			rollback_reason = $5, error_message = $6, finished_at = $7
+		WHERE id = $1::uuid`, id, status, toVersion, backupPath, rollbackReason, errMsg, finishedAt.UTC())
+	return err
+}
+
+func (s *PGStore) ListUpdateRuns(ctx context.Context, limit int) ([]UpdateRun, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id::text, product, from_version, to_version, trigger, status,
+		backup_path, rollback_reason, error_message, triggered_by, started_at, finished_at
+		FROM license_update_run ORDER BY started_at DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []UpdateRun{}
+	for rows.Next() {
+		var r UpdateRun
+		if err := rows.Scan(&r.ID, &r.Product, &r.FromVersion, &r.ToVersion, &r.Trigger, &r.Status,
+			&r.BackupPath, &r.RollbackReason, &r.ErrorMessage, &r.TriggeredBy, &r.StartedAt, &r.FinishedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }

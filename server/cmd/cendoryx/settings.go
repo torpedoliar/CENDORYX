@@ -20,16 +20,23 @@ import (
 // dashboard owned these values). It is both the fallback for keys the database does not
 // hold and the one-time seed.
 func envSnapshot(cfg config.Config) settings.Snapshot {
-	return settings.Snapshot{
-		SMTPAddr: cfg.SMTPAddr, SMTPFrom: cfg.SMTPFrom, SMTPUser: cfg.SMTPUser, SMTPPassword: cfg.SMTPPass,
-		TelegramBotToken: cfg.TelegramBotToken, AlertEmailTo: cfg.AlertEmailTo, AlertTelegramChatID: cfg.AlertTelegramChatID,
-		SessionHours:     int(cfg.SessionTTL / time.Hour),
-		LoginMaxAttempts: cfg.LoginMaxAttempts,
-		LoginLockSeconds: int(cfg.LoginLockBase / time.Second), LoginLockMaxSeconds: int(cfg.LoginLockCap / time.Second),
-		LoginIPBurst: cfg.LoginIPBurst, LoginIPPerMinute: int(cfg.LoginIPPerMinute),
-		CustodyRetentionDays: cfg.CustodyRetentionDays,
-		AgentHost:            agentHostOf(cfg.AgentPublicURL),
-	}
+	s := settings.Defaults()
+	s.SMTPAddr = cfg.SMTPAddr
+	s.SMTPFrom = cfg.SMTPFrom
+	s.SMTPUser = cfg.SMTPUser
+	s.SMTPPassword = cfg.SMTPPass
+	s.TelegramBotToken = cfg.TelegramBotToken
+	s.AlertEmailTo = cfg.AlertEmailTo
+	s.AlertTelegramChatID = cfg.AlertTelegramChatID
+	s.SessionHours = int(cfg.SessionTTL / time.Hour)
+	s.LoginMaxAttempts = cfg.LoginMaxAttempts
+	s.LoginLockSeconds = int(cfg.LoginLockBase / time.Second)
+	s.LoginLockMaxSeconds = int(cfg.LoginLockCap / time.Second)
+	s.LoginIPBurst = cfg.LoginIPBurst
+	s.LoginIPPerMinute = int(cfg.LoginIPPerMinute)
+	s.CustodyRetentionDays = cfg.CustodyRetentionDays
+	s.AgentHost = agentHostOf(cfg.AgentPublicURL)
+	return s
 }
 
 // agentHostOf turns CENDORYX_AGENT_PUBLIC_URL into the host[:port] setting.

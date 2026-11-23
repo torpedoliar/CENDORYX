@@ -186,6 +186,8 @@ GRANT UPDATE (offline_threshold_minutes, alert_email_to, alert_telegram_chat_id,
 GRANT SELECT ON public.partner_key TO cendoryx_app;
 -- Instance backups (migration 0045, pilot plan Task 9): installation-wide backup history.
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.backup_run TO cendoryx_app;
+-- Installation updates (migration 0047, pilot plan Task 16): update & rollback history.
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.update_run TO cendoryx_app;
 -- Installation license (migration 0046, ADR 0059, pilot plan Task 11): read-only for the
 -- runtime role; activation runs under the migrator role via cendoryx-admin.
 GRANT SELECT ON public.instance_license TO cendoryx_app;

@@ -590,6 +590,25 @@
                 <input id="set-backup-enabled" type="checkbox" />
                 <span>Aktifkan backup harian otomatis</span>
               </label>
+              <h3>Jadwal Pembaruan Otomatis (Self-Update)</h3>
+              <div class="grid-form">
+                <div>
+                  <label for="set-updates-time">Jam Maintenance (HH:MM)</label>
+                  <input id="set-updates-time" type="text" placeholder="03:00" />
+                </div>
+                <div>
+                  <label for="set-updates-channel">Kanal Rilis Server</label>
+                  <select id="set-updates-channel">
+                    <option value="stable">stable</option>
+                    <option value="pilot">pilot</option>
+                  </select>
+                </div>
+              </div>
+              <label class="checkbox-row">
+                <input id="set-updates-enabled" type="checkbox" />
+                <span>Aktifkan self-update otomatis saat maintenance window</span>
+              </label>
+
               <div>
                 <button type="submit" id="settings-save-btn" class="btn primary">Simpan Pengaturan</button>
               </div>
@@ -612,15 +631,50 @@
 
             <div class="card">
               <div class="row-between">
-                <h2>Backup &amp; Self-Update</h2>
+                <h2>Backup</h2>
                 <button type="button" id="backup-run-now-btn" class="btn primary">Backup Sekarang</button>
               </div>
-              <p class="muted">Self-update menggunakan <code>cendoryx-updater</code> (Task 16).</p>
               <div class="table-wrap">
                 <table id="backups-table">
                   <thead><tr><th>Waktu</th><th>Pemicu</th><th>Status</th><th>File</th></tr></thead>
                   <tbody></tbody>
                 </table>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="row-between">
+              <h2>Pembaruan Server Lisensi (Self-Update)</h2>
+              <div class="pill-row">
+                <span id="ls-updater-pill" class="pill">—</span>
+                <button type="button" id="ls-updates-refresh-btn" class="btn">Muat Ulang</button>
+              </div>
+            </div>
+            <p class="muted">Pembaruan melalui <code>cendoryx-updater</code>: backup pra-update otomatis dan rollback bila healthcheck gagal.</p>
+            <div class="grid-2">
+              <div>
+                <h3>Rilis Tersedia</h3>
+                <div class="table-wrap">
+                  <table id="ls-updates-releases-table">
+                    <thead><tr><th>Versi</th><th>Kanal</th><th>Catatan</th><th>Aksi</th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+              <div>
+                <h3>Unggah Bundle Offline (.zip / .tar.gz)</h3>
+                <form id="ls-selfupdate-upload-form" class="stack">
+                  <input id="ls-selfupdate-file" type="file" accept=".zip,.tar.gz,.tgz" required />
+                  <button type="submit" id="ls-selfupdate-upload-btn" class="btn primary">Unggah &amp; Terapkan</button>
+                </form>
+                <h3 style="margin-top:16px">Riwayat Pembaruan</h3>
+                <div class="table-wrap">
+                  <table id="ls-updates-history-table">
+                    <thead><tr><th>Waktu</th><th>Versi</th><th>Pemicu</th><th>Status</th><th>Detail</th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
               </div>
             </div>
           </div>

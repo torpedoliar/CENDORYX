@@ -31,6 +31,7 @@ type MemStore struct {
 	setupState    SetupState
 	settings      map[string][]byte
 	backupRuns    []BackupRun
+	updateRuns    []UpdateRun
 	audit         []AuditEntry
 	nextAuditID   int64
 }
@@ -954,4 +955,61 @@ func (m *MemStore) GetRelease(_ context.Context, id string) (ReleaseRecord, erro
 		return ReleaseRecord{}, ErrNotFound
 	}
 	return r, nil
+}
+
+func (m *MemStore) InsertUpdateRun(_ context.Context, run UpdateRun) (UpdateRun, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if run.ID == "" {
+		run.ID = newUUIDString()
+	}
+	if run.StartedAt.IsZero() {
+		run.StartedAt = time.Now().UTC()
+	}
+	if run.Status == "" {
+		run.Status = "running"
+	}
+	if run.Product == "" {
+		run.Product = release.ProductLicenseServer
+	}
+	m.updateRuns = append(m.updateRuns, run)
+	return run, nil
+}
+
+func (m *MemStore) FinishUpdateRun(_ context.Context, id, status, toVersion, backupPath, rollbackReason, errMsg string, finishedAt time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.updateRuns {
+		if m.updateRuns[i].ID == id {
+			m.updateRuns[i].Status = status
+			if toVersion != "" {
+				m.updateRuns[i].ToVersion = toVersion
+			}
+			if backupPath != "" {
+				m.updateRuns[i].BackupPath = backupPath
+			}
+			m.updateRuns[i].RollbackReason = rollbackReason
+			m.updateRuns[i].ErrorMessage = errMsg
+			t := finishedAt
+			if t.IsZero() {
+				t = time.Now().UTC()
+			}
+			m.updateRuns[i].FinishedAt = &t
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
+func (m *MemStore) ListUpdateRuns(_ context.Context, limit int) ([]UpdateRun, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if limit <= 0 || limit > 100 {
+		limit = 30
+	}
+	out := make([]UpdateRun, 0, min(limit, len(m.updateRuns)))
+	for i := len(m.updateRuns) - 1; i >= 0 && len(out) < limit; i-- {
+		out = append(out, m.updateRuns[i])
+	}
+	return out, nil
 }

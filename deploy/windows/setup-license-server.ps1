@@ -45,6 +45,9 @@ if ($env:CENDORYX_LS_TEST_PGPORT) { $PgPort = [int]$env:CENDORYX_LS_TEST_PGPORT 
 
 $PgService = 'CendoryxLicenseServerPG'
 $Service = 'CendoryxLicenseServer'
+$UpdaterService = 'CendoryxLicenseUpdater'
+$UpdaterConf = Join-Path $Root 'updater.conf'
+$UpdaterPort = 18911
 $ServiceAccount = 'NT SERVICE\CendoryxLicenseServer'
 $Db = 'cendoryx_central'
 $DbRole = 'cendoryx_license'
@@ -266,6 +269,35 @@ function SyncBootstrap {
     $newUrl = $url -replace '@127\.0\.0\.1:\d+/', "@127.0.0.1:$PgPort/"
     if (SetConfLine 'CENDORYX_CENTRAL_DATABASE_URL' $newUrl) { Log "bootstrap file: database port is now $PgPort" }
     if (SetConfLine 'CENDORYX_CENTRAL_LISTEN_ADDR' "0.0.0.0:$Port") { Log "bootstrap file: port is now $Port" }
+    EnsureUpdaterConfig
+}
+
+function EnsureUpdaterConfig {
+    if (-not (Test-Path (Join-Path $App 'cendoryx-updater.exe'))) { return }
+    $tok = ''
+    $m = Select-String -Path $Conf -Pattern '^CENDORYX_CENTRAL_UPDATER_TOKEN=(.+)$' -ErrorAction SilentlyContinue
+    if ($m) { $tok = $m.Matches[0].Groups[1].Value.Trim() }
+    if (-not $tok) {
+        $tok = RandomPassword
+        Add-Content -Path $Conf -Value ("CENDORYX_CENTRAL_UPDATER_URL=http://127.0.0.1:$UpdaterPort`r`nCENDORYX_CENTRAL_UPDATER_TOKEN=$tok") -Encoding ASCII
+    }
+    $spw = if (Test-Path $SuperPw) { SuperPassword } else { '' }
+    $ulines = @(
+        "CENDORYX_UPDATER_PRODUCT=cendoryx-license-server",
+        "CENDORYX_UPDATER_LISTEN_ADDR=127.0.0.1:$UpdaterPort",
+        "CENDORYX_UPDATER_TOKEN=$tok",
+        "CENDORYX_UPDATER_MODE=native",
+        "CENDORYX_UPDATER_DATA_DIR=$DataDir",
+        "CENDORYX_UPDATER_BIN_DIR=$App",
+        "CENDORYX_UPDATER_MIGRATIONS_DIR=$(Join-Path $App 'migrations-central')",
+        "CENDORYX_UPDATER_APP_ROLE_SQL=$(Join-Path $App 'license-server-role.sql')",
+        "CENDORYX_UPDATER_PG_BIN_DIR=$PgBin",
+        "CENDORYX_UPDATER_DATABASE_URL=postgres://postgres:${spw}@127.0.0.1:${PgPort}/${Db}?sslmode=disable",
+        "CENDORYX_UPDATER_TARGET_SERVICE=$Service",
+        "CENDORYX_UPDATER_READY_URL=http://127.0.0.1:$Port/readyz",
+        "CENDORYX_UPDATER_VERSION_URL=http://127.0.0.1:$Port/v1/version"
+    )
+    [IO.File]::WriteAllText($UpdaterConf, ($ulines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
 }
 
 function WriteBootstrap([string]$appPw) {
@@ -279,6 +311,7 @@ function WriteBootstrap([string]$appPw) {
         "CENDORYX_CENTRAL_MASTER_KEY=$(RandomString 32)"
     )
     [IO.File]::WriteAllText($Conf, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
+    EnsureUpdaterConfig
 }
 
 function SecureFiles {
@@ -291,6 +324,9 @@ function SecureFiles {
     Exec 'icacls.exe' @($PgData, '/grant', '*S-1-5-20:(OI)(CI)M') | Out-Null
     Exec 'icacls.exe' @($Backups, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '/grant:r', ($ServiceAccount + ':(OI)(CI)M')) | Out-Null
     Exec 'icacls.exe' @($SuperPw, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/grant:r', '*S-1-5-32-544:F') | Out-Null
+    if (Test-Path $UpdaterConf) {
+        Exec 'icacls.exe' @($UpdaterConf, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/grant:r', '*S-1-5-32-544:F') | Out-Null
+    }
 }
 
 function ScBinPath {
@@ -315,6 +351,18 @@ function EnsureService {
         Invoke-ScExe ('failure {0} reset= 86400 actions= restart/5000/restart/10000/restart/30000' -f $Service)
     } else {
         Invoke-ScExe ('config {0} binPath= {1}' -f $Service, $bin)
+    }
+    $updExe = Join-Path $App 'cendoryx-updater.exe'
+    if (Test-Path $updExe) {
+        $updBin = '"\"{0}\" -config \"{1}\""' -f $updExe, $UpdaterConf
+        if (-not (Get-Service $UpdaterService -ErrorAction SilentlyContinue)) {
+            Log 'registering CendoryxLicenseUpdater service'
+            Invoke-ScExe ('create {0} binPath= {1} start= delayed-auto depend= {2} DisplayName= "Cendoryx License Server Updater"' -f $UpdaterService, $updBin, $PgService)
+            Invoke-ScExe ('description {0} "Cendoryx License Server transactional updater service."' -f $UpdaterService)
+            Invoke-ScExe ('failure {0} reset= 86400 actions= restart/5000/restart/10000/restart/30000' -f $UpdaterService)
+        } else {
+            Invoke-ScExe ('config {0} binPath= {1}' -f $UpdaterService, $updBin)
+        }
     }
 }
 
@@ -391,6 +439,7 @@ function DoPreUpgrade {
         StartAll
         DoBackup 'pre-upgrade' | Out-Null
     }
+    if ((Get-Service $UpdaterService -ErrorAction SilentlyContinue) -and (Get-Service $UpdaterService).Status -ne 'Stopped') { Stop-Service $UpdaterService -Force }
     if ((Get-Service $Service).Status -ne 'Stopped') { Stop-Service $Service -Force }
     if ((Get-Service $PgService -ErrorAction SilentlyContinue) -and (Get-Service $PgService).Status -ne 'Stopped') { Stop-Service $PgService -Force }
     StopStrayPostgres
@@ -410,6 +459,7 @@ function RememberedProxyIp {
 
 function DoInstall {
     if ((Get-Service $Service -ErrorAction SilentlyContinue) -and (Get-Service $Service).Status -ne 'Stopped') { Stop-Service $Service -Force }
+    if ((Get-Service $UpdaterService -ErrorAction SilentlyContinue) -and (Get-Service $UpdaterService).Status -ne 'Stopped') { Stop-Service $UpdaterService -Force }
     Log "License Server port $Port"
     CheckPorts
     EnsurePostgres
@@ -420,6 +470,7 @@ function DoInstall {
     SecureFiles
     EnsureFirewall
     Start-Service $Service
+    if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
     if (-not (WaitReady)) { Fail "License Server did not become ready on port $Port" }
     RememberSettings
     Log "Cendoryx License Server is running on port $Port"
@@ -427,6 +478,10 @@ function DoInstall {
 }
 
 function DoUninstall {
+    if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) {
+        Stop-Service $UpdaterService -Force -ErrorAction SilentlyContinue
+        Exec 'sc.exe' @('delete', $UpdaterService) | Out-Null
+    }
     if (Get-Service $Service -ErrorAction SilentlyContinue) {
         Stop-Service $Service -Force -ErrorAction SilentlyContinue
         Exec 'sc.exe' @('delete', $Service) | Out-Null

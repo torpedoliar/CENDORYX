@@ -76,6 +76,12 @@ type instanceSettingsPatch struct {
 	BackupDir            *string `json:"backup_dir"`
 	BackupRetentionCount *int    `json:"backup_retention_count"`
 	BackupPassphrase     *string `json:"backup_passphrase"`
+	// Updates & agent rollout (Task 16).
+	UpdatesWindowEnabled      *bool   `json:"updates_window_enabled"`
+	UpdatesWindowTime         *string `json:"updates_window_time"`
+	UpdatesChannel            *string `json:"updates_channel"`
+	AgentUpdateChannel        *string `json:"agent_update_channel"`
+	AgentUpdateRolloutPercent *int    `json:"agent_update_rollout_percent"`
 }
 
 func handlePutInstanceSettings(w http.ResponseWriter, r *http.Request, svc *settings.Service, s store.Session) {
@@ -100,6 +106,9 @@ func handlePutInstanceSettings(w http.ResponseWriter, r *http.Request, svc *sett
 		EnrollPerTokenPerMinute: in.EnrollPerTokenPerMinute, EnrollGlobalPerMinute: in.EnrollGlobalPerMinute,
 		BackupEnabled: in.BackupEnabled, BackupTime: in.BackupTime, BackupDir: in.BackupDir,
 		BackupRetentionCount: in.BackupRetentionCount, BackupPassphrase: in.BackupPassphrase,
+		UpdatesWindowEnabled: in.UpdatesWindowEnabled, UpdatesWindowTime: in.UpdatesWindowTime,
+		UpdatesChannel: in.UpdatesChannel, AgentUpdateChannel: in.AgentUpdateChannel,
+		AgentUpdateRolloutPercent: in.AgentUpdateRolloutPercent,
 	}, "admin:"+s.Email, store.SettingsAudit{TenantID: s.TenantID, Actor: actor})
 	var ve *settings.ValidationError
 	switch {

@@ -44,6 +44,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'build cendoryx.exe failed' }
     go build -buildvcs=false -trimpath -ldflags $ldflags -o (Join-Path $stage 'cendoryx-admin.exe') ./cmd/admin
     if ($LASTEXITCODE -ne 0) { throw 'build cendoryx-admin.exe failed' }
+    go build -buildvcs=false -trimpath -ldflags $ldflags -o (Join-Path $stage 'cendoryx-updater.exe') ./cmd/updater
+    if ($LASTEXITCODE -ne 0) { throw 'build cendoryx-updater.exe failed' }
 } finally { Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue; Pop-Location }
 Copy-Item (Join-Path $PSScriptRoot 'windows/setup.ps1'), (Join-Path $PSScriptRoot 'windows/retention.ps1') $stage
 Copy-Item (Join-Path $root 'server/dev/app-role.sql') $stage

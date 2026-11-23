@@ -157,9 +157,12 @@ func serveContext(ctx context.Context, configPath string) error {
 		LoginPolicy:    auth.DefaultLoginPolicy,
 		LoginLimiter:   ratelimit.New(15, 30),
 		CheckReady:     pool.Ping,
+		UpdaterURL:     cfg.UpdaterURL,
+		UpdaterToken:   cfg.UpdaterToken,
 	}
 
 	go licenseserver.StartBackupScheduler(ctx, opts)
+	go licenseserver.StartUpdateScheduler(ctx, opts)
 
 	srv := &http.Server{
 		Addr:         cfg.ListenAddr,

@@ -1976,7 +1976,45 @@ export const en = {
   "instance": {
     "title": "Installation settings",
     "hint": "Applies to this whole Cendoryx server, immediately and without a restart. Only an instance admin sees this card.",
-    "tab": { "notify": "Email & Telegram", "security": "Security", "network": "Network", "agent": "Agent APK", "backup": "Backups", "retention": "Retention" },
+    "tab": { "notify": "Email & Telegram", "security": "Security", "network": "Network", "agent": "Agent APK", "backup": "Backups", "updates": "Updates", "retention": "Retention" },
+    "updates": {
+      "currentVersion": "Installed version",
+      "updaterOnline": "Updater ready ({{mode}})",
+      "updaterDown": "Updater unreachable",
+      "updaterUnconfigured": "Updater unconfigured",
+      "licenseServerError": "License Server unreachable",
+      "scheduleTitle": "Scheduled update window",
+      "agentRolloutTitle": "Staged agent APK rollout",
+      "offlineTitle": "Upload offline update bundle",
+      "offlineNote": "Select an Ed25519-signed .zip or .tar.gz release bundle for air-gapped servers.",
+      "bundleInput": "Update bundle file",
+      "uploadAndApply": "Upload & Apply",
+      "applying": "Applying…",
+      "availableTitle": "Available releases",
+      "emptyReleases": "No releases returned by the License Server.",
+      "updateNow": "Update now",
+      "historyTitle": "Update history",
+      "emptyHistory": "No update runs recorded yet.",
+      "loadError": "Cannot load update status.",
+      "applyError": "Failed to start update.",
+      "uploadError": "Update bundle rejected.",
+      "startedNotice": "Update to {{version}} started. The server is restarting…",
+      "restartingNotice": "Server is still restarting. Refresh this page shortly.",
+      "completedNotice": "Update complete. Running version is now {{version}}.",
+      "rolledBackNotice": "Update to {{to}} rolled back automatically: {{reason}}",
+      "col": {
+        "version": "Version",
+        "channel": "Channel",
+        "releasedAt": "Released",
+        "notes": "Release notes",
+        "action": "Action",
+        "time": "Started",
+        "versions": "Version",
+        "trigger": "Trigger",
+        "status": "Status",
+        "detail": "Details / Rollback"
+      }
+    },
     "backup": {
       "scheduleTitle": "Scheduled backups",
       "manualTitle": "Manual backup and restore",
@@ -2099,7 +2137,12 @@ export const en = {
       "backup_time": "Schedule time (HH:MM)",
       "backup_dir": "Destination folder",
       "backup_retention_count": "Backups kept",
-      "backup_passphrase": "Bootstrap encryption passphrase (optional)"
+      "backup_passphrase": "Bootstrap encryption passphrase (optional)",
+      "updates_window_enabled": "Enable automatic updates in maintenance window",
+      "updates_window_time": "Maintenance window time (HH:MM)",
+      "updates_channel": "Server release channel",
+      "agent_update_channel": "Agent APK update channel",
+      "agent_update_rollout_percent": "Agent rollout percentage (%)"
     },
     "fieldHint": {
       "session_hours": "{{min}}–{{max}}. Applies to the next sign-in.",
@@ -2119,7 +2162,11 @@ export const en = {
       "backup_time": "24-hour local server time, e.g. 02:00.",
       "backup_dir": "Local directory, UNC share (\\\\nas\\share) or mounted NFS path. Empty uses the default folder.",
       "backup_retention_count": "{{min}}–{{max}} archives kept in the folder.",
-      "backup_passphrase": "When set, cendoryx.conf is sealed inside the archive as cendoryx.conf.enc."
+      "backup_passphrase": "When set, cendoryx.conf is sealed inside the archive as cendoryx.conf.enc.",
+      "updates_window_time": "24-hour local server time, e.g. 03:00.",
+      "updates_channel": "stable follows general releases; pilot receives early builds.",
+      "agent_update_channel": "APK track devices follow on heartbeat checks.",
+      "agent_update_rollout_percent": "Deterministic per-device percentage (0–100%)."
     }
   },
   "health": {

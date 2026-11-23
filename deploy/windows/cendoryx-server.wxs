@@ -114,6 +114,9 @@
       <Component Id="AdminExe" Guid="{8C2F4E61-7B9A-4D03-A5E8-1F6C3B2D9E40}">
         <File Id="AdminExeFile" Source="$(var.Stage)\cendoryx-admin.exe" KeyPath="yes" />
       </Component>
+      <Component Id="UpdaterExe" Guid="{4F6A8C2D-1E3B-4A79-9D5E-2C8F0B4A1D67}">
+        <File Id="UpdaterExeFile" Source="$(var.Stage)\cendoryx-updater.exe" KeyPath="yes" />
+      </Component>
       <Component Id="SetupScript" Guid="{1E9A7C35-6D2B-4F88-B041-9A3E5C7D2F16}">
         <File Id="SetupScriptFile" Source="$(var.Stage)\setup.ps1" KeyPath="yes" />
       </Component>

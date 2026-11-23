@@ -69,7 +69,8 @@ try {
     Check 'a second migrate run applies nothing new' (Scalar $Db 'SELECT count(*) FROM cendoryx_deploy.applied_migration') $migs
     WriteBootstrap $pw
     $confLines = Get-Content $Conf
-    Check 'bootstrap file has the six settings' (@($confLines | Where-Object { $_ -match '^CENDORYX_' })).Count 6
+    Check 'bootstrap file has the eight settings' (@($confLines | Where-Object { $_ -match '^CENDORYX_' })).Count 8
+    Check 'updater config written beside bootstrap' (Test-Path $UpdaterConf) True
     Check 'bootstrap names the private cluster port' ([bool]($confLines -match ":$PgPort/cendoryx\?sslmode=disable")) True
     SecureFiles
     Check 'server starts from the bootstrap file and is ready' (ServerStart) True

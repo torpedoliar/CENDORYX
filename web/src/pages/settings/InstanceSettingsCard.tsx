@@ -11,8 +11,9 @@ import { useSession } from '../../app/AuthSession'
 import { ProxyGuide } from './ProxyGuide'
 import { AgentApkPanel } from './AgentApkPanel'
 import { BackupPanel } from './BackupPanel'
+import { UpdatesPanel } from './UpdatesPanel'
 
-type Tab = 'notify' | 'security' | 'network' | 'agent' | 'backup' | 'retention'
+type Tab = 'notify' | 'security' | 'network' | 'agent' | 'backup' | 'updates' | 'retention'
 
 /** Editable copy of the settings; secrets start empty and are only sent when typed. */
 type Draft = Omit<ApiInstanceSettings, 'smtp_password_set' | 'telegram_bot_token_set' | 'backup_passphrase_set' | 'secrets_writable'> & {
@@ -25,10 +26,10 @@ type Draft = Omit<ApiInstanceSettings, 'smtp_password_set' | 'telegram_bot_token
 }
 
 const NUMBER_FIELDS = ['session_hours', 'login_max_attempts', 'login_lock_seconds', 'login_lock_max_seconds', 'login_ip_burst', 'login_ip_per_minute', 'custody_retention_days',
-  'enroll_per_token_per_minute', 'enroll_global_per_minute', 'backup_retention_count'] as const
+  'enroll_per_token_per_minute', 'enroll_global_per_minute', 'backup_retention_count', 'agent_update_rollout_percent'] as const
 const TEXT_FIELDS = ['smtp_addr', 'smtp_from', 'smtp_user', 'alert_email_to', 'alert_telegram_chat_id',
   'dashboard_url', 'dashboard_internal_url', 'agent_host', 'agent_extra_hosts', 'trusted_proxies',
-  'backup_time', 'backup_dir'] as const
+  'backup_time', 'backup_dir', 'updates_window_time', 'updates_channel', 'agent_update_channel'] as const
 
 function draftOf(s: ApiInstanceSettings): Draft {
   return {
@@ -41,6 +42,9 @@ function draftOf(s: ApiInstanceSettings): Draft {
     agent_extra_hosts: s.agent_extra_hosts, trusted_proxies: s.trusted_proxies,
     enroll_per_token_per_minute: s.enroll_per_token_per_minute, enroll_global_per_minute: s.enroll_global_per_minute,
     backup_enabled: s.backup_enabled, backup_time: s.backup_time, backup_dir: s.backup_dir, backup_retention_count: s.backup_retention_count,
+    updates_window_enabled: s.updates_window_enabled, updates_window_time: s.updates_window_time,
+    updates_channel: s.updates_channel, agent_update_channel: s.agent_update_channel,
+    agent_update_rollout_percent: s.agent_update_rollout_percent,
     smtp_password: '', telegram_bot_token: '', backup_passphrase: '',
     clear_smtp_password: false, clear_telegram_bot_token: false, clear_backup_passphrase: false,
   }
@@ -52,6 +56,7 @@ function patchOf(loaded: ApiInstanceSettings, d: Draft): ApiInstanceSettingsPatc
   for (const k of TEXT_FIELDS) if (d[k].trim() !== loaded[k]) p[k] = d[k].trim()
   for (const k of NUMBER_FIELDS) if (d[k] !== loaded[k]) p[k] = d[k]
   if (d.backup_enabled !== loaded.backup_enabled) p.backup_enabled = d.backup_enabled
+  if (d.updates_window_enabled !== loaded.updates_window_enabled) p.updates_window_enabled = d.updates_window_enabled
   if (d.clear_smtp_password) p.smtp_password = ''
   else if (d.smtp_password !== '') p.smtp_password = d.smtp_password
   if (d.clear_telegram_bot_token) p.telegram_bot_token = ''
@@ -178,6 +183,7 @@ export function InstanceSettingsCard() {
               { value: 'network', label: t('instance.tab.network') },
               { value: 'agent', label: t('instance.tab.agent') },
               { value: 'backup', label: t('instance.tab.backup') },
+              { value: 'updates', label: t('instance.tab.updates') },
               { value: 'retention', label: t('instance.tab.retention') },
             ]} />
           </div>
@@ -248,6 +254,15 @@ export function InstanceSettingsCard() {
         {tab === 'agent' && <AgentApkPanel base={base} />}
         {draft && loaded && tab === 'backup' && (
           <BackupPanel
+            base={base}
+            loaded={loaded}
+            draft={draft}
+            dirty={dirty}
+            onUpdate={(p) => { setDraft((d) => d ? { ...d, ...p } : d); setMessage('') }}
+          />
+        )}
+        {draft && loaded && tab === 'updates' && (
+          <UpdatesPanel
             base={base}
             loaded={loaded}
             draft={draft}

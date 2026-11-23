@@ -73,6 +73,9 @@
       <Component Id="LsExe" Guid="{912277B1-4C5D-48C0-B2B2-3D2E5E4F0001}">
         <File Id="LsExeFile" Source="$(var.Stage)\cendoryx-license-server.exe" KeyPath="yes" />
       </Component>
+      <Component Id="LsUpdaterExe" Guid="{912277B1-4C5D-48C0-B2B2-3D2E5E4F0005}">
+        <File Id="LsUpdaterExeFile" Source="$(var.Stage)\cendoryx-updater.exe" KeyPath="yes" />
+      </Component>
       <Component Id="LsSetupScript" Guid="{912277B1-4C5D-48C0-B2B2-3D2E5E4F0002}">
         <File Id="LsSetupScriptFile" Source="$(var.Stage)\setup-license-server.ps1" KeyPath="yes" />
       </Component>

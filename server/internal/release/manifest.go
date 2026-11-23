@@ -61,6 +61,7 @@ type ArtifactSpec struct {
 	Variant   string `json:"variant,omitempty"`
 	Kind      string `json:"kind"`
 	Filename  string `json:"filename"`
+	Digest    string `json:"digest,omitempty"`
 	SizeBytes int64  `json:"size_bytes"`
 	SHA256    string `json:"sha256"`
 }
@@ -182,23 +183,33 @@ func canonicalCopy(m Manifest) (Manifest, []byte, error) {
 	arts := make([]ArtifactSpec, len(m.Artifacts))
 	seenFiles := make(map[string]struct{}, len(m.Artifacts))
 	for i, a := range m.Artifacts {
-		if !SafeFilename(a.Filename) {
-			return Manifest{}, nil, fmt.Errorf("%w: unsafe artifact filename %q", ErrInvalidManifest, a.Filename)
+		if a.Kind == "docker" {
+			if !validDockerRef(a.Filename) || !validSha256Digest(a.Digest) {
+				return Manifest{}, nil, fmt.Errorf("%w: docker artifact %q requires valid sha256:<64hex> digest", ErrInvalidManifest, a.Filename)
+			}
+			a.SHA256 = strings.ToLower(strings.TrimPrefix(a.Digest, "sha256:"))
+			if a.SizeBytes < 0 {
+				return Manifest{}, nil, fmt.Errorf("%w: artifact %s size_bytes cannot be negative", ErrInvalidManifest, a.Filename)
+			}
+		} else {
+			if !SafeFilename(a.Filename) {
+				return Manifest{}, nil, fmt.Errorf("%w: unsafe artifact filename %q", ErrInvalidManifest, a.Filename)
+			}
+			a.SHA256 = strings.ToLower(strings.TrimSpace(a.SHA256))
+			if len(a.SHA256) != 64 {
+				return Manifest{}, nil, fmt.Errorf("%w: artifact %s sha256 must be 64 hex chars", ErrInvalidManifest, a.Filename)
+			}
+			if _, err := hex.DecodeString(a.SHA256); err != nil {
+				return Manifest{}, nil, fmt.Errorf("%w: artifact %s sha256 invalid hex", ErrInvalidManifest, a.Filename)
+			}
+			if a.SizeBytes <= 0 {
+				return Manifest{}, nil, fmt.Errorf("%w: artifact %s size_bytes must be positive", ErrInvalidManifest, a.Filename)
+			}
 		}
 		if _, dup := seenFiles[a.Filename]; dup {
 			return Manifest{}, nil, fmt.Errorf("%w: duplicate artifact filename %q", ErrInvalidManifest, a.Filename)
 		}
 		seenFiles[a.Filename] = struct{}{}
-		a.SHA256 = strings.ToLower(strings.TrimSpace(a.SHA256))
-		if len(a.SHA256) != 64 {
-			return Manifest{}, nil, fmt.Errorf("%w: artifact %s sha256 must be 64 hex chars", ErrInvalidManifest, a.Filename)
-		}
-		if _, err := hex.DecodeString(a.SHA256); err != nil {
-			return Manifest{}, nil, fmt.Errorf("%w: artifact %s sha256 invalid hex", ErrInvalidManifest, a.Filename)
-		}
-		if a.SizeBytes <= 0 {
-			return Manifest{}, nil, fmt.Errorf("%w: artifact %s size_bytes must be positive", ErrInvalidManifest, a.Filename)
-		}
 		if strings.TrimSpace(a.OS) == "" || strings.TrimSpace(a.Arch) == "" || strings.TrimSpace(a.Kind) == "" {
 			return Manifest{}, nil, fmt.Errorf("%w: artifact %s requires os, arch, and kind", ErrInvalidManifest, a.Filename)
 		}
@@ -283,6 +294,9 @@ func VerifyArtifactsDir(m Manifest, dir string) error {
 	}
 	hasAPK := false
 	for _, a := range m.Artifacts {
+		if a.Kind == "docker" {
+			continue
+		}
 		p := filepath.Join(dir, a.Filename)
 		if err := VerifyArtifactFile(a, p, m.Android); err != nil {
 			return err

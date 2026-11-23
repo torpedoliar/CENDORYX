@@ -228,14 +228,14 @@ func TestBackupSettingsRoundTripAndValidation(t *testing.T) {
 	}
 
 	for name, bad := range map[string]Patch{
-		"empty time":       {BackupTime: str("")},
-		"bad time hour":    {BackupTime: str("24:00")},
-		"bad time min":     {BackupTime: str("12:60")},
-		"bad time format":  {BackupTime: str("2:00")},
-		"retention zero":   {BackupRetentionCount: num(0)},
-		"retention high":   {BackupRetentionCount: num(366)},
-		"dir newline":      {BackupDir: str("/tmp/a\nb")},
-		"dir too long":     {BackupDir: str(strings.Repeat("a", 513))},
+		"empty time":      {BackupTime: str("")},
+		"bad time hour":   {BackupTime: str("24:00")},
+		"bad time min":    {BackupTime: str("12:60")},
+		"bad time format": {BackupTime: str("2:00")},
+		"retention zero":  {BackupRetentionCount: num(0)},
+		"retention high":  {BackupRetentionCount: num(366)},
+		"dir newline":     {BackupDir: str("/tmp/a\nb")},
+		"dir too long":    {BackupDir: str(strings.Repeat("a", 513))},
 	} {
 		var ve *ValidationError
 		if _, err := svc.Apply(ctx, bad, "admin:test", store.SettingsAudit{}); !errors.As(err, &ve) {

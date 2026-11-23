@@ -195,6 +195,11 @@ type Options struct {
 	BuildInfo      *buildinfo.Info
 	Identity       *identity.Holder
 	EnsureIdentity func(ctx context.Context, actor string) (identity.Identity, error)
+	// Instance updates (pilot plan Task 16): loopback cendoryx-updater channel + update run history store.
+	UpdaterURL   string
+	UpdaterToken string
+	UpdateStore  UpdateStore
+	CentralURL   string
 }
 
 // checkAttestationStatus returns true when the chain may proceed. A hit in enforce mode
@@ -349,6 +354,7 @@ func New(opts Options) http.Handler {
 		registerSettingsRoutes,
 		registerInstanceSettingsRoutes,
 		registerBackupHealthRoutes,
+		registerUpdatesRoutes,
 		registerNetworkRoutes,
 		registerAgentAPKRoutes,
 		registerSetupRoutes,

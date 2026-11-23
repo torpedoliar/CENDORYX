@@ -129,6 +129,9 @@ type Config struct {
 	// phones telemetry in. Empty URL disables it entirely (default, dev-safe).
 	CentralURL             string
 	CentralRegistrationKey string
+	// Updater channel (pilot plan Task 16): local loopback updater daemon/service + bearer token.
+	UpdaterURL   string
+	UpdaterToken string
 
 	// Backup (Task 9): optional privileged DB URL for pg_dump (defaults to DatabaseURL)
 	// and explicit pg_dump binary path (auto-discovered otherwise).
@@ -345,6 +348,17 @@ func Load() (Config, error) {
 	c.CentralRegistrationKey = strings.TrimSpace(getenv("CENDORYX_CENTRAL_REGISTRATION_KEY"))
 	if (c.CentralURL == "") != (c.CentralRegistrationKey == "") {
 		return Config{}, errors.New("CENDORYX_CENTRAL_URL and CENDORYX_CENTRAL_REGISTRATION_KEY must be set together")
+	}
+	c.UpdaterURL = strings.TrimRight(strings.TrimSpace(getenv("CENDORYX_UPDATER_URL")), "/")
+	c.UpdaterToken = strings.TrimSpace(getenv("CENDORYX_UPDATER_TOKEN"))
+	if c.UpdaterURL != "" {
+		u, err := url.Parse(c.UpdaterURL)
+		if err != nil || u.Scheme != "http" || !isLoopback(u.Hostname()) || u.Port() == "" || u.RawQuery != "" {
+			return Config{}, errors.New("CENDORYX_UPDATER_URL must be an http://127.0.0.1:<port> loopback URL")
+		}
+		if c.UpdaterToken == "" {
+			return Config{}, errors.New("CENDORYX_UPDATER_URL requires CENDORYX_UPDATER_TOKEN")
+		}
 	}
 	c.CustodyRetentionDays = 1825 // 5 years, ADR 0010
 	if v := strings.TrimSpace(getenv("CENDORYX_RETENTION_CUSTODY_DAYS")); v != "" {

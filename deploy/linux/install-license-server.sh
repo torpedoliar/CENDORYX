@@ -18,6 +18,9 @@ INSTALLER_CONF="$CONF_DIR/installer.conf"
 DATA_DIR=/var/lib/cendoryx-license-server
 BACKUP_DIR="$DATA_DIR/backups"
 SERVICE=cendoryx-license-server
+UPDATER_SERVICE=cendoryx-license-updater
+UPDATER_CONF="$CONF_DIR/updater.conf"
+UPDATER_PORT=18911
 DB=cendoryx_central
 DB_ROLE=cendoryx_license
 SVC_USER=cendoryx-license
@@ -155,6 +158,47 @@ remember_network() {
 sync_bootstrap() {
   sed -i -e "s|^CENDORYX_CENTRAL_LISTEN_ADDR=.*|CENDORYX_CENTRAL_LISTEN_ADDR=0.0.0.0:${PORT}|" "$CONF"
   [ "$OLD_PORT" = "$PORT" ] || say "bootstrap file: port is now $PORT"
+  ensure_updater_config
+}
+
+ensure_updater_config() {
+  [ -x "$PREFIX/bin/cendoryx-updater" ] || return 0
+  local tok="" upw=""
+  if [ -f "$CONF" ]; then
+    tok="$(sed -n 's|^CENDORYX_CENTRAL_UPDATER_TOKEN=||p' "$CONF" | tail -1 || true)"
+  fi
+  if [ -z "$tok" ]; then
+    tok="$(random_pw)"
+    printf 'CENDORYX_CENTRAL_UPDATER_URL=http://127.0.0.1:%s\nCENDORYX_CENTRAL_UPDATER_TOKEN=%s\n' "$UPDATER_PORT" "$tok" >>"$CONF"
+  fi
+  if [ -f "$UPDATER_CONF" ]; then
+    upw="$(sed -n 's|^CENDORYX_UPDATER_DATABASE_URL=postgres://cendoryx_ls_updater:\([^@]*\)@.*|\1|p' "$UPDATER_CONF" | tail -1 || true)"
+  fi
+  [ -n "$upw" ] || upw="$(random_pw)"
+  as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$upw" <<SQL
+SELECT format('CREATE ROLE cendoryx_ls_updater SUPERUSER LOGIN PASSWORD %L', :'pw')
+ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_ls_updater')
+\gexec
+SQL
+  as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$upw" <<<"ALTER ROLE cendoryx_ls_updater WITH SUPERUSER PASSWORD :'pw';"
+  (
+    umask 077
+    cat >"$UPDATER_CONF" <<EOF
+CENDORYX_UPDATER_PRODUCT=cendoryx-license-server
+CENDORYX_UPDATER_LISTEN_ADDR=127.0.0.1:${UPDATER_PORT}
+CENDORYX_UPDATER_TOKEN=${tok}
+CENDORYX_UPDATER_MODE=native
+CENDORYX_UPDATER_DATA_DIR=${DATA_DIR}
+CENDORYX_UPDATER_BIN_DIR=${PREFIX}/bin
+CENDORYX_UPDATER_MIGRATIONS_DIR=${PREFIX}/share/migrations-central
+CENDORYX_UPDATER_APP_ROLE_SQL=${PREFIX}/share/license-server-role.sql
+CENDORYX_UPDATER_DATABASE_URL=postgres://cendoryx_ls_updater:${upw}@127.0.0.1:5432/${DB}?sslmode=disable
+CENDORYX_UPDATER_TARGET_SERVICE=${SERVICE}
+CENDORYX_UPDATER_READY_URL=http://127.0.0.1:${PORT}/readyz
+CENDORYX_UPDATER_VERSION_URL=http://127.0.0.1:${PORT}/v1/version
+EOF
+  )
+  chmod 0600 "$UPDATER_CONF"
 }
 
 os_distro() {
@@ -248,12 +292,19 @@ install_files() {
   [ -d "$PKG_DIR/migrations-central" ] || die "migrations-central/ missing"
 
   install -m 0755 "$PKG_DIR/cendoryx-license-server" "$PREFIX/bin/cendoryx-license-server.new"
+  if [ -f "$PKG_DIR/cendoryx-updater" ]; then
+    install -m 0755 "$PKG_DIR/cendoryx-updater" "$PREFIX/bin/cendoryx-updater.new"
+  fi
   rm -rf "$PREFIX/share/migrations-central.new"
   cp -r "$PKG_DIR/migrations-central" "$PREFIX/share/migrations-central.new"
   install -m 0644 "$PKG_DIR/license-server-role.sql" "$PREFIX/share/license-server-role.sql"
   chmod -R a+rX "$PREFIX/share"
   [ -f "$PREFIX/bin/cendoryx-license-server" ] && mv -f "$PREFIX/bin/cendoryx-license-server" "$PREFIX/bin/cendoryx-license-server.old"
   mv -f "$PREFIX/bin/cendoryx-license-server.new" "$PREFIX/bin/cendoryx-license-server"
+  if [ -f "$PREFIX/bin/cendoryx-updater.new" ]; then
+    [ -f "$PREFIX/bin/cendoryx-updater" ] && mv -f "$PREFIX/bin/cendoryx-updater" "$PREFIX/bin/cendoryx-updater.old"
+    mv -f "$PREFIX/bin/cendoryx-updater.new" "$PREFIX/bin/cendoryx-updater"
+  fi
   rm -rf "$PREFIX/share/migrations-central"
   mv "$PREFIX/share/migrations-central.new" "$PREFIX/share/migrations-central"
 }
@@ -306,6 +357,7 @@ CENDORYX_CENTRAL_MASTER_KEY=$(random_b64 32)
 EOF
   chown root:"$SVC_USER" "$CONF"
   chmod 0640 "$CONF"
+  ensure_updater_config
 }
 
 write_units() {
@@ -337,7 +389,28 @@ CapabilityBoundingSet=
 [Install]
 WantedBy=multi-user.target
 EOF
+  if [ -x "$PREFIX/bin/cendoryx-updater" ]; then
+    cat >/etc/systemd/system/$UPDATER_SERVICE.service <<EOF
+[Unit]
+Description=Cendoryx License Server Updater Service
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=root
+ExecStart=$PREFIX/bin/cendoryx-updater -config $UPDATER_CONF
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  fi
   systemctl daemon-reload
+  if [ -f "/etc/systemd/system/$UPDATER_SERVICE.service" ]; then
+    systemctl enable "$UPDATER_SERVICE" >/dev/null 2>&1 || true
+    systemctl restart "$UPDATER_SERVICE"
+  fi
 }
 
 firewall() {
@@ -519,8 +592,8 @@ SQL
 }
 
 do_uninstall() {
-  systemctl disable --now "$SERVICE" >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/$SERVICE.service
+  systemctl disable --now "$SERVICE" "$UPDATER_SERVICE" >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/$SERVICE.service /etc/systemd/system/$UPDATER_SERVICE.service
   systemctl daemon-reload
   rm -rf "$PREFIX"
   if [ "$PURGE" -eq 1 ]; then

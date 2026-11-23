@@ -3,9 +3,11 @@ package httpapi
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
@@ -244,7 +247,18 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 	}
 	resp := heartbeatResponse{Status: "ok", DeviceMode: dev.DeviceMode}
 	if opts.Apps != nil && opts.AgentPackage != "" && req.AgentVersionCode != nil {
-		if rel, err := opts.Apps.GetLatestReleaseForChannel(ctx, dev.TenantID, opts.AgentPackage, "stable"); err == nil && rel.VersionCode > *req.AgentVersionCode {
+		channel := "stable"
+		rolloutPct := 100
+		if opts.InstanceSettings != nil {
+			s := opts.InstanceSettings.Current()
+			if s.AgentUpdateChannel == "pilot" || s.AgentUpdateChannel == "stable" {
+				channel = s.AgentUpdateChannel
+			}
+			rolloutPct = s.AgentUpdateRolloutPercent
+		}
+		if rel, ok := selectAgentRelease(ctx, opts.Apps, dev.TenantID, opts.AgentPackage, channel); ok &&
+			rel.VersionCode > *req.AgentVersionCode &&
+			deviceInRollout(dev.DeviceID, rel.VersionCode, rolloutPct) {
 			resp.AgentUpdateRequired = true
 			resp.AgentUpdate = &agentUpdateDTO{
 				ReleaseID: rel.ID, Package: rel.Package, VersionCode: rel.VersionCode,
@@ -254,6 +268,33 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func selectAgentRelease(ctx context.Context, apps store.AppReleaseStore, tenantID, pkg, channel string) (store.APKRelease, bool) {
+	stableRel, stableErr := apps.GetLatestReleaseForChannel(ctx, tenantID, pkg, "stable")
+	if channel != "pilot" {
+		return stableRel, stableErr == nil
+	}
+	pilotRel, pilotErr := apps.GetLatestReleaseForChannel(ctx, tenantID, pkg, "pilot")
+	if pilotErr != nil {
+		return stableRel, stableErr == nil
+	}
+	if stableErr != nil || pilotRel.VersionCode >= stableRel.VersionCode {
+		return pilotRel, true
+	}
+	return stableRel, true
+}
+
+func deviceInRollout(deviceID string, versionCode int64, percent int) bool {
+	if percent <= 0 {
+		return false
+	}
+	if percent >= 100 {
+		return true
+	}
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s:%d", ids.Normalize(deviceID), versionCode)))
+	bucket := int(binary.BigEndian.Uint32(sum[:4]) % 100)
+	return bucket < percent
 }
 
 type agentCommandDTO struct {

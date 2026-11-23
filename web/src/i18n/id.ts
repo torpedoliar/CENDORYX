@@ -1979,7 +1979,45 @@ export const id: Shape<typeof en> = {
   "instance": {
     "title": "Pengaturan instalasi",
     "hint": "Berlaku untuk seluruh server Cendoryx ini, langsung dan tanpa restart. Hanya instance admin yang melihat kartu ini.",
-    "tab": { "notify": "Email & Telegram", "security": "Keamanan", "network": "Jaringan", "agent": "APK Agent", "backup": "Backup", "retention": "Retensi" },
+    "tab": { "notify": "Email & Telegram", "security": "Keamanan", "network": "Jaringan", "agent": "APK Agent", "backup": "Backup", "updates": "Pembaruan", "retention": "Retensi" },
+    "updates": {
+      "currentVersion": "Versi terpasang",
+      "updaterOnline": "Updater aktif ({{mode}})",
+      "updaterDown": "Updater tidak menjawab",
+      "updaterUnconfigured": "Updater belum dikonfigurasi",
+      "licenseServerError": "Server Lisensi tidak bisa dihubungi",
+      "scheduleTitle": "Jendela pembaruan terjadwal",
+      "agentRolloutTitle": "Distribusi bertahap agent APK",
+      "offlineTitle": "Unggah bundle pembaruan offline",
+      "offlineNote": "Pilih bundle .zip atau .tar.gz bertanda tangan Ed25519 untuk pembaruan atau air-gapped install.",
+      "bundleInput": "File bundle pembaruan",
+      "uploadAndApply": "Unggah & Terapkan",
+      "applying": "Menerapkan…",
+      "availableTitle": "Rilis tersedia",
+      "emptyReleases": "Belum ada rilis dari Server Lisensi.",
+      "updateNow": "Update sekarang",
+      "historyTitle": "Riwayat pembaruan",
+      "emptyHistory": "Belum ada riwayat pembaruan.",
+      "loadError": "Gagal memuat info pembaruan.",
+      "applyError": "Gagal memulai pembaruan.",
+      "uploadError": "Bundle pembaruan ditolak.",
+      "startedNotice": "Pembaruan ke {{version}} dimulai. Server sedang restart sementara…",
+      "restartingNotice": "Server masih memulai ulang. Muat ulang halaman dalam beberapa saat.",
+      "completedNotice": "Pembaruan selesai. Versi aktif sekarang: {{version}}.",
+      "rolledBackNotice": "Pembaruan ke {{to}} dibatalkan otomatis (rollback): {{reason}}",
+      "col": {
+        "version": "Versi",
+        "channel": "Kanal",
+        "releasedAt": "Tanggal rilis",
+        "notes": "Catatan rilis",
+        "action": "Aksi",
+        "time": "Mulai",
+        "versions": "Versi",
+        "trigger": "Pemicu",
+        "status": "Status",
+        "detail": "Detail / Rollback"
+      }
+    },
     "backup": {
       "scheduleTitle": "Backup terjadwal",
       "manualTitle": "Backup manual dan restore",
@@ -2102,7 +2140,12 @@ export const id: Shape<typeof en> = {
       "backup_time": "Jam jadwal (HH:MM)",
       "backup_dir": "Folder tujuan",
       "backup_retention_count": "Backup disimpan",
-      "backup_passphrase": "Frasa sandi enkripsi bootstrap (opsional)"
+      "backup_passphrase": "Frasa sandi enkripsi bootstrap (opsional)",
+      "updates_window_enabled": "Aktifkan pembaruan otomatis saat maintenance window",
+      "updates_window_time": "Jam maintenance window (HH:MM)",
+      "updates_channel": "Kanal rilis server",
+      "agent_update_channel": "Kanal pembaruan agent APK",
+      "agent_update_rollout_percent": "Persentase rollout agent (%)"
     },
     "fieldHint": {
       "session_hours": "{{min}}–{{max}}. Berlaku untuk login berikutnya.",
@@ -2122,7 +2165,11 @@ export const id: Shape<typeof en> = {
       "backup_time": "Waktu lokal server 24 jam, misalnya 02:00.",
       "backup_dir": "Folder lokal, share UNC (\\\\nas\\share), atau mount NFS. Kosong memakai folder default.",
       "backup_retention_count": "{{min}}–{{max}} arsip disimpan di folder.",
-      "backup_passphrase": "Bila diisi, cendoryx.conf disegel di dalam arsip sebagai cendoryx.conf.enc."
+      "backup_passphrase": "Bila diisi, cendoryx.conf disegel di dalam arsip sebagai cendoryx.conf.enc.",
+      "updates_window_time": "Waktu lokal server 24 jam, misalnya 03:00.",
+      "updates_channel": "stable mengikuti rilis umum; pilot menerima build awal.",
+      "agent_update_channel": "Jalur APK yang diikuti perangkat saat heartbeat.",
+      "agent_update_rollout_percent": "Persentase deterministik per perangkat (0–100%)."
     }
   },
   "health": {

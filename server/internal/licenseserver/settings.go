@@ -27,26 +27,29 @@ import (
 )
 
 const (
-	SettingPublicURL           = "network.public_url"
-	SettingTrustedProxies      = "network.trusted_proxies"
-	SettingSMTPAddr            = "notify.smtp_addr"
-	SettingSMTPFrom            = "notify.smtp_from"
-	SettingSMTPUser            = "notify.smtp_user"
-	SettingSMTPPassword        = "notify.smtp_password"
-	SettingAlertEmailTo        = "notify.alert_email_to"
-	SettingTelegramBotToken    = "notify.telegram_bot_token"
-	SettingTelegramChatID      = "notify.telegram_chat_id"
-	SettingReleaseStorageDir   = "releases.storage_dir"
-	SettingBackupEnabled       = "backup.enabled"
-	SettingBackupTime          = "backup.time"
-	SettingBackupDir           = "backup.dir"
-	SettingBackupRetention     = "backup.retention_count"
-	SettingBackupPassphrase    = "backup.passphrase"
-	SettingRecoveryPackStale   = "authority.recovery_pack_stale"
-	SettingLastRecoveryPackAt  = "authority.last_recovery_pack_at"
-	SettingLastBackupAt        = "backup.last_run_at"
-	SetupCodeFilename          = "setup-code.txt"
-	defaultBackupRetentionDays = 7
+	SettingPublicURL            = "network.public_url"
+	SettingTrustedProxies       = "network.trusted_proxies"
+	SettingSMTPAddr             = "notify.smtp_addr"
+	SettingSMTPFrom             = "notify.smtp_from"
+	SettingSMTPUser             = "notify.smtp_user"
+	SettingSMTPPassword         = "notify.smtp_password"
+	SettingAlertEmailTo         = "notify.alert_email_to"
+	SettingTelegramBotToken     = "notify.telegram_bot_token"
+	SettingTelegramChatID       = "notify.telegram_chat_id"
+	SettingReleaseStorageDir    = "releases.storage_dir"
+	SettingBackupEnabled        = "backup.enabled"
+	SettingBackupTime           = "backup.time"
+	SettingBackupDir            = "backup.dir"
+	SettingBackupRetention      = "backup.retention_count"
+	SettingBackupPassphrase     = "backup.passphrase"
+	SettingRecoveryPackStale    = "authority.recovery_pack_stale"
+	SettingLastRecoveryPackAt   = "authority.last_recovery_pack_at"
+	SettingLastBackupAt         = "backup.last_run_at"
+	SettingUpdatesWindowEnabled = "updates.window_enabled"
+	SettingUpdatesWindowTime    = "updates.window_time"
+	SettingUpdatesChannel       = "updates.channel"
+	SetupCodeFilename           = "setup-code.txt"
+	defaultBackupRetentionDays  = 7
 )
 
 type SetupState struct {
@@ -94,6 +97,9 @@ type ServerSettingsPublic struct {
 	RecoveryPackStale    bool       `json:"recovery_pack_stale"`
 	LastRecoveryPackAt   *time.Time `json:"last_recovery_pack_at,omitempty"`
 	LastBackupAt         *time.Time `json:"last_backup_at,omitempty"`
+	UpdatesWindowEnabled bool       `json:"updates_window_enabled"`
+	UpdatesWindowTime    string     `json:"updates_window_time"`
+	UpdatesChannel       string     `json:"updates_channel"`
 }
 
 type SettingsPatch struct {
@@ -112,6 +118,9 @@ type SettingsPatch struct {
 	BackupDir            *string `json:"backup_dir"`
 	BackupRetentionCount *int    `json:"backup_retention_count"`
 	BackupPassphrase     *string `json:"backup_passphrase"`
+	UpdatesWindowEnabled *bool   `json:"updates_window_enabled"`
+	UpdatesWindowTime    *string `json:"updates_window_time"`
+	UpdatesChannel       *string `json:"updates_channel"`
 }
 
 type sealedSetting struct {
@@ -213,6 +222,8 @@ func readPublicSettings(ctx context.Context, st Store, dataDir string) (ServerSe
 		BackupTime:           "02:30",
 		BackupDir:            defaultBackupDir(dataDir),
 		BackupRetentionCount: defaultBackupRetentionDays,
+		UpdatesWindowTime:    "03:00",
+		UpdatesChannel:       "stable",
 	}
 	decodeString(rows[SettingPublicURL], &out.PublicURL)
 	decodeString(rows[SettingTrustedProxies], &out.TrustedProxies)
@@ -240,6 +251,13 @@ func readPublicSettings(ctx context.Context, st Store, dataDir string) (ServerSe
 	decodeBool(rows[SettingRecoveryPackStale], &out.RecoveryPackStale)
 	out.LastRecoveryPackAt = decodeTime(rows[SettingLastRecoveryPackAt])
 	out.LastBackupAt = decodeTime(rows[SettingLastBackupAt])
+	decodeBool(rows[SettingUpdatesWindowEnabled], &out.UpdatesWindowEnabled)
+	if v := ""; decodeString(rows[SettingUpdatesWindowTime], &v) && v != "" {
+		out.UpdatesWindowTime = v
+	}
+	if v := ""; decodeString(rows[SettingUpdatesChannel], &v) && (v == "stable" || v == "pilot") {
+		out.UpdatesChannel = v
+	}
 	return out, nil
 }
 
@@ -356,6 +374,25 @@ func validateAndPrepareSettingsPatch(patch SettingsPatch, box *secretbox.Box) (m
 		if err := setSealed(SettingBackupPassphrase, *patch.BackupPassphrase); err != nil {
 			return nil, nil, err
 		}
+	}
+	if patch.UpdatesWindowEnabled != nil {
+		b, _ := json.Marshal(*patch.UpdatesWindowEnabled)
+		out[SettingUpdatesWindowEnabled] = b
+		keys = append(keys, SettingUpdatesWindowEnabled)
+	}
+	if patch.UpdatesWindowTime != nil {
+		ut := strings.TrimSpace(*patch.UpdatesWindowTime)
+		if err := validateHHMM(ut); err != nil {
+			return nil, nil, errors.New("updates_window_time must be valid 24-hour HH:MM")
+		}
+		setStr(SettingUpdatesWindowTime, ut)
+	}
+	if patch.UpdatesChannel != nil {
+		ch := strings.TrimSpace(*patch.UpdatesChannel)
+		if ch != "stable" && ch != "pilot" {
+			return nil, nil, errors.New("updates_channel must be stable or pilot")
+		}
+		setStr(SettingUpdatesChannel, ch)
 	}
 	sort.Strings(keys)
 	return out, keys, nil

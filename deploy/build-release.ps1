@@ -139,6 +139,8 @@ foreach ($a in $Arch) {
         if ($LASTEXITCODE -ne 0) { throw "build cendoryx $a failed" }
         go build -buildvcs=false -trimpath -ldflags $ldflags -o (Join-Path $stage 'cendoryx-admin') ./cmd/admin
         if ($LASTEXITCODE -ne 0) { throw "build cendoryx-admin $a failed" }
+        go build -buildvcs=false -trimpath -ldflags $ldflags -o (Join-Path $stage 'cendoryx-updater') ./cmd/updater
+        if ($LASTEXITCODE -ne 0) { throw "build cendoryx-updater $a failed" }
     } finally {
         Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue
         Pop-Location

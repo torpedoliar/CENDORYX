@@ -59,6 +59,12 @@ const (
 	KeyBackupDir            = "backup.dir"
 	KeyBackupRetentionCount = "backup.retention_count"
 	KeyBackupPassphrase     = "backup.passphrase" // secret
+	// Updates & agent rollout (pilot plan Task 16).
+	KeyUpdatesWindowEnabled  = "updates.window_enabled"
+	KeyUpdatesWindowTime     = "updates.window_time"
+	KeyUpdatesChannel        = "updates.channel"
+	KeyAgentUpdateChannel    = "agent.update_channel"
+	KeyAgentUpdateRolloutPct = "agent.update_rollout_percent"
 )
 
 // DefaultAgentPort is the device listener port when the agent host names none.
@@ -66,12 +72,13 @@ const DefaultAgentPort = "8443"
 
 var secretKeys = map[string]bool{KeySMTPPassword: true, KeyTelegramBotToken: true, KeyBackupPassphrase: true}
 
-var boolKeys = map[string]bool{KeyBackupEnabled: true}
+var boolKeys = map[string]bool{KeyBackupEnabled: true, KeyUpdatesWindowEnabled: true}
 
 var stringKeys = map[string]bool{KeySMTPAddr: true, KeySMTPFrom: true, KeySMTPUser: true,
 	KeyAlertEmailTo: true, KeyAlertTelegramChat: true,
 	KeyDashboardURL: true, KeyDashboardInternalURL: true, KeyAgentHost: true, KeyAgentExtraHosts: true, KeyTrustedProxies: true,
-	KeyBackupTime: true, KeyBackupDir: true}
+	KeyBackupTime: true, KeyBackupDir: true,
+	KeyUpdatesWindowTime: true, KeyUpdatesChannel: true, KeyAgentUpdateChannel: true}
 
 // ErrNoMasterKey means a secret was written but this installation has no master key to
 // seal it with (dev without CENDORYX_MASTER_KEY; installers always write one).
@@ -111,6 +118,12 @@ type Snapshot struct {
 	BackupDir            string
 	BackupRetentionCount int
 	BackupPassphrase     string
+	// Updates & agent rollout (Task 16).
+	UpdatesWindowEnabled      bool
+	UpdatesWindowTime         string
+	UpdatesChannel            string
+	AgentUpdateChannel        string
+	AgentUpdateRolloutPercent int
 }
 
 // Defaults are the built-in values (ADR 0020 throttling, ADR 0010 retention). Enrollment is
@@ -122,6 +135,8 @@ func Defaults() Snapshot {
 		LoginIPBurst: 10, LoginIPPerMinute: 20, CustodyRetentionDays: 1825,
 		EnrollPerTokenPerMinute: 300, EnrollGlobalPerMinute: 1200,
 		BackupEnabled: false, BackupTime: "02:00", BackupRetentionCount: 14,
+		UpdatesWindowEnabled: false, UpdatesWindowTime: "03:00", UpdatesChannel: "stable",
+		AgentUpdateChannel: "stable", AgentUpdateRolloutPercent: 100,
 	}
 }
 
@@ -143,6 +158,15 @@ func withDefaults(s Snapshot) Snapshot {
 	}
 	if s.BackupTime == "" {
 		s.BackupTime = d.BackupTime
+	}
+	if s.UpdatesWindowTime == "" {
+		s.UpdatesWindowTime = d.UpdatesWindowTime
+	}
+	if s.UpdatesChannel == "" {
+		s.UpdatesChannel = d.UpdatesChannel
+	}
+	if s.AgentUpdateChannel == "" {
+		s.AgentUpdateChannel = d.AgentUpdateChannel
 	}
 	return s
 }
@@ -302,6 +326,18 @@ func (s Snapshot) Validate() error {
 	if len(s.BackupDir) > 512 || strings.ContainsAny(s.BackupDir, "\x00\r\n") {
 		return invalid("backup directory must be at most 512 characters without line breaks")
 	}
+	if !validHHMM(s.UpdatesWindowTime) {
+		return invalid("updates window time must be HH:MM (00:00..23:59)")
+	}
+	if s.UpdatesChannel != "stable" && s.UpdatesChannel != "pilot" {
+		return invalid("updates channel must be stable or pilot")
+	}
+	if s.AgentUpdateChannel != "stable" && s.AgentUpdateChannel != "pilot" {
+		return invalid("agent update channel must be stable or pilot")
+	}
+	if s.AgentUpdateRolloutPercent < 0 || s.AgentUpdateRolloutPercent > 100 {
+		return invalid("agent update rollout percent must be 0..100")
+	}
 	return nil
 }
 
@@ -339,6 +375,11 @@ type Patch struct {
 	BackupDir                                  *string
 	BackupRetentionCount                       *int
 	BackupPassphrase                           *string
+	UpdatesWindowEnabled                       *bool
+	UpdatesWindowTime                          *string
+	UpdatesChannel                             *string
+	AgentUpdateChannel                         *string
+	AgentUpdateRolloutPercent                  *int
 }
 
 // Public is what the dashboard may see: every value except secrets, which are reduced to
@@ -373,6 +414,12 @@ type Public struct {
 	BackupDir            string `json:"backup_dir"`
 	BackupRetentionCount int    `json:"backup_retention_count"`
 	BackupPassphraseSet  bool   `json:"backup_passphrase_set"`
+	// Updates & agent rollout (Task 16).
+	UpdatesWindowEnabled      bool   `json:"updates_window_enabled"`
+	UpdatesWindowTime         string `json:"updates_window_time"`
+	UpdatesChannel            string `json:"updates_channel"`
+	AgentUpdateChannel        string `json:"agent_update_channel"`
+	AgentUpdateRolloutPercent int    `json:"agent_update_rollout_percent"`
 }
 
 // Backend is the storage the service needs (store.PG implements it).
@@ -421,6 +468,9 @@ func (s *Service) Public() Public {
 		EnrollPerTokenPerMinute: c.EnrollPerTokenPerMinute, EnrollGlobalPerMinute: c.EnrollGlobalPerMinute,
 		BackupEnabled: c.BackupEnabled, BackupTime: c.BackupTime, BackupDir: c.BackupDir,
 		BackupRetentionCount: c.BackupRetentionCount, BackupPassphraseSet: c.BackupPassphrase != "",
+		UpdatesWindowEnabled: c.UpdatesWindowEnabled, UpdatesWindowTime: c.UpdatesWindowTime,
+		UpdatesChannel: c.UpdatesChannel, AgentUpdateChannel: c.AgentUpdateChannel,
+		AgentUpdateRolloutPercent: c.AgentUpdateRolloutPercent,
 	}
 }
 
@@ -584,12 +634,16 @@ func (s *Service) prepare(p Patch) (Snapshot, map[string][]byte, error) {
 		{KeyTrustedProxies, p.TrustedProxies, &next.TrustedProxies},
 		{KeyBackupTime, p.BackupTime, &next.BackupTime}, {KeyBackupDir, p.BackupDir, &next.BackupDir},
 		{KeyBackupPassphrase, p.BackupPassphrase, &next.BackupPassphrase},
+		{KeyUpdatesWindowTime, p.UpdatesWindowTime, &next.UpdatesWindowTime},
+		{KeyUpdatesChannel, p.UpdatesChannel, &next.UpdatesChannel},
+		{KeyAgentUpdateChannel, p.AgentUpdateChannel, &next.AgentUpdateChannel},
 	} {
 		if err := putStr(f.key, f.v, f.dst); err != nil {
 			return Snapshot{}, nil, err
 		}
 	}
 	putBool(KeyBackupEnabled, p.BackupEnabled, &next.BackupEnabled)
+	putBool(KeyUpdatesWindowEnabled, p.UpdatesWindowEnabled, &next.UpdatesWindowEnabled)
 	putInt(KeySessionHours, p.SessionHours, &next.SessionHours)
 	putInt(KeyLoginMaxAttempts, p.LoginMaxAttempts, &next.LoginMaxAttempts)
 	putInt(KeyLoginLockSeconds, p.LoginLockSeconds, &next.LoginLockSeconds)
@@ -600,6 +654,7 @@ func (s *Service) prepare(p Patch) (Snapshot, map[string][]byte, error) {
 	putInt(KeyEnrollPerToken, p.EnrollPerTokenPerMinute, &next.EnrollPerTokenPerMinute)
 	putInt(KeyEnrollGlobal, p.EnrollGlobalPerMinute, &next.EnrollGlobalPerMinute)
 	putInt(KeyBackupRetentionCount, p.BackupRetentionCount, &next.BackupRetentionCount)
+	putInt(KeyAgentUpdateRolloutPct, p.AgentUpdateRolloutPercent, &next.AgentUpdateRolloutPercent)
 	if err := next.Validate(); err != nil {
 		return Snapshot{}, nil, err
 	}
@@ -720,6 +775,12 @@ func setString(dst *Snapshot, key, v string) error {
 		dst.BackupDir = v
 	case KeyBackupPassphrase:
 		dst.BackupPassphrase = v
+	case KeyUpdatesWindowTime:
+		dst.UpdatesWindowTime = v
+	case KeyUpdatesChannel:
+		dst.UpdatesChannel = v
+	case KeyAgentUpdateChannel:
+		dst.AgentUpdateChannel = v
 	default:
 		// A key a newer version wrote: ignored, so a rollback to this binary keeps working
 		// (expand/contract).
@@ -749,6 +810,8 @@ func intField(dst *Snapshot, key string) *int {
 		return &dst.EnrollGlobalPerMinute
 	case KeyBackupRetentionCount:
 		return &dst.BackupRetentionCount
+	case KeyAgentUpdateRolloutPct:
+		return &dst.AgentUpdateRolloutPercent
 	}
 	return nil
 }
@@ -757,6 +820,8 @@ func boolField(dst *Snapshot, key string) *bool {
 	switch key {
 	case KeyBackupEnabled:
 		return &dst.BackupEnabled
+	case KeyUpdatesWindowEnabled:
+		return &dst.UpdatesWindowEnabled
 	}
 	return nil
 }

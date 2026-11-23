@@ -33,6 +33,8 @@ try {
     $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
     go build -buildvcs=false -trimpath -ldflags $ldflags -o (Join-Path $stage 'cendoryx-license-server.exe') ./cmd/central
     if ($LASTEXITCODE -ne 0) { throw 'build cendoryx-license-server.exe failed' }
+    go build -buildvcs=false -trimpath -ldflags $ldflags -o (Join-Path $stage 'cendoryx-updater.exe') ./cmd/updater
+    if ($LASTEXITCODE -ne 0) { throw 'build cendoryx-updater.exe failed' }
 } finally {
     Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue
     Pop-Location

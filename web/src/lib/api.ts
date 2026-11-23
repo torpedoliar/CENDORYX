@@ -1176,6 +1176,12 @@ export type ApiInstanceSettings = {
   backup_dir: string
   backup_retention_count: number
   backup_passphrase_set: boolean
+  /* Updates & agent rollout (pilot plan Task 16). */
+  updates_window_enabled: boolean
+  updates_window_time: string
+  updates_channel: "stable" | "pilot" | string
+  agent_update_channel: "stable" | "pilot" | string
+  agent_update_rollout_percent: number
 }
 
 /** Listeners and certificates (Task 3): read-only, fills the reverse proxy guide. */
@@ -1413,4 +1419,100 @@ export async function setPasswordFromLink(base: string, token: string, password:
   })
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as { email: string }
+}
+
+/* ── Instance updates & agent rollout (pilot plan Task 16) ────────────── */
+
+export type ApiUpdaterHealth = {
+  configured: boolean
+  reachable: boolean
+  version?: string
+  product?: string
+  mode?: string
+  busy: boolean
+  error?: string
+}
+
+export type ApiAvailableRelease = {
+  id: string
+  product: string
+  version: string
+  channel: "stable" | "pilot" | string
+  min_from_version?: string
+  release_notes?: string
+  released_at: string
+  signer_key_id: string
+  eligible: boolean
+  ineligible_reason?: string
+  android_package?: string
+  android_version_code?: number
+  android_version_name?: string
+}
+
+export type ApiUpdateRun = {
+  id: string
+  product: string
+  from_version: string
+  to_version: string
+  trigger: string
+  status: string
+  backup_path?: string
+  rollback_reason?: string
+  error_message?: string
+  triggered_by?: string
+  started_at: string
+  finished_at?: string
+}
+
+export type ApiInstanceUpdatesResponse = {
+  current_version: string
+  license_server_url?: string
+  license_server_error?: string
+  maintenance_until?: string
+  license_term?: string
+  license_edition?: string
+  updater: ApiUpdaterHealth
+  releases: ApiAvailableRelease[]
+  history: ApiUpdateRun[]
+}
+
+export async function fetchInstanceUpdates(
+  base: string,
+  opts: { signal?: AbortSignal; credentials?: RequestCredentials } = {},
+): Promise<ApiInstanceUpdatesResponse> {
+  const res = await fetchWithDeadline(base + "/v1/instance/updates", opts.signal, opts.credentials ?? "include")
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiInstanceUpdatesResponse
+}
+
+export async function applyInstanceUpdate(
+  base: string,
+  releaseId: string,
+  credentials: RequestCredentials = "include",
+): Promise<{ status: string; run?: ApiUpdateRun }> {
+  const res = await fetchWithDeadlineInit(base + "/v1/instance/updates/apply", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials,
+    body: JSON.stringify({ release_id: releaseId }),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as { status: string; run?: ApiUpdateRun }
+}
+
+export async function uploadInstanceUpdateBundle(
+  base: string,
+  file: File,
+  credentials: RequestCredentials = "include",
+): Promise<{ status: string; run?: ApiUpdateRun }> {
+  const fd = new FormData()
+  fd.append("bundle", file)
+  const res = await fetch(base + "/v1/instance/updates/upload", {
+    method: "POST",
+    credentials,
+    body: fd,
+    signal: AbortSignal.timeout(120_000),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as { status: string; run?: ApiUpdateRun }
 }

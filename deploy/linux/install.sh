@@ -24,6 +24,9 @@ INSTALLER_CONF="$CONF_DIR/installer.conf"
 DATA_DIR=/var/lib/cendoryx
 BACKUP_DIR="$DATA_DIR/backups"
 SERVICE=cendoryx
+UPDATER_SERVICE=cendoryx-updater
+UPDATER_CONF="$CONF_DIR/updater.conf"
+UPDATER_PORT=18910
 DB=cendoryx
 SVC_USER=cendoryx
 
@@ -194,6 +197,48 @@ sync_bootstrap() {
     -e "s|^CENDORYX_AGENT_LISTEN_ADDR=.*|CENDORYX_AGENT_LISTEN_ADDR=0.0.0.0:${AGENT_PORT}|" "$CONF"
   [ "$OLD_DASHBOARD_PORT" = "$DASHBOARD_PORT" ] || say "bootstrap file: dashboard port is now $DASHBOARD_PORT"
   [ "$OLD_AGENT_PORT" = "$AGENT_PORT" ] || say "bootstrap file: device port is now $AGENT_PORT"
+  ensure_updater_config
+}
+
+ensure_updater_config() {
+  [ -x "$PREFIX/bin/cendoryx-updater" ] || return 0
+  local tok="" upw=""
+  if [ -f "$CONF" ]; then
+    tok="$(sed -n 's|^CENDORYX_UPDATER_TOKEN=||p' "$CONF" | tail -1 || true)"
+  fi
+  if [ -z "$tok" ]; then
+    tok="$(random_pw)"
+    printf 'CENDORYX_UPDATER_URL=http://127.0.0.1:%s\nCENDORYX_UPDATER_TOKEN=%s\n' "$UPDATER_PORT" "$tok" >>"$CONF"
+  fi
+  if [ -f "$UPDATER_CONF" ]; then
+    upw="$(sed -n 's|^CENDORYX_UPDATER_DATABASE_URL=postgres://cendoryx_updater:\([^@]*\)@.*|\1|p' "$UPDATER_CONF" | tail -1 || true)"
+  fi
+  [ -n "$upw" ] || upw="$(random_pw)"
+  as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$upw" <<SQL
+SELECT format('CREATE ROLE cendoryx_updater SUPERUSER LOGIN PASSWORD %L', :'pw')
+ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_updater')
+\gexec
+SQL
+  as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$upw" <<<"ALTER ROLE cendoryx_updater WITH SUPERUSER PASSWORD :'pw';"
+  (
+    umask 077
+    cat >"$UPDATER_CONF" <<EOF
+CENDORYX_UPDATER_PRODUCT=cendoryx
+CENDORYX_UPDATER_LISTEN_ADDR=127.0.0.1:${UPDATER_PORT}
+CENDORYX_UPDATER_TOKEN=${tok}
+CENDORYX_UPDATER_MODE=native
+CENDORYX_UPDATER_DATA_DIR=${DATA_DIR}
+CENDORYX_UPDATER_BIN_DIR=${PREFIX}/bin
+CENDORYX_UPDATER_MIGRATIONS_DIR=${PREFIX}/share/migrations
+CENDORYX_UPDATER_APP_ROLE_SQL=${PREFIX}/share/app-role.sql
+CENDORYX_UPDATER_DATABASE_URL=postgres://cendoryx_updater:${upw}@127.0.0.1:5432/${DB}?sslmode=disable
+CENDORYX_UPDATER_TARGET_SERVICE=${SERVICE}
+CENDORYX_UPDATER_READY_URL=http://127.0.0.1:${DASHBOARD_PORT}/readyz
+CENDORYX_UPDATER_VERSION_URL=http://127.0.0.1:${DASHBOARD_PORT}/v1/version
+CENDORYX_UPDATER_APK_DIR=${DATA_DIR}/apk
+EOF
+  )
+  chmod 0600 "$UPDATER_CONF"
 }
 OLD_DASHBOARD_PORT=""; OLD_AGENT_PORT=""; OLD_PROXY_IP=""
 
@@ -303,16 +348,20 @@ install_files() {
   for f in cendoryx cendoryx-admin migrate.sh app-role.sql; do
     [ -f "$PKG_DIR/$f" ] || die "the package is incomplete: $f is missing next to install.sh"
   done
-  [ -d "$PKG_DIR/migrations" ] || die "the package is incomplete: migrations/ is missing"
+  [ -d "$PKG_DIR/migrations" ] || die "the package is incomplete: migrations/ missing"
   install -m 0755 "$PKG_DIR/cendoryx" "$PREFIX/bin/cendoryx.new"
   install -m 0755 "$PKG_DIR/cendoryx-admin" "$PREFIX/bin/cendoryx-admin.new"
+  if [ -f "$PKG_DIR/cendoryx-updater" ]; then
+    install -m 0755 "$PKG_DIR/cendoryx-updater" "$PREFIX/bin/cendoryx-updater.new"
+  fi
   rm -rf "$PREFIX/share/migrations.new"
   cp -r "$PKG_DIR/migrations" "$PREFIX/share/migrations.new"
   install -m 0644 "$PKG_DIR/app-role.sql" "$PREFIX/share/app-role.sql"
   install -m 0755 "$PKG_DIR/migrate.sh" "$PREFIX/share/migrate.sh"
   chmod -R a+rX "$PREFIX/share"
   # Keep the previous binaries for a rollback; swap the new ones in.
-  for b in cendoryx cendoryx-admin; do
+  for b in cendoryx cendoryx-admin cendoryx-updater; do
+    [ -f "$PREFIX/bin/$b.new" ] || continue
     [ -f "$PREFIX/bin/$b" ] && mv -f "$PREFIX/bin/$b" "$PREFIX/bin/$b.old"
     mv -f "$PREFIX/bin/$b.new" "$PREFIX/bin/$b"
   done
@@ -362,6 +411,7 @@ CENDORYX_MASTER_KEY=$(random_b64 32)
 EOF
   chown root:"$SVC_USER" "$CONF"
   chmod 0640 "$CONF"
+  ensure_updater_config
 }
 
 write_units() {
@@ -418,8 +468,29 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 EOF
+  if [ -x "$PREFIX/bin/cendoryx-updater" ]; then
+    cat >/etc/systemd/system/$UPDATER_SERVICE.service <<EOF
+[Unit]
+Description=Cendoryx MDM Updater Service
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=root
+ExecStart=$PREFIX/bin/cendoryx-updater -config $UPDATER_CONF
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  fi
   systemctl daemon-reload
   systemctl enable --now cendoryx-retention.timer >/dev/null 2>&1 || true
+  if [ -f "/etc/systemd/system/$UPDATER_SERVICE.service" ]; then
+    systemctl enable "$UPDATER_SERVICE" >/dev/null 2>&1 || true
+    systemctl restart "$UPDATER_SERVICE"
+  fi
 }
 
 # firewall allows both ports from the proxy only, and drops the rules this installer made for
@@ -617,8 +688,8 @@ SQL
 }
 
 do_uninstall() {
-  systemctl disable --now "$SERVICE" cendoryx-retention.timer >/dev/null 2>&1 || true
-  rm -f /etc/systemd/system/$SERVICE.service /etc/systemd/system/cendoryx-retention.service /etc/systemd/system/cendoryx-retention.timer
+  systemctl disable --now "$SERVICE" "$UPDATER_SERVICE" cendoryx-retention.timer >/dev/null 2>&1 || true
+  rm -f /etc/systemd/system/$SERVICE.service /etc/systemd/system/$UPDATER_SERVICE.service /etc/systemd/system/cendoryx-retention.service /etc/systemd/system/cendoryx-retention.timer
   systemctl daemon-reload
   rm -rf "$PREFIX"
   if [ "$PURGE" -eq 1 ]; then

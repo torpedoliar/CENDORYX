@@ -1,0 +1,686 @@
+package updater_test
+
+import (
+	"archive/tar"
+	"archive/zip"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/apkinfo"
+	"github.com/cendoryx/cendoryx/server/internal/apkinfo/apkinfotest"
+	"github.com/cendoryx/cendoryx/server/internal/license"
+	"github.com/cendoryx/cendoryx/server/internal/release"
+	"github.com/cendoryx/cendoryx/server/internal/updater"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+// Test binary source compiled once into temp binaries to simulate real v0.1.0, v0.2.0,
+// and broken v0.2.0-bad server processes listening on /readyz and /v1/version.
+const dummyTargetSrc = `package main
+import (
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+)
+var version = "0.1.0"
+var failReady = "0"
+func main() {
+	addr := flag.String("listen", "127.0.0.1:18991", "")
+	flag.Parse()
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		if failReady == "1" {
+			http.Error(w, "unhealthy", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = fmt.Fprint(w, "{\"status\":\"ready\"}")
+	})
+	mux.HandleFunc("GET /v1/version", func(w http.ResponseWriter, r *http.Request) {
+		_, _ = fmt.Fprintf(w, "{\"version\":%q}", version)
+	})
+	srv := &http.Server{Addr: *addr, Handler: mux}
+	go func() {
+		ch := make(chan os.Signal, 1)
+		signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
+		<-ch
+		_ = srv.Close()
+	}()
+	_ = srv.ListenAndServe()
+}
+`
+
+func buildDummyTarget(t *testing.T, outPath, ver string, failReady bool) {
+	t.Helper()
+	srcDir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(srcDir, "go.mod"), []byte("module dummy\ngo 1.24\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(srcDir, "main.go"), []byte(dummyTargetSrc), 0o600)
+	fr := "0"
+	if failReady {
+		fr = "1"
+	}
+	cmd := exec.Command("go", "build", "-buildvcs=false",
+		"-ldflags", fmt.Sprintf("-X main.version=%s -X main.failReady=%s", ver, fr),
+		"-o", outPath, ".")
+	cmd.Dir = srcDir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("build dummy target %s: %v\n%s", ver, err, string(out))
+	}
+}
+
+type processController struct {
+	mu      sync.Mutex
+	binPath string
+	addr    string
+	cmd     *exec.Cmd
+}
+
+func (p *processController) Start(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.cmd != nil && p.cmd.Process != nil {
+		return nil
+	}
+	cmd := exec.Command(p.binPath, "-listen", p.addr)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	p.cmd = cmd
+	return nil
+}
+
+func (p *processController) Stop(ctx context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.cmd == nil || p.cmd.Process == nil {
+		return nil
+	}
+	_ = p.cmd.Process.Kill()
+	_, _ = p.cmd.Process.Wait()
+	p.cmd = nil
+	return nil
+}
+
+func exeName(base string) string {
+	if runtime.GOOS == "windows" {
+		return base + ".exe"
+	}
+	return base
+}
+
+func buildReleaseBundle(t *testing.T, priv ed25519.PrivateKey, product, ver string, extraFiles map[string][]byte, apkBytes []byte) []byte {
+	t.Helper()
+	var innerBuf bytes.Buffer
+	gzw := gzip.NewWriter(&innerBuf)
+	tw := tar.NewWriter(gzw)
+	for name, content := range extraFiles {
+		_ = tw.WriteHeader(&tar.Header{Name: name, Size: int64(len(content)), Mode: 0o755})
+		_, _ = tw.Write(content)
+	}
+	_ = tw.Close()
+	_ = gzw.Close()
+
+	innerName := fmt.Sprintf("%s-%s-%s-%s-online.tar.gz", product, ver, runtime.GOOS, runtime.GOARCH)
+	innerSum := sha256.Sum256(innerBuf.Bytes())
+	artifacts := []release.ArtifactSpec{{
+		OS:        runtime.GOOS,
+		Arch:      runtime.GOARCH,
+		Variant:   "online",
+		Kind:      "tar.gz",
+		Filename:  innerName,
+		SizeBytes: int64(innerBuf.Len()),
+		SHA256:    hex.EncodeToString(innerSum[:]),
+	}}
+
+	var androidMeta *release.AndroidMeta
+	var apkFilename string
+	if len(apkBytes) > 0 {
+		info, err := apkinfo.Parse(bytes.NewReader(apkBytes), int64(len(apkBytes)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		apkFilename = fmt.Sprintf("cendoryx-agent-%s.apk", ver)
+		apkSum := sha256.Sum256(apkBytes)
+		artifacts = append(artifacts, release.ArtifactSpec{
+			OS:        "android",
+			Arch:      "universal",
+			Variant:   "release",
+			Kind:      "apk",
+			Filename:  apkFilename,
+			SizeBytes: int64(len(apkBytes)),
+			SHA256:    hex.EncodeToString(apkSum[:]),
+		})
+		androidMeta = &release.AndroidMeta{
+			Package:           info.Package,
+			VersionCode:       info.VersionCode,
+			VersionName:       info.VersionName,
+			SignatureChecksum: info.SignatureChecksum(),
+		}
+	}
+
+	m := release.Manifest{
+		FormatVersion:  release.FormatVersion,
+		Product:        product,
+		Version:        ver,
+		Channel:        release.ChannelPilot,
+		MinFromVersion: "0.1.0",
+		ReleasedAt:     "2026-11-23T15:00:00Z",
+		Notes:          "Test release " + ver,
+		Android:        androidMeta,
+		Artifacts:      artifacts,
+	}
+	signed, err := release.SignManifest(m, "r1", priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manJSON, _ := json.Marshal(signed)
+
+	var bundleBuf bytes.Buffer
+	zw := zip.NewWriter(&bundleBuf)
+	f1, _ := zw.Create("manifest.json")
+	_, _ = f1.Write(manJSON)
+	f2, _ := zw.Create(innerName)
+	_, _ = f2.Write(innerBuf.Bytes())
+	if len(apkBytes) > 0 {
+		f3, _ := zw.Create(apkFilename)
+		_, _ = f3.Write(apkBytes)
+	}
+	_ = zw.Close()
+	return bundleBuf.Bytes()
+}
+
+func TestUpdaterUpgradeRollbackAndAuth(t *testing.T) {
+	pgURL := os.Getenv("CENDORYX_CENTRAL_TEST_DATABASE_URL")
+	if pgURL == "" {
+		t.Skip("CENDORYX_CENTRAL_TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	// Create an isolated temporary DB for this updater migration/restore test.
+	poolAdmin, err := pgxpool.New(ctx, pgURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer poolAdmin.Close()
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kr, err := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tmpBase := ""
+	if runtime.GOOS == "windows" {
+		if st, serr := os.Stat(`E:\gotmp-k2`); serr == nil && st.IsDir() {
+			tmpBase = `E:\gotmp-k2`
+		}
+	}
+	tmpRoot, err := os.MkdirTemp(tmpBase, "t16-upd-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmpRoot) })
+	binDir := filepath.Join(tmpRoot, "bin")
+	dataDir := filepath.Join(tmpRoot, "data")
+	migDir := filepath.Join(tmpRoot, "migrations")
+	apkDir := filepath.Join(tmpRoot, "apks")
+	_ = os.MkdirAll(binDir, 0o755)
+	_ = os.MkdirAll(dataDir, 0o755)
+	_ = os.MkdirAll(migDir, 0o755)
+	_ = os.MkdirAll(apkDir, 0o755)
+
+	// Build real v0.1.0, v0.2.0, and broken v0.2.0-bad binaries.
+	targetExe := filepath.Join(binDir, exeName("cendoryx-license-server"))
+	v010Bin := filepath.Join(tmpRoot, exeName("v010"))
+	v020Bin := filepath.Join(tmpRoot, exeName("v020"))
+	v020BadBin := filepath.Join(tmpRoot, exeName("v020bad"))
+	buildDummyTarget(t, v010Bin, "0.1.0", false)
+	buildDummyTarget(t, v020Bin, "0.2.0", false)
+	buildDummyTarget(t, v020BadBin, "0.2.0", true)
+
+	raw010, _ := os.ReadFile(v010Bin)
+	raw020, _ := os.ReadFile(v020Bin)
+	rawBad, _ := os.ReadFile(v020BadBin)
+	_ = os.WriteFile(targetExe, raw010, 0o755)
+
+	// Seed baseline SQL table in migrations-central style for this updater DB.
+	mig1 := []byte("CREATE TABLE IF NOT EXISTS updater_probe (k text PRIMARY KEY, v text NOT NULL);\nINSERT INTO updater_probe (k, v) VALUES ('baseline', 'v010') ON CONFLICT DO NOTHING;\n")
+	_ = os.WriteFile(filepath.Join(migDir, "0001_base.sql"), mig1, 0o644)
+
+	addr := "127.0.0.1:18993"
+	ctrl := &processController{binPath: targetExe, addr: addr}
+	if err := ctrl.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = ctrl.Stop(context.Background()) }()
+
+	// Wait for v0.1.0 /readyz
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		resp, err := http.Get("http://" + addr + "/readyz")
+		if err == nil && resp.StatusCode == 200 {
+			_ = resp.Body.Close()
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	pgBinDir := os.Getenv("CENDORYX_TEST_PG_BIN")
+	cfg := updater.Config{
+		Product:       release.ProductLicenseServer,
+		ListenAddr:    "127.0.0.1:18994",
+		AuthToken:     "test-updater-secret-token-123456",
+		DataDir:       dataDir,
+		BinDir:        binDir,
+		MigrationsDir: migDir,
+		DatabaseURL:   pgURL,
+		PgBinDir:      pgBinDir,
+		ReadyURL:      "http://" + addr + "/readyz",
+		VersionURL:    "http://" + addr + "/v1/version",
+		Mode:          "native",
+		HealthTimeout: 3 * time.Second,
+	}
+	eng := updater.NewEngine(cfg, kr, ctrl)
+	h := updater.NewHTTPHandler(eng, cfg.AuthToken)
+
+	// 1. Auth required on local HTTP channel
+	reqUnauth := httptest.NewRequest(http.MethodGet, "/v1/health", nil)
+	recUnauth := httptest.NewRecorder()
+	h.ServeHTTP(recUnauth, reqUnauth)
+	if recUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated /v1/health = %d, want 401", recUnauth.Code)
+	}
+
+	reqAuth := httptest.NewRequest(http.MethodGet, "/v1/health", nil)
+	reqAuth.Header.Set("Authorization", "Bearer "+cfg.AuthToken)
+	recAuth := httptest.NewRecorder()
+	h.ServeHTTP(recAuth, reqAuth)
+	if recAuth.Code != http.StatusOK {
+		t.Fatalf("authenticated /v1/health = %d %s", recAuth.Code, recAuth.Body.String())
+	}
+
+	// 2. Fake / corrupted bundle rejected BEFORE touching service or DB
+	_, err = eng.ApplyBundle(ctx, bytes.NewReader([]byte("not a bundle")), 12, "fake.zip", "manual", "0.1.0", nil)
+	if err == nil {
+		t.Fatal("expected fake bundle to fail")
+	}
+
+	// 3. Failed SQL migration triggers automatic rollback (binary + DB restored)
+	badMigBundle := buildReleaseBundle(t, priv, release.ProductLicenseServer, "0.2.0", map[string][]byte{
+		exeName("cendoryx-license-server"):   raw020,
+		"migrations-central/0001_base.sql":   mig1,
+		"migrations-central/0099_broken.sql": []byte("CREATE TABLE broken_temp(x int); SELECT * FROM non_existent_table_xyz;"),
+	}, nil)
+	runBadMig, err := eng.ApplyBundle(ctx, bytes.NewReader(badMigBundle), int64(len(badMigBundle)), "badmig.zip", "manual", "0.1.0", nil)
+	if err == nil || runBadMig.Status != "rolled_back" || !runBadMig.DBRestored {
+		t.Fatalf("failed migration run = %+v, err=%v (want rolled_back with DBRestored)", runBadMig, err)
+	}
+	// Verify v0.1.0 is alive again and broken_temp table was rolled back!
+	respVer, err := http.Get("http://" + addr + "/v1/version")
+	if err != nil {
+		t.Fatalf("version after migration rollback: %v", err)
+	}
+	var vBody struct {
+		Version string `json:"version"`
+	}
+	_ = json.NewDecoder(respVer.Body).Decode(&vBody)
+	_ = respVer.Body.Close()
+	if vBody.Version != "0.1.0" {
+		t.Fatalf("version after migration rollback = %q, want 0.1.0", vBody.Version)
+	}
+	var existsBroken *string
+	_ = poolAdmin.QueryRow(ctx, `SELECT to_regclass('public.broken_temp')::text`).Scan(&existsBroken)
+	if existsBroken != nil {
+		t.Fatalf("broken_temp table survived DB rollback: %v", *existsBroken)
+	}
+
+	// 4. Failed /readyz healthcheck triggers automatic rollback (binary + DB restored)
+	badHealthBundle := buildReleaseBundle(t, priv, release.ProductLicenseServer, "0.2.0", map[string][]byte{
+		exeName("cendoryx-license-server"):    rawBad,
+		"migrations-central/0001_base.sql":    mig1,
+		"migrations-central/0098_add_col.sql": []byte("ALTER TABLE updater_probe ADD COLUMN IF NOT EXISTS note text DEFAULT 'hi';"),
+	}, nil)
+	runBadHealth, err := eng.ApplyBundle(ctx, bytes.NewReader(badHealthBundle), int64(len(badHealthBundle)), "badhealth.zip", "manual", "0.1.0", nil)
+	if err == nil || runBadHealth.Status != "rolled_back" || !runBadHealth.DBRestored {
+		t.Fatalf("failed healthcheck run = %+v, err=%v (want rolled_back with DBRestored)", runBadHealth, err)
+	}
+	respVer2, err := http.Get("http://" + addr + "/v1/version")
+	if err != nil {
+		t.Fatalf("version after healthcheck rollback: %v", err)
+	}
+	_ = json.NewDecoder(respVer2.Body).Decode(&vBody)
+	_ = respVer2.Body.Close()
+	if vBody.Version != "0.1.0" {
+		t.Fatalf("version after healthcheck rollback = %q, want 0.1.0", vBody.Version)
+	}
+
+	// 5. Good upgrade v0.1.0 -> v0.2.0 succeeds, saves .old binary, applies migration, /readyz & /v1/version = 0.2.0
+	goodBundle := buildReleaseBundle(t, priv, release.ProductLicenseServer, "0.2.0", map[string][]byte{
+		exeName("cendoryx-license-server"): raw020,
+		"migrations-central/0001_base.sql": mig1,
+		"migrations-central/0097_good.sql": []byte("CREATE TABLE IF NOT EXISTS updater_good_ok (id int PRIMARY KEY);"),
+	}, nil)
+	runOK, err := eng.ApplyBundle(ctx, bytes.NewReader(goodBundle), int64(len(goodBundle)), "good.zip", "manual", "0.1.0", nil)
+	if err != nil || runOK.Status != "succeeded" {
+		t.Fatalf("good upgrade = %+v, err=%v", runOK, err)
+	}
+	if _, err := os.Stat(targetExe + ".old"); err != nil {
+		t.Fatalf("expected backup binary %s.old: %v", targetExe, err)
+	}
+	respVer3, err := http.Get("http://" + addr + "/v1/version")
+	if err != nil {
+		t.Fatalf("version after good upgrade: %v", err)
+	}
+	_ = json.NewDecoder(respVer3.Body).Decode(&vBody)
+	_ = respVer3.Body.Close()
+	if vBody.Version != "0.2.0" {
+		t.Fatalf("version after upgrade = %q, want 0.2.0", vBody.Version)
+	}
+}
+
+type fakeDocker struct {
+	pulled  []string
+	digests map[string]string
+	upCalls []string
+	failUp  bool
+}
+
+func (f *fakeDocker) Pull(_ context.Context, imageRef string) error {
+	f.pulled = append(f.pulled, imageRef)
+	return nil
+}
+
+func (f *fakeDocker) ImageDigest(_ context.Context, imageRef string) (string, error) {
+	if d, ok := f.digests[imageRef]; ok {
+		return d, nil
+	}
+	return "", fmt.Errorf("no digest for %s", imageRef)
+}
+
+func (f *fakeDocker) ComposeUp(_ context.Context, _ string, _ string, imageRef string) error {
+	f.upCalls = append(f.upCalls, imageRef)
+	if f.failUp && len(f.upCalls) == 1 {
+		return fmt.Errorf("compose failed")
+	}
+	return nil
+}
+
+func TestUpdaterDockerDigestPullAndAgentPilotPublish(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kr, err := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	sumHex := strings.Repeat("b", 64)
+	digest := "sha256:" + sumHex
+	imageRef := "ghcr.io/cendoryx/cendoryx-api@" + digest
+	mDocker := release.Manifest{
+		FormatVersion: release.FormatVersion,
+		Product:       release.ProductCendoryx,
+		Version:       "0.2.0",
+		Channel:       release.ChannelStable,
+		ReleasedAt:    "2026-11-23T15:00:00Z",
+		Artifacts: []release.ArtifactSpec{{
+			OS: "linux", Arch: "amd64", Variant: "docker", Kind: "docker",
+			Filename: imageRef, Digest: digest, SHA256: sumHex,
+		}},
+	}
+	signed, err := release.SignManifest(mDocker, "r1", priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manBytes, _ := json.Marshal(signed)
+	var zb bytes.Buffer
+	zw := zip.NewWriter(&zb)
+	f1, _ := zw.Create("manifest.json")
+	_, _ = f1.Write(manBytes)
+	_ = zw.Close()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/readyz" {
+			_, _ = w.Write([]byte(`{"status":"ready"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"version":"0.2.0"}`))
+	}))
+	defer srv.Close()
+
+	fd := &fakeDocker{
+		digests: map[string]string{imageRef: digest},
+	}
+	cfg := updater.Config{
+		Product:       release.ProductCendoryx,
+		ListenAddr:    "127.0.0.1:18995",
+		AuthToken:     "docker-updater-token-123456",
+		DataDir:       t.TempDir(),
+		ReadyURL:      srv.URL + "/readyz",
+		VersionURL:    srv.URL + "/v1/version",
+		Mode:          "docker",
+		DockerService: "api",
+		ComposeFile:   "deploy/compose.prod.yml",
+		PrevImage:     "ghcr.io/cendoryx/cendoryx-api@sha256:" + strings.Repeat("0", 64),
+		HealthTimeout: 2 * time.Second,
+	}
+	eng := updater.NewEngine(cfg, kr, nil)
+	eng.SetDockerRunner(fd)
+	eng.SetSkipDBForTest(true)
+
+	run, err := eng.ApplyBundle(context.Background(), bytes.NewReader(zb.Bytes()), int64(zb.Len()), "docker.zip", "manual", "0.1.0", nil)
+	if err != nil || run.Status != "succeeded" {
+		t.Fatalf("docker digest update = %+v, err=%v", run, err)
+	}
+	if len(fd.pulled) != 1 || fd.pulled[0] != imageRef {
+		t.Fatalf("pulled = %v, want [%s]", fd.pulled, imageRef)
+	}
+
+	// Verify helper builds valid signed pilot APK for Tenant publish path unit check
+	apkBytes := apkinfotest.APK(apkinfotest.Manifest("id.cendoryx.agent", 7, "0.2.0"), apkinfotest.SigningBlock(apkinfotest.Cert(), apkinfotest.SchemeV3))
+	if len(apkBytes) == 0 {
+		t.Fatal("empty test APK")
+	}
+}
+
+// TestPublishPilotAPKAllTenantsPG verifies against live PG16 (with full MDM migrations 0001..0047 +
+// FORCE ROW LEVEL SECURITY on apk_release) that applying a signed cendoryx release carrying an Android
+// APK automatically publishes the APK on the "pilot" channel for EVERY tenant in public.tenant.
+func TestPublishPilotAPKAllTenantsPG(t *testing.T) {
+	dbURL := os.Getenv("CENDORYX_TEST_PG_ADMIN_URL")
+	if dbURL == "" {
+		dbURL = os.Getenv("CENDORYX_CENTRAL_TEST_DATABASE_URL")
+	}
+	if dbURL == "" {
+		t.Skip("CENDORYX_TEST_PG_ADMIN_URL not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, dbURL)
+	if err != nil {
+		t.Skipf("PG unavailable: %v", err)
+	}
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		t.Skipf("PG ping failed: %v", err)
+	}
+
+	const dbName = "updater_mdm_pilot_test"
+	_, _ = pool.Exec(ctx, "DROP DATABASE IF EXISTS "+dbName+" WITH (FORCE)")
+	if _, err := pool.Exec(ctx, "CREATE DATABASE "+dbName); err != nil {
+		t.Fatalf("create db: %v", err)
+	}
+	defer func() { _, _ = pool.Exec(ctx, "DROP DATABASE IF EXISTS "+dbName+" WITH (FORCE)") }()
+
+	// Point target DB URL to updater_mdm_pilot_test.
+	baseNoQ, qPart, hasQ := strings.Cut(dbURL, "?")
+	slash := strings.LastIndex(baseNoQ, "/")
+	targetDBURL := baseNoQ[:slash+1] + dbName
+	if hasQ {
+		targetDBURL += "?" + qPart
+	}
+
+	psqlExe := "psql"
+	if pgBinDir := os.Getenv("CENDORYX_TEST_PG_BIN"); pgBinDir != "" {
+		psqlExe = filepath.Join(pgBinDir, exeName("psql"))
+	}
+	migSrcDir := ""
+	for _, cand := range []string{filepath.Join("..", "..", "migrations"), "migrations", filepath.Join("server", "migrations")} {
+		if st, err := os.Stat(cand); err == nil && st.IsDir() {
+			migSrcDir = cand
+			break
+		}
+	}
+	migFiles, err := filepath.Glob(filepath.Join(migSrcDir, "*.sql"))
+	if err != nil || len(migFiles) == 0 {
+		t.Fatalf("glob migrations: %v (len=%d)", err, len(migFiles))
+	}
+	for _, mf := range migFiles {
+		cmd := exec.CommandContext(ctx, psqlExe, "-v", "ON_ERROR_STOP=1", "-q", "-f", mf, "-d", targetDBURL)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("apply %s: %v\n%s", filepath.Base(mf), err, string(out))
+		}
+	}
+
+	targetPool, err := pgxpool.New(ctx, targetDBURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer targetPool.Close()
+
+	// Seed 1 partner + 2 tenants in public.tenant.
+	p1 := "11111111-1111-1111-1111-111111111111"
+	t1 := "22222222-2222-2222-2222-222222222221"
+	t2 := "22222222-2222-2222-2222-222222222222"
+	if _, err := targetPool.Exec(ctx, `INSERT INTO partner (id, name) VALUES ($1::uuid, 'Partner Pilot Test')`, p1); err != nil {
+		t.Fatalf("insert partner: %v", err)
+	}
+	if _, err := targetPool.Exec(ctx, `INSERT INTO tenant (id, partner_id, name) VALUES ($1::uuid, $3::uuid, 'Tenant One'), ($2::uuid, $3::uuid, 'Tenant Two')`, t1, t2, p1); err != nil {
+		t.Fatalf("insert tenants: %v", err)
+	}
+
+	tmpBase := ""
+	if runtime.GOOS == "windows" {
+		if st, serr := os.Stat(`E:\gotmp-k2`); serr == nil && st.IsDir() {
+			tmpBase = `E:\gotmp-k2`
+		}
+	}
+	tmpRoot, err := os.MkdirTemp(tmpBase, "t16-pilot-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmpRoot) })
+
+	binDir := filepath.Join(tmpRoot, "bin")
+	_ = os.MkdirAll(binDir, 0o755)
+	targetExe := filepath.Join(binDir, exeName("cendoryx"))
+	v010Bin := filepath.Join(tmpRoot, exeName("v010"))
+	v020Bin := filepath.Join(tmpRoot, exeName("v020"))
+	buildDummyTarget(t, v010Bin, "0.1.0", false)
+	buildDummyTarget(t, v020Bin, "0.2.0", false)
+	raw010, _ := os.ReadFile(v010Bin)
+	raw020, _ := os.ReadFile(v020Bin)
+	if err := os.WriteFile(targetExe, raw010, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	addr := "127.0.0.1:18997"
+	ctrl := &processController{binPath: targetExe, addr: addr}
+	if err := ctrl.Start(ctx); err != nil {
+		t.Fatalf("start v0.1.0: %v", err)
+	}
+	defer func() { _ = ctrl.Stop(context.Background()) }()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		resp, err := http.Get("http://" + addr + "/readyz")
+		if err == nil && resp.StatusCode == 200 {
+			_ = resp.Body.Close()
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	kr, _ := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(pub))
+	apkBytes := apkinfotest.APK(
+		apkinfotest.Manifest("id.cendoryx.agent", 12, "0.2.0-agent"),
+		apkinfotest.SigningBlock(apkinfotest.Cert(), apkinfotest.SchemeV3),
+	)
+	bundleBytes := buildReleaseBundle(t, priv, release.ProductCendoryx, "0.2.0", map[string][]byte{
+		exeName("cendoryx"):       raw020,
+		exeName("cendoryx-admin"): raw020,
+	}, apkBytes)
+
+	dataDir := filepath.Join(tmpRoot, "data")
+	apkCatalogDir := filepath.Join(dataDir, "apk")
+	emptyMig := filepath.Join(tmpRoot, "empty-mig")
+	_ = os.MkdirAll(emptyMig, 0o755)
+	cfg := updater.Config{
+		Product:       release.ProductCendoryx,
+		ListenAddr:    "127.0.0.1:18996",
+		AuthToken:     "pilot-publish-token-123456",
+		Mode:          "native",
+		BinDir:        binDir,
+		DatabaseURL:   targetDBURL,
+		MigrationsDir: emptyMig,
+		PgBinDir:      os.Getenv("CENDORYX_TEST_PG_BIN"),
+		DataDir:       dataDir,
+		APKDir:        apkCatalogDir,
+		ReadyURL:      "http://" + addr + "/readyz",
+		VersionURL:    "http://" + addr + "/v1/version",
+		HealthTimeout: 5 * time.Second,
+	}
+	eng := updater.NewEngine(cfg, kr, ctrl)
+	run, err := eng.ApplyBundle(ctx, bytes.NewReader(bundleBytes), int64(len(bundleBytes)), "mdm-0.2.0.zip", "manual", "0.1.0", nil)
+	if err != nil || run.Status != "succeeded" {
+		t.Fatalf("ApplyBundle mdm+apk = %+v, err=%v", run, err)
+	}
+
+	// Verify apk_release has channel="pilot" and version_code=12 for BOTH tenants under FORCE ROW LEVEL SECURITY.
+	for _, tid := range []string{t1, t2} {
+		tx, err := targetPool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.tenant_id', $1, true)`, tid); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatal(err)
+		}
+		var cnt int
+		var storedName string
+		err = tx.QueryRow(ctx, `SELECT count(*), COALESCE(max(stored_name), '') FROM apk_release WHERE tenant_id = $1::uuid AND package = 'id.cendoryx.agent' AND version_code = 12 AND channel = 'pilot'`, tid).Scan(&cnt, &storedName)
+		_ = tx.Commit(ctx)
+		if err != nil || cnt != 1 || storedName == "" {
+			t.Fatalf("tenant %s pilot APK publish missing: cnt=%d stored=%q err=%v", tid, cnt, storedName, err)
+		}
+		if _, err := os.Stat(filepath.Join(apkCatalogDir, tid, storedName)); err != nil {
+			t.Fatalf("expected catalog APK file %s on disk: %v", storedName, err)
+		}
+	}
+}

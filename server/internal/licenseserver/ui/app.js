@@ -11,6 +11,7 @@
     operators: [],
     settings: null,
     backups: [],
+    selfUpdates: null,
     audit: [],
     setupCode: '',
     setupTotpSecret: '',
@@ -499,6 +500,9 @@
     $('set-backup-retention').value = String(s.backup_retention_count || 7);
     $('set-backup-pass').placeholder = s.backup_passphrase_set ? '(tersimpan)' : '';
     $('set-backup-enabled').checked = Boolean(s.backup_enabled);
+    $('set-updates-time').value = s.updates_window_time || '03:00';
+    $('set-updates-channel').value = s.updates_channel || 'stable';
+    $('set-updates-enabled').checked = Boolean(s.updates_window_enabled);
 
     const stalePill = $('settings-stale-pill');
     if (s.recovery_pack_stale) {
@@ -520,6 +524,56 @@
       tr.appendChild(tdSt);
       tr.appendChild(cell(r.file_name || r.error_message || '—'));
       tbody.appendChild(tr);
+    }
+
+    const su = state.selfUpdates;
+    const updPill = $('ls-updater-pill');
+    if (su && su.updater) {
+      updPill.className = 'pill ' + (su.updater.reachable ? 'ok' : (su.updater.configured ? 'bad' : 'warn'));
+      updPill.textContent = su.updater.reachable
+        ? 'Updater aktif (' + (su.updater.mode || 'native') + ')'
+        : (su.updater.configured ? 'Updater tidak menjawab' : 'Updater belum dikonfigurasi');
+    }
+    const relBody = $('ls-updates-releases-table').querySelector('tbody');
+    clearEl(relBody);
+    for (const rel of (su && su.releases) || []) {
+      const tr = document.createElement('tr');
+      tr.appendChild(cell(rel.version));
+      tr.appendChild(cell(rel.channel));
+      tr.appendChild(cell(rel.eligible ? (rel.release_notes || '—') : (rel.ineligible_reason || 'Tidak memenuhi syarat')));
+      const tdAct = document.createElement('td');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn small primary';
+      btn.textContent = 'Update Sekarang';
+      btn.disabled = !rel.eligible || !(su && su.updater && su.updater.reachable);
+      btn.onclick = async () => {
+        clearAlert();
+        try {
+          await api('POST', '/v1/self-updates/apply', { release_id: rel.id });
+          showAlert('Self-update ke ' + rel.version + ' dimulai. Halaman akan dimuat ulang setelah restart…', false);
+          void waitForSelfUpdateRestart(rel.version);
+        } catch (e) {
+          showAlert(e.message, true);
+        }
+      };
+      tdAct.appendChild(btn);
+      tr.appendChild(tdAct);
+      relBody.appendChild(tr);
+    }
+
+    const histBody = $('ls-updates-history-table').querySelector('tbody');
+    clearEl(histBody);
+    for (const r of (su && su.history) || []) {
+      const tr = document.createElement('tr');
+      tr.appendChild(cell(fmtDate(r.started_at)));
+      tr.appendChild(cell((r.from_version || '?') + ' -> ' + (r.to_version || '?')));
+      tr.appendChild(cell(r.trigger));
+      const tdSt = document.createElement('td');
+      tdSt.appendChild(pill(r.status, r.status === 'succeeded' ? 'ok' : (r.status === 'rolled_back' ? 'warn' : (r.status === 'failed' ? 'bad' : ''))));
+      tr.appendChild(tdSt);
+      tr.appendChild(cell(r.rollback_reason || r.error_message || r.backup_path || '—'));
+      histBody.appendChild(tr);
     }
   }
 
@@ -554,16 +608,18 @@
     state.recoveryPackStale = Boolean(keys.data.recovery_pack_stale);
     state.audit = aud.data.entries || [];
     if (state.operator && state.operator.role === 'owner') {
-      const [ops, sets, bks, rtoks] = await Promise.all([
+      const [ops, sets, bks, rtoks, su] = await Promise.all([
         api('GET', '/v1/operators'),
         api('GET', '/v1/settings'),
         api('GET', '/v1/backups'),
-        api('GET', '/v1/release-tokens')
+        api('GET', '/v1/release-tokens'),
+        api('GET', '/v1/self-updates').catch(() => ({ data: null }))
       ]);
       state.operators = ops.data.operators || [];
       state.settings = sets.data;
       state.backups = bks.data.runs || [];
       state.releaseTokens = rtoks.data.tokens || [];
+      state.selfUpdates = su.data || null;
       renderOperators();
       renderSettingsAndBackups();
     }
@@ -945,7 +1001,10 @@
       backup_enabled: $('set-backup-enabled').checked,
       backup_time: $('set-backup-time').value,
       backup_dir: $('set-backup-dir').value,
-      backup_retention_count: Number($('set-backup-retention').value || 7)
+      backup_retention_count: Number($('set-backup-retention').value || 7),
+      updates_window_enabled: $('set-updates-enabled').checked,
+      updates_window_time: $('set-updates-time').value,
+      updates_channel: $('set-updates-channel').value
     };
     if ($('set-smtp-pass').value) payload.smtp_password = $('set-smtp-pass').value;
     if ($('set-tg-token').value) payload.telegram_bot_token = $('set-tg-token').value;
@@ -982,6 +1041,52 @@
       const res = await api('POST', '/v1/backups/run', {});
       showAlert('Backup selesai: ' + (res.data.file_name || res.data.id), false);
       await loadAll();
+    } catch (e) {
+      showAlert(e.message, true);
+      await loadAll();
+    }
+  });
+
+  $('ls-updates-refresh-btn').addEventListener('click', loadAll);
+
+  async function waitForSelfUpdateRestart(targetVer) {
+    const deadline = Date.now() + 90000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 1500));
+      try {
+        const [suRes, verRes] = await Promise.all([api('GET', '/v1/self-updates'), api('GET', '/v1/version')]);
+        const latest = suRes.data && suRes.data.history && suRes.data.history[0];
+        if (!latest || latest.status !== 'running') {
+          if (verRes.data && verRes.data.version) $('version-badge').textContent = 'v' + verRes.data.version;
+          await loadAll();
+          if (latest && latest.status === 'rolled_back') {
+            showAlert('Self-update ke ' + (targetVer || latest.to_version || '?') + ' di-rollback otomatis: ' + (latest.rollback_reason || latest.error_message || 'healthcheck gagal'), true);
+          } else if (latest && latest.status === 'failed') {
+            showAlert(latest.error_message || 'Self-update gagal', true);
+          } else {
+            showAlert('Self-update selesai. Versi berjalan: ' + ((verRes.data && verRes.data.version) || targetVer || '?'), false);
+          }
+          return;
+        }
+      } catch {
+        // Server restarting in the middle of update; keep polling
+      }
+    }
+  }
+
+  $('ls-selfupdate-upload-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    clearAlert();
+    const f = $('ls-selfupdate-file').files && $('ls-selfupdate-file').files[0];
+    if (!f) return;
+    const fd = new FormData();
+    fd.append('bundle', f);
+    try {
+      const res = await api('POST', '/v1/self-updates/upload', fd);
+      const targetVer = (res.data.run && res.data.run.to_version) || f.name;
+      showAlert('Self-update ke ' + targetVer + ' dimulai.', false);
+      $('ls-selfupdate-file').value = '';
+      void waitForSelfUpdateRestart(targetVer);
     } catch (e) {
       showAlert(e.message, true);
       await loadAll();

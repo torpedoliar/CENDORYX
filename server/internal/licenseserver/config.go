@@ -30,6 +30,8 @@ type Config struct {
 	CookieSecure      bool
 	SessionTTL        time.Duration
 	ShutdownTimeout   time.Duration
+	UpdaterURL        string
+	UpdaterToken      string
 }
 
 // DefaultBootstrapPath is where installers place the License Server bootstrap config.
@@ -132,6 +134,18 @@ func LoadConfig(path string) (Config, string, error) {
 
 	cfg.CookieSecure = strings.TrimSpace(get("CENDORYX_CENTRAL_COOKIE_SECURE")) == "1"
 	cfg.ReleasePublicKeys = strings.TrimSpace(get("CENDORYX_RELEASE_PUBLIC_KEYS"))
+	cfg.UpdaterURL = strings.TrimRight(strings.TrimSpace(get("CENDORYX_CENTRAL_UPDATER_URL")), "/")
+	cfg.UpdaterToken = strings.TrimSpace(get("CENDORYX_CENTRAL_UPDATER_TOKEN"))
+	if cfg.UpdaterURL != "" {
+		u, err := url.Parse(cfg.UpdaterURL)
+		ip := net.ParseIP(u.Hostname())
+		if err != nil || u.Scheme != "http" || u.Port() == "" || !(strings.EqualFold(u.Hostname(), "localhost") || (ip != nil && ip.IsLoopback())) {
+			return Config{}, path, errors.New("CENDORYX_CENTRAL_UPDATER_URL must be an http://127.0.0.1:<port> loopback URL")
+		}
+		if cfg.UpdaterToken == "" {
+			return Config{}, path, errors.New("CENDORYX_CENTRAL_UPDATER_URL requires CENDORYX_CENTRAL_UPDATER_TOKEN")
+		}
+	}
 
 	if rawOrigins := strings.TrimSpace(get("CENDORYX_CENTRAL_ALLOWED_ORIGINS")); rawOrigins != "" {
 		for _, item := range strings.Split(rawOrigins, ",") {

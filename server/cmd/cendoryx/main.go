@@ -339,6 +339,10 @@ func run(ctx context.Context) {
 			opts.BackupStore = reader
 			opts.HealthReader = reader
 			opts.DiskPath = diskPath
+			opts.UpdaterURL = cfg.UpdaterURL
+			opts.UpdaterToken = cfg.UpdaterToken
+			opts.UpdateStore = reader
+			opts.CentralURL = cfg.CentralURL
 			go backupRunner.StartScheduler(ctx)
 			live.OnChange(func(s settings.Snapshot) {
 				opts.LoginLimiter.Reconfigure(s.LoginIPBurst, float64(s.LoginIPPerMinute))
@@ -362,6 +366,7 @@ func run(ctx context.Context) {
 				opts.LicenseLifecycle = lc
 				go lc.Run(ctx)
 			}
+			go httpapi.StartUpdateScheduler(ctx, opts)
 			// Alert delivery (ADR 0010): the worker always runs and the sender reads the live
 			// transports for every message, so configuring SMTP or a bot token in the
 			// dashboard starts delivery without a restart. Rows are only queued for channels

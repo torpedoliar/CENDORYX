@@ -64,7 +64,8 @@ services:
     build:
       context: ../server
       dockerfile: Dockerfile
-    image: cendoryx-api:${CENDORYX_IMAGE_TAG:-local}
+    # Production hosts may pin by digest (set CENDORYX_API_IMAGE=repo@sha256:...) via deploy/docker-update.sh.
+    image: ${CENDORYX_API_IMAGE:-cendoryx-api:${CENDORYX_IMAGE_TAG:-local}}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -142,7 +143,7 @@ services:
     build:
       context: ../web
       dockerfile: Dockerfile
-    image: cendoryx-web:${CENDORYX_IMAGE_TAG:-local}
+    image: ${CENDORYX_WEB_IMAGE:-cendoryx-web:${CENDORYX_IMAGE_TAG:-local}}
     restart: unless-stopped
     depends_on:
       api:

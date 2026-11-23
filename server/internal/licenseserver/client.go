@@ -14,12 +14,14 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"os"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/identity"
 	"github.com/cendoryx/cendoryx/server/internal/license"
+	"github.com/cendoryx/cendoryx/server/internal/release"
 )
 
 // ServerURL accepts HTTPS origins and loopback HTTP for local development.
@@ -87,7 +89,9 @@ func Activate(ctx context.Context, server, code string, id identity.Identity, ve
 	if err != nil {
 		return license.File{}, err
 	}
-	var out struct{ License json.RawMessage `json:"license"` }
+	var out struct {
+		License json.RawMessage `json:"license"`
+	}
 	if err := installationPost(ctx, server, "/v1/installations/activate", req, &out, http.StatusCreated); err != nil {
 		return license.File{}, err
 	}
@@ -157,4 +161,94 @@ func CheckIn(ctx context.Context, server string, id identity.Identity, facts Che
 		}
 	}
 	return out, nil
+}
+
+// FetchAvailableReleases queries the configured License Server with a signed installation request.
+func FetchAvailableReleases(ctx context.Context, server string, id identity.Identity, product, currentVersion string, now time.Time) (InstallationReleasesResponse, error) {
+	if len(id.PrivateKey) != ed25519.PrivateKeySize {
+		return InstallationReleasesResponse{}, errors.New("installation signing key unavailable")
+	}
+	if product == "" {
+		product = release.ProductCendoryx
+	}
+	req, err := SignInstallationReleasesRequest(InstallationReleasesPayload{
+		InstanceID:     id.ID,
+		KeyFingerprint: id.Fingerprint,
+		Product:        product,
+		CurrentVersion: currentVersion,
+		Timestamp:      now.UTC().Format(time.RFC3339),
+	}, id.PrivateKey)
+	if err != nil {
+		return InstallationReleasesResponse{}, err
+	}
+	var out InstallationReleasesResponse
+	if err := installationPost(ctx, server, "/v1/installations/releases", req, &out, http.StatusOK); err != nil {
+		return InstallationReleasesResponse{}, err
+	}
+	return out, nil
+}
+
+// DownloadReleaseBundle downloads a release bundle (.tar.gz) signed and entitled for this installation.
+func DownloadReleaseBundle(ctx context.Context, server string, id identity.Identity, releaseID, currentVersion, dstPath string, now time.Time) error {
+	if len(id.PrivateKey) != ed25519.PrivateKeySize {
+		return errors.New("installation signing key unavailable")
+	}
+	base, err := ServerURL(server)
+	if err != nil {
+		return err
+	}
+	signed, err := SignInstallationReleasesRequest(InstallationReleasesPayload{
+		InstanceID:     id.ID,
+		KeyFingerprint: id.Fingerprint,
+		Product:        release.ProductCendoryx,
+		CurrentVersion: currentVersion,
+		Timestamp:      now.UTC().Format(time.RFC3339),
+	}, id.PrivateKey)
+	if err != nil {
+		return err
+	}
+	data, err := json.Marshal(signed)
+	if err != nil {
+		return err
+	}
+	dlClient := &http.Client{
+		Timeout:       10 * time.Minute,
+		CheckRedirect: installationClient.CheckRedirect,
+		Transport:     installationClient.Transport,
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/installations/releases/"+url.PathEscape(releaseID)+"/download", bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := dlClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		var apiErr struct {
+			Reason  string `json:"reason"`
+			Message string `json:"message"`
+		}
+		rawErr, _ := io.ReadAll(io.LimitReader(resp.Body, 32<<10))
+		_ = json.Unmarshal(rawErr, &apiErr)
+		msg := strings.TrimSpace(apiErr.Message)
+		if msg == "" {
+			msg = strings.TrimSpace(apiErr.Reason)
+		}
+		if msg == "" {
+			msg = fmt.Sprintf("license server returned HTTP %d", resp.StatusCode)
+		}
+		return errors.New(msg)
+	}
+	f, err := os.OpenFile(dstPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(f, io.LimitReader(resp.Body, 1024<<20)); err != nil {
+		_ = f.Close()
+		return err
+	}
+	return f.Close()
 }
