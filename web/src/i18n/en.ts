@@ -2123,6 +2123,8 @@ export const en = {
     "down": "Down",
     "error": "Error",
     "checkedAt": "Checked {{time}}",
+    "build": { "title": "Server build", "version": "Version", "commit": "Commit", "builtAt": "Built at" },
+    "identity": { "title": "Installation identity", "instanceId": "Instance ID", "fingerprint": "Key fingerprint", "copy": "Copy", "copied": "Copied" },
     "db": { "title": "PostgreSQL" },
     "disk": { "title": "Disk capacity", "freeLabel": "free" },
     "backup": { "title": "Last backup", "none": "None", "never": "No backup has been recorded yet." },

@@ -111,6 +111,15 @@ if ($Offline -and $Arch.Count -gt 0) {
     }
 }
 
+$commit = ''
+if (Test-Path (Join-Path $root '.git')) {
+    $commit = ((& git -C $root rev-parse --short=12 HEAD 2>$null) | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) { $commit = '' }
+}
+$builtAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+$ldflags = "-s -w -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Version=$Version -X github.com/cendoryx/cendoryx/server/internal/buildinfo.BuiltAt=$builtAt"
+if ($commit -ne '') { $ldflags += " -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Commit=$commit" }
+
 $variant = if ($Offline) { 'offline' } else { 'online' }
 foreach ($a in $Arch) {
     $name = "cendoryx-$Version-linux-$a-$variant"
@@ -120,9 +129,9 @@ foreach ($a in $Arch) {
     Push-Location (Join-Path $root 'server')
     try {
         $env:GOOS = 'linux'; $env:GOARCH = $a; $env:CGO_ENABLED = '0'
-        go build -buildvcs=false -trimpath -ldflags '-s -w' -o (Join-Path $stage 'cendoryx') ./cmd/cendoryx
+        go build -buildvcs=false -trimpath -ldflags $ldflags -o (Join-Path $stage 'cendoryx') ./cmd/cendoryx
         if ($LASTEXITCODE -ne 0) { throw "build cendoryx $a failed" }
-        go build -buildvcs=false -trimpath -ldflags '-s -w' -o (Join-Path $stage 'cendoryx-admin') ./cmd/admin
+        go build -buildvcs=false -trimpath -ldflags $ldflags -o (Join-Path $stage 'cendoryx-admin') ./cmd/admin
         if ($LASTEXITCODE -ne 0) { throw "build cendoryx-admin $a failed" }
     } finally {
         Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue

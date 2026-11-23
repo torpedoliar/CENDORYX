@@ -55,9 +55,6 @@ func (c *Client) Report(ctx context.Context, facts Facts) error {
 	return nil
 }
 
-// Version the distribution server reports; the Central tolerates any honest string.
-const AgentVersionLabel = "cendoryx-server"
-
 // RunLoops posts periodically until the context is cancelled (SIGTERM). A failure is
 // logged and the loop waits the full interval again — a brief Central outage must not
 // turn into a retry storm.

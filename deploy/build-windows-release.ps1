@@ -20,14 +20,23 @@ if (($msiVersion -split '\.').Count -lt 3) { throw "Version must start with majo
 if ($BuildWeb) { & (Join-Path $PSScriptRoot 'build-release.ps1') -Version $Version -Arch @() }
 if (-not (Test-Path (Join-Path $root 'server/internal/webui/site/index.html'))) { throw 'no embedded dashboard: run deploy/build-release.ps1 first or pass -BuildWeb' }
 
+$commit = ''
+if (Test-Path (Join-Path $root '.git')) {
+    $commit = ((& git -C $root rev-parse --short=12 HEAD 2>$null) | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0) { $commit = '' }
+}
+$builtAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+$ldflags = "-s -w -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Version=$Version -X github.com/cendoryx/cendoryx/server/internal/buildinfo.BuiltAt=$builtAt"
+if ($commit -ne '') { $ldflags += " -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Commit=$commit" }
+
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage | Out-Null
 Push-Location (Join-Path $root 'server')
 try {
     $env:GOOS = 'windows'; $env:GOARCH = 'amd64'; $env:CGO_ENABLED = '0'
-    go build -buildvcs=false -trimpath -ldflags '-s -w' -o (Join-Path $stage 'cendoryx.exe') ./cmd/cendoryx
+    go build -buildvcs=false -trimpath -ldflags $ldflags -o (Join-Path $stage 'cendoryx.exe') ./cmd/cendoryx
     if ($LASTEXITCODE -ne 0) { throw 'build cendoryx.exe failed' }
-    go build -buildvcs=false -trimpath -ldflags '-s -w' -o (Join-Path $stage 'cendoryx-admin.exe') ./cmd/admin
+    go build -buildvcs=false -trimpath -ldflags $ldflags -o (Join-Path $stage 'cendoryx-admin.exe') ./cmd/admin
     if ($LASTEXITCODE -ne 0) { throw 'build cendoryx-admin.exe failed' }
 } finally { Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue; Pop-Location }
 Copy-Item (Join-Path $PSScriptRoot 'windows/setup.ps1'), (Join-Path $PSScriptRoot 'windows/retention.ps1') $stage

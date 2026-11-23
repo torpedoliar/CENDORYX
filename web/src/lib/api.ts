@@ -1248,6 +1248,8 @@ export type ApiBackupsList = {
 }
 
 export type ApiInstanceHealth = {
+  build?: { version: string; commit?: string; built_at?: string }
+  identity?: { instance_id: string; key_fingerprint?: string; public_key?: string }
   database: { ok: boolean; latency_ms: number; error?: string }
   disk: { path: string; total_bytes: number; free_bytes: number; used_bytes: number; error?: string }
   certificates: {

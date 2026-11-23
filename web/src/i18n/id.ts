@@ -2126,6 +2126,8 @@ export const id: Shape<typeof en> = {
     "down": "Mati",
     "error": "Error",
     "checkedAt": "Diperiksa {{time}}",
+    "build": { "title": "Build server", "version": "Versi", "commit": "Commit", "builtAt": "Dibangun pada" },
+    "identity": { "title": "Identitas instalasi", "instanceId": "ID Instalasi", "fingerprint": "Fingerprint kunci", "copy": "Salin", "copied": "Disalin" },
     "db": { "title": "PostgreSQL" },
     "disk": { "title": "Kapasitas disk", "freeLabel": "kosong" },
     "backup": { "title": "Backup terakhir", "none": "Belum ada", "never": "Belum ada riwayat backup." },

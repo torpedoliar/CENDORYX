@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/buildinfo"
+	"github.com/cendoryx/cendoryx/server/internal/identity"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
 	"github.com/cendoryx/cendoryx/server/internal/settings"
 	"github.com/cendoryx/cendoryx/server/internal/store"
@@ -47,9 +49,16 @@ func setupServer(t *testing.T) (http.Handler, *fakeSetup, *settingsBackend) {
 	be := &settingsBackend{rows: map[string][]byte{}}
 	svc := settings.New(be, nil, settings.Defaults())
 	fa := newFakeAuth(t, testPassword, "", "owner")
+	idHolder := &identity.Holder{}
 	h := New(Options{Auth: fa, Devices: &fakeReader{}, Enrollment: &fakeEnrollment{}, Now: time.Now, InstanceSettings: svc,
 		AllowedOrigins: []string{"http://localhost:5173"}, LoginLimiter: ratelimit.New(50, 50),
-		Setup: NewSetupGate(fs, true)})
+		Setup:     NewSetupGate(fs, true),
+		BuildInfo: &buildinfo.Info{Version: "0.2.0-setup-test"},
+		Identity:  idHolder,
+		EnsureIdentity: func(ctx context.Context, actor string) (identity.Identity, error) {
+			return idHolder.Ensure(ctx, be, nil, actor, time.Now().UTC())
+		},
+	})
 	return h, fs, be
 }
 
@@ -92,6 +101,11 @@ func TestSetupGateBlocksTheAPIUntilSetupCompletes(t *testing.T) {
 	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rr.Code == http.StatusServiceUnavailable && strings.Contains(rr.Body.String(), "setup_required") {
 		t.Fatal("the health probe is gated")
+	}
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/v1/version", nil))
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"0.2.0-setup-test"`) {
+		t.Fatalf("/v1/version = %d %s", rr.Code, rr.Body.String())
 	}
 }
 
@@ -139,6 +153,9 @@ func TestSetupCompletesOnceWithTheRightCode(t *testing.T) {
 	}
 	if be.lastAudit.TenantID != "00000000-0000-0000-0000-000000000011" {
 		t.Fatalf("settings audit tenant = %s", be.lastAudit.TenantID)
+	}
+	if len(be.rows[identity.KeyInstanceID]) == 0 {
+		t.Fatalf("expected setup completion to initialize instance identity: %v", be.rows)
 	}
 	// Closed for good, and the API is open.
 	if rr := setupPost(h, "/v1/setup/complete", completeBody(testSetupCode, nil)); rr.Code != http.StatusGone {

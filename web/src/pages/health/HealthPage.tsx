@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Activity, Bell, Database, HardDrive, HardDriveDownload, RefreshCw, ShieldCheck, Smartphone } from 'lucide-react'
+import { Activity, Bell, Check, Copy, Database, HardDrive, HardDriveDownload, KeyRound, RefreshCw, ServerCog, ShieldCheck, Smartphone } from 'lucide-react'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { ApiError, fetchInstanceHealth, resolveApiBase, type ApiInstanceHealth } from '../../lib/api'
@@ -42,6 +42,13 @@ export function HealthPage() {
   const [health, setHealth] = useState<ApiInstanceHealth | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+
+  const copyValue = (key: string, value: string) => {
+    void navigator.clipboard?.writeText(value)
+    setCopiedKey(key)
+    setTimeout(() => setCopiedKey((cur) => (cur === key ? null : cur)), 1500)
+  }
 
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!live) return
@@ -89,6 +96,81 @@ export function HealthPage() {
       {live && health && (
         <div className="mx-auto max-w-[1180px] space-y-5 px-6" data-testid="health-dashboard">
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {/* Build version */}
+            <Card className="p-5 space-y-3" data-testid="health-card-build">
+              <div className="flex items-center gap-2">
+                <ServerCog className="size-4 text-ink-3" aria-hidden />
+                <MechLabel>{t('health.build.title')}</MechLabel>
+                <div className="ml-auto">
+                  <Badge tone="neutral">{t('health.build.version')}</Badge>
+                </div>
+              </div>
+              <p className="font-mono text-[20px] font-semibold" data-testid="health-build-version">
+                {health.build?.version || 'dev'}
+              </p>
+              <dl className="space-y-1 text-[12px]">
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-ink-3">{t('health.build.commit')}</dt>
+                  <dd className="font-mono">{health.build?.commit || '—'}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-ink-3">{t('health.build.builtAt')}</dt>
+                  <dd className="font-mono">{health.build?.built_at ? fmtDateTime(Date.parse(health.build.built_at)) : '—'}</dd>
+                </div>
+              </dl>
+            </Card>
+
+            {/* Installation identity */}
+            <Card className="p-5 space-y-3" data-testid="health-card-identity">
+              <div className="flex items-center gap-2">
+                <KeyRound className="size-4 text-ink-3" aria-hidden />
+                <MechLabel>{t('health.identity.title')}</MechLabel>
+                <div className="ml-auto">
+                  <Badge tone={health.identity?.instance_id ? 'ok' : 'warn'}>
+                    {health.identity?.key_fingerprint ? 'Ed25519' : t('health.ok')}
+                  </Badge>
+                </div>
+              </div>
+              <dl className="space-y-2 text-[12px]">
+                <div>
+                  <dt className="text-ink-3">{t('health.identity.instanceId')}</dt>
+                  <dd className="mt-0.5 flex items-center gap-1.5 font-mono text-[12px]">
+                    <span className="truncate" data-testid="health-identity-id" title={health.identity?.instance_id}>
+                      {health.identity?.instance_id || '—'}
+                    </span>
+                    {health.identity?.instance_id && (
+                      <button
+                        type="button"
+                        onClick={() => copyValue('id', health.identity!.instance_id)}
+                        aria-label={t('health.identity.copy')}
+                        className="shrink-0 text-ink-3 hover:text-ink"
+                      >
+                        {copiedKey === 'id' ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
+                      </button>
+                    )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-ink-3">{t('health.identity.fingerprint')}</dt>
+                  <dd className="mt-0.5 flex items-start gap-1.5 font-mono text-[11px]">
+                    <span className="break-all text-ink-2" data-testid="health-identity-fingerprint">
+                      {health.identity?.key_fingerprint || '—'}
+                    </span>
+                    {health.identity?.key_fingerprint && (
+                      <button
+                        type="button"
+                        onClick={() => copyValue('fp', health.identity!.key_fingerprint!)}
+                        aria-label={t('health.identity.copy')}
+                        className="shrink-0 pt-0.5 text-ink-3 hover:text-ink"
+                      >
+                        {copiedKey === 'fp' ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
+                      </button>
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            </Card>
+
             {/* Database */}
             <Card className="p-5 space-y-3" data-testid="health-card-db">
               <div className="flex items-center gap-2">

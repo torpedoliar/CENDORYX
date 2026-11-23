@@ -16,6 +16,7 @@ const email = process.env.CENDORYX_ADMIN_EMAIL || 'owner@sinarlogam.example';
 const password = process.env.CENDORYX_ADMIN_PASSWORD || 'dev-password-change-me';
 const passphrase = process.env.CENDORYX_BACKUP_PASSPHRASE || 'pilot-restore-pass-2026';
 const outArchiveFile = process.env.CENDORYX_BACKUP_ARCHIVE_OUT || '';
+const expectVersion = process.env.CENDORYX_EXPECT_VERSION || '';
 
 let failures = 0;
 const check = (label, actual, expected) => {
@@ -122,11 +123,30 @@ const check = (label, actual, expected) => {
     await saveSettings();
 
     // 4. Open System health page and verify all cards
+    const verRes = await fetch(`${api}/v1/version`);
+    const verJson = await verRes.json();
+    check('GET /v1/version HTTP 200 without auth', verRes.status, 200);
+    if (expectVersion) {
+      check('/v1/version matches expected build version', verJson.version, expectVersion);
+    } else {
+      check('/v1/version non-empty', Boolean(verJson.version), true);
+    }
+
     await page.goto(`${dashboard}/?api=${api}#/health`, { waitUntil: 'domcontentloaded' });
     await page.getByTestId('health-dashboard').waitFor({ timeout: 20000 });
-    for (const id of ['db', 'disk', 'backup', 'certs', 'notifications', 'devices', 'versions']) {
+    for (const id of ['build', 'identity', 'db', 'disk', 'backup', 'certs', 'notifications', 'devices', 'versions']) {
       check(`health card ${id} visible`, await page.getByTestId(`health-card-${id}`).isVisible(), true);
     }
+    const buildVerText = (await page.getByTestId('health-build-version').innerText()).trim();
+    if (expectVersion) {
+      check('health build card shows expected version', buildVerText, expectVersion);
+    } else {
+      check('health build card shows non-empty version', buildVerText.length > 0, true);
+    }
+    const instIdText = (await page.getByTestId('health-identity-id').innerText()).trim();
+    const fpText = (await page.getByTestId('health-identity-fingerprint').innerText()).trim();
+    check('health identity shows UUID instance_id', /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(instIdText), true);
+    check('health identity shows 64-hex key_fingerprint', /^[0-9a-f]{64}$/i.test(fpText), true);
     const dbText = await page.getByTestId('health-card-db').innerText();
     check('health DB card shows OK and ms', dbText.includes('OK') && dbText.includes('ms'), true);
     const certText = await page.getByTestId('health-card-certs').innerText();

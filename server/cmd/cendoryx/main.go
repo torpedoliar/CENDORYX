@@ -23,9 +23,11 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/attestation"
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/backup"
+	"github.com/cendoryx/cendoryx/server/internal/buildinfo"
 	"github.com/cendoryx/cendoryx/server/internal/central"
 	"github.com/cendoryx/cendoryx/server/internal/config"
 	"github.com/cendoryx/cendoryx/server/internal/httpapi"
+	"github.com/cendoryx/cendoryx/server/internal/identity"
 	"github.com/cendoryx/cendoryx/server/internal/notify"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
@@ -291,6 +293,25 @@ func run(ctx context.Context) {
 				os.Exit(2)
 			}
 			opts.Setup = gate
+			// Installation identity (Task 10): UUID + sealed Ed25519 keypair, minted once on
+			// setup completion or on first startup for pre-Task-10 installations.
+			idHolder := &identity.Holder{}
+			ensureID := func(c context.Context, actor string) (identity.Identity, error) {
+				if box == nil {
+					slog.Warn("no master key configured; installation signing keypair skipped")
+				}
+				return idHolder.Ensure(c, reader, box, actor, time.Now().UTC())
+			}
+			opts.Identity = idHolder
+			opts.EnsureIdentity = ensureID
+			if !gate.Pending(ctx) {
+				id, err := ensureID(ctx, "server:startup")
+				if err != nil {
+					slog.Error("installation identity unavailable", "error", err)
+					os.Exit(2)
+				}
+				slog.Info("installation identity ready", "instance_id", id.ID, "key_fingerprint", id.Fingerprint)
+			}
 			opts.Network = liveNetwork{s: live, pki: managed}
 			opts.NetworkStatus = networkStatus(cfg, live, managed)
 			defaultBackupDir := ""
@@ -344,7 +365,7 @@ func run(ctx context.Context) {
 					slog.Warn("installation telemetry failed", "error", err)
 					return central.Facts{LicenseState: "unknown"}
 				}
-				return central.Facts{SeatsUsed: devices, DeviceCount: devices, AgentVersion: central.AgentVersionLabel, LicenseState: state}
+				return central.Facts{SeatsUsed: devices, DeviceCount: devices, AgentVersion: buildinfo.Current().Version, LicenseState: state}
 			}, time.Hour)
 			// Alert delivery (ADR 0010): the worker always runs and the sender reads the live
 			// transports for every message, so configuring SMTP or a bot token in the

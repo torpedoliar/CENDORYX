@@ -16,6 +16,8 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/agentapk"
 	"github.com/cendoryx/cendoryx/server/internal/attestation"
 	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/buildinfo"
+	"github.com/cendoryx/cendoryx/server/internal/identity"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
@@ -186,6 +188,10 @@ type Options struct {
 	BackupStore  BackupStore
 	HealthReader HealthReader
 	DiskPath     string
+	// Build version & installation identity (pilot plan Task 10).
+	BuildInfo      *buildinfo.Info
+	Identity       *identity.Holder
+	EnsureIdentity func(ctx context.Context, actor string) (identity.Identity, error)
 }
 
 // checkAttestationStatus returns true when the chain may proceed. A hit in enforce mode
@@ -291,6 +297,9 @@ func New(opts Options) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, statusResponse{Status: "ok"})
+	})
+	mux.HandleFunc("GET /v1/version", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, effectiveBuildInfo(opts))
 	})
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		// Ready means the database answers now. A load balancer or monitor must see a lost

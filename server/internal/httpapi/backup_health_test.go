@@ -2,14 +2,19 @@ package httpapi
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/backup"
+	"github.com/cendoryx/cendoryx/server/internal/buildinfo"
+	"github.com/cendoryx/cendoryx/server/internal/identity"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
@@ -94,15 +99,39 @@ func TestBackupEndpointsAndHealthResponse(t *testing.T) {
 			LastBackup:        &runner.run,
 		},
 	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idHolder := &identity.Holder{}
+	idHolder.Set(identity.Identity{
+		ID:          "11111111-2222-4333-8444-555555555555",
+		PublicKey:   pub,
+		PrivateKey:  priv,
+		Fingerprint: identity.Fingerprint(pub),
+	})
 	h, c, _ := instanceSettingsServerWith(t, true, func(o *Options) {
 		o.BackupRunner = runner
 		o.BackupStore = bStore
 		o.HealthReader = hReader
 		o.DiskPath = runner.defaultDir
+		o.BuildInfo = &buildinfo.Info{Version: "0.2.0-test", Commit: "deadbeef1234", BuiltAt: "2026-11-23T07:00:00Z"}
+		o.Identity = idHolder
 		o.NetworkStatus = func() NetworkStatus {
 			return NetworkStatus{ManagedPKI: true, ServerCANotAfter: &caExp, DeviceCANotAfter: &caExp, LeafNotAfter: &leafExp}
 		}
 	})
+
+	// Public /v1/version works unauthenticated.
+	verRec := httptest.NewRecorder()
+	h.ServeHTTP(verRec, httptest.NewRequest(http.MethodGet, "/v1/version", nil))
+	if verRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/version = %d %s", verRec.Code, verRec.Body.String())
+	}
+	var vi buildinfo.Info
+	if err := json.Unmarshal(verRec.Body.Bytes(), &vi); err != nil || vi.Version != "0.2.0-test" || vi.Commit != "deadbeef1234" {
+		t.Fatalf("version response = %s err=%v", verRec.Body.String(), err)
+	}
 
 	// List backups
 	rr := settingsDo(h, c, http.MethodGet, "/v1/instance/backups", "", "")
@@ -149,17 +178,22 @@ func TestBackupEndpointsAndHealthResponse(t *testing.T) {
 		t.Fatalf("PUT response = %s", rr.Body.String())
 	}
 
-	// Health endpoint returns DB, disk, certs, queue, devices, agent versions, last backup
+	// Health endpoint returns DB, disk, certs, queue, devices, agent versions, last backup, build and identity
 	rr = settingsDo(h, c, http.MethodGet, "/v1/instance/health", "", "")
 	if rr.Code != http.StatusOK {
 		t.Fatalf("GET health = %d %s", rr.Code, rr.Body.String())
+	}
+	if strings.Contains(rr.Body.String(), "private") {
+		t.Fatalf("health payload leaked private key: %s", rr.Body.String())
 	}
 	var hr instanceHealthResponse
 	if err := json.Unmarshal(rr.Body.Bytes(), &hr); err != nil {
 		t.Fatalf("unmarshal health: %v", err)
 	}
 	if !hr.Database.OK || hr.Disk.TotalBytes == 0 || !hr.Certificates.ManagedPKI || hr.Certificates.LeafNotAfter == nil ||
-		hr.Notifications.Queued != 2 || hr.Devices.Online != 8 || len(hr.AgentVersions) != 1 || hr.LastBackup == nil {
+		hr.Notifications.Queued != 2 || hr.Devices.Online != 8 || len(hr.AgentVersions) != 1 || hr.LastBackup == nil ||
+		hr.Build.Version != "0.2.0-test" || hr.Identity == nil || hr.Identity.InstanceID != "11111111-2222-4333-8444-555555555555" ||
+		len(hr.Identity.KeyFingerprint) != 64 || hr.Identity.PublicKey == "" {
 		t.Fatalf("unexpected health payload: %+v", hr)
 	}
 }

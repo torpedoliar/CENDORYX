@@ -100,7 +100,7 @@ func withSetupGate(next http.Handler, opts Options) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		gated := (strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/agent/")) && p != "/v1/setup" && !strings.HasPrefix(p, "/v1/setup/")
+		gated := (strings.HasPrefix(p, "/v1/") || strings.HasPrefix(p, "/agent/")) && p != "/v1/setup" && !strings.HasPrefix(p, "/v1/setup/") && p != "/v1/version"
 		if gated && opts.Setup.Pending(r.Context()) {
 			writeJSON(w, http.StatusServiceUnavailable, statusResponse{Status: "setup_required",
 				Reason: "this installation has not been set up yet; open the dashboard to run the setup wizard"})
@@ -314,6 +314,13 @@ func handleCompleteSetup(w http.ResponseWriter, r *http.Request, opts Options) {
 	}
 	opts.Setup.complete()
 	slog.Info("setup complete", "admin", email, "tenant", res.TenantID, "two_factor", in.TOTPSecret != "")
+	if opts.EnsureIdentity != nil {
+		if id, err := opts.EnsureIdentity(ctx, "setup-wizard:"+email); err != nil {
+			slog.Error("installation identity was not initialized after setup", "error", err)
+		} else {
+			slog.Info("installation identity ready", "instance_id", id.ID, "key_fingerprint", id.Fingerprint)
+		}
+	}
 	if opts.InstanceSettings != nil && (patch != settings.Patch{}) {
 		actor := store.AuditActor{Kind: "setup", Identifier: "setup-wizard:" + email, ID: res.AdminID}
 		if _, err := opts.InstanceSettings.Apply(ctx, patch, "setup:"+email, store.SettingsAudit{TenantID: res.TenantID, Actor: actor}); err != nil {

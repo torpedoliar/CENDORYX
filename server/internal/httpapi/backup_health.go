@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/backup"
+	"github.com/cendoryx/cendoryx/server/internal/buildinfo"
+	"github.com/cendoryx/cendoryx/server/internal/identity"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
@@ -56,6 +58,8 @@ type healthCertificatesDTO struct {
 }
 
 type instanceHealthResponse struct {
+	Build         buildinfo.Info            `json:"build"`
+	Identity      *identity.Public          `json:"identity,omitempty"`
 	Database      healthDatabaseDTO         `json:"database"`
 	Disk          healthDiskDTO             `json:"disk"`
 	Certificates  healthCertificatesDTO     `json:"certificates"`
@@ -64,6 +68,21 @@ type instanceHealthResponse struct {
 	AgentVersions []store.AgentVersionCount `json:"agent_versions"`
 	LastBackup    *store.BackupRun          `json:"last_backup,omitempty"`
 	CheckedAt     string                    `json:"checked_at"`
+}
+
+func effectiveBuildInfo(opts Options) buildinfo.Info {
+	if opts.BuildInfo != nil {
+		v := strings.TrimSpace(opts.BuildInfo.Version)
+		if v == "" {
+			v = "dev"
+		}
+		return buildinfo.Info{
+			Version: v,
+			Commit:  strings.TrimSpace(opts.BuildInfo.Commit),
+			BuiltAt: strings.TrimSpace(opts.BuildInfo.BuiltAt),
+		}
+	}
+	return buildinfo.Current()
 }
 
 func registerBackupHealthRoutes(mux *http.ServeMux, opts Options) {
@@ -136,8 +155,21 @@ func handleInstanceHealth(w http.ResponseWriter, r *http.Request, opts Options) 
 	defer cancel()
 
 	out := instanceHealthResponse{
+		Build:         effectiveBuildInfo(opts),
 		AgentVersions: []store.AgentVersionCount{},
 		CheckedAt:     now.Format(time.RFC3339),
+	}
+	if opts.Identity != nil {
+		cur := opts.Identity.Current()
+		if cur.ID == "" && opts.EnsureIdentity != nil && (opts.Setup == nil || !opts.Setup.Pending(r.Context())) {
+			if ensured, err := opts.EnsureIdentity(ctx, "server:health-sync"); err == nil {
+				cur = ensured
+			}
+		}
+		if cur.ID != "" {
+			pub := cur.Public()
+			out.Identity = &pub
+		}
 	}
 
 	if opts.HealthReader != nil {
