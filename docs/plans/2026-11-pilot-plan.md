@@ -501,16 +501,16 @@ flowchart LR
 
 ### Task 18: Uji beban 4000 perangkat — `[~]`
 - **Progres:**
-  - [ ] Simulator protokol agent dengan TLS/mTLS dan batas lab lokal.
-  - [ ] Skenario kapasitas, pengukuran, dan smoke CI.
-  - [ ] Laporan Linux dan bukti regresi.
+  - [x] Simulator lab untuk enrollment CSR, heartbeat mTLS, event, dan long-poll lewat proxy TCP (`fca1620`).
+  - [~] Smoke 200 agent masuk konfigurasi CI dan lulus di container Linux lokal. Belum ada uji CI hosted (tidak push).
+  - [ ] Claim/ack, fan-out 1.000, 4.000 koneksi bersamaan, enrollment 300/jam, daftar 4.000 perangkat, CPU/RAM/koneksi DB, dan bukti regresi penuh.
 - **Tujuan:** angka nyata untuk skala pilot.
 - **Arahan:** `cmd/loadagent` mensimulasikan N agent dengan protokol sungguhan (enroll + CSR mTLS, heartbeat, long-poll, event, ack) lewat proxy TCP; skenario 4000 tersambung, 300 enrollment/jam, broadcast ke 1000, daftar 4000 baris; perbaiki bottleneck (indeks, keyset pagination, cache auth kredensial); varian CI kecil 200 agent.
 - **Target:** heartbeat p95 < 200 ms; perintah p95 < 10 s; CPU < 50% di 8 vCPU; RAM < 4 GB; koneksi DB stabil.
 - **Tes:** run kecil di CI; laporan run penuh di `docs/`.
 - **Demo:** laporan untuk Linux (dan Windows bila memungkinkan).
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi (2026-11-23, `fca1620`):** `go vet ./cmd/loadagent`, `go test -c -buildvcs=false` dan `TestLabOrigin` lulus. `bash dev/loadagent-smoke.sh` di container Linux dengan PostgreSQL 16 disposable: 200 enrollment, 200 sertifikat mTLS, 200 event, 200 long-poll, heartbeat p95 **3,973 ms**. Windows 11 dengan PostgreSQL Docker dan `devproxy`: 200 agent menyelesaikan rangkaian yang sama, heartbeat p95 **8,933 ms**. Rincian dan langkah lanjut: [laporan smoke](../laporan-smoke-task18.md).
+- **Catatan/penyimpangan:** Kedua run berjarak 200 ms per enrollment; ini smoke, bukan 200 koneksi serentak atau bukti kapasitas pilot. Belum ada perubahan kode server produksi. Task tetap `[~]`; jangan lanjut Task 19.
 
 ### Task 19: Inventaris IMEI dan jaringan — `[ ]`
 - **Tujuan:** IMEI/MEID, MAC Wi-Fi, SSID, IP, operator, sinyal terlihat dan bisa dicari.
