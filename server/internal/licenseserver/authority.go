@@ -153,6 +153,18 @@ func authorityKeyLabel(keyID string) string {
 	return "license_authority/" + keyID
 }
 
+func (a *Authority) signCheckInResponse(req CheckInRequest, resp *CheckInResponse) error {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	resp.KeyID = a.activeID
+	b, err := resp.signingBytes(req)
+	if err != nil {
+		return err
+	}
+	resp.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(a.keys[a.activeID].priv, b))
+	return nil
+}
+
 func (a *Authority) ActiveKeyID() string {
 	a.mu.RLock()
 	defer a.mu.RUnlock()

@@ -219,7 +219,7 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 	// handset retrying or rotating its own enrollment (handled above) already holds its
 	// seat. No license row means licensing is not in force for this tenant (dev, or a SaaS
 	// tenant awaiting activation) and nothing is refused.
-	if err := checkSeat(ctx, tx, tok.TenantID); err != nil {
+	if err := p.checkSeat(ctx, tx, tok.TenantID); err != nil {
 		return EnrolledDevice{}, err
 	}
 
@@ -295,7 +295,7 @@ func (p *PG) reactivateDevice(ctx context.Context, tx pgx.Tx, tok EnrollmentToke
 	if tok.Status(now) == "exhausted" {
 		return EnrolledDevice{}, ErrEnrollmentExhausted
 	}
-	if err := checkSeat(ctx, tx, tok.TenantID); err != nil {
+	if err := p.checkSeat(ctx, tx, tok.TenantID); err != nil {
 		return EnrolledDevice{}, err
 	}
 	var uses int
@@ -424,10 +424,21 @@ func (p *PG) authenticateByHash(ctx context.Context, hash []byte, kind string, n
 // installation-scoped transaction advisory lock serialises concurrent enrollments across all
 // tenants, so two handsets enrolling at once cannot both take the last seat. Both the lock
 // and SECURITY DEFINER device counter need no cross-tenant SELECT privilege on device.
-func checkSeat(ctx context.Context, tx pgx.Tx, tenantID string) error {
+func (p *PG) checkSeat(ctx context.Context, tx pgx.Tx, tenantID string) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('cendoryx.seat:instance', 0))"); err != nil {
+		return fmt.Errorf("lock seats: %w", err)
+	}
 	var seats int
 	var installationWide bool
-	err := tx.QueryRow(ctx, "SELECT seats FROM instance_license WHERE singleton").Scan(&seats)
+	rec, err := p.managedLicense(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if rec != nil {
+		seats = rec.Seats
+	} else {
+		err = tx.QueryRow(ctx, "SELECT seats FROM instance_license WHERE singleton").Scan(&seats)
+	}
 	if err == nil {
 		installationWide = true
 	} else if errors.Is(err, pgx.ErrNoRows) {
@@ -440,9 +451,6 @@ func checkSeat(ctx context.Context, tx pgx.Tx, tenantID string) error {
 		return fmt.Errorf("read license: %w", err)
 	}
 	if installationWide {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('cendoryx.seat:instance', 0))"); err != nil {
-			return fmt.Errorf("lock seats: %w", err)
-		}
 		var used int
 		if err := tx.QueryRow(ctx, "SELECT public.cendoryx_installation_device_count()").Scan(&used); err != nil {
 			return fmt.Errorf("count seats: %w", err)

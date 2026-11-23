@@ -22,11 +22,11 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/backup"
 	"github.com/cendoryx/cendoryx/server/internal/buildinfo"
-	"github.com/cendoryx/cendoryx/server/internal/central"
 	"github.com/cendoryx/cendoryx/server/internal/config"
 	"github.com/cendoryx/cendoryx/server/internal/httpapi"
 	"github.com/cendoryx/cendoryx/server/internal/identity"
 	"github.com/cendoryx/cendoryx/server/internal/license"
+	"github.com/cendoryx/cendoryx/server/internal/licenseserver"
 	"github.com/cendoryx/cendoryx/server/internal/notify"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
@@ -356,18 +356,12 @@ func run(ctx context.Context) {
 				reader.SetAlertDelivery(store.AlertDelivery{EmailTo: s.AlertEmailTo, TelegramChat: s.AlertTelegramChatID,
 					EmailTransport: s.EmailReady(), TelegramTransport: s.TelegramReady()})
 			})
-			// Central phone-home (T11): report this installation to the owner's authority.
-			// Disabled unless both URL and the registration key are configured; a failure
-			// is logged and the loop backs off — telemetry never takes the server down.
-			phoneHome := &central.Client{URL: cfg.CentralURL, Key: cfg.CentralRegistrationKey, HTTP: &http.Client{Timeout: 15 * time.Second}}
-			go central.RunLoops(ctx, phoneHome, func() central.Facts {
-				devices, state, err := reader.InstallationTelemetry(ctx)
-				if err != nil {
-					slog.Warn("installation telemetry failed", "error", err)
-					return central.Facts{LicenseState: "unknown"}
-				}
-				return central.Facts{SeatsUsed: devices, DeviceCount: devices, AgentVersion: buildinfo.Current().Version, LicenseState: state}
-			}, time.Hour)
+			if ring.Len() > 0 {
+				lc := &licenseserver.Lifecycle{DB: reader, Identity: idHolder, Ring: ring, Version: buildinfo.Current().Version}
+				reader.SetManagedLicenseVerifier(lc.Verify)
+				opts.LicenseLifecycle = lc
+				go lc.Run(ctx)
+			}
 			// Alert delivery (ADR 0010): the worker always runs and the sender reads the live
 			// transports for every message, so configuring SMTP or a bot token in the
 			// dashboard starts delivery without a restart. Rows are only queued for channels

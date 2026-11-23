@@ -1083,6 +1083,15 @@ export type ApiLicense = {
   devices_used: number
   expires_at?: string
   maintenance_until?: string
+  managed?: boolean
+  server_url?: string
+  last_check_in?: string
+  server_warning?: boolean
+}
+
+export async function updateLicense(base: string, body: { action: 'activate' | 'switch' | 'import'; url?: string; code?: string; file?: unknown }) {
+  const res = await fetch(base + '/v1/instance/license', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) })
+  if (!res.ok) throw await readApiError(res)
 }
 
 export async function fetchLicense(

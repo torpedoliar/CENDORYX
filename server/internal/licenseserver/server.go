@@ -963,6 +963,10 @@ func handleInstallationCheckIn(w http.ResponseWriter, r *http.Request, opts Opti
 			resp.License = updated.LatestLicense.SignedFile
 		}
 	}
+	if err := opts.Authority.signCheckInResponse(req, &resp); err != nil {
+		writeError(w, http.StatusInternalServerError, "error", "could not sign check-in response")
+		return
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 

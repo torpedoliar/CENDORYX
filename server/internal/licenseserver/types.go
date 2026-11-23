@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/license"
 )
 
 const (
@@ -236,6 +237,7 @@ type CheckInPayload struct {
 	SeatsUsed      int    `json:"seats_used"`
 	LicenseState   string `json:"license_state,omitempty"`
 	Timestamp      string `json:"timestamp"`
+	Nonce          string `json:"nonce,omitempty"`
 }
 
 type CheckInRequest struct {
@@ -251,6 +253,8 @@ type ReleaseNotice struct {
 }
 
 type CheckInResponse struct {
+	KeyID         string          `json:"key_id,omitempty"`
+	Signature     string          `json:"signature,omitempty"`
 	Status        string          `json:"status"`
 	License       json.RawMessage `json:"license,omitempty"`
 	Revoked       bool            `json:"revoked"`
@@ -258,6 +262,28 @@ type CheckInResponse struct {
 	RevokedReason string          `json:"revoked_reason,omitempty"`
 	LatestRelease *ReleaseNotice  `json:"latest_release,omitempty"`
 	CheckedInAt   time.Time       `json:"checked_in_at"`
+}
+
+func (r CheckInResponse) signingBytes(req CheckInRequest) ([]byte, error) {
+	r.Signature = ""
+	return json.Marshal(struct {
+		Domain   string          `json:"domain"`
+		Request  CheckInRequest  `json:"request"`
+		Response CheckInResponse `json:"response"`
+	}{"cendoryx/check-in-response/v1", req, r})
+}
+
+// Verify authenticates the entire response and binds it to the current request.
+func (r CheckInResponse) Verify(req CheckInRequest, ring license.KeyRing) error {
+	pub, ok := ring.Lookup(r.KeyID)
+	if !ok {
+		return license.ErrUnknownKeyID
+	}
+	b, err := r.signingBytes(req)
+	if err != nil {
+		return err
+	}
+	return verifyEd25519Sig(pub, b, r.Signature)
 }
 
 // OfflineRequestPayload is the signed request file exported from an air-gapped installation.

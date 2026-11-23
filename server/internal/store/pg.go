@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -18,7 +19,8 @@ import (
 // PG reads devices with a tenant-scoped transaction. The tenant context is set with
 // SET LOCAL so pooled connections never leak one tenant's scope into another request.
 type PG struct {
-	pool *pgxpool.Pool
+	pool                   *pgxpool.Pool
+	managedLicenseVerifier func([]byte) (license.File, error)
 	// delivery is the alert-notification configuration (ADR 0010); empty targets disable
 	// their channel. Guarded because SetAlertDelivery may run after Open.
 	deliveryMu sync.RWMutex

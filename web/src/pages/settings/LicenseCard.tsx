@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { KeyRound } from 'lucide-react'
 import { Badge, Card, MechLabel } from '../../components/ui'
-import { fetchLicense, resolveApiBase, type ApiLicense } from '../../lib/api'
+import { fetchLicense, resolveApiBase, updateLicense, type ApiLicense } from '../../lib/api'
 import { useSession } from '../../app/AuthSession'
 
 /**
@@ -17,6 +17,20 @@ export function LicenseCard() {
   const base = useMemo(resolveApiBase, [])
   const [license, setLicense] = useState<ApiLicense | null>(null)
   const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  async function apply(body: Parameters<typeof updateLicense>[1]) {
+    if (!base) return
+    setBusy(true)
+    setMessage('')
+    try {
+      await updateLicense(base, body)
+      setLicense(await fetchLicense(base, { credentials: 'include' }))
+      setMessage(t('settings.license.saved'))
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : t('settings.license.unavailable'))
+    } finally { setBusy(false) }
+  }
 
   useEffect(() => {
     if (!base || mode !== 'api') return
@@ -45,7 +59,38 @@ export function LicenseCard() {
               <span>{t('settings.license.term')}: <span className="font-mono">{license.term ?? t('settings.license.none')}</span></span>
               {license.expires_at && <span>{t('settings.license.expires')}: <span className="font-mono">{license.expires_at.slice(0, 10)}</span></span>}
               {license.maintenance_until && <span>{t('settings.license.maintenance')}: <span className="font-mono">{license.maintenance_until.slice(0, 10)}</span></span>}
+              {license.server_url && <span className="break-all">{t('settings.license.server')}: {license.server_url}</span>}
+              {license.last_check_in && <span>{t('settings.license.lastCheckIn')}: {new Date(license.last_check_in).toLocaleString()}</span>}
             </div>}
+        {license?.server_warning && <p role="alert" className="border-t border-line px-5 py-3 text-sm">{t('settings.license.warning')}</p>}
+        {license?.managed && <div className="space-y-4 border-t border-line px-5 py-4 text-sm">
+          <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => {
+            e.preventDefault()
+            const data = new FormData(e.currentTarget)
+            const code = String(data.get('code') ?? '').trim()
+            const input = e.currentTarget.elements.namedItem('code')
+            if (input instanceof HTMLInputElement) input.value = ''
+            void apply({ action: code ? 'activate' : 'switch', url: String(data.get('url')), code })
+          }}>
+            <label className="grid gap-1">{t('settings.license.server')}<input className="rounded border border-line bg-transparent px-2 py-1" name="url" type="url" required defaultValue={license.server_url} placeholder="https://" /></label>
+            <label className="grid gap-1">{t('settings.license.code')}<input className="rounded border border-line bg-transparent px-2 py-1" name="code" type="password" autoComplete="off" maxLength={256} required={!license.server_url} /></label>
+            <button className="rounded border border-line px-3 py-1 disabled:opacity-50" disabled={busy}>{t(license.server_url ? 'settings.license.switch' : 'settings.license.activate')}</button>
+          </form>
+          <div className="flex flex-wrap items-center gap-3">
+            <a className="underline" href={`${base}/v1/instance/license/request`} download>{t('settings.license.export')}</a>
+            <label className="grid gap-1">{t('settings.license.import')}<input type="file" accept=".json,application/json" disabled={busy} onChange={async (e) => {
+              const input = e.currentTarget
+              const file = input.files?.[0]
+              input.value = ''
+              if (!file) return
+              try {
+                if (file.size > 120 * 1024) throw new Error()
+                await apply({ action: 'import', file: JSON.parse(await file.text()) })
+              } catch { setMessage(t('settings.license.invalidFile')) }
+            }} /></label>
+          </div>
+          <p role="status">{message}</p>
+        </div>}
       </Card>
     </div>
   )

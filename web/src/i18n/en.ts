@@ -42,6 +42,7 @@ export const en = {
         "valid": "Valid",
         "grace": "Grace period",
         "expired": "Expired — read-only",
+        "revoked": "Revoked — read-only",
         "unlicensed": "Unlicensed",
         "none": "Not configured"
       },
@@ -51,7 +52,17 @@ export const en = {
       "expires": "Expires",
       "maintenance": "Maintenance until",
       "none": "—",
-      "unavailable": "License state could not be read from the API."
+      "unavailable": "License state could not be read from the API.",
+      "server": "License server URL",
+      "lastCheckIn": "Last verified check-in",
+      "warning": "License server unreachable. The license expires within 30 days or has already expired. Reconnect or import a renewal file.",
+      "code": "Activation code",
+      "activate": "Activate online",
+      "switch": "Change license server",
+      "export": "Download offline request",
+      "import": "Upload signed license",
+      "invalidFile": "Select a valid license JSON file under 120 KiB.",
+      "saved": "License settings saved."
     },
     "companyTitle": "Company & tenant",
     "companyHint": "Sample identity; this does not update the rest of the app.",

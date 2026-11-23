@@ -8,12 +8,44 @@ import (
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/license"
+	"github.com/cendoryx/cendoryx/server/internal/licenseserver"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
-// registerLicenseRoutes mounts the dashboard's license card (roadmap Fase 3). Read-only:
-// activation is the CLI's job, so the HTTP surface can never mint entitlement.
+// registerLicenseRoutes exposes license status and lets instance admins install
+// entitlement signed by a trusted authority. The dashboard cannot mint it.
 func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
+	if lc := opts.LicenseLifecycle; lc != nil {
+		mux.Handle("GET /v1/instance/license/request", requireInstanceAdmin(opts, func(w http.ResponseWriter, r *http.Request, _ store.Session) {
+			file, err := licenseserver.ExportOfflineRequest(lc.Identity.Current(), lc.Version, opts.Now())
+			if err != nil {
+				writeJSON(w, 409, statusResponse{Status: "license_unavailable", Reason: err.Error()})
+				return
+			}
+			w.Header().Set("Content-Disposition", `attachment; filename="cendoryx-license-request.json"`)
+			writeJSON(w, 200, file)
+		}))
+		mux.Handle("POST /v1/instance/license", requireWriteOrigin(requireInstanceAdmin(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+			var in struct {
+				Action string          `json:"action"`
+				URL    string          `json:"url"`
+				Code   string          `json:"code"`
+				File   json.RawMessage `json:"file"`
+			}
+			d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
+			d.DisallowUnknownFields()
+			if err := d.Decode(&in); err != nil {
+				writeJSON(w, 400, statusResponse{Status: "invalid_request"})
+				return
+			}
+			audit := store.SettingsAudit{TenantID: s.TenantID, Actor: store.AuditActor{Kind: "admin", Identifier: s.Email, ID: s.AdminID}}
+			if err := lc.Apply(r.Context(), in.Action, in.URL, in.Code, in.File, audit, opts.Now()); err != nil {
+				writeJSON(w, 422, statusResponse{Status: "license_error", Reason: err.Error()})
+				return
+			}
+			w.WriteHeader(204)
+		}), opts))
+	}
 	if opts.License == nil {
 		return
 	}
@@ -68,22 +100,38 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 		} else {
 			out.State = "unlicensed"
 		}
+		if lc := opts.LicenseLifecycle; lc != nil {
+			out.Managed = s.InstanceAdmin
+			if status, err := lc.Status(ctx); err == nil {
+				if s.InstanceAdmin {
+					out.ServerURL, out.LastCheckIn = status.URL, status.LastCheckIn
+				}
+				out.Warn = status.Unreachable && state.Record != nil && state.Record.ExpiresAt != nil && !state.Record.ExpiresAt.After(opts.Now().Add(licenseserver.ExpiringSoonWindow))
+				if status.Revoked {
+					out.State = "revoked"
+				}
+			}
+		}
 		writeJSON(w, http.StatusOK, out)
 	}))
 }
 
 type licenseStateDTO struct {
-	Configured       bool    `json:"configured"`
-	State            string  `json:"state"`
-	FormatVersion    int     `json:"format_version,omitempty"`
-	KeyID            string  `json:"key_id,omitempty"`
-	InstanceID       string  `json:"instance_id,omitempty"`
-	Edition          string  `json:"edition,omitempty"`
-	Term             string  `json:"term,omitempty"`
-	Seats            int     `json:"seats,omitempty"`
-	DevicesUsed      int     `json:"devices_used"`
-	ExpiresAt        *string `json:"expires_at,omitempty"`
-	MaintenanceUntil *string `json:"maintenance_until,omitempty"`
+	Managed          bool       `json:"managed,omitempty"`
+	ServerURL        string     `json:"server_url,omitempty"`
+	LastCheckIn      *time.Time `json:"last_check_in,omitempty"`
+	Warn             bool       `json:"server_warning,omitempty"`
+	Configured       bool       `json:"configured"`
+	State            string     `json:"state"`
+	FormatVersion    int        `json:"format_version,omitempty"`
+	KeyID            string     `json:"key_id,omitempty"`
+	InstanceID       string     `json:"instance_id,omitempty"`
+	Edition          string     `json:"edition,omitempty"`
+	Term             string     `json:"term,omitempty"`
+	Seats            int        `json:"seats,omitempty"`
+	DevicesUsed      int        `json:"devices_used"`
+	ExpiresAt        *string    `json:"expires_at,omitempty"`
+	MaintenanceUntil *string    `json:"maintenance_until,omitempty"`
 }
 
 // editionGate refuses a write when the installation's activated license does not include

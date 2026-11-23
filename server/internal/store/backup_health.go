@@ -141,21 +141,29 @@ func (p *PG) RaiseBackupFailedAlert(ctx context.Context, summary string, now tim
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
+	return p.raiseInstanceAlert(ctx, "backup.failed", "critical", summary, now)
+}
+
+func (p *PG) RaiseLicenseOfflineAlert(ctx context.Context, now time.Time) error {
+	return p.raiseInstanceAlert(ctx, "license.server_unreachable", "critical", "License expires within 30 days or has expired, and the license server is unreachable.", now)
+}
+
+func (p *PG) raiseInstanceAlert(ctx context.Context, kind, severity, summary string, now time.Time) error {
 	tenants, err := p.ExpiryTenants(ctx)
 	if err != nil {
-		return fmt.Errorf("list tenants for backup alert: %w", err)
+		return fmt.Errorf("list tenants for instance alert: %w", err)
 	}
 	for _, tid := range tenants {
 		if err := p.withTenantWrite(ctx, tid, func(tx pgx.Tx) error {
 			var alertID string
 			if err := tx.QueryRow(ctx, `INSERT INTO alert (id, tenant_id, device_id, type, severity, status, summary, raised_at)
-				VALUES (gen_random_uuid(), $1::uuid, NULL, 'backup.failed', 'critical', 'open', $2, $3)
+				VALUES (gen_random_uuid(), $1::uuid, NULL, $2, $3, 'open', $4, $5)
 				RETURNING id::text`,
-				ids.Normalize(tid), summary, now.UTC(),
+				ids.Normalize(tid), kind, severity, summary, now.UTC(),
 			).Scan(&alertID); err != nil {
 				return fmt.Errorf("insert backup.failed alert: %w", err)
 			}
-			return p.enqueueAlertNotifications(ctx, tx, tid, alertID, "backup.failed", "critical", summary, now)
+			return p.enqueueAlertNotifications(ctx, tx, tid, alertID, kind, severity, summary, now)
 		}); err != nil {
 			return err
 		}

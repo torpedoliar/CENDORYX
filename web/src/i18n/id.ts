@@ -45,6 +45,7 @@ export const id: Shape<typeof en> = {
         "valid": "Berlaku",
         "grace": "Masa tenggang",
         "expired": "Kedaluwarsa — hanya baca",
+        "revoked": "Dicabut — hanya baca",
         "unlicensed": "Tanpa lisensi",
         "none": "Belum diatur"
       },
@@ -54,7 +55,17 @@ export const id: Shape<typeof en> = {
       "expires": "Berakhir",
       "maintenance": "Pemeliharaan sampai",
       "none": "—",
-      "unavailable": "Status lisensi gagal dibaca dari API."
+      "unavailable": "Status lisensi gagal dibaca dari API.",
+      "server": "URL Server Lisensi",
+      "lastCheckIn": "Check-in terakhir yang terverifikasi",
+      "warning": "Server Lisensi tidak terjangkau. Lisensi habis dalam 30 hari atau sudah kedaluwarsa. Sambungkan kembali atau unggah berkas perpanjangan.",
+      "code": "Kode aktivasi",
+      "activate": "Aktifkan online",
+      "switch": "Ganti Server Lisensi",
+      "export": "Unduh permintaan offline",
+      "import": "Unggah lisensi bertanda tangan",
+      "invalidFile": "Pilih berkas JSON lisensi yang valid, kurang dari 120 KiB.",
+      "saved": "Pengaturan lisensi tersimpan."
     },
     "companyTitle": "Perusahaan & tenant",
     "companyHint": "Identitas contoh; tidak mengubah bagian lain aplikasi.",

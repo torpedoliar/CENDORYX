@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/identity"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
@@ -522,6 +523,29 @@ func TestSignedCheckinRevocationAndDuplicateWarning(t *testing.T) {
 	if ciResp.Revoked || len(ciResp.License) == 0 {
 		t.Fatalf("unexpected checkin response: %+v", ciResp)
 	}
+	// The response must authenticate all fields, including revocation, and bind
+	// to the exact request so a stale response cannot replace a current one.
+	var signed struct {
+		KeyID     string `json:"key_id"`
+		Signature string `json:"signature"`
+	}
+	if err := json.Unmarshal(ciRec.Body.Bytes(), &signed); err != nil {
+		t.Fatal(err)
+	}
+	if signed.KeyID != "k1" || signed.Signature == "" {
+		t.Fatalf("check-in response has no authority signature: key_id %q", signed.KeyID)
+	}
+	if err := ciResp.Verify(ciOK, h.authority.KeyRing()); err != nil {
+		t.Fatalf("check-in response verification: %v", err)
+	}
+	if err := ciResp.Verify(ciStale, h.authority.KeyRing()); err == nil {
+		t.Fatal("response accepted for another request")
+	}
+	tampered := ciResp
+	tampered.Revoked = true
+	if err := tampered.Verify(ciOK, h.authority.KeyRing()); err == nil {
+		t.Fatal("response accepted after revocation field changed")
+	}
 	if _, err := license.VerifyForInstallation(ciResp.License, h.authority.KeyRing(), instID, fp); err != nil {
 		t.Fatalf("checkin license failed verify: %v", err)
 	}
@@ -608,16 +632,7 @@ func TestOfflineSignRequest(t *testing.T) {
 
 	pub, priv, fp := newInstKeys(t)
 	instID := "ffffffff-ffff-4fff-8fff-ffffffffffff"
-	offReq, err := SignOfflineRequest(OfflineRequestPayload{
-		InstanceID:     instID,
-		PublicKey:      base64.StdEncoding.EncodeToString(pub),
-		KeyFingerprint: fp,
-		Name:           "Airgapped Factory",
-		Platform:       "linux",
-		Region:         "id-sby",
-		ServerVersion:  "0.2.0",
-		Timestamp:      h.now.Format(time.RFC3339),
-	}, priv)
+	offReq, err := ExportOfflineRequest(identity.Identity{ID: instID, PublicKey: pub, PrivateKey: priv, Fingerprint: fp}, "0.2.0", h.now)
 	if err != nil {
 		t.Fatal(err)
 	}

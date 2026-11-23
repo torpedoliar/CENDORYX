@@ -88,6 +88,20 @@ func VerifyWithKeyRing(data []byte, ring KeyRing) (Payload, error) {
 	})
 }
 
+// VerifyManagedFile verifies the signed envelope before it can supply entitlement.
+func VerifyManagedFile(raw []byte, ring KeyRing, instanceID, fingerprint string) (File, error) {
+	lp, err := VerifyForInstallation(raw, ring, instanceID, fingerprint)
+	if err != nil {
+		return File{}, err
+	}
+	var f File
+	if err := json.Unmarshal(raw, &f); err != nil {
+		return File{}, err
+	}
+	f.License = lp
+	return f, nil
+}
+
 // VerifyForInstallation verifies the license against ring and, for v2 licenses, binds it
 // to this installation's instance_id and Ed25519 public key SHA-256 fingerprint.
 // Legacy v1 licenses remain accepted during the transition (ADR 0059).

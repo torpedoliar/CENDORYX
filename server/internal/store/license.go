@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -45,8 +46,42 @@ type LicenseStore interface {
 	LicenseState(ctx context.Context, tenantID string) (LicenseState, error)
 }
 
-// GetInstanceLicense returns the singleton installation-wide license (ADR 0059).
+// SetManagedLicenseVerifier is called only during startup, before serving requests.
+func (p *PG) SetManagedLicenseVerifier(verify func([]byte) (license.File, error)) {
+	p.managedLicenseVerifier = verify
+}
+
+func (p *PG) managedLicense(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}) (*LicenseRecord, error) {
+	if p.managedLicenseVerifier == nil {
+		return nil, nil
+	}
+	var raw []byte
+	err := db.QueryRow(ctx, `SELECT value FROM instance_settings WHERE key = 'license.signed_file'`).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	f, err := p.managedLicenseVerifier(raw)
+	if err != nil {
+		return nil, fmt.Errorf("verify managed license: %w", err)
+	}
+	lp := f.License
+	payload, err := json.Marshal(lp)
+	if err != nil {
+		return nil, err
+	}
+	return &LicenseRecord{InstanceID: lp.InstanceID, FormatVersion: lp.FormatVersion, KeyID: lp.KeyID, InstanceKeyFingerprint: lp.InstanceKeyFingerprint, Seats: lp.Seats, Edition: lp.Edition, Term: lp.Term, IssuedAt: lp.IssuedAt, ExpiresAt: lp.ExpiresAt, MaintenanceUntil: lp.MaintenanceUntil, Payload: payload, Signature: f.Signature}, nil
+}
+
+// GetInstanceLicense prefers a verified dashboard license, then the legacy singleton (ADR 0059).
 func (p *PG) GetInstanceLicense(ctx context.Context) (*LicenseRecord, error) {
+	if rec, err := p.managedLicense(ctx, p.pool); rec != nil || err != nil {
+		return rec, err
+	}
 	var r LicenseRecord
 	var payload []byte
 	err := p.pool.QueryRow(ctx, `SELECT instance_id::text, format_version, key_id, instance_key_fingerprint,

@@ -20,6 +20,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/identity"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/license"
+	"github.com/cendoryx/cendoryx/server/internal/licenseserver"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
@@ -160,9 +161,10 @@ type Options struct {
 	// Licensing (ADR 0008 / ADR 0059): License reads the activated license and
 	// LicenseKeys (or legacy LicenseKey) holds the trusted authority public keys.
 	// Without any configured key, dev mode allows everything and labels itself unlicensed.
-	License     store.LicenseStore
-	LicenseKey  ed25519.PublicKey
-	LicenseKeys license.KeyRing
+	License          store.LicenseStore
+	LicenseLifecycle *licenseserver.Lifecycle
+	LicenseKey       ed25519.PublicKey
+	LicenseKeys      license.KeyRing
 	// AgentPackage (T8): the application id whose stable catalog lane carries agent
 	// updates. Empty disables the self-update flag even with a catalog mounted.
 	AgentPackage string
@@ -424,12 +426,21 @@ func (o Options) licenseWriteBlocked(r *http.Request) bool {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return false
 	}
-	if strings.HasPrefix(r.URL.Path, "/v1/auth/") {
+	if strings.HasPrefix(r.URL.Path, "/v1/auth/") || (r.Method == http.MethodPost && r.URL.Path == "/v1/instance/license") {
 		return false
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	if o.LicenseLifecycle != nil {
+		status, err := o.LicenseLifecycle.Status(ctx)
+		if err != nil || status.Revoked {
+			return true
+		}
+	}
 	rec, err := o.License.GetLicense(ctx, o.authTenantID(r))
+	if err != nil && o.LicenseLifecycle != nil {
+		return true
+	}
 	if err != nil || rec == nil {
 		return false // read failure or unlicensed tenant never locks a dashboard out
 	}
@@ -437,7 +448,11 @@ func (o Options) licenseWriteBlocked(r *http.Request) bool {
 	if json.Unmarshal(rec.Payload, &lp) != nil {
 		return false
 	}
-	return lp.Evaluate(time.Now(), true) == license.StateExpired
+	now := time.Now()
+	if o.Now != nil {
+		now = o.Now()
+	}
+	return lp.Evaluate(now, true) == license.StateExpired
 }
 
 // authTenantID returns the session tenant stashed by the auth middleware; the license
