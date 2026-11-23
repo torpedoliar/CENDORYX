@@ -20,7 +20,8 @@ Dari `server/`, jalankan `bash dev/loadagent-smoke.sh` dengan PostgreSQL 16 disp
 - **Lulus:** API inventaris mengembalikan seluruh 4.000 perangkat simulasi melalui pagination dalam **101,48 ms** sebelum burst. Seribu `ring` lab diklaim dan diakui sukses; PostgreSQL mengonfirmasi 1.000 baris `succeeded`. p95 **6,02 ms** dari awal dispatch per perangkat hingga sinyal diterima, bukan waktu keseluruhan fan-out atau waktu hingga ack.
 - **Gagal target heartbeat:** p95 **2,249 detik** pada burst 4.000 heartbeat, melebihi sasaran 200 ms. p95 pembentukan armada yang bertahap **5,22 ms** bukan pengganti angka burst.
 - Saat 4.000 koneksi teramati, sampel Docker: runner (MDM, proxy, simulator) **1,003 GiB**, PostgreSQL **127,4 MiB**, **22 koneksi DB**. CPU sampel runner **3,78%** skala Docker (100% = satu inti); sampel diambil setelah burst sehingga tidak membuktikan target CPU saat puncak. Ini observasi sesaat, bukan uji stabilitas jangka panjang.
-- Uji terpisah `LOAD_AGENTS=300 LOAD_INTERVAL=12s bash dev/loadagent-smoke.sh` sudah dimulai; hasil akhir belum tersedia di checkpoint ini.
+- Smoke Linux diulang setelah pembetulan query verifikasi DB (`LOAD_FANOUT=20 bash dev/loadagent-smoke.sh`): 200 perangkat dan 20 ack terkonfirmasi di DB, heartbeat burst p95 **142,42 ms**. Ini run lokal, bukan hosted CI.
+- Uji terpisah `LOAD_AGENTS=300 LOAD_INTERVAL=12s bash dev/loadagent-smoke.sh` berjalan. Sampel interim menunjukkan 79 enrollment dalam rentang 936 detik antarenrollment; jangan perlakukan sampel ini sebagai kelulusan satu jam.
 
 ## Gerbang tersisa
 
