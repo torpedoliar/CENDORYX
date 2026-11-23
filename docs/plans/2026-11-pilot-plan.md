@@ -352,11 +352,17 @@ flowchart LR
   - Sama seperti Task 9, biner tes Go dikompilasi ke `E:\gotmp-k2\` agar tidak diblokir EDR di folder temporary build Go.
   - Telemetri phone-home di `cmd/cendoryx/main.go` sudah memakai `buildinfo.Current().Version` (mengganti konstanta `central.AgentVersionLabel`), diverifikasi lewat kompilasi dan suite test `internal/central` + `internal/buildinfo`; pengiriman ke instance Central sungguhan belum dijalankan karena pengembangan Server Lisensi dimulai pada Task 12.
 
-### Task 11: Lisensi v2 — `[ ]`
+### Task 11: Lisensi v2 — `[~]`
 - **Tujuan:** lisensi terverifikasi offline, tidak bisa dipindah antar instalasi, tetap sah saat Server Lisensi diganti.
 - **Arahan:** kunci publik otoritas ditanam saat build (daftar, rotasi); `CENDORYX_LICENSE_PUBLIC_KEY` jadi override dev; payload v2 menambah `format_version`, `instance_key_fingerprint`, `key_id`; verifikasi mencocokkan `instance_id` dan fingerprint; tabel `instance_license` (satu baris), migrasi baris per tenant; seat dihitung seluruh instalasi; enforcement (`checkSeat`, `editionGate`, write block) membaca lisensi instalasi; v1 diterima selama transisi; ADR 0059.
 - **Tes:** lisensi untuk `instance_id`/fingerprint lain ditolak; key_id tak dikenal ditolak; v1 tetap jalan; seat seluruh instalasi; tes lisensi lama tetap hijau.
 - **Demo:** lisensi instalasi lain ditolak, yang benar diterima.
+- **Progres (2026-11-23):**
+  - [ ] Tulis ADR `docs/decisions/0059-license-v2.md`.
+  - [ ] Paket `internal/license`: keyring tertanam (`-ldflags`) + `CENDORYX_LICENSE_PUBLIC_KEY` override, payload v2 (`format_version`, `instance_key_fingerprint`, `key_id`), verifikasi v1 & v2 + uji unit.
+  - [ ] Migrasi `0046_instance_license.sql`, `app-role.sql`, dan store `instance_license` + penghitungan seat seluruh instalasi.
+  - [ ] Sambungkan ke `httpapi`, `cmd/cendoryx`, dan `cmd/admin license issue/activate`.
+  - [ ] Verifikasi: `go vet` / seluruh paket test Go (termasuk tes lisensi lama & multi-tenant), demo CLI menolak lisensi asing/key_id salah dan menerima lisensi v2 instalasi ini.
 - **Bukti verifikasi:** —
 - **Catatan/penyimpangan:** —
 
