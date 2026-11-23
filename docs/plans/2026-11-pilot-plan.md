@@ -375,11 +375,17 @@ flowchart LR
   - Sama seperti Task 9–10, biner tes Go dikompilasi ke `E:\gotmp-k2\` agar tidak diblokir EDR Windows di folder build sementara.
   - `EmbeddedAuthorityKeys` kosong secara default saat build pengembangan (mode unlicensed sampai `-ldflags` rilis atau `CENDORYX_LICENSE_PUBLIC_KEY` dipasang) agar alur dev tanpa lisensi dan skrip uji sebelumnya tetap berjalan; penguncian kunci otoritas resmi dilakukan saat pipeline rilis (Task 12 & 15).
 
-### Task 12: Server Lisensi — inti aplikasi — `[ ]`
+### Task 12: Server Lisensi — inti aplikasi — `[~]`
 - **Tujuan:** vendor mengelola semua pelanggan dari satu UI.
 - **Arahan:** kembangkan `cmd/central` menjadi Server Lisensi (nama binary didokumentasikan); auth admin operator dengan 2FA wajib (pakai ulang `internal/auth`), menggantikan token; pelanggan; instalasi (versi, perangkat, check-in terakhir, peringatan identitas ganda, lisensi akan habis); lisensi: terbitkan, perpanjang, ubah seat/edisi, cabut, perpetual dengan maintenance; kode aktivasi sekali pakai berbatas waktu; log audit; UI ter-embed; kunci otoritas dibuat dan disimpan terenkripsi; API instalasi: activate (kode + kunci publik instalasi), check-in (ditandatangani kunci instalasi; respons: lisensi terbaru + pencabutan + update), permintaan/respons offline.
 - **Tes:** RBAC dan 2FA operator; kode aktivasi sekali pakai; tanda tangan diverifikasi; pencabutan tercatat; e2e pelanggan baru → kode aktivasi.
 - **Demo:** buat "PT X" dan kode aktivasi di UI.
+- **Progres (2026-11-23):**
+  - [ ] Skema `server/migrations-central/0002_license_server.sql` & dokumentasi `docs/license-server.md` (`cendoryx-license-server`).
+  - [ ] Tes `internal/licenseserver` (kunci otoritas, auth 2FA + RBAC + CSRF, kode aktivasi, check-in bertanda tangan, pencabutan, peringatan identitas ganda, offline signing, UI headers, store Postgres).
+  - [ ] Implementasi `internal/licenseserver` & UI ter-embed.
+  - [ ] Sambungkan `cmd/central` (bootstrap config, `bootstrap-operator`, HTTP server).
+  - [ ] Verifikasi: `go vet` / seluruh paket test Go (termasuk `cendoryx_central_test`) & E2E Chrome live ("PT X" → kode aktivasi → aktivasi/check-in/cabut → UI Instalasi & Audit).
 - **Bukti verifikasi:** —
 - **Catatan/penyimpangan:** —
 
