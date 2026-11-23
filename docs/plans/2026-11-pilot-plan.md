@@ -328,11 +328,17 @@ flowchart LR
   - Di Windows 11, EDR memblokir eksekusi langsung biner sementara `go test` di `go-build*`; seluruh 18 paket diverifikasi dengan mengompilasi `.test.exe` ke folder ter-allowlist (`E:\gotmp-k2\`) menggunakan `-buildvcs=false`.
   - Tujuan backup UNC/SMB/NFS divalidasi sebagai path string folder oleh `internal/settings`; uji E2E memverifikasi folder lokal serta skenario kegagalan tujuan tidak valid.
 
-### Task 10: Versi build + identitas instalasi — `[ ]`
+### Task 10: Versi build + identitas instalasi — `[~]`
 - **Tujuan:** versi dan identitas yang bisa dibuktikan.
 - **Arahan:** versi lewat `-ldflags`, di `/v1/version`, halaman Kesehatan, dan telemetri (mengganti konstanta); `instance_id` (UUID) + kunci Ed25519 dibuat sekali di wizard (instalasi lama: saat start pertama), disimpan di `instance_settings` dengan kunci privat terenkripsi.
 - **Tes:** tetap setelah restart; ikut backup/restore; instalasi baru dapat identitas baru.
 - **Demo:** halaman Kesehatan menampilkan versi dan `instance_id`.
+- **Progres (2026-11-23):**
+  - [ ] Paket `internal/buildinfo` + `-ldflags` di skrip rilis (`build-release.ps1`, `build-windows-release.ps1`).
+  - [ ] Paket `internal/identity` (`instance.id`, kunci Ed25519 dengan privat terenkripsi `secretbox`, tes unit & Postgres).
+  - [ ] HTTP API (`GET /v1/version`, `GET /v1/instance/health`, hook wizard & startup di `cmd/cendoryx`, telemetri).
+  - [ ] Web UI halaman Kesehatan menampilkan versi build dan identitas instalasi (+ i18n en/id).
+  - [ ] Verifikasi: `go vet`/`go test`, web checks + mockup, demo Chrome `#/health`, uji restart & backup/restore vs instalasi baru.
 - **Bukti verifikasi:** —
 - **Catatan/penyimpangan:** —
 
