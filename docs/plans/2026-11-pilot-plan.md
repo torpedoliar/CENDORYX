@@ -328,19 +328,29 @@ flowchart LR
   - Di Windows 11, EDR memblokir eksekusi langsung biner sementara `go test` di `go-build*`; seluruh 18 paket diverifikasi dengan mengompilasi `.test.exe` ke folder ter-allowlist (`E:\gotmp-k2\`) menggunakan `-buildvcs=false`.
   - Tujuan backup UNC/SMB/NFS divalidasi sebagai path string folder oleh `internal/settings`; uji E2E memverifikasi folder lokal serta skenario kegagalan tujuan tidak valid.
 
-### Task 10: Versi build + identitas instalasi — `[~]`
+### Task 10: Versi build + identitas instalasi — `[x]`
 - **Tujuan:** versi dan identitas yang bisa dibuktikan.
 - **Arahan:** versi lewat `-ldflags`, di `/v1/version`, halaman Kesehatan, dan telemetri (mengganti konstanta); `instance_id` (UUID) + kunci Ed25519 dibuat sekali di wizard (instalasi lama: saat start pertama), disimpan di `instance_settings` dengan kunci privat terenkripsi.
 - **Tes:** tetap setelah restart; ikut backup/restore; instalasi baru dapat identitas baru.
 - **Demo:** halaman Kesehatan menampilkan versi dan `instance_id`.
 - **Progres (2026-11-23):**
-  - [ ] Paket `internal/buildinfo` + `-ldflags` di skrip rilis (`build-release.ps1`, `build-windows-release.ps1`).
-  - [ ] Paket `internal/identity` (`instance.id`, kunci Ed25519 dengan privat terenkripsi `secretbox`, tes unit & Postgres).
-  - [ ] HTTP API (`GET /v1/version`, `GET /v1/instance/health`, hook wizard & startup di `cmd/cendoryx`, telemetri).
-  - [ ] Web UI halaman Kesehatan menampilkan versi build dan identitas instalasi (+ i18n en/id).
-  - [ ] Verifikasi: `go vet`/`go test`, web checks + mockup, demo Chrome `#/health`, uji restart & backup/restore vs instalasi baru.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+  - [x] Paket `internal/buildinfo` + `-ldflags` di skrip rilis (`build-release.ps1`, `build-windows-release.ps1`).
+  - [x] Paket `internal/identity` (`instance.id`, kunci Ed25519 dengan privat terenkripsi `secretbox`, tes unit & Postgres).
+  - [x] HTTP API (`GET /v1/version`, `GET /v1/instance/health`, hook wizard & startup di `cmd/cendoryx`, telemetri).
+  - [x] Web UI halaman Kesehatan menampilkan versi build dan identitas instalasi (+ i18n en/id).
+  - [x] Verifikasi: `go vet`/`go test`, web checks + mockup, demo Chrome `#/health`, uji restart & backup/restore vs instalasi baru.
+- **Bukti verifikasi (2026-11-23, commit `9c00e7a`):**
+  - Go: `go vet ./...` bersih; seluruh **20 paket test Go** lulus (`0` gagal, termasuk `internal/buildinfo`, `internal/identity` unit + Postgres `cendoryx_test`, `internal/httpapi`, `internal/central`; dikompilasi ke `E:\gotmp-k2\t10-*.test.exe` dengan `-buildvcs=false`). Skrip `deploy/build-release.ps1` & `deploy/build-windows-release.ps1` lolos PowerShell `Parser::ParseFile`.
+  - Web: `pnpm exec tsc -b` lulus, `node dev/check-i18n.mjs` lulus (`1955` kunci en/id sama), `pnpm build` & `pnpm build:file` lulus, `node dev/e2e-demo-gate.cjs` **7/7** (`failures: 0`), `web/dist-file/index.html` disalin ke `Cendoryx-Mockup.html`.
+  - Live E2E + Demo Chrome + uji identitas (`cendoryx.exe` dibangun dengan `-buildvcs=false -ldflags` `Version=0.2.0-task10`, `Commit=2c5dcbb5ce8a`):
+    - `GET /v1/version` (tanpa autentikasi, juga lolos saat wizard belum selesai) mengembalikan `0.2.0-task10`, commit, dan `built_at`.
+    - Chrome `web/dev/e2e-backup-health.cjs` **30/30** (`failures: 0`): halaman `#/health` menampilkan kartu build (`0.2.0-task10`) dan kartu identitas (UUID `instance_id` + fingerprint SHA-256 64 hex) dengan `0` page error.
+    - Uji restart Server 1 pada DB `cendoryx`: `instance_id` (`eef51934-f046-4d23-aeae-ef4d99caabda`) & `key_fingerprint` tetap sama.
+    - Uji backup → decrypt `cendoryx.conf.enc` → `pg_restore` ke `cendoryx_restore_test` + extract `data.zip` → Server 2: `instance_id` & `key_fingerprint` tetap identik.
+    - Uji instalasi baru pada DB kosong bermigrasi (`cendoryx_fresh_t10`) lewat `/v1/setup/complete`: mendapat identitas & keypair baru (`d1a56b26-d0ce-4c8c-b8bf-7bd0ff7f7b63` / fingerprint berbeda).
+- **Catatan/penyimpangan:**
+  - Sama seperti Task 9, biner tes Go dikompilasi ke `E:\gotmp-k2\` agar tidak diblokir EDR di folder temporary build Go.
+  - Telemetri phone-home di `cmd/cendoryx/main.go` sudah memakai `buildinfo.Current().Version` (mengganti konstanta `central.AgentVersionLabel`), diverifikasi lewat kompilasi dan suite test `internal/central` + `internal/buildinfo`; pengiriman ke instance Central sungguhan belum dijalankan karena pengembangan Server Lisensi dimulai pada Task 12.
 
 ### Task 11: Lisensi v2 — `[ ]`
 - **Tujuan:** lisensi terverifikasi offline, tidak bisa dipindah antar instalasi, tetap sah saat Server Lisensi diganti.
