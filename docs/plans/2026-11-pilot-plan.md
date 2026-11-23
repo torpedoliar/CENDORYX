@@ -375,19 +375,30 @@ flowchart LR
   - Sama seperti Task 9–10, biner tes Go dikompilasi ke `E:\gotmp-k2\` agar tidak diblokir EDR Windows di folder build sementara.
   - `EmbeddedAuthorityKeys` kosong secara default saat build pengembangan (mode unlicensed sampai `-ldflags` rilis atau `CENDORYX_LICENSE_PUBLIC_KEY` dipasang) agar alur dev tanpa lisensi dan skrip uji sebelumnya tetap berjalan; penguncian kunci otoritas resmi dilakukan saat pipeline rilis (Task 12 & 15).
 
-### Task 12: Server Lisensi — inti aplikasi — `[~]`
+### Task 12: Server Lisensi — inti aplikasi — `[x]`
 - **Tujuan:** vendor mengelola semua pelanggan dari satu UI.
 - **Arahan:** kembangkan `cmd/central` menjadi Server Lisensi (nama binary didokumentasikan); auth admin operator dengan 2FA wajib (pakai ulang `internal/auth`), menggantikan token; pelanggan; instalasi (versi, perangkat, check-in terakhir, peringatan identitas ganda, lisensi akan habis); lisensi: terbitkan, perpanjang, ubah seat/edisi, cabut, perpetual dengan maintenance; kode aktivasi sekali pakai berbatas waktu; log audit; UI ter-embed; kunci otoritas dibuat dan disimpan terenkripsi; API instalasi: activate (kode + kunci publik instalasi), check-in (ditandatangani kunci instalasi; respons: lisensi terbaru + pencabutan + update), permintaan/respons offline.
 - **Tes:** RBAC dan 2FA operator; kode aktivasi sekali pakai; tanda tangan diverifikasi; pencabutan tercatat; e2e pelanggan baru → kode aktivasi.
 - **Demo:** buat "PT X" dan kode aktivasi di UI.
 - **Progres (2026-11-23):**
-  - [ ] Skema `server/migrations-central/0002_license_server.sql` & dokumentasi `docs/license-server.md` (`cendoryx-license-server`).
-  - [ ] Tes `internal/licenseserver` (kunci otoritas, auth 2FA + RBAC + CSRF, kode aktivasi, check-in bertanda tangan, pencabutan, peringatan identitas ganda, offline signing, UI headers, store Postgres).
-  - [ ] Implementasi `internal/licenseserver` & UI ter-embed.
-  - [ ] Sambungkan `cmd/central` (bootstrap config, `bootstrap-operator`, HTTP server).
-  - [ ] Verifikasi: `go vet` / seluruh paket test Go (termasuk `cendoryx_central_test`) & E2E Chrome live ("PT X" → kode aktivasi → aktivasi/check-in/cabut → UI Instalasi & Audit).
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+  - [x] Skema `server/migrations-central/0002_license_server.sql` & dokumentasi `docs/license-server.md` (`cendoryx-license-server`).
+  - [x] Tes `internal/licenseserver` (kunci otoritas, auth 2FA + RBAC + CSRF, kode aktivasi, check-in bertanda tangan, pencabutan, peringatan identitas ganda, offline signing, UI headers, store Postgres).
+  - [x] Implementasi `internal/licenseserver` & UI ter-embed.
+  - [x] Sambungkan `cmd/central` (bootstrap config, `bootstrap-operator`, HTTP server).
+  - [x] Verifikasi: `go vet` / seluruh paket test Go (termasuk `cendoryx_central_test`) & E2E Chrome live ("PT X" → kode aktivasi → aktivasi/check-in/cabut → UI Instalasi & Audit).
+- **Bukti verifikasi (2026-11-23, commit `12de433`):**
+  - Skema & Dokumentasi: [0002_license_server.sql](../../server/migrations-central/0002_license_server.sql) diterapkan di atas `0001_central.sql`; dokumentasi binary `cendoryx-license-server` / `cendoryx-license-server.exe`, CLI, RBAC, dan API ditulis di [license-server.md](../license-server.md).
+  - Go: `gofmt -l internal/licenseserver cmd/central` bersih; `go vet ./...` bersih; seluruh **20 paket test Go** lulus (`0` gagal, dikompilasi ke `E:\gotmp-k2\t12-*.test.exe` dengan `-buildvcs=false`) terhadap PostgreSQL 16 (`127.0.0.1:55432`, `cendoryx_test` + `cendoryx_central_test`), termasuk:
+    - `internal/licenseserver`: `TestAuthorityLifecycleAndSigning` (enkripsi kunci otoritas `secretbox`, penolakan master key salah, verifikasi v2 via `license.VerifyForInstallation`, perpetual `maintenance_until`, rotasi `k2`), `TestOperatorAuth2FAAndThrottling` (2FA TOTP wajib, lockout 429, logout, akun nonaktif), `TestOperatorRBACAndCSRF` (`viewer`/`operator`/`owner`, penolakan lintas-origin 403), `TestActivationCodeOneTimeAndSignedActivate` (redeem sekali pakai 201, kedua 409, kedaluwarsa/dicabut 410, payload rusak 401 tanpa hangus), `TestSignedCheckinRevocationAndDuplicateWarning` (tanda tangan, skew >15m 401, telemetri & flag `expiring_soon`, ubah/perpanjang, cabut + audit + `revoked: true`, deteksi fingerprint berbeda `duplicate_warning`), `TestOfflineSignRequest`, `TestEmbeddedUIServesWithSecurityHeaders`, dan `TestPGStoreEndToEnd` terhadap `cendoryx_central_test`.
+    - `cmd/central`: `TestExtractConfigFlagAndBootstrapOperator`, `TestLoadConfigBootstrapFile`, dan `TestCentralLicenseServerPostgresWiring` (`/readyz` 200 terhadap `cendoryx_central_test`).
+    - `internal/store` dijalankan dari direktori paket `server/internal/store` (`TestSetupFromAnEmptyDatabase` dll. lulus).
+  - Live Chrome E2E & Demo (`cendoryx-license-server.exe` dibangun dengan `-buildvcs=false -ldflags` `Version=0.2.0-task12` di `127.0.0.1:18810` terhadap DB `cendoryx_central`):
+    - `cendoryx-license-server.exe bootstrap-operator` membuat owner `owner@cendoryx.example` dan mencetak `TOTP_SECRET`.
+    - `node server/dev/e2e-license-server.cjs`: **22/22** (`SUMMARY: failures=0`, `browser page errors = 0`) — `/healthz`, `/readyz`, `/v1/version` (`0.2.0-task12`), `/v1/customers` tanpa sesi → 401, login TOTP salah ditolak, login TOTP valid masuk konsol, **buat pelanggan "PT X"** di UI → **buat kode aktivasi** sekali pakai di UI, aktivasi bertanda tangan Ed25519 instalasi → 201 lisensi v2 terikat `instance_id` (100 seat, `enterprise`), redeem kedua → 409, check-in bertanda tangan → 200 dengan telemetri `15/15` & `0.2.0-agent` tampil di tab Instalasi, ubah seat → 150 dan cabut di UI → check-in berikutnya menerima `revoked: true`, tab Audit mencatat lengkap.
+- **Catatan/penyimpangan:**
+  - `web/` dan `agent-android/` tidak diubah, jadi suite web dan harness TC22 tidak dijalankan.
+  - Sama seperti Task 9–11, biner tes Go dikompilasi ke `E:\gotmp-k2\` (`-buildvcs=false`) agar tidak terblokir EDR; karena service Docker Desktop dalam status `Stopped`, verifikasi Postgres dijalankan menggunakan klaster PostgreSQL 16 lokal sementara (`E:\gotmp-k2\pg16-full\pgsql\bin`) yang dihentikan dan dibersihkan setelah uji selesai.
+  - CLI `bootstrap-operator` disediakan sebagai langkah sementara sebelum wizard setup web dan installer penuh Server Lisensi dibangun di Task 13; penyimpanan rilis / `latest_release` pada check-in menggunakan struktur `ReleaseNotice` opsional sampai pipeline rilis bertanda tangan hadir di Task 15.
 
 ### Task 13: Server Lisensi — installer, wizard, pengaturan dari UI — `[ ]`
 - **Tujuan:** instalasi Server Lisensi tanpa langkah manual.
