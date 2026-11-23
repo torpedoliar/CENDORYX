@@ -487,7 +487,11 @@ flowchart LR
   - `Cendoryx-Mockup.html` tidak berubah status git-nya karena file standalone berada di luar tracking atau diabaikan; build single-file disalin ke root sesuai aturan proyek dan lolos `e2e-demo-gate.cjs`.
   - Seluruh biner dan data PG16 sementara di `E:\gotmp-k2\t16-*` dan `E:\gotmp-k2\pgdata-t16` sudah dihentikan dan dihapus setelah verifikasi; commit tetap di `main` lokal tanpa push (`git add`/`git commit` mengecualikan `keys/`, `release/`, `graphify-out/`).
 
-### Task 17: Latihan DR Server Lisensi + runbook — `[ ]`
+### Task 17: Latihan DR Server Lisensi + runbook — `[~]`
+- **Progres (2026-11-23):**
+  - [ ] Runbook operasional berbahasa Indonesia.
+  - [ ] Latihan terisolasi dengan dua instalasi dan ukur waktu pemulihan.
+  - [ ] Catat hasil, batasan, dan checklist.
 - **Tujuan:** prosedur pemulihan yang teruji.
 - **Arahan:** runbook berbahasa Indonesia: instal Server Lisensi, backup, penyimpanan paket pemulihan; DR (server B mode restore, arahkan instalasi atau DNS); penerbitan lisensi offline darurat dari kunci yang dipulihkan; update Cendoryx; latihan nyata dengan dua instalasi uji.
 - **Tes:** checklist latihan selesai.
