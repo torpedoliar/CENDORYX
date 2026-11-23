@@ -352,19 +352,28 @@ flowchart LR
   - Sama seperti Task 9, biner tes Go dikompilasi ke `E:\gotmp-k2\` agar tidak diblokir EDR di folder temporary build Go.
   - Telemetri phone-home di `cmd/cendoryx/main.go` sudah memakai `buildinfo.Current().Version` (mengganti konstanta `central.AgentVersionLabel`), diverifikasi lewat kompilasi dan suite test `internal/central` + `internal/buildinfo`; pengiriman ke instance Central sungguhan belum dijalankan karena pengembangan Server Lisensi dimulai pada Task 12.
 
-### Task 11: Lisensi v2 — `[~]`
+### Task 11: Lisensi v2 — `[x]`
 - **Tujuan:** lisensi terverifikasi offline, tidak bisa dipindah antar instalasi, tetap sah saat Server Lisensi diganti.
 - **Arahan:** kunci publik otoritas ditanam saat build (daftar, rotasi); `CENDORYX_LICENSE_PUBLIC_KEY` jadi override dev; payload v2 menambah `format_version`, `instance_key_fingerprint`, `key_id`; verifikasi mencocokkan `instance_id` dan fingerprint; tabel `instance_license` (satu baris), migrasi baris per tenant; seat dihitung seluruh instalasi; enforcement (`checkSeat`, `editionGate`, write block) membaca lisensi instalasi; v1 diterima selama transisi; ADR 0059.
 - **Tes:** lisensi untuk `instance_id`/fingerprint lain ditolak; key_id tak dikenal ditolak; v1 tetap jalan; seat seluruh instalasi; tes lisensi lama tetap hijau.
 - **Demo:** lisensi instalasi lain ditolak, yang benar diterima.
 - **Progres (2026-11-23):**
-  - [ ] Tulis ADR `docs/decisions/0059-license-v2.md`.
-  - [ ] Paket `internal/license`: keyring tertanam (`-ldflags`) + `CENDORYX_LICENSE_PUBLIC_KEY` override, payload v2 (`format_version`, `instance_key_fingerprint`, `key_id`), verifikasi v1 & v2 + uji unit.
-  - [ ] Migrasi `0046_instance_license.sql`, `app-role.sql`, dan store `instance_license` + penghitungan seat seluruh instalasi.
-  - [ ] Sambungkan ke `httpapi`, `cmd/cendoryx`, dan `cmd/admin license issue/activate`.
-  - [ ] Verifikasi: `go vet` / seluruh paket test Go (termasuk tes lisensi lama & multi-tenant), demo CLI menolak lisensi asing/key_id salah dan menerima lisensi v2 instalasi ini.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+  - [x] Tulis ADR `docs/decisions/0059-license-v2.md`.
+  - [x] Paket `internal/license`: keyring tertanam (`-ldflags`) + `CENDORYX_LICENSE_PUBLIC_KEY` override, payload v2 (`format_version`, `instance_key_fingerprint`, `key_id`), verifikasi v1 & v2 + uji unit.
+  - [x] Migrasi `0046_instance_license.sql`, `app-role.sql`, dan store `instance_license` + penghitungan seat seluruh instalasi.
+  - [x] Sambungkan ke `httpapi`, `cmd/cendoryx`, dan `cmd/admin license issue/activate`.
+  - [x] Verifikasi: `go vet` / seluruh paket test Go (termasuk tes lisensi lama & multi-tenant), demo CLI menolak lisensi asing/key_id salah dan menerima lisensi v2 instalasi ini.
+- **Bukti verifikasi (2026-11-23, commit `83a7790`):**
+  - ADR & DB: [0059-license-v2.md](../decisions/0059-license-v2.md) ditulis; migrasi `0046_instance_license.sql` dan `app-role.sql` diterapkan pada `cendoryx` dan `cendoryx_test` (`cendoryx_app` hanya `SELECT instance_license` dan `EXECUTE cendoryx_installation_device_count()`).
+  - Go: `go vet ./...` bersih; seluruh **20 paket test Go** lulus (`0` gagal, termasuk `internal/license` 7/7 keyring/v2/v1/rejection tests, `internal/config` keyring load, `internal/identity`, `internal/store` `TestLicenseSeatLimit` & `TestInstallationLicenseSeatLimitAcrossTenants` lintas Tenant A/B terhadap `cendoryx_test`, `internal/httpapi` `TestLicenseWriteBlockedOnlyWhenExpiredAndConfigured` termasuk subtes v2 keyring, dan `cmd/central`; dikompilasi ke `E:\gotmp-k2\t11-*.test.exe` dengan `-buildvcs=false`). Skrip `deploy/build-release.ps1` & `deploy/build-windows-release.ps1` lolos PowerShell `Parser::ParseFile`.
+  - Web: `pnpm exec tsc -b` lulus, `node dev/check-i18n.mjs` lulus (`1955` kunci en/id sama), `pnpm build` & `pnpm build:file` lulus, `node dev/e2e-demo-gate.cjs` **7/7** (`failures: 0`), `web/dist-file/index.html` disalin ke `Cendoryx-Mockup.html`.
+  - Demo CLI & API langsung (`cendoryx.exe` & `cendoryx-admin.exe` dibangun dengan `-buildvcs=false -ldflags` keyring otoritas tertanam `k1,k2`, tanpa `CENDORYX_LICENSE_PUBLIC_KEY`):
+    - Awal `/v1/license` menjawab `configured=true`, `state=unlicensed`.
+    - `cendoryx-admin.exe license activate` menolak lisensi `instance_id` asing, menolak `instance_key_fingerprint` asing, menolak `key_id` tak dikenal (`k99`), dan menolak file hasil tamper (`seats` diubah).
+    - `cendoryx-admin.exe license activate` menerima lisensi v2 valid kunci `k1` (`format_version: 2`, `key_id: k1`, `50` seat, `devices_used: 6` di `GET /v1/license`), menerima rotasi ke kunci `k2` (`enterprise`, `100` seat), serta menerima transisi lisensi v1 (`format_version: 1`, `25` seat).
+- **Catatan/penyimpangan:**
+  - Sama seperti Task 9–10, biner tes Go dikompilasi ke `E:\gotmp-k2\` agar tidak diblokir EDR Windows di folder build sementara.
+  - `EmbeddedAuthorityKeys` kosong secara default saat build pengembangan (mode unlicensed sampai `-ldflags` rilis atau `CENDORYX_LICENSE_PUBLIC_KEY` dipasang) agar alur dev tanpa lisensi dan skrip uji sebelumnya tetap berjalan; penguncian kunci otoritas resmi dilakukan saat pipeline rilis (Task 12 & 15).
 
 ### Task 12: Server Lisensi — inti aplikasi — `[ ]`
 - **Tujuan:** vendor mengelola semua pelanggan dari satu UI.
