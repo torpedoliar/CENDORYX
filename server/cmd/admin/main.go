@@ -35,6 +35,16 @@ func main() {
 		decryptBootstrap(os.Args[2:])
 		return
 	}
+	if os.Args[1] == "license" && len(os.Args) >= 3 {
+		switch os.Args[2] {
+		case "keygen":
+			licenseKeygen(os.Args[3:])
+			return
+		case "issue":
+			licenseIssue(os.Args[3:])
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 

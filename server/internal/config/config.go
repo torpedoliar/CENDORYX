@@ -1,7 +1,6 @@
 package config
 
 import (
-	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 )
 
@@ -369,9 +369,8 @@ func Load() (Config, error) {
 	}
 	c.LicensePublicKey = strings.TrimSpace(getenv("CENDORYX_LICENSE_PUBLIC_KEY"))
 	if c.LicensePublicKey != "" {
-		raw, err := base64.StdEncoding.DecodeString(c.LicensePublicKey)
-		if err != nil || len(raw) != ed25519.PublicKeySize {
-			return Config{}, errors.New("CENDORYX_LICENSE_PUBLIC_KEY must be base64 ed25519 (32 bytes)")
+		if _, err := license.ParseKeyRing(c.LicensePublicKey); err != nil {
+			return Config{}, fmt.Errorf("CENDORYX_LICENSE_PUBLIC_KEY: %w", err)
 		}
 	}
 

@@ -5,6 +5,8 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -120,3 +122,122 @@ func TestHasFeatureFollowsEditions(t *testing.T) {
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+func TestKeyRingAndResolution(t *testing.T) {
+	pub1, _, _ := ed25519.GenerateKey(rand.Reader)
+	pub2, _, _ := ed25519.GenerateKey(rand.Reader)
+	b1 := base64.StdEncoding.EncodeToString(pub1)
+	b2 := base64.StdEncoding.EncodeToString(pub2)
+
+	ring, err := ParseKeyRing("k1:" + b1 + ", k2:" + b2)
+	if err != nil {
+		t.Fatalf("parse multi keyring: %v", err)
+	}
+	if ring.Len() != 2 {
+		t.Fatalf("Len() = %d, want 2", ring.Len())
+	}
+	if got, ok := ring.Lookup("k2"); !ok || !got.Equal(pub2) {
+		t.Fatalf("Lookup(k2) mismatch")
+	}
+
+	rawRing, err := ParseKeyRing(b1)
+	if err != nil {
+		t.Fatalf("parse bare base64: %v", err)
+	}
+	if got, ok := rawRing.Lookup("default"); !ok || !got.Equal(pub1) {
+		t.Fatal("bare key should map to default")
+	}
+
+	for _, bad := range []string{"bad:not-b64", "k1:" + b1 + ",k1:" + b2, "k1:" + b1 + "," + b2, "bad id:" + b1} {
+		if _, err := ParseKeyRing(bad); err == nil {
+			t.Errorf("ParseKeyRing(%q) succeeded, want error", bad)
+		}
+	}
+
+	origEmbedded := EmbeddedAuthorityKeys
+	t.Cleanup(func() { EmbeddedAuthorityKeys = origEmbedded })
+	EmbeddedAuthorityKeys = "emb1:" + b1
+	resolvedEmb, err := ResolveKeyRing("")
+	if err != nil || !resolvedEmb["emb1"].Equal(pub1) {
+		t.Fatalf("ResolveKeyRing fallback failed: %v %+v", err, resolvedEmb)
+	}
+	resolvedDev, err := ResolveKeyRing("dev2:" + b2)
+	if err != nil || resolvedDev.Len() != 1 || !resolvedDev["dev2"].Equal(pub2) {
+		t.Fatalf("ResolveKeyRing dev override failed: %v %+v", err, resolvedDev)
+	}
+}
+
+func TestVerifyForInstallationV2AndV1Transition(t *testing.T) {
+	pub1, priv1, _ := ed25519.GenerateKey(rand.Reader)
+	pub2, priv2, _ := ed25519.GenerateKey(rand.Reader)
+	ring := KeyRing{"k1": pub1, "k2": pub2}
+
+	const instID = "11111111-2222-4333-8444-555555556666"
+	const otherInst = "99999999-2222-4333-8444-555555556666"
+	fp := strings.Repeat("a", 64)
+	otherFP := strings.Repeat("b", 64)
+	expires := time.Now().UTC().AddDate(1, 0, 0)
+
+	v2 := Payload{
+		FormatVersion:          2,
+		InstanceID:             instID,
+		InstanceKeyFingerprint: fp,
+		KeyID:                  "k2",
+		Seats:                  150,
+		Edition:                "enterprise",
+		Term:                   "annual",
+		IssuedAt:               time.Now().UTC(),
+		ExpiresAt:              &expires,
+	}
+
+	// Valid v2 signed with rotated key k2 passes.
+	got, err := VerifyForInstallation(sign(t, priv2, v2), ring, instID, fp)
+	if err != nil {
+		t.Fatalf("valid v2 failed: %v", err)
+	}
+	if got.FormatVersion != 2 || got.KeyID != "k2" || got.Seats != 150 {
+		t.Fatalf("unexpected v2 payload: %+v", got)
+	}
+
+	// Wrong instance_id rejected.
+	if _, err := VerifyForInstallation(sign(t, priv2, v2), ring, otherInst, fp); !errors.Is(err, ErrInstanceMismatch) {
+		t.Fatalf("wrong instance err = %v, want ErrInstanceMismatch", err)
+	}
+	// Wrong fingerprint rejected.
+	if _, err := VerifyForInstallation(sign(t, priv2, v2), ring, instID, otherFP); !errors.Is(err, ErrFingerprintMismatch) {
+		t.Fatalf("wrong fingerprint err = %v, want ErrFingerprintMismatch", err)
+	}
+	// Unknown key_id rejected.
+	unknownKeyPayload := v2
+	unknownKeyPayload.KeyID = "k99"
+	if _, err := VerifyForInstallation(sign(t, priv2, unknownKeyPayload), ring, instID, fp); !errors.Is(err, ErrUnknownKeyID) {
+		t.Fatalf("unknown key_id err = %v, want ErrUnknownKeyID", err)
+	}
+	// Mismatched signature (claim k1, signed by priv2) rejected.
+	wrongSigPayload := v2
+	wrongSigPayload.KeyID = "k1"
+	if _, err := VerifyForInstallation(sign(t, priv2, wrongSigPayload), ring, instID, fp); !errors.Is(err, ErrBadSignature) {
+		t.Fatalf("mismatched key sig err = %v, want ErrBadSignature", err)
+	}
+
+	// Legacy v1 license without format_version/key_id/fingerprint remains accepted during transition.
+	v1 := Payload{
+		InstanceID: otherInst,
+		Seats:      25,
+		Edition:    "professional",
+		Term:       "annual",
+		IssuedAt:   time.Now().UTC(),
+		ExpiresAt:  &expires,
+	}
+	rawV1 := sign(t, priv1, v1)
+	if strings.Contains(string(rawV1), "format_version") || strings.Contains(string(rawV1), "key_id") {
+		t.Fatalf("v1 serialization must omit v2 fields for backwards sig compatibility: %s", rawV1)
+	}
+	gotV1, err := VerifyForInstallation(rawV1, ring, instID, fp)
+	if err != nil {
+		t.Fatalf("v1 transition verify failed: %v", err)
+	}
+	if gotV1.Seats != 25 || gotV1.Edition != "professional" {
+		t.Fatalf("unexpected v1 payload: %+v", gotV1)
+	}
+}

@@ -93,6 +93,32 @@ func TestLicenseWriteBlockedOnlyWhenExpiredAndConfigured(t *testing.T) {
 			t.Fatal("storage failure locked a dashboard out")
 		}
 	})
+
+	t.Run("v2 keyring enforces expiry and edition gates", func(t *testing.T) {
+		ring := license.KeyRing{"k1": key}
+		exp := time.Now().UTC().Add(-license.GracePeriod - time.Hour)
+		lp := license.Payload{
+			FormatVersion:          2,
+			InstanceID:             "0f0e0d0c-1111-4222-8333-444455556666",
+			InstanceKeyFingerprint: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+			KeyID:                  "k1",
+			Seats:                  10,
+			Edition:                "essential",
+			Term:                   "annual",
+			IssuedAt:               time.Now().UTC().AddDate(-2, 0, 0),
+			ExpiresAt:              &exp,
+		}
+		raw, _ := json.Marshal(lp)
+		rec := store.LicenseRecord{InstanceID: lp.InstanceID, FormatVersion: 2, KeyID: "k1", Payload: raw, Seats: 10, Edition: "essential", Term: "annual"}
+		opts := Options{License: &fakeLicenseStore{rec: &rec}, LicenseKeys: ring}
+		if !opts.licenseWriteBlocked(post) {
+			t.Fatal("expired v2 license must block writes")
+		}
+		edRec := httptest.NewRecorder()
+		if editionGate(opts, edRec, post, store.Session{}, "app_catalog") || edRec.Code != 403 {
+			t.Fatalf("essential edition should block app_catalog: code=%d", edRec.Code)
+		}
+	})
 }
 
 type brokenLicenseStore struct{}

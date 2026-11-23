@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -18,8 +19,11 @@ var (
 	Editions = map[string]bool{"essential": true, "professional": true, "enterprise": true}
 	Terms    = map[string]bool{"monthly": true, "annual": true, "perpetual": true}
 
-	ErrBadSignature = errors.New("license signature does not verify")
-	ErrMalformed    = errors.New("license file is malformed")
+	ErrBadSignature        = errors.New("license signature does not verify")
+	ErrMalformed           = errors.New("license file is malformed")
+	ErrUnknownKeyID        = errors.New("license key_id is not trusted by this binary")
+	ErrInstanceMismatch    = errors.New("license instance_id does not match this installation")
+	ErrFingerprintMismatch = errors.New("license instance_key_fingerprint does not match this installation")
 )
 
 // GracePeriod is how long a server keeps accepting admin writes after expiry before it
@@ -28,15 +32,19 @@ var (
 const GracePeriod = 14 * 24 * time.Hour
 
 // Payload is the signed license content. Field order is fixed by the struct: the
-// signature covers exactly the canonical JSON encoding of this shape.
+// signature covers exactly the canonical JSON encoding of this shape. The v2 fields carry
+// omitempty so v1 payloads (FormatVersion == 0) serialize identically for signature checks.
 type Payload struct {
-	InstanceID       string     `json:"instance_id"`
-	Seats            int        `json:"seats"`
-	Edition          string     `json:"edition"`
-	Term             string     `json:"term"`
-	IssuedAt         time.Time  `json:"issued_at"`
-	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
-	MaintenanceUntil *time.Time `json:"maintenance_until,omitempty"`
+	FormatVersion          int        `json:"format_version,omitempty"`
+	InstanceID             string     `json:"instance_id"`
+	InstanceKeyFingerprint string     `json:"instance_key_fingerprint,omitempty"`
+	KeyID                  string     `json:"key_id,omitempty"`
+	Seats                  int        `json:"seats"`
+	Edition                string     `json:"edition"`
+	Term                   string     `json:"term"`
+	IssuedAt               time.Time  `json:"issued_at"`
+	ExpiresAt              *time.Time `json:"expires_at,omitempty"`
+	MaintenanceUntil       *time.Time `json:"maintenance_until,omitempty"`
 }
 
 // File is the on-disk shape: the payload plus its base64 Ed25519 signature.
@@ -45,25 +53,85 @@ type File struct {
 	Signature string  `json:"signature"`
 }
 
-// ParseAndVerify verifies the signature over the canonical payload encoding and validates
-// the vocabulary and bounds. It returns the payload only when everything holds.
+// ParseAndVerify verifies the signature over the canonical payload encoding using a single
+// public key and validates the vocabulary and bounds.
 func ParseAndVerify(data []byte, pub ed25519.PublicKey) (Payload, error) {
+	if pub == nil {
+		return Payload{}, errors.New("license public key is not configured")
+	}
+	return verifySignedFile(data, func(Payload) ([]ed25519.PublicKey, error) {
+		return []ed25519.PublicKey{pub}, nil
+	})
+}
+
+// VerifyWithKeyRing verifies a v1 or v2 license against a keyring of trusted authority keys.
+func VerifyWithKeyRing(data []byte, ring KeyRing) (Payload, error) {
+	if ring.Len() == 0 {
+		return Payload{}, errors.New("license public key is not configured")
+	}
+	return verifySignedFile(data, func(lp Payload) ([]ed25519.PublicKey, error) {
+		if lp.KeyID != "" {
+			pub, ok := ring.Lookup(lp.KeyID)
+			if !ok {
+				return nil, fmt.Errorf("%w: %s", ErrUnknownKeyID, lp.KeyID)
+			}
+			return []ed25519.PublicKey{pub}, nil
+		}
+		if lp.FormatVersion >= 2 {
+			return nil, fmt.Errorf("%w: missing key_id", ErrMalformed)
+		}
+		keys := make([]ed25519.PublicKey, 0, ring.Len())
+		for _, k := range ring {
+			keys = append(keys, k)
+		}
+		return keys, nil
+	})
+}
+
+// VerifyForInstallation verifies the license against ring and, for v2 licenses, binds it
+// to this installation's instance_id and Ed25519 public key SHA-256 fingerprint.
+// Legacy v1 licenses remain accepted during the transition (ADR 0059).
+func VerifyForInstallation(data []byte, ring KeyRing, expectedInstanceID, expectedFingerprint string) (Payload, error) {
+	lp, err := VerifyWithKeyRing(data, ring)
+	if err != nil {
+		return Payload{}, err
+	}
+	if lp.FormatVersion == 2 {
+		if expectedInstanceID == "" || !strings.EqualFold(strings.TrimSpace(lp.InstanceID), strings.TrimSpace(expectedInstanceID)) {
+			return Payload{}, fmt.Errorf("%w (license=%s, installation=%s)", ErrInstanceMismatch, lp.InstanceID, expectedInstanceID)
+		}
+		if expectedFingerprint == "" || !strings.EqualFold(strings.TrimSpace(lp.InstanceKeyFingerprint), strings.TrimSpace(expectedFingerprint)) {
+			return Payload{}, fmt.Errorf("%w", ErrFingerprintMismatch)
+		}
+	}
+	return lp, nil
+}
+
+func verifySignedFile(data []byte, keysFor func(Payload) ([]ed25519.PublicKey, error)) (Payload, error) {
 	var f File
 	if err := json.Unmarshal(data, &f); err != nil {
 		return Payload{}, fmt.Errorf("%w: %v", ErrMalformed, err)
-	}
-	if pub == nil {
-		return Payload{}, errors.New("license public key is not configured")
 	}
 	sig, err := base64.StdEncoding.DecodeString(f.Signature)
 	if err != nil || len(sig) != ed25519.SignatureSize {
 		return Payload{}, fmt.Errorf("%w: signature is not base64 ed25519", ErrBadSignature)
 	}
+	candidates, err := keysFor(f.License)
+	if err != nil {
+		return Payload{}, err
+	}
 	canonical, err := json.Marshal(f.License)
 	if err != nil {
 		return Payload{}, fmt.Errorf("%w: %v", ErrMalformed, err)
 	}
-	if !ed25519.Verify(pub, canonical, sig) {
+	verified := false
+	for _, pub := range candidates {
+		if ed25519.Verify(pub, canonical, sig) {
+			verified = true
+			break
+		}
+	}
+	if !verified {
 		return Payload{}, ErrBadSignature
 	}
 	if err := f.License.validate(); err != nil {
@@ -73,6 +141,19 @@ func ParseAndVerify(data []byte, pub ed25519.PublicKey) (Payload, error) {
 }
 
 func (p Payload) validate() error {
+	if p.FormatVersion != 0 && p.FormatVersion != 1 && p.FormatVersion != 2 {
+		return fmt.Errorf("%w: unsupported format_version %d", ErrMalformed, p.FormatVersion)
+	}
+	if p.FormatVersion == 2 {
+		if !validKeyID(p.KeyID) {
+			return fmt.Errorf("%w: v2 requires valid key_id", ErrMalformed)
+		}
+		if !isHex64(p.InstanceKeyFingerprint) {
+			return fmt.Errorf("%w: v2 requires 64-hex instance_key_fingerprint", ErrMalformed)
+		}
+	} else if p.InstanceKeyFingerprint != "" {
+		return fmt.Errorf("%w: instance_key_fingerprint requires format_version 2", ErrMalformed)
+	}
 	if len(p.InstanceID) != 36 {
 		return fmt.Errorf("%w: instance_id must be a UUID", ErrMalformed)
 	}
@@ -93,6 +174,20 @@ func (p Payload) validate() error {
 		return fmt.Errorf("%w: %s needs expires_at", ErrMalformed, p.Term)
 	}
 	return nil
+}
+
+func isHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // State is what the server derives for enforcement: valid, in grace, or expired. A

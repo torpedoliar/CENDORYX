@@ -157,11 +157,12 @@ type Options struct {
 	// DeviceIssuer signs mTLS client certificates when an enrollment arrives with a CSR
 	// (ADR 0032 §3). Nil until a Device Issuing CA is configured.
 	DeviceIssuer *pki.Issuer
-	// Licensing (ADR 0008, roadmap Fase 3): License reads the tenant's activated license
-	// and LicenseKey is the embedded-authority public key. A nil key means licensing is
-	// not configured — dev mode allows everything and the UI says "unlicensed" honestly.
-	License    store.LicenseStore
-	LicenseKey ed25519.PublicKey
+	// Licensing (ADR 0008 / ADR 0059): License reads the activated license and
+	// LicenseKeys (or legacy LicenseKey) holds the trusted authority public keys.
+	// Without any configured key, dev mode allows everything and labels itself unlicensed.
+	License     store.LicenseStore
+	LicenseKey  ed25519.PublicKey
+	LicenseKeys license.KeyRing
 	// AgentPackage (T8): the application id whose stable catalog lane carries agent
 	// updates. Empty disables the self-update flag even with a catalog mounted.
 	AgentPackage string
@@ -409,10 +410,14 @@ func requireSession(opts Options, next func(http.ResponseWriter, *http.Request, 
 	})
 }
 
-// licenseWriteBlocked reports whether this admin request is a mutation that the tenant's
-// expired license forbids. Nil store/key means licensing is not configured (dev mode).
+func (o Options) hasLicenseEnforcement() bool {
+	return o.License != nil && (o.LicenseKeys.Len() > 0 || o.LicenseKey != nil)
+}
+
+// licenseWriteBlocked reports whether this admin request is a mutation that the installation's
+// expired license forbids. No store or no trusted keys means dev mode.
 func (o Options) licenseWriteBlocked(r *http.Request) bool {
-	if o.License == nil || o.LicenseKey == nil {
+	if !o.hasLicenseEnforcement() {
 		return false
 	}
 	switch r.Method {

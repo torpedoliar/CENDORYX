@@ -11,20 +11,23 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// LicenseRecord is the tenant's one live license (ADR 0008). The payload jsonb was
-// signature-verified before it was stored; the server never re-signs and the runtime role
-// holds no UPDATE on this table, so a compromised process cannot forge entitlement.
+// LicenseRecord is the installation's live license (ADR 0008 / ADR 0059). The payload jsonb
+// was signature-verified before it was stored; the server never re-signs and the runtime
+// role holds no INSERT/UPDATE on license tables, so a compromised process cannot forge entitlement.
 type LicenseRecord struct {
-	TenantID         string
-	InstanceID       string
-	Seats            int
-	Edition          string
-	Term             string
-	IssuedAt         time.Time
-	ExpiresAt        *time.Time
-	MaintenanceUntil *time.Time
-	Payload          []byte // the verified canonical payload jsonb
-	Signature        string
+	TenantID               string
+	InstanceID             string
+	FormatVersion          int
+	KeyID                  string
+	InstanceKeyFingerprint string
+	Seats                  int
+	Edition                string
+	Term                   string
+	IssuedAt               time.Time
+	ExpiresAt              *time.Time
+	MaintenanceUntil       *time.Time
+	Payload                []byte // the verified canonical payload jsonb
+	Signature              string
 }
 
 // LicenseState is what the dashboard's license card shows (roadmap Fase 3): entitlement
@@ -42,9 +45,35 @@ type LicenseStore interface {
 	LicenseState(ctx context.Context, tenantID string) (LicenseState, error)
 }
 
+// GetInstanceLicense returns the singleton installation-wide license (ADR 0059).
+func (p *PG) GetInstanceLicense(ctx context.Context) (*LicenseRecord, error) {
+	var r LicenseRecord
+	var payload []byte
+	err := p.pool.QueryRow(ctx, `SELECT instance_id::text, format_version, key_id, instance_key_fingerprint,
+	       seats, edition, term, issued_at, expires_at, maintenance_until, license_payload, signature
+	  FROM instance_license WHERE singleton`).
+		Scan(&r.InstanceID, &r.FormatVersion, &r.KeyID, &r.InstanceKeyFingerprint,
+			&r.Seats, &r.Edition, &r.Term, &r.IssuedAt, &r.ExpiresAt, &r.MaintenanceUntil, &payload, &r.Signature)
+	if errors.Is(err, pgxErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read instance license: %w", err)
+	}
+	r.Payload = payload
+	return &r, nil
+}
+
+// GetLicense returns the active installation license (or legacy per-tenant fallback).
 func (p *PG) GetLicense(ctx context.Context, tenantID string) (*LicenseRecord, error) {
 	if !ids.IsUUID(tenantID) {
 		return nil, ErrInvalidTenant
+	}
+	if rec, err := p.GetInstanceLicense(ctx); err != nil || rec != nil {
+		if rec != nil {
+			rec.TenantID = ids.Normalize(tenantID)
+		}
+		return rec, err
 	}
 	var r LicenseRecord
 	var payload []byte
@@ -61,8 +90,20 @@ func (p *PG) GetLicense(ctx context.Context, tenantID string) (*LicenseRecord, e
 	if err != nil {
 		return nil, fmt.Errorf("read license: %w", err)
 	}
+	r.FormatVersion = 1
 	r.Payload = payload
 	return &r, nil
+}
+
+// CountInstallationDevices returns the number of active (non-retired) devices across
+// every tenant in the installation using a SECURITY DEFINER helper (ADR 0059).
+func (p *PG) CountInstallationDevices(ctx context.Context) (int, error) {
+	var n int
+	err := p.pool.QueryRow(ctx, "SELECT public.cendoryx_installation_device_count()").Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("count installation devices: %w", err)
+	}
+	return n, nil
 }
 
 func (p *PG) CountTenantDevices(ctx context.Context, tenantID string) (int, error) {
@@ -76,42 +117,71 @@ func (p *PG) CountTenantDevices(ctx context.Context, tenantID string) (int, erro
 	return n, err
 }
 
-// LicenseState assembles the dashboard view.
+// LicenseState assembles the dashboard view with installation-wide device seat usage.
 func (p *PG) LicenseState(ctx context.Context, tenantID string) (LicenseState, error) {
 	rec, err := p.GetLicense(ctx, tenantID)
 	if err != nil || rec == nil {
 		return LicenseState{}, err
 	}
-	n, err := p.CountTenantDevices(ctx, tenantID)
+	n, err := p.CountInstallationDevices(ctx)
 	if err != nil {
 		return LicenseState{}, err
 	}
 	return LicenseState{Record: rec, DevicesUsed: n}, nil
 }
 
-// ActivateLicense stores the verified license for a tenant, replacing any previous one.
-// The caller MUST have verified the signature (the CLI does, against the configured public
-// key); this function is deliberately not reachable from the HTTP surface. The payload is
-// stored verbatim so the row can always be re-audited against its signature.
-func (p *PG) ActivateLicense(ctx context.Context, tenantID string, lp license.Payload, payload []byte, signature string, now time.Time) (LicenseRecord, error) {
-	if lp.Seats < 1 || !license.Editions[lp.Edition] || !license.Terms[lp.Term] {
-		return LicenseRecord{}, fmt.Errorf("refusing to store an invalid payload")
+// ActivateInstanceLicense stores the verified v1 or v2 installation license in the singleton
+// instance_license table. Callers MUST verify the signature (and v2 identity binding) first;
+// the runtime role holds only SELECT on instance_license.
+func (p *PG) ActivateInstanceLicense(ctx context.Context, lp license.Payload, payload []byte, signature string, now time.Time) (LicenseRecord, error) {
+	if lp.Seats < 1 || !license.Editions[lp.Edition] || !license.Terms[lp.Term] || !ids.IsUUID(lp.InstanceID) {
+		return LicenseRecord{}, errors.New("refusing to store an invalid payload")
+	}
+	fmtVer := lp.FormatVersion
+	if fmtVer == 0 {
+		fmtVer = 1
 	}
 	var r LicenseRecord
-	if err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `INSERT INTO license (tenant_id, instance_id, seats, edition, term, issued_at, expires_at, maintenance_until, license_payload, signature, created_at)
-			VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)
-			ON CONFLICT (tenant_id) DO UPDATE SET instance_id = EXCLUDED.instance_id, seats = EXCLUDED.seats,
-			    edition = EXCLUDED.edition, term = EXCLUDED.term, issued_at = EXCLUDED.issued_at,
-			    expires_at = EXCLUDED.expires_at, maintenance_until = EXCLUDED.maintenance_until,
-			    license_payload = EXCLUDED.license_payload, signature = EXCLUDED.signature, created_at = EXCLUDED.created_at
-			RETURNING tenant_id::text, instance_id::text, seats, edition, term, issued_at, expires_at, maintenance_until, license_payload, signature`,
-			ids.Normalize(tenantID), ids.Normalize(lp.InstanceID), lp.Seats, lp.Edition, lp.Term, lp.IssuedAt,
-			lp.ExpiresAt, lp.MaintenanceUntil, payload, signature, now).
-			Scan(&r.TenantID, &r.InstanceID, &r.Seats, &r.Edition, &r.Term, &r.IssuedAt,
-				&r.ExpiresAt, &r.MaintenanceUntil, &r.Payload, &r.Signature)
-	}); err != nil {
+	var storedPayload []byte
+	err := p.pool.QueryRow(ctx, `INSERT INTO instance_license (
+			singleton, instance_id, format_version, key_id, instance_key_fingerprint,
+			seats, edition, term, issued_at, expires_at, maintenance_until,
+			license_payload, signature, created_at, updated_at
+		) VALUES (true, $1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $13)
+		ON CONFLICT (singleton) DO UPDATE SET
+			instance_id = EXCLUDED.instance_id,
+			format_version = EXCLUDED.format_version,
+			key_id = EXCLUDED.key_id,
+			instance_key_fingerprint = EXCLUDED.instance_key_fingerprint,
+			seats = EXCLUDED.seats,
+			edition = EXCLUDED.edition,
+			term = EXCLUDED.term,
+			issued_at = EXCLUDED.issued_at,
+			expires_at = EXCLUDED.expires_at,
+			maintenance_until = EXCLUDED.maintenance_until,
+			license_payload = EXCLUDED.license_payload,
+			signature = EXCLUDED.signature,
+			updated_at = EXCLUDED.updated_at
+		RETURNING instance_id::text, format_version, key_id, instance_key_fingerprint,
+			seats, edition, term, issued_at, expires_at, maintenance_until, license_payload, signature`,
+		ids.Normalize(lp.InstanceID), fmtVer, lp.KeyID, lp.InstanceKeyFingerprint,
+		lp.Seats, lp.Edition, lp.Term, lp.IssuedAt, lp.ExpiresAt, lp.MaintenanceUntil,
+		payload, signature, now.UTC()).
+		Scan(&r.InstanceID, &r.FormatVersion, &r.KeyID, &r.InstanceKeyFingerprint,
+			&r.Seats, &r.Edition, &r.Term, &r.IssuedAt, &r.ExpiresAt, &r.MaintenanceUntil, &storedPayload, &r.Signature)
+	if err != nil {
 		return LicenseRecord{}, err
 	}
+	r.Payload = storedPayload
+	return r, nil
+}
+
+// ActivateLicense stores the verified license into instance_license (keeping legacy callers working).
+func (p *PG) ActivateLicense(ctx context.Context, tenantID string, lp license.Payload, payload []byte, signature string, now time.Time) (LicenseRecord, error) {
+	r, err := p.ActivateInstanceLicense(ctx, lp, payload, signature, now)
+	if err != nil {
+		return LicenseRecord{}, err
+	}
+	r.TenantID = ids.Normalize(tenantID)
 	return r, nil
 }

@@ -420,19 +420,37 @@ func (p *PG) authenticateByHash(ctx context.Context, hash []byte, kind string, n
 	return d, nil
 }
 
-// checkSeat refuses a new device once the tenant's activated license is full. A
-// transaction-scoped advisory lock per tenant serialises concurrent enrollments, so two
-// handsets enrolling at once cannot both take the last seat: the second waits, then counts
-// the first one's committed row (READ COMMITTED takes a fresh snapshot per statement). The
-// lock needs no table privilege, keeping the runtime role read-only on license.
+// checkSeat refuses a new device once the installation's activated license is full. An
+// installation-scoped transaction advisory lock serialises concurrent enrollments across all
+// tenants, so two handsets enrolling at once cannot both take the last seat. Both the lock
+// and SECURITY DEFINER device counter need no cross-tenant SELECT privilege on device.
 func checkSeat(ctx context.Context, tx pgx.Tx, tenantID string) error {
 	var seats int
-	err := tx.QueryRow(ctx, "SELECT seats FROM license WHERE tenant_id = $1::uuid", tenantID).Scan(&seats)
+	var installationWide bool
+	err := tx.QueryRow(ctx, "SELECT seats FROM instance_license WHERE singleton").Scan(&seats)
+	if err == nil {
+		installationWide = true
+	} else if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, "SELECT seats FROM license WHERE tenant_id = $1::uuid", tenantID).Scan(&seats)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil // unlicensed: allowed
 	}
 	if err != nil {
 		return fmt.Errorf("read license: %w", err)
+	}
+	if installationWide {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('cendoryx.seat:instance', 0))"); err != nil {
+			return fmt.Errorf("lock seats: %w", err)
+		}
+		var used int
+		if err := tx.QueryRow(ctx, "SELECT public.cendoryx_installation_device_count()").Scan(&used); err != nil {
+			return fmt.Errorf("count seats: %w", err)
+		}
+		if used >= seats {
+			return ErrSeatLimitReached
+		}
+		return nil
 	}
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('cendoryx.seat:' || $1::text, 0))", tenantID); err != nil {
 		return fmt.Errorf("lock seats: %w", err)

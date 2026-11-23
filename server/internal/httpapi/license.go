@@ -25,13 +25,25 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "could not read the license"})
 			return
 		}
-		out := licenseStateDTO{Configured: opts.LicenseKey != nil}
+		configured := opts.hasLicenseEnforcement()
+		out := licenseStateDTO{Configured: configured}
 		if state.Record != nil {
 			var lp license.Payload
 			if json.Unmarshal(state.Record.Payload, &lp) == nil {
 				out.Edition = lp.Edition
 				out.Term = lp.Term
 				out.Seats = lp.Seats
+				out.FormatVersion = lp.FormatVersion
+				if out.FormatVersion == 0 {
+					out.FormatVersion = state.Record.FormatVersion
+				}
+				if out.FormatVersion == 0 {
+					out.FormatVersion = 1
+				}
+				out.KeyID = lp.KeyID
+				if out.KeyID == "" {
+					out.KeyID = state.Record.KeyID
+				}
 				if lp.ExpiresAt != nil {
 					e := lp.ExpiresAt.UTC().Format(time.RFC3339)
 					out.ExpiresAt = &e
@@ -43,7 +55,7 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 			}
 			out.InstanceID = state.Record.InstanceID
 			out.DevicesUsed = state.DevicesUsed
-			switch lp.Evaluate(time.Now(), opts.LicenseKey != nil) {
+			switch lp.Evaluate(opts.Now(), configured) {
 			case license.StateValid:
 				out.State = "valid"
 			case license.StateGrace:
@@ -63,6 +75,8 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 type licenseStateDTO struct {
 	Configured       bool    `json:"configured"`
 	State            string  `json:"state"`
+	FormatVersion    int     `json:"format_version,omitempty"`
+	KeyID            string  `json:"key_id,omitempty"`
 	InstanceID       string  `json:"instance_id,omitempty"`
 	Edition          string  `json:"edition,omitempty"`
 	Term             string  `json:"term,omitempty"`
@@ -72,11 +86,10 @@ type licenseStateDTO struct {
 	MaintenanceUntil *string `json:"maintenance_until,omitempty"`
 }
 
-// editionGate refuses a write when the tenant's activated license does not include the
-// feature (editions.md). No license or no key = dev mode: everything is allowed, honestly
-// labelled in the UI.
+// editionGate refuses a write when the installation's activated license does not include
+// the feature (editions.md). No license or no trusted key = dev mode: everything allowed.
 func editionGate(opts Options, w http.ResponseWriter, r *http.Request, s store.Session, feature string) bool {
-	if opts.License == nil || opts.LicenseKey == nil {
+	if !opts.hasLicenseEnforcement() {
 		return true
 	}
 	rec, err := opts.License.GetLicense(r.Context(), s.TenantID)

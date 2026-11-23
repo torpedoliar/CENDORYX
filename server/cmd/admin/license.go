@@ -1,14 +1,13 @@
 package main
 
-// The license subcommands of cendoryx-admin (ADR 0008, roadmap Fase 3). In production the
-// CENTRAL authority signs and the distribution server only activates; the issue/keygen
-// commands here exist so a single-box on-prem deployment (and tonight's development) can
-// complete the flow without the central server. Private keys stay on disk under keys/
-// (gitignored) and never enter the database.
+// The license subcommands of cendoryx-admin (ADR 0008, ADR 0059). In production the
+// central License Server authority signs and the distribution server only activates; the
+// issue/keygen commands here exist so an offline or single-box deployment can complete the
+// flow directly. Private keys stay offline (keys/, gitignored) and never enter the DB.
 //
-//	cendoryx-admin license keygen  -out keys/license
-//	cendoryx-admin license issue   -private keys/license.ed25519 -tenant <uuid> -seats 100 -edition professional -term annual -months 12 -out license.json
-//	cendoryx-admin license activate -tenant <uuid> -file license.json [-public keys/license.pub]
+//	cendoryx-admin license keygen  -out keys/license [-id k1]
+//	cendoryx-admin license issue   -private keys/license.ed25519 -key-id k1 -instance <uuid> -fingerprint <sha256-hex> -seats 100 -edition professional -term annual -months 12 -out license.json
+//	cendoryx-admin license activate -file license.json [-public keys/license.pub | "k1:<base64>"]
 
 import (
 	"context"
@@ -23,6 +22,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/identity"
+	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
@@ -30,6 +31,7 @@ import (
 func licenseKeygen(args []string) {
 	fs := flag.NewFlagSet("license keygen", flag.ExitOnError)
 	out := fs.String("out", "keys/license", "base path for <out>.ed25519 (private) and <out>.pub (public)")
+	keyID := fs.String("id", "k1", "key_id label printed in keyring snippet")
 	_ = fs.Parse(args)
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -38,17 +40,21 @@ func licenseKeygen(args []string) {
 	if err := os.WriteFile(*out+".ed25519", []byte(base64.StdEncoding.EncodeToString(priv)), 0o600); err != nil {
 		log.Fatalf("write private key: %v", err)
 	}
-	if err := os.WriteFile(*out+".pub", []byte(base64.StdEncoding.EncodeToString(pub)), 0o644); err != nil {
+	pubB64 := base64.StdEncoding.EncodeToString(pub)
+	if err := os.WriteFile(*out+".pub", []byte(pubB64), 0o644); err != nil {
 		log.Fatalf("write public key: %v", err)
 	}
-	fmt.Printf("private key: %s.ed25519 (keep offline, back it up)\npublic key:  %s.pub\nCENDORYX_LICENSE_PUBLIC_KEY=%s\n", *out, *out, base64.StdEncoding.EncodeToString(pub))
+	fmt.Printf("private key: %s.ed25519 (keep offline, back it up)\npublic key:  %s.pub\nCENDORYX_LICENSE_PUBLIC_KEY=%s:%s\n", *out, *out, *keyID, pubB64)
 }
 
 func licenseIssue(args []string) {
 	fs := flag.NewFlagSet("license issue", flag.ExitOnError)
 	privPath := fs.String("private", "keys/license.ed25519", "base64 ed25519 private key of the license authority")
-	tenant := fs.String("tenant", "", "tenant uuid the license is for")
-	instance := fs.String("instance", "", "instance uuid (default: minted fresh)")
+	format := fs.Int("format", 2, "license format version (2 = bound to installation identity, 1 = legacy)")
+	keyID := fs.String("key-id", "k1", "authority key_id for format 2")
+	tenant := fs.String("tenant", "", "legacy tenant uuid (optional; ignored by v2)")
+	instance := fs.String("instance", "", "target installation instance_id UUID (required for format 2)")
+	fingerprint := fs.String("fingerprint", "", "target installation SHA-256 Ed25519 public key fingerprint (64 hex chars, required for format 2)")
 	seats := fs.Int("seats", 10, "device seat count")
 	edition := fs.String("edition", "professional", "essential | professional | enterprise")
 	term := fs.String("term", "annual", "monthly | annual | perpetual")
@@ -56,8 +62,10 @@ func licenseIssue(args []string) {
 	maintenanceMonths := fs.Int("maintenance-months", 12, "maintenance window for perpetual")
 	out := fs.String("out", "license.json", "output license file")
 	_ = fs.Parse(args)
-	if *tenant == "" || len(*tenant) != 36 {
-		log.Fatalf("-tenant must be a uuid")
+	_ = *tenant
+
+	if *format != 1 && *format != 2 {
+		log.Fatalf("-format must be 1 or 2")
 	}
 	if !license.Editions[*edition] || !license.Terms[*term] {
 		log.Fatalf("unknown edition or term")
@@ -74,12 +82,33 @@ func licenseIssue(args []string) {
 		log.Fatalf("private key is not base64 ed25519")
 	}
 	now := time.Now().UTC()
-	instanceID := *instance
-	if instanceID == "" {
-		instanceID = newUUID()
-	}
+	instanceID := ids.Normalize(*instance)
 	lp := license.Payload{
-		InstanceID: instanceID, Seats: *seats, Edition: *edition, Term: *term, IssuedAt: now,
+		Seats: *seats, Edition: *edition, Term: *term, IssuedAt: now,
+	}
+	if *format == 2 {
+		if !ids.IsUUID(instanceID) {
+			log.Fatalf("-instance must be a canonical UUID for v2 licenses")
+		}
+		fp := strings.ToLower(strings.TrimSpace(*fingerprint))
+		if len(fp) != 64 {
+			log.Fatalf("-fingerprint must be a 64-hex SHA-256 fingerprint for v2 licenses")
+		}
+		if strings.TrimSpace(*keyID) == "" {
+			log.Fatalf("-key-id is required for v2 licenses")
+		}
+		lp.FormatVersion = 2
+		lp.InstanceID = instanceID
+		lp.InstanceKeyFingerprint = fp
+		lp.KeyID = strings.TrimSpace(*keyID)
+	} else {
+		if instanceID == "" {
+			instanceID = newUUID()
+		}
+		if !ids.IsUUID(instanceID) {
+			log.Fatalf("-instance must be a canonical UUID")
+		}
+		lp.InstanceID = instanceID
 	}
 	if *term == "perpetual" {
 		m := now.AddDate(0, *maintenanceMonths, 0)
@@ -100,49 +129,57 @@ func licenseIssue(args []string) {
 	if err := os.WriteFile(*out, file, 0o644); err != nil {
 		log.Fatalf("write license: %v", err)
 	}
-	fmt.Printf("license written to %s (instance %s, %d seats, %s/%s)\n", *out, instanceID, lp.Seats, lp.Edition, lp.Term)
+	fmt.Printf("license v%d written to %s (instance %s, key_id=%s, %d seats, %s/%s)\n", *format, *out, instanceID, lp.KeyID, lp.Seats, lp.Edition, lp.Term)
 }
 
-// licenseActivate verifies the file against the authority public key and stores it. This
-// is the ONLY write path into the license table, and it never accepts an unverified file.
+// licenseActivate verifies the file against trusted authority keys (and for v2, this
+// installation's instance_id and public key fingerprint) and stores it in instance_license.
 func licenseActivate(ctx context.Context, db *store.PG, args []string) {
 	fs := flag.NewFlagSet("license activate", flag.ExitOnError)
-	tenant := fs.String("tenant", "", "tenant uuid")
+	tenant := fs.String("tenant", "", "legacy tenant uuid (optional; license now covers the whole installation)")
 	file := fs.String("file", "license.json", "license file from the authority")
-	pubPath := fs.String("public", "", "authority public key (base64 file); default CENDORYX_LICENSE_PUBLIC_KEY")
+	pubSpec := fs.String("public", "", "authority public key/keyring spec or file path (optional when embedded or CENDORYX_LICENSE_PUBLIC_KEY set)")
 	_ = fs.Parse(args)
-	if *tenant == "" || len(*tenant) != 36 {
-		log.Fatalf("-tenant must be a uuid")
-	}
+	_ = *tenant
+
 	data, err := os.ReadFile(*file)
 	if err != nil {
 		log.Fatalf("read license: %v", err)
 	}
-	pubB64 := *pubPath
-	if pubB64 == "" {
-		pubB64 = os.Getenv("CENDORYX_LICENSE_PUBLIC_KEY")
+
+	var ring license.KeyRing
+	if *pubSpec != "" {
+		spec := *pubSpec
+		if pubBytes, err := os.ReadFile(*pubSpec); err == nil {
+			spec = strings.TrimSpace(string(pubBytes))
+		}
+		ring, err = license.ParseKeyRing(spec)
+	} else {
+		ring, err = license.ResolveKeyRing(os.Getenv("CENDORYX_LICENSE_PUBLIC_KEY"))
 	}
-	if pubB64 == "" {
-		log.Fatalf("no public key: pass -public or set CENDORYX_LICENSE_PUBLIC_KEY")
+	if err != nil {
+		log.Fatalf("invalid authority public key(s): %v", err)
 	}
-	if pubBytes, err := os.ReadFile(pubB64); err == nil {
-		pubB64 = strings.TrimSpace(string(pubBytes))
+	if ring.Len() == 0 {
+		log.Fatalf("no trusted authority keys configured: pass -public, set CENDORYX_LICENSE_PUBLIC_KEY, or use a binary with embedded keys")
 	}
-	pubRaw, err := base64.StdEncoding.DecodeString(pubB64)
-	if err != nil || len(pubRaw) != ed25519.PublicKeySize {
-		log.Fatalf("public key is not base64 ed25519")
+
+	instPub, err := identity.ReadPublic(ctx, db)
+	if err != nil {
+		log.Fatalf("read installation identity: %v", err)
 	}
-	lp, err := license.ParseAndVerify(data, ed25519.PublicKey(pubRaw))
+	lp, err := license.VerifyForInstallation(data, ring, instPub.InstanceID, instPub.KeyFingerprint)
 	if err != nil {
 		log.Fatalf("license does not verify: %v", err)
 	}
 	var f license.File
 	_ = json.Unmarshal(data, &f)
 	canonical, _ := json.Marshal(lp)
-	if _, err := db.ActivateLicense(ctx, *tenant, lp, canonical, f.Signature, time.Now().UTC()); err != nil {
+	rec, err := db.ActivateInstanceLicense(ctx, lp, canonical, f.Signature, time.Now().UTC())
+	if err != nil {
 		log.Fatalf("activate: %v", err)
 	}
-	fmt.Printf("license activated: %d seats, %s edition, %s term\n", lp.Seats, lp.Edition, lp.Term)
+	fmt.Printf("license activated (v%d): %d seats, %s edition, %s term, instance=%s\n", rec.FormatVersion, rec.Seats, rec.Edition, rec.Term, rec.InstanceID)
 }
 
 func newUUID() string {

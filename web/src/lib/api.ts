@@ -1074,6 +1074,8 @@ export async function fetchOverview(
 export type ApiLicense = {
   configured: boolean
   state: "valid" | "grace" | "expired" | "unlicensed" | "none" | string
+  format_version?: number
+  key_id?: string
   instance_id?: string
   edition?: string
   term?: string

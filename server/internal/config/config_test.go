@@ -579,3 +579,14 @@ func TestBackupConfigFields(t *testing.T) {
 		t.Fatalf("overrides mismatch: backup=%q pgdump=%q", got.BackupDatabaseURL, got.PgDumpPath)
 	}
 }
+
+func TestLicensePublicKeySupportsKeyRing(t *testing.T) {
+	clearEnv(t)
+	k1 := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	k2 := "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+	t.Setenv("CENDORYX_LICENSE_PUBLIC_KEY", "k1:"+k1+",k2:"+k2)
+	got, err := Load()
+	if err != nil || got.LicensePublicKey != "k1:"+k1+",k2:"+k2 {
+		t.Fatalf("keyring load failed: got=%q err=%v", got.LicensePublicKey, err)
+	}
+}

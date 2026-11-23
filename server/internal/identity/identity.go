@@ -64,6 +64,37 @@ func (id Identity) Public() Public {
 	}
 }
 
+// ReadPublic reads instance.id and instance.public_key from st without decrypting
+// instance.private_key, allowing offline tools (like license activation) to verify
+// identity binding without needing the master key.
+func ReadPublic(ctx context.Context, st Store) (Public, error) {
+	rows, err := st.ListInstanceSettings(ctx)
+	if err != nil {
+		return Public{}, fmt.Errorf("read installation identity: %w", err)
+	}
+	idStr, hasID, err := parseUUIDSetting(rows[KeyInstanceID])
+	if err != nil {
+		return Public{}, fmt.Errorf("invalid %s: %w", KeyInstanceID, err)
+	}
+	if !hasID {
+		return Public{}, nil
+	}
+	out := Public{InstanceID: idStr}
+	if rawPub, ok := rows[KeyPublicKey]; ok {
+		var pubB64 string
+		if err := json.Unmarshal(rawPub, &pubB64); err != nil {
+			return Public{}, fmt.Errorf("decode %s: %w", KeyPublicKey, err)
+		}
+		pubBytes, err := base64.StdEncoding.DecodeString(pubB64)
+		if err != nil || len(pubBytes) != ed25519.PublicKeySize {
+			return Public{}, fmt.Errorf("invalid %s length or encoding", KeyPublicKey)
+		}
+		out.PublicKey = pubB64
+		out.KeyFingerprint = Fingerprint(ed25519.PublicKey(pubBytes))
+	}
+	return out, nil
+}
+
 // Fingerprint returns the SHA-256 hex digest of an Ed25519 public key.
 func Fingerprint(pub ed25519.PublicKey) string {
 	if len(pub) != ed25519.PublicKeySize {

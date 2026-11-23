@@ -117,6 +117,15 @@ func TestEnsureMintsSealedKeypairAndPersistsAcrossRestart(t *testing.T) {
 	if _, err := (&Holder{}).Ensure(ctx, ms, testBox(t), "server:startup", now); !errors.Is(err, secretbox.ErrWrongKey) {
 		t.Fatalf("wrong master key err = %v, want ErrWrongKey", err)
 	}
+
+	// ReadPublic succeeds without a master key and matches Public().
+	pubOnly, err := ReadPublic(ctx, ms)
+	if err != nil {
+		t.Fatalf("ReadPublic: %v", err)
+	}
+	if pubOnly != id1.Public() {
+		t.Fatalf("ReadPublic = %+v, want %+v", pubOnly, id1.Public())
+	}
 }
 
 func TestEnsurePreservesExistingInstanceID(t *testing.T) {

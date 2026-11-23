@@ -2,10 +2,8 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/base64"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -28,6 +26,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/config"
 	"github.com/cendoryx/cendoryx/server/internal/httpapi"
 	"github.com/cendoryx/cendoryx/server/internal/identity"
+	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/notify"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
@@ -249,17 +248,19 @@ func run(ctx context.Context) {
 			opts.Apps = reader
 			opts.APKDir = cfg.APKDir
 			opts.Org = reader
-			// Licensing (ADR 0008): the authority's public key enables enforcement — seat
-			// limits at enrollment, edition gates and the expired-grace read-only mode.
-			// Without it the server runs unlicensed (dev mode) and says so on the dashboard.
-			if cfg.LicensePublicKey != "" {
-				raw, err := base64.StdEncoding.DecodeString(cfg.LicensePublicKey)
-				if err != nil || len(raw) != ed25519.PublicKeySize {
-					slog.Error("invalid license public key")
-					os.Exit(2)
-				}
-				opts.LicenseKey = ed25519.PublicKey(raw)
+			// Licensing (ADR 0008 / ADR 0059): trusted authority public keys come from the
+			// embedded build keyring, optionally overridden by CENDORYX_LICENSE_PUBLIC_KEY in dev.
+			// When at least one authority key is active, enforcement is enabled.
+			ring, err := license.ResolveKeyRing(cfg.LicensePublicKey)
+			if err != nil {
+				slog.Error("invalid license public key configuration", "error", err)
+				os.Exit(2)
+			}
+			if ring.Len() > 0 {
+				opts.LicenseKeys = ring
+				opts.LicenseKey = ring.First()
 				opts.License = reader
+				slog.Info("license verification enabled", "keys", ring.Len())
 			}
 			// Self-update lane (T8, ADR 0015): the heartbeat flags a newer stable agent
 			// release; the agent confirms by evidence (its next heartbeat reports the new
