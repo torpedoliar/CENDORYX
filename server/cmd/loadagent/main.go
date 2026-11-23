@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -33,17 +34,33 @@ func labOrigin(raw string) error {
 }
 
 func post(ctx context.Context, c *http.Client, base, path, token string, in, out any, want int) error {
-	b, e := json.Marshal(in)
-	if e != nil {
-		return e
+	return request(ctx, c, base, path, token, "", "", in, out, want)
+}
+
+func request(ctx context.Context, c *http.Client, base, path, token, cookie, idempotency string, in, out any, want int) error {
+	var body io.Reader
+	method := http.MethodGet
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+		method = http.MethodPost
 	}
-	r, e := http.NewRequestWithContext(ctx, http.MethodPost, base+path, bytes.NewReader(b))
+	r, e := http.NewRequestWithContext(ctx, method, base+path, body)
 	if e != nil {
 		return e
 	}
 	r.Header.Set("Content-Type", "application/json")
 	if token != "" {
 		r.Header.Set("Authorization", "Bearer "+token)
+	}
+	if cookie != "" {
+		r.Header.Set("Cookie", cookie)
+	}
+	if idempotency != "" {
+		r.Header.Set("Idempotency-Key", idempotency)
 	}
 	res, e := c.Do(r)
 	if e != nil {
@@ -60,7 +77,12 @@ func post(ctx context.Context, c *http.Client, base, path, token string, in, out
 	return e
 }
 
-func simulate(ctx context.Context, base, token, serial string, roots *x509.CertPool) (time.Duration, error) {
+type labAgent struct {
+	id, cursor string
+	client     *http.Client
+}
+
+func simulate(ctx context.Context, base, token, serial string, roots *x509.CertPool, retain chan<- labAgent) (time.Duration, error) {
 	key, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if e != nil {
 		return 0, e
@@ -75,6 +97,7 @@ func simulate(ctx context.Context, base, token, serial string, roots *x509.CertP
 	c := &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	var enrolled struct {
 		Certificate string `json:"certificate"`
+		ID          string `json:"device_id"`
 	}
 	e = post(ctx, c, base, "/v1/agent/enroll", token, map[string]any{"device_key": serial, "serial_number": serial, "platform": "android", "csr_der": csr}, &enrolled, 201)
 	if e != nil {
@@ -90,7 +113,7 @@ func simulate(ctx context.Context, base, token, serial string, roots *x509.CertP
 	}
 	agentTransport := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}}}
 	defer agentTransport.CloseIdleConnections()
-	agent := &http.Client{Transport: agentTransport, Timeout: c.Timeout, CheckRedirect: c.CheckRedirect}
+	agent := &http.Client{Transport: agentTransport, Timeout: 60 * time.Second, CheckRedirect: c.CheckRedirect}
 	start := time.Now()
 	e = post(ctx, agent, base, "/v1/agent/heartbeat", "", struct{}{}, nil, 200)
 	heartbeat := time.Since(start)
@@ -132,7 +155,18 @@ func simulate(ctx context.Context, base, token, serial string, roots *x509.CertP
 	if signal.Hold != 1 {
 		return 0, errors.New("signal did not hold")
 	}
+	if retain != nil {
+		retain <- labAgent{enrolled.ID, signal.Cursor, agent}
+	}
 	return heartbeat, nil
+}
+
+func p95(samples []time.Duration) time.Duration {
+	if len(samples) == 0 {
+		return 0
+	}
+	sort.Slice(samples, func(i, j int) bool { return samples[i] < samples[j] })
+	return samples[(95*len(samples)+99)/100-1]
 }
 
 func run() error {
@@ -141,7 +175,18 @@ func run() error {
 	n := flag.Int("agents", 1, "number of simulated local agents (max 4000)")
 	workers := flag.Int("workers", 8, "maximum concurrent enrollments (max 32)")
 	interval := flag.Duration("enroll-interval", 12*time.Second, "interval between enrollment starts (min 200ms)")
+	admin := flag.String("admin-url", "", "HTTP loopback lab dashboard origin")
+	fanout := flag.Int("fanout", 0, "number of lab ring commands (max 1000)")
 	flag.Parse()
+	var retained chan labAgent
+	if *admin != "" {
+		if !strings.HasPrefix(*admin, "http://") || labOrigin("https://"+strings.TrimPrefix(*admin, "http://")) != nil || *fanout < 0 || *fanout > min(1000, *n) || os.Getenv("CENDORYX_LOAD_COOKIE") == "" || *n < 1 || *n > 4000 {
+			return errors.New("invalid lab dashboard origin, fanout, or missing session cookie")
+		}
+		retained = make(chan labAgent, *n)
+	} else if *fanout != 0 {
+		return errors.New("fanout needs lab dashboard")
+	}
 	if e := labOrigin(*base); e != nil {
 		return e
 	}
@@ -169,7 +214,7 @@ func run() error {
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
-				d, e := simulate(ctx, *base, token, fmt.Sprintf("load-%d-%d", runID, i), roots)
+				d, e := simulate(ctx, *base, token, fmt.Sprintf("load-%d-%d", runID, i), roots, retained)
 				if e != nil {
 					select {
 					case errs <- e:
@@ -206,14 +251,21 @@ loop:
 	for d := range results {
 		ds = append(ds, d)
 	}
-	sort.Slice(ds, func(i, j int) bool { return ds[i] < ds[j] })
 	if len(ds) > 0 {
-		fmt.Printf("heartbeat_samples=%d heartbeat_p95=%s\n", len(ds), ds[(95*len(ds)+99)/100-1])
+		fmt.Printf("heartbeat_samples=%d heartbeat_p95=%s\n", len(ds), p95(ds))
 	}
 	select {
 	case e := <-errs:
 		return e
 	default:
+		if retained != nil {
+			close(retained)
+			fleet := make([]labAgent, 0, *n)
+			for a := range retained {
+				fleet = append(fleet, a)
+			}
+			return exerciseFleet(ctx, *base, *admin, os.Getenv("CENDORYX_LOAD_COOKIE"), *fanout, fleet)
+		}
 		return nil
 	}
 }

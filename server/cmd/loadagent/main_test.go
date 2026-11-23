@@ -1,6 +1,22 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
+
+func TestP95NearestRank(t *testing.T) {
+	samples := make([]time.Duration, 20)
+	for i := range samples {
+		samples[i] = time.Duration(20-i) * time.Millisecond
+	}
+	if got := p95(samples); got != 19*time.Millisecond {
+		t.Fatalf("p95=%s", got)
+	}
+	if got := p95(nil); got != 0 {
+		t.Fatalf("empty p95=%s", got)
+	}
+}
 
 func TestLabOrigin(t *testing.T) {
 	for _, tc := range []struct {

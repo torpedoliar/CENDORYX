@@ -2,6 +2,11 @@
 # Run only with the disposable CI PostgreSQL service, from server/.
 set -euo pipefail
 export LC_ALL=C
+agents=${LOAD_AGENTS:-200}
+fanout=${LOAD_FANOUT:-0}
+interval=${LOAD_INTERVAL:-200ms}
+[[ $agents =~ ^[1-9][0-9]{0,3}$ && $agents -le 4000 ]]
+[[ $fanout =~ ^(0|[1-9][0-9]{0,3})$ && $fanout -le 1000 && $fanout -le $agents ]]
 root=$(mktemp -d)
 mdm_pid= proxy_pid=
 cleanup() {
@@ -39,11 +44,14 @@ done
 curl -fsS -c "$root/cookie" -H 'Content-Type: application/json' --data-binary \
   '{"email":"owner@sinarlogam.example","password":"dev-password-change-me"}' http://127.0.0.1:17841/v1/auth/login >/dev/null
 CENDORYX_LOAD_ENROLL_TOKEN=$(curl -fsS -b "$root/cookie" -H 'Content-Type: application/json' --data-binary \
-  '{"group_id":"00000000-0000-0000-0000-000000000031","ttl_seconds":3600,"max_uses":200}' \
+  "{\"group_id\":\"00000000-0000-0000-0000-000000000031\",\"ttl_seconds\":72000,\"max_uses\":$agents}" \
   http://127.0.0.1:17841/v1/enrollment-tokens | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
-export CENDORYX_LOAD_ENROLL_TOKEN
-"$root/loadagent" -url https://127.0.0.1:17843 -ca "$root/data/pki/agent-server-ca.pem" -agents 200 -enroll-interval 200ms
-[[ $(psql -At -c "SELECT count(*) FROM device WHERE serial_number LIKE 'load-%'") == 200 ]]
-[[ $(psql -At -c "SELECT count(*) FROM device_credential WHERE kind='mtls-cert'") == 200 ]]
-[[ $(psql -At -c "SELECT count(*) FROM device_event WHERE kind='agent_lifecycle'") == 200 ]]
-printf 'PASS 200 devices, certificates, and events\n'
+CENDORYX_LOAD_COOKIE=$(python3 -c 'import sys; print("; ".join("=".join(s.rstrip().split("\t")[-2:]) for s in open(sys.argv[1]) if s.count("\t") == 6))' "$root/cookie")
+export CENDORYX_LOAD_ENROLL_TOKEN CENDORYX_LOAD_COOKIE
+"$root/loadagent" -url https://127.0.0.1:17843 -ca "$root/data/pki/agent-server-ca.pem" -agents "$agents" -enroll-interval "$interval" \
+  -admin-url http://127.0.0.1:17841 -fanout "$fanout"
+[[ $(psql -At -c "SELECT count(*) FROM device WHERE serial_number LIKE 'load-%'") == "$agents" ]]
+[[ $(psql -At -c "SELECT count(*) FROM device_credential WHERE kind='mtls-cert'") == "$agents" ]]
+[[ $(psql -At -c "SELECT count(*) FROM device_event WHERE kind='agent_lifecycle'") == "$agents" ]]
+[[ $(psql -At -c "SELECT count(*) FROM command WHERE command_type='ring' AND status='succeeded'") == "$fanout" ]]
+printf 'PASS %s devices, certificates, and events; %s acknowledged commands\n' "$agents" "$fanout"
