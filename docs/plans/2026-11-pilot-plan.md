@@ -503,14 +503,16 @@ flowchart LR
 - **Progres:**
   - [x] Simulator lab untuk enrollment CSR, heartbeat mTLS, event, dan long-poll lewat proxy TCP (`fca1620`).
   - [~] Smoke 200 agent masuk konfigurasi CI dan lulus di container Linux lokal. Belum ada uji CI hosted (tidak push).
-  - [ ] Claim/ack, fan-out 1.000, 4.000 koneksi bersamaan, enrollment 300/jam, daftar 4.000 perangkat, CPU/RAM/koneksi DB, dan bukti regresi penuh.
+  - [x] Simulasi Linux: 4.000 koneksi TCP bersama, 1.000 claim/ack, inventaris 4.000 perangkat (`94c744b`).
+  - [~] Uji 300 enrollment/jam berjalan. Target heartbeat burst gagal; sampling CPU puncak dan stabilitas DB jangka panjang belum terbukti.
 - **Tujuan:** angka nyata untuk skala pilot.
 - **Arahan:** `cmd/loadagent` mensimulasikan N agent dengan protokol sungguhan (enroll + CSR mTLS, heartbeat, long-poll, event, ack) lewat proxy TCP; skenario 4000 tersambung, 300 enrollment/jam, broadcast ke 1000, daftar 4000 baris; perbaiki bottleneck (indeks, keyset pagination, cache auth kredensial); varian CI kecil 200 agent.
 - **Target:** heartbeat p95 < 200 ms; perintah p95 < 10 s; CPU < 50% di 8 vCPU; RAM < 4 GB; koneksi DB stabil.
 - **Tes:** run kecil di CI; laporan run penuh di `docs/`.
 - **Demo:** laporan untuk Linux (dan Windows bila memungkinkan).
 - **Bukti verifikasi (2026-11-23, `fca1620`):** `go vet ./cmd/loadagent`, `go test -c -buildvcs=false` dan `TestLabOrigin` lulus. `bash dev/loadagent-smoke.sh` di container Linux dengan PostgreSQL 16 disposable: 200 enrollment, 200 sertifikat mTLS, 200 event, 200 long-poll, heartbeat p95 **3,973 ms**. Windows 11 dengan PostgreSQL Docker dan `devproxy`: 200 agent menyelesaikan rangkaian yang sama, heartbeat p95 **8,933 ms**. Rincian dan langkah lanjut: [laporan smoke](../laporan-smoke-task18.md).
-- **Catatan/penyimpangan:** Kedua run berjarak 200 ms per enrollment; ini smoke, bukan 200 koneksi serentak atau bukti kapasitas pilot. Belum ada perubahan kode server produksi. Task tetap `[~]`; jangan lanjut Task 19.
+- **Bukti tambahan (`94c744b`):** Linux 8 vCPU, `LOAD_AGENTS=4000 LOAD_FANOUT=1000 bash dev/loadagent-smoke.sh`: 4.000 sertifikat/event, 4.000 koneksi TCP teramati bersamaan, inventaris 4.000 dalam 101,48 ms, 1.000 ack sukses, p95 pengiriman 6,02 ms, dan p95 heartbeat burst 2,249 detik.
+- **Catatan/penyimpangan:** Target p95 heartbeat <200 ms gagal. CPU puncak belum terukur; 22 koneksi DB dan RAM runner 1,003 GiB + PostgreSQL 127,4 MiB teramati saat 4.000 koneksi. Run 300 enrollment/jam belum selesai. Belum ada perubahan kode server produksi. Task tetap `[~]`; jangan lanjut Task 19.
 
 ### Task 19: Inventaris IMEI dan jaringan — `[ ]`
 - **Tujuan:** IMEI/MEID, MAC Wi-Fi, SSID, IP, operator, sinyal terlihat dan bisa dicari.

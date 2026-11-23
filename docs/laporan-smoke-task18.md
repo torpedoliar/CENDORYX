@@ -12,8 +12,18 @@ Tanggal: 2026-11-23. Implementasi `fca1620`. Ini bukan bukti kapasitas pilot.
 
 Dari `server/`, jalankan `bash dev/loadagent-smoke.sh` dengan PostgreSQL 16 disposable di loopback 5432, `PGHOST`, `PGUSER`, dan `PGPASSWORD` seperti job `server` di `.github/workflows/ci.yml`. Dibutuhkan Go, Bash, `psql`, curl, OpenSSL, dan Python 3. Skrip membuat DB kosong `cendoryx_load_ci`; gunakan klaster disposable baru saat mengulang. Simulator hanya menerima origin HTTPS beralamat IP loopback, CA eksplisit, dan menolak redirect. Token enrollment diberikan lewat `CENDORYX_LOAD_ENROLL_TOKEN`.
 
+## Simulasi penuh Linux — 2026-11-23
+
+`LOAD_AGENTS=4000 LOAD_FANOUT=1000 bash dev/loadagent-smoke.sh` pada lab Docker Linux, PostgreSQL 16 disposable, runner dibatasi 8 vCPU/4 GiB, proxy dan MDM hanya loopback. Pembentukan armada terpisah dari fase burst dan tidak memakai data produksi.
+
+- **Lulus:** 4.000 perangkat terdaftar, 4.000 sertifikat mTLS dan 4.000 event. Sampel `/proc/net/tcp` di listener proxy menunjukkan **4.000 koneksi TCP ESTABLISHED bersamaan**.
+- **Lulus:** API inventaris mengembalikan seluruh 4.000 perangkat simulasi melalui pagination dalam **101,48 ms** sebelum burst. Seribu `ring` lab diklaim dan diakui sukses; PostgreSQL mengonfirmasi 1.000 baris `succeeded`. p95 **6,02 ms** dari awal dispatch per perangkat hingga sinyal diterima, bukan waktu keseluruhan fan-out atau waktu hingga ack.
+- **Gagal target heartbeat:** p95 **2,249 detik** pada burst 4.000 heartbeat, melebihi sasaran 200 ms. p95 pembentukan armada yang bertahap **5,22 ms** bukan pengganti angka burst.
+- Saat 4.000 koneksi teramati, sampel Docker: runner (MDM, proxy, simulator) **1,003 GiB**, PostgreSQL **127,4 MiB**, **22 koneksi DB**. CPU sampel runner **3,78%** skala Docker (100% = satu inti); sampel diambil setelah burst sehingga tidak membuktikan target CPU saat puncak. Ini observasi sesaat, bukan uji stabilitas jangka panjang.
+- Uji terpisah `LOAD_AGENTS=300 LOAD_INTERVAL=12s bash dev/loadagent-smoke.sh` sudah dimulai; hasil akhir belum tersedia di checkpoint ini.
+
 ## Gerbang tersisa
 
-- Pisahkan pembentukan armada dari fase operasi agar bisa membuktikan 4.000 agent aktif bersamaan, bukan hanya 4.000 enrollment berurutan. Verifikasi laju 300 enrollment/jam terpisah.
-- Ukur distribusi heartbeat dan pengiriman/ack perintah lab yang aman untuk 1.000 agent, hasil pagination pada daftar 4.000 perangkat, CPU (8 vCPU), RAM, dan koneksi PostgreSQL pada beban stabil. Optimasi hanya setelah bottleneck terukur.
-- Jalankan smoke di CI sesuai kebijakan repo, catat laporan Linux penuh, dan jangan tandai `[x]` sebelum gerbang selesai. Tidak ada perubahan jalur agent produksi pada checkpoint ini.
+- Ambil hasil akhir uji laju 300 enrollment/jam. Jalankan smoke di hosted CI hanya jika kebijakan publikasi berubah; belum ada push.
+- Profil burst heartbeat sebelum mengubah jalur produksi. Ulangi pada beban stabil dengan sampling CPU yang mencakup fase burst, dan ukur koneksi DB sepanjang fase. Target p95 heartbeat belum tercapai.
+- Implementasi simulator armada: `94c744b`. Tidak ada perubahan jalur agent produksi; jangan tandai Task 18 `[x]`.
