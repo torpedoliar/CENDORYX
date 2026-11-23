@@ -306,20 +306,27 @@ flowchart LR
   - Rollback di Windows adalah rollback MSI (versi lama dipasang lagi); tidak ada rollback binary tersendiri seperti `*.old` di Linux.
   - Restart Manager MSI dimatikan (`MSIRESTARTMANAGERCONTROL=Disable`) karena mematikan postgres di tengah pembuatan backend dan meninggalkan proses suspended yang memegang shared memory.
   - Custom action port memakai WiX DTF 4.0.5 dari NuGet (hash SHA-256 di-pin di `build-ca.ps1`), dikompilasi dengan `csc` .NET Framework 4 bawaan Windows.
-### Task 9: Backup terjadwal, restore, halaman Kesehatan — `[~]`
+### Task 9: Backup terjadwal, restore, halaman Kesehatan — `[x]`
 - **Tujuan:** ketahanan operasional tanpa script.
 - **Arahan:** pengaturan backup di UI (jam, tujuan folder lokal atau UNC/SMB/NFS, retensi); isi: `pg_dump` + data dir (CA, APK) + bootstrap terenkripsi; "Backup sekarang", riwayat, alert bila gagal; restore lewat mode restore installer; halaman Kesehatan: DB, disk, masa berlaku CA/leaf, antrean notifikasi, perangkat offline, versi agent.
 - **Tes:** backup → restore di server bersih, perangkat tetap tersambung (CA sama); backup gagal memicu alert.
 - **Demo:** latihan restore; TC22 tersambung lagi.
 - **Progres (2026-11-23):**
-  - [ ] Migrasi `0045_backup_history.sql`, `app-role.sql`, dan store `backup_run` + metrik kesehatan + alert gagal.
-  - [ ] Pengaturan `backup.*` di `internal/settings` & `internal/config`.
-  - [ ] Engine `internal/backup` (bootstrap terenkripsi Argon2id + secretbox, `DiskUsage`, `Runner`, scheduler) + `cmd/admin decrypt-bootstrap` + dukungan restore di `install.sh` & `setup.ps1`.
-  - [ ] HTTP API (`/v1/instance/backups`, `/v1/instance/backups/run`, `/v1/instance/health`) & wiring di `cmd/cendoryx`.
-  - [ ] Web UI (tab Backup di Pengaturan Instance, halaman `/health` di menu Sistem, i18n en/id).
-  - [ ] Verifikasi: Go `go vet`/`go test`, web checks + mockup, live e2e + latihan restore ke DB/data dir bersih (serta cek TC22 bila tersambung).
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+  - [x] Migrasi `0045_backup_history.sql`, `app-role.sql`, dan store `backup_run` + metrik kesehatan + alert gagal.
+  - [x] Pengaturan `backup.*` di `internal/settings` & `internal/config`.
+  - [x] Engine `internal/backup` (bootstrap terenkripsi Argon2id + secretbox, `DiskUsage`, `Runner`, scheduler) + `cmd/admin decrypt-bootstrap` + dukungan restore di `install.sh` & `setup.ps1`.
+  - [x] HTTP API (`/v1/instance/backups`, `/v1/instance/backups/run`, `/v1/instance/health`) & wiring di `cmd/cendoryx`.
+  - [x] Web UI (tab Backup di Pengaturan Instance, halaman `/health` di menu Sistem, i18n en/id).
+  - [x] Verifikasi: Go `go vet`/`go test`, web checks + mockup, live e2e + latihan restore ke DB/data dir bersih (serta cek TC22 bila tersambung).
+- **Bukti verifikasi (2026-11-23, commit `518f4bb`):**
+  - Go: `go vet ./...` bersih; seluruh **18 paket test Go** lulus (`0` gagal) terhadap PostgreSQL `cendoryx_test` (dikompilasi dengan `go test -c -buildvcs=false -o E:\gotmp-k2\*.test.exe`).
+  - Installer: `deploy/windows/setup.ps1` lolos PowerShell `Parser::ParseFile`; `deploy/linux/install.sh` lolos `bash -n`.
+  - Web: `pnpm exec tsc -b` lulus, `node dev/check-i18n.mjs` lulus (`1946` kunci en/id sama), `pnpm build` dan `pnpm build:file` lulus, `node dev/e2e-demo-gate.cjs` **7/7** (`failures: 0`), `web/dist-file/index.html` disalin ke `Cendoryx-Mockup.html`.
+  - Live E2E & Zebra TC22 (`25315524700876`, Managed PKI): `server/dev/e2e-device-features.ps1` **28/28** (`failures: 0`); Chrome `web/dev/e2e-backup-health.cjs` **23/23** (`failures: 0`, pengaturan backup & passphrase terenkripsi tersimpan, backup manual menghasilkan `cendoryx-manual-*.zip` berisi `cendoryx.conf.enc`, tujuan tidak valid tercatat `failed` + memicu alert kritis `backup.failed`, halaman `#/health` merender 7 kartu dengan `0` page error).
+  - Latihan restore server bersih: `cendoryx-admin.exe decrypt-bootstrap` mendekripsi `cendoryx.conf.enc` dengan SHA-256 identik terhadap `cendoryx.conf` asal (`436` byte), `pg_restore` ke DB kosong `cendoryx_restore_test` exit `0`, ekstraksi `data.zip` ke direktori data bersih, Server 2 menyala (`/readyz` 200, `created=false`, pin CA identik `im4gw9ZM/OQIf+OdKLF1OOfdFfEOb7mH/eOi154w+CA=`), TC22 tersambung ulang lewat mTLS tanpa enroll ulang (`last_seen_at` bertambah dan perintah `ring` berstatus `succeeded`).
+- **Catatan/penyimpangan:**
+  - Di Windows 11, EDR memblokir eksekusi langsung biner sementara `go test` di `go-build*`; seluruh 18 paket diverifikasi dengan mengompilasi `.test.exe` ke folder ter-allowlist (`E:\gotmp-k2\`) menggunakan `-buildvcs=false`.
+  - Tujuan backup UNC/SMB/NFS divalidasi sebagai path string folder oleh `internal/settings`; uji E2E memverifikasi folder lokal serta skenario kegagalan tujuan tidak valid.
 
 ### Task 10: Versi build + identitas instalasi — `[ ]`
 - **Tujuan:** versi dan identitas yang bisa dibuktikan.
