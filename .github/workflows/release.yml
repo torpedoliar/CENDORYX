@@ -1,0 +1,232 @@
+# Signed Release Pipeline & Expand/Contract Guard (pilot plan Task 15).
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (major.minor.patch)"
+        required: true
+        default: "0.2.0"
+      channel:
+        description: "Release channel (pilot or stable)"
+        required: true
+        default: "pilot"
+      min_from_version:
+        description: "Minimum supported version for direct upgrade"
+        required: false
+        default: "0.1.0"
+      android_version_code:
+        description: "Strictly increasing Android versionCode"
+        required: true
+        default: "3"
+      notes:
+        description: "Release notes"
+        required: false
+        default: "Pilot signed release"
+
+permissions:
+  contents: read
+
+jobs:
+  expand-contract:
+    name: expand/contract guard (binary N-1 vs schema N)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: cendoryx_migrator
+          POSTGRES_PASSWORD: local-development-only
+          POSTGRES_DB: cendoryx
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U cendoryx_migrator -d cendoryx"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - name: Run N-1 binary smoke test against schema N
+        shell: pwsh
+        run: |
+          $pgBin = "/usr/lib/postgresql/16/bin"
+          if (-not (Test-Path "$pgBin/psql")) { $pgBin = "/usr/bin" }
+          pwsh -NoProfile -File server/dev/test-expand-contract.ps1 `
+            -PgHost 127.0.0.1 -PgPort 5432 -PgUser cendoryx_migrator -PgPassword local-development-only
+
+  build-linux-and-android:
+    name: build Linux (amd64/arm64) and Android release APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Build web dashboard for embed
+        working-directory: web
+        run: |
+          pnpm install --frozen-lockfile
+          VITE_API_BASE=. pnpm build
+      - name: Stage embedded dashboard and build Linux binaries (amd64, arm64)
+        env:
+          REL_PUB: ${{ secrets.CENDORYX_EMBEDDED_RELEASE_KEYS }}
+          LIC_PUB: ${{ secrets.CENDORYX_EMBEDDED_LICENSE_KEYS }}
+        run: |
+          set -euo pipefail
+          rm -rf server/internal/webui/site/*
+          cp -r web/dist/* server/internal/webui/site/
+          mkdir -p dist-artifacts/cendoryx dist-artifacts/license-server
+          ver="${{ inputs.version }}"
+          ldflags="-s -w -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Version=${ver}"
+          if [ -n "$LIC_PUB" ]; then ldflags="$ldflags -X github.com/cendoryx/cendoryx/server/internal/license.EmbeddedAuthorityKeys=${LIC_PUB}"; fi
+          if [ -n "$REL_PUB" ]; then ldflags="$ldflags -X github.com/cendoryx/cendoryx/server/internal/release.EmbeddedReleaseKeys=${REL_PUB}"; fi
+          cd server
+          for arch in amd64 arm64; do
+            pkg="cendoryx-${ver}-linux-${arch}-online"
+            mkdir -p "/tmp/${pkg}"
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -buildvcs=false -trimpath -ldflags "${ldflags}" -o "/tmp/${pkg}/cendoryx" ./cmd/cendoryx
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -buildvcs=false -trimpath -ldflags "${ldflags}" -o "/tmp/${pkg}/cendoryx-admin" ./cmd/admin
+            cp -r migrations "/tmp/${pkg}/migrations"
+            cp dev/app-role.sql ../deploy/linux/install.sh ../deploy/migrate.sh "/tmp/${pkg}/"
+            tar -C /tmp -czf "../dist-artifacts/cendoryx/${pkg}.tar.gz" "${pkg}"
+
+            lspkg="cendoryx-license-server-${ver}-linux-${arch}-online"
+            mkdir -p "/tmp/${lspkg}"
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -buildvcs=false -trimpath -ldflags "${ldflags}" -o "/tmp/${lspkg}/cendoryx-license-server" ./cmd/central
+            cp -r migrations-central "/tmp/${lspkg}/migrations-central"
+            cp ../deploy/license-server-role.sql ../deploy/linux/install-license-server.sh "/tmp/${lspkg}/"
+            tar -C /tmp -czf "../dist-artifacts/license-server/${lspkg}.tar.gz" "${lspkg}"
+          done
+      - name: Build Android release APK (signed if keystore secret configured)
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PROPS: ${{ secrets.ANDROID_KEYSTORE_PROPERTIES }}
+        working-directory: agent-android
+        run: |
+          set -euo pipefail
+          if [ -n "$KS_B64" ] && [ -n "$KS_PROPS" ]; then
+            mkdir -p ../keys
+            printf '%s' "$KS_B64" | base64 -d > ../keys/cendoryx-release.jks
+            printf '%s\n' "$KS_PROPS" > ../keys/keystore.properties
+          fi
+          ./gradlew :app:assembleRelease -PcdxVersionCode="${{ inputs.android_version_code }}" -PcdxVersionName="${{ inputs.version }}" --no-daemon
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk "../dist-artifacts/cendoryx/cendoryx-agent-${{ inputs.version }}.apk"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-and-android-artifacts
+          path: dist-artifacts/
+
+  build-windows:
+    name: build Windows MSIs (cendoryx + license-server)
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - name: Build Windows MSIs
+        shell: pwsh
+        env:
+          CENDORYX_EMBEDDED_RELEASE_KEYS: ${{ secrets.CENDORYX_EMBEDDED_RELEASE_KEYS }}
+          CENDORYX_EMBEDDED_LICENSE_KEYS: ${{ secrets.CENDORYX_EMBEDDED_LICENSE_KEYS }}
+          PG_WIN_ZIP_URL: ${{ vars.PG16_WIN_ZIP_URL }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location web; try { pnpm install --frozen-lockfile; $env:VITE_API_BASE = '.'; pnpm build } finally { Pop-Location }
+          Copy-Item -Recurse -Force web/dist/* server/internal/webui/site/
+          if ([string]::IsNullOrWhiteSpace($env:PG_WIN_ZIP_URL)) { Write-Output "PG16_WIN_ZIP_URL var not configured; skipping MSI build"; exit 0 }
+          Invoke-WebRequest -Uri $env:PG_WIN_ZIP_URL -OutFile pg16-win.zip
+          pwsh -File deploy/build-windows-release.ps1 -Version "${{ inputs.version }}" -PgZip pg16-win.zip
+          pwsh -File deploy/build-license-server-windows.ps1 -Version "${{ inputs.version }}" -PgZip pg16-win.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-msis
+          path: release/*.msi
+          if-no-files-found: warn
+
+  sign-verify-publish:
+    name: sign manifest, verify artifacts, upload to License Server
+    needs: [expand-contract, build-linux-and-android, build-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache-dependency-path: server/go.sum
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-and-android-artifacts
+          path: bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-msis
+          path: bundle/windows
+      - name: Sign, verify, and optionally upload releases
+        env:
+          REL_PRIV_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+          REL_PUB_KEY: ${{ secrets.CENDORYX_EMBEDDED_RELEASE_KEYS }}
+          LS_URL: ${{ secrets.LICENSE_SERVER_URL }}
+          LS_TOKEN: ${{ secrets.RELEASE_UPLOAD_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p bundle/cendoryx bundle/license-server
+          if compgen -G "bundle/windows/cendoryx-server-*.msi" >/dev/null; then cp bundle/windows/cendoryx-server-*.msi bundle/cendoryx/; fi
+          if compgen -G "bundle/windows/cendoryx-license-server-*.msi" >/dev/null; then cp bundle/windows/cendoryx-license-server-*.msi bundle/license-server/; fi
+          if [ -z "$REL_PRIV_KEY" ] || [ -z "$REL_PUB_KEY" ]; then
+            echo "RELEASE_SIGNING_PRIVATE_KEY / CENDORYX_EMBEDDED_RELEASE_KEYS secrets not configured; skipping signing"
+            exit 0
+          fi
+          printf '%s\n' "$REL_PRIV_KEY" > /tmp/rel.key
+          chmod 600 /tmp/rel.key
+          cd server
+          go run ./cmd/release sign -product cendoryx -version "${{ inputs.version }}" -channel "${{ inputs.channel }}" \
+            -min-from "${{ inputs.min_from_version }}" -notes "${{ inputs.notes }}" \
+            -dir ../bundle/cendoryx -key /tmp/rel.key -out ../bundle/cendoryx.manifest.json
+          go run ./cmd/release verify -manifest ../bundle/cendoryx.manifest.json -dir ../bundle/cendoryx -pub "$REL_PUB_KEY"
+          go run ./cmd/release sign -product cendoryx-license-server -version "${{ inputs.version }}" -channel "${{ inputs.channel }}" \
+            -min-from "${{ inputs.min_from_version }}" -notes "${{ inputs.notes }}" \
+            -dir ../bundle/license-server -key /tmp/rel.key -out ../bundle/license-server.manifest.json
+          go run ./cmd/release verify -manifest ../bundle/license-server.manifest.json -dir ../bundle/license-server -pub "$REL_PUB_KEY"
+          if [ -n "$LS_URL" ] && [ -n "$LS_TOKEN" ]; then
+            go run ./cmd/release upload -url "$LS_URL" -token "$LS_TOKEN" -manifest ../bundle/cendoryx.manifest.json -dir ../bundle/cendoryx
+            go run ./cmd/release upload -url "$LS_URL" -token "$LS_TOKEN" -manifest ../bundle/license-server.manifest.json -dir ../bundle/license-server
+          fi
+          rm -f /tmp/rel.key

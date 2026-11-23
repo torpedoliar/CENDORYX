@@ -93,6 +93,8 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     await page.locator('#wiz-verify-btn').click();
     await page.locator('#wiz-steps').waitFor({ state: 'visible', timeout: 10000 });
 
+    await page.locator('#wiz-enable-2fa').check();
+    await page.locator('#wiz-totp-box').waitFor({ state: 'visible', timeout: 10000 });
     const rawTotpTextA = await page.locator('#wiz-totp-secret').innerText();
     const secretA = rawTotpTextA.split(' ')[0].trim();
 
@@ -163,6 +165,8 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     await pageB.locator('#wiz-verify-btn').click();
     await pageB.locator('#wiz-steps').waitFor({ state: 'visible', timeout: 10000 });
 
+    await pageB.locator('#wiz-enable-2fa').check();
+    await pageB.locator('#wiz-totp-box').waitFor({ state: 'visible', timeout: 10000 });
     const rawTotpTextB = await pageB.locator('#wiz-totp-secret').innerText();
     const secretB = rawTotpTextB.split(' ')[0].trim();
 

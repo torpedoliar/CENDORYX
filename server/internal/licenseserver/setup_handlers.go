@@ -283,14 +283,17 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 			return
 		}
 		now := opts.now()
-		if strings.TrimSpace(req.TOTPSecret) == "" || auth.VerifyTOTP(req.TOTPSecret, req.TOTPCode, now) != nil {
-			writeError(w, http.StatusBadRequest, "invalid_request", "valid 2FA TOTP secret and 6-digit code are required")
-			return
-		}
-		sealedTOTP, err := opts.Box.Seal([]byte(strings.TrimSpace(req.TOTPSecret)), operatorTOTPLabel(email))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "error", "failed to seal 2FA secret")
-			return
+		var sealedTOTP string
+		if strings.TrimSpace(req.TOTPSecret) != "" || strings.TrimSpace(req.TOTPCode) != "" {
+			if strings.TrimSpace(req.TOTPSecret) == "" || auth.VerifyTOTP(req.TOTPSecret, req.TOTPCode, now) != nil {
+				writeError(w, http.StatusBadRequest, "invalid_request", "valid 2FA TOTP secret and 6-digit code are required when enabling 2FA")
+				return
+			}
+			sealedTOTP, err = opts.Box.Seal([]byte(strings.TrimSpace(req.TOTPSecret)), operatorTOTPLabel(email))
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "error", "failed to seal 2FA secret")
+				return
+			}
 		}
 
 		initialSettings, _, err := validateAndPrepareSettingsPatch(SettingsPatch{

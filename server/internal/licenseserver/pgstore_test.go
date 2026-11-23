@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/license"
+	"github.com/cendoryx/cendoryx/server/internal/release"
 )
 
 func TestPGStoreEndToEnd(t *testing.T) {
@@ -153,5 +155,77 @@ func TestPGStoreEndToEnd(t *testing.T) {
 	audit, err := st.ListAudit(ctx, 20)
 	if err != nil || len(audit) == 0 {
 		t.Fatalf("ListAudit = %d, %v", len(audit), err)
+	}
+
+	// Optional 2FA operator + release tokens + release storage + monotonic versionCode in PGStore.
+	no2faEmail := fmt.Sprintf("pg-no2fa-%d@vendor.example", suffix)
+	opNo2FA, err := st.CreateOperator(ctx, OperatorCreate{
+		Email:        no2faEmail,
+		DisplayName:  "No 2FA Op",
+		Role:         RoleOperator,
+		PasswordHash: passHash,
+	}, now)
+	if err != nil || opNo2FA.TOTPEnabled {
+		t.Fatalf("CreateOperator optional 2FA = %+v, err=%v", opNo2FA, err)
+	}
+
+	tokHashBytes := sha256.Sum256([]byte(fmt.Sprintf("cdxrel_pg_%d", suffix)))
+	rtok, err := st.CreateReleaseToken(ctx, "pg-ci", "cdxrel_pg", tokHashBytes[:], op.ID, now)
+	if err != nil {
+		t.Fatalf("CreateReleaseToken: %v", err)
+	}
+	if gotTok, err := st.AuthenticateReleaseToken(ctx, tokHashBytes[:], now); err != nil || gotTok.ID != rtok.ID {
+		t.Fatalf("AuthenticateReleaseToken: %+v, %v", gotTok, err)
+	}
+	if _, err := st.RevokeReleaseToken(ctx, rtok.ID, op.ID, op.Email, now); err != nil {
+		t.Fatalf("RevokeReleaseToken: %v", err)
+	}
+	if _, err := st.AuthenticateReleaseToken(ctx, tokHashBytes[:], now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("revoked token auth = %v, want ErrNotFound", err)
+	}
+
+	maxCode, err := st.MaxCendoryxAndroidVersionCode(ctx)
+	if err != nil {
+		t.Fatalf("MaxCendoryxAndroidVersionCode: %v", err)
+	}
+	rel1, err := st.CreateRelease(ctx, ReleaseRecord{
+		Product:            release.ProductCendoryx,
+		Version:            fmt.Sprintf("0.2.%d", suffix%10000),
+		Channel:            release.ChannelPilot,
+		ReleasedAt:         now,
+		SignerKeyID:        "r1",
+		Verified:           true,
+		AndroidPackage:     "id.cendoryx.agent",
+		AndroidVersionCode: maxCode + 1,
+		AndroidVersionName: "0.2.0",
+		AndroidSigChecksum: "pgtestsum",
+		Manifest:           []byte(`{"version":"0.2.0"}`),
+		Artifacts:          []release.ArtifactSpec{{OS: "android", Arch: "universal", Kind: "apk", Filename: "agent.apk", SizeBytes: 123, SHA256: strings.Repeat("a", 64)}},
+		StorageRelDir:      "cendoryx/0.2.0",
+		UploadedBy:         op.Email,
+	}, "operator", op.ID, op.Email, now)
+	if err != nil {
+		t.Fatalf("CreateRelease: %v", err)
+	}
+	if _, err := st.CreateRelease(ctx, ReleaseRecord{
+		Product:            release.ProductCendoryx,
+		Version:            fmt.Sprintf("0.2.%d-bad", suffix%10000),
+		Channel:            release.ChannelPilot,
+		ReleasedAt:         now,
+		SignerKeyID:        "r1",
+		Verified:           true,
+		AndroidPackage:     "id.cendoryx.agent",
+		AndroidVersionCode: maxCode + 1,
+		AndroidVersionName: "0.2.1-bad",
+		AndroidSigChecksum: "pgtestsum",
+		Manifest:           []byte(`{"version":"0.2.1-bad"}`),
+		Artifacts:          []release.ArtifactSpec{{OS: "android", Arch: "universal", Kind: "apk", Filename: "agent.apk", SizeBytes: 123, SHA256: strings.Repeat("a", 64)}},
+		StorageRelDir:      "cendoryx/0.2.1-bad",
+		UploadedBy:         op.Email,
+	}, "operator", op.ID, op.Email, now); !errors.Is(err, ErrVersionCodeRegression) {
+		t.Fatalf("regress CreateRelease = %v, want ErrVersionCodeRegression", err)
+	}
+	if gotRel, err := st.GetRelease(ctx, rel1.ID); err != nil || gotRel.ID != rel1.ID || len(gotRel.Artifacts) != 1 {
+		t.Fatalf("GetRelease = %+v, %v", gotRel, err)
 	}
 }

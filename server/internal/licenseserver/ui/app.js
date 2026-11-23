@@ -5,13 +5,16 @@
     installations: [],
     codes: [],
     keys: [],
+    releases: [],
+    releaseTokens: [],
     recoveryPackStale: false,
     operators: [],
     settings: null,
     backups: [],
     audit: [],
     setupCode: '',
-    setupTotpSecret: ''
+    setupTotpSecret: '',
+    pending2FASecret: ''
   };
 
   const $ = (id) => document.getElementById(id);
@@ -44,7 +47,9 @@
       credentials: 'include',
       headers: { Accept: 'application/json' }
     };
-    if (body !== undefined) {
+    if (body instanceof FormData) {
+      opts.body = body;
+    } else if (body !== undefined) {
       opts.headers['Content-Type'] = 'application/json';
       opts.body = JSON.stringify(body);
     }
@@ -301,7 +306,51 @@
       const tdSt = document.createElement('td');
       tdSt.appendChild(pill(op.active ? 'Aktif' : 'Nonaktif', op.active ? 'ok' : 'bad'));
       tr.appendChild(tdSt);
+
+      const td2fa = document.createElement('td');
+      td2fa.appendChild(pill(op.totp_enabled ? 'Aktif' : 'Belum aktif', op.totp_enabled ? 'ok' : 'warn'));
+      tr.appendChild(td2fa);
+
       const tdAct = document.createElement('td');
+      tdAct.className = 'row-actions';
+      if (!op.totp_enabled) {
+        const b2 = document.createElement('button');
+        b2.type = 'button';
+        b2.className = 'btn small primary';
+        b2.textContent = 'Aktifkan 2FA';
+        b2.onclick = async () => {
+          clearAlert();
+          try {
+            const res = await api('POST', '/v1/operators/' + op.id + '/2fa/setup', {});
+            state.pending2FASecret = res.data.totp_secret;
+            $('op-2fa-id').value = op.id;
+            $('op-2fa-email').textContent = op.email;
+            $('op-2fa-secret').textContent = res.data.totp_secret + ' (' + res.data.otpauth_uri + ')';
+            $('op-2fa-code').value = '';
+            $('op-2fa-panel').classList.remove('hidden');
+          } catch (e) {
+            showAlert(e.message, true);
+          }
+        };
+        tdAct.appendChild(b2);
+      } else {
+        const b2 = document.createElement('button');
+        b2.type = 'button';
+        b2.className = 'btn small danger';
+        b2.textContent = 'Nonaktifkan 2FA';
+        b2.onclick = async () => {
+          clearAlert();
+          try {
+            await api('POST', '/v1/operators/' + op.id + '/2fa/disable', {});
+            showAlert('2FA dinonaktifkan untuk ' + op.email, false);
+            await loadAll();
+          } catch (e) {
+            showAlert(e.message, true);
+          }
+        };
+        tdAct.appendChild(b2);
+      }
+
       if (op.id !== state.operator.id) {
         const b = document.createElement('button');
         b.type = 'button';
@@ -319,6 +368,116 @@
       }
       tr.appendChild(tdAct);
       tbody.appendChild(tr);
+    }
+  }
+
+  function renderReleases() {
+    const tbody = $('releases-table').querySelector('tbody');
+    clearEl(tbody);
+    const filter = $('releases-product-filter').value;
+    for (const r of state.releases) {
+      if (filter && r.product !== filter) continue;
+      const tr = document.createElement('tr');
+      const tdProd = document.createElement('td');
+      const strong = document.createElement('strong');
+      strong.textContent = r.product + ' v' + r.version;
+      tdProd.appendChild(strong);
+      if (r.release_notes) {
+        const notes = document.createElement('div');
+        notes.className = 'muted';
+        notes.textContent = r.release_notes;
+        tdProd.appendChild(notes);
+      }
+      tr.appendChild(tdProd);
+
+      const tdChan = document.createElement('td');
+      tdChan.appendChild(pill(r.channel, r.channel === 'stable' ? 'ok' : 'warn'));
+      if (r.min_from_version) {
+        const mf = document.createElement('div');
+        mf.className = 'muted';
+        mf.textContent = 'min_from: ' + r.min_from_version;
+        tdChan.appendChild(mf);
+      }
+      tr.appendChild(tdChan);
+
+      const tdVer = document.createElement('td');
+      tdVer.appendChild(pill(r.verified ? ('Terverifikasi Ed25519 (' + r.signer_key_id + ')') : 'Tidak terverifikasi', r.verified ? 'ok' : 'bad'));
+      tr.appendChild(tdVer);
+
+      const tdAnd = document.createElement('td');
+      if (r.android_version_code > 0) {
+        tdAnd.textContent = `code ${r.android_version_code} (${r.android_version_name || r.version})`;
+        if (r.android_sig_checksum) {
+          const sumEl = document.createElement('div');
+          sumEl.className = 'muted';
+          sumEl.textContent = 'sig: ' + r.android_sig_checksum.slice(0, 18) + '…';
+          tdAnd.appendChild(sumEl);
+        }
+      } else {
+        tdAnd.textContent = '—';
+      }
+      tr.appendChild(tdAnd);
+
+      const tdArt = document.createElement('td');
+      for (const a of (r.artifacts || [])) {
+        const row = document.createElement('div');
+        const link = document.createElement('a');
+        link.href = '/v1/releases/' + encodeURIComponent(r.id) + '/artifacts/' + encodeURIComponent(a.filename);
+        link.textContent = `${a.filename} (${Math.max(1, Math.round(a.size_bytes / 1024))} KiB)`;
+        row.appendChild(link);
+        const h = document.createElement('div');
+        h.className = 'muted';
+        h.textContent = 'sha256: ' + a.sha256.slice(0, 16) + '…';
+        row.appendChild(h);
+        tdArt.appendChild(row);
+      }
+      tr.appendChild(tdArt);
+
+      tr.appendChild(cell(fmtDate(r.released_at) + (r.uploaded_by ? ' · ' + r.uploaded_by : '')));
+
+      const tdMan = document.createElement('td');
+      const mLink = document.createElement('a');
+      mLink.href = '/v1/releases/' + encodeURIComponent(r.id) + '/manifest';
+      mLink.className = 'btn small';
+      mLink.textContent = 'Manifest';
+      tdMan.appendChild(mLink);
+      tr.appendChild(tdMan);
+
+      tbody.appendChild(tr);
+    }
+
+    if (state.operator && state.operator.role === 'owner') {
+      const tokBody = $('release-tokens-table').querySelector('tbody');
+      clearEl(tokBody);
+      for (const tok of state.releaseTokens) {
+        const tr = document.createElement('tr');
+        tr.appendChild(cell(tok.token_prefix + '…'));
+        tr.appendChild(cell(tok.label));
+        tr.appendChild(cell(fmtDate(tok.last_used_at)));
+        const tdSt = document.createElement('td');
+        tdSt.appendChild(pill(tok.revoked_at ? 'Dicabut' : 'Aktif', tok.revoked_at ? 'bad' : 'ok'));
+        tr.appendChild(tdSt);
+        const tdAct = document.createElement('td');
+        if (!tok.revoked_at) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'btn small danger';
+          b.textContent = 'Cabut';
+          b.onclick = async () => {
+            try {
+              await api('POST', '/v1/release-tokens/' + tok.id + '/revoke', {});
+              await loadAll();
+            } catch (e) {
+              showAlert(e.message, true);
+            }
+          };
+          tdAct.appendChild(b);
+        } else {
+          tdAct.textContent = '—';
+        }
+        tr.appendChild(tdAct);
+        tokBody.appendChild(tr);
+      }
     }
   }
 
@@ -379,28 +538,32 @@
   }
 
   async function loadAll() {
-    const [cust, inst, codes, keys, aud] = await Promise.all([
+    const [cust, inst, codes, keys, rels, aud] = await Promise.all([
       api('GET', '/v1/customers'),
       api('GET', '/v1/installations'),
       api('GET', '/v1/activation-codes'),
       api('GET', '/v1/authority-keys'),
+      api('GET', '/v1/releases'),
       api('GET', '/v1/audit')
     ]);
     state.customers = cust.data.customers || [];
     state.installations = inst.data.installations || [];
     state.codes = codes.data.activation_codes || [];
     state.keys = keys.data.keys || [];
+    state.releases = rels.data.releases || [];
     state.recoveryPackStale = Boolean(keys.data.recovery_pack_stale);
     state.audit = aud.data.entries || [];
     if (state.operator && state.operator.role === 'owner') {
-      const [ops, sets, bks] = await Promise.all([
+      const [ops, sets, bks, rtoks] = await Promise.all([
         api('GET', '/v1/operators'),
         api('GET', '/v1/settings'),
-        api('GET', '/v1/backups')
+        api('GET', '/v1/backups'),
+        api('GET', '/v1/release-tokens')
       ]);
       state.operators = ops.data.operators || [];
       state.settings = sets.data;
       state.backups = bks.data.runs || [];
+      state.releaseTokens = rtoks.data.tokens || [];
       renderOperators();
       renderSettingsAndBackups();
     }
@@ -408,6 +571,7 @@
     renderInstallations();
     renderCodes();
     renderKeys();
+    renderReleases();
     renderAudit();
   }
 
@@ -451,15 +615,32 @@
     try {
       await api('POST', '/v1/setup/verify', { code });
       state.setupCode = code;
-      const totpRes = await api('POST', '/v1/setup/totp', { email: $('wiz-email').value || '' });
-      state.setupTotpSecret = totpRes.data.totp_secret;
-      $('wiz-totp-secret').textContent = totpRes.data.totp_secret + ' (' + totpRes.data.otpauth_uri + ')';
+      state.setupTotpSecret = '';
       $('wiz-verify-form').classList.add('hidden');
       $('wiz-steps').classList.remove('hidden');
       if (!$('wiz-public-url').value) {
         $('wiz-public-url').value = window.location.origin;
       }
       showWizMsg('Kode setup valid. Lanjutkan konfigurasi awal di bawah ini.', false);
+    } catch (e) {
+      showWizMsg(e.message, true);
+    }
+  });
+
+  $('wiz-enable-2fa').addEventListener('change', async (ev) => {
+    const enabled = ev.target.checked;
+    $('wiz-totp-box').classList.toggle('hidden', !enabled);
+    $('wiz-totp-code').required = enabled;
+    if (!enabled) {
+      state.setupTotpSecret = '';
+      $('wiz-totp-secret').textContent = '';
+      $('wiz-totp-code').value = '';
+      return;
+    }
+    try {
+      const totpRes = await api('POST', '/v1/setup/totp', { email: $('wiz-email').value || '' });
+      state.setupTotpSecret = totpRes.data.totp_secret;
+      $('wiz-totp-secret').textContent = totpRes.data.totp_secret + ' (' + totpRes.data.otpauth_uri + ')';
     } catch (e) {
       showWizMsg(e.message, true);
     }
@@ -506,13 +687,11 @@
     ev.preventDefault();
     showWizMsg('', false);
     try {
-      await api('POST', '/v1/setup/complete', {
+      const payload = {
         code: state.setupCode,
         email: $('wiz-email').value,
         display_name: $('wiz-name').value,
         password: $('wiz-password').value,
-        totp_secret: state.setupTotpSecret,
-        totp_code: $('wiz-totp-code').value,
         public_url: $('wiz-public-url').value,
         trusted_proxies: $('wiz-trusted-proxies').value,
         smtp_addr: $('wiz-smtp-addr').value,
@@ -522,7 +701,12 @@
         backup_time: $('wiz-backup-time').value,
         backup_dir: $('wiz-backup-dir').value,
         backup_retention_count: Number($('wiz-backup-retention').value || 7)
-      });
+      };
+      if ($('wiz-enable-2fa').checked) {
+        payload.totp_secret = state.setupTotpSecret;
+        payload.totp_code = $('wiz-totp-code').value;
+      }
+      await api('POST', '/v1/setup/complete', payload);
       $('login-email').value = $('wiz-email').value;
       showLoginView();
     } catch (e) {
@@ -659,17 +843,81 @@
         email: $('op-email').value,
         display_name: $('op-name').value,
         role: $('op-role').value,
-        password: $('op-password').value
+        password: $('op-password').value,
+        enable_2fa: $('op-enable-2fa').checked
       });
       $('operator-form').reset();
-      $('new-operator-totp').textContent = res.data.totp_secret + ' (' + res.data.otpauth_uri + ')';
-      $('operator-totp-box').classList.remove('hidden');
+      if (res.data.totp_secret) {
+        $('new-operator-totp').textContent = res.data.totp_secret + ' (' + res.data.otpauth_uri + ')';
+        $('operator-totp-box').classList.remove('hidden');
+      } else {
+        $('operator-totp-box').classList.add('hidden');
+      }
       showAlert('Operator dibuat.', false);
       await loadAll();
     } catch (e) {
       showAlert(e.message, true);
     }
   });
+
+  $('op-2fa-enable-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    clearAlert();
+    try {
+      await api('POST', '/v1/operators/' + $('op-2fa-id').value + '/2fa/enable', {
+        totp_secret: state.pending2FASecret,
+        totp_code: $('op-2fa-code').value
+      });
+      $('op-2fa-panel').classList.add('hidden');
+      state.pending2FASecret = '';
+      showAlert('2FA berhasil diaktifkan.', false);
+      await loadAll();
+    } catch (e) {
+      showAlert(e.message, true);
+    }
+  });
+
+  $('op-2fa-cancel-btn').addEventListener('click', () => {
+    $('op-2fa-panel').classList.add('hidden');
+    state.pending2FASecret = '';
+  });
+
+  $('release-upload-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    clearAlert();
+    const manifestFile = $('rel-manifest-file').files[0];
+    const artFiles = $('rel-artifact-files').files;
+    if (!manifestFile || !artFiles.length) return;
+    const fd = new FormData();
+    fd.append('manifest', manifestFile);
+    for (const f of artFiles) fd.append('artifact', f, f.name);
+    try {
+      const res = await api('POST', '/v1/releases', fd);
+      $('release-upload-form').reset();
+      showAlert('Rilis terverifikasi & tersimpan: ' + res.data.release.product + ' v' + res.data.release.version, false);
+      await loadAll();
+    } catch (e) {
+      showAlert(e.message, true);
+    }
+  });
+
+  $('release-token-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    clearAlert();
+    try {
+      const res = await api('POST', '/v1/release-tokens', { label: $('rel-tok-label').value });
+      $('release-token-form').reset();
+      $('generated-release-token').textContent = res.data.raw_token;
+      $('rel-tok-result').classList.remove('hidden');
+      showAlert('Token unggah rilis dibuat.', false);
+      await loadAll();
+    } catch (e) {
+      showAlert(e.message, true);
+    }
+  });
+
+  $('releases-product-filter').addEventListener('change', renderReleases);
+  $('refresh-releases').addEventListener('click', loadAll);
 
   $('rotate-key-btn').addEventListener('click', async () => {
     clearAlert();

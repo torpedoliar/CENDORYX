@@ -14,6 +14,7 @@ import (
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/license"
+	"github.com/cendoryx/cendoryx/server/internal/release"
 )
 
 const (
@@ -30,13 +31,14 @@ const (
 )
 
 var (
-	ErrNotFound         = errors.New("not found")
-	ErrDuplicate        = errors.New("already exists")
-	ErrCodeUsed         = errors.New("activation code already used")
-	ErrCodeExpired      = errors.New("activation code expired")
-	ErrCodeRevoked      = errors.New("activation code revoked")
-	ErrAlreadyRevoked   = errors.New("already revoked")
-	ErrInvalidSignature = errors.New("invalid signature")
+	ErrNotFound              = errors.New("not found")
+	ErrDuplicate             = errors.New("already exists")
+	ErrCodeUsed              = errors.New("activation code already used")
+	ErrCodeExpired           = errors.New("activation code expired")
+	ErrCodeRevoked           = errors.New("activation code revoked")
+	ErrAlreadyRevoked        = errors.New("already revoked")
+	ErrInvalidSignature      = errors.New("invalid signature")
+	ErrVersionCodeRegression = errors.New("android version_code must strictly increase")
 )
 
 func ValidRole(role string) bool {
@@ -65,9 +67,42 @@ type Operator struct {
 	Role             string    `json:"role"`
 	PasswordHash     string    `json:"-"`
 	TOTPSecretSealed string    `json:"-"`
+	TOTPEnabled      bool      `json:"totp_enabled"`
 	Active           bool      `json:"active"`
 	CreatedAt        time.Time `json:"created_at"`
 	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+type ReleaseToken struct {
+	ID          string     `json:"id"`
+	Label       string     `json:"label"`
+	TokenPrefix string     `json:"token_prefix"`
+	TokenHash   []byte     `json:"-"`
+	CreatedBy   string     `json:"created_by,omitempty"`
+	RevokedAt   *time.Time `json:"revoked_at,omitempty"`
+	LastUsedAt  *time.Time `json:"last_used_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+type ReleaseRecord struct {
+	ID                 string                 `json:"id"`
+	Product            string                 `json:"product"`
+	Version            string                 `json:"version"`
+	Channel            string                 `json:"channel"`
+	MinFromVersion     string                 `json:"min_from_version,omitempty"`
+	ReleaseNotes       string                 `json:"release_notes,omitempty"`
+	ReleasedAt         time.Time              `json:"released_at"`
+	SignerKeyID        string                 `json:"signer_key_id"`
+	Verified           bool                   `json:"verified"`
+	AndroidPackage     string                 `json:"android_package,omitempty"`
+	AndroidVersionCode int64                  `json:"android_version_code,omitempty"`
+	AndroidVersionName string                 `json:"android_version_name,omitempty"`
+	AndroidSigChecksum string                 `json:"android_sig_checksum,omitempty"`
+	Manifest           json.RawMessage        `json:"manifest"`
+	Artifacts          []release.ArtifactSpec `json:"artifacts"`
+	StorageRelDir      string                 `json:"storage_rel_dir"`
+	UploadedBy         string                 `json:"uploaded_by,omitempty"`
+	CreatedAt          time.Time              `json:"created_at"`
 }
 
 type OperatorCreate struct {

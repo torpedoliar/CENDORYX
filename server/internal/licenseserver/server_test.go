@@ -296,9 +296,9 @@ func TestOperatorRBACAndCSRF(t *testing.T) {
 		t.Fatalf("operator rotate key = %d, want 403", rec.Code)
 	}
 
-	// Owner: can create operator (returns TOTP secret once) and rotate key.
-	opRec := h.do(http.MethodPost, "/v1/operators", map[string]string{
-		"email": "newop@vendor.example", "display_name": "New Op", "role": RoleOperator, "password": "strong-password-123",
+	// Owner: can create operator (returns TOTP secret when enable_2fa=true) and rotate key.
+	opRec := h.do(http.MethodPost, "/v1/operators", map[string]any{
+		"email": "newop@vendor.example", "display_name": "New Op", "role": RoleOperator, "password": "strong-password-123", "enable_2fa": true,
 	}, owner)
 	if opRec.Code != http.StatusCreated || !strings.Contains(opRec.Body.String(), "totp_secret") {
 		t.Fatalf("owner create operator = %d %s", opRec.Code, opRec.Body.String())

@@ -31,6 +31,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/buildinfo"
 	"github.com/cendoryx/cendoryx/server/internal/licenseserver"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
+	"github.com/cendoryx/cendoryx/server/internal/release"
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 )
 
@@ -134,10 +135,16 @@ func serveContext(ctx context.Context, configPath string) error {
 		slog.Info("first-run setup required", "code", code, "data_dir", cfg.DataDir)
 	}
 
+	relKeys, err := release.ResolveKeyRing(cfg.ReleasePublicKeys)
+	if err != nil {
+		return fmt.Errorf("invalid release public keys: %w", err)
+	}
+
 	opts := licenseserver.Options{
 		Store:          st,
 		Authority:      authMgr,
 		Box:            box,
+		ReleaseKeys:    relKeys,
 		DataDir:        cfg.DataDir,
 		BootstrapPath:  loadedPath,
 		DatabaseURL:    cfg.BackupDatabaseURL,

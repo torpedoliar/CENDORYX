@@ -56,4 +56,4 @@ server/dev/tls/
 server/internal/webui/site/*
 !server/internal/webui/site/README.txt
 # Release output.
-release/
+/release/

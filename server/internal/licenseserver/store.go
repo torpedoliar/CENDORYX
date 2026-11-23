@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/release"
 )
 
 // Store defines the persistence contract of the License Server.
@@ -73,6 +74,16 @@ type Store interface {
 
 	RecordAudit(ctx context.Context, entry AuditEntry) error
 	ListAudit(ctx context.Context, limit int) ([]AuditEntry, error)
+
+	CreateReleaseToken(ctx context.Context, label, prefix string, tokenHash []byte, createdBy string, now time.Time) (ReleaseToken, error)
+	ListReleaseTokens(ctx context.Context) ([]ReleaseToken, error)
+	RevokeReleaseToken(ctx context.Context, id, actorID, actorLabel string, now time.Time) (ReleaseToken, error)
+	AuthenticateReleaseToken(ctx context.Context, tokenHash []byte, now time.Time) (ReleaseToken, error)
+
+	MaxCendoryxAndroidVersionCode(ctx context.Context) (int64, error)
+	CreateRelease(ctx context.Context, rec ReleaseRecord, actorType, actorID, actorLabel string, now time.Time) (ReleaseRecord, error)
+	ListReleases(ctx context.Context, product string) ([]ReleaseRecord, error)
+	GetRelease(ctx context.Context, id string) (ReleaseRecord, error)
 }
 
 type PGStore struct {
@@ -131,6 +142,7 @@ func (s *PGStore) GetOperatorByEmail(ctx context.Context, email string) (Operato
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Operator{}, ErrNotFound
 	}
+	op.TOTPEnabled = op.TOTPSecretSealed != ""
 	return op, err
 }
 
@@ -142,6 +154,7 @@ func (s *PGStore) GetOperator(ctx context.Context, id string) (Operator, error) 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Operator{}, ErrNotFound
 	}
+	op.TOTPEnabled = op.TOTPSecretSealed != ""
 	return op, mapPGErr(err)
 }
 
@@ -158,6 +171,7 @@ func (s *PGStore) ListOperators(ctx context.Context) ([]Operator, error) {
 		if err := rows.Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.Active, &op.CreatedAt, &op.UpdatedAt); err != nil {
 			return nil, err
 		}
+		op.TOTPEnabled = op.TOTPSecretSealed != ""
 		out = append(out, op)
 	}
 	return out, rows.Err()
@@ -172,6 +186,7 @@ func (s *PGStore) CreateOperator(ctx context.Context, in OperatorCreate, now tim
 		RETURNING id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at`,
 		id, email, strings.TrimSpace(in.DisplayName), in.Role, in.PasswordHash, in.TOTPSecretSealed, now).
 		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.Active, &op.CreatedAt, &op.UpdatedAt)
+	op.TOTPEnabled = op.TOTPSecretSealed != ""
 	return op, mapPGErr(err)
 }
 
@@ -202,6 +217,7 @@ func (s *PGStore) UpdateOperator(ctx context.Context, id string, in OperatorUpda
 	if err != nil {
 		return Operator{}, mapPGErr(err)
 	}
+	op.TOTPEnabled = op.TOTPSecretSealed != ""
 	if !op.Active {
 		_ = s.RevokeOperatorSessions(ctx, op.ID)
 	}
@@ -226,6 +242,7 @@ func (s *PGStore) LookupSession(ctx context.Context, tokenHash []byte, now time.
 	if errors.Is(err, pgx.ErrNoRows) {
 		return OperatorSession{}, ErrNotFound
 	}
+	out.Operator.TOTPEnabled = out.Operator.TOTPSecretSealed != ""
 	return out, err
 }
 
@@ -1024,6 +1041,7 @@ func (s *PGStore) CompleteSetup(ctx context.Context, in OperatorCreate, initialS
 	if err := tx.Commit(ctx); err != nil {
 		return Operator{}, err
 	}
+	op.TOTPEnabled = op.TOTPSecretSealed != ""
 	return op, nil
 }
 
@@ -1116,4 +1134,178 @@ func mapPGErr(err error) error {
 		}
 	}
 	return err
+}
+
+func (s *PGStore) CreateReleaseToken(ctx context.Context, label, prefix string, tokenHash []byte, createdBy string, now time.Time) (ReleaseToken, error) {
+	id := newUUIDString()
+	var tok ReleaseToken
+	var cb *string
+	err := s.pool.QueryRow(ctx, `INSERT INTO license_release_token (id, label, token_prefix, token_hash, created_by, created_at)
+		VALUES ($1::uuid, $2, $3, $4, NULLIF($5, '')::uuid, $6)
+		RETURNING id::text, label, token_prefix, COALESCE(created_by::text, ''), revoked_at, last_used_at, created_at`,
+		id, strings.TrimSpace(label), prefix, tokenHash, createdBy, now).
+		Scan(&tok.ID, &tok.Label, &tok.TokenPrefix, &cb, &tok.RevokedAt, &tok.LastUsedAt, &tok.CreatedAt)
+	if cb != nil {
+		tok.CreatedBy = *cb
+	}
+	return tok, mapPGErr(err)
+}
+
+func (s *PGStore) ListReleaseTokens(ctx context.Context) ([]ReleaseToken, error) {
+	rows, err := s.pool.Query(ctx, `SELECT id::text, label, token_prefix, COALESCE(created_by::text, ''), revoked_at, last_used_at, created_at
+		FROM license_release_token ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ReleaseToken{}
+	for rows.Next() {
+		var tok ReleaseToken
+		if err := rows.Scan(&tok.ID, &tok.Label, &tok.TokenPrefix, &tok.CreatedBy, &tok.RevokedAt, &tok.LastUsedAt, &tok.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, tok)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) RevokeReleaseToken(ctx context.Context, id, actorID, actorLabel string, now time.Time) (ReleaseToken, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ReleaseToken{}, err
+	}
+	defer tx.Rollback(ctx)
+	var tok ReleaseToken
+	err = tx.QueryRow(ctx, `SELECT id::text, label, token_prefix, COALESCE(created_by::text, ''), revoked_at, last_used_at, created_at
+		FROM license_release_token WHERE id = $1::uuid FOR UPDATE`, id).
+		Scan(&tok.ID, &tok.Label, &tok.TokenPrefix, &tok.CreatedBy, &tok.RevokedAt, &tok.LastUsedAt, &tok.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ReleaseToken{}, ErrNotFound
+	}
+	if err != nil {
+		return ReleaseToken{}, mapPGErr(err)
+	}
+	if tok.RevokedAt != nil {
+		return ReleaseToken{}, ErrAlreadyRevoked
+	}
+	if err := tx.QueryRow(ctx, `UPDATE license_release_token SET revoked_at = $2 WHERE id = $1::uuid
+		RETURNING id::text, label, token_prefix, COALESCE(created_by::text, ''), revoked_at, last_used_at, created_at`, id, now).
+		Scan(&tok.ID, &tok.Label, &tok.TokenPrefix, &tok.CreatedBy, &tok.RevokedAt, &tok.LastUsedAt, &tok.CreatedAt); err != nil {
+		return ReleaseToken{}, err
+	}
+	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "release_token.revoke", "release_token", tok.ID, map[string]any{"label": tok.Label}); err != nil {
+		return ReleaseToken{}, err
+	}
+	return tok, tx.Commit(ctx)
+}
+
+func (s *PGStore) AuthenticateReleaseToken(ctx context.Context, tokenHash []byte, now time.Time) (ReleaseToken, error) {
+	var tok ReleaseToken
+	err := s.pool.QueryRow(ctx, `UPDATE license_release_token SET last_used_at = $2
+		WHERE token_hash = $1 AND revoked_at IS NULL
+		RETURNING id::text, label, token_prefix, COALESCE(created_by::text, ''), revoked_at, last_used_at, created_at`, tokenHash, now).
+		Scan(&tok.ID, &tok.Label, &tok.TokenPrefix, &tok.CreatedBy, &tok.RevokedAt, &tok.LastUsedAt, &tok.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ReleaseToken{}, ErrNotFound
+	}
+	return tok, err
+}
+
+func (s *PGStore) MaxCendoryxAndroidVersionCode(ctx context.Context) (int64, error) {
+	var maxCode int64
+	err := s.pool.QueryRow(ctx, `SELECT COALESCE(MAX(android_version_code), 0) FROM license_release WHERE product = 'cendoryx'`).Scan(&maxCode)
+	return maxCode, err
+}
+
+func (s *PGStore) CreateRelease(ctx context.Context, rec ReleaseRecord, actorType, actorID, actorLabel string, now time.Time) (ReleaseRecord, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ReleaseRecord{}, err
+	}
+	defer tx.Rollback(ctx)
+	if rec.Product == release.ProductCendoryx && rec.AndroidVersionCode > 0 {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(15015)`); err != nil {
+			return ReleaseRecord{}, err
+		}
+		var maxCode int64
+		if err := tx.QueryRow(ctx, `SELECT COALESCE(MAX(android_version_code), 0) FROM license_release WHERE product = 'cendoryx'`).Scan(&maxCode); err != nil {
+			return ReleaseRecord{}, err
+		}
+		if rec.AndroidVersionCode <= maxCode {
+			return ReleaseRecord{}, fmt.Errorf("%w: got %d, must be > %d", ErrVersionCodeRegression, rec.AndroidVersionCode, maxCode)
+		}
+	}
+	id := newUUIDString()
+	artsJSON, _ := json.Marshal(rec.Artifacts)
+	var out ReleaseRecord
+	var manifestBytes, artifactsBytes []byte
+	err = tx.QueryRow(ctx, `INSERT INTO license_release
+		(id, product, version, channel, min_from_version, release_notes, released_at, signer_key_id, verified,
+		 android_package, android_version_code, android_version_name, android_sig_checksum, manifest_json, artifacts_json, storage_rel_dir, uploaded_by, created_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15::jsonb, $16, $17, $18)
+		RETURNING id::text, product, version, channel, min_from_version, release_notes, released_at, signer_key_id, verified,
+		 android_package, android_version_code, android_version_name, android_sig_checksum, manifest_json, artifacts_json, storage_rel_dir, uploaded_by, created_at`,
+		id, rec.Product, rec.Version, rec.Channel, rec.MinFromVersion, rec.ReleaseNotes, rec.ReleasedAt, rec.SignerKeyID, rec.Verified,
+		rec.AndroidPackage, rec.AndroidVersionCode, rec.AndroidVersionName, rec.AndroidSigChecksum, string(rec.Manifest), string(artsJSON), rec.StorageRelDir, rec.UploadedBy, now).
+		Scan(&out.ID, &out.Product, &out.Version, &out.Channel, &out.MinFromVersion, &out.ReleaseNotes, &out.ReleasedAt, &out.SignerKeyID, &out.Verified,
+			&out.AndroidPackage, &out.AndroidVersionCode, &out.AndroidVersionName, &out.AndroidSigChecksum, &manifestBytes, &artifactsBytes, &out.StorageRelDir, &out.UploadedBy, &out.CreatedAt)
+	if err != nil {
+		return ReleaseRecord{}, mapPGErr(err)
+	}
+	out.Manifest = json.RawMessage(manifestBytes)
+	_ = json.Unmarshal(artifactsBytes, &out.Artifacts)
+	if err := insertAuditTx(ctx, tx, now, actorType, actorID, actorLabel, "release.upload", "release", out.ID,
+		map[string]any{"product": out.Product, "version": out.Version, "channel": out.Channel, "signer_key_id": out.SignerKeyID, "android_version_code": out.AndroidVersionCode}); err != nil {
+		return ReleaseRecord{}, err
+	}
+	return out, tx.Commit(ctx)
+}
+
+func (s *PGStore) ListReleases(ctx context.Context, product string) ([]ReleaseRecord, error) {
+	q := `SELECT id::text, product, version, channel, min_from_version, release_notes, released_at, signer_key_id, verified,
+		android_package, android_version_code, android_version_name, android_sig_checksum, manifest_json, artifacts_json, storage_rel_dir, uploaded_by, created_at
+		FROM license_release`
+	var args []any
+	if product != "" {
+		q += ` WHERE product = $1`
+		args = append(args, product)
+	}
+	q += ` ORDER BY released_at DESC, created_at DESC`
+	rows, err := s.pool.Query(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ReleaseRecord{}
+	for rows.Next() {
+		var r ReleaseRecord
+		var manifestBytes, artifactsBytes []byte
+		if err := rows.Scan(&r.ID, &r.Product, &r.Version, &r.Channel, &r.MinFromVersion, &r.ReleaseNotes, &r.ReleasedAt, &r.SignerKeyID, &r.Verified,
+			&r.AndroidPackage, &r.AndroidVersionCode, &r.AndroidVersionName, &r.AndroidSigChecksum, &manifestBytes, &artifactsBytes, &r.StorageRelDir, &r.UploadedBy, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		r.Manifest = json.RawMessage(manifestBytes)
+		_ = json.Unmarshal(artifactsBytes, &r.Artifacts)
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) GetRelease(ctx context.Context, id string) (ReleaseRecord, error) {
+	var r ReleaseRecord
+	var manifestBytes, artifactsBytes []byte
+	err := s.pool.QueryRow(ctx, `SELECT id::text, product, version, channel, min_from_version, release_notes, released_at, signer_key_id, verified,
+		android_package, android_version_code, android_version_name, android_sig_checksum, manifest_json, artifacts_json, storage_rel_dir, uploaded_by, created_at
+		FROM license_release WHERE id = $1::uuid`, id).
+		Scan(&r.ID, &r.Product, &r.Version, &r.Channel, &r.MinFromVersion, &r.ReleaseNotes, &r.ReleasedAt, &r.SignerKeyID, &r.Verified,
+			&r.AndroidPackage, &r.AndroidVersionCode, &r.AndroidVersionName, &r.AndroidSigChecksum, &manifestBytes, &artifactsBytes, &r.StorageRelDir, &r.UploadedBy, &r.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ReleaseRecord{}, ErrNotFound
+	}
+	if err != nil {
+		return ReleaseRecord{}, mapPGErr(err)
+	}
+	r.Manifest = json.RawMessage(manifestBytes)
+	_ = json.Unmarshal(artifactsBytes, &r.Artifacts)
+	return r, nil
 }

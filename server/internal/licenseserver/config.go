@@ -23,6 +23,7 @@ type Config struct {
 	DataDir           string
 	PgDumpPath        string
 	MasterKey         []byte
+	ReleasePublicKeys string
 	AllowedOrigins    []string
 	TrustProxy        bool
 	TrustProxyHops    int
@@ -130,6 +131,7 @@ func LoadConfig(path string) (Config, string, error) {
 	}
 
 	cfg.CookieSecure = strings.TrimSpace(get("CENDORYX_CENTRAL_COOKIE_SECURE")) == "1"
+	cfg.ReleasePublicKeys = strings.TrimSpace(get("CENDORYX_RELEASE_PUBLIC_KEYS"))
 
 	if rawOrigins := strings.TrimSpace(get("CENDORYX_CENTRAL_ALLOWED_ORIGINS")); rawOrigins != "" {
 		for _, item := range strings.Split(rawOrigins, ",") {

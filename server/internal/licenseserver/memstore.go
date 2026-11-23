@@ -1,6 +1,7 @@
 package licenseserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/release"
 )
 
 // MemStore is an in-memory Store for unit and HTTP surface tests.
@@ -24,6 +26,8 @@ type MemStore struct {
 	installations map[string]Installation
 	codes         map[string]ActivationCode
 	licenses      map[string]IssuedLicense
+	releaseTokens map[string]ReleaseToken
+	releases      map[string]ReleaseRecord
 	setupState    SetupState
 	settings      map[string][]byte
 	backupRuns    []BackupRun
@@ -42,6 +46,8 @@ func NewMemStore() *MemStore {
 		installations: make(map[string]Installation),
 		codes:         make(map[string]ActivationCode),
 		licenses:      make(map[string]IssuedLicense),
+		releaseTokens: make(map[string]ReleaseToken),
+		releases:      make(map[string]ReleaseRecord),
 		settings:      make(map[string][]byte),
 	}
 }
@@ -144,6 +150,7 @@ func (m *MemStore) CreateOperator(_ context.Context, in OperatorCreate, now time
 		Role:             in.Role,
 		PasswordHash:     in.PasswordHash,
 		TOTPSecretSealed: in.TOTPSecretSealed,
+		TOTPEnabled:      in.TOTPSecretSealed != "",
 		Active:           true,
 		CreatedAt:        now,
 		UpdatedAt:        now,
@@ -171,12 +178,16 @@ func (m *MemStore) UpdateOperator(_ context.Context, id string, in OperatorUpdat
 	if in.TOTPSecretSealed != nil {
 		op.TOTPSecretSealed = *in.TOTPSecretSealed
 	}
+	op.TOTPEnabled = op.TOTPSecretSealed != ""
 	op.UpdatedAt = now
 	m.operators[id] = op
-	if !op.Active {
-		for k, s := range m.sessions {
-			if s.Operator.ID == id {
+	for k, s := range m.sessions {
+		if s.Operator.ID == id {
+			if !op.Active {
 				delete(m.sessions, k)
+			} else {
+				s.Operator = op
+				m.sessions[k] = s
 			}
 		}
 	}
@@ -755,6 +766,7 @@ func (m *MemStore) CompleteSetup(_ context.Context, in OperatorCreate, initialSe
 		Role:             in.Role,
 		PasswordHash:     in.PasswordHash,
 		TOTPSecretSealed: in.TOTPSecretSealed,
+		TOTPEnabled:      in.TOTPSecretSealed != "",
 		Active:           true,
 		CreatedAt:        now,
 		UpdatedAt:        now,
@@ -826,4 +838,120 @@ func (m *MemStore) ListBackupRuns(_ context.Context, limit int) ([]BackupRun, er
 		out = append(out, m.backupRuns[i])
 	}
 	return out, nil
+}
+
+func (m *MemStore) CreateReleaseToken(_ context.Context, label, prefix string, tokenHash []byte, createdBy string, now time.Time) (ReleaseToken, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tok := ReleaseToken{
+		ID:          newUUIDString(),
+		Label:       strings.TrimSpace(label),
+		TokenPrefix: prefix,
+		TokenHash:   append([]byte(nil), tokenHash...),
+		CreatedBy:   createdBy,
+		CreatedAt:   now,
+	}
+	m.releaseTokens[tok.ID] = tok
+	return tok, nil
+}
+
+func (m *MemStore) ListReleaseTokens(_ context.Context) ([]ReleaseToken, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]ReleaseToken, 0, len(m.releaseTokens))
+	for _, tok := range m.releaseTokens {
+		out = append(out, tok)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (m *MemStore) RevokeReleaseToken(_ context.Context, id, actorID, actorLabel string, now time.Time) (ReleaseToken, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tok, ok := m.releaseTokens[id]
+	if !ok {
+		return ReleaseToken{}, ErrNotFound
+	}
+	if tok.RevokedAt != nil {
+		return ReleaseToken{}, ErrAlreadyRevoked
+	}
+	t := now
+	tok.RevokedAt = &t
+	m.releaseTokens[id] = tok
+	m.appendAuditLocked(now, "operator", actorID, actorLabel, "release_token.revoke", "release_token", tok.ID, map[string]any{"label": tok.Label})
+	return tok, nil
+}
+
+func (m *MemStore) AuthenticateReleaseToken(_ context.Context, tokenHash []byte, now time.Time) (ReleaseToken, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, tok := range m.releaseTokens {
+		if tok.RevokedAt == nil && bytes.Equal(tok.TokenHash, tokenHash) {
+			t := now
+			tok.LastUsedAt = &t
+			m.releaseTokens[id] = tok
+			return tok, nil
+		}
+	}
+	return ReleaseToken{}, ErrNotFound
+}
+
+func (m *MemStore) MaxCendoryxAndroidVersionCode(_ context.Context) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var maxCode int64
+	for _, r := range m.releases {
+		if r.Product == release.ProductCendoryx && r.AndroidVersionCode > maxCode {
+			maxCode = r.AndroidVersionCode
+		}
+	}
+	return maxCode, nil
+}
+
+func (m *MemStore) CreateRelease(_ context.Context, rec ReleaseRecord, actorType, actorID, actorLabel string, now time.Time) (ReleaseRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var maxCode int64
+	for _, existing := range m.releases {
+		if existing.Product == rec.Product && existing.Version == rec.Version {
+			return ReleaseRecord{}, ErrDuplicate
+		}
+		if existing.Product == release.ProductCendoryx && existing.AndroidVersionCode > maxCode {
+			maxCode = existing.AndroidVersionCode
+		}
+	}
+	if rec.Product == release.ProductCendoryx && rec.AndroidVersionCode > 0 && rec.AndroidVersionCode <= maxCode {
+		return ReleaseRecord{}, fmt.Errorf("%w: got %d, must be > %d", ErrVersionCodeRegression, rec.AndroidVersionCode, maxCode)
+	}
+	rec.ID = newUUIDString()
+	rec.CreatedAt = now
+	m.releases[rec.ID] = rec
+	m.appendAuditLocked(now, actorType, actorID, actorLabel, "release.upload", "release", rec.ID,
+		map[string]any{"product": rec.Product, "version": rec.Version, "channel": rec.Channel, "signer_key_id": rec.SignerKeyID, "android_version_code": rec.AndroidVersionCode})
+	return rec, nil
+}
+
+func (m *MemStore) ListReleases(_ context.Context, product string) ([]ReleaseRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []ReleaseRecord{}
+	for _, r := range m.releases {
+		if product != "" && r.Product != product {
+			continue
+		}
+		out = append(out, r)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ReleasedAt.After(out[j].ReleasedAt) })
+	return out, nil
+}
+
+func (m *MemStore) GetRelease(_ context.Context, id string) (ReleaseRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.releases[id]
+	if !ok {
+		return ReleaseRecord{}, ErrNotFound
+	}
+	return r, nil
 }

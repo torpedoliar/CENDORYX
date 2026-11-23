@@ -29,7 +29,7 @@
 
         <div id="wiz-steps" class="hidden">
           <form id="wiz-complete-form" class="stack">
-            <h2>1. Operator Pertama (2FA Wajib) &amp; Jaringan</h2>
+            <h2>1. Operator Pertama (2FA Opsional) &amp; Jaringan</h2>
             <div class="grid-form">
               <div>
                 <label for="wiz-email">Email Owner</label>
@@ -44,11 +44,15 @@
                 <input id="wiz-password" type="password" minlength="12" required />
               </div>
             </div>
-            <div class="notice">
+            <label class="checkbox-row">
+              <input id="wiz-enable-2fa" type="checkbox" />
+              <span>Aktifkan 2FA TOTP sekarang (opsional — dapat diaktifkan nanti dari tab Operator)</span>
+            </label>
+            <div id="wiz-totp-box" class="notice hidden">
               <div><strong>Rahasia 2FA TOTP (daftarkan ke aplikasi authenticator):</strong></div>
               <code id="wiz-totp-secret" data-testid="wiz-totp-secret"></code>
               <label for="wiz-totp-code">Kode 6-digit saat ini dari Authenticator</label>
-              <input id="wiz-totp-code" type="text" inputmode="numeric" maxlength="6" placeholder="123456" required />
+              <input id="wiz-totp-code" type="text" inputmode="numeric" maxlength="6" placeholder="123456" />
             </div>
             <div class="grid-form">
               <div>
@@ -149,8 +153,8 @@
           <input id="login-email" type="email" autocomplete="username" required />
           <label for="login-password">Kata sandi</label>
           <input id="login-password" type="password" autocomplete="current-password" required />
-          <label for="login-totp">Kode Authenticator (2FA wajib, 6 digit)</label>
-          <input id="login-totp" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
+          <label for="login-totp">Kode Authenticator (opsional — wajib jika 2FA aktif)</label>
+          <input id="login-totp" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456 (jika 2FA aktif)" />
           <button type="submit" class="btn primary">Masuk</button>
         </form>
       </div>
@@ -179,6 +183,7 @@
         <button type="button" class="tab" data-tab="offline">Lisensi Offline</button>
         <button type="button" class="tab owner-only hidden" data-tab="operators">Operator</button>
         <button type="button" class="tab" data-tab="keys">Kunci Otoritas</button>
+        <button type="button" class="tab" data-tab="releases">Rilis</button>
         <button type="button" class="tab owner-only hidden" data-tab="settings">Pengaturan</button>
         <button type="button" class="tab" data-tab="audit">Log Audit</button>
       </nav>
@@ -371,7 +376,7 @@
         <section id="tab-operators" class="tab-panel hidden">
           <div class="grid-2">
             <div class="card">
-              <h2>Tambah Operator (2FA Wajib)</h2>
+              <h2>Tambah Operator (2FA Opsional)</h2>
               <form id="operator-form" class="stack">
                 <label for="op-email">Email</label>
                 <input id="op-email" type="email" required />
@@ -385,18 +390,35 @@
                 </select>
                 <label for="op-password">Kata sandi (min 12 karakter)</label>
                 <input id="op-password" type="password" minlength="12" required />
+                <label class="checkbox-row">
+                  <input id="op-enable-2fa" type="checkbox" />
+                  <span>Aktifkan 2FA TOTP langsung</span>
+                </label>
                 <button type="submit" class="btn primary">Buat Operator</button>
               </form>
               <div id="operator-totp-box" class="notice hidden">
                 <div><strong>Rahasia 2FA TOTP (tampil sekali):</strong></div>
                 <code id="new-operator-totp" data-testid="new-operator-totp"></code>
               </div>
+              <div id="op-2fa-panel" class="notice hidden">
+                <div><strong>Aktivasi 2FA TOTP — <span id="op-2fa-email"></span></strong></div>
+                <code id="op-2fa-secret" data-testid="op-2fa-secret"></code>
+                <form id="op-2fa-enable-form" class="stack" style="margin-top:8px;">
+                  <input id="op-2fa-id" type="hidden" />
+                  <label for="op-2fa-code">Masukkan kode 6-digit dari Authenticator</label>
+                  <input id="op-2fa-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
+                  <div class="row-actions">
+                    <button type="submit" id="op-2fa-confirm-btn" class="btn primary">Verifikasi &amp; Aktifkan 2FA</button>
+                    <button type="button" id="op-2fa-cancel-btn" class="btn">Batal</button>
+                  </div>
+                </form>
+              </div>
             </div>
             <div class="card">
               <h2>Daftar Operator</h2>
               <div class="table-wrap">
                 <table id="operators-table">
-                  <thead><tr><th>Email</th><th>Nama</th><th>Peran</th><th>Status</th><th>Aksi</th></tr></thead>
+                  <thead><tr><th>Email</th><th>Nama</th><th>Peran</th><th>Status</th><th>2FA</th><th>Aksi</th></tr></thead>
                   <tbody></tbody>
                 </table>
               </div>
@@ -419,6 +441,75 @@
                 <thead><tr><th>Key ID</th><th>Public Key (Base64 Ed25519)</th><th>Status</th><th>Dibuat</th></tr></thead>
                 <tbody></tbody>
               </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB: RILIS -->
+        <section id="tab-releases" class="tab-panel hidden">
+          <div class="card">
+            <div class="row-between">
+              <h2>Katalog Rilis Bertanda Tangan</h2>
+              <div class="row-actions">
+                <select id="releases-product-filter" style="width:auto;">
+                  <option value="">Semua produk</option>
+                  <option value="cendoryx">cendoryx (MDM + Agent)</option>
+                  <option value="cendoryx-license-server">cendoryx-license-server</option>
+                </select>
+                <button type="button" id="refresh-releases" class="btn">Muat Ulang</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table id="releases-table">
+                <thead>
+                  <tr>
+                    <th>Produk &amp; Versi</th>
+                    <th>Kanal</th>
+                    <th>Verifikasi</th>
+                    <th>Android APK</th>
+                    <th>Artefak &amp; SHA-256</th>
+                    <th>Dirilis / Diunggah</th>
+                    <th>Manifest</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="grid-2 owner-only hidden">
+            <div class="card">
+              <h2>Unggah Paket Rilis (Manifest + Artefak)</h2>
+              <form id="release-upload-form" class="stack">
+                <label for="rel-manifest-file">File Manifest Bertanda Tangan (.manifest.json)</label>
+                <input id="rel-manifest-file" type="file" accept=".json,application/json" required />
+                <label for="rel-artifact-files">File Artefak (tar.gz / msi / apk — pilih semua yang tercantum di manifest)</label>
+                <input id="rel-artifact-files" type="file" multiple required />
+                <button type="submit" id="rel-upload-btn" class="btn primary">Verifikasi &amp; Simpan Rilis</button>
+              </form>
+            </div>
+
+            <div class="card">
+              <h2>Token Penerbit Rilis (CI / Script)</h2>
+              <form id="release-token-form" class="grid-form" style="margin-bottom:12px;">
+                <div>
+                  <label for="rel-tok-label">Label Token</label>
+                  <input id="rel-tok-label" type="text" placeholder="mis. github-ci / build-local" required />
+                </div>
+                <div>
+                  <button type="submit" id="rel-tok-create-btn" class="btn primary">Buat Token Rilis</button>
+                </div>
+              </form>
+              <div id="rel-tok-result" class="notice hidden">
+                <div><strong>Token Rilis (tampil sekali):</strong></div>
+                <code id="generated-release-token" data-testid="generated-release-token"></code>
+              </div>
+              <div class="table-wrap">
+                <table id="release-tokens-table">
+                  <thead><tr><th>Prefix</th><th>Label</th><th>Dipakai Terakhir</th><th>Status</th><th>Aksi</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </section>

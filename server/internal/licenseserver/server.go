@@ -29,6 +29,7 @@ type Options struct {
 	Store          Store
 	Authority      *Authority
 	Box            *secretbox.Box
+	ReleaseKeys    license.KeyRing
 	DataDir        string
 	BootstrapPath  string
 	DatabaseURL    string
@@ -116,6 +117,7 @@ func NewHandler(opts Options) http.Handler {
 			DisplayName string `json:"display_name"`
 			Role        string `json:"role"`
 			Password    string `json:"password"`
+			Enable2FA   bool   `json:"enable_2fa"`
 		}
 		if err := decodeJSON(w, r, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -135,15 +137,19 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
-		totpSecret, err := auth.NewTOTPSecret()
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "error", "failed to generate 2FA secret")
-			return
-		}
-		sealed, err := opts.Box.Seal([]byte(totpSecret), operatorTOTPLabel(email))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "error", "failed to seal 2FA secret")
-			return
+		var totpSecret, sealed string
+		if req.Enable2FA {
+			sec, err := auth.NewTOTPSecret()
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "error", "failed to generate 2FA secret")
+				return
+			}
+			s, err := opts.Box.Seal([]byte(sec), operatorTOTPLabel(email))
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "error", "failed to seal 2FA secret")
+				return
+			}
+			totpSecret, sealed = sec, s
 		}
 		now := opts.now()
 		op, err := opts.Store.CreateOperator(r.Context(), OperatorCreate{
@@ -164,13 +170,14 @@ func NewHandler(opts Options) http.Handler {
 		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
 			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
 			Action: "operator.create", TargetType: "operator", TargetID: op.ID,
-			Details: mustAuditJSON(map[string]any{"email": op.Email, "role": op.Role}),
+			Details: mustAuditJSON(map[string]any{"email": op.Email, "role": op.Role, "totp_enabled": op.TOTPEnabled}),
 		})
-		writeJSON(w, http.StatusCreated, map[string]any{
-			"operator":    op,
-			"totp_secret": totpSecret,
-			"otpauth_uri": fmt.Sprintf("otpauth://totp/Cendoryx%%20License%%20Server:%s?secret=%s&issuer=Cendoryx+License+Server", url.QueryEscape(op.Email), totpSecret),
-		})
+		resp := map[string]any{"operator": op}
+		if totpSecret != "" {
+			resp["totp_secret"] = totpSecret
+			resp["otpauth_uri"] = fmt.Sprintf("otpauth://totp/Cendoryx%%20License%%20Server:%s?secret=%s&issuer=Cendoryx+License+Server", url.QueryEscape(op.Email), totpSecret)
+		}
+		writeJSON(w, http.StatusCreated, resp)
 	})))
 	mux.Handle("PATCH /v1/operators/{id}", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
 		id := ids.Normalize(r.PathValue("id"))
@@ -617,6 +624,7 @@ func NewHandler(opts Options) http.Handler {
 
 	// First-run Setup Wizard routes
 	registerSetupRoutes(mux, opts)
+	registerReleaseAnd2FARoutes(mux, opts)
 
 	// Settings, Recovery Pack & Backups (owner only)
 	mux.Handle("GET /v1/settings", requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, _ Operator) {
@@ -787,19 +795,21 @@ func handleLogin(w http.ResponseWriter, r *http.Request, opts Options) {
 		reject()
 		return
 	}
-	if strings.TrimSpace(req.TOTPCode) == "" {
-		reject()
-		return
-	}
-	totpRaw, err := opts.Box.Open(op.TOTPSecretSealed, operatorTOTPLabel(op.Email))
-	if err != nil {
-		slog.Error("failed to decrypt operator 2FA secret", "operator_id", op.ID, "error", err)
-		writeError(w, http.StatusInternalServerError, "error", "two-factor verification failed")
-		return
-	}
-	if err := auth.VerifyTOTP(string(totpRaw), req.TOTPCode, now); err != nil {
-		reject()
-		return
+	if op.TOTPSecretSealed != "" {
+		if strings.TrimSpace(req.TOTPCode) == "" {
+			reject()
+			return
+		}
+		totpRaw, err := opts.Box.Open(op.TOTPSecretSealed, operatorTOTPLabel(op.Email))
+		if err != nil {
+			slog.Error("failed to decrypt operator 2FA secret", "operator_id", op.ID, "error", err)
+			writeError(w, http.StatusInternalServerError, "error", "two-factor verification failed")
+			return
+		}
+		if err := auth.VerifyTOTP(string(totpRaw), req.TOTPCode, now); err != nil {
+			reject()
+			return
+		}
 	}
 
 	token, hash, err := auth.NewSessionToken()

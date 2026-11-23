@@ -31,6 +31,9 @@ if ($commit -ne '') { $ldflags += " -X github.com/cendoryx/cendoryx/server/inter
 if (-not [string]::IsNullOrWhiteSpace($env:CENDORYX_EMBEDDED_LICENSE_KEYS)) {
     $ldflags += " -X github.com/cendoryx/cendoryx/server/internal/license.EmbeddedAuthorityKeys=$($env:CENDORYX_EMBEDDED_LICENSE_KEYS)"
 }
+if (-not [string]::IsNullOrWhiteSpace($env:CENDORYX_EMBEDDED_RELEASE_KEYS)) {
+    $ldflags += " -X github.com/cendoryx/cendoryx/server/internal/release.EmbeddedReleaseKeys=$($env:CENDORYX_EMBEDDED_RELEASE_KEYS)"
+}
 
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage | Out-Null
