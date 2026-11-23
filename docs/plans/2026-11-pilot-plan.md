@@ -428,16 +428,16 @@ flowchart LR
 
 ### Task 14: Aktivasi, check-in, ganti server dari UI instalasi — `[~]`
 - **Progres (2026-11-23):**
-  - [~] Tes protokol di `server/internal/licenseserver`: aktivasi online dengan kode sekali pakai, respons check-in dengan nonce dan tanda tangan otoritas, penolakan respons yang diubah atau diputar ulang, serta ekspor permintaan offline yang bisa ditandatangani. Siklus instalasi penuh belum diuji.
-  - [~] Kode protokol tersedia di working tree (belum di-commit); belum disambungkan ke penyimpanan, API instalasi, loop harian, peringatan, atau UI.
-  - [ ] Verifikasi Go penuh, web, jalur offline lewat dashboard, dan demo pindah server A ke B.
+  - [x] Tes protokol: aktivasi sekali pakai, penolakan respons diubah/diulang, dan penandatanganan permintaan offline.
+  - [x] Wiring penyimpanan lisensi terverifikasi, API instance admin, check-in periodik, antrean peringatan, UI Pengaturan, dan ADR 0060. Kode masih di working tree sambil menunggu gerbang verifikasi.
+  - [~] Verifikasi integrasi Go dan gerbang web. Demo Chrome live A → B, unggah offline dari dashboard, dan harness TC22 belum dijalankan.
   - Serah terima: [handoff-2026-11-23.md](handoff-2026-11-23.md).
 - **Tujuan:** siklus lisensi tanpa CLI.
 - **Arahan:** Pengaturan → Lisensi: aktivasi online (URL + kode), unduh permintaan offline / unggah lisensi, status (check-in terakhir, URL, kedaluwarsa), "Ganti server lisensi"; loop check-in harian bertanda tangan (mengganti phone-home lama); peringatan 30 hari sebelum kedaluwarsa bila server tak terjangkau (banner + email/Telegram); LicenseCard diperbarui.
 - **Tes:** Server Lisensi mati → fungsi penuh sampai kedaluwarsa + tenggang, peringatan tampil; pindah ke server B hasil restore → perpanjangan diterima; jalur offline bolak-balik; respons check-in palsu diabaikan.
 - **Demo:** matikan server A, Cendoryx tetap jalan, pindah ke B dari UI, perpanjangan tiba.
-- **Bukti verifikasi (2026-11-23, kode protokol belum di-commit):** `go vet .` di `server/internal/licenseserver` lulus. `go test -c -buildvcs=false -o E:/gotmp-k2/t14-licenseserver.test.exe .` lalu `& E:/gotmp-k2/t14-licenseserver.test.exe '-test.v'`: 11 lulus, 0 gagal, 1 dilewati (`TestPGStoreEndToEnd`: variabel DB belum diset). Tes tanda tangan respons gagal sebelum implementasi dan lulus sesudahnya.
-- **Catatan/penyimpangan:** Aktivasi dashboard akan mengubah batas kepercayaan penyimpanan lisensi (ADR 0059). `instance_license` masih read-only bagi role runtime. Belum ada perubahan grant atau enforcement. Uji outage + tenggang, peringatan, unggah offline, dan demo A → B belum dijalankan.
+- **Bukti verifikasi (2026-11-23, kode belum di-commit):** `go test -c -buildvcs=false` dan biner `t14-licenseserver.test.exe '-test.run=TestLifecycle|TestPGStoreEndToEnd' '-test.v'`: 2/2 terhadap PostgreSQL 16; outage mempertahankan seat 50, evaluasi valid/tenggang/kedaluwarsa benar, dua kanal masuk antrean, otoritas B dengan kunci dipulihkan mengirim lisensi sah 80 seat. `pnpm exec tsc -b`, `node dev/check-i18n.mjs` (1966 kunci), `pnpm build`, `pnpm build:file`, dan `e2e-demo-gate` (7/7) lulus; hash mockup sama.
+- **Catatan/penyimpangan:** `instance_license` tetap read-only; desain di ADR 0060. Build web sempat gagal setelah Vite selesai karena assertion libuv di Node 25.5.0; ulang foreground lulus tanpa perubahan kode. Tes DB awal berbagi tabel kunci dua fixture dengan master key berbeda dan meninggalkan alert uji; verifikasi paket terdampak diulang dengan DB otoritas terpisah dan cleanup fixture. TC22 tersambung, tetapi harness menghapus state agent lewat `DEBUG_RESET` dan mendaftarkan ulang perangkat; perlu izin eksplisit. E2E live A → B dan unggah offline dari dashboard belum terverifikasi.
 
 ### Task 15: Pipeline rilis bertanda tangan — `[ ]`
 - **Tujuan:** setiap rilis satu paket yang bisa diverifikasi.
