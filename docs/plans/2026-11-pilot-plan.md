@@ -426,7 +426,11 @@ flowchart LR
   - `web/` dan `agent-android/` tidak diubah sehingga suite web dan harness TC22 tidak dijalankan.
   - Sama seperti Task 9–12, tes Go dikompilasi ke `E:\gotmp-k2\` (`-buildvcs=false`) dan memakai klaster PostgreSQL 16 portabel sementara yang dihentikan dan dibersihkan setelah pengujian.
 
-### Task 14: Aktivasi, check-in, ganti server dari UI instalasi — `[ ]`
+### Task 14: Aktivasi, check-in, ganti server dari UI instalasi — `[~]`
+- **Progres (2026-11-23):**
+  - [ ] Tes siklus lisensi dan autentikasi respons.
+  - [ ] Implementasi + wiring API, check-in, peringatan, dan UI.
+  - [ ] Verifikasi Go, web, jalur offline, dan demo pindah server A ke B.
 - **Tujuan:** siklus lisensi tanpa CLI.
 - **Arahan:** Pengaturan → Lisensi: aktivasi online (URL + kode), unduh permintaan offline / unggah lisensi, status (check-in terakhir, URL, kedaluwarsa), "Ganti server lisensi"; loop check-in harian bertanda tangan (mengganti phone-home lama); peringatan 30 hari sebelum kedaluwarsa bila server tak terjangkau (banner + email/Telegram); LicenseCard diperbarui.
 - **Tes:** Server Lisensi mati → fungsi penuh sampai kedaluwarsa + tenggang, peringatan tampil; pindah ke server B hasil restore → perpanjangan diterima; jalur offline bolak-balik; respons check-in palsu diabaikan.
