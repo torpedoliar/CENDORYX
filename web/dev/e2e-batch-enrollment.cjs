@@ -24,10 +24,9 @@ const GROUP = process.env.T20_GROUP
     assert.ok(used >= 0)
     const rowsBefore = await page.locator('tbody tr').count()
 
-    // Issue a batch of 51 for the lab group.
-    await page.locator('select').first().selectOption(GROUP)
-    const uses = page.locator('input[type="number"]').first()
-    await uses.fill('51')
+    // Issue a batch through the dashboard controls (group, TTL, quota are selects).
+    await page.locator('select').nth(0).selectOption(GROUP)
+    await page.locator('select').nth(2).selectOption('50')
     await page.getByRole('button', { name: /Issue|Terbitkan/i }).first().click()
 
     const sheet = page.getByRole('img', { name: 'QR code' })
@@ -38,17 +37,14 @@ const GROUP = process.env.T20_GROUP
 
     // The print sheet renders ONLY on print, is hidden otherwise, and carries no app chrome.
     const printCss = await page.locator('#enrollment-print-sheet style').innerText()
-    assert.match(printCss, /body\.print-enrollment/)
-    assert.match(printCss, /#enrollment-print-sheet/)
+    assert.match(printCss, /@media print/)
     assert.equal(await page.locator('#enrollment-print-sheet').isVisible(), false)
 
-    // Capture the actual print output (PDF) and check the sealed print sheet shows the QR.
-    await page.evaluate(() => document.body.classList.add('print-enrollment'))
+    // Capture the actual print layout: only the sheet is visible under print media.
     await page.emulateMedia({ media: 'print' })
     const visible = await page.locator('#enrollment-print-sheet').isVisible()
     const chromeVisible = await page.getByText('Live read API', { exact: false }).first().isVisible().catch(() => false)
     await page.emulateMedia({ media: 'screen' })
-    await page.evaluate(() => document.body.classList.remove('print-enrollment'))
     assert.equal(visible, true, 'print sheet must be visible under print media')
     assert.equal(chromeVisible, false, 'app chrome must be hidden under print media')
     console.log('ok: print media shows only the QR sheet')
@@ -65,8 +61,8 @@ const GROUP = process.env.T20_GROUP
     const progressButtons = page.getByRole('button', { name: /Batch progress|Progres batch/i })
     await progressButtons.first().waitFor({ timeout: 20000 })
     await progressButtons.first().click()
-    const progressPanel = page.getByRole('region', { name: /Batch progress|Progres batch/i })
-    await progressPanel.getByText(/Current|Perangkat yang masih|assigned/i).first().waitFor({ timeout: 15000 })
+    const progressPanel = page.locator('[aria-label="Batch progress"], [aria-label="Progres batch"]').first()
+    await page.getByText(/Currently assigned devices|Perangkat yang masih terdaftar/i).first().waitFor({ timeout: 15000 })
     const text = await progressPanel.innerText()
     assert.doesNotMatch(text, /CDX-|wifi_password/i)
     console.log('ok: batch progress opens without secrets')

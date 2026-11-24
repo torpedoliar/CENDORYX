@@ -534,15 +534,18 @@ flowchart LR
 - **Progres (2026-11-24):**
   - [x] Desain [enrollment massal](../superpowers/specs/2026-11-24-task20-batch-enrollment-design.md) disetujui: QR/PDF saat penerbitan, tanpa cetak ulang dari dashboard.
   - [x] [Rencana implementasi](../superpowers/plans/2026-11-24-task20-batch-enrollment.md) disetujui.
-  - [~] Endpoint progres dan tes awal tersedia. Regresi PostgreSQL untuk kuota, retry, isolasi tenant, dan pagination lulus; tes HTTP sesi/peran lulus. Belum ada UI atau demo batch.
-  - [ ] Pemeriksaan tombol scan fisik TC22: DataWedge 13.0.325 terpasang dan tidak disuspensi; saat diperiksa keyguard masih tampil, jadi fungsi trigger/profil belum bisa dipastikan.
-  - [ ] Progres batch, cetak QR/PDF, onboarding Android, spike StageNow/MX, dan demo pilot.
+  - [x] Progres batch (`a44a737`): endpoint `GET /v1/enrollment-tokens/{id}/progress`, kartu progres di UI.
+  - [x] Cetak QR sekali pakai: tombol hanya saat token aktif + APK provisioning ada, dialog peringatan, halaman cetak terpisah.
+  - [x] Onboarding Android non-Zebra: petunjuk + tombol ke Pengaturan Aksesibilitas; Zebra tidak menampilkannya.
+  - [x] Demo lab: batch 51 = 50 agent `cmd/loadagent` + TC22, progres menampilkan 51/51 aktif dan token `exhausted`; token baru berikutnya berjalan normal.
+  - [ ] Uji kompatibilitas StageNow/MX di TC22: paket StageNow dan MX terpasang; profil Wi-Fi/pemasangan/izin belum diekspor atau diuji.
+  - [ ] Regresi TC22 penuh setelah perubahan agent.
 - **Tujuan:** admin mendaftarkan ratusan perangkat per hari.
 - **Arahan:** token batch (group, kuota, kedaluwarsa, Wi-Fi); lembar QR siap cetak (PDF); halaman progres batch; Zebra: ekspor profil StageNow (XML + barcode) untuk Wi-Fi, install agent, izin MX Aksesibilitas/MediaProjection setelah QR DO (diawali spike di TC22); non-Zebra: checklist onboarding di agent (tombol ke pengaturan Aksesibilitas).
 - **Tes:** kuota token batch; render PDF; XML StageNow; e2e progres dengan loadagent.
 - **Demo:** cetak lembar QR; 50 perangkat simulasi + TC22 terlihat di progres.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi:** Go: `TestEnrollmentBatchProgressTenantScopeAndQuota` (kuota, retry identitas sama, isolasi tenant, pagination) dan `TestEnrollmentBatchProgressReturnsMetadataWithoutSecrets` (401/403/404, tanpa token/hash/password, `no-store`) lulus; suite `internal/store` penuh juga lulus. Android `assembleDebug testDebugUnitTest lintDebug` lulus. Web `tsc`, paritas i18n, dua build, demo gate lulus. `web/dev/e2e-batch-enrollment.cjs` lulus: QR + tombol cetak hanya saat APK ada, halaman cetak hanya QR, reload membuang lembar, progres tanpa rahasia, 0 page error. Demo lab DB `t20_lab`: batch kuota 51 berisi 50 agent simulasi + TC22; progres 51/51 aktif, status `exhausted`.
+- **Catatan/penyimpangan:** StageNow/MX belum diekspor atau diuji (paket terpasang di TC22; profil Wi-Fi, pemasangan agent, izin belum dibuat). Tidak ada cetak ulang dari dashboard. TC22 harus di-retire lewat UI untuk pindah batch; QR lama tidak boleh dipakai ulang (pengamanan replay). Pemeriksaan tombol scan fisik TC22 tidak tuntas karena keyguard masih tampil saat diperiksa. Task tetap `[~]`.
 
 ### Task 21: Managed config / OEMConfig bertingkat — `[ ]`
 - **Tujuan:** atur scanner, tombol, Wi-Fi lewat aplikasi OEMConfig apa pun.

@@ -361,8 +361,9 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
 
         {batchId && <BatchProgress key={batchId} base={base} id={batchId} close={() => setBatchId(null)} />}
         {canPrint && createPortal(
-          <section id="enrollment-print-sheet" hidden>
-            <style>{`@media print { body.print-enrollment > :not(#enrollment-print-sheet) { display: none !important; } body.print-enrollment > #enrollment-print-sheet[hidden] { display: block !important; color: black; background: white; text-align: center; } }`}</style>
+          <section id="enrollment-print-sheet" className="hidden print:block">
+            {/* The dashboard root is hidden in print; this portaled sheet is outside it. */}
+            <style>{`@media print { #root { display: none !important; } }`}</style>
             <h1>{t('enrollLive.printBatch')}</h1>
             <p>{groupName(issued.group_id)} · {t('enrollLive.maxUses')}: {issued.max_uses ?? '—'}</p>
             <p>{issued.expires_at ? fmtDateTime(Date.parse(issued.expires_at)) : t('enrollLive.noExpiry')}</p>
@@ -426,8 +427,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                 <Button onClick={() => copy(issued.token)}><Copy className="size-4" />{t('enrollLive.copyToken')}</Button>
                 {canPrint && <Button onClick={() => {
                   if ((issued.expires_at && Date.parse(issued.expires_at) <= Date.now()) || !window.confirm(t('enrollLive.printWarning'))) return
-                  document.body.classList.add('print-enrollment')
-                  try { window.print() } finally { document.body.classList.remove('print-enrollment') }
+                  window.print()
                 }}>{t('enrollLive.printBatch')}</Button>}
                 <Button onClick={() => { setIssued(null); setWifi(v => ({ ...v, password: '' })) }}>{t('common.close')}</Button>
               </div>
