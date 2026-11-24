@@ -530,7 +530,7 @@ flowchart LR
 - **Demo fisik:** Samsung Galaxy Tab A SM-T515 (Android 11/API 30): `adb install` dan `dpm set-device-owner` berhasil. Enrollment token sekali pakai menempatkan tablet di grup dedicated `Lab Task 19 Samsung SM-T515`. PostgreSQL mengonfirmasi heartbeat, IMEI valid, MAC, SSID, IP, dan sertifikat klien mTLS aktif. `GET /v1/devices/{id}` mengembalikan grup yang benar dan IMEI; `GET /v1/devices?q=<IMEI>` mengembalikan tablet tepat satu kali dengan sesi owner. IMEI asli tidak dicatat.
 - **Catatan/penyimpangan:** TC22 Wi-Fi-only tidak mengirim IMEI; demo IMEI memakai Samsung bermodem melalui API yang dipakai dashboard. Enrollment Samsung memakai APK debug lewat USB dan `adb reverse`, bukan jalur QR produksi. Pada TC22, tiga cek yang gagal di putaran awal lulus pada uji ulang 33/33. Task 20 belum dimulai.
 
-### Task 20: Enrollment massal — `[~]`
+### Task 20: Enrollment massal — `[x]`
 - **Progres (2026-11-24):**
   - [x] Desain [enrollment massal](../superpowers/specs/2026-11-24-task20-batch-enrollment-design.md) disetujui: QR/PDF saat penerbitan, tanpa cetak ulang dari dashboard.
   - [x] [Rencana implementasi](../superpowers/plans/2026-11-24-task20-batch-enrollment.md) disetujui.
@@ -539,13 +539,13 @@ flowchart LR
   - [x] Onboarding Android non-Zebra: petunjuk + tombol ke Pengaturan Aksesibilitas; Zebra tidak menampilkannya.
   - [x] Demo lab: batch 51 = 50 agent `cmd/loadagent` + TC22, progres menampilkan 51/51 aktif dan token `exhausted`; token baru berikutnya berjalan normal.
   - [x] Regresi TC22 penuh setelah perubahan agent: **33/33**, `failures: 0`.
-  - [~] StageNow/MX: paket vendor terpasang di TC22, tetapi StageNow Studio tidak ada di mesin build; profil XML/barcode resmi belum bisa dibuat atau diuji. Rincian di [runbook](../runbooks/task20-enrollment-batch.md).
+  - [x] StageNow: **dikeluarkan dari lingkup pilot atas keputusan pengguna** (2026-11-24). Penyiapan Wi-Fi dan izin dilakukan operator/admin di perangkat.
 - **Tujuan:** admin mendaftarkan ratusan perangkat per hari.
 - **Arahan:** token batch (group, kuota, kedaluwarsa, Wi-Fi); lembar QR siap cetak (PDF); halaman progres batch; Zebra: ekspor profil StageNow (XML + barcode) untuk Wi-Fi, install agent, izin MX Aksesibilitas/MediaProjection setelah QR DO (diawali spike di TC22); non-Zebra: checklist onboarding di agent (tombol ke pengaturan Aksesibilitas).
 - **Tes:** kuota token batch; render PDF; XML StageNow; e2e progres dengan loadagent.
 - **Demo:** cetak lembar QR; 50 perangkat simulasi + TC22 terlihat di progres.
 - **Bukti verifikasi:** Go: `TestEnrollmentBatchProgressTenantScopeAndQuota` (kuota, retry identitas sama, isolasi tenant, pagination) dan `TestEnrollmentBatchProgressReturnsMetadataWithoutSecrets` (401/403/404, tanpa token/hash/password, `no-store`) lulus; suite `internal/store` penuh juga lulus. Android `assembleDebug testDebugUnitTest lintDebug` lulus. Web `tsc`, paritas i18n, dua build, demo gate lulus. `web/dev/e2e-batch-enrollment.cjs` lulus: QR + tombol cetak hanya saat APK ada, halaman cetak hanya QR, reload membuang lembar, progres tanpa rahasia, 0 page error. Demo lab DB `t20_lab`: batch kuota 51 berisi 50 agent simulasi + TC22; progres 51/51 aktif, status `exhausted`.
-- **Catatan/penyimpangan:** StageNow/MX belum diekspor atau diuji: StageNow Studio tidak tersedia di mesin build, dan format barcode proprieter tidak dibuat dengan tangan. Regresi TC22 33/33 lulus setelah perubahan agent. Tidak ada cetak ulang dari dashboard. TC22 harus di-retire lewat UI untuk pindah batch; QR lama tidak boleh dipakai ulang (pengamanan replay). Pemeriksaan tombol scan fisik TC22 tidak tuntas karena keyguard masih tampil saat diperiksa. Rincian operasional: [runbook Task 20](../runbooks/task20-enrollment-batch.md). Task tetap `[~]` menunggu keputusan Anda: terima pengecualian StageNow untuk pilot, atau tunda sampai Studio tersedia.
+- **Catatan/penyimpangan:** **StageNow/MX dikeluarkan dari lingkup Task 20** atas keputusan pengguna 2026-11-24; Wi-Fi dan izin perangkat disiapkan operator/admin di perangkat, bukan lewat profil staging. Butir "XML StageNow" pada Tes tidak berlaku. Tidak ada cetak ulang QR dari dashboard. TC22 harus di-retire lewat UI untuk pindah batch; QR lama tidak boleh dipakai ulang (pengamanan replay). Pemeriksaan tombol scan fisik TC22 tidak tuntas karena keyguard masih tampil saat diperiksa. Rincian operasional: [runbook Task 20](../runbooks/task20-enrollment-batch.md).
 
 ### Task 21: Managed config / OEMConfig bertingkat — `[ ]`
 - **Tujuan:** atur scanner, tombol, Wi-Fi lewat aplikasi OEMConfig apa pun.

@@ -15,15 +15,16 @@ Dokumen ini mencatat apa yang sudah jalan, apa yang belum, dan batas yang jujur 
 - QR lama tidak bisa dipakai ulang di perangkat yang sudah terdaftar; pindah batch berarti **retire perangkat lewat UI**, lalu daftarkan ulang dengan token batch baru. Ini sengaja mencegah replay QR curian memindahkan identitas perangkat.
 - Halaman progres hanya untuk peran `enrollment.issue` dan tenant sesi; token mentah, hash, kata sandi Wi-Fi, dan payload QR tidak pernah muncul di sana.
 
-## Zebra StageNow / MX
+## Zebra StageNow / MX — di luar lingkup pilot
 
-Paket `com.symbol.tool.stagenow` 13.0.0.0 dan `com.symbol.mxmf` 13.3.0.0 terpasang di TC22, tetapi **profil StageNow belum dibuat atau diuji**:
+**Keputusan pengguna (2026-11-24): StageNow tidak dipakai.** Wi-Fi dan izin perangkat disiapkan operator/admin langsung di perangkat. Karena itu ekspor profil StageNow dan pengujian MX bukan lagi bagian dari Task 20.
 
-- StageNow Studio (alat pembuat profil XML/barcode resmi) tidak ada di mesin build ini.
-- Format XML/barcode StageNow bersifat proprieter vendor; membuatnya dengan tangan di luar Studio akan menghasilkan berkas yang tidak bisa diimpor, jadi tidak dilakukan.
-- Izin yang bergantung pada MX (mis. aksesibilitas/media projection setelah QR DO) juga belum diuji karena tidak ada profil resmi yang menjalankannya.
+Alasan teknis yang dicatat untuk sesi mendatang, bila keputusan berubah:
 
-Langkah sebelum fitur ini dipakai di pilot: pasang StageNow Studio resmi di mesin build, buat profil Wi-Fi + pemasangan agent, impor dan jalankan di TC22, catat izin mana yang benar-benar diberikan tanpa menyentuh pengguna, lalu simpan profil yang terbukti di repositori dokumen (bukan token atau kata sandi). Sampai itu selesai, ekspor StageNow **tidak** diklaim sebagai fitur.
+- Paket `com.symbol.tool.stagenow` 13.0.0.0 dan `com.symbol.mxmf` 13.3.0.0 sudah terpasang di TC22.
+- StageNow Studio terpasang di `C:\Program Files (x86)\Symbol Technologies\Staging_Solution`, tetapi harus dijalankan dengan working directory folder tersebut: jika tidak, aplikasi mencari `MxCatalog\DSD_MX_CATALOG.xml` relatif terhadap direktori kerja dan keluar tanpa jendela.
+- Database awal `%APPDATA%\StageNow\AST\StageNow.vdb5` harus dibuat oleh Studio sendiri; menyalin template dari folder instalasi menghasilkan "Invalid encryption key". Pada start pertama Studio meminta password FTP; password itu dipakai barcode untuk transfer ke perangkat.
+- Format XML/barcode StageNow proprieter dan hanya sah bila dibuat lewat Studio, jadi tidak dibuat dengan tangan.
 
 ## Verifikasi
 
