@@ -126,11 +126,28 @@ try {
     $inv = ''
     for ($i = 0; $i -lt 20; $i++) { Sync; Start-Sleep -Seconds 2; $inv = Psql "SELECT COALESCE(imei,'')||'|'||COALESCE(wifi_ssid,'')||'|'||COALESCE(ip_address,'') FROM device WHERE id='$deviceId'"; if ($inv -notmatch '^\|') { break } }
     $imei, $ssid, $ip = $inv -split '\|', 3
-    Check 'IMEI reported by the device (14-16 digits)' ($imei -match '^\d{14,16}$') True
+    # A Wi-Fi-only build (ro.radio.noril=yes, no telephony feature) has no modem and so no
+    # IMEI: then the honest report is none at all, not a fabricated value.
+    $hasRadio = "$(Adb shell 'getprop ro.radio.noril')".Trim() -ne 'yes'
+    if ($hasRadio) {
+        $imeiValid = $imei -match '^\d{14,16}$'
+        Check 'IMEI reported by the device (14-16 digits)' $imeiValid True
+        if ($imeiValid) {
+            $byImei = (Api GET "/v1/devices?q=$($imei.Substring(4, 8))") | ConvertFrom-Json
+            Check 'device found by IMEI search' ([bool]($byImei.devices | Where-Object id -eq $deviceId)) True
+        }
+    } else {
+        Check 'Wi-Fi-only device reports no IMEI' $imei ''
+    }
     Check 'SSID is the connected network or the unknown marker' ($ssid -eq $wantSsid -or $ssid -eq '<unknown ssid>') True
     Check 'IP address reported' ([bool]$ip) True
-    $byImei = (Api GET "/v1/devices?q=$($imei.Substring(4, 8))") | ConvertFrom-Json
-    Check 'device found by IMEI search' ([bool]($byImei.devices | Where-Object id -eq $deviceId)) True
+    $mac = Psql "SELECT COALESCE(wifi_mac,'') FROM device WHERE id='$deviceId'"
+    $macValid = $mac -match '^([0-9a-f]{2}:){5}[0-9a-f]{2}$'
+    Check 'Wi-Fi MAC reported' $macValid True
+    if ($macValid) {
+        $byMac = (Api GET "/v1/devices?q=$($mac.Substring(6))") | ConvertFrom-Json
+        Check 'device found by MAC search' ([bool]($byMac.devices | Where-Object id -eq $deviceId)) True
+    }
 
     # --- operator screen + scan-first shift login ------------------------------------------
     Adb shell am start -n "$agentPkg/.ui.StatusActivity" | Out-Null

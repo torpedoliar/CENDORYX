@@ -517,16 +517,16 @@ flowchart LR
 
 ### Task 19: Inventaris IMEI dan jaringan — `[~]`
 - **Progres (2026-11-24):**
-  - [ ] Server: migrasi, heartbeat, validasi, pencarian, penyembunyian IMEI.
-  - [ ] Agent: pembacaan IMEI/MEID dan jaringan + tes JVM.
-  - [ ] Web: kolom daftar dan detail, i18n.
-  - [ ] Verifikasi: Go, Android, web, TC22.
+  - [x] Server: migrasi, heartbeat, validasi, pencarian, penyembunyian IMEI.
+  - [x] Agent: pembacaan IMEI/MEID dan jaringan + tes JVM.
+  - [x] Web: kolom daftar dan detail, i18n.
+  - [~] Go, Android dan web lulus; regresi TC22 dan demo pencarian IMEI dari perangkat seluler belum lengkap.
 - **Tujuan:** IMEI/MEID, MAC Wi-Fi, SSID, IP, operator, sinyal terlihat dan bisa dicari.
 - **Arahan:** agent membaca lewat API Device Owner (izin telepon dan lokasi diberikan ke diri sendiri); SSID dilaporkan tidak diketahui bila lokasi mati; migrasi dan field heartbeat; kolom detail dan daftar; `?q=` mencakup IMEI dan MAC; IMEI disembunyikan dari peran tanpa `devices.manage`.
 - **Tes:** parsing dan izin (JVM); validasi dan pencarian (store/httpapi); harness TC22 mengecek IMEI dan SSID.
 - **Demo:** cari perangkat berdasarkan IMEI.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi (2026-11-24, implementasi `69344db`):** `go vet ./...` dan 24 paket uji Go lulus (sebagian tes Central dilewati tanpa DB Central khusus). Uji store PostgreSQL `TestNetworkInventoryHeartbeatAndSearch` lulus 3 kali; tes HTTP memverifikasi visibilitas IMEI/MEID dan gerbang pencarian per peran. Android `assembleDebug testDebugUnitTest lintDebug --offline -q` lulus (249 tes JVM, 7 tes inventaris). Web `tsc`, i18n (2016 kunci), kedua build dan demo gate 7/7 lulus, mockup disalin. Harness TC22 lulus 30 dari 33 cek: mTLS, SSID tidak diketahui saat lokasi tidak tersedia, IP, MAC dan pencarian MAC lulus.
+- **Catatan/penyimpangan:** TC22 lab Wi-Fi-only (`ro.radio.noril=yes`, tidak ada fitur telephony), jadi tidak mengirim IMEI. Pencarian IMEI terbukti di tes dengan data sintetis, belum di perangkat bermodem. Harness gagal di scan shift, judul shift untuk keluar kiosk, dan pemulihan filter setelah proses agent mati. Screenshot putaran itu menunjukkan layar kunci, yang menjelaskan masalah UI tetapi belum membuktikan penyebab kegagalan filter. Task tetap `[~]`; lihat [handoff Task 19](handoff-2026-11-24.md). Tidak lanjut ke Task 20.
 
 ### Task 20: Enrollment massal — `[ ]`
 - **Tujuan:** admin mendaftarkan ratusan perangkat per hari.
