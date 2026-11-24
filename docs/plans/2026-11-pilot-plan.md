@@ -533,7 +533,9 @@ flowchart LR
 ### Task 20: Enrollment massal — `[~]`
 - **Progres (2026-11-24):**
   - [x] Desain [enrollment massal](../superpowers/specs/2026-11-24-task20-batch-enrollment-design.md) disetujui: QR/PDF saat penerbitan, tanpa cetak ulang dari dashboard.
-  - [ ] [Rencana implementasi](../superpowers/plans/2026-11-24-task20-batch-enrollment.md) siap ditinjau; belum ada perubahan produk.
+  - [x] [Rencana implementasi](../superpowers/plans/2026-11-24-task20-batch-enrollment.md) disetujui.
+  - [~] Endpoint progres dan tes awal tersedia. Regresi PostgreSQL untuk kuota, retry, isolasi tenant, dan pagination lulus; tes HTTP sesi/peran lulus. Belum ada UI atau demo batch.
+  - [ ] Pemeriksaan tombol scan fisik TC22: DataWedge 13.0.325 terpasang dan tidak disuspensi; saat diperiksa keyguard masih tampil, jadi fungsi trigger/profil belum bisa dipastikan.
   - [ ] Progres batch, cetak QR/PDF, onboarding Android, spike StageNow/MX, dan demo pilot.
 - **Tujuan:** admin mendaftarkan ratusan perangkat per hari.
 - **Arahan:** token batch (group, kuota, kedaluwarsa, Wi-Fi); lembar QR siap cetak (PDF); halaman progres batch; Zebra: ekspor profil StageNow (XML + barcode) untuk Wi-Fi, install agent, izin MX Aksesibilitas/MediaProjection setelah QR DO (diawali spike di TC22); non-Zebra: checklist onboarding di agent (tombol ke pengaturan Aksesibilitas).
