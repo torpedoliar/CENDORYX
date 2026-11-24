@@ -515,19 +515,20 @@ flowchart LR
 - **Bukti kelulusan (2026-11-24, `d5fc11b`):** `TestHeartbeatOffsetSpreadsAcrossWindow`, `TestP95NearestRank`, `TestLabOrigin` lulus; `go vet ./cmd/loadagent` bersih. Linux 8 vCPU/4 GiB, `LOAD_AGENTS=4000 LOAD_FANOUT=1000 LOAD_HEARTBEAT_SPREAD=60s bash dev/loadagent-smoke.sh`: heartbeat p95 **4,81 ms**, perintah p95 **6,52 ms** (1.000 ack), CPU **0,27 inti (3,4%)** selama fase heartbeat, inventaris 4.000 dalam **90,10 ms**, `PASS 4000 devices, certificates, and events; 1000 acknowledged commands`. `LOAD_AGENTS=300 LOAD_INTERVAL=12s`: `PASS 300` (300 enrollment/jam). Rincian: [laporan](../laporan-smoke-task18.md).
 - **Catatan/penyimpangan:** Burst 2,249 detik sebelumnya berasal dari model beban yang tidak realistis (4.000 heartbeat pada detik yang sama). Diagnostik: pool DB 80 tetap p95 1,94 detik (bukan penyebab); fase burst memakai 5,67 dari 8 inti, karena 4.000 handshake mTLS dibuka ulang serentak setelah server menutup koneksi idle. Agent nyata sinkron tiap 15 menit lewat WorkManager; uji lulus memakai jendela 60 detik, 15× lebih padat. Tidak ada perubahan kode server produksi. Risiko armada tersinkron (mis. setelah pemadaman listrik) dicatat di laporan. Hosted CI belum dijalankan karena tidak ada push.
 
-### Task 19: Inventaris IMEI dan jaringan — `[~]`
+### Task 19: Inventaris IMEI dan jaringan — `[x]`
 - **Progres (2026-11-24):**
   - [x] Server: migrasi, heartbeat, validasi, pencarian, penyembunyian IMEI.
   - [x] Agent: pembacaan IMEI/MEID dan jaringan + tes JVM.
   - [x] Web: kolom daftar dan detail, i18n.
   - [x] Go, Android, web, dan regresi TC22 lulus (33/33).
-  - [ ] Demo pencarian dari IMEI yang dilaporkan perangkat bermodem.
+  - [x] Demo pencarian dari IMEI yang dilaporkan Samsung Galaxy Tab A SM-T515.
 - **Tujuan:** IMEI/MEID, MAC Wi-Fi, SSID, IP, operator, sinyal terlihat dan bisa dicari.
 - **Arahan:** agent membaca lewat API Device Owner (izin telepon dan lokasi diberikan ke diri sendiri); SSID dilaporkan tidak diketahui bila lokasi mati; migrasi dan field heartbeat; kolom detail dan daftar; `?q=` mencakup IMEI dan MAC; IMEI disembunyikan dari peran tanpa `devices.manage`.
 - **Tes:** parsing dan izin (JVM); validasi dan pencarian (store/httpapi); harness TC22 mengecek IMEI dan SSID.
 - **Demo:** cari perangkat berdasarkan IMEI.
 - **Bukti verifikasi (2026-11-24, implementasi `69344db`):** `go vet ./...` dan 24 paket uji Go lulus (sebagian tes Central dilewati tanpa DB Central khusus). Uji store PostgreSQL `TestNetworkInventoryHeartbeatAndSearch` lulus 3 kali; tes HTTP memverifikasi visibilitas IMEI/MEID dan gerbang pencarian per peran. Android `assembleDebug testDebugUnitTest lintDebug --offline -q` lulus (249 tes JVM, 7 tes inventaris). Web `tsc`, i18n (2016 kunci), kedua build dan demo gate 7/7 lulus, mockup disalin. Uji ulang `pwsh -NoProfile -File server/dev/e2e-device-features.ps1 -Serial 25315524700876 -ApiPort 18781 -AgentPort 18782` dengan layar terbuka dan StatusActivity di depan: **33/33**, `failures: 0` (`E:/gotmp-k2/t19-tc22-recheck.log`). Scan shift, keluar kiosk lewat PIN, pemulihan dan pembersihan filter, serta inventaris jaringan lulus.
-- **Catatan/penyimpangan:** TC22 lab Wi-Fi-only (`ro.radio.noril=yes`, tidak ada fitur telephony), jadi tidak mengirim IMEI. Pencarian IMEI terbukti di tes dengan data sintetis, belum dari heartbeat perangkat bermodem. Uji sebelumnya 30/33 saat layar kunci tampak pada tangkapan layar; tiga cek yang gagal lulus pada uji ulang. Task tetap `[~]`; lihat [handoff Task 19](handoff-2026-11-24.md). Tidak lanjut ke Task 20.
+- **Demo fisik:** Samsung Galaxy Tab A SM-T515 (Android 11/API 30): `adb install` dan `dpm set-device-owner` berhasil. Enrollment token sekali pakai menempatkan tablet di grup dedicated `Lab Task 19 Samsung SM-T515`. PostgreSQL mengonfirmasi heartbeat, IMEI valid, MAC, SSID, IP, dan sertifikat klien mTLS aktif. `GET /v1/devices/{id}` mengembalikan grup yang benar dan IMEI; `GET /v1/devices?q=<IMEI>` mengembalikan tablet tepat satu kali dengan sesi owner. IMEI asli tidak dicatat.
+- **Catatan/penyimpangan:** TC22 Wi-Fi-only tidak mengirim IMEI; demo IMEI memakai Samsung bermodem melalui API yang dipakai dashboard. Enrollment Samsung memakai APK debug lewat USB dan `adb reverse`, bukan jalur QR produksi. Pada TC22, tiga cek yang gagal di putaran awal lulus pada uji ulang 33/33. Task 20 belum dimulai.
 
 ### Task 20: Enrollment massal — `[ ]`
 - **Tujuan:** admin mendaftarkan ratusan perangkat per hari.
