@@ -515,7 +515,12 @@ flowchart LR
 - **Bukti kelulusan (2026-11-24, `d5fc11b`):** `TestHeartbeatOffsetSpreadsAcrossWindow`, `TestP95NearestRank`, `TestLabOrigin` lulus; `go vet ./cmd/loadagent` bersih. Linux 8 vCPU/4 GiB, `LOAD_AGENTS=4000 LOAD_FANOUT=1000 LOAD_HEARTBEAT_SPREAD=60s bash dev/loadagent-smoke.sh`: heartbeat p95 **4,81 ms**, perintah p95 **6,52 ms** (1.000 ack), CPU **0,27 inti (3,4%)** selama fase heartbeat, inventaris 4.000 dalam **90,10 ms**, `PASS 4000 devices, certificates, and events; 1000 acknowledged commands`. `LOAD_AGENTS=300 LOAD_INTERVAL=12s`: `PASS 300` (300 enrollment/jam). Rincian: [laporan](../laporan-smoke-task18.md).
 - **Catatan/penyimpangan:** Burst 2,249 detik sebelumnya berasal dari model beban yang tidak realistis (4.000 heartbeat pada detik yang sama). Diagnostik: pool DB 80 tetap p95 1,94 detik (bukan penyebab); fase burst memakai 5,67 dari 8 inti, karena 4.000 handshake mTLS dibuka ulang serentak setelah server menutup koneksi idle. Agent nyata sinkron tiap 15 menit lewat WorkManager; uji lulus memakai jendela 60 detik, 15× lebih padat. Tidak ada perubahan kode server produksi. Risiko armada tersinkron (mis. setelah pemadaman listrik) dicatat di laporan. Hosted CI belum dijalankan karena tidak ada push.
 
-### Task 19: Inventaris IMEI dan jaringan — `[ ]`
+### Task 19: Inventaris IMEI dan jaringan — `[~]`
+- **Progres (2026-11-24):**
+  - [ ] Server: migrasi, heartbeat, validasi, pencarian, penyembunyian IMEI.
+  - [ ] Agent: pembacaan IMEI/MEID dan jaringan + tes JVM.
+  - [ ] Web: kolom daftar dan detail, i18n.
+  - [ ] Verifikasi: Go, Android, web, TC22.
 - **Tujuan:** IMEI/MEID, MAC Wi-Fi, SSID, IP, operator, sinyal terlihat dan bisa dicari.
 - **Arahan:** agent membaca lewat API Device Owner (izin telepon dan lokasi diberikan ke diri sendiri); SSID dilaporkan tidak diketahui bila lokasi mati; migrasi dan field heartbeat; kolom detail dan daftar; `?q=` mencakup IMEI dan MAC; IMEI disembunyikan dari peran tanpa `devices.manage`.
 - **Tes:** parsing dan izin (JVM); validasi dan pencarian (store/httpapi); harness TC22 mengecek IMEI dan SSID.
