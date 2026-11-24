@@ -530,7 +530,11 @@ flowchart LR
 - **Demo fisik:** Samsung Galaxy Tab A SM-T515 (Android 11/API 30): `adb install` dan `dpm set-device-owner` berhasil. Enrollment token sekali pakai menempatkan tablet di grup dedicated `Lab Task 19 Samsung SM-T515`. PostgreSQL mengonfirmasi heartbeat, IMEI valid, MAC, SSID, IP, dan sertifikat klien mTLS aktif. `GET /v1/devices/{id}` mengembalikan grup yang benar dan IMEI; `GET /v1/devices?q=<IMEI>` mengembalikan tablet tepat satu kali dengan sesi owner. IMEI asli tidak dicatat.
 - **Catatan/penyimpangan:** TC22 Wi-Fi-only tidak mengirim IMEI; demo IMEI memakai Samsung bermodem melalui API yang dipakai dashboard. Enrollment Samsung memakai APK debug lewat USB dan `adb reverse`, bukan jalur QR produksi. Pada TC22, tiga cek yang gagal di putaran awal lulus pada uji ulang 33/33. Task 20 belum dimulai.
 
-### Task 20: Enrollment massal — `[ ]`
+### Task 20: Enrollment massal — `[~]`
+- **Progres (2026-11-24):**
+  - [x] Desain [enrollment massal](../superpowers/specs/2026-11-24-task20-batch-enrollment-design.md) disetujui: QR/PDF saat penerbitan, tanpa cetak ulang dari dashboard.
+  - [ ] [Rencana implementasi](../superpowers/plans/2026-11-24-task20-batch-enrollment.md) siap ditinjau; belum ada perubahan produk.
+  - [ ] Progres batch, cetak QR/PDF, onboarding Android, spike StageNow/MX, dan demo pilot.
 - **Tujuan:** admin mendaftarkan ratusan perangkat per hari.
 - **Arahan:** token batch (group, kuota, kedaluwarsa, Wi-Fi); lembar QR siap cetak (PDF); halaman progres batch; Zebra: ekspor profil StageNow (XML + barcode) untuk Wi-Fi, install agent, izin MX Aksesibilitas/MediaProjection setelah QR DO (diawali spike di TC22); non-Zebra: checklist onboarding di agent (tombol ke pengaturan Aksesibilitas).
 - **Tes:** kuota token batch; render PDF; XML StageNow; e2e progres dengan loadagent.
