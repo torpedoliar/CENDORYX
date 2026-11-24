@@ -397,7 +397,20 @@ object AgentSync {
         val hash = InventoryReport.hashOf(apps)
         if (!InventoryReport.isDue(store.inventoryReportedAt(), store.inventoryHash(), hash, System.currentTimeMillis())) return
         when (val result = api.reportInventory(credential, apps)) {
-            is AgentResponse.Success -> store.saveInventoryReport(hash, System.currentTimeMillis())
+            is AgentResponse.Success -> {
+                val schemas = apps.asSequence().sortedBy { it.packageName }.mapNotNull { app ->
+                    val fields = runCatching { AndroidManagedConfig.fields(context, app.packageName) }.getOrNull()
+                    fields?.takeIf { it.isNotEmpty() }?.let { mapOf("package" to app.packageName, "fields" to it.map { field -> field.wire() }) }
+                }.take(32).toList()
+                when (val report = api.reportManagedConfigSchemas(credential, schemas)) {
+                    is AgentResponse.Success -> store.saveInventoryReport(hash, System.currentTimeMillis())
+                    is AgentResponse.Rejected -> if (report.status == 404 || report.status == 405 || report.status == 401) {
+                        // Older servers and legacy bearer installations cannot receive schema reports.
+                        store.saveInventoryReport(hash, System.currentTimeMillis())
+                    }
+                    else -> Unit
+                }
+            }
             is AgentResponse.Unauthorized -> session.onUnauthorized("inventory refused (HTTP " + result.status + ")")
             else -> Unit // transient; the next pass retries
         }

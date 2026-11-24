@@ -1229,6 +1229,12 @@ export const id: Shape<typeof en> = {
     "empty": "Pilih token untuk menampilkan kode QR-nya."
   },
   "pol": {
+    "managed": {
+      "title": "Konfigurasi terkelola", "hint": "Pembacaan balik Android mengonfirmasi penyimpanan, bukan efek di aplikasi vendor.",
+      "device": "Perangkat referensi", "package": "Aplikasi", "set": "Isi", "unset": "Jangan atur", "add": "Tambah entri", "remove": "Hapus entri",
+      "replace": "Buang konfigurasi terkelola saat ini dari draf?", "removeRule": "Hapus konfigurasi terkelola",
+      "empty": "Perangkat ini belum melaporkan skema yang kompatibel.", "stale": "Pilih skema aplikasi terkini untuk mengedit aturan ini."
+    },
     "live": {
       "title": "Kebijakan (live)",
       "policy": "Kebijakan",

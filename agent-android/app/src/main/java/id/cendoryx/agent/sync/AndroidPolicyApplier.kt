@@ -20,6 +20,8 @@ import id.cendoryx.agent.core.KioskPlan
 import id.cendoryx.agent.core.KioskRule
 import id.cendoryx.agent.core.LocationRule
 import id.cendoryx.agent.core.OemConfigRule
+import id.cendoryx.agent.core.ManagedConfig
+import id.cendoryx.agent.core.ManagedConfigRule
 import id.cendoryx.agent.core.PasswordRule
 import id.cendoryx.agent.core.PolicyRule
 import id.cendoryx.agent.core.PolicyApplier
@@ -65,6 +67,16 @@ class AndroidPolicyApplier(
         var kioskSeen = false
         var locationSeen = false
         var oemConfigSeen = false
+        val managed = rules.filterIsInstance<ManagedConfigRule>().singleOrNull()
+        val legacy = rules.filterIsInstance<OemConfigRule>().singleOrNull()
+        // Never clear a package that the other rule owns in this revision.
+        if (managed == null && store.managedConfigPackage() != null) {
+            outcomes.add(guard("managed_config") {
+                val previous = store.managedConfigPackage() ?: return@guard
+                if (previous != legacy?.packageName) dpm.setApplicationRestrictions(admin, previous, null)
+                store.setManagedConfigPackage(null)
+            })
+        }
         var passwordSeen = false
         var screenCaptureSeen = false
         var statusBarSeen = false
@@ -82,6 +94,21 @@ class AndroidPolicyApplier(
                 is KioskRule -> { kioskSeen = true; outcomes.add(applyKiosk(dpm, rule)) }
                 is LocationRule -> { locationSeen = true; outcomes.add(applyLocation(dpm, rule)) }
                 is OemConfigRule -> { oemConfigSeen = true; outcomes.add(applyOemConfig(dpm, rule)) }
+                is ManagedConfigRule -> outcomes.add(guard(rule.name) {
+                    require(rule.packageName != legacy?.packageName) { "conflicting configuration rules" }
+                    val fields = AndroidManagedConfig.fields(context, rule.packageName) ?: error("manifest schema unavailable")
+                    require(ManagedConfig.revision(fields) == rule.revision) { "manifest schema changed" }
+                    val desired = AndroidManagedConfig.bundle(fields, rule.restrictions)
+                    val previous = store.managedConfigPackage()
+                    if (previous != null && previous != rule.packageName && previous != legacy?.packageName) {
+                        dpm.setApplicationRestrictions(admin, previous, null)
+                    }
+                    store.setManagedConfigPackage(rule.packageName)
+                    dpm.setApplicationRestrictions(admin, rule.packageName, desired)
+                    check(AndroidManagedConfig.same(desired, dpm.getApplicationRestrictions(admin, rule.packageName) ?: android.os.Bundle())) {
+                        "Android restrictions readback differs"
+                    }
+                })
                 is PasswordRule -> { passwordSeen = true; outcomes.add(applyPassword(dpm, rule)) }
                 is ScreenCaptureRule -> { screenCaptureSeen = true; outcomes.add(applyScreenCapture(dpm, rule)) }
                 is StatusBarRule -> { statusBarSeen = true; outcomes.add(applyStatusBar(dpm, rule)) }
@@ -99,7 +126,11 @@ class AndroidPolicyApplier(
         if (!installSeen) outcomes.add(clearInstall(dpm))
         if (!kioskSeen) outcomes.add(clearKiosk(dpm))
         if (!locationSeen) outcomes.add(clearLocation(dpm))
-        if (!oemConfigSeen) outcomes.add(clearOemConfig(dpm))
+        if (!oemConfigSeen) {
+            if (managed != null && store.oemConfigPackage() == managed.packageName) {
+                if (outcomes.any { it.rule == managed.name && it.state == RuleApplyState.APPLIED }) store.setOemConfigPackage(null)
+            } else outcomes.add(clearOemConfig(dpm))
+        }
         if (!passwordSeen) outcomes.add(clearPassword(dpm))
         if (!screenCaptureSeen) outcomes.add(clearScreenCapture(dpm))
         if (!statusBarSeen) outcomes.add(clearStatusBar(dpm))

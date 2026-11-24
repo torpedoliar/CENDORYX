@@ -228,6 +228,9 @@ func (p *PG) SaveDraft(ctx context.Context, tenantID, policyID string, revision 
 		if err != nil {
 			return err
 		}
+		if err := validateManagedConfigPolicy(ctx, tx, pid, rules); err != nil {
+			return err
+		}
 		var versionNumber int
 		err = tx.QueryRow(ctx, "UPDATE policy_version SET rules = $2::jsonb WHERE policy_id = $1 AND state = 'draft' RETURNING version_number",
 			pid, string(rules)).Scan(&versionNumber)
@@ -280,6 +283,9 @@ func (p *PG) PublishPolicy(ctx context.Context, tenantID, policyID string, revis
 		}
 		if err := policyrules.Validate(rules); err != nil {
 			return &PolicyRulesError{Reason: err.Error()}
+		}
+		if err := validateManagedConfigPolicy(ctx, tx, pid, rules); err != nil {
+			return err
 		}
 		var versionID string
 		var versionNumber int

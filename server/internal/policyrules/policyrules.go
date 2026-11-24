@@ -33,6 +33,8 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/cendoryx/cendoryx/server/internal/managedconfig"
 )
 
 // Bounds keep a rule set small enough that the agent can echo every apply result back in
@@ -96,6 +98,17 @@ func Validate(rules []byte) error {
 			err = validateLocation(obj[k])
 		case "oem_config":
 			err = validateOemConfig(obj[k])
+		case "managed_config":
+			var rule managedconfig.Rule
+			rule, err = managedconfig.ParseRule(obj[k])
+			if old, exists := obj["oem_config"]; err == nil && exists {
+				var legacy struct {
+					Package string `json:"package"`
+				}
+				if json.Unmarshal(old, &legacy) == nil && legacy.Package == rule.Package {
+					return fmt.Errorf("oem_config and managed_config cannot target the same package")
+				}
+			}
 		case "web_filter":
 			err = validateWebFilter(obj[k])
 		case "password":

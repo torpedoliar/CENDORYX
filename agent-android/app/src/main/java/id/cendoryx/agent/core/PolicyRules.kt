@@ -53,6 +53,11 @@ data class OemConfigRule(val packageName: String, val restrictions: Map<String, 
     override val name: String get() = PolicyRuleNames.OEM_CONFIG
 }
 
+data class ManagedConfigRule(val packageName: String, val revision: String, val restrictions: Map<String, Any?>) : PolicyRule() {
+    override val name: String get() = "managed_config"
+    override fun toString(): String = "ManagedConfigRule(package=$packageName)"
+}
+
 data class KioskRule(val allowlist: List<String>, val exitPin: KioskExitPin? = null) : PolicyRule() {
     override val name: String get() = PolicyRuleNames.KIOSK
 }
@@ -169,6 +174,16 @@ object PolicyRules {
                 PolicyRuleNames.KIOSK -> parseKiosk(value, key, unsupported)?.let { parsed.add(it) }
                 PolicyRuleNames.LOCATION -> parseLocation(value, key, unsupported)?.let { parsed.add(it) }
                 PolicyRuleNames.OEM_CONFIG -> parseOemConfig(value, key, unsupported)?.let { parsed.add(it) }
+                "managed_config" -> {
+                    val obj = value as? Map<*, *>
+                    val pkg = obj?.get("package") as? String
+                    val rev = obj?.get("schema_revision") as? String
+                    val restrictions = obj?.get("restrictions") as? Map<*, *>
+                    if (pkg != null && pkg.matches(Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")) &&
+                        rev != null && rev.matches(Regex("[0-9a-f]{64}")) && restrictions != null && restrictions.keys.all { it is String }) {
+                        parsed.add(ManagedConfigRule(pkg, rev, restrictions.entries.associate { (k, v) -> k as String to v }))
+                    } else unsupported.add(UnsupportedRule(key, "invalid managed configuration"))
+                }
                 PolicyRuleNames.WEB_FILTER -> parseWebFilter(value, key, unsupported)?.let { parsed.add(it) }
                 PolicyRuleNames.PASSWORD -> parsePassword(value, key, unsupported)?.let { parsed.add(it) }
                 PolicyRuleNames.SCREEN_CAPTURE -> parseSimple(value, key, "blocked", unsupported) { blocked ->

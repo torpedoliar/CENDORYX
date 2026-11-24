@@ -971,6 +971,27 @@ export type ApiPolicyVersion = {
 
 export type ApiPolicyDetail = ApiPolicy & { versions: ApiPolicyVersion[] }
 
+export type ManagedConfigField = {
+  key: string; title: string; type: 'bool' | 'integer' | 'string' | 'choice' | 'multi_select' | 'bundle' | 'bundle_array'
+  choices?: string[]; children?: ManagedConfigField[]
+}
+export type ManagedConfigSchema = { package: string; schema_revision: string; fields: ManagedConfigField[] }
+export type ManagedConfigRule = { package: string; schema_device_id: string; schema_revision: string; restrictions: Record<string, unknown> }
+
+export async function fetchManagedConfigSchemas(base: string, policy: string, device: string, signal: AbortSignal): Promise<ManagedConfigSchema[]> {
+  const schemas: ManagedConfigSchema[] = []
+  let token = ''
+  do {
+    const q = new URLSearchParams({ device_id: device, page_token: token })
+    const res = await fetch(`${base}/v1/policies/${encodeURIComponent(policy)}/managed-config/schemas?${q}`, { signal, credentials: 'include' })
+    if (!res.ok) throw await readApiError(res)
+    const page = await res.json() as { schemas: ManagedConfigSchema[]; next_page_token: string }
+    schemas.push(...page.schemas)
+    token = page.next_page_token
+  } while (token && schemas.length < 32)
+  return schemas
+}
+
 export async function fetchPolicies(
   base: string,
   opts: { signal?: AbortSignal; credentials?: RequestCredentials } = {},

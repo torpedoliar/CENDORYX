@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { AppWindow, Check, Globe, Info, LayoutGrid, MapPin, RefreshCcw, Rocket, ShieldCheck, Undo2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -14,6 +14,8 @@ import { POLICY_WRITE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { CATS, diffCount, draftByPolicy, minApi, type PolicyDraft } from './policyModel'
 import { RuleEditor, unknownRuleKeys } from './RuleEditor'
+import { ManagedConfigEditor } from './ManagedConfigEditor'
+import type { ManagedConfigRule } from '../../lib/api'
 
 export function PoliciesPage() {
   const { t } = useTranslation()
@@ -264,16 +266,19 @@ function LivePoliciesPanel() {
   const [busy, setBusy] = useState(false)
   const unknownKeys = unknownRuleKeys(rules)
 
+  const detailRequest = useRef(0)
   const loadDetail = useCallback(async (id: string, signal?: AbortSignal) => {
     if (!base || !id) return
+    const request = ++detailRequest.current
+    setDetail(null)
     try {
       const d = await fetchPolicyDetail(base, id, { signal, credentials: "include" })
-      if (signal?.aborted) return
+      if (signal?.aborted || request !== detailRequest.current) return
       setDetail(d)
       setRules(rulesOf(d))
       setFailure("")
     } catch {
-      if (!signal?.aborted) setFailure(t("pol.live.error"))
+      if (!signal?.aborted && request === detailRequest.current) setFailure(t("pol.live.error"))
     }
   }, [base, t])
 
@@ -345,6 +350,13 @@ function LivePoliciesPanel() {
         {detail && <div className="p-5">
           <div className="text-[12px] text-ink-3">{t("pol.live.rules")}</div>
           <RuleEditor rules={rules} onChange={setRules} />
+          <ManagedConfigEditor key={`${detail.id}:${detail.revision}`} base={base} policy={detail.id} group={detail.group_id}
+            rule={rules.managed_config as ManagedConfigRule | undefined} change={value => setRules(previous => {
+              const next = { ...previous }
+              if (value) next.managed_config = value
+              else delete next.managed_config
+              return next
+            })} />
           {unknownKeys.length > 0 && <p className="mt-2 text-[11px] text-safety-ink">{t("pol.live.rawPreserved", { keys: unknownKeys.join(", ") })}</p>}
           <p className="mt-2 text-[11px] text-ink-3">{t("pol.live.rulesHint")}</p>
         </div>}

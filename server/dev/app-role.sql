@@ -141,6 +141,7 @@ GRANT DELETE ON public.device_event TO cendoryx_app;
 -- Application inventory (migration 0020): a report replaces the device's snapshot, so the
 -- agent path inserts and deletes its own rows; the dashboard reads.
 GRANT SELECT, INSERT, DELETE ON public.device_app TO cendoryx_app;
+GRANT SELECT, INSERT, DELETE ON public.managed_config_schema TO cendoryx_app;
 -- Shift custody (migration 0021): an unknown operator is rejected AND raises an alert
 -- (ADR 0009), so the event pipeline needs INSERT on alert; acknowledging reuses UPDATE.
 GRANT INSERT ON public.alert TO cendoryx_app;

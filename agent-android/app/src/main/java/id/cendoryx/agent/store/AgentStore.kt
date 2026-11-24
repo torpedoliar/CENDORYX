@@ -370,6 +370,12 @@ class AgentStore(context: Context) {
 
     @Synchronized fun oemConfigPackage(): String? = prefs.getString(KEY_OEM_CONFIG_PACKAGE, null)
 
+    fun managedConfigPackage(): String? = prefs.getString("managed_config_package", null)
+
+    fun setManagedConfigPackage(pkg: String?) {
+        check(prefs.edit().putString("managed_config_package", pkg).commit()) { "could not store managed config target" }
+    }
+
     /** The reset-password token (ADR 0054), Keystore-encrypted like the credential. */
     fun resetPasswordToken(): ByteArray? =
         secure.get(SECURE_RESET_TOKEN)?.let { android.util.Base64.decode(it, android.util.Base64.NO_WRAP) }

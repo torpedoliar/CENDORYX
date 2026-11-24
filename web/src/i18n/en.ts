@@ -1226,6 +1226,12 @@ export const en = {
     "empty": "Select a token to show its QR code."
   },
   "pol": {
+    "managed": {
+      "title": "Managed configuration", "hint": "Android readback confirms storage, not the effect in the vendor app.",
+      "device": "Reference device", "package": "Application", "set": "Set", "unset": "Unset", "add": "Add entry", "remove": "Remove entry",
+      "replace": "Discard the current managed configuration from this draft?", "removeRule": "Remove managed configuration",
+      "empty": "No compatible schemas reported by this device.", "stale": "Select the current application schema to edit this rule."
+    },
     "live": {
       "title": "Policies (live)",
       "policy": "Policy",

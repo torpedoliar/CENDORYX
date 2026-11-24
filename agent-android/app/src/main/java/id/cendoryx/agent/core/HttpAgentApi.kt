@@ -97,6 +97,17 @@ class HttpAgentApi(
     fun reportInventory(credential: String, apps: List<InstalledApp>): AgentResponse<Int> =
         call(AgentWire.inventory(serverUrl, credential, apps, userAgent), AgentWire::interpretInventory)
 
+    fun reportManagedConfigSchemas(credential: String, schemas: List<Map<String, Any?>>): AgentResponse<Unit> =
+        call(HttpRequest(
+            method = "POST",
+            url = "$serverUrl/v1/agent/managed-config/schemas",
+            headers = mapOf("Content-Type" to AgentWire.CONTENT_TYPE, "User-Agent" to userAgent, "Authorization" to "Bearer $credential"),
+            body = Json.encode(mapOf("schemas" to schemas)),
+        )) { response ->
+            if (response.status == 204) AgentResponse.Success(Unit)
+            else AgentResponse.Rejected(response.status, "schema report not accepted")
+        }
+
     /** Uploads one outbox batch; dispositions decide what the agent may forget, the watermark drives recovery. */
     fun uploadEvents(credential: String, events: List<OutboxEvent>): AgentResponse<UploadReply> =
         call(AgentWire.uploadEvents(serverUrl, credential, events, userAgent), AgentWire::interpretUpload)
