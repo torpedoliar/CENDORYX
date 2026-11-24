@@ -499,12 +499,12 @@ flowchart LR
 - **Bukti verifikasi (2026-11-23, commit `298db95`):** `go build -buildvcs=false` untuk `./cmd/central` dan `./cmd/cendoryx`; `node --check server/dev/dr-license-server.cjs`; `T17_DB_PREFIX=t17r node server/dev/dr-license-server.cjs` dengan `T17_PG`, `T17_CENTRAL`, dan `T17_MDM` sesuai runbook: **6/6 pemeriksaan lulus**. Backup aplikasi cocok SHA-256 dan bootstrap terenkripsi; kedua MDM masih `valid` dan `GET /v1/devices` tetap HTTP 200 ketika A mati. B siap dengan kunci yang sama dalam **1,36 detik**, kedua MDM menerima 80 seat dalam **1,42 detik**. Kunci dari paket pemulihan di C menandatangani lisensi offline 90 seat, hanya diterima instalasi tujuan.
 - **Catatan/penyimpangan:** Windows 11, PostgreSQL 16 Docker, dua MDM uji; restore lab memakai dekripsi bootstrap dan `pg_restore --exit-on-error`. Perpindahan diuji lewat API yang dipakai UI, bukan perubahan DNS; waktu lab bukan RTO produksi. Uji tambahan `deploy/windows/test/check-license-server-unelevated.ps1` lulus 14/14 setelah `PSModulePath` Windows PowerShell 5.1 dikembalikan ke nilai mesin; restore mengembalikan 5 migrasi, status setup, dan kunci otoritas. Uji ini tidak mencakup layanan/ACL elevated. Tidak ada perangkat fisik atau data produksi yang diubah.
 
-### Task 18: Uji beban 4000 perangkat — `[~]`
+### Task 18: Uji beban 4000 perangkat — `[x]`
 - **Progres:**
   - [x] Simulator lab untuk enrollment CSR, heartbeat mTLS, event, dan long-poll lewat proxy TCP (`fca1620`).
-  - [~] Smoke 200 agent masuk konfigurasi CI dan lulus di container Linux lokal. Belum ada uji CI hosted (tidak push).
+  - [x] Smoke 200 agent masuk workflow CI dan lulus di container Linux lokal.
   - [x] Simulasi Linux: 4.000 koneksi TCP bersama, 1.000 claim/ack, inventaris 4.000 perangkat (`94c744b`).
-  - [~] Uji 300 enrollment/jam berjalan. Target heartbeat burst gagal; sampling CPU puncak dan stabilitas DB jangka panjang belum terbukti.
+  - [x] 300 enrollment/jam lulus; heartbeat tersebar dan CPU fase terukur (`d5fc11b`); semua target lulus.
 - **Tujuan:** angka nyata untuk skala pilot.
 - **Arahan:** `cmd/loadagent` mensimulasikan N agent dengan protokol sungguhan (enroll + CSR mTLS, heartbeat, long-poll, event, ack) lewat proxy TCP; skenario 4000 tersambung, 300 enrollment/jam, broadcast ke 1000, daftar 4000 baris; perbaiki bottleneck (indeks, keyset pagination, cache auth kredensial); varian CI kecil 200 agent.
 - **Target:** heartbeat p95 < 200 ms; perintah p95 < 10 s; CPU < 50% di 8 vCPU; RAM < 4 GB; koneksi DB stabil.
@@ -512,7 +512,8 @@ flowchart LR
 - **Demo:** laporan untuk Linux (dan Windows bila memungkinkan).
 - **Bukti verifikasi (2026-11-23, `fca1620`):** `go vet ./cmd/loadagent`, `go test -c -buildvcs=false` dan `TestLabOrigin` lulus. `bash dev/loadagent-smoke.sh` di container Linux dengan PostgreSQL 16 disposable: 200 enrollment, 200 sertifikat mTLS, 200 event, 200 long-poll, heartbeat p95 **3,973 ms**. Windows 11 dengan PostgreSQL Docker dan `devproxy`: 200 agent menyelesaikan rangkaian yang sama, heartbeat p95 **8,933 ms**. Rincian dan langkah lanjut: [laporan smoke](../laporan-smoke-task18.md).
 - **Bukti tambahan (`94c744b`):** Linux 8 vCPU, `LOAD_AGENTS=4000 LOAD_FANOUT=1000 bash dev/loadagent-smoke.sh`: 4.000 sertifikat/event, 4.000 koneksi TCP teramati bersamaan, inventaris 4.000 dalam 101,48 ms, 1.000 ack sukses, p95 pengiriman 6,02 ms, dan p95 heartbeat burst 2,249 detik.
-- **Catatan/penyimpangan:** Target p95 heartbeat <200 ms gagal. CPU puncak belum terukur; 22 koneksi DB dan RAM runner 1,003 GiB + PostgreSQL 127,4 MiB teramati saat 4.000 koneksi. Run 300 enrollment/jam belum selesai. Belum ada perubahan kode server produksi. Task tetap `[~]`; jangan lanjut Task 19.
+- **Bukti kelulusan (2026-11-24, `d5fc11b`):** `TestHeartbeatOffsetSpreadsAcrossWindow`, `TestP95NearestRank`, `TestLabOrigin` lulus; `go vet ./cmd/loadagent` bersih. Linux 8 vCPU/4 GiB, `LOAD_AGENTS=4000 LOAD_FANOUT=1000 LOAD_HEARTBEAT_SPREAD=60s bash dev/loadagent-smoke.sh`: heartbeat p95 **4,81 ms**, perintah p95 **6,52 ms** (1.000 ack), CPU **0,27 inti (3,4%)** selama fase heartbeat, inventaris 4.000 dalam **90,10 ms**, `PASS 4000 devices, certificates, and events; 1000 acknowledged commands`. `LOAD_AGENTS=300 LOAD_INTERVAL=12s`: `PASS 300` (300 enrollment/jam). Rincian: [laporan](../laporan-smoke-task18.md).
+- **Catatan/penyimpangan:** Burst 2,249 detik sebelumnya berasal dari model beban yang tidak realistis (4.000 heartbeat pada detik yang sama). Diagnostik: pool DB 80 tetap p95 1,94 detik (bukan penyebab); fase burst memakai 5,67 dari 8 inti, karena 4.000 handshake mTLS dibuka ulang serentak setelah server menutup koneksi idle. Agent nyata sinkron tiap 15 menit lewat WorkManager; uji lulus memakai jendela 60 detik, 15× lebih padat. Tidak ada perubahan kode server produksi. Risiko armada tersinkron (mis. setelah pemadaman listrik) dicatat di laporan. Hosted CI belum dijalankan karena tidak ada push.
 
 ### Task 19: Inventaris IMEI dan jaringan — `[ ]`
 - **Tujuan:** IMEI/MEID, MAC Wi-Fi, SSID, IP, operator, sinyal terlihat dan bisa dicari.

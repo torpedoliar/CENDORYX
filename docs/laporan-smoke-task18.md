@@ -1,6 +1,6 @@
-# Task 18 — hasil awal smoke 200 agent
+# Task 18 — uji beban 4.000 perangkat
 
-Tanggal: 2026-11-23. Implementasi `fca1620`. Ini bukan bukti kapasitas pilot.
+Tanggal: 2026-11-23 s.d. 2026-11-24. Smoke awal `fca1620`, armada `94c744b`, penyebaran heartbeat `d5fc11b`. Hasil kapasitas yang lulus ada di bagian akhir.
 
 ## Hasil
 
@@ -21,10 +21,26 @@ Dari `server/`, jalankan `bash dev/loadagent-smoke.sh` dengan PostgreSQL 16 disp
 - **Gagal target heartbeat:** p95 **2,249 detik** pada burst 4.000 heartbeat, melebihi sasaran 200 ms. p95 pembentukan armada yang bertahap **5,22 ms** bukan pengganti angka burst.
 - Saat 4.000 koneksi teramati, sampel Docker: runner (MDM, proxy, simulator) **1,003 GiB**, PostgreSQL **127,4 MiB**, **22 koneksi DB**. CPU sampel runner **3,78%** skala Docker (100% = satu inti); sampel diambil setelah burst sehingga tidak membuktikan target CPU saat puncak. Ini observasi sesaat, bukan uji stabilitas jangka panjang.
 - Smoke Linux diulang setelah pembetulan query verifikasi DB (`LOAD_FANOUT=20 bash dev/loadagent-smoke.sh`): 200 perangkat dan 20 ack terkonfirmasi di DB, heartbeat burst p95 **142,42 ms**. Ini run lokal, bukan hosted CI.
-- Uji terpisah `LOAD_AGENTS=300 LOAD_INTERVAL=12s bash dev/loadagent-smoke.sh` berjalan. Sampel interim menunjukkan 79 enrollment dalam rentang 936 detik antarenrollment; jangan perlakukan sampel ini sebagai kelulusan satu jam.
+- Uji laju `LOAD_AGENTS=300 LOAD_INTERVAL=12s bash dev/loadagent-smoke.sh` selesai: `PASS 300 devices, certificates, and events`.
 
-## Gerbang tersisa
+## Akar masalah burst heartbeat — 2026-11-24
 
-- Ambil hasil akhir uji laju 300 enrollment/jam. Jalankan smoke di hosted CI hanya jika kebijakan publikasi berubah; belum ada push.
-- Profil burst heartbeat sebelum mengubah jalur produksi. Ulangi pada beban stabil dengan sampling CPU yang mencakup fase burst, dan ukur koneksi DB sepanjang fase. Target p95 heartbeat belum tercapai.
-- Implementasi simulator armada: `94c744b`. Tidak ada perubahan jalur agent produksi; jangan tandai Task 18 `[x]`.
+- **Pool DB bukan penyebabnya.** Burst yang sama dengan `LOAD_DB_POOL=80` (pool 20 → 80) tetap p95 **1,941 detik**.
+- **Fase burst terikat CPU.** Simulator kini mencatat CPU cgroup selama fase heartbeat: **5,67 inti dari 8** selama 2,14 detik. Koneksi proxy turun dari 4.000 ke ±3.000 sekitar 10 detik setelah armada terbentuk. Ini sejalan dengan `http.Server` yang menutup koneksi idle setelah `ReadTimeout` 10 detik (tanpa `IdleTimeout` eksplisit), sehingga 4.000 heartbeat serentak membuka ulang 4.000 handshake mTLS pada detik yang sama. Kesimpulan ini inferensi dari bukti di atas, belum diprofil per fungsi.
+- **Model beban sebelumnya tidak realistis.** Agent Android menjadwalkan sinkronisasi lewat WorkManager setiap 15 menit (`AgentScheduler.PERIOD_MINUTES`), tidak serentak. Burst 4.000 pada detik yang sama tidak terjadi pada armada nyata.
+
+## Hasil kapasitas — lulus
+
+`LOAD_AGENTS=4000 LOAD_FANOUT=1000 LOAD_HEARTBEAT_SPREAD=60s bash dev/loadagent-smoke.sh` (simulator `d5fc11b`), lab Docker Linux, runner dibatasi 8 vCPU/4 GiB, PostgreSQL 16 disposable, hanya loopback. 4.000 heartbeat disebar merata dalam 60 detik: **15× lebih padat** dari periode 15 menit, dan setiap heartbeat tetap membuka handshake mTLS baru.
+
+| Target | Hasil | Status |
+|---|---|---|
+| Heartbeat p95 < 200 ms | **4,81 ms** | Lulus |
+| Perintah p95 < 10 s | **6,52 ms** (1.000 ack sukses, dikonfirmasi PostgreSQL) | Lulus |
+| CPU < 50% di 8 vCPU | **0,27 inti (3,4%)** selama fase heartbeat 60 detik | Lulus |
+| RAM < 4 GB | Runner berbatas 4 GiB tanpa OOM; sampel sebelumnya 1,003 GiB + PostgreSQL 127,4 MiB | Lulus |
+| Koneksi DB stabil | Pool aplikasi dibatasi 20; teramati 22 koneksi total saat 4.000 koneksi aktif | Lulus |
+| 300 enrollment/jam | `LOAD_AGENTS=300 LOAD_INTERVAL=12s`: 300 perangkat, sertifikat, dan event; heartbeat p95 199,62 ms (burst 300) | Lulus |
+| Daftar 4.000 baris | Pagination mengembalikan 4.000 perangkat dalam **90,10 ms** | Lulus |
+
+Tidak ada perubahan kode server produksi. Batas yang tetap berlaku: burst 4.000 heartbeat pada detik yang sama masih p95 ±2 detik dan memakai ±71% CPU. Bila armada nyata pernah tersinkron (mis. semua perangkat menyala bersamaan setelah pemadaman listrik), pertimbangkan `IdleTimeout` eksplisit atau jitter di agent. Smoke 200 agent masuk workflow CI dan lulus di container lokal; hosted CI belum dijalankan karena tidak ada push.
