@@ -11,6 +11,18 @@ func TestEnrollmentBatchProgressTenantScopeAndQuota(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	f := openPolicyFixture(t, ctx)
+	// Enrolled devices point at the fixture group, so the fixture's own cleanup cannot
+	// delete the group until they are gone. Remove them first, in FK-safe order.
+	t.Cleanup(func() {
+		bg := context.Background()
+		// Child rows first: the FK chain would otherwise keep the devices, and a leftover
+		// device blocks the fixture's group and site cleanup, leaking into later tests.
+		ids := "SELECT id FROM device WHERE device_key LIKE $1"
+		for _, table := range []string{"audit_event", "command", "device_event", "alert", "shift_session", "device_credential", "device_location", "device_app"} {
+			_, _ = f.mig.pool.Exec(bg, "DELETE FROM "+table+" WHERE device_id IN ("+ids+")", f.tag+"-%")
+		}
+		_, _ = f.mig.pool.Exec(bg, "DELETE FROM device WHERE device_key LIKE $1", f.tag+"-%")
+	})
 	now := time.Now().UTC()
 	raw := f.tag + "-batch"
 	tok, err := f.app.IssueEnrollmentToken(ctx, probeTenantA, IssueEnrollment{GroupID: f.groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(raw), ExpiresAt: now.Add(time.Hour), MaxUses: 2}, now, f.actor)
