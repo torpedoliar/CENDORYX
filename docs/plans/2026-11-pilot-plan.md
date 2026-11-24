@@ -538,14 +538,14 @@ flowchart LR
   - [x] Cetak QR sekali pakai: tombol hanya saat token aktif + APK provisioning ada, dialog peringatan, halaman cetak terpisah.
   - [x] Onboarding Android non-Zebra: petunjuk + tombol ke Pengaturan Aksesibilitas; Zebra tidak menampilkannya.
   - [x] Demo lab: batch 51 = 50 agent `cmd/loadagent` + TC22, progres menampilkan 51/51 aktif dan token `exhausted`; token baru berikutnya berjalan normal.
-  - [ ] Uji kompatibilitas StageNow/MX di TC22: paket StageNow dan MX terpasang; profil Wi-Fi/pemasangan/izin belum diekspor atau diuji.
-  - [ ] Regresi TC22 penuh setelah perubahan agent.
+  - [x] Regresi TC22 penuh setelah perubahan agent: **33/33**, `failures: 0`.
+  - [~] StageNow/MX: paket vendor terpasang di TC22, tetapi StageNow Studio tidak ada di mesin build; profil XML/barcode resmi belum bisa dibuat atau diuji. Rincian di [runbook](../runbooks/task20-enrollment-batch.md).
 - **Tujuan:** admin mendaftarkan ratusan perangkat per hari.
 - **Arahan:** token batch (group, kuota, kedaluwarsa, Wi-Fi); lembar QR siap cetak (PDF); halaman progres batch; Zebra: ekspor profil StageNow (XML + barcode) untuk Wi-Fi, install agent, izin MX Aksesibilitas/MediaProjection setelah QR DO (diawali spike di TC22); non-Zebra: checklist onboarding di agent (tombol ke pengaturan Aksesibilitas).
 - **Tes:** kuota token batch; render PDF; XML StageNow; e2e progres dengan loadagent.
 - **Demo:** cetak lembar QR; 50 perangkat simulasi + TC22 terlihat di progres.
 - **Bukti verifikasi:** Go: `TestEnrollmentBatchProgressTenantScopeAndQuota` (kuota, retry identitas sama, isolasi tenant, pagination) dan `TestEnrollmentBatchProgressReturnsMetadataWithoutSecrets` (401/403/404, tanpa token/hash/password, `no-store`) lulus; suite `internal/store` penuh juga lulus. Android `assembleDebug testDebugUnitTest lintDebug` lulus. Web `tsc`, paritas i18n, dua build, demo gate lulus. `web/dev/e2e-batch-enrollment.cjs` lulus: QR + tombol cetak hanya saat APK ada, halaman cetak hanya QR, reload membuang lembar, progres tanpa rahasia, 0 page error. Demo lab DB `t20_lab`: batch kuota 51 berisi 50 agent simulasi + TC22; progres 51/51 aktif, status `exhausted`.
-- **Catatan/penyimpangan:** StageNow/MX belum diekspor atau diuji (paket terpasang di TC22; profil Wi-Fi, pemasangan agent, izin belum dibuat). Tidak ada cetak ulang dari dashboard. TC22 harus di-retire lewat UI untuk pindah batch; QR lama tidak boleh dipakai ulang (pengamanan replay). Pemeriksaan tombol scan fisik TC22 tidak tuntas karena keyguard masih tampil saat diperiksa. Task tetap `[~]`.
+- **Catatan/penyimpangan:** StageNow/MX belum diekspor atau diuji: StageNow Studio tidak tersedia di mesin build, dan format barcode proprieter tidak dibuat dengan tangan. Regresi TC22 33/33 lulus setelah perubahan agent. Tidak ada cetak ulang dari dashboard. TC22 harus di-retire lewat UI untuk pindah batch; QR lama tidak boleh dipakai ulang (pengamanan replay). Pemeriksaan tombol scan fisik TC22 tidak tuntas karena keyguard masih tampil saat diperiksa. Rincian operasional: [runbook Task 20](../runbooks/task20-enrollment-batch.md). Task tetap `[~]` menunggu keputusan Anda: terima pengecualian StageNow untuk pilot, atau tunda sampai Studio tersedia.
 
 ### Task 21: Managed config / OEMConfig bertingkat — `[ ]`
 - **Tujuan:** atur scanner, tombol, Wi-Fi lewat aplikasi OEMConfig apa pun.
