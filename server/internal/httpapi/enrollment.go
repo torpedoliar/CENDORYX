@@ -130,6 +130,46 @@ func registerEnrollmentRoutes(mux *http.ServeMux, opts Options) {
 	mux.Handle("GET /v1/enrollment-tokens", requireCap(opts, auth.CapEnrollmentIssue, reason, func(w http.ResponseWriter, r *http.Request, s store.Session) {
 		handleListEnrollmentTokens(w, r, opts, s.TenantID)
 	}))
+	mux.Handle("GET /v1/enrollment-tokens/{id}/progress", requireCap(opts, auth.CapEnrollmentIssue, reason, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+		reader, ok := opts.Enrollment.(interface {
+			EnrollmentBatchProgress(context.Context, string, string, int, string) (store.EnrollmentBatchProgress, error)
+		})
+		if !ok {
+			writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "unavailable", Reason: "batch progress unavailable"})
+			return
+		}
+		if id := r.PathValue("id"); !ids.IsUUID(id) {
+			// Not found, not bad request: the same answer the token route gives, so a
+			// malformed id cannot distinguish itself from a foreign one.
+			writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "enrollment token not found"})
+			return
+		}
+		q := r.URL.Query()
+		size, err := parsePageSize(q.Get("page_size"))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: err.Error()})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		page, err := reader.EnrollmentBatchProgress(ctx, s.TenantID, r.PathValue("id"), size, q.Get("page_token"))
+		switch {
+		case errors.Is(err, store.ErrEnrollmentNotFound):
+			writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "enrollment token not found"})
+		case errors.Is(err, store.ErrInvalidToken):
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "page_token is not valid"})
+		case err != nil:
+			writeStoreError(w, "read batch progress", err)
+		default:
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, struct {
+				Token             enrollmentTokenDTO            `json:"token"`
+				ActiveDeviceCount int                           `json:"active_device_count"`
+				Devices           []store.EnrollmentBatchDevice `json:"devices"`
+				NextPageToken     string                        `json:"next_page_token"`
+			}{toEnrollmentDTO(page.Token, opts.Now()), page.ActiveDeviceCount, page.Devices, page.NextToken})
+		}
+	}))
 	mux.Handle("POST /v1/enrollment-tokens", requireWriteOrigin(requireCap(opts, auth.CapEnrollmentIssue, reason, func(w http.ResponseWriter, r *http.Request, s store.Session) {
 		handleIssueEnrollmentToken(w, r, opts, s)
 	}), opts))

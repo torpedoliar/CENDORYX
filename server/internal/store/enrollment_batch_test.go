@@ -1,0 +1,48 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+func TestEnrollmentBatchProgressTenantScopeAndQuota(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	f := openPolicyFixture(t, ctx)
+	now := time.Now().UTC()
+	raw := f.tag + "-batch"
+	tok, err := f.app.IssueEnrollmentToken(ctx, probeTenantA, IssueEnrollment{GroupID: f.groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(raw), ExpiresAt: now.Add(time.Hour), MaxUses: 2}, now, f.actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enroll := func(s string) (EnrolledDevice, error) {
+		return f.app.EnrollDevice(ctx, raw, EnrollmentRequest{DeviceKey: f.tag + "-" + s, SerialNumber: f.tag + "-" + s, Platform: "android"}, now)
+	}
+	first, err := enroll("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	retry, err := enroll("one")
+	if err != nil || retry.DeviceID != first.DeviceID {
+		t.Fatalf("retry: %v, same device=%v", err, retry.DeviceID == first.DeviceID)
+	}
+	if _, err := enroll("two"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := enroll("three"); !errors.Is(err, ErrEnrollmentExhausted) {
+		t.Fatalf("expected exhausted, got %v", err)
+	}
+	page, err := f.app.EnrollmentBatchProgress(ctx, probeTenantA, tok.ID, 1, "")
+	if err != nil || page.Token.UsesCount != 2 || page.ActiveDeviceCount != 2 || len(page.Devices) != 1 || page.NextToken == "" {
+		t.Fatalf("first page: %+v (%v)", page, err)
+	}
+	next, err := f.app.EnrollmentBatchProgress(ctx, probeTenantA, tok.ID, 1, page.NextToken)
+	if err != nil || len(next.Devices) != 1 || next.Devices[0].ID == page.Devices[0].ID || next.NextToken != "" {
+		t.Fatalf("second page: %+v (%v)", next, err)
+	}
+	if _, err := f.app.EnrollmentBatchProgress(ctx, probeTenantB, tok.ID, 1, ""); !errors.Is(err, ErrEnrollmentNotFound) {
+		t.Fatalf("foreign token: %v", err)
+	}
+}

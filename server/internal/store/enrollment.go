@@ -79,6 +79,65 @@ type EnrollmentPage struct {
 	NextToken string
 }
 
+type EnrollmentBatchDevice struct {
+	ID           string     `json:"id"`
+	SerialNumber *string    `json:"serial_number,omitempty"`
+	LastSeenAt   *time.Time `json:"last_seen_at,omitempty"`
+}
+
+type EnrollmentBatchProgress struct {
+	Token             EnrollmentToken
+	ActiveDeviceCount int
+	Devices           []EnrollmentBatchDevice
+	NextToken         string
+}
+
+// EnrollmentBatchProgress reads token metadata and currently active devices in its tenant.
+func (p *PG) EnrollmentBatchProgress(ctx context.Context, tenantID, tokenID string, pageSize int, pageToken string) (EnrollmentBatchProgress, error) {
+	var out EnrollmentBatchProgress
+	if !ids.IsUUID(tokenID) {
+		return out, ErrEnrollmentNotFound
+	}
+	offset, err := decodeToken(pageToken)
+	if err != nil {
+		return out, err
+	}
+	tokenID = ids.Normalize(tokenID)
+	out.Devices = make([]EnrollmentBatchDevice, 0, pageSize)
+	err = p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
+		token, err := scanEnrollment(tx.QueryRow(ctx, `SELECT `+enrollmentColumns+` FROM enrollment_token WHERE id=$1`, tokenID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrEnrollmentNotFound
+		}
+		if err != nil {
+			return err
+		}
+		out.Token = token
+		const active = ` FROM device WHERE enrolled_via_token_id=$1 AND retired_at IS NULL`
+		if err := tx.QueryRow(ctx, `SELECT count(*)`+active, tokenID).Scan(&out.ActiveDeviceCount); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `SELECT id::text, serial_number, last_seen_at`+active+` ORDER BY id LIMIT $2 OFFSET $3`, tokenID, pageSize+1, offset)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var d EnrollmentBatchDevice
+			if err := rows.Scan(&d.ID, &d.SerialNumber, &d.LastSeenAt); err != nil {
+				return err
+			}
+			out.Devices = append(out.Devices, d)
+		}
+		return rows.Err()
+	})
+	if len(out.Devices) > pageSize {
+		out.Devices = out.Devices[:pageSize]
+		out.NextToken = encodeToken(offset + pageSize)
+	}
+	return out, err
+}
+
 // Redemption is what a successful redeem hands the future agent path: where the device
 // belongs. The tenant comes from the token, never from the device.
 type Redemption struct {

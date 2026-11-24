@@ -72,4 +72,7 @@
     <string name="kiosk_exit_no_pin">PIN keluar belum diatur untuk kiosk ini. Hubungi IT.</string>
     <string name="web_filter_notif_title">Filter web aktif</string>
     <string name="web_filter_notif_text">Akses situs di perangkat ini difilter oleh organisasi Anda.</string>
+    <string name="accessibility_onboarding_hint">Onboarding: buka Pengaturan Aksesibilitas jika IT meminta Anda menyiapkan layanan yang didukung. Membuka pengaturan tidak memberikan izin.</string>
+    <string name="open_accessibility_settings">Buka Pengaturan Aksesibilitas</string>
+    <string name="accessibility_settings_unavailable">Pengaturan Aksesibilitas tidak tersedia di perangkat ini.</string>
 </resources>

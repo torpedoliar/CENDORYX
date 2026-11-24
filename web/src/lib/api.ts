@@ -679,6 +679,21 @@ export async function fetchEnrollmentTokens(
   return body
 }
 
+export type ApiEnrollmentBatchProgress = {
+  token: ApiEnrollmentToken
+  active_device_count: number
+  devices: { id: string; serial_number?: string; last_seen_at?: string }[]
+  next_page_token: string
+}
+
+export async function fetchEnrollmentBatchProgress(base: string, id: string, pageToken?: string, signal?: AbortSignal): Promise<ApiEnrollmentBatchProgress> {
+  const q = new URLSearchParams({ page_size: '50' })
+  if (pageToken) q.set('page_token', pageToken)
+  const res = await fetch(`${base}/v1/enrollment-tokens/${encodeURIComponent(id)}/progress?${q}`, { credentials: 'include', signal })
+  if (!res.ok) throw await readApiError(res)
+  return res.json()
+}
+
 export async function issueEnrollmentToken(
   base: string,
   input: {

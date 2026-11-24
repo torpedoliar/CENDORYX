@@ -89,6 +89,19 @@ class StatusActivity : Activity() {
             if (actionId == EditorInfo.IME_ACTION_DONE || enter) { submitCheckIn(); true } else false
         }
         findViewById<Button>(R.id.end_shift).setOnClickListener { endShiftDialog() }
+        if (!Build.MANUFACTURER.equals("Zebra", ignoreCase = true)) {
+            findViewById<View>(R.id.accessibility_onboarding_hint).visibility = View.VISIBLE
+            findViewById<Button>(R.id.open_accessibility_settings).apply {
+                visibility = View.VISIBLE
+                setOnClickListener {
+                    try {
+                        startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        toast(R.string.accessibility_settings_unavailable)
+                    }
+                }
+            }
+        }
         requestNotificationPermissionIfNeeded()
     }
 

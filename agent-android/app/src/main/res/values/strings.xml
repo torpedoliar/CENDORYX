@@ -72,4 +72,7 @@
     <string name="kiosk_exit_no_pin">No exit PIN is set for this kiosk. Ask IT.</string>
     <string name="web_filter_notif_title">Web filter active</string>
     <string name="web_filter_notif_text">Website access on this device is filtered by your organisation.</string>
+    <string name="accessibility_onboarding_hint">Onboarding: open Accessibility settings if IT asks you to configure a supported service. Opening settings does not grant access.</string>
+    <string name="open_accessibility_settings">Open Accessibility settings</string>
+    <string name="accessibility_settings_unavailable">Accessibility settings are not available on this device.</string>
 </resources>

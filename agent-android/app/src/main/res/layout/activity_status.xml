@@ -172,6 +172,17 @@
             style="@style/Op.Button.Secondary"
             android:layout_marginTop="20dp"
             android:text="@string/sync_now" />
+        <TextView
+            android:id="@+id/accessibility_onboarding_hint"
+            style="@style/Op.Info"
+            android:layout_marginTop="10dp"
+            android:text="@string/accessibility_onboarding_hint"
+            android:visibility="gone" />
+        <Button
+            android:id="@+id/open_accessibility_settings"
+            style="@style/Op.Button.Secondary"
+            android:text="@string/open_accessibility_settings"
+            android:visibility="gone" />
         <Button
             android:id="@+id/start_service"
             style="@style/Op.Button.Secondary"

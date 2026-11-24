@@ -3,6 +3,8 @@ import { AlertTriangle, Ban, CheckCircle2, Copy, Loader2, Plus, RefreshCw, Rotat
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import { QrCode } from '../../components/QrCode'
+import { createPortal } from 'react-dom'
+import { BatchProgress } from './BatchProgress'
 import {
   ApiError, fetchEnrollmentTokens, fetchGroups, issueEnrollmentToken, revokeEnrollmentToken, shortId,
   type ApiEnrollmentToken, type ApiGroup, type ApiIssuedEnrollmentToken,
@@ -52,6 +54,9 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
   const [issuing, setIssuing] = useState(false)
   const [issueError, setIssueError] = useState<string | null>(null)
   const [issued, setIssued] = useState<ApiIssuedEnrollmentToken | null>(null)
+  const [batchId, setBatchId] = useState<string | null>(null)
+  const canPrint = issued != null && issued.status === 'active' &&
+    (!issued.expires_at || Date.parse(issued.expires_at) > Date.now()) && canProvisionBlankDevice(issued)
   const [revoking, setRevoking] = useState<string | null>(null)
   const [wifi, setWifi] = useState<{ ssid: string; password: string; security: WifiSecurity; hidden: boolean }>({ ssid: '', password: '', security: 'WPA', hidden: false })
 
@@ -220,6 +225,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                       <Badge tone={statusTone(tok.status)}>{t('enroll.status.' + tok.status, { defaultValue: tok.status })}</Badge>
                     </td>
                     <td className="px-5 py-2.5 text-right">
+                      <Button size="sm" variant="ghost" onClick={() => setBatchId(tok.id)}>{t('enrollLive.batchProgress')}</Button>
                       {tok.status !== 'revoked' && armed?.id !== tok.id && (
                         <Button size="sm" variant="ghost" className="text-danger" disabled={revoking === tok.id || armed != null} onClick={() => setArmed({ id: tok.id, typed: '', countdown: null })}>
                           <Ban className="size-3.5" />{t('enrollLive.revoke')}
@@ -353,6 +359,16 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
           </div>
         </Card>
 
+        {batchId && <BatchProgress key={batchId} base={base} id={batchId} close={() => setBatchId(null)} />}
+        {canPrint && createPortal(
+          <section id="enrollment-print-sheet" hidden>
+            <style>{`@media print { body.print-enrollment > :not(#enrollment-print-sheet) { display: none !important; } body.print-enrollment > #enrollment-print-sheet[hidden] { display: block !important; color: black; background: white; text-align: center; } }`}</style>
+            <h1>{t('enrollLive.printBatch')}</h1>
+            <p>{groupName(issued.group_id)} · {t('enrollLive.maxUses')}: {issued.max_uses ?? '—'}</p>
+            <p>{issued.expires_at ? fmtDateTime(Date.parse(issued.expires_at)) : t('enrollLive.noExpiry')}</p>
+            <QrCode value={qrValue} size={360} />
+            <p>{t('enrollLive.printWarning')}</p>
+          </section>, document.body)}
         {issued && (
           <Card className="overflow-hidden">
             <div className="flex items-center gap-2 border-b border-line px-5 py-3">
@@ -408,6 +424,12 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button variant="primary" onClick={() => copy(qrValue)}><Copy className="size-4" />{t('enrollLive.copyPayload')}</Button>
                 <Button onClick={() => copy(issued.token)}><Copy className="size-4" />{t('enrollLive.copyToken')}</Button>
+                {canPrint && <Button onClick={() => {
+                  if ((issued.expires_at && Date.parse(issued.expires_at) <= Date.now()) || !window.confirm(t('enrollLive.printWarning'))) return
+                  document.body.classList.add('print-enrollment')
+                  try { window.print() } finally { document.body.classList.remove('print-enrollment') }
+                }}>{t('enrollLive.printBatch')}</Button>}
+                <Button onClick={() => { setIssued(null); setWifi(v => ({ ...v, password: '' })) }}>{t('common.close')}</Button>
               </div>
               <details className="mt-3">
                 <summary className="cursor-pointer text-[12px] font-semibold text-ink-2">{t('enrollLive.payloadLabel')}</summary>
