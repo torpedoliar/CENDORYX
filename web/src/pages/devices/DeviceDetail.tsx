@@ -174,6 +174,12 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           {(d.manufacturer || d.model) && <span>{t('device.hardware')}: <span className="font-mono">{[d.manufacturer, d.model].filter(Boolean).join(' ')}</span></span>}
           <span>{t('device.android')}: <span className="font-mono">{d.os_version ? `${d.os_version}${d.sdk_int != null ? ` (SDK ${d.sdk_int})` : ''}` : '—'}</span></span>
           {d.security_patch && <span>{t('device.patch')}: <span className="font-mono">{d.security_patch}</span></span>}
+          {d.imei && <span>{t('device.imei')}: <span className="font-mono">{d.imei}</span></span>}
+          {d.meid && <span>{t('device.meid')}: <span className="font-mono">{d.meid}</span></span>}
+          {d.wifi_mac && <span>{t('device.mac')}: <span className="font-mono">{d.wifi_mac}</span></span>}
+          {d.wifi_ssid && <span>{t('device.ssid')}: <span className="font-mono">{d.wifi_ssid === '<unknown ssid>' ? t('device.ssidUnknown') : d.wifi_ssid}</span></span>}
+          {d.ip_address && <span>{t('device.ip')}: <span className="font-mono">{d.ip_address}</span></span>}
+          {(d.carrier || d.signal_dbm != null) && <span>{t('device.carrier')}: <span className="font-mono">{[d.carrier, d.signal_dbm != null ? `${d.signal_dbm} dBm` : null].filter(Boolean).join(' · ')}</span></span>}
           <span>{t('device.battery')}: <span className="font-mono">{d.battery_percent == null ? '—' : d.battery_percent + '%'}{d.battery_cycle_count != null ? ` · ${t('device.cycles', { n: d.battery_cycle_count })}` : ''}</span></span>
           <span>{t('device.agent')}: <span className="font-mono">{d.agent_version ?? '—'}</span></span>
           <span>{t('device.policySeen')}: <span className="font-mono">{d.policy_version_seen ?? '—'}</span></span>

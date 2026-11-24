@@ -41,6 +41,9 @@ type Heartbeat struct {
 	AppliedPolicyVersion *uint64
 	PolicyApplyState     *string
 	PolicyApplyDetail    *string // a JSON object, stored verbatim into jsonb
+	// Identity and network inventory (Task 19), validated by the API. Nil = not reported.
+	IMEI, MEID, WifiMAC, WifiSSID, IPAddress, Carrier *string
+	SignalDBM                                         *int
 }
 
 // AgentCommand is the agent's view of a queued command.
@@ -114,11 +117,19 @@ func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb 
 			       policy_version_seen = COALESCE($11, policy_version_seen),
 			       applied_policy_version = COALESCE($12, applied_policy_version),
 			       policy_apply_state = COALESCE($13, policy_apply_state),
-			       policy_apply_detail = COALESCE($14::jsonb, policy_apply_detail)
+			       policy_apply_detail = COALESCE($14::jsonb, policy_apply_detail),
+			       imei = COALESCE($15, imei),
+			       meid = COALESCE($16, meid),
+			       wifi_mac = COALESCE($17, wifi_mac),
+			       wifi_ssid = COALESCE($18, wifi_ssid),
+			       ip_address = COALESCE($19, ip_address),
+			       carrier = COALESCE($20, carrier),
+			       signal_dbm = COALESCE($21, signal_dbm)
 			 WHERE id = $1`,
 			ids.Normalize(deviceID), now, hb.BatteryPercent, hb.StorageFreeBytes, hb.AgentVersion,
 			hb.OsVersion, hb.SecurityPatch, hb.BatteryCycleCount, hb.Charging, hb.AgentVersionCode, hb.PolicyVersionSeen,
-			hb.AppliedPolicyVersion, hb.PolicyApplyState, hb.PolicyApplyDetail)
+			hb.AppliedPolicyVersion, hb.PolicyApplyState, hb.PolicyApplyDetail,
+			hb.IMEI, hb.MEID, hb.WifiMAC, hb.WifiSSID, hb.IPAddress, hb.Carrier, hb.SignalDBM)
 		if err != nil {
 			return fmt.Errorf("record heartbeat: %w", err)
 		}

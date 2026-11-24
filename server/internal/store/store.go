@@ -33,8 +33,12 @@ var ErrAlertResolved = errors.New("alert is already resolved")
 type Filter struct {
 	SiteID  string
 	GroupID string
-	// Query matches a substring of the serial number, model or device id (case-insensitive).
+	// Query matches a substring of the serial number, model, device id or Wi-Fi MAC
+	// (case-insensitive), and of IMEI/MEID only when MatchIdentifiers is set.
 	Query string
+	// MatchIdentifiers lets Query match IMEI/MEID. Only callers allowed to read those
+	// identifiers (devices.manage) set it; otherwise a hit would confirm a hidden value.
+	MatchIdentifiers bool
 }
 
 // Device is the read model exposed to the dashboard. Compliance is derived by the
@@ -61,7 +65,11 @@ type Device struct {
 	SdkInt            *int
 	SecurityPatch     *string
 	BatteryCycleCount *int
-	PolicyVersionSeen *uint64
+	// Identity and network inventory (Task 19). The API hides IMEI/MEID from roles
+	// without devices.manage.
+	IMEI, MEID, WifiMAC, WifiSSID, IPAddress, Carrier *string
+	SignalDBM                                         *int
+	PolicyVersionSeen                                 *uint64
 	// AppliedPolicyVersion, PolicyApplyState and PolicyApplyDetail are the agent's
 	// enforcement report (ADR 0041). Detail is the raw jsonb object, already shaped and
 	// validated by the server at heartbeat time.

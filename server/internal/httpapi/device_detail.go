@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
@@ -29,6 +28,6 @@ func handleGetDevice(w http.ResponseWriter, r *http.Request, opts Options, s sto
 		writeStoreError(w, "read device", err)
 		return
 	}
-	dto := toDeviceDTO(d, auth.Role(s.Role).Can(auth.CapCustodyRead))
+	dto := toDeviceDTO(d, viewFor(s.Role))
 	writeJSON(w, http.StatusOK, dto)
 }

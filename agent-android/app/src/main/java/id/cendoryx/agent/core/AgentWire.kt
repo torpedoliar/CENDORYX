@@ -51,6 +51,15 @@ data class HeartbeatFacts(
     val appliedPolicyVersion: Long? = null,
     val policyApplyState: String? = null,
     val policyRuleStatus: List<Map<String, Any?>> = emptyList(),
+    // Identity and network inventory (Task 19), already normalised by NetworkInventory.
+    // Null = unknown; omitted from the wire so the server keeps the last value.
+    val imei: String? = null,
+    val meid: String? = null,
+    val wifiMac: String? = null,
+    val wifiSsid: String? = null,
+    val ipAddress: String? = null,
+    val carrier: String? = null,
+    val signalDbm: Int? = null,
 )
 
 /** A published policy the agent fetched and retained. Rules are data only; the policy
@@ -124,6 +133,13 @@ object AgentWire {
         facts.appliedPolicyVersion?.let { body["applied_policy_version"] = it }
         facts.policyApplyState?.let { body["policy_apply_state"] = it }
         if (facts.policyRuleStatus.isNotEmpty()) body["policy_rule_status"] = facts.policyRuleStatus
+        facts.imei?.let { body["imei"] = it }
+        facts.meid?.let { body["meid"] = it }
+        facts.wifiMac?.let { body["wifi_mac"] = it }
+        facts.wifiSsid?.let { body["wifi_ssid"] = it }
+        facts.ipAddress?.let { body["ip_address"] = it }
+        facts.carrier?.let { body["carrier"] = it }
+        facts.signalDbm?.let { body["signal_dbm"] = it }
         return HttpRequest(
             method = "POST",
             url = serverUrl + HEARTBEAT_PATH,

@@ -104,7 +104,7 @@ export function LiveDevicesPanel({ base }: { base: string }) {
           <label className="flex h-8 w-[220px] items-center gap-2 rounded-ctl border border-line-strong bg-surface px-2.5 focus-within:border-ink">
             <Search className="size-3.5 text-ink-3" aria-hidden />
             <input value={search} onChange={(e) => setSearch(e.target.value)} maxLength={64} spellCheck={false}
-              placeholder={t('live.search')} aria-label={t('live.search')}
+              placeholder={t('live.searchHint')} aria-label={t('live.search')} title={t('live.searchHint')}
               className="w-full bg-transparent font-mono text-[12px] outline-none placeholder:text-ink-3" />
           </label>
           <Button size="sm" onClick={() => void load(tokens[pageIndex] ?? '')}><RefreshCw className="size-3.5" />{t('live.reload')}</Button>
@@ -145,7 +145,7 @@ export function LiveDevicesPanel({ base }: { base: string }) {
             <table className="w-full min-w-[640px] text-left text-[14px]">
               <thead className="bg-surface">
                 <tr className="h-9 border-b border-line">
-                  {(['device', 'platform', 'connection', 'lastSeen', 'site', 'group'] as const).map((k) => (
+                  {(['device', 'platform', 'connection', 'network', 'lastSeen', 'site', 'group'] as const).map((k) => (
                     <th key={k} className="px-5 font-normal whitespace-nowrap first:pl-5"><MechLabel>{t('live.col.' + k)}</MechLabel></th>
                   ))}
                 </tr>
@@ -168,6 +168,10 @@ export function LiveDevicesPanel({ base }: { base: string }) {
                         <Led tone={d.connection_state === 'online' ? 'online' : 'offline'} live={d.connection_state === 'online'} size={7} />
                         {t('conn.' + d.connection_state, { defaultValue: d.connection_state })}
                       </span>
+                    </td>
+                    <td className="px-5 text-[12px] text-ink-2">
+                      <span className="block font-mono">{d.ip_address ?? '—'}</span>
+                      {d.wifi_ssid && <span className="block text-ink-3">{d.wifi_ssid === '<unknown ssid>' ? t('device.ssidUnknown') : d.wifi_ssid}</span>}
                     </td>
                     <td className="px-5 font-mono text-[12px] text-ink-2">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : t('live.unknown')}</td>
                     <td className="px-5 text-[12px] text-ink-2"><span title={d.site_id}>{siteName(d.site_id)}</span></td>

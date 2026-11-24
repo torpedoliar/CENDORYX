@@ -46,6 +46,15 @@ export type ApiDevice = {
   sdk_int?: number
   security_patch?: string
   battery_cycle_count?: number
+  /** Identity and network inventory (Task 19). IMEI/MEID are only sent to roles holding devices.manage. */
+  imei?: string
+  meid?: string
+  wifi_mac?: string
+  /** "<unknown ssid>" when the device cannot read it (location off). */
+  wifi_ssid?: string
+  ip_address?: string
+  carrier?: string
+  signal_dbm?: number
   policy_version_seen?: number
   /** Enforcement report (ADR 0041): applied is only set once every rule reached a terminal state. */
   applied_policy_version?: number

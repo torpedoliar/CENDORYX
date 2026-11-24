@@ -118,12 +118,15 @@ SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
             THEN 'offline' ELSE 'online' END AS connection_state,
        d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen,
        d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,
-       EXISTS (SELECT 1 FROM shift_session s WHERE s.device_id = d.id AND s.ended_at IS NULL) AS holder_present
+       EXISTS (SELECT 1 FROM shift_session s WHERE s.device_id = d.id AND s.ended_at IS NULL) AS holder_present,
+       d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm
   FROM device d
  WHERE d.retired_at IS NULL
    AND ($1::text = '' OR d.site_id = NULLIF($1, '')::uuid)
    AND ($2::text = '' OR d.group_id = NULLIF($2, '')::uuid)
-   AND ($5::text = '' OR d.serial_number ILIKE $5 ESCAPE '\' OR d.model ILIKE $5 ESCAPE '\' OR d.id::text ILIKE $5 ESCAPE '\')
+   AND ($5::text = '' OR d.serial_number ILIKE $5 ESCAPE '\' OR d.model ILIKE $5 ESCAPE '\' OR d.id::text ILIKE $5 ESCAPE '\'
+        OR d.wifi_mac ILIKE $5 ESCAPE '\'
+        OR ($6 AND (d.imei ILIKE $5 ESCAPE '\' OR d.meid ILIKE $5 ESCAPE '\')))
  ORDER BY d.id
  LIMIT $3 OFFSET $4
 `
@@ -138,7 +141,7 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 	}
 	out := PageResult{Devices: make([]Device, 0, pageSize)}
 	err = p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, listDevicesSQL, normalizeFilter(f.SiteID), normalizeFilter(f.GroupID), pageSize+1, offset, likePattern(f.Query))
+		rows, err := tx.Query(ctx, listDevicesSQL, normalizeFilter(f.SiteID), normalizeFilter(f.GroupID), pageSize+1, offset, likePattern(f.Query), f.MatchIdentifiers)
 		if err != nil {
 			return err
 		}
@@ -147,7 +150,8 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 			var d Device
 			if err := rows.Scan(&d.ID, &d.TenantID, &d.SiteID, &d.GroupID, &d.Name, &d.Platform,
 				&d.ConnectionState, &d.LastSeenAt, &d.SerialNumber, &d.BatteryPercent, &d.AgentVersion, &d.PolicyVersionSeen,
-				&d.AppliedPolicyVersion, &d.PolicyApplyState, &d.PolicyApplyDetail, &d.HolderPresent); err != nil {
+				&d.AppliedPolicyVersion, &d.PolicyApplyState, &d.PolicyApplyDetail, &d.HolderPresent,
+				&d.IMEI, &d.MEID, &d.WifiMAC, &d.WifiSSID, &d.IPAddress, &d.Carrier, &d.SignalDBM); err != nil {
 				return err
 			}
 			d.ComplianceState = "unspecified"
@@ -205,7 +209,8 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 	       d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,
 	       d.manufacturer, d.model, d.os_version, d.sdk_int, d.security_patch, d.battery_cycle_count,
 	       c.kind, c.not_after, c.key_security_level, c.attestation,
-	       s.started_at, s.operator_employee_id, s.operator_name, d.retired_at
+	       s.started_at, s.operator_employee_id, s.operator_name, d.retired_at,
+	       d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm
 	  FROM device d
 	  LEFT JOIN device_credential c ON c.device_id = d.id AND c.revoked_at IS NULL
 	  LEFT JOIN shift_session s ON s.device_id = d.id AND s.ended_at IS NULL
@@ -215,7 +220,8 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 				&out.AppliedPolicyVersion, &out.PolicyApplyState, &out.PolicyApplyDetail,
 				&out.Manufacturer, &out.Model, &out.OsVersion, &out.SdkInt, &out.SecurityPatch, &out.BatteryCycleCount,
 				&out.CredentialKind, &out.CredentialNotAfter, &out.CredentialKeyLevel, &out.CredentialAttestation,
-				&shiftStarted, &shiftEmployee, &shiftName, &out.RetiredAt)
+				&shiftStarted, &shiftEmployee, &shiftName, &out.RetiredAt,
+				&out.IMEI, &out.MEID, &out.WifiMAC, &out.WifiSSID, &out.IPAddress, &out.Carrier, &out.SignalDBM)
 	})
 	if errors.Is(err, pgxErrNoRows) {
 		return Device{}, ErrDeviceNotFound

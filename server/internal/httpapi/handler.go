@@ -255,6 +255,15 @@ type deviceDTO struct {
 	SdkInt            *int    `json:"sdk_int,omitempty"`
 	SecurityPatch     *string `json:"security_patch,omitempty"`
 	BatteryCycleCount *int    `json:"battery_cycle_count,omitempty"`
+	// Identity and network inventory (Task 19). IMEI and MEID are hardware identifiers and
+	// are only emitted to roles holding devices.manage.
+	IMEI              *string `json:"imei,omitempty"`
+	MEID              *string `json:"meid,omitempty"`
+	WifiMAC           *string `json:"wifi_mac,omitempty"`
+	WifiSSID          *string `json:"wifi_ssid,omitempty"`
+	IPAddress         *string `json:"ip_address,omitempty"`
+	Carrier           *string `json:"carrier,omitempty"`
+	SignalDBM         *int    `json:"signal_dbm,omitempty"`
 	PolicyVersionSeen *uint64 `json:"policy_version_seen,omitempty"`
 	// AppliedPolicyVersion, PolicyApplyState and PolicyRuleStatus expose the
 	// enforcement report (ADR 0041). PolicyRuleStatus is passed through as raw JSON
@@ -488,10 +497,20 @@ func secureCookie(r *http.Request, opts Options) bool {
 	return opts.ForceSecureCookie || r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
 }
 
+// deviceView names what the caller may see beyond devices.read. The zero value — the demo
+// path, which has no session to prove any capability — hides both (ADR 0047: fail closed).
+type deviceView struct {
+	shift       bool // custody.read: who holds the device (ADR 0046)
+	identifiers bool // devices.manage: IMEI/MEID, and searching by them (Task 19)
+}
+
+func viewFor(role string) deviceView {
+	r := auth.Role(role)
+	return deviceView{shift: r.Can(auth.CapCustodyRead), identifiers: r.Can(auth.CapDevicesManage)}
+}
+
 // handleListDevices serves a tenant scope decided by the caller (session or config).
-// includeShift is false whenever the caller's role lacks custody.read and on the demo
-// path, which has no session to prove any capability (ADR 0047: fail closed).
-func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, tenantID string, demo, includeShift bool) {
+func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, tenantID string, demo bool, view deviceView) {
 	q := r.URL.Query()
 	pageSize, err := parsePageSize(q.Get("page_size"))
 	if err != nil {
@@ -511,6 +530,7 @@ func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, ten
 			return
 		}
 		filter.Query = search
+		filter.MatchIdentifiers = view.identifiers
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
@@ -532,7 +552,7 @@ func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, ten
 		w.Header().Set(DemoModeHeader, DemoModeValue)
 	}
 	for _, d := range page.Devices {
-		out.Devices = append(out.Devices, toDeviceDTO(d, includeShift))
+		out.Devices = append(out.Devices, toDeviceDTO(d, view))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -540,7 +560,7 @@ func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, ten
 // toDeviceDTO shapes the device read model. includeShift gates the operator identity:
 // only callers whose role holds custody.read may see who is holding the device; every
 // caller always learns whether the device is held at all (ADR 0047).
-func toDeviceDTO(d store.Device, includeShift bool) deviceDTO {
+func toDeviceDTO(d store.Device, view deviceView) deviceDTO {
 	dto := deviceDTO{
 		ID: d.ID, TenantID: d.TenantID, SiteID: d.SiteID, GroupID: d.GroupID, Name: d.Name,
 		Platform: d.Platform, ConnectionState: d.ConnectionState, ComplianceState: d.ComplianceState,
@@ -549,6 +569,10 @@ func toDeviceDTO(d store.Device, includeShift bool) deviceDTO {
 		Manufacturer: d.Manufacturer, Model: d.Model, OsVersion: d.OsVersion, SdkInt: d.SdkInt,
 		SecurityPatch: d.SecurityPatch, BatteryCycleCount: d.BatteryCycleCount,
 		AppliedPolicyVersion: d.AppliedPolicyVersion, PolicyApplyState: d.PolicyApplyState,
+		WifiMAC: d.WifiMAC, WifiSSID: d.WifiSSID, IPAddress: d.IPAddress, Carrier: d.Carrier, SignalDBM: d.SignalDBM,
+	}
+	if view.identifiers {
+		dto.IMEI, dto.MEID = d.IMEI, d.MEID
 	}
 	if len(d.PolicyApplyDetail) > 0 {
 		// The detail jsonb was built by this server's own heartbeat validation, so it is
@@ -585,7 +609,7 @@ func toDeviceDTO(d store.Device, includeShift bool) deviceDTO {
 		s := d.RetiredAt.UTC().Format(time.RFC3339)
 		dto.RetiredAt = &s
 	}
-	if d.CurrentShift != nil && includeShift {
+	if d.CurrentShift != nil && view.shift {
 		dto.CurrentShift = &shiftDTO{
 			EmployeeID: d.CurrentShift.OperatorEmployeeID,
 			Name:       d.CurrentShift.OperatorName,

@@ -11,7 +11,9 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -100,6 +102,58 @@ type heartbeatRequest struct {
 	AppliedPolicyVersion *int64               `json:"applied_policy_version"`
 	PolicyApplyState     string               `json:"policy_apply_state"`
 	PolicyRuleStatus     []policyRuleStatusIn `json:"policy_rule_status"`
+	// Identity and network inventory (Task 19). Nil = not readable on this device.
+	IMEI      *string `json:"imei"`
+	MEID      *string `json:"meid"`
+	WifiMAC   *string `json:"wifi_mac"`
+	WifiSSID  *string `json:"wifi_ssid"`
+	IPAddress *string `json:"ip_address"`
+	Carrier   *string `json:"carrier"`
+	SignalDBM *int    `json:"signal_dbm"`
+}
+
+var (
+	imeiPattern = regexp.MustCompile(`^[0-9]{14,16}$`)
+	meidPattern = regexp.MustCompile(`^[0-9A-F]{14}$`)
+	macPattern  = regexp.MustCompile(`^([0-9a-f]{2}:){5}[0-9a-f]{2}$`)
+)
+
+// validateNetworkInventory checks the Task 19 facts at the trust boundary and normalises
+// the MAC and MEID case, so search and the column constraints see one canonical form.
+func validateNetworkInventory(req *heartbeatRequest) string {
+	if req.IMEI != nil && !imeiPattern.MatchString(*req.IMEI) {
+		return "imei must be 14 to 16 digits"
+	}
+	if req.MEID != nil {
+		v := strings.ToUpper(*req.MEID)
+		if !meidPattern.MatchString(v) {
+			return "meid must be 14 hexadecimal characters"
+		}
+		req.MEID = &v
+	}
+	if req.WifiMAC != nil {
+		v := strings.ToLower(*req.WifiMAC)
+		if !macPattern.MatchString(v) {
+			return "wifi_mac must be six colon-separated hex octets"
+		}
+		req.WifiMAC = &v
+	}
+	if req.WifiSSID != nil && (*req.WifiSSID == "" || len(*req.WifiSSID) > 32) {
+		// 802.11 caps an SSID at 32 bytes; the agent's "<unknown ssid>" marker fits.
+		return "wifi_ssid must be 1..32 bytes"
+	}
+	if req.IPAddress != nil {
+		if _, err := netip.ParseAddr(*req.IPAddress); err != nil {
+			return "ip_address must be an IPv4 or IPv6 address"
+		}
+	}
+	if req.Carrier != nil && (strings.TrimSpace(*req.Carrier) == "" || len(*req.Carrier) > 64) {
+		return "carrier must be 1..64 characters"
+	}
+	if req.SignalDBM != nil && (*req.SignalDBM < -150 || *req.SignalDBM > 0) {
+		return "signal_dbm must be -150..0"
+	}
+	return ""
 }
 
 // policyRuleStatusIn is one rule outcome the agent reports. Bounds mirror the schema: the
@@ -196,6 +250,10 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "battery_cycle_count must not be negative"})
 		return
 	}
+	if reason := validateNetworkInventory(&req); reason != "" {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: reason})
+		return
+	}
 	detail, ok := buildApplyDetail(req)
 	if !ok {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: detail})
@@ -214,6 +272,8 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		PolicyVersionSeen:    uint64Ptr(req.PolicyVersionSeen),
 		AppliedPolicyVersion: uint64Ptr(req.AppliedPolicyVersion), PolicyApplyState: statePtr,
 		PolicyApplyDetail: stringPtr(detail),
+		IMEI:              req.IMEI, MEID: req.MEID, WifiMAC: req.WifiMAC, WifiSSID: req.WifiSSID,
+		IPAddress: req.IPAddress, Carrier: req.Carrier, SignalDBM: req.SignalDBM,
 	}, opts.Now())
 	if err != nil {
 		if errors.Is(err, store.ErrDeviceNotFound) {

@@ -91,14 +91,14 @@ func registerDeviceRoutes(mux *http.ServeMux, opts Options) {
 		registerDeviceLocationsRoute(mux, opts)
 		registerDeviceRetireRoute(mux, opts)
 		mux.Handle("GET /v1/devices", requireCap(opts, auth.CapDevicesRead, "role cannot read devices", func(w http.ResponseWriter, r *http.Request, s store.Session) {
-			// Operator identity travels with custody.read (ADR 0046), not devices.read.
-			handleListDevices(w, r, opts, s.TenantID, false, auth.Role(s.Role).Can(auth.CapCustodyRead))
+			// Operator identity travels with custody.read (ADR 0046), IMEI with devices.manage.
+			handleListDevices(w, r, opts, s.TenantID, false, viewFor(s.Role))
 		}))
 	case opts.Devices != nil:
 		mux.HandleFunc("GET /v1/devices", func(w http.ResponseWriter, r *http.Request) {
 			// Demo path: no session exists, so no capability can be proven — the operator
 			// identity stays redacted and only holder_present is emitted.
-			handleListDevices(w, r, opts, opts.TenantID, true, false)
+			handleListDevices(w, r, opts, opts.TenantID, true, deviceView{})
 		})
 	}
 }

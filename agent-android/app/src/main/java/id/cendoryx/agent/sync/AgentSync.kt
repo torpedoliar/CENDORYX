@@ -33,6 +33,7 @@ import id.cendoryx.agent.core.EnrollOutcome
 import id.cendoryx.agent.core.EnrollReport
 import id.cendoryx.agent.core.HeartbeatFacts
 import id.cendoryx.agent.core.InventoryReport
+import id.cendoryx.agent.core.NetworkInventory
 import id.cendoryx.agent.core.HttpAgentApi
 import id.cendoryx.agent.core.KeyAliases
 import id.cendoryx.agent.core.PinnedTrust
@@ -538,6 +539,48 @@ object AgentSync {
             appliedPolicyVersion = apply?.takeIf { it.allTerminal }?.version,
             policyApplyState = apply?.level(),
             policyRuleStatus = apply?.toWire() ?: emptyList(),
+        ).withNetworkInventory(context)
+    }
+
+    /**
+     * Identity and network facts (Task 19). IMEI/MEID need READ_PHONE_STATE and the MAC needs
+     * Device Owner, both granted to the agent by itself at provisioning; the SSID needs
+     * location, which is policy-gated, so without it the SSID is reported as unknown. Every
+     * read is best effort: a refusal or missing radio reports null, never a guess.
+     */
+    @SuppressLint("HardwareIds", "MissingPermission")
+    private fun HeartbeatFacts.withNetworkInventory(context: Context): HeartbeatFacts {
+        val phoneGranted = context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
+        val locationGranted = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val tm = context.getSystemService(android.telephony.TelephonyManager::class.java)
+        val cm = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val dpm = context.getSystemService(DevicePolicyManager::class.java)
+        val active = runCatching { cm?.activeNetwork }.getOrNull()
+        val caps = runCatching { cm?.getNetworkCapabilities(active) }.getOrNull()
+        val onWifi = caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        @Suppress("DEPRECATION")
+        val wifiInfo = if (onWifi) runCatching {
+            context.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)?.connectionInfo
+        }.getOrNull() else null
+        val ip = runCatching {
+            cm?.getLinkProperties(active)?.linkAddresses
+                ?.map { it.address }
+                ?.firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+                ?.hostAddress?.substringBefore('%')
+        }.getOrNull()
+        return copy(
+            imei = if (phoneGranted) NetworkInventory.imei(runCatching { tm?.imei }.getOrNull()) else null,
+            meid = if (phoneGranted) NetworkInventory.meid(runCatching { tm?.meid }.getOrNull()) else null,
+            wifiMac = NetworkInventory.mac(runCatching {
+                dpm?.getWifiMacAddress(CendoryxAdminReceiver.component(context))
+            }.getOrNull()),
+            wifiSsid = if (onWifi) NetworkInventory.ssid(wifiInfo?.ssid ?: NetworkInventory.UNKNOWN_SSID, locationGranted) else null,
+            ipAddress = ip,
+            carrier = NetworkInventory.carrier(runCatching { tm?.networkOperatorName }.getOrNull()),
+            signalDbm = NetworkInventory.signalDbm(runCatching {
+                // getCellSignalStrengths is API 29; Android 9 devices report no signal.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tm?.signalStrength?.cellSignalStrengths?.firstOrNull()?.dbm else null
+            }.getOrNull()),
         )
     }
 

@@ -118,6 +118,19 @@ try {
     $seen = ''
     for ($i = 0; $i -lt 40; $i++) { Start-Sleep -Seconds 2; Sync; $seen = Psql "SELECT CASE WHEN last_seen_at > enrolled_at THEN 'landed' ELSE 'stale' END FROM device WHERE id='$deviceId'"; if ($seen -eq 'landed') { break } }
     Check 'heartbeat over mTLS' $seen 'landed'
+    # --- identity and network inventory (Task 19) ---------------------------------------------
+    # The SSID needs location, which is policy-gated: the real name or the unknown marker are
+    # both honest answers; an empty value is not. The expected SSID is read from the device.
+    $wifiDump = "$(Adb shell 'dumpsys wifi | grep -m1 mWifiInfo' 2>$null)"
+    $wantSsid = if ($wifiDump -match 'SSID: "([^"]*)"') { $Matches[1] } else { '' }
+    $inv = ''
+    for ($i = 0; $i -lt 20; $i++) { Sync; Start-Sleep -Seconds 2; $inv = Psql "SELECT COALESCE(imei,'')||'|'||COALESCE(wifi_ssid,'')||'|'||COALESCE(ip_address,'') FROM device WHERE id='$deviceId'"; if ($inv -notmatch '^\|') { break } }
+    $imei, $ssid, $ip = $inv -split '\|', 3
+    Check 'IMEI reported by the device (14-16 digits)' ($imei -match '^\d{14,16}$') True
+    Check 'SSID is the connected network or the unknown marker' ($ssid -eq $wantSsid -or $ssid -eq '<unknown ssid>') True
+    Check 'IP address reported' ([bool]$ip) True
+    $byImei = (Api GET "/v1/devices?q=$($imei.Substring(4, 8))") | ConvertFrom-Json
+    Check 'device found by IMEI search' ([bool]($byImei.devices | Where-Object id -eq $deviceId)) True
 
     # --- operator screen + scan-first shift login ------------------------------------------
     Adb shell am start -n "$agentPkg/.ui.StatusActivity" | Out-Null
