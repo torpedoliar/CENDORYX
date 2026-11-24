@@ -19,8 +19,8 @@ type signalReply struct {
 	Hold    int `json:"hold_seconds"`
 }
 
-func exerciseFleet(ctx context.Context, base, admin, cookie string, fanout int, fleet []labAgent) error {
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+func exerciseFleet(ctx context.Context, base, admin, cookie string, fanout int, spread time.Duration, fleet []labAgent) error {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute+spread)
 	defer cancel()
 	dashboard := &http.Client{Transport: &http.Transport{}, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer dashboard.CloseIdleConnections()
@@ -76,10 +76,17 @@ func exerciseFleet(ctx context.Context, base, admin, cookie string, fanout int, 
 		}
 		cancel()
 	}
+	cpuStart, cpuOK := cgroupCPU()
+	phaseStart := time.Now()
 	for i, a := range fleet {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			select {
+			case <-time.After(heartbeatOffset(i, len(fleet), spread)):
+			case <-ctx.Done():
+				return
+			}
 			t := time.Now()
 			if err := post(ctx, a.client, base, "/v1/agent/heartbeat", "", struct{}{}, nil, 200); err != nil {
 				fail(err)
@@ -139,7 +146,11 @@ func exerciseFleet(ctx context.Context, base, admin, cookie string, fanout int, 
 			goto wait
 		}
 	}
-	fmt.Printf("fleet_heartbeat_samples=%d fleet_heartbeat_p95=%s\n", len(fleet), p95(heartbeat))
+	fmt.Printf("fleet_heartbeat_samples=%d fleet_heartbeat_p95=%s spread=%s\n", len(fleet), p95(heartbeat), spread)
+	if cpuEnd, ok := cgroupCPU(); ok && cpuOK {
+		elapsed := time.Since(phaseStart)
+		fmt.Printf("heartbeat_phase_cpu_cores=%.2f elapsed=%s\n", float64(cpuEnd-cpuStart)/float64(elapsed.Microseconds()), elapsed)
+	}
 	for i := 0; i < fanout && ctx.Err() == nil; i++ {
 		var out struct{ ID string }
 		dispatch[i] = time.Now()

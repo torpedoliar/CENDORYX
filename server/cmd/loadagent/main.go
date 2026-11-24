@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -161,6 +162,30 @@ func simulate(ctx context.Context, base, token, serial string, roots *x509.CertP
 	return heartbeat, nil
 }
 
+// heartbeatOffset spreads agent i of n evenly across window, like real agents whose
+// periodic sync is not synchronised to one instant.
+func heartbeatOffset(i, n int, window time.Duration) time.Duration {
+	if n <= 0 || window <= 0 {
+		return 0
+	}
+	return window * time.Duration(i) / time.Duration(n)
+}
+
+// cgroupCPU returns cumulative CPU microseconds of this container (Linux cgroup v2).
+func cgroupCPU() (int64, bool) {
+	b, err := os.ReadFile("/sys/fs/cgroup/cpu.stat")
+	if err != nil {
+		return 0, false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(line, "usage_usec "); ok {
+			n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			return n, err == nil
+		}
+	}
+	return 0, false
+}
+
 func p95(samples []time.Duration) time.Duration {
 	if len(samples) == 0 {
 		return 0
@@ -177,6 +202,7 @@ func run() error {
 	interval := flag.Duration("enroll-interval", 12*time.Second, "interval between enrollment starts (min 200ms)")
 	admin := flag.String("admin-url", "", "HTTP loopback lab dashboard origin")
 	fanout := flag.Int("fanout", 0, "number of lab ring commands (max 1000)")
+	spread := flag.Duration("heartbeat-spread", 0, "spread fleet heartbeats across this window (0 = simultaneous burst, max 15m)")
 	flag.Parse()
 	var retained chan labAgent
 	if *admin != "" {
@@ -264,7 +290,10 @@ loop:
 			for a := range retained {
 				fleet = append(fleet, a)
 			}
-			return exerciseFleet(ctx, *base, *admin, os.Getenv("CENDORYX_LOAD_COOKIE"), *fanout, fleet)
+			if *spread < 0 || *spread > 15*time.Minute {
+				return errors.New("heartbeat-spread must be 0..15m")
+			}
+			return exerciseFleet(ctx, *base, *admin, os.Getenv("CENDORYX_LOAD_COOKIE"), *fanout, *spread, fleet)
 		}
 		return nil
 	}
