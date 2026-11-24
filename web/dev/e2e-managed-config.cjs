@@ -28,15 +28,24 @@ const DEVICE = process.env.T21_DEVICE
     await editor.getByLabel(/Application|Aplikasi/i).selectOption('com.example.oem')
     console.log('ok: schema loaded from the device snapshot')
 
-    // Nested bundle inside a bundle array, plus a multi-select row.
-    const setFirst = editor.getByRole('button', { name: /^Set$|^Isi$/ }).first()
-    await setFirst.click()
+    // Expand the schema: each Set button reveals the field; bundles reveal their children.
+    const expand = async (limit = 10) => {
+      for (let i = 0; i < limit; i++) {
+        const sets = editor.getByRole('button', { name: /^Set$|^Isi$/ })
+        if (!(await sets.count())) return
+        await sets.first().click()
+        await page.waitForTimeout(300)
+      }
+    }
+    await expand()
+    await editor.getByLabel(/Enabled|Diaktifkan/i).check()
     await editor.getByRole('button', { name: /Add entry|Tambah entri/i }).first().click()
-    const bundleSection = editor.locator('fieldset').filter({ hasText: /scanner|rows/i }).first()
-    assert.ok(await bundleSection.count() >= 1)
+    await page.waitForTimeout(400)
+    await expand(4)
     console.log('ok: nested fields render from the schema')
 
-    await editor.getByLabel(/count|jumlah/i).first().fill('3')
+    await editor.getByLabel(/Count|Jumlah/i).first().fill('3')
+    await editor.getByLabel(/^Mode$/i).first().selectOption('b')
     await page.getByRole('button', { name: /Save draft|Simpan draf/i }).click()
     await page.getByText(/Draft saved|Draf tersimpan|saved/i).first().waitFor({ timeout: 20000 })
     console.log('ok: draft saved with nested values')

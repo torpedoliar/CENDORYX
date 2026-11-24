@@ -548,7 +548,13 @@ flowchart LR
 - **Catatan/penyimpangan:** **StageNow/MX dikeluarkan dari lingkup Task 20** atas keputusan pengguna 2026-11-24; Wi-Fi dan izin perangkat disiapkan operator/admin di perangkat, bukan lewat profil staging. Butir "XML StageNow" pada Tes tidak berlaku. Tidak ada cetak ulang QR dari dashboard. TC22 harus di-retire lewat UI untuk pindah batch; QR lama tidak boleh dipakai ulang (pengamanan replay). Pemeriksaan tombol scan fisik TC22 tidak tuntas karena keyguard masih tampil saat diperiksa. Rincian operasional: [runbook Task 20](../runbooks/task20-enrollment-batch.md).
 
 ### Task 21: Managed config / OEMConfig bertingkat — `[~]`
-- **Progres (2026-11-24):** [Desain](../superpowers/specs/2026-11-24-task21-managed-config-design.md) disetujui; [rencana implementasi](../superpowers/plans/2026-11-24-task21-managed-config.md) siap ditinjau. Kode produk belum diubah. TC22 terdeteksi dengan MX; paket OEMConfig belum terdeteksi.
+- **Progres (2026-11-24):** [Desain](../superpowers/specs/2026-11-24-task21-managed-config-design.md) dan [rencana](../superpowers/plans/2026-11-24-task21-managed-config.md) disetujui.
+  - [x] A. Kontrak skema, revisi kanonik, migrasi 0049, snapshot per perangkat (`b740271`).
+  - [x] B. Rule `managed_config` bertingkat, validasi simpan/publish terhadap snapshot, larangan paket ganda dengan `oem_config` (`b740271`).
+  - [x] C. Agent: parser, konversi `Bundle`/`Bundle[]`, penerapan dengan pembacaan balik, pembersihan target lama (`b740271`).
+  - [x] D. Editor dashboard + i18n; `tsc`, paritas 2034 kunci, dua build, demo gate lulus (`b740271`).
+  - [~] E2E Chrome editor: skema termuat dari snapshot, field bertingkat tampil; alur save/publish belum tuntas karena server lab dihentikan sistem (memori kritis).
+  - [ ] Demo fisik TC22 dengan Zebra OEMConfig: paket belum terpasang.
 - **Tujuan:** atur scanner, tombol, Wi-Fi lewat aplikasi OEMConfig apa pun.
 - **Arahan:** agent melaporkan skema `RestrictionsManager.getManifestRestrictions` (termasuk bundle dan bundle_array); rule policy `managed_config` dengan nilai bertingkat; editor dashboard dibangkitkan dari skema; agent menerapkan lewat `setApplicationRestrictions` dengan Bundle/Bundle[] dan melaporkan status per rule.
 - **Tes:** JSON ↔ Bundle (JVM); validasi skema server; e2e TC22 dengan Zebra OEMConfig.
