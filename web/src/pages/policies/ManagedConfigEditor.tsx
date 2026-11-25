@@ -75,7 +75,7 @@ export function ManagedConfigEditor({ base, policy, group, rule, change }: { bas
       {devices.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
     </select></label>
     {nextPage && <Button size="sm" onClick={() => { setPage(nextPage); setNextPage('') }}>{t('live.next')}</Button>}
-    {schemas.length > 0 && <label className="grid gap-1 text-sm">{t('pol.managed.package')}<select className={inputClass} value={selected?.package ?? ''} onChange={e => {
+    {schemas.length > 0 && <label className="grid gap-1 text-sm">{t('pol.managed.package')}<select aria-label={t('pol.managed.package')} className={inputClass} value={rule?.package ?? ''} onChange={e => {
       const s = schemas.find(item => item.package === e.target.value)
       if (s && (!rule || window.confirm(t('pol.managed.replace')))) change({ package: s.package, schema_revision: s.schema_revision, schema_device_id: device, restrictions: {} })
     }}><option value="">—</option>{schemas.map(s => <option key={s.package}>{s.package}</option>)}</select></label>}

@@ -25,7 +25,17 @@ const DEVICE = process.env.T21_DEVICE
     const editor = page.getByRole('region', { name: /Managed configuration|Konfigurasi terkelola/i })
     await editor.waitFor({ timeout: 25000 })
     await editor.getByLabel(/Reference device|Perangkat referensi/i).selectOption(DEVICE)
-    await editor.getByLabel(/Application|Aplikasi/i).selectOption('com.example.oem')
+    await page.waitForTimeout(1500)
+    // A draft left by an earlier run shows its rule instead of the pickers; clear it first.
+    const removeRule = editor.getByRole('button', { name: /Remove managed configuration|Hapus konfigurasi terkelola/i })
+    if (await removeRule.count()) {
+      page.once('dialog', d => d.accept())
+      await removeRule.click()
+      await page.waitForTimeout(500)
+    }
+    const appSelect = editor.getByLabel(/Application|Aplikasi/i)
+    await appSelect.waitFor({ timeout: 30000 })
+    await appSelect.selectOption('com.example.oem')
     console.log('ok: schema loaded from the device snapshot')
 
     // Expand the schema: each Set button reveals the field; bundles reveal their children.
@@ -57,9 +67,10 @@ const DEVICE = process.env.T21_DEVICE
     await page.reload()
     await editor.waitFor({ timeout: 25000 })
     await editor.getByLabel(/Reference device|Perangkat referensi/i).selectOption(DEVICE)
-    await editor.getByLabel(/Application|Aplikasi/i).selectOption('com.example.oem')
-    const reloaded = await editor.innerText()
-    assert.match(reloaded, /com\.example\.oem/)
+    await page.waitForTimeout(1500)
+    const afterReload = editor.getByRole('button', { name: /Remove managed configuration|Hapus konfigurasi terkelola/i })
+    await afterReload.waitFor({ timeout: 30000 })
+    assert.match(await editor.innerText(), /com\.example\.oem/)
     assert.deepEqual(errors, [])
     console.log('SUMMARY: failures=0')
   } finally {
