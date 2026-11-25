@@ -195,8 +195,8 @@ func handleDispatchCommand(w http.ResponseWriter, r *http.Request, opts Options,
 		in.Release = &store.CommandRelease{Package: release.Package, VersionCode: release.VersionCode,
 			SHA256: release.SHA256, SizeBytes: release.SizeBytes}
 	}
-	if req.Type == store.CommandUninstallApp && req.Package == "" {
-		invalid(w, "uninstall_app requires package set to an application id")
+	if (req.Type == store.CommandUninstallApp || req.Type == store.CommandClearAppData) && req.Package == "" {
+		invalid(w, req.Type+" requires package set to an application id")
 		return
 	}
 	// Validate before touching the database so a malformed request costs nothing.

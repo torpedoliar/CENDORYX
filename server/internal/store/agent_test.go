@@ -373,4 +373,36 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 			t.Fatalf("bare heartbeat erased hardware facts: %v/%v", d3.OsVersion, d3.BatteryCycleCount)
 		}
 	})
+
+	t.Run("ClaimCommands preserves chronological created_at order even against heap order", func(t *testing.T) {
+		// Drain any prior queued command on this test device so only this sequence is claimed.
+		if _, err := pApp.ClaimCommands(ctx, tenantA, deviceID, 50, now); err != nil {
+			t.Fatalf("drain: %v", err)
+		}
+		// Insert newest first so physical heap order differs from created_at order.
+		cReboot, _, err := pApp.DispatchCommand(ctx, tenantA, deviceID, CommandReboot, CommandInput{}, fmt.Sprintf("fifo-3-%d", suffix), actor, now.Add(3*time.Second))
+		if err != nil {
+			t.Fatalf("dispatch reboot: %v", err)
+		}
+		cZva, _, err := pApp.DispatchCommand(ctx, tenantA, deviceID, CommandClearAppData, CommandInput{Package: "com.zebra.zvahelper"}, fmt.Sprintf("fifo-2-%d", suffix), actor, now.Add(2*time.Second))
+		if err != nil {
+			t.Fatalf("dispatch zvahelper: %v", err)
+		}
+		cDw, _, err := pApp.DispatchCommand(ctx, tenantA, deviceID, CommandClearAppData, CommandInput{Package: "com.symbol.datawedge"}, fmt.Sprintf("fifo-1-%d", suffix), actor, now.Add(1*time.Second))
+		if err != nil {
+			t.Fatalf("dispatch datawedge: %v", err)
+		}
+		cmds, err := pApp.ClaimCommands(ctx, tenantA, deviceID, 10, now.Add(4*time.Second))
+		if err != nil {
+			t.Fatalf("claim fifo: %v", err)
+		}
+		if len(cmds) != 3 {
+			t.Fatalf("claimed %d commands, want 3", len(cmds))
+		}
+		got := []string{cmds[0].ID, cmds[1].ID, cmds[2].ID}
+		want := []string{cDw.ID, cZva.ID, cReboot.ID}
+		if got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+			t.Fatalf("ClaimCommands order = %v, want %v (clear datawedge -> clear zvahelper -> reboot)", got, want)
+		}
+	})
 }

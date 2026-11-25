@@ -167,15 +167,20 @@ func (p *PG) ClaimCommands(ctx context.Context, tenantID, deviceID string, limit
 	}
 	out := make([]AgentCommand, 0, limit)
 	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `UPDATE command SET status = 'sent', sent_at = $3
-			 WHERE id IN (
+		rows, err := tx.Query(ctx, `WITH target AS (
 			   SELECT id FROM command
 			    WHERE device_id = $1 AND expires_at > $3
 			      AND (status = 'queued' OR (status = 'sent' AND sent_at <= $3 - $4::interval))
-			    ORDER BY created_at
+			    ORDER BY created_at, id
 			    FOR UPDATE SKIP LOCKED
-			    LIMIT $2)
-			 RETURNING `+agentCommandColumns, ids.Normalize(deviceID), limit, now, ClaimLease.String())
+			    LIMIT $2
+			), updated AS (
+			   UPDATE command SET status = 'sent', sent_at = $3
+			    WHERE id IN (SELECT id FROM target)
+			   RETURNING `+agentCommandColumns+`
+			)
+			SELECT id, command_type, payload, created_at, expires_at FROM updated ORDER BY created_at, id`,
+			ids.Normalize(deviceID), limit, now, ClaimLease.String())
 		if err != nil {
 			return err
 		}

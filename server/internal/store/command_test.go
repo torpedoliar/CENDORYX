@@ -46,6 +46,14 @@ func TestValidateCommand(t *testing.T) {
 		}, false},
 		{"install_app rejects text", CommandInstallApp, CommandInput{Text: "x", ReleaseID: "11111111-1111-4111-8111-111111111111",
 			Release: &CommandRelease{Package: "com.example.app", VersionCode: 7, SHA256: strings.Repeat("a", 64), SizeBytes: 1024}}, true},
+		{"clear_app_data valid", CommandClearAppData, CommandInput{Package: "com.symbol.datawedge"}, false},
+		{"clear_app_data missing package", CommandClearAppData, CommandInput{}, true},
+		{"clear_app_data blank package", CommandClearAppData, CommandInput{Package: "   "}, true},
+		{"clear_app_data too long", CommandClearAppData, CommandInput{Package: strings.Repeat("a", MaxCommandPackageLength+1)}, true},
+		{"clear_app_data rejects agent self", CommandClearAppData, CommandInput{Package: "id.cendoryx.agent"}, true},
+		{"clear_app_data rejects agent self padded/case", CommandClearAppData, CommandInput{Package: " ID.CENDORYX.AGENT "}, true},
+		{"clear_app_data rejects text", CommandClearAppData, CommandInput{Package: "com.symbol.datawedge", Text: "x"}, true},
+		{"clear_app_data rejects confirm", CommandClearAppData, CommandInput{Package: "com.symbol.datawedge", Confirm: "x"}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

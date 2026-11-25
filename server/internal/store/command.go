@@ -30,6 +30,7 @@ const (
 	CommandWipe         = "wipe"
 	CommandInstallApp   = "install_app"
 	CommandUninstallApp = "uninstall_app"
+	CommandClearAppData = "clear_app_data"
 	CommandPushFile     = "push_file"
 	// CommandRing sounds the device alarm at full volume for a short, fixed time so a
 	// misplaced handset can be found on the floor (vision §5 "bunyikan alarm").
@@ -103,7 +104,7 @@ type CommandInput struct {
 	// ReleaseID (install_app only): the catalog release the handler resolves into Release.
 	ReleaseID string
 	Release   *CommandRelease
-	// Package (uninstall_app only) names the application id to remove.
+	// Package (uninstall_app and clear_app_data only) names the target application id.
 	Package string
 	// PushFile (push_file only) names the file, its digest, size and its agent URL; the
 	// dispatcher passes through the upload response, the DB shape check pins the shape.
@@ -236,13 +237,16 @@ func ValidateCommand(commandType string, in CommandInput) (map[string]any, error
 			"size_bytes":   in.Release.SizeBytes,
 			"url":          "/v1/agent/apps/" + ids.Normalize(in.ReleaseID) + "/apk",
 		}, nil
-	case CommandUninstallApp:
+	case CommandUninstallApp, CommandClearAppData:
 		if in.Text != "" || in.Confirm != "" {
-			return nil, invalidCommand("text and confirm are not allowed for uninstall_app")
+			return nil, invalidCommand("text and confirm are not allowed for " + commandType)
 		}
 		pkg := strings.TrimSpace(in.Package)
 		if len(pkg) < 1 || len(pkg) > MaxCommandPackageLength {
-			return nil, invalidCommand("uninstall_app requires package set to an application id (1..200 characters)")
+			return nil, invalidCommand(commandType + " requires package set to an application id (1..200 characters)")
+		}
+		if commandType == CommandClearAppData && strings.EqualFold(pkg, "id.cendoryx.agent") {
+			return nil, invalidCommand("clear_app_data cannot target id.cendoryx.agent")
 		}
 		return map[string]any{"package": pkg}, nil
 	case CommandPushFile:
@@ -261,7 +265,7 @@ func ValidateCommand(commandType string, in CommandInput) (map[string]any, error
 	case "":
 		return nil, invalidCommand("type is required")
 	default:
-		return nil, invalidCommand("type must be lock, reboot, ring, message, wipe, reset_password, install_app, uninstall_app or push_file")
+		return nil, invalidCommand("type must be lock, reboot, ring, message, wipe, reset_password, install_app, uninstall_app, clear_app_data or push_file")
 	}
 }
 

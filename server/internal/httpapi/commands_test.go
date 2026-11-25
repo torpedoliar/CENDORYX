@@ -370,4 +370,25 @@ func TestDispatchInstallByChannelAndUninstall(t *testing.T) {
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("uninstall without package = %d, want 400", rr.Code)
 	}
+
+	// clear_app_data carries one package through to the store input.
+	rr = doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), key: "k6",
+		body: `{"type":"clear_app_data","package":"com.symbol.datawedge"}`})
+	if rr.Code != http.StatusCreated || fc.gotInput.Package != "com.symbol.datawedge" {
+		t.Fatalf("clear_app_data = %d input=%+v", rr.Code, fc.gotInput)
+	}
+
+	// clear_app_data without package or targeting agent self is 400.
+	for _, tc := range []struct {
+		key  string
+		body string
+	}{
+		{"k7", `{"type":"clear_app_data"}`},
+		{"k8", `{"type":"clear_app_data","package":"id.cendoryx.agent"}`},
+	} {
+		rr = doCmd(h, cookies, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), key: tc.key, body: tc.body})
+		if rr.Code != http.StatusBadRequest {
+			t.Fatalf("clear_app_data %s = %d, want 400", tc.body, rr.Code)
+		}
+	}
 }
