@@ -548,19 +548,22 @@ flowchart LR
 - **Catatan/penyimpangan:** **StageNow/MX dikeluarkan dari lingkup Task 20** atas keputusan pengguna 2026-11-24; Wi-Fi dan izin perangkat disiapkan operator/admin di perangkat, bukan lewat profil staging. Butir "XML StageNow" pada Tes tidak berlaku. Tidak ada cetak ulang QR dari dashboard. TC22 harus di-retire lewat UI untuk pindah batch; QR lama tidak boleh dipakai ulang (pengamanan replay). Pemeriksaan tombol scan fisik TC22 tidak tuntas karena keyguard masih tampil saat diperiksa. Rincian operasional: [runbook Task 20](../runbooks/task20-enrollment-batch.md).
 
 ### Task 21: Managed config / OEMConfig bertingkat — `[~]`
-- **Progres (2026-11-24):** [Desain](../superpowers/specs/2026-11-24-task21-managed-config-design.md) dan [rencana](../superpowers/plans/2026-11-24-task21-managed-config.md) disetujui.
+- **Progres (2026-11-25):** [Desain](../superpowers/specs/2026-11-24-task21-managed-config-design.md) dan [rencana](../superpowers/plans/2026-11-24-task21-managed-config.md) disetujui.
   - [x] A. Kontrak skema, revisi kanonik, migrasi 0049, snapshot per perangkat (`b740271`).
   - [x] B. Rule `managed_config` bertingkat, validasi simpan/publish terhadap snapshot, larangan paket ganda dengan `oem_config` (`b740271`).
   - [x] C. Agent: parser, konversi `Bundle`/`Bundle[]`, penerapan dengan pembacaan balik, pembersihan target lama (`b740271`).
-  - [x] D. Editor dashboard + i18n; `tsc`, paritas 2034 kunci, dua build, demo gate lulus (`b740271`).
-  - [~] E2E Chrome editor: skema termuat dari snapshot, field bertingkat tampil; alur save/publish belum tuntas karena server lab dihentikan sistem (memori kritis).
-  - [ ] Demo fisik TC22 dengan Zebra OEMConfig: paket belum terpasang.
+  - [x] D. Editor dashboard + i18n; `tsc`, paritas 2034 kunci, dua build, demo gate lulus (`b740271`, `ab2990c`).
+  - [x] E2E Chrome editor (`web/dev/e2e-managed-config.cjs`): muat skema snapshot dari DB lab bersih `cdx_t21_clean`, isi `bundle` + `bundle_array`, simpan draft, publish ke `v2`, dan muat ulang browser (`SUMMARY: failures=0`).
+  - [ ] Demo fisik TC22 dengan Zebra OEMConfig: paket Zebra OEMConfig resmi (`com.zebra.oemconfig*`) belum terpasang di TC22 (`25315524700876`, Device Owner `id.cendoryx.agent` aktif).
 - **Tujuan:** atur scanner, tombol, Wi-Fi lewat aplikasi OEMConfig apa pun.
 - **Arahan:** agent melaporkan skema `RestrictionsManager.getManifestRestrictions` (termasuk bundle dan bundle_array); rule policy `managed_config` dengan nilai bertingkat; editor dashboard dibangkitkan dari skema; agent menerapkan lewat `setApplicationRestrictions` dengan Bundle/Bundle[] dan melaporkan status per rule.
 - **Tes:** JSON ↔ Bundle (JVM); validasi skema server; e2e TC22 dengan Zebra OEMConfig.
 - **Demo:** ubah satu pengaturan bertingkat Zebra OEMConfig dari dashboard, berlaku di TC22.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi (2026-11-25):**
+  - Web: `tsc -b`, `vite build` (`VITE_API_BASE=.`), `vite build --mode singlefile` + salin `Cendoryx-Mockup.html`, `web/dev/check-i18n.mjs` (2034 kunci `en`/`id`), `web/dev/e2e-demo-gate.cjs` (`failures: 0`), `web/dev/e2e-managed-config.cjs` (`SUMMARY: failures=0`, `policy_version` v2 tersimpan status `published`).
+  - Go: `go vet ./...` dan tes `./internal/managedconfig`, `./internal/policyrules`, `./internal/store`, `./internal/httpapi` terhadap PG16 (`t21_test`) seluruhnya `PASS`.
+  - Android: `assembleDebug testDebugUnitTest lintDebug --offline -q` (JDK 17) lulus (`ManagedConfigTest.kt` termasuk uji unit).
+- **Catatan/penyimpangan:** TC22 (`25315524700876`) sudah tersambung dengan Device Owner `id.cendoryx.agent` aktif, tetapi preflight `pm list packages -3` hanya mendeteksi `com.google.ar.core`, `com.google.android.apps.kids.familylinkhelper`, dan `id.cendoryx.agent` — paket Zebra OEMConfig resmi belum tersedia di perangkat maupun workspace. Menunggu APK Zebra OEMConfig atau arahan pengguna sebelum klaim demo fisik selesai.
 
 ### Task 22: Remote view — `[ ]`
 - **Tujuan:** helpdesk melihat layar perangkat secara langsung.

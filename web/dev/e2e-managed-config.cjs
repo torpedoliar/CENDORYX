@@ -60,8 +60,8 @@ const DEVICE = process.env.T21_DEVICE
     await page.getByText(/Draft saved|Draf tersimpan|saved/i).first().waitFor({ timeout: 20000 })
     console.log('ok: draft saved with nested values')
 
-    await page.getByRole('button', { name: /Publish|Terbitkan/i }).click()
-    await page.getByText(/published/i).first().waitFor({ timeout: 20000 })
+    await page.getByRole('button', { name: /^Publish$|^Terbitkan$/i }).click()
+    await page.getByText(/Published v\d+\.|Diterbitkan v\d+\./).first().waitFor({ timeout: 20000 })
     console.log('ok: published')
 
     await page.reload()
