@@ -503,7 +503,7 @@ export async function fetchAuditEvents(
 }
 /* ── Device commands (ADR 0028) ─────────────────────────────────────── */
 
-export type ApiCommandType = "lock" | "reboot" | "ring" | "message" | "wipe" | "reset_password" | "install_app" | "uninstall_app" | "push_file"
+export type ApiCommandType = "lock" | "reboot" | "ring" | "message" | "wipe" | "reset_password" | "install_app" | "uninstall_app" | "clear_app_data" | "push_file"
 
 /** A /v1/devices/{id}/commands row. Field names match the server DTO exactly. */
 export type ApiCommand = {
@@ -590,7 +590,7 @@ export async function dispatchDeviceCommand(
     if (input.releaseId) body.release_id = input.releaseId
     else if (input.package) { body.package = input.package; body.channel = input.channel ?? "stable" }
   }
-  if (input.type === "uninstall_app") body.package = input.package ?? ""
+  if (input.type === "uninstall_app" || input.type === "clear_app_data") body.package = input.package ?? ""
   if (input.type === "push_file") {
     body.name = input.name ?? ""
     body.sha256 = input.sha256 ?? ""

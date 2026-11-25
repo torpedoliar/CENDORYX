@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertTriangle, BellRing, Check, Copy, KeyRound, Loader2, Lock, MessageSquare, RefreshCw, RotateCcw, Send, ServerCog, Trash2, X } from 'lucide-react'
+import { AlertTriangle, BellRing, Check, Copy, Eraser, KeyRound, Loader2, Lock, MessageSquare, RefreshCw, RotateCcw, ScanBarcode, Send, ServerCog, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, cx } from '../../components/ui'
 import { ApiError, cancelDeviceCommand, dispatchDeviceCommand, fetchDeviceCommands, shortId, type ApiCommand, type ApiCommandType } from '../../lib/api'
@@ -49,8 +49,10 @@ const statusTone = (status: string): 'ok' | 'warn' | 'info' | 'danger' | 'neutra
         : status === 'failed' ? 'danger'
           : 'neutral'
 
-const messageText = (command: ApiCommand): string =>
-  typeof command.payload.text === 'string' ? command.payload.text : ''
+const commandDetail = (command: ApiCommand): string =>
+  typeof command.payload.text === 'string' ? command.payload.text
+    : typeof command.payload.package === 'string' ? command.payload.package
+      : ''
 
 /**
  * The real device command surface (ADR 0028). Reading and writing both go to the API;
@@ -68,6 +70,8 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
   const [text, setText] = useState('')
   const [confirm, setConfirm] = useState('')
   const [password, setPassword] = useState('')
+  const [pkg, setPkg] = useState('')
+  const [zebraConfirm, setZebraConfirm] = useState(false)
   const [wipeCountdown, setWipeCountdown] = useState<number | null>(null)
   const [pendingKey, setPendingKey] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -108,7 +112,9 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
   const messageValid = type !== 'message' || (messageChars >= 1 && messageChars <= 500 && text.trim() !== '')
   const wipeConfirmValid = type !== 'wipe' || confirm.trim().toLowerCase() === deviceId.toLowerCase()
   const passwordValid = type !== 'reset_password' || (password.length >= 4 && password.length <= 64 && password.trim() === password)
-  const canSend = !busy && wipeCountdown === null && messageValid && wipeConfirmValid && passwordValid
+  const trimmedPkg = pkg.trim()
+  const pkgValid = type !== 'clear_app_data' || (trimmedPkg.length >= 1 && trimmedPkg.length <= 200 && trimmedPkg.toLowerCase() !== 'id.cendoryx.agent')
+  const canSend = !busy && wipeCountdown === null && messageValid && wipeConfirmValid && passwordValid && pkgValid
 
   const resetAttempt = () => {
     setPendingKey(null)
@@ -123,7 +129,7 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
     setBusy(true)
     setFailure(null)
     setOutcome(null)
-    const input = type === 'message' ? { type, text } : type === 'wipe' ? { type, confirm } : type === 'reset_password' ? { type, password } : { type }
+    const input = type === 'message' ? { type, text } : type === 'wipe' ? { type, confirm } : type === 'reset_password' ? { type, password } : type === 'clear_app_data' ? { type, package: trimmedPkg } : { type }
     try {
       const result = await dispatchDeviceCommand(base, deviceId, input, key, { credentials })
       setOutcome({ replayed: result.replayed, command: result.command })
@@ -131,11 +137,36 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
       if (type === 'message') setText('')
       if (type === 'wipe') setConfirm('')
       if (type === 'reset_password') setPassword('')
+      if (type === 'clear_app_data') setPkg('')
       await load()
       onChanged?.()
     } catch (e) {
       setFailure(toFailure(e))
     } finally {
+      setBusy(false)
+    }
+  }
+
+  const recoverZebraScanner = async () => {
+    setBusy(true)
+    setFailure(null)
+    setOutcome(null)
+    const steps = [
+      { type: 'clear_app_data' as const, package: 'com.symbol.datawedge' },
+      { type: 'clear_app_data' as const, package: 'com.zebra.zvahelper' },
+      { type: 'reboot' as const },
+    ]
+    try {
+      for (const step of steps) {
+        await dispatchDeviceCommand(base, deviceId, step, newIdempotencyKey(), { credentials })
+      }
+      setZebraConfirm(false)
+      toast({ tone: 'ok', title: t('commands.form.zebraRecoverDone') })
+      onChanged?.()
+    } catch (e) {
+      setFailure(toFailure(e))
+    } finally {
+      await load()
       setBusy(false)
     }
   }
@@ -242,7 +273,7 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
               </thead>
               <tbody>
                 {state.commands.map((c) => {
-                  const payload = messageText(c)
+                  const payload = commandDetail(c)
                   return (
                     <tr key={c.id} className="border-b border-line align-top last:border-0">
                       <td className="max-w-[320px] px-5 py-2.5">
@@ -291,6 +322,7 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
               { value: 'ring', icon: <BellRing className="size-3.5" />, label: t('device.cmdType.ring') },
               { value: 'reset_password', icon: <KeyRound className="size-3.5" />, label: t('device.cmdType.reset_password') },
               { value: 'message', icon: <MessageSquare className="size-3.5" />, label: t('device.cmdType.message') },
+              { value: 'clear_app_data', icon: <Eraser className="size-3.5" />, label: t('device.cmdType.clear_app_data') },
               { value: 'wipe', icon: <Trash2 className="size-3.5" />, label: t('device.cmdType.wipe') },
             ] as const).map((option) => {
               const on = type === option.value
@@ -332,6 +364,21 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
                 className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[13px] outline-none focus:border-ink"
               />
               <span className="text-[11px] text-ink-3">{t('commands.form.passwordHint')}</span>
+            </label>
+          )}
+
+          {type === 'clear_app_data' && (
+            <label className="mt-4 flex flex-col gap-1.5">
+              <span className="label-mech">{t('commands.form.packageLabel')}</span>
+              <input
+                value={pkg} disabled={busy} spellCheck={false} autoComplete="off"
+                placeholder="com.symbol.datawedge"
+                onChange={(e) => { setPkg(e.target.value); resetAttempt() }}
+                className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[13px] outline-none focus:border-ink"
+              />
+              <span className={cx('text-[11px]', trimmedPkg.toLowerCase() === 'id.cendoryx.agent' ? 'text-danger' : 'text-ink-3')}>
+                {t('commands.form.packageHint')}
+              </span>
             </label>
           )}
 
@@ -380,6 +427,28 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
             {busy ? t('commands.form.sending') : t('commands.form.send')}
           </Button>
           <p className="mt-2 text-[11px] text-ink-3">{t('commands.form.keyNote')}</p>
+
+          <div className="mt-4 border-t border-line pt-4">
+            {!zebraConfirm ? (
+              <Button size="sm" className="w-full" disabled={busy} onClick={() => { setZebraConfirm(true); resetAttempt() }}>
+                <ScanBarcode className="size-3.5" />{t('commands.form.zebraRecoverBtn')}
+              </Button>
+            ) : (
+              <div className="rounded-ctl border border-safety/40 bg-safety-soft p-3 text-[12px]">
+                <div className="font-semibold text-safety-ink">{t('commands.form.zebraRecoverTitle')}</div>
+                <p className="mt-1 text-ink-2">{t('commands.form.zebraRecoverBody')}</p>
+                <div className="mt-2.5 flex gap-2">
+                  <Button size="sm" variant="primary" disabled={busy} onClick={() => void recoverZebraScanner()}>
+                    {busy ? <Loader2 className="size-3.5 animate-spin" /> : <ScanBarcode className="size-3.5" />}
+                    {t('commands.form.zebraRecoverConfirm')}
+                  </Button>
+                  <Button size="sm" disabled={busy} onClick={() => setZebraConfirm(false)}>
+                    {t('commands.form.zebraRecoverCancel')}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
 
           {outcome && (
             <div
