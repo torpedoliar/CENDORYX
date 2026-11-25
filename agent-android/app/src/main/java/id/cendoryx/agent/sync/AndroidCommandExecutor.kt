@@ -24,6 +24,7 @@ import id.cendoryx.agent.store.AgentStore
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -52,6 +53,7 @@ class AndroidCommandExecutor(
         is CommandAction.Wipe -> wipe()
         is CommandAction.InstallApp -> installApp(action)
         is CommandAction.UninstallApp -> uninstallApp(action)
+        is CommandAction.ClearAppData -> clearAppData(action.packageName)
         is CommandAction.PushFile -> pushFile(action)
         is CommandAction.Unsupported -> ExecutionResult.Failed(action.reason)
     }
@@ -417,6 +419,44 @@ class AndroidCommandExecutor(
         )
     }
 
+    /** Clears another app's user data without uninstalling it; never clears the agent itself. */
+    private fun clearAppData(packageName: String): ExecutionResult {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return ExecutionResult.Failed("clear_app_data requires Android 9 or newer")
+        }
+        val dpm = devicePolicy() ?: return ExecutionResult.Failed("device policy service unavailable")
+        if (!isDeviceOwner(dpm)) return ExecutionResult.Failed("device owner required")
+        if (packageName.equals(context.packageName, ignoreCase = true)) {
+            return ExecutionResult.Failed("cannot clear Cendoryx agent data")
+        }
+        if (installedVersionCode(packageName) == null) {
+            return ExecutionResult.Failed("package not installed")
+        }
+        val succeeded = AtomicReference<Boolean?>(null)
+        val latch = CountDownLatch(1)
+        return try {
+            dpm.clearApplicationUserData(
+                CendoryxAdminReceiver.component(context),
+                packageName,
+                Executor(Runnable::run),
+            ) { _, ok ->
+                succeeded.set(ok)
+                latch.countDown()
+            }
+            if (!latch.await(CLEAR_DATA_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                ExecutionResult.Failed("clear_app_data timed out")
+            } else if (succeeded.get() == true) {
+                ExecutionResult.Succeeded
+            } else {
+                ExecutionResult.Failed("clear_app_data rejected by system")
+            }
+        } catch (e: SecurityException) {
+            ExecutionResult.Failed("clear_app_data rejected by the device")
+        } catch (e: IllegalArgumentException) {
+            ExecutionResult.Failed("clear_app_data rejected package name")
+        }
+    }
+
     /** The version code the platform reports for [pkg], or null when it is not installed. */
     @Suppress("DEPRECATION")
     private fun installedVersionCode(pkg: String): Long? = try {
@@ -462,6 +502,7 @@ class AndroidCommandExecutor(
         private const val COMMAND_NOTIFICATION_ID = 2
         private const val RING_SECONDS = 30
         private const val INSTALL_TIMEOUT_SECONDS = 120L
+        private const val CLEAR_DATA_TIMEOUT_SECONDS = 30L
         private const val UNINSTALL_REQUEST_CODE = 4712
     }
 }

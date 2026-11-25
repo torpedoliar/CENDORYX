@@ -45,6 +45,12 @@ sealed class CommandAction {
     data class UninstallApp(val packageName: String) : CommandAction()
 
     /**
+     * Clears one installed application's user data without uninstalling it (API 28+).
+     * Never targets the Cendoryx agent itself.
+     */
+    data class ClearAppData(val packageName: String) : CommandAction()
+
+    /**
      * One pushed file (T9): the download verifies [sha256] and the file lands inside the
      * agent's own storage as [name] — never anywhere else on the device.
      */
@@ -121,7 +127,8 @@ object CommandMapping {
         }
         "wipe" -> CommandAction.Wipe
         "install_app" -> installApp(command)
-        "uninstall_app" -> uninstallApp(command)
+        "uninstall_app" -> packageCommand(command, CommandAction::UninstallApp)
+        "clear_app_data" -> packageCommand(command, CommandAction::ClearAppData)
         "push_file" -> pushFile(command)
         else -> CommandAction.Unsupported("unsupported command type: " + safeType(command.type))
     }
@@ -155,16 +162,16 @@ object CommandMapping {
     }
 
     /**
-     * A malformed uninstall_app becomes Unsupported instead of removing something the
+     * A malformed package-only command becomes Unsupported instead of acting on something the
      * admin did not name: exactly one well-formed package field, nothing else.
      */
-    private fun uninstallApp(command: AgentCommand): CommandAction {
+    private fun packageCommand(command: AgentCommand, build: (String) -> CommandAction): CommandAction {
         val pkg = (command.payload["package"] as? String)?.trim().orEmpty()
         val extra = command.payload.keys - "package"
         if (pkg.isEmpty() || pkg.length > 200 || extra.isNotEmpty()) {
-            return CommandAction.Unsupported("uninstall_app command is malformed")
+            return CommandAction.Unsupported("${command.type} command is malformed")
         }
-        return CommandAction.UninstallApp(pkg)
+        return build(pkg)
     }
 
     /**

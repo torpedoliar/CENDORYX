@@ -137,6 +137,22 @@ class CommandMappingTest {
         assertTrue(long is CommandAction.Unsupported)
     }
 
+    @Test fun clearAppDataMapsASingleWellFormedPackage() {
+        val action = CommandMapping.actionFor(command("clear_app_data", mapOf("package" to "com.symbol.datawedge")))
+        assertEquals(CommandAction.ClearAppData("com.symbol.datawedge"), action)
+    }
+
+    @Test fun malformedClearAppDataNeverExecutes() {
+        val extra = CommandMapping.actionFor(command("clear_app_data", mapOf("package" to "com.symbol.datawedge", "url" to "x")))
+        assertTrue(extra is CommandAction.Unsupported)
+        val empty = CommandMapping.actionFor(command("clear_app_data", emptyMap()))
+        assertTrue(empty is CommandAction.Unsupported)
+        val blank = CommandMapping.actionFor(command("clear_app_data", mapOf("package" to "   ")))
+        assertTrue(blank is CommandAction.Unsupported)
+        val long = CommandMapping.actionFor(command("clear_app_data", mapOf("package" to "x".repeat(201))))
+        assertTrue(long is CommandAction.Unsupported)
+    }
+
     @Test fun malformedInstallAppNeverExecutes() {
         val cases = listOf(
             installPayload(mapOf("release_id" to "")),

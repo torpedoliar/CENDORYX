@@ -530,6 +530,33 @@ class SyncEngineTest {
         assertEquals("failed", api.acks.single().second.result)
     }
 
+    @Test fun clearAppDataSequenceExecutesBeforeReboot() {
+        val api = FakeApi()
+        api.claimResponses.add(
+            AgentResponse.Success(
+                listOf(
+                    AgentCommand("c-1", "clear_app_data", mapOf("package" to "com.symbol.datawedge"), null),
+                    AgentCommand("c-2", "clear_app_data", mapOf("package" to "com.zebra.zvahelper"), null),
+                    AgentCommand("c-3", "reboot", emptyMap(), null),
+                ),
+            ),
+        )
+        val ledger = AckLedger()
+        val executor = FakeExecutor()
+        val report = SyncEngine(api, executor, ledger, session(), retrier(), now = { 10_000L }, onLedgerChanged = {}).sync(heartbeatFacts)
+
+        assertEquals(3, report.executed)
+        assertEquals(
+            listOf(
+                CommandAction.ClearAppData("com.symbol.datawedge"),
+                CommandAction.ClearAppData("com.zebra.zvahelper"),
+                CommandAction.Reboot,
+            ),
+            executor.actions,
+        )
+        assertEquals(listOf("c-1", "c-2", "c-3"), api.acks.map { it.first })
+    }
+
     // ---- fakes -------------------------------------------------------------------------
 
     private class FakeApi : AgentApi {
