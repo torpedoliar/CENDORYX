@@ -773,7 +773,16 @@ export const id: Shape<typeof en> = {
       "latency": "{{ms}} ms",
       "fps": "{{n}} fps",
       "frames": "{{n}} frame",
-      "idleLimit": "Otomatis berhenti jika idle {{m}} menit"
+      "idleLimit": "Otomatis berhenti jika idle {{m}} menit",
+      "controlAvailable": "Kontrol tersedia",
+      "viewOnly": "Lihat saja — aktifkan Aksesibilitas di perangkat untuk kontrol sentuh/teks",
+      "back": "Back",
+      "home": "Home",
+      "recents": "Recents",
+      "textPlaceholder": "Ketik teks untuk kolom terfokus…",
+      "sendText": "Kirim",
+      "inputHint": "Klik layar untuk ketuk, geser untuk usap",
+      "inputRejected": "Perangkat belum siap menerima input"
     }
   },
   "rule": {

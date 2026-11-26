@@ -770,7 +770,16 @@ export const en = {
       "latency": "{{ms}} ms",
       "fps": "{{n}} fps",
       "frames": "{{n}} frames",
-      "idleLimit": "Auto-closes after {{m}} min idle"
+      "idleLimit": "Auto-closes after {{m}} min idle",
+      "controlAvailable": "Control available",
+      "viewOnly": "View only — enable Accessibility on device for touch/text control",
+      "back": "Back",
+      "home": "Home",
+      "recents": "Recents",
+      "textPlaceholder": "Text for focused field…",
+      "sendText": "Send",
+      "inputHint": "Click screen to tap, drag to swipe",
+      "inputRejected": "Device not ready for input yet"
     }
   },
   "rule": {

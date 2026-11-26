@@ -168,10 +168,11 @@ function LiveDevice({ deviceId, base, source, onSource }: {
               options={[{ value: 'sample', label: t('live.sample') }, { value: 'live', label: t('live.live') }]} />
           </div>
         </div>
-        <div className="mt-4 flex items-center gap-2">
+        <div className="mt-4 flex flex-wrap items-center gap-2">
           <MechLabel>{t('device.liveDetailTitle')}</MechLabel>
           {base && mode === 'api' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
           {d && <Badge tone={d.connection_state === 'online' ? 'ok' : 'neutral'}>{t('status.' + d.connection_state, { defaultValue: d.connection_state })}</Badge>}
+          {d?.control_available && <Badge tone="ok">{t('device.remoteView.controlAvailable')}</Badge>}
         </div>
         <h1 className="mt-2 break-all font-mono text-[22px] leading-tight font-semibold">{d?.name ?? deviceId}</h1>
         {detail.k === 'loading' && <p className="mt-2 text-[13px] text-ink-3">{t('device.liveLoading')}</p>}
@@ -264,6 +265,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           base={base}
           deviceId={deviceId}
           deviceLabel={d.serial_number ?? d.name ?? deviceId}
+          controlAvailable={d.control_available === true}
           credentials={credentials}
           onClose={() => { setRemoteOpen(false); void load(); setSummaryRevision((n) => n + 1) }}
         />

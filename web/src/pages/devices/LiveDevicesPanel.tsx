@@ -164,9 +164,10 @@ export function LiveDevicesPanel({ base }: { base: string }) {
                     </td>
                     <td className="px-5 text-ink-2">{d.platform}</td>
                     <td className="px-5">
-                      <span className="flex items-center gap-2">
+                      <span className="flex flex-wrap items-center gap-2">
                         <Led tone={d.connection_state === 'online' ? 'online' : 'offline'} live={d.connection_state === 'online'} size={7} />
                         {t('conn.' + d.connection_state, { defaultValue: d.connection_state })}
+                        {d.control_available && <Badge tone="ok">{t('device.remoteView.controlAvailable')}</Badge>}
                       </span>
                     </td>
                     <td className="px-5 text-[12px] text-ink-2">

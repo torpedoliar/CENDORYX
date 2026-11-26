@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, Eye, Loader2, Square, X } from 'lucide-react'
+import { type FormEvent, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from 'react'
+import { AlertTriangle, ArrowLeft, Eye, Home, Layers, Loader2, Send, Square, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel } from '../../components/ui'
 import { ApiError, startRemoteSession, stopRemoteSession } from '../../lib/api'
@@ -9,6 +9,26 @@ const KIND_H264_KEY = 2
 const KIND_H264_DELTA = 3
 const KIND_JPEG = 4
 const KIND_CONTROL = 5
+const KIND_INPUT = 6
+const TAP_THRESHOLD_NORM = 0.015
+
+function encodeInputFrame(seq: number, tsMs: number, payloadObj: Record<string, unknown>): ArrayBuffer {
+  const body = new TextEncoder().encode(JSON.stringify(payloadObj))
+  const buf = new ArrayBuffer(14 + body.length)
+  const dv = new DataView(buf)
+  dv.setUint8(0, 1)
+  dv.setUint8(1, KIND_INPUT)
+  dv.setUint32(2, seq >>> 0)
+  dv.setUint32(6, Math.floor(tsMs / 4294967296))
+  dv.setUint32(10, tsMs >>> 0)
+  new Uint8Array(buf, 14).set(body)
+  return buf
+}
+
+function clampUnit(v: number): number {
+  if (!Number.isFinite(v)) return 0
+  return Math.max(0, Math.min(1, v))
+}
 
 function toWebSocketUrl(base: string, wsPath: string): string {
   const origin = base.startsWith('http://') || base.startsWith('https://')
@@ -21,12 +41,14 @@ export function RemoteViewModal({
   base,
   deviceId,
   deviceLabel,
+  controlAvailable = false,
   credentials,
   onClose,
 }: {
   base: string
   deviceId: string
   deviceLabel: string
+  controlAvailable?: boolean
   credentials: RequestCredentials
   onClose: () => void
 }) {
@@ -39,9 +61,13 @@ export function RemoteViewModal({
   const needKeyRef = useRef(true)
   const decodingJpegRef = useRef(false)
   const stoppedRef = useRef(false)
+  const inputSeqRef = useRef(1)
+  const downPosRef = useRef<{ x: number; y: number } | null>(null)
 
   const [status, setStatus] = useState<'connecting' | 'live' | 'ended' | 'error'>('connecting')
   const [errMsg, setErrMsg] = useState<string>('')
+  const [inputNotice, setInputNotice] = useState<string>('')
+  const [textDraft, setTextDraft] = useState<string>('')
   const [codec, setCodec] = useState<'h264' | 'jpeg' | null>(null)
   const [stats, setStats] = useState<{ frames: number; latencyMs: number | null; width: number; height: number }>({
     frames: 0,
@@ -126,6 +152,8 @@ export function RemoteViewModal({
               } else if (msg.event === 'stop') {
                 setStatus('ended')
                 if (msg.reason) setErrMsg(msg.reason)
+              } else if (msg.event === 'input_rejected') {
+                setInputNotice(t('device.remoteView.inputRejected'))
               }
             } catch {
               // ignore non-JSON control
@@ -232,6 +260,49 @@ export function RemoteViewModal({
     }
   }, [base, credentials, deviceId, t])
 
+  const canControl = status === 'live' && controlAvailable
+
+  const sendInput = (payloadObj: Record<string, unknown>) => {
+    const ws = wsRef.current
+    if (!canControl || !ws || ws.readyState !== WebSocket.OPEN) return
+    setInputNotice('')
+    const seq = inputSeqRef.current++
+    ws.send(encodeInputFrame(seq, Date.now(), payloadObj))
+  }
+
+  const pointerNorm = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return { x: 0.5, y: 0.5 }
+    return {
+      x: clampUnit((e.clientX - rect.left) / rect.width),
+      y: clampUnit((e.clientY - rect.top) / rect.height),
+    }
+  }
+
+  const onCanvasPointerDown = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (!canControl || e.button !== 0) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    downPosRef.current = pointerNorm(e)
+  }
+
+  const onCanvasPointerUp = (e: ReactPointerEvent<HTMLCanvasElement>) => {
+    const start = downPosRef.current
+    downPosRef.current = null
+    if (!start || !canControl) return
+    const end = pointerNorm(e)
+    if (Math.hypot(end.x - start.x, end.y - start.y) < TAP_THRESHOLD_NORM) {
+      sendInput({ op: 'tap', x: end.x, y: end.y })
+    } else {
+      sendInput({ op: 'swipe', x1: start.x, y1: start.y, x2: end.x, y2: end.y, duration_ms: 250 })
+    }
+  }
+
+  const onSendText = (e: FormEvent) => {
+    e.preventDefault()
+    if (!canControl) return
+    sendInput({ op: 'text', text: textDraft })
+  }
+
   const handleStop = () => {
     stoppedRef.current = true
     const sid = sessionRef.current
@@ -251,6 +322,7 @@ export function RemoteViewModal({
           <Eye className="size-4 shrink-0" aria-hidden />
           <span className="text-[13px] font-semibold">{t('device.remoteView.banner')}</span>
           <span className="font-mono text-[12px] text-ink-2">{deviceLabel}</span>
+          {controlAvailable && <Badge tone="ok">{t('device.remoteView.controlAvailable')}</Badge>}
           {codec && <Badge tone="neutral">{codec === 'h264' ? 'H.264' : 'JPEG'}</Badge>}
           {stats.latencyMs !== null && (
             <span className="font-mono text-[12px] text-ink-2">{t('device.remoteView.latency', { ms: stats.latencyMs })}</span>
@@ -266,13 +338,43 @@ export function RemoteViewModal({
           </div>
         </div>
 
-        <div className="relative flex min-h-[420px] flex-1 items-center justify-center overflow-auto bg-[#111315] p-4">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface px-4 py-2">
+          <Button size="sm" disabled={!canControl} data-testid="remote-nav-back" onClick={() => sendInput({ op: 'action', action: 'back' })}>
+            <ArrowLeft className="size-3.5" />{t('device.remoteView.back')}
+          </Button>
+          <Button size="sm" disabled={!canControl} data-testid="remote-nav-home" onClick={() => sendInput({ op: 'action', action: 'home' })}>
+            <Home className="size-3.5" />{t('device.remoteView.home')}
+          </Button>
+          <Button size="sm" disabled={!canControl} data-testid="remote-nav-recents" onClick={() => sendInput({ op: 'action', action: 'recents' })}>
+            <Layers className="size-3.5" />{t('device.remoteView.recents')}
+          </Button>
+          <form onSubmit={onSendText} className="ml-auto flex min-w-[240px] flex-1 items-center gap-2 sm:max-w-md">
+            <input
+              type="text"
+              value={textDraft}
+              onChange={(e) => setTextDraft(e.target.value)}
+              disabled={!canControl}
+              maxLength={500}
+              data-testid="remote-text-input"
+              placeholder={t('device.remoteView.textPlaceholder')}
+              className="h-8 w-full rounded-ctl border border-line-strong bg-surface px-2.5 font-mono text-[12px] text-ink outline-none focus:border-ink disabled:opacity-50"
+            />
+            <Button type="submit" size="sm" variant="primary" disabled={!canControl} data-testid="remote-text-send">
+              <Send className="size-3.5" />{t('device.remoteView.sendText')}
+            </Button>
+          </form>
+        </div>
+
+        <div className="relative flex min-h-[360px] flex-1 items-center justify-center overflow-auto bg-[#111315] p-4">
           <canvas
             ref={canvasRef}
             data-status={status}
             data-frames={stats.frames}
             data-codec={codec ?? ''}
-            className="max-h-[72vh] max-w-full rounded border border-white/10 bg-black object-contain"
+            onPointerDown={onCanvasPointerDown}
+            onPointerUp={onCanvasPointerUp}
+            onPointerCancel={() => { downPosRef.current = null }}
+            className={`h-auto w-auto max-h-[62vh] max-w-full rounded border border-white/10 bg-black touch-none select-none ${canControl ? 'cursor-crosshair' : ''}`}
           />
           {status === 'connecting' && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/70 text-[13px] text-white">
@@ -294,8 +396,14 @@ export function RemoteViewModal({
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-line bg-surface px-4 py-2 text-[11px] text-ink-3">
-          <span>{t('device.remoteView.idleLimit', { m: 5 })}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line bg-surface px-4 py-2 text-[11px] text-ink-3">
+          <span>
+            {inputNotice
+              ? inputNotice
+              : controlAvailable
+                ? `${t('device.remoteView.inputHint')} · ${t('device.remoteView.idleLimit', { m: 5 })}`
+                : `${t('device.remoteView.viewOnly')} · ${t('device.remoteView.idleLimit', { m: 5 })}`}
+          </span>
           {stats.width > 0 && <span className="font-mono">{stats.width}×{stats.height}</span>}
         </div>
       </Card>

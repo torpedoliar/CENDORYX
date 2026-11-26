@@ -582,12 +582,21 @@ flowchart LR
   - Live TC22 fisik (`25315524700876`, Chrome → `:18781` / agent mTLS `:18782` via `adb reverse`): `node web/dev/e2e-remote-view.cjs` lulus (`failures: 0`, `pageerror: 0`); modal **"Remote session active"** menampilkan stream **H.264** `720×1344` (`nonZeroPixels: true`, `8 frames`), Stop menutup sesi (`status=ended`, `connected=t`, `end_reason=viewer_closed`), dan `audit_event` mencatat `device.remote.start` + `device.remote.stop`.
 - **Catatan/penyimpangan:** Sesuai keputusan Task 20 (StageNow/MX di luar lingkup pilot), izin layar Android 14 di TC22 memakai dialog resmi `MediaProjectionPermissionActivity` (`Start now`) alih-alih profil MX silent grant. Uji beban/E2E dijalankan via tunnel `adb reverse` (`127.0.0.1:18782`); perilaku overlay floating tambahan di Android memerlukan izin opsional `SYSTEM_ALERT_WINDOW` sementara notifikasi foreground **"Sesi remote aktif"** + tombol Stop serta banner di `StatusActivity` selalu aktif.
 
-### Task 23: Remote control — `[ ]`
+### Task 23: Remote control — `[x]`
+  - [x] Protokol & Relay (`0e8d857`): `FrameKindInput = 6` JSON tervalidasi (`tap`, `swipe`, `text`, `action`: `back`|`home`|`recents`) + koordinat ternormalisasi `[0..1]`; Hub meneruskan input hanya bila sesi terbuka & agen terhubung (`bad_input` ditutup, `agent_not_connected` ditolak, `FrameKindInput` dari agen dilarang).
+  - [x] Server & DB (`462d705`): migrasi `0052_remote_control.sql` (`device.control_available BOOLEAN NOT NULL DEFAULT false`), grant kolom `dev/app-role.sql`, heartbeat `control_available` + read path `GET /v1/devices` & `/v1/devices/{id}`.
+  - [x] Agen Android (`0e454e5`): `RemoteInput` (parser & konversi koordinat pixel murni JVM), `RemoteControlAccessibilityService` (`dispatchGesture`, `ACTION_SET_TEXT`, `GLOBAL_ACTION_*`) terkunci ketat oleh `RemoteSessionService.isRunning`, `setPermittedAccessibilityServices`, onboarding Zebra/non-Zebra di `StatusActivity`.
+  - [x] Web UI & E2E: badge **"Kontrol tersedia"** di daftar & detail perangkat, modal `RemoteViewModal` dengan tap/swipe pada canvas + bar `Back`/`Home`/`Recents` + input teks + `Cendoryx-Mockup.html`, dan E2E Chrome terhadap TC22 fisik (`25315524700876`).
 - **Tujuan:** ketuk, geser, ketik, Back/Home/Recents dari dashboard.
 - **Arahan:** AccessibilityService agent (`dispatchGesture`, `ACTION_SET_TEXT`, global action); `setPermittedAccessibilityServices`; "kontrol tersedia" di inventaris; aktivasi lewat MX di Zebra; penskalaan koordinat; input hanya saat sesi aktif.
 - **Tes:** pemetaan koordinat dan protokol input (JVM); otorisasi input di relay; e2e buka Pengaturan dan mengetik di TC22.
 - **Demo:** kendalikan TC22 dari dashboard.
-- **Bukti verifikasi:** —
+- **Bukti verifikasi (2026-11-26):**
+  - Go: `go test -buildvcs=false ./internal/remote/... ./internal/store/... ./internal/httpapi/...` terhadap PostgreSQL 16 `cendoryx_test` lulus (`TestInputFrameRoundTripAndValidation`, `TestHubInputRelayAuthorizationAndSessionGuard`, `TestHeartbeatControlAvailablePG`, `TestRemoteSessionRBACEditionOriginAndRelay`, `TestControlAvailableHeartbeatAndDeviceDTO`); `test-expand-contract.ps1 -PrevRef f773522` lulus terhadap 52 migrasi MDM + 5 migrasi Central.
+  - Android: `.\gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --offline -q` exit `0` (`RemoteInputTest`, `RemoteFrameTest` lulus).
+  - Web: `tsc -b`, `node dev/check-i18n.mjs` (`2064` kunci `en`/`id`), `npm run build`, `npm run build:file` + salin `Cendoryx-Mockup.html`, dan `node dev/e2e-demo-gate.cjs` (`failures: 0`) lulus.
+  - Live TC22 fisik (`25315524700876`): `node web/dev/e2e-remote-control.cjs` lulus (`failures: 0`, `pageerror: 0`) — memverifikasi badge `Control available`, stream live, tombol `Home` menuju Launcher, swipe App Drawer + tap Pengaturan Android (`com.android.settings`), isi teks `wifi` via `ACTION_SET_TEXT` muncul di layar Settings TC22, serta Stop menutup sesi bersih. Device Owner `id.cendoryx.agent` tetap utuh.
+- **Catatan/penyimpangan:** Sesuai keputusan Task 20 (StageNow/MX di luar pilot), aktivasi layanan aksesibilitas memakai onboarding `StatusActivity` / Pengaturan Aksesibilitas (dan diuji di lab via `settings put secure enabled_accessibility_services`).
 - **Catatan/penyimpangan:** —
 
 ### Task 24: Reset pabrik + provisioning TC22 dengan APK rilis — `⏸ menunggu pengguna`

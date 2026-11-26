@@ -75,6 +75,8 @@ export type ApiDevice = {
    * identity and is only emitted to roles with custody.read (ADR 0046/0047).
    */
   holder_present: boolean
+  /** True when AccessibilityService remote control is enabled on the device (Task 23). */
+  control_available?: boolean
   current_shift?: ApiCurrentShift
 }
 
