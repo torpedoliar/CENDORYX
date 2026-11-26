@@ -599,13 +599,17 @@ flowchart LR
 - **Catatan/penyimpangan:** Sesuai keputusan Task 20 (StageNow/MX di luar pilot), aktivasi layanan aksesibilitas memakai onboarding `StatusActivity` / Pengaturan Aksesibilitas (dan diuji di lab via `settings put secure enabled_accessibility_services`).
 - **Catatan/penyimpangan:** —
 
-### Task 24: Reset pabrik + provisioning TC22 dengan APK rilis — `⏸ menunggu pengguna`
+### Task 24: Reset pabrik + provisioning TC22 dengan APK rilis — `[~]`
+  - [x] Pipeline build APK rilis bertanda tangan (`0.2.1`, `versionCode=5`, `ALLOW_CLEARTEXT_DEV=false`, `apksigner` SHA-256 `5a239e5edbe397ae309a80cc63bed510aa07d19cf49acb9a0c6026665283af1a`) + unggah `/v1/instance/agent-apk` (`WiOeXtvjl64wmoDMY77VEKoH0Zz0msuaDGAmZlKDrxo`) dan jangkauan LAN (`http://10.10.6.9:18781`, `https://10.10.6.9:18782`).
+  - [x] Jalur provisioning USB aman untuk APK rilis lintas semua merek Android (`09dae00`): `UsbProvisionReceiver` (`android.permission.DUMP`, hanya saat `isDeviceOwner && !enrolled`), uji guard JVM `EnrollmentConfigTest`, serta skrip universal `deploy/provision-usb.ps1` dan `deploy/provision-usb.sh`.
+  - [x] Uji live pasca-reset pabrik TC22 (`25315524700876`) memakai APK rilis `0.2.1` (`v5`) via `deploy/provision-usb.ps1`: Device Owner aktif, enroll langsung lewat Wi-Fi LAN ke `https://10.10.6.9:18782` (`mtls-cert`, `trusted_environment`), `SYNCED` masuk grup `Warehouse Scanners`, serta perintah `message` otomatis diterima via Doorbell & berstatus `succeeded` tanpa jalur debug.
+  - [ ] QR Setup Wizard murni di TC22 online: ditolak **Google Play Protect** (`Got it` saja tanpa opsi *Install anyway*) karena kunci rilis privat + izin sensitif (`BIND_ACCESSIBILITY_SERVICE`, `REQUEST_INSTALL_PACKAGES`) belum terdaftar di Play Protect App Verification / Managed Google Play.
 - **Tujuan:** provisioning dari QR saja untuk perangkat yang baru di-reset.
 - **Arahan:** butuh pengguna hadir dan izin eksplisit (destruktif). Pakai APK rilis Task 15 dan QR Task 4.
 - **Tes:** perangkat enroll dari QR saja; harness lulus dengan build rilis.
 - **Demo:** langsung bersama pengguna.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi (2026-11-26):** `:app:assembleRelease :app:testReleaseUnitTest :app:lintDebug -PcdxVersionCode=5 -PcdxVersionName=0.2.1` lulus (`exit 0`); `deploy/provision-usb.ps1` men-enroll TC22 `25315524700876` ke `https://10.10.6.9:18782` (`mtls-cert`, `trusted_environment`) dan perintah `message` `f22d6efa-452b-4be1-b639-21a128ae6be6` selesai `succeeded` lewat Doorbell.
+- **Catatan/penyimpangan:** Uji QR Setup Wizard online di TC22 terblokir keras Google Play Protect (`Got it` only). Tanpa Play Store, provisioning perangkat baru memakai jalur meja IT USB ADB (`deploy/provision-usb.ps1` setelah lewati Setup Wizard offline dengan 0 akun); selain itu `e2e-device-features.ps1` memakai `DebugProvisionReceiver` sehingga pada build rilis verifikasi end-to-end dilakukan lewat `UsbProvisionReceiver` + Doorbell nyata. Menunggu keputusan pengguna apakah deviasi USB ADB diterima untuk `[x]` atau tetap `[~]`.
 
 ### Task 25: Uji kompatibilitas per merek — `⏸ menunggu pengguna`
 - **Tujuan:** bukti di Samsung, Xiaomi, Honeywell, Zebra, dan lainnya, Android 9–14.
