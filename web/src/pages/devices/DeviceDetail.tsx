@@ -20,6 +20,7 @@ import { useSession } from '../../app/AuthSession'
 import { LiveCommandsPanel } from './LiveCommandsPanel'
 import { LiveLocationPanel } from './LiveLocationPanel'
 import { LiveRetirePanel } from './LiveRetirePanel'
+import { RemoteViewModal } from './RemoteViewModal'
 import { CommandSummary } from './CommandSummary'
 
 type Tab = 'overview' | 'apps' | 'policy' | 'custody' | 'commands' | 'danger'
@@ -117,11 +118,13 @@ function LiveDevice({ deviceId, base, source, onSource }: {
   onSource: (v: Source) => void
 }) {
   const { t } = useTranslation()
-  const { mode } = useSession()
+  const { mode, admin } = useSession()
   const [detail, setDetail] = useState<{ k: 'loading' } | { k: 'error' } | { k: 'ready'; device: ApiDeviceDetail }>({ k: 'loading' })
   const [apps, setApps] = useState<ApiDeviceApps | null>(null)
   const [appsOpen, setAppsOpen] = useState(false)
+  const [remoteOpen, setRemoteOpen] = useState(false)
   const [summaryRevision, setSummaryRevision] = useState(0)
+  const canRemote = mode === 'api' && admin != null && (admin.role === 'owner' || admin.role === 'admin' || admin.role === 'helpdesk')
   const credentials: RequestCredentials = mode === 'api' ? 'include' : 'omit'
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!base) return
@@ -155,6 +158,11 @@ function LiveDevice({ deviceId, base, source, onSource }: {
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/devices" className="inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink"><ArrowLeft className="size-3.5" />{t('device.back')}</Link>
           <div className="ml-auto flex items-center gap-2">
+            {d && canRemote && d.retired_at == null && (
+              <Button size="sm" variant="primary" disabled={d.connection_state === 'offline'} onClick={() => setRemoteOpen(true)}>
+                <Eye className="size-4" />{t('device.actions.remote')}
+              </Button>
+            )}
             {d && <Button size="sm" onClick={() => { void load(); setSummaryRevision((n) => n + 1) }}>{t('live.reload')}</Button>}
             <Segmented label={t('live.toggle')} value={source} onChange={onSource}
               options={[{ value: 'sample', label: t('live.sample') }, { value: 'live', label: t('live.live') }]} />
@@ -251,6 +259,15 @@ function LiveDevice({ deviceId, base, source, onSource }: {
         && <LiveCommandsPanel base={base} deviceId={deviceId} onChanged={() => setSummaryRevision((n) => n + 1)} />}
       {base && d && <LiveRetirePanel base={base} device={d} onRetired={() => { void load(); setSummaryRevision((n) => n + 1) }} />}
       {!base && <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+      {remoteOpen && base && d && (
+        <RemoteViewModal
+          base={base}
+          deviceId={deviceId}
+          deviceLabel={d.serial_number ?? d.name ?? deviceId}
+          credentials={credentials}
+          onClose={() => { setRemoteOpen(false); void load(); setSummaryRevision((n) => n + 1) }}
+        />
+      )}
     </div>
   )
 }

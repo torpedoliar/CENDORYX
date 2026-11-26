@@ -727,6 +727,7 @@ export const en = {
       "install": "Install {{arg}}",
       "policy": "Apply {{arg}}",
       "clear_app_data": "Clear app data",
+      "remote_session": "Remote view",
       "wipe": "Factory reset & wipe",
       "move": "Move group"
     },
@@ -757,6 +758,19 @@ export const en = {
       "status": "Status",
       "time": "Time",
       "by": "By"
+    },
+    "remoteView": {
+      "banner": "Remote session active",
+      "stop": "Stop",
+      "close": "Close",
+      "connecting": "Waiting for device screen capture approval…",
+      "live": "Live",
+      "ended": "Session ended",
+      "error": "Could not start remote view",
+      "latency": "{{ms}} ms",
+      "fps": "{{n}} fps",
+      "frames": "{{n}} frames",
+      "idleLimit": "Auto-closes after {{m}} min idle"
     }
   },
   "rule": {

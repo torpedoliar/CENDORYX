@@ -730,6 +730,7 @@ export const id: Shape<typeof en> = {
       "install": "Pasang {{arg}}",
       "policy": "Terapkan {{arg}}",
       "clear_app_data": "Hapus data aplikasi",
+      "remote_session": "Lihat layar langsung",
       "wipe": "Reset pabrik & hapus",
       "move": "Pindah grup"
     },
@@ -760,6 +761,19 @@ export const id: Shape<typeof en> = {
       "status": "Status",
       "time": "Waktu",
       "by": "Oleh"
+    },
+    "remoteView": {
+      "banner": "Sesi remote aktif",
+      "stop": "Stop",
+      "close": "Tutup",
+      "connecting": "Menunggu izin rekam layar di perangkat…",
+      "live": "Langsung",
+      "ended": "Sesi berakhir",
+      "error": "Gagal memulai remote view",
+      "latency": "{{ms}} ms",
+      "fps": "{{n}} fps",
+      "frames": "{{n}} frame",
+      "idleLimit": "Otomatis berhenti jika idle {{m}} menit"
     }
   },
   "rule": {

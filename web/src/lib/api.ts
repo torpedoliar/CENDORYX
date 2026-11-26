@@ -503,7 +503,7 @@ export async function fetchAuditEvents(
 }
 /* ── Device commands (ADR 0028) ─────────────────────────────────────── */
 
-export type ApiCommandType = "lock" | "reboot" | "ring" | "message" | "wipe" | "reset_password" | "install_app" | "uninstall_app" | "clear_app_data" | "push_file"
+export type ApiCommandType = "lock" | "reboot" | "ring" | "message" | "wipe" | "reset_password" | "install_app" | "uninstall_app" | "clear_app_data" | "push_file" | "remote_session"
 
 /** A /v1/devices/{id}/commands row. Field names match the server DTO exactly. */
 export type ApiCommand = {
@@ -623,6 +623,50 @@ export async function cancelDeviceCommand(base: string, commandId: string, opts:
   })
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiCommand
+}
+
+export type ApiRemoteSession = {
+  session_id: string
+  command_id: string
+  ws_path: string
+  stop_path: string
+  max_idle_seconds: number
+}
+
+export async function startRemoteSession(
+  base: string,
+  deviceId: string,
+  opts: ApiRequestOptions & { maxIdleSeconds?: number } = {},
+): Promise<ApiRemoteSession> {
+  const res = await fetch(base + "/v1/devices/" + encodeURIComponent(deviceId) + "/remote-sessions", {
+    method: "POST",
+    signal: opts.signal,
+    credentials: opts.credentials ?? "omit",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify(opts.maxIdleSeconds ? { max_idle_seconds: opts.maxIdleSeconds } : {}),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiRemoteSession
+}
+
+export async function stopRemoteSession(
+  base: string,
+  deviceId: string,
+  sessionId: string,
+  opts: ApiRequestOptions = {},
+): Promise<void> {
+  const res = await fetch(
+    base + "/v1/devices/" + encodeURIComponent(deviceId) + "/remote-sessions/" + encodeURIComponent(sessionId) + "/stop",
+    {
+      method: "POST",
+      signal: opts.signal,
+      credentials: opts.credentials ?? "omit",
+      keepalive: true,
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: "{}",
+    },
+  )
+  if (!res.ok && res.status !== 404) throw await readApiError(res)
 }
 
 /* ── Enrollment tokens (ADR 0029) ───────────────────────────────────── */
