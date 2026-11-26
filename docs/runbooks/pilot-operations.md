@@ -103,7 +103,12 @@ Untuk ratusan unit Zebra TC22/TC52 sekaligus, lihat [`zebra-stagenow-oemconfig.m
 ## 4. Operasi Harian, Shift Custody & Remote Support
 
 1. **Shift Check In:** operator cukup mengetuk **Check In** di layar utama agen atau menempel/memindai kartu ID lewat scanner (*ScanInput* mendukung Zebra DataWedge, Honeywell, dan scanner generik `barcode`). Target latensi tercatat di server `< 3 detik`.
-2. **Keluar Sementara dari Mode Kiosk:** ketuk judul header **"Mulai shift"** / **"Start your shift"** **5 kali berturut-turut dalam 3 detik**, lalu masukkan **PIN keluar admin** (terverifikasi PBKDF2; salah 5 kali terkunci 5 menit).
+2. **Layout & Branding Kiosk (`Kiosk Builder` → `/kiosk`):**
+   - Pilih **Grup target** di pojok kanan atas (`/kiosk`); profil kiosk langsung membaca & menulis ke `policy_version` grup tersebut (aturan lain seperti `camera` atau `apps` tetap aman).
+   - Atur **Aplikasi** (dari katalog atau ketik package ID), **Mode** (`Multi-app launcher` — otomatis menyertakan `id.cendoryx.agent` — atau `Single app`), **Kolom** (`2`/`3`/`4`), **Ukuran tile** (`m`/`l`, batas aman min. 96dp), **Latar** (`paper`/`graphite`/`blueprint`), **Judul header** (`<= 28` karakter) + **Logo**, serta **Strip status** (operator, akhiri shift, baterai, Wi-Fi, jam). Gestur keluar 5× ketuk header tetap aktif walaupun semua elemen strip disembunyikan.
+   - Klik **Simpan draft** → **Tinjau & terbitkan** (cek jumlah perangkat terdampak) → **Konfirmasi terbitkan**.
+   - **Cara Rollback Layout Kiosk:** versi kebijakan yang sudah terbit bersifat *immutable*. Bila layout baru keliru di perangkat: buka menu **Kebijakan (`/policies`)** pada grup terkait, salin `rules.kiosk` dari `version_number` sebelumnya ke draft baru (atau kembalikan kolom/wallpaper/judul di **Kiosk Builder** lalu **Simpan draft → Konfirmasi terbitkan**); agent otomatis mengunduh & menerapkan versi terbit terbaru pada heartbeat berikutnya.
+3. **Keluar Sementara dari Mode Kiosk:** ketuk judul header (**Judul header** / nama aplikasi) **5 kali berturut-turut dalam 3 detik**, lalu masukkan **PIN keluar admin** (terverifikasi PBKDF2; salah 5 kali terkunci 5 menit).
 3. **Remote View & Remote Control:**
    - Pada detail perangkat di Web, klik **Remote View**.
    - **Perangkat non-Zebra (Samsung/Xiaomi/Honeywell):** operator di lapangan wajib menekan *"Start now"* pada dialog rekam layar tiap memulai sesi; untuk kontrol ketuk/geser/ketik (*Remote Control*), pastikan **Aksesibilitas Cendoryx** sudah dinyalakan sekali melalui tombol **Buka Pengaturan Aksesibilitas** di aplikasi agen.
