@@ -611,13 +611,20 @@ flowchart LR
 - **Bukti verifikasi (2026-11-26):** `:app:assembleRelease :app:testReleaseUnitTest :app:lintDebug -PcdxVersionCode=5 -PcdxVersionName=0.2.1` lulus (`exit 0`); `deploy/provision-usb.ps1` men-enroll TC22 `25315524700876` ke `https://10.10.6.9:18782` (`mtls-cert`, `trusted_environment`) dan perintah `message` `f22d6efa-452b-4be1-b639-21a128ae6be6` selesai `succeeded` lewat Doorbell.
 - **Catatan/penyimpangan (diterima pengguna 2026-11-26):** Uji QR Setup Wizard online di TC22 terblokir keras Google Play Protect (`Got it` only). Tanpa Play Store, provisioning perangkat baru memakai jalur meja IT USB ADB (`deploy/provision-usb.ps1` setelah lewati Setup Wizard offline dengan 0 akun); selain itu `e2e-device-features.ps1` memakai `DebugProvisionReceiver` sehingga pada build rilis verifikasi end-to-end dilakukan lewat `UsbProvisionReceiver` + Doorbell nyata.
 
-### Task 25: Uji kompatibilitas per merek — `⏸ menunggu pengguna`
+### Task 25: Uji kompatibilitas per merek — `[~]`
+  - [x] Generalisasi harness multi-merek (`server/dev/e2e-oem-compat.ps1`): deteksi merek/SDK/debug otomatis, `ScanInput` non-Zebra opsional, cek `enroll_mtls`, `heartbeat_doze`, `inventory`, `scan_shift`, `kiosk` + PIN keluar, `web_filter`, `push_file`, `remote_control` + `setUserControlDisabledPackages`, dan `reboot` (`boot_id` + pasca-boot `ring`).
+  - [x] Perbaikan OEM & manajemen baterai Xiaomi/Doze: `OemCompatibility` (`OemCompatibilityTest`), kunci Force Stop Android 11+ (`dpm.setUserControlDisabledPackages`), izin `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, serta onboarding baterai & tombol **Buka Autostart Xiaomi** di `StatusActivity` (`activity_status.xml`).
+  - [x] Matriks kompatibilitas & uji fisik: [task25-compatibility-matrix.md](../reports/task25-compatibility-matrix.md) — **Samsung SM-T515** (Android 11 / SDK 30, DO) lulus 9/9 (`failures: 0`), **Zebra TC22** (Android 14, rilis DO v5 dari Task 23–24), serta observasi non-DO **Xiaomi 21061110AG** (`MIUI V140` Android 13).
+  - [ ] Honeywell fisik, Xiaomi full Device Owner (butuh device kosong / 0 akun), Android 9–10 & 12 fisik, serta uji layar mati 8 jam penuh.
 - **Tujuan:** bukti di Samsung, Xiaomi, Honeywell, Zebra, dan lainnya, Android 9–14.
 - **Arahan:** harness digeneralisasi (langkah Zebra opsional); matriks: enroll QR, heartbeat/long-poll setelah 8 jam layar mati, kiosk, web filter, push_file, inventaris, remote view/control, reboot; perhatikan manajemen baterai Xiaomi; perbaikan per merek. Butuh perangkat pengguna.
 - **Tes:** harness per perangkat; laporan matriks.
 - **Demo:** tabel matriks.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi (2026-11-26):**
+  - Android: `.\gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --offline -q` exit `0` (`OemCompatibilityTest` lulus).
+  - Live Samsung SM-T515 (`RR2N500316P`, Android 11 / SDK 30, DO): `pwsh -NoProfile -File server\dev\e2e-oem-compat.ps1 -Serial RR2N500316P -IncludeReboot` lulus 9/9 (`failures: 0`), UI dump menampilkan `open_battery_settings` dan menyembunyikan tombol Xiaomi.
+  - Live Xiaomi `21061110AG` (`zxukpbdqmbcqkrvg`, MIUI `V140` / Android 13): dicek non-destruktif (1 akun Mi + 4 Google tidak dihapus); tercatat perilaku MIUI `INSTALL_FAILED_USER_RESTRICTED` pada `adb install` sebelum *Install via USB* aktif.
+- **Catatan/penyimpangan:** Sesuai aturan pilot #7, status `[~]` menunggu perangkat fisik tambahan (Honeywell, unit Xiaomi uji kosong untuk DO penuh, Android 9–10/12) serta jendela pengujian layar mati kontinu 8 jam di luar sesi ini.
 
 ### Task 26: Runbook pilot + laporan metrik + gerbang fase — `[ ]`
 - **Tujuan:** pilot bisa dijalankan dan diukur.
