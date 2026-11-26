@@ -56,6 +56,15 @@ class AndroidPolicyApplier(
         if (!dpm.isDeviceOwnerApp(context.packageName)) {
             return rules.map { it.outcome(RuleApplyState.FAILED, "device owner required") }
         }
+        // Keep Cendoryx accessible even when an OEM or prior configuration restricted services.
+        runCatching {
+            val permitted = dpm.getPermittedAccessibilityServices(admin)
+            if (permitted == null) {
+                dpm.setPermittedAccessibilityServices(admin, null)
+            } else if (context.packageName !in permitted) {
+                dpm.setPermittedAccessibilityServices(admin, permitted + context.packageName)
+            }
+        }
         val outcomes = ArrayList<RuleOutcome>(rules.size)
         var appsSeen = false
         var autoTimeSeen = false

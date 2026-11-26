@@ -79,4 +79,6 @@
     <string name="remote_active_title">Sesi remote aktif</string>
     <string name="remote_active_text">Layar perangkat sedang dilihat oleh helpdesk / admin.</string>
     <string name="remote_stop_btn">Stop</string>
+    <string name="remote_accessibility_label">Cendoryx Kontrol Jarak Jauh</string>
+    <string name="remote_accessibility_description">Menjalankan gestur sentuh, input teks, dan navigasi dari admin helpdesk resmi saat sesi Remote View aktif.</string>
 </resources>

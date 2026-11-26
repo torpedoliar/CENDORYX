@@ -26,4 +26,12 @@ class RemoteFrameTest {
         }
         assertNull(RemoteFrame.decode(badVer))
     }
+
+    @Test fun roundTripsInputKind() {
+        val body = """{"op":"tap","x":0.5,"y":0.5}""".toByteArray()
+        val raw = RemoteFrame.encode(RemoteFrame.KIND_INPUT, seq = 9u, tsMs = 1000L, payload = body)
+        val decoded = RemoteFrame.decode(raw)!!
+        assertEquals(RemoteFrame.KIND_INPUT, decoded.kind)
+        assertArrayEquals(body, decoded.payload)
+    }
 }

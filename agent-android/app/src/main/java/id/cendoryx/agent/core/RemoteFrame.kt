@@ -17,11 +17,12 @@ object RemoteFrame {
     const val KIND_H264_DELTA: Byte = 3
     const val KIND_JPEG: Byte = 4
     const val KIND_CONTROL: Byte = 5
+    const val KIND_INPUT: Byte = 6
 
     data class Decoded(val kind: Byte, val seq: UInt, val tsMs: Long, val payload: ByteArray)
 
     fun encode(kind: Byte, seq: UInt, tsMs: Long, payload: ByteArray): ByteArray {
-        require(kind in KIND_H264_CONFIG..KIND_CONTROL) { "unknown frame kind: $kind" }
+        require(kind in KIND_H264_CONFIG..KIND_INPUT) { "unknown frame kind: $kind" }
         require(payload.size <= MAX_PAYLOAD_BYTES) { "frame too large: ${payload.size}" }
         val buf = ByteBuffer.allocate(HEADER_BYTES + payload.size).order(ByteOrder.BIG_ENDIAN)
         buf.put(VERSION)
@@ -36,7 +37,7 @@ object RemoteFrame {
         if (raw.size < HEADER_BYTES) return null
         if (raw[0] != VERSION) return null
         val kind = raw[1]
-        if (kind !in KIND_H264_CONFIG..KIND_CONTROL) return null
+        if (kind !in KIND_H264_CONFIG..KIND_INPUT) return null
         if (raw.size - HEADER_BYTES > MAX_PAYLOAD_BYTES) return null
         val buf = ByteBuffer.wrap(raw).order(ByteOrder.BIG_ENDIAN)
         buf.position(2)

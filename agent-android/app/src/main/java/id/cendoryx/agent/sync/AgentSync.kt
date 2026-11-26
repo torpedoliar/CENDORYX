@@ -555,6 +555,7 @@ object AgentSync {
             appliedPolicyVersion = apply?.takeIf { it.allTerminal }?.version,
             policyApplyState = apply?.level(),
             policyRuleStatus = apply?.toWire() ?: emptyList(),
+            controlAvailable = RemoteControlAccessibilityService.isEnabled(context),
         ).withNetworkInventory(context)
     }
 

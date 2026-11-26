@@ -94,19 +94,14 @@ class StatusActivity : Activity() {
             if (actionId == EditorInfo.IME_ACTION_DONE || enter) { submitCheckIn(); true } else false
         }
         findViewById<Button>(R.id.end_shift).setOnClickListener { endShiftDialog() }
-        if (!Build.MANUFACTURER.equals("Zebra", ignoreCase = true)) {
-            findViewById<View>(R.id.accessibility_onboarding_hint).visibility = View.VISIBLE
-            findViewById<Button>(R.id.open_accessibility_settings).apply {
-                visibility = View.VISIBLE
-                setOnClickListener {
-                    try {
-                        startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                    } catch (_: android.content.ActivityNotFoundException) {
-                        toast(R.string.accessibility_settings_unavailable)
-                    }
-                }
+        findViewById<Button>(R.id.open_accessibility_settings).setOnClickListener {
+            try {
+                startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (_: android.content.ActivityNotFoundException) {
+                toast(R.string.accessibility_settings_unavailable)
             }
         }
+        renderAccessibilityOnboarding()
         requestNotificationPermissionIfNeeded()
     }
 
@@ -114,6 +109,7 @@ class StatusActivity : Activity() {
         super.onResume()
         render()
         renderRemoteBanner()
+        renderAccessibilityOnboarding()
         applyKioskSelfPin()
         registerScanReceiver()
         registerRemoteReceiver()
@@ -144,6 +140,13 @@ class StatusActivity : Activity() {
     private fun renderRemoteBanner() {
         findViewById<View>(R.id.remote_active_banner).visibility =
             if (RemoteSessionService.isRunning) View.VISIBLE else View.GONE
+    }
+
+    private fun renderAccessibilityOnboarding() {
+        val show = !id.cendoryx.agent.sync.RemoteControlAccessibilityService.isEnabled(this)
+        val v = if (show) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.accessibility_onboarding_hint).visibility = v
+        findViewById<View>(R.id.open_accessibility_settings).visibility = v
     }
 
     /**

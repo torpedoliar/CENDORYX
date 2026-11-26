@@ -79,4 +79,6 @@
     <string name="remote_active_title">Sesi remote aktif</string>
     <string name="remote_active_text">Layar perangkat sedang dilihat oleh helpdesk / admin.</string>
     <string name="remote_stop_btn">Stop</string>
+    <string name="remote_accessibility_label">Cendoryx Remote Control</string>
+    <string name="remote_accessibility_description">Executes touch gestures, text input, and navigation actions sent by authorized helpdesk admins during an active Remote View session.</string>
 </resources>

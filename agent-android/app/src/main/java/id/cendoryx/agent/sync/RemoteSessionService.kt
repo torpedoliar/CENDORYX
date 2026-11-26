@@ -34,6 +34,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import id.cendoryx.agent.R
 import id.cendoryx.agent.core.RemoteFrame
+import id.cendoryx.agent.core.RemoteInput
 import id.cendoryx.agent.core.WsClient
 import id.cendoryx.agent.store.AgentStore
 import id.cendoryx.agent.ui.StatusActivity
@@ -112,11 +113,23 @@ class RemoteSessionService : Service() {
                 bearerToken = secret,
                 sslSocketFactory = sslCtx?.socketFactory,
                 onBinary = { raw ->
-                    val decoded = RemoteFrame.decode(raw)
-                    if (decoded?.kind == RemoteFrame.KIND_CONTROL &&
-                        String(decoded.payload, Charsets.UTF_8).contains("stop")
-                    ) {
-                        stopCleanly("remote_control_stop")
+                    val decoded = RemoteFrame.decode(raw) ?: return@connect
+                    when (decoded.kind) {
+                        RemoteFrame.KIND_CONTROL -> {
+                            if (String(decoded.payload, Charsets.UTF_8).contains("\"stop\"")) {
+                                stopCleanly("remote_control_stop")
+                            }
+                        }
+                        RemoteFrame.KIND_INPUT -> {
+                            if (isRunning && !stopping.get()) {
+                                val op = RemoteInput.parse(decoded.payload) ?: return@connect
+                                Handler(mainLooper).post {
+                                    if (isRunning && !stopping.get()) {
+                                        RemoteControlAccessibilityService.dispatch(op)
+                                    }
+                                }
+                            }
+                        }
                     }
                 },
                 onClosed = { reason -> stopCleanly("ws_closed:$reason") },

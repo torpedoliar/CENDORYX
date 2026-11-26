@@ -60,6 +60,7 @@ data class HeartbeatFacts(
     val ipAddress: String? = null,
     val carrier: String? = null,
     val signalDbm: Int? = null,
+    val controlAvailable: Boolean? = null,
 )
 
 /** A published policy the agent fetched and retained. Rules are data only; the policy
@@ -140,6 +141,7 @@ object AgentWire {
         facts.ipAddress?.let { body["ip_address"] = it }
         facts.carrier?.let { body["carrier"] = it }
         facts.signalDbm?.let { body["signal_dbm"] = it }
+        facts.controlAvailable?.let { body["control_available"] = it }
         return HttpRequest(
             method = "POST",
             url = serverUrl + HEARTBEAT_PATH,
