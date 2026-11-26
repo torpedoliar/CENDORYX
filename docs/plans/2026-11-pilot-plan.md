@@ -565,13 +565,22 @@ flowchart LR
   - Android: `assembleDebug testDebugUnitTest lintDebug --offline -q` (JDK 17) lulus (`ManagedConfigTest.kt` termasuk uji unit).
 - **Catatan/penyimpangan:** TC22 (`25315524700876`) sudah tersambung dengan Device Owner `id.cendoryx.agent` aktif, tetapi preflight `pm list packages -3` hanya mendeteksi `com.google.ar.core`, `com.google.android.apps.kids.familylinkhelper`, dan `id.cendoryx.agent` — paket Zebra OEMConfig resmi belum tersedia di perangkat maupun workspace. Menunggu APK Zebra OEMConfig atau arahan pengguna sebelum klaim demo fisik selesai.
 
-### Task 22: Remote view — `[ ]`
+### Task 22: Remote view — `[x]`
+- **Progres (2026-11-26):** [Desain](../superpowers/specs/2026-11-26-task22-remote-view-design.md) (`63717b7`) dan [rencana](../superpowers/plans/2026-11-26-task22-remote-view.md) disetujui.
+  - [x] Migrasi `0051_remote_view.sql`, kapabilitas `remote.control` (`owner`/`admin`/`helpdesk`), gate edisi `enterprise` (`remote_view`), command `remote_session`, tabel `remote_session` ber-RLS + audit `device.remote.start`/`stop` (`5a2e923`).
+  - [x] Relay WebSocket RFC 6455 native Go stdlib + framing biner 14-byte, antrean terbatas `cap = 6` (backpressure drop delta/JPEG, jaga config/keyframe), 1 viewer per perangkat (`409` viewer kedua), validasi `Origin` + `requireDevice` mTLS, ping/pong, serta idle timeout 5 menit (`575bf5f`).
+  - [x] Agen Android (`8b1ed5c`): `WsClient` RFC 6455 native (`SSLSocket` pinned TLS + mTLS), `RemoteConsentActivity` (`MediaProjection` prompt standar, kompatibel `PROJECT_MEDIA`), `RemoteSessionService` (`mediaProjection` FGS, H.264 `MediaCodec` `<=720px` + fallback JPEG `ImageReader`), notifikasi + banner **"Sesi remote aktif"** dengan Stop.
+  - [x] Web UI (`RemoteViewModal` + `LiveDevice` + `en`/`id`): player `<canvas>` `VideoDecoder` WebCodecs (Annex-B) + fallback JPEG, banner **"Sesi remote aktif"** dengan Stop, latensi & frame count, serta Chrome + TC22 E2E.
 - **Tujuan:** helpdesk melihat layar perangkat secara langsung.
 - **Arahan:** perintah `remote_session`, kapabilitas `remote.control` (owner/admin/helpdesk), gate edisi Enterprise; agent menampilkan izin MediaProjection (MX di Zebra), encode H.264 MediaCodec (cadangan JPEG), WebSocket lewat jalur agent mTLS; browser lewat 443; server merelay dengan backpressure, satu viewer per perangkat; player WebCodecs dengan cadangan JPEG; banner "Sesi remote aktif" dengan Stop; idle 5 menit; mulai/selesai teraudit.
 - **Tes:** relay dengan agent palsu (auth, satu viewer, tutup bersih); framing (JVM); e2e TC22 lewat proxy dengan latensi tercatat.
 - **Demo:** buka layar TC22 dari dashboard.
-- **Bukti verifikasi:** —
-- **Catatan/penyimpangan:** —
+- **Bukti verifikasi (2026-11-26):**
+  - Go: `go vet ./...` dan `go test -buildvcs=false ./internal/auth/... ./internal/store/... ./internal/remote/... ./internal/httpapi/... ./internal/settings/...` lulus (termasuk `TestRoleMatrix`, `TestValidateCommand`, `TestRemoteSessionStorePG` terhadap PostgreSQL 16 `cendoryx_test`, `TestFrameRoundTrip`, `TestAcceptWSAndExchangeFrames`, `TestHubSingleViewerBackpressureAndClose`, `TestHubIdleTimeoutClosesSession`, dan `TestRemoteSessionRBACEditionOriginAndRelay`). Penjaga expand/contract `test-expand-contract.ps1 -PrevRef 63717b7` lolos terhadap 51 migrasi MDM + 5 migrasi Central.
+  - Android: `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --offline -q` (JDK 17) exit `0` (`RemoteFrameTest`, `WsClientTest`, `CommandMappingTest` lulus).
+  - Web: `pnpm exec tsc -b`, `node dev/check-i18n.mjs` (`2055` kunci `en`/`id`), `pnpm build`, `pnpm build:file` + salin `Cendoryx-Mockup.html`, dan `node dev/e2e-demo-gate.cjs` (`failures: 0`) lulus.
+  - Live TC22 fisik (`25315524700876`, Chrome → `:18781` / agent mTLS `:18782` via `adb reverse`): `node web/dev/e2e-remote-view.cjs` lulus (`failures: 0`, `pageerror: 0`); modal **"Remote session active"** menampilkan stream **H.264** `720×1344` (`nonZeroPixels: true`, `8 frames`), Stop menutup sesi (`status=ended`, `connected=t`, `end_reason=viewer_closed`), dan `audit_event` mencatat `device.remote.start` + `device.remote.stop`.
+- **Catatan/penyimpangan:** Sesuai keputusan Task 20 (StageNow/MX di luar lingkup pilot), izin layar Android 14 di TC22 memakai dialog resmi `MediaProjectionPermissionActivity` (`Start now`) alih-alih profil MX silent grant. Uji beban/E2E dijalankan via tunnel `adb reverse` (`127.0.0.1:18782`); perilaku overlay floating tambahan di Android memerlukan izin opsional `SYSTEM_ALERT_WINDOW` sementara notifikasi foreground **"Sesi remote aktif"** + tombol Stop serta banner di `StatusActivity` selalu aktif.
 
 ### Task 23: Remote control — `[ ]`
 - **Tujuan:** ketuk, geser, ketik, Back/Home/Recents dari dashboard.
