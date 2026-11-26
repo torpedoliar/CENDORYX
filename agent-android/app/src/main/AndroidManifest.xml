@@ -13,6 +13,7 @@
          knows the exact-alarm route, hence tools:ignore on the service). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SYSTEM_EXEMPTED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- push_file on Android 8-9 writes the shared Download/Cendoryx folder (the Device Owner
          grants this to itself); Android 10+ uses MediaStore and needs no permission. -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />

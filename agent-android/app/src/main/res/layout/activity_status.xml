@@ -207,6 +207,22 @@
             style="@style/Op.Button.Secondary"
             android:text="@string/open_accessibility_settings"
             android:visibility="gone" />
+        <TextView
+            android:id="@+id/battery_onboarding_hint"
+            style="@style/Op.Info"
+            android:layout_marginTop="10dp"
+            android:text="@string/battery_onboarding_hint"
+            android:visibility="gone" />
+        <Button
+            android:id="@+id/open_battery_settings"
+            style="@style/Op.Button.Secondary"
+            android:text="@string/open_battery_settings"
+            android:visibility="gone" />
+        <Button
+            android:id="@+id/open_xiaomi_autostart"
+            style="@style/Op.Button.Secondary"
+            android:text="@string/open_xiaomi_autostart"
+            android:visibility="gone" />
         <Button
             android:id="@+id/start_service"
             style="@style/Op.Button.Secondary"

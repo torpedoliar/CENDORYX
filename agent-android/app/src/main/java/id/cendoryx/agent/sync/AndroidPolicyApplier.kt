@@ -65,6 +65,12 @@ class AndroidPolicyApplier(
                 dpm.setPermittedAccessibilityServices(admin, permitted + context.packageName)
             }
         }
+        // Android 11+ (Task 25): block user/OEM Settings from force-stopping or wiping Cendoryx data.
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            runCatching {
+                dpm.setUserControlDisabledPackages(admin, listOf(context.packageName))
+            }
+        }
         val outcomes = ArrayList<RuleOutcome>(rules.size)
         var appsSeen = false
         var autoTimeSeen = false

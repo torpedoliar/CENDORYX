@@ -81,4 +81,7 @@
     <string name="remote_stop_btn">Stop</string>
     <string name="remote_accessibility_label">Cendoryx Kontrol Jarak Jauh</string>
     <string name="remote_accessibility_description">Menjalankan gestur sentuh, input teks, dan navigasi dari admin helpdesk resmi saat sesi Remote View aktif.</string>
+    <string name="battery_onboarding_hint">Matikan optimasi baterai agar agen tetap aktif saat layar mati. Pada Xiaomi (MIUI/HyperOS), aktifkan juga Autostart dan pilih "Tanpa pembatasan" di Penghemat baterai.</string>
+    <string name="open_battery_settings">Matikan Optimasi Baterai</string>
+    <string name="open_xiaomi_autostart">Buka Autostart Xiaomi</string>
 </resources>

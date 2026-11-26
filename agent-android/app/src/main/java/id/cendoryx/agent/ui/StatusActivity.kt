@@ -11,8 +11,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -28,6 +31,7 @@ import id.cendoryx.agent.core.ShiftEvents
 import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
 import id.cendoryx.agent.core.KioskRule
+import id.cendoryx.agent.core.OemCompatibility
 import id.cendoryx.agent.core.PolicyRules
 import id.cendoryx.agent.core.ScanInput
 import id.cendoryx.agent.service.HeartbeatService
@@ -102,6 +106,9 @@ class StatusActivity : Activity() {
             }
         }
         renderAccessibilityOnboarding()
+        findViewById<Button>(R.id.open_battery_settings).setOnClickListener { openBatteryExemption() }
+        findViewById<Button>(R.id.open_xiaomi_autostart).setOnClickListener { openXiaomiAutostart() }
+        renderBatteryOnboarding()
         requestNotificationPermissionIfNeeded()
     }
 
@@ -110,6 +117,7 @@ class StatusActivity : Activity() {
         render()
         renderRemoteBanner()
         renderAccessibilityOnboarding()
+        renderBatteryOnboarding()
         applyKioskSelfPin()
         registerScanReceiver()
         registerRemoteReceiver()
@@ -147,6 +155,37 @@ class StatusActivity : Activity() {
         val v = if (show) View.VISIBLE else View.GONE
         findViewById<View>(R.id.accessibility_onboarding_hint).visibility = v
         findViewById<View>(R.id.open_accessibility_settings).visibility = v
+    }
+
+    private fun renderBatteryOnboarding() {
+        val pm = getSystemService(PowerManager::class.java)
+        val ignoring = pm?.isIgnoringBatteryOptimizations(packageName) == true
+        val showHint = OemCompatibility.shouldShowBatteryOnboarding(Build.MANUFACTURER, ignoring)
+        findViewById<View>(R.id.battery_onboarding_hint).visibility = if (showHint) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.open_battery_settings).visibility = if (!ignoring) View.VISIBLE else View.GONE
+        findViewById<View>(R.id.open_xiaomi_autostart).visibility =
+            if (OemCompatibility.isXiaomi(Build.MANUFACTURER)) View.VISIBLE else View.GONE
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun openBatteryExemption() {
+        val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+        val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        runCatching { startActivity(direct) }.onFailure {
+            runCatching { startActivity(fallback) }.onFailure { toast(R.string.accessibility_settings_unavailable) }
+        }
+    }
+
+    private fun openXiaomiAutostart() {
+        val candidates = listOf(
+            Intent(OemCompatibility.MIUI_AUTOSTART_ACTION),
+            Intent().setComponent(android.content.ComponentName(OemCompatibility.MIUI_SECURITY_PKG, OemCompatibility.MIUI_AUTOSTART_ACTIVITY)),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
+        )
+        for (i in candidates) {
+            if (runCatching { startActivity(i) }.isSuccess) return
+        }
+        toast(R.string.accessibility_settings_unavailable)
     }
 
     /**
