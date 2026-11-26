@@ -211,3 +211,36 @@ func TestValidateKioskExitPin(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateKioskLayout(t *testing.T) {
+	valid := `{"kiosk":{"allowlist":["id.cendoryx.agent","com.android.chrome"],"layout":{"mode":"multi","columns":3,"tile":"l","wallpaper":"blueprint","header_title":"Quality Control","show_logo":true,"strip":{"operator":true,"battery":true,"wifi":true,"clock":true,"end_shift":false}}}}`
+	if err := Validate([]byte(valid)); err != nil {
+		t.Fatalf("valid layout refused: %v", err)
+	}
+	partial := `{"kiosk":{"allowlist":["com.a.b"],"layout":{"mode":"single","header_title":"Line 1"}}}`
+	if err := Validate([]byte(partial)); err != nil {
+		t.Fatalf("partial layout refused: %v", err)
+	}
+	for _, tc := range []struct{ layout, want string }{
+		{`"multi"`, "kiosk layout must be a JSON object"},
+		{`{"mode":"grid"}`, "kiosk layout mode"},
+		{`{"columns":1}`, "kiosk layout columns"},
+		{`{"columns":5}`, "kiosk layout columns"},
+		{`{"columns":2.5}`, "kiosk layout columns"},
+		{`{"tile":"xl"}`, "kiosk layout tile"},
+		{`{"wallpaper":"ocean"}`, "kiosk layout wallpaper"},
+		{`{"header_title":"01234567890123456789012345678"}`, "kiosk layout header_title"},
+		{`{"header_title":123}`, "kiosk layout header_title"},
+		{`{"show_logo":"yes"}`, "kiosk layout show_logo"},
+		{`{"show_logo":null}`, "kiosk layout show_logo"},
+		{`{"strip":"all"}`, "kiosk layout strip must be a JSON object"},
+		{`{"strip":{"operator":"yes"}}`, "kiosk layout strip operator"},
+		{`{"strip":{"sound":true}}`, `unknown field "sound"`},
+		{`{"theme":"dark"}`, `unknown field "theme"`},
+	} {
+		err := Validate([]byte(`{"kiosk":{"allowlist":[],"layout":` + tc.layout + `}}`))
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("layout %s = %v, want error containing %q", tc.layout, err, tc.want)
+		}
+	}
+}
