@@ -55,6 +55,7 @@ class AndroidCommandExecutor(
         is CommandAction.UninstallApp -> uninstallApp(action)
         is CommandAction.ClearAppData -> clearAppData(action.packageName)
         is CommandAction.PushFile -> pushFile(action)
+        is CommandAction.RemoteSession -> startRemoteSession(action)
         is CommandAction.Unsupported -> ExecutionResult.Failed(action.reason)
     }
 
@@ -487,6 +488,21 @@ class AndroidCommandExecutor(
         } catch (e: SecurityException) {
             ExecutionResult.Failed("reboot rejected by the device")
         }
+    }
+
+    private fun startRemoteSession(action: CommandAction.RemoteSession): ExecutionResult {
+        if (RemoteSessionService.isRunning) {
+            return ExecutionResult.Failed("remote session already active")
+        }
+        RemoteSessionService.prepareWaiter(action.sessionId)
+        try {
+            id.cendoryx.agent.ui.RemoteConsentActivity.launch(context, action.sessionId, action.maxIdleSeconds)
+        } catch (e: Exception) {
+            RemoteSessionService.reportStartError(action.sessionId, "cannot prompt screen capture")
+            return ExecutionResult.Failed("cannot prompt screen capture")
+        }
+        val err = RemoteSessionService.awaitSessionStart(action.sessionId, 45)
+        return if (err == null) ExecutionResult.Succeeded else ExecutionResult.Failed(err)
     }
 
     companion object {

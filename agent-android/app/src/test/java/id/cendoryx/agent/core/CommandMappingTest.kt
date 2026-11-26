@@ -153,6 +153,17 @@ class CommandMappingTest {
         assertTrue(long is CommandAction.Unsupported)
     }
 
+    @Test fun remoteSessionMapsValidPayloadAndRejectsMalformed() {
+        val ok = CommandMapping.actionFor(
+            command("remote_session", mapOf("session_id" to "11111111-1111-4111-8111-111111111111", "max_idle_seconds" to 300)),
+        )
+        assertEquals(CommandAction.RemoteSession("11111111-1111-4111-8111-111111111111", 300), ok)
+
+        assertTrue(CommandMapping.actionFor(command("remote_session", mapOf("session_id" to "bad", "max_idle_seconds" to 300))) is CommandAction.Unsupported)
+        assertTrue(CommandMapping.actionFor(command("remote_session", mapOf("session_id" to "11111111-1111-4111-8111-111111111111", "max_idle_seconds" to 5))) is CommandAction.Unsupported)
+        assertTrue(CommandMapping.actionFor(command("remote_session", emptyMap())) is CommandAction.Unsupported)
+    }
+
     @Test fun malformedInstallAppNeverExecutes() {
         val cases = listOf(
             installPayload(mapOf("release_id" to "")),

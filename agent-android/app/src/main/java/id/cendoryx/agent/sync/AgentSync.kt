@@ -491,17 +491,20 @@ object AgentSync {
      */
     private fun transportFor(store: AgentStore, serverUrl: String): UrlConnectionTransport? {
         if (!serverUrl.startsWith("https://", ignoreCase = true)) return UrlConnectionTransport()
+        val ctx = sslContextFor(store, serverUrl) ?: return null
+        return UrlConnectionTransport(pinnedSslContext = ctx)
+    }
+
+    internal fun sslContextFor(store: AgentStore, serverUrl: String): javax.net.ssl.SSLContext? {
+        if (!serverUrl.startsWith("https://", ignoreCase = true)) return null
         val pins = try {
             PinnedTrust.parsePins(store.serverPins().joinToString(","))
         } catch (e: IllegalArgumentException) {
             return null
         }
-        // Present the device client certificate once enrollment issued one; keep bearer
-        // otherwise (the server listener is VerifyClientCertIfGiven during the sunset).
         val keyManagers = if (store.clientCertificate() != null) DeviceKeyStore.keyManagers(store.deviceKeyAlias()) else null
         val clientLeaf = PinnedTrust.clientLeafOf(store.clientCertificate())
-        val ctx = PinnedTrust.sslContext(pins, keyManagers, clientLeaf) ?: return null
-        return UrlConnectionTransport(pinnedSslContext = ctx)
+        return PinnedTrust.sslContext(pins, keyManagers, clientLeaf)
     }
 
     fun deviceFacts(

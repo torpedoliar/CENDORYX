@@ -33,6 +33,7 @@ import id.cendoryx.agent.core.ScanInput
 import id.cendoryx.agent.service.HeartbeatService
 import id.cendoryx.agent.store.AgentStore
 import id.cendoryx.agent.sync.AgentSync
+import id.cendoryx.agent.sync.RemoteSessionService
 import id.cendoryx.agent.work.AgentScheduler
 import java.time.Instant
 import java.time.ZoneId
@@ -78,6 +79,10 @@ class StatusActivity : Activity() {
             AgentScheduler.syncNow(this)
             toast(R.string.sync_scheduled)
         }
+        findViewById<Button>(R.id.remote_stop).setOnClickListener {
+            RemoteSessionService.requestStop(this)
+            renderRemoteBanner()
+        }
         // Scan first (design §8): one tap or one scan checks in — no confirmation dialog in
         // the way of a gloved operator. A keyboard-wedge scanner types the ID and sends
         // Enter, which submits like the button does.
@@ -108,13 +113,37 @@ class StatusActivity : Activity() {
     override fun onResume() {
         super.onResume()
         render()
+        renderRemoteBanner()
         applyKioskSelfPin()
         registerScanReceiver()
+        registerRemoteReceiver()
     }
 
     override fun onPause() {
         try { unregisterReceiver(scanReceiver) } catch (_: IllegalArgumentException) { /* not registered */ }
+        try { unregisterReceiver(remoteReceiver) } catch (_: IllegalArgumentException) { /* not registered */ }
         super.onPause()
+    }
+
+    private val remoteReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            renderRemoteBanner()
+        }
+    }
+
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    private fun registerRemoteReceiver() {
+        val filter = IntentFilter(RemoteSessionService.ACTION_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(remoteReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(remoteReceiver, filter)
+        }
+    }
+
+    private fun renderRemoteBanner() {
+        findViewById<View>(R.id.remote_active_banner).visibility =
+            if (RemoteSessionService.isRunning) View.VISIBLE else View.GONE
     }
 
     /**

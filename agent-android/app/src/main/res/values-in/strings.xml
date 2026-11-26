@@ -75,4 +75,8 @@
     <string name="accessibility_onboarding_hint">Onboarding: buka Pengaturan Aksesibilitas jika IT meminta Anda menyiapkan layanan yang didukung. Membuka pengaturan tidak memberikan izin.</string>
     <string name="open_accessibility_settings">Buka Pengaturan Aksesibilitas</string>
     <string name="accessibility_settings_unavailable">Pengaturan Aksesibilitas tidak tersedia di perangkat ini.</string>
+    <string name="remote_channel_name">Tampilan layar jarak jauh</string>
+    <string name="remote_active_title">Sesi remote aktif</string>
+    <string name="remote_active_text">Layar perangkat sedang dilihat oleh helpdesk / admin.</string>
+    <string name="remote_stop_btn">Stop</string>
 </resources>

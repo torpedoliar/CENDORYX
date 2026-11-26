@@ -56,6 +56,11 @@ sealed class CommandAction {
      */
     data class PushFile(val name: String, val sha256: String, val sizeBytes: Long, val url: String) : CommandAction()
 
+    /**
+     * Live screen viewing relay session (Task 22).
+     */
+    data class RemoteSession(val sessionId: String, val maxIdleSeconds: Int) : CommandAction()
+
     data class Unsupported(val reason: String) : CommandAction()
 }
 
@@ -130,6 +135,7 @@ object CommandMapping {
         "uninstall_app" -> packageCommand(command, CommandAction::UninstallApp)
         "clear_app_data" -> packageCommand(command, CommandAction::ClearAppData)
         "push_file" -> pushFile(command)
+        "remote_session" -> remoteSession(command)
         else -> CommandAction.Unsupported("unsupported command type: " + safeType(command.type))
     }
 
@@ -138,6 +144,17 @@ object CommandMapping {
     private val SHA256_RE = Regex("^[0-9a-f]{64}$")
     private val RELEASE_PATH_RE = Regex("^/v1/agent/apps/[0-9a-fA-F-]{36}/apk$")
     private val FILES_PATH_RE = Regex("^/v1/agent/files/[0-9a-f]{64}$")
+    private val UUID_RE = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+    private fun remoteSession(command: AgentCommand): CommandAction {
+        val sid = (command.payload["session_id"] as? String)?.trim().orEmpty()
+        val idle = (command.payload["max_idle_seconds"] as? Number)?.toInt() ?: 0
+        val extra = command.payload.keys - setOf("session_id", "max_idle_seconds")
+        if (!UUID_RE.matches(sid) || idle < 30 || idle > 1800 || extra.isNotEmpty()) {
+            return CommandAction.Unsupported("remote_session command is malformed")
+        }
+        return CommandAction.RemoteSession(sid.lowercase(), idle)
+    }
 
     /**
      * A malformed install_app becomes Unsupported (acked failed with a reason) instead of

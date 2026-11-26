@@ -15,6 +15,30 @@
         <!-- Screen 15: enrollment progress, shown until the device is enrolled and its
              policy is applied. -->
         <LinearLayout
+            android:id="@+id/remote_active_banner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:background="@color/status_error"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:padding="12dp"
+            android:visibility="gone">
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="@string/remote_active_title"
+                android:textColor="@color/op_surface"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+            <Button
+                android:id="@+id/remote_stop"
+                style="@style/Op.Button.Secondary"
+                android:text="@string/remote_stop_btn" />
+        </LinearLayout>
+
+        <LinearLayout
             android:id="@+id/enroll_progress"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
