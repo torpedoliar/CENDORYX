@@ -2,6 +2,15 @@ import type { en } from './en'
 
 type Shape<T> = { [K in keyof T]: T[K] extends string ? string : Shape<T[K]> }
 export const id: Shape<typeof en> = {
+  inventoryPolicy: {
+    snapshot: 'Waktu laporan inventaris tidak tersedia. Label menunjukkan policy terbit, bukan penerapan di perangkat.',
+    readError: 'Aplikasi terpasang tidak dapat dimuat.', loading: 'Memuat aplikasi…', empty: 'Belum ada data aplikasi.', search: 'Cari ID paket', noMatch: 'Tidak ada aplikasi yang cocok.',
+    unknown: 'Status policy terbit belum diketahui', conflict: 'Aturan bertentangan', blocked: 'Diblokir oleh policy', allowed: 'Diizinkan di kiosk', none: 'Tanpa aturan khusus',
+    manage: 'Kelola di policy grup', 'add-kiosk': 'Tambah ke kiosk', 'remove-kiosk': 'Keluarkan dari kiosk', block: 'Blokir aplikasi', unblock: 'Hapus blokir',
+    discard: 'Buang perubahan yang belum disimpan dan buka tindakan inventaris?', targetError: 'Aplikasi terpasang dan policy grupnya tidak dapat diverifikasi.',
+    scopeError: 'Jumlah perangkat terdampak tidak dapat dihitung. Policy belum diterbitkan.', reviewTitle: 'Tinjau perubahan aturan aplikasi',
+    impact: 'Grup {{group}} · {{count}} perangkat aktif saat ditinjau, termasuk perangkat offline.', cancel: 'Batal', confirm: 'Konfirmasi terbitkan',
+  },
   "settings": {"partner": {
     "title": "Tenant partner",
     "subtitle": "Baca tenant yang di-provisioning di bawah akun partner Anda",

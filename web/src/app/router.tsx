@@ -7,6 +7,7 @@ import { KioskBuilderPage } from '../pages/kiosk/KioskBuilderPage'
 import { AgentSimulatorPage } from '../pages/agent/AgentSimulatorPage'
 import { EnrollmentPage } from '../pages/enrollment/EnrollmentPage'
 import { PoliciesPage } from '../pages/policies/PoliciesPage'
+import { parseInventoryIntent, type InventoryAppIntent } from '../pages/policies/inventoryAppChange'
 import { OperatorsPage } from '../pages/operators/OperatorsPage'
 import { ReleasesPage } from '../pages/releases/ReleasesPage'
 import { AppsPage } from '../pages/apps/AppsPage'
@@ -39,7 +40,7 @@ const custodyRoute = createRoute({ getParentRoute: () => root, path: '/custody',
 const kioskRoute = createRoute({ getParentRoute: () => root, path: '/kiosk', component: KioskBuilderPage })
 const agentRoute = createRoute({ getParentRoute: () => root, path: '/agent', component: AgentSimulatorPage })
 const enrollRoute = createRoute({ getParentRoute: () => root, path: '/enrollment', component: EnrollmentPage })
-const policiesRoute = createRoute({ getParentRoute: () => root, path: '/policies', component: PoliciesPage })
+export const policiesRoute = createRoute({ getParentRoute: () => root, path: '/policies', component: PoliciesPage, validateSearch: (search: Record<string, unknown>): Partial<InventoryAppIntent> => parseInventoryIntent(search) ?? {} })
 const operatorsRoute = createRoute({ getParentRoute: () => root, path: '/operators', component: OperatorsPage })
 const appsRoute = createRoute({ getParentRoute: () => root, path: '/apps', component: AppsPage })
 const releasesRoute = createRoute({ getParentRoute: () => root, path: '/releases', component: ReleasesPage })

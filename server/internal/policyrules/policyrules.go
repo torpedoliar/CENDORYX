@@ -126,6 +126,27 @@ func Validate(rules []byte) error {
 			return err
 		}
 	}
+	var kiosk struct{ Allowlist []string }
+	var apps struct{ Blocked []string }
+	if raw, ok := obj["kiosk"]; ok {
+		_ = json.Unmarshal(raw, &kiosk)
+	}
+	if raw, ok := obj["apps"]; ok {
+		_ = json.Unmarshal(raw, &apps)
+	}
+	const launcher = "id.cendoryx.agent"
+	allowed := make(map[string]bool, len(kiosk.Allowlist))
+	for _, pkg := range kiosk.Allowlist {
+		allowed[pkg] = true
+	}
+	for _, pkg := range apps.Blocked {
+		if allowed[pkg] {
+			return fmt.Errorf("package %q cannot be both kiosk-allowed and blocked", pkg)
+		}
+	}
+	if len(allowed) > 1 && !allowed[launcher] {
+		return fmt.Errorf("multi-app kiosk requires %s", launcher)
+	}
 	return nil
 }
 

@@ -1112,13 +1112,29 @@ export async function fetchManagedConfigSchemas(base: string, policy: string, de
 
 export async function fetchPolicies(
   base: string,
-  opts: { signal?: AbortSignal; credentials?: RequestCredentials } = {},
+  opts: { signal?: AbortSignal; credentials?: RequestCredentials; pageToken?: string } = {},
 ): Promise<{ policies: ApiPolicy[]; next_page_token: string }> {
-  const res = await fetchWithDeadline(base + "/v1/policies?page_size=100", opts.signal, opts.credentials ?? "omit")
+  const query = new URLSearchParams({ page_size: '100' })
+  if (opts.pageToken) query.set('page_token', opts.pageToken)
+  const res = await fetchWithDeadline(base + '/v1/policies?' + query, opts.signal, opts.credentials ?? 'omit')
   if (!res.ok) throw await readApiError(res)
   const body = (await res.json()) as { policies: ApiPolicy[]; next_page_token: string }
   if (!Array.isArray(body.policies)) throw new Error("Malformed response")
   return body
+}
+
+export async function fetchGroupPolicies(base: string, groupId: string, signal?: AbortSignal): Promise<ApiPolicy[]> {
+  const matches = new Map<string, ApiPolicy>()
+  const seen = new Set<string>()
+  let pageToken = ''
+  do {
+    if (seen.has(pageToken)) throw new Error('Repeated policy page token')
+    seen.add(pageToken)
+    const page = await fetchPolicies(base, { pageToken, signal, credentials: 'include' })
+    for (const policy of page.policies) if (policy.group_id === groupId) matches.set(policy.id, policy)
+    pageToken = page.next_page_token
+  } while (pageToken)
+  return [...matches.values()]
 }
 
 export async function fetchPolicyDetail(

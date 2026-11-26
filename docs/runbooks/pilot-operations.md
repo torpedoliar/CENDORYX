@@ -170,6 +170,18 @@ Buka dashboard menu **Laporan (`/reports`)** untuk memantau panel **Laporan Pilo
 
 Catat **satu ID insiden per pemulihan**, walaupun tindakan `retire` dan `reenroll` sama-sama dilakukan. Masukkan ID perangkat, waktu kejadian, penyebab, dan referensi tiket jika ada. Setelah memastikan seluruh kejadian dalam periode sudah dicatat dan diklasifikasi, konfirmasikan review periode. Periode belum ditinjau atau masih punya insiden tanpa klasifikasi tetap `pending`; perubahan insiden membatalkan review periode yang terdampak.
 
+### Mengelola aplikasi dari inventaris perangkat
+
+Aplikasi yang sudah terpasang di perangkat (bawaan pabrik, Play Store, atau APK manual seperti Chrome) tidak perlu di-deploy dari Cendoryx untuk diatur.
+
+1. Buka **Perangkat → perangkat Android → Aplikasi**, cari package ID atau namanya.
+2. Label status berasal dari **policy grup yang terbit**, bukan bukti sudah diterapkan di perangkat.
+3. Pilih **Tambah ke kiosk**, **Keluarkan dari kiosk**, **Blokir aplikasi**, atau **Hapus blokir**. Pilihan membuka policy grup perangkat tersebut sebagai draft; perangkat belum berubah.
+4. Tinjau perubahan, klik **Simpan draft**, lalu **Terbitkan**. Konfirmasi menampilkan nama grup, jumlah perangkat aktif saat itu (termasuk yang offline), dan daftar perubahan aturan aplikasi.
+5. Tunggu perangkat sinkron, lalu cek status penerapan di detail perangkat.
+
+Aturan yang ditolak server: aplikasi yang sama di allowlist kiosk dan blocklist, kiosk multi-app tanpa `id.cendoryx.agent`, dan pemblokiran aplikasi agen Cendoryx itu sendiri. Untuk mengembalikan aturan aplikasi, pilih tindakan kebalikannya (mis. **Hapus blokir**), simpan draft, lalu terbitkan ulang. Uji dulu pada satu perangkat Device Owner di grup lab; jangan memblokir aplikasi pada grup produksi sebelum verifikasi.
+
 ### Tahapan Peluncuran Bertahap
 1. **Fase 0 — Lab (1 minggu):** minimal 1 unit per merek (Zebra, Samsung, Xiaomi/Honeywell), seluruh tes matriks kompatibilitas lulus.
 2. **Fase 1 — Pilot Site 1 (2 minggu, ~50 perangkat):** metrik gerbang di `/reports` hijau + 0 reset bug agent + latihan restore lulus.

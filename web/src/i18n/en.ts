@@ -1,4 +1,13 @@
 export const en = {
+  inventoryPolicy: {
+    snapshot: 'Last inventory time unavailable. Labels reflect published policy, not device enforcement.',
+    readError: 'Could not load installed apps.', loading: 'Loading apps…', empty: 'No app inventory data.', search: 'Search package ID', noMatch: 'No matching apps.',
+    unknown: 'Published policy unknown', conflict: 'Conflicting rules', blocked: 'Blocked by policy', allowed: 'Allowed in kiosk', none: 'No specific rule',
+    manage: 'Manage in group policy', 'add-kiosk': 'Add to kiosk', 'remove-kiosk': 'Remove from kiosk', block: 'Block app', unblock: 'Unblock app',
+    discard: 'Discard unsaved edits and open the inventory action?', targetError: 'Could not verify the installed app and its group policy.',
+    scopeError: 'Could not count affected devices. Publish not started.', reviewTitle: 'Review app policy changes',
+    impact: 'Group {{group}} · {{count}} active devices at review time, including offline devices.', cancel: 'Cancel', confirm: 'Confirm publish',
+  },
   "settings": {"partner": {
     "title": "Partner tenants",
     "subtitle": "Read the tenants provisioned under your partner account",

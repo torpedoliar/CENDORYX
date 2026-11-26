@@ -16,6 +16,9 @@ import { CATS, diffCount, draftByPolicy, minApi, type PolicyDraft } from './poli
 import { RuleEditor, unknownRuleKeys } from './RuleEditor'
 import { ManagedConfigEditor } from './ManagedConfigEditor'
 import type { ManagedConfigRule } from '../../lib/api'
+import { useSearch } from '@tanstack/react-router'
+import { fetchDevice, fetchDeviceApps, fetchGroupPolicies, fetchDevices, fetchGroups } from '../../lib/api'
+import { appRuleDiff, applyInventoryAppAction, parseInventoryIntent, publishedRules } from './inventoryAppChange'
 
 export function PoliciesPage() {
   const { t } = useTranslation()
@@ -264,6 +267,11 @@ function LivePoliciesPanel() {
   const [failure, setFailure] = useState("")
   const [notice, setNotice] = useState("")
   const [busy, setBusy] = useState(false)
+  const search = useSearch({ strict: false })
+  const { deviceId, packageId, appAction } = parseInventoryIntent(search) ?? {}
+  const dirty = detail != null && JSON.stringify(rules) !== JSON.stringify(rulesOf(detail))
+  const [confirm, setConfirm] = useState<{ revision: number; policyId: string; count: number; group: string } | null>(null)
+  const changes = detail ? appRuleDiff(publishedRules(detail), rulesOf(detail)) : []
   const unknownKeys = unknownRuleKeys(rules)
 
   const detailRequest = useRef(0)
@@ -282,10 +290,36 @@ function LivePoliciesPanel() {
     }
   }, [base, t])
 
+  const dirtyRef = useRef(dirty)
+  dirtyRef.current = dirty
   useEffect(() => {
     if (!base || !canWrite) return
     const c = new AbortController()
-    fetchPolicies(base, { signal: c.signal, credentials: "include" })
+    const opts = { signal: c.signal, credentials: 'include' as const }
+    if (deviceId && packageId && appAction) {
+      if (dirtyRef.current && !window.confirm(t('inventoryPolicy.discard'))) return
+      ++detailRequest.current
+      setDetail(null)
+      setList(null)
+      setNotice('')
+      setConfirm(null)
+      setFailure('')
+      void (async () => {
+        const [device, inventory] = await Promise.all([fetchDevice(base, deviceId, opts), fetchDeviceApps(base, deviceId, opts)])
+        if (device.platform !== 'android' || device.retired_at || !inventory.apps.some((item) => item.package === packageId)) throw new Error('Inventory target unavailable')
+        const candidates = await fetchGroupPolicies(base, device.group_id, c.signal)
+        if (candidates.length !== 1) throw new Error('Group policy unavailable')
+        const target = await fetchPolicyDetail(base, candidates[0].id, opts)
+        if (target.group_id !== device.group_id) throw new Error('Group policy changed')
+        if (c.signal.aborted) return
+        setList(candidates)
+        setSelected(target.id)
+        setDetail(target)
+        setRules(applyInventoryAppAction(rulesOf(target), packageId, appAction))
+      })().catch(() => { if (!c.signal.aborted) setFailure(t('inventoryPolicy.targetError')) })
+      return () => c.abort()
+    }
+    fetchPolicies(base, opts)
       .then((r) => {
         if (c.signal.aborted) return
         setList(r.policies)
@@ -295,9 +329,34 @@ function LivePoliciesPanel() {
       })
       .catch(() => { if (!c.signal.aborted) setFailure(t("pol.live.error")) })
     return () => c.abort()
-  }, [base, canWrite, loadDetail, t])
+  }, [base, canWrite, loadDetail, t, deviceId, packageId, appAction])
 
   if (!base || !canWrite) return null
+
+  const reviewPublish = async () => {
+    if (!detail || busy || dirty) return
+    if (!changes.length) { void attempt('publish'); return }
+    setBusy(true)
+    setFailure('')
+    try {
+      const ids = new Set<string>()
+      const tokens = new Set<string>()
+      let pageToken = ''
+      do {
+        if (tokens.has(pageToken)) throw new Error('Repeated device page')
+        tokens.add(pageToken)
+        const page = await fetchDevices(base, { groupId: detail.group_id, pageToken, credentials: 'include' })
+        for (const device of page.devices) if (device.group_id === detail.group_id) ids.add(device.id)
+        pageToken = page.next_page_token
+      } while (pageToken)
+      const groups = await fetchGroups(base).catch(() => null)
+      setConfirm({ revision: detail.revision, policyId: detail.id, count: ids.size, group: groups?.groups.find((group) => group.id === detail.group_id)?.name ?? detail.group_id })
+    } catch {
+      setFailure(t('inventoryPolicy.scopeError'))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   /** The server is the validator (ADR 0041): its 400 message names the offending rule. */
   const attempt = async (action: "save" | "publish") => {
@@ -344,7 +403,7 @@ function LivePoliciesPanel() {
           </>}
           <Button size="sm" className="ml-auto" onClick={() => void loadDetail(selected)}>{t("live.reload")}</Button>
           <Button size="sm" disabled={!detail || busy} onClick={() => void attempt("save")}>{t("pol.live.saveDraft")}</Button>
-          <Button size="sm" variant="primary" disabled={!detail || busy || !detail.has_draft} onClick={() => void attempt("publish")}>{t("pol.live.publish")}</Button>
+          <Button size="sm" variant="primary" disabled={!detail || busy || dirty || !detail.has_draft} onClick={() => void reviewPublish()}>{t("pol.live.publish")}</Button>
         </div>
         {list && list.length === 0 && <p className="px-5 py-3 text-[13px] text-ink-3">{t("pol.live.empty")}</p>}
         {detail && <div className="p-5">
@@ -360,6 +419,16 @@ function LivePoliciesPanel() {
           {unknownKeys.length > 0 && <p className="mt-2 text-[11px] text-safety-ink">{t("pol.live.rawPreserved", { keys: unknownKeys.join(", ") })}</p>}
           <p className="mt-2 text-[11px] text-ink-3">{t("pol.live.rulesHint")}</p>
         </div>}
+        {deviceId && packageId && appAction && detail && <p className="px-5 pb-3 text-sm">{t(`inventoryPolicy.${appAction}`)}: <code>{packageId}</code></p>}
+        {confirm && detail && confirm.policyId === detail.id && confirm.revision === detail.revision && !dirty && <section aria-label={t('inventoryPolicy.reviewTitle')} className="space-y-2 border-t border-line px-5 py-3">
+          <h3 className="font-medium">{t('inventoryPolicy.reviewTitle')}</h3>
+          <p>{t('inventoryPolicy.impact', { group: confirm.group, count: confirm.count })}</p>
+          <ul className="font-mono text-xs">{changes.map((change) => <li key={change}>{change}</li>)}</ul>
+          <div className="flex gap-2">
+            <Button size="sm" onClick={() => setConfirm(null)}>{t('inventoryPolicy.cancel')}</Button>
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => { setConfirm(null); void attempt('publish') }}>{t('inventoryPolicy.confirm')}</Button>
+          </div>
+        </section>}
         {failure && <p role="alert" className="px-5 pb-3 text-[13px] text-danger">{failure}</p>}
         {notice && <p role="status" className="px-5 pb-3 text-[13px] text-ok">{notice}</p>}
       </Card>

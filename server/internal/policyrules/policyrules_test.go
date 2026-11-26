@@ -13,7 +13,7 @@ func TestValidateAcceptsSupportedRules(t *testing.T) {
 		`{"install":{"unknown_sources_blocked":true}}`,
 		`{"kiosk":{"allowlist":[]}}`,
 		`{"kiosk":{"allowlist":["com.android.settings"]}}`,
-		`{"kiosk":{"allowlist":["com.example.app","org.other.pkg2"]}}`,
+		`{"kiosk":{"allowlist":["id.cendoryx.agent","org.other.pkg2"]}}`,
 		`{"password":{"quality":"numeric","min_length":4}}`,
 		`{"password":{"quality":"none"}}`,
 		`{"usb":{"blocked":true}}`,
