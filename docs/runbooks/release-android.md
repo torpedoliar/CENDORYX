@@ -54,4 +54,13 @@ adb install -r release\cendoryx-0.2.0\cendoryx-agent-0.2.0.apk
 adb shell dumpsys package id.cendoryx.agent | Select-String 'versionCode|versionName'
 ```
 
-Pemasangan ulang (`adb install -r`) di atas versi lama dengan kunci `keys/cendoryx-release.jks` wajib berhasil tanpa `INSTALL_FAILED_UPDATE_INCOMPATIBLE`. QR produksi dan uji provisioning penuh setelah factory reset diverifikasi di Task 24.
+Pemasangan ulang (`adb install -r`) di atas versi lama dengan kunci `keys/cendoryx-release.jks` wajib berhasil tanpa `INSTALL_FAILED_UPDATE_INCOMPATIBLE`.
+
+## Baseline Provisioning & Strategi Self-Update (Keputusan 2026-11-26)
+
+1. **APK Baseline Terarsip (untuk Appeal Play Protect & Provisioning Awal):**
+   - Versi: `0.2.1` (`versionCode=5`), `ALLOW_CLEARTEXT_DEV=false`.
+   - Arsip lokal (gitignored): `release/baseline/cendoryx-agent-0.2.1-vc5.apk`
+   - SHA-256 APK (VirusTotal / Play Protect Appeal): `cda5cd7114d9f0f2e1c57f337a81c44373a0a2fdd7959387aec896d07b5ad5cd`
+   - Signer SHA-256 (`keys/cendoryx-release.jks`): `5a239e5edbe397ae309a80cc63bed510aa07d19cf49acb9a0c6026665283af1a`
+2. **Jangan timpa APK baseline** di `release/baseline/` saat build versi baru (`versionCode >= 6`). Gunakan baseline `v5` untuk QR Setup Wizard / [provision-usb.ps1](../../deploy/provision-usb.ps1), lalu biarkan **self-update** dari katalog Cendoryx (Settings → APK Agent / Server Lisensi) menaikkan perangkat ter-enroll ke versi terbaru memakai keystore yang sama (`keys/cendoryx-release.jks`).
