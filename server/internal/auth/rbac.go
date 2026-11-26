@@ -37,6 +37,8 @@ const (
 	// CapAdminsManage creates admins, changes their role, deactivates them and hands out
 	// password reset links. Owner only: whoever holds it can make themselves anything.
 	CapAdminsManage Capability = "admins.manage"
+	// CapRemoteControl starts and views live remote screen sessions (pilot plan Task 22).
+	CapRemoteControl Capability = "remote.control"
 )
 
 // capabilities mirrors the approved role matrix (docs/glossary.md).
@@ -47,17 +49,17 @@ var capabilities = map[Role]map[Capability]bool{
 		CapCustodyRead: true,
 		CapAlertsRead:  true, CapAlertsAck: true, CapAuditRead: true,
 		CapDevicesCommand: true, CapPoliciesPublish: true, CapEnrollmentIssue: true,
-		CapDevicesRetire: true, CapOrgManage: true, CapAdminsManage: true,
+		CapDevicesRetire: true, CapOrgManage: true, CapAdminsManage: true, CapRemoteControl: true,
 	},
 	RoleAdmin: {
 		CapDevicesRead: true, CapDevicesManage: true, CapPoliciesWrite: true,
 		CapPeopleManage: true, CapReportsRead: true, CapCustodyRead: true,
 		CapAlertsRead: true, CapAlertsAck: true, CapAuditRead: true,
 		CapDevicesCommand: true, CapPoliciesPublish: true, CapEnrollmentIssue: true,
-		CapDevicesRetire: true, CapOrgManage: true,
+		CapDevicesRetire: true, CapOrgManage: true, CapRemoteControl: true,
 	},
 	RoleOperatorManager: {CapDevicesRead: true, CapPeopleManage: true, CapReportsRead: true, CapCustodyRead: true, CapAlertsRead: true, CapAlertsAck: true},
-	RoleHelpdesk:        {CapDevicesRead: true, CapDevicesManage: true, CapReportsRead: true, CapAlertsRead: true, CapAlertsAck: true, CapDevicesCommand: true},
+	RoleHelpdesk:        {CapDevicesRead: true, CapDevicesManage: true, CapReportsRead: true, CapAlertsRead: true, CapAlertsAck: true, CapDevicesCommand: true, CapRemoteControl: true},
 	RoleViewer:          {CapDevicesRead: true, CapReportsRead: true, CapAlertsRead: true},
 }
 

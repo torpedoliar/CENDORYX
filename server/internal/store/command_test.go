@@ -54,6 +54,11 @@ func TestValidateCommand(t *testing.T) {
 		{"clear_app_data rejects agent self padded/case", CommandClearAppData, CommandInput{Package: " ID.CENDORYX.AGENT "}, true},
 		{"clear_app_data rejects text", CommandClearAppData, CommandInput{Package: "com.symbol.datawedge", Text: "x"}, true},
 		{"clear_app_data rejects confirm", CommandClearAppData, CommandInput{Package: "com.symbol.datawedge", Confirm: "x"}, true},
+		{"remote_session valid", CommandRemoteSession, CommandInput{RemoteSession: &CommandRemoteSessionPayload{SessionID: "11111111-1111-4111-8111-111111111111", MaxIdleSeconds: 300}}, false},
+		{"remote_session missing payload", CommandRemoteSession, CommandInput{}, true},
+		{"remote_session invalid uuid", CommandRemoteSession, CommandInput{RemoteSession: &CommandRemoteSessionPayload{SessionID: "bad", MaxIdleSeconds: 300}}, true},
+		{"remote_session idle too low", CommandRemoteSession, CommandInput{RemoteSession: &CommandRemoteSessionPayload{SessionID: "11111111-1111-4111-8111-111111111111", MaxIdleSeconds: 10}}, true},
+		{"remote_session idle too high", CommandRemoteSession, CommandInput{RemoteSession: &CommandRemoteSessionPayload{SessionID: "11111111-1111-4111-8111-111111111111", MaxIdleSeconds: 3600}}, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

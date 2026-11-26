@@ -29,9 +29,10 @@ const (
 	CommandMessage      = "message"
 	CommandWipe         = "wipe"
 	CommandInstallApp   = "install_app"
-	CommandUninstallApp = "uninstall_app"
-	CommandClearAppData = "clear_app_data"
-	CommandPushFile     = "push_file"
+	CommandUninstallApp  = "uninstall_app"
+	CommandClearAppData  = "clear_app_data"
+	CommandPushFile      = "push_file"
+	CommandRemoteSession = "remote_session"
 	// CommandRing sounds the device alarm at full volume for a short, fixed time so a
 	// misplaced handset can be found on the floor (vision §5 "bunyikan alarm").
 	CommandRing = "ring"
@@ -91,6 +92,16 @@ type CommandFilePush struct {
 	URL       string
 }
 
+const (
+	MinRemoteIdleSeconds = 30
+	MaxRemoteIdleSeconds = 1800
+)
+
+type CommandRemoteSessionPayload struct {
+	SessionID      string
+	MaxIdleSeconds int
+}
+
 type CommandRelease struct {
 	Package     string
 	VersionCode int64
@@ -109,6 +120,8 @@ type CommandInput struct {
 	// PushFile (push_file only) names the file, its digest, size and its agent URL; the
 	// dispatcher passes through the upload response, the DB shape check pins the shape.
 	PushFile *CommandFilePush
+	// RemoteSession (remote_session only) names the relay session id and idle timeout.
+	RemoteSession *CommandRemoteSessionPayload
 
 	Text    string // message only
 	Confirm string // wipe only: the device serial number or id
@@ -262,10 +275,23 @@ func ValidateCommand(commandType string, in CommandInput) (map[string]any, error
 			return nil, invalidCommand("push_file requires the upload response fields (name, sha256, size_bytes, url)")
 		}
 		return map[string]any{"name": name, "sha256": f.SHA256, "size_bytes": f.SizeBytes, "url": f.URL}, nil
+	case CommandRemoteSession:
+		if in.Text != "" || in.Confirm != "" || in.RemoteSession == nil {
+			return nil, invalidCommand("remote_session requires session_id and max_idle_seconds")
+		}
+		sid := strings.TrimSpace(in.RemoteSession.SessionID)
+		if !ids.IsUUID(sid) {
+			return nil, invalidCommand("remote_session session_id must be a UUID")
+		}
+		idle := in.RemoteSession.MaxIdleSeconds
+		if idle < MinRemoteIdleSeconds || idle > MaxRemoteIdleSeconds {
+			return nil, invalidCommand(fmt.Sprintf("remote_session max_idle_seconds must be between %d and %d", MinRemoteIdleSeconds, MaxRemoteIdleSeconds))
+		}
+		return map[string]any{"session_id": ids.Normalize(sid), "max_idle_seconds": idle}, nil
 	case "":
 		return nil, invalidCommand("type is required")
 	default:
-		return nil, invalidCommand("type must be lock, reboot, ring, message, wipe, reset_password, install_app, uninstall_app, clear_app_data or push_file")
+		return nil, invalidCommand("type must be lock, reboot, ring, message, wipe, reset_password, install_app, uninstall_app, clear_app_data, push_file or remote_session")
 	}
 }
 
