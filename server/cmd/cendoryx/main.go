@@ -30,6 +30,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/notify"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
+	"github.com/cendoryx/cendoryx/server/internal/remote"
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 	"github.com/cendoryx/cendoryx/server/internal/settings"
 	"github.com/cendoryx/cendoryx/server/internal/store"
@@ -246,6 +247,11 @@ func run(ctx context.Context) {
 			opts.AgentPolicy = reader
 			opts.Expiry = reader
 			opts.Apps = reader
+			opts.Remote = reader
+			opts.RemoteHub = remote.NewHub(func(stopCtx context.Context, tenantID, sessionID, reason string) {
+				_, _ = reader.FinishRemoteSession(stopCtx, tenantID, sessionID, reason, store.AuditActor{Kind: "system", Identifier: "system:remote-relay"}, time.Now().UTC())
+			})
+			defer opts.RemoteHub.Close()
 			opts.APKDir = cfg.APKDir
 			opts.Org = reader
 			// Licensing (ADR 0008 / ADR 0059): trusted authority public keys come from the
@@ -501,6 +507,9 @@ func run(ctx context.Context) {
 		// run their sync and reconnect to the next instance.
 		if opts.Signals != nil {
 			opts.Signals.Close()
+		}
+		if opts.RemoteHub != nil {
+			opts.RemoteHub.Close()
 		}
 		failed := false
 		for _, srv := range servers {

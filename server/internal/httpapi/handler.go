@@ -23,6 +23,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/licenseserver"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
+	"github.com/cendoryx/cendoryx/server/internal/remote"
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 	"github.com/cendoryx/cendoryx/server/internal/settings"
 	"github.com/cendoryx/cendoryx/server/internal/store"
@@ -200,6 +201,9 @@ type Options struct {
 	UpdaterToken string
 	UpdateStore  UpdateStore
 	CentralURL   string
+	// Remote view (pilot plan Task 22): session persistence + WebSocket relay hub.
+	Remote    store.RemoteSessionStore
+	RemoteHub *remote.Hub
 }
 
 // checkAttestationStatus returns true when the chain may proceed. A hit in enforce mode
@@ -311,6 +315,13 @@ func New(opts Options) http.Handler {
 	if !opts.LoginPolicy.Valid() {
 		opts.LoginPolicy = auth.DefaultLoginPolicy
 	}
+	if opts.Remote != nil && opts.RemoteHub == nil {
+		rs := opts.Remote
+		nowFn := opts.Now
+		opts.RemoteHub = remote.NewHub(func(ctx context.Context, tenantID, sessionID, reason string) {
+			_, _ = rs.FinishRemoteSession(ctx, tenantID, sessionID, reason, store.AuditActor{Kind: "system", Identifier: "system:remote-relay"}, nowFn())
+		})
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, statusResponse{Status: "ok"})
@@ -370,6 +381,7 @@ func New(opts Options) http.Handler {
 		registerSetupRoutes,
 		registerOrgRoutes,
 		registerPartnerRoutes,
+		registerRemoteRoutes,
 	} {
 		register(mux, opts)
 	}

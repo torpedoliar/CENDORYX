@@ -199,6 +199,10 @@ func handleDispatchCommand(w http.ResponseWriter, r *http.Request, opts Options,
 		invalid(w, req.Type+" requires package set to an application id")
 		return
 	}
+	if req.Type == store.CommandRemoteSession {
+		invalid(w, "use POST /v1/devices/{id}/remote-sessions to start a remote session")
+		return
+	}
 	// Validate before touching the database so a malformed request costs nothing.
 	if _, err := store.ValidateCommand(req.Type, in); err != nil {
 		var ve *store.CommandValidationError
