@@ -12,6 +12,7 @@ var (
 	ErrSessionNotFound       = errors.New("remote session is not open")
 	ErrViewerAlreadyAttached = errors.New("viewer already attached to remote session")
 	ErrAgentAlreadyAttached  = errors.New("agent already attached to remote session")
+	ErrAgentNotAttached      = errors.New("agent not attached to remote session")
 )
 
 const (
@@ -162,15 +163,63 @@ func (h *Hub) AttachViewer(tenantID, deviceID, sessionID string, c *Conn) error 
 
 	go s.viewerWriteLoop(c)
 	for {
-		_, payload, rerr := c.ReadMessage()
+		op, payload, rerr := c.ReadMessage()
 		if rerr != nil {
 			s.closeReason("viewer_closed")
 			return nil
 		}
-		if f, err := DecodeFrame(payload); err == nil && f.Kind == FrameKindControl {
+		if op != OpBinary {
+			continue
+		}
+		f, derr := DecodeFrame(payload)
+		if derr != nil {
+			s.closeReason("bad_frame")
+			return derr
+		}
+		switch f.Kind {
+		case FrameKindControl:
 			s.touch()
+		case FrameKindInput:
+			if verr := ValidateInputPayload(f.Payload); verr != nil {
+				s.closeReason("bad_input")
+				return verr
+			}
+			if ferr := s.forwardInputToAgent(payload); ferr != nil {
+				if errors.Is(ferr, ErrAgentNotAttached) {
+					if ctrl, cerr := EncodeControlFrame(f.Seq, f.TsMs, map[string]any{
+						"event":  "input_rejected",
+						"reason": "agent_not_connected",
+					}); cerr == nil {
+						s.enqueue(ctrl, FrameKindControl)
+					}
+					continue
+				}
+				s.closeReason("agent_write_error")
+				return ferr
+			}
+		default:
+			s.closeReason("bad_viewer_frame")
+			return ErrBadFrame
 		}
 	}
+}
+
+func (s *relaySession) forwardInputToAgent(raw []byte) error {
+	select {
+	case <-s.done:
+		return ErrSessionNotFound
+	default:
+	}
+	s.mu.Lock()
+	a := s.agent
+	if a != nil {
+		s.lastActive = time.Now()
+	}
+	s.mu.Unlock()
+	if a == nil {
+		return ErrAgentNotAttached
+	}
+	return a.WriteBinary(raw)
 }
 
 // AttachAgent attaches the single device WebSocket and relays incoming binary frames until
@@ -199,9 +248,12 @@ func (h *Hub) AttachAgent(tenantID, deviceID, sessionID string, c *Conn) error {
 			continue
 		}
 		f, derr := DecodeFrame(payload)
-		if derr != nil {
+		if derr != nil || f.Kind == FrameKindInput {
 			s.closeReason("bad_frame")
-			return derr
+			if derr != nil {
+				return derr
+			}
+			return ErrBadFrame
 		}
 		s.touch()
 		s.mu.Lock()

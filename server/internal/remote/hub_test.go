@@ -120,3 +120,83 @@ func TestHubIdleTimeoutClosesSession(t *testing.T) {
 		t.Fatalf("idle close reason = %q, want idle_timeout", got)
 	}
 }
+
+func TestHubInputRelayAuthorizationAndSessionGuard(t *testing.T) {
+	hub := NewHub(nil)
+	defer hub.Close()
+
+	const tenant = "00000000-0000-0000-0000-000000000011"
+	const device = "00000000-0000-0000-0000-000000000100"
+	const sid = "44444444-4444-4444-8444-444444444444"
+	if err := hub.Reserve(tenant, device, sid, 300); err != nil {
+		t.Fatalf("Reserve: %v", err)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/viewer", func(w http.ResponseWriter, r *http.Request) {
+		c, err := AcceptWS(w, r)
+		if err != nil {
+			return
+		}
+		if err := hub.AttachViewer(tenant, device, sid, c); err != nil {
+			_ = c.Close(ClosePolicy, err.Error())
+		}
+	})
+	mux.HandleFunc("/agent", func(w http.ResponseWriter, r *http.Request) {
+		c, err := AcceptWS(w, r)
+		if err != nil {
+			return
+		}
+		if err := hub.AttachAgent(tenant, device, sid, c); err != nil {
+			_ = c.Close(ClosePolicy, err.Error())
+		}
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	v := dialTestWS(t, srv.URL+"/viewer")
+	defer v.Close(CloseNormal, "done")
+	time.Sleep(30 * time.Millisecond)
+
+	// Input before agent attaches must be rejected via control frame and never crash or stall.
+	tapRaw, err := EncodeInputFrame(1, 100, InputPayload{Op: "tap", X: floatPtr(0.5), Y: floatPtr(0.5)})
+	if err != nil {
+		t.Fatalf("EncodeInputFrame: %v", err)
+	}
+	if err := v.WriteBinaryMasked(tapRaw); err != nil {
+		t.Fatalf("viewer send before agent: %v", err)
+	}
+	_, rejRaw, err := v.ReadMessage()
+	if err != nil {
+		t.Fatalf("viewer read input_rejected control: %v", err)
+	}
+	rejFrame, err := DecodeFrame(rejRaw)
+	if err != nil || rejFrame.Kind != FrameKindControl {
+		t.Fatalf("expected control rejection frame, got %+v err=%v", rejFrame, err)
+	}
+
+	// Attach agent -> viewer tap/action must now reach agent intact.
+	agent := dialTestWS(t, srv.URL+"/agent")
+	defer agent.Close(CloseNormal, "done")
+	time.Sleep(30 * time.Millisecond)
+
+	if err := v.WriteBinaryMasked(tapRaw); err != nil {
+		t.Fatalf("viewer send tap: %v", err)
+	}
+	op, gotRaw, err := agent.ReadMessage()
+	if err != nil || op != OpBinary {
+		t.Fatalf("agent read input: op=%d err=%v", op, err)
+	}
+	gotFrame, err := DecodeFrame(gotRaw)
+	if err != nil || gotFrame.Kind != FrameKindInput {
+		t.Fatalf("agent decoded frame = %+v err=%v", gotFrame, err)
+	}
+
+	// Agent sending FrameKindInput must be closed as bad_frame.
+	if err := agent.WriteBinaryMasked(tapRaw); err != nil {
+		t.Fatalf("agent send illegal input: %v", err)
+	}
+	if _, _, err := v.ReadMessage(); err == nil {
+		t.Fatal("expected session close after illegal agent input frame")
+	}
+}
