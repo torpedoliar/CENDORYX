@@ -79,6 +79,59 @@ class PolicyRulesTest {
         val parsed = PolicyRules.parse(mapOf("kiosk" to mapOf<String, Any?>("allowlist" to emptyList<String>())))
         assertEquals(KioskRule(emptyList()), parsed.rules.single())
     }
+
+    @Test fun parsesValidKioskLayoutAndReportsMalformedLayoutWithoutDroppingAllowlist() {
+        val parsed = PolicyRules.parse(
+            mapOf(
+                "kiosk" to mapOf<String, Any?>(
+                    "allowlist" to listOf("id.cendoryx.agent", "com.android.chrome"),
+                    "layout" to mapOf<String, Any?>(
+                        "mode" to "multi",
+                        "columns" to 3L,
+                        "tile" to "l",
+                        "wallpaper" to "blueprint",
+                        "header_title" to "Quality Control",
+                        "show_logo" to true,
+                        "strip" to mapOf<String, Any?>(
+                            "operator" to true,
+                            "battery" to true,
+                            "wifi" to false,
+                            "clock" to true,
+                            "end_shift" to false,
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertTrue(parsed.complete)
+        val kiosk = parsed.rules.single() as KioskRule
+        assertEquals(listOf("id.cendoryx.agent", "com.android.chrome"), kiosk.allowlist)
+        assertEquals(
+            KioskLayout(
+                mode = "multi",
+                columns = 3,
+                tile = "l",
+                wallpaper = "blueprint",
+                headerTitle = "Quality Control",
+                showLogo = true,
+                strip = KioskStripConfig(operator = true, battery = true, wifi = false, clock = true, endShift = false),
+            ),
+            kiosk.layout,
+        )
+
+        val badLayout = PolicyRules.parse(
+            mapOf(
+                "kiosk" to mapOf<String, Any?>(
+                    "allowlist" to listOf("id.cendoryx.agent", "com.android.chrome"),
+                    "layout" to mapOf<String, Any?>("wallpaper" to "ocean", "columns" to 9L),
+                ),
+            ),
+        )
+        val kept = badLayout.rules.single() as KioskRule
+        assertEquals(listOf("id.cendoryx.agent", "com.android.chrome"), kept.allowlist)
+        assertNull(kept.layout)
+        assertEquals("kiosk.layout", badLayout.unsupported.single().rule)
+    }
 }
 
 /** Level and wire rendering of the apply result (ADR 0041). */

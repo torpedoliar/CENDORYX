@@ -58,7 +58,29 @@ data class ManagedConfigRule(val packageName: String, val revision: String, val 
     override fun toString(): String = "ManagedConfigRule(package=$packageName)"
 }
 
-data class KioskRule(val allowlist: List<String>, val exitPin: KioskExitPin? = null) : PolicyRule() {
+data class KioskStripConfig(
+    val operator: Boolean = true,
+    val battery: Boolean = true,
+    val wifi: Boolean = true,
+    val clock: Boolean = true,
+    val endShift: Boolean = true,
+)
+
+data class KioskLayout(
+    val mode: String = "multi",
+    val columns: Int? = null,
+    val tile: String? = null,
+    val wallpaper: String = "paper",
+    val headerTitle: String? = null,
+    val showLogo: Boolean = true,
+    val strip: KioskStripConfig = KioskStripConfig(),
+)
+
+data class KioskRule(
+    val allowlist: List<String>,
+    val exitPin: KioskExitPin? = null,
+    val layout: KioskLayout? = null,
+) : PolicyRule() {
     override val name: String get() = PolicyRuleNames.KIOSK
 }
 
@@ -358,7 +380,77 @@ object PolicyRules {
                 return null
             }
         }
-        return KioskRule(packages, exitPin)
+        val layout = if (obj.containsKey("layout")) parseKioskLayout(obj["layout"], unsupported) else null
+        return KioskRule(packages, exitPin, layout)
+    }
+
+    private fun parseKioskLayout(value: Any?, unsupported: MutableList<UnsupportedRule>): KioskLayout? {
+        val report = { reason: String ->
+            unsupported.add(UnsupportedRule("kiosk.layout", reason))
+            null
+        }
+        val obj = value as? Map<*, *> ?: return report("not an object")
+        val allowedKeys = setOf("mode", "columns", "tile", "wallpaper", "header_title", "show_logo", "strip")
+        for (k in obj.keys) {
+            if (k !is String || k !in allowedKeys) return report("unknown field $k")
+        }
+        val mode = when (val raw = obj["mode"]) {
+            null -> "multi"
+            is String -> if (raw == "multi" || raw == "single") raw else return report("mode must be multi or single")
+            else -> return report("mode must be multi or single")
+        }
+        val columns = when (val raw = obj["columns"]) {
+            null -> null
+            is Long -> raw.toInt().also { if (it !in 2..4) return report("columns must be 2..4") }
+            is Int -> raw.also { if (it !in 2..4) return report("columns must be 2..4") }
+            else -> return report("columns must be 2..4")
+        }
+        val tile = when (val raw = obj["tile"]) {
+            null -> null
+            is String -> if (raw == "m" || raw == "l") raw else return report("tile must be m or l")
+            else -> return report("tile must be m or l")
+        }
+        val wallpaper = when (val raw = obj["wallpaper"]) {
+            null -> "paper"
+            is String -> if (raw in setOf("paper", "graphite", "blueprint")) raw else return report("wallpaper unsupported")
+            else -> return report("wallpaper unsupported")
+        }
+        val headerTitle = when (val raw = obj["header_title"]) {
+            null -> null
+            is String -> if (raw.length <= 28) raw else return report("header_title exceeds 28 chars")
+            else -> return report("header_title must be a string")
+        }
+        val showLogo = when (val raw = obj["show_logo"]) {
+            null -> true
+            is Boolean -> raw
+            else -> return report("show_logo must be boolean")
+        }
+        val strip = if (obj.containsKey("strip")) {
+            val s = obj["strip"] as? Map<*, *> ?: return report("strip must be an object")
+            val stripKeys = setOf("operator", "battery", "wifi", "clock", "end_shift")
+            for ((sk, sv) in s) {
+                if (sk !is String || sk !in stripKeys) return report("unknown strip field $sk")
+                if (sv !is Boolean) return report("strip $sk must be boolean")
+            }
+            KioskStripConfig(
+                operator = (s["operator"] as? Boolean) ?: true,
+                battery = (s["battery"] as? Boolean) ?: true,
+                wifi = (s["wifi"] as? Boolean) ?: true,
+                clock = (s["clock"] as? Boolean) ?: true,
+                endShift = (s["end_shift"] as? Boolean) ?: true,
+            )
+        } else {
+            KioskStripConfig()
+        }
+        return KioskLayout(
+            mode = mode,
+            columns = columns,
+            tile = tile,
+            wallpaper = wallpaper,
+            headerTitle = headerTitle,
+            showLogo = showLogo,
+            strip = strip,
+        )
     }
 
     private fun parsePassword(value: Any?, key: String, unsupported: MutableList<UnsupportedRule>): PolicyRule? {
