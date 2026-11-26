@@ -85,8 +85,9 @@ async function deriveExitPinVerifier(pin: string): Promise<{ salt: string; hash:
 }
 
 function currentRules(d: ApiPolicyDetail): Record<string, unknown> {
-  const draft = d.versions.find((v) => v.state === 'draft')
-  const published = d.versions.filter((v) => v.state !== 'draft').sort((a, b) => b.version_number - a.version_number)[0]
+  const versions = Array.isArray(d?.versions) ? d.versions : []
+  const draft = versions.find((v) => v.state === 'draft')
+  const published = versions.filter((v) => v.state !== 'draft').sort((a, b) => b.version_number - a.version_number)[0]
   return (draft ?? published)?.rules ?? {}
 }
 

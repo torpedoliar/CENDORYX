@@ -48,6 +48,12 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
           { group_id: groupB, group_name: 'QC Tablet', device_count: 4, policy_id: policyB, revision: state.revision, published_version: state.publishedVersion, has_draft: state.hasDraft, allowlist: kb.allowlist, layout: kb.layout, updated_at: '2026-11-26T00:00:00Z' },
         ] } });
       }
+      if (path === '/v1/policies/00000000-0000-0000-0000-000000000041' && method === 'GET') {
+        return route.fulfill({ json: {
+          id: '00000000-0000-0000-0000-000000000041', group_id: groupA, name: 'Default Policy', revision: 1, published_version: 1, has_draft: false, created_at: '2026-11-26T00:00:00Z',
+          versions: [{ id: 'v1a', version_number: 1, state: 'published', rules: { kiosk: { allowlist: ['id.cendoryx.agent', 'com.android.chrome'] } }, created_at: '2026-11-26T00:00:00Z' }],
+        } });
+      }
       if (path === '/v1/policies/' + policyB && method === 'GET') {
         return route.fulfill({ json: {
           id: policyB, group_id: groupB, name: 'QC Policy', revision: state.revision, published_version: state.publishedVersion, has_draft: state.hasDraft, created_at: '2026-11-26T00:00:00Z',
