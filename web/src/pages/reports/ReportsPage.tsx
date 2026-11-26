@@ -9,6 +9,7 @@ import { NOW, devices, siteById, sites } from '../../mock/data'
 import { fetchDevices, fetchPilotReport, fetchUsageReport, resolveApiBase, type ApiDevice, type ApiPilotReport, type ApiUsageDay } from '../../lib/api'
 import { CUSTODY_READ_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
+import { PilotResetsPanel } from './PilotResetsPanel'
 import { fmtDate, fmtDateTime, fmtNum, fmtTime } from '../../lib/format'
 import {
   COMPLIANCE_TARGET, RANGES, reportFor, scheduledReports,
@@ -632,31 +633,31 @@ function LivePilotPanel() {
   const canRead = mode === 'api' && admin != null
   const [from, setFrom] = useState(() => isoDayOf(Date.now() - 6 * 86_400_000))
   const [to, setTo] = useState(() => isoDayOf(Date.now()))
-  const [data, setData] = useState<ApiPilotReport | null>(null)
-  const [failure, setFailure] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [restoreVerified, setRestoreVerified] = useState(false)
+  const [reload, setReload] = useState(0)
+  const period = JSON.stringify([admin?.tenant_id, admin?.id, from, to])
+  const key = JSON.stringify([period, reload])
+  const [report, setReport] = useState<{ key: string; data: ApiPilotReport | null } | null>(null)
+  const [verifiedPeriod, setVerifiedPeriod] = useState<string | null>(null)
+  const restoreVerified = verifiedPeriod === period
+  const setRestoreVerified = (checked: boolean) => setVerifiedPeriod(checked ? period : null)
+  const current = report?.key === key ? report : null
+  const data = current?.data ?? null
+  const failure = current != null && data == null
+  const busy = current == null
+  const load = () => setReload((n) => n + 1)
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    if (!base) return
-    setBusy(true)
-    setFailure(false)
-    try {
-      const r = await fetchPilotReport(base, { from, to, signal, credentials: 'include' })
-      if (!signal?.aborted) setData(r)
-    } catch {
-      if (!signal?.aborted) setFailure(true)
-    } finally {
-      if (!signal?.aborted) setBusy(false)
-    }
-  }, [base, from, to])
-
+  useEffect(() => setVerifiedPeriod(null), [period])
   useEffect(() => {
     if (!base || !canRead) return
     const c = new AbortController()
-    void load(c.signal)
+    void fetchPilotReport(base, { from, to, signal: c.signal, credentials: 'include' })
+      .then((result) => {
+        if (!c.signal.aborted) setReport({ key, data: result.from === from && result.to === to ? result : null })
+      }, () => {
+        if (!c.signal.aborted) setReport({ key, data: null })
+      })
     return () => c.abort()
-  }, [load, base, canRead])
+  }, [base, canRead, from, to, key])
 
   if (!base || !canRead) return null
 
@@ -670,7 +671,7 @@ function LivePilotPanel() {
   const checkinSt: GateStatus = data == null || data.checkin_samples === 0 || data.checkin_p95_seconds == null
     ? 'pending'
     : data.checkin_p95_seconds < 3 ? 'pass' : 'warn'
-  const resetSt: GateStatus = data == null ? 'pending' : data.manual_resets === 0 ? 'pass' : 'warn'
+  const resetSt: GateStatus = data?.manual_reset_status ?? 'pending'
   const remoteSt: GateStatus = data == null || data.remote_total === 0 || data.remote_success_pct == null
     ? 'pending'
     : data.remote_success_pct >= 90 ? 'pass' : 'warn'
@@ -708,7 +709,7 @@ function LivePilotPanel() {
       title: t('reports.pilot.metrics.resetTitle'),
       value: data == null ? empty : fmtNum(data.manual_resets),
       target: t('reports.pilot.metrics.resetTarget'),
-      hint: t('reports.pilot.metrics.resetHint'),
+      hint: t('reports.pilot.metrics.resetHint', { n: data?.unclassified_resets ?? empty }),
       status: resetSt,
     },
     {
@@ -726,26 +727,26 @@ function LivePilotPanel() {
     const head = [
       'from', 'to', 'time_zone', 'active_devices', 'online_devices', 'online_pct',
       'command_samples', 'command_p95_seconds', 'checkin_samples', 'checkin_avg_seconds',
-      'checkin_p95_seconds', 'manual_resets', 'remote_total', 'remote_connected',
+      'checkin_p95_seconds', 'manual_resets', 'manual_reset_status', 'unclassified_resets', 'remote_total', 'remote_connected',
       'remote_success_pct', 'last_backup_status', 'last_backup_at', 'restore_drill_confirmed',
     ]
     const row = [
       data.from, data.to, data.time_zone ?? 'UTC', data.active_devices, data.online_devices,
       data.online_pct ?? '', data.command_samples, data.command_p95_seconds ?? '',
       data.checkin_samples, data.checkin_avg_seconds ?? '', data.checkin_p95_seconds ?? '',
-      data.manual_resets, data.remote_total, data.remote_connected, data.remote_success_pct ?? '',
+      data.manual_resets, resetSt, data.unclassified_resets ?? '', data.remote_total, data.remote_connected, data.remote_success_pct ?? '',
       data.last_backup_status ?? '', data.last_backup_at ?? '', restoreVerified,
     ].map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(',')
     const blob = new Blob([head.join(',') + '\n' + row + '\n'], { type: 'text/csv;charset=utf-8' })
     const a = document.createElement('a')
     a.href = URL.createObjectURL(blob)
-    a.download = 'pilot-report-' + from + '_' + to + '.csv'
+    a.download = 'pilot-report-' + data.from + '_' + data.to + '.csv'
     a.click()
     URL.revokeObjectURL(a.href)
     toast({ tone: 'ok', title: t('reports.pilot.exported') })
   }
 
-  const allGatesGreen = onlineSt === 'pass' && cmdSt === 'pass' && checkinSt === 'pass' && resetSt === 'pass' && remoteSt !== 'warn' && restoreVerified
+  const allGatesGreen = onlineSt === 'pass' && cmdSt === 'pass' && checkinSt === 'pass' && resetSt === 'pass' && remoteSt === 'pass' && restoreVerified
 
   return (
     <div className="px-6 pt-5" data-testid="pilot-report-panel">
@@ -755,13 +756,13 @@ function LivePilotPanel() {
           <Badge tone="ok">{t('shell.live')}</Badge>
           <label className="ml-2 flex items-center gap-1.5 text-[12px] text-ink-3">
             {t('reports.usage.from')}
-            <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
+            <input type="date" value={from} max={to} onChange={(e) => { setFrom(e.target.value); load() }} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
           </label>
           <label className="flex items-center gap-1.5 text-[12px] text-ink-3">
             {t('reports.usage.to')}
-            <input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
+            <input type="date" value={to} min={from} onChange={(e) => { setTo(e.target.value); load() }} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
           </label>
-          <Button size="sm" onClick={() => void load()} disabled={busy}>{t('live.reload')}</Button>
+          <Button size="sm" onClick={load} disabled={busy}>{t('live.reload')}</Button>
           <Button size="sm" className="ml-auto" onClick={exportCsv} disabled={!data}><Download className="size-4" />{t('reports.pilot.exportCsv')}</Button>
         </div>
 
@@ -792,7 +793,7 @@ function LivePilotPanel() {
               <div>
                 <div className="mb-2 flex items-center gap-2">
                   <h3 className="text-[13px] font-semibold">{t('reports.pilot.gate.title')}</h3>
-                  <Badge tone={allGatesGreen ? 'ok' : 'neutral'}>{allGatesGreen ? t('reports.pilot.pass') : t('reports.pilot.pending')}</Badge>
+                  <span data-testid="pilot-gate-status"><Badge tone={allGatesGreen ? 'ok' : 'neutral'}>{allGatesGreen ? t('reports.pilot.pass') : t('reports.pilot.pending')}</Badge></span>
                 </div>
                 <ul className="space-y-1.5 text-[12px] text-ink-2">
                   {cards.map((c) => (
@@ -829,6 +830,9 @@ function LivePilotPanel() {
                 </ol>
               </div>
             </div>
+            {(admin?.role === 'owner' || admin?.role === 'admin') && data.manual_reset_status && (
+              <PilotResetsPanel key={period} base={base} from={from} to={to} reload={load} />
+            )}
           </>
         )}
       </Card>

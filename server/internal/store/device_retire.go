@@ -80,13 +80,10 @@ func (p *PG) RetireDevice(ctx context.Context, tenantID, deviceID string, actor 
 			return fmt.Errorf("close shift session: %w", err)
 		}
 		out.ShiftsClosed = tag.RowsAffected()
-		tag, err = tx.Exec(ctx, `UPDATE command SET status = 'cancelled', cancelled_at = GREATEST($2::timestamptz, created_at),
-			       payload = CASE WHEN command_type = 'reset_password' THEN '{}'::jsonb ELSE payload END
-			 WHERE device_id = $1 AND status = 'queued'`, dn, now)
+		out.CommandsCancelled, err = endEnrollmentCommands(ctx, tx, dn, now)
 		if err != nil {
-			return fmt.Errorf("cancel queued commands: %w", err)
+			return fmt.Errorf("cancel pending commands: %w", err)
 		}
-		out.CommandsCancelled = tag.RowsAffected()
 		tag, err = tx.Exec(ctx, `UPDATE alert SET status = 'resolved', resolved_at = $2,
 			       acknowledged_at = COALESCE(acknowledged_at, $2)
 			 WHERE device_id = $1 AND status IN ('open', 'acknowledged')`, dn, now)

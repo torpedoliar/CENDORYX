@@ -90,6 +90,13 @@ func TestRetireDeviceAndReactivate(t *testing.T) {
 	if _, err := pApp.AuthenticateDevice(ctx, first.Credential, now.Add(time.Minute)); err != nil {
 		t.Fatalf("the refused replay must leave the live credential working: %v", err)
 	}
+	old, _, err := pApp.DispatchCommand(ctx, tenant, dev, CommandMessage, CommandInput{Text: "Test notice"}, run+"-sent", actor, now)
+	if err != nil {
+		t.Fatalf("dispatch: %v", err)
+	}
+	if claims, err := pApp.ClaimCommands(ctx, tenant, dev, 10, now); err != nil || len(claims) != 1 || claims[0].ID != old.ID {
+		t.Fatalf("initial claim = %v, %v", claims, err)
+	}
 	if _, _, err := pApp.DispatchCommand(ctx, tenant, dev, CommandLock, CommandInput{}, run+"-lock", actor, now); err != nil {
 		t.Fatalf("dispatch: %v", err)
 	}
@@ -107,8 +114,8 @@ func TestRetireDeviceAndReactivate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("retire: %v", err)
 	}
-	if out.CredentialsRevoked != 1 || out.CommandsCancelled != 1 || out.AlertsResolved != 1 || out.ShiftsClosed != 0 {
-		t.Fatalf("retire report = %+v, want 1 credential, 1 command, 1 alert, 0 shifts", out)
+	if out.CredentialsRevoked != 1 || out.CommandsCancelled != 2 || out.AlertsResolved != 1 || out.ShiftsClosed != 0 {
+		t.Fatalf("retire report = %+v, want 1 credential, 2 commands, 1 alert, 0 shifts", out)
 	}
 	if _, err := pApp.AuthenticateDevice(ctx, first.Credential, now.Add(2*time.Minute)); !errors.Is(err, ErrDeviceUnauthenticated) {
 		t.Fatalf("authenticate after retire = %v, want ErrDeviceUnauthenticated", err)
@@ -151,6 +158,20 @@ func TestRetireDeviceAndReactivate(t *testing.T) {
 	}
 	if back.DeviceID != dev {
 		t.Fatalf("reactivation created device %s, want the same row %s", back.DeviceID, dev)
+	}
+	afterLease := now.Add(ClaimLease + time.Minute)
+	if claims, err := pApp.ClaimCommands(ctx, tenant, dev, 10, afterLease); err != nil || len(claims) != 0 {
+		t.Fatalf("old commands after reactivation = %v, %v", claims, err)
+	}
+	if _, err := pApp.AcknowledgeCommand(ctx, tenant, dev, old.ID, "succeeded", "", afterLease); !errors.Is(err, ErrCommandNotFound) {
+		t.Fatalf("late acknowledgement = %v, want ErrCommandNotFound", err)
+	}
+	fresh, _, err := pApp.DispatchCommand(ctx, tenant, dev, CommandMessage, CommandInput{Text: "New enrollment"}, run+"-fresh", actor, afterLease)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claims, err := pApp.ClaimCommands(ctx, tenant, dev, 10, afterLease); err != nil || len(claims) != 1 || claims[0].ID != fresh.ID {
+		t.Fatalf("fresh claims = %v, %v", claims, err)
 	}
 	if _, err := pApp.AuthenticateDevice(ctx, back.Credential, now.Add(3*time.Minute)); err != nil {
 		t.Fatalf("authenticate after reactivation: %v", err)

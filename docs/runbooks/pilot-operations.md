@@ -164,9 +164,11 @@ Buka dashboard menu **Laporan (`/reports`)** untuk memantau panel **Laporan Pilo
 | **Persentase Online** | **> 99%** perangkat aktif | `device.last_seen_at` (jendela 5 menit) |
 | **Latensi Perintah p95** | **< 10 detik** | `PERCENTILE_CONT(0.95)` `finished_at - created_at` (`command`) |
 | **Durasi Check In** | **< 3 detik** | `created_at - started_at` (`shift_session`) |
-| **Reset Manual (Bug Agent)** | **0 kejadian** | Audit `device.retire` & `device.reenroll` |
+| **Reset Manual (Bug Agent)** | **0 insiden pada periode yang sudah ditinjau** | Insiden reset terklasifikasi di `/reports` |
 | **Keberhasilan Sesi Remote** | **Stabil / ≥ 90%** | `remote_session.connected_at IS NOT NULL` |
 | **Latihan Restore Backup** | **Lulus uji restore** | Riwayat `backup_run` terbaru + verifikasi manual staging |
+
+Catat **satu ID insiden per pemulihan**, walaupun tindakan `retire` dan `reenroll` sama-sama dilakukan. Masukkan ID perangkat, waktu kejadian, penyebab, dan referensi tiket jika ada. Setelah memastikan seluruh kejadian dalam periode sudah dicatat dan diklasifikasi, konfirmasikan review periode. Periode belum ditinjau atau masih punya insiden tanpa klasifikasi tetap `pending`; perubahan insiden membatalkan review periode yang terdampak.
 
 ### Tahapan Peluncuran Bertahap
 1. **Fase 0 — Lab (1 minggu):** minimal 1 unit per merek (Zebra, Samsung, Xiaomi/Honeywell), seluruh tes matriks kompatibilitas lulus.

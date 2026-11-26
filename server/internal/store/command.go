@@ -24,11 +24,11 @@ import (
 
 // Command types accepted by the MVP.
 const (
-	CommandLock         = "lock"
-	CommandReboot       = "reboot"
-	CommandMessage      = "message"
-	CommandWipe         = "wipe"
-	CommandInstallApp   = "install_app"
+	CommandLock          = "lock"
+	CommandReboot        = "reboot"
+	CommandMessage       = "message"
+	CommandWipe          = "wipe"
+	CommandInstallApp    = "install_app"
 	CommandUninstallApp  = "uninstall_app"
 	CommandClearAppData  = "clear_app_data"
 	CommandPushFile      = "push_file"
@@ -350,9 +350,17 @@ func samePayload(a, b map[string]any) bool {
 	return err1 == nil && err2 == nil && string(ra) == string(rb)
 }
 
-// DispatchCommand validates, checks the device under RLS, enforces the wipe confirmation and
-// queues the command with its audit row in one transaction. Replaying the same idempotency
-// key for the same device and request returns the first command and writes nothing.
+// endEnrollmentCommands closes pending work while the caller holds the device row lock.
+func endEnrollmentCommands(ctx context.Context, tx pgx.Tx, deviceID string, now time.Time) (int64, error) {
+	tag, err := tx.Exec(ctx, `UPDATE command SET status = 'cancelled',
+		cancelled_at = GREATEST($2::timestamptz, created_at, sent_at, acknowledged_at),
+		payload = CASE WHEN command_type = 'reset_password' THEN '{}'::jsonb ELSE payload END
+		WHERE device_id = $1 AND status IN ('queued', 'sent', 'acknowledged')`, deviceID, now)
+	return tag.RowsAffected(), err
+}
+
+// DispatchCommand queues a command and its audit record in one transaction.
+// Replaying the same idempotency key and request returns the first command unchanged.
 func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandType string, in CommandInput, idempotencyKey string, actor AuditActor, now time.Time) (Command, bool, error) {
 	if !ids.IsUUID(tenantID) {
 		return Command{}, false, ErrInvalidTenant
@@ -386,7 +394,7 @@ func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandTyp
 	// RLS hides another tenant's device, so foreign and unknown read the same: not found.
 	var serial *string
 	var retiredAt *time.Time
-	if err := tx.QueryRow(ctx, "SELECT serial_number, retired_at FROM device WHERE id = $1", dn).Scan(&serial, &retiredAt); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT serial_number, retired_at FROM device WHERE id = $1 FOR UPDATE", dn).Scan(&serial, &retiredAt); err != nil {
 		if errors.Is(err, pgxErrNoRows) {
 			return Command{}, false, ErrDeviceNotFound
 		}

@@ -97,7 +97,7 @@ func TestPilotReportMetricsAndTenantIsolation(t *testing.T) {
 		testUUID(t), testUUID(t), now.Add(-30*time.Minute), now.Add(-30*time.Minute).Add(2*time.Second)); err != nil {
 		t.Fatalf("shift_session: %v", err)
 	}
-	// Audit events: 1 retire + 1 reenroll = 2 manual resets; 1 policy.publish ignored.
+	// Routine audit events do not establish a reset incident or review coverage.
 	if _, err := pMig.pool.Exec(ctx, `INSERT INTO audit_event (id, tenant_id, device_id, actor_type, actor_identifier, action, occurred_at) VALUES
 		($1, $2, $3, 'admin', 'owner@example.com', 'device.retire', $4),
 		($5, $2, $3, 'admin', 'owner@example.com', 'device.reenroll', $4),
@@ -152,9 +152,68 @@ func TestPilotReportMetricsAndTenantIsolation(t *testing.T) {
 	if m.CheckinP95Seconds == nil || math.Abs(*m.CheckinP95Seconds-1.95) > 0.05 {
 		t.Fatalf("checkin p95 mismatch: %+v", m)
 	}
-	if m.ManualResets != 2 {
-		t.Fatalf("manual_resets = %d, want 2", m.ManualResets)
+	if m.ManualResets != 0 || m.ManualResetStatus != "pending" {
+		t.Fatalf("routine audit activity must not count as reset incidents or review: %+v", m)
 	}
+	actor := AuditActor{Kind: "admin", Identifier: "pilot-review@example.invalid"}
+	incident := PilotResetIncident{ID: testUUID(t), DeviceID: devOnline, OccurredAt: now.Add(-time.Minute), Classification: "agent_bug"}
+	defer func() {
+		_, _ = pMig.pool.Exec(ctx, "DELETE FROM pilot_reset_review WHERE tenant_id = $1", tenantID)
+		_, _ = pMig.pool.Exec(ctx, "DELETE FROM pilot_reset_incident WHERE tenant_id = $1", tenantID)
+	}()
+	verifyReset := func(start time.Time, count, unknown int64, status string) {
+		t.Helper()
+		report, err := pApp.PilotReport(ctx, tenantID, start, start, now)
+		if err != nil || report.ManualResets != count || report.UnclassifiedResets != unknown || report.ManualResetStatus != status {
+			t.Fatalf("reset report for %s = %+v, %v; want %d/%d/%s", start.Format(time.DateOnly), report, err, count, unknown, status)
+		}
+	}
+	save := func() {
+		t.Helper()
+		if _, err := pApp.SavePilotReset(ctx, tenantID, incident, actor, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	review := func(date time.Time) {
+		t.Helper()
+		if err := pApp.ReviewPilotResets(ctx, tenantID, date, date, actor, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := pApp.SavePilotReset(ctx, otherTenant, incident, actor, now); err != ErrDeviceNotFound {
+		t.Fatalf("saving incident for another tenant's device = %v, want ErrDeviceNotFound", err)
+	}
+	save()
+	save()
+	verifyReset(day, 1, 0, "warn")
+	if items, err := pApp.ListPilotResets(ctx, tenantID, day, day); err != nil || len(items) != 1 || items[0].ID != incident.ID {
+		t.Fatalf("incident list = %+v, %v", items, err)
+	}
+	if items, err := pApp.ListPilotResets(ctx, otherTenant, day, day); err != nil || len(items) != 0 {
+		t.Fatalf("other tenant incident list = %+v, %v", items, err)
+	}
+	incident.Classification = "unclassified"
+	save()
+	review(day)
+	verifyReset(day, 0, 1, "pending")
+	incident.Classification = "not_agent_bug"
+	save()
+	verifyReset(day, 0, 0, "pending")
+	review(day)
+	save() // An identical retry does not invalidate review coverage.
+	verifyReset(day, 0, 0, "pass")
+	previousDay := day.AddDate(0, 0, -1)
+	review(previousDay)
+	incident.OccurredAt = day.Add(-8 * time.Hour) // 23:00 on the previous day in Jakarta.
+	save()
+	verifyReset(day, 0, 0, "pending")
+	verifyReset(previousDay, 0, 0, "pending")
+	review(day)
+	verifyReset(day, 0, 0, "pass")
+	if _, err := pMig.pool.Exec(ctx, "UPDATE site SET time_zone = 'UTC' WHERE id = $1", siteID); err != nil {
+		t.Fatal(err)
+	}
+	verifyReset(day, 0, 0, "pending")
 	if m.RemoteTotal != 3 || m.RemoteConnected != 2 || m.RemoteSuccessPct == nil || math.Abs(*m.RemoteSuccessPct-66.666) > 0.2 {
 		t.Fatalf("remote metrics mismatch: %+v", m)
 	}

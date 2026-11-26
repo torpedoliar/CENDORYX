@@ -164,6 +164,9 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 		if used {
 			return EnrolledDevice{}, ErrDeviceCredentialInUse
 		}
+		if _, err := endEnrollmentCommands(ctx, tx, existingID, now); err != nil {
+			return EnrolledDevice{}, fmt.Errorf("cancel pending commands: %w", err)
+		}
 		raw, sum, err := newDeviceCredential()
 		if err != nil {
 			return EnrolledDevice{}, err
@@ -323,6 +326,9 @@ func (p *PG) reactivateDevice(ctx context.Context, tx pgx.Tx, tok EnrollmentToke
 	}
 	if currentSite != siteID {
 		return EnrolledDevice{}, ErrDeviceSiteMismatch
+	}
+	if _, err := endEnrollmentCommands(ctx, tx, deviceID, now); err != nil {
+		return EnrolledDevice{}, fmt.Errorf("cancel pending commands: %w", err)
 	}
 	// The handset forgot everything when it was reset, so the watermark and the last policy
 	// report describe a previous life: start them again.

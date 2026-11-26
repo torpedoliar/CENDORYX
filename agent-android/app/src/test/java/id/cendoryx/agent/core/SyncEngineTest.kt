@@ -119,6 +119,36 @@ class SyncEngineTest {
         assertEquals("succeeded", api.acks.last().second.result)
     }
 
+    @Test fun retryableAckThenRestartReplaysResultWithoutExecution() {
+        val api = FakeApi()
+        val command = AgentCommand("retry-message", "message", mapOf("text" to "Test notice"), null)
+        api.claimResponses.add(AgentResponse.Success(listOf(command)))
+        api.ackResponses.add(AgentResponse.Retryable(503, "offline"))
+        val executor = FakeExecutor().apply { result = ExecutionResult.Failed("test failure") }
+        val ledger = AckLedger()
+        assertEquals(SyncOutcome.RETRY_LATER, engine(api, executor, ledger = ledger, maxAttempts = 1).sync(heartbeatFacts).outcome)
+        api.claimResponses.add(AgentResponse.Success(listOf(command)))
+        engine(api, executor, ledger = AckLedger(initial = ledger.snapshot())).sync(heartbeatFacts)
+        assertEquals(1, executor.actions.size)
+        assertEquals(AckOutcome.failed("test failure"), api.acks.last().second)
+    }
+
+    @Test fun ledgerWriteFailureDoesNotAckOrRepeatInSameEngine() {
+        val api = FakeApi()
+        val command = AgentCommand("write-failure", "message", mapOf("text" to "Test notice"), null)
+        val executor = FakeExecutor()
+        var writable = false
+        val engine = SyncEngine(api, executor, AckLedger(), session(), retrier(), onLedgerChanged = { writable })
+        api.claimResponses.add(AgentResponse.Success(listOf(command)))
+        assertEquals(SyncOutcome.RETRY_LATER, engine.sync(heartbeatFacts).outcome)
+        assertTrue(api.acks.isEmpty())
+        writable = true
+        api.claimResponses.add(AgentResponse.Success(listOf(command)))
+        assertEquals(SyncOutcome.SYNCED, engine.sync(heartbeatFacts).outcome)
+        assertEquals(1, executor.actions.size)
+        assertEquals(AckOutcome.Succeeded, api.acks.single().second)
+    }
+
     @Test fun executorFailureIsAckedWithItsReason() {
         val api = FakeApi()
         api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("c-1", "lock", emptyMap(), null))))
@@ -499,7 +529,7 @@ class SyncEngineTest {
         val executor = FakeExecutor()
         val engine = SyncEngine(
             api, executor, ledger, session(), retrier(), now = { 10_000L },
-            onLedgerChanged = { ledgerSaved++ },
+            onLedgerChanged = { ledgerSaved++; true },
         )
         val report = engine.sync(heartbeatFacts)
 
@@ -524,7 +554,7 @@ class SyncEngineTest {
         api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("r-1", "reboot", emptyMap(), null))))
         val ledger = AckLedger()
         val executor = FakeExecutor().apply { result = ExecutionResult.Failed("reboot rejected by the device") }
-        SyncEngine(api, executor, ledger, session(), retrier(), now = { 10_000L }, onLedgerChanged = {}).sync(heartbeatFacts)
+        SyncEngine(api, executor, ledger, session(), retrier(), now = { 10_000L }, onLedgerChanged = { true }).sync(heartbeatFacts)
 
         assertEquals("failed", ledger.outcomeOf("r-1"))
         assertEquals("failed", api.acks.single().second.result)
@@ -543,7 +573,7 @@ class SyncEngineTest {
         )
         val ledger = AckLedger()
         val executor = FakeExecutor()
-        val report = SyncEngine(api, executor, ledger, session(), retrier(), now = { 10_000L }, onLedgerChanged = {}).sync(heartbeatFacts)
+        val report = SyncEngine(api, executor, ledger, session(), retrier(), now = { 10_000L }, onLedgerChanged = { true }).sync(heartbeatFacts)
 
         assertEquals(3, report.executed)
         assertEquals(

@@ -920,11 +920,43 @@ export type ApiPilotReport = {
   checkin_avg_seconds: number | null
   checkin_p95_seconds: number | null
   manual_resets: number
+  manual_reset_status?: 'pending' | 'warn' | 'pass'
+  unclassified_resets?: number
   remote_total: number
   remote_connected: number
   remote_success_pct: number | null
   last_backup_at?: string
   last_backup_status?: string
+}
+
+export type PilotReset = {
+  id: string
+  device_id: string
+  occurred_at: string
+  classification: 'agent_bug' | 'not_agent_bug' | 'unclassified'
+  ticket_ref: string
+}
+
+const pilotResetPath = '/v1/reports/pilot/resets'
+
+export async function fetchPilotResets(base: string, from: string, to: string, signal: AbortSignal): Promise<PilotReset[]> {
+  const res = await fetchWithDeadline(base + pilotResetPath + '?' + new URLSearchParams({ from, to }), signal, 'include')
+  if (!res.ok) throw await readApiError(res)
+  return res.json() as Promise<PilotReset[]>
+}
+
+export async function savePilotReset(base: string, { id, ...item }: PilotReset): Promise<void> {
+  const res = await fetchWithDeadlineInit(base + pilotResetPath + '/' + encodeURIComponent(id), {
+    method: 'PUT', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(item),
+  })
+  if (!res.ok) throw await readApiError(res)
+}
+
+export async function reviewPilotResets(base: string, from: string, to: string): Promise<void> {
+  const res = await fetchWithDeadlineInit(base + pilotResetPath + '/review?' + new URLSearchParams({ from, to }), {
+    method: 'PUT', credentials: 'include',
+  })
+  if (!res.ok) throw await readApiError(res)
 }
 
 export async function fetchPilotReport(

@@ -13,6 +13,7 @@ import (
 // registerPilotReportRoutes mounts GET /v1/reports/pilot for fleet phase-gate metrics
 // (pilot plan Task 26). Read-only and aggregate-only, so every CapDevicesRead role fits.
 func registerPilotReportRoutes(mux *http.ServeMux, opts Options) {
+	registerPilotResetRoutes(mux, opts)
 	if opts.Devices == nil || opts.Auth == nil {
 		return
 	}

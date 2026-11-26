@@ -2,6 +2,7 @@ package id.cendoryx.agent.store
 
 import android.content.Context
 import id.cendoryx.agent.core.AckLedger
+import id.cendoryx.agent.core.AckOutcome
 import id.cendoryx.agent.core.AgentCommand
 import id.cendoryx.agent.core.AgentCredential
 import id.cendoryx.agent.core.AgentPhase
@@ -458,19 +459,25 @@ class AgentStore(context: Context) {
 
     fun ackLedger(): AckLedger = AckLedger(capacity = ACK_CAPACITY, initial = parseLedger(prefs.getString(KEY_ACK_IDS, null)))
 
-    fun saveAckLedger(ledger: AckLedger) {
-        prefs.edit().putString(KEY_ACK_IDS, Json.encode(ledger.snapshot())).apply()
-    }
+    fun saveAckLedger(ledger: AckLedger): Boolean = prefs.edit().putString(
+        KEY_ACK_IDS, Json.encode(ledger.snapshot().mapValues { (_, ack) -> mapOf("result" to ack.result, "reason" to ack.reason) }),
+    ).commit()
 
-    /** `{"<command id>":"succeeded"}`; a legacy list of ids restores as succeeded-less ids. */
-    private fun parseLedger(raw: String?): Map<String, String> {
+    private fun parseLedger(raw: String?): Map<String, AckOutcome> {
         if (raw.isNullOrBlank()) return emptyMap()
         return try {
             when (val parsed = Json.parse(raw)) {
-                is Map<*, *> -> parsed.entries
-                    .filter { it.key is String && (it.value == "succeeded" || it.value == "failed") }
-                    .associate { (it.key as String) to (it.value as String) }
-                is List<*> -> parsed.mapNotNull { it as? String }.associateWith { "succeeded" }
+                is Map<*, *> -> parsed.entries.mapNotNull { (key, value) ->
+                    val id = key as? String ?: return@mapNotNull null
+                    val fields = value as? Map<*, *>
+                    val result = (value as? String) ?: (fields?.get("result") as? String)
+                    when (result) {
+                        AckOutcome.SUCCEEDED -> id to AckOutcome.Succeeded
+                        AckOutcome.FAILED -> id to AckOutcome(AckOutcome.FAILED, fields?.get("reason") as? String)
+                        else -> null
+                    }
+                }.toMap()
+                is List<*> -> parsed.mapNotNull { it as? String }.associateWith { AckOutcome.Succeeded }
                 else -> emptyMap()
             }
         } catch (e: JsonException) {

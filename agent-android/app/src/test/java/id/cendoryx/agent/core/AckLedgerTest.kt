@@ -21,7 +21,7 @@ class AckLedgerTest {
         ledger.record("c-1", "failed")
         assertEquals(1, ledger.size)
         assertEquals("failed", ledger.outcomeOf("c-1"))
-        assertEquals(mapOf("c-1" to "failed"), ledger.snapshot())
+        assertEquals(mapOf("c-1" to AckOutcome(AckOutcome.FAILED, null)), ledger.snapshot())
     }
 
     @Test fun evictsOldestIdOnceCapacityIsReached() {

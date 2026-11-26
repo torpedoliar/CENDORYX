@@ -170,6 +170,14 @@ func (p *PG) ClaimCommands(ctx context.Context, tenantID, deviceID string, limit
 	}
 	out := make([]AgentCommand, 0, limit)
 	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
+		var retiredAt *time.Time
+		err := tx.QueryRow(ctx, `SELECT retired_at FROM device WHERE id = $1 FOR UPDATE`, ids.Normalize(deviceID)).Scan(&retiredAt)
+		if errors.Is(err, pgx.ErrNoRows) || retiredAt != nil {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `WITH target AS (
 			   SELECT id FROM command
 			    WHERE device_id = $1 AND expires_at > $3

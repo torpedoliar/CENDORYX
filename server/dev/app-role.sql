@@ -62,6 +62,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON public.login_throttle TO cendoryx_app;
 -- Device commands (migrations/0006_device_command.sql, ADR 0028): dispatch inserts, cancel
 -- updates queued -> cancelled. No DELETE: a command, like its audit row, is history.
 GRANT SELECT, INSERT, UPDATE ON public.command TO cendoryx_app;
+GRANT SELECT, INSERT, UPDATE ON public.pilot_reset_incident TO cendoryx_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.pilot_reset_review TO cendoryx_app;
 -- Policies and enrollment tokens (migrations/0007_policy_publish_enrollment.sql, ADR 0029).
 -- Column-level UPDATE: the API may move a policy's revision, edit or publish a draft, and
 -- consume or revoke a token, nothing else. A published version is additionally frozen by a

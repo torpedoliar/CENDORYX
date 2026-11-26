@@ -1,0 +1,91 @@
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright-core');
+const dashboard = process.env.CENDORYX_PILOT_TEST_URL || 'http://127.0.0.1:18931';
+
+(async () => {
+  const browser = await chromium.launch({ channel: 'chrome' });
+  try {
+    const page = await browser.newPage();
+    await page.route('**/v1/**', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname === '/v1/auth/me') {
+        return route.fulfill({ json: { admin: { id: 'fixture-admin', tenant_id: 'fixture-tenant', role: 'owner', email: 'fixture@example.invalid', display_name: 'Fixture' } } });
+      }
+      if (url.pathname === '/v1/reports/pilot/resets/review') {
+        resetStatus = 'pass';
+        return route.fulfill({ status: 204 });
+      }
+      if (url.pathname === '/v1/reports/pilot/resets') return route.fulfill({ json: incidents });
+      if (url.pathname.startsWith('/v1/reports/pilot/resets/') && route.request().method() === 'PUT') {
+        const item = { id: url.pathname.split('/').at(-1), ...route.request().postDataJSON() };
+        incidents = [item];
+        resetStatus = 'pending';
+        return route.fulfill({ json: item });
+      }
+      if (url.pathname !== '/v1/reports/pilot') return route.fulfill({ status: 404 });
+      const from = url.searchParams.get('from');
+      const to = url.searchParams.get('to');
+      if (from === holdFrom) {
+        markHeld();
+        await released;
+      }
+      if (remote === -1) return route.fulfill({ status: 500 });
+      return route.fulfill({ json: {
+        from, to, active_devices: 10, online_devices: 10, online_pct: 100,
+        command_samples: 10, command_p95_seconds: 1, checkin_samples: 10,
+        checkin_avg_seconds: 1, checkin_p95_seconds: 1, manual_resets: 0,
+        manual_reset_status: resetStatus, remote_total: remote == null ? 0 : 1000,
+        remote_connected: remote == null ? 0 : Math.round(remote * 10), remote_success_pct: remote,
+      } });
+    });
+    let holdFrom;
+    let release;
+    let markHeld;
+    const held = new Promise((resolve) => { markHeld = resolve; });
+    const released = new Promise((resolve) => { release = resolve; });
+    let remote;
+    let resetStatus = 'pass';
+    let incidents = [];
+    for (const rate of [null, 89.9, 90]) {
+      remote = rate;
+      await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}&case=${rate}#/reports`);
+      const checklist = page.getByTestId('pilot-gate-checklist');
+      await checklist.locator('input[type=checkbox]').check();
+      assert.equal((await checklist.locator('h3').first().locator('..').innerText()).split('\n').at(-1), rate === 90 ? 'Pass' : 'Pending data', `remote rate: ${rate}`);
+    }
+    resetStatus = 'pending';
+    await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}&case=review#/reports`);
+    const checklist = page.getByTestId('pilot-gate-checklist');
+    await checklist.locator('input[type=checkbox]').check();
+    assert.equal(await page.getByTestId('pilot-gate-status').innerText(), 'Pending data');
+    const incidentPanel = page.getByTestId('pilot-reset-incidents');
+    await incidentPanel.locator('[name=device_id]').fill('00000000-0000-4000-8000-000000000001');
+    await incidentPanel.locator('[name=occurred_at]').fill('2026-11-25T12:00');
+    await incidentPanel.locator('[name=classification]').selectOption('not_agent_bug');
+    await incidentPanel.getByRole('button', { name: 'Save incident' }).click();
+    await incidentPanel.getByText('Not an agent bug', { exact: false }).first().waitFor();
+    assert.equal(incidents.length, 1);
+    await page.getByRole('button', { name: 'Confirm this period was reviewed' }).click();
+    await page.getByTestId('pilot-gate-status').getByText('Pass', { exact: true }).waitFor();
+    const panel = page.getByTestId('pilot-report-panel');
+    const currentFrom = await panel.locator('input[type=date]').first().inputValue();
+    const downloadNext = page.waitForEvent('download');
+    await panel.getByRole('button', { name: /export/i }).click();
+    assert.match((await downloadNext).suggestedFilename(), new RegExp(`^pilot-report-${currentFrom}_`));
+    holdFrom = '2026-11-23';
+    await panel.locator('input[type=date]').first().fill(holdFrom);
+    await held;
+    await panel.locator('input[type=date]').first().fill('2026-11-24');
+    await panel.getByTestId('pilot-online').waitFor();
+    release();
+    const currentDownload = page.waitForEvent('download');
+    await panel.getByRole('button', { name: /export/i }).click();
+    assert.match((await currentDownload).suggestedFilename(), /^pilot-report-2026-11-24_/);
+    remote = -1;
+    await panel.locator('input[type=date]').first().fill('2026-01-01');
+    await panel.getByRole('alert').waitFor();
+    assert.equal(await panel.getByRole('button', { name: /export/i }).isDisabled(), true);
+  } finally {
+    await browser.close();
+  }
+})().catch((error) => { console.error(error); process.exitCode = 1; });

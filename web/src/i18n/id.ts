@@ -372,6 +372,13 @@ export const id: Shape<typeof en> = {
       "warn": "Perhatian",
       "pending": "Belum ada sampel",
       "noData": "—",
+      "incidents": {
+        "title": "Insiden reset", "error": "Insiden reset tidak dapat dimuat atau disimpan.",
+        "id": "ID insiden", "device": "ID perangkat", "when": "Waktu kejadian (waktu lokal)",
+        "classification": "Penyebab", "ticket": "Referensi tiket (opsional)",
+        "unclassified": "Belum diklasifikasi", "agent_bug": "Bug agen", "not_agent_bug": "Bukan bug agen",
+        "save": "Simpan insiden", "edit": "Edit", "cancel": "Batal", "review": "Konfirmasi periode sudah ditinjau"
+      },
       "metrics": {
         "onlineTitle": "Persentase online",
         "onlineTarget": "Target > 99%",
@@ -384,7 +391,7 @@ export const id: Shape<typeof en> = {
         "checkinHint": "rata-rata {{avg}} · {{n}} shift",
         "resetTitle": "Reset manual",
         "resetTarget": "Target 0 karena bug agent",
-        "resetHint": "kejadian retire / re-enroll dalam rentang",
+        "resetHint": "Insiden bug agen dalam periode · {{n}} belum diklasifikasi",
         "remoteTitle": "Keberhasilan remote",
         "remoteTarget": "Sesi berhasil tersambung",
         "remoteHint": "{{ok}} / {{total}} sesi terhubung"

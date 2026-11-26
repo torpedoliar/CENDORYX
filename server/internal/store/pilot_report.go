@@ -12,21 +12,23 @@ import (
 
 // PilotMetrics holds phase-gate metrics computed for one tenant across a [from, to] window.
 type PilotMetrics struct {
-	TimeZone          string     `json:"time_zone,omitempty"`
-	ActiveDevices     int64      `json:"active_devices"`
-	OnlineDevices     int64      `json:"online_devices"`
-	OnlinePct         *float64   `json:"online_pct"`
-	CommandSamples    int64      `json:"command_samples"`
-	CommandP95Seconds *float64   `json:"command_p95_seconds"`
-	CheckinSamples    int64      `json:"checkin_samples"`
-	CheckinAvgSeconds *float64   `json:"checkin_avg_seconds"`
-	CheckinP95Seconds *float64   `json:"checkin_p95_seconds"`
-	ManualResets      int64      `json:"manual_resets"`
-	RemoteTotal       int64      `json:"remote_total"`
-	RemoteConnected   int64      `json:"remote_connected"`
-	RemoteSuccessPct  *float64   `json:"remote_success_pct"`
-	LastBackupAt      *time.Time `json:"last_backup_at,omitempty"`
-	LastBackupStatus  string     `json:"last_backup_status,omitempty"`
+	TimeZone           string     `json:"time_zone,omitempty"`
+	ActiveDevices      int64      `json:"active_devices"`
+	OnlineDevices      int64      `json:"online_devices"`
+	OnlinePct          *float64   `json:"online_pct"`
+	CommandSamples     int64      `json:"command_samples"`
+	CommandP95Seconds  *float64   `json:"command_p95_seconds"`
+	CheckinSamples     int64      `json:"checkin_samples"`
+	CheckinAvgSeconds  *float64   `json:"checkin_avg_seconds"`
+	CheckinP95Seconds  *float64   `json:"checkin_p95_seconds"`
+	ManualResets       int64      `json:"manual_resets"`
+	ManualResetStatus  string     `json:"manual_reset_status"`
+	UnclassifiedResets int64      `json:"unclassified_resets"`
+	RemoteTotal        int64      `json:"remote_total"`
+	RemoteConnected    int64      `json:"remote_connected"`
+	RemoteSuccessPct   *float64   `json:"remote_success_pct"`
+	LastBackupAt       *time.Time `json:"last_backup_at,omitempty"`
+	LastBackupStatus   string     `json:"last_backup_status,omitempty"`
 }
 
 // PilotReportReader computes live phase-gate metrics for the pilot dashboard.
@@ -83,13 +85,20 @@ func (p *PG) PilotReport(ctx context.Context, tenantID string, from, to, now tim
 			return err
 		}
 
+		var reviewed bool
 		if err := tx.QueryRow(ctx, `SELECT
-			count(*) FILTER (WHERE action IN ('device.retire', 'device.reenroll'))
-			FROM audit_event
-			WHERE occurred_at >= ($1::date)::timestamp AT TIME ZONE $3
-			  AND occurred_at < (($2::date) + 1)::timestamp AT TIME ZONE $3`,
-			fromDay, toDay, zone).Scan(&out.ManualResets); err != nil {
+			count(*) FILTER (WHERE classification = 'agent_bug'),
+			count(*) FILTER (WHERE classification = 'unclassified'),
+			EXISTS (SELECT 1 FROM pilot_reset_review WHERE from_day = $1::date AND to_day = $2::date AND time_zone = $3)
+			FROM pilot_reset_incident WHERE `+pilotResetWindow,
+			fromDay, toDay, zone).Scan(&out.ManualResets, &out.UnclassifiedResets, &reviewed); err != nil {
 			return err
+		}
+		out.ManualResetStatus = "pending"
+		if out.ManualResets > 0 {
+			out.ManualResetStatus = "warn"
+		} else if reviewed && out.UnclassifiedResets == 0 {
+			out.ManualResetStatus = "pass"
 		}
 
 		if err := tx.QueryRow(ctx, `SELECT

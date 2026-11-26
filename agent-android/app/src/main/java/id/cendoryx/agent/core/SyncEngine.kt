@@ -76,7 +76,7 @@ class SyncEngine(
     private val retainPolicy: (PublishedAgentPolicy) -> Boolean = { false },
     private val policyApplier: PolicyApplier? = null,
     private val persistApplyState: (PolicyApplyResult) -> Boolean = { true },
-    private val onLedgerChanged: () -> Unit = {},
+    private val onLedgerChanged: () -> Boolean = { true },
     // The heartbeat answer names the device's custody mode (ADR 0009); the caller persists
     // it so the operator screen can gate Check In on shared_login even before any shift.
     private val onHeartbeat: (AgentWire.HeartbeatReply) -> Unit = {},
@@ -185,8 +185,9 @@ class SyncEngine(
             if (ledger.contains(command.id)) {
                 // Already executed in an earlier pass whose ack may not have landed (a
                 // reboot, a crash). Re-ack with the recorded outcome; never execute again.
-                val prior = ledger.outcomeOf(command.id) ?: AckOutcome.FAILED
-                when (val ack = retrier.run({ api.ack(credential.secret, command.id, AckOutcome(prior, null)) }, ::isRetryable)) {
+                val prior = requireNotNull(ledger.ackOf(command.id))
+                if (!onLedgerChanged()) return ledgerWriteFailure(commands.size, executed, acked, skipped)
+                when (val ack = retrier.run({ api.ack(credential.secret, command.id, prior) }, ::isRetryable)) {
                     is AgentResponse.Unauthorized -> {
                         session.onUnauthorized("ack refused (HTTP " + ack.status + ")")
                         return SyncReport(
@@ -215,10 +216,12 @@ class SyncEngine(
 
             if (outcome != null && outcome.ack == null) continue
             val ackOutcome = outcome?.ack ?: AckOutcome.failed("command expired before execution")
+            if (outcome?.wipeAfterAck != true) {
+                ledger.record(command.id, ackOutcome)
+                if (!onLedgerChanged()) return ledgerWriteFailure(commands.size, executed, acked, skipped)
+            }
             when (val ack = retrier.run({ api.ack(credential.secret, command.id, ackOutcome) }, ::isRetryable)) {
                 is AgentResponse.Success -> {
-                    if (!ledger.contains(command.id)) ledger.record(command.id, ackOutcome.result)
-                    onLedgerChanged()
                     acked++
                     if (outcome?.wipeAfterAck == true) {
                         // The server now holds the result; erase the device. Nothing after
@@ -249,9 +252,6 @@ class SyncEngine(
                     detail = ack.reason,
                 )
                 is AgentResponse.Rejected -> {
-                    // The body will never be accepted; remembering the id stops a hot loop.
-                    if (!ledger.contains(command.id)) ledger.record(command.id, ackOutcome.result)
-                    onLedgerChanged()
                     detail = "ack rejected: " + ack.reason
                 }
             }
@@ -275,6 +275,11 @@ class SyncEngine(
         ExecutionResult.Failed("execution failed: " + e.javaClass.simpleName)
     }
 
+    private fun ledgerWriteFailure(claimed: Int, executed: Int, acked: Int, skipped: Int) = SyncReport(
+        SyncOutcome.RETRY_LATER, heartbeat = true, claimed = claimed, executed = executed,
+        acked = acked, skipped = skipped, detail = "could not persist command result",
+    )
+
     private class MappedOutcome(val ack: AckOutcome?, val executedSomething: Boolean, val wipeAfterAck: Boolean = false)
 
     private fun executeAndMap(
@@ -297,7 +302,9 @@ class SyncEngine(
                 // process dies mid-reboot, redelivery re-acks instead of rebooting again;
                 // if reboot() throws, the recorded outcome is corrected to failed.
                 ledger.record(command.id, AckOutcome.SUCCEEDED)
-                onLedgerChanged()
+                if (!onLedgerChanged()) {
+                    return MappedOutcome(AckOutcome.failed("reboot not attempted: could not persist command result"), executedSomething = false)
+                }
                 val result = safeExecute(action)
                 val ack = if (result is ExecutionResult.Failed) {
                     ledger.record(command.id, AckOutcome.FAILED)

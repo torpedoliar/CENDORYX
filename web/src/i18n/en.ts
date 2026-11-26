@@ -369,6 +369,13 @@ export const en = {
       "warn": "Attention",
       "pending": "Pending data",
       "noData": "—",
+      "incidents": {
+        "title": "Reset incidents", "error": "Could not load or save reset incidents.",
+        "id": "Incident ID", "device": "Device ID", "when": "Occurred at (local time)",
+        "classification": "Cause", "ticket": "Ticket reference (optional)",
+        "unclassified": "Unclassified", "agent_bug": "Agent bug", "not_agent_bug": "Not an agent bug",
+        "save": "Save incident", "edit": "Edit", "cancel": "Cancel", "review": "Confirm this period was reviewed"
+      },
       "metrics": {
         "onlineTitle": "Online rate",
         "onlineTarget": "Target > 99%",
@@ -381,7 +388,7 @@ export const en = {
         "checkinHint": "avg {{avg}} · {{n}} shifts",
         "resetTitle": "Manual resets",
         "resetTarget": "Target 0 agent-bug resets",
-        "resetHint": "retire / re-enroll events in range",
+        "resetHint": "Agent-bug incidents in range · {{n}} unclassified",
         "remoteTitle": "Remote success",
         "remoteTarget": "Stream established",
         "remoteHint": "{{ok}} / {{total}} sessions connected"
