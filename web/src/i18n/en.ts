@@ -358,6 +358,48 @@ export const en = {
       "empty": "No devices are enrolled yet.",
       "error": "Cannot load devices from the API."
     },
+    "pilot": {
+      "title": "Pilot report & phase gate",
+      "hint": "Live rollout gate metrics from {{from}} to {{to}} ({{zone}})",
+      "exportCsv": "Export pilot CSV",
+      "exported": "Pilot metrics exported",
+      "loading": "Loading pilot metrics…",
+      "error": "Cannot load pilot metrics from the API.",
+      "pass": "Pass",
+      "warn": "Attention",
+      "pending": "Pending data",
+      "noData": "—",
+      "metrics": {
+        "onlineTitle": "Online rate",
+        "onlineTarget": "Target > 99%",
+        "onlineHint": "{{online}} / {{total}} active reachable now",
+        "commandTitle": "Command p95",
+        "commandTarget": "Target < 10s",
+        "commandHint": "{{n}} completed commands",
+        "checkinTitle": "Check-in latency",
+        "checkinTarget": "Target < 3s",
+        "checkinHint": "avg {{avg}} · {{n}} shifts",
+        "resetTitle": "Manual resets",
+        "resetTarget": "Target 0 agent-bug resets",
+        "resetHint": "retire / re-enroll events in range",
+        "remoteTitle": "Remote success",
+        "remoteTarget": "Stream established",
+        "remoteHint": "{{ok}} / {{total}} sessions connected"
+      },
+      "gate": {
+        "title": "Phase gate checklist",
+        "restoreCheck": "Restore drill verified",
+        "restoreHint": "Latest backup: {{status}} ({{at}})",
+        "restoreMissing": "No backup run recorded yet",
+        "restoreConfirm": "Confirm test restore verified on staging/lab",
+        "stages": {
+          "lab": "Phase 0 · Lab (1 device/brand · 1 wk)",
+          "site1Pilot": "Phase 1 · Site 1 (~50 devices · 2 wk)",
+          "site1Full": "Phase 2 · Site 1 full fleet",
+          "allSites": "Phase 3 · All 4 sites (≤ 4,000)"
+        }
+      }
+    },
     "title": "Reports",
     "subtitle": "Availability, compliance and shift trends across your fleet",
     "mockLabel": "SAMPLE DATA ONLY —",

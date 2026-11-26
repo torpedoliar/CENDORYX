@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
-  ArrowDownRight, ArrowUpRight, CalendarClock, Clock3, Download, Info, Mail, Minus, Pause, Play, Send,
+  AlertTriangle, ArrowDownRight, ArrowUpRight, CalendarClock, CheckCircle2, Clock3, Download, Info, Mail, Minus, Pause, Play, Send,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
 import { FilterSelect, PageHeader } from '../../components/ui2'
 import { NOW, devices, siteById, sites } from '../../mock/data'
-import { fetchDevices, fetchUsageReport, resolveApiBase, type ApiDevice, type ApiUsageDay } from '../../lib/api'
+import { fetchDevices, fetchPilotReport, fetchUsageReport, resolveApiBase, type ApiDevice, type ApiPilotReport, type ApiUsageDay } from '../../lib/api'
 import { CUSTODY_READ_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { fmtDate, fmtDateTime, fmtNum, fmtTime } from '../../lib/format'
@@ -56,6 +56,7 @@ export function ReportsPage() {
 
   return (
     <div className="pb-8">
+      <LivePilotPanel />
       <LiveUsagePanel />
       <LiveFleetPanel />
       <PageHeader
@@ -609,6 +610,227 @@ function LiveFleetPanel() {
               {withoutBattery > 0 && <p className="text-[11px] text-ink-3">{t('reports.fleet.unknown', { n: fmtNum(withoutBattery) })}</p>}
             </div>
           </div>}
+      </Card>
+    </div>
+  )
+}
+
+/* ── Live pilot report & rollout phase gate (Task 26) ─────────────────────────────── */
+
+type GateStatus = 'pass' | 'warn' | 'pending'
+
+function formatSeconds(s: number | null | undefined, empty: string): string {
+  if (s == null || !Number.isFinite(s)) return empty
+  return s < 10 ? s.toFixed(2) + 's' : s.toFixed(1) + 's'
+}
+
+function LivePilotPanel() {
+  const { t } = useTranslation()
+  const toast = useToast()
+  const { mode, admin } = useSession()
+  const base = useMemo(resolveApiBase, [])
+  const canRead = mode === 'api' && admin != null
+  const [from, setFrom] = useState(() => isoDayOf(Date.now() - 6 * 86_400_000))
+  const [to, setTo] = useState(() => isoDayOf(Date.now()))
+  const [data, setData] = useState<ApiPilotReport | null>(null)
+  const [failure, setFailure] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [restoreVerified, setRestoreVerified] = useState(false)
+
+  const load = useCallback(async (signal?: AbortSignal) => {
+    if (!base) return
+    setBusy(true)
+    setFailure(false)
+    try {
+      const r = await fetchPilotReport(base, { from, to, signal, credentials: 'include' })
+      if (!signal?.aborted) setData(r)
+    } catch {
+      if (!signal?.aborted) setFailure(true)
+    } finally {
+      if (!signal?.aborted) setBusy(false)
+    }
+  }, [base, from, to])
+
+  useEffect(() => {
+    if (!base || !canRead) return
+    const c = new AbortController()
+    void load(c.signal)
+    return () => c.abort()
+  }, [load, base, canRead])
+
+  if (!base || !canRead) return null
+
+  const empty = t('reports.pilot.noData')
+  const onlineSt: GateStatus = data == null || data.active_devices === 0 || data.online_pct == null
+    ? 'pending'
+    : data.online_pct > 99 ? 'pass' : 'warn'
+  const cmdSt: GateStatus = data == null || data.command_samples === 0 || data.command_p95_seconds == null
+    ? 'pending'
+    : data.command_p95_seconds < 10 ? 'pass' : 'warn'
+  const checkinSt: GateStatus = data == null || data.checkin_samples === 0 || data.checkin_p95_seconds == null
+    ? 'pending'
+    : data.checkin_p95_seconds < 3 ? 'pass' : 'warn'
+  const resetSt: GateStatus = data == null ? 'pending' : data.manual_resets === 0 ? 'pass' : 'warn'
+  const remoteSt: GateStatus = data == null || data.remote_total === 0 || data.remote_success_pct == null
+    ? 'pending'
+    : data.remote_success_pct >= 90 ? 'pass' : 'warn'
+
+  const statusTone = (st: GateStatus) => (st === 'pass' ? 'ok' : st === 'warn' ? 'warn' : 'neutral')
+  const statusLabel = (st: GateStatus) => t('reports.pilot.' + st)
+
+  const cards = [
+    {
+      testId: 'pilot-online',
+      title: t('reports.pilot.metrics.onlineTitle'),
+      value: data?.online_pct == null ? empty : (Math.round(data.online_pct * 10) / 10) + '%',
+      target: t('reports.pilot.metrics.onlineTarget'),
+      hint: t('reports.pilot.metrics.onlineHint', { online: fmtNum(data?.online_devices ?? 0), total: fmtNum(data?.active_devices ?? 0) }),
+      status: onlineSt,
+    },
+    {
+      testId: 'pilot-command-p95',
+      title: t('reports.pilot.metrics.commandTitle'),
+      value: formatSeconds(data?.command_p95_seconds, empty),
+      target: t('reports.pilot.metrics.commandTarget'),
+      hint: t('reports.pilot.metrics.commandHint', { n: fmtNum(data?.command_samples ?? 0) }),
+      status: cmdSt,
+    },
+    {
+      testId: 'pilot-checkin',
+      title: t('reports.pilot.metrics.checkinTitle'),
+      value: formatSeconds(data?.checkin_p95_seconds, empty),
+      target: t('reports.pilot.metrics.checkinTarget'),
+      hint: t('reports.pilot.metrics.checkinHint', { avg: formatSeconds(data?.checkin_avg_seconds, empty), n: fmtNum(data?.checkin_samples ?? 0) }),
+      status: checkinSt,
+    },
+    {
+      testId: 'pilot-resets',
+      title: t('reports.pilot.metrics.resetTitle'),
+      value: data == null ? empty : fmtNum(data.manual_resets),
+      target: t('reports.pilot.metrics.resetTarget'),
+      hint: t('reports.pilot.metrics.resetHint'),
+      status: resetSt,
+    },
+    {
+      testId: 'pilot-remote',
+      title: t('reports.pilot.metrics.remoteTitle'),
+      value: data?.remote_success_pct == null ? empty : Math.round(data.remote_success_pct) + '%',
+      target: t('reports.pilot.metrics.remoteTarget'),
+      hint: t('reports.pilot.metrics.remoteHint', { ok: fmtNum(data?.remote_connected ?? 0), total: fmtNum(data?.remote_total ?? 0) }),
+      status: remoteSt,
+    },
+  ]
+
+  const exportCsv = () => {
+    if (!data) return
+    const head = [
+      'from', 'to', 'time_zone', 'active_devices', 'online_devices', 'online_pct',
+      'command_samples', 'command_p95_seconds', 'checkin_samples', 'checkin_avg_seconds',
+      'checkin_p95_seconds', 'manual_resets', 'remote_total', 'remote_connected',
+      'remote_success_pct', 'last_backup_status', 'last_backup_at', 'restore_drill_confirmed',
+    ]
+    const row = [
+      data.from, data.to, data.time_zone ?? 'UTC', data.active_devices, data.online_devices,
+      data.online_pct ?? '', data.command_samples, data.command_p95_seconds ?? '',
+      data.checkin_samples, data.checkin_avg_seconds ?? '', data.checkin_p95_seconds ?? '',
+      data.manual_resets, data.remote_total, data.remote_connected, data.remote_success_pct ?? '',
+      data.last_backup_status ?? '', data.last_backup_at ?? '', restoreVerified,
+    ].map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(',')
+    const blob = new Blob([head.join(',') + '\n' + row + '\n'], { type: 'text/csv;charset=utf-8' })
+    const a = document.createElement('a')
+    a.href = URL.createObjectURL(blob)
+    a.download = 'pilot-report-' + from + '_' + to + '.csv'
+    a.click()
+    URL.revokeObjectURL(a.href)
+    toast({ tone: 'ok', title: t('reports.pilot.exported') })
+  }
+
+  const allGatesGreen = onlineSt === 'pass' && cmdSt === 'pass' && checkinSt === 'pass' && resetSt === 'pass' && remoteSt !== 'warn' && restoreVerified
+
+  return (
+    <div className="px-6 pt-5" data-testid="pilot-report-panel">
+      <Card className="p-5">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line pb-3">
+          <MechLabel>{t('reports.pilot.title')}</MechLabel>
+          <Badge tone="ok">{t('shell.live')}</Badge>
+          <label className="ml-2 flex items-center gap-1.5 text-[12px] text-ink-3">
+            {t('reports.usage.from')}
+            <input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
+          </label>
+          <label className="flex items-center gap-1.5 text-[12px] text-ink-3">
+            {t('reports.usage.to')}
+            <input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} className="h-8 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px] outline-none focus:border-ink" />
+          </label>
+          <Button size="sm" onClick={() => void load()} disabled={busy}>{t('live.reload')}</Button>
+          <Button size="sm" className="ml-auto" onClick={exportCsv} disabled={!data}><Download className="size-4" />{t('reports.pilot.exportCsv')}</Button>
+        </div>
+
+        <p className="mt-2.5 text-[12px] text-ink-3">
+          {t('reports.pilot.hint', { from, to, zone: data?.time_zone || 'UTC' })}
+        </p>
+
+        {failure && <p role="alert" className="mt-3 text-[13px] text-danger">{t('reports.pilot.error')}</p>}
+        {!failure && data == null && <p className="mt-3 text-[13px] text-ink-3">{t('reports.pilot.loading')}</p>}
+
+        {!failure && data != null && (
+          <>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              {cards.map((c) => (
+                <div key={c.testId} data-testid={c.testId} className="flex flex-col rounded-card border border-line bg-surface p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-medium text-ink-2">{c.title}</span>
+                    <Badge tone={statusTone(c.status)}>{statusLabel(c.status)}</Badge>
+                  </div>
+                  <div className="mt-2 font-display text-[28px] leading-none font-semibold tnum">{c.value}</div>
+                  <div className="mt-1 font-mono text-[11px] text-ink-3">{c.target}</div>
+                  <div className="mt-auto border-t border-line pt-2 text-[11px] text-ink-3">{c.hint}</div>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-4 grid gap-4 border-t border-line pt-4 lg:grid-cols-2" data-testid="pilot-gate-checklist">
+              <div>
+                <div className="mb-2 flex items-center gap-2">
+                  <h3 className="text-[13px] font-semibold">{t('reports.pilot.gate.title')}</h3>
+                  <Badge tone={allGatesGreen ? 'ok' : 'neutral'}>{allGatesGreen ? t('reports.pilot.pass') : t('reports.pilot.pending')}</Badge>
+                </div>
+                <ul className="space-y-1.5 text-[12px] text-ink-2">
+                  {cards.map((c) => (
+                    <li key={c.testId} className="flex items-center justify-between gap-2 rounded border border-line/70 px-2.5 py-1.5">
+                      <span className="flex items-center gap-2">
+                        {c.status === 'pass'
+                          ? <CheckCircle2 aria-hidden className="size-3.5 text-ok" />
+                          : <AlertTriangle aria-hidden className={cx('size-3.5', c.status === 'warn' ? 'text-safety-ink' : 'text-ink-3')} />}
+                        {c.title} ({c.target})
+                      </span>
+                      <span className="font-mono font-semibold tnum">{c.value}</span>
+                    </li>
+                  ))}
+                  <li className="flex items-center justify-between gap-2 rounded border border-line/70 px-2.5 py-1.5">
+                    <label className="flex cursor-pointer items-center gap-2">
+                      <input type="checkbox" checked={restoreVerified} onChange={(e) => setRestoreVerified(e.target.checked)} />
+                      <span>{t('reports.pilot.gate.restoreConfirm')}</span>
+                    </label>
+                    <span className="font-mono text-[11px] text-ink-3">
+                      {data.last_backup_at
+                        ? t('reports.pilot.gate.restoreHint', { status: data.last_backup_status || 'unknown', at: fmtDateTime(Date.parse(data.last_backup_at)) })
+                        : t('reports.pilot.gate.restoreMissing')}
+                    </span>
+                  </li>
+                </ul>
+              </div>
+              <div>
+                <h3 className="mb-2 text-[13px] font-semibold">4-Stage Rollout</h3>
+                <ol className="space-y-1.5 text-[12px] text-ink-2">
+                  <li className="rounded border border-line/70 px-3 py-1.5">{t('reports.pilot.gate.stages.lab')}</li>
+                  <li className="rounded border border-line/70 px-3 py-1.5">{t('reports.pilot.gate.stages.site1Pilot')}</li>
+                  <li className="rounded border border-line/70 px-3 py-1.5">{t('reports.pilot.gate.stages.site1Full')}</li>
+                  <li className="rounded border border-line/70 px-3 py-1.5">{t('reports.pilot.gate.stages.allSites')}</li>
+                </ol>
+              </div>
+            </div>
+          </>
+        )}
       </Card>
     </div>
   )

@@ -365,6 +365,7 @@ func New(opts Options) http.Handler {
 		registerDeviceRoutes,
 		registerCustodyRoutes,
 		registerUsageReportRoutes,
+		registerPilotReportRoutes,
 		registerOperatorsRoutes,
 		registerAppRoutes,
 		registerOverviewRoutes,

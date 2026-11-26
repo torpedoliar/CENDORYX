@@ -906,6 +906,46 @@ export async function fetchUsageReport(
   return body
 }
 
+/** Phase-gate pilot metrics computed server-side across [from, to] (Task 26). */
+export type ApiPilotReport = {
+  from: string
+  to: string
+  time_zone?: string
+  active_devices: number
+  online_devices: number
+  online_pct: number | null
+  command_samples: number
+  command_p95_seconds: number | null
+  checkin_samples: number
+  checkin_avg_seconds: number | null
+  checkin_p95_seconds: number | null
+  manual_resets: number
+  remote_total: number
+  remote_connected: number
+  remote_success_pct: number | null
+  last_backup_at?: string
+  last_backup_status?: string
+}
+
+export async function fetchPilotReport(
+  base: string,
+  opts: {
+    from: string
+    to: string
+    signal?: AbortSignal
+    credentials?: RequestCredentials
+  },
+): Promise<ApiPilotReport> {
+  const q = new URLSearchParams({ from: opts.from, to: opts.to })
+  const res = await fetchWithDeadline(base + "/v1/reports/pilot?" + q.toString(), opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as ApiPilotReport
+  if (typeof body.active_devices !== "number" || typeof body.manual_resets !== "number") {
+    throw new Error("Malformed response")
+  }
+  return body
+}
+
 /** One operator as the API carries it (pin_verifier never crosses the wire, ADR 0047). */
 export type ApiOperator = {
   id: string

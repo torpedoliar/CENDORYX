@@ -361,6 +361,48 @@ export const id: Shape<typeof en> = {
       "empty": "Belum ada perangkat terdaftar.",
       "error": "Gagal memuat perangkat dari API."
     },
+    "pilot": {
+      "title": "Laporan pilot & gerbang fase",
+      "hint": "Metrik nyata gerbang peluncuran dari {{from}} s/d {{to}} ({{zone}})",
+      "exportCsv": "Ekspor CSV pilot",
+      "exported": "Metrik pilot diekspor",
+      "loading": "Memuat metrik pilot…",
+      "error": "Gagal memuat metrik pilot dari API.",
+      "pass": "Memenuhi",
+      "warn": "Perhatian",
+      "pending": "Belum ada sampel",
+      "noData": "—",
+      "metrics": {
+        "onlineTitle": "Persentase online",
+        "onlineTarget": "Target > 99%",
+        "onlineHint": "{{online}} / {{total}} perangkat aktif terhubung",
+        "commandTitle": "Latensi perintah p95",
+        "commandTarget": "Target < 10 dtk",
+        "commandHint": "{{n}} perintah selesai",
+        "checkinTitle": "Durasi Check In",
+        "checkinTarget": "Target < 3 dtk",
+        "checkinHint": "rata-rata {{avg}} · {{n}} shift",
+        "resetTitle": "Reset manual",
+        "resetTarget": "Target 0 karena bug agent",
+        "resetHint": "kejadian retire / re-enroll dalam rentang",
+        "remoteTitle": "Keberhasilan remote",
+        "remoteTarget": "Sesi berhasil tersambung",
+        "remoteHint": "{{ok}} / {{total}} sesi terhubung"
+      },
+      "gate": {
+        "title": "Checklist gerbang fase",
+        "restoreCheck": "Latihan restore terverifikasi",
+        "restoreHint": "Backup terakhir: {{status}} ({{at}})",
+        "restoreMissing": "Belum ada riwayat backup tercatat",
+        "restoreConfirm": "Konfirmasi uji restore sudah lulus verifikasi",
+        "stages": {
+          "lab": "Fase 0 · Lab (1 unit/merek · 1 minggu)",
+          "site1Pilot": "Fase 1 · Site 1 (~50 unit · 2 minggu)",
+          "site1Full": "Fase 2 · Site 1 penuh",
+          "allSites": "Fase 3 · Semua 4 site (≤ 4.000)"
+        }
+      }
+    },
     "title": "Laporan",
     "subtitle": "Ketersediaan, kepatuhan, dan tren shift di seluruh armada",
     "mockLabel": "HANYA DATA CONTOH —",

@@ -42,29 +42,38 @@ type usageReportResponse struct {
 	Days     []usageDayDTO `json:"days"`
 }
 
+// parseReportDateRange extracts inclusive YYYY-MM-DD bounds capped at UsageMaxRangeDays.
+func parseReportDateRange(w http.ResponseWriter, r *http.Request) (time.Time, time.Time, bool) {
+	q := r.URL.Query()
+	from, err := time.Parse(time.DateOnly, q.Get("from"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "from must be YYYY-MM-DD"})
+		return time.Time{}, time.Time{}, false
+	}
+	to, err := time.Parse(time.DateOnly, q.Get("to"))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "to must be YYYY-MM-DD"})
+		return time.Time{}, time.Time{}, false
+	}
+	if to.Before(from) {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "to must not be before from"})
+		return time.Time{}, time.Time{}, false
+	}
+	if to.Sub(from) > time.Duration(store.UsageMaxRangeDays)*24*time.Hour {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "range must be at most 366 days"})
+		return time.Time{}, time.Time{}, false
+	}
+	return from, to, true
+}
+
 // handleCustodyUsage answers one [from, to] daily aggregate. Dates are plain YYYY-MM-DD
 // (UTC days, see store.CustodyUsage); the range is inclusive and capped at 366 days.
 func handleCustodyUsage(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
 	// The route is only registered for stores implementing UsageReader; the narrowing
 	// assertion cannot fail here (same rule as the custody handler).
 	reader := opts.Devices.(store.UsageReader)
-	q := r.URL.Query()
-	from, err := time.Parse(time.DateOnly, q.Get("from"))
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "from must be YYYY-MM-DD"})
-		return
-	}
-	to, err := time.Parse(time.DateOnly, q.Get("to"))
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "to must be YYYY-MM-DD"})
-		return
-	}
-	if to.Before(from) {
-		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "to must not be before from"})
-		return
-	}
-	if to.Sub(from) > time.Duration(store.UsageMaxRangeDays)*24*time.Hour {
-		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "range must be at most 366 days"})
+	from, to, ok := parseReportDateRange(w, r)
+	if !ok {
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
