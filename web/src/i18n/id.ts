@@ -190,7 +190,13 @@ export const id: Shape<typeof en> = {
       "groupResult": "Masuk antrean untuk {{queued}} dari {{total}} perangkat ({{failed}} gagal).",
       "dispatchFailed": "Perintah tidak bisa dikirim ke perangkat ini.",
       "readOnly": "Peran Anda dapat membaca katalog tetapi tidak mengunggah.",
-      "error": "Gagal memuat katalog aplikasi dari API."
+      "error": "Gagal memuat katalog aplikasi dari API.",
+      "download": "Unduh APK",
+      "adoption": "Melapor",
+      "adoptionAgent": "{{n}} / {{total}} agen",
+      "adoptionApp": "Pasang via perintah",
+      "channelPick": "Jalur rilis",
+      "selfUpdateBody": "Auto-update per aplikasi pihak ke-3 belum tersedia — pakai tombol Pasang di atas untuk mengantrekan install_app ke perangkat atau grup. Agen Cendoryx sendiri mendukung pembaruan mandiri jalur stabil lewat heartbeat (agent_update)."
     },
     "autoTitle": "Pembaruan otomatis",
     "autoHint": "Setelah rilis stabil diterbitkan, perangkat yang memenuhi syarat mengunduh dan memasangnya di jendela perawatan. Rilis uji coba tetap manual sampai dipromosikan.",
@@ -284,6 +290,7 @@ export const id: Shape<typeof en> = {
     "localOnly": "Konfirmasi dan tunda hanya mengubah tampilan browser ini. Server, perangkat, dan notifikasi tidak diperbarui.",
     "resetNote": "Tindakan kembali seperti semula saat meninggalkan halaman ini atau memuat ulang. Kondisi perangkat tidak berubah.",
     "snapshot": "Dari contoh data perangkat",
+    "sampleReadOnly": "Hanya contoh data (baca-saja) — pilih Live di atas untuk menindaklanjuti peringatan nyata.",
     "queue": "Daftar peringatan",
     "search": "Cari masalah, tag perangkat, serial, model, atau lokasi…",
     "clearSearch": "Hapus pencarian",
@@ -1186,6 +1193,7 @@ export const id: Shape<typeof en> = {
   "sim": {
     "title": "Simulator agent",
     "subtitle": "Yang dilihat operator di handheld bergantian — scan, login, kerja di kiosk, akhiri shift",
+    "previewNotice": "Pratinjau — bukan kontrol perangkat. Seluruh tombol hanya simulasi layar di browser ini.",
     "device": "Perangkat",
     "network": "Jaringan",
     "online": "Online",

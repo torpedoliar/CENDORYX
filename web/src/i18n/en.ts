@@ -187,7 +187,13 @@ export const en = {
       "groupResult": "Queued for {{queued}} of {{total}} devices ({{failed}} failed).",
       "dispatchFailed": "The command could not be queued for this device.",
       "readOnly": "Your role can read the catalog but not upload.",
-      "error": "Cannot load the app catalog from the API."
+      "error": "Cannot load the app catalog from the API.",
+      "download": "Download APK",
+      "adoption": "Reported",
+      "adoptionAgent": "{{n}} / {{total}} agents",
+      "adoptionApp": "Install via command",
+      "channelPick": "Rollout channel",
+      "selfUpdateBody": "Per-app third-party auto-update is not available yet — use Install above to queue install_app to a device or group. Cendoryx Agent itself supports stable heartbeat self-update (agent_update)."
     },
     "autoTitle": "Automatic updates",
     "autoHint": "After a stable release is published, eligible devices download and install it in their maintenance window. Pilot releases are manual until promoted.",
@@ -281,6 +287,7 @@ export const en = {
     "localOnly": "Acknowledge and snooze change this browser view only. No server, device, or notification is updated.",
     "resetNote": "Actions reset when you leave this page or refresh it. Device health remains unchanged.",
     "snapshot": "From sample device snapshot",
+    "sampleReadOnly": "Sample snapshot only (read-only) — switch to Live above to acknowledge real alerts.",
     "queue": "Alert queue",
     "search": "Search issue, device tag, serial, model or site…",
     "clearSearch": "Clear search",
@@ -1183,6 +1190,7 @@ export const en = {
   "sim": {
     "title": "Agent simulator",
     "subtitle": "What operators see on a shared handheld — scan, log in, work in kiosk, end shift",
+    "previewNotice": "Preview — not live device control. Actions here stay inside this interactive screen demo.",
     "device": "Device",
     "network": "Network",
     "online": "Online",
