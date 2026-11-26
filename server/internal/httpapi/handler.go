@@ -372,6 +372,7 @@ func New(opts Options) http.Handler {
 		registerAgentRoutes,
 		registerCommandRoutes,
 		registerPolicyRoutes,
+		registerKioskProfileRoutes,
 		registerManagedConfigRoutes,
 		registerEnrollmentRoutes,
 		registerSettingsRoutes,

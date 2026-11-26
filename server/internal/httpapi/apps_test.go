@@ -247,6 +247,23 @@ func TestAgentDownloadsApkWithHashHeader(t *testing.T) {
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("unknown release status=%d", rr.Code)
 	}
+
+	// Authenticated admin (including viewer with devices.read) can list channel and download APK.
+	hViewer, viewerCookie := appsServer(t, "viewer", fs, dir)
+	listReq := httptest.NewRequest("GET", "/v1/apps", nil)
+	listReq.AddCookie(viewerCookie)
+	listRR := httptest.NewRecorder()
+	hViewer.ServeHTTP(listRR, listReq)
+	if listRR.Code != http.StatusOK || !strings.Contains(listRR.Body.String(), `"channel":"`) {
+		t.Fatalf("admin list apps missing channel: status=%d body=%s", listRR.Code, listRR.Body.String())
+	}
+	dlReq := httptest.NewRequest("GET", "/v1/apps/00000000-0000-0000-0000-0000000000b1/apk", nil)
+	dlReq.AddCookie(viewerCookie)
+	dlRR := httptest.NewRecorder()
+	hViewer.ServeHTTP(dlRR, dlReq)
+	if dlRR.Code != http.StatusOK || dlRR.Header().Get("X-Cendoryx-Sha256") != hex.EncodeToString(sum[:]) {
+		t.Fatalf("admin download apk failed: status=%d headers=%v", dlRR.Code, dlRR.Header())
+	}
 }
 
 func TestDispatchInstallAppResolvesRelease(t *testing.T) {

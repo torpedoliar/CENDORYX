@@ -51,13 +51,16 @@ func registerAppRoutes(mux *http.ServeMux, opts Options) {
 		mux.Handle("GET /v1/apps", requireCap(opts, auth.CapDevicesRead, "role cannot read app releases", func(w http.ResponseWriter, r *http.Request, s store.Session) {
 			handleListApps(w, r, opts, s.TenantID)
 		}))
+		mux.Handle("GET /v1/apps/{id}/apk", requireCap(opts, auth.CapDevicesRead, "role cannot read app releases", func(w http.ResponseWriter, r *http.Request, s store.Session) {
+			serveAPKRelease(w, r, opts, s.TenantID, r.PathValue("id"))
+		}))
 		mux.Handle("POST /v1/apps", requireWriteOrigin(requireCap(opts, auth.CapDevicesManage, "role cannot upload app releases", func(w http.ResponseWriter, r *http.Request, s store.Session) {
 			handleUploadApp(w, r, opts, s)
 		}), opts))
 	}
 	if opts.Enrollment != nil {
 		mux.Handle("GET /v1/agent/apps/{id}/apk", requireDevice(opts, func(w http.ResponseWriter, r *http.Request, dev store.EnrolledDevice) {
-			handleDownloadApp(w, r, opts, dev)
+			serveAPKRelease(w, r, opts, dev.TenantID, r.PathValue("id"))
 		}))
 	}
 }
@@ -67,14 +70,19 @@ type appReleaseDTO struct {
 	Package     string `json:"package"`
 	VersionName string `json:"version_name"`
 	VersionCode int64  `json:"version_code"`
+	Channel     string `json:"channel"`
 	SHA256      string `json:"sha256"`
 	SizeBytes   int64  `json:"size_bytes"`
 	CreatedAt   string `json:"created_at"`
 }
 
 func toAppReleaseDTO(r store.APKRelease) appReleaseDTO {
+	ch := r.Channel
+	if ch == "" {
+		ch = "stable"
+	}
 	return appReleaseDTO{ID: r.ID, Package: r.Package, VersionName: r.VersionName, VersionCode: r.VersionCode,
-		SHA256: r.SHA256, SizeBytes: r.SizeBytes, CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339)}
+		Channel: ch, SHA256: r.SHA256, SizeBytes: r.SizeBytes, CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339)}
 }
 
 func handleListApps(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
@@ -282,10 +290,8 @@ func sanitizeDisplay(raw string) string {
 	}, raw)
 }
 
-// handleDownloadApp streams one APK to an enrolled device of the same tenant. It is the
-// agent path (requireDevice): the tenant comes from the credential, never the request. A
-// large file is streamed, so no artificial request deadline is applied.
-func handleDownloadApp(w http.ResponseWriter, r *http.Request, opts Options, dev store.EnrolledDevice) {
+// serveAPKRelease streams one APK from catalog storage after resolving releaseID inside tenantID.
+func serveAPKRelease(w http.ResponseWriter, r *http.Request, opts Options, tenantID, releaseID string) {
 	if opts.APKDir == "" {
 		writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "app release not found"})
 		return
@@ -294,7 +300,7 @@ func handleDownloadApp(w http.ResponseWriter, r *http.Request, opts Options, dev
 	if rc := http.NewResponseController(w); rc != nil {
 		_ = rc.SetWriteDeadline(time.Now().Add(10 * time.Minute))
 	}
-	release, err := opts.Apps.GetAPKRelease(r.Context(), dev.TenantID, r.PathValue("id"))
+	release, err := opts.Apps.GetAPKRelease(r.Context(), tenantID, releaseID)
 	if err != nil {
 		if errors.Is(err, store.ErrReleaseNotFound) {
 			writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "app release not found"})
