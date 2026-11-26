@@ -92,6 +92,8 @@ GRANT UPDATE (last_seen_at, battery_percent, storage_free_bytes, agent_version) 
 GRANT UPDATE (os_version, security_patch, battery_cycle_count, charging) ON public.device TO cendoryx_app;
 -- Identity and network inventory (migration 0048, Task 19): heartbeat-only, nil-safe.
 GRANT UPDATE (imei, meid, wifi_mac, wifi_ssid, ip_address, carrier, signal_dbm) ON public.device TO cendoryx_app;
+-- Remote control readiness (migration 0052, Task 23): heartbeat-only, nil-safe.
+GRANT UPDATE (control_available) ON public.device TO cendoryx_app;
 -- Self-update comparison key (migration 0030, T8): heartbeat-only, nil-safe.
 GRANT UPDATE (agent_version_code) ON public.device TO cendoryx_app;
 GRANT UPDATE (policy_version_seen) ON public.device TO cendoryx_app;

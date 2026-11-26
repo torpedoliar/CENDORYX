@@ -287,7 +287,8 @@ type deviceDTO struct {
 	CurrentShift *shiftDTO `json:"current_shift,omitempty"`
 	// HolderPresent is always present in the JSON: true when an open shift exists,
 	// independent of whether the caller may see the operator behind it.
-	HolderPresent bool `json:"holder_present"`
+	HolderPresent    bool `json:"holder_present"`
+	ControlAvailable bool `json:"control_available"`
 	// RetiredAt marks a device taken out of the fleet (migration 0038).
 	RetiredAt *string `json:"retired_at,omitempty"`
 }
@@ -618,6 +619,7 @@ func toDeviceDTO(d store.Device, view deviceView) deviceDTO {
 		dto.CredentialAttestation = json.RawMessage(d.CredentialAttestation)
 	}
 	dto.HolderPresent = d.CurrentShift != nil || d.HolderPresent
+	dto.ControlAvailable = d.ControlAvailable
 	if d.RetiredAt != nil {
 		s := d.RetiredAt.UTC().Format(time.RFC3339)
 		dto.RetiredAt = &s

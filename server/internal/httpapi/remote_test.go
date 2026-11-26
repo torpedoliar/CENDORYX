@@ -226,6 +226,23 @@ func TestRemoteSessionRBACEditionOriginAndRelay(t *testing.T) {
 		t.Fatalf("relayed frame = %+v err=%v", gotFrame, err)
 	}
 
+	// Authorized viewer sends FrameKindInput tap -> relayed through WS to agent.
+	inBytes, err := remote.EncodeInputFrame(2, 12346, remote.InputPayload{Op: "tap", X: &[]float64{0.5}[0], Y: &[]float64{0.25}[0]})
+	if err != nil {
+		t.Fatalf("EncodeInputFrame: %v", err)
+	}
+	if err := writeMaskedBinary(vConn, inBytes); err != nil {
+		t.Fatalf("viewer write input: %v", err)
+	}
+	agentGot, err := readBinaryFrame(aConn)
+	if err != nil {
+		t.Fatalf("agent read input: %v", err)
+	}
+	agentFrame, err := remote.DecodeFrame(agentGot)
+	if err != nil || agentFrame.Kind != remote.FrameKindInput {
+		t.Fatalf("agent input frame = %+v err=%v", agentFrame, err)
+	}
+
 	// Stop closes cleanly and audits once
 	rrStop := doCmd(h, cookies, cmdReq{method: "POST", path: startResp.StopPath, origin: "http://localhost:5173", body: `{}`})
 	if rrStop.Code != http.StatusOK {
@@ -235,6 +252,39 @@ func TestRemoteSessionRBACEditionOriginAndRelay(t *testing.T) {
 		t.Fatalf("stops recorded = %d, want 1", rs.stops)
 	}
 	_ = hPro
+}
+
+func TestControlAvailableHeartbeatAndDeviceDTO(t *testing.T) {
+	fa := &fakeAgent{}
+	fr := &fakeReader{page: store.PageResult{Devices: []store.Device{{ID: "dev-1", ControlAvailable: true}}}}
+	h := New(Options{
+		Devices:    fr,
+		TenantID:   "t1",
+		Enrollment: &fakeDevice{},
+		Agent:      fa,
+		Now:        time.Now,
+	})
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/agent/heartbeat", strings.NewReader(`{"agent_version":"1.0","control_available":true}`))
+	req.Header.Set("Authorization", "Bearer tok")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("heartbeat status = %d body=%s", rr.Code, rr.Body.String())
+	}
+	if fa.hb.ControlAvailable == nil || !*fa.hb.ControlAvailable {
+		t.Fatalf("hb.ControlAvailable = %v, want true", fa.hb.ControlAvailable)
+	}
+
+	listReq := httptest.NewRequest(http.MethodGet, "/v1/devices", nil)
+	listRR := httptest.NewRecorder()
+	h.ServeHTTP(listRR, listReq)
+	if listRR.Code != http.StatusOK {
+		t.Fatalf("list devices status = %d", listRR.Code)
+	}
+	if !strings.Contains(listRR.Body.String(), `"control_available":true`) {
+		t.Fatalf("list response missing control_available:true -> %s", listRR.Body.String())
+	}
 }
 
 type fixedDeviceEnroll struct {

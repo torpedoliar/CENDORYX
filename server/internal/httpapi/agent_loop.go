@@ -110,6 +110,8 @@ type heartbeatRequest struct {
 	IPAddress *string `json:"ip_address"`
 	Carrier   *string `json:"carrier"`
 	SignalDBM *int    `json:"signal_dbm"`
+	// ControlAvailable (Task 23) indicates accessibility remote control readiness.
+	ControlAvailable *bool `json:"control_available"`
 }
 
 var (
@@ -274,6 +276,7 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		PolicyApplyDetail: stringPtr(detail),
 		IMEI:              req.IMEI, MEID: req.MEID, WifiMAC: req.WifiMAC, WifiSSID: req.WifiSSID,
 		IPAddress: req.IPAddress, Carrier: req.Carrier, SignalDBM: req.SignalDBM,
+		ControlAvailable: req.ControlAvailable,
 	}, opts.Now())
 	if err != nil {
 		if errors.Is(err, store.ErrDeviceNotFound) {

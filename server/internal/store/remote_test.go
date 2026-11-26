@@ -86,3 +86,67 @@ func TestRemoteSessionStorePG(t *testing.T) {
 		t.Fatalf("stops audit = %d (err %v), want 1", stops, err)
 	}
 }
+
+func TestHeartbeatControlAvailablePG(t *testing.T) {
+	appURL := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migURL := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if appURL == "" || migURL == "" {
+		t.Skip("CENDORYX_TEST_DATABASE_URL and CENDORYX_TEST_MIGRATOR_URL required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, appURL)
+	if err != nil {
+		t.Fatalf("open app: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migURL)
+	if err != nil {
+		t.Fatalf("open mig: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const deviceA = "00000000-0000-0000-0000-000000000100"
+	now := time.Now().UTC()
+	t.Cleanup(func() {
+		_, _ = pMig.pool.Exec(context.Background(), "UPDATE device SET control_available = false WHERE id = $1::uuid", deviceA)
+	})
+
+	ctrlTrue, ctrlFalse := true, false
+	if err := pApp.RecordHeartbeat(ctx, tenantA, deviceA, Heartbeat{ControlAvailable: &ctrlTrue}, now); err != nil {
+		t.Fatalf("RecordHeartbeat(true): %v", err)
+	}
+	d, err := pApp.GetDevice(ctx, tenantA, deviceA)
+	if err != nil || !d.ControlAvailable {
+		t.Fatalf("GetDevice after true = %v (err=%v), want ControlAvailable=true", d.ControlAvailable, err)
+	}
+	// Omitting ControlAvailable keeps last reported value.
+	if err := pApp.RecordHeartbeat(ctx, tenantA, deviceA, Heartbeat{}, now.Add(time.Second)); err != nil {
+		t.Fatalf("RecordHeartbeat(nil): %v", err)
+	}
+	page, err := pApp.ListDevices(ctx, tenantA, Filter{}, 50, "")
+	if err != nil {
+		t.Fatalf("ListDevices: %v", err)
+	}
+	found := false
+	for _, item := range page.Devices {
+		if item.ID == deviceA {
+			found = true
+			if !item.ControlAvailable {
+				t.Fatalf("ListDevices item ControlAvailable = false, want true")
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("deviceA not in ListDevices")
+	}
+
+	if err := pApp.RecordHeartbeat(ctx, tenantA, deviceA, Heartbeat{ControlAvailable: &ctrlFalse}, now.Add(2*time.Second)); err != nil {
+		t.Fatalf("RecordHeartbeat(false): %v", err)
+	}
+	d, err = pApp.GetDevice(ctx, tenantA, deviceA)
+	if err != nil || d.ControlAvailable {
+		t.Fatalf("GetDevice after false = %v (err=%v), want ControlAvailable=false", d.ControlAvailable, err)
+	}
+}

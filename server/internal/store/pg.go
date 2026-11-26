@@ -119,7 +119,7 @@ SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
        d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen,
        d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,
        EXISTS (SELECT 1 FROM shift_session s WHERE s.device_id = d.id AND s.ended_at IS NULL) AS holder_present,
-       d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm
+       d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm, d.control_available
   FROM device d
  WHERE d.retired_at IS NULL
    AND ($1::text = '' OR d.site_id = NULLIF($1, '')::uuid)
@@ -151,7 +151,7 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 			if err := rows.Scan(&d.ID, &d.TenantID, &d.SiteID, &d.GroupID, &d.Name, &d.Platform,
 				&d.ConnectionState, &d.LastSeenAt, &d.SerialNumber, &d.BatteryPercent, &d.AgentVersion, &d.PolicyVersionSeen,
 				&d.AppliedPolicyVersion, &d.PolicyApplyState, &d.PolicyApplyDetail, &d.HolderPresent,
-				&d.IMEI, &d.MEID, &d.WifiMAC, &d.WifiSSID, &d.IPAddress, &d.Carrier, &d.SignalDBM); err != nil {
+				&d.IMEI, &d.MEID, &d.WifiMAC, &d.WifiSSID, &d.IPAddress, &d.Carrier, &d.SignalDBM, &d.ControlAvailable); err != nil {
 				return err
 			}
 			d.ComplianceState = "unspecified"
@@ -210,7 +210,7 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 	       d.manufacturer, d.model, d.os_version, d.sdk_int, d.security_patch, d.battery_cycle_count,
 	       c.kind, c.not_after, c.key_security_level, c.attestation,
 	       s.started_at, s.operator_employee_id, s.operator_name, d.retired_at,
-	       d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm
+	       d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm, d.control_available
 	  FROM device d
 	  LEFT JOIN device_credential c ON c.device_id = d.id AND c.revoked_at IS NULL
 	  LEFT JOIN shift_session s ON s.device_id = d.id AND s.ended_at IS NULL
@@ -221,7 +221,7 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 				&out.Manufacturer, &out.Model, &out.OsVersion, &out.SdkInt, &out.SecurityPatch, &out.BatteryCycleCount,
 				&out.CredentialKind, &out.CredentialNotAfter, &out.CredentialKeyLevel, &out.CredentialAttestation,
 				&shiftStarted, &shiftEmployee, &shiftName, &out.RetiredAt,
-				&out.IMEI, &out.MEID, &out.WifiMAC, &out.WifiSSID, &out.IPAddress, &out.Carrier, &out.SignalDBM)
+				&out.IMEI, &out.MEID, &out.WifiMAC, &out.WifiSSID, &out.IPAddress, &out.Carrier, &out.SignalDBM, &out.ControlAvailable)
 	})
 	if errors.Is(err, pgxErrNoRows) {
 		return Device{}, ErrDeviceNotFound
