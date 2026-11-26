@@ -623,7 +623,7 @@ flowchart LR
 - **Bukti verifikasi (2026-11-26):**
   - Android: `.\gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --offline -q` exit `0` (`OemCompatibilityTest` lulus).
   - Live Samsung SM-T515 (`RR2N500316P`, Android 11 / SDK 30, DO): `pwsh -NoProfile -File server\dev\e2e-oem-compat.ps1 -Serial RR2N500316P -IncludeReboot` lulus 9/9 (`failures: 0`), UI dump menampilkan `open_battery_settings` dan menyembunyikan tombol Xiaomi.
-  - Live Xiaomi `21061110AG` (`zxukpbdqmbcqkrvg`, MIUI `V140` / Android 13): dicek non-destruktif (1 akun Mi + 4 Google tidak dihapus); tercatat perilaku MIUI `INSTALL_FAILED_USER_RESTRICTED` pada `adb install` sebelum *Install via USB* aktif.
+  - Live Xiaomi `21061110AG` (`zxukpbdqmbcqkrvg`, MIUI `V140` / Android 13, non-DO): `adb install -r` berhasil setelah *Install via USB* aktif (1 akun Mi + 4 Google tetap aman); `StatusActivity` menampilkan **DISABLE BATTERY OPTIMIZATION** (tap → `MiuiResolverActivity`) dan **OPEN XIAOMI AUTOSTART SETTINGS** (tap → `com.miui.securitycenter/com.miui.permcenter.autostart.AutoStartManagementActivity`).
 - **Catatan/penyimpangan:** Sesuai aturan pilot #7, status `[~]` menunggu perangkat fisik tambahan (Honeywell, unit Xiaomi uji kosong untuk DO penuh, Android 9–10/12) serta jendela pengujian layar mati kontinu 8 jam di luar sesi ini.
 
 ### Task 26: Runbook pilot + laporan metrik + gerbang fase — `[ ]`
