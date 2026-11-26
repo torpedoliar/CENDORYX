@@ -89,6 +89,12 @@ data class EnrollmentConfig(val serverUrl: String, val token: String, val pins: 
             return "$scheme://$host$port$p"
         }
 
+        fun canAcceptUsbProvision(
+            isDeviceOwner: Boolean,
+            phase: AgentPhase,
+            hasCredential: Boolean,
+        ): Boolean = isDeviceOwner && !(phase == AgentPhase.ENROLLED && hasCredential)
+
         fun mask(token: String): String =
             if (token.length <= 4) "****" else token.take(4) + "…(" + token.length + ")"
     }

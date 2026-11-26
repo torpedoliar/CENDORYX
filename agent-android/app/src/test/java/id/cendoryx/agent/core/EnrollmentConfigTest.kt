@@ -97,4 +97,11 @@ class EnrollmentConfigTest {
         assertEquals("http://10.0.2.2:18780", c.serverUrl)
         assertTrue(c.pins.isEmpty())
     }
+
+    @Test fun usbProvisionRequiresDeviceOwnerAndUnenrolledState() {
+        assertTrue(EnrollmentConfig.canAcceptUsbProvision(isDeviceOwner = true, AgentPhase.UNENROLLED, hasCredential = false))
+        assertTrue(EnrollmentConfig.canAcceptUsbProvision(isDeviceOwner = true, AgentPhase.REENROLL_REQUIRED, hasCredential = false))
+        assertTrue(!EnrollmentConfig.canAcceptUsbProvision(isDeviceOwner = false, AgentPhase.UNENROLLED, hasCredential = false))
+        assertTrue(!EnrollmentConfig.canAcceptUsbProvision(isDeviceOwner = true, AgentPhase.ENROLLED, hasCredential = true))
+    }
 }

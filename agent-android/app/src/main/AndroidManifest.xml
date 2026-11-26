@@ -93,6 +93,15 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".admin.UsbProvisionReceiver"
+            android:exported="true"
+            android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="id.cendoryx.agent.USB_PROVISION" />
+            </intent-filter>
+        </receiver>
+
         <!-- Android 10+ provisioning: the setup wizard asks which mode the DPC wants. -->
         <activity
             android:name=".admin.GetProvisioningModeActivity"
