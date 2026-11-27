@@ -1,0 +1,62 @@
+name: Cleanup old Actions caches
+
+# Hapus cache Actions yang sudah tidak dipakai selama 3 hari.
+# GitHub sendiri baru menghapus cache setelah 7 hari tidak dipakai,
+# dan pengaturan Cache retention tidak tersedia di akun ini,
+# jadi workflow ini yang menegakkan batas 3 hari.
+# Cache yang masih dipakai tiap hari (mis. CI jalan harian) akan
+# tetap dipertahankan, karena last_accessed_at-nya selalu baru.
+# Hanya menghapus cache, tidak menyentuh kode, artifact, atau repo.
+
+on:
+  schedule:
+    # Setiap hari 01:00 UTC = 08:00 WIB
+    - cron: "0 1 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup-caches:
+    name: Delete caches unused for 3 days
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete caches not accessed in the last 3 days
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cutoff=$(date -u -d '3 days ago' +%s)
+          echo "Cutoff (last accessed before): $(date -u -d "@$cutoff" +%Y-%m-%dT%H:%M:%SZ)"
+          echo "Repository: $REPO"
+
+          gh api --paginate "repos/${REPO}/actions/caches?per_page=100" \
+            --jq -r '.actions_caches[] | [.id, .key, .size_in_bytes, .last_accessed_at] | @tsv' \
+            > caches.tsv || true
+
+          if [ ! -s caches.tsv ]; then
+            echo "No caches found."
+            exit 0
+          fi
+
+          echo "Found caches:"
+          cat caches.tsv
+
+          deleted=0
+          kept=0
+          while IFS="$(printf '\t')" read -r id key size last_accessed; do
+            last_ts=$(date -u -d "$last_accessed" +%s)
+            if [ "$last_ts" -lt "$cutoff" ]; then
+              echo "Deleting cache id=$id key=$key size=${size}B last_accessed=$last_accessed"
+              gh api -X DELETE "repos/${REPO}/actions/caches/${id}" || echo "Failed to delete cache id=$id, continuing."
+              deleted=$((deleted + 1))
+            else
+              echo "Keeping cache id=$id key=$key last_accessed=$last_accessed"
+              kept=$((kept + 1))
+            fi
+          done < caches.tsv
+
+          echo "Deleted: $deleted cache(s), kept: $kept cache(s)."
