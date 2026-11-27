@@ -417,6 +417,7 @@ export const id: Shape<typeof en> = {
         "restoreCheck": "Latihan restore terverifikasi",
         "restoreHint": "Backup terakhir: {{status}} ({{at}})",
         "restoreMissing": "Belum ada riwayat backup tercatat",
+        "restoreInstanceOnly": "Status backup ada di halaman kesehatan instansi (admin instansi).",
         "restoreConfirm": "Konfirmasi uji restore sudah lulus verifikasi",
         "stages": {
           "lab": "Fase 0 · Lab (1 unit/merek · 1 minggu)",
@@ -2138,6 +2139,10 @@ export const id: Shape<typeof en> = {
       "restartingNotice": "Server masih memulai ulang. Muat ulang halaman dalam beberapa saat.",
       "completedNotice": "Pembaruan selesai. Versi aktif sekarang: {{version}}.",
       "rolledBackNotice": "Pembaruan ke {{to}} dibatalkan otomatis (rollback): {{reason}}",
+      "rollbackTo": "Rollback ke v{{version}}",
+      "rollbackConfirm": "Rollback server ke v{{version}}? Binary versi sebelumnya akan dipulihkan dan server akan restart; migrasi database tidak dikembalikan.",
+      "rollbackStartedNotice": "Rollback ke v{{version}} dimulai. Server sedang restart…",
+      "rollbackError": "Gagal memulai rollback.",
       "col": {
         "version": "Versi",
         "channel": "Kanal",

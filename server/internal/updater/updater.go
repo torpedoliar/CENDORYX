@@ -29,6 +29,7 @@ import (
 )
 
 var exitFn = os.Exit
+var targetOS = runtime.GOOS
 
 // SetExitFnForTest overrides process exit during self-update tests and returns a restore callback.
 func SetExitFnForTest(fn func(int)) func() {
@@ -39,6 +40,17 @@ func SetExitFnForTest(fn func(int)) func() {
 		exitFn = fn
 	}
 	return func() { exitFn = prev }
+}
+
+// SetTargetOSForTest overrides OS gating in rollback tests and returns a restore callback.
+func SetTargetOSForTest(goos string) func() {
+	prev := targetOS
+	if goos == "" {
+		targetOS = runtime.GOOS
+	} else {
+		targetOS = goos
+	}
+	return func() { targetOS = prev }
 }
 
 // ServiceController stops and starts the supervised target service or daemon.
@@ -303,6 +315,198 @@ func (e *Engine) StartBundleAsync(ctx context.Context, r io.ReaderAt, size int64
 		_, _ = e.executePrepared(bgCtx, prep)
 	}()
 	return rec, nil
+}
+
+// RollbackAvailable reports whether a manual native Linux rollback to the previous version is ready.
+func (e *Engine) RollbackAvailable() (bool, string) {
+	if e.Busy() {
+		return false, ""
+	}
+	targetVer, _, err := e.checkRollback()
+	if err != nil {
+		return false, ""
+	}
+	return true, targetVer
+}
+
+// Rollback restores the previous native binaries (.old) without reverting database migrations.
+func (e *Engine) Rollback(ctx context.Context, trigger string) (RunRecord, error) {
+	e.mu.Lock()
+	if e.busy {
+		e.mu.Unlock()
+		return RunRecord{Status: "failed"}, errors.New("another update is already running")
+	}
+	e.busy = true
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		e.busy = false
+		e.mu.Unlock()
+	}()
+
+	rec, err := e.prepareRollback(trigger)
+	if err != nil {
+		return rec, err
+	}
+	return e.executeRollback(ctx, rec)
+}
+
+// StartRollbackAsync validates rollback eligibility synchronously, then swaps and restarts asynchronously.
+func (e *Engine) StartRollbackAsync(ctx context.Context, trigger string) (RunRecord, error) {
+	e.mu.Lock()
+	if e.busy {
+		e.mu.Unlock()
+		return RunRecord{Status: "failed"}, errors.New("another update is already running")
+	}
+	e.busy = true
+	e.mu.Unlock()
+
+	rec, err := e.prepareRollback(trigger)
+	if err != nil {
+		e.mu.Lock()
+		e.busy = false
+		e.mu.Unlock()
+		return rec, err
+	}
+	go func() {
+		defer func() {
+			e.mu.Lock()
+			e.busy = false
+			e.mu.Unlock()
+		}()
+		bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		_, _ = e.executeRollback(bgCtx, rec)
+	}()
+	return rec, nil
+}
+
+func (e *Engine) checkRollback() (targetVer, currentVer string, err error) {
+	if e.cfg.Mode != "native" || targetOS == "windows" {
+		return "", "", errors.New("rollback not supported in this mode")
+	}
+	if e.cfg.BinDir == "" {
+		return "", "", errors.New("updater bin_dir is not configured")
+	}
+	hist := e.History()
+	if len(hist) == 0 {
+		return "", "", errors.New("no update history available for rollback")
+	}
+	last := hist[0]
+	if last.Status != "succeeded" || last.FromVersion == "" || last.ToVersion == "" {
+		return "", "", errors.New("latest update run is not a succeeded upgrade")
+	}
+	for _, name := range targetBinaryNames(e.cfg.Product) {
+		oldPath := filepath.Join(e.cfg.BinDir, name+".old")
+		if st, serr := os.Stat(oldPath); serr != nil || st.IsDir() {
+			return "", "", fmt.Errorf("missing backup binary %s.old", name)
+		}
+	}
+	activeVer, verr := fetchActiveVersion(e.cfg.VersionURL)
+	if verr != nil {
+		return "", "", fmt.Errorf("check active version: %w", verr)
+	}
+	if strings.TrimPrefix(strings.TrimSpace(activeVer), "v") != strings.TrimPrefix(strings.TrimSpace(last.ToVersion), "v") {
+		return "", "", fmt.Errorf("active version %q does not match latest update %q", activeVer, last.ToVersion)
+	}
+	return last.FromVersion, last.ToVersion, nil
+}
+
+func (e *Engine) prepareRollback(trigger string) (RunRecord, error) {
+	if strings.TrimSpace(trigger) == "" {
+		trigger = "rollback"
+	}
+	targetVer, currentVer, err := e.checkRollback()
+	if err != nil {
+		return RunRecord{
+			Product:      e.cfg.Product,
+			Trigger:      trigger,
+			Status:       "failed",
+			ErrorMessage: err.Error(),
+		}, err
+	}
+	rec := RunRecord{
+		ID:          newRunID(),
+		Product:     e.cfg.Product,
+		FromVersion: currentVer,
+		ToVersion:   targetVer,
+		Trigger:     trigger,
+		Status:      "running",
+		StartedAt:   time.Now().UTC(),
+	}
+	e.recordRun(rec)
+	return rec, nil
+}
+
+func (e *Engine) executeRollback(ctx context.Context, rec RunRecord) (RunRecord, error) {
+	finish := func(status string, err error) (RunRecord, error) {
+		t := time.Now().UTC()
+		rec.Status = status
+		rec.FinishedAt = &t
+		if err != nil {
+			rec.ErrorMessage = err.Error()
+		}
+		e.recordRun(rec)
+		return rec, err
+	}
+
+	bins := targetBinaryNames(e.cfg.Product)
+	if e.svc != nil {
+		if err := e.svc.Stop(ctx); err != nil {
+			return finish("failed", fmt.Errorf("stop service: %w", err))
+		}
+	}
+
+	failAndRevert := func(cause error) (RunRecord, error) {
+		if e.svc != nil {
+			_ = e.svc.Stop(context.Background())
+		}
+		revertRollbackBinaries(e.cfg.BinDir, bins)
+		if e.svc != nil {
+			_ = e.svc.Start(context.Background())
+			_ = e.waitReady(context.Background(), "")
+		}
+		return finish("failed", cause)
+	}
+
+	if err := swapRollbackBinaries(e.cfg.BinDir, bins); err != nil {
+		return failAndRevert(fmt.Errorf("swap rollback binaries: %w", err))
+	}
+	if e.svc != nil {
+		if err := e.svc.Start(ctx); err != nil {
+			return failAndRevert(fmt.Errorf("start service: %w", err))
+		}
+	}
+	if err := e.waitReady(ctx, rec.ToVersion); err != nil {
+		return failAndRevert(fmt.Errorf("health check failed: %w", err))
+	}
+	cleanupRollbackTemps(e.cfg.BinDir, bins)
+	return finish("succeeded", nil)
+}
+
+func fetchActiveVersion(versionURL string) (string, error) {
+	if strings.TrimSpace(versionURL) == "" {
+		return "", errors.New("version URL is not configured")
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get(versionURL)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("version URL returned HTTP %d", resp.StatusCode)
+	}
+	var v struct {
+		Version string `json:"version"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&v); err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(v.Version) == "" {
+		return "", errors.New("empty version from target")
+	}
+	return v.Version, nil
 }
 
 func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir string, rec *RunRecord, finish func(string, error) (RunRecord, error)) (RunRecord, error) {
@@ -846,6 +1050,58 @@ func restoreOldBinaries(binDir string, bins map[string]string) {
 			_ = os.Remove(dst)
 			_ = os.Rename(old, dst)
 		}
+	}
+}
+
+func renameWithRetry(src, dst string) error {
+	var rerr error
+	for i := 0; i < 12; i++ {
+		rerr = os.Rename(src, dst)
+		if rerr == nil {
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return rerr
+}
+
+func swapRollbackBinaries(binDir string, names []string) error {
+	for _, name := range names {
+		cur := filepath.Join(binDir, name)
+		old := cur + ".old"
+		bak := cur + ".rb-tmp"
+		_ = os.Remove(bak)
+		if _, err := os.Stat(cur); err == nil {
+			if err := renameWithRetry(cur, bak); err != nil {
+				revertRollbackBinaries(binDir, names)
+				return err
+			}
+		}
+		if err := renameWithRetry(old, cur); err != nil {
+			revertRollbackBinaries(binDir, names)
+			return err
+		}
+	}
+	return nil
+}
+
+func revertRollbackBinaries(binDir string, names []string) {
+	for _, name := range names {
+		cur := filepath.Join(binDir, name)
+		old := cur + ".old"
+		bak := cur + ".rb-tmp"
+		if _, err := os.Stat(bak); err == nil {
+			if _, cerr := os.Stat(cur); cerr == nil {
+				_ = renameWithRetry(cur, old)
+			}
+			_ = renameWithRetry(bak, cur)
+		}
+	}
+}
+
+func cleanupRollbackTemps(binDir string, names []string) {
+	for _, name := range names {
+		_ = os.Remove(filepath.Join(binDir, name+".rb-tmp"))
 	}
 }
 

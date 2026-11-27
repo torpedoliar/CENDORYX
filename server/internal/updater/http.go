@@ -27,13 +27,16 @@ func NewHTTPHandler(eng *Engine, token string) http.Handler {
 	}
 
 	mux.HandleFunc("GET /v1/health", auth(func(w http.ResponseWriter, r *http.Request) {
+		rbAvail, rbTo := eng.RollbackAvailable()
 		writeJSON(w, http.StatusOK, map[string]any{
-			"status":  "ok",
-			"version": buildinfo.Current().Version,
-			"product": eng.cfg.Product,
-			"mode":    eng.cfg.Mode,
-			"busy":    eng.Busy(),
-			"history": eng.History(),
+			"status":              "ok",
+			"version":             buildinfo.Current().Version,
+			"product":             eng.cfg.Product,
+			"mode":                eng.cfg.Mode,
+			"busy":                eng.Busy(),
+			"rollback_available":  rbAvail,
+			"rollback_to_version": rbTo,
+			"history":             eng.History(),
 		})
 	}))
 
@@ -116,6 +119,55 @@ func NewHTTPHandler(eng *Engine, token string) http.Handler {
 				code = http.StatusConflict
 			}
 			writeJSON(w, code, map[string]any{"status": run.Status, "reason": applyErr.Error(), "run": run})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"status": run.Status, "run": run})
+	}))
+
+	mux.HandleFunc("POST /v1/rollback", auth(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Trigger string `json:"trigger"`
+			Async   bool   `json:"async"`
+		}
+		ct := strings.ToLower(r.Header.Get("Content-Type"))
+		if strings.HasPrefix(ct, "application/json") {
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil && err != io.EOF {
+				writeJSON(w, http.StatusBadRequest, map[string]string{"status": "invalid_request", "reason": "malformed json body"})
+				return
+			}
+		} else {
+			req.Trigger = r.FormValue("trigger")
+			req.Async = r.FormValue("async") == "1"
+		}
+		if !req.Async && r.URL.Query().Get("async") == "1" {
+			req.Async = true
+		}
+		trigger := strings.TrimSpace(req.Trigger)
+		if trigger == "" {
+			trigger = "rollback"
+		}
+
+		if req.Async {
+			run, rbErr := eng.StartRollbackAsync(r.Context(), trigger)
+			if rbErr != nil {
+				code := http.StatusUnprocessableEntity
+				if strings.Contains(rbErr.Error(), "already running") {
+					code = http.StatusConflict
+				}
+				writeJSON(w, code, map[string]any{"status": run.Status, "reason": rbErr.Error(), "run": run})
+				return
+			}
+			writeJSON(w, http.StatusAccepted, map[string]any{"status": run.Status, "run": run})
+			return
+		}
+
+		run, rbErr := eng.Rollback(r.Context(), trigger)
+		if rbErr != nil {
+			code := http.StatusUnprocessableEntity
+			if strings.Contains(rbErr.Error(), "already running") {
+				code = http.StatusConflict
+			}
+			writeJSON(w, code, map[string]any{"status": run.Status, "reason": rbErr.Error(), "run": run})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"status": run.Status, "run": run})

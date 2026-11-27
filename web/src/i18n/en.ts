@@ -414,6 +414,7 @@ export const en = {
         "restoreCheck": "Restore drill verified",
         "restoreHint": "Latest backup: {{status}} ({{at}})",
         "restoreMissing": "No backup run recorded yet",
+        "restoreInstanceOnly": "Backup status is shown on the instance health page (instance admin).",
         "restoreConfirm": "Confirm test restore verified on staging/lab",
         "stages": {
           "lab": "Phase 0 · Lab (1 device/brand · 1 wk)",
@@ -2135,6 +2136,10 @@ export const en = {
       "restartingNotice": "Server is still restarting. Refresh this page shortly.",
       "completedNotice": "Update complete. Running version is now {{version}}.",
       "rolledBackNotice": "Update to {{to}} rolled back automatically: {{reason}}",
+      "rollbackTo": "Rollback to v{{version}}",
+      "rollbackConfirm": "Roll back the server to v{{version}}? Previous binaries will be restored and the server will restart; database migrations are not reverted.",
+      "rollbackStartedNotice": "Rollback to v{{version}} started. The server is restarting…",
+      "rollbackError": "Failed to start rollback.",
       "col": {
         "version": "Version",
         "channel": "Channel",

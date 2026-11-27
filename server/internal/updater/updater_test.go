@@ -733,3 +733,224 @@ func TestSelfUpdateUpdater(t *testing.T) {
 		t.Fatalf("expected .new to be renamed away, stat err = %v", err)
 	}
 }
+
+type fakeVersionService struct {
+	mu      sync.Mutex
+	binPath string
+	active  string
+	stopped bool
+	starts  int
+	stops   int
+}
+
+func (f *fakeVersionService) Stop(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stopped = true
+	f.stops++
+	return nil
+}
+
+func (f *fakeVersionService) Start(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	raw, err := os.ReadFile(f.binPath)
+	if err != nil {
+		return err
+	}
+	f.active = strings.TrimSpace(string(raw))
+	f.stopped = false
+	f.starts++
+	return nil
+}
+
+func TestRollbackNativeSwapsOld(t *testing.T) {
+	restoreOS := updater.SetTargetOSForTest("linux")
+	t.Cleanup(restoreOS)
+
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	dataDir := filepath.Join(root, "data")
+	migDir := filepath.Join(root, "mig")
+	_ = os.MkdirAll(binDir, 0o755)
+	_ = os.MkdirAll(dataDir, 0o755)
+	_ = os.MkdirAll(migDir, 0o755)
+
+	targetExe := filepath.Join(binDir, exeName("cendoryx-license-server"))
+	if err := os.WriteFile(targetExe, []byte("0.1.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	svc := &fakeVersionService{binPath: targetExe, active: "0.1.0"}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		svc.mu.Lock()
+		stopped := svc.stopped
+		ver := svc.active
+		svc.mu.Unlock()
+		if stopped {
+			http.Error(w, "stopped", http.StatusServiceUnavailable)
+			return
+		}
+		if r.URL.Path == "/readyz" {
+			_, _ = w.Write([]byte(`{"status":"ready"}`))
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"version":%q}`, ver)
+	}))
+	defer srv.Close()
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kr, err := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := updater.Config{
+		Product:       release.ProductLicenseServer,
+		ListenAddr:    "127.0.0.1:18998",
+		AuthToken:     "test-rollback-token-123456",
+		DataDir:       dataDir,
+		BinDir:        binDir,
+		MigrationsDir: migDir,
+		ReadyURL:      srv.URL + "/readyz",
+		VersionURL:    srv.URL + "/v1/version",
+		Mode:          "native",
+		HealthTimeout: 2 * time.Second,
+	}
+	eng := updater.NewEngine(cfg, kr, svc)
+	eng.SetSkipDBForTest(true)
+
+	bundle := buildReleaseBundle(t, priv, release.ProductLicenseServer, "0.2.0", map[string][]byte{
+		exeName("cendoryx-license-server"): []byte("0.2.0"),
+	}, nil)
+	runUp, err := eng.ApplyBundle(context.Background(), bytes.NewReader(bundle), int64(len(bundle)), "up.zip", "manual", "0.1.0", nil)
+	if err != nil || runUp.Status != "succeeded" {
+		t.Fatalf("ApplyBundle = %+v, err=%v", runUp, err)
+	}
+
+	avail, toVer := eng.RollbackAvailable()
+	if !avail || toVer != "0.1.0" {
+		t.Fatalf("RollbackAvailable = (%v, %q), want (true, 0.1.0)", avail, toVer)
+	}
+
+	// Verify /v1/health exposes rollback_available & rollback_to_version.
+	h := updater.NewHTTPHandler(eng, cfg.AuthToken)
+	hReq := httptest.NewRequest(http.MethodGet, "/v1/health", nil)
+	hReq.Header.Set("Authorization", "Bearer "+cfg.AuthToken)
+	hRec := httptest.NewRecorder()
+	h.ServeHTTP(hRec, hReq)
+	if hRec.Code != http.StatusOK {
+		t.Fatalf("/v1/health = %d %s", hRec.Code, hRec.Body.String())
+	}
+	var hs updater.HealthStatus
+	if err := json.Unmarshal(hRec.Body.Bytes(), &hs); err != nil {
+		t.Fatal(err)
+	}
+	if !hs.RollbackAvailable || hs.RollbackToVersion != "0.1.0" {
+		t.Fatalf("health rollback fields = (%v, %q), want (true, 0.1.0)", hs.RollbackAvailable, hs.RollbackToVersion)
+	}
+
+	// Trigger rollback via /v1/rollback synchronously.
+	rbReq := httptest.NewRequest(http.MethodPost, "/v1/rollback", bytes.NewBufferString(`{"trigger":"rollback","async":false}`))
+	rbReq.Header.Set("Authorization", "Bearer "+cfg.AuthToken)
+	rbReq.Header.Set("Content-Type", "application/json")
+	rbRec := httptest.NewRecorder()
+	h.ServeHTTP(rbRec, rbReq)
+	if rbRec.Code != http.StatusOK {
+		t.Fatalf("POST /v1/rollback = %d %s", rbRec.Code, rbRec.Body.String())
+	}
+	var rbResp struct {
+		Status string            `json:"status"`
+		Run    updater.RunRecord `json:"run"`
+	}
+	if err := json.Unmarshal(rbRec.Body.Bytes(), &rbResp); err != nil {
+		t.Fatal(err)
+	}
+	if rbResp.Status != "succeeded" || rbResp.Run.FromVersion != "0.2.0" || rbResp.Run.ToVersion != "0.1.0" || rbResp.Run.Trigger != "rollback" {
+		t.Fatalf("rollback response = %+v", rbResp)
+	}
+
+	gotBin, _ := os.ReadFile(targetExe)
+	if string(gotBin) != "0.1.0" {
+		t.Fatalf("target binary after rollback = %q, want 0.1.0", string(gotBin))
+	}
+	if _, err := os.Stat(targetExe + ".rb-tmp"); !os.IsNotExist(err) {
+		t.Fatalf("expected .rb-tmp cleaned up, err=%v", err)
+	}
+	if availAfter, _ := eng.RollbackAvailable(); availAfter {
+		t.Fatal("expected RollbackAvailable == false after rollback")
+	}
+}
+
+func TestRollbackRefusedWithoutSucceededRun(t *testing.T) {
+	restoreOS := updater.SetTargetOSForTest("linux")
+	t.Cleanup(restoreOS)
+
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	dataDir := filepath.Join(root, "data")
+	_ = os.MkdirAll(binDir, 0o755)
+	_ = os.MkdirAll(dataDir, 0o755)
+
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	kr, _ := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(pub))
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"version":"0.2.0"}`))
+	}))
+	defer srv.Close()
+
+	// 1. Empty history refused.
+	cfg := updater.Config{
+		Product:    release.ProductLicenseServer,
+		AuthToken:  "test-rollback-token-123456",
+		DataDir:    dataDir,
+		BinDir:     binDir,
+		VersionURL: srv.URL + "/v1/version",
+		Mode:       "native",
+	}
+	eng := updater.NewEngine(cfg, kr, nil)
+	if avail, _ := eng.RollbackAvailable(); avail {
+		t.Fatal("expected RollbackAvailable == false with empty history")
+	}
+	if _, err := eng.Rollback(context.Background(), "rollback"); err == nil {
+		t.Fatal("expected Rollback to fail with empty history")
+	}
+
+	// 2. Latest run status = failed refused even if .old exists.
+	_ = os.WriteFile(filepath.Join(binDir, exeName("cendoryx-license-server")+".old"), []byte("0.1.0"), 0o755)
+	histJSON, _ := json.Marshal([]updater.RunRecord{{
+		ID:          "run-failed-1",
+		Product:     release.ProductLicenseServer,
+		FromVersion: "0.1.0",
+		ToVersion:   "0.2.0",
+		Status:      "failed",
+		StartedAt:   time.Now().UTC(),
+	}})
+	_ = os.WriteFile(filepath.Join(dataDir, "updater-history.json"), histJSON, 0o600)
+	eng2 := updater.NewEngine(cfg, kr, nil)
+	if avail, _ := eng2.RollbackAvailable(); avail {
+		t.Fatal("expected RollbackAvailable == false when latest run failed")
+	}
+	if _, err := eng2.Rollback(context.Background(), "rollback"); err == nil {
+		t.Fatal("expected Rollback to fail when latest run failed")
+	}
+
+	// 3. Docker mode refused with unsupported message.
+	dockerCfg := cfg
+	dockerCfg.Mode = "docker"
+	engDocker := updater.NewEngine(dockerCfg, kr, nil)
+	if _, err := engDocker.Rollback(context.Background(), "rollback"); err == nil || !strings.Contains(err.Error(), "not supported") {
+		t.Fatalf("docker rollback err = %v, want not supported", err)
+	}
+
+	// 4. Windows targetOS refused with unsupported message.
+	restoreWin := updater.SetTargetOSForTest("windows")
+	defer restoreWin()
+	if _, err := eng2.Rollback(context.Background(), "rollback"); err == nil || !strings.Contains(err.Error(), "not supported") {
+		t.Fatalf("windows rollback err = %v, want not supported", err)
+	}
+}

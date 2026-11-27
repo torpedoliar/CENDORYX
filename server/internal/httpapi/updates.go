@@ -39,6 +39,9 @@ func registerUpdatesRoutes(mux *http.ServeMux, opts Options) {
 	mux.Handle("POST /v1/instance/updates/upload", requireWriteOrigin(requireInstanceAdmin(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
 		handleUploadInstanceUpdate(w, r, opts, s)
 	}), opts))
+	mux.Handle("POST /v1/instance/updates/rollback", requireWriteOrigin(requireInstanceAdmin(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+		handleRollbackInstanceUpdate(w, r, opts, s)
+	}), opts))
 }
 
 func resolveLicenseServerURL(ctx context.Context, opts Options) string {
@@ -333,6 +336,45 @@ func handleUploadInstanceUpdate(w http.ResponseWriter, r *http.Request, opts Opt
 		return
 	}
 	run.ToVersion = updRun.ToVersion
+	writeJSON(w, http.StatusAccepted, map[string]any{"status": "running", "run": run})
+}
+
+func handleRollbackInstanceUpdate(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
+	uc := updater.NewClient(opts.UpdaterURL, opts.UpdaterToken)
+	if !uc.Configured() {
+		writeJSON(w, http.StatusServiceUnavailable, statusResponse{Status: "updater_unconfigured", Reason: "updater service is not configured"})
+		return
+	}
+
+	curVer := effectiveBuildInfo(opts).Version
+	now := opts.Now()
+	var run store.UpdateRun
+	if opts.UpdateStore != nil {
+		run, _ = opts.UpdateStore.InsertUpdateRun(r.Context(), store.UpdateRun{
+			Product:     release.ProductCendoryx,
+			FromVersion: curVer,
+			ToVersion:   "",
+			Trigger:     "rollback",
+			Status:      "running",
+			TriggeredBy: s.Email,
+			StartedAt:   now,
+		})
+	}
+
+	updRun, rbErr := uc.Rollback(r.Context(), "rollback", true)
+	if rbErr != nil {
+		if opts.UpdateStore != nil && run.ID != "" {
+			_ = opts.UpdateStore.FinishUpdateRun(r.Context(), run.ID, "failed", updRun.ToVersion, "", "", rbErr.Error(), opts.Now())
+		}
+		writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "rollback_rejected", Reason: rbErr.Error()})
+		return
+	}
+	if updRun.ToVersion != "" {
+		run.ToVersion = updRun.ToVersion
+		if pg, ok := opts.UpdateStore.(*store.PG); ok && pg != nil && run.ID != "" {
+			_ = pg.FinishUpdateRun(r.Context(), run.ID, "running", updRun.ToVersion, "", "", "", opts.Now())
+		}
+	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"status": "running", "run": run})
 }
 

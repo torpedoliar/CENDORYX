@@ -374,11 +374,11 @@ export async function beginTwoFactor(base: string, password: string): Promise<Ap
   return (await res.json()) as ApiTwoFactorBegin
 }
 
-export async function confirmTwoFactor(base: string, secret: string, code: string): Promise<ApiTwoFactorState> {
+export async function confirmTwoFactor(base: string, secret: string, code: string, password: string): Promise<ApiTwoFactorState> {
   const res = await fetch(base + "/v1/auth/2fa/confirm", {
     method: "POST", credentials: "include",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ secret, code }),
+    body: JSON.stringify({ secret, code, password }),
   })
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiTwoFactorState
@@ -925,8 +925,6 @@ export type ApiPilotReport = {
   remote_total: number
   remote_connected: number
   remote_success_pct: number | null
-  last_backup_at?: string
-  last_backup_status?: string
 }
 
 export type PilotReset = {
@@ -1655,6 +1653,8 @@ export type ApiUpdaterHealth = {
   product?: string
   mode?: string
   busy: boolean
+  rollback_available?: boolean
+  rollback_to_version?: string
   error?: string
 }
 
@@ -1737,6 +1737,19 @@ export async function uploadInstanceUpdateBundle(
     credentials,
     body: fd,
     signal: AbortSignal.timeout(120_000),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as { status: string; run?: ApiUpdateRun }
+}
+
+export async function rollbackInstanceUpdate(
+  base: string,
+  credentials: RequestCredentials = "include",
+): Promise<{ status: string; run?: ApiUpdateRun }> {
+  const res = await fetchWithDeadlineInit(base + "/v1/instance/updates/rollback", {
+    method: "POST",
+    headers: { Accept: "application/json" },
+    credentials,
   })
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as { status: string; run?: ApiUpdateRun }

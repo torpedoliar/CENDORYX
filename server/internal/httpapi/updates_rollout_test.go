@@ -288,3 +288,84 @@ func TestMDMUpdatesAPIFilterAndHistory(t *testing.T) {
 	}
 	_ = sha256.Size
 }
+
+func TestMDMUpdatesRollbackEndpoint(t *testing.T) {
+	var gotAuth string
+	var gotBody struct {
+		Trigger string `json:"trigger"`
+		Async   bool   `json:"async"`
+	}
+	rollbackCalled := false
+	updSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		if r.URL.Path != "/v1/rollback" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		rollbackCalled = true
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "running",
+			"run": updater.RunRecord{
+				ID:          "upd-rb-1",
+				Product:     release.ProductCendoryx,
+				FromVersion: "0.2.0",
+				ToVersion:   "0.1.0",
+				Trigger:     "rollback",
+				Status:      "running",
+			},
+		})
+	}))
+	defer updSrv.Close()
+
+	// 1. Non-instance-admin rejected (403).
+	hNonAdmin, nonCookie, _ := instanceSettingsServerWith(t, false, func(o *Options) {
+		o.BuildInfo = &buildinfo.Info{Version: "0.2.0"}
+		o.UpdaterURL = updSrv.URL
+		o.UpdaterToken = "upd-secret-token-123456"
+	})
+	reqNon := httptest.NewRequest(http.MethodPost, "/v1/instance/updates/rollback", nil)
+	reqNon.Header.Set("Origin", "http://localhost:5173")
+	reqNon.AddCookie(nonCookie)
+	rrNon := httptest.NewRecorder()
+	hNonAdmin.ServeHTTP(rrNon, reqNon)
+	if rrNon.Code != http.StatusForbidden {
+		t.Fatalf("non-instance-admin rollback = %d %s, want 403", rrNon.Code, rrNon.Body.String())
+	}
+	if rollbackCalled {
+		t.Fatal("updater /v1/rollback must not be called for non-instance-admin")
+	}
+
+	// 2. Unauthenticated rejected (401).
+	uStore := &memUpdateStore{}
+	h, cookie, _ := instanceSettingsServerWith(t, true, func(o *Options) {
+		o.BuildInfo = &buildinfo.Info{Version: "0.2.0"}
+		o.UpdaterURL = updSrv.URL
+		o.UpdaterToken = "upd-secret-token-123456"
+		o.UpdateStore = uStore
+	})
+	reqUnauth := httptest.NewRequest(http.MethodPost, "/v1/instance/updates/rollback", nil)
+	reqUnauth.Header.Set("Origin", "http://localhost:5173")
+	rrUnauth := httptest.NewRecorder()
+	h.ServeHTTP(rrUnauth, reqUnauth)
+	if rrUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth rollback = %d %s, want 401", rrUnauth.Code, rrUnauth.Body.String())
+	}
+
+	// 3. Instance admin triggers rollback -> forwards to updater /v1/rollback and records run.
+	reqOK := httptest.NewRequest(http.MethodPost, "/v1/instance/updates/rollback", nil)
+	reqOK.Header.Set("Origin", "http://localhost:5173")
+	reqOK.AddCookie(cookie)
+	rrOK := httptest.NewRecorder()
+	h.ServeHTTP(rrOK, reqOK)
+	if rrOK.Code != http.StatusAccepted {
+		t.Fatalf("instance-admin rollback = %d %s, want 202", rrOK.Code, rrOK.Body.String())
+	}
+	if !rollbackCalled || gotAuth != "Bearer upd-secret-token-123456" || gotBody.Trigger != "rollback" || !gotBody.Async {
+		t.Fatalf("updater call mismatch: called=%v auth=%q body=%+v", rollbackCalled, gotAuth, gotBody)
+	}
+	if len(uStore.runs) != 1 || uStore.runs[0].Trigger != "rollback" || uStore.runs[0].FromVersion != "0.2.0" {
+		t.Fatalf("recorded update runs = %+v", uStore.runs)
+	}
+}
