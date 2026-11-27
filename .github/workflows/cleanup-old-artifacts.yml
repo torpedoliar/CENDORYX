@@ -27,8 +27,8 @@ jobs:
           set -euo pipefail
 
           gh api --paginate "repos/${REPO}/actions/artifacts?per_page=100" \
-            --jq -r '.artifacts[] | [.id, .run_id, .name, .size_in_bytes, .created_at] | @tsv' \
-            > artifacts.tsv || true
+            | jq -r '.artifacts[] | [.id, .run_id, .name, .size_in_bytes, .created_at] | @tsv' \
+            > artifacts.tsv
 
           if [ ! -s artifacts.tsv ]; then
             echo "No artifacts found."
