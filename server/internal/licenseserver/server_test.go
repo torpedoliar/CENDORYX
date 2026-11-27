@@ -622,6 +622,78 @@ func TestSignedCheckinRevocationAndDuplicateWarning(t *testing.T) {
 	}
 }
 
+func TestCheckInPersistsLastUpdateStatus(t *testing.T) {
+	h := newTestHarness(t)
+	op := h.signIn(h.opEmail, h.opPass, h.opTOTP)
+
+	custRec := h.do(http.MethodPost, "/v1/customers", map[string]string{"name": "PT Update Status"}, op)
+	var cust Customer
+	if err := json.Unmarshal(custRec.Body.Bytes(), &cust); custRec.Code != http.StatusCreated || err != nil {
+		t.Fatalf("create customer: %d %v", custRec.Code, err)
+	}
+	codeRec := h.do(http.MethodPost, "/v1/activation-codes", map[string]any{
+		"customer_id": cust.ID, "seats": 10, "edition": "professional", "term": "monthly", "duration_months": 1, "valid_hours": 24,
+	}, op)
+	var code struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(codeRec.Body.Bytes(), &code); codeRec.Code != http.StatusCreated || err != nil {
+		t.Fatalf("create activation code: %d %v", codeRec.Code, err)
+	}
+
+	instID := "ffffffff-ffff-4fff-8fff-ffffffffffff"
+	pub, priv, fp := newInstKeys(t)
+	actReq, _ := SignActivationRequest(ActivationPayload{
+		ActivationCode: code.Code,
+		InstanceID:     instID,
+		PublicKey:      base64.StdEncoding.EncodeToString(pub),
+		KeyFingerprint: fp,
+		Name:           "Update Status Site",
+		Platform:       "linux",
+		Timestamp:      h.now.Format(time.RFC3339),
+	}, priv)
+	if rec := h.do(http.MethodPost, "/v1/installations/activate", actReq, nil); rec.Code != http.StatusCreated {
+		t.Fatalf("activate = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Invalid last_update_status rejected with 400.
+	badStatus, _ := SignCheckIn(CheckInPayload{
+		InstanceID:       instID,
+		KeyFingerprint:   fp,
+		LastUpdateStatus: "bogus",
+		Timestamp:        h.now.Format(time.RFC3339),
+	}, priv)
+	if rec := h.do(http.MethodPost, "/v1/installations/checkin", badStatus, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid last_update_status = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+
+	updAt := h.now.Add(-5 * time.Minute).UTC().Truncate(time.Second)
+	ci, _ := SignCheckIn(CheckInPayload{
+		InstanceID:        instID,
+		KeyFingerprint:    fp,
+		ServerVersion:     "0.3.0",
+		DeviceCount:       5,
+		SeatsUsed:         5,
+		LicenseState:      "valid",
+		LastUpdateStatus:  "succeeded",
+		LastUpdateVersion: "0.3.0",
+		LastUpdateAt:      updAt.Format(time.RFC3339),
+		Timestamp:         h.now.Format(time.RFC3339),
+	}, priv)
+	if rec := h.do(http.MethodPost, "/v1/installations/checkin", ci, nil); rec.Code != http.StatusOK {
+		t.Fatalf("checkin = %d %s", rec.Code, rec.Body.String())
+	}
+
+	got, err := h.store.GetInstallation(context.Background(), instID, h.now)
+	if err != nil {
+		t.Fatalf("GetInstallation: %v", err)
+	}
+	if got.LastUpdateStatus != "succeeded" || got.LastUpdateVersion != "0.3.0" || got.LastUpdateAt == nil || !got.LastUpdateAt.Equal(updAt) {
+		t.Fatalf("last update fields = status:%q version:%q at:%v, want succeeded / 0.3.0 / %v",
+			got.LastUpdateStatus, got.LastUpdateVersion, got.LastUpdateAt, updAt)
+	}
+}
+
 func TestOfflineSignRequest(t *testing.T) {
 	h := newTestHarness(t)
 	op := h.signIn(h.opEmail, h.opPass, h.opTOTP)

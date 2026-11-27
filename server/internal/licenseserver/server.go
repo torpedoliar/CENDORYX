@@ -934,6 +934,18 @@ func handleInstallationCheckIn(w http.ResponseWriter, r *http.Request, opts Opti
 		writeError(w, http.StatusBadRequest, "invalid_request", "device_count and seats_used must be >= 0")
 		return
 	}
+	switch strings.TrimSpace(req.LastUpdateStatus) {
+	case "", "running", "succeeded", "rolled_back", "failed":
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_request", "invalid last_update_status")
+		return
+	}
+	if rawAt := strings.TrimSpace(req.LastUpdateAt); rawAt != "" {
+		if _, err := time.Parse(time.RFC3339, rawAt); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "last_update_at must be RFC3339")
+			return
+		}
+	}
 
 	now := opts.now()
 	ip := clientIP(r, opts)
@@ -1084,6 +1096,16 @@ func isSecureCookie(r *http.Request, opts Options) bool {
 
 func operatorTOTPLabel(email string) string {
 	return "operator_totp:" + auth.NormalizeEmail(email)
+}
+
+// operatorPasswordMatches rechecks the acting principal's own password, so an
+// authentication-posture change cannot ride on a stolen session alone.
+func operatorPasswordMatches(actor Operator, password string) bool {
+	if strings.TrimSpace(password) == "" {
+		return false
+	}
+	ok, err := auth.VerifyPassword(actor.PasswordHash, password)
+	return err == nil && ok
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {

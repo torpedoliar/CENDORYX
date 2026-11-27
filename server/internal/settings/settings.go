@@ -60,11 +60,12 @@ const (
 	KeyBackupRetentionCount = "backup.retention_count"
 	KeyBackupPassphrase     = "backup.passphrase" // secret
 	// Updates & agent rollout (pilot plan Task 16).
-	KeyUpdatesWindowEnabled  = "updates.window_enabled"
-	KeyUpdatesWindowTime     = "updates.window_time"
-	KeyUpdatesChannel        = "updates.channel"
-	KeyAgentUpdateChannel    = "agent.update_channel"
-	KeyAgentUpdateRolloutPct = "agent.update_rollout_percent"
+	KeyUpdatesWindowEnabled      = "updates.window_enabled"
+	KeyUpdatesWindowTime         = "updates.window_time"
+	KeyUpdatesChannel            = "updates.channel"
+	KeyUpdatesLastNotifiedVer    = "updates.last_notified_version"
+	KeyAgentUpdateChannel        = "agent.update_channel"
+	KeyAgentUpdateRolloutPct     = "agent.update_rollout_percent"
 )
 
 // DefaultAgentPort is the device listener port when the agent host names none.
@@ -78,7 +79,7 @@ var stringKeys = map[string]bool{KeySMTPAddr: true, KeySMTPFrom: true, KeySMTPUs
 	KeyAlertEmailTo: true, KeyAlertTelegramChat: true,
 	KeyDashboardURL: true, KeyDashboardInternalURL: true, KeyAgentHost: true, KeyAgentExtraHosts: true, KeyTrustedProxies: true,
 	KeyBackupTime: true, KeyBackupDir: true,
-	KeyUpdatesWindowTime: true, KeyUpdatesChannel: true, KeyAgentUpdateChannel: true}
+	KeyUpdatesWindowTime: true, KeyUpdatesChannel: true, KeyUpdatesLastNotifiedVer: true, KeyAgentUpdateChannel: true}
 
 // ErrNoMasterKey means a secret was written but this installation has no master key to
 // seal it with (dev without CENDORYX_MASTER_KEY; installers always write one).
@@ -119,11 +120,12 @@ type Snapshot struct {
 	BackupRetentionCount int
 	BackupPassphrase     string
 	// Updates & agent rollout (Task 16).
-	UpdatesWindowEnabled      bool
-	UpdatesWindowTime         string
-	UpdatesChannel            string
-	AgentUpdateChannel        string
-	AgentUpdateRolloutPercent int
+	UpdatesWindowEnabled       bool
+	UpdatesWindowTime          string
+	UpdatesChannel             string
+	UpdatesLastNotifiedVersion string
+	AgentUpdateChannel         string
+	AgentUpdateRolloutPercent  int
 }
 
 // Defaults are the built-in values (ADR 0020 throttling, ADR 0010 retention). Enrollment is
@@ -375,11 +377,12 @@ type Patch struct {
 	BackupDir                                  *string
 	BackupRetentionCount                       *int
 	BackupPassphrase                           *string
-	UpdatesWindowEnabled                       *bool
-	UpdatesWindowTime                          *string
-	UpdatesChannel                             *string
-	AgentUpdateChannel                         *string
-	AgentUpdateRolloutPercent                  *int
+	UpdatesWindowEnabled       *bool
+	UpdatesWindowTime          *string
+	UpdatesChannel             *string
+	UpdatesLastNotifiedVersion *string
+	AgentUpdateChannel         *string
+	AgentUpdateRolloutPercent  *int
 }
 
 // Public is what the dashboard may see: every value except secrets, which are reduced to
@@ -636,6 +639,7 @@ func (s *Service) prepare(p Patch) (Snapshot, map[string][]byte, error) {
 		{KeyBackupPassphrase, p.BackupPassphrase, &next.BackupPassphrase},
 		{KeyUpdatesWindowTime, p.UpdatesWindowTime, &next.UpdatesWindowTime},
 		{KeyUpdatesChannel, p.UpdatesChannel, &next.UpdatesChannel},
+		{KeyUpdatesLastNotifiedVer, p.UpdatesLastNotifiedVersion, &next.UpdatesLastNotifiedVersion},
 		{KeyAgentUpdateChannel, p.AgentUpdateChannel, &next.AgentUpdateChannel},
 	} {
 		if err := putStr(f.key, f.v, f.dst); err != nil {
@@ -779,6 +783,8 @@ func setString(dst *Snapshot, key, v string) error {
 		dst.UpdatesWindowTime = v
 	case KeyUpdatesChannel:
 		dst.UpdatesChannel = v
+	case KeyUpdatesLastNotifiedVer:
+		dst.UpdatesLastNotifiedVersion = v
 	case KeyAgentUpdateChannel:
 		dst.AgentUpdateChannel = v
 	default:

@@ -21,8 +21,10 @@ type UpdateRun struct {
 	RollbackReason string     `json:"rollback_reason,omitempty"`
 	ErrorMessage   string     `json:"error_message,omitempty"`
 	TriggeredBy    string     `json:"triggered_by,omitempty"`
+	UpdaterRunID   string     `json:"updater_run_id,omitempty"`
 	StartedAt      time.Time  `json:"started_at"`
 	FinishedAt     *time.Time `json:"finished_at,omitempty"`
+	NotifiedAt     *time.Time `json:"notified_at,omitempty"`
 }
 
 // InsertUpdateRun inserts a new update_run row and returns it with generated id.
@@ -37,12 +39,12 @@ func (p *PG) InsertUpdateRun(ctx context.Context, run UpdateRun) (UpdateRun, err
 		run.Product = "cendoryx"
 	}
 	err := p.pool.QueryRow(ctx, `INSERT INTO public.update_run
-		(product, from_version, to_version, trigger, status, backup_path, rollback_reason, error_message, triggered_by, started_at, finished_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		(product, from_version, to_version, trigger, status, backup_path, rollback_reason, error_message, triggered_by, updater_run_id, started_at, finished_at, notified_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 		RETURNING id::text, started_at`,
 		run.Product, run.FromVersion, run.ToVersion, run.Trigger, run.Status,
-		run.BackupPath, run.RollbackReason, run.ErrorMessage, run.TriggeredBy,
-		run.StartedAt.UTC(), run.FinishedAt,
+		run.BackupPath, run.RollbackReason, run.ErrorMessage, run.TriggeredBy, run.UpdaterRunID,
+		run.StartedAt.UTC(), run.FinishedAt, run.NotifiedAt,
 	).Scan(&run.ID, &run.StartedAt)
 	if err != nil {
 		return UpdateRun{}, fmt.Errorf("insert update run: %w", err)
@@ -70,6 +72,49 @@ func (p *PG) FinishUpdateRun(ctx context.Context, id, status, toVersion, backupP
 	return nil
 }
 
+// SetUpdaterRunID records the updater daemon's run ID (and target version if known) on an update_run row.
+func (p *PG) SetUpdaterRunID(ctx context.Context, id, updaterRunID, toVersion string) error {
+	if !ids.IsUUID(id) {
+		return errors.New("update run id must be a UUID")
+	}
+	if _, err := p.pool.Exec(ctx, `UPDATE public.update_run
+		SET updater_run_id = COALESCE(NULLIF($2, ''), updater_run_id),
+			to_version = COALESCE(NULLIF($3, ''), to_version)
+		WHERE id = $1::uuid`,
+		ids.Normalize(id), updaterRunID, toVersion,
+	); err != nil {
+		return fmt.Errorf("set updater run id: %w", err)
+	}
+	return nil
+}
+
+// MarkUpdateRunNotified records when terminal notifications/audit for an update_run completed.
+func (p *PG) MarkUpdateRunNotified(ctx context.Context, id string, notifiedAt time.Time) error {
+	if !ids.IsUUID(id) {
+		return errors.New("update run id must be a UUID")
+	}
+	if notifiedAt.IsZero() {
+		notifiedAt = time.Now().UTC()
+	}
+	if _, err := p.pool.Exec(ctx, `UPDATE public.update_run
+		SET notified_at = COALESCE(notified_at, $2)
+		WHERE id = $1::uuid`,
+		ids.Normalize(id), notifiedAt.UTC(),
+	); err != nil {
+		return fmt.Errorf("mark update run notified: %w", err)
+	}
+	return nil
+}
+
+// InstanceAuditTenantID returns the primary tenant UUID for installation-wide system audits.
+func (p *PG) InstanceAuditTenantID(ctx context.Context) (string, error) {
+	var tid string
+	if err := p.pool.QueryRow(ctx, `SELECT tenant_id::text FROM public.admin_user ORDER BY instance_admin DESC, active DESC, created_at ASC, id ASC LIMIT 1`).Scan(&tid); err != nil {
+		return "", err
+	}
+	return tid, nil
+}
+
 // ListUpdateRuns returns the newest update runs (default 30, max 200).
 func (p *PG) ListUpdateRuns(ctx context.Context, limit int) ([]UpdateRun, error) {
 	if limit < 1 {
@@ -79,7 +124,7 @@ func (p *PG) ListUpdateRuns(ctx context.Context, limit int) ([]UpdateRun, error)
 		limit = 200
 	}
 	rows, err := p.pool.Query(ctx, `SELECT id::text, product, from_version, to_version, trigger, status,
-		backup_path, rollback_reason, error_message, triggered_by, started_at, finished_at
+		backup_path, rollback_reason, error_message, triggered_by, updater_run_id, started_at, finished_at, notified_at
 		FROM public.update_run
 		ORDER BY started_at DESC, id DESC
 		LIMIT $1`, limit)
@@ -91,7 +136,7 @@ func (p *PG) ListUpdateRuns(ctx context.Context, limit int) ([]UpdateRun, error)
 	for rows.Next() {
 		var r UpdateRun
 		if err := rows.Scan(&r.ID, &r.Product, &r.FromVersion, &r.ToVersion, &r.Trigger, &r.Status,
-			&r.BackupPath, &r.RollbackReason, &r.ErrorMessage, &r.TriggeredBy, &r.StartedAt, &r.FinishedAt); err != nil {
+			&r.BackupPath, &r.RollbackReason, &r.ErrorMessage, &r.TriggeredBy, &r.UpdaterRunID, &r.StartedAt, &r.FinishedAt, &r.NotifiedAt); err != nil {
 			return nil, fmt.Errorf("scan update run: %w", err)
 		}
 		out = append(out, r)

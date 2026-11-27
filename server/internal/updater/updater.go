@@ -1928,6 +1928,7 @@ func publishPilotAPKAllTenants(ctx context.Context, dbURL, apkBaseDir, apkPath s
 	}
 	rows.Close()
 
+	insertedAny := false
 	for _, tid := range tenants {
 		tDir := filepath.Join(apkBaseDir, tid)
 		if err := os.MkdirAll(tDir, 0o700); err != nil {
@@ -1962,6 +1963,27 @@ func publishPilotAPKAllTenants(ctx context.Context, dbURL, apkBaseDir, apkPath s
 		}
 		if res.RowsAffected() == 0 {
 			_ = os.Remove(dst)
+		} else {
+			insertedAny = true
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return err
+		}
+	}
+	if insertedAny {
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO public.instance_settings (key, value, updated_by, updated_at)
+			VALUES ('agent.update_rollout_percent', '0'::jsonb, 'updater:pilot-apk', now())
+			ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`); err != nil {
+			_ = tx.Rollback(ctx)
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT pg_notify('cendoryx_settings', 'agent.update_rollout_percent')`); err != nil {
+			_ = tx.Rollback(ctx)
+			return err
 		}
 		if err := tx.Commit(ctx); err != nil {
 			return err

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -25,11 +26,12 @@ type Connection struct {
 }
 
 type Lifecycle struct {
-	DB       *store.PG
-	Identity *identity.Holder
-	Ring     license.KeyRing
-	Version  string
-	mu       sync.Mutex
+	DB             *store.PG
+	Identity       *identity.Holder
+	Ring           license.KeyRing
+	Version        string
+	LastUpdateFunc func(context.Context) (status, version string, at *time.Time)
+	mu             sync.Mutex
 }
 
 func (l *Lifecycle) Verify(raw []byte) (license.File, error) {
@@ -126,7 +128,22 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 	if err != nil {
 		return err
 	}
-	out, err := CheckIn(ctx, s.URL, l.Identity.Current(), CheckInPayload{ServerVersion: l.Version, DeviceCount: count, SeatsUsed: count, LicenseState: state, Timestamp: now.UTC().Format(time.RFC3339)}, l.Ring)
+	payload := CheckInPayload{
+		ServerVersion: l.Version,
+		DeviceCount:   count,
+		SeatsUsed:     count,
+		LicenseState:  state,
+		Timestamp:     now.UTC().Format(time.RFC3339),
+	}
+	if l.LastUpdateFunc != nil {
+		st, ver, at := l.LastUpdateFunc(ctx)
+		payload.LastUpdateStatus = strings.TrimSpace(st)
+		payload.LastUpdateVersion = strings.TrimSpace(ver)
+		if at != nil && !at.IsZero() {
+			payload.LastUpdateAt = at.UTC().Format(time.RFC3339)
+		}
+	}
+	out, err := CheckIn(ctx, s.URL, l.Identity.Current(), payload, l.Ring)
 	if err != nil {
 		return err
 	}
@@ -158,6 +175,25 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 	s.Unreachable = false
 	s.Warned = false
 	return l.save(ctx, s, f, audit, now)
+}
+
+// TriggerCheckIn sends an immediate check-in when connected to a License Server
+// so recent update outcomes appear without waiting for the 24h periodic tick.
+func (l *Lifecycle) TriggerCheckIn(ctx context.Context) error {
+	if l == nil || l.DB == nil {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s, err := l.Status(ctx)
+	if err != nil || s.URL == "" {
+		return err
+	}
+	if err := l.check(ctx, s, store.SettingsAudit{}, time.Now().UTC()); err != nil {
+		slog.Warn("triggered license check-in failed", "error", err)
+		return err
+	}
+	return nil
 }
 
 func (l *Lifecycle) Run(ctx context.Context) {
