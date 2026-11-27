@@ -1,7 +1,9 @@
 package licenseserver
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -113,10 +115,11 @@ func TestOptional2FASetupLoginAndAdminActivation(t *testing.T) {
 		t.Fatalf("invalid 2fa/setup resp: %v %s", err, setup2FARec.Body.String())
 	}
 
-	// Wrong 6-digit code fails activation.
+	// Wrong 6-digit code fails activation (the owner proves with their own password).
 	badEnable := h.do(http.MethodPost, "/v1/operators/"+opResp.Operator.ID+"/2fa/enable", map[string]string{
 		"totp_secret": totpSetup.Secret,
 		"totp_code":   "000000",
+		"password":    "founder-password-1234",
 	}, ownerCookie)
 	if badEnable.Code != http.StatusBadRequest {
 		t.Fatalf("enable with wrong TOTP = %d, want 400", badEnable.Code)
@@ -127,6 +130,7 @@ func TestOptional2FASetupLoginAndAdminActivation(t *testing.T) {
 	okEnable := h.do(http.MethodPost, "/v1/operators/"+opResp.Operator.ID+"/2fa/enable", map[string]string{
 		"totp_secret": totpSetup.Secret,
 		"totp_code":   validCode,
+		"password":    "founder-password-1234",
 	}, ownerCookie)
 	if okEnable.Code != http.StatusOK || !strings.Contains(okEnable.Body.String(), `"totp_enabled":true`) {
 		t.Fatalf("2fa/enable = %d %s", okEnable.Code, okEnable.Body.String())
@@ -150,7 +154,9 @@ func TestOptional2FASetupLoginAndAdminActivation(t *testing.T) {
 	}
 
 	// Owner can disable 2FA again; login returns to password-only.
-	disableRec := h.do(http.MethodPost, "/v1/operators/"+opResp.Operator.ID+"/2fa/disable", map[string]any{}, ownerCookie)
+	disableRec := h.do(http.MethodPost, "/v1/operators/"+opResp.Operator.ID+"/2fa/disable", map[string]string{
+		"password": "founder-password-1234",
+	}, ownerCookie)
 	if disableRec.Code != http.StatusOK || !strings.Contains(disableRec.Body.String(), `"totp_enabled":false`) {
 		t.Fatalf("2fa/disable = %d %s", disableRec.Code, disableRec.Body.String())
 	}
@@ -399,5 +405,185 @@ func TestReleaseUploadVerificationTokensAndMonotonicVersionCode(t *testing.T) {
 	m022JSON, _ := json.Marshal(m022)
 	if rec := uploadMultipart(m022JSON, files022, tokResp.RawToken, nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("upload with revoked token = %d, want 401", rec.Code)
+	}
+}
+
+func TestReleasePromoteAndTargetedBundleDownload(t *testing.T) {
+	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	st := NewMemStore()
+	box := testBox(t)
+	authMgr, err := LoadOrInitAuthority(context.Background(), st, box, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relPub, relPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relKR, err := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(relPub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dataDir := t.TempDir()
+	h := &testHarness{
+		t:           t,
+		store:       st,
+		box:         box,
+		authority:   authMgr,
+		now:         now,
+		ownerEmail:  "owner@vendor.example",
+		ownerPass:   "owner-secret-password-1",
+		opEmail:     "ops@vendor.example",
+		opPass:      "operator-secret-password-1",
+		viewerEmail: "viewer@vendor.example",
+		viewerPass:  "viewer-secret-password-1",
+	}
+	h.ownerTOTP = h.seedOperator("Owner", h.ownerEmail, h.ownerPass, RoleOwner)
+	h.opTOTP = h.seedOperator("Operator", h.opEmail, h.opPass, RoleOperator)
+	h.viewerTOTP = h.seedOperator("Viewer", h.viewerEmail, h.viewerPass, RoleViewer)
+	h.handler = NewHandler(Options{
+		Store:        st,
+		Authority:    authMgr,
+		Box:          box,
+		DataDir:      dataDir,
+		ReleaseKeys:  relKR,
+		SessionTTL:   8 * time.Hour,
+		LoginPolicy:  auth.DefaultLoginPolicy,
+		LoginLimiter: ratelimit.New(50, 120),
+		Now:          func() time.Time { return h.now },
+	})
+	op := h.signIn(h.opEmail, h.opPass, h.opTOTP)
+	viewer := h.signIn(h.viewerEmail, h.viewerPass, h.viewerTOTP)
+
+	// Build a multi-target release in pilot channel: linux-amd64, linux-arm64, windows-x64, docker-amd64, docker-arm64, and APK.
+	relDir := filepath.Join(defaultReleasesDir(dataDir), release.ProductCendoryx, "1.0.0")
+	if err := os.MkdirAll(relDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	mkSpec := func(osName, arch, kind, fname string, data []byte) release.ArtifactSpec {
+		if err := os.WriteFile(filepath.Join(relDir, fname), data, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(data)
+		return release.ArtifactSpec{
+			OS: osName, Arch: arch, Kind: kind, Filename: fname,
+			SizeBytes: int64(len(data)), SHA256: hex.EncodeToString(sum[:]),
+		}
+	}
+	apkBytes := apkinfotest.APK(
+		apkinfotest.Manifest("id.cendoryx.agent", 10, "1.0.0"),
+		apkinfotest.SigningBlock(apkinfotest.Cert(), apkinfotest.SchemeV3),
+	)
+	apkInfo, err := apkinfo.Parse(bytes.NewReader(apkBytes), int64(len(apkBytes)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifacts := []release.ArtifactSpec{
+		mkSpec("linux", "amd64", "tar.gz", "cendoryx-1.0.0-linux-amd64.tar.gz", []byte("linux-amd64-bin")),
+		mkSpec("linux", "arm64", "tar.gz", "cendoryx-1.0.0-linux-arm64.tar.gz", []byte("linux-arm64-bin")),
+		mkSpec("windows", "amd64", "msi", "cendoryx-server-1.0.0-x64.msi", []byte("windows-msi")),
+		mkSpec("linux", "amd64", "docker-archive", "cendoryx-1.0.0-docker-amd64.tar", []byte("docker-amd64-oci")),
+		mkSpec("linux", "arm64", "docker-archive", "cendoryx-1.0.0-docker-arm64.tar", []byte("docker-arm64-oci")),
+		mkSpec("android", "universal", "apk", "cendoryx-agent-1.0.0.apk", apkBytes),
+	}
+	m, err := release.SignManifest(release.Manifest{
+		FormatVersion: release.FormatVersion,
+		Product:       release.ProductCendoryx,
+		Version:       "1.0.0",
+		Channel:       release.ChannelPilot,
+		ReleasedAt:    now.Format(time.RFC3339),
+		Android: &release.AndroidMeta{
+			Package:           apkInfo.Package,
+			VersionCode:       apkInfo.VersionCode,
+			VersionName:       apkInfo.VersionName,
+			SignatureChecksum: apkInfo.SignatureChecksum(),
+		},
+		Artifacts: artifacts,
+	}, "r1", relPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawM, _ := json.Marshal(m)
+	saved, err := st.CreateRelease(context.Background(), ReleaseRecord{
+		Product: m.Product, Version: m.Version, Channel: m.Channel,
+		ReleasedAt: now, SignerKeyID: "r1", Verified: true,
+		Manifest: rawM, Artifacts: m.Artifacts, StorageRelDir: release.ProductCendoryx + "/1.0.0",
+	}, "operator", "op", h.opEmail, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Promote changes EffectiveChannel to stable while keeping manifest Ed25519 signature valid.
+	promRec := h.do(http.MethodPost, "/v1/releases/"+saved.ID+"/promote", map[string]string{"channel": "stable"}, op)
+	if promRec.Code != http.StatusOK {
+		t.Fatalf("promote = %d %s", promRec.Code, promRec.Body.String())
+	}
+	var promResp struct {
+		Release ReleaseRecord `json:"release"`
+	}
+	if err := json.Unmarshal(promRec.Body.Bytes(), &promResp); err != nil {
+		t.Fatal(err)
+	}
+	if promResp.Release.EffectiveChannel != "stable" || promResp.Release.PublishedChannel != "stable" || promResp.Release.Channel != "pilot" {
+		t.Fatalf("unexpected channels after promote: %+v", promResp.Release)
+	}
+	var parsedM release.Manifest
+	if err := json.Unmarshal(promResp.Release.Manifest, &parsedM); err != nil {
+		t.Fatal(err)
+	}
+	if err := release.VerifyManifest(parsedM, relKR); err != nil {
+		t.Fatalf("VerifyManifest failed after promote: %v", err)
+	}
+
+	// Invalid bundle target -> 400; missing target (for license-server without msi) -> 404.
+	if badRec := h.do(http.MethodGet, "/v1/releases/"+saved.ID+"/bundle?target=freebsd", nil, viewer); badRec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid target = %d, want 400", badRec.Code)
+	}
+	lsSaved, err := st.CreateRelease(context.Background(), ReleaseRecord{
+		Product: release.ProductLicenseServer, Version: "1.0.0", Channel: release.ChannelPilot,
+		ReleasedAt: now, SignerKeyID: "r1", Verified: true,
+		Manifest: rawM, Artifacts: []release.ArtifactSpec{artifacts[0]}, StorageRelDir: release.ProductCendoryx + "/1.0.0",
+	}, "operator", "op", h.opEmail, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missRec := h.do(http.MethodGet, "/v1/releases/"+lsSaved.ID+"/bundle?target=windows-x64", nil, viewer); missRec.Code != http.StatusNotFound {
+		t.Fatalf("missing target = %d, want 404", missRec.Code)
+	}
+
+	// GET /v1/releases/{id}/bundle?target=docker-amd64 returns only manifest.json + docker-amd64 tar + apk.
+	dlRec := h.do(http.MethodGet, "/v1/releases/"+saved.ID+"/bundle?target=docker-amd64", nil, viewer)
+	if dlRec.Code != http.StatusOK {
+		t.Fatalf("bundle docker-amd64 = %d %s", dlRec.Code, dlRec.Body.String())
+	}
+	gz, err := gzip.NewReader(bytes.NewReader(dlRec.Body.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+	tr := tar.NewReader(gz)
+	entries := map[string]bool{}
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries[hdr.Name] = true
+	}
+	if !entries["manifest.json"] || !entries["cendoryx-1.0.0-docker-amd64.tar"] || !entries["cendoryx-agent-1.0.0.apk"] {
+		t.Fatalf("docker-amd64 bundle missing expected entries: %+v", entries)
+	}
+	for _, forbidden := range []string{
+		"cendoryx-1.0.0-linux-amd64.tar.gz",
+		"cendoryx-1.0.0-linux-arm64.tar.gz",
+		"cendoryx-server-1.0.0-x64.msi",
+		"cendoryx-1.0.0-docker-arm64.tar",
+	} {
+		if entries[forbidden] {
+			t.Fatalf("docker-amd64 bundle unexpectedly included %s", forbidden)
+		}
 	}
 }

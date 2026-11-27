@@ -153,7 +153,22 @@
       tr.appendChild(tdId);
 
       tr.appendChild(cell(inst.customer_name || inst.customer_id));
-      tr.appendChild(cell(`Server: ${inst.server_version || '—'} · Agent: ${inst.agent_version || '—'} · Seat ${inst.seats_used}/${inst.device_count}`));
+
+      const tdVer = document.createElement('td');
+      const verLine = document.createElement('div');
+      verLine.textContent = `Server: ${inst.server_version || '—'} · Agent: ${inst.agent_version || '—'} · Seat ${inst.seats_used}/${inst.device_count}`;
+      tdVer.appendChild(verLine);
+      if (inst.pinned_version) {
+        tdVer.appendChild(pill('Pin v' + inst.pinned_version, 'warn'));
+      }
+      if (inst.last_update_status || inst.last_update_version || inst.last_update_at) {
+        const updLine = document.createElement('div');
+        updLine.className = 'muted';
+        updLine.textContent = `Update: ${inst.last_update_status || '—'}${inst.last_update_version ? ' v' + inst.last_update_version : ''}${inst.last_update_at ? ' (' + fmtDate(inst.last_update_at) + ')' : ''}`;
+        tdVer.appendChild(updLine);
+      }
+      tr.appendChild(tdVer);
+
       tr.appendChild(cell(fmtDate(inst.last_checkin_at)));
 
       const tdLic = document.createElement('td');
@@ -202,6 +217,21 @@
           $('issue-panel').classList.remove('hidden');
         };
         tdAct.appendChild(btnIssue);
+
+        const btnPin = document.createElement('button');
+        btnPin.type = 'button';
+        btnPin.className = 'btn small';
+        btnPin.textContent = 'Pin versi';
+        btnPin.onclick = () => {
+          $('pin-inst-id').value = inst.id;
+          $('pin-inst-label').textContent = (inst.name || inst.id) + ' (' + (inst.customer_name || '') + ')';
+          $('pin-version').value = inst.pinned_version || '';
+          $('pin-inst-meta').textContent =
+            `Server aktif: ${inst.server_version || '—'} | Pin: ${inst.pinned_version ? 'v' + inst.pinned_version : 'tidak di-pin'} | ` +
+            `Update terakhir: ${inst.last_update_status || '—'}${inst.last_update_version ? ' v' + inst.last_update_version : ''}${inst.last_update_at ? ' (' + fmtDate(inst.last_update_at) + ')' : ''}`;
+          $('pin-panel').classList.remove('hidden');
+        };
+        tdAct.appendChild(btnPin);
 
         if (inst.latest_license && !inst.latest_license.revoked_at) {
           const btnRev = document.createElement('button');
@@ -341,8 +371,10 @@
         b2.textContent = 'Nonaktifkan 2FA';
         b2.onclick = async () => {
           clearAlert();
+          const proof = prompt('Kata sandi Anda untuk menonaktifkan 2FA ' + op.email);
+          if (!proof) return;
           try {
-            await api('POST', '/v1/operators/' + op.id + '/2fa/disable', {});
+            await api('POST', '/v1/operators/' + op.id + '/2fa/disable', { password: proof });
             showAlert('2FA dinonaktifkan untuk ' + op.email, false);
             await loadAll();
           } catch (e) {
@@ -376,8 +408,11 @@
     const tbody = $('releases-table').querySelector('tbody');
     clearEl(tbody);
     const filter = $('releases-product-filter').value;
+    const canWrite = state.operator && (state.operator.role === 'owner' || state.operator.role === 'operator');
+    const bundleTargets = ['linux-amd64', 'linux-arm64', 'windows-x64', 'docker-amd64', 'docker-arm64'];
     for (const r of state.releases) {
       if (filter && r.product !== filter) continue;
+      const effChan = r.effective_channel || r.channel;
       const tr = document.createElement('tr');
       const tdProd = document.createElement('td');
       const strong = document.createElement('strong');
@@ -392,7 +427,21 @@
       tr.appendChild(tdProd);
 
       const tdChan = document.createElement('td');
-      tdChan.appendChild(pill(r.channel, r.channel === 'stable' ? 'ok' : 'warn'));
+      tdChan.appendChild(pill(effChan, effChan === 'stable' ? 'ok' : 'warn'));
+      if (r.published_channel && r.published_channel !== r.channel) {
+        const orig = document.createElement('div');
+        orig.className = 'muted';
+        orig.textContent = 'manifest: ' + r.channel;
+        tdChan.appendChild(orig);
+      }
+      if (r.yanked_at) {
+        const yPill = pill('YANKED', 'bad');
+        tdChan.appendChild(yPill);
+        const yWhy = document.createElement('div');
+        yWhy.className = 'muted';
+        yWhy.textContent = r.yanked_reason || 'Ditarik';
+        tdChan.appendChild(yWhy);
+      }
       if (r.min_from_version) {
         const mf = document.createElement('div');
         mf.className = 'muted';
@@ -437,11 +486,87 @@
       tr.appendChild(cell(fmtDate(r.released_at) + (r.uploaded_by ? ' · ' + r.uploaded_by : '')));
 
       const tdMan = document.createElement('td');
+      const actWrap = document.createElement('div');
+      actWrap.className = 'row-actions';
       const mLink = document.createElement('a');
       mLink.href = '/v1/releases/' + encodeURIComponent(r.id) + '/manifest';
       mLink.className = 'btn small';
       mLink.textContent = 'Manifest';
-      tdMan.appendChild(mLink);
+      actWrap.appendChild(mLink);
+
+      const targetSel = document.createElement('select');
+      for (const tgt of bundleTargets) {
+        const opt = document.createElement('option');
+        opt.value = tgt;
+        opt.textContent = tgt;
+        targetSel.appendChild(opt);
+      }
+      const bLink = document.createElement('a');
+      bLink.className = 'btn small';
+      bLink.textContent = 'Bundle offline';
+      const updateBundleHref = () => {
+        bLink.href = '/v1/releases/' + encodeURIComponent(r.id) + '/bundle?target=' + encodeURIComponent(targetSel.value);
+      };
+      updateBundleHref();
+      targetSel.addEventListener('change', updateBundleHref);
+      actWrap.appendChild(targetSel);
+      actWrap.appendChild(bLink);
+
+      if (canWrite) {
+        if (effChan !== 'stable') {
+          const btnProm = document.createElement('button');
+          btnProm.type = 'button';
+          btnProm.className = 'btn small primary';
+          btnProm.textContent = 'Promote to stable';
+          btnProm.onclick = async () => {
+            clearAlert();
+            try {
+              await api('POST', '/v1/releases/' + encodeURIComponent(r.id) + '/promote', { channel: 'stable' });
+              showAlert('Rilis dipromosikan ke kanal stable.', false);
+              await loadAll();
+            } catch (e) {
+              showAlert(e.message, true);
+            }
+          };
+          actWrap.appendChild(btnProm);
+        }
+        if (!r.yanked_at) {
+          const btnYank = document.createElement('button');
+          btnYank.type = 'button';
+          btnYank.className = 'btn small danger';
+          btnYank.textContent = 'Yank';
+          btnYank.onclick = async () => {
+            clearAlert();
+            const reason = prompt('Alasan yank rilis ' + r.version + ' (opsional):', '');
+            if (reason === null) return;
+            try {
+              await api('POST', '/v1/releases/' + encodeURIComponent(r.id) + '/yank', { reason });
+              showAlert('Rilis di-yank.', false);
+              await loadAll();
+            } catch (e) {
+              showAlert(e.message, true);
+            }
+          };
+          actWrap.appendChild(btnYank);
+        } else {
+          const btnUnyank = document.createElement('button');
+          btnUnyank.type = 'button';
+          btnUnyank.className = 'btn small';
+          btnUnyank.textContent = 'Unyank';
+          btnUnyank.onclick = async () => {
+            clearAlert();
+            try {
+              await api('POST', '/v1/releases/' + encodeURIComponent(r.id) + '/unyank', {});
+              showAlert('Status yank dicabut.', false);
+              await loadAll();
+            } catch (e) {
+              showAlert(e.message, true);
+            }
+          };
+          actWrap.appendChild(btnUnyank);
+        }
+      }
+      tdMan.appendChild(actWrap);
       tr.appendChild(tdMan);
 
       tbody.appendChild(tr);
@@ -866,6 +991,22 @@
   });
   $('issue-cancel').addEventListener('click', () => $('issue-panel').classList.add('hidden'));
 
+  $('pin-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    clearAlert();
+    try {
+      const id = $('pin-inst-id').value;
+      const version = $('pin-version').value.trim();
+      await api('PUT', '/v1/installations/' + encodeURIComponent(id) + '/pin', { version });
+      $('pin-panel').classList.add('hidden');
+      showAlert(version ? ('Instalasi di-pin ke v' + version + '.') : 'Pin versi dilepas.', false);
+      await loadAll();
+    } catch (e) {
+      showAlert(e.message, true);
+    }
+  });
+  $('pin-cancel').addEventListener('click', () => $('pin-panel').classList.add('hidden'));
+
   $('offline-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     clearAlert();
@@ -922,11 +1063,15 @@
     try {
       await api('POST', '/v1/operators/' + $('op-2fa-id').value + '/2fa/enable', {
         totp_secret: state.pending2FASecret,
-        totp_code: $('op-2fa-code').value
+        totp_code: $('op-2fa-code').value,
+        password: $('op-2fa-password').value,
+        current_totp_code: $('op-2fa-current-code').value
       });
       $('op-2fa-panel').classList.add('hidden');
+      $('op-2fa-password').value = '';
+      $('op-2fa-current-code').value = '';
       state.pending2FASecret = '';
-      showAlert('2FA berhasil diaktifkan.', false);
+      showAlert('2FA berhasil diaktifkan. Sesi Anda dicabut; silakan masuk kembali.', false);
       await loadAll();
     } catch (e) {
       showAlert(e.message, true);

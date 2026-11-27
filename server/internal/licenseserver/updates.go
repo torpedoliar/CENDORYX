@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/buildinfo"
@@ -28,6 +29,9 @@ func registerUpdateRoutes(mux *http.ServeMux, opts Options) {
 	mux.HandleFunc("POST /v1/installations/releases/{id}/download", func(w http.ResponseWriter, r *http.Request) {
 		handleInstallationReleaseDownload(w, r, opts)
 	})
+	mux.Handle("PUT /v1/installations/{id}/pin", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		handleSetInstallationPin(w, r, opts, actor)
+	})))
 
 	// License Server operator self-update routes (Owner only).
 	mux.Handle("GET /v1/self-updates", requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, _ Operator) {
@@ -121,8 +125,41 @@ func checkReleaseRecordEntitlement(rec ReleaseRecord, currentVersion string, lp 
 	return m, true, ""
 }
 
+func handleSetInstallationPin(w http.ResponseWriter, r *http.Request, opts Options, actor Operator) {
+	id := ids.Normalize(r.PathValue("id"))
+	if !ids.IsUUID(id) {
+		writeError(w, http.StatusBadRequest, "invalid_request", "invalid installation id")
+		return
+	}
+	var req struct {
+		Version string `json:"version"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	ver := strings.TrimSpace(req.Version)
+	if ver != "" {
+		if _, _, _, _, ok := release.ParseSemver(ver); !ok {
+			writeError(w, http.StatusBadRequest, "invalid_request", "version must be valid semver (e.g. 1.2.3)")
+			return
+		}
+		ver = strings.TrimPrefix(ver, "v")
+	}
+	inst, err := opts.Store.SetInstallationPin(r.Context(), id, ver, actor.Email)
+	if errors.Is(err, ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "installation not found")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "error", "failed to update installation pin")
+		return
+	}
+	writeJSON(w, http.StatusOK, inst)
+}
+
 func handleInstallationReleases(w http.ResponseWriter, r *http.Request, opts Options) {
-	req, _, lp, noLicReason, ok := verifyInstallationReleaseRequest(w, r, opts)
+	req, inst, lp, noLicReason, ok := verifyInstallationReleaseRequest(w, r, opts)
 	if !ok {
 		return
 	}
@@ -143,12 +180,21 @@ func handleInstallationReleases(w http.ResponseWriter, r *http.Request, opts Opt
 		out.Edition = lp.Edition
 	}
 	for _, rec := range list {
+		if rec.YankedAt != nil {
+			continue
+		}
 		_, eligible, reason := checkReleaseRecordEntitlement(rec, req.CurrentVersion, lp, noLicReason, kr, now)
+		if eligible && inst.PinnedVersion != "" {
+			if c, cmpOK := release.CompareSemver(rec.Version, inst.PinnedVersion); cmpOK && c > 0 {
+				eligible = false
+				reason = "pinned to v" + inst.PinnedVersion
+			}
+		}
 		out.Releases = append(out.Releases, AvailableReleaseDTO{
 			ID:                 rec.ID,
 			Product:            rec.Product,
 			Version:            rec.Version,
-			Channel:            rec.Channel,
+			Channel:            rec.effectiveChannel(),
 			MinFromVersion:     rec.MinFromVersion,
 			ReleaseNotes:       rec.ReleaseNotes,
 			ReleasedAt:         rec.ReleasedAt,
@@ -176,7 +222,7 @@ func handleInstallationReleaseDownload(w http.ResponseWriter, r *http.Request, o
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid release id")
 		return
 	}
-	req, _, lp, noLicReason, ok := verifyInstallationReleaseRequest(w, r, opts)
+	req, inst, lp, noLicReason, ok := verifyInstallationReleaseRequest(w, r, opts)
 	if !ok {
 		return
 	}
@@ -188,6 +234,16 @@ func handleInstallationReleaseDownload(w http.ResponseWriter, r *http.Request, o
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "error", "failed to load release")
 		return
+	}
+	if rec.YankedAt != nil {
+		writeError(w, http.StatusForbidden, "release_yanked", "release has been yanked")
+		return
+	}
+	if inst.PinnedVersion != "" {
+		if c, cmpOK := release.CompareSemver(rec.Version, inst.PinnedVersion); cmpOK && c > 0 {
+			writeError(w, http.StatusForbidden, "pinned", "pinned to v"+inst.PinnedVersion)
+			return
+		}
 	}
 	kr := resolveReleaseKeys(opts)
 	m, eligible, reason := checkReleaseRecordEntitlement(rec, req.CurrentVersion, lp, noLicReason, kr, opts.now())
@@ -211,6 +267,18 @@ func handleInstallationReleaseDownload(w http.ResponseWriter, r *http.Request, o
 }
 
 func stageReleaseTarGz(ctx context.Context, opts Options, rec ReleaseRecord, m release.Manifest) (*os.File, error) {
+	filtered := make([]release.ArtifactSpec, 0, len(m.Artifacts))
+	for _, a := range m.Artifacts {
+		if a.Kind == "docker-archive" {
+			continue
+		}
+		filtered = append(filtered, a)
+	}
+	m.Artifacts = filtered
+	return stageFilteredReleaseTarGz(ctx, opts, rec, m)
+}
+
+func stageFilteredReleaseTarGz(ctx context.Context, opts Options, rec ReleaseRecord, m release.Manifest) (*os.File, error) {
 	storageRoot, err := resolveReleaseStorageDir(ctx, opts)
 	if err != nil {
 		return nil, err
@@ -300,15 +368,20 @@ func handleGetSelfUpdates(w http.ResponseWriter, r *http.Request, opts Options) 
 	releases := make([]AvailableReleaseDTO, 0, len(list))
 	for _, rec := range list {
 		_, eligible, reason := checkReleaseRecordEntitlement(rec, curVer, nil, "", kr, now)
+		if rec.YankedAt != nil {
+			eligible = false
+			reason = "release has been yanked"
+		}
 		releases = append(releases, AvailableReleaseDTO{
 			ID:               rec.ID,
 			Product:          rec.Product,
 			Version:          rec.Version,
-			Channel:          rec.Channel,
+			Channel:          rec.effectiveChannel(),
 			MinFromVersion:   rec.MinFromVersion,
 			ReleaseNotes:     rec.ReleaseNotes,
 			ReleasedAt:       rec.ReleasedAt,
 			SignerKeyID:      rec.SignerKeyID,
+			Yanked:           rec.YankedAt != nil,
 			Eligible:         eligible,
 			IneligibleReason: reason,
 			Artifacts:        rec.Artifacts,
@@ -378,6 +451,9 @@ func triggerSelfUpdateByRelease(ctx context.Context, opts Options, uc *updater.C
 	}
 	if rec.Product != release.ProductLicenseServer {
 		return UpdateRun{}, http.StatusBadRequest, "invalid_request", "release is not for cendoryx-license-server"
+	}
+	if rec.YankedAt != nil {
+		return UpdateRun{}, http.StatusForbidden, "release_yanked", "release has been yanked"
 	}
 	curVer := buildinfo.Current().Version
 	m, eligible, reason := checkReleaseRecordEntitlement(rec, curVer, nil, "", resolveReleaseKeys(opts), opts.now())
@@ -524,7 +600,10 @@ func StartUpdateScheduler(ctx context.Context, opts Options) {
 			var best *ReleaseRecord
 			for i := range list {
 				rec := list[i]
-				if pubSet.UpdatesChannel == "stable" && rec.Channel != "stable" {
+				if rec.YankedAt != nil {
+					continue
+				}
+				if pubSet.UpdatesChannel == "stable" && rec.effectiveChannel() != "stable" {
 					continue
 				}
 				if _, ok, _ := checkReleaseRecordEntitlement(rec, curVer, nil, "", kr, opts.now()); ok {

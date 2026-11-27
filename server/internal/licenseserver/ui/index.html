@@ -279,6 +279,24 @@
               </div>
             </form>
           </div>
+
+          <div id="pin-panel" class="card hidden">
+            <h3>Detail Instalasi &amp; Pin Versi — <span id="pin-inst-label"></span></h3>
+            <div class="stack">
+              <div id="pin-inst-meta" class="notice"></div>
+              <form id="pin-form" class="grid-form">
+                <input id="pin-inst-id" type="hidden" />
+                <div>
+                  <label for="pin-version">Pin Versi (kosongkan untuk unpin)</label>
+                  <input id="pin-version" type="text" placeholder="mis. 1.2.0" />
+                </div>
+                <div class="row-actions">
+                  <button type="submit" id="pin-save-btn" class="btn primary">Pin versi</button>
+                  <button type="button" id="pin-cancel" class="btn">Tutup</button>
+                </div>
+              </form>
+            </div>
+          </div>
         </section>
 
         <!-- TAB: KODE AKTIVASI -->
@@ -405,6 +423,10 @@
                 <code id="op-2fa-secret" data-testid="op-2fa-secret"></code>
                 <form id="op-2fa-enable-form" class="stack" style="margin-top:8px;">
                   <input id="op-2fa-id" type="hidden" />
+                  <label for="op-2fa-password">Kata sandi Anda (bukti perubahan postur keamanan)</label>
+                  <input id="op-2fa-password" type="password" autocomplete="current-password" required />
+                  <label for="op-2fa-current-code">Kode Authenticator akun ini saat ini (hanya saat mengganti faktor)</label>
+                  <input id="op-2fa-current-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" />
                   <label for="op-2fa-code">Masukkan kode 6-digit dari Authenticator</label>
                   <input id="op-2fa-code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
                   <div class="row-actions">
@@ -469,7 +491,7 @@
                     <th>Android APK</th>
                     <th>Artefak &amp; SHA-256</th>
                     <th>Dirilis / Diunggah</th>
-                    <th>Manifest</th>
+                    <th>Bundle &amp; Aksi</th>
                   </tr>
                 </thead>
                 <tbody></tbody>

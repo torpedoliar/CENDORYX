@@ -84,6 +84,10 @@ type Store interface {
 	CreateRelease(ctx context.Context, rec ReleaseRecord, actorType, actorID, actorLabel string, now time.Time) (ReleaseRecord, error)
 	ListReleases(ctx context.Context, product string) ([]ReleaseRecord, error)
 	GetRelease(ctx context.Context, id string) (ReleaseRecord, error)
+	PromoteRelease(ctx context.Context, id, channel, actor string) (ReleaseRecord, error)
+	YankRelease(ctx context.Context, id, reason, actor string, now time.Time) (ReleaseRecord, error)
+	UnyankRelease(ctx context.Context, id, actor string) (ReleaseRecord, error)
+	SetInstallationPin(ctx context.Context, id, version, actor string) (Installation, error)
 
 	InsertUpdateRun(ctx context.Context, run UpdateRun) (UpdateRun, error)
 	FinishUpdateRun(ctx context.Context, id, status, toVersion, backupPath, rollbackReason, errMsg string, finishedAt time.Time) error
@@ -392,7 +396,8 @@ func (s *PGStore) ListInstallations(ctx context.Context, now time.Time) ([]Insta
 	rows, err := s.pool.Query(ctx, `SELECT i.id::text, i.customer_id::text, c.name, i.name, i.platform, i.region,
 			i.public_key, i.key_fingerprint, i.server_version, i.agent_version, i.device_count, i.seats_used,
 			i.license_state, i.last_checkin_at, i.last_ip, i.duplicate_warning, i.duplicate_warning_reason,
-			i.duplicate_warning_at, i.created_at, i.updated_at,
+			i.duplicate_warning_at, i.pinned_version, i.last_update_status, i.last_update_version, i.last_update_at,
+			i.created_at, i.updated_at,
 			l.id::text, l.key_id, l.format_version, l.seats, l.edition, l.term, l.issued_at, l.expires_at,
 			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.created_at
 		FROM license_installation i
@@ -420,7 +425,8 @@ func (s *PGStore) GetInstallation(ctx context.Context, id string, now time.Time)
 	row := s.pool.QueryRow(ctx, `SELECT i.id::text, i.customer_id::text, c.name, i.name, i.platform, i.region,
 			i.public_key, i.key_fingerprint, i.server_version, i.agent_version, i.device_count, i.seats_used,
 			i.license_state, i.last_checkin_at, i.last_ip, i.duplicate_warning, i.duplicate_warning_reason,
-			i.duplicate_warning_at, i.created_at, i.updated_at,
+			i.duplicate_warning_at, i.pinned_version, i.last_update_status, i.last_update_version, i.last_update_at,
+			i.created_at, i.updated_at,
 			l.id::text, l.key_id, l.format_version, l.seats, l.edition, l.term, l.issued_at, l.expires_at,
 			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.created_at
 		FROM license_installation i
@@ -453,7 +459,8 @@ func scanInstallationWithLatest(sc pgScanner) (Installation, error) {
 		&inst.ID, &inst.CustomerID, &inst.CustomerName, &inst.Name, &inst.Platform, &inst.Region,
 		&inst.PublicKey, &inst.KeyFingerprint, &inst.ServerVersion, &inst.AgentVersion, &inst.DeviceCount, &inst.SeatsUsed,
 		&inst.LicenseState, &inst.LastCheckinAt, &inst.LastIP, &inst.DuplicateWarning, &inst.DuplicateWarningReason,
-		&inst.DuplicateWarningAt, &inst.CreatedAt, &inst.UpdatedAt,
+		&inst.DuplicateWarningAt, &inst.PinnedVersion, &inst.LastUpdateStatus, &inst.LastUpdateVersion, &inst.LastUpdateAt,
+		&inst.CreatedAt, &inst.UpdatedAt,
 		&licID, &keyID, &fmtVer, &seats, &edition, &term, &issuedAt, &expiresAt,
 		&maintUntil, &signedFile, &revAt, &revReason, &revBy, &issBy, &licCreated,
 	)
@@ -857,6 +864,14 @@ func (s *PGStore) RecordCheckIn(ctx context.Context, payload CheckInPayload, cli
 		dupAt = &now
 	}
 
+	var updAt *time.Time
+	if rawUpd := strings.TrimSpace(payload.LastUpdateAt); rawUpd != "" {
+		if ts, perr := time.Parse(time.RFC3339, rawUpd); perr == nil {
+			u := ts.UTC()
+			updAt = &u
+		}
+	}
+
 	if _, err := tx.Exec(ctx, `UPDATE license_installation SET
 		server_version = COALESCE(NULLIF($2, ''), server_version),
 		agent_version = COALESCE(NULLIF($3, ''), agent_version),
@@ -868,11 +883,15 @@ func (s *PGStore) RecordCheckIn(ctx context.Context, payload CheckInPayload, cli
 		duplicate_warning = CASE WHEN $9 THEN true ELSE duplicate_warning END,
 		duplicate_warning_reason = CASE WHEN $9 THEN $10 ELSE duplicate_warning_reason END,
 		duplicate_warning_at = CASE WHEN $9 THEN $11 ELSE duplicate_warning_at END,
+		last_update_status = COALESCE(NULLIF($12, ''), last_update_status),
+		last_update_version = COALESCE(NULLIF($13, ''), last_update_version),
+		last_update_at = COALESCE($14, last_update_at),
 		updated_at = $7
 		WHERE id = $1::uuid`,
 		payload.InstanceID, strings.TrimSpace(payload.ServerVersion), strings.TrimSpace(payload.AgentVersion),
 		payload.DeviceCount, payload.SeatsUsed, strings.TrimSpace(payload.LicenseState), now, clientIP,
-		dupWarn, dupReason, dupAt); err != nil {
+		dupWarn, dupReason, dupAt,
+		strings.TrimSpace(payload.LastUpdateStatus), strings.TrimSpace(payload.LastUpdateVersion), updAt); err != nil {
 		return Installation{}, err
 	}
 	if dupWarn {
@@ -1221,6 +1240,27 @@ func (s *PGStore) MaxCendoryxAndroidVersionCode(ctx context.Context) (int64, err
 	return maxCode, err
 }
 
+const pgReleaseColumns = `id::text, product, version, channel, COALESCE(published_channel, ''), min_from_version, release_notes, released_at, signer_key_id, verified,
+	android_package, android_version_code, android_version_name, android_sig_checksum, manifest_json, artifacts_json, storage_rel_dir, uploaded_by,
+	yanked_at, yanked_reason, yanked_by, created_at`
+
+func scanReleaseRecord(sc pgScanner) (ReleaseRecord, error) {
+	var r ReleaseRecord
+	var manifestBytes, artifactsBytes []byte
+	err := sc.Scan(
+		&r.ID, &r.Product, &r.Version, &r.Channel, &r.PublishedChannel, &r.MinFromVersion, &r.ReleaseNotes, &r.ReleasedAt, &r.SignerKeyID, &r.Verified,
+		&r.AndroidPackage, &r.AndroidVersionCode, &r.AndroidVersionName, &r.AndroidSigChecksum, &manifestBytes, &artifactsBytes, &r.StorageRelDir, &r.UploadedBy,
+		&r.YankedAt, &r.YankedReason, &r.YankedBy, &r.CreatedAt,
+	)
+	if err != nil {
+		return ReleaseRecord{}, err
+	}
+	r.Manifest = json.RawMessage(manifestBytes)
+	_ = json.Unmarshal(artifactsBytes, &r.Artifacts)
+	r.EffectiveChannel = r.effectiveChannel()
+	return r, nil
+}
+
 func (s *PGStore) CreateRelease(ctx context.Context, rec ReleaseRecord, actorType, actorID, actorLabel string, now time.Time) (ReleaseRecord, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -1241,23 +1281,16 @@ func (s *PGStore) CreateRelease(ctx context.Context, rec ReleaseRecord, actorTyp
 	}
 	id := newUUIDString()
 	artsJSON, _ := json.Marshal(rec.Artifacts)
-	var out ReleaseRecord
-	var manifestBytes, artifactsBytes []byte
-	err = tx.QueryRow(ctx, `INSERT INTO license_release
+	out, err := scanReleaseRecord(tx.QueryRow(ctx, `INSERT INTO license_release
 		(id, product, version, channel, min_from_version, release_notes, released_at, signer_key_id, verified,
 		 android_package, android_version_code, android_version_name, android_sig_checksum, manifest_json, artifacts_json, storage_rel_dir, uploaded_by, created_at)
 		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14::jsonb, $15::jsonb, $16, $17, $18)
-		RETURNING id::text, product, version, channel, min_from_version, release_notes, released_at, signer_key_id, verified,
-		 android_package, android_version_code, android_version_name, android_sig_checksum, manifest_json, artifacts_json, storage_rel_dir, uploaded_by, created_at`,
+		RETURNING `+pgReleaseColumns,
 		id, rec.Product, rec.Version, rec.Channel, rec.MinFromVersion, rec.ReleaseNotes, rec.ReleasedAt, rec.SignerKeyID, rec.Verified,
-		rec.AndroidPackage, rec.AndroidVersionCode, rec.AndroidVersionName, rec.AndroidSigChecksum, string(rec.Manifest), string(artsJSON), rec.StorageRelDir, rec.UploadedBy, now).
-		Scan(&out.ID, &out.Product, &out.Version, &out.Channel, &out.MinFromVersion, &out.ReleaseNotes, &out.ReleasedAt, &out.SignerKeyID, &out.Verified,
-			&out.AndroidPackage, &out.AndroidVersionCode, &out.AndroidVersionName, &out.AndroidSigChecksum, &manifestBytes, &artifactsBytes, &out.StorageRelDir, &out.UploadedBy, &out.CreatedAt)
+		rec.AndroidPackage, rec.AndroidVersionCode, rec.AndroidVersionName, rec.AndroidSigChecksum, string(rec.Manifest), string(artsJSON), rec.StorageRelDir, rec.UploadedBy, now))
 	if err != nil {
 		return ReleaseRecord{}, mapPGErr(err)
 	}
-	out.Manifest = json.RawMessage(manifestBytes)
-	_ = json.Unmarshal(artifactsBytes, &out.Artifacts)
 	if err := insertAuditTx(ctx, tx, now, actorType, actorID, actorLabel, "release.upload", "release", out.ID,
 		map[string]any{"product": out.Product, "version": out.Version, "channel": out.Channel, "signer_key_id": out.SignerKeyID, "android_version_code": out.AndroidVersionCode}); err != nil {
 		return ReleaseRecord{}, err
@@ -1266,9 +1299,7 @@ func (s *PGStore) CreateRelease(ctx context.Context, rec ReleaseRecord, actorTyp
 }
 
 func (s *PGStore) ListReleases(ctx context.Context, product string) ([]ReleaseRecord, error) {
-	q := `SELECT id::text, product, version, channel, min_from_version, release_notes, released_at, signer_key_id, verified,
-		android_package, android_version_code, android_version_name, android_sig_checksum, manifest_json, artifacts_json, storage_rel_dir, uploaded_by, created_at
-		FROM license_release`
+	q := `SELECT ` + pgReleaseColumns + ` FROM license_release`
 	var args []any
 	if product != "" {
 		q += ` WHERE product = $1`
@@ -1282,36 +1313,117 @@ func (s *PGStore) ListReleases(ctx context.Context, product string) ([]ReleaseRe
 	defer rows.Close()
 	out := []ReleaseRecord{}
 	for rows.Next() {
-		var r ReleaseRecord
-		var manifestBytes, artifactsBytes []byte
-		if err := rows.Scan(&r.ID, &r.Product, &r.Version, &r.Channel, &r.MinFromVersion, &r.ReleaseNotes, &r.ReleasedAt, &r.SignerKeyID, &r.Verified,
-			&r.AndroidPackage, &r.AndroidVersionCode, &r.AndroidVersionName, &r.AndroidSigChecksum, &manifestBytes, &artifactsBytes, &r.StorageRelDir, &r.UploadedBy, &r.CreatedAt); err != nil {
+		r, err := scanReleaseRecord(rows)
+		if err != nil {
 			return nil, err
 		}
-		r.Manifest = json.RawMessage(manifestBytes)
-		_ = json.Unmarshal(artifactsBytes, &r.Artifacts)
 		out = append(out, r)
 	}
 	return out, rows.Err()
 }
 
 func (s *PGStore) GetRelease(ctx context.Context, id string) (ReleaseRecord, error) {
-	var r ReleaseRecord
-	var manifestBytes, artifactsBytes []byte
-	err := s.pool.QueryRow(ctx, `SELECT id::text, product, version, channel, min_from_version, release_notes, released_at, signer_key_id, verified,
-		android_package, android_version_code, android_version_name, android_sig_checksum, manifest_json, artifacts_json, storage_rel_dir, uploaded_by, created_at
-		FROM license_release WHERE id = $1::uuid`, id).
-		Scan(&r.ID, &r.Product, &r.Version, &r.Channel, &r.MinFromVersion, &r.ReleaseNotes, &r.ReleasedAt, &r.SignerKeyID, &r.Verified,
-			&r.AndroidPackage, &r.AndroidVersionCode, &r.AndroidVersionName, &r.AndroidSigChecksum, &manifestBytes, &artifactsBytes, &r.StorageRelDir, &r.UploadedBy, &r.CreatedAt)
+	r, err := scanReleaseRecord(s.pool.QueryRow(ctx, `SELECT `+pgReleaseColumns+` FROM license_release WHERE id = $1::uuid`, id))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ReleaseRecord{}, ErrNotFound
 	}
 	if err != nil {
 		return ReleaseRecord{}, mapPGErr(err)
 	}
-	r.Manifest = json.RawMessage(manifestBytes)
-	_ = json.Unmarshal(artifactsBytes, &r.Artifacts)
 	return r, nil
+}
+
+func (s *PGStore) PromoteRelease(ctx context.Context, id, channel, actor string) (ReleaseRecord, error) {
+	if !release.ValidChannel(channel) {
+		return ReleaseRecord{}, fmt.Errorf("invalid channel %q", channel)
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ReleaseRecord{}, err
+	}
+	defer tx.Rollback(ctx)
+	out, err := scanReleaseRecord(tx.QueryRow(ctx, `UPDATE license_release SET published_channel = $2 WHERE id = $1::uuid RETURNING `+pgReleaseColumns, id, channel))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ReleaseRecord{}, ErrNotFound
+	}
+	if err != nil {
+		return ReleaseRecord{}, mapPGErr(err)
+	}
+	if err := insertAuditTx(ctx, tx, time.Now().UTC(), "operator", "", actor, "release.promote", "release", out.ID,
+		map[string]any{"product": out.Product, "version": out.Version, "channel": channel}); err != nil {
+		return ReleaseRecord{}, err
+	}
+	return out, tx.Commit(ctx)
+}
+
+func (s *PGStore) YankRelease(ctx context.Context, id, reason, actor string, now time.Time) (ReleaseRecord, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	reason = strings.TrimSpace(reason)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ReleaseRecord{}, err
+	}
+	defer tx.Rollback(ctx)
+	out, err := scanReleaseRecord(tx.QueryRow(ctx, `UPDATE license_release SET yanked_at = $2, yanked_reason = $3, yanked_by = $4 WHERE id = $1::uuid RETURNING `+pgReleaseColumns,
+		id, now.UTC(), reason, actor))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ReleaseRecord{}, ErrNotFound
+	}
+	if err != nil {
+		return ReleaseRecord{}, mapPGErr(err)
+	}
+	if err := insertAuditTx(ctx, tx, now.UTC(), "operator", "", actor, "release.yank", "release", out.ID,
+		map[string]any{"product": out.Product, "version": out.Version, "reason": reason}); err != nil {
+		return ReleaseRecord{}, err
+	}
+	return out, tx.Commit(ctx)
+}
+
+func (s *PGStore) UnyankRelease(ctx context.Context, id, actor string) (ReleaseRecord, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return ReleaseRecord{}, err
+	}
+	defer tx.Rollback(ctx)
+	out, err := scanReleaseRecord(tx.QueryRow(ctx, `UPDATE license_release SET yanked_at = NULL, yanked_reason = '', yanked_by = '' WHERE id = $1::uuid RETURNING `+pgReleaseColumns, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ReleaseRecord{}, ErrNotFound
+	}
+	if err != nil {
+		return ReleaseRecord{}, mapPGErr(err)
+	}
+	if err := insertAuditTx(ctx, tx, time.Now().UTC(), "operator", "", actor, "release.unyank", "release", out.ID,
+		map[string]any{"product": out.Product, "version": out.Version}); err != nil {
+		return ReleaseRecord{}, err
+	}
+	return out, tx.Commit(ctx)
+}
+
+func (s *PGStore) SetInstallationPin(ctx context.Context, id, version, actor string) (Installation, error) {
+	now := time.Now().UTC()
+	version = strings.TrimSpace(version)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Installation{}, err
+	}
+	defer tx.Rollback(ctx)
+	tag, err := tx.Exec(ctx, `UPDATE license_installation SET pinned_version = $2, updated_at = $3 WHERE id = $1::uuid`, id, version, now)
+	if err != nil {
+		return Installation{}, mapPGErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return Installation{}, ErrNotFound
+	}
+	if err := insertAuditTx(ctx, tx, now, "operator", "", actor, "installation.pin", "installation", id,
+		map[string]any{"pinned_version": version}); err != nil {
+		return Installation{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Installation{}, err
+	}
+	return s.GetInstallation(ctx, id, now)
 }
 
 func (s *PGStore) InsertUpdateRun(ctx context.Context, run UpdateRun) (UpdateRun, error) {

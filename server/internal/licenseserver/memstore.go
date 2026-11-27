@@ -661,6 +661,18 @@ func (m *MemStore) RecordCheckIn(_ context.Context, payload CheckInPayload, clie
 	if payload.LicenseState != "" {
 		inst.LicenseState = payload.LicenseState
 	}
+	if s := strings.TrimSpace(payload.LastUpdateStatus); s != "" {
+		inst.LastUpdateStatus = s
+	}
+	if v := strings.TrimSpace(payload.LastUpdateVersion); v != "" {
+		inst.LastUpdateVersion = v
+	}
+	if rawUpd := strings.TrimSpace(payload.LastUpdateAt); rawUpd != "" {
+		if ts, err := time.Parse(time.RFC3339, rawUpd); err == nil {
+			u := ts.UTC()
+			inst.LastUpdateAt = &u
+		}
+	}
 	t := now
 	inst.LastCheckinAt = &t
 	inst.LastIP = clientIP
@@ -927,6 +939,7 @@ func (m *MemStore) CreateRelease(_ context.Context, rec ReleaseRecord, actorType
 	}
 	rec.ID = newUUIDString()
 	rec.CreatedAt = now
+	rec.EffectiveChannel = rec.effectiveChannel()
 	m.releases[rec.ID] = rec
 	m.appendAuditLocked(now, actorType, actorID, actorLabel, "release.upload", "release", rec.ID,
 		map[string]any{"product": rec.Product, "version": rec.Version, "channel": rec.Channel, "signer_key_id": rec.SignerKeyID, "android_version_code": rec.AndroidVersionCode})
@@ -941,6 +954,7 @@ func (m *MemStore) ListReleases(_ context.Context, product string) ([]ReleaseRec
 		if product != "" && r.Product != product {
 			continue
 		}
+		r.EffectiveChannel = r.effectiveChannel()
 		out = append(out, r)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ReleasedAt.After(out[j].ReleasedAt) })
@@ -954,7 +968,82 @@ func (m *MemStore) GetRelease(_ context.Context, id string) (ReleaseRecord, erro
 	if !ok {
 		return ReleaseRecord{}, ErrNotFound
 	}
+	r.EffectiveChannel = r.effectiveChannel()
 	return r, nil
+}
+
+func (m *MemStore) PromoteRelease(_ context.Context, id, channel, actor string) (ReleaseRecord, error) {
+	if !release.ValidChannel(channel) {
+		return ReleaseRecord{}, fmt.Errorf("invalid channel %q", channel)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.releases[id]
+	if !ok {
+		return ReleaseRecord{}, ErrNotFound
+	}
+	r.PublishedChannel = channel
+	r.EffectiveChannel = r.effectiveChannel()
+	m.releases[id] = r
+	m.appendAuditLocked(time.Now().UTC(), "operator", "", actor, "release.promote", "release", r.ID,
+		map[string]any{"product": r.Product, "version": r.Version, "channel": channel})
+	return r, nil
+}
+
+func (m *MemStore) YankRelease(_ context.Context, id, reason, actor string, now time.Time) (ReleaseRecord, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	reason = strings.TrimSpace(reason)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.releases[id]
+	if !ok {
+		return ReleaseRecord{}, ErrNotFound
+	}
+	t := now.UTC()
+	r.YankedAt = &t
+	r.YankedReason = reason
+	r.YankedBy = actor
+	r.EffectiveChannel = r.effectiveChannel()
+	m.releases[id] = r
+	m.appendAuditLocked(t, "operator", "", actor, "release.yank", "release", r.ID,
+		map[string]any{"product": r.Product, "version": r.Version, "reason": reason})
+	return r, nil
+}
+
+func (m *MemStore) UnyankRelease(_ context.Context, id, actor string) (ReleaseRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.releases[id]
+	if !ok {
+		return ReleaseRecord{}, ErrNotFound
+	}
+	r.YankedAt = nil
+	r.YankedReason = ""
+	r.YankedBy = ""
+	r.EffectiveChannel = r.effectiveChannel()
+	m.releases[id] = r
+	m.appendAuditLocked(time.Now().UTC(), "operator", "", actor, "release.unyank", "release", r.ID,
+		map[string]any{"product": r.Product, "version": r.Version})
+	return r, nil
+}
+
+func (m *MemStore) SetInstallationPin(_ context.Context, id, version, actor string) (Installation, error) {
+	now := time.Now().UTC()
+	version = strings.TrimSpace(version)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, ok := m.installations[id]
+	if !ok {
+		return Installation{}, ErrNotFound
+	}
+	inst.PinnedVersion = version
+	inst.UpdatedAt = now
+	m.installations[id] = inst
+	m.appendAuditLocked(now, "operator", "", actor, "installation.pin", "installation", inst.ID,
+		map[string]any{"pinned_version": version})
+	return m.buildInstallationLocked(inst, now), nil
 }
 
 func (m *MemStore) InsertUpdateRun(_ context.Context, run UpdateRun) (UpdateRun, error) {

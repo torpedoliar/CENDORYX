@@ -272,6 +272,244 @@ func TestInstallationReleasesSignedEntitlementAndDownload(t *testing.T) {
 	_ = buildinfo.Current()
 }
 
+func TestYankPinAndStageReleaseSkipsDockerArchive(t *testing.T) {
+	now := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	maintUntil := now.Add(90 * 24 * time.Hour)
+
+	st := NewMemStore()
+	mk, _ := secretbox.NewKey()
+	box, _ := secretbox.New(mk)
+	dataDir := t.TempDir()
+
+	authMgr, err := LoadOrInitAuthority(context.Background(), st, box, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relPub, relPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relKR, err := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(relPub))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := NewHandler(Options{
+		Store:        st,
+		Authority:    authMgr,
+		Box:          box,
+		DataDir:      dataDir,
+		ReleaseKeys:  relKR,
+		SessionTTL:   8 * time.Hour,
+		LoginPolicy:  auth.DefaultLoginPolicy,
+		LoginLimiter: ratelimit.New(50, 120),
+		Now:          func() time.Time { return now },
+	})
+
+	totpSec, _ := auth.NewTOTPSecret()
+	sealedTOTP, _ := box.Seal([]byte(totpSec), operatorTOTPLabel("owner@vendor.example"))
+	hash, _ := auth.HashPassword("owner-password-1234")
+	ownerOp, err := st.CreateOperator(context.Background(), OperatorCreate{
+		Email: "owner@vendor.example", DisplayName: "Owner", Role: RoleOwner,
+		PasswordHash: hash, TOTPSecretSealed: sealedTOTP,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := loginOperatorForTest(t, h, ownerOp.Email, "owner-password-1234", totpSec, now)
+
+	cust, err := st.CreateCustomer(context.Background(), CustomerInput{Name: "Fleet Corp"}, ownerOp.ID, ownerOp.Email, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	codeHash := sha256HexString("CDX-PIN00-YANK0-00001")
+	_, err = st.CreateActivationCode(context.Background(), ActivationCodeCreate{
+		CustomerID: cust.ID, CodeHash: codeHash, CodePrefix: "CDX-PIN00", Label: "prod",
+		Seats: 25, Edition: "enterprise", Term: "perpetual", DurationMonths: 12,
+		ExpiresAt: now.Add(24 * time.Hour), CreatedBy: ownerOp.ID, ActorLabel: ownerOp.Email,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instPub, instPriv, _ := ed25519.GenerateKey(rand.Reader)
+	instID := identity.Identity{
+		ID:          "00000000-0000-0000-0000-000000000077",
+		PublicKey:   instPub,
+		PrivateKey:  instPriv,
+		Fingerprint: identity.Fingerprint(instPub),
+	}
+	_, _, err = st.RedeemActivationCode(context.Background(), codeHash, ActivationPayload{
+		ActivationCode: "CDX-PIN00-YANK0-00001",
+		InstanceID:     instID.ID,
+		PublicKey:      instID.Public().PublicKey,
+		KeyFingerprint: instID.Fingerprint,
+		Platform:       "linux",
+		ServerVersion:  "0.1.0",
+		Timestamp:      now.Format(time.RFC3339),
+	}, "127.0.0.1", now, func(c ActivationCode) (IssuedLicense, error) {
+		lf, raw, keyID, err := authMgr.SignLicenseV2(instID.ID, instID.Fingerprint, c.Seats, c.Edition, c.Term, 1, 3, now)
+		if err != nil {
+			return IssuedLicense{}, err
+		}
+		return IssuedLicense{
+			InstallationID: instID.ID, KeyID: keyID, FormatVersion: 2,
+			Seats: lf.License.Seats, Edition: lf.License.Edition, Term: lf.License.Term,
+			IssuedAt: lf.License.IssuedAt, ExpiresAt: lf.License.ExpiresAt,
+			MaintenanceUntil: &maintUntil, SignedFile: raw, IssuedBy: ownerOp.ID,
+		}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	seedWithDocker := func(version string) ReleaseRecord {
+		relDir := filepath.Join(defaultReleasesDir(dataDir), release.ProductCendoryx, version)
+		if err := os.MkdirAll(relDir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		binName := "cendoryx-" + version + "-amd64.bin"
+		binPayload := []byte("linux-payload-" + version)
+		binSum := sha256.Sum256(binPayload)
+		ociName := "cendoryx-" + version + "-docker-amd64.tar"
+		ociPayload := []byte("docker-oci-archive-" + version)
+		ociSum := sha256.Sum256(ociPayload)
+		_ = os.WriteFile(filepath.Join(relDir, binName), binPayload, 0o640)
+		_ = os.WriteFile(filepath.Join(relDir, ociName), ociPayload, 0o640)
+
+		m, err := release.SignManifest(release.Manifest{
+			FormatVersion: release.FormatVersion,
+			Product:       release.ProductCendoryx,
+			Version:       version,
+			Channel:       release.ChannelStable,
+			ReleasedAt:    now.Format(time.RFC3339),
+			Artifacts: []release.ArtifactSpec{
+				{OS: "linux", Arch: "amd64", Kind: "binary", Filename: binName, SizeBytes: int64(len(binPayload)), SHA256: hex.EncodeToString(binSum[:])},
+				{OS: "linux", Arch: "amd64", Kind: "docker-archive", Filename: ociName, SizeBytes: int64(len(ociPayload)), SHA256: hex.EncodeToString(ociSum[:])},
+			},
+		}, "r1", relPriv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rawM, _ := json.Marshal(m)
+		saved, err := st.CreateRelease(context.Background(), ReleaseRecord{
+			Product: release.ProductCendoryx, Version: version, Channel: m.Channel,
+			ReleasedAt: now, SignerKeyID: "r1", Verified: true,
+			Manifest: rawM, Artifacts: m.Artifacts, StorageRelDir: release.ProductCendoryx + "/" + version,
+		}, "operator", ownerOp.ID, ownerOp.Email, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+
+	rel020 := seedWithDocker("0.2.0")
+	rel030 := seedWithDocker("0.3.0")
+
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	// 1. stageReleaseTarGz (and online download) skips docker-archive artifacts.
+	dst020 := filepath.Join(t.TempDir(), "020.tar.gz")
+	if err := DownloadReleaseBundle(context.Background(), srv.URL, instID, rel020.ID, "0.1.0", dst020, now); err != nil {
+		t.Fatalf("download 0.2.0: %v", err)
+	}
+	f020, err := os.Open(dst020)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f020.Close()
+	gz020, err := gzip.NewReader(f020)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz020.Close()
+	tr020 := tar.NewReader(gz020)
+	seen020 := map[string]bool{}
+	for {
+		hdr, err := tr020.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen020[hdr.Name] = true
+	}
+	if !seen020["manifest.json"] || !seen020["cendoryx-0.2.0-amd64.bin"] || seen020["cendoryx-0.2.0-docker-amd64.tar"] {
+		t.Fatalf("stageReleaseTarGz unexpected entries: %+v", seen020)
+	}
+
+	// 2. Yank rel030 -> removed from POST /v1/installations/releases and download returns 403 release_yanked.
+	yankRec := doHTTPTest(h, http.MethodPost, "/v1/releases/"+rel030.ID+"/yank", map[string]string{"reason": "critical regression"}, cookie)
+	if yankRec.Code != http.StatusOK {
+		t.Fatalf("yank = %d %s", yankRec.Code, yankRec.Body.String())
+	}
+	avail, err := FetchAvailableReleases(context.Background(), srv.URL, instID, release.ProductCendoryx, "0.1.0", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(avail.Releases) != 1 || avail.Releases[0].Version != "0.2.0" {
+		t.Fatalf("yanked release still visible in catalog: %+v", avail.Releases)
+	}
+	signedDLReq, _ := SignInstallationReleasesRequest(InstallationReleasesPayload{
+		InstanceID: instID.ID, KeyFingerprint: instID.Fingerprint, Product: release.ProductCendoryx,
+		CurrentVersion: "0.1.0", Timestamp: now.Format(time.RFC3339),
+	}, instPriv)
+	dlYanked := doHTTPTest(h, http.MethodPost, "/v1/installations/releases/"+rel030.ID+"/download", signedDLReq, nil)
+	if dlYanked.Code != http.StatusForbidden || !strings.Contains(dlYanked.Body.String(), `"release_yanked"`) {
+		t.Fatalf("download yanked = %d %s, want 403 release_yanked", dlYanked.Code, dlYanked.Body.String())
+	}
+
+	// Unyank restores visibility.
+	unyankRec := doHTTPTest(h, http.MethodPost, "/v1/releases/"+rel030.ID+"/unyank", map[string]any{}, cookie)
+	if unyankRec.Code != http.StatusOK {
+		t.Fatalf("unyank = %d %s", unyankRec.Code, unyankRec.Body.String())
+	}
+
+	// 3. Pin installation to 0.2.0: invalid semver rejected 400; 0.3.0 becomes Eligible=false ("pinned to v0.2.0") & download 403 pinned; 0.2.0 stays allowed.
+	badPin := doHTTPTest(h, http.MethodPut, "/v1/installations/"+instID.ID+"/pin", map[string]string{"version": "not-semver"}, cookie)
+	if badPin.Code != http.StatusBadRequest {
+		t.Fatalf("invalid pin = %d, want 400", badPin.Code)
+	}
+	okPin := doHTTPTest(h, http.MethodPut, "/v1/installations/"+instID.ID+"/pin", map[string]string{"version": "0.2.0"}, cookie)
+	if okPin.Code != http.StatusOK {
+		t.Fatalf("pin = %d %s", okPin.Code, okPin.Body.String())
+	}
+	availPinned, err := FetchAvailableReleases(context.Background(), srv.URL, instID, release.ProductCendoryx, "0.1.0", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(availPinned.Releases) != 2 {
+		t.Fatalf("got %d releases, want 2", len(availPinned.Releases))
+	}
+	if availPinned.Releases[0].Version != "0.3.0" || availPinned.Releases[0].Eligible || availPinned.Releases[0].IneligibleReason != "pinned to v0.2.0" {
+		t.Fatalf("0.3.0 should be blocked by pin: %+v", availPinned.Releases[0])
+	}
+	if availPinned.Releases[1].Version != "0.2.0" || !availPinned.Releases[1].Eligible {
+		t.Fatalf("0.2.0 should remain eligible <= pin: %+v", availPinned.Releases[1])
+	}
+	dlPinned := doHTTPTest(h, http.MethodPost, "/v1/installations/releases/"+rel030.ID+"/download", signedDLReq, nil)
+	if dlPinned.Code != http.StatusForbidden || !strings.Contains(dlPinned.Body.String(), `"pinned"`) {
+		t.Fatalf("download above pin = %d %s, want 403 pinned", dlPinned.Code, dlPinned.Body.String())
+	}
+
+	// Unpin restores access to 0.3.0.
+	unpin := doHTTPTest(h, http.MethodPut, "/v1/installations/"+instID.ID+"/pin", map[string]string{"version": ""}, cookie)
+	if unpin.Code != http.StatusOK {
+		t.Fatalf("unpin = %d %s", unpin.Code, unpin.Body.String())
+	}
+	availUnpinned, err := FetchAvailableReleases(context.Background(), srv.URL, instID, release.ProductCendoryx, "0.1.0", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !availUnpinned.Releases[0].Eligible {
+		t.Fatalf("0.3.0 should be eligible after unpin: %+v", availUnpinned.Releases[0])
+	}
+	dlUnpinned := doHTTPTest(h, http.MethodPost, "/v1/installations/releases/"+rel030.ID+"/download", signedDLReq, nil)
+	if dlUnpinned.Code != http.StatusOK {
+		t.Fatalf("download 0.3.0 after unpin = %d %s", dlUnpinned.Code, dlUnpinned.Body.String())
+	}
+}
+
 func loginOperatorForTest(t *testing.T, h http.Handler, email, password, totpSecret string, at time.Time) *http.Cookie {
 	t.Helper()
 	code, err := auth.TOTPCode(totpSecret, uint64(at.Unix()/30))
