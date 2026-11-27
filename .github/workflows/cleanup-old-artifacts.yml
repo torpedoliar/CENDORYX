@@ -1,0 +1,59 @@
+name: Cleanup old artifacts (one-time)
+
+# One-time cleanup, approved by the repo owner on 2026-11-27:
+# delete all CENDORYX Actions artifacts except those from the
+# latest workflow run. Keeps the newest run's 3 artifacts
+# (cendoryx-agent-debug-apk, -lint, -unit-tests) and deletes the
+# rest. Does not delete workflow runs, code, caches, or the repo.
+# Run manually from the Actions tab (workflow_dispatch).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  cleanup-artifacts:
+    name: Delete artifacts except latest run
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete artifacts from all runs except the latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          gh api --paginate "repos/${REPO}/actions/artifacts?per_page=100" \
+            --jq -r '.artifacts[] | [.id, .run_id, .name, .size_in_bytes, .created_at] | @tsv' \
+            > artifacts.tsv || true
+
+          if [ ! -s artifacts.tsv ]; then
+            echo "No artifacts found."
+            exit 0
+          fi
+
+          echo "Found artifacts:"
+          cat artifacts.tsv
+
+          latest_run=$(cut -f2 artifacts.tsv | sort -n | tail -n 1)
+          echo "Latest run id: $latest_run — its artifacts will be kept."
+
+          deleted=0
+          deleted_bytes=0
+          kept=0
+          while IFS="$(printf '\t')" read -r id run_id name size created; do
+            if [ "$run_id" = "$latest_run" ]; then
+              echo "Keeping artifact id=$id run=$run_id name=$name"
+              kept=$((kept + 1))
+            else
+              echo "Deleting artifact id=$id run=$run_id name=$name size=${size}B created=$created"
+              gh api -X DELETE "repos/${REPO}/actions/artifacts/${id}" || echo "Failed to delete artifact id=$id, continuing."
+              deleted=$((deleted + 1))
+              deleted_bytes=$((deleted_bytes + size))
+            fi
+          done < artifacts.tsv
+
+          echo "Deleted: $deleted artifact(s), about $deleted_bytes bytes. Kept: $kept artifact(s) from run $latest_run."
