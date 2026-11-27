@@ -23,6 +23,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/cendoryx/cendoryx/server/internal/apkinfo"
 	"github.com/cendoryx/cendoryx/server/internal/apkinfo/apkinfotest"
@@ -952,5 +953,331 @@ func TestRollbackRefusedWithoutSucceededRun(t *testing.T) {
 	defer restoreWin()
 	if _, err := eng2.Rollback(context.Background(), "rollback"); err == nil || !strings.Contains(err.Error(), "not supported") {
 		t.Fatalf("windows rollback err = %v, want not supported", err)
+	}
+}
+
+func encodeUTF16LE(s string, withBOM bool) []byte {
+	u := utf16.Encode([]rune(s))
+	out := make([]byte, 0, len(u)*2+2)
+	if withBOM {
+		out = append(out, 0xFF, 0xFE)
+	}
+	for _, r := range u {
+		out = append(out, byte(r), byte(r>>8))
+	}
+	return out
+}
+
+func buildWindowsMSIBundle(t *testing.T, priv ed25519.PrivateKey, ver string, msiBytes []byte) []byte {
+	t.Helper()
+	msiName := fmt.Sprintf("cendoryx-server-%s-x64.msi", ver)
+	sum := sha256.Sum256(msiBytes)
+	m := release.Manifest{
+		FormatVersion:  release.FormatVersion,
+		Product:        release.ProductCendoryx,
+		Version:        ver,
+		Channel:        release.ChannelPilot,
+		MinFromVersion: "0.0.9",
+		ReleasedAt:     "2026-11-27T12:00:00Z",
+		Artifacts: []release.ArtifactSpec{{
+			OS:        "windows",
+			Arch:      "amd64",
+			Variant:   "all-in-one",
+			Kind:      "msi",
+			Filename:  msiName,
+			SizeBytes: int64(len(msiBytes)),
+			SHA256:    hex.EncodeToString(sum[:]),
+		}},
+	}
+	signed, err := release.SignManifest(m, "r1", priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manJSON, _ := json.Marshal(signed)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	f1, _ := zw.Create("manifest.json")
+	_, _ = f1.Write(manJSON)
+	f2, _ := zw.Create(msiName)
+	_, _ = f2.Write(msiBytes)
+	_ = zw.Close()
+	return buf.Bytes()
+}
+
+func TestParseMSILogStatus(t *testing.T) {
+	dir := t.TempDir()
+
+	utf8OK := filepath.Join(dir, "ok-utf8.log")
+	_ = os.WriteFile(utf8OK, []byte("MSI (s) line 1\r\nInstallation success or error status: 0.\r\n"), 0o600)
+	if code, ok := updater.ParseMSILogStatus(utf8OK); !ok || code != 0 {
+		t.Fatalf("utf8 status = (%d, %v), want (0, true)", code, ok)
+	}
+
+	utf16Err := filepath.Join(dir, "err-utf16.log")
+	_ = os.WriteFile(utf16Err, encodeUTF16LE("MSI (s) line 1\r\nInstallation success or error status: 1603.\r\n", true), 0o600)
+	if code, ok := updater.ParseMSILogStatus(utf16Err); !ok || code != 1603 {
+		t.Fatalf("utf16 BOM status = (%d, %v), want (1603, true)", code, ok)
+	}
+
+	utf16NoBOM := filepath.Join(dir, "err-utf16-nobom.log")
+	_ = os.WriteFile(utf16NoBOM, encodeUTF16LE("Installation success or error status: 1618.\r\n", false), 0o600)
+	if code, ok := updater.ParseMSILogStatus(utf16NoBOM); !ok || code != 1618 {
+		t.Fatalf("utf16 no-BOM status = (%d, %v), want (1618, true)", code, ok)
+	}
+
+	noMarker := filepath.Join(dir, "nomarker.log")
+	_ = os.WriteFile(noMarker, []byte("nothing relevant here"), 0o600)
+	if code, ok := updater.ParseMSILogStatus(noMarker); ok {
+		t.Fatalf("noMarker = (%d, %v), want (_, false)", code, ok)
+	}
+	if code, ok := updater.ParseMSILogStatus(filepath.Join(dir, "missing.log")); ok {
+		t.Fatalf("missing = (%d, %v), want (_, false)", code, ok)
+	}
+}
+
+func TestReconcilePendingMSI(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	kr, _ := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(pub))
+
+	var mu sync.Mutex
+	ready := true
+	activeVer := "0.2.0"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		isReady := ready
+		ver := activeVer
+		mu.Unlock()
+		if r.URL.Path == "/readyz" {
+			if !isReady {
+				http.Error(w, "unhealthy", http.StatusServiceUnavailable)
+				return
+			}
+			_, _ = w.Write([]byte(`{"status":"ready"}`))
+			return
+		}
+		if !isReady {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"version":%q}`, ver)
+	}))
+	defer srv.Close()
+
+	writePending := func(t *testing.T, dataDir, runID, fromVer, toVer, logPath string) {
+		t.Helper()
+		hist, _ := json.Marshal([]updater.RunRecord{{
+			ID:          runID,
+			Product:     release.ProductCendoryx,
+			FromVersion: fromVer,
+			ToVersion:   toVer,
+			Channel:     release.ChannelPilot,
+			Trigger:     "manual",
+			Status:      "running",
+			StartedAt:   time.Now().UTC(),
+		}})
+		if err := os.WriteFile(filepath.Join(dataDir, "updater-history.json"), hist, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pending, _ := json.Marshal(map[string]any{
+			"run_id":       runID,
+			"product":      release.ProductCendoryx,
+			"from_version": fromVer,
+			"to_version":   toVer,
+			"channel":      release.ChannelPilot,
+			"trigger":      "manual",
+			"msi_path":     filepath.Join(dataDir, "updater-cache", fmt.Sprintf("cendoryx-server-%s-x64.msi", toVer)),
+			"log_path":     logPath,
+			"started_at":   time.Now().UTC(),
+		})
+		if err := os.WriteFile(filepath.Join(dataDir, "updater-pending.json"), pending, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 1. Succeeded reconciliation.
+	dataOK := t.TempDir()
+	cfgOK := updater.Config{
+		Product:    release.ProductCendoryx,
+		DataDir:    dataOK,
+		ReadyURL:   srv.URL + "/readyz",
+		VersionURL: srv.URL + "/v1/version",
+		Mode:       "native",
+	}
+	engOK := updater.NewEngine(cfgOK, kr, nil)
+	engOK.SetReconcileTimeoutForTest(500 * time.Millisecond)
+	writePending(t, dataOK, "run-ok-1", "0.1.0", "0.2.0", filepath.Join(dataOK, "msi.log"))
+	if err := engOK.ReconcilePending(context.Background()); err != nil {
+		t.Fatalf("ReconcilePending ok: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dataOK, "updater-pending.json")); !os.IsNotExist(err) {
+		t.Fatalf("pending file should be removed, stat err=%v", err)
+	}
+	if engOK.Busy() {
+		t.Fatal("expected busy == false after ReconcilePending")
+	}
+	if hist := engOK.History(); len(hist) != 1 || hist[0].Status != "succeeded" {
+		t.Fatalf("history after ok reconcile = %+v, want succeeded", hist)
+	}
+
+	// 2. Rolled back reconciliation (active version remains FromVersion 0.1.0 + MSI log 1603).
+	mu.Lock()
+	ready = true
+	activeVer = "0.1.0"
+	mu.Unlock()
+	dataRB := t.TempDir()
+	logRB := filepath.Join(dataRB, "msi-rb.log")
+	_ = os.WriteFile(logRB, encodeUTF16LE("Installation success or error status: 1603.\r\n", true), 0o600)
+	cfgRB := cfgOK
+	cfgRB.DataDir = dataRB
+	engRB := updater.NewEngine(cfgRB, kr, nil)
+	engRB.SetReconcileTimeoutForTest(350 * time.Millisecond)
+	writePending(t, dataRB, "run-rb-1", "0.1.0", "0.2.0", logRB)
+	if err := engRB.ReconcilePending(context.Background()); err != nil {
+		t.Fatalf("ReconcilePending rb: %v", err)
+	}
+	histRB := engRB.History()
+	if len(histRB) != 1 || histRB[0].Status != "rolled_back" || !strings.Contains(histRB[0].ErrorMessage, "1603") {
+		t.Fatalf("history after rollback reconcile = %+v, want rolled_back with 1603", histRB)
+	}
+	if _, err := os.Stat(filepath.Join(dataRB, "updater-pending.json")); !os.IsNotExist(err) {
+		t.Fatalf("pending file should be removed, stat err=%v", err)
+	}
+
+	// 3. Failed reconciliation (/readyz stays unhealthy + MSI log 1603).
+	mu.Lock()
+	ready = false
+	mu.Unlock()
+	dataFail := t.TempDir()
+	logFail := filepath.Join(dataFail, "msi-fail.log")
+	_ = os.WriteFile(logFail, []byte("Installation success or error status: 1603.\n"), 0o600)
+	cfgFail := cfgOK
+	cfgFail.DataDir = dataFail
+	engFail := updater.NewEngine(cfgFail, kr, nil)
+	engFail.SetReconcileTimeoutForTest(350 * time.Millisecond)
+	writePending(t, dataFail, "run-fail-1", "0.1.0", "0.2.0", logFail)
+	if err := engFail.ReconcilePending(context.Background()); err != nil {
+		t.Fatalf("ReconcilePending fail: %v", err)
+	}
+	histFail := engFail.History()
+	if len(histFail) != 1 || histFail[0].Status != "failed" || !strings.Contains(histFail[0].ErrorMessage, "1603") {
+		t.Fatalf("history after fail reconcile = %+v, want failed with 1603", histFail)
+	}
+}
+
+func TestWindowsMSIRollbackAvailableAndStart(t *testing.T) {
+	restoreOS := updater.SetTargetOSForTest("windows")
+	t.Cleanup(restoreOS)
+
+	type msiCall struct{ msiPath, logPath string }
+	var calls []msiCall
+	restoreMSI := updater.SetStartMSIFnForTest(func(msiPath, logPath string) error {
+		calls = append(calls, msiCall{msiPath: msiPath, logPath: logPath})
+		return nil
+	})
+	t.Cleanup(restoreMSI)
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kr, err := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var mu sync.Mutex
+	activeVer := "0.1.0"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		ver := activeVer
+		mu.Unlock()
+		if r.URL.Path == "/readyz" {
+			_, _ = w.Write([]byte(`{"status":"ready"}`))
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"version":%q}`, ver)
+	}))
+	defer srv.Close()
+
+	dataDir := t.TempDir()
+	cfg := updater.Config{
+		Product:    release.ProductCendoryx,
+		DataDir:    dataDir,
+		ReadyURL:   srv.URL + "/readyz",
+		VersionURL: srv.URL + "/v1/version",
+		Mode:       "native",
+	}
+	eng := updater.NewEngine(cfg, kr, nil)
+	eng.SetSkipDBForTest(true)
+	eng.SetReconcileTimeoutForTest(500 * time.Millisecond)
+
+	// Apply 0.1.0 -> 0.2.0 -> 0.3.0 to verify cache retains at most 2 MSIs (N and N-1).
+	for _, step := range []struct{ from, to string }{
+		{"0.0.9", "0.1.0"},
+		{"0.1.0", "0.2.0"},
+		{"0.2.0", "0.3.0"},
+	} {
+		b := buildWindowsMSIBundle(t, priv, step.to, []byte("msi-bytes-"+step.to))
+		run, err := eng.ApplyBundle(context.Background(), bytes.NewReader(b), int64(len(b)), "cdx-"+step.to+".zip", "manual", step.from, nil)
+		if err != nil || run.Status != "running" {
+			t.Fatalf("ApplyBundle %s->%s = %+v, err=%v (want running)", step.from, step.to, run, err)
+		}
+		mu.Lock()
+		activeVer = step.to
+		mu.Unlock()
+		if err := eng.ReconcilePending(context.Background()); err != nil {
+			t.Fatalf("ReconcilePending %s: %v", step.to, err)
+		}
+	}
+
+	cacheDir := filepath.Join(dataDir, "updater-cache")
+	entries, err := os.ReadDir(cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cachedNames []string
+	for _, de := range entries {
+		cachedNames = append(cachedNames, de.Name())
+	}
+	if len(cachedNames) != 2 {
+		t.Fatalf("cached MSI count = %d (%v), want 2", len(cachedNames), cachedNames)
+	}
+	for _, want := range []string{"cendoryx-server-0.2.0-x64.msi", "cendoryx-server-0.3.0-x64.msi"} {
+		if _, err := os.Stat(filepath.Join(cacheDir, want)); err != nil {
+			t.Fatalf("expected cached MSI %s: %v (got %v)", want, err, cachedNames)
+		}
+	}
+
+	avail, toVer := eng.RollbackAvailable()
+	if !avail || toVer != "0.2.0" {
+		t.Fatalf("RollbackAvailable = (%v, %q), want (true, 0.2.0)", avail, toVer)
+	}
+
+	rbRun, err := eng.Rollback(context.Background(), "rollback")
+	if err != nil {
+		t.Fatalf("Rollback: %v", err)
+	}
+	if rbRun.Status != "running" || rbRun.Trigger != "rollback" || rbRun.FromVersion != "0.3.0" || rbRun.ToVersion != "0.2.0" {
+		t.Fatalf("rbRun = %+v", rbRun)
+	}
+	if len(calls) != 4 {
+		t.Fatalf("startMSIFn call count = %d, want 4", len(calls))
+	}
+	lastCall := calls[len(calls)-1]
+	wantMSI := filepath.Join(cacheDir, "cendoryx-server-0.2.0-x64.msi")
+	if lastCall.msiPath != wantMSI || !strings.HasPrefix(lastCall.logPath, filepath.Join(dataDir, "updater-logs")) {
+		t.Fatalf("rollback startMSIFn call = %+v, want msi=%s", lastCall, wantMSI)
+	}
+
+	rawPending, err := os.ReadFile(filepath.Join(dataDir, "updater-pending.json"))
+	if err != nil {
+		t.Fatalf("expected updater-pending.json: %v", err)
+	}
+	var pending map[string]any
+	if err := json.Unmarshal(rawPending, &pending); err != nil {
+		t.Fatal(err)
+	}
+	if pending["run_id"] != rbRun.ID || pending["trigger"] != "rollback" || pending["from_version"] != "0.3.0" || pending["to_version"] != "0.2.0" || pending["msi_path"] != wantMSI {
+		t.Fatalf("pending = %+v", pending)
 	}
 }

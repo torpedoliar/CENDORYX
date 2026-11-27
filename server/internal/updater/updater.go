@@ -3,6 +3,7 @@ package updater
 import (
 	"archive/tar"
 	"archive/zip"
+	"bytes"
 	"compress/gzip"
 	"context"
 	"crypto/rand"
@@ -18,9 +19,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	"github.com/cendoryx/cendoryx/server/internal/apkinfo"
 	"github.com/cendoryx/cendoryx/server/internal/license"
@@ -30,6 +33,29 @@ import (
 
 var exitFn = os.Exit
 var targetOS = runtime.GOOS
+var startMSIFn = defaultStartMSI
+
+// SetStartMSIFnForTest overrides Windows MSI launch during cross-OS tests and returns a restore callback.
+func SetStartMSIFnForTest(fn func(msiPath, logPath string) error) func() {
+	prev := startMSIFn
+	if fn == nil {
+		startMSIFn = defaultStartMSI
+	} else {
+		startMSIFn = fn
+	}
+	return func() { startMSIFn = prev }
+}
+
+func defaultStartMSI(msiPath, logPath string) error {
+	cmd := exec.Command("msiexec.exe", "/i", msiPath, "/qn", "/norestart", "/l*v", logPath)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	if cmd.Process != nil {
+		_ = cmd.Process.Release()
+	}
+	return nil
+}
 
 // SetExitFnForTest overrides process exit during self-update tests and returns a restore callback.
 func SetExitFnForTest(fn func(int)) func() {
@@ -83,16 +109,18 @@ type RunRecord struct {
 }
 
 type Engine struct {
-	cfg           Config
-	keys          license.KeyRing
-	svc           ServiceController
-	docker        DockerRunner
-	skipDBForTest bool
+	cfg              Config
+	keys             license.KeyRing
+	svc              ServiceController
+	docker           DockerRunner
+	skipDBForTest    bool
+	reconcileTimeout time.Duration
 
-	mu        sync.Mutex
-	busy      bool
-	lastImage string
-	history   []RunRecord
+	mu          sync.Mutex
+	reconcileMu sync.Mutex
+	busy        bool
+	lastImage   string
+	history     []RunRecord
 }
 
 func NewEngine(cfg Config, keys license.KeyRing, svc ServiceController) *Engine {
@@ -100,18 +128,41 @@ func NewEngine(cfg Config, keys license.KeyRing, svc ServiceController) *Engine 
 		svc = &OSServiceController{ServiceName: cfg.TargetService}
 	}
 	e := &Engine{
-		cfg:       cfg,
-		keys:      keys,
-		svc:       svc,
-		docker:    &CLIDockerRunner{},
-		lastImage: cfg.PrevImage,
+		cfg:              cfg,
+		keys:             keys,
+		svc:              svc,
+		docker:           &CLIDockerRunner{},
+		lastImage:        cfg.PrevImage,
+		reconcileTimeout: 10 * time.Minute,
 	}
 	e.loadHistory()
+	if e.cfg.DataDir != "" {
+		if _, err := os.Stat(e.pendingPath()); err == nil {
+			go e.reconcilePending()
+		}
+	}
 	return e
 }
 
-func (e *Engine) SetDockerRunner(d DockerRunner) { e.docker = d }
-func (e *Engine) SetSkipDBForTest(v bool)        { e.skipDBForTest = v }
+func (e *Engine) SetDockerRunner(d DockerRunner)          { e.docker = d }
+func (e *Engine) SetSkipDBForTest(v bool)                 { e.skipDBForTest = v }
+func (e *Engine) SetReconcileTimeoutForTest(d time.Duration) {
+	e.mu.Lock()
+	e.reconcileTimeout = d
+	e.mu.Unlock()
+}
+
+func (e *Engine) getReconcileTimeout() time.Duration {
+	e.mu.Lock()
+	d := e.reconcileTimeout
+	e.mu.Unlock()
+	if d <= 0 {
+		return 10 * time.Minute
+	}
+	return d
+}
+
+func (e *Engine) effectiveOS() string { return targetOS }
 
 func (e *Engine) History() []RunRecord {
 	e.mu.Lock()
@@ -226,7 +277,13 @@ func (e *Engine) prepareBundleLocked(ctx context.Context, r io.ReaderAt, size in
 		return fail(err)
 	}
 
-	// 2. Pre-flight: disk space + DB connectivity
+	// 2. Pre-flight: disk space + Windows MSI mutex + DB connectivity
+	if e.cfg.Mode == "native" && e.effectiveOS() == "windows" {
+		if err := msiInProgress(); err != nil {
+			_ = os.RemoveAll(stageDir)
+			return fail(err)
+		}
+	}
 	if e.cfg.DataDir != "" {
 		_ = os.MkdirAll(e.cfg.DataDir, 0o750)
 		free, err := freeDiskBytes(e.cfg.DataDir)
@@ -317,19 +374,20 @@ func (e *Engine) StartBundleAsync(ctx context.Context, r io.ReaderAt, size int64
 	return rec, nil
 }
 
-// RollbackAvailable reports whether a manual native Linux rollback to the previous version is ready.
+// RollbackAvailable reports whether a manual native rollback to the previous version is ready.
 func (e *Engine) RollbackAvailable() (bool, string) {
 	if e.Busy() {
 		return false, ""
 	}
-	targetVer, _, err := e.checkRollback()
+	targetVer, _, _, err := e.checkRollback()
 	if err != nil {
 		return false, ""
 	}
 	return true, targetVer
 }
 
-// Rollback restores the previous native binaries (.old) without reverting database migrations.
+// Rollback restores the previous native binaries (.old on Linux) or cached N-1 MSI (on Windows)
+// without reverting database migrations.
 func (e *Engine) Rollback(ctx context.Context, trigger string) (RunRecord, error) {
 	e.mu.Lock()
 	if e.busy {
@@ -344,14 +402,14 @@ func (e *Engine) Rollback(ctx context.Context, trigger string) (RunRecord, error
 		e.mu.Unlock()
 	}()
 
-	rec, err := e.prepareRollback(trigger)
+	rec, msiPath, err := e.prepareRollback(trigger)
 	if err != nil {
 		return rec, err
 	}
-	return e.executeRollback(ctx, rec)
+	return e.executeRollback(ctx, rec, msiPath)
 }
 
-// StartRollbackAsync validates rollback eligibility synchronously, then swaps and restarts asynchronously.
+// StartRollbackAsync validates rollback eligibility synchronously, then swaps/launches asynchronously.
 func (e *Engine) StartRollbackAsync(ctx context.Context, trigger string) (RunRecord, error) {
 	e.mu.Lock()
 	if e.busy {
@@ -361,7 +419,7 @@ func (e *Engine) StartRollbackAsync(ctx context.Context, trigger string) (RunRec
 	e.busy = true
 	e.mu.Unlock()
 
-	rec, err := e.prepareRollback(trigger)
+	rec, msiPath, err := e.prepareRollback(trigger)
 	if err != nil {
 		e.mu.Lock()
 		e.busy = false
@@ -376,54 +434,75 @@ func (e *Engine) StartRollbackAsync(ctx context.Context, trigger string) (RunRec
 		}()
 		bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 		defer cancel()
-		_, _ = e.executeRollback(bgCtx, rec)
+		_, _ = e.executeRollback(bgCtx, rec, msiPath)
 	}()
 	return rec, nil
 }
 
-func (e *Engine) checkRollback() (targetVer, currentVer string, err error) {
-	if e.cfg.Mode != "native" || targetOS == "windows" {
-		return "", "", errors.New("rollback not supported in this mode")
+func (e *Engine) checkRollback() (targetVer, currentVer, msiPath string, err error) {
+	if e.cfg.Mode != "native" {
+		return "", "", "", errors.New("rollback not supported in this mode")
 	}
-	if e.cfg.BinDir == "" {
-		return "", "", errors.New("updater bin_dir is not configured")
+	isWin := e.effectiveOS() == "windows"
+	if isWin && e.cfg.Product != release.ProductCendoryx {
+		return "", "", "", errors.New("rollback not supported in this mode")
+	}
+	if !isWin && e.cfg.BinDir == "" {
+		return "", "", "", errors.New("updater bin_dir is not configured")
+	}
+	if isWin && e.cfg.DataDir == "" {
+		return "", "", "", errors.New("updater data_dir is not configured")
 	}
 	hist := e.History()
 	if len(hist) == 0 {
-		return "", "", errors.New("no update history available for rollback")
+		return "", "", "", errors.New("no update history available for rollback")
 	}
 	last := hist[0]
 	if last.Status != "succeeded" || last.FromVersion == "" || last.ToVersion == "" {
-		return "", "", errors.New("latest update run is not a succeeded upgrade")
+		return "", "", "", errors.New("latest update run is not a succeeded upgrade")
 	}
-	for _, name := range targetBinaryNames(e.cfg.Product) {
-		oldPath := filepath.Join(e.cfg.BinDir, name+".old")
-		if st, serr := os.Stat(oldPath); serr != nil || st.IsDir() {
-			return "", "", fmt.Errorf("missing backup binary %s.old", name)
+	if isWin {
+		// ponytail: Windows cache keeps both N and N-1 MSIs; block rollback-after-rollback so UI never offers rolling "back" to a reverted version.
+		if last.Trigger == "rollback" {
+			return "", "", "", errors.New("latest update run is already a rollback")
+		}
+		if err := msiInProgress(); err != nil {
+			return "", "", "", err
+		}
+		msiPath = msiCachePath(e.cfg.DataDir, last.FromVersion)
+		if st, serr := os.Stat(msiPath); serr != nil || st.IsDir() {
+			return "", "", "", fmt.Errorf("missing cached rollback msi %s", filepath.Base(msiPath))
+		}
+	} else {
+		for _, name := range targetBinaryNames(e.cfg.Product) {
+			oldPath := filepath.Join(e.cfg.BinDir, name+".old")
+			if st, serr := os.Stat(oldPath); serr != nil || st.IsDir() {
+				return "", "", "", fmt.Errorf("missing backup binary %s.old", name)
+			}
 		}
 	}
 	activeVer, verr := fetchActiveVersion(e.cfg.VersionURL)
 	if verr != nil {
-		return "", "", fmt.Errorf("check active version: %w", verr)
+		return "", "", "", fmt.Errorf("check active version: %w", verr)
 	}
-	if strings.TrimPrefix(strings.TrimSpace(activeVer), "v") != strings.TrimPrefix(strings.TrimSpace(last.ToVersion), "v") {
-		return "", "", fmt.Errorf("active version %q does not match latest update %q", activeVer, last.ToVersion)
+	if stripVersionV(activeVer) != stripVersionV(last.ToVersion) {
+		return "", "", "", fmt.Errorf("active version %q does not match latest update %q", activeVer, last.ToVersion)
 	}
-	return last.FromVersion, last.ToVersion, nil
+	return last.FromVersion, last.ToVersion, msiPath, nil
 }
 
-func (e *Engine) prepareRollback(trigger string) (RunRecord, error) {
+func (e *Engine) prepareRollback(trigger string) (RunRecord, string, error) {
 	if strings.TrimSpace(trigger) == "" {
 		trigger = "rollback"
 	}
-	targetVer, currentVer, err := e.checkRollback()
+	targetVer, currentVer, msiPath, err := e.checkRollback()
 	if err != nil {
 		return RunRecord{
 			Product:      e.cfg.Product,
 			Trigger:      trigger,
 			Status:       "failed",
 			ErrorMessage: err.Error(),
-		}, err
+		}, "", err
 	}
 	rec := RunRecord{
 		ID:          newRunID(),
@@ -435,10 +514,10 @@ func (e *Engine) prepareRollback(trigger string) (RunRecord, error) {
 		StartedAt:   time.Now().UTC(),
 	}
 	e.recordRun(rec)
-	return rec, nil
+	return rec, msiPath, nil
 }
 
-func (e *Engine) executeRollback(ctx context.Context, rec RunRecord) (RunRecord, error) {
+func (e *Engine) executeRollback(ctx context.Context, rec RunRecord, msiPath string) (RunRecord, error) {
 	finish := func(status string, err error) (RunRecord, error) {
 		t := time.Now().UTC()
 		rec.Status = status
@@ -448,6 +527,10 @@ func (e *Engine) executeRollback(ctx context.Context, rec RunRecord) (RunRecord,
 		}
 		e.recordRun(rec)
 		return rec, err
+	}
+
+	if e.effectiveOS() == "windows" {
+		return e.launchWindowsMSI(&rec, msiPath, finish)
 	}
 
 	bins := targetBinaryNames(e.cfg.Product)
@@ -510,9 +593,20 @@ func fetchActiveVersion(versionURL string) (string, error) {
 }
 
 func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir string, rec *RunRecord, finish func(string, error) (RunRecord, error)) (RunRecord, error) {
+	chosen, err := selectPlatformArtifact(m, stageDir, e.effectiveOS())
+	if err != nil && e.effectiveOS() != runtime.GOOS {
+		chosen, err = selectPlatformArtifact(m, stageDir, runtime.GOOS)
+	}
+	if err != nil {
+		return finish("failed", err)
+	}
+	if e.effectiveOS() == "windows" && chosen.Kind == "msi" {
+		return e.applyWindowsMSI(ctx, m, stageDir, chosen, rec, finish)
+	}
+
 	// Extract target OS/arch package from stageDir into pkgStage
 	pkgStage := filepath.Join(stageDir, "_pkg")
-	if err := e.extractPlatformPackage(m, stageDir, pkgStage); err != nil {
+	if err := unpackPlatformArtifact(chosen, stageDir, pkgStage); err != nil {
 		return finish("failed", err)
 	}
 	bins, err := findTargetBinaries(e.cfg.Product, pkgStage)
@@ -738,6 +832,13 @@ func (e *Engine) waitReady(ctx context.Context, wantVersion string) error {
 	if timeout <= 0 {
 		timeout = 30 * time.Second
 	}
+	return e.waitReadyWithTimeout(ctx, wantVersion, timeout)
+}
+
+func (e *Engine) waitReadyWithTimeout(ctx context.Context, wantVersion string, timeout time.Duration) error {
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
 	deadline := time.Now().Add(timeout)
 	client := &http.Client{Timeout: 3 * time.Second}
 	var lastErr error
@@ -759,7 +860,7 @@ func (e *Engine) waitReady(ctx context.Context, wantVersion string) error {
 					}
 					derr := json.NewDecoder(io.LimitReader(vresp.Body, 4096)).Decode(&v)
 					_ = vresp.Body.Close()
-					if derr == nil && strings.TrimPrefix(strings.TrimSpace(v.Version), "v") == strings.TrimPrefix(strings.TrimSpace(wantVersion), "v") {
+					if derr == nil && stripVersionV(v.Version) == stripVersionV(wantVersion) {
 						return nil
 					}
 					lastErr = fmt.Errorf("version mismatch: got %q want %q", v.Version, wantVersion)
@@ -772,7 +873,11 @@ func (e *Engine) waitReady(ctx context.Context, wantVersion string) error {
 		} else {
 			lastErr = err
 		}
-		time.Sleep(250 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
 	}
 	if lastErr == nil {
 		lastErr = errors.New("timed out waiting for /readyz")
@@ -902,17 +1007,324 @@ func (e *Engine) applyMigrations(ctx context.Context, pkgStage string) (bool, er
 	return ranAny, nil
 }
 
-func (e *Engine) extractPlatformPackage(m release.Manifest, stageDir, pkgStage string) error {
-	if err := os.MkdirAll(pkgStage, 0o750); err != nil {
+type pendingMSIUpdate struct {
+	RunID       string    `json:"run_id"`
+	Product     string    `json:"product"`
+	FromVersion string    `json:"from_version"`
+	ToVersion   string    `json:"to_version"`
+	Channel     string    `json:"channel"`
+	Trigger     string    `json:"trigger"`
+	MSIPath     string    `json:"msi_path"`
+	LogPath     string    `json:"log_path"`
+	BackupFile  string    `json:"backup_file,omitempty"`
+	StartedAt   time.Time `json:"started_at"`
+}
+
+func (e *Engine) pendingPath() string {
+	return filepath.Join(e.cfg.DataDir, "updater-pending.json")
+}
+
+func stripVersionV(v string) string {
+	return strings.TrimPrefix(strings.TrimSpace(v), "v")
+}
+
+func msiCacheDir(dataDir string) string {
+	return filepath.Join(dataDir, "updater-cache")
+}
+
+func msiCacheFilename(ver string) string {
+	return fmt.Sprintf("cendoryx-server-%s-x64.msi", stripVersionV(ver))
+}
+
+func msiCachePath(dataDir, ver string) string {
+	return filepath.Join(msiCacheDir(dataDir), msiCacheFilename(ver))
+}
+
+func writeJSONAtomic(path string, v any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func cacheWindowsMSI(dataDir, srcMSI, toVersion, fromVersion string) (string, error) {
+	cacheDir := msiCacheDir(dataDir)
+	if err := os.MkdirAll(cacheDir, 0o750); err != nil {
+		return "", err
+	}
+	dst := msiCachePath(dataDir, toVersion)
+	tmp := dst + ".tmp"
+	if err := copyFileMode(srcMSI, tmp, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	if err := os.Rename(tmp, dst); err != nil {
+		_ = os.Remove(tmp)
+		return "", err
+	}
+	pruneMSICache(cacheDir, msiCacheFilename(toVersion), msiCacheFilename(fromVersion))
+	return dst, nil
+}
+
+func pruneMSICache(cacheDir, keepTo, keepFrom string) {
+	entries, err := os.ReadDir(cacheDir)
+	if err != nil {
+		return
+	}
+	type item struct {
+		name    string
+		modTime time.Time
+		pinned  bool
+	}
+	var msis []item
+	for _, de := range entries {
+		if de.IsDir() || !strings.HasSuffix(strings.ToLower(de.Name()), ".msi") {
+			continue
+		}
+		info, ierr := de.Info()
+		var mt time.Time
+		if ierr == nil {
+			mt = info.ModTime()
+		}
+		pinned := de.Name() == keepTo || (keepFrom != "" && de.Name() == keepFrom)
+		msis = append(msis, item{name: de.Name(), modTime: mt, pinned: pinned})
+	}
+	if len(msis) <= 2 {
+		return
+	}
+	sort.Slice(msis, func(i, j int) bool {
+		if msis[i].pinned != msis[j].pinned {
+			return msis[i].pinned
+		}
+		if !msis[i].modTime.Equal(msis[j].modTime) {
+			return msis[i].modTime.After(msis[j].modTime)
+		}
+		return msis[i].name > msis[j].name
+	})
+	for _, it := range msis[2:] {
+		_ = os.Remove(filepath.Join(cacheDir, it.name))
+	}
+}
+
+func (e *Engine) applyWindowsMSI(ctx context.Context, m release.Manifest, stageDir string, chosen *release.ArtifactSpec, rec *RunRecord, finish func(string, error) (RunRecord, error)) (RunRecord, error) {
+	if e.cfg.DataDir == "" {
+		return finish("failed", errors.New("updater data_dir is not configured"))
+	}
+	if err := msiInProgress(); err != nil {
+		return finish("failed", err)
+	}
+
+	backupDir := filepath.Join(e.cfg.DataDir, "updater-backups")
+	_ = os.MkdirAll(backupDir, 0o750)
+	dumpPath := filepath.Join(backupDir, fmt.Sprintf("pre-update-%s.dump", rec.StartedAt.Format("20060102T150405Z")))
+	if !e.skipDBForTest && e.cfg.DatabaseURL != "" {
+		if err := e.pgDump(ctx, dumpPath); err != nil {
+			return finish("failed", fmt.Errorf("pre-update backup failed: %w", err))
+		}
+		rec.BackupFile = filepath.Base(dumpPath)
+	}
+
+	srcMSI := filepath.Join(stageDir, chosen.Filename)
+	cachedMSI, err := cacheWindowsMSI(e.cfg.DataDir, srcMSI, m.Version, rec.FromVersion)
+	if err != nil {
+		return finish("failed", fmt.Errorf("cache msi: %w", err))
+	}
+	return e.launchWindowsMSI(rec, cachedMSI, finish)
+}
+
+func (e *Engine) launchWindowsMSI(rec *RunRecord, msiPath string, finish func(string, error) (RunRecord, error)) (RunRecord, error) {
+	logDir := filepath.Join(e.cfg.DataDir, "updater-logs")
+	if err := os.MkdirAll(logDir, 0o750); err != nil {
+		return finish("failed", fmt.Errorf("create msi log dir: %w", err))
+	}
+	logPath := filepath.Join(logDir, fmt.Sprintf("msi-%s.log", rec.ID))
+	pending := pendingMSIUpdate{
+		RunID:       rec.ID,
+		Product:     rec.Product,
+		FromVersion: rec.FromVersion,
+		ToVersion:   rec.ToVersion,
+		Channel:     rec.Channel,
+		Trigger:     rec.Trigger,
+		MSIPath:     msiPath,
+		LogPath:     logPath,
+		BackupFile:  rec.BackupFile,
+		StartedAt:   rec.StartedAt,
+	}
+	if err := writeJSONAtomic(e.pendingPath(), pending); err != nil {
+		return finish("failed", fmt.Errorf("write pending state: %w", err))
+	}
+	if err := startMSIFn(msiPath, logPath); err != nil {
+		_ = os.Remove(e.pendingPath())
+		return finish("failed", fmt.Errorf("start msiexec: %w", err))
+	}
+	rec.Status = "running"
+	e.recordRun(*rec)
+	return *rec, nil
+}
+
+func (e *Engine) reconcilePending() {
+	ctx, cancel := context.WithTimeout(context.Background(), e.getReconcileTimeout())
+	defer cancel()
+	_ = e.ReconcilePending(ctx)
+}
+
+// ReconcilePending finalizes an interrupted Windows MSI update or rollback after service restart.
+func (e *Engine) ReconcilePending(ctx context.Context) error {
+	if e.cfg.DataDir == "" {
+		return nil
+	}
+	e.reconcileMu.Lock()
+	defer e.reconcileMu.Unlock()
+
+	raw, err := os.ReadFile(e.pendingPath())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var pending pendingMSIUpdate
+	if err := json.Unmarshal(raw, &pending); err != nil {
+		_ = os.Remove(e.pendingPath())
+		return err
+	}
+
+	e.mu.Lock()
+	e.busy = true
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		e.busy = false
+		e.mu.Unlock()
+	}()
+
+	readyErr := e.waitReadyWithTimeout(ctx, pending.ToVersion, e.getReconcileTimeout())
+
+	rec := RunRecord{
+		ID:          pending.RunID,
+		Product:     pending.Product,
+		FromVersion: pending.FromVersion,
+		ToVersion:   pending.ToVersion,
+		Channel:     pending.Channel,
+		Trigger:     pending.Trigger,
+		BackupFile:  pending.BackupFile,
+		StartedAt:   pending.StartedAt,
+	}
+	for _, h := range e.History() {
+		if h.ID == pending.RunID {
+			rec = h
+			break
+		}
+	}
+	now := time.Now().UTC()
+	rec.FinishedAt = &now
+
+	if readyErr == nil {
+		rec.Status = "succeeded"
+		rec.ErrorMessage = ""
+	} else {
+		activeVer, verErr := fetchActiveVersion(e.cfg.VersionURL)
+		msiStatus, hasMSIStatus := ParseMSILogStatus(pending.LogPath)
+		if verErr == nil && stripVersionV(pending.FromVersion) != "" && stripVersionV(activeVer) == stripVersionV(pending.FromVersion) {
+			rec.Status = "rolled_back"
+			if hasMSIStatus && msiStatus != 0 {
+				rec.ErrorMessage = fmt.Sprintf("msi installation failed with status %d; rolled back to %s: %v", msiStatus, pending.FromVersion, readyErr)
+			} else {
+				rec.ErrorMessage = fmt.Sprintf("rolled back to %s: %v", pending.FromVersion, readyErr)
+			}
+		} else {
+			rec.Status = "failed"
+			if hasMSIStatus && msiStatus != 0 {
+				rec.ErrorMessage = fmt.Sprintf("msi installation failed with status %d: %v", msiStatus, readyErr)
+			} else if verErr == nil && activeVer != "" {
+				rec.ErrorMessage = fmt.Sprintf("update verification failed (active version %s): %v", activeVer, readyErr)
+			} else {
+				rec.ErrorMessage = fmt.Sprintf("update verification failed: %v", readyErr)
+			}
+		}
+	}
+
+	_ = os.Remove(e.pendingPath())
+	e.recordRun(rec)
+	return nil
+}
+
+// ParseMSILogStatus extracts the numeric code from "Installation success or error status: N"
+// in a Windows Installer log file (UTF-16 LE or UTF-8).
+func ParseMSILogStatus(logPath string) (int, bool) {
+	if strings.TrimSpace(logPath) == "" {
+		return 0, false
+	}
+	raw, err := os.ReadFile(logPath)
+	if err != nil || len(raw) == 0 {
+		return 0, false
+	}
+	text := decodeMSILogBytes(raw)
+	const marker = "Installation success or error status:"
+	var code int
+	found := false
+	for _, line := range strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n") {
+		idx := strings.Index(line, marker)
+		if idx < 0 {
+			continue
+		}
+		rest := strings.TrimSpace(line[idx+len(marker):])
+		end := 0
+		for end < len(rest) {
+			c := rest[end]
+			if (c >= '0' && c <= '9') || (end == 0 && c == '-') {
+				end++
+				continue
+			}
+			break
+		}
+		if end == 0 || (end == 1 && rest[0] == '-') {
+			continue
+		}
+		if v, convErr := strconv.Atoi(rest[:end]); convErr == nil {
+			code = v
+			found = true
+		}
+	}
+	return code, found
+}
+
+func decodeMSILogBytes(raw []byte) string {
+	isUTF16LE := len(raw) >= 2 && ((raw[0] == 0xFF && raw[1] == 0xFE) || bytes.IndexByte(raw, 0) >= 0)
+	if !isUTF16LE {
+		return string(raw)
+	}
+	if len(raw) >= 2 && raw[0] == 0xFF && raw[1] == 0xFE {
+		raw = raw[2:]
+	}
+	n := len(raw) / 2
+	u16 := make([]uint16, n)
+	for i := 0; i < n; i++ {
+		u16[i] = uint16(raw[2*i]) | uint16(raw[2*i+1])<<8
+	}
+	return string(utf16.Decode(u16))
+}
+
+func selectPlatformArtifact(m release.Manifest, stageDir, osName string) (*release.ArtifactSpec, error) {
 	var chosen *release.ArtifactSpec
 	for i := range m.Artifacts {
 		a := &m.Artifacts[i]
 		if a.Kind == "apk" || a.Kind == "docker" {
 			continue
 		}
-		if a.OS != runtime.GOOS {
+		if a.OS != osName {
 			continue
 		}
 		if a.OS == "linux" && a.Arch != runtime.GOARCH {
@@ -928,7 +1340,14 @@ func (e *Engine) extractPlatformPackage(m release.Manifest, stageDir, pkgStage s
 		}
 	}
 	if chosen == nil {
-		return fmt.Errorf("bundle has no installable artifact for %s/%s", runtime.GOOS, runtime.GOARCH)
+		return nil, fmt.Errorf("bundle has no installable artifact for %s/%s", osName, runtime.GOARCH)
+	}
+	return chosen, nil
+}
+
+func unpackPlatformArtifact(chosen *release.ArtifactSpec, stageDir, pkgStage string) error {
+	if err := os.MkdirAll(pkgStage, 0o750); err != nil {
+		return err
 	}
 	src := filepath.Join(stageDir, chosen.Filename)
 	switch chosen.Kind {

@@ -18,7 +18,7 @@
     UpgradeCode="3F1C2B8E-6A0D-4C55-9E21-7B4D0F6A9C13"
     Language="1033"
     Scope="perMachine">
-    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer version of Cendoryx Server is already installed." />
+    <MajorUpgrade Schedule="afterInstallExecute" AllowDowngrades="yes" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <!-- Network settings. The installer's network dialog asks for them; a quiet install takes
          them from the command line. Each value comes from, in order: the command line, what
