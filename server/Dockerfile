@@ -16,7 +16,9 @@ COPY internal ./internal
 ENV CGO_ENABLED=0 GOOS=linux
 ARG VERSION=dev
 ARG RELEASE_KEYS=
+ARG LICENSE_KEYS=
 RUN ldflags="-s -w -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Version=${VERSION}"; \
+    if [ -n "${LICENSE_KEYS}" ]; then ldflags="${ldflags} -X github.com/cendoryx/cendoryx/server/internal/license.EmbeddedAuthorityKeys=${LICENSE_KEYS}"; fi; \
     if [ -n "${RELEASE_KEYS}" ]; then ldflags="${ldflags} -X github.com/cendoryx/cendoryx/server/internal/release.EmbeddedReleaseKeys=${RELEASE_KEYS}"; fi; \
     go build -buildvcs=false -trimpath -ldflags="${ldflags}" -o /out/cendoryx ./cmd/cendoryx && \
     go build -buildvcs=false -trimpath -ldflags="${ldflags}" -o /out/cendoryx-admin ./cmd/admin && \
