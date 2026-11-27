@@ -34,8 +34,8 @@ jobs:
           echo "Repository: $REPO"
 
           gh api --paginate "repos/${REPO}/actions/caches?per_page=100" \
-            --jq -r '.actions_caches[] | [.id, .key, .size_in_bytes, .last_accessed_at] | @tsv' \
-            > caches.tsv || true
+            | jq -r '.actions_caches[] | [.id, .key, .size_in_bytes, .last_accessed_at] | @tsv' \
+            > caches.tsv
 
           if [ ! -s caches.tsv ]; then
             echo "No caches found."
