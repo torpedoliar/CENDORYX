@@ -4,6 +4,8 @@
 #
 #   sudo ./install.sh                       install (asks for the ports and the proxy address)
 #   sudo ./install.sh --unattended --proxy-ip 10.0.0.2 [--dashboard-port 8080] [--agent-port 8443]
+#   sudo ./install.sh --dashboard-https     the dashboard is reached over https (sets the Secure
+#                                           cookie flag; only use when a TLS front end terminates)
 #   sudo ./install.sh upgrade               back up, replace the binaries, migrate, check
 #   sudo ./install.sh restore <backup.tar.gz>
 #   sudo ./install.sh uninstall [--purge]   data and database are kept unless --purge
@@ -34,6 +36,9 @@ MODE=install
 UNATTENDED=0
 PURGE=0
 PROXY_IP=""
+# Empty: no explicit HTTPS front end was declared. Setting --dashboard-https writes
+# CENDORYX_COOKIE_SECURE=1, which is only correct when the dashboard is reached over https.
+DASHBOARD_HTTPS=""
 # Empty: the port this installation already uses ($CONF), else the default.
 DASHBOARD_PORT=""
 AGENT_PORT=""
@@ -44,7 +49,7 @@ say()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -53,6 +58,7 @@ while [ $# -gt 0 ]; do
     --unattended) UNATTENDED=1 ;;
     --purge) PURGE=1 ;;
     --proxy-ip) PROXY_IP="${2:-}"; shift ;;
+    --dashboard-https) DASHBOARD_HTTPS="${2:-1}"; shift ;;
     --dashboard-port) DASHBOARD_PORT="${2:-}"; shift ;;
     --listen) DASHBOARD_PORT="${2:-}"; DASHBOARD_PORT="${DASHBOARD_PORT##*:}"; shift ;;   # older spelling: host:port
     --agent-port) AGENT_PORT="${2:-}"; shift ;;
@@ -197,6 +203,12 @@ sync_bootstrap() {
     -e "s|^CENDORYX_AGENT_LISTEN_ADDR=.*|CENDORYX_AGENT_LISTEN_ADDR=0.0.0.0:${AGENT_PORT}|" "$CONF"
   [ "$OLD_DASHBOARD_PORT" = "$DASHBOARD_PORT" ] || say "bootstrap file: dashboard port is now $DASHBOARD_PORT"
   [ "$OLD_AGENT_PORT" = "$AGENT_PORT" ] || say "bootstrap file: device port is now $AGENT_PORT"
+  # Add the Secure flag when the operator now declares https. An existing value belongs to
+  # the operator and is never rewritten by an upgrade.
+  if [ -n "$DASHBOARD_HTTPS" ] && ! grep -q '^CENDORYX_COOKIE_SECURE=' "$CONF"; then
+    printf 'CENDORYX_COOKIE_SECURE=1\n' >>"$CONF"
+    say "bootstrap file: session cookies will be Secure (dashboard is https)"
+  fi
   ensure_updater_config
 }
 
@@ -409,6 +421,11 @@ CENDORYX_AGENT_LISTEN_ADDR=0.0.0.0:${AGENT_PORT}
 CENDORYX_DATA_DIR=${DATA_DIR}
 CENDORYX_MASTER_KEY=$(random_b64 32)
 EOF
+  # The Secure cookie flag is written only when the operator declared an https dashboard;
+  # on plain-HTTP native installs it would make sign-in impossible.
+  if [ -n "$DASHBOARD_HTTPS" ]; then
+    printf 'CENDORYX_COOKIE_SECURE=1\n' >>"$CONF"
+  fi
   chown root:"$SVC_USER" "$CONF"
   chmod 0640 "$CONF"
   ensure_updater_config
@@ -478,7 +495,7 @@ Wants=network-online.target
 [Service]
 User=root
 ExecStart=$PREFIX/bin/cendoryx-updater -config $UPDATER_CONF
-Restart=on-failure
+Restart=always
 RestartSec=3
 
 [Install]
@@ -572,10 +589,13 @@ backup() {
 print_setup_code() {
   local code_file="$DATA_DIR/setup-code.txt"
   for _ in $(seq 1 20); do [ -f "$code_file" ] && break; sleep 1; done
+  # The code is a credential. Installer output is routinely captured to a log, so the value
+  # stays in the 0600 file and the console only says where to read it.
   if [ -f "$code_file" ]; then
     echo
-    say "open the dashboard and run the setup wizard with this one-time code:"
-    printf '\n      \033[1m%s\033[0m\n\n' "$(cat "$code_file")"
+    say "open the dashboard and run the setup wizard with the one-time code in:"
+    printf '\n      \033[1m%s\033[0m\n\n' "$code_file"
+    say "read it as root: sudo cat $code_file"
   fi
 }
 

@@ -684,3 +684,52 @@ func TestPublishPilotAPKAllTenantsPG(t *testing.T) {
 		}
 	}
 }
+
+func TestSelfUpdateUpdater(t *testing.T) {
+	root := t.TempDir()
+	binDir := filepath.Join(root, "bin")
+	stageDir := filepath.Join(root, "stage")
+	_ = os.MkdirAll(binDir, 0o755)
+	_ = os.MkdirAll(stageDir, 0o755)
+
+	curBin := filepath.Join(binDir, "cendoryx-updater")
+	newBin := filepath.Join(stageDir, "cendoryx-updater")
+	if err := os.WriteFile(curBin, []byte("old-updater-v1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newBin, []byte("new-updater-v2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	var events []string
+	gotCode := -1
+	restore := updater.SetExitFnForTest(func(code int) {
+		events = append(events, fmt.Sprintf("exit:%d", code))
+		gotCode = code
+	})
+	t.Cleanup(restore)
+
+	if err := updater.SelfUpdateUpdater(binDir, newBin, func() {
+		events = append(events, "finish")
+	}); err != nil {
+		t.Fatalf("SelfUpdateUpdater: %v", err)
+	}
+
+	if gotCode != 3 {
+		t.Fatalf("exit code = %d, want 3", gotCode)
+	}
+	if len(events) != 2 || events[0] != "finish" || events[1] != "exit:3" {
+		t.Fatalf("events = %v, want [finish exit:3]", events)
+	}
+	gotCur, err := os.ReadFile(curBin)
+	if err != nil || string(gotCur) != "new-updater-v2" {
+		t.Fatalf("new binary = %q (%v), want new-updater-v2", string(gotCur), err)
+	}
+	gotOld, err := os.ReadFile(curBin + ".old")
+	if err != nil || string(gotOld) != "old-updater-v1" {
+		t.Fatalf(".old binary = %q (%v), want old-updater-v1", string(gotOld), err)
+	}
+	if _, err := os.Stat(curBin + ".new"); !os.IsNotExist(err) {
+		t.Fatalf("expected .new to be renamed away, stat err = %v", err)
+	}
+}

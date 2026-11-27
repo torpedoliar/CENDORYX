@@ -28,6 +28,19 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+var exitFn = os.Exit
+
+// SetExitFnForTest overrides process exit during self-update tests and returns a restore callback.
+func SetExitFnForTest(fn func(int)) func() {
+	prev := exitFn
+	if fn == nil {
+		exitFn = os.Exit
+	} else {
+		exitFn = fn
+	}
+	return func() { exitFn = prev }
+}
+
 // ServiceController stops and starts the supervised target service or daemon.
 type ServiceController interface {
 	Stop(ctx context.Context) error
@@ -405,7 +418,61 @@ func (e *Engine) applyNative(ctx context.Context, m release.Manifest, stageDir s
 		}
 	}
 
+	// 10. Linux native self-update of cendoryx-updater after target is healthy.
+	if runtime.GOOS == "linux" && e.cfg.BinDir != "" {
+		if updBin := findFileRecursive(pkgStage, "cendoryx-updater"); updBin != "" {
+			var res RunRecord
+			var ferr error
+			if serr := selfUpdateUpdater(e.cfg.BinDir, updBin, func() {
+				res, ferr = finish("succeeded", nil)
+			}); serr != nil {
+				slog.Warn("self-update cendoryx-updater failed", "error", serr)
+			} else {
+				return res, ferr
+			}
+		}
+	}
+
 	return finish("succeeded", nil)
+}
+
+// SelfUpdateUpdater replaces cendoryx-updater in binDir, keeps .old, runs beforeExit, and exits with code 3.
+func SelfUpdateUpdater(binDir, srcBin string, beforeExit func()) error {
+	return selfUpdateUpdater(binDir, srcBin, beforeExit)
+}
+
+func selfUpdateUpdater(binDir, srcBin string, beforeExit func()) error {
+	if binDir == "" || srcBin == "" {
+		return nil
+	}
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		return err
+	}
+	dst := filepath.Join(binDir, "cendoryx-updater")
+	newPath := dst + ".new"
+	oldPath := dst + ".old"
+	if err := copyFileMode(srcBin, newPath, 0o755); err != nil {
+		return err
+	}
+	if _, err := os.Stat(dst); err == nil {
+		_ = os.Remove(oldPath)
+		if err := os.Rename(dst, oldPath); err != nil {
+			_ = os.Remove(newPath)
+			return err
+		}
+	}
+	if err := os.Rename(newPath, dst); err != nil {
+		if _, serr := os.Stat(oldPath); serr == nil {
+			_ = os.Rename(oldPath, dst)
+		}
+		_ = os.Remove(newPath)
+		return err
+	}
+	if beforeExit != nil {
+		beforeExit()
+	}
+	exitFn(3)
+	return nil
 }
 
 func (e *Engine) applyDocker(ctx context.Context, m release.Manifest, rec *RunRecord, finish func(string, error) (RunRecord, error)) (RunRecord, error) {

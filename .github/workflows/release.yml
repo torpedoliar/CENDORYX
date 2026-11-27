@@ -28,7 +28,43 @@ on:
 permissions:
   contents: read
 
+# Signing material lives behind a protected environment (required reviewers + branch/tag
+# rules configured in the repository settings). The workflow itself cannot prove that
+# configuration; it only refuses to sign unless the ref it runs on is a release tag.
+env:
+  RELEASE_REF_PREFIX: refs/tags/v
+
 jobs:
+  validate-inputs:
+    name: validate dispatch inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      channel: ${{ steps.check.outputs.channel }}
+      min_from: ${{ steps.check.outputs.min_from }}
+      version_code: ${{ steps.check.outputs.version_code }}
+    steps:
+      - id: check
+        name: Reject anything that is not a plain release value
+        env:
+          IN_VERSION: ${{ inputs.version }}
+          IN_CHANNEL: ${{ inputs.channel }}
+          IN_MIN_FROM: ${{ inputs.min_from_version }}
+          IN_VERSION_CODE: ${{ inputs.android_version_code }}
+        run: |
+          set -euo pipefail
+          echo "$IN_VERSION" | grep -Eq '^[0-9]{1,4}(\.[0-9]{1,4}){2}$' || { echo "version must be major.minor.patch"; exit 1; }
+          echo "$IN_MIN_FROM" | grep -Eq '^[0-9]{1,4}(\.[0-9]{1,4}){2}$' || { echo "min_from_version must be major.minor.patch"; exit 1; }
+          case "$IN_VERSION_CODE" in *[!0-9]*|'') echo "android_version_code must be digits"; exit 1;; esac
+          case "$IN_CHANNEL" in pilot|stable) ;; *) echo "channel must be pilot or stable"; exit 1;; esac
+          {
+            echo "version=$IN_VERSION"
+            echo "channel=$IN_CHANNEL"
+            echo "min_from=$IN_MIN_FROM"
+            echo "version_code=$IN_VERSION_CODE"
+          } >> "$GITHUB_OUTPUT"
+
   expand-contract:
     name: expand/contract guard (binary N-1 vs schema N)
     runs-on: ubuntu-latest
@@ -65,10 +101,13 @@ jobs:
 
   build-linux-and-android:
     name: build Linux (amd64/arm64) and Android release APK
+    needs: validate-inputs
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
@@ -94,12 +133,13 @@ jobs:
         env:
           REL_PUB: ${{ secrets.CENDORYX_EMBEDDED_RELEASE_KEYS }}
           LIC_PUB: ${{ secrets.CENDORYX_EMBEDDED_LICENSE_KEYS }}
+          REL_VERSION: ${{ needs.validate-inputs.outputs.version }}
         run: |
           set -euo pipefail
           rm -rf server/internal/webui/site/*
           cp -r web/dist/* server/internal/webui/site/
           mkdir -p dist-artifacts/cendoryx dist-artifacts/license-server
-          ver="${{ inputs.version }}"
+          ver="$REL_VERSION"
           ldflags="-s -w -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Version=${ver}"
           if [ -n "$LIC_PUB" ]; then ldflags="$ldflags -X github.com/cendoryx/cendoryx/server/internal/license.EmbeddedAuthorityKeys=${LIC_PUB}"; fi
           if [ -n "$REL_PUB" ]; then ldflags="$ldflags -X github.com/cendoryx/cendoryx/server/internal/release.EmbeddedReleaseKeys=${REL_PUB}"; fi
@@ -109,21 +149,31 @@ jobs:
             mkdir -p "/tmp/${pkg}"
             CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -buildvcs=false -trimpath -ldflags "${ldflags}" -o "/tmp/${pkg}/cendoryx" ./cmd/cendoryx
             CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -buildvcs=false -trimpath -ldflags "${ldflags}" -o "/tmp/${pkg}/cendoryx-admin" ./cmd/admin
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -buildvcs=false -trimpath -ldflags "${ldflags}" -o "/tmp/${pkg}/cendoryx-updater" ./cmd/updater
             cp -r migrations "/tmp/${pkg}/migrations"
             cp dev/app-role.sql ../deploy/linux/install.sh ../deploy/migrate.sh "/tmp/${pkg}/"
+            printf '%s\n' "$ver" > "/tmp/${pkg}/VERSION"
+            printf 'online\n' > "/tmp/${pkg}/VARIANT"
             tar -C /tmp -czf "../dist-artifacts/cendoryx/${pkg}.tar.gz" "${pkg}"
+            tar -tzf "../dist-artifacts/cendoryx/${pkg}.tar.gz" | grep -q '/cendoryx-updater$'
 
             lspkg="cendoryx-license-server-${ver}-linux-${arch}-online"
             mkdir -p "/tmp/${lspkg}"
             CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -buildvcs=false -trimpath -ldflags "${ldflags}" -o "/tmp/${lspkg}/cendoryx-license-server" ./cmd/central
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" go build -buildvcs=false -trimpath -ldflags "${ldflags}" -o "/tmp/${lspkg}/cendoryx-updater" ./cmd/updater
             cp -r migrations-central "/tmp/${lspkg}/migrations-central"
             cp ../deploy/license-server-role.sql ../deploy/linux/install-license-server.sh "/tmp/${lspkg}/"
+            printf '%s\n' "$ver" > "/tmp/${lspkg}/VERSION"
+            printf 'online\n' > "/tmp/${lspkg}/VARIANT"
             tar -C /tmp -czf "../dist-artifacts/license-server/${lspkg}.tar.gz" "${lspkg}"
+            tar -tzf "../dist-artifacts/license-server/${lspkg}.tar.gz" | grep -q '/cendoryx-updater$'
           done
       - name: Build Android release APK (signed if keystore secret configured)
         env:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
           KS_PROPS: ${{ secrets.ANDROID_KEYSTORE_PROPERTIES }}
+          REL_VERSION: ${{ needs.validate-inputs.outputs.version }}
+          REL_VERSION_CODE: ${{ needs.validate-inputs.outputs.version_code }}
         working-directory: agent-android
         run: |
           set -euo pipefail
@@ -132,9 +182,9 @@ jobs:
             printf '%s' "$KS_B64" | base64 -d > ../keys/cendoryx-release.jks
             printf '%s\n' "$KS_PROPS" > ../keys/keystore.properties
           fi
-          ./gradlew :app:assembleRelease -PcdxVersionCode="${{ inputs.android_version_code }}" -PcdxVersionName="${{ inputs.version }}" --no-daemon
+          ./gradlew :app:assembleRelease -PcdxVersionCode="$REL_VERSION_CODE" -PcdxVersionName="$REL_VERSION" --no-daemon
           if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            cp app/build/outputs/apk/release/app-release.apk "../dist-artifacts/cendoryx/cendoryx-agent-${{ inputs.version }}.apk"
+            cp app/build/outputs/apk/release/app-release.apk "../dist-artifacts/cendoryx/cendoryx-agent-$REL_VERSION.apk"
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -143,10 +193,13 @@ jobs:
 
   build-windows:
     name: build Windows MSIs (cendoryx + license-server)
+    needs: validate-inputs
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
@@ -164,6 +217,7 @@ jobs:
         env:
           CENDORYX_EMBEDDED_RELEASE_KEYS: ${{ secrets.CENDORYX_EMBEDDED_RELEASE_KEYS }}
           CENDORYX_EMBEDDED_LICENSE_KEYS: ${{ secrets.CENDORYX_EMBEDDED_LICENSE_KEYS }}
+          REL_VERSION: ${{ needs.validate-inputs.outputs.version }}
           PG_WIN_ZIP_URL: ${{ vars.PG16_WIN_ZIP_URL }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -171,8 +225,8 @@ jobs:
           Copy-Item -Recurse -Force web/dist/* server/internal/webui/site/
           if ([string]::IsNullOrWhiteSpace($env:PG_WIN_ZIP_URL)) { Write-Output "PG16_WIN_ZIP_URL var not configured; skipping MSI build"; exit 0 }
           Invoke-WebRequest -Uri $env:PG_WIN_ZIP_URL -OutFile pg16-win.zip
-          pwsh -File deploy/build-windows-release.ps1 -Version "${{ inputs.version }}" -PgZip pg16-win.zip
-          pwsh -File deploy/build-license-server-windows.ps1 -Version "${{ inputs.version }}" -PgZip pg16-win.zip
+          pwsh -File deploy/build-windows-release.ps1 -Version "$env:REL_VERSION" -PgZip pg16-win.zip
+          pwsh -File deploy/build-license-server-windows.ps1 -Version "$env:REL_VERSION" -PgZip pg16-win.zip
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -182,11 +236,26 @@ jobs:
 
   sign-verify-publish:
     name: sign manifest, verify artifacts, upload to License Server
-    needs: [expand-contract, build-linux-and-android, build-windows]
+    needs: [validate-inputs, expand-contract, build-linux-and-android, build-windows]
+    # Signing secrets are released only to this environment; its protection rules
+    # (required reviewers, deployment branches/tags) are repository settings that this file
+    # cannot assert, so the workflow ALSO refuses any ref that is not a v* tag.
+    environment: release-signing
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Refuse to sign outside a release tag
+        env:
+          GITHUB_REF_NAME: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          case "$GITHUB_REF_NAME" in
+            refs/tags/v*) ;;
+            *) echo "signing is only allowed from a v* tag, not $GITHUB_REF_NAME"; exit 1 ;;
+          esac
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
       - uses: actions/setup-go@v5
         with:
           go-version-file: server/go.mod
@@ -205,6 +274,10 @@ jobs:
           REL_PUB_KEY: ${{ secrets.CENDORYX_EMBEDDED_RELEASE_KEYS }}
           LS_URL: ${{ secrets.LICENSE_SERVER_URL }}
           LS_TOKEN: ${{ secrets.RELEASE_UPLOAD_TOKEN }}
+          REL_VERSION: ${{ needs.validate-inputs.outputs.version }}
+          REL_CHANNEL: ${{ needs.validate-inputs.outputs.channel }}
+          REL_MIN_FROM: ${{ needs.validate-inputs.outputs.min_from }}
+          REL_NOTES: ${{ inputs.notes }}
         run: |
           set -euo pipefail
           mkdir -p bundle/cendoryx bundle/license-server
@@ -217,12 +290,12 @@ jobs:
           printf '%s\n' "$REL_PRIV_KEY" > /tmp/rel.key
           chmod 600 /tmp/rel.key
           cd server
-          go run ./cmd/release sign -product cendoryx -version "${{ inputs.version }}" -channel "${{ inputs.channel }}" \
-            -min-from "${{ inputs.min_from_version }}" -notes "${{ inputs.notes }}" \
+          go run ./cmd/release sign -product cendoryx -version "$REL_VERSION" -channel "$REL_CHANNEL" \
+            -min-from "$REL_MIN_FROM" -notes "$REL_NOTES" \
             -dir ../bundle/cendoryx -key /tmp/rel.key -out ../bundle/cendoryx.manifest.json
           go run ./cmd/release verify -manifest ../bundle/cendoryx.manifest.json -dir ../bundle/cendoryx -pub "$REL_PUB_KEY"
-          go run ./cmd/release sign -product cendoryx-license-server -version "${{ inputs.version }}" -channel "${{ inputs.channel }}" \
-            -min-from "${{ inputs.min_from_version }}" -notes "${{ inputs.notes }}" \
+          go run ./cmd/release sign -product cendoryx-license-server -version "$REL_VERSION" -channel "$REL_CHANNEL" \
+            -min-from "$REL_MIN_FROM" -notes "$REL_NOTES" \
             -dir ../bundle/license-server -key /tmp/rel.key -out ../bundle/license-server.manifest.json
           go run ./cmd/release verify -manifest ../bundle/license-server.manifest.json -dir ../bundle/license-server -pub "$REL_PUB_KEY"
           if [ -n "$LS_URL" ] && [ -n "$LS_TOKEN" ]; then
