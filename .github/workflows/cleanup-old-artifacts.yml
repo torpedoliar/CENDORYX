@@ -26,8 +26,10 @@ jobs:
         run: |
           set -euo pipefail
 
+          # NOTE: the artifacts API has no top-level run_id field.
+          # The producing run is .workflow_run.id (GitHub Docs).
           gh api --paginate "repos/${REPO}/actions/artifacts?per_page=100" \
-            | jq -r '.artifacts[] | [.id, .run_id, .name, .size_in_bytes, .created_at] | @tsv' \
+            | jq -r '.artifacts[] | [.id, .workflow_run.id, .name, .size_in_bytes, .created_at] | @tsv' \
             > artifacts.tsv
 
           if [ ! -s artifacts.tsv ]; then
@@ -39,12 +41,18 @@ jobs:
           cat artifacts.tsv
 
           latest_run=$(cut -f2 artifacts.tsv | sort -n | tail -n 1)
+          if [ -z "$latest_run" ]; then
+            echo "ERROR: latest run id is empty — refusing to delete anything."
+            exit 1
+          fi
           echo "Latest run id: $latest_run — its artifacts will be kept."
 
           deleted=0
           deleted_bytes=0
           kept=0
           while IFS="$(printf '\t')" read -r id run_id name size created; do
+            case "$run_id" in ''|*[!0-9]*) echo "ERROR: unexpected run id '$run_id' for artifact $id — aborting."; exit 1;; esac
+            case "$size" in ''|*[!0-9]*) echo "ERROR: unexpected size '$size' for artifact $id — aborting."; exit 1;; esac
             if [ "$run_id" = "$latest_run" ]; then
               echo "Keeping artifact id=$id run=$run_id name=$name"
               kept=$((kept + 1))
