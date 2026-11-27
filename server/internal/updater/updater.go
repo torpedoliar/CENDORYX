@@ -85,11 +85,16 @@ type ServiceController interface {
 	Start(ctx context.Context) error
 }
 
-// DockerRunner pulls verified digest images and updates Compose containers.
+// DockerRunner pulls or loads verified images and updates Compose containers.
 type DockerRunner interface {
 	Pull(ctx context.Context, imageRef string) error
 	ImageDigest(ctx context.Context, imageRef string) (string, error)
-	ComposeUp(ctx context.Context, composeFile, serviceName, imageRef string) error
+	Load(ctx context.Context, tarGzPath string) (string, error)
+	ImageID(ctx context.Context, refOrID string) (string, error)
+	Tag(ctx context.Context, src, dst string) error
+	ComposeUp(ctx context.Context, composeFile, envFile string, noDeps bool, services ...string) error
+	ComposeWait(ctx context.Context, composeFile, envFile, service string) error
+	RunDetached(ctx context.Context, args ...string) error
 }
 
 type RunRecord struct {
@@ -119,7 +124,6 @@ type Engine struct {
 	mu          sync.Mutex
 	reconcileMu sync.Mutex
 	busy        bool
-	lastImage   string
 	history     []RunRecord
 }
 
@@ -132,7 +136,6 @@ func NewEngine(cfg Config, keys license.KeyRing, svc ServiceController) *Engine 
 		keys:             keys,
 		svc:              svc,
 		docker:           &CLIDockerRunner{},
-		lastImage:        cfg.PrevImage,
 		reconcileTimeout: 10 * time.Minute,
 	}
 	e.loadHistory()
@@ -316,7 +319,7 @@ func (e *Engine) executePrepared(ctx context.Context, p *preparedBundle) (RunRec
 		return rec, err
 	}
 	if e.cfg.Mode == "docker" {
-		return e.applyDocker(ctx, p.manifest, &rec, finish)
+		return e.applyDocker(ctx, p.manifest, p.stageDir, &rec, finish)
 	}
 	return e.applyNative(ctx, p.manifest, p.stageDir, &rec, finish)
 }
@@ -439,18 +442,22 @@ func (e *Engine) StartRollbackAsync(ctx context.Context, trigger string) (RunRec
 	return rec, nil
 }
 
-func (e *Engine) checkRollback() (targetVer, currentVer, msiPath string, err error) {
-	if e.cfg.Mode != "native" {
+func (e *Engine) checkRollback() (targetVer, currentVer, rollbackPath string, err error) {
+	if e.cfg.Mode != "native" && e.cfg.Mode != "docker" {
 		return "", "", "", errors.New("rollback not supported in this mode")
 	}
-	isWin := e.effectiveOS() == "windows"
-	if isWin && e.cfg.Product != release.ProductCendoryx {
+	isDocker := e.cfg.Mode == "docker"
+	isWin := !isDocker && e.effectiveOS() == "windows"
+	if (isDocker || isWin) && e.cfg.Product != release.ProductCendoryx {
 		return "", "", "", errors.New("rollback not supported in this mode")
 	}
-	if !isWin && e.cfg.BinDir == "" {
+	if isDocker && (e.cfg.DataDir == "" || e.cfg.ComposeFile == "" || e.cfg.EnvFile == "") {
+		return "", "", "", errors.New("docker rollback paths are not configured")
+	}
+	if !isDocker && !isWin && e.cfg.BinDir == "" {
 		return "", "", "", errors.New("updater bin_dir is not configured")
 	}
-	if isWin && e.cfg.DataDir == "" {
+	if !isDocker && isWin && e.cfg.DataDir == "" {
 		return "", "", "", errors.New("updater data_dir is not configured")
 	}
 	hist := e.History()
@@ -461,7 +468,17 @@ func (e *Engine) checkRollback() (targetVer, currentVer, msiPath string, err err
 	if last.Status != "succeeded" || last.FromVersion == "" || last.ToVersion == "" {
 		return "", "", "", errors.New("latest update run is not a succeeded upgrade")
 	}
-	if isWin {
+	switch {
+	case isDocker:
+		if last.Trigger == "rollback" {
+			return "", "", "", errors.New("latest update run is already a rollback")
+		}
+		rollbackPath = filepath.Join(e.cfg.DataDir, "prev-images.env")
+		prevImgs, perr := readEnvFile(rollbackPath)
+		if perr != nil || strings.TrimSpace(prevImgs["CENDORYX_API_IMAGE"]) == "" || strings.TrimSpace(prevImgs["CENDORYX_WEB_IMAGE"]) == "" {
+			return "", "", "", errors.New("missing previous docker images in prev-images.env")
+		}
+	case isWin:
 		// ponytail: Windows cache keeps both N and N-1 MSIs; block rollback-after-rollback so UI never offers rolling "back" to a reverted version.
 		if last.Trigger == "rollback" {
 			return "", "", "", errors.New("latest update run is already a rollback")
@@ -469,11 +486,11 @@ func (e *Engine) checkRollback() (targetVer, currentVer, msiPath string, err err
 		if err := msiInProgress(); err != nil {
 			return "", "", "", err
 		}
-		msiPath = msiCachePath(e.cfg.DataDir, last.FromVersion)
-		if st, serr := os.Stat(msiPath); serr != nil || st.IsDir() {
-			return "", "", "", fmt.Errorf("missing cached rollback msi %s", filepath.Base(msiPath))
+		rollbackPath = msiCachePath(e.cfg.DataDir, last.FromVersion)
+		if st, serr := os.Stat(rollbackPath); serr != nil || st.IsDir() {
+			return "", "", "", fmt.Errorf("missing cached rollback msi %s", filepath.Base(rollbackPath))
 		}
-	} else {
+	default:
 		for _, name := range targetBinaryNames(e.cfg.Product) {
 			oldPath := filepath.Join(e.cfg.BinDir, name+".old")
 			if st, serr := os.Stat(oldPath); serr != nil || st.IsDir() {
@@ -488,7 +505,7 @@ func (e *Engine) checkRollback() (targetVer, currentVer, msiPath string, err err
 	if stripVersionV(activeVer) != stripVersionV(last.ToVersion) {
 		return "", "", "", fmt.Errorf("active version %q does not match latest update %q", activeVer, last.ToVersion)
 	}
-	return last.FromVersion, last.ToVersion, msiPath, nil
+	return last.FromVersion, last.ToVersion, rollbackPath, nil
 }
 
 func (e *Engine) prepareRollback(trigger string) (RunRecord, string, error) {
@@ -517,7 +534,7 @@ func (e *Engine) prepareRollback(trigger string) (RunRecord, string, error) {
 	return rec, msiPath, nil
 }
 
-func (e *Engine) executeRollback(ctx context.Context, rec RunRecord, msiPath string) (RunRecord, error) {
+func (e *Engine) executeRollback(ctx context.Context, rec RunRecord, rollbackPath string) (RunRecord, error) {
 	finish := func(status string, err error) (RunRecord, error) {
 		t := time.Now().UTC()
 		rec.Status = status
@@ -529,8 +546,11 @@ func (e *Engine) executeRollback(ctx context.Context, rec RunRecord, msiPath str
 		return rec, err
 	}
 
+	if e.cfg.Mode == "docker" {
+		return e.executeDockerRollback(ctx, &rec, rollbackPath, finish)
+	}
 	if e.effectiveOS() == "windows" {
-		return e.launchWindowsMSI(&rec, msiPath, finish)
+		return e.launchWindowsMSI(&rec, rollbackPath, finish)
 	}
 
 	bins := targetBinaryNames(e.cfg.Product)
@@ -773,26 +793,238 @@ func selfUpdateUpdater(binDir, srcBin string, beforeExit func()) error {
 	return nil
 }
 
-func (e *Engine) applyDocker(ctx context.Context, m release.Manifest, rec *RunRecord, finish func(string, error) (RunRecord, error)) (RunRecord, error) {
-	var dockerArt *release.ArtifactSpec
-	for i := range m.Artifacts {
-		if m.Artifacts[i].Kind == "docker" {
-			dockerArt = &m.Artifacts[i]
-			break
+var dockerImageEnvKey = map[string]string{
+	"api":     "CENDORYX_API_IMAGE",
+	"web":     "CENDORYX_WEB_IMAGE",
+	"migrate": "CENDORYX_MIGRATE_IMAGE",
+	"updater": "CENDORYX_UPDATER_IMAGE",
+}
+
+func dockerRefAllowed(ref string, allowlist []string) bool {
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.Contains(ref, "..") || strings.ContainsAny(ref, "\r\n\t ") {
+		return false
+	}
+	for _, prefix := range allowlist {
+		prefix = strings.TrimSpace(prefix)
+		if prefix == "" || !strings.HasPrefix(ref, prefix) {
+			continue
+		}
+		if strings.HasSuffix(prefix, "/") || strings.HasSuffix(prefix, ":") || len(ref) == len(prefix) {
+			return true
+		}
+		next := ref[len(prefix)]
+		if next == '/' || next == ':' || next == '@' {
+			return true
 		}
 	}
-	if dockerArt == nil {
-		return finish("failed", errors.New("manifest contains no docker digest artifact"))
+	return false
+}
+
+func readEnvFile(path string) (map[string]string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
 	}
+	out := make(map[string]string)
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			continue
+		}
+		k = strings.TrimSpace(k)
+		if k != "" {
+			out[k] = strings.TrimSpace(v)
+		}
+	}
+	return out, nil
+}
+
+func writeEnvFileAtomic(path string, vals map[string]string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	keys := make([]string, 0, len(vals))
+	for k := range vals {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	for _, k := range keys {
+		b.WriteString(k)
+		b.WriteByte('=')
+		b.WriteString(vals[k])
+		b.WriteByte('\n')
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(b.String()), 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+func updateEnvFileAtomic(path string, updates map[string]string) (map[string]string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	mode := os.FileMode(0o600)
+	if st, serr := os.Stat(path); serr == nil {
+		mode = st.Mode().Perm()
+	}
+	prev := make(map[string]string, len(updates))
+	seen := make(map[string]bool, len(updates))
+	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	lines := strings.Split(text, "\n")
+	hasTrailingNewline := strings.HasSuffix(text, "\n")
+	if hasTrailingNewline && len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+
+	outLines := make([]string, 0, len(lines)+len(updates))
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && !strings.HasPrefix(trimmed, "#") {
+			if k, v, ok := strings.Cut(line, "="); ok {
+				tk := strings.TrimSpace(k)
+				if newVal, want := updates[tk]; want {
+					if !seen[tk] {
+						prev[tk] = strings.TrimSpace(v)
+						seen[tk] = true
+						outLines = append(outLines, tk+"="+newVal)
+					}
+					continue
+				}
+			}
+		}
+		outLines = append(outLines, line)
+	}
+
+	missing := make([]string, 0)
+	for k := range updates {
+		if !seen[k] {
+			prev[k] = ""
+			missing = append(missing, k)
+		}
+	}
+	sort.Strings(missing)
+	for _, k := range missing {
+		outLines = append(outLines, k+"="+updates[k])
+	}
+
+	body := strings.Join(outLines, "\n") + "\n"
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(body), mode); err != nil {
+		return nil, err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return nil, err
+	}
+	return prev, nil
+}
+
+func (e *Engine) applyDocker(ctx context.Context, m release.Manifest, stageDir string, rec *RunRecord, finish func(string, error) (RunRecord, error)) (RunRecord, error) {
 	if e.docker == nil {
 		return finish("failed", errors.New("docker runner unavailable"))
 	}
-	if err := e.docker.Pull(ctx, dockerArt.Filename); err != nil {
-		return finish("failed", fmt.Errorf("docker pull failed: %w", err))
+	if e.cfg.ComposeFile == "" || e.cfg.EnvFile == "" {
+		return finish("failed", errors.New("docker compose file and env file are required"))
 	}
-	gotDigest, err := e.docker.ImageDigest(ctx, dockerArt.Filename)
-	if err != nil || !strings.EqualFold(strings.TrimSpace(gotDigest), strings.TrimSpace(dockerArt.Digest)) {
-		return finish("failed", fmt.Errorf("docker digest mismatch: got %q want %q (%v)", gotDigest, dockerArt.Digest, err))
+
+	dockers := map[string]*release.ArtifactSpec{}
+	archives := map[string]*release.ArtifactSpec{}
+	for i := range m.Artifacts {
+		a := &m.Artifacts[i]
+		if _, ok := dockerImageEnvKey[a.Variant]; !ok {
+			continue
+		}
+		switch a.Kind {
+		case "docker":
+			if !dockerRefAllowed(a.Filename, e.cfg.ImageAllowlist) {
+				return finish("failed", fmt.Errorf("docker image ref %q is outside configured allowlist", a.Filename))
+			}
+			dockers[a.Variant] = a
+		case "docker-archive":
+			if a.OS == "linux" && a.Arch == runtime.GOARCH {
+				archives[a.Variant] = a
+			}
+		}
+	}
+
+	required := []string{"api", "web", "migrate"}
+	offline := true
+	for _, v := range required {
+		a := archives[v]
+		if a == nil {
+			offline = false
+			break
+		}
+		if _, err := os.Stat(filepath.Join(stageDir, a.Filename)); err != nil {
+			offline = false
+			break
+		}
+	}
+
+	activeVariants := make([]string, 0, 4)
+	activeVariants = append(activeVariants, required...)
+	if offline {
+		if a := archives["updater"]; a != nil {
+			if _, err := os.Stat(filepath.Join(stageDir, a.Filename)); err == nil {
+				activeVariants = append(activeVariants, "updater")
+			}
+		}
+	} else {
+		for _, v := range required {
+			if dockers[v] == nil {
+				return finish("failed", fmt.Errorf("manifest missing docker artifact for %s", v))
+			}
+		}
+		if dockers["updater"] != nil {
+			activeVariants = append(activeVariants, "updater")
+		}
+	}
+
+	newImages := make(map[string]string, len(activeVariants))
+	if offline {
+		verTag := stripVersionV(m.Version)
+		for _, v := range activeVariants {
+			a := archives[v]
+			loaded, err := e.docker.Load(ctx, filepath.Join(stageDir, a.Filename))
+			if err != nil {
+				return finish("failed", fmt.Errorf("docker load %s failed: %w", v, err))
+			}
+			gotID, err := e.docker.ImageID(ctx, loaded)
+			if err != nil || !strings.EqualFold(strings.TrimSpace(gotID), strings.TrimSpace(a.Digest)) {
+				return finish("failed", fmt.Errorf("docker archive %s image_id mismatch: got %q want %q (%v)", a.Filename, gotID, a.Digest, err))
+			}
+			targetTag := fmt.Sprintf("cendoryx-%s:%s", v, verTag)
+			if err := e.docker.Tag(ctx, gotID, targetTag); err != nil {
+				return finish("failed", fmt.Errorf("docker tag %s failed: %w", v, err))
+			}
+			newImages[v] = targetTag
+		}
+	} else {
+		for _, v := range activeVariants {
+			d := dockers[v]
+			if err := e.docker.Pull(ctx, d.Filename); err != nil {
+				return finish("failed", fmt.Errorf("docker pull %s failed: %w", v, err))
+			}
+			gotDigest, err := e.docker.ImageDigest(ctx, d.Filename)
+			if err != nil || !strings.EqualFold(strings.TrimSpace(gotDigest), strings.TrimSpace(d.Digest)) {
+				return finish("failed", fmt.Errorf("docker digest mismatch for %s: got %q want %q (%v)", v, gotDigest, d.Digest, err))
+			}
+			newImages[v] = d.Filename
+		}
 	}
 
 	backupDir := filepath.Join(e.cfg.DataDir, "updater-backups")
@@ -805,25 +1037,130 @@ func (e *Engine) applyDocker(ctx context.Context, m release.Manifest, rec *RunRe
 		rec.BackupFile = filepath.Base(dumpPath)
 	}
 
-	prevImg := e.lastImage
-	if err := e.docker.ComposeUp(ctx, e.cfg.ComposeFile, e.cfg.DockerService, dockerArt.Filename); err != nil {
-		if prevImg != "" {
-			_ = e.docker.ComposeUp(context.Background(), e.cfg.ComposeFile, e.cfg.DockerService, prevImg)
-		}
-		return finish("rolled_back", fmt.Errorf("docker compose up failed: %w", err))
+	curEnv, err := readEnvFile(e.cfg.EnvFile)
+	if err != nil {
+		return finish("failed", fmt.Errorf("read env file: %w", err))
 	}
-	if err := e.waitReady(ctx, m.Version); err != nil {
-		if prevImg != "" {
-			_ = e.docker.ComposeUp(context.Background(), e.cfg.ComposeFile, e.cfg.DockerService, prevImg)
+	prevSnapshot := make(map[string]string, len(dockerImageEnvKey))
+	for _, envKey := range dockerImageEnvKey {
+		if val := strings.TrimSpace(curEnv[envKey]); val != "" {
+			prevSnapshot[envKey] = val
 		}
-		if rec.MigrationsApplied && !e.skipDBForTest && e.cfg.DatabaseURL != "" {
-			if e.pgRestore(context.Background(), dumpPath) == nil {
-				rec.DBRestored = true
+	}
+	if err := writeEnvFileAtomic(filepath.Join(e.cfg.DataDir, "prev-images.env"), prevSnapshot); err != nil {
+		return finish("failed", fmt.Errorf("save prev-images.env: %w", err))
+	}
+
+	appUpdates := map[string]string{
+		"CENDORYX_API_IMAGE":     newImages["api"],
+		"CENDORYX_WEB_IMAGE":     newImages["web"],
+		"CENDORYX_MIGRATE_IMAGE": newImages["migrate"],
+	}
+	prevApp, err := updateEnvFileAtomic(e.cfg.EnvFile, appUpdates)
+	if err != nil {
+		return finish("failed", fmt.Errorf("update env file: %w", err))
+	}
+
+	migrationsStarted := false
+	rollback := func(cause error) (RunRecord, error) {
+		slog.Warn("docker update failed; rolling back", "to", m.Version, "error", cause)
+		_, _ = updateEnvFileAtomic(e.cfg.EnvFile, prevApp)
+		if migrationsStarted {
+			rec.MigrationsApplied = true
+			if !e.skipDBForTest && e.cfg.DatabaseURL != "" && rec.BackupFile != "" {
+				if rerr := e.pgRestore(context.Background(), dumpPath); rerr == nil {
+					rec.DBRestored = true
+				} else {
+					slog.Error("database restore during docker rollback failed", "error", rerr)
+					cause = fmt.Errorf("%w (also DB restore failed: %v)", cause, rerr)
+				}
 			}
 		}
-		return finish("rolled_back", fmt.Errorf("health check failed: %w", err))
+		_ = e.docker.ComposeUp(context.Background(), e.cfg.ComposeFile, e.cfg.EnvFile, true, "api", "web")
+		return finish("rolled_back", cause)
 	}
-	e.lastImage = dockerArt.Filename
+
+	if err := e.docker.ComposeUp(ctx, e.cfg.ComposeFile, e.cfg.EnvFile, true, "migrate"); err != nil {
+		return rollback(fmt.Errorf("docker compose migrate failed: %w", err))
+	}
+	migrationsStarted = true
+	if err := e.docker.ComposeWait(ctx, e.cfg.ComposeFile, e.cfg.EnvFile, "migrate"); err != nil {
+		return rollback(fmt.Errorf("migrate failed: %w", err))
+	}
+	rec.MigrationsApplied = true
+
+	if err := e.docker.ComposeUp(ctx, e.cfg.ComposeFile, e.cfg.EnvFile, true, "api", "web"); err != nil {
+		return rollback(fmt.Errorf("docker compose up failed: %w", err))
+	}
+	if err := e.waitReady(ctx, m.Version); err != nil {
+		return rollback(fmt.Errorf("health check failed: %w", err))
+	}
+
+	if e.cfg.Product == release.ProductCendoryx && m.Android != nil && e.cfg.APKDir != "" && !e.skipDBForTest && e.cfg.DatabaseURL != "" {
+		apkName := findAPKArtifactFilename(m)
+		if apkName != "" {
+			if perr := publishPilotAPKAllTenants(ctx, e.cfg.DatabaseURL, e.cfg.APKDir, filepath.Join(stageDir, apkName)); perr != nil {
+				slog.Warn("publish pilot agent APK to tenant catalogs failed", "error", perr)
+			}
+		}
+	}
+
+	if newUpdater := newImages["updater"]; newUpdater != "" {
+		if _, uerr := updateEnvFileAtomic(e.cfg.EnvFile, map[string]string{"CENDORYX_UPDATER_IMAGE": newUpdater}); uerr != nil {
+			return finish("succeeded", nil)
+		}
+		res, ferr := finish("succeeded", nil)
+		deployDir := filepath.Dir(e.cfg.ComposeFile)
+		if derr := e.docker.RunDetached(context.Background(),
+			"run", "-d", "--rm",
+			"-v", "/var/run/docker.sock:/var/run/docker.sock",
+			"-v", deployDir+":"+deployDir,
+			newUpdater,
+			"cendoryx-updater", "compose-self-up",
+			"-f", e.cfg.ComposeFile,
+			"--env-file", e.cfg.EnvFile,
+		); derr != nil {
+			slog.Warn("docker updater self-update launch failed", "error", derr)
+		}
+		return res, ferr
+	}
+
+	return finish("succeeded", nil)
+}
+
+func (e *Engine) executeDockerRollback(ctx context.Context, rec *RunRecord, prevImagesPath string, finish func(string, error) (RunRecord, error)) (RunRecord, error) {
+	if e.docker == nil {
+		return finish("failed", errors.New("docker runner unavailable"))
+	}
+	prevImgs, err := readEnvFile(prevImagesPath)
+	if err != nil {
+		return finish("failed", fmt.Errorf("read prev-images.env: %w", err))
+	}
+	updates := map[string]string{}
+	for _, k := range []string{"CENDORYX_API_IMAGE", "CENDORYX_WEB_IMAGE", "CENDORYX_MIGRATE_IMAGE"} {
+		if v := strings.TrimSpace(prevImgs[k]); v != "" {
+			updates[k] = v
+		}
+	}
+	if updates["CENDORYX_API_IMAGE"] == "" || updates["CENDORYX_WEB_IMAGE"] == "" {
+		return finish("failed", errors.New("prev-images.env missing CENDORYX_API_IMAGE or CENDORYX_WEB_IMAGE"))
+	}
+	curEnv, err := updateEnvFileAtomic(e.cfg.EnvFile, updates)
+	if err != nil {
+		return finish("failed", fmt.Errorf("restore env file: %w", err))
+	}
+	failAndRevert := func(cause error) (RunRecord, error) {
+		_, _ = updateEnvFileAtomic(e.cfg.EnvFile, curEnv)
+		_ = e.docker.ComposeUp(context.Background(), e.cfg.ComposeFile, e.cfg.EnvFile, true, "api", "web")
+		_ = e.waitReady(context.Background(), "")
+		return finish("failed", cause)
+	}
+	if err := e.docker.ComposeUp(ctx, e.cfg.ComposeFile, e.cfg.EnvFile, true, "api", "web"); err != nil {
+		return failAndRevert(fmt.Errorf("docker compose up failed: %w", err))
+	}
+	if err := e.waitReady(ctx, rec.ToVersion); err != nil {
+		return failAndRevert(fmt.Errorf("health check failed: %w", err))
+	}
 	return finish("succeeded", nil)
 }
 
@@ -1791,7 +2128,7 @@ func (c *OSServiceController) Start(ctx context.Context) error {
 	return nil
 }
 
-// CLIDockerRunner drives docker pull / inspect / compose up using pinned image digests.
+// CLIDockerRunner drives docker pull/load/inspect/tag/compose using pinned image digests or offline archives.
 type CLIDockerRunner struct{}
 
 func (d *CLIDockerRunner) Pull(ctx context.Context, imageRef string) error {
@@ -1818,15 +2155,106 @@ func (d *CLIDockerRunner) ImageDigest(ctx context.Context, imageRef string) (str
 	return "", errors.New("no sha256 RepoDigest found")
 }
 
-func (d *CLIDockerRunner) ComposeUp(ctx context.Context, composeFile, serviceName, imageRef string) error {
+func (d *CLIDockerRunner) Load(ctx context.Context, tarGzPath string) (string, error) {
+	f, err := os.Open(tarGzPath)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	gzr, err := gzip.NewReader(f)
+	if err != nil {
+		return "", err
+	}
+	defer gzr.Close()
+	cmd := exec.CommandContext(ctx, "docker", "load")
+	cmd.Stdin = gzr
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	}
+	var refOrID string
+	for _, line := range strings.Split(strings.ReplaceAll(string(out), "\r\n", "\n"), "\n") {
+		if _, after, ok := strings.Cut(line, "Loaded image ID:"); ok {
+			refOrID = strings.TrimSpace(after)
+		} else if _, after, ok := strings.Cut(line, "Loaded image:"); ok {
+			refOrID = strings.TrimSpace(after)
+		}
+	}
+	if refOrID == "" {
+		return "", fmt.Errorf("unexpected docker load output: %s", strings.TrimSpace(string(out)))
+	}
+	return refOrID, nil
+}
+
+func (d *CLIDockerRunner) ImageID(ctx context.Context, refOrID string) (string, error) {
+	out, err := exec.CommandContext(ctx, "docker", "image", "inspect", "--format", "{{.Id}}", refOrID).CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	}
+	id := strings.TrimSpace(string(out))
+	if id == "" {
+		return "", errors.New("empty image id from docker inspect")
+	}
+	return id, nil
+}
+
+func (d *CLIDockerRunner) Tag(ctx context.Context, src, dst string) error {
+	if out, err := exec.CommandContext(ctx, "docker", "tag", src, dst).CombinedOutput(); err != nil {
+		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func (d *CLIDockerRunner) ComposeUp(ctx context.Context, composeFile, envFile string, noDeps bool, services ...string) error {
 	args := []string{"compose"}
 	if composeFile != "" {
 		args = append(args, "-f", composeFile)
 	}
-	args = append(args, "up", "-d", serviceName)
+	if envFile != "" {
+		args = append(args, "--env-file", envFile)
+	}
+	args = append(args, "up", "-d", "--no-build")
+	if noDeps {
+		args = append(args, "--no-deps")
+	}
+	args = append(args, services...)
+	if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
+		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func (d *CLIDockerRunner) ComposeWait(ctx context.Context, composeFile, envFile, service string) error {
+	args := []string{"compose"}
+	if composeFile != "" {
+		args = append(args, "-f", composeFile)
+	}
+	if envFile != "" {
+		args = append(args, "--env-file", envFile)
+	}
+	args = append(args, "wait", service)
+	var stdout, stderr bytes.Buffer
 	cmd := exec.CommandContext(ctx, "docker", args...)
-	cmd.Env = append(os.Environ(), "CENDORYX_IMAGE="+imageRef)
-	if out, err := cmd.CombinedOutput(); err != nil {
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err != nil {
+		return fmt.Errorf("%v: %s %s", err, strings.TrimSpace(stdout.String()), strings.TrimSpace(stderr.String()))
+	}
+	for _, line := range strings.Split(strings.ReplaceAll(stdout.String(), "\r\n", "\n"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if code, convErr := strconv.Atoi(line); convErr == nil && code != 0 {
+			return fmt.Errorf("service %s exited with code %d", service, code)
+		}
+	}
+	return nil
+}
+
+func (d *CLIDockerRunner) RunDetached(ctx context.Context, args ...string) error {
+	if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
 		return fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil

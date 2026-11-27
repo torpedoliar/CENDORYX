@@ -183,6 +183,77 @@ func TestArtifactPathTraversalAndAPKMetadataMismatchRejected(t *testing.T) {
 	}
 }
 
+func TestManifestDockerArchiveValidation(t *testing.T) {
+	priv, kr := genTestReleaseKeys(t, "r1")
+	dir := t.TempDir()
+
+	archiveName := "cendoryx-docker-api-0.2.0-linux-amd64.tar.gz"
+	archiveSpec := writeTestArtifact(t, dir, archiveName, []byte("docker-tar-gz-bytes"))
+	imgDigest := "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	archiveSpec.Kind = "docker-archive"
+	archiveSpec.Variant = "api"
+	archiveSpec.Digest = imgDigest
+
+	inferred, err := release.InferArtifactSpec(filepath.Join(dir, archiveName))
+	if err != nil {
+		t.Fatalf("InferArtifactSpec: %v", err)
+	}
+	if inferred.Kind != "docker-archive" || inferred.OS != "linux" || inferred.Arch != "amd64" || inferred.Variant != "api" {
+		t.Fatalf("InferArtifactSpec = %+v", inferred)
+	}
+
+	ociDigest := "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	m := release.Manifest{
+		FormatVersion: release.FormatVersion,
+		Product:       release.ProductCendoryx,
+		Version:       "0.2.0",
+		Channel:       release.ChannelStable,
+		ReleasedAt:    "2026-11-27T12:00:00Z",
+		Artifacts: []release.ArtifactSpec{
+			{
+				OS:       "linux",
+				Arch:     "multi",
+				Variant:  "api",
+				Kind:     "docker",
+				Filename: "ghcr.io/cendoryx/cendoryx-api@" + ociDigest,
+				Digest:   ociDigest,
+			},
+			archiveSpec,
+		},
+	}
+	signed, err := release.SignManifest(m, "r1", priv)
+	if err != nil {
+		t.Fatalf("SignManifest: %v", err)
+	}
+	if err := release.VerifyManifest(signed, kr); err != nil {
+		t.Fatalf("VerifyManifest: %v", err)
+	}
+	if err := release.VerifyArtifactsDir(signed, dir); err != nil {
+		t.Fatalf("VerifyArtifactsDir: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(*release.ArtifactSpec)
+	}{
+		{"missing digest", func(a *release.ArtifactSpec) { a.Digest = "" }},
+		{"bad digest", func(a *release.ArtifactSpec) { a.Digest = "sha256:short" }},
+		{"bad sha256", func(a *release.ArtifactSpec) { a.SHA256 = "abc" }},
+		{"zero size", func(a *release.ArtifactSpec) { a.SizeBytes = 0 }},
+		{"empty arch", func(a *release.ArtifactSpec) { a.Arch = "" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bad := m
+			specCopy := archiveSpec
+			tc.mutate(&specCopy)
+			bad.Artifacts = []release.ArtifactSpec{specCopy}
+			if err := release.ValidateManifest(bad); err == nil {
+				t.Fatalf("ValidateManifest accepted %s", tc.name)
+			}
+		})
+	}
+}
+
 type sliceReaderAt []byte
 
 func (b sliceReaderAt) ReadAt(p []byte, off int64) (int, error) {

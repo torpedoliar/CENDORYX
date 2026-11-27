@@ -234,9 +234,93 @@ jobs:
           path: release/*.msi
           if-no-files-found: warn
 
+  build-docker:
+    name: build Docker images (multi-arch GHCR + offline tar.gz)
+    needs: validate-inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push multi-arch images and export offline OCI archives
+        env:
+          REL_PUB: ${{ secrets.CENDORYX_EMBEDDED_RELEASE_KEYS }}
+          REL_VERSION: ${{ needs.validate-inputs.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-docker
+          ver="$REL_VERSION"
+          OWNER_LC=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo '[]' > dist-docker/docker-refs.json
+
+          build_svc() {
+            local svc="$1" ctx="$2" target="$3" extra="$4"
+            local ref="ghcr.io/${OWNER_LC}/cendoryx-${svc}:${ver}"
+            local args=()
+            if [ -n "$target" ]; then args+=(--target "$target"); fi
+            if [ -n "$extra" ]; then args+=($extra); fi
+            if [ "$svc" = "api" ] || [ "$svc" = "updater" ]; then
+              args+=(--build-arg "VERSION=${ver}")
+              if [ -n "$REL_PUB" ]; then args+=(--build-arg "RELEASE_KEYS=${REL_PUB}"); fi
+            fi
+
+            docker buildx build --platform linux/amd64,linux/arm64 \
+              "${args[@]}" \
+              --tag "$ref" \
+              --push \
+              --metadata-file "/tmp/${svc}-meta.json" \
+              "$ctx"
+            local digest
+            digest=$(jq -r '.["containerimage.digest"]' "/tmp/${svc}-meta.json")
+            local pinned_ref="ghcr.io/${OWNER_LC}/cendoryx-${svc}@${digest}"
+
+            local archives_json='[]'
+            for arch in amd64 arm64; do
+              local tar_path="/tmp/${svc}-${arch}.tar"
+              local gz_name="cendoryx-docker-${svc}-${ver}-linux-${arch}.tar.gz"
+              docker buildx build --platform "linux/${arch}" \
+                "${args[@]}" \
+                --tag "cendoryx-${svc}:${ver}" \
+                --output "type=docker,dest=${tar_path}" \
+                "$ctx"
+              gzip -c "$tar_path" > "dist-docker/${gz_name}"
+              docker load -i "$tar_path" >/dev/null
+              local image_id
+              image_id=$(docker image inspect --format '{{.Id}}' "cendoryx-${svc}:${ver}")
+              rm -f "$tar_path"
+              archives_json=$(jq --arg arch "$arch" --arg file "$gz_name" --arg id "$image_id" \
+                '. + [{"arch": $arch, "file": $file, "image_id": $id}]' <<< "$archives_json")
+            done
+
+            jq --arg v "$svc" --arg r "$pinned_ref" --arg d "$digest" --argjson a "$archives_json" \
+              '. + [{"variant": $v, "ref": $r, "digest": $d, "archives": $a}]' \
+              dist-docker/docker-refs.json > /tmp/docker-refs.tmp
+            mv /tmp/docker-refs.tmp dist-docker/docker-refs.json
+          }
+
+          build_svc api server api ""
+          build_svc migrate server migrate "--build-context deploy=deploy"
+          build_svc updater server updater ""
+          build_svc web web "" ""
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docker-artifacts
+          path: dist-docker/
+
   sign-verify-publish:
     name: sign manifest, verify artifacts, upload to License Server
-    needs: [validate-inputs, expand-contract, build-linux-and-android, build-windows]
+    needs: [validate-inputs, expand-contract, build-linux-and-android, build-windows, build-docker]
     # Signing secrets are released only to this environment; its protection rules
     # (required reviewers, deployment branches/tags) are repository settings that this file
     # cannot assert, so the workflow ALSO refuses any ref that is not a v* tag.
@@ -268,6 +352,10 @@ jobs:
         with:
           name: windows-msis
           path: bundle/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: docker-artifacts
+          path: bundle/docker
       - name: Sign, verify, and optionally upload releases
         env:
           REL_PRIV_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
@@ -283,6 +371,7 @@ jobs:
           mkdir -p bundle/cendoryx bundle/license-server
           if compgen -G "bundle/windows/cendoryx-server-*.msi" >/dev/null; then cp bundle/windows/cendoryx-server-*.msi bundle/cendoryx/; fi
           if compgen -G "bundle/windows/cendoryx-license-server-*.msi" >/dev/null; then cp bundle/windows/cendoryx-license-server-*.msi bundle/license-server/; fi
+          if compgen -G "bundle/docker/*.tar.gz" >/dev/null; then cp bundle/docker/*.tar.gz bundle/cendoryx/; fi
           if [ -z "$REL_PRIV_KEY" ] || [ -z "$REL_PUB_KEY" ]; then
             echo "RELEASE_SIGNING_PRIVATE_KEY / CENDORYX_EMBEDDED_RELEASE_KEYS secrets not configured; skipping signing"
             exit 0
@@ -292,7 +381,8 @@ jobs:
           cd server
           go run ./cmd/release sign -product cendoryx -version "$REL_VERSION" -channel "$REL_CHANNEL" \
             -min-from "$REL_MIN_FROM" -notes "$REL_NOTES" \
-            -dir ../bundle/cendoryx -key /tmp/rel.key -out ../bundle/cendoryx.manifest.json
+            -dir ../bundle/cendoryx -docker-refs ../bundle/docker/docker-refs.json \
+            -key /tmp/rel.key -out ../bundle/cendoryx.manifest.json
           go run ./cmd/release verify -manifest ../bundle/cendoryx.manifest.json -dir ../bundle/cendoryx -pub "$REL_PUB_KEY"
           go run ./cmd/release sign -product cendoryx-license-server -version "$REL_VERSION" -channel "$REL_CHANNEL" \
             -min-from "$REL_MIN_FROM" -notes "$REL_NOTES" \

@@ -93,6 +93,7 @@ func runSign(args []string) error {
 	outPath := fs.String("out", "", "output manifest JSON path")
 	minAndroidCode := fs.Int64("min-android-version-code", 0, "reject if APK versionCode <= this value")
 	releasedAt := fs.String("released-at", "", "RFC3339 timestamp (defaults to UTC now)")
+	dockerRefsPath := fs.String("docker-refs", "", "optional JSON array of docker refs and offline tar.gz archives")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -112,6 +113,34 @@ func runSign(args []string) error {
 		ts = time.Now().UTC().Format(time.RFC3339)
 	}
 
+	type dockerArchiveRef struct {
+		Arch    string `json:"arch"`
+		File    string `json:"file"`
+		ImageID string `json:"image_id"`
+	}
+	type dockerRefEntry struct {
+		Variant  string             `json:"variant"`
+		Ref      string             `json:"ref"`
+		Digest   string             `json:"digest"`
+		Archives []dockerArchiveRef `json:"archives"`
+	}
+	var dockerRefs []dockerRefEntry
+	dockerArchiveFiles := map[string]bool{}
+	if strings.TrimSpace(*dockerRefsPath) != "" {
+		rawRefs, err := os.ReadFile(*dockerRefsPath)
+		if err != nil {
+			return fmt.Errorf("read -docker-refs: %w", err)
+		}
+		if err := json.Unmarshal(rawRefs, &dockerRefs); err != nil {
+			return fmt.Errorf("parse -docker-refs: %w", err)
+		}
+		for _, entry := range dockerRefs {
+			for _, arch := range entry.Archives {
+				dockerArchiveFiles[filepath.Base(arch.File)] = true
+			}
+		}
+	}
+
 	files := fs.Args()
 	if len(files) == 0 {
 		entries, err := os.ReadDir(*dir)
@@ -125,13 +154,13 @@ func runSign(args []string) error {
 			files = append(files, e.Name())
 		}
 	}
-	if len(files) == 0 {
-		return errors.New("no artifact files provided or found in -dir")
-	}
 
 	var specs []release.ArtifactSpec
 	var androidMeta *release.AndroidMeta
 	for _, f := range files {
+		if dockerArchiveFiles[filepath.Base(f)] {
+			continue
+		}
 		full := f
 		if !filepath.IsAbs(full) {
 			full = filepath.Join(*dir, f)
@@ -156,6 +185,36 @@ func runSign(args []string) error {
 				SignatureChecksum: info.SignatureChecksum(),
 			}
 		}
+	}
+	for _, entry := range dockerRefs {
+		specs = append(specs, release.ArtifactSpec{
+			OS:       "linux",
+			Arch:     "multi",
+			Variant:  entry.Variant,
+			Kind:     "docker",
+			Filename: entry.Ref,
+			Digest:   entry.Digest,
+		})
+		for _, arch := range entry.Archives {
+			fname := filepath.Base(arch.File)
+			size, sum, err := release.HashFile(filepath.Join(*dir, fname))
+			if err != nil {
+				return fmt.Errorf("hash docker archive %s: %w", fname, err)
+			}
+			specs = append(specs, release.ArtifactSpec{
+				OS:        "linux",
+				Arch:      arch.Arch,
+				Variant:   entry.Variant,
+				Kind:      "docker-archive",
+				Filename:  fname,
+				Digest:    arch.ImageID,
+				SizeBytes: size,
+				SHA256:    sum,
+			})
+		}
+	}
+	if len(specs) == 0 {
+		return errors.New("no artifact files provided or found in -dir")
 	}
 
 	m := release.Manifest{

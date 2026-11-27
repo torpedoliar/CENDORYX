@@ -346,6 +346,35 @@ func TestRequireMTLSNeedsAClientCA(t *testing.T) {
 	}
 }
 
+func TestFileTLSAgentMTLSDefaults(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_AUTH_ENABLED", "1")
+	t.Setenv("CENDORYX_LISTEN_ADDR", "127.0.0.1:18779")
+	t.Setenv("CENDORYX_DATABASE_URL", "postgres://x")
+	t.Setenv("CENDORYX_TLS_CERT", "cert.pem")
+	t.Setenv("CENDORYX_TLS_KEY", "key.pem")
+	for _, tc := range []struct {
+		name, ca, flag string
+		want           bool
+	}{
+		{"client CA", "ca.pem", "", true},
+		{"explicit opt out", "ca.pem", "0", false},
+		{"no client CA", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CENDORYX_DEVICE_CLIENT_CA", tc.ca)
+			t.Setenv("CENDORYX_AGENT_REQUIRE_MTLS", tc.flag)
+			got, err := Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.AgentRequireMTLS != tc.want {
+				t.Errorf("AgentRequireMTLS = %t, want %t", got.AgentRequireMTLS, tc.want)
+			}
+		})
+	}
+}
+
 // Alert delivery (ADR 0010) is opt-in per channel and refuses half-configured pairs: a
 // deployment must not believe it notifies anyone when the SMTP relay or bot token is
 // missing.
@@ -588,5 +617,37 @@ func TestLicensePublicKeySupportsKeyRing(t *testing.T) {
 	got, err := Load()
 	if err != nil || got.LicensePublicKey != "k1:"+k1+",k2:"+k2 {
 		t.Fatalf("keyring load failed: got=%q err=%v", got.LicensePublicKey, err)
+	}
+}
+
+func TestUpdaterURLAllowsComposeServiceNameAndRejectsExternal(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		url    string
+		wantOK bool
+	}{
+		{"loopback ipv4", "http://127.0.0.1:18910", true},
+		{"loopback localhost", "http://localhost:18910/", true},
+		{"compose updater service", "http://updater:18910", true},
+		{"https rejected", "https://updater:18910", false},
+		{"external host rejected", "http://evil.com:18910", false},
+		{"subdomain spoof rejected", "http://updater.evil.com:18910", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearEnv(t)
+			t.Setenv("CENDORYX_UPDATER_URL", tc.url)
+			t.Setenv("CENDORYX_UPDATER_TOKEN", "0123456789abcdef")
+			got, err := Load()
+			if tc.wantOK {
+				if err != nil {
+					t.Fatalf("Load(%q) err = %v, want nil", tc.url, err)
+				}
+				if got.UpdaterURL == "" {
+					t.Fatalf("UpdaterURL empty for %q", tc.url)
+				}
+			} else if err == nil {
+				t.Fatalf("Load(%q) succeeded, want error", tc.url)
+			}
+		})
 	}
 }

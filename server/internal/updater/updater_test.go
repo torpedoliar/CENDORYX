@@ -403,30 +403,112 @@ func TestUpdaterUpgradeRollbackAndAuth(t *testing.T) {
 	}
 }
 
+type composeUpCall struct {
+	composeFile string
+	envFile     string
+	noDeps      bool
+	services    []string
+}
+
 type fakeDocker struct {
-	pulled  []string
-	digests map[string]string
-	upCalls []string
-	failUp  bool
+	mu          sync.Mutex
+	pulled      []string
+	loaded      []string
+	tagged      map[string]string
+	digests     map[string]string
+	imageIDs    map[string]string
+	loadOutputs map[string]string
+	upCalls     []composeUpCall
+	waitCalls   []string
+	detached    [][]string
+	failUpOn    string
+	failWait    bool
+	onComposeUp func(composeUpCall)
 }
 
 func (f *fakeDocker) Pull(_ context.Context, imageRef string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.pulled = append(f.pulled, imageRef)
 	return nil
 }
 
 func (f *fakeDocker) ImageDigest(_ context.Context, imageRef string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if d, ok := f.digests[imageRef]; ok {
 		return d, nil
 	}
 	return "", fmt.Errorf("no digest for %s", imageRef)
 }
 
-func (f *fakeDocker) ComposeUp(_ context.Context, _ string, _ string, imageRef string) error {
-	f.upCalls = append(f.upCalls, imageRef)
-	if f.failUp && len(f.upCalls) == 1 {
-		return fmt.Errorf("compose failed")
+func (f *fakeDocker) Load(_ context.Context, tarGzPath string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.loaded = append(f.loaded, tarGzPath)
+	base := filepath.Base(tarGzPath)
+	if out, ok := f.loadOutputs[base]; ok {
+		return out, nil
 	}
+	return base, nil
+}
+
+func (f *fakeDocker) ImageID(_ context.Context, refOrID string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if id, ok := f.imageIDs[refOrID]; ok {
+		return id, nil
+	}
+	return "", fmt.Errorf("no image id for %s", refOrID)
+}
+
+func (f *fakeDocker) Tag(_ context.Context, src, dst string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.tagged == nil {
+		f.tagged = map[string]string{}
+	}
+	f.tagged[dst] = src
+	return nil
+}
+
+func (f *fakeDocker) ComposeUp(_ context.Context, composeFile, envFile string, noDeps bool, services ...string) error {
+	f.mu.Lock()
+	call := composeUpCall{
+		composeFile: composeFile,
+		envFile:     envFile,
+		noDeps:      noDeps,
+		services:    append([]string(nil), services...),
+	}
+	f.upCalls = append(f.upCalls, call)
+	cb := f.onComposeUp
+	failOn := f.failUpOn
+	f.mu.Unlock()
+	for _, s := range services {
+		if failOn != "" && s == failOn {
+			return fmt.Errorf("compose failed for %s", s)
+		}
+	}
+	if cb != nil {
+		cb(call)
+	}
+	return nil
+}
+
+func (f *fakeDocker) ComposeWait(_ context.Context, _ string, _ string, service string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.waitCalls = append(f.waitCalls, service)
+	if f.failWait {
+		return fmt.Errorf("service %s exited with code 1", service)
+	}
+	return nil
+}
+
+func (f *fakeDocker) RunDetached(_ context.Context, args ...string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.detached = append(f.detached, append([]string(nil), args...))
 	return nil
 }
 
@@ -440,19 +522,28 @@ func TestUpdaterDockerDigestPullAndAgentPilotPublish(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sumHex := strings.Repeat("b", 64)
-	digest := "sha256:" + sumHex
-	imageRef := "ghcr.io/cendoryx/cendoryx-api@" + digest
+	variants := []string{"api", "web", "migrate"}
+	digests := map[string]string{}
+	refs := map[string]string{}
+	var artifacts []release.ArtifactSpec
+	for i, v := range variants {
+		sumHex := strings.Repeat(fmt.Sprintf("%x", i+1), 64)
+		dgst := "sha256:" + sumHex
+		ref := fmt.Sprintf("ghcr.io/cendoryx/cendoryx-%s@%s", v, dgst)
+		refs[v] = ref
+		digests[ref] = dgst
+		artifacts = append(artifacts, release.ArtifactSpec{
+			OS: "linux", Arch: "multi", Variant: v, Kind: "docker",
+			Filename: ref, Digest: dgst, SHA256: sumHex,
+		})
+	}
 	mDocker := release.Manifest{
 		FormatVersion: release.FormatVersion,
 		Product:       release.ProductCendoryx,
 		Version:       "0.2.0",
 		Channel:       release.ChannelStable,
 		ReleasedAt:    "2026-11-23T15:00:00Z",
-		Artifacts: []release.ArtifactSpec{{
-			OS: "linux", Arch: "amd64", Variant: "docker", Kind: "docker",
-			Filename: imageRef, Digest: digest, SHA256: sumHex,
-		}},
+		Artifacts:     artifacts,
 	}
 	signed, err := release.SignManifest(mDocker, "r1", priv)
 	if err != nil {
@@ -474,21 +565,23 @@ func TestUpdaterDockerDigestPullAndAgentPilotPublish(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	fd := &fakeDocker{
-		digests: map[string]string{imageRef: digest},
-	}
+	tmpDir := t.TempDir()
+	envPath := filepath.Join(tmpDir, ".env")
+	_ = os.WriteFile(envPath, []byte("CENDORYX_API_IMAGE=old-api\nCENDORYX_WEB_IMAGE=old-web\nCENDORYX_MIGRATE_IMAGE=old-migrate\n"), 0o600)
+
+	fd := &fakeDocker{digests: digests}
 	cfg := updater.Config{
-		Product:       release.ProductCendoryx,
-		ListenAddr:    "127.0.0.1:18995",
-		AuthToken:     "docker-updater-token-123456",
-		DataDir:       t.TempDir(),
-		ReadyURL:      srv.URL + "/readyz",
-		VersionURL:    srv.URL + "/v1/version",
-		Mode:          "docker",
-		DockerService: "api",
-		ComposeFile:   "deploy/compose.prod.yml",
-		PrevImage:     "ghcr.io/cendoryx/cendoryx-api@sha256:" + strings.Repeat("0", 64),
-		HealthTimeout: 2 * time.Second,
+		Product:        release.ProductCendoryx,
+		ListenAddr:     "0.0.0.0:18995",
+		AuthToken:      "docker-updater-token-123456",
+		DataDir:        tmpDir,
+		ReadyURL:       srv.URL + "/readyz",
+		VersionURL:     srv.URL + "/v1/version",
+		Mode:           "docker",
+		ComposeFile:    filepath.Join(tmpDir, "compose.prod.yml"),
+		EnvFile:        envPath,
+		ImageAllowlist: []string{"ghcr.io/cendoryx/"},
+		HealthTimeout:  2 * time.Second,
 	}
 	eng := updater.NewEngine(cfg, kr, nil)
 	eng.SetDockerRunner(fd)
@@ -498,8 +591,11 @@ func TestUpdaterDockerDigestPullAndAgentPilotPublish(t *testing.T) {
 	if err != nil || run.Status != "succeeded" {
 		t.Fatalf("docker digest update = %+v, err=%v", run, err)
 	}
-	if len(fd.pulled) != 1 || fd.pulled[0] != imageRef {
-		t.Fatalf("pulled = %v, want [%s]", fd.pulled, imageRef)
+	if len(fd.pulled) != 3 {
+		t.Fatalf("pulled = %v, want 3 images", fd.pulled)
+	}
+	if len(fd.waitCalls) != 1 || fd.waitCalls[0] != "migrate" {
+		t.Fatalf("waitCalls = %v, want [migrate]", fd.waitCalls)
 	}
 
 	// Verify helper builds valid signed pilot APK for Tenant publish path unit check
@@ -1279,5 +1375,397 @@ func TestWindowsMSIRollbackAvailableAndStart(t *testing.T) {
 	}
 	if pending["run_id"] != rbRun.ID || pending["trigger"] != "rollback" || pending["from_version"] != "0.3.0" || pending["to_version"] != "0.2.0" || pending["msi_path"] != wantMSI {
 		t.Fatalf("pending = %+v", pending)
+	}
+}
+
+func buildDockerBundle(t *testing.T, priv ed25519.PrivateKey, ver string, artifacts []release.ArtifactSpec, files map[string][]byte) []byte {
+	t.Helper()
+	m := release.Manifest{
+		FormatVersion:  release.FormatVersion,
+		Product:        release.ProductCendoryx,
+		Version:        ver,
+		Channel:        release.ChannelPilot,
+		MinFromVersion: "0.1.0",
+		ReleasedAt:     "2026-11-27T12:00:00Z",
+		Artifacts:      artifacts,
+	}
+	signed, err := release.SignManifest(m, "r1", priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manJSON, _ := json.Marshal(signed)
+	var zb bytes.Buffer
+	zw := zip.NewWriter(&zb)
+	f1, _ := zw.Create("manifest.json")
+	_, _ = f1.Write(manJSON)
+	for name, data := range files {
+		fw, _ := zw.Create(name)
+		_, _ = fw.Write(data)
+	}
+	_ = zw.Close()
+	return zb.Bytes()
+}
+
+func TestDockerRejectsRefOutsideAllowlist(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kr, err := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var arts []release.ArtifactSpec
+	for i, v := range []string{"api", "web", "migrate"} {
+		h := strings.Repeat(fmt.Sprintf("%x", i+1), 64)
+		dgst := "sha256:" + h
+		host := "ghcr.io/cendoryx"
+		if v == "api" {
+			host = "evil.registry.example/cendoryx"
+		}
+		arts = append(arts, release.ArtifactSpec{
+			OS: "linux", Arch: "multi", Variant: v, Kind: "docker",
+			Filename: fmt.Sprintf("%s/cendoryx-%s@%s", host, v, dgst), Digest: dgst, SHA256: h,
+		})
+	}
+	bundle := buildDockerBundle(t, priv, "0.2.0", arts, nil)
+
+	tmpDir := t.TempDir()
+	envPath := filepath.Join(tmpDir, ".env")
+	_ = os.WriteFile(envPath, []byte("CENDORYX_API_IMAGE=old-api\n"), 0o600)
+
+	fd := &fakeDocker{}
+	cfg := updater.Config{
+		Product:        release.ProductCendoryx,
+		AuthToken:      "docker-allowlist-token-123456",
+		DataDir:        tmpDir,
+		ReadyURL:       "http://127.0.0.1:1/readyz",
+		VersionURL:     "http://127.0.0.1:1/v1/version",
+		Mode:           "docker",
+		ComposeFile:    filepath.Join(tmpDir, "compose.prod.yml"),
+		EnvFile:        envPath,
+		ImageAllowlist: []string{"ghcr.io/cendoryx/"},
+	}
+	eng := updater.NewEngine(cfg, kr, nil)
+	eng.SetDockerRunner(fd)
+	eng.SetSkipDBForTest(true)
+
+	run, err := eng.ApplyBundle(context.Background(), bytes.NewReader(bundle), int64(len(bundle)), "bad-reg.zip", "manual", "0.1.0", nil)
+	if err == nil || run.Status != "failed" || !strings.Contains(err.Error(), "allowlist") {
+		t.Fatalf("ApplyBundle = %+v, err=%v (want failed with allowlist)", run, err)
+	}
+	if len(fd.pulled) != 0 || len(fd.upCalls) != 0 {
+		t.Fatalf("expected no docker pull/compose calls, got pulled=%v upCalls=%v", fd.pulled, fd.upCalls)
+	}
+}
+
+func TestDockerRestoresEnvOnHealthFailure(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kr, err := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	digests := map[string]string{}
+	var arts []release.ArtifactSpec
+	for i, v := range []string{"api", "web", "migrate"} {
+		h := strings.Repeat(fmt.Sprintf("%x", i+1), 64)
+		dgst := "sha256:" + h
+		ref := fmt.Sprintf("ghcr.io/cendoryx/cendoryx-%s@%s", v, dgst)
+		digests[ref] = dgst
+		arts = append(arts, release.ArtifactSpec{
+			OS: "linux", Arch: "multi", Variant: v, Kind: "docker",
+			Filename: ref, Digest: dgst, SHA256: h,
+		})
+	}
+	bundle := buildDockerBundle(t, priv, "0.2.0", arts, nil)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "unhealthy", http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	tmpDir := t.TempDir()
+	envPath := filepath.Join(tmpDir, ".env")
+	origEnv := "# keep comment\nKEEP_ME=1\nCENDORYX_API_IMAGE=old-api\nCENDORYX_WEB_IMAGE=old-web\nCENDORYX_MIGRATE_IMAGE=old-migrate\n"
+	_ = os.WriteFile(envPath, []byte(origEnv), 0o600)
+
+	fd := &fakeDocker{digests: digests}
+	cfg := updater.Config{
+		Product:        release.ProductCendoryx,
+		AuthToken:      "docker-env-restore-token-123456",
+		DataDir:        tmpDir,
+		ReadyURL:       srv.URL + "/readyz",
+		VersionURL:     srv.URL + "/v1/version",
+		Mode:           "docker",
+		ComposeFile:    filepath.Join(tmpDir, "compose.prod.yml"),
+		EnvFile:        envPath,
+		ImageAllowlist: []string{"ghcr.io/cendoryx/"},
+		HealthTimeout:  300 * time.Millisecond,
+	}
+	eng := updater.NewEngine(cfg, kr, nil)
+	eng.SetDockerRunner(fd)
+	eng.SetSkipDBForTest(true)
+
+	run, err := eng.ApplyBundle(context.Background(), bytes.NewReader(bundle), int64(len(bundle)), "unhealthy.zip", "manual", "0.1.0", nil)
+	if err == nil || run.Status != "rolled_back" {
+		t.Fatalf("ApplyBundle = %+v, err=%v (want rolled_back)", run, err)
+	}
+	gotEnv, _ := os.ReadFile(envPath)
+	if string(gotEnv) != origEnv {
+		t.Fatalf("env after rollback =\n%s\nwant:\n%s", string(gotEnv), origEnv)
+	}
+	if len(fd.upCalls) != 3 || strings.Join(fd.upCalls[2].services, ",") != "api,web" {
+		t.Fatalf("upCalls = %+v, want migrate + api,web + rollback api,web", fd.upCalls)
+	}
+}
+
+func TestDockerArchiveImageIDMismatchFails(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kr, err := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files := map[string][]byte{}
+	loadOutputs := map[string]string{}
+	imageIDs := map[string]string{}
+	var arts []release.ArtifactSpec
+	for i, v := range []string{"api", "web", "migrate"} {
+		fname := fmt.Sprintf("cendoryx-docker-%s-0.2.0-linux-%s.tar.gz", v, runtime.GOARCH)
+		payload := []byte("tar-gz-" + v)
+		files[fname] = payload
+		sum := sha256.Sum256(payload)
+		wantID := "sha256:" + strings.Repeat(fmt.Sprintf("%x", i+4), 64)
+		gotID := wantID
+		if v == "web" {
+			gotID = "sha256:" + strings.Repeat("f", 64)
+		}
+		loadOutputs[fname] = "cendoryx-" + v + ":0.2.0"
+		imageIDs["cendoryx-"+v+":0.2.0"] = gotID
+		arts = append(arts, release.ArtifactSpec{
+			OS: "linux", Arch: runtime.GOARCH, Variant: v, Kind: "docker-archive",
+			Filename: fname, Digest: wantID, SizeBytes: int64(len(payload)), SHA256: hex.EncodeToString(sum[:]),
+		})
+	}
+	bundle := buildDockerBundle(t, priv, "0.2.0", arts, files)
+
+	tmpDir := t.TempDir()
+	envPath := filepath.Join(tmpDir, ".env")
+	origEnv := "CENDORYX_API_IMAGE=old-api\nCENDORYX_WEB_IMAGE=old-web\nCENDORYX_MIGRATE_IMAGE=old-migrate\n"
+	_ = os.WriteFile(envPath, []byte(origEnv), 0o600)
+
+	fd := &fakeDocker{loadOutputs: loadOutputs, imageIDs: imageIDs}
+	cfg := updater.Config{
+		Product:        release.ProductCendoryx,
+		AuthToken:      "docker-mismatch-token-123456",
+		DataDir:        tmpDir,
+		ReadyURL:       "http://127.0.0.1:1/readyz",
+		VersionURL:     "http://127.0.0.1:1/v1/version",
+		Mode:           "docker",
+		ComposeFile:    filepath.Join(tmpDir, "compose.prod.yml"),
+		EnvFile:        envPath,
+		ImageAllowlist: []string{"ghcr.io/cendoryx/"},
+	}
+	eng := updater.NewEngine(cfg, kr, nil)
+	eng.SetDockerRunner(fd)
+	eng.SetSkipDBForTest(true)
+
+	run, err := eng.ApplyBundle(context.Background(), bytes.NewReader(bundle), int64(len(bundle)), "bad-id.zip", "manual", "0.1.0", nil)
+	if err == nil || run.Status != "failed" || !strings.Contains(err.Error(), "image_id mismatch") {
+		t.Fatalf("ApplyBundle = %+v, err=%v (want failed with image_id mismatch)", run, err)
+	}
+	if len(fd.upCalls) != 0 {
+		t.Fatalf("expected no compose up calls on image_id mismatch, got %+v", fd.upCalls)
+	}
+	gotEnv, _ := os.ReadFile(envPath)
+	if string(gotEnv) != origEnv {
+		t.Fatalf("env mutated on failure: %s", string(gotEnv))
+	}
+}
+
+func TestDockerOfflineBundleAndManualRollback(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kr, err := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	files := map[string][]byte{}
+	loadOutputs := map[string]string{}
+	imageIDs := map[string]string{}
+	var arts []release.ArtifactSpec
+	for i, v := range []string{"api", "web", "migrate", "updater"} {
+		ociHex := strings.Repeat(fmt.Sprintf("%x", i+1), 64)
+		ociDigest := "sha256:" + ociHex
+		arts = append(arts, release.ArtifactSpec{
+			OS: "linux", Arch: "multi", Variant: v, Kind: "docker",
+			Filename: fmt.Sprintf("ghcr.io/cendoryx/cendoryx-%s@%s", v, ociDigest),
+			Digest:   ociDigest, SHA256: ociHex,
+		})
+
+		fname := fmt.Sprintf("cendoryx-docker-%s-0.2.0-linux-%s.tar.gz", v, runtime.GOARCH)
+		payload := []byte("offline-oci-" + v)
+		files[fname] = payload
+		sum := sha256.Sum256(payload)
+		imgID := "sha256:" + strings.Repeat(fmt.Sprintf("%x", i+8), 64)
+		loadOutputs[fname] = imgID
+		imageIDs[imgID] = imgID
+		arts = append(arts, release.ArtifactSpec{
+			OS: "linux", Arch: runtime.GOARCH, Variant: v, Kind: "docker-archive",
+			Filename: fname, Digest: imgID, SizeBytes: int64(len(payload)), SHA256: hex.EncodeToString(sum[:]),
+		})
+	}
+	bundle := buildDockerBundle(t, priv, "0.2.0", arts, files)
+
+	tmpDir := t.TempDir()
+	envPath := filepath.Join(tmpDir, ".env")
+	_ = os.WriteFile(envPath, []byte(
+		"CENDORYX_API_IMAGE=cendoryx-api:0.1.0\n"+
+			"CENDORYX_WEB_IMAGE=cendoryx-web:0.1.0\n"+
+			"CENDORYX_MIGRATE_IMAGE=cendoryx-migrate:0.1.0\n"+
+			"CENDORYX_UPDATER_IMAGE=cendoryx-updater:0.1.0\n",
+	), 0o600)
+
+	var verMu sync.Mutex
+	activeVer := "0.1.0"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		verMu.Lock()
+		v := activeVer
+		verMu.Unlock()
+		if r.URL.Path == "/readyz" {
+			_, _ = w.Write([]byte(`{"status":"ready"}`))
+			return
+		}
+		_, _ = fmt.Fprintf(w, `{"version":%q}`, v)
+	}))
+	defer srv.Close()
+
+	fd := &fakeDocker{
+		loadOutputs: loadOutputs,
+		imageIDs:    imageIDs,
+		onComposeUp: func(c composeUpCall) {
+			for _, s := range c.services {
+				if s != "api" {
+					continue
+				}
+				raw, _ := os.ReadFile(envPath)
+				verMu.Lock()
+				if strings.Contains(string(raw), "CENDORYX_API_IMAGE=cendoryx-api:0.2.0") {
+					activeVer = "0.2.0"
+				} else if strings.Contains(string(raw), "CENDORYX_API_IMAGE=cendoryx-api:0.1.0") {
+					activeVer = "0.1.0"
+				}
+				verMu.Unlock()
+			}
+		},
+	}
+
+	cfg := updater.Config{
+		Product:        release.ProductCendoryx,
+		AuthToken:      "docker-offline-rb-token-123456",
+		DataDir:        tmpDir,
+		ReadyURL:       srv.URL + "/readyz",
+		VersionURL:     srv.URL + "/v1/version",
+		Mode:           "docker",
+		ComposeFile:    filepath.Join(tmpDir, "compose.prod.yml"),
+		EnvFile:        envPath,
+		ImageAllowlist: []string{"ghcr.io/cendoryx/"},
+		HealthTimeout:  2 * time.Second,
+	}
+	eng := updater.NewEngine(cfg, kr, nil)
+	eng.SetDockerRunner(fd)
+	eng.SetSkipDBForTest(true)
+
+	run, err := eng.ApplyBundle(context.Background(), bytes.NewReader(bundle), int64(len(bundle)), "offline-0.2.0.zip", "manual", "0.1.0", nil)
+	if err != nil || run.Status != "succeeded" {
+		t.Fatalf("offline ApplyBundle = %+v, err=%v", run, err)
+	}
+	if len(fd.pulled) != 0 || len(fd.loaded) != 4 {
+		t.Fatalf("expected 0 pulls and 4 loads, got pulled=%d loaded=%d", len(fd.pulled), len(fd.loaded))
+	}
+	for _, v := range []string{"api", "web", "migrate", "updater"} {
+		if fd.tagged[fmt.Sprintf("cendoryx-%s:0.2.0", v)] == "" {
+			t.Fatalf("expected tag cendoryx-%s:0.2.0, got %v", v, fd.tagged)
+		}
+	}
+	if len(fd.detached) != 1 || !strings.Contains(strings.Join(fd.detached[0], " "), "compose-self-up") {
+		t.Fatalf("expected RunDetached compose-self-up, got %+v", fd.detached)
+	}
+
+	avail, toVer := eng.RollbackAvailable()
+	if !avail || toVer != "0.1.0" {
+		t.Fatalf("RollbackAvailable = (%v, %q), want (true, 0.1.0)", avail, toVer)
+	}
+
+	rbRun, err := eng.Rollback(context.Background(), "rollback")
+	if err != nil || rbRun.Status != "succeeded" {
+		t.Fatalf("docker Rollback = %+v, err=%v", rbRun, err)
+	}
+	gotEnv, _ := os.ReadFile(envPath)
+	if !strings.Contains(string(gotEnv), "CENDORYX_API_IMAGE=cendoryx-api:0.1.0") ||
+		!strings.Contains(string(gotEnv), "CENDORYX_WEB_IMAGE=cendoryx-web:0.1.0") {
+		t.Fatalf("env after manual rollback =\n%s", string(gotEnv))
+	}
+	if availAfter, _ := eng.RollbackAvailable(); availAfter {
+		t.Fatal("expected RollbackAvailable == false after manual docker rollback")
+	}
+}
+
+func TestLoadConfigNonLoopbackOnlyInDocker(t *testing.T) {
+	clearUpdaterEnv := func(t *testing.T) {
+		t.Helper()
+		for _, kv := range os.Environ() {
+			k, _, _ := strings.Cut(kv, "=")
+			if strings.HasPrefix(k, "CENDORYX_UPDATER_") || k == "CENDORYX_RELEASE_PUBLIC_KEYS" {
+				t.Setenv(k, "")
+			}
+		}
+	}
+
+	clearUpdaterEnv(t)
+	t.Setenv("CENDORYX_UPDATER_MODE", "native")
+	t.Setenv("CENDORYX_UPDATER_LISTEN_ADDR", "0.0.0.0:18910")
+	t.Setenv("CENDORYX_UPDATER_TOKEN", "0123456789abcdef")
+	t.Setenv("CENDORYX_UPDATER_DATA_DIR", t.TempDir())
+	t.Setenv("CENDORYX_UPDATER_BIN_DIR", t.TempDir())
+	t.Setenv("CENDORYX_UPDATER_MIGRATIONS_DIR", t.TempDir())
+	t.Setenv("CENDORYX_UPDATER_DATABASE_URL", "postgres://x")
+	t.Setenv("CENDORYX_UPDATER_READY_URL", "http://127.0.0.1:8080/readyz")
+	t.Setenv("CENDORYX_UPDATER_VERSION_URL", "http://127.0.0.1:8080/v1/version")
+	if _, _, err := updater.LoadConfig(""); err == nil {
+		t.Fatal("expected native mode to reject 0.0.0.0 listen address")
+	}
+
+	clearUpdaterEnv(t)
+	t.Setenv("CENDORYX_UPDATER_MODE", "docker")
+	t.Setenv("CENDORYX_UPDATER_LISTEN_ADDR", "0.0.0.0:18910")
+	t.Setenv("CENDORYX_UPDATER_TOKEN", "0123456789abcdef")
+	t.Setenv("CENDORYX_UPDATER_DATA_DIR", t.TempDir())
+	t.Setenv("CENDORYX_UPDATER_READY_URL", "http://api:8080/readyz")
+	t.Setenv("CENDORYX_UPDATER_VERSION_URL", "http://api:8080/v1/version")
+	if _, _, err := updater.LoadConfig(""); err == nil {
+		t.Fatal("expected docker mode without compose/env/allowlist to fail")
+	}
+
+	t.Setenv("CENDORYX_UPDATER_DOCKER_COMPOSE_FILE", "/opt/cendoryx/deploy/compose.prod.yml")
+	t.Setenv("CENDORYX_UPDATER_ENV_FILE", "/opt/cendoryx/deploy/.env")
+	t.Setenv("CENDORYX_UPDATER_IMAGE_ALLOWLIST", " ghcr.io/cendoryx/ , registry.local/ ")
+	got, _, err := updater.LoadConfig("")
+	if err != nil {
+		t.Fatalf("LoadConfig docker failed: %v", err)
+	}
+	if got.ListenAddr != "0.0.0.0:18910" || len(got.ImageAllowlist) != 2 || got.ImageAllowlist[0] != "ghcr.io/cendoryx/" || got.ImageAllowlist[1] != "registry.local/" {
+		t.Fatalf("LoadConfig docker got = %+v", got)
 	}
 }
