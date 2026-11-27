@@ -56,10 +56,13 @@ Installer memasang PostgreSQL, membuat database `cendoryx` dan role runtime `cen
 (kata sandi acak), menjalankan migrasi sebagai `postgres` lewat peer auth, menulis file bootstrap
 `/etc/cendoryx/cendoryx.conf` (0640 `root:cendoryx`, berisi URL DB, kedua listener, data dir
 `/var/lib/cendoryx`, master key), memasang service `cendoryx` dan timer retensi harian, lalu
-membuka kedua port hanya untuk IP proxy (ufw atau firewalld). Di akhir, installer mencetak
-**kode setup sekali pakai**. Buka dashboard dan jalankan wizard setup.
+membuka kedua port hanya untuk IP proxy (ufw atau firewalld). Kode setup sekali pakai ada di
+`/var/lib/cendoryx/setup-code.txt` (0600); installer hanya menunjuk file itu, tidak mencetak
+nilainya. Baca sebagai root (`sudo cat /var/lib/cendoryx/setup-code.txt`), lalu buka dashboard
+dan jalankan wizard setup.
 
-Opsi: `--dashboard-port N`, `--agent-port N`, `--proxy-ip A` (`--listen host:port` tetap diterima).
+Opsi: `--dashboard-port N`, `--agent-port N`, `--proxy-ip A`, `--dashboard-https` (dashboard
+diakses lewat https; menulis `CENDORYX_COOKIE_SECURE=1`) (`--listen host:port` tetap diterima).
 
 ## Upgrade, restore, uninstall
 
@@ -75,6 +78,35 @@ Upgrade menyimpan backup di `/var/lib/cendoryx/backups/cendoryx-pre-upgrade-*.ta
 binary lama sebagai `*.old`. Bila versi baru tidak siap dalam 60 detik, binary lama dipulihkan
 otomatis. Migrasi bersifat expand-only, jadi binary lama tetap jalan di skema baru; restore
 backup bila tetap perlu kembali penuh.
+
+## Update dari Dashboard & Rollback
+
+`install.sh` memasang service pendamping `cendoryx-updater.service` (konfigurasi di
+`/etc/cendoryx/updater.conf`, loopback `127.0.0.1:18910`, token terpasang otomatis di
+`/etc/cendoryx/cendoryx.conf`) sehingga pembaruan dapat dijalankan langsung dari Dashboard
+(**Pengaturan instalasi → Pembaruan**):
+
+- **1-klik online:** Pilih rilis yang memenuhi syarat pada daftar **Rilis tersedia** lalu klik
+  **Update sekarang** (atau aktifkan **Jendela pembaruan terjadwal** untuk jam maintenance harian).
+  `cendoryx-updater` memverifikasi tanda tangan Ed25519 dan SHA-256, membuat dump database di
+  `/var/lib/cendoryx/updater-backups/pre-update-<ts>.dump`, mengganti binary dengan menyimpan
+  `*.old`, menjalankan migrasi, dan memeriksa `/readyz` + `/v1/version`. Bila gagal, binary
+  dan database dipulihkan otomatis (`rolled_back`).
+- **Upload offline bundle (*air-gapped*):** Unduh bundle target `linux-amd64` atau `linux-arm64`
+  dari License Server (`.tar.gz` bertanda tangan Ed25519), lalu unggah pada bagian **Unggah bundle
+  pembaruan offline → Unggah & Terapkan**.
+- **Self-update `cendoryx-updater`:** Setelah service `cendoryx` dinyatakan sehat pada versi
+  baru, `cendoryx-updater` mengganti binary dirinya sendiri (menyimpan `cendoryx-updater.old`) lalu
+  keluar dengan kode `3`; `systemd` (`Restart=always`) otomatis menyalakannya kembali dengan versi baru.
+- **Rollback manual ke N-1:** Jika ditemukan masalah setelah update berhasil, klik tombol
+  **Rollback ke v\<versi\>** di halaman **Pembaruan** untuk mengembalikan binary `*.old`
+  dan me-restart service (migrasi database bersifat *expand-only* sehingga tidak dikembalikan).
+- **Fallback CLI:** Jika Dashboard atau `cendoryx-updater` tidak dapat diakses, ekstrak paket
+  rilis terbaru dan jalankan:
+
+  ```bash
+  sudo bash install.sh upgrade
+  ```
 
 ## Uji di container
 

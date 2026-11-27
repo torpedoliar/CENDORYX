@@ -34,7 +34,7 @@ stops with the reason before anything else is set up.
 
 The reverse proxy must forward to the ports chosen here.
 
-The install log ends with `SETUP CODE for the dashboard wizard: ...`. The same line is in
+The install log ends with a `SETUP REQUIRED` line naming the restricted file that holds the one-time code; the code itself is never logged. The same line is in
 `%ProgramData%\Cendoryx\logs\setup.log`. Open the dashboard and enter that code in the
 setup wizard. No file has to be edited afterwards.
 
@@ -48,12 +48,42 @@ setup wizard. No file has to be edited afterwards.
 | Database cluster | `%ProgramData%\Cendoryx\pgdata\` (port 54329, 127.0.0.1 only) |
 | Logs | `%ProgramData%\Cendoryx\logs\setup.log`, `cendoryx.log` |
 | Backups | `%ProgramData%\Cendoryx\backups\` |
-| Services | `Cendoryx` (`NT SERVICE\Cendoryx`, delayed start), `CendoryxPostgreSQL` (NetworkService) |
+| Services | `Cendoryx` (`NT SERVICE\Cendoryx`, delayed start), `CendoryxPostgreSQL` (NetworkService), `CendoryxUpdater` (`LocalSystem`, loopback `127.0.0.1:18910`) |
+| Updater config & state | `%ProgramData%\Cendoryx\updater.conf`, `%ProgramData%\Cendoryx\data\updater-cache\`, `updater-backups\`, `updater-logs\` |
 | Scheduled task | `Cendoryx custody retention` |
 
 ## Upgrade, uninstall, backup, restore
 
-- Upgrade: install the newer MSI the same way. It writes a `cendoryx-pre-upgrade-*.zip`
+- **Update from Dashboard (recommended):** `setup.ps1` installs the `CendoryxUpdater` Windows
+  service (`%ProgramData%\Cendoryx\updater.conf`, wired automatically into `cendoryx.conf`).
+  In the dashboard (**Instance settings → Updates**), admins can trigger a **1-click online
+  update** (or schedule a daily maintenance window) or **upload an offline signed bundle**
+  (`.tar.gz` / `.zip` targeting `windows-x64` for air-gapped hosts):
+  1. `CendoryxUpdater` verifies the Ed25519 signature, SHA-256 hashes, license entitlement,
+     and checks that no other `msiexec` installation is running.
+  2. It writes a pre-update database dump to `%ProgramData%\Cendoryx\data\updater-backups\` and
+     caches both the current (`N-1`) and new (`N`) MSIs under
+     `%ProgramData%\Cendoryx\data\updater-cache\` (`cendoryx-server-<version>-x64.msi`).
+  3. It persists `%ProgramData%\Cendoryx\data\updater-pending.json` and launches silent MSI
+     execution: `msiexec.exe /i <cached-msi> /qn /norestart /l*v <updater-logs\msi-<run>.log>`.
+     Because the MSI invokes `setup.ps1 -Mode preupgrade`, Windows services are stopped cleanly
+     before files are replaced, keeping *Add/Remove Programs*, PostgreSQL 16, and
+     `cendoryx-updater.exe` in sync.
+  4. When `CendoryxUpdater` starts again after the MSI finishes, it runs `reconcilePending`,
+     waits for `/readyz` and `/v1/version` (or inspects the MSI log status on failure), and
+     records the final `succeeded` or `rolled_back` status.
+- **Rollback (Dashboard or manual `msiexec`):** Click **Rollback to v\<version\>** in the
+  dashboard to launch a silent `msiexec` downgrade using the cached `N-1` MSI from
+  `updater-cache\` (supported because `cendoryx-server.wxs` sets `AllowDowngrades="yes"` on
+  `<MajorUpgrade>`). If the dashboard is unreachable, run an elevated `msiexec` manually:
+
+  ```powershell
+  msiexec /i "%ProgramData%\Cendoryx\data\updater-cache\cendoryx-server-<prev-version>-x64.msi" /qn /l*v rollback.log
+  ```
+
+  Database migrations are expand-only and are not reverted automatically; restore a backup if a
+  full database revert is required.
+- Upgrade (manual CLI): install the newer MSI the same way. It writes a `cendoryx-pre-upgrade-*.zip`
   backup first. If the new version does not become ready, the MSI rolls back to the
   installed version.
 - Uninstall: `msiexec /x <msi> /qn` removes the programs and keeps the database and
