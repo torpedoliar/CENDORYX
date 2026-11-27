@@ -383,7 +383,7 @@ func TestYankPinAndStageReleaseSkipsDockerArchive(t *testing.T) {
 			ReleasedAt:    now.Format(time.RFC3339),
 			Artifacts: []release.ArtifactSpec{
 				{OS: "linux", Arch: "amd64", Kind: "binary", Filename: binName, SizeBytes: int64(len(binPayload)), SHA256: hex.EncodeToString(binSum[:])},
-				{OS: "linux", Arch: "amd64", Kind: "docker-archive", Filename: ociName, SizeBytes: int64(len(ociPayload)), SHA256: hex.EncodeToString(ociSum[:])},
+				{OS: "linux", Arch: "amd64", Kind: "docker-archive", Filename: ociName, Digest: "sha256:" + hex.EncodeToString(ociSum[:]), SizeBytes: int64(len(ociPayload)), SHA256: hex.EncodeToString(ociSum[:])},
 			},
 		}, "r1", relPriv)
 		if err != nil {

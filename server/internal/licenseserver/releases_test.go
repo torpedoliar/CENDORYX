@@ -465,10 +465,14 @@ func TestReleasePromoteAndTargetedBundleDownload(t *testing.T) {
 			t.Fatal(err)
 		}
 		sum := sha256.Sum256(data)
-		return release.ArtifactSpec{
+		spec := release.ArtifactSpec{
 			OS: osName, Arch: arch, Kind: kind, Filename: fname,
 			SizeBytes: int64(len(data)), SHA256: hex.EncodeToString(sum[:]),
 		}
+		if kind == "docker-archive" {
+			spec.Digest = "sha256:" + hex.EncodeToString(sum[:])
+		}
+		return spec
 	}
 	apkBytes := apkinfotest.APK(
 		apkinfotest.Manifest("id.cendoryx.agent", 10, "1.0.0"),
