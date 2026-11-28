@@ -2,7 +2,7 @@
 # under Program Files\Cendoryx and runs this script as SYSTEM; it can also be run by hand from
 # an elevated Windows PowerShell 5.1 (Windows Server 2019/2022 have no PowerShell 7).
 #
-#   setup.ps1 -Mode install [-ProxyIp 10.0.0.2] [-DashboardPort 8080] [-AgentPort 8443]
+#   setup.ps1 -Mode install [-ProxyIp 10.0.0.2] [-DashboardPort 8080] [-AgentPort 8443] [-DashboardHttps]
 #                  (a port left out keeps the one in cendoryx.conf; a new install uses 8080/8443)
 #   setup.ps1 -Mode upgrade        (the MSI runs it on a major upgrade: backup, migrate, check)
 #   setup.ps1 -Mode uninstall [-Purge]
@@ -17,6 +17,7 @@
 param(
     [ValidateSet('install', 'upgrade', 'preupgrade', 'uninstall', 'restore', 'backup', 'start')][string]$Mode = 'install',
     [string]$ProxyIp = '',
+    [switch]$DashboardHttps,
     [int]$DashboardPort = 0,
     [int]$AgentPort = 0,
     [string]$Backup = '',
@@ -310,6 +311,11 @@ function SyncBootstrap {
     if (SetConfLine 'CENDORYX_DATABASE_URL' $newUrl) { Log "bootstrap file: database port is now $PgPort" }
     if (SetConfLine 'CENDORYX_LISTEN_ADDR' "0.0.0.0:$DashboardPort") { Log "bootstrap file: dashboard port is now $DashboardPort" }
     if (SetConfLine 'CENDORYX_AGENT_LISTEN_ADDR' "0.0.0.0:$AgentPort") { Log "bootstrap file: device port is now $AgentPort" }
+    # Add the flag when the operator now declares https; an existing value is theirs.
+    if ($DashboardHttps -and -not (Select-String -Path $Conf -Pattern '^CENDORYX_COOKIE_SECURE=' -Quiet)) {
+        Add-Content -Path $Conf -Value 'CENDORYX_COOKIE_SECURE=1'
+        Log "bootstrap file: session cookies will be Secure (dashboard is https)"
+    }
     EnsureUpdaterConfig
 }
 
@@ -355,6 +361,8 @@ function WriteBootstrap([string]$appPw) {
         "CENDORYX_DATA_DIR=$DataDir",
         "CENDORYX_MASTER_KEY=$(RandomString 32)"
     )
+    # The Secure cookie flag is written only when the operator declared an https dashboard.
+    if ($DashboardHttps) { $lines += 'CENDORYX_COOKIE_SECURE=1' }
     [IO.File]::WriteAllText($Conf, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
     EnsureUpdaterConfig
 }
@@ -493,9 +501,11 @@ function DoBackup([string]$label) {
 }
 
 function PrintSetupCode {
+    # The code is a credential: the installer names the restricted file instead of copying
+    # the value into setup.log, which is retained and shipped with support bundles.
     $f = Join-Path $DataDir 'setup-code.txt'
     for ($i = 0; $i -lt 20 -and -not (Test-Path $f); $i++) { Start-Sleep -Seconds 1 }
-    if (Test-Path $f) { Log ('SETUP CODE for the dashboard wizard: ' + (Get-Content -Raw $f).Trim()) }
+    if (Test-Path $f) { Log "SETUP REQUIRED: read the dashboard one-time code from $f" }
 }
 
 function DoPreUpgrade {

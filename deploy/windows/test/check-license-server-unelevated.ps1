@@ -62,7 +62,7 @@ try {
     Check 'setup wizard pending' ([bool]($setupJson -match '"required":true')) True
     Check 'embedded License Server UI served' ([bool]((CallLs '/') -match 'Cendoryx License Server')) True
     PrintSetupCode
-    Check 'setup code logged' ([bool](Select-String -Path $LogFile -Pattern 'SETUP CODE for the License Server wizard: [A-Z2-9]{5}-' -Quiet)) True
+    Check 'setup log points at the code file' ([bool](Select-String -Path $LogFile -Pattern 'SETUP REQUIRED' -Quiet)) True
     $before = Facts
 
     $msg = try { CheckPorts; 'passed' } catch { $_.Exception.Message }

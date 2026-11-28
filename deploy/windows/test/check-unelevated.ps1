@@ -77,7 +77,7 @@ try {
     Check 'setup wizard pending' (Setup '/v1/setup') '{"required":true}'
     Check 'dashboard embedded' ([bool]((Setup '/') -match '<title>')) True
     PrintSetupCode
-    Check 'setup code logged for the installer' ([bool](Select-String -Path $LogFile -Pattern 'SETUP CODE for the dashboard wizard: [A-Z2-7]{5}-' -Quiet)) True
+    Check 'setup log points at the code file' ([bool](Select-String -Path $LogFile -Pattern 'SETUP REQUIRED: read the dashboard one-time code from' -Quiet)) True
     $before = Facts
     Write-Output "facts (migrations/code pending/ca): $before"
 

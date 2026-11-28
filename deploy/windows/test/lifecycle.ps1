@@ -269,7 +269,7 @@ try {
     CheckTrue 'GET / serves embedded dashboard HTML' ($indexHtml -match '<!doctype html>|<html')
     Check 'GET /v1/devices before setup is 503' (HttpStatus "$base/v1/devices") 503
     $setupLog = Get-Content -Raw (Join-Path $programData 'logs\setup.log')
-    CheckTrue 'setup.log records SETUP CODE' ($setupLog -match 'SETUP CODE for the dashboard wizard:')
+    CheckTrue 'setup.log points at the code file' ($setupLog -match 'SETUP REQUIRED: read the dashboard one-time code')
     $fwDash = Get-NetFirewallRule -DisplayName 'Cendoryx dashboard' -ErrorAction SilentlyContinue | Get-NetFirewallAddressFilter
     $fwDev = Get-NetFirewallRule -DisplayName 'Cendoryx devices' -ErrorAction SilentlyContinue | Get-NetFirewallAddressFilter
     Check 'firewall dashboard remote address' $fwDash.RemoteAddress '127.0.0.1'

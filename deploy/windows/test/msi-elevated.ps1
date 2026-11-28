@@ -64,9 +64,11 @@ switch ($Phase) {
         Check 'service account' ((Get-CimInstance Win32_Service -Filter "Name='Cendoryx'").StartName) 'NT SERVICE\Cendoryx'
         Check 'server ready' (Ready) 200
         Check 'setup wizard pending' (SetupState) '{"required":true}'
-        $code = Select-String -Path (Join-Path $Root 'logs\setup.log') -Pattern 'SETUP CODE for the dashboard wizard: (\S+)' | Select-Object -Last 1
-        Check 'setup code in setup.log' ([bool]$code) True
-        if ($code) { Set-Content -Path (Join-Path (Split-Path $Msi -Parent) 'msi-setup-code.txt') -Value $code.Matches[0].Groups[1].Value -NoNewline; Say "SETUP CODE: $($code.Matches[0].Groups[1].Value)" }
+        $codeSrc = Join-Path (Join-Path $Root 'data') 'setup-code.txt'
+        Check 'setup code file exists' (Test-Path $codeSrc) True
+        $logged = Get-Content -Raw (Join-Path $Root 'logs\setup.log')
+        Check 'setup.log names the file instead of the code' ($logged -match 'SETUP REQUIRED: read the dashboard one-time code') True
+        if (Test-Path $codeSrc) { $codeValue = (Get-Content -Raw $codeSrc).Trim(); Set-Content -Path (Join-Path (Split-Path $Msi -Parent) 'msi-setup-code.txt') -Value $codeValue -NoNewline; Say "SETUP CODE: $codeValue" }
         $rules = Get-NetFirewallRule -DisplayName 'Cendoryx dashboard', 'Cendoryx devices' -ErrorAction SilentlyContinue
         Check 'two firewall rules' (@($rules).Count) 2
         Check 'firewall limited to the proxy' ((@($rules | Get-NetFirewallAddressFilter | ForEach-Object { $_.RemoteAddress }) | Sort-Object -Unique) -join ',') $ProxyIp

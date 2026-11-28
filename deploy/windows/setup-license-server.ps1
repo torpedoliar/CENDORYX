@@ -430,7 +430,8 @@ function DoBackup([string]$label) {
 function PrintSetupCode {
     $f = Join-Path $DataDir 'setup-code.txt'
     for ($i = 0; $i -lt 20 -and -not (Test-Path $f); $i++) { Start-Sleep -Seconds 1 }
-    if (Test-Path $f) { Log ('SETUP CODE for the License Server wizard: ' + (Get-Content -Raw $f).Trim()) }
+    # The code is a credential: name the restricted file, never copy the value into the log.
+    if (Test-Path $f) { Log "SETUP REQUIRED: read the License Server one-time code from $f" }
 }
 
 function DoPreUpgrade {
