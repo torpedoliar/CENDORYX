@@ -531,6 +531,117 @@ try {
         Remove-Item $updBundleZip, $brkBundleZip -Force -ErrorAction SilentlyContinue
     }
 
+    # 8. License-free 0.2.3 behavior + post-install CENDORYX_LICENSE_PUBLIC_KEY toggle
+    Write-Output '--- 8. License-free mode & post-install CENDORYX_LICENSE_PUBLIC_KEY toggle ---'
+    $svcLogPath = Join-Path $programData 'logs\cendoryx.log'
+    $svcLogBefore = if (Test-Path $svcLogPath) { Get-Content -Raw $svcLogPath } else { '' }
+    Check 'server log has no license verification enabled when keyless' ($svcLogBefore -match 'license verification enabled') $false
+    Check 'GET /v1/license is 404 when keyless' (HttpStatus "$base/v1/license") 404
+
+    $devLicDir = Join-Path $env:TEMP ('cdx-lic-test-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $devLicDir | Out-Null
+    $confPath = Join-Path $programData 'cendoryx.conf'
+    $origConfRaw = [IO.File]::ReadAllText($confPath)
+    $licVerifyScript = Join-Path $devLicDir 'verify-lic.cjs'
+    try {
+        $adminExe = Join-Path $installDir 'cendoryx-admin.exe'
+        $licOutPrefix = Join-Path $devLicDir 'devlic'
+        $kgOut = & $adminExe license keygen -id devtest1 -out $licOutPrefix 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "license keygen failed: $kgOut" }
+        $pubB64 = ([IO.File]::ReadAllText("$licOutPrefix.pub")).Trim()
+        $licLine = "CENDORYX_LICENSE_PUBLIC_KEY=devtest1:$pubB64"
+
+        $pgPw = (Get-Content -Raw (Join-Path $programData 'pgsuper.pw')).Trim()
+        $env:CENDORYX_DATABASE_URL = "postgres://postgres:${pgPw}@127.0.0.1:$(PgPortNow)/cendoryx?sslmode=disable"
+        try {
+            $totpOut = (& $adminExe reset-totp 'it.admin@sinarlogam.example' 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0) { throw "reset-totp failed: $totpOut" }
+        } finally { Remove-Item Env:CENDORYX_DATABASE_URL -ErrorAction SilentlyContinue }
+        $totpSecret = ''
+        if ($totpOut -match 'new secret:\s*([A-Z2-7]+)') { $totpSecret = $Matches[1] }
+        CheckTrue 'reset-totp produced secret for license UI check' ($totpSecret.Length -ge 16)
+
+        $logOffset = (Get-Item $svcLogPath).Length
+        [IO.File]::WriteAllText($confPath, ($origConfRaw.TrimEnd("`r", "`n") + "`r`n$licLine`r`n"), (New-Object Text.UTF8Encoding $false))
+        Restart-Service 'Cendoryx' -Force
+        $readyAfterLic = $false
+        for ($i = 0; $i -lt 30; $i++) {
+            if ((HttpStatus "$base/readyz") -eq 200) { $readyAfterLic = $true; break }
+            Start-Sleep -Seconds 1
+        }
+        Check 'GET /readyz after adding CENDORYX_LICENSE_PUBLIC_KEY' $readyAfterLic $true
+
+        $fsLog = [IO.File]::Open($svcLogPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        try {
+            $fsLog.Seek($logOffset, [IO.SeekOrigin]::Begin) | Out-Null
+            $srLog = New-Object System.IO.StreamReader($fsLog)
+            $newLogText = $srLog.ReadToEnd()
+        } finally { $fsLog.Close() }
+        CheckTrue 'server logs license verification enabled after adding key' ($newLogText -match 'license verification enabled')
+
+        @'
+const crypto = require('node:crypto');
+const { chromium } = require('playwright-core');
+const base = process.argv[2];
+const secret = process.argv[3];
+function totp(sec) {
+  const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const c of sec.replace(/=+$/, '').toUpperCase()) bits += alpha.indexOf(c).toString(2).padStart(5, '0');
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const ctr = Buffer.alloc(8);
+  ctr.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const h = crypto.createHmac('sha1', key).update(ctr).digest();
+  const o = h[h.length - 1] & 0xf;
+  return String((h.readUInt32BE(o) & 0x7fffffff) % 1000000).padStart(6, '0');
+}
+(async () => {
+  const b = await chromium.launch({ channel: 'chrome', headless: true });
+  const p = await b.newPage();
+  await p.goto(base + '/', { waitUntil: 'domcontentloaded' });
+  await p.locator('input[autocomplete="username"]').fill('it.admin@sinarlogam.example');
+  await p.locator('input[autocomplete="current-password"]').fill('setup-e2e-password-123');
+  await p.getByRole('button', { name: 'Continue' }).click();
+  await p.getByLabel('Authenticator code').fill(totp(secret));
+  await p.getByRole('button', { name: 'Verify code' }).click();
+  await p.waitForTimeout(1000);
+  const st = await p.evaluate(async () => {
+    const r = await fetch('./v1/license', { credentials: 'include' });
+    return { status: r.status, body: await r.json() };
+  });
+  await p.goto(base + '/#/settings', { waitUntil: 'domcontentloaded' });
+  await p.locator('input[name="code"]').waitFor({ timeout: 15000 });
+  const hasUrl = await p.locator('input[name="url"]').isVisible();
+  console.log(JSON.stringify({ status: st.status, configured: st.body.configured, managed: st.body.managed, state: st.body.state, hasForm: hasUrl }));
+  await b.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+'@ | Set-Content -Path $licVerifyScript -Encoding UTF8
+        Push-Location (Join-Path $repo 'web')
+        try {
+            $licUiRaw = (& node $licVerifyScript $base $totpSecret 2>&1 | Out-String).Trim()
+            $licUiRc = $LASTEXITCODE
+        } finally { Pop-Location }
+        Check 'license activation UI check exit' $licUiRc 0
+        if ($licUiRc -eq 0) {
+            $licUi = $licUiRaw | ConvertFrom-Json
+            Check 'GET /v1/license status with key' $licUi.status 200
+            Check 'GET /v1/license configured' $licUi.configured $true
+            Check 'GET /v1/license managed' $licUi.managed $true
+            Check 'Dashboard Settings License card shows activation form' $licUi.hasForm $true
+        }
+    } finally {
+        [IO.File]::WriteAllText($confPath, $origConfRaw, (New-Object Text.UTF8Encoding $false))
+        Restart-Service 'Cendoryx' -Force -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force $devLicDir -ErrorAction SilentlyContinue
+    }
+    $readyRestored = $false
+    for ($i = 0; $i -lt 30; $i++) {
+        if ((HttpStatus "$base/readyz") -eq 200) { $readyRestored = $true; break }
+        Start-Sleep -Seconds 1
+    }
+    Check 'GET /readyz after removing test CENDORYX_LICENSE_PUBLIC_KEY' $readyRestored $true
+    Check 'GET /v1/license is 404 again after cleanup' (HttpStatus "$base/v1/license") 404
+
     $lines.Add("=== SUMMARY: failures=$($script:failures) ===")
     Write-Output "=== SUMMARY: failures=$($script:failures) ==="
 } finally {
