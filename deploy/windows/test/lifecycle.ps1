@@ -617,10 +617,14 @@ function totp(sec) {
 })().catch((e) => { console.error(e); process.exit(1); });
 '@ | Set-Content -Path $licVerifyScript -Encoding UTF8
         Push-Location (Join-Path $repo 'web')
+        $env:NODE_PATH = (Join-Path $repo 'web\node_modules')
         try {
             $licUiRaw = (& node $licVerifyScript $base $totpSecret 2>&1 | Out-String).Trim()
             $licUiRc = $LASTEXITCODE
-        } finally { Pop-Location }
+        } finally {
+            Remove-Item Env:NODE_PATH -ErrorAction SilentlyContinue
+            Pop-Location
+        }
         Check 'license activation UI check exit' $licUiRc 0
         if ($licUiRc -eq 0) {
             $licUi = $licUiRaw | ConvertFrom-Json

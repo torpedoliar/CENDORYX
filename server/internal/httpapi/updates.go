@@ -200,6 +200,9 @@ func handleGetInstanceUpdates(w http.ResponseWriter, r *http.Request, opts Optio
 }
 
 func handleApplyInstanceUpdate(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
+	if rc := http.NewResponseController(w); rc != nil {
+		_ = rc.SetWriteDeadline(time.Now().Add(11 * time.Minute))
+	}
 	uc := updater.NewClient(opts.UpdaterURL, opts.UpdaterToken)
 	if !uc.Configured() {
 		writeJSON(w, http.StatusServiceUnavailable, statusResponse{Status: "updater_unconfigured", Reason: "updater service is not configured"})
@@ -293,6 +296,10 @@ func triggerInstanceUpdateFromRelease(ctx context.Context, opts Options, uc *upd
 }
 
 func handleUploadInstanceUpdate(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
+	if rc := http.NewResponseController(w); rc != nil {
+		_ = rc.SetReadDeadline(time.Now().Add(10 * time.Minute))
+		_ = rc.SetWriteDeadline(time.Now().Add(11 * time.Minute))
+	}
 	uc := updater.NewClient(opts.UpdaterURL, opts.UpdaterToken)
 	if !uc.Configured() {
 		writeJSON(w, http.StatusServiceUnavailable, statusResponse{Status: "updater_unconfigured", Reason: "updater service is not configured"})
