@@ -133,6 +133,8 @@ services:
       - default
       - updater_net
     read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=1536m,mode=1777
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true

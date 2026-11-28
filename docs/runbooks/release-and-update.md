@@ -129,6 +129,8 @@ Windows Service `CendoryxUpdater` terpasang otomatis oleh MSI ([cendoryx-server.
 
 Pada mode Docker ([compose.prod.yml](../../deploy/compose.prod.yml)), pembaruan dijalankan oleh container sidecar `updater` yang terhubung ke `api` melalui network internal `updater_net`.
 
+- **Risiko yang diterima (`docker.sock` pada sidecar):** Container `updater` me-mount `/var/run/docker.sock` (setara akses root ke Docker host) secara sengaja agar orchestrator compose dapat menarik image, me-restart stack, dan memperbarui dirinya sendiri, sementara container `api` tetap terisolasi (`read_only: true`, `tmpfs: /tmp` dibatasi `noexec,nosuid`, `cap_drop: ALL`, tanpa akses socket Docker). Hanya `updater` yang berjalan pada `updater_net` internal dan mengeksekusi image bertanda tangan Ed25519 dari `CENDORYX_IMAGE_ALLOWLIST`.
+
 - **Persiapan Awal (Setup di `deploy/.env`):**
   Lihat contoh di [deploy/.env.example](../../deploy/.env.example) dan pastikan variabel berikut terisi di `deploy/.env`:
   1. `CENDORYX_DEPLOY_DIR`: path absolut direktori `deploy/` pada host Docker (mis. `/opt/cendoryx/deploy`, cek dengan `pwd` di dalam folder `deploy/`).
