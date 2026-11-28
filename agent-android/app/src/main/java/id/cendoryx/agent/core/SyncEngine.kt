@@ -80,6 +80,9 @@ class SyncEngine(
     // The heartbeat answer names the device's custody mode (ADR 0009); the caller persists
     // it so the operator screen can gate Check In on shared_login even before any shift.
     private val onHeartbeat: (AgentWire.HeartbeatReply) -> Unit = {},
+    // Persist the wipe intent BEFORE the acceptance ack leaves. A false answer means the
+    // store refused, so nothing is acknowledged and nothing is erased.
+    private val onWipeAccepted: (String) -> Boolean = { true },
 ) {
     fun enroll(token: String?, facts: DeviceFacts): EnrollReport {
         if (token.isNullOrBlank()) return EnrollReport(EnrollOutcome.NO_TOKEN, "no enrollment token")
@@ -185,7 +188,16 @@ class SyncEngine(
             if (ledger.contains(command.id)) {
                 // Already executed in an earlier pass whose ack may not have landed (a
                 // reboot, a crash). Re-ack with the recorded outcome; never execute again.
-                val prior = requireNotNull(ledger.ackOf(command.id))
+                // A started-without-outcome entry means the previous process began the
+                // effect and died before it could record the result. Re-running it could
+                // double an effect that is not safe to repeat, and reporting success would
+                // assert a result that was never observed, so it becomes a visible failure.
+                val unresolved = ledger.isStartedUnresolved(command.id)
+                val prior = if (unresolved) {
+                    AckOutcome.failed("outcome unknown after a restart; not repeated")
+                } else {
+                    requireNotNull(ledger.ackOf(command.id))
+                }
                 if (!onLedgerChanged()) return ledgerWriteFailure(commands.size, executed, acked, skipped)
                 when (val ack = retrier.run({ api.ack(credential.secret, command.id, prior) }, ::isRetryable)) {
                     is AgentResponse.Unauthorized -> {
@@ -203,10 +215,20 @@ class SyncEngine(
                     )
                     else -> Unit // 200 (the earlier ack was lost) or 404 (already recorded): done either way
                 }
+                // Only NOW is the started marker resolved: the server holds a result. Clearing
+                // it earlier (when the outcome was merely computed) would let a lost acks'
+                // next pass find neither a marker nor an outcome and execute the effect again.
+                if (unresolved) {
+                    ledger.record(command.id, prior)
+                    if (!onLedgerChanged()) return ledgerWriteFailure(commands.size, executed, acked, skipped)
+                }
                 skipped++
                 continue
             }
             val outcome = executeAndMap(command, nowMs)
+            if (outcome?.storageFailed == true) {
+                return ledgerWriteFailure(commands.size, executed, acked, skipped)
+            }
             if (outcome == null) {
                 // Executed nothing: the loop already accounted for it (expired command).
                 skipped++
@@ -280,7 +302,14 @@ class SyncEngine(
         acked = acked, skipped = skipped, detail = "could not persist command result",
     )
 
-    private class MappedOutcome(val ack: AckOutcome?, val executedSomething: Boolean, val wipeAfterAck: Boolean = false)
+    private class MappedOutcome(
+        val ack: AckOutcome?,
+        val executedSomething: Boolean,
+        val wipeAfterAck: Boolean = false,
+        // The local marker could not be persisted, so nothing ran and nothing may be
+        // recorded: the pass ends as a storage failure and the command is retried later.
+        val storageFailed: Boolean = false,
+    )
 
     private fun executeAndMap(
         command: AgentCommand,
@@ -294,8 +323,14 @@ class SyncEngine(
                 // the dashboard are the decision; no operator tap is needed. The ack goes out
                 // first (the reset erases the agent), and the loop wipes only once it landed.
                 val blocked = executor.wipeBlockedReason()
-                if (blocked != null) MappedOutcome(AckOutcome.failed(blocked), executedSomething = false)
-                else MappedOutcome(AckOutcome.Succeeded, executedSomething = false, wipeAfterAck = true)
+                when {
+                    blocked != null -> MappedOutcome(AckOutcome.failed(blocked), executedSomething = false)
+                    // Durable intent first: a crash between the ack and the reset must leave a
+                    // marker that a later pass can resume, or the server believes a device
+                    // was wiped while it is still holding its data.
+                    !onWipeAccepted(command.id) -> MappedOutcome(null, executedSomething = false, storageFailed = true)
+                    else -> MappedOutcome(AckOutcome.Succeeded, executedSomething = false, wipeAfterAck = true)
+                }
             }
             is CommandAction.Reboot -> {
                 // agent-v1 §6: record the id as executed BEFORE the platform call. If the
@@ -319,6 +354,17 @@ class SyncEngine(
             is CommandAction.ShowMessage, is CommandAction.Lock, is CommandAction.Ring, is CommandAction.ResetPassword,
             is CommandAction.InstallApp, is CommandAction.UninstallApp, is CommandAction.ClearAppData, is CommandAction.PushFile,
             is CommandAction.RemoteSession -> {
+                // Write the local marker before the platform call: if the process dies
+                // between the effect and the final record, redelivery must not repeat it
+                // (agent-v1 §6 rule 1). The marker is never sent as an ack.
+                ledger.markStarted(command.id)
+                if (!onLedgerChanged()) {
+                    // The marker must be durable before the effect; the store refused it,
+                    // so the effect does not run and the next pass starts over. Nothing is
+                    // recorded, or the retry would re-ack instead of executing.
+                    ledger.clearStarted(command.id)
+                    return MappedOutcome(null, executedSomething = false, storageFailed = true)
+                }
                 val ack = when (val result = safeExecute(action)) {
                     is ExecutionResult.Succeeded -> AckOutcome.Succeeded
                     is ExecutionResult.Failed -> AckOutcome.failed(result.reason)

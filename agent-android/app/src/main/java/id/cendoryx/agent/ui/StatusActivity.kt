@@ -190,10 +190,12 @@ class StatusActivity : Activity() {
 
     /**
      * Scanner broadcasts ([ScanInput.ACTION]) while this screen is in front: DataWedge or a
-     * Honeywell intent wedge delivers the ID card barcode and the shift starts at once. The
-     * receiver must be exported for the scanner service to reach it; a forged broadcast can
-     * only type an Employee ID, which anyone holding the device could type anyway, and the
-     * server still resolves and may reject the operator.
+     * Honeywell intent wedge delivers the ID card barcode. The receiver must be exported for
+     * the scanner service to reach it, and Android does not tell a receiver which app sent a
+     * broadcast, so the sender cannot be authenticated from inside the agent. The scan is
+     * therefore untrusted input: it fills the ID and asks the person at the device to confirm
+     * before a shift starts (the scanner has already proven presence; a stranger's broadcast
+     * has not).
      */
     private val scanReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -201,7 +203,13 @@ class StatusActivity : Activity() {
             val employeeId = ScanInput.employeeIdFrom { intent.getStringExtra(it) } ?: return
             if (store.deviceMode() != "shared_login" || store.activeShift() != null) return
             findViewById<EditText>(R.id.shift_employee).setText(employeeId)
-            submitCheckIn()
+            AlertDialog.Builder(this@StatusActivity)
+                .setMessage(ScanInput.confirmationText(employeeId))
+                .setPositiveButton(android.R.string.ok) { _, _ -> submitCheckIn() }
+                .setNegativeButton(android.R.string.cancel) { _, _ ->
+                    findViewById<EditText>(R.id.shift_employee).setText("")
+                }
+                .show()
         }
     }
 

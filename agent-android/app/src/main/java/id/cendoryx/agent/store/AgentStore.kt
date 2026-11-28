@@ -63,6 +63,7 @@ class AgentStore(context: Context) {
                 .remove(KEY_GROUP_ID)
                 .remove(KEY_CREDENTIAL_EXPIRES_AT)
                 .remove(KEY_PENDING_WIPE_ID)
+                .remove(KEY_PENDING_WIPE_DEVICE)
                 .remove(KEY_PENDING_WIPE_AT)
                 .remove(KEY_PENDING_WIPE_EXPIRES_AT)
                 .remove(KEY_CLIENT_CERT)
@@ -455,13 +456,58 @@ class AgentStore(context: Context) {
         }
     }
 
+    // ---- pending wipe ---------------------------------------------------------------
+
+    /**
+     * The accepted-but-not-yet-run wipe. Written BEFORE the acceptance ack leaves: the
+     * reset erases the agent, so a crash between the ack and the reset must leave a marker
+     * a later pass can resume (the server already believes the device was wiped).
+     */
+    data class PendingWipe(val commandId: String, val deviceId: String, val acceptedAt: Long, val expiresAt: Long)
+
+    fun savePendingWipe(wipe: PendingWipe): Boolean = prefs.edit()
+        .putString(KEY_PENDING_WIPE_ID, wipe.commandId)
+        .putString(KEY_PENDING_WIPE_DEVICE, wipe.deviceId)
+        .putLong(KEY_PENDING_WIPE_AT, wipe.acceptedAt)
+        .putLong(KEY_PENDING_WIPE_EXPIRES_AT, wipe.expiresAt)
+        .commit()
+
+    fun pendingWipe(): PendingWipe? {
+        val id = prefs.getString(KEY_PENDING_WIPE_ID, null)?.takeIf { it.isNotBlank() } ?: return null
+        val device = prefs.getString(KEY_PENDING_WIPE_DEVICE, null)?.takeIf { it.isNotBlank() } ?: return null
+        return PendingWipe(id, device, prefs.getLong(KEY_PENDING_WIPE_AT, 0L), prefs.getLong(KEY_PENDING_WIPE_EXPIRES_AT, 0L))
+    }
+
+    fun clearPendingWipe() {
+        prefs.edit()
+            .remove(KEY_PENDING_WIPE_ID)
+            .remove(KEY_PENDING_WIPE_DEVICE)
+            .remove(KEY_PENDING_WIPE_AT)
+            .remove(KEY_PENDING_WIPE_EXPIRES_AT)
+            .apply()
+    }
+
     // ---- ack bookkeeping -------------------------------------------------------------
 
-    fun ackLedger(): AckLedger = AckLedger(capacity = ACK_CAPACITY, initial = parseLedger(prefs.getString(KEY_ACK_IDS, null)))
+    fun ackLedger(): AckLedger = AckLedger(
+        capacity = ACK_CAPACITY,
+        initial = parseLedger(prefs.getString(KEY_ACK_IDS, null)),
+        startedIds = parseStarted(prefs.getString(KEY_ACK_STARTED, null)),
+    )
 
-    fun saveAckLedger(ledger: AckLedger): Boolean = prefs.edit().putString(
-        KEY_ACK_IDS, Json.encode(ledger.snapshot().mapValues { (_, ack) -> mapOf("result" to ack.result, "reason" to ack.reason) }),
-    ).commit()
+    fun saveAckLedger(ledger: AckLedger): Boolean = prefs.edit()
+        .putString(KEY_ACK_IDS, Json.encode(ledger.snapshot().mapValues { (_, ack) -> mapOf("result" to ack.result, "reason" to ack.reason) }))
+        .putString(KEY_ACK_STARTED, Json.encode(ledger.startedSnapshot().toList()))
+        .commit()
+
+    private fun parseStarted(raw: String?): Set<String> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return try {
+            (Json.parse(raw) as? List<*>)?.mapNotNull { it as? String }?.toSet() ?: emptySet()
+        } catch (e: JsonException) {
+            emptySet()
+        }
+    }
 
     private fun parseLedger(raw: String?): Map<String, AckOutcome> {
         if (raw.isNullOrBlank()) return emptyMap()
@@ -572,7 +618,9 @@ class AgentStore(context: Context) {
         const val KEY_APPLIED_POLICY_VERSION = "applied_policy_version"
         const val KEY_CREDENTIAL_EXPIRES_AT = "credential_expires_at"
         const val KEY_ACK_IDS = "acked_command_ids"
+        const val KEY_ACK_STARTED = "started_command_ids"
         const val KEY_PENDING_WIPE_ID = "pending_wipe_id"
+        const val KEY_PENDING_WIPE_DEVICE = "pending_wipe_device"
         const val KEY_PENDING_WIPE_AT = "pending_wipe_at"
         const val KEY_PENDING_WIPE_EXPIRES_AT = "pending_wipe_expires_at"
         const val KEY_DEVICE_KEY = "device_key"

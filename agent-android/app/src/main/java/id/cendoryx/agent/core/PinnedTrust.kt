@@ -5,7 +5,9 @@ import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.Base64
+import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLParameters
 import javax.net.ssl.X509TrustManager
 /**
  * SPKI pinning for the agent↔server transport (ADR 0032 §4). The agent trusts exactly the
@@ -125,6 +127,33 @@ object PinnedTrust {
         context.init(keyManagers, arrayOf(tm), null)
         return context
     }
+
+    /**
+     * TLS parameters for the hand-rolled WSS transport. A pin anchors the CA, not the name,
+     * so the certificate must ALSO name the host the URL asked for; without the endpoint
+     * identification algorithm that check never runs and a hijacked DNS answer is accepted
+     * by any server that holds the (public) pinned CA certificate. SNI is sent for names,
+     * never for an IP literal.
+     */
+    fun identifiedTlsParameters(host: String): SSLParameters {
+        val params = SSLParameters()
+        params.endpointIdentificationAlgorithm = "HTTPS"
+        if (!IPV4.matches(host)) {
+            params.serverNames = listOf(SNIHostName(host))
+        }
+        return params
+    }
+
+    /** What the transport used before this fix; kept so the regression test can name it. */
+    fun sniOnlyParameters(host: String): SSLParameters {
+        val params = SSLParameters()
+        if (!IPV4.matches(host)) {
+            params.serverNames = listOf(SNIHostName(host))
+        }
+        return params
+    }
+
+    private val IPV4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
 
     /** The pin-only trust manager; exposed for JVM tests. Null when there are no pins. */
     fun trustManager(pins: List<ByteArray>, clientLeaf: X509Certificate? = null): X509TrustManager? {
