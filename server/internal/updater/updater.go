@@ -1547,7 +1547,43 @@ func (e *Engine) ReconcilePending(ctx context.Context) error {
 		e.mu.Unlock()
 	}()
 
-	readyErr := e.waitReadyWithTimeout(ctx, pending.ToVersion, e.getReconcileTimeout())
+	rctx, rcancel := context.WithTimeout(ctx, e.getReconcileTimeout())
+	var wg sync.WaitGroup
+	if pending.LogPath != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			handleMSILogError := func() bool {
+				code, ok := ParseMSILogStatus(pending.LogPath)
+				if !ok || code == 0 {
+					return false
+				}
+				// MSI already exited with error and rolled back; wait briefly for the old
+				// service to answer /readyz so active-version verification succeeds fast.
+				_ = e.waitReadyWithTimeout(rctx, "", 30*time.Second)
+				rcancel()
+				return true
+			}
+			if handleMSILogError() {
+				return
+			}
+			t := time.NewTicker(500 * time.Millisecond)
+			defer t.Stop()
+			for {
+				select {
+				case <-rctx.Done():
+					return
+				case <-t.C:
+					if handleMSILogError() {
+						return
+					}
+				}
+			}
+		}()
+	}
+	readyErr := e.waitReadyWithTimeout(rctx, pending.ToVersion, e.getReconcileTimeout())
+	rcancel()
+	wg.Wait()
 
 	rec := RunRecord{
 		ID:          pending.RunID,

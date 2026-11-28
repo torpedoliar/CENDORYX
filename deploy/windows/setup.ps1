@@ -471,6 +471,7 @@ function StartAll {
         WaitPostgres
     }
     if ((Get-Service $Service -ErrorAction SilentlyContinue) -and (Get-Service $Service).Status -ne 'Running') { Start-Service $Service }
+    if ((Get-Service $UpdaterService -ErrorAction SilentlyContinue) -and (Get-Service $UpdaterService).Status -ne 'Running') { Start-Service $UpdaterService }
 }
 
 function DoBackup([string]$label) {

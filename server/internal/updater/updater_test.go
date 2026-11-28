@@ -1258,6 +1258,30 @@ func TestReconcilePendingMSI(t *testing.T) {
 	if len(histFail) != 1 || histFail[0].Status != "failed" || !strings.Contains(histFail[0].ErrorMessage, "1603") {
 		t.Fatalf("history after fail reconcile = %+v, want failed with 1603", histFail)
 	}
+
+	// 4. Non-zero MSI log aborts a long reconcile timeout immediately once /readyz recovers.
+	mu.Lock()
+	ready = true
+	activeVer = "0.1.0"
+	mu.Unlock()
+	dataFast := t.TempDir()
+	logFast := filepath.Join(dataFast, "msi-fast-rb.log")
+	_ = os.WriteFile(logFast, encodeUTF16LE("Installation success or error status: 1603.\r\n", true), 0o600)
+	cfgFast := cfgOK
+	cfgFast.DataDir = dataFast
+	engFast := updater.NewEngine(cfgFast, kr, nil)
+	engFast.SetReconcileTimeoutForTest(30 * time.Second)
+	writePending(t, dataFast, "run-fast-1", "0.1.0", "0.2.0", logFast)
+	start := time.Now()
+	if err := engFast.ReconcilePending(context.Background()); err != nil {
+		t.Fatalf("ReconcilePending fast rb: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("ReconcilePending took %v with MSI 1603 already logged, want < 2s", elapsed)
+	}
+	if histFast := engFast.History(); len(histFast) != 1 || histFast[0].Status != "rolled_back" {
+		t.Fatalf("history after fast rb = %+v, want rolled_back", histFast)
+	}
 }
 
 func TestWindowsMSIRollbackAvailableAndStart(t *testing.T) {
