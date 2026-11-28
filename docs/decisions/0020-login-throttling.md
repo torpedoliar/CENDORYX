@@ -17,7 +17,7 @@ argon2id memakai ~19 MiB dan dua putaran per percobaan. Tanpa pembatas, beberapa
 4. **Kebijakan di Go, aritmetika di SQL.** `auth.LoginPolicy.Lockout` adalah fungsi murni yang diuji tanpa database. Penghitung kegagalan bertambah atomik lewat satu `INSERT … ON CONFLICT … RETURNING` (jendela diterapkan di sana), lalu kunci dipasang lewat `UPDATE … GREATEST(...)` sehingga dua percobaan yang berbarengan tidak pernah **memendekkan** kunci. Karena durasi dihitung dari angka yang dikembalikan penyimpanan, hitungan yang sudah kedaluwarsa tidak bisa menghasilkan kunci.
 5. **Diperiksa sebelum kredensial.** Kunci dibaca sebelum `FindAdminByEmail`, argon2, dan TOTP. Alamat terkunci tidak menyentuh pekerjaan mahal maupun tabel akun — dan itu diuji dengan menghitung pemanggilan store.
 6. **Jawaban.** Kegagalan kredensial tetap **401** dengan pesan generik. Saat terkunci: **429** dengan header `Retry-After` dan `retry_after_seconds` di body. Percobaan yang **memicu** kunci tetap 401, tetapi membawa `retry_after_seconds` supaya orang tahu harus menunggu, bukan mencoba password keenam.
-7. **Proxy.** `X-Forwarded-For` hanya dibaca bila `CENDORYX_TRUST_PROXY=1`. Tanpa itu setiap klien bisa mengarang alamat baru per permintaan dan kuota menjadi tak berarti.
+7. **Proxy.** `X-Forwarded-For` hanya dibaca bila proxy dinyatakan tepercaya: `CENDORYX_TRUST_PROXY=<jumlah proxy>` (atau daftar proxy tepercaya di Pengaturan → Jaringan). Jumlahnya harus sama dengan banyak proxy yang benar-benar APPEND ke header, dihitung dari kanan; entri di kirinya diabaikan karena bisa dikarang klien. Tanpa pernyataan itu setiap klien bisa mengarang alamat baru per permintaan dan kuota menjadi tak berarti.
 8. **Fail-closed pada pembacaan, longgar pada pencatatan.** Gagal membaca throttle → **500**, tanpa verifikasi kredensial. Gagal mencatat kegagalan → tetap **401** (percobaan sudah ditolak; kegagalan pencatatan hanya dilaporkan ke log) karena lapis kuota klien tetap berjalan.
 
 ## Konfigurasi
@@ -28,13 +28,13 @@ argon2id memakai ~19 MiB dan dua putaran per percobaan. Tanpa pembatas, beberapa
 | `CENDORYX_LOGIN_LOCK_MAX_SECONDS` | 900 | 1–86400, ≥ durasi dasar | batas atas kunci |
 | `CENDORYX_LOGIN_IP_BURST` | 10 | 1–10000 | kegagalan yang ditoleransi sekaligus per klien |
 | `CENDORYX_LOGIN_IP_PER_MINUTE` | 20 | 1–100000 | pengisian ulang kuota per menit |
-| `CENDORYX_TRUST_PROXY` | mati | `1` | percayai entri pertama `X-Forwarded-For` |
+| `CENDORYX_TRUST_PROXY` | mati | jumlah proxy | ambil entri ke-N dari kanan `X-Forwarded-For` (bundled nginx saja = 1; host proxy + bundled nginx = 2) |
 Nilai di luar rentang menggagalkan start proses, bukan diam-diam dijepit.
 
 ## Konsekuensi & batasan yang disengaja
 - **Kunci adalah vektor DoS.** Siapa pun yang tahu sebuah email bisa mengunci akun itu hingga 15 menit. Ini diterima untuk Fase 0 karena kuncinya sementara dan bertahap; alternatif yang lebih tahan DoS (delay progresif tanpa penolakan total, atau kunci hanya per pasangan alamat+IP) belum diadopsi. Belum ada notifikasi ke pemilik akun saat terkunci, dan belum ada jalur buka-kunci oleh admin — keduanya perlu sebelum produksi.
 - **Kuota klien bersifat per proses.** Ia hilang saat restart dan tidak dibagi antar replika, jadi N replika berarti N kali anggaran. Sebelum scale-out, lapis ini harus memakai penyimpanan bersama (Redis/PostgreSQL). Kunci per alamat sudah persisten sehingga tidak terpengaruh.
-- **Di belakang proxy tanpa `CENDORYX_TRUST_PROXY=1`** semua klien berbagi satu bucket (alamat proxy) dan bisa saling mengunci. Itu pilihan yang aman secara default karena header bisa dipalsukan; deployment wajib menyalakannya dan memastikan proxy menimpa header.
+- **Di belakang proxy tanpa pernyataan proxy tepercaya** semua klien berbagi satu bucket (alamat proxy) dan bisa saling mengunci. Itu pilihan aman sebagai default karena header bisa dipalsukan; deployment wajib menyatakan jumlah proxy yang benar dan memastikan hanya proxy itu yang bisa APPEND ke header.
 - **Belum ada:** pemulihan akun, reset MFA, rotasi sesi, batas idle, dan aliran audit keamanan append-only. Baris `login_throttle` hanya menyimpan hash + penghitung + waktu; ia bukan catatan audit yang bisa dibaca operator. Klaim "tidak bisa dibaca sebagai daftar" harus dibaca apa adanya: tabel tidak memuat alamat, tetapi karena alamat berentropi rendah, pembaca yang punya daftar kandidat masih bisa mengonfirmasi satu alamat. Kunci ber-HMAC dengan rahasia server adalah perbaikan yang mungkin, belum diadopsi (lihat [open-questions](../open-questions.md)).
 - Baris throttle lebih tua dari 24 jam dibersihkan saat login berikutnya berhasil, bersama pembersihan sesi kedaluwarsa. Role runtime karena itu butuh `SELECT, INSERT, UPDATE, DELETE` pada `login_throttle`.
 

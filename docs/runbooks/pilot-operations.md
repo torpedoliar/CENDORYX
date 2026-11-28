@@ -152,7 +152,7 @@ Backup harian mencakup **database PostgreSQL**, **kunci CA mTLS & kunci lisensi*
 
 | Gejala | Penyebab Umum | Tindakan Pemulihan Cepat |
 |---|---|---|
-| Banyak perangkat mendadak **Offline** padahal Wi-Fi menyala | Stream Proxy `8443` Zoraxy terputus / sertifikat kadaluarsa / Doze MIUI | Cek `docker/systemd` Cendoryx `:8443` & Stream Proxy `8443`. Uji `curl` ke endpoint `/readyz`. Pastikan **Autostart** & **No restrictions** aktif pada perangkat Xiaomi. |
+| Banyak perangkat mendadak **Offline** padahal Wi-Fi menyala | Stream Proxy `8443` Zoraxy terputus / sertifikat kadaluarsa / Doze MIUI | Cek `docker/systemd` Cendoryx `:8443` & Stream Proxy `8443`. Uji `curl` ke `/healthz` di `:8443` (liveness) dan `/readyz` di port dashboard `:8080` (database). Pastikan **Autostart** & **No restrictions** aktif pada perangkat Xiaomi. |
 | **Remote View** terputus tiap 30–60 detik | Zoraxy HTTP Proxy belum mencentang *Refresh timeout on activity* atau WebSocket mati | Centang opsi **WebSocket** + **Refresh timeout on activity** di Zoraxy (atau tambah `proxy_read_timeout 3600s` di NPM). |
 | QR Setup Wizard muncul peringatan **Play Protect (`Got it`)** | APK belum lolos Play Protect Appeal / koneksi Google Play Protect aktif | Pakai **Jalur A (`deploy/provision-usb.ps1`/`.sh`)** dengan Setup Wizard offline 0 akun hingga status appeal disetujui. |
 | Agen tidak bisa disetel **Device Owner** (`Not allowed to set device owner`) | Masih ada akun Google/Mi/Samsung atau user sekunder tertinggal | Hapus semua akun di *Settings → Accounts*, cek `adb shell pm list users` (hanya user `0`), lalu ulangi provisioning. |
