@@ -35,7 +35,7 @@ func TestHubSingleViewerBackpressureAndClose(t *testing.T) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if err := hub.AttachViewer(tenant, device, sid, c); err != nil {
+		if err := hub.AttachViewer(tenant, device, sid, c, nil); err != nil {
 			c.Close(ClosePolicy, err.Error())
 		}
 	})
@@ -138,7 +138,7 @@ func TestHubInputRelayAuthorizationAndSessionGuard(t *testing.T) {
 		if err != nil {
 			return
 		}
-		if err := hub.AttachViewer(tenant, device, sid, c); err != nil {
+		if err := hub.AttachViewer(tenant, device, sid, c, nil); err != nil {
 			_ = c.Close(ClosePolicy, err.Error())
 		}
 	})

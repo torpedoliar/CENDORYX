@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -19,6 +20,23 @@ const (
 	viewerQueueCap = 6
 	pingInterval   = 20 * time.Second
 )
+
+var (
+	// reauthInterval bounds how long a revoked operator keeps a live stream: the relay
+	// rechecks the authorizing session at most this often (design: <= 7s detection).
+	// Atomic because tests shorten it while attached viewers read it.
+	reauthInterval atomic.Int64
+	// reauthTimeout bounds one check; a deadline means the store is slow, not that the
+	// session is gone, so the stream survives it.
+	reauthTimeout = 2 * time.Second
+)
+
+func init() { reauthInterval.Store(int64(5 * time.Second)) }
+
+// AuthorizeViewer rechecks the principal behind an attached viewer mid-stream. A hijacked
+// connection never passes through HTTP middleware again, so the relay calls this on its own
+// cadence; any error closes the viewer.
+type AuthorizeViewer func(ctx context.Context) error
 
 // OnStopFunc runs once when a reserved session closes, letting the HTTP layer finalize DB
 // state and record device.remote.stop audit entries.
@@ -137,8 +155,9 @@ func (h *Hub) CanAttachAgent(tenantID, deviceID, sessionID string) error {
 }
 
 // AttachViewer attaches the single allowed browser WebSocket and blocks until the session
-// ends or the viewer disconnects.
-func (h *Hub) AttachViewer(tenantID, deviceID, sessionID string, c *Conn) error {
+// ends or the viewer disconnects. authorize, when set, rechecks the viewer's principal on
+// the relay's own cadence and closes the stream once it stops validating.
+func (h *Hub) AttachViewer(tenantID, deviceID, sessionID string, c *Conn, authorize AuthorizeViewer) error {
 	s, err := h.lookup(tenantID, deviceID, sessionID)
 	if err != nil {
 		return err
@@ -162,6 +181,13 @@ func (h *Hub) AttachViewer(tenantID, deviceID, sessionID string, c *Conn) error 
 	}
 
 	go s.viewerWriteLoop(c)
+	// The revalidation goroutine belongs to THIS viewer: when the socket dies the watch must
+	// stop, or a refresh loop leaves one ticker and one DB lookup per 5s per abandoned socket.
+	stopAuth := make(chan struct{})
+	if authorize != nil {
+		go s.watchAuthorization(authorize, stopAuth)
+	}
+	defer close(stopAuth)
 	for {
 		op, payload, rerr := c.ReadMessage()
 		if rerr != nil {
@@ -366,6 +392,33 @@ func (s *relaySession) viewerWriteLoop(c *Conn) {
 		case <-ping.C:
 			if err := c.WritePing(); err != nil {
 				s.closeReason("viewer_ping_error")
+				return
+			}
+		}
+	}
+}
+
+func (s *relaySession) watchAuthorization(authorize AuthorizeViewer, stop <-chan struct{}) {
+	t := time.NewTicker(time.Duration(reauthInterval.Load()))
+	defer t.Stop()
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-stop:
+			return
+		case <-t.C:
+			ctx, cancel := context.WithTimeout(context.Background(), reauthTimeout)
+			err := authorize(ctx)
+			cancel()
+			if err != nil {
+				// A deadline is the store not answering, not proof the session is gone: keep
+				// the stream and try again next tick, so a DB blip does not kick every
+				// operator out mid-session. Any other error is a real refusal.
+				if errors.Is(err, context.DeadlineExceeded) {
+					continue
+				}
+				s.closeReason("session_revoked")
 				return
 			}
 		}

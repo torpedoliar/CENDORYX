@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -398,6 +399,10 @@ func (f *fakeAuth) ClearLoginFailures(ctx context.Context, key []byte) error {
 // EnableAdminTOTP / DisableAdminTOTP mirror the SQL store (ADR 0051): they flip the fake's
 // secret and count the call so tests can assert the transition happened.
 func (f *fakeAuth) EnableAdminTOTP(ctx context.Context, adminID, secret string, actor store.AuditActor) (int64, error) {
+	// Mirrors the SQL compare-and-swap: an enrolled account is never overwritten.
+	if f.admin.TOTPSecret != "" {
+		return 0, store.ErrTOTPAlreadyEnabled
+	}
 	f.enableTOTPCalls++
 	f.admin.TOTPSecret = secret
 	return 1, nil
@@ -534,7 +539,10 @@ func TestCookieIsSecureBehindTLSProxy(t *testing.T) {
 	secret, _ := auth.NewTOTPSecret()
 	now := time.Unix(1_790_000_000, 0)
 	fa := newFakeAuth(t, "correct horse battery staple", secret, "owner")
-	h := New(Options{Auth: fa, Devices: &fakeReader{}, TenantID: "t", Now: func() time.Time { return now }})
+	// The header is believed only from a declared trusted proxy: httptest's peer is
+	// 192.0.2.1, so the deployment declares that range.
+	h := New(Options{Auth: fa, Devices: &fakeReader{}, TenantID: "t", Now: func() time.Time { return now },
+		Network: fakeNetwork{proxies: mustPrefixes(t, "192.0.2.0/24")}})
 	code, _ := auth.TOTPCode(secret, uint64(now.Unix()/30))
 	body, _ := json.Marshal(loginRequest{Email: "owner@example.com", Password: "correct horse battery staple", TOTPCode: code})
 	req := httptest.NewRequest("POST", "/v1/auth/login", strings.NewReader(string(body)))
@@ -547,6 +555,41 @@ func TestCookieIsSecureBehindTLSProxy(t *testing.T) {
 	if c := rr.Result().Cookies()[0]; !c.Secure {
 		t.Fatal("cookie not marked Secure for a TLS-terminating proxy")
 	}
+}
+
+// A peer the deployment did not declare is not a proxy: its forwarded-protocol header is
+// only a claim and must not decide the Secure flag.
+func TestCookieIsNotSecureFromAnUndeclaredPeer(t *testing.T) {
+	secret, _ := auth.NewTOTPSecret()
+	now := time.Unix(1_790_000_000, 0)
+	fa := newFakeAuth(t, "correct horse battery staple", secret, "owner")
+	h := New(Options{Auth: fa, Devices: &fakeReader{}, TenantID: "t", Now: func() time.Time { return now },
+		Network: fakeNetwork{proxies: mustPrefixes(t, "10.9.9.0/24")}})
+	code, _ := auth.TOTPCode(secret, uint64(now.Unix()/30))
+	body, _ := json.Marshal(loginRequest{Email: "owner@example.com", Password: "correct horse battery staple", TOTPCode: code})
+	req := httptest.NewRequest("POST", "/v1/auth/login", strings.NewReader(string(body)))
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	if c := rr.Result().Cookies()[0]; c.Secure {
+		t.Fatal("an undeclared peer talked the server into a Secure cookie")
+	}
+}
+
+func mustPrefixes(t *testing.T, cidrs ...string) []netip.Prefix {
+	t.Helper()
+	out := make([]netip.Prefix, 0, len(cidrs))
+	for _, c := range cidrs {
+		p, err := netip.ParsePrefix(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 func TestRoleWithoutDevicesReadIsForbidden(t *testing.T) {
@@ -647,5 +690,27 @@ func TestNoAllowlistMeansNoCrossOriginCredentials(t *testing.T) {
 	h.ServeHTTP(rr, req)
 	if got := rr.Header().Get("Access-Control-Allow-Origin"); got != "" {
 		t.Fatalf("origin allowed without an allowlist: %q", got)
+	}
+}
+
+// When the deployment declares an https dashboard, the forced flag wins over a client
+// header: a proxy chain that rewrites X-Forwarded-Proto to "http" must not downgrade the
+// session cookie (design task 7).
+func TestForcedSecureCookieIgnoresAClientSuppliedScheme(t *testing.T) {
+	secret, _ := auth.NewTOTPSecret()
+	now := time.Unix(1_790_000_000, 0)
+	fa := newFakeAuth(t, "correct horse battery staple", secret, "owner")
+	h := New(Options{Auth: fa, Devices: &fakeReader{}, TenantID: "t", Now: func() time.Time { return now }, ForceSecureCookie: true})
+	code, _ := auth.TOTPCode(secret, uint64(now.Unix()/30))
+	body, _ := json.Marshal(loginRequest{Email: "owner@example.com", Password: "correct horse battery staple", TOTPCode: code})
+	req := httptest.NewRequest("POST", "/v1/auth/login", strings.NewReader(string(body)))
+	req.Header.Set("X-Forwarded-Proto", "http")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d", rr.Code)
+	}
+	if c := rr.Result().Cookies()[0]; !c.Secure {
+		t.Fatal("a forced-Secure deployment accepted a downgrade header")
 	}
 }

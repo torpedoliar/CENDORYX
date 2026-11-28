@@ -47,8 +47,9 @@ type beginTwoFactorResponse struct {
 }
 
 type confirmTwoFactorRequest struct {
-	Secret string `json:"secret"`
-	Code   string `json:"code"`
+	Secret   string `json:"secret"`
+	Code     string `json:"code"`
+	Password string `json:"password"`
 }
 
 type disableTwoFactorRequest struct {
@@ -123,28 +124,30 @@ func handleBegin2FA(w http.ResponseWriter, r *http.Request, opts Options, s stor
 
 func handleConfirm2FA(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
 	var req confirmTwoFactorRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil || strings.TrimSpace(req.Secret) == "" || strings.TrimSpace(req.Code) == "" {
-		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "body must be JSON with secret and code"})
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&req); err != nil || req.Password == "" || strings.TrimSpace(req.Secret) == "" || strings.TrimSpace(req.Code) == "" {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "body must be JSON with password, secret and code"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	admin, ok := verifyOwnPassword(ctx, opts, s.Email, req.Password)
+	if !ok || admin.ID != s.AdminID {
+		writeJSON(w, http.StatusUnauthorized, statusResponse{Status: "unauthorized", Reason: "password did not match"})
 		return
 	}
 	if err := auth.VerifyTOTP(strings.TrimSpace(req.Secret), strings.TrimSpace(req.Code), opts.Now()); err != nil {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "the code does not match the secret"})
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
-	defer cancel()
-	// Reject when the account was enrolled in the meantime (begin/confirm are separate
-	// requests; a second tab could win the race).
-	admin, err := opts.Auth.FindAdminByEmail(ctx, s.Email)
-	if err != nil {
-		writeStoreError(w, "read admin", err)
-		return
-	}
-	if admin.TOTPSecret != "" {
-		writeJSON(w, http.StatusConflict, statusResponse{Status: "conflict", Reason: "two-factor is already enabled"})
-		return
-	}
+	// Reject when the account was enrolled in the meantime.
+	// Conditional write: only an account that still has NO factor may be enrolled, so two
+	// concurrent confirms cannot overwrite each other's secret between the read and the
+	// write. The store's zero value means "still disabled"; anything else is a conflict.
 	if _, err := opts.Auth.EnableAdminTOTP(ctx, admin.ID, strings.TrimSpace(req.Secret), sessionActor(s)); err != nil {
+		if errors.Is(err, store.ErrTOTPAlreadyEnabled) {
+			writeJSON(w, http.StatusConflict, statusResponse{Status: "conflict", Reason: "two-factor is already enabled"})
+			return
+		}
 		writeStoreError(w, "enable 2fa", err)
 		return
 	}

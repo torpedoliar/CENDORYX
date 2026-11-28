@@ -232,6 +232,30 @@ func handleUploadApp(w http.ResponseWriter, r *http.Request, opts Options, s sto
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "the apk part is required"})
 		return
 	}
+	// The release identity comes from the bytes, so a typed field can never publish a
+	// package/version the file does not carry (the agent self-update lane reads this table).
+	info, perr := parseStagedAPK(tmpPath, size)
+	if perr != nil {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "the uploaded file is not a readable APK"})
+		return
+	}
+	if info.Package != pkg || info.VersionCode != versionCode {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "package and version_code must match the APK manifest"})
+		return
+	}
+	// The agent package is published only by the validated instance-admin route, which also
+	// parses the manifest and records the signing certificate.
+	reserved := opts.AgentPackage
+	if reserved == "" {
+		reserved = "id.cendoryx.agent"
+	}
+	if pkg == reserved {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "the agent package is published through the instance agent-APK route"})
+		return
+	}
+	if info.VersionName != "" && versionName == "" {
+		versionName = sanitizeDisplay(info.VersionName)
+	}
 	if err := tmp.Sync(); err != nil {
 		writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "app catalog storage is unavailable"})
 		return

@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -91,6 +92,20 @@ func extractConfigFlag(args []string) (string, []string) {
 	return cfg, out
 }
 
+// logFirstRunSetup announces first-run setup without leaking the one-time code: logs are
+// copied, shipped and retained, while the file channel is access-controlled.
+func logFirstRunSetup(code, dataDir string) {
+	if strings.TrimSpace(dataDir) == "" {
+		// No data dir means no access-controlled channel exists; saying "read the file"
+		// would send the operator looking for one that was never written.
+		slog.Warn("first-run setup required but no data directory is configured; set one so the one-time code can be read from a restricted file")
+		return
+	}
+	slog.Info("first-run setup required: read the one-time code from the restricted file",
+		"file", filepath.Join(dataDir, licenseserver.SetupCodeFilename))
+	_ = code // deliberately not logged
+}
+
 func runServe(configPath string, args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	if err := fs.Parse(args); err != nil {
@@ -132,7 +147,9 @@ func serveContext(ctx context.Context, configPath string) error {
 		return fmt.Errorf("prepare setup state: %w", err)
 	}
 	if needed {
-		slog.Info("first-run setup required", "code", code, "data_dir", cfg.DataDir)
+		// The code is the setup credential; it lives in the restricted file only. The log
+		// names where to read it, never what it is.
+		logFirstRunSetup(code, cfg.DataDir)
 	}
 
 	relKeys, err := release.ResolveKeyRing(cfg.ReleasePublicKeys)

@@ -74,6 +74,9 @@ $envs = @(
   "CENDORYX_TLS_CERT=$fullchain",
   "CENDORYX_TLS_KEY=$leafKey",
   "CENDORYX_DEVICE_CLIENT_CA=$deviceCA",
+  # Pin the intent: with a client CA configured the loader now defaults to mTLS, and this
+  # harness enrolls over certificates, so make the requirement explicit rather than implied.
+  "CENDORYX_AGENT_REQUIRE_MTLS=1",
   "CENDORYX_DEVICE_CA_CERT=$deviceCA",
   "CENDORYX_DEVICE_CA_KEY=$deviceCAKey",
   "CENDORYX_ATTESTATION_STATUS_URL=https://android.googleapis.com/attestation/status",

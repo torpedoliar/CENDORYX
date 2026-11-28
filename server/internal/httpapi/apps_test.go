@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/apkinfo/apkinfotest"
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
@@ -125,7 +126,7 @@ func TestUploadApkStoresBytesAndMetadata(t *testing.T) {
 	dir := t.TempDir()
 	fs := &fakeAppStore{}
 	h, cookie := appsServer(t, "admin", fs, dir)
-	apk := []byte("fake-apk-bytes")
+	apk, _ := apkinfotest.Signed("com.example.app", 42, "1.2.3")
 	rr := uploadApk(t, h, cookie, map[string]string{
 		"package": "com.example.app", "version_name": "1.2.3", "version_code": "42",
 	}, apk)
@@ -157,17 +158,18 @@ func TestUploadApkStoresBytesAndMetadata(t *testing.T) {
 func TestUploadApkValidationAndRoleGate(t *testing.T) {
 	dir := t.TempDir()
 	fs := &fakeAppStore{}
+	good, _ := apkinfotest.Signed("com.example.app", 1, "1")
 	for _, tc := range []struct {
 		role   string
 		fields map[string]string
 		apk    []byte
 		want   int
 	}{
-		{"viewer", map[string]string{"package": "com.example.app", "version_code": "1"}, []byte("x"), http.StatusForbidden},
-		{"helpdesk", map[string]string{"package": "com.example.app", "version_code": "1"}, []byte("x"), http.StatusCreated},
-		{"owner", map[string]string{"package": "not a package", "version_code": "1"}, []byte("x"), http.StatusBadRequest},
-		{"owner", map[string]string{"package": "com.example.app"}, []byte("x"), http.StatusBadRequest},
-		{"owner", map[string]string{"package": "com.example.app", "version_code": "0"}, []byte("x"), http.StatusBadRequest},
+		{"viewer", map[string]string{"package": "com.example.app", "version_code": "1"}, good, http.StatusForbidden},
+		{"helpdesk", map[string]string{"package": "com.example.app", "version_code": "1"}, good, http.StatusCreated},
+		{"owner", map[string]string{"package": "not a package", "version_code": "1"}, good, http.StatusBadRequest},
+		{"owner", map[string]string{"package": "com.example.app"}, good, http.StatusBadRequest},
+		{"owner", map[string]string{"package": "com.example.app", "version_code": "0"}, good, http.StatusBadRequest},
 		{"owner", map[string]string{"package": "com.example.app", "version_code": "1"}, nil, http.StatusBadRequest},
 	} {
 		t.Run(tc.role, func(t *testing.T) {
@@ -181,7 +183,7 @@ func TestUploadApkValidationAndRoleGate(t *testing.T) {
 	// happened before the insert, so the cleanup must delete the final file too.
 	dupDir := t.TempDir()
 	h, cookie := appsServer(t, "owner", &fakeAppStore{createErr: store.ErrReleaseExists}, dupDir)
-	rr := uploadApk(t, h, cookie, map[string]string{"package": "com.example.app", "version_code": "1"}, []byte("x"))
+	rr := uploadApk(t, h, cookie, map[string]string{"package": "com.example.app", "version_code": "1"}, good)
 	if rr.Code != http.StatusConflict {
 		t.Fatalf("duplicate status=%d body=%s", rr.Code, rr.Body.String())
 	}
@@ -191,7 +193,7 @@ func TestUploadApkValidationAndRoleGate(t *testing.T) {
 	}
 	// An unknown form field is refused rather than silently ignored.
 	h2, cookie2 := appsServer(t, "owner", &fakeAppStore{}, t.TempDir())
-	rr = uploadApk(t, h2, cookie2, map[string]string{"package": "com.example.app", "version_code": "1", "note": "x"}, []byte("x"))
+	rr = uploadApk(t, h2, cookie2, map[string]string{"package": "com.example.app", "version_code": "1", "note": "x"}, good)
 	if rr.Code != http.StatusBadRequest {
 		t.Fatalf("unknown field status=%d body=%s", rr.Code, rr.Body.String())
 	}
@@ -314,5 +316,48 @@ func TestDispatchInstallAppResolvesRelease(t *testing.T) {
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusNotFound {
 		t.Fatalf("unknown release dispatch status=%d", rr.Code)
+	}
+}
+
+// The catalog's identity must come from the uploaded bytes. Before this test the handler
+// recorded whatever package/version the form claimed, so a device-manage operator could
+// publish a small file under the reserved agent package and wedge the self-update lane.
+func TestCatalogUploadValidatesAPKIdentity(t *testing.T) {
+	dir := t.TempDir()
+	fs := &fakeAppStore{}
+	h, cookie := appsServer(t, "owner", fs, dir)
+
+	apk, _ := apkinfotest.Signed("com.example.claimed", 7, "1.7.0")
+	cases := []struct {
+		name   string
+		fields map[string]string
+		want   int
+	}{
+		{"matching metadata", map[string]string{"package": "com.example.claimed", "version_code": "7", "version_name": "1.7.0"}, http.StatusCreated},
+		{"package mismatch", map[string]string{"package": "com.example.other", "version_code": "7"}, http.StatusBadRequest},
+		{"version mismatch", map[string]string{"package": "com.example.claimed", "version_code": "8"}, http.StatusBadRequest},
+		{"reserved agent package", map[string]string{"package": "id.cendoryx.agent", "version_code": "7"}, http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rr := uploadApk(t, h, cookie, tc.fields, apk)
+			if rr.Code != tc.want {
+				t.Fatalf("status = %d, want %d (body %s)", rr.Code, tc.want, rr.Body.String())
+			}
+		})
+	}
+
+	// Bytes that are not an APK are refused even when the metadata parses.
+	if rr := uploadApk(t, h, cookie, map[string]string{"package": "com.example.claimed", "version_code": "7"}, []byte("not-an-apk")); rr.Code != http.StatusBadRequest {
+		t.Fatalf("unreadable upload status = %d, want 400", rr.Code)
+	}
+
+	// A mismatch must not have written a row or left bytes behind.
+	if len(fs.created.StoredName) == 0 {
+		t.Fatal("the positive case did not reach the store")
+	}
+	entries, _ := os.ReadDir(filepath.Join(dir, "00000000-0000-0000-0000-000000000011"))
+	if len(entries) != 1 {
+		t.Fatalf("catalog dir holds %d files, want only the accepted one", len(entries))
 	}
 }

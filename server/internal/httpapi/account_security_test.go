@@ -84,7 +84,7 @@ func TestTwoFactorSelfServiceFlow(t *testing.T) {
 
 	// confirm verifies the code against the minted secret and stores it.
 	code, _ := auth.TOTPCode(bres.Secret, uint64(now.Unix()/30))
-	confirm := authedPost(t, h, cookie, "/v1/auth/2fa/confirm", `{"secret":"`+bres.Secret+`","code":"`+code+`"}`)
+	confirm := authedPost(t, h, cookie, "/v1/auth/2fa/confirm", `{"password":"correct horse battery staple","secret":"`+bres.Secret+`","code":"`+code+`"}`)
 	if confirm.Code != http.StatusOK || fa.enableTOTPCalls != 1 {
 		t.Fatalf("confirm = %d %s (enable calls %d)", confirm.Code, confirm.Body.String(), fa.enableTOTPCalls)
 	}
@@ -131,4 +131,34 @@ func authedPost(t *testing.T, h http.Handler, cookie *http.Cookie, path, body st
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	return rr
+}
+
+// Two confirms can race (two tabs, or two sessions holding the same password). The store's
+// conditional write is what prevents the loser from overwriting the winner's secret; the
+// handler must surface that as a conflict, not as a silent second enrollment.
+func TestConfirmTwoFactorLosesTheRaceWithoutOverwriting(t *testing.T) {
+	now := time.Unix(1_790_000_000, 0)
+	fa := newFakeAuth(t, "correct horse battery staple", "", "owner")
+	fa.session = store.Session{AdminID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011",
+		Email: "owner@example.com", DisplayName: "Owner", Role: "owner", ExpiresAt: now.Add(time.Hour)}
+	h := New(Options{Auth: fa, Devices: &fakeReader{}, TenantID: "unused", Now: func() time.Time { return now }})
+	cookie := sessionCookie(t, h, fa)
+
+	begin := authedPost(t, h, cookie, "/v1/auth/2fa/begin", `{"password":"correct horse battery staple"}`)
+	var bres beginTwoFactorResponse
+	if err := json.Unmarshal(begin.Body.Bytes(), &bres); err != nil || bres.Secret == "" {
+		t.Fatalf("begin body = %s", begin.Body.String())
+	}
+	code, _ := auth.TOTPCode(bres.Secret, uint64(now.Unix()/30))
+
+	// A competing confirm wins first.
+	fa.admin.TOTPSecret = "winner-secret"
+	rr := authedPost(t, h, cookie, "/v1/auth/2fa/confirm",
+		`{"password":"correct horse battery staple","secret":"`+bres.Secret+`","code":"`+code+`"}`)
+	if rr.Code != http.StatusConflict {
+		t.Fatalf("losing confirm = %d, want 409 (body %s)", rr.Code, rr.Body.String())
+	}
+	if fa.admin.TOTPSecret != "winner-secret" {
+		t.Fatalf("the loser overwrote the enrolled secret: %q", fa.admin.TOTPSecret)
+	}
 }

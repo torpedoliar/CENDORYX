@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -166,7 +167,24 @@ func handleViewerRemoteWS(w http.ResponseWriter, r *http.Request, opts Options, 
 		invalid(w, err.Error())
 		return
 	}
-	if err := opts.RemoteHub.AttachViewer(s.TenantID, dn, sn, c); err != nil {
+	// Revalidate the viewer's principal inside the relay: a hijacked WebSocket never runs
+	// middleware again, so a revoked session or a dropped role must be able to end the
+	// stream. The lookup uses the same cookie token the upgrade presented.
+	cookie, _ := r.Cookie(SessionCookie)
+	authorize := func(ctx context.Context) error {
+		if cookie == nil || cookie.Value == "" {
+			return store.ErrSessionInvalid
+		}
+		cur, err := opts.Auth.LookupSession(ctx, auth.HashToken(cookie.Value))
+		if err != nil {
+			return err
+		}
+		if cur.AdminID != s.AdminID || cur.TenantID != s.TenantID || !auth.Role(cur.Role).Can(auth.CapRemoteControl) {
+			return store.ErrSessionInvalid
+		}
+		return nil
+	}
+	if err := opts.RemoteHub.AttachViewer(s.TenantID, dn, sn, c, authorize); err != nil {
 		_ = c.Close(remote.ClosePolicy, err.Error())
 	}
 }

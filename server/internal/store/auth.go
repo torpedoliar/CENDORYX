@@ -8,8 +8,10 @@ import (
 )
 
 var (
-	ErrAdminNotFound  = errors.New("admin not found")
-	ErrSessionInvalid = errors.New("session not found, expired or revoked")
+	ErrAdminNotFound = errors.New("admin not found")
+	// ErrTOTPAlreadyEnabled lets a conditional enrollment lose a race without overwriting.
+	ErrTOTPAlreadyEnabled = errors.New("two-factor is already enabled")
+	ErrSessionInvalid     = errors.New("session not found, expired or revoked")
 )
 
 // Admin is the credential record used only during sign-in.
