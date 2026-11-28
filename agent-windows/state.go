@@ -51,6 +51,18 @@ func loadState(path string) (agentState, error) {
 	if s.DeviceID == "" || (s.Bearer == "" && s.CertPEM == "") {
 		return agentState{}, errNotEnrolled
 	}
+	// Revalidate what the file says before trusting it: the file can be planted or raced by
+	// a local user, and a stored server is what every later request follows. The same rules
+	// that gate enrollment gate the read path, so a cleartext or unpinned target is refused
+	// instead of used.
+	server, err := validateServer(s.Server, s.Pins, s.SystemTrust, s.AllowHTTP)
+	if err != nil {
+		return agentState{}, fmt.Errorf("stored state is not trustworthy: %w", err)
+	}
+	if _, err := parsePins(s.Pins); err != nil {
+		return agentState{}, fmt.Errorf("stored state is not trustworthy: %w", err)
+	}
+	s.Server = server
 	return s, nil
 }
 

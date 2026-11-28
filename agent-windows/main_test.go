@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -280,5 +281,82 @@ func TestDeviceKeyIsStableAndPrefixed(t *testing.T) {
 	a, b := deviceKey(), deviceKey()
 	if a != b || !strings.HasPrefix(a, "win:") || len(a) != 4+64 {
 		t.Fatalf("device key = %q / %q", a, b)
+	}
+}
+
+// The state file holds the bearer and the client key, and its read path decides whether the
+// agent trusts a stored server. A file an operator did not write (a local user who can plant
+// or race it) must not be able to point the agent at a cleartext or unpinned endpoint, and a
+// stored value that no longer passes the transport rules must be refused, not used (design
+// task 14).
+func TestStoredStateIsRevalidatedBeforeUse(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name string
+		s    agentState
+	}{
+		{"cleartext server", agentState{Server: "http://mdm.example:8080", DeviceKey: "win:a", DeviceID: "d", TenantID: "t", Bearer: "b"}},
+		{"https without pins", agentState{Server: "https://mdm.example:8443", DeviceKey: "win:a", DeviceID: "d", TenantID: "t", Bearer: "b"}},
+		{"empty server", agentState{DeviceKey: "win:a", DeviceID: "d", TenantID: "t", Bearer: "b"}},
+		{"malformed pin", agentState{Server: "https://mdm.example:8443", Pins: []string{"not-base64!"}, DeviceKey: "win:a", DeviceID: "d", TenantID: "t", Bearer: "b"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "-")+".json")
+			raw, err := json.Marshal(tc.s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := loadState(path); err == nil {
+				t.Fatalf("loadState accepted %s", tc.name)
+			}
+		})
+	}
+}
+
+// A well-formed state still loads: the check must not break the normal path.
+func TestStoredStateWithPinsStillLoads(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "good.json")
+	good := agentState{Server: "https://mdm.example:8443", Pins: []string{"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}, DeviceKey: "win:a", DeviceID: "d", TenantID: "t", CertPEM: "-----BEGIN CERTIFICATE-----"}
+	raw, err := json.Marshal(good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := loadState(path)
+	if err != nil || got.DeviceID != "d" {
+		t.Fatalf("loadState = %+v, %v", got, err)
+	}
+}
+
+// The enrollment command is the moment the agent can first be tricked by a planted file: it
+// resets state, so a pre-existing file must not inject its server or pins. This asserts the
+// state written by enroll comes only from the flags.
+func TestEnrollIgnoresAPlantedStateFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.json")
+	planted := agentState{Server: "https://attacker.example:8443", Pins: []string{"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}, DeviceKey: "win:planted", DeviceID: "x", TenantID: "y", Bearer: "stolen"}
+	raw, _ := json.Marshal(planted)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadState(path); err != nil {
+		t.Fatalf("control: the planted file must be loadable for this test to mean anything: %v", err)
+	}
+	fs := &fakeServer{acks: map[string]string{}}
+	srv := httptest.NewTLSServer(fs.handler(t, true))
+	defer srv.Close()
+	s, err := enroll(context.Background(), &fakePlatform{}, agentState{Server: srv.URL, Pins: []string{pinOf(t, srv)}, DeviceKey: "win:abc"}, "tok-1", "HOST-1", "Windows amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Server != srv.URL || s.DeviceKey != "win:abc" {
+		t.Fatalf("enroll kept planted values: %+v", s)
 	}
 }
