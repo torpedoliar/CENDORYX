@@ -124,3 +124,16 @@ jaringan):
 pwsh -File deploy/linux/test/run.ps1 -Variant offline
 # hasil: release/linux-offline-result.txt
 ```
+
+## Mengaktifkan lisensi setelah install
+
+Bila server dipasang dari rilis tanpa embedded license key (`0.2.3`), enforcement lisensi bisa diaktifkan belakangan tanpa install ulang:
+
+1. Tambahkan baris berikut ke `/etc/cendoryx/cendoryx.conf` dengan format `kid:base64` (masukkan seluruh key aktif + rotasi dari License Server `GET /v1/authority-keys`, dipisah koma):
+   ```ini
+   CENDORYX_LICENSE_PUBLIC_KEY=k1:<base64>
+   ```
+2. Restart layanan: `sudo systemctl restart cendoryx`.
+3. Periksa `journalctl -u cendoryx -n 30` memuat `"license verification enabled"` dan form aktivasi muncul di **Pengaturan → Lisensi** pada dashboard.
+
+Rilis berikutnya menanam key tersebut langsung saat build (`CENDORYX_EMBEDDED_LICENSE_KEYS`).

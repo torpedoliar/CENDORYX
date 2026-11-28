@@ -159,3 +159,23 @@ Pada mode Docker ([compose.prod.yml](../../deploy/compose.prod.yml)), pembaruan 
 
 - **Rollout Agent APK Dimulai dari `0%`:** Jika paket update server menyertakan file APK agent Android baru, `cendoryx-updater` otomatis memvalidasi dan men-stage APK tersebut ke katalog tenant pada kanal `pilot`, lalu mengatur **persentase rollout agent** (`agent_update_rollout_percent`) ke **`0%`**. Perangkat di lapangan **tidak** langsung ter-update sampai admin menaikkan persentase rollout secara bertahap (mis. `10% → 50% → 100%`) di **Pengaturan instalasi → Pembaruan → Distribusi bertahap agent APK**.
 - **Audit Log, Email/Telegram & Heartbeat:** Setiap kejadian update (`succeeded`, `rolled_back`, `failed`, maupun pemberitahuan rilis baru yang tersedia) dicatat ke **Audit Log** (`instance.update.*`), dikirim ke kanal **Email / Telegram** apabila sudah dikonfigurasi di tab **Email & Telegram**, serta dilaporkan ke License Server melalui **heartbeat** (khusus instalasi online) agar tim support/vendor dapat memantau status versi seluruh instalasi.
+
+---
+
+## Mengaktifkan Lisensi Setelah Install
+
+Jika server dipasang dari rilis yang belum menanam public key authority secara *build-time* (seperti `0.2.3`), enforcement lisensi berawal nonaktif dan dapat diaktifkan kapan saja tanpa install ulang:
+
+1. Ambil daftar public key authority dari License Server (`GET /v1/authority-keys` atau halaman **Authority Keys**), lalu gabungkan semua key dengan format `<key_id>:<base64>` dipisahkan koma:
+   ```text
+   CENDORYX_LICENSE_PUBLIC_KEY=k1:<base64_pub_1>,k2:<base64_pub_2>
+   ```
+2. Tambahkan baris tersebut ke file bootstrap `cendoryx.conf`:
+   - **Windows Server (MSI):** `C:\ProgramData\Cendoryx\cendoryx.conf`
+   - **Linux (`systemd`):** `/etc/cendoryx/cendoryx.conf`
+   - **Docker Compose:** `deploy/.env`
+3. Restart service (`Restart-Service Cendoryx` di Windows, `sudo systemctl restart cendoryx` di Linux, atau `docker compose up -d api`).
+4. Pastikan log startup memuat `"license verification enabled"` (`keys >= 1`), lalu buka **Pengaturan → Lisensi** di dashboard untuk mengaktifkan lisensi (online atau offline request/import).
+
+> [!NOTE]
+> Rilis berikutnya menanam authority public key langsung ke binary pada saat build (`CENDORYX_EMBEDDED_LICENSE_KEYS`), sehingga langkah edit `cendoryx.conf` tidak lagi diperlukan untuk instalasi baru.

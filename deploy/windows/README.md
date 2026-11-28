@@ -110,3 +110,13 @@ setup wizard. No file has to be edited afterwards.
   that worked can become reserved later; the server log then says `bind: An attempt was
   made to access a socket in a way forbidden by its access permissions`. Run the MSI again
   and pick other ports (the data is kept), then point the proxy at them.
+
+## Mengaktifkan lisensi setelah install
+
+If the server was installed from a build without embedded license authority keys (such as `0.2.3`), licensing can be enabled later without reinstalling:
+
+1. Append `CENDORYX_LICENSE_PUBLIC_KEY=k1:<base64>` (format `kid:base64`, comma-separated for multiple keys from License Server `GET /v1/authority-keys`) to `%ProgramData%\Cendoryx\cendoryx.conf` (default `C:\ProgramData\Cendoryx\cendoryx.conf`).
+2. Restart the service from an elevated prompt: `Restart-Service Cendoryx`.
+3. Verify `%ProgramData%\Cendoryx\logs\cendoryx.log` logs `"license verification enabled"` and the Dashboard **Settings → License** card displays the activation form.
+
+Subsequent releases embed the authority keys at build time (`CENDORYX_EMBEDDED_LICENSE_KEYS`).
