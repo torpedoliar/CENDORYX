@@ -531,12 +531,11 @@ try {
         Remove-Item $updBundleZip, $brkBundleZip -Force -ErrorAction SilentlyContinue
     }
 
-    # 8. License-free 0.2.3 behavior + post-install CENDORYX_LICENSE_PUBLIC_KEY toggle
-    Write-Output '--- 8. License-free mode & post-install CENDORYX_LICENSE_PUBLIC_KEY toggle ---'
+    # 8. Embedded license verification (k1) & post-install CENDORYX_LICENSE_PUBLIC_KEY override
+    Write-Output '--- 8. Embedded license verification (k1) & CENDORYX_LICENSE_PUBLIC_KEY override ---'
     $svcLogPath = Join-Path $programData 'logs\cendoryx.log'
     $svcLogBefore = if (Test-Path $svcLogPath) { Get-Content -Raw $svcLogPath } else { '' }
-    Check 'server log has no license verification enabled when keyless' ($svcLogBefore -match 'license verification enabled') $false
-    Check 'GET /v1/license is 404 when keyless' (HttpStatus "$base/v1/license") 404
+    CheckTrue 'server log contains license verification enabled on startup' ($svcLogBefore -match 'license verification enabled')
 
     $devLicDir = Join-Path $env:TEMP ('cdx-lic-test-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $devLicDir | Out-Null
@@ -545,12 +544,6 @@ try {
     $licVerifyScript = Join-Path $devLicDir 'verify-lic.cjs'
     try {
         $adminExe = Join-Path $installDir 'cendoryx-admin.exe'
-        $licOutPrefix = Join-Path $devLicDir 'devlic'
-        $kgOut = & $adminExe license keygen -id devtest1 -out $licOutPrefix 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "license keygen failed: $kgOut" }
-        $pubB64 = ([IO.File]::ReadAllText("$licOutPrefix.pub")).Trim()
-        $licLine = "CENDORYX_LICENSE_PUBLIC_KEY=devtest1:$pubB64"
-
         $pgPw = (Get-Content -Raw (Join-Path $programData 'pgsuper.pw')).Trim()
         $env:CENDORYX_DATABASE_URL = "postgres://postgres:${pgPw}@127.0.0.1:$(PgPortNow)/cendoryx?sslmode=disable"
         try {
@@ -560,24 +553,6 @@ try {
         $totpSecret = ''
         if ($totpOut -match 'new secret:\s*([A-Z2-7]+)') { $totpSecret = $Matches[1] }
         CheckTrue 'reset-totp produced secret for license UI check' ($totpSecret.Length -ge 16)
-
-        $logOffset = (Get-Item $svcLogPath).Length
-        [IO.File]::WriteAllText($confPath, ($origConfRaw.TrimEnd("`r", "`n") + "`r`n$licLine`r`n"), (New-Object Text.UTF8Encoding $false))
-        Restart-Service 'Cendoryx' -Force
-        $readyAfterLic = $false
-        for ($i = 0; $i -lt 30; $i++) {
-            if ((HttpStatus "$base/readyz") -eq 200) { $readyAfterLic = $true; break }
-            Start-Sleep -Seconds 1
-        }
-        Check 'GET /readyz after adding CENDORYX_LICENSE_PUBLIC_KEY' $readyAfterLic $true
-
-        $fsLog = [IO.File]::Open($svcLogPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
-        try {
-            $fsLog.Seek($logOffset, [IO.SeekOrigin]::Begin) | Out-Null
-            $srLog = New-Object System.IO.StreamReader($fsLog)
-            $newLogText = $srLog.ReadToEnd()
-        } finally { $fsLog.Close() }
-        CheckTrue 'server logs license verification enabled after adding key' ($newLogText -match 'license verification enabled')
 
         @'
 const crypto = require('node:crypto');
@@ -628,11 +603,34 @@ function totp(sec) {
         Check 'license activation UI check exit' $licUiRc 0
         if ($licUiRc -eq 0) {
             $licUi = $licUiRaw | ConvertFrom-Json
-            Check 'GET /v1/license status with key' $licUi.status 200
+            Check 'GET /v1/license status' $licUi.status 200
             Check 'GET /v1/license configured' $licUi.configured $true
             Check 'GET /v1/license managed' $licUi.managed $true
             Check 'Dashboard Settings License card shows activation form' $licUi.hasForm $true
         }
+
+        $licOutPrefix = Join-Path $devLicDir 'devlic'
+        $kgOut = & $adminExe license keygen -id devtest1 -out $licOutPrefix 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "license keygen failed: $kgOut" }
+        $pubB64 = ([IO.File]::ReadAllText("$licOutPrefix.pub")).Trim()
+        $licLine = "CENDORYX_LICENSE_PUBLIC_KEY=devtest1:$pubB64"
+        $logOffset = (Get-Item $svcLogPath).Length
+        [IO.File]::WriteAllText($confPath, ($origConfRaw.TrimEnd("`r", "`n") + "`r`n$licLine`r`n"), (New-Object Text.UTF8Encoding $false))
+        Restart-Service 'Cendoryx' -Force
+        $readyAfterLic = $false
+        for ($i = 0; $i -lt 30; $i++) {
+            if ((HttpStatus "$base/readyz") -eq 200) { $readyAfterLic = $true; break }
+            Start-Sleep -Seconds 1
+        }
+        Check 'GET /readyz after CENDORYX_LICENSE_PUBLIC_KEY override' $readyAfterLic $true
+
+        $fsLog = [IO.File]::Open($svcLogPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        try {
+            $fsLog.Seek($logOffset, [IO.SeekOrigin]::Begin) | Out-Null
+            $srLog = New-Object System.IO.StreamReader($fsLog)
+            $newLogText = $srLog.ReadToEnd()
+        } finally { $fsLog.Close() }
+        CheckTrue 'server logs license verification enabled with override key' ($newLogText -match 'license verification enabled')
     } finally {
         [IO.File]::WriteAllText($confPath, $origConfRaw, (New-Object Text.UTF8Encoding $false))
         Restart-Service 'Cendoryx' -Force -ErrorAction SilentlyContinue
@@ -643,8 +641,7 @@ function totp(sec) {
         if ((HttpStatus "$base/readyz") -eq 200) { $readyRestored = $true; break }
         Start-Sleep -Seconds 1
     }
-    Check 'GET /readyz after removing test CENDORYX_LICENSE_PUBLIC_KEY' $readyRestored $true
-    Check 'GET /v1/license is 404 again after cleanup' (HttpStatus "$base/v1/license") 404
+    Check 'GET /readyz after restoring cendoryx.conf' $readyRestored $true
 
     $lines.Add("=== SUMMARY: failures=$($script:failures) ===")
     Write-Output "=== SUMMARY: failures=$($script:failures) ==="

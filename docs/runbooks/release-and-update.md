@@ -164,7 +164,7 @@ Pada mode Docker ([compose.prod.yml](../../deploy/compose.prod.yml)), pembaruan 
 
 ## Mengaktifkan Lisensi Setelah Install
 
-Jika server dipasang dari rilis yang belum menanam public key authority secara *build-time* (seperti `0.2.3`), enforcement lisensi berawal nonaktif dan dapat diaktifkan kapan saja tanpa install ulang:
+Rilis `0.2.3` dan seterusnya menanam public key authority (`k1`) secara *build-time* lewat `CENDORYX_EMBEDDED_LICENSE_KEYS`. Untuk instalasi lama tanpa embedded key, atau saat menambah/merotasi key authority tanpa install ulang:
 
 1. Ambil daftar public key authority dari License Server (`GET /v1/authority-keys` atau halaman **Authority Keys**), lalu gabungkan semua key dengan format `<key_id>:<base64>` dipisahkan koma:
    ```text

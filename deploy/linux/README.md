@@ -127,7 +127,7 @@ pwsh -File deploy/linux/test/run.ps1 -Variant offline
 
 ## Mengaktifkan lisensi setelah install
 
-Bila server dipasang dari rilis tanpa embedded license key (`0.2.3`), enforcement lisensi bisa diaktifkan belakangan tanpa install ulang:
+Rilis `0.2.3` menanam authority public key secara *build-time* (`CENDORYX_EMBEDDED_LICENSE_KEYS`). Untuk rilis lama tanpa embedded key, atau untuk menambah/merotasi key tanpa install ulang:
 
 1. Tambahkan baris berikut ke `/etc/cendoryx/cendoryx.conf` dengan format `kid:base64` (masukkan seluruh key aktif + rotasi dari License Server `GET /v1/authority-keys`, dipisah koma):
    ```ini

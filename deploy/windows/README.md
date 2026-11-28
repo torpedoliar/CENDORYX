@@ -113,7 +113,7 @@ setup wizard. No file has to be edited afterwards.
 
 ## Mengaktifkan lisensi setelah install
 
-If the server was installed from a build without embedded license authority keys (such as `0.2.3`), licensing can be enabled later without reinstalling:
+Release `0.2.3` embeds the authority public key at build time (`CENDORYX_EMBEDDED_LICENSE_KEYS`). For builds without an embedded key, or to add/rotate authority keys without reinstalling:
 
 1. Append `CENDORYX_LICENSE_PUBLIC_KEY=k1:<base64>` (format `kid:base64`, comma-separated for multiple keys from License Server `GET /v1/authority-keys`) to `%ProgramData%\Cendoryx\cendoryx.conf` (default `C:\ProgramData\Cendoryx\cendoryx.conf`).
 2. Restart the service from an elevated prompt: `Restart-Service Cendoryx`.
