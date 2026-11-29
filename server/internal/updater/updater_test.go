@@ -1909,6 +1909,55 @@ func TestCLIDockerRunnerComposeImages(t *testing.T) {
 	}
 }
 
+// A Compose file with an obsolete `version` attribute still renders, with the warning on
+// stderr. Folding stderr into the JSON made that warning fail the snapshot and cancel the
+// update, so a deterministic docker shim emits both streams.
+func composeImagesShim(t *testing.T, stdout, stderr string, exit int) {
+	t.Helper()
+	shim := t.TempDir()
+	if runtime.GOOS == "windows" {
+		body := "@echo off\r\n"
+		if stderr != "" {
+			body += "echo " + stderr + " 1>&2\r\n"
+		}
+		body += "echo " + stdout + "\r\n"
+		body += fmt.Sprintf("exit /b %d\r\n", exit)
+		_ = os.WriteFile(filepath.Join(shim, "docker.bat"), []byte(body), 0o755)
+	} else {
+		body := "#!/bin/sh\n"
+		if stderr != "" {
+			body += "echo " + stderr + " >&2\n"
+		}
+		body += "echo '" + stdout + "'\n"
+		body += fmt.Sprintf("exit %d\n", exit)
+		_ = os.WriteFile(filepath.Join(shim, "docker"), []byte(body), 0o755)
+	}
+	t.Setenv("PATH", shim+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+func TestCLIDockerRunnerComposeImagesIgnoresStderrWarnings(t *testing.T) {
+	composeImagesShim(t,
+		`{"services":{"api":{"image":"cendoryx-api:0.1.0"},"web":{"image":"cendoryx-web:0.1.0"},"migrate":{"image":"cendoryx-migrate:0.1.0"},"updater":{"image":"cendoryx-updater:0.1.0"}}}`,
+		"warning: the attribute `version` is obsolete, it will be ignored", 0)
+
+	got, err := (&updater.CLIDockerRunner{}).ComposeImages(context.Background(), "compose.prod.yml", ".env")
+	if err != nil {
+		t.Fatalf("ComposeImages with a stderr warning: %v", err)
+	}
+	if got["CENDORYX_API_IMAGE"] != "cendoryx-api:0.1.0" || got["CENDORYX_WEB_IMAGE"] != "cendoryx-web:0.1.0" {
+		t.Fatalf("ComposeImages = %v", got)
+	}
+}
+
+func TestCLIDockerRunnerComposeImagesReportsStderrOnFailure(t *testing.T) {
+	composeImagesShim(t, "", "no such file: compose.prod.yml", 1)
+
+	_, err := (&updater.CLIDockerRunner{}).ComposeImages(context.Background(), "compose.prod.yml", ".env")
+	if err == nil || !strings.Contains(err.Error(), "no such file: compose.prod.yml") {
+		t.Fatalf("ComposeImages error = %v, want it to carry the Compose stderr", err)
+	}
+}
+
 func TestLoadConfigNonLoopbackOnlyInDocker(t *testing.T) {
 	clearUpdaterEnv := func(t *testing.T) {
 		t.Helper()

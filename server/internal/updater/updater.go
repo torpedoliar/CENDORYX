@@ -2346,17 +2346,22 @@ func (d *CLIDockerRunner) ComposeImages(ctx context.Context, composeFile, envFil
 		args = append(args, "--env-file", envFile)
 	}
 	args = append(args, "config", "--format", "json")
-	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
-	if err != nil {
-		return nil, fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	// Compose writes warnings (an obsolete version attribute, for one) to stderr even when
+	// the render succeeds. Only stdout is the JSON; stderr is kept for the error message.
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "docker", args...)
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("%v: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	var rendered struct {
 		Services map[string]struct {
 			Image string `json:"image"`
 		} `json:"services"`
 	}
-	if jerr := json.Unmarshal(out, &rendered); jerr != nil {
-		return nil, fmt.Errorf("docker compose config: %w", jerr)
+	if jerr := json.Unmarshal(stdout.Bytes(), &rendered); jerr != nil {
+		return nil, fmt.Errorf("docker compose config: %w (stderr: %s)", jerr, strings.TrimSpace(stderr.String()))
 	}
 	byService := make(map[string]string, len(rendered.Services))
 	for svc, v := range rendered.Services {
