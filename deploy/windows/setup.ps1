@@ -659,6 +659,7 @@ function DoRestore {
         }
     }
     EnsurePostgres
+    if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Stop-Service $UpdaterService -Force -ErrorAction SilentlyContinue }
     if (Get-Service $Service -ErrorAction SilentlyContinue) { Stop-Service $Service -Force -ErrorAction SilentlyContinue }
     Copy-Item (Join-Path $stage 'cendoryx.conf') $Conf -Force
     # The devices know the backed-up ports, so those come back; the cluster here may have been

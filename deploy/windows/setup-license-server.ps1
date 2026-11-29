@@ -521,6 +521,7 @@ function DoRestore {
         } finally { Remove-Item Env:CENDORYX_BACKUP_PASSPHRASE -ErrorAction SilentlyContinue }
     }
     EnsurePostgres
+    if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Stop-Service $UpdaterService -Force -ErrorAction SilentlyContinue }
     if (Get-Service $Service -ErrorAction SilentlyContinue) { Stop-Service $Service -Force -ErrorAction SilentlyContinue }
     Copy-Item $plainConf $Conf -Force
     $script:Port = ConfPort $Conf '^CENDORYX_CENTRAL_LISTEN_ADDR=.*:(\d+)\s*$'
@@ -553,6 +554,7 @@ function DoRestore {
     SecureFiles
     EnsureFirewall
     Start-Service $Service
+    if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
     if (-not (WaitReady)) { Fail 'restored License Server did not become ready' }
     RememberSettings
     Log 'restore complete'
