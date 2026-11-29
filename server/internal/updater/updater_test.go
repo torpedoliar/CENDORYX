@@ -29,6 +29,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/apkinfo/apkinfotest"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/release"
+	"github.com/cendoryx/cendoryx/server/internal/testpg"
 	"github.com/cendoryx/cendoryx/server/internal/updater"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -211,19 +212,11 @@ func buildReleaseBundle(t *testing.T, priv ed25519.PrivateKey, product, ver stri
 }
 
 func TestUpdaterUpgradeRollbackAndAuth(t *testing.T) {
-	pgURL := os.Getenv("CENDORYX_CENTRAL_TEST_DATABASE_URL")
-	if pgURL == "" {
-		t.Skip("CENDORYX_CENTRAL_TEST_DATABASE_URL not set")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	// Create an isolated temporary DB for this updater migration/restore test.
-	poolAdmin, err := pgxpool.New(ctx, pgURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer poolAdmin.Close()
+	// Rollback drops and recreates schemas; never point it at another test's database.
+	pgURL, pool := testpg.CentralDB(t, ctx, false)
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -354,7 +347,9 @@ func TestUpdaterUpgradeRollbackAndAuth(t *testing.T) {
 		t.Fatalf("version after migration rollback = %q, want 0.1.0", vBody.Version)
 	}
 	var existsBroken *string
-	_ = poolAdmin.QueryRow(ctx, `SELECT to_regclass('public.broken_temp')::text`).Scan(&existsBroken)
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('public.broken_temp')::text`).Scan(&existsBroken); err != nil {
+		t.Fatalf("check rolled-back table: %v", err)
+	}
 	if existsBroken != nil {
 		t.Fatalf("broken_temp table survived DB rollback: %v", *existsBroken)
 	}

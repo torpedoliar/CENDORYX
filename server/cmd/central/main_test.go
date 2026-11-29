@@ -4,29 +4,19 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/cendoryx/cendoryx/server/internal/licenseserver"
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
+	"github.com/cendoryx/cendoryx/server/internal/testpg"
 )
 
 func TestCentralLicenseServerPostgresWiring(t *testing.T) {
-	url := os.Getenv("CENDORYX_CENTRAL_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("CENDORYX_CENTRAL_TEST_DATABASE_URL not set")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	defer pool.Close()
+	_, pool := testpg.CentralDB(t, ctx, true)
 
 	k, _ := secretbox.NewKey()
 	box, _ := secretbox.New(k)

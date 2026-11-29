@@ -9,31 +9,21 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/release"
+	"github.com/cendoryx/cendoryx/server/internal/testpg"
 )
 
 func TestPGStoreEndToEnd(t *testing.T) {
-	url := os.Getenv("CENDORYX_CENTRAL_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("CENDORYX_CENTRAL_TEST_DATABASE_URL not set")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	defer pool.Close()
+	_, pool := testpg.CentralDB(t, ctx, true)
 
 	st := NewPGStore(pool)
 	box := testBox(t)
