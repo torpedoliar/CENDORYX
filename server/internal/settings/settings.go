@@ -60,12 +60,12 @@ const (
 	KeyBackupRetentionCount = "backup.retention_count"
 	KeyBackupPassphrase     = "backup.passphrase" // secret
 	// Updates & agent rollout (pilot plan Task 16).
-	KeyUpdatesWindowEnabled      = "updates.window_enabled"
-	KeyUpdatesWindowTime         = "updates.window_time"
-	KeyUpdatesChannel            = "updates.channel"
-	KeyUpdatesLastNotifiedVer    = "updates.last_notified_version"
-	KeyAgentUpdateChannel        = "agent.update_channel"
-	KeyAgentUpdateRolloutPct     = "agent.update_rollout_percent"
+	KeyUpdatesWindowEnabled   = "updates.window_enabled"
+	KeyUpdatesWindowTime      = "updates.window_time"
+	KeyUpdatesChannel         = "updates.channel"
+	KeyUpdatesLastNotifiedVer = "updates.last_notified_version"
+	KeyAgentUpdateChannel     = "agent.update_channel"
+	KeyAgentUpdateRolloutPct  = "agent.update_rollout_percent"
 )
 
 // DefaultAgentPort is the device listener port when the agent host names none.
@@ -377,12 +377,12 @@ type Patch struct {
 	BackupDir                                  *string
 	BackupRetentionCount                       *int
 	BackupPassphrase                           *string
-	UpdatesWindowEnabled       *bool
-	UpdatesWindowTime          *string
-	UpdatesChannel             *string
-	UpdatesLastNotifiedVersion *string
-	AgentUpdateChannel         *string
-	AgentUpdateRolloutPercent  *int
+	UpdatesWindowEnabled                       *bool
+	UpdatesWindowTime                          *string
+	UpdatesChannel                             *string
+	UpdatesLastNotifiedVersion                 *string
+	AgentUpdateChannel                         *string
+	AgentUpdateRolloutPercent                  *int
 }
 
 // Public is what the dashboard may see: every value except secrets, which are reduced to

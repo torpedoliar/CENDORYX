@@ -17,19 +17,19 @@ import (
 )
 
 type Config struct {
-	Product       string
-	ListenAddr    string
-	AuthToken     string
-	DataDir       string
-	BinDir        string
-	MigrationsDir string
-	AppRoleSQL    string
-	DatabaseURL   string
-	PgBinDir      string
-	TargetService string
-	ReadyURL      string
-	VersionURL    string
-	APKDir        string
+	Product        string
+	ListenAddr     string
+	AuthToken      string
+	DataDir        string
+	BinDir         string
+	MigrationsDir  string
+	AppRoleSQL     string
+	DatabaseURL    string
+	PgBinDir       string
+	TargetService  string
+	ReadyURL       string
+	VersionURL     string
+	APKDir         string
 	Mode           string // "native" or "docker"
 	ComposeFile    string
 	EnvFile        string

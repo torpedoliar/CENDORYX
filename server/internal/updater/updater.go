@@ -147,8 +147,8 @@ func NewEngine(cfg Config, keys license.KeyRing, svc ServiceController) *Engine 
 	return e
 }
 
-func (e *Engine) SetDockerRunner(d DockerRunner)          { e.docker = d }
-func (e *Engine) SetSkipDBForTest(v bool)                 { e.skipDBForTest = v }
+func (e *Engine) SetDockerRunner(d DockerRunner) { e.docker = d }
+func (e *Engine) SetSkipDBForTest(v bool)        { e.skipDBForTest = v }
 func (e *Engine) SetReconcileTimeoutForTest(d time.Duration) {
 	e.mu.Lock()
 	e.reconcileTimeout = d
