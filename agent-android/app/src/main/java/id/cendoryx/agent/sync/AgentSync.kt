@@ -46,6 +46,7 @@ import id.cendoryx.agent.core.SyncEngine
 import id.cendoryx.agent.core.SyncOutcome
 import id.cendoryx.agent.core.SyncReport
 import id.cendoryx.agent.core.UrlConnectionTransport
+import id.cendoryx.agent.core.WipeIntentState
 import id.cendoryx.agent.core.AgentPhase
 import id.cendoryx.agent.core.Doorbell
 import id.cendoryx.agent.core.DoorbellWake
@@ -118,13 +119,8 @@ object AgentSync {
                 ok
             },
             onLedgerChanged = { store.saveAckLedger(ledger) },
-            // Wipe (ADR 0053): the ack leaves first, so the intent must be durable before it.
-            // A prior intent is cleared once the reset would have run (it erases the agent).
-            onWipeAccepted = { commandId ->
-                val deviceId = session.state.credential?.deviceId ?: return@SyncEngine false
-                val now = System.currentTimeMillis()
-                store.savePendingWipe(AgentStore.PendingWipe(commandId, deviceId, now, now + WIPE_INTENT_TTL_MS))
-            },
+            // Wipe (ADR 0053): PENDING_ACK -> ACK_ATTEMPTED -> ACK_CONFIRMED via commit().
+            wipeIntentStore = store.wipeIntentStore(),
             // The heartbeat names the device's custody mode (ADR 0009): the status screen
             // offers named Check In only on shared_login groups.
             onHeartbeat = { reply ->
@@ -137,20 +133,22 @@ object AgentSync {
 
         var engine = buildEngine(api)
 
-        // Crash window from an earlier pass: the device accepted a wipe and died before the
-        // reset. Run it only for the same enrollment and a short window (a reset hours later
-        // would surprise the site), and clear the intent ONLY when the reset actually ran —
-        // a failed or blocked attempt keeps the marker so the next pass can still try.
+        // Crash window from an earlier pass: ONLY an ACK_CONFIRMED intent may trigger a reset
+        // without first confirming with the server. PENDING_ACK and ACK_ATTEMPTED stay queued
+        // for SyncEngine.sync to confirm via api.ack before any wipe can execute.
         store.pendingWipe()?.let { intent ->
             val state = session.state
             val sameDevice = state.phase == AgentPhase.ENROLLED && state.credential?.deviceId == intent.deviceId
-            val age = System.currentTimeMillis() - intent.acceptedAt
+            val nowMs = System.currentTimeMillis()
+            val age = nowMs - intent.acceptedAt
             when {
-                !sameDevice || age > WIPE_INTENT_TTL_MS ->
+                !sameDevice || age > SyncEngine.WIPE_INTENT_TTL_MS || nowMs > intent.expiresAt ->
                     Log.i("CendoryxWipe", "pending wipe intent discarded: enrollment changed or window closed").also { store.clearPendingWipe() }
-                age > WIPE_INTENT_MAX_DELAY_MS ->
+                age > SyncEngine.WIPE_INTENT_MAX_DELAY_MS ->
                     Log.w("CendoryxWipe", "pending wipe expired before it could run; the device is no longer reset automatically").also { store.clearPendingWipe() }
-                executor.wipeBlockedReason() != null -> Unit // keep the intent; a later pass may be allowed
+                intent.state != WipeIntentState.ACK_CONFIRMED ->
+                    Log.i("CendoryxWipe", "pending wipe awaiting server ack confirmation (state=" + intent.state + ")")
+                executor.wipeBlockedReason() != null -> Unit // keep ACK_CONFIRMED; a later pass may be allowed
                 else -> {
                     Log.w("CendoryxWipe", "resuming an accepted wipe that never ran")
                     if (executor.execute(CommandAction.Wipe) is ExecutionResult.Succeeded) {
@@ -907,11 +905,4 @@ object AgentSync {
     }
 
     private const val UNKNOWN = "unknown"
-
-    // An intent older than this is discarded outright (a new enrollment or a different day).
-    private const val WIPE_INTENT_TTL_MS = 24 * 60 * 60_000L
-    // A reset the device could not run within this window is not attempted silently later:
-    // the server already recorded acceptance, so the site must be told instead of coming
-    // back to a factory-reset handset hours after the fact.
-    private const val WIPE_INTENT_MAX_DELAY_MS = 30 * 60_000L
 }

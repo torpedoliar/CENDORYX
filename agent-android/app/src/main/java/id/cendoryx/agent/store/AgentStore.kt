@@ -15,6 +15,9 @@ import id.cendoryx.agent.core.EnrollmentConfig
 import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
 import id.cendoryx.agent.core.KeyAliases
+import id.cendoryx.agent.core.WipeIntent
+import id.cendoryx.agent.core.WipeIntentState
+import id.cendoryx.agent.core.WipeIntentStore
 
 /** Result of the most recent sync, shown on the status screen and never containing secrets. */
 data class RunInfo(val outcome: String, val detail: String?, val atEpochMs: Long)
@@ -66,6 +69,7 @@ class AgentStore(context: Context) {
                 .remove(KEY_PENDING_WIPE_DEVICE)
                 .remove(KEY_PENDING_WIPE_AT)
                 .remove(KEY_PENDING_WIPE_EXPIRES_AT)
+                .remove(KEY_PENDING_WIPE_STATE)
                 .remove(KEY_CLIENT_CERT)
                 .remove(KEY_CLIENT_CERT_EXPIRES)
                 .remove(KEY_FORCE_RENEW)
@@ -459,32 +463,43 @@ class AgentStore(context: Context) {
     // ---- pending wipe ---------------------------------------------------------------
 
     /**
-     * The accepted-but-not-yet-run wipe. Written BEFORE the acceptance ack leaves: the
-     * reset erases the agent, so a crash between the ack and the reset must leave a marker
-     * a later pass can resume (the server already believes the device was wiped).
+     * The accepted-but-not-yet-run wipe. Transitions PENDING_ACK -> ACK_ATTEMPTED ->
+     * ACK_CONFIRMED via synchronous commits so an unconfirmed intent never wipes the device
+     * on the next pass before the server has recorded the ack.
      */
-    data class PendingWipe(val commandId: String, val deviceId: String, val acceptedAt: Long, val expiresAt: Long)
-
-    fun savePendingWipe(wipe: PendingWipe): Boolean = prefs.edit()
+    fun savePendingWipe(wipe: WipeIntent): Boolean = prefs.edit()
         .putString(KEY_PENDING_WIPE_ID, wipe.commandId)
         .putString(KEY_PENDING_WIPE_DEVICE, wipe.deviceId)
         .putLong(KEY_PENDING_WIPE_AT, wipe.acceptedAt)
         .putLong(KEY_PENDING_WIPE_EXPIRES_AT, wipe.expiresAt)
+        .putString(KEY_PENDING_WIPE_STATE, wipe.state.name)
         .commit()
 
-    fun pendingWipe(): PendingWipe? {
+    fun pendingWipe(): WipeIntent? {
         val id = prefs.getString(KEY_PENDING_WIPE_ID, null)?.takeIf { it.isNotBlank() } ?: return null
         val device = prefs.getString(KEY_PENDING_WIPE_DEVICE, null)?.takeIf { it.isNotBlank() } ?: return null
-        return PendingWipe(id, device, prefs.getLong(KEY_PENDING_WIPE_AT, 0L), prefs.getLong(KEY_PENDING_WIPE_EXPIRES_AT, 0L))
+        val state = WipeIntentState.fromStored(prefs.getString(KEY_PENDING_WIPE_STATE, null))
+        return WipeIntent(
+            commandId = id,
+            deviceId = device,
+            acceptedAt = prefs.getLong(KEY_PENDING_WIPE_AT, 0L),
+            expiresAt = prefs.getLong(KEY_PENDING_WIPE_EXPIRES_AT, 0L),
+            state = state,
+        )
     }
 
-    fun clearPendingWipe() {
-        prefs.edit()
-            .remove(KEY_PENDING_WIPE_ID)
-            .remove(KEY_PENDING_WIPE_DEVICE)
-            .remove(KEY_PENDING_WIPE_AT)
-            .remove(KEY_PENDING_WIPE_EXPIRES_AT)
-            .apply()
+    fun clearPendingWipe(): Boolean = prefs.edit()
+        .remove(KEY_PENDING_WIPE_ID)
+        .remove(KEY_PENDING_WIPE_DEVICE)
+        .remove(KEY_PENDING_WIPE_AT)
+        .remove(KEY_PENDING_WIPE_EXPIRES_AT)
+        .remove(KEY_PENDING_WIPE_STATE)
+        .commit()
+
+    fun wipeIntentStore(): WipeIntentStore = object : WipeIntentStore {
+        override fun load(): WipeIntent? = pendingWipe()
+        override fun save(intent: WipeIntent): Boolean = savePendingWipe(intent)
+        override fun clear(): Boolean = clearPendingWipe()
     }
 
     // ---- ack bookkeeping -------------------------------------------------------------
@@ -623,6 +638,7 @@ class AgentStore(context: Context) {
         const val KEY_PENDING_WIPE_DEVICE = "pending_wipe_device"
         const val KEY_PENDING_WIPE_AT = "pending_wipe_at"
         const val KEY_PENDING_WIPE_EXPIRES_AT = "pending_wipe_expires_at"
+        const val KEY_PENDING_WIPE_STATE = "pending_wipe_state"
         const val KEY_DEVICE_KEY = "device_key"
         const val KEY_LAST_RUN_OUTCOME = "last_run_outcome"
         const val KEY_LAST_RUN_DETAIL = "last_run_detail"
