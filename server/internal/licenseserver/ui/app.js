@@ -126,7 +126,7 @@
       const sel = $(selId);
       const prev = sel.value;
       clearEl(sel);
-      for (const c of state.customers) {
+      for (const c of state.customers.filter((customer) => customer.active)) {
         const opt = document.createElement('option');
         opt.value = c.id;
         opt.textContent = c.name;
@@ -311,16 +311,18 @@
 
   function renderKeys() {
     $('stale-pack-banner').classList.toggle('hidden', !state.recoveryPackStale);
+    const activeKey = (state.keys || []).find((k) => k.active);
+    if ($('topbar-key-chip')) $('topbar-key-chip').textContent = activeKey ? ('Key: ' + activeKey.key_id) : 'Key: —';
     const tbody = $('keys-table').querySelector('tbody');
     clearEl(tbody);
     for (const k of state.keys) {
       const tr = document.createElement('tr');
-      tr.appendChild(cell(k.key_id));
-      tr.appendChild(cell(k.public_key));
+      tr.appendChild(cell(k.key_id, 'mono'));
+      tr.appendChild(cell(k.public_key, 'mono'));
       const tdSt = document.createElement('td');
       tdSt.appendChild(pill(k.active ? 'Aktif' : 'Arsip', k.active ? 'ok' : ''));
       tr.appendChild(tdSt);
-      tr.appendChild(cell(fmtDate(k.created_at)));
+      tr.appendChild(cell(fmtDate(k.created_at), 'mono'));
       tbody.appendChild(tr);
     }
   }
@@ -717,6 +719,19 @@
   }
 
   async function loadAll() {
+    const op = state.operator;
+    try {
+      await fetchConsoleData(op);
+      if (state.operator === op) consoleStatus = 'ready';
+    } catch (e) {
+      if (state.operator === op) consoleStatus = 'error';
+      throw e;
+    } finally {
+      if (state.operator === op) renderOverview();
+    }
+  }
+
+  async function fetchConsoleData(op) {
     const [cust, inst, codes, keys, rels, aud] = await Promise.all([
       api('GET', '/v1/customers'),
       api('GET', '/v1/installations'),
@@ -725,6 +740,7 @@
       api('GET', '/v1/releases'),
       api('GET', '/v1/audit')
     ]);
+    if (state.operator !== op) return;
     state.customers = cust.data.customers || [];
     state.installations = inst.data.installations || [];
     state.codes = codes.data.activation_codes || [];
@@ -740,6 +756,7 @@
         api('GET', '/v1/release-tokens'),
         api('GET', '/v1/self-updates').catch(() => ({ data: null }))
       ]);
+      if (state.operator !== op) return;
       state.operators = ops.data.operators || [];
       state.settings = sets.data;
       state.backups = bks.data.runs || [];
@@ -756,21 +773,39 @@
     renderAudit();
   }
 
+  let clockTimer = null;
+  function updateTopbarClock() {
+    const el = $('topbar-clock');
+    if (!el) return;
+    const now = new Date();
+    el.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  }
+
   async function enterConsole(op) {
     state.operator = op;
     $('setup-view').classList.add('hidden');
     $('login-view').classList.add('hidden');
     $('console-view').classList.remove('hidden');
     $('operator-badge').textContent = `${op.email} (${op.role})`;
+    if ($('operator-initials')) {
+      const src = (op.display_name || op.email || 'OP').trim();
+      const parts = src.split(/[\s@._-]+/).filter(Boolean);
+      $('operator-initials').textContent = (parts.slice(0, 2).map((p) => p[0]).join('') || 'OP').toUpperCase();
+    }
+    updateTopbarClock();
+    if (!clockTimer) clockTimer = setInterval(updateTopbarClock, 1000);
     const isOwner = op.role === 'owner';
     const isViewer = op.role === 'viewer';
     document.querySelectorAll('.owner-only').forEach((el) => el.classList.toggle('hidden', !isOwner));
     document.querySelectorAll('.write-op').forEach((el) => el.classList.toggle('hidden', isViewer));
+    consoleStatus = 'loading';
+    navigate('overview', false);
+    renderOverview();
     try {
       const v = await api('GET', '/v1/version');
       $('version-badge').textContent = 'v' + (v.data.version || 'dev');
     } catch { /* ignore */ }
-    await loadAll();
+    await loadAll().catch(() => {});
   }
 
   function showSetupWizard(statusData) {
@@ -914,19 +949,114 @@
   $('logout-btn').addEventListener('click', async () => {
     await api('POST', '/v1/auth/logout');
     state.operator = null;
+    chooseMethod('');
     $('console-view').classList.add('hidden');
     $('login-view').classList.remove('hidden');
     $('login-password').value = '';
     $('login-totp').value = '';
   });
 
-  $('nav-tabs').addEventListener('click', (ev) => {
-    const btn = ev.target.closest('.tab');
-    if (!btn) return;
-    const name = btn.dataset.tab;
-    document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b === btn));
+  let consoleStatus = 'loading';
+  let method = '';
+  let generation = 0;
+  $('license-forms').append($('tab-codes'), $('tab-offline'));
+
+  function renderOverview() {
+    const ready = consoleStatus === 'ready';
+    const canWrite = ['owner', 'operator'].includes(state.operator?.role);
+    const activeCustomers = state.customers.filter((c) => c.active);
+    const hasCustomer = activeCustomers.length > 0;
+    if ($('kpi-customers')) $('kpi-customers').textContent = ready ? String(activeCustomers.length) : '—';
+    if ($('kpi-installations')) $('kpi-installations').textContent = ready ? String(state.installations.length) : '—';
+    if ($('kpi-codes')) $('kpi-codes').textContent = ready ? String(state.codes.length) : '—';
+    if ($('kpi-releases')) $('kpi-releases').textContent = ready ? String(state.releases.length) : '—';
+    $('overview-status').textContent = consoleStatus === 'error' ? 'Data konsol gagal dimuat.' : !ready ? 'Memuat data konsol…' : !hasCustomer ? 'Belum ada pelanggan aktif. Tambahkan pelanggan sebelum menerbitkan lisensi.' : !state.installations.length ? 'Belum ada instalasi terdaftar. Instalasi online muncul setelah pelanggan memakai kode aktivasi.' : `${state.customers.length} pelanggan · ${state.installations.length} instalasi terdaftar`;
+    $('start-customer').classList.toggle('hidden', !(ready && canWrite && !hasCustomer));
+    $('start-license').classList.toggle('hidden', !(ready && canWrite && hasCustomer));
+    $('retry-console').classList.toggle('hidden', consoleStatus !== 'error');
+    $('license-prerequisite').textContent = !ready ? 'Data pelanggan belum tersedia.' : hasCustomer ? 'Pilih cara pelanggan mengaktifkan lisensi.' : 'Belum ada pelanggan aktif. Tambahkan pelanggan dari menu Pelanggan.';
+    document.querySelectorAll('[data-method]').forEach((btn) => { btn.disabled = !ready || !hasCustomer || !canWrite; });
+    for (const [id, rows, message] of [['customers-table', state.customers, 'Belum ada pelanggan terdaftar.'], ['installations-table', state.installations, 'Belum ada instalasi. Instalasi online muncul setelah kode aktivasi digunakan.']]) {
+      const table = $(id);
+      const wrap = table.closest('.table-wrap') || table;
+      let empty = $(id + '-empty');
+      if (!empty) {
+        empty = document.createElement('p');
+        empty.id = id + '-empty';
+        empty.className = 'empty-state';
+        wrap.before(empty);
+      }
+      empty.textContent = !ready ? $('overview-status').textContent : rows.length ? '' : message;
+      empty.classList.toggle('hidden', !empty.textContent);
+      wrap.classList.toggle('hidden', Boolean(empty.textContent));
+    }
+  }
+
+  function clearIssueResults() {
+    generation++;
+    for (const [box, value] of [['code-result', 'generated-code'], ['offline-result', 'offline-license-json']]) {
+      $(box).classList.add('hidden');
+      $(value).textContent = '';
+    }
+  }
+
+  function chooseMethod(next) {
+    clearIssueResults();
+    clearAlert();
+    method = next;
+    $('license-methods').classList.toggle('hidden', state.operator?.role === 'viewer' || Boolean(next));
+    $('license-back').classList.toggle('hidden', !next);
+    $('code-compose').classList.toggle('hidden', next !== 'code');
+    $('tab-codes').classList.toggle('hidden', next === 'offline');
+    $('tab-codes').classList.toggle('history-only', next !== 'code');
+    $('tab-offline').classList.toggle('hidden', next !== 'offline');
+    $('offline-req-file').value = '';
+    $('offline-req-json').value = '';
+  }
+
+  function navigate(name, focus = true) {
+    const buttons = [...document.querySelectorAll('#nav-tabs [data-tab]')];
+    const button = buttons.find((b) => b.dataset.tab === name && !b.classList.contains('hidden'));
+    if (!button) return;
+    chooseMethod('');
+    for (const other of buttons) {
+      other.classList.toggle('active', other === button);
+      if (other === button) other.setAttribute('aria-current', 'page');
+      else other.removeAttribute('aria-current');
+    }
     document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-' + name));
+    const labelEl = button.querySelector('span');
+    $('section-title').textContent = (labelEl ? labelEl.textContent : button.textContent).trim();
+    const grpLabel = button.closest('.nav-group')?.querySelector('.nav-label');
+    if ($('section-kicker') && grpLabel) $('section-kicker').textContent = grpLabel.textContent.trim();
+    if (focus) $('section-title').focus();
+  }
+
+  $('console-view').addEventListener('click', (ev) => {
+    const button = ev.target.closest('button[data-tab], button[data-go], button[data-method]');
+    if (!button || button.disabled) return;
+    if (button.dataset.method) {
+      chooseMethod(button.dataset.method);
+      $(method + '-customer').focus();
+    } else navigate(button.dataset.tab || button.dataset.go);
   });
+  $('license-back').addEventListener('click', () => {
+    chooseMethod('');
+    document.querySelector('[data-method]').focus();
+  });
+  $('retry-console').addEventListener('click', () => loadAll().catch(() => {}));
+  $('copy-activation-code').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('generated-code').textContent);
+      showAlert('Kode disalin.', false);
+    } catch { showAlert('Clipboard tidak tersedia. Pilih teks kode dan salin manual.', true); }
+  });
+  $('download-offline-license').addEventListener('click', () => {
+    const json = $('offline-license-json').textContent;
+    if (json) triggerDownload('cendoryx-license.json', JSON.parse(json));
+  });
+  $('offline-req-json').addEventListener('input', () => { $('offline-req-file').value = ''; });
+  $('offline-req-file').addEventListener('change', () => { $('offline-req-json').value = ''; });
 
   $('customer-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -948,6 +1078,12 @@
 
   $('code-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    if (method !== 'code' || consoleStatus !== 'ready' || !['owner', 'operator'].includes(state.operator?.role)) return;
+    const submit = ev.currentTarget.querySelector('button[type="submit"]');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    clearIssueResults();
+    const requestGeneration = generation;
     clearAlert();
     try {
       const res = await api('POST', '/v1/activation-codes', {
@@ -959,12 +1095,15 @@
         duration_months: Number($('code-months').value),
         valid_hours: Number($('code-valid-hours').value)
       });
+      if (requestGeneration !== generation) return;
       $('generated-code').textContent = res.data.code;
       $('code-result').classList.remove('hidden');
       showAlert('Kode aktivasi dibuat.', false);
-      await loadAll();
+      await loadAll().catch(() => {});
     } catch (e) {
-      showAlert(e.message, true);
+      if (requestGeneration === generation) showAlert(e.message, true);
+    } finally {
+      submit.disabled = false;
     }
   });
 
@@ -1009,9 +1148,21 @@
 
   $('offline-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    if (method !== 'offline' || consoleStatus !== 'ready' || !['owner', 'operator'].includes(state.operator?.role)) return;
+    const submit = ev.currentTarget.querySelector('button[type="submit"]');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    clearIssueResults();
+    const requestGeneration = generation;
     clearAlert();
     try {
-      const parsedReq = JSON.parse($('offline-req-json').value);
+      const file = $('offline-req-file').files[0];
+      if (file && file.size > 128 * 1024) throw new Error('File permintaan JSON maksimal 128 KiB.');
+      const source = file ? await file.text() : $('offline-req-json').value;
+      let parsedReq;
+      try { parsedReq = JSON.parse(source); } catch { throw new Error('File permintaan bukan JSON yang valid. Unduh ulang dari MDM.'); }
+      if (!parsedReq || typeof parsedReq !== 'object' || Array.isArray(parsedReq)) throw new Error('Isi file permintaan JSON tidak valid.');
+      if (requestGeneration !== generation) return;
       const term = $('offline-term').value;
       const m = Number($('offline-months').value);
       const res = await api('POST', '/v1/offline/sign', {
@@ -1023,12 +1174,15 @@
         maintenance_months: term === 'perpetual' ? m : 0,
         request: parsedReq
       });
+      if (requestGeneration !== generation) return;
       $('offline-license-json').textContent = JSON.stringify(res.data.license, null, 2);
       $('offline-result').classList.remove('hidden');
       showAlert('Lisensi offline ditandatangani.', false);
-      await loadAll();
+      await loadAll().catch(() => {});
     } catch (e) {
-      showAlert(e.message, true);
+      if (requestGeneration === generation) showAlert(e.message, true);
+    } finally {
+      submit.disabled = false;
     }
   });
 
@@ -1118,7 +1272,7 @@
   });
 
   $('releases-product-filter').addEventListener('change', renderReleases);
-  $('refresh-releases').addEventListener('click', loadAll);
+  $('refresh-releases').addEventListener('click', () => loadAll().catch((e) => showAlert(e.message, true)));
 
   $('rotate-key-btn').addEventListener('click', async () => {
     clearAlert();
@@ -1192,7 +1346,7 @@
     }
   });
 
-  $('ls-updates-refresh-btn').addEventListener('click', loadAll);
+  $('ls-updates-refresh-btn').addEventListener('click', () => loadAll().catch((e) => showAlert(e.message, true)));
 
   async function waitForSelfUpdateRestart(targetVer) {
     const deadline = Date.now() + 90000;
@@ -1238,8 +1392,8 @@
     }
   });
 
-  $('refresh-installations').addEventListener('click', loadAll);
-  $('refresh-audit').addEventListener('click', loadAll);
+  $('refresh-installations').addEventListener('click', () => loadAll().catch((e) => showAlert(e.message, true)));
+  $('refresh-audit').addEventListener('click', () => loadAll().catch((e) => showAlert(e.message, true)));
 
   (async () => {
     try {
