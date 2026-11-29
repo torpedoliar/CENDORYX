@@ -419,6 +419,10 @@ type fakeDocker struct {
 	failUpOn    string
 	failWait    bool
 	onComposeUp func(composeUpCall)
+
+	composeImages      map[string]string
+	composeImagesErr   error
+	composeImagesCalls int
 }
 
 func (f *fakeDocker) Pull(_ context.Context, imageRef string) error {
@@ -498,6 +502,16 @@ func (f *fakeDocker) ComposeWait(_ context.Context, _ string, _ string, service 
 		return fmt.Errorf("service %s exited with code 1", service)
 	}
 	return nil
+}
+
+func (f *fakeDocker) ComposeImages(_ context.Context, _, _ string) (map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.composeImagesCalls++
+	if f.composeImagesErr != nil {
+		return nil, f.composeImagesErr
+	}
+	return f.composeImages, nil
 }
 
 func (f *fakeDocker) RunDetached(_ context.Context, args ...string) error {
@@ -1738,6 +1752,160 @@ func TestDockerOfflineBundleAndManualRollback(t *testing.T) {
 	}
 	if availAfter, _ := eng.RollbackAvailable(); availAfter {
 		t.Fatal("expected RollbackAvailable == false after manual docker rollback")
+	}
+}
+
+// This is the default Compose install: .env leaves the three image overrides commented out
+// and Compose supplies the defaults. A manual rollback must still be available afterwards.
+func TestDockerManualRollbackWithDefaultComposeEnv(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kr, err := license.ParseKeyRing("r1:" + base64.StdEncoding.EncodeToString(pub))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	variants := []string{"api", "web", "migrate"}
+	digests := map[string]string{}
+	var artifacts []release.ArtifactSpec
+	for i, v := range variants {
+		sumHex := strings.Repeat(fmt.Sprintf("%x", i+1), 64)
+		dgst := "sha256:" + sumHex
+		ref := fmt.Sprintf("ghcr.io/cendoryx/cendoryx-%s@%s", v, dgst)
+		digests[ref] = dgst
+		artifacts = append(artifacts, release.ArtifactSpec{
+			OS: "linux", Arch: "multi", Variant: v, Kind: "docker",
+			Filename: ref, Digest: dgst, SHA256: sumHex,
+		})
+	}
+	bundle := buildDockerBundle(t, priv, "0.2.0", artifacts, nil)
+
+	tmpDir := t.TempDir()
+	envPath := filepath.Join(tmpDir, ".env")
+	_ = os.WriteFile(envPath, []byte(
+		"CENDORYX_MIGRATOR_DB_PASSWORD=dev\n"+
+			"# Optional pinned image overrides (managed automatically by the updater sidecar).\n"+
+			"# CENDORYX_API_IMAGE=cendoryx-api:local\n"+
+			"# CENDORYX_WEB_IMAGE=cendoryx-web:local\n"+
+			"# CENDORYX_MIGRATE_IMAGE=cendoryx-migrate:local\n",
+	), 0o600)
+
+	var verMu sync.Mutex
+	activeVer := "0.1.0"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/readyz" {
+			_, _ = w.Write([]byte(`{"status":"ready"}`))
+			return
+		}
+		verMu.Lock()
+		v := activeVer
+		verMu.Unlock()
+		_, _ = fmt.Fprintf(w, `{"version":%q}`, v)
+	}))
+	defer srv.Close()
+
+	fd := &fakeDocker{
+		digests: digests,
+		// What `docker compose config` renders for a default installation.
+		composeImages: map[string]string{
+			"CENDORYX_API_IMAGE":     "cendoryx-api:0.1.0",
+			"CENDORYX_WEB_IMAGE":     "cendoryx-web:0.1.0",
+			"CENDORYX_MIGRATE_IMAGE": "cendoryx-migrate:0.1.0",
+			"CENDORYX_UPDATER_IMAGE": "cendoryx-updater:0.1.0",
+		},
+		onComposeUp: func(c composeUpCall) {
+			for _, s := range c.services {
+				if s != "api" {
+					continue
+				}
+				raw, _ := os.ReadFile(envPath)
+				verMu.Lock()
+				if strings.Contains(string(raw), "CENDORYX_API_IMAGE=ghcr.io/") {
+					activeVer = "0.2.0"
+				} else if strings.Contains(string(raw), "CENDORYX_API_IMAGE=cendoryx-api:0.1.0") {
+					activeVer = "0.1.0"
+				}
+				verMu.Unlock()
+			}
+		},
+	}
+
+	cfg := updater.Config{
+		Product:        release.ProductCendoryx,
+		AuthToken:      "docker-default-env-token-123456",
+		DataDir:        tmpDir,
+		ReadyURL:       srv.URL + "/readyz",
+		VersionURL:     srv.URL + "/v1/version",
+		Mode:           "docker",
+		ComposeFile:    filepath.Join(tmpDir, "compose.prod.yml"),
+		EnvFile:        envPath,
+		ImageAllowlist: []string{"ghcr.io/cendoryx/"},
+		HealthTimeout:  2 * time.Second,
+	}
+	eng := updater.NewEngine(cfg, kr, nil)
+	eng.SetDockerRunner(fd)
+	eng.SetSkipDBForTest(true)
+
+	run, err := eng.ApplyBundle(context.Background(), bytes.NewReader(bundle), int64(len(bundle)), "default-env.zip", "manual", "0.1.0", nil)
+	if err != nil || run.Status != "succeeded" {
+		t.Fatalf("ApplyBundle = %+v, err=%v", run, err)
+	}
+	if fd.composeImagesCalls != 1 {
+		t.Fatalf("compose images resolved %d times, want 1", fd.composeImagesCalls)
+	}
+	prev, _ := os.ReadFile(filepath.Join(tmpDir, "prev-images.env"))
+	if !strings.Contains(string(prev), "CENDORYX_API_IMAGE=cendoryx-api:0.1.0") ||
+		!strings.Contains(string(prev), "CENDORYX_WEB_IMAGE=cendoryx-web:0.1.0") {
+		t.Fatalf("prev-images.env does not hold the Compose defaults:\n%s", string(prev))
+	}
+
+	avail, toVer := eng.RollbackAvailable()
+	if !avail || toVer != "0.1.0" {
+		t.Fatalf("RollbackAvailable = (%v, %q), want (true, 0.1.0)", avail, toVer)
+	}
+
+	rbRun, err := eng.Rollback(context.Background(), "rollback")
+	if err != nil || rbRun.Status != "succeeded" {
+		t.Fatalf("docker Rollback = %+v, err=%v", rbRun, err)
+	}
+	gotEnv, _ := os.ReadFile(envPath)
+	if !strings.Contains(string(gotEnv), "CENDORYX_API_IMAGE=cendoryx-api:0.1.0") ||
+		!strings.Contains(string(gotEnv), "CENDORYX_WEB_IMAGE=cendoryx-web:0.1.0") {
+		t.Fatalf("env after manual rollback =\n%s", string(gotEnv))
+	}
+}
+
+// The real runner must ask Compose which image each service actually resolves to; a wrong
+// invocation (or an unsupported --images --format) would leave default installs unable to roll back.
+func TestCLIDockerRunnerComposeImages(t *testing.T) {
+	tmpDir := t.TempDir()
+	composePath := filepath.Join(tmpDir, "compose.prod.yml")
+	envPath := filepath.Join(tmpDir, ".env")
+	_ = os.WriteFile(composePath, []byte(
+		"services:\n"+
+			"  api:\n    image: ${CENDORYX_API_IMAGE:-cendoryx-api:local}\n"+
+			"  web:\n    image: ${CENDORYX_WEB_IMAGE:-cendoryx-web:local}\n"+
+			"  migrate:\n    image: ${CENDORYX_MIGRATE_IMAGE:-cendoryx-migrate:local}\n"+
+			"  updater:\n    image: ${CENDORYX_UPDATER_IMAGE:-cendoryx-updater:local}\n",
+	), 0o600)
+	_ = os.WriteFile(envPath, []byte("CENDORYX_WEB_IMAGE=cendoryx-web:0.1.0\n"), 0o600)
+
+	got, err := (&updater.CLIDockerRunner{}).ComposeImages(context.Background(), composePath, envPath)
+	if err != nil {
+		t.Fatalf("ComposeImages: %v", err)
+	}
+	want := map[string]string{
+		"CENDORYX_API_IMAGE":     "cendoryx-api:local",
+		"CENDORYX_WEB_IMAGE":     "cendoryx-web:0.1.0",
+		"CENDORYX_MIGRATE_IMAGE": "cendoryx-migrate:local",
+		"CENDORYX_UPDATER_IMAGE": "cendoryx-updater:local",
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Fatalf("ComposeImages[%s] = %q, want %q (all: %v)", k, got[k], v, got)
+		}
 	}
 }
 

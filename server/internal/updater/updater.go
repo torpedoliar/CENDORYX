@@ -94,6 +94,9 @@ type DockerRunner interface {
 	Tag(ctx context.Context, src, dst string) error
 	ComposeUp(ctx context.Context, composeFile, envFile string, noDeps bool, services ...string) error
 	ComposeWait(ctx context.Context, composeFile, envFile, service string) error
+	// ComposeImages resolves the effective image reference of each service (keyed by the
+	// CENDORYX_*_IMAGE variable), including Compose defaults that the env file leaves out.
+	ComposeImages(ctx context.Context, composeFile, envFile string) (map[string]string, error)
 	RunDetached(ctx context.Context, args ...string) error
 }
 
@@ -1041,10 +1044,30 @@ func (e *Engine) applyDocker(ctx context.Context, m release.Manifest, stageDir s
 	if err != nil {
 		return finish("failed", fmt.Errorf("read env file: %w", err))
 	}
+	// A default Compose install keeps the image overrides commented out in .env, so the env
+	// file alone cannot name what is running. Resolve the effective refs (Compose defaults
+	// included) or a manual rollback would be unavailable after the first update.
 	prevSnapshot := make(map[string]string, len(dockerImageEnvKey))
+	var composeImgs map[string]string
 	for _, envKey := range dockerImageEnvKey {
-		if val := strings.TrimSpace(curEnv[envKey]); val != "" {
+		val := strings.TrimSpace(curEnv[envKey])
+		if val == "" && composeImgs == nil {
+			resolved, rerr := e.docker.ComposeImages(ctx, e.cfg.ComposeFile, e.cfg.EnvFile)
+			if rerr != nil {
+				return finish("failed", fmt.Errorf("resolve effective docker images: %w", rerr))
+			}
+			composeImgs = resolved
+		}
+		if val == "" && composeImgs != nil {
+			val = strings.TrimSpace(composeImgs[envKey])
+		}
+		if val != "" {
 			prevSnapshot[envKey] = val
+		}
+	}
+	for _, envKey := range []string{"CENDORYX_API_IMAGE", "CENDORYX_WEB_IMAGE"} {
+		if prevSnapshot[envKey] == "" {
+			return finish("failed", fmt.Errorf("cannot record the running image for %s; manual rollback would be unavailable", envKey))
 		}
 	}
 	if err := writeEnvFileAtomic(filepath.Join(e.cfg.DataDir, "prev-images.env"), prevSnapshot); err != nil {
@@ -2309,6 +2332,45 @@ func (d *CLIDockerRunner) ComposeWait(ctx context.Context, composeFile, envFile,
 		}
 	}
 	return nil
+}
+
+// ComposeImages renders the project as JSON, so Compose's own defaults
+// (${CENDORYX_API_IMAGE:-cendoryx-api:...}) are resolved exactly as ComposeUp resolves them.
+// `config --images` is not enough: it prints bare image names without their service.
+func (d *CLIDockerRunner) ComposeImages(ctx context.Context, composeFile, envFile string) (map[string]string, error) {
+	args := []string{"compose"}
+	if composeFile != "" {
+		args = append(args, "-f", composeFile)
+	}
+	if envFile != "" {
+		args = append(args, "--env-file", envFile)
+	}
+	args = append(args, "config", "--format", "json")
+	out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	}
+	var rendered struct {
+		Services map[string]struct {
+			Image string `json:"image"`
+		} `json:"services"`
+	}
+	if jerr := json.Unmarshal(out, &rendered); jerr != nil {
+		return nil, fmt.Errorf("docker compose config: %w", jerr)
+	}
+	byService := make(map[string]string, len(rendered.Services))
+	for svc, v := range rendered.Services {
+		byService[svc] = v.Image
+	}
+	byEnv := make(map[string]string, len(dockerImageEnvKey))
+	for _, envKey := range dockerImageEnvKey {
+		svc := strings.TrimSuffix(strings.TrimPrefix(envKey, "CENDORYX_"), "_IMAGE")
+		svc = strings.ToLower(svc)
+		if ref := strings.TrimSpace(byService[svc]); ref != "" {
+			byEnv[envKey] = ref
+		}
+	}
+	return byEnv, nil
 }
 
 func (d *CLIDockerRunner) RunDetached(ctx context.Context, args ...string) error {

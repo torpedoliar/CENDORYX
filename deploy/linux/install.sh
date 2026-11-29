@@ -58,7 +58,7 @@ while [ $# -gt 0 ]; do
     --unattended) UNATTENDED=1 ;;
     --purge) PURGE=1 ;;
     --proxy-ip) PROXY_IP="${2:-}"; shift ;;
-    --dashboard-https) DASHBOARD_HTTPS="${2:-1}"; shift ;;
+    --dashboard-https) DASHBOARD_HTTPS=1 ;;   # a flag without a value: no shift
     --dashboard-port) DASHBOARD_PORT="${2:-}"; shift ;;
     --listen) DASHBOARD_PORT="${2:-}"; DASHBOARD_PORT="${DASHBOARD_PORT##*:}"; shift ;;   # older spelling: host:port
     --agent-port) AGENT_PORT="${2:-}"; shift ;;

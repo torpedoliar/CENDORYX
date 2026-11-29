@@ -25,6 +25,19 @@ facts() { echo "$(q 'select count(*) from admin_user')/$(q 'select count(*) from
 
 before="$(facts)"
 pin_before="$(pin)"
+# --- --dashboard-https is a flag without a value ------------------------------------------
+# The argument-parsing block is copied out of the real install.sh, so a stray `shift` there
+# shows up here. A value-taking flag would swallow the next option and exit non-zero.
+{
+  printf '%s\n' 'set -euo pipefail'   # the shift that eats the next option must abort, as in install.sh
+  printf '%s\n' 'MODE=install; UNATTENDED=0; PURGE=0; PROXY_IP=""; DASHBOARD_HTTPS=""; DASHBOARD_PORT=""; AGENT_PORT=""; RESTORE_FILE=""; PASSPHRASE=""'
+  printf '%s\n' 'die() { echo "die: $*" >&2; exit 1; }' 'usage() { exit 2; }'
+  sed -n '/^while \[ \$# -gt 0 \]/,/^done$/p' install.sh
+  printf '%s\n' 'printf "%s/%s\n" "${DASHBOARD_HTTPS:-0}" "${AGENT_PORT:-0}"'
+} >/root/parse.sh
+check "--dashboard-https alone" "$(bash /root/parse.sh --dashboard-https 2>&1)" "1/0"
+check "--dashboard-https before --agent-port" "$(bash /root/parse.sh --dashboard-https --agent-port 9443 2>&1)" "1/9443"
+check "--dashboard-https after --agent-port" "$(bash /root/parse.sh --agent-port 9443 --dashboard-https 2>&1)" "1/9443"
 echo "facts before (admins/tokens/ca/conf): $before"
 check "admin and token exist" "$(q 'select count(*) from admin_user')" 1
 check "installed on the chosen ports" "$(ports)" "$DASH/$AGENT"
