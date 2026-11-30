@@ -233,7 +233,6 @@ class SyncEngine(
         var acked = 0
         var skipped = 0
         var detail: String? = null
-        val nowMs = now()
 
         for (command in commands) {
             if (ledger.contains(command.id)) {
@@ -276,7 +275,7 @@ class SyncEngine(
                 skipped++
                 continue
             }
-            val outcome = executeAndMap(command, credential.deviceId, nowMs)
+            val outcome = executeAndMap(command, credential.deviceId, now())
             if (outcome?.storageFailed == true) {
                 return ledgerWriteFailure(commands.size, executed, acked, skipped)
             }
@@ -338,15 +337,22 @@ class SyncEngine(
 
     private fun recoverPendingWipe(credential: AgentCredential): SyncReport? {
         val intent = wipeIntentStore.load() ?: return null
-        val nowMs = now()
-        val age = nowMs - intent.acceptedAt
-        if (intent.deviceId != credential.deviceId || age > wipeIntentTtlMs || nowMs > intent.expiresAt || age > wipeIntentMaxDelayMs) {
+        if (intent.deviceId != credential.deviceId || isWipeIntentExpired(intent, now())) {
             wipeIntentStore.clear()
             return null
         }
         if (intent.state == WipeIntentState.ACK_CONFIRMED) {
             if (executor.wipeBlockedReason() != null) return null
-            return executeConfirmedWipe(heartbeat = false, claimed = 0, executed = 0, acked = 0, skipped = 0, appliedPolicy = null)
+            return executeConfirmedWipe(
+                intent = intent,
+                heartbeat = false,
+                claimed = 0,
+                executed = 0,
+                acked = 0,
+                skipped = 0,
+                appliedPolicy = null,
+                continueWhenExpired = true,
+            )
         }
         return confirmAndExecuteWipe(
             intent = intent,
@@ -374,6 +380,14 @@ class SyncEngine(
         continueWhenBlockedAfterAck: Boolean = false,
         onRejected: (String) -> Unit,
     ): SyncReport? {
+        if (isWipeIntentExpired(intent, now())) {
+            wipeIntentStore.clear()
+            return expiredWipeReport(
+                continueWhenExpired = continueWhenBlockedAfterAck,
+                heartbeat = heartbeat, claimed = claimed, executed = executed,
+                acked = acked, skipped = skipped, appliedPolicy = appliedPolicy,
+            )
+        }
         val attemptedIntent = if (intent.state == WipeIntentState.PENDING_ACK) {
             val next = intent.copy(state = WipeIntentState.ACK_ATTEMPTED)
             if (!wipeIntentStore.save(next)) {
@@ -396,10 +410,18 @@ class SyncEngine(
                     onRejected("ack response did not confirm succeeded for this command and device")
                     return null
                 }
+                val newAcked = acked + 1
+                if (isWipeIntentExpired(attemptedIntent, now())) {
+                    wipeIntentStore.clear()
+                    return expiredWipeReport(
+                        continueWhenExpired = continueWhenBlockedAfterAck,
+                        heartbeat = heartbeat, claimed = claimed, executed = executed,
+                        acked = newAcked, skipped = skipped, appliedPolicy = appliedPolicy,
+                    )
+                }
                 if (!wipeIntentStore.save(attemptedIntent.copy(state = WipeIntentState.ACK_CONFIRMED))) {
                     return ledgerWriteFailure(claimed, executed, acked, skipped, heartbeat)
                 }
-                val newAcked = acked + 1
                 val blocked = executor.wipeBlockedReason()
                 if (blocked != null) {
                     if (continueWhenBlockedAfterAck) null
@@ -410,7 +432,16 @@ class SyncEngine(
                         detail = "wipe blocked after ack: " + blocked,
                     )
                 } else {
-                    executeConfirmedWipe(heartbeat, claimed, executed, newAcked, skipped, appliedPolicy)
+                    executeConfirmedWipe(
+                        intent = attemptedIntent,
+                        heartbeat = heartbeat,
+                        claimed = claimed,
+                        executed = executed,
+                        acked = newAcked,
+                        skipped = skipped,
+                        appliedPolicy = appliedPolicy,
+                        continueWhenExpired = continueWhenBlockedAfterAck,
+                    )
                 }
             }
             is AgentResponse.Unauthorized -> {
@@ -438,13 +469,23 @@ class SyncEngine(
     }
 
     private fun executeConfirmedWipe(
+        intent: WipeIntent,
         heartbeat: Boolean,
         claimed: Int,
         executed: Int,
         acked: Int,
         skipped: Int,
         appliedPolicy: PolicyApplyResult?,
-    ): SyncReport {
+        continueWhenExpired: Boolean = false,
+    ): SyncReport? {
+        if (isWipeIntentExpired(intent, now())) {
+            wipeIntentStore.clear()
+            return expiredWipeReport(
+                continueWhenExpired = continueWhenExpired,
+                heartbeat = heartbeat, claimed = claimed, executed = executed,
+                acked = acked, skipped = skipped, appliedPolicy = appliedPolicy,
+            )
+        }
         // The server now holds the result; erase the device. Nothing after
         // this line is expected to run when the platform accepts the wipe.
         val result = safeExecute(CommandAction.Wipe)
@@ -458,6 +499,28 @@ class SyncEngine(
             detail = (result as? ExecutionResult.Failed)?.let { "wipe failed after ack: " + it.reason } ?: "wipe started",
         )
     }
+
+    private fun expiredWipeReport(
+        continueWhenExpired: Boolean,
+        heartbeat: Boolean,
+        claimed: Int,
+        executed: Int,
+        acked: Int,
+        skipped: Int,
+        appliedPolicy: PolicyApplyResult?,
+    ): SyncReport? = if (continueWhenExpired) {
+        null
+    } else {
+        SyncReport(
+            SyncOutcome.SYNCED,
+            heartbeat = heartbeat, claimed = claimed, executed = executed,
+            acked = acked, skipped = skipped, appliedPolicy = appliedPolicy,
+            detail = "wipe expired before execution",
+        )
+    }
+
+    private fun isWipeIntentExpired(intent: WipeIntent, nowMs: Long): Boolean =
+        Companion.isWipeIntentExpired(intent, nowMs, wipeIntentTtlMs, wipeIntentMaxDelayMs)
 
     /**
      * An executor that throws must not leave the command un-acked (it would be redelivered
@@ -500,11 +563,15 @@ class SyncEngine(
                 when {
                     blocked != null -> MappedOutcome(AckOutcome.failed(blocked), executedSomething = false)
                     else -> {
+                        val currentNowMs = now()
+                        val localExpiresAt = currentNowMs + wipeIntentTtlMs
+                        val boundedExpiresAt = if (expiresAt != null) minOf(localExpiresAt, expiresAt) else localExpiresAt
+                        if (boundedExpiresAt <= currentNowMs) return null
                         val intent = WipeIntent(
                             commandId = command.id,
                             deviceId = deviceId,
-                            acceptedAt = nowMs,
-                            expiresAt = nowMs + wipeIntentTtlMs,
+                            acceptedAt = currentNowMs,
+                            expiresAt = boundedExpiresAt,
                             state = WipeIntentState.PENDING_ACK,
                         )
                         // Durable intent first: persist PENDING_ACK before any ack attempt.
@@ -569,5 +636,16 @@ class SyncEngine(
         const val WIPE_INTENT_TTL_MS = 24 * 60 * 60_000L
         // A reset the device could not run within this window is not attempted silently later.
         const val WIPE_INTENT_MAX_DELAY_MS = 30 * 60_000L
+
+        /** agent-v1 §6: expired at or past deadline (`now >= expiresAt`), or past local recovery bounds. */
+        fun isWipeIntentExpired(
+            intent: WipeIntent,
+            nowMs: Long,
+            ttlMs: Long = WIPE_INTENT_TTL_MS,
+            maxDelayMs: Long = WIPE_INTENT_MAX_DELAY_MS,
+        ): Boolean {
+            val age = nowMs - intent.acceptedAt
+            return age > ttlMs || nowMs >= intent.expiresAt || age > maxDelayMs
+        }
     }
 }

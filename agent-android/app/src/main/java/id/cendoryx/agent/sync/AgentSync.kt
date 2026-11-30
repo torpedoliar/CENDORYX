@@ -142,13 +142,15 @@ object AgentSync {
             val nowMs = System.currentTimeMillis()
             val age = nowMs - intent.acceptedAt
             when {
-                !sameDevice || age > SyncEngine.WIPE_INTENT_TTL_MS || nowMs > intent.expiresAt ->
+                !sameDevice || age > SyncEngine.WIPE_INTENT_TTL_MS || nowMs >= intent.expiresAt ->
                     Log.i("CendoryxWipe", "pending wipe intent discarded: enrollment changed or window closed").also { store.clearPendingWipe() }
                 age > SyncEngine.WIPE_INTENT_MAX_DELAY_MS ->
                     Log.w("CendoryxWipe", "pending wipe expired before it could run; the device is no longer reset automatically").also { store.clearPendingWipe() }
                 intent.state != WipeIntentState.ACK_CONFIRMED ->
                     Log.i("CendoryxWipe", "pending wipe awaiting server ack confirmation (state=" + intent.state + ")")
                 executor.wipeBlockedReason() != null -> Unit // keep ACK_CONFIRMED; a later pass may be allowed
+                SyncEngine.isWipeIntentExpired(intent, System.currentTimeMillis()) ->
+                    Log.w("CendoryxWipe", "pending wipe expired before it could run; the device is no longer reset automatically").also { store.clearPendingWipe() }
                 else -> {
                     Log.w("CendoryxWipe", "resuming an accepted wipe that never ran")
                     if (executor.execute(CommandAction.Wipe) is ExecutionResult.Succeeded) {

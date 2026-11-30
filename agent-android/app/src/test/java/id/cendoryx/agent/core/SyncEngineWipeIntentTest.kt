@@ -1,6 +1,7 @@
 package id.cendoryx.agent.core
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -21,13 +22,14 @@ class SyncEngineWipeIntentTest {
         session: AgentSession = AgentSession(AgentState(AgentPhase.ENROLLED, credential), {}),
         maxAttempts: Int = 1,
         nowMs: Long = 10_000L,
+        nowProvider: () -> Long = { nowMs },
     ): SyncEngine = SyncEngine(
         api,
         executor,
         AckLedger(),
         session,
         Retrier(BackoffPolicy(baseMs = 10, maxMs = 100, maxAttempts = maxAttempts), random = { 1.0 }, sleep = {}),
-        now = { nowMs },
+        now = nowProvider,
         wipeIntentStore = store,
     )
 
@@ -349,6 +351,183 @@ class SyncEngineWipeIntentTest {
         assertEquals(WipeIntentState.ACK_ATTEMPTED, WipeIntentState.fromStored("ACK_ATTEMPTED"))
         assertEquals(WipeIntentState.ACK_CONFIRMED, WipeIntentState.fromStored("ACK_CONFIRMED"))
     }
+
+    @Test fun recoveryPastCommandExpiresAtWhileWithinLocalDelayCancelsWipe() {
+        for (recoveryOffset in listOf(0L, 5_000L)) {
+            var currentNow = 10_000L
+            val deadline = currentNow + 10_000L // 20_000L, far shorter than 30-min local delay
+            val api = WipeApi().apply {
+                claimResponses.add(
+                    AgentResponse.Success(
+                        listOf(AgentCommand("w-exp-rec-$recoveryOffset", "wipe", emptyMap(), expiresAtEpochMs = deadline)),
+                    ),
+                )
+                ackResponses.add(AgentResponse.Success(AckReceipt("w-exp-rec-$recoveryOffset", credential.deviceId, "succeeded")))
+            }
+            val executor = WipeExecutor()
+            // Unblocked when claiming/creating intent, blocked right after ACK_CONFIRMED so process stops before wipeData.
+            api.beforeAck = { executor.blocked = "defer before wipe" }
+            val store = RecordingWipeIntentStore()
+
+            val pass1 = engine(api, executor, store, nowProvider = { currentNow }).sync(facts)
+            assertEquals(SyncOutcome.SYNCED, pass1.outcome)
+            assertEquals(WipeIntentState.ACK_CONFIRMED, store.load()?.state)
+            assertTrue("pass 1 deferred wipe before execution", executor.actions.isEmpty())
+
+            // Recovery runs at or after command.expiresAtEpochMs, still well within 30-min WIPE_INTENT_MAX_DELAY_MS.
+            executor.blocked = null
+            currentNow = deadline + recoveryOffset
+            val pass2 = engine(api, executor, store, nowProvider = { currentNow }).sync(facts)
+
+            assertEquals(SyncOutcome.SYNCED, pass2.outcome)
+            assertNull("expired ACK_CONFIRMED intent must be cleared on recovery", store.load())
+            assertTrue("expired wipe must record 0 executions on recovery", executor.actions.isEmpty())
+            assertEquals(2, api.claimCalls)
+        }
+    }
+
+    @Test fun ackConfirmedRecoveryBeforeBoundedDeadlineExecutesWipeOnce() {
+        var currentNow = 10_000L
+        val deadline = currentNow + 10_000L
+        val api = WipeApi().apply {
+            claimResponses.add(
+                AgentResponse.Success(
+                    listOf(AgentCommand("w-valid-rec", "wipe", emptyMap(), expiresAtEpochMs = deadline)),
+                ),
+            )
+            ackResponses.add(AgentResponse.Success(AckReceipt("w-valid-rec", credential.deviceId, "succeeded")))
+        }
+        val executor = WipeExecutor()
+        api.beforeAck = { executor.blocked = "defer before wipe" }
+        val store = RecordingWipeIntentStore()
+
+        engine(api, executor, store, nowProvider = { currentNow }).sync(facts)
+        assertEquals(WipeIntentState.ACK_CONFIRMED, store.load()?.state)
+        assertTrue(executor.actions.isEmpty())
+
+        // Recover 1 ms before command.expiresAtEpochMs (and within local TTL).
+        executor.blocked = null
+        currentNow = deadline - 1L
+        val pass2 = engine(api, executor, store, nowProvider = { currentNow }).sync(facts)
+
+        assertEquals(SyncOutcome.SYNCED, pass2.outcome)
+        assertEquals(1, api.acked.size)
+        assertEquals(listOf<CommandAction>(CommandAction.Wipe), executor.actions)
+        assertNull(store.load())
+    }
+
+    @Test fun directPathReChecksExpiryRightBeforeWipeWhenClockAdvancesDuringAck() {
+        var currentNow = 10_000L
+        val deadline = currentNow + 5_000L
+        val api = WipeApi().apply {
+            claimResponses.add(
+                AgentResponse.Success(
+                    listOf(AgentCommand("w-direct-exp", "wipe", emptyMap(), expiresAtEpochMs = deadline)),
+                ),
+            )
+            ackResponses.add(AgentResponse.Success(AckReceipt("w-direct-exp", credential.deviceId, "succeeded")))
+            beforeAck = { currentNow = deadline }
+        }
+        val executor = WipeExecutor()
+        val store = RecordingWipeIntentStore()
+
+        val report = engine(api, executor, store, nowProvider = { currentNow }).sync(facts)
+
+        assertEquals(SyncOutcome.SYNCED, report.outcome)
+        assertEquals(0, report.executed)
+        assertNull("expired wipe intent must be cleared", store.load())
+        assertTrue("direct path must cancel wipe when expired before execution", executor.actions.isEmpty())
+    }
+
+    @Test fun directPathReChecksExpiryRightBeforeExecuteAfterBlockedCheck() {
+        var currentNow = 10_000L
+        val deadline = currentNow + 5_000L
+        val api = WipeApi().apply {
+            claimResponses.add(
+                AgentResponse.Success(
+                    listOf(AgentCommand("w-direct-exec-exp", "wipe", emptyMap(), expiresAtEpochMs = deadline)),
+                ),
+            )
+            ackResponses.add(AgentResponse.Success(AckReceipt("w-direct-exec-exp", credential.deviceId, "succeeded")))
+        }
+        var blockedChecks = 0
+        val executor = WipeExecutor().apply {
+            onBlockedCheck = {
+                blockedChecks++
+                // Second check happens right before executeConfirmedWipe: advance past deadline.
+                if (blockedChecks >= 2) currentNow = deadline
+            }
+        }
+        val store = RecordingWipeIntentStore()
+
+        val report = engine(api, executor, store, nowProvider = { currentNow }).sync(facts)
+
+        assertEquals(SyncOutcome.SYNCED, report.outcome)
+        assertEquals(0, report.executed)
+        assertNull("expired wipe intent must be cleared right before execution", store.load())
+        assertTrue("executor must record 0 wipe executions when expired right before execute", executor.actions.isEmpty())
+    }
+
+    @Test fun alreadyExpiredWipeCommandIsNotPersistedAsIntent() {
+        val currentNow = 20_000L
+        val api = WipeApi().apply {
+            claimResponses.add(
+                AgentResponse.Success(
+                    listOf(AgentCommand("w-stale", "wipe", emptyMap(), expiresAtEpochMs = currentNow)),
+                ),
+            )
+        }
+        val executor = WipeExecutor()
+        val store = RecordingWipeIntentStore()
+
+        val report = engine(api, executor, store, nowProvider = { currentNow }).sync(facts)
+
+        assertEquals(SyncOutcome.SYNCED, report.outcome)
+        assertEquals(1, report.skipped)
+        assertNull(store.load())
+        assertTrue(executor.actions.isEmpty())
+        assertEquals(AckOutcome.FAILED, api.acked.single().result)
+    }
+
+    @Test fun ackConfirmedRecoveryReChecksExpiryRightBeforeExecute() {
+        var currentNow = 10_000L
+        val deadline = 20_000L
+        val store = RecordingWipeIntentStore().apply {
+            save(
+                WipeIntent(
+                    commandId = "w-rec-exec-exp",
+                    deviceId = credential.deviceId,
+                    acceptedAt = 10_000L,
+                    expiresAt = deadline,
+                    state = WipeIntentState.ACK_CONFIRMED,
+                ),
+            )
+        }
+        val api = WipeApi()
+        val executor = WipeExecutor().apply {
+            onBlockedCheck = { currentNow = deadline }
+        }
+
+        val report = engine(api, executor, store, nowProvider = { currentNow }).sync(facts)
+
+        assertEquals(SyncOutcome.SYNCED, report.outcome)
+        assertNull("expired ACK_CONFIRMED intent must be cleared right before execution", store.load())
+        assertTrue("recovery must record 0 wipe executions if expired right before execute", executor.actions.isEmpty())
+        assertEquals(1, api.claimCalls)
+    }
+
+    @Test fun wipeIntentExpiryHelperRespectsAtOrPastDeadlineBoundary() {
+        val intent = WipeIntent(
+            commandId = "w-bound",
+            deviceId = credential.deviceId,
+            acceptedAt = 10_000L,
+            expiresAt = 20_000L,
+            state = WipeIntentState.ACK_CONFIRMED,
+        )
+        assertFalse(SyncEngine.isWipeIntentExpired(intent, 19_999L))
+        assertTrue(SyncEngine.isWipeIntentExpired(intent, 20_000L))
+        assertTrue(SyncEngine.isWipeIntentExpired(intent, 20_001L))
+    }
 }
 
 private class RecordingWipeIntentStore : WipeIntentStore {
@@ -397,10 +576,14 @@ private class WipeExecutor : CommandExecutor {
     var result: ExecutionResult = ExecutionResult.Succeeded
     var blocked: String? = null
     var beforeExecute: () -> Unit = {}
+    var onBlockedCheck: () -> Unit = {}
     override fun execute(action: CommandAction): ExecutionResult {
         beforeExecute()
         actions += action
         return result
     }
-    override fun wipeBlockedReason(): String? = blocked
+    override fun wipeBlockedReason(): String? {
+        onBlockedCheck()
+        return blocked
+    }
 }
