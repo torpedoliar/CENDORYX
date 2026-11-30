@@ -154,7 +154,7 @@ func (p *PG) DeriveConditionAlerts(ctx context.Context, tenantID string, now tim
 			   AND ((a.type = 'device.offline' AND d.last_seen_at IS NOT NULL AND d.last_seen_at >= $2)
 			     OR (a.type = 'device.battery_low' AND (d.battery_percent IS NULL OR d.battery_percent > $3 OR d.charging IS TRUE))
 			     OR (a.type = 'device.storage_low' AND (d.storage_free_bytes IS NULL OR d.storage_free_bytes >= $4)))`,
-			now, now.Add(-DeviceOfflineThreshold), LowBatteryPercent, LowStorageFreeBytes); err != nil {
+			now, now.Add(-threshold), LowBatteryPercent, LowStorageFreeBytes); err != nil {
 			return fmt.Errorf("resolve cleared condition alerts: %w", err)
 		}
 		return nil

@@ -54,17 +54,35 @@ function failure(t: (k: string) => string, e: unknown): string {
   return t('org.error')
 }
 
+type FenceDraft = { latitude: string; longitude: string; radius_m: string }
+
+function parseFenceDraft(d: FenceDraft): { kind: 'empty' } | { kind: 'set'; value: { latitude: number; longitude: number; radius_m: number } } | { kind: 'invalid' } {
+  const latRaw = d.latitude.trim()
+  const lonRaw = d.longitude.trim()
+  const radRaw = d.radius_m.trim()
+  if (!latRaw && !lonRaw && !radRaw) return { kind: 'empty' }
+  if (!latRaw || !lonRaw || !radRaw) return { kind: 'invalid' }
+  const latitude = Number(latRaw)
+  const longitude = Number(lonRaw)
+  const radius_m = Number(radRaw)
+  if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) return { kind: 'invalid' }
+  if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) return { kind: 'invalid' }
+  if (!Number.isInteger(radius_m) || radius_m < 10 || radius_m > 100000) return { kind: 'invalid' }
+  return { kind: 'set', value: { latitude, longitude, radius_m } }
+}
+
 function SitesAndGroups({ base }: { base: string }) {
   const { t } = useTranslation()
   const toast = useToast()
   const { sites, groups, reload } = useTaxonomy()
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
-  const [site, setSite] = useState({ name: '', time_zone: 'Asia/Jakarta' })
+  const [site, setSite] = useState({ name: '', time_zone: 'Asia/Jakarta', latitude: '', longitude: '', radius_m: '' })
+  const [editingFence, setEditingFence] = useState<(FenceDraft & { id: string }) | null>(null)
   const [group, setGroup] = useState({ site_id: '', name: '', device_mode: 'dedicated' as DeviceMode })
-  const run = async (fn: () => Promise<unknown>, ok: string) => {
+  const run = async (fn: () => Promise<unknown>, ok: string): Promise<boolean> => {
     setBusy(true); setErr('')
-    try { await fn(); toast({ tone: 'ok', title: ok }); reload() } catch (e) { setErr(failure(t, e)) } finally { setBusy(false) }
+    try { await fn(); toast({ tone: 'ok', title: ok }); reload(); return true } catch (e) { setErr(failure(t, e)); return false } finally { setBusy(false) }
   }
   const siteId = group.site_id || sites[0]?.id || ''
   return (
@@ -72,31 +90,80 @@ function SitesAndGroups({ base }: { base: string }) {
       <Card className="overflow-hidden">
         <div className="flex items-center gap-2 border-b border-line px-5 py-3"><MechLabel>{t('org.sites')}</MechLabel><Badge tone="ok">{t('shell.live')}</Badge></div>
         <ul className="max-h-[420px] divide-y divide-line overflow-auto">
-          {sites.map((s) => (
-            <li key={s.id} className="flex flex-wrap items-center gap-2 px-5 py-2 text-[13px]">
-              <span className="font-medium">{s.name}</span>
-              <span className="font-mono text-[12px] text-ink-3">{s.time_zone}</span>
-              <span className="ml-auto flex gap-1">
-                <Button size="sm" disabled={busy} onClick={() => {
-                  const name = window.prompt(t('org.renamePrompt'), s.name)
-                  if (name && name.trim() !== s.name) void run(() => updateSite(base, s.id, { name: name.trim() }), t('org.saved'))
-                }}>{t('org.rename')}</Button>
-                <Button size="sm" variant="ghost" disabled={busy} aria-label={t('org.deleteSite', { name: s.name })} onClick={() => {
-                  if (window.confirm(t('org.deleteConfirm', { name: s.name }))) void run(() => deleteSite(base, s.id), t('org.deleted', { name: s.name }))
-                }}><Trash2 className="size-3.5" /></Button>
-              </span>
-            </li>
-          ))}
+          {sites.map((s) => {
+            const hasFence = s.latitude != null && s.longitude != null && s.radius_m != null
+            const isEditing = editingFence?.id === s.id
+            return (
+              <li key={s.id} className="px-5 py-2 text-[13px]">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium">{s.name}</span>
+                  <span className="font-mono text-[12px] text-ink-3">{s.time_zone}</span>
+                  {hasFence && <span className="font-mono text-[11px] text-ink-3">{s.latitude!.toFixed(4)}, {s.longitude!.toFixed(4)} · {s.radius_m} m</span>}
+                  <span className="ml-auto flex gap-1">
+                    <Button size="sm" disabled={busy} onClick={() => {
+                      setErr('')
+                      setEditingFence(isEditing ? null : {
+                        id: s.id,
+                        latitude: s.latitude != null ? String(s.latitude) : '',
+                        longitude: s.longitude != null ? String(s.longitude) : '',
+                        radius_m: s.radius_m != null ? String(s.radius_m) : '',
+                      })
+                    }}>{t('org.geofence')}</Button>
+                    <Button size="sm" disabled={busy} onClick={() => {
+                      const name = window.prompt(t('org.renamePrompt'), s.name)
+                      if (name && name.trim() !== s.name) void run(() => updateSite(base, s.id, { name: name.trim() }), t('org.saved'))
+                    }}>{t('org.rename')}</Button>
+                    <Button size="sm" variant="ghost" disabled={busy} aria-label={t('org.deleteSite', { name: s.name })} onClick={() => {
+                      if (window.confirm(t('org.deleteConfirm', { name: s.name }))) void run(() => deleteSite(base, s.id), t('org.deleted', { name: s.name }))
+                    }}><Trash2 className="size-3.5" /></Button>
+                  </span>
+                </div>
+                {isEditing && editingFence && (
+                  <form className="mt-2 flex flex-wrap items-center gap-2 border-t border-line pt-2" onSubmit={(e) => {
+                    e.preventDefault()
+                    const parsed = parseFenceDraft(editingFence)
+                    if (parsed.kind === 'invalid') { setErr(t('org.geofenceInvalid')); return }
+                    const patch = parsed.kind === 'empty'
+                      ? { latitude: null, longitude: null, radius_m: null }
+                      : parsed.value
+                    void run(() => updateSite(base, s.id, patch), t('org.saved')).then((ok) => { if (ok) setEditingFence(null) })
+                  }}>
+                    <input className={inputCls + ' w-[130px]'} type="number" step="any" placeholder={t('org.geofenceLat')} aria-label={t('org.geofenceLat')}
+                      value={editingFence.latitude} onChange={(e) => setEditingFence({ ...editingFence, latitude: e.target.value })} />
+                    <input className={inputCls + ' w-[135px]'} type="number" step="any" placeholder={t('org.geofenceLon')} aria-label={t('org.geofenceLon')}
+                      value={editingFence.longitude} onChange={(e) => setEditingFence({ ...editingFence, longitude: e.target.value })} />
+                    <input className={inputCls + ' w-[140px]'} type="number" min={10} max={100000} step={1} placeholder={t('org.geofenceRadius')} aria-label={t('org.geofenceRadius')}
+                      value={editingFence.radius_m} onChange={(e) => setEditingFence({ ...editingFence, radius_m: e.target.value })} />
+                    <Button type="submit" size="sm" variant="primary" disabled={busy}>{t('org.geofenceSave')}</Button>
+                    {hasFence && (
+                      <Button type="button" size="sm" disabled={busy} onClick={() => {
+                        void run(() => updateSite(base, s.id, { latitude: null, longitude: null, radius_m: null }), t('org.saved')).then((ok) => { if (ok) setEditingFence(null) })
+                      }}>{t('org.geofenceClear')}</Button>
+                    )}
+                    <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setEditingFence(null)}>{t('org.geofenceCancel')}</Button>
+                  </form>
+                )}
+              </li>
+            )
+          })}
         </ul>
         <form className="flex flex-wrap gap-2 border-t border-line p-4" onSubmit={(e) => {
           e.preventDefault()
           if (!site.name.trim()) return
-          void run(() => createSite(base, { name: site.name.trim(), time_zone: site.time_zone }), t('org.siteCreated', { name: site.name.trim() }))
-            .then(() => setSite((s) => ({ ...s, name: '' })))
+          const parsed = parseFenceDraft(site)
+          if (parsed.kind === 'invalid') { setErr(t('org.geofenceInvalid')); return }
+          const body = parsed.kind === 'set'
+            ? { name: site.name.trim(), time_zone: site.time_zone, ...parsed.value }
+            : { name: site.name.trim(), time_zone: site.time_zone }
+          void run(() => createSite(base, body), t('org.siteCreated', { name: site.name.trim() }))
+            .then((ok) => { if (ok) setSite((s) => ({ ...s, name: '', latitude: '', longitude: '', radius_m: '' })) })
         }}>
           <input className={inputCls + ' min-w-[160px] flex-1'} placeholder={t('org.siteName')} aria-label={t('org.siteName')} value={site.name} onChange={(e) => setSite({ ...site, name: e.target.value })} />
           <input className={inputCls + ' w-[170px]'} list="org-zones" aria-label={t('org.timeZone')} value={site.time_zone} onChange={(e) => setSite({ ...site, time_zone: e.target.value })} />
           <datalist id="org-zones">{ZONES.map((z) => <option key={z} value={z} />)}</datalist>
+          <input className={inputCls + ' w-[125px]'} type="number" step="any" placeholder={t('org.geofenceLat')} aria-label={t('org.geofenceLat')} value={site.latitude} onChange={(e) => setSite({ ...site, latitude: e.target.value })} />
+          <input className={inputCls + ' w-[130px]'} type="number" step="any" placeholder={t('org.geofenceLon')} aria-label={t('org.geofenceLon')} value={site.longitude} onChange={(e) => setSite({ ...site, longitude: e.target.value })} />
+          <input className={inputCls + ' w-[135px]'} type="number" min={10} max={100000} step={1} placeholder={t('org.geofenceRadius')} aria-label={t('org.geofenceRadius')} value={site.radius_m} onChange={(e) => setSite({ ...site, radius_m: e.target.value })} />
           <Button type="submit" variant="primary" disabled={busy}><Plus className="size-4" />{t('org.addSite')}</Button>
         </form>
       </Card>

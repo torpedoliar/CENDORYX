@@ -29,13 +29,27 @@ type fakeOrg struct {
 	newPwdHash string
 }
 
-func (f *fakeOrg) CreateSite(_ context.Context, _, name, _ string, _ store.AuditActor) (store.Bootstrapped, error) {
+func (f *fakeOrg) CreateSiteWithGeofence(_ context.Context, _, name, tz string, fence *store.SiteGeofence, _ store.AuditActor) (store.Site, error) {
 	f.created = append(f.created, "site:"+name)
-	return store.Bootstrapped{ID: "00000000-0000-0000-0000-00000000c001", Name: name}, nil
+	s := store.Site{ID: "00000000-0000-0000-0000-00000000c001", Name: name, TimeZone: tz}
+	if fence != nil {
+		lat, lon, rad := fence.Latitude, fence.Longitude, fence.RadiusM
+		s.Latitude, s.Longitude, s.RadiusM = &lat, &lon, &rad
+	}
+	return s, nil
 }
-func (f *fakeOrg) UpdateSite(_ context.Context, _, id string, name, tz *string, _ store.AuditActor) (store.Site, error) {
+func (f *fakeOrg) UpdateSite(_ context.Context, _, id string, ch store.SiteChange, _ store.AuditActor) (store.Site, error) {
 	f.gotSite = id
-	return store.Site{ID: id, Name: *name, TimeZone: "Asia/Jakarta"}, nil
+	name := "Site"
+	if ch.Name != nil {
+		name = *ch.Name
+	}
+	s := store.Site{ID: id, Name: name, TimeZone: "Asia/Jakarta"}
+	if ch.Geofence != nil {
+		lat, lon, rad := ch.Geofence.Latitude, ch.Geofence.Longitude, ch.Geofence.RadiusM
+		s.Latitude, s.Longitude, s.RadiusM = &lat, &lon, &rad
+	}
+	return s, nil
 }
 func (f *fakeOrg) DeleteSite(context.Context, string, string, store.AuditActor) error {
 	if f.inUse {

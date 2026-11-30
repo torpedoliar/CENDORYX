@@ -21,8 +21,8 @@ import (
 
 // OrgStore manages sites, groups and admins inside the session tenant (pilot plan Task 6).
 type OrgStore interface {
-	CreateSite(ctx context.Context, tenantID, name, timeZone string, actor store.AuditActor) (store.Bootstrapped, error)
-	UpdateSite(ctx context.Context, tenantID, siteID string, name, timeZone *string, actor store.AuditActor) (store.Site, error)
+	CreateSiteWithGeofence(ctx context.Context, tenantID, name, timeZone string, fence *store.SiteGeofence, actor store.AuditActor) (store.Site, error)
+	UpdateSite(ctx context.Context, tenantID, siteID string, ch store.SiteChange, actor store.AuditActor) (store.Site, error)
 	DeleteSite(ctx context.Context, tenantID, siteID string, actor store.AuditActor) error
 	CreateGroup(ctx context.Context, tenantID, siteID, name, deviceMode string, actor store.AuditActor) (store.Bootstrapped, store.Bootstrapped, error)
 	UpdateGroup(ctx context.Context, tenantID, groupID string, name, deviceMode *string, actor store.AuditActor) (store.Group, error)
@@ -164,10 +164,32 @@ func validZone(v string) bool {
 	return err == nil && v != "" && v != "Local"
 }
 
+type optionalField[T any] struct {
+	Set bool
+	Val *T
+}
+
+func (o *optionalField[T]) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	if strings.TrimSpace(string(data)) == "null" {
+		o.Val = nil
+		return nil
+	}
+	var v T
+	if err := json.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	o.Val = &v
+	return nil
+}
+
 func handleCreateSite(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
 	var in struct {
-		Name     string `json:"name"`
-		TimeZone string `json:"time_zone"`
+		Name      string   `json:"name"`
+		TimeZone  string   `json:"time_zone"`
+		Latitude  *float64 `json:"latitude"`
+		Longitude *float64 `json:"longitude"`
+		RadiusM   *int     `json:"radius_m"`
 	}
 	if !decodeStrict(w, r, &in) {
 		return
@@ -176,18 +198,34 @@ func handleCreateSite(w http.ResponseWriter, r *http.Request, opts Options, s st
 		badRequest(w, "name must be 1-200 characters and time_zone an IANA name such as Asia/Jakarta")
 		return
 	}
-	site, err := opts.Org.CreateSite(r.Context(), s.TenantID, in.Name, in.TimeZone, sessionActor(s))
+	var fence *store.SiteGeofence
+	if in.Latitude != nil || in.Longitude != nil || in.RadiusM != nil {
+		if in.Latitude == nil || in.Longitude == nil || in.RadiusM == nil {
+			badRequest(w, "latitude, longitude, and radius_m must all be set together or all omitted")
+			return
+		}
+		g := store.SiteGeofence{Latitude: *in.Latitude, Longitude: *in.Longitude, RadiusM: *in.RadiusM}
+		if err := store.ValidSiteGeofence(g); err != nil {
+			badRequest(w, err.Error())
+			return
+		}
+		fence = &g
+	}
+	site, err := opts.Org.CreateSiteWithGeofence(r.Context(), s.TenantID, in.Name, in.TimeZone, fence, sessionActor(s))
 	if err != nil {
 		orgResult(w, err, "site")
 		return
 	}
-	writeJSON(w, http.StatusCreated, siteDTO{ID: site.ID, Name: site.Name, TimeZone: in.TimeZone})
+	writeJSON(w, http.StatusCreated, toSiteDTO(site))
 }
 
 func handleUpdateSite(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
 	var in struct {
-		Name     *string `json:"name"`
-		TimeZone *string `json:"time_zone"`
+		Name      *string                `json:"name"`
+		TimeZone  *string                `json:"time_zone"`
+		Latitude  optionalField[float64] `json:"latitude"`
+		Longitude optionalField[float64] `json:"longitude"`
+		RadiusM   optionalField[int]     `json:"radius_m"`
 	}
 	if !decodeStrict(w, r, &in) {
 		return
@@ -196,12 +234,33 @@ func handleUpdateSite(w http.ResponseWriter, r *http.Request, opts Options, s st
 		badRequest(w, "name must be 1-200 characters and time_zone an IANA name such as Asia/Jakarta")
 		return
 	}
-	site, err := opts.Org.UpdateSite(r.Context(), s.TenantID, r.PathValue("id"), in.Name, in.TimeZone, sessionActor(s))
+	ch := store.SiteChange{Name: in.Name, TimeZone: in.TimeZone}
+	if in.Latitude.Set || in.Longitude.Set || in.RadiusM.Set {
+		if !in.Latitude.Set || !in.Longitude.Set || !in.RadiusM.Set {
+			badRequest(w, "latitude, longitude, and radius_m must all be provided together")
+			return
+		}
+		switch {
+		case in.Latitude.Val == nil && in.Longitude.Val == nil && in.RadiusM.Val == nil:
+			ch.ClearGeofence = true
+		case in.Latitude.Val != nil && in.Longitude.Val != nil && in.RadiusM.Val != nil:
+			g := store.SiteGeofence{Latitude: *in.Latitude.Val, Longitude: *in.Longitude.Val, RadiusM: *in.RadiusM.Val}
+			if err := store.ValidSiteGeofence(g); err != nil {
+				badRequest(w, err.Error())
+				return
+			}
+			ch.Geofence = &g
+		default:
+			badRequest(w, "latitude, longitude, and radius_m must all be set together or all null")
+			return
+		}
+	}
+	site, err := opts.Org.UpdateSite(r.Context(), s.TenantID, r.PathValue("id"), ch, sessionActor(s))
 	if err != nil {
 		orgResult(w, err, "site")
 		return
 	}
-	writeJSON(w, http.StatusOK, siteDTO{ID: site.ID, Name: site.Name, TimeZone: site.TimeZone, Latitude: site.Latitude, Longitude: site.Longitude})
+	writeJSON(w, http.StatusOK, toSiteDTO(site))
 }
 
 func handleCreateGroup(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {

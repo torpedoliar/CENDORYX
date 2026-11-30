@@ -18,8 +18,8 @@ GRANT SELECT ON public.partner, public.tenant, public.site, public.device_group,
 -- that devices, operators or enrollment tokens still point at. A group is created with its
 -- policy (one per group), and a group without devices, tokens or policy history can be
 -- deleted together with its empty policy.
-GRANT INSERT (id, tenant_id, name, time_zone) ON public.site TO cendoryx_app;
-GRANT UPDATE (name, time_zone) ON public.site TO cendoryx_app;
+GRANT INSERT (id, tenant_id, name, time_zone, latitude, longitude, radius_m) ON public.site TO cendoryx_app;
+GRANT UPDATE (name, time_zone, latitude, longitude, radius_m) ON public.site TO cendoryx_app;
 GRANT DELETE ON public.site TO cendoryx_app;
 GRANT INSERT (id, tenant_id, site_id, name, device_mode) ON public.device_group TO cendoryx_app;
 GRANT UPDATE (name, device_mode) ON public.device_group TO cendoryx_app;

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -142,23 +144,82 @@ func (p *PG) bootstrapTx(ctx context.Context, tenantID string, fn func(pgx.Tx) e
 	return tx.Commit(ctx)
 }
 
+// SiteGeofence is a site's circular geofence (migration 0032): center coordinates plus radius
+// in meters, matching the database CHECK bounds (10m..100km).
+type SiteGeofence struct {
+	Latitude  float64
+	Longitude float64
+	RadiusM   int
+}
+
+const (
+	minGeofenceRadiusM = 10
+	maxGeofenceRadiusM = 100000
+)
+
+// ValidSiteGeofence checks WGS-84 bounds and the radius range enforced by migration 0032.
+func ValidSiteGeofence(g SiteGeofence) error {
+	if math.IsNaN(g.Latitude) || math.IsInf(g.Latitude, 0) || g.Latitude < -90 || g.Latitude > 90 {
+		return fmt.Errorf("latitude must be between -90 and 90")
+	}
+	if math.IsNaN(g.Longitude) || math.IsInf(g.Longitude, 0) || g.Longitude < -180 || g.Longitude > 180 {
+		return fmt.Errorf("longitude must be between -180 and 180")
+	}
+	if g.RadiusM < minGeofenceRadiusM || g.RadiusM > maxGeofenceRadiusM {
+		return fmt.Errorf("radius_m must be between %d and %d", minGeofenceRadiusM, maxGeofenceRadiusM)
+	}
+	return nil
+}
+
+func appendGeofenceAudit(details map[string]string, fence *SiteGeofence) {
+	if fence == nil {
+		return
+	}
+	details["latitude"] = strconv.FormatFloat(fence.Latitude, 'f', -1, 64)
+	details["longitude"] = strconv.FormatFloat(fence.Longitude, 'f', -1, 64)
+	details["radius_m"] = strconv.Itoa(fence.RadiusM)
+}
+
 // CreateSite adds a site (a plant or warehouse) to a tenant. The time zone must be an IANA
 // name: usage reports bucket shifts by the site's local day.
 func (p *PG) CreateSite(ctx context.Context, tenantID, name, timeZone string, actor AuditActor) (Bootstrapped, error) {
-	if err := validBootstrapName(name); err != nil {
+	site, err := p.CreateSiteWithGeofence(ctx, tenantID, name, timeZone, nil, actor)
+	if err != nil {
 		return Bootstrapped{}, err
 	}
-	if _, err := time.LoadLocation(timeZone); err != nil || timeZone == "" || timeZone == "Local" {
-		return Bootstrapped{}, fmt.Errorf("time zone %q is not an IANA name such as Asia/Jakarta", timeZone)
+	return Bootstrapped{ID: site.ID, Name: site.Name}, nil
+}
+
+// CreateSiteWithGeofence adds a site with an optional circular geofence.
+func (p *PG) CreateSiteWithGeofence(ctx context.Context, tenantID, name, timeZone string, fence *SiteGeofence, actor AuditActor) (Site, error) {
+	if err := validBootstrapName(name); err != nil {
+		return Site{}, err
 	}
-	var out Bootstrapped
+	if _, err := time.LoadLocation(timeZone); err != nil || timeZone == "" || timeZone == "Local" {
+		return Site{}, fmt.Errorf("time zone %q is not an IANA name such as Asia/Jakarta", timeZone)
+	}
+	if fence != nil {
+		if err := ValidSiteGeofence(*fence); err != nil {
+			return Site{}, err
+		}
+	}
+	var lat, lng *float64
+	var radius *int
+	if fence != nil {
+		lat, lng, radius = &fence.Latitude, &fence.Longitude, &fence.RadiusM
+	}
+	var out Site
 	err := p.bootstrapTx(ctx, tenantID, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `INSERT INTO site (id, tenant_id, name, time_zone) VALUES (gen_random_uuid(), $1::uuid, $2, $3)
-			RETURNING id::text, name`, ids.Normalize(tenantID), strings.TrimSpace(name), timeZone).Scan(&out.ID, &out.Name); err != nil {
+		if err := tx.QueryRow(ctx, `INSERT INTO site (id, tenant_id, name, time_zone, latitude, longitude, radius_m)
+			VALUES (gen_random_uuid(), $1::uuid, $2, $3, $4, $5, $6)
+			RETURNING id::text, name, time_zone, latitude, longitude, radius_m`,
+			ids.Normalize(tenantID), strings.TrimSpace(name), timeZone, lat, lng, radius).
+			Scan(&out.ID, &out.Name, &out.TimeZone, &out.Latitude, &out.Longitude, &out.RadiusM); err != nil {
 			return err
 		}
-		return recordAudit(ctx, tx, ids.Normalize(tenantID), nil, actor, "site.create",
-			map[string]string{"site_id": out.ID, "name": out.Name, "time_zone": timeZone})
+		details := map[string]string{"site_id": out.ID, "name": out.Name, "time_zone": out.TimeZone}
+		appendGeofenceAudit(details, fence)
+		return recordAudit(ctx, tx, ids.Normalize(tenantID), nil, actor, "site.create", details)
 	})
 	return out, err
 }

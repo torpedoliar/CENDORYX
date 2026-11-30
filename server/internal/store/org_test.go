@@ -77,10 +77,17 @@ func TestOrgAndAdminManagementAsRuntimeRole(t *testing.T) {
 		t.Fatalf("duplicate site: %v", err)
 	}
 	zone, name := "Asia/Makassar", "Surabaya Hub"
-	if s, err := app.UpdateSite(ctx, tenant.ID, site2.ID, &name, &zone, actor); err != nil || s.Name != name || s.TimeZone != zone {
+	if s, err := app.UpdateSite(ctx, tenant.ID, site2.ID, SiteChange{Name: &name, TimeZone: &zone}, actor); err != nil || s.Name != name || s.TimeZone != zone {
 		t.Fatalf("update site = %+v, %v", s, err)
 	}
-	if _, err := app.UpdateSite(ctx, other.ID, site2.ID, &name, nil, actor); !errors.Is(err, ErrSiteNotFound) {
+	fence := SiteGeofence{Latitude: -7.2575, Longitude: 112.7521, RadiusM: 400}
+	if s, err := app.UpdateSite(ctx, tenant.ID, site2.ID, SiteChange{Geofence: &fence}, actor); err != nil || s.RadiusM == nil || *s.RadiusM != 400 {
+		t.Fatalf("set site geofence = %+v, %v", s, err)
+	}
+	if s, err := app.UpdateSite(ctx, tenant.ID, site2.ID, SiteChange{ClearGeofence: true}, actor); err != nil || s.Latitude != nil || s.Longitude != nil || s.RadiusM != nil {
+		t.Fatalf("clear site geofence = %+v, %v", s, err)
+	}
+	if _, err := app.UpdateSite(ctx, other.ID, site2.ID, SiteChange{Name: &name}, actor); !errors.Is(err, ErrSiteNotFound) {
 		t.Fatalf("another tenant updated the site: %v", err)
 	}
 	group, policy, err := app.CreateGroup(ctx, tenant.ID, site.ID, "Gudang", "dedicated", actor)

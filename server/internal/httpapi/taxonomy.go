@@ -28,6 +28,11 @@ type siteDTO struct {
 	TimeZone  string   `json:"time_zone"`
 	Latitude  *float64 `json:"latitude,omitempty"`
 	Longitude *float64 `json:"longitude,omitempty"`
+	RadiusM   *int     `json:"radius_m,omitempty"`
+}
+
+func toSiteDTO(s store.Site) siteDTO {
+	return siteDTO{ID: s.ID, Name: s.Name, TimeZone: s.TimeZone, Latitude: s.Latitude, Longitude: s.Longitude, RadiusM: s.RadiusM}
 }
 
 type groupDTO struct {
@@ -74,7 +79,7 @@ func handleListSites(w http.ResponseWriter, r *http.Request, opts Options, tenan
 	}
 	out := listSitesResponse{Sites: make([]siteDTO, 0, len(page.Sites)), NextPageToken: page.NextToken}
 	for _, s := range page.Sites {
-		out.Sites = append(out.Sites, siteDTO{ID: s.ID, Name: s.Name, TimeZone: s.TimeZone, Latitude: s.Latitude, Longitude: s.Longitude})
+		out.Sites = append(out.Sites, toSiteDTO(s))
 	}
 	writeJSON(w, http.StatusOK, out)
 }

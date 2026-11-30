@@ -400,7 +400,7 @@ export async function signOut(base: string): Promise<void> {
 }
 
 export type ApiTenant = { id: string; name: string }
-export type ApiSite = { id: string; name: string; time_zone: string; latitude?: number; longitude?: number }
+export type ApiSite = { id: string; name: string; time_zone: string; latitude?: number; longitude?: number; radius_m?: number }
 export type ApiGroup = { id: string; site_id: string; name: string; device_mode: string }
 
 export async function fetchTenant(base: string, signal?: AbortSignal): Promise<ApiTenant> {
@@ -1590,9 +1590,9 @@ async function jsonWrite<T>(base: string, method: string, path: string, body?: u
   return (await res.json()) as T
 }
 
-export const createSite = (base: string, body: { name: string; time_zone: string }) =>
+export const createSite = (base: string, body: { name: string; time_zone: string; latitude?: number; longitude?: number; radius_m?: number }) =>
   jsonWrite<ApiSite>(base, "POST", "/v1/sites", body) as Promise<ApiSite>
-export const updateSite = (base: string, id: string, patch: { name?: string; time_zone?: string }) =>
+export const updateSite = (base: string, id: string, patch: { name?: string; time_zone?: string; latitude?: number | null; longitude?: number | null; radius_m?: number | null }) =>
   jsonWrite<ApiSite>(base, "PATCH", "/v1/sites/" + encodeURIComponent(id), patch) as Promise<ApiSite>
 export const deleteSite = (base: string, id: string) => jsonWrite<void>(base, "DELETE", "/v1/sites/" + encodeURIComponent(id)).then(() => undefined)
 

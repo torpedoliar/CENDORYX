@@ -59,34 +59,66 @@ func (p *PG) orgTx(ctx context.Context, tenantID string, fn func(pgx.Tx) error) 
 	return tx.Commit(ctx)
 }
 
-// UpdateSite renames a site or changes its time zone; nil leaves a field as it is.
-func (p *PG) UpdateSite(ctx context.Context, tenantID, siteID string, name, timeZone *string, actor AuditActor) (Site, error) {
+// SiteChange is a PATCH on a site: nil Name/TimeZone leaves them as they are;
+// ClearGeofence clears latitude/longitude/radius_m, while Geofence sets all three.
+type SiteChange struct {
+	Name          *string
+	TimeZone      *string
+	Geofence      *SiteGeofence
+	ClearGeofence bool
+}
+
+// UpdateSite renames a site, changes its time zone, or sets/clears its circular geofence.
+func (p *PG) UpdateSite(ctx context.Context, tenantID, siteID string, ch SiteChange, actor AuditActor) (Site, error) {
 	if !ids.IsUUID(siteID) {
 		return Site{}, ErrSiteNotFound
 	}
-	if name != nil {
-		if err := validBootstrapName(*name); err != nil {
+	if ch.Name != nil {
+		if err := validBootstrapName(*ch.Name); err != nil {
 			return Site{}, err
 		}
 	}
-	if timeZone != nil {
-		if _, err := time.LoadLocation(*timeZone); err != nil || *timeZone == "" || *timeZone == "Local" {
-			return Site{}, fmt.Errorf("time zone %q is not an IANA name such as Asia/Jakarta", *timeZone)
+	if ch.TimeZone != nil {
+		if _, err := time.LoadLocation(*ch.TimeZone); err != nil || *ch.TimeZone == "" || *ch.TimeZone == "Local" {
+			return Site{}, fmt.Errorf("time zone %q is not an IANA name such as Asia/Jakarta", *ch.TimeZone)
 		}
+	}
+	if ch.Geofence != nil && ch.ClearGeofence {
+		return Site{}, fmt.Errorf("cannot both set and clear geofence")
+	}
+	var lat, lng *float64
+	var radius *int
+	if ch.Geofence != nil {
+		if err := ValidSiteGeofence(*ch.Geofence); err != nil {
+			return Site{}, err
+		}
+		lat, lng, radius = &ch.Geofence.Latitude, &ch.Geofence.Longitude, &ch.Geofence.RadiusM
 	}
 	var out Site
 	err := p.orgTx(ctx, tenantID, func(tx pgx.Tx) error {
-		err := tx.QueryRow(ctx, `UPDATE site SET name = COALESCE($2, name), time_zone = COALESCE($3, time_zone)
-			WHERE id = $1::uuid RETURNING id::text, name, time_zone, latitude, longitude`,
-			ids.Normalize(siteID), trimPtr(name), timeZone).Scan(&out.ID, &out.Name, &out.TimeZone, &out.Latitude, &out.Longitude)
+		err := tx.QueryRow(ctx, `UPDATE site
+			   SET name = COALESCE($2, name),
+			       time_zone = COALESCE($3, time_zone),
+			       latitude = CASE WHEN $4 THEN NULL WHEN $5::double precision IS NOT NULL THEN $5 ELSE latitude END,
+			       longitude = CASE WHEN $4 THEN NULL WHEN $6::double precision IS NOT NULL THEN $6 ELSE longitude END,
+			       radius_m = CASE WHEN $4 THEN NULL WHEN $7::integer IS NOT NULL THEN $7 ELSE radius_m END
+			 WHERE id = $1::uuid
+			 RETURNING id::text, name, time_zone, latitude, longitude, radius_m`,
+			ids.Normalize(siteID), trimPtr(ch.Name), ch.TimeZone, ch.ClearGeofence, lat, lng, radius).
+			Scan(&out.ID, &out.Name, &out.TimeZone, &out.Latitude, &out.Longitude, &out.RadiusM)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrSiteNotFound
 		}
 		if err != nil {
 			return err
 		}
-		return recordAudit(ctx, tx, ids.Normalize(tenantID), nil, actor, "site.update",
-			map[string]string{"site_id": out.ID, "name": out.Name, "time_zone": out.TimeZone})
+		details := map[string]string{"site_id": out.ID, "name": out.Name, "time_zone": out.TimeZone}
+		if ch.ClearGeofence {
+			details["geofence"] = "cleared"
+		} else {
+			appendGeofenceAudit(details, ch.Geofence)
+		}
+		return recordAudit(ctx, tx, ids.Normalize(tenantID), nil, actor, "site.update", details)
 	})
 	return out, err
 }

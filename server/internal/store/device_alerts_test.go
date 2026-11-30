@@ -275,3 +275,168 @@ func jsonPayload(t *testing.T, lat, lng float64) []byte {
 	t.Helper()
 	return []byte(fmt.Sprintf(`{"lat":%v,"lng":%v,"accuracy_m":20}`, lat, lng))
 }
+
+// AND-INV-06 regression: DeriveConditionAlerts must use the tenant's offline_threshold_minutes
+// for both raising AND auto-resolving device.offline alerts (not the 60m default constant).
+func TestDeriveConditionAlertsRespectsTenantOfflineThreshold(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	suffix := now.UnixNano()
+	actor := AuditActor{Kind: "admin", Identifier: fmt.Sprintf("thresh-test-%d@example.com", suffix)}
+	partner, err := pMig.CreatePartner(ctx, fmt.Sprintf("Thresh Partner %d", suffix), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenant, err := pMig.CreateTenant(ctx, partner.ID, "Thresh Tenant", actor, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site, err := pMig.CreateSite(ctx, tenant.ID, "Thresh Site", "Asia/Jakarta", actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, _, err := pMig.CreateGroup(ctx, tenant.ID, site.ID, "Thresh Group", "dedicated", actor)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		bg := context.Background()
+		for _, q := range []string{
+			"DELETE FROM alert_notification WHERE tenant_id = $1::uuid",
+			"DELETE FROM alert WHERE tenant_id = $1::uuid",
+			"DELETE FROM device WHERE tenant_id = $1::uuid",
+			"DELETE FROM policy WHERE tenant_id = $1::uuid",
+			"DELETE FROM device_group WHERE tenant_id = $1::uuid",
+			"DELETE FROM site WHERE tenant_id = $1::uuid",
+			"DELETE FROM tenant_settings WHERE tenant_id = $1::uuid",
+			"DELETE FROM audit_event WHERE tenant_id = $1::uuid",
+			"DELETE FROM tenant WHERE id = $1::uuid",
+		} {
+			_, _ = pMig.pool.Exec(bg, q, tenant.ID)
+		}
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM partner WHERE id = $1::uuid", partner.ID)
+	}()
+
+	var deviceID string
+	serial := fmt.Sprintf("THR-%d", suffix)
+	if err := pMig.pool.QueryRow(ctx, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number, enrolled_at, last_seen_at, device_key)
+		VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, 'android', $4, $5, $6, $7) RETURNING id::text`,
+		tenant.ID, site.ID, group.ID, serial, now.Add(-48*time.Hour), now.Add(-25*time.Minute), "thr:"+serial).Scan(&deviceID); err != nil {
+		t.Fatalf("seed device: %v", err)
+	}
+
+	alertStatus := func() (openCount, resolvedCount int) {
+		if err := pMig.pool.QueryRow(ctx, `SELECT
+			count(*) FILTER (WHERE status = 'open'),
+			count(*) FILTER (WHERE status = 'resolved')
+			FROM alert WHERE device_id = $1::uuid AND type = 'device.offline'`, deviceID).Scan(&openCount, &resolvedCount); err != nil {
+			t.Fatal(err)
+		}
+		return openCount, resolvedCount
+	}
+
+	// Case 1: threshold 10m, last_seen 25m ago -> raises open alert and keeps it open (not auto-resolved at 60m).
+	m10 := 10
+	if _, err := pApp.UpsertTenantSettings(ctx, tenant.ID, TenantSettings{OfflineThresholdMinutes: &m10}, now, actor); err != nil {
+		t.Fatalf("set 10m threshold: %v", err)
+	}
+	if _, err := pApp.DeriveConditionAlerts(ctx, tenant.ID, now); err != nil {
+		t.Fatalf("derive (10m): %v", err)
+	}
+	open, resolved := alertStatus()
+	if open != 1 || resolved != 0 {
+		t.Fatalf("threshold 10m, last_seen 25m: open=%d resolved=%d, want open=1 resolved=0", open, resolved)
+	}
+
+	// Heartbeat clears it -> resolves.
+	if _, err := pMig.pool.Exec(ctx, `UPDATE device SET last_seen_at = $2 WHERE id = $1::uuid`, deviceID, now.Add(-1*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pApp.DeriveConditionAlerts(ctx, tenant.ID, now); err != nil {
+		t.Fatalf("derive resolve (10m): %v", err)
+	}
+	open, resolved = alertStatus()
+	if open != 0 || resolved != 1 {
+		t.Fatalf("after heartbeat (10m): open=%d resolved=%d, want open=0 resolved=1", open, resolved)
+	}
+
+	// Case 2: threshold 90m, last_seen 75m ago -> must NOT raise.
+	m90 := 90
+	if _, err := pApp.UpsertTenantSettings(ctx, tenant.ID, TenantSettings{OfflineThresholdMinutes: &m90}, now, actor); err != nil {
+		t.Fatalf("set 90m threshold: %v", err)
+	}
+	if _, err := pMig.pool.Exec(ctx, `UPDATE device SET last_seen_at = $2 WHERE id = $1::uuid`, deviceID, now.Add(-75*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pApp.DeriveConditionAlerts(ctx, tenant.ID, now); err != nil {
+		t.Fatalf("derive (90m, 75m): %v", err)
+	}
+	open, resolved = alertStatus()
+	if open != 0 || resolved != 1 {
+		t.Fatalf("threshold 90m, last_seen 75m: open=%d resolved=%d, want open=0 resolved=1", open, resolved)
+	}
+
+	// Case 3: threshold 90m, last_seen 100m ago -> raises open and stays open;
+	// moving last_seen inside 90m (e.g. 75m, still >60m) resolves under the 90m threshold;
+	// and a fresh heartbeat also resolves an open alert.
+	if _, err := pMig.pool.Exec(ctx, `UPDATE device SET last_seen_at = $2 WHERE id = $1::uuid`, deviceID, now.Add(-100*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pApp.DeriveConditionAlerts(ctx, tenant.ID, now); err != nil {
+		t.Fatalf("derive (90m, 100m): %v", err)
+	}
+	open, resolved = alertStatus()
+	if open != 1 || resolved != 1 {
+		t.Fatalf("threshold 90m, last_seen 100m: open=%d resolved=%d, want open=1 resolved=1", open, resolved)
+	}
+	if _, err := pApp.DeriveConditionAlerts(ctx, tenant.ID, now); err != nil {
+		t.Fatalf("derive dedup (90m, 100m): %v", err)
+	}
+	open, resolved = alertStatus()
+	if open != 1 || resolved != 1 {
+		t.Fatalf("dedup (90m, 100m): open=%d resolved=%d, want open=1 resolved=1", open, resolved)
+	}
+	if _, err := pMig.pool.Exec(ctx, `UPDATE device SET last_seen_at = $2 WHERE id = $1::uuid`, deviceID, now.Add(-75*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pApp.DeriveConditionAlerts(ctx, tenant.ID, now); err != nil {
+		t.Fatalf("derive (90m, 75m while open): %v", err)
+	}
+	open, resolved = alertStatus()
+	if open != 0 || resolved != 2 {
+		t.Fatalf("threshold 90m, last_seen 75m while open: open=%d resolved=%d, want open=0 resolved=2", open, resolved)
+	}
+	if _, err := pMig.pool.Exec(ctx, `UPDATE device SET last_seen_at = $2 WHERE id = $1::uuid`, deviceID, now.Add(-100*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pApp.DeriveConditionAlerts(ctx, tenant.ID, now); err != nil {
+		t.Fatalf("derive re-open (90m, 100m): %v", err)
+	}
+	if _, err := pMig.pool.Exec(ctx, `UPDATE device SET last_seen_at = $2 WHERE id = $1::uuid`, deviceID, now.Add(-1*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pApp.DeriveConditionAlerts(ctx, tenant.ID, now); err != nil {
+		t.Fatalf("derive resolve (90m): %v", err)
+	}
+	open, resolved = alertStatus()
+	if open != 0 || resolved != 3 {
+		t.Fatalf("after heartbeat (90m): open=%d resolved=%d, want open=0 resolved=3", open, resolved)
+	}
+}
