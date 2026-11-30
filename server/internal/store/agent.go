@@ -214,9 +214,10 @@ func (p *PG) ClaimCommands(ctx context.Context, tenantID, deviceID string, limit
 	return out, nil
 }
 
-// AcknowledgeCommand records the result the device reports. A command that was already
-// acknowledged as succeeded for the same (commandID, deviceID) is idempotent when re-acked
-// with succeeded; any other non-sent state (expired, cancelled, failed, queued) returns
+// AcknowledgeCommand records the result the device reports. Only an unexpired sent command
+// (expires_at > now) can be acknowledged; a command that was already acknowledged as succeeded
+// for the same (commandID, deviceID) is idempotent when re-acked with succeeded. Any other
+// existing state (expired, past expires_at, cancelled, failed, queued) returns
 // ErrCommandConflict, and an unknown or foreign command returns ErrCommandNotFound.
 func (p *PG) AcknowledgeCommand(ctx context.Context, tenantID, deviceID, commandID, result, reason string, now time.Time) (AgentCommand, error) {
 	if result != "succeeded" && result != "failed" {
@@ -234,7 +235,7 @@ func (p *PG) AcknowledgeCommand(ctx context.Context, tenantID, deviceID, command
 			       acknowledged_at = COALESCE(acknowledged_at, $4),
 			       finished_at = $4,
 			       failure_reason = NULLIF($5, '')
-			 WHERE id = $1 AND device_id = $2 AND status = 'sent'
+			 WHERE id = $1 AND device_id = $2 AND status = 'sent' AND expires_at > $4
 			 RETURNING `+agentCommandColumns, normCmd, normDev, result, now, reason))
 		if err == nil {
 			if c.Type == CommandWipe && result == "succeeded" {

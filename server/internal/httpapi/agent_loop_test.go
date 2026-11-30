@@ -238,25 +238,26 @@ func TestAckCommandMapsOutcomes(t *testing.T) {
 }
 
 func TestAckCommandIdempotencyAndConflicts(t *testing.T) {
-	states := map[string]struct {
-		deviceID string
-		status   string
-	}{
-		"w-ok":        {deviceID: "dev-1", status: "sent"},
-		"w-expired":   {deviceID: "dev-1", status: "expired"},
-		"w-cancelled": {deviceID: "dev-1", status: "cancelled"},
-		"w-failed":    {deviceID: "dev-1", status: "failed"},
-		"w-other":     {deviceID: "dev-2", status: "succeeded"},
+	baseNow := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	now := baseNow
+	states := map[string]ackState{
+		"w-ok":           {deviceID: "dev-1", status: "sent", expiresAt: baseNow.Add(time.Minute)},
+		"w-sent-expired": {deviceID: "dev-1", status: "sent", expiresAt: baseNow},
+		"w-expired":      {deviceID: "dev-1", status: "expired", expiresAt: baseNow.Add(-time.Minute)},
+		"w-cancelled":    {deviceID: "dev-1", status: "cancelled", expiresAt: baseNow.Add(time.Minute)},
+		"w-failed":       {deviceID: "dev-1", status: "failed", expiresAt: baseNow.Add(time.Minute)},
+		"w-other":        {deviceID: "dev-2", status: "succeeded", expiresAt: baseNow.Add(time.Minute)},
 	}
 	ag := &statefulAckAgent{states: states}
-	h := New(Options{Enrollment: &fakeDevice{}, Agent: ag, Now: time.Now})
+	h := New(Options{Enrollment: &fakeDevice{}, Agent: ag, Now: func() time.Time { return now }})
 
 	// Initial succeeded ACK commits and returns 200 with id, device_id, status.
 	rr1 := agentDo(h, http.MethodPost, "/v1/agent/commands/w-ok/ack", `{"result":"succeeded"}`, "cred")
 	if rr1.Code != http.StatusOK {
 		t.Fatalf("initial ack = %d, want 200", rr1.Code)
 	}
-	// Replay of succeeded (e.g., lost response after server commit) returns 200 with proof.
+	// Replay of succeeded (including after expires_at) returns 200 with proof.
+	now = baseNow.Add(2 * time.Minute)
 	rr2 := agentDo(h, http.MethodPost, "/v1/agent/commands/w-ok/ack", `{"result":"succeeded"}`, "cred")
 	if rr2.Code != http.StatusOK {
 		t.Fatalf("idempotent replay = %d, want 200", rr2.Code)
@@ -276,11 +277,14 @@ func TestAckCommandIdempotencyAndConflicts(t *testing.T) {
 	if rr := agentDo(h, http.MethodPost, "/v1/agent/commands/w-ok/ack", `{"result":"failed"}`, "cred"); rr.Code != http.StatusConflict {
 		t.Fatalf("mismatched result = %d, want 409", rr.Code)
 	}
-	// Expired, cancelled, and failed commands return 409.
-	for _, id := range []string{"w-expired", "w-cancelled", "w-failed"} {
+	// Sent-but-expired (before sweeper), expired, cancelled, and failed commands return 409.
+	for _, id := range []string{"w-sent-expired", "w-expired", "w-cancelled", "w-failed"} {
 		if rr := agentDo(h, http.MethodPost, "/v1/agent/commands/"+id+"/ack", `{"result":"succeeded"}`, "cred"); rr.Code != http.StatusConflict {
 			t.Fatalf("%s = %d, want 409", id, rr.Code)
 		}
+	}
+	if states["w-sent-expired"].status != "sent" {
+		t.Fatalf("w-sent-expired status = %q, want sent", states["w-sent-expired"].status)
 	}
 	// Unknown or other device command returns 404.
 	for _, id := range []string{"w-other", "w-missing"} {
@@ -290,26 +294,29 @@ func TestAckCommandIdempotencyAndConflicts(t *testing.T) {
 	}
 }
 
-type statefulAckAgent struct {
-	fakeAgent
-	states map[string]struct {
-		deviceID string
-		status   string
-	}
+type ackState struct {
+	deviceID  string
+	status    string
+	expiresAt time.Time
 }
 
-func (s *statefulAckAgent) AcknowledgeCommand(_ context.Context, _, deviceID, id, result, _ string, _ time.Time) (store.AgentCommand, error) {
+type statefulAckAgent struct {
+	fakeAgent
+	states map[string]ackState
+}
+
+func (s *statefulAckAgent) AcknowledgeCommand(_ context.Context, _, deviceID, id, result, _ string, now time.Time) (store.AgentCommand, error) {
 	st, ok := s.states[id]
 	if !ok || st.deviceID != deviceID {
 		return store.AgentCommand{}, store.ErrCommandNotFound
 	}
-	if st.status == "sent" {
+	if st.status == "sent" && st.expiresAt.After(now) {
 		st.status = result
 		s.states[id] = st
-		return store.AgentCommand{ID: id, DeviceID: deviceID, Type: "wipe", Status: result, CreatedAt: time.Now(), ExpiresAt: time.Now()}, nil
+		return store.AgentCommand{ID: id, DeviceID: deviceID, Type: "wipe", Status: result, CreatedAt: now, ExpiresAt: st.expiresAt}, nil
 	}
 	if st.status == "succeeded" && result == "succeeded" {
-		return store.AgentCommand{ID: id, DeviceID: deviceID, Type: "wipe", Status: st.status, CreatedAt: time.Now(), ExpiresAt: time.Now()}, nil
+		return store.AgentCommand{ID: id, DeviceID: deviceID, Type: "wipe", Status: st.status, CreatedAt: now, ExpiresAt: st.expiresAt}, nil
 	}
 	return store.AgentCommand{}, store.ErrCommandConflict
 }

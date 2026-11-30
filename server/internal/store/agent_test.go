@@ -286,7 +286,7 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 				t.Fatalf("succeeded after failed err = %v, want ErrCommandConflict", err)
 			}
 
-			if _, err := pMig.pool.Exec(ctx, "UPDATE command SET created_at = $2 - interval '10 minutes', expires_at = $2 - interval '5 minutes' WHERE id = $1", expiredID, now); err != nil {
+			if _, err := pMig.pool.Exec(ctx, "UPDATE command SET created_at = $2, expires_at = $3 WHERE id = $1", expiredID, now.Add(-10*time.Minute), now.Add(-5*time.Minute)); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := pApp.ExpireCommands(ctx, tenantA, now, 100); err != nil {
@@ -301,6 +301,81 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 			}
 			if _, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, cancelledID, "succeeded", "", now); !errors.Is(err, ErrCommandConflict) {
 				t.Fatalf("cancelled command ack err = %v, want ErrCommandConflict", err)
+			}
+		})
+
+		t.Run("sent command past expires_at refuses first ack before sweeper runs while pre-expiry succeeded ack still replays", func(t *testing.T) {
+			wipeExpired, _, err := pApp.DispatchCommand(ctx, tenantA, deviceID, CommandWipe, CommandInput{Confirm: serial}, fmt.Sprintf("loop-wipe-exp-%d", suffix), actor, now)
+			if err != nil {
+				t.Fatalf("dispatch wipeExpired: %v", err)
+			}
+			wipeBoundary, _, err := pApp.DispatchCommand(ctx, tenantA, deviceID, CommandWipe, CommandInput{Confirm: serial}, fmt.Sprintf("loop-wipe-bnd-%d", suffix), actor, now)
+			if err != nil {
+				t.Fatalf("dispatch wipeBoundary: %v", err)
+			}
+			wipeEarly, _, err := pApp.DispatchCommand(ctx, tenantA, deviceID, CommandWipe, CommandInput{Confirm: serial}, fmt.Sprintf("loop-wipe-ok-%d", suffix), actor, now)
+			if err != nil {
+				t.Fatalf("dispatch wipeEarly: %v", err)
+			}
+			if _, err := pApp.ClaimCommands(ctx, tenantA, deviceID, 10, now); err != nil {
+				t.Fatalf("claim: %v", err)
+			}
+
+			// Record succeeded before expiry.
+			if _, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, wipeEarly.ID, "succeeded", "", now); err != nil {
+				t.Fatalf("early ack: %v", err)
+			}
+			var earlyFinished *time.Time
+			if err := pMig.pool.QueryRow(ctx, "SELECT finished_at FROM command WHERE id = $1", wipeEarly.ID).Scan(&earlyFinished); err != nil {
+				t.Fatal(err)
+			}
+
+			// Move created_at and expires_at so wipeExpired is past due and wipeBoundary is at the
+			// exact expires_at <= now cutoff, WITHOUT running ExpireCommands (status stays 'sent').
+			if _, err := pMig.pool.Exec(ctx, "UPDATE command SET created_at = $2, expires_at = $3 WHERE id = $1",
+				wipeExpired.ID, now.Add(-10*time.Minute), now.Add(-time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pMig.pool.Exec(ctx, "UPDATE command SET created_at = $2, expires_at = $3 WHERE id = $1",
+				wipeBoundary.ID, now.Add(-10*time.Minute), now); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, tc := range []struct {
+				name string
+				id   string
+			}{
+				{name: "past expires_at", id: wipeExpired.ID},
+				{name: "at expires_at boundary", id: wipeBoundary.ID},
+			} {
+				if _, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, tc.id, "succeeded", "", now); !errors.Is(err, ErrCommandConflict) {
+					t.Fatalf("%s ack err = %v, want ErrCommandConflict", tc.name, err)
+				}
+				var status string
+				var finished *time.Time
+				if err := pMig.pool.QueryRow(ctx, "SELECT status, finished_at FROM command WHERE id = $1", tc.id).Scan(&status, &finished); err != nil {
+					t.Fatal(err)
+				}
+				if status != "sent" || finished != nil {
+					t.Fatalf("%s row = (status=%q, finished_at=%v), want ('sent', nil)", tc.name, status, finished)
+				}
+			}
+
+			// Replaying succeeded after expires_at on a command already recorded succeeded still
+			// succeeds idempotently without mutating finished_at.
+			replay, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, wipeEarly.ID, "succeeded", "", wipeEarly.ExpiresAt.Add(time.Minute))
+			if err != nil {
+				t.Fatalf("post-expiry replay of pre-expiry succeeded ack err = %v, want nil", err)
+			}
+			if replay.ID != wipeEarly.ID || replay.DeviceID != deviceID || replay.Status != "succeeded" {
+				t.Fatalf("post-expiry replay = %+v, want id=%q device=%q status=succeeded", replay, wipeEarly.ID, deviceID)
+			}
+			var replayFinished *time.Time
+			if err := pMig.pool.QueryRow(ctx, "SELECT finished_at FROM command WHERE id = $1", wipeEarly.ID).Scan(&replayFinished); err != nil {
+				t.Fatal(err)
+			}
+			if replayFinished == nil || earlyFinished == nil || !replayFinished.Equal(*earlyFinished) {
+				t.Fatalf("finished_at changed on post-expiry replay: before=%v after=%v", earlyFinished, replayFinished)
 			}
 		})
 
