@@ -3,12 +3,8 @@ package id.cendoryx.agent.sync
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
@@ -26,7 +22,6 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executor
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 /**
@@ -48,7 +43,7 @@ class AndroidCommandExecutor(
         is CommandAction.ShowMessage -> showMessage(action.text)
         is CommandAction.Lock -> lockNow()
         is CommandAction.Reboot -> reboot()
-        is CommandAction.Ring -> ring()
+        is CommandAction.Ring -> RingService.play(context)
         is CommandAction.ResetPassword -> resetPassword(action.password)
         is CommandAction.Wipe -> wipe()
         is CommandAction.InstallApp -> installApp(action)
@@ -124,45 +119,6 @@ class AndroidCommandExecutor(
             ExecutionResult.Failed("reset rejected by the device")
         } catch (e: IllegalStateException) {
             ExecutionResult.Failed("reset token is not usable")
-        }
-    }
-
-    /**
-     * Ring to find a device: the alarm stream at full volume for [RING_SECONDS], then the
-     * previous volume is restored. It plays on the alarm stream so silent/vibrate mode does
-     * not mute it. Succeeded means the sound started, which is what the admin can rely on.
-     */
-    private fun ring(): ExecutionResult {
-        val audio = context.getSystemService(android.media.AudioManager::class.java)
-            ?: return ExecutionResult.Failed("audio service unavailable")
-        val uri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM)
-            ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE)
-            ?: return ExecutionResult.Failed("no alarm sound on this device")
-        val stream = android.media.AudioManager.STREAM_ALARM
-        val previous = audio.getStreamVolume(stream)
-        return try {
-            audio.setStreamVolume(stream, audio.getStreamMaxVolume(stream), 0)
-            val player = android.media.MediaPlayer().apply {
-                setAudioAttributes(
-                    android.media.AudioAttributes.Builder()
-                        .setUsage(android.media.AudioAttributes.USAGE_ALARM)
-                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                        .build(),
-                )
-                setDataSource(context, uri)
-                isLooping = true
-                prepare()
-                start()
-            }
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                try { player.stop() } catch (_: Exception) {}
-                player.release()
-                try { audio.setStreamVolume(stream, previous, 0) } catch (_: Exception) {}
-            }, RING_SECONDS * 1000L)
-            ExecutionResult.Succeeded
-        } catch (e: Exception) {
-            try { audio.setStreamVolume(stream, previous, 0) } catch (_: Exception) {}
-            ExecutionResult.Failed("alarm could not play: " + e.javaClass.simpleName)
         }
     }
 
@@ -252,59 +208,18 @@ class AndroidCommandExecutor(
                 }
                 // The commit result arrives as a broadcast; block this worker thread until
                 // it lands or the timeout fires (the command ack must reflect the real end).
-                val status = AtomicInteger(PackageInstaller.STATUS_FAILURE)
-                val message = AtomicReference<String?>(null)
-                val latch = CountDownLatch(1)
-                val actionName = context.packageName + ".INSTALL_RESULT"
-                val receiver = object : BroadcastReceiver() {
-                    override fun onReceive(c: Context?, intent: Intent?) {
-                        status.set(intent?.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE) ?: PackageInstaller.STATUS_FAILURE)
-                        message.set(intent?.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
-                        latch.countDown()
-                    }
-                }
-                val filter = IntentFilter(actionName)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    // API 33+ requires explicit receiver export flags; this broadcast is
-                    // package-internal.
-                    context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-                } else {
-                    @Suppress("UnspecifiedRegisterReceiverFlag")
-                    context.registerReceiver(receiver, filter)
-                }
-                try {
-                    val intent = Intent(actionName).setPackage(context.packageName)
-                    val pending = PendingIntent.getBroadcast(
-                        context, sessionId, intent,
-                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                    )
-                    session.commit(pending.intentSender)
+                val result = awaitPackageOperation(context) { sender ->
+                    session.commit(sender)
                     committed = true
-                    if (!latch.await(INSTALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                        return ExecutionResult.Failed("install timed out")
-                    }
-                } finally {
-                    runCatching { context.unregisterReceiver(receiver) }
-                }
-                val finalStatus = status.get()
-                if (finalStatus == PackageInstaller.STATUS_SUCCESS) {
-                    // The broadcast is the platform's word; the package manager is the
-                    // fact. A spoofed or stale SUCCESS on API<33 must not become a
-                    // succeeded ack, and this also catches a silent downgrade.
+                } ?: return ExecutionResult.Failed("install timed out")
+                return result.toExecutionResult("install") {
                     val installed = installedVersionCode(packageName)
-                    if (installed == null) return ExecutionResult.Failed("install reported success but the package is missing")
-                    if (installed < expectedVersionCode) {
-                        return ExecutionResult.Failed("install reported success but version " + installed + " is installed")
+                    when {
+                        installed == null -> "install reported success but the package is missing"
+                        installed < expectedVersionCode -> "install reported success but version $installed is installed"
+                        else -> null
                     }
-                    return ExecutionResult.Succeeded
                 }
-                val why = message.get()?.trim()?.take(120)
-                return ExecutionResult.Failed(
-                    when (finalStatus) {
-                        PackageInstaller.STATUS_PENDING_USER_ACTION -> "install requires user action"
-                        else -> "install failed: " + (if (why.isNullOrEmpty()) "status " + finalStatus else why)
-                    },
-                )
             }
         } catch (e: SecurityException) {
             return ExecutionResult.Failed("install rejected by the device")
@@ -371,53 +286,17 @@ class AndroidCommandExecutor(
         if (installedVersionCode(action.packageName) == null) {
             return ExecutionResult.Succeeded
         }
-        val status = AtomicInteger(PackageInstaller.STATUS_FAILURE)
-        val message = AtomicReference<String?>(null)
-        val latch = CountDownLatch(1)
-        val actionName = context.packageName + ".UNINSTALL_RESULT"
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context?, intent: Intent?) {
-                status.set(intent?.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE) ?: PackageInstaller.STATUS_FAILURE)
-                message.set(intent?.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
-                latch.countDown()
-            }
-        }
-        val filter = IntentFilter(actionName)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            context.registerReceiver(receiver, filter)
-        }
-        try {
-            val intent = Intent(actionName).setPackage(context.packageName)
-            val pending = PendingIntent.getBroadcast(
-                context, UNINSTALL_REQUEST_CODE, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            installer.uninstall(action.packageName, pending.intentSender)
-            if (!latch.await(INSTALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                return ExecutionResult.Failed("uninstall timed out")
-            }
+        val result = try {
+            awaitPackageOperation(context) { sender -> installer.uninstall(action.packageName, sender) }
         } catch (e: SecurityException) {
             return ExecutionResult.Failed("uninstall rejected by the device")
         } catch (e: IllegalArgumentException) {
             return ExecutionResult.Failed("uninstaller rejected the package name")
-        } finally {
-            runCatching { context.unregisterReceiver(receiver) }
+        } ?: return ExecutionResult.Failed("uninstall timed out")
+        return result.toExecutionResult("uninstall") {
+            if (installedVersionCode(action.packageName) == null) null
+            else "uninstall reported success but the package is present"
         }
-        val finalStatus = status.get()
-        if (finalStatus == PackageInstaller.STATUS_SUCCESS) {
-            if (installedVersionCode(action.packageName) == null) return ExecutionResult.Succeeded
-            return ExecutionResult.Failed("uninstall reported success but the package is present")
-        }
-        val why = message.get()?.trim()?.take(120)
-        return ExecutionResult.Failed(
-            when (finalStatus) {
-                PackageInstaller.STATUS_PENDING_USER_ACTION -> "uninstall requires user action"
-                else -> "uninstall failed: " + (if (why.isNullOrEmpty()) "status " + finalStatus else why)
-            },
-        )
     }
 
     /** Clears another app's user data without uninstalling it; never clears the agent itself. */
@@ -516,9 +395,6 @@ class AndroidCommandExecutor(
 
         private const val COMMAND_CHANNEL_ID = "agent_commands"
         private const val COMMAND_NOTIFICATION_ID = 2
-        private const val RING_SECONDS = 30
-        private const val INSTALL_TIMEOUT_SECONDS = 120L
         private const val CLEAR_DATA_TIMEOUT_SECONDS = 30L
-        private const val UNINSTALL_REQUEST_CODE = 4712
     }
 }

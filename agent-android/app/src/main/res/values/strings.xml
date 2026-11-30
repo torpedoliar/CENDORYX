@@ -6,6 +6,7 @@
     <string name="notif_title">Cendoryx Agent active</string>
     <string name="notif_text">This device is managed by your organisation.</string>
     <string name="command_channel_name">Admin messages</string>
+    <string name="ring_notification_title">Find device alarm is ringing</string>
     <string name="command_message_title">Message from admin</string>
     <string name="status_title">Agent status</string>
     <string name="status_device_owner">Device Owner: %1$s</string>
