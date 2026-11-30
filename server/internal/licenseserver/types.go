@@ -90,6 +90,8 @@ type ReleaseRecord struct {
 	Product            string                 `json:"product"`
 	Version            string                 `json:"version"`
 	Channel            string                 `json:"channel"`
+	PublishedChannel   string                 `json:"published_channel,omitempty"`
+	EffectiveChannel   string                 `json:"effective_channel"`
 	MinFromVersion     string                 `json:"min_from_version,omitempty"`
 	ReleaseNotes       string                 `json:"release_notes,omitempty"`
 	ReleasedAt         time.Time              `json:"released_at"`
@@ -103,7 +105,17 @@ type ReleaseRecord struct {
 	Artifacts          []release.ArtifactSpec `json:"artifacts"`
 	StorageRelDir      string                 `json:"storage_rel_dir"`
 	UploadedBy         string                 `json:"uploaded_by,omitempty"`
+	YankedAt           *time.Time             `json:"yanked_at,omitempty"`
+	YankedReason       string                 `json:"yanked_reason,omitempty"`
+	YankedBy           string                 `json:"yanked_by,omitempty"`
 	CreatedAt          time.Time              `json:"created_at"`
+}
+
+func (r ReleaseRecord) effectiveChannel() string {
+	if r.PublishedChannel != "" {
+		return r.PublishedChannel
+	}
+	return r.Channel
 }
 
 type OperatorCreate struct {
@@ -175,6 +187,10 @@ type Installation struct {
 	DuplicateWarning       bool           `json:"duplicate_warning"`
 	DuplicateWarningReason string         `json:"duplicate_warning_reason,omitempty"`
 	DuplicateWarningAt     *time.Time     `json:"duplicate_warning_at,omitempty"`
+	PinnedVersion          string         `json:"pinned_version,omitempty"`
+	LastUpdateStatus       string         `json:"last_update_status,omitempty"`
+	LastUpdateVersion      string         `json:"last_update_version,omitempty"`
+	LastUpdateAt           *time.Time     `json:"last_update_at,omitempty"`
 	LatestLicense          *IssuedLicense `json:"latest_license,omitempty"`
 	ExpiringSoon           bool           `json:"expiring_soon"`
 	CreatedAt              time.Time      `json:"created_at"`
@@ -265,15 +281,18 @@ type ActivationRequest struct {
 
 // CheckInPayload is the canonical signed body sent periodically by an activated installation.
 type CheckInPayload struct {
-	InstanceID     string `json:"instance_id"`
-	KeyFingerprint string `json:"key_fingerprint"`
-	ServerVersion  string `json:"server_version,omitempty"`
-	AgentVersion   string `json:"agent_version,omitempty"`
-	DeviceCount    int    `json:"device_count"`
-	SeatsUsed      int    `json:"seats_used"`
-	LicenseState   string `json:"license_state,omitempty"`
-	Timestamp      string `json:"timestamp"`
-	Nonce          string `json:"nonce,omitempty"`
+	InstanceID        string `json:"instance_id"`
+	KeyFingerprint    string `json:"key_fingerprint"`
+	ServerVersion     string `json:"server_version,omitempty"`
+	AgentVersion      string `json:"agent_version,omitempty"`
+	DeviceCount       int    `json:"device_count"`
+	SeatsUsed         int    `json:"seats_used"`
+	LicenseState      string `json:"license_state,omitempty"`
+	LastUpdateStatus  string `json:"last_update_status,omitempty"`
+	LastUpdateVersion string `json:"last_update_version,omitempty"`
+	LastUpdateAt      string `json:"last_update_at,omitempty"`
+	Timestamp         string `json:"timestamp"`
+	Nonce             string `json:"nonce,omitempty"`
 }
 
 type CheckInRequest struct {
@@ -553,6 +572,7 @@ type AvailableReleaseDTO struct {
 	ReleaseNotes       string                 `json:"release_notes,omitempty"`
 	ReleasedAt         time.Time              `json:"released_at"`
 	SignerKeyID        string                 `json:"signer_key_id"`
+	Yanked             bool                   `json:"yanked,omitempty"`
 	Eligible           bool                   `json:"eligible"`
 	IneligibleReason   string                 `json:"ineligible_reason,omitempty"`
 	AndroidPackage     string                 `json:"android_package,omitempty"`

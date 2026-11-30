@@ -17,26 +17,27 @@ import (
 )
 
 type Config struct {
-	Product       string
-	ListenAddr    string
-	AuthToken     string
-	DataDir       string
-	BinDir        string
-	MigrationsDir string
-	AppRoleSQL    string
-	DatabaseURL   string
-	PgBinDir      string
-	TargetService string
-	ReadyURL      string
-	VersionURL    string
-	APKDir        string
-	Mode          string // "native" or "docker"
-	ComposeFile   string
-	DockerService string
-	PrevImage     string
-	ReleaseKeys   string
-	MinDiskBytes  uint64
-	HealthTimeout time.Duration
+	Product        string
+	ListenAddr     string
+	AuthToken      string
+	DataDir        string
+	BinDir         string
+	MigrationsDir  string
+	AppRoleSQL     string
+	DatabaseURL    string
+	PgBinDir       string
+	TargetService  string
+	ReadyURL       string
+	VersionURL     string
+	APKDir         string
+	Mode           string // "native" or "docker"
+	ComposeFile    string
+	EnvFile        string
+	DockerService  string
+	ImageAllowlist []string
+	ReleaseKeys    string
+	MinDiskBytes   uint64
+	HealthTimeout  time.Duration
 }
 
 func DefaultConfigPath() string {
@@ -95,16 +96,30 @@ func LoadConfig(path string) (Config, string, error) {
 		APKDir:        strings.TrimSpace(get("CENDORYX_UPDATER_APK_DIR")),
 		Mode:          strings.TrimSpace(get("CENDORYX_UPDATER_MODE")),
 		ComposeFile:   strings.TrimSpace(get("CENDORYX_UPDATER_DOCKER_COMPOSE_FILE")),
+		EnvFile:       strings.TrimSpace(get("CENDORYX_UPDATER_ENV_FILE")),
 		DockerService: strings.TrimSpace(get("CENDORYX_UPDATER_DOCKER_SERVICE")),
 		ReleaseKeys:   strings.TrimSpace(get("CENDORYX_RELEASE_PUBLIC_KEYS")),
 		MinDiskBytes:  128 << 20,
 		HealthTimeout: 45 * time.Second,
+	}
+	if raw := strings.TrimSpace(get("CENDORYX_UPDATER_IMAGE_ALLOWLIST")); raw != "" {
+		for _, p := range strings.Split(raw, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				cfg.ImageAllowlist = append(cfg.ImageAllowlist, p)
+			}
+		}
 	}
 	if cfg.Product == "" {
 		cfg.Product = release.ProductCendoryx
 	}
 	if !release.ValidProduct(cfg.Product) {
 		return Config{}, path, fmt.Errorf("invalid CENDORYX_UPDATER_PRODUCT %q", cfg.Product)
+	}
+	if cfg.Mode == "" {
+		cfg.Mode = "native"
+	}
+	if cfg.Mode != "native" && cfg.Mode != "docker" {
+		return Config{}, path, fmt.Errorf("CENDORYX_UPDATER_MODE must be native or docker (got %q)", cfg.Mode)
 	}
 	if cfg.ListenAddr == "" {
 		cfg.ListenAddr = "127.0.0.1:18910"
@@ -113,8 +128,8 @@ func LoadConfig(path string) (Config, string, error) {
 	if err != nil {
 		return Config{}, path, fmt.Errorf("invalid CENDORYX_UPDATER_LISTEN_ADDR %q", cfg.ListenAddr)
 	}
-	if !isLoopbackHost(host) {
-		return Config{}, path, fmt.Errorf("CENDORYX_UPDATER_LISTEN_ADDR must bind loopback only (got %q)", host)
+	if cfg.Mode != "docker" && !isLoopbackHost(host) {
+		return Config{}, path, fmt.Errorf("CENDORYX_UPDATER_LISTEN_ADDR must bind loopback only in native mode (got %q)", host)
 	}
 	p, err := strconv.Atoi(portStr)
 	if err != nil || p < 1 || p > 65535 {
@@ -123,17 +138,14 @@ func LoadConfig(path string) (Config, string, error) {
 	if len(cfg.AuthToken) < 16 {
 		return Config{}, path, errors.New("CENDORYX_UPDATER_TOKEN must be at least 16 characters")
 	}
-	if cfg.Mode == "" {
-		cfg.Mode = "native"
-	}
-	if cfg.Mode != "native" && cfg.Mode != "docker" {
-		return Config{}, path, fmt.Errorf("CENDORYX_UPDATER_MODE must be native or docker (got %q)", cfg.Mode)
-	}
 	if cfg.DataDir == "" || cfg.ReadyURL == "" || cfg.VersionURL == "" {
 		return Config{}, path, errors.New("CENDORYX_UPDATER_DATA_DIR, READY_URL, and VERSION_URL are required")
 	}
 	if cfg.Mode == "native" && (cfg.BinDir == "" || cfg.MigrationsDir == "" || cfg.DatabaseURL == "") {
 		return Config{}, path, errors.New("native updater requires BIN_DIR, MIGRATIONS_DIR, and DATABASE_URL")
+	}
+	if cfg.Mode == "docker" && (cfg.ComposeFile == "" || cfg.EnvFile == "" || len(cfg.ImageAllowlist) == 0) {
+		return Config{}, path, errors.New("docker updater requires DOCKER_COMPOSE_FILE, ENV_FILE, and IMAGE_ALLOWLIST")
 	}
 	return cfg, path, nil
 }

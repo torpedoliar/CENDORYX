@@ -17,7 +17,8 @@ concurrency:
 jobs:
   server:
     name: server (go vet, go test, PostgreSQL 16)
-    runs-on: ubuntu-latest
+    # This image provides PostgreSQL 16 tools matching the service below.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
       postgres:
@@ -72,13 +73,6 @@ jobs:
           psql -v ON_ERROR_STOP=1 -q -f dev/app-role.sql
       - name: Prepare the isolated test database (schema, role, fixtures)
         run: bash dev/init-test-db.sh
-      - name: Prepare the Central authority database (T11 / Task 12)
-        run: |
-          psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE central_test"
-          export LC_ALL=C
-          for f in migrations-central/*.sql; do
-            psql -v ON_ERROR_STOP=1 -q -d central_test -f "$f"
-          done
       - name: gofmt
         run: |
           unformatted=$(gofmt -l .)
@@ -90,7 +84,9 @@ jobs:
       - name: go test (unit + PostgreSQL integration as cendoryx_app)
         run: go test ./... -count=1
         env:
-          CENDORYX_CENTRAL_TEST_DATABASE_URL: postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/central_test?sslmode=disable
+          # Central integration tests use this connection to create their own test databases.
+          CENDORYX_CENTRAL_TEST_DATABASE_URL: postgres://cendoryx_migrator:local-development-only@127.0.0.1:5432/postgres?sslmode=disable
+          CENDORYX_TEST_PG_BIN: /usr/lib/postgresql/16/bin
       - name: Smoke 200 agents through the local TLS proxy
         run: bash dev/loadagent-smoke.sh
       - name: Docker image builds

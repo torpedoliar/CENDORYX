@@ -15,7 +15,6 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicBoolean
-import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 import kotlin.concurrent.thread
@@ -205,11 +204,9 @@ class WsClient private constructor(
             val sock: Socket = if (isTls) {
                 val factory = sslSocketFactory ?: throw IOException("TLS socket factory required for $url")
                 val tlsSock = factory.createSocket(rawSock, host, port, true) as SSLSocket
-                val params = tlsSock.sslParameters
-                if (!host.matches(Regex("^\\d+\\.\\d+\\.\\d+\\.\\d+$"))) {
-                    params.serverNames = listOf(SNIHostName(host))
-                }
-                tlsSock.sslParameters = params
+                // Pinning alone anchors the CA, not the name: request the platform's HTTPS
+                // endpoint identification so the certificate must name this host.
+                tlsSock.sslParameters = PinnedTrust.identifiedTlsParameters(host)
                 tlsSock.startHandshake()
                 tlsSock
             } else {

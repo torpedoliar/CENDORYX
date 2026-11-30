@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/cendoryx/cendoryx/server/internal/managedconfig"
 )
@@ -352,11 +353,16 @@ func validateKiosk(raw json.RawMessage) error {
 	if err != nil {
 		return fmt.Errorf("kiosk %w", err)
 	}
-	if err := checkKeys(obj, "allowlist", "exit_pin"); err != nil {
+	if err := checkKeys(obj, "allowlist", "exit_pin", "layout"); err != nil {
 		return fmt.Errorf("kiosk %w", err)
 	}
 	if rawPin, ok := obj["exit_pin"]; ok {
 		if err := validateExitPin(rawPin); err != nil {
+			return err
+		}
+	}
+	if rawLayout, ok := obj["layout"]; ok {
+		if err := validateKioskLayout(rawLayout); err != nil {
 			return err
 		}
 	}
@@ -420,6 +426,76 @@ func validateExitPin(raw json.RawMessage) error {
 	n, err := jsonNumber(obj["iterations"])
 	if err != nil || n < ExitPinMinIterations || n > ExitPinMaxIterations {
 		return fmt.Errorf("kiosk exit_pin iterations must be an integer between %d and %d", ExitPinMinIterations, ExitPinMaxIterations)
+	}
+	return nil
+}
+
+const MaxKioskHeaderTitle = 28
+
+func isLiteralBool(raw json.RawMessage) bool {
+	s := string(bytes.TrimSpace(raw))
+	return s == "true" || s == "false"
+}
+
+func validateKioskLayout(raw json.RawMessage) error {
+	obj, err := object(raw)
+	if err != nil {
+		return fmt.Errorf("kiosk layout %w", err)
+	}
+	if err := checkKeys(obj, "mode", "columns", "tile", "wallpaper", "header_title", "show_logo", "strip"); err != nil {
+		return fmt.Errorf("kiosk layout %w", err)
+	}
+	if v, ok := obj["mode"]; ok {
+		var mode string
+		if err := json.Unmarshal(v, &mode); err != nil || (mode != "multi" && mode != "single") {
+			return fmt.Errorf("kiosk layout mode must be multi or single")
+		}
+	}
+	if v, ok := obj["columns"]; ok {
+		cols, err := jsonNumber(v)
+		if err != nil || cols < 2 || cols > 4 {
+			return fmt.Errorf("kiosk layout columns must be an integer between 2 and 4")
+		}
+	}
+	if v, ok := obj["tile"]; ok {
+		var tile string
+		if err := json.Unmarshal(v, &tile); err != nil || (tile != "m" && tile != "l") {
+			return fmt.Errorf("kiosk layout tile must be m or l")
+		}
+	}
+	if v, ok := obj["wallpaper"]; ok {
+		var wp string
+		if err := json.Unmarshal(v, &wp); err != nil || (wp != "paper" && wp != "graphite" && wp != "blueprint") {
+			return fmt.Errorf("kiosk layout wallpaper must be paper, graphite or blueprint")
+		}
+	}
+	if v, ok := obj["header_title"]; ok {
+		var title string
+		if err := json.Unmarshal(v, &title); err != nil || len(bytes.TrimSpace(v)) == 0 || string(bytes.TrimSpace(v)) == "null" {
+			return fmt.Errorf("kiosk layout header_title must be a string")
+		}
+		if utf8.RuneCountInString(title) > MaxKioskHeaderTitle {
+			return fmt.Errorf("kiosk layout header_title must be at most %d characters", MaxKioskHeaderTitle)
+		}
+	}
+	if v, ok := obj["show_logo"]; ok {
+		if !isLiteralBool(v) {
+			return fmt.Errorf("kiosk layout show_logo must be true or false")
+		}
+	}
+	if v, ok := obj["strip"]; ok {
+		stripObj, err := object(v)
+		if err != nil {
+			return fmt.Errorf("kiosk layout strip %w", err)
+		}
+		if err := checkKeys(stripObj, "operator", "battery", "wifi", "clock", "end_shift"); err != nil {
+			return fmt.Errorf("kiosk layout strip %w", err)
+		}
+		for k, val := range stripObj {
+			if !isLiteralBool(val) {
+				return fmt.Errorf("kiosk layout strip %s must be true or false", k)
+			}
+		}
 	}
 	return nil
 }

@@ -54,8 +54,21 @@ func startSetup(ctx context.Context, db *store.PG, cfg config.Config) (*httpapi.
 			_ = os.Remove(codePath)
 		}
 	}
-	slog.Warn("SETUP REQUIRED: open the dashboard and enter this one-time setup code", "code", code, "file", codePath)
+	if codePath != "" {
+		logSetupRequired(codePath)
+	} else {
+		// No data dir means there is no access-controlled channel to read the code from.
+		// Logging the value would hand it to every log reader and every archived copy, so
+		// the operator is told to configure one instead.
+		slog.Warn("SETUP REQUIRED: no setup-code file is available; set a data directory so the one-time code can be read from a restricted file")
+	}
+	_ = code // the value travels through the restricted file only
 	return gate, nil
+}
+
+// logSetupRequired tells the operator where the one-time code lives, never what it is.
+func logSetupRequired(codePath string) {
+	slog.Warn("SETUP REQUIRED: open the dashboard and enter the one-time setup code from the file", "file", codePath)
 }
 
 // newSetupCode is 100 random bits as four groups of five base32 characters.

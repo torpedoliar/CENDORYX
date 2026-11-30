@@ -4,7 +4,7 @@ import { ArrowUpCircle, RefreshCw, Upload } from 'lucide-react'
 import { Badge, Button, MechLabel } from '../../components/ui'
 import { FormRow, inputCls } from '../../components/Modal'
 import {
-  ApiError, applyInstanceUpdate, fetchInstanceUpdates, uploadInstanceUpdateBundle,
+  ApiError, applyInstanceUpdate, fetchInstanceUpdates, rollbackInstanceUpdate, uploadInstanceUpdateBundle,
   type ApiInstanceSettings, type ApiInstanceUpdatesResponse,
 } from '../../lib/api'
 import { fmtDateTime } from '../../lib/format'
@@ -129,6 +129,22 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
     }
   }
 
+  const triggerRollback = async (version: string) => {
+    const cleanVer = version.replace(/^v/, '')
+    if (busy || !window.confirm(t('instance.updates.rollbackConfirm', { version: cleanVer }))) return
+    setBusy(true); setMsg(''); setErr('')
+    try {
+      await rollbackInstanceUpdate(base, 'include')
+      setMsg(t('instance.updates.rollbackStartedNotice', { version: cleanVer }))
+      await waitForRestart(cleanVer)
+    } catch (e) {
+      setErr(e instanceof ApiError ? e.message : t('instance.updates.rollbackError'))
+      await reload()
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const upd = data?.updater
 
   return (
@@ -158,9 +174,21 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
             <p className="text-[12px] text-safety-ink">{t('instance.updates.licenseServerError')}: {data.license_server_error}</p>
           )}
         </div>
-        <Button type="button" disabled={busy || loading} onClick={() => void reload()}>
-          <RefreshCw className="size-4" />{t('health.refresh')}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {upd?.reachable && upd.rollback_available && upd.rollback_to_version ? (
+            <Button
+              type="button"
+              variant="danger"
+              disabled={busy || loading}
+              onClick={() => void triggerRollback(upd.rollback_to_version!)}
+            >
+              <RefreshCw className="size-4" />{t('instance.updates.rollbackTo', { version: upd.rollback_to_version.replace(/^v/, '') })}
+            </Button>
+          ) : null}
+          <Button type="button" disabled={busy || loading} onClick={() => void reload()}>
+            <RefreshCw className="size-4" />{t('health.refresh')}
+          </Button>
+        </div>
       </div>
 
       {msg && <p role="status" className="rounded-ctl border border-ok/40 bg-ok/10 px-3 py-2 text-[13px] text-ok-ink">{msg}</p>}

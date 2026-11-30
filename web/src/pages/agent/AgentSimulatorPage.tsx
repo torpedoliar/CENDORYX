@@ -141,7 +141,11 @@ export function AgentSimulatorPage() {
 
   return (
     <div className="pb-8">
-      <PageHeader title={t('sim.title')} subtitle={t('sim.subtitle')} />
+      <PageHeader title={t('sim.title')} subtitle={t('sim.subtitle')} actions={<Badge tone="warn">{t('sim.preview')}</Badge>} />
+      <div className="mx-6 mb-4 flex items-center gap-2 rounded-card border border-safety/50 bg-safety-soft px-4 py-2.5 text-[13px] text-safety-ink" role="note">
+        <CircleAlert aria-hidden className="size-4 shrink-0" />
+        <span>{t('sim.previewNotice')}</span>
+      </div>
       <div className="grid gap-4 px-6 xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
         {/* controls */}
         <div className="space-y-4">

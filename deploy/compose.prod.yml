@@ -40,9 +40,13 @@ services:
   # sets that role's password from the environment. Safe to re-run on every deploy.
   migrate:
     logging: *default-logging
-    # Pinned by digest so a rebuild or a new host gets exactly the tested database image.
-    # To upgrade: docker pull postgres:16, test, then copy the new RepoDigest here.
-    image: postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+      target: migrate
+      additional_contexts:
+        deploy: .
+    image: ${CENDORYX_MIGRATE_IMAGE:-cendoryx-migrate:local}
     restart: "no"
     depends_on:
       postgres:
@@ -53,10 +57,6 @@ services:
       PGDATABASE: cendoryx
       PGPASSWORD: ${CENDORYX_MIGRATOR_DB_PASSWORD:?set CENDORYX_MIGRATOR_DB_PASSWORD in deploy/.env}
       CENDORYX_APP_DB_PASSWORD: ${CENDORYX_APP_DB_PASSWORD:?set CENDORYX_APP_DB_PASSWORD in deploy/.env}
-    volumes:
-      - ../server/migrations:/cendoryx/migrations:ro
-      - ../server/dev/app-role.sql:/cendoryx/app-role.sql:ro
-      - ./migrate.sh:/cendoryx/migrate.sh:ro
     entrypoint: ["bash", "/cendoryx/migrate.sh"]
 
   api:
@@ -64,7 +64,8 @@ services:
     build:
       context: ../server
       dockerfile: Dockerfile
-    # Production hosts may pin by digest (set CENDORYX_API_IMAGE=repo@sha256:...) via deploy/docker-update.sh.
+      target: api
+    # Production hosts may pin by digest (set CENDORYX_API_IMAGE=repo@sha256:...) via updater or deploy/.env.
     image: ${CENDORYX_API_IMAGE:-cendoryx-api:${CENDORYX_IMAGE_TAG:-local}}
     restart: unless-stopped
     depends_on:
@@ -116,6 +117,9 @@ services:
       CENDORYX_SMTP_PASS: ${CENDORYX_SMTP_PASS:-}
       CENDORYX_ALERT_TELEGRAM_CHAT_ID: ${CENDORYX_ALERT_TELEGRAM_CHAT_ID:-}
       CENDORYX_TELEGRAM_BOT_TOKEN: ${CENDORYX_TELEGRAM_BOT_TOKEN:-}
+      # Sidecar updater (Fase 5): API talks over internal updater_net only.
+      CENDORYX_UPDATER_URL: http://updater:18910
+      CENDORYX_UPDATER_TOKEN: ${CENDORYX_UPDATER_TOKEN:?set CENDORYX_UPDATER_TOKEN in deploy/.env}
     volumes:
       - cendoryx_apk:/var/lib/cendoryx/apk
       # CA and server key material (readable by uid 10001), never baked into the image.
@@ -125,7 +129,12 @@ services:
       - "127.0.0.1:${CENDORYX_API_PORT:-8080}:8080"
       # Device listener: reachable from the factory network; TLS and mTLS end in the API.
       - "${CENDORYX_AGENT_BIND:-0.0.0.0}:${CENDORYX_AGENT_PORT:-8443}:8443"
+    networks:
+      - default
+      - updater_net
     read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=1536m,mode=1777
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
@@ -152,7 +161,44 @@ services:
       # Loopback only, like the API: front it with the real TLS terminator in production.
       - "127.0.0.1:${CENDORYX_WEB_PORT:-8902}:80"
 
+  # Sidecar updater: holds docker.sock so api remains read_only + cap_drop: ALL.
+  # No published ports; reachable only from api on internal updater_net.
+  updater:
+    logging: *default-logging
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+      target: updater
+    image: ${CENDORYX_UPDATER_IMAGE:-cendoryx-updater:local}
+    restart: unless-stopped
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${CENDORYX_DEPLOY_DIR:?set CENDORYX_DEPLOY_DIR in deploy/.env}:${CENDORYX_DEPLOY_DIR:?set CENDORYX_DEPLOY_DIR in deploy/.env}
+      - cendoryx_apk:/var/lib/cendoryx/apk
+      - updater_data:/var/lib/cendoryx-updater
+    environment:
+      CENDORYX_UPDATER_PRODUCT: cendoryx
+      CENDORYX_UPDATER_MODE: docker
+      CENDORYX_UPDATER_LISTEN_ADDR: 0.0.0.0:18910
+      CENDORYX_UPDATER_TOKEN: ${CENDORYX_UPDATER_TOKEN:?set CENDORYX_UPDATER_TOKEN in deploy/.env}
+      CENDORYX_UPDATER_DOCKER_COMPOSE_FILE: ${CENDORYX_DEPLOY_DIR}/compose.prod.yml
+      CENDORYX_UPDATER_ENV_FILE: ${CENDORYX_DEPLOY_DIR}/.env
+      CENDORYX_UPDATER_IMAGE_ALLOWLIST: ${CENDORYX_IMAGE_ALLOWLIST:-ghcr.io/}
+      CENDORYX_UPDATER_READY_URL: http://api:8080/readyz
+      CENDORYX_UPDATER_VERSION_URL: http://api:8080/v1/version
+      CENDORYX_UPDATER_DATABASE_URL: postgres://cendoryx_migrator:${CENDORYX_MIGRATOR_DB_PASSWORD:?set CENDORYX_MIGRATOR_DB_PASSWORD in deploy/.env}@postgres:5432/cendoryx?sslmode=disable
+      CENDORYX_UPDATER_DATA_DIR: /var/lib/cendoryx-updater
+      CENDORYX_UPDATER_APK_DIR: /var/lib/cendoryx/apk
+    networks:
+      - default
+      - updater_net
+
+networks:
+  updater_net:
+    internal: true
+
 volumes:
   pgdata:
   # Uploaded APK bytes; rebuildable by re-upload, so it is not part of the database backup.
   cendoryx_apk:
+  updater_data:

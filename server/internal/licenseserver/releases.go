@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -73,6 +74,10 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 		var req struct {
 			TOTPSecret string `json:"totp_secret"`
 			TOTPCode   string `json:"totp_code"`
+			Password   string `json:"password"`
+			// CurrentTOTPCode proves the factor already on the account during a self-service
+			// rotation, so the new code cannot be the only factor the caller knows.
+			CurrentTOTPCode string `json:"current_totp_code"`
 		}
 		if err := decodeJSON(w, r, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -88,6 +93,19 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 			return
 		}
 		now := opts.now()
+		// Fresh proof by the acting principal (not the target, whose password an owner
+		// cannot know): a stolen session alone must not change the factor posture.
+		if !operatorPasswordMatches(actor, req.Password) {
+			writeError(w, http.StatusUnauthorized, "unauthenticated", "current password is required")
+			return
+		}
+		if actor.ID == id && target.TOTPSecretSealed != "" {
+			raw, oerr := opts.Box.Open(target.TOTPSecretSealed, operatorTOTPLabel(target.Email))
+			if oerr != nil || auth.VerifyTOTP(string(raw), strings.TrimSpace(req.CurrentTOTPCode), now) != nil {
+				writeError(w, http.StatusBadRequest, "invalid_request", "the current authenticator code is required to rotate the factor")
+				return
+			}
+		}
 		sec := strings.TrimSpace(req.TOTPSecret)
 		if sec == "" || auth.VerifyTOTP(sec, req.TOTPCode, now) != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", "valid 2FA secret and 6-digit authenticator code are required")
@@ -103,6 +121,8 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 			writeError(w, http.StatusInternalServerError, "error", "failed to enable 2FA")
 			return
 		}
+		// A pre-change credential must not outlive the change.
+		_ = opts.Store.RevokeOperatorSessions(r.Context(), id)
 		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
 			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
 			Action: "operator.2fa_enable", TargetType: "operator", TargetID: op.ID,
@@ -121,6 +141,17 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 			writeError(w, http.StatusForbidden, "forbidden", "insufficient permissions")
 			return
 		}
+		var req struct {
+			Password string `json:"password"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		if !operatorPasswordMatches(actor, req.Password) {
+			writeError(w, http.StatusUnauthorized, "unauthenticated", "current password is required")
+			return
+		}
 		empty := ""
 		now := opts.now()
 		op, err := opts.Store.UpdateOperator(r.Context(), id, OperatorUpdate{TOTPSecretSealed: &empty}, now)
@@ -132,6 +163,7 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 			writeError(w, http.StatusInternalServerError, "error", "failed to disable 2FA")
 			return
 		}
+		_ = opts.Store.RevokeOperatorSessions(r.Context(), id)
 		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
 			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
 			Action: "operator.2fa_disable", TargetType: "operator", TargetID: op.ID,
@@ -284,6 +316,188 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fname))
 		http.ServeFile(w, r, full)
 	}))
+
+	mux.Handle("POST /v1/releases/{id}/promote", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid release id")
+			return
+		}
+		var req struct {
+			Channel string `json:"channel"`
+		}
+		if err := decodeOptionalJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		channel := strings.TrimSpace(req.Channel)
+		if channel == "" {
+			channel = release.ChannelStable
+		}
+		if !release.ValidChannel(channel) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "channel must be pilot or stable")
+			return
+		}
+		rel, err := opts.Store.PromoteRelease(r.Context(), id, channel, actor.Email)
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "release not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to promote release")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"release": rel})
+	})))
+
+	mux.Handle("POST /v1/releases/{id}/yank", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid release id")
+			return
+		}
+		var req struct {
+			Reason string `json:"reason"`
+		}
+		if err := decodeOptionalJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		rel, err := opts.Store.YankRelease(r.Context(), id, req.Reason, actor.Email, opts.now())
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "release not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to yank release")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"release": rel})
+	})))
+
+	mux.Handle("POST /v1/releases/{id}/unyank", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid release id")
+			return
+		}
+		rel, err := opts.Store.UnyankRelease(r.Context(), id, actor.Email)
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "release not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to unyank release")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"release": rel})
+	})))
+
+	mux.Handle("GET /v1/releases/{id}/bundle", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid release id")
+			return
+		}
+		target := strings.TrimSpace(r.URL.Query().Get("target"))
+		if !validBundleTarget(target) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "target must be one of linux-amd64, linux-arm64, windows-x64, docker-amd64, docker-arm64")
+			return
+		}
+		rel, err := opts.Store.GetRelease(r.Context(), id)
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "release not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to load release")
+			return
+		}
+		selected := filterArtifactsForTarget(rel.Artifacts, target)
+		if len(selected) == 0 {
+			writeError(w, http.StatusNotFound, "not_found", "target artifacts not available in release")
+			return
+		}
+		var m release.Manifest
+		if err := json.Unmarshal(rel.Manifest, &m); err != nil {
+			writeError(w, http.StatusInternalServerError, "invalid_manifest", "stored release manifest is invalid")
+			return
+		}
+		m.Artifacts = selected
+		bundleFile, err := stageFilteredReleaseTarGz(r.Context(), opts, rel, m)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "bundle_error", err.Error())
+			return
+		}
+		defer func() {
+			name := bundleFile.Name()
+			_ = bundleFile.Close()
+			_ = os.Remove(name)
+		}()
+		fname := fmt.Sprintf("%s-%s-%s.tar.gz", rel.Product, rel.Version, target)
+		w.Header().Set("Content-Type", "application/gzip")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fname))
+		http.ServeContent(w, r, fname, rel.ReleasedAt, bundleFile)
+	}))
+}
+
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	if r.Body == nil {
+		return nil
+	}
+	err := decodeJSON(w, r, dst)
+	if err != nil && strings.Contains(err.Error(), "EOF") {
+		return nil
+	}
+	return err
+}
+
+func validBundleTarget(target string) bool {
+	switch target {
+	case "linux-amd64", "linux-arm64", "windows-x64", "docker-amd64", "docker-arm64":
+		return true
+	default:
+		return false
+	}
+}
+
+func filterArtifactsForTarget(artifacts []release.ArtifactSpec, target string) []release.ArtifactSpec {
+	var primary, apks []release.ArtifactSpec
+	for _, a := range artifacts {
+		if a.Kind == "apk" {
+			apks = append(apks, a)
+			continue
+		}
+		if a.Kind == "docker" {
+			continue
+		}
+		switch target {
+		case "linux-amd64":
+			if a.OS == "linux" && a.Arch == "amd64" && a.Kind != "docker-archive" {
+				primary = append(primary, a)
+			}
+		case "linux-arm64":
+			if a.OS == "linux" && a.Arch == "arm64" && a.Kind != "docker-archive" {
+				primary = append(primary, a)
+			}
+		case "windows-x64":
+			if a.OS == "windows" || a.Kind == "msi" {
+				primary = append(primary, a)
+			}
+		case "docker-amd64":
+			if a.Kind == "docker-archive" && a.Arch == "amd64" {
+				primary = append(primary, a)
+			}
+		case "docker-arm64":
+			if a.Kind == "docker-archive" && a.Arch == "arm64" {
+				primary = append(primary, a)
+			}
+		}
+	}
+	if len(primary) == 0 {
+		return nil
+	}
+	return append(primary, apks...)
 }
 
 func resolveReleaseStorageDir(ctx context.Context, opts Options) (string, error) {
@@ -473,7 +687,11 @@ func handleUploadRelease(w http.ResponseWriter, r *http.Request, opts Options) {
 		writeError(w, http.StatusInternalServerError, "storage_error", "cannot prepare product directory")
 		return
 	}
-	if err := os.Rename(stagingDir, finalDir); err != nil {
+	if err := renameWithRetry(stagingDir, finalDir); err != nil {
+		// The underlying error is logged (never returned): on Windows it distinguishes a
+		// transient sharing violation from a real permission or layout problem, which the
+		// generic wire message cannot.
+		slog.Error("store release artifacts", "error", err, "staging", stagingDir, "final", finalDir)
 		writeError(w, http.StatusInternalServerError, "storage_error", "failed to store release artifacts")
 		return
 	}

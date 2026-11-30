@@ -9,31 +9,21 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/release"
+	"github.com/cendoryx/cendoryx/server/internal/testpg"
 )
 
 func TestPGStoreEndToEnd(t *testing.T) {
-	url := os.Getenv("CENDORYX_CENTRAL_TEST_DATABASE_URL")
-	if url == "" {
-		t.Skip("CENDORYX_CENTRAL_TEST_DATABASE_URL not set")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	pool, err := pgxpool.New(ctx, url)
-	if err != nil {
-		t.Fatalf("connect: %v", err)
-	}
-	defer pool.Close()
+	_, pool := testpg.CentralDB(t, ctx, true)
 
 	st := NewPGStore(pool)
 	box := testBox(t)
@@ -227,5 +217,22 @@ func TestPGStoreEndToEnd(t *testing.T) {
 	}
 	if gotRel, err := st.GetRelease(ctx, rel1.ID); err != nil || gotRel.ID != rel1.ID || len(gotRel.Artifacts) != 1 {
 		t.Fatalf("GetRelease = %+v, %v", gotRel, err)
+	}
+
+	// Fase 3 fleet controls in PGStore: promote, yank, unyank, installation pin.
+	if promRel, err := st.PromoteRelease(ctx, rel1.ID, release.ChannelStable, op.Email); err != nil || promRel.EffectiveChannel != release.ChannelStable {
+		t.Fatalf("PromoteRelease = %+v, %v", promRel, err)
+	}
+	if yankRel, err := st.YankRelease(ctx, rel1.ID, "pg yank test", op.Email, now); err != nil || yankRel.YankedAt == nil {
+		t.Fatalf("YankRelease = %+v, %v", yankRel, err)
+	}
+	if unyankRel, err := st.UnyankRelease(ctx, rel1.ID, op.Email); err != nil || unyankRel.YankedAt != nil {
+		t.Fatalf("UnyankRelease = %+v, %v", unyankRel, err)
+	}
+	if pinnedInst, err := st.SetInstallationPin(ctx, inst.ID, "0.2.0", op.Email); err != nil || pinnedInst.PinnedVersion != "0.2.0" {
+		t.Fatalf("SetInstallationPin = %+v, %v", pinnedInst, err)
+	}
+	if unpinnedInst, err := st.SetInstallationPin(ctx, inst.ID, "", op.Email); err != nil || unpinnedInst.PinnedVersion != "" {
+		t.Fatalf("SetInstallationPin(unpin) = %+v, %v", unpinnedInst, err)
 	}
 }

@@ -166,3 +166,38 @@ func TestNetworkStatusIsForInstanceAdmins(t *testing.T) {
 		}
 	}
 }
+
+// The documented remedy must actually separate callers: with the bundled nginx (which
+// appends the host proxy's address) the client is the second entry from the right, and an
+// undeclared peer can never choose its own limiter identity (design task 18).
+func TestClientKeySeparatesTrustedProxyClients(t *testing.T) {
+	const proxyPeer = "172.18.0.5:41000"
+	r1 := httptest.NewRequest(http.MethodPost, "/v1/auth/login", nil)
+	r1.RemoteAddr = proxyPeer
+	r1.Header.Set("X-Forwarded-For", "198.51.100.1, 203.0.113.7")
+	r2 := httptest.NewRequest(http.MethodPost, "/v1/auth/login", nil)
+	r2.RemoteAddr = proxyPeer
+	r2.Header.Set("X-Forwarded-For", "198.51.100.2, 203.0.113.8")
+
+	opts := Options{TrustProxy: true, TrustProxyHops: 1}
+	if clientKey(r1, opts) == clientKey(r2, opts) {
+		t.Fatal("two clients through the proxy share one limiter key")
+	}
+
+	// TrustProxy means the operator declares that EVERY peer reaching the API is a proxy,
+	// so a hop count alone cannot distinguish an undeclared caller. The declaration that can
+	// is the trusted-proxy list: there an undeclared peer keeps its own address.
+	listed := Options{Network: fakeNetwork{proxies: []netip.Prefix{netip.MustParsePrefix("172.18.0.0/16")}}}
+	undeclared := httptest.NewRequest(http.MethodPost, "/v1/auth/login", nil)
+	undeclared.RemoteAddr = "203.0.113.99:5000"
+	undeclared.Header.Set("X-Forwarded-For", "1.2.3.4")
+	if got := clientKey(undeclared, listed); got != "203.0.113.99" {
+		t.Fatalf("an undeclared peer chose its own identity: %s", got)
+	}
+	behind := httptest.NewRequest(http.MethodPost, "/v1/auth/login", nil)
+	behind.RemoteAddr = "172.18.0.5:5000"
+	behind.Header.Set("X-Forwarded-For", "203.0.113.7")
+	if got := clientKey(behind, listed); got != "203.0.113.7" {
+		t.Fatalf("a declared proxy's client was not resolved: %s", got)
+	}
+}

@@ -205,6 +205,12 @@ func canonicalCopy(m Manifest) (Manifest, []byte, error) {
 			if a.SizeBytes <= 0 {
 				return Manifest{}, nil, fmt.Errorf("%w: artifact %s size_bytes must be positive", ErrInvalidManifest, a.Filename)
 			}
+			if a.Kind == "docker-archive" {
+				a.Digest = strings.ToLower(strings.TrimSpace(a.Digest))
+				if !validSha256Digest(a.Digest) {
+					return Manifest{}, nil, fmt.Errorf("%w: docker-archive artifact %q requires valid sha256:<64hex> digest", ErrInvalidManifest, a.Filename)
+				}
+			}
 		}
 		if _, dup := seenFiles[a.Filename]; dup {
 			return Manifest{}, nil, fmt.Errorf("%w: duplicate artifact filename %q", ErrInvalidManifest, a.Filename)
@@ -237,6 +243,12 @@ func canonicalCopy(m Manifest) (Manifest, []byte, error) {
 		return Manifest{}, nil, fmt.Errorf("marshal canonical manifest: %w", err)
 	}
 	return unsigned, payload, nil
+}
+
+// ValidateManifest validates structural and artifact constraints without checking signature or files.
+func ValidateManifest(m Manifest) error {
+	_, _, err := canonicalCopy(m)
+	return err
 }
 
 // SignManifest normalizes, validates, and signs a release manifest with Ed25519.
@@ -393,6 +405,24 @@ func InferArtifactSpec(path string) (ArtifactSpec, error) {
 		spec.Arch = "amd64"
 		spec.Variant = "all-in-one"
 		spec.Kind = "msi"
+	case strings.HasPrefix(lower, "cendoryx-docker-") && strings.HasSuffix(lower, ".tar.gz"):
+		spec.OS = "linux"
+		spec.Kind = "docker-archive"
+		body := strings.TrimSuffix(strings.TrimPrefix(lower, "cendoryx-docker-"), ".tar.gz")
+		if svcVer, arch, ok := strings.Cut(body, "-linux-"); ok {
+			spec.Arch = arch
+			for i := 0; i+1 < len(svcVer); i++ {
+				if svcVer[i] == '-' && svcVer[i+1] >= '0' && svcVer[i+1] <= '9' {
+					spec.Variant = svcVer[:i]
+					break
+				}
+			}
+			if spec.Variant == "" {
+				spec.Variant = svcVer
+			}
+		} else {
+			spec.Arch = "amd64"
+		}
 	case strings.HasSuffix(lower, ".tar.gz"):
 		spec.OS = "linux"
 		spec.Kind = "tar.gz"

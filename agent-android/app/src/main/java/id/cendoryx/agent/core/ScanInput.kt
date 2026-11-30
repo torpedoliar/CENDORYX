@@ -11,6 +11,16 @@ object ScanInput {
     /** Broadcast action the scanner profile is configured to send. */
     const val ACTION = "id.cendoryx.agent.SCAN"
 
+    /**
+     * Who published a scan. The action is broadcast by an EXPORTED receiver (the scanner
+     * service lives in another app), so any app on the handset can send it; the source only
+     * classifies the report and never authenticates it. A scan that did not come from the
+     * scanner integration needs the person at the device to confirm it.
+     */
+    /** Text shown to the operator before an untrusted scan starts a shift. */
+    fun confirmationText(employeeId: String): String =
+        "Mulai shift untuk " + employeeId + "? Konfirmasi hanya jika Anda baru memindai kartu."
+
     /** Extra names tried in order: Zebra DataWedge, Honeywell, then a generic name. */
     val EXTRA_KEYS = listOf("com.symbol.datawedge.data_string", "data", "barcode")
 

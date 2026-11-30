@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -217,8 +218,10 @@ func TestPilotReportMetricsAndTenantIsolation(t *testing.T) {
 	if m.RemoteTotal != 3 || m.RemoteConnected != 2 || m.RemoteSuccessPct == nil || math.Abs(*m.RemoteSuccessPct-66.666) > 0.2 {
 		t.Fatalf("remote metrics mismatch: %+v", m)
 	}
-	if m.LastBackupStatus == "" {
-		t.Fatalf("expected non-empty LastBackupStatus, got empty")
+	// backup_run has no tenant column, so a tenant-scoped report must not read it: the
+	// status belongs to the instance admin surface only.
+	if strings.Contains(fmt.Sprintf("%+v", m), "backup") {
+		t.Fatalf("tenant pilot metrics still carry installation-wide backup state: %+v", m)
 	}
 
 	// Empty tenant must stay isolated via RLS and return zero/nil samples cleanly.

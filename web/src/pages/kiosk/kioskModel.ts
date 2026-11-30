@@ -1,5 +1,5 @@
 import {
-  ArrowLeftRight, Boxes, Calculator, Camera, ClipboardCheck, Factory, FileText, Globe, HardHat, MessageSquare, PackageSearch, Printer, ScanBarcode, Wrench,
+  ArrowLeftRight, Boxes, Calculator, Camera, ClipboardCheck, Factory, FileText, Globe, HardHat, MessageSquare, Package, PackageSearch, Printer, ScanBarcode, Wrench,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -23,6 +23,21 @@ export const catalog: KioskApp[] = [
   { id: 'stock', name: 'Stock Lookup', nameId: 'Cek Stok', pkg: 'com.sli.wms.lookup', icon: Boxes, tone: '#1F2328' },
 ]
 export const appById = Object.fromEntries(catalog.map((a) => [a.id, a])) as Record<string, KioskApp>
+const appByPkg = Object.fromEntries(catalog.map((a) => [a.pkg, a])) as Record<string, KioskApp>
+
+/** Resolves either a demo catalog id ('wms') or a live Android package ID ('com.android.chrome'). */
+export function resolveKioskApp(idOrPkg: string): KioskApp {
+  const byId = appById[idOrPkg]
+  if (byId) return byId
+  const byPkg = appByPkg[idOrPkg]
+  if (byPkg) return byPkg
+  const short = idOrPkg.split('.').slice(-1)[0] || idOrPkg
+  return { id: idOrPkg, name: short, nameId: short, pkg: idOrPkg, icon: Package, tone: '#37474F' }
+}
+
+export function packageIdOf(idOrPkg: string): string {
+  return appById[idOrPkg]?.pkg ?? idOrPkg
+}
 
 export type Wallpaper = 'paper' | 'graphite' | 'blueprint'
 export type KioskConfig = {

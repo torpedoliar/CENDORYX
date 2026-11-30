@@ -50,7 +50,7 @@ export function SecurityCard() {
     setError(''); setBusy(true)
     try {
       const r = await beginTwoFactor(base, password)
-      setSecret(r.secret); setOtpauth(r.otpauth_uri)
+      setPassword(''); setSecret(r.secret); setOtpauth(r.otpauth_uri)
     } catch (err) {
       setError(err instanceof ApiError && err.status === 401 ? t('security.wrongPassword') : t('security.failed'))
     } finally {
@@ -61,7 +61,7 @@ export function SecurityCard() {
   const confirm = async () => {
     setError(''); setBusy(true)
     try {
-      await confirmTwoFactor(base, secret, code)
+      await confirmTwoFactor(base, secret, code, password)
       toast({ tone: 'ok', title: t('security.enabled') })
       signOut()
     } catch (err) {
@@ -129,6 +129,9 @@ export function SecurityCard() {
                 <div className="label-mech">{t('security.manual')}</div>
                 <p className="mt-1 break-all rounded-ctl border border-line bg-sunken px-3 py-2 font-mono text-[13px]">{secret}</p>
               </div>
+              <FormRow label={t('auth.password')}>
+                <input type="password" autoComplete="current-password" className={inputCls} value={password} onChange={(e) => setPassword(e.target.value)} />
+              </FormRow>
               <FormRow label={t('auth.otp')}>
                 <input inputMode="numeric" maxLength={6} autoComplete="one-time-code" className={inputCls + ' font-mono text-center text-[20px] tracking-[0.3em]'} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))} />
               </FormRow>
@@ -141,7 +144,7 @@ export function SecurityCard() {
             <Button variant="ghost" onClick={close}>{t('common.cancel')}</Button>
             {open === 'off' && <Button variant="danger" disabled={busy || !password} onClick={() => void disable()}>{t('security.disable')}</Button>}
             {open === 'on' && !secret && <Button disabled={busy || !password} onClick={() => void begin()}>{t('common.next')}</Button>}
-            {open === 'on' && secret && <Button variant="primary" disabled={busy || code.length !== 6} onClick={() => void confirm()}>{t('security.enable')}</Button>}
+            {open === 'on' && secret && <Button variant="primary" disabled={busy || !password || code.length !== 6} onClick={() => void confirm()}>{t('security.enable')}</Button>}
           </div>
         </div>
       </Modal>

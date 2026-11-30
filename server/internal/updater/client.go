@@ -28,14 +28,16 @@ type Client struct {
 }
 
 type HealthStatus struct {
-	Configured bool        `json:"configured"`
-	Reachable  bool        `json:"reachable"`
-	Version    string      `json:"version,omitempty"`
-	Product    string      `json:"product,omitempty"`
-	Mode       string      `json:"mode,omitempty"`
-	Busy       bool        `json:"busy"`
-	Error      string      `json:"error,omitempty"`
-	History    []RunRecord `json:"history,omitempty"`
+	Configured        bool        `json:"configured"`
+	Reachable         bool        `json:"reachable"`
+	Version           string      `json:"version,omitempty"`
+	Product           string      `json:"product,omitempty"`
+	Mode              string      `json:"mode,omitempty"`
+	Busy              bool        `json:"busy"`
+	RollbackAvailable bool        `json:"rollback_available"`
+	RollbackToVersion string      `json:"rollback_to_version,omitempty"`
+	Error             string      `json:"error,omitempty"`
+	History           []RunRecord `json:"history,omitempty"`
 }
 
 func NewClient(baseURL, token string) *Client {
@@ -187,6 +189,54 @@ func (c *Client) Apply(ctx context.Context, p ApplyParams) (RunRecord, error) {
 	}
 	req.Header.Set("Authorization", "Bearer "+c.Token)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
+
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return RunRecord{}, err
+	}
+	defer resp.Body.Close()
+
+	var body struct {
+		Status string    `json:"status"`
+		Reason string    `json:"reason"`
+		Run    RunRecord `json:"run"`
+	}
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	_ = json.Unmarshal(raw, &body)
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusAccepted {
+		msg := strings.TrimSpace(body.Reason)
+		if msg == "" {
+			msg = fmt.Sprintf("updater returned HTTP %d", resp.StatusCode)
+		}
+		return body.Run, errors.New(msg)
+	}
+	return body.Run, nil
+}
+
+// Rollback asks the local updater daemon to restore the previous native binaries.
+func (c *Client) Rollback(ctx context.Context, trigger string, async bool) (RunRecord, error) {
+	if !c.Configured() {
+		return RunRecord{}, errors.New("updater service is not configured")
+	}
+	if strings.TrimSpace(trigger) == "" {
+		trigger = "rollback"
+	}
+	payload, err := json.Marshal(struct {
+		Trigger string `json:"trigger"`
+		Async   bool   `json:"async"`
+	}{
+		Trigger: trigger,
+		Async:   async,
+	})
+	if err != nil {
+		return RunRecord{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/v1/rollback", bytes.NewReader(payload))
+	if err != nil {
+		return RunRecord{}, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.Token)
+	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.httpClient().Do(req)
 	if err != nil {

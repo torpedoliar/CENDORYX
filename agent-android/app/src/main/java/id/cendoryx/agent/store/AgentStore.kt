@@ -15,6 +15,9 @@ import id.cendoryx.agent.core.EnrollmentConfig
 import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
 import id.cendoryx.agent.core.KeyAliases
+import id.cendoryx.agent.core.WipeIntent
+import id.cendoryx.agent.core.WipeIntentState
+import id.cendoryx.agent.core.WipeIntentStore
 
 /** Result of the most recent sync, shown on the status screen and never containing secrets. */
 data class RunInfo(val outcome: String, val detail: String?, val atEpochMs: Long)
@@ -63,8 +66,10 @@ class AgentStore(context: Context) {
                 .remove(KEY_GROUP_ID)
                 .remove(KEY_CREDENTIAL_EXPIRES_AT)
                 .remove(KEY_PENDING_WIPE_ID)
+                .remove(KEY_PENDING_WIPE_DEVICE)
                 .remove(KEY_PENDING_WIPE_AT)
                 .remove(KEY_PENDING_WIPE_EXPIRES_AT)
+                .remove(KEY_PENDING_WIPE_STATE)
                 .remove(KEY_CLIENT_CERT)
                 .remove(KEY_CLIENT_CERT_EXPIRES)
                 .remove(KEY_FORCE_RENEW)
@@ -455,13 +460,69 @@ class AgentStore(context: Context) {
         }
     }
 
+    // ---- pending wipe ---------------------------------------------------------------
+
+    /**
+     * The accepted-but-not-yet-run wipe. Transitions PENDING_ACK -> ACK_ATTEMPTED ->
+     * ACK_CONFIRMED via synchronous commits so an unconfirmed intent never wipes the device
+     * on the next pass before the server has recorded the ack.
+     */
+    fun savePendingWipe(wipe: WipeIntent): Boolean = prefs.edit()
+        .putString(KEY_PENDING_WIPE_ID, wipe.commandId)
+        .putString(KEY_PENDING_WIPE_DEVICE, wipe.deviceId)
+        .putLong(KEY_PENDING_WIPE_AT, wipe.acceptedAt)
+        .putLong(KEY_PENDING_WIPE_EXPIRES_AT, wipe.expiresAt)
+        .putString(KEY_PENDING_WIPE_STATE, wipe.state.name)
+        .commit()
+
+    fun pendingWipe(): WipeIntent? {
+        val id = prefs.getString(KEY_PENDING_WIPE_ID, null)?.takeIf { it.isNotBlank() } ?: return null
+        val device = prefs.getString(KEY_PENDING_WIPE_DEVICE, null)?.takeIf { it.isNotBlank() } ?: return null
+        val state = WipeIntentState.fromStored(prefs.getString(KEY_PENDING_WIPE_STATE, null))
+        return WipeIntent(
+            commandId = id,
+            deviceId = device,
+            acceptedAt = prefs.getLong(KEY_PENDING_WIPE_AT, 0L),
+            expiresAt = prefs.getLong(KEY_PENDING_WIPE_EXPIRES_AT, 0L),
+            state = state,
+        )
+    }
+
+    fun clearPendingWipe(): Boolean = prefs.edit()
+        .remove(KEY_PENDING_WIPE_ID)
+        .remove(KEY_PENDING_WIPE_DEVICE)
+        .remove(KEY_PENDING_WIPE_AT)
+        .remove(KEY_PENDING_WIPE_EXPIRES_AT)
+        .remove(KEY_PENDING_WIPE_STATE)
+        .commit()
+
+    fun wipeIntentStore(): WipeIntentStore = object : WipeIntentStore {
+        override fun load(): WipeIntent? = pendingWipe()
+        override fun save(intent: WipeIntent): Boolean = savePendingWipe(intent)
+        override fun clear(): Boolean = clearPendingWipe()
+    }
+
     // ---- ack bookkeeping -------------------------------------------------------------
 
-    fun ackLedger(): AckLedger = AckLedger(capacity = ACK_CAPACITY, initial = parseLedger(prefs.getString(KEY_ACK_IDS, null)))
+    fun ackLedger(): AckLedger = AckLedger(
+        capacity = ACK_CAPACITY,
+        initial = parseLedger(prefs.getString(KEY_ACK_IDS, null)),
+        startedIds = parseStarted(prefs.getString(KEY_ACK_STARTED, null)),
+    )
 
-    fun saveAckLedger(ledger: AckLedger): Boolean = prefs.edit().putString(
-        KEY_ACK_IDS, Json.encode(ledger.snapshot().mapValues { (_, ack) -> mapOf("result" to ack.result, "reason" to ack.reason) }),
-    ).commit()
+    fun saveAckLedger(ledger: AckLedger): Boolean = prefs.edit()
+        .putString(KEY_ACK_IDS, Json.encode(ledger.snapshot().mapValues { (_, ack) -> mapOf("result" to ack.result, "reason" to ack.reason) }))
+        .putString(KEY_ACK_STARTED, Json.encode(ledger.startedSnapshot().toList()))
+        .commit()
+
+    private fun parseStarted(raw: String?): Set<String> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return try {
+            (Json.parse(raw) as? List<*>)?.mapNotNull { it as? String }?.toSet() ?: emptySet()
+        } catch (e: JsonException) {
+            emptySet()
+        }
+    }
 
     private fun parseLedger(raw: String?): Map<String, AckOutcome> {
         if (raw.isNullOrBlank()) return emptyMap()
@@ -572,9 +633,12 @@ class AgentStore(context: Context) {
         const val KEY_APPLIED_POLICY_VERSION = "applied_policy_version"
         const val KEY_CREDENTIAL_EXPIRES_AT = "credential_expires_at"
         const val KEY_ACK_IDS = "acked_command_ids"
+        const val KEY_ACK_STARTED = "started_command_ids"
         const val KEY_PENDING_WIPE_ID = "pending_wipe_id"
+        const val KEY_PENDING_WIPE_DEVICE = "pending_wipe_device"
         const val KEY_PENDING_WIPE_AT = "pending_wipe_at"
         const val KEY_PENDING_WIPE_EXPIRES_AT = "pending_wipe_expires_at"
+        const val KEY_PENDING_WIPE_STATE = "pending_wipe_state"
         const val KEY_DEVICE_KEY = "device_key"
         const val KEY_LAST_RUN_OUTCOME = "last_run_outcome"
         const val KEY_LAST_RUN_DETAIL = "last_run_detail"

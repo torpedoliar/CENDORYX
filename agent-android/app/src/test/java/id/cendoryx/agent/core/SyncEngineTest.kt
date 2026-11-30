@@ -235,7 +235,7 @@ class SyncEngineTest {
         val api = FakeApi()
         api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("c-1", "lock", emptyMap(), null))))
         api.ackResponses.add(AgentResponse.Retryable(503, "HTTP 503"))
-        api.ackResponses.add(AgentResponse.Success(AckDisposition.RECORDED))
+        api.ackResponses.add(AgentResponse.Success(AckReceipt("c-1", credential.deviceId, "succeeded")))
         val ledger = AckLedger()
         val report = engine(api, ledger = ledger).sync(heartbeatFacts)
 
@@ -246,10 +246,10 @@ class SyncEngineTest {
         assertTrue(ledger.contains("c-1"))
     }
 
-    @Test fun anAlreadyRecordedAckCountsAsDone() {
+    @Test fun anAlreadyGoneAckCountsAsDone() {
         val api = FakeApi()
         api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("c-1", "lock", emptyMap(), null))))
-        api.ackResponses.add(AgentResponse.Success(AckDisposition.ALREADY_RECORDED))
+        api.ackResponses.add(AgentResponse.Rejected(404, "HTTP 404"))
         val ledger = AckLedger()
         engine(api, ledger = ledger).sync(heartbeatFacts)
 
@@ -598,7 +598,7 @@ class SyncEngineTest {
         var policyAttempts = 0
         var lastHeartbeatFacts: HeartbeatFacts? = null
         val claimResponses = ArrayDeque<AgentResponse<List<AgentCommand>>>()
-        val ackResponses = ArrayDeque<AgentResponse<AckDisposition>>()
+        val ackResponses = ArrayDeque<AgentResponse<AckReceipt>>()
         var enrollAttempts = 0
 
         override fun enroll(token: String, facts: DeviceFacts): AgentResponse<EnrollmentGrant> {
@@ -623,10 +623,11 @@ class SyncEngineTest {
             return claimResponses.removeFirstOrNull() ?: AgentResponse.Success(emptyList())
         }
 
-        override fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckDisposition> {
+        override fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckReceipt> {
             calls += "ack:" + commandId
             acks += commandId to ack
-            return ackResponses.removeFirstOrNull() ?: AgentResponse.Success(AckDisposition.RECORDED)
+            return ackResponses.removeFirstOrNull()
+                ?: AgentResponse.Success(AckReceipt(commandId, "dev-1", ack.result))
         }
     }
 

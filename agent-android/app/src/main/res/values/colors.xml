@@ -14,4 +14,7 @@
     <color name="op_ok">#1B5E20</color>
     <color name="op_danger">#B71C1C</color>
     <color name="status_error">#B71C1C</color>
+    <color name="op_graphite_tile">#2A2F35</color>
+    <color name="op_graphite_line">#3A3F45</color>
+    <color name="op_blueprint_bg">#EFF3F8</color>
 </resources>

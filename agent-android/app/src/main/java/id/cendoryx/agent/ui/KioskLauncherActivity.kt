@@ -5,10 +5,13 @@ import android.app.ActivityManager
 import android.app.admin.DevicePolicyManager
 import android.content.Intent
 import android.graphics.Typeface
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.BatteryManager
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -16,8 +19,10 @@ import android.widget.ScrollView
 import android.widget.TextClock
 import android.widget.TextView
 import id.cendoryx.agent.R
+import id.cendoryx.agent.core.KioskLayout
 import id.cendoryx.agent.core.KioskMode
 import id.cendoryx.agent.core.KioskPlan
+import id.cendoryx.agent.core.KioskStripConfig
 import id.cendoryx.agent.store.AgentStore
 
 /**
@@ -43,7 +48,8 @@ class KioskLauncherActivity : Activity() {
             leaveKiosk()
             return
         }
-        val allowlist = kioskAllowlist()
+        val rule = KioskExitGesture.kioskRule(store)
+        val allowlist = rule?.allowlist ?: emptyList()
         val plan = KioskPlan.forAllowlist(allowlist, packageName, ::isLaunchable)
         if (plan.mode != KioskMode.LAUNCHER) {
             // The kiosk rule is gone but the platform may still hold the HOME role for this
@@ -59,7 +65,7 @@ class KioskLauncherActivity : Activity() {
         if (!locked) {
             try { startLockTask() } catch (_: Exception) { /* next resume retries */ }
         }
-        buildTiles(allowlist)
+        buildTiles(allowlist, rule?.layout)
     }
 
     private fun leaveKiosk() {
@@ -87,7 +93,7 @@ class KioskLauncherActivity : Activity() {
         }
     }
 
-    private fun kioskAllowlist(): List<String> = KioskExitGesture.kioskRule(store)?.allowlist ?: emptyList()
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
     private fun isLaunchable(pkg: String): Boolean = try {
         packageManager.getLaunchIntentForPackage(pkg) != null
@@ -95,22 +101,27 @@ class KioskLauncherActivity : Activity() {
         false
     }
 
-    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
-
-    /** design-system §12b: 2 columns on a handheld, 3 on a small tablet, 4 on a large one. */
-    private fun columnsFor(widthDp: Int): Int = when {
-        widthDp >= 840 -> 4
-        widthDp >= 600 -> 3
-        else -> 2
+    private fun isOnlineWifi(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return false
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
-    private fun buildTiles(allowlist: List<String>) {
+    private fun buildTiles(allowlist: List<String>, layout: KioskLayout?) {
         val widthDp = resources.configuration.screenWidthDp
-        val columns = columnsFor(widthDp)
+        val columns = KioskPlan.resolvedColumns(layout, widthDp)
         val outer = dp(16)
         val gap = dp(12)
         // Tiles share the width so they always fit the screen; never narrower than 96dp.
-        val tileWidth = maxOf(dp(96), (dp(widthDp) - 2 * outer - (columns - 1) * gap) / columns)
+        val tileWidth = KioskPlan.tileWidthPx(dp(widthDp), outer, gap, columns, dp(96))
+        val darkWallpaper = layout?.wallpaper == "graphite"
+        val bgColor = when (layout?.wallpaper) {
+            "graphite" -> getColor(R.color.op_graphite)
+            "blueprint" -> getColor(R.color.op_blueprint_bg)
+            else -> getColor(R.color.op_paper)
+        }
         val grid = GridLayout(this).apply { columnCount = columns }
         var index = 0
         for (pkg in allowlist.distinct()) {
@@ -122,7 +133,7 @@ class KioskLauncherActivity : Activity() {
                 if (index % columns != 0) leftMargin = gap
                 topMargin = gap
             }
-            grid.addView(tile(pkg, launch), params)
+            grid.addView(tile(pkg, launch, layout, darkWallpaper), params)
             index++
         }
         val scroll = ScrollView(this).apply {
@@ -135,58 +146,101 @@ class KioskLauncherActivity : Activity() {
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(getColor(R.color.op_paper))
-            addView(statusStrip())
+            setBackgroundColor(bgColor)
+            addView(statusStrip(layout))
             addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         }
         setContentView(root)
     }
 
     /**
-     * Fixed status strip (design-system §12b): organisation label on the left, clock and
-     * battery on the right, graphite so it reads as system chrome rather than an app tile.
+     * Fixed status strip (design-system §12b): organisation label/logo on the left, optional
+     * shift status, connectivity, clock and battery on the right. Exit PIN gesture stays
+     * attached regardless of which strip badges are hidden.
      */
-    private fun statusStrip(): View {
+    private fun statusStrip(layout: KioskLayout?): View {
+        val strip = layout?.strip ?: KioskStripConfig()
         val onGraphite = getColor(R.color.op_on_graphite)
+        val logo = if (layout?.showLogo != false) {
+            ImageView(this).apply {
+                val sz = dp(24)
+                layoutParams = LinearLayout.LayoutParams(sz, sz).apply { marginEnd = dp(10) }
+                setImageDrawable(applicationInfo.loadIcon(packageManager))
+            }
+        } else null
+        val customTitle = layout?.headerTitle?.trim()?.takeIf { it.isNotEmpty() }
         val label = TextView(this).apply {
-            // applicationInfo is always available for our own package; no lookup can fail.
-            text = applicationInfo.loadLabel(packageManager)
+            text = customTitle ?: applicationInfo.loadLabel(packageManager)
             textSize = 16f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setTextColor(onGraphite)
         }
-        val clock = TextClock(this).apply {
-            format12Hour = null
-            format24Hour = "HH:mm"
-            textSize = 16f
-            typeface = Typeface.MONOSPACE
-            setTextColor(onGraphite)
-        }
-        val battery = TextView(this).apply {
-            val pct = getSystemService(BatteryManager::class.java)
-                ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
-            text = if (pct in 0..100) "  $pct%" else ""
-            textSize = 16f
-            typeface = Typeface.MONOSPACE
-            setTextColor(onGraphite)
-        }
-        // The organisation label is the exit gesture target: five taps open the admin PIN.
+        // The organisation label is ALWAYS the exit gesture target: five taps open admin PIN.
         KioskExitGesture(this, store) { leaveKiosk() }.attach(label)
-        return LinearLayout(this).apply {
+
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(label)
+            if (strip.operator) {
+                val active = store.activeShift()
+                addView(TextView(this@KioskLauncherActivity).apply {
+                    text = active?.let { "${it.second} (${it.first})" } ?: getString(R.string.shift_none)
+                    textSize = 11f
+                    setTextColor(onGraphite)
+                })
+            }
+        }
+
+        val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundColor(getColor(R.color.op_graphite))
             setPadding(dp(16), dp(12), dp(16), dp(12))
             minimumHeight = dp(56)
-            addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(clock)
-            addView(battery)
+            if (logo != null) addView(logo)
+            addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         }
+        if (strip.endShift && store.activeShift() != null) {
+            bar.addView(Button(this).apply {
+                setText(R.string.end_shift)
+                textSize = 11f
+                setPadding(dp(8), 0, dp(8), 0)
+                setOnClickListener { startActivity(Intent(this@KioskLauncherActivity, StatusActivity::class.java)) }
+            })
+        }
+        if (strip.wifi) {
+            bar.addView(TextView(this).apply {
+                text = if (isOnlineWifi()) "Wi-Fi  " else "Offline  "
+                textSize = 12f
+                typeface = Typeface.MONOSPACE
+                setTextColor(onGraphite)
+            })
+        }
+        if (strip.clock) {
+            bar.addView(TextClock(this).apply {
+                format12Hour = null
+                format24Hour = "HH:mm"
+                textSize = 16f
+                typeface = Typeface.MONOSPACE
+                setTextColor(onGraphite)
+            })
+        }
+        if (strip.battery) {
+            bar.addView(TextView(this).apply {
+                val pct = getSystemService(BatteryManager::class.java)
+                    ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+                text = if (pct in 0..100) "  $pct%" else ""
+                textSize = 16f
+                typeface = Typeface.MONOSPACE
+                setTextColor(onGraphite)
+            })
+        }
+        return bar
     }
 
-    private fun tile(pkg: String, launch: Intent?): View {
+    private fun tile(pkg: String, launch: Intent?, layout: KioskLayout?, dark: Boolean): View {
         val icon = ImageView(this).apply {
-            val size = dp(64)
+            val size = dp(KioskPlan.iconSizeDp(layout))
             layoutParams = LinearLayout.LayoutParams(size, size)
             if (launch != null) {
                 try { setImageDrawable(packageManager.getApplicationIcon(pkg)) } catch (_: Exception) {}
@@ -199,9 +253,9 @@ class KioskLauncherActivity : Activity() {
                 packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
             } catch (_: Exception) { pkg }
             text = name
-            textSize = 16f
+            textSize = if (layout?.tile == "l") 17f else 16f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            setTextColor(getColor(R.color.op_ink))
+            setTextColor(getColor(if (dark) R.color.op_on_graphite else R.color.op_ink))
             gravity = Gravity.CENTER
             maxLines = 2
             setPadding(0, dp(8), 0, 0)
@@ -209,9 +263,9 @@ class KioskLauncherActivity : Activity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            minimumHeight = dp(120)
+            minimumHeight = dp(KioskPlan.tileHeightDp(layout))
             setPadding(dp(12), dp(16), dp(12), dp(16))
-            setBackgroundResource(R.drawable.op_tile)
+            setBackgroundResource(if (dark) R.drawable.op_tile_graphite else R.drawable.op_tile)
             addView(icon)
             addView(label)
             if (launch != null) {
@@ -222,7 +276,7 @@ class KioskLauncherActivity : Activity() {
                 addView(TextView(this@KioskLauncherActivity).apply {
                     setText(R.string.kiosk_not_installed)
                     textSize = 13f
-                    setTextColor(getColor(R.color.op_ink2))
+                    setTextColor(getColor(if (dark) R.color.op_on_graphite else R.color.op_ink2))
                     gravity = Gravity.CENTER
                 })
             }

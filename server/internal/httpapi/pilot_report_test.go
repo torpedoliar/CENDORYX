@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -134,6 +135,35 @@ func (p *pilotReaderStub) PilotReport(_ context.Context, tenantID string, _, _, 
 		RemoteTotal:       6,
 		RemoteConnected:   6,
 		RemoteSuccessPct:  &rPct,
-		LastBackupStatus:  "succeeded",
 	}, nil
+}
+
+// The pilot report is tenant-scoped, but backup_run has no tenant column: reading it there
+// handed every device-read role an installation-wide fact through a tenant endpoint. The
+// tenant response must not carry it; the instance backup route remains the one place with
+// that data (design task 16).
+func TestPilotReportDoesNotExposeInstanceBackup(t *testing.T) {
+	reader := &pilotReaderStub{}
+	secret, err := auth.NewTOTPSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	fa := newFakeAuth(t, testPassword, secret, "owner")
+	fa.session = store.Session{AdminID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011",
+		Email: "owner@example.com", DisplayName: "Owner", Role: "owner", ExpiresAt: time.Now().Add(time.Hour)}
+	h := New(Options{Auth: fa, Devices: reader, Now: time.Now})
+	code, _ := auth.TOTPCode(secret, uint64(time.Now().Unix()/30))
+	login := loginReq(t, h, "owner@example.com", testPassword, code)
+	req := httptest.NewRequest("GET", "/v1/reports/pilot?from=2026-11-20&to=2026-11-26", nil)
+	req.AddCookie(login.Result().Cookies()[0])
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	for _, field := range []string{"last_backup_at", "last_backup_status"} {
+		if strings.Contains(rr.Body.String(), field) {
+			t.Fatalf("the tenant pilot report still carries %s: %s", field, rr.Body.String())
+		}
+	}
 }

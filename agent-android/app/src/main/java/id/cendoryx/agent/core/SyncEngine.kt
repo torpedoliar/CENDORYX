@@ -6,7 +6,7 @@ interface AgentApi {
     fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<AgentWire.HeartbeatReply>
     fun fetchPolicy(credential: String): AgentResponse<PublishedAgentPolicy?>
     fun claimCommands(credential: String, limit: Int): AgentResponse<List<AgentCommand>>
-    fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckDisposition>
+    fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckReceipt>
 }
 
 /** Executes one mapped action. The Android implementation uses notifications and the DPM. */
@@ -50,6 +50,53 @@ data class EnrollReport(
 )
 
 /**
+ * Durable phase of a remote wipe intent (ADR 0053). Only [ACK_CONFIRMED] may trigger
+ * [CommandAction.Wipe] without first confirming acceptance with the server.
+ */
+enum class WipeIntentState {
+    PENDING_ACK,
+    ACK_ATTEMPTED,
+    ACK_CONFIRMED;
+
+    companion object {
+        fun fromStored(raw: String?): WipeIntentState = when (raw) {
+            ACK_CONFIRMED.name -> ACK_CONFIRMED
+            ACK_ATTEMPTED.name -> ACK_ATTEMPTED
+            // Legacy records without a persisted state default conservatively to PENDING_ACK.
+            else -> PENDING_ACK
+        }
+    }
+}
+
+data class WipeIntent(
+    val commandId: String,
+    val deviceId: String,
+    val acceptedAt: Long,
+    val expiresAt: Long,
+    val state: WipeIntentState = WipeIntentState.PENDING_ACK,
+)
+
+/** Synchronous persistence seam for [WipeIntent] so recovery stays JVM-testable. */
+interface WipeIntentStore {
+    fun load(): WipeIntent?
+    fun save(intent: WipeIntent): Boolean
+    fun clear(): Boolean
+}
+
+class InMemoryWipeIntentStore : WipeIntentStore {
+    private var current: WipeIntent? = null
+    override fun load(): WipeIntent? = current
+    override fun save(intent: WipeIntent): Boolean {
+        current = intent
+        return true
+    }
+    override fun clear(): Boolean {
+        current = null
+        return true
+    }
+}
+
+/**
  * One heartbeat + claim + execute + ack pass (ADR 0034). Pure Kotlin: no Android, no HTTP
  * stack, no wall clock — everything is injected, so the loop's behaviour is asserted on the JVM.
  *
@@ -58,8 +105,9 @@ data class EnrollReport(
  *    clears it and every later [sync] returns [SyncOutcome.REENROLL_REQUIRED] without a request.
  *  - A command id is executed at most once per [AckLedger] memory; a re-delivered command is
  *    re-acked with its recorded outcome instead of being run again, and a command the server
- *    considers already acked (404) is remembered rather than retried forever.
- *  - `wipe` is never executed by the loop: it is remembered for the UI and acked `failed`.
+ *    rejects as gone/conflicting (404/409) is remembered rather than retried forever.
+ *  - `wipe` persists `PENDING_ACK`, transitions to `ACK_ATTEMPTED` before sending the ack, and
+ *    only records `ACK_CONFIRMED` (and runs `CommandAction.Wipe`) once the server confirms it.
  *  - `reboot` records its id in the ledger before calling the platform, so a process death
  *    mid-reboot cannot turn redelivery into a reboot loop (agent-v1 §6).
  *  - Policy rules are applied per item (ADR 0041); `applied_policy_version` is reported only
@@ -80,6 +128,10 @@ class SyncEngine(
     // The heartbeat answer names the device's custody mode (ADR 0009); the caller persists
     // it so the operator screen can gate Check In on shared_login even before any shift.
     private val onHeartbeat: (AgentWire.HeartbeatReply) -> Unit = {},
+    // Durable wipe intent store (PENDING_ACK -> ACK_ATTEMPTED -> ACK_CONFIRMED).
+    private val wipeIntentStore: WipeIntentStore = InMemoryWipeIntentStore(),
+    private val wipeIntentTtlMs: Long = WIPE_INTENT_TTL_MS,
+    private val wipeIntentMaxDelayMs: Long = WIPE_INTENT_MAX_DELAY_MS,
 ) {
     fun enroll(token: String?, facts: DeviceFacts): EnrollReport {
         if (token.isNullOrBlank()) return EnrollReport(EnrollOutcome.NO_TOKEN, "no enrollment token")
@@ -114,6 +166,8 @@ class SyncEngine(
             session.onExpired(now())
             return SyncReport(SyncOutcome.REENROLL_REQUIRED, detail = "credential expired")
         }
+
+        recoverPendingWipe(credential)?.let { return it }
 
         // Fetch the latest published policy, retain it durably, then apply its rules one by
         // one (ADR 0041). The version is "seen" as soon as the snapshot is retained; it is
@@ -179,13 +233,21 @@ class SyncEngine(
         var acked = 0
         var skipped = 0
         var detail: String? = null
-        val nowMs = now()
 
         for (command in commands) {
             if (ledger.contains(command.id)) {
                 // Already executed in an earlier pass whose ack may not have landed (a
                 // reboot, a crash). Re-ack with the recorded outcome; never execute again.
-                val prior = requireNotNull(ledger.ackOf(command.id))
+                // A started-without-outcome entry means the previous process began the
+                // effect and died before it could record the result. Re-running it could
+                // double an effect that is not safe to repeat, and reporting success would
+                // assert a result that was never observed, so it becomes a visible failure.
+                val unresolved = ledger.isStartedUnresolved(command.id)
+                val prior = if (unresolved) {
+                    AckOutcome.failed("outcome unknown after a restart; not repeated")
+                } else {
+                    requireNotNull(ledger.ackOf(command.id))
+                }
                 if (!onLedgerChanged()) return ledgerWriteFailure(commands.size, executed, acked, skipped)
                 when (val ack = retrier.run({ api.ack(credential.secret, command.id, prior) }, ::isRetryable)) {
                     is AgentResponse.Unauthorized -> {
@@ -201,12 +263,22 @@ class SyncEngine(
                         heartbeat = true, claimed = commands.size, skipped = skipped,
                         detail = ack.reason,
                     )
-                    else -> Unit // 200 (the earlier ack was lost) or 404 (already recorded): done either way
+                    else -> Unit // 200 (recorded/idempotent) or 404/409 (gone/conflict): done either way
+                }
+                // Only NOW is the started marker resolved: the server holds a result. Clearing
+                // it earlier (when the outcome was merely computed) would let a lost acks'
+                // next pass find neither a marker nor an outcome and execute the effect again.
+                if (unresolved) {
+                    ledger.record(command.id, prior)
+                    if (!onLedgerChanged()) return ledgerWriteFailure(commands.size, executed, acked, skipped)
                 }
                 skipped++
                 continue
             }
-            val outcome = executeAndMap(command, nowMs)
+            val outcome = executeAndMap(command, credential.deviceId, now())
+            if (outcome?.storageFailed == true) {
+                return ledgerWriteFailure(commands.size, executed, acked, skipped)
+            }
             if (outcome == null) {
                 // Executed nothing: the loop already accounted for it (expired command).
                 skipped++
@@ -215,27 +287,26 @@ class SyncEngine(
             }
 
             if (outcome != null && outcome.ack == null) continue
-            val ackOutcome = outcome?.ack ?: AckOutcome.failed("command expired before execution")
-            if (outcome?.wipeAfterAck != true) {
-                ledger.record(command.id, ackOutcome)
-                if (!onLedgerChanged()) return ledgerWriteFailure(commands.size, executed, acked, skipped)
+            val wipeIntent = outcome?.wipeIntent
+            if (wipeIntent != null) {
+                confirmAndExecuteWipe(
+                    intent = wipeIntent,
+                    credential = credential,
+                    heartbeat = true,
+                    claimed = commands.size,
+                    executed = executed,
+                    acked = acked,
+                    skipped = skipped,
+                    appliedPolicy = applyResult,
+                    onRejected = { reason -> detail = "ack rejected: " + reason },
+                )?.let { return it }
+                continue
             }
+            val ackOutcome = outcome?.ack ?: AckOutcome.failed("command expired before execution")
+            ledger.record(command.id, ackOutcome)
+            if (!onLedgerChanged()) return ledgerWriteFailure(commands.size, executed, acked, skipped)
             when (val ack = retrier.run({ api.ack(credential.secret, command.id, ackOutcome) }, ::isRetryable)) {
-                is AgentResponse.Success -> {
-                    acked++
-                    if (outcome?.wipeAfterAck == true) {
-                        // The server now holds the result; erase the device. Nothing after
-                        // this line is expected to run when the platform accepts the wipe.
-                        val result = safeExecute(CommandAction.Wipe)
-                        executed++
-                        return SyncReport(
-                            SyncOutcome.SYNCED,
-                            heartbeat = true, claimed = commands.size, executed = executed,
-                            acked = acked, skipped = skipped, appliedPolicy = applyResult,
-                            detail = (result as? ExecutionResult.Failed)?.let { "wipe failed after ack: " + it.reason } ?: "wipe started",
-                        )
-                    }
-                }
+                is AgentResponse.Success -> acked++
                 is AgentResponse.Unauthorized -> {
                     session.onUnauthorized("ack refused (HTTP " + ack.status + ")")
                     return SyncReport(
@@ -264,6 +335,193 @@ class SyncEngine(
         )
     }
 
+    private fun recoverPendingWipe(credential: AgentCredential): SyncReport? {
+        val intent = wipeIntentStore.load() ?: return null
+        if (intent.deviceId != credential.deviceId || isWipeIntentExpired(intent, now())) {
+            wipeIntentStore.clear()
+            return null
+        }
+        if (intent.state == WipeIntentState.ACK_CONFIRMED) {
+            if (executor.wipeBlockedReason() != null) return null
+            return executeConfirmedWipe(
+                intent = intent,
+                heartbeat = false,
+                claimed = 0,
+                executed = 0,
+                acked = 0,
+                skipped = 0,
+                appliedPolicy = null,
+                continueWhenExpired = true,
+            )
+        }
+        return confirmAndExecuteWipe(
+            intent = intent,
+            credential = credential,
+            heartbeat = false,
+            claimed = 0,
+            executed = 0,
+            acked = 0,
+            skipped = 0,
+            appliedPolicy = null,
+            continueWhenBlockedAfterAck = true,
+            onRejected = {},
+        )
+    }
+
+    private fun confirmAndExecuteWipe(
+        intent: WipeIntent,
+        credential: AgentCredential,
+        heartbeat: Boolean,
+        claimed: Int,
+        executed: Int,
+        acked: Int,
+        skipped: Int,
+        appliedPolicy: PolicyApplyResult?,
+        continueWhenBlockedAfterAck: Boolean = false,
+        onRejected: (String) -> Unit,
+    ): SyncReport? {
+        if (isWipeIntentExpired(intent, now())) {
+            wipeIntentStore.clear()
+            return expiredWipeReport(
+                continueWhenExpired = continueWhenBlockedAfterAck,
+                heartbeat = heartbeat, claimed = claimed, executed = executed,
+                acked = acked, skipped = skipped, appliedPolicy = appliedPolicy,
+            )
+        }
+        val attemptedIntent = if (intent.state == WipeIntentState.PENDING_ACK) {
+            val next = intent.copy(state = WipeIntentState.ACK_ATTEMPTED)
+            if (!wipeIntentStore.save(next)) {
+                return ledgerWriteFailure(claimed, executed, acked, skipped, heartbeat)
+            }
+            next
+        } else {
+            intent
+        }
+
+        val ack = retrier.run(
+            { api.ack(credential.secret, attemptedIntent.commandId, AckOutcome.Succeeded) },
+            ::isRetryable,
+        )
+
+        return when (ack) {
+            is AgentResponse.Success -> {
+                if (!ack.value.confirmsSucceeded(attemptedIntent.commandId, credential.deviceId)) {
+                    wipeIntentStore.clear()
+                    onRejected("ack response did not confirm succeeded for this command and device")
+                    return null
+                }
+                val newAcked = acked + 1
+                if (isWipeIntentExpired(attemptedIntent, now())) {
+                    wipeIntentStore.clear()
+                    return expiredWipeReport(
+                        continueWhenExpired = continueWhenBlockedAfterAck,
+                        heartbeat = heartbeat, claimed = claimed, executed = executed,
+                        acked = newAcked, skipped = skipped, appliedPolicy = appliedPolicy,
+                    )
+                }
+                if (!wipeIntentStore.save(attemptedIntent.copy(state = WipeIntentState.ACK_CONFIRMED))) {
+                    return ledgerWriteFailure(claimed, executed, acked, skipped, heartbeat)
+                }
+                val blocked = executor.wipeBlockedReason()
+                if (blocked != null) {
+                    if (continueWhenBlockedAfterAck) null
+                    else SyncReport(
+                        SyncOutcome.SYNCED,
+                        heartbeat = heartbeat, claimed = claimed, executed = executed,
+                        acked = newAcked, skipped = skipped, appliedPolicy = appliedPolicy,
+                        detail = "wipe blocked after ack: " + blocked,
+                    )
+                } else {
+                    executeConfirmedWipe(
+                        intent = attemptedIntent,
+                        heartbeat = heartbeat,
+                        claimed = claimed,
+                        executed = executed,
+                        acked = newAcked,
+                        skipped = skipped,
+                        appliedPolicy = appliedPolicy,
+                        continueWhenExpired = continueWhenBlockedAfterAck,
+                    )
+                }
+            }
+            is AgentResponse.Unauthorized -> {
+                wipeIntentStore.clear()
+                session.onUnauthorized("ack refused (HTTP " + ack.status + ")")
+                SyncReport(
+                    SyncOutcome.REENROLL_REQUIRED,
+                    heartbeat = heartbeat, claimed = claimed, executed = executed,
+                    acked = acked, skipped = skipped,
+                    detail = "credential rejected",
+                )
+            }
+            is AgentResponse.Retryable -> SyncReport(
+                SyncOutcome.RETRY_LATER,
+                heartbeat = heartbeat, claimed = claimed, executed = executed,
+                acked = acked, skipped = skipped,
+                detail = ack.reason,
+            )
+            is AgentResponse.Rejected -> {
+                wipeIntentStore.clear()
+                onRejected(ack.reason)
+                null
+            }
+        }
+    }
+
+    private fun executeConfirmedWipe(
+        intent: WipeIntent,
+        heartbeat: Boolean,
+        claimed: Int,
+        executed: Int,
+        acked: Int,
+        skipped: Int,
+        appliedPolicy: PolicyApplyResult?,
+        continueWhenExpired: Boolean = false,
+    ): SyncReport? {
+        if (isWipeIntentExpired(intent, now())) {
+            wipeIntentStore.clear()
+            return expiredWipeReport(
+                continueWhenExpired = continueWhenExpired,
+                heartbeat = heartbeat, claimed = claimed, executed = executed,
+                acked = acked, skipped = skipped, appliedPolicy = appliedPolicy,
+            )
+        }
+        // The server now holds the result; erase the device. Nothing after
+        // this line is expected to run when the platform accepts the wipe.
+        val result = safeExecute(CommandAction.Wipe)
+        if (result is ExecutionResult.Succeeded) {
+            wipeIntentStore.clear()
+        }
+        return SyncReport(
+            SyncOutcome.SYNCED,
+            heartbeat = heartbeat, claimed = claimed, executed = executed + 1,
+            acked = acked, skipped = skipped, appliedPolicy = appliedPolicy,
+            detail = (result as? ExecutionResult.Failed)?.let { "wipe failed after ack: " + it.reason } ?: "wipe started",
+        )
+    }
+
+    private fun expiredWipeReport(
+        continueWhenExpired: Boolean,
+        heartbeat: Boolean,
+        claimed: Int,
+        executed: Int,
+        acked: Int,
+        skipped: Int,
+        appliedPolicy: PolicyApplyResult?,
+    ): SyncReport? = if (continueWhenExpired) {
+        null
+    } else {
+        SyncReport(
+            SyncOutcome.SYNCED,
+            heartbeat = heartbeat, claimed = claimed, executed = executed,
+            acked = acked, skipped = skipped, appliedPolicy = appliedPolicy,
+            detail = "wipe expired before execution",
+        )
+    }
+
+    private fun isWipeIntentExpired(intent: WipeIntent, nowMs: Long): Boolean =
+        Companion.isWipeIntentExpired(intent, nowMs, wipeIntentTtlMs, wipeIntentMaxDelayMs)
+
     /**
      * An executor that throws must not leave the command un-acked (it would be redelivered
      * and fail again every pass until it expires): any runtime failure becomes a failed ack
@@ -275,15 +533,23 @@ class SyncEngine(
         ExecutionResult.Failed("execution failed: " + e.javaClass.simpleName)
     }
 
-    private fun ledgerWriteFailure(claimed: Int, executed: Int, acked: Int, skipped: Int) = SyncReport(
-        SyncOutcome.RETRY_LATER, heartbeat = true, claimed = claimed, executed = executed,
+    private fun ledgerWriteFailure(claimed: Int, executed: Int, acked: Int, skipped: Int, heartbeat: Boolean = true) = SyncReport(
+        SyncOutcome.RETRY_LATER, heartbeat = heartbeat, claimed = claimed, executed = executed,
         acked = acked, skipped = skipped, detail = "could not persist command result",
     )
 
-    private class MappedOutcome(val ack: AckOutcome?, val executedSomething: Boolean, val wipeAfterAck: Boolean = false)
+    private class MappedOutcome(
+        val ack: AckOutcome?,
+        val executedSomething: Boolean,
+        val wipeIntent: WipeIntent? = null,
+        // The local marker could not be persisted, so nothing ran and nothing may be
+        // recorded: the pass ends as a storage failure and the command is retried later.
+        val storageFailed: Boolean = false,
+    )
 
     private fun executeAndMap(
         command: AgentCommand,
+        deviceId: String,
         nowMs: Long,
     ): MappedOutcome? {
         val expiresAt = command.expiresAtEpochMs
@@ -294,8 +560,28 @@ class SyncEngine(
                 // the dashboard are the decision; no operator tap is needed. The ack goes out
                 // first (the reset erases the agent), and the loop wipes only once it landed.
                 val blocked = executor.wipeBlockedReason()
-                if (blocked != null) MappedOutcome(AckOutcome.failed(blocked), executedSomething = false)
-                else MappedOutcome(AckOutcome.Succeeded, executedSomething = false, wipeAfterAck = true)
+                when {
+                    blocked != null -> MappedOutcome(AckOutcome.failed(blocked), executedSomething = false)
+                    else -> {
+                        val currentNowMs = now()
+                        val localExpiresAt = currentNowMs + wipeIntentTtlMs
+                        val boundedExpiresAt = if (expiresAt != null) minOf(localExpiresAt, expiresAt) else localExpiresAt
+                        if (boundedExpiresAt <= currentNowMs) return null
+                        val intent = WipeIntent(
+                            commandId = command.id,
+                            deviceId = deviceId,
+                            acceptedAt = currentNowMs,
+                            expiresAt = boundedExpiresAt,
+                            state = WipeIntentState.PENDING_ACK,
+                        )
+                        // Durable intent first: persist PENDING_ACK before any ack attempt.
+                        if (!wipeIntentStore.save(intent)) {
+                            MappedOutcome(null, executedSomething = false, storageFailed = true)
+                        } else {
+                            MappedOutcome(AckOutcome.Succeeded, executedSomething = false, wipeIntent = intent)
+                        }
+                    }
+                }
             }
             is CommandAction.Reboot -> {
                 // agent-v1 §6: record the id as executed BEFORE the platform call. If the
@@ -319,6 +605,17 @@ class SyncEngine(
             is CommandAction.ShowMessage, is CommandAction.Lock, is CommandAction.Ring, is CommandAction.ResetPassword,
             is CommandAction.InstallApp, is CommandAction.UninstallApp, is CommandAction.ClearAppData, is CommandAction.PushFile,
             is CommandAction.RemoteSession -> {
+                // Write the local marker before the platform call: if the process dies
+                // between the effect and the final record, redelivery must not repeat it
+                // (agent-v1 §6 rule 1). The marker is never sent as an ack.
+                ledger.markStarted(command.id)
+                if (!onLedgerChanged()) {
+                    // The marker must be durable before the effect; the store refused it,
+                    // so the effect does not run and the next pass starts over. Nothing is
+                    // recorded, or the retry would re-ack instead of executing.
+                    ledger.clearStarted(command.id)
+                    return MappedOutcome(null, executedSomething = false, storageFailed = true)
+                }
                 val ack = when (val result = safeExecute(action)) {
                     is ExecutionResult.Succeeded -> AckOutcome.Succeeded
                     is ExecutionResult.Failed -> AckOutcome.failed(result.reason)
@@ -333,4 +630,22 @@ class SyncEngine(
         parsed.unsupported.map { RuleOutcome(it.rule, RuleApplyState.UNSUPPORTED, it.reason) }
 
     private fun isRetryable(response: AgentResponse<*>): Boolean = response is AgentResponse.Retryable
+
+    companion object {
+        // An intent older than this is discarded outright (a new enrollment or a different day).
+        const val WIPE_INTENT_TTL_MS = 24 * 60 * 60_000L
+        // A reset the device could not run within this window is not attempted silently later.
+        const val WIPE_INTENT_MAX_DELAY_MS = 30 * 60_000L
+
+        /** agent-v1 §6: expired at or past deadline (`now >= expiresAt`), or past local recovery bounds. */
+        fun isWipeIntentExpired(
+            intent: WipeIntent,
+            nowMs: Long,
+            ttlMs: Long = WIPE_INTENT_TTL_MS,
+            maxDelayMs: Long = WIPE_INTENT_MAX_DELAY_MS,
+        ): Boolean {
+            val age = nowMs - intent.acceptedAt
+            return age > ttlMs || nowMs >= intent.expiresAt || age > maxDelayMs
+        }
+    }
 }

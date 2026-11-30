@@ -366,8 +366,30 @@ func run(ctx context.Context) {
 				reader.SetAlertDelivery(store.AlertDelivery{EmailTo: s.AlertEmailTo, TelegramChat: s.AlertTelegramChatID,
 					EmailTransport: s.EmailReady(), TelegramTransport: s.TelegramReady()})
 			})
+			sender := notify.Live(func() notify.Transports {
+				s := live.Current()
+				return notify.Transports{SMTPAddr: s.SMTPAddr, SMTPFrom: s.SMTPFrom, SMTPUser: s.SMTPUser,
+					SMTPPass: s.SMTPPassword, TelegramBotToken: s.TelegramBotToken}
+			})
+			opts.Notify = sender
 			if ring.Len() > 0 {
-				lc := &licenseserver.Lifecycle{DB: reader, Identity: idHolder, Ring: ring, Version: buildinfo.Current().Version}
+				lc := &licenseserver.Lifecycle{
+					DB:       reader,
+					Identity: idHolder,
+					Ring:     ring,
+					Version:  buildinfo.Current().Version,
+					LastUpdateFunc: func(c context.Context) (string, string, *time.Time) {
+						runs, err := reader.ListUpdateRuns(c, 1)
+						if err != nil || len(runs) == 0 {
+							return "", "", nil
+						}
+						at := runs[0].StartedAt
+						if runs[0].FinishedAt != nil {
+							at = *runs[0].FinishedAt
+						}
+						return runs[0].Status, runs[0].ToVersion, &at
+					},
+				}
 				reader.SetManagedLicenseVerifier(lc.Verify)
 				opts.LicenseLifecycle = lc
 				go lc.Run(ctx)
@@ -377,11 +399,6 @@ func run(ctx context.Context) {
 			// transports for every message, so configuring SMTP or a bot token in the
 			// dashboard starts delivery without a restart. Rows are only queued for channels
 			// whose transport is ready (SetAlertDelivery above), so an idle worker is cheap.
-			sender := notify.Live(func() notify.Transports {
-				s := live.Current()
-				return notify.Transports{SMTPAddr: s.SMTPAddr, SMTPFrom: s.SMTPFrom, SMTPUser: s.SMTPUser,
-					SMTPPass: s.SMTPPassword, TelegramBotToken: s.TelegramBotToken}
-			})
 			notifyCtx, notifyCancel := context.WithCancel(context.Background())
 			defer notifyCancel()
 			go reader.RunNotificationWorker(notifyCtx, store.ExpirySweepInterval, func(ctx context.Context, n store.AlertNotification) error {
@@ -485,6 +502,9 @@ func run(ctx context.Context) {
 		go func() { errs <- primary.ListenAndServe() }()
 		slog.Info("Cendoryx listening", "role", "dashboard", "address", cfg.ListenAddr)
 		agent := newServer(cfg.AgentListenAddr)
+		// The device port is published on every interface, so it carries only the agent
+		// routes and the provisioning APK; the dashboard answers on its own listener.
+		agent.Handler = httpapi.NewAgent(handler)
 		servers = append(servers, agent)
 		serveTLS(agent, "agent")
 	case tlsCfg != nil:

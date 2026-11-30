@@ -332,53 +332,64 @@ func stringPool(c []byte) ([]string, error) {
 		return nil, errors.New("string pool is damaged")
 	}
 	out := make([]string, count)
+	// Charge decoded work against the bytes the manifest already carries. Offsets are
+	// only upper-bound checked, so many entries may alias one long string; without this
+	// budget the work grows with entries times string length while the input grows four
+	// bytes per entry. One UTF-16 unit can become at most three UTF-8 bytes.
+	decoded := 0
 	for i := 0; i < count; i++ {
 		o := start + int(binary.LittleEndian.Uint32(c[hdr+4*i:]))
-		if o >= len(c) {
+		if o < start || o >= len(c) {
 			return nil, errors.New("string pool is damaged")
 		}
-		s, ok := decodeString(c[o:], utf8)
+		s, size, ok := decodeString(c[o:], utf8)
 		if !ok {
 			return nil, errors.New("string pool is damaged")
+		}
+		decoded += size
+		if decoded > 4*len(c) {
+			return nil, errors.New("string pool expands beyond the accepted bytes")
 		}
 		out[i] = s
 	}
 	return out, nil
 }
 
-func decodeString(b []byte, utf8 bool) (string, bool) {
+// decodeString returns the decoded string and how many units of decoded content it carries
+// (UTF-16 code units, or UTF-8 bytes), so a caller can charge the work against a budget.
+func decodeString(b []byte, utf8 bool) (string, int, bool) {
 	if utf8 {
 		// UTF-16 length, then UTF-8 byte length, each 1 or 2 bytes.
 		_, n1, ok := utf8Len(b)
 		if !ok {
-			return "", false
+			return "", 0, false
 		}
 		size, n2, ok := utf8Len(b[n1:])
 		if !ok || n1+n2+size > len(b) {
-			return "", false
+			return "", 0, false
 		}
-		return string(b[n1+n2 : n1+n2+size]), true
+		return string(b[n1+n2 : n1+n2+size]), size, true
 	}
 	if len(b) < 2 {
-		return "", false
+		return "", 0, false
 	}
 	n := int(binary.LittleEndian.Uint16(b))
 	p := 2
 	if n&0x8000 != 0 {
 		if len(b) < 4 {
-			return "", false
+			return "", 0, false
 		}
 		n = (n&0x7fff)<<16 | int(binary.LittleEndian.Uint16(b[2:]))
 		p = 4
 	}
 	if p+2*n > len(b) {
-		return "", false
+		return "", 0, false
 	}
 	u := make([]uint16, n)
 	for i := range u {
 		u[i] = binary.LittleEndian.Uint16(b[p+2*i:])
 	}
-	return string(utf16.Decode(u)), true
+	return string(utf16.Decode(u)), n, true
 }
 
 func utf8Len(b []byte) (int, int, bool) {

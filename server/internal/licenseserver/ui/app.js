@@ -126,7 +126,7 @@
       const sel = $(selId);
       const prev = sel.value;
       clearEl(sel);
-      for (const c of state.customers) {
+      for (const c of state.customers.filter((customer) => customer.active)) {
         const opt = document.createElement('option');
         opt.value = c.id;
         opt.textContent = c.name;
@@ -153,7 +153,22 @@
       tr.appendChild(tdId);
 
       tr.appendChild(cell(inst.customer_name || inst.customer_id));
-      tr.appendChild(cell(`Server: ${inst.server_version || '—'} · Agent: ${inst.agent_version || '—'} · Seat ${inst.seats_used}/${inst.device_count}`));
+
+      const tdVer = document.createElement('td');
+      const verLine = document.createElement('div');
+      verLine.textContent = `Server: ${inst.server_version || '—'} · Agent: ${inst.agent_version || '—'} · Seat ${inst.seats_used}/${inst.device_count}`;
+      tdVer.appendChild(verLine);
+      if (inst.pinned_version) {
+        tdVer.appendChild(pill('Pin v' + inst.pinned_version, 'warn'));
+      }
+      if (inst.last_update_status || inst.last_update_version || inst.last_update_at) {
+        const updLine = document.createElement('div');
+        updLine.className = 'muted';
+        updLine.textContent = `Update: ${inst.last_update_status || '—'}${inst.last_update_version ? ' v' + inst.last_update_version : ''}${inst.last_update_at ? ' (' + fmtDate(inst.last_update_at) + ')' : ''}`;
+        tdVer.appendChild(updLine);
+      }
+      tr.appendChild(tdVer);
+
       tr.appendChild(cell(fmtDate(inst.last_checkin_at)));
 
       const tdLic = document.createElement('td');
@@ -202,6 +217,21 @@
           $('issue-panel').classList.remove('hidden');
         };
         tdAct.appendChild(btnIssue);
+
+        const btnPin = document.createElement('button');
+        btnPin.type = 'button';
+        btnPin.className = 'btn small';
+        btnPin.textContent = 'Pin versi';
+        btnPin.onclick = () => {
+          $('pin-inst-id').value = inst.id;
+          $('pin-inst-label').textContent = (inst.name || inst.id) + ' (' + (inst.customer_name || '') + ')';
+          $('pin-version').value = inst.pinned_version || '';
+          $('pin-inst-meta').textContent =
+            `Server aktif: ${inst.server_version || '—'} | Pin: ${inst.pinned_version ? 'v' + inst.pinned_version : 'tidak di-pin'} | ` +
+            `Update terakhir: ${inst.last_update_status || '—'}${inst.last_update_version ? ' v' + inst.last_update_version : ''}${inst.last_update_at ? ' (' + fmtDate(inst.last_update_at) + ')' : ''}`;
+          $('pin-panel').classList.remove('hidden');
+        };
+        tdAct.appendChild(btnPin);
 
         if (inst.latest_license && !inst.latest_license.revoked_at) {
           const btnRev = document.createElement('button');
@@ -281,16 +311,18 @@
 
   function renderKeys() {
     $('stale-pack-banner').classList.toggle('hidden', !state.recoveryPackStale);
+    const activeKey = (state.keys || []).find((k) => k.active);
+    if ($('topbar-key-chip')) $('topbar-key-chip').textContent = activeKey ? ('Key: ' + activeKey.key_id) : 'Key: —';
     const tbody = $('keys-table').querySelector('tbody');
     clearEl(tbody);
     for (const k of state.keys) {
       const tr = document.createElement('tr');
-      tr.appendChild(cell(k.key_id));
-      tr.appendChild(cell(k.public_key));
+      tr.appendChild(cell(k.key_id, 'mono'));
+      tr.appendChild(cell(k.public_key, 'mono'));
       const tdSt = document.createElement('td');
       tdSt.appendChild(pill(k.active ? 'Aktif' : 'Arsip', k.active ? 'ok' : ''));
       tr.appendChild(tdSt);
-      tr.appendChild(cell(fmtDate(k.created_at)));
+      tr.appendChild(cell(fmtDate(k.created_at), 'mono'));
       tbody.appendChild(tr);
     }
   }
@@ -341,8 +373,10 @@
         b2.textContent = 'Nonaktifkan 2FA';
         b2.onclick = async () => {
           clearAlert();
+          const proof = prompt('Kata sandi Anda untuk menonaktifkan 2FA ' + op.email);
+          if (!proof) return;
           try {
-            await api('POST', '/v1/operators/' + op.id + '/2fa/disable', {});
+            await api('POST', '/v1/operators/' + op.id + '/2fa/disable', { password: proof });
             showAlert('2FA dinonaktifkan untuk ' + op.email, false);
             await loadAll();
           } catch (e) {
@@ -376,8 +410,11 @@
     const tbody = $('releases-table').querySelector('tbody');
     clearEl(tbody);
     const filter = $('releases-product-filter').value;
+    const canWrite = state.operator && (state.operator.role === 'owner' || state.operator.role === 'operator');
+    const bundleTargets = ['linux-amd64', 'linux-arm64', 'windows-x64', 'docker-amd64', 'docker-arm64'];
     for (const r of state.releases) {
       if (filter && r.product !== filter) continue;
+      const effChan = r.effective_channel || r.channel;
       const tr = document.createElement('tr');
       const tdProd = document.createElement('td');
       const strong = document.createElement('strong');
@@ -392,7 +429,21 @@
       tr.appendChild(tdProd);
 
       const tdChan = document.createElement('td');
-      tdChan.appendChild(pill(r.channel, r.channel === 'stable' ? 'ok' : 'warn'));
+      tdChan.appendChild(pill(effChan, effChan === 'stable' ? 'ok' : 'warn'));
+      if (r.published_channel && r.published_channel !== r.channel) {
+        const orig = document.createElement('div');
+        orig.className = 'muted';
+        orig.textContent = 'manifest: ' + r.channel;
+        tdChan.appendChild(orig);
+      }
+      if (r.yanked_at) {
+        const yPill = pill('YANKED', 'bad');
+        tdChan.appendChild(yPill);
+        const yWhy = document.createElement('div');
+        yWhy.className = 'muted';
+        yWhy.textContent = r.yanked_reason || 'Ditarik';
+        tdChan.appendChild(yWhy);
+      }
       if (r.min_from_version) {
         const mf = document.createElement('div');
         mf.className = 'muted';
@@ -437,11 +488,87 @@
       tr.appendChild(cell(fmtDate(r.released_at) + (r.uploaded_by ? ' · ' + r.uploaded_by : '')));
 
       const tdMan = document.createElement('td');
+      const actWrap = document.createElement('div');
+      actWrap.className = 'row-actions';
       const mLink = document.createElement('a');
       mLink.href = '/v1/releases/' + encodeURIComponent(r.id) + '/manifest';
       mLink.className = 'btn small';
       mLink.textContent = 'Manifest';
-      tdMan.appendChild(mLink);
+      actWrap.appendChild(mLink);
+
+      const targetSel = document.createElement('select');
+      for (const tgt of bundleTargets) {
+        const opt = document.createElement('option');
+        opt.value = tgt;
+        opt.textContent = tgt;
+        targetSel.appendChild(opt);
+      }
+      const bLink = document.createElement('a');
+      bLink.className = 'btn small';
+      bLink.textContent = 'Bundle offline';
+      const updateBundleHref = () => {
+        bLink.href = '/v1/releases/' + encodeURIComponent(r.id) + '/bundle?target=' + encodeURIComponent(targetSel.value);
+      };
+      updateBundleHref();
+      targetSel.addEventListener('change', updateBundleHref);
+      actWrap.appendChild(targetSel);
+      actWrap.appendChild(bLink);
+
+      if (canWrite) {
+        if (effChan !== 'stable') {
+          const btnProm = document.createElement('button');
+          btnProm.type = 'button';
+          btnProm.className = 'btn small primary';
+          btnProm.textContent = 'Promote to stable';
+          btnProm.onclick = async () => {
+            clearAlert();
+            try {
+              await api('POST', '/v1/releases/' + encodeURIComponent(r.id) + '/promote', { channel: 'stable' });
+              showAlert('Rilis dipromosikan ke kanal stable.', false);
+              await loadAll();
+            } catch (e) {
+              showAlert(e.message, true);
+            }
+          };
+          actWrap.appendChild(btnProm);
+        }
+        if (!r.yanked_at) {
+          const btnYank = document.createElement('button');
+          btnYank.type = 'button';
+          btnYank.className = 'btn small danger';
+          btnYank.textContent = 'Yank';
+          btnYank.onclick = async () => {
+            clearAlert();
+            const reason = prompt('Alasan yank rilis ' + r.version + ' (opsional):', '');
+            if (reason === null) return;
+            try {
+              await api('POST', '/v1/releases/' + encodeURIComponent(r.id) + '/yank', { reason });
+              showAlert('Rilis di-yank.', false);
+              await loadAll();
+            } catch (e) {
+              showAlert(e.message, true);
+            }
+          };
+          actWrap.appendChild(btnYank);
+        } else {
+          const btnUnyank = document.createElement('button');
+          btnUnyank.type = 'button';
+          btnUnyank.className = 'btn small';
+          btnUnyank.textContent = 'Unyank';
+          btnUnyank.onclick = async () => {
+            clearAlert();
+            try {
+              await api('POST', '/v1/releases/' + encodeURIComponent(r.id) + '/unyank', {});
+              showAlert('Status yank dicabut.', false);
+              await loadAll();
+            } catch (e) {
+              showAlert(e.message, true);
+            }
+          };
+          actWrap.appendChild(btnUnyank);
+        }
+      }
+      tdMan.appendChild(actWrap);
       tr.appendChild(tdMan);
 
       tbody.appendChild(tr);
@@ -592,6 +719,19 @@
   }
 
   async function loadAll() {
+    const op = state.operator;
+    try {
+      await fetchConsoleData(op);
+      if (state.operator === op) consoleStatus = 'ready';
+    } catch (e) {
+      if (state.operator === op) consoleStatus = 'error';
+      throw e;
+    } finally {
+      if (state.operator === op) renderOverview();
+    }
+  }
+
+  async function fetchConsoleData(op) {
     const [cust, inst, codes, keys, rels, aud] = await Promise.all([
       api('GET', '/v1/customers'),
       api('GET', '/v1/installations'),
@@ -600,6 +740,7 @@
       api('GET', '/v1/releases'),
       api('GET', '/v1/audit')
     ]);
+    if (state.operator !== op) return;
     state.customers = cust.data.customers || [];
     state.installations = inst.data.installations || [];
     state.codes = codes.data.activation_codes || [];
@@ -615,6 +756,7 @@
         api('GET', '/v1/release-tokens'),
         api('GET', '/v1/self-updates').catch(() => ({ data: null }))
       ]);
+      if (state.operator !== op) return;
       state.operators = ops.data.operators || [];
       state.settings = sets.data;
       state.backups = bks.data.runs || [];
@@ -631,21 +773,39 @@
     renderAudit();
   }
 
+  let clockTimer = null;
+  function updateTopbarClock() {
+    const el = $('topbar-clock');
+    if (!el) return;
+    const now = new Date();
+    el.textContent = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+  }
+
   async function enterConsole(op) {
     state.operator = op;
     $('setup-view').classList.add('hidden');
     $('login-view').classList.add('hidden');
     $('console-view').classList.remove('hidden');
     $('operator-badge').textContent = `${op.email} (${op.role})`;
+    if ($('operator-initials')) {
+      const src = (op.display_name || op.email || 'OP').trim();
+      const parts = src.split(/[\s@._-]+/).filter(Boolean);
+      $('operator-initials').textContent = (parts.slice(0, 2).map((p) => p[0]).join('') || 'OP').toUpperCase();
+    }
+    updateTopbarClock();
+    if (!clockTimer) clockTimer = setInterval(updateTopbarClock, 1000);
     const isOwner = op.role === 'owner';
     const isViewer = op.role === 'viewer';
     document.querySelectorAll('.owner-only').forEach((el) => el.classList.toggle('hidden', !isOwner));
     document.querySelectorAll('.write-op').forEach((el) => el.classList.toggle('hidden', isViewer));
+    consoleStatus = 'loading';
+    navigate('overview', false);
+    renderOverview();
     try {
       const v = await api('GET', '/v1/version');
       $('version-badge').textContent = 'v' + (v.data.version || 'dev');
     } catch { /* ignore */ }
-    await loadAll();
+    await loadAll().catch(() => {});
   }
 
   function showSetupWizard(statusData) {
@@ -789,19 +949,114 @@
   $('logout-btn').addEventListener('click', async () => {
     await api('POST', '/v1/auth/logout');
     state.operator = null;
+    chooseMethod('');
     $('console-view').classList.add('hidden');
     $('login-view').classList.remove('hidden');
     $('login-password').value = '';
     $('login-totp').value = '';
   });
 
-  $('nav-tabs').addEventListener('click', (ev) => {
-    const btn = ev.target.closest('.tab');
-    if (!btn) return;
-    const name = btn.dataset.tab;
-    document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b === btn));
+  let consoleStatus = 'loading';
+  let method = '';
+  let generation = 0;
+  $('license-forms').append($('tab-codes'), $('tab-offline'));
+
+  function renderOverview() {
+    const ready = consoleStatus === 'ready';
+    const canWrite = ['owner', 'operator'].includes(state.operator?.role);
+    const activeCustomers = state.customers.filter((c) => c.active);
+    const hasCustomer = activeCustomers.length > 0;
+    if ($('kpi-customers')) $('kpi-customers').textContent = ready ? String(activeCustomers.length) : '—';
+    if ($('kpi-installations')) $('kpi-installations').textContent = ready ? String(state.installations.length) : '—';
+    if ($('kpi-codes')) $('kpi-codes').textContent = ready ? String(state.codes.length) : '—';
+    if ($('kpi-releases')) $('kpi-releases').textContent = ready ? String(state.releases.length) : '—';
+    $('overview-status').textContent = consoleStatus === 'error' ? 'Data konsol gagal dimuat.' : !ready ? 'Memuat data konsol…' : !hasCustomer ? 'Belum ada pelanggan aktif. Tambahkan pelanggan sebelum menerbitkan lisensi.' : !state.installations.length ? 'Belum ada instalasi terdaftar. Instalasi online muncul setelah pelanggan memakai kode aktivasi.' : `${state.customers.length} pelanggan · ${state.installations.length} instalasi terdaftar`;
+    $('start-customer').classList.toggle('hidden', !(ready && canWrite && !hasCustomer));
+    $('start-license').classList.toggle('hidden', !(ready && canWrite && hasCustomer));
+    $('retry-console').classList.toggle('hidden', consoleStatus !== 'error');
+    $('license-prerequisite').textContent = !ready ? 'Data pelanggan belum tersedia.' : hasCustomer ? 'Pilih cara pelanggan mengaktifkan lisensi.' : 'Belum ada pelanggan aktif. Tambahkan pelanggan dari menu Pelanggan.';
+    document.querySelectorAll('[data-method]').forEach((btn) => { btn.disabled = !ready || !hasCustomer || !canWrite; });
+    for (const [id, rows, message] of [['customers-table', state.customers, 'Belum ada pelanggan terdaftar.'], ['installations-table', state.installations, 'Belum ada instalasi. Instalasi online muncul setelah kode aktivasi digunakan.']]) {
+      const table = $(id);
+      const wrap = table.closest('.table-wrap') || table;
+      let empty = $(id + '-empty');
+      if (!empty) {
+        empty = document.createElement('p');
+        empty.id = id + '-empty';
+        empty.className = 'empty-state';
+        wrap.before(empty);
+      }
+      empty.textContent = !ready ? $('overview-status').textContent : rows.length ? '' : message;
+      empty.classList.toggle('hidden', !empty.textContent);
+      wrap.classList.toggle('hidden', Boolean(empty.textContent));
+    }
+  }
+
+  function clearIssueResults() {
+    generation++;
+    for (const [box, value] of [['code-result', 'generated-code'], ['offline-result', 'offline-license-json']]) {
+      $(box).classList.add('hidden');
+      $(value).textContent = '';
+    }
+  }
+
+  function chooseMethod(next) {
+    clearIssueResults();
+    clearAlert();
+    method = next;
+    $('license-methods').classList.toggle('hidden', state.operator?.role === 'viewer' || Boolean(next));
+    $('license-back').classList.toggle('hidden', !next);
+    $('code-compose').classList.toggle('hidden', next !== 'code');
+    $('tab-codes').classList.toggle('hidden', next === 'offline');
+    $('tab-codes').classList.toggle('history-only', next !== 'code');
+    $('tab-offline').classList.toggle('hidden', next !== 'offline');
+    $('offline-req-file').value = '';
+    $('offline-req-json').value = '';
+  }
+
+  function navigate(name, focus = true) {
+    const buttons = [...document.querySelectorAll('#nav-tabs [data-tab]')];
+    const button = buttons.find((b) => b.dataset.tab === name && !b.classList.contains('hidden'));
+    if (!button) return;
+    chooseMethod('');
+    for (const other of buttons) {
+      other.classList.toggle('active', other === button);
+      if (other === button) other.setAttribute('aria-current', 'page');
+      else other.removeAttribute('aria-current');
+    }
     document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-' + name));
+    const labelEl = button.querySelector('span');
+    $('section-title').textContent = (labelEl ? labelEl.textContent : button.textContent).trim();
+    const grpLabel = button.closest('.nav-group')?.querySelector('.nav-label');
+    if ($('section-kicker') && grpLabel) $('section-kicker').textContent = grpLabel.textContent.trim();
+    if (focus) $('section-title').focus();
+  }
+
+  $('console-view').addEventListener('click', (ev) => {
+    const button = ev.target.closest('button[data-tab], button[data-go], button[data-method]');
+    if (!button || button.disabled) return;
+    if (button.dataset.method) {
+      chooseMethod(button.dataset.method);
+      $(method + '-customer').focus();
+    } else navigate(button.dataset.tab || button.dataset.go);
   });
+  $('license-back').addEventListener('click', () => {
+    chooseMethod('');
+    document.querySelector('[data-method]').focus();
+  });
+  $('retry-console').addEventListener('click', () => loadAll().catch(() => {}));
+  $('copy-activation-code').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('generated-code').textContent);
+      showAlert('Kode disalin.', false);
+    } catch { showAlert('Clipboard tidak tersedia. Pilih teks kode dan salin manual.', true); }
+  });
+  $('download-offline-license').addEventListener('click', () => {
+    const json = $('offline-license-json').textContent;
+    if (json) triggerDownload('cendoryx-license.json', JSON.parse(json));
+  });
+  $('offline-req-json').addEventListener('input', () => { $('offline-req-file').value = ''; });
+  $('offline-req-file').addEventListener('change', () => { $('offline-req-json').value = ''; });
 
   $('customer-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -823,6 +1078,12 @@
 
   $('code-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
+    if (method !== 'code' || consoleStatus !== 'ready' || !['owner', 'operator'].includes(state.operator?.role)) return;
+    const submit = ev.currentTarget.querySelector('button[type="submit"]');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    clearIssueResults();
+    const requestGeneration = generation;
     clearAlert();
     try {
       const res = await api('POST', '/v1/activation-codes', {
@@ -834,12 +1095,15 @@
         duration_months: Number($('code-months').value),
         valid_hours: Number($('code-valid-hours').value)
       });
+      if (requestGeneration !== generation) return;
       $('generated-code').textContent = res.data.code;
       $('code-result').classList.remove('hidden');
       showAlert('Kode aktivasi dibuat.', false);
-      await loadAll();
+      await loadAll().catch(() => {});
     } catch (e) {
-      showAlert(e.message, true);
+      if (requestGeneration === generation) showAlert(e.message, true);
+    } finally {
+      submit.disabled = false;
     }
   });
 
@@ -866,11 +1130,39 @@
   });
   $('issue-cancel').addEventListener('click', () => $('issue-panel').classList.add('hidden'));
 
-  $('offline-form').addEventListener('submit', async (ev) => {
+  $('pin-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     clearAlert();
     try {
-      const parsedReq = JSON.parse($('offline-req-json').value);
+      const id = $('pin-inst-id').value;
+      const version = $('pin-version').value.trim();
+      await api('PUT', '/v1/installations/' + encodeURIComponent(id) + '/pin', { version });
+      $('pin-panel').classList.add('hidden');
+      showAlert(version ? ('Instalasi di-pin ke v' + version + '.') : 'Pin versi dilepas.', false);
+      await loadAll();
+    } catch (e) {
+      showAlert(e.message, true);
+    }
+  });
+  $('pin-cancel').addEventListener('click', () => $('pin-panel').classList.add('hidden'));
+
+  $('offline-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (method !== 'offline' || consoleStatus !== 'ready' || !['owner', 'operator'].includes(state.operator?.role)) return;
+    const submit = ev.currentTarget.querySelector('button[type="submit"]');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    clearIssueResults();
+    const requestGeneration = generation;
+    clearAlert();
+    try {
+      const file = $('offline-req-file').files[0];
+      if (file && file.size > 128 * 1024) throw new Error('File permintaan JSON maksimal 128 KiB.');
+      const source = file ? await file.text() : $('offline-req-json').value;
+      let parsedReq;
+      try { parsedReq = JSON.parse(source); } catch { throw new Error('File permintaan bukan JSON yang valid. Unduh ulang dari MDM.'); }
+      if (!parsedReq || typeof parsedReq !== 'object' || Array.isArray(parsedReq)) throw new Error('Isi file permintaan JSON tidak valid.');
+      if (requestGeneration !== generation) return;
       const term = $('offline-term').value;
       const m = Number($('offline-months').value);
       const res = await api('POST', '/v1/offline/sign', {
@@ -882,12 +1174,15 @@
         maintenance_months: term === 'perpetual' ? m : 0,
         request: parsedReq
       });
+      if (requestGeneration !== generation) return;
       $('offline-license-json').textContent = JSON.stringify(res.data.license, null, 2);
       $('offline-result').classList.remove('hidden');
       showAlert('Lisensi offline ditandatangani.', false);
-      await loadAll();
+      await loadAll().catch(() => {});
     } catch (e) {
-      showAlert(e.message, true);
+      if (requestGeneration === generation) showAlert(e.message, true);
+    } finally {
+      submit.disabled = false;
     }
   });
 
@@ -922,11 +1217,15 @@
     try {
       await api('POST', '/v1/operators/' + $('op-2fa-id').value + '/2fa/enable', {
         totp_secret: state.pending2FASecret,
-        totp_code: $('op-2fa-code').value
+        totp_code: $('op-2fa-code').value,
+        password: $('op-2fa-password').value,
+        current_totp_code: $('op-2fa-current-code').value
       });
       $('op-2fa-panel').classList.add('hidden');
+      $('op-2fa-password').value = '';
+      $('op-2fa-current-code').value = '';
       state.pending2FASecret = '';
-      showAlert('2FA berhasil diaktifkan.', false);
+      showAlert('2FA berhasil diaktifkan. Sesi Anda dicabut; silakan masuk kembali.', false);
       await loadAll();
     } catch (e) {
       showAlert(e.message, true);
@@ -973,7 +1272,7 @@
   });
 
   $('releases-product-filter').addEventListener('change', renderReleases);
-  $('refresh-releases').addEventListener('click', loadAll);
+  $('refresh-releases').addEventListener('click', () => loadAll().catch((e) => showAlert(e.message, true)));
 
   $('rotate-key-btn').addEventListener('click', async () => {
     clearAlert();
@@ -1047,7 +1346,7 @@
     }
   });
 
-  $('ls-updates-refresh-btn').addEventListener('click', loadAll);
+  $('ls-updates-refresh-btn').addEventListener('click', () => loadAll().catch((e) => showAlert(e.message, true)));
 
   async function waitForSelfUpdateRestart(targetVer) {
     const deadline = Date.now() + 90000;
@@ -1093,8 +1392,8 @@
     }
   });
 
-  $('refresh-installations').addEventListener('click', loadAll);
-  $('refresh-audit').addEventListener('click', loadAll);
+  $('refresh-installations').addEventListener('click', () => loadAll().catch((e) => showAlert(e.message, true)));
+  $('refresh-audit').addEventListener('click', () => loadAll().catch((e) => showAlert(e.message, true)));
 
   (async () => {
     try {

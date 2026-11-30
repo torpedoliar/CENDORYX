@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { LogoMark, cx } from '../../components/ui'
 import { dur, snap } from '../../lib/motion'
 import { fmtTime } from '../../lib/format'
-import { appById, type KioskConfig } from './kioskModel'
+import { resolveKioskApp, type KioskConfig } from './kioskModel'
 
 export const WALL: Record<KioskConfig['wallpaper'], { bg: string; ink: string; tile: string; tileInk: string; line: string }> = {
   paper: { bg: '#F6F5F2', ink: '#1A1C1E', tile: '#FFFFFF', tileInk: '#1A1C1E', line: '#E3E1DB' },
@@ -79,7 +79,7 @@ export function KioskPreview({ cfg, tablet, lang, tenantShort, operator, onEndSh
   }, [])
   const rowsFit = bodyH ? Math.max(1, Math.floor((bodyH - 28 + 10) / (tileH + 10))) : 3
   const per = cols * rowsFit
-  const apps = cfg.apps.map((id) => appById[id]).filter(Boolean)
+  const apps = cfg.apps.map(resolveKioskApp)
   const pages = Math.max(1, Math.ceil(apps.length / per))
   const p = Math.min(page, pages - 1)
   const shown = apps.slice(p * per, p * per + per)
@@ -152,7 +152,7 @@ export function KioskPreview({ cfg, tablet, lang, tenantShort, operator, onEndSh
 }
 
 function SingleApp({ id, lang }: { id: string; lang: 'en' | 'id' }) {
-  const a = appById[id]
+  const a = resolveKioskApp(id)
   const rows = useMemo(() => ['PO-24-10-3381', 'PO-24-10-3379', 'PO-24-10-3374', 'PO-24-10-3370'], [])
   return (
     <div className="flex h-full flex-col">

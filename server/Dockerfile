@@ -14,12 +14,33 @@ COPY cmd ./cmd
 COPY internal ./internal
 # Static, reproducible binaries: no cgo, no local paths, no debug tables.
 ENV CGO_ENABLED=0 GOOS=linux
-RUN go build -trimpath -ldflags="-s -w" -o /out/cendoryx ./cmd/cendoryx \
- && go build -trimpath -ldflags="-s -w" -o /out/cendoryx-admin ./cmd/admin
+ARG VERSION=dev
+ARG RELEASE_KEYS=
+ARG LICENSE_KEYS=
+RUN ldflags="-s -w -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Version=${VERSION}"; \
+    if [ -n "${LICENSE_KEYS}" ]; then ldflags="${ldflags} -X github.com/cendoryx/cendoryx/server/internal/license.EmbeddedAuthorityKeys=${LICENSE_KEYS}"; fi; \
+    if [ -n "${RELEASE_KEYS}" ]; then ldflags="${ldflags} -X github.com/cendoryx/cendoryx/server/internal/release.EmbeddedReleaseKeys=${RELEASE_KEYS}"; fi; \
+    go build -buildvcs=false -trimpath -ldflags="${ldflags}" -o /out/cendoryx ./cmd/cendoryx && \
+    go build -buildvcs=false -trimpath -ldflags="${ldflags}" -o /out/cendoryx-admin ./cmd/admin && \
+    go build -buildvcs=false -trimpath -ldflags="${ldflags}" -o /out/cendoryx-updater ./cmd/updater
+
+# One-shot migration image: embeds SQL migrations, app-role.sql, and migrate.sh.
+FROM postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c AS migrate
+COPY migrations /cendoryx/migrations
+COPY dev/app-role.sql /cendoryx/app-role.sql
+COPY --from=deploy migrate.sh /cendoryx/migrate.sh
+ENTRYPOINT ["bash", "/cendoryx/migrate.sh"]
+
+# Sidecar updater image: holds Docker CLI + Compose + pg_dump/psql so API remains hardened.
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS updater
+RUN apk add --no-cache ca-certificates tzdata docker-cli docker-cli-compose postgresql16-client
+COPY --from=build /out/cendoryx-updater /usr/local/bin/cendoryx-updater
+CMD ["cendoryx-updater"]
 
 # Alpine instead of distroless: busybox wget gives the container a /healthz probe
 # without adding a health subcommand to the binary. Nothing else is installed.
-FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+# Kept last so `docker build server` without --target still produces the API image.
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS api
 RUN apk add --no-cache ca-certificates tzdata \
  && addgroup -S -g 10001 cendoryx \
  && adduser -S -D -H -u 10001 -G cendoryx -s /sbin/nologin cendoryx

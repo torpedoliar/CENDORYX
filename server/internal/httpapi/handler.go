@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/licenseserver"
+	"github.com/cendoryx/cendoryx/server/internal/notify"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
 	"github.com/cendoryx/cendoryx/server/internal/remote"
@@ -201,6 +203,7 @@ type Options struct {
 	UpdaterToken string
 	UpdateStore  UpdateStore
 	CentralURL   string
+	Notify       notify.Sender
 	// Remote view (pilot plan Task 22): session persistence + WebSocket relay hub.
 	Remote    store.RemoteSessionStore
 	RemoteHub *remote.Hub
@@ -299,6 +302,32 @@ type shiftDTO struct {
 	StartedAt  string `json:"started_at"`
 }
 
+// NewAgent narrows the handler for the device listener. The split-listener deployment gives
+// devices their own TLS port on every interface, so that port must not become a second door
+// to the management API: only the agent namespace, the provisioning APK and the liveness
+// probe pass. /readyz stays on the dashboard path because its answer says whether the
+// database is wired, which is the management plane's business (ADR 0032 §4).
+func NewAgent(dashboard http.Handler) http.Handler {
+	allow := func(p string) bool {
+		return strings.HasPrefix(p, "/v1/agent/") || p == AgentAPKPath || p == "/healthz"
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Judge the CLEANED path: ServeMux cleans and redirects ".." before it routes, so a
+		// raw prefix test would let /v1/agent/../v1/devices through to the dashboard mux.
+		clean := path.Clean("/" + r.URL.Path)
+		if !allow(clean) {
+			http.NotFound(w, r)
+			return
+		}
+		if clean != r.URL.Path {
+			r = r.Clone(r.Context())
+			r.URL.Path = clean
+			r.URL.RawPath = ""
+		}
+		dashboard.ServeHTTP(w, r)
+	})
+}
+
 type listDevicesResponse struct {
 	Devices       []deviceDTO `json:"devices"`
 	NextPageToken string      `json:"next_page_token"`
@@ -372,6 +401,7 @@ func New(opts Options) http.Handler {
 		registerAgentRoutes,
 		registerCommandRoutes,
 		registerPolicyRoutes,
+		registerKioskProfileRoutes,
 		registerManagedConfigRoutes,
 		registerEnrollmentRoutes,
 		registerSettingsRoutes,
@@ -509,7 +539,7 @@ func secureCookie(r *http.Request, opts Options) bool {
 	if opts.Network != nil && opts.Network.DashboardHTTPS() {
 		return true
 	}
-	return opts.ForceSecureCookie || r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	return opts.ForceSecureCookie || opts.forwardedScheme(r)
 }
 
 // deviceView names what the caller may see beyond devices.read. The zero value — the demo

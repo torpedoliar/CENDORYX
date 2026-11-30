@@ -22,6 +22,7 @@ import id.cendoryx.agent.core.AgentSession
 import id.cendoryx.agent.core.AgentWire.AgentUpdate
 import id.cendoryx.agent.core.BackoffPolicy
 import id.cendoryx.agent.core.CommandAction
+import id.cendoryx.agent.core.ExecutionResult
 import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
 import id.cendoryx.agent.core.LocationRule
@@ -45,6 +46,7 @@ import id.cendoryx.agent.core.SyncEngine
 import id.cendoryx.agent.core.SyncOutcome
 import id.cendoryx.agent.core.SyncReport
 import id.cendoryx.agent.core.UrlConnectionTransport
+import id.cendoryx.agent.core.WipeIntentState
 import id.cendoryx.agent.core.AgentPhase
 import id.cendoryx.agent.core.Doorbell
 import id.cendoryx.agent.core.DoorbellWake
@@ -117,6 +119,8 @@ object AgentSync {
                 ok
             },
             onLedgerChanged = { store.saveAckLedger(ledger) },
+            // Wipe (ADR 0053): PENDING_ACK -> ACK_ATTEMPTED -> ACK_CONFIRMED via commit().
+            wipeIntentStore = store.wipeIntentStore(),
             // The heartbeat names the device's custody mode (ADR 0009): the status screen
             // offers named Check In only on shared_login groups.
             onHeartbeat = { reply ->
@@ -128,6 +132,33 @@ object AgentSync {
         )
 
         var engine = buildEngine(api)
+
+        // Crash window from an earlier pass: ONLY an ACK_CONFIRMED intent may trigger a reset
+        // without first confirming with the server. PENDING_ACK and ACK_ATTEMPTED stay queued
+        // for SyncEngine.sync to confirm via api.ack before any wipe can execute.
+        store.pendingWipe()?.let { intent ->
+            val state = session.state
+            val sameDevice = state.phase == AgentPhase.ENROLLED && state.credential?.deviceId == intent.deviceId
+            val nowMs = System.currentTimeMillis()
+            val age = nowMs - intent.acceptedAt
+            when {
+                !sameDevice || age > SyncEngine.WIPE_INTENT_TTL_MS || nowMs >= intent.expiresAt ->
+                    Log.i("CendoryxWipe", "pending wipe intent discarded: enrollment changed or window closed").also { store.clearPendingWipe() }
+                age > SyncEngine.WIPE_INTENT_MAX_DELAY_MS ->
+                    Log.w("CendoryxWipe", "pending wipe expired before it could run; the device is no longer reset automatically").also { store.clearPendingWipe() }
+                intent.state != WipeIntentState.ACK_CONFIRMED ->
+                    Log.i("CendoryxWipe", "pending wipe awaiting server ack confirmation (state=" + intent.state + ")")
+                executor.wipeBlockedReason() != null -> Unit // keep ACK_CONFIRMED; a later pass may be allowed
+                SyncEngine.isWipeIntentExpired(intent, System.currentTimeMillis()) ->
+                    Log.w("CendoryxWipe", "pending wipe expired before it could run; the device is no longer reset automatically").also { store.clearPendingWipe() }
+                else -> {
+                    Log.w("CendoryxWipe", "resuming an accepted wipe that never ran")
+                    if (executor.execute(CommandAction.Wipe) is ExecutionResult.Succeeded) {
+                        store.clearPendingWipe()
+                    }
+                }
+            }
+        }
 
         var enrollReport: EnrollReport? = null
         val token = store.enrollmentToken()

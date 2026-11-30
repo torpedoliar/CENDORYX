@@ -1,6 +1,12 @@
-# Elevated Windows Server MSI lifecycle test for pilot plan Task 8.
+# Elevated Windows Server MSI lifecycle test for pilot plan Task 8 + Phase 4 silent MSI updater.
 # Run from an elevated PowerShell prompt:
 #   pwsh -File "E:\Vibe\Mobile Device Management\deploy\windows\test\lifecycle.ps1"
+param(
+    [string]$BaseVersion = '0.2.3',
+    [string]$UpgradeVersion = '0.2.4',
+    [string]$BrokenVersion = '0.2.5',
+    [switch]$Build
+)
 $ErrorActionPreference = 'Stop'
 
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -12,27 +18,33 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 $repo = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
 $release = Join-Path $repo 'release'
-$msi020 = Join-Path $release 'cendoryx-server-0.2.0-x64.msi'
-$msi021 = Join-Path $release 'cendoryx-server-0.2.1-x64.msi'
-$msi022 = Join-Path $release 'cendoryx-server-0.2.2-broken-x64.msi'
+$msiBase = Join-Path $release "cendoryx-server-$BaseVersion-x64.msi"
+$msiUpgrade = Join-Path $release "cendoryx-server-$UpgradeVersion-x64.msi"
+$msiBroken = Join-Path $release "cendoryx-server-$BrokenVersion-broken-x64.msi"
+$relCli = Join-Path $release 'release-cli.exe'
+$relPrivKey = Join-Path $repo 'keys\release-signing.key'
+$relPubKey = Join-Path $repo 'keys\release-signing.pub'
 # The MSIs are built by the developer account (Go, pnpm, WiX live in its profile); this
 # elevated test only installs them. -Build rebuilds them here when that account is the same.
-if ($args -contains '-Build') {
+if ($Build) {
     $pgZip = 'E:\gotmp-k2\pg16-win.zip'
-    foreach ($v in '0.2.0', '0.2.1') {
+    if ((Test-Path $relPubKey) -and [string]::IsNullOrWhiteSpace($env:CENDORYX_EMBEDDED_RELEASE_KEYS)) {
+        $env:CENDORYX_EMBEDDED_RELEASE_KEYS = ([IO.File]::ReadAllText($relPubKey)).Trim()
+    }
+    foreach ($v in $BaseVersion, $UpgradeVersion) {
         & pwsh -NoProfile -File (Join-Path $repo 'deploy\build-windows-release.ps1') -Version $v -PgZip $pgZip
         if ($LASTEXITCODE -ne 0) { throw "building MSI $v failed" }
     }
-    & pwsh -NoProfile -File (Join-Path $repo 'deploy\windows\test\build-broken-msi.ps1')
+    & pwsh -NoProfile -File (Join-Path $repo 'deploy\windows\test\build-broken-msi.ps1') -BaseVersion $UpgradeVersion -BrokenVersion $BrokenVersion
     if ($LASTEXITCODE -ne 0) { throw 'building the broken MSI failed' }
 }
-# The broken MSI is only a repack of the 0.2.1 stage with a stub cendoryx.exe; it needs the
+# The broken MSI is only a repack of the upgrade stage with a stub cendoryx.exe; it needs the
 # Windows Installer service, which an unelevated developer shell cannot start (wix error
-# 1631). Build it here when it is older than the 0.2.1 MSI; the output goes to a log.
-if ((Test-Path $msi021) -and (-not (Test-Path $msi022) -or (Get-Item $msi022).LastWriteTime -lt (Get-Item $msi021).LastWriteTime)) {
+# 1631). Build it here when it is older than the upgrade MSI; the output goes to a log.
+if ((Test-Path $msiUpgrade) -and (-not (Test-Path $msiBroken) -or (Get-Item $msiBroken).LastWriteTime -lt (Get-Item $msiUpgrade).LastWriteTime)) {
     $buildLog = Join-Path $release 'build-broken.log'
     Write-Output "building the broken MSI (log: $buildLog)"
-    & pwsh -NoProfile -File (Join-Path $repo 'deploy\windows\test\build-broken-msi.ps1') *> $buildLog
+    & pwsh -NoProfile -File (Join-Path $repo 'deploy\windows\test\build-broken-msi.ps1') -BaseVersion $UpgradeVersion -BrokenVersion $BrokenVersion *> $buildLog
     if ($LASTEXITCODE -ne 0) { Get-Content $buildLog -Tail 15; throw "building the broken MSI failed, see $buildLog" }
 }
 # PackagePostgresIds lists postgres.exe processes running from the install dir. It asks the
@@ -91,10 +103,13 @@ $problems = New-Object System.Collections.Generic.List[string]
 Write-Output ("account: {0}  profile: {1}" -f [Security.Principal.WindowsIdentity]::GetCurrent().Name, $env:USERPROFILE)
 $newestSource = (Get-ChildItem (Join-Path $repo 'deploy\windows') -Recurse -File -Include *.ps1, *.wxs | Where-Object { $_.FullName -notlike '*\test\*' } |
         Measure-Object LastWriteTime -Maximum).Maximum
-foreach ($m in $msi020, $msi021, $msi022) {
+foreach ($m in $msiBase, $msiUpgrade, $msiBroken) {
     if (-not (Test-Path $m)) { $problems.Add("missing MSI $m") }
     elseif ((Get-Item $m).LastWriteTime -lt $newestSource) { $problems.Add("stale MSI $(Split-Path $m -Leaf): built $((Get-Item $m).LastWriteTime), source changed $newestSource") }
 }
+if (-not (Test-Path $relCli)) { $problems.Add("missing $relCli (needed to sign updater test bundles)") }
+if (-not (Test-Path $relPrivKey)) { $problems.Add("missing $relPrivKey (needed to sign updater test bundles)") }
+if (-not (Test-Path $relPubKey)) { $problems.Add("missing $relPubKey") }
 if (-not (Get-Command node -ErrorAction SilentlyContinue)) { $problems.Add('node is not on PATH for this account (needed for the setup wizard e2e)') }
 if (-not (Test-Path (Join-Path $repo 'web\node_modules\playwright-core'))) { $problems.Add('web\node_modules\playwright-core is missing') }
 # Ports are not checked here: the test picks free ones after the cleanup (PickPort).
@@ -184,7 +199,7 @@ function PgPortNow { return [int]((Select-String -Path (Join-Path $programData '
 
 function CleanPrior {
     # Ensure a clean starting slate if a previous run left Cendoryx installed.
-    foreach ($svc in 'Cendoryx', 'CendoryxPostgreSQL') {
+    foreach ($svc in 'CendoryxUpdater', 'Cendoryx', 'CendoryxPostgreSQL') {
         if (Get-Service $svc -ErrorAction SilentlyContinue) {
             Stop-Service $svc -Force -ErrorAction SilentlyContinue
         }
@@ -193,11 +208,11 @@ function CleanPrior {
         & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installDir 'setup.ps1') -Mode uninstall -Purge | Out-Null
     }
     # Uninstall any existing MSI product matching UpgradeCode via msiexec /x
-    foreach ($m in $msi020, $msi021) {
+    foreach ($m in $msiBase, $msiUpgrade, $msiBroken) {
         RunMsi @('/x', $m, 'PURGE=1', '/qn') | Out-Null
     }
     # A failed earlier run can leave the services registered without their files.
-    foreach ($svc in 'Cendoryx', 'CendoryxPostgreSQL') {
+    foreach ($svc in 'CendoryxUpdater', 'Cendoryx', 'CendoryxPostgreSQL') {
         if (Get-Service $svc -ErrorAction SilentlyContinue) { & sc.exe delete $svc | Out-Null }
     }
     # Leftover postgres.exe from this package, plus (test machine only) any postgres.exe whose
@@ -257,19 +272,20 @@ try {
     $lines.Add("info ports: dashboard $dash, devices $agent, dashboard after the reinstall $dash2")
     Write-Output "ports: dashboard $dash, devices $agent, dashboard after the reinstall $dash2"
 
-    # 1. Clean install 0.2.0
-    Write-Output '--- 1. Clean install 0.2.0 ---'
-    $rc = RunMsi @('/i', $msi020, 'PROXYIP=127.0.0.1', "DASHBOARDPORT=$dash", "AGENTPORT=$agent", '/qn', '/l*v', (Join-Path $release 'msi-install.log'))
-    Check 'install 0.2.0 msiexec exit' $rc 0
+    # 1. Clean install BaseVersion
+    Write-Output "--- 1. Clean install $BaseVersion ---"
+    $rc = RunMsi @('/i', $msiBase, 'PROXYIP=127.0.0.1', "DASHBOARDPORT=$dash", "AGENTPORT=$agent", '/qn', '/l*v', (Join-Path $release 'msi-install.log'))
+    Check "install $BaseVersion msiexec exit" $rc 0
     Check 'service CendoryxPostgreSQL running' (SvcStatus 'CendoryxPostgreSQL') 'Running'
     Check 'service Cendoryx running' (SvcStatus 'Cendoryx') 'Running'
-    Check 'VERSION file after install' (Get-Content -Raw (Join-Path $installDir 'VERSION')).Trim() '0.2.0'
+    Check 'service CendoryxUpdater running' (SvcStatus 'CendoryxUpdater') 'Running'
+    Check 'VERSION file after install' (Get-Content -Raw (Join-Path $installDir 'VERSION')).Trim() $BaseVersion
     Check 'GET /readyz status' (HttpStatus "$base/readyz") 200
     $indexHtml = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 "$base/").Content
     CheckTrue 'GET / serves embedded dashboard HTML' ($indexHtml -match '<!doctype html>|<html')
     Check 'GET /v1/devices before setup is 503' (HttpStatus "$base/v1/devices") 503
     $setupLog = Get-Content -Raw (Join-Path $programData 'logs\setup.log')
-    CheckTrue 'setup.log records SETUP CODE' ($setupLog -match 'SETUP CODE for the dashboard wizard:')
+    CheckTrue 'setup.log points at the code file' ($setupLog -match 'SETUP REQUIRED: read the dashboard one-time code')
     $fwDash = Get-NetFirewallRule -DisplayName 'Cendoryx dashboard' -ErrorAction SilentlyContinue | Get-NetFirewallAddressFilter
     $fwDev = Get-NetFirewallRule -DisplayName 'Cendoryx devices' -ErrorAction SilentlyContinue | Get-NetFirewallAddressFilter
     Check 'firewall dashboard remote address' $fwDash.RemoteAddress '127.0.0.1'
@@ -322,13 +338,14 @@ try {
     Check 'enrollment_token count after wizard' $tokenCount '1'
     $lines.Add("info confHash=$confHash caHash=$caHash")
 
-    # 3. Upgrade 0.2.0 -> 0.2.1
-    Write-Output '--- 3. Upgrade 0.2.0 -> 0.2.1 ---'
-    $rc = RunMsi @('/i', $msi021, '/qn', '/l*v', (Join-Path $release 'msi-upgrade.log'))
-    Check 'upgrade 0.2.1 msiexec exit' $rc 0
-    Check 'VERSION file after upgrade' (Get-Content -Raw (Join-Path $installDir 'VERSION')).Trim() '0.2.1'
+    # 3. Upgrade BaseVersion -> UpgradeVersion
+    Write-Output "--- 3. Upgrade $BaseVersion -> $UpgradeVersion ---"
+    $rc = RunMsi @('/i', $msiUpgrade, '/qn', '/l*v', (Join-Path $release 'msi-upgrade.log'))
+    Check "upgrade $UpgradeVersion msiexec exit" $rc 0
+    Check 'VERSION file after upgrade' (Get-Content -Raw (Join-Path $installDir 'VERSION')).Trim() $UpgradeVersion
     Check 'service CendoryxPostgreSQL running after upgrade' (SvcStatus 'CendoryxPostgreSQL') 'Running'
     Check 'service Cendoryx running after upgrade' (SvcStatus 'Cendoryx') 'Running'
+    Check 'service CendoryxUpdater running after upgrade' (SvcStatus 'CendoryxUpdater') 'Running'
     Check 'GET /readyz after upgrade' (HttpStatus "$base/readyz") 200
     $setupAfterUpgrade = (Invoke-RestMethod -TimeoutSec 5 "$base/v1/setup").required
     Check 'setup required after upgrade' $setupAfterUpgrade $false
@@ -340,27 +357,28 @@ try {
     Check 'admin_user count preserved on upgrade' (DbScalar 'SELECT count(*) FROM admin_user') $adminCount
     Check 'enrollment_token count preserved on upgrade' (DbScalar 'SELECT count(*) FROM enrollment_token') $tokenCount
 
-    # 4. Broken upgrade 0.2.1 -> 0.2.2-broken rolls back
-    Write-Output '--- 4. Broken upgrade rollback ---'
-    $rc = RunMsi @('/i', $msi022, '/qn', '/l*v', (Join-Path $release 'msi-broken.log'))
+    # 4. Broken upgrade UpgradeVersion -> BrokenVersion rolls back
+    Write-Output "--- 4. Broken upgrade rollback ($UpgradeVersion -> $BrokenVersion) ---"
+    $rc = RunMsi @('/i', $msiBroken, '/qn', '/l*v', (Join-Path $release 'msi-broken.log'))
     CheckTrue 'broken upgrade fails non-zero' ($rc -ne 0) "exit=$rc"
-    Check 'VERSION rolled back to 0.2.1' (Get-Content -Raw (Join-Path $installDir 'VERSION')).Trim() '0.2.1'
+    Check "VERSION rolled back to $UpgradeVersion" (Get-Content -Raw (Join-Path $installDir 'VERSION')).Trim() $UpgradeVersion
     Check 'service CendoryxPostgreSQL running after rollback' (SvcStatus 'CendoryxPostgreSQL') 'Running'
     Check 'service Cendoryx running after rollback' (SvcStatus 'Cendoryx') 'Running'
+    Check 'service CendoryxUpdater running after rollback' (SvcStatus 'CendoryxUpdater') 'Running'
     Check 'GET /readyz after rollback' (HttpStatus "$base/readyz") 200
     Check 'CA hash preserved after rollback' (Get-FileHash $caPath -Algorithm SHA256).Hash $caHash
     Check 'admin_user count preserved after rollback' (DbScalar 'SELECT count(*) FROM admin_user') $adminCount
 
     # 5. Uninstall keeps data, reinstall picks it up
     Write-Output '--- 5. Uninstall keeps data & reinstall ---'
-    $rc = RunMsi @('/x', $msi021, '/qn', '/l*v', (Join-Path $release 'msi-uninstall.log'))
+    $rc = RunMsi @('/x', $msiUpgrade, '/qn', '/l*v', (Join-Path $release 'msi-uninstall.log'))
     Check 'uninstall msiexec exit' $rc 0
     Check 'Cendoryx service removed on uninstall' ($null -eq (Get-Service 'Cendoryx' -ErrorAction SilentlyContinue)) $true
     Check 'ProgramData kept on uninstall' (Test-Path (Join-Path $programData 'cendoryx.conf')) $true
     Check 'pgdata kept on uninstall' (Test-Path (Join-Path $programData 'pgdata\PG_VERSION')) $true
 
-    $rc = RunMsi @('/i', $msi021, "DASHBOARDPORT=$dash2", '/qn', '/l*v', (Join-Path $release 'msi-reinstall.log'))
-    Check 'reinstall 0.2.1 msiexec exit' $rc 0
+    $rc = RunMsi @('/i', $msiUpgrade, "DASHBOARDPORT=$dash2", '/qn', '/l*v', (Join-Path $release 'msi-reinstall.log'))
+    Check "reinstall $UpgradeVersion msiexec exit" $rc 0
     # The reinstall moves the dashboard to another port: the server and firewall follow.
     $base = "http://127.0.0.1:$dash2"
     Check 'reinstall: bootstrap file follows the new dashboard port' (ConfValue 'CENDORYX_LISTEN_ADDR') "0.0.0.0:$dash2"
@@ -370,19 +388,19 @@ try {
     Check 'setup required after reinstall' ((Invoke-RestMethod -TimeoutSec 5 "$base/v1/setup").required) $false
     Check 'CA hash preserved after reinstall' (Get-FileHash $caPath -Algorithm SHA256).Hash $caHash
 
-    # 6. Purge + clean install + restore + retention
+    # 6. Purge + clean install BaseVersion + restore + retention
     Write-Output '--- 6. Purge, clean install, restore & retention ---'
     $backupCopy = Join-Path $env:TEMP 'cdx-restore-test.zip'
     if (-not $preUpgrades) { throw 'no pre-upgrade backup to restore from (see section 3); stopping here' }
     Copy-Item $preUpgrades[0].FullName $backupCopy -Force
-    $rc = RunMsi @('/x', $msi021, 'PURGE=1', '/qn', '/l*v', (Join-Path $release 'msi-purge.log'))
+    $rc = RunMsi @('/x', $msiUpgrade, 'PURGE=1', '/qn', '/l*v', (Join-Path $release 'msi-purge.log'))
     Check 'uninstall purge msiexec exit' $rc 0
     Check 'ProgramData removed on purge' (Test-Path $programData) $false
     Check 'remembered settings removed on purge' (Test-Path 'HKLM:\SOFTWARE\Cendoryx') $false
 
     Check 'no postgres.exe of the package left after purge' (@(PackagePostgresIds).Count) 0
 
-    $rc = RunMsi @('/i', $msi021, 'PROXYIP=127.0.0.1', "DASHBOARDPORT=$dash", "AGENTPORT=$agent", '/qn', '/l*v', (Join-Path $release 'msi-clean-for-restore.log'))
+    $rc = RunMsi @('/i', $msiBase, 'PROXYIP=127.0.0.1', "DASHBOARDPORT=$dash", "AGENTPORT=$agent", '/qn', '/l*v', (Join-Path $release 'msi-clean-for-restore.log'))
     Check 'clean install before restore msiexec exit' $rc 0
     if ($rc -ne 0) { throw 'the clean install failed, so there is nothing to restore into (see msi-clean-for-restore.log); stopping here' }
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installDir 'setup.ps1') -Mode restore -Backup $backupCopy
@@ -399,6 +417,231 @@ try {
 
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $installDir 'retention.ps1')
     Check 'retention.ps1 exit' $LASTEXITCODE 0
+
+    # 7. Silent MSI updater cycle (CendoryxUpdater: updater-pending.json + reconcilePending + auto-rollback)
+    Write-Output "--- 7. CendoryxUpdater silent MSI cycle ($BaseVersion -> $UpgradeVersion -> $BrokenVersion rollback) ---"
+    $updConfPath = Join-Path $programData 'updater.conf'
+    $updToken = ((Select-String -Path $updConfPath -Pattern '^CENDORYX_UPDATER_TOKEN=(.+)$').Matches[0].Groups[1].Value).Trim()
+    CheckTrue 'updater.conf holds token' ($updToken.Length -ge 16)
+    $updHeaders = @{ Authorization = "Bearer $updToken" }
+    $updHealth = Invoke-RestMethod -TimeoutSec 5 -Headers $updHeaders 'http://127.0.0.1:18910/v1/health'
+    Check 'updater /v1/health mode' $updHealth.mode 'native'
+    Check 'updater /v1/health version' ([string]$updHealth.version).TrimStart('v') $BaseVersion
+
+    $keyId = 'r1'
+    $pubRaw = ([IO.File]::ReadAllText($relPubKey)).Trim()
+    if ($pubRaw -match '^([^:]+):') { $keyId = $Matches[1] }
+
+    function New-SignedWindowsBundle([string]$bundleVer, [string]$minFrom, [string]$msiSource, [string]$outZip) {
+        $bDir = Join-Path $env:TEMP ('cdx-win-bundle-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force -Path $bDir | Out-Null
+        try {
+            $msiLeaf = Split-Path $msiSource -Leaf
+            Copy-Item $msiSource (Join-Path $bDir $msiLeaf) -Force
+            $manPath = Join-Path $bDir 'manifest.json'
+            & $relCli sign -product cendoryx -version $bundleVer -channel stable -min-from $minFrom `
+                -dir $bDir -key $relPrivKey -key-id $keyId -out $manPath | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "release-cli sign failed for $bundleVer" }
+            & $relCli verify -manifest $manPath -dir $bDir -pub $relPubKey | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "release-cli verify failed for $bundleVer" }
+            if (Test-Path $outZip) { Remove-Item $outZip -Force }
+            Compress-Archive -Path (Join-Path $bDir '*') -DestinationPath $outZip -Force
+        } finally {
+            Remove-Item -Recurse -Force $bDir -ErrorAction SilentlyContinue
+        }
+    }
+
+    function Post-UpdaterBundle([string]$zipPath, [string]$curVer) {
+        Add-Type -AssemblyName System.Net.Http
+        $handler = New-Object System.Net.Http.HttpClientHandler
+        $client = New-Object System.Net.Http.HttpClient($handler)
+        $client.Timeout = [TimeSpan]::FromSeconds(120)
+        $client.DefaultRequestHeaders.Authorization = New-Object System.Net.Http.Headers.AuthenticationHeaderValue('Bearer', $updToken)
+        $mp = New-Object System.Net.Http.MultipartFormDataContent
+        $fs = [IO.File]::OpenRead($zipPath)
+        try {
+            $sc = New-Object System.Net.Http.StreamContent($fs)
+            $mp.Add($sc, 'bundle', (Split-Path $zipPath -Leaf))
+            $mp.Add((New-Object System.Net.Http.StringContent('1')), 'async')
+            $mp.Add((New-Object System.Net.Http.StringContent('manual')), 'trigger')
+            $mp.Add((New-Object System.Net.Http.StringContent($curVer)), 'current_version')
+            $resp = $client.PostAsync('http://127.0.0.1:18910/v1/apply', $mp).GetAwaiter().GetResult()
+            $body = $resp.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+            return @{ Status = [int]$resp.StatusCode; Body = $body }
+        } finally {
+            $fs.Dispose()
+            $mp.Dispose()
+            $client.Dispose()
+            $handler.Dispose()
+        }
+    }
+
+    function Wait-UpdaterReconciled([int]$timeoutSec) {
+        $pendingFile = Join-Path $programData 'data\updater-pending.json'
+        $sawPending = $false
+        $deadline = (Get-Date).AddSeconds($timeoutSec)
+        while ((Get-Date) -lt $deadline) {
+            if (Test-Path $pendingFile) { $sawPending = $true }
+            if (-not (Test-Path $pendingFile)) {
+                try {
+                    $h = Invoke-RestMethod -TimeoutSec 3 -Headers $updHeaders 'http://127.0.0.1:18910/v1/health'
+                    if (-not $h.busy -and $h.history -and $h.history.Count -gt 0 -and $h.history[0].status -ne 'running') {
+                        return @{ Done = $true; SawPending = $sawPending; Health = $h }
+                    }
+                } catch { }
+            }
+            Start-Sleep -Seconds 2
+        }
+        return @{ Done = $false; SawPending = $sawPending; Health = $null }
+    }
+
+    $updBundleZip = Join-Path $env:TEMP "cdx-win-upd-$UpgradeVersion.zip"
+    $brkBundleZip = Join-Path $env:TEMP "cdx-win-upd-$BrokenVersion.zip"
+    try {
+        New-SignedWindowsBundle $UpgradeVersion $BaseVersion $msiUpgrade $updBundleZip
+        New-SignedWindowsBundle $BrokenVersion $UpgradeVersion $msiBroken $brkBundleZip
+
+        $applyOk = Post-UpdaterBundle $updBundleZip $BaseVersion
+        Check 'updater POST /v1/apply upgrade accepted (202)' $applyOk.Status 202
+        $resOk = Wait-UpdaterReconciled 180
+        CheckTrue 'updater silent MSI upgrade reconciled' $resOk.Done "sawPending=$($resOk.SawPending)"
+        Check 'updater pending file removed after upgrade' (Test-Path (Join-Path $programData 'data\updater-pending.json')) $false
+        Check 'updater upgrade latest run status' $resOk.Health.history[0].status 'succeeded'
+        Check 'updater upgrade latest run to_version' $resOk.Health.history[0].to_version $UpgradeVersion
+        CheckTrue 'updater pre-update DB backup recorded' (-not [string]::IsNullOrWhiteSpace($resOk.Health.history[0].backup_file))
+        Check 'updater cached upgrade MSI' (Test-Path (Join-Path $programData "data\updater-cache\cendoryx-server-$UpgradeVersion-x64.msi")) $true
+        Check "VERSION file after silent updater upgrade" (Get-Content -Raw (Join-Path $installDir 'VERSION')).Trim() $UpgradeVersion
+        Check 'GET /readyz after silent updater upgrade' (HttpStatus "$base/readyz") 200
+        $verOk = (Invoke-RestMethod -TimeoutSec 5 "$base/v1/version").version
+        Check 'GET /v1/version after silent updater upgrade' ([string]$verOk).TrimStart('v') $UpgradeVersion
+
+        $applyBrk = Post-UpdaterBundle $brkBundleZip $UpgradeVersion
+        Check 'updater POST /v1/apply broken MSI accepted (202)' $applyBrk.Status 202
+        $resBrk = Wait-UpdaterReconciled 180
+        CheckTrue 'updater broken MSI auto-rollback reconciled' $resBrk.Done "sawPending=$($resBrk.SawPending)"
+        Check 'updater pending file removed after rollback' (Test-Path (Join-Path $programData 'data\updater-pending.json')) $false
+        Check 'updater broken MSI run status is rolled_back' $resBrk.Health.history[0].status 'rolled_back'
+        CheckTrue 'updater broken MSI error records exit status' ($resBrk.Health.history[0].error_message -match '1603') $resBrk.Health.history[0].error_message
+        Check 'service Cendoryx running after updater rollback' (SvcStatus 'Cendoryx') 'Running'
+        Check 'service CendoryxUpdater running after updater rollback' (SvcStatus 'CendoryxUpdater') 'Running'
+        Check 'GET /readyz after updater rollback' (HttpStatus "$base/readyz") 200
+        $verBrk = (Invoke-RestMethod -TimeoutSec 5 "$base/v1/version").version
+        Check "GET /v1/version stays $UpgradeVersion after updater rollback" ([string]$verBrk).TrimStart('v') $UpgradeVersion
+    } finally {
+        Remove-Item $updBundleZip, $brkBundleZip -Force -ErrorAction SilentlyContinue
+    }
+
+    # 8. Embedded license verification (k1) & post-install CENDORYX_LICENSE_PUBLIC_KEY override
+    Write-Output '--- 8. Embedded license verification (k1) & CENDORYX_LICENSE_PUBLIC_KEY override ---'
+    $svcLogPath = Join-Path $programData 'logs\cendoryx.log'
+    $svcLogBefore = if (Test-Path $svcLogPath) { Get-Content -Raw $svcLogPath } else { '' }
+    CheckTrue 'server log contains license verification enabled on startup' ($svcLogBefore -match 'license verification enabled')
+
+    $devLicDir = Join-Path $env:TEMP ('cdx-lic-test-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $devLicDir | Out-Null
+    $confPath = Join-Path $programData 'cendoryx.conf'
+    $origConfRaw = [IO.File]::ReadAllText($confPath)
+    $licVerifyScript = Join-Path $devLicDir 'verify-lic.cjs'
+    try {
+        $adminExe = Join-Path $installDir 'cendoryx-admin.exe'
+        $pgPw = (Get-Content -Raw (Join-Path $programData 'pgsuper.pw')).Trim()
+        $env:CENDORYX_DATABASE_URL = "postgres://postgres:${pgPw}@127.0.0.1:$(PgPortNow)/cendoryx?sslmode=disable"
+        try {
+            $totpOut = (& $adminExe reset-totp 'it.admin@sinarlogam.example' 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0) { throw "reset-totp failed: $totpOut" }
+        } finally { Remove-Item Env:CENDORYX_DATABASE_URL -ErrorAction SilentlyContinue }
+        $totpSecret = ''
+        if ($totpOut -match 'new secret:\s*([A-Z2-7]+)') { $totpSecret = $Matches[1] }
+        CheckTrue 'reset-totp produced secret for license UI check' ($totpSecret.Length -ge 16)
+
+        @'
+const crypto = require('node:crypto');
+const { chromium } = require('playwright-core');
+const base = process.argv[2];
+const secret = process.argv[3];
+function totp(sec) {
+  const alpha = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  let bits = '';
+  for (const c of sec.replace(/=+$/, '').toUpperCase()) bits += alpha.indexOf(c).toString(2).padStart(5, '0');
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const ctr = Buffer.alloc(8);
+  ctr.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000)));
+  const h = crypto.createHmac('sha1', key).update(ctr).digest();
+  const o = h[h.length - 1] & 0xf;
+  return String((h.readUInt32BE(o) & 0x7fffffff) % 1000000).padStart(6, '0');
+}
+(async () => {
+  const b = await chromium.launch({ channel: 'chrome', headless: true });
+  const p = await b.newPage();
+  await p.goto(base + '/', { waitUntil: 'domcontentloaded' });
+  await p.locator('input[autocomplete="username"]').fill('it.admin@sinarlogam.example');
+  await p.locator('input[autocomplete="current-password"]').fill('setup-e2e-password-123');
+  await p.getByRole('button', { name: 'Continue' }).click();
+  await p.getByLabel('Authenticator code').fill(totp(secret));
+  await p.getByRole('button', { name: 'Verify code' }).click();
+  await p.waitForTimeout(1000);
+  const st = await p.evaluate(async () => {
+    const r = await fetch('./v1/license', { credentials: 'include' });
+    return { status: r.status, body: await r.json() };
+  });
+  await p.goto(base + '/#/settings', { waitUntil: 'domcontentloaded' });
+  await p.locator('input[name="code"]').waitFor({ timeout: 15000 });
+  const hasUrl = await p.locator('input[name="url"]').isVisible();
+  console.log(JSON.stringify({ status: st.status, configured: st.body.configured, managed: st.body.managed, state: st.body.state, hasForm: hasUrl }));
+  await b.close();
+})().catch((e) => { console.error(e); process.exit(1); });
+'@ | Set-Content -Path $licVerifyScript -Encoding UTF8
+        Push-Location (Join-Path $repo 'web')
+        $env:NODE_PATH = (Join-Path $repo 'web\node_modules')
+        try {
+            $licUiRaw = (& node $licVerifyScript $base $totpSecret 2>&1 | Out-String).Trim()
+            $licUiRc = $LASTEXITCODE
+        } finally {
+            Remove-Item Env:NODE_PATH -ErrorAction SilentlyContinue
+            Pop-Location
+        }
+        Check 'license activation UI check exit' $licUiRc 0
+        if ($licUiRc -eq 0) {
+            $licUi = $licUiRaw | ConvertFrom-Json
+            Check 'GET /v1/license status' $licUi.status 200
+            Check 'GET /v1/license configured' $licUi.configured $true
+            Check 'GET /v1/license managed' $licUi.managed $true
+            Check 'Dashboard Settings License card shows activation form' $licUi.hasForm $true
+        }
+
+        $licOutPrefix = Join-Path $devLicDir 'devlic'
+        $kgOut = & $adminExe license keygen -id devtest1 -out $licOutPrefix 2>&1
+        if ($LASTEXITCODE -ne 0) { throw "license keygen failed: $kgOut" }
+        $pubB64 = ([IO.File]::ReadAllText("$licOutPrefix.pub")).Trim()
+        $licLine = "CENDORYX_LICENSE_PUBLIC_KEY=devtest1:$pubB64"
+        $logOffset = (Get-Item $svcLogPath).Length
+        [IO.File]::WriteAllText($confPath, ($origConfRaw.TrimEnd("`r", "`n") + "`r`n$licLine`r`n"), (New-Object Text.UTF8Encoding $false))
+        Restart-Service 'Cendoryx' -Force
+        $readyAfterLic = $false
+        for ($i = 0; $i -lt 30; $i++) {
+            if ((HttpStatus "$base/readyz") -eq 200) { $readyAfterLic = $true; break }
+            Start-Sleep -Seconds 1
+        }
+        Check 'GET /readyz after CENDORYX_LICENSE_PUBLIC_KEY override' $readyAfterLic $true
+
+        $fsLog = [IO.File]::Open($svcLogPath, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+        try {
+            $fsLog.Seek($logOffset, [IO.SeekOrigin]::Begin) | Out-Null
+            $srLog = New-Object System.IO.StreamReader($fsLog)
+            $newLogText = $srLog.ReadToEnd()
+        } finally { $fsLog.Close() }
+        CheckTrue 'server logs license verification enabled with override key' ($newLogText -match 'license verification enabled')
+    } finally {
+        [IO.File]::WriteAllText($confPath, $origConfRaw, (New-Object Text.UTF8Encoding $false))
+        Restart-Service 'Cendoryx' -Force -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force $devLicDir -ErrorAction SilentlyContinue
+    }
+    $readyRestored = $false
+    for ($i = 0; $i -lt 30; $i++) {
+        if ((HttpStatus "$base/readyz") -eq 200) { $readyRestored = $true; break }
+        Start-Sleep -Seconds 1
+    }
+    Check 'GET /readyz after restoring cendoryx.conf' $readyRestored $true
 
     $lines.Add("=== SUMMARY: failures=$($script:failures) ===")
     Write-Output "=== SUMMARY: failures=$($script:failures) ==="

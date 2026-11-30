@@ -93,7 +93,7 @@ attestation, heartbeat mTLS, rekey, dan pencabutan sekaligus.
 
 Sejak 2026-11-20 compose produksi membuka **listener perangkat terpisah** (`CENDORYX_AGENT_LISTEN_ADDR=0.0.0.0:8443`,
 dipublikasikan di `${CENDORYX_AGENT_BIND:-0.0.0.0}:${CENDORYX_AGENT_PORT:-8443}`) yang mengakhiri TLS dan
-mTLS di dalam proses API, dan mewajibkan sertifikat klien (`CENDORYX_AGENT_REQUIRE_MTLS=1`, fail closed).
+mTLS di dalam proses API, dan mewajibkan sertifikat klien (default fail-closed sejak file-mode dengan `CENDORYX_DEVICE_CLIENT_CA`; `CENDORYX_AGENT_REQUIRE_MTLS=1` boleh ditulis eksplisit).
 Listener dashboard (8080) tetap HTTP polos di belakang proxy di host yang sama. API **menolak start**
 bila file di bawah belum ada:
 

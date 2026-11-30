@@ -296,6 +296,11 @@ func Load() (Config, error) {
 		if c.DeviceCACertFile != "" {
 			return Config{}, errors.New("CENDORYX_DEVICE_CA_CERT applies with CENDORYX_TLS_CERT; the managed PKI in CENDORYX_DATA_DIR creates its own CAs")
 		}
+	} else if c.DeviceClientCAFile != "" {
+		// A configured device client CA is a certificate-verification deployment, so the
+		// same fail-closed default applies: the bearer path is retired unless the operator
+		// explicitly opts out with CENDORYX_AGENT_REQUIRE_MTLS=0.
+		c.AgentRequireMTLS = getenv("CENDORYX_AGENT_REQUIRE_MTLS") != "0"
 	}
 	if c.AgentRequireMTLS && c.DeviceClientCAFile == "" && !managed {
 		return Config{}, errors.New("CENDORYX_AGENT_REQUIRE_MTLS requires CENDORYX_DEVICE_CLIENT_CA: mTLS must be verifiable")
@@ -353,8 +358,8 @@ func Load() (Config, error) {
 	c.UpdaterToken = strings.TrimSpace(getenv("CENDORYX_UPDATER_TOKEN"))
 	if c.UpdaterURL != "" {
 		u, err := url.Parse(c.UpdaterURL)
-		if err != nil || u.Scheme != "http" || !isLoopback(u.Hostname()) || u.Port() == "" || u.RawQuery != "" {
-			return Config{}, errors.New("CENDORYX_UPDATER_URL must be an http://127.0.0.1:<port> loopback URL")
+		if err != nil || u.Scheme != "http" || (!isLoopback(u.Hostname()) && u.Hostname() != "updater") || u.Port() == "" || u.RawQuery != "" {
+			return Config{}, errors.New("CENDORYX_UPDATER_URL must be an http:// loopback or http://updater:<port> URL")
 		}
 		if c.UpdaterToken == "" {
 			return Config{}, errors.New("CENDORYX_UPDATER_URL requires CENDORYX_UPDATER_TOKEN")

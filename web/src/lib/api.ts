@@ -374,11 +374,11 @@ export async function beginTwoFactor(base: string, password: string): Promise<Ap
   return (await res.json()) as ApiTwoFactorBegin
 }
 
-export async function confirmTwoFactor(base: string, secret: string, code: string): Promise<ApiTwoFactorState> {
+export async function confirmTwoFactor(base: string, secret: string, code: string, password: string): Promise<ApiTwoFactorState> {
   const res = await fetch(base + "/v1/auth/2fa/confirm", {
     method: "POST", credentials: "include",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({ secret, code }),
+    body: JSON.stringify({ secret, code, password }),
   })
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiTwoFactorState
@@ -925,8 +925,6 @@ export type ApiPilotReport = {
   remote_total: number
   remote_connected: number
   remote_success_pct: number | null
-  last_backup_at?: string
-  last_backup_status?: string
 }
 
 export type PilotReset = {
@@ -1203,6 +1201,52 @@ export async function listApkReleases(
   const body = (await res.json()) as { releases: ApiAppRelease[]; next_page_token: string }
   if (!Array.isArray(body.releases)) throw new Error("Malformed response")
   return body
+}
+
+export function adminApkDownloadUrl(base: string, releaseId: string): string {
+  return base + "/v1/apps/" + encodeURIComponent(releaseId) + "/apk"
+}
+
+export type ApiKioskLayout = {
+  mode?: "multi" | "single"
+  columns?: 2 | 3 | 4
+  tile?: "m" | "l"
+  wallpaper?: "paper" | "graphite" | "blueprint"
+  header_title?: string
+  show_logo?: boolean
+  strip?: {
+    operator?: boolean
+    battery?: boolean
+    wifi?: boolean
+    clock?: boolean
+    end_shift?: boolean
+  }
+}
+
+export type ApiKioskProfile = {
+  group_id: string
+  group_name: string
+  site_id?: string
+  device_count: number
+  policy_id: string
+  policy_name?: string
+  revision: number
+  published_version?: number | null
+  has_draft: boolean
+  allowlist: string[]
+  layout?: ApiKioskLayout
+  updated_at: string
+}
+
+export async function fetchKioskProfiles(
+  base: string,
+  opts: { signal?: AbortSignal; credentials?: RequestCredentials } = {},
+): Promise<ApiKioskProfile[]> {
+  const res = await fetchWithDeadline(base + "/v1/kiosk-profiles", opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as { profiles: ApiKioskProfile[] }
+  if (!Array.isArray(body.profiles)) throw new Error("Malformed response")
+  return body.profiles
 }
 
 /**
@@ -1609,6 +1653,8 @@ export type ApiUpdaterHealth = {
   product?: string
   mode?: string
   busy: boolean
+  rollback_available?: boolean
+  rollback_to_version?: string
   error?: string
 }
 
@@ -1691,6 +1737,19 @@ export async function uploadInstanceUpdateBundle(
     credentials,
     body: fd,
     signal: AbortSignal.timeout(120_000),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as { status: string; run?: ApiUpdateRun }
+}
+
+export async function rollbackInstanceUpdate(
+  base: string,
+  credentials: RequestCredentials = "include",
+): Promise<{ status: string; run?: ApiUpdateRun }> {
+  const res = await fetchWithDeadlineInit(base + "/v1/instance/updates/rollback", {
+    method: "POST",
+    headers: { Accept: "application/json" },
+    credentials,
   })
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as { status: string; run?: ApiUpdateRun }

@@ -60,9 +60,11 @@ func (p *PG) SetAdminTOTPSecret(ctx context.Context, adminID, secret string, act
 }
 
 // EnableAdminTOTP stores a freshly verified secret (ADR 0051) and revokes live sessions,
-// so the next sign-in is the first one that demands the new factor.
+// so the next sign-in is the first one that demands the new factor. It only enrolls an
+// account that still has no factor: two concurrent confirms (two tabs, two sessions with
+// the same password) must not overwrite each other's secret between a read and a write.
 func (p *PG) EnableAdminTOTP(ctx context.Context, adminID, secret string, actor AuditActor) (int64, error) {
-	return p.resetAdminCredential(ctx, adminID, "totp_secret", secret, "admin.totp_enabled", actor)
+	return p.enableAdminTOTPIfUnset(ctx, adminID, secret, actor)
 }
 
 // DisableAdminTOTP clears the second factor (NULL, not the empty string) and revokes live
@@ -109,6 +111,51 @@ func (p *PG) DisableAdminTOTP(ctx context.Context, adminID string, actor AuditAc
 // resetAdminCredential updates one credential column, revokes sessions and writes the audit
 // row atomically. The column name is chosen by the caller, never by input, so it cannot be
 // injected.
+// enableAdminTOTPIfUnset is the compare-and-swap form: the UPDATE carries the "no factor
+// yet" predicate, so the loser of a race gets ErrTOTPAlreadyEnabled instead of a write.
+func (p *PG) enableAdminTOTPIfUnset(ctx context.Context, adminID, secret string, actor AuditActor) (int64, error) {
+	if !ids.IsUUID(adminID) {
+		return 0, ErrInvalidTenant
+	}
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var tenantID, email string
+	err = tx.QueryRow(ctx, `UPDATE admin_user SET totp_secret = $2
+		WHERE id = $1 AND (totp_secret IS NULL OR totp_secret = '')
+		RETURNING tenant_id::text, email`, ids.Normalize(adminID), secret).Scan(&tenantID, &email)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Either the account vanished or it is already enrolled; distinguish for the caller.
+		var exists bool
+		if qerr := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM admin_user WHERE id = $1)", ids.Normalize(adminID)).Scan(&exists); qerr == nil && exists {
+			return 0, ErrTOTPAlreadyEnabled
+		}
+		return 0, ErrAdminNotFound
+	}
+	if err != nil {
+		return 0, fmt.Errorf("enable totp: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenantID); err != nil {
+		return 0, fmt.Errorf("set tenant context: %w", err)
+	}
+	revoked, err := tx.Exec(ctx, "UPDATE admin_session SET revoked_at = now() WHERE admin_user_id = $1 AND revoked_at IS NULL", ids.Normalize(adminID))
+	if err != nil {
+		return 0, fmt.Errorf("revoke sessions: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO audit_event (tenant_id, actor_type, actor_id, actor_label, action, target_type, target_id, details)
+		VALUES ($1, 'admin', $2, $3, 'admin.totp_enabled', 'admin', $2, $4)`,
+		tenantID, ids.Normalize(adminID), actor.Identifier,
+		[]byte(`{"target_email":"`+email+`"}`)); err != nil {
+		return 0, fmt.Errorf("audit totp enabled: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, err
+	}
+	return revoked.RowsAffected(), nil
+}
+
 func (p *PG) resetAdminCredential(ctx context.Context, adminID, column, value, action string, actor AuditActor) (int64, error) {
 	if !ids.IsUUID(adminID) {
 		return 0, ErrInvalidTenant

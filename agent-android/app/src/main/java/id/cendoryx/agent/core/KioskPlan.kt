@@ -20,6 +20,23 @@ data class KioskDecision(val mode: KioskMode, val reason: String? = null) {
 }
 
 object KioskPlan {
+    fun resolvedColumns(layout: KioskLayout?, widthDp: Int): Int {
+        val explicit = layout?.columns
+        if (explicit != null && explicit in 2..4) return explicit
+        return when {
+            widthDp >= 840 -> 4
+            widthDp >= 600 -> 3
+            else -> 2
+        }
+    }
+
+    fun tileHeightDp(layout: KioskLayout?): Int = if (layout?.tile == "l") 148 else 120
+
+    fun iconSizeDp(layout: KioskLayout?): Int = if (layout?.tile == "l") 72 else 64
+
+    fun tileWidthPx(screenWidthPx: Int, outerPx: Int, gapPx: Int, columns: Int, minTilePx: Int): Int =
+        maxOf(minTilePx, (screenWidthPx - 2 * outerPx - (columns - 1) * gapPx) / columns)
+
     fun forAllowlist(allowlist: List<String>, agentPackage: String, isInstalled: (String) -> Boolean): KioskDecision {
         val distinct = allowlist.distinct()
         return when {

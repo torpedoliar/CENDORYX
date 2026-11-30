@@ -92,6 +92,28 @@ func proxiedClient(r *http.Request, nets []netip.Prefix) string {
 	return peer
 }
 
+// forwardedScheme reports whether the request reached a TLS terminator, and trusts the
+// forwarded-protocol header only when the immediate peer is a declared trusted proxy. A
+// client that reaches the API directly cannot talk its way into a Secure cookie, and a
+// client that reaches it through a proxy the operator declared gets the proxy's answer.
+func (o Options) forwardedScheme(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		return false
+	}
+	nets := o.trustedProxies()
+	if len(nets) == 0 {
+		// No proxy list is declared: a native install has no proxy in the path, and the
+		// compose deployment resolves this through ForceSecureCookie instead.
+		return false
+	}
+	peer := canonicalHost(r.RemoteAddr)
+	addr, err := netip.ParseAddr(peer)
+	return err == nil && inPrefixes(addr.Unmap(), nets)
+}
+
 func inPrefixes(a netip.Addr, nets []netip.Prefix) bool {
 	for _, p := range nets {
 		if p.Contains(a) {

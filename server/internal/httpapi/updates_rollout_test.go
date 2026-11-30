@@ -20,7 +20,9 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/identity"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/licenseserver"
+	"github.com/cendoryx/cendoryx/server/internal/notify"
 	"github.com/cendoryx/cendoryx/server/internal/release"
+	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 	"github.com/cendoryx/cendoryx/server/internal/settings"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 	"github.com/cendoryx/cendoryx/server/internal/updater"
@@ -47,7 +49,9 @@ func TestAgentRolloutDeterministicAndChannel(t *testing.T) {
 		},
 	}}
 	be := &settingsBackend{rows: map[string][]byte{}}
-	svc := settings.New(be, nil, settings.Defaults())
+	boxKey, _ := secretbox.NewKey()
+	box, _ := secretbox.New(boxKey)
+	svc := settings.New(be, box, settings.Defaults())
 
 	makeHandlerForDevice := func(devID string) http.Handler {
 		return New(Options{
@@ -109,7 +113,8 @@ func TestAgentRolloutDeterministicAndChannel(t *testing.T) {
 }
 
 type memUpdateStore struct {
-	runs []store.UpdateRun
+	runs        []store.UpdateRun
+	finishCalls int
 }
 
 func (m *memUpdateStore) InsertUpdateRun(_ context.Context, run store.UpdateRun) (store.UpdateRun, error) {
@@ -121,15 +126,44 @@ func (m *memUpdateStore) InsertUpdateRun(_ context.Context, run store.UpdateRun)
 }
 
 func (m *memUpdateStore) FinishUpdateRun(_ context.Context, id, status, toVersion, backupPath, rollbackReason, errMsg string, finishedAt time.Time) error {
+	m.finishCalls++
 	for i := range m.runs {
 		if m.runs[i].ID == id {
 			m.runs[i].Status = status
 			if toVersion != "" {
 				m.runs[i].ToVersion = toVersion
 			}
+			if backupPath != "" {
+				m.runs[i].BackupPath = backupPath
+			}
 			m.runs[i].RollbackReason = rollbackReason
 			m.runs[i].ErrorMessage = errMsg
-			m.runs[i].FinishedAt = &finishedAt
+			t := finishedAt
+			m.runs[i].FinishedAt = &t
+		}
+	}
+	return nil
+}
+
+func (m *memUpdateStore) SetUpdaterRunID(_ context.Context, id, updaterRunID, toVersion string) error {
+	for i := range m.runs {
+		if m.runs[i].ID == id {
+			if updaterRunID != "" {
+				m.runs[i].UpdaterRunID = updaterRunID
+			}
+			if toVersion != "" {
+				m.runs[i].ToVersion = toVersion
+			}
+		}
+	}
+	return nil
+}
+
+func (m *memUpdateStore) MarkUpdateRunNotified(_ context.Context, id string, notifiedAt time.Time) error {
+	for i := range m.runs {
+		if m.runs[i].ID == id && m.runs[i].NotifiedAt == nil {
+			t := notifiedAt
+			m.runs[i].NotifiedAt = &t
 		}
 	}
 	return nil
@@ -287,4 +321,280 @@ func TestMDMUpdatesAPIFilterAndHistory(t *testing.T) {
 		t.Fatalf("expected failed run recorded, got %+v", uStore.runs)
 	}
 	_ = sha256.Size
+}
+
+func TestMDMUpdatesRollbackEndpoint(t *testing.T) {
+	var gotAuth string
+	var gotBody struct {
+		Trigger string `json:"trigger"`
+		Async   bool   `json:"async"`
+	}
+	rollbackCalled := false
+	updSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		if r.URL.Path != "/v1/rollback" || r.Method != http.MethodPost {
+			http.NotFound(w, r)
+			return
+		}
+		rollbackCalled = true
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "running",
+			"run": updater.RunRecord{
+				ID:          "upd-rb-1",
+				Product:     release.ProductCendoryx,
+				FromVersion: "0.2.0",
+				ToVersion:   "0.1.0",
+				Trigger:     "rollback",
+				Status:      "running",
+			},
+		})
+	}))
+	defer updSrv.Close()
+
+	// 1. Non-instance-admin rejected (403).
+	hNonAdmin, nonCookie, _ := instanceSettingsServerWith(t, false, func(o *Options) {
+		o.BuildInfo = &buildinfo.Info{Version: "0.2.0"}
+		o.UpdaterURL = updSrv.URL
+		o.UpdaterToken = "upd-secret-token-123456"
+	})
+	reqNon := httptest.NewRequest(http.MethodPost, "/v1/instance/updates/rollback", nil)
+	reqNon.Header.Set("Origin", "http://localhost:5173")
+	reqNon.AddCookie(nonCookie)
+	rrNon := httptest.NewRecorder()
+	hNonAdmin.ServeHTTP(rrNon, reqNon)
+	if rrNon.Code != http.StatusForbidden {
+		t.Fatalf("non-instance-admin rollback = %d %s, want 403", rrNon.Code, rrNon.Body.String())
+	}
+	if rollbackCalled {
+		t.Fatal("updater /v1/rollback must not be called for non-instance-admin")
+	}
+
+	// 2. Unauthenticated rejected (401).
+	uStore := &memUpdateStore{}
+	h, cookie, _ := instanceSettingsServerWith(t, true, func(o *Options) {
+		o.BuildInfo = &buildinfo.Info{Version: "0.2.0"}
+		o.UpdaterURL = updSrv.URL
+		o.UpdaterToken = "upd-secret-token-123456"
+		o.UpdateStore = uStore
+	})
+	reqUnauth := httptest.NewRequest(http.MethodPost, "/v1/instance/updates/rollback", nil)
+	reqUnauth.Header.Set("Origin", "http://localhost:5173")
+	rrUnauth := httptest.NewRecorder()
+	h.ServeHTTP(rrUnauth, reqUnauth)
+	if rrUnauth.Code != http.StatusUnauthorized {
+		t.Fatalf("unauth rollback = %d %s, want 401", rrUnauth.Code, rrUnauth.Body.String())
+	}
+
+	// 3. Instance admin triggers rollback -> forwards to updater /v1/rollback and records run.
+	reqOK := httptest.NewRequest(http.MethodPost, "/v1/instance/updates/rollback", nil)
+	reqOK.Header.Set("Origin", "http://localhost:5173")
+	reqOK.AddCookie(cookie)
+	rrOK := httptest.NewRecorder()
+	h.ServeHTTP(rrOK, reqOK)
+	if rrOK.Code != http.StatusAccepted {
+		t.Fatalf("instance-admin rollback = %d %s, want 202", rrOK.Code, rrOK.Body.String())
+	}
+	if !rollbackCalled || gotAuth != "Bearer upd-secret-token-123456" || gotBody.Trigger != "rollback" || !gotBody.Async {
+		t.Fatalf("updater call mismatch: called=%v auth=%q body=%+v", rollbackCalled, gotAuth, gotBody)
+	}
+	if len(uStore.runs) != 1 || uStore.runs[0].Trigger != "rollback" || uStore.runs[0].FromVersion != "0.2.0" || uStore.runs[0].UpdaterRunID != "upd-rb-1" {
+		t.Fatalf("recorded update runs = %+v", uStore.runs)
+	}
+}
+
+type fakeNotifySender struct {
+	msgs []notify.Message
+}
+
+func (f *fakeNotifySender) Send(_ context.Context, msg notify.Message) error {
+	f.msgs = append(f.msgs, msg)
+	return nil
+}
+
+func TestReconcileUpdateRunsAuditsAndNotifiesOnce(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	started := now.Add(-2 * time.Minute)
+	finished := now.Add(-30 * time.Second)
+
+	updSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/health" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "ok", "version": "0.3.0", "product": "cendoryx", "mode": "native", "busy": false,
+			"history": []updater.RunRecord{{
+				ID:          "upd-run-1",
+				Product:     release.ProductCendoryx,
+				FromVersion: "0.2.0",
+				ToVersion:   "0.3.0",
+				Trigger:     "manual",
+				Status:      "succeeded",
+				BackupFile:  "/var/backups/cendoryx-0.2.0.tar.gz",
+				StartedAt:   started,
+				FinishedAt:  &finished,
+			}},
+		})
+	}))
+	defer updSrv.Close()
+
+	be := &settingsBackend{rows: map[string][]byte{}}
+	boxKey, _ := secretbox.NewKey()
+	box, _ := secretbox.New(boxKey)
+	svc := settings.New(be, box, settings.Defaults())
+	pilotCh := "pilot"
+	pct100 := 100
+	smtpAddr := "smtp.example:587"
+	smtpFrom := "noreply@example.com"
+	emailTo := "ops@example.com"
+	tgToken := "123:abc"
+	tgChat := "-1001"
+	if _, err := svc.Apply(context.Background(), settings.Patch{
+		AgentUpdateChannel:        &pilotCh,
+		AgentUpdateRolloutPercent: &pct100,
+		SMTPAddr:                  &smtpAddr,
+		SMTPFrom:                  &smtpFrom,
+		AlertEmailTo:              &emailTo,
+		TelegramBotToken:          &tgToken,
+		AlertTelegramChatID:       &tgChat,
+	}, "admin", store.SettingsAudit{}); err != nil {
+		t.Fatalf("apply settings: %v", err)
+	}
+
+	uStore := &memUpdateStore{runs: []store.UpdateRun{{
+		ID:           "00000000-0000-0000-0000-0000000000a1",
+		Product:      release.ProductCendoryx,
+		FromVersion:  "0.2.0",
+		ToVersion:    "0.3.0",
+		Trigger:      "manual",
+		Status:       "running",
+		TriggeredBy:  "owner@example.com",
+		UpdaterRunID: "upd-run-1",
+		StartedAt:    started,
+	}}}
+	au := &fakeAudit{}
+	ns := &fakeNotifySender{}
+	apps := &fakeAppStore{releases: []store.APKRelease{{
+		ID:          "00000000-0000-0000-0000-0000000000c1",
+		Package:     "id.cendoryx.agent",
+		VersionCode: 5,
+		SHA256:      strings.Repeat("c", 64),
+		SizeBytes:   2048,
+		Channel:     "pilot",
+		CreatedAt:   now.Add(-45 * time.Second),
+	}}}
+
+	opts := Options{
+		TenantID:         "00000000-0000-0000-0000-000000000011",
+		UpdaterURL:       updSrv.URL,
+		UpdaterToken:     "upd-secret-token-123456",
+		UpdateStore:      uStore,
+		Audit:            au,
+		Notify:           ns,
+		InstanceSettings: svc,
+		Apps:             apps,
+		AgentPackage:     "id.cendoryx.agent",
+		Now:              func() time.Time { return now },
+	}
+
+	reconcileUpdateRuns(context.Background(), opts)
+	reconcileUpdateRuns(context.Background(), opts)
+
+	if uStore.finishCalls != 1 {
+		t.Fatalf("FinishUpdateRun calls = %d, want 1", uStore.finishCalls)
+	}
+	if uStore.runs[0].Status != "succeeded" || uStore.runs[0].NotifiedAt == nil {
+		t.Fatalf("reconciled run = %+v, want succeeded with NotifiedAt", uStore.runs[0])
+	}
+	if len(au.recorded) != 1 || au.recorded[0] != "instance.update.succeeded" {
+		t.Fatalf("audit actions = %v, want [instance.update.succeeded]", au.recorded)
+	}
+	if len(ns.msgs) != 2 || ns.msgs[0].Channel != "email" || ns.msgs[1].Channel != "telegram" {
+		t.Fatalf("notifications = %+v, want 1 email + 1 telegram sent once", ns.msgs)
+	}
+	if got := svc.Current().AgentUpdateRolloutPercent; got != 0 {
+		t.Fatalf("AgentUpdateRolloutPercent = %d, want 0 after pilot APK release", got)
+	}
+}
+
+func TestNotifyAvailableReleaseOncePerVersion(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	idPub, idPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holder := &identity.Holder{}
+	holder.Set(identity.Identity{
+		ID:          "00000000-0000-0000-0000-000000000055",
+		PublicKey:   idPub,
+		PrivateKey:  idPriv,
+		Fingerprint: identity.Fingerprint(idPub),
+	})
+
+	servedVersion := "0.3.0"
+	lsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/installations/releases" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.ReadAll(r.Body)
+		_ = json.NewEncoder(w).Encode(licenseserver.InstallationReleasesResponse{
+			CurrentVersion: "0.2.0",
+			Releases: []licenseserver.AvailableReleaseDTO{{
+				ID:         "00000000-0000-0000-0000-000000000301",
+				Product:    release.ProductCendoryx,
+				Version:    servedVersion,
+				Channel:    "stable",
+				ReleasedAt: now.Add(-time.Hour),
+				Eligible:   true,
+			}},
+		})
+	}))
+	defer lsSrv.Close()
+
+	be := &settingsBackend{rows: map[string][]byte{}}
+	boxKey, _ := secretbox.NewKey()
+	box, _ := secretbox.New(boxKey)
+	svc := settings.New(be, box, settings.Defaults())
+	smtpAddr := "smtp.example:587"
+	smtpFrom := "noreply@example.com"
+	emailTo := "ops@example.com"
+	if _, err := svc.Apply(context.Background(), settings.Patch{
+		SMTPAddr:     &smtpAddr,
+		SMTPFrom:     &smtpFrom,
+		AlertEmailTo: &emailTo,
+	}, "admin", store.SettingsAudit{}); err != nil {
+		t.Fatalf("apply settings: %v", err)
+	}
+
+	ns := &fakeNotifySender{}
+	opts := Options{
+		BuildInfo:        &buildinfo.Info{Version: "0.2.0"},
+		Identity:         holder,
+		CentralURL:       lsSrv.URL,
+		InstanceSettings: svc,
+		Notify:           ns,
+		Now:              func() time.Time { return now },
+	}
+
+	var lastCheck time.Time
+	checkAvailableReleaseNotifications(context.Background(), opts, &lastCheck)
+	now = now.Add(2 * time.Hour)
+	checkAvailableReleaseNotifications(context.Background(), opts, &lastCheck)
+
+	if len(ns.msgs) != 1 || !strings.Contains(ns.msgs[0].Subject, "0.3.0") {
+		t.Fatalf("notifications for 0.3.0 = %+v, want 1", ns.msgs)
+	}
+	if svc.Current().UpdatesLastNotifiedVersion != "0.3.0" {
+		t.Fatalf("UpdatesLastNotifiedVersion = %q, want 0.3.0", svc.Current().UpdatesLastNotifiedVersion)
+	}
+
+	servedVersion = "0.4.0"
+	now = now.Add(2 * time.Hour)
+	checkAvailableReleaseNotifications(context.Background(), opts, &lastCheck)
+	if len(ns.msgs) != 2 || !strings.Contains(ns.msgs[1].Subject, "0.4.0") {
+		t.Fatalf("notifications after 0.4.0 = %+v, want 2", ns.msgs)
+	}
 }

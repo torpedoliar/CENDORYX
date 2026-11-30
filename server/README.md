@@ -93,12 +93,12 @@ Only **failed** attempts spend the per-client quota, and a successful sign-in cl
 | `CENDORYX_LOGIN_LOCK_MAX_SECONDS` | 900 | Upper bound; must be at least the first lock. |
 | `CENDORYX_LOGIN_IP_BURST` | 10 | Failures tolerated at once per client. |
 | `CENDORYX_LOGIN_IP_PER_MINUTE` | 20 | Client quota refill rate. |
-| `CENDORYX_TRUST_PROXY` | off | Read the first `X-Forwarded-For` entry. Enable **only** behind a proxy that overwrites it. |
+| `CENDORYX_TRUST_PROXY` | off | Number of proxies that append to `X-Forwarded-For` (1 for the bundled nginx alone, 2 for a host proxy plus nginx); the Nth entry from the right is the client. Enable **only** behind proxies you control. The dashboard's trusted-proxy list takes precedence. |
 | `CENDORYX_SESSION_HOURS` | 8 | Session lifetime (1–72). |
 | `CENDORYX_ALLOWED_ORIGINS` | empty | Comma-separated dashboard origins allowed to call the API **with** the session cookie, e.g. `http://localhost:5173`. Empty means same-origin only. Wildcards, paths and credentials in the URL are refused at start. See [ADR 0022](../docs/decisions/0022-authenticated-origin-policy.md). |
 | `CENDORYX_TLS_CERT` / `CENDORYX_TLS_KEY` | empty | Optional PEM pair that makes the process serve TLS itself (ADR 0042, ADR 0031 §4). Both must be set together; the cert file must carry the **full chain** (leaf + CA). Dev material: `dev/gen-dev-tls.ps1`. |
 | `CENDORYX_AGENT_LISTEN_ADDR` | empty | Optional second listener for devices. When set, it serves TLS (and mTLS with `CENDORYX_DEVICE_CLIENT_CA`) while `CENDORYX_LISTEN_ADDR` stays plain HTTP for the same-host dashboard proxy. Requires `CENDORYX_TLS_CERT`/`KEY`; must differ from the main address. Used by `deploy/compose.prod.yml`. |
-| `CENDORYX_DEVICE_CLIENT_CA` | empty | PEM CA (or bundle) that signed device client certificates. Sets mTLS client-cert verification. Requires TLS. |
+| `CENDORYX_DEVICE_CLIENT_CA` | empty | PEM CA (or bundle) that signed device client certificates. Sets mTLS client-cert verification and, in file mode, retires the bearer path by default (`CENDORYX_AGENT_REQUIRE_MTLS=0` opts out for a lab). Requires TLS. |
 | `CENDORYX_DEVICE_CA_CERT` / `CENDORYX_DEVICE_CA_KEY` | empty | Device Issuing CA for signing client certificates (paired). |
 | `CENDORYX_ATTESTATION_ROOTS` | empty | PEM bundle of attestation roots (Google roots in production). When set, `POST /v1/agent/enroll/begin` issues a nonce and an enrollment carrying an attestation chain is verified. |
 - `CENDORYX_ATTESTATION_STATUS_FILE` / `CENDORYX_ATTESTATION_STATUS_URL` / `CENDORYX_ATTESTATION_STATUS_MODE` — daftar status (revoke/suspend) kunci attestation Google. Bila daftar dikonfigurasi, mode default **`enforce`** (chain yang serialnya terdaftar ditolak); set `warn` untuk hanya mencatat. Daftar memakai serial **desimal** (file Google saat ini) — verifier mencocokkan desimal dan hex.

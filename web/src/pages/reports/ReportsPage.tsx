@@ -728,14 +728,14 @@ function LivePilotPanel() {
       'from', 'to', 'time_zone', 'active_devices', 'online_devices', 'online_pct',
       'command_samples', 'command_p95_seconds', 'checkin_samples', 'checkin_avg_seconds',
       'checkin_p95_seconds', 'manual_resets', 'manual_reset_status', 'unclassified_resets', 'remote_total', 'remote_connected',
-      'remote_success_pct', 'last_backup_status', 'last_backup_at', 'restore_drill_confirmed',
+      'remote_success_pct', 'restore_drill_confirmed',
     ]
     const row = [
       data.from, data.to, data.time_zone ?? 'UTC', data.active_devices, data.online_devices,
       data.online_pct ?? '', data.command_samples, data.command_p95_seconds ?? '',
       data.checkin_samples, data.checkin_avg_seconds ?? '', data.checkin_p95_seconds ?? '',
       data.manual_resets, resetSt, data.unclassified_resets ?? '', data.remote_total, data.remote_connected, data.remote_success_pct ?? '',
-      data.last_backup_status ?? '', data.last_backup_at ?? '', restoreVerified,
+      restoreVerified,
     ].map((v) => '"' + String(v).replace(/"/g, '""') + '"').join(',')
     const blob = new Blob([head.join(',') + '\n' + row + '\n'], { type: 'text/csv;charset=utf-8' })
     const a = document.createElement('a')
@@ -813,9 +813,7 @@ function LivePilotPanel() {
                       <span>{t('reports.pilot.gate.restoreConfirm')}</span>
                     </label>
                     <span className="font-mono text-[11px] text-ink-3">
-                      {data.last_backup_at
-                        ? t('reports.pilot.gate.restoreHint', { status: data.last_backup_status || 'unknown', at: fmtDateTime(Date.parse(data.last_backup_at)) })
-                        : t('reports.pilot.gate.restoreMissing')}
+                      {t('reports.pilot.gate.restoreInstanceOnly')}
                     </span>
                   </li>
                 </ul>

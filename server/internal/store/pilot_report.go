@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -12,23 +11,21 @@ import (
 
 // PilotMetrics holds phase-gate metrics computed for one tenant across a [from, to] window.
 type PilotMetrics struct {
-	TimeZone           string     `json:"time_zone,omitempty"`
-	ActiveDevices      int64      `json:"active_devices"`
-	OnlineDevices      int64      `json:"online_devices"`
-	OnlinePct          *float64   `json:"online_pct"`
-	CommandSamples     int64      `json:"command_samples"`
-	CommandP95Seconds  *float64   `json:"command_p95_seconds"`
-	CheckinSamples     int64      `json:"checkin_samples"`
-	CheckinAvgSeconds  *float64   `json:"checkin_avg_seconds"`
-	CheckinP95Seconds  *float64   `json:"checkin_p95_seconds"`
-	ManualResets       int64      `json:"manual_resets"`
-	ManualResetStatus  string     `json:"manual_reset_status"`
-	UnclassifiedResets int64      `json:"unclassified_resets"`
-	RemoteTotal        int64      `json:"remote_total"`
-	RemoteConnected    int64      `json:"remote_connected"`
-	RemoteSuccessPct   *float64   `json:"remote_success_pct"`
-	LastBackupAt       *time.Time `json:"last_backup_at,omitempty"`
-	LastBackupStatus   string     `json:"last_backup_status,omitempty"`
+	TimeZone           string   `json:"time_zone,omitempty"`
+	ActiveDevices      int64    `json:"active_devices"`
+	OnlineDevices      int64    `json:"online_devices"`
+	OnlinePct          *float64 `json:"online_pct"`
+	CommandSamples     int64    `json:"command_samples"`
+	CommandP95Seconds  *float64 `json:"command_p95_seconds"`
+	CheckinSamples     int64    `json:"checkin_samples"`
+	CheckinAvgSeconds  *float64 `json:"checkin_avg_seconds"`
+	CheckinP95Seconds  *float64 `json:"checkin_p95_seconds"`
+	ManualResets       int64    `json:"manual_resets"`
+	ManualResetStatus  string   `json:"manual_reset_status"`
+	UnclassifiedResets int64    `json:"unclassified_resets"`
+	RemoteTotal        int64    `json:"remote_total"`
+	RemoteConnected    int64    `json:"remote_connected"`
+	RemoteSuccessPct   *float64 `json:"remote_success_pct"`
 }
 
 // PilotReportReader computes live phase-gate metrics for the pilot dashboard.
@@ -115,16 +112,6 @@ func (p *PG) PilotReport(ctx context.Context, tenantID string, from, to, now tim
 			out.RemoteSuccessPct = &v
 		}
 
-		var backupAt time.Time
-		var backupStatus string
-		err = tx.QueryRow(ctx, `SELECT started_at, status FROM backup_run ORDER BY started_at DESC LIMIT 1`).Scan(&backupAt, &backupStatus)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		if err == nil {
-			out.LastBackupAt = &backupAt
-			out.LastBackupStatus = backupStatus
-		}
 		return nil
 	})
 	if err != nil {
