@@ -6,7 +6,7 @@ interface AgentApi {
     fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<AgentWire.HeartbeatReply>
     fun fetchPolicy(credential: String): AgentResponse<PublishedAgentPolicy?>
     fun claimCommands(credential: String, limit: Int): AgentResponse<List<AgentCommand>>
-    fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckDisposition>
+    fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckReceipt>
 }
 
 /** Executes one mapped action. The Android implementation uses notifications and the DPM. */
@@ -105,7 +105,7 @@ class InMemoryWipeIntentStore : WipeIntentStore {
  *    clears it and every later [sync] returns [SyncOutcome.REENROLL_REQUIRED] without a request.
  *  - A command id is executed at most once per [AckLedger] memory; a re-delivered command is
  *    re-acked with its recorded outcome instead of being run again, and a command the server
- *    considers already acked (404) is remembered rather than retried forever.
+ *    rejects as gone/conflicting (404/409) is remembered rather than retried forever.
  *  - `wipe` persists `PENDING_ACK`, transitions to `ACK_ATTEMPTED` before sending the ack, and
  *    only records `ACK_CONFIRMED` (and runs `CommandAction.Wipe`) once the server confirms it.
  *  - `reboot` records its id in the ledger before calling the platform, so a process death
@@ -264,7 +264,7 @@ class SyncEngine(
                         heartbeat = true, claimed = commands.size, skipped = skipped,
                         detail = ack.reason,
                     )
-                    else -> Unit // 200 (the earlier ack was lost) or 404 (already recorded): done either way
+                    else -> Unit // 200 (recorded/idempotent) or 404/409 (gone/conflict): done either way
                 }
                 // Only NOW is the started marker resolved: the server holds a result. Clearing
                 // it earlier (when the outcome was merely computed) would let a lost acks'
@@ -374,8 +374,7 @@ class SyncEngine(
         continueWhenBlockedAfterAck: Boolean = false,
         onRejected: (String) -> Unit,
     ): SyncReport? {
-        val startedFromPendingAck = intent.state == WipeIntentState.PENDING_ACK
-        val attemptedIntent = if (startedFromPendingAck) {
+        val attemptedIntent = if (intent.state == WipeIntentState.PENDING_ACK) {
             val next = intent.copy(state = WipeIntentState.ACK_ATTEMPTED)
             if (!wipeIntentStore.save(next)) {
                 return ledgerWriteFailure(claimed, executed, acked, skipped, heartbeat)
@@ -385,31 +384,18 @@ class SyncEngine(
             intent
         }
 
-        var attempt = 0
-        var unattemptedNotFound = false
         val ack = retrier.run(
-            {
-                attempt++
-                val response = api.ack(credential.secret, attemptedIntent.commandId, AckOutcome.Succeeded)
-                // A 404 on the very first attempt when no prior pass had ever sent an ack means
-                // the command expired or was cancelled server-side before acceptance left the device.
-                if (startedFromPendingAck && attempt == 1 &&
-                    response is AgentResponse.Success && response.value == AckDisposition.ALREADY_RECORDED
-                ) {
-                    unattemptedNotFound = true
-                }
-                response
-            },
+            { api.ack(credential.secret, attemptedIntent.commandId, AckOutcome.Succeeded) },
             ::isRetryable,
         )
 
-        if (unattemptedNotFound) {
-            wipeIntentStore.clear()
-            return null
-        }
-
         return when (ack) {
             is AgentResponse.Success -> {
+                if (!ack.value.confirmsSucceeded(attemptedIntent.commandId, credential.deviceId)) {
+                    wipeIntentStore.clear()
+                    onRejected("ack response did not confirm succeeded for this command and device")
+                    return null
+                }
                 if (!wipeIntentStore.save(attemptedIntent.copy(state = WipeIntentState.ACK_CONFIRMED))) {
                     return ledgerWriteFailure(claimed, executed, acked, skipped, heartbeat)
                 }

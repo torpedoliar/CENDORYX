@@ -103,7 +103,10 @@ try {
   $ack = Invoke-WebRequest "$base/v1/agent/commands/$($command.id)/ack" -Method Post -ContentType "application/json" -Headers $auth -Body (Json @{ result = "succeeded" }) -SkipHttpErrorCheck
   Check "the result is accepted" $ack.StatusCode 200
   $again = Invoke-WebRequest "$base/v1/agent/commands/$($command.id)/ack" -Method Post -ContentType "application/json" -Headers $auth -Body (Json @{ result = "succeeded" }) -SkipHttpErrorCheck
-  Check "a second ack is refused" $again.StatusCode 404
+  Check "a second succeeded ack is idempotent" $again.StatusCode 200
+  Check "the idempotent ack confirms status" (($again.Content | ConvertFrom-Json).status) "succeeded"
+  $mismatch = Invoke-WebRequest "$base/v1/agent/commands/$($command.id)/ack" -Method Post -ContentType "application/json" -Headers $auth -Body (Json @{ result = "failed"; reason = "late" }) -SkipHttpErrorCheck
+  Check "a conflicting ack is rejected" $mismatch.StatusCode 409
 
   # 6. The dashboard sees the finished work.
   $history = (Invoke-WebRequest "$base/v1/devices/$($device.device_id)/commands" -WebSession $session -SkipHttpErrorCheck).Content | ConvertFrom-Json

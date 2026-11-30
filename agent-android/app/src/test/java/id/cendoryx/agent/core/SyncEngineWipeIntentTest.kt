@@ -85,7 +85,7 @@ class SyncEngineWipeIntentTest {
         api.claimResponses.add(AgentResponse.Success(listOf(AgentCommand("w-3", "wipe", emptyMap(), null))))
         api.ackResponses.add(AgentResponse.Retryable(503, "offline-1"))
         api.ackResponses.add(AgentResponse.Retryable(503, "offline-2"))
-        api.ackResponses.add(AgentResponse.Success(AckDisposition.RECORDED))
+        api.ackResponses.add(AgentResponse.Success(AckReceipt("w-3", credential.deviceId, "succeeded")))
         val executor = WipeExecutor()
         val store = RecordingWipeIntentStore()
 
@@ -142,26 +142,28 @@ class SyncEngineWipeIntentTest {
         assertTrue(executor.actions.isEmpty())
     }
 
-    @Test fun pendingAckRecoveryContactsServerFirstAndDoesNotWipeOn404() {
-        val api = WipeApi()
-        api.ackResponses.add(AgentResponse.Success(AckDisposition.ALREADY_RECORDED))
-        val executor = WipeExecutor()
-        val store = RecordingWipeIntentStore().apply {
-            save(WipeIntent("w-6", credential.deviceId, acceptedAt = 5_000L, expiresAt = 100_000L, state = WipeIntentState.PENDING_ACK))
+    @Test fun pendingAckRecoveryContactsServerFirstAndDoesNotWipeOn404Or409() {
+        for (status in listOf(404, 409)) {
+            val api = WipeApi()
+            api.ackResponses.add(AgentResponse.Rejected(status, "HTTP $status"))
+            val executor = WipeExecutor()
+            val store = RecordingWipeIntentStore().apply {
+                save(WipeIntent("w-6-$status", credential.deviceId, acceptedAt = 5_000L, expiresAt = 100_000L, state = WipeIntentState.PENDING_ACK))
+            }
+
+            val report = engine(api, executor, store, nowMs = 10_000L).sync(facts)
+
+            assertEquals(SyncOutcome.SYNCED, report.outcome)
+            assertEquals(1, api.acked.size)
+            assertEquals(1, api.claimCalls) // continued to normal sync after clearing stale intent
+            assertNull("$status on unattempted PENDING_ACK must clear without wiping", store.load())
+            assertTrue(executor.actions.isEmpty())
         }
-
-        val report = engine(api, executor, store, nowMs = 10_000L).sync(facts)
-
-        assertEquals(SyncOutcome.SYNCED, report.outcome)
-        assertEquals(1, api.acked.size)
-        assertEquals(1, api.claimCalls) // continued to normal sync after clearing stale intent
-        assertNull("404 on unattempted PENDING_ACK must clear without wiping", store.load())
-        assertTrue(executor.actions.isEmpty())
     }
 
-    @Test fun pendingAckRecoveryWipesAfterServerConfirmsRecorded() {
+    @Test fun pendingAckRecoveryWipesAfterServerConfirmsSucceeded() {
         val api = WipeApi()
-        api.ackResponses.add(AgentResponse.Success(AckDisposition.RECORDED))
+        api.ackResponses.add(AgentResponse.Success(AckReceipt("w-7", credential.deviceId, "succeeded")))
         val executor = WipeExecutor()
         val store = RecordingWipeIntentStore().apply {
             save(WipeIntent("w-7", credential.deviceId, acceptedAt = 5_000L, expiresAt = 100_000L, state = WipeIntentState.PENDING_ACK))
@@ -176,39 +178,46 @@ class SyncEngineWipeIntentTest {
         assertNull(store.load())
     }
 
-    @Test fun ackAttemptedRecoveryTreats404AndRecordedAsConfirmedAndWipesOnce() {
-        val store404 = RecordingWipeIntentStore().apply {
+    @Test fun ackAttemptedRecoveryWipesOnceWhenServerConfirmsSucceededAfterLostResponse() {
+        val store = RecordingWipeIntentStore().apply {
             save(WipeIntent("w-8a", credential.deviceId, acceptedAt = 5_000L, expiresAt = 100_000L, state = WipeIntentState.ACK_ATTEMPTED))
         }
-        val api404 = WipeApi().apply { ackResponses.add(AgentResponse.Success(AckDisposition.ALREADY_RECORDED)) }
-        val exec404 = WipeExecutor()
-
-        val report404 = engine(api404, exec404, store404, nowMs = 10_000L).sync(facts)
-        assertEquals(SyncOutcome.SYNCED, report404.outcome)
-        assertEquals(1, api404.acked.size)
-        assertEquals(listOf<CommandAction>(CommandAction.Wipe), exec404.actions)
-        assertNull(store404.load())
-
-        val store200 = RecordingWipeIntentStore().apply {
-            save(WipeIntent("w-8b", credential.deviceId, acceptedAt = 5_000L, expiresAt = 100_000L, state = WipeIntentState.ACK_ATTEMPTED))
+        val api = WipeApi().apply {
+            ackResponses.add(AgentResponse.Success(AckReceipt("w-8a", credential.deviceId, "succeeded")))
         }
-        val api200 = WipeApi().apply { ackResponses.add(AgentResponse.Success(AckDisposition.RECORDED)) }
-        val exec200 = WipeExecutor()
+        val exec = WipeExecutor()
 
-        val report200 = engine(api200, exec200, store200, nowMs = 10_000L).sync(facts)
-        assertEquals(SyncOutcome.SYNCED, report200.outcome)
-        assertEquals(1, api200.acked.size)
-        assertEquals(listOf<CommandAction>(CommandAction.Wipe), exec200.actions)
-        assertNull(store200.load())
+        val report = engine(api, exec, store, nowMs = 10_000L).sync(facts)
+        assertEquals(SyncOutcome.SYNCED, report.outcome)
+        assertEquals(1, api.acked.size)
+        assertEquals(listOf<CommandAction>(CommandAction.Wipe), exec.actions)
+        assertNull(store.load())
     }
 
-    @Test fun pendingAckRetryInsideSamePassAccepts404OnSecondAttemptAfterDrop() {
+    @Test fun ackAttemptedRecoveryClearsIntentAndDoesNotWipeOn404Or409AfterLostRequest() {
+        for (status in listOf(404, 409)) {
+            val store = RecordingWipeIntentStore().apply {
+                save(WipeIntent("w-8b-$status", credential.deviceId, acceptedAt = 5_000L, expiresAt = 100_000L, state = WipeIntentState.ACK_ATTEMPTED))
+            }
+            val api = WipeApi().apply { ackResponses.add(AgentResponse.Rejected(status, "HTTP $status")) }
+            val exec = WipeExecutor()
+
+            val report = engine(api, exec, store, nowMs = 10_000L).sync(facts)
+            assertEquals(SyncOutcome.SYNCED, report.outcome)
+            assertEquals(1, api.acked.size)
+            assertEquals(1, api.claimCalls)
+            assertTrue("$status on ACK_ATTEMPTED must not wipe", exec.actions.isEmpty())
+            assertNull(store.load())
+        }
+    }
+
+    @Test fun pendingAckRetryInsideSamePassWipesWhenRetryConfirmsSucceededAfterServerCommit() {
         val api = WipeApi()
         api.ackResponses.add(AgentResponse.Retryable(503, "dropped after server commit"))
-        api.ackResponses.add(AgentResponse.Success(AckDisposition.ALREADY_RECORDED))
+        api.ackResponses.add(AgentResponse.Success(AckReceipt("w-9a", credential.deviceId, "succeeded")))
         val executor = WipeExecutor()
         val store = RecordingWipeIntentStore().apply {
-            save(WipeIntent("w-9", credential.deviceId, acceptedAt = 5_000L, expiresAt = 100_000L, state = WipeIntentState.PENDING_ACK))
+            save(WipeIntent("w-9a", credential.deviceId, acceptedAt = 5_000L, expiresAt = 100_000L, state = WipeIntentState.PENDING_ACK))
         }
 
         val report = engine(api, executor, store, maxAttempts = 2, nowMs = 10_000L).sync(facts)
@@ -217,6 +226,48 @@ class SyncEngineWipeIntentTest {
         assertEquals(2, api.acked.size)
         assertEquals(listOf<CommandAction>(CommandAction.Wipe), executor.actions)
         assertNull(store.load())
+    }
+
+    @Test fun pendingAckRetryInsideSamePassClearsAndDoesNotWipeOn404Or409BeforeServerCommit() {
+        for (status in listOf(404, 409)) {
+            val api = WipeApi()
+            api.ackResponses.add(AgentResponse.Retryable(503, "dropped before server commit"))
+            api.ackResponses.add(AgentResponse.Rejected(status, "HTTP $status"))
+            val executor = WipeExecutor()
+            val store = RecordingWipeIntentStore().apply {
+                save(WipeIntent("w-9b-$status", credential.deviceId, acceptedAt = 5_000L, expiresAt = 100_000L, state = WipeIntentState.PENDING_ACK))
+            }
+
+            val report = engine(api, executor, store, maxAttempts = 2, nowMs = 10_000L).sync(facts)
+
+            assertEquals(SyncOutcome.SYNCED, report.outcome)
+            assertEquals(2, api.acked.size)
+            assertTrue("$status on retry must not wipe", executor.actions.isEmpty())
+            assertNull(store.load())
+        }
+    }
+
+    @Test fun unproven200AckClearsIntentAndDoesNotWipe() {
+        val unproven = listOf(
+            AckReceipt("other-cmd", credential.deviceId, "succeeded"),
+            AckReceipt("w-unproven", "other-dev", "succeeded"),
+            AckReceipt("w-unproven", credential.deviceId, "failed"),
+            AckReceipt("w-unproven", credential.deviceId, "expired"),
+            AckReceipt(null, null, null),
+        )
+        for (receipt in unproven) {
+            val api = WipeApi().apply { ackResponses.add(AgentResponse.Success(receipt)) }
+            val executor = WipeExecutor()
+            val store = RecordingWipeIntentStore().apply {
+                save(WipeIntent("w-unproven", credential.deviceId, acceptedAt = 5_000L, expiresAt = 100_000L, state = WipeIntentState.ACK_ATTEMPTED))
+            }
+
+            val report = engine(api, executor, store, nowMs = 10_000L).sync(facts)
+
+            assertEquals(SyncOutcome.SYNCED, report.outcome)
+            assertTrue("unproven receipt $receipt must not wipe", executor.actions.isEmpty())
+            assertNull(store.load())
+        }
     }
 
     @Test fun ackConfirmedResumesWipeWithoutSecondAckAndRespectsGuards() {
@@ -323,7 +374,7 @@ private class RecordingWipeIntentStore : WipeIntentStore {
 
 private class WipeApi : AgentApi {
     val claimResponses = ArrayDeque<AgentResponse<List<AgentCommand>>>()
-    val ackResponses = ArrayDeque<AgentResponse<AckDisposition>>()
+    val ackResponses = ArrayDeque<AgentResponse<AckReceipt>>()
     val acked = mutableListOf<AckOutcome>()
     var claimCalls = 0
     var beforeAck: () -> Unit = {}
@@ -334,10 +385,10 @@ private class WipeApi : AgentApi {
         claimCalls++
         return claimResponses.removeFirstOrNull() ?: AgentResponse.Success(emptyList())
     }
-    override fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckDisposition> {
+    override fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckReceipt> {
         beforeAck()
         acked += ack
-        return ackResponses.removeFirstOrNull() ?: AgentResponse.Success(AckDisposition.RECORDED)
+        return ackResponses.removeFirstOrNull() ?: AgentResponse.Success(AckReceipt(commandId, "dev-1", ack.result))
     }
 }
 

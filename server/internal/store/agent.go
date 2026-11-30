@@ -12,7 +12,8 @@ import (
 
 // Agent-side errors. The agent endpoints answer them generically, like enrollment (ADR 0029).
 var (
-	ErrCommandResult = errors.New("result must be succeeded or failed")
+	ErrCommandResult   = errors.New("result must be succeeded or failed")
+	ErrCommandConflict = errors.New("command is no longer active")
 )
 
 // Heartbeat is the presence report a device sends. Pointer fields mean "not reported", so a
@@ -51,7 +52,9 @@ type Heartbeat struct {
 // AgentCommand is the agent's view of a queued command.
 type AgentCommand struct {
 	ID        string
+	DeviceID  string
 	Type      string
+	Status    string
 	Payload   map[string]any
 	CreatedAt time.Time
 	ExpiresAt time.Time
@@ -143,11 +146,11 @@ func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb 
 	})
 }
 
-const agentCommandColumns = `id::text, command_type, payload, created_at, expires_at`
+const agentCommandColumns = `id::text, device_id::text, command_type, status, payload, created_at, expires_at`
 
 func scanAgentCommand(row pgx.Row) (AgentCommand, error) {
 	var c AgentCommand
-	if err := row.Scan(&c.ID, &c.Type, &c.Payload, &c.CreatedAt, &c.ExpiresAt); err != nil {
+	if err := row.Scan(&c.ID, &c.DeviceID, &c.Type, &c.Status, &c.Payload, &c.CreatedAt, &c.ExpiresAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return AgentCommand{}, ErrCommandNotFound
 		}
@@ -190,7 +193,7 @@ func (p *PG) ClaimCommands(ctx context.Context, tenantID, deviceID string, limit
 			    WHERE id IN (SELECT id FROM target)
 			   RETURNING `+agentCommandColumns+`
 			)
-			SELECT id, command_type, payload, created_at, expires_at FROM updated ORDER BY created_at, id`,
+			SELECT id, device_id, command_type, status, payload, created_at, expires_at FROM updated ORDER BY created_at, id`,
 			ids.Normalize(deviceID), limit, now, ClaimLease.String())
 		if err != nil {
 			return err
@@ -211,8 +214,10 @@ func (p *PG) ClaimCommands(ctx context.Context, tenantID, deviceID string, limit
 	return out, nil
 }
 
-// AcknowledgeCommand records the result the device reports. A command that was never handed
-// out cannot be acknowledged, and a finished one is not rewritten (the row is history).
+// AcknowledgeCommand records the result the device reports. A command that was already
+// acknowledged as succeeded for the same (commandID, deviceID) is idempotent when re-acked
+// with succeeded; any other non-sent state (expired, cancelled, failed, queued) returns
+// ErrCommandConflict, and an unknown or foreign command returns ErrCommandNotFound.
 func (p *PG) AcknowledgeCommand(ctx context.Context, tenantID, deviceID, commandID, result, reason string, now time.Time) (AgentCommand, error) {
 	if result != "succeeded" && result != "failed" {
 		return AgentCommand{}, ErrCommandResult
@@ -220,6 +225,8 @@ func (p *PG) AcknowledgeCommand(ctx context.Context, tenantID, deviceID, command
 	if !ids.IsUUID(commandID) || !ids.IsUUID(deviceID) {
 		return AgentCommand{}, ErrCommandNotFound
 	}
+	normCmd := ids.Normalize(commandID)
+	normDev := ids.Normalize(deviceID)
 	var out AgentCommand
 	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
 		c, err := scanAgentCommand(tx.QueryRow(ctx, `UPDATE command
@@ -228,29 +235,43 @@ func (p *PG) AcknowledgeCommand(ctx context.Context, tenantID, deviceID, command
 			       finished_at = $4,
 			       failure_reason = NULLIF($5, '')
 			 WHERE id = $1 AND device_id = $2 AND status = 'sent'
-			 RETURNING `+agentCommandColumns, ids.Normalize(commandID), ids.Normalize(deviceID), result, now, reason))
+			 RETURNING `+agentCommandColumns, normCmd, normDev, result, now, reason))
+		if err == nil {
+			if c.Type == CommandWipe && result == "succeeded" {
+				// A successful wipe destroyed the operator's session along with everything
+				// else on the device (ADR 0032). Close it in the same transaction, so custody
+				// history does not keep a holder waiting for a logout that can never come.
+				if _, err := tx.Exec(ctx, `UPDATE shift_session
+					   SET ended_at = GREATEST($2::timestamptz, started_at), close_reason = 'wiped'
+					 WHERE device_id = $1 AND ended_at IS NULL`, normDev, now); err != nil {
+					return fmt.Errorf("close shift session on wipe: %w", err)
+				}
+			}
+			if c.Type == CommandResetPassword {
+				// The device has the password now (or refused it): it must not outlive the
+				// command in the database (ADR 0054).
+				if _, err := tx.Exec(ctx, `UPDATE command SET payload = '{}'::jsonb WHERE id = $1`, c.ID); err != nil {
+					return fmt.Errorf("scrub reset_password payload: %w", err)
+				}
+			}
+			out = c
+			return nil
+		}
+		if !errors.Is(err, ErrCommandNotFound) {
+			return err
+		}
+
+		existing, err := scanAgentCommand(tx.QueryRow(ctx, `SELECT `+agentCommandColumns+`
+			  FROM command
+			 WHERE id = $1 AND device_id = $2`, normCmd, normDev))
 		if err != nil {
 			return err
 		}
-		if c.Type == CommandWipe && result == "succeeded" {
-			// A successful wipe destroyed the operator's session along with everything
-			// else on the device (ADR 0032). Close it in the same transaction, so custody
-			// history does not keep a holder waiting for a logout that can never come.
-			if _, err := tx.Exec(ctx, `UPDATE shift_session
-				   SET ended_at = GREATEST($2::timestamptz, started_at), close_reason = 'wiped'
-				 WHERE device_id = $1 AND ended_at IS NULL`, ids.Normalize(deviceID), now); err != nil {
-				return fmt.Errorf("close shift session on wipe: %w", err)
-			}
+		if existing.Status == "succeeded" && result == "succeeded" {
+			out = existing
+			return nil
 		}
-		if c.Type == CommandResetPassword {
-			// The device has the password now (or refused it): it must not outlive the
-			// command in the database (ADR 0054).
-			if _, err := tx.Exec(ctx, `UPDATE command SET payload = '{}'::jsonb WHERE id = $1`, c.ID); err != nil {
-				return fmt.Errorf("scrub reset_password payload: %w", err)
-			}
-		}
-		out = c
-		return nil
+		return ErrCommandConflict
 	})
 	if err != nil {
 		return AgentCommand{}, err

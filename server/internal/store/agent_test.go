@@ -234,13 +234,13 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 			t.Fatalf("a second claim redelivered %d commands", len(again))
 		}
 
-		t.Run("the result is recorded once", func(t *testing.T) {
+		t.Run("the result is recorded once and succeeded replay is idempotent", func(t *testing.T) {
 			cmd, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, first, "succeeded", "", now)
 			if err != nil {
 				t.Fatalf("ack: %v", err)
 			}
-			if cmd.ID != first {
-				t.Fatalf("ack returned %q, want %q", cmd.ID, first)
+			if cmd.ID != first || cmd.DeviceID != deviceID || cmd.Status != "succeeded" {
+				t.Fatalf("ack returned %+v, want id=%q device=%q status=succeeded", cmd, first, deviceID)
 			}
 			var status string
 			var finished *time.Time
@@ -250,8 +250,57 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 			if status != "succeeded" || finished == nil {
 				t.Fatalf("status=%q finished=%v, want succeeded with a timestamp", status, finished)
 			}
-			if _, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, first, "succeeded", "", now); !errors.Is(err, ErrCommandNotFound) {
-				t.Fatalf("second ack err = %v, want ErrCommandNotFound", err)
+			replay, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, first, "succeeded", "", now.Add(time.Minute))
+			if err != nil {
+				t.Fatalf("idempotent replay err = %v, want nil", err)
+			}
+			if replay.ID != first || replay.DeviceID != deviceID || replay.Status != "succeeded" {
+				t.Fatalf("replay = %+v, want id=%q device=%q status=succeeded", replay, first, deviceID)
+			}
+			var finishedAfter *time.Time
+			if err := pMig.pool.QueryRow(ctx, "SELECT finished_at FROM command WHERE id = $1", first).Scan(&finishedAfter); err != nil {
+				t.Fatal(err)
+			}
+			if finishedAfter == nil || !finishedAfter.Equal(*finished) {
+				t.Fatalf("finished_at changed on idempotent replay: before=%v after=%v", finished, finishedAfter)
+			}
+			if _, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, first, "failed", "mismatch", now.Add(time.Minute)); !errors.Is(err, ErrCommandConflict) {
+				t.Fatalf("conflicting replay err = %v, want ErrCommandConflict", err)
+			}
+			if _, err := pApp.AcknowledgeCommand(ctx, tenantA, "00000000-0000-0000-0000-0000000009fe", first, "succeeded", "", now); !errors.Is(err, ErrCommandNotFound) {
+				t.Fatalf("wrong device ack err = %v, want ErrCommandNotFound", err)
+			}
+		})
+
+		t.Run("expired cancelled and failed commands refuse succeeded ack with ErrCommandConflict", func(t *testing.T) {
+			failedID := dispatch(fmt.Sprintf("loop-fail-%d", suffix))
+			expiredID := dispatch(fmt.Sprintf("loop-exp-ack-%d", suffix))
+			cancelledID := dispatch(fmt.Sprintf("loop-cancel-ack-%d", suffix))
+			if _, err := pApp.ClaimCommands(ctx, tenantA, deviceID, 10, now); err != nil {
+				t.Fatalf("claim: %v", err)
+			}
+			if _, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, failedID, "failed", "blocked", now); err != nil {
+				t.Fatalf("fail ack: %v", err)
+			}
+			if _, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, failedID, "succeeded", "", now); !errors.Is(err, ErrCommandConflict) {
+				t.Fatalf("succeeded after failed err = %v, want ErrCommandConflict", err)
+			}
+
+			if _, err := pMig.pool.Exec(ctx, "UPDATE command SET created_at = $2 - interval '10 minutes', expires_at = $2 - interval '5 minutes' WHERE id = $1", expiredID, now); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pApp.ExpireCommands(ctx, tenantA, now, 100); err != nil {
+				t.Fatalf("expire: %v", err)
+			}
+			if _, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, expiredID, "succeeded", "", now); !errors.Is(err, ErrCommandConflict) {
+				t.Fatalf("expired command ack err = %v, want ErrCommandConflict", err)
+			}
+
+			if _, err := pMig.pool.Exec(ctx, "UPDATE command SET status = 'cancelled', cancelled_at = GREATEST($2::timestamptz, created_at, sent_at) WHERE id = $1", cancelledID, now); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, cancelledID, "succeeded", "", now); !errors.Is(err, ErrCommandConflict) {
+				t.Fatalf("cancelled command ack err = %v, want ErrCommandConflict", err)
 			}
 		})
 

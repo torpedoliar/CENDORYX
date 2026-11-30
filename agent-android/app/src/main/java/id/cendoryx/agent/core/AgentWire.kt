@@ -96,7 +96,18 @@ sealed class AgentResponse<out T> {
     data class Rejected(val status: Int, val reason: String) : AgentResponse<Nothing>()
 }
 
-enum class AckDisposition { RECORDED, ALREADY_RECORDED }
+/** Server confirmation returned by POST /v1/agent/commands/{id}/ack. */
+data class AckReceipt(
+    val commandId: String? = null,
+    val deviceId: String? = null,
+    val status: String? = null,
+) {
+    /** True only when the server explicitly proved this exact (command, device) succeeded. */
+    fun confirmsSucceeded(expectedCommandId: String, expectedDeviceId: String): Boolean =
+        commandId == expectedCommandId &&
+            deviceId == expectedDeviceId &&
+            status == AckOutcome.SUCCEEDED
+}
 
 /**
  * Builders and parsers for the device endpoints (ADR 0034). Kept away from the Android
@@ -553,11 +564,21 @@ object AgentWire {
         else -> AgentResponse.Rejected(response.status, "HTTP " + response.status)
     }
 
-    fun interpretAck(response: HttpResponse): AgentResponse<AckDisposition> = when (response.status) {
-        in 200..299 -> AgentResponse.Success(AckDisposition.RECORDED)
-        // 404: the command is not (or no longer) claimable for this device, i.e. already acked.
-        // Retrying would loop forever, so this counts as done.
-        404 -> AgentResponse.Success(AckDisposition.ALREADY_RECORDED)
+    fun interpretAck(response: HttpResponse): AgentResponse<AckReceipt> = when (response.status) {
+        in 200..299 -> {
+            val obj = try {
+                Json.parseObject(response.body)
+            } catch (e: JsonException) {
+                return AgentResponse.Rejected(response.status, "malformed ack body")
+            }
+            AgentResponse.Success(
+                AckReceipt(
+                    commandId = (obj["id"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
+                    deviceId = (obj["device_id"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
+                    status = (obj["status"] as? String)?.trim()?.takeIf { it.isNotEmpty() },
+                ),
+            )
+        }
         401, 403 -> AgentResponse.Unauthorized(response.status)
         408, 429, in 500..599 -> AgentResponse.Retryable(response.status, "HTTP " + response.status)
         else -> AgentResponse.Rejected(response.status, "HTTP " + response.status)

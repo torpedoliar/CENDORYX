@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -89,12 +90,12 @@ func (f *fakeAgent) ClaimCommands(_ context.Context, _, _ string, limit int, _ t
 	f.claimN = limit
 	return f.commands, nil
 }
-func (f *fakeAgent) AcknowledgeCommand(_ context.Context, _, _, id, _, _ string, _ time.Time) (store.AgentCommand, error) {
+func (f *fakeAgent) AcknowledgeCommand(_ context.Context, _, deviceID, id, result, _ string, _ time.Time) (store.AgentCommand, error) {
 	f.gotID = id
 	if f.ackErr != nil {
 		return store.AgentCommand{}, f.ackErr
 	}
-	return store.AgentCommand{ID: id, Type: "message", CreatedAt: time.Now(), ExpiresAt: time.Now()}, nil
+	return store.AgentCommand{ID: id, DeviceID: deviceID, Type: "message", Status: result, CreatedAt: time.Now(), ExpiresAt: time.Now()}, nil
 }
 func (f *fakeAgent) SignalReasons(_ context.Context, _, _ string, cur store.Cursor) ([]string, store.Cursor, error) {
 	return []string{}, store.Cursor{SignalSeq: 7, PolicyVersion: 1, GroupID: "grp"}, nil
@@ -211,6 +212,17 @@ func TestAckCommandMapsOutcomes(t *testing.T) {
 	if rr.Code != http.StatusOK || ag.gotID != "c-1" {
 		t.Fatalf("status = %d id = %q, want 200 and c-1", rr.Code, ag.gotID)
 	}
+	var dto struct {
+		ID       string `json:"id"`
+		DeviceID string `json:"device_id"`
+		Status   string `json:"status"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &dto); err != nil {
+		t.Fatalf("decode ack body: %v (%s)", err, rr.Body.String())
+	}
+	if dto.ID != "c-1" || dto.DeviceID != "dev-1" || dto.Status != "succeeded" {
+		t.Fatalf("ack dto = %+v, want id=c-1 device_id=dev-1 status=succeeded", dto)
+	}
 	ag.ackErr = store.ErrCommandResult
 	if rr := agentDo(h, http.MethodPost, "/v1/agent/commands/c-1/ack", `{"result":"maybe"}`, "cred"); rr.Code != http.StatusBadRequest {
 		t.Fatalf("bad result = %d, want 400", rr.Code)
@@ -219,6 +231,87 @@ func TestAckCommandMapsOutcomes(t *testing.T) {
 	if rr := agentDo(h, http.MethodPost, "/v1/agent/commands/c-1/ack", `{"result":"succeeded"}`, "cred"); rr.Code != http.StatusNotFound {
 		t.Fatalf("unknown command = %d, want 404", rr.Code)
 	}
+	ag.ackErr = store.ErrCommandConflict
+	if rr := agentDo(h, http.MethodPost, "/v1/agent/commands/c-1/ack", `{"result":"succeeded"}`, "cred"); rr.Code != http.StatusConflict {
+		t.Fatalf("conflicting command = %d, want 409", rr.Code)
+	}
+}
+
+func TestAckCommandIdempotencyAndConflicts(t *testing.T) {
+	states := map[string]struct {
+		deviceID string
+		status   string
+	}{
+		"w-ok":        {deviceID: "dev-1", status: "sent"},
+		"w-expired":   {deviceID: "dev-1", status: "expired"},
+		"w-cancelled": {deviceID: "dev-1", status: "cancelled"},
+		"w-failed":    {deviceID: "dev-1", status: "failed"},
+		"w-other":     {deviceID: "dev-2", status: "succeeded"},
+	}
+	ag := &statefulAckAgent{states: states}
+	h := New(Options{Enrollment: &fakeDevice{}, Agent: ag, Now: time.Now})
+
+	// Initial succeeded ACK commits and returns 200 with id, device_id, status.
+	rr1 := agentDo(h, http.MethodPost, "/v1/agent/commands/w-ok/ack", `{"result":"succeeded"}`, "cred")
+	if rr1.Code != http.StatusOK {
+		t.Fatalf("initial ack = %d, want 200", rr1.Code)
+	}
+	// Replay of succeeded (e.g., lost response after server commit) returns 200 with proof.
+	rr2 := agentDo(h, http.MethodPost, "/v1/agent/commands/w-ok/ack", `{"result":"succeeded"}`, "cred")
+	if rr2.Code != http.StatusOK {
+		t.Fatalf("idempotent replay = %d, want 200", rr2.Code)
+	}
+	var dto struct {
+		ID       string `json:"id"`
+		DeviceID string `json:"device_id"`
+		Status   string `json:"status"`
+	}
+	if err := json.Unmarshal(rr2.Body.Bytes(), &dto); err != nil {
+		t.Fatalf("decode replay: %v", err)
+	}
+	if dto.ID != "w-ok" || dto.DeviceID != "dev-1" || dto.Status != "succeeded" {
+		t.Fatalf("replay dto = %+v", dto)
+	}
+	// Conflicting outcome on succeeded command returns 409.
+	if rr := agentDo(h, http.MethodPost, "/v1/agent/commands/w-ok/ack", `{"result":"failed"}`, "cred"); rr.Code != http.StatusConflict {
+		t.Fatalf("mismatched result = %d, want 409", rr.Code)
+	}
+	// Expired, cancelled, and failed commands return 409.
+	for _, id := range []string{"w-expired", "w-cancelled", "w-failed"} {
+		if rr := agentDo(h, http.MethodPost, "/v1/agent/commands/"+id+"/ack", `{"result":"succeeded"}`, "cred"); rr.Code != http.StatusConflict {
+			t.Fatalf("%s = %d, want 409", id, rr.Code)
+		}
+	}
+	// Unknown or other device command returns 404.
+	for _, id := range []string{"w-other", "w-missing"} {
+		if rr := agentDo(h, http.MethodPost, "/v1/agent/commands/"+id+"/ack", `{"result":"succeeded"}`, "cred"); rr.Code != http.StatusNotFound {
+			t.Fatalf("%s = %d, want 404", id, rr.Code)
+		}
+	}
+}
+
+type statefulAckAgent struct {
+	fakeAgent
+	states map[string]struct {
+		deviceID string
+		status   string
+	}
+}
+
+func (s *statefulAckAgent) AcknowledgeCommand(_ context.Context, _, deviceID, id, result, _ string, _ time.Time) (store.AgentCommand, error) {
+	st, ok := s.states[id]
+	if !ok || st.deviceID != deviceID {
+		return store.AgentCommand{}, store.ErrCommandNotFound
+	}
+	if st.status == "sent" {
+		st.status = result
+		s.states[id] = st
+		return store.AgentCommand{ID: id, DeviceID: deviceID, Type: "wipe", Status: result, CreatedAt: time.Now(), ExpiresAt: time.Now()}, nil
+	}
+	if st.status == "succeeded" && result == "succeeded" {
+		return store.AgentCommand{ID: id, DeviceID: deviceID, Type: "wipe", Status: st.status, CreatedAt: time.Now(), ExpiresAt: time.Now()}, nil
+	}
+	return store.AgentCommand{}, store.ErrCommandConflict
 }
 
 func TestHeartbeatReportsPolicyVersionSeen(t *testing.T) {

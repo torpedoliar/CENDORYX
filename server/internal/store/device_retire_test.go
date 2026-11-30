@@ -163,8 +163,8 @@ func TestRetireDeviceAndReactivate(t *testing.T) {
 	if claims, err := pApp.ClaimCommands(ctx, tenant, dev, 10, afterLease); err != nil || len(claims) != 0 {
 		t.Fatalf("old commands after reactivation = %v, %v", claims, err)
 	}
-	if _, err := pApp.AcknowledgeCommand(ctx, tenant, dev, old.ID, "succeeded", "", afterLease); !errors.Is(err, ErrCommandNotFound) {
-		t.Fatalf("late acknowledgement = %v, want ErrCommandNotFound", err)
+	if _, err := pApp.AcknowledgeCommand(ctx, tenant, dev, old.ID, "succeeded", "", afterLease); !errors.Is(err, ErrCommandConflict) {
+		t.Fatalf("late acknowledgement = %v, want ErrCommandConflict", err)
 	}
 	fresh, _, err := pApp.DispatchCommand(ctx, tenant, dev, CommandMessage, CommandInput{Text: "New enrollment"}, run+"-fresh", actor, afterLease)
 	if err != nil {

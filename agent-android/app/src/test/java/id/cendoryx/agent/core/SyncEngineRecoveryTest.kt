@@ -87,9 +87,9 @@ private class FakeAgentApi : AgentApi {
     override fun fetchPolicy(credential: String) = AgentResponse.Success<PublishedAgentPolicy?>(null)
     override fun claimCommands(credential: String, limit: Int): AgentResponse<List<AgentCommand>> =
         claimResponses.removeFirstOrNull() ?: AgentResponse.Success(emptyList())
-    override fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckDisposition> {
+    override fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckReceipt> {
         ackedOutcomes += ack
-        return AgentResponse.Success(AckDisposition.RECORDED)
+        return AgentResponse.Success(AckReceipt(commandId, "dev-1", ack.result))
     }
 }
 
@@ -144,6 +144,6 @@ private class LostAckApi : AgentApi {
     override fun heartbeat(credential: String, facts: HeartbeatFacts) = AgentResponse.Success(AgentWire.HeartbeatReply(deviceMode = null))
     override fun fetchPolicy(credential: String) = AgentResponse.Success<PublishedAgentPolicy?>(null)
     override fun claimCommands(credential: String, limit: Int) = claimResponses.removeFirstOrNull() ?: AgentResponse.Success(emptyList())
-    override fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckDisposition> =
-        if (failNext) AgentResponse.Retryable(503, "transport") else AgentResponse.Success(AckDisposition.RECORDED)
+    override fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckReceipt> =
+        if (failNext) AgentResponse.Retryable(503, "transport") else AgentResponse.Success(AckReceipt(commandId, "dev-1", ack.result))
 }

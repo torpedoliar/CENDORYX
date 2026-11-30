@@ -157,8 +157,29 @@ class AgentWireTest {
     }
 
     @Test fun ackStatusClassification() {
-        assertEquals(AgentResponse.Success(AckDisposition.RECORDED), AgentWire.interpretAck(HttpResponse(200, "{}")))
-        assertEquals(AgentResponse.Success(AckDisposition.ALREADY_RECORDED), AgentWire.interpretAck(HttpResponse(404, "")))
+        val confirmed = AgentWire.interpretAck(
+            HttpResponse(200, "{\"id\":\"c-1\",\"device_id\":\"dev-1\",\"status\":\"succeeded\"}"),
+        )
+        assertEquals(AgentResponse.Success(AckReceipt("c-1", "dev-1", "succeeded")), confirmed)
+        val receipt = (confirmed as AgentResponse.Success).value
+        assertTrue(receipt.confirmsSucceeded("c-1", "dev-1"))
+        assertFalse(receipt.confirmsSucceeded("c-2", "dev-1"))
+        assertFalse(receipt.confirmsSucceeded("c-1", "dev-2"))
+
+        val failedAck = AgentWire.interpretAck(
+            HttpResponse(200, "{\"id\":\"c-1\",\"device_id\":\"dev-1\",\"status\":\"failed\"}"),
+        )
+        assertTrue(failedAck is AgentResponse.Success)
+        assertFalse((failedAck as AgentResponse.Success).value.confirmsSucceeded("c-1", "dev-1"))
+
+        val emptyObj = AgentWire.interpretAck(HttpResponse(200, "{}"))
+        assertEquals(AgentResponse.Success(AckReceipt()), emptyObj)
+        assertFalse((emptyObj as AgentResponse.Success).value.confirmsSucceeded("c-1", "dev-1"))
+
+        assertTrue(AgentWire.interpretAck(HttpResponse(200, "")) is AgentResponse.Rejected)
+        assertTrue(AgentWire.interpretAck(HttpResponse(200, "not-json")) is AgentResponse.Rejected)
+        assertEquals(AgentResponse.Rejected(404, "HTTP 404"), AgentWire.interpretAck(HttpResponse(404, "")))
+        assertEquals(AgentResponse.Rejected(409, "HTTP 409"), AgentWire.interpretAck(HttpResponse(409, "")))
         assertEquals(AgentResponse.Unauthorized(401), AgentWire.interpretAck(HttpResponse(401, "")))
         assertTrue(AgentWire.interpretAck(HttpResponse(429, "")) is AgentResponse.Retryable)
         assertTrue(AgentWire.interpretAck(HttpResponse(400, "")) is AgentResponse.Rejected)

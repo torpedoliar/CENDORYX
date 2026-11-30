@@ -362,7 +362,9 @@ func deviceInRollout(deviceID string, versionCode int64, percent int) bool {
 
 type agentCommandDTO struct {
 	ID        string         `json:"id"`
+	DeviceID  string         `json:"device_id,omitempty"`
 	Type      string         `json:"type"`
+	Status    string         `json:"status,omitempty"`
 	Payload   map[string]any `json:"payload"`
 	CreatedAt string         `json:"created_at"`
 	ExpiresAt string         `json:"expires_at"`
@@ -377,7 +379,7 @@ func toAgentCommandDTO(c store.AgentCommand) agentCommandDTO {
 	if payload == nil {
 		payload = map[string]any{}
 	}
-	return agentCommandDTO{ID: c.ID, Type: c.Type, Payload: payload,
+	return agentCommandDTO{ID: c.ID, DeviceID: c.DeviceID, Type: c.Type, Status: c.Status, Payload: payload,
 		CreatedAt: c.CreatedAt.UTC().Format(time.RFC3339), ExpiresAt: c.ExpiresAt.UTC().Format(time.RFC3339)}
 }
 
@@ -416,8 +418,8 @@ type ackRequest struct {
 	Reason string `json:"reason"`
 }
 
-// handleAckCommand records what the device says happened. Only a command this device was
-// handed can be acknowledged, and only once.
+// handleAckCommand records what the device says happened. Re-acking an already succeeded
+// command with succeeded is idempotent (200); other non-sent states conflict (409).
 func handleAckCommand(w http.ResponseWriter, r *http.Request, opts Options, dev store.EnrolledDevice) {
 	var req ackRequest
 	dec := json.NewDecoder(io.LimitReader(r.Body, 4<<10))
@@ -434,6 +436,8 @@ func handleAckCommand(w http.ResponseWriter, r *http.Request, opts Options, dev 
 			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "result must be succeeded or failed"})
 		case errors.Is(err, store.ErrCommandNotFound):
 			writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "command not found for this device"})
+		case errors.Is(err, store.ErrCommandConflict):
+			writeJSON(w, http.StatusConflict, statusResponse{Status: "conflict", Reason: "command is no longer active"})
 		default:
 			slog.Error("acknowledge command failed", "error", err)
 			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "could not record the result"})

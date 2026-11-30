@@ -44,7 +44,7 @@ class HttpAgentApi(
     override fun claimCommands(credential: String, limit: Int): AgentResponse<List<AgentCommand>> =
         call(AgentWire.claimCommands(serverUrl, credential, limit, userAgent), AgentWire::interpretCommands)
 
-    override fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckDisposition> =
+    override fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckReceipt> =
         call(AgentWire.ack(serverUrl, credential, commandId, ack, userAgent), AgentWire::interpretAck)
 
     /**
