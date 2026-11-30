@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
@@ -228,6 +229,10 @@ func (p *PG) AcknowledgeCommand(ctx context.Context, tenantID, deviceID, command
 	}
 	normCmd := ids.Normalize(commandID)
 	normDev := ids.Normalize(deviceID)
+	var failureReason string
+	if result == "failed" {
+		failureReason = strings.TrimSpace(reason)
+	}
 	var out AgentCommand
 	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
 		c, err := scanAgentCommand(tx.QueryRow(ctx, `UPDATE command
@@ -236,7 +241,7 @@ func (p *PG) AcknowledgeCommand(ctx context.Context, tenantID, deviceID, command
 			       finished_at = $4,
 			       failure_reason = NULLIF($5, '')
 			 WHERE id = $1 AND device_id = $2 AND status = 'sent' AND expires_at > $4
-			 RETURNING `+agentCommandColumns, normCmd, normDev, result, now, reason))
+			 RETURNING `+agentCommandColumns, normCmd, normDev, result, now, failureReason))
 		if err == nil {
 			if c.Type == CommandWipe && result == "succeeded" {
 				// A successful wipe destroyed the operator's session along with everything

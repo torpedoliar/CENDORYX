@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/store"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // fakeDevice is an EnrollmentStore whose credential always resolves, so the agent handlers
@@ -485,4 +487,98 @@ func TestHeartbeatFlagsAgentUpdateOnlyWhenStale(t *testing.T) {
 	if strings.Contains(rr.Body.String(), "agent_update_required") {
 		t.Fatalf("flagged without a catalog: %s", rr.Body.String())
 	}
+}
+
+// Regression test for Bug #2 at the HTTP layer against real PostgreSQL:
+// POST /v1/agent/commands/{id}/ack with result="succeeded" and a non-empty reason must return
+// HTTP 200 (not HTTP 500 SQLSTATE 23514) with failure_reason kept NULL, while preserving
+// fail-closed rejection (HTTP 409) for expired commands.
+func TestAckCommandWithPostgresStoreReasonOnSuccess(t *testing.T) {
+	appURL := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migURL := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if appURL == "" || migURL == "" {
+		t.Skip("CENDORYX_TEST_DATABASE_URL and CENDORYX_TEST_MIGRATOR_URL must both be set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	pApp, err := store.Open(ctx, appURL)
+	if err != nil {
+		t.Fatalf("open app store: %v", err)
+	}
+	defer pApp.Close()
+
+	migPool, err := pgxpool.New(ctx, migURL)
+	if err != nil {
+		t.Fatalf("open migrator pool: %v", err)
+	}
+	defer migPool.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	var siteID, groupID string
+	if err := migPool.QueryRow(ctx, "SELECT id::text, site_id::text FROM device_group WHERE tenant_id = $1 LIMIT 1", tenantA).Scan(&groupID, &siteID); err != nil {
+		t.Fatalf("find group: %v", err)
+	}
+	suffix := time.Now().UnixNano()
+	serial := fmt.Sprintf("HTTP-ACK-%d", suffix)
+	var deviceID string
+	if err := migPool.QueryRow(ctx, `INSERT INTO device (id, tenant_id, site_id, group_id, serial_number, platform, model, manufacturer, os_version, agent_version)
+		VALUES (gen_random_uuid(), $1, $2, $3, $4, 'android', 'TC22', 'Zebra', '13', '0.1.0') RETURNING id::text`,
+		tenantA, siteID, groupID, serial).Scan(&deviceID); err != nil {
+		t.Fatalf("insert device: %v", err)
+	}
+	defer func() {
+		_, _ = migPool.Exec(context.Background(), "DELETE FROM audit_event WHERE device_id = $1", deviceID)
+		_, _ = migPool.Exec(context.Background(), "DELETE FROM command WHERE device_id = $1", deviceID)
+		_, _ = migPool.Exec(context.Background(), "DELETE FROM device WHERE id = $1", deviceID)
+	}()
+
+	now := time.Now().UTC().Truncate(time.Second)
+	actor := store.AuditActor{Kind: "admin", Identifier: "http-ack-test@example.com"}
+	cmdOK, _, err := pApp.DispatchCommand(ctx, tenantA, deviceID, store.CommandMessage, store.CommandInput{Text: "ok"}, fmt.Sprintf("http-ack-ok-%d", suffix), actor, now)
+	if err != nil {
+		t.Fatalf("dispatch ok: %v", err)
+	}
+	cmdExp, _, err := pApp.DispatchCommand(ctx, tenantA, deviceID, store.CommandMessage, store.CommandInput{Text: "exp"}, fmt.Sprintf("http-ack-exp-%d", suffix), actor, now)
+	if err != nil {
+		t.Fatalf("dispatch exp: %v", err)
+	}
+	if _, err := pApp.ClaimCommands(ctx, tenantA, deviceID, 10, now); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	if _, err := migPool.Exec(ctx, "UPDATE command SET created_at = $2, expires_at = $3 WHERE id = $1",
+		cmdExp.ID, now.Add(-10*time.Minute), now.Add(-time.Second)); err != nil {
+		t.Fatalf("expire cmdExp: %v", err)
+	}
+
+	devAuth := &fixedDeviceAuth{dev: store.EnrolledDevice{TenantID: tenantA, DeviceID: deviceID, GroupID: groupID}}
+	h := New(Options{Enrollment: devAuth, Agent: pApp, Now: func() time.Time { return now }})
+
+	rr := agentDo(h, http.MethodPost, "/v1/agent/commands/"+cmdOK.ID+"/ack", `{"result":"succeeded","reason":"done cleanly"}`, "cred")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("ack succeeded with reason = %d %s, want 200", rr.Code, rr.Body.String())
+	}
+	var dbStatus string
+	var dbReason *string
+	if err := migPool.QueryRow(ctx, "SELECT status, failure_reason FROM command WHERE id = $1", cmdOK.ID).Scan(&dbStatus, &dbReason); err != nil {
+		t.Fatalf("query command: %v", err)
+	}
+	if dbStatus != "succeeded" || dbReason != nil {
+		t.Fatalf("command row = (status=%q, failure_reason=%v), want (succeeded, nil)", dbStatus, dbReason)
+	}
+
+	// Past-expiry sent command with succeeded + reason must still return 409 Conflict.
+	rrExp := agentDo(h, http.MethodPost, "/v1/agent/commands/"+cmdExp.ID+"/ack", `{"result":"succeeded","reason":"too late"}`, "cred")
+	if rrExp.Code != http.StatusConflict {
+		t.Fatalf("expired ack with reason = %d %s, want 409", rrExp.Code, rrExp.Body.String())
+	}
+}
+
+type fixedDeviceAuth struct {
+	fakeDevice
+	dev store.EnrolledDevice
+}
+
+func (f *fixedDeviceAuth) AuthenticateDevice(context.Context, string, time.Time) (store.EnrolledDevice, error) {
+	return f.dev, nil
 }

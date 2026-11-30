@@ -144,11 +144,13 @@ func (p *PG) enableAdminTOTPIfUnset(ctx context.Context, adminID, secret string,
 	if err != nil {
 		return 0, fmt.Errorf("revoke sessions: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO audit_event (tenant_id, actor_type, actor_id, actor_label, action, target_type, target_id, details)
-		VALUES ($1, 'admin', $2, $3, 'admin.totp_enabled', 'admin', $2, $4)`,
-		tenantID, ids.Normalize(adminID), actor.Identifier,
-		[]byte(`{"target_email":"`+email+`"}`)); err != nil {
-		return 0, fmt.Errorf("audit totp enabled: %w", err)
+	details := map[string]string{
+		"target_admin_id":  ids.Normalize(adminID),
+		"target_email":     email,
+		"sessions_revoked": strconv.FormatInt(revoked.RowsAffected(), 10),
+	}
+	if err := recordAudit(ctx, tx, tenantID, nil, actor, "admin.totp_enabled", details); err != nil {
+		return 0, fmt.Errorf("record audit: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err

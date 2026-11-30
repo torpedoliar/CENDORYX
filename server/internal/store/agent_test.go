@@ -384,6 +384,64 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 				t.Fatalf("err = %v, want ErrCommandResult", err)
 			}
 		})
+
+		t.Run("reason is stored only for failed results and trimmed while expiry remains fail-closed", func(t *testing.T) {
+			succWithReason := dispatch(fmt.Sprintf("loop-succ-reason-%d", suffix))
+			failBlankReason := dispatch(fmt.Sprintf("loop-fail-blank-%d", suffix))
+			failPaddedReason := dispatch(fmt.Sprintf("loop-fail-pad-%d", suffix))
+			expiredWithReason := dispatch(fmt.Sprintf("loop-exp-reason-%d", suffix))
+			if _, err := pApp.ClaimCommands(ctx, tenantA, deviceID, 10, now); err != nil {
+				t.Fatalf("claim: %v", err)
+			}
+
+			// Bug #2 regression: succeeded with non-empty reason must NOT trip command_failure_reason_check.
+			got, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, succWithReason, "succeeded", "completed ok", now)
+			if err != nil {
+				t.Fatalf("succeeded ack with reason err = %v, want nil", err)
+			}
+			if got.Status != "succeeded" {
+				t.Fatalf("status = %q, want succeeded", got.Status)
+			}
+			var dbStatus string
+			var dbReason *string
+			if err := pMig.pool.QueryRow(ctx, "SELECT status, failure_reason FROM command WHERE id = $1", succWithReason).Scan(&dbStatus, &dbReason); err != nil {
+				t.Fatal(err)
+			}
+			if dbStatus != "succeeded" || dbReason != nil {
+				t.Fatalf("succeeded row = (status=%q, failure_reason=%v), want (succeeded, nil)", dbStatus, dbReason)
+			}
+
+			// Whitespace-only reason on failed must normalize to NULL instead of tripping btrim check.
+			if _, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, failBlankReason, "failed", "   \t  ", now); err != nil {
+				t.Fatalf("failed ack with blank reason err = %v, want nil", err)
+			}
+			if err := pMig.pool.QueryRow(ctx, "SELECT status, failure_reason FROM command WHERE id = $1", failBlankReason).Scan(&dbStatus, &dbReason); err != nil {
+				t.Fatal(err)
+			}
+			if dbStatus != "failed" || dbReason != nil {
+				t.Fatalf("failed blank-reason row = (status=%q, failure_reason=%v), want (failed, nil)", dbStatus, dbReason)
+			}
+
+			// Non-empty reason on failed is stored trimmed.
+			if _, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, failPaddedReason, "failed", "  policy blocked  ", now); err != nil {
+				t.Fatalf("failed ack with reason err = %v, want nil", err)
+			}
+			if err := pMig.pool.QueryRow(ctx, "SELECT status, failure_reason FROM command WHERE id = $1", failPaddedReason).Scan(&dbStatus, &dbReason); err != nil {
+				t.Fatal(err)
+			}
+			if dbStatus != "failed" || dbReason == nil || *dbReason != "policy blocked" {
+				t.Fatalf("failed row = (status=%q, failure_reason=%v), want (failed, \"policy blocked\")", dbStatus, dbReason)
+			}
+
+			// Past-expiry sent command with succeeded + reason must still fail closed with ErrCommandConflict.
+			if _, err := pMig.pool.Exec(ctx, "UPDATE command SET created_at = $2, expires_at = $3 WHERE id = $1",
+				expiredWithReason, now.Add(-10*time.Minute), now.Add(-time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pApp.AcknowledgeCommand(ctx, tenantA, deviceID, expiredWithReason, "succeeded", "late note", now); !errors.Is(err, ErrCommandConflict) {
+				t.Fatalf("expired succeeded+reason err = %v, want ErrCommandConflict", err)
+			}
+		})
 	})
 
 	t.Run("a claim whose lease runs out is redelivered", func(t *testing.T) {

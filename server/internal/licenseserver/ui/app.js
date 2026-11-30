@@ -28,7 +28,9 @@
   }
 
   function clearAlert() {
-    $('global-alert').classList.add('hidden');
+    const el = $('global-alert');
+    el.textContent = '';
+    el.className = 'alert hidden';
   }
 
   function showWizMsg(msg, isError) {
@@ -58,7 +60,9 @@
     if (res.status === 204) return { ok: true, status: 204, data: null };
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new Error(data.reason || ('HTTP ' + res.status));
+      const err = new Error(data.reason || ('HTTP ' + res.status));
+      err.status = res.status;
+      throw err;
     }
     return { ok: true, status: res.status, data };
   }
@@ -375,8 +379,13 @@
           clearAlert();
           const proof = prompt('Kata sandi Anda untuk menonaktifkan 2FA ' + op.email);
           if (!proof) return;
+          const isSelf = Boolean(state.operator && op.id === state.operator.id);
           try {
             await api('POST', '/v1/operators/' + op.id + '/2fa/disable', { password: proof });
+            if (isSelf) {
+              signOutToLogin('2FA dinonaktifkan. Sesi Anda dicabut; silakan masuk kembali.');
+              return;
+            }
             showAlert('2FA dinonaktifkan untuk ' + op.email, false);
             await loadAll();
           } catch (e) {
@@ -724,6 +733,10 @@
       await fetchConsoleData(op);
       if (state.operator === op) consoleStatus = 'ready';
     } catch (e) {
+      if (state.operator === op && e && e.status === 401) {
+        signOutToLogin('Sesi Anda telah berakhir; silakan masuk kembali.');
+        return;
+      }
       if (state.operator === op) consoleStatus = 'error';
       throw e;
     } finally {
@@ -818,10 +831,33 @@
     }
   }
 
-  function showLoginView() {
+  function showLoginView(notice) {
     $('setup-view').classList.add('hidden');
     $('console-view').classList.add('hidden');
     $('login-view').classList.remove('hidden');
+    $('login-error').classList.add('hidden');
+    const noticeEl = $('login-notice');
+    if (noticeEl) {
+      if (notice) {
+        noticeEl.textContent = notice;
+        noticeEl.classList.remove('hidden');
+      } else {
+        noticeEl.textContent = '';
+        noticeEl.classList.add('hidden');
+      }
+    }
+  }
+
+  function signOutToLogin(notice) {
+    const prevEmail = state.operator && state.operator.email;
+    state.operator = null;
+    chooseMethod('');
+    if (prevEmail && !$('login-email').value) {
+      $('login-email').value = prevEmail;
+    }
+    $('login-password').value = '';
+    $('login-totp').value = '';
+    showLoginView(notice);
   }
 
   $('wiz-verify-form').addEventListener('submit', async (ev) => {
@@ -933,6 +969,7 @@
   $('login-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     $('login-error').classList.add('hidden');
+    if ($('login-notice')) $('login-notice').classList.add('hidden');
     try {
       const res = await api('POST', '/v1/auth/login', {
         email: $('login-email').value,
@@ -948,12 +985,7 @@
 
   $('logout-btn').addEventListener('click', async () => {
     await api('POST', '/v1/auth/logout');
-    state.operator = null;
-    chooseMethod('');
-    $('console-view').classList.add('hidden');
-    $('login-view').classList.remove('hidden');
-    $('login-password').value = '';
-    $('login-totp').value = '';
+    signOutToLogin('');
   });
 
   let consoleStatus = 'loading';
@@ -1214,8 +1246,10 @@
   $('op-2fa-enable-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     clearAlert();
+    const targetId = $('op-2fa-id').value;
+    const isSelf = Boolean(state.operator && targetId === state.operator.id);
     try {
-      await api('POST', '/v1/operators/' + $('op-2fa-id').value + '/2fa/enable', {
+      await api('POST', '/v1/operators/' + targetId + '/2fa/enable', {
         totp_secret: state.pending2FASecret,
         totp_code: $('op-2fa-code').value,
         password: $('op-2fa-password').value,
@@ -1224,8 +1258,13 @@
       $('op-2fa-panel').classList.add('hidden');
       $('op-2fa-password').value = '';
       $('op-2fa-current-code').value = '';
+      $('op-2fa-code').value = '';
       state.pending2FASecret = '';
-      showAlert('2FA berhasil diaktifkan. Sesi Anda dicabut; silakan masuk kembali.', false);
+      if (isSelf) {
+        signOutToLogin('2FA berhasil diaktifkan. Sesi Anda dicabut; silakan masuk kembali.');
+        return;
+      }
+      showAlert('2FA berhasil diaktifkan.', false);
       await loadAll();
     } catch (e) {
       showAlert(e.message, true);
