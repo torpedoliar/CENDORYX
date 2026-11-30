@@ -66,11 +66,10 @@
             </intent-filter>
         </activity>
 
-        <!-- Multi-app kiosk home target (ADR 0049). The Device Owner makes it the preferred
-             home only while a LAUNCHER-plan kiosk rule is in force and clears the preference
-             when the rule goes; the HOME filter itself never makes it the default. -->
+        <!-- Only enter the HOME candidate set while managed multi-app kiosk is enabled. -->
         <activity
             android:name=".ui.KioskLauncherActivity"
+            android:enabled="false"
             android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTask"

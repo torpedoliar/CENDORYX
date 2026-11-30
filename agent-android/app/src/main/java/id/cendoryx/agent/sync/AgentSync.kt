@@ -10,7 +10,6 @@ import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.StatFs
-import android.os.UserManager
 import android.util.Log
 import java.io.File
 import id.cendoryx.agent.BuildConfig
@@ -26,7 +25,6 @@ import id.cendoryx.agent.core.ExecutionResult
 import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
 import id.cendoryx.agent.core.LocationRule
-import id.cendoryx.agent.core.WebFilterRule
 import id.cendoryx.agent.core.PolicyRules
 import id.cendoryx.agent.core.CredentialRenewal
 import id.cendoryx.agent.core.DeviceFacts
@@ -294,7 +292,6 @@ object AgentSync {
         if (sync.outcome == SyncOutcome.SYNCED) {
             armResetPasswordToken(context, store)
             collectLocationIfPolicyAsks(context, store, outbox)
-            reconcileWebFilter(context, store)
         }
         store.saveAckLedger(ledger)
         // Fase D (ADR 0031, agent-v1 §5/§8): flush the outbox, then hold the doorbell and
@@ -377,7 +374,7 @@ object AgentSync {
     }
 
     /** The outbox file lives in app-private storage, encrypted with its own Keystore key. */
-    private fun outbox(context: Context): EventOutbox =
+    internal fun outbox(context: Context): EventOutbox =
         EventOutbox(File(context.filesDir, "outbox/events.jsonl"), KeystoreOutboxCipher())
 
     /**
@@ -683,56 +680,6 @@ object AgentSync {
     }
 
     /**
-     * Web filter lifecycle (T12): when the applied policy carries a non-off web_filter rule,
-     * the Device Owner grants itself always-on VPN and starts the DNS filter; otherwise it
-     * stops the loop and clears the flag so the applier reports the honest state. Starting an
-     * already-running filter is an idempotent no-op (the service guards its thread by a flag).
-     */
-    private fun reconcileWebFilter(context: Context, store: AgentStore) {
-        val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return
-        if (!dpm.isDeviceOwnerApp(context.packageName)) return
-        val admin = CendoryxAdminReceiver.component(context)
-        val wf = webFilterRule(store)
-        if (wf != null && wf.mode != "off") {
-            // lockdown=false on purpose: lockdown would cut ALL plant traffic (WMS/MES) the
-            // moment the filter process dies. The filter is hardened instead: hard-coded
-            // public resolvers are routed into the tunnel, encrypted-DNS hosts are refused,
-            // and Private DNS is pinned so a user cannot point it at a DoT server.
-            try { dpm.setAlwaysOnVpnPackage(admin, context.packageName, false) } catch (e: Exception) { Log.w(TAG, "setAlwaysOnVpnPackage failed", e) }
-            pinPrivateDns(dpm, admin, true)
-            runCatching { DnsFilterVpnService.start(context) }.onFailure { Log.w(TAG, "web filter start refused: " + it.javaClass.simpleName) }
-        } else if (store.webFilterActive()) {
-            // Only a running filter needs a stop: a foreground start just to stop would flash
-            // a notification on every sync of a device without a filter.
-            runCatching { DnsFilterVpnService.stop(context) }.onFailure { Log.w(TAG, "web filter stop refused: " + it.javaClass.simpleName) }
-        }
-        if (wf == null || wf.mode == "off") {
-            try { dpm.setAlwaysOnVpnPackage(admin, null, false) } catch (_: Exception) {}
-            pinPrivateDns(dpm, admin, false)
-        }
-    }
-
-    /**
-     * Private DNS (DoT, API 29+) would send lookups past the tunnel. While the filter runs the
-     * Device Owner sets the global mode to opportunistic (the Android default, which falls back
-     * to the network resolver — our tunnel — when no DoT server answers there) and forbids the
-     * user from choosing a specific DoT host. Turning the filter off lifts the restriction.
-     */
-    private fun pinPrivateDns(dpm: DevicePolicyManager, admin: android.content.ComponentName, on: Boolean) {
-        if (Build.VERSION.SDK_INT < 29) return
-        try {
-            if (on) {
-                dpm.setGlobalPrivateDnsModeOpportunistic(admin)
-                dpm.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_PRIVATE_DNS)
-            } else {
-                dpm.clearUserRestriction(admin, UserManager.DISALLOW_CONFIG_PRIVATE_DNS)
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "private DNS pin failed", e)
-        }
-    }
-
-    /**
      * ADR 0054: arm the reset-password token on the first synced pass after enrollment (and
      * once on any device enrolled before this existed). Android activates it at once when no
      * lock is set, or after the next unlock otherwise; a stored token is never replaced,
@@ -752,18 +699,6 @@ object AgentSync {
         } catch (e: Exception) {
             Log.w(TAG, "arming the reset-password token failed: " + e.javaClass.simpleName)
         }
-    }
-
-    private fun webFilterRule(store: AgentStore): WebFilterRule? {
-        val snapshot = store.policySnapshot() ?: return null
-        val rules = try {
-            val obj = Json.parseObject(snapshot)
-            @Suppress("UNCHECKED_CAST")
-            (obj["rules"] as? Map<String, Any?>) ?: emptyMap()
-        } catch (e: JsonException) {
-            return null
-        }
-        return PolicyRules.parse(rules).rules.filterIsInstance<WebFilterRule>().firstOrNull()
     }
 
     /**

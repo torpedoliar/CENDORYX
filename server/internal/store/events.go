@@ -52,6 +52,7 @@ type EventResult struct {
 // it is a REJECT: the outbox is not a place for agent-chosen text to accumulate.
 var lifecycleEvents = map[string]bool{
 	"enrolled": true, "rekeyed": true, "outbox_overflow": true, "started": true,
+	"kiosk_exit": true, "kiosk_exit_pin_failed": true,
 }
 
 // validateAgentEvent applies the per-kind whitelist. Anything outside the whitelist is a

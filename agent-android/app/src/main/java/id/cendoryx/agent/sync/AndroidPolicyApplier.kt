@@ -1,10 +1,13 @@
 package id.cendoryx.agent.sync
 
+import android.app.ActivityManager
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.UserManager
 import id.cendoryx.agent.core.AppBlockPlan
 import id.cendoryx.agent.core.AppsRule
@@ -150,6 +153,10 @@ class AndroidPolicyApplier(
         if (!screenCaptureSeen) outcomes.add(clearScreenCapture(dpm))
         if (!statusBarSeen) outcomes.add(clearStatusBar(dpm))
         if (!usbSeen) outcomes.add(clearUsb(dpm))
+        if (!webFilterSeen) {
+            val cleared = guard(id.cendoryx.agent.core.PolicyRuleNames.WEB_FILTER) { clearWebFilter(dpm) }
+            if (cleared.state == RuleApplyState.FAILED) outcomes.add(cleared)
+        }
         return outcomes
     }
 
@@ -325,13 +332,16 @@ class AndroidPolicyApplier(
      */
     private fun applyKiosk(dpm: DevicePolicyManager, rule: KioskRule): RuleOutcome {
         val plan = KioskPlan.forAllowlist(rule.allowlist, context.packageName, ::isLaunchable)
-        return when (plan.mode) {
-            KioskMode.FAILED -> { clearKioskState(dpm); RuleOutcome(rule.name, RuleApplyState.FAILED, plan.reason) }
-            KioskMode.NONE -> { clearKioskState(dpm); RuleOutcome(rule.name, RuleApplyState.APPLIED, null) }
-            else -> guard(rule.name) {
-                dpm.setLockTaskPackages(admin, rule.allowlist.toTypedArray())
-                if (plan.mode == KioskMode.LAUNCHER) setLauncherHome(dpm) else clearLauncherHome(dpm)
-            }
+        if (plan.mode == KioskMode.FAILED) {
+            val cleared = clearKiosk(dpm)
+            return if (cleared.state == RuleApplyState.FAILED) cleared else rule.outcome(RuleApplyState.FAILED, plan.reason)
+        }
+        if (plan.mode == KioskMode.NONE) return clearKiosk(dpm)
+
+        return guard(rule.name) {
+            if (plan.mode != KioskMode.LAUNCHER) clearLauncherHome(dpm)
+            dpm.setLockTaskPackages(admin, rule.allowlist.toTypedArray())
+            if (plan.mode == KioskMode.LAUNCHER) setLauncherHome(dpm)
         }
     }
 
@@ -343,7 +353,6 @@ class AndroidPolicyApplier(
     private fun clearKioskState(dpm: DevicePolicyManager) {
         dpm.setLockTaskPackages(admin, arrayOf())
         clearLauncherHome(dpm)
-        restoreSystemHome(dpm)
     }
 
     private fun isLaunchable(pkg: String): Boolean = try {
@@ -352,43 +361,72 @@ class AndroidPolicyApplier(
         false
     }
 
+    private val launcher = ComponentName(context, KioskLauncherActivity::class.java)
+    private val homeIntent get() = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+
+    private fun resolvedHome(): ComponentName? = context.packageManager
+        .resolveActivity(homeIntent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.let {
+            ComponentName(it.packageName, it.name)
+        }
+
     private fun setLauncherHome(dpm: DevicePolicyManager) {
-        dpm.addPersistentPreferredActivity(admin, homeFilter, ComponentName(context, KioskLauncherActivity::class.java))
+        val alreadyHome = resolvedHome() == launcher
+        setLauncherEnabled(true)
+        if (!alreadyHome) {
+            clearLegacyStockHome(dpm)
+            dpm.addPersistentPreferredActivity(admin, homeFilter, launcher)
+        }
+        check(awaitPolicyState { resolvedHome() == launcher }) { "kiosk HOME did not resolve" }
+        if (System.currentTimeMillis() < store.kioskPausedUntil()) return
+
+        val am = context.getSystemService(ActivityManager::class.java)
+        fun locked() = am?.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED
+        if (!alreadyHome || !locked()) {
+            context.startActivity(homeIntent.setComponent(launcher).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        check(awaitPolicyState(::locked)) { "kiosk did not start lock task" }
     }
 
     private fun clearLauncherHome(dpm: DevicePolicyManager) {
-        try {
-            dpm.clearPackagePersistentPreferredActivities(admin, context.packageName)
-        } catch (_: Exception) {
-            // No preference was ever set; nothing to restore.
+        // Disabling the candidate also releases a stale Android HOME role/user default.
+        dpm.clearPackagePersistentPreferredActivities(admin, context.packageName)
+        setLauncherEnabled(false)
+        clearLegacyStockHome(dpm)
+    }
+
+    private fun setLauncherEnabled(enabled: Boolean) {
+        val pm = context.packageManager
+        val state = if (enabled) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        if (pm.getComponentEnabledSetting(launcher) != state) {
+            pm.setComponentEnabledSetting(launcher, state, PackageManager.DONT_KILL_APP)
         }
     }
 
-    /**
-     * Clearing the DO preference does not undo the user-level "always" default that
-     * addPersistentPreferredActivity created, so the home would keep resolving to the
-     * (now finishing) kiosk launcher. Point the persistent preference at the stock system
-     * home instead — the kiosk EMM pattern — and leave it alone when none can be found.
-     */
-    private fun restoreSystemHome(dpm: DevicePolicyManager) {
-        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        val systemHome = try {
-            context.packageManager.queryIntentActivities(homeIntent, 0)
-                .mapNotNull { it.activityInfo }
-                .firstOrNull { info ->
-                    info.packageName != context.packageName &&
-                        info.packageName != "com.android.settings" &&
-                        !info.name.endsWith(".FallbackHome") &&
-                        (info.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
-                }
-        } catch (_: Exception) {
-            null
-        } ?: return
-        try {
-            dpm.addPersistentPreferredActivity(admin, homeFilter, ComponentName(systemHome.packageName, systemHome.name))
-        } catch (_: Exception) {
-            // The platform refused; the cleared DO preference is still the honest state.
+    private fun clearLegacyStockHome(dpm: DevicePolicyManager) {
+        // Older agents (restoreSystemHome) pinned stock HOME as a second DO persistent preference
+        // on every non-kiosk sync; Android then kept resolving HOME to it over the kiosk. This
+        // only clears preferences this admin set, so every HOME candidate is safe to sweep.
+        context.packageManager.queryIntentActivities(homeIntent, 0)
+            .mapNotNull { it.activityInfo?.packageName }
+            .filter { it != context.packageName }
+            .distinct()
+            .forEach { dpm.clearPackagePersistentPreferredActivities(admin, it) }
+    }
+
+    /** Wait only on the sync worker, and only while Android is settling an async apply. */
+    private fun awaitPolicyState(ready: () -> Boolean): Boolean {
+        val deadline = android.os.SystemClock.elapsedRealtime() + 3_000L
+        while (!ready()) {
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper() ||
+                android.os.SystemClock.elapsedRealtime() >= deadline) return false
+            try {
+                Thread.sleep(50L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return false
+            }
         }
+        return true
     }
 
     /**
@@ -454,18 +492,32 @@ class AndroidPolicyApplier(
         store.setOemConfigPackage(null)
     }
 
-    /**
-     * web_filter is enforced OUTSIDE DevicePolicyManager — by the VpnService transport. The
-     * applier can only report whether that transport is live; when it is not, "failed" is
-     * the honest state (no filtering is happening), never a silent applied. The VpnService
-     * flips [store.webFilterActive] when it actually routes DNS and clears it on stop.
-     */
-    private fun applyWebFilter(dpm: DevicePolicyManager, rule: WebFilterRule): RuleOutcome =
-        if (store.webFilterActive()) {
-            RuleOutcome(rule.name, RuleApplyState.APPLIED, null)
-        } else {
-            RuleOutcome(rule.name, RuleApplyState.FAILED, "web filter VPN service is not running")
+    private fun applyWebFilter(dpm: DevicePolicyManager, rule: WebFilterRule): RuleOutcome {
+        if (rule.mode == "off") return guard(rule.name) { clearWebFilter(dpm) }
+        val configured = guard(rule.name) {
+            // Lockdown would cut non-DNS plant traffic whenever the filter restarts.
+            if (dpm.getAlwaysOnVpnPackage(admin) != context.packageName) {
+                dpm.setAlwaysOnVpnPackage(admin, context.packageName, false)
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                check(dpm.setGlobalPrivateDnsModeOpportunistic(admin) == DevicePolicyManager.PRIVATE_DNS_SET_NO_ERROR)
+                dpm.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_PRIVATE_DNS)
+            }
+            if (!DnsFilterVpnService.isFiltering(rule)) DnsFilterVpnService.start(context)
         }
+        if (configured.state == RuleApplyState.FAILED) return configured
+        return if (awaitPolicyState { DnsFilterVpnService.isFiltering(rule) }) configured
+        else rule.outcome(RuleApplyState.FAILED, "web filter VPN service did not activate the rule")
+    }
+
+    private fun clearWebFilter(dpm: DevicePolicyManager) {
+        if (dpm.getAlwaysOnVpnPackage(admin) == context.packageName) dpm.setAlwaysOnVpnPackage(admin, null, false)
+        if (Build.VERSION.SDK_INT >= 29) dpm.clearUserRestriction(admin, UserManager.DISALLOW_CONFIG_PRIVATE_DNS)
+        if (DnsFilterVpnService.isFiltering()) {
+            DnsFilterVpnService.stop(context)
+            check(awaitPolicyState { !DnsFilterVpnService.isFiltering() }) { "web filter VPN service did not stop" }
+        }
+    }
 
     private fun applyPassword(dpm: DevicePolicyManager, rule: PasswordRule): RuleOutcome = guard(rule.name) {
         val quality = when (rule.quality) {

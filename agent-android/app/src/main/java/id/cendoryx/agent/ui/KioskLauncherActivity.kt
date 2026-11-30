@@ -175,8 +175,11 @@ class KioskLauncherActivity : Activity() {
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             setTextColor(onGraphite)
         }
-        // The organisation label is ALWAYS the exit gesture target: five taps open admin PIN.
-        KioskExitGesture(this, store) { leaveKiosk() }.attach(label)
+        // Both targets count toward the same five taps, including when changing targets.
+        KioskExitGesture(this, store) { leaveKiosk() }.apply {
+            attach(label)
+            logo?.let(::attach)
+        }
 
         val titleCol = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

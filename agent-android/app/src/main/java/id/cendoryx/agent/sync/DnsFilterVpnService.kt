@@ -13,6 +13,7 @@ import android.net.VpnService
 import android.os.ParcelFileDescriptor
 import id.cendoryx.agent.core.DnsReply
 import id.cendoryx.agent.core.WebFilterPlan
+import id.cendoryx.agent.core.WebFilterRule
 import id.cendoryx.agent.store.AgentStore
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -27,20 +28,26 @@ import java.util.concurrent.atomic.AtomicBoolean
  * [WebFilterPlan] says so (a synthesised NXDOMAIN is written back), and otherwise forwards
  * the query to a real upstream resolver over a protected socket and relays the answer.
  * Routing only the DNS address means every other packet stays on the normal network — no
- * full NAT, no chance of breaking the plant network. The store's webFilterActive flag is
- * the honest apply state the policy applier reports.
+ * full NAT, no chance of breaking the plant network. The live rules (not the persisted
+ * restart hint) are the apply state the policy applier reports.
  */
 class DnsFilterVpnService : VpnService() {
 
     private val running = AtomicBoolean(false)
     private var tun: ParcelFileDescriptor? = null
-    @Volatile private var rules: RuleSet = RuleSet("off", emptyList())
+    @Volatile private var rules = WebFilterRule("off", emptyList())
     @Volatile private var upstreamAddr: InetAddress = InetAddress.getLoopbackAddress()
     private val failuresInARow = java.util.concurrent.atomic.AtomicInteger(0)
 
     companion object {
         const val ACTION_START = "id.cendoryx.agent.DNS_FILTER_START"
         const val ACTION_STOP = "id.cendoryx.agent.DNS_FILTER_STOP"
+        private val liveService = java.util.concurrent.atomic.AtomicReference<DnsFilterVpnService?>()
+
+        /** A running tunnel must have loaded this policy, not just some previous rules. */
+        fun isFiltering(rule: WebFilterRule? = null): Boolean =
+            liveService.get()?.rules?.let { rule == null || it == rule } ?: false
+
         const val UPSTREAM_HOST = "8.8.8.8"
         const val UPSTREAM_PORT = 53
         private const val FORWARD_THREADS = 4
@@ -97,13 +104,25 @@ class DnsFilterVpnService : VpnService() {
         teardown()
     }
 
+    override fun onDestroy() {
+        releaseTunnel()
+        super.onDestroy()
+    }
+
     private fun teardown() {
-        AgentStore(this).setWebFilterActive(false)
-        tun?.close()
-        tun = null
-        running.set(false)
+        releaseTunnel()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+    }
+
+    @Synchronized
+    private fun releaseTunnel() {
+        liveService.compareAndSet(this, null)
+        running.set(false)
+        AgentStore(this).setWebFilterActive(false)
+        val fd = tun
+        tun = null
+        fd?.close()
     }
 
     private fun goForeground() {
@@ -148,8 +167,13 @@ class DnsFilterVpnService : VpnService() {
             for (resolver in WebFilterPlan.PUBLIC_RESOLVERS_V4) {
                 try { builder.addRoute(resolver, 32) } catch (e: IllegalArgumentException) { /* skip */ }
             }
-            tun = builder.establish() ?: throw IllegalStateException("VPN establish returned null")
-            store.setWebFilterActive(true)
+            val fd = builder.establish() ?: throw IllegalStateException("VPN establish returned null")
+            synchronized(this) {
+                if (!running.get()) { fd.close(); return }
+                tun = fd
+                liveService.set(this)
+                store.setWebFilterActive(true)
+            }
             interceptDns(upstreamHost)
         } catch (e: Exception) {
             android.util.Log.w("CendoryxVpn", "filter loop failed", e)
@@ -274,20 +298,17 @@ class DnsFilterVpnService : VpnService() {
         return picked
     }
 
-    private data class RuleSet(val mode: String, val domains: List<String>)
-
-    private fun currentWebFilter(store: AgentStore): RuleSet {
-        val snapshot = store.policySnapshot() ?: return RuleSet("off", emptyList())
+    private fun currentWebFilter(store: AgentStore): WebFilterRule {
+        val off = WebFilterRule("off", emptyList())
+        val snapshot = store.policySnapshot() ?: return off
         val rules = try {
             val obj = id.cendoryx.agent.core.Json.parseObject(snapshot)
             @Suppress("UNCHECKED_CAST")
             (obj["rules"] as? Map<String, Any?>) ?: emptyMap()
         } catch (e: id.cendoryx.agent.core.JsonException) {
-            return RuleSet("off", emptyList())
+            return off
         }
-        val parsed = id.cendoryx.agent.core.PolicyRules.parse(rules)
-        val wf = parsed.rules.filterIsInstance<id.cendoryx.agent.core.WebFilterRule>().firstOrNull()
-        return wf?.let { RuleSet(it.mode, it.domains) } ?: RuleSet("off", emptyList())
+        return id.cendoryx.agent.core.PolicyRules.parse(rules).rules.filterIsInstance<WebFilterRule>().firstOrNull() ?: off
     }
 }
 

@@ -209,6 +209,20 @@ func TestSignalAndEventPipeline(t *testing.T) {
 	if err := pMig.pool.QueryRow(context.Background(), "SELECT event_seq FROM device WHERE id=$1", enrolled.DeviceID).Scan(&watermark); err != nil {
 		t.Fatalf("watermark: %v", err)
 	}
+	for i, name := range []string{"kiosk_exit", "kiosk_exit_pin_failed"} {
+		e := event(fmt.Sprintf("99999999-9999-4999-8999-%012d", i), int64(9+i), "agent_lifecycle", fmt.Sprintf(`{"event":%q,"pin":"test-value"}`, name))
+		results, _, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{e}, now)
+		if err != nil || len(results) != 1 || results[0].Disposition != EventAccepted {
+			t.Fatalf("%s upload: %+v err=%v", name, results, err)
+		}
+		var payload string
+		if err := pMig.pool.QueryRow(ctx, `SELECT payload::text FROM device_event WHERE device_id=$1 AND client_event_id=$2 AND kind='agent_lifecycle'`, enrolled.DeviceID, e.ClientEventID).Scan(&payload); err != nil {
+			t.Fatalf("read %s event: %v", name, err)
+		}
+		if payload != fmt.Sprintf(`{"event": %q}`, name) {
+			t.Fatalf("unexpected stored %s payload: %s", name, payload)
+		}
+	}
 	if watermark != 8 {
 		t.Fatalf("watermark=%d", watermark)
 	}
