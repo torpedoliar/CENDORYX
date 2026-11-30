@@ -17,7 +17,7 @@ export const KNOWN_RULES = [
 export type KnownRule = (typeof KNOWN_RULES)[number]
 
 /** Flag rules and the single boolean knob each of them owns. */
-const FLAG_FIELD: Record<string, string> = {
+export const FLAG_FIELD: Record<string, string> = {
   auto_time: 'required',
   bluetooth: 'blocked',
   camera: 'disabled',

@@ -1099,7 +1099,7 @@ export const en = {
     "showClock": "Clock",
     "showEndShift": "“End shift” button",
     "exit": "Technician exit",
-    "exitHow": "Tap the header logo 5× then enter the admin PIN. Every exit is written to the audit log.",
+    "exitHow": "Tap the header area (logo or title) five times, then enter the admin PIN. The exit is recorded as a device event.",
     "pin": "Admin PIN",
     "rotatePin": "Rotate PIN",
     "preview": "Live preview",
@@ -1131,7 +1131,7 @@ export const en = {
     "loading": "Loading kiosk profiles…",
     "loadError": "Could not load kiosk profiles from the API.",
     "conflictError": "Policy changed by another admin — reload before saving.",
-    "setPinLabel": "New admin exit PIN (4–12 digits, optional)",
+    "setPinLabel": "New admin exit PIN (4–8 digits, optional)",
     "pinConfigured": "Exit PIN configured on policy",
     "pinNotSet": "No exit PIN configured yet",
     "demoBanner": "DEMO MODE — changes stay in this browser and are not saved to any device."
@@ -1357,6 +1357,7 @@ export const en = {
       "published": "Published v{{v}}.",
       "conflict": "The policy changed since you loaded it. Reload and retry.",
       "empty": "No policies exist for this tenant yet.",
+      "writeRequired": "You need policy write permission to use this editor.",
       "error": "Cannot load policies from the API.",
       "rawPreserved": "The rules carry keys this editor does not know ({{keys}}); they are kept untouched on save.",
       "rule": {
@@ -1424,6 +1425,7 @@ export const en = {
     "compliance": "{{p}}% compliant",
     "pending": "{{n}} pending sync",
     "summary": "In plain words",
+    "demoBanner": "DEMO MODE — sample policies only. Changes are not sent to devices.",
     "changes": "{{n}} unsaved change(s)",
     "publish": "Publish v{{v}} to {{n}} devices",
     "published": "Published v{{v}}",
@@ -1494,6 +1496,13 @@ export const en = {
       "games": "Games"
     },
     "sum": {
+      "defaults": "No overrides to preview for these settings.",
+      "lockNotRequired": "This policy does not require a screen lock",
+      "kioskApps": "Kiosk limits access to {{n}} allowed apps",
+      "appsBlocked": "{{n}} apps are blocked",
+      "locOn": "Location is collected",
+      "webBlock": "Web access is blocked for {{n}} domains",
+      "managed": "Managed settings for {{app}}",
       "kiosk": "Kiosk “{{name}}”",
       "noKiosk": "No kiosk",
       "appsAllow": "only allowed apps run",

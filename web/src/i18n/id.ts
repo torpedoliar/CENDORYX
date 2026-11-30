@@ -1102,7 +1102,7 @@ export const id: Shape<typeof en> = {
     "showClock": "Jam",
     "showEndShift": "Tombol “Akhiri shift”",
     "exit": "Keluar untuk teknisi",
-    "exitHow": "Ketuk logo header 5× lalu masukkan PIN admin. Setiap keluar dicatat di log audit.",
+    "exitHow": "Ketuk area header (logo atau judul) lima kali, lalu masukkan PIN admin. Keluar dari kiosk dicatat sebagai event perangkat.",
     "pin": "PIN admin",
     "rotatePin": "Ganti PIN",
     "preview": "Pratinjau langsung",
@@ -1134,7 +1134,7 @@ export const id: Shape<typeof en> = {
     "loading": "Memuat profil kiosk…",
     "loadError": "Gagal memuat profil kiosk dari server.",
     "conflictError": "Kebijakan diubah admin lain — muat ulang sebelum menyimpan.",
-    "setPinLabel": "PIN keluar admin baru (4–12 digit, opsional)",
+    "setPinLabel": "PIN keluar admin baru (4–8 digit, opsional)",
     "pinConfigured": "PIN keluar sudah terpasang di kebijakan",
     "pinNotSet": "Belum ada PIN keluar terpasang",
     "demoBanner": "MODE DEMO — perubahan hanya di browser ini dan tidak dikirim ke perangkat."
@@ -1361,6 +1361,7 @@ export const id: Shape<typeof en> = {
       "conflict": "Kebijakan berubah sejak dimuat. Muat ulang lalu coba lagi.",
       "empty": "Belum ada kebijakan untuk tenant ini.",
       "error": "Gagal memuat kebijakan dari API.",
+      "writeRequired": "Anda memerlukan izin untuk mengubah kebijakan agar dapat menggunakan editor ini.",
       "rawPreserved": "Aturan memuat kunci yang tidak dikenal editor ini ({{keys}}); kunci itu dipertahankan saat menyimpan.",
       "rule": {
         "default": "Default perangkat",
@@ -1427,6 +1428,7 @@ export const id: Shape<typeof en> = {
     "compliance": "{{p}}% patuh",
     "pending": "{{n}} menunggu sinkron",
     "summary": "Dalam kalimat biasa",
+    "demoBanner": "MODE DEMO — hanya kebijakan contoh. Perubahan tidak dikirim ke perangkat.",
     "changes": "{{n}} perubahan belum disimpan",
     "publish": "Terbitkan v{{v}} ke {{n}} perangkat",
     "published": "Terbit v{{v}}",
@@ -1497,6 +1499,13 @@ export const id: Shape<typeof en> = {
       "games": "Game"
     },
     "sum": {
+      "defaults": "Tidak ada perubahan pengaturan yang bisa dipratinjau.",
+      "lockNotRequired": "Kebijakan ini tidak mewajibkan kunci layar",
+      "kioskApps": "Kiosk membatasi akses ke {{n}} aplikasi yang diizinkan",
+      "appsBlocked": "{{n}} aplikasi diblokir",
+      "locOn": "Lokasi dikumpulkan",
+      "webBlock": "Akses web diblokir untuk {{n}} domain",
+      "managed": "Pengaturan terkelola untuk {{app}}",
       "kiosk": "Kiosk “{{name}}”",
       "noKiosk": "Tanpa kiosk",
       "appsAllow": "hanya aplikasi diizinkan",

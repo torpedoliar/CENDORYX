@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, Segmented, cx } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { groupById, siteById, tenant } from '../../mock/data'
+import { deriveExitPin, validExitPin } from '../../lib/exitPin'
 import { fmtNum } from '../../lib/format'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
@@ -73,15 +74,6 @@ function allowlistFromConfig(cfg: KioskConfig): string[] {
   if (cfg.mode === 'single') return [unique[0]]
   if (unique.length === 1 && unique[0] === LAUNCHER_PKG) return unique
   return unique.includes(LAUNCHER_PKG) ? unique : [LAUNCHER_PKG, ...unique]
-}
-
-async function deriveExitPinVerifier(pin: string): Promise<{ salt: string; hash: string; iterations: number }> {
-  const iterations = 120_000
-  const salt = crypto.getRandomValues(new Uint8Array(16))
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveBits'])
-  const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations, hash: 'SHA-256' }, key, 256)
-  const b64 = (buf: Uint8Array) => btoa(String.fromCharCode(...buf))
-  return { salt: b64(salt), hash: b64(new Uint8Array(bits)), iterations }
 }
 
 function currentRules(d: ApiPolicyDetail): Record<string, unknown> {
@@ -175,10 +167,11 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
   const setStrip = (k: keyof KioskConfig['strip'], v: boolean) =>
     setDraft((d) => (d ? { ...d, strip: { ...d.strip, [k]: v } } : d))
 
-  const dirty = Boolean(draft && baseline && (JSON.stringify(draft) !== JSON.stringify(baseline) || newPin.trim() !== ''))
+  const dirty = Boolean(draft && baseline && (JSON.stringify(draft) !== JSON.stringify(baseline) || newPin !== ''))
 
   const buildUpdatedRules = async (): Promise<{ revision: number; rules: Record<string, unknown> }> => {
     if (!active || !draft) throw new Error('missing profile')
+    if (newPin && !validExitPin(newPin)) throw new Error(t('pol.live.rule.exitPinInvalid'))
     const latest = await fetchPolicyDetail(base, active.policy_id, { credentials: 'include' })
     const rules = currentRules(latest)
     const priorKiosk = (rules['kiosk'] as Record<string, unknown> | undefined) ?? {}
@@ -186,8 +179,8 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
       allowlist: allowlistFromConfig(draft),
       layout: layoutPayload(draft),
     }
-    if (newPin.trim()) {
-      nextKiosk['exit_pin'] = await deriveExitPinVerifier(newPin.trim())
+    if (newPin) {
+      nextKiosk['exit_pin'] = await deriveExitPin(newPin)
     } else if (priorKiosk['exit_pin']) {
       nextKiosk['exit_pin'] = priorKiosk['exit_pin']
     }
@@ -216,10 +209,12 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
     setBusy(true)
     setError('')
     try {
-      let latest = detail ?? await fetchPolicyDetail(base, active.policy_id, { credentials: 'include' })
+      let latest
       if (dirty || !active.has_draft) {
         const { revision, rules } = await buildUpdatedRules()
         latest = await savePolicyDraft(base, active.policy_id, revision, rules, 'include')
+      } else {
+        latest = detail ?? await fetchPolicyDetail(base, active.policy_id, { credentials: 'include' })
       }
       const published = await publishPolicy(base, active.policy_id, latest.revision, 'include')
       setReviewOpen(false)
@@ -355,7 +350,8 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
             <p className="font-mono text-[12px] text-ink-3">{pinConfigured ? t('kiosk.pinConfigured') : t('kiosk.pinNotSet')}</p>
             {canWrite && (
               <Field label={t('kiosk.setPinLabel')}>
-                <input type="password" inputMode="numeric" maxLength={12} value={newPin} onChange={(e) => setNewPin(e.target.value)}
+                <input aria-label={t('kiosk.setPinLabel')} type="password" inputMode="numeric" autoComplete="new-password"
+                  value={newPin} onChange={(e) => setNewPin(e.target.value)}
                   placeholder="••••••" className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[14px] outline-none focus:border-ink" />
               </Field>
             )}
@@ -469,7 +465,7 @@ function BuilderWorkspace({
 }) {
   const { t } = useTranslation()
   return (
-    <div className="grid gap-4 px-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
+    <motion.div layout layoutRoot className="grid gap-4 px-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
       <div className="space-y-4">
         <AppsEditor draft={draft} setApps={(apps) => set('apps', apps)} readOnly={readOnly} allowCustomPkg={allowCustomPkg} />
       </div>
@@ -545,7 +541,7 @@ function BuilderWorkspace({
           <p className="mt-2 text-center text-[11px] text-ink-3">{t('kiosk.previewNote')}</p>
         </Card>
       </div>
-    </div>
+    </motion.div>
   )
 }
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { AppWindow, Check, Globe, Info, LayoutGrid, MapPin, RefreshCcw, Rocket, ShieldCheck, Undo2 } from 'lucide-react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
@@ -13,7 +14,7 @@ import { ApiError, fetchPolicies, fetchPolicyDetail, publishPolicy, resolveApiBa
 import { POLICY_WRITE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { CATS, diffCount, draftByPolicy, minApi, type PolicyDraft } from './policyModel'
-import { RuleEditor, unknownRuleKeys } from './RuleEditor'
+import { FLAG_FIELD, RuleEditor, unknownRuleKeys } from './RuleEditor'
 import { ManagedConfigEditor } from './ManagedConfigEditor'
 import type { ManagedConfigRule } from '../../lib/api'
 import { useSearch } from '@tanstack/react-router'
@@ -21,6 +22,17 @@ import { fetchDevice, fetchDeviceApps, fetchGroupPolicies, fetchDevices, fetchGr
 import { appRuleDiff, applyInventoryAppAction, parseInventoryIntent, publishedRules } from './inventoryAppChange'
 
 export function PoliciesPage() {
+  const { t } = useTranslation()
+  const { mode } = useSession()
+  return (
+    <div className="pb-8">
+      <PageHeader title={t('pol.title')} subtitle={t('pol.subtitle')} />
+      {mode === 'demo' ? <DemoPoliciesEditor /> : <LivePoliciesPanel />}
+    </div>
+  )
+}
+
+function DemoPoliciesEditor() {
   const { t } = useTranslation()
   const toast = useToast()
   const [versions, setVersions] = useState<Record<string, number>>(() => Object.fromEntries(policies.map((p) => [p.id, p.version])))
@@ -42,9 +54,8 @@ export function PoliciesPage() {
   }
 
   return (
-    <div className="pb-8">
-      <PageHeader title={t('pol.title')} subtitle={t('pol.subtitle')} />
-      <LivePoliciesPanel />
+    <>
+      <p role="note" className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-2.5 text-[13px] text-safety-ink">{t('pol.demoBanner')}</p>
       <div className="grid gap-4 px-6 xl:grid-cols-[300px_minmax(0,1fr)_340px]">
         {/* list */}
         <div className="space-y-2">
@@ -164,17 +175,16 @@ export function PoliciesPage() {
 
         {/* plain-language summary */}
         <div className="xl:sticky xl:top-4 xl:self-start">
-          <Summary d={draft} n={scope.length} pending={scope.filter((x) => x.policyApplied < versions[activeId]).length} />
+          <Summary lines={demoSummaryLines(draft, t)} scope={{ n: scope.length, pending: scope.filter((x) => x.policyApplied < versions[activeId]).length }} />
         </div>
       </div>
-    </div>
+    </>
   )
 }
 
-function Summary({ d, n, pending }: { d: PolicyDraft; n: number; pending: number }) {
-  const { t } = useTranslation()
+function demoSummaryLines(d: PolicyDraft, t: TFunction) {
   const k = kioskProfiles.find((x) => x.id === d.kiosk)
-  const lines = [
+  return [
     k ? t('pol.sum.kiosk', { name: k.name }) : t('pol.sum.noKiosk'),
     d.apps === 'allowlist' ? t('pol.sum.appsAllow') : t('pol.sum.appsBlock'),
     d.lock === 'pin' ? t('pol.sum.pin', { n: d.minLen }) : d.lock === 'password' ? t('pol.sum.pw', { n: d.minLen }) : t('pol.sum.noLock'),
@@ -184,8 +194,42 @@ function Summary({ d, n, pending }: { d: PolicyDraft; n: number; pending: number
     ...(d.web === 'allowlist' ? [t('pol.sum.webAllow', { n: d.domains || 4 })] : d.web === 'categories' && d.cats.length ? [t('pol.sum.webCats', { c: d.cats.map((c) => t('pol.cats.' + c)).join(', ') })] : []),
     d.location ? t('pol.sum.loc', { n: d.location }) : t('pol.sum.locOff'),
   ]
+}
+
+function liveSummaryLines(rules: Record<string, unknown>, t: TFunction) {
+  const lines: string[] = []
+  const rule = (key: string) => rules[key] as Record<string, unknown> | undefined
+  for (const [key, field] of Object.entries(FLAG_FIELD)) {
+    const value = rule(key)?.[field]
+    if (typeof value === 'boolean') {
+      lines.push(`${t(`pol.live.rule.r_${key}`)}: ${t(`pol.live.rule.r_${key}_${value ? 'yes' : 'no'}`)}`)
+    }
+  }
+  const allowlist = rule('kiosk')?.allowlist
+  if (Array.isArray(allowlist)) lines.push(allowlist.length ? t('pol.sum.kioskApps', { n: allowlist.length }) : t('pol.sum.noKiosk'))
+  const blocked = rule('apps')?.blocked
+  if (Array.isArray(blocked) && blocked.length) lines.push(t('pol.sum.appsBlocked', { n: blocked.length }))
+  const password = rule('password')
+  if (password?.quality === 'none') lines.push(t('pol.sum.lockNotRequired'))
+  else if (password?.quality) {
+    const n = password.min_length
+    lines.push(t('pol.live.rule.passwordOn') + (typeof n === 'number' ? ` · ${t('pol.live.rule.passwordLength')}: ${n}` : ''))
+  }
+  const location = rule('location')?.mode
+  if (location === 'on' || location === 'off') lines.push(location === 'on' ? t('pol.sum.locOn') : t('pol.sum.locOff'))
+  const web = rule('web_filter')
+  const domains = Array.isArray(web?.domains) ? web.domains.length : 0
+  if (web?.mode === 'allowlist') lines.push(t('pol.sum.webAllow', { n: domains }))
+  if (web?.mode === 'blocklist') lines.push(t('pol.sum.webBlock', { n: domains }))
+  const managedApp = rule('managed_config')?.package
+  if (typeof managedApp === 'string' && managedApp) lines.push(t('pol.sum.managed', { app: managedApp }))
+  return lines.length ? lines : [t('pol.sum.defaults')]
+}
+
+function Summary({ lines, scope }: { lines: string[]; scope?: { n: number; pending: number } }) {
+  const { t } = useTranslation()
   return (
-    <Card className="overflow-hidden">
+    <Card className="overflow-hidden" role="region" aria-label={t('pol.summary')}>
       <div className="border-b border-line bg-sunken px-5 py-3"><MechLabel>{t('pol.summary')}</MechLabel></div>
       <motion.ul layout className="space-y-2 p-5 text-[14px]">
         <AnimatePresence initial={false}>
@@ -197,10 +241,10 @@ function Summary({ d, n, pending }: { d: PolicyDraft; n: number; pending: number
           ))}
         </AnimatePresence>
       </motion.ul>
-      <div className="flex gap-4 border-t border-line px-5 py-3 text-[12px] text-ink-3">
-        <span className="font-mono">{t('common.devices', { n: fmtNum(n) })}</span>
-        {pending > 0 && <span className="flex items-center gap-1 text-safety-ink"><RefreshCcw className="size-3" />{t('pol.pending', { n: pending })}</span>}
-      </div>
+      {scope && <div className="flex gap-4 border-t border-line px-5 py-3 text-[12px] text-ink-3">
+        <span className="font-mono">{t('common.devices', { n: fmtNum(scope.n) })}</span>
+        {scope.pending > 0 && <span className="flex items-center gap-1 text-safety-ink"><RefreshCcw className="size-3" />{t('pol.pending', { n: scope.pending })}</span>}
+      </div>}
     </Card>
   )
 }
@@ -256,10 +300,8 @@ function LivePoliciesPanel() {
   const toast = useToast()
   const { mode, admin } = useSession()
   const base = useMemo(resolveApiBase, [])
-  // Drafts and publishes are a policies.write decision (owner/admin, ADR 0029/0041):
-  // hidden outside an authenticated API session holding it, and a hidden panel fetches
-  // nothing. The sample editor below stays clearly labelled.
-  const canWrite = mode === "api" && admin != null && POLICY_WRITE_ROLES.has(admin.role)
+  // The editor and its fetches are restricted to policy writers (ADR 0029/0041).
+  const canWrite = mode === 'api' && admin != null && POLICY_WRITE_ROLES.has(admin.role)
   const [list, setList] = useState<ApiPolicy[] | null>(null)
   const [selected, setSelected] = useState("")
   const [detail, setDetail] = useState<ApiPolicyDetail | null>(null)
@@ -331,7 +373,7 @@ function LivePoliciesPanel() {
     return () => c.abort()
   }, [base, canWrite, loadDetail, t, deviceId, packageId, appAction])
 
-  if (!base || !canWrite) return null
+  if (!base || !canWrite) return <p className="px-6 text-[13px] text-ink-3">{t('pol.live.writeRequired')}</p>
 
   const reviewPublish = async () => {
     if (!detail || busy || dirty) return
@@ -406,18 +448,21 @@ function LivePoliciesPanel() {
           <Button size="sm" variant="primary" disabled={!detail || busy || dirty || !detail.has_draft} onClick={() => void reviewPublish()}>{t("pol.live.publish")}</Button>
         </div>
         {list && list.length === 0 && <p className="px-5 py-3 text-[13px] text-ink-3">{t("pol.live.empty")}</p>}
-        {detail && <div className="p-5">
-          <div className="text-[12px] text-ink-3">{t("pol.live.rules")}</div>
-          <RuleEditor rules={rules} onChange={setRules} />
-          <ManagedConfigEditor key={`${detail.id}:${detail.revision}`} base={base} policy={detail.id} group={detail.group_id}
-            rule={rules.managed_config as ManagedConfigRule | undefined} change={value => setRules(previous => {
-              const next = { ...previous }
-              if (value) next.managed_config = value
-              else delete next.managed_config
-              return next
-            })} />
-          {unknownKeys.length > 0 && <p className="mt-2 text-[11px] text-safety-ink">{t("pol.live.rawPreserved", { keys: unknownKeys.join(", ") })}</p>}
-          <p className="mt-2 text-[11px] text-ink-3">{t("pol.live.rulesHint")}</p>
+        {detail && <div className="grid items-start gap-4 p-5 xl:grid-cols-[minmax(0,1fr)_340px]">
+          <Summary lines={liveSummaryLines(rules, t)} />
+          <div className="min-w-0 xl:order-first">
+            <div className="text-[12px] text-ink-3">{t("pol.live.rules")}</div>
+            <RuleEditor rules={rules} onChange={setRules} />
+            <ManagedConfigEditor key={`${detail.id}:${detail.revision}`} base={base} policy={detail.id} group={detail.group_id}
+              rule={rules.managed_config as ManagedConfigRule | undefined} change={value => setRules(previous => {
+                const next = { ...previous }
+                if (value) next.managed_config = value
+                else delete next.managed_config
+                return next
+              })} />
+            {unknownKeys.length > 0 && <p className="mt-2 text-[11px] text-safety-ink">{t("pol.live.rawPreserved", { keys: unknownKeys.join(", ") })}</p>}
+            <p className="mt-2 text-[11px] text-ink-3">{t("pol.live.rulesHint")}</p>
+          </div>
         </div>}
         {deviceId && packageId && appAction && detail && <p className="px-5 pb-3 text-sm">{t(`inventoryPolicy.${appAction}`)}: <code>{packageId}</code></p>}
         {confirm && detail && confirm.policyId === detail.id && confirm.revision === detail.revision && !dirty && <section aria-label={t('inventoryPolicy.reviewTitle')} className="space-y-2 border-t border-line px-5 py-3">
