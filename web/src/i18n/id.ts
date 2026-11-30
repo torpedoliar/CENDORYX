@@ -11,7 +11,7 @@ export const id: Shape<typeof en> = {
     scopeError: 'Jumlah perangkat terdampak tidak dapat dihitung. Policy belum diterbitkan.', reviewTitle: 'Tinjau perubahan aturan aplikasi',
     impact: 'Grup {{group}} · {{count}} perangkat aktif saat ditinjau, termasuk perangkat offline.', cancel: 'Batal', confirm: 'Konfirmasi terbitkan',
   },
-  "settings": {"partner": {
+  "partner": {
     "title": "Tenant partner",
     "subtitle": "Baca tenant yang di-provisioning di bawah akun partner Anda",
     "needsApi": "Halaman ini butuh API yang berjalan. Buka dashboard dengan ?api=<URL API Anda>.",
@@ -23,7 +23,7 @@ export const id: Shape<typeof en> = {
     "partner": "Partner",
     "empty": "Belum ada tenant yang di-provisioning di bawah partner ini."
   },
-
+  "settings": {
     "live": {
       "title": "Pengaturan server (live)",
       "hint": "Tersimpan per tenant di server: berapa lama diam dianggap offline, dan ke mana alert dikirim. Server SMTP dan bot Telegram diatur di pengaturan instalasi oleh instance admin.",
@@ -357,6 +357,7 @@ export const id: Shape<typeof en> = {
       "avg": "Rata-rata",
       "empty": "Tidak ada sesi shift pada rentang ini.",
       "error": "Gagal memuat laporan pemakaian dari API.",
+      "exportCsv": "Ekspor CSV",
       "exported": "CSV pemakaian diekspor ({{n}} sesi)"
     },
     "fleet": {
@@ -2343,6 +2344,7 @@ export const id: Shape<typeof en> = {
     "hintAuth": "Dilayani backend Go. Mode terautentikasi: tenant berasal dari sesi Anda, bukan dari permintaan. Daftar perangkat ini hanya baca.",
     "authenticated": "Terautentikasi",
     "authRequired": "Halaman ini belum punya sesi. Masuk untuk memuat perangkat.",
+    "loading": "Memuat…",
     "reload": "Muat ulang",
     "previous": "Halaman sebelumnya",
     "search": "Cari seri, model, atau ID",

@@ -8,7 +8,7 @@ export const en = {
     scopeError: 'Could not count affected devices. Publish not started.', reviewTitle: 'Review app policy changes',
     impact: 'Group {{group}} · {{count}} active devices at review time, including offline devices.', cancel: 'Cancel', confirm: 'Confirm publish',
   },
-  "settings": {"partner": {
+  "partner": {
     "title": "Partner tenants",
     "subtitle": "Read the tenants provisioned under your partner account",
     "needsApi": "This page needs a running API. Open the dashboard with ?api=<your API URL>.",
@@ -20,7 +20,7 @@ export const en = {
     "partner": "Partner",
     "empty": "No tenants are provisioned under this partner yet."
   },
-
+  "settings": {
     "live": {
       "title": "Server settings (live)",
       "hint": "Saved to this tenant on the server: how long silence counts as offline, and where alerts are delivered. The SMTP server and Telegram bot are set in the installation settings by an instance admin.",
@@ -354,6 +354,7 @@ export const en = {
       "avg": "Average",
       "empty": "No shift sessions in this range.",
       "error": "Cannot load the usage report from the API.",
+      "exportCsv": "Export CSV",
       "exported": "Usage CSV exported ({{n}} sessions)"
     },
     "fleet": {
@@ -2340,6 +2341,7 @@ export const en = {
     "hintAuth": "Served by the Go backend. Authenticated mode: the tenant comes from your session, not from the request. This device list is read-only.",
     "authenticated": "Authenticated",
     "authRequired": "This page has no session. Sign in to load devices.",
+    "loading": "Loading…",
     "reload": "Reload",
     "previous": "Previous page",
     "search": "Search serial, model or ID",

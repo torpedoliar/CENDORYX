@@ -5,13 +5,15 @@
 // rather than with a type error buried in a build log.
 //
 // Usage (from web/):  node dev/check-i18n.mjs [locale-dir]   (default: src/i18n)
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { readdirSync, readFileSync } from 'node:fs'
+import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const i18nDir = process.argv[2] ?? join(here, '..', 'src', 'i18n')
+const customDir = process.argv[2]
+const i18nDir = customDir ?? join(here, '..', 'src', 'i18n')
+const srcDir = join(here, '..', 'src')
 
 // Transpile one locale module to CommonJS and evaluate it in isolation. The locale files
 // only contain an object literal and a type-only import, so no module resolution is needed.
@@ -43,16 +45,43 @@ function leafPaths(node, prefix, out) {
   return out
 }
 
+function walkTs(dir, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      if (full !== i18nDir) walkTs(full, out)
+    } else if (/\.(ts|tsx)$/.test(entry.name)) {
+      out.push(full)
+    }
+  }
+  return out
+}
+
 const en = leafPaths(loadLocale('en.ts', 'en'), '', new Set())
 const id = leafPaths(loadLocale('id.ts', 'id'), '', new Set())
 const missingInId = [...en].filter((k) => !id.has(k)).sort()
 const extraInId = [...id].filter((k) => !en.has(k)).sort()
 
-if (missingInId.length === 0 && extraInId.length === 0) {
+// Also verify every static t('...') key in src/ exists in the locale tables when checking the repo.
+const missingRefs = []
+if (!customDir) {
+  const callRe = /\bt\(\s*['"]([a-zA-Z0-9_.-]+)['"]\s*[,)]/g
+  for (const file of walkTs(srcDir)) {
+    const text = readFileSync(file, 'utf8')
+    let m
+    while ((m = callRe.exec(text))) {
+      if (!en.has(m[1])) missingRefs.push(`${m[1]} (${relative(srcDir, file).replace(/\\/g, '/')})`)
+    }
+  }
+  missingRefs.sort()
+}
+
+if (missingInId.length === 0 && extraInId.length === 0 && missingRefs.length === 0) {
   console.log('i18n parity ok: ' + en.size + ' keys in en and id')
   process.exit(0)
 }
 for (const k of missingInId) console.error('missing in id.ts: ' + k)
 for (const k of extraInId) console.error('missing in en.ts: ' + k)
-console.error('i18n parity FAILED: ' + missingInId.length + ' missing in id, ' + extraInId.length + ' missing in en')
+for (const r of missingRefs) console.error('missing static t() key: ' + r)
+console.error('i18n check FAILED: ' + missingInId.length + ' missing in id, ' + extraInId.length + ' missing in en, ' + missingRefs.length + ' missing t() refs')
 process.exit(1)

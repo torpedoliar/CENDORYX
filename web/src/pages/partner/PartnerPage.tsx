@@ -6,6 +6,13 @@ import { PageHeader } from '../../components/ui2'
 import { FormRow, inputCls } from '../../components/Modal'
 import { ApiError, fetchPartnerTenants, resolveApiBase, type ApiPartnerTenants } from '../../lib/api'
 
+/** True only for the standalone #/partner hash route (optional trailing slash or query). */
+export function isPartnerHash(hash: string): boolean {
+  if (!hash.startsWith('#/')) return false
+  const path = hash.slice(1).split('?')[0]
+  return path === '/partner' || path === '/partner/'
+}
+
 /**
  * Partner tenant listing (row 7). A partner is the cross-tenant parent; this page lets it
  * paste its access key and read exactly the tenants it provisions. The key stays in memory

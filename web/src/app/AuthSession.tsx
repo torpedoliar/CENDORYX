@@ -3,6 +3,7 @@ import { SESSION_EXPIRED_EVENT, SETUP_REQUIRED, probeAuth, resolveApiBase, signI
 import { LoginPage } from '../pages/auth/LoginPage'
 import { SetupPage } from '../pages/setup/SetupPage'
 import { ResetPasswordPage, resetTokenFromHash } from '../pages/auth/ResetPasswordPage'
+import { PartnerPage, isPartnerHash } from '../pages/partner/PartnerPage'
 import { LogoMark, MechLabel } from '../components/ui'
 import { useTranslation } from 'react-i18next'
 
@@ -99,6 +100,19 @@ export function AuthSession({ children }: { children: ReactNode }) {
   const [setupEmail, setSetupEmail] = useState('')
   // A one-time password link (pilot Task 6) works without a session, whatever the state.
   const [resetToken, setResetToken] = useState(() => resetTokenFromHash(window.location.hash))
+  // Re-evaluate standalone hash routes (currently only #/partner) whenever the hash changes;
+  // reading window.location.hash directly avoids stale state after router pushState navigations.
+  const [, setHashTick] = useState(() => window.location.hash)
+  useEffect(() => {
+    const onNav = () => setHashTick(window.location.hash)
+    window.addEventListener('hashchange', onNav)
+    window.addEventListener('popstate', onNav)
+    return () => {
+      window.removeEventListener('hashchange', onNav)
+      window.removeEventListener('popstate', onNav)
+    }
+  }, [])
+  const partnerRoute = isPartnerHash(window.location.hash)
   const value = useMemo<Ctx>(() => ({
     mode: state.k === 'checking' || state.k === 'setup' ? 'api' : state.mode,
     admin: state.k === 'signedIn' ? state.admin : null,
@@ -113,7 +127,10 @@ export function AuthSession({ children }: { children: ReactNode }) {
     }} />
       : state.k === 'checking' ? <Checking />
       : state.k === 'setup' && base ? <SetupPage base={base} onDone={(email) => { setSetupEmail(email); setState({ k: 'anonymous', mode: 'api' }) }} />
-      : state.k === 'anonymous' ? <>{expired && <ExpiredNotice />}<LoginPage initialEmail={setupEmail} /></>
+      : state.k === 'anonymous'
+        ? (partnerRoute
+          ? <div className="min-h-screen bg-paper"><PartnerPage /></div>
+          : <>{expired && <ExpiredNotice />}<LoginPage initialEmail={setupEmail} /></>)
       : children}
   </Ctx.Provider>
 }

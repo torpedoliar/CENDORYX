@@ -137,7 +137,7 @@ async function readApiError(res: Response): Promise<ApiError> {
   if (res.status === 401 && typeof window !== "undefined") {
     let path = ""
     try { path = new URL(res.url).pathname } catch { /* opaque url */ }
-    if (path && !path.startsWith("/v1/auth/") && !path.startsWith("/v1/agent/")) {
+    if (path && !path.startsWith("/v1/auth/") && !path.startsWith("/v1/agent/") && !path.startsWith("/v1/partner/")) {
       window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT))
     }
   }
