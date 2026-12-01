@@ -25,6 +25,8 @@ Hal-hal yang belum diputuskan. Hapus dari daftar setelah dibuat ADR / masuk doku
 11. **Alamat email internasional (EAI):** migrasi 0004 membatasi alamat admin ke ASCII huruf kecil, karena normalisasi Unicode penuh belum diputuskan (ADR 0021). Bila pelanggan butuh `josé@…`, perlu NFKC + case folding eksplisit di satu tempat.
 12. **Kunci throttle ber-HMAC:** tabel `login_throttle` menyimpan SHA-256 alamat; entropi alamat rendah, jadi pembaca database dengan daftar kandidat bisa mengonfirmasi satu alamat (ADR 0020). Perlu rahasia server dan rotasinya bila ini dipandang penting.
 13. **Kuota sign-in multi-replika:** kuota per klien saat ini hanya di memori proses, jadi N replika = N kali anggaran (ADR 0020). Perlu penyimpanan bersama (Redis/PostgreSQL) sebelum menjalankan lebih dari satu instans.
+14. **Jalur pemulihan APK agent (2026-12-01):** Android menolak downgrade in-place, jadi TC22 yang sudah di vc8 lab (`0.2.7-lab.a52a248`) tidak bisa kembali ke vc7. Satu-satunya jalur adalah APK bertanda tangan sama dengan versionCode ≥ 9. Owner perlu memutuskan apakah build pemulihan vc9 dibuat dan bagaimana versionCode lab dipisahkan dari urutan rilis resmi ([handoff-2026-12-01](plans/handoff-2026-12-01.md)).
+15. **Rollback agent Samsung SM-T515:** tablet masih memakai agent debug `0.2.0-agent-loop` vc2 dan belum ada APK rollback tervalidasi. Perlu keputusan jalur upgrade/pulang (dan endpoint lab tujuan) sebelum APK di tablet diganti.
 
 ## C. Desain (diputuskan 2026-10-30, ADR 0013)
 1. ~~Peta site~~ → **peta geografis** (MapLibre; on-prem offline memakai PMTiles Indonesia).
