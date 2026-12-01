@@ -86,3 +86,24 @@ dependencies {
     // Robolectric's newer bouncycastle shadows bcpkix 1.70 on the test classpath (Pkcs10Test).
     testImplementation("org.robolectric:robolectric:4.14.1") { exclude(group = "org.bouncycastle") }
 }
+
+// Left alone, Robolectric downloads android-all from Maven Central itself at test time —
+// outside Gradle's cache, with no retry (CI run 46559251730 died on HTTP 429). Gradle resolves
+// it instead, cached in ~/.gradle/caches with everything else, and Robolectric runs offline.
+val robolectricJarDir = layout.buildDirectory.dir("robolectric-jars")
+val syncRobolectricJars = tasks.register<Sync>("syncRobolectricJars") {
+    // android-all jars for Robolectric 4.14.1: SDK 34 runs @Config(sdk = [34]); SDK 35 (its
+    // newest) is also loaded to parse app resources. Bump these together with Robolectric.
+    // One detached configuration each: in a shared one Gradle would keep only the newer version.
+    listOf("14-robolectric-10818077-i7", "15-robolectric-12650502-i7").forEach { v ->
+        from(configurations.detachedConfiguration(
+            dependencies.create("org.robolectric:android-all-instrumented:$v")
+        ).apply { isTransitive = false })
+    }
+    into(robolectricJarDir)
+}
+tasks.withType<Test>().configureEach {
+    inputs.files(syncRobolectricJars)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricJarDir.get().asFile.absolutePath)
+}
