@@ -19,11 +19,13 @@ import android.widget.ScrollView
 import android.widget.TextClock
 import android.widget.TextView
 import id.cendoryx.agent.R
+import id.cendoryx.agent.admin.CendoryxAdminReceiver
 import id.cendoryx.agent.core.KioskLayout
 import id.cendoryx.agent.core.KioskMode
 import id.cendoryx.agent.core.KioskPlan
 import id.cendoryx.agent.core.KioskStripConfig
 import id.cendoryx.agent.store.AgentStore
+import id.cendoryx.agent.sync.AndroidPolicyApplier
 
 /**
  * Multi-app kiosk launcher (ADR 0049): the home target while a multi-package kiosk rule is
@@ -69,6 +71,9 @@ class KioskLauncherActivity : Activity() {
     }
 
     private fun leaveKiosk() {
+        // Release every lock-task task (not only this one) and HOME before handing off;
+        // otherwise HOME resolves back here and onResume loops through leaveKiosk.
+        AndroidPolicyApplier(this, CendoryxAdminReceiver.component(this), store).releaseKioskForPause()
         try { stopLockTask() } catch (_: Exception) { /* not pinned */ }
         handOffToSystemHome()
         finish()

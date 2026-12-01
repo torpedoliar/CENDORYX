@@ -82,6 +82,23 @@ class AndroidPolicyApplierTest {
         assertEquals(stock.packageName, app.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName)
     }
 
+    @Test fun syncDuringAdminExitPauseKeepsKioskReleasedThenReclaimsAfterPause() {
+        val rule = KioskRule(listOf(app.packageName, "com.android.settings"))
+        store.setKioskPausedUntil(System.currentTimeMillis() + 60_000)
+        val paused = applier.applyAll(listOf(rule))
+        assertEquals(RuleApplyState.APPLIED, paused.first { it.rule == "kiosk" }.state)
+        // An allowlisted app opened before the exit must not keep its lock-task task.
+        assertFalse(dpm.isLockTaskPermitted("com.android.settings"))
+        assertEquals(stock.packageName, app.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName)
+        assertNull(shadowOf(app).nextStartedActivity)
+
+        store.setKioskPausedUntil(0L)
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+        applier.applyAll(listOf(rule))
+        assertTrue(dpm.isLockTaskPermitted("com.android.settings"))
+        assertEquals(kiosk, app.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.let { ComponentName(it.packageName, it.name) })
+    }
+
     @Test fun webFilterStartsBeforeApplyReturnsButAnUnstartedTunnelIsNotApplied() {
         store.setWebFilterActive(true) // leftover from a previous process, not proof of a live tunnel
         val result = applier.applyAll(listOf(WebFilterRule("blocklist", listOf("blocked.example.com"))))

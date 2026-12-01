@@ -337,6 +337,9 @@ class AndroidPolicyApplier(
             return if (cleared.state == RuleApplyState.FAILED) cleared else rule.outcome(RuleApplyState.FAILED, plan.reason)
         }
         if (plan.mode == KioskMode.NONE) return clearKiosk(dpm)
+        // Admin PIN exit (ADR 0055): stay released for the whole pause, including the sync the
+        // exit event triggers; the first sync after the pause re-claims HOME and lock task.
+        if (plan.mode == KioskMode.LAUNCHER && System.currentTimeMillis() < store.kioskPausedUntil()) return clearKiosk(dpm)
 
         return guard(rule.name) {
             if (plan.mode != KioskMode.LAUNCHER) clearLauncherHome(dpm)
@@ -347,6 +350,16 @@ class AndroidPolicyApplier(
 
     private fun clearKiosk(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyKiosk) {
         clearKioskState(dpm)
+    }
+
+    /**
+     * Admin PIN exit: stopLockTask() only releases the caller's task, while an allowlisted app
+     * opened from the kiosk holds its own lock-task task. Emptying the packages releases every
+     * task, and HOME goes back to the stock launcher until the pause ends.
+     */
+    fun releaseKioskForPause() {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return
+        if (dpm.isDeviceOwnerApp(context.packageName)) clearKioskState(dpm)
     }
 
     /** Emptying the allowlist releases any hold: the system exits lock task by itself. */
@@ -377,7 +390,6 @@ class AndroidPolicyApplier(
             dpm.addPersistentPreferredActivity(admin, homeFilter, launcher)
         }
         check(awaitPolicyState { resolvedHome() == launcher }) { "kiosk HOME did not resolve" }
-        if (System.currentTimeMillis() < store.kioskPausedUntil()) return
 
         val am = context.getSystemService(ActivityManager::class.java)
         fun locked() = am?.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED

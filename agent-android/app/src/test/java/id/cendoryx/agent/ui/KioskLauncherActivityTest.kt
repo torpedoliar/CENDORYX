@@ -12,6 +12,8 @@ import id.cendoryx.agent.admin.CendoryxAdminReceiver
 import id.cendoryx.agent.core.PublishedAgentPolicy
 import id.cendoryx.agent.store.AgentStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -53,6 +55,27 @@ class KioskLauncherActivityTest {
             shadowOf(activity.mainLooper).idle()
         }
         assertEquals(activity.getString(R.string.kiosk_exit_title), ShadowAlertDialog.getLatestAlertDialog()?.let { shadowOf(it).title })
+    }
+
+    @Test fun adminExitReleasesEveryLockTaskAppAndHomeNotOnlyTheLauncherTask() {
+        val controller = Robolectric.buildActivity(KioskLauncherActivity::class.java)
+        val activity = controller.get()
+        val dpm = activity.getSystemService(DevicePolicyManager::class.java)
+        val admin = CendoryxAdminReceiver.component(activity)
+        val launcher = android.content.ComponentName(activity, KioskLauncherActivity::class.java)
+        shadowOf(dpm).setDeviceOwner(admin)
+        dpm.setLockTaskPackages(admin, arrayOf(activity.packageName, "com.android.settings"))
+        activity.packageManager.setComponentEnabledSetting(launcher,
+            android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_ENABLED, android.content.pm.PackageManager.DONT_KILL_APP)
+        val store = AgentStore(activity)
+        store.savePolicy(kioskPolicy(activity.packageName))
+        // State right after a correct PIN (KioskExitGesture.onResult) while Settings still holds a lock-task task.
+        store.setKioskPausedUntil(System.currentTimeMillis() + 60_000)
+        controller.setup()
+        assertFalse(dpm.isLockTaskPermitted("com.android.settings"))
+        assertEquals(android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            activity.packageManager.getComponentEnabledSetting(launcher))
+        assertTrue(activity.isFinishing)
     }
 
     private fun descendants(view: View): Sequence<View> = sequence {
