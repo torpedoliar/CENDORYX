@@ -132,6 +132,65 @@ class PolicyRulesTest {
         assertNull(kept.layout)
         assertEquals("kiosk.layout", badLayout.unsupported.single().rule)
     }
+
+    @Test fun parsesKioskItemsAndModelOverridesAndRejectsMalformedShapes() {
+        val parsed = PolicyRules.parse(
+            mapOf(
+                "kiosk" to mapOf<String, Any?>(
+                    "items" to listOf(
+                        mapOf("type" to "category", "category" to "camera"),
+                        mapOf("type" to "package", "package" to "com.sli.qc"),
+                    ),
+                    "model_overrides" to listOf(
+                        mapOf(
+                            "manufacturer" to "Zebra Technologies",
+                            "model" to "TC52",
+                            "category" to "camera",
+                            "package" to "com.zebra.camera",
+                        ),
+                    ),
+                ),
+            ),
+        )
+        assertTrue(parsed.complete)
+        val kiosk = parsed.rules.single() as KioskRule
+        assertTrue(kiosk.allowlist.isEmpty())
+        assertEquals(listOf(KioskItem.Category("camera"), KioskItem.Package("com.sli.qc")), kiosk.items)
+        assertEquals(
+            listOf(KioskModelOverride("Zebra Technologies", "TC52", "camera", "com.zebra.camera")),
+            kiosk.modelOverrides,
+        )
+
+        val badCases = listOf(
+            mapOf("kiosk" to emptyMap<String, Any?>()),
+            mapOf("kiosk" to mapOf("allowlist" to emptyList<String>(), "extra" to 1)),
+            mapOf("kiosk" to mapOf("items" to listOf(mapOf("type" to "category", "category" to "games")))),
+            mapOf("kiosk" to mapOf("items" to listOf(mapOf("type" to "package", "package" to "bad")))),
+            mapOf("kiosk" to mapOf("items" to listOf(mapOf("type" to "category", "category" to "camera"), mapOf("type" to "category", "category" to "camera")))),
+            mapOf(
+                "kiosk" to mapOf(
+                    "items" to listOf(mapOf("type" to "category", "category" to "camera")),
+                    "model_overrides" to listOf(
+                        mapOf("manufacturer" to "Zebra", "model" to "TC52", "category" to "camera", "package" to "com.a.one"),
+                        mapOf("manufacturer" to "zebra", "model" to "tc52", "category" to "camera", "package" to "com.a.two"),
+                    ),
+                ),
+            ),
+            mapOf(
+                "kiosk" to mapOf(
+                    "items" to listOf(mapOf("type" to "category", "category" to "camera")),
+                    "model_overrides" to listOf(
+                        mapOf("manufacturer" to "Zebra", "model" to "TC52", "category" to "camera", "package" to "android"),
+                    ),
+                ),
+            ),
+        )
+        for (bad in badCases) {
+            val res = PolicyRules.parse(bad)
+            assertTrue("expected empty rules for $bad", res.rules.isEmpty())
+            assertEquals("expected unsupported kiosk for $bad", "kiosk", res.unsupported.single().rule)
+        }
+    }
 }
 
 /** Level and wire rendering of the apply result (ADR 0041). */

@@ -483,10 +483,15 @@ func (p *PG) UploadEvents(ctx context.Context, tenantID, deviceID string, events
 
 // AppInfo is one installed package as the agent reports it.
 type AppInfo struct {
-	Package     string
-	VersionName string
-	VersionCode int64
-	System      bool
+	Package           string
+	VersionName       string
+	VersionCode       int64
+	System            bool
+	Label             string
+	Launchable        *bool
+	Categories        []string
+	DefaultCategories []string
+	ReportedAt        time.Time
 }
 
 // maxInventoryApps bounds one report (protocol: a phone has a few hundred packages at most).
@@ -506,6 +511,7 @@ func (p *PG) ReplaceApps(ctx context.Context, tenantID, deviceID string, apps []
 		return 0, ErrEventBatchTooLarge
 	}
 	tn, dn := ids.Normalize(tenantID), ids.Normalize(deviceID)
+	reportedAt := now.UTC()
 	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
 		var exists bool
 		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM device WHERE id = $1)", dn).Scan(&exists); err != nil {
@@ -525,10 +531,18 @@ func (p *PG) ReplaceApps(ctx context.Context, tenantID, deviceID string, apps []
 			seen[app.Package] = app
 		}
 		for _, app := range seen {
+			cats := app.Categories
+			if cats == nil {
+				cats = []string{}
+			}
+			defCats := app.DefaultCategories
+			if defCats == nil {
+				defCats = []string{}
+			}
 			if _, err := tx.Exec(ctx, `INSERT INTO device_app
-			            (id, tenant_id, device_id, package_name, version_name, version_code, is_system, reported_at)
-			            VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, NULLIF($4, ''), $5, $6, $7)`,
-				tn, dn, app.Package, app.VersionName, app.VersionCode, app.System, now.UTC()); err != nil {
+			            (id, tenant_id, device_id, package_name, version_name, version_code, is_system, reported_at, label, launchable, categories, default_categories)
+			            VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, NULLIF($4, ''), $5, $6, $7, $8, $9, $10, $11)`,
+				tn, dn, app.Package, app.VersionName, app.VersionCode, app.System, reportedAt, app.Label, app.Launchable, cats, defCats); err != nil {
 				return fmt.Errorf("store app: %w", err)
 			}
 		}
@@ -547,16 +561,24 @@ func (p *PG) ListApps(ctx context.Context, tenantID, deviceID string) ([]AppInfo
 	}
 	out := make([]AppInfo, 0, 64)
 	err := p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT package_name, COALESCE(version_name, ''), COALESCE(version_code, 0), is_system
-		    FROM device_app WHERE device_id = $1 ORDER BY package_name`, ids.Normalize(deviceID))
+		rows, err := tx.Query(ctx, `SELECT package_name, COALESCE(version_name, ''), COALESCE(version_code, 0), is_system,
+		       label, launchable, categories, default_categories, reported_at
+		  FROM device_app WHERE device_id = $1 ORDER BY package_name`, ids.Normalize(deviceID))
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var app AppInfo
-			if err := rows.Scan(&app.Package, &app.VersionName, &app.VersionCode, &app.System); err != nil {
+			if err := rows.Scan(&app.Package, &app.VersionName, &app.VersionCode, &app.System,
+				&app.Label, &app.Launchable, &app.Categories, &app.DefaultCategories, &app.ReportedAt); err != nil {
 				return err
+			}
+			if app.Categories == nil {
+				app.Categories = []string{}
+			}
+			if app.DefaultCategories == nil {
+				app.DefaultCategories = []string{}
 			}
 			out = append(out, app)
 		}

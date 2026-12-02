@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AnimatePresence, Reorder, motion, useDragControls } from 'motion/react'
-import { Check, Eye, EyeOff, GripVertical, Info, KeyRound, Lock, Plus, Rocket, Save, Smartphone, Tablet, Undo2, X } from 'lucide-react'
+import { AlertTriangle, Check, Eye, EyeOff, GripVertical, Info, KeyRound, Lock, Plus, RefreshCw, Rocket, Save, Smartphone, Tablet, Undo2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, Segmented, cx } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
@@ -12,29 +12,56 @@ import { useToast } from '../../app/toast'
 import { useSession } from '../../app/AuthSession'
 import { POLICY_WRITE_ROLES } from '../../lib/roles'
 import {
-  ApiError, fetchKioskProfiles, fetchPolicyDetail, publishPolicy, resolveApiBase, savePolicyDraft,
-  type ApiKioskLayout, type ApiKioskProfile, type ApiPolicyDetail,
+  ApiError, fetchDeviceApps, fetchDevices, fetchKioskProfiles, fetchPolicyDetail, preflightKioskPolicy, publishPolicy, resolveApiBase, savePolicyDraft,
+  type ApiDeviceApp, type ApiKioskLayout, type ApiKioskModelOverride, type ApiKioskPreflight, type ApiKioskProfile, type ApiPolicyDetail, type KioskCategory,
 } from '../../lib/api'
 import {
-  catalog, kioskProfiles, packageIdOf, resolveKioskApp,
-  type KioskConfig, type KioskProfile,
+  catalog, categoryById, KIOSK_CATEGORIES, kioskItemKey, kioskProfiles, packageIdOf, resolveKioskTile,
+  type KioskConfig, type KioskItem, type KioskProfile,
 } from './kioskModel'
 import { KioskPreview } from './KioskPreview'
 
 const LAUNCHER_PKG = 'id.cendoryx.agent'
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/
+const PROTECTED_OVERRIDE_PKGS = new Set(['id.cendoryx.agent', 'android', 'com.android.systemui'])
 
 const DEFAULT_STRIP: KioskConfig['strip'] = { operator: true, battery: true, wifi: true, clock: true, endShift: true }
+
+type DeviceModelGroup = {
+  key: string
+  manufacturer: string
+  model: string
+  sampleDeviceId: string
+  deviceCount: number
+  inGroup: boolean
+}
+
+function modelKey(manufacturer: string, model: string): string {
+  return `${manufacturer.trim().toLowerCase()}::${model.trim().toLowerCase()}`
+}
+
+function itemsFromApi(p: ApiKioskProfile): KioskItem[] {
+  if (Array.isArray(p.items)) {
+    const isSelfPin = p.items.length === 1 && p.items[0].type === 'package' && p.items[0].package === LAUNCHER_PKG
+    return isSelfPin
+      ? p.items
+      : p.items.filter((it) => !(it.type === 'package' && it.package === LAUNCHER_PKG))
+  }
+  const allow = Array.isArray(p.allowlist) ? p.allowlist : []
+  const filtered = allow.length === 1 && allow[0] === LAUNCHER_PKG ? allow : allow.filter((pkg) => pkg !== LAUNCHER_PKG)
+  return filtered.map((pkg) => ({ type: 'package', package: pkg }))
+}
 
 function configFromApi(p: ApiKioskProfile): KioskConfig {
   const lay = p.layout ?? {}
   const allow = Array.isArray(p.allowlist) ? p.allowlist : []
-  const filtered = allow.length === 1 && allow[0] === LAUNCHER_PKG ? allow : allow.filter((pkg) => pkg !== LAUNCHER_PKG)
+  const items = itemsFromApi(p)
   const inferredMode: 'multi' | 'single' =
-    lay.mode === 'single' || lay.mode === 'multi' ? lay.mode : filtered.length === 1 && !allow.includes(LAUNCHER_PKG) ? 'single' : 'multi'
+    lay.mode === 'single' || lay.mode === 'multi' ? lay.mode : items.length === 1 && !allow.includes(LAUNCHER_PKG) ? 'single' : 'multi'
   return {
     mode: inferredMode,
-    apps: filtered,
+    items,
+    modelOverrides: Array.isArray(p.model_overrides) ? p.model_overrides : [],
     columns: lay.columns === 2 || lay.columns === 3 || lay.columns === 4 ? lay.columns : 2,
     tile: lay.tile === 'l' || lay.tile === 'm' ? lay.tile : 'm',
     showLogo: lay.show_logo ?? true,
@@ -68,12 +95,46 @@ function layoutPayload(cfg: KioskConfig): ApiKioskLayout {
   }
 }
 
-function allowlistFromConfig(cfg: KioskConfig): string[] {
-  const unique = Array.from(new Set(cfg.apps.map(packageIdOf)))
-  if (unique.length === 0) return []
-  if (cfg.mode === 'single') return [unique[0]]
-  if (unique.length === 1 && unique[0] === LAUNCHER_PKG) return unique
-  return unique.includes(LAUNCHER_PKG) ? unique : [LAUNCHER_PKG, ...unique]
+function manualPackagesOf(items: KioskItem[]): string[] {
+  return Array.from(
+    new Set(
+      items
+        .filter((it): it is { type: 'package'; package: string } => it.type === 'package')
+        .map((it) => packageIdOf(it.package)),
+    ),
+  )
+}
+
+function syncAllowlist(mode: 'multi' | 'single', manualPkgs: string[]): string[] {
+  if (manualPkgs.length === 0) return []
+  if (mode === 'single') return [manualPkgs[0]]
+  if (manualPkgs.length === 1 && manualPkgs[0] === LAUNCHER_PKG) return manualPkgs
+  return manualPkgs.includes(LAUNCHER_PKG) ? manualPkgs : [LAUNCHER_PKG, ...manualPkgs]
+}
+
+function buildKioskPayload(cfg: KioskConfig): Record<string, unknown> {
+  const hasCategories = cfg.items.some((it) => it.type === 'category')
+  const normalizedItems: KioskItem[] = cfg.items.map((it) =>
+    it.type === 'category' ? it : { type: 'package', package: packageIdOf(it.package) },
+  )
+  const manualPkgs = manualPackagesOf(normalizedItems)
+  const nextKiosk: Record<string, unknown> = {
+    layout: layoutPayload(cfg),
+  }
+  if (hasCategories) {
+    // PR 1 guardrail: never emit allowlist: ['id.cendoryx.agent'] as a substitute for categories.
+    nextKiosk['items'] = normalizedItems
+    if (manualPkgs.length > 0) {
+      nextKiosk['allowlist'] = syncAllowlist(cfg.mode, manualPkgs)
+    }
+  } else {
+    nextKiosk['allowlist'] = syncAllowlist(cfg.mode, manualPkgs)
+    nextKiosk['items'] = normalizedItems
+  }
+  if (cfg.modelOverrides.length > 0) {
+    nextKiosk['model_overrides'] = cfg.modelOverrides
+  }
+  return nextKiosk
 }
 
 function currentRules(d: ApiPolicyDetail): Record<string, unknown> {
@@ -107,6 +168,11 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [reviewOpen, setReviewOpen] = useState(false)
+  const [preflight, setPreflight] = useState<ApiKioskPreflight | null>(null)
+  const [preflightLoading, setPreflightLoading] = useState(false)
+  const [preflightError, setPreflightError] = useState('')
+  const [groupModels, setGroupModels] = useState<DeviceModelGroup[]>([])
+  const [appsByDevice, setAppsByDevice] = useState<Record<string, ApiDeviceApp[]>>({})
   const [tablet, setTablet] = useState(false)
   const [lang, setLang] = useState<'en' | 'id'>((i18n.language as 'en' | 'id') ?? 'en')
 
@@ -149,9 +215,68 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
     return () => c.abort()
   }, [base, active?.policy_id, active?.revision])
 
+  useEffect(() => {
+    if (!active?.group_id) { setGroupModels([]); return }
+    const c = new AbortController()
+    void (async () => {
+      try {
+        const models = new Map<string, DeviceModelGroup>()
+        const seenTokens = new Set<string>()
+        let pageToken = ''
+        do {
+          if (seenTokens.has(pageToken)) break
+          seenTokens.add(pageToken)
+          const page = await fetchDevices(base, {
+            groupId: active.group_id,
+            pageSize: 100,
+            pageToken: pageToken || undefined,
+            signal: c.signal,
+            credentials: 'include',
+          })
+          for (const d of page.devices) {
+            if (d.platform !== 'android') continue
+            const mfr = d.manufacturer?.trim()
+            const mdl = d.model?.trim()
+            if (!mfr || !mdl) continue
+            const key = modelKey(mfr, mdl)
+            const prev = models.get(key)
+            if (!prev) {
+              models.set(key, { key, manufacturer: mfr, model: mdl, sampleDeviceId: d.id, deviceCount: 1, inGroup: true })
+            } else {
+              prev.deviceCount++
+              if (d.connection_state === 'online') prev.sampleDeviceId = d.id
+            }
+          }
+          pageToken = page.next_page_token
+        } while (pageToken)
+        if (!c.signal.aborted) {
+          setGroupModels(Array.from(models.values()).sort((a, b) => a.manufacturer.localeCompare(b.manufacturer) || a.model.localeCompare(b.model)))
+        }
+      } catch {
+        if (!c.signal.aborted) setGroupModels([])
+      }
+    })()
+    return () => c.abort()
+  }, [base, active?.group_id])
+
+  const loadSampleApps = useCallback(async (deviceId: string) => {
+    if (!deviceId || appsByDevice[deviceId]) return
+    try {
+      const resp = await fetchDeviceApps(base, deviceId, { credentials: 'include' })
+      setAppsByDevice((prev) => ({
+        ...prev,
+        [deviceId]: resp.apps.filter((a) => a.launchable !== false),
+      }))
+    } catch {
+      /* manual package entry remains available if device apps fail */
+    }
+  }, [appsByDevice, base])
+
   const selectGroup = (groupId: string) => {
     setSelectedGroupId(groupId)
     setReviewOpen(false)
+    setPreflight(null)
+    setPreflightError('')
     setNewPin('')
     setError('')
     const found = profiles.find((p) => p.group_id === groupId)
@@ -162,29 +287,49 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
     }
   }
 
-  const set = <K extends keyof KioskConfig>(k: K, v: KioskConfig[K]) =>
+  const set = <K extends keyof KioskConfig>(k: K, v: KioskConfig[K]) => {
+    setPreflight(null)
     setDraft((d) => (d ? { ...d, [k]: v } : d))
+  }
   const setStrip = (k: keyof KioskConfig['strip'], v: boolean) =>
     setDraft((d) => (d ? { ...d, strip: { ...d.strip, [k]: v } } : d))
 
   const dirty = Boolean(draft && baseline && (JSON.stringify(draft) !== JSON.stringify(baseline) || newPin !== ''))
 
-  const buildUpdatedRules = async (): Promise<{ revision: number; rules: Record<string, unknown> }> => {
+  const buildUpdatedRules = async (opts: { skipPinValidation?: boolean } = {}): Promise<{ revision: number; rules: Record<string, unknown> }> => {
     if (!active || !draft) throw new Error('missing profile')
-    if (newPin && !validExitPin(newPin)) throw new Error(t('pol.live.rule.exitPinInvalid'))
+    if (!opts.skipPinValidation && newPin && !validExitPin(newPin)) throw new Error(t('pol.live.rule.exitPinInvalid'))
     const latest = await fetchPolicyDetail(base, active.policy_id, { credentials: 'include' })
     const rules = currentRules(latest)
     const priorKiosk = (rules['kiosk'] as Record<string, unknown> | undefined) ?? {}
-    const nextKiosk: Record<string, unknown> = {
-      allowlist: allowlistFromConfig(draft),
-      layout: layoutPayload(draft),
-    }
-    if (newPin) {
+    const nextKiosk = buildKioskPayload(draft)
+    if (newPin && validExitPin(newPin)) {
       nextKiosk['exit_pin'] = await deriveExitPin(newPin)
     } else if (priorKiosk['exit_pin']) {
       nextKiosk['exit_pin'] = priorKiosk['exit_pin']
     }
     return { revision: latest.revision, rules: { ...rules, kiosk: nextKiosk } }
+  }
+
+  const runPreflight = async () => {
+    if (!active || !draft) return
+    setPreflightLoading(true)
+    setPreflightError('')
+    try {
+      const { rules } = await buildUpdatedRules({ skipPinValidation: true })
+      const report = await preflightKioskPolicy(base, active.policy_id, rules, 'include')
+      setPreflight(report)
+    } catch (e) {
+      setPreflight(null)
+      setPreflightError(e instanceof Error ? e.message : t('kiosk.preflightError'))
+    } finally {
+      setPreflightLoading(false)
+    }
+  }
+
+  const openReview = () => {
+    setReviewOpen(true)
+    void runPreflight()
   }
 
   const saveDraft = async () => {
@@ -218,11 +363,19 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
       }
       const published = await publishPolicy(base, active.policy_id, latest.revision, 'include')
       setReviewOpen(false)
+      setPreflight(null)
       setNewPin('')
       toast({ tone: 'ok', title: t('kiosk.publishedToast', { v: published.published_version ?? '?', n: fmtNum(active.device_count) }) })
       await loadProfiles(undefined, active.group_id)
     } catch (e) {
-      setError(e instanceof ApiError && e.status === 409 ? t('kiosk.conflictError') : e instanceof Error ? e.message : t('kiosk.liveError'))
+      if (e instanceof ApiError && e.status === 422 && e.preflight) {
+        setPreflight(e.preflight)
+        setError(e.message)
+      } else if (e instanceof ApiError && e.status === 409) {
+        setError(t('kiosk.conflictError'))
+      } else {
+        setError(e instanceof Error ? e.message : t('kiosk.liveError'))
+      }
     } finally {
       setBusy(false)
     }
@@ -248,6 +401,13 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
       </div>
     )
   }
+
+  const previewAllow = (() => {
+    const manual = manualPackagesOf(draft.items)
+    const cats = draft.items.filter((it): it is { type: 'category'; category: KioskCategory } => it.type === 'category').map((it) => `category:${it.category}`)
+    const pkgs = syncAllowlist(draft.mode, manual)
+    return [...cats, ...pkgs]
+  })()
 
   return (
     <div className="pb-8">
@@ -298,13 +458,13 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
           )}
           {canWrite && (
             <>
-              <Button disabled={!dirty || busy} onClick={() => { if (baseline) { setDraft(baseline); setNewPin('') } }}>
+              <Button disabled={!dirty || busy} onClick={() => { if (baseline) { setDraft(baseline); setNewPin(''); setPreflight(null) } }}>
                 <Undo2 className="size-4" />{t('kiosk.discard')}
               </Button>
               <Button disabled={!dirty || busy} onClick={() => void saveDraft()}>
                 <Save className="size-4" />{t('kiosk.saveDraft')}
               </Button>
-              <Button variant="primary" disabled={busy || (!dirty && !active.has_draft)} onClick={() => setReviewOpen(true)}>
+              <Button variant="primary" disabled={busy || (!dirty && !active.has_draft)} onClick={openReview}>
                 <Rocket className="size-4" />{t('kiosk.reviewOpen')}
               </Button>
             </>
@@ -319,14 +479,73 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-[15px] font-semibold">{t('kiosk.reviewTitle')}</h2>
             <Badge tone="info">{t('kiosk.devicesN', { n: fmtNum(active.device_count) })}</Badge>
+            <Button size="sm" className="ml-auto" disabled={preflightLoading || busy} onClick={() => void runPreflight()}>
+              <RefreshCw className={cx('size-3.5', preflightLoading && 'animate-spin')} />{t('kiosk.preflightRecheck')}
+            </Button>
           </div>
           <p className="mt-1 text-[13px] text-ink-2">{t('kiosk.reviewScope', { group: active.group_name, n: fmtNum(active.device_count) })}</p>
           <div className="mt-3 rounded-ctl border border-line bg-sunken p-3 font-mono text-[12px] text-ink-2 space-y-1">
-            <div>allowlist: {allowlistFromConfig(draft).join(', ') || '[] (kiosk off)'}</div>
+            <div>items: {previewAllow.join(', ') || '[] (kiosk off)'}</div>
             <div>layout: mode={draft.mode}, columns={draft.columns}, tile={draft.tile}, wallpaper={draft.wallpaper}, title=&quot;{draft.headerTitle || '—'}&quot;, logo={String(draft.showLogo)}</div>
           </div>
+
+          {preflightLoading && (
+            <p className="mt-3 text-[13px] text-ink-3">{t('kiosk.preflightChecking')}</p>
+          )}
+          {!preflightLoading && preflightError && (
+            <p role="alert" className="mt-3 rounded-ctl border border-danger/40 bg-danger-soft px-3 py-2 text-[13px] text-danger">{preflightError}</p>
+          )}
+          {!preflightLoading && preflight && (
+            <div className="mt-3 space-y-2.5">
+              {preflight.publish_blocked_reason === 'category_apply_pending_pr2' && (
+                <div role="note" className="flex items-start gap-2 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2.5 text-[13px] text-safety-ink">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                  <span>{t('kiosk.preflightCategoryBlocked')}</span>
+                </div>
+              )}
+              <div className="flex flex-wrap items-center gap-2 text-[13px]">
+                <Badge tone={preflight.ready ? 'ok' : 'warn'}>
+                  {t('kiosk.preflightSummary', { ready: preflight.satisfied_count, total: preflight.target_device_count })}
+                </Badge>
+                {preflight.ready && <span className="text-ok">{t('kiosk.preflightReady')}</span>}
+                {preflight.offline_cached_count > 0 && (
+                  <span className="text-[12px] text-ink-3">{t('kiosk.preflightOfflineCached', { n: preflight.offline_cached_count })}</span>
+                )}
+              </div>
+              {preflight.unmet_devices.length > 0 && (
+                <ul className="divide-y divide-line rounded-ctl border border-line bg-sunken">
+                  {preflight.unmet_devices.map((dev) => (
+                    <li key={dev.device_id} className="space-y-1 px-3 py-2.5 text-[12px]">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-ink">{dev.device_name}</span>
+                        {(dev.manufacturer || dev.model) && (
+                          <span className="text-ink-3">{[dev.manufacturer, dev.model].filter(Boolean).join(' ')}</span>
+                        )}
+                        <Badge tone={dev.connection_state === 'online' ? 'ok' : 'neutral'}>{dev.connection_state}</Badge>
+                        <span className="ml-auto font-mono text-[11px] text-ink-3">
+                          {dev.inventory_reported_at
+                            ? t('kiosk.preflightReportedAt', { time: new Date(dev.inventory_reported_at).toLocaleString() })
+                            : t('kiosk.preflightNoInventory')}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {dev.unmet_items.map((item, idx) => (
+                          <span key={idx} className="inline-flex items-center gap-1 rounded-[4px] border border-danger/30 bg-danger-soft px-2 py-0.5 font-mono text-[11px] text-danger">
+                            <span>{item.type === 'category' && item.category ? t(`kiosk.cat.${item.category}`) : item.package}</span>
+                            {item.package && item.type === 'category' && <span>({item.package})</span>}
+                            <span>· {t(`kiosk.preflightReason.${item.reason}`)}</span>
+                          </span>
+                        ))}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
           <div className="mt-4 flex flex-wrap gap-2">
-            <Button variant="primary" disabled={busy} onClick={() => void confirmPublish()}>
+            <Button variant="primary" disabled={busy || preflightLoading || !preflight || !preflight.ready} onClick={() => void confirmPublish()}>
               <Rocket className="size-4" />{t('kiosk.reviewConfirm')}
             </Button>
             <Button disabled={busy} onClick={() => setReviewOpen(false)}>{t('kiosk.cancelReview')}</Button>
@@ -345,6 +564,16 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
         setLang={setLang}
         tenantShort={active.group_name.slice(0, 3).toUpperCase() || tenant.short}
         allowCustomPkg
+        modelOverridesSlot={
+          <ModelOverridesSection
+            draft={draft}
+            setOverrides={(next) => set('modelOverrides', next)}
+            groupModels={groupModels}
+            appsByDevice={appsByDevice}
+            onLoadApps={loadSampleApps}
+            readOnly={!canWrite}
+          />
+        }
         exitSlot={
           <div className="space-y-2">
             <p className="font-mono text-[12px] text-ink-3">{pinConfigured ? t('kiosk.pinConfigured') : t('kiosk.pinNotSet')}</p>
@@ -449,7 +678,7 @@ function DemoKioskBuilder() {
 /* ── Shared workspace (apps + layout/branding/strip + preview) ─────────────── */
 
 function BuilderWorkspace({
-  draft, set, setStrip, readOnly, tablet, setTablet, lang, setLang, tenantShort, allowCustomPkg, exitSlot,
+  draft, set, setStrip, readOnly, tablet, setTablet, lang, setLang, tenantShort, allowCustomPkg, modelOverridesSlot, exitSlot,
 }: {
   draft: KioskConfig
   set: <K extends keyof KioskConfig>(k: K, v: KioskConfig[K]) => void
@@ -461,13 +690,15 @@ function BuilderWorkspace({
   setLang: (v: 'en' | 'id') => void
   tenantShort: string
   allowCustomPkg: boolean
+  modelOverridesSlot?: ReactNode
   exitSlot: ReactNode
 }) {
   const { t } = useTranslation()
   return (
     <motion.div layout layoutRoot className="grid gap-4 px-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
       <div className="space-y-4">
-        <AppsEditor draft={draft} setApps={(apps) => set('apps', apps)} readOnly={readOnly} allowCustomPkg={allowCustomPkg} />
+        <AppsEditor draft={draft} setItems={(items) => set('items', items)} readOnly={readOnly} allowCustomPkg={allowCustomPkg} />
+        {modelOverridesSlot}
       </div>
       <div className="space-y-4">
         <Section title={t('kiosk.layout')}>
@@ -545,40 +776,59 @@ function BuilderWorkspace({
   )
 }
 
-function AppsEditor({ draft, setApps, readOnly, allowCustomPkg }: {
-  draft: KioskConfig; setApps: (a: string[]) => void; readOnly: boolean; allowCustomPkg: boolean
+function AppsEditor({ draft, setItems, readOnly, allowCustomPkg }: {
+  draft: KioskConfig; setItems: (a: KioskItem[]) => void; readOnly: boolean; allowCustomPkg: boolean
 }) {
   const { t, i18n } = useTranslation()
   const [pkgInput, setPkgInput] = useState('')
   const [pkgError, setPkgError] = useState('')
-  const nm = (idOrPkg: string) => {
-    const a = resolveKioskApp(idOrPkg)
-    return i18n.language === 'id' ? a.nameId : a.name
-  }
-  const activePkgs = new Set(draft.apps.map(packageIdOf))
-  const available = catalog.filter((a) => !draft.apps.includes(a.id) && !activePkgs.has(a.pkg))
+  const activeCats = new Set(
+    draft.items.filter((it): it is { type: 'category'; category: KioskCategory } => it.type === 'category').map((it) => it.category),
+  )
+  const activePkgs = new Set(manualPackagesOf(draft.items))
+  const availableCategories = KIOSK_CATEGORIES.filter((c) => !activeCats.has(c.id))
+  const availableCatalog = catalog.filter((a) => !draft.items.some((it) => it.type === 'package' && (it.package === a.id || it.package === a.pkg)) && !activePkgs.has(a.pkg))
+
+  const overrideCounts = useMemo(() => {
+    const counts: Partial<Record<KioskCategory, number>> = {}
+    for (const ov of draft.modelOverrides) {
+      counts[ov.category] = (counts[ov.category] ?? 0) + 1
+    }
+    return counts
+  }, [draft.modelOverrides])
 
   const addCustomPkg = () => {
     if (readOnly) return
     const p = pkgInput.trim()
     if (!PKG_RE.test(p)) { setPkgError(t('kiosk.addPkgInvalid')); return }
-    if (!activePkgs.has(p)) setApps([...draft.apps, p])
+    if (!activePkgs.has(p)) setItems([...draft.items, { type: 'package', package: p }])
     setPkgInput('')
     setPkgError('')
   }
 
   return (
     <>
-      <Section title={t('kiosk.apps')} aside={<span className="font-mono text-[12px] text-ink-3">{draft.apps.length}</span>}>
+      <Section title={t('kiosk.apps')} aside={<span className="font-mono text-[12px] text-ink-3">{draft.items.length}</span>}>
         <p className="-mt-1 text-[12px] text-ink-3">{t('kiosk.appsHint')}</p>
-        {draft.apps.length === 0 ? (
+        {draft.items.length === 0 ? (
           <div className="rounded-ctl border-2 border-dashed border-line-strong px-4 py-6 text-center text-[13px] text-ink-3">{t('kiosk.empty')}</div>
         ) : (
-          <Reorder.Group axis="y" values={draft.apps} onReorder={(v) => { if (!readOnly) setApps(v) }} className="space-y-1.5">
-            {draft.apps.map((id, i) => (
-              <AppRow key={id} id={id} index={i} single={draft.mode === 'single'} name={nm(id)} readOnly={readOnly}
-                onRemove={() => { if (!readOnly) setApps(draft.apps.filter((x) => x !== id)) }} />
-            ))}
+          <Reorder.Group axis="y" values={draft.items} onReorder={(v) => { if (!readOnly) setItems(v) }} className="space-y-1.5">
+            {draft.items.map((item, i) => {
+              const key = kioskItemKey(item)
+              const overrides = item.type === 'category' ? (overrideCounts[item.category] ?? 0) : 0
+              return (
+                <AppRow
+                  key={key}
+                  item={item}
+                  index={i}
+                  single={draft.mode === 'single'}
+                  readOnly={readOnly}
+                  overrideCount={overrides}
+                  onRemove={() => { if (!readOnly) setItems(draft.items.filter((x) => kioskItemKey(x) !== key)) }}
+                />
+              )
+            })}
           </Reorder.Group>
         )}
         {allowCustomPkg && !readOnly && (
@@ -592,43 +842,246 @@ function AppsEditor({ draft, setApps, readOnly, allowCustomPkg }: {
           </div>
         )}
       </Section>
-      <Section title={t('kiosk.available')} aside={<span className="font-mono text-[12px] text-ink-3">{available.length}</span>}>
-        <div className="grid grid-cols-2 gap-1.5">
-          <AnimatePresence initial={false}>
-            {available.map((a) => (
-              <motion.button layout key={a.id} disabled={readOnly} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: dur.quick, ease: snap }}
-                onClick={() => setApps([...draft.apps, allowCustomPkg ? a.pkg : a.id])}
-                className="group flex items-center gap-2.5 rounded-ctl border border-line bg-surface px-2.5 py-2 text-left hover:border-line-strong disabled:opacity-50">
-                <span className="flex size-7 items-center justify-center rounded-[6px] text-white" style={{ background: a.tone }}><a.icon className="size-3.5" /></span>
-                <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{i18n.language === 'id' ? a.nameId : a.name}</span>
-                <Plus className="size-4 text-ink-3 group-hover:text-ink" />
-              </motion.button>
-            ))}
-          </AnimatePresence>
+
+      <Section title={t('kiosk.available')} aside={<span className="font-mono text-[12px] text-ink-3">{availableCategories.length + availableCatalog.length}</span>}>
+        <div className="space-y-3">
+          <div>
+            <MechLabel>{t('kiosk.categoriesTitle')}</MechLabel>
+            <p className="mt-0.5 mb-2 text-[12px] text-ink-3">{t('kiosk.categoriesHint')}</p>
+            <div className="grid grid-cols-2 gap-1.5">
+              <AnimatePresence initial={false}>
+                {availableCategories.map((c) => (
+                  <motion.button layout key={`cat:${c.id}`} disabled={readOnly} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: dur.quick, ease: snap }}
+                    onClick={() => setItems([...draft.items, { type: 'category', category: c.id }])}
+                    className="group flex items-center gap-2.5 rounded-ctl border border-line bg-surface px-2.5 py-2 text-left hover:border-line-strong disabled:opacity-50">
+                    <span className="flex size-7 items-center justify-center rounded-[6px] text-white" style={{ background: c.tone }}><c.icon className="size-3.5" /></span>
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{i18n.language === 'id' ? c.nameId : c.name}</span>
+                    <Plus className="size-4 text-ink-3 group-hover:text-ink" />
+                  </motion.button>
+                ))}
+              </AnimatePresence>
+            </div>
+          </div>
+
+          <div className="border-t border-line pt-3">
+            <MechLabel>{t('kiosk.catalogTitle')}</MechLabel>
+            <div className="mt-2 grid grid-cols-2 gap-1.5">
+              <AnimatePresence initial={false}>
+                {availableCatalog.map((a) => (
+                  <motion.button layout key={a.id} disabled={readOnly} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: dur.quick, ease: snap }}
+                    onClick={() => setItems([...draft.items, { type: 'package', package: allowCustomPkg ? a.pkg : a.id }])}
+                    className="group flex items-center gap-2.5 rounded-ctl border border-line bg-surface px-2.5 py-2 text-left hover:border-line-strong disabled:opacity-50">
+                    <span className="flex size-7 items-center justify-center rounded-[6px] text-white" style={{ background: a.tone }}><a.icon className="size-3.5" /></span>
+                    <span className="min-w-0 flex-1 truncate text-[13px] font-medium">{i18n.language === 'id' ? a.nameId : a.name}</span>
+                    <Plus className="size-4 text-ink-3 group-hover:text-ink" />
+                  </motion.button>
+                ))}
+              </AnimatePresence>
+            </div>
+          </div>
         </div>
       </Section>
     </>
   )
 }
 
-function AppRow({ id, index, name, single, readOnly, onRemove }: {
-  id: string; index: number; name: string; single: boolean; readOnly: boolean; onRemove: () => void
+function ModelOverridesSection({
+  draft, setOverrides, groupModels, appsByDevice, onLoadApps, readOnly,
+}: {
+  draft: KioskConfig
+  setOverrides: (next: ApiKioskModelOverride[]) => void
+  groupModels: DeviceModelGroup[]
+  appsByDevice: Record<string, ApiDeviceApp[]>
+  onLoadApps: (deviceId: string) => Promise<void>
+  readOnly: boolean
 }) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const [customDraft, setCustomDraft] = useState<Record<string, string>>({})
+  const [customError, setCustomError] = useState<Record<string, string>>({})
+
+  const activeCategories = draft.items
+    .filter((it): it is { type: 'category'; category: KioskCategory } => it.type === 'category')
+    .map((it) => it.category)
+
+  const allModels = useMemo(() => {
+    const map = new Map<string, DeviceModelGroup>()
+    for (const gm of groupModels) map.set(gm.key, gm)
+    for (const ov of draft.modelOverrides) {
+      const k = modelKey(ov.manufacturer, ov.model)
+      if (!map.has(k)) {
+        map.set(k, { key: k, manufacturer: ov.manufacturer, model: ov.model, sampleDeviceId: '', deviceCount: 0, inGroup: false })
+      }
+    }
+    return Array.from(map.values())
+  }, [groupModels, draft.modelOverrides])
+
+  useEffect(() => {
+    if (activeCategories.length === 0) return
+    for (const m of groupModels) {
+      if (m.sampleDeviceId && !appsByDevice[m.sampleDeviceId]) {
+        void onLoadApps(m.sampleDeviceId)
+      }
+    }
+  }, [activeCategories.length, appsByDevice, groupModels, onLoadApps])
+
+  if (activeCategories.length === 0 && draft.modelOverrides.length === 0) {
+    return null
+  }
+
+  const upsertOverride = (mfr: string, model: string, category: KioskCategory, pkg: string) => {
+    const targetKey = modelKey(mfr, model)
+    const filtered = draft.modelOverrides.filter(
+      (ov) => !(modelKey(ov.manufacturer, ov.model) === targetKey && ov.category === category),
+    )
+    if (!pkg) {
+      setOverrides(filtered)
+      return
+    }
+    setOverrides([...filtered, { manufacturer: mfr, model, category, package: pkg }])
+  }
+
+  return (
+    <Section title={t('kiosk.overridesTitle')} aside={<span className="font-mono text-[12px] text-ink-3">{draft.modelOverrides.length}</span>}>
+      <p className="-mt-1 text-[12px] text-ink-3">{t('kiosk.overridesHint')}</p>
+      {allModels.length === 0 ? (
+        <p className="text-[12px] text-ink-3">{t('kiosk.overridesNoModels')}</p>
+      ) : (
+        <div className="space-y-3">
+          {allModels.map((m) => {
+            const catsForModel = Array.from(new Set([
+              ...activeCategories,
+              ...draft.modelOverrides.filter((ov) => modelKey(ov.manufacturer, ov.model) === m.key).map((ov) => ov.category),
+            ]))
+            const suggestions = m.sampleDeviceId ? (appsByDevice[m.sampleDeviceId] ?? []) : []
+            return (
+              <div key={m.key} className="rounded-ctl border border-line bg-sunken p-3 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[13px] font-semibold text-ink">{m.manufacturer} {m.model}</span>
+                  {m.inGroup ? (
+                    <Badge>{t('kiosk.devicesN', { n: fmtNum(m.deviceCount) })}</Badge>
+                  ) : (
+                    <Badge tone="warn">{t('kiosk.overrideUnknownModel')}</Badge>
+                  )}
+                </div>
+                {catsForModel.map((cat) => {
+                  const existing = draft.modelOverrides.find(
+                    (ov) => modelKey(ov.manufacturer, ov.model) === m.key && ov.category === cat,
+                  )
+                  const cellKey = `${m.key}::${cat}`
+                  const isCustomMode = customDraft[cellKey] !== undefined
+                  const currentPkg = existing?.package ?? ''
+                  const sortedApps = [...suggestions].sort((a, b) => {
+                    const aHit = a.categories?.includes(cat) ? 0 : 1
+                    const bHit = b.categories?.includes(cat) ? 0 : 1
+                    return aHit - bHit || (a.label || a.package).localeCompare(b.label || b.package)
+                  })
+                  const currentInSuggestions = currentPkg !== '' && sortedApps.some((a) => a.package === currentPkg)
+                  const selectVal = isCustomMode ? '__custom__' : currentPkg
+
+                  return (
+                    <div key={cat} className="flex flex-wrap items-center gap-2 text-[12px]">
+                      <span className="w-24 shrink-0 font-medium text-ink-2">
+                        {i18n.language === 'id' ? categoryById[cat].nameId : categoryById[cat].name}
+                      </span>
+                      <select
+                        aria-label={`${m.manufacturer} ${m.model} ${cat}`}
+                        disabled={readOnly}
+                        value={selectVal}
+                        onChange={(e) => {
+                          const v = e.target.value
+                          setCustomError((p) => ({ ...p, [cellKey]: '' }))
+                          if (v === '__custom__') {
+                            setCustomDraft((p) => ({ ...p, [cellKey]: currentPkg }))
+                            return
+                          }
+                          setCustomDraft((p) => {
+                            const next = { ...p }
+                            delete next[cellKey]
+                            return next
+                          })
+                          upsertOverride(m.manufacturer, m.model, cat, v)
+                        }}
+                        className="h-8 min-w-[200px] flex-1 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px]"
+                      >
+                        <option value="">{t('kiosk.overrideUseDefault')}</option>
+                        {currentPkg && !currentInSuggestions && (
+                          <option value={currentPkg}>{currentPkg}</option>
+                        )}
+                        {sortedApps.map((app) => (
+                          <option key={app.package} value={app.package}>
+                            {app.label ? `${app.label} (${app.package})` : app.package}
+                          </option>
+                        ))}
+                        <option value="__custom__">{t('kiosk.overrideCustomOption')}</option>
+                      </select>
+                      {isCustomMode && !readOnly && (
+                        <div className="flex w-full items-center gap-1.5 pl-26">
+                          <input
+                            aria-label={`${m.manufacturer} ${m.model} ${cat} package`}
+                            value={customDraft[cellKey] ?? ''}
+                            onChange={(e) => {
+                              setCustomDraft((p) => ({ ...p, [cellKey]: e.target.value }))
+                              setCustomError((p) => ({ ...p, [cellKey]: '' }))
+                            }}
+                            placeholder={t('kiosk.addPkgPlaceholder')}
+                            className="h-8 flex-1 rounded-ctl border border-line-strong bg-surface px-2 font-mono text-[12px]"
+                          />
+                          <Button
+                            size="sm"
+                            onClick={() => {
+                              const pkg = (customDraft[cellKey] ?? '').trim()
+                              if (!PKG_RE.test(pkg) || PROTECTED_OVERRIDE_PKGS.has(pkg)) {
+                                setCustomError((p) => ({ ...p, [cellKey]: t('kiosk.overridePkgInvalid') }))
+                                return
+                              }
+                              upsertOverride(m.manufacturer, m.model, cat, pkg)
+                              setCustomDraft((p) => {
+                                const next = { ...p }
+                                delete next[cellKey]
+                                return next
+                              })
+                            }}
+                          >
+                            {t('kiosk.add')}
+                          </Button>
+                        </div>
+                      )}
+                      {customError[cellKey] && <p className="w-full pl-26 text-[11px] text-danger">{customError[cellKey]}</p>}
+                    </div>
+                  )
+                })}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </Section>
+  )
+}
+
+function AppRow({ item, index, single, readOnly, overrideCount, onRemove }: {
+  item: KioskItem; index: number; single: boolean; readOnly: boolean; overrideCount: number; onRemove: () => void
+}) {
+  const { t, i18n } = useTranslation()
   const controls = useDragControls()
-  const a = resolveKioskApp(id)
+  const tile = resolveKioskTile(item)
+  const name = i18n.language === 'id' ? tile.nameId : tile.name
   const dim = single && index > 0
   return (
-    <Reorder.Item value={id} dragListener={false} dragControls={controls} transition={{ duration: dur.base, ease: snap }}
+    <Reorder.Item value={item} dragListener={false} dragControls={controls} transition={{ duration: dur.base, ease: snap }}
       whileDrag={{ scale: 1.015, boxShadow: '0 10px 24px rgba(0,0,0,.14)' }}
       className={cx('relative flex items-center gap-2.5 rounded-ctl border border-line bg-surface py-1.5 pr-2 pl-1 select-none', dim && 'opacity-45')}>
       <button aria-label="Drag to reorder" disabled={readOnly} onPointerDown={(e) => { if (!readOnly) controls.start(e) }}
         className="flex h-8 w-6 cursor-grab touch-none items-center justify-center text-ink-3 hover:text-ink active:cursor-grabbing disabled:opacity-40"><GripVertical className="size-4" /></button>
       <span className="w-4 text-right font-mono text-[11px] text-ink-3">{index + 1}</span>
-      <span className="flex size-8 items-center justify-center rounded-[7px] text-white" style={{ background: a.tone }}><a.icon className="size-4" /></span>
+      <span className="flex size-8 items-center justify-center rounded-[7px] text-white" style={{ background: tile.tone }}><tile.icon className="size-4" /></span>
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[14px] font-medium">{name}</span>
-        <span className="block truncate font-mono text-[11px] text-ink-3">{a.pkg}</span>
+        <span className="flex items-center gap-1.5">
+          <span className="truncate text-[14px] font-medium">{name}</span>
+          {tile.isCategory && <Badge tone="info">{t('kiosk.categoryBadge')}</Badge>}
+          {overrideCount > 0 && <Badge tone="warn">{t('kiosk.overrideCount', { n: overrideCount })}</Badge>}
+        </span>
+        <span className="block truncate font-mono text-[11px] text-ink-3">{tile.subtitle}</span>
       </span>
       {single && index === 0 && <Badge tone="info"><Lock className="size-3" />{t('kiosk.single')}</Badge>}
       {!readOnly && <button aria-label={t('kiosk.remove')} onClick={onRemove} className="flex size-8 items-center justify-center rounded-ctl text-ink-3 hover:bg-sunken hover:text-danger"><X className="size-4" /></button>}
@@ -677,10 +1130,10 @@ function PinRow() {
 }
 function Summary({ cfg, lang }: { cfg: KioskConfig; lang: 'en' | 'id' }) {
   const { t } = useTranslation()
-  const firstApp = cfg.apps[0] ? resolveKioskApp(cfg.apps[0]) : null
-  const first = firstApp ? (lang === 'id' ? firstApp.nameId : firstApp.name) : '—'
+  const firstTile = cfg.items[0] ? resolveKioskTile(cfg.items[0]) : null
+  const first = firstTile ? (lang === 'id' ? firstTile.nameId : firstTile.name) : '—'
   const items = useMemo(() => [
-    cfg.mode === 'single' ? t('kiosk.summarySingle', { app: first }) : t('kiosk.summaryApps', { n: cfg.apps.length }),
+    cfg.mode === 'single' ? t('kiosk.summarySingle', { app: first }) : t('kiosk.summaryApps', { n: cfg.items.length }),
     t('kiosk.summaryLocked'),
   ], [cfg, first, t])
   return (

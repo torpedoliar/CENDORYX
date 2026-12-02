@@ -118,6 +118,7 @@ SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
             THEN 'offline' ELSE 'online' END AS connection_state,
        d.last_seen_at, d.serial_number, d.battery_percent, d.agent_version, d.policy_version_seen,
        d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,
+       d.manufacturer, d.model,
        EXISTS (SELECT 1 FROM shift_session s WHERE s.device_id = d.id AND s.ended_at IS NULL) AS holder_present,
        d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm, d.control_available
   FROM device d
@@ -150,7 +151,8 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 			var d Device
 			if err := rows.Scan(&d.ID, &d.TenantID, &d.SiteID, &d.GroupID, &d.Name, &d.Platform,
 				&d.ConnectionState, &d.LastSeenAt, &d.SerialNumber, &d.BatteryPercent, &d.AgentVersion, &d.PolicyVersionSeen,
-				&d.AppliedPolicyVersion, &d.PolicyApplyState, &d.PolicyApplyDetail, &d.HolderPresent,
+				&d.AppliedPolicyVersion, &d.PolicyApplyState, &d.PolicyApplyDetail,
+				&d.Manufacturer, &d.Model, &d.HolderPresent,
 				&d.IMEI, &d.MEID, &d.WifiMAC, &d.WifiSSID, &d.IPAddress, &d.Carrier, &d.SignalDBM, &d.ControlAvailable); err != nil {
 				return err
 			}

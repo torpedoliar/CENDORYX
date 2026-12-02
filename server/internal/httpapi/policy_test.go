@@ -21,14 +21,16 @@ const (
 )
 
 type fakePolicies struct {
-	detail      store.PolicyDetail
-	err         error
-	gotTenant   string
-	gotID       string
-	gotRevision int64
-	gotRules    string
-	gotActor    store.AuditActor
-	calls       int
+	detail         store.PolicyDetail
+	preflight      store.KioskPreflightReport
+	err            error
+	gotTenant      string
+	gotID          string
+	gotRevision    int64
+	gotRules       string
+	gotPreflightIn string
+	gotActor       store.AuditActor
+	calls          int
 }
 
 func (f *fakePolicies) ListPolicies(_ context.Context, tenantID string, _ int, _ string) (store.PolicyPage, error) {
@@ -51,6 +53,12 @@ func (f *fakePolicies) PublishPolicy(_ context.Context, tenantID, id string, rev
 	f.calls++
 	f.gotTenant, f.gotID, f.gotRevision, f.gotActor = tenantID, id, rev, actor
 	return f.detail, f.err
+}
+
+func (f *fakePolicies) PreflightKiosk(_ context.Context, tenantID, id string, rules []byte, _ time.Time) (store.KioskPreflightReport, error) {
+	f.calls++
+	f.gotTenant, f.gotID, f.gotPreflightIn = tenantID, id, string(rules)
+	return f.preflight, f.err
 }
 
 type fakeEnrollment struct {
@@ -273,6 +281,23 @@ func TestPolicyDraftValidationAndConflict(t *testing.T) {
 	if rr := do(h, c, "POST", "/v1/policies/"+testPolicyID+"/publish", `{"revision":3}`); rr.Code != http.StatusConflict {
 		t.Fatalf("publish without draft = %d, want 409", rr.Code)
 	}
+	pol.err = &store.KioskPreflightError{
+		Report: store.KioskPreflightReport{
+			Ready:                false,
+			PublishBlockedReason: store.PublishBlockedCategoryPendingPR2,
+			TargetDeviceCount:    1,
+			SatisfiedCount:       1,
+			UnmetDevices:         []store.KioskPreflightUnmetDevice{},
+		},
+	}
+	if rr := do(h, c, "POST", "/v1/policies/"+testPolicyID+"/publish", `{"revision":3}`); rr.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("preflight failed publish = %d, want 422", rr.Code)
+	} else {
+		var body kioskPreflightErrorResponse
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || body.Status != "kiosk_preflight_failed" || body.Preflight.PublishBlockedReason != store.PublishBlockedCategoryPendingPR2 {
+			t.Fatalf("422 body = %s (%v)", rr.Body.String(), err)
+		}
+	}
 	if rr := do(h, c, "POST", "/v1/policies/"+testPolicyID+"/publish", `{}`); rr.Code != http.StatusBadRequest {
 		t.Fatalf("publish without revision = %d, want 400", rr.Code)
 	}
@@ -406,5 +431,46 @@ func TestEnrollmentValidationAndRoleGates(t *testing.T) {
 		if en.calls != 0 {
 			t.Errorf("%s reached the store", role)
 		}
+	}
+}
+
+func TestKioskPreflightEndpoint(t *testing.T) {
+	pol := &fakePolicies{
+		detail: samplePolicy(),
+		preflight: store.KioskPreflightReport{
+			Ready:                false,
+			PublishBlockedReason: store.PublishBlockedCategoryPendingPR2,
+			TargetDeviceCount:    2,
+			SatisfiedCount:       1,
+			OfflineCachedCount:   1,
+			UnmetDevices: []store.KioskPreflightUnmetDevice{{
+				DeviceID:        "00000000-0000-0000-0000-0000000000d1",
+				DeviceName:      "TC52-001",
+				ConnectionState: "online",
+				Reason:          "unmet_requirements",
+				UnmetItems:      []store.KioskPreflightUnmetItem{{Type: "category", Category: "camera", Reason: "missing_category"}},
+			}},
+		},
+	}
+	h, _, c := policyServer(t, pol, &fakeEnrollment{}, "admin")
+	path := "/v1/policies/" + testPolicyID + "/kiosk-preflight"
+
+	if rr := do(h, c, "POST", path, `{"rules":{"kiosk":{"items":[{"type":"category","category":"camera"}]}}}`); rr.Code != http.StatusOK {
+		t.Fatalf("preflight = %d %s", rr.Code, rr.Body.String())
+	} else if !strings.Contains(rr.Body.String(), `"publish_blocked_reason":"category_apply_pending_pr2"`) {
+		t.Fatalf("missing guardrail field: %s", rr.Body.String())
+	}
+	if !strings.Contains(pol.gotPreflightIn, `"camera"`) {
+		t.Fatalf("rules not forwarded: %q", pol.gotPreflightIn)
+	}
+
+	if rr := do(h, c, "POST", path, `{}`); rr.Code != http.StatusOK || pol.gotPreflightIn != "" {
+		t.Fatalf("empty rules preflight = %d got=%q", rr.Code, pol.gotPreflightIn)
+	}
+	if rr := do(h, c, "POST", path, `{"rules":{"kiosk":{}}}`); rr.Code != http.StatusBadRequest {
+		t.Fatalf("invalid rules = %d, want 400", rr.Code)
+	}
+	if rr := do(h, c, "POST", "/v1/policies/not-a-uuid/kiosk-preflight", `{}`); rr.Code != http.StatusNotFound {
+		t.Fatalf("bad id = %d, want 404", rr.Code)
 	}
 }

@@ -80,12 +80,14 @@ func TestListDevicesPassesConfiguredTenantAndFilters(t *testing.T) {
 	const groupID = "00000000-0000-0000-0000-000000000031"
 	seen := time.Date(2026, 10, 31, 12, 0, 0, 0, time.UTC)
 	serial := "TC5200123"
+	mfr := "Zebra Technologies"
+	model := "TC52"
 	f := &fakeReader{page: store.PageResult{
 		Devices: []store.Device{{
 			ID: "00000000-0000-0000-0000-0000000000aa", TenantID: "tenant-1",
 			SiteID: siteID, GroupID: groupID, Name: "TC5200123", Platform: "android",
 			ConnectionState: "online", ComplianceState: "unspecified", AttentionReasons: []string{},
-			LastSeenAt: &seen, SerialNumber: &serial,
+			LastSeenAt: &seen, SerialNumber: &serial, Manufacturer: &mfr, Model: &model,
 		}},
 		NextToken: "o:25",
 	}}
@@ -118,6 +120,9 @@ func TestListDevicesPassesConfiguredTenantAndFilters(t *testing.T) {
 	}
 	if len(body.Devices) != 1 || body.Devices[0].Name != "TC5200123" || body.NextPageToken != "o:25" {
 		t.Errorf("body = %+v", body)
+	}
+	if body.Devices[0].Manufacturer == nil || *body.Devices[0].Manufacturer != mfr || body.Devices[0].Model == nil || *body.Devices[0].Model != model {
+		t.Errorf("manufacturer/model = %v / %v", body.Devices[0].Manufacturer, body.Devices[0].Model)
 	}
 	if body.Devices[0].LastSeenAt == nil || *body.Devices[0].LastSeenAt != "2026-10-31T12:00:00Z" {
 		t.Errorf("last_seen_at = %v", body.Devices[0].LastSeenAt)

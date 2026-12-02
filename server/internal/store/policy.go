@@ -70,6 +70,7 @@ type PolicyStore interface {
 	GetPolicy(ctx context.Context, tenantID, policyID string) (PolicyDetail, error)
 	SaveDraft(ctx context.Context, tenantID, policyID string, revision int64, rules []byte, now time.Time, actor AuditActor) (PolicyDetail, error)
 	PublishPolicy(ctx context.Context, tenantID, policyID string, revision int64, now time.Time, actor AuditActor) (PolicyDetail, error)
+	PreflightKiosk(ctx context.Context, tenantID, policyID string, rules []byte, now time.Time) (KioskPreflightReport, error)
 }
 
 // maxPolicyVersionsReturned bounds the history in one detail response.
@@ -286,6 +287,13 @@ func (p *PG) PublishPolicy(ctx context.Context, tenantID, policyID string, revis
 		}
 		if err := validateManagedConfigPolicy(ctx, tx, pid, rules); err != nil {
 			return err
+		}
+		report, err := checkKioskReadinessTx(ctx, tx, pid, rules, now)
+		if err != nil {
+			return err
+		}
+		if !report.Ready {
+			return &KioskPreflightError{Report: report}
 		}
 		var versionID string
 		var versionNumber int

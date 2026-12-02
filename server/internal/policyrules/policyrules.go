@@ -41,12 +41,60 @@ import (
 // Bounds keep a rule set small enough that the agent can echo every apply result back in
 // one heartbeat, and free of accidental resource use.
 const (
-	MaxKioskPackages   = 50
-	MaxPackageLength   = 200
-	MinPasswordLength  = 1
-	MaxPasswordLength  = 64
-	MaxPasswordQuality = "complex"
+	MaxKioskPackages       = 50
+	MaxKioskModelOverrides = 100
+	MaxManufacturerLength  = 64
+	MaxPackageLength       = 200
+	MinPasswordLength      = 1
+	MaxPasswordLength      = 64
+	MaxPasswordQuality     = "complex"
 )
+
+// KioskCategories is the closed set of universal kiosk categories supported by PR 1.
+var KioskCategories = []string{
+	"camera",
+	"gallery",
+	"notes",
+	"calculator",
+	"clock",
+	"browser",
+	"files",
+}
+
+var kioskCategorySet = map[string]bool{
+	"camera":     true,
+	"gallery":    true,
+	"notes":      true,
+	"calculator": true,
+	"clock":      true,
+	"browser":    true,
+	"files":      true,
+}
+
+// IsValidKioskCategory reports whether c is one of the 7 universal kiosk categories.
+func IsValidKioskCategory(c string) bool { return kioskCategorySet[c] }
+
+// KioskItem is one entry in kiosk.items: either a universal category or a manual package ID.
+type KioskItem struct {
+	Type     string `json:"type"`
+	Package  string `json:"package,omitempty"`
+	Category string `json:"category,omitempty"`
+}
+
+// KioskModelOverride pins a universal category to a specific package on one (manufacturer, model).
+type KioskModelOverride struct {
+	Manufacturer string `json:"manufacturer"`
+	Model        string `json:"model"`
+	Category     string `json:"category"`
+	Package      string `json:"package"`
+}
+
+// KioskConfig holds the validated kiosk fields extracted from a policy's rules object.
+type KioskConfig struct {
+	Allowlist      []string             `json:"allowlist,omitempty"`
+	Items          []KioskItem          `json:"items,omitempty"`
+	ModelOverrides []KioskModelOverride `json:"model_overrides,omitempty"`
+}
 
 // passwordQualities maps the schema's quality names to their meaning. The names are the
 // dashboard's vocabulary; the Android layer translates them to DevicePolicyManager
@@ -127,7 +175,7 @@ func Validate(rules []byte) error {
 			return err
 		}
 	}
-	var kiosk struct{ Allowlist []string }
+	var kiosk KioskConfig
 	var apps struct{ Blocked []string }
 	if raw, ok := obj["kiosk"]; ok {
 		_ = json.Unmarshal(raw, &kiosk)
@@ -140,8 +188,22 @@ func Validate(rules []byte) error {
 	for _, pkg := range kiosk.Allowlist {
 		allowed[pkg] = true
 	}
+	kioskReferenced := make(map[string]bool, len(kiosk.Allowlist)+len(kiosk.Items)+len(kiosk.ModelOverrides))
+	for _, pkg := range kiosk.Allowlist {
+		kioskReferenced[pkg] = true
+	}
+	for _, item := range kiosk.Items {
+		if item.Type == "package" && item.Package != "" {
+			kioskReferenced[item.Package] = true
+		}
+	}
+	for _, ov := range kiosk.ModelOverrides {
+		if ov.Package != "" {
+			kioskReferenced[ov.Package] = true
+		}
+	}
 	for _, pkg := range apps.Blocked {
-		if allowed[pkg] {
+		if kioskReferenced[pkg] {
 			return fmt.Errorf("package %q cannot be both kiosk-allowed and blocked", pkg)
 		}
 	}
@@ -153,7 +215,7 @@ func Validate(rules []byte) error {
 
 func object(raw json.RawMessage) (map[string]json.RawMessage, error) {
 	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &obj); err != nil {
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
 		return nil, fmt.Errorf("must be a JSON object")
 	}
 	return obj, nil
@@ -353,7 +415,7 @@ func validateKiosk(raw json.RawMessage) error {
 	if err != nil {
 		return fmt.Errorf("kiosk %w", err)
 	}
-	if err := checkKeys(obj, "allowlist", "exit_pin", "layout"); err != nil {
+	if err := checkKeys(obj, "allowlist", "items", "model_overrides", "exit_pin", "layout"); err != nil {
 		return fmt.Errorf("kiosk %w", err)
 	}
 	if rawPin, ok := obj["exit_pin"]; ok {
@@ -366,26 +428,175 @@ func validateKiosk(raw json.RawMessage) error {
 			return err
 		}
 	}
-	rawList, ok := obj["allowlist"]
-	if !ok {
-		return fmt.Errorf("kiosk allowlist is required (an empty array clears the kiosk)")
+	rawList, hasAllowlist := obj["allowlist"]
+	rawItems, hasItems := obj["items"]
+	if !hasAllowlist && !hasItems {
+		return fmt.Errorf("kiosk allowlist or items is required")
 	}
-	var pkgs []string
-	if err := json.Unmarshal(rawList, &pkgs); err != nil {
-		return fmt.Errorf("kiosk allowlist must be an array of package names")
-	}
-	if len(pkgs) > MaxKioskPackages {
-		return fmt.Errorf("kiosk allowlist must hold at most %d packages", MaxKioskPackages)
-	}
-	seen := make(map[string]bool, len(pkgs))
-	for _, p := range pkgs {
-		if !validPackageName(p) {
-			return fmt.Errorf("kiosk allowlist entry %q is not a valid package name", p)
+	if hasAllowlist {
+		var pkgs []string
+		if err := json.Unmarshal(rawList, &pkgs); err != nil || pkgs == nil {
+			return fmt.Errorf("kiosk allowlist must be an array of package names")
 		}
-		if seen[p] {
-			return fmt.Errorf("kiosk allowlist repeats %q", p)
+		if len(pkgs) > MaxKioskPackages {
+			return fmt.Errorf("kiosk allowlist must hold at most %d packages", MaxKioskPackages)
 		}
-		seen[p] = true
+		seen := make(map[string]bool, len(pkgs))
+		for _, p := range pkgs {
+			if !validPackageName(p) {
+				return fmt.Errorf("kiosk allowlist entry %q is not a valid package name", p)
+			}
+			if seen[p] {
+				return fmt.Errorf("kiosk allowlist repeats %q", p)
+			}
+			seen[p] = true
+		}
+	}
+	if hasItems {
+		if err := validateKioskItems(rawItems); err != nil {
+			return err
+		}
+	}
+	if rawOverrides, ok := obj["model_overrides"]; ok {
+		if err := validateKioskModelOverrides(rawOverrides); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateKioskItems(raw json.RawMessage) error {
+	var rawItems []json.RawMessage
+	if err := json.Unmarshal(raw, &rawItems); err != nil || rawItems == nil {
+		return fmt.Errorf("kiosk items must be an array")
+	}
+	if len(rawItems) > MaxKioskPackages {
+		return fmt.Errorf("kiosk items must hold at most %d entries", MaxKioskPackages)
+	}
+	seenPkgs := make(map[string]bool, len(rawItems))
+	seenCats := make(map[string]bool, len(KioskCategories))
+	for _, rawItem := range rawItems {
+		itemObj, err := object(rawItem)
+		if err != nil {
+			return fmt.Errorf("kiosk items entry %w", err)
+		}
+		rawType, ok := itemObj["type"]
+		if !ok {
+			return fmt.Errorf("kiosk items entry type is required")
+		}
+		var itemType string
+		if err := json.Unmarshal(rawType, &itemType); err != nil {
+			return fmt.Errorf("kiosk items entry type must be package or category")
+		}
+		switch itemType {
+		case "package":
+			if err := checkKeys(itemObj, "type", "package"); err != nil {
+				return fmt.Errorf("kiosk items entry %w", err)
+			}
+			rawPkg, ok := itemObj["package"]
+			if !ok {
+				return fmt.Errorf("kiosk items package is required")
+			}
+			var pkg string
+			if err := json.Unmarshal(rawPkg, &pkg); err != nil || !validPackageName(pkg) {
+				return fmt.Errorf("kiosk items package %q is not a valid package name", pkg)
+			}
+			if seenPkgs[pkg] {
+				return fmt.Errorf("kiosk items repeats package %q", pkg)
+			}
+			seenPkgs[pkg] = true
+		case "category":
+			if err := checkKeys(itemObj, "type", "category"); err != nil {
+				return fmt.Errorf("kiosk items entry %w", err)
+			}
+			rawCat, ok := itemObj["category"]
+			if !ok {
+				return fmt.Errorf("kiosk items category is required")
+			}
+			var cat string
+			if err := json.Unmarshal(rawCat, &cat); err != nil || !IsValidKioskCategory(cat) {
+				return fmt.Errorf("kiosk items category %q is unsupported", cat)
+			}
+			if seenCats[cat] {
+				return fmt.Errorf("kiosk items repeats category %q", cat)
+			}
+			seenCats[cat] = true
+		default:
+			return fmt.Errorf("kiosk items entry type must be package or category")
+		}
+	}
+	return nil
+}
+
+func validateKioskModelOverrides(raw json.RawMessage) error {
+	var rawOverrides []json.RawMessage
+	if err := json.Unmarshal(raw, &rawOverrides); err != nil || rawOverrides == nil {
+		return fmt.Errorf("kiosk model_overrides must be an array")
+	}
+	if len(rawOverrides) > MaxKioskModelOverrides {
+		return fmt.Errorf("kiosk model_overrides must hold at most %d entries", MaxKioskModelOverrides)
+	}
+	type overrideKey struct{ manufacturer, model, category string }
+	seen := make(map[overrideKey]bool, len(rawOverrides))
+	for _, rawOv := range rawOverrides {
+		ovObj, err := object(rawOv)
+		if err != nil {
+			return fmt.Errorf("kiosk model_overrides entry %w", err)
+		}
+		if err := checkKeys(ovObj, "manufacturer", "model", "category", "package"); err != nil {
+			return fmt.Errorf("kiosk model_overrides entry %w", err)
+		}
+		readTrimmed := func(field string) (string, error) {
+			v, ok := ovObj[field]
+			if !ok {
+				return "", fmt.Errorf("kiosk model_overrides %s is required", field)
+			}
+			var s string
+			if err := json.Unmarshal(v, &s); err != nil {
+				return "", fmt.Errorf("kiosk model_overrides %s must be a string", field)
+			}
+			trimmed := strings.TrimSpace(s)
+			if trimmed == "" || utf8.RuneCountInString(trimmed) > MaxManufacturerLength {
+				return "", fmt.Errorf("kiosk model_overrides %s must be 1..%d characters", field, MaxManufacturerLength)
+			}
+			return trimmed, nil
+		}
+		mfr, err := readTrimmed("manufacturer")
+		if err != nil {
+			return err
+		}
+		model, err := readTrimmed("model")
+		if err != nil {
+			return err
+		}
+		rawCat, ok := ovObj["category"]
+		if !ok {
+			return fmt.Errorf("kiosk model_overrides category is required")
+		}
+		var cat string
+		if err := json.Unmarshal(rawCat, &cat); err != nil || !IsValidKioskCategory(cat) {
+			return fmt.Errorf("kiosk model_overrides category %q is unsupported", cat)
+		}
+		rawPkg, ok := ovObj["package"]
+		if !ok {
+			return fmt.Errorf("kiosk model_overrides package is required")
+		}
+		var pkg string
+		if err := json.Unmarshal(rawPkg, &pkg); err != nil || !validPackageName(pkg) {
+			return fmt.Errorf("kiosk model_overrides package %q is not a valid package name", pkg)
+		}
+		if protectedPackages[pkg] {
+			return fmt.Errorf("kiosk model_overrides package %q cannot be used as an override", pkg)
+		}
+		key := overrideKey{
+			manufacturer: strings.ToLower(mfr),
+			model:        strings.ToLower(model),
+			category:     cat,
+		}
+		if seen[key] {
+			return fmt.Errorf("kiosk model_overrides repeats (%s, %s, %s)", mfr, model, cat)
+		}
+		seen[key] = true
 	}
 	return nil
 }

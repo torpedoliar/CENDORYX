@@ -58,6 +58,16 @@ type publishRequest struct {
 	Revision *int64 `json:"revision"`
 }
 
+type kioskPreflightRequest struct {
+	Rules json.RawMessage `json:"rules"`
+}
+
+type kioskPreflightErrorResponse struct {
+	Status    string                     `json:"status"`
+	Reason    string                     `json:"reason"`
+	Preflight store.KioskPreflightReport `json:"preflight"`
+}
+
 func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
 func toPolicyDTO(p store.Policy) policyDTO {
@@ -94,6 +104,9 @@ func registerPolicyRoutes(mux *http.ServeMux, opts Options) {
 	}))
 	mux.Handle("PUT /v1/policies/{id}/draft", requireWriteOrigin(requireCap(opts, auth.CapPoliciesWrite, "role cannot edit policies", func(w http.ResponseWriter, r *http.Request, s store.Session) {
 		handleSaveDraft(w, r, opts, s)
+	}), opts))
+	mux.Handle("POST /v1/policies/{id}/kiosk-preflight", requireWriteOrigin(requireCap(opts, auth.CapPoliciesWrite, "role cannot edit policies", func(w http.ResponseWriter, r *http.Request, s store.Session) {
+		handleKioskPreflight(w, r, opts, s)
 	}), opts))
 	mux.Handle("POST /v1/policies/{id}/publish", requireWriteOrigin(requireCap(opts, auth.CapPoliciesPublish, "role cannot publish policies", func(w http.ResponseWriter, r *http.Request, s store.Session) {
 		handlePublishPolicy(w, r, opts, s)
@@ -196,6 +209,40 @@ func handlePublishPolicy(w http.ResponseWriter, r *http.Request, opts Options, s
 	writeJSON(w, http.StatusOK, toPolicyDetailDTO(d))
 }
 
+func handleKioskPreflight(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
+	id := r.PathValue("id")
+	if !ids.IsUUID(id) {
+		writePolicyNotFound(w)
+		return
+	}
+	var req kioskPreflightRequest
+	if !decodeBody(w, r, maxPolicyBody, &req, "body must be JSON with optional rules") {
+		return
+	}
+	var rules []byte
+	trimmed := bytes.TrimSpace(req.Rules)
+	if len(trimmed) > 0 && string(trimmed) != "null" {
+		compacted, ok := compactObject(req.Rules)
+		if !ok {
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "rules must be a JSON object"})
+			return
+		}
+		if err := policyrules.Validate(compacted); err != nil {
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "rules rejected: " + err.Error()})
+			return
+		}
+		rules = compacted
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	report, err := opts.Policies.PreflightKiosk(ctx, s.TenantID, id, rules, opts.Now())
+	if err != nil {
+		writePolicyError(w, "kiosk preflight", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, report)
+}
+
 func sessionActor(s store.Session) store.AuditActor {
 	return store.AuditActor{Kind: "admin", Identifier: s.Email, ID: s.AdminID}
 }
@@ -232,6 +279,7 @@ func writePolicyNotFound(w http.ResponseWriter) {
 
 func writePolicyError(w http.ResponseWriter, op string, err error) {
 	var rulesErr *store.PolicyRulesError
+	var preflightErr *store.KioskPreflightError
 	switch {
 	case errors.Is(err, store.ErrPolicyNotFound):
 		writePolicyNotFound(w)
@@ -239,6 +287,12 @@ func writePolicyError(w http.ResponseWriter, op string, err error) {
 		// The draft cannot become an immutable version while its rules are invalid, so a
 		// publish attempt names the rule to fix instead of a generic conflict.
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "rules rejected: " + rulesErr.Reason})
+	case errors.As(err, &preflightErr):
+		writeJSON(w, http.StatusUnprocessableEntity, kioskPreflightErrorResponse{
+			Status:    "kiosk_preflight_failed",
+			Reason:    preflightErr.Reason(),
+			Preflight: preflightErr.Report,
+		})
 	case errors.Is(err, store.ErrPolicyRevisionConflict):
 		writeJSON(w, http.StatusConflict, statusResponse{Status: "conflict", Reason: "policy changed since it was read; reload and retry"})
 	case errors.Is(err, store.ErrPolicyNoDraft):

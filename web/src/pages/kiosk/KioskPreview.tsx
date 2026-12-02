@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { LogoMark, cx } from '../../components/ui'
 import { dur, snap } from '../../lib/motion'
 import { fmtTime } from '../../lib/format'
-import { resolveKioskApp, type KioskConfig } from './kioskModel'
+import { resolveKioskTile, type KioskConfig, type KioskTile } from './kioskModel'
 
 export const WALL: Record<KioskConfig['wallpaper'], { bg: string; ink: string; tile: string; tileInk: string; line: string }> = {
   paper: { bg: '#F6F5F2', ink: '#1A1C1E', tile: '#FFFFFF', tileInk: '#1A1C1E', line: '#E3E1DB' },
@@ -79,11 +79,11 @@ export function KioskPreview({ cfg, tablet, lang, tenantShort, operator, onEndSh
   }, [])
   const rowsFit = bodyH ? Math.max(1, Math.floor((bodyH - 28 + 10) / (tileH + 10))) : 3
   const per = cols * rowsFit
-  const apps = cfg.apps.map(resolveKioskApp)
+  const apps = cfg.items.map(resolveKioskTile)
   const pages = Math.max(1, Math.ceil(apps.length / per))
   const p = Math.min(page, pages - 1)
   const shown = apps.slice(p * per, p * per + per)
-  useEffect(() => setPage(0), [cfg.columns, cfg.apps.length, tablet, per])
+  useEffect(() => setPage(0), [cfg.columns, cfg.items.length, tablet, per])
   const single = cfg.mode === 'single' && apps[0]
   const open = (name: string) => { setOpening(name); setTimeout(() => setOpening(null), 900) }
 
@@ -104,7 +104,7 @@ export function KioskPreview({ cfg, tablet, lang, tenantShort, operator, onEndSh
 
       <div ref={bodyRef} className="relative min-h-0 flex-1">
         {single ? (
-          <SingleApp id={single.id} lang={lang} />
+          <SingleApp tile={single} lang={lang} />
         ) : apps.length === 0 ? (
           <div className="flex h-full items-center justify-center px-6 text-center text-[12px] opacity-60">{tl('kiosk.empty')}</div>
         ) : (
@@ -112,7 +112,7 @@ export function KioskPreview({ cfg, tablet, lang, tenantShort, operator, onEndSh
             <motion.div key={p + ':' + cols} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -12 }} transition={{ duration: dur.quick, ease: snap }}
               className="grid content-start gap-2.5 p-3.5" style={{ gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))` }}>
               {shown.map((a) => (
-                <motion.button layout key={a.id} onClick={() => open(lang === 'id' ? a.nameId : a.name)} transition={{ duration: dur.base, ease: snap }}
+                <motion.button layout key={a.key} onClick={() => open(lang === 'id' ? a.nameId : a.name)} transition={{ duration: dur.base, ease: snap }}
                   className="flex flex-col items-center justify-center gap-2 rounded-[10px] text-center active:scale-[0.97]"
                   style={{ background: w.tile, color: w.tileInk, border: '1px solid ' + w.line, height: tileH, padding: 8 }}>
                   <span className="flex items-center justify-center rounded-[9px] text-white" style={{ background: a.tone, width: size === 'l' ? 46 : 38, height: size === 'l' ? 46 : 38 }}>
@@ -151,8 +151,7 @@ export function KioskPreview({ cfg, tablet, lang, tenantShort, operator, onEndSh
   )
 }
 
-function SingleApp({ id, lang }: { id: string; lang: 'en' | 'id' }) {
-  const a = resolveKioskApp(id)
+function SingleApp({ tile: a, lang }: { tile: KioskTile; lang: 'en' | 'id' }) {
   const rows = useMemo(() => ['PO-24-10-3381', 'PO-24-10-3379', 'PO-24-10-3374', 'PO-24-10-3370'], [])
   return (
     <div className="flex h-full flex-col">

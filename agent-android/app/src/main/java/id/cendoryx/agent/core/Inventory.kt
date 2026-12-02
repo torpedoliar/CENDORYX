@@ -1,11 +1,28 @@
 package id.cendoryx.agent.core
 
+/** Universal kiosk application categories supported by PR 1. */
+object KioskCategory {
+    const val CAMERA = "camera"
+    const val GALLERY = "gallery"
+    const val NOTES = "notes"
+    const val CALCULATOR = "calculator"
+    const val CLOCK = "clock"
+    const val BROWSER = "browser"
+    const val FILES = "files"
+
+    val ALL = listOf(CAMERA, GALLERY, NOTES, CALCULATOR, CLOCK, BROWSER, FILES)
+}
+
 /** One installed package as the inventory reports it (roadmap Fase 1). */
 data class InstalledApp(
     val packageName: String,
     val versionName: String,
     val versionCode: Long,
     val system: Boolean,
+    val label: String = "",
+    val launchable: Boolean = false,
+    val categories: List<String> = emptyList(),
+    val defaultCategories: List<String> = emptyList(),
 )
 
 /**
@@ -22,12 +39,17 @@ object InventoryReport {
         return nowEpochMs - reportedAtEpochMs >= MIN_INTERVAL_MS
     }
 
-    /** Order-independent fingerprint of a snapshot: package + version, sorted by package. */
+    /** Order-independent fingerprint of a snapshot including category & launchability metadata. */
     fun hashOf(apps: List<InstalledApp>): String {
-        val sb = StringBuilder()
+        val sb = StringBuilder("v2|")
         for (app in apps.sortedBy { it.packageName }) {
             sb.append(app.packageName).append('=').append(app.versionCode)
-                .append('@').append(app.versionName).append(';')
+                .append('@').append(app.versionName)
+                .append('|').append(app.label)
+                .append('|').append(app.launchable)
+                .append('|').append(app.categories.sorted().joinToString(","))
+                .append('|').append(app.defaultCategories.sorted().joinToString(","))
+                .append(';')
         }
         return sha256(sb.toString())
     }

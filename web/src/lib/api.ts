@@ -118,12 +118,14 @@ export class ApiError extends Error {
   readonly retryAfterSeconds?: number
   /** The machine-readable `status` string the server sent (e.g. "totp_required"). */
   readonly code?: string
-  constructor(status: number, message: string, retryAfterSeconds?: number, code?: string) {
+  readonly preflight?: ApiKioskPreflight
+  constructor(status: number, message: string, retryAfterSeconds?: number, code?: string, preflight?: ApiKioskPreflight) {
     super(message)
     this.name = "ApiError"
     this.status = status
     this.retryAfterSeconds = retryAfterSeconds
     this.code = code
+    this.preflight = preflight
   }
 }
 
@@ -148,15 +150,17 @@ async function readApiErrorBody(res: Response): Promise<ApiError> {
   let reason = "HTTP " + res.status
   let retryAfterSeconds: number | undefined
   let code: string | undefined
+  let preflight: ApiKioskPreflight | undefined
   try {
     const body = await res.json()
     if (body && typeof body.reason === "string") reason = body.reason
     if (body && typeof body.status === "string") code = body.status
     if (body && typeof body.retry_after_seconds === "number") retryAfterSeconds = body.retry_after_seconds
+    if (body && body.preflight && typeof body.preflight === "object") preflight = body.preflight as ApiKioskPreflight
   } catch {
     // keep the status-only reason
   }
-  return new ApiError(res.status, reason, retryAfterSeconds, code)
+  return new ApiError(res.status, reason, retryAfterSeconds, code, preflight)
 }
 
 export type ApiCustodySession = {
@@ -824,14 +828,59 @@ export async function fetchCertificates(base: string, opts: ApiRequestOptions = 
   return (await res.json()) as ApiCertificates
 }
 
+export type KioskCategory = "camera" | "gallery" | "notes" | "calculator" | "clock" | "browser" | "files"
+
+export type ApiKioskItem =
+  | { type: "category"; category: KioskCategory }
+  | { type: "package"; package: string }
+
+export type ApiKioskModelOverride = {
+  manufacturer: string
+  model: string
+  category: KioskCategory
+  package: string
+}
+
+export type ApiKioskPreflightUnmetItem = {
+  type: "category" | "package"
+  category?: KioskCategory
+  package?: string
+  reason: "no_inventory" | "stale_inventory" | "missing_category" | "missing_package" | "not_launchable"
+}
+
+export type ApiKioskPreflightUnmetDevice = {
+  device_id: string
+  device_name: string
+  serial_number?: string
+  manufacturer?: string
+  model?: string
+  connection_state: string
+  inventory_reported_at?: string
+  reason: string
+  unmet_items: ApiKioskPreflightUnmetItem[]
+}
+
+export type ApiKioskPreflight = {
+  ready: boolean
+  publish_blocked_reason?: string
+  target_device_count: number
+  satisfied_count: number
+  offline_cached_count: number
+  unmet_devices: ApiKioskPreflightUnmetDevice[]
+}
+
 export type ApiDeviceApp = {
   package: string
   version_name?: string
   version_code?: number
   system: boolean
+  label?: string
+  launchable?: boolean
+  categories?: KioskCategory[]
+  default_categories?: KioskCategory[]
 }
 
-export type ApiDeviceApps = { apps: ApiDeviceApp[]; count: number }
+export type ApiDeviceApps = { apps: ApiDeviceApp[]; count: number; reported_at?: string }
 
 export async function fetchDeviceApps(base: string, id: string, opts: ApiRequestOptions = {}): Promise<ApiDeviceApps> {
   const res = await fetch(base + "/v1/devices/" + encodeURIComponent(id) + "/apps", {
@@ -1178,6 +1227,22 @@ export async function publishPolicy(
   return (await res.json()) as ApiPolicyDetail
 }
 
+export async function preflightKioskPolicy(
+  base: string,
+  id: string,
+  rules?: Record<string, unknown>,
+  credentials?: RequestCredentials,
+): Promise<ApiKioskPreflight> {
+  const res = await fetchWithDeadlineInit(base + "/v1/policies/" + encodeURIComponent(id) + "/kiosk-preflight", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials: credentials ?? "omit",
+    body: JSON.stringify(rules ? { rules } : {}),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiKioskPreflight
+}
+
 /* ── App catalog (Fase 2) ──────────────────────────────────────────────────────────── */
 
 export type ApiAppRelease = {
@@ -1234,6 +1299,8 @@ export type ApiKioskProfile = {
   published_version?: number | null
   has_draft: boolean
   allowlist: string[]
+  items?: ApiKioskItem[]
+  model_overrides?: ApiKioskModelOverride[]
   layout?: ApiKioskLayout
   updated_at: string
 }

@@ -173,8 +173,9 @@ function AppsEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules)
 function KioskEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules) => void }) {
   const { t } = useTranslation()
   const obj = (rules['kiosk'] ?? null) as Record<string, unknown> | null
-  const list = obj != null && typeof obj === 'object' && Array.isArray(obj['allowlist']) ? (obj['allowlist'] as unknown[]) : null
-  if (list == null) {
+  const hasAllowlist = obj != null && typeof obj === 'object' && Array.isArray(obj['allowlist'])
+  const itemsList = obj != null && typeof obj === 'object' && Array.isArray(obj['items']) ? (obj['items'] as unknown[]) : null
+  if (!hasAllowlist && itemsList == null) {
     return (
       <Segmented label={t('pol.live.rule.r_kiosk')} value="absent" onChange={(v) => { if (v !== 'absent') onChange({ ...rules, kiosk: { allowlist: [] } }) }}
         options={[
@@ -183,6 +184,7 @@ function KioskEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules
         ]} />
     )
   }
+  const list = hasAllowlist ? (obj!['allowlist'] as unknown[]) : []
   const text = list.filter((x): x is string => typeof x === 'string').join('\n')
   const exitPin = obj != null && typeof obj === 'object' ? obj['exit_pin'] : undefined
   const put = (next: Record<string, unknown>) => onChange({ ...rules, kiosk: next })
@@ -191,17 +193,24 @@ function KioskEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules
       <textarea aria-label={t('pol.live.rule.kioskPackages')} value={text} rows={3} spellCheck={false}
         onChange={(e) => {
           const pkgs = e.target.value.split('\n').map((s) => s.trim()).filter((s) => s !== '')
-          put(exitPin ? { allowlist: pkgs, exit_pin: exitPin } : { allowlist: pkgs })
+          put({ ...obj, allowlist: pkgs })
         }}
         className="w-64 rounded-ctl border border-line-strong bg-surface px-3 py-2 font-mono text-[12px] outline-none focus:border-ink" />
+      {itemsList != null && itemsList.length > 0 && (
+        <span className="text-[11px] text-ink-3">{t('pol.live.rule.kioskItemsPreserved', { n: itemsList.length })}</span>
+      )}
       <span className="flex items-center gap-2 text-[11px] text-ink-3">
         {t('pol.live.rule.kioskEmpty')}
         <button onClick={() => onChange(without(rules, 'kiosk'))} className="text-[12px] text-ink-3 underline hover:text-ink">{t('pol.live.rule.remove')}</button>
       </span>
       <ExitPinControl
         set={exitPin != null}
-        onSet={(v) => put({ allowlist: list, exit_pin: v })}
-        onClear={() => put({ allowlist: list })}
+        onSet={(v) => put({ ...obj, exit_pin: v })}
+        onClear={() => {
+          const next = { ...obj }
+          delete next['exit_pin']
+          put(next)
+        }}
       />
     </span>
   )

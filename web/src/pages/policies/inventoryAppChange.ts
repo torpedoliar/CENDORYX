@@ -24,16 +24,44 @@ export function publishedRules(detail: ApiPolicyDetail): Rules {
 
 export function packagesIn(rules: Rules, key: 'kiosk' | 'apps'): string[] {
   const obj = rules[key] as Rules | undefined
-  const value = obj?.[key === 'kiosk' ? 'allowlist' : 'blocked']
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+  if (key === 'apps') {
+    const value = obj?.blocked
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+  }
+  const allow = Array.isArray(obj?.allowlist) ? obj.allowlist.filter((item): item is string => typeof item === 'string') : []
+  const items = Array.isArray(obj?.items)
+    ? obj.items
+        .filter((it): it is { type: string; package: string } => typeof it === 'object' && it != null && (it as { type?: unknown }).type === 'package' && typeof (it as { package?: unknown }).package === 'string')
+        .map((it) => it.package)
+    : []
+  return Array.from(new Set([...allow, ...items]))
 }
 
 export function applyInventoryAppAction(rules: Rules, packageId: string, action: InventoryAppAction): Rules {
   const key = action.endsWith('kiosk') ? 'kiosk' : 'apps'
   const add = action === 'add-kiosk' || action === 'block'
-  const list = packagesIn(rules, key)
-  if (list.includes(packageId) === add) return rules
-  return { ...rules, [key]: { ...rules[key] as Rules, [key === 'kiosk' ? 'allowlist' : 'blocked']: add ? [...list, packageId] : list.filter((pkg) => pkg !== packageId) } }
+  if (key === 'apps') {
+    const list = packagesIn(rules, 'apps')
+    if (list.includes(packageId) === add) return rules
+    return { ...rules, apps: { ...(rules.apps as Rules), blocked: add ? [...list, packageId] : list.filter((pkg) => pkg !== packageId) } }
+  }
+  const kiosk = (rules.kiosk as Rules | undefined) ?? {}
+  const allowRaw = Array.isArray(kiosk.allowlist) ? kiosk.allowlist.filter((item): item is string => typeof item === 'string') : null
+  const itemsRaw = Array.isArray(kiosk.items) ? kiosk.items : null
+  const current = packagesIn(rules, 'kiosk')
+  if (current.includes(packageId) === add) return rules
+
+  const nextKiosk: Rules = { ...kiosk }
+  if (allowRaw != null || itemsRaw == null) {
+    const base = allowRaw ?? []
+    nextKiosk.allowlist = add ? (base.includes(packageId) ? base : [...base, packageId]) : base.filter((pkg) => pkg !== packageId)
+  }
+  if (itemsRaw != null) {
+    nextKiosk.items = add
+      ? [...itemsRaw, { type: 'package', package: packageId }]
+      : itemsRaw.filter((it) => !(typeof it === 'object' && it != null && (it as { type?: unknown }).type === 'package' && (it as { package?: unknown }).package === packageId))
+  }
+  return { ...rules, kiosk: nextKiosk }
 }
 
 /** Actions that cannot be offered for an app without creating a rule conflict (Task 1). */

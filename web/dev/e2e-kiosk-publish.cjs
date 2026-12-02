@@ -55,33 +55,42 @@ const check = (label, actual, expectedValue) => {
     await page.getByLabel('Authenticator code').fill(code);
     await page.getByRole('button', { name: 'Verify code' }).click();
 
-    // The live panel only renders for an authenticated API session holding policies.write.
-    await page.getByText('Publish to a live policy', { exact: true }).first().waitFor({ timeout: 20000 });
-    check('live publish panel visible', await page.getByText('Publish to a live policy', { exact: true }).count() >= 1, true);
+    // The live Kiosk Builder renders for an authenticated API session holding policies.write.
+    await page.getByLabel('Target group').waitFor({ timeout: 20000 });
+    check('live kiosk builder visible', await page.getByLabel('Target group').count() >= 1, true);
 
-    // Pick the disposable policy by its visible name, then snapshot its rules for restore.
-    const select = page.getByLabel('Policy', { exact: true });
-    await select.waitFor({ timeout: 15000 });
-    const options = await select.locator('option').evaluateAll((els) => els.map((e) => ({ value: e.value, label: e.textContent })));
-    const target = options.find((o) => o.label === policyName);
-    check('disposable policy listed', Boolean(target), true);
-    if (!target) return;
-    policyId = target.value;
-    await select.selectOption(policyId);
+    const policies = JSON.parse((await apiFetch('/v1/policies?page_size=100')).body).policies || [];
+    const targetPol = policies.find((p) => p.name === policyName);
+    check('disposable policy listed', Boolean(targetPol), true);
+    if (!targetPol) return;
+    policyId = targetPol.id;
+    await page.getByLabel('Target group').selectOption(targetPol.group_id);
+
     const before = JSON.parse((await apiFetch(`/v1/policies/${policyId}`)).body);
     const draftV = before.versions.find((v) => v.state === 'draft');
     const pubs = before.versions.filter((v) => v.state !== 'draft').sort((a, b) => b.version_number - a.version_number);
     originalRules = (draftV || pubs[0] || {}).rules || {};
 
-    await page.getByRole('button', { name: 'Publish to policy' }).click();
-    await page.getByText(/Published policy v\d+\./).first().waitFor({ timeout: 20000 });
+    // Ensure at least one app from catalog is selected and save + review & publish.
+    await page.getByPlaceholder('com.example.scanner').fill('com.sli.wms');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+    await page.getByRole('button', { name: 'Save draft' }).click();
+    await page.getByText('Draft saved to server.').waitFor({ timeout: 20000 });
+    await page.getByRole('button', { name: 'Review & publish' }).click();
+    const review = page.getByRole('region', { name: 'Review kiosk policy impact' });
+    await review.waitFor({ timeout: 15000 });
+    const pfRes = await apiFetch(`/v1/policies/${policyId}/kiosk-preflight`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+    });
+    check('kiosk-preflight endpoint returned 200', pfRes.status, 200);
+    await review.getByRole('button', { name: 'Confirm publish' }).click();
+    await page.getByText(/Kiosk v\d+ published/).first().waitFor({ timeout: 20000 });
 
     const after = JSON.parse((await apiFetch(`/v1/policies/${policyId}`)).body);
     const newest = after.versions.filter((v) => v.state !== 'draft').sort((a, b) => b.version_number - a.version_number)[0];
     const allow = newest?.rules?.kiosk?.allowlist;
-    check('published version carries the kiosk allowlist', JSON.stringify(allow), JSON.stringify(expected));
+    check('published version carries the kiosk allowlist', Array.isArray(allow) && allow.includes('com.sli.wms'), true);
     check('existing rules preserved', JSON.stringify(newest?.rules?.camera), JSON.stringify({ disabled: true }));
-    check('the page reported the new version', await page.getByText(/Live policy version: v\d+/).count(), 1);
 
     // T13.c: the Reports page renders a fleet chart from the devices API, not a sample.
     const list = JSON.parse((await apiFetch('/v1/devices?page_size=100')).body);
