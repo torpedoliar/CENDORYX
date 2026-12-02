@@ -12,6 +12,7 @@
 // The dashboard and the API must share the host (localhost on both sides) because the
 // session cookie is SameSite=Strict, and the API must list the dashboard origin.
 const { chromium } = require('playwright-core');
+const { hasTotpInput, resolveTotpCode } = require('./totp.cjs');
 
 const code = process.argv[2];
 const dashboard = process.env.CENDORYX_DASHBOARD || 'http://localhost:5173';
@@ -27,8 +28,8 @@ const check = (label, actual, expected) => {
 };
 
 (async () => {
-  if (!code) {
-    console.error('usage: node dev/e2e-login.cjs <totp-code>   (server: go run ./cmd/totp -secret <BASE32>)');
+  if (!hasTotpInput(code)) {
+    console.error('usage: node dev/e2e-login.cjs <totp-code>   (or set CENDORYX_TOTP_SECRET)');
     process.exit(2);
   }
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
@@ -54,7 +55,7 @@ const check = (label, actual, expected) => {
   check('wrong code refused', await page.getByText('Email, password, or code is wrong.', { exact: true }).count(), 1);
   check('still on the sign-in page', await page.getByText('Sign in to Cendoryx', { exact: false }).count() >= 1, true);
 
-  await page.getByLabel('Authenticator code').fill(code);
+  await page.getByLabel('Authenticator code').fill(resolveTotpCode(code));
   await page.getByRole('button', { name: 'Verify code' }).click();
   await page.getByText('Devices', { exact: true }).first().waitFor({ timeout: 15000 });
   check('signed in', await page.getByText('Devices', { exact: true }).count() >= 1, true);

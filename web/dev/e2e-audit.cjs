@@ -8,6 +8,7 @@
 // CENDORYX_ALLOWED_ORIGINS=http://localhost:5173, and `pnpm dev` on 5173. The seed must
 // leave at least one open alert (go run ./cmd/seed does).
 const { chromium } = require('playwright-core');
+const { hasTotpInput, resolveTotpCode } = require('./totp.cjs');
 
 const code = process.argv[2];
 const dashboard = process.env.CENDORYX_DASHBOARD || 'http://localhost:5173';
@@ -23,7 +24,7 @@ const check = (label, actual, expected) => {
 };
 
 (async () => {
-  if (!code) { console.error('usage: node dev/e2e-audit.cjs <totp-code>'); process.exit(2); }
+  if (!hasTotpInput(code)) { console.error('usage: node dev/e2e-audit.cjs <totp-code>   (or set CENDORYX_TOTP_SECRET)'); process.exit(2); }
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
   const pageErrors = [];
@@ -34,7 +35,7 @@ const check = (label, actual, expected) => {
   await page.locator('input[autocomplete="username"]').fill(email);
   await page.locator('input[autocomplete="current-password"]').fill(password);
   await page.getByRole('button', { name: 'Continue' }).click();
-  await page.getByLabel('Authenticator code').fill(code);
+  await page.getByLabel('Authenticator code').fill(resolveTotpCode(code));
   await page.getByRole('button', { name: 'Verify code' }).click();
 
   // 1. A write: acknowledge one open alert, which must leave a trace.

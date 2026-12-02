@@ -10,8 +10,8 @@
 // (server/dev/fresh-db.ps1), dashboard listener on 18791, CENDORYX_ALLOWED_ORIGINS
 // containing http://localhost:5173; `pnpm dev` on 5173.
 const fs = require('node:fs');
-const crypto = require('node:crypto');
 const { chromium } = require('playwright-core');
+const { totp } = require('./totp.cjs');
 const dashboard = process.env.CENDORYX_DASHBOARD || 'http://localhost:5173';
 const api = process.env.CENDORYX_API || 'http://localhost:18791';
 const codeFile = process.argv[2];
@@ -23,19 +23,6 @@ const check = (label, actual, expected) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${label} = ${actual}${ok ? '' : ` (want ${expected})`}`);
   if (!ok) failures++;
 };
-
-// RFC 6238 TOTP (SHA-1, 6 digits, 30 s), computed independently of the server.
-function totp(secret, at = Date.now()) {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  let bits = '';
-  for (const c of secret.replace(/=+$/, '').toUpperCase()) bits += alphabet.indexOf(c).toString(2).padStart(5, '0');
-  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(at / 30000)));
-  const h = crypto.createHmac('sha1', key).update(counter).digest();
-  const o = h[h.length - 1] & 0xf;
-  return String((h.readUInt32BE(o) & 0x7fffffff) % 1000000).padStart(6, '0');
-}
 
 (async () => {
   const code = fs.readFileSync(codeFile, 'utf8').trim();
