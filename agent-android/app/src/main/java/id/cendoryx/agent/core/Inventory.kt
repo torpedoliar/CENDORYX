@@ -27,16 +27,24 @@ data class InstalledApp(
 
 /**
  * When to send the inventory again. The agent reports a full snapshot on the first sync
- * after enrollment, then only when the list changed or a day has passed — package lists are
- * large and stable, and every report costs a request.
+ * after enrollment, when the list or category metadata changes, or periodically before the
+ * server's 24-hour freshness window expires (18 hours gives a 6-hour safety buffer against
+ * WorkManager/Doze jitter and clock drift).
  */
 object InventoryReport {
-    const val MIN_INTERVAL_MS = 24L * 60 * 60 * 1000
+    const val REFRESH_INTERVAL_MS = 18L * 60 * 60 * 1000
+    const val MIN_INTERVAL_MS = REFRESH_INTERVAL_MS
 
-    fun isDue(reportedAtEpochMs: Long?, lastHash: String?, currentHash: String, nowEpochMs: Long): Boolean {
+    fun isDue(
+        reportedAtEpochMs: Long?,
+        lastHash: String?,
+        currentHash: String,
+        nowEpochMs: Long,
+        refreshIntervalMs: Long = REFRESH_INTERVAL_MS,
+    ): Boolean {
         if (reportedAtEpochMs == null || reportedAtEpochMs <= 0L) return true
         if (lastHash.isNullOrBlank() || lastHash != currentHash) return true
-        return nowEpochMs - reportedAtEpochMs >= MIN_INTERVAL_MS
+        return nowEpochMs - reportedAtEpochMs >= refreshIntervalMs
     }
 
     /** Order-independent fingerprint of a snapshot including category & launchability metadata. */

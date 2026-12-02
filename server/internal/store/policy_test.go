@@ -598,6 +598,66 @@ func TestKioskPreflightAndPublishGuardrail(t *testing.T) {
 	// Make devOfflineStale and devNoInv fresh with com.sli.qc -> manual package items-only policy publishes!
 	insertApp(devOfflineStale, "com.sli.qc", &boolTrue, nil, now.Add(-1*time.Hour))
 	insertApp(devNoInv, "com.sli.qc", &boolTrue, nil, now.Add(-1*time.Hour))
+
+	// 4. Regression checks: mixed category + manual package stays blocked; inconsistent package-only
+	//    items vs allowlist is rejected before publish; extra allowlist packages are still checked;
+	//    explicit clear kiosk & legacy allowlist-only (including self-pin) remain publishable.
+	mixedRules := []byte(`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc"],"items":[{"type":"category","category":"camera"},{"type":"package","package":"com.sli.qc"}]}}`)
+	d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, d.Policy.Revision, mixedRules, now, f.actor)
+	if err != nil {
+		t.Fatalf("save mixed category+package draft: %v", err)
+	}
+	mixedReport, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, nil, now)
+	if err != nil {
+		t.Fatalf("preflight mixed: %v", err)
+	}
+	if mixedReport.Ready || mixedReport.PublishBlockedReason != PublishBlockedCategoryPendingPR2 {
+		t.Fatalf("mixed category+package preflight = %+v", mixedReport)
+	}
+	if _, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision, now, f.actor); !errors.As(err, new(*KioskPreflightError)) {
+		t.Fatalf("publish mixed category+package err = %v, want KioskPreflightError", err)
+	}
+
+	// Extra package in allowlist not in items -> checked against devices AND rejected as mismatch.
+	extraAllow := []byte(`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc","com.missing.extra"],"items":[{"type":"package","package":"com.sli.qc"}]}}`)
+	extraReport, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, extraAllow, now)
+	if err != nil {
+		t.Fatalf("preflight extra allowlist: %v", err)
+	}
+	if extraReport.Ready || extraReport.PublishBlockedReason != PublishBlockedItemsAllowlistMismatch || len(extraReport.UnmetDevices) != 4 {
+		t.Fatalf("extra allowlist preflight = %+v", extraReport)
+	}
+
+	// Inconsistent package-only configs must fail preflight and rollback PublishPolicy (422) without audit rows.
+	auditBeforeMismatch := f.auditCount(t, "policy.publish", "policy_id", f.policyA)
+	for _, bad := range []string{
+		`{"kiosk":{"items":[{"type":"package","package":"com.sli.qc"}]}}`,
+		`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc","com.extra.pkg"],"items":[{"type":"package","package":"com.sli.qc"}]}}`,
+		`{"kiosk":{"allowlist":["id.cendoryx.agent"],"items":[{"type":"package","package":"com.sli.qc"}]}}`,
+		`{"kiosk":{"allowlist":["com.sli.qc"],"items":[]}}`,
+		`{"kiosk":{"allowlist":["id.cendoryx.agent"],"items":[]}}`,
+	} {
+		rep, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, []byte(bad), now)
+		if err != nil {
+			t.Fatalf("preflight %s: %v", bad, err)
+		}
+		if rep.Ready || rep.PublishBlockedReason != PublishBlockedItemsAllowlistMismatch {
+			t.Fatalf("preflight %s = %+v, want mismatch", bad, rep)
+		}
+		d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, d.Policy.Revision, []byte(bad), now, f.actor)
+		if err != nil {
+			t.Fatalf("save mismatch draft %s: %v", bad, err)
+		}
+		var mErr *KioskPreflightError
+		if _, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision, now, f.actor); !errors.As(err, &mErr) || mErr.Report.PublishBlockedReason != PublishBlockedItemsAllowlistMismatch {
+			t.Fatalf("publish mismatch %s err = %v", bad, err)
+		}
+	}
+	if got := f.auditCount(t, "policy.publish", "policy_id", f.policyA); got != auditBeforeMismatch {
+		t.Fatalf("mismatched publish attempts wrote audit rows: got %d want %d", got, auditBeforeMismatch)
+	}
+
+	// Consistent package-only items + allowlist publishes!
 	d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, d.Policy.Revision, []byte(`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc"],"items":[{"type":"package","package":"com.sli.qc"}]}}`), now, f.actor)
 	if err != nil {
 		t.Fatalf("save manual package items draft: %v", err)
@@ -608,5 +668,22 @@ func TestKioskPreflightAndPublishGuardrail(t *testing.T) {
 	}
 	if got := f.auditCount(t, "policy.publish", "policy_id", f.policyA); got != 1 {
 		t.Fatalf("expected 1 publish audit row, got %d", got)
+	}
+
+	// Legacy allowlist-only (multi-app), self-pin, and explicit clear kiosk remain publishable.
+	for _, okRules := range []string{
+		`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc"]}}`,
+		`{"kiosk":{"allowlist":["id.cendoryx.agent"]}}`,
+		`{"kiosk":{"allowlist":[],"items":[]}}`,
+		`{"kiosk":{"allowlist":[]}}`,
+	} {
+		d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, pub.Policy.Revision, []byte(okRules), now, f.actor)
+		if err != nil {
+			t.Fatalf("save compat draft %s: %v", okRules, err)
+		}
+		pub, err = f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision, now, f.actor)
+		if err != nil || pub.Policy.PublishedVersion == nil {
+			t.Fatalf("publish compat %s failed: %v", okRules, err)
+		}
 	}
 }

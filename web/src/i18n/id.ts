@@ -1158,6 +1158,7 @@ export const id: Shape<typeof en> = {
     "preflightSummary": "{{ready}} dari {{total}} perangkat target siap",
     "preflightOfflineCached": "{{n}} perangkat offline lolos memakai inventaris terbaru (< 24 jam).",
     "preflightCategoryBlocked": "Khusus pratinjau & draft di PR 1: kebijakan dengan kategori universal bisa disimpan sebagai draft dan dipratinjau, namun penerbitan diblokir hingga dukungan penerapan agen hadir di PR 2.",
+    "preflightItemsMismatch": "Daftar item kiosk dan allowlist tidak cocok. Simpan ulang dari Kiosk Builder atau samakan daftar paket sebelum menerbitkan.",
     "preflightNoInventory": "Belum ada data inventaris aplikasi",
     "preflightReportedAt": "Inventaris {{time}}",
     "preflightReason": {

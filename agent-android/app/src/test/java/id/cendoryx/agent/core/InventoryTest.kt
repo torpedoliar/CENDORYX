@@ -19,10 +19,14 @@ class InventoryTest {
         assertTrue(InventoryReport.isDue(1_000L, "old", "new", 2_000L))
     }
 
-    @Test fun anUnchangedListWaitsADay() {
+    @Test fun unchangedListRefreshesBeforeServer24hStaleCutoff() {
         val now = 10L * 24 * 60 * 60 * 1000
+        assertTrue(InventoryReport.REFRESH_INTERVAL_MS < 24L * 60 * 60 * 1000)
         assertFalse(InventoryReport.isDue(now - 1_000L, "same", "same", now))
-        assertTrue(InventoryReport.isDue(now - InventoryReport.MIN_INTERVAL_MS, "same", "same", now))
+        assertFalse(InventoryReport.isDue(now - (InventoryReport.REFRESH_INTERVAL_MS - 1_000L), "same", "same", now))
+        assertTrue(InventoryReport.isDue(now - InventoryReport.REFRESH_INTERVAL_MS, "same", "same", now))
+        assertTrue(InventoryReport.isDue(now - 1_000L, "old", "new", now))
+        assertTrue(InventoryReport.isDue(now - 60_000L, "same", "same", now, refreshIntervalMs = 30_000L))
     }
 
     @Test fun theHashIsOrderIndependentAndTracksVersionsAndMetadata() {

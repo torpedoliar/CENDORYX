@@ -186,6 +186,31 @@ async function withMocks(page, state) {
       assert.equal(state.publishes ?? 0, 0, 'scope failure never publishes');
       await page.close();
     }
+
+    // F. Inventory add-kiosk syncs both kiosk.allowlist and kiosk.items while preserving categories.
+    {
+      const page = await browser.newPage();
+      const state = {
+        detail: detail({
+          kiosk: {
+            allowlist: [launcher, 'com.sli.wms.transfer'],
+            items: [{ type: 'category', category: 'camera' }, { type: 'package', package: 'com.sli.wms.transfer' }],
+          },
+        }),
+      };
+      await withMocks(page, state);
+      await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/policies?deviceId=${device}&packageId=${chrome}&appAction=add-kiosk`);
+      await page.locator('code', { hasText: chrome }).waitFor({ timeout: 20000 });
+      await page.getByRole('button', { name: 'Save draft' }).click();
+      await page.getByText('Draft saved.').waitFor({ timeout: 20000 });
+      assert.deepEqual(state.draftBody.rules.kiosk.allowlist, [launcher, 'com.sli.wms.transfer', chrome]);
+      assert.deepEqual(state.draftBody.rules.kiosk.items, [
+        { type: 'category', category: 'camera' },
+        { type: 'package', package: 'com.sli.wms.transfer' },
+        { type: 'package', package: chrome },
+      ]);
+      await page.close();
+    }
   } finally {
     await browser.close();
   }

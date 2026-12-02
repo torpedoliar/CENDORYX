@@ -127,6 +127,10 @@ function buildKioskPayload(cfg: KioskConfig): Record<string, unknown> {
     if (manualPkgs.length > 0) {
       nextKiosk['allowlist'] = syncAllowlist(cfg.mode, manualPkgs)
     }
+  } else if (cfg.mode === 'single') {
+    const singleItems: KioskItem[] = manualPkgs.length > 0 ? [{ type: 'package', package: manualPkgs[0] }] : []
+    nextKiosk['allowlist'] = syncAllowlist('single', manualPkgs)
+    nextKiosk['items'] = singleItems
   } else {
     nextKiosk['allowlist'] = syncAllowlist(cfg.mode, manualPkgs)
     nextKiosk['items'] = normalizedItems
@@ -501,6 +505,12 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
                 <div role="note" className="flex items-start gap-2 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2.5 text-[13px] text-safety-ink">
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" />
                   <span>{t('kiosk.preflightCategoryBlocked')}</span>
+                </div>
+              )}
+              {preflight.publish_blocked_reason === 'kiosk_items_allowlist_mismatch' && (
+                <div role="alert" className="flex items-start gap-2 rounded-ctl border border-danger/40 bg-danger-soft px-3 py-2.5 text-[13px] text-danger">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                  <span>{t('kiosk.preflightItemsMismatch')}</span>
                 </div>
               )}
               <div className="flex flex-wrap items-center gap-2 text-[13px]">

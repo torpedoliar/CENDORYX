@@ -1155,6 +1155,7 @@ export const en = {
     "preflightSummary": "{{ready}} of {{total}} target devices ready",
     "preflightOfflineCached": "{{n}} offline device(s) passed using fresh inventory (< 24h).",
     "preflightCategoryBlocked": "Preview & draft only in PR 1: policies with universal categories can be saved as drafts and previewed, while publishing is blocked until agent apply support lands in PR 2.",
+    "preflightItemsMismatch": "Kiosk items and allowlist do not match. Save from Kiosk Builder or align the package lists before publishing.",
     "preflightNoInventory": "No app inventory reported yet",
     "preflightReportedAt": "Inventory {{time}}",
     "preflightReason": {

@@ -19,6 +19,11 @@ const (
 	// while publish stays blocked on the server until PR 2 lands agent-side apply.
 	PublishBlockedCategoryPendingPR2 = "category_apply_pending_pr2"
 
+	// PublishBlockedItemsAllowlistMismatch marks preflight reports for package-only
+	// policies where kiosk.items and kiosk.allowlist diverge from the effective phase-1
+	// Android allowlist.
+	PublishBlockedItemsAllowlistMismatch = "kiosk_items_allowlist_mismatch"
+
 	kioskInventoryFreshnessWindow = 24 * time.Hour
 	kioskOnlineWindow             = 5 * time.Minute
 	kioskAgentPackage             = "id.cendoryx.agent"
@@ -67,10 +72,14 @@ func (e *KioskPreflightError) Error() string {
 
 // Reason returns the human-readable failure reason for HTTP 422 responses.
 func (e *KioskPreflightError) Reason() string {
-	if e.Report.PublishBlockedReason == PublishBlockedCategoryPendingPR2 {
+	switch e.Report.PublishBlockedReason {
+	case PublishBlockedCategoryPendingPR2:
 		return "universal kiosk categories can be previewed and saved as drafts in PR 1, but publishing requires agent apply support in PR 2"
+	case PublishBlockedItemsAllowlistMismatch:
+		return "package-only kiosk items and allowlist must match before publishing"
+	default:
+		return "some target devices do not satisfy the kiosk app requirements"
 	}
-	return "some target devices do not satisfy the kiosk app requirements"
 }
 
 type preflightAppRow struct {
@@ -108,6 +117,13 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 	if !ok {
 		return report, nil
 	}
+	var kioskObj map[string]json.RawMessage
+	if err := json.Unmarshal(rawKiosk, &kioskObj); err != nil {
+		return KioskPreflightReport{}, err
+	}
+	_, hasItemsField := kioskObj["items"]
+	_, hasAllowlistField := kioskObj["allowlist"]
+
 	var kiosk policyrules.KioskConfig
 	if err := json.Unmarshal(rawKiosk, &kiosk); err != nil {
 		return KioskPreflightReport{}, err
@@ -115,26 +131,69 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 
 	hasCategoryItems := false
 	required := make([]policyrules.KioskItem, 0, len(kiosk.Items)+len(kiosk.Allowlist))
-	if len(kiosk.Items) > 0 {
-		for _, item := range kiosk.Items {
-			if item.Type == "category" {
-				hasCategoryItems = true
-				required = append(required, item)
-				continue
-			}
-			if item.Type == "package" && item.Package != kioskAgentPackage {
-				required = append(required, item)
+	seenRequiredPkgs := make(map[string]bool, len(kiosk.Items)+len(kiosk.Allowlist))
+	itemAllPkgs := make(map[string]bool, len(kiosk.Items))
+	itemNonAgentPkgs := make(map[string]bool, len(kiosk.Items))
+	for _, item := range kiosk.Items {
+		if item.Type == "category" {
+			hasCategoryItems = true
+			required = append(required, item)
+			continue
+		}
+		if item.Type == "package" {
+			itemAllPkgs[item.Package] = true
+			if item.Package != kioskAgentPackage {
+				itemNonAgentPkgs[item.Package] = true
+				if !seenRequiredPkgs[item.Package] {
+					seenRequiredPkgs[item.Package] = true
+					required = append(required, item)
+				}
 			}
 		}
-	} else {
-		for _, pkg := range kiosk.Allowlist {
-			if pkg != kioskAgentPackage {
+	}
+
+	allowAllPkgs := make(map[string]bool, len(kiosk.Allowlist))
+	allowNonAgentPkgs := make(map[string]bool, len(kiosk.Allowlist))
+	for _, pkg := range kiosk.Allowlist {
+		allowAllPkgs[pkg] = true
+		if pkg != kioskAgentPackage {
+			allowNonAgentPkgs[pkg] = true
+			if !seenRequiredPkgs[pkg] {
+				seenRequiredPkgs[pkg] = true
 				required = append(required, policyrules.KioskItem{Type: "package", Package: pkg})
 			}
 		}
 	}
 
-	if len(required) == 0 && !hasCategoryItems {
+	packageOnlyMismatch := false
+	if hasItemsField && !hasCategoryItems {
+		if len(itemNonAgentPkgs) != len(allowNonAgentPkgs) {
+			packageOnlyMismatch = true
+		} else {
+			for pkg := range itemNonAgentPkgs {
+				if !allowNonAgentPkgs[pkg] {
+					packageOnlyMismatch = true
+					break
+				}
+			}
+		}
+		if !packageOnlyMismatch {
+			// Self-pin in items requires id.cendoryx.agent in allowlist, and explicit items: []
+			// (clear kiosk) conflicts with a self-pinning allowlist: ["id.cendoryx.agent"].
+			if itemAllPkgs[kioskAgentPackage] && !allowAllPkgs[kioskAgentPackage] {
+				packageOnlyMismatch = true
+			}
+			if len(kiosk.Items) == 0 && len(allowAllPkgs) > 0 {
+				packageOnlyMismatch = true
+			}
+			// Explicit non-empty items also requires allowlist field to be present for phase-1 agent apply.
+			if len(kiosk.Items) > 0 && !hasAllowlistField {
+				packageOnlyMismatch = true
+			}
+		}
+	}
+
+	if len(required) == 0 && !hasCategoryItems && !packageOnlyMismatch {
 		return report, nil
 	}
 
@@ -280,6 +339,9 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 		// PR 1 rollout guardrail: categories can be previewed and saved as drafts, never published.
 		report.Ready = false
 		report.PublishBlockedReason = PublishBlockedCategoryPendingPR2
+	} else if packageOnlyMismatch {
+		report.Ready = false
+		report.PublishBlockedReason = PublishBlockedItemsAllowlistMismatch
 	}
 	return report, nil
 }

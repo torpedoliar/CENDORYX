@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Segmented, cx } from '../../components/ui'
 import { deriveExitPin, validExitPin, type ExitPinVerifier } from '../../lib/exitPin'
+import { syncKioskItemsFromAllowlist } from './inventoryAppChange'
 
 /**
  * Structured editor for the rule schema (ADR 0041/0048). Every supported rule edits as a
@@ -193,7 +194,19 @@ function KioskEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules
       <textarea aria-label={t('pol.live.rule.kioskPackages')} value={text} rows={3} spellCheck={false}
         onChange={(e) => {
           const pkgs = e.target.value.split('\n').map((s) => s.trim()).filter((s) => s !== '')
-          put({ ...obj, allowlist: pkgs })
+          if (itemsList != null) {
+            const nextItems = syncKioskItemsFromAllowlist(itemsList, pkgs)
+            const hasCategories = nextItems.some((it) => typeof it === 'object' && it != null && (it as { type?: unknown }).type === 'category')
+            const nextObj: Record<string, unknown> = { ...obj, items: nextItems }
+            if (hasCategories && pkgs.length === 0) {
+              delete nextObj['allowlist']
+            } else {
+              nextObj['allowlist'] = pkgs
+            }
+            put(nextObj)
+          } else {
+            put({ ...obj, allowlist: pkgs })
+          }
         }}
         className="w-64 rounded-ctl border border-line-strong bg-surface px-3 py-2 font-mono text-[12px] outline-none focus:border-ink" />
       {itemsList != null && itemsList.length > 0 && (

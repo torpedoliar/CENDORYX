@@ -343,6 +343,19 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     await summary.getByText('Camera: Disable', { exact: true }).waitFor();
     await page.getByRole('radiogroup', { name: 'Camera', exact: true }).getByRole('radio', { name: 'Enable' }).click();
     await summary.getByText('Camera: Enable', { exact: true }).waitFor();
+
+    // Editing kiosk allowlist manually in RuleEditor keeps kiosk.items in sync (package-only 1:1).
+    const kioskBox = page.getByLabel('Lock task packages, one per line');
+    await kioskBox.fill('id.cendoryx.agent\ncom.android.chrome\ncom.sli.qc');
+    const draftSaveResp = page.waitForResponse((r) => r.url().endsWith('/draft') && r.request().method() === 'PUT');
+    await page.getByRole('button', { name: 'Save draft' }).click();
+    await draftSaveResp;
+    assert.deepEqual(state.rulesB.kiosk.allowlist, ['id.cendoryx.agent', 'com.android.chrome', 'com.sli.qc']);
+    assert.deepEqual(state.rulesB.kiosk.items, [
+      { type: 'package', package: 'com.android.chrome' },
+      { type: 'package', package: 'com.sli.qc' },
+    ]);
+
     await page.goto(`${dashboard}/#/policies`, { waitUntil: 'domcontentloaded' });
     await samplePolicy.waitFor();
     assert.equal(pageErrors.length, 0);

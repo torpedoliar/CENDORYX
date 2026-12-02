@@ -37,6 +37,54 @@ export function packagesIn(rules: Rules, key: 'kiosk' | 'apps'): string[] {
   return Array.from(new Set([...allow, ...items]))
 }
 
+const AGENT_PKG = 'id.cendoryx.agent'
+
+export function syncKioskItemsFromAllowlist(existingItems: unknown[], allowlist: string[]): unknown[] {
+  const seenCats = new Set<string>()
+  const categories: Array<{ type: 'category'; category: string }> = []
+  for (const raw of existingItems) {
+    if (typeof raw === 'object' && raw != null && (raw as { type?: unknown }).type === 'category') {
+      const cat = (raw as { category?: unknown }).category
+      if (typeof cat === 'string' && !seenCats.has(cat)) {
+        seenCats.add(cat)
+        categories.push({ type: 'category', category: cat })
+      }
+    }
+  }
+  const uniqueAllow = Array.from(new Set(allowlist.filter((p) => typeof p === 'string' && p.trim() !== '')))
+  const selfPin = categories.length === 0 && uniqueAllow.length === 1 && uniqueAllow[0] === AGENT_PKG
+  const effectivePkgs = selfPin ? [AGENT_PKG] : uniqueAllow.filter((pkg) => pkg !== AGENT_PKG)
+  const effectiveSet = new Set(effectivePkgs)
+
+  const result: unknown[] = []
+  const placedPkgs = new Set<string>()
+  const placedCats = new Set<string>()
+  for (const raw of existingItems) {
+    if (typeof raw !== 'object' || raw == null) continue
+    const t = (raw as { type?: unknown }).type
+    if (t === 'category') {
+      const cat = (raw as { category?: unknown }).category
+      if (typeof cat === 'string' && !placedCats.has(cat)) {
+        placedCats.add(cat)
+        result.push({ type: 'category', category: cat })
+      }
+    } else if (t === 'package') {
+      const pkg = (raw as { package?: unknown }).package
+      if (typeof pkg === 'string' && effectiveSet.has(pkg) && !placedPkgs.has(pkg)) {
+        placedPkgs.add(pkg)
+        result.push({ type: 'package', package: pkg })
+      }
+    }
+  }
+  for (const pkg of effectivePkgs) {
+    if (!placedPkgs.has(pkg)) {
+      placedPkgs.add(pkg)
+      result.push({ type: 'package', package: pkg })
+    }
+  }
+  return result
+}
+
 export function applyInventoryAppAction(rules: Rules, packageId: string, action: InventoryAppAction): Rules {
   const key = action.endsWith('kiosk') ? 'kiosk' : 'apps'
   const add = action === 'add-kiosk' || action === 'block'
@@ -52,14 +100,33 @@ export function applyInventoryAppAction(rules: Rules, packageId: string, action:
   if (current.includes(packageId) === add) return rules
 
   const nextKiosk: Rules = { ...kiosk }
-  if (allowRaw != null || itemsRaw == null) {
-    const base = allowRaw ?? []
-    nextKiosk.allowlist = add ? (base.includes(packageId) ? base : [...base, packageId]) : base.filter((pkg) => pkg !== packageId)
+  let nextAllow = allowRaw ?? []
+  if (add) {
+    nextAllow = nextAllow.includes(packageId) ? nextAllow : [...nextAllow, packageId]
+    if (nextAllow.length > 1 && !nextAllow.includes(AGENT_PKG)) {
+      nextAllow = [AGENT_PKG, ...nextAllow]
+    }
+  } else {
+    nextAllow = nextAllow.filter((pkg) => pkg !== packageId)
+    const itemExplicitAgent = itemsRaw?.some(
+      (it) => typeof it === 'object' && it != null && (it as { type?: unknown }).type === 'package' && (it as { package?: unknown }).package === AGENT_PKG,
+    )
+    if (itemsRaw != null && packageId !== AGENT_PKG && !itemExplicitAgent && nextAllow.length === 1 && nextAllow[0] === AGENT_PKG) {
+      nextAllow = []
+    }
   }
+
   if (itemsRaw != null) {
-    nextKiosk.items = add
-      ? [...itemsRaw, { type: 'package', package: packageId }]
-      : itemsRaw.filter((it) => !(typeof it === 'object' && it != null && (it as { type?: unknown }).type === 'package' && (it as { package?: unknown }).package === packageId))
+    const nextItems = syncKioskItemsFromAllowlist(itemsRaw, nextAllow)
+    nextKiosk.items = nextItems
+    const hasCategories = nextItems.some((it) => typeof it === 'object' && it != null && (it as { type?: unknown }).type === 'category')
+    if (hasCategories && nextAllow.length === 0) {
+      delete nextKiosk.allowlist
+    } else {
+      nextKiosk.allowlist = nextAllow
+    }
+  } else {
+    nextKiosk.allowlist = nextAllow
   }
   return { ...rules, kiosk: nextKiosk }
 }
