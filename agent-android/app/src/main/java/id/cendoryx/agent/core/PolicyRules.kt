@@ -76,10 +76,24 @@ data class KioskLayout(
     val strip: KioskStripConfig = KioskStripConfig(),
 )
 
+sealed class KioskItem {
+    data class Package(val packageName: String) : KioskItem()
+    data class Category(val category: String) : KioskItem()
+}
+
+data class KioskModelOverride(
+    val manufacturer: String,
+    val model: String,
+    val category: String,
+    val packageName: String,
+)
+
 data class KioskRule(
     val allowlist: List<String>,
     val exitPin: KioskExitPin? = null,
     val layout: KioskLayout? = null,
+    val items: List<KioskItem> = emptyList(),
+    val modelOverrides: List<KioskModelOverride> = emptyList(),
 ) : PolicyRule() {
     override val name: String get() = PolicyRuleNames.KIOSK
 }
@@ -157,8 +171,12 @@ data class ParsedRules(
 object PolicyRules {
     private const val MAX_RULES = 32
     private const val MAX_ALLOWLIST = 50
+    private const val MAX_MODEL_OVERRIDES = 100
+    private const val MAX_MFR_MODEL_LEN = 64
     private const val MAX_BLOCKED_APPS = 100
     private const val MAX_MIN_LENGTH = 64
+    private val PACKAGE_REGEX = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
+    private val PROTECTED_OVERRIDE_PACKAGES = setOf("id.cendoryx.agent", "android", "com.android.systemui")
 
     /**
      * Parses the wire `rules` object into enforceable rules. Unknown names and malformed
@@ -356,22 +374,47 @@ object PolicyRules {
             unsupported.add(UnsupportedRule(key, "not an object"))
             return null
         }
-        val raw = obj["allowlist"] as? List<*> ?: run {
-            unsupported.add(UnsupportedRule(key, "allowlist must be an array"))
-            return null
-        }
-        if (raw.size > MAX_ALLOWLIST) {
-            unsupported.add(UnsupportedRule(key, "allowlist holds more than " + MAX_ALLOWLIST + " packages"))
-            return null
-        }
-        val packages = ArrayList<String>(raw.size)
-        for (item in raw) {
-            val p = item as? String
-            if (p.isNullOrBlank()) {
-                unsupported.add(UnsupportedRule(key, "allowlist entry is not a package name"))
+        val allowedKioskKeys = setOf("allowlist", "items", "model_overrides", "exit_pin", "layout")
+        for (k in obj.keys) {
+            if (k !is String || k !in allowedKioskKeys) {
+                unsupported.add(UnsupportedRule(key, "unknown field $k"))
                 return null
             }
-            packages.add(p)
+        }
+        val hasAllowlist = obj.containsKey("allowlist")
+        val hasItems = obj.containsKey("items")
+        if (!hasAllowlist && !hasItems) {
+            unsupported.add(UnsupportedRule(key, "allowlist or items is required"))
+            return null
+        }
+        val packages = ArrayList<String>()
+        if (hasAllowlist) {
+            val raw = obj["allowlist"] as? List<*> ?: run {
+                unsupported.add(UnsupportedRule(key, "allowlist must be an array"))
+                return null
+            }
+            if (raw.size > MAX_ALLOWLIST) {
+                unsupported.add(UnsupportedRule(key, "allowlist holds more than " + MAX_ALLOWLIST + " packages"))
+                return null
+            }
+            for (item in raw) {
+                val p = item as? String
+                if (p.isNullOrBlank()) {
+                    unsupported.add(UnsupportedRule(key, "allowlist entry is not a package name"))
+                    return null
+                }
+                packages.add(p)
+            }
+        }
+        val items = if (hasItems) {
+            parseKioskItems(obj["items"], key, unsupported) ?: return null
+        } else {
+            emptyList()
+        }
+        val modelOverrides = if (obj.containsKey("model_overrides")) {
+            parseKioskModelOverrides(obj["model_overrides"], key, unsupported) ?: return null
+        } else {
+            emptyList()
         }
         var exitPin: KioskExitPin? = null
         if (obj.containsKey("exit_pin")) {
@@ -381,7 +424,118 @@ object PolicyRules {
             }
         }
         val layout = if (obj.containsKey("layout")) parseKioskLayout(obj["layout"], unsupported) else null
-        return KioskRule(packages, exitPin, layout)
+        return KioskRule(packages, exitPin, layout, items, modelOverrides)
+    }
+
+    private fun parseKioskItems(
+        value: Any?,
+        key: String,
+        unsupported: MutableList<UnsupportedRule>,
+    ): List<KioskItem>? {
+        val raw = value as? List<*> ?: run {
+            unsupported.add(UnsupportedRule(key, "items must be an array"))
+            return null
+        }
+        if (raw.size > MAX_ALLOWLIST) {
+            unsupported.add(UnsupportedRule(key, "items holds more than $MAX_ALLOWLIST entries"))
+            return null
+        }
+        val out = ArrayList<KioskItem>(raw.size)
+        val seenPkgs = HashSet<String>()
+        val seenCats = HashSet<String>()
+        for (entry in raw) {
+            val itemObj = entry as? Map<*, *> ?: run {
+                unsupported.add(UnsupportedRule(key, "items entry is not an object"))
+                return null
+            }
+            when (val type = itemObj["type"] as? String) {
+                "package" -> {
+                    if (!itemObj.keys.all { it == "type" || it == "package" }) {
+                        unsupported.add(UnsupportedRule(key, "items package entry has unknown fields"))
+                        return null
+                    }
+                    val pkg = itemObj["package"] as? String
+                    if (pkg == null || pkg.length > 200 || !PACKAGE_REGEX.matches(pkg)) {
+                        unsupported.add(UnsupportedRule(key, "items package is invalid"))
+                        return null
+                    }
+                    if (!seenPkgs.add(pkg)) {
+                        unsupported.add(UnsupportedRule(key, "items repeats package $pkg"))
+                        return null
+                    }
+                    out.add(KioskItem.Package(pkg))
+                }
+                "category" -> {
+                    if (!itemObj.keys.all { it == "type" || it == "category" }) {
+                        unsupported.add(UnsupportedRule(key, "items category entry has unknown fields"))
+                        return null
+                    }
+                    val cat = itemObj["category"] as? String
+                    if (cat == null || cat !in KioskCategory.ALL) {
+                        unsupported.add(UnsupportedRule(key, "items category is unsupported"))
+                        return null
+                    }
+                    if (!seenCats.add(cat)) {
+                        unsupported.add(UnsupportedRule(key, "items repeats category $cat"))
+                        return null
+                    }
+                    out.add(KioskItem.Category(cat))
+                }
+                else -> {
+                    unsupported.add(UnsupportedRule(key, "items entry type $type is invalid"))
+                    return null
+                }
+            }
+        }
+        return out
+    }
+
+    private fun parseKioskModelOverrides(
+        value: Any?,
+        key: String,
+        unsupported: MutableList<UnsupportedRule>,
+    ): List<KioskModelOverride>? {
+        val raw = value as? List<*> ?: run {
+            unsupported.add(UnsupportedRule(key, "model_overrides must be an array"))
+            return null
+        }
+        if (raw.size > MAX_MODEL_OVERRIDES) {
+            unsupported.add(UnsupportedRule(key, "model_overrides holds more than $MAX_MODEL_OVERRIDES entries"))
+            return null
+        }
+        val expectedKeys = setOf("manufacturer", "model", "category", "package")
+        val out = ArrayList<KioskModelOverride>(raw.size)
+        val seen = HashSet<String>()
+        for (entry in raw) {
+            val ov = entry as? Map<*, *> ?: run {
+                unsupported.add(UnsupportedRule(key, "model_overrides entry is not an object"))
+                return null
+            }
+            if (ov.keys != expectedKeys) {
+                unsupported.add(UnsupportedRule(key, "model_overrides entry must have manufacturer, model, category, package"))
+                return null
+            }
+            val mfr = (ov["manufacturer"] as? String)?.trim()
+            val model = (ov["model"] as? String)?.trim()
+            val cat = ov["category"] as? String
+            val pkg = ov["package"] as? String
+            if (mfr.isNullOrEmpty() || mfr.length > MAX_MFR_MODEL_LEN ||
+                model.isNullOrEmpty() || model.length > MAX_MFR_MODEL_LEN ||
+                cat == null || cat !in KioskCategory.ALL ||
+                pkg == null || pkg.length > 200 || !PACKAGE_REGEX.matches(pkg) ||
+                pkg in PROTECTED_OVERRIDE_PACKAGES
+            ) {
+                unsupported.add(UnsupportedRule(key, "model_overrides entry is invalid"))
+                return null
+            }
+            val tuple = "${mfr.lowercase()}|${model.lowercase()}|$cat"
+            if (!seen.add(tuple)) {
+                unsupported.add(UnsupportedRule(key, "model_overrides repeats $tuple"))
+                return null
+            }
+            out.add(KioskModelOverride(mfr, model, cat, pkg))
+        }
+        return out
     }
 
     private fun parseKioskLayout(value: Any?, unsupported: MutableList<UnsupportedRule>): KioskLayout? {

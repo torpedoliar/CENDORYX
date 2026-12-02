@@ -634,9 +634,11 @@ func TestReplaceAndListApps(t *testing.T) {
 		t.Fatalf("enroll: %v", err)
 	}
 
+	launchTrue := true
+	launchFalse := false
 	if _, err := pApp.ReplaceApps(ctx, tenantA, enrolled.DeviceID, []AppInfo{
-		{Package: "com.example.b", VersionName: "2.0", VersionCode: 20, System: false},
-		{Package: "com.example.a", VersionName: "1.0", VersionCode: 10, System: true},
+		{Package: "com.example.b", VersionName: "2.0", VersionCode: 20, System: false, Label: "App B", Launchable: &launchFalse},
+		{Package: "com.example.a", VersionName: "1.0", VersionCode: 10, System: true, Label: "Camera A", Launchable: &launchTrue, Categories: []string{"camera"}, DefaultCategories: []string{"camera"}},
 	}, now); err != nil {
 		t.Fatalf("replace: %v", err)
 	}
@@ -647,12 +649,18 @@ func TestReplaceAndListApps(t *testing.T) {
 	if len(apps) != 2 || apps[0].Package != "com.example.a" || !apps[0].System || apps[1].VersionCode != 20 {
 		t.Fatalf("apps=%+v", apps)
 	}
-	// A second report REPLACES: the removed package disappears.
+	if apps[0].Label != "Camera A" || apps[0].Launchable == nil || !*apps[0].Launchable || len(apps[0].Categories) != 1 || apps[0].Categories[0] != "camera" || len(apps[0].DefaultCategories) != 1 || apps[0].ReportedAt.IsZero() {
+		t.Fatalf("app[0] metadata=%+v", apps[0])
+	}
+	if apps[1].Launchable == nil || *apps[1].Launchable || len(apps[1].Categories) != 0 {
+		t.Fatalf("app[1] metadata=%+v", apps[1])
+	}
+	// A second report REPLACES: the removed package disappears; nil Launchable stays nil (legacy compat).
 	if _, err := pApp.ReplaceApps(ctx, tenantA, enrolled.DeviceID, []AppInfo{{Package: "com.example.c", VersionCode: 30}}, now); err != nil {
 		t.Fatalf("replace 2: %v", err)
 	}
 	apps, err = pApp.ListApps(ctx, tenantA, enrolled.DeviceID)
-	if err != nil || len(apps) != 1 || apps[0].Package != "com.example.c" {
+	if err != nil || len(apps) != 1 || apps[0].Package != "com.example.c" || apps[0].Launchable != nil {
 		t.Fatalf("after replace apps=%+v err=%v", apps, err)
 	}
 	// The snapshot is tenant-scoped: the foreign tenant sees nothing (and cannot replace).

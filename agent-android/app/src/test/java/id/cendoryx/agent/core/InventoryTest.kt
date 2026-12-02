@@ -19,26 +19,39 @@ class InventoryTest {
         assertTrue(InventoryReport.isDue(1_000L, "old", "new", 2_000L))
     }
 
-    @Test fun anUnchangedListWaitsADay() {
+    @Test fun unchangedListRefreshesBeforeServer24hStaleCutoff() {
         val now = 10L * 24 * 60 * 60 * 1000
+        assertTrue(InventoryReport.REFRESH_INTERVAL_MS < 24L * 60 * 60 * 1000)
         assertFalse(InventoryReport.isDue(now - 1_000L, "same", "same", now))
-        assertTrue(InventoryReport.isDue(now - InventoryReport.MIN_INTERVAL_MS, "same", "same", now))
+        assertFalse(InventoryReport.isDue(now - (InventoryReport.REFRESH_INTERVAL_MS - 1_000L), "same", "same", now))
+        assertTrue(InventoryReport.isDue(now - InventoryReport.REFRESH_INTERVAL_MS, "same", "same", now))
+        assertTrue(InventoryReport.isDue(now - 1_000L, "old", "new", now))
+        assertTrue(InventoryReport.isDue(now - 60_000L, "same", "same", now, refreshIntervalMs = 30_000L))
     }
 
-    @Test fun theHashIsOrderIndependentAndTracksVersions() {
+    @Test fun theHashIsOrderIndependentAndTracksVersionsAndMetadata() {
         val h1 = InventoryReport.hashOf(listOf(a, b))
         val h2 = InventoryReport.hashOf(listOf(b, a))
         assertEquals(h1, h2)
-        val bumped = InventoryReport.hashOf(listOf(a, b.copy(versionCode = 21)))
-        assertTrue(h1 != bumped)
+        assertTrue(h1 != InventoryReport.hashOf(listOf(a, b.copy(versionCode = 21))))
+        assertTrue(h1 != InventoryReport.hashOf(listOf(a, b.copy(label = "App B"))))
+        assertTrue(h1 != InventoryReport.hashOf(listOf(a, b.copy(launchable = true))))
+        assertTrue(h1 != InventoryReport.hashOf(listOf(a, b.copy(categories = listOf(KioskCategory.BROWSER)))))
+        val withCat = InventoryReport.hashOf(listOf(a, b.copy(launchable = true, categories = listOf(KioskCategory.BROWSER))))
+        assertTrue(withCat != InventoryReport.hashOf(listOf(a, b.copy(launchable = true, categories = listOf(KioskCategory.BROWSER), defaultCategories = listOf(KioskCategory.BROWSER)))))
     }
 
     @Test fun theReportCarriesTheSnapshotAndTheInterpreterReadsStoredCount() {
-        val req = AgentWire.inventory("https://mdm.example", "tok", listOf(a, b), "ua/1")
+        val richA = a.copy(label = "App A", launchable = true, categories = listOf(KioskCategory.CAMERA), defaultCategories = listOf(KioskCategory.CAMERA))
+        val req = AgentWire.inventory("https://mdm.example", "tok", listOf(richA, b), "ua/1")
         assertEquals("https://mdm.example" + AgentWire.INVENTORY_PATH, req.url)
         assertEquals("Bearer tok", req.headers["Authorization"])
         assertTrue(req.body.contains("\"package\":\"com.example.a\""))
         assertTrue(req.body.contains("\"system\":true"))
+        assertTrue(req.body.contains("\"label\":\"App A\""))
+        assertTrue(req.body.contains("\"launchable\":true"))
+        assertTrue(req.body.contains("\"categories\":[\"camera\"]"))
+        assertTrue(req.body.contains("\"default_categories\":[\"camera\"]"))
         val res = AgentWire.interpretInventory(HttpResponse(200, """{"stored":2}"""))
         assertEquals(2, (res as AgentResponse.Success).value)
         assertTrue(AgentWire.interpretInventory(HttpResponse(401, "{}")) is AgentResponse.Unauthorized)

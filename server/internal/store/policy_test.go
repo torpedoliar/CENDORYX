@@ -471,3 +471,219 @@ func TestEnrollmentSingleUseRedeemRace(t *testing.T) {
 		}
 	}
 }
+
+func TestKioskPreflightAndPublishGuardrail(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	f := openPolicyFixture(t, ctx)
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = f.mig.pool.Exec(bg, "DELETE FROM device_app WHERE device_id IN (SELECT id FROM device WHERE group_id = $1)", f.groupA)
+		_, _ = f.mig.pool.Exec(bg, "DELETE FROM device WHERE group_id = $1", f.groupA)
+	})
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	siteA := f.sites[0]
+
+	insertDev := func(serial, mfr, model string, lastSeen time.Time) string {
+		id := newProbeUUID(t)
+		mustExec(t, f.mig, `INSERT INTO device (id, tenant_id, site_id, group_id, platform, serial_number, manufacturer, model, last_seen_at, enrolled_at)
+			VALUES ($1, $2, $3, $4, 'android', $5, NULLIF($6, ''), NULLIF($7, ''), $8, $8)`,
+			id, probeTenantA, siteA, f.groupA, serial, mfr, model, lastSeen)
+		return id
+	}
+	insertApp := func(devID, pkg string, launchable *bool, cats []string, reportedAt time.Time) {
+		if cats == nil {
+			cats = []string{}
+		}
+		mustExec(t, f.mig, `INSERT INTO device_app (id, tenant_id, device_id, package_name, is_system, reported_at, label, launchable, categories, default_categories)
+			VALUES ($1, $2, $3, $4, false, $5, $4, $6, $7, '{}')`,
+			newProbeUUID(t), probeTenantA, devID, pkg, reportedAt, launchable, cats)
+	}
+
+	// 1. Category guardrail even with 0 target devices: draft saves, preflight evaluates (ready=false), publish returns 422 and rolls back.
+	catRules := []byte(`{"kiosk":{"items":[{"type":"category","category":"camera"}],"model_overrides":[{"manufacturer":"Zebra Technologies","model":"TC52","category":"camera","package":"com.zebra.cam"}]}}`)
+	d, err := f.app.SaveDraft(ctx, probeTenantA, f.policyA, 0, catRules, now, f.actor)
+	if err != nil {
+		t.Fatalf("save category draft: %v", err)
+	}
+	report, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, nil, now)
+	if err != nil {
+		t.Fatalf("preflight 0 devices: %v", err)
+	}
+	if report.Ready || report.PublishBlockedReason != PublishBlockedCategoryPendingPR2 || report.TargetDeviceCount != 0 {
+		t.Fatalf("0-device category preflight = %+v", report)
+	}
+	if _, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision, now, f.actor); !errors.As(err, new(*KioskPreflightError)) {
+		t.Fatalf("publish category draft with 0 devices err = %v, want KioskPreflightError", err)
+	}
+	if got := f.auditCount(t, "policy.publish", "policy_id", f.policyA); got != 0 {
+		t.Fatalf("blocked category publish wrote %d audit rows", got)
+	}
+	afterBlocked, err := f.app.GetPolicy(ctx, probeTenantA, f.policyA)
+	if err != nil || afterBlocked.Policy.Revision != d.Policy.Revision || !afterBlocked.Policy.HasDraft || afterBlocked.Policy.PublishedVersion != nil {
+		t.Fatalf("blocked publish mutated policy state: %+v (%v)", afterBlocked.Policy, err)
+	}
+
+	// 2. Populate devices to verify online/offline, <24h vs >=24h, launchable, no_inventory, and model_overrides.
+	boolTrue, boolFalse := true, false
+	devOnline := insertDev(f.tag+"-ON", "Samsung", "SM-G736B", now.Add(-1*time.Minute))
+	devOfflineFresh := insertDev(f.tag+"-OFF23", "Zebra Technologies", "TC52", now.Add(-2*time.Hour))
+	devOfflineStale := insertDev(f.tag+"-OFF24", "Samsung", "SM-A52", now.Add(-2*time.Hour))
+	devNoInv := insertDev(f.tag+"-NOINV", "Samsung", "SM-A52", now.Add(-1*time.Minute))
+
+	insertApp(devOnline, "com.sec.android.app.camera", &boolTrue, []string{"camera"}, now.Add(-10*time.Minute))
+	insertApp(devOnline, "com.sli.qc", &boolTrue, nil, now.Add(-10*time.Minute))
+	insertApp(devOnline, "com.sli.service", &boolFalse, nil, now.Add(-10*time.Minute))
+
+	// Offline 23h ago: Zebra TC52 has override package com.zebra.cam (no category tag needed when override matches case-insensitively).
+	insertApp(devOfflineFresh, "com.zebra.cam", &boolTrue, nil, now.Add(-23*time.Hour))
+	insertApp(devOfflineFresh, "com.sli.qc", nil, nil, now.Add(-23*time.Hour)) // legacy nil launchable valid for package
+
+	// Offline 24h ago: stale_inventory even if package is present.
+	insertApp(devOfflineStale, "com.sec.android.app.camera", &boolTrue, []string{"camera"}, now.Add(-24*time.Hour))
+
+	// Category preflight with all 4 devices: 2 satisfied (1 offline cached), 2 unmet, still Ready=false due to PR 1 guardrail.
+	catReport, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, []byte(`{"kiosk":{"items":[{"type":"category","category":"camera"}],"model_overrides":[{"manufacturer":"zebra technologies","model":"tc52","category":"camera","package":"com.zebra.cam"}]}}`), now)
+	if err != nil {
+		t.Fatalf("preflight 4 devices: %v", err)
+	}
+	if catReport.Ready || catReport.PublishBlockedReason != PublishBlockedCategoryPendingPR2 ||
+		catReport.TargetDeviceCount != 4 || catReport.SatisfiedCount != 2 || catReport.OfflineCachedCount != 1 || len(catReport.UnmetDevices) != 2 {
+		t.Fatalf("category preflight 4 devices = %+v", catReport)
+	}
+	reasons := map[string]string{}
+	for _, u := range catReport.UnmetDevices {
+		reasons[u.DeviceID] = u.Reason
+	}
+	if reasons[devOfflineStale] != "stale_inventory" || reasons[devNoInv] != "no_inventory" {
+		t.Fatalf("unmet reasons = %+v", reasons)
+	}
+
+	// Override package missing on matching model -> rejected even if another camera app is present.
+	insertApp(devOfflineFresh, "com.other.camera", &boolTrue, []string{"camera"}, now.Add(-23*time.Hour))
+	overrideMiss, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, []byte(`{"kiosk":{"items":[{"type":"category","category":"camera"}],"model_overrides":[{"manufacturer":"Zebra Technologies","model":"TC52","category":"camera","package":"com.zebra.missing"}]}}`), now)
+	if err != nil {
+		t.Fatalf("preflight override miss: %v", err)
+	}
+	foundTC52Miss := false
+	for _, u := range overrideMiss.UnmetDevices {
+		if u.DeviceID == devOfflineFresh && len(u.UnmetItems) == 1 && u.UnmetItems[0].Package == "com.zebra.missing" && u.UnmetItems[0].Reason == "missing_package" {
+			foundTC52Miss = true
+		}
+	}
+	if !foundTC52Miss {
+		t.Fatalf("expected TC52 override miss, got %+v", overrideMiss.UnmetDevices)
+	}
+
+	// 3. Manual package policy (without category) checks readiness & publishes when satisfied.
+	// First test non-launchable rejection.
+	d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, afterBlocked.Policy.Revision, []byte(`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.service"]}}`), now, f.actor)
+	if err != nil {
+		t.Fatalf("save non-launchable draft: %v", err)
+	}
+	var pfErr *KioskPreflightError
+	if _, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision, now, f.actor); !errors.As(err, &pfErr) {
+		t.Fatalf("publish non-launchable err = %v", err)
+	}
+	foundNotLaunchable := false
+	for _, u := range pfErr.Report.UnmetDevices {
+		if u.DeviceID == devOnline && len(u.UnmetItems) == 1 && u.UnmetItems[0].Reason == "not_launchable" {
+			foundNotLaunchable = true
+		}
+	}
+	if !foundNotLaunchable {
+		t.Fatalf("expected not_launchable for devOnline, got %+v", pfErr.Report.UnmetDevices)
+	}
+
+	// Make devOfflineStale and devNoInv fresh with com.sli.qc -> manual package items-only policy publishes!
+	insertApp(devOfflineStale, "com.sli.qc", &boolTrue, nil, now.Add(-1*time.Hour))
+	insertApp(devNoInv, "com.sli.qc", &boolTrue, nil, now.Add(-1*time.Hour))
+
+	// 4. Regression checks: mixed category + manual package stays blocked; inconsistent package-only
+	//    items vs allowlist is rejected before publish; extra allowlist packages are still checked;
+	//    explicit clear kiosk & legacy allowlist-only (including self-pin) remain publishable.
+	mixedRules := []byte(`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc"],"items":[{"type":"category","category":"camera"},{"type":"package","package":"com.sli.qc"}]}}`)
+	d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, d.Policy.Revision, mixedRules, now, f.actor)
+	if err != nil {
+		t.Fatalf("save mixed category+package draft: %v", err)
+	}
+	mixedReport, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, nil, now)
+	if err != nil {
+		t.Fatalf("preflight mixed: %v", err)
+	}
+	if mixedReport.Ready || mixedReport.PublishBlockedReason != PublishBlockedCategoryPendingPR2 {
+		t.Fatalf("mixed category+package preflight = %+v", mixedReport)
+	}
+	if _, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision, now, f.actor); !errors.As(err, new(*KioskPreflightError)) {
+		t.Fatalf("publish mixed category+package err = %v, want KioskPreflightError", err)
+	}
+
+	// Extra package in allowlist not in items -> checked against devices AND rejected as mismatch.
+	extraAllow := []byte(`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc","com.missing.extra"],"items":[{"type":"package","package":"com.sli.qc"}]}}`)
+	extraReport, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, extraAllow, now)
+	if err != nil {
+		t.Fatalf("preflight extra allowlist: %v", err)
+	}
+	if extraReport.Ready || extraReport.PublishBlockedReason != PublishBlockedItemsAllowlistMismatch || len(extraReport.UnmetDevices) != 4 {
+		t.Fatalf("extra allowlist preflight = %+v", extraReport)
+	}
+
+	// Inconsistent package-only configs must fail preflight and rollback PublishPolicy (422) without audit rows.
+	auditBeforeMismatch := f.auditCount(t, "policy.publish", "policy_id", f.policyA)
+	for _, bad := range []string{
+		`{"kiosk":{"items":[{"type":"package","package":"com.sli.qc"}]}}`,
+		`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc","com.extra.pkg"],"items":[{"type":"package","package":"com.sli.qc"}]}}`,
+		`{"kiosk":{"allowlist":["id.cendoryx.agent"],"items":[{"type":"package","package":"com.sli.qc"}]}}`,
+		`{"kiosk":{"allowlist":["com.sli.qc"],"items":[]}}`,
+		`{"kiosk":{"allowlist":["id.cendoryx.agent"],"items":[]}}`,
+	} {
+		rep, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, []byte(bad), now)
+		if err != nil {
+			t.Fatalf("preflight %s: %v", bad, err)
+		}
+		if rep.Ready || rep.PublishBlockedReason != PublishBlockedItemsAllowlistMismatch {
+			t.Fatalf("preflight %s = %+v, want mismatch", bad, rep)
+		}
+		d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, d.Policy.Revision, []byte(bad), now, f.actor)
+		if err != nil {
+			t.Fatalf("save mismatch draft %s: %v", bad, err)
+		}
+		var mErr *KioskPreflightError
+		if _, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision, now, f.actor); !errors.As(err, &mErr) || mErr.Report.PublishBlockedReason != PublishBlockedItemsAllowlistMismatch {
+			t.Fatalf("publish mismatch %s err = %v", bad, err)
+		}
+	}
+	if got := f.auditCount(t, "policy.publish", "policy_id", f.policyA); got != auditBeforeMismatch {
+		t.Fatalf("mismatched publish attempts wrote audit rows: got %d want %d", got, auditBeforeMismatch)
+	}
+
+	// Consistent package-only items + allowlist publishes!
+	d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, d.Policy.Revision, []byte(`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc"],"items":[{"type":"package","package":"com.sli.qc"}]}}`), now, f.actor)
+	if err != nil {
+		t.Fatalf("save manual package items draft: %v", err)
+	}
+	pub, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision, now, f.actor)
+	if err != nil || pub.Policy.PublishedVersion == nil {
+		t.Fatalf("publish manual package items failed: %v", err)
+	}
+	if got := f.auditCount(t, "policy.publish", "policy_id", f.policyA); got != 1 {
+		t.Fatalf("expected 1 publish audit row, got %d", got)
+	}
+
+	// Legacy allowlist-only (multi-app), self-pin, and explicit clear kiosk remain publishable.
+	for _, okRules := range []string{
+		`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc"]}}`,
+		`{"kiosk":{"allowlist":["id.cendoryx.agent"]}}`,
+		`{"kiosk":{"allowlist":[],"items":[]}}`,
+		`{"kiosk":{"allowlist":[]}}`,
+	} {
+		d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, pub.Policy.Revision, []byte(okRules), now, f.actor)
+		if err != nil {
+			t.Fatalf("save compat draft %s: %v", okRules, err)
+		}
+		pub, err = f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision, now, f.actor)
+		if err != nil || pub.Policy.PublishedVersion == nil {
+			t.Fatalf("publish compat %s failed: %v", okRules, err)
+		}
+	}
+}

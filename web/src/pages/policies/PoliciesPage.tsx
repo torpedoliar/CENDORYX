@@ -205,8 +205,18 @@ function liveSummaryLines(rules: Record<string, unknown>, t: TFunction) {
       lines.push(`${t(`pol.live.rule.r_${key}`)}: ${t(`pol.live.rule.r_${key}_${value ? 'yes' : 'no'}`)}`)
     }
   }
-  const allowlist = rule('kiosk')?.allowlist
-  if (Array.isArray(allowlist)) lines.push(allowlist.length ? t('pol.sum.kioskApps', { n: allowlist.length }) : t('pol.sum.noKiosk'))
+  const kiosk = rule('kiosk')
+  const items = kiosk?.items
+  const allowlist = kiosk?.allowlist
+  if (Array.isArray(items)) {
+    const categories = items.filter((it) => typeof it === 'object' && it != null && (it as { type?: unknown }).type === 'category').length
+    const packages = items.filter((it) => typeof it === 'object' && it != null && (it as { type?: unknown }).type === 'package').length
+    if (items.length === 0 && (!Array.isArray(allowlist) || allowlist.length === 0)) lines.push(t('pol.sum.noKiosk'))
+    else if (categories > 0) lines.push(t('pol.sum.kioskItems', { categories, packages }))
+    else lines.push(t('pol.sum.kioskApps', { n: packages }))
+  } else if (Array.isArray(allowlist)) {
+    lines.push(allowlist.length ? t('pol.sum.kioskApps', { n: allowlist.length }) : t('pol.sum.noKiosk'))
+  }
   const blocked = rule('apps')?.blocked
   if (Array.isArray(blocked) && blocked.length) lines.push(t('pol.sum.appsBlocked', { n: blocked.length }))
   const password = rule('password')
@@ -421,6 +431,10 @@ function LivePoliciesPanel() {
       }
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setFailure(t("pol.live.conflict"))
+      else if (e instanceof ApiError && e.status === 422 && e.preflight) {
+        const unmet = e.preflight.unmet_devices.map((d) => `${d.device_name} (${d.reason})`).join(', ')
+        setFailure(unmet ? `${e.message}: ${unmet}` : e.message)
+      }
       else setFailure(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)

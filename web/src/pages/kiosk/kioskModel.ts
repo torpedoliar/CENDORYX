@@ -1,9 +1,33 @@
 import {
-  ArrowLeftRight, Boxes, Calculator, Camera, ClipboardCheck, Factory, FileText, Globe, HardHat, MessageSquare, Package, PackageSearch, Printer, ScanBarcode, Wrench,
+  ArrowLeftRight, Boxes, Calculator, Camera, ClipboardCheck, Clock, Factory, FileText, Folder, Globe, HardHat, Images, MessageSquare, Package, PackageSearch, Printer, ScanBarcode, StickyNote, Wrench,
   type LucideIcon,
 } from 'lucide-react'
+import type { ApiKioskItem, ApiKioskModelOverride, KioskCategory } from '../../lib/api'
 
 export type KioskApp = { id: string; name: string; nameId: string; pkg: string; icon: LucideIcon; tone: string }
+export type KioskCategoryDef = { id: KioskCategory; name: string; nameId: string; icon: LucideIcon; tone: string }
+export type KioskItem = ApiKioskItem
+export type KioskTile = {
+  key: string
+  name: string
+  nameId: string
+  icon: LucideIcon
+  tone: string
+  subtitle: string
+  isCategory: boolean
+}
+
+export const KIOSK_CATEGORIES: KioskCategoryDef[] = [
+  { id: 'camera', name: 'Camera', nameId: 'Kamera', icon: Camera, tone: '#455A64' },
+  { id: 'gallery', name: 'Gallery', nameId: 'Galeri', icon: Images, tone: '#00796B' },
+  { id: 'notes', name: 'Notes', nameId: 'Catatan', icon: StickyNote, tone: '#8A5A00' },
+  { id: 'calculator', name: 'Calculator', nameId: 'Kalkulator', icon: Calculator, tone: '#2E7D32' },
+  { id: 'clock', name: 'Clock', nameId: 'Jam', icon: Clock, tone: '#37474F' },
+  { id: 'browser', name: 'Browser', nameId: 'Peramban', icon: Globe, tone: '#1565C0' },
+  { id: 'files', name: 'Files', nameId: 'Berkas', icon: Folder, tone: '#4D5156' },
+]
+
+export const categoryById = Object.fromEntries(KIOSK_CATEGORIES.map((c) => [c.id, c])) as Record<KioskCategory, KioskCategoryDef>
 
 /** Approved apps in the tenant's App Catalog that can be placed on a kiosk. */
 export const catalog: KioskApp[] = [
@@ -17,7 +41,6 @@ export const catalog: KioskApp[] = [
   { id: 'maint', name: 'Maintenance', nameId: 'Perawatan', pkg: 'com.sli.cmms', icon: Wrench, tone: '#4D5156' },
   { id: 'safety', name: 'Safety Report', nameId: 'Lapor K3', pkg: 'com.sli.k3', icon: HardHat, tone: '#E0A800' },
   { id: 'sop', name: 'SOP Viewer', nameId: 'Lihat SOP', pkg: 'com.sli.sop', icon: FileText, tone: '#37474F' },
-  { id: 'camera', name: 'Camera', nameId: 'Kamera', pkg: 'com.android.camera2', icon: Camera, tone: '#455A64' },
   { id: 'chrome', name: 'Chrome', nameId: 'Chrome', pkg: 'com.android.chrome', icon: Globe, tone: '#1565C0' },
   { id: 'teams', name: 'Teams', nameId: 'Teams', pkg: 'com.microsoft.teams', icon: MessageSquare, tone: '#5059C9' },
   { id: 'stock', name: 'Stock Lookup', nameId: 'Cek Stok', pkg: 'com.sli.wms.lookup', icon: Boxes, tone: '#1F2328' },
@@ -39,10 +62,40 @@ export function packageIdOf(idOrPkg: string): string {
   return appById[idOrPkg]?.pkg ?? idOrPkg
 }
 
+export function kioskItemKey(item: KioskItem): string {
+  return item.type === 'category' ? `cat:${item.category}` : `pkg:${packageIdOf(item.package)}`
+}
+
+export function resolveKioskTile(item: KioskItem): KioskTile {
+  if (item.type === 'category') {
+    const cat = categoryById[item.category]
+    return {
+      key: kioskItemKey(item),
+      name: cat.name,
+      nameId: cat.nameId,
+      icon: cat.icon,
+      tone: cat.tone,
+      subtitle: item.category,
+      isCategory: true,
+    }
+  }
+  const app = resolveKioskApp(item.package)
+  return {
+    key: kioskItemKey(item),
+    name: app.name,
+    nameId: app.nameId,
+    icon: app.icon,
+    tone: app.tone,
+    subtitle: app.pkg,
+    isCategory: false,
+  }
+}
+
 export type Wallpaper = 'paper' | 'graphite' | 'blueprint'
 export type KioskConfig = {
   mode: 'multi' | 'single'
-  apps: string[]
+  items: KioskItem[]
+  modelOverrides: ApiKioskModelOverride[]
   columns: 2 | 3 | 4
   tile: 'm' | 'l'
   showLogo: boolean
@@ -53,18 +106,19 @@ export type KioskConfig = {
 
 export type KioskProfile = { id: string; name: string; groupIds: string[]; version: number; config: KioskConfig }
 
+const pkgItems = (ids: string[]): KioskItem[] => ids.map((id) => ({ type: 'package', package: id }))
+
 export const kioskProfiles: KioskProfile[] = [
   {
     id: 'k-wh', name: 'Warehouse Launcher', groupIds: ['g-wh-ckr', 'g-rcv-ckr', 'g-pick-sby', 'g-ship-sby'], version: 7,
-    config: { mode: 'multi', apps: ['wms', 'putaway', 'cycle', 'transfer', 'print', 'stock', 'safety'], columns: 2, tile: 'm', showLogo: true, headerTitle: 'Warehouse', wallpaper: 'paper', strip: { operator: true, battery: true, wifi: true, clock: true, endShift: true } },
+    config: { mode: 'multi', items: pkgItems(['wms', 'putaway', 'cycle', 'transfer', 'print', 'stock', 'safety']), modelOverrides: [], columns: 2, tile: 'm', showLogo: true, headerTitle: 'Warehouse', wallpaper: 'paper', strip: { operator: true, battery: true, wifi: true, clock: true, endShift: true } },
   },
   {
     id: 'k-line', name: 'Production Line', groupIds: ['g-l1-ckr', 'g-l3-krw'], version: 4,
-    config: { mode: 'single', apps: ['mes', 'safety'], columns: 2, tile: 'l', showLogo: true, headerTitle: 'Line', wallpaper: 'graphite', strip: { operator: true, battery: true, wifi: true, clock: true, endShift: true } },
+    config: { mode: 'single', items: pkgItems(['mes', 'safety']), modelOverrides: [], columns: 2, tile: 'l', showLogo: true, headerTitle: 'Line', wallpaper: 'graphite', strip: { operator: true, battery: true, wifi: true, clock: true, endShift: true } },
   },
   {
     id: 'k-qc', name: 'QC Tablet', groupIds: ['g-qc-krw'], version: 3,
-    config: { mode: 'multi', apps: ['qc', 'camera', 'sop', 'chrome', 'safety', 'teams'], columns: 3, tile: 'l', showLogo: true, headerTitle: 'Quality Control', wallpaper: 'blueprint', strip: { operator: false, battery: true, wifi: true, clock: true, endShift: false } },
+    config: { mode: 'multi', items: [{ type: 'package', package: 'qc' }, { type: 'category', category: 'camera' }, ...pkgItems(['sop', 'chrome', 'safety', 'teams'])], modelOverrides: [], columns: 3, tile: 'l', showLogo: true, headerTitle: 'Quality Control', wallpaper: 'blueprint', strip: { operator: false, battery: true, wifi: true, clock: true, endShift: false } },
   },
 ]
-

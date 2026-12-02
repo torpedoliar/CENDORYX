@@ -14,6 +14,9 @@ func TestValidateAcceptsSupportedRules(t *testing.T) {
 		`{"kiosk":{"allowlist":[]}}`,
 		`{"kiosk":{"allowlist":["com.android.settings"]}}`,
 		`{"kiosk":{"allowlist":["id.cendoryx.agent","org.other.pkg2"]}}`,
+		`{"kiosk":{"items":[{"type":"category","category":"camera"},{"type":"package","package":"com.sli.qc"}]}}`,
+		`{"kiosk":{"items":[{"type":"category","category":"camera"}],"model_overrides":[{"manufacturer":"Zebra Technologies","model":"TC52","category":"camera","package":"com.zebra.camera"}]}}`,
+		`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc"],"items":[{"type":"category","category":"browser"},{"type":"package","package":"com.sli.qc"}]}}`,
 		`{"password":{"quality":"numeric","min_length":4}}`,
 		`{"password":{"quality":"none"}}`,
 		`{"usb":{"blocked":true}}`,
@@ -52,7 +55,7 @@ func TestValidateRejectsUnknownAndMalformedRules(t *testing.T) {
 		{`{"camera":"disabled"}`, "camera must be a JSON object"},
 		{`{"install":{"blocked":true}}`, `install unknown field "blocked"`},
 		{`{"kiosk":{"allowlist":"com.a"}}`, "kiosk allowlist must be an array"},
-		{`{"kiosk":{}}`, "kiosk allowlist is required"},
+		{`{"kiosk":{}}`, "kiosk allowlist or items is required"},
 		{`{"kiosk":{"allowlist":["not a package!"]}}`, `entry "not a package!" is not a valid package name`},
 		{`{"kiosk":{"allowlist":[".leading.dot"]}}`, "not a valid package name"},
 		{`{"kiosk":{"allowlist":["1digit.start"]}}`, "not a valid package name"},
@@ -241,6 +244,38 @@ func TestValidateKioskLayout(t *testing.T) {
 		err := Validate([]byte(`{"kiosk":{"allowlist":[],"layout":` + tc.layout + `}}`))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("layout %s = %v, want error containing %q", tc.layout, err, tc.want)
+		}
+	}
+}
+
+func TestValidateKioskItemsAndModelOverrides(t *testing.T) {
+	for _, bad := range []struct{ rules, want string }{
+		{`{"kiosk":{"items":"bad"}}`, "kiosk items must be an array"},
+		{`{"kiosk":{"items":[null]}}`, "kiosk items entry must be a JSON object"},
+		{`{"kiosk":{"items":[{}]}}`, "type is required"},
+		{`{"kiosk":{"items":[{"type":"intent"}]}}`, "type must be package or category"},
+		{`{"kiosk":{"items":[{"type":"package"}]}}`, "package is required"},
+		{`{"kiosk":{"items":[{"type":"package","package":"bad pkg"}]}}`, "not a valid package name"},
+		{`{"kiosk":{"items":[{"type":"package","package":"com.a.b","category":"camera"}]}}`, `unknown field "category"`},
+		{`{"kiosk":{"items":[{"type":"package","package":"com.a.b"},{"type":"package","package":"com.a.b"}]}}`, `repeats package "com.a.b"`},
+		{`{"kiosk":{"items":[{"type":"category"}]}}`, "category is required"},
+		{`{"kiosk":{"items":[{"type":"category","category":"games"}]}}`, "unsupported"},
+		{`{"kiosk":{"items":[{"type":"category","category":"camera","package":"com.a.b"}]}}`, `unknown field "package"`},
+		{`{"kiosk":{"items":[{"type":"category","category":"camera"},{"type":"category","category":"camera"}]}}`, `repeats category "camera"`},
+		{`{"kiosk":{"items":[],"model_overrides":"bad"}}`, "model_overrides must be an array"},
+		{`{"kiosk":{"items":[],"model_overrides":[{"manufacturer":"Zebra","model":"TC52","category":"camera"}]}}`, "package is required"},
+		{`{"kiosk":{"items":[],"model_overrides":[{"manufacturer":" ","model":"TC52","category":"camera","package":"com.zebra.cam"}]}}`, "manufacturer must be 1..64"},
+		{`{"kiosk":{"items":[],"model_overrides":[{"manufacturer":"Zebra","model":"` + strings.Repeat("m", 65) + `","category":"camera","package":"com.zebra.cam"}]}}`, "model must be 1..64"},
+		{`{"kiosk":{"items":[],"model_overrides":[{"manufacturer":"Zebra","model":"TC52","category":"unknown","package":"com.zebra.cam"}]}}`, "unsupported"},
+		{`{"kiosk":{"items":[],"model_overrides":[{"manufacturer":"Zebra","model":"TC52","category":"camera","package":"android"}]}}`, "cannot be used as an override"},
+		{`{"kiosk":{"items":[],"model_overrides":[{"manufacturer":"Zebra","model":"TC52","category":"camera","package":"com.a.one"},{"manufacturer":" zebra ","model":"tc52","category":"camera","package":"com.a.two"}]}}`, "repeats"},
+		{`{"kiosk":{"items":[{"type":"package","package":"com.sli.qc"}]},"apps":{"blocked":["com.sli.qc"]}}`, "cannot be both kiosk-allowed and blocked"},
+		{`{"kiosk":{"items":[{"type":"category","category":"camera"}],"model_overrides":[{"manufacturer":"Zebra","model":"TC52","category":"camera","package":"com.zebra.cam"}]},"apps":{"blocked":["com.zebra.cam"]}}`, "cannot be both kiosk-allowed and blocked"},
+		{`{"kiosk":{"allowlist":["com.a.b","com.c.d"]}}`, "multi-app kiosk requires id.cendoryx.agent"},
+	} {
+		err := Validate([]byte(bad.rules))
+		if err == nil || !strings.Contains(err.Error(), bad.want) {
+			t.Errorf("Validate(%s) = %v, want substring %q", bad.rules, err, bad.want)
 		}
 	}
 }

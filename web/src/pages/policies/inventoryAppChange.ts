@@ -24,16 +24,111 @@ export function publishedRules(detail: ApiPolicyDetail): Rules {
 
 export function packagesIn(rules: Rules, key: 'kiosk' | 'apps'): string[] {
   const obj = rules[key] as Rules | undefined
-  const value = obj?.[key === 'kiosk' ? 'allowlist' : 'blocked']
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+  if (key === 'apps') {
+    const value = obj?.blocked
+    return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
+  }
+  const allow = Array.isArray(obj?.allowlist) ? obj.allowlist.filter((item): item is string => typeof item === 'string') : []
+  const items = Array.isArray(obj?.items)
+    ? obj.items
+        .filter((it): it is { type: string; package: string } => typeof it === 'object' && it != null && (it as { type?: unknown }).type === 'package' && typeof (it as { package?: unknown }).package === 'string')
+        .map((it) => it.package)
+    : []
+  return Array.from(new Set([...allow, ...items]))
+}
+
+const AGENT_PKG = 'id.cendoryx.agent'
+
+export function syncKioskItemsFromAllowlist(existingItems: unknown[], allowlist: string[]): unknown[] {
+  const seenCats = new Set<string>()
+  const categories: Array<{ type: 'category'; category: string }> = []
+  for (const raw of existingItems) {
+    if (typeof raw === 'object' && raw != null && (raw as { type?: unknown }).type === 'category') {
+      const cat = (raw as { category?: unknown }).category
+      if (typeof cat === 'string' && !seenCats.has(cat)) {
+        seenCats.add(cat)
+        categories.push({ type: 'category', category: cat })
+      }
+    }
+  }
+  const uniqueAllow = Array.from(new Set(allowlist.filter((p) => typeof p === 'string' && p.trim() !== '')))
+  const selfPin = categories.length === 0 && uniqueAllow.length === 1 && uniqueAllow[0] === AGENT_PKG
+  const effectivePkgs = selfPin ? [AGENT_PKG] : uniqueAllow.filter((pkg) => pkg !== AGENT_PKG)
+  const effectiveSet = new Set(effectivePkgs)
+
+  const result: unknown[] = []
+  const placedPkgs = new Set<string>()
+  const placedCats = new Set<string>()
+  for (const raw of existingItems) {
+    if (typeof raw !== 'object' || raw == null) continue
+    const t = (raw as { type?: unknown }).type
+    if (t === 'category') {
+      const cat = (raw as { category?: unknown }).category
+      if (typeof cat === 'string' && !placedCats.has(cat)) {
+        placedCats.add(cat)
+        result.push({ type: 'category', category: cat })
+      }
+    } else if (t === 'package') {
+      const pkg = (raw as { package?: unknown }).package
+      if (typeof pkg === 'string' && effectiveSet.has(pkg) && !placedPkgs.has(pkg)) {
+        placedPkgs.add(pkg)
+        result.push({ type: 'package', package: pkg })
+      }
+    }
+  }
+  for (const pkg of effectivePkgs) {
+    if (!placedPkgs.has(pkg)) {
+      placedPkgs.add(pkg)
+      result.push({ type: 'package', package: pkg })
+    }
+  }
+  return result
 }
 
 export function applyInventoryAppAction(rules: Rules, packageId: string, action: InventoryAppAction): Rules {
   const key = action.endsWith('kiosk') ? 'kiosk' : 'apps'
   const add = action === 'add-kiosk' || action === 'block'
-  const list = packagesIn(rules, key)
-  if (list.includes(packageId) === add) return rules
-  return { ...rules, [key]: { ...rules[key] as Rules, [key === 'kiosk' ? 'allowlist' : 'blocked']: add ? [...list, packageId] : list.filter((pkg) => pkg !== packageId) } }
+  if (key === 'apps') {
+    const list = packagesIn(rules, 'apps')
+    if (list.includes(packageId) === add) return rules
+    return { ...rules, apps: { ...(rules.apps as Rules), blocked: add ? [...list, packageId] : list.filter((pkg) => pkg !== packageId) } }
+  }
+  const kiosk = (rules.kiosk as Rules | undefined) ?? {}
+  const allowRaw = Array.isArray(kiosk.allowlist) ? kiosk.allowlist.filter((item): item is string => typeof item === 'string') : null
+  const itemsRaw = Array.isArray(kiosk.items) ? kiosk.items : null
+  const current = packagesIn(rules, 'kiosk')
+  if (current.includes(packageId) === add) return rules
+
+  const nextKiosk: Rules = { ...kiosk }
+  let nextAllow = allowRaw ?? []
+  if (add) {
+    nextAllow = nextAllow.includes(packageId) ? nextAllow : [...nextAllow, packageId]
+    if (nextAllow.length > 1 && !nextAllow.includes(AGENT_PKG)) {
+      nextAllow = [AGENT_PKG, ...nextAllow]
+    }
+  } else {
+    nextAllow = nextAllow.filter((pkg) => pkg !== packageId)
+    const itemExplicitAgent = itemsRaw?.some(
+      (it) => typeof it === 'object' && it != null && (it as { type?: unknown }).type === 'package' && (it as { package?: unknown }).package === AGENT_PKG,
+    )
+    if (itemsRaw != null && packageId !== AGENT_PKG && !itemExplicitAgent && nextAllow.length === 1 && nextAllow[0] === AGENT_PKG) {
+      nextAllow = []
+    }
+  }
+
+  if (itemsRaw != null) {
+    const nextItems = syncKioskItemsFromAllowlist(itemsRaw, nextAllow)
+    nextKiosk.items = nextItems
+    const hasCategories = nextItems.some((it) => typeof it === 'object' && it != null && (it as { type?: unknown }).type === 'category')
+    if (hasCategories && nextAllow.length === 0) {
+      delete nextKiosk.allowlist
+    } else {
+      nextKiosk.allowlist = nextAllow
+    }
+  } else {
+    nextKiosk.allowlist = nextAllow
+  }
+  return { ...rules, kiosk: nextKiosk }
 }
 
 /** Actions that cannot be offered for an app without creating a rule conflict (Task 1). */

@@ -317,6 +317,10 @@ object AgentWire {
                 "version_name" to a.versionName,
                 "version_code" to a.versionCode,
                 "system" to a.system,
+                "label" to a.label,
+                "launchable" to a.launchable,
+                "categories" to a.categories,
+                "default_categories" to a.defaultCategories,
             )
         }
         return HttpRequest(

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// E2E checks for live kiosk editing and the live policy editor (stub API, no devices).
+// E2E checks for live kiosk editing (universal categories, model overrides, preflight,
+// PR 1 guardrail) and the live policy editor (stub API, no devices).
 //   node dev/e2e-kiosk-builder.cjs
 const assert = require('node:assert/strict');
 const { pbkdf2Sync } = require('node:crypto');
@@ -17,6 +18,8 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     const groupA = '00000000-0000-0000-0000-000000000031';
     const groupB = '00000000-0000-0000-0000-000000000032';
     const policyB = '00000000-0000-0000-0000-000000000042';
+    const devZebra = '00000000-0000-0000-0000-0000000000d1';
+    const devSamsung = '00000000-0000-0000-0000-0000000000d2';
 
     const state = {
       revision: 1,
@@ -30,8 +33,39 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
           layout: { mode: 'multi', columns: 2, tile: 'm', wallpaper: 'paper', header_title: 'Warehouse', show_logo: true, strip: { operator: true, battery: true, wifi: true, clock: true, end_shift: true } },
         },
       },
+      preflightMode: 'ready', // 'ready' | 'unmet' | 'race422'
+      preflightCalls: 0,
       draftSaves: 0,
       publishes: 0,
+    };
+
+    const unmetPreflight = {
+      ready: false,
+      target_device_count: 2,
+      satisfied_count: 0,
+      offline_cached_count: 0,
+      unmet_devices: [
+        {
+          device_id: devZebra,
+          device_name: 'TC52-001',
+          manufacturer: 'Zebra Technologies',
+          model: 'TC52',
+          connection_state: 'offline',
+          inventory_reported_at: '2026-11-30T08:00:00Z',
+          reason: 'stale_inventory',
+          unmet_items: [{ type: 'package', package: 'com.android.chrome', reason: 'stale_inventory' }],
+        },
+        {
+          device_id: devSamsung,
+          device_name: 'XCover-002',
+          manufacturer: 'Samsung',
+          model: 'SM-G736B',
+          connection_state: 'online',
+          inventory_reported_at: '2026-12-02T09:10:00Z',
+          reason: 'unmet_requirements',
+          unmet_items: [{ type: 'package', package: 'com.android.chrome', reason: 'missing_package' }],
+        },
+      ],
     };
 
     await page.route('**/v1/**', async (route) => {
@@ -42,11 +76,43 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
       if (path === '/v1/auth/me') {
         return route.fulfill({ json: { admin: { id: 'a1', tenant_id: 't1', role: 'owner', email: 'owner@example.invalid', display_name: 'Owner' } } });
       }
+      if (path === '/v1/devices' && method === 'GET') {
+        const gid = url.searchParams.get('group_id');
+        if (gid === groupB) {
+          return route.fulfill({ json: {
+            devices: [
+              { id: devZebra, group_id: groupB, platform: 'android', connection_state: 'online', manufacturer: 'Zebra Technologies', model: 'TC52' },
+              { id: devSamsung, group_id: groupB, platform: 'android', connection_state: 'offline', manufacturer: 'Samsung', model: 'SM-G736B' },
+            ],
+            next_page_token: '',
+          } });
+        }
+        return route.fulfill({ json: { devices: [], next_page_token: '' } });
+      }
+      if (path === `/v1/devices/${devZebra}/apps` && method === 'GET') {
+        return route.fulfill({ json: {
+          count: 2,
+          reported_at: '2026-12-02T09:00:00Z',
+          apps: [
+            { package: 'com.zebra.camera', label: 'Zebra Camera', launchable: true, system: true, categories: ['camera'], default_categories: ['camera'] },
+            { package: 'com.android.chrome', label: 'Chrome', launchable: true, system: false, categories: ['browser'], default_categories: ['browser'] },
+          ],
+        } });
+      }
+      if (path === `/v1/devices/${devSamsung}/apps` && method === 'GET') {
+        return route.fulfill({ json: {
+          count: 1,
+          reported_at: '2026-12-02T09:00:00Z',
+          apps: [
+            { package: 'com.sec.android.app.camera', label: 'Samsung Camera', launchable: true, system: true, categories: ['camera'], default_categories: ['camera'] },
+          ],
+        } });
+      }
       if (path === '/v1/kiosk-profiles' && method === 'GET') {
         const kb = state.rulesB.kiosk;
         return route.fulfill({ json: { profiles: [
           { group_id: groupA, group_name: 'Staging Default', device_count: 1, policy_id: '00000000-0000-0000-0000-000000000041', revision: 1, published_version: 1, has_draft: false, allowlist: ['id.cendoryx.agent', 'com.android.chrome'], updated_at: '2026-11-26T00:00:00Z' },
-          { group_id: groupB, group_name: 'QC Tablet', device_count: 4, policy_id: policyB, revision: state.revision, published_version: state.publishedVersion, has_draft: state.hasDraft, allowlist: kb.allowlist, layout: kb.layout, updated_at: '2026-11-26T00:00:00Z' },
+          { group_id: groupB, group_name: 'QC Tablet', device_count: 4, policy_id: policyB, revision: state.revision, published_version: state.publishedVersion, has_draft: state.hasDraft, allowlist: kb.allowlist || [], items: kb.items, model_overrides: kb.model_overrides, layout: kb.layout, updated_at: '2026-11-26T00:00:00Z' },
         ] } });
       }
       if (path === '/v1/policies/00000000-0000-0000-0000-000000000041' && method === 'GET') {
@@ -64,6 +130,35 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
           versions: [{ id: 'v1', version_number: state.publishedVersion, state: state.hasDraft ? 'draft' : 'published', rules: state.rulesB, created_at: '2026-11-26T00:00:00Z' }],
         } });
       }
+      if (path === '/v1/policies/' + policyB + '/kiosk-preflight' && method === 'POST') {
+        state.preflightCalls++;
+        const reqRules = req.postDataJSON()?.rules ?? state.rulesB;
+        const items = reqRules?.kiosk?.items ?? [];
+        const hasCat = Array.isArray(items) && items.some((it) => it.type === 'category');
+        if (hasCat) {
+          return route.fulfill({ json: {
+            ready: false,
+            publish_blocked_reason: 'category_apply_pending_pr2',
+            target_device_count: 2,
+            satisfied_count: 1,
+            offline_cached_count: 1,
+            unmet_devices: [{
+              device_id: devSamsung,
+              device_name: 'XCover-002',
+              manufacturer: 'Samsung',
+              model: 'SM-G736B',
+              connection_state: 'online',
+              inventory_reported_at: '2026-12-02T09:10:00Z',
+              reason: 'unmet_requirements',
+              unmet_items: [{ type: 'category', category: 'camera', reason: 'missing_category' }],
+            }],
+          } });
+        }
+        if (state.preflightMode === 'unmet') {
+          return route.fulfill({ json: unmetPreflight });
+        }
+        return route.fulfill({ json: { ready: true, target_device_count: 2, satisfied_count: 2, offline_cached_count: 1, unmet_devices: [] } });
+      }
       if (path === '/v1/policies/' + policyB + '/draft' && method === 'PUT') {
         state.draftSaves++;
         state.rulesB = req.postDataJSON().rules;
@@ -72,6 +167,16 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
         return route.fulfill({ json: { id: policyB, group_id: groupB, name: 'QC Policy', revision: state.revision, published_version: state.publishedVersion, has_draft: true, created_at: '2026-11-26T00:00:00Z', versions: [{ id: 'd1', version_number: state.publishedVersion + 1, state: 'draft', rules: state.rulesB, created_at: '2026-11-26T00:00:00Z' }] } });
       }
       if (path === '/v1/policies/' + policyB + '/publish' && method === 'POST') {
+        if (state.preflightMode === 'race422') {
+          return route.fulfill({
+            status: 422,
+            json: {
+              status: 'kiosk_preflight_failed',
+              reason: 'some target devices do not satisfy the kiosk app requirements',
+              preflight: unmetPreflight,
+            },
+          });
+        }
         state.publishes++;
         state.publishedVersion++;
         state.revision++;
@@ -86,6 +191,9 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     await page.getByLabel('Target group').selectOption(groupB);
     await page.getByText('4 devices', { exact: false }).waitFor();
 
+    // com.android.camera2 must be completely gone from the catalog.
+    assert.equal(await page.getByText('com.android.camera2').count(), 0, 'com.android.camera2 must not exist');
+
     // An invalid new PIN must never reach draft or publish writes.
     const pin = page.locator('input[type="password"]');
     await pin.fill('12');
@@ -97,12 +205,66 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     const review = page.getByRole('region', { name: 'Review kiosk policy impact' });
     await pin.fill('123456789');
     await page.getByRole('button', { name: 'Review & publish' }).click();
+    await review.getByRole('button', { name: 'Confirm publish' }).waitFor();
+    await page.waitForFunction(() => !document.querySelector('[aria-label="Review kiosk policy impact"] button:disabled'));
     await review.getByRole('button', { name: 'Confirm publish' }).click();
     await page.getByRole('alert').filter({ hasText: 'Use 4 to 8 digits.' }).waitFor({ timeout: 4000 });
     assert.equal(state.draftSaves, 0, 'long PIN must not be saved');
     assert.equal(state.publishes, 0, 'long PIN must not be published');
     await review.getByRole('button', { name: 'Cancel' }).click();
     await pin.fill('');
+
+    // 1. Add universal category Camera + Browser + custom package com.sli.qc, configure model override.
+    await page.getByRole('button', { name: /^Camera\b/ }).click();
+    await page.getByRole('button', { name: /^Browser\b/ }).click();
+    await page.getByPlaceholder('com.example.scanner').fill('com.sli.qc');
+    await page.getByRole('button', { name: 'Add', exact: true }).click();
+
+    const zebraCamSelect = page.getByLabel('Zebra Technologies TC52 camera');
+    await zebraCamSelect.waitFor({ timeout: 10000 });
+    await zebraCamSelect.selectOption('com.zebra.camera');
+
+    const saveAndWait = async () => {
+      const resPromise = page.waitForResponse((r) => r.url().endsWith('/draft') && r.request().method() === 'PUT');
+      await page.getByRole('button', { name: 'Save draft' }).click();
+      await resPromise;
+      await page.getByText('Draft saved to server.').first().waitFor({ timeout: 10000 });
+    };
+
+    // Save draft with categories + manual packages -> allowlist carries manual packages + launcher, NOT camera2.
+    await saveAndWait();
+    assert.equal(state.draftSaves, 1);
+    assert.ok(state.rulesB.kiosk.items.some((it) => it.type === 'category' && it.category === 'camera'));
+    assert.ok(state.rulesB.kiosk.items.some((it) => it.type === 'category' && it.category === 'browser'));
+    assert.ok(state.rulesB.kiosk.items.some((it) => it.type === 'package' && it.package === 'com.sli.qc'));
+    assert.deepEqual(state.rulesB.kiosk.model_overrides, [
+      { manufacturer: 'Zebra Technologies', model: 'TC52', category: 'camera', package: 'com.zebra.camera' },
+    ]);
+    assert.deepEqual(state.rulesB.kiosk.allowlist, ['id.cendoryx.agent', 'com.android.chrome', 'com.sli.qc']);
+
+    // 2. Category-only draft (PR 1 guardrail: never emit allowlist: ['id.cendoryx.agent']).
+    await page.locator('li', { hasText: 'com.android.chrome' }).getByRole('button', { name: 'Remove from kiosk' }).click();
+    await page.locator('li', { hasText: 'com.android.chrome' }).waitFor({ state: 'detached' });
+    await page.locator('li', { hasText: 'Browser' }).getByRole('button', { name: 'Remove from kiosk' }).click();
+    await page.locator('li', { hasText: 'Browser' }).waitFor({ state: 'detached' });
+    await page.locator('li', { hasText: 'com.sli.qc' }).getByRole('button', { name: 'Remove from kiosk' }).click();
+    await page.locator('li', { hasText: 'com.sli.qc' }).waitFor({ state: 'detached' });
+    await saveAndWait();
+    assert.equal(state.draftSaves, 2);
+    assert.equal(state.rulesB.kiosk.allowlist, undefined, 'category-only draft must NOT sneak in allowlist: ["id.cendoryx.agent"]');
+    assert.deepEqual(state.rulesB.kiosk.items, [{ type: 'category', category: 'camera' }]);
+
+    // Open Review on category policy -> PR 1 guardrail notice + unmet device shown + Confirm publish disabled.
+    await page.getByRole('button', { name: 'Review & publish' }).click();
+    await review.getByText(/Preview & draft only in PR 1/).waitFor({ timeout: 10000 });
+    await review.getByText('XCover-002').waitFor();
+    assert.equal(await review.getByRole('button', { name: 'Confirm publish' }).isDisabled(), true, 'category policy publish must be disabled in PR 1');
+    await review.getByRole('button', { name: 'Cancel' }).click();
+
+    // Remove Camera category and restore Chrome manual package to verify publish preflight flows.
+    await page.getByRole('button', { name: 'Remove from kiosk' }).first().click();
+    await zebraCamSelect.waitFor({ state: 'detached' }).catch(() => {});
+    await page.getByRole('button', { name: /^Chrome\b/ }).click();
 
     // Change columns -> 3, tile -> Large, wallpaper -> Blueprint, header_title -> "Quality Control"
     await page.getByRole('radiogroup', { name: 'Columns' }).getByRole('radio', { name: '3' }).click();
@@ -111,27 +273,42 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     await page.getByLabel('Header title').fill('Quality Control');
 
     const oldVerifier = state.rulesB.kiosk.exit_pin;
-    await page.getByRole('button', { name: 'Save draft' }).click();
-    await page.getByText('Draft saved to server.').waitFor({ timeout: 10000 });
-    assert.equal(state.draftSaves, 1);
+    await saveAndWait();
     assert.equal(state.rulesB.kiosk.layout.columns, 3);
     assert.equal(state.rulesB.kiosk.layout.wallpaper, 'blueprint');
     assert.equal(state.rulesB.kiosk.layout.header_title, 'Quality Control');
     assert.deepEqual(state.rulesB.camera, { disabled: true }, 'unrelated rules preserved');
     assert.deepEqual(state.rulesB.kiosk.exit_pin, oldVerifier, 'blank PIN preserves the existing verifier');
 
-    // A valid replacement can be published; the API receives only its verifier.
+    // 3. Preflight unmet devices blocks publish.
+    state.preflightMode = 'unmet';
+    await page.getByRole('button', { name: 'Review & publish' }).click();
+    await review.getByText('TC52-001').waitFor({ timeout: 10000 });
+    await review.getByText('XCover-002').waitFor();
+    assert.equal(await review.getByRole('button', { name: 'Confirm publish' }).isDisabled(), true, 'unmet devices must disable Confirm publish');
+
+    // 4. Race condition: preflight passes, POST /publish returns 422 -> review updates with unmet devices, no success toast.
+    state.preflightMode = 'race422';
+    await review.getByRole('button', { name: 'Re-check' }).click();
+    await review.getByText('All target devices satisfy kiosk app requirements.').waitFor({ timeout: 10000 });
+    await review.getByRole('button', { name: 'Confirm publish' }).click();
+    await review.getByText('TC52-001').waitFor({ timeout: 10000 });
+    assert.equal(state.publishes, 0, '422 race must not count as publish');
+    assert.equal(await page.getByText(/Kiosk v\d+ published/).count(), 0, '422 race must not show success toast');
+    await review.getByRole('button', { name: 'Cancel' }).click();
+
+    // 5. Valid replacement + ready preflight publishes successfully.
+    state.preflightMode = 'ready';
     const replacement = '0482';
     await pin.fill(replacement);
 
-    // Opening the review must not animate app rows through its controls.
     const overlaps = await page.getByRole('button', { name: 'Review & publish' }).evaluate(async (button) => {
       button.click();
       for (let i = 0; i < 12; i++) {
         await new Promise(requestAnimationFrame);
         const panel = document.querySelector('[aria-label="Review kiosk policy impact"]');
         const row = document.querySelector('button[aria-label="Drag to reorder"]').closest('li');
-        if (panel && row.getBoundingClientRect().top < panel.getBoundingClientRect().bottom) return true;
+        if (panel && row && row.getBoundingClientRect().top < panel.getBoundingClientRect().bottom) return true;
       }
       return false;
     });
@@ -139,6 +316,7 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     await review.waitFor();
     await review.getByText('QC Tablet', { exact: false }).waitFor();
     await review.getByText('4 active devices', { exact: false }).waitFor();
+    await review.getByText('All target devices satisfy kiosk app requirements.').waitFor({ timeout: 10000 });
     assert.equal(state.publishes, 0, 'review does not publish yet');
     await review.getByRole('button', { name: 'Confirm publish' }).click();
     await page.getByText(/Kiosk v2 published/).waitFor({ timeout: 10000 });
@@ -148,11 +326,12 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     assert.equal(iterations, 120000);
     assert.equal(hash, pbkdf2Sync(replacement, Buffer.from(salt, 'base64'), iterations, 32, 'sha256').toString('base64'));
 
-    // Reload page -> verify persisted layout comes back from server
+    // Reload page -> verify persisted layout comes back from server.
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByLabel('Target group').selectOption(groupB);
     assert.equal(await page.getByLabel('Header title').inputValue(), 'Quality Control');
     assert.equal(await page.getByRole('button', { name: 'Blueprint' }).getAttribute('aria-pressed'), 'true');
+
     // The live Policy Editor shows real policies only; demo policies stay in demo mode.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/policies`, { waitUntil: 'domcontentloaded' });
     const policy = page.getByRole('combobox', { name: 'Policy', exact: true });
@@ -164,6 +343,19 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     await summary.getByText('Camera: Disable', { exact: true }).waitFor();
     await page.getByRole('radiogroup', { name: 'Camera', exact: true }).getByRole('radio', { name: 'Enable' }).click();
     await summary.getByText('Camera: Enable', { exact: true }).waitFor();
+
+    // Editing kiosk allowlist manually in RuleEditor keeps kiosk.items in sync (package-only 1:1).
+    const kioskBox = page.getByLabel('Lock task packages, one per line');
+    await kioskBox.fill('id.cendoryx.agent\ncom.android.chrome\ncom.sli.qc');
+    const draftSaveResp = page.waitForResponse((r) => r.url().endsWith('/draft') && r.request().method() === 'PUT');
+    await page.getByRole('button', { name: 'Save draft' }).click();
+    await draftSaveResp;
+    assert.deepEqual(state.rulesB.kiosk.allowlist, ['id.cendoryx.agent', 'com.android.chrome', 'com.sli.qc']);
+    assert.deepEqual(state.rulesB.kiosk.items, [
+      { type: 'package', package: 'com.android.chrome' },
+      { type: 'package', package: 'com.sli.qc' },
+    ]);
+
     await page.goto(`${dashboard}/#/policies`, { waitUntil: 'domcontentloaded' });
     await samplePolicy.waitFor();
     assert.equal(pageErrors.length, 0);

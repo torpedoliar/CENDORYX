@@ -7,24 +7,27 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/policyrules"
 	"github.com/jackc/pgx/v5"
 )
 
 // KioskProfile summarizes one device group's active kiosk policy state (allowlist + layout)
 // for the dashboard Kiosk Builder without creating a separate profile table.
 type KioskProfile struct {
-	GroupID          string          `json:"group_id"`
-	GroupName        string          `json:"group_name"`
-	SiteID           string          `json:"site_id,omitempty"`
-	DeviceCount      int64           `json:"device_count"`
-	PolicyID         string          `json:"policy_id"`
-	PolicyName       string          `json:"policy_name,omitempty"`
-	Revision         int64           `json:"revision"`
-	PublishedVersion *int            `json:"published_version"`
-	HasDraft         bool            `json:"has_draft"`
-	Allowlist        []string        `json:"allowlist"`
-	Layout           json.RawMessage `json:"layout,omitempty"`
-	UpdatedAt        time.Time       `json:"updated_at"`
+	GroupID          string                           `json:"group_id"`
+	GroupName        string                           `json:"group_name"`
+	SiteID           string                           `json:"site_id,omitempty"`
+	DeviceCount      int64                            `json:"device_count"`
+	PolicyID         string                           `json:"policy_id"`
+	PolicyName       string                           `json:"policy_name,omitempty"`
+	Revision         int64                            `json:"revision"`
+	PublishedVersion *int                             `json:"published_version"`
+	HasDraft         bool                             `json:"has_draft"`
+	Allowlist        []string                         `json:"allowlist"`
+	Items            []policyrules.KioskItem          `json:"items,omitempty"`
+	ModelOverrides   []policyrules.KioskModelOverride `json:"model_overrides,omitempty"`
+	Layout           json.RawMessage                  `json:"layout,omitempty"`
+	UpdatedAt        time.Time                        `json:"updated_at"`
 }
 
 // KioskProfileReader reads group-scoped kiosk rules for the builder.
@@ -82,14 +85,22 @@ func (p *PG) ListKioskProfiles(ctx context.Context, tenantID, groupID string) ([
 				return err
 			}
 			var parsed struct {
-				Allowlist []string        `json:"allowlist"`
-				Layout    json.RawMessage `json:"layout"`
+				Allowlist      []string                         `json:"allowlist"`
+				Items          []policyrules.KioskItem          `json:"items"`
+				ModelOverrides []policyrules.KioskModelOverride `json:"model_overrides"`
+				Layout         json.RawMessage                  `json:"layout"`
 			}
 			_ = json.Unmarshal(rawKiosk, &parsed)
 			if parsed.Allowlist == nil {
 				item.Allowlist = []string{}
 			} else {
 				item.Allowlist = parsed.Allowlist
+			}
+			if len(parsed.Items) > 0 {
+				item.Items = parsed.Items
+			}
+			if len(parsed.ModelOverrides) > 0 {
+				item.ModelOverrides = parsed.ModelOverrides
 			}
 			if len(parsed.Layout) > 0 && string(parsed.Layout) != "null" {
 				item.Layout = parsed.Layout

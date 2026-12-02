@@ -76,6 +76,39 @@ func TestListDevicesIsolatesTenants(t *testing.T) {
 	if _, err := p.ListDevices(ctx, tenantA, Filter{SiteID: "not-a-uuid"}, 10, ""); err != nil {
 		t.Fatalf("malformed filter should be ignored, got %v", err)
 	}
+
+	// Verify ListDevices returns manufacturer and model when present on the device row.
+	migURL := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if migURL != "" {
+		pMig, err := Open(ctx, migURL)
+		if err != nil {
+			t.Fatalf("open migrator: %v", err)
+		}
+		defer pMig.Close()
+		devID := page.Devices[0].ID
+		var prevMfr, prevModel *string
+		_ = pMig.pool.QueryRow(ctx, "SELECT manufacturer, model FROM device WHERE id = $1", devID).Scan(&prevMfr, &prevModel)
+		if _, err := pMig.pool.Exec(ctx, "UPDATE device SET manufacturer = 'Zebra Technologies', model = 'TC52' WHERE id = $1", devID); err != nil {
+			t.Fatalf("set manufacturer/model: %v", err)
+		}
+		defer func() {
+			_, _ = pMig.pool.Exec(ctx, "UPDATE device SET manufacturer = $2, model = $3 WHERE id = $1", devID, prevMfr, prevModel)
+		}()
+		checkPage, err := p.ListDevices(ctx, tenantA, Filter{}, 2, "")
+		if err != nil {
+			t.Fatalf("re-list A: %v", err)
+		}
+		var found *Device
+		for i := range checkPage.Devices {
+			if checkPage.Devices[i].ID == devID {
+				found = &checkPage.Devices[i]
+				break
+			}
+		}
+		if found == nil || found.Manufacturer == nil || *found.Manufacturer != "Zebra Technologies" || found.Model == nil || *found.Model != "TC52" {
+			t.Fatalf("ListDevices manufacturer/model = %+v", found)
+		}
+	}
 }
 
 // Covers the least-privilege grants: session housekeeping needs DELETE on admin_session,

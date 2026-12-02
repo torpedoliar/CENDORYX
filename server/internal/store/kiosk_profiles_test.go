@@ -52,7 +52,7 @@ func TestListKioskProfilesReadsGroupPolicyAndActiveDeviceCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	pubRules := `{"kiosk":{"allowlist":["id.cendoryx.agent","com.android.chrome"]}}`
-	draftRules := `{"kiosk":{"allowlist":["id.cendoryx.agent","com.android.chrome"],"layout":{"mode":"multi","columns":3,"tile":"l","wallpaper":"blueprint","header_title":"Quality Control","show_logo":true,"strip":{"operator":true,"battery":true,"wifi":false,"clock":true,"end_shift":false}}}}`
+	draftRules := `{"kiosk":{"allowlist":["id.cendoryx.agent","com.android.chrome"],"items":[{"type":"category","category":"camera"},{"type":"package","package":"com.android.chrome"}],"model_overrides":[{"manufacturer":"Zebra Technologies","model":"TC52","category":"camera","package":"com.zebra.camera"}],"layout":{"mode":"multi","columns":3,"tile":"l","wallpaper":"blueprint","header_title":"Quality Control","show_logo":true,"strip":{"operator":true,"battery":true,"wifi":false,"clock":true,"end_shift":false}}}}`
 	if _, err := pMig.pool.Exec(ctx, `INSERT INTO policy_version (id, tenant_id, policy_id, version_number, state, rules, published_at, created_at) VALUES
 		($1, $2, $3, 1, 'published', $4::jsonb, $5, $5),
 		($6, $2, $3, 2, 'draft', $7::jsonb, NULL, $5)`,
@@ -95,6 +95,12 @@ func TestListKioskProfilesReadsGroupPolicyAndActiveDeviceCount(t *testing.T) {
 	}
 	if len(p.Allowlist) != 2 || p.Allowlist[1] != "com.android.chrome" {
 		t.Fatalf("allowlist = %v", p.Allowlist)
+	}
+	if len(p.Items) != 2 || p.Items[0].Type != "category" || p.Items[0].Category != "camera" || p.Items[1].Type != "package" || p.Items[1].Package != "com.android.chrome" {
+		t.Fatalf("items = %+v", p.Items)
+	}
+	if len(p.ModelOverrides) != 1 || p.ModelOverrides[0].Manufacturer != "Zebra Technologies" || p.ModelOverrides[0].Package != "com.zebra.camera" {
+		t.Fatalf("model_overrides = %+v", p.ModelOverrides)
 	}
 	var layout map[string]any
 	if err := json.Unmarshal(p.Layout, &layout); err != nil || layout["wallpaper"] != "blueprint" {
