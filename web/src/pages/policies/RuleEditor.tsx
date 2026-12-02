@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Segmented, cx } from '../../components/ui'
 import { deriveExitPin, validExitPin, type ExitPinVerifier } from '../../lib/exitPin'
@@ -281,6 +281,40 @@ function cleanDomain(raw: string): string {
   return raw.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '')
 }
 
+function parseDomains(raw: string): string[] {
+  return raw.split('\n').map(cleanDomain).filter((s) => s !== '')
+}
+
+/** Keeps raw textarea input intact while typing newlines or schemes, syncing normalized domains. */
+function DomainListInput({ domains, onChange }: { domains: string[]; onChange: (next: string[]) => void }) {
+  const { t } = useTranslation()
+  const canonical = domains.join('\n')
+  const [raw, setRaw] = useState(canonical)
+
+  useEffect(() => {
+    setRaw((prev) => (parseDomains(prev).join('\n') === canonical ? prev : canonical))
+  }, [canonical])
+
+  return (
+    <textarea
+      aria-label={t('pol.live.rule.webDomains')}
+      value={raw}
+      rows={3}
+      spellCheck={false}
+      placeholder={'example.com\ncorp.example.com'}
+      onChange={(e) => {
+        const nextRaw = e.target.value
+        setRaw(nextRaw)
+        onChange(parseDomains(nextRaw))
+      }}
+      onBlur={() => {
+        if (raw !== canonical) setRaw(canonical)
+      }}
+      className="w-64 rounded-ctl border border-line-strong bg-surface px-3 py-2 font-mono text-[12px] outline-none focus:border-ink"
+    />
+  )
+}
+
 /**
  * Web filter (T12): the VpnService enforces the list, so the editor only shapes the rule.
  * The server validates every domain and rejects wildcards/schemes/ports; nothing is silently
@@ -303,7 +337,6 @@ function WebFilterEditor({ rules, onChange }: { rules: Rules; onChange: (next: R
         ]} />
     )
   }
-  const text = domains.join('\n')
   return (
     <span className="flex flex-col items-stretch gap-1">
       <span className="flex flex-wrap items-center gap-2">
@@ -311,12 +344,7 @@ function WebFilterEditor({ rules, onChange }: { rules: Rules; onChange: (next: R
           options={[{ value: 'blocklist', label: t('pol.live.rule.webBlocklist') }, { value: 'allowlist', label: t('pol.live.rule.webAllowlist') }]} />
         <button onClick={() => onChange(without(rules, 'web_filter'))} className="h-9 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>
       </span>
-      <textarea aria-label={t('pol.live.rule.webDomains')} value={text} rows={3} spellCheck={false} placeholder={'example.com\ncorp.example.com'}
-        onChange={(e) => {
-          const list = e.target.value.split('\n').map(cleanDomain).filter((s) => s !== '')
-          onChange({ ...rules, web_filter: { mode, domains: list } })
-        }}
-        className="w-64 rounded-ctl border border-line-strong bg-surface px-3 py-2 font-mono text-[12px] outline-none focus:border-ink" />
+      <DomainListInput domains={domains} onChange={(list) => onChange({ ...rules, web_filter: { mode, domains: list } })} />
       <span className="text-[11px] text-ink-3">{t('pol.live.rule.webHint')}</span>
     </span>
   )
