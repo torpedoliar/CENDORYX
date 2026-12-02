@@ -148,6 +148,29 @@
                 android:text="@string/end_shift" />
         </LinearLayout>
 
+        <Button
+            android:id="@+id/return_to_kiosk"
+            style="@style/Op.Button.Primary"
+            android:layout_marginTop="12dp"
+            android:text="@string/return_to_kiosk"
+            android:visibility="gone" />
+        <TextView
+            android:id="@+id/kiosk_feedback"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:minHeight="56dp"
+            android:gravity="center_vertical"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="8dp"
+            android:background="@color/op_danger"
+            android:textColor="@color/op_surface"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
 
         <!-- Technical status for IT. -->
         <TextView

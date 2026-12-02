@@ -28,18 +28,22 @@ import id.cendoryx.agent.admin.CendoryxAdminReceiver
 import id.cendoryx.agent.core.AgentPhase
 import id.cendoryx.agent.core.AppsRule
 import id.cendoryx.agent.core.EnrollmentConfig
-import id.cendoryx.agent.core.ShiftEvents
 import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
 import id.cendoryx.agent.core.KioskMode
 import id.cendoryx.agent.core.KioskResolver
 import id.cendoryx.agent.core.KioskRule
 import id.cendoryx.agent.core.OemCompatibility
+import id.cendoryx.agent.core.PolicyRuleNames
 import id.cendoryx.agent.core.PolicyRules
+import id.cendoryx.agent.core.RuleApplyState
+import id.cendoryx.agent.core.RuleOutcome
 import id.cendoryx.agent.core.ScanInput
+import id.cendoryx.agent.core.ShiftEvents
 import id.cendoryx.agent.service.HeartbeatService
 import id.cendoryx.agent.store.AgentStore
 import id.cendoryx.agent.sync.AgentSync
+import id.cendoryx.agent.sync.AndroidPolicyApplier
 import id.cendoryx.agent.sync.KioskCategoryMatcher
 import id.cendoryx.agent.sync.RemoteSessionService
 import id.cendoryx.agent.work.AgentScheduler
@@ -47,6 +51,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 /**
@@ -59,10 +64,14 @@ import java.util.concurrent.Executors
  */
 class StatusActivity : Activity() {
     private lateinit var store: AgentStore
+    private val policyApplier by lazy {
+        AndroidPolicyApplier(applicationContext, CendoryxAdminReceiver.component(this), store)
+    }
     private val feedback by lazy { OperatorFeedback(this) }
 
     /** wipeData and the acknowledgement both block; neither may run on the main thread. */
     private val io = Executors.newSingleThreadExecutor()
+    internal var backgroundExecutor: Executor = io
 
     /**
      * True while a Check In / End Shift write is on the io executor. The shift marker is
@@ -70,6 +79,7 @@ class StatusActivity : Activity() {
      * guard a double-tap queues two logins (or two logouts) before the marker lands.
      */
     private var shiftBusy = false
+    private var kioskReturnBusy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -102,6 +112,7 @@ class StatusActivity : Activity() {
             if (actionId == EditorInfo.IME_ACTION_DONE || enter) { submitCheckIn(); true } else false
         }
         findViewById<Button>(R.id.end_shift).setOnClickListener { endShiftDialog() }
+        findViewById<Button>(R.id.return_to_kiosk).setOnClickListener { returnToKiosk() }
         findViewById<Button>(R.id.open_accessibility_settings).setOnClickListener {
             try {
                 startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -118,6 +129,7 @@ class StatusActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        findViewById<TextView>(R.id.kiosk_feedback).visibility = View.GONE
         render()
         renderRemoteBanner()
         renderAccessibilityOnboarding()
@@ -365,6 +377,12 @@ class StatusActivity : Activity() {
         // Keep the ID field focused so a keyboard-wedge scanner types straight into it.
         if (sharedLogin && !activeShift) findViewById<EditText>(R.id.shift_employee).requestFocus()
 
+        val canReturnToKiosk = policyApplier.activeMultiAppKioskRule() != null
+        findViewById<Button>(R.id.return_to_kiosk).apply {
+            visibility = if (canReturnToKiosk) View.VISIBLE else View.GONE
+            isEnabled = canReturnToKiosk && !kioskReturnBusy
+        }
+
         renderEnrollProgress(state.phase == AgentPhase.ENROLLED, state.credential != null, apply != null && apply.version == seen && seen != null)
 
     }
@@ -467,6 +485,66 @@ class StatusActivity : Activity() {
                 }
             }
             .show()
+    }
+
+    private fun returnToKiosk() {
+        if (kioskReturnBusy) return
+        findViewById<TextView>(R.id.kiosk_feedback).visibility = View.GONE
+        if (policyApplier.activeMultiAppKioskRule() == null) {
+            render()
+            showKioskError(getString(R.string.kiosk_return_unavailable))
+            return
+        }
+        kioskReturnBusy = true
+        render()
+        backgroundExecutor.execute {
+            val outcome = try {
+                policyApplier.returnToKioskFromStatus()
+            } catch (e: Exception) {
+                RuleOutcome(PolicyRuleNames.KIOSK, RuleApplyState.FAILED, e.javaClass.simpleName)
+            }
+            runOnUiThread {
+                kioskReturnBusy = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (outcome.state == RuleApplyState.APPLIED) {
+                    val launched = runCatching {
+                        startActivity(
+                            Intent(Intent.ACTION_MAIN)
+                                .addCategory(Intent.CATEGORY_HOME)
+                                .setClassName(packageName, KioskLauncherActivity::class.java.name)
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+                    if (launched.isSuccess) {
+                        finish()
+                    } else {
+                        render()
+                        showKioskError(
+                            getString(
+                                R.string.kiosk_return_failed,
+                                launched.exceptionOrNull()?.javaClass?.simpleName ?: "launch failed",
+                            ),
+                        )
+                    }
+                } else {
+                    render()
+                    showKioskError(
+                        getString(
+                            R.string.kiosk_return_failed,
+                            outcome.reason ?: outcome.state.wire,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun showKioskError(message: String) {
+        findViewById<TextView>(R.id.kiosk_feedback).apply {
+            text = message
+            visibility = View.VISIBLE
+        }
+        feedback.failure()
     }
 
     // ---- helpers -------------------------------------------------------------------------

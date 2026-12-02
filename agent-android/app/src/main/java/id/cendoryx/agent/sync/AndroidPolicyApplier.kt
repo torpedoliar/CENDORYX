@@ -417,6 +417,51 @@ class AndroidPolicyApplier(
     }
 
     /**
+     * Returns the active multi-app [KioskRule] only when this agent is Device Owner and the
+     * stored policy plans [KioskMode.LAUNCHER] (excluding absent, removed, empty, or
+     * single-app policies).
+     */
+    fun activeMultiAppKioskRule(): KioskRule? {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return null
+        if (!dpm.isDeviceOwnerApp(context.packageName)) return null
+        val rule = id.cendoryx.agent.ui.KioskExitGesture.kioskRule(store) ?: return null
+        val installed = KioskCategoryMatcher.collect(context)
+        val plan = KioskResolver.resolve(
+            rule = rule,
+            blockedPackages = id.cendoryx.agent.ui.KioskExitGesture.blockedPackages(store),
+            manufacturer = Build.MANUFACTURER ?: "",
+            model = Build.MODEL ?: "",
+            installedApps = installed,
+            agentPackage = context.packageName,
+            installedPackages = installed.mapTo(HashSet()) { it.packageName },
+        )
+        return if (plan.decision.mode == KioskMode.LAUNCHER) rule else null
+    }
+
+    /**
+     * Re-enters multi-app kiosk through [applyKiosk] after verifying eligibility. Clears an
+     * active admin pause only on this explicit manual request, and restores an unexpired pause
+     * if activation fails so a platform refusal does not silently drop the pause.
+     */
+    fun returnToKioskFromStatus(): RuleOutcome {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java)
+            ?: return RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, "device policy service unavailable")
+        if (!dpm.isDeviceOwnerApp(context.packageName)) {
+            return RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, "device owner required")
+        }
+        val rule = activeMultiAppKioskRule()
+            ?: return RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, "multi-app kiosk policy is not active")
+        val previousPause = store.kioskPausedUntil()
+        store.setKioskPausedUntil(0L)
+        val outcome = applyKiosk(dpm, rule, id.cendoryx.agent.ui.KioskExitGesture.blockedPackages(store))
+        if (outcome.state != RuleApplyState.APPLIED && previousPause > System.currentTimeMillis()) {
+            store.setKioskPausedUntil(previousPause)
+            runCatching { clearKioskState(dpm) }
+        }
+        return outcome
+    }
+
+    /**
      * Admin PIN exit: stopLockTask() only releases the caller's task, while an allowlisted app
      * opened from the kiosk holds its own lock-task task. Emptying the packages releases every
      * task, and HOME goes back to the stock launcher until the pause ends.

@@ -12,6 +12,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import id.cendoryx.agent.admin.CendoryxAdminReceiver
 import id.cendoryx.agent.core.KioskRule
+import id.cendoryx.agent.core.PublishedAgentPolicy
 import id.cendoryx.agent.core.RuleApplyState
 import id.cendoryx.agent.core.WebFilterRule
 import id.cendoryx.agent.store.AgentStore
@@ -109,5 +110,22 @@ class AndroidPolicyApplierTest {
         assertEquals(DnsFilterVpnService.ACTION_START, start?.action)
         assertEquals(DnsFilterVpnService::class.java.name, start?.component?.className)
         assertNull(shadowOf(app).nextStartedService)
+    }
+
+    @Test fun manualReturnReentersKioskDuringPauseAndRefusesWhenPolicyOrOwnerGone() {
+        store.savePolicy(PublishedAgentPolicy("p-kiosk", 1L, "", mapOf(
+            "kiosk" to mapOf("allowlist" to listOf(app.packageName, "com.android.settings")),
+        )))
+        store.setKioskPausedUntil(System.currentTimeMillis() + 60_000L)
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+
+        val ok = applier.returnToKioskFromStatus()
+        assertEquals(RuleApplyState.APPLIED, ok.state)
+        assertEquals(0L, store.kioskPausedUntil())
+        assertTrue(dpm.isLockTaskPermitted("com.android.settings"))
+
+        store.savePolicy(PublishedAgentPolicy("p-cleared", 2L, "", emptyMap()))
+        assertNull(applier.activeMultiAppKioskRule())
+        assertEquals(RuleApplyState.FAILED, applier.returnToKioskFromStatus().state)
     }
 }

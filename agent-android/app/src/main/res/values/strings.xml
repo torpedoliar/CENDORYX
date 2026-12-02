@@ -71,6 +71,9 @@
     <string name="kiosk_exit_wrong">Wrong PIN</string>
     <string name="kiosk_exit_locked">Too many wrong PINs. Try again in 5 minutes.</string>
     <string name="kiosk_exit_no_pin">No exit PIN is set for this kiosk. Ask IT.</string>
+    <string name="return_to_kiosk">Return to Kiosk</string>
+    <string name="kiosk_return_unavailable">Kiosk mode is no longer active or this agent is not authorized.</string>
+    <string name="kiosk_return_failed">Could not return to kiosk: %1$s</string>
     <string name="web_filter_notif_title">Web filter active</string>
     <string name="web_filter_notif_text">Website access on this device is filtered by your organisation.</string>
     <string name="accessibility_onboarding_hint">Onboarding: open Accessibility settings if IT asks you to configure a supported service. Opening settings does not grant access.</string>
