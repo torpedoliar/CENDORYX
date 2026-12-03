@@ -1345,6 +1345,203 @@ func TestEnrollmentScriptsAndroidSerialEnvAndOverride(t *testing.T) {
 	}
 }
 
+func TestEnrollmentScriptsVc9ProvisioningVerification(t *testing.T) {
+	apkBytes := []byte("vc9-verification-apk")
+	apkSum := sha256.Sum256(apkBytes)
+	apkSHA := hex.EncodeToString(apkSum[:])
+	ts, fullchainPEM, _ := staticPrivateCATLSServer(t, apkBytes)
+	mockAdb := buildMockAdbBinary(t)
+
+	type vc9Case struct {
+		name           string
+		devicesSpec    string
+		reprovision    bool
+		wantExitZero   bool
+		wantStatus     string
+		wantSubstrings []string
+		wantNoSub      []string
+		wantBroadcast  bool
+		wantTokenUsed  bool
+		wantDeleted    bool
+	}
+
+	cases := []vc9Case{
+		{
+			name:           "a_our_do_skipped_without_reprovision",
+			devicesSpec:    "SER-OURDO-1001:device",
+			reprovision:    false,
+			wantExitZero:   true,
+			wantStatus:     "[SKIPPED]",
+			wantSubstrings: []string{"Sudah dikelola Cendoryx", "Already managed by Cendoryx", "1 / 1"},
+			wantBroadcast:  false,
+			wantTokenUsed:  false,
+			wantDeleted:    false,
+		},
+		{
+			name:           "b_logcat_refused_fails_nonzero",
+			devicesSpec:    "SER-REFUSED-2002:device",
+			reprovision:    false,
+			wantExitZero:   false,
+			wantStatus:     "[FAILED]",
+			wantSubstrings: []string{"refused", "0 / 1"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    false,
+		},
+		{
+			name:           "c_no_signal_unverified_nonzero",
+			devicesSpec:    "SER-UNVERIFIED-3003:device",
+			reprovision:    false,
+			wantExitZero:   false,
+			wantStatus:     "[UNVERIFIED]",
+			wantSubstrings: []string{"StatusActivity", "/devices", "0 / 1"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    false,
+		},
+		{
+			name:           "d1_logcat_positive_signal_ok_self_deletes",
+			devicesSpec:    "SER-LOGCATOK-4004:device",
+			reprovision:    false,
+			wantExitZero:   true,
+			wantStatus:     "[OK]",
+			wantSubstrings: []string{"0 / 1", "SUKSES / OK"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    true,
+		},
+		{
+			name:           "d2_reprovision_our_do_with_logcat_ok",
+			devicesSpec:    "SER-OURDO-5005:device",
+			reprovision:    true,
+			wantExitZero:   true,
+			wantStatus:     "[OK]",
+			wantSubstrings: []string{"0 / 1", "SUKSES / OK"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    true,
+		},
+		{
+			name:           "d3_logcat_T_fallback_to_t200_ok",
+			devicesSpec:    "SER-LOGCATOK-LOGCAT_T_FAIL-6006:device",
+			reprovision:    false,
+			wantExitZero:   true,
+			wantStatus:     "[OK]",
+			wantSubstrings: []string{"0 / 1", "SUKSES / OK"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    true,
+		},
+	}
+
+	runCase := func(t *testing.T, runner string, isPS bool, tc vc9Case) {
+		t.Helper()
+		dir := t.TempDir()
+		stateDir := filepath.Join(dir, "state")
+		logFile := filepath.Join(dir, "adb.log")
+		tok := "tokVc9Secret1"
+		data := adbScriptData{
+			GroupName:         "Lab vc9",
+			TokenIDs:          []string{"00000000-0000-4000-8000-000000000861"},
+			ExpiresAt:         "2026-12-03T12:00:00Z",
+			DeviceCount:       1,
+			ServerURL:         "https://10.10.6.9:8443",
+			Tokens:            []string{tok},
+			SPKIPins:          "9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70=",
+			AgentAPKURL:       ts.URL + AgentAPKPath,
+			ExpectedAPKSHA256: apkSHA,
+			ServerCAPEM:       fullchainPEM,
+		}
+
+		var scriptPath string
+		var args []string
+		if isPS {
+			scriptPath = filepath.Join(dir, "vc9.ps1")
+			if err := os.WriteFile(scriptPath, []byte(renderPowerShellProvisionScript(data)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath}
+			if tc.reprovision {
+				args = append(args, "-Reprovision")
+			}
+		} else {
+			scriptPath = filepath.Join(dir, "vc9.sh")
+			if err := os.WriteFile(scriptPath, []byte(renderBashProvisionScript(data)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{scriptPath}
+			if tc.reprovision {
+				args = append(args, "--reprovision")
+			}
+		}
+
+		outBytes, err := runProvisionScript(t, runner, args, mockAdb, tc.devicesSpec, logFile, stateDir, "")
+		out := string(outBytes)
+		if tc.wantExitZero && err != nil {
+			t.Fatalf("%s (%s) expected exit 0, got %v\n%s", runner, tc.name, err, out)
+		}
+		if !tc.wantExitZero && err == nil {
+			t.Fatalf("%s (%s) expected non-zero exit, got 0\n%s", runner, tc.name, out)
+		}
+		if !strings.Contains(out, tc.wantStatus) {
+			t.Errorf("%s (%s) missing status %q:\n%s", runner, tc.name, tc.wantStatus, out)
+		}
+		for _, sub := range tc.wantSubstrings {
+			if !strings.Contains(out, sub) {
+				t.Errorf("%s (%s) missing %q:\n%s", runner, tc.name, sub, out)
+			}
+		}
+		for _, sub := range tc.wantNoSub {
+			if strings.Contains(out, sub) {
+				t.Errorf("%s (%s) unexpectedly contained %q:\n%s", runner, tc.name, sub, out)
+			}
+		}
+
+		logBytes, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logText := string(logBytes)
+		hasBroadcast := strings.Contains(logText, "am broadcast")
+		if hasBroadcast != tc.wantBroadcast {
+			t.Errorf("%s (%s) broadcast called=%v, want %v\nlog:\n%s", runner, tc.name, hasBroadcast, tc.wantBroadcast, logText)
+		}
+		hasTokInStdin := strings.Contains(logText, tok)
+		if hasTokInStdin != tc.wantTokenUsed {
+			t.Errorf("%s (%s) token consumed=%v, want %v\nlog:\n%s", runner, tc.name, hasTokInStdin, tc.wantTokenUsed, logText)
+		}
+		if tc.reprovision && strings.Contains(logText, "dpm set-device-owner") {
+			t.Errorf("%s (%s) should not call dpm set-device-owner when already DO:\n%s", runner, tc.name, logText)
+		}
+
+		_, statErr := os.Stat(scriptPath)
+		if tc.wantDeleted && !os.IsNotExist(statErr) {
+			t.Errorf("%s (%s) expected script deleted, statErr=%v", runner, tc.name, statErr)
+		}
+		if !tc.wantDeleted && statErr != nil {
+			t.Errorf("%s (%s) expected script kept, statErr=%v", runner, tc.name, statErr)
+		}
+	}
+
+	for _, psBin := range findPowerShells() {
+		tag := strings.TrimSuffix(strings.ToLower(filepath.Base(psBin)), filepath.Ext(psBin))
+		for _, tc := range cases {
+			tc := tc
+			t.Run(tag+"_"+tc.name, func(t *testing.T) {
+				runCase(t, psBin, true, tc)
+			})
+		}
+	}
+	if bashBin := findRealBash(); bashBin != "" {
+		for _, tc := range cases {
+			tc := tc
+			t.Run("bash_"+tc.name, func(t *testing.T) {
+				runCase(t, bashBin, false, tc)
+			})
+		}
+	}
+}
+
 func buildMockAdbBinary(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "cdx-mock-adb-*")
@@ -1398,6 +1595,15 @@ func main() {
 		switch {
 		case rest == "shell dumpsys device_policy":
 			fmt.Println("Current Device Policy Manager state:")
+			if strings.Contains(serial, "OURDO") {
+				fmt.Println("  Current Device Owner:")
+				fmt.Println("    admin=ComponentInfo{id.cendoryx.agent/id.cendoryx.agent.admin.CendoryxAdminReceiver}")
+				fmt.Println("    package=id.cendoryx.agent")
+			} else if strings.Contains(serial, "OTHERDO") {
+				fmt.Println("  Current Device Owner:")
+				fmt.Println("    admin=ComponentInfo{com.other.mdm/.AdminReceiver}")
+				fmt.Println("    package=com.other.mdm")
+			}
 			return
 		case rest == "shell dumpsys account":
 			if strings.Contains(serial, "ACCOUNTS") {
@@ -1413,6 +1619,20 @@ func main() {
 		case rest == "shell dpm set-device-owner id.cendoryx.agent/.admin.CendoryxAdminReceiver":
 			fmt.Println("Success: Device owner set to package id.cendoryx.agent")
 			return
+		case rest == "shell date '+%m-%d %H:%M:%S.000'":
+			fmt.Println("12-04 01:55:00.000")
+			return
+		case strings.HasPrefix(rest, "logcat -d "):
+			if strings.Contains(serial, "LOGCAT_T_FAIL") && strings.Contains(rest, " -T ") {
+				fmt.Fprintln(os.Stderr, "logcat: invalid option -- T")
+				os.Exit(1)
+			}
+			if strings.Contains(serial, "REFUSED") {
+				fmt.Println("12-04 01:55:01.123  1234  1234 W CendoryxUsbProvision: usb provisioning refused: deviceOwner=true phase=ENROLLED")
+			} else if strings.Contains(serial, "LOGCATOK") || strings.Contains(serial, "OURDO") {
+				fmt.Println("12-04 01:55:01.123  1234  1234 I CendoryxUsbProvision: usb provisioning processed: Ok; token redacted")
+			}
+			return
 		case rest == "shell am start -n id.cendoryx.agent/.ui.StatusActivity":
 			fmt.Println("Starting: Intent { cmp=id.cendoryx.agent/.ui.StatusActivity }")
 			return
@@ -1420,7 +1640,11 @@ func main() {
 			inBytes, _ := io.ReadAll(os.Stdin)
 			appendLog(logPath, "STDIN:"+serial+":"+string(inBytes)+"\n")
 			fmt.Println("Broadcasting: Intent { act=id.cendoryx.agent.USB_PROVISION (has extras) }")
-			fmt.Println("Broadcast completed: result=-1, data=\"OK\"")
+			if strings.Contains(serial, "REFUSED") || strings.Contains(serial, "UNVERIFIED") || strings.Contains(serial, "LOGCATOK") || strings.Contains(serial, "OURDO") {
+				fmt.Println("Broadcast completed: result=0")
+			} else {
+				fmt.Println("Broadcast completed: result=-1, data=\"OK\"")
+			}
 			return
 		}
 	}
@@ -1490,7 +1714,7 @@ func extractAllQuotedTokens(t *testing.T, body, blockPattern string) []string {
 
 func runProvisionScript(t *testing.T, runner string, args []string, mockAdb, devicesSpec, logFile, stateDir, androidSerial string) ([]byte, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, runner, args...)
 	cmd.WaitDelay = 3 * time.Second

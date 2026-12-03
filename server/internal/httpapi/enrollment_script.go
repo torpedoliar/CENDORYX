@@ -430,7 +430,8 @@ func renderPowerShellProvisionScript(d adbScriptData) string {
 	b.WriteString("param(\n")
 	b.WriteString("    [string]$Serial = '',\n")
 	b.WriteString("    [string]$AdbPath = '',\n")
-	b.WriteString("    [switch]$KeepScript\n")
+	b.WriteString("    [switch]$KeepScript,\n")
+	b.WriteString("    [switch]$Reprovision\n")
 	b.WriteString(")\n\n")
 	b.WriteString("$ErrorActionPreference = 'Stop'\n\n")
 	b.WriteString("$GroupName = " + psSingleQuote(safeGroup) + "\n")
@@ -527,6 +528,28 @@ function Get-Sha256Hex([string]$Path) {
         }
     } finally {
         $sha.Dispose()
+    }
+}
+
+function Invoke-AdbCapture([string[]]$AdbArgs) {
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $raw = & $adb @AdbArgs 2>&1
+        $rc = $LASTEXITCODE
+        $lines = New-Object System.Collections.Generic.List[string]
+        foreach ($item in @($raw)) {
+            if ($null -ne $item) {
+                $lines.Add([string]$item)
+            }
+        }
+        return [pscustomobject]@{
+            ExitCode = $rc
+            Lines    = $lines.ToArray()
+            Text     = ($lines.ToArray() -join "<<BT>>n")
+        }
+    } finally {
+        $ErrorActionPreference = $prevEap
     }
 }
 
@@ -694,10 +717,11 @@ try {
     }
 
     Write-Host '[2/6] Memeriksa daftar perangkat ADB... / Checking ADB devices...'
-    $devicesRaw = & $adb devices 2>&1
-    if ($LASTEXITCODE -ne 0) {
+    $devRes = Invoke-AdbCapture -AdbArgs @('devices')
+    if ($devRes.ExitCode -ne 0) {
         Fail-Provision "Gagal menjalankan adb devices. / Failed to run adb devices."
     }
+    $devicesRaw = $devRes.Lines
     $online = New-Object System.Collections.Generic.List[string]
     $unauthorized = New-Object System.Collections.Generic.List[string]
     $offline = New-Object System.Collections.Generic.List[string]
@@ -715,6 +739,9 @@ try {
 
     $results = New-Object System.Collections.Generic.List[object]
     $hasFailure = $false
+    $hasUnverified = $false
+    $hasSkipped = $false
+    $okCount = 0
     $targets = New-Object System.Collections.Generic.List[string]
 
     if (-not $Serial -and $env:ANDROID_SERIAL) {
@@ -780,8 +807,8 @@ try {
         Write-Host ("--- [{0}/{1}] Perangkat / Device: {2} ---" -f ($i + 1), $targets.Count, $masked)
 
         Write-Host '[4/6] Memeriksa Device Owner & akun perangkat... / Checking Device Owner & device accounts...'
-        $dpLines = & $adb -s $dev shell dumpsys device_policy 2>&1
-        if ($LASTEXITCODE -ne 0) {
+        $dpRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'shell', 'dumpsys', 'device_policy')
+        if ($dpRes.ExitCode -ne 0) {
             $hasFailure = $true
             $results.Add([pscustomobject]@{
                 Serial = $masked
@@ -790,6 +817,7 @@ try {
             })
             continue
         }
+        $dpLines = $dpRes.Lines
         $doBlockLines = New-Object System.Collections.Generic.List[string]
         $inDo = $false
         $doIndent = 0
@@ -825,9 +853,18 @@ try {
             })
             continue
         }
+        if ($alreadyOurDo -and -not $Reprovision) {
+            $hasSkipped = $true
+            $results.Add([pscustomobject]@{
+                Serial = $masked
+                Status = 'SKIPPED'
+                Reason = "Sudah dikelola Cendoryx (Device Owner id.cendoryx.agent aktif); melewati tanpa memakai token. Jalankan dengan -Reprovision bila perangkat belum enrolled. / Already managed by Cendoryx (Device Owner id.cendoryx.agent active); skipping without consuming a token. Re-run with -Reprovision if not yet enrolled."
+            })
+            continue
+        }
         if (-not $alreadyOurDo) {
-            $accts = (& $adb -s $dev shell dumpsys account 2>&1) -join "<<BT>>n"
-            if ($LASTEXITCODE -ne 0) {
+            $acctRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'shell', 'dumpsys', 'account')
+            if ($acctRes.ExitCode -ne 0) {
                 $hasFailure = $true
                 $results.Add([pscustomobject]@{
                     Serial = $masked
@@ -836,6 +873,7 @@ try {
                 })
                 continue
             }
+            $accts = $acctRes.Text
             if ($accts -match 'Account \{name=') {
                 $hasFailure = $true
                 $results.Add([pscustomobject]@{
@@ -848,8 +886,8 @@ try {
         }
 
         Write-Host '[5/6] Memasang APK & mengaktifkan Device Owner... / Installing APK & activating Device Owner...'
-        $installOut = (& $adb -s $dev install -r $tmpApk 2>&1) -join "<<BT>>n"
-        if ($LASTEXITCODE -ne 0) {
+        $installRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'install', '-r', $tmpApk)
+        if ($installRes.ExitCode -ne 0) {
             $hasFailure = $true
             $results.Add([pscustomobject]@{
                 Serial = $masked
@@ -861,8 +899,8 @@ try {
         if ($alreadyOurDo) {
             Write-Host '  Device Owner sudah aktif untuk id.cendoryx.agent. / Device Owner already active for id.cendoryx.agent.'
         } else {
-            $dpmOut = (& $adb -s $dev shell dpm set-device-owner id.cendoryx.agent/.admin.CendoryxAdminReceiver 2>&1) -join "<<BT>>n"
-            if ($LASTEXITCODE -ne 0) {
+            $dpmRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'shell', 'dpm', 'set-device-owner', 'id.cendoryx.agent/.admin.CendoryxAdminReceiver')
+            if ($dpmRes.ExitCode -ne 0) {
                 $hasFailure = $true
                 $results.Add([pscustomobject]@{
                     Serial = $masked
@@ -894,12 +932,32 @@ try {
         $tokenIndex++
         Save-UsedTokenId -Tid $tid
 
+        $sinceTs = ''
+        $tsRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'shell', "date '+%m-%d %H:%M:%S.000'")
+        if ($tsRes.ExitCode -eq 0 -and $tsRes.Lines.Count -gt 0) {
+            $cand = ([string]$tsRes.Lines[0]).Trim()
+            if ($cand -match '^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3}$') {
+                $sinceTs = $cand
+            }
+        }
+
         $qServer = "'" + ($ServerUrl -replace "'", "'\''") + "'"
         $qToken = "'" + ($tok -replace "'", "'\''") + "'"
         $qPins = "'" + ($SpkiPins -replace "'", "'\''") + "'"
         $broadcastCmd = "am broadcast -n id.cendoryx.agent/.admin.UsbProvisionReceiver -a id.cendoryx.agent.USB_PROVISION --es server $qServer --es token $qToken --es server_spki_pins $qPins"
-        $broadcastOut = ($broadcastCmd | & $adb -s $dev shell 2>&1) -join "<<BT>>n"
-        $broadcastExit = $LASTEXITCODE
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $broadcastRaw = ($broadcastCmd | & $adb -s $dev shell 2>&1)
+            $broadcastExit = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+        $broadcastLines = New-Object System.Collections.Generic.List[string]
+        foreach ($item in @($broadcastRaw)) {
+            if ($null -ne $item) { $broadcastLines.Add([string]$item) }
+        }
+        $broadcastOut = $broadcastLines.ToArray() -join "<<BT>>n"
         $tok = ''
         $broadcastCmd = ''
         $qToken = ''
@@ -923,7 +981,57 @@ try {
             continue
         }
 
-        & $adb -s $dev shell am start -n id.cendoryx.agent/.ui.StatusActivity *> $null
+        $confirmed = ($broadcastOut -match 'data="OK"')
+        if (-not $confirmed) {
+            Start-Sleep -Seconds 1
+            $logLines = @()
+            if ($sinceTs) {
+                $logRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'logcat', '-d', '-T', $sinceTs, '-s', 'CendoryxUsbProvision:*')
+                if ($logRes.ExitCode -eq 0) {
+                    $logLines = $logRes.Lines
+                } else {
+                    $logRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'logcat', '-d', '-t', '200', '-s', 'CendoryxUsbProvision:*')
+                    if ($logRes.ExitCode -eq 0) { $logLines = $logRes.Lines }
+                }
+            } else {
+                $logRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'logcat', '-d', '-t', '200', '-s', 'CendoryxUsbProvision:*')
+                if ($logRes.ExitCode -eq 0) { $logLines = $logRes.Lines }
+            }
+
+            $logVerdict = ''
+            foreach ($ln in $logLines) {
+                if ($ln -match '(?i)refused' -or $ln -match '(?i)usb provisioning processed:\s*(Invalid|Missing)\b') {
+                    $logVerdict = 'FAILED'
+                } elseif ($ln -match '(?i)usb provisioning processed:\s*Ok\b' -or $ln -match '(?i)usb provisioning accepted\b') {
+                    $logVerdict = 'OK'
+                }
+            }
+            if ($logVerdict -eq 'FAILED') {
+                $hasFailure = $true
+                $results.Add([pscustomobject]@{
+                    Serial = $masked
+                    Status = 'FAILED'
+                    Reason = "Agen menolak konfigurasi USB (logcat CendoryxUsbProvision: refused/invalid; kemungkinan perangkat sudah enrolled). / Agent refused USB provisioning (check if already enrolled)."
+                })
+                continue
+            }
+            if ($logVerdict -eq 'OK') {
+                $confirmed = $true
+            }
+        }
+
+        if (-not $confirmed) {
+            $hasUnverified = $true
+            $results.Add([pscustomobject]@{
+                Serial = $masked
+                Status = 'UNVERIFIED'
+                Reason = "Broadcast terkirim tetapi belum ada konfirmasi penerimaan agen di broadcast maupun logcat. Periksa layar perangkat (StatusActivity) dan dashboard /devices. / Broadcast sent without positive agent confirmation in broadcast or logcat. Verify device screen (StatusActivity) and /devices."
+            })
+            continue
+        }
+
+        [void](Invoke-AdbCapture -AdbArgs @('-s', $dev, 'shell', 'am', 'start', '-n', 'id.cendoryx.agent/.ui.StatusActivity'))
+        $okCount++
         $results.Add([pscustomobject]@{
             Serial = $masked
             Status = 'OK'
@@ -939,16 +1047,16 @@ try {
     }
     Write-Host ("Sisa token batch / Remaining batch tokens: {0} / {1}" -f $remaining, $totalTokens)
 
-    if ($hasFailure) {
+    if ($hasFailure -or $hasUnverified) {
         Write-LeftoverTokenWarning -Remaining $remaining -Total $totalTokens
         exit 1
     }
 
-    if ($remaining -gt 0) {
+    if ($hasSkipped -or $remaining -gt 0) {
         Write-LeftoverTokenWarning -Remaining $remaining -Total $totalTokens
     }
 
-    if (-not $KeepScript -and $remaining -eq 0 -and $PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
+    if (-not $KeepScript -and -not $hasFailure -and -not $hasUnverified -and -not $hasSkipped -and $remaining -eq 0 -and $okCount -gt 0 -and $PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
         Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
         if (Test-Path -LiteralPath $stateFile) {
             Remove-Item -LiteralPath $stateFile -Force -ErrorAction SilentlyContinue
@@ -956,7 +1064,11 @@ try {
     }
 
     Write-Host ""
-    Write-Host "SUKSES / OK: Seluruh perangkat dalam batch selesai diprovisikan." -ForegroundColor Green
+    if ($hasSkipped) {
+        Write-Host "SELESAI / DONE: Sebagian perangkat dilewati karena sudah dikelola Cendoryx." -ForegroundColor Yellow
+    } else {
+        Write-Host "SUKSES / OK: Seluruh perangkat dalam batch selesai diprovisikan." -ForegroundColor Green
+    }
 } finally {
     if ($Tokens) {
         for ($ti = 0; $ti -lt $Tokens.Count; $ti++) {
@@ -1016,6 +1128,7 @@ SERIAL="${SERIAL#"${SERIAL%%[![:space:]]*}"}"
 SERIAL="${SERIAL%"${SERIAL##*[![:space:]]}"}"
 ADB_BIN="${ADB:-}"
 KEEP_SCRIPT=0
+REPROVISION=0
 TMP_DIR=""
 SCRIPT_SELF="${BASH_SOURCE[0]:-$0}"
 SCRIPT_NAME="$(basename -- "$SCRIPT_SELF")"
@@ -1109,8 +1222,10 @@ while [[ $# -gt 0 ]]; do
       ADB_BIN="$2"; shift 2 ;;
     --keep-script)
       KEEP_SCRIPT=1; shift ;;
+    --reprovision)
+      REPROVISION=1; shift ;;
     -h|--help)
-      echo "Usage: $0 [--serial <id>] [--adb <path>] [--keep-script]"
+      echo "Usage: $0 [--serial <id>] [--adb <path>] [--keep-script] [--reprovision]"
       exit 0 ;;
     *)
       fail "Argumen tidak dikenal: $1 / Unknown argument: $1" ;;
@@ -1186,6 +1301,9 @@ main() {
   local res_serial=() res_status=() res_reason=()
   local targets=()
   local has_failure=0
+  local has_unverified=0
+  local has_skipped=0
+  local ok_count=0
 
   if [[ -n "$SERIAL" ]]; then
     local x
@@ -1313,6 +1431,13 @@ main() {
       res_reason+=("Perangkat sudah memiliki Device Owner lain. Lakukan factory reset terlebih dahulu. / Device already has another Device Owner. Factory reset required.")
       continue
     fi
+    if [[ "$already_our_do" -eq 1 && "$REPROVISION" -eq 0 ]]; then
+      has_skipped=1
+      res_serial+=("$masked")
+      res_status+=("SKIPPED")
+      res_reason+=("Sudah dikelola Cendoryx (Device Owner id.cendoryx.agent aktif); melewati tanpa memakai token. Jalankan dengan --reprovision bila perangkat belum enrolled. / Already managed by Cendoryx (Device Owner id.cendoryx.agent active); skipping without consuming a token. Re-run with --reprovision if not yet enrolled.")
+      continue
+    fi
 
     if [[ "$already_our_do" -eq 0 ]]; then
       local accts=""
@@ -1371,6 +1496,14 @@ main() {
     token_index=$((token_index + 1))
     mark_token_used "$tid"
 
+    local since_ts=""
+    local ts_cand=""
+    if ts_cand="$("$adb_cmd" -s "$dev" shell "date '+%m-%d %H:%M:%S.000'" 2>/dev/null | head -n 1 | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"; then
+      if [[ "$ts_cand" =~ ^[0-9]{2}-[0-9]{2}[[:space:]]+[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}$ ]]; then
+        since_ts="$ts_cand"
+      fi
+    fi
+
     local q_server q_tok q_pins
     q_server="$(sh_sq "$SERVER_URL")"
     q_tok="$(sh_sq "$tok")"
@@ -1397,7 +1530,50 @@ main() {
       continue
     fi
 
+    local confirmed=0
+    if grep -Eq 'data="OK"' <<<"$b_out"; then
+      confirmed=1
+    else
+      sleep 1
+      local log_text=""
+      if [[ -n "$since_ts" ]]; then
+        if ! log_text="$("$adb_cmd" -s "$dev" logcat -d -T "$since_ts" -s 'CendoryxUsbProvision:*' 2>&1)"; then
+          log_text="$("$adb_cmd" -s "$dev" logcat -d -t 200 -s 'CendoryxUsbProvision:*' 2>&1 || true)"
+        fi
+      else
+        log_text="$("$adb_cmd" -s "$dev" logcat -d -t 200 -s 'CendoryxUsbProvision:*' 2>&1 || true)"
+      fi
+      local log_verdict="" log_line=""
+      while IFS= read -r log_line; do
+        [[ -n "$log_line" ]] || continue
+        if grep -Eiq 'refused|usb provisioning processed:[[:space:]]*(invalid|missing)(;|[[:space:]]|$)' <<<"$log_line"; then
+          log_verdict="FAILED"
+        elif grep -Eiq 'usb provisioning processed:[[:space:]]*ok(;|[[:space:]]|$)|usb provisioning accepted([[:space:]]|$)' <<<"$log_line"; then
+          log_verdict="OK"
+        fi
+      done <<< "$log_text"
+      if [[ "$log_verdict" == "FAILED" ]]; then
+        has_failure=1
+        res_serial+=("$masked")
+        res_status+=("FAILED")
+        res_reason+=("Agen menolak konfigurasi USB (logcat CendoryxUsbProvision: refused/invalid; kemungkinan perangkat sudah enrolled). / Agent refused USB provisioning (check if already enrolled).")
+        continue
+      fi
+      if [[ "$log_verdict" == "OK" ]]; then
+        confirmed=1
+      fi
+    fi
+
+    if [[ "$confirmed" -ne 1 ]]; then
+      has_unverified=1
+      res_serial+=("$masked")
+      res_status+=("UNVERIFIED")
+      res_reason+=("Broadcast terkirim tetapi belum ada konfirmasi penerimaan agen di broadcast maupun logcat. Periksa layar perangkat (StatusActivity) dan dashboard /devices. / Broadcast sent without positive agent confirmation in broadcast or logcat. Verify device screen (StatusActivity) and /devices.")
+      continue
+    fi
+
     "$adb_cmd" -s "$dev" shell am start -n id.cendoryx.agent/.ui.StatusActivity >/dev/null 2>&1 || true
+    ok_count=$((ok_count + 1))
     res_serial+=("$masked")
     res_status+=("OK")
     res_reason+=("Berhasil diprovisikan. Periksa 'Status: enrolled' di layar perangkat & /devices. / Provisioned. Verify 'Status: enrolled' on device & /devices.")
@@ -1412,16 +1588,16 @@ main() {
   done
   echo "Sisa token batch / Remaining batch tokens: $remaining / $total_tokens"
 
-  if [[ "$has_failure" -ne 0 ]]; then
+  if [[ "$has_failure" -ne 0 || "$has_unverified" -ne 0 ]]; then
     warn_leftover_tokens "$remaining" "$total_tokens"
     exit 1
   fi
 
-  if [[ "$remaining" -gt 0 ]]; then
+  if [[ "$has_skipped" -ne 0 || "$remaining" -gt 0 ]]; then
     warn_leftover_tokens "$remaining" "$total_tokens"
   fi
 
-  if [[ "$KEEP_SCRIPT" -eq 0 && "$remaining" -eq 0 && -f "$SCRIPT_SELF" ]]; then
+  if [[ "$KEEP_SCRIPT" -eq 0 && "$has_failure" -eq 0 && "$has_unverified" -eq 0 && "$has_skipped" -eq 0 && "$remaining" -eq 0 && "$ok_count" -gt 0 && -f "$SCRIPT_SELF" ]]; then
     rm -f -- "$SCRIPT_SELF" || true
     if [[ -f "$STATE_FILE" ]]; then
       rm -f -- "$STATE_FILE" || true
@@ -1429,7 +1605,11 @@ main() {
   fi
 
   echo ""
-  echo "SUKSES / OK: Seluruh perangkat dalam batch selesai diprovisikan."
+  if [[ "$has_skipped" -ne 0 ]]; then
+    echo "SELESAI / DONE: Sebagian perangkat dilewati karena sudah dikelola Cendoryx."
+  else
+    echo "SUKSES / OK: Seluruh perangkat dalam batch selesai diprovisikan."
+  fi
 }
 
 main "$@"
