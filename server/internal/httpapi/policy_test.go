@@ -284,9 +284,9 @@ func TestPolicyDraftValidationAndConflict(t *testing.T) {
 	pol.err = &store.KioskPreflightError{
 		Report: store.KioskPreflightReport{
 			Ready:                false,
-			PublishBlockedReason: store.PublishBlockedCategoryPendingPR2,
+			PublishBlockedReason: store.PublishBlockedAgentUpgradeRequired,
 			TargetDeviceCount:    1,
-			SatisfiedCount:       1,
+			SatisfiedCount:       0,
 			UnmetDevices:         []store.KioskPreflightUnmetDevice{},
 		},
 	}
@@ -294,7 +294,7 @@ func TestPolicyDraftValidationAndConflict(t *testing.T) {
 		t.Fatalf("preflight failed publish = %d, want 422", rr.Code)
 	} else {
 		var body kioskPreflightErrorResponse
-		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || body.Status != "kiosk_preflight_failed" || body.Preflight.PublishBlockedReason != store.PublishBlockedCategoryPendingPR2 {
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil || body.Status != "kiosk_preflight_failed" || body.Preflight.PublishBlockedReason != store.PublishBlockedAgentUpgradeRequired {
 			t.Fatalf("422 body = %s (%v)", rr.Body.String(), err)
 		}
 	}
@@ -435,20 +435,24 @@ func TestEnrollmentValidationAndRoleGates(t *testing.T) {
 }
 
 func TestKioskPreflightEndpoint(t *testing.T) {
+	ver := "0.2.0-pr1"
+	verCode := int64(2)
 	pol := &fakePolicies{
 		detail: samplePolicy(),
 		preflight: store.KioskPreflightReport{
 			Ready:                false,
-			PublishBlockedReason: store.PublishBlockedCategoryPendingPR2,
+			PublishBlockedReason: store.PublishBlockedAgentUpgradeRequired,
 			TargetDeviceCount:    2,
 			SatisfiedCount:       1,
 			OfflineCachedCount:   1,
 			UnmetDevices: []store.KioskPreflightUnmetDevice{{
-				DeviceID:        "00000000-0000-0000-0000-0000000000d1",
-				DeviceName:      "TC52-001",
-				ConnectionState: "online",
-				Reason:          "unmet_requirements",
-				UnmetItems:      []store.KioskPreflightUnmetItem{{Type: "category", Category: "camera", Reason: "missing_category"}},
+				DeviceID:         "00000000-0000-0000-0000-0000000000d1",
+				DeviceName:       "TC52-001",
+				AgentVersion:     &ver,
+				AgentVersionCode: &verCode,
+				ConnectionState:  "online",
+				Reason:           "agent_unsupported",
+				UnmetItems:       []store.KioskPreflightUnmetItem{{Type: "category", Category: "camera", Reason: "agent_unsupported"}},
 			}},
 		},
 	}
@@ -457,8 +461,8 @@ func TestKioskPreflightEndpoint(t *testing.T) {
 
 	if rr := do(h, c, "POST", path, `{"rules":{"kiosk":{"items":[{"type":"category","category":"camera"}]}}}`); rr.Code != http.StatusOK {
 		t.Fatalf("preflight = %d %s", rr.Code, rr.Body.String())
-	} else if !strings.Contains(rr.Body.String(), `"publish_blocked_reason":"category_apply_pending_pr2"`) {
-		t.Fatalf("missing guardrail field: %s", rr.Body.String())
+	} else if !strings.Contains(rr.Body.String(), `"publish_blocked_reason":"agent_upgrade_required"`) || !strings.Contains(rr.Body.String(), `"agent_version":"0.2.0-pr1"`) {
+		t.Fatalf("missing guardrail/agent_version fields: %s", rr.Body.String())
 	}
 	if !strings.Contains(pol.gotPreflightIn, `"camera"`) {
 		t.Fatalf("rules not forwarded: %q", pol.gotPreflightIn)

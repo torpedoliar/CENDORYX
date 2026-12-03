@@ -845,7 +845,7 @@ export type ApiKioskPreflightUnmetItem = {
   type: "category" | "package"
   category?: KioskCategory
   package?: string
-  reason: "no_inventory" | "stale_inventory" | "missing_category" | "missing_package" | "not_launchable"
+  reason: "no_inventory" | "stale_inventory" | "missing_category" | "missing_package" | "not_launchable" | "agent_unsupported" | "blocked_by_apps_rule"
 }
 
 export type ApiKioskPreflightUnmetDevice = {
@@ -854,6 +854,8 @@ export type ApiKioskPreflightUnmetDevice = {
   serial_number?: string
   manufacturer?: string
   model?: string
+  agent_version?: string
+  agent_version_code?: number
   connection_state: string
   inventory_reported_at?: string
   reason: string

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -188,6 +189,41 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 		}
 		if d.AppliedPolicyVersion == nil || *d.AppliedPolicyVersion != 7 || d.PolicyApplyState == nil {
 			t.Fatalf("enforcement report was erased by a heartbeat without one: %+v", d)
+		}
+	})
+
+	t.Run("agent_capabilities persists and fails closed when absent on later heartbeat", func(t *testing.T) {
+		if err := pApp.RecordHeartbeat(ctx, tenantA, deviceID, Heartbeat{
+			AgentCapabilities: []string{"kiosk_categories_v1"},
+		}, now.Add(4*time.Minute)); err != nil {
+			t.Fatalf("heartbeat with capabilities: %v (missing GRANT UPDATE on agent_capabilities fails here)", err)
+		}
+		var caps []string
+		if err := pMig.pool.QueryRow(ctx, "SELECT agent_capabilities FROM device WHERE id = $1", deviceID).Scan(&caps); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(caps, []string{"kiosk_categories_v1"}) {
+			t.Fatalf("agent_capabilities = %v, want [kiosk_categories_v1]", caps)
+		}
+		// Legacy / downgraded heartbeat without capabilities must overwrite to '{}' (NOT COALESCE).
+		if err := pApp.RecordHeartbeat(ctx, tenantA, deviceID, Heartbeat{}, now.Add(5*time.Minute)); err != nil {
+			t.Fatalf("heartbeat without capabilities: %v", err)
+		}
+		if err := pMig.pool.QueryRow(ctx, "SELECT agent_capabilities FROM device WHERE id = $1", deviceID).Scan(&caps); err != nil {
+			t.Fatal(err)
+		}
+		if len(caps) != 0 {
+			t.Fatalf("agent_capabilities = %v, want empty '{}' after absent heartbeat", caps)
+		}
+	})
+
+	t.Run("agent_capabilities constraint rejects NULL array elements", func(t *testing.T) {
+		_, err := pMig.pool.Exec(ctx, "UPDATE device SET agent_capabilities = ARRAY['kiosk_categories_v1', NULL::text] WHERE id = $1", deviceID)
+		if err == nil {
+			t.Fatal("expected CHECK constraint device_agent_capabilities_valid to reject NULL element, got nil")
+		}
+		if !strings.Contains(err.Error(), "device_agent_capabilities_valid") {
+			t.Fatalf("unexpected error for NULL agent_capabilities element: %v", err)
 		}
 	})
 

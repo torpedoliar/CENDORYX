@@ -55,8 +55,10 @@ class AndroidPolicyApplierTest {
     }
 
     @Test fun replacesLegacyStockPreferenceAndRequestsKioskImmediately() {
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
         dpm.addPersistentPreferredActivity(admin, filter, stock)
-        applier.applyAll(listOf(KioskRule(listOf(app.packageName, "com.android.settings"))))
+        val result = applier.applyAll(listOf(KioskRule(listOf(app.packageName, "com.android.settings"))))
+        assertEquals(RuleApplyState.APPLIED, result.first { it.rule == "kiosk" }.state)
         val preferred = mutableListOf<ComponentName>()
         pm.getPersistentPreferredActivities(mutableListOf(), preferred, stock.packageName)
         assertTrue(preferred.isEmpty())

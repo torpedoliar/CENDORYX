@@ -1154,16 +1154,19 @@ export const en = {
     "preflightReady": "All target devices satisfy kiosk app requirements.",
     "preflightSummary": "{{ready}} of {{total}} target devices ready",
     "preflightOfflineCached": "{{n}} offline device(s) passed using fresh inventory (< 24h).",
-    "preflightCategoryBlocked": "Preview & draft only in PR 1: policies with universal categories can be saved as drafts and previewed, while publishing is blocked until agent apply support lands in PR 2.",
+    "preflightNoCapableDevices": "No active Android devices in this group yet. Add and enroll at least one capable device before publishing a category policy.",
+    "preflightAgentUpgradeRequired": "One or more target devices are running an older agent without kiosk_categories_v1 support. Upgrade the agent on those devices before publishing.",
     "preflightItemsMismatch": "Kiosk items and allowlist do not match. Save from Kiosk Builder or align the package lists before publishing.",
     "preflightNoInventory": "No app inventory reported yet",
     "preflightReportedAt": "Inventory {{time}}",
     "preflightReason": {
+      "agent_unsupported": "Agent upgrade required",
       "no_inventory": "No inventory",
       "stale_inventory": "Inventory >= 24h old",
       "missing_category": "No app for category",
       "missing_package": "Package not installed",
-      "not_launchable": "App has no launcher icon"
+      "not_launchable": "App has no launcher icon",
+      "blocked_by_apps_rule": "Blocked by apps rule"
     },
     "cat": {
       "camera": "Camera",

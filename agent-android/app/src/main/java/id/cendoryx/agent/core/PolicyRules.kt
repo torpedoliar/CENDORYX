@@ -94,6 +94,7 @@ data class KioskRule(
     val layout: KioskLayout? = null,
     val items: List<KioskItem> = emptyList(),
     val modelOverrides: List<KioskModelOverride> = emptyList(),
+    val hasItems: Boolean = false,
 ) : PolicyRule() {
     override val name: String get() = PolicyRuleNames.KIOSK
 }
@@ -424,7 +425,11 @@ object PolicyRules {
             }
         }
         val layout = if (obj.containsKey("layout")) parseKioskLayout(obj["layout"], unsupported) else null
-        return KioskRule(packages, exitPin, layout, items, modelOverrides)
+        if (layout?.mode == "single" && hasItems && items.size > 1) {
+            unsupported.add(UnsupportedRule(key, "single mode allows at most 1 item"))
+            return null
+        }
+        return KioskRule(packages, exitPin, layout, items, modelOverrides, hasItems)
     }
 
     private fun parseKioskItems(

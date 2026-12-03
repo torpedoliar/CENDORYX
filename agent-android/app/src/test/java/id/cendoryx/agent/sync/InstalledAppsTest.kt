@@ -10,6 +10,10 @@ import android.content.pm.PackageInfo
 import android.provider.AlarmClock
 import android.provider.MediaStore
 import id.cendoryx.agent.core.KioskCategory
+import id.cendoryx.agent.core.KioskItem
+import id.cendoryx.agent.core.KioskMode
+import id.cendoryx.agent.core.KioskResolver
+import id.cendoryx.agent.core.KioskRule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -142,6 +146,7 @@ class InstalledAppsTest {
         )
 
         val collected = InstalledApps.collect(app).associateBy { it.packageName }
+        assertEquals(InstalledApps.collect(app), KioskCategoryMatcher.collect(app))
 
         val cam = collected["com.vendor.camera"]!!
         assertEquals("Vendor Camera", cam.label)
@@ -176,5 +181,58 @@ class InstalledAppsTest {
         }
         val collected = InstalledApps.collect(app)
         assertEquals(500, collected.size)
+    }
+
+    @Test fun inventoryAndMatcherAgreeDeterministicallyBeyond500Packages() {
+        // Install >500 non-launchable packages first (in insertion order AND alphabetically before zzz.*).
+        for (i in 1..510) {
+            installApp("com.aaa.bulk%03d".format(i), "Bulk $i", launchable = false)
+        }
+        // Install launchable category candidates AFTER index 500 in PackageManager order:
+        // one early alphabetically (com.a.cam) and one late alphabetically (zzz.vendor.cam).
+        installApp(
+            "zzz.vendor.cam",
+            "Zzz Camera",
+            launchable = true,
+            extraFilters = listOf(IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE)),
+        )
+        installApp(
+            "com.a.cam",
+            "Aaa Camera",
+            launchable = true,
+            extraFilters = listOf(IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE)),
+        )
+
+        val inventory = InstalledApps.collect(app)
+        val matcher = KioskCategoryMatcher.collect(app)
+        assertEquals(500, inventory.size)
+        assertEquals(inventory, matcher)
+        assertTrue(inventory.any { it.packageName == "com.a.cam" && KioskCategory.CAMERA in it.categories })
+        assertTrue(inventory.any { it.packageName == "zzz.vendor.cam" && KioskCategory.CAMERA in it.categories })
+
+        val rule = KioskRule(
+            allowlist = emptyList(),
+            items = listOf(KioskItem.Category(KioskCategory.CAMERA)),
+            hasItems = true,
+        )
+        val planFromInventory = KioskResolver.resolve(
+            rule = rule,
+            blockedPackages = emptySet(),
+            manufacturer = "Zebra",
+            model = "TC52",
+            installedApps = inventory,
+            agentPackage = app.packageName,
+        )
+        val planFromMatcher = KioskResolver.resolve(
+            rule = rule,
+            blockedPackages = emptySet(),
+            manufacturer = "Zebra",
+            model = "TC52",
+            installedApps = matcher,
+            agentPackage = app.packageName,
+        )
+        assertEquals(KioskMode.LAUNCHER, planFromMatcher.decision.mode)
+        assertEquals(planFromInventory, planFromMatcher)
+        assertEquals(listOf("com.a.cam"), planFromMatcher.tilePackages)
     }
 }

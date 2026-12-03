@@ -8,6 +8,7 @@ import android.graphics.Typeface
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -23,9 +24,11 @@ import id.cendoryx.agent.admin.CendoryxAdminReceiver
 import id.cendoryx.agent.core.KioskLayout
 import id.cendoryx.agent.core.KioskMode
 import id.cendoryx.agent.core.KioskPlan
+import id.cendoryx.agent.core.KioskResolver
 import id.cendoryx.agent.core.KioskStripConfig
 import id.cendoryx.agent.store.AgentStore
 import id.cendoryx.agent.sync.AndroidPolicyApplier
+import id.cendoryx.agent.sync.KioskCategoryMatcher
 
 /**
  * Multi-app kiosk launcher (ADR 0049): the home target while a multi-package kiosk rule is
@@ -50,14 +53,35 @@ class KioskLauncherActivity : Activity() {
             leaveKiosk()
             return
         }
+        val rulesMap = KioskExitGesture.policyRulesMap(store)
         val rule = KioskExitGesture.kioskRule(store)
-        val allowlist = rule?.allowlist ?: emptyList()
-        val plan = KioskPlan.forAllowlist(allowlist, packageName, ::isLaunchable)
-        if (plan.mode != KioskMode.LAUNCHER) {
-            // The kiosk rule is gone but the platform may still hold the HOME role for this
-            // app (a DO persistent-preferred activity registers one, and no public API
-            // revokes it). Finishing alone would bounce home back here; hand the user to
-            // the stock home explicitly instead (ADR 0049).
+        val installed = KioskCategoryMatcher.collect(this)
+        val plan = rule?.let {
+            KioskResolver.resolve(
+                rule = it,
+                blockedPackages = KioskExitGesture.blockedPackages(store),
+                manufacturer = Build.MANUFACTURER ?: "",
+                model = Build.MODEL ?: "",
+                installedApps = installed,
+                agentPackage = packageName,
+                installedPackages = installed.mapTo(HashSet()) { app -> app.packageName },
+            )
+        }
+        val safeFallback = if (plan?.decision?.mode == KioskMode.FAILED || (rule == null && rulesMap.containsKey("kiosk"))) {
+            store.lastSafeKiosk()?.takeIf { it.mode == KioskMode.LAUNCHER }
+        } else null
+
+        val tiles: List<String>
+        val layout: KioskLayout?
+        if (plan?.decision?.mode == KioskMode.LAUNCHER) {
+            tiles = plan.tilePackages
+            layout = rule.layout
+        } else if (safeFallback != null) {
+            tiles = safeFallback.tilePackages
+            layout = safeFallback.layout
+        } else {
+            // The kiosk rule is gone or non-launcher and no safe launcher fallback applies:
+            // hand the user to the stock home explicitly instead (ADR 0049).
             handOffToSystemHome()
             finish()
             return
@@ -67,7 +91,7 @@ class KioskLauncherActivity : Activity() {
         if (!locked) {
             try { startLockTask() } catch (_: Exception) { /* next resume retries */ }
         }
-        buildTiles(allowlist, rule?.layout)
+        buildTiles(tiles, layout)
     }
 
     private fun leaveKiosk() {
@@ -100,12 +124,6 @@ class KioskLauncherActivity : Activity() {
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
 
-    private fun isLaunchable(pkg: String): Boolean = try {
-        packageManager.getLaunchIntentForPackage(pkg) != null
-    } catch (_: Exception) {
-        false
-    }
-
     private fun isOnlineWifi(): Boolean {
         val cm = getSystemService(ConnectivityManager::class.java) ?: return false
         val active = cm.activeNetwork ?: return false
@@ -114,7 +132,7 @@ class KioskLauncherActivity : Activity() {
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
-    private fun buildTiles(allowlist: List<String>, layout: KioskLayout?) {
+    private fun buildTiles(tilePackages: List<String>, layout: KioskLayout?) {
         val widthDp = resources.configuration.screenWidthDp
         val columns = KioskPlan.resolvedColumns(layout, widthDp)
         val outer = dp(16)
@@ -129,7 +147,7 @@ class KioskLauncherActivity : Activity() {
         }
         val grid = GridLayout(this).apply { columnCount = columns }
         var index = 0
-        for (pkg in allowlist.distinct()) {
+        for (pkg in tilePackages.distinct()) {
             if (pkg == packageName) continue // the launcher itself is not a tile
             val launch = try { packageManager.getLaunchIntentForPackage(pkg) } catch (_: Exception) { null }
             val params = GridLayout.LayoutParams().apply {

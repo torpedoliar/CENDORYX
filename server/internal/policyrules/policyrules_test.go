@@ -15,6 +15,7 @@ func TestValidateAcceptsSupportedRules(t *testing.T) {
 		`{"kiosk":{"allowlist":["com.android.settings"]}}`,
 		`{"kiosk":{"allowlist":["id.cendoryx.agent","org.other.pkg2"]}}`,
 		`{"kiosk":{"items":[{"type":"category","category":"camera"},{"type":"package","package":"com.sli.qc"}]}}`,
+		`{"kiosk":{"items":[{"type":"category","category":"camera"}],"layout":{"mode":"single"}}}`,
 		`{"kiosk":{"items":[{"type":"category","category":"camera"}],"model_overrides":[{"manufacturer":"Zebra Technologies","model":"TC52","category":"camera","package":"com.zebra.camera"}]}}`,
 		`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc"],"items":[{"type":"category","category":"browser"},{"type":"package","package":"com.sli.qc"}]}}`,
 		`{"password":{"quality":"numeric","min_length":4}}`,
@@ -272,6 +273,7 @@ func TestValidateKioskItemsAndModelOverrides(t *testing.T) {
 		{`{"kiosk":{"items":[{"type":"package","package":"com.sli.qc"}]},"apps":{"blocked":["com.sli.qc"]}}`, "cannot be both kiosk-allowed and blocked"},
 		{`{"kiosk":{"items":[{"type":"category","category":"camera"}],"model_overrides":[{"manufacturer":"Zebra","model":"TC52","category":"camera","package":"com.zebra.cam"}]},"apps":{"blocked":["com.zebra.cam"]}}`, "cannot be both kiosk-allowed and blocked"},
 		{`{"kiosk":{"allowlist":["com.a.b","com.c.d"]}}`, "multi-app kiosk requires id.cendoryx.agent"},
+		{`{"kiosk":{"items":[{"type":"category","category":"camera"},{"type":"package","package":"com.sli.qc"}],"layout":{"mode":"single"}}}`, "kiosk single mode allows at most 1 item"},
 	} {
 		err := Validate([]byte(bad.rules))
 		if err == nil || !strings.Contains(err.Error(), bad.want) {

@@ -115,7 +115,7 @@ export const kioskProfiles: KioskProfile[] = [
   },
   {
     id: 'k-line', name: 'Production Line', groupIds: ['g-l1-ckr', 'g-l3-krw'], version: 4,
-    config: { mode: 'single', items: pkgItems(['mes', 'safety']), modelOverrides: [], columns: 2, tile: 'l', showLogo: true, headerTitle: 'Line', wallpaper: 'graphite', strip: { operator: true, battery: true, wifi: true, clock: true, endShift: true } },
+    config: { mode: 'single', items: pkgItems(['mes']), modelOverrides: [], columns: 2, tile: 'l', showLogo: true, headerTitle: 'Line', wallpaper: 'graphite', strip: { operator: true, battery: true, wifi: true, clock: true, endShift: true } },
   },
   {
     id: 'k-qc', name: 'QC Tablet', groupIds: ['g-qc-krw'], version: 3,

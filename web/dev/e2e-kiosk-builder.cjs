@@ -132,13 +132,20 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
       }
       if (path === '/v1/policies/' + policyB + '/kiosk-preflight' && method === 'POST') {
         state.preflightCalls++;
-        const reqRules = req.postDataJSON()?.rules ?? state.rulesB;
-        const items = reqRules?.kiosk?.items ?? [];
-        const hasCat = Array.isArray(items) && items.some((it) => it.type === 'category');
-        if (hasCat) {
+        if (state.preflightMode === 'no_capable') {
           return route.fulfill({ json: {
             ready: false,
-            publish_blocked_reason: 'category_apply_pending_pr2',
+            publish_blocked_reason: 'no_capable_target_devices',
+            target_device_count: 0,
+            satisfied_count: 0,
+            offline_cached_count: 0,
+            unmet_devices: [],
+          } });
+        }
+        if (state.preflightMode === 'agent_upgrade') {
+          return route.fulfill({ json: {
+            ready: false,
+            publish_blocked_reason: 'agent_upgrade_required',
             target_device_count: 2,
             satisfied_count: 1,
             offline_cached_count: 1,
@@ -147,10 +154,30 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
               device_name: 'XCover-002',
               manufacturer: 'Samsung',
               model: 'SM-G736B',
+              agent_version: '0.2.0-pr1',
+              agent_version_code: 8,
+              connection_state: 'online',
+              inventory_reported_at: '2026-12-02T09:10:00Z',
+              reason: 'agent_unsupported',
+              unmet_items: [{ type: 'category', category: 'camera', reason: 'agent_unsupported' }],
+            }],
+          } });
+        }
+        if (state.preflightMode === 'blocked_by_apps') {
+          return route.fulfill({ json: {
+            ready: false,
+            target_device_count: 2,
+            satisfied_count: 1,
+            offline_cached_count: 0,
+            unmet_devices: [{
+              device_id: devSamsung,
+              device_name: 'XCover-002',
+              manufacturer: 'Samsung',
+              model: 'SM-G736B',
               connection_state: 'online',
               inventory_reported_at: '2026-12-02T09:10:00Z',
               reason: 'unmet_requirements',
-              unmet_items: [{ type: 'category', category: 'camera', reason: 'missing_category' }],
+              unmet_items: [{ type: 'category', category: 'camera', reason: 'blocked_by_apps_rule' }],
             }],
           } });
         }
@@ -242,7 +269,7 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     ]);
     assert.deepEqual(state.rulesB.kiosk.allowlist, ['id.cendoryx.agent', 'com.android.chrome', 'com.sli.qc']);
 
-    // 2. Category-only draft (PR 1 guardrail: never emit allowlist: ['id.cendoryx.agent']).
+    // 2. Category-only draft + Stage 2 preflight gates (no_capable, agent_upgrade, blocked_by_apps) + single-mode category publish.
     await page.locator('li', { hasText: 'com.android.chrome' }).getByRole('button', { name: 'Remove from kiosk' }).click();
     await page.locator('li', { hasText: 'com.android.chrome' }).waitFor({ state: 'detached' });
     await page.locator('li', { hasText: 'Browser' }).getByRole('button', { name: 'Remove from kiosk' }).click();
@@ -254,14 +281,44 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     assert.equal(state.rulesB.kiosk.allowlist, undefined, 'category-only draft must NOT sneak in allowlist: ["id.cendoryx.agent"]');
     assert.deepEqual(state.rulesB.kiosk.items, [{ type: 'category', category: 'camera' }]);
 
-    // Open Review on category policy -> PR 1 guardrail notice + unmet device shown + Confirm publish disabled.
+    // Stage 2: no_capable_target_devices blocks publish.
+    state.preflightMode = 'no_capable';
     await page.getByRole('button', { name: 'Review & publish' }).click();
-    await review.getByText(/Preview & draft only in PR 1/).waitFor({ timeout: 10000 });
+    await review.getByText(/No active Android devices in this group/).waitFor({ timeout: 10000 });
+    assert.equal(await review.getByRole('button', { name: 'Confirm publish' }).isDisabled(), true, 'no capable devices must disable Confirm publish');
+
+    // Stage 2: agent_upgrade_required surfaces device agent_version + blocks publish.
+    state.preflightMode = 'agent_upgrade';
+    await review.getByRole('button', { name: 'Re-check' }).click();
+    await review.getByText(/kiosk_categories_v1/).waitFor({ timeout: 10000 });
+    await review.getByText('v0.2.0-pr1 (8)').waitFor();
     await review.getByText('XCover-002').waitFor();
-    assert.equal(await review.getByRole('button', { name: 'Confirm publish' }).isDisabled(), true, 'category policy publish must be disabled in PR 1');
+    assert.equal(await review.getByRole('button', { name: 'Confirm publish' }).isDisabled(), true, 'agent_unsupported must disable Confirm publish');
+
+    // Stage 2: blocked_by_apps_rule surfaces reason + blocks publish.
+    state.preflightMode = 'blocked_by_apps';
+    await review.getByRole('button', { name: 'Re-check' }).click();
+    await review.getByText(/Blocked by apps rule/).waitFor({ timeout: 10000 });
+    assert.equal(await review.getByRole('button', { name: 'Confirm publish' }).isDisabled(), true, 'blocked_by_apps_rule must disable Confirm publish');
     await review.getByRole('button', { name: 'Cancel' }).click();
 
-    // Remove Camera category and restore Chrome manual package to verify publish preflight flows.
+    // Stage 2: Single app mode with 1 category item prevents adding a 2nd item, sends items without dummy allowlist, and publishes!
+    state.preflightMode = 'ready';
+    await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'Single app' }).click();
+    assert.equal(await page.getByRole('button', { name: /^Browser\b/ }).isDisabled(), true, 'single mode at 1 item must disable adding more items');
+    await saveAndWait();
+    assert.equal(state.rulesB.kiosk.layout.mode, 'single');
+    assert.equal(state.rulesB.kiosk.allowlist, undefined, 'single category item must NOT emit dummy allowlist');
+    assert.deepEqual(state.rulesB.kiosk.items, [{ type: 'category', category: 'camera' }]);
+
+    await page.getByRole('button', { name: 'Review & publish' }).click();
+    await review.getByText('All target devices satisfy kiosk app requirements.').waitFor({ timeout: 10000 });
+    await review.getByRole('button', { name: 'Confirm publish' }).click();
+    await page.getByText(/Kiosk v2 published/).waitFor({ timeout: 10000 });
+    assert.equal(state.publishes, 1);
+
+    // Switch back to Multi-app, remove Camera category and restore Chrome manual package to verify unmet/race422/layout flows.
+    await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'Multi-app' }).click();
     await page.getByRole('button', { name: 'Remove from kiosk' }).first().click();
     await zebraCamSelect.waitFor({ state: 'detached' }).catch(() => {});
     await page.getByRole('button', { name: /^Chrome\b/ }).click();
@@ -293,8 +350,8 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     await review.getByText('All target devices satisfy kiosk app requirements.').waitFor({ timeout: 10000 });
     await review.getByRole('button', { name: 'Confirm publish' }).click();
     await review.getByText('TC52-001').waitFor({ timeout: 10000 });
-    assert.equal(state.publishes, 0, '422 race must not count as publish');
-    assert.equal(await page.getByText(/Kiosk v\d+ published/).count(), 0, '422 race must not show success toast');
+    assert.equal(state.publishes, 1, '422 race must not count as publish');
+    assert.equal(await page.getByText(/Kiosk v3 published/).count(), 0, '422 race must not show success toast');
     await review.getByRole('button', { name: 'Cancel' }).click();
 
     // 5. Valid replacement + ready preflight publishes successfully.
@@ -317,10 +374,10 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     await review.getByText('QC Tablet', { exact: false }).waitFor();
     await review.getByText('4 active devices', { exact: false }).waitFor();
     await review.getByText('All target devices satisfy kiosk app requirements.').waitFor({ timeout: 10000 });
-    assert.equal(state.publishes, 0, 'review does not publish yet');
+    assert.equal(state.publishes, 1, 'review does not publish yet');
     await review.getByRole('button', { name: 'Confirm publish' }).click();
-    await page.getByText(/Kiosk v2 published/).waitFor({ timeout: 10000 });
-    assert.equal(state.publishes, 1);
+    await page.getByText(/Kiosk v3 published/).waitFor({ timeout: 10000 });
+    assert.equal(state.publishes, 2);
     const { salt, hash, iterations } = state.rulesB.kiosk.exit_pin;
     assert.deepEqual(Object.keys(state.rulesB.kiosk.exit_pin).sort(), ['hash', 'iterations', 'salt']);
     assert.equal(iterations, 120000);
@@ -331,6 +388,16 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     await page.getByLabel('Target group').selectOption(groupB);
     assert.equal(await page.getByLabel('Header title').inputValue(), 'Quality Control');
     assert.equal(await page.getByRole('button', { name: 'Blueprint' }).getAttribute('aria-pressed'), 'true');
+
+    // Revoking kiosk (removing all items) MUST emit explicit allowlist: [] and items: [] in both Multi-app and Single-app modes.
+    await page.getByRole('button', { name: 'Remove from kiosk' }).first().click();
+    await saveAndWait();
+    assert.deepEqual(state.rulesB.kiosk.allowlist, [], 'multi-app revocation must send allowlist: []');
+    assert.deepEqual(state.rulesB.kiosk.items, [], 'multi-app revocation must send items: []');
+    await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'Single app' }).click();
+    await saveAndWait();
+    assert.deepEqual(state.rulesB.kiosk.allowlist, [], 'single-app revocation must send allowlist: []');
+    assert.deepEqual(state.rulesB.kiosk.items, [], 'single-app revocation must send items: []');
 
     // The live Policy Editor shows real policies only; demo policies stay in demo mode.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/policies`, { waitUntil: 'domcontentloaded' });

@@ -121,16 +121,24 @@ function buildKioskPayload(cfg: KioskConfig): Record<string, unknown> {
   const nextKiosk: Record<string, unknown> = {
     layout: layoutPayload(cfg),
   }
-  if (hasCategories) {
-    // PR 1 guardrail: never emit allowlist: ['id.cendoryx.agent'] as a substitute for categories.
+  if (cfg.mode === 'single') {
+    const first = normalizedItems[0]
+    if (!first) {
+      nextKiosk['items'] = []
+      nextKiosk['allowlist'] = []
+    } else if (first.type === 'category') {
+      // Stage 2: single-app category item sends items without a dummy allowlist.
+      nextKiosk['items'] = [first]
+    } else {
+      const pkg = packageIdOf(first.package)
+      nextKiosk['items'] = [{ type: 'package', package: pkg }]
+      nextKiosk['allowlist'] = [pkg]
+    }
+  } else if (hasCategories) {
     nextKiosk['items'] = normalizedItems
     if (manualPkgs.length > 0) {
       nextKiosk['allowlist'] = syncAllowlist(cfg.mode, manualPkgs)
     }
-  } else if (cfg.mode === 'single') {
-    const singleItems: KioskItem[] = manualPkgs.length > 0 ? [{ type: 'package', package: manualPkgs[0] }] : []
-    nextKiosk['allowlist'] = syncAllowlist('single', manualPkgs)
-    nextKiosk['items'] = singleItems
   } else {
     nextKiosk['allowlist'] = syncAllowlist(cfg.mode, manualPkgs)
     nextKiosk['items'] = normalizedItems
@@ -293,7 +301,13 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
 
   const set = <K extends keyof KioskConfig>(k: K, v: KioskConfig[K]) => {
     setPreflight(null)
-    setDraft((d) => (d ? { ...d, [k]: v } : d))
+    setDraft((d) => {
+      if (!d) return d
+      if (k === 'mode' && v === 'single' && d.items.length > 1) {
+        return { ...d, mode: 'single', items: d.items.slice(0, 1) }
+      }
+      return { ...d, [k]: v }
+    })
   }
   const setStrip = (k: keyof KioskConfig['strip'], v: boolean) =>
     setDraft((d) => (d ? { ...d, strip: { ...d.strip, [k]: v } } : d))
@@ -501,10 +515,16 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
           )}
           {!preflightLoading && preflight && (
             <div className="mt-3 space-y-2.5">
-              {preflight.publish_blocked_reason === 'category_apply_pending_pr2' && (
+              {preflight.publish_blocked_reason === 'no_capable_target_devices' && (
                 <div role="note" className="flex items-start gap-2 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2.5 text-[13px] text-safety-ink">
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-                  <span>{t('kiosk.preflightCategoryBlocked')}</span>
+                  <span>{t('kiosk.preflightNoCapableDevices')}</span>
+                </div>
+              )}
+              {preflight.publish_blocked_reason === 'agent_upgrade_required' && (
+                <div role="alert" className="flex items-start gap-2 rounded-ctl border border-danger/40 bg-danger-soft px-3 py-2.5 text-[13px] text-danger">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                  <span>{t('kiosk.preflightAgentUpgradeRequired')}</span>
                 </div>
               )}
               {preflight.publish_blocked_reason === 'kiosk_items_allowlist_mismatch' && (
@@ -531,7 +551,15 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
                         {(dev.manufacturer || dev.model) && (
                           <span className="text-ink-3">{[dev.manufacturer, dev.model].filter(Boolean).join(' ')}</span>
                         )}
+                        {(dev.agent_version || dev.agent_version_code != null) && (
+                          <span className="font-mono text-[11px] text-ink-3">
+                            {[dev.agent_version ? `v${dev.agent_version}` : '', dev.agent_version_code != null ? `(${dev.agent_version_code})` : ''].filter(Boolean).join(' ')}
+                          </span>
+                        )}
                         <Badge tone={dev.connection_state === 'online' ? 'ok' : 'neutral'}>{dev.connection_state}</Badge>
+                        {dev.reason !== 'unmet_requirements' && (
+                          <Badge tone="danger">{t(`kiosk.preflightReason.${dev.reason}`, { defaultValue: dev.reason })}</Badge>
+                        )}
                         <span className="ml-auto font-mono text-[11px] text-ink-3">
                           {dev.inventory_reported_at
                             ? t('kiosk.preflightReportedAt', { time: new Date(dev.inventory_reported_at).toLocaleString() })
@@ -543,7 +571,7 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
                           <span key={idx} className="inline-flex items-center gap-1 rounded-[4px] border border-danger/30 bg-danger-soft px-2 py-0.5 font-mono text-[11px] text-danger">
                             <span>{item.type === 'category' && item.category ? t(`kiosk.cat.${item.category}`) : item.package}</span>
                             {item.package && item.type === 'category' && <span>({item.package})</span>}
-                            <span>· {t(`kiosk.preflightReason.${item.reason}`)}</span>
+                            <span>· {t(`kiosk.preflightReason.${item.reason}`, { defaultValue: item.reason })}</span>
                           </span>
                         ))}
                       </div>
@@ -616,7 +644,12 @@ function DemoKioskBuilder() {
   const deviceCount = active.groupIds.reduce((a, g) => a + groupById[g].size, 0)
 
   const switchProfile = (id: string) => { setActiveId(id); setDraft(profiles.find((p) => p.id === id)!.config) }
-  const set = <K extends keyof KioskConfig>(k: K, v: KioskConfig[K]) => setDraft((d) => ({ ...d, [k]: v }))
+  const set = <K extends keyof KioskConfig>(k: K, v: KioskConfig[K]) => setDraft((d) => {
+    if (k === 'mode' && v === 'single' && d.items.length > 1) {
+      return { ...d, mode: 'single', items: d.items.slice(0, 1) }
+    }
+    return { ...d, [k]: v }
+  })
   const setStrip = (k: keyof KioskConfig['strip'], v: boolean) => setDraft((d) => ({ ...d, strip: { ...d.strip, [k]: v } }))
   const publish = () => {
     const v = active.version + 1
@@ -807,8 +840,9 @@ function AppsEditor({ draft, setItems, readOnly, allowCustomPkg }: {
     return counts
   }, [draft.modelOverrides])
 
+  const singleAtLimit = draft.mode === 'single' && draft.items.length >= 1
   const addCustomPkg = () => {
-    if (readOnly) return
+    if (readOnly || singleAtLimit) return
     const p = pkgInput.trim()
     if (!PKG_RE.test(p)) { setPkgError(t('kiosk.addPkgInvalid')); return }
     if (!activePkgs.has(p)) setItems([...draft.items, { type: 'package', package: p }])
@@ -844,9 +878,9 @@ function AppsEditor({ draft, setItems, readOnly, allowCustomPkg }: {
         {allowCustomPkg && !readOnly && (
           <div className="pt-2">
             <div className="flex gap-2">
-              <input value={pkgInput} onChange={(e) => { setPkgInput(e.target.value); setPkgError('') }} placeholder={t('kiosk.addPkgPlaceholder')}
-                className="h-9 flex-1 rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink" />
-              <Button size="sm" onClick={addCustomPkg}><Plus className="size-4" />{t('kiosk.add')}</Button>
+              <input disabled={singleAtLimit} value={pkgInput} onChange={(e) => { setPkgInput(e.target.value); setPkgError('') }} placeholder={t('kiosk.addPkgPlaceholder')}
+                className="h-9 flex-1 rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[12px] outline-none focus:border-ink disabled:opacity-50" />
+              <Button size="sm" disabled={singleAtLimit} onClick={addCustomPkg}><Plus className="size-4" />{t('kiosk.add')}</Button>
             </div>
             {pkgError && <p className="mt-1 text-[12px] text-danger">{pkgError}</p>}
           </div>
@@ -861,7 +895,7 @@ function AppsEditor({ draft, setItems, readOnly, allowCustomPkg }: {
             <div className="grid grid-cols-2 gap-1.5">
               <AnimatePresence initial={false}>
                 {availableCategories.map((c) => (
-                  <motion.button layout key={`cat:${c.id}`} disabled={readOnly} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: dur.quick, ease: snap }}
+                  <motion.button layout key={`cat:${c.id}`} disabled={readOnly || singleAtLimit} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: dur.quick, ease: snap }}
                     onClick={() => setItems([...draft.items, { type: 'category', category: c.id }])}
                     className="group flex items-center gap-2.5 rounded-ctl border border-line bg-surface px-2.5 py-2 text-left hover:border-line-strong disabled:opacity-50">
                     <span className="flex size-7 items-center justify-center rounded-[6px] text-white" style={{ background: c.tone }}><c.icon className="size-3.5" /></span>
@@ -878,7 +912,7 @@ function AppsEditor({ draft, setItems, readOnly, allowCustomPkg }: {
             <div className="mt-2 grid grid-cols-2 gap-1.5">
               <AnimatePresence initial={false}>
                 {availableCatalog.map((a) => (
-                  <motion.button layout key={a.id} disabled={readOnly} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: dur.quick, ease: snap }}
+                  <motion.button layout key={a.id} disabled={readOnly || singleAtLimit} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: dur.quick, ease: snap }}
                     onClick={() => setItems([...draft.items, { type: 'package', package: allowCustomPkg ? a.pkg : a.id }])}
                     className="group flex items-center gap-2.5 rounded-ctl border border-line bg-surface px-2.5 py-2 text-left hover:border-line-strong disabled:opacity-50">
                     <span className="flex size-7 items-center justify-center rounded-[6px] text-white" style={{ background: a.tone }}><a.icon className="size-3.5" /></span>

@@ -154,6 +154,7 @@ class PolicyRulesTest {
         )
         assertTrue(parsed.complete)
         val kiosk = parsed.rules.single() as KioskRule
+        assertTrue(kiosk.hasItems)
         assertTrue(kiosk.allowlist.isEmpty())
         assertEquals(listOf(KioskItem.Category("camera"), KioskItem.Package("com.sli.qc")), kiosk.items)
         assertEquals(
@@ -161,12 +162,32 @@ class PolicyRulesTest {
             kiosk.modelOverrides,
         )
 
+        val singleOneCat = PolicyRules.parse(
+            mapOf(
+                "kiosk" to mapOf<String, Any?>(
+                    "items" to listOf(mapOf("type" to "category", "category" to "camera")),
+                    "layout" to mapOf("mode" to "single"),
+                ),
+            ),
+        )
+        assertTrue(singleOneCat.complete)
+        assertTrue((singleOneCat.rules.single() as KioskRule).hasItems)
+
         val badCases = listOf(
             mapOf("kiosk" to emptyMap<String, Any?>()),
             mapOf("kiosk" to mapOf("allowlist" to emptyList<String>(), "extra" to 1)),
             mapOf("kiosk" to mapOf("items" to listOf(mapOf("type" to "category", "category" to "games")))),
             mapOf("kiosk" to mapOf("items" to listOf(mapOf("type" to "package", "package" to "bad")))),
             mapOf("kiosk" to mapOf("items" to listOf(mapOf("type" to "category", "category" to "camera"), mapOf("type" to "category", "category" to "camera")))),
+            mapOf(
+                "kiosk" to mapOf(
+                    "items" to listOf(
+                        mapOf("type" to "category", "category" to "camera"),
+                        mapOf("type" to "package", "package" to "com.sli.qc"),
+                    ),
+                    "layout" to mapOf("mode" to "single"),
+                ),
+            ),
             mapOf(
                 "kiosk" to mapOf(
                     "items" to listOf(mapOf("type" to "category", "category" to "camera")),

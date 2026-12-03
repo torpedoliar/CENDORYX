@@ -456,6 +456,17 @@ func validateKiosk(raw json.RawMessage) error {
 		if err := validateKioskItems(rawItems); err != nil {
 			return err
 		}
+		if rawLayout, ok := obj["layout"]; ok {
+			var layout struct {
+				Mode string `json:"mode"`
+			}
+			if json.Unmarshal(rawLayout, &layout) == nil && layout.Mode == "single" {
+				var items []json.RawMessage
+				if json.Unmarshal(rawItems, &items) == nil && len(items) > 1 {
+					return fmt.Errorf("kiosk single mode allows at most 1 item")
+				}
+			}
+		}
 	}
 	if rawOverrides, ok := obj["model_overrides"]; ok {
 		if err := validateKioskModelOverrides(rawOverrides); err != nil {

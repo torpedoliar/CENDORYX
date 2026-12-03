@@ -20,11 +20,14 @@ import id.cendoryx.agent.core.InstallRule
 import id.cendoryx.agent.core.KioskDecision
 import id.cendoryx.agent.core.KioskMode
 import id.cendoryx.agent.core.KioskPlan
+import id.cendoryx.agent.core.KioskResolver
 import id.cendoryx.agent.core.KioskRule
+import id.cendoryx.agent.core.LastSafeKioskPlan
 import id.cendoryx.agent.core.LocationRule
 import id.cendoryx.agent.core.OemConfigRule
 import id.cendoryx.agent.core.ManagedConfig
 import id.cendoryx.agent.core.ManagedConfigRule
+import id.cendoryx.agent.core.ParsedRules
 import id.cendoryx.agent.core.PasswordRule
 import id.cendoryx.agent.core.PolicyRule
 import id.cendoryx.agent.core.PolicyApplier
@@ -53,7 +56,13 @@ class AndroidPolicyApplier(
     private val store: id.cendoryx.agent.store.AgentStore,
 ) : PolicyApplier {
 
-    override fun applyAll(rules: List<PolicyRule>): List<RuleOutcome> {
+    override fun applyAll(rules: List<PolicyRule>): List<RuleOutcome> =
+        applyAll(rules, emptySet())
+
+    override fun applyAll(parsed: ParsedRules): List<RuleOutcome> =
+        applyAll(parsed.rules, parsed.unsupported.mapTo(HashSet()) { it.rule })
+
+    private fun applyAll(rules: List<PolicyRule>, unsupportedRules: Set<String>): List<RuleOutcome> {
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
             ?: return rules.map { it.outcome(RuleApplyState.FAILED, "device policy service unavailable") }
         if (!dpm.isDeviceOwnerApp(context.packageName)) {
@@ -100,6 +109,7 @@ class AndroidPolicyApplier(
         var statusBarSeen = false
         var usbSeen = false
         var webFilterSeen = false
+        val blockedPackages = rules.filterIsInstance<AppsRule>().firstOrNull()?.blocked?.toSet() ?: emptySet()
         for (rule in rules) {
             when (rule) {
                 is AppsRule -> { appsSeen = true; outcomes.add(applyApps(dpm, rule.blocked, rule.name)) }
@@ -109,7 +119,7 @@ class AndroidPolicyApplier(
                 is DeveloperOptionsRule -> { developerOptionsSeen = true; outcomes.add(applyDeveloperOptions(dpm, rule)) }
                 is FactoryResetRule -> { factoryResetSeen = true; outcomes.add(applyFactoryReset(dpm, rule)) }
                 is InstallRule -> { installSeen = true; outcomes.add(applyInstall(dpm, rule)) }
-                is KioskRule -> { kioskSeen = true; outcomes.add(applyKiosk(dpm, rule)) }
+                is KioskRule -> { kioskSeen = true; outcomes.add(applyKiosk(dpm, rule, blockedPackages)) }
                 is LocationRule -> { locationSeen = true; outcomes.add(applyLocation(dpm, rule)) }
                 is OemConfigRule -> { oemConfigSeen = true; outcomes.add(applyOemConfig(dpm, rule)) }
                 is ManagedConfigRule -> outcomes.add(guard(rule.name) {
@@ -142,7 +152,20 @@ class AndroidPolicyApplier(
         if (!developerOptionsSeen) outcomes.add(clearDeveloperOptions(dpm))
         if (!factoryResetSeen) outcomes.add(clearFactoryReset(dpm))
         if (!installSeen) outcomes.add(clearInstall(dpm))
-        if (!kioskSeen) outcomes.add(clearKiosk(dpm))
+        if (!kioskSeen) {
+            if (PolicyKiosk in unsupportedRules) {
+                // Key "kiosk" was present in the policy but failed to parse: preserve lastSafeKiosk
+                // and lock task; SyncEngine emits the single UNSUPPORTED outcome for "kiosk".
+                if (System.currentTimeMillis() >= store.kioskPausedUntil()) {
+                    store.lastSafeKiosk()?.let { safe ->
+                        runCatching { applyKioskState(dpm, safe.mode, safe.lockTaskPackages) }
+                    }
+                }
+            } else {
+                store.clearLastSafeKiosk()
+                outcomes.add(clearKiosk(dpm))
+            }
+        }
         if (!locationSeen) outcomes.add(clearLocation(dpm))
         if (!oemConfigSeen) {
             if (managed != null && store.oemConfigPackage() == managed.packageName) {
@@ -324,27 +347,68 @@ class AndroidPolicyApplier(
     }
 
     /**
-     * The allowlist is the platform state this rule owns. The HOLD UX follows the kiosk
-     * shape (ADR 0049): single agent package pins itself (StatusActivity), multi-package
-     * makes the Cendoryx launcher the home target where it pins and switches apps, other
-     * single packages pin themselves when in front. A FAILED plan never leaves a half
-     * state: the previous kiosk state is cleared and the rule reports why it cannot hold.
+     * Resolves kiosk items (or legacy allowlist) deterministically, injects minimal
+     * non-tile companion packages into setLockTaskPackages, and preserves any previously
+     * active last-known-safe kiosk state on resolution failure instead of dropping lock task.
      */
-    private fun applyKiosk(dpm: DevicePolicyManager, rule: KioskRule): RuleOutcome {
-        val plan = KioskPlan.forAllowlist(rule.allowlist, context.packageName, ::isLaunchable)
-        if (plan.mode == KioskMode.FAILED) {
-            val cleared = clearKiosk(dpm)
-            return if (cleared.state == RuleApplyState.FAILED) cleared else rule.outcome(RuleApplyState.FAILED, plan.reason)
+    private fun applyKiosk(dpm: DevicePolicyManager, rule: KioskRule, blockedPackages: Set<String>): RuleOutcome {
+        val installed = KioskCategoryMatcher.collect(context)
+        val plan = KioskResolver.resolve(
+            rule = rule,
+            blockedPackages = blockedPackages,
+            manufacturer = Build.MANUFACTURER ?: "",
+            model = Build.MODEL ?: "",
+            installedApps = installed,
+            agentPackage = context.packageName,
+            installedPackages = installed.mapTo(HashSet()) { it.packageName },
+        )
+        if (plan.decision.mode == KioskMode.FAILED) {
+            // Preserve the last known safe kiosk state on resolution failure (do NOT call clearKiosk).
+            // Once an exit-PIN pause has expired, re-apply lastSafeKiosk so the device cannot stay open.
+            if (System.currentTimeMillis() >= store.kioskPausedUntil()) {
+                store.lastSafeKiosk()?.let { safe ->
+                    runCatching { applyKioskState(dpm, safe.mode, safe.lockTaskPackages) }
+                }
+            }
+            return rule.outcome(RuleApplyState.FAILED, plan.decision.reason)
         }
-        if (plan.mode == KioskMode.NONE) return clearKiosk(dpm)
+        if (plan.decision.mode == KioskMode.NONE) {
+            store.clearLastSafeKiosk()
+            return clearKiosk(dpm)
+        }
         // Admin PIN exit (ADR 0055): stay released for the whole pause, including the sync the
         // exit event triggers; the first sync after the pause re-claims HOME and lock task.
-        if (plan.mode == KioskMode.LAUNCHER && System.currentTimeMillis() < store.kioskPausedUntil()) return clearKiosk(dpm)
+        if (plan.decision.mode == KioskMode.LAUNCHER && System.currentTimeMillis() < store.kioskPausedUntil()) {
+            store.saveLastSafeKiosk(LastSafeKioskPlan.from(plan, rule))
+            return clearKiosk(dpm)
+        }
 
-        return guard(rule.name) {
-            if (plan.mode != KioskMode.LAUNCHER) clearLauncherHome(dpm)
-            dpm.setLockTaskPackages(admin, rule.allowlist.toTypedArray())
-            if (plan.mode == KioskMode.LAUNCHER) setLauncherHome(dpm)
+        val outcome = guard(rule.name) {
+            applyKioskState(dpm, plan.decision.mode, plan.lockTaskPackages)
+        }
+        if (outcome.state == RuleApplyState.APPLIED) {
+            store.saveLastSafeKiosk(LastSafeKioskPlan.from(plan, rule))
+        }
+        return outcome
+    }
+
+    private fun applyKioskState(dpm: DevicePolicyManager, mode: KioskMode, lockTaskPackages: List<String>) {
+        if (mode != KioskMode.LAUNCHER) clearLauncherHome(dpm)
+        dpm.setLockTaskPackages(admin, lockTaskPackages.toTypedArray())
+        if (mode == KioskMode.LAUNCHER) {
+            try {
+                setLauncherHome(dpm)
+            } catch (e: RuntimeException) {
+                // Roll back lockTaskPackages and launcher HOME (unless fallback was LAUNCHER) so DPM never drifts from lastSafeKiosk.
+                val fallback = store.lastSafeKiosk()
+                if (fallback == null || fallback.mode != KioskMode.LAUNCHER) {
+                    runCatching { clearLauncherHome(dpm) }
+                }
+                runCatching {
+                    dpm.setLockTaskPackages(admin, fallback?.lockTaskPackages?.toTypedArray() ?: emptyArray())
+                }
+                throw e
+            }
         }
     }
 
@@ -366,12 +430,6 @@ class AndroidPolicyApplier(
     private fun clearKioskState(dpm: DevicePolicyManager) {
         dpm.setLockTaskPackages(admin, arrayOf())
         clearLauncherHome(dpm)
-    }
-
-    private fun isLaunchable(pkg: String): Boolean = try {
-        context.packageManager.getLaunchIntentForPackage(pkg) != null
-    } catch (_: Exception) {
-        false
     }
 
     private val launcher = ComponentName(context, KioskLauncherActivity::class.java)

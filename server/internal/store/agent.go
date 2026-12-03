@@ -48,6 +48,9 @@ type Heartbeat struct {
 	SignalDBM                                         *int
 	// ControlAvailable (Task 23) reflects whether RemoteControlAccessibilityService is active.
 	ControlAvailable *bool
+	// AgentCapabilities (migration 0057) are explicit feature tokens reported on every
+	// heartbeat; absent/empty overwrites to '{}' so downgraded/legacy agents fail closed.
+	AgentCapabilities []string
 }
 
 // AgentCommand is the agent's view of a queued command.
@@ -109,6 +112,10 @@ func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb 
 	if !ids.IsUUID(deviceID) {
 		return ErrDeviceNotFound
 	}
+	caps := hb.AgentCapabilities
+	if caps == nil {
+		caps = []string{}
+	}
 	return p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE device
 			   SET last_seen_at = $2,
@@ -131,12 +138,13 @@ func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb 
 			       ip_address = COALESCE($19, ip_address),
 			       carrier = COALESCE($20, carrier),
 			       signal_dbm = COALESCE($21, signal_dbm),
-			       control_available = COALESCE($22, control_available)
+			       control_available = COALESCE($22, control_available),
+			       agent_capabilities = $23
 			 WHERE id = $1`,
 			ids.Normalize(deviceID), now, hb.BatteryPercent, hb.StorageFreeBytes, hb.AgentVersion,
 			hb.OsVersion, hb.SecurityPatch, hb.BatteryCycleCount, hb.Charging, hb.AgentVersionCode, hb.PolicyVersionSeen,
 			hb.AppliedPolicyVersion, hb.PolicyApplyState, hb.PolicyApplyDetail,
-			hb.IMEI, hb.MEID, hb.WifiMAC, hb.WifiSSID, hb.IPAddress, hb.Carrier, hb.SignalDBM, hb.ControlAvailable)
+			hb.IMEI, hb.MEID, hb.WifiMAC, hb.WifiSSID, hb.IPAddress, hb.Carrier, hb.SignalDBM, hb.ControlAvailable, caps)
 		if err != nil {
 			return fmt.Errorf("record heartbeat: %w", err)
 		}

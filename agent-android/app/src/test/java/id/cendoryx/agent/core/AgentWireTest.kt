@@ -43,6 +43,16 @@ class AgentWireTest {
         assertFalse(Json.parseObject(absent.body).containsKey("policy_version_seen"))
     }
 
+    @Test fun heartbeatIncludesAgentCapabilitiesWhenPresent() {
+        val request = AgentWire.heartbeat(
+            server,
+            credential,
+            facts.copy(agentCapabilities = listOf("kiosk_categories_v1")),
+            userAgent,
+        )
+        assertEquals(listOf("kiosk_categories_v1"), Json.parseObject(request.body)["agent_capabilities"])
+    }
+
     @Test fun policyFetchParsesRulesAnd204MeansNoPolicy() {
         val request = AgentWire.fetchPolicy(server, credential, userAgent)
         assertEquals("GET", request.method)
