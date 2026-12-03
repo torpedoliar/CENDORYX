@@ -2098,13 +2098,15 @@ export const en = {
     },
     "adbScript": {
       "title": "ADB USB provisioning script",
-      "subtitle": "Download a ready-to-run script with an embedded 1-use token, APK download + SHA-256 check, Device Owner setup, and mTLS enrollment.",
+      "subtitle": "Download a ready-to-run script with one single-use token per device, APK download + SHA-256 check, Device Owner setup, and mTLS enrollment.",
       "group": "Target group",
       "platform": "Operator OS",
       "windows": "Windows (.ps1)",
       "unix": "macOS / Linux (.sh)",
-      "defaultsBadge": "30 min · 1 device",
-      "defaultsNote": "Default policy: expires in 30 minutes · 1 device (single-use). Self-deletes after success unless kept.",
+      "deviceCount": "Device count (1–50)",
+      "deviceCountNote": "Each device receives 1 single-use token (max 50). Unused tokens expire automatically after 30 minutes.",
+      "defaultsBadge": "30 min · {{count}} device(s)",
+      "defaultsNote": "Default policy: expires in 30 minutes · 1 single-use token per device. Self-deletes after full batch success with 0 remaining tokens.",
       "download": "Download ADB provisioning script",
       "downloading": "Generating script…",
       "downloaded": "Script downloaded: {{file}}",
@@ -2112,8 +2114,8 @@ export const en = {
       "errorPrefix": "Cannot generate ADB script: {{message}}",
       "runTitle": "Run on operator computer",
       "copyCommand": "Copy command",
-      "prereqReminder": "Before running: factory-reset device, skip Setup Wizard offline (0 Google/Samsung/Mi accounts), enable Developer Options → USB Debugging (Xiaomi: also enable Install via USB & USB debugging Security settings).",
-      "tokenMeta": "Token {{id}} · expires {{expires}}"
+      "prereqReminder": "Before running: factory-reset devices, skip Setup Wizard offline (0 Google/Samsung/Mi accounts), enable Developer Options → USB Debugging (Xiaomi: also enable Install via USB & USB debugging Security settings).",
+      "tokenMeta": "{{count}}× single-use · expires {{expires}}"
     }
   },
   "org": {

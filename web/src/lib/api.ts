@@ -818,12 +818,13 @@ export type ApiAdbScriptDownload = {
   filename: string
   content: string
   tokenId: string
+  deviceCount: number
   expiresAt: string
 }
 
 export async function downloadAdbProvisioningScript(
   base: string,
-  input: { group_id: string; platform: ApiAdbScriptPlatform; ttl_seconds?: number; max_uses?: number },
+  input: { group_id: string; platform: ApiAdbScriptPlatform; ttl_seconds?: number; device_count?: number; max_uses?: number },
   opts: ApiRequestOptions = {},
 ): Promise<ApiAdbScriptDownload> {
   const res = await fetch(base + "/v1/enrollment-scripts", {
@@ -838,10 +839,12 @@ export async function downloadAdbProvisioningScript(
   const cd = res.headers.get("Content-Disposition") ?? ""
   const match = /filename="([^"]+)"/.exec(cd)
   const fallbackName = input.platform === "windows" ? "cendoryx-provision.ps1" : "cendoryx-provision.sh"
+  const rawCount = Number(res.headers.get("X-Cendoryx-Device-Count") ?? "")
   return {
     filename: match ? match[1] : fallbackName,
     content,
     tokenId: res.headers.get("X-Cendoryx-Token-Id") ?? "",
+    deviceCount: Number.isFinite(rawCount) && rawCount > 0 ? rawCount : (input.device_count ?? 1),
     expiresAt: res.headers.get("X-Cendoryx-Expires-At") ?? "",
   }
 }

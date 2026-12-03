@@ -5,16 +5,21 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -46,6 +51,24 @@ func (c *capturingAudit) RecordAdminAudit(_ context.Context, tenantID string, ac
 	return nil
 }
 
+type batchEnrollment struct {
+	fakeEnrollment
+	reqs []store.IssueEnrollment
+	ids  []string
+}
+
+func (b *batchEnrollment) IssueEnrollmentToken(ctx context.Context, tenantID string, req store.IssueEnrollment, now time.Time, actor store.AuditActor) (store.EnrollmentToken, error) {
+	b.reqs = append(b.reqs, req)
+	t, err := b.fakeEnrollment.IssueEnrollmentToken(ctx, tenantID, req, now, actor)
+	if err != nil {
+		return t, err
+	}
+	id := fmt.Sprintf("00000000-0000-4000-8000-%012d", len(b.reqs)+500)
+	t.ID = id
+	b.ids = append(b.ids, id)
+	return t, nil
+}
+
 func selfSignedCAPEM(t *testing.T) string {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -71,7 +94,7 @@ func selfSignedCAPEM(t *testing.T) string {
 type scriptTestFixture struct {
 	h      http.Handler
 	cookie *http.Cookie
-	en     *fakeEnrollment
+	en     *batchEnrollment
 	au     *capturingAudit
 	tax    *fakeTaxonomy
 	apk    *agentapk.Store
@@ -102,11 +125,13 @@ func newScriptTestServer(t *testing.T, role string, configure func(*Options, *sc
 		ExpiresAt:   time.Now().Add(time.Hour),
 	}
 	f := scriptTestFixture{
-		en: &fakeEnrollment{
-			issued: store.EnrollmentToken{
-				ID:        testTokenID,
-				TenantID:  fa.session.TenantID,
-				CreatedAt: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
+		en: &batchEnrollment{
+			fakeEnrollment: fakeEnrollment{
+				issued: store.EnrollmentToken{
+					ID:        testTokenID,
+					TenantID:  fa.session.TenantID,
+					CreatedAt: time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC),
+				},
 			},
 		},
 		au: &capturingAudit{},
@@ -217,7 +242,6 @@ func TestValidateProvisioningConfig(t *testing.T) {
 }
 
 func TestEnrollmentConfigEndpointRBACAndReadiness(t *testing.T) {
-	// Misconfigured: localhost + no APK uploaded.
 	f := newScriptTestServer(t, "admin", func(o *Options, _ *scriptTestFixture) {
 		o.AgentPublicURL = "https://localhost:9443"
 		o.Network = fakeNetwork{}
@@ -251,7 +275,6 @@ func TestEnrollmentConfigEndpointRBACAndReadiness(t *testing.T) {
 		t.Fatalf("issues = %+v, want 2 issues", cfgResp.Issues)
 	}
 
-	// Ready once agent URL is reachable HTTPS and APK is uploaded with HTTPS dashboard URL.
 	f2 := newScriptTestServer(t, "owner", nil)
 	seedUploadedAPK(t, f2)
 	rr2 := do(f2.h, f2.cookie, http.MethodGet, "/v1/enrollment/config", "")
@@ -272,7 +295,6 @@ func TestEnrollmentScriptsValidationRBACAndCSRF(t *testing.T) {
 	f := newScriptTestServer(t, "owner", nil)
 	seedUploadedAPK(t, f)
 
-	// Unauth and wrong origin.
 	if rr := do(f.h, nil, http.MethodPost, "/v1/enrollment-scripts", `{"group_id":"`+testGroupID+`","platform":"windows"}`, "Origin", "http://localhost:5173"); rr.Code != http.StatusUnauthorized {
 		t.Fatalf("unauth POST = %d, want 401", rr.Code)
 	}
@@ -280,7 +302,6 @@ func TestEnrollmentScriptsValidationRBACAndCSRF(t *testing.T) {
 		t.Fatalf("cross-origin POST = %d, want 403", rr.Code)
 	}
 
-	// Non-enrollment roles forbidden.
 	for _, role := range []string{"viewer", "helpdesk", "operator_manager"} {
 		rf := newScriptTestServer(t, role, nil)
 		seedUploadedAPK(t, rf)
@@ -289,17 +310,19 @@ func TestEnrollmentScriptsValidationRBACAndCSRF(t *testing.T) {
 		}
 	}
 
-	// 400 validation errors.
 	badBodies := map[string]string{
-		"invalid json":  `{`,
-		"unknown field": `{"group_id":"` + testGroupID + `","platform":"windows","extra":1}`,
-		"bad uuid":      `{"group_id":"not-a-uuid","platform":"windows"}`,
-		"foreign group": `{"group_id":"00000000-0000-0000-0000-000000000099","platform":"windows"}`,
-		"bad platform":  `{"group_id":"` + testGroupID + `","platform":"macos"}`,
-		"ttl too low":   `{"group_id":"` + testGroupID + `","platform":"unix","ttl_seconds":299}`,
-		"ttl too high":  `{"group_id":"` + testGroupID + `","platform":"unix","ttl_seconds":3601}`,
-		"max_uses low":  `{"group_id":"` + testGroupID + `","platform":"unix","max_uses":0}`,
-		"max_uses high": `{"group_id":"` + testGroupID + `","platform":"unix","max_uses":11}`,
+		"invalid json":     `{`,
+		"unknown field":    `{"group_id":"` + testGroupID + `","platform":"windows","extra":1}`,
+		"bad uuid":         `{"group_id":"not-a-uuid","platform":"windows"}`,
+		"foreign group":    `{"group_id":"00000000-0000-0000-0000-000000000099","platform":"windows"}`,
+		"bad platform":     `{"group_id":"` + testGroupID + `","platform":"macos"}`,
+		"ttl too low":      `{"group_id":"` + testGroupID + `","platform":"unix","ttl_seconds":299}`,
+		"ttl too high":     `{"group_id":"` + testGroupID + `","platform":"unix","ttl_seconds":3601}`,
+		"max_uses 0":       `{"group_id":"` + testGroupID + `","platform":"unix","max_uses":0}`,
+		"max_uses > 1":     `{"group_id":"` + testGroupID + `","platform":"unix","max_uses":2}`,
+		"device_count 0":   `{"group_id":"` + testGroupID + `","platform":"unix","device_count":0}`,
+		"device_count neg": `{"group_id":"` + testGroupID + `","platform":"unix","device_count":-3}`,
+		"device_count 51":  `{"group_id":"` + testGroupID + `","platform":"unix","device_count":51}`,
 	}
 	for name, body := range badBodies {
 		rr := do(f.h, f.cookie, http.MethodPost, "/v1/enrollment-scripts", body, "Origin", "http://localhost:5173")
@@ -311,7 +334,6 @@ func TestEnrollmentScriptsValidationRBACAndCSRF(t *testing.T) {
 		t.Fatalf("no token or audit should be written on 400: en=%d au=%d", f.en.calls, len(f.au.events))
 	}
 
-	// 409 when server is misconfigured (localhost / missing APK).
 	fBad := newScriptTestServer(t, "admin", func(o *Options, _ *scriptTestFixture) {
 		o.AgentPublicURL = "https://localhost:9443"
 		o.Network = fakeNetwork{}
@@ -327,12 +349,12 @@ func TestEnrollmentScriptsValidationRBACAndCSRF(t *testing.T) {
 	}
 }
 
-func TestEnrollmentScriptsWindowsAndUnixGenerationAndAudit(t *testing.T) {
+func TestEnrollmentScriptsWindowsAndUnixBatchGenerationAndAudit(t *testing.T) {
 	f := newScriptTestServer(t, "admin", nil)
 	meta := seedUploadedAPK(t, f)
 
-	// 1) Windows .ps1
-	rrWin := do(f.h, f.cookie, http.MethodPost, "/v1/enrollment-scripts", `{"group_id":"`+testGroupID+`","platform":"windows"}`, "Origin", "http://localhost:5173")
+	// 1) Windows .ps1 with device_count=3 and max_uses=1
+	rrWin := do(f.h, f.cookie, http.MethodPost, "/v1/enrollment-scripts", `{"group_id":"`+testGroupID+`","platform":"windows","device_count":3,"max_uses":1}`, "Origin", "http://localhost:5173")
 	if rrWin.Code != http.StatusOK {
 		t.Fatalf("windows script = %d %s", rrWin.Code, rrWin.Body.String())
 	}
@@ -342,23 +364,30 @@ func TestEnrollmentScriptsWindowsAndUnixGenerationAndAudit(t *testing.T) {
 	if cd := rrWin.Header().Get("Content-Disposition"); cd != `attachment; filename="cendoryx-provision-gudang-utama-1-20261203.ps1"` {
 		t.Fatalf("Content-Disposition = %q", cd)
 	}
-	if cc := rrWin.Header().Get("Cache-Control"); cc != "no-store" {
-		t.Fatalf("Cache-Control = %q", cc)
+	if rrWin.Header().Get("Cache-Control") != "no-store" || rrWin.Header().Get("Pragma") != "no-cache" || rrWin.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("missing security headers")
 	}
-	if rrWin.Header().Get("Pragma") != "no-cache" || rrWin.Header().Get("X-Content-Type-Options") != "nosniff" {
-		t.Fatalf("missing security headers: pragma=%q nosniff=%q", rrWin.Header().Get("Pragma"), rrWin.Header().Get("X-Content-Type-Options"))
-	}
-	if rrWin.Header().Get("X-Cendoryx-Token-Id") != testTokenID || rrWin.Header().Get("X-Cendoryx-Expires-At") == "" {
-		t.Fatalf("missing token headers: id=%q exp=%q", rrWin.Header().Get("X-Cendoryx-Token-Id"), rrWin.Header().Get("X-Cendoryx-Expires-At"))
+	if rrWin.Header().Get("X-Cendoryx-Device-Count") != "3" || len(strings.Split(rrWin.Header().Get("X-Cendoryx-Token-Ids"), ",")) != 3 {
+		t.Fatalf("batch headers: count=%q ids=%q", rrWin.Header().Get("X-Cendoryx-Device-Count"), rrWin.Header().Get("X-Cendoryx-Token-Ids"))
 	}
 
 	psBody := rrWin.Body.String()
-	psToken := extractQuotedValue(t, psBody, `\$Token = '([^']+)'`)
-	if string(f.en.gotReq.TokenHash) != string(store.HashEnrollmentToken(psToken)) {
-		t.Fatal("stored token hash does not match token embedded in .ps1")
+	psTokens := extractAllQuotedTokens(t, psBody, `\$Tokens = @\(\s*([^)]+)\)`)
+	if len(psTokens) != 3 {
+		t.Fatalf("psTokens len = %d, want 3", len(psTokens))
 	}
-	if f.en.gotReq.MaxUses != 1 || f.en.gotReq.ServerAddress != "https://10.10.6.9:8443" {
-		t.Fatalf("unexpected token request: %+v", f.en.gotReq)
+	seen := map[string]bool{}
+	for i, tok := range psTokens {
+		if seen[tok] {
+			t.Fatalf("duplicate token in .ps1: %d", i)
+		}
+		seen[tok] = true
+		if string(f.en.reqs[i].TokenHash) != string(store.HashEnrollmentToken(tok)) {
+			t.Fatalf("stored hash[%d] does not match token in .ps1", i)
+		}
+		if f.en.reqs[i].MaxUses != 1 {
+			t.Fatalf("req[%d].MaxUses = %d, want 1", i, f.en.reqs[i].MaxUses)
+		}
 	}
 	for _, want := range []string{
 		"https://10.10.6.9:8443",
@@ -367,8 +396,8 @@ func TestEnrollmentScriptsWindowsAndUnixGenerationAndAudit(t *testing.T) {
 		"9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70=",
 		"UsbProvisionReceiver",
 		"BEGIN CERTIFICATE",
-		"| & $adb -s $Serial shell",
-		"$MaxUses -eq 1 -and -not $KeepScript",
+		"| & $adb -s $dev shell",
+		"$DeviceCount = 3",
 	} {
 		if !strings.Contains(psBody, want) {
 			t.Errorf(".ps1 missing %q", want)
@@ -380,15 +409,12 @@ func TestEnrollmentScriptsWindowsAndUnixGenerationAndAudit(t *testing.T) {
 		}
 	}
 
-	// Verify PowerShell syntax when powershell/pwsh is installed.
-	if psBin, err := exec.LookPath("pwsh"); err == nil {
-		checkPowerShellSyntax(t, psBin, psBody)
-	} else if psBin, err := exec.LookPath("powershell"); err == nil {
+	if psBin := findPowerShell(); psBin != "" {
 		checkPowerShellSyntax(t, psBin, psBody)
 	}
 
-	// 2) Unix .sh
-	rrUnix := do(f.h, f.cookie, http.MethodPost, "/v1/enrollment-scripts", `{"group_id":"`+testGroupID+`","platform":"unix","ttl_seconds":900,"max_uses":3}`, "Origin", "http://localhost:5173")
+	// 2) Unix .sh with device_count=2
+	rrUnix := do(f.h, f.cookie, http.MethodPost, "/v1/enrollment-scripts", `{"group_id":"`+testGroupID+`","platform":"unix","ttl_seconds":900,"device_count":2}`, "Origin", "http://localhost:5173")
 	if rrUnix.Code != http.StatusOK {
 		t.Fatalf("unix script = %d %s", rrUnix.Code, rrUnix.Body.String())
 	}
@@ -400,26 +426,33 @@ func TestEnrollmentScriptsWindowsAndUnixGenerationAndAudit(t *testing.T) {
 		t.Fatal(".sh script contains CR (\\r); LF only is required")
 	}
 	shBody := string(shBytes)
-	shToken := extractQuotedValue(t, shBody, `TOKEN='([^']+)'`)
-	if shToken == psToken {
-		t.Fatal("reused raw token across requests")
+	shTokens := extractAllQuotedTokens(t, shBody, `TOKENS=\(\s*([^)]+)\)`)
+	if len(shTokens) != 2 {
+		t.Fatalf("shTokens len = %d, want 2", len(shTokens))
 	}
-	if string(f.en.gotReq.TokenHash) != string(store.HashEnrollmentToken(shToken)) {
-		t.Fatal("stored token hash does not match token embedded in .sh")
-	}
-	if f.en.gotReq.MaxUses != 3 {
-		t.Fatalf("max_uses = %d, want 3", f.en.gotReq.MaxUses)
+	for i, tok := range shTokens {
+		if seen[tok] {
+			t.Fatalf("token reused in .sh: %d", i)
+		}
+		seen[tok] = true
+		reqIdx := 3 + i
+		if string(f.en.reqs[reqIdx].TokenHash) != string(store.HashEnrollmentToken(tok)) {
+			t.Fatalf("stored hash[%d] does not match token in .sh", i)
+		}
+		if f.en.reqs[reqIdx].MaxUses != 1 {
+			t.Fatalf("req[%d].MaxUses = %d, want 1", reqIdx, f.en.reqs[reqIdx].MaxUses)
+		}
 	}
 	for _, want := range []string{
 		"#!/usr/bin/env bash",
 		"set -euo pipefail",
-		"MAX_USES=3",
+		"DEVICE_COUNT=2",
 		"https://10.10.6.9:8443",
 		"https://10.10.6.9/agent/cendoryx-agent.apk",
 		meta.SHA256,
 		"UsbProvisionReceiver",
 		"BEGIN CERTIFICATE",
-		`| "$adb_cmd" -s "$SERIAL" shell`,
+		`| "$adb_cmd" -s "$dev" shell`,
 	} {
 		if !strings.Contains(shBody, want) {
 			t.Errorf(".sh missing %q", want)
@@ -431,8 +464,7 @@ func TestEnrollmentScriptsWindowsAndUnixGenerationAndAudit(t *testing.T) {
 		}
 	}
 
-	// Verify bash syntax when bash is available (skip Windows WSL stub if not real bash).
-	if bashBin, err := exec.LookPath("bash"); err == nil && !strings.Contains(strings.ToLower(bashBin), `system32\bash.exe`) {
+	if bashBin := findRealBash(); bashBin != "" {
 		shFile := filepath.Join(t.TempDir(), "provision.sh")
 		if err := os.WriteFile(shFile, shBytes, 0o700); err != nil {
 			t.Fatal(err)
@@ -442,24 +474,37 @@ func TestEnrollmentScriptsWindowsAndUnixGenerationAndAudit(t *testing.T) {
 		}
 	}
 
-	// Verify audit trail recorded enrollment.adb_script without raw token.
+	// Verify audit trail records device_count and token_ids without raw tokens.
 	if len(f.au.events) != 2 {
 		t.Fatalf("audit events = %d, want 2", len(f.au.events))
 	}
+	wantCounts := []string{"3", "2"}
+	wantPlatforms := []string{"windows", "unix"}
 	for i, ev := range f.au.events {
 		if ev.action != "enrollment.adb_script" {
 			t.Errorf("audit[%d].action = %q, want enrollment.adb_script", i, ev.action)
 		}
-		if ev.details["token_id"] != testTokenID || ev.details["group_id"] != testGroupID {
-			t.Errorf("audit[%d].details missing ids: %+v", i, ev.details)
+		if ev.details["device_count"] != wantCounts[i] || ev.details["platform"] != wantPlatforms[i] {
+			t.Errorf("audit[%d].details = %+v", i, ev.details)
+		}
+		if len(strings.Split(ev.details["token_ids"], ",")) != len(psTokens) && i == 0 {
+			t.Errorf("audit[0] token_ids = %q", ev.details["token_ids"])
 		}
 		rawJSON, _ := json.Marshal(ev.details)
-		if strings.Contains(string(rawJSON), psToken) || strings.Contains(string(rawJSON), shToken) {
-			t.Fatalf("audit[%d] leaked raw token!", i)
+		for tok := range seen {
+			if strings.Contains(string(rawJSON), tok) {
+				t.Fatalf("audit[%d] leaked raw token!", i)
+			}
 		}
 	}
-	if f.au.events[0].details["platform"] != "windows" || f.au.events[1].details["platform"] != "unix" {
-		t.Fatalf("unexpected platforms in audit: %+v %+v", f.au.events[0].details, f.au.events[1].details)
+
+	// Boundary test: device_count=50 succeeds and generates 50 unique single-use tokens.
+	rr50 := do(f.h, f.cookie, http.MethodPost, "/v1/enrollment-scripts", `{"group_id":"`+testGroupID+`","platform":"unix","device_count":50}`, "Origin", "http://localhost:5173")
+	if rr50.Code != http.StatusOK {
+		t.Fatalf("device_count=50 = %d %s", rr50.Code, rr50.Body.String())
+	}
+	if len(extractAllQuotedTokens(t, rr50.Body.String(), `TOKENS=\(\s*([^)]+)\)`)) != 50 {
+		t.Fatalf("device_count=50 did not embed 50 tokens")
 	}
 }
 
@@ -476,14 +521,317 @@ func TestEnrollmentScriptsRejectInvalidServerCAPEM(t *testing.T) {
 	}
 }
 
-func extractQuotedValue(t *testing.T, body, pattern string) string {
-	t.Helper()
-	re := regexp.MustCompile(pattern)
-	m := re.FindStringSubmatch(body)
-	if len(m) < 2 {
-		t.Fatalf("pattern %q not found in script", pattern)
+// TestEnrollmentScriptsBatchSimulation executes the generated .ps1 and .sh scripts against
+// a local HTTPS server and a simulated `adb` binary containing multiple `device`s,
+// `unauthorized`, `offline`, and one preflight-failing device.
+func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
+	apkBytes := []byte("fake-signed-cendoryx-agent-apk-bytes")
+	apkSum := sha256.Sum256(apkBytes)
+	apkSHA := hex.EncodeToString(apkSum[:])
+
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == AgentAPKPath {
+			w.Header().Set("Content-Type", "application/vnd.android.package-archive")
+			_, _ = w.Write(apkBytes)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer ts.Close()
+	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw}))
+
+	mockAdb := buildMockAdbBinary(t)
+
+	runCase := func(t *testing.T, runner string, isPS bool, devicesSpec string, tokens []string, keepFlag bool, wantExit int, wantRemaining string, wantConsumedTokens []string, wantMaskedInOut []string, forbidRaw []string, wantDeleted bool) {
+		t.Helper()
+		dir := t.TempDir()
+		logFile := filepath.Join(dir, "adb.log")
+		data := adbScriptData{
+			GroupName:         "Gudang Sim",
+			TokenIDs:          []string{"00000000-0000-4000-8000-000000000001"},
+			ExpiresAt:         "2026-12-03T12:00:00Z",
+			DeviceCount:       len(tokens),
+			ServerURL:         "https://10.10.6.9:8443",
+			Tokens:            append([]string(nil), tokens...),
+			SPKIPins:          "9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70=",
+			AgentAPKURL:       ts.URL + AgentAPKPath,
+			ExpectedAPKSHA256: apkSHA,
+			ServerCAPEM:       caPEM,
+		}
+
+		var scriptPath string
+		var cmd *exec.Cmd
+		if isPS {
+			scriptPath = filepath.Join(dir, "provision.ps1")
+			if err := os.WriteFile(scriptPath, []byte(renderPowerShellProvisionScript(data)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath}
+			if keepFlag {
+				args = append(args, "-KeepScript")
+			}
+			cmd = exec.Command(runner, args...)
+		} else {
+			scriptPath = filepath.Join(dir, "provision.sh")
+			if err := os.WriteFile(scriptPath, []byte(renderBashProvisionScript(data)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			args := []string{scriptPath}
+			if keepFlag {
+				args = append(args, "--keep-script")
+			}
+			cmd = exec.Command(runner, args...)
+		}
+
+		env := append(os.Environ(),
+			"ADB="+mockAdb,
+			"MOCK_ADB_DEVICES="+devicesSpec,
+			"MOCK_ADB_LOG="+logFile,
+		)
+		cmd.Env = env
+		outBytes, err := cmd.CombinedOutput()
+		exitCode := 0
+		if err != nil {
+			if ee, ok := err.(*exec.ExitError); ok {
+				exitCode = ee.ExitCode()
+			} else {
+				t.Fatalf("exec failed: %v\n%s", err, outBytes)
+			}
+		}
+		out := string(outBytes)
+		if exitCode != wantExit {
+			t.Fatalf("exitCode = %d, want %d\noutput:\n%s", exitCode, wantExit, out)
+		}
+		if !strings.Contains(out, wantRemaining) {
+			t.Fatalf("output missing remaining %q:\n%s", wantRemaining, out)
+		}
+		for _, m := range wantMaskedInOut {
+			if !strings.Contains(out, m) {
+				t.Errorf("output missing masked serial %q:\n%s", m, out)
+			}
+		}
+		for _, raw := range forbidRaw {
+			if strings.Contains(out, raw) {
+				t.Errorf("output leaked raw serial/secret %q:\n%s", raw, out)
+			}
+		}
+
+		logBytes, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatalf("read mock adb log: %v", err)
+		}
+		logText := string(logBytes)
+		for _, line := range strings.Split(logText, "\n") {
+			if strings.HasPrefix(line, "ARGS:") {
+				for _, tok := range tokens {
+					if strings.Contains(line, tok) {
+						t.Fatalf("token %q appeared in adb host CLI args: %s", tok, line)
+					}
+				}
+			}
+		}
+		for _, tok := range wantConsumedTokens {
+			if !strings.Contains(logText, "STDIN:"+tok) && !strings.Contains(logText, "--es token '"+tok+"'") {
+				t.Errorf("expected token %q delivered via stdin in log:\n%s", tok, logText)
+			}
+		}
+		for _, tok := range tokens {
+			isConsumed := false
+			for _, c := range wantConsumedTokens {
+				if c == tok {
+					isConsumed = true
+					break
+				}
+			}
+			if !isConsumed && strings.Contains(logText, tok) {
+				t.Errorf("unconsumed token %q appeared in adb log:\n%s", tok, logText)
+			}
+		}
+
+		_, statErr := os.Stat(scriptPath)
+		if wantDeleted && !os.IsNotExist(statErr) {
+			t.Errorf("expected script %s to self-delete, statErr=%v", scriptPath, statErr)
+		}
+		if !wantDeleted && statErr != nil {
+			t.Errorf("expected script %s to remain, statErr=%v", scriptPath, statErr)
+		}
 	}
-	return m[1]
+
+	mixedDevices := "SER-OK-1001:device,SER-UNAUTH-2002:unauthorized,SER-OFFLINE-3003:offline,SER-ACCOUNTS-4004:device,SER-OK-5005:device"
+	okOnlyDevices := "SER-OK-1001:device,SER-OK-5005:device"
+
+	if psBin := findPowerShell(); psBin != "" {
+		t.Run("powershell_mixed_batch_continues_and_exits_nonzero", func(t *testing.T) {
+			runCase(t, psBin, true, mixedDevices, []string{"tokBatch1", "tokBatch2", "tokBatch3"}, false, 1,
+				"1 / 3",
+				[]string{"tokBatch1", "tokBatch2"},
+				[]string{"****1001", "****2002", "****3003", "****4004", "****5005"},
+				[]string{"SER-OK-1001", "SER-UNAUTH-2002", "SER-OFFLINE-3003", "SER-ACCOUNTS-4004", "SER-OK-5005", "tokBatch1", "tokBatch2", "tokBatch3"},
+				false,
+			)
+		})
+		t.Run("powershell_happy_batch_self_deletes", func(t *testing.T) {
+			runCase(t, psBin, true, okOnlyDevices, []string{"tokHappy1", "tokHappy2"}, false, 0,
+				"0 / 2",
+				[]string{"tokHappy1", "tokHappy2"},
+				[]string{"****1001", "****5005"},
+				[]string{"SER-OK-1001", "SER-OK-5005", "tokHappy1", "tokHappy2"},
+				true,
+			)
+		})
+	}
+
+	if bashBin := findRealBash(); bashBin != "" {
+		t.Run("bash_mixed_batch_continues_and_exits_nonzero", func(t *testing.T) {
+			runCase(t, bashBin, false, mixedDevices, []string{"tokBash1", "tokBash2", "tokBash3"}, false, 1,
+				"1 / 3",
+				[]string{"tokBash1", "tokBash2"},
+				[]string{"****1001", "****2002", "****3003", "****4004", "****5005"},
+				[]string{"SER-OK-1001", "SER-UNAUTH-2002", "SER-OFFLINE-3003", "SER-ACCOUNTS-4004", "SER-OK-5005", "tokBash1", "tokBash2", "tokBash3"},
+				false,
+			)
+		})
+		t.Run("bash_happy_batch_self_deletes", func(t *testing.T) {
+			runCase(t, bashBin, false, okOnlyDevices, []string{"tokBashOk1", "tokBashOk2"}, false, 0,
+				"0 / 2",
+				[]string{"tokBashOk1", "tokBashOk2"},
+				[]string{"****1001", "****5005"},
+				[]string{"SER-OK-1001", "SER-OK-5005", "tokBashOk1", "tokBashOk2"},
+				true,
+			)
+		})
+	}
+}
+
+func buildMockAdbBinary(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "mock_adb.go")
+	binName := "adb"
+	if runtime.GOOS == "windows" {
+		binName = "adb.exe"
+	}
+	bin := filepath.Join(dir, binName)
+	code := `package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strings"
+)
+
+func main() {
+	logPath := os.Getenv("MOCK_ADB_LOG")
+	argsLine := "ARGS:" + strings.Join(os.Args[1:], " ") + "\n"
+	appendLog(logPath, argsLine)
+
+	args := os.Args[1:]
+	if len(args) == 1 && args[0] == "devices" {
+		fmt.Println("List of devices attached")
+		for _, entry := range strings.Split(os.Getenv("MOCK_ADB_DEVICES"), ",") {
+			if entry == "" {
+				continue
+			}
+			parts := strings.SplitN(entry, ":", 2)
+			fmt.Printf("%s\t%s\n", parts[0], parts[1])
+		}
+		return
+	}
+
+	if len(args) >= 3 && args[0] == "-s" {
+		serial := args[1]
+		rest := strings.Join(args[2:], " ")
+		switch {
+		case rest == "shell dumpsys device_policy":
+			fmt.Println("Current Device Policy Manager state:")
+			return
+		case rest == "shell dumpsys account":
+			if strings.Contains(serial, "ACCOUNTS") {
+				fmt.Println("Accounts: 1")
+				fmt.Println("  Account {name=user@example.com, type=com.google}")
+			} else {
+				fmt.Println("Accounts: 0")
+			}
+			return
+		case strings.HasPrefix(rest, "install -r "):
+			fmt.Println("Success")
+			return
+		case rest == "shell dpm set-device-owner id.cendoryx.agent/.admin.CendoryxAdminReceiver":
+			fmt.Println("Success: Device owner set to package id.cendoryx.agent")
+			return
+		case rest == "shell am start -n id.cendoryx.agent/.ui.StatusActivity":
+			fmt.Println("Starting: Intent { cmp=id.cendoryx.agent/.ui.StatusActivity }")
+			return
+		case rest == "shell":
+			inBytes, _ := io.ReadAll(os.Stdin)
+			appendLog(logPath, "STDIN:"+serial+":"+string(inBytes)+"\n")
+			fmt.Println("Broadcasting: Intent { act=id.cendoryx.agent.USB_PROVISION (has extras) }")
+			fmt.Println("Broadcast completed: result=-1, data=\"OK\"")
+			return
+		}
+	}
+	fmt.Fprintf(os.Stderr, "unexpected mock adb args: %v\n", args)
+	os.Exit(2)
+}
+
+func appendLog(path, line string) {
+	if path == "" {
+		return
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.WriteString(line)
+}
+`
+	if err := os.WriteFile(src, []byte(code), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("go", "build", "-o", bin, src).CombinedOutput(); err != nil {
+		t.Fatalf("build mock adb: %v\n%s", err, out)
+	}
+	return bin
+}
+
+func findPowerShell() string {
+	for _, name := range []string{"powershell", "pwsh"} {
+		if p, err := exec.LookPath(name); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+func findRealBash() string {
+	if runtime.GOOS == "windows" {
+		gitBash := `C:\Program Files\Git\bin\bash.exe`
+		if _, err := os.Stat(gitBash); err == nil {
+			return gitBash
+		}
+	}
+	if p, err := exec.LookPath("bash"); err == nil && !strings.Contains(strings.ToLower(p), `system32\bash.exe`) {
+		return p
+	}
+	return ""
+}
+
+func extractAllQuotedTokens(t *testing.T, body, blockPattern string) []string {
+	t.Helper()
+	reBlock := regexp.MustCompile(blockPattern)
+	bm := reBlock.FindStringSubmatch(body)
+	if len(bm) < 2 {
+		t.Fatalf("block pattern %q not found in script", blockPattern)
+	}
+	reTok := regexp.MustCompile(`'([A-Za-z0-9_-]+)'`)
+	matches := reTok.FindAllStringSubmatch(bm[1], -1)
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		out = append(out, m[1])
+	}
+	return out
 }
 
 func checkPowerShellSyntax(t *testing.T, psBin, script string) {

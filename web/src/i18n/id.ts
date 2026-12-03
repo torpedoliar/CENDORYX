@@ -2101,13 +2101,15 @@ export const id: Shape<typeof en> = {
     },
     "adbScript": {
       "title": "Skrip provisioning ADB USB",
-      "subtitle": "Unduh skrip siap pakai berisi token 1x pakai, unduhan APK + cek SHA-256, aktivasi Device Owner, dan enrollment mTLS.",
+      "subtitle": "Unduh skrip siap pakai berisi 1 token sekali pakai per perangkat, unduhan APK + cek SHA-256, aktivasi Device Owner, dan enrollment mTLS.",
       "group": "Grup tujuan",
       "platform": "OS komputer operator",
       "windows": "Windows (.ps1)",
       "unix": "macOS / Linux (.sh)",
-      "defaultsBadge": "30 menit · 1 perangkat",
-      "defaultsNote": "Kebijakan bawaan: berlaku 30 menit · 1 perangkat (sekali pakai). File skrip dihapus otomatis setelah sukses.",
+      "deviceCount": "Jumlah perangkat (1–50)",
+      "deviceCountNote": "Tiap perangkat mendapat 1 token sekali pakai (maks. 50). Token yang tidak terpakai otomatis kedaluwarsa setelah 30 menit.",
+      "defaultsBadge": "30 menit · {{count}} perangkat",
+      "defaultsNote": "Kebijakan bawaan: berlaku 30 menit · 1 token sekali pakai per perangkat. Skrip dihapus otomatis jika seluruh batch sukses dan sisa token 0.",
       "download": "Unduh skrip provisioning ADB",
       "downloading": "Menyiapkan skrip…",
       "downloaded": "Skrip diunduh: {{file}}",
@@ -2116,7 +2118,7 @@ export const id: Shape<typeof en> = {
       "runTitle": "Jalankan di komputer operator",
       "copyCommand": "Salin perintah",
       "prereqReminder": "Sebelum menjalankan: pastikan perangkat baru di-reset pabrik, lewati Setup Wizard offline (0 akun Google/Samsung/Mi), aktifkan Opsi Pengembang → USB Debugging (Xiaomi: aktifkan juga Install via USB & USB debugging Security settings).",
-      "tokenMeta": "Token {{id}} · kedaluwarsa {{expires}}"
+      "tokenMeta": "{{count}}× sekali pakai · kedaluwarsa {{expires}}"
     }
   },
   "org": {

@@ -57,6 +57,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
   const [scriptPlatform, setScriptPlatform] = useState<ApiAdbScriptPlatform>(() =>
     typeof navigator !== 'undefined' && /Win/i.test(navigator.platform || navigator.userAgent) ? 'windows' : 'unix',
   )
+  const [scriptDeviceCount, setScriptDeviceCount] = useState<number>(1)
   const [downloadingScript, setDownloadingScript] = useState(false)
   const [scriptError, setScriptError] = useState<string | null>(null)
   const [downloadedScript, setDownloadedScript] = useState<ApiAdbScriptDownload | null>(null)
@@ -199,14 +200,16 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
     toast({ tone: 'ok', title: t('common.copied') })
   }
 
+  const validScriptDeviceCount = Number.isInteger(scriptDeviceCount) && scriptDeviceCount >= 1 && scriptDeviceCount <= 50
+
   const downloadAdbScript = async () => {
-    if (!scriptGroupId || downloadingScript || groups.k !== 'ready') return
+    if (!scriptGroupId || !validScriptDeviceCount || downloadingScript || groups.k !== 'ready') return
     setDownloadingScript(true)
     setScriptError(null)
     try {
       const res = await downloadAdbProvisioningScript(
         base,
-        { group_id: scriptGroupId, platform: scriptPlatform, ttl_seconds: 1800, max_uses: 1 },
+        { group_id: scriptGroupId, platform: scriptPlatform, ttl_seconds: 1800, device_count: scriptDeviceCount },
         { credentials },
       )
       const blob = new Blob([res.content], { type: 'text/plain;charset=utf-8' })
@@ -540,7 +543,9 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
           <div className="flex items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
             <Terminal className="size-4 text-ink-3" aria-hidden />
             <MechLabel>{t('enrollLive.adbScript.title')}</MechLabel>
-            <span className="ml-auto"><Badge tone="neutral">{t('enrollLive.adbScript.defaultsBadge')}</Badge></span>
+            <span className="ml-auto">
+              <Badge tone="neutral">{t('enrollLive.adbScript.defaultsBadge', { count: validScriptDeviceCount ? scriptDeviceCount : 1 })}</Badge>
+            </span>
           </div>
           <div className="space-y-3 p-5">
             <p className="text-[12px] text-ink-2">{t('enrollLive.adbScript.subtitle')}</p>
@@ -558,24 +563,41 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                 {groups.k === 'ready' && groups.data.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
               </select>
             </label>
-            <div className="flex flex-col gap-1.5">
-              <span className="label-mech">{t('enrollLive.adbScript.platform')}</span>
-              <Segmented
-                label={t('enrollLive.adbScript.platform')}
-                value={scriptPlatform}
-                onChange={setScriptPlatform}
-                options={[
-                  { value: 'windows', label: t('enrollLive.adbScript.windows') },
-                  { value: 'unix', label: t('enrollLive.adbScript.unix') },
-                ]}
-              />
+            <div className="grid gap-3 sm:grid-cols-[1fr_140px]">
+              <div className="flex flex-col gap-1.5">
+                <span className="label-mech">{t('enrollLive.adbScript.platform')}</span>
+                <Segmented
+                  label={t('enrollLive.adbScript.platform')}
+                  value={scriptPlatform}
+                  onChange={setScriptPlatform}
+                  options={[
+                    { value: 'windows', label: t('enrollLive.adbScript.windows') },
+                    { value: 'unix', label: t('enrollLive.adbScript.unix') },
+                  ]}
+                />
+              </div>
+              <label className="flex flex-col gap-1.5">
+                <span className="label-mech">{t('enrollLive.adbScript.deviceCount')}</span>
+                <input
+                  data-testid="adb-script-device-count"
+                  type="number"
+                  min={1}
+                  max={50}
+                  step={1}
+                  disabled={downloadingScript}
+                  value={Number.isNaN(scriptDeviceCount) ? '' : scriptDeviceCount}
+                  onChange={(e) => setScriptDeviceCount(e.target.value === '' ? Number.NaN : Number(e.target.value))}
+                  className={inputCls}
+                />
+              </label>
             </div>
+            <p className="text-[11px] text-ink-3">{t('enrollLive.adbScript.deviceCountNote')}</p>
             <p className="text-[11px] text-ink-3">{t('enrollLive.adbScript.defaultsNote')}</p>
             <Button
               variant="primary"
               className="w-full"
               data-testid="adb-script-download"
-              disabled={!scriptGroupId || downloadingScript || groups.k !== 'ready' || enrollConfig.k !== 'ready' || !enrollConfig.data.ready_for_adb_script}
+              disabled={!scriptGroupId || !validScriptDeviceCount || downloadingScript || groups.k !== 'ready' || enrollConfig.k !== 'ready' || !enrollConfig.data.ready_for_adb_script}
               onClick={() => void downloadAdbScript()}
             >
               {downloadingScript ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
@@ -593,11 +615,11 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
               <div data-testid="adb-script-instructions" className="space-y-2 rounded-ctl border border-line bg-sunken p-3 text-[12px]">
                 <div className="flex items-center justify-between gap-2">
                   <span className="label-mech">{t('enrollLive.adbScript.runTitle')}</span>
-                  {downloadedScript.tokenId && (
+                  {downloadedScript.expiresAt && (
                     <span className="font-mono text-[11px] text-ink-3">
                       {t('enrollLive.adbScript.tokenMeta', {
-                        id: shortId(downloadedScript.tokenId),
-                        expires: downloadedScript.expiresAt ? fmtDateTime(Date.parse(downloadedScript.expiresAt)) : '—',
+                        count: downloadedScript.deviceCount,
+                        expires: fmtDateTime(Date.parse(downloadedScript.expiresAt)),
                       })}
                     </span>
                   )}

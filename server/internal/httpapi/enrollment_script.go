@@ -17,18 +17,19 @@ import (
 )
 
 const (
-	defaultADBScriptTTL = 1800
-	minADBScriptTTL     = 300
-	maxADBScriptTTL     = 3600
-	defaultADBMaxUses   = 1
-	maxADBMaxUses       = 10
+	defaultADBScriptTTL   = 1800
+	minADBScriptTTL       = 300
+	maxADBScriptTTL       = 3600
+	defaultADBDeviceCount = 1
+	maxADBDeviceCount     = 50
 )
 
 type issueEnrollmentScriptRequest struct {
-	GroupID    string `json:"group_id"`
-	Platform   string `json:"platform"`
-	TTLSeconds *int64 `json:"ttl_seconds"`
-	MaxUses    *int   `json:"max_uses"`
+	GroupID     string `json:"group_id"`
+	Platform    string `json:"platform"`
+	TTLSeconds  *int64 `json:"ttl_seconds"`
+	MaxUses     *int   `json:"max_uses"`
+	DeviceCount *int   `json:"device_count"`
 }
 
 type provisioningConflictResponse struct {
@@ -39,11 +40,11 @@ type provisioningConflictResponse struct {
 
 type adbScriptData struct {
 	GroupName         string
-	TokenID           string
+	TokenIDs          []string
 	ExpiresAt         string
-	MaxUses           int
+	DeviceCount       int
 	ServerURL         string
-	Token             string
+	Tokens            []string
 	SPKIPins          string
 	AgentAPKURL       string
 	ExpectedAPKSHA256 string
@@ -52,7 +53,7 @@ type adbScriptData struct {
 
 func handleIssueEnrollmentScript(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
 	var req issueEnrollmentScriptRequest
-	if !decodeBody(w, r, 4<<10, &req, "body must be JSON with group_id, platform, and optional ttl_seconds, max_uses") {
+	if !decodeBody(w, r, 4<<10, &req, "body must be JSON with group_id, platform, and optional ttl_seconds, device_count") {
 		return
 	}
 	if !ids.IsUUID(req.GroupID) {
@@ -71,11 +72,15 @@ func handleIssueEnrollmentScript(w http.ResponseWriter, r *http.Request, opts Op
 			return
 		}
 	}
-	maxUses := defaultADBMaxUses
-	if req.MaxUses != nil {
-		maxUses = *req.MaxUses
-		if maxUses < 1 || maxUses > maxADBMaxUses {
-			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "max_uses must be between 1 and 10"})
+	if req.MaxUses != nil && *req.MaxUses != 1 {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "max_uses must be 1 for ADB provisioning scripts; use device_count for multiple devices"})
+		return
+	}
+	deviceCount := defaultADBDeviceCount
+	if req.DeviceCount != nil {
+		deviceCount = *req.DeviceCount
+		if deviceCount < 1 || deviceCount > maxADBDeviceCount {
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "device_count must be between 1 and 50"})
 			return
 		}
 	}
@@ -103,7 +108,7 @@ func handleIssueEnrollmentScript(w http.ResponseWriter, r *http.Request, opts Op
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
 	groupName, err := resolveScriptGroupName(ctx, opts, s.TenantID, req.GroupID)
@@ -116,45 +121,53 @@ func handleIssueEnrollmentScript(w http.ResponseWriter, r *http.Request, opts Op
 		return
 	}
 
-	raw, err := newEnrollmentToken()
-	if err != nil {
-		writeStoreError(w, "generate enrollment token", err)
-		return
-	}
-	if !isTokenSafe(raw) {
-		writeStoreError(w, "validate generated token", errors.New("unexpected token character"))
-		return
-	}
-
 	now := opts.Now().UTC()
 	expiresAt := now.Add(time.Duration(ttlSecs) * time.Second)
-	t, err := opts.Enrollment.IssueEnrollmentToken(ctx, s.TenantID, store.IssueEnrollment{
-		GroupID:       req.GroupID,
-		ServerAddress: cfg.AgentPublicURL,
-		TokenHash:     store.HashEnrollmentToken(raw),
-		ExpiresAt:     expiresAt,
-		MaxUses:       maxUses,
-	}, now, sessionActor(s))
-	if err != nil {
-		if errors.Is(err, store.ErrGroupNotFound) {
-			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "group not found"})
+	expiresStr := expiresAt.UTC().Format(time.RFC3339)
+
+	rawTokens := make([]string, 0, deviceCount)
+	tokenIDs := make([]string, 0, deviceCount)
+	for i := 0; i < deviceCount; i++ {
+		raw, err := newEnrollmentToken()
+		if err != nil {
+			writeStoreError(w, "generate enrollment token", err)
 			return
 		}
-		writeStoreError(w, "issue enrollment token", err)
-		return
+		if !isTokenSafe(raw) {
+			writeStoreError(w, "validate generated token", errors.New("unexpected token character"))
+			return
+		}
+		t, err := opts.Enrollment.IssueEnrollmentToken(ctx, s.TenantID, store.IssueEnrollment{
+			GroupID:       req.GroupID,
+			ServerAddress: cfg.AgentPublicURL,
+			TokenHash:     store.HashEnrollmentToken(raw),
+			ExpiresAt:     expiresAt,
+			MaxUses:       1,
+		}, now, sessionActor(s))
+		if err != nil {
+			if errors.Is(err, store.ErrGroupNotFound) {
+				writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "group not found"})
+				return
+			}
+			writeStoreError(w, "issue enrollment token", err)
+			return
+		}
+		if i == 0 && t.ExpiresAt != nil {
+			expiresStr = t.ExpiresAt.UTC().Format(time.RFC3339)
+		}
+		rawTokens = append(rawTokens, raw)
+		tokenIDs = append(tokenIDs, t.ID)
 	}
 
-	expiresStr := expiresAt.UTC().Format(time.RFC3339)
-	if t.ExpiresAt != nil {
-		expiresStr = t.ExpiresAt.UTC().Format(time.RFC3339)
-	}
 	if opts.Audit != nil {
 		if err := opts.Audit.RecordAdminAudit(ctx, s.TenantID, sessionActor(s), "enrollment.adb_script", map[string]string{
-			"token_id":   t.ID,
-			"group_id":   t.GroupID,
-			"platform":   req.Platform,
-			"expires_at": expiresStr,
-			"max_uses":   strconv.Itoa(maxUses),
+			"token_id":     tokenIDs[0],
+			"token_ids":    strings.Join(tokenIDs, ","),
+			"device_count": strconv.Itoa(deviceCount),
+			"group_id":     ids.Normalize(req.GroupID),
+			"platform":     req.Platform,
+			"expires_at":   expiresStr,
+			"max_uses":     "1",
 		}, now); err != nil {
 			slog.Warn("enrollment adb script audit failed", "error", err)
 		}
@@ -162,11 +175,11 @@ func handleIssueEnrollmentScript(w http.ResponseWriter, r *http.Request, opts Op
 
 	data := adbScriptData{
 		GroupName:         sanitizeCommentText(groupName),
-		TokenID:           t.ID,
+		TokenIDs:          tokenIDs,
 		ExpiresAt:         expiresStr,
-		MaxUses:           maxUses,
+		DeviceCount:       deviceCount,
 		ServerURL:         cfg.AgentPublicURL,
-		Token:             raw,
+		Tokens:            rawTokens,
 		SPKIPins:          strings.Join(cfg.ServerSPKIPins, ","),
 		AgentAPKURL:       cfg.AgentAPKURL,
 		ExpectedAPKSHA256: cfg.AgentAPKSHA256,
@@ -188,7 +201,9 @@ func handleIssueEnrollmentScript(w http.ResponseWriter, r *http.Request, opts Op
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("X-Cendoryx-Token-Id", t.ID)
+	w.Header().Set("X-Cendoryx-Token-Id", tokenIDs[0])
+	w.Header().Set("X-Cendoryx-Token-Ids", strings.Join(tokenIDs, ","))
+	w.Header().Set("X-Cendoryx-Device-Count", strconv.Itoa(deviceCount))
 	w.Header().Set("X-Cendoryx-Expires-At", expiresStr)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(body))
@@ -351,11 +366,15 @@ func shSingleQuote(s string) string {
 }
 
 func renderPowerShellProvisionScript(d adbScriptData) string {
+	firstTokenID := ""
+	if len(d.TokenIDs) > 0 {
+		firstTokenID = d.TokenIDs[0]
+	}
 	var b strings.Builder
 	b.WriteString("<#\n")
 	b.WriteString("Cendoryx MDM - ADB USB Provisioning Script (Windows PowerShell 5.1+)\n")
 	b.WriteString("Group: " + d.GroupName + "\n")
-	b.WriteString("Token ID: " + d.TokenID + " | Expires: " + d.ExpiresAt + " | Max uses: " + strconv.Itoa(d.MaxUses) + "\n")
+	b.WriteString("Batch devices: " + strconv.Itoa(d.DeviceCount) + " | First Token ID: " + firstTokenID + " | Expires: " + d.ExpiresAt + "\n")
 	b.WriteString("#>\n")
 	b.WriteString("param(\n")
 	b.WriteString("    [string]$Serial = '',\n")
@@ -364,11 +383,19 @@ func renderPowerShellProvisionScript(d adbScriptData) string {
 	b.WriteString(")\n\n")
 	b.WriteString("$ErrorActionPreference = 'Stop'\n\n")
 	b.WriteString("$GroupName = " + psSingleQuote(d.GroupName) + "\n")
-	b.WriteString("$TokenId = " + psSingleQuote(d.TokenID) + "\n")
+	b.WriteString("$DeviceCount = " + strconv.Itoa(d.DeviceCount) + "\n")
+	b.WriteString("$TokenId = " + psSingleQuote(firstTokenID) + "\n")
 	b.WriteString("$ExpiresAt = " + psSingleQuote(d.ExpiresAt) + "\n")
-	b.WriteString("$MaxUses = " + strconv.Itoa(d.MaxUses) + "\n")
 	b.WriteString("$ServerUrl = " + psSingleQuote(d.ServerURL) + "\n")
-	b.WriteString("$Token = " + psSingleQuote(d.Token) + "\n")
+	b.WriteString("$Tokens = @(\n")
+	for i, tok := range d.Tokens {
+		sep := ","
+		if i == len(d.Tokens)-1 {
+			sep = ""
+		}
+		b.WriteString("    " + psSingleQuote(tok) + sep + "\n")
+	}
+	b.WriteString(")\n")
 	b.WriteString("$SpkiPins = " + psSingleQuote(d.SPKIPins) + "\n")
 	b.WriteString("$AgentApkUrl = " + psSingleQuote(d.AgentAPKURL) + "\n")
 	b.WriteString("$ExpectedApkSha256 = " + psSingleQuote(d.ExpectedAPKSHA256) + "\n")
@@ -378,6 +405,29 @@ func renderPowerShellProvisionScript(d adbScriptData) string {
     Write-Host ""
     Write-Host ("ERROR: " + $Message) -ForegroundColor Red
     exit 1
+}
+
+function Mask-Serial([string]$S) {
+    if (-not $S) { return '****' }
+    $len = $S.Length
+    if ($len -le 4) { return '****' }
+    if ($len -le 7) { return $S.Substring(0, 1) + '***' + $S.Substring($len - 1) }
+    return '****' + $S.Substring($len - 4)
+}
+
+function Get-Sha256Hex([string]$Path) {
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [System.IO.File]::OpenRead($Path)
+        try {
+            $hash = $sha.ComputeHash($stream)
+            return ([BitConverter]::ToString($hash) -replace '-', '').ToLowerInvariant()
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha.Dispose()
+    }
 }
 
 function Resolve-AdbPath {
@@ -469,9 +519,11 @@ public static class CendoryxPinnedTls {
 
 $tmpDir = Join-Path $env:TEMP ('cdx-adb-' + [guid]::NewGuid().ToString('N').Substring(0, 10))
 $tmpApk = Join-Path $tmpDir 'cendoryx-agent.apk'
+$tokenIndex = 0
+$totalTokens = $Tokens.Count
 
 try {
-    Write-Host ("Cendoryx Provisioning | Group: {0} | Token: {1} | Expires: {2}" -f $GroupName, $TokenId, $ExpiresAt)
+    Write-Host ("Cendoryx Provisioning | Group: {0} | Batch tokens: {1} | Expires: {2}" -f $GroupName, $totalTokens, $ExpiresAt)
 
     Write-Host '[1/6] Memeriksa adb... / Checking adb...'
     $adb = Resolve-AdbPath
@@ -482,10 +534,10 @@ try {
             "/ adb not found. Install Android Platform-Tools and retry.")
     }
 
-    Write-Host '[2/6] Memeriksa perangkat ADB... / Checking ADB device...'
+    Write-Host '[2/6] Memeriksa daftar perangkat ADB... / Checking ADB devices...'
     $devicesRaw = & $adb devices 2>&1
     if ($LASTEXITCODE -ne 0) {
-        Fail-Provision ("Gagal menjalankan adb devices. / Failed to run adb devices.")
+        Fail-Provision "Gagal menjalankan adb devices. / Failed to run adb devices."
     }
     $online = New-Object System.Collections.Generic.List[string]
     $unauthorized = New-Object System.Collections.Generic.List[string]
@@ -501,6 +553,11 @@ try {
             }
         }
     }
+
+    $results = New-Object System.Collections.Generic.List[object]
+    $hasFailure = $false
+    $targets = New-Object System.Collections.Generic.List[string]
+
     if ($Serial) {
         if ($unauthorized -contains $Serial) {
             Fail-Provision "Perangkat belum diizinkan (unauthorized). Buka kunci layar lalu ketuk 'Izinkan debugging USB'. / Device is unauthorized. Unlock screen and tap 'Allow USB debugging'."
@@ -509,120 +566,226 @@ try {
             Fail-Provision "Koneksi ADB offline. Cabut-pasang kabel USB atau aktifkan ulang USB Debugging. / ADB device is offline. Reconnect USB cable or toggle USB Debugging."
         }
         if ($online -notcontains $Serial) {
-            Fail-Provision ("Perangkat dengan serial '$Serial' tidak ditemukan dalam status authorized (device). Terhubung: $($online -join ', '). / Device '$Serial' is not authorized/connected.")
+            Fail-Provision ("Perangkat dengan serial '{0}' tidak ditemukan dalam status authorized (device). / Device '{0}' is not authorized/connected." -f (Mask-Serial $Serial))
         }
+        $targets.Add($Serial)
     } else {
+        foreach ($u in $unauthorized) {
+            $hasFailure = $true
+            $results.Add([pscustomobject]@{
+                Serial = (Mask-Serial $u)
+                Status = 'SKIPPED'
+                Reason = "Perangkat belum diizinkan (unauthorized): buka kunci layar lalu ketuk 'Izinkan debugging USB'. / Device is unauthorized: unlock screen and tap 'Allow USB debugging'."
+            })
+        }
+        foreach ($o in $offline) {
+            $hasFailure = $true
+            $results.Add([pscustomobject]@{
+                Serial = (Mask-Serial $o)
+                Status = 'SKIPPED'
+                Reason = "Koneksi ADB offline: cabut-pasang kabel USB atau aktifkan ulang USB Debugging. / ADB device is offline: reconnect USB cable or toggle USB Debugging."
+            })
+        }
         if ($online.Count -eq 0) {
             if ($unauthorized.Count -gt 0) {
-                Fail-Provision "Perangkat belum diizinkan (unauthorized). Buka kunci layar lalu ketuk 'Izinkan debugging USB'. / Device is unauthorized. Unlock screen and tap 'Allow USB debugging'."
+                Fail-Provision "Semua perangkat belum diizinkan (unauthorized). Buka kunci layar lalu ketuk 'Izinkan debugging USB'. / All detected devices are unauthorized. Unlock screen and tap 'Allow USB debugging'."
             }
             if ($offline.Count -gt 0) {
-                Fail-Provision "Koneksi ADB offline. Cabut-pasang kabel USB atau aktifkan ulang USB Debugging. / ADB device is offline. Reconnect USB cable or toggle USB Debugging."
+                Fail-Provision "Semua perangkat dalam status offline. Cabut-pasang kabel USB atau aktifkan ulang USB Debugging. / All detected devices are offline. Reconnect USB cable or toggle USB Debugging."
             }
-            Fail-Provision ("Tidak ada perangkat ADB terhubung. Aktifkan Developer Options -> USB Debugging, gunakan kabel data USB. (Xiaomi: aktifkan juga 'Install via USB' & 'USB debugging (Security settings)'). / No ADB devices detected. Enable Developer Options -> USB Debugging and use a data cable (Xiaomi: also enable 'Install via USB' & 'USB debugging (Security settings)').")
+            Fail-Provision "Tidak ada perangkat ADB berstatus 'device'. Aktifkan Developer Options -> USB Debugging, gunakan kabel data USB. (Xiaomi: aktifkan juga 'Install via USB' & 'USB debugging (Security settings)'). / No authorized ADB devices detected. Enable Developer Options -> USB Debugging and use a data cable (Xiaomi: also enable 'Install via USB' & 'USB debugging (Security settings)')."
         }
-        if ($online.Count -gt 1) {
-            Fail-Provision ("Ditemukan lebih dari satu perangkat ($($online -join ', ')). Jalankan ulang dengan -Serial <id>. / Multiple ADB devices connected ($($online -join ', ')). Re-run with -Serial <id>.")
+        foreach ($d in $online) {
+            $targets.Add($d)
         }
-        $Serial = $online[0]
     }
-    Write-Host ("  Target: {0}" -f $Serial)
+    Write-Host ("  Perangkat siap diproses / Authorized devices to process: {0}" -f $targets.Count)
 
-    Write-Host '[3/6] Memeriksa Device Owner & akun perangkat... / Checking Device Owner & device accounts...'
-    $dpLines = & $adb -s $Serial shell dumpsys device_policy 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        Fail-Provision "Gagal membaca status device_policy dari perangkat. / Failed to query dumpsys device_policy."
-    }
-    $doBlockLines = New-Object System.Collections.Generic.List[string]
-    $inDo = $false
-    $doIndent = 0
-    foreach ($ln in $dpLines) {
-        $s = [string]$ln
-        if ($s -match '^(\s*)(Current )?Device Owner:') {
-            $inDo = $true
-            $doIndent = $Matches[1].Length
-            $doBlockLines.Add($s)
-            continue
-        }
-        if ($inDo) {
-            if ([string]::IsNullOrWhiteSpace($s)) {
-                $inDo = $false
-                continue
-            }
-            $curIndent = ($s -replace '^(\s*).*$', '$1').Length
-            if ($curIndent -le $doIndent) {
-                $inDo = $false
-                continue
-            }
-            $doBlockLines.Add($s)
-        }
-    }
-    $doBlock = $doBlockLines -join "<<BT>>n"
-    $alreadyOurDo = ($doBlock -match 'package=id\.cendoryx\.agent') -or ($doBlock -match 'ComponentInfo\{id\.cendoryx\.agent/')
-    if (-not $alreadyOurDo -and ($doBlock -match 'ComponentInfo\{|package=')) {
-        Fail-Provision "Perangkat sudah memiliki Device Owner lain. Lakukan factory reset terlebih dahulu. / Device already has another Device Owner. Factory reset required."
-    }
-    if (-not $alreadyOurDo) {
-        $accts = (& $adb -s $Serial shell dumpsys account 2>&1) -join "<<BT>>n"
-        if ($LASTEXITCODE -ne 0) {
-            Fail-Provision "Gagal membaca daftar akun perangkat. / Failed to query dumpsys account."
-        }
-        if ($accts -match 'Account \{name=') {
-            Fail-Provision "Masih ada akun login di perangkat. Hapus semua akun atau factory reset dan lewati Setup Wizard secara offline. / Accounts still exist on device. Remove all accounts or factory reset and skip Setup Wizard offline."
-        }
-    }
-
-    Write-Host '[4/6] Mengunduh APK & memverifikasi SHA-256... / Downloading APK & verifying SHA-256...'
+    Write-Host '[3/6] Mengunduh APK & memverifikasi SHA-256 (sekali)... / Downloading APK & verifying SHA-256 (once)...'
     New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
     Download-ApkStrict -Url $AgentApkUrl -OutPath $tmpApk -CaPem $ServerCaPem
-    $actualSha = (Get-FileHash -LiteralPath $tmpApk -Algorithm SHA256).Hash.ToLowerInvariant()
+    $actualSha = Get-Sha256Hex -Path $tmpApk
     if ($actualSha -ne $ExpectedApkSha256) {
         Remove-Item -LiteralPath $tmpApk -Force -ErrorAction SilentlyContinue
         Fail-Provision "Checksum SHA-256 APK tidak cocok. Unduhan mungkin korup atau tidak tepercaya. / APK SHA-256 mismatch. Download may be corrupted or untrusted."
     }
 
-    Write-Host '[5/6] Memasang APK & mengaktifkan Device Owner... / Installing APK & activating Device Owner...'
-    $installOut = (& $adb -s $Serial install -r $tmpApk 2>&1) -join "<<BT>>n"
-    if ($LASTEXITCODE -ne 0) {
-        Fail-Provision ("Pemasangan APK gagal. Jika diblokir Play Protect, izinkan/nonaktifkan pemindaian Play Protect sementara; di Xiaomi aktifkan 'Install via USB'. / APK install failed. If blocked by Play Protect, allow/disable Play Protect scan; on Xiaomi enable 'Install via USB'.<<BT>>n" + $installOut)
-    }
-    if ($alreadyOurDo) {
-        Write-Host '  Device Owner sudah aktif untuk id.cendoryx.agent. / Device Owner already active for id.cendoryx.agent.'
-    } else {
-        $dpmOut = (& $adb -s $Serial shell dpm set-device-owner id.cendoryx.agent/.admin.CendoryxAdminReceiver 2>&1) -join "<<BT>>n"
+    for ($i = 0; $i -lt $targets.Count; $i++) {
+        $dev = $targets[$i]
+        $masked = Mask-Serial $dev
+        Write-Host ""
+        Write-Host ("--- [{0}/{1}] Perangkat / Device: {2} ---" -f ($i + 1), $targets.Count, $masked)
+
+        Write-Host '[4/6] Memeriksa Device Owner & akun perangkat... / Checking Device Owner & device accounts...'
+        $dpLines = & $adb -s $dev shell dumpsys device_policy 2>&1
         if ($LASTEXITCODE -ne 0) {
-            Fail-Provision ("Gagal mengaktifkan Device Owner (pastikan 0 akun di perangkat; pada Xiaomi aktifkan 'USB debugging (Security settings)'). / Failed to set Device Owner (ensure 0 accounts on device; on Xiaomi enable 'USB debugging (Security settings)').<<BT>>n" + $dpmOut)
+            $hasFailure = $true
+            $results.Add([pscustomobject]@{
+                Serial = $masked
+                Status = 'FAILED'
+                Reason = "Gagal membaca status device_policy dari perangkat. / Failed to query dumpsys device_policy."
+            })
+            continue
         }
+        $doBlockLines = New-Object System.Collections.Generic.List[string]
+        $inDo = $false
+        $doIndent = 0
+        foreach ($ln in $dpLines) {
+            $s = [string]$ln
+            if ($s -match '^(\s*)(Current )?Device Owner:') {
+                $inDo = $true
+                $doIndent = $Matches[1].Length
+                $doBlockLines.Add($s)
+                continue
+            }
+            if ($inDo) {
+                if ([string]::IsNullOrWhiteSpace($s)) {
+                    $inDo = $false
+                    continue
+                }
+                $curIndent = ($s -replace '^(\s*).*$', '$1').Length
+                if ($curIndent -le $doIndent) {
+                    $inDo = $false
+                    continue
+                }
+                $doBlockLines.Add($s)
+            }
+        }
+        $doBlock = $doBlockLines -join "<<BT>>n"
+        $alreadyOurDo = ($doBlock -match 'package=id\.cendoryx\.agent') -or ($doBlock -match 'ComponentInfo\{id\.cendoryx\.agent/')
+        if (-not $alreadyOurDo -and ($doBlock -match 'ComponentInfo\{|package=')) {
+            $hasFailure = $true
+            $results.Add([pscustomobject]@{
+                Serial = $masked
+                Status = 'FAILED'
+                Reason = "Perangkat sudah memiliki Device Owner lain. Lakukan factory reset terlebih dahulu. / Device already has another Device Owner. Factory reset required."
+            })
+            continue
+        }
+        if (-not $alreadyOurDo) {
+            $accts = (& $adb -s $dev shell dumpsys account 2>&1) -join "<<BT>>n"
+            if ($LASTEXITCODE -ne 0) {
+                $hasFailure = $true
+                $results.Add([pscustomobject]@{
+                    Serial = $masked
+                    Status = 'FAILED'
+                    Reason = "Gagal membaca daftar akun perangkat. / Failed to query dumpsys account."
+                })
+                continue
+            }
+            if ($accts -match 'Account \{name=') {
+                $hasFailure = $true
+                $results.Add([pscustomobject]@{
+                    Serial = $masked
+                    Status = 'FAILED'
+                    Reason = "Masih ada akun login di perangkat. Hapus semua akun atau factory reset secara offline. / Accounts still exist on device. Remove all accounts or factory reset offline."
+                })
+                continue
+            }
+        }
+
+        Write-Host '[5/6] Memasang APK & mengaktifkan Device Owner... / Installing APK & activating Device Owner...'
+        $installOut = (& $adb -s $dev install -r $tmpApk 2>&1) -join "<<BT>>n"
+        if ($LASTEXITCODE -ne 0) {
+            $hasFailure = $true
+            $results.Add([pscustomobject]@{
+                Serial = $masked
+                Status = 'FAILED'
+                Reason = "Pemasangan APK gagal (periksa Play Protect atau Xiaomi 'Install via USB'). / APK install failed (check Play Protect or Xiaomi 'Install via USB')."
+            })
+            continue
+        }
+        if ($alreadyOurDo) {
+            Write-Host '  Device Owner sudah aktif untuk id.cendoryx.agent. / Device Owner already active for id.cendoryx.agent.'
+        } else {
+            $dpmOut = (& $adb -s $dev shell dpm set-device-owner id.cendoryx.agent/.admin.CendoryxAdminReceiver 2>&1) -join "<<BT>>n"
+            if ($LASTEXITCODE -ne 0) {
+                $hasFailure = $true
+                $results.Add([pscustomobject]@{
+                    Serial = $masked
+                    Status = 'FAILED'
+                    Reason = "Gagal mengaktifkan Device Owner (pastikan 0 akun; Xiaomi: 'USB debugging (Security settings)'). / Failed to set Device Owner."
+                })
+                continue
+            }
+        }
+
+        Write-Host '[6/6] Mengirim konfigurasi enrollment ke agen... / Sending enrollment config to agent...'
+        if ($tokenIndex -ge $totalTokens) {
+            $hasFailure = $true
+            $results.Add([pscustomobject]@{
+                Serial = $masked
+                Status = 'FAILED'
+                Reason = "Token batch habis. Unduh skrip baru untuk sisa perangkat. / Batch tokens exhausted. Download a new script for remaining devices."
+            })
+            continue
+        }
+        $tok = $Tokens[$tokenIndex]
+        $Tokens[$tokenIndex] = ''
+        $tokenIndex++
+
+        $qServer = "'" + ($ServerUrl -replace "'", "'\''") + "'"
+        $qToken = "'" + ($tok -replace "'", "'\''") + "'"
+        $qPins = "'" + ($SpkiPins -replace "'", "'\''") + "'"
+        $broadcastCmd = "am broadcast -n id.cendoryx.agent/.admin.UsbProvisionReceiver -a id.cendoryx.agent.USB_PROVISION --es server $qServer --es token $qToken --es server_spki_pins $qPins"
+        $broadcastOut = ($broadcastCmd | & $adb -s $dev shell 2>&1) -join "<<BT>>n"
+        $broadcastExit = $LASTEXITCODE
+        $tok = ''
+        $broadcastCmd = ''
+        $qToken = ''
+
+        if ($broadcastOut -match 'data="(ERR_[^"]+)"') {
+            $hasFailure = $true
+            $results.Add([pscustomobject]@{
+                Serial = $masked
+                Status = 'FAILED'
+                Reason = ("Agen menolak konfigurasi USB ({0}). Pastikan perangkat belum terdaftar. / Agent rejected USB provisioning ({0})." -f $Matches[1])
+            })
+            continue
+        }
+        if ($broadcastExit -ne 0) {
+            $hasFailure = $true
+            $results.Add([pscustomobject]@{
+                Serial = $masked
+                Status = 'FAILED'
+                Reason = "Pengiriman broadcast USB_PROVISION gagal. / USB_PROVISION broadcast failed."
+            })
+            continue
+        }
+
+        & $adb -s $dev shell am start -n id.cendoryx.agent/.ui.StatusActivity *> $null
+        $results.Add([pscustomobject]@{
+            Serial = $masked
+            Status = 'OK'
+            Reason = "Berhasil diprovisikan. Periksa 'Status: enrolled' di layar perangkat & /devices. / Provisioned. Verify 'Status: enrolled' on device & /devices."
+        })
     }
 
-    Write-Host '[6/6] Mengirim konfigurasi enrollment ke agen... / Sending enrollment config to agent...'
-    $qServer = "'" + ($ServerUrl -replace "'", "'\''") + "'"
-    $qToken = "'" + ($Token -replace "'", "'\''") + "'"
-    $qPins = "'" + ($SpkiPins -replace "'", "'\''") + "'"
-    $broadcastCmd = "am broadcast -n id.cendoryx.agent/.admin.UsbProvisionReceiver -a id.cendoryx.agent.USB_PROVISION --es server $qServer --es token $qToken --es server_spki_pins $qPins"
-    $broadcastOut = ($broadcastCmd | & $adb -s $Serial shell 2>&1) -join "<<BT>>n"
-    $broadcastExit = $LASTEXITCODE
-    $broadcastCmd = ''
-    $qToken = ''
-    if ($broadcastOut -match 'data="(ERR_[^"]+)"') {
-        Fail-Provision ("Agen menolak konfigurasi USB ($($Matches[1])). Pastikan perangkat belum pernah terdaftar dan belum ada kredensial aktif; lakukan factory reset atau unenroll terlebih dahulu. / Agent rejected USB provisioning ($($Matches[1])). Ensure device is not already enrolled.")
+    $remaining = $totalTokens - $tokenIndex
+    Write-Host ""
+    Write-Host "=== Ringkasan Batch / Batch Summary ==="
+    foreach ($r in $results) {
+        Write-Host ("  [{0}] {1} - {2}" -f $r.Status, $r.Serial, $r.Reason)
     }
-    if ($broadcastExit -ne 0) {
-        Fail-Provision "Pengiriman broadcast USB_PROVISION gagal. / USB_PROVISION broadcast failed."
+    Write-Host ("Sisa token batch / Remaining batch tokens: {0} / {1}" -f $remaining, $totalTokens)
+
+    if ($hasFailure) {
+        exit 1
     }
 
-    & $adb -s $Serial shell am start -n id.cendoryx.agent/.ui.StatusActivity *> $null
-    $Token = ''
-
-    if ($MaxUses -eq 1 -and -not $KeepScript -and $PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
+    if (-not $KeepScript -and $remaining -eq 0 -and $PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
         Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
     }
 
-    Write-Host ''
-    Write-Host ("SUKSES / OK: Provisioning ADB selesai pada {0}." -f $Serial) -ForegroundColor Green
-    Write-Host "Periksa layar perangkat hingga tampil 'Status: enrolled', lalu verifikasi di dashboard menu /devices. / Verify 'Status: enrolled' on device screen and check /devices on the dashboard."
+    Write-Host ""
+    Write-Host "SUKSES / OK: Seluruh perangkat dalam batch selesai diprovisikan." -ForegroundColor Green
 } finally {
-    $Token = ''
+    if ($Tokens) {
+        for ($ti = 0; $ti -lt $Tokens.Count; $ti++) {
+            $Tokens[$ti] = ''
+        }
+    }
+    $tok = ''
     $broadcastCmd = ''
     $qToken = ''
     if (Test-Path -LiteralPath $tmpDir) {
@@ -634,18 +797,26 @@ try {
 }
 
 func renderBashProvisionScript(d adbScriptData) string {
+	firstTokenID := ""
+	if len(d.TokenIDs) > 0 {
+		firstTokenID = d.TokenIDs[0]
+	}
 	var b strings.Builder
 	b.WriteString("#!/usr/bin/env bash\n")
 	b.WriteString("# Cendoryx MDM - ADB USB Provisioning Script (macOS / Linux)\n")
 	b.WriteString("# Group: " + d.GroupName + "\n")
-	b.WriteString("# Token ID: " + d.TokenID + " | Expires: " + d.ExpiresAt + " | Max uses: " + strconv.Itoa(d.MaxUses) + "\n")
+	b.WriteString("# Batch devices: " + strconv.Itoa(d.DeviceCount) + " | First Token ID: " + firstTokenID + " | Expires: " + d.ExpiresAt + "\n")
 	b.WriteString("set -euo pipefail\n\n")
 	b.WriteString("GROUP_NAME=" + shSingleQuote(d.GroupName) + "\n")
-	b.WriteString("TOKEN_ID=" + shSingleQuote(d.TokenID) + "\n")
+	b.WriteString("DEVICE_COUNT=" + strconv.Itoa(d.DeviceCount) + "\n")
+	b.WriteString("TOKEN_ID=" + shSingleQuote(firstTokenID) + "\n")
 	b.WriteString("EXPIRES_AT=" + shSingleQuote(d.ExpiresAt) + "\n")
-	b.WriteString("MAX_USES=" + strconv.Itoa(d.MaxUses) + "\n")
 	b.WriteString("SERVER_URL=" + shSingleQuote(d.ServerURL) + "\n")
-	b.WriteString("TOKEN=" + shSingleQuote(d.Token) + "\n")
+	b.WriteString("TOKENS=(\n")
+	for _, tok := range d.Tokens {
+		b.WriteString("  " + shSingleQuote(tok) + "\n")
+	}
+	b.WriteString(")\n")
 	b.WriteString("SPKI_PINS=" + shSingleQuote(d.SPKIPins) + "\n")
 	b.WriteString("AGENT_APK_URL=" + shSingleQuote(d.AgentAPKURL) + "\n")
 	b.WriteString("EXPECTED_APK_SHA256=" + shSingleQuote(d.ExpectedAPKSHA256) + "\n")
@@ -662,9 +833,26 @@ fail() {
   exit 1
 }
 
+mask_serial() {
+  local s="$1"
+  local len=${#s}
+  if [[ $len -le 4 ]]; then
+    printf '****'
+  elif [[ $len -le 7 ]]; then
+    printf '%s***%s' "${s:0:1}" "${s:len-1:1}"
+  else
+    printf '****%s' "${s:len-4:4}"
+  fi
+}
+
 cleanup() {
-  TOKEN=""
-  unset TOKEN || true
+  local i
+  if declare -p TOKENS >/dev/null 2>&1; then
+    for ((i = 0; i < ${#TOKENS[@]}; i++)); do
+      TOKENS[i]=""
+    done
+    unset TOKENS || true
+  fi
   if [[ -n "${TMP_DIR:-}" && -d "$TMP_DIR" ]]; then
     rm -rf -- "$TMP_DIR"
   fi
@@ -724,7 +912,9 @@ compute_sha256() {
 
 main() {
   local script_self="${BASH_SOURCE[0]:-$0}"
-  echo "Cendoryx Provisioning | Group: $GROUP_NAME | Token: $TOKEN_ID | Expires: $EXPIRES_AT"
+  local total_tokens=${#TOKENS[@]}
+  local token_index=0
+  echo "Cendoryx Provisioning | Group: $GROUP_NAME | Batch tokens: $total_tokens | Expires: $EXPIRES_AT"
 
   echo "[1/6] Memeriksa adb... / Checking adb..."
   local adb_cmd=""
@@ -738,7 +928,7 @@ main() {
     fail "adb tidak ditemukan. Pasang Android Platform-Tools ($os_hint atau https://developer.android.com/tools/releases/platform-tools). / adb not found. Install Android Platform-Tools."
   fi
 
-  echo "[2/6] Memeriksa perangkat ADB... / Checking ADB device..."
+  echo "[2/6] Memeriksa daftar perangkat ADB... / Checking ADB devices..."
   local dev_out
   if ! dev_out="$("$adb_cmd" devices 2>&1)"; then
     fail "Gagal menjalankan adb devices. / Failed to run adb devices."
@@ -755,6 +945,10 @@ main() {
       offline) offline+=("$id") ;;
     esac
   done <<< "$dev_out"
+
+  local res_serial=() res_status=() res_reason=()
+  local targets=()
+  local has_failure=0
 
   if [[ -n "$SERIAL" ]]; then
     local x
@@ -779,58 +973,41 @@ main() {
       done
     fi
     if [[ "$found" -ne 1 ]]; then
-      fail "Perangkat '$SERIAL' tidak ditemukan dalam status authorized (device). / Device '$SERIAL' is not authorized/connected."
+      fail "Perangkat '$(mask_serial "$SERIAL")' tidak ditemukan dalam status authorized (device). / Device '$(mask_serial "$SERIAL")' is not authorized/connected."
     fi
+    targets+=("$SERIAL")
   else
+    local u o
+    if [[ ${#unauth[@]} -gt 0 ]]; then
+      for u in "${unauth[@]}"; do
+        has_failure=1
+        res_serial+=("$(mask_serial "$u")")
+        res_status+=("SKIPPED")
+        res_reason+=("Perangkat belum diizinkan (unauthorized): buka kunci layar lalu ketuk 'Izinkan debugging USB'. / Device is unauthorized: unlock screen and tap 'Allow USB debugging'.")
+      done
+    fi
+    if [[ ${#offline[@]} -gt 0 ]]; then
+      for o in "${offline[@]}"; do
+        has_failure=1
+        res_serial+=("$(mask_serial "$o")")
+        res_status+=("SKIPPED")
+        res_reason+=("Koneksi ADB offline: cabut-pasang kabel USB atau aktifkan ulang USB Debugging. / ADB device is offline: reconnect USB cable or toggle USB Debugging.")
+      done
+    fi
     if [[ ${#online[@]} -eq 0 ]]; then
       if [[ ${#unauth[@]} -gt 0 ]]; then
-        fail "Perangkat belum diizinkan (unauthorized). Buka kunci layar lalu ketuk 'Izinkan debugging USB'. / Device is unauthorized. Unlock screen and tap 'Allow USB debugging'."
+        fail "Semua perangkat belum diizinkan (unauthorized). Buka kunci layar lalu ketuk 'Izinkan debugging USB'. / All detected devices are unauthorized. Unlock screen and tap 'Allow USB debugging'."
       fi
       if [[ ${#offline[@]} -gt 0 ]]; then
-        fail "Koneksi ADB offline. Cabut-pasang kabel USB atau aktifkan ulang USB Debugging. / ADB device is offline. Reconnect USB cable or toggle USB Debugging."
+        fail "Semua perangkat dalam status offline. Cabut-pasang kabel USB atau aktifkan ulang USB Debugging. / All detected devices are offline. Reconnect USB cable or toggle USB Debugging."
       fi
-      fail "Tidak ada perangkat ADB terhubung. Aktifkan Developer Options -> USB Debugging, gunakan kabel data USB. (Xiaomi: aktifkan juga 'Install via USB' & 'USB debugging (Security settings)'). / No ADB devices detected. Enable Developer Options -> USB Debugging and use a data cable (Xiaomi: also enable 'Install via USB' & 'USB debugging (Security settings)')."
+      fail "Tidak ada perangkat ADB berstatus 'device'. Aktifkan Developer Options -> USB Debugging, gunakan kabel data USB. (Xiaomi: aktifkan juga 'Install via USB' & 'USB debugging (Security settings)'). / No authorized ADB devices detected. Enable Developer Options -> USB Debugging and use a data cable (Xiaomi: also enable 'Install via USB' & 'USB debugging (Security settings)')."
     fi
-    if [[ ${#online[@]} -gt 1 ]]; then
-      fail "Ditemukan lebih dari satu perangkat (${online[*]}). Jalankan ulang dengan --serial <id>. / Multiple ADB devices connected (${online[*]}). Re-run with --serial <id>."
-    fi
-    SERIAL="${online[0]}"
+    targets=("${online[@]}")
   fi
-  echo "  Target: $SERIAL"
+  echo "  Perangkat siap diproses / Authorized devices to process: ${#targets[@]}"
 
-  echo "[3/6] Memeriksa Device Owner & akun perangkat... / Checking Device Owner & device accounts..."
-  local dp_out
-  if ! dp_out="$("$adb_cmd" -s "$SERIAL" shell dumpsys device_policy 2>&1)"; then
-    fail "Gagal membaca status device_policy dari perangkat. / Failed to query dumpsys device_policy."
-  fi
-  local do_block
-  do_block="$(printf '%s\n' "$dp_out" | awk '
-    /^[[:space:]]*(Current )?Device Owner:/ { in_do=1; indent=match($0,/[^ ]/); print; next }
-    in_do {
-      if ($0 ~ /^[[:space:]]*$/) { in_do=0; next }
-      cur=match($0,/[^ ]/)
-      if (cur <= indent) { in_do=0; next }
-      print
-    }
-  ')"
-  local already_our_do=0
-  if printf '%s\n' "$do_block" | grep -Eq 'package=id\.cendoryx\.agent|ComponentInfo\{id\.cendoryx\.agent/'; then
-    already_our_do=1
-  elif printf '%s\n' "$do_block" | grep -Eq 'ComponentInfo\{|package='; then
-    fail "Perangkat sudah memiliki Device Owner lain. Lakukan factory reset terlebih dahulu. / Device already has another Device Owner. Factory reset required."
-  fi
-
-  if [[ "$already_our_do" -eq 0 ]]; then
-    local accts
-    if ! accts="$("$adb_cmd" -s "$SERIAL" shell dumpsys account 2>&1)"; then
-      fail "Gagal membaca daftar akun perangkat. / Failed to query dumpsys account."
-    fi
-    if printf '%s\n' "$accts" | grep -q 'Account {name='; then
-      fail "Masih ada akun login di perangkat. Hapus semua akun atau factory reset dan lewati Setup Wizard secara offline. / Accounts still exist on device. Remove all accounts or factory reset and skip Setup Wizard offline."
-    fi
-  fi
-
-  echo "[4/6] Mengunduh APK & memverifikasi SHA-256... / Downloading APK & verifying SHA-256..."
+  echo "[3/6] Mengunduh APK & memverifikasi SHA-256 (sekali)... / Downloading APK & verifying SHA-256 (once)..."
   command -v curl >/dev/null 2>&1 || fail "curl tidak ditemukan. Pasang curl terlebih dahulu. / curl is required."
   TMP_DIR="$(mktemp -d)"
   local tmp_apk="$TMP_DIR/cendoryx-agent.apk"
@@ -854,44 +1031,139 @@ main() {
     fail "Checksum SHA-256 APK tidak cocok. Unduhan mungkin korup atau tidak tepercaya. / APK SHA-256 mismatch. Download may be corrupted or untrusted."
   fi
 
-  echo "[5/6] Memasang APK & mengaktifkan Device Owner... / Installing APK & activating Device Owner..."
-  local install_out
-  if ! install_out="$("$adb_cmd" -s "$SERIAL" install -r "$tmp_apk" 2>&1)"; then
-    fail "Pemasangan APK gagal. Jika diblokir Play Protect, izinkan/nonaktifkan pemindaian Play Protect sementara; di Xiaomi aktifkan 'Install via USB'. / APK install failed. If blocked by Play Protect, allow/disable Play Protect scan; on Xiaomi enable 'Install via USB'. ($install_out)"
-  fi
-  if [[ "$already_our_do" -eq 1 ]]; then
-    echo "  Device Owner sudah aktif untuk id.cendoryx.agent. / Device Owner already active for id.cendoryx.agent."
-  else
-    local dpm_out
-    if ! dpm_out="$("$adb_cmd" -s "$SERIAL" shell dpm set-device-owner id.cendoryx.agent/.admin.CendoryxAdminReceiver 2>&1)"; then
-      fail "Gagal mengaktifkan Device Owner (pastikan 0 akun di perangkat; pada Xiaomi aktifkan 'USB debugging (Security settings)'). / Failed to set Device Owner (ensure 0 accounts on device; on Xiaomi enable 'USB debugging (Security settings)'). ($dpm_out)"
+  local idx dev masked dev_num
+  for ((idx = 0; idx < ${#targets[@]}; idx++)); do
+    dev="${targets[$idx]}"
+    masked="$(mask_serial "$dev")"
+    dev_num=$((idx + 1))
+    echo ""
+    echo "--- [$dev_num/${#targets[@]}] Perangkat / Device: $masked ---"
+
+    echo "[4/6] Memeriksa Device Owner & akun perangkat... / Checking Device Owner & device accounts..."
+    local dp_out=""
+    if ! dp_out="$("$adb_cmd" -s "$dev" shell dumpsys device_policy 2>&1)"; then
+      has_failure=1
+      res_serial+=("$masked")
+      res_status+=("FAILED")
+      res_reason+=("Gagal membaca status device_policy dari perangkat. / Failed to query dumpsys device_policy.")
+      continue
     fi
+    local do_block
+    do_block="$(printf '%s\n' "$dp_out" | awk '
+      /^[[:space:]]*(Current )?Device Owner:/ { in_do=1; indent=match($0,/[^ ]/); print; next }
+      in_do {
+        if ($0 ~ /^[[:space:]]*$/) { in_do=0; next }
+        cur=match($0,/[^ ]/)
+        if (cur <= indent) { in_do=0; next }
+        print
+      }
+    ')"
+    local already_our_do=0
+    if printf '%s\n' "$do_block" | grep -Eq 'package=id\.cendoryx\.agent|ComponentInfo\{id\.cendoryx\.agent/'; then
+      already_our_do=1
+    elif printf '%s\n' "$do_block" | grep -Eq 'ComponentInfo\{|package='; then
+      has_failure=1
+      res_serial+=("$masked")
+      res_status+=("FAILED")
+      res_reason+=("Perangkat sudah memiliki Device Owner lain. Lakukan factory reset terlebih dahulu. / Device already has another Device Owner. Factory reset required.")
+      continue
+    fi
+
+    if [[ "$already_our_do" -eq 0 ]]; then
+      local accts=""
+      if ! accts="$("$adb_cmd" -s "$dev" shell dumpsys account 2>&1)"; then
+        has_failure=1
+        res_serial+=("$masked")
+        res_status+=("FAILED")
+        res_reason+=("Gagal membaca daftar akun perangkat. / Failed to query dumpsys account.")
+        continue
+      fi
+      if printf '%s\n' "$accts" | grep -q 'Account {name='; then
+        has_failure=1
+        res_serial+=("$masked")
+        res_status+=("FAILED")
+        res_reason+=("Masih ada akun login di perangkat. Hapus semua akun atau factory reset secara offline. / Accounts still exist on device. Remove all accounts or factory reset offline.")
+        continue
+      fi
+    fi
+
+    echo "[5/6] Memasang APK & mengaktifkan Device Owner... / Installing APK & activating Device Owner..."
+    if ! "$adb_cmd" -s "$dev" install -r "$tmp_apk" >/dev/null 2>&1; then
+      has_failure=1
+      res_serial+=("$masked")
+      res_status+=("FAILED")
+      res_reason+=("Pemasangan APK gagal (periksa Play Protect atau Xiaomi 'Install via USB'). / APK install failed (check Play Protect or Xiaomi 'Install via USB').")
+      continue
+    fi
+    if [[ "$already_our_do" -eq 1 ]]; then
+      echo "  Device Owner sudah aktif untuk id.cendoryx.agent. / Device Owner already active for id.cendoryx.agent."
+    else
+      if ! "$adb_cmd" -s "$dev" shell dpm set-device-owner id.cendoryx.agent/.admin.CendoryxAdminReceiver >/dev/null 2>&1; then
+        has_failure=1
+        res_serial+=("$masked")
+        res_status+=("FAILED")
+        res_reason+=("Gagal mengaktifkan Device Owner (pastikan 0 akun; Xiaomi: 'USB debugging (Security settings)'). / Failed to set Device Owner.")
+        continue
+      fi
+    fi
+
+    echo "[6/6] Mengirim konfigurasi enrollment ke agen... / Sending enrollment config to agent..."
+    if [[ "$token_index" -ge "$total_tokens" ]]; then
+      has_failure=1
+      res_serial+=("$masked")
+      res_status+=("FAILED")
+      res_reason+=("Token batch habis. Unduh skrip baru untuk sisa perangkat. / Batch tokens exhausted. Download a new script for remaining devices.")
+      continue
+    fi
+    local tok="${TOKENS[$token_index]}"
+    TOKENS[$token_index]=""
+    token_index=$((token_index + 1))
+
+    local b_out="" b_rc=0
+    b_out="$(printf "am broadcast -n id.cendoryx.agent/.admin.UsbProvisionReceiver -a id.cendoryx.agent.USB_PROVISION --es server '%s' --es token '%s' --es server_spki_pins '%s'\n" "$SERVER_URL" "$tok" "$SPKI_PINS" | "$adb_cmd" -s "$dev" shell 2>&1)" || b_rc=$?
+    tok=""
+
+    if printf '%s\n' "$b_out" | grep -Eq 'data="(ERR_[^"]+)"'; then
+      local err_code
+      err_code="$(printf '%s\n' "$b_out" | sed -n 's/.*data="\(ERR_[^"]*\)".*/\1/p' | head -n 1)"
+      has_failure=1
+      res_serial+=("$masked")
+      res_status+=("FAILED")
+      res_reason+=("Agen menolak konfigurasi USB ($err_code). Pastikan perangkat belum terdaftar. / Agent rejected USB provisioning ($err_code).")
+      continue
+    fi
+    if [[ "$b_rc" -ne 0 ]]; then
+      has_failure=1
+      res_serial+=("$masked")
+      res_status+=("FAILED")
+      res_reason+=("Pengiriman broadcast USB_PROVISION gagal. / USB_PROVISION broadcast failed.")
+      continue
+    fi
+
+    "$adb_cmd" -s "$dev" shell am start -n id.cendoryx.agent/.ui.StatusActivity >/dev/null 2>&1 || true
+    res_serial+=("$masked")
+    res_status+=("OK")
+    res_reason+=("Berhasil diprovisikan. Periksa 'Status: enrolled' di layar perangkat & /devices. / Provisioned. Verify 'Status: enrolled' on device & /devices.")
+  done
+
+  local remaining=$((total_tokens - token_index))
+  echo ""
+  echo "=== Ringkasan Batch / Batch Summary ==="
+  for ((idx = 0; idx < ${#res_serial[@]}; idx++)); do
+    echo "  [${res_status[$idx]}] ${res_serial[$idx]} - ${res_reason[$idx]}"
+  done
+  echo "Sisa token batch / Remaining batch tokens: $remaining / $total_tokens"
+
+  if [[ "$has_failure" -ne 0 ]]; then
+    exit 1
   fi
 
-  echo "[6/6] Mengirim konfigurasi enrollment ke agen... / Sending enrollment config to agent..."
-  local b_out b_rc=0
-  b_out="$(printf "am broadcast -n id.cendoryx.agent/.admin.UsbProvisionReceiver -a id.cendoryx.agent.USB_PROVISION --es server '%s' --es token '%s' --es server_spki_pins '%s'\n" "$SERVER_URL" "$TOKEN" "$SPKI_PINS" | "$adb_cmd" -s "$SERIAL" shell 2>&1)" || b_rc=$?
-  TOKEN=""
-  unset TOKEN || true
-
-  if printf '%s\n' "$b_out" | grep -Eq 'data="(ERR_[^"]+)"'; then
-    local err_code
-    err_code="$(printf '%s\n' "$b_out" | sed -n 's/.*data="\(ERR_[^"]*\)".*/\1/p' | head -n 1)"
-    fail "Agen menolak konfigurasi USB ($err_code). Pastikan perangkat belum pernah terdaftar dan belum ada kredensial aktif; lakukan factory reset atau unenroll terlebih dahulu. / Agent rejected USB provisioning ($err_code). Ensure device is not already enrolled."
-  fi
-  if [[ "$b_rc" -ne 0 ]]; then
-    fail "Pengiriman broadcast USB_PROVISION gagal. / USB_PROVISION broadcast failed."
-  fi
-
-  "$adb_cmd" -s "$SERIAL" shell am start -n id.cendoryx.agent/.ui.StatusActivity >/dev/null 2>&1 || true
-
-  if [[ "$MAX_USES" -eq 1 && "$KEEP_SCRIPT" -eq 0 && -f "$script_self" ]]; then
+  if [[ "$KEEP_SCRIPT" -eq 0 && "$remaining" -eq 0 && -f "$script_self" ]]; then
     rm -f -- "$script_self" || true
   fi
 
   echo ""
-  echo "SUKSES / OK: Provisioning ADB selesai pada $SERIAL."
-  echo "Periksa layar perangkat hingga tampil 'Status: enrolled', lalu verifikasi di dashboard menu /devices. / Verify 'Status: enrolled' on device screen and check /devices on the dashboard."
+  echo "SUKSES / OK: Seluruh perangkat dalam batch selesai diprovisikan."
 }
 
 main "$@"

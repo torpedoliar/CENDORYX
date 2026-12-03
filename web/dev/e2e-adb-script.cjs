@@ -164,39 +164,48 @@ async function readDownloadText(download) {
           });
         }
         const body = req.postDataJSON();
-        state.seq += 1;
-        const tokId = `00000000-0000-4000-8000-00000000050${state.seq}`;
-        const rawTok = `e2e_secret_tok_${state.seq}_xyz`;
+        const deviceCount = Number(body.device_count || 1);
+        const createdIds = [];
+        const rawTokens = [];
         const expiresAt = '2026-12-03T15:30:00Z';
-        state.tokens.unshift({
-          id: tokId,
-          group_id: body.group_id,
-          server_address: 'https://10.10.6.9:8443',
-          status: 'active',
-          expires_at: expiresAt,
-          max_uses: body.max_uses || 1,
-          uses_count: 0,
-          created_at: '2026-12-03T15:00:00Z',
-        });
+        for (let i = 0; i < deviceCount; i++) {
+          state.seq += 1;
+          const tokId = `00000000-0000-4000-8000-${String(500 + state.seq).padStart(12, '0')}`;
+          const rawTok = `e2e_secret_tok_${state.seq}_xyz`;
+          createdIds.push(tokId);
+          rawTokens.push(rawTok);
+          state.tokens.unshift({
+            id: tokId,
+            group_id: body.group_id,
+            server_address: 'https://10.10.6.9:8443',
+            status: 'active',
+            expires_at: expiresAt,
+            max_uses: 1,
+            uses_count: 0,
+            created_at: '2026-12-03T15:00:00Z',
+          });
+        }
         state.auditEvents.unshift({
-          id: `00000000-0000-4000-8000-00000000090${state.seq}`,
+          id: `00000000-0000-4000-8000-00000000090${state.auditEvents.length + 1}`,
           actor_type: 'admin',
           actor_identifier: 'owner@sinarlogam.example',
           action: 'enrollment.adb_script',
           details: {
-            token_id: tokId,
+            token_id: createdIds[0],
+            token_ids: createdIds.join(','),
+            device_count: String(deviceCount),
             group_id: body.group_id,
             platform: body.platform,
             expires_at: expiresAt,
-            max_uses: String(body.max_uses || 1),
+            max_uses: '1',
           },
           occurred_at: '2026-12-03T15:00:00Z',
         });
         const ext = body.platform === 'windows' ? 'ps1' : 'sh';
         const filename = `cendoryx-provision-gudang-utama-20261203.${ext}`;
         const script = body.platform === 'windows'
-          ? `<#\nCendoryx\n#>\n$ServerUrl = 'https://10.10.6.9:8443'\n$Token = '${rawTok}'\n$ExpectedApkSha256 = '${sha}'\n$broadcastCmd | & $adb -s $Serial shell\n# UsbProvisionReceiver\n`
-          : `#!/usr/bin/env bash\nset -euo pipefail\nSERVER_URL='https://10.10.6.9:8443'\nTOKEN='${rawTok}'\nEXPECTED_APK_SHA256='${sha}'\nprintf '%s' "$TOKEN" | "$adb_cmd" -s "$SERIAL" shell\n# UsbProvisionReceiver\n`;
+          ? `<#\nCendoryx\n#>\n$DeviceCount = ${deviceCount}\n$ServerUrl = 'https://10.10.6.9:8443'\n$Tokens = @(${rawTokens.map((t) => `'${t}'`).join(', ')})\n$ExpectedApkSha256 = '${sha}'\n$broadcastCmd | & $adb -s $dev shell\n# UsbProvisionReceiver\n`
+          : `#!/usr/bin/env bash\nset -euo pipefail\nDEVICE_COUNT=${deviceCount}\nSERVER_URL='https://10.10.6.9:8443'\nTOKENS=(${rawTokens.map((t) => `'${t}'`).join(' ')})\nEXPECTED_APK_SHA256='${sha}'\nprintf '%s' "$tok" | "$adb_cmd" -s "$dev" shell\n# UsbProvisionReceiver\n`;
         return route.fulfill({
           status: 200,
           headers: {
@@ -204,7 +213,9 @@ async function readDownloadText(download) {
             'Content-Disposition': `attachment; filename="${filename}"`,
             'Cache-Control': 'no-store',
             'X-Content-Type-Options': 'nosniff',
-            'X-Cendoryx-Token-Id': tokId,
+            'X-Cendoryx-Token-Id': createdIds[0],
+            'X-Cendoryx-Token-Ids': createdIds.join(','),
+            'X-Cendoryx-Device-Count': String(deviceCount),
             'X-Cendoryx-Expires-At': expiresAt,
           },
           body: script,
@@ -250,12 +261,13 @@ async function readDownloadText(download) {
     // 2. Configured state: banner gone, download .ps1 and .sh, tokens and audit updated.
     state.configured = true;
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByTestId('adb-script-card').waitFor({ timeout: 10000 });
+    await page.locator('[data-testid="adb-script-download"]:not([disabled])').waitFor({ timeout: 10000 });
     assert.equal(await page.getByTestId('provisioning-config-banner').count(), 0);
     assert.equal(await page.getByTestId('adb-script-download').isDisabled(), false);
 
-    // Download Windows .ps1
+    // Download Windows .ps1 with batch device_count = 3
     await page.getByTestId('adb-script-card').getByRole('radio', { name: /Windows/ }).click();
+    await page.getByTestId('adb-script-device-count').fill('3');
     const [dlWin] = await Promise.all([
       page.waitForEvent('download'),
       page.getByTestId('adb-script-download').click(),
@@ -263,12 +275,16 @@ async function readDownloadText(download) {
     assert.match(dlWin.suggestedFilename(), /^cendoryx-provision-gudang-utama-\d{8}\.ps1$/);
     const psText = await readDownloadText(dlWin);
     assert.match(psText, /UsbProvisionReceiver/);
+    assert.match(psText, /\$DeviceCount = 3/);
     assert.match(psText, /10\.10\.6\.9:8443/);
     await page.getByTestId('adb-script-instructions').getByText(/powershell -ExecutionPolicy Bypass -File/).waitFor();
-    console.log('ok: downloaded .ps1 and showed PowerShell run command');
+    assert.equal(state.tokens.length, 3);
+    assert.equal(await page.locator('tbody tr').count(), 3);
+    console.log('ok: downloaded batch .ps1 (device_count=3) and 3 single-use tokens appeared');
 
-    // Download macOS/Linux .sh
+    // Download macOS/Linux .sh with batch device_count = 2
     await page.getByTestId('adb-script-card').getByRole('radio', { name: /macOS \/ Linux/ }).click();
+    await page.getByTestId('adb-script-device-count').fill('2');
     const [dlUnix] = await Promise.all([
       page.waitForEvent('download'),
       page.getByTestId('adb-script-download').click(),
@@ -277,21 +293,23 @@ async function readDownloadText(download) {
     const shText = await readDownloadText(dlUnix);
     assert.equal(shText.includes('\r'), false, '.sh must use LF only');
     assert.match(shText, /^#!\/usr\/bin\/env bash/);
+    assert.match(shText, /DEVICE_COUNT=2/);
     assert.match(shText, /UsbProvisionReceiver/);
     await page.getByTestId('adb-script-instructions').getByText(/chmod \+x/).waitFor();
-    console.log('ok: downloaded .sh (LF) and showed chmod/run command');
+    console.log('ok: downloaded batch .sh (LF, device_count=2) and showed chmod/run command');
 
-    // Token table shows both issued tokens (1 / 1).
-    assert.equal(state.tokens.length, 2);
-    assert.equal(await page.locator('tbody tr').count(), 2);
-    console.log('ok: issued tokens appear in token table');
+    // Token table shows all 5 issued single-use tokens.
+    assert.equal(state.tokens.length, 5);
+    assert.equal(await page.locator('tbody tr').count(), 5);
+    console.log('ok: all 5 single-use batch tokens appear in token table');
 
-    // Audit trail records enrollment.adb_script without raw tokens.
+    // Audit trail records enrollment.adb_script with device_count without raw tokens.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/audit`, { waitUntil: 'domcontentloaded' });
     await page.getByText('enrollment.adb_script').first().waitFor({ timeout: 10000 });
     const auditBody = await page.locator('body').innerText();
     assert.equal(auditBody.includes('e2e_secret_tok_'), false, 'audit UI must never show raw token');
-    console.log('ok: audit page records enrollment.adb_script without raw token');
+    assert.equal(state.auditEvents.some((e) => e.action === 'enrollment.adb_script' && e.details.device_count === '3'), true);
+    console.log('ok: audit page records enrollment.adb_script with device_count and no raw token');
 
     // Sample mode preview button works.
     await page.goto(`${dashboard}/#/enrollment`, { waitUntil: 'domcontentloaded' });
