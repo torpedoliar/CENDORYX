@@ -286,7 +286,8 @@ export const en = {
     "qr": "QR provisioning · full management",
     "vendor": "StageNow / Honeywell staging · vendor-specific setup",
     "manualMode": "Manual APK · technician install only",
-    "adb": "ADB (development devices only)",
+    "adb": "ADB USB · cross-brand bulk provisioning without QR",
+    "adbScriptPreview": "Download ADB script (.ps1 / .sh)",
     "adbCommand": "adb install cendoryx-agent.apk",
     "mockPayload": "Sample QR only: download URL, certificate checksum, and Wi-Fi password are placeholders. It cannot provision a real device."
   },
@@ -2079,7 +2080,41 @@ export const en = {
     "notActive": "This token is no longer active; the server will refuse the QR.",
     "copyPayload": "Copy provisioning payload",
     "copyToken": "Copy token",
-    "payloadLabel": "QR payload (JSON)"
+    "payloadLabel": "QR payload (JSON)",
+    "configIssues": {
+      "title": "Provisioning configuration needs attention",
+      "openSettings": "Open Settings → Network & Agent APK",
+      "contactAdmin": "Ask an instance administrator to configure Network & Agent APK in Settings.",
+      "codes": {
+        "agent_public_url_missing": "Agent public URL is not configured yet.",
+        "agent_public_url_not_https": "Agent public URL must use https://.",
+        "agent_public_url_localhost": "Agent public URL points to localhost ({{url}}). Devices on the network cannot reach it.",
+        "spki_pins_missing": "Server SPKI pins are missing; release agents refuse HTTPS without pins.",
+        "agent_apk_url_missing": "No agent APK is uploaded or configured yet.",
+        "agent_apk_url_not_https": "Agent APK download URL must use https:// (set Dashboard URL to HTTPS in Settings).",
+        "agent_apk_url_localhost": "Agent APK download URL points to localhost, so other operator computers cannot download it.",
+        "agent_apk_sha256_missing": "Agent APK SHA-256 checksum is missing."
+      }
+    },
+    "adbScript": {
+      "title": "ADB USB provisioning script",
+      "subtitle": "Download a ready-to-run script with an embedded 1-use token, APK download + SHA-256 check, Device Owner setup, and mTLS enrollment.",
+      "group": "Target group",
+      "platform": "Operator OS",
+      "windows": "Windows (.ps1)",
+      "unix": "macOS / Linux (.sh)",
+      "defaultsBadge": "30 min · 1 device",
+      "defaultsNote": "Default policy: expires in 30 minutes · 1 device (single-use). Self-deletes after success unless kept.",
+      "download": "Download ADB provisioning script",
+      "downloading": "Generating script…",
+      "downloaded": "Script downloaded: {{file}}",
+      "blockedHint": "Resolve the configuration issues above before downloading an ADB provisioning script.",
+      "errorPrefix": "Cannot generate ADB script: {{message}}",
+      "runTitle": "Run on operator computer",
+      "copyCommand": "Copy command",
+      "prereqReminder": "Before running: factory-reset device, skip Setup Wizard offline (0 Google/Samsung/Mi accounts), enable Developer Options → USB Debugging (Xiaomi: also enable Install via USB & USB debugging Security settings).",
+      "tokenMeta": "Token {{id}} · expires {{expires}}"
+    }
   },
   "org": {
     "title": "Organization",

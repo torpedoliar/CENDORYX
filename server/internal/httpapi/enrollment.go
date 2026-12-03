@@ -127,6 +127,9 @@ func registerEnrollmentRoutes(mux *http.ServeMux, opts Options) {
 		return
 	}
 	const reason = "role cannot manage enrollment tokens"
+	mux.Handle("GET /v1/enrollment/config", requireCap(opts, auth.CapEnrollmentIssue, reason, func(w http.ResponseWriter, r *http.Request, _ store.Session) {
+		handleGetEnrollmentConfig(w, r, opts)
+	}))
 	mux.Handle("GET /v1/enrollment-tokens", requireCap(opts, auth.CapEnrollmentIssue, reason, func(w http.ResponseWriter, r *http.Request, s store.Session) {
 		handleListEnrollmentTokens(w, r, opts, s.TenantID)
 	}))
@@ -172,6 +175,9 @@ func registerEnrollmentRoutes(mux *http.ServeMux, opts Options) {
 	}))
 	mux.Handle("POST /v1/enrollment-tokens", requireWriteOrigin(requireCap(opts, auth.CapEnrollmentIssue, reason, func(w http.ResponseWriter, r *http.Request, s store.Session) {
 		handleIssueEnrollmentToken(w, r, opts, s)
+	}), opts))
+	mux.Handle("POST /v1/enrollment-scripts", requireWriteOrigin(requireCap(opts, auth.CapEnrollmentIssue, reason, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+		handleIssueEnrollmentScript(w, r, opts, s)
 	}), opts))
 	mux.Handle("POST /v1/enrollment-tokens/{id}/revoke", requireWriteOrigin(requireCap(opts, auth.CapEnrollmentIssue, reason, func(w http.ResponseWriter, r *http.Request, s store.Session) {
 		handleRevokeEnrollmentToken(w, r, opts, s)
@@ -248,11 +254,16 @@ func handleIssueEnrollmentToken(w http.ResponseWriter, r *http.Request, opts Opt
 		writeStoreError(w, "generate enrollment token", err)
 		return
 	}
+	cfg := resolveProvisioningConfig(r, opts)
+	srvAddr := cfg.AgentPublicURL
+	if srvAddr == "" {
+		srvAddr = serverAddress(r, opts)
+	}
 	now := opts.Now()
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	t, err := opts.Enrollment.IssueEnrollmentToken(ctx, s.TenantID, store.IssueEnrollment{
-		GroupID: req.GroupID, ServerAddress: serverAddress(r, opts), TokenHash: store.HashEnrollmentToken(raw),
+		GroupID: req.GroupID, ServerAddress: srvAddr, TokenHash: store.HashEnrollmentToken(raw),
 		ExpiresAt: now.Add(ttl), MaxUses: maxUses,
 		WifiSSID: req.WifiSSID, WifiPasswordSealed: sealedWifi, WifiSecurity: req.WifiSecurity, WifiHidden: req.WifiHidden,
 	}, now, sessionActor(s))
@@ -264,10 +275,9 @@ func handleIssueEnrollmentToken(w http.ResponseWriter, r *http.Request, opts Opt
 		writeStoreError(w, "issue enrollment token", err)
 		return
 	}
-	apkURL, apkChecksum := provisioningAPK(r, opts)
 	writeJSON(w, http.StatusCreated, issueEnrollmentResponse{
-		enrollmentTokenDTO: toEnrollmentDTO(t, now), Token: raw, ServerSPKIPins: opts.agentPins(),
-		AgentAPKURL: apkURL, AgentAPKSignatureChecksum: apkChecksum, WifiPassword: req.WifiPassword,
+		enrollmentTokenDTO: toEnrollmentDTO(t, now), Token: raw, ServerSPKIPins: cfg.ServerSPKIPins,
+		AgentAPKURL: cfg.AgentAPKURL, AgentAPKSignatureChecksum: cfg.AgentAPKSignatureChecksum, WifiPassword: req.WifiPassword,
 	})
 }
 

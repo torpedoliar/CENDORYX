@@ -150,6 +150,7 @@ function QrPanel({ tk, onRevoke, agentVersion }: { tk: Token; onRevoke: () => vo
         <div className="mt-2.5 flex flex-wrap gap-2">
           <Button size="sm" disabled={!active} onClick={() => toast({ tone: 'info', title: t('enrollExtra.mockAction') })}><Download className="size-3.5" />{t('enroll.stagenow')}</Button>
           <Button size="sm" disabled={!active} onClick={() => toast({ tone: 'info', title: t('enrollExtra.mockAction') })}><Download className="size-3.5" />{t('enroll.ezconfig')}</Button>
+          <Button size="sm" disabled={!active} onClick={() => toast({ tone: 'info', title: t('enrollExtra.mockAction') })}><Download className="size-3.5" />{t('enrollExtra.adbScriptPreview')}</Button>
           <Button size="sm" variant="ghost" className="ml-auto" onClick={() => setShowPayload(!showPayload)}>{t('enroll.payload')}</Button>
         </div>
         {showPayload && <pre className="mt-3 max-h-48 overflow-auto rounded-ctl border border-line bg-sunken p-3 font-mono text-[11px] leading-relaxed text-ink-2">{JSON.stringify(qrPayload(tk), null, 2)}</pre>}

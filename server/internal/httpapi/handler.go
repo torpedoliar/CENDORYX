@@ -122,9 +122,11 @@ type Options struct {
 	// tokens; AgentSPKIPins are the pins the QR must carry. Both come from configuration.
 	AgentPublicURL string
 	AgentSPKIPins  []string
-	// AgentAPKURL/AgentAPKSignatureChecksum are the QR's device-admin download extras.
+	// AgentAPKURL/AgentAPKSignatureChecksum are the QR's device-admin download extras;
+	// AgentAPKSHA256 verifies static-URL APK downloads in ADB provisioning scripts.
 	AgentAPKURL               string
 	AgentAPKSignatureChecksum string
+	AgentAPKSHA256            string
 	// ClientIP overrides how the caller is identified; tests use it.
 	ClientIP func(*http.Request) string
 	// AllowedOrigins are the dashboard origins allowed to call the API with the session

@@ -1,0 +1,186 @@
+package httpapi
+
+import (
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+)
+
+// ProvisioningIssue describes one configuration gap that prevents reliable device
+// provisioning (reachable server URL, SPKI pins, HTTPS APK URL, or APK SHA-256).
+type ProvisioningIssue struct {
+	Code    string `json:"code"`
+	Field   string `json:"field"`
+	Message string `json:"message"`
+}
+
+type provisioningConfig struct {
+	AgentPublicURL            string
+	ServerSPKIPins            []string
+	AgentAPKURL               string
+	AgentAPKVersion           string
+	AgentAPKSHA256            string
+	AgentAPKSignatureChecksum string
+	ServerCAPEM               string
+}
+
+type enrollmentConfigResponse struct {
+	ReadyForADBScript bool                `json:"ready_for_adb_script"`
+	ReadyForBlankQR   bool                `json:"ready_for_blank_qr"`
+	AgentPublicURL    string              `json:"agent_public_url"`
+	AgentAPKURL       string              `json:"agent_apk_url"`
+	AgentAPKVersion   string              `json:"agent_apk_version"`
+	AgentAPKSHA256    string              `json:"agent_apk_sha256"`
+	HasSPKIPins       bool                `json:"has_spki_pins"`
+	Issues            []ProvisioningIssue `json:"issues"`
+}
+
+// resolveProvisioningConfig collects the effective agent endpoint, SPKI pins, APK
+// download metadata, and optional managed CA certificate from live settings and static
+// environment options.
+func resolveProvisioningConfig(r *http.Request, opts Options) provisioningConfig {
+	cfg := provisioningConfig{
+		AgentPublicURL: strings.TrimRight(strings.TrimSpace(opts.agentPublicURL()), "/"),
+	}
+	for _, p := range opts.agentPins() {
+		if t := strings.TrimSpace(p); t != "" {
+			cfg.ServerSPKIPins = append(cfg.ServerSPKIPins, t)
+		}
+	}
+	if opts.AgentAPK != nil {
+		if m, ok := opts.AgentAPK.Current(); ok {
+			cfg.AgentAPKURL = strings.TrimSpace(agentAPKURL(r, opts))
+			cfg.AgentAPKSHA256 = strings.ToLower(strings.TrimSpace(m.SHA256))
+			cfg.AgentAPKSignatureChecksum = strings.TrimSpace(m.SignatureChecksum)
+			cfg.AgentAPKVersion = strings.TrimSpace(m.VersionName)
+			if cfg.AgentAPKVersion == "" && m.VersionCode > 0 {
+				cfg.AgentAPKVersion = strconv.FormatInt(m.VersionCode, 10)
+			}
+		}
+	}
+	if cfg.AgentAPKURL == "" {
+		cfg.AgentAPKURL = strings.TrimSpace(opts.AgentAPKURL)
+		cfg.AgentAPKSignatureChecksum = strings.TrimSpace(opts.AgentAPKSignatureChecksum)
+		cfg.AgentAPKSHA256 = strings.ToLower(strings.TrimSpace(opts.AgentAPKSHA256))
+	}
+	if opts.NetworkStatus != nil {
+		cfg.ServerCAPEM = strings.TrimSpace(opts.NetworkStatus().ServerCAPEM)
+	}
+	return cfg
+}
+
+// validateProvisioningConfig checks whether the resolved configuration is safe and
+// reachable for both factory-reset QR provisioning and technician ADB scripts.
+func validateProvisioningConfig(cfg provisioningConfig) []ProvisioningIssue {
+	issues := make([]ProvisioningIssue, 0)
+
+	if cfg.AgentPublicURL == "" {
+		issues = append(issues, ProvisioningIssue{
+			Code:    "agent_public_url_missing",
+			Field:   "agent_host",
+			Message: "Agent public URL is not configured.",
+		})
+	} else if u, err := url.Parse(cfg.AgentPublicURL); err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+		issues = append(issues, ProvisioningIssue{
+			Code:    "agent_public_url_not_https",
+			Field:   "agent_host",
+			Message: "Agent public URL must use https://.",
+		})
+	} else if isLocalOrUnspecifiedHost(u.Hostname()) {
+		issues = append(issues, ProvisioningIssue{
+			Code:    "agent_public_url_localhost",
+			Field:   "agent_host",
+			Message: "Agent public URL points to localhost and cannot be reached by devices.",
+		})
+	}
+
+	if len(cfg.ServerSPKIPins) == 0 {
+		issues = append(issues, ProvisioningIssue{
+			Code:    "spki_pins_missing",
+			Field:   "spki_pins",
+			Message: "Server SPKI pins are not configured.",
+		})
+	}
+
+	if cfg.AgentAPKURL == "" {
+		issues = append(issues, ProvisioningIssue{
+			Code:    "agent_apk_url_missing",
+			Field:   "agent_apk",
+			Message: "No agent APK download URL is configured.",
+		})
+	} else if u, err := url.Parse(cfg.AgentAPKURL); err != nil || !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+		issues = append(issues, ProvisioningIssue{
+			Code:    "agent_apk_url_not_https",
+			Field:   "dashboard_url",
+			Message: "Agent APK download URL must use https://.",
+		})
+	} else if isLocalOrUnspecifiedHost(u.Hostname()) {
+		issues = append(issues, ProvisioningIssue{
+			Code:    "agent_apk_url_localhost",
+			Field:   "dashboard_url",
+			Message: "Agent APK download URL points to localhost and cannot be reached from other machines.",
+		})
+	}
+
+	if cfg.AgentAPKURL != "" && !isLowerHex64(cfg.AgentAPKSHA256) {
+		issues = append(issues, ProvisioningIssue{
+			Code:    "agent_apk_sha256_missing",
+			Field:   "agent_apk_sha256",
+			Message: "Agent APK SHA-256 checksum is missing.",
+		})
+	}
+
+	return issues
+}
+
+func isLocalOrUnspecifiedHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+}
+
+func isLowerHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isReadyForBlankQR(cfg provisioningConfig, issues []ProvisioningIssue) bool {
+	if cfg.AgentAPKSignatureChecksum == "" {
+		return false
+	}
+	for _, iss := range issues {
+		if iss.Code != "agent_apk_sha256_missing" {
+			return false
+		}
+	}
+	return true
+}
+
+func handleGetEnrollmentConfig(w http.ResponseWriter, r *http.Request, opts Options) {
+	cfg := resolveProvisioningConfig(r, opts)
+	issues := validateProvisioningConfig(cfg)
+	// writeJSON already sets Cache-Control: no-store.
+	writeJSON(w, http.StatusOK, enrollmentConfigResponse{
+		ReadyForADBScript: len(issues) == 0,
+		ReadyForBlankQR:   isReadyForBlankQR(cfg, issues),
+		AgentPublicURL:    cfg.AgentPublicURL,
+		AgentAPKURL:       cfg.AgentAPKURL,
+		AgentAPKVersion:   cfg.AgentAPKVersion,
+		AgentAPKSHA256:    cfg.AgentAPKSHA256,
+		HasSPKIPins:       len(cfg.ServerSPKIPins) > 0,
+		Issues:            issues,
+	})
+}

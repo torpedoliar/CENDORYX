@@ -102,6 +102,7 @@ func run(ctx context.Context) {
 		AgentSPKIPins:             cfg.AgentSPKIPins,
 		AgentAPKURL:               cfg.AgentAPKURL,
 		AgentAPKSignatureChecksum: cfg.AgentAPKSignatureChecksum,
+		AgentAPKSHA256:            cfg.AgentAPKSHA256,
 		AllowedOrigins:            cfg.AllowedOrigins,
 		RequireAgentCert:          cfg.AgentRequireMTLS,
 	}
