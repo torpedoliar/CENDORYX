@@ -166,6 +166,37 @@ class KioskLauncherActivityTest {
             .filterIsInstance<TextView>().map { it.text.toString() }.toList()
         assertTrue("Vendor Camera fallback tile must render", "Vendor Camera" in safeLabels)
         assertTrue("Safe Kiosk header must render", "Safe Kiosk" in safeLabels)
+
+        // With prerequisites while lastSafeKiosk exists: fallback still renders previous safe kiosk.
+        store.savePolicy(
+            PublishedAgentPolicy(
+                "kiosk-prereq",
+                4,
+                "",
+                mapOf(
+                    "kiosk" to mapOf(
+                        "items" to listOf(mapOf("type" to "package", "package" to "com.sli.qc")),
+                        "prerequisites" to listOf(
+                            mapOf("for_type" to "package", "package" to "com.sli.qc", "release_id" to "11111111-1111-4111-8111-111111111111"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val upgradeController = Robolectric.buildActivity(KioskLauncherActivity::class.java)
+        val upgradeActivity = upgradeController.get()
+        upgradeController.setup()
+        assertFalse("Upgrade with prerequisites must preserve lastSafeKiosk launcher", upgradeActivity.isFinishing)
+        val upgradeLabels = descendants(upgradeActivity.findViewById<ViewGroup>(android.R.id.content))
+            .filterIsInstance<TextView>().map { it.text.toString() }.toList()
+        assertTrue("Vendor Camera fallback must render during prereq wait", "Vendor Camera" in upgradeLabels)
+
+        // First activation with prerequisites and NO lastSafeKiosk: launcher finishes cleanly.
+        store.clearLastSafeKiosk()
+        val firstInstallController = Robolectric.buildActivity(KioskLauncherActivity::class.java)
+        val firstInstallActivity = firstInstallController.get()
+        firstInstallController.setup()
+        assertTrue("First activation with no lastSafeKiosk must finish launcher", firstInstallActivity.isFinishing)
     }
 
     private fun descendants(view: View): Sequence<View> = sequence {

@@ -478,24 +478,12 @@ class AndroidPolicyApplierKioskTest {
         assertEquals(listOf("com.vendor.cam"), store.lastSafeKiosk()?.tilePackages)
     }
 
-    @Test fun kioskWithWaitingPrerequisitesClearsLastSafeKioskAndReleasesLockTaskAndHome() {
-        installLaunchableApp("com.vendor.cam", "Vendor Camera", IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE), system = true)
-        installLaunchableApp("com.google.android.permissioncontroller", "Perm Controller", system = true)
-
-        // First establish an active launcher kiosk + lastSafeKiosk.
-        val initialRule = KioskRule(
-            allowlist = emptyList(),
-            items = listOf(KioskItem.Category("camera")),
-            hasItems = true,
-        )
-        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(initialRule)).first { it.rule == "kiosk" }.state)
-        assertTrue(dpm.isLockTaskPermitted(app.packageName))
-        assertEquals(kioskComp, resolvedHome())
-        assertNotNull(store.lastSafeKiosk())
-
-        // Now push a policy with missing package "com.sli.qc" covered by an approved prerequisite release.
+    @Test fun firstActivationWithWaitingOrFailedPrerequisitesStaysUnlockedUntilReady() {
         val releaseId = "11111111-1111-4111-8111-111111111111"
-        val prereqPolicy = PublishedAgentPolicy(
+        assertNull(store.lastSafeKiosk())
+
+        // 1. Waiting prerequisite on first activation keeps lockTaskPackages empty and HOME disabled.
+        val waitingPolicy = PublishedAgentPolicy(
             policyId = "p-1",
             version = 4L,
             publishedAt = "2026-12-03T00:00:00Z",
@@ -523,26 +511,57 @@ class AndroidPolicyApplierKioskTest {
                 ),
             ),
         )
-        val parsed = PolicyRules.parse(prereqPolicy.rules)
-        val outcome = applier.applyAll(prereqPolicy, parsed).first { it.rule == "kiosk" }
-        assertEquals(RuleApplyState.WAITING, outcome.state)
-        assertTrue(outcome.reason!!.contains("waiting_prereq"))
-        // Fail-closed: kiosk MUST NOT stay locked or remain HOME while prerequisites are waiting.
+        val waitOutcome = applier.applyAll(waitingPolicy, PolicyRules.parse(waitingPolicy.rules)).first { it.rule == "kiosk" }
+        assertEquals(RuleApplyState.WAITING, waitOutcome.state)
+        assertTrue(waitOutcome.reason!!.contains("waiting_prereq"))
         assertFalse(dpm.isLockTaskPermitted(app.packageName))
-        assertFalse(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertFalse(dpm.isLockTaskPermitted("com.sli.qc"))
         assertEquals(
             PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
             app.packageManager.getComponentEnabledSetting(kioskComp),
         )
         assertEquals(stockComp, resolvedHome())
         assertNull(store.lastSafeKiosk())
+
+        // 2. Failed (revoked) prerequisite on first activation also keeps kiosk inactive.
+        val revokedPolicy = waitingPolicy.copy(
+            version = 5L,
+            kioskPrerequisites = waitingPolicy.kioskPrerequisites.map { it.copy(approved = false, url = "") },
+        )
+        val failOutcome = applier.applyAll(revokedPolicy, PolicyRules.parse(revokedPolicy.rules)).first { it.rule == "kiosk" }
+        assertEquals(RuleApplyState.FAILED, failOutcome.state)
+        assertTrue(failOutcome.reason!!.startsWith("prereq_release_revoked"))
+        assertFalse(dpm.isLockTaskPermitted(app.packageName))
+        assertEquals(stockComp, resolvedHome())
+        assertNull(store.lastSafeKiosk())
     }
 
-    @Test fun kioskWithRevokedPrerequisitesFailsClosedWithoutActivatingKiosk() {
-        val releaseId = "33333333-3333-4333-8333-333333333333"
-        val revokedPolicy = PublishedAgentPolicy(
+    @Test fun upgradeWithWaitingOrFailedPrerequisitesPreservesLastSafeKiosk() {
+        installLaunchableApp("com.vendor.cam", "Vendor Camera", IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE), system = true)
+        installLaunchableApp("com.google.android.permissioncontroller", "Perm Controller", system = true)
+
+        // Establish active prior launcher kiosk + lastSafeKiosk.
+        val initialRule = KioskRule(
+            allowlist = emptyList(),
+            items = listOf(KioskItem.Category("camera")),
+            hasItems = true,
+        )
+        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(initialRule)).first { it.rule == "kiosk" }.state)
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertEquals(kioskComp, resolvedHome())
+        assertNotNull(store.lastSafeKiosk())
+
+        // Simulate prior exit-PIN pause having just expired so applyKiosk must re-assert lock task & HOME.
+        applier.releaseKioskForPause()
+        assertFalse(dpm.isLockTaskPermitted("com.vendor.cam"))
+        store.setKioskPausedUntil(System.currentTimeMillis() - 1_000L)
+
+        // 1. Upgrade policy with WAITING prerequisite preserves & re-applies lastSafeKiosk while reporting WAITING.
+        val releaseId = "11111111-1111-4111-8111-111111111111"
+        val waitingUpgrade = PublishedAgentPolicy(
             policyId = "p-1",
-            version = 5L,
+            version = 6L,
             publishedAt = "2026-12-03T00:00:00Z",
             rules = mapOf(
                 "kiosk" to mapOf(
@@ -563,17 +582,36 @@ class AndroidPolicyApplierKioskTest {
                     sizeBytes = 1024L,
                     signingCertSha256 = "b".repeat(64),
                     minSdk = 26,
-                    url = "",
-                    approved = false,
+                    url = "/v1/agent/apps/$releaseId/apk",
+                    approved = true,
                 ),
             ),
         )
-        val parsed = PolicyRules.parse(revokedPolicy.rules)
-        val outcome = applier.applyAll(revokedPolicy, parsed).first { it.rule == "kiosk" }
-        assertEquals(RuleApplyState.FAILED, outcome.state)
-        assertTrue(outcome.reason!!.startsWith("prereq_release_revoked"))
-        assertFalse(dpm.isLockTaskPermitted(app.packageName))
-        assertEquals(stockComp, resolvedHome())
+        val waitOutcome = applier.applyAll(waitingUpgrade, PolicyRules.parse(waitingUpgrade.rules)).first { it.rule == "kiosk" }
+        assertEquals(RuleApplyState.WAITING, waitOutcome.state)
+        assertTrue(waitOutcome.reason!!.contains("waiting_prereq"))
+        assertNotNull(store.lastSafeKiosk())
+        assertEquals(listOf("com.vendor.cam"), store.lastSafeKiosk()?.tilePackages)
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertEquals(
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            app.packageManager.getComponentEnabledSetting(kioskComp),
+        )
+        assertEquals(kioskComp, resolvedHome())
+
+        // 2. Upgrade policy with FAILED (revoked) prerequisite ALSO preserves active lastSafeKiosk while reporting FAILED.
+        val failedUpgrade = waitingUpgrade.copy(
+            version = 7L,
+            kioskPrerequisites = waitingUpgrade.kioskPrerequisites.map { it.copy(approved = false, url = "") },
+        )
+        val failOutcome = applier.applyAll(failedUpgrade, PolicyRules.parse(failedUpgrade.rules)).first { it.rule == "kiosk" }
+        assertEquals(RuleApplyState.FAILED, failOutcome.state)
+        assertTrue(failOutcome.reason!!.startsWith("prereq_release_revoked"))
+        assertNotNull(store.lastSafeKiosk())
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertEquals(kioskComp, resolvedHome())
     }
 
     private fun resolvedHome(): ComponentName? =

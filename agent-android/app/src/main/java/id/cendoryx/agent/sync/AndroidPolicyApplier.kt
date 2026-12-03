@@ -398,11 +398,20 @@ class AndroidPolicyApplier(
             installedPackages = installed.mapTo(HashSet()) { it.packageName },
         )
         if (plan.decision.mode == KioskMode.FAILED) {
-            if (rule.prerequisites.isNotEmpty()) {
-                // Stage 3 fail-closed guarantee: keep kiosk cleared (empty lockTaskPackages &
-                // disabled launcher HOME) while prerequisite apps are waiting or failed.
-                store.clearLastSafeKiosk()
+            val existingSafe = store.lastSafeKiosk()
+            if (existingSafe != null) {
+                // Preserve the last known safe kiosk state on resolution failure or prerequisite
+                // wait/failure during upgrade (do NOT call clearLastSafeKiosk). Once an exit-PIN
+                // pause has expired, re-apply lastSafeKiosk so the device cannot stay open.
+                if (System.currentTimeMillis() >= store.kioskPausedUntil()) {
+                    runCatching { applyKioskState(dpm, existingSafe.mode, existingSafe.lockTaskPackages, forceLauncherLaunch) }
+                }
+            } else if (rule.prerequisites.isNotEmpty()) {
+                // First activation with prerequisites: keep kiosk inactive (empty lockTaskPackages
+                // and disabled launcher HOME) until all prerequisites are installed and verified.
                 runCatching { clearKioskState(dpm) }
+            }
+            if (rule.prerequisites.isNotEmpty()) {
                 return when (
                     val prereqOutcome = KioskPrerequisitePlanner.plan(
                         rule = rule,
@@ -421,13 +430,6 @@ class AndroidPolicyApplier(
                         rule.outcome(RuleApplyState.FAILED, prereqOutcome.reason)
                     is KioskPrerequisitePlanner.Outcome.Satisfied ->
                         rule.outcome(RuleApplyState.FAILED, plan.decision.reason)
-                }
-            }
-            // Preserve the last known safe kiosk state on resolution failure (do NOT call clearKiosk).
-            // Once an exit-PIN pause has expired, re-apply lastSafeKiosk so the device cannot stay open.
-            if (System.currentTimeMillis() >= store.kioskPausedUntil()) {
-                store.lastSafeKiosk()?.let { safe ->
-                    runCatching { applyKioskState(dpm, safe.mode, safe.lockTaskPackages, forceLauncherLaunch) }
                 }
             }
             return rule.outcome(RuleApplyState.FAILED, plan.decision.reason)

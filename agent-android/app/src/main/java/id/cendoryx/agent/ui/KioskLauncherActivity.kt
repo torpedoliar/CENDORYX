@@ -67,10 +67,7 @@ class KioskLauncherActivity : Activity() {
                 installedPackages = installed.mapTo(HashSet()) { app -> app.packageName },
             )
         }
-        val safeFallback = if (
-            (rule == null || rule.prerequisites.isEmpty()) &&
-            (plan?.decision?.mode == KioskMode.FAILED || (rule == null && rulesMap.containsKey("kiosk")))
-        ) {
+        val safeFallback = if (plan?.decision?.mode == KioskMode.FAILED || (rule == null && rulesMap.containsKey("kiosk"))) {
             store.lastSafeKiosk()?.takeIf { it.mode == KioskMode.LAUNCHER }
         } else null
 
