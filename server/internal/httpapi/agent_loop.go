@@ -112,13 +112,40 @@ type heartbeatRequest struct {
 	SignalDBM *int    `json:"signal_dbm"`
 	// ControlAvailable (Task 23) indicates accessibility remote control readiness.
 	ControlAvailable *bool `json:"control_available"`
+	// AgentCapabilities (migration 0057) declares explicit agent feature tokens.
+	AgentCapabilities []string `json:"agent_capabilities"`
 }
 
 var (
-	imeiPattern = regexp.MustCompile(`^[0-9]{14,16}$`)
-	meidPattern = regexp.MustCompile(`^[0-9A-F]{14}$`)
-	macPattern  = regexp.MustCompile(`^([0-9a-f]{2}:){5}[0-9a-f]{2}$`)
+	imeiPattern       = regexp.MustCompile(`^[0-9]{14,16}$`)
+	meidPattern       = regexp.MustCompile(`^[0-9A-F]{14}$`)
+	macPattern        = regexp.MustCompile(`^([0-9a-f]{2}:){5}[0-9a-f]{2}$`)
+	capabilityPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 )
+
+const maxAgentCapabilities = 32
+
+func validateAgentCapabilities(raw []string) ([]string, string) {
+	if len(raw) == 0 {
+		return []string{}, ""
+	}
+	if len(raw) > maxAgentCapabilities {
+		return nil, "agent_capabilities must hold at most 32 entries"
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, capName := range raw {
+		if !capabilityPattern.MatchString(capName) {
+			return nil, "agent_capabilities entry must match ^[a-z][a-z0-9_]{0,63}$"
+		}
+		if seen[capName] {
+			continue
+		}
+		seen[capName] = true
+		out = append(out, capName)
+	}
+	return out, ""
+}
 
 // validateNetworkInventory checks the Task 19 facts at the trust boundary and normalises
 // the MAC and MEID case, so search and the column constraints see one canonical form.
@@ -256,6 +283,11 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: reason})
 		return
 	}
+	caps, capErr := validateAgentCapabilities(req.AgentCapabilities)
+	if capErr != "" {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: capErr})
+		return
+	}
 	detail, ok := buildApplyDetail(req)
 	if !ok {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: detail})
@@ -276,7 +308,7 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		PolicyApplyDetail: stringPtr(detail),
 		IMEI:              req.IMEI, MEID: req.MEID, WifiMAC: req.WifiMAC, WifiSSID: req.WifiSSID,
 		IPAddress: req.IPAddress, Carrier: req.Carrier, SignalDBM: req.SignalDBM,
-		ControlAvailable: req.ControlAvailable,
+		ControlAvailable: req.ControlAvailable, AgentCapabilities: caps,
 	}, opts.Now())
 	if err != nil {
 		if errors.Is(err, store.ErrDeviceNotFound) {

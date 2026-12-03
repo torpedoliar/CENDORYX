@@ -98,6 +98,8 @@ GRANT UPDATE (imei, meid, wifi_mac, wifi_ssid, ip_address, carrier, signal_dbm) 
 GRANT UPDATE (control_available) ON public.device TO cendoryx_app;
 -- Self-update comparison key (migration 0030, T8): heartbeat-only, nil-safe.
 GRANT UPDATE (agent_version_code) ON public.device TO cendoryx_app;
+-- Agent capability flags (migration 0057, Kiosk Stage 2): heartbeat-only, fail-closed overwrite.
+GRANT UPDATE (agent_capabilities) ON public.device TO cendoryx_app;
 GRANT UPDATE (policy_version_seen) ON public.device TO cendoryx_app;
 -- Enrollment nonces (migration 0014, ADR 0032 §2): the agent creates and consumes them
 -- under the same narrow hash policies as the token itself.

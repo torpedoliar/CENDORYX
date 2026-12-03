@@ -432,8 +432,12 @@ function LivePoliciesPanel() {
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) setFailure(t("pol.live.conflict"))
       else if (e instanceof ApiError && e.status === 422 && e.preflight) {
-        const unmet = e.preflight.unmet_devices.map((d) => `${d.device_name} (${d.reason})`).join(', ')
-        setFailure(unmet ? `${e.message}: ${unmet}` : e.message)
+        const unmet = e.preflight.unmet_devices.map((d) => {
+          const ver = d.agent_version ? ` v${d.agent_version}` : ''
+          return `${d.device_name}${ver} (${d.reason})`
+        }).join(', ')
+        const blocked = e.preflight.publish_blocked_reason ? ` [${e.preflight.publish_blocked_reason}]` : ''
+        setFailure(unmet ? `${e.message}${blocked}: ${unmet}` : `${e.message}${blocked}`)
       }
       else setFailure(e instanceof Error ? e.message : String(e))
     } finally {

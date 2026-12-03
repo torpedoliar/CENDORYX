@@ -26,10 +26,13 @@ import android.widget.Toast
 import id.cendoryx.agent.R
 import id.cendoryx.agent.admin.CendoryxAdminReceiver
 import id.cendoryx.agent.core.AgentPhase
+import id.cendoryx.agent.core.AppsRule
 import id.cendoryx.agent.core.EnrollmentConfig
 import id.cendoryx.agent.core.ShiftEvents
 import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
+import id.cendoryx.agent.core.KioskMode
+import id.cendoryx.agent.core.KioskResolver
 import id.cendoryx.agent.core.KioskRule
 import id.cendoryx.agent.core.OemCompatibility
 import id.cendoryx.agent.core.PolicyRules
@@ -37,6 +40,7 @@ import id.cendoryx.agent.core.ScanInput
 import id.cendoryx.agent.service.HeartbeatService
 import id.cendoryx.agent.store.AgentStore
 import id.cendoryx.agent.sync.AgentSync
+import id.cendoryx.agent.sync.KioskCategoryMatcher
 import id.cendoryx.agent.sync.RemoteSessionService
 import id.cendoryx.agent.work.AgentScheduler
 import java.time.Instant
@@ -243,9 +247,31 @@ class StatusActivity : Activity() {
         } catch (e: JsonException) {
             return
         }
-        val kiosk = PolicyRules.parse(rules).rules.filterIsInstance<KioskRule>().firstOrNull()
-        // A correct admin exit PIN pauses the hold (ADR 0055).
-        val pinSelf = kiosk?.allowlist?.singleOrNull() == packageName && !KioskExitGesture.paused(store)
+        val parsed = PolicyRules.parse(rules)
+        val kiosk = parsed.rules.filterIsInstance<KioskRule>().firstOrNull()
+        val blocked = parsed.rules.filterIsInstance<AppsRule>().firstOrNull()?.blocked?.toSet() ?: emptySet()
+        val resolved = kiosk?.let {
+            val installed = KioskCategoryMatcher.collect(this)
+            KioskResolver.resolve(
+                rule = it,
+                blockedPackages = blocked,
+                manufacturer = Build.MANUFACTURER ?: "",
+                model = Build.MODEL ?: "",
+                installedApps = installed,
+                agentPackage = packageName,
+                installedPackages = installed.mapTo(HashSet()) { app -> app.packageName },
+            )
+        }
+        // A correct admin exit PIN pauses the hold (ADR 0055); resolution failure preserves last safe self-pin.
+        val shouldSelfPin = when {
+            resolved?.decision?.mode == KioskMode.FAILED || (kiosk == null && rules.containsKey("kiosk")) -> {
+                val safe = store.lastSafeKiosk()
+                safe != null && safe.mode == KioskMode.SELF_PIN && safe.isAgentSelfPin
+            }
+            resolved != null -> resolved.decision.mode == KioskMode.SELF_PIN && resolved.isAgentSelfPin
+            else -> false
+        }
+        val pinSelf = shouldSelfPin && !KioskExitGesture.paused(store)
         val manager = getSystemService(ActivityManager::class.java)
         val locked = manager?.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED
         try {

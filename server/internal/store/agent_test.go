@@ -191,6 +191,31 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 		}
 	})
 
+	t.Run("agent_capabilities persists and fails closed when absent on later heartbeat", func(t *testing.T) {
+		if err := pApp.RecordHeartbeat(ctx, tenantA, deviceID, Heartbeat{
+			AgentCapabilities: []string{"kiosk_categories_v1"},
+		}, now.Add(4*time.Minute)); err != nil {
+			t.Fatalf("heartbeat with capabilities: %v (missing GRANT UPDATE on agent_capabilities fails here)", err)
+		}
+		var caps []string
+		if err := pMig.pool.QueryRow(ctx, "SELECT agent_capabilities FROM device WHERE id = $1", deviceID).Scan(&caps); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(caps, []string{"kiosk_categories_v1"}) {
+			t.Fatalf("agent_capabilities = %v, want [kiosk_categories_v1]", caps)
+		}
+		// Legacy / downgraded heartbeat without capabilities must overwrite to '{}' (NOT COALESCE).
+		if err := pApp.RecordHeartbeat(ctx, tenantA, deviceID, Heartbeat{}, now.Add(5*time.Minute)); err != nil {
+			t.Fatalf("heartbeat without capabilities: %v", err)
+		}
+		if err := pMig.pool.QueryRow(ctx, "SELECT agent_capabilities FROM device WHERE id = $1", deviceID).Scan(&caps); err != nil {
+			t.Fatal(err)
+		}
+		if len(caps) != 0 {
+			t.Fatalf("agent_capabilities = %v, want empty '{}' after absent heartbeat", caps)
+		}
+	})
+
 	t.Run("a heartbeat for an unknown device is refused", func(t *testing.T) {
 		if err := pApp.RecordHeartbeat(ctx, tenantA, "00000000-0000-0000-0000-0000000009ff", Heartbeat{}, now); !errors.Is(err, ErrDeviceNotFound) {
 			t.Fatalf("err = %v, want ErrDeviceNotFound", err)

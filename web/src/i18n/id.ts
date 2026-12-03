@@ -1157,16 +1157,19 @@ export const id: Shape<typeof en> = {
     "preflightReady": "Semua perangkat target memenuhi kebutuhan aplikasi kiosk.",
     "preflightSummary": "{{ready}} dari {{total}} perangkat target siap",
     "preflightOfflineCached": "{{n}} perangkat offline lolos memakai inventaris terbaru (< 24 jam).",
-    "preflightCategoryBlocked": "Khusus pratinjau & draft di PR 1: kebijakan dengan kategori universal bisa disimpan sebagai draft dan dipratinjau, namun penerbitan diblokir hingga dukungan penerapan agen hadir di PR 2.",
+    "preflightNoCapableDevices": "Belum ada perangkat Android aktif di grup ini. Tambahkan dan daftarkan minimal satu perangkat yang mendukung sebelum menerbitkan kebijakan kategori.",
+    "preflightAgentUpgradeRequired": "Satu atau lebih perangkat target memakai agen lama tanpa dukungan kiosk_categories_v1. Perbarui agen pada perangkat tersebut sebelum menerbitkan.",
     "preflightItemsMismatch": "Daftar item kiosk dan allowlist tidak cocok. Simpan ulang dari Kiosk Builder atau samakan daftar paket sebelum menerbitkan.",
     "preflightNoInventory": "Belum ada data inventaris aplikasi",
     "preflightReportedAt": "Inventaris {{time}}",
     "preflightReason": {
+      "agent_unsupported": "Perlu pembaruan agen",
       "no_inventory": "Belum ada inventaris",
       "stale_inventory": "Inventaris >= 24 jam",
       "missing_category": "Tidak ada app untuk kategori",
       "missing_package": "Paket tidak terpasang",
-      "not_launchable": "Aplikasi tidak punya ikon launcher"
+      "not_launchable": "Aplikasi tidak punya ikon launcher",
+      "blocked_by_apps_rule": "Diblokir oleh aturan apps"
     },
     "cat": {
       "camera": "Kamera",

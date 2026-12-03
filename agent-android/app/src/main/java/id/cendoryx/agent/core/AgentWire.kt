@@ -61,6 +61,8 @@ data class HeartbeatFacts(
     val carrier: String? = null,
     val signalDbm: Int? = null,
     val controlAvailable: Boolean? = null,
+    // Explicit agent capabilities (migration 0057, Kiosk Stage 2).
+    val agentCapabilities: List<String> = emptyList(),
 )
 
 /** A published policy the agent fetched and retained. Rules are data only; the policy
@@ -153,6 +155,7 @@ object AgentWire {
         facts.carrier?.let { body["carrier"] = it }
         facts.signalDbm?.let { body["signal_dbm"] = it }
         facts.controlAvailable?.let { body["control_available"] = it }
+        if (facts.agentCapabilities.isNotEmpty()) body["agent_capabilities"] = facts.agentCapabilities
         return HttpRequest(
             method = "POST",
             url = serverUrl + HEARTBEAT_PATH,

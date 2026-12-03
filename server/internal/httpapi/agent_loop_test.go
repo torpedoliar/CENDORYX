@@ -174,6 +174,43 @@ func TestHeartbeatWithoutABodyStillRecordsPresence(t *testing.T) {
 	if ag.hb.BatteryPercent != nil || ag.hb.AgentVersion != "" {
 		t.Fatalf("an empty heartbeat invented facts: %+v", ag.hb)
 	}
+	if len(ag.hb.AgentCapabilities) != 0 {
+		t.Fatalf("empty heartbeat must report empty capabilities, got %+v", ag.hb.AgentCapabilities)
+	}
+}
+
+func TestHeartbeatValidatesAndDeduplicatesCapabilities(t *testing.T) {
+	ag := &fakeAgent{}
+	h := New(Options{Enrollment: &fakeDevice{}, Agent: ag, Now: time.Now})
+	rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat",
+		`{"agent_capabilities":["kiosk_categories_v1","kiosk_categories_v1","other_cap_2"]}`, "cred")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("valid capabilities = %d %s", rr.Code, rr.Body.String())
+	}
+	if len(ag.hb.AgentCapabilities) != 2 || ag.hb.AgentCapabilities[0] != "kiosk_categories_v1" || ag.hb.AgentCapabilities[1] != "other_cap_2" {
+		t.Fatalf("deduped capabilities = %+v", ag.hb.AgentCapabilities)
+	}
+
+	// Absent or empty overwrites to empty slice (fail-closed, never nil/preserved).
+	if rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", `{"battery_percent":80}`, "cred"); rr.Code != http.StatusOK {
+		t.Fatalf("absent capabilities = %d", rr.Code)
+	}
+	if ag.hb.AgentCapabilities == nil || len(ag.hb.AgentCapabilities) != 0 {
+		t.Fatalf("absent capabilities = %#v, want non-nil empty slice", ag.hb.AgentCapabilities)
+	}
+
+	// Invalid format or > 32 entries must fail 400.
+	for _, bad := range []string{
+		`{"agent_capabilities":["BadCap"]}`,
+		`{"agent_capabilities":["1bad"]}`,
+		`{"agent_capabilities":[""]}`,
+		`{"agent_capabilities":["` + strings.Repeat("a", 65) + `"]}`,
+		`{"agent_capabilities":[` + strings.TrimSuffix(strings.Repeat(`"cap_x",`, 33), ",") + `]}`,
+	} {
+		if rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", bad, "cred"); rr.Code != http.StatusBadRequest {
+			t.Fatalf("bad capabilities %s = %d, want 400", bad, rr.Code)
+		}
+	}
 }
 
 // The heartbeat answer names the device's custody mode so the agent only offers named

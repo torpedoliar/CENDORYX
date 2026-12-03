@@ -8,6 +8,7 @@ import android.view.View
 import android.widget.EditText
 import android.widget.Toast
 import id.cendoryx.agent.R
+import id.cendoryx.agent.core.AppsRule
 import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
 import id.cendoryx.agent.core.KioskRule
@@ -41,7 +42,7 @@ class KioskExitGesture(
     }
 
     private fun prompt() {
-        val pin = kioskRule(store)?.exitPin
+        val pin = kioskRule(store)?.exitPin ?: store.lastSafeKiosk()?.exitPin
         if (pin == null) {
             toast(R.string.kiosk_exit_no_pin)
             return
@@ -110,5 +111,20 @@ class KioskExitGesture(
             }
             return PolicyRules.parse(rules).rules.filterIsInstance<KioskRule>().firstOrNull()
         }
+
+        fun policyRulesMap(store: AgentStore): Map<String, Any?> {
+            val snapshot = store.policySnapshot() ?: return emptyMap()
+            return try {
+                @Suppress("UNCHECKED_CAST")
+                (Json.parseObject(snapshot)["rules"] as? Map<String, Any?>) ?: emptyMap()
+            } catch (e: JsonException) {
+                emptyMap()
+            }
+        }
+
+        fun blockedPackages(store: AgentStore): Set<String> =
+            PolicyRules.parse(policyRulesMap(store)).rules
+                .filterIsInstance<AppsRule>()
+                .firstOrNull()?.blocked?.toSet() ?: emptySet()
     }
 }

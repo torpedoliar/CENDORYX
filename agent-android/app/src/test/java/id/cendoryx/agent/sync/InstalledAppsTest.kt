@@ -142,6 +142,7 @@ class InstalledAppsTest {
         )
 
         val collected = InstalledApps.collect(app).associateBy { it.packageName }
+        assertEquals(InstalledApps.collect(app), KioskCategoryMatcher.collect(app))
 
         val cam = collected["com.vendor.camera"]!!
         assertEquals("Vendor Camera", cam.label)

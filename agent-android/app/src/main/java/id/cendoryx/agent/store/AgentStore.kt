@@ -397,6 +397,18 @@ class AgentStore(context: Context) {
         prefs.edit().putLong(KEY_KIOSK_PAUSED_UNTIL, epochMs).commit()
     }
 
+    /** Last known safe kiosk plan preserved when a newer policy fails resolution. */
+    @Synchronized fun lastSafeKiosk(): id.cendoryx.agent.core.LastSafeKioskPlan? =
+        id.cendoryx.agent.core.LastSafeKioskPlan.fromJson(prefs.getString(KEY_LAST_SAFE_KIOSK, null))
+
+    @Synchronized fun saveLastSafeKiosk(plan: id.cendoryx.agent.core.LastSafeKioskPlan) {
+        prefs.edit().putString(KEY_LAST_SAFE_KIOSK, plan.toJson()).commit()
+    }
+
+    @Synchronized fun clearLastSafeKiosk() {
+        prefs.edit().remove(KEY_LAST_SAFE_KIOSK).commit()
+    }
+
     fun exitPinThrottle(): id.cendoryx.agent.core.ExitPinThrottle = id.cendoryx.agent.core.ExitPinThrottle(
         prefs.getInt(KEY_EXIT_PIN_FAILURES, 0), prefs.getLong(KEY_EXIT_PIN_LOCKED_UNTIL, 0L),
     )
@@ -608,6 +620,7 @@ class AgentStore(context: Context) {
         const val KEY_SUSPENDED_PACKAGES = "suspended_packages"
         const val SECURE_RESET_TOKEN = "reset_password_token"
         const val KEY_KIOSK_PAUSED_UNTIL = "kiosk_paused_until"
+        const val KEY_LAST_SAFE_KIOSK = "last_safe_kiosk_plan"
         const val KEY_EXIT_PIN_FAILURES = "exit_pin_failures"
         const val KEY_EXIT_PIN_LOCKED_UNTIL = "exit_pin_locked_until"
         const val SELF_UPDATE_MAX_ATTEMPTS = 3L

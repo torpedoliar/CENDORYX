@@ -584,6 +584,7 @@ object AgentSync {
             policyApplyState = apply?.level(),
             policyRuleStatus = apply?.toWire() ?: emptyList(),
             controlAvailable = RemoteControlAccessibilityService.isEnabled(context),
+            agentCapabilities = listOf("kiosk_categories_v1"),
         ).withNetworkInventory(context)
     }
 
