@@ -399,8 +399,11 @@ class AndroidPolicyApplier(
             try {
                 setLauncherHome(dpm)
             } catch (e: RuntimeException) {
-                // Roll back lockTaskPackages to lastSafeKiosk (or empty) so DPM never drifts from lastSafeKiosk.
+                // Roll back lockTaskPackages and launcher HOME (unless fallback was LAUNCHER) so DPM never drifts from lastSafeKiosk.
                 val fallback = store.lastSafeKiosk()
+                if (fallback == null || fallback.mode != KioskMode.LAUNCHER) {
+                    runCatching { clearLauncherHome(dpm) }
+                }
                 runCatching {
                     dpm.setLockTaskPackages(admin, fallback?.lockTaskPackages?.toTypedArray() ?: emptyArray())
                 }

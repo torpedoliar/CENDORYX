@@ -406,6 +406,11 @@ class AndroidPolicyApplierKioskTest {
         assertEquals(RuleApplyState.FAILED, freshFailed.state)
         assertFalse(dpm.isLockTaskPermitted(app.packageName))
         assertFalse(dpm.isLockTaskPermitted("com.sli.qc"))
+        assertEquals(
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            app.packageManager.getComponentEnabledSetting(kioskComp),
+        )
+        assertEquals(stockComp, resolvedHome())
         assertNull(store.lastSafeKiosk())
 
         // Establish a valid lastSafeKiosk while lock task succeeds.
@@ -428,6 +433,47 @@ class AndroidPolicyApplierKioskTest {
         assertTrue(dpm.isLockTaskPermitted(app.packageName))
         assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
         assertTrue(dpm.isLockTaskPermitted("com.google.android.permissioncontroller"))
+        assertEquals(listOf("com.vendor.cam"), store.lastSafeKiosk()?.tilePackages)
+    }
+
+    @Test fun launcherHomeFailureFromSelfPinRollsBackLockTaskAndDisablesLauncherHome() {
+        installLaunchableApp("com.vendor.cam", "Vendor Camera", IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE), system = true)
+        installLaunchableApp("com.sli.qc", "QC Inspect")
+        installLaunchableApp("com.google.android.permissioncontroller", "Perm Controller", system = true)
+
+        // Start in SELF_PIN mode (SINGLE mode with 1 category item).
+        val selfPinRule = KioskRule(
+            allowlist = emptyList(),
+            layout = KioskLayout(mode = "single"),
+            items = listOf(KioskItem.Category("camera")),
+            hasItems = true,
+        )
+        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(selfPinRule)).first { it.rule == "kiosk" }.state)
+        assertEquals(KioskMode.SELF_PIN, store.lastSafeKiosk()?.mode)
+        assertEquals(stockComp, resolvedHome())
+
+        // Transition SELF_PIN -> LAUNCHER where setLauncherHome fails (lock task fails to start).
+        val am = shadowOf(app.getSystemService(ActivityManager::class.java))
+        am.setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_NONE)
+        val launcherRule = KioskRule(
+            allowlist = listOf(app.packageName, "com.sli.qc"),
+            items = listOf(KioskItem.Package("com.sli.qc")),
+            hasItems = true,
+        )
+        val outcome = applier.applyAll(listOf(launcherRule)).first { it.rule == "kiosk" }
+        assertEquals(RuleApplyState.FAILED, outcome.state)
+
+        // lockTaskPackages must roll back to SELF_PIN lastSafeKiosk, launcher must be disabled & NOT HOME.
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertTrue(dpm.isLockTaskPermitted("com.google.android.permissioncontroller"))
+        assertFalse(dpm.isLockTaskPermitted("com.sli.qc"))
+        assertFalse(dpm.isLockTaskPermitted(app.packageName))
+        assertEquals(
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            app.packageManager.getComponentEnabledSetting(kioskComp),
+        )
+        assertEquals(stockComp, resolvedHome())
+        assertEquals(KioskMode.SELF_PIN, store.lastSafeKiosk()?.mode)
         assertEquals(listOf("com.vendor.cam"), store.lastSafeKiosk()?.tilePackages)
     }
 

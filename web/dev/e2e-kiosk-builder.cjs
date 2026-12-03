@@ -389,6 +389,16 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     assert.equal(await page.getByLabel('Header title').inputValue(), 'Quality Control');
     assert.equal(await page.getByRole('button', { name: 'Blueprint' }).getAttribute('aria-pressed'), 'true');
 
+    // Revoking kiosk (removing all items) MUST emit explicit allowlist: [] and items: [] in both Multi-app and Single-app modes.
+    await page.getByRole('button', { name: 'Remove from kiosk' }).first().click();
+    await saveAndWait();
+    assert.deepEqual(state.rulesB.kiosk.allowlist, [], 'multi-app revocation must send allowlist: []');
+    assert.deepEqual(state.rulesB.kiosk.items, [], 'multi-app revocation must send items: []');
+    await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'Single app' }).click();
+    await saveAndWait();
+    assert.deepEqual(state.rulesB.kiosk.allowlist, [], 'single-app revocation must send allowlist: []');
+    assert.deepEqual(state.rulesB.kiosk.items, [], 'single-app revocation must send items: []');
+
     // The live Policy Editor shows real policies only; demo policies stay in demo mode.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/policies`, { waitUntil: 'domcontentloaded' });
     const policy = page.getByRole('combobox', { name: 'Policy', exact: true });

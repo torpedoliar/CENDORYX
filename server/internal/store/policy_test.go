@@ -673,8 +673,9 @@ func TestKioskPreflightAndPublishStage2(t *testing.T) {
 		}
 	}
 
-	// Explicit revocation {"kiosk":{"items":[]}} without allowlist is safe for BOTH pre-Stage-2 (0.2.0-pr1)
-	// and Stage 2 agents, so it passes preflight & publish even while devLegacy lacks kiosk_categories_v1.
+	// {"kiosk":{"items":[]}} WITHOUT allowlist requires PR2 (pre-PR1 agents reject kiosk rules without
+	// "allowlist"), so it MUST block while devLegacy lacks kiosk_categories_v1; explicit allowlist: []
+	// remains safe for ALL agents (pre-PR1, PR1, PR2).
 	curPreClear, err := f.app.GetPolicy(ctx, probeTenantA, f.policyA)
 	if err != nil {
 		t.Fatal(err)
@@ -684,15 +685,48 @@ func TestKioskPreflightAndPublishStage2(t *testing.T) {
 		t.Fatalf("save items:[] without allowlist: %v", err)
 	}
 	clearRep, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, nil, now)
-	if err != nil || !clearRep.Ready || clearRep.PublishBlockedReason != "" || len(clearRep.UnmetDevices) != 0 {
-		t.Fatalf("items:[] without allowlist preflight with devLegacy = %+v (%v), want ready=true", clearRep, err)
+	if err != nil || clearRep.Ready || clearRep.PublishBlockedReason != PublishBlockedAgentUpgradeRequired {
+		t.Fatalf("items:[] without allowlist preflight with devLegacy = %+v (%v), want agent_upgrade_required", clearRep, err)
 	}
-	if pubClear, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, clearDraft.Policy.Revision, now, f.actor); err != nil || pubClear.Policy.PublishedVersion == nil {
-		t.Fatalf("publish items:[] without allowlist with devLegacy failed: %v", err)
+	var foundLegacyClear bool
+	for _, u := range clearRep.UnmetDevices {
+		if u.DeviceID == devLegacy && u.Reason == "agent_unsupported" {
+			foundLegacyClear = true
+		}
+	}
+	if !foundLegacyClear {
+		t.Fatalf("items:[] without allowlist missing agent_unsupported for devLegacy: %+v", clearRep.UnmetDevices)
+	}
+	if _, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, clearDraft.Policy.Revision, now, f.actor); !errors.As(err, &pfErr) || pfErr.Report.PublishBlockedReason != PublishBlockedAgentUpgradeRequired {
+		t.Fatalf("publish items:[] without allowlist with devLegacy err = %v, want agent_upgrade_required", err)
 	}
 
-	// 6. Upgrade devLegacy + give fresh inventory to all devices -> category policy publishes atomically!
+	for _, safeClearRules := range []string{
+		`{"kiosk":{"allowlist":[],"items":[]}}`,
+		`{"kiosk":{"allowlist":[]}}`,
+	} {
+		curClear, err := f.app.GetPolicy(ctx, probeTenantA, f.policyA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dClear, err := f.app.SaveDraft(ctx, probeTenantA, f.policyA, curClear.Policy.Revision, []byte(safeClearRules), now, f.actor)
+		if err != nil {
+			t.Fatalf("save %s: %v", safeClearRules, err)
+		}
+		repClear, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, nil, now)
+		if err != nil || !repClear.Ready || repClear.PublishBlockedReason != "" || len(repClear.UnmetDevices) != 0 {
+			t.Fatalf("preflight %s with devLegacy = %+v (%v), want ready=true", safeClearRules, repClear, err)
+		}
+		if pubClear, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, dClear.Policy.Revision, now, f.actor); err != nil || pubClear.Policy.PublishedVersion == nil {
+			t.Fatalf("publish %s with devLegacy failed: %v", safeClearRules, err)
+		}
+	}
+
+	// 6. Upgrade devLegacy + give fresh inventory to all devices -> items:[] without allowlist and category policy both pass & publish!
 	mustExec(t, f.mig, `UPDATE device SET agent_capabilities = $2, agent_version = '0.3.0', agent_version_code = 9 WHERE id = $1`, devLegacy, pr2Caps)
+	if repPR2Clear, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, []byte(`{"kiosk":{"items":[]}}`), now); err != nil || !repPR2Clear.Ready || repPR2Clear.PublishBlockedReason != "" || len(repPR2Clear.UnmetDevices) != 0 {
+		t.Fatalf("items:[] without allowlist preflight after PR2 upgrade = %+v (%v), want ready=true", repPR2Clear, err)
+	}
 	insertApp(devOfflineStale, "com.sec.android.app.camera", true, &boolTrue, []string{"camera"}, nil, now.Add(-1*time.Hour))
 	insertApp(devOfflineStale, "com.sli.qc", false, &boolTrue, nil, nil, now.Add(-1*time.Hour))
 	insertApp(devNoInv, "com.sec.android.app.camera", true, &boolTrue, []string{"camera"}, nil, now.Add(-1*time.Hour))

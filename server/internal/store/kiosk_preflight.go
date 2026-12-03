@@ -202,12 +202,11 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 		}
 	}
 
-	// Explicit revocation {"kiosk":{"items":[]}} without "allowlist": both PR 1 (0.2.0-pr1,
-	// where PolicyRules defaults missing allowlist to [] -> KioskMode.NONE -> clearKiosk) and
-	// Stage 2 (KioskResolver items.isEmpty() -> KioskMode.NONE) safely clear the kiosk.
-	explicitClearWithoutAllowlist := hasItemsField && !hasCategoryItems && len(kiosk.Items) == 0 && !hasAllowlistField
+	// {"kiosk":{"items":[]}} without "allowlist" requires PR2 (kiosk_categories_v1) because pre-PR1
+	// agents reject kiosk rules lacking an "allowlist" field; explicit allowlist: [] remains safe for all agents.
+	clearWithoutAllowlist := hasItemsField && !hasCategoryItems && len(kiosk.Items) == 0 && !hasAllowlistField
 	itemsOnlyWithoutAllowlist := hasItemsField && !hasCategoryItems && len(kiosk.Items) > 0 && !hasAllowlistField
-	requiresPR2 := hasCategoryItems || itemsOnlyWithoutAllowlist
+	requiresPR2 := hasCategoryItems || itemsOnlyWithoutAllowlist || clearWithoutAllowlist
 
 	packageOnlyMismatch := false
 	if hasItemsField && !hasCategoryItems && (hasAllowlistField || len(kiosk.Items) > 0) {
@@ -235,7 +234,7 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 		}
 	}
 
-	if explicitClearWithoutAllowlist || (len(required) == 0 && !requiresPR2 && !packageOnlyMismatch) {
+	if len(required) == 0 && !requiresPR2 && !packageOnlyMismatch {
 		return report, nil
 	}
 
@@ -357,6 +356,14 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 				Reason:              "agent_unsupported",
 				UnmetItems:          uniformUnmetItems(required, "agent_unsupported"),
 			})
+			continue
+		}
+
+		if len(required) == 0 {
+			report.SatisfiedCount++
+			if connState == "offline" {
+				report.OfflineCachedCount++
+			}
 			continue
 		}
 
