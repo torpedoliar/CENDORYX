@@ -7,6 +7,7 @@ package id.cendoryx.agent.core
  */
 enum class RuleApplyState(val wire: String) {
     APPLIED("applied"),
+    WAITING("waiting"),
     UNSUPPORTED("unsupported"),
     FAILED("failed"),
 }
@@ -62,6 +63,7 @@ data class PolicyApplyResult(val version: Long, val outcomes: List<RuleOutcome>)
                     val rule = o["rule"] as? String ?: return null
                     val state = when (o["state"] as? String) {
                         "applied" -> RuleApplyState.APPLIED
+                        "waiting" -> RuleApplyState.WAITING
                         "unsupported" -> RuleApplyState.UNSUPPORTED
                         "failed" -> RuleApplyState.FAILED
                         else -> return null
@@ -106,6 +108,12 @@ interface PolicyApplier {
      * so a malformed rule does not trigger a false "rule removed" reset or emit a duplicate outcome.
      */
     fun applyAll(parsed: ParsedRules): List<RuleOutcome> = applyAll(parsed.rules)
+
+    /**
+     * Enforces a parsed policy with its wire envelope ([PublishedAgentPolicy]), including version
+     * and hydrated [KioskPrerequisiteRelease] entries (Kiosk Stage 3).
+     */
+    fun applyAll(policy: PublishedAgentPolicy, parsed: ParsedRules): List<RuleOutcome> = applyAll(parsed)
 }
 
 /** Builds an outcome for a rule without applying it (service missing, device not owner). */

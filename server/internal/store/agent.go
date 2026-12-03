@@ -48,9 +48,12 @@ type Heartbeat struct {
 	SignalDBM                                         *int
 	// ControlAvailable (Task 23) reflects whether RemoteControlAccessibilityService is active.
 	ControlAvailable *bool
-	// AgentCapabilities (migration 0057) are explicit feature tokens reported on every
+	// AgentCapabilities (migration 0057) declares explicit feature tokens reported on every
 	// heartbeat; absent/empty overwrites to '{}' so downgraded/legacy agents fail closed.
 	AgentCapabilities []string
+	// SDKInt and SupportedABIs (migration 0058, Kiosk Stage 3) are nil-safe device facts.
+	SDKInt        *int
+	SupportedABIs []string
 }
 
 // AgentCommand is the agent's view of a queued command.
@@ -139,12 +142,15 @@ func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb 
 			       carrier = COALESCE($20, carrier),
 			       signal_dbm = COALESCE($21, signal_dbm),
 			       control_available = COALESCE($22, control_available),
-			       agent_capabilities = $23
+			       agent_capabilities = $23,
+			       sdk_int = COALESCE($24, sdk_int),
+			       supported_abis = COALESCE($25, supported_abis)
 			 WHERE id = $1`,
 			ids.Normalize(deviceID), now, hb.BatteryPercent, hb.StorageFreeBytes, hb.AgentVersion,
 			hb.OsVersion, hb.SecurityPatch, hb.BatteryCycleCount, hb.Charging, hb.AgentVersionCode, hb.PolicyVersionSeen,
 			hb.AppliedPolicyVersion, hb.PolicyApplyState, hb.PolicyApplyDetail,
-			hb.IMEI, hb.MEID, hb.WifiMAC, hb.WifiSSID, hb.IPAddress, hb.Carrier, hb.SignalDBM, hb.ControlAvailable, caps)
+			hb.IMEI, hb.MEID, hb.WifiMAC, hb.WifiSSID, hb.IPAddress, hb.Carrier, hb.SignalDBM, hb.ControlAvailable, caps,
+			hb.SDKInt, hb.SupportedABIs)
 		if err != nil {
 			return fmt.Errorf("record heartbeat: %w", err)
 		}

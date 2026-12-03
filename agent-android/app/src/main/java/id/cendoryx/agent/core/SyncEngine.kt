@@ -182,7 +182,7 @@ class SyncEngine(
                     val applier = policyApplier
                     if (applier != null) {
                         val parsed = PolicyRules.parse(fetched.rules)
-                        val result = PolicyApplyResult(fetched.version, applier.applyAll(parsed) + unsupportedOutcomes(parsed))
+                        val result = PolicyApplyResult(fetched.version, applier.applyAll(fetched, parsed) + unsupportedOutcomes(parsed))
                         // Persist before the heartbeat can claim anything: the server must
                         // only hear about a version after the local commit confirmed it.
                         if (!persistApplyState(result)) {

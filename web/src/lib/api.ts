@@ -82,7 +82,7 @@ export type ApiDevice = {
 
 export type ApiPolicyRuleStatus = {
   rule: string
-  state: "applied" | "unsupported" | "failed" | string
+  state: "applied" | "waiting" | "unsupported" | "failed" | string
   reason?: string
 }
 
@@ -841,11 +841,44 @@ export type ApiKioskModelOverride = {
   package: string
 }
 
+export type ApiKioskPrerequisite = {
+  for_type: "package" | "category"
+  package?: string
+  category?: KioskCategory
+  release_id: string
+}
+
+export type ApiKioskPlannedInstall = {
+  device_id: string
+  device_name: string
+  package: string
+  release_id: string
+  version_name: string
+  version_code: number
+  sha256: string
+  size_bytes: number
+}
+
 export type ApiKioskPreflightUnmetItem = {
   type: "category" | "package"
   category?: KioskCategory
   package?: string
-  reason: "no_inventory" | "stale_inventory" | "missing_category" | "missing_package" | "not_launchable" | "agent_unsupported" | "blocked_by_apps_rule"
+  release_id?: string
+  reason:
+    | "no_inventory"
+    | "stale_inventory"
+    | "missing_category"
+    | "missing_package"
+    | "not_launchable"
+    | "agent_unsupported"
+    | "blocked_by_apps_rule"
+    | "release_not_approved"
+    | "release_not_launchable"
+    | "incompatible_sdk"
+    | "unknown_device_sdk"
+    | "incompatible_abi"
+    | "insufficient_storage"
+    | "incompatible_version_downgrade"
 }
 
 export type ApiKioskPreflightUnmetDevice = {
@@ -868,6 +901,8 @@ export type ApiKioskPreflight = {
   target_device_count: number
   satisfied_count: number
   offline_cached_count: number
+  pending_install_count?: number
+  planned_installs?: ApiKioskPlannedInstall[]
   unmet_devices: ApiKioskPreflightUnmetDevice[]
 }
 
@@ -1256,7 +1291,32 @@ export type ApiAppRelease = {
   size_bytes: number
   /** Rollout lane (ADR 0015): pilot or stable. */
   channel?: "pilot" | "stable" | string
+  min_sdk?: number | null
+  target_sdk?: number | null
+  supported_abis?: string[]
+  signing_cert_sha256?: string
+  signature_scheme?: number | null
+  has_launcher_activity?: boolean | null
+  approved_for_kiosk?: boolean
+  approved_by_admin_id?: string | null
+  approved_at?: string | null
   created_at: string
+}
+
+export async function setApkReleaseKioskApproval(
+  base: string,
+  id: string,
+  approved: boolean,
+  credentials: RequestCredentials = "include",
+): Promise<ApiAppRelease> {
+  const res = await fetch(base + "/v1/apps/" + encodeURIComponent(id) + "/kiosk-approval", {
+    method: "POST",
+    credentials,
+    headers: { Accept: "application/json", "Content-Type": "application/json" },
+    body: JSON.stringify({ approved }),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiAppRelease
 }
 
 export async function listApkReleases(
@@ -1303,6 +1363,7 @@ export type ApiKioskProfile = {
   allowlist: string[]
   items?: ApiKioskItem[]
   model_overrides?: ApiKioskModelOverride[]
+  prerequisites?: ApiKioskPrerequisite[]
   layout?: ApiKioskLayout
   updated_at: string
 }

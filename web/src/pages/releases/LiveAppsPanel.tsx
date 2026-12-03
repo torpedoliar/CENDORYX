@@ -3,10 +3,10 @@ import { Download, Info, UploadCloud } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
 import {
-  adminApkDownloadUrl, dispatchDeviceCommand, fetchDevices, fetchGroups, listApkReleases, resolveApiBase, uploadApk,
+  adminApkDownloadUrl, dispatchDeviceCommand, fetchDevices, fetchGroups, listApkReleases, resolveApiBase, setApkReleaseKioskApproval, uploadApk,
   type ApiAppRelease, type ApiDevice, type ApiGroup,
 } from '../../lib/api'
-import { DEVICES_COMMAND_ROLES, DEVICES_MANAGE_ROLES } from '../../lib/roles'
+import { DEVICES_COMMAND_ROLES, DEVICES_MANAGE_ROLES, POLICY_WRITE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
 import { newIdempotencyKey } from '../devices/LiveCommandsPanel'
@@ -14,6 +14,7 @@ import { newIdempotencyKey } from '../devices/LiveCommandsPanel'
 const APK_UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const sizeLabel = (n: number) => (n / 1_000_000).toFixed(1) + ' MB'
 const AGENT_PKG = 'id.cendoryx.agent'
+const PROTECTED_KIOSK_PKGS = new Set(['id.cendoryx.agent', 'android', 'com.android.systemui'])
 
 /**
  * The live APK catalog (Fase 2). Any signed-in API user may read and download APKs;
@@ -27,6 +28,7 @@ export function LiveAppsPanel() {
   const signedIn = mode === 'api' && admin != null
   const canUpload = signedIn && admin != null && DEVICES_MANAGE_ROLES.has(admin.role)
   const canCommand = signedIn && admin != null && DEVICES_COMMAND_ROLES.has(admin.role)
+  const canApproveKiosk = signedIn && admin != null && POLICY_WRITE_ROLES.has(admin.role)
   const [releases, setReleases] = useState<ApiAppRelease[] | null>(null)
   const [devices, setDevices] = useState<ApiDevice[]>([])
   const [failure, setFailure] = useState('')
@@ -151,6 +153,26 @@ export function LiveAppsPanel() {
   }
   const install = (release: ApiAppRelease) => dispatchTo(release, 'install_app')
   const uninstall = (release: ApiAppRelease) => dispatchTo(release, 'uninstall_app')
+  const toggleKioskApproval = async (release: ApiAppRelease) => {
+    if (busy || !canApproveKiosk) return
+    const nextApproved = !release.approved_for_kiosk
+    setBusy(true)
+    setFailure('')
+    try {
+      await setApkReleaseKioskApproval(base, release.id, nextApproved, 'include')
+      toast({
+        tone: 'ok',
+        title: nextApproved
+          ? t('releases.live.kioskApprovedToast', { pkg: release.package })
+          : t('releases.live.kioskRevokedToast', { pkg: release.package }),
+      })
+      await load()
+    } catch (e) {
+      setFailure(e instanceof Error ? e.message : String(e))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
     <div className="px-6 pb-4">
@@ -170,6 +192,8 @@ export function LiveAppsPanel() {
                   <th className="py-1.5 pr-4 font-medium">{t('releases.live.package')}</th>
                   <th className="py-1.5 pr-4 font-medium">{t('releases.live.version')}</th>
                   <th className="py-1.5 pr-4 font-medium">{t('releases.live.channel')}</th>
+                  <th className="py-1.5 pr-4 font-medium">{t('releases.live.compatibility')}</th>
+                  <th className="py-1.5 pr-4 font-medium">{t('releases.live.kioskStatus')}</th>
                   <th className="py-1.5 pr-4 font-medium">{t('releases.live.adoption')}</th>
                   <th className="py-1.5 pr-4 font-medium">{t('releases.live.size')}</th>
                   <th className="py-1.5 font-medium" />
@@ -181,6 +205,12 @@ export function LiveAppsPanel() {
                   const onAgent = r.package === AGENT_PKG
                     ? activeDevices.filter((d) => d.agent_version && r.version_name && d.agent_version === r.version_name).length
                     : null
+                  const compatParts = [
+                    r.min_sdk != null ? `SDK ${r.min_sdk}+` : null,
+                    Array.isArray(r.supported_abis) && r.supported_abis.length > 0 ? r.supported_abis.join(', ') : (r.signature_scheme != null ? 'universal' : null),
+                    r.signature_scheme != null ? `v${r.signature_scheme}` : null,
+                    r.has_launcher_activity === true ? t('releases.live.launchableYes') : r.has_launcher_activity === false ? t('releases.live.launchableNo') : null,
+                  ].filter(Boolean)
                   return (
                     <tr key={r.id} className="border-b border-line last:border-0">
                       <td className="py-1.5 pr-4 font-mono text-[12px]">{r.package}</td>
@@ -188,6 +218,14 @@ export function LiveAppsPanel() {
                       <td className="py-1.5 pr-4">{ch === 'pilot'
                         ? <Badge tone="warn">{t('releases.live.channelPilot')}</Badge>
                         : <Badge>{t('releases.live.channelStable')}</Badge>}</td>
+                      <td className="py-1.5 pr-4 font-mono text-[11px] text-ink-2">
+                        {compatParts.length > 0 ? compatParts.join(' · ') : '—'}
+                      </td>
+                      <td className="py-1.5 pr-4">
+                        {r.approved_for_kiosk
+                          ? <Badge tone="ok">{t('releases.live.kioskApproved')}</Badge>
+                          : <Badge tone="neutral">{t('releases.live.kioskNotApproved')}</Badge>}
+                      </td>
                       <td className="py-1.5 pr-4 font-mono text-[12px] text-ink-2">
                         {onAgent != null ? t('releases.live.adoptionAgent', { n: onAgent, total: activeDevices.length }) : t('releases.live.adoptionApp')}
                       </td>
@@ -197,6 +235,16 @@ export function LiveAppsPanel() {
                           <a href={adminApkDownloadUrl(base, r.id)} download className="inline-flex h-8 items-center gap-1.5 rounded-ctl border border-line-strong bg-surface px-2.5 text-[12px] font-semibold text-ink hover:bg-sunken">
                             <Download className="size-3.5" />{t('releases.live.download')}
                           </a>
+                          {canApproveKiosk && !PROTECTED_KIOSK_PKGS.has(r.package) && (
+                            <Button
+                              size="sm"
+                              variant={r.approved_for_kiosk ? 'ghost' : 'secondary'}
+                              disabled={busy}
+                              onClick={() => void toggleKioskApproval(r)}
+                            >
+                              {r.approved_for_kiosk ? t('releases.live.revokeKiosk') : t('releases.live.approveKiosk')}
+                            </Button>
+                          )}
                           <Button size="sm" disabled={busy || !canCommand} onClick={() => void install(r)}>{t('releases.live.install')}</Button>
                           <Button size="sm" variant="ghost" disabled={busy || !canCommand} onClick={() => void uninstall(r)}>{t('releases.live.uninstall')}</Button>
                         </span>

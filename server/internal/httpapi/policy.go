@@ -201,6 +201,19 @@ func handlePublishPolicy(w http.ResponseWriter, r *http.Request, opts Options, s
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
+	if role, ok := auth.ParseRole(s.Role); !ok || !role.Can(auth.CapPoliciesPublish) || !role.Can(auth.CapDevicesCommand) {
+		detail, err := opts.Policies.GetPolicy(ctx, s.TenantID, id)
+		if err != nil {
+			writePolicyError(w, "publish policy", err)
+			return
+		}
+		for _, v := range detail.Versions {
+			if v.State == "draft" && policyrules.HasKioskPrerequisites(v.Rules) {
+				writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "role cannot publish policies with kiosk prerequisites"})
+				return
+			}
+		}
+	}
 	d, err := opts.Policies.PublishPolicy(ctx, s.TenantID, id, *req.Revision, opts.Now(), sessionActor(s))
 	if err != nil {
 		writePolicyError(w, "publish policy", err)

@@ -281,3 +281,32 @@ func TestValidateKioskItemsAndModelOverrides(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateKioskPrerequisites(t *testing.T) {
+	relA := "00000000-0000-0000-0000-0000000000a1"
+	relB := "00000000-0000-0000-0000-0000000000a2"
+	valid := `{"kiosk":{"items":[{"type":"category","category":"notes"},{"type":"package","package":"com.sli.qc"}],"prerequisites":[{"for_type":"category","category":"notes","release_id":"` + relA + `"},{"for_type":"package","package":"com.sli.qc","release_id":"` + relB + `"}]}}`
+	if err := Validate([]byte(valid)); err != nil {
+		t.Fatalf("valid prerequisites refused: %v", err)
+	}
+	if !HasKioskPrerequisites([]byte(valid)) {
+		t.Fatalf("HasKioskPrerequisites = false, want true")
+	}
+
+	for _, bad := range []struct{ rules, want string }{
+		{`{"kiosk":{"items":[],"prerequisites":"bad"}}`, "prerequisites must be an array"},
+		{`{"kiosk":{"allowlist":["com.sli.qc"],"prerequisites":[{"for_type":"package","package":"com.sli.qc","release_id":"` + relA + `"}]}}`, "requires items"},
+		{`{"kiosk":{"items":[{"type":"package","package":"com.sli.qc"}],"prerequisites":[{"for_type":"package","package":"com.sli.qc","release_id":"not-uuid"}]}}`, "valid UUID"},
+		{`{"kiosk":{"items":[{"type":"package","package":"id.cendoryx.agent"}],"prerequisites":[{"for_type":"package","package":"id.cendoryx.agent","release_id":"` + relA + `"}]}}`, "is protected"},
+		{`{"kiosk":{"items":[{"type":"package","package":"com.sli.qc"}],"prerequisites":[{"for_type":"package","package":"com.sli.other","release_id":"` + relA + `"}]}}`, "not in kiosk items"},
+		{`{"kiosk":{"items":[{"type":"category","category":"notes"}],"prerequisites":[{"for_type":"category","category":"camera","release_id":"` + relA + `"}]}}`, "not in kiosk items"},
+		{`{"kiosk":{"items":[{"type":"package","package":"com.sli.qc"}],"prerequisites":[{"for_type":"package","package":"com.sli.qc","release_id":"` + relA + `"},{"for_type":"package","package":"com.sli.qc","release_id":"` + relB + `"}]}}`, "repeats package"},
+		{`{"kiosk":{"items":[{"type":"category","category":"notes"}],"prerequisites":[{"for_type":"category","category":"notes","release_id":"` + relA + `"},{"for_type":"category","category":"notes","release_id":"` + relB + `"}]}}`, "repeats category"},
+		{`{"kiosk":{"items":[{"type":"category","category":"notes"}],"prerequisites":[{"for_type":"intent","release_id":"` + relA + `"}]}}`, "for_type must be package or category"},
+	} {
+		err := Validate([]byte(bad.rules))
+		if err == nil || !strings.Contains(err.Error(), bad.want) {
+			t.Errorf("Validate(%s) = %v, want %q", bad.rules, err, bad.want)
+		}
+	}
+}

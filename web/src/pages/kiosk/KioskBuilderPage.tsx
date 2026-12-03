@@ -12,8 +12,8 @@ import { useToast } from '../../app/toast'
 import { useSession } from '../../app/AuthSession'
 import { POLICY_WRITE_ROLES } from '../../lib/roles'
 import {
-  ApiError, fetchDeviceApps, fetchDevices, fetchKioskProfiles, fetchPolicyDetail, preflightKioskPolicy, publishPolicy, resolveApiBase, savePolicyDraft,
-  type ApiDeviceApp, type ApiKioskLayout, type ApiKioskModelOverride, type ApiKioskPreflight, type ApiKioskProfile, type ApiPolicyDetail, type KioskCategory,
+  ApiError, fetchDeviceApps, fetchDevices, fetchKioskProfiles, fetchPolicyDetail, listApkReleases, preflightKioskPolicy, publishPolicy, resolveApiBase, savePolicyDraft,
+  type ApiAppRelease, type ApiDeviceApp, type ApiKioskLayout, type ApiKioskModelOverride, type ApiKioskPreflight, type ApiKioskPrerequisite, type ApiKioskProfile, type ApiPolicyDetail, type KioskCategory,
 } from '../../lib/api'
 import {
   catalog, categoryById, KIOSK_CATEGORIES, kioskItemKey, kioskProfiles, packageIdOf, resolveKioskTile,
@@ -62,6 +62,7 @@ function configFromApi(p: ApiKioskProfile): KioskConfig {
     mode: inferredMode,
     items,
     modelOverrides: Array.isArray(p.model_overrides) ? p.model_overrides : [],
+    prerequisites: Array.isArray(p.prerequisites) ? p.prerequisites : [],
     columns: lay.columns === 2 || lay.columns === 3 || lay.columns === 4 ? lay.columns : 2,
     tile: lay.tile === 'l' || lay.tile === 'm' ? lay.tile : 'm',
     showLogo: lay.show_logo ?? true,
@@ -146,6 +147,23 @@ function buildKioskPayload(cfg: KioskConfig): Record<string, unknown> {
   if (cfg.modelOverrides.length > 0) {
     nextKiosk['model_overrides'] = cfg.modelOverrides
   }
+  const activeCats = new Set(
+    normalizedItems
+      .filter((it): it is { type: 'category'; category: KioskCategory } => it.type === 'category')
+      .map((it) => it.category),
+  )
+  const activePkgTargets = new Set<string>([
+    ...manualPkgs.filter((p) => p !== LAUNCHER_PKG),
+    ...cfg.modelOverrides.filter((ov) => activeCats.has(ov.category)).map((ov) => ov.package),
+  ])
+  const validPrerequisites = cfg.prerequisites.filter((pr) =>
+    pr.for_type === 'package'
+      ? Boolean(pr.package && activePkgTargets.has(pr.package))
+      : Boolean(pr.category && activeCats.has(pr.category)),
+  )
+  if (validPrerequisites.length > 0) {
+    nextKiosk['prerequisites'] = validPrerequisites
+  }
   return nextKiosk
 }
 
@@ -185,6 +203,7 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
   const [preflightError, setPreflightError] = useState('')
   const [groupModels, setGroupModels] = useState<DeviceModelGroup[]>([])
   const [appsByDevice, setAppsByDevice] = useState<Record<string, ApiDeviceApp[]>>({})
+  const [approvedReleases, setApprovedReleases] = useState<ApiAppRelease[]>([])
   const [tablet, setTablet] = useState(false)
   const [lang, setLang] = useState<'en' | 'id'>((i18n.language as 'en' | 'id') ?? 'en')
 
@@ -213,6 +232,17 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
   useEffect(() => {
     const c = new AbortController()
     void loadProfiles(c.signal)
+    void listApkReleases(base, { signal: c.signal, credentials: 'include' })
+      .then((res) => {
+        if (!c.signal.aborted) {
+          setApprovedReleases(
+            res.releases.filter((r) => r.approved_for_kiosk === true && !PROTECTED_OVERRIDE_PKGS.has(r.package)),
+          )
+        }
+      })
+      .catch(() => {
+        if (!c.signal.aborted) setApprovedReleases([])
+      })
     return () => c.abort()
   }, [base]) // initial mount load; group changes use selectGroup
 
@@ -538,10 +568,29 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
                   {t('kiosk.preflightSummary', { ready: preflight.satisfied_count, total: preflight.target_device_count })}
                 </Badge>
                 {preflight.ready && <span className="text-ok">{t('kiosk.preflightReady')}</span>}
+                {(preflight.pending_install_count ?? 0) > 0 && (
+                  <Badge tone="info">{t('kiosk.preflightPendingInstalls', { n: preflight.pending_install_count })}</Badge>
+                )}
                 {preflight.offline_cached_count > 0 && (
                   <span className="text-[12px] text-ink-3">{t('kiosk.preflightOfflineCached', { n: preflight.offline_cached_count })}</span>
                 )}
               </div>
+              {preflight.planned_installs && preflight.planned_installs.length > 0 && (
+                <div className="rounded-ctl border border-line bg-surface p-2.5">
+                  <MechLabel>{t('kiosk.plannedInstallsTitle')}</MechLabel>
+                  <ul className="mt-1.5 space-y-1 text-[12px]" aria-label={t('kiosk.plannedInstallsTitle')}>
+                    {preflight.planned_installs.map((pi, idx) => (
+                      <li key={`${pi.device_id}:${pi.release_id}:${idx}`} className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
+                        <span className="font-sans font-medium text-ink">{pi.device_name}</span>
+                        <span>{pi.package}</span>
+                        <span className="text-ink-3">{pi.version_name || '—'} ({pi.version_code})</span>
+                        <span className="text-ink-3">{(pi.size_bytes / 1_000_000).toFixed(1)} MB</span>
+                        <span className="text-ink-3">sha256:{pi.sha256.slice(0, 12)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {preflight.unmet_devices.length > 0 && (
                 <ul className="divide-y divide-line rounded-ctl border border-line bg-sunken">
                   {preflight.unmet_devices.map((dev) => (
@@ -602,6 +651,7 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
         setLang={setLang}
         tenantShort={active.group_name.slice(0, 3).toUpperCase() || tenant.short}
         allowCustomPkg
+        approvedReleases={approvedReleases}
         modelOverridesSlot={
           <ModelOverridesSection
             draft={draft}
@@ -721,7 +771,7 @@ function DemoKioskBuilder() {
 /* ── Shared workspace (apps + layout/branding/strip + preview) ─────────────── */
 
 function BuilderWorkspace({
-  draft, set, setStrip, readOnly, tablet, setTablet, lang, setLang, tenantShort, allowCustomPkg, modelOverridesSlot, exitSlot,
+  draft, set, setStrip, readOnly, tablet, setTablet, lang, setLang, tenantShort, allowCustomPkg, approvedReleases = [], modelOverridesSlot, exitSlot,
 }: {
   draft: KioskConfig
   set: <K extends keyof KioskConfig>(k: K, v: KioskConfig[K]) => void
@@ -733,6 +783,7 @@ function BuilderWorkspace({
   setLang: (v: 'en' | 'id') => void
   tenantShort: string
   allowCustomPkg: boolean
+  approvedReleases?: ApiAppRelease[]
   modelOverridesSlot?: ReactNode
   exitSlot: ReactNode
 }) {
@@ -740,7 +791,14 @@ function BuilderWorkspace({
   return (
     <motion.div layout layoutRoot className="grid gap-4 px-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]">
       <div className="space-y-4">
-        <AppsEditor draft={draft} setItems={(items) => set('items', items)} readOnly={readOnly} allowCustomPkg={allowCustomPkg} />
+        <AppsEditor
+          draft={draft}
+          setItems={(items) => set('items', items)}
+          setPrerequisites={(next) => set('prerequisites', next)}
+          approvedReleases={approvedReleases}
+          readOnly={readOnly}
+          allowCustomPkg={allowCustomPkg}
+        />
         {modelOverridesSlot}
       </div>
       <div className="space-y-4">
@@ -819,8 +877,13 @@ function BuilderWorkspace({
   )
 }
 
-function AppsEditor({ draft, setItems, readOnly, allowCustomPkg }: {
-  draft: KioskConfig; setItems: (a: KioskItem[]) => void; readOnly: boolean; allowCustomPkg: boolean
+function AppsEditor({ draft, setItems, setPrerequisites, approvedReleases, readOnly, allowCustomPkg }: {
+  draft: KioskConfig
+  setItems: (a: KioskItem[]) => void
+  setPrerequisites: (p: ApiKioskPrerequisite[]) => void
+  approvedReleases: ApiAppRelease[]
+  readOnly: boolean
+  allowCustomPkg: boolean
 }) {
   const { t, i18n } = useTranslation()
   const [pkgInput, setPkgInput] = useState('')
@@ -840,6 +903,24 @@ function AppsEditor({ draft, setItems, readOnly, allowCustomPkg }: {
     return counts
   }, [draft.modelOverrides])
 
+  const setItemPrerequisite = (item: KioskItem, releaseId: string) => {
+    const isCat = item.type === 'category'
+    const pkg = isCat ? '' : packageIdOf(item.package)
+    const rest = draft.prerequisites.filter((pr) =>
+      isCat ? !(pr.for_type === 'category' && pr.category === item.category) : !(pr.for_type === 'package' && pr.package === pkg),
+    )
+    if (!releaseId) {
+      setPrerequisites(rest)
+      return
+    }
+    setPrerequisites([
+      ...rest,
+      isCat
+        ? { for_type: 'category', category: item.category, release_id: releaseId }
+        : { for_type: 'package', package: pkg, release_id: releaseId },
+    ])
+  }
+
   const singleAtLimit = draft.mode === 'single' && draft.items.length >= 1
   const addCustomPkg = () => {
     if (readOnly || singleAtLimit) return
@@ -848,6 +929,15 @@ function AppsEditor({ draft, setItems, readOnly, allowCustomPkg }: {
     if (!activePkgs.has(p)) setItems([...draft.items, { type: 'package', package: p }])
     setPkgInput('')
     setPkgError('')
+  }
+  const addFromRelease = (rel: ApiAppRelease) => {
+    if (readOnly) return
+    if (!activePkgs.has(rel.package)) {
+      if (singleAtLimit) return
+      setItems([...draft.items, { type: 'package', package: rel.package }])
+    }
+    const rest = draft.prerequisites.filter((pr) => !(pr.for_type === 'package' && pr.package === rel.package))
+    setPrerequisites([...rest, { for_type: 'package', package: rel.package, release_id: rel.id }])
   }
 
   return (
@@ -861,6 +951,14 @@ function AppsEditor({ draft, setItems, readOnly, allowCustomPkg }: {
             {draft.items.map((item, i) => {
               const key = kioskItemKey(item)
               const overrides = item.type === 'category' ? (overrideCounts[item.category] ?? 0) : 0
+              const bound = draft.prerequisites.find((pr) =>
+                item.type === 'category'
+                  ? pr.for_type === 'category' && pr.category === item.category
+                  : pr.for_type === 'package' && pr.package === packageIdOf(item.package),
+              )
+              const matchingReleases = item.type === 'category'
+                ? approvedReleases
+                : approvedReleases.filter((r) => r.package === packageIdOf(item.package))
               return (
                 <AppRow
                   key={key}
@@ -869,7 +967,14 @@ function AppsEditor({ draft, setItems, readOnly, allowCustomPkg }: {
                   single={draft.mode === 'single'}
                   readOnly={readOnly}
                   overrideCount={overrides}
-                  onRemove={() => { if (!readOnly) setItems(draft.items.filter((x) => kioskItemKey(x) !== key)) }}
+                  boundReleaseId={bound?.release_id ?? ''}
+                  matchingReleases={matchingReleases}
+                  onBindRelease={(releaseId) => setItemPrerequisite(item, releaseId)}
+                  onRemove={() => {
+                    if (readOnly) return
+                    setItems(draft.items.filter((x) => kioskItemKey(x) !== key))
+                    setItemPrerequisite(item, '')
+                  }}
                 />
               )
             })}
@@ -906,6 +1011,39 @@ function AppsEditor({ draft, setItems, readOnly, allowCustomPkg }: {
               </AnimatePresence>
             </div>
           </div>
+
+          {allowCustomPkg && (
+            <div className="border-t border-line pt-3">
+              <MechLabel>{t('kiosk.approvedReleasesTitle')}</MechLabel>
+              <p className="mt-0.5 mb-2 text-[12px] text-ink-3">{t('kiosk.approvedReleasesHint')}</p>
+              {approvedReleases.length === 0 ? (
+                <p className="text-[12px] text-ink-3">{t('kiosk.approvedReleasesEmpty')}</p>
+              ) : (
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {approvedReleases.map((rel) => {
+                    const bound = draft.prerequisites.some((pr) => pr.release_id === rel.id)
+                    return (
+                      <button
+                        key={rel.id}
+                        type="button"
+                        disabled={readOnly || (!activePkgs.has(rel.package) && singleAtLimit)}
+                        onClick={() => addFromRelease(rel)}
+                        className="group flex items-center gap-2 rounded-ctl border border-line bg-surface px-2.5 py-2 text-left hover:border-line-strong disabled:opacity-50"
+                      >
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate font-mono text-[12px] font-medium text-ink">{rel.package}</span>
+                          <span className="block truncate font-mono text-[11px] text-ink-3">
+                            {rel.version_name || '—'} ({rel.version_code}){rel.min_sdk != null ? ` · SDK ${rel.min_sdk}+` : ''}
+                          </span>
+                        </span>
+                        {bound ? <Badge tone="ok">{t('kiosk.prereqBoundBadge')}</Badge> : <Plus className="size-4 text-ink-3 group-hover:text-ink" />}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className="border-t border-line pt-3">
             <MechLabel>{t('kiosk.catalogTitle')}</MechLabel>
@@ -1103,8 +1241,18 @@ function ModelOverridesSection({
   )
 }
 
-function AppRow({ item, index, single, readOnly, overrideCount, onRemove }: {
-  item: KioskItem; index: number; single: boolean; readOnly: boolean; overrideCount: number; onRemove: () => void
+function AppRow({
+  item, index, single, readOnly, overrideCount, boundReleaseId, matchingReleases, onBindRelease, onRemove,
+}: {
+  item: KioskItem
+  index: number
+  single: boolean
+  readOnly: boolean
+  overrideCount: number
+  boundReleaseId: string
+  matchingReleases: ApiAppRelease[]
+  onBindRelease: (releaseId: string) => void
+  onRemove: () => void
 }) {
   const { t, i18n } = useTranslation()
   const controls = useDragControls()
@@ -1114,7 +1262,7 @@ function AppRow({ item, index, single, readOnly, overrideCount, onRemove }: {
   return (
     <Reorder.Item value={item} dragListener={false} dragControls={controls} transition={{ duration: dur.base, ease: snap }}
       whileDrag={{ scale: 1.015, boxShadow: '0 10px 24px rgba(0,0,0,.14)' }}
-      className={cx('relative flex items-center gap-2.5 rounded-ctl border border-line bg-surface py-1.5 pr-2 pl-1 select-none', dim && 'opacity-45')}>
+      className={cx('relative flex flex-wrap items-center gap-2.5 rounded-ctl border border-line bg-surface py-1.5 pr-2 pl-1 select-none', dim && 'opacity-45')}>
       <button aria-label="Drag to reorder" disabled={readOnly} onPointerDown={(e) => { if (!readOnly) controls.start(e) }}
         className="flex h-8 w-6 cursor-grab touch-none items-center justify-center text-ink-3 hover:text-ink active:cursor-grabbing disabled:opacity-40"><GripVertical className="size-4" /></button>
       <span className="w-4 text-right font-mono text-[11px] text-ink-3">{index + 1}</span>
@@ -1124,11 +1272,30 @@ function AppRow({ item, index, single, readOnly, overrideCount, onRemove }: {
           <span className="truncate text-[14px] font-medium">{name}</span>
           {tile.isCategory && <Badge tone="info">{t('kiosk.categoryBadge')}</Badge>}
           {overrideCount > 0 && <Badge tone="warn">{t('kiosk.overrideCount', { n: overrideCount })}</Badge>}
+          {boundReleaseId && <Badge tone="ok">{t('kiosk.prereqBoundBadge')}</Badge>}
         </span>
         <span className="block truncate font-mono text-[11px] text-ink-3">{tile.subtitle}</span>
       </span>
       {single && index === 0 && <Badge tone="info"><Lock className="size-3" />{t('kiosk.single')}</Badge>}
       {!readOnly && <button aria-label={t('kiosk.remove')} onClick={onRemove} className="flex size-8 items-center justify-center rounded-ctl text-ink-3 hover:bg-sunken hover:text-danger"><X className="size-4" /></button>}
+      {!readOnly && (matchingReleases.length > 0 || boundReleaseId !== '') && (
+        <div className="flex w-full items-center gap-2 pl-9 pr-2 pb-1">
+          <span className="text-[11px] text-ink-3">{t('kiosk.prereqLabel')}:</span>
+          <select
+            aria-label={t('kiosk.prereqSelectFor', { target: tile.subtitle })}
+            value={boundReleaseId}
+            onChange={(e) => onBindRelease(e.target.value)}
+            className="h-7 flex-1 rounded-ctl border border-line-strong bg-sunken px-2 font-mono text-[11px] text-ink outline-none focus:border-ink"
+          >
+            <option value="">{t('kiosk.prereqNone')}</option>
+            {matchingReleases.map((r) => (
+              <option key={r.id} value={r.id}>
+                {r.package} · {r.version_name || '—'} ({r.version_code})
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
     </Reorder.Item>
   )
 }

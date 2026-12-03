@@ -15,9 +15,13 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"sort"
+	"strconv"
+	"strings"
 	"unicode/utf16"
 )
 
@@ -37,17 +41,26 @@ var (
 
 // Info is what the server records about one APK.
 type Info struct {
-	Package           string
-	VersionCode       int64
-	VersionName       string
-	SigningCertSHA256 [32]byte
+	Package             string
+	VersionCode         int64
+	VersionName         string
+	MinSDK              *int
+	TargetSDK           *int
+	SupportedABIs       []string
+	HasLauncherActivity bool
+	SigningCertSHA256   [32]byte
 	// Scheme is 3 or 2: the signature scheme the certificate came from.
 	Scheme int
 }
 
-// SignatureChecksum is the value for PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM.
+// SigningChecksum is the value for PROVISIONING_DEVICE_ADMIN_SIGNATURE_CHECKSUM.
 func (i Info) SignatureChecksum() string {
 	return base64.RawURLEncoding.EncodeToString(i.SigningCertSHA256[:])
+}
+
+// SigningCertSHA256Hex returns the lowercase hex digest of the primary signing certificate.
+func (i Info) SigningCertSHA256Hex() string {
+	return hex.EncodeToString(i.SigningCertSHA256[:])
 }
 
 // Parse reads an APK of size bytes from r.
@@ -57,18 +70,22 @@ func Parse(r io.ReaderAt, size int64) (Info, error) {
 		return Info{}, fmt.Errorf("%w: %v", ErrNotAPK, err)
 	}
 	var manifest []byte
+	abiSet := make(map[string]struct{})
 	for _, f := range zr.File {
-		if f.Name != "AndroidManifest.xml" {
+		if f.Name == "AndroidManifest.xml" {
+			rc, err := f.Open()
+			if err != nil {
+				return Info{}, fmt.Errorf("%w: %v", ErrNotAPK, err)
+			}
+			manifest, err = io.ReadAll(io.LimitReader(rc, 8<<20))
+			_ = rc.Close()
+			if err != nil {
+				return Info{}, fmt.Errorf("%w: %v", ErrNotAPK, err)
+			}
 			continue
 		}
-		rc, err := f.Open()
-		if err != nil {
-			return Info{}, fmt.Errorf("%w: %v", ErrNotAPK, err)
-		}
-		manifest, err = io.ReadAll(io.LimitReader(rc, 8<<20))
-		_ = rc.Close()
-		if err != nil {
-			return Info{}, fmt.Errorf("%w: %v", ErrNotAPK, err)
+		if abi, ok := parseZipABI(f.Name); ok {
+			abiSet[abi] = struct{}{}
 		}
 	}
 	if manifest == nil {
@@ -78,6 +95,17 @@ func Parse(r io.ReaderAt, size int64) (Info, error) {
 	if err != nil {
 		return Info{}, err
 	}
+	if len(abiSet) > 0 {
+		abis := make([]string, 0, len(abiSet))
+		for abi := range abiSet {
+			abis = append(abis, abi)
+		}
+		sort.Strings(abis)
+		if len(abis) > 16 {
+			abis = abis[:16]
+		}
+		info.SupportedABIs = abis
+	}
 	cert, scheme, err := signingCertificate(r, size)
 	if err != nil {
 		return Info{}, err
@@ -85,6 +113,26 @@ func Parse(r io.ReaderAt, size int64) (Info, error) {
 	info.SigningCertSHA256 = sha256.Sum256(cert)
 	info.Scheme = scheme
 	return info, nil
+}
+
+func parseZipABI(entryName string) (string, bool) {
+	if !strings.HasPrefix(entryName, "lib/") {
+		return "", false
+	}
+	rest := strings.TrimPrefix(entryName, "lib/")
+	abi, file, ok := strings.Cut(rest, "/")
+	if !ok || abi == "" || file == "" || strings.Contains(file, "/") {
+		return "", false
+	}
+	if len(abi) > 32 {
+		return "", false
+	}
+	for _, ch := range abi {
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') {
+			return "", false
+		}
+	}
+	return abi, true
 }
 
 // --- APK Signing Block --------------------------------------------------------------------
@@ -208,14 +256,118 @@ const (
 	resStringPool   = 0x0001
 	resXMLResMap    = 0x0180
 	resXMLStartElem = 0x0102
+	resXMLEndElem   = 0x0103
 
-	attrVersionCode = 0x0101021b
-	attrVersionName = 0x0101021c
+	attrName             = 0x01010003
+	attrEnabled          = 0x0101000e
+	attrExported         = 0x01010010
+	attrMinSdkVersion    = 0x0101020c
+	attrVersionCode      = 0x0101021b
+	attrVersionName      = 0x0101021c
+	attrTargetSdkVersion = 0x01010270
 
-	typeString = 0x03
-	typeIntDec = 0x10
-	typeIntHex = 0x11
+	typeString  = 0x03
+	typeIntDec  = 0x10
+	typeIntHex  = 0x11
+	typeIntBool = 0x12
 )
+
+type manifestAttr struct {
+	name     string
+	resID    uint32
+	dataType uint8
+	data     uint32
+	strVal   string
+}
+
+func parseStartElem(chunk []byte, hdr int, strs []string, resMap []uint32) (elemName string, attrs []manifestAttr, err error) {
+	ext := chunk[hdr:]
+	if len(ext) < 20 {
+		return "", nil, fmt.Errorf("element is damaged")
+	}
+	str := func(i uint32) string {
+		if int(i) < len(strs) {
+			return strs[i]
+		}
+		return ""
+	}
+	elemName = str(binary.LittleEndian.Uint32(ext[4:]))
+	attrStart := int(binary.LittleEndian.Uint16(ext[8:]))
+	attrSize := int(binary.LittleEndian.Uint16(ext[10:]))
+	count := int(binary.LittleEndian.Uint16(ext[12:]))
+	if attrSize < 20 {
+		return "", nil, fmt.Errorf("attributes are damaged")
+	}
+	attrs = make([]manifestAttr, 0, count)
+	for i := 0; i < count; i++ {
+		a := attrStart + i*attrSize
+		if a+20 > len(ext) {
+			return "", nil, fmt.Errorf("attributes are damaged")
+		}
+		nameIdx := binary.LittleEndian.Uint32(ext[a+4:])
+		raw := binary.LittleEndian.Uint32(ext[a+8:])
+		dataType := ext[a+15]
+		data := binary.LittleEndian.Uint32(ext[a+16:])
+		var resID uint32
+		if int(nameIdx) < len(resMap) {
+			resID = resMap[nameIdx]
+		}
+		var strVal string
+		if raw != 0xffffffff {
+			strVal = str(raw)
+		} else if dataType == typeString {
+			strVal = str(data)
+		}
+		attrs = append(attrs, manifestAttr{
+			name:     str(nameIdx),
+			resID:    resID,
+			dataType: dataType,
+			data:     data,
+			strVal:   strVal,
+		})
+	}
+	return elemName, attrs, nil
+}
+
+func parseEndElemName(chunk []byte, hdr int, strs []string) (string, error) {
+	ext := chunk[hdr:]
+	if len(ext) < 8 {
+		return "", fmt.Errorf("end element is damaged")
+	}
+	idx := binary.LittleEndian.Uint32(ext[4:])
+	if int(idx) < len(strs) {
+		return strs[idx], nil
+	}
+	return "", nil
+}
+
+func attrInt(a manifestAttr) (int, bool) {
+	switch a.dataType {
+	case typeIntDec, typeIntHex:
+		return int(int32(a.data)), true
+	case typeString:
+		n, err := strconv.Atoi(strings.TrimSpace(a.strVal))
+		if err == nil {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+func attrBool(a manifestAttr) (bool, bool) {
+	if a.dataType == typeIntBool || a.dataType == typeIntDec || a.dataType == typeIntHex {
+		return a.data != 0, true
+	}
+	if a.dataType == typeString {
+		switch strings.ToLower(strings.TrimSpace(a.strVal)) {
+		case "true":
+			return true, true
+		case "false":
+			return false, true
+		}
+	}
+	return false, false
+}
 
 func parseManifest(b []byte) (Info, error) {
 	bad := func(why string) error { return fmt.Errorf("%w: manifest %s", ErrNotAPK, why) }
@@ -224,6 +376,16 @@ func parseManifest(b []byte) (Info, error) {
 	}
 	var strs []string
 	var resMap []uint32
+	var info Info
+	var sawRoot bool
+	var stack []string
+	appEnabled := true
+	actEnabled := true
+	actExported := true
+	inIntentFilter := false
+	filterHasMain := false
+	filterHasLauncher := false
+
 	off := int(binary.LittleEndian.Uint16(b[2:]))
 	for off+8 <= len(b) {
 		typ := binary.LittleEndian.Uint16(b[off:])
@@ -245,77 +407,125 @@ func parseManifest(b []byte) (Info, error) {
 				resMap = append(resMap, binary.LittleEndian.Uint32(chunk[i:]))
 			}
 		case resXMLStartElem:
-			return manifestElement(chunk, hdr, strs, resMap)
+			elemName, attrs, err := parseStartElem(chunk, hdr, strs, resMap)
+			if err != nil {
+				return Info{}, bad(err.Error())
+			}
+			parent := ""
+			if len(stack) > 0 {
+				parent = stack[len(stack)-1]
+			}
+			if !sawRoot {
+				sawRoot = true
+				if elemName != "manifest" {
+					return Info{}, bad("root is not <manifest>")
+				}
+				for _, a := range attrs {
+					switch {
+					case a.name == "package" && a.resID == 0:
+						info.Package = a.strVal
+					case a.resID == attrVersionCode || (a.resID == 0 && a.name == "versionCode"):
+						switch a.dataType {
+						case typeIntDec, typeIntHex:
+							info.VersionCode = int64(a.data)
+						case typeString:
+							var n int64
+							if _, err := fmt.Sscan(a.strVal, &n); err == nil {
+								info.VersionCode = n
+							}
+						}
+					case a.resID == attrVersionName || (a.resID == 0 && a.name == "versionName"):
+						info.VersionName = a.strVal
+					}
+				}
+				if info.Package == "" || info.VersionCode < 1 {
+					return Info{}, bad("has no package or versionCode")
+				}
+			} else {
+				switch {
+				case elemName == "uses-sdk" && parent == "manifest":
+					for _, a := range attrs {
+						switch {
+						case a.resID == attrMinSdkVersion || (a.resID == 0 && a.name == "minSdkVersion"):
+							if v, ok := attrInt(a); ok && v >= 1 && v <= 100 {
+								val := v
+								info.MinSDK = &val
+							}
+						case a.resID == attrTargetSdkVersion || (a.resID == 0 && a.name == "targetSdkVersion"):
+							if v, ok := attrInt(a); ok && v >= 1 && v <= 100 {
+								val := v
+								info.TargetSDK = &val
+							}
+						}
+					}
+				case elemName == "application" && parent == "manifest":
+					appEnabled = true
+					for _, a := range attrs {
+						if a.resID == attrEnabled || (a.resID == 0 && a.name == "enabled") {
+							if v, ok := attrBool(a); ok {
+								appEnabled = v
+							}
+						}
+					}
+				case (elemName == "activity" || elemName == "activity-alias") && parent == "application":
+					actEnabled = true
+					actExported = true
+					for _, a := range attrs {
+						switch {
+						case a.resID == attrEnabled || (a.resID == 0 && a.name == "enabled"):
+							if v, ok := attrBool(a); ok {
+								actEnabled = v
+							}
+						case a.resID == attrExported || (a.resID == 0 && a.name == "exported"):
+							if v, ok := attrBool(a); ok {
+								actExported = v
+							}
+						}
+					}
+				case elemName == "intent-filter" && (parent == "activity" || parent == "activity-alias"):
+					if appEnabled && actEnabled && actExported {
+						inIntentFilter = true
+						filterHasMain = false
+						filterHasLauncher = false
+					}
+				case elemName == "action" && parent == "intent-filter" && inIntentFilter:
+					for _, a := range attrs {
+						if a.resID == attrName || (a.resID == 0 && a.name == "name") {
+							if a.strVal == "android.intent.action.MAIN" {
+								filterHasMain = true
+							}
+						}
+					}
+				case elemName == "category" && parent == "intent-filter" && inIntentFilter:
+					for _, a := range attrs {
+						if a.resID == attrName || (a.resID == 0 && a.name == "name") {
+							if a.strVal == "android.intent.category.LAUNCHER" {
+								filterHasLauncher = true
+							}
+						}
+					}
+				}
+			}
+			stack = append(stack, elemName)
+		case resXMLEndElem:
+			elemName, err := parseEndElemName(chunk, hdr, strs)
+			if err != nil {
+				return Info{}, bad(err.Error())
+			}
+			if elemName == "intent-filter" && inIntentFilter {
+				if filterHasMain && filterHasLauncher {
+					info.HasLauncherActivity = true
+				}
+				inIntentFilter = false
+			}
+			if len(stack) > 0 {
+				stack = stack[:len(stack)-1]
+			}
 		}
 		off += size
 	}
-	return Info{}, bad("has no root element")
-}
-
-func manifestElement(chunk []byte, hdr int, strs []string, resMap []uint32) (Info, error) {
-	bad := func(why string) error { return fmt.Errorf("%w: manifest %s", ErrNotAPK, why) }
-	ext := chunk[hdr:]
-	if len(ext) < 20 {
-		return Info{}, bad("root element is damaged")
-	}
-	str := func(i uint32) string {
-		if int(i) < len(strs) {
-			return strs[i]
-		}
-		return ""
-	}
-	if str(binary.LittleEndian.Uint32(ext[4:])) != "manifest" {
-		return Info{}, bad("root is not <manifest>")
-	}
-	attrStart := int(binary.LittleEndian.Uint16(ext[8:]))
-	attrSize := int(binary.LittleEndian.Uint16(ext[10:]))
-	count := int(binary.LittleEndian.Uint16(ext[12:]))
-	if attrSize < 20 {
-		return Info{}, bad("attributes are damaged")
-	}
-	var info Info
-	for i := 0; i < count; i++ {
-		a := attrStart + i*attrSize
-		if a+20 > len(ext) {
-			return Info{}, bad("attributes are damaged")
-		}
-		nameIdx := binary.LittleEndian.Uint32(ext[a+4:])
-		raw := binary.LittleEndian.Uint32(ext[a+8:])
-		dataType := ext[a+15]
-		data := binary.LittleEndian.Uint32(ext[a+16:])
-		name := str(nameIdx)
-		var resID uint32
-		if int(nameIdx) < len(resMap) {
-			resID = resMap[nameIdx]
-		}
-		value := func() string {
-			if raw != 0xffffffff {
-				return str(raw)
-			}
-			if dataType == typeString {
-				return str(data)
-			}
-			return ""
-		}
-		switch {
-		case name == "package" && resID == 0:
-			info.Package = value()
-		case resID == attrVersionCode || (resID == 0 && name == "versionCode"):
-			switch dataType {
-			case typeIntDec, typeIntHex:
-				info.VersionCode = int64(data)
-			case typeString:
-				var n int64
-				if _, err := fmt.Sscan(value(), &n); err == nil {
-					info.VersionCode = n
-				}
-			}
-		case resID == attrVersionName || (resID == 0 && name == "versionName"):
-			info.VersionName = value()
-		}
-	}
-	if info.Package == "" || info.VersionCode < 1 {
-		return Info{}, bad("has no package or versionCode")
+	if !sawRoot {
+		return Info{}, bad("has no root element")
 	}
 	return info, nil
 }

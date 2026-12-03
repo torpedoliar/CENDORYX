@@ -518,6 +518,42 @@ class SyncEngineTest {
         assertEquals("applied", api.lastHeartbeatFacts?.policyApplyState)
     }
 
+    @Test fun waitingKioskPrerequisiteKeepsAppliedVersionNullAndReportsPending() {
+        val api = FakeApi()
+        api.policyResponses.add(
+            AgentResponse.Success(
+                PublishedAgentPolicy(
+                    policyId = "p-1",
+                    version = 12L,
+                    publishedAt = "2026-12-03T00:00:00Z",
+                    rules = mapOf("kiosk" to mapOf("items" to listOf(mapOf("type" to "package", "package" to "com.sli.qc")))),
+                ),
+            ),
+        )
+        val applier = object : PolicyApplier {
+            override fun applyAll(rules: List<PolicyRule>): List<RuleOutcome> =
+                listOf(RuleOutcome("kiosk", RuleApplyState.WAITING, "waiting_prereq: com.sli.qc (attempt 1/3)"))
+        }
+        val engine = SyncEngine(
+            api = api,
+            executor = FakeExecutor(),
+            ledger = AckLedger(),
+            session = session(),
+            retrier = retrier(),
+            retainPolicy = { true },
+            policyApplier = applier,
+            persistApplyState = { true },
+        )
+        val report = engine.sync(heartbeatFacts)
+        assertEquals(SyncOutcome.SYNCED, report.outcome)
+        assertEquals(12L, api.lastHeartbeatFacts?.policyVersionSeen)
+        assertNull(api.lastHeartbeatFacts?.appliedPolicyVersion)
+        assertEquals("pending", api.lastHeartbeatFacts?.policyApplyState)
+        val kioskStatus = api.lastHeartbeatFacts?.policyRuleStatus?.singleOrNull { it["rule"] == "kiosk" }
+        assertEquals("waiting", kioskStatus?.get("state"))
+        assertEquals("waiting_prereq: com.sli.qc (attempt 1/3)", kioskStatus?.get("reason"))
+    }
+
     // ---- reboot idempotency (agent-v1 §6) ----------------------------------------------
 
     @Test fun rebootIsRecordedBeforeThePlatformCallSoRedeliveryCannotLoop() {

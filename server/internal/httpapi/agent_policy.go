@@ -32,10 +32,11 @@ func registerPolicyExpiryRoutes(mux *http.ServeMux, opts Options) {
 // agentPolicyDTO is the whole published policy, verbatim. Rules stay a JSON object rather
 // than a string: the agent should not have to double-decode its own configuration.
 type agentPolicyDTO struct {
-	PolicyID    string          `json:"policy_id"`
-	Version     int             `json:"version"`
-	PublishedAt string          `json:"published_at"`
-	Rules       json.RawMessage `json:"rules"`
+	PolicyID           string                            `json:"policy_id"`
+	Version            int                               `json:"version"`
+	PublishedAt        string                            `json:"published_at"`
+	Rules              json.RawMessage                   `json:"rules"`
+	KioskPrerequisites []store.KioskPrerequisiteHydrated `json:"kiosk_prerequisites,omitempty"`
 }
 
 // handleAgentPolicy answers the agent with the policy that applies to its own group. The
@@ -60,9 +61,10 @@ func handleAgentPolicy(w http.ResponseWriter, r *http.Request, opts Options, dev
 		rules = json.RawMessage("{}")
 	}
 	writeJSON(w, http.StatusOK, agentPolicyDTO{
-		PolicyID:    pol.PolicyID,
-		Version:     pol.Version,
-		PublishedAt: pol.PublishedAt.UTC().Format(time.RFC3339),
-		Rules:       rules,
+		PolicyID:           pol.PolicyID,
+		Version:            pol.Version,
+		PublishedAt:        pol.PublishedAt.UTC().Format(time.RFC3339),
+		Rules:              rules,
+		KioskPrerequisites: pol.KioskPrerequisites,
 	})
 }

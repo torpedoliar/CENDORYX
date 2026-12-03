@@ -98,3 +98,55 @@ func TestAgentPolicyReportsStorageFailure(t *testing.T) {
 		t.Fatalf("the storage error leaked to the agent: %s", rr.Body.String())
 	}
 }
+
+func TestAgentPolicyIncludesHydratedAndRevokedKioskPrerequisites(t *testing.T) {
+	published := time.Date(2026, 12, 3, 2, 0, 0, 0, time.UTC)
+	minSDK := 26
+	p := &fakeAgentPolicy{policy: store.PublishedPolicy{
+		PolicyID:    "00000000-0000-0000-0000-000000000401",
+		Version:     5,
+		PublishedAt: published,
+		Rules:       []byte(`{"kiosk":{"items":[{"type":"package","package":"com.sli.qc"}],"prerequisites":[{"for_type":"package","package":"com.sli.qc","release_id":"00000000-0000-0000-0000-0000000000b1"}]}}`),
+		KioskPrerequisites: []store.KioskPrerequisiteHydrated{
+			{
+				ReleaseID:         "00000000-0000-0000-0000-0000000000b1",
+				ForType:           "package",
+				Package:           "com.sli.qc",
+				VersionCode:       42,
+				SHA256:            strings.Repeat("a", 64),
+				SizeBytes:         1024,
+				SigningCertSHA256: strings.Repeat("b", 64),
+				MinSDK:            &minSDK,
+				URL:               "/v1/agent/apps/00000000-0000-0000-0000-0000000000b1/apk",
+				Approved:          true,
+			},
+			{
+				ReleaseID: "00000000-0000-0000-0000-0000000000b2",
+				ForType:   "category",
+				Category:  "notes",
+				Package:   "com.sli.notes",
+				Approved:  false,
+			},
+		},
+	}}
+	h := New(Options{Enrollment: &fakeDevice{}, AgentPolicy: p, Now: time.Now})
+	rr := agentDo(h, http.MethodGet, "/v1/agent/policy", "", "cred")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status = %d body=%s", rr.Code, rr.Body.String())
+	}
+	var body struct {
+		KioskPrerequisites []store.KioskPrerequisiteHydrated `json:"kiosk_prerequisites"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(body.KioskPrerequisites) != 2 {
+		t.Fatalf("kiosk_prerequisites len = %d, want 2", len(body.KioskPrerequisites))
+	}
+	if !body.KioskPrerequisites[0].Approved || body.KioskPrerequisites[0].URL != "/v1/agent/apps/00000000-0000-0000-0000-0000000000b1/apk" {
+		t.Fatalf("prereq[0] = %+v", body.KioskPrerequisites[0])
+	}
+	if body.KioskPrerequisites[1].Approved || body.KioskPrerequisites[1].URL != "" {
+		t.Fatalf("revoked prereq[1] must have approved=false and empty url: %+v", body.KioskPrerequisites[1])
+	}
+}

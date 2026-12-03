@@ -88,6 +88,13 @@ data class KioskModelOverride(
     val packageName: String,
 )
 
+data class KioskPrerequisite(
+    val forType: String,
+    val packageName: String = "",
+    val category: String = "",
+    val releaseId: String,
+)
+
 data class KioskRule(
     val allowlist: List<String>,
     val exitPin: KioskExitPin? = null,
@@ -95,6 +102,7 @@ data class KioskRule(
     val items: List<KioskItem> = emptyList(),
     val modelOverrides: List<KioskModelOverride> = emptyList(),
     val hasItems: Boolean = false,
+    val prerequisites: List<KioskPrerequisite> = emptyList(),
 ) : PolicyRule() {
     override val name: String get() = PolicyRuleNames.KIOSK
 }
@@ -173,10 +181,12 @@ object PolicyRules {
     private const val MAX_RULES = 32
     private const val MAX_ALLOWLIST = 50
     private const val MAX_MODEL_OVERRIDES = 100
+    private const val MAX_PREREQUISITES = 20
     private const val MAX_MFR_MODEL_LEN = 64
     private const val MAX_BLOCKED_APPS = 100
     private const val MAX_MIN_LENGTH = 64
     private val PACKAGE_REGEX = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
+    private val UUID_REGEX = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
     private val PROTECTED_OVERRIDE_PACKAGES = setOf("id.cendoryx.agent", "android", "com.android.systemui")
 
     /**
@@ -375,7 +385,7 @@ object PolicyRules {
             unsupported.add(UnsupportedRule(key, "not an object"))
             return null
         }
-        val allowedKioskKeys = setOf("allowlist", "items", "model_overrides", "exit_pin", "layout")
+        val allowedKioskKeys = setOf("allowlist", "items", "model_overrides", "prerequisites", "exit_pin", "layout")
         for (k in obj.keys) {
             if (k !is String || k !in allowedKioskKeys) {
                 unsupported.add(UnsupportedRule(key, "unknown field $k"))
@@ -417,6 +427,11 @@ object PolicyRules {
         } else {
             emptyList()
         }
+        val prerequisites = if (obj.containsKey("prerequisites")) {
+            parseKioskPrerequisites(obj["prerequisites"], key, unsupported) ?: return null
+        } else {
+            emptyList()
+        }
         var exitPin: KioskExitPin? = null
         if (obj.containsKey("exit_pin")) {
             exitPin = KioskExitPin.parse(obj["exit_pin"]) ?: run {
@@ -429,7 +444,7 @@ object PolicyRules {
             unsupported.add(UnsupportedRule(key, "single mode allows at most 1 item"))
             return null
         }
-        return KioskRule(packages, exitPin, layout, items, modelOverrides, hasItems)
+        return KioskRule(packages, exitPin, layout, items, modelOverrides, hasItems, prerequisites)
     }
 
     private fun parseKioskItems(
@@ -539,6 +554,71 @@ object PolicyRules {
                 return null
             }
             out.add(KioskModelOverride(mfr, model, cat, pkg))
+        }
+        return out
+    }
+
+    private fun parseKioskPrerequisites(
+        value: Any?,
+        key: String,
+        unsupported: MutableList<UnsupportedRule>,
+    ): List<KioskPrerequisite>? {
+        val raw = value as? List<*> ?: run {
+            unsupported.add(UnsupportedRule(key, "prerequisites must be an array"))
+            return null
+        }
+        if (raw.size > MAX_PREREQUISITES) {
+            unsupported.add(UnsupportedRule(key, "prerequisites holds more than $MAX_PREREQUISITES entries"))
+            return null
+        }
+        val allowedEntryKeys = setOf("for_type", "package", "category", "release_id")
+        val seen = HashSet<String>(raw.size)
+        val out = ArrayList<KioskPrerequisite>(raw.size)
+        for (entry in raw) {
+            val pr = entry as? Map<*, *> ?: run {
+                unsupported.add(UnsupportedRule(key, "prerequisites entry is not an object"))
+                return null
+            }
+            if (pr.keys.any { it !is String || it !in allowedEntryKeys }) {
+                unsupported.add(UnsupportedRule(key, "prerequisites entry has unknown field"))
+                return null
+            }
+            val forType = (pr["for_type"] as? String)?.trim().orEmpty()
+            val pkg = (pr["package"] as? String)?.trim().orEmpty()
+            val cat = (pr["category"] as? String)?.trim().orEmpty()
+            val releaseId = (pr["release_id"] as? String)?.trim()?.lowercase().orEmpty()
+            if (!UUID_REGEX.matches(releaseId)) {
+                unsupported.add(UnsupportedRule(key, "prerequisites release_id must be a UUID"))
+                return null
+            }
+            when (forType) {
+                "package" -> {
+                    if (cat.isNotEmpty() || pkg.isEmpty() || pkg.length > 200 || !PACKAGE_REGEX.matches(pkg) || pkg in PROTECTED_OVERRIDE_PACKAGES) {
+                        unsupported.add(UnsupportedRule(key, "prerequisites package entry is invalid"))
+                        return null
+                    }
+                    if (!seen.add("pkg:$pkg")) {
+                        unsupported.add(UnsupportedRule(key, "prerequisites repeats package $pkg"))
+                        return null
+                    }
+                    out.add(KioskPrerequisite(forType = "package", packageName = pkg, releaseId = releaseId))
+                }
+                "category" -> {
+                    if (pkg.isNotEmpty() || cat !in KioskCategory.ALL) {
+                        unsupported.add(UnsupportedRule(key, "prerequisites category entry is invalid"))
+                        return null
+                    }
+                    if (!seen.add("cat:$cat")) {
+                        unsupported.add(UnsupportedRule(key, "prerequisites repeats category $cat"))
+                        return null
+                    }
+                    out.add(KioskPrerequisite(forType = "category", category = cat, releaseId = releaseId))
+                }
+                else -> {
+                    unsupported.add(UnsupportedRule(key, "prerequisites for_type must be package or category"))
+                    return null
+                }
+            }
         }
         return out
     }

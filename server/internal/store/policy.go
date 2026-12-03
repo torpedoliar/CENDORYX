@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -232,6 +233,9 @@ func (p *PG) SaveDraft(ctx context.Context, tenantID, policyID string, revision 
 		if err := validateManagedConfigPolicy(ctx, tx, pid, rules); err != nil {
 			return err
 		}
+		if _, err := validateKioskPrerequisitesTx(ctx, tx, rules, true); err != nil {
+			return err
+		}
 		var versionNumber int
 		err = tx.QueryRow(ctx, "UPDATE policy_version SET rules = $2::jsonb WHERE policy_id = $1 AND state = 'draft' RETURNING version_number",
 			pid, string(rules)).Scan(&versionNumber)
@@ -288,6 +292,10 @@ func (p *PG) PublishPolicy(ctx context.Context, tenantID, policyID string, revis
 		if err := validateManagedConfigPolicy(ctx, tx, pid, rules); err != nil {
 			return err
 		}
+		prereqReleases, err := validateKioskPrerequisitesTx(ctx, tx, rules, false)
+		if err != nil {
+			return err
+		}
 		report, err := checkKioskReadinessTx(ctx, tx, pid, rules, now)
 		if err != nil {
 			return err
@@ -306,6 +314,38 @@ func (p *PG) PublishPolicy(ctx context.Context, tenantID, policyID string, revis
 			return fmt.Errorf("publish: %w", err)
 		}
 		details := map[string]string{"policy_id": pid, "version_id": versionID, "version_number": fmt.Sprint(versionNumber), "revision": fmt.Sprint(next)}
+		if len(prereqReleases) > 0 {
+			var root struct {
+				Kiosk policyrules.KioskConfig `json:"kiosk"`
+			}
+			_ = json.Unmarshal(rules, &root)
+			type auditPrereq struct {
+				ReleaseID   string `json:"release_id"`
+				Package     string `json:"package"`
+				VersionCode int64  `json:"version_code"`
+				SHA256      string `json:"sha256"`
+			}
+			summary := make([]auditPrereq, 0, len(root.Kiosk.Prerequisites))
+			for _, pr := range root.Kiosk.Prerequisites {
+				if rel, ok := prereqReleases[ids.Normalize(pr.ReleaseID)]; ok {
+					summary = append(summary, auditPrereq{
+						ReleaseID:   rel.ID,
+						Package:     rel.Package,
+						VersionCode: rel.VersionCode,
+						SHA256:      rel.SHA256,
+					})
+				}
+			}
+			if raw, merr := json.Marshal(summary); merr == nil {
+				details["prerequisites"] = string(raw)
+			}
+			if len(summary) == 1 {
+				details["release_id"] = summary[0].ReleaseID
+				details["package"] = summary[0].Package
+				details["version_code"] = fmt.Sprint(summary[0].VersionCode)
+				details["sha256"] = summary[0].SHA256
+			}
+		}
 		if err := recordAudit(ctx, tx, tn, nil, actor, "policy.publish", details); err != nil {
 			return fmt.Errorf("record audit: %w", err)
 		}

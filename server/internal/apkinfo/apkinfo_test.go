@@ -34,6 +34,55 @@ func TestParseReadsManifestAndSigningCertificate(t *testing.T) {
 		if info.SignatureChecksum() != base64.RawURLEncoding.EncodeToString(sum[:]) {
 			t.Fatalf("checksum = %s", info.SignatureChecksum())
 		}
+		if info.SigningCertSHA256Hex() != hex.EncodeToString(sum[:]) {
+			t.Fatalf("hex = %s", info.SigningCertSHA256Hex())
+		}
+	}
+}
+
+func TestParseExtractsSDKABIsAndLauncherActivity(t *testing.T) {
+	apk, cert := apkinfotest.SignedLaunchable("com.sli.qc", 12, "2.0.0", 26, 34, "x86_64", "arm64-v8a")
+	info, err := parseBytes(apk)
+	if err != nil {
+		t.Fatalf("parse launchable: %v", err)
+	}
+	if info.MinSDK == nil || *info.MinSDK != 26 || info.TargetSDK == nil || *info.TargetSDK != 34 {
+		t.Fatalf("sdk = (%v, %v), want (26, 34)", info.MinSDK, info.TargetSDK)
+	}
+	if !info.HasLauncherActivity {
+		t.Fatalf("expected HasLauncherActivity = true")
+	}
+	if len(info.SupportedABIs) != 2 || info.SupportedABIs[0] != "arm64-v8a" || info.SupportedABIs[1] != "x86_64" {
+		t.Fatalf("abis = %v, want [arm64-v8a x86_64]", info.SupportedABIs)
+	}
+	if info.Scheme != 3 {
+		t.Fatalf("scheme = %d, want 3", info.Scheme)
+	}
+	sum := sha256.Sum256(cert)
+	if info.SigningCertSHA256Hex() != hex.EncodeToString(sum[:]) {
+		t.Fatalf("cert hex mismatch")
+	}
+
+	disabledManifest := apkinfotest.ManifestWithOptions("com.sli.disabled", 1, "1.0", apkinfotest.ManifestOptions{
+		MinSDK: 26, HasLauncherActivity: true, ActivityDisabled: true,
+	})
+	disabledInfo, err := parseBytes(apkinfotest.APK(disabledManifest, apkinfotest.SigningBlock(cert, apkinfotest.SchemeV2)))
+	if err != nil {
+		t.Fatalf("parse disabled: %v", err)
+	}
+	if disabledInfo.HasLauncherActivity {
+		t.Fatalf("disabled launcher activity must not be marked launchable")
+	}
+
+	unexportedManifest := apkinfotest.ManifestWithOptions("com.sli.private", 1, "1.0", apkinfotest.ManifestOptions{
+		MinSDK: 26, HasLauncherActivity: true, ActivityUnexported: true,
+	})
+	unexportedInfo, err := parseBytes(apkinfotest.APK(unexportedManifest, apkinfotest.SigningBlock(cert, apkinfotest.SchemeV2)))
+	if err != nil {
+		t.Fatalf("parse unexported: %v", err)
+	}
+	if unexportedInfo.HasLauncherActivity {
+		t.Fatalf("unexported launcher activity must not be marked launchable")
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/apkinfo"
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/store"
@@ -57,6 +58,9 @@ func registerAppRoutes(mux *http.ServeMux, opts Options) {
 		mux.Handle("POST /v1/apps", requireWriteOrigin(requireCap(opts, auth.CapDevicesManage, "role cannot upload app releases", func(w http.ResponseWriter, r *http.Request, s store.Session) {
 			handleUploadApp(w, r, opts, s)
 		}), opts))
+		mux.Handle("POST /v1/apps/{id}/kiosk-approval", requireWriteOrigin(requireCap(opts, auth.CapPoliciesPublish, "role cannot approve app releases for kiosk", func(w http.ResponseWriter, r *http.Request, s store.Session) {
+			handleKioskApproval(w, r, opts, s)
+		}), opts))
 	}
 	if opts.Enrollment != nil {
 		mux.Handle("GET /v1/agent/apps/{id}/apk", requireDevice(opts, func(w http.ResponseWriter, r *http.Request, dev store.EnrolledDevice) {
@@ -66,14 +70,22 @@ func registerAppRoutes(mux *http.ServeMux, opts Options) {
 }
 
 type appReleaseDTO struct {
-	ID          string `json:"id"`
-	Package     string `json:"package"`
-	VersionName string `json:"version_name"`
-	VersionCode int64  `json:"version_code"`
-	Channel     string `json:"channel"`
-	SHA256      string `json:"sha256"`
-	SizeBytes   int64  `json:"size_bytes"`
-	CreatedAt   string `json:"created_at"`
+	ID                  string   `json:"id"`
+	Package             string   `json:"package"`
+	VersionName         string   `json:"version_name"`
+	VersionCode         int64    `json:"version_code"`
+	Channel             string   `json:"channel"`
+	SHA256              string   `json:"sha256"`
+	SizeBytes           int64    `json:"size_bytes"`
+	MinSDK              *int     `json:"min_sdk,omitempty"`
+	TargetSDK           *int     `json:"target_sdk,omitempty"`
+	SupportedABIs       []string `json:"supported_abis"`
+	SigningCertSHA256   *string  `json:"signing_cert_sha256,omitempty"`
+	SignatureScheme     *int     `json:"signature_scheme,omitempty"`
+	HasLauncherActivity *bool    `json:"has_launcher_activity,omitempty"`
+	ApprovedForKiosk    bool     `json:"approved_for_kiosk"`
+	ApprovedAt          *string  `json:"approved_at,omitempty"`
+	CreatedAt           string   `json:"created_at"`
 }
 
 func toAppReleaseDTO(r store.APKRelease) appReleaseDTO {
@@ -81,8 +93,33 @@ func toAppReleaseDTO(r store.APKRelease) appReleaseDTO {
 	if ch == "" {
 		ch = "stable"
 	}
-	return appReleaseDTO{ID: r.ID, Package: r.Package, VersionName: r.VersionName, VersionCode: r.VersionCode,
-		Channel: ch, SHA256: r.SHA256, SizeBytes: r.SizeBytes, CreatedAt: r.CreatedAt.UTC().Format(time.RFC3339)}
+	abis := r.SupportedABIs
+	if abis == nil {
+		abis = []string{}
+	}
+	var approvedAt *string
+	if r.ApprovedAt != nil {
+		s := r.ApprovedAt.UTC().Format(time.RFC3339)
+		approvedAt = &s
+	}
+	return appReleaseDTO{
+		ID:                  r.ID,
+		Package:             r.Package,
+		VersionName:         r.VersionName,
+		VersionCode:         r.VersionCode,
+		Channel:             ch,
+		SHA256:              r.SHA256,
+		SizeBytes:           r.SizeBytes,
+		MinSDK:              r.MinSDK,
+		TargetSDK:           r.TargetSDK,
+		SupportedABIs:       abis,
+		SigningCertSHA256:   r.SigningCertSHA256,
+		SignatureScheme:     r.SignatureScheme,
+		HasLauncherActivity: r.HasLauncherActivity,
+		ApprovedForKiosk:    r.ApprovedForKiosk,
+		ApprovedAt:          approvedAt,
+		CreatedAt:           r.CreatedAt.UTC().Format(time.RFC3339),
+	}
 }
 
 func handleListApps(w http.ResponseWriter, r *http.Request, opts Options, tenantID string) {
@@ -285,9 +322,14 @@ func handleUploadApp(w http.ResponseWriter, r *http.Request, opts Options, s sto
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 	actor := sessionActor(s)
+	certHex := info.SigningCertSHA256Hex()
+	scheme := info.Scheme
+	launchable := info.HasLauncherActivity
 	release, err := opts.Apps.CreateAPKRelease(ctx, store.APKRelease{
 		TenantID: s.TenantID, Package: pkg, VersionName: versionName, VersionCode: versionCode,
 		SHA256: sum, SizeBytes: size, StoredName: stored, Channel: fields["channel"],
+		MinSDK: info.MinSDK, TargetSDK: info.TargetSDK, SupportedABIs: info.SupportedABIs,
+		SigningCertSHA256: &certHex, SignatureScheme: &scheme, HasLauncherActivity: &launchable,
 	}, actor, opts.Now())
 	if err != nil {
 		// The row did not land, so the bytes must not either.
@@ -354,4 +396,118 @@ func serveAPKRelease(w http.ResponseWriter, r *http.Request, opts Options, tenan
 	if _, err := io.Copy(w, f); err != nil {
 		slog.Warn("apk stream interrupted", "release", release.ID, "error", err)
 	}
+}
+
+type kioskApprovalRequest struct {
+	Approved *bool `json:"approved"`
+}
+
+func isProtectedKioskReleasePkg(pkg, agentPkg string) bool {
+	if agentPkg == "" {
+		agentPkg = "id.cendoryx.agent"
+	}
+	return pkg == agentPkg || pkg == "id.cendoryx.agent" || pkg == "android" || pkg == "com.android.systemui"
+}
+
+func handleKioskApproval(w http.ResponseWriter, r *http.Request, opts Options, s store.Session) {
+	if !editionGate(opts, w, r, s, "app_catalog") {
+		return
+	}
+	id := r.PathValue("id")
+	if !ids.IsUUID(id) {
+		writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "app release not found"})
+		return
+	}
+	var req kioskApprovalRequest
+	if !decodeBody(w, r, 1<<10, &req, "body must be JSON with approved") {
+		return
+	}
+	if req.Approved == nil {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "approved is required"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	rel, err := opts.Apps.GetAPKRelease(ctx, s.TenantID, id)
+	if err != nil {
+		if errors.Is(err, store.ErrReleaseNotFound) {
+			writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "app release not found"})
+			return
+		}
+		writeStoreError(w, "read app release", err)
+		return
+	}
+	var backfill *store.APKReleaseMetadata
+	if *req.Approved {
+		if isProtectedKioskReleasePkg(rel.Package, opts.AgentPackage) {
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "protected packages cannot be approved for kiosk prerequisites"})
+			return
+		}
+		if opts.APKDir == "" {
+			writeJSON(w, http.StatusNotImplemented, statusResponse{Status: "not_implemented", Reason: "app catalog storage is not configured"})
+			return
+		}
+		path := filepath.Join(opts.APKDir, ids.Normalize(rel.TenantID), rel.StoredName)
+		f, err := os.Open(path)
+		if err != nil {
+			writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "invalid_release", Reason: "app release APK file is unavailable in catalog storage"})
+			return
+		}
+		defer f.Close()
+		stat, err := f.Stat()
+		if err != nil || stat.Size() != rel.SizeBytes {
+			writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "invalid_release", Reason: "app release APK file size does not match catalog record"})
+			return
+		}
+		hasher := sha256.New()
+		if _, err := io.Copy(hasher, f); err != nil {
+			writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "invalid_release", Reason: "could not verify app release APK digest"})
+			return
+		}
+		if hex.EncodeToString(hasher.Sum(nil)) != rel.SHA256 {
+			writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "invalid_release", Reason: "app release APK SHA-256 does not match catalog record"})
+			return
+		}
+		info, perr := apkinfo.Parse(f, stat.Size())
+		switch {
+		case errors.Is(perr, apkinfo.ErrUnsigned):
+			writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "invalid_release", Reason: "APK must be signed with APK Signature Scheme v2 or v3"})
+			return
+		case perr != nil:
+			writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "invalid_release", Reason: "APK manifest could not be parsed"})
+			return
+		}
+		if info.Package != rel.Package || info.VersionCode != rel.VersionCode {
+			writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "invalid_release", Reason: "APK manifest does not match catalog release"})
+			return
+		}
+		if info.Scheme != 2 && info.Scheme != 3 {
+			writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "invalid_release", Reason: "APK must be signed with APK Signature Scheme v2 or v3"})
+			return
+		}
+		if !info.HasLauncherActivity {
+			writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "invalid_release", Reason: "APK has no enabled exported launcher activity"})
+			return
+		}
+		if rel.SigningCertSHA256 == nil || rel.HasLauncherActivity == nil {
+			backfill = &store.APKReleaseMetadata{
+				MinSDK:              info.MinSDK,
+				TargetSDK:           info.TargetSDK,
+				SupportedABIs:       info.SupportedABIs,
+				SigningCertSHA256:   info.SigningCertSHA256Hex(),
+				SignatureScheme:     info.Scheme,
+				HasLauncherActivity: info.HasLauncherActivity,
+			}
+		}
+	}
+	updated, err := opts.Apps.UpdateAPKReleaseKioskApproval(ctx, s.TenantID, id, *req.Approved, backfill, sessionActor(s), opts.Now())
+	if err != nil {
+		if errors.Is(err, store.ErrReleaseNotFound) {
+			writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "app release not found"})
+			return
+		}
+		writeStoreError(w, "update app kiosk approval", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toAppReleaseDTO(updated))
 }

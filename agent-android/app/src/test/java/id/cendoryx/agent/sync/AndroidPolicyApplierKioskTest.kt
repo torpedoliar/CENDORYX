@@ -34,6 +34,7 @@ import id.cendoryx.agent.core.HeartbeatFacts
 import id.cendoryx.agent.core.KioskItem
 import id.cendoryx.agent.core.KioskLayout
 import id.cendoryx.agent.core.KioskMode
+import id.cendoryx.agent.core.KioskPrerequisiteRelease
 import id.cendoryx.agent.core.KioskRule
 import id.cendoryx.agent.core.PolicyRules
 import id.cendoryx.agent.core.PublishedAgentPolicy
@@ -475,6 +476,104 @@ class AndroidPolicyApplierKioskTest {
         assertEquals(stockComp, resolvedHome())
         assertEquals(KioskMode.SELF_PIN, store.lastSafeKiosk()?.mode)
         assertEquals(listOf("com.vendor.cam"), store.lastSafeKiosk()?.tilePackages)
+    }
+
+    @Test fun kioskWithWaitingPrerequisitesClearsLastSafeKioskAndReleasesLockTaskAndHome() {
+        installLaunchableApp("com.vendor.cam", "Vendor Camera", IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE), system = true)
+        installLaunchableApp("com.google.android.permissioncontroller", "Perm Controller", system = true)
+
+        // First establish an active launcher kiosk + lastSafeKiosk.
+        val initialRule = KioskRule(
+            allowlist = emptyList(),
+            items = listOf(KioskItem.Category("camera")),
+            hasItems = true,
+        )
+        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(initialRule)).first { it.rule == "kiosk" }.state)
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
+        assertEquals(kioskComp, resolvedHome())
+        assertNotNull(store.lastSafeKiosk())
+
+        // Now push a policy with missing package "com.sli.qc" covered by an approved prerequisite release.
+        val releaseId = "11111111-1111-4111-8111-111111111111"
+        val prereqPolicy = PublishedAgentPolicy(
+            policyId = "p-1",
+            version = 4L,
+            publishedAt = "2026-12-03T00:00:00Z",
+            rules = mapOf(
+                "kiosk" to mapOf(
+                    "items" to listOf(mapOf("type" to "package", "package" to "com.sli.qc")),
+                    "prerequisites" to listOf(
+                        mapOf("for_type" to "package", "package" to "com.sli.qc", "release_id" to releaseId),
+                    ),
+                ),
+            ),
+            kioskPrerequisites = listOf(
+                KioskPrerequisiteRelease(
+                    releaseId = releaseId,
+                    forType = "package",
+                    packageName = "com.sli.qc",
+                    category = "",
+                    versionCode = 10L,
+                    sha256 = "a".repeat(64),
+                    sizeBytes = 1024L,
+                    signingCertSha256 = "b".repeat(64),
+                    minSdk = 26,
+                    url = "/v1/agent/apps/$releaseId/apk",
+                    approved = true,
+                ),
+            ),
+        )
+        val parsed = PolicyRules.parse(prereqPolicy.rules)
+        val outcome = applier.applyAll(prereqPolicy, parsed).first { it.rule == "kiosk" }
+        assertEquals(RuleApplyState.WAITING, outcome.state)
+        assertTrue(outcome.reason!!.contains("waiting_prereq"))
+        // Fail-closed: kiosk MUST NOT stay locked or remain HOME while prerequisites are waiting.
+        assertFalse(dpm.isLockTaskPermitted(app.packageName))
+        assertFalse(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertEquals(
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+            app.packageManager.getComponentEnabledSetting(kioskComp),
+        )
+        assertEquals(stockComp, resolvedHome())
+        assertNull(store.lastSafeKiosk())
+    }
+
+    @Test fun kioskWithRevokedPrerequisitesFailsClosedWithoutActivatingKiosk() {
+        val releaseId = "33333333-3333-4333-8333-333333333333"
+        val revokedPolicy = PublishedAgentPolicy(
+            policyId = "p-1",
+            version = 5L,
+            publishedAt = "2026-12-03T00:00:00Z",
+            rules = mapOf(
+                "kiosk" to mapOf(
+                    "items" to listOf(mapOf("type" to "package", "package" to "com.sli.qc")),
+                    "prerequisites" to listOf(
+                        mapOf("for_type" to "package", "package" to "com.sli.qc", "release_id" to releaseId),
+                    ),
+                ),
+            ),
+            kioskPrerequisites = listOf(
+                KioskPrerequisiteRelease(
+                    releaseId = releaseId,
+                    forType = "package",
+                    packageName = "com.sli.qc",
+                    category = "",
+                    versionCode = 10L,
+                    sha256 = "a".repeat(64),
+                    sizeBytes = 1024L,
+                    signingCertSha256 = "b".repeat(64),
+                    minSdk = 26,
+                    url = "",
+                    approved = false,
+                ),
+            ),
+        )
+        val parsed = PolicyRules.parse(revokedPolicy.rules)
+        val outcome = applier.applyAll(revokedPolicy, parsed).first { it.rule == "kiosk" }
+        assertEquals(RuleApplyState.FAILED, outcome.state)
+        assertTrue(outcome.reason!!.startsWith("prereq_release_revoked"))
+        assertFalse(dpm.isLockTaskPermitted(app.packageName))
+        assertEquals(stockComp, resolvedHome())
     }
 
     private fun resolvedHome(): ComponentName? =

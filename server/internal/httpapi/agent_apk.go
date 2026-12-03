@@ -226,11 +226,14 @@ func handleUploadAgentAPK(w http.ResponseWriter, r *http.Request, opts Options, 
 	meta := agentapk.Meta{Package: info.Package, VersionCode: info.VersionCode, VersionName: sanitizeDisplay(info.VersionName),
 		SHA256: sum, SizeBytes: size, SignatureChecksum: info.SignatureChecksum(), SignatureScheme: info.Scheme,
 		UploadedAt: opts.Now().UTC(), UploadedBy: s.Email}
+	certHex := info.SigningCertSHA256Hex()
+	scheme := info.Scheme
+	launchable := info.HasLauncherActivity
 	// The update catalog gets its own copy first, so a failed catalog write leaves the
 	// served APK untouched and the admin can simply retry.
 	releaseID, note := "", ""
 	if channel != "none" {
-		releaseID, note = publishAgentToCatalog(r.Context(), opts, s, staged, meta, channel)
+		releaseID, note = publishAgentToCatalog(r.Context(), opts, s, staged, meta, channel, info.MinSDK, info.TargetSDK, info.SupportedABIs, &certHex, &scheme, &launchable)
 	}
 	if err := opts.AgentAPK.Replace(staged, meta); err != nil {
 		slog.Error("agent apk replace", "error", err)
@@ -265,7 +268,7 @@ func parseStagedAPK(path string, size int64) (apkinfo.Info, error) {
 // publishAgentToCatalog copies the APK into the admin's tenant catalog on channel, so the
 // self-update path (heartbeat agent_update) offers it to enrolled devices. A version that is
 // already in the catalog is reported, not an error.
-func publishAgentToCatalog(ctx context.Context, opts Options, s store.Session, staged string, m agentapk.Meta, channel string) (string, string) {
+func publishAgentToCatalog(ctx context.Context, opts Options, s store.Session, staged string, m agentapk.Meta, channel string, minSDK, targetSDK *int, abis []string, certHex *string, scheme *int, launchable *bool) (string, string) {
 	if opts.Apps == nil || opts.APKDir == "" {
 		return "", "the update catalog is not configured on this server"
 	}
@@ -286,7 +289,8 @@ func publishAgentToCatalog(ctx context.Context, opts Options, s store.Session, s
 	defer cancel()
 	rel, err := opts.Apps.CreateAPKRelease(cctx, store.APKRelease{TenantID: s.TenantID, Package: m.Package,
 		VersionName: m.VersionName, VersionCode: m.VersionCode, SHA256: m.SHA256, SizeBytes: m.SizeBytes,
-		StoredName: stored, Channel: channel}, sessionActor(s), opts.Now())
+		StoredName: stored, Channel: channel, MinSDK: minSDK, TargetSDK: targetSDK, SupportedABIs: abis,
+		SigningCertSHA256: certHex, SignatureScheme: scheme, HasLauncherActivity: launchable}, sessionActor(s), opts.Now())
 	if err != nil {
 		_ = os.Remove(final)
 		if errors.Is(err, store.ErrReleaseExists) {

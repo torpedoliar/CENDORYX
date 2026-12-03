@@ -61,8 +61,25 @@ data class HeartbeatFacts(
     val carrier: String? = null,
     val signalDbm: Int? = null,
     val controlAvailable: Boolean? = null,
-    // Explicit agent capabilities (migration 0057, Kiosk Stage 2).
+    // Explicit agent capabilities (migration 0057, Kiosk Stage 2; Stage 3 adds sdkInt/supportedAbis).
     val agentCapabilities: List<String> = emptyList(),
+    val sdkInt: Int? = null,
+    val supportedAbis: List<String> = emptyList(),
+)
+
+/** Server-trusted tenant release metadata hydrated on GET /v1/agent/policy (Kiosk Stage 3). */
+data class KioskPrerequisiteRelease(
+    val releaseId: String,
+    val forType: String,
+    val packageName: String,
+    val category: String,
+    val versionCode: Long,
+    val sha256: String,
+    val sizeBytes: Long,
+    val signingCertSha256: String,
+    val minSdk: Int?,
+    val url: String,
+    val approved: Boolean,
 )
 
 /** A published policy the agent fetched and retained. Rules are data only; the policy
@@ -72,6 +89,7 @@ data class PublishedAgentPolicy(
     val version: Long,
     val publishedAt: String,
     val rules: Map<String, Any?>,
+    val kioskPrerequisites: List<KioskPrerequisiteRelease> = emptyList(),
 ) {
     override fun toString(): String = "PublishedAgentPolicy(id=$policyId, version=$version, ruleKeys=${rules.keys.sorted()})"
 }
@@ -156,6 +174,8 @@ object AgentWire {
         facts.signalDbm?.let { body["signal_dbm"] = it }
         facts.controlAvailable?.let { body["control_available"] = it }
         if (facts.agentCapabilities.isNotEmpty()) body["agent_capabilities"] = facts.agentCapabilities
+        facts.sdkInt?.let { if (it > 0) body["sdk_int"] = it }
+        if (facts.supportedAbis.isNotEmpty()) body["supported_abis"] = facts.supportedAbis
         return HttpRequest(
             method = "POST",
             url = serverUrl + HEARTBEAT_PATH,
@@ -551,7 +571,8 @@ object AgentWire {
             val rules = obj["rules"] as? Map<*, *> ?: throw JsonException("rules must be an object")
             val mapped = LinkedHashMap<String, Any?>(rules.size)
             for ((k, v) in rules) if (k is String) mapped[k] = v
-            AgentResponse.Success(PublishedAgentPolicy(id, version, publishedAt, mapped))
+            val prereqs = parseKioskPrerequisites(obj["kiosk_prerequisites"])
+            AgentResponse.Success(PublishedAgentPolicy(id, version, publishedAt, mapped, prereqs))
         } catch (e: JsonException) {
             AgentResponse.Rejected(response.status, "malformed policy: " + (e.message ?: "invalid JSON"))
         }
@@ -617,6 +638,54 @@ object AgentWire {
         val out = LinkedHashMap<String, Any?>(map.size)
         for ((k, v) in map) {
             if (k is String) out[k] = v
+        }
+        return out
+    }
+
+    private fun parseKioskPrerequisites(raw: Any?): List<KioskPrerequisiteRelease> {
+        if (raw == null) return emptyList()
+        val list = raw as? List<*> ?: throw JsonException("kiosk_prerequisites must be an array")
+        val out = ArrayList<KioskPrerequisiteRelease>(list.size)
+        for (entry in list) {
+            val obj = entry as? Map<*, *> ?: throw JsonException("kiosk_prerequisites entry must be an object")
+            val releaseId = (obj["release_id"] as? String)?.trim().orEmpty()
+            val forType = (obj["for_type"] as? String)?.trim().orEmpty()
+            val pkg = (obj["package"] as? String)?.trim().orEmpty()
+            val category = (obj["category"] as? String)?.trim().orEmpty()
+            val versionCode = (obj["version_code"] as? Long) ?: (obj["version_code"] as? Int)?.toLong() ?: 0L
+            val sha256 = (obj["sha256"] as? String)?.trim()?.lowercase().orEmpty()
+            val sizeBytes = (obj["size_bytes"] as? Long) ?: (obj["size_bytes"] as? Int)?.toLong() ?: 0L
+            val signingCertSha256 = (obj["signing_cert_sha256"] as? String)?.trim()?.lowercase().orEmpty()
+            val minSdkRaw = obj["min_sdk"]
+            val minSdk = when (minSdkRaw) {
+                null -> null
+                is Long -> minSdkRaw.toInt()
+                is Int -> minSdkRaw
+                else -> throw JsonException("min_sdk must be an integer")
+            }
+            val url = (obj["url"] as? String)?.trim().orEmpty()
+            val approved = obj["approved"] as? Boolean ?: false
+            if (releaseId.isEmpty() || pkg.isEmpty() || versionCode <= 0L) {
+                throw JsonException("kiosk_prerequisites entry missing required release metadata")
+            }
+            if (forType != "package" && forType != "category") {
+                throw JsonException("kiosk_prerequisites for_type must be package or category")
+            }
+            out.add(
+                KioskPrerequisiteRelease(
+                    releaseId = releaseId,
+                    forType = forType,
+                    packageName = pkg,
+                    category = category,
+                    versionCode = versionCode,
+                    sha256 = sha256,
+                    sizeBytes = sizeBytes,
+                    signingCertSha256 = signingCertSha256,
+                    minSdk = minSdk,
+                    url = url,
+                    approved = approved,
+                ),
+            )
         }
         return out
     }

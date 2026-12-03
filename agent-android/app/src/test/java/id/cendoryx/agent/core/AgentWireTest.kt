@@ -228,4 +228,67 @@ class AgentWireTest {
         require(reply is AgentResponse.Success)
         assertNull(reply.value.agentUpdate)
     }
+
+    @Test fun heartbeatSerializesSdkIntAndSupportedAbisAndPolicyParsesKioskPrerequisites() {
+        val req = AgentWire.heartbeat(
+            "https://mdm.example",
+            "cred",
+            HeartbeatFacts(
+                batteryPercent = 88,
+                storageFreeBytes = 2_000_000L,
+                agentVersion = "0.4.0",
+                agentCapabilities = listOf("kiosk_categories_v1", "kiosk_prereq_install_v1"),
+                sdkInt = 33,
+                supportedAbis = listOf("arm64-v8a", "armeabi-v7a"),
+            ),
+            "CendoryxAgent/0.4.0",
+        )
+        assertTrue(req.body.contains("\"sdk_int\":33"))
+        assertTrue(req.body.contains("\"supported_abis\":[\"arm64-v8a\",\"armeabi-v7a\"]"))
+        assertTrue(req.body.contains("kiosk_prereq_install_v1"))
+
+        val policyJson = """
+            {
+              "policy_id": "p-1",
+              "version": 9,
+              "published_at": "2026-12-03T00:00:00Z",
+              "rules": {"kiosk": {"items": [{"type": "package", "package": "com.sli.qc"}]}},
+              "kiosk_prerequisites": [
+                {
+                  "release_id": "11111111-1111-4111-8111-111111111111",
+                  "for_type": "package",
+                  "package": "com.sli.qc",
+                  "category": "",
+                  "version_code": 42,
+                  "sha256": "${"a".repeat(64)}",
+                  "size_bytes": 4096,
+                  "signing_cert_sha256": "${"b".repeat(64)}",
+                  "min_sdk": 26,
+                  "url": "/v1/agent/apps/11111111-1111-4111-8111-111111111111/apk",
+                  "approved": true
+                },
+                {
+                  "release_id": "22222222-2222-4222-8222-222222222222",
+                  "for_type": "category",
+                  "package": "com.sli.revoked",
+                  "category": "scanner",
+                  "version_code": 7,
+                  "sha256": "${"c".repeat(64)}",
+                  "size_bytes": 2048,
+                  "signing_cert_sha256": "${"d".repeat(64)}",
+                  "url": "",
+                  "approved": false
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = AgentWire.interpretPolicy(HttpResponse(200, policyJson))
+        require(parsed is AgentResponse.Success)
+        val pol = requireNotNull(parsed.value)
+        assertEquals(2, pol.kioskPrerequisites.size)
+        assertEquals(true, pol.kioskPrerequisites[0].approved)
+        assertEquals(26, pol.kioskPrerequisites[0].minSdk)
+        assertEquals(false, pol.kioskPrerequisites[1].approved)
+        assertEquals("", pol.kioskPrerequisites[1].url)
+    }
 }

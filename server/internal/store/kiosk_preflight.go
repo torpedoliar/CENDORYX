@@ -19,12 +19,16 @@ const (
 	// agent supports Stage 2 deterministic category resolution and minimal companions.
 	KioskCapabilityCategoriesV1 = "kiosk_categories_v1"
 
+	// KioskCapabilityPrereqInstallV1 is the heartbeat capability token proving the Android
+	// agent supports Stage 3 verified pre-kiosk prerequisite APK installation.
+	KioskCapabilityPrereqInstallV1 = "kiosk_prereq_install_v1"
+
 	// PublishBlockedNoCapableTargetDevices marks preflight reports for category / PR2-only
 	// kiosk policies when the target group has zero active Android devices.
 	PublishBlockedNoCapableTargetDevices = "no_capable_target_devices"
 
 	// PublishBlockedAgentUpgradeRequired marks preflight reports when one or more target
-	// devices have not reported KioskCapabilityCategoriesV1.
+	// devices have not reported KioskCapabilityCategoriesV1 (or KioskCapabilityPrereqInstallV1).
 	PublishBlockedAgentUpgradeRequired = "agent_upgrade_required"
 
 	// PublishBlockedItemsAllowlistMismatch marks preflight reports for package-only
@@ -35,14 +39,30 @@ const (
 	kioskInventoryFreshnessWindow = 24 * time.Hour
 	kioskOnlineWindow             = 5 * time.Minute
 	kioskAgentPackage             = "id.cendoryx.agent"
+	kioskPrereqMinFreeBytes       = int64(100 << 20)
+	kioskPrereqStorageHeadroom    = int64(50 << 20)
 )
 
 // KioskPreflightUnmetItem describes one required category or package missing on a device.
 type KioskPreflightUnmetItem struct {
-	Type     string `json:"type"`
-	Category string `json:"category,omitempty"`
-	Package  string `json:"package,omitempty"`
-	Reason   string `json:"reason"`
+	Type      string `json:"type"`
+	Category  string `json:"category,omitempty"`
+	Package   string `json:"package,omitempty"`
+	ReleaseID string `json:"release_id,omitempty"`
+	Reason    string `json:"reason"`
+}
+
+// KioskPlannedInstall describes one verified tenant APK release that will be auto-installed
+// on a device before activating the published kiosk policy.
+type KioskPlannedInstall struct {
+	DeviceID    string `json:"device_id"`
+	DeviceName  string `json:"device_name"`
+	Package     string `json:"package"`
+	ReleaseID   string `json:"release_id"`
+	VersionName string `json:"version_name"`
+	VersionCode int64  `json:"version_code"`
+	SHA256      string `json:"sha256"`
+	SizeBytes   int64  `json:"size_bytes"`
 }
 
 // KioskPreflightUnmetDevice describes one target Android device that failed kiosk readiness.
@@ -67,6 +87,8 @@ type KioskPreflightReport struct {
 	TargetDeviceCount    int                         `json:"target_device_count"`
 	SatisfiedCount       int                         `json:"satisfied_count"`
 	OfflineCachedCount   int                         `json:"offline_cached_count"`
+	PendingInstallCount  int                         `json:"pending_install_count"`
+	PlannedInstalls      []KioskPlannedInstall       `json:"planned_installs"`
 	UnmetDevices         []KioskPreflightUnmetDevice `json:"unmet_devices"`
 }
 
@@ -86,15 +108,20 @@ func (e *KioskPreflightError) Reason() string {
 	case PublishBlockedNoCapableTargetDevices:
 		return "no capable target Android devices in this group; cannot verify kiosk category readiness before publishing"
 	case PublishBlockedAgentUpgradeRequired:
-		return "one or more target devices must upgrade to an agent supporting kiosk_categories_v1 before publishing"
+		return "one or more target devices must upgrade to an agent supporting the required kiosk capabilities before publishing"
 	case PublishBlockedItemsAllowlistMismatch:
 		return "package-only kiosk items and allowlist must match before publishing"
+	case "release_not_approved":
+		return "one or more kiosk prerequisite releases are no longer approved for kiosk"
+	case "release_not_launchable":
+		return "one or more kiosk prerequisite releases have no launcher activity"
 	default:
 		return "some target devices do not satisfy the kiosk app requirements"
 	}
 }
 
 type preflightAppRow struct {
+	versionCode       int64
 	isSystem          bool
 	launchable        *bool
 	categories        []string
@@ -107,12 +134,105 @@ type preflightDeviceState struct {
 	serialNumber      *string
 	manufacturer      *string
 	model             *string
+	sdkInt            *int
+	supportedABIs     []string
+	storageFreeBytes  *int64
 	agentVersion      *string
 	agentVersionCode  *int64
 	agentCapabilities []string
 	lastSeenAt        *time.Time
 	reportedAt        *time.Time
 	apps              map[string]preflightAppRow
+}
+
+type prereqLookupKey struct {
+	forType string
+	target  string
+}
+
+func loadKioskPrerequisiteReleasesTx(ctx context.Context, tx pgx.Tx, prereqs []policyrules.KioskPrerequisite) (map[string]APKRelease, error) {
+	out := make(map[string]APKRelease, len(prereqs))
+	if len(prereqs) == 0 {
+		return out, nil
+	}
+	seen := make(map[string]bool, len(prereqs))
+	releaseIDs := make([]string, 0, len(prereqs))
+	for _, pr := range prereqs {
+		norm := ids.Normalize(pr.ReleaseID)
+		if !seen[norm] {
+			seen[norm] = true
+			releaseIDs = append(releaseIDs, norm)
+		}
+	}
+	rows, err := tx.Query(ctx, `SELECT `+apkReleaseColumns+` FROM apk_release WHERE id = ANY($1::uuid[])`, releaseIDs)
+	if err != nil {
+		return nil, fmt.Errorf("query kiosk prerequisite releases: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		rel, err := scanAPKRelease(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan kiosk prerequisite release: %w", err)
+		}
+		out[ids.Normalize(rel.ID)] = rel
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate kiosk prerequisite releases: %w", err)
+	}
+	return out, nil
+}
+
+func validateKioskPrerequisitesTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	rules []byte,
+	requireApproved bool,
+) (map[string]APKRelease, error) {
+	var root struct {
+		Kiosk policyrules.KioskConfig `json:"kiosk"`
+		Apps  struct {
+			Blocked []string `json:"blocked"`
+		} `json:"apps"`
+	}
+	if err := json.Unmarshal(rules, &root); err != nil {
+		return nil, err
+	}
+	if len(root.Kiosk.Prerequisites) == 0 {
+		return nil, nil
+	}
+	blockedSet := make(map[string]bool, len(root.Apps.Blocked))
+	for _, pkg := range root.Apps.Blocked {
+		blockedSet[pkg] = true
+	}
+	releases, err := loadKioskPrerequisiteReleasesTx(ctx, tx, root.Kiosk.Prerequisites)
+	if err != nil {
+		return nil, err
+	}
+	for _, pr := range root.Kiosk.Prerequisites {
+		rid := ids.Normalize(pr.ReleaseID)
+		rel, ok := releases[rid]
+		if !ok {
+			return nil, &PolicyRulesError{Reason: fmt.Sprintf("kiosk prerequisite release %s not found in tenant catalog", pr.ReleaseID)}
+		}
+		if policyrules.IsProtectedPackage(rel.Package) {
+			return nil, &PolicyRulesError{Reason: fmt.Sprintf("kiosk prerequisite release package %q is protected", rel.Package)}
+		}
+		if blockedSet[rel.Package] {
+			return nil, &PolicyRulesError{Reason: fmt.Sprintf("kiosk prerequisite release package %q cannot be in apps.blocked", rel.Package)}
+		}
+		if pr.ForType == "package" && rel.Package != pr.Package {
+			return nil, &PolicyRulesError{Reason: fmt.Sprintf("kiosk prerequisite release %s is for package %q, expected %q", pr.ReleaseID, rel.Package, pr.Package)}
+		}
+		if requireApproved {
+			if !rel.ApprovedForKiosk {
+				return nil, &PolicyRulesError{Reason: fmt.Sprintf("kiosk prerequisite release %s is not approved for kiosk", pr.ReleaseID)}
+			}
+			if rel.HasLauncherActivity == nil || !*rel.HasLauncherActivity {
+				return nil, &PolicyRulesError{Reason: fmt.Sprintf("kiosk prerequisite release %s has no launcher activity", pr.ReleaseID)}
+			}
+		}
+	}
+	return releases, nil
 }
 
 type overrideLookupKey struct {
@@ -132,8 +252,9 @@ func hasCapability(caps []string, target string) bool {
 
 func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rules []byte, now time.Time) (KioskPreflightReport, error) {
 	report := KioskPreflightReport{
-		Ready:        true,
-		UnmetDevices: []KioskPreflightUnmetDevice{},
+		Ready:           true,
+		PlannedInstalls: []KioskPlannedInstall{},
+		UnmetDevices:    []KioskPreflightUnmetDevice{},
 	}
 	var root map[string]json.RawMessage
 	if err := json.Unmarshal(rules, &root); err != nil {
@@ -164,6 +285,28 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 	blockedSet := make(map[string]bool, len(appsCfg.Blocked))
 	for _, pkg := range appsCfg.Blocked {
 		blockedSet[pkg] = true
+	}
+
+	prereqReleases, err := validateKioskPrerequisitesTx(ctx, tx, rules, false)
+	if err != nil {
+		return KioskPreflightReport{}, err
+	}
+	prereqMap := make(map[prereqLookupKey]APKRelease, len(kiosk.Prerequisites))
+	var unapprovedReleaseReason string
+	for _, pr := range kiosk.Prerequisites {
+		rel := prereqReleases[ids.Normalize(pr.ReleaseID)]
+		target := pr.Package
+		if pr.ForType == "category" {
+			target = pr.Category
+		}
+		prereqMap[prereqLookupKey{forType: pr.ForType, target: target}] = rel
+		if unapprovedReleaseReason == "" {
+			if !rel.ApprovedForKiosk {
+				unapprovedReleaseReason = "release_not_approved"
+			} else if rel.HasLauncherActivity == nil || !*rel.HasLauncherActivity {
+				unapprovedReleaseReason = "release_not_launchable"
+			}
+		}
 	}
 
 	hasCategoryItems := false
@@ -206,7 +349,8 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 	// agents reject kiosk rules lacking an "allowlist" field; explicit allowlist: [] remains safe for all agents.
 	clearWithoutAllowlist := hasItemsField && !hasCategoryItems && len(kiosk.Items) == 0 && !hasAllowlistField
 	itemsOnlyWithoutAllowlist := hasItemsField && !hasCategoryItems && len(kiosk.Items) > 0 && !hasAllowlistField
-	requiresPR2 := hasCategoryItems || itemsOnlyWithoutAllowlist || clearWithoutAllowlist
+	hasPrerequisites := len(kiosk.Prerequisites) > 0
+	requiresPR2 := hasCategoryItems || itemsOnlyWithoutAllowlist || clearWithoutAllowlist || hasPrerequisites
 
 	packageOnlyMismatch := false
 	if hasItemsField && !hasCategoryItems && (hasAllowlistField || len(kiosk.Items) > 0) {
@@ -250,9 +394,9 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 
 	rows, err := tx.Query(ctx, `
 		SELECT d.id::text, COALESCE(NULLIF(d.serial_number, ''), d.id::text) AS device_name,
-		       d.serial_number, d.manufacturer, d.model, d.last_seen_at,
+		       d.serial_number, d.manufacturer, d.model, d.sdk_int, d.supported_abis, d.storage_free_bytes, d.last_seen_at,
 		       d.agent_capabilities, d.agent_version, d.agent_version_code,
-		       da.package_name, da.is_system, da.launchable, da.categories, da.default_categories, da.reported_at
+		       da.package_name, COALESCE(da.version_code, 0), da.is_system, da.launchable, da.categories, da.default_categories, da.reported_at
 		  FROM policy p
 		  JOIN device d ON d.tenant_id = p.tenant_id AND d.group_id = p.group_id
 		  LEFT JOIN device_app da ON da.tenant_id = d.tenant_id AND da.device_id = d.id
@@ -270,18 +414,22 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 	for rows.Next() {
 		var devID, devName string
 		var serial, mfr, model, agentVer *string
+		var sdkInt *int
+		var storageFree *int64
+		var devABIs []string
 		var agentVerCode *int64
 		var agentCaps []string
 		var lastSeenAt *time.Time
 		var pkgName *string
+		var appVerCode int64
 		var isSystem *bool
 		var launchable *bool
 		var categories, defaultCategories []string
 		var reportedAt *time.Time
 		if err := rows.Scan(
-			&devID, &devName, &serial, &mfr, &model, &lastSeenAt,
+			&devID, &devName, &serial, &mfr, &model, &sdkInt, &devABIs, &storageFree, &lastSeenAt,
 			&agentCaps, &agentVer, &agentVerCode,
-			&pkgName, &isSystem, &launchable, &categories, &defaultCategories, &reportedAt,
+			&pkgName, &appVerCode, &isSystem, &launchable, &categories, &defaultCategories, &reportedAt,
 		); err != nil {
 			return KioskPreflightReport{}, fmt.Errorf("scan kiosk preflight device: %w", err)
 		}
@@ -293,6 +441,9 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 				serialNumber:      serial,
 				manufacturer:      mfr,
 				model:             model,
+				sdkInt:            sdkInt,
+				supportedABIs:     devABIs,
+				storageFreeBytes:  storageFree,
 				agentVersion:      agentVer,
 				agentVersionCode:  agentVerCode,
 				agentCapabilities: agentCaps,
@@ -309,6 +460,7 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 		if pkgName != nil {
 			sys := isSystem != nil && *isSystem
 			st.apps[*pkgName] = preflightAppRow{
+				versionCode:       appVerCode,
 				isSystem:          sys,
 				launchable:        launchable,
 				categories:        categories,
@@ -341,7 +493,8 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 			reportedAtStr = &s
 		}
 
-		if requiresPR2 && !hasCapability(dev.agentCapabilities, KioskCapabilityCategoriesV1) {
+		if (requiresPR2 && !hasCapability(dev.agentCapabilities, KioskCapabilityCategoriesV1)) ||
+			(hasPrerequisites && !hasCapability(dev.agentCapabilities, KioskCapabilityPrereqInstallV1)) {
 			anyMissingCatCap = true
 			report.UnmetDevices = append(report.UnmetDevices, KioskPreflightUnmetDevice{
 				DeviceID:            dev.id,
@@ -401,7 +554,7 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 			continue
 		}
 
-		unmet := evaluateDeviceItems(dev, required, overrides, blockedSet, requiresPR2)
+		unmet, planned := evaluateDeviceItems(dev, required, overrides, blockedSet, prereqMap, requiresPR2)
 		if len(unmet) > 0 {
 			report.UnmetDevices = append(report.UnmetDevices, KioskPreflightUnmetDevice{
 				DeviceID:            dev.id,
@@ -419,6 +572,10 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 			continue
 		}
 
+		if len(planned) > 0 {
+			report.PendingInstallCount++
+			report.PlannedInstalls = append(report.PlannedInstalls, planned...)
+		}
 		report.SatisfiedCount++
 		if connState == "offline" {
 			report.OfflineCachedCount++
@@ -433,6 +590,9 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 	} else if requiresPR2 && anyMissingCatCap {
 		report.Ready = false
 		report.PublishBlockedReason = PublishBlockedAgentUpgradeRequired
+	} else if unapprovedReleaseReason != "" {
+		report.Ready = false
+		report.PublishBlockedReason = unapprovedReleaseReason
 	} else {
 		report.Ready = len(report.UnmetDevices) == 0
 	}
@@ -549,14 +709,100 @@ func resolveDeviceCategoryPackage(
 	return "", "missing_category", ""
 }
 
+func abisIntersect(releaseABIs, deviceABIs []string) bool {
+	if len(releaseABIs) == 0 {
+		return true
+	}
+	if len(deviceABIs) == 0 {
+		return false
+	}
+	devSet := make(map[string]bool, len(deviceABIs))
+	for _, abi := range deviceABIs {
+		devSet[abi] = true
+	}
+	for _, abi := range releaseABIs {
+		if devSet[abi] {
+			return true
+		}
+	}
+	return false
+}
+
+func checkPrerequisiteCompatibility(dev *preflightDeviceState, rel APKRelease, blockedSet map[string]bool) string {
+	if !rel.ApprovedForKiosk {
+		return "release_not_approved"
+	}
+	if rel.HasLauncherActivity == nil || !*rel.HasLauncherActivity {
+		return "release_not_launchable"
+	}
+	if policyrules.IsProtectedPackage(rel.Package) || blockedSet[rel.Package] {
+		return "blocked_by_apps_rule"
+	}
+	if !hasCapability(dev.agentCapabilities, KioskCapabilityPrereqInstallV1) {
+		return "agent_unsupported"
+	}
+	if rel.MinSDK != nil {
+		if dev.sdkInt == nil {
+			return "unknown_device_sdk"
+		}
+		if *dev.sdkInt < *rel.MinSDK {
+			return "incompatible_sdk"
+		}
+	}
+	if len(rel.SupportedABIs) > 0 && !abisIntersect(rel.SupportedABIs, dev.supportedABIs) {
+		return "incompatible_abi"
+	}
+	neededBytes := 2*rel.SizeBytes + kioskPrereqStorageHeadroom
+	if neededBytes < kioskPrereqMinFreeBytes {
+		neededBytes = kioskPrereqMinFreeBytes
+	}
+	if dev.storageFreeBytes == nil || *dev.storageFreeBytes < neededBytes {
+		return "insufficient_storage"
+	}
+	if installedApp, installed := dev.apps[rel.Package]; installed {
+		if installedApp.versionCode > rel.VersionCode && !launchableSatisfied(installedApp.launchable, true) {
+			return "incompatible_version_downgrade"
+		}
+	}
+	return ""
+}
+
 func evaluateDeviceItems(
 	dev *preflightDeviceState,
 	required []policyrules.KioskItem,
 	overrides map[overrideLookupKey]string,
 	blockedSet map[string]bool,
+	prereqMap map[prereqLookupKey]APKRelease,
 	requiresPR2 bool,
-) []KioskPreflightUnmetItem {
+) ([]KioskPreflightUnmetItem, []KioskPlannedInstall) {
 	var unmet []KioskPreflightUnmetItem
+	var planned []KioskPlannedInstall
+	plannedSeen := make(map[string]bool)
+	addPlanned := func(rel APKRelease) {
+		if plannedSeen[rel.ID] {
+			return
+		}
+		plannedSeen[rel.ID] = true
+		planned = append(planned, KioskPlannedInstall{
+			DeviceID:    dev.id,
+			DeviceName:  dev.name,
+			Package:     rel.Package,
+			ReleaseID:   rel.ID,
+			VersionName: rel.VersionName,
+			VersionCode: rel.VersionCode,
+			SHA256:      rel.SHA256,
+			SizeBytes:   rel.SizeBytes,
+		})
+	}
+	devMfr := ""
+	if dev.manufacturer != nil {
+		devMfr = strings.ToLower(strings.TrimSpace(*dev.manufacturer))
+	}
+	devModel := ""
+	if dev.model != nil {
+		devModel = strings.ToLower(strings.TrimSpace(*dev.model))
+	}
+
 	for _, item := range required {
 		if item.Type == "package" {
 			if blockedSet[item.Package] {
@@ -568,13 +814,29 @@ func evaluateDeviceItems(
 				continue
 			}
 			app, installed := dev.apps[item.Package]
+			if installed && launchableSatisfied(app.launchable, requiresPR2) {
+				continue
+			}
+			if rel, hasPrereq := prereqMap[prereqLookupKey{forType: "package", target: item.Package}]; hasPrereq {
+				if reason := checkPrerequisiteCompatibility(dev, rel, blockedSet); reason != "" {
+					unmet = append(unmet, KioskPreflightUnmetItem{
+						Type:      "package",
+						Package:   item.Package,
+						ReleaseID: rel.ID,
+						Reason:    reason,
+					})
+				} else {
+					addPlanned(rel)
+				}
+				continue
+			}
 			if !installed {
 				unmet = append(unmet, KioskPreflightUnmetItem{
 					Type:    "package",
 					Package: item.Package,
 					Reason:  "missing_package",
 				})
-			} else if !launchableSatisfied(app.launchable, requiresPR2) {
+			} else {
 				unmet = append(unmet, KioskPreflightUnmetItem{
 					Type:    "package",
 					Package: item.Package,
@@ -585,16 +847,59 @@ func evaluateDeviceItems(
 		}
 
 		_, reason, pkg := resolveDeviceCategoryPackage(dev, item.Category, overrides, blockedSet)
-		if reason != "" {
-			unmet = append(unmet, KioskPreflightUnmetItem{
-				Type:     "category",
-				Category: item.Category,
-				Package:  pkg,
-				Reason:   reason,
-			})
+		if reason == "" {
+			continue
 		}
+		if rel, hasPrereq := prereqMap[prereqLookupKey{forType: "category", target: item.Category}]; hasPrereq {
+			var overridePkg string
+			var hasOverride bool
+			if devMfr != "" && devModel != "" {
+				overridePkg, hasOverride = overrides[overrideLookupKey{manufacturer: devMfr, model: devModel, category: item.Category}]
+			}
+			// If this model pins a specific override package, a category prerequisite only covers
+			// that model if the release provides the exact override package.
+			if hasOverride && overridePkg != rel.Package {
+				unmet = append(unmet, KioskPreflightUnmetItem{
+					Type:     "category",
+					Category: item.Category,
+					Package:  pkg,
+					Reason:   reason,
+				})
+				continue
+			}
+			if installedApp, installed := dev.apps[rel.Package]; installed && launchableSatisfied(installedApp.launchable, true) && installedApp.versionCode >= rel.VersionCode {
+				// Release package is already installed at >= release version and launchable, yet
+				// category resolution still failed (e.g., blocked by apps.blocked or lacks category intent).
+				unmet = append(unmet, KioskPreflightUnmetItem{
+					Type:      "category",
+					Category:  item.Category,
+					Package:   rel.Package,
+					ReleaseID: rel.ID,
+					Reason:    reason,
+				})
+				continue
+			}
+			if compatReason := checkPrerequisiteCompatibility(dev, rel, blockedSet); compatReason != "" {
+				unmet = append(unmet, KioskPreflightUnmetItem{
+					Type:      "category",
+					Category:  item.Category,
+					Package:   rel.Package,
+					ReleaseID: rel.ID,
+					Reason:    compatReason,
+				})
+			} else {
+				addPlanned(rel)
+			}
+			continue
+		}
+		unmet = append(unmet, KioskPreflightUnmetItem{
+			Type:     "category",
+			Category: item.Category,
+			Package:  pkg,
+			Reason:   reason,
+		})
 	}
-	return unmet
+	return unmet, planned
 }
 
 // PreflightKiosk evaluates kiosk readiness for a policy without mutating policy state.
