@@ -409,7 +409,7 @@ func TestEnrollmentScriptsWindowsAndUnixBatchGenerationAndAudit(t *testing.T) {
 		}
 	}
 
-	if psBin := findPowerShell(); psBin != "" {
+	for _, psBin := range findPowerShells() {
 		checkPowerShellSyntax(t, psBin, psBody)
 	}
 
@@ -660,8 +660,9 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 	mixedDevices := "SER-OK-1001:device,SER-UNAUTH-2002:unauthorized,SER-OFFLINE-3003:offline,SER-ACCOUNTS-4004:device,SER-OK-5005:device"
 	okOnlyDevices := "SER-OK-1001:device,SER-OK-5005:device"
 
-	if psBin := findPowerShell(); psBin != "" {
-		t.Run("powershell_mixed_batch_continues_and_exits_nonzero", func(t *testing.T) {
+	for _, psBin := range findPowerShells() {
+		tag := strings.TrimSuffix(strings.ToLower(filepath.Base(psBin)), filepath.Ext(psBin))
+		t.Run(tag+"_mixed_batch_continues_and_exits_nonzero", func(t *testing.T) {
 			runCase(t, psBin, true, mixedDevices, []string{"tokBatch1", "tokBatch2", "tokBatch3"}, false, 1,
 				"1 / 3",
 				[]string{"tokBatch1", "tokBatch2"},
@@ -670,7 +671,7 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 				false,
 			)
 		})
-		t.Run("powershell_happy_batch_self_deletes", func(t *testing.T) {
+		t.Run(tag+"_happy_batch_self_deletes", func(t *testing.T) {
 			runCase(t, psBin, true, okOnlyDevices, []string{"tokHappy1", "tokHappy2"}, false, 0,
 				"0 / 2",
 				[]string{"tokHappy1", "tokHappy2"},
@@ -796,13 +797,14 @@ func appendLog(path, line string) {
 	return bin
 }
 
-func findPowerShell() string {
+func findPowerShells() []string {
+	var out []string
 	for _, name := range []string{"powershell", "pwsh"} {
 		if p, err := exec.LookPath(name); err == nil {
-			return p
+			out = append(out, p)
 		}
 	}
-	return ""
+	return out
 }
 
 func findRealBash() string {

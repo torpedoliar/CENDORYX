@@ -468,50 +468,54 @@ function Download-ApkStrict([string]$Url, [string]$OutPath, [string]$CaPem) {
         $caThumbs.Add($cert.Thumbprint.ToUpperInvariant())
     }
     if (-not ('CendoryxPinnedTls' -as [type])) {
-        Add-Type -TypeDefinition @'
+        $pinTypeDef = @'
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Net;
+using System.Net.Http;
 using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 
 public static class CendoryxPinnedTls {
     public static void Download(string url, string outPath, IList<X509Certificate2> caCerts, IList<string> caThumbs) {
-        HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
-        req.Method = "GET";
-        req.Timeout = 120000;
-        req.ReadWriteTimeout = 120000;
-        req.ServerCertificateValidationCallback = delegate(object sender, X509Certificate certificate, X509Chain chain, SslPolicyErrors sslPolicyErrors) {
-            if (certificate == null) return false;
-            if ((sslPolicyErrors & SslPolicyErrors.RemoteCertificateNotAvailable) != 0) return false;
-            if ((sslPolicyErrors & SslPolicyErrors.RemoteCertificateNameMismatch) != 0) return false;
-            if (sslPolicyErrors == SslPolicyErrors.None) return true;
-            using (X509Chain custom = new X509Chain()) {
-                custom.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
-                custom.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
-                foreach (X509Certificate2 ca in caCerts) {
-                    custom.ChainPolicy.ExtraStore.Add(ca);
+        using (HttpClientHandler handler = new HttpClientHandler()) {
+            handler.ServerCertificateCustomValidationCallback = delegate(HttpRequestMessage req, X509Certificate2 cert, X509Chain chain, SslPolicyErrors sslPolicyErrors) {
+                if (cert == null) return false;
+                if ((sslPolicyErrors & SslPolicyErrors.RemoteCertificateNotAvailable) != 0) return false;
+                if ((sslPolicyErrors & SslPolicyErrors.RemoteCertificateNameMismatch) != 0) return false;
+                if (sslPolicyErrors == SslPolicyErrors.None) return true;
+                using (X509Chain custom = new X509Chain()) {
+                    custom.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+                    custom.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
+                    foreach (X509Certificate2 ca in caCerts) {
+                        custom.ChainPolicy.ExtraStore.Add(ca);
+                    }
+                    if (!custom.Build(cert)) return false;
+                    if (custom.ChainElements.Count == 0) return false;
+                    string rootThumb = custom.ChainElements[custom.ChainElements.Count - 1].Certificate.Thumbprint.ToUpperInvariant();
+                    return caThumbs.Contains(rootThumb);
                 }
-                X509Certificate2 leaf = new X509Certificate2(certificate);
-                if (!custom.Build(leaf)) return false;
-                if (custom.ChainElements.Count == 0) return false;
-                string rootThumb = custom.ChainElements[custom.ChainElements.Count - 1].Certificate.Thumbprint.ToUpperInvariant();
-                return caThumbs.Contains(rootThumb);
-            }
-        };
-        using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse()) {
-            if ((int)resp.StatusCode < 200 || (int)resp.StatusCode >= 300) {
-                throw new WebException("HTTP " + (int)resp.StatusCode);
-            }
-            using (Stream src = resp.GetResponseStream())
-            using (FileStream dst = File.Create(outPath)) {
-                src.CopyTo(dst);
+            };
+            using (HttpClient client = new HttpClient(handler)) {
+                client.Timeout = TimeSpan.FromSeconds(120);
+                using (HttpResponseMessage resp = client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult()) {
+                    resp.EnsureSuccessStatusCode();
+                    using (Stream src = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+                    using (FileStream dst = File.Create(outPath)) {
+                        src.CopyTo(dst);
+                    }
+                }
             }
         }
     }
 }
 '@
+        if ($PSVersionTable.PSVersion.Major -lt 6) {
+            Add-Type -AssemblyName System.Net.Http
+            Add-Type -TypeDefinition $pinTypeDef -ReferencedAssemblies 'System.Net.Http'
+        } else {
+            Add-Type -TypeDefinition $pinTypeDef
+        }
     }
     [CendoryxPinnedTls]::Download($Url, $OutPath, $caCerts, $caThumbs)
 }
