@@ -623,13 +623,13 @@ object AgentSync {
         store: AgentStore,
         admin: android.content.ComponentName,
         outbox: EventOutbox,
-    ): PolicyApplyResult? {
-        val raw = store.policySnapshot() ?: return null
-        val obj = runCatching { Json.parseObject(raw) }.getOrNull() ?: return null
-        val policyId = obj["policy_id"] as? String ?: return null
-        val version = (obj["version"] as? Long) ?: (obj["version"] as? Int)?.toLong() ?: return null
+    ): PolicyApplyResult? = synchronized(AndroidPolicyApplier.policyLock) {
+        val raw = store.policySnapshot() ?: return@synchronized null
+        val obj = runCatching { Json.parseObject(raw) }.getOrNull() ?: return@synchronized null
+        val policyId = obj["policy_id"] as? String ?: return@synchronized null
+        val version = (obj["version"] as? Long) ?: (obj["version"] as? Int)?.toLong() ?: return@synchronized null
         val publishedAt = obj["published_at"] as? String ?: ""
-        val rawRules = obj["rules"] as? Map<*, *> ?: return null
+        val rawRules = obj["rules"] as? Map<*, *> ?: return@synchronized null
         val rulesMap = LinkedHashMap<String, Any?>(rawRules.size)
         for ((k, v) in rawRules) if (k is String) rulesMap[k] = v
         val policy = PublishedAgentPolicy(
@@ -643,7 +643,7 @@ object AgentSync {
         val applier = AndroidPolicyApplier(context, admin, store)
         val unsupported = parsed.unsupported.map { RuleOutcome(it.rule, RuleApplyState.UNSUPPORTED, it.reason) }
         val result = PolicyApplyResult(version, applier.applyAll(policy, parsed) + unsupported)
-        if (!store.savePolicyApply(result)) return null
+        if (!store.savePolicyApply(result)) return@synchronized null
         if (result.allTerminal) {
             outbox.append(
                 "policy_applied",
@@ -651,7 +651,7 @@ object AgentSync {
                 System.currentTimeMillis(),
             )
         }
-        return result
+        result
     }
 
     /**

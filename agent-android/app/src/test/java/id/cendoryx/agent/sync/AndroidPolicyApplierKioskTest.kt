@@ -614,6 +614,67 @@ class AndroidPolicyApplierKioskTest {
         assertEquals(kioskComp, resolvedHome())
     }
 
+    @Test fun manualReturnCoordinatesWithStage3Prerequisites() {
+        val releaseId = "11111111-1111-4111-8111-111111111111"
+        val prereqPolicy = PublishedAgentPolicy(
+            policyId = "p-1",
+            version = 8L,
+            publishedAt = "2026-12-03T00:00:00Z",
+            rules = mapOf(
+                "kiosk" to mapOf(
+                    "items" to listOf(mapOf("type" to "package", "package" to "com.sli.qc")),
+                    "prerequisites" to listOf(
+                        mapOf("for_type" to "package", "package" to "com.sli.qc", "release_id" to releaseId),
+                    ),
+                ),
+            ),
+            kioskPrerequisites = listOf(
+                KioskPrerequisiteRelease(
+                    releaseId = releaseId,
+                    forType = "package",
+                    packageName = "com.sli.qc",
+                    category = "",
+                    versionCode = 10L,
+                    sha256 = "a".repeat(64),
+                    sizeBytes = 1024L,
+                    signingCertSha256 = "b".repeat(64),
+                    minSdk = 26,
+                    url = "/v1/agent/apps/$releaseId/apk",
+                    approved = true,
+                ),
+            ),
+        )
+
+        // First activation waiting on prerequisite -> no safe launcher exists, so Return to Kiosk stays hidden/refused.
+        store.savePolicy(prereqPolicy)
+        assertFalse(applier.hasActiveMultiAppKiosk())
+        val refused = applier.returnToKioskFromStatus()
+        assertEquals(RuleApplyState.FAILED, refused.state)
+        assertEquals(AndroidPolicyApplier.REASON_KIOSK_NOT_ACTIVE, refused.reason)
+
+        // Upgrade from active LAUNCHER kiosk while paused -> Return to Kiosk restores lastSafeKiosk.
+        installLaunchableApp("com.vendor.cam", "Vendor Camera", IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE), system = true)
+        installLaunchableApp("com.google.android.permissioncontroller", "Perm Controller", system = true)
+        val initialRule = KioskRule(
+            allowlist = emptyList(),
+            items = listOf(KioskItem.Category("camera")),
+            hasItems = true,
+        )
+        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(initialRule)).first { it.rule == "kiosk" }.state)
+        val pausedUntil = System.currentTimeMillis() + 60_000L
+        store.setKioskPausedUntil(pausedUntil)
+        applier.releaseKioskForPause()
+        store.savePolicy(prereqPolicy)
+        assertTrue(applier.hasActiveMultiAppKiosk())
+
+        val restored = applier.returnToKioskFromStatus()
+        assertEquals(RuleApplyState.APPLIED, restored.state)
+        assertEquals(0L, store.kioskPausedUntil())
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertEquals(kioskComp, resolvedHome())
+    }
+
     private fun resolvedHome(): ComponentName? =
         app.packageManager.resolveActivity(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
