@@ -71,6 +71,9 @@ func (f *fakeAgentEnroll) ConsumeDeviceNonce(context.Context, string, string, st
 func (f *fakeAgentEnroll) IssueEnrollmentToken(context.Context, string, store.IssueEnrollment, time.Time, store.AuditActor) (store.EnrollmentToken, error) {
 	return store.EnrollmentToken{}, errors.New("not used")
 }
+func (f *fakeAgentEnroll) IssueEnrollmentTokens(context.Context, string, []store.IssueEnrollment, time.Time, store.AuditActor) ([]store.EnrollmentToken, error) {
+	return nil, errors.New("not used")
+}
 func (f *fakeAgentEnroll) ListEnrollmentTokens(context.Context, string, int, string) (store.EnrollmentPage, error) {
 	return store.EnrollmentPage{}, errors.New("not used")
 }

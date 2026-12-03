@@ -126,7 +126,7 @@ func handleIssueEnrollmentScript(w http.ResponseWriter, r *http.Request, opts Op
 	expiresStr := expiresAt.UTC().Format(time.RFC3339)
 
 	rawTokens := make([]string, 0, deviceCount)
-	tokenIDs := make([]string, 0, deviceCount)
+	issueReqs := make([]store.IssueEnrollment, 0, deviceCount)
 	for i := 0; i < deviceCount; i++ {
 		raw, err := newEnrollmentToken()
 		if err != nil {
@@ -137,25 +137,33 @@ func handleIssueEnrollmentScript(w http.ResponseWriter, r *http.Request, opts Op
 			writeStoreError(w, "validate generated token", errors.New("unexpected token character"))
 			return
 		}
-		t, err := opts.Enrollment.IssueEnrollmentToken(ctx, s.TenantID, store.IssueEnrollment{
+		rawTokens = append(rawTokens, raw)
+		issueReqs = append(issueReqs, store.IssueEnrollment{
 			GroupID:       req.GroupID,
 			ServerAddress: cfg.AgentPublicURL,
 			TokenHash:     store.HashEnrollmentToken(raw),
 			ExpiresAt:     expiresAt,
 			MaxUses:       1,
-		}, now, sessionActor(s))
-		if err != nil {
-			if errors.Is(err, store.ErrGroupNotFound) {
-				writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "group not found"})
-				return
-			}
-			writeStoreError(w, "issue enrollment token", err)
+		})
+	}
+	issuedTokens, err := opts.Enrollment.IssueEnrollmentTokens(ctx, s.TenantID, issueReqs, now, sessionActor(s))
+	if err != nil {
+		if errors.Is(err, store.ErrGroupNotFound) {
+			writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "group not found"})
 			return
 		}
+		writeStoreError(w, "issue enrollment token", err)
+		return
+	}
+	if len(issuedTokens) != deviceCount {
+		writeStoreError(w, "issue enrollment token", errors.New("unexpected batch token count"))
+		return
+	}
+	tokenIDs := make([]string, 0, deviceCount)
+	for i, t := range issuedTokens {
 		if i == 0 && t.ExpiresAt != nil {
 			expiresStr = t.ExpiresAt.UTC().Format(time.RFC3339)
 		}
-		rawTokens = append(rawTokens, raw)
 		tokenIDs = append(tokenIDs, t.ID)
 	}
 
@@ -261,8 +269,14 @@ func validateScriptInputs(cfg provisioningConfig) error {
 }
 
 func isSafeHTTPSURL(raw string) bool {
-	if raw == "" || strings.ContainsAny(raw, " \t\r\n'\"\\") {
+	if raw == "" {
 		return false
+	}
+	for i := 0; i < len(raw); i++ {
+		b := raw[i]
+		if b <= 0x20 || b >= 0x7f || b == '\'' || b == '"' || b == '\\' {
+			return false
+		}
 	}
 	u, err := url.Parse(raw)
 	return err == nil && strings.EqualFold(u.Scheme, "https") && u.Host != "" && u.User == nil && u.Fragment == ""
@@ -338,17 +352,27 @@ func sanitizeFilenameSlug(name string) string {
 	return slug
 }
 
+func replaceUnicodeSingleQuotes(s string) string {
+	return strings.NewReplacer(
+		"\u2018", "'",
+		"\u2019", "'",
+		"\u201a", "'",
+		"\u201b", "'",
+	).Replace(s)
+}
+
 func sanitizeCommentText(s string) string {
+	s = replaceUnicodeSingleQuotes(s)
 	var b strings.Builder
 	for _, r := range s {
 		if r < 0x20 || r == 0x7f || r == '#' || r == '<' || r == '>' {
 			b.WriteByte(' ')
 			continue
 		}
-		b.WriteRune(r)
 		if b.Len() >= 80 {
 			break
 		}
+		b.WriteRune(r)
 	}
 	out := strings.TrimSpace(b.String())
 	if out == "" {
@@ -358,7 +382,30 @@ func sanitizeCommentText(s string) string {
 }
 
 func psSingleQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+	escaped := strings.NewReplacer(
+		"'", "''",
+		"\u2018", "''",
+		"\u2019", "''",
+		"\u201a", "''",
+		"\u201b", "''",
+	).Replace(s)
+	return "'" + escaped + "'"
+}
+
+func resolvedTokenIDs(d adbScriptData) []string {
+	out := make([]string, len(d.Tokens))
+	base := "batch"
+	if len(d.TokenIDs) > 0 && d.TokenIDs[0] != "" {
+		base = d.TokenIDs[0]
+	}
+	for i := range d.Tokens {
+		if i < len(d.TokenIDs) && d.TokenIDs[i] != "" {
+			out[i] = d.TokenIDs[i]
+		} else {
+			out[i] = fmt.Sprintf("%s-%d", base, i+1)
+		}
+	}
+	return out
 }
 
 func shSingleQuote(s string) string {
@@ -366,15 +413,19 @@ func shSingleQuote(s string) string {
 }
 
 func renderPowerShellProvisionScript(d adbScriptData) string {
+	tokenIDs := resolvedTokenIDs(d)
 	firstTokenID := ""
-	if len(d.TokenIDs) > 0 {
-		firstTokenID = d.TokenIDs[0]
+	if len(tokenIDs) > 0 {
+		firstTokenID = tokenIDs[0]
 	}
+	safeGroup := sanitizeCommentText(d.GroupName)
+	safeFirstID := sanitizeCommentText(firstTokenID)
+	safeExpires := sanitizeCommentText(d.ExpiresAt)
 	var b strings.Builder
 	b.WriteString("<#\n")
 	b.WriteString("Cendoryx MDM - ADB USB Provisioning Script (Windows PowerShell 5.1+)\n")
-	b.WriteString("Group: " + d.GroupName + "\n")
-	b.WriteString("Batch devices: " + strconv.Itoa(d.DeviceCount) + " | First Token ID: " + firstTokenID + " | Expires: " + d.ExpiresAt + "\n")
+	b.WriteString("Group: " + safeGroup + "\n")
+	b.WriteString("Batch devices: " + strconv.Itoa(d.DeviceCount) + " | First Token ID: " + safeFirstID + " | Expires: " + safeExpires + "\n")
 	b.WriteString("#>\n")
 	b.WriteString("param(\n")
 	b.WriteString("    [string]$Serial = '',\n")
@@ -382,9 +433,18 @@ func renderPowerShellProvisionScript(d adbScriptData) string {
 	b.WriteString("    [switch]$KeepScript\n")
 	b.WriteString(")\n\n")
 	b.WriteString("$ErrorActionPreference = 'Stop'\n\n")
-	b.WriteString("$GroupName = " + psSingleQuote(d.GroupName) + "\n")
+	b.WriteString("$GroupName = " + psSingleQuote(safeGroup) + "\n")
 	b.WriteString("$DeviceCount = " + strconv.Itoa(d.DeviceCount) + "\n")
 	b.WriteString("$TokenId = " + psSingleQuote(firstTokenID) + "\n")
+	b.WriteString("$TokenIds = @(\n")
+	for i, tid := range tokenIDs {
+		sep := ","
+		if i == len(tokenIDs)-1 {
+			sep = ""
+		}
+		b.WriteString("    " + psSingleQuote(tid) + sep + "\n")
+	}
+	b.WriteString(")\n")
 	b.WriteString("$ExpiresAt = " + psSingleQuote(d.ExpiresAt) + "\n")
 	b.WriteString("$ServerUrl = " + psSingleQuote(d.ServerURL) + "\n")
 	b.WriteString("$Tokens = @(\n")
@@ -401,9 +461,49 @@ func renderPowerShellProvisionScript(d adbScriptData) string {
 	b.WriteString("$ExpectedApkSha256 = " + psSingleQuote(d.ExpectedAPKSHA256) + "\n")
 	b.WriteString("$ServerCaPem = " + psSingleQuote(strings.ReplaceAll(d.ServerCAPEM, "\r\n", "\n")) + "\n\n")
 
-	b.WriteString(strings.ReplaceAll(`function Fail-Provision([string]$Message) {
+	b.WriteString(strings.ReplaceAll(`$ScriptFileName = if ($PSCommandPath) { Split-Path -Leaf $PSCommandPath } else { 'cendoryx-provision.ps1' }
+$tmpBase = if ($env:TEMP) { $env:TEMP } else { [System.IO.Path]::GetTempPath() }
+$stateBase = if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Cendoryx\adb-batch-state' } elseif ($env:HOME) { Join-Path $env:HOME '.local/state/cendoryx-adb' } else { Join-Path $tmpBase 'cdx-adb-state' }
+$stateKey = if ($TokenId) { ($TokenId -replace '[^A-Za-z0-9._-]', '_') } else { 'batch' }
+$stateFile = Join-Path $stateBase ($stateKey + '.used.txt')
+$usedTokenIds = New-Object 'System.Collections.Generic.HashSet[string]'
+if (Test-Path -LiteralPath $stateFile) {
+    foreach ($ln in (Get-Content -LiteralPath $stateFile -ErrorAction SilentlyContinue)) {
+        $v = ([string]$ln).Trim()
+        if ($v) { [void]$usedTokenIds.Add($v) }
+    }
+}
+
+function Save-UsedTokenId([string]$Tid) {
+    if (-not $Tid) { return }
+    [void]$usedTokenIds.Add($Tid)
+    if (-not (Test-Path -LiteralPath $stateBase)) {
+        New-Item -ItemType Directory -Path $stateBase -Force | Out-Null
+    }
+    Add-Content -LiteralPath $stateFile -Value $Tid -Encoding UTF8
+}
+
+function Get-RemainingTokenCount {
+    $rem = 0
+    for ($k = 0; $k -lt $TokenIds.Count; $k++) {
+        if (-not $usedTokenIds.Contains($TokenIds[$k])) {
+            $rem++
+        }
+    }
+    return $rem
+}
+
+function Write-LeftoverTokenWarning([int]$Remaining, [int]$Total) {
+    Write-Host ""
+    Write-Host ("PERINGATAN KEAMANAN: Skrip '{0}' masih menyimpan token enrollment (sisa {1} / {2}). Jika provisioning tidak dilanjutkan, segera cabut sisa token di menu Enrollment -> Cabut Token Batch, lalu hapus berkas '{0}'." -f $ScriptFileName, $Remaining, $Total) -ForegroundColor Yellow
+    Write-Host ("SECURITY WARNING: Script '{0}' still contains enrollment tokens (remaining {1} / {2}). If provisioning will not continue, revoke unused tokens in Enrollment -> Revoke Batch Tokens and delete '{0}'." -f $ScriptFileName, $Remaining, $Total) -ForegroundColor Yellow
+}
+
+function Fail-Provision([string]$Message) {
     Write-Host ""
     Write-Host ("ERROR: " + $Message) -ForegroundColor Red
+    $rem = Get-RemainingTokenCount
+    Write-LeftoverTokenWarning -Remaining $rem -Total $Tokens.Count
     exit 1
 }
 
@@ -445,64 +545,113 @@ function Resolve-AdbPath {
 }
 
 function Download-ApkStrict([string]$Url, [string]$OutPath, [string]$CaPem) {
+    # Additive TLS trust (consistent with .sh): accept system-trusted HTTPS certs (e.g. public
+    # reverse proxy/CDN for AgentAPKUrl) OR chains terminating in embedded ServerCAPEM.
+    # Redirects are followed manually (max 5 hops) so any downgrade to http:// is rejected.
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor 12288
     } catch {
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
     }
-    if (-not $CaPem) {
-        Invoke-WebRequest -Uri $Url -OutFile $OutPath -UseBasicParsing
-        return
-    }
-    $certMatches = [regex]::Matches($CaPem, '-----BEGIN CERTIFICATE-----\s*([\s\S]*?)\s*-----END CERTIFICATE-----')
-    if ($certMatches.Count -eq 0) {
-        throw 'Embedded ServerCAPEM contains no certificates.'
-    }
     $caCerts = New-Object 'System.Collections.Generic.List[System.Security.Cryptography.X509Certificates.X509Certificate2]'
-    $caThumbs = New-Object 'System.Collections.Generic.List[string]'
-    foreach ($m in $certMatches) {
-        $b64 = ($m.Groups[1].Value -replace '\s+', '')
-        $bytes = [Convert]::FromBase64String($b64)
-        $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 (,$bytes)
-        $caCerts.Add($cert)
-        $caThumbs.Add($cert.Thumbprint.ToUpperInvariant())
+    $caSha256s = New-Object 'System.Collections.Generic.List[string]'
+    if ($CaPem) {
+        $certMatches = [regex]::Matches($CaPem, '-----BEGIN CERTIFICATE-----\s*([\s\S]*?)\s*-----END CERTIFICATE-----')
+        if ($certMatches.Count -eq 0) {
+            throw 'Embedded ServerCAPEM contains no certificates.'
+        }
+        $sha = [System.Security.Cryptography.SHA256]::Create()
+        try {
+            foreach ($m in $certMatches) {
+                $b64 = ($m.Groups[1].Value -replace '\s+', '')
+                $bytes = [Convert]::FromBase64String($b64)
+                $cert = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2 (,$bytes)
+                $caCerts.Add($cert)
+                $caSha256s.Add(([BitConverter]::ToString($sha.ComputeHash($cert.RawData)) -replace '-', '').ToUpperInvariant())
+            }
+        } finally {
+            $sha.Dispose()
+        }
     }
     if (-not ('CendoryxPinnedTls' -as [type])) {
         $pinTypeDef = @'
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Net;
 using System.Net.Http;
 using System.Net.Security;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
 public static class CendoryxPinnedTls {
-    public static void Download(string url, string outPath, IList<X509Certificate2> caCerts, IList<string> caThumbs) {
+    private static string CertSha256Hex(X509Certificate2 cert) {
+        using (SHA256 sha = SHA256.Create()) {
+            return BitConverter.ToString(sha.ComputeHash(cert.RawData)).Replace("-", "").ToUpperInvariant();
+        }
+    }
+
+    public static void Download(string url, string outPath, IList<X509Certificate2> caCerts, IList<string> caSha256s) {
         using (HttpClientHandler handler = new HttpClientHandler()) {
+            handler.AllowAutoRedirect = false;
             handler.ServerCertificateCustomValidationCallback = delegate(HttpRequestMessage req, X509Certificate2 cert, X509Chain chain, SslPolicyErrors sslPolicyErrors) {
                 if (cert == null) return false;
                 if ((sslPolicyErrors & SslPolicyErrors.RemoteCertificateNotAvailable) != 0) return false;
                 if ((sslPolicyErrors & SslPolicyErrors.RemoteCertificateNameMismatch) != 0) return false;
                 if (sslPolicyErrors == SslPolicyErrors.None) return true;
+                if (caCerts == null || caCerts.Count == 0) return false;
                 using (X509Chain custom = new X509Chain()) {
                     custom.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
                     custom.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
+                    if (chain != null) {
+                        foreach (X509ChainElement el in chain.ChainElements) {
+                            custom.ChainPolicy.ExtraStore.Add(el.Certificate);
+                        }
+                    }
                     foreach (X509Certificate2 ca in caCerts) {
                         custom.ChainPolicy.ExtraStore.Add(ca);
                     }
                     if (!custom.Build(cert)) return false;
+                    foreach (X509ChainStatus st in custom.ChainStatus) {
+                        if ((st.Status & ~X509ChainStatusFlags.UntrustedRoot) != 0) {
+                            return false;
+                        }
+                    }
                     if (custom.ChainElements.Count == 0) return false;
-                    string rootThumb = custom.ChainElements[custom.ChainElements.Count - 1].Certificate.Thumbprint.ToUpperInvariant();
-                    return caThumbs.Contains(rootThumb);
+                    string rootSha256 = CertSha256Hex(custom.ChainElements[custom.ChainElements.Count - 1].Certificate);
+                    return caSha256s.Contains(rootSha256);
                 }
             };
             using (HttpClient client = new HttpClient(handler)) {
                 client.Timeout = TimeSpan.FromSeconds(120);
-                using (HttpResponseMessage resp = client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult()) {
-                    resp.EnsureSuccessStatusCode();
-                    using (Stream src = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
-                    using (FileStream dst = File.Create(outPath)) {
-                        src.CopyTo(dst);
+                Uri current = new Uri(url);
+                for (int hop = 0; hop <= 5; hop++) {
+                    if (!current.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)) {
+                        throw new InvalidOperationException("Refusing non-HTTPS URL scheme: " + current.Scheme);
+                    }
+                    using (HttpResponseMessage resp = client.GetAsync(current, HttpCompletionOption.ResponseHeadersRead).GetAwaiter().GetResult()) {
+                        int code = (int)resp.StatusCode;
+                        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                            if (hop == 5) {
+                                throw new InvalidOperationException("Too many HTTPS redirects.");
+                            }
+                            Uri loc = resp.Headers.Location;
+                            if (loc == null) {
+                                throw new InvalidOperationException("Redirect missing Location header.");
+                            }
+                            Uri next = loc.IsAbsoluteUri ? loc : new Uri(current, loc);
+                            if (!next.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase)) {
+                                throw new InvalidOperationException("Blocked non-HTTPS redirect downgrade to: " + next.Scheme);
+                            }
+                            current = next;
+                            continue;
+                        }
+                        resp.EnsureSuccessStatusCode();
+                        using (Stream src = resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult())
+                        using (FileStream dst = File.Create(outPath)) {
+                            src.CopyTo(dst);
+                        }
+                        return;
                     }
                 }
             }
@@ -517,10 +666,9 @@ public static class CendoryxPinnedTls {
             Add-Type -TypeDefinition $pinTypeDef
         }
     }
-    [CendoryxPinnedTls]::Download($Url, $OutPath, $caCerts, $caThumbs)
+    [CendoryxPinnedTls]::Download($Url, $OutPath, $caCerts, $caSha256s)
 }
 
-$tmpBase = if ($env:TEMP) { $env:TEMP } else { [System.IO.Path]::GetTempPath() }
 $tmpDir = Join-Path $tmpBase ('cdx-adb-' + [guid]::NewGuid().ToString('N').Substring(0, 10))
 $tmpApk = Join-Path $tmpDir 'cendoryx-agent.apk'
 $tokenIndex = 0
@@ -715,6 +863,11 @@ try {
         }
 
         Write-Host '[6/6] Mengirim konfigurasi enrollment ke agen... / Sending enrollment config to agent...'
+        while ($tokenIndex -lt $totalTokens -and $usedTokenIds.Contains($TokenIds[$tokenIndex])) {
+            Write-Host ("  Melewati token yang sudah terpakai / Skipping already-used token: {0}" -f $TokenIds[$tokenIndex])
+            $Tokens[$tokenIndex] = ''
+            $tokenIndex++
+        }
         if ($tokenIndex -ge $totalTokens) {
             $hasFailure = $true
             $results.Add([pscustomobject]@{
@@ -725,8 +878,10 @@ try {
             continue
         }
         $tok = $Tokens[$tokenIndex]
+        $tid = $TokenIds[$tokenIndex]
         $Tokens[$tokenIndex] = ''
         $tokenIndex++
+        Save-UsedTokenId -Tid $tid
 
         $qServer = "'" + ($ServerUrl -replace "'", "'\''") + "'"
         $qToken = "'" + ($tok -replace "'", "'\''") + "'"
@@ -765,7 +920,7 @@ try {
         })
     }
 
-    $remaining = $totalTokens - $tokenIndex
+    $remaining = Get-RemainingTokenCount
     Write-Host ""
     Write-Host "=== Ringkasan Batch / Batch Summary ==="
     foreach ($r in $results) {
@@ -774,11 +929,19 @@ try {
     Write-Host ("Sisa token batch / Remaining batch tokens: {0} / {1}" -f $remaining, $totalTokens)
 
     if ($hasFailure) {
+        Write-LeftoverTokenWarning -Remaining $remaining -Total $totalTokens
         exit 1
+    }
+
+    if ($remaining -gt 0) {
+        Write-LeftoverTokenWarning -Remaining $remaining -Total $totalTokens
     }
 
     if (-not $KeepScript -and $remaining -eq 0 -and $PSCommandPath -and (Test-Path -LiteralPath $PSCommandPath)) {
         Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
+        if (Test-Path -LiteralPath $stateFile) {
+            Remove-Item -LiteralPath $stateFile -Force -ErrorAction SilentlyContinue
+        }
     }
 
     Write-Host ""
@@ -801,19 +964,30 @@ try {
 }
 
 func renderBashProvisionScript(d adbScriptData) string {
+	tokenIDs := resolvedTokenIDs(d)
 	firstTokenID := ""
-	if len(d.TokenIDs) > 0 {
-		firstTokenID = d.TokenIDs[0]
+	if len(tokenIDs) > 0 {
+		firstTokenID = tokenIDs[0]
 	}
+	safeGroup := sanitizeCommentText(d.GroupName)
+	safeFirstID := sanitizeCommentText(firstTokenID)
+	safeExpires := sanitizeCommentText(d.ExpiresAt)
 	var b strings.Builder
 	b.WriteString("#!/usr/bin/env bash\n")
 	b.WriteString("# Cendoryx MDM - ADB USB Provisioning Script (macOS / Linux)\n")
-	b.WriteString("# Group: " + d.GroupName + "\n")
-	b.WriteString("# Batch devices: " + strconv.Itoa(d.DeviceCount) + " | First Token ID: " + firstTokenID + " | Expires: " + d.ExpiresAt + "\n")
+	b.WriteString("# Security: Keep file permissions strict because enrollment tokens are embedded: chmod 600 <script.sh>\n")
+	b.WriteString("# Keamanan: Lindungi berkas karena berisi token enrollment: chmod 600 <script.sh>\n")
+	b.WriteString("# Group: " + safeGroup + "\n")
+	b.WriteString("# Batch devices: " + strconv.Itoa(d.DeviceCount) + " | First Token ID: " + safeFirstID + " | Expires: " + safeExpires + "\n")
 	b.WriteString("set -euo pipefail\n\n")
-	b.WriteString("GROUP_NAME=" + shSingleQuote(d.GroupName) + "\n")
+	b.WriteString("GROUP_NAME=" + shSingleQuote(safeGroup) + "\n")
 	b.WriteString("DEVICE_COUNT=" + strconv.Itoa(d.DeviceCount) + "\n")
 	b.WriteString("TOKEN_ID=" + shSingleQuote(firstTokenID) + "\n")
+	b.WriteString("TOKEN_IDS=(\n")
+	for _, tid := range tokenIDs {
+		b.WriteString("  " + shSingleQuote(tid) + "\n")
+	}
+	b.WriteString(")\n")
 	b.WriteString("EXPIRES_AT=" + shSingleQuote(d.ExpiresAt) + "\n")
 	b.WriteString("SERVER_URL=" + shSingleQuote(d.ServerURL) + "\n")
 	b.WriteString("TOKENS=(\n")
@@ -830,10 +1004,57 @@ func renderBashProvisionScript(d adbScriptData) string {
 ADB_BIN="${ADB:-}"
 KEEP_SCRIPT=0
 TMP_DIR=""
+SCRIPT_SELF="${BASH_SOURCE[0]:-$0}"
+SCRIPT_NAME="$(basename -- "$SCRIPT_SELF")"
+STATE_BASE="${XDG_STATE_HOME:-${HOME:-${TMPDIR:-/tmp}}/.local/state}/cendoryx-adb"
+STATE_KEY="${TOKEN_ID//[^A-Za-z0-9._-]/_}"
+[[ -n "$STATE_KEY" ]] || STATE_KEY="batch"
+STATE_FILE="$STATE_BASE/${STATE_KEY}.used"
+
+sh_sq() {
+  local s="$1"
+  local esc="'\''"
+  printf "'%s'" "${s//\'/$esc}"
+}
+
+is_token_used() {
+  local tid="$1"
+  [[ -f "$STATE_FILE" ]] && grep -Fxq -- "$tid" "$STATE_FILE"
+}
+
+mark_token_used() {
+  local tid="$1"
+  [[ -n "$tid" ]] || return 0
+  mkdir -p "$STATE_BASE"
+  if ! is_token_used "$tid"; then
+    ( umask 077 && printf '%s\n' "$tid" >> "$STATE_FILE" )
+  fi
+}
+
+count_remaining_tokens() {
+  local rem=0 tid
+  for tid in "${TOKEN_IDS[@]}"; do
+    if ! is_token_used "$tid"; then
+      rem=$((rem + 1))
+    fi
+  done
+  printf '%s' "$rem"
+}
+
+warn_leftover_tokens() {
+  local rem="$1"
+  local tot="$2"
+  echo "" >&2
+  echo "PERINGATAN KEAMANAN: Skrip '$SCRIPT_NAME' masih menyimpan token enrollment (sisa $rem / $tot). Jika provisioning tidak dilanjutkan, segera cabut sisa token di menu Enrollment -> Cabut Token Batch, lalu hapus berkas '$SCRIPT_NAME'." >&2
+  echo "SECURITY WARNING: Script '$SCRIPT_NAME' still contains enrollment tokens (remaining $rem / $tot). If provisioning will not continue, revoke unused tokens in Enrollment -> Revoke Batch Tokens and delete '$SCRIPT_NAME'." >&2
+}
 
 fail() {
   echo "" >&2
   echo "ERROR: $1" >&2
+  local rem
+  rem="$(count_remaining_tokens)"
+  warn_leftover_tokens "$rem" "${#TOKENS[@]}"
   exit 1
 }
 
@@ -915,7 +1136,6 @@ compute_sha256() {
 }
 
 main() {
-  local script_self="${BASH_SOURCE[0]:-$0}"
   local total_tokens=${#TOKENS[@]}
   local token_index=0
   echo "Cendoryx Provisioning | Group: $GROUP_NAME | Batch tokens: $total_tokens | Expires: $EXPIRES_AT"
@@ -1015,15 +1235,23 @@ main() {
   command -v curl >/dev/null 2>&1 || fail "curl tidak ditemukan. Pasang curl terlebih dahulu. / curl is required."
   TMP_DIR="$(mktemp -d)"
   local tmp_apk="$TMP_DIR/cendoryx-agent.apk"
+  # Additive TLS trust matching .ps1: allow HTTPS signed by SERVER_CA_PEM OR system CA store;
+  # block http:// downgrade redirects via --proto-redir '=https' and enforce strict TLS verification.
   if [[ -n "$SERVER_CA_PEM" ]]; then
     local ca_file="$TMP_DIR/server-ca.pem"
     umask 077
     printf '%s\n' "$SERVER_CA_PEM" > "$ca_file"
-    if ! curl -fsSL --proto '=https' --tlsv1.2 --cacert "$ca_file" -o "$tmp_apk" "$AGENT_APK_URL"; then
+    local dl_rc=0
+    curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-redirs 5 --cacert "$ca_file" -o "$tmp_apk" "$AGENT_APK_URL" || dl_rc=$?
+    if [[ "$dl_rc" -eq 60 || "$dl_rc" -eq 77 ]]; then
+      if ! curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-redirs 5 -o "$tmp_apk" "$AGENT_APK_URL"; then
+        fail "Gagal mengunduh APK agen lewat HTTPS (dengan CA server maupun system CA). / Failed to download agent APK over HTTPS."
+      fi
+    elif [[ "$dl_rc" -ne 0 ]]; then
       fail "Gagal mengunduh APK agen lewat HTTPS (dengan CA server). / Failed to download agent APK over HTTPS."
     fi
   else
-    if ! curl -fsSL --proto '=https' --tlsv1.2 -o "$tmp_apk" "$AGENT_APK_URL"; then
+    if ! curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-redirs 5 -o "$tmp_apk" "$AGENT_APK_URL"; then
       fail "Gagal mengunduh APK agen lewat HTTPS. / Failed to download agent APK over HTTPS."
     fi
   fi
@@ -1112,6 +1340,11 @@ main() {
     fi
 
     echo "[6/6] Mengirim konfigurasi enrollment ke agen... / Sending enrollment config to agent..."
+    while [[ "$token_index" -lt "$total_tokens" ]] && is_token_used "${TOKEN_IDS[$token_index]}"; do
+      echo "  Melewati token yang sudah terpakai / Skipping already-used token: ${TOKEN_IDS[$token_index]}"
+      TOKENS[$token_index]=""
+      token_index=$((token_index + 1))
+    done
     if [[ "$token_index" -ge "$total_tokens" ]]; then
       has_failure=1
       res_serial+=("$masked")
@@ -1120,12 +1353,19 @@ main() {
       continue
     fi
     local tok="${TOKENS[$token_index]}"
+    local tid="${TOKEN_IDS[$token_index]}"
     TOKENS[$token_index]=""
     token_index=$((token_index + 1))
+    mark_token_used "$tid"
 
+    local q_server q_tok q_pins
+    q_server="$(sh_sq "$SERVER_URL")"
+    q_tok="$(sh_sq "$tok")"
+    q_pins="$(sh_sq "$SPKI_PINS")"
     local b_out="" b_rc=0
-    b_out="$(printf "am broadcast -n id.cendoryx.agent/.admin.UsbProvisionReceiver -a id.cendoryx.agent.USB_PROVISION --es server '%s' --es token '%s' --es server_spki_pins '%s'\n" "$SERVER_URL" "$tok" "$SPKI_PINS" | "$adb_cmd" -s "$dev" shell 2>&1)" || b_rc=$?
+    b_out="$(printf "am broadcast -n id.cendoryx.agent/.admin.UsbProvisionReceiver -a id.cendoryx.agent.USB_PROVISION --es server %s --es token %s --es server_spki_pins %s\n" "$q_server" "$q_tok" "$q_pins" | "$adb_cmd" -s "$dev" shell 2>&1)" || b_rc=$?
     tok=""
+    q_tok=""
 
     if printf '%s\n' "$b_out" | grep -Eq 'data="(ERR_[^"]+)"'; then
       local err_code
@@ -1150,7 +1390,8 @@ main() {
     res_reason+=("Berhasil diprovisikan. Periksa 'Status: enrolled' di layar perangkat & /devices. / Provisioned. Verify 'Status: enrolled' on device & /devices.")
   done
 
-  local remaining=$((total_tokens - token_index))
+  local remaining
+  remaining="$(count_remaining_tokens)"
   echo ""
   echo "=== Ringkasan Batch / Batch Summary ==="
   for ((idx = 0; idx < ${#res_serial[@]}; idx++)); do
@@ -1159,11 +1400,19 @@ main() {
   echo "Sisa token batch / Remaining batch tokens: $remaining / $total_tokens"
 
   if [[ "$has_failure" -ne 0 ]]; then
+    warn_leftover_tokens "$remaining" "$total_tokens"
     exit 1
   fi
 
-  if [[ "$KEEP_SCRIPT" -eq 0 && "$remaining" -eq 0 && -f "$script_self" ]]; then
-    rm -f -- "$script_self" || true
+  if [[ "$remaining" -gt 0 ]]; then
+    warn_leftover_tokens "$remaining" "$total_tokens"
+  fi
+
+  if [[ "$KEEP_SCRIPT" -eq 0 && "$remaining" -eq 0 && -f "$SCRIPT_SELF" ]]; then
+    rm -f -- "$SCRIPT_SELF" || true
+    if [[ -f "$STATE_FILE" ]]; then
+      rm -f -- "$STATE_FILE" || true
+    fi
   fi
 
   echo ""

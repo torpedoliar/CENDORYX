@@ -61,6 +61,8 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
   const [downloadingScript, setDownloadingScript] = useState(false)
   const [scriptError, setScriptError] = useState<string | null>(null)
   const [downloadedScript, setDownloadedScript] = useState<ApiAdbScriptDownload | null>(null)
+  const [revokingBatch, setRevokingBatch] = useState(false)
+  const [batchRevokedCount, setBatchRevokedCount] = useState<number | null>(null)
   const [ttlSeconds, setTtlSeconds] = useState<number>(86400)
   const [maxUses, setMaxUses] = useState<number>(1)
   const [issuing, setIssuing] = useState(false)
@@ -222,6 +224,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       a.remove()
       URL.revokeObjectURL(url)
       setDownloadedScript(res)
+      setBatchRevokedCount(null)
       toast({ tone: 'ok', title: t('enrollLive.adbScript.downloaded', { file: res.filename }) })
       await loadTokens()
     } catch (e) {
@@ -240,10 +243,42 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
     }
   }
 
+  const activeBatchTokenIds = useMemo(() => {
+    if (!downloadedScript) return []
+    if (tokens.k !== 'ready') return downloadedScript.tokenIds
+    const byId = new Map(tokens.data.map((tok) => [tok.id, tok]))
+    return downloadedScript.tokenIds.filter((id) => {
+      const existing = byId.get(id)
+      return !existing || existing.status === 'active'
+    })
+  }, [downloadedScript, tokens])
+
+  const revokeBatch = async () => {
+    if (!downloadedScript || revokingBatch || activeBatchTokenIds.length === 0) return
+    setRevokingBatch(true)
+    try {
+      const settled = await Promise.allSettled(
+        activeBatchTokenIds.map((id) => revokeEnrollmentToken(base, id, { credentials })),
+      )
+      const okCount = settled.filter((r) => r.status === 'fulfilled').length
+      const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+      if (okCount === 0 && failed) {
+        throw failed.reason
+      }
+      setBatchRevokedCount(okCount)
+      toast({ tone: 'ok', title: t('enrollLive.adbScript.batchRevoked', { count: okCount }) })
+      await loadTokens()
+    } catch (e) {
+      toast({ tone: 'info', title: failureMessage(e) })
+    } finally {
+      setRevokingBatch(false)
+    }
+  }
+
   const scriptRunCommand = downloadedScript
     ? (downloadedScript.filename.endsWith('.ps1')
       ? `powershell -ExecutionPolicy Bypass -File .\\${downloadedScript.filename}`
-      : `chmod +x ./${downloadedScript.filename} && ./${downloadedScript.filename}`)
+      : `chmod 600 ./${downloadedScript.filename} && bash ./${downloadedScript.filename}`)
     : ''
 
   return (
@@ -633,6 +668,32 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                   </Button>
                 </div>
                 <p className="text-[11px] text-ink-2">{t('enrollLive.adbScript.prereqReminder')}</p>
+                <p className="text-[11px] text-ink-3">
+                  {t('enrollLive.adbScript.leftoverWarning', { file: downloadedScript.filename })}
+                </p>
+                {downloadedScript.tokenIds.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
+                    {activeBatchTokenIds.length > 0 ? (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        data-testid="adb-script-revoke-batch"
+                        disabled={revokingBatch}
+                        onClick={() => void revokeBatch()}
+                      >
+                        {revokingBatch
+                          ? t('enrollLive.adbScript.revokingBatch')
+                          : t('enrollLive.adbScript.revokeBatch', { count: activeBatchTokenIds.length })}
+                      </Button>
+                    ) : (
+                      <span className="text-[11px] text-ink-3">
+                        {batchRevokedCount !== null
+                          ? t('enrollLive.adbScript.batchRevoked', { count: batchRevokedCount })
+                          : t('enrollLive.adbScript.allBatchHandled')}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>

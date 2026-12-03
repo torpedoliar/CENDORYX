@@ -818,6 +818,7 @@ export type ApiAdbScriptDownload = {
   filename: string
   content: string
   tokenId: string
+  tokenIds: string[]
   deviceCount: number
   expiresAt: string
 }
@@ -840,10 +841,17 @@ export async function downloadAdbProvisioningScript(
   const match = /filename="([^"]+)"/.exec(cd)
   const fallbackName = input.platform === "windows" ? "cendoryx-provision.ps1" : "cendoryx-provision.sh"
   const rawCount = Number(res.headers.get("X-Cendoryx-Device-Count") ?? "")
+  const tokenId = res.headers.get("X-Cendoryx-Token-Id") ?? ""
+  const rawIds = (res.headers.get("X-Cendoryx-Token-Ids") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const tokenIds = rawIds.length > 0 ? rawIds : (tokenId ? [tokenId] : [])
   return {
     filename: match ? match[1] : fallbackName,
     content,
-    tokenId: res.headers.get("X-Cendoryx-Token-Id") ?? "",
+    tokenId: tokenId || (tokenIds[0] ?? ""),
+    tokenIds,
     deviceCount: Number.isFinite(rawCount) && rawCount > 0 ? rawCount : (input.device_count ?? 1),
     expiresAt: res.headers.get("X-Cendoryx-Expires-At") ?? "",
   }

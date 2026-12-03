@@ -96,11 +96,8 @@ func proxiedClient(r *http.Request, nets []netip.Prefix) string {
 // forwarded-protocol header only when the immediate peer is a declared trusted proxy. A
 // client that reaches the API directly cannot talk its way into a Secure cookie, and a
 // client that reaches it through a proxy the operator declared gets the proxy's answer.
-func (o Options) forwardedScheme(r *http.Request) bool {
-	if r.TLS != nil {
-		return true
-	}
-	if !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+func (o Options) isTrustedProxyPeer(r *http.Request) bool {
+	if r == nil {
 		return false
 	}
 	nets := o.trustedProxies()
@@ -112,6 +109,16 @@ func (o Options) forwardedScheme(r *http.Request) bool {
 	peer := canonicalHost(r.RemoteAddr)
 	addr, err := netip.ParseAddr(peer)
 	return err == nil && inPrefixes(addr.Unmap(), nets)
+}
+
+func (o Options) forwardedScheme(r *http.Request) bool {
+	if r != nil && r.TLS != nil {
+		return true
+	}
+	if r == nil || !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		return false
+	}
+	return o.isTrustedProxyPeer(r)
 }
 
 func inPrefixes(a netip.Addr, nets []netip.Prefix) bool {

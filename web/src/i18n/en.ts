@@ -2115,7 +2115,12 @@ export const en = {
       "runTitle": "Run on operator computer",
       "copyCommand": "Copy command",
       "prereqReminder": "Before running: factory-reset devices, skip Setup Wizard offline (0 Google/Samsung/Mi accounts), enable Developer Options → USB Debugging (Xiaomi: also enable Install via USB & USB debugging Security settings).",
-      "tokenMeta": "{{count}}× single-use · expires {{expires}}"
+      "tokenMeta": "{{count}}× single-use · expires {{expires}}",
+      "leftoverWarning": "For .sh scripts keep permissions at chmod 600. If provisioning stops early or a device fails, revoke remaining batch tokens below and delete {{file}}.",
+      "revokeBatch": "Revoke unused batch tokens ({{count}})",
+      "revokingBatch": "Revoking batch tokens…",
+      "batchRevoked": "Revoked {{count}} batch token(s).",
+      "allBatchHandled": "All tokens in this batch are already used or revoked."
     }
   },
   "org": {

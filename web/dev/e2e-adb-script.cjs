@@ -205,7 +205,7 @@ async function readDownloadText(download) {
         const filename = `cendoryx-provision-gudang-utama-20261203.${ext}`;
         const script = body.platform === 'windows'
           ? `<#\nCendoryx\n#>\n$DeviceCount = ${deviceCount}\n$ServerUrl = 'https://10.10.6.9:8443'\n$Tokens = @(${rawTokens.map((t) => `'${t}'`).join(', ')})\n$ExpectedApkSha256 = '${sha}'\n$broadcastCmd | & $adb -s $dev shell\n# UsbProvisionReceiver\n`
-          : `#!/usr/bin/env bash\nset -euo pipefail\nDEVICE_COUNT=${deviceCount}\nSERVER_URL='https://10.10.6.9:8443'\nTOKENS=(${rawTokens.map((t) => `'${t}'`).join(' ')})\nEXPECTED_APK_SHA256='${sha}'\nprintf '%s' "$tok" | "$adb_cmd" -s "$dev" shell\n# UsbProvisionReceiver\n`;
+          : `#!/usr/bin/env bash\n# chmod 600\nset -euo pipefail\nDEVICE_COUNT=${deviceCount}\nSERVER_URL='https://10.10.6.9:8443'\nTOKENS=(${rawTokens.map((t) => `'${t}'`).join(' ')})\nEXPECTED_APK_SHA256='${sha}'\nprintf '%s' "$tok" | "$adb_cmd" -s "$dev" shell\n# UsbProvisionReceiver\n`;
         return route.fulfill({
           status: 200,
           headers: {
@@ -220,6 +220,16 @@ async function readDownloadText(download) {
           },
           body: script,
         });
+      }
+      const revokeMatch = /^\/v1\/enrollment-tokens\/([^/]+)\/revoke$/.exec(p);
+      if (revokeMatch && m === 'POST') {
+        const tok = state.tokens.find((t) => t.id === revokeMatch[1]);
+        if (!tok) {
+          return route.fulfill({ status: 404, json: { status: 'not_found', reason: 'not found' } });
+        }
+        tok.status = 'revoked';
+        tok.revoked_at = '2026-12-03T15:05:00Z';
+        return route.fulfill({ json: tok });
       }
       if (p === '/v1/audit-events' && m === 'GET') {
         return route.fulfill({ json: { events: state.auditEvents, next_page_token: '' } });
@@ -293,15 +303,26 @@ async function readDownloadText(download) {
     const shText = await readDownloadText(dlUnix);
     assert.equal(shText.includes('\r'), false, '.sh must use LF only');
     assert.match(shText, /^#!\/usr\/bin\/env bash/);
+    assert.match(shText, /chmod 600/);
     assert.match(shText, /DEVICE_COUNT=2/);
     assert.match(shText, /UsbProvisionReceiver/);
-    await page.getByTestId('adb-script-instructions').getByText(/chmod \+x/).waitFor();
-    console.log('ok: downloaded batch .sh (LF, device_count=2) and showed chmod/run command');
+    await page.getByTestId('adb-script-instructions').getByText(/chmod 600 .* && bash /).waitFor();
+    console.log('ok: downloaded batch .sh (LF, device_count=2) and showed chmod 600 run command');
 
     // Token table shows all 5 issued single-use tokens.
     assert.equal(state.tokens.length, 5);
     assert.equal(await page.locator('tbody tr').count(), 5);
     console.log('ok: all 5 single-use batch tokens appear in token table');
+
+    // Batch revoke button revokes the 2 tokens from the latest downloaded .sh batch.
+    const revokeBatchBtn = page.getByTestId('adb-script-revoke-batch');
+    await revokeBatchBtn.waitFor({ timeout: 5000 });
+    assert.match(await revokeBatchBtn.innerText(), /\(2\)/);
+    await revokeBatchBtn.click();
+    await page.getByText(/Revoked 2 batch token|2 token batch dicabut/).first().waitFor({ timeout: 10000 });
+    assert.equal(state.tokens.filter((t) => t.status === 'revoked').length, 2);
+    assert.equal(state.tokens.filter((t) => t.status === 'active').length, 3);
+    console.log('ok: batch revoke revoked 2 batch tokens via X-Cendoryx-Token-Ids');
 
     // Audit trail records enrollment.adb_script with device_count without raw tokens.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/audit`, { waitUntil: 'domcontentloaded' });

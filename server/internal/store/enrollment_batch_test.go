@@ -58,3 +58,41 @@ func TestEnrollmentBatchProgressTenantScopeAndQuota(t *testing.T) {
 		t.Fatalf("foreign token: %v", err)
 	}
 }
+
+func TestIssueEnrollmentTokensAtomicRollback(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	f := openPolicyFixture(t, ctx)
+	now := time.Now().UTC()
+
+	// Good batch commits every token atomically.
+	okReqs := []IssueEnrollment{
+		{GroupID: f.groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(f.tag + "-b1"), ExpiresAt: now.Add(time.Hour), MaxUses: 1},
+		{GroupID: f.groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(f.tag + "-b2"), ExpiresAt: now.Add(time.Hour), MaxUses: 1},
+	}
+	issued, err := f.app.IssueEnrollmentTokens(ctx, probeTenantA, okReqs, now, f.actor)
+	if err != nil {
+		t.Fatalf("atomic batch issue: %v", err)
+	}
+	if len(issued) != 2 || issued[0].ID == issued[1].ID {
+		t.Fatalf("unexpected issued slice: %+v", issued)
+	}
+
+	// Duplicate hash on item 2 must roll back item 1 in the same transaction.
+	dupHash := HashEnrollmentToken(f.tag + "-b-dup")
+	badReqs := []IssueEnrollment{
+		{GroupID: f.groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(f.tag + "-b-orphan-check"), ExpiresAt: now.Add(time.Hour), MaxUses: 1},
+		{GroupID: f.groupA, ServerAddress: "https://mdm.example", TokenHash: dupHash, ExpiresAt: now.Add(time.Hour), MaxUses: 1},
+		{GroupID: f.groupA, ServerAddress: "https://mdm.example", TokenHash: dupHash, ExpiresAt: now.Add(time.Hour), MaxUses: 1},
+	}
+	if _, err := f.app.IssueEnrollmentTokens(ctx, probeTenantA, badReqs, now, f.actor); err == nil {
+		t.Fatal("expected duplicate token_hash failure")
+	}
+	page, err := f.app.ListEnrollmentTokens(ctx, probeTenantA, 50, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Tokens) != 2 {
+		t.Fatalf("expected rollback leaving only 2 committed tokens, got %d", len(page.Tokens))
+	}
+}

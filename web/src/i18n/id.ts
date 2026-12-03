@@ -2118,7 +2118,12 @@ export const id: Shape<typeof en> = {
       "runTitle": "Jalankan di komputer operator",
       "copyCommand": "Salin perintah",
       "prereqReminder": "Sebelum menjalankan: pastikan perangkat baru di-reset pabrik, lewati Setup Wizard offline (0 akun Google/Samsung/Mi), aktifkan Opsi Pengembang → USB Debugging (Xiaomi: aktifkan juga Install via USB & USB debugging Security settings).",
-      "tokenMeta": "{{count}}× sekali pakai · kedaluwarsa {{expires}}"
+      "tokenMeta": "{{count}}× sekali pakai · kedaluwarsa {{expires}}",
+      "leftoverWarning": "Untuk skrip .sh pastikan izin berkas chmod 600. Jika provisioning berhenti atau ada perangkat gagal, cabut sisa token batch di bawah lalu hapus {{file}}.",
+      "revokeBatch": "Cabut sisa token batch ({{count}})",
+      "revokingBatch": "Mencabut token batch…",
+      "batchRevoked": "{{count}} token batch dicabut.",
+      "allBatchHandled": "Seluruh token dalam batch ini sudah terpakai atau dicabut."
     }
   },
   "org": {

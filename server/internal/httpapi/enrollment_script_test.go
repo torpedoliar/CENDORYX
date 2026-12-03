@@ -69,6 +69,18 @@ func (b *batchEnrollment) IssueEnrollmentToken(ctx context.Context, tenantID str
 	return t, nil
 }
 
+func (b *batchEnrollment) IssueEnrollmentTokens(ctx context.Context, tenantID string, reqs []store.IssueEnrollment, now time.Time, actor store.AuditActor) ([]store.EnrollmentToken, error) {
+	out := make([]store.EnrollmentToken, 0, len(reqs))
+	for _, req := range reqs {
+		t, err := b.IssueEnrollmentToken(ctx, tenantID, req, now, actor)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
 func selfSignedCAPEM(t *testing.T) string {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -398,6 +410,10 @@ func TestEnrollmentScriptsWindowsAndUnixBatchGenerationAndAudit(t *testing.T) {
 		"BEGIN CERTIFICATE",
 		"| & $adb -s $dev shell",
 		"$DeviceCount = 3",
+		"AllowAutoRedirect = false",
+		"CertSha256Hex",
+		"chain.ChainElements",
+		"$TokenIds = @(",
 	} {
 		if !strings.Contains(psBody, want) {
 			t.Errorf(".ps1 missing %q", want)
@@ -420,6 +436,9 @@ func TestEnrollmentScriptsWindowsAndUnixBatchGenerationAndAudit(t *testing.T) {
 	}
 	if cd := rrUnix.Header().Get("Content-Disposition"); cd != `attachment; filename="cendoryx-provision-gudang-utama-1-20261203.sh"` {
 		t.Fatalf("unix Content-Disposition = %q", cd)
+	}
+	if rrUnix.Header().Get("X-Cendoryx-Device-Count") != "2" || len(strings.Split(rrUnix.Header().Get("X-Cendoryx-Token-Ids"), ",")) != 2 {
+		t.Fatalf("unix batch headers: count=%q ids=%q", rrUnix.Header().Get("X-Cendoryx-Device-Count"), rrUnix.Header().Get("X-Cendoryx-Token-Ids"))
 	}
 	shBytes := rrUnix.Body.Bytes()
 	if bytes.Contains(shBytes, []byte("\r")) {
@@ -445,13 +464,16 @@ func TestEnrollmentScriptsWindowsAndUnixBatchGenerationAndAudit(t *testing.T) {
 	}
 	for _, want := range []string{
 		"#!/usr/bin/env bash",
+		"chmod 600",
 		"set -euo pipefail",
 		"DEVICE_COUNT=2",
+		"TOKEN_IDS=(",
 		"https://10.10.6.9:8443",
 		"https://10.10.6.9/agent/cendoryx-agent.apk",
 		meta.SHA256,
 		"UsbProvisionReceiver",
 		"BEGIN CERTIFICATE",
+		`--proto-redir '=https'`,
 		`| "$adb_cmd" -s "$dev" shell`,
 	} {
 		if !strings.Contains(shBody, want) {
@@ -545,10 +567,15 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 	runCase := func(t *testing.T, runner string, isPS bool, devicesSpec string, tokens []string, keepFlag bool, wantExit int, wantRemaining string, wantConsumedTokens []string, wantMaskedInOut []string, forbidRaw []string, wantDeleted bool) {
 		t.Helper()
 		dir := t.TempDir()
+		stateDir := filepath.Join(dir, "state")
 		logFile := filepath.Join(dir, "adb.log")
+		tokIDs := make([]string, len(tokens))
+		for i := range tokens {
+			tokIDs[i] = fmt.Sprintf("00000000-0000-4000-8000-%012d", i+1)
+		}
 		data := adbScriptData{
 			GroupName:         "Gudang Sim",
-			TokenIDs:          []string{"00000000-0000-4000-8000-000000000001"},
+			TokenIDs:          tokIDs,
 			ExpiresAt:         "2026-12-03T12:00:00Z",
 			DeviceCount:       len(tokens),
 			ServerURL:         "https://10.10.6.9:8443",
@@ -587,6 +614,9 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 			"ADB="+mockAdb,
 			"MOCK_ADB_DEVICES="+devicesSpec,
 			"MOCK_ADB_LOG="+logFile,
+			"LOCALAPPDATA="+stateDir,
+			"HOME="+stateDir,
+			"XDG_STATE_HOME="+stateDir,
 		)
 		cmd.Env = env
 		outBytes, err := cmd.CombinedOutput()
@@ -604,6 +634,12 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 		}
 		if !strings.Contains(out, wantRemaining) {
 			t.Fatalf("output missing remaining %q:\n%s", wantRemaining, out)
+		}
+		if wantExit != 0 {
+			wantName := filepath.Base(scriptPath)
+			if !strings.Contains(out, wantName) || (!strings.Contains(out, "SECURITY WARNING:") && !strings.Contains(out, "PERINGATAN KEAMANAN:")) {
+				t.Errorf("expected leftover token warning with script filename %q in output:\n%s", wantName, out)
+			}
 		}
 		for _, m := range wantMaskedInOut {
 			if !strings.Contains(out, m) {
@@ -702,11 +738,400 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 			)
 		})
 	}
+
+	// Re-running a leftover script skips tokens already dispatched in the first run and cleans
+	// up the non-secret state file once the final token is consumed and the script auto-deletes.
+	runRerunCase := func(t *testing.T, runner string, isPS bool) {
+		t.Helper()
+		dir := t.TempDir()
+		stateDir := filepath.Join(dir, "state")
+		tokens := []string{"tokRerun1", "tokRerun2", "tokRerun3"}
+		tokIDs := []string{
+			"00000000-0000-4000-8000-000000000701",
+			"00000000-0000-4000-8000-000000000702",
+			"00000000-0000-4000-8000-000000000703",
+		}
+		data := adbScriptData{
+			GroupName:         "Gudang \u2018A\u2019 \u201aB\u201b; Write-Output (1111+2222) #>",
+			TokenIDs:          tokIDs,
+			ExpiresAt:         "2026-12-03T12:00:00Z",
+			DeviceCount:       len(tokens),
+			ServerURL:         "https://10.10.6.9:8443",
+			Tokens:            tokens,
+			SPKIPins:          "9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70=",
+			AgentAPKURL:       ts.URL + AgentAPKPath,
+			ExpectedAPKSHA256: apkSHA,
+			ServerCAPEM:       caPEM,
+		}
+		var scriptPath string
+		var args []string
+		if isPS {
+			scriptPath = filepath.Join(dir, "rerun.ps1")
+			if err := os.WriteFile(scriptPath, []byte(renderPowerShellProvisionScript(data)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath}
+		} else {
+			scriptPath = filepath.Join(dir, "rerun.sh")
+			if err := os.WriteFile(scriptPath, []byte(renderBashProvisionScript(data)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{scriptPath}
+		}
+
+		// Run 1: two OK devices and one preflight failure consume tokRerun1 and tokRerun2.
+		log1 := filepath.Join(dir, "adb-run1.log")
+		cmd1 := exec.Command(runner, args...)
+		cmd1.Env = append(os.Environ(),
+			"ADB="+mockAdb,
+			"MOCK_ADB_DEVICES=SER-OK-1001:device,SER-ACCOUNTS-4004:device,SER-OK-5005:device",
+			"MOCK_ADB_LOG="+log1,
+			"LOCALAPPDATA="+stateDir,
+			"HOME="+stateDir,
+			"XDG_STATE_HOME="+stateDir,
+		)
+		out1Bytes, err1 := cmd1.CombinedOutput()
+		if err1 == nil {
+			t.Fatalf("run 1 expected non-zero exit:\n%s", string(out1Bytes))
+		}
+		if strings.Contains(string(out1Bytes), "3333") {
+			t.Fatalf("group name executed injected expression:\n%s", string(out1Bytes))
+		}
+		// Ensure state directory stores ONLY token IDs and NEVER raw tokens.
+		var stateFiles []string
+		_ = filepath.WalkDir(stateDir, func(path string, d os.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				stateFiles = append(stateFiles, path)
+				rawState, _ := os.ReadFile(path)
+				for _, secret := range tokens {
+					if strings.Contains(string(rawState), secret) {
+						t.Fatalf("state file %s leaked raw token %q", path, secret)
+					}
+				}
+				if !strings.Contains(string(rawState), tokIDs[0]) || !strings.Contains(string(rawState), tokIDs[1]) || strings.Contains(string(rawState), tokIDs[2]) {
+					t.Fatalf("state file %s unexpected contents:\n%s", path, string(rawState))
+				}
+			}
+			return nil
+		})
+		if len(stateFiles) != 1 {
+			t.Fatalf("expected 1 non-secret state file after run 1, got %v", stateFiles)
+		}
+
+		// Run 2 on the leftover script with 1 newly ready device skips tokRerun1 & tokRerun2 and consumes only tokRerun3.
+		log2 := filepath.Join(dir, "adb-run2.log")
+		cmd2 := exec.Command(runner, args...)
+		cmd2.Env = append(os.Environ(),
+			"ADB="+mockAdb,
+			"MOCK_ADB_DEVICES=SER-OK-6006:device",
+			"MOCK_ADB_LOG="+log2,
+			"LOCALAPPDATA="+stateDir,
+			"HOME="+stateDir,
+			"XDG_STATE_HOME="+stateDir,
+		)
+		out2Bytes, err2 := cmd2.CombinedOutput()
+		out2 := string(out2Bytes)
+		if err2 != nil {
+			t.Fatalf("run 2 expected exit 0, got %v\n%s", err2, out2)
+		}
+		if !strings.Contains(out2, tokIDs[0]) || !strings.Contains(out2, tokIDs[1]) || !strings.Contains(out2, "Skipping already-used token") {
+			t.Errorf("run 2 missing skip messages for used token IDs:\n%s", out2)
+		}
+		if !strings.Contains(out2, "0 / 3") {
+			t.Errorf("run 2 expected remaining 0 / 3:\n%s", out2)
+		}
+		log2Text, err := os.ReadFile(log2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(log2Text), "tokRerun1") || strings.Contains(string(log2Text), "tokRerun2") || !strings.Contains(string(log2Text), "tokRerun3") {
+			t.Fatalf("run 2 adb log must contain ONLY tokRerun3:\n%s", string(log2Text))
+		}
+		if _, err := os.Stat(scriptPath); !os.IsNotExist(err) {
+			t.Errorf("expected exhausted script %s to auto-delete", scriptPath)
+		}
+		if _, err := os.Stat(stateFiles[0]); !os.IsNotExist(err) {
+			t.Errorf("expected state file %s to clean up on auto-delete", stateFiles[0])
+		}
+	}
+
+	for _, psBin := range findPowerShells() {
+		tag := strings.TrimSuffix(strings.ToLower(filepath.Base(psBin)), filepath.Ext(psBin))
+		t.Run(tag+"_rerun_skips_used_tokens", func(t *testing.T) {
+			runRerunCase(t, psBin, true)
+		})
+	}
+	if bashBin := findRealBash(); bashBin != "" {
+		t.Run("bash_rerun_skips_used_tokens", func(t *testing.T) {
+			runRerunCase(t, bashBin, false)
+		})
+	}
+}
+
+func TestUnicodeSingleQuoteAndURLValidation(t *testing.T) {
+	// Smart single quotes (U+2018..U+201B) and non-ASCII URLs must never bypass quoting or URL validation.
+	for _, bad := range []string{
+		"https://mdm.example/path\u2019",
+		"https://mdm.example/café",
+		"https://mdm.example/\n",
+		"http://mdm.example/agent.apk",
+	} {
+		if isSafeHTTPSURL(bad) {
+			t.Errorf("isSafeHTTPSURL accepted unsafe URL %q", bad)
+		}
+	}
+	if !isSafeHTTPSURL("https://mdm.example:8443/agent/cendoryx-agent.apk?v=1") {
+		t.Error("isSafeHTTPSURL rejected valid ASCII HTTPS URL")
+	}
+
+	evilGroup := "Gudang \u2018A\u2019 \u201aB\u201b; Write-Output (1111+2222); #>"
+	quoted := psSingleQuote(evilGroup)
+	for _, q := range []rune{'\u2018', '\u2019', '\u201a', '\u201b'} {
+		if strings.ContainsRune(quoted, q) {
+			t.Errorf("psSingleQuote left smart quote %U in %q", q, quoted)
+		}
+	}
+	commentSafe := sanitizeCommentText(evilGroup)
+	if strings.ContainsAny(commentSafe, "#<>") || strings.ContainsAny(commentSafe, "\u2018\u2019\u201a\u201b") {
+		t.Errorf("sanitizeCommentText left unsafe chars in %q", commentSafe)
+	}
+
+	data := adbScriptData{
+		GroupName:         evilGroup,
+		TokenIDs:          []string{"00000000-0000-4000-8000-000000000801"},
+		ExpiresAt:         "2026-12-03T12:00:00Z",
+		DeviceCount:       1,
+		ServerURL:         "https://10.10.6.9:8443",
+		Tokens:            []string{"tok_smart_quote_test"},
+		SPKIPins:          "9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70=",
+		AgentAPKURL:       "https://10.10.6.9/agent/cendoryx-agent.apk",
+		ExpectedAPKSHA256: strings.Repeat("a1b2c3d4", 8),
+	}
+	ps := renderPowerShellProvisionScript(data)
+	for _, psBin := range findPowerShells() {
+		checkPowerShellSyntax(t, psBin, ps)
+		// Verify PowerShell parses $GroupName cleanly as literal text without executing injected expression.
+		probeFile := filepath.Join(t.TempDir(), "probe.ps1")
+		probeBody := strings.Split(ps, "$ScriptFileName =")[0] + "\nWrite-Output (\"GROUP=\" + $GroupName)\n"
+		if err := os.WriteFile(probeFile, []byte(probeBody), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := exec.Command(psBin, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", probeFile).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s failed smart-quote probe: %v\n%s", psBin, err, string(out))
+		}
+		if !strings.Contains(string(out), "GROUP=Gudang 'A' 'B'; Write-Output (1111+2222);") {
+			t.Errorf("%s unexpected $GroupName evaluation: %s", psBin, string(out))
+		}
+	}
+}
+
+func TestEnrollmentScriptsRedirectDowngradeBlocked(t *testing.T) {
+	plainHits := 0
+	plainSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		plainHits++
+		_, _ = w.Write([]byte("downgraded-apk"))
+	}))
+	defer plainSrv.Close()
+
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, plainSrv.URL+AgentAPKPath, http.StatusFound)
+	}))
+	defer ts.Close()
+	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw}))
+
+	mockAdb := buildMockAdbBinary(t)
+	checkBlocked := func(t *testing.T, runner string, isPS bool) {
+		t.Helper()
+		plainHits = 0
+		dir := t.TempDir()
+		stateDir := filepath.Join(dir, "state")
+		logFile := filepath.Join(dir, "adb.log")
+		data := adbScriptData{
+			GroupName:         "Redirect Test",
+			TokenIDs:          []string{"00000000-0000-4000-8000-000000000811"},
+			ExpiresAt:         "2026-12-03T12:00:00Z",
+			DeviceCount:       1,
+			ServerURL:         "https://10.10.6.9:8443",
+			Tokens:            []string{"tokRedirect1"},
+			SPKIPins:          "9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70=",
+			AgentAPKURL:       ts.URL + AgentAPKPath,
+			ExpectedAPKSHA256: strings.Repeat("00", 32),
+			ServerCAPEM:       caPEM,
+		}
+		var scriptPath string
+		var args []string
+		if isPS {
+			scriptPath = filepath.Join(dir, "redir.ps1")
+			if err := os.WriteFile(scriptPath, []byte(renderPowerShellProvisionScript(data)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath}
+		} else {
+			scriptPath = filepath.Join(dir, "redir.sh")
+			if err := os.WriteFile(scriptPath, []byte(renderBashProvisionScript(data)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{scriptPath}
+		}
+		cmd := exec.Command(runner, args...)
+		cmd.Env = append(os.Environ(),
+			"ADB="+mockAdb,
+			"MOCK_ADB_DEVICES=SER-OK-1001:device",
+			"MOCK_ADB_LOG="+logFile,
+			"LOCALAPPDATA="+stateDir,
+			"HOME="+stateDir,
+			"XDG_STATE_HOME="+stateDir,
+		)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("%s expected error on http:// redirect downgrade, got exit 0:\n%s", runner, string(out))
+		}
+		if plainHits != 0 {
+			t.Fatalf("%s followed redirect to plain http:// (%d hits)", runner, plainHits)
+		}
+		if !strings.Contains(string(out), filepath.Base(scriptPath)) {
+			t.Errorf("%s early failure missing leftover warning with script filename:\n%s", runner, string(out))
+		}
+	}
+
+	for _, psBin := range findPowerShells() {
+		tag := strings.TrimSuffix(strings.ToLower(filepath.Base(psBin)), filepath.Ext(psBin))
+		t.Run(tag, func(t *testing.T) {
+			checkBlocked(t, psBin, true)
+		})
+	}
+	if bashBin := findRealBash(); bashBin != "" {
+		t.Run("bash", func(t *testing.T) {
+			checkBlocked(t, bashBin, false)
+		})
+	}
+}
+
+func TestEnrollmentScriptsTLSConsistencyRejectsUntrustedCA(t *testing.T) {
+	// Neither .ps1 nor .sh may accept an APK server whose certificate is signed by an
+	// untrusted CA not present in ServerCAPEM or the system trust store.
+	apkHits := 0
+	untrustedSrv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		apkHits++
+		_, _ = w.Write([]byte("apk"))
+	}))
+	defer untrustedSrv.Close()
+
+	otherCaPEM := selfSignedCAPEM(t)
+	mockAdb := buildMockAdbBinary(t)
+	checkRejected := func(t *testing.T, runner string, isPS bool) {
+		t.Helper()
+		apkHits = 0
+		dir := t.TempDir()
+		stateDir := filepath.Join(dir, "state")
+		data := adbScriptData{
+			GroupName:         "TLS Consistency",
+			TokenIDs:          []string{"00000000-0000-4000-8000-000000000831"},
+			ExpiresAt:         "2026-12-03T12:00:00Z",
+			DeviceCount:       1,
+			ServerURL:         "https://10.10.6.9:8443",
+			Tokens:            []string{"tokUntrusted1"},
+			SPKIPins:          "9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70=",
+			AgentAPKURL:       untrustedSrv.URL + AgentAPKPath,
+			ExpectedAPKSHA256: strings.Repeat("aa", 32),
+			ServerCAPEM:       otherCaPEM,
+		}
+		var scriptPath string
+		var args []string
+		if isPS {
+			scriptPath = filepath.Join(dir, "untrusted.ps1")
+			if err := os.WriteFile(scriptPath, []byte(renderPowerShellProvisionScript(data)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath}
+		} else {
+			scriptPath = filepath.Join(dir, "untrusted.sh")
+			if err := os.WriteFile(scriptPath, []byte(renderBashProvisionScript(data)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{scriptPath}
+		}
+		cmd := exec.Command(runner, args...)
+		cmd.Env = append(os.Environ(),
+			"ADB="+mockAdb,
+			"MOCK_ADB_DEVICES=SER-OK-1001:device",
+			"MOCK_ADB_LOG="+filepath.Join(dir, "adb.log"),
+			"LOCALAPPDATA="+stateDir,
+			"HOME="+stateDir,
+			"XDG_STATE_HOME="+stateDir,
+		)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			t.Fatalf("%s accepted untrusted CA server:\n%s", runner, string(out))
+		}
+		if apkHits != 0 {
+			t.Fatalf("%s downloaded APK from untrusted CA (%d hits)", runner, apkHits)
+		}
+	}
+	for _, psBin := range findPowerShells() {
+		tag := strings.TrimSuffix(strings.ToLower(filepath.Base(psBin)), filepath.Ext(psBin))
+		t.Run(tag, func(t *testing.T) {
+			checkRejected(t, psBin, true)
+		})
+	}
+	if bashBin := findRealBash(); bashBin != "" {
+		t.Run("bash", func(t *testing.T) {
+			checkRejected(t, bashBin, false)
+		})
+	}
+}
+
+func TestBashBroadcastSingleQuoteEscaping(t *testing.T) {
+	bashBin := findRealBash()
+	if bashBin == "" {
+		t.Skip("bash not found")
+	}
+	data := adbScriptData{
+		GroupName:         "Escape Test",
+		TokenIDs:          []string{"00000000-0000-4000-8000-000000000821"},
+		ExpiresAt:         "2026-12-03T12:00:00Z",
+		DeviceCount:       1,
+		ServerURL:         "https://10.10.6.9:8443/o'reilly",
+		Tokens:            []string{"tok'quoted"},
+		SPKIPins:          "pin'one",
+		AgentAPKURL:       "https://10.10.6.9/agent/cendoryx-agent.apk",
+		ExpectedAPKSHA256: strings.Repeat("aa", 32),
+	}
+	sh := renderBashProvisionScript(data)
+	if !strings.Contains(sh, "sh_sq()") || !strings.Contains(sh, `q_tok="$(sh_sq "$tok")"`) {
+		t.Fatalf(".sh missing sh_sq broadcast quoting")
+	}
+	snippet := `set -euo pipefail
+sh_sq() {
+  local s="$1"
+  local esc="'\''"
+  printf "'%s'" "${s//\'/$esc}"
+}
+tok="tok'with'quotes"
+q_tok="$(sh_sq "$tok")"
+got="$(sh -c "printf '%s' $q_tok")"
+test "$got" = "$tok"
+`
+	if out, err := exec.Command(bashBin, "-c", snippet).CombinedOutput(); err != nil {
+		t.Fatalf("sh_sq roundtrip failed: %v\n%s", err, string(out))
+	}
 }
 
 func buildMockAdbBinary(t *testing.T) string {
 	t.Helper()
-	dir := t.TempDir()
+	dir, err := os.MkdirTemp("", "cdx-mock-adb-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for i := 0; i < 10; i++ {
+			if os.RemoveAll(dir) == nil {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	})
 	src := filepath.Join(dir, "mock_adb.go")
 	binName := "adb"
 	if runtime.GOOS == "windows" {
