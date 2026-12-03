@@ -28,18 +28,22 @@ import id.cendoryx.agent.admin.CendoryxAdminReceiver
 import id.cendoryx.agent.core.AgentPhase
 import id.cendoryx.agent.core.AppsRule
 import id.cendoryx.agent.core.EnrollmentConfig
-import id.cendoryx.agent.core.ShiftEvents
 import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
 import id.cendoryx.agent.core.KioskMode
 import id.cendoryx.agent.core.KioskResolver
 import id.cendoryx.agent.core.KioskRule
 import id.cendoryx.agent.core.OemCompatibility
+import id.cendoryx.agent.core.PolicyRuleNames
 import id.cendoryx.agent.core.PolicyRules
+import id.cendoryx.agent.core.RuleApplyState
+import id.cendoryx.agent.core.RuleOutcome
 import id.cendoryx.agent.core.ScanInput
+import id.cendoryx.agent.core.ShiftEvents
 import id.cendoryx.agent.service.HeartbeatService
 import id.cendoryx.agent.store.AgentStore
 import id.cendoryx.agent.sync.AgentSync
+import id.cendoryx.agent.sync.AndroidPolicyApplier
 import id.cendoryx.agent.sync.KioskCategoryMatcher
 import id.cendoryx.agent.sync.RemoteSessionService
 import id.cendoryx.agent.work.AgentScheduler
@@ -47,6 +51,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 /**
@@ -59,10 +64,14 @@ import java.util.concurrent.Executors
  */
 class StatusActivity : Activity() {
     private lateinit var store: AgentStore
+    private val policyApplier by lazy {
+        AndroidPolicyApplier(applicationContext, CendoryxAdminReceiver.component(this), store)
+    }
     private val feedback by lazy { OperatorFeedback(this) }
 
     /** wipeData and the acknowledgement both block; neither may run on the main thread. */
     private val io = Executors.newSingleThreadExecutor()
+    internal var backgroundExecutor: Executor = io
 
     /**
      * True while a Check In / End Shift write is on the io executor. The shift marker is
@@ -70,6 +79,7 @@ class StatusActivity : Activity() {
      * guard a double-tap queues two logins (or two logouts) before the marker lands.
      */
     private var shiftBusy = false
+    private var kioskReturnBusy = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -102,6 +112,8 @@ class StatusActivity : Activity() {
             if (actionId == EditorInfo.IME_ACTION_DONE || enter) { submitCheckIn(); true } else false
         }
         findViewById<Button>(R.id.end_shift).setOnClickListener { endShiftDialog() }
+        findViewById<Button>(R.id.return_to_kiosk).setOnClickListener { returnToKiosk() }
+        findViewById<TextView>(R.id.kiosk_feedback).setOnClickListener { it.visibility = View.GONE }
         findViewById<Button>(R.id.open_accessibility_settings).setOnClickListener {
             try {
                 startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -239,13 +251,17 @@ class StatusActivity : Activity() {
     private fun applyKioskSelfPin() {
         val dpm = getSystemService(DevicePolicyManager::class.java) ?: return
         if (!dpm.isDeviceOwnerApp(packageName)) return
-        val snapshot = store.policySnapshot() ?: return
-        val rules = try {
-            val obj = Json.parseObject(snapshot)
-            @Suppress("UNCHECKED_CAST")
-            (obj["rules"] as? Map<String, Any?>) ?: emptyMap()
-        } catch (e: JsonException) {
-            return
+        val snapshot = store.policySnapshot()
+        val rules = if (snapshot == null) {
+            emptyMap()
+        } else {
+            try {
+                val obj = Json.parseObject(snapshot)
+                @Suppress("UNCHECKED_CAST")
+                (obj["rules"] as? Map<String, Any?>) ?: emptyMap()
+            } catch (e: JsonException) {
+                return
+            }
         }
         val parsed = PolicyRules.parse(rules)
         val kiosk = parsed.rules.filterIsInstance<KioskRule>().firstOrNull()
@@ -263,21 +279,28 @@ class StatusActivity : Activity() {
             )
         }
         // A correct admin exit PIN pauses the hold (ADR 0055); resolution failure preserves last safe self-pin.
+        val fallbackSafe = if (resolved?.decision?.mode == KioskMode.FAILED || (kiosk == null && rules.containsKey("kiosk"))) {
+            store.lastSafeKiosk()
+        } else null
+        val isMultiAppLauncher = when {
+            fallbackSafe != null -> fallbackSafe.mode == KioskMode.LAUNCHER
+            resolved != null -> resolved.decision.mode == KioskMode.LAUNCHER
+            else -> false
+        }
         val shouldSelfPin = when {
-            resolved?.decision?.mode == KioskMode.FAILED || (kiosk == null && rules.containsKey("kiosk")) -> {
-                val safe = store.lastSafeKiosk()
-                safe != null && safe.mode == KioskMode.SELF_PIN && safe.isAgentSelfPin
-            }
+            fallbackSafe != null -> fallbackSafe.mode == KioskMode.SELF_PIN && fallbackSafe.isAgentSelfPin
             resolved != null -> resolved.decision.mode == KioskMode.SELF_PIN && resolved.isAgentSelfPin
             else -> false
         }
-        val pinSelf = shouldSelfPin && !KioskExitGesture.paused(store)
+        val paused = KioskExitGesture.paused(store)
+        val pinSelf = shouldSelfPin && !paused
+        val keepLauncherLock = isMultiAppLauncher && !paused
         val manager = getSystemService(ActivityManager::class.java)
         val locked = manager?.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED
         try {
             if (pinSelf && !locked) {
                 startLockTask() // the app is allowlisted by the applied policy, so this holds
-            } else if (!pinSelf && locked) {
+            } else if (!pinSelf && !keepLauncherLock && locked) {
                 stopLockTask()
             }
         } catch (e: Exception) {
@@ -364,6 +387,12 @@ class StatusActivity : Activity() {
         findViewById<View>(R.id.shift_scan_hint).visibility = if (sharedLogin && !activeShift) View.VISIBLE else View.GONE
         // Keep the ID field focused so a keyboard-wedge scanner types straight into it.
         if (sharedLogin && !activeShift) findViewById<EditText>(R.id.shift_employee).requestFocus()
+
+        val canReturnToKiosk = policyApplier.hasActiveMultiAppKiosk()
+        findViewById<Button>(R.id.return_to_kiosk).apply {
+            visibility = if (canReturnToKiosk) View.VISIBLE else View.GONE
+            isEnabled = canReturnToKiosk && !kioskReturnBusy
+        }
 
         renderEnrollProgress(state.phase == AgentPhase.ENROLLED, state.credential != null, apply != null && apply.version == seen && seen != null)
 
@@ -467,6 +496,53 @@ class StatusActivity : Activity() {
                 }
             }
             .show()
+    }
+
+    private fun returnToKiosk() {
+        if (kioskReturnBusy) return
+        findViewById<TextView>(R.id.kiosk_feedback).visibility = View.GONE
+        if (!policyApplier.hasActiveMultiAppKiosk()) {
+            render()
+            showKioskError(getString(R.string.kiosk_return_unavailable))
+            return
+        }
+        kioskReturnBusy = true
+        render()
+        backgroundExecutor.execute {
+            val outcome = try {
+                policyApplier.returnToKioskFromStatus()
+            } catch (e: Exception) {
+                RuleOutcome(PolicyRuleNames.KIOSK, RuleApplyState.FAILED, "rejected: " + e.javaClass.simpleName)
+            }
+            runOnUiThread {
+                kioskReturnBusy = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (outcome.state == RuleApplyState.APPLIED) {
+                    findViewById<TextView>(R.id.kiosk_feedback).visibility = View.GONE
+                    finish()
+                } else {
+                    render()
+                    val eligibilityFailure = outcome.reason == AndroidPolicyApplier.REASON_DPM_UNAVAILABLE ||
+                        outcome.reason == AndroidPolicyApplier.REASON_DEVICE_OWNER_REQUIRED ||
+                        outcome.reason == AndroidPolicyApplier.REASON_KIOSK_NOT_ACTIVE ||
+                        !policyApplier.hasActiveMultiAppKiosk()
+                    val message = if (eligibilityFailure) {
+                        getString(R.string.kiosk_return_unavailable)
+                    } else {
+                        getString(R.string.kiosk_return_failed, outcome.reason ?: outcome.state.wire)
+                    }
+                    showKioskError(message)
+                }
+            }
+        }
+    }
+
+    private fun showKioskError(message: String) {
+        findViewById<TextView>(R.id.kiosk_feedback).apply {
+            text = message
+            visibility = View.VISIBLE
+        }
+        feedback.failure()
     }
 
     // ---- helpers -------------------------------------------------------------------------
