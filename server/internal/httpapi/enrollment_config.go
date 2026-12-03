@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -24,6 +25,8 @@ type provisioningConfig struct {
 	AgentAPKSHA256            string
 	AgentAPKSignatureChecksum string
 	ServerCAPEM               string
+	ServerCAPEMError          string
+	HasPrivateServerTLS       bool
 }
 
 type enrollmentConfigResponse struct {
@@ -66,7 +69,10 @@ func resolveProvisioningConfig(r *http.Request, opts Options) provisioningConfig
 		cfg.AgentAPKSHA256 = strings.ToLower(strings.TrimSpace(opts.AgentAPKSHA256))
 	}
 	if opts.NetworkStatus != nil {
-		cfg.ServerCAPEM = strings.TrimSpace(opts.NetworkStatus().ServerCAPEM)
+		st := opts.NetworkStatus()
+		cfg.ServerCAPEM = strings.TrimSpace(st.ServerCAPEM)
+		cfg.ServerCAPEMError = strings.TrimSpace(st.ServerCAPEMError)
+		cfg.HasPrivateServerTLS = st.ManagedPKI || st.StaticTLS
 	}
 	return cfg
 }
@@ -122,6 +128,16 @@ func validateProvisioningConfig(cfg provisioningConfig) []ProvisioningIssue {
 			Field:   "dashboard_url",
 			Message: "Agent APK download URL points to localhost and cannot be reached from other machines.",
 		})
+	} else if cfg.ServerCAPEM == "" && needsEmbeddedAPKCA(cfg, u.Hostname()) {
+		msg := "Agent APK download URL points to a private or server-TLS host without an embedded CA certificate (set CENDORYX_TLS_CERT fullchain or CENDORYX_AGENT_APK_CA_CERT)."
+		if cfg.ServerCAPEMError != "" {
+			msg = cfg.ServerCAPEMError + "."
+		}
+		issues = append(issues, ProvisioningIssue{
+			Code:    "agent_apk_ca_missing",
+			Field:   "agent_apk_ca",
+			Message: msg,
+		})
 	}
 
 	if cfg.AgentAPKURL != "" && !isLowerHex64(cfg.AgentAPKSHA256) {
@@ -133,6 +149,43 @@ func validateProvisioningConfig(cfg provisioningConfig) []ProvisioningIssue {
 	}
 
 	return issues
+}
+
+func needsEmbeddedAPKCA(cfg provisioningConfig, apkHostname string) bool {
+	if cfg.ServerCAPEMError != "" {
+		return true
+	}
+	if isPrivateOrInternalHost(apkHostname) {
+		return true
+	}
+	if cfg.HasPrivateServerTLS && cfg.AgentPublicURL != "" {
+		if au, err := url.Parse(cfg.AgentPublicURL); err == nil && strings.EqualFold(au.Hostname(), apkHostname) {
+			return true
+		}
+	}
+	return false
+}
+
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+func isPrivateOrInternalHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if h == "" {
+		return false
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		a := addr.Unmap()
+		return a.IsPrivate() || a.IsLinkLocalUnicast() || cgnatPrefix.Contains(a)
+	}
+	if !strings.Contains(h, ".") {
+		return true
+	}
+	for _, sfx := range []string{".local", ".internal", ".lan", ".home", ".corp", ".arpa", ".intranet"} {
+		if strings.HasSuffix(h, sfx) {
+			return true
+		}
+	}
+	return false
 }
 
 func isLocalOrUnspecifiedHost(host string) bool {

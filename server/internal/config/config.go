@@ -48,6 +48,7 @@ type Config struct {
 	AgentAPKURL               string
 	AgentAPKSignatureChecksum string
 	AgentAPKSHA256            string
+	AgentAPKCAFile            string
 
 	// AllowedOrigins lists the dashboard origins that may call the API with the session
 	// cookie. Empty means "same origin only".
@@ -260,6 +261,7 @@ func Load() (Config, error) {
 	if c.AgentAPKSHA256 != "" && !isHex64(c.AgentAPKSHA256) {
 		return Config{}, errors.New("CENDORYX_AGENT_APK_SHA256 must be a 64-character hex SHA-256 digest")
 	}
+	c.AgentAPKCAFile = strings.TrimSpace(getenv("CENDORYX_AGENT_APK_CA_CERT"))
 	c.AgentListenAddr = strings.TrimSpace(getenv("CENDORYX_AGENT_LISTEN_ADDR"))
 	if c.AgentListenAddr == "" && managed {
 		c.AgentListenAddr = ":8443"

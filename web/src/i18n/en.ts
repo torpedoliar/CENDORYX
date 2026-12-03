@@ -2093,7 +2093,8 @@ export const en = {
         "agent_apk_url_missing": "No agent APK is uploaded or configured yet.",
         "agent_apk_url_not_https": "Agent APK download URL must use https:// (set Dashboard URL to HTTPS in Settings).",
         "agent_apk_url_localhost": "Agent APK download URL points to localhost, so other operator computers cannot download it.",
-        "agent_apk_sha256_missing": "Agent APK SHA-256 checksum is missing."
+        "agent_apk_sha256_missing": "Agent APK SHA-256 checksum is missing.",
+        "agent_apk_ca_missing": "Agent APK download host uses a private or internal TLS certificate, but no public CA certificate is available to embed (check CENDORYX_TLS_CERT fullchain or CENDORYX_AGENT_APK_CA_CERT)."
       }
     },
     "adbScript": {

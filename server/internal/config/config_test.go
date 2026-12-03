@@ -670,3 +670,15 @@ func TestUpdaterURLAllowsComposeServiceNameAndRejectsExternal(t *testing.T) {
 		})
 	}
 }
+
+func TestAgentAPKCAFileConfig(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_AGENT_APK_CA_CERT", "  /etc/cendoryx/apk-ca.pem  ")
+	got, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AgentAPKCAFile != "/etc/cendoryx/apk-ca.pem" {
+		t.Fatalf("AgentAPKCAFile = %q", got.AgentAPKCAFile)
+	}
+}

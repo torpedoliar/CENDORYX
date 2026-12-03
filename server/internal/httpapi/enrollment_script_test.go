@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -212,15 +214,24 @@ func seedUploadedAPK(t *testing.T, f scriptTestFixture) agentapk.Meta {
 }
 
 func TestValidateProvisioningConfig(t *testing.T) {
+	caPEM := selfSignedCAPEM(t)
 	valid := provisioningConfig{
 		AgentPublicURL:            "https://10.10.6.9:8443",
 		ServerSPKIPins:            []string{"9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70="},
 		AgentAPKURL:               "https://10.10.6.9/agent/cendoryx-agent.apk",
 		AgentAPKSHA256:            strings.Repeat("01234567", 8),
 		AgentAPKSignatureChecksum: "2Hu8SBsZ1pdRCrKUG1W-iVGzyo-5a3XpYyEXnwmT8AY",
+		ServerCAPEM:               caPEM,
 	}
 	if issues := validateProvisioningConfig(valid); len(issues) != 0 {
 		t.Fatalf("valid config had issues: %+v", issues)
+	}
+	// Public hostname without embedded CA uses the system trust store cleanly.
+	publicHost := valid
+	publicHost.AgentAPKURL = "https://cdn.example.com/agent/cendoryx-agent.apk"
+	publicHost.ServerCAPEM = ""
+	if issues := validateProvisioningConfig(publicHost); len(issues) != 0 {
+		t.Fatalf("public host config had issues: %+v", issues)
 	}
 
 	cases := []struct {
@@ -239,6 +250,22 @@ func TestValidateProvisioningConfig(t *testing.T) {
 		{"empty apk url", func(c *provisioningConfig) { c.AgentAPKURL = ""; c.AgentAPKSHA256 = "" }, "agent_apk_url_missing"},
 		{"http apk url", func(c *provisioningConfig) { c.AgentAPKURL = "http://10.10.6.9/agent/cendoryx-agent.apk" }, "agent_apk_url_not_https"},
 		{"localhost apk url", func(c *provisioningConfig) { c.AgentAPKURL = "https://localhost/agent/cendoryx-agent.apk" }, "agent_apk_url_localhost"},
+		{"private ip apk without ca", func(c *provisioningConfig) { c.ServerCAPEM = "" }, "agent_apk_ca_missing"},
+		{"internal hostname apk without ca", func(c *provisioningConfig) {
+			c.AgentAPKURL = "https://mdm.internal/agent/cendoryx-agent.apk"
+			c.ServerCAPEM = ""
+		}, "agent_apk_ca_missing"},
+		{"same server-tls host without ca", func(c *provisioningConfig) {
+			c.AgentPublicURL = "https://mdm.example.com:8443"
+			c.AgentAPKURL = "https://mdm.example.com/agent/cendoryx-agent.apk"
+			c.HasPrivateServerTLS = true
+			c.ServerCAPEM = ""
+		}, "agent_apk_ca_missing"},
+		{"ca load error surfaced", func(c *provisioningConfig) {
+			c.AgentAPKURL = "https://cdn.example.com/agent/cendoryx-agent.apk"
+			c.ServerCAPEM = ""
+			c.ServerCAPEMError = "static TLS certificate file could not be read"
+		}, "agent_apk_ca_missing"},
 		{"missing apk sha256", func(c *provisioningConfig) { c.AgentAPKSHA256 = "" }, "agent_apk_sha256_missing"},
 	}
 	for _, tc := range cases {
@@ -587,39 +614,28 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 		}
 
 		var scriptPath string
-		var cmd *exec.Cmd
+		var args []string
 		if isPS {
 			scriptPath = filepath.Join(dir, "provision.ps1")
 			if err := os.WriteFile(scriptPath, []byte(renderPowerShellProvisionScript(data)), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			args := []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath}
+			args = []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath}
 			if keepFlag {
 				args = append(args, "-KeepScript")
 			}
-			cmd = exec.Command(runner, args...)
 		} else {
 			scriptPath = filepath.Join(dir, "provision.sh")
 			if err := os.WriteFile(scriptPath, []byte(renderBashProvisionScript(data)), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			args := []string{scriptPath}
+			args = []string{scriptPath}
 			if keepFlag {
 				args = append(args, "--keep-script")
 			}
-			cmd = exec.Command(runner, args...)
 		}
 
-		env := append(os.Environ(),
-			"ADB="+mockAdb,
-			"MOCK_ADB_DEVICES="+devicesSpec,
-			"MOCK_ADB_LOG="+logFile,
-			"LOCALAPPDATA="+stateDir,
-			"HOME="+stateDir,
-			"XDG_STATE_HOME="+stateDir,
-		)
-		cmd.Env = env
-		outBytes, err := cmd.CombinedOutput()
+		outBytes, err := runProvisionScript(t, runner, args, mockAdb, devicesSpec, logFile, stateDir, "")
 		exitCode := 0
 		if err != nil {
 			if ee, ok := err.(*exec.ExitError); ok {
@@ -781,16 +797,7 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 
 		// Run 1: two OK devices and one preflight failure consume tokRerun1 and tokRerun2.
 		log1 := filepath.Join(dir, "adb-run1.log")
-		cmd1 := exec.Command(runner, args...)
-		cmd1.Env = append(os.Environ(),
-			"ADB="+mockAdb,
-			"MOCK_ADB_DEVICES=SER-OK-1001:device,SER-ACCOUNTS-4004:device,SER-OK-5005:device",
-			"MOCK_ADB_LOG="+log1,
-			"LOCALAPPDATA="+stateDir,
-			"HOME="+stateDir,
-			"XDG_STATE_HOME="+stateDir,
-		)
-		out1Bytes, err1 := cmd1.CombinedOutput()
+		out1Bytes, err1 := runProvisionScript(t, runner, args, mockAdb, "SER-OK-1001:device,SER-ACCOUNTS-4004:device,SER-OK-5005:device", log1, stateDir, "")
 		if err1 == nil {
 			t.Fatalf("run 1 expected non-zero exit:\n%s", string(out1Bytes))
 		}
@@ -820,16 +827,7 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 
 		// Run 2 on the leftover script with 1 newly ready device skips tokRerun1 & tokRerun2 and consumes only tokRerun3.
 		log2 := filepath.Join(dir, "adb-run2.log")
-		cmd2 := exec.Command(runner, args...)
-		cmd2.Env = append(os.Environ(),
-			"ADB="+mockAdb,
-			"MOCK_ADB_DEVICES=SER-OK-6006:device",
-			"MOCK_ADB_LOG="+log2,
-			"LOCALAPPDATA="+stateDir,
-			"HOME="+stateDir,
-			"XDG_STATE_HOME="+stateDir,
-		)
-		out2Bytes, err2 := cmd2.CombinedOutput()
+		out2Bytes, err2 := runProvisionScript(t, runner, args, mockAdb, "SER-OK-6006:device", log2, stateDir, "")
 		out2 := string(out2Bytes)
 		if err2 != nil {
 			t.Fatalf("run 2 expected exit 0, got %v\n%s", err2, out2)
@@ -974,16 +972,7 @@ func TestEnrollmentScriptsRedirectDowngradeBlocked(t *testing.T) {
 			}
 			args = []string{scriptPath}
 		}
-		cmd := exec.Command(runner, args...)
-		cmd.Env = append(os.Environ(),
-			"ADB="+mockAdb,
-			"MOCK_ADB_DEVICES=SER-OK-1001:device",
-			"MOCK_ADB_LOG="+logFile,
-			"LOCALAPPDATA="+stateDir,
-			"HOME="+stateDir,
-			"XDG_STATE_HOME="+stateDir,
-		)
-		out, err := cmd.CombinedOutput()
+		out, err := runProvisionScript(t, runner, args, mockAdb, "SER-OK-1001:device", logFile, stateDir, "")
 		if err == nil {
 			t.Fatalf("%s expected error on http:// redirect downgrade, got exit 0:\n%s", runner, string(out))
 		}
@@ -1052,16 +1041,7 @@ func TestEnrollmentScriptsTLSConsistencyRejectsUntrustedCA(t *testing.T) {
 			}
 			args = []string{scriptPath}
 		}
-		cmd := exec.Command(runner, args...)
-		cmd.Env = append(os.Environ(),
-			"ADB="+mockAdb,
-			"MOCK_ADB_DEVICES=SER-OK-1001:device",
-			"MOCK_ADB_LOG="+filepath.Join(dir, "adb.log"),
-			"LOCALAPPDATA="+stateDir,
-			"HOME="+stateDir,
-			"XDG_STATE_HOME="+stateDir,
-		)
-		out, err := cmd.CombinedOutput()
+		out, err := runProvisionScript(t, runner, args, mockAdb, "SER-OK-1001:device", filepath.Join(dir, "adb.log"), stateDir, "")
 		if err == nil {
 			t.Fatalf("%s accepted untrusted CA server:\n%s", runner, string(out))
 		}
@@ -1115,6 +1095,253 @@ test "$got" = "$tok"
 `
 	if out, err := exec.Command(bashBin, "-c", snippet).CombinedOutput(); err != nil {
 		t.Fatalf("sh_sq roundtrip failed: %v\n%s", err, string(out))
+	}
+}
+
+func TestEnrollmentScriptsStaticTLSModeAndReadiness(t *testing.T) {
+	// Static TLS (ManagedPKI=false, StaticTLS=true) with public ServerCAPEM is ready and embeds the CA.
+	caPEM := selfSignedCAPEM(t)
+	fOk := newScriptTestServer(t, "admin", func(o *Options, _ *scriptTestFixture) {
+		o.NetworkStatus = func() NetworkStatus { return NetworkStatus{StaticTLS: true, ServerCAPEM: caPEM} }
+	})
+	seedUploadedAPK(t, fOk)
+	rrCfg := do(fOk.h, fOk.cookie, http.MethodGet, "/v1/enrollment/config", "")
+	if rrCfg.Code != http.StatusOK {
+		t.Fatalf("GET config = %d %s", rrCfg.Code, rrCfg.Body.String())
+	}
+	var cfgResp enrollmentConfigResponse
+	_ = json.Unmarshal(rrCfg.Body.Bytes(), &cfgResp)
+	if !cfgResp.ReadyForADBScript || len(cfgResp.Issues) != 0 {
+		t.Fatalf("static TLS with CA should be ready, got %+v", cfgResp)
+	}
+	rrPs := do(fOk.h, fOk.cookie, http.MethodPost, "/v1/enrollment-scripts", `{"group_id":"`+testGroupID+`","platform":"windows"}`, "Origin", "http://localhost:5173")
+	if rrPs.Code != http.StatusOK || !strings.Contains(rrPs.Body.String(), "BEGIN CERTIFICATE") || strings.Contains(rrPs.Body.String(), "PRIVATE KEY") {
+		t.Fatalf("static TLS ps1 failed (%d) or leaked private key", rrPs.Code)
+	}
+
+	// Static TLS with missing/unreadable CA on private APK host blocks readiness and returns 409 agent_apk_ca_missing.
+	fBad := newScriptTestServer(t, "admin", func(o *Options, _ *scriptTestFixture) {
+		o.NetworkStatus = func() NetworkStatus {
+			return NetworkStatus{StaticTLS: true, ServerCAPEMError: "static TLS certificate file could not be read"}
+		}
+	})
+	seedUploadedAPK(t, fBad)
+	rrBadCfg := do(fBad.h, fBad.cookie, http.MethodGet, "/v1/enrollment/config", "")
+	var badCfg enrollmentConfigResponse
+	_ = json.Unmarshal(rrBadCfg.Body.Bytes(), &badCfg)
+	if badCfg.ReadyForADBScript || len(badCfg.Issues) == 0 || badCfg.Issues[0].Code != "agent_apk_ca_missing" {
+		t.Fatalf("expected agent_apk_ca_missing, got %+v", badCfg)
+	}
+	rr409 := do(fBad.h, fBad.cookie, http.MethodPost, "/v1/enrollment-scripts", `{"group_id":"`+testGroupID+`","platform":"unix"}`, "Origin", "http://localhost:5173")
+	if rr409.Code != http.StatusConflict || !strings.Contains(rr409.Body.String(), "agent_apk_ca_missing") {
+		t.Fatalf("expected 409 agent_apk_ca_missing, got %d %s", rr409.Code, rr409.Body.String())
+	}
+}
+
+func staticPrivateCATLSServer(t *testing.T, apkBytes []byte) (*httptest.Server, string, string) {
+	t.Helper()
+	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caTmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(10),
+		Subject:               pkix.Name{CommonName: "Cendoryx Lab Root CA"},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTmpl, caTmpl, &caKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caCert, err := x509.ParseCertificate(caDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	leafKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leafTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(11),
+		Subject:      pkix.Name{CommonName: "127.0.0.1"},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		DNSNames:     []string{"localhost"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	leafDER, err := x509.CreateCertificate(rand.Reader, leafTmpl, caCert, &leafKey.PublicKey, caKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ts := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == AgentAPKPath {
+			w.Header().Set("Content-Type", "application/vnd.android.package-archive")
+			_, _ = w.Write(apkBytes)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	ts.TLS = &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		Certificates: []tls.Certificate{{
+			Certificate: [][]byte{leafDER, caDER},
+			PrivateKey:  leafKey,
+		}},
+	}
+	ts.StartTLS()
+	t.Cleanup(ts.Close)
+
+	leafPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: leafDER}))
+	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER}))
+	return ts, leafPEM + caPEM, leafPEM
+}
+
+func TestEnrollmentScriptsPrivateCAFullchainAndLeafSimulation(t *testing.T) {
+	apkBytes := []byte("static-tls-private-ca-apk-payload")
+	apkSum := sha256.Sum256(apkBytes)
+	apkSHA := hex.EncodeToString(apkSum[:])
+	ts, fullchainPEM, leafOnlyPEM := staticPrivateCATLSServer(t, apkBytes)
+	mockAdb := buildMockAdbBinary(t)
+
+	runStaticCase := func(t *testing.T, runner string, isPS bool, caBundle, tok string) {
+		t.Helper()
+		dir := t.TempDir()
+		stateDir := filepath.Join(dir, "state")
+		data := adbScriptData{
+			GroupName:         "Lab Smoke TLS",
+			TokenIDs:          []string{"00000000-0000-4000-8000-000000000841"},
+			ExpiresAt:         "2026-12-03T12:00:00Z",
+			DeviceCount:       1,
+			ServerURL:         "https://10.10.6.9:19443",
+			Tokens:            []string{tok},
+			SPKIPins:          "9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70=",
+			AgentAPKURL:       ts.URL + AgentAPKPath,
+			ExpectedAPKSHA256: apkSHA,
+			ServerCAPEM:       caBundle,
+		}
+		var scriptPath string
+		var args []string
+		if isPS {
+			scriptPath = filepath.Join(dir, "static.ps1")
+			if err := os.WriteFile(scriptPath, []byte(renderPowerShellProvisionScript(data)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath}
+		} else {
+			scriptPath = filepath.Join(dir, "static.sh")
+			if err := os.WriteFile(scriptPath, []byte(renderBashProvisionScript(data)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{scriptPath}
+		}
+		out, err := runProvisionScript(t, runner, args, mockAdb, "SER-LAB-1001:device", filepath.Join(dir, "adb.log"), stateDir, "")
+		if err != nil {
+			t.Fatalf("%s failed static private CA download: %v\n%s", runner, err, string(out))
+		}
+	}
+
+	for _, psBin := range findPowerShells() {
+		tag := strings.TrimSuffix(strings.ToLower(filepath.Base(psBin)), filepath.Ext(psBin))
+		t.Run(tag+"_fullchain", func(t *testing.T) {
+			runStaticCase(t, psBin, true, fullchainPEM, "tokStaticFull")
+		})
+		t.Run(tag+"_leaf_pin", func(t *testing.T) {
+			runStaticCase(t, psBin, true, leafOnlyPEM, "tokStaticLeaf")
+		})
+	}
+	if bashBin := findRealBash(); bashBin != "" {
+		t.Run("bash_fullchain", func(t *testing.T) {
+			runStaticCase(t, bashBin, false, fullchainPEM, "tokStaticBashFull")
+		})
+	}
+}
+
+func TestEnrollmentScriptsAndroidSerialEnvAndOverride(t *testing.T) {
+	apkBytes := []byte("android-serial-test-apk")
+	apkSum := sha256.Sum256(apkBytes)
+	apkSHA := hex.EncodeToString(apkSum[:])
+	ts, fullchainPEM, _ := staticPrivateCATLSServer(t, apkBytes)
+	mockAdb := buildMockAdbBinary(t)
+
+	runSerialCase := func(t *testing.T, runner string, isPS bool, extraFlag string, androidSerialEnv string, wantConsumedDevice string, forbidDevice string) {
+		t.Helper()
+		dir := t.TempDir()
+		stateDir := filepath.Join(dir, "state")
+		logFile := filepath.Join(dir, "adb.log")
+		data := adbScriptData{
+			GroupName:         "Serial Env",
+			TokenIDs:          []string{"00000000-0000-4000-8000-000000000851", "00000000-0000-4000-8000-000000000852"},
+			ExpiresAt:         "2026-12-03T12:00:00Z",
+			DeviceCount:       2,
+			ServerURL:         "https://10.10.6.9:8443",
+			Tokens:            []string{"tokSerial1", "tokSerial2"},
+			SPKIPins:          "9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70=",
+			AgentAPKURL:       ts.URL + AgentAPKPath,
+			ExpectedAPKSHA256: apkSHA,
+			ServerCAPEM:       fullchainPEM,
+		}
+		var scriptPath string
+		var args []string
+		if isPS {
+			scriptPath = filepath.Join(dir, "serial.ps1")
+			if err := os.WriteFile(scriptPath, []byte(renderPowerShellProvisionScript(data)), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath}
+			if extraFlag != "" {
+				args = append(args, "-Serial", extraFlag)
+			}
+		} else {
+			scriptPath = filepath.Join(dir, "serial.sh")
+			if err := os.WriteFile(scriptPath, []byte(renderBashProvisionScript(data)), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{scriptPath}
+			if extraFlag != "" {
+				args = append(args, "--serial", extraFlag)
+			}
+		}
+		out, err := runProvisionScript(t, runner, args, mockAdb, "SER-OK-1001:device,SER-OK-5005:device", logFile, stateDir, androidSerialEnv)
+		if err != nil {
+			t.Fatalf("%s failed: %v\n%s", runner, err, string(out))
+		}
+		logBytes, err := os.ReadFile(logFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		logText := string(logBytes)
+		if !strings.Contains(logText, "ARGS:-s "+wantConsumedDevice) || strings.Contains(logText, forbidDevice) {
+			t.Fatalf("%s wrong target device selected (want %s, forbid %s):\n%s", runner, wantConsumedDevice, forbidDevice, logText)
+		}
+		if !strings.Contains(string(out), "1 / 2") {
+			t.Errorf("%s expected 1 / 2 remaining tokens when targeting single serial:\n%s", runner, string(out))
+		}
+	}
+
+	for _, psBin := range findPowerShells() {
+		tag := strings.TrimSuffix(strings.ToLower(filepath.Base(psBin)), filepath.Ext(psBin))
+		t.Run(tag+"_env_default", func(t *testing.T) {
+			runSerialCase(t, psBin, true, "", "SER-OK-5005", "SER-OK-5005", "SER-OK-1001")
+		})
+		t.Run(tag+"_flag_wins", func(t *testing.T) {
+			runSerialCase(t, psBin, true, "SER-OK-1001", "SER-OK-5005", "SER-OK-1001", "SER-OK-5005")
+		})
+	}
+	if bashBin := findRealBash(); bashBin != "" {
+		t.Run("bash_env_default", func(t *testing.T) {
+			runSerialCase(t, bashBin, false, "", "SER-OK-5005", "SER-OK-5005", "SER-OK-1001")
+		})
+		t.Run("bash_flag_wins", func(t *testing.T) {
+			runSerialCase(t, bashBin, false, "SER-OK-1001", "SER-OK-5005", "SER-OK-1001", "SER-OK-5005")
+		})
 	}
 }
 
@@ -1261,6 +1488,27 @@ func extractAllQuotedTokens(t *testing.T, body, blockPattern string) []string {
 	return out
 }
 
+func runProvisionScript(t *testing.T, runner string, args []string, mockAdb, devicesSpec, logFile, stateDir, androidSerial string) ([]byte, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, runner, args...)
+	cmd.WaitDelay = 3 * time.Second
+	cmd.Env = append(os.Environ(),
+		"ADB="+mockAdb,
+		"MOCK_ADB_DEVICES="+devicesSpec,
+		"MOCK_ADB_LOG="+logFile,
+		"LOCALAPPDATA="+stateDir,
+		"HOME="+stateDir,
+		"XDG_STATE_HOME="+stateDir,
+		"ANDROID_SERIAL="+androidSerial,
+		"POWERSHELL_TELEMETRY_OPTOUT=1",
+		"POWERSHELL_UPDATECHECK=Off",
+		"DOTNET_CLI_TELEMETRY_OPTOUT=1",
+	)
+	return cmd.CombinedOutput()
+}
+
 func checkPowerShellSyntax(t *testing.T, psBin, script string) {
 	t.Helper()
 	psFile := filepath.Join(t.TempDir(), "provision.ps1")
@@ -1268,7 +1516,12 @@ func checkPowerShellSyntax(t *testing.T, psBin, script string) {
 		t.Fatal(err)
 	}
 	checkCmd := `$errs = $null; [void][System.Management.Automation.Language.Parser]::ParseFile('` + strings.ReplaceAll(psFile, "'", "''") + `', [ref]$null, [ref]$errs); if ($errs -and $errs.Count -gt 0) { $errs | ForEach-Object { Write-Error $_.ToString() }; exit 1 }`
-	if out, err := exec.Command(psBin, "-NoProfile", "-NonInteractive", "-Command", checkCmd).CombinedOutput(); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, psBin, "-NoProfile", "-NonInteractive", "-Command", checkCmd)
+	cmd.WaitDelay = 3 * time.Second
+	cmd.Env = append(os.Environ(), "POWERSHELL_TELEMETRY_OPTOUT=1", "POWERSHELL_UPDATECHECK=Off")
+	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("PowerShell syntax parse failed (%s): %v\n%s", psBin, err, out)
 	}
 }

@@ -29,6 +29,7 @@ type LiveNetwork interface {
 // proxy guide is filled from it.
 type NetworkStatus struct {
 	ManagedPKI       bool       `json:"managed_pki"`
+	StaticTLS        bool       `json:"static_tls,omitempty"`
 	DashboardListen  string     `json:"dashboard_listen"`
 	AgentListen      string     `json:"agent_listen,omitempty"`
 	AgentPublicURL   string     `json:"agent_public_url,omitempty"`
@@ -38,6 +39,7 @@ type NetworkStatus struct {
 	LeafHosts        []string   `json:"leaf_hosts"`
 	DeviceCANotAfter *time.Time `json:"device_ca_not_after,omitempty"`
 	ServerCAPEM      string     `json:"server_ca_pem,omitempty"`
+	ServerCAPEMError string     `json:"-"`
 }
 
 func (o Options) agentPublicURL() string {

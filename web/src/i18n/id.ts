@@ -2096,7 +2096,8 @@ export const id: Shape<typeof en> = {
         "agent_apk_url_missing": "APK agent belum diunggah atau dikonfigurasi.",
         "agent_apk_url_not_https": "URL unduhan APK agent harus memakai https:// (atur URL Dashboard HTTPS di Pengaturan).",
         "agent_apk_url_localhost": "URL unduhan APK agent mengarah ke localhost sehingga komputer operator lain tidak bisa mengunduhnya.",
-        "agent_apk_sha256_missing": "Checksum SHA-256 APK agent belum tersedia."
+        "agent_apk_sha256_missing": "Checksum SHA-256 APK agent belum tersedia.",
+        "agent_apk_ca_missing": "Host unduhan APK agent memakai sertifikat TLS privat/internal, tetapi sertifikat CA publik belum tersedia untuk disematkan (periksa fullchain CENDORYX_TLS_CERT atau CENDORYX_AGENT_APK_CA_CERT)."
       }
     },
     "adbScript": {

@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/pem"
 	"log/slog"
 	"net/netip"
 	"net/url"
+	"os"
+	"strings"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
@@ -71,17 +75,92 @@ func networkStatus(cfg config.Config, live *settings.Service, m *pki.Managed) fu
 	return func() httpapi.NetworkStatus {
 		st := httpapi.NetworkStatus{DashboardListen: cfg.ListenAddr, AgentListen: cfg.AgentListenAddr,
 			AgentPublicURL: live.Current().AgentPublicURL()}
-		if m == nil {
-			return st
+		var caChunks []string
+		seen := map[string]bool{}
+		addPublicPEM := func(raw []byte) bool {
+			extracted := extractPublicCertsPEM(raw)
+			if extracted == "" {
+				return false
+			}
+			for _, part := range splitCertBlocks(extracted) {
+				if !seen[part] {
+					seen[part] = true
+					caChunks = append(caChunks, part)
+				}
+			}
+			return true
 		}
-		ca, leaf, dev := m.ServerCANotAfter(), m.LeafNotAfter(), m.DeviceCANotAfter()
-		st.ManagedPKI = true
-		st.ServerSPKIPins = m.Pins()
-		st.ServerCANotAfter, st.LeafNotAfter, st.DeviceCANotAfter = &ca, &leaf, &dev
-		st.LeafHosts = m.LeafHosts()
-		st.ServerCAPEM = string(m.ServerCAPEM())
+
+		if m != nil {
+			ca, leaf, dev := m.ServerCANotAfter(), m.LeafNotAfter(), m.DeviceCANotAfter()
+			st.ManagedPKI = true
+			st.ServerSPKIPins = m.Pins()
+			st.ServerCANotAfter, st.LeafNotAfter, st.DeviceCANotAfter = &ca, &leaf, &dev
+			st.LeafHosts = m.LeafHosts()
+			_ = addPublicPEM(m.ServerCAPEM())
+		} else if cfg.TLSCertFile != "" {
+			st.StaticTLS = true
+			st.ServerSPKIPins = append([]string(nil), cfg.AgentSPKIPins...)
+			raw, err := os.ReadFile(cfg.TLSCertFile)
+			if err != nil {
+				slog.Warn("cannot read static TLS certificate for provisioning CA bundle", "error", err)
+				st.ServerCAPEMError = "static TLS certificate file could not be read"
+			} else if !addPublicPEM(raw) {
+				st.ServerCAPEMError = "static TLS certificate file contains no valid public X.509 certificates"
+			}
+		}
+
+		if cfg.AgentAPKCAFile != "" {
+			raw, err := os.ReadFile(cfg.AgentAPKCAFile)
+			if err != nil {
+				slog.Warn("cannot read agent APK CA certificate", "error", err)
+				if st.ServerCAPEMError == "" {
+					st.ServerCAPEMError = "configured agent APK CA certificate file could not be read"
+				}
+			} else if !addPublicPEM(raw) && st.ServerCAPEMError == "" {
+				st.ServerCAPEMError = "configured agent APK CA certificate file contains no valid public X.509 certificates"
+			}
+		}
+
+		st.ServerCAPEM = strings.Join(caChunks, "\n")
 		return st
 	}
+}
+
+// extractPublicCertsPEM keeps only valid public X.509 CERTIFICATE blocks and discards any
+// private key or header-bearing PEM blocks so secrets never leave the process.
+func extractPublicCertsPEM(raw []byte) string {
+	rest := raw
+	var blocks []string
+	for {
+		var blk *pem.Block
+		blk, rest = pem.Decode(rest)
+		if blk == nil {
+			break
+		}
+		if blk.Type != "CERTIFICATE" || len(blk.Headers) > 0 {
+			continue
+		}
+		if _, err := x509.ParseCertificate(blk.Bytes); err != nil {
+			continue
+		}
+		blocks = append(blocks, strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: blk.Bytes}))))
+	}
+	return strings.Join(blocks, "\n")
+}
+
+func splitCertBlocks(pemBundle string) []string {
+	var out []string
+	rest := []byte(pemBundle)
+	for {
+		var blk *pem.Block
+		blk, rest = pem.Decode(rest)
+		if blk == nil {
+			break
+		}
+		out = append(out, strings.TrimSpace(string(pem.EncodeToMemory(blk))))
+	}
+	return out
 }
 
 // startSettings opens the live settings: seal box from the master key, one-time seed from

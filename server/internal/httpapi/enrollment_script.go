@@ -612,11 +612,18 @@ public static class CendoryxPinnedTls {
                         custom.ChainPolicy.ExtraStore.Add(ca);
                     }
                     if (!custom.Build(cert)) return false;
+                    string leafSha256 = CertSha256Hex(cert);
+                    bool leafPinned = caSha256s.Contains(leafSha256);
                     foreach (X509ChainStatus st in custom.ChainStatus) {
-                        if ((st.Status & ~X509ChainStatusFlags.UntrustedRoot) != 0) {
+                        X509ChainStatusFlags disallowed = st.Status & ~X509ChainStatusFlags.UntrustedRoot;
+                        if (leafPinned) {
+                            disallowed &= ~X509ChainStatusFlags.PartialChain;
+                        }
+                        if (disallowed != 0) {
                             return false;
                         }
                     }
+                    if (leafPinned) return true;
                     if (custom.ChainElements.Count == 0) return false;
                     string rootSha256 = CertSha256Hex(custom.ChainElements[custom.ChainElements.Count - 1].Certificate);
                     return caSha256s.Contains(rootSha256);
@@ -709,6 +716,10 @@ try {
     $results = New-Object System.Collections.Generic.List[object]
     $hasFailure = $false
     $targets = New-Object System.Collections.Generic.List[string]
+
+    if (-not $Serial -and $env:ANDROID_SERIAL) {
+        $Serial = $env:ANDROID_SERIAL.Trim()
+    }
 
     if ($Serial) {
         if ($unauthorized -contains $Serial) {
@@ -1000,7 +1011,9 @@ func renderBashProvisionScript(d adbScriptData) string {
 	b.WriteString("EXPECTED_APK_SHA256=" + shSingleQuote(d.ExpectedAPKSHA256) + "\n")
 	b.WriteString("SERVER_CA_PEM=" + shSingleQuote(strings.ReplaceAll(d.ServerCAPEM, "\r\n", "\n")) + "\n\n")
 
-	b.WriteString(`SERIAL=""
+	b.WriteString(`SERIAL="${ANDROID_SERIAL:-}"
+SERIAL="${SERIAL#"${SERIAL%%[![:space:]]*}"}"
+SERIAL="${SERIAL%"${SERIAL##*[![:space:]]}"}"
 ADB_BIN="${ADB:-}"
 KEEP_SCRIPT=0
 TMP_DIR=""
