@@ -340,22 +340,20 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 
 		if requiresPR2 && !hasCapability(dev.agentCapabilities, KioskCapabilityCategoriesV1) {
 			anyMissingCatCap = true
-			if hasCategoryItems {
-				report.UnmetDevices = append(report.UnmetDevices, KioskPreflightUnmetDevice{
-					DeviceID:            dev.id,
-					DeviceName:          dev.name,
-					SerialNumber:        dev.serialNumber,
-					Manufacturer:        dev.manufacturer,
-					Model:               dev.model,
-					AgentVersion:        dev.agentVersion,
-					AgentVersionCode:    dev.agentVersionCode,
-					ConnectionState:     connState,
-					InventoryReportedAt: reportedAtStr,
-					Reason:              "agent_unsupported",
-					UnmetItems:          uniformUnmetItems(required, "agent_unsupported"),
-				})
-				continue
-			}
+			report.UnmetDevices = append(report.UnmetDevices, KioskPreflightUnmetDevice{
+				DeviceID:            dev.id,
+				DeviceName:          dev.name,
+				SerialNumber:        dev.serialNumber,
+				Manufacturer:        dev.manufacturer,
+				Model:               dev.model,
+				AgentVersion:        dev.agentVersion,
+				AgentVersionCode:    dev.agentVersionCode,
+				ConnectionState:     connState,
+				InventoryReportedAt: reportedAtStr,
+				Reason:              "agent_unsupported",
+				UnmetItems:          uniformUnmetItems(required, "agent_unsupported"),
+			})
+			continue
 		}
 
 		if dev.reportedAt == nil {
@@ -392,7 +390,7 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 			continue
 		}
 
-		unmet := evaluateDeviceItems(dev, required, overrides, blockedSet)
+		unmet := evaluateDeviceItems(dev, required, overrides, blockedSet, requiresPR2)
 		if len(unmet) > 0 {
 			report.UnmetDevices = append(report.UnmetDevices, KioskPreflightUnmetDevice{
 				DeviceID:            dev.id,
@@ -421,7 +419,7 @@ func checkKioskReadinessTx(ctx context.Context, tx pgx.Tx, policyID string, rule
 		// on pre-PR2 devices or diverge from allowlist.
 		report.Ready = false
 		report.PublishBlockedReason = PublishBlockedItemsAllowlistMismatch
-	} else if hasCategoryItems && anyMissingCatCap {
+	} else if requiresPR2 && anyMissingCatCap {
 		report.Ready = false
 		report.PublishBlockedReason = PublishBlockedAgentUpgradeRequired
 	} else {
@@ -452,6 +450,13 @@ func containsString(list []string, target string) bool {
 	return false
 }
 
+func launchableSatisfied(launchable *bool, requireExplicitTrue bool) bool {
+	if launchable == nil {
+		return !requireExplicitTrue
+	}
+	return *launchable
+}
+
 func resolveDeviceCategoryPackage(
 	dev *preflightDeviceState,
 	category string,
@@ -475,7 +480,7 @@ func resolveDeviceCategoryPackage(
 			if !installed {
 				return "", "missing_package", overridePkg
 			}
-			if app.launchable != nil && !*app.launchable {
+			if !launchableSatisfied(app.launchable, true) {
 				return "", "not_launchable", overridePkg
 			}
 			return overridePkg, "", ""
@@ -538,6 +543,7 @@ func evaluateDeviceItems(
 	required []policyrules.KioskItem,
 	overrides map[overrideLookupKey]string,
 	blockedSet map[string]bool,
+	requiresPR2 bool,
 ) []KioskPreflightUnmetItem {
 	var unmet []KioskPreflightUnmetItem
 	for _, item := range required {
@@ -557,7 +563,7 @@ func evaluateDeviceItems(
 					Package: item.Package,
 					Reason:  "missing_package",
 				})
-			} else if app.launchable != nil && !*app.launchable {
+			} else if !launchableSatisfied(app.launchable, requiresPR2) {
 				unmet = append(unmet, KioskPreflightUnmetItem{
 					Type:    "package",
 					Package: item.Package,

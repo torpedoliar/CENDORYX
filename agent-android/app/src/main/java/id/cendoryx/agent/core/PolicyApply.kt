@@ -100,6 +100,12 @@ interface PolicyApplier {
      * the platform default by the implementation, so a weaker policy can take effect.
      */
     fun applyAll(rules: List<PolicyRule>): List<RuleOutcome>
+
+    /**
+     * Enforces a parsed policy while knowing which rules failed to parse ([ParsedRules.unsupported]),
+     * so a malformed rule does not trigger a false "rule removed" reset or emit a duplicate outcome.
+     */
+    fun applyAll(parsed: ParsedRules): List<RuleOutcome> = applyAll(parsed.rules)
 }
 
 /** Builds an outcome for a rule without applying it (service missing, device not owner). */

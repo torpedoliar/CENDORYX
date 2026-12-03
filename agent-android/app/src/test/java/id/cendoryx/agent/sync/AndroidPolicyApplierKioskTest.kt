@@ -12,12 +12,35 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.provider.MediaStore
 import id.cendoryx.agent.admin.CendoryxAdminReceiver
+import id.cendoryx.agent.core.AckLedger
+import id.cendoryx.agent.core.AckOutcome
+import id.cendoryx.agent.core.AckReceipt
+import id.cendoryx.agent.core.AgentApi
+import id.cendoryx.agent.core.AgentCommand
+import id.cendoryx.agent.core.AgentCredential
+import id.cendoryx.agent.core.AgentPhase
+import id.cendoryx.agent.core.AgentResponse
+import id.cendoryx.agent.core.AgentSession
+import id.cendoryx.agent.core.AgentState
+import id.cendoryx.agent.core.AgentWire
 import id.cendoryx.agent.core.AppsRule
+import id.cendoryx.agent.core.BackoffPolicy
+import id.cendoryx.agent.core.CommandAction
+import id.cendoryx.agent.core.CommandExecutor
+import id.cendoryx.agent.core.DeviceFacts
+import id.cendoryx.agent.core.EnrollmentGrant
+import id.cendoryx.agent.core.ExecutionResult
+import id.cendoryx.agent.core.HeartbeatFacts
 import id.cendoryx.agent.core.KioskItem
 import id.cendoryx.agent.core.KioskLayout
 import id.cendoryx.agent.core.KioskMode
 import id.cendoryx.agent.core.KioskRule
+import id.cendoryx.agent.core.PolicyRules
+import id.cendoryx.agent.core.PublishedAgentPolicy
+import id.cendoryx.agent.core.Retrier
 import id.cendoryx.agent.core.RuleApplyState
+import id.cendoryx.agent.core.SyncEngine
+import id.cendoryx.agent.core.SyncOutcome
 import id.cendoryx.agent.store.AgentStore
 import id.cendoryx.agent.ui.KioskLauncherActivity
 import org.junit.Assert.assertEquals
@@ -191,4 +214,184 @@ class AndroidPolicyApplierKioskTest {
         assertEquals(RuleApplyState.FAILED, blockedRes.first { it.rule == "kiosk" }.state)
         assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
     }
+
+    @Test fun parseFailureOnKioskPreservesLastSafeKioskAndEmitsSingleUnsupportedStatus() {
+        installLaunchableApp("com.vendor.cam", "Vendor Camera", IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE), system = true)
+        installLaunchableApp("com.google.android.permissioncontroller", "Perm Controller", system = true)
+        installLaunchableApp("com.google.android.providers.media.module", "Media", system = true)
+
+        var lastHeartbeat: HeartbeatFacts? = null
+        val policyQueue = ArrayDeque<PublishedAgentPolicy>()
+        val fakeApi = object : AgentApi {
+            override fun enroll(token: String, facts: DeviceFacts): AgentResponse<EnrollmentGrant> =
+                AgentResponse.Rejected(500, "unused")
+
+            override fun heartbeat(credential: String, facts: HeartbeatFacts): AgentResponse<AgentWire.HeartbeatReply> {
+                lastHeartbeat = facts
+                return AgentResponse.Success(AgentWire.HeartbeatReply(deviceMode = null))
+            }
+
+            override fun fetchPolicy(credential: String): AgentResponse<PublishedAgentPolicy?> =
+                AgentResponse.Success(policyQueue.removeFirstOrNull())
+
+            override fun claimCommands(credential: String, limit: Int): AgentResponse<List<AgentCommand>> =
+                AgentResponse.Success(emptyList())
+
+            override fun ack(credential: String, commandId: String, ack: AckOutcome): AgentResponse<AckReceipt> =
+                AgentResponse.Success(AckReceipt(commandId, "dev-1", ack.result))
+        }
+        val executor = object : CommandExecutor {
+            override fun execute(action: CommandAction): ExecutionResult = ExecutionResult.Succeeded
+            override fun wipeBlockedReason(): String? = null
+        }
+        val engine = SyncEngine(
+            api = fakeApi,
+            executor = executor,
+            ledger = AckLedger(),
+            session = AgentSession(AgentState(AgentPhase.ENROLLED, AgentCredential("dev-1", "t-1", "g-1", "sec", null))),
+            retrier = Retrier(BackoffPolicy(baseMs = 1, maxMs = 1, maxAttempts = 1)),
+            retainPolicy = { true },
+            policyApplier = applier,
+            persistApplyState = { true },
+        )
+        val baseFacts = HeartbeatFacts(batteryPercent = 90, storageFreeBytes = 10_000L, agentVersion = "0.3.0")
+
+        // 1. Apply valid Stage 2 kiosk policy -> lastSafeKiosk saved and lockTask active.
+        policyQueue.addLast(
+            PublishedAgentPolicy(
+                "p-1", 1, "2026-12-03T00:00:00Z",
+                mapOf("kiosk" to mapOf("items" to listOf(mapOf("type" to "category", "category" to "camera")))),
+            ),
+        )
+        assertEquals(SyncOutcome.SYNCED, engine.sync(baseFacts).outcome)
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertNotNull(store.lastSafeKiosk())
+
+        // 2. Push policy with malformed "kiosk" key -> parse fails -> MUST keep lockTask & lastSafeKiosk,
+        //    and policy_rule_status MUST contain exactly ONE "kiosk" entry ("unsupported").
+        policyQueue.addLast(
+            PublishedAgentPolicy(
+                "p-1", 2, "2026-12-03T00:01:00Z",
+                mapOf("kiosk" to mapOf("items" to "not-an-array")),
+            ),
+        )
+        assertEquals(SyncOutcome.SYNCED, engine.sync(baseFacts).outcome)
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertEquals(
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+            app.packageManager.getComponentEnabledSetting(kioskComp),
+        )
+        assertNotNull(store.lastSafeKiosk())
+        val kioskStatuses = (lastHeartbeat?.policyRuleStatus ?: emptyList()).filter { it["rule"] == "kiosk" }
+        assertEquals(1, kioskStatuses.size)
+        assertEquals("unsupported", kioskStatuses.single()["state"])
+
+        // 3. Push policy with NO "kiosk" key at all -> MUST call clearKiosk and clearLastSafeKiosk.
+        policyQueue.addLast(
+            PublishedAgentPolicy(
+                "p-1", 3, "2026-12-03T00:02:00Z",
+                mapOf("camera" to mapOf("disabled" to false)),
+            ),
+        )
+        assertEquals(SyncOutcome.SYNCED, engine.sync(baseFacts).outcome)
+        assertFalse(dpm.isLockTaskPermitted(app.packageName))
+        assertFalse(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertNull(store.lastSafeKiosk())
+        val clearedStatuses = (lastHeartbeat?.policyRuleStatus ?: emptyList()).filter { it["rule"] == "kiosk" }
+        assertEquals(1, clearedStatuses.size)
+        assertEquals("applied", clearedStatuses.single()["state"])
+    }
+
+    @Test fun resolutionFailureAfterExitPinPauseReappliesLastSafeLauncherAndReportsFailed() {
+        installLaunchableApp("com.vendor.cam", "Vendor Camera", IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE), system = true)
+        installLaunchableApp("com.google.android.permissioncontroller", "Perm Controller", system = true)
+        installLaunchableApp("com.google.android.providers.media.module", "Media", system = true)
+
+        val safeRule = KioskRule(
+            allowlist = emptyList(),
+            items = listOf(KioskItem.Category("camera")),
+            hasItems = true,
+        )
+        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(safeRule)).first { it.rule == "kiosk" }.state)
+        assertEquals(KioskMode.LAUNCHER, store.lastSafeKiosk()?.mode)
+
+        // Simulate exit PIN pause releasing lock task & HOME temporarily.
+        store.setKioskPausedUntil(System.currentTimeMillis() + 60_000L)
+        applier.releaseKioskForPause()
+        shadowOf(app).clearNextStartedActivities()
+        assertFalse(dpm.isLockTaskPermitted(app.packageName))
+        assertFalse(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertEquals(stockComp, resolvedHome())
+
+        val failingRule = KioskRule(
+            allowlist = emptyList(),
+            items = listOf(KioskItem.Category("notes")),
+            hasItems = true,
+        )
+
+        // While pause is still active, pause is respected (stays unlocked) and outcome is FAILED.
+        val duringPause = applier.applyAll(listOf(failingRule)).first { it.rule == "kiosk" }
+        assertEquals(RuleApplyState.FAILED, duringPause.state)
+        assertFalse(dpm.isLockTaskPermitted(app.packageName))
+        assertEquals(stockComp, resolvedHome())
+        assertNull(shadowOf(app).nextStartedActivity)
+
+        // Once exit-PIN pause expires, resolution failure MUST re-apply lastSafeKiosk while reporting FAILED.
+        store.setKioskPausedUntil(System.currentTimeMillis() - 1_000L)
+        val afterPause = applier.applyAll(listOf(failingRule)).first { it.rule == "kiosk" }
+        assertEquals(RuleApplyState.FAILED, afterPause.state)
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertTrue(dpm.isLockTaskPermitted("com.google.android.permissioncontroller"))
+        assertEquals(kioskComp, resolvedHome())
+        assertEquals(kioskComp, shadowOf(app).nextStartedActivity?.component)
+    }
+
+    @Test fun resolutionFailureAfterExitPinPauseReappliesLastSafeSelfPinAndReportsFailed() {
+        installLaunchableApp("com.vendor.cam", "Vendor Camera", IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE), system = true)
+        installLaunchableApp("com.google.android.permissioncontroller", "Perm Controller", system = true)
+
+        val singleRule = KioskRule(
+            allowlist = emptyList(),
+            layout = KioskLayout(mode = "single"),
+            items = listOf(KioskItem.Category("camera")),
+            hasItems = true,
+        )
+        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(singleRule)).first { it.rule == "kiosk" }.state)
+        assertEquals(KioskMode.SELF_PIN, store.lastSafeKiosk()?.mode)
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+
+        // Simulate exit PIN pause releasing lock task packages.
+        store.setKioskPausedUntil(System.currentTimeMillis() + 60_000L)
+        applier.releaseKioskForPause()
+        assertFalse(dpm.isLockTaskPermitted("com.vendor.cam"))
+
+        val failingRule = KioskRule(
+            allowlist = emptyList(),
+            layout = KioskLayout(mode = "single"),
+            items = listOf(KioskItem.Category("notes")),
+            hasItems = true,
+        )
+
+        // While pause is active, stay unlocked and report FAILED.
+        assertEquals(RuleApplyState.FAILED, applier.applyAll(listOf(failingRule)).first { it.rule == "kiosk" }.state)
+        assertFalse(dpm.isLockTaskPermitted("com.vendor.cam"))
+
+        // After pause ends, re-apply SELF_PIN lockTaskPackages (without setting kiosk HOME) and report FAILED.
+        store.setKioskPausedUntil(System.currentTimeMillis() - 1_000L)
+        val afterPause = applier.applyAll(listOf(failingRule)).first { it.rule == "kiosk" }
+        assertEquals(RuleApplyState.FAILED, afterPause.state)
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertTrue(dpm.isLockTaskPermitted("com.google.android.permissioncontroller"))
+        assertFalse(dpm.isLockTaskPermitted(app.packageName))
+        assertEquals(stockComp, resolvedHome())
+    }
+
+    private fun resolvedHome(): ComponentName? =
+        app.packageManager.resolveActivity(
+            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+            PackageManager.MATCH_DEFAULT_ONLY,
+        )?.activityInfo?.let { ComponentName(it.packageName, it.name) }
 }

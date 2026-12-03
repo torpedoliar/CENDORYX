@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -213,6 +214,16 @@ func TestAgentLoopHeartbeatAndCommands(t *testing.T) {
 		}
 		if len(caps) != 0 {
 			t.Fatalf("agent_capabilities = %v, want empty '{}' after absent heartbeat", caps)
+		}
+	})
+
+	t.Run("agent_capabilities constraint rejects NULL array elements", func(t *testing.T) {
+		_, err := pMig.pool.Exec(ctx, "UPDATE device SET agent_capabilities = ARRAY['kiosk_categories_v1', NULL::text] WHERE id = $1", deviceID)
+		if err == nil {
+			t.Fatal("expected CHECK constraint device_agent_capabilities_valid to reject NULL element, got nil")
+		}
+		if !strings.Contains(err.Error(), "device_agent_capabilities_valid") {
+			t.Fatalf("unexpected error for NULL agent_capabilities element: %v", err)
 		}
 	})
 

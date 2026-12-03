@@ -551,7 +551,7 @@ func TestKioskPreflightAndPublishStage2(t *testing.T) {
 	insertApp(devOnline, "com.sli.service", false, &boolFalse, nil, nil, now.Add(-10*time.Minute))
 
 	insertApp(devOfflineFresh, "com.zebra.cam", false, &boolTrue, nil, nil, now.Add(-23*time.Hour))
-	insertApp(devOfflineFresh, "com.sli.qc", false, nil, nil, nil, now.Add(-23*time.Hour))
+	insertApp(devOfflineFresh, "com.sli.qc", false, &boolTrue, nil, nil, now.Add(-23*time.Hour))
 
 	insertApp(devOfflineStale, "com.sec.android.app.camera", true, &boolTrue, []string{"camera"}, nil, now.Add(-24*time.Hour))
 	insertApp(devLegacy, "com.sec.android.app.camera", true, &boolTrue, []string{"camera"}, nil, now.Add(-10*time.Minute))
@@ -627,7 +627,8 @@ func TestKioskPreflightAndPublishStage2(t *testing.T) {
 		t.Fatalf("default tie-break = (%q, %q), want com.a.def", pkg, reason)
 	}
 
-	// 5. Legacy allowlist compatibility: package-only items without allowlist still blocked by mismatch while devLegacy lacks cap.
+	// 5. Legacy allowlist compatibility: package-only items without allowlist still blocked by mismatch while devLegacy lacks cap,
+	//    and devLegacy MUST appear in UnmetDevices with agent_unsupported across all Stage 2 policy shapes.
 	for _, bad := range []string{
 		`{"kiosk":{"items":[{"type":"package","package":"com.sli.qc"}]}}`,
 		`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc","com.extra.pkg"],"items":[{"type":"package","package":"com.sli.qc"}]}}`,
@@ -641,6 +642,34 @@ func TestKioskPreflightAndPublishStage2(t *testing.T) {
 		}
 		if rep.Ready || rep.PublishBlockedReason != PublishBlockedItemsAllowlistMismatch {
 			t.Fatalf("preflight %s = %+v, want mismatch", bad, rep)
+		}
+	}
+	insertApp(devLegacy, "com.sli.qc", false, &boolTrue, nil, nil, now.Add(-10*time.Minute))
+	for _, stage2Rule := range []string{
+		`{"kiosk":{"items":[{"type":"category","category":"camera"}]}}`,
+		`{"kiosk":{"items":[{"type":"category","category":"camera"}],"layout":{"mode":"single"}}}`,
+		`{"kiosk":{"items":[{"type":"category","category":"camera"}],"model_overrides":[{"manufacturer":"Zebra Technologies","model":"TC52","category":"camera","package":"com.zebra.cam"}]}}`,
+		`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc"],"items":[{"type":"category","category":"camera"},{"type":"package","package":"com.sli.qc"}]}}`,
+		`{"kiosk":{"items":[{"type":"package","package":"com.sli.qc"}]}}`,
+	} {
+		rep, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, []byte(stage2Rule), now)
+		if err != nil {
+			t.Fatalf("stage2 unsupported check %s: %v", stage2Rule, err)
+		}
+		if rep.Ready {
+			t.Fatalf("stage2 %s unexpectedly ready while devLegacy lacks cap: %+v", stage2Rule, rep)
+		}
+		var foundLegacy *KioskPreflightUnmetDevice
+		for i := range rep.UnmetDevices {
+			if rep.UnmetDevices[i].DeviceID == devLegacy {
+				foundLegacy = &rep.UnmetDevices[i]
+				break
+			}
+		}
+		if foundLegacy == nil || foundLegacy.Reason != "agent_unsupported" ||
+			foundLegacy.AgentVersion == nil || *foundLegacy.AgentVersion != "0.2.0-pr1" ||
+			foundLegacy.AgentVersionCode == nil || *foundLegacy.AgentVersionCode != 8 {
+			t.Fatalf("stage2 %s missing agent_unsupported for devLegacy: %+v", stage2Rule, rep.UnmetDevices)
 		}
 	}
 
@@ -698,5 +727,87 @@ func TestKioskPreflightAndPublishStage2(t *testing.T) {
 		if err != nil || pub.Policy.PublishedVersion == nil {
 			t.Fatalf("publish rollback %s failed: %v", rollbackRules, err)
 		}
+	}
+
+	// 8. Stage 2 launchable IS NULL parity: manual package and model_overrides with launchable = NULL
+	//    MUST be rejected (ready=false, publish returns KioskPreflightError/422) when Stage 2 is required,
+	//    while legacy allowlist-only continues to accept launchable = NULL.
+	insertApp(devOnline, "com.sli.qc", false, nil, nil, nil, now.Add(-5*time.Minute))
+	insertApp(devOfflineFresh, "com.zebra.cam", false, nil, nil, nil, now.Add(-1*time.Hour))
+
+	for _, tc := range []struct {
+		name  string
+		rules string
+		devID string
+		pkg   string
+	}{
+		{
+			name:  "manual package mixed with category",
+			rules: `{"kiosk":{"items":[{"type":"category","category":"camera"},{"type":"package","package":"com.sli.qc"}]}}`,
+			devID: devOnline,
+			pkg:   "com.sli.qc",
+		},
+		{
+			name:  "manual package-only without allowlist",
+			rules: `{"kiosk":{"items":[{"type":"package","package":"com.sli.qc"}]}}`,
+			devID: devOnline,
+			pkg:   "com.sli.qc",
+		},
+		{
+			name:  "model_overrides target with launchable NULL",
+			rules: `{"kiosk":{"items":[{"type":"category","category":"camera"}],"model_overrides":[{"manufacturer":"Zebra Technologies","model":"TC52","category":"camera","package":"com.zebra.cam"}]}}`,
+			devID: devOfflineFresh,
+			pkg:   "com.zebra.cam",
+		},
+	} {
+		cur, err := f.app.GetPolicy(ctx, probeTenantA, f.policyA)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, cur.Policy.Revision, []byte(tc.rules), now, f.actor)
+		if err != nil {
+			t.Fatalf("%s save draft: %v", tc.name, err)
+		}
+		rep, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, nil, now)
+		if err != nil {
+			t.Fatalf("%s preflight: %v", tc.name, err)
+		}
+		if rep.Ready {
+			t.Fatalf("%s unexpectedly ready with launchable IS NULL: %+v", tc.name, rep)
+		}
+		matched := false
+		for _, u := range rep.UnmetDevices {
+			if u.DeviceID == tc.devID {
+				for _, item := range u.UnmetItems {
+					if item.Package == tc.pkg && item.Reason == "not_launchable" {
+						matched = true
+					}
+				}
+			}
+		}
+		if !matched {
+			t.Fatalf("%s missing not_launchable for %s (%s): %+v", tc.name, tc.devID, tc.pkg, rep.UnmetDevices)
+		}
+		var nullLaunchErr *KioskPreflightError
+		if _, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision, now, f.actor); !errors.As(err, &nullLaunchErr) {
+			t.Fatalf("%s publish err = %v, want *KioskPreflightError", tc.name, err)
+		}
+	}
+
+	// Legacy allowlist-only policy MUST still accept launchable = NULL.
+	cur, err := f.app.GetPolicy(ctx, probeTenantA, f.policyA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err = f.app.SaveDraft(ctx, probeTenantA, f.policyA, cur.Policy.Revision, []byte(`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc"]}}`), now, f.actor)
+	if err != nil {
+		t.Fatalf("save legacy allowlist with launchable NULL: %v", err)
+	}
+	legacyRep, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, nil, now)
+	if err != nil || !legacyRep.Ready {
+		t.Fatalf("legacy allowlist with launchable NULL = %+v (%v), want ready=true", legacyRep, err)
+	}
+	if pub, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision, now, f.actor); err != nil || pub.Policy.PublishedVersion == nil {
+		t.Fatalf("publish legacy allowlist with launchable NULL failed: %v", err)
 	}
 }
