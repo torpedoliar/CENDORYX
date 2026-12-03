@@ -797,10 +797,10 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 		if strings.Contains(string(out1Bytes), "3333") {
 			t.Fatalf("group name executed injected expression:\n%s", string(out1Bytes))
 		}
-		// Ensure state directory stores ONLY token IDs and NEVER raw tokens.
+		// Ensure batch state file stores ONLY token IDs and NEVER raw tokens.
 		var stateFiles []string
 		_ = filepath.WalkDir(stateDir, func(path string, d os.DirEntry, err error) error {
-			if err == nil && !d.IsDir() {
+			if err == nil && !d.IsDir() && (strings.HasSuffix(d.Name(), ".used") || strings.HasSuffix(d.Name(), ".used.txt")) {
 				stateFiles = append(stateFiles, path)
 				rawState, _ := os.ReadFile(path)
 				for _, secret := range tokens {

@@ -65,6 +65,11 @@ func TestIssueEnrollmentTokensAtomicRollback(t *testing.T) {
 	f := openPolicyFixture(t, ctx)
 	now := time.Now().UTC()
 
+	before, err := f.app.ListEnrollmentTokens(ctx, probeTenantA, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	// Good batch commits every token atomically.
 	okReqs := []IssueEnrollment{
 		{GroupID: f.groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(f.tag + "-b1"), ExpiresAt: now.Add(time.Hour), MaxUses: 1},
@@ -77,8 +82,15 @@ func TestIssueEnrollmentTokensAtomicRollback(t *testing.T) {
 	if len(issued) != 2 || issued[0].ID == issued[1].ID {
 		t.Fatalf("unexpected issued slice: %+v", issued)
 	}
+	afterOk, err := f.app.ListEnrollmentTokens(ctx, probeTenantA, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterOk.Tokens) != len(before.Tokens)+2 {
+		t.Fatalf("after good batch count = %d, want %d", len(afterOk.Tokens), len(before.Tokens)+2)
+	}
 
-	// Duplicate hash on item 2 must roll back item 1 in the same transaction.
+	// Duplicate hash on item 3 must roll back items 1 and 2 in the same transaction.
 	dupHash := HashEnrollmentToken(f.tag + "-b-dup")
 	badReqs := []IssueEnrollment{
 		{GroupID: f.groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(f.tag + "-b-orphan-check"), ExpiresAt: now.Add(time.Hour), MaxUses: 1},
@@ -88,11 +100,11 @@ func TestIssueEnrollmentTokensAtomicRollback(t *testing.T) {
 	if _, err := f.app.IssueEnrollmentTokens(ctx, probeTenantA, badReqs, now, f.actor); err == nil {
 		t.Fatal("expected duplicate token_hash failure")
 	}
-	page, err := f.app.ListEnrollmentTokens(ctx, probeTenantA, 50, "")
+	afterRollback, err := f.app.ListEnrollmentTokens(ctx, probeTenantA, 100, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Tokens) != 2 {
-		t.Fatalf("expected rollback leaving only 2 committed tokens, got %d", len(page.Tokens))
+	if len(afterRollback.Tokens) != len(afterOk.Tokens) {
+		t.Fatalf("expected rollback leaving %d committed tokens, got %d", len(afterOk.Tokens), len(afterRollback.Tokens))
 	}
 }
