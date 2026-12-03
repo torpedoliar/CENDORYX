@@ -489,7 +489,7 @@ class AndroidPolicyApplier(
      * resolution/parse failure) after verifying eligibility inside [policyLock]. Clears an
      * active admin pause only on this explicit manual request; on any failure (including
      * uncaught [RuntimeException] from launching HOME), restores an unexpired pause and cleans
-     * up partial kiosk state only when an active pause was restored or no safe launcher
+     * up partial kiosk state only when an active pause was restored or no safe kiosk
      * fallback exists (preserving PR #8 rollback when unpaused).
      */
     fun returnToKioskFromStatus(): RuleOutcome = synchronized(policyLock) {
@@ -522,10 +522,10 @@ class AndroidPolicyApplier(
             if (restoredPause) {
                 store.setKioskPausedUntil(previousPause)
             }
-            val hasSafeLauncher = store.lastSafeKiosk()?.mode == KioskMode.LAUNCHER
+            val hasSafeKiosk = store.lastSafeKiosk() != null
             val latestRule = id.cendoryx.agent.ui.KioskExitGesture.kioskRule(store)
             val expectedRule = (target as? MultiAppKioskTarget.Resolved)?.rule
-            if (!wasAlreadyLockedInKiosk && (restoredPause || !hasSafeLauncher) &&
+            if (!wasAlreadyLockedInKiosk && (restoredPause || !hasSafeKiosk) &&
                 (latestRule == null || latestRule == expectedRule || target is MultiAppKioskTarget.Fallback)
             ) {
                 runCatching { clearKioskState(dpm) }

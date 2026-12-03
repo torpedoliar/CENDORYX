@@ -322,4 +322,33 @@ class AndroidPolicyApplierTest {
         assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, app.packageManager.getComponentEnabledSetting(kiosk))
         assertEquals(kiosk, app.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.let { ComponentName(it.packageName, it.name) })
     }
+
+    @Test fun manualReturnFailureWithoutPausePreservesLastSafeSelfPinPackagesAndKeepsLauncherDisabled() {
+        val camInfo = ApplicationInfo().apply { packageName = "com.vendor.cam"; flags = ApplicationInfo.FLAG_SYSTEM; enabled = true }
+        pm.installPackage(PackageInfo().apply { packageName = "com.vendor.cam"; applicationInfo = camInfo })
+        val camMain = ComponentName("com.vendor.cam", "com.vendor.cam.Main")
+        pm.addOrUpdateActivity(ActivityInfo().apply { packageName = "com.vendor.cam"; name = camMain.className; applicationInfo = camInfo; enabled = true; exported = true })
+        pm.addIntentFilterForActivity(camMain, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
+
+        val selfPinRule = KioskRule(listOf("com.vendor.cam"))
+        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(selfPinRule)).first { it.rule == "kiosk" }.state)
+        assertEquals(KioskMode.SELF_PIN, store.lastSafeKiosk()?.mode)
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, app.packageManager.getComponentEnabledSetting(kiosk))
+
+        // Transition SELF_PIN -> LAUNCHER without pause fails when lock task cannot engage.
+        store.setKioskPausedUntil(0L)
+        store.savePolicy(PublishedAgentPolicy("p-launcher", 2L, "", mapOf(
+            "kiosk" to mapOf("allowlist" to listOf(app.packageName, "com.android.settings")),
+        )))
+        shadowOf(app.getSystemService(ActivityManager::class.java)).setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_NONE)
+
+        val failed = applier.returnToKioskFromStatus()
+        assertEquals(RuleApplyState.FAILED, failed.state)
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertFalse(dpm.isLockTaskPermitted(app.packageName))
+        assertFalse(dpm.isLockTaskPermitted("com.android.settings"))
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_DISABLED, app.packageManager.getComponentEnabledSetting(kiosk))
+        assertEquals(stock.packageName, app.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName)
+    }
 }
