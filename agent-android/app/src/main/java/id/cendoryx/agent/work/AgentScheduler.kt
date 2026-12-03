@@ -45,6 +45,18 @@ object AgentScheduler {
         WorkManager.getInstance(context).enqueueUniqueWork(ONE_SHOT_WORK, ExistingWorkPolicy.REPLACE, request)
     }
 
+    /** Schedules a retry sync pass after [delayMs] (used by Kiosk Stage 3 prerequisite backoff). */
+    fun scheduleRetryAfter(context: Context, delayMs: Long) {
+        val safeDelayMs = delayMs.coerceAtLeast(1_000L)
+        val request = OneTimeWorkRequestBuilder<AgentSyncWorker>()
+            .setInitialDelay(safeDelayMs, TimeUnit.MILLISECONDS)
+            .setConstraints(networkOnly())
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, RETRY_BACKOFF_SECONDS, TimeUnit.SECONDS)
+            .setInputData(workDataOf(AgentSyncWorker.KEY_RETRY_ON_FAILURE to true))
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(ONE_SHOT_WORK, ExistingWorkPolicy.REPLACE, request)
+    }
+
     fun cancelAll(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(PERIODIC_WORK)
         WorkManager.getInstance(context).cancelUniqueWork(ONE_SHOT_WORK)

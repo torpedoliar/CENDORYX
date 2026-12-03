@@ -18,7 +18,7 @@ import { FLAG_FIELD, RuleEditor, unknownRuleKeys } from './RuleEditor'
 import { ManagedConfigEditor } from './ManagedConfigEditor'
 import type { ManagedConfigRule } from '../../lib/api'
 import { useSearch } from '@tanstack/react-router'
-import { fetchDevice, fetchDeviceApps, fetchGroupPolicies, fetchDevices, fetchGroups } from '../../lib/api'
+import { fetchDevice, fetchDeviceApps, fetchGroupPolicies, fetchDevices, fetchGroups, type ApiDevice } from '../../lib/api'
 import { appRuleDiff, applyInventoryAppAction, parseInventoryIntent, publishedRules } from './inventoryAppChange'
 
 export function PoliciesPage() {
@@ -319,6 +319,7 @@ function LivePoliciesPanel() {
   const [failure, setFailure] = useState("")
   const [notice, setNotice] = useState("")
   const [busy, setBusy] = useState(false)
+  const [groupDevices, setGroupDevices] = useState<ApiDevice[]>([])
   const search = useSearch({ strict: false })
   const { deviceId, packageId, appAction } = parseInventoryIntent(search) ?? {}
   const dirty = detail != null && JSON.stringify(rules) !== JSON.stringify(rulesOf(detail))
@@ -382,6 +383,15 @@ function LivePoliciesPanel() {
       .catch(() => { if (!c.signal.aborted) setFailure(t("pol.live.error")) })
     return () => c.abort()
   }, [base, canWrite, loadDetail, t, deviceId, packageId, appAction])
+
+  useEffect(() => {
+    if (!base || !detail?.group_id) { setGroupDevices([]); return }
+    const c = new AbortController()
+    fetchDevices(base, { groupId: detail.group_id, pageSize: 100, signal: c.signal, credentials: 'include' })
+      .then((res) => { if (!c.signal.aborted) setGroupDevices(res.devices) })
+      .catch(() => { if (!c.signal.aborted) setGroupDevices([]) })
+    return () => c.abort()
+  }, [base, detail?.group_id, detail?.published_version])
 
   if (!base || !canWrite) return <p className="px-6 text-[13px] text-ink-3">{t('pol.live.writeRequired')}</p>
 
@@ -492,6 +502,28 @@ function LivePoliciesPanel() {
             <Button size="sm" variant="primary" disabled={busy} onClick={() => { setConfirm(null); void attempt('publish') }}>{t('inventoryPolicy.confirm')}</Button>
           </div>
         </section>}
+        {detail && groupDevices.some((dev) => dev.policy_rule_status?.some((r) => r.rule === 'kiosk')) && (
+          <div className="border-t border-line px-5 py-3">
+            <MechLabel>{t('pol.live.kioskDeviceStatusTitle')}</MechLabel>
+            <ul className="mt-2 space-y-1.5" aria-label={t('pol.live.kioskDeviceStatusTitle')}>
+              {groupDevices.map((dev) => {
+                const kr = dev.policy_rule_status?.find((r) => r.rule === 'kiosk')
+                if (!kr) return null
+                const tone = kr.state === 'applied' ? 'ok' : kr.state === 'waiting' ? 'warn' : 'danger'
+                const label = kr.state === 'waiting'
+                  ? t('device.kioskRuleWaiting')
+                  : t('device.policyRuleState.' + kr.state, { defaultValue: kr.state })
+                return (
+                  <li key={dev.id} className="flex flex-wrap items-center gap-2 text-[12px]">
+                    <span className="font-mono font-medium text-ink">{dev.serial_number ?? dev.name ?? dev.id}</span>
+                    <Badge tone={tone}>{label}</Badge>
+                    {kr.reason && <span className="font-mono text-[11px] text-ink-2">{kr.reason}</span>}
+                  </li>
+                )
+              })}
+            </ul>
+          </div>
+        )}
         {failure && <p role="alert" className="px-5 pb-3 text-[13px] text-danger">{failure}</p>}
         {notice && <p role="status" className="px-5 pb-3 text-[13px] text-ok">{notice}</p>}
       </Card>

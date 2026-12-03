@@ -20,11 +20,51 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     const policyB = '00000000-0000-0000-0000-000000000042';
     const devZebra = '00000000-0000-0000-0000-0000000000d1';
     const devSamsung = '00000000-0000-0000-0000-0000000000d2';
+    const relApproved = '11111111-1111-4111-8111-111111111111';
+    const relUnapproved = '22222222-2222-4222-8222-222222222222';
 
     const state = {
+      role: 'owner',
       revision: 1,
       publishedVersion: 1,
       hasDraft: false,
+      releases: [
+        {
+          id: relApproved,
+          package: 'com.sli.qc',
+          version_name: '2.1.0',
+          version_code: 42,
+          sha256: 'a'.repeat(64),
+          size_bytes: 18_400_000,
+          channel: 'stable',
+          min_sdk: 26,
+          target_sdk: 34,
+          supported_abis: ['arm64-v8a'],
+          signing_cert_sha256: 'b'.repeat(64),
+          signature_scheme: 3,
+          has_launcher_activity: true,
+          approved_for_kiosk: true,
+          created_at: '2026-12-01T00:00:00Z',
+        },
+        {
+          id: relUnapproved,
+          package: 'com.sli.unapproved',
+          version_name: '1.0.0',
+          version_code: 10,
+          sha256: 'c'.repeat(64),
+          size_bytes: 5_200_000,
+          channel: 'pilot',
+          min_sdk: 28,
+          target_sdk: 34,
+          supported_abis: ['armeabi-v7a'],
+          signing_cert_sha256: 'd'.repeat(64),
+          signature_scheme: 2,
+          has_launcher_activity: true,
+          approved_for_kiosk: false,
+          created_at: '2026-12-01T00:00:00Z',
+        },
+      ],
+      approvalCalls: [],
       rulesB: {
         camera: { disabled: true },
         kiosk: {
@@ -33,7 +73,7 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
           layout: { mode: 'multi', columns: 2, tile: 'm', wallpaper: 'paper', header_title: 'Warehouse', show_logo: true, strip: { operator: true, battery: true, wifi: true, clock: true, end_shift: true } },
         },
       },
-      preflightMode: 'ready', // 'ready' | 'unmet' | 'race422'
+      preflightMode: 'ready', // 'ready' | 'unmet' | 'race422' | 'planned_installs' | 'incompatible_sdk'
       preflightCalls: 0,
       draftSaves: 0,
       publishes: 0,
@@ -74,7 +114,36 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
       const path = url.pathname;
       const method = req.method();
       if (path === '/v1/auth/me') {
-        return route.fulfill({ json: { admin: { id: 'a1', tenant_id: 't1', role: 'owner', email: 'owner@example.invalid', display_name: 'Owner' } } });
+        return route.fulfill({ json: { admin: { id: 'a1', tenant_id: 't1', role: state.role, email: 'owner@example.invalid', display_name: 'Owner' } } });
+      }
+      if (path === '/v1/apps' && method === 'GET') {
+        return route.fulfill({ json: { releases: state.releases, next_page_token: '' } });
+      }
+      if (path.startsWith('/v1/apps/') && path.endsWith('/kiosk-approval') && method === 'POST') {
+        const id = path.split('/')[3];
+        const body = req.postDataJSON();
+        state.approvalCalls.push({ id, approved: Boolean(body.approved) });
+        const rel = state.releases.find((r) => r.id === id);
+        if (rel) rel.approved_for_kiosk = Boolean(body.approved);
+        return route.fulfill({ json: rel });
+      }
+      if (path === `/v1/devices/${devZebra}` && method === 'GET') {
+        return route.fulfill({ json: {
+          id: devZebra, tenant_id: 't1', group_id: groupB, group_name: 'QC Tablet', name: 'TC52-001',
+          serial_number: 'TC52-001', platform: 'android', connection_state: 'online',
+          manufacturer: 'Zebra Technologies', model: 'TC52', enrolled_at: '2026-11-26T00:00:00Z',
+          policy_version_seen: 4, policy_apply_state: 'pending', holder_present: false,
+          policy_rule_status: [{ rule: 'kiosk', state: 'waiting', reason: 'waiting_prereq: com.sli.qc (attempt 1/3)' }],
+        } });
+      }
+      if (path === `/v1/devices/${devSamsung}` && method === 'GET') {
+        return route.fulfill({ json: {
+          id: devSamsung, tenant_id: 't1', group_id: groupB, group_name: 'QC Tablet', name: 'XCover-002',
+          serial_number: 'XCover-002', platform: 'android', connection_state: 'online',
+          manufacturer: 'Samsung', model: 'SM-G736B', enrolled_at: '2026-11-26T00:00:00Z',
+          policy_version_seen: 4, applied_policy_version: 4, policy_apply_state: 'partial', holder_present: false,
+          policy_rule_status: [{ rule: 'kiosk', state: 'failed', reason: 'prereq_install_failed: INSTALL_FAILED_UPDATE_INCOMPATIBLE' }],
+        } });
       }
       if (path === '/v1/devices' && method === 'GET') {
         const gid = url.searchParams.get('group_id');
@@ -112,7 +181,7 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
         const kb = state.rulesB.kiosk;
         return route.fulfill({ json: { profiles: [
           { group_id: groupA, group_name: 'Staging Default', device_count: 1, policy_id: '00000000-0000-0000-0000-000000000041', revision: 1, published_version: 1, has_draft: false, allowlist: ['id.cendoryx.agent', 'com.android.chrome'], updated_at: '2026-11-26T00:00:00Z' },
-          { group_id: groupB, group_name: 'QC Tablet', device_count: 4, policy_id: policyB, revision: state.revision, published_version: state.publishedVersion, has_draft: state.hasDraft, allowlist: kb.allowlist || [], items: kb.items, model_overrides: kb.model_overrides, layout: kb.layout, updated_at: '2026-11-26T00:00:00Z' },
+          { group_id: groupB, group_name: 'QC Tablet', device_count: 4, policy_id: policyB, revision: state.revision, published_version: state.publishedVersion, has_draft: state.hasDraft, allowlist: kb.allowlist || [], items: kb.items, model_overrides: kb.model_overrides, prerequisites: kb.prerequisites, layout: kb.layout, updated_at: '2026-11-26T00:00:00Z' },
         ] } });
       }
       if (path === '/v1/policies/00000000-0000-0000-0000-000000000041' && method === 'GET') {
@@ -178,6 +247,44 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
               inventory_reported_at: '2026-12-02T09:10:00Z',
               reason: 'unmet_requirements',
               unmet_items: [{ type: 'category', category: 'camera', reason: 'blocked_by_apps_rule' }],
+            }],
+          } });
+        }
+        if (state.preflightMode === 'planned_installs') {
+          return route.fulfill({ json: {
+            ready: true,
+            target_device_count: 2,
+            satisfied_count: 2,
+            offline_cached_count: 0,
+            pending_install_count: 1,
+            planned_installs: [{
+              device_id: devSamsung,
+              device_name: 'XCover-002',
+              package: 'com.sli.qc',
+              release_id: relApproved,
+              version_name: '2.1.0',
+              version_code: 42,
+              sha256: 'a'.repeat(64),
+              size_bytes: 18_400_000,
+            }],
+            unmet_devices: [],
+          } });
+        }
+        if (state.preflightMode === 'incompatible_sdk') {
+          return route.fulfill({ json: {
+            ready: false,
+            target_device_count: 2,
+            satisfied_count: 1,
+            offline_cached_count: 0,
+            unmet_devices: [{
+              device_id: devSamsung,
+              device_name: 'XCover-002',
+              manufacturer: 'Samsung',
+              model: 'SM-G736B',
+              connection_state: 'online',
+              inventory_reported_at: '2026-12-02T09:10:00Z',
+              reason: 'unmet_requirements',
+              unmet_items: [{ type: 'package', package: 'com.sli.qc', release_id: relApproved, reason: 'incompatible_sdk' }],
             }],
           } });
         }
@@ -274,8 +381,8 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     await page.locator('li', { hasText: 'com.android.chrome' }).waitFor({ state: 'detached' });
     await page.locator('li', { hasText: 'Browser' }).getByRole('button', { name: 'Remove from kiosk' }).click();
     await page.locator('li', { hasText: 'Browser' }).waitFor({ state: 'detached' });
-    await page.locator('li', { hasText: 'com.sli.qc' }).getByRole('button', { name: 'Remove from kiosk' }).click();
-    await page.locator('li', { hasText: 'com.sli.qc' }).waitFor({ state: 'detached' });
+    await page.locator('li', { hasText: 'QC Inspect' }).getByRole('button', { name: 'Remove from kiosk' }).click();
+    await page.locator('li', { hasText: 'QC Inspect' }).waitFor({ state: 'detached' });
     await saveAndWait();
     assert.equal(state.draftSaves, 2);
     assert.equal(state.rulesB.kiosk.allowlist, undefined, 'category-only draft must NOT sneak in allowlist: ["id.cendoryx.agent"]');
@@ -290,7 +397,7 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
     // Stage 2: agent_upgrade_required surfaces device agent_version + blocks publish.
     state.preflightMode = 'agent_upgrade';
     await review.getByRole('button', { name: 'Re-check' }).click();
-    await review.getByText(/kiosk_categories_v1/).waitFor({ timeout: 10000 });
+    await review.getByText(/required kiosk capabilities/).waitFor({ timeout: 10000 });
     await review.getByText('v0.2.0-pr1 (8)').waitFor();
     await review.getByText('XCover-002').waitFor();
     assert.equal(await review.getByRole('button', { name: 'Confirm publish' }).isDisabled(), true, 'agent_unsupported must disable Confirm publish');
@@ -425,6 +532,53 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
 
     await page.goto(`${dashboard}/#/policies`, { waitUntil: 'domcontentloaded' });
     await samplePolicy.waitFor();
+
+    // Stage 3 E2E: Tenant Releases picker + prerequisites + planned_installs + incompatible_sdk + Releases approval RBAC + Device statuses.
+    await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/kiosk`, { waitUntil: 'domcontentloaded' });
+    await page.getByLabel('Target group').waitFor({ timeout: 20000 });
+    await page.getByLabel('Target group').selectOption(groupB);
+    await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'Multi-app' }).click();
+    assert.equal(await page.getByRole('button', { name: /com\.sli\.unapproved/ }).count(), 0, 'unapproved release must NOT appear in Kiosk Builder');
+    await page.getByRole('button', { name: /com\.sli\.qc/ }).click();
+    await saveAndWait();
+    assert.deepEqual(state.rulesB.kiosk.prerequisites, [{ for_type: 'package', package: 'com.sli.qc', release_id: relApproved }]);
+
+    state.preflightMode = 'planned_installs';
+    await page.getByRole('button', { name: 'Review & publish' }).click();
+    await review.getByText('1 device(s) will install prerequisites before kiosk activates').waitFor({ timeout: 10000 });
+    await review.getByRole('list', { name: 'Planned prerequisite installs' }).getByText('sha256:aaaaaaaaaaaa').waitFor();
+    assert.equal(await review.getByRole('button', { name: 'Confirm publish' }).isDisabled(), false, 'planned_installs ready must enable Confirm publish');
+
+    state.preflightMode = 'incompatible_sdk';
+    await review.getByRole('button', { name: 'Re-check' }).click();
+    await review.getByText('Incompatible device Android SDK').waitFor({ timeout: 10000 });
+    assert.equal(await review.getByRole('button', { name: 'Confirm publish' }).isDisabled(), true, 'incompatible_sdk must disable Confirm publish');
+
+    // Releases page: compatibility metadata + Approve/Revoke toggle for owner, hidden for helpdesk.
+    await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/releases`, { waitUntil: 'domcontentloaded' });
+    await page.getByText('Approved for Kiosk').first().waitFor({ timeout: 10000 });
+    await page.getByText('SDK 26+ · arm64-v8a · v3 · Launchable').waitFor();
+    await Promise.all([
+      page.waitForResponse((r) => r.url().endsWith('/kiosk-approval') && r.request().method() === 'POST'),
+      page.getByRole('button', { name: 'Revoke' }).click(),
+    ]);
+    assert.deepEqual(state.approvalCalls.at(-1), { id: relApproved, approved: false });
+
+    state.role = 'helpdesk';
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByText('App catalog (live)').waitFor({ timeout: 10000 });
+    assert.equal(await page.getByRole('button', { name: 'Approve for Kiosk' }).count(), 0, 'helpdesk must NOT see Approve for Kiosk');
+    assert.equal(await page.getByRole('button', { name: 'Revoke' }).count(), 0, 'helpdesk must NOT see Revoke');
+    state.role = 'owner';
+
+    // Device Detail: waiting vs failed distinct rendering.
+    await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/devices/${devZebra}`, { waitUntil: 'domcontentloaded' });
+    await page.getByText('Waiting for prerequisite app install').waitFor({ timeout: 10000 });
+    await page.getByText('waiting_prereq: com.sli.qc (attempt 1/3)').waitFor();
+
+    await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/devices/${devSamsung}`, { waitUntil: 'domcontentloaded' });
+    await page.getByText('prereq_install_failed: INSTALL_FAILED_UPDATE_INCOMPATIBLE').waitFor({ timeout: 10000 });
+
     assert.equal(pageErrors.length, 0);
   } finally {
     await browser.close();

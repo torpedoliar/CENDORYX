@@ -20,6 +20,8 @@ import id.cendoryx.agent.core.InstallRule
 import id.cendoryx.agent.core.KioskDecision
 import id.cendoryx.agent.core.KioskMode
 import id.cendoryx.agent.core.KioskPlan
+import id.cendoryx.agent.core.KioskPrerequisitePlanner
+import id.cendoryx.agent.core.KioskPrerequisiteRelease
 import id.cendoryx.agent.core.KioskResolver
 import id.cendoryx.agent.core.KioskRule
 import id.cendoryx.agent.core.LastSafeKioskPlan
@@ -32,6 +34,7 @@ import id.cendoryx.agent.core.PasswordRule
 import id.cendoryx.agent.core.PolicyRule
 import id.cendoryx.agent.core.PolicyRules
 import id.cendoryx.agent.core.PolicyApplier
+import id.cendoryx.agent.core.PublishedAgentPolicy
 import id.cendoryx.agent.core.ResolvedKioskPlan
 import id.cendoryx.agent.core.RuleApplyState
 import id.cendoryx.agent.core.RuleOutcome
@@ -59,12 +62,30 @@ class AndroidPolicyApplier(
 ) : PolicyApplier {
 
     override fun applyAll(rules: List<PolicyRule>): List<RuleOutcome> =
-        applyAll(rules, emptySet())
+        applyAll(rules, emptySet(), store.policyVersionSeen() ?: 0L, store.policyKioskPrerequisites())
 
     override fun applyAll(parsed: ParsedRules): List<RuleOutcome> =
-        applyAll(parsed.rules, parsed.unsupported.mapTo(HashSet()) { it.rule })
+        applyAll(
+            parsed.rules,
+            parsed.unsupported.mapTo(HashSet()) { it.rule },
+            store.policyVersionSeen() ?: 0L,
+            store.policyKioskPrerequisites(),
+        )
 
-    private fun applyAll(rules: List<PolicyRule>, unsupportedRules: Set<String>): List<RuleOutcome> = synchronized(policyLock) {
+    override fun applyAll(policy: PublishedAgentPolicy, parsed: ParsedRules): List<RuleOutcome> =
+        applyAll(
+            parsed.rules,
+            parsed.unsupported.mapTo(HashSet()) { it.rule },
+            policy.version,
+            policy.kioskPrerequisites,
+        )
+
+    private fun applyAll(
+        rules: List<PolicyRule>,
+        unsupportedRules: Set<String>,
+        policyVersion: Long,
+        hydratedPrerequisites: List<KioskPrerequisiteRelease>,
+    ): List<RuleOutcome> = synchronized(policyLock) {
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
             ?: return@synchronized rules.map { it.outcome(RuleApplyState.FAILED, REASON_DPM_UNAVAILABLE) }
         if (!dpm.isDeviceOwnerApp(context.packageName)) {
@@ -121,7 +142,10 @@ class AndroidPolicyApplier(
                 is DeveloperOptionsRule -> { developerOptionsSeen = true; outcomes.add(applyDeveloperOptions(dpm, rule)) }
                 is FactoryResetRule -> { factoryResetSeen = true; outcomes.add(applyFactoryReset(dpm, rule)) }
                 is InstallRule -> { installSeen = true; outcomes.add(applyInstall(dpm, rule)) }
-                is KioskRule -> { kioskSeen = true; outcomes.add(applyKiosk(dpm, rule, blockedPackages)) }
+                is KioskRule -> {
+                    kioskSeen = true
+                    outcomes.add(applyKiosk(dpm, rule, blockedPackages, policyVersion, hydratedPrerequisites))
+                }
                 is LocationRule -> { locationSeen = true; outcomes.add(applyLocation(dpm, rule)) }
                 is OemConfigRule -> { oemConfigSeen = true; outcomes.add(applyOemConfig(dpm, rule)) }
                 is ManagedConfigRule -> outcomes.add(guard(rule.name) {
@@ -357,24 +381,55 @@ class AndroidPolicyApplier(
         dpm: DevicePolicyManager,
         rule: KioskRule,
         blockedPackages: Set<String>,
+        policyVersion: Long = store.policyVersionSeen() ?: 0L,
+        hydratedPrerequisites: List<KioskPrerequisiteRelease> = store.policyKioskPrerequisites(),
         forceLauncherLaunch: Boolean = false,
     ): RuleOutcome {
         val installed = KioskCategoryMatcher.collect(context)
+        val manufacturer = Build.MANUFACTURER ?: ""
+        val model = Build.MODEL ?: ""
         val plan = KioskResolver.resolve(
             rule = rule,
             blockedPackages = blockedPackages,
-            manufacturer = Build.MANUFACTURER ?: "",
-            model = Build.MODEL ?: "",
+            manufacturer = manufacturer,
+            model = model,
             installedApps = installed,
             agentPackage = context.packageName,
             installedPackages = installed.mapTo(HashSet()) { it.packageName },
         )
         if (plan.decision.mode == KioskMode.FAILED) {
-            // Preserve the last known safe kiosk state on resolution failure (do NOT call clearKiosk).
-            // Once an exit-PIN pause has expired, re-apply lastSafeKiosk so the device cannot stay open.
-            if (System.currentTimeMillis() >= store.kioskPausedUntil()) {
-                store.lastSafeKiosk()?.let { safe ->
-                    runCatching { applyKioskState(dpm, safe.mode, safe.lockTaskPackages, forceLauncherLaunch) }
+            val existingSafe = store.lastSafeKiosk()
+            if (existingSafe != null) {
+                // Preserve the last known safe kiosk state on resolution failure or prerequisite
+                // wait/failure during upgrade (do NOT call clearLastSafeKiosk). Once an exit-PIN
+                // pause has expired, re-apply lastSafeKiosk so the device cannot stay open.
+                if (System.currentTimeMillis() >= store.kioskPausedUntil()) {
+                    runCatching { applyKioskState(dpm, existingSafe.mode, existingSafe.lockTaskPackages, forceLauncherLaunch) }
+                }
+            } else if (rule.prerequisites.isNotEmpty()) {
+                // First activation with prerequisites: keep kiosk inactive (empty lockTaskPackages
+                // and disabled launcher HOME) until all prerequisites are installed and verified.
+                runCatching { clearKioskState(dpm) }
+            }
+            if (rule.prerequisites.isNotEmpty()) {
+                return when (
+                    val prereqOutcome = KioskPrerequisitePlanner.plan(
+                        rule = rule,
+                        blockedPackages = blockedPackages,
+                        manufacturer = manufacturer,
+                        model = model,
+                        installedApps = installed,
+                        agentPackage = context.packageName,
+                        hydratedPrerequisites = hydratedPrerequisites,
+                        attemptState = { releaseId -> store.prereqAttemptState(policyVersion, releaseId) },
+                    )
+                ) {
+                    is KioskPrerequisitePlanner.Outcome.Waiting ->
+                        rule.outcome(RuleApplyState.WAITING, prereqOutcome.reason)
+                    is KioskPrerequisitePlanner.Outcome.Failed ->
+                        rule.outcome(RuleApplyState.FAILED, prereqOutcome.reason)
+                    is KioskPrerequisitePlanner.Outcome.Satisfied ->
+                        rule.outcome(RuleApplyState.FAILED, plan.decision.reason)
                 }
             }
             return rule.outcome(RuleApplyState.FAILED, plan.decision.reason)

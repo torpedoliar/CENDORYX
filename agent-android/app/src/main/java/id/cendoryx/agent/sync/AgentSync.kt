@@ -25,7 +25,9 @@ import id.cendoryx.agent.core.ExecutionResult
 import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
 import id.cendoryx.agent.core.LocationRule
+import id.cendoryx.agent.core.PolicyApplyResult
 import id.cendoryx.agent.core.PolicyRules
+import id.cendoryx.agent.core.PublishedAgentPolicy
 import id.cendoryx.agent.core.CredentialRenewal
 import id.cendoryx.agent.core.DeviceFacts
 import id.cendoryx.agent.core.EnrollOutcome
@@ -38,6 +40,8 @@ import id.cendoryx.agent.core.KeyAliases
 import id.cendoryx.agent.core.PinnedTrust
 import id.cendoryx.agent.core.Pkcs10
 import id.cendoryx.agent.core.Retrier
+import id.cendoryx.agent.core.RuleApplyState
+import id.cendoryx.agent.core.RuleOutcome
 import id.cendoryx.agent.core.ShiftEvents
 import id.cendoryx.agent.core.ApkDownloader
 import id.cendoryx.agent.core.SyncEngine
@@ -296,12 +300,34 @@ object AgentSync {
             collectLocationIfPolicyAsks(context, store, outbox)
         }
         store.saveAckLedger(ledger)
-        // Fase D (ADR 0031, agent-v1 §5/§8): flush the outbox, then hold the doorbell and
-        // sync again on wake. Bounded so the WorkManager pass still ends on time; a device
-        // without a healthy sync falls back to the plain periodic cadence.
+        // Fase C & D: flush outbox, sync inventory, run Stage 3 prerequisite installs before
+        // doorbell hold, then converge immediately once prerequisites finish or fail permanently.
         if (sync.outcome == SyncOutcome.SYNCED) {
             flushOutbox(api, session, outbox)
             reportInventory(context, api, session, store)
+            val prereqSummary = KioskPrerequisiteInstaller(
+                context = context,
+                store = store,
+                appendOutboxEvent = { kind, payload, at -> outbox.append(kind, payload, at) },
+                downloader = apkDownloader,
+                installApk = executor::installApk,
+            ).runIfWaiting()
+            if (prereqSummary.shouldConverge) {
+                reportInventory(context, api, session, store)
+                val converged = reapplyStoredPolicy(context, store, admin, outbox)
+                val secret = session.state.credential?.secret
+                if (converged != null && secret != null) {
+                    val confirmFacts = heartbeatFacts(context, store.policyVersionSeen()).copy(
+                        appliedPolicyVersion = converged.takeIf { it.allTerminal }?.version,
+                        policyApplyState = converged.level(),
+                        policyRuleStatus = converged.toWire(),
+                    )
+                    api.heartbeat(secret, confirmFacts)
+                }
+                flushOutbox(api, session, outbox)
+            } else if (prereqSummary.retryDelayMs != null && prereqSummary.retryDelayMs > 0L) {
+                AgentScheduler.scheduleRetryAfter(context, prereqSummary.retryDelayMs)
+            }
             sync = holdDoorbell(context, store, api, engine, session, ledger, outbox, sync)
             store.saveAckLedger(ledger)
         }
@@ -586,8 +612,46 @@ object AgentSync {
             policyApplyState = apply?.level(),
             policyRuleStatus = apply?.toWire() ?: emptyList(),
             controlAvailable = RemoteControlAccessibilityService.isEnabled(context),
-            agentCapabilities = listOf("kiosk_categories_v1"),
+            agentCapabilities = listOf("kiosk_categories_v1", "kiosk_prereq_install_v1"),
+            sdkInt = Build.VERSION.SDK_INT,
+            supportedAbis = Build.SUPPORTED_ABIS?.toList() ?: emptyList(),
         ).withNetworkInventory(context)
+    }
+
+    private fun reapplyStoredPolicy(
+        context: Context,
+        store: AgentStore,
+        admin: android.content.ComponentName,
+        outbox: EventOutbox,
+    ): PolicyApplyResult? = synchronized(AndroidPolicyApplier.policyLock) {
+        val raw = store.policySnapshot() ?: return@synchronized null
+        val obj = runCatching { Json.parseObject(raw) }.getOrNull() ?: return@synchronized null
+        val policyId = obj["policy_id"] as? String ?: return@synchronized null
+        val version = (obj["version"] as? Long) ?: (obj["version"] as? Int)?.toLong() ?: return@synchronized null
+        val publishedAt = obj["published_at"] as? String ?: ""
+        val rawRules = obj["rules"] as? Map<*, *> ?: return@synchronized null
+        val rulesMap = LinkedHashMap<String, Any?>(rawRules.size)
+        for ((k, v) in rawRules) if (k is String) rulesMap[k] = v
+        val policy = PublishedAgentPolicy(
+            policyId = policyId,
+            version = version,
+            publishedAt = publishedAt,
+            rules = rulesMap,
+            kioskPrerequisites = store.policyKioskPrerequisites(),
+        )
+        val parsed = PolicyRules.parse(rulesMap)
+        val applier = AndroidPolicyApplier(context, admin, store)
+        val unsupported = parsed.unsupported.map { RuleOutcome(it.rule, RuleApplyState.UNSUPPORTED, it.reason) }
+        val result = PolicyApplyResult(version, applier.applyAll(policy, parsed) + unsupported)
+        if (!store.savePolicyApply(result)) return@synchronized null
+        if (result.allTerminal) {
+            outbox.append(
+                "policy_applied",
+                mapOf("version" to result.version, "state" to result.level()),
+                System.currentTimeMillis(),
+            )
+        }
+        result
     }
 
     /**

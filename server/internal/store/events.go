@@ -53,6 +53,7 @@ type EventResult struct {
 var lifecycleEvents = map[string]bool{
 	"enrolled": true, "rekeyed": true, "outbox_overflow": true, "started": true,
 	"kiosk_exit": true, "kiosk_exit_pin_failed": true,
+	"kiosk_prereq_installed": true, "kiosk_prereq_failed": true,
 }
 
 // validateAgentEvent applies the per-kind whitelist. Anything outside the whitelist is a
@@ -112,6 +113,43 @@ func validateAgentEvent(e AgentEvent, now time.Time) (json.RawMessage, string) {
 				return nil, "agent_lifecycle count must be a positive integer"
 			}
 			clean["count"] = int64(c)
+		}
+		if event == "kiosk_prereq_installed" || event == "kiosk_prereq_failed" {
+			if pv, ok := raw["policy_version"]; ok && pv != nil {
+				v, ok := pv.(float64)
+				if !ok || v < 1 || v != float64(int64(v)) {
+					return nil, "agent_lifecycle policy_version must be a positive integer"
+				}
+				clean["policy_version"] = int64(v)
+			}
+			if rid, ok := raw["release_id"]; ok && rid != nil {
+				s, ok := rid.(string)
+				if !ok || !ids.IsUUID(s) {
+					return nil, "agent_lifecycle release_id must be a UUID"
+				}
+				clean["release_id"] = ids.Normalize(s)
+			}
+			if pkg, ok := raw["package"]; ok && pkg != nil {
+				s, ok := pkg.(string)
+				s = strings.TrimSpace(s)
+				if !ok || s == "" || len(s) > 200 {
+					return nil, "agent_lifecycle package must be 1..200 characters"
+				}
+				clean["package"] = s
+			}
+			if reason, ok := raw["reason"]; ok && reason != nil {
+				s, ok := reason.(string)
+				if !ok {
+					return nil, "agent_lifecycle reason must be a string"
+				}
+				s = strings.TrimSpace(s)
+				if len(s) > 200 {
+					s = s[:200]
+				}
+				if s != "" {
+					clean["reason"] = s
+				}
+			}
 		}
 		out, err := json.Marshal(clean)
 		if err != nil {

@@ -478,3 +478,30 @@ func TestKioskPreflightEndpoint(t *testing.T) {
 		t.Fatalf("bad id = %d, want 404", rr.Code)
 	}
 }
+
+func TestPublishPolicyWithPrerequisitesRequiresPublishAndCommandCaps(t *testing.T) {
+	now := time.Date(2026, 12, 3, 2, 0, 0, 0, time.UTC)
+	pol := &fakePolicies{
+		detail: store.PolicyDetail{
+			Policy: store.Policy{
+				ID: testPolicyID, TenantID: "00000000-0000-0000-0000-000000000011",
+				GroupID: testGroupID, Name: "Kiosk Prereq", Revision: 3, CreatedAt: now, UpdatedAt: now,
+			},
+			Versions: []store.PolicyVersion{{
+				ID: "00000000-0000-0000-0000-000000000402", VersionNumber: 2, State: "draft",
+				Rules:     []byte(`{"kiosk":{"items":[{"type":"package","package":"com.sli.qc"}],"prerequisites":[{"for_type":"package","package":"com.sli.qc","release_id":"00000000-0000-0000-0000-0000000000b1"}]}}`),
+				CreatedAt: now,
+			}},
+		},
+	}
+	// helpdesk holds CapDevicesCommand but lacks CapPoliciesPublish -> 403.
+	hHelp, _, cHelp := policyServer(t, pol, &fakeEnrollment{}, "helpdesk")
+	if rr := do(hHelp, cHelp, "POST", "/v1/policies/"+testPolicyID+"/publish", `{"revision":3}`); rr.Code != http.StatusForbidden {
+		t.Fatalf("helpdesk publish status = %d, want 403", rr.Code)
+	}
+	// owner/admin holds both CapPoliciesPublish and CapDevicesCommand -> 200.
+	hAdmin, _, cAdmin := policyServer(t, pol, &fakeEnrollment{}, "admin")
+	if rr := do(hAdmin, cAdmin, "POST", "/v1/policies/"+testPolicyID+"/publish", `{"revision":3}`); rr.Code != http.StatusOK {
+		t.Fatalf("admin publish status = %d, want 200 (%s)", rr.Code, rr.Body.String())
+	}
+}

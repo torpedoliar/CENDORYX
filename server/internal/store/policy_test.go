@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -862,5 +863,177 @@ func TestKioskPreflightAndPublishStage2(t *testing.T) {
 	}
 	if pub, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision, now, f.actor); err != nil || pub.Policy.PublishedVersion == nil {
 		t.Fatalf("publish legacy allowlist with launchable NULL failed: %v", err)
+	}
+}
+
+func TestKioskPrerequisitePreflightPublishHydrateAndRevoke(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	f := openPolicyFixture(t, ctx)
+	now := time.Now().UTC().Truncate(time.Microsecond)
+
+	var realAdminID string
+	if err := f.mig.pool.QueryRow(ctx, "SELECT id::text FROM admin_user WHERE tenant_id = $1::uuid LIMIT 1", probeTenantA).Scan(&realAdminID); err != nil {
+		t.Fatalf("find admin user: %v", err)
+	}
+	adminActor := AuditActor{Kind: "admin", Identifier: f.actor.Identifier, ID: realAdminID}
+
+	minSDK28 := 28
+	targetSDK34 := 34
+	certHex := strings.Repeat("12", 32)
+	scheme3 := 3
+	launchTrue := true
+	launchFalse := false
+
+	// Create releases in tenant A and tenant B.
+	relOK, err := f.app.CreateAPKRelease(ctx, APKRelease{
+		TenantID: probeTenantA, Package: "com.sli.qc", VersionName: "2.0.0", VersionCode: 20,
+		SHA256: strings.Repeat("aa", 32), SizeBytes: 10 << 20, StoredName: "qc20.apk", Channel: "stable",
+		MinSDK: &minSDK28, TargetSDK: &targetSDK34, SupportedABIs: []string{"arm64-v8a"},
+		SigningCertSHA256: &certHex, SignatureScheme: &scheme3, HasLauncherActivity: &launchTrue,
+	}, adminActor, now)
+	if err != nil {
+		t.Fatalf("create relOK: %v", err)
+	}
+	relNonLaunch, err := f.app.CreateAPKRelease(ctx, APKRelease{
+		TenantID: probeTenantA, Package: "com.sli.service", VersionName: "1.0.0", VersionCode: 5,
+		SHA256: strings.Repeat("bb", 32), SizeBytes: 1 << 20, StoredName: "svc.apk", Channel: "stable",
+		MinSDK: &minSDK28, TargetSDK: &targetSDK34, SupportedABIs: []string{"arm64-v8a"},
+		SigningCertSHA256: &certHex, SignatureScheme: &scheme3, HasLauncherActivity: &launchFalse,
+	}, adminActor, now)
+	if err != nil {
+		t.Fatalf("create relNonLaunch: %v", err)
+	}
+	relForeign, err := f.app.CreateAPKRelease(ctx, APKRelease{
+		TenantID: probeTenantB, Package: "com.sli.qc", VersionName: "2.0.0", VersionCode: 20,
+		SHA256: strings.Repeat("cc", 32), SizeBytes: 1 << 20, StoredName: "foreign.apk", Channel: "stable",
+		MinSDK: &minSDK28, TargetSDK: &targetSDK34, SupportedABIs: []string{"arm64-v8a"},
+		SigningCertSHA256: &certHex, SignatureScheme: &scheme3, HasLauncherActivity: &launchTrue,
+	}, adminActor, now)
+	if err != nil {
+		t.Fatalf("create relForeign: %v", err)
+	}
+	defer func() {
+		_, _ = f.mig.pool.Exec(context.Background(), "DELETE FROM apk_release WHERE id IN ($1::uuid, $2::uuid, $3::uuid)", relOK.ID, relNonLaunch.ID, relForeign.ID)
+	}()
+
+	if _, err := f.app.UpdateAPKReleaseKioskApproval(ctx, probeTenantB, relForeign.ID, true, nil, adminActor, now); err != nil {
+		t.Fatalf("approve foreign: %v", err)
+	}
+
+	// Helper to insert a test device in groupA.
+	insertDev := func(tag string, caps []string, sdk *int, abis []string, freeBytes *int64) string {
+		var devID string
+		err := f.mig.pool.QueryRow(ctx, `INSERT INTO device
+			(id, tenant_id, site_id, group_id, platform, serial_number, manufacturer, model,
+			 agent_version, agent_version_code, agent_capabilities, sdk_int, supported_abis, storage_free_bytes, last_seen_at, device_key)
+			VALUES (gen_random_uuid(), $1, $2, $3, 'android', $4, 'Zebra', 'TC52',
+			        '0.3.0', 10, $5, $6, $7, $8, $9, $10)
+			RETURNING id::text`,
+			probeTenantA, f.sites[0], f.groupA, tag, caps, sdk, abis, freeBytes, now, "key-"+tag).Scan(&devID)
+		if err != nil {
+			t.Fatalf("insert device %s: %v", tag, err)
+		}
+		_, _ = f.mig.pool.Exec(ctx, `INSERT INTO device_app
+			(id, tenant_id, device_id, package_name, version_name, version_code, is_system, label, launchable, categories, default_categories, reported_at)
+			VALUES (gen_random_uuid(), $1, $2, 'com.android.settings', '1.0', 1, true, 'Settings', false, '{}', '{}', $3)`,
+			probeTenantA, devID, now)
+		return devID
+	}
+
+	var createdDevs []string
+	defer func() {
+		for _, id := range createdDevs {
+			_, _ = f.mig.pool.Exec(context.Background(), "DELETE FROM device_app WHERE device_id = $1::uuid", id)
+			_, _ = f.mig.pool.Exec(context.Background(), "DELETE FROM device WHERE id = $1::uuid", id)
+		}
+	}()
+
+	// SaveDraft rejects unapproved, non-launchable, and cross-tenant releases.
+	cur, _ := f.app.GetPolicy(ctx, probeTenantA, f.policyA)
+	for _, badRules := range []string{
+		fmt.Sprintf(`{"kiosk":{"items":[{"type":"package","package":"com.sli.qc"}],"prerequisites":[{"for_type":"package","package":"com.sli.qc","release_id":%q}]}}`, relForeign.ID),
+		fmt.Sprintf(`{"kiosk":{"items":[{"type":"package","package":"com.sli.qc"}],"prerequisites":[{"for_type":"package","package":"com.sli.qc","release_id":%q}]}}`, relOK.ID),
+		fmt.Sprintf(`{"kiosk":{"items":[{"type":"package","package":"com.sli.service"}],"prerequisites":[{"for_type":"package","package":"com.sli.service","release_id":%q}]}}`, relNonLaunch.ID),
+	} {
+		if _, err := f.app.SaveDraft(ctx, probeTenantA, f.policyA, cur.Policy.Revision, []byte(badRules), now, adminActor); !errors.As(err, new(*PolicyRulesError)) {
+			t.Fatalf("SaveDraft(%s) err = %v, want *PolicyRulesError", badRules, err)
+		}
+	}
+
+	// Approve relOK now.
+	if _, err := f.app.UpdateAPKReleaseKioskApproval(ctx, probeTenantA, relOK.ID, true, nil, adminActor, now); err != nil {
+		t.Fatalf("approve relOK: %v", err)
+	}
+
+	rulesJSON := fmt.Sprintf(`{"kiosk":{"items":[{"type":"package","package":"com.sli.qc"}],"prerequisites":[{"for_type":"package","package":"com.sli.qc","release_id":%q}]}}`, relOK.ID)
+	d, err := f.app.SaveDraft(ctx, probeTenantA, f.policyA, cur.Policy.Revision, []byte(rulesJSON), now, adminActor)
+	if err != nil {
+		t.Fatalf("SaveDraft approved: %v", err)
+	}
+
+	// Add an incompatible device (SDK 26 < min_sdk 28, wrong ABI, low storage) and check preflight rejections.
+	sdk26 := 26
+	sdk33 := 33
+	lowStorage := int64(20 << 20)
+	highStorage := int64(500 << 20)
+	devBadSDK := insertDev(f.tag+"-sdk", []string{KioskCapabilityCategoriesV1, KioskCapabilityPrereqInstallV1}, &sdk26, []string{"arm64-v8a"}, &highStorage)
+	devBadABI := insertDev(f.tag+"-abi", []string{KioskCapabilityCategoriesV1, KioskCapabilityPrereqInstallV1}, &sdk33, []string{"armeabi-v7a"}, &highStorage)
+	devLowDisk := insertDev(f.tag+"-disk", []string{KioskCapabilityCategoriesV1, KioskCapabilityPrereqInstallV1}, &sdk33, []string{"arm64-v8a"}, &lowStorage)
+	devOldCap := insertDev(f.tag+"-cap", []string{KioskCapabilityCategoriesV1}, &sdk33, []string{"arm64-v8a"}, &highStorage)
+	devReady := insertDev(f.tag+"-ok", []string{KioskCapabilityCategoriesV1, KioskCapabilityPrereqInstallV1}, &sdk33, []string{"arm64-v8a"}, &highStorage)
+	createdDevs = append(createdDevs, devBadSDK, devBadABI, devLowDisk, devOldCap, devReady)
+
+	rep, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, nil, now)
+	if err != nil {
+		t.Fatalf("preflight: %v", err)
+	}
+	if rep.Ready || rep.PendingInstallCount != 1 || len(rep.PlannedInstalls) != 1 || rep.PlannedInstalls[0].DeviceID != devReady {
+		t.Fatalf("preflight = %+v", rep)
+	}
+	reasonsByDev := map[string]string{}
+	for _, u := range rep.UnmetDevices {
+		if len(u.UnmetItems) > 0 {
+			reasonsByDev[u.DeviceID] = u.UnmetItems[0].Reason
+		}
+	}
+	if reasonsByDev[devBadSDK] != "incompatible_sdk" || reasonsByDev[devBadABI] != "incompatible_abi" ||
+		reasonsByDev[devLowDisk] != "insufficient_storage" || reasonsByDev[devOldCap] != "agent_unsupported" {
+		t.Fatalf("unmet reasons = %+v", reasonsByDev)
+	}
+	var pfErr *KioskPreflightError
+	if _, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision, now, adminActor); !errors.As(err, &pfErr) {
+		t.Fatalf("publish with incompatible devices err = %v, want *KioskPreflightError", err)
+	}
+
+	// Remove incompatible devices so only devReady remains, then publish succeeds.
+	for _, id := range []string{devBadSDK, devBadABI, devLowDisk, devOldCap} {
+		_, _ = f.mig.pool.Exec(ctx, "DELETE FROM device_app WHERE device_id = $1::uuid", id)
+		_, _ = f.mig.pool.Exec(ctx, "DELETE FROM device WHERE id = $1::uuid", id)
+	}
+	pub, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, d.Policy.Revision, now, adminActor)
+	if err != nil || pub.Policy.PublishedVersion == nil {
+		t.Fatalf("publish ready: %v", err)
+	}
+
+	// GET /v1/agent/policy hydrates approved=true + valid URL.
+	pol, err := f.app.PublishedPolicyForGroup(ctx, probeTenantA, f.groupA)
+	if err != nil {
+		t.Fatalf("PublishedPolicyForGroup: %v", err)
+	}
+	if len(pol.KioskPrerequisites) != 1 || !pol.KioskPrerequisites[0].Approved || pol.KioskPrerequisites[0].URL != "/v1/agent/apps/"+relOK.ID+"/apk" {
+		t.Fatalf("hydrated prereqs = %+v", pol.KioskPrerequisites)
+	}
+
+	// Revoke approval post-publish -> PublishedPolicyForGroup still emits entry with approved=false and empty URL.
+	if _, err := f.app.UpdateAPKReleaseKioskApproval(ctx, probeTenantA, relOK.ID, false, nil, adminActor, now.Add(time.Minute)); err != nil {
+		t.Fatalf("revoke relOK: %v", err)
+	}
+	polAfterRevoke, err := f.app.PublishedPolicyForGroup(ctx, probeTenantA, f.groupA)
+	if err != nil {
+		t.Fatalf("PublishedPolicyForGroup after revoke: %v", err)
+	}
+	if len(polAfterRevoke.KioskPrerequisites) != 1 || polAfterRevoke.KioskPrerequisites[0].Approved || polAfterRevoke.KioskPrerequisites[0].URL != "" {
+		t.Fatalf("revoked hydrated prereqs = %+v", polAfterRevoke.KioskPrerequisites)
 	}
 }

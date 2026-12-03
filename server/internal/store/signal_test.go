@@ -226,6 +226,32 @@ func TestSignalAndEventPipeline(t *testing.T) {
 	if watermark != 8 {
 		t.Fatalf("watermark=%d", watermark)
 	}
+	// Stage 3: kiosk_prereq_installed and kiosk_prereq_failed lifecycle events preserve bounded fields.
+	relID := "00000000-0000-0000-0000-0000000000b1"
+	for i, tc := range []struct {
+		ev      string
+		payload string
+	}{
+		{"kiosk_prereq_installed", fmt.Sprintf(`{"event":"kiosk_prereq_installed","policy_version":3,"release_id":%q,"package":"com.sli.qc","extra":"dropped"}`, relID)},
+		{"kiosk_prereq_failed", fmt.Sprintf(`{"event":"kiosk_prereq_failed","policy_version":3,"release_id":%q,"package":"com.sli.qc","reason":"INSTALL_FAILED_OLDER_SDK"}`, relID)},
+	} {
+		e := event(fmt.Sprintf("88888888-8888-4888-8888-%012d", i), int64(11+i), "agent_lifecycle", tc.payload)
+		results, _, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, []AgentEvent{e}, now)
+		if err != nil || len(results) != 1 || results[0].Disposition != EventAccepted {
+			t.Fatalf("%s upload: %+v err=%v", tc.ev, results, err)
+		}
+		var raw string
+		if err := pMig.pool.QueryRow(ctx, `SELECT payload::text FROM device_event WHERE device_id=$1 AND client_event_id=$2`, enrolled.DeviceID, e.ClientEventID).Scan(&raw); err != nil {
+			t.Fatalf("read %s: %v", tc.ev, err)
+		}
+		var storedMap map[string]any
+		if err := json.Unmarshal([]byte(raw), &storedMap); err != nil {
+			t.Fatalf("unmarshal %s: %v", tc.ev, err)
+		}
+		if storedMap["event"] != tc.ev || storedMap["release_id"] != relID || storedMap["package"] != "com.sli.qc" || storedMap["extra"] != nil {
+			t.Fatalf("unexpected %s stored payload: %s", tc.ev, raw)
+		}
+	}
 	if _, _, err := pApp.UploadEvents(ctx, tenantA, enrolled.DeviceID, make([]AgentEvent, 101), now); !errors.Is(err, ErrEventBatchTooLarge) {
 		t.Fatalf("oversize batch err=%v", err)
 	}

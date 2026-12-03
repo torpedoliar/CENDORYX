@@ -22,10 +22,47 @@ const (
 	SchemeV3 = 0xf05368c0
 )
 
+// ManifestOptions configures synthetic manifest elements for tests.
+type ManifestOptions struct {
+	MinSDK              int
+	TargetSDK           int
+	HasLauncherActivity bool
+	ActivityDisabled    bool
+	ActivityUnexported  bool
+}
+
 // Manifest encodes <manifest package=… versionCode=… versionName=…/> the way aapt2 does: a
 // UTF-16 string pool, a resource map, and one start element with typed attributes.
 func Manifest(pkg string, versionCode uint32, versionName string) []byte {
-	strs := []string{"versionCode", "versionName", "package", "manifest", pkg, versionName, ""}
+	return ManifestWithOptions(pkg, versionCode, versionName, ManifestOptions{})
+}
+
+// ManifestWithOptions encodes a synthetic binary AndroidManifest.xml with optional uses-sdk
+// and launcher activity elements.
+func ManifestWithOptions(pkg string, versionCode uint32, versionName string, opts ManifestOptions) []byte {
+	strs := []string{
+		"name",                             // 0 -> 0x01010003
+		"enabled",                          // 1 -> 0x0101000e
+		"exported",                         // 2 -> 0x01010010
+		"minSdkVersion",                    // 3 -> 0x0101020c
+		"versionCode",                      // 4 -> 0x0101021b
+		"versionName",                      // 5 -> 0x0101021c
+		"targetSdkVersion",                 // 6 -> 0x01010270
+		"package",                          // 7
+		"manifest",                         // 8
+		"uses-sdk",                         // 9
+		"application",                      // 10
+		"activity",                         // 11
+		"intent-filter",                    // 12
+		"action",                           // 13
+		"category",                         // 14
+		pkg,                                // 15
+		versionName,                        // 16
+		"android.intent.action.MAIN",       // 17
+		"android.intent.category.LAUNCHER", // 18
+		pkg + ".MainActivity",              // 19
+		"",                                 // 20
+	}
 	var pool bytes.Buffer
 	var offsets []uint32
 	for _, s := range strs {
@@ -57,42 +94,96 @@ func Manifest(pkg string, versionCode uint32, versionName string) []byte {
 	}
 	sp.Write(pool.Bytes())
 
-	var rm bytes.Buffer // resource map: versionCode, versionName
+	var rm bytes.Buffer // resource map matching indices 0..6
+	resIDs := []uint32{0x01010003, 0x0101000e, 0x01010010, 0x0101020c, 0x0101021b, 0x0101021c, 0x01010270}
 	w(&rm, uint16(0x0180))
 	w(&rm, uint16(8))
-	w(&rm, uint32(16))
-	w(&rm, uint32(0x0101021b))
-	w(&rm, uint32(0x0101021c))
+	w(&rm, uint32(8+4*len(resIDs)))
+	for _, id := range resIDs {
+		w(&rm, id)
+	}
 
 	none := uint32(0xffffffff)
-	var el bytes.Buffer
-	attr := func(name, raw uint32, typ uint8, data uint32) {
-		w(&el, none)
-		w(&el, name)
-		w(&el, raw)
-		w(&el, uint16(8))
-		el.WriteByte(0)
-		el.WriteByte(typ)
-		w(&el, data)
+	var elems bytes.Buffer
+	type rawAttr struct {
+		name, raw uint32
+		typ       uint8
+		data      uint32
 	}
-	w(&el, uint16(0x0102))
-	w(&el, uint16(16))
-	w(&el, uint32(16+20+3*20))
-	w(&el, uint32(1))
-	w(&el, none)
-	w(&el, none)
-	w(&el, uint32(3)) // "manifest"
-	w(&el, uint16(20))
-	w(&el, uint16(20))
-	w(&el, uint16(3))
-	w(&el, uint16(0))
-	w(&el, uint16(0))
-	w(&el, uint16(0))
-	attr(0, none, 0x10, versionCode)
-	attr(1, 5, 0x03, 5)
-	attr(2, 4, 0x03, 4)
+	writeStart := func(elemIdx uint32, attrs ...rawAttr) {
+		var el bytes.Buffer
+		w(&el, uint16(0x0102))
+		w(&el, uint16(16))
+		w(&el, uint32(16+20+len(attrs)*20))
+		w(&el, uint32(1))
+		w(&el, none)
+		w(&el, none)
+		w(&el, elemIdx)
+		w(&el, uint16(20))
+		w(&el, uint16(20))
+		w(&el, uint16(len(attrs)))
+		w(&el, uint16(0))
+		w(&el, uint16(0))
+		w(&el, uint16(0))
+		for _, a := range attrs {
+			w(&el, none)
+			w(&el, a.name)
+			w(&el, a.raw)
+			w(&el, uint16(8))
+			el.WriteByte(0)
+			el.WriteByte(a.typ)
+			w(&el, a.data)
+		}
+		elems.Write(el.Bytes())
+	}
+	writeEnd := func(elemIdx uint32) {
+		w(&elems, uint16(0x0103))
+		w(&elems, uint16(16))
+		w(&elems, uint32(24))
+		w(&elems, uint32(1))
+		w(&elems, none)
+		w(&elems, none)
+		w(&elems, elemIdx)
+	}
 
-	body := append(append(sp.Bytes(), rm.Bytes()...), el.Bytes()...)
+	writeStart(8,
+		rawAttr{4, none, 0x10, versionCode},
+		rawAttr{5, 16, 0x03, 16},
+		rawAttr{7, 15, 0x03, 15},
+	)
+	if opts.MinSDK > 0 || opts.TargetSDK > 0 {
+		var sdkAttrs []rawAttr
+		if opts.MinSDK > 0 {
+			sdkAttrs = append(sdkAttrs, rawAttr{3, none, 0x10, uint32(opts.MinSDK)})
+		}
+		if opts.TargetSDK > 0 {
+			sdkAttrs = append(sdkAttrs, rawAttr{6, none, 0x10, uint32(opts.TargetSDK)})
+		}
+		writeStart(9, sdkAttrs...)
+		writeEnd(9)
+	}
+	if opts.HasLauncherActivity {
+		writeStart(10)
+		actAttrs := []rawAttr{{0, 19, 0x03, 19}}
+		if opts.ActivityDisabled {
+			actAttrs = append(actAttrs, rawAttr{1, none, 0x12, 0})
+		}
+		if opts.ActivityUnexported {
+			actAttrs = append(actAttrs, rawAttr{2, none, 0x12, 0})
+		}
+		writeStart(11, actAttrs...)
+		writeStart(12)
+		writeStart(13, rawAttr{0, 17, 0x03, 17})
+		writeEnd(13)
+		writeStart(14, rawAttr{0, 18, 0x03, 18})
+		writeEnd(14)
+		writeEnd(12)
+		writeEnd(11)
+		writeEnd(10)
+	}
+	writeEnd(8)
+
+	body := append(append(sp.Bytes(), rm.Bytes()...), elems.Bytes()...)
 	var out bytes.Buffer
 	w(&out, uint16(0x0003))
 	w(&out, uint16(8))
@@ -141,12 +232,21 @@ func SigningBlock(cert []byte, id uint32) []byte {
 // APK builds a zip with manifest and, when block is set, inserts the signing block right
 // before the central directory (fixing the EOCD offset), as apksigner does.
 func APK(manifest, block []byte) []byte {
+	return APKWithLibs(manifest, block, nil)
+}
+
+// APKWithLibs builds a signed/unsigned APK carrying optional native ABI libraries (e.g. "arm64-v8a").
+func APKWithLibs(manifest, block []byte, abis []string) []byte {
 	var z bytes.Buffer
 	zw := zip.NewWriter(&z)
 	f, _ := zw.Create("AndroidManifest.xml")
 	_, _ = f.Write(manifest)
 	g, _ := zw.Create("classes.dex")
 	_, _ = g.Write([]byte("dex\n035"))
+	for _, abi := range abis {
+		lf, _ := zw.Create("lib/" + abi + "/libapp.so")
+		_, _ = lf.Write([]byte("elf"))
+	}
 	if err := zw.Close(); err != nil {
 		panic(err)
 	}
@@ -165,4 +265,13 @@ func APK(manifest, block []byte) []byte {
 func Signed(pkg string, versionCode uint32, versionName string) (apk, cert []byte) {
 	cert = Cert()
 	return APK(Manifest(pkg, versionCode, versionName), SigningBlock(cert, SchemeV2)), cert
+}
+
+// SignedLaunchable is a signed APK with SDK bounds, launcher activity, and optional native ABIs.
+func SignedLaunchable(pkg string, versionCode uint32, versionName string, minSDK, targetSDK int, abis ...string) (apk, cert []byte) {
+	cert = Cert()
+	m := ManifestWithOptions(pkg, versionCode, versionName, ManifestOptions{
+		MinSDK: minSDK, TargetSDK: targetSDK, HasLauncherActivity: true,
+	})
+	return APKWithLibs(m, SigningBlock(cert, SchemeV3), abis), cert
 }

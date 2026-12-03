@@ -2,7 +2,7 @@ import {
   ArrowLeftRight, Boxes, Calculator, Camera, ClipboardCheck, Clock, Factory, FileText, Folder, Globe, HardHat, Images, MessageSquare, Package, PackageSearch, Printer, ScanBarcode, StickyNote, Wrench,
   type LucideIcon,
 } from 'lucide-react'
-import type { ApiKioskItem, ApiKioskModelOverride, KioskCategory } from '../../lib/api'
+import type { ApiKioskItem, ApiKioskModelOverride, ApiKioskPrerequisite, KioskCategory } from '../../lib/api'
 
 export type KioskApp = { id: string; name: string; nameId: string; pkg: string; icon: LucideIcon; tone: string }
 export type KioskCategoryDef = { id: KioskCategory; name: string; nameId: string; icon: LucideIcon; tone: string }
@@ -96,6 +96,7 @@ export type KioskConfig = {
   mode: 'multi' | 'single'
   items: KioskItem[]
   modelOverrides: ApiKioskModelOverride[]
+  prerequisites: ApiKioskPrerequisite[]
   columns: 2 | 3 | 4
   tile: 'm' | 'l'
   showLogo: boolean
@@ -111,14 +112,14 @@ const pkgItems = (ids: string[]): KioskItem[] => ids.map((id) => ({ type: 'packa
 export const kioskProfiles: KioskProfile[] = [
   {
     id: 'k-wh', name: 'Warehouse Launcher', groupIds: ['g-wh-ckr', 'g-rcv-ckr', 'g-pick-sby', 'g-ship-sby'], version: 7,
-    config: { mode: 'multi', items: pkgItems(['wms', 'putaway', 'cycle', 'transfer', 'print', 'stock', 'safety']), modelOverrides: [], columns: 2, tile: 'm', showLogo: true, headerTitle: 'Warehouse', wallpaper: 'paper', strip: { operator: true, battery: true, wifi: true, clock: true, endShift: true } },
+    config: { mode: 'multi', items: pkgItems(['wms', 'putaway', 'cycle', 'transfer', 'print', 'stock', 'safety']), modelOverrides: [], prerequisites: [], columns: 2, tile: 'm', showLogo: true, headerTitle: 'Warehouse', wallpaper: 'paper', strip: { operator: true, battery: true, wifi: true, clock: true, endShift: true } },
   },
   {
     id: 'k-line', name: 'Production Line', groupIds: ['g-l1-ckr', 'g-l3-krw'], version: 4,
-    config: { mode: 'single', items: pkgItems(['mes']), modelOverrides: [], columns: 2, tile: 'l', showLogo: true, headerTitle: 'Line', wallpaper: 'graphite', strip: { operator: true, battery: true, wifi: true, clock: true, endShift: true } },
+    config: { mode: 'single', items: pkgItems(['mes']), modelOverrides: [], prerequisites: [], columns: 2, tile: 'l', showLogo: true, headerTitle: 'Line', wallpaper: 'graphite', strip: { operator: true, battery: true, wifi: true, clock: true, endShift: true } },
   },
   {
     id: 'k-qc', name: 'QC Tablet', groupIds: ['g-qc-krw'], version: 3,
-    config: { mode: 'multi', items: [{ type: 'package', package: 'qc' }, { type: 'category', category: 'camera' }, ...pkgItems(['sop', 'chrome', 'safety', 'teams'])], modelOverrides: [], columns: 3, tile: 'l', showLogo: true, headerTitle: 'Quality Control', wallpaper: 'blueprint', strip: { operator: false, battery: true, wifi: true, clock: true, endShift: false } },
+    config: { mode: 'multi', items: [{ type: 'package', package: 'qc' }, { type: 'category', category: 'camera' }, ...pkgItems(['sop', 'chrome', 'safety', 'teams'])], modelOverrides: [], prerequisites: [], columns: 3, tile: 'l', showLogo: true, headerTitle: 'Quality Control', wallpaper: 'blueprint', strip: { operator: false, battery: true, wifi: true, clock: true, endShift: false } },
   },
 ]

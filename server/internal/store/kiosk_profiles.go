@@ -26,6 +26,7 @@ type KioskProfile struct {
 	Allowlist        []string                         `json:"allowlist"`
 	Items            []policyrules.KioskItem          `json:"items,omitempty"`
 	ModelOverrides   []policyrules.KioskModelOverride `json:"model_overrides,omitempty"`
+	Prerequisites    []policyrules.KioskPrerequisite  `json:"prerequisites,omitempty"`
 	Layout           json.RawMessage                  `json:"layout,omitempty"`
 	UpdatedAt        time.Time                        `json:"updated_at"`
 }
@@ -88,6 +89,7 @@ func (p *PG) ListKioskProfiles(ctx context.Context, tenantID, groupID string) ([
 				Allowlist      []string                         `json:"allowlist"`
 				Items          []policyrules.KioskItem          `json:"items"`
 				ModelOverrides []policyrules.KioskModelOverride `json:"model_overrides"`
+				Prerequisites  []policyrules.KioskPrerequisite  `json:"prerequisites"`
 				Layout         json.RawMessage                  `json:"layout"`
 			}
 			_ = json.Unmarshal(rawKiosk, &parsed)
@@ -101,6 +103,9 @@ func (p *PG) ListKioskProfiles(ctx context.Context, tenantID, groupID string) ([
 			}
 			if len(parsed.ModelOverrides) > 0 {
 				item.ModelOverrides = parsed.ModelOverrides
+			}
+			if len(parsed.Prerequisites) > 0 {
+				item.Prerequisites = parsed.Prerequisites
 			}
 			if len(parsed.Layout) > 0 && string(parsed.Layout) != "null" {
 				item.Layout = parsed.Layout

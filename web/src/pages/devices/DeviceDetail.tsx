@@ -215,14 +215,24 @@ function LiveDevice({ deviceId, base, source, onSource }: {
                   <span>{t('device.identityBoot')}: {d.credential_attestation.verified_boot_state === 0 ? t('device.identityBootVerified') : t('device.identityBootState', { v: d.credential_attestation.verified_boot_state })}</span>}
               </div>}
           </div>}
-        {d && d.policy_rule_status && d.policy_rule_status.some((r) => r.state !== 'applied') &&
-          <ul className="mt-3 space-y-1" aria-label={t('device.policyRuleIssues')}>
-            {d.policy_rule_status.filter((r) => r.state !== 'applied').map((r, i) => (
-              <li key={i} className="flex items-center gap-2 text-[12px] text-safety-ink">
-                <Led tone="warning" size={6} />
-                <span className="font-mono">{r.rule}</span> — {t('device.policyRuleState.' + r.state, { defaultValue: r.state })}{r.reason ? ` · ${r.reason}` : ''}
-              </li>
-            ))}
+        {d && d.policy_rule_status && d.policy_rule_status.some((r) => r.state !== 'applied' || r.rule === 'kiosk') &&
+          <ul className="mt-3 space-y-1.5" aria-label={t('device.policyRuleIssues')}>
+            {d.policy_rule_status.filter((r) => r.state !== 'applied' || r.rule === 'kiosk').map((r, i) => {
+              const badgeTone = r.state === 'applied' ? 'ok' : r.state === 'waiting' ? 'warn' : 'danger'
+              const ledTone = r.state === 'applied' ? 'online' : r.state === 'waiting' ? 'warning' : 'danger'
+              const textCls = r.state === 'applied' ? 'text-ok' : r.state === 'waiting' ? 'text-safety-ink' : 'text-danger'
+              const label = r.rule === 'kiosk' && r.state === 'waiting'
+                ? t('device.kioskRuleWaiting')
+                : t('device.policyRuleState.' + r.state, { defaultValue: r.state })
+              return (
+                <li key={i} className={`flex flex-wrap items-center gap-2 text-[12px] ${textCls}`}>
+                  <Led tone={ledTone} size={6} />
+                  <span className="font-mono font-semibold">{r.rule}</span>
+                  <Badge tone={badgeTone}>{label}</Badge>
+                  {r.reason && <span className="font-mono text-[11px]">{r.reason}</span>}
+                </li>
+              )
+            })}
           </ul>}
         {d && base && <LiveLocationPanel base={base} deviceId={deviceId} credentials={credentials} />}
       </div>

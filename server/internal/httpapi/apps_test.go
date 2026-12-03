@@ -21,10 +21,13 @@ import (
 )
 
 type fakeAppStore struct {
-	releases  []store.APKRelease
-	createErr error
-	created   store.APKRelease
-	getErr    error
+	releases         []store.APKRelease
+	createErr        error
+	created          store.APKRelease
+	getErr           error
+	approvalErr      error
+	approvalBackfill *store.APKReleaseMetadata
+	approvalCalls    int
 }
 
 func (f *fakeAppStore) ListAPKReleases(_ context.Context, _ string, _ int, _ string) (store.APKReleasePage, error) {
@@ -40,14 +43,16 @@ func (f *fakeAppStore) CreateAPKRelease(_ context.Context, release store.APKRele
 	return release, nil
 }
 
-func (f *fakeAppStore) GetAPKRelease(_ context.Context, _, _ string) (store.APKRelease, error) {
+func (f *fakeAppStore) GetAPKRelease(_ context.Context, _, id string) (store.APKRelease, error) {
 	if f.getErr != nil {
 		return store.APKRelease{}, f.getErr
 	}
-	if len(f.releases) == 0 {
-		return store.APKRelease{}, store.ErrReleaseNotFound
+	for _, r := range f.releases {
+		if r.ID == id {
+			return r, nil
+		}
 	}
-	return f.releases[0], nil
+	return store.APKRelease{}, store.ErrReleaseNotFound
 }
 
 // GetLatestReleaseForChannel resolves the newest release of one package on one channel;
@@ -64,6 +69,43 @@ func (f *fakeAppStore) GetLatestReleaseForChannel(_ context.Context, _, pkg, cha
 		return store.APKRelease{}, store.ErrReleaseNotFound
 	}
 	return *best, nil
+}
+
+func (f *fakeAppStore) UpdateAPKReleaseKioskApproval(_ context.Context, _, releaseID string, approved bool, backfill *store.APKReleaseMetadata, actor store.AuditActor, now time.Time) (store.APKRelease, error) {
+	f.approvalCalls++
+	f.approvalBackfill = backfill
+	if f.approvalErr != nil {
+		return store.APKRelease{}, f.approvalErr
+	}
+	for i := range f.releases {
+		if f.releases[i].ID == releaseID {
+			if approved && backfill != nil {
+				f.releases[i].MinSDK = backfill.MinSDK
+				f.releases[i].TargetSDK = backfill.TargetSDK
+				f.releases[i].SupportedABIs = backfill.SupportedABIs
+				cert := backfill.SigningCertSHA256
+				scheme := backfill.SignatureScheme
+				launch := backfill.HasLauncherActivity
+				f.releases[i].SigningCertSHA256 = &cert
+				f.releases[i].SignatureScheme = &scheme
+				f.releases[i].HasLauncherActivity = &launch
+			}
+			f.releases[i].ApprovedForKiosk = approved
+			if approved {
+				t := now.UTC()
+				f.releases[i].ApprovedAt = &t
+				if actor.ID != "" {
+					id := actor.ID
+					f.releases[i].ApprovedByAdminID = &id
+				}
+			} else {
+				f.releases[i].ApprovedAt = nil
+				f.releases[i].ApprovedByAdminID = nil
+			}
+			return f.releases[i], nil
+		}
+	}
+	return store.APKRelease{}, store.ErrReleaseNotFound
 }
 
 func appsServer(t *testing.T, role string, store_ *fakeAppStore, dir string) (http.Handler, *http.Cookie) {
@@ -359,5 +401,103 @@ func TestCatalogUploadValidatesAPKIdentity(t *testing.T) {
 	entries, _ := os.ReadDir(filepath.Join(dir, "00000000-0000-0000-0000-000000000011"))
 	if len(entries) != 1 {
 		t.Fatalf("catalog dir holds %d files, want only the accepted one", len(entries))
+	}
+}
+
+func TestKioskApprovalRBACBackfillAndValidation(t *testing.T) {
+	dir := t.TempDir()
+	tenantDir := filepath.Join(dir, "00000000-0000-0000-0000-000000000011")
+	if err := os.MkdirAll(tenantDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// Launchable legacy APK (metadata columns initially NULL in DB).
+	goodAPK, _ := apkinfotest.SignedLaunchable("com.sli.qc", 10, "1.0.0", 26, 34, "arm64-v8a")
+	goodSum := sha256.Sum256(goodAPK)
+	if err := os.WriteFile(filepath.Join(tenantDir, "good.apk"), goodAPK, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-launchable APK (no launcher activity).
+	noLaunchAPK, _ := apkinfotest.Signed("com.sli.service", 5, "1.0")
+	noLaunchSum := sha256.Sum256(noLaunchAPK)
+	if err := os.WriteFile(filepath.Join(tenantDir, "nolaunch.apk"), noLaunchAPK, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	const goodID = "00000000-0000-0000-0000-0000000000b1"
+	const noLaunchID = "00000000-0000-0000-0000-0000000000b2"
+	const agentID = "00000000-0000-0000-0000-0000000000b3"
+	fs := &fakeAppStore{releases: []store.APKRelease{
+		{
+			ID: goodID, TenantID: "00000000-0000-0000-0000-000000000011",
+			Package: "com.sli.qc", VersionName: "1.0.0", VersionCode: 10,
+			SHA256: hex.EncodeToString(goodSum[:]), SizeBytes: int64(len(goodAPK)),
+			StoredName: "good.apk", Channel: "stable",
+		},
+		{
+			ID: noLaunchID, TenantID: "00000000-0000-0000-0000-000000000011",
+			Package: "com.sli.service", VersionName: "1.0", VersionCode: 5,
+			SHA256: hex.EncodeToString(noLaunchSum[:]), SizeBytes: int64(len(noLaunchAPK)),
+			StoredName: "nolaunch.apk", Channel: "stable",
+		},
+		{
+			ID: agentID, TenantID: "00000000-0000-0000-0000-000000000011",
+			Package: "id.cendoryx.agent", VersionName: "1.0", VersionCode: 1,
+			SHA256: strings.Repeat("a", 64), SizeBytes: 100,
+			StoredName: "agent.apk", Channel: "stable",
+		},
+	}}
+
+	postApproval := func(h http.Handler, c *http.Cookie, id, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/apps/"+id+"/kiosk-approval", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Origin", "http://localhost:5173")
+		req.AddCookie(c)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+
+	// Helpdesk can upload APKs but MUST receive 403 on kiosk approval.
+	hHelp, cHelp := appsServer(t, "helpdesk", fs, dir)
+	if rr := postApproval(hHelp, cHelp, goodID, `{"approved":true}`); rr.Code != http.StatusForbidden {
+		t.Fatalf("helpdesk approve status = %d, want 403", rr.Code)
+	}
+
+	hAdmin, cAdmin := appsServer(t, "admin", fs, dir)
+	// Non-launchable APK is rejected.
+	if rr := postApproval(hAdmin, cAdmin, noLaunchID, `{"approved":true}`); rr.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("non-launchable approve status = %d, want 422 (%s)", rr.Code, rr.Body.String())
+	}
+	// Protected agent package is rejected.
+	if rr := postApproval(hAdmin, cAdmin, agentID, `{"approved":true}`); rr.Code != http.StatusBadRequest {
+		t.Fatalf("agent pkg approve status = %d, want 400 (%s)", rr.Code, rr.Body.String())
+	}
+	// Valid launchable legacy release succeeds and backfills metadata.
+	rr := postApproval(hAdmin, cAdmin, goodID, `{"approved":true}`)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("admin approve status = %d, body=%s", rr.Code, rr.Body.String())
+	}
+	if fs.approvalBackfill == nil || fs.approvalBackfill.MinSDK == nil || *fs.approvalBackfill.MinSDK != 26 || !fs.approvalBackfill.HasLauncherActivity {
+		t.Fatalf("expected legacy metadata backfill, got %+v", fs.approvalBackfill)
+	}
+	var dto appReleaseDTO
+	if err := json.Unmarshal(rr.Body.Bytes(), &dto); err != nil {
+		t.Fatalf("decode approval dto: %v", err)
+	}
+	if !dto.ApprovedForKiosk || dto.MinSDK == nil || *dto.MinSDK != 26 || len(dto.SupportedABIs) != 1 || dto.SupportedABIs[0] != "arm64-v8a" {
+		t.Fatalf("approval dto = %+v", dto)
+	}
+
+	// Revoke works and sets approved_for_kiosk = false.
+	rev := postApproval(hAdmin, cAdmin, goodID, `{"approved":false}`)
+	if rev.Code != http.StatusOK {
+		t.Fatalf("admin revoke status = %d, body=%s", rev.Code, rev.Body.String())
+	}
+	var revDTO appReleaseDTO
+	_ = json.Unmarshal(rev.Body.Bytes(), &revDTO)
+	if revDTO.ApprovedForKiosk || revDTO.ApprovedAt != nil {
+		t.Fatalf("revoke dto = %+v", revDTO)
 	}
 }

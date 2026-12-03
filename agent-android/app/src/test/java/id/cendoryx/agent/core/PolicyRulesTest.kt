@@ -352,4 +352,46 @@ class PolicyApplyTest {
         ))
         assertTrue(nested.rules.isEmpty() && nested.unsupported.size == 1)
     }
+
+    @Test fun parsesKioskPrerequisitesAndRejectsInvalidShapes() {
+        val releaseId = "11111111-1111-4111-8111-111111111111"
+        val releaseId2 = "22222222-2222-4222-8222-222222222222"
+        val valid = PolicyRules.parse(mapOf(
+            "kiosk" to mapOf(
+                "items" to listOf(
+                    mapOf("type" to "package", "package" to "com.sli.qc"),
+                    mapOf("type" to "category", "category" to "camera"),
+                ),
+                "prerequisites" to listOf(
+                    mapOf("for_type" to "package", "package" to "com.sli.qc", "release_id" to releaseId),
+                    mapOf("for_type" to "category", "category" to "camera", "release_id" to releaseId2),
+                ),
+            ),
+        ))
+        assertTrue(valid.complete)
+        val kiosk = valid.rules.single() as KioskRule
+        assertEquals(2, kiosk.prerequisites.size)
+        assertEquals(releaseId, kiosk.prerequisites[0].releaseId)
+        assertEquals("camera", kiosk.prerequisites[1].category)
+
+        val protectedPkg = PolicyRules.parse(mapOf(
+            "kiosk" to mapOf(
+                "items" to listOf(mapOf("type" to "package", "package" to "com.sli.qc")),
+                "prerequisites" to listOf(
+                    mapOf("for_type" to "package", "package" to "id.cendoryx.agent", "release_id" to releaseId),
+                ),
+            ),
+        ))
+        assertTrue(protectedPkg.rules.isEmpty() && protectedPkg.unsupported.size == 1)
+
+        val badUuid = PolicyRules.parse(mapOf(
+            "kiosk" to mapOf(
+                "items" to listOf(mapOf("type" to "package", "package" to "com.sli.qc")),
+                "prerequisites" to listOf(
+                    mapOf("for_type" to "package", "package" to "com.sli.qc", "release_id" to "not-a-uuid"),
+                ),
+            ),
+        ))
+        assertTrue(badUuid.rules.isEmpty() && badUuid.unsupported.size == 1)
+    }
 }

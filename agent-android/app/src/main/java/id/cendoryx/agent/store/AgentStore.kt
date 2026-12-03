@@ -15,6 +15,8 @@ import id.cendoryx.agent.core.EnrollmentConfig
 import id.cendoryx.agent.core.Json
 import id.cendoryx.agent.core.JsonException
 import id.cendoryx.agent.core.KeyAliases
+import id.cendoryx.agent.core.KioskPrerequisiteRelease
+import id.cendoryx.agent.core.PrereqAttemptRecord
 import id.cendoryx.agent.core.WipeIntent
 import id.cendoryx.agent.core.WipeIntentState
 import id.cendoryx.agent.core.WipeIntentStore
@@ -80,6 +82,7 @@ class AgentStore(context: Context) {
                 .remove(KEY_SHIFT_EVENT)
                 .remove(KEY_DEVICE_MODE)
                 .remove(KEY_DEVICE_KEY_ALIAS)
+                .remove(KEY_KIOSK_PREREQ_STATE)
                 .apply()
             saveState(AgentStateMachine.Initial)
         }
@@ -257,6 +260,7 @@ class AgentStore(context: Context) {
                 .remove(KEY_SHIFT_EVENT)
                 .remove(KEY_DEVICE_MODE)
                 .remove(KEY_DEVICE_KEY_ALIAS)
+                .remove(KEY_KIOSK_PREREQ_STATE)
                 .apply()
         } else {
             writeCredential(credential)
@@ -285,12 +289,30 @@ class AgentStore(context: Context) {
     /** Store the fetched snapshot so a future policy applier can consume it. */
     @Synchronized
     fun savePolicy(policy: PublishedAgentPolicy): Boolean {
-        val body = Json.encode(linkedMapOf<String, Any?>(
+        val snapshot = linkedMapOf<String, Any?>(
             "policy_id" to policy.policyId,
             "version" to policy.version,
             "published_at" to policy.publishedAt,
             "rules" to policy.rules,
-        ))
+        )
+        if (policy.kioskPrerequisites.isNotEmpty()) {
+            snapshot["kiosk_prerequisites"] = policy.kioskPrerequisites.map { rel ->
+                linkedMapOf<String, Any?>(
+                    "release_id" to rel.releaseId,
+                    "for_type" to rel.forType,
+                    "package" to rel.packageName,
+                    "category" to rel.category,
+                    "version_code" to rel.versionCode,
+                    "sha256" to rel.sha256,
+                    "size_bytes" to rel.sizeBytes,
+                    "signing_cert_sha256" to rel.signingCertSha256,
+                    "min_sdk" to rel.minSdk,
+                    "url" to rel.url,
+                    "approved" to rel.approved,
+                )
+            }
+        }
+        val body = Json.encode(snapshot)
         // Apply the snapshot and the version marker in one durable transaction. The server
         // must only hear about a version after commit has confirmed the local write.
         return prefs.edit()
@@ -300,6 +322,98 @@ class AgentStore(context: Context) {
     }
 
     fun policySnapshot(): String? = prefs.getString(KEY_POLICY_SNAPSHOT, null)
+
+    fun policyKioskPrerequisites(): List<KioskPrerequisiteRelease> {
+        val raw = prefs.getString(KEY_POLICY_SNAPSHOT, null) ?: return emptyList()
+        return try {
+            val obj = Json.parseObject(raw)
+            val list = obj["kiosk_prerequisites"] as? List<*> ?: return emptyList()
+            list.mapNotNull { entry ->
+                val map = entry as? Map<*, *> ?: return@mapNotNull null
+                val releaseId = (map["release_id"] as? String)?.trim().orEmpty()
+                val forType = (map["for_type"] as? String)?.trim().orEmpty()
+                val pkg = (map["package"] as? String)?.trim().orEmpty()
+                val category = (map["category"] as? String)?.trim().orEmpty()
+                val versionCode = (map["version_code"] as? Long) ?: (map["version_code"] as? Int)?.toLong() ?: 0L
+                if (releaseId.isEmpty() || pkg.isEmpty() || versionCode <= 0L) return@mapNotNull null
+                KioskPrerequisiteRelease(
+                    releaseId = releaseId,
+                    forType = forType,
+                    packageName = pkg,
+                    category = category,
+                    versionCode = versionCode,
+                    sha256 = (map["sha256"] as? String)?.trim()?.lowercase().orEmpty(),
+                    sizeBytes = (map["size_bytes"] as? Long) ?: (map["size_bytes"] as? Int)?.toLong() ?: 0L,
+                    signingCertSha256 = (map["signing_cert_sha256"] as? String)?.trim()?.lowercase().orEmpty(),
+                    minSdk = (map["min_sdk"] as? Long)?.toInt() ?: (map["min_sdk"] as? Int),
+                    url = (map["url"] as? String)?.trim().orEmpty(),
+                    approved = map["approved"] as? Boolean ?: false,
+                )
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    @Synchronized
+    fun prereqAttemptState(policyVersion: Long, releaseId: String): PrereqAttemptRecord? {
+        val state = readPrereqStateMap(policyVersion)
+        return state[releaseId.lowercase()]
+    }
+
+    @Synchronized
+    fun recordPrereqAttempt(
+        policyVersion: Long,
+        releaseId: String,
+        nowEpochMs: Long,
+        permanentFailure: String? = null,
+    ) {
+        val state = LinkedHashMap(readPrereqStateMap(policyVersion))
+        val key = releaseId.lowercase()
+        val prev = state[key]
+        val nextAttempts = (prev?.attempts ?: 0) + 1
+        state[key] = PrereqAttemptRecord(
+            attempts = nextAttempts,
+            lastAttemptEpochMs = nowEpochMs,
+            permanentFailure = permanentFailure ?: prev?.permanentFailure,
+        )
+        val serializedItems = LinkedHashMap<String, Any?>(state.size)
+        for ((k, rec) in state) {
+            val itemMap = linkedMapOf<String, Any?>(
+                "attempts" to rec.attempts,
+                "last_attempt_ms" to rec.lastAttemptEpochMs,
+            )
+            rec.permanentFailure?.let { itemMap["permanent_failure"] = it.take(200) }
+            serializedItems[k] = itemMap
+        }
+        val root = linkedMapOf<String, Any?>(
+            "version" to policyVersion,
+            "items" to serializedItems,
+        )
+        prefs.edit().putString(KEY_KIOSK_PREREQ_STATE, Json.encode(root)).commit()
+    }
+
+    private fun readPrereqStateMap(policyVersion: Long): Map<String, PrereqAttemptRecord> {
+        val raw = prefs.getString(KEY_KIOSK_PREREQ_STATE, null) ?: return emptyMap()
+        return try {
+            val obj = Json.parseObject(raw)
+            val storedVersion = (obj["version"] as? Long) ?: (obj["version"] as? Int)?.toLong() ?: return emptyMap()
+            if (storedVersion != policyVersion) return emptyMap()
+            val items = obj["items"] as? Map<*, *> ?: return emptyMap()
+            val out = LinkedHashMap<String, PrereqAttemptRecord>(items.size)
+            for ((k, v) in items) {
+                val id = (k as? String)?.lowercase() ?: continue
+                val rec = v as? Map<*, *> ?: continue
+                val attempts = (rec["attempts"] as? Long)?.toInt() ?: (rec["attempts"] as? Int) ?: 0
+                val lastMs = (rec["last_attempt_ms"] as? Long) ?: (rec["last_attempt_ms"] as? Int)?.toLong() ?: 0L
+                val perm = (rec["permanent_failure"] as? String)?.takeIf { it.isNotBlank() }
+                out[id] = PrereqAttemptRecord(attempts, lastMs, perm)
+            }
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
 
     /**
      * Store the enforcement report for the newest applied version (ADR 0041). The version
@@ -621,6 +735,7 @@ class AgentStore(context: Context) {
         const val SECURE_RESET_TOKEN = "reset_password_token"
         const val KEY_KIOSK_PAUSED_UNTIL = "kiosk_paused_until"
         const val KEY_LAST_SAFE_KIOSK = "last_safe_kiosk_plan"
+        const val KEY_KIOSK_PREREQ_STATE = "kiosk_prereq_state"
         const val KEY_EXIT_PIN_FAILURES = "exit_pin_failures"
         const val KEY_EXIT_PIN_LOCKED_UNTIL = "exit_pin_locked_until"
         const val SELF_UPDATE_MAX_ATTEMPTS = 3L

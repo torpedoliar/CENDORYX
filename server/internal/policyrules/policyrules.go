@@ -35,6 +35,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/managedconfig"
 )
 
@@ -43,6 +44,7 @@ import (
 const (
 	MaxKioskPackages       = 50
 	MaxKioskModelOverrides = 100
+	MaxKioskPrerequisites  = 20
 	MaxManufacturerLength  = 64
 	MaxPackageLength       = 200
 	MinPasswordLength      = 1
@@ -89,11 +91,37 @@ type KioskModelOverride struct {
 	Package      string `json:"package"`
 }
 
+// KioskPrerequisite binds a missing package or category item to an admin-approved tenant APK release.
+type KioskPrerequisite struct {
+	ForType   string `json:"for_type"`
+	Package   string `json:"package,omitempty"`
+	Category  string `json:"category,omitempty"`
+	ReleaseID string `json:"release_id"`
+}
+
 // KioskConfig holds the validated kiosk fields extracted from a policy's rules object.
 type KioskConfig struct {
 	Allowlist      []string             `json:"allowlist,omitempty"`
 	Items          []KioskItem          `json:"items,omitempty"`
 	ModelOverrides []KioskModelOverride `json:"model_overrides,omitempty"`
+	Prerequisites  []KioskPrerequisite  `json:"prerequisites,omitempty"`
+}
+
+// IsProtectedPackage reports whether pkg is a platform/agent package that can never be
+// suspended or targeted as a kiosk prerequisite.
+func IsProtectedPackage(pkg string) bool { return protectedPackages[pkg] }
+
+// HasKioskPrerequisites reports whether rules carries a non-empty kiosk.prerequisites array.
+func HasKioskPrerequisites(rules []byte) bool {
+	var root struct {
+		Kiosk struct {
+			Prerequisites []KioskPrerequisite `json:"prerequisites"`
+		} `json:"kiosk"`
+	}
+	if err := json.Unmarshal(rules, &root); err != nil {
+		return false
+	}
+	return len(root.Kiosk.Prerequisites) > 0
 }
 
 // passwordQualities maps the schema's quality names to their meaning. The names are the
@@ -415,7 +443,7 @@ func validateKiosk(raw json.RawMessage) error {
 	if err != nil {
 		return fmt.Errorf("kiosk %w", err)
 	}
-	if err := checkKeys(obj, "allowlist", "items", "model_overrides", "exit_pin", "layout"); err != nil {
+	if err := checkKeys(obj, "allowlist", "items", "model_overrides", "prerequisites", "exit_pin", "layout"); err != nil {
 		return fmt.Errorf("kiosk %w", err)
 	}
 	if rawPin, ok := obj["exit_pin"]; ok {
@@ -452,17 +480,18 @@ func validateKiosk(raw json.RawMessage) error {
 			seen[p] = true
 		}
 	}
+	var parsedItems []KioskItem
 	if hasItems {
 		if err := validateKioskItems(rawItems); err != nil {
 			return err
 		}
+		_ = json.Unmarshal(rawItems, &parsedItems)
 		if rawLayout, ok := obj["layout"]; ok {
 			var layout struct {
 				Mode string `json:"mode"`
 			}
 			if json.Unmarshal(rawLayout, &layout) == nil && layout.Mode == "single" {
-				var items []json.RawMessage
-				if json.Unmarshal(rawItems, &items) == nil && len(items) > 1 {
+				if len(parsedItems) > 1 {
 					return fmt.Errorf("kiosk single mode allows at most 1 item")
 				}
 			}
@@ -471,6 +500,106 @@ func validateKiosk(raw json.RawMessage) error {
 	if rawOverrides, ok := obj["model_overrides"]; ok {
 		if err := validateKioskModelOverrides(rawOverrides); err != nil {
 			return err
+		}
+	}
+	if rawPrereqs, ok := obj["prerequisites"]; ok {
+		if err := validateKioskPrerequisites(rawPrereqs, hasItems, parsedItems); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateKioskPrerequisites(raw json.RawMessage, hasItems bool, items []KioskItem) error {
+	var rawPrereqs []json.RawMessage
+	if err := json.Unmarshal(raw, &rawPrereqs); err != nil || rawPrereqs == nil {
+		return fmt.Errorf("kiosk prerequisites must be an array")
+	}
+	if len(rawPrereqs) > MaxKioskPrerequisites {
+		return fmt.Errorf("kiosk prerequisites must hold at most %d entries", MaxKioskPrerequisites)
+	}
+	if len(rawPrereqs) > 0 && !hasItems {
+		return fmt.Errorf("kiosk prerequisites requires items")
+	}
+	activePkgs := make(map[string]bool, len(items))
+	activeCats := make(map[string]bool, len(items))
+	for _, it := range items {
+		switch it.Type {
+		case "package":
+			activePkgs[it.Package] = true
+		case "category":
+			activeCats[it.Category] = true
+		}
+	}
+	type prereqKey struct{ forType, target string }
+	seen := make(map[prereqKey]bool, len(rawPrereqs))
+	for _, rawPrereq := range rawPrereqs {
+		prObj, err := object(rawPrereq)
+		if err != nil {
+			return fmt.Errorf("kiosk prerequisites entry %w", err)
+		}
+		rawType, ok := prObj["for_type"]
+		if !ok {
+			return fmt.Errorf("kiosk prerequisites entry for_type is required")
+		}
+		var forType string
+		if err := json.Unmarshal(rawType, &forType); err != nil {
+			return fmt.Errorf("kiosk prerequisites entry for_type must be package or category")
+		}
+		rawReleaseID, ok := prObj["release_id"]
+		if !ok {
+			return fmt.Errorf("kiosk prerequisites release_id is required")
+		}
+		var releaseID string
+		if err := json.Unmarshal(rawReleaseID, &releaseID); err != nil || !ids.IsUUID(releaseID) {
+			return fmt.Errorf("kiosk prerequisites release_id must be a valid UUID")
+		}
+		switch forType {
+		case "package":
+			if err := checkKeys(prObj, "for_type", "package", "release_id"); err != nil {
+				return fmt.Errorf("kiosk prerequisites entry %w", err)
+			}
+			rawPkg, ok := prObj["package"]
+			if !ok {
+				return fmt.Errorf("kiosk prerequisites package is required")
+			}
+			var pkg string
+			if err := json.Unmarshal(rawPkg, &pkg); err != nil || !validPackageName(pkg) {
+				return fmt.Errorf("kiosk prerequisites package %q is not a valid package name", pkg)
+			}
+			if protectedPackages[pkg] {
+				return fmt.Errorf("kiosk prerequisites package %q is protected", pkg)
+			}
+			if !activePkgs[pkg] {
+				return fmt.Errorf("kiosk prerequisites package %q is not in kiosk items", pkg)
+			}
+			k := prereqKey{forType: "package", target: pkg}
+			if seen[k] {
+				return fmt.Errorf("kiosk prerequisites repeats package %q", pkg)
+			}
+			seen[k] = true
+		case "category":
+			if err := checkKeys(prObj, "for_type", "category", "release_id"); err != nil {
+				return fmt.Errorf("kiosk prerequisites entry %w", err)
+			}
+			rawCat, ok := prObj["category"]
+			if !ok {
+				return fmt.Errorf("kiosk prerequisites category is required")
+			}
+			var cat string
+			if err := json.Unmarshal(rawCat, &cat); err != nil || !IsValidKioskCategory(cat) {
+				return fmt.Errorf("kiosk prerequisites category %q is unsupported", cat)
+			}
+			if !activeCats[cat] {
+				return fmt.Errorf("kiosk prerequisites category %q is not in kiosk items", cat)
+			}
+			k := prereqKey{forType: "category", target: cat}
+			if seen[k] {
+				return fmt.Errorf("kiosk prerequisites repeats category %q", cat)
+			}
+			seen[k] = true
+		default:
+			return fmt.Errorf("kiosk prerequisites entry for_type must be package or category")
 		}
 	}
 	return nil

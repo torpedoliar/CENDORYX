@@ -100,6 +100,8 @@ GRANT UPDATE (control_available) ON public.device TO cendoryx_app;
 GRANT UPDATE (agent_version_code) ON public.device TO cendoryx_app;
 -- Agent capability flags (migration 0057, Kiosk Stage 2): heartbeat-only, fail-closed overwrite.
 GRANT UPDATE (agent_capabilities) ON public.device TO cendoryx_app;
+-- Device SDK and ABI facts (migration 0058, Kiosk Stage 3): heartbeat-only.
+GRANT UPDATE (sdk_int, supported_abis) ON public.device TO cendoryx_app;
 GRANT UPDATE (policy_version_seen) ON public.device TO cendoryx_app;
 -- Enrollment nonces (migration 0014, ADR 0032 §2): the agent creates and consumes them
 -- under the same narrow hash policies as the token itself.
@@ -171,9 +173,15 @@ GRANT DELETE ON public.operator TO cendoryx_app;
 REVOKE UPDATE ON public.shift_session FROM cendoryx_app;
 GRANT SELECT, INSERT ON public.shift_session TO cendoryx_app;
 GRANT UPDATE (ended_at, close_reason) ON public.shift_session TO cendoryx_app;
--- App catalog (migration 0025, Fase 2): the dashboard uploads and lists builds; the agent
--- downloads one. Rows are immutable history — no UPDATE/DELETE for the runtime role.
+-- App catalog (migration 0025, Fase 2; extended in 0058 for Kiosk Stage 3): the dashboard
+-- uploads, lists and approves/revokes builds for kiosk; the agent downloads one. Rows stay
+-- non-deletable, and apk_release_guard keeps identity/digest/populated metadata immutable.
+REVOKE UPDATE ON public.apk_release FROM cendoryx_app;
 GRANT SELECT, INSERT ON public.apk_release TO cendoryx_app;
+GRANT UPDATE (
+    min_sdk, target_sdk, supported_abis, signing_cert_sha256, signature_scheme, has_launcher_activity,
+    approved_for_kiosk, approved_by_admin_id, approved_at
+) ON public.apk_release TO cendoryx_app;
 -- Alert notifications (migration 0024, ADR 0010): the event pipeline enqueues one row per
 -- configured channel; the worker leases rows (status/attempts/locked_until/last_error/
 -- sent_at) and the retention sweep deletes finished ones. Bodies carry the alert summary

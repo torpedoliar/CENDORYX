@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // The APK catalog (Fase 2): rows are tenant-scoped, a duplicate build is refused, another
@@ -101,5 +103,52 @@ func TestAPKReleaseCatalog(t *testing.T) {
 	// Malformed ids are not found, not a 500.
 	if _, err := pApp.GetAPKRelease(ctx, tenantA, "not-a-uuid"); !errors.Is(err, ErrReleaseNotFound) {
 		t.Fatalf("malformed id err = %v, want ErrReleaseNotFound", err)
+	}
+
+	// Stage 3: legacy backfill once, approval/revoke audit, cross-tenant RLS refusal, and
+	// immutability guard refusing to overwrite populated metadata.
+	var realAdminID string
+	if err := pMig.pool.QueryRow(bg, "SELECT id::text FROM admin_user WHERE tenant_id = $1::uuid LIMIT 1", tenantA).Scan(&realAdminID); err != nil {
+		t.Fatalf("find admin user: %v", err)
+	}
+	approvalActor := AuditActor{Kind: "admin", Identifier: actor.Identifier, ID: realAdminID}
+	minSDK := 26
+	targetSDK := 34
+	backfill := &APKReleaseMetadata{
+		MinSDK:              &minSDK,
+		TargetSDK:           &targetSDK,
+		SupportedABIs:       []string{"arm64-v8a"},
+		SigningCertSHA256:   strings.Repeat("cd", 32),
+		SignatureScheme:     3,
+		HasLauncherActivity: true,
+	}
+	// Cross-tenant approval is rejected as ErrReleaseNotFound (RLS).
+	if _, err := pApp.UpdateAPKReleaseKioskApproval(ctx, tenantB, created.ID, true, backfill, approvalActor, now); !errors.Is(err, ErrReleaseNotFound) {
+		t.Fatalf("cross-tenant approve err = %v, want ErrReleaseNotFound", err)
+	}
+	approved, err := pApp.UpdateAPKReleaseKioskApproval(ctx, tenantA, created.ID, true, backfill, approvalActor, now)
+	if err != nil {
+		t.Fatalf("approve release: %v", err)
+	}
+	if !approved.ApprovedForKiosk || approved.MinSDK == nil || *approved.MinSDK != 26 || approved.SigningCertSHA256 == nil || *approved.SigningCertSHA256 != backfill.SigningCertSHA256 {
+		t.Fatalf("approved release = %+v", approved)
+	}
+	// Immutability guard refuses overwriting populated signing_cert_sha256 even via runtime role.
+	if err := pApp.withTenantWrite(bg, tenantA, func(tx pgx.Tx) error {
+		_, err := tx.Exec(bg, "UPDATE apk_release SET signing_cert_sha256 = $2 WHERE id = $1::uuid", created.ID, strings.Repeat("ef", 32))
+		return err
+	}); err == nil {
+		t.Fatal("runtime role overwrote populated signing_cert_sha256")
+	}
+	// Revoking flips approved_for_kiosk back to false and records app.kiosk_revoke audit.
+	revoked, err := pApp.UpdateAPKReleaseKioskApproval(ctx, tenantA, created.ID, false, nil, approvalActor, now.Add(time.Minute))
+	if err != nil || revoked.ApprovedForKiosk || revoked.ApprovedAt != nil {
+		t.Fatalf("revoked release = %+v, err=%v", revoked, err)
+	}
+	var approveAudits, revokeAudits int
+	_ = pMig.pool.QueryRow(bg, `SELECT count(*) FROM audit_event WHERE actor_identifier = $1 AND action = 'app.kiosk_approve'`, actor.Identifier).Scan(&approveAudits)
+	_ = pMig.pool.QueryRow(bg, `SELECT count(*) FROM audit_event WHERE actor_identifier = $1 AND action = 'app.kiosk_revoke'`, actor.Identifier).Scan(&revokeAudits)
+	if approveAudits != 1 || revokeAudits != 1 {
+		t.Fatalf("audit counts approve=%d revoke=%d, want 1 and 1", approveAudits, revokeAudits)
 	}
 }

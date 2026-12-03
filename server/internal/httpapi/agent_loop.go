@@ -114,6 +114,9 @@ type heartbeatRequest struct {
 	ControlAvailable *bool `json:"control_available"`
 	// AgentCapabilities (migration 0057) declares explicit agent feature tokens.
 	AgentCapabilities []string `json:"agent_capabilities"`
+	// SDKInt and SupportedABIs (migration 0058) carry device SDK and ABI facts.
+	SDKInt        *int     `json:"sdk_int"`
+	SupportedABIs []string `json:"supported_abis"`
 }
 
 var (
@@ -121,9 +124,35 @@ var (
 	meidPattern       = regexp.MustCompile(`^[0-9A-F]{14}$`)
 	macPattern        = regexp.MustCompile(`^([0-9a-f]{2}:){5}[0-9a-f]{2}$`)
 	capabilityPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
+	abiPattern        = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
 )
 
-const maxAgentCapabilities = 32
+const (
+	maxAgentCapabilities = 32
+	maxSupportedABIs     = 16
+)
+
+func validateSupportedABIs(raw []string) ([]string, string) {
+	if raw == nil {
+		return nil, ""
+	}
+	if len(raw) > maxSupportedABIs {
+		return nil, "supported_abis must hold at most 16 entries"
+	}
+	seen := make(map[string]bool, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, abi := range raw {
+		if !abiPattern.MatchString(abi) {
+			return nil, "supported_abis entry must match ^[A-Za-z0-9_-]{1,32}$"
+		}
+		if seen[abi] {
+			continue
+		}
+		seen[abi] = true
+		out = append(out, abi)
+	}
+	return out, ""
+}
 
 func validateAgentCapabilities(raw []string) ([]string, string) {
 	if len(raw) == 0 {
@@ -196,7 +225,7 @@ type policyRuleStatusIn struct {
 // policyApplyStates are the version-level states; per-rule states live in ruleStates.
 var policyApplyStates = map[string]bool{"pending": true, "applied": true, "partial": true}
 
-var ruleStates = map[string]bool{"applied": true, "unsupported": true, "failed": true}
+var ruleStates = map[string]bool{"applied": true, "unsupported": true, "failed": true, "waiting": true}
 
 // maxReportedRules bounds one report; the supported schema has four rules, and unknown
 // future rules are counted generously rather than unbounded.
@@ -224,7 +253,7 @@ func buildApplyDetail(req heartbeatRequest) (detail string, ok bool) {
 			return "policy_rule_status rule must be 1..64 characters", false
 		}
 		if !ruleStates[s.State] {
-			return "policy_rule_status state must be applied, unsupported or failed", false
+			return "policy_rule_status state must be applied, unsupported, failed or waiting", false
 		}
 		reason := strings.TrimSpace(s.Reason)
 		if len(reason) > 200 {
@@ -279,6 +308,10 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "battery_cycle_count must not be negative"})
 		return
 	}
+	if req.SDKInt != nil && (*req.SDKInt < 26 || *req.SDKInt > 99) {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "sdk_int must be 26..99"})
+		return
+	}
 	if reason := validateNetworkInventory(&req); reason != "" {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: reason})
 		return
@@ -286,6 +319,11 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 	caps, capErr := validateAgentCapabilities(req.AgentCapabilities)
 	if capErr != "" {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: capErr})
+		return
+	}
+	abis, abiErr := validateSupportedABIs(req.SupportedABIs)
+	if abiErr != "" {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: abiErr})
 		return
 	}
 	detail, ok := buildApplyDetail(req)
@@ -309,6 +347,7 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		IMEI:              req.IMEI, MEID: req.MEID, WifiMAC: req.WifiMAC, WifiSSID: req.WifiSSID,
 		IPAddress: req.IPAddress, Carrier: req.Carrier, SignalDBM: req.SignalDBM,
 		ControlAvailable: req.ControlAvailable, AgentCapabilities: caps,
+		SDKInt: req.SDKInt, SupportedABIs: abis,
 	}, opts.Now())
 	if err != nil {
 		if errors.Is(err, store.ErrDeviceNotFound) {

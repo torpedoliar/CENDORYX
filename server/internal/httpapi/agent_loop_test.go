@@ -619,3 +619,39 @@ type fixedDeviceAuth struct {
 func (f *fixedDeviceAuth) AuthenticateDevice(context.Context, string, time.Time) (store.EnrolledDevice, error) {
 	return f.dev, nil
 }
+
+func TestHeartbeatAcceptsWaitingRuleStateAndDeviceSDKABIs(t *testing.T) {
+	ag := &fakeAgent{}
+	h := New(Options{Enrollment: &fakeDevice{}, Agent: ag, Now: time.Now})
+	rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", `{
+		"sdk_int": 33,
+		"supported_abis": ["arm64-v8a", "armeabi-v7a", "arm64-v8a"],
+		"agent_capabilities": ["kiosk_categories_v1", "kiosk_prereq_install_v1"],
+		"policy_version_seen": 4,
+		"policy_apply_state": "pending",
+		"policy_rule_status": [{"rule": "kiosk", "state": "waiting", "reason": "waiting_prereq: com.sli.qc (attempt 1/3)"}]
+	}`, "cred")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+	}
+	if ag.hb.SDKInt == nil || *ag.hb.SDKInt != 33 {
+		t.Fatalf("sdk_int = %v, want 33", ag.hb.SDKInt)
+	}
+	if len(ag.hb.SupportedABIs) != 2 || ag.hb.SupportedABIs[0] != "arm64-v8a" || ag.hb.SupportedABIs[1] != "armeabi-v7a" {
+		t.Fatalf("supported_abis = %v", ag.hb.SupportedABIs)
+	}
+	if ag.hb.PolicyApplyDetail == nil || !strings.Contains(*ag.hb.PolicyApplyDetail, `"state":"waiting"`) {
+		t.Fatalf("apply detail = %v, want waiting state", ag.hb.PolicyApplyDetail)
+	}
+
+	for name, body := range map[string]string{
+		"sdk too low":   `{"sdk_int":20}`,
+		"sdk too high":  `{"sdk_int":100}`,
+		"bad abi":       `{"supported_abis":["arm64/v8a"]}`,
+		"too many abis": `{"supported_abis":[` + strings.TrimSuffix(strings.Repeat(`"arm64-v8a",`, 17), ",") + `]}`,
+	} {
+		if rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", body, "cred"); rr.Code != http.StatusBadRequest {
+			t.Errorf("%s = %d, want 400", name, rr.Code)
+		}
+	}
+}
