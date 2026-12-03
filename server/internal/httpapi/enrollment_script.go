@@ -553,6 +553,47 @@ function Invoke-AdbCapture([string[]]$AdbArgs) {
     }
 }
 
+function Test-LogcatTimestampSince([string]$LineTs, [string]$SinceTs) {
+    if (-not $LineTs -or -not $SinceTs) { return $false }
+    $ln = [regex]::Replace($LineTs.Trim(), '\s+', ' ')
+    $sn = [regex]::Replace($SinceTs.Trim(), '\s+', ' ')
+    if ($ln -notmatch '^\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$' -or $sn -notmatch '^\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$') {
+        return $false
+    }
+    $lm = $ln.Substring(0, 2)
+    $sm = $sn.Substring(0, 2)
+    if ($sm -eq '12' -and $lm -eq '01') { return $true }
+    if ($sm -eq '01' -and $lm -eq '12') { return $false }
+    return ([string]::CompareOrdinal($ln, $sn) -ge 0)
+}
+
+function Test-LogcatLineRejection([string]$Line, [string]$SinceTs, [System.Collections.Generic.List[string]]$AgentPids) {
+    if (-not $Line -or -not $SinceTs) { return $false }
+    $lineTs = ''
+    $linePid = ''
+    $msg = ''
+    if ($Line -match '^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\s+(\d+)\s+\d+\s+[VDIWEFA]\s+CendoryxUsbProvision(?:\s*\(\s*(\d+)\))?\s*:\s*(.*)$') {
+        $lineTs = $Matches[1]
+        $linePid = if ($Matches[3]) { $Matches[3] } else { $Matches[2] }
+        $msg = $Matches[4]
+    } elseif ($Line -match '^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})\s+[VDIWEFA]/CendoryxUsbProvision(?:\s*\(\s*(\d+)\))?\s*:\s*(.*)$') {
+        $lineTs = $Matches[1]
+        $linePid = $Matches[2]
+        $msg = $Matches[3]
+    } else {
+        return $false
+    }
+    if (-not (Test-LogcatTimestampSince -LineTs $lineTs -SinceTs $SinceTs)) {
+        return $false
+    }
+    if ($AgentPids -and $AgentPids.Count -gt 0) {
+        if (-not $linePid -or -not $AgentPids.Contains($linePid)) {
+            return $false
+        }
+    }
+    return ($msg -match '(?i)\b(refused|invalid|missing)\b')
+}
+
 function Resolve-AdbPath {
     if ($AdbPath -and (Test-Path -LiteralPath $AdbPath)) { return $AdbPath }
     if ($env:ADB -and (Test-Path -LiteralPath $env:ADB)) { return $env:ADB }
@@ -932,6 +973,14 @@ try {
         $tokenIndex++
         Save-UsedTokenId -Tid $tid
 
+        $agentPids = New-Object System.Collections.Generic.List[string]
+        $pidRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'shell', 'pidof', 'id.cendoryx.agent')
+        if ($pidRes.ExitCode -eq 0 -and $pidRes.Text) {
+            foreach ($ptok in ($pidRes.Text -split '\s+')) {
+                if ($ptok -match '^\d+$') { [void]$agentPids.Add($ptok) }
+            }
+        }
+
         $sinceTs = ''
         $tsRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'shell', "date '+%m-%d %H:%M:%S.000'")
         if ($tsRes.ExitCode -eq 0 -and $tsRes.Lines.Count -gt 0) {
@@ -981,51 +1030,45 @@ try {
             continue
         }
 
-        $confirmed = ($broadcastOut -match 'data="OK"')
-        if (-not $confirmed) {
-            Start-Sleep -Seconds 1
-            $logLines = @()
-            if ($sinceTs) {
-                $logRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'logcat', '-d', '-T', $sinceTs, '-s', 'CendoryxUsbProvision:*')
-                if ($logRes.ExitCode -eq 0) {
-                    $logLines = $logRes.Lines
-                } else {
-                    $logRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'logcat', '-d', '-t', '200', '-s', 'CendoryxUsbProvision:*')
-                    if ($logRes.ExitCode -eq 0) { $logLines = $logRes.Lines }
-                }
+        $hasBroadcastOk = ($broadcastOut -match 'data="OK"')
+        Start-Sleep -Seconds 1
+        $logLines = @()
+        if ($sinceTs) {
+            $logRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'logcat', '-d', '-v', 'threadtime', '-T', $sinceTs, '-s', 'CendoryxUsbProvision:*')
+            if ($logRes.ExitCode -eq 0) {
+                $logLines = $logRes.Lines
             } else {
-                $logRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'logcat', '-d', '-t', '200', '-s', 'CendoryxUsbProvision:*')
+                $logRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'logcat', '-d', '-v', 'threadtime', '-t', '200', '-s', 'CendoryxUsbProvision:*')
                 if ($logRes.ExitCode -eq 0) { $logLines = $logRes.Lines }
             }
-
-            $logVerdict = ''
-            foreach ($ln in $logLines) {
-                if ($ln -match '(?i)refused' -or $ln -match '(?i)usb provisioning processed:\s*(Invalid|Missing)\b') {
-                    $logVerdict = 'FAILED'
-                } elseif ($ln -match '(?i)usb provisioning processed:\s*Ok\b' -or $ln -match '(?i)usb provisioning accepted\b') {
-                    $logVerdict = 'OK'
-                }
-            }
-            if ($logVerdict -eq 'FAILED') {
-                $hasFailure = $true
-                $results.Add([pscustomobject]@{
-                    Serial = $masked
-                    Status = 'FAILED'
-                    Reason = "Agen menolak konfigurasi USB (logcat CendoryxUsbProvision: refused/invalid; kemungkinan perangkat sudah enrolled). / Agent refused USB provisioning (check if already enrolled)."
-                })
-                continue
-            }
-            if ($logVerdict -eq 'OK') {
-                $confirmed = $true
-            }
+        } else {
+            $logRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'logcat', '-d', '-v', 'threadtime', '-t', '200', '-s', 'CendoryxUsbProvision:*')
+            if ($logRes.ExitCode -eq 0) { $logLines = $logRes.Lines }
         }
 
-        if (-not $confirmed) {
+        $logRejected = $false
+        foreach ($ln in $logLines) {
+            if (Test-LogcatLineRejection -Line ([string]$ln) -SinceTs $sinceTs -AgentPids $agentPids) {
+                $logRejected = $true
+                break
+            }
+        }
+        if ($logRejected) {
+            $hasFailure = $true
+            $results.Add([pscustomobject]@{
+                Serial = $masked
+                Status = 'FAILED'
+                Reason = "Agen menolak konfigurasi USB (logcat CendoryxUsbProvision: refused/invalid; kemungkinan perangkat sudah enrolled). / Agent refused USB provisioning (check if already enrolled)."
+            })
+            continue
+        }
+
+        if (-not $hasBroadcastOk) {
             $hasUnverified = $true
             $results.Add([pscustomobject]@{
                 Serial = $masked
                 Status = 'UNVERIFIED'
-                Reason = "Broadcast terkirim tetapi belum ada konfirmasi penerimaan agen di broadcast maupun logcat. Periksa layar perangkat (StatusActivity) dan dashboard /devices. / Broadcast sent without positive agent confirmation in broadcast or logcat. Verify device screen (StatusActivity) and /devices."
+                Reason = "Broadcast terkirim, tetapi agen versi lama tidak mengirim konfirmasi; cek layar perangkat dan /devices. / Broadcast sent, but older agent did not send confirmation; check device screen and /devices."
             })
             continue
         }
@@ -1231,6 +1274,57 @@ while [[ $# -gt 0 ]]; do
       fail "Argumen tidak dikenal: $1 / Unknown argument: $1" ;;
   esac
 done
+
+logcat_ts_since() {
+  local line_ts="$1" since_ts="$2"
+  local re_ts='^[0-9]{2}-[0-9]{2}[[:space:]]+[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}$'
+  [[ -n "$line_ts" && -n "$since_ts" ]] || return 1
+  [[ "$line_ts" =~ $re_ts && "$since_ts" =~ $re_ts ]] || return 1
+  local lm="${line_ts:0:2}" ld="${line_ts:3:2}" lt="${line_ts##* }"
+  local sm="${since_ts:0:2}" sd="${since_ts:3:2}" st="${since_ts##* }"
+  if [[ "$sm" == "12" && "$lm" == "01" ]]; then
+    return 0
+  fi
+  if [[ "$sm" == "01" && "$lm" == "12" ]]; then
+    return 1
+  fi
+  local ldate=$((10#${lm}${ld})) sdate=$((10#${sm}${sd}))
+  local ltime=$((10#${lt//[:.]/})) stime=$((10#${st//[:.]/}))
+  (( ldate > sdate || (ldate == sdate && ltime >= stime) ))
+}
+
+logcat_line_is_rejection() {
+  local line="$1" since_ts="$2"
+  shift 2
+  [[ -n "$line" && -n "$since_ts" ]] || return 1
+  local line_ts="" line_pid="" msg=""
+  local re_thread='^([0-9]{2}-[0-9]{2}[[:space:]]+[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})[[:space:]]+([0-9]+)[[:space:]]+[0-9]+[[:space:]]+[VDIWEFA][[:space:]]+CendoryxUsbProvision([[:space:]]*\([[:space:]]*([0-9]+)\))?[[:space:]]*:[[:space:]]*(.*)$'
+  local re_time='^([0-9]{2}-[0-9]{2}[[:space:]]+[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3})[[:space:]]+[VDIWEFA]/CendoryxUsbProvision([[:space:]]*\([[:space:]]*([0-9]+)\))?[[:space:]]*:[[:space:]]*(.*)$'
+  if [[ "$line" =~ $re_thread ]]; then
+    line_ts="${BASH_REMATCH[1]}"
+    line_pid="${BASH_REMATCH[4]:-${BASH_REMATCH[2]}}"
+    msg="${BASH_REMATCH[5]}"
+  elif [[ "$line" =~ $re_time ]]; then
+    line_ts="${BASH_REMATCH[1]}"
+    line_pid="${BASH_REMATCH[3]}"
+    msg="${BASH_REMATCH[4]}"
+  else
+    return 1
+  fi
+  logcat_ts_since "$line_ts" "$since_ts" || return 1
+  if [[ $# -gt 0 ]]; then
+    [[ -n "$line_pid" ]] || return 1
+    local matched=0 ap=""
+    for ap in "$@"; do
+      if [[ "$ap" == "$line_pid" ]]; then
+        matched=1
+        break
+      fi
+    done
+    [[ "$matched" -eq 1 ]] || return 1
+  fi
+  grep -Eiq '(^|[^[:alnum:]_])(refused|invalid|missing)([^[:alnum:]_]|$)' <<<"$msg"
+}
 
 resolve_adb() {
   if [[ -n "$ADB_BIN" && -x "$ADB_BIN" ]]; then
@@ -1496,6 +1590,16 @@ main() {
     token_index=$((token_index + 1))
     mark_token_used "$tid"
 
+    local agent_pids=()
+    local pid_out="" ptok=""
+    if pid_out="$("$adb_cmd" -s "$dev" shell pidof id.cendoryx.agent 2>/dev/null | tr -d '\r')"; then
+      for ptok in $pid_out; do
+        if [[ "$ptok" =~ ^[0-9]+$ ]]; then
+          agent_pids+=("$ptok")
+        fi
+      done
+    fi
+
     local since_ts=""
     local ts_cand=""
     if ts_cand="$("$adb_cmd" -s "$dev" shell "date '+%m-%d %H:%M:%S.000'" 2>/dev/null | head -n 1 | tr -d '\r' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"; then
@@ -1530,45 +1634,41 @@ main() {
       continue
     fi
 
-    local confirmed=0
+    local has_broadcast_ok=0
     if grep -Eq 'data="OK"' <<<"$b_out"; then
-      confirmed=1
+      has_broadcast_ok=1
+    fi
+    sleep 1
+    local log_text=""
+    if [[ -n "$since_ts" ]]; then
+      if ! log_text="$("$adb_cmd" -s "$dev" logcat -d -v threadtime -T "$since_ts" -s 'CendoryxUsbProvision:*' 2>&1)"; then
+        log_text="$("$adb_cmd" -s "$dev" logcat -d -v threadtime -t 200 -s 'CendoryxUsbProvision:*' 2>&1 || true)"
+      fi
     else
-      sleep 1
-      local log_text=""
-      if [[ -n "$since_ts" ]]; then
-        if ! log_text="$("$adb_cmd" -s "$dev" logcat -d -T "$since_ts" -s 'CendoryxUsbProvision:*' 2>&1)"; then
-          log_text="$("$adb_cmd" -s "$dev" logcat -d -t 200 -s 'CendoryxUsbProvision:*' 2>&1 || true)"
-        fi
-      else
-        log_text="$("$adb_cmd" -s "$dev" logcat -d -t 200 -s 'CendoryxUsbProvision:*' 2>&1 || true)"
-      fi
-      local log_verdict="" log_line=""
-      while IFS= read -r log_line; do
-        [[ -n "$log_line" ]] || continue
-        if grep -Eiq 'refused|usb provisioning processed:[[:space:]]*(invalid|missing)(;|[[:space:]]|$)' <<<"$log_line"; then
-          log_verdict="FAILED"
-        elif grep -Eiq 'usb provisioning processed:[[:space:]]*ok(;|[[:space:]]|$)|usb provisioning accepted([[:space:]]|$)' <<<"$log_line"; then
-          log_verdict="OK"
-        fi
-      done <<< "$log_text"
-      if [[ "$log_verdict" == "FAILED" ]]; then
-        has_failure=1
-        res_serial+=("$masked")
-        res_status+=("FAILED")
-        res_reason+=("Agen menolak konfigurasi USB (logcat CendoryxUsbProvision: refused/invalid; kemungkinan perangkat sudah enrolled). / Agent refused USB provisioning (check if already enrolled).")
-        continue
-      fi
-      if [[ "$log_verdict" == "OK" ]]; then
-        confirmed=1
-      fi
+      log_text="$("$adb_cmd" -s "$dev" logcat -d -v threadtime -t 200 -s 'CendoryxUsbProvision:*' 2>&1 || true)"
     fi
 
-    if [[ "$confirmed" -ne 1 ]]; then
+    local log_rejected=0 log_line=""
+    while IFS= read -r log_line; do
+      log_line="${log_line%$'\r'}"
+      if logcat_line_is_rejection "$log_line" "$since_ts" ${agent_pids[@]+"${agent_pids[@]}"}; then
+        log_rejected=1
+        break
+      fi
+    done <<< "$log_text"
+    if [[ "$log_rejected" -eq 1 ]]; then
+      has_failure=1
+      res_serial+=("$masked")
+      res_status+=("FAILED")
+      res_reason+=("Agen menolak konfigurasi USB (logcat CendoryxUsbProvision: refused/invalid; kemungkinan perangkat sudah enrolled). / Agent refused USB provisioning (check if already enrolled).")
+      continue
+    fi
+
+    if [[ "$has_broadcast_ok" -ne 1 ]]; then
       has_unverified=1
       res_serial+=("$masked")
       res_status+=("UNVERIFIED")
-      res_reason+=("Broadcast terkirim tetapi belum ada konfirmasi penerimaan agen di broadcast maupun logcat. Periksa layar perangkat (StatusActivity) dan dashboard /devices. / Broadcast sent without positive agent confirmation in broadcast or logcat. Verify device screen (StatusActivity) and /devices.")
+      res_reason+=("Broadcast terkirim, tetapi agen versi lama tidak mengirim konfirmasi; cek layar perangkat dan /devices. / Broadcast sent, but older agent did not send confirmation; check device screen and /devices.")
       continue
     fi
 

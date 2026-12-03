@@ -586,13 +586,14 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 		}
 		http.NotFound(w, r)
 	}))
-	defer ts.Close()
+	t.Cleanup(ts.Close)
 	caPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ts.Certificate().Raw}))
 
 	mockAdb := buildMockAdbBinary(t)
 
 	runCase := func(t *testing.T, runner string, isPS bool, devicesSpec string, tokens []string, keepFlag bool, wantExit int, wantRemaining string, wantConsumedTokens []string, wantMaskedInOut []string, forbidRaw []string, wantDeleted bool) {
 		t.Helper()
+		t.Parallel()
 		dir := t.TempDir()
 		stateDir := filepath.Join(dir, "state")
 		logFile := filepath.Join(dir, "adb.log")
@@ -713,6 +714,7 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 	okOnlyDevices := "SER-OK-1001:device,SER-OK-5005:device"
 
 	for _, psBin := range findPowerShells() {
+		psBin := psBin
 		tag := strings.TrimSuffix(strings.ToLower(filepath.Base(psBin)), filepath.Ext(psBin))
 		t.Run(tag+"_mixed_batch_continues_and_exits_nonzero", func(t *testing.T) {
 			runCase(t, psBin, true, mixedDevices, []string{"tokBatch1", "tokBatch2", "tokBatch3"}, false, 1,
@@ -759,6 +761,7 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 	// up the non-secret state file once the final token is consumed and the script auto-deletes.
 	runRerunCase := func(t *testing.T, runner string, isPS bool) {
 		t.Helper()
+		t.Parallel()
 		dir := t.TempDir()
 		stateDir := filepath.Join(dir, "state")
 		tokens := []string{"tokRerun1", "tokRerun2", "tokRerun3"}
@@ -854,6 +857,7 @@ func TestEnrollmentScriptsBatchSimulation(t *testing.T) {
 	}
 
 	for _, psBin := range findPowerShells() {
+		psBin := psBin
 		tag := strings.TrimSuffix(strings.ToLower(filepath.Base(psBin)), filepath.Ext(psBin))
 		t.Run(tag+"_rerun_skips_used_tokens", func(t *testing.T) {
 			runRerunCase(t, psBin, true)
@@ -985,6 +989,7 @@ func TestEnrollmentScriptsRedirectDowngradeBlocked(t *testing.T) {
 	}
 
 	for _, psBin := range findPowerShells() {
+		psBin := psBin
 		tag := strings.TrimSuffix(strings.ToLower(filepath.Base(psBin)), filepath.Ext(psBin))
 		t.Run(tag, func(t *testing.T) {
 			checkBlocked(t, psBin, true)
@@ -1050,6 +1055,7 @@ func TestEnrollmentScriptsTLSConsistencyRejectsUntrustedCA(t *testing.T) {
 		}
 	}
 	for _, psBin := range findPowerShells() {
+		psBin := psBin
 		tag := strings.TrimSuffix(strings.ToLower(filepath.Base(psBin)), filepath.Ext(psBin))
 		t.Run(tag, func(t *testing.T) {
 			checkRejected(t, psBin, true)
@@ -1213,6 +1219,7 @@ func TestEnrollmentScriptsPrivateCAFullchainAndLeafSimulation(t *testing.T) {
 
 	runStaticCase := func(t *testing.T, runner string, isPS bool, caBundle, tok string) {
 		t.Helper()
+		t.Parallel()
 		dir := t.TempDir()
 		stateDir := filepath.Join(dir, "state")
 		data := adbScriptData{
@@ -1249,6 +1256,7 @@ func TestEnrollmentScriptsPrivateCAFullchainAndLeafSimulation(t *testing.T) {
 	}
 
 	for _, psBin := range findPowerShells() {
+		psBin := psBin
 		tag := strings.TrimSuffix(strings.ToLower(filepath.Base(psBin)), filepath.Ext(psBin))
 		t.Run(tag+"_fullchain", func(t *testing.T) {
 			runStaticCase(t, psBin, true, fullchainPEM, "tokStaticFull")
@@ -1273,6 +1281,7 @@ func TestEnrollmentScriptsAndroidSerialEnvAndOverride(t *testing.T) {
 
 	runSerialCase := func(t *testing.T, runner string, isPS bool, extraFlag string, androidSerialEnv string, wantConsumedDevice string, forbidDevice string) {
 		t.Helper()
+		t.Parallel()
 		dir := t.TempDir()
 		stateDir := filepath.Join(dir, "state")
 		logFile := filepath.Join(dir, "adb.log")
@@ -1327,6 +1336,7 @@ func TestEnrollmentScriptsAndroidSerialEnvAndOverride(t *testing.T) {
 	}
 
 	for _, psBin := range findPowerShells() {
+		psBin := psBin
 		tag := strings.TrimSuffix(strings.ToLower(filepath.Base(psBin)), filepath.Ext(psBin))
 		t.Run(tag+"_env_default", func(t *testing.T) {
 			runSerialCase(t, psBin, true, "", "SER-OK-5005", "SER-OK-5005", "SER-OK-1001")
@@ -1378,8 +1388,8 @@ func TestEnrollmentScriptsVc9ProvisioningVerification(t *testing.T) {
 			wantDeleted:    false,
 		},
 		{
-			name:           "b_logcat_refused_fails_nonzero",
-			devicesSpec:    "SER-REFUSED-2002:device",
+			name:           "b1_refused_then_logcat_ok_sticky_failed",
+			devicesSpec:    "SER-REFUSED_THEN_OK-2002:device",
 			reprovision:    false,
 			wantExitZero:   false,
 			wantStatus:     "[FAILED]",
@@ -1389,19 +1399,60 @@ func TestEnrollmentScriptsVc9ProvisioningVerification(t *testing.T) {
 			wantDeleted:    false,
 		},
 		{
-			name:           "c_no_signal_unverified_nonzero",
-			devicesSpec:    "SER-UNVERIFIED-3003:device",
+			name:           "b2_refused_logcat_with_data_ok_sticky_failed",
+			devicesSpec:    "SER-REFUSED_DATAOK-2003:device",
 			reprovision:    false,
 			wantExitZero:   false,
-			wantStatus:     "[UNVERIFIED]",
-			wantSubstrings: []string{"StatusActivity", "/devices", "0 / 1"},
+			wantStatus:     "[FAILED]",
+			wantSubstrings: []string{"refused", "0 / 1"},
 			wantBroadcast:  true,
 			wantTokenUsed:  true,
 			wantDeleted:    false,
 		},
 		{
-			name:           "d1_logcat_positive_signal_ok_self_deletes",
-			devicesSpec:    "SER-LOGCATOK-4004:device",
+			name:           "b3_broadcast_err_data_failed",
+			devicesSpec:    "SER-BCAST_ERR-2004:device",
+			reprovision:    false,
+			wantExitZero:   false,
+			wantStatus:     "[FAILED]",
+			wantSubstrings: []string{"ERR_ALREADY_ENROLLED", "0 / 1"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    false,
+		},
+		{
+			name:         "c1_old_logcat_ok_without_data_ok_unverified",
+			devicesSpec:  "SER-OLD_LOGCATOK-3001:device",
+			reprovision:  false,
+			wantExitZero: false,
+			wantStatus:   "[UNVERIFIED]",
+			wantSubstrings: []string{
+				"agen versi lama tidak mengirim konfirmasi; cek layar perangkat dan /devices",
+				"older agent did not send confirmation; check device screen and /devices",
+				"0 / 1",
+			},
+			wantBroadcast: true,
+			wantTokenUsed: true,
+			wantDeleted:   false,
+		},
+		{
+			name:         "c2_new_logcat_ok_without_data_ok_unverified",
+			devicesSpec:  "SER-LOGCATOK-3002:device",
+			reprovision:  false,
+			wantExitZero: false,
+			wantStatus:   "[UNVERIFIED]",
+			wantSubstrings: []string{
+				"agen versi lama tidak mengirim konfirmasi; cek layar perangkat dan /devices",
+				"older agent did not send confirmation; check device screen and /devices",
+				"0 / 1",
+			},
+			wantBroadcast: true,
+			wantTokenUsed: true,
+			wantDeleted:   false,
+		},
+		{
+			name:           "d1_data_ok_without_rejection_self_deletes",
+			devicesSpec:    "SER-DATAOK-4001:device",
 			reprovision:    false,
 			wantExitZero:   true,
 			wantStatus:     "[OK]",
@@ -1411,8 +1462,8 @@ func TestEnrollmentScriptsVc9ProvisioningVerification(t *testing.T) {
 			wantDeleted:    true,
 		},
 		{
-			name:           "d2_reprovision_our_do_with_logcat_ok",
-			devicesSpec:    "SER-OURDO-5005:device",
+			name:           "d2_reprovision_our_do_with_data_ok_self_deletes",
+			devicesSpec:    "SER-OURDO-DATAOK-4002:device",
 			reprovision:    true,
 			wantExitZero:   true,
 			wantStatus:     "[OK]",
@@ -1422,8 +1473,23 @@ func TestEnrollmentScriptsVc9ProvisioningVerification(t *testing.T) {
 			wantDeleted:    true,
 		},
 		{
-			name:           "d3_logcat_T_fallback_to_t200_ok",
-			devicesSpec:    "SER-LOGCATOK-LOGCAT_T_FAIL-6006:device",
+			name:         "d3_reprovision_our_do_old_agent_unverified",
+			devicesSpec:  "SER-OURDO-4003:device",
+			reprovision:  true,
+			wantExitZero: false,
+			wantStatus:   "[UNVERIFIED]",
+			wantSubstrings: []string{
+				"agen versi lama tidak mengirim konfirmasi; cek layar perangkat dan /devices",
+				"older agent did not send confirmation; check device screen and /devices",
+				"0 / 1",
+			},
+			wantBroadcast: true,
+			wantTokenUsed: true,
+			wantDeleted:   false,
+		},
+		{
+			name:           "e1_pid_filter_ignores_different_pid",
+			devicesSpec:    "SER-PID_OTHER-DATAOK-5001:device",
 			reprovision:    false,
 			wantExitZero:   true,
 			wantStatus:     "[OK]",
@@ -1432,10 +1498,55 @@ func TestEnrollmentScriptsVc9ProvisioningVerification(t *testing.T) {
 			wantTokenUsed:  true,
 			wantDeleted:    true,
 		},
+		{
+			name:           "e2_pid_filter_catches_matching_pid_time_format",
+			devicesSpec:    "SER-PID_MATCH-DATAOK-5002:device",
+			reprovision:    false,
+			wantExitZero:   false,
+			wantStatus:     "[FAILED]",
+			wantSubstrings: []string{"refused", "0 / 1"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    false,
+		},
+		{
+			name:           "f1_t200_fallback_ignores_old_refused",
+			devicesSpec:    "SER-T200_OLDREFUSED-DATAOK-6001:device",
+			reprovision:    false,
+			wantExitZero:   true,
+			wantStatus:     "[OK]",
+			wantSubstrings: []string{"0 / 1", "SUKSES / OK"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    true,
+		},
+		{
+			name:           "f2_t200_fallback_catches_new_refused",
+			devicesSpec:    "SER-T200_NEWREFUSED-DATAOK-6002:device",
+			reprovision:    false,
+			wantExitZero:   false,
+			wantStatus:     "[FAILED]",
+			wantSubstrings: []string{"refused", "0 / 1"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    false,
+		},
+		{
+			name:           "f3_no_timestamp_ignores_logcat_fail_closed_unverified",
+			devicesSpec:    "SER-NODATE_REFUSED-6003:device",
+			reprovision:    false,
+			wantExitZero:   false,
+			wantStatus:     "[UNVERIFIED]",
+			wantSubstrings: []string{"agen versi lama tidak mengirim konfirmasi; cek layar perangkat dan /devices", "0 / 1"},
+			wantBroadcast:  true,
+			wantTokenUsed:  true,
+			wantDeleted:    false,
+		},
 	}
 
 	runCase := func(t *testing.T, runner string, isPS bool, tc vc9Case) {
 		t.Helper()
+		t.Parallel()
 		dir := t.TempDir()
 		stateDir := filepath.Join(dir, "state")
 		logFile := filepath.Join(dir, "adb.log")
@@ -1524,6 +1635,7 @@ func TestEnrollmentScriptsVc9ProvisioningVerification(t *testing.T) {
 	}
 
 	for _, psBin := range findPowerShells() {
+		psBin := psBin
 		tag := strings.TrimSuffix(strings.ToLower(filepath.Base(psBin)), filepath.Ext(psBin))
 		for _, tc := range cases {
 			tc := tc
@@ -1619,18 +1731,43 @@ func main() {
 		case rest == "shell dpm set-device-owner id.cendoryx.agent/.admin.CendoryxAdminReceiver":
 			fmt.Println("Success: Device owner set to package id.cendoryx.agent")
 			return
+		case rest == "shell pidof id.cendoryx.agent":
+			if strings.Contains(serial, "PID_") {
+				fmt.Println("1234")
+			} else {
+				os.Exit(1)
+			}
+			return
 		case rest == "shell date '+%m-%d %H:%M:%S.000'":
+			if strings.Contains(serial, "NODATE") {
+				fmt.Fprintln(os.Stderr, "date: failed")
+				os.Exit(1)
+			}
 			fmt.Println("12-04 01:55:00.000")
 			return
 		case strings.HasPrefix(rest, "logcat -d "):
-			if strings.Contains(serial, "LOGCAT_T_FAIL") && strings.Contains(rest, " -T ") {
+			if strings.Contains(serial, "T200_") && strings.Contains(rest, " -T ") {
 				fmt.Fprintln(os.Stderr, "logcat: invalid option -- T")
 				os.Exit(1)
 			}
-			if strings.Contains(serial, "REFUSED") {
-				fmt.Println("12-04 01:55:01.123  1234  1234 W CendoryxUsbProvision: usb provisioning refused: deviceOwner=true phase=ENROLLED")
-			} else if strings.Contains(serial, "LOGCATOK") || strings.Contains(serial, "OURDO") {
+			switch {
+			case strings.Contains(serial, "REFUSED_THEN_OK"):
+				fmt.Println("12-04 01:55:01.100  1234  1234 W CendoryxUsbProvision: usb provisioning refused: deviceOwner=true phase=ENROLLED")
+				fmt.Println("12-04 01:55:01.200  1234  1234 I CendoryxUsbProvision: usb provisioning processed: Ok; token redacted")
+			case strings.Contains(serial, "REFUSED_DATAOK"):
+				fmt.Println("12-04 01:55:01.100  1234  1234 W CendoryxUsbProvision: usb provisioning refused: deviceOwner=true phase=ENROLLED")
+			case strings.Contains(serial, "OLD_LOGCATOK"):
+				fmt.Println("12-04 01:50:00.000  1234  1234 I CendoryxUsbProvision: usb provisioning processed: Ok; token redacted")
+			case strings.Contains(serial, "LOGCATOK") || (strings.Contains(serial, "OURDO") && !strings.Contains(serial, "DATAOK")):
 				fmt.Println("12-04 01:55:01.123  1234  1234 I CendoryxUsbProvision: usb provisioning processed: Ok; token redacted")
+			case strings.Contains(serial, "PID_OTHER"):
+				fmt.Println("12-04 01:55:01.123  9999  9999 W CendoryxUsbProvision: usb provisioning refused: other process")
+			case strings.Contains(serial, "PID_MATCH"):
+				fmt.Println("12-04 01:55:01.123 W/CendoryxUsbProvision( 1234): usb provisioning refused: deviceOwner=true phase=ENROLLED")
+			case strings.Contains(serial, "T200_OLDREFUSED"):
+				fmt.Println("12-04 01:54:59.999  1234  1234 W CendoryxUsbProvision: usb provisioning refused: stale entry")
+			case strings.Contains(serial, "T200_NEWREFUSED") || strings.Contains(serial, "NODATE_REFUSED"):
+				fmt.Println("12-04 01:55:01.000  1234  1234 W CendoryxUsbProvision: usb provisioning refused: deviceOwner=true phase=ENROLLED")
 			}
 			return
 		case rest == "shell am start -n id.cendoryx.agent/.ui.StatusActivity":
@@ -1640,10 +1777,12 @@ func main() {
 			inBytes, _ := io.ReadAll(os.Stdin)
 			appendLog(logPath, "STDIN:"+serial+":"+string(inBytes)+"\n")
 			fmt.Println("Broadcasting: Intent { act=id.cendoryx.agent.USB_PROVISION (has extras) }")
-			if strings.Contains(serial, "REFUSED") || strings.Contains(serial, "UNVERIFIED") || strings.Contains(serial, "LOGCATOK") || strings.Contains(serial, "OURDO") {
-				fmt.Println("Broadcast completed: result=0")
-			} else {
+			if strings.Contains(serial, "BCAST_ERR") {
+				fmt.Println("Broadcast completed: result=0, data=\"ERR_ALREADY_ENROLLED\"")
+			} else if strings.Contains(serial, "DATAOK") || strings.HasPrefix(serial, "SER-OK-") || strings.HasPrefix(serial, "SER-LAB-") {
 				fmt.Println("Broadcast completed: result=-1, data=\"OK\"")
+			} else {
+				fmt.Println("Broadcast completed: result=0")
 			}
 			return
 		}
