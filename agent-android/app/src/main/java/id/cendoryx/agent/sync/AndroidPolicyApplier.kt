@@ -30,7 +30,9 @@ import id.cendoryx.agent.core.ManagedConfigRule
 import id.cendoryx.agent.core.ParsedRules
 import id.cendoryx.agent.core.PasswordRule
 import id.cendoryx.agent.core.PolicyRule
+import id.cendoryx.agent.core.PolicyRules
 import id.cendoryx.agent.core.PolicyApplier
+import id.cendoryx.agent.core.ResolvedKioskPlan
 import id.cendoryx.agent.core.RuleApplyState
 import id.cendoryx.agent.core.RuleOutcome
 import id.cendoryx.agent.core.ScreenCaptureRule
@@ -62,11 +64,11 @@ class AndroidPolicyApplier(
     override fun applyAll(parsed: ParsedRules): List<RuleOutcome> =
         applyAll(parsed.rules, parsed.unsupported.mapTo(HashSet()) { it.rule })
 
-    private fun applyAll(rules: List<PolicyRule>, unsupportedRules: Set<String>): List<RuleOutcome> {
+    private fun applyAll(rules: List<PolicyRule>, unsupportedRules: Set<String>): List<RuleOutcome> = synchronized(policyLock) {
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
-            ?: return rules.map { it.outcome(RuleApplyState.FAILED, "device policy service unavailable") }
+            ?: return@synchronized rules.map { it.outcome(RuleApplyState.FAILED, REASON_DPM_UNAVAILABLE) }
         if (!dpm.isDeviceOwnerApp(context.packageName)) {
-            return rules.map { it.outcome(RuleApplyState.FAILED, "device owner required") }
+            return@synchronized rules.map { it.outcome(RuleApplyState.FAILED, REASON_DEVICE_OWNER_REQUIRED) }
         }
         // Keep Cendoryx accessible even when an OEM or prior configuration restricted services.
         runCatching {
@@ -180,7 +182,7 @@ class AndroidPolicyApplier(
             val cleared = guard(id.cendoryx.agent.core.PolicyRuleNames.WEB_FILTER) { clearWebFilter(dpm) }
             if (cleared.state == RuleApplyState.FAILED) outcomes.add(cleared)
         }
-        return outcomes
+        outcomes
     }
 
     /**
@@ -351,7 +353,12 @@ class AndroidPolicyApplier(
      * non-tile companion packages into setLockTaskPackages, and preserves any previously
      * active last-known-safe kiosk state on resolution failure instead of dropping lock task.
      */
-    private fun applyKiosk(dpm: DevicePolicyManager, rule: KioskRule, blockedPackages: Set<String>): RuleOutcome {
+    private fun applyKiosk(
+        dpm: DevicePolicyManager,
+        rule: KioskRule,
+        blockedPackages: Set<String>,
+        forceLauncherLaunch: Boolean = false,
+    ): RuleOutcome {
         val installed = KioskCategoryMatcher.collect(context)
         val plan = KioskResolver.resolve(
             rule = rule,
@@ -367,7 +374,7 @@ class AndroidPolicyApplier(
             // Once an exit-PIN pause has expired, re-apply lastSafeKiosk so the device cannot stay open.
             if (System.currentTimeMillis() >= store.kioskPausedUntil()) {
                 store.lastSafeKiosk()?.let { safe ->
-                    runCatching { applyKioskState(dpm, safe.mode, safe.lockTaskPackages) }
+                    runCatching { applyKioskState(dpm, safe.mode, safe.lockTaskPackages, forceLauncherLaunch) }
                 }
             }
             return rule.outcome(RuleApplyState.FAILED, plan.decision.reason)
@@ -384,7 +391,7 @@ class AndroidPolicyApplier(
         }
 
         val outcome = guard(rule.name) {
-            applyKioskState(dpm, plan.decision.mode, plan.lockTaskPackages)
+            applyKioskState(dpm, plan.decision.mode, plan.lockTaskPackages, forceLauncherLaunch)
         }
         if (outcome.state == RuleApplyState.APPLIED) {
             store.saveLastSafeKiosk(LastSafeKioskPlan.from(plan, rule))
@@ -392,12 +399,17 @@ class AndroidPolicyApplier(
         return outcome
     }
 
-    private fun applyKioskState(dpm: DevicePolicyManager, mode: KioskMode, lockTaskPackages: List<String>) {
+    private fun applyKioskState(
+        dpm: DevicePolicyManager,
+        mode: KioskMode,
+        lockTaskPackages: List<String>,
+        forceLauncherLaunch: Boolean = false,
+    ) {
         if (mode != KioskMode.LAUNCHER) clearLauncherHome(dpm)
         dpm.setLockTaskPackages(admin, lockTaskPackages.toTypedArray())
         if (mode == KioskMode.LAUNCHER) {
             try {
-                setLauncherHome(dpm)
+                setLauncherHome(dpm, forceLauncherLaunch)
             } catch (e: RuntimeException) {
                 // Roll back lockTaskPackages and launcher HOME (unless fallback was LAUNCHER) so DPM never drifts from lastSafeKiosk.
                 val fallback = store.lastSafeKiosk()
@@ -416,49 +428,105 @@ class AndroidPolicyApplier(
         clearKioskState(dpm)
     }
 
-    /**
-     * Returns the active multi-app [KioskRule] only when this agent is Device Owner and the
-     * stored policy plans [KioskMode.LAUNCHER] (excluding absent, removed, empty, or
-     * single-app policies).
-     */
-    fun activeMultiAppKioskRule(): KioskRule? {
+    private sealed class MultiAppKioskTarget {
+        data class Resolved(
+            val rule: KioskRule,
+            val plan: ResolvedKioskPlan,
+            val blockedPackages: Set<String>,
+        ) : MultiAppKioskTarget()
+
+        data class Fallback(val safePlan: LastSafeKioskPlan) : MultiAppKioskTarget()
+    }
+
+    private fun resolveMultiAppKioskTarget(): MultiAppKioskTarget? {
         val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return null
         if (!dpm.isDeviceOwnerApp(context.packageName)) return null
-        val rule = id.cendoryx.agent.ui.KioskExitGesture.kioskRule(store) ?: return null
+        val rulesMap = id.cendoryx.agent.ui.KioskExitGesture.policyRulesMap(store)
+        if (PolicyKiosk !in rulesMap) return null
+        val parsed = PolicyRules.parse(rulesMap)
+        val rule = parsed.rules.filterIsInstance<KioskRule>().firstOrNull()
+        val blocked = parsed.rules.filterIsInstance<AppsRule>().firstOrNull()?.blocked?.toSet() ?: emptySet()
+        if (rule == null) {
+            val safe = store.lastSafeKiosk()?.takeIf { it.mode == KioskMode.LAUNCHER } ?: return null
+            return MultiAppKioskTarget.Fallback(safe)
+        }
         val installed = KioskCategoryMatcher.collect(context)
         val plan = KioskResolver.resolve(
             rule = rule,
-            blockedPackages = id.cendoryx.agent.ui.KioskExitGesture.blockedPackages(store),
+            blockedPackages = blocked,
             manufacturer = Build.MANUFACTURER ?: "",
             model = Build.MODEL ?: "",
             installedApps = installed,
             agentPackage = context.packageName,
             installedPackages = installed.mapTo(HashSet()) { it.packageName },
         )
-        return if (plan.decision.mode == KioskMode.LAUNCHER) rule else null
+        return when (plan.decision.mode) {
+            KioskMode.LAUNCHER -> MultiAppKioskTarget.Resolved(rule, plan, blocked)
+            KioskMode.FAILED -> store.lastSafeKiosk()?.takeIf { it.mode == KioskMode.LAUNCHER }?.let {
+                MultiAppKioskTarget.Fallback(it)
+            }
+            KioskMode.NONE, KioskMode.SELF_PIN -> null
+        }
     }
 
     /**
-     * Re-enters multi-app kiosk through [applyKiosk] after verifying eligibility. Clears an
-     * active admin pause only on this explicit manual request, and restores an unexpired pause
-     * if activation fails so a platform refusal does not silently drop the pause.
+     * Returns the active multi-app [KioskRule] only when this agent is Device Owner and the
+     * stored policy plans [KioskMode.LAUNCHER] (excluding absent, removed, empty, or
+     * single-app policies).
      */
-    fun returnToKioskFromStatus(): RuleOutcome {
+    fun activeMultiAppKioskRule(): KioskRule? =
+        (resolveMultiAppKioskTarget() as? MultiAppKioskTarget.Resolved)?.rule
+
+    /**
+     * True when this agent is Device Owner and either the stored kiosk policy resolves to
+     * [KioskMode.LAUNCHER] or a resolution/parse failure preserves a [KioskMode.LAUNCHER]
+     * last-known-safe kiosk plan.
+     */
+    fun hasActiveMultiAppKiosk(): Boolean = resolveMultiAppKioskTarget() != null
+
+    /**
+     * Re-enters multi-app kiosk through [applyKiosk] (or last-known-safe launcher state on
+     * resolution/parse failure) after verifying eligibility inside [policyLock]. Clears an
+     * active admin pause only on this explicit manual request; on any failure (including
+     * uncaught [RuntimeException] from launching HOME), restores an unexpired pause and rolls
+     * back partial kiosk state when the device was not already actively locked in kiosk.
+     */
+    fun returnToKioskFromStatus(): RuleOutcome = synchronized(policyLock) {
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
-            ?: return RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, "device policy service unavailable")
+            ?: return@synchronized RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, REASON_DPM_UNAVAILABLE)
         if (!dpm.isDeviceOwnerApp(context.packageName)) {
-            return RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, "device owner required")
+            return@synchronized RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, REASON_DEVICE_OWNER_REQUIRED)
         }
-        val rule = activeMultiAppKioskRule()
-            ?: return RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, "multi-app kiosk policy is not active")
+        val target = resolveMultiAppKioskTarget()
+            ?: return@synchronized RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, REASON_KIOSK_NOT_ACTIVE)
+        val am = context.getSystemService(ActivityManager::class.java)
+        val wasAlreadyLockedInKiosk =
+            resolvedHome() == launcher && am?.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED
         val previousPause = store.kioskPausedUntil()
         store.setKioskPausedUntil(0L)
-        val outcome = applyKiosk(dpm, rule, id.cendoryx.agent.ui.KioskExitGesture.blockedPackages(store))
-        if (outcome.state != RuleApplyState.APPLIED && previousPause > System.currentTimeMillis()) {
-            store.setKioskPausedUntil(previousPause)
-            runCatching { clearKioskState(dpm) }
+        val outcome = try {
+            when (target) {
+                is MultiAppKioskTarget.Resolved ->
+                    applyKiosk(dpm, target.rule, target.blockedPackages, forceLauncherLaunch = true)
+                is MultiAppKioskTarget.Fallback ->
+                    guard(PolicyKiosk) {
+                        applyKioskState(dpm, target.safePlan.mode, target.safePlan.lockTaskPackages, forceLauncherLaunch = true)
+                    }
+            }
+        } catch (e: RuntimeException) {
+            RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, "rejected: " + e.javaClass.simpleName)
         }
-        return outcome
+        if (outcome.state != RuleApplyState.APPLIED) {
+            if (previousPause > System.currentTimeMillis()) {
+                store.setKioskPausedUntil(previousPause)
+            }
+            val latestRule = id.cendoryx.agent.ui.KioskExitGesture.kioskRule(store)
+            val expectedRule = (target as? MultiAppKioskTarget.Resolved)?.rule
+            if (!wasAlreadyLockedInKiosk && (latestRule == null || latestRule == expectedRule || target is MultiAppKioskTarget.Fallback)) {
+                runCatching { clearKioskState(dpm) }
+            }
+        }
+        outcome
     }
 
     /**
@@ -467,8 +535,10 @@ class AndroidPolicyApplier(
      * task, and HOME goes back to the stock launcher until the pause ends.
      */
     fun releaseKioskForPause() {
-        val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return
-        if (dpm.isDeviceOwnerApp(context.packageName)) clearKioskState(dpm)
+        synchronized(policyLock) {
+            val dpm = context.getSystemService(DevicePolicyManager::class.java) ?: return
+            if (dpm.isDeviceOwnerApp(context.packageName)) clearKioskState(dpm)
+        }
     }
 
     /** Emptying the allowlist releases any hold: the system exits lock task by itself. */
@@ -485,7 +555,7 @@ class AndroidPolicyApplier(
             ComponentName(it.packageName, it.name)
         }
 
-    private fun setLauncherHome(dpm: DevicePolicyManager) {
+    private fun setLauncherHome(dpm: DevicePolicyManager, forceLaunch: Boolean = false) {
         val alreadyHome = resolvedHome() == launcher
         setLauncherEnabled(true)
         if (!alreadyHome) {
@@ -496,7 +566,7 @@ class AndroidPolicyApplier(
 
         val am = context.getSystemService(ActivityManager::class.java)
         fun locked() = am?.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED
-        if (!alreadyHome || !locked()) {
+        if (forceLaunch || !alreadyHome || !locked()) {
             context.startActivity(homeIntent.setComponent(launcher).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
         check(awaitPolicyState(::locked)) { "kiosk did not start lock task" }
@@ -688,20 +758,25 @@ class AndroidPolicyApplier(
 
     // Reset outcome labels: the reset rules are not part of the published policy, but
     // reporting them keeps the outcome list complete for the dashboard.
-    private companion object {
-        const val PolicyAutoTime = "auto_time"
-        const val PolicyBluetooth = "bluetooth"
-        const val PolicyCamera = "camera"
-        const val PolicyDeveloperOptions = "developer_options"
-        const val PolicyFactoryReset = "factory_reset"
-        const val PolicyInstall = "install"
-        const val PolicyKiosk = "kiosk"
-        const val PolicyLocation = "location"
-        const val PolicyOemConfig = "oem_config"
-        const val PolicyPassword = "password"
-        const val PolicyScreenCapture = "screen_capture"
-        const val PolicyApps = "apps"
-        const val PolicyStatusBar = "status_bar"
-        const val PolicyUsb = "usb"
+    companion object {
+        internal val policyLock = Any()
+        internal const val REASON_DPM_UNAVAILABLE = "device policy service unavailable"
+        internal const val REASON_DEVICE_OWNER_REQUIRED = "device owner required"
+        internal const val REASON_KIOSK_NOT_ACTIVE = "multi-app kiosk policy is not active"
+
+        private const val PolicyAutoTime = "auto_time"
+        private const val PolicyBluetooth = "bluetooth"
+        private const val PolicyCamera = "camera"
+        private const val PolicyDeveloperOptions = "developer_options"
+        private const val PolicyFactoryReset = "factory_reset"
+        private const val PolicyInstall = "install"
+        private const val PolicyKiosk = "kiosk"
+        private const val PolicyLocation = "location"
+        private const val PolicyOemConfig = "oem_config"
+        private const val PolicyPassword = "password"
+        private const val PolicyScreenCapture = "screen_capture"
+        private const val PolicyApps = "apps"
+        private const val PolicyStatusBar = "status_bar"
+        private const val PolicyUsb = "usb"
     }
 }

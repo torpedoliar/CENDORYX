@@ -222,4 +222,123 @@ class StatusActivityTest {
         assertEquals(View.VISIBLE, feedback.visibility)
         assertTrue(feedback.text.toString().isNotBlank())
     }
+
+    @Test
+    fun applyKioskSelfPinReleasesLockTaskWhenKioskRuleRemovedWhileLocked() {
+        shadowOf(dpm).setDeviceOwner(admin)
+        store.savePolicy(
+            PublishedAgentPolicy(
+                policyId = "kiosk-single-agent",
+                version = 1L,
+                publishedAt = "",
+                rules = mapOf("kiosk" to mapOf("allowlist" to listOf(app.packageName))),
+            ),
+        )
+        shadowOf(am).setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_NONE)
+
+        val controller = buildStatusController()
+        val activity = controller.get()
+        assertTrue(shadowOf(activity).isLockTask)
+
+        shadowOf(am).setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+        store.savePolicy(PublishedAgentPolicy("no-kiosk", 2L, "", emptyMap()))
+        controller.pause().resume()
+
+        assertFalse(shadowOf(activity).isLockTask)
+    }
+
+    @Test
+    fun kioskFailureFeedbackSurvivesOnPauseAndOnResume() {
+        shadowOf(dpm).setDeviceOwner(admin)
+        saveMultiAppKioskPolicy()
+        store.setKioskPausedUntil(System.currentTimeMillis() + KioskExitGesture.PAUSE_MS)
+        shadowOf(am).setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_NONE)
+
+        val controller = buildStatusController()
+        val activity = controller.get()
+        activity.findViewById<Button>(R.id.return_to_kiosk).performClick()
+        shadowOf(activity.mainLooper).idle()
+
+        val feedback = activity.findViewById<TextView>(R.id.kiosk_feedback)
+        assertEquals(View.VISIBLE, feedback.visibility)
+        val shownText = feedback.text.toString()
+        assertTrue(shownText.isNotBlank())
+
+        controller.pause().resume()
+        assertEquals(View.VISIBLE, feedback.visibility)
+        assertEquals(shownText, feedback.text.toString())
+    }
+
+    @Test
+    @Config(sdk = [34], application = Application::class, qualifiers = "in")
+    fun backgroundPolicyRevocationAndDoubleClickGuardUseLocalizedUnavailableMessage() {
+        shadowOf(dpm).setDeviceOwner(admin)
+        saveMultiAppKioskPolicy(version = 1L)
+        store.setKioskPausedUntil(System.currentTimeMillis() + 60_000L)
+        shadowOf(am).setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+
+        val controller = buildStatusController()
+        val activity = controller.get()
+        val pending = ArrayList<Runnable>()
+        activity.backgroundExecutor = Executor { task -> pending.add(task) }
+
+        val btn = activity.findViewById<Button>(R.id.return_to_kiosk)
+        btn.performClick()
+        assertFalse(btn.isEnabled)
+        btn.performClick()
+        assertEquals(1, pending.size)
+
+        // Policy revoked after click, before background worker executes.
+        store.savePolicy(PublishedAgentPolicy("kiosk-removed", 2L, "", emptyMap()))
+        pending.removeAt(0).run()
+        shadowOf(activity.mainLooper).idle()
+
+        assertFalse(activity.isFinishing)
+        assertEquals(View.GONE, btn.visibility)
+        assertFalse(dpm.isLockTaskPermitted("com.android.settings"))
+        val feedback = activity.findViewById<TextView>(R.id.kiosk_feedback)
+        assertEquals(View.VISIBLE, feedback.visibility)
+        assertEquals(activity.getString(R.string.kiosk_return_unavailable), feedback.text.toString())
+        assertFalse(feedback.text.toString().contains("multi-app kiosk policy is not active"))
+    }
+
+    @Test
+    fun returnButtonHiddenWhenMultiAppAllowlistMissingAgentPackage() {
+        shadowOf(dpm).setDeviceOwner(admin)
+        store.savePolicy(
+            PublishedAgentPolicy(
+                policyId = "kiosk-missing-agent",
+                version = 1L,
+                publishedAt = "",
+                rules = mapOf("kiosk" to mapOf("allowlist" to listOf("com.android.settings", stockHome.packageName))),
+            ),
+        )
+        store.setKioskPausedUntil(System.currentTimeMillis() + 60_000L)
+
+        val activity = buildStatusActivity()
+        val btn = activity.findViewById<Button>(R.id.return_to_kiosk)
+        assertEquals(View.GONE, btn.visibility)
+        assertFalse(btn.isEnabled)
+    }
+
+    @Test
+    fun clickingReturnToKioskLaunchesKioskLauncherOnceWithoutDoubleLaunch() {
+        shadowOf(dpm).setDeviceOwner(admin)
+        saveMultiAppKioskPolicy()
+        store.setKioskPausedUntil(System.currentTimeMillis() + KioskExitGesture.PAUSE_MS)
+
+        val activity = buildStatusActivity()
+        shadowOf(am).setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+        while (shadowOf(app).nextStartedActivity != null || shadowOf(activity).nextStartedActivity != null) {
+            // Drain onCreate permission prompt before measuring click launches.
+        }
+        activity.findViewById<Button>(R.id.return_to_kiosk).performClick()
+        shadowOf(activity.mainLooper).idle()
+
+        val started = generateSequence {
+            shadowOf(app).nextStartedActivity ?: shadowOf(activity).nextStartedActivity
+        }.toList()
+        assertEquals(listOf(kioskComponent), started.map { it.component })
+        assertTrue(activity.isFinishing)
+    }
 }

@@ -107,14 +107,16 @@ object AgentSync {
             ledger = ledger,
             session = session,
             retrier = Retrier(BackoffPolicy(baseMs = 2_000, maxMs = 60_000, maxAttempts = 4)),
-            retainPolicy = store::savePolicy,
+            retainPolicy = { policy -> synchronized(AndroidPolicyApplier.policyLock) { store.savePolicy(policy) } },
             policyApplier = AndroidPolicyApplier(context, admin, store),
             persistApplyState = { result ->
-                val ok = store.savePolicyApply(result)
-                if (ok && result.allTerminal) {
-                    outbox.append("policy_applied", mapOf("version" to result.version, "state" to result.level()), System.currentTimeMillis())
+                synchronized(AndroidPolicyApplier.policyLock) {
+                    val ok = store.savePolicyApply(result)
+                    if (ok && result.allTerminal) {
+                        outbox.append("policy_applied", mapOf("version" to result.version, "state" to result.level()), System.currentTimeMillis())
+                    }
+                    ok
                 }
-                ok
             },
             onLedgerChanged = { store.saveAckLedger(ledger) },
             // Wipe (ADR 0053): PENDING_ACK -> ACK_ATTEMPTED -> ACK_CONFIRMED via commit().

@@ -113,6 +113,7 @@ class StatusActivity : Activity() {
         }
         findViewById<Button>(R.id.end_shift).setOnClickListener { endShiftDialog() }
         findViewById<Button>(R.id.return_to_kiosk).setOnClickListener { returnToKiosk() }
+        findViewById<TextView>(R.id.kiosk_feedback).setOnClickListener { it.visibility = View.GONE }
         findViewById<Button>(R.id.open_accessibility_settings).setOnClickListener {
             try {
                 startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -129,7 +130,6 @@ class StatusActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        findViewById<TextView>(R.id.kiosk_feedback).visibility = View.GONE
         render()
         renderRemoteBanner()
         renderAccessibilityOnboarding()
@@ -251,13 +251,17 @@ class StatusActivity : Activity() {
     private fun applyKioskSelfPin() {
         val dpm = getSystemService(DevicePolicyManager::class.java) ?: return
         if (!dpm.isDeviceOwnerApp(packageName)) return
-        val snapshot = store.policySnapshot() ?: return
-        val rules = try {
-            val obj = Json.parseObject(snapshot)
-            @Suppress("UNCHECKED_CAST")
-            (obj["rules"] as? Map<String, Any?>) ?: emptyMap()
-        } catch (e: JsonException) {
-            return
+        val snapshot = store.policySnapshot()
+        val rules = if (snapshot == null) {
+            emptyMap()
+        } else {
+            try {
+                val obj = Json.parseObject(snapshot)
+                @Suppress("UNCHECKED_CAST")
+                (obj["rules"] as? Map<String, Any?>) ?: emptyMap()
+            } catch (e: JsonException) {
+                return
+            }
         }
         val parsed = PolicyRules.parse(rules)
         val kiosk = parsed.rules.filterIsInstance<KioskRule>().firstOrNull()
@@ -377,7 +381,7 @@ class StatusActivity : Activity() {
         // Keep the ID field focused so a keyboard-wedge scanner types straight into it.
         if (sharedLogin && !activeShift) findViewById<EditText>(R.id.shift_employee).requestFocus()
 
-        val canReturnToKiosk = policyApplier.activeMultiAppKioskRule() != null
+        val canReturnToKiosk = policyApplier.hasActiveMultiAppKiosk()
         findViewById<Button>(R.id.return_to_kiosk).apply {
             visibility = if (canReturnToKiosk) View.VISIBLE else View.GONE
             isEnabled = canReturnToKiosk && !kioskReturnBusy
@@ -490,7 +494,7 @@ class StatusActivity : Activity() {
     private fun returnToKiosk() {
         if (kioskReturnBusy) return
         findViewById<TextView>(R.id.kiosk_feedback).visibility = View.GONE
-        if (policyApplier.activeMultiAppKioskRule() == null) {
+        if (!policyApplier.hasActiveMultiAppKiosk()) {
             render()
             showKioskError(getString(R.string.kiosk_return_unavailable))
             return
@@ -501,39 +505,26 @@ class StatusActivity : Activity() {
             val outcome = try {
                 policyApplier.returnToKioskFromStatus()
             } catch (e: Exception) {
-                RuleOutcome(PolicyRuleNames.KIOSK, RuleApplyState.FAILED, e.javaClass.simpleName)
+                RuleOutcome(PolicyRuleNames.KIOSK, RuleApplyState.FAILED, "rejected: " + e.javaClass.simpleName)
             }
             runOnUiThread {
                 kioskReturnBusy = false
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (outcome.state == RuleApplyState.APPLIED) {
-                    val launched = runCatching {
-                        startActivity(
-                            Intent(Intent.ACTION_MAIN)
-                                .addCategory(Intent.CATEGORY_HOME)
-                                .setClassName(packageName, KioskLauncherActivity::class.java.name)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        )
-                    }
-                    if (launched.isSuccess) {
-                        finish()
-                    } else {
-                        render()
-                        showKioskError(
-                            getString(
-                                R.string.kiosk_return_failed,
-                                launched.exceptionOrNull()?.javaClass?.simpleName ?: "launch failed",
-                            ),
-                        )
-                    }
+                    findViewById<TextView>(R.id.kiosk_feedback).visibility = View.GONE
+                    finish()
                 } else {
                     render()
-                    showKioskError(
-                        getString(
-                            R.string.kiosk_return_failed,
-                            outcome.reason ?: outcome.state.wire,
-                        ),
-                    )
+                    val eligibilityFailure = outcome.reason == AndroidPolicyApplier.REASON_DPM_UNAVAILABLE ||
+                        outcome.reason == AndroidPolicyApplier.REASON_DEVICE_OWNER_REQUIRED ||
+                        outcome.reason == AndroidPolicyApplier.REASON_KIOSK_NOT_ACTIVE ||
+                        !policyApplier.hasActiveMultiAppKiosk()
+                    val message = if (eligibilityFailure) {
+                        getString(R.string.kiosk_return_unavailable)
+                    } else {
+                        getString(R.string.kiosk_return_failed, outcome.reason ?: outcome.state.wire)
+                    }
+                    showKioskError(message)
                 }
             }
         }
