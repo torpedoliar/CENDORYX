@@ -282,4 +282,44 @@ class AndroidPolicyApplierTest {
         assertEquals(RuleApplyState.APPLIED, fallbackOk.state)
         assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
     }
+
+    @Test fun manualReturnFailureWithoutPausePreservesLastSafeLauncherPackagesAndHome() {
+        val am = shadowOf(app.getSystemService(ActivityManager::class.java))
+        am.setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+        val safeRule = KioskRule(listOf(app.packageName, "com.android.settings"))
+        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(safeRule)).first { it.rule == "kiosk" }.state)
+        assertEquals(KioskMode.LAUNCHER, store.lastSafeKiosk()?.mode)
+
+        // Newer multi-app rule fails because lock task drops (no active pause).
+        // PR #8 rollback must stay intact: lockTaskPackages reverts to lastSafeKiosk and HOME stays kiosk.
+        store.setKioskPausedUntil(0L)
+        store.savePolicy(PublishedAgentPolicy("p-new", 2L, "", mapOf(
+            "kiosk" to mapOf("allowlist" to listOf(app.packageName, "com.example.other")),
+        )))
+        am.setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_NONE)
+
+        val failed = applier.returnToKioskFromStatus()
+        assertEquals(RuleApplyState.FAILED, failed.state)
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
+        assertTrue(dpm.isLockTaskPermitted("com.android.settings"))
+        assertFalse(dpm.isLockTaskPermitted("com.example.other"))
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, app.packageManager.getComponentEnabledSetting(kiosk))
+        assertEquals(kiosk, app.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.let { ComponentName(it.packageName, it.name) })
+
+        // Uncaught RuntimeException from startActivity without pause also preserves lastSafeKiosk packages and HOME.
+        val throwingContext = object : ContextWrapper(app) {
+            override fun startActivity(intent: Intent?) {
+                throw ActivityNotFoundException("launch blocked")
+            }
+        }
+        val throwingApplier = AndroidPolicyApplier(throwingContext, admin, store)
+        val thrown = throwingApplier.returnToKioskFromStatus()
+        assertEquals(RuleApplyState.FAILED, thrown.state)
+        assertEquals("rejected: ActivityNotFoundException", thrown.reason)
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
+        assertTrue(dpm.isLockTaskPermitted("com.android.settings"))
+        assertFalse(dpm.isLockTaskPermitted("com.example.other"))
+        assertEquals(PackageManager.COMPONENT_ENABLED_STATE_ENABLED, app.packageManager.getComponentEnabledSetting(kiosk))
+        assertEquals(kiosk, app.packageManager.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.let { ComponentName(it.packageName, it.name) })
+    }
 }

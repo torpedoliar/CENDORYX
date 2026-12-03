@@ -15,6 +15,8 @@ import android.widget.Button
 import android.widget.TextView
 import id.cendoryx.agent.R
 import id.cendoryx.agent.admin.CendoryxAdminReceiver
+import id.cendoryx.agent.core.KioskMode
+import id.cendoryx.agent.core.LastSafeKioskPlan
 import id.cendoryx.agent.core.PublishedAgentPolicy
 import id.cendoryx.agent.store.AgentStore
 import org.junit.Assert.assertEquals
@@ -340,5 +342,49 @@ class StatusActivityTest {
         }.toList()
         assertEquals(listOf(kioskComponent), started.map { it.component })
         assertTrue(activity.isFinishing)
+    }
+
+    @Test
+    fun applyKioskSelfPinDoesNotStopLockTaskInMultiAppKioskOrLastSafeLauncherFallbackWithoutPause() {
+        shadowOf(dpm).setDeviceOwner(admin)
+        saveMultiAppKioskPolicy()
+        store.setKioskPausedUntil(0L)
+
+        val controller = Robolectric.buildActivity(StatusActivity::class.java).create()
+        val activity = controller.get()
+        activity.backgroundExecutor = Executor { task -> task.run() }
+        activity.startLockTask()
+        assertTrue(shadowOf(activity).isLockTask)
+        shadowOf(am).setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+
+        // Active multi-app LAUNCHER policy without pause must NOT call stopLockTask().
+        controller.start().resume()
+        assertTrue(shadowOf(activity).isLockTask)
+
+        // Resolution failure with lastSafeKiosk LAUNCHER fallback without pause must NOT call stopLockTask().
+        store.saveLastSafeKiosk(
+            LastSafeKioskPlan(
+                mode = KioskMode.LAUNCHER,
+                tilePackages = listOf("com.android.settings"),
+                companionPackages = emptyList(),
+                lockTaskPackages = listOf(app.packageName, "com.android.settings"),
+                isAgentSelfPin = false,
+            ),
+        )
+        store.savePolicy(
+            PublishedAgentPolicy(
+                policyId = "kiosk-broken-category",
+                version = 2L,
+                publishedAt = "",
+                rules = mapOf("kiosk" to mapOf("items" to listOf(mapOf("type" to "category", "category" to "notes")))),
+            ),
+        )
+        controller.pause().resume()
+        assertTrue(shadowOf(activity).isLockTask)
+
+        // Removing the kiosk rule still releases lock task via stopLockTask().
+        store.savePolicy(PublishedAgentPolicy("no-kiosk", 3L, "", emptyMap()))
+        controller.pause().resume()
+        assertFalse(shadowOf(activity).isLockTask)
     }
 }

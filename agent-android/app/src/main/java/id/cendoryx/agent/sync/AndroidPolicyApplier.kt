@@ -488,8 +488,9 @@ class AndroidPolicyApplier(
      * Re-enters multi-app kiosk through [applyKiosk] (or last-known-safe launcher state on
      * resolution/parse failure) after verifying eligibility inside [policyLock]. Clears an
      * active admin pause only on this explicit manual request; on any failure (including
-     * uncaught [RuntimeException] from launching HOME), restores an unexpired pause and rolls
-     * back partial kiosk state when the device was not already actively locked in kiosk.
+     * uncaught [RuntimeException] from launching HOME), restores an unexpired pause and cleans
+     * up partial kiosk state only when an active pause was restored or no safe launcher
+     * fallback exists (preserving PR #8 rollback when unpaused).
      */
     fun returnToKioskFromStatus(): RuleOutcome = synchronized(policyLock) {
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
@@ -517,12 +518,16 @@ class AndroidPolicyApplier(
             RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, "rejected: " + e.javaClass.simpleName)
         }
         if (outcome.state != RuleApplyState.APPLIED) {
-            if (previousPause > System.currentTimeMillis()) {
+            val restoredPause = previousPause > System.currentTimeMillis()
+            if (restoredPause) {
                 store.setKioskPausedUntil(previousPause)
             }
+            val hasSafeLauncher = store.lastSafeKiosk()?.mode == KioskMode.LAUNCHER
             val latestRule = id.cendoryx.agent.ui.KioskExitGesture.kioskRule(store)
             val expectedRule = (target as? MultiAppKioskTarget.Resolved)?.rule
-            if (!wasAlreadyLockedInKiosk && (latestRule == null || latestRule == expectedRule || target is MultiAppKioskTarget.Fallback)) {
+            if (!wasAlreadyLockedInKiosk && (restoredPause || !hasSafeLauncher) &&
+                (latestRule == null || latestRule == expectedRule || target is MultiAppKioskTarget.Fallback)
+            ) {
                 runCatching { clearKioskState(dpm) }
             }
         }

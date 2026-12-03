@@ -279,21 +279,28 @@ class StatusActivity : Activity() {
             )
         }
         // A correct admin exit PIN pauses the hold (ADR 0055); resolution failure preserves last safe self-pin.
+        val fallbackSafe = if (resolved?.decision?.mode == KioskMode.FAILED || (kiosk == null && rules.containsKey("kiosk"))) {
+            store.lastSafeKiosk()
+        } else null
+        val isMultiAppLauncher = when {
+            fallbackSafe != null -> fallbackSafe.mode == KioskMode.LAUNCHER
+            resolved != null -> resolved.decision.mode == KioskMode.LAUNCHER
+            else -> false
+        }
         val shouldSelfPin = when {
-            resolved?.decision?.mode == KioskMode.FAILED || (kiosk == null && rules.containsKey("kiosk")) -> {
-                val safe = store.lastSafeKiosk()
-                safe != null && safe.mode == KioskMode.SELF_PIN && safe.isAgentSelfPin
-            }
+            fallbackSafe != null -> fallbackSafe.mode == KioskMode.SELF_PIN && fallbackSafe.isAgentSelfPin
             resolved != null -> resolved.decision.mode == KioskMode.SELF_PIN && resolved.isAgentSelfPin
             else -> false
         }
-        val pinSelf = shouldSelfPin && !KioskExitGesture.paused(store)
+        val paused = KioskExitGesture.paused(store)
+        val pinSelf = shouldSelfPin && !paused
+        val keepLauncherLock = isMultiAppLauncher && !paused
         val manager = getSystemService(ActivityManager::class.java)
         val locked = manager?.lockTaskModeState == ActivityManager.LOCK_TASK_MODE_LOCKED
         try {
             if (pinSelf && !locked) {
                 startLockTask() // the app is allowlisted by the applied policy, so this holds
-            } else if (!pinSelf && locked) {
+            } else if (!pinSelf && !keepLauncherLock && locked) {
                 stopLockTask()
             }
         } catch (e: Exception) {
