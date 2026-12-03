@@ -3,11 +3,13 @@ package httpapi
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -199,5 +201,100 @@ func TestWifiPasswordNeedsAMasterKey(t *testing.T) {
 	}
 	if f.enroll.calls != 0 {
 		t.Fatal("a token was issued without its Wi-Fi password")
+	}
+}
+
+type stubProxyNet struct {
+	dashboard string
+	proxies   []netip.Prefix
+}
+
+func (s stubProxyNet) AgentPublicURL() string         { return "" }
+func (s stubProxyNet) AgentSPKIPins() []string        { return nil }
+func (s stubProxyNet) TrustedProxies() []netip.Prefix { return s.proxies }
+func (s stubProxyNet) DashboardHTTPS() bool           { return strings.HasPrefix(s.dashboard, "https://") }
+func (s stubProxyNet) DashboardURL() string           { return s.dashboard }
+
+func TestAgentAPKURLTrustedProxies(t *testing.T) {
+	makeReq := func(remote, host, xfp, xfh string, useTLS bool) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/v1/instance/agent-apk", nil)
+		r.RemoteAddr = remote
+		r.Host = host
+		if xfp != "" {
+			r.Header.Set("X-Forwarded-Proto", xfp)
+		}
+		if xfh != "" {
+			r.Header.Set("X-Forwarded-Host", xfh)
+		}
+		if useTLS {
+			r.TLS = &tls.ConnectionState{}
+		}
+		return r
+	}
+
+	// 1. DashboardURL always wins over headers.
+	if got := agentAPKURL(
+		makeReq("203.0.113.9:4000", "evil.example", "http", "evil2.example", false),
+		Options{Network: stubProxyNet{dashboard: "https://dash.example.com/"}},
+	); got != "https://dash.example.com/agent/cendoryx-agent.apk" {
+		t.Fatalf("dashboard configured = %q", got)
+	}
+
+	// 2. Untrusted remote peer without DashboardURL must not trust X-Forwarded-Proto or Host.
+	if got := agentAPKURL(
+		makeReq("203.0.113.9:4000", "evil.example", "https", "evil2.example", false),
+		Options{},
+	); got != "" {
+		t.Fatalf("untrusted peer without proxy list = %q, want empty", got)
+	}
+
+	proxyOpts := Options{Network: stubProxyNet{proxies: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}}}
+
+	// 3. Untrusted peer even when trustedProxies is configured must be ignored.
+	if got := agentAPKURL(
+		makeReq("203.0.113.9:4000", "evil.example", "https", "evil2.example", false),
+		proxyOpts,
+	); got != "" {
+		t.Fatalf("untrusted peer with proxy list = %q, want empty", got)
+	}
+
+	// 4. Trusted proxy with X-Forwarded-Proto: https and Host uses https://Host.
+	if got := agentAPKURL(
+		makeReq("10.0.0.2:5000", "MDM.Example.com", "https", "", false),
+		proxyOpts,
+	); got != "https://mdm.example.com/agent/cendoryx-agent.apk" {
+		t.Fatalf("trusted proxy host = %q", got)
+	}
+
+	// 5. Trusted proxy with X-Forwarded-Host takes first host safely.
+	if got := agentAPKURL(
+		makeReq("10.0.0.2:5000", "internal:8080", "https", "cdn.example.com, internal", false),
+		proxyOpts,
+	); got != "https://cdn.example.com/agent/cendoryx-agent.apk" {
+		t.Fatalf("trusted proxy xfh = %q", got)
+	}
+
+	// 6. Trusted proxy over plain HTTP keeps http://.
+	if got := agentAPKURL(
+		makeReq("10.0.0.2:5000", "mdm.example.com", "http", "", false),
+		proxyOpts,
+	); got != "http://mdm.example.com/agent/cendoryx-agent.apk" {
+		t.Fatalf("trusted proxy http = %q", got)
+	}
+
+	// 7. Loopback dev peer ignores spoofed X-Forwarded-Proto but works for localhost dev.
+	if got := agentAPKURL(
+		makeReq("127.0.0.1:4321", "localhost:18778", "https", "evil.example", false),
+		Options{},
+	); got != "http://localhost:18778/agent/cendoryx-agent.apk" {
+		t.Fatalf("loopback dev = %q", got)
+	}
+
+	// 8. Direct TLS without DashboardURL uses https://Host.
+	if got := agentAPKURL(
+		makeReq("203.0.113.9:4000", "direct.example.com:8443", "", "", true),
+		Options{},
+	); got != "https://direct.example.com:8443/agent/cendoryx-agent.apk" {
+		t.Fatalf("direct tls = %q", got)
 	}
 }

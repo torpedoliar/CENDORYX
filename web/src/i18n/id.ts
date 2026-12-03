@@ -289,7 +289,8 @@ export const id: Shape<typeof en> = {
     "qr": "QR provisioning · pengelolaan penuh",
     "vendor": "StageNow / Honeywell staging · setelan khusus vendor",
     "manualMode": "APK manual · instalasi teknisi saja",
-    "adb": "ADB (hanya perangkat pengembangan)",
+    "adb": "ADB USB · provisioning massal lintas merek tanpa QR",
+    "adbScriptPreview": "Unduh skrip ADB (.ps1 / .sh)",
     "adbCommand": "adb install cendoryx-agent.apk",
     "mockPayload": "QR hanya contoh: URL unduhan, checksum sertifikat, dan kata sandi Wi-Fi masih placeholder. Belum bisa mendaftarkan perangkat sungguhan."
   },
@@ -2082,7 +2083,49 @@ export const id: Shape<typeof en> = {
     "notActive": "Token ini sudah tidak aktif; server akan menolak QR-nya.",
     "copyPayload": "Salin payload provisioning",
     "copyToken": "Salin token",
-    "payloadLabel": "Payload QR (JSON)"
+    "payloadLabel": "Payload QR (JSON)",
+    "configIssues": {
+      "title": "Konfigurasi provisioning perlu dilengkapi",
+      "openSettings": "Buka Pengaturan → Jaringan & APK Agent",
+      "contactAdmin": "Hubungi instance administrator untuk mengatur Jaringan & APK Agent di Pengaturan.",
+      "codes": {
+        "agent_public_url_missing": "URL publik agent belum dikonfigurasi.",
+        "agent_public_url_not_https": "URL publik agent harus menggunakan https://.",
+        "agent_public_url_localhost": "URL publik agent masih mengarah ke localhost ({{url}}). Perangkat di jaringan tidak bisa menjangkaunya.",
+        "spki_pins_missing": "SPKI pin server belum tersedia; agent rilis menolak HTTPS tanpa pin.",
+        "agent_apk_url_missing": "APK agent belum diunggah atau dikonfigurasi.",
+        "agent_apk_url_not_https": "URL unduhan APK agent harus memakai https:// (atur URL Dashboard HTTPS di Pengaturan).",
+        "agent_apk_url_localhost": "URL unduhan APK agent mengarah ke localhost sehingga komputer operator lain tidak bisa mengunduhnya.",
+        "agent_apk_sha256_missing": "Checksum SHA-256 APK agent belum tersedia.",
+        "agent_apk_ca_missing": "Host unduhan APK agent memakai sertifikat TLS privat/internal, tetapi sertifikat CA publik belum tersedia untuk disematkan (periksa fullchain CENDORYX_TLS_CERT atau CENDORYX_AGENT_APK_CA_CERT)."
+      }
+    },
+    "adbScript": {
+      "title": "Skrip provisioning ADB USB",
+      "subtitle": "Unduh skrip siap pakai berisi 1 token sekali pakai per perangkat, unduhan APK + cek SHA-256, aktivasi Device Owner, dan enrollment mTLS.",
+      "group": "Grup tujuan",
+      "platform": "OS komputer operator",
+      "windows": "Windows (.ps1)",
+      "unix": "macOS / Linux (.sh)",
+      "deviceCount": "Jumlah perangkat (1–50)",
+      "deviceCountNote": "Tiap perangkat mendapat 1 token sekali pakai (maks. 50). Token yang tidak terpakai otomatis kedaluwarsa setelah 30 menit.",
+      "defaultsBadge": "30 menit · {{count}} perangkat",
+      "defaultsNote": "Kebijakan bawaan: berlaku 30 menit · 1 token sekali pakai per perangkat. Skrip dihapus otomatis jika seluruh batch sukses dan sisa token 0.",
+      "download": "Unduh skrip provisioning ADB",
+      "downloading": "Menyiapkan skrip…",
+      "downloaded": "Skrip diunduh: {{file}}",
+      "blockedHint": "Selesaikan masalah konfigurasi di atas sebelum mengunduh skrip provisioning ADB.",
+      "errorPrefix": "Gagal membuat skrip ADB: {{message}}",
+      "runTitle": "Jalankan di komputer operator",
+      "copyCommand": "Salin perintah",
+      "prereqReminder": "Sebelum menjalankan: pastikan perangkat baru di-reset pabrik, lewati Setup Wizard offline (0 akun Google/Samsung/Mi), aktifkan Opsi Pengembang → USB Debugging (Xiaomi: aktifkan juga Install via USB & USB debugging Security settings).",
+      "tokenMeta": "{{count}}× sekali pakai · kedaluwarsa {{expires}}",
+      "leftoverWarning": "Untuk skrip .sh pastikan izin berkas chmod 600. Jika provisioning berhenti atau ada perangkat gagal, cabut sisa token batch di bawah lalu hapus {{file}}.",
+      "revokeBatch": "Cabut sisa token batch ({{count}})",
+      "revokingBatch": "Mencabut token batch…",
+      "batchRevoked": "{{count}} token batch dicabut.",
+      "allBatchHandled": "Seluruh token dalam batch ini sudah terpakai atau dicabut."
+    }
   },
   "org": {
     "title": "Organisasi",

@@ -58,3 +58,53 @@ func TestEnrollmentBatchProgressTenantScopeAndQuota(t *testing.T) {
 		t.Fatalf("foreign token: %v", err)
 	}
 }
+
+func TestIssueEnrollmentTokensAtomicRollback(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	f := openPolicyFixture(t, ctx)
+	now := time.Now().UTC()
+
+	before, err := f.app.ListEnrollmentTokens(ctx, probeTenantA, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Good batch commits every token atomically.
+	okReqs := []IssueEnrollment{
+		{GroupID: f.groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(f.tag + "-b1"), ExpiresAt: now.Add(time.Hour), MaxUses: 1},
+		{GroupID: f.groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(f.tag + "-b2"), ExpiresAt: now.Add(time.Hour), MaxUses: 1},
+	}
+	issued, err := f.app.IssueEnrollmentTokens(ctx, probeTenantA, okReqs, now, f.actor)
+	if err != nil {
+		t.Fatalf("atomic batch issue: %v", err)
+	}
+	if len(issued) != 2 || issued[0].ID == issued[1].ID {
+		t.Fatalf("unexpected issued slice: %+v", issued)
+	}
+	afterOk, err := f.app.ListEnrollmentTokens(ctx, probeTenantA, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterOk.Tokens) != len(before.Tokens)+2 {
+		t.Fatalf("after good batch count = %d, want %d", len(afterOk.Tokens), len(before.Tokens)+2)
+	}
+
+	// Duplicate hash on item 3 must roll back items 1 and 2 in the same transaction.
+	dupHash := HashEnrollmentToken(f.tag + "-b-dup")
+	badReqs := []IssueEnrollment{
+		{GroupID: f.groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(f.tag + "-b-orphan-check"), ExpiresAt: now.Add(time.Hour), MaxUses: 1},
+		{GroupID: f.groupA, ServerAddress: "https://mdm.example", TokenHash: dupHash, ExpiresAt: now.Add(time.Hour), MaxUses: 1},
+		{GroupID: f.groupA, ServerAddress: "https://mdm.example", TokenHash: dupHash, ExpiresAt: now.Add(time.Hour), MaxUses: 1},
+	}
+	if _, err := f.app.IssueEnrollmentTokens(ctx, probeTenantA, badReqs, now, f.actor); err == nil {
+		t.Fatal("expected duplicate token_hash failure")
+	}
+	afterRollback, err := f.app.ListEnrollmentTokens(ctx, probeTenantA, 100, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(afterRollback.Tokens) != len(afterOk.Tokens) {
+		t.Fatalf("expected rollback leaving %d committed tokens, got %d", len(afterOk.Tokens), len(afterRollback.Tokens))
+	}
+}

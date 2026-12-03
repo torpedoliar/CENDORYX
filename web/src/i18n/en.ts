@@ -286,7 +286,8 @@ export const en = {
     "qr": "QR provisioning · full management",
     "vendor": "StageNow / Honeywell staging · vendor-specific setup",
     "manualMode": "Manual APK · technician install only",
-    "adb": "ADB (development devices only)",
+    "adb": "ADB USB · cross-brand bulk provisioning without QR",
+    "adbScriptPreview": "Download ADB script (.ps1 / .sh)",
     "adbCommand": "adb install cendoryx-agent.apk",
     "mockPayload": "Sample QR only: download URL, certificate checksum, and Wi-Fi password are placeholders. It cannot provision a real device."
   },
@@ -2079,7 +2080,49 @@ export const en = {
     "notActive": "This token is no longer active; the server will refuse the QR.",
     "copyPayload": "Copy provisioning payload",
     "copyToken": "Copy token",
-    "payloadLabel": "QR payload (JSON)"
+    "payloadLabel": "QR payload (JSON)",
+    "configIssues": {
+      "title": "Provisioning configuration needs attention",
+      "openSettings": "Open Settings → Network & Agent APK",
+      "contactAdmin": "Ask an instance administrator to configure Network & Agent APK in Settings.",
+      "codes": {
+        "agent_public_url_missing": "Agent public URL is not configured yet.",
+        "agent_public_url_not_https": "Agent public URL must use https://.",
+        "agent_public_url_localhost": "Agent public URL points to localhost ({{url}}). Devices on the network cannot reach it.",
+        "spki_pins_missing": "Server SPKI pins are missing; release agents refuse HTTPS without pins.",
+        "agent_apk_url_missing": "No agent APK is uploaded or configured yet.",
+        "agent_apk_url_not_https": "Agent APK download URL must use https:// (set Dashboard URL to HTTPS in Settings).",
+        "agent_apk_url_localhost": "Agent APK download URL points to localhost, so other operator computers cannot download it.",
+        "agent_apk_sha256_missing": "Agent APK SHA-256 checksum is missing.",
+        "agent_apk_ca_missing": "Agent APK download host uses a private or internal TLS certificate, but no public CA certificate is available to embed (check CENDORYX_TLS_CERT fullchain or CENDORYX_AGENT_APK_CA_CERT)."
+      }
+    },
+    "adbScript": {
+      "title": "ADB USB provisioning script",
+      "subtitle": "Download a ready-to-run script with one single-use token per device, APK download + SHA-256 check, Device Owner setup, and mTLS enrollment.",
+      "group": "Target group",
+      "platform": "Operator OS",
+      "windows": "Windows (.ps1)",
+      "unix": "macOS / Linux (.sh)",
+      "deviceCount": "Device count (1–50)",
+      "deviceCountNote": "Each device receives 1 single-use token (max 50). Unused tokens expire automatically after 30 minutes.",
+      "defaultsBadge": "30 min · {{count}} device(s)",
+      "defaultsNote": "Default policy: expires in 30 minutes · 1 single-use token per device. Self-deletes after full batch success with 0 remaining tokens.",
+      "download": "Download ADB provisioning script",
+      "downloading": "Generating script…",
+      "downloaded": "Script downloaded: {{file}}",
+      "blockedHint": "Resolve the configuration issues above before downloading an ADB provisioning script.",
+      "errorPrefix": "Cannot generate ADB script: {{message}}",
+      "runTitle": "Run on operator computer",
+      "copyCommand": "Copy command",
+      "prereqReminder": "Before running: factory-reset devices, skip Setup Wizard offline (0 Google/Samsung/Mi accounts), enable Developer Options → USB Debugging (Xiaomi: also enable Install via USB & USB debugging Security settings).",
+      "tokenMeta": "{{count}}× single-use · expires {{expires}}",
+      "leftoverWarning": "For .sh scripts keep permissions at chmod 600. If provisioning stops early or a device fails, revoke remaining batch tokens below and delete {{file}}.",
+      "revokeBatch": "Revoke unused batch tokens ({{count}})",
+      "revokingBatch": "Revoking batch tokens…",
+      "batchRevoked": "Revoked {{count}} batch token(s).",
+      "allBatchHandled": "All tokens in this batch are already used or revoked."
+    }
   },
   "org": {
     "title": "Organization",

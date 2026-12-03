@@ -1,13 +1,16 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, Ban, CheckCircle2, Copy, Loader2, Plus, RefreshCw, RotateCcw, ServerCog } from 'lucide-react'
+import { Link } from '@tanstack/react-router'
+import { AlertTriangle, Ban, CheckCircle2, Copy, Download, Loader2, Plus, RefreshCw, RotateCcw, ServerCog, Terminal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, MechLabel } from '../../components/ui'
+import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
 import { QrCode } from '../../components/QrCode'
 import { createPortal } from 'react-dom'
 import { BatchProgress } from './BatchProgress'
 import {
-  ApiError, fetchEnrollmentTokens, fetchGroups, issueEnrollmentToken, revokeEnrollmentToken, shortId,
-  type ApiEnrollmentToken, type ApiGroup, type ApiIssuedEnrollmentToken,
+  ApiError, downloadAdbProvisioningScript, fetchEnrollmentConfig, fetchEnrollmentTokens, fetchGroups,
+  issueEnrollmentToken, revokeEnrollmentToken, shortId,
+  type ApiAdbScriptDownload, type ApiAdbScriptPlatform, type ApiEnrollmentConfig, type ApiEnrollmentToken,
+  type ApiGroup, type ApiIssuedEnrollmentToken,
 } from '../../lib/api'
 import { fmtDateTime } from '../../lib/format'
 import { canProvisionBlankDevice, provisioningPayload } from '../../lib/enrollmentQr'
@@ -42,13 +45,24 @@ const inputCls = 'h-9 w-full rounded-ctl border border-line-strong bg-surface px
 export function LiveEnrollmentPanel({ base }: { base: string }) {
   const { t } = useTranslation()
   const toast = useToast()
-  const { mode } = useSession()
+  const { mode, admin } = useSession()
   const credentials: RequestCredentials = mode === 'api' ? 'include' : 'omit'
 
   const [groups, setGroups] = useState<Load<ApiGroup[]>>({ k: 'loading' })
   const [tokens, setTokens] = useState<Load<ApiEnrollmentToken[]>>({ k: 'loading' })
+  const [enrollConfig, setEnrollConfig] = useState<Load<ApiEnrollmentConfig>>({ k: 'loading' })
   const [moreTokens, setMoreTokens] = useState(false)
   const [groupId, setGroupId] = useState('')
+  const [scriptGroupId, setScriptGroupId] = useState('')
+  const [scriptPlatform, setScriptPlatform] = useState<ApiAdbScriptPlatform>(() =>
+    typeof navigator !== 'undefined' && /Win/i.test(navigator.platform || navigator.userAgent) ? 'windows' : 'unix',
+  )
+  const [scriptDeviceCount, setScriptDeviceCount] = useState<number>(1)
+  const [downloadingScript, setDownloadingScript] = useState(false)
+  const [scriptError, setScriptError] = useState<string | null>(null)
+  const [downloadedScript, setDownloadedScript] = useState<ApiAdbScriptDownload | null>(null)
+  const [revokingBatch, setRevokingBatch] = useState(false)
+  const [batchRevokedCount, setBatchRevokedCount] = useState<number | null>(null)
   const [ttlSeconds, setTtlSeconds] = useState<number>(86400)
   const [maxUses, setMaxUses] = useState<number>(1)
   const [issuing, setIssuing] = useState(false)
@@ -89,12 +103,30 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
     }
   }, [base, credentials])
 
+  const loadEnrollConfig = useCallback(async () => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 6000)
+    setEnrollConfig({ k: 'loading' })
+    try {
+      const cfg = await fetchEnrollmentConfig(base, { credentials, signal: controller.signal })
+      setEnrollConfig({ k: 'ready', data: cfg })
+    } catch (e) {
+      setEnrollConfig({ k: 'error', message: failureMessage(e) })
+    } finally {
+      clearTimeout(timer)
+    }
+  }, [base, credentials])
+
   useEffect(() => { void loadGroups() }, [loadGroups])
   useEffect(() => { void loadTokens() }, [loadTokens])
+  useEffect(() => { void loadEnrollConfig() }, [loadEnrollConfig])
 
   useEffect(() => {
-    if (groups.k === 'ready' && !groupId && groups.data.length > 0) setGroupId(groups.data[0].id)
-  }, [groups, groupId])
+    if (groups.k === 'ready' && groups.data.length > 0) {
+      if (!groupId) setGroupId(groups.data[0].id)
+      if (!scriptGroupId) setScriptGroupId(groups.data[0].id)
+    }
+  }, [groups, groupId, scriptGroupId])
 
   const groupName = (id: string): string =>
     groups.k === 'ready' ? groups.data.find((g) => g.id === id)?.name ?? shortId(id) : shortId(id)
@@ -169,6 +201,85 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
     void navigator.clipboard?.writeText(value)
     toast({ tone: 'ok', title: t('common.copied') })
   }
+
+  const validScriptDeviceCount = Number.isInteger(scriptDeviceCount) && scriptDeviceCount >= 1 && scriptDeviceCount <= 50
+
+  const downloadAdbScript = async () => {
+    if (!scriptGroupId || !validScriptDeviceCount || downloadingScript || groups.k !== 'ready') return
+    setDownloadingScript(true)
+    setScriptError(null)
+    try {
+      const res = await downloadAdbProvisioningScript(
+        base,
+        { group_id: scriptGroupId, platform: scriptPlatform, ttl_seconds: 1800, device_count: scriptDeviceCount },
+        { credentials },
+      )
+      const blob = new Blob([res.content], { type: 'text/plain;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = res.filename
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      URL.revokeObjectURL(url)
+      setDownloadedScript(res)
+      setBatchRevokedCount(null)
+      toast({ tone: 'ok', title: t('enrollLive.adbScript.downloaded', { file: res.filename }) })
+      await loadTokens()
+    } catch (e) {
+      if (e instanceof ApiError && e.issues && e.issues.length > 0) {
+        const first = e.issues[0]
+        setScriptError(t('enrollLive.configIssues.codes.' + first.code, {
+          defaultValue: first.message,
+          url: enrollConfig.k === 'ready' ? enrollConfig.data.agent_public_url : '',
+        }))
+        void loadEnrollConfig()
+      } else {
+        setScriptError(failureMessage(e))
+      }
+    } finally {
+      setDownloadingScript(false)
+    }
+  }
+
+  const activeBatchTokenIds = useMemo(() => {
+    if (!downloadedScript) return []
+    if (tokens.k !== 'ready') return downloadedScript.tokenIds
+    const byId = new Map(tokens.data.map((tok) => [tok.id, tok]))
+    return downloadedScript.tokenIds.filter((id) => {
+      const existing = byId.get(id)
+      return !existing || existing.status === 'active'
+    })
+  }, [downloadedScript, tokens])
+
+  const revokeBatch = async () => {
+    if (!downloadedScript || revokingBatch || activeBatchTokenIds.length === 0) return
+    setRevokingBatch(true)
+    try {
+      const settled = await Promise.allSettled(
+        activeBatchTokenIds.map((id) => revokeEnrollmentToken(base, id, { credentials })),
+      )
+      const okCount = settled.filter((r) => r.status === 'fulfilled').length
+      const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
+      if (okCount === 0 && failed) {
+        throw failed.reason
+      }
+      setBatchRevokedCount(okCount)
+      toast({ tone: 'ok', title: t('enrollLive.adbScript.batchRevoked', { count: okCount }) })
+      await loadTokens()
+    } catch (e) {
+      toast({ tone: 'info', title: failureMessage(e) })
+    } finally {
+      setRevokingBatch(false)
+    }
+  }
+
+  const scriptRunCommand = downloadedScript
+    ? (downloadedScript.filename.endsWith('.ps1')
+      ? `powershell -ExecutionPolicy Bypass -File .\\${downloadedScript.filename}`
+      : `chmod 600 ./${downloadedScript.filename} && bash ./${downloadedScript.filename}`)
+    : ''
 
   return (
     <div className="mx-6 mb-6 grid gap-4 xl:grid-cols-[minmax(0,1fr)_480px]">
@@ -283,6 +394,30 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       </Card>
 
       <div className="space-y-4">
+        {enrollConfig.k === 'ready' && enrollConfig.data.issues.length > 0 && (
+          <div role="status" data-testid="provisioning-config-banner" className="rounded-card border border-safety/50 bg-safety-soft p-4 text-[12px] text-safety-ink">
+            <div className="flex items-start gap-2 font-semibold">
+              <AlertTriangle className="mt-[1px] size-4 shrink-0" aria-hidden />
+              <span>{t('enrollLive.configIssues.title')}</span>
+            </div>
+            <ul className="mt-2 list-disc space-y-1 pl-5">
+              {enrollConfig.data.issues.map((iss) => (
+                <li key={iss.code}>
+                  {t('enrollLive.configIssues.codes.' + iss.code, {
+                    defaultValue: iss.message,
+                    url: enrollConfig.data.agent_public_url,
+                  })}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2.5">
+              {admin?.instance_admin
+                ? <Link to="/settings" className="font-semibold underline underline-offset-2 hover:opacity-80">{t('enrollLive.configIssues.openSettings')} →</Link>
+                : <span>{t('enrollLive.configIssues.contactAdmin')}</span>}
+            </p>
+          </div>
+        )}
+
         <Card className="overflow-hidden">
           <div className="border-b border-line bg-sunken px-5 py-2.5"><MechLabel>{t('enrollLive.issueTitle')}</MechLabel></div>
           <div className="space-y-3 p-5">
@@ -438,6 +573,131 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
             </div>
           </Card>
         )}
+
+        <Card className="overflow-hidden" data-testid="adb-script-card">
+          <div className="flex items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
+            <Terminal className="size-4 text-ink-3" aria-hidden />
+            <MechLabel>{t('enrollLive.adbScript.title')}</MechLabel>
+            <span className="ml-auto">
+              <Badge tone="neutral">{t('enrollLive.adbScript.defaultsBadge', { count: validScriptDeviceCount ? scriptDeviceCount : 1 })}</Badge>
+            </span>
+          </div>
+          <div className="space-y-3 p-5">
+            <p className="text-[12px] text-ink-2">{t('enrollLive.adbScript.subtitle')}</p>
+            <label className="flex flex-col gap-1.5">
+              <span className="label-mech">{t('enrollLive.adbScript.group')}</span>
+              <select
+                data-testid="adb-script-group"
+                value={scriptGroupId}
+                disabled={groups.k !== 'ready' || downloadingScript}
+                onChange={(e) => setScriptGroupId(e.target.value)}
+                className={inputCls}
+              >
+                {groups.k === 'loading' && <option value="">{t('enrollLive.loadingGroups')}</option>}
+                {groups.k === 'ready' && groups.data.length === 0 && <option value="">{t('enrollLive.noGroups')}</option>}
+                {groups.k === 'ready' && groups.data.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+              </select>
+            </label>
+            <div className="grid gap-3 sm:grid-cols-[1fr_140px]">
+              <div className="flex flex-col gap-1.5">
+                <span className="label-mech">{t('enrollLive.adbScript.platform')}</span>
+                <Segmented
+                  label={t('enrollLive.adbScript.platform')}
+                  value={scriptPlatform}
+                  onChange={setScriptPlatform}
+                  options={[
+                    { value: 'windows', label: t('enrollLive.adbScript.windows') },
+                    { value: 'unix', label: t('enrollLive.adbScript.unix') },
+                  ]}
+                />
+              </div>
+              <label className="flex flex-col gap-1.5">
+                <span className="label-mech">{t('enrollLive.adbScript.deviceCount')}</span>
+                <input
+                  data-testid="adb-script-device-count"
+                  type="number"
+                  min={1}
+                  max={50}
+                  step={1}
+                  disabled={downloadingScript}
+                  value={Number.isNaN(scriptDeviceCount) ? '' : scriptDeviceCount}
+                  onChange={(e) => setScriptDeviceCount(e.target.value === '' ? Number.NaN : Number(e.target.value))}
+                  className={inputCls}
+                />
+              </label>
+            </div>
+            <p className="text-[11px] text-ink-3">{t('enrollLive.adbScript.deviceCountNote')}</p>
+            <p className="text-[11px] text-ink-3">{t('enrollLive.adbScript.defaultsNote')}</p>
+            <Button
+              variant="primary"
+              className="w-full"
+              data-testid="adb-script-download"
+              disabled={!scriptGroupId || !validScriptDeviceCount || downloadingScript || groups.k !== 'ready' || enrollConfig.k !== 'ready' || !enrollConfig.data.ready_for_adb_script}
+              onClick={() => void downloadAdbScript()}
+            >
+              {downloadingScript ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
+              {downloadingScript ? t('enrollLive.adbScript.downloading') : t('enrollLive.adbScript.download')}
+            </Button>
+            {enrollConfig.k === 'ready' && !enrollConfig.data.ready_for_adb_script && (
+              <p className="text-[12px] text-safety-ink">{t('enrollLive.adbScript.blockedHint')}</p>
+            )}
+            {scriptError && (
+              <p role="alert" className="rounded-ctl border border-danger/30 bg-danger-soft px-3 py-2 text-[12px] text-danger">
+                {t('enrollLive.adbScript.errorPrefix', { message: scriptError })}
+              </p>
+            )}
+            {downloadedScript && (
+              <div data-testid="adb-script-instructions" className="space-y-2 rounded-ctl border border-line bg-sunken p-3 text-[12px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="label-mech">{t('enrollLive.adbScript.runTitle')}</span>
+                  {downloadedScript.expiresAt && (
+                    <span className="font-mono text-[11px] text-ink-3">
+                      {t('enrollLive.adbScript.tokenMeta', {
+                        count: downloadedScript.deviceCount,
+                        expires: fmtDateTime(Date.parse(downloadedScript.expiresAt)),
+                      })}
+                    </span>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <code className="min-w-0 flex-1 overflow-x-auto rounded-ctl border border-line bg-surface px-2.5 py-1.5 font-mono text-[11px] text-ink">
+                    {scriptRunCommand}
+                  </code>
+                  <Button size="sm" onClick={() => copy(scriptRunCommand)}>
+                    <Copy className="size-3.5" />{t('enrollLive.adbScript.copyCommand')}
+                  </Button>
+                </div>
+                <p className="text-[11px] text-ink-2">{t('enrollLive.adbScript.prereqReminder')}</p>
+                <p className="text-[11px] text-ink-3">
+                  {t('enrollLive.adbScript.leftoverWarning', { file: downloadedScript.filename })}
+                </p>
+                {downloadedScript.tokenIds.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
+                    {activeBatchTokenIds.length > 0 ? (
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        data-testid="adb-script-revoke-batch"
+                        disabled={revokingBatch}
+                        onClick={() => void revokeBatch()}
+                      >
+                        {revokingBatch
+                          ? t('enrollLive.adbScript.revokingBatch')
+                          : t('enrollLive.adbScript.revokeBatch', { count: activeBatchTokenIds.length })}
+                      </Button>
+                    ) : (
+                      <span className="text-[11px] text-ink-3">
+                        {batchRevokedCount !== null
+                          ? t('enrollLive.adbScript.batchRevoked', { count: batchRevokedCount })
+                          : t('enrollLive.adbScript.allBatchHandled')}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </Card>
       </div>
     </div>
   )

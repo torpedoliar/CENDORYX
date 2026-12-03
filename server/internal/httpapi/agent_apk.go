@@ -10,7 +10,9 @@ import (
 	"io"
 	"log/slog"
 	"mime"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -74,21 +76,79 @@ func agentAPKView(r *http.Request, opts Options) agentAPKDTO {
 }
 
 // agentAPKURL is the download location written into new QR codes: the dashboard URL from
-// the network settings (the HTTPS name the proxy holds a public certificate for), or, without
-// one, the address the admin's request came in on.
+// the network settings (the HTTPS name the proxy holds a public certificate for), or, when
+// absent, derived only from direct TLS, a declared trusted proxy peer, or a loopback dev peer.
 func agentAPKURL(r *http.Request, opts Options) string {
 	base := ""
 	if opts.Network != nil {
 		base = strings.TrimRight(opts.Network.DashboardURL(), "/")
 	}
 	if base == "" {
+		if r == nil {
+			return ""
+		}
+		trusted := opts.isTrustedProxyPeer(r)
 		scheme := "http"
-		if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		if opts.forwardedScheme(r) {
 			scheme = "https"
 		}
-		base = scheme + "://" + strings.ToLower(r.Host)
+		var host string
+		switch {
+		case trusted:
+			if fwd := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0]); isSafeHeaderHost(fwd) {
+				host = fwd
+			} else if isSafeHeaderHost(r.Host) {
+				host = r.Host
+			}
+		case r.TLS != nil:
+			if isSafeHeaderHost(r.Host) {
+				host = r.Host
+			}
+		case isLoopbackPeer(r.RemoteAddr) && isLoopbackHeaderHost(r.Host):
+			host = strings.TrimSpace(r.Host)
+		}
+		if host == "" {
+			return ""
+		}
+		base = scheme + "://" + strings.ToLower(host)
 	}
 	return base + AgentAPKPath
+}
+
+func isSafeHeaderHost(raw string) bool {
+	h := strings.TrimSpace(raw)
+	if h == "" || len(h) > 255 {
+		return false
+	}
+	for i := 0; i < len(h); i++ {
+		b := h[i]
+		if b <= 0x20 || b >= 0x7f || b == '/' || b == '\\' || b == '@' || b == '?' || b == '#' || b == '\'' || b == '"' {
+			return false
+		}
+	}
+	return true
+}
+
+func isLoopbackPeer(remoteAddr string) bool {
+	peer := canonicalHost(remoteAddr)
+	addr, err := netip.ParseAddr(peer)
+	return err == nil && addr.Unmap().IsLoopback()
+}
+
+func isLoopbackHeaderHost(raw string) bool {
+	if !isSafeHeaderHost(raw) {
+		return false
+	}
+	h := strings.TrimSpace(raw)
+	if hostOnly, _, err := net.SplitHostPort(h); err == nil {
+		h = hostOnly
+	}
+	h = strings.Trim(strings.ToLower(h), "[]")
+	if h == "localhost" {
+		return true
+	}
+	addr, err := netip.ParseAddr(h)
+	return err == nil && addr.Unmap().IsLoopback()
 }
 
 // provisioningAPK is what a new token carries: the managed APK when one is uploaded, else

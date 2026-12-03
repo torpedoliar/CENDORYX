@@ -150,6 +150,7 @@ type Redemption struct {
 // EnrollmentStore issues, lists, revokes and redeems enrollment tokens.
 type EnrollmentStore interface {
 	IssueEnrollmentToken(ctx context.Context, tenantID string, req IssueEnrollment, now time.Time, actor AuditActor) (EnrollmentToken, error)
+	IssueEnrollmentTokens(ctx context.Context, tenantID string, reqs []IssueEnrollment, now time.Time, actor AuditActor) ([]EnrollmentToken, error)
 	ListEnrollmentTokens(ctx context.Context, tenantID string, pageSize int, pageToken string) (EnrollmentPage, error)
 	RevokeEnrollmentToken(ctx context.Context, tenantID, tokenID string, now time.Time, actor AuditActor) (EnrollmentToken, error)
 	RedeemEnrollmentToken(ctx context.Context, rawToken string, now time.Time) (Redemption, error)
@@ -195,51 +196,73 @@ func HashEnrollmentToken(raw string) []byte {
 }
 
 func (p *PG) IssueEnrollmentToken(ctx context.Context, tenantID string, req IssueEnrollment, now time.Time, actor AuditActor) (EnrollmentToken, error) {
-	if !ids.IsUUID(req.GroupID) {
-		return EnrollmentToken{}, ErrGroupNotFound
+	out, err := p.IssueEnrollmentTokens(ctx, tenantID, []IssueEnrollment{req}, now, actor)
+	if err != nil {
+		return EnrollmentToken{}, err
 	}
-	if len(req.TokenHash) != sha256.Size {
-		return EnrollmentToken{}, errors.New("token hash must be a SHA-256 digest")
+	return out[0], nil
+}
+
+// IssueEnrollmentTokens issues every token in a single transaction so a mid-batch failure
+// leaves no orphan tokens behind.
+func (p *PG) IssueEnrollmentTokens(ctx context.Context, tenantID string, reqs []IssueEnrollment, now time.Time, actor AuditActor) ([]EnrollmentToken, error) {
+	if len(reqs) == 0 {
+		return nil, errors.New("at least one enrollment request is required")
 	}
-	gid, tn := ids.Normalize(req.GroupID), ids.Normalize(tenantID)
-	var out EnrollmentToken
+	for _, req := range reqs {
+		if !ids.IsUUID(req.GroupID) {
+			return nil, ErrGroupNotFound
+		}
+		if len(req.TokenHash) != sha256.Size {
+			return nil, errors.New("token hash must be a SHA-256 digest")
+		}
+	}
+	tn := ids.Normalize(tenantID)
+	out := make([]EnrollmentToken, 0, len(reqs))
 	err := p.withPolicyTenantTx(ctx, tenantID, func(tx pgx.Tx) error {
-		// The group is resolved under RLS first: another tenant's group reads as absent
-		// instead of surfacing as a foreign-key violation.
-		var exists bool
-		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM device_group WHERE id = $1)", gid).Scan(&exists); err != nil {
-			return err
-		}
-		if !exists {
-			return ErrGroupNotFound
-		}
-		var ssid, security any
-		var sealed []byte
-		if req.WifiSSID != "" {
-			ssid, security, sealed = req.WifiSSID, req.WifiSecurity, req.WifiPasswordSealed
-			if security == "" {
-				security = "NONE"
+		verifiedGroups := make(map[string]bool)
+		for _, req := range reqs {
+			gid := ids.Normalize(req.GroupID)
+			if !verifiedGroups[gid] {
+				// The group is resolved under RLS first: another tenant's group reads as absent
+				// instead of surfacing as a foreign-key violation.
+				var exists bool
+				if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM device_group WHERE id = $1)", gid).Scan(&exists); err != nil {
+					return err
+				}
+				if !exists {
+					return ErrGroupNotFound
+				}
+				verifiedGroups[gid] = true
 			}
+			var ssid, security any
+			var sealed []byte
+			if req.WifiSSID != "" {
+				ssid, security, sealed = req.WifiSSID, req.WifiSecurity, req.WifiPasswordSealed
+				if security == "" {
+					security = "NONE"
+				}
+			}
+			t, err := scanEnrollment(tx.QueryRow(ctx, `INSERT INTO enrollment_token
+				(id, tenant_id, group_id, token_hash, server_address, expires_at, max_uses, created_at,
+				 wifi_ssid, wifi_password_ciphertext, wifi_security, wifi_hidden)
+				VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+				RETURNING `+enrollmentColumns, tn, gid, req.TokenHash, req.ServerAddress, req.ExpiresAt, req.MaxUses, now,
+				ssid, sealed, security, req.WifiHidden && req.WifiSSID != ""))
+			if err != nil {
+				return fmt.Errorf("issue enrollment token: %w", err)
+			}
+			details := map[string]string{"token_id": t.ID, "group_id": gid,
+				"expires_at": req.ExpiresAt.UTC().Format(time.RFC3339), "max_uses": fmt.Sprint(req.MaxUses)}
+			if err := recordAudit(ctx, tx, tn, nil, actor, "enrollment.issue", details); err != nil {
+				return fmt.Errorf("record audit: %w", err)
+			}
+			out = append(out, t)
 		}
-		t, err := scanEnrollment(tx.QueryRow(ctx, `INSERT INTO enrollment_token
-			(id, tenant_id, group_id, token_hash, server_address, expires_at, max_uses, created_at,
-			 wifi_ssid, wifi_password_ciphertext, wifi_security, wifi_hidden)
-			VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-			RETURNING `+enrollmentColumns, tn, gid, req.TokenHash, req.ServerAddress, req.ExpiresAt, req.MaxUses, now,
-			ssid, sealed, security, req.WifiHidden && req.WifiSSID != ""))
-		if err != nil {
-			return fmt.Errorf("issue enrollment token: %w", err)
-		}
-		details := map[string]string{"token_id": t.ID, "group_id": gid,
-			"expires_at": req.ExpiresAt.UTC().Format(time.RFC3339), "max_uses": fmt.Sprint(req.MaxUses)}
-		if err := recordAudit(ctx, tx, tn, nil, actor, "enrollment.issue", details); err != nil {
-			return fmt.Errorf("record audit: %w", err)
-		}
-		out = t
 		return nil
 	})
 	if err != nil {
-		return EnrollmentToken{}, err
+		return nil, err
 	}
 	return out, nil
 }

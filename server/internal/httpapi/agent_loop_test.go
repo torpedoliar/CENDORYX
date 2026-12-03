@@ -64,6 +64,9 @@ func (f *fakeDevice) EnrollDevice(context.Context, string, store.EnrollmentReque
 func (f *fakeDevice) IssueEnrollmentToken(context.Context, string, store.IssueEnrollment, time.Time, store.AuditActor) (store.EnrollmentToken, error) {
 	return store.EnrollmentToken{}, errors.New("not used")
 }
+func (f *fakeDevice) IssueEnrollmentTokens(context.Context, string, []store.IssueEnrollment, time.Time, store.AuditActor) ([]store.EnrollmentToken, error) {
+	return nil, errors.New("not used")
+}
 func (f *fakeDevice) ListEnrollmentTokens(context.Context, string, int, string) (store.EnrollmentPage, error) {
 	return store.EnrollmentPage{}, errors.New("not used")
 }

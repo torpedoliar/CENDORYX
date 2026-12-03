@@ -47,6 +47,8 @@ type Config struct {
 	// handset (download + verify the agent). Empty: the QR only enrolls an installed agent.
 	AgentAPKURL               string
 	AgentAPKSignatureChecksum string
+	AgentAPKSHA256            string
+	AgentAPKCAFile            string
 
 	// AllowedOrigins lists the dashboard origins that may call the API with the session
 	// cookie. Empty means "same origin only".
@@ -255,6 +257,11 @@ func Load() (Config, error) {
 			return Config{}, errors.New("CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM must be the URL-safe base64 SHA-256 of the APK signing certificate")
 		}
 	}
+	c.AgentAPKSHA256 = strings.ToLower(strings.TrimSpace(getenv("CENDORYX_AGENT_APK_SHA256")))
+	if c.AgentAPKSHA256 != "" && !isHex64(c.AgentAPKSHA256) {
+		return Config{}, errors.New("CENDORYX_AGENT_APK_SHA256 must be a 64-character hex SHA-256 digest")
+	}
+	c.AgentAPKCAFile = strings.TrimSpace(getenv("CENDORYX_AGENT_APK_CA_CERT"))
 	c.AgentListenAddr = strings.TrimSpace(getenv("CENDORYX_AGENT_LISTEN_ADDR"))
 	if c.AgentListenAddr == "" && managed {
 		c.AgentListenAddr = ":8443"
@@ -505,4 +512,17 @@ func isLoopback(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+func isHex64(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		b := s[i]
+		if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) {
+			return false
+		}
+	}
+	return true
 }

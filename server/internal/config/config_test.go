@@ -506,6 +506,25 @@ func TestAgentAPKProvisioningConfig(t *testing.T) {
 	}
 }
 
+func TestAgentAPKSHA256Validation(t *testing.T) {
+	clearEnv(t)
+	upper := strings.Repeat("A1B2C3D4", 8)
+	t.Setenv("CENDORYX_AGENT_APK_SHA256", "  "+upper+"  ")
+	got, err := Load()
+	if err != nil {
+		t.Fatalf("valid sha256 rejected: %v", err)
+	}
+	if got.AgentAPKSHA256 != strings.ToLower(upper) {
+		t.Fatalf("sha256 = %q, want lowercase %q", got.AgentAPKSHA256, strings.ToLower(upper))
+	}
+	for _, bad := range []string{"abc", strings.Repeat("a", 63), strings.Repeat("a", 65), strings.Repeat("g", 64)} {
+		t.Setenv("CENDORYX_AGENT_APK_SHA256", bad)
+		if _, err := Load(); err == nil {
+			t.Errorf("bad sha256 %q accepted", bad)
+		}
+	}
+}
+
 func TestMasterKeyParsing(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("CENDORYX_MASTER_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
@@ -649,5 +668,17 @@ func TestUpdaterURLAllowsComposeServiceNameAndRejectsExternal(t *testing.T) {
 				t.Fatalf("Load(%q) succeeded, want error", tc.url)
 			}
 		})
+	}
+}
+
+func TestAgentAPKCAFileConfig(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_AGENT_APK_CA_CERT", "  /etc/cendoryx/apk-ca.pem  ")
+	got, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.AgentAPKCAFile != "/etc/cendoryx/apk-ca.pem" {
+		t.Fatalf("AgentAPKCAFile = %q", got.AgentAPKCAFile)
 	}
 }

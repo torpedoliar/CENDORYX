@@ -113,19 +113,27 @@ export type ApiSession = {
  * so a caller can tell "wrong code" (401) from "too many attempts" (429) without
  * matching message text.
  */
+export type ApiProvisioningIssue = {
+  code: string
+  field: string
+  message: string
+}
+
 export class ApiError extends Error {
   readonly status: number
   readonly retryAfterSeconds?: number
   /** The machine-readable `status` string the server sent (e.g. "totp_required"). */
   readonly code?: string
   readonly preflight?: ApiKioskPreflight
-  constructor(status: number, message: string, retryAfterSeconds?: number, code?: string, preflight?: ApiKioskPreflight) {
+  readonly issues?: ApiProvisioningIssue[]
+  constructor(status: number, message: string, retryAfterSeconds?: number, code?: string, preflight?: ApiKioskPreflight, issues?: ApiProvisioningIssue[]) {
     super(message)
     this.name = "ApiError"
     this.status = status
     this.retryAfterSeconds = retryAfterSeconds
     this.code = code
     this.preflight = preflight
+    this.issues = issues
   }
 }
 
@@ -151,16 +159,18 @@ async function readApiErrorBody(res: Response): Promise<ApiError> {
   let retryAfterSeconds: number | undefined
   let code: string | undefined
   let preflight: ApiKioskPreflight | undefined
+  let issues: ApiProvisioningIssue[] | undefined
   try {
     const body = await res.json()
     if (body && typeof body.reason === "string") reason = body.reason
     if (body && typeof body.status === "string") code = body.status
     if (body && typeof body.retry_after_seconds === "number") retryAfterSeconds = body.retry_after_seconds
     if (body && body.preflight && typeof body.preflight === "object") preflight = body.preflight as ApiKioskPreflight
+    if (body && Array.isArray(body.issues)) issues = body.issues as ApiProvisioningIssue[]
   } catch {
     // keep the status-only reason
   }
-  return new ApiError(res.status, reason, retryAfterSeconds, code, preflight)
+  return new ApiError(res.status, reason, retryAfterSeconds, code, preflight, issues)
 }
 
 export type ApiCustodySession = {
@@ -776,6 +786,75 @@ export async function revokeEnrollmentToken(
   })
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiEnrollmentToken
+}
+
+export type ApiEnrollmentConfig = {
+  ready_for_adb_script: boolean
+  ready_for_blank_qr: boolean
+  agent_public_url: string
+  agent_apk_url: string
+  agent_apk_version: string
+  agent_apk_sha256: string
+  has_spki_pins: boolean
+  issues: ApiProvisioningIssue[]
+}
+
+export async function fetchEnrollmentConfig(
+  base: string,
+  opts: ApiRequestOptions = {},
+): Promise<ApiEnrollmentConfig> {
+  const res = await fetch(base + "/v1/enrollment/config", {
+    signal: opts.signal,
+    credentials: opts.credentials ?? "omit",
+    headers: { Accept: "application/json" },
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiEnrollmentConfig
+}
+
+export type ApiAdbScriptPlatform = "windows" | "unix"
+
+export type ApiAdbScriptDownload = {
+  filename: string
+  content: string
+  tokenId: string
+  tokenIds: string[]
+  deviceCount: number
+  expiresAt: string
+}
+
+export async function downloadAdbProvisioningScript(
+  base: string,
+  input: { group_id: string; platform: ApiAdbScriptPlatform; ttl_seconds?: number; device_count?: number; max_uses?: number },
+  opts: ApiRequestOptions = {},
+): Promise<ApiAdbScriptDownload> {
+  const res = await fetch(base + "/v1/enrollment-scripts", {
+    method: "POST",
+    signal: opts.signal,
+    credentials: opts.credentials ?? "omit",
+    headers: { "Content-Type": "application/json", Accept: "text/plain, application/json" },
+    body: JSON.stringify(input),
+  })
+  if (!res.ok) throw await readApiError(res)
+  const content = await res.text()
+  const cd = res.headers.get("Content-Disposition") ?? ""
+  const match = /filename="([^"]+)"/.exec(cd)
+  const fallbackName = input.platform === "windows" ? "cendoryx-provision.ps1" : "cendoryx-provision.sh"
+  const rawCount = Number(res.headers.get("X-Cendoryx-Device-Count") ?? "")
+  const tokenId = res.headers.get("X-Cendoryx-Token-Id") ?? ""
+  const rawIds = (res.headers.get("X-Cendoryx-Token-Ids") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+  const tokenIds = rawIds.length > 0 ? rawIds : (tokenId ? [tokenId] : [])
+  return {
+    filename: match ? match[1] : fallbackName,
+    content,
+    tokenId: tokenId || (tokenIds[0] ?? ""),
+    tokenIds,
+    deviceCount: Number.isFinite(rawCount) && rawCount > 0 ? rawCount : (input.device_count ?? 1),
+    expiresAt: res.headers.get("X-Cendoryx-Expires-At") ?? "",
+  }
 }
 
 export type ApiDeviceDetail = ApiDevice & {

@@ -29,6 +29,7 @@ type LiveNetwork interface {
 // proxy guide is filled from it.
 type NetworkStatus struct {
 	ManagedPKI       bool       `json:"managed_pki"`
+	StaticTLS        bool       `json:"static_tls,omitempty"`
 	DashboardListen  string     `json:"dashboard_listen"`
 	AgentListen      string     `json:"agent_listen,omitempty"`
 	AgentPublicURL   string     `json:"agent_public_url,omitempty"`
@@ -38,6 +39,7 @@ type NetworkStatus struct {
 	LeafHosts        []string   `json:"leaf_hosts"`
 	DeviceCANotAfter *time.Time `json:"device_ca_not_after,omitempty"`
 	ServerCAPEM      string     `json:"server_ca_pem,omitempty"`
+	ServerCAPEMError string     `json:"-"`
 }
 
 func (o Options) agentPublicURL() string {
@@ -96,11 +98,8 @@ func proxiedClient(r *http.Request, nets []netip.Prefix) string {
 // forwarded-protocol header only when the immediate peer is a declared trusted proxy. A
 // client that reaches the API directly cannot talk its way into a Secure cookie, and a
 // client that reaches it through a proxy the operator declared gets the proxy's answer.
-func (o Options) forwardedScheme(r *http.Request) bool {
-	if r.TLS != nil {
-		return true
-	}
-	if !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+func (o Options) isTrustedProxyPeer(r *http.Request) bool {
+	if r == nil {
 		return false
 	}
 	nets := o.trustedProxies()
@@ -112,6 +111,16 @@ func (o Options) forwardedScheme(r *http.Request) bool {
 	peer := canonicalHost(r.RemoteAddr)
 	addr, err := netip.ParseAddr(peer)
 	return err == nil && inPrefixes(addr.Unmap(), nets)
+}
+
+func (o Options) forwardedScheme(r *http.Request) bool {
+	if r != nil && r.TLS != nil {
+		return true
+	}
+	if r == nil || !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		return false
+	}
+	return o.isTrustedProxyPeer(r)
 }
 
 func inPrefixes(a netip.Addr, nets []netip.Prefix) bool {

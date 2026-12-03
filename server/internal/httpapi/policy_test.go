@@ -81,6 +81,18 @@ func (f *fakeEnrollment) IssueEnrollmentToken(_ context.Context, tenantID string
 	return t, f.err
 }
 
+func (f *fakeEnrollment) IssueEnrollmentTokens(ctx context.Context, tenantID string, reqs []store.IssueEnrollment, now time.Time, actor store.AuditActor) ([]store.EnrollmentToken, error) {
+	out := make([]store.EnrollmentToken, 0, len(reqs))
+	for _, req := range reqs {
+		t, err := f.IssueEnrollmentToken(ctx, tenantID, req, now, actor)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, nil
+}
+
 func (f *fakeEnrollment) ListEnrollmentTokens(_ context.Context, tenantID string, _ int, _ string) (store.EnrollmentPage, error) {
 	f.gotTenant = tenantID
 	return store.EnrollmentPage{Tokens: f.list}, f.err
