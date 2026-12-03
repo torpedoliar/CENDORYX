@@ -435,10 +435,9 @@ function Resolve-AdbPath {
     if ($env:ADB -and (Test-Path -LiteralPath $env:ADB)) { return $env:ADB }
     $cmd = Get-Command adb -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
-    $candidates = @(
-        (Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe'),
-        (Join-Path $env:USERPROFILE 'platform-tools\adb.exe')
-    )
+    $candidates = @()
+    if ($env:LOCALAPPDATA) { $candidates += (Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe') }
+    if ($env:USERPROFILE) { $candidates += (Join-Path $env:USERPROFILE 'platform-tools\adb.exe') }
     foreach ($c in $candidates) {
         if ($c -and (Test-Path -LiteralPath $c)) { return $c }
     }
@@ -517,7 +516,8 @@ public static class CendoryxPinnedTls {
     [CendoryxPinnedTls]::Download($Url, $OutPath, $caCerts, $caThumbs)
 }
 
-$tmpDir = Join-Path $env:TEMP ('cdx-adb-' + [guid]::NewGuid().ToString('N').Substring(0, 10))
+$tmpBase = if ($env:TEMP) { $env:TEMP } else { [System.IO.Path]::GetTempPath() }
+$tmpDir = Join-Path $tmpBase ('cdx-adb-' + [guid]::NewGuid().ToString('N').Substring(0, 10))
 $tmpApk = Join-Path $tmpDir 'cendoryx-agent.apk'
 $tokenIndex = 0
 $totalTokens = $Tokens.Count
