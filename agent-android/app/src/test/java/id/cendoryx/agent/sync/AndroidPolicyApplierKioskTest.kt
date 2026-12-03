@@ -389,6 +389,48 @@ class AndroidPolicyApplierKioskTest {
         assertEquals(stockComp, resolvedHome())
     }
 
+    @Test fun launcherHomeFailureRollsBackLockTaskPackagesAndPreservesLastSafeKiosk() {
+        installLaunchableApp("com.vendor.cam", "Vendor Camera", IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE), system = true)
+        installLaunchableApp("com.sli.qc", "QC Inspect")
+        installLaunchableApp("com.google.android.permissioncontroller", "Perm Controller", system = true)
+
+        // Fresh device with no lastSafeKiosk: if setLauncherHome fails, lockTaskPackages must roll back to empty.
+        val am = shadowOf(app.getSystemService(ActivityManager::class.java))
+        am.setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_NONE)
+        val freshRule = KioskRule(
+            allowlist = listOf(app.packageName, "com.sli.qc"),
+            items = listOf(KioskItem.Package("com.sli.qc")),
+            hasItems = true,
+        )
+        val freshFailed = applier.applyAll(listOf(freshRule)).first { it.rule == "kiosk" }
+        assertEquals(RuleApplyState.FAILED, freshFailed.state)
+        assertFalse(dpm.isLockTaskPermitted(app.packageName))
+        assertFalse(dpm.isLockTaskPermitted("com.sli.qc"))
+        assertNull(store.lastSafeKiosk())
+
+        // Establish a valid lastSafeKiosk while lock task succeeds.
+        am.setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_LOCKED)
+        val safeRule = KioskRule(
+            allowlist = emptyList(),
+            items = listOf(KioskItem.Category("camera")),
+            hasItems = true,
+        )
+        assertEquals(RuleApplyState.APPLIED, applier.applyAll(listOf(safeRule)).first { it.rule == "kiosk" }.state)
+        assertEquals(listOf("com.vendor.cam"), store.lastSafeKiosk()?.tilePackages)
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+
+        // Now push a newer LAUNCHER rule while setLauncherHome fails (lock task does not engage).
+        // lockTaskPackages MUST roll back to lastSafeKiosk (not keep com.sli.qc), and lastSafeKiosk stays unchanged.
+        am.setLockTaskModeState(ActivityManager.LOCK_TASK_MODE_NONE)
+        val failedUpgrade = applier.applyAll(listOf(freshRule)).first { it.rule == "kiosk" }
+        assertEquals(RuleApplyState.FAILED, failedUpgrade.state)
+        assertFalse(dpm.isLockTaskPermitted("com.sli.qc"))
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertTrue(dpm.isLockTaskPermitted("com.google.android.permissioncontroller"))
+        assertEquals(listOf("com.vendor.cam"), store.lastSafeKiosk()?.tilePackages)
+    }
+
     private fun resolvedHome(): ComponentName? =
         app.packageManager.resolveActivity(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),

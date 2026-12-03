@@ -395,7 +395,18 @@ class AndroidPolicyApplier(
     private fun applyKioskState(dpm: DevicePolicyManager, mode: KioskMode, lockTaskPackages: List<String>) {
         if (mode != KioskMode.LAUNCHER) clearLauncherHome(dpm)
         dpm.setLockTaskPackages(admin, lockTaskPackages.toTypedArray())
-        if (mode == KioskMode.LAUNCHER) setLauncherHome(dpm)
+        if (mode == KioskMode.LAUNCHER) {
+            try {
+                setLauncherHome(dpm)
+            } catch (e: RuntimeException) {
+                // Roll back lockTaskPackages to lastSafeKiosk (or empty) so DPM never drifts from lastSafeKiosk.
+                val fallback = store.lastSafeKiosk()
+                runCatching {
+                    dpm.setLockTaskPackages(admin, fallback?.lockTaskPackages?.toTypedArray() ?: emptyArray())
+                }
+                throw e
+            }
+        }
     }
 
     private fun clearKiosk(dpm: DevicePolicyManager): RuleOutcome = guard(PolicyKiosk) {

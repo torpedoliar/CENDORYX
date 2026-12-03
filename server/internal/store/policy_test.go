@@ -673,6 +673,24 @@ func TestKioskPreflightAndPublishStage2(t *testing.T) {
 		}
 	}
 
+	// Explicit revocation {"kiosk":{"items":[]}} without allowlist is safe for BOTH pre-Stage-2 (0.2.0-pr1)
+	// and Stage 2 agents, so it passes preflight & publish even while devLegacy lacks kiosk_categories_v1.
+	curPreClear, err := f.app.GetPolicy(ctx, probeTenantA, f.policyA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clearDraft, err := f.app.SaveDraft(ctx, probeTenantA, f.policyA, curPreClear.Policy.Revision, []byte(`{"kiosk":{"items":[]}}`), now, f.actor)
+	if err != nil {
+		t.Fatalf("save items:[] without allowlist: %v", err)
+	}
+	clearRep, err := f.app.PreflightKiosk(ctx, probeTenantA, f.policyA, nil, now)
+	if err != nil || !clearRep.Ready || clearRep.PublishBlockedReason != "" || len(clearRep.UnmetDevices) != 0 {
+		t.Fatalf("items:[] without allowlist preflight with devLegacy = %+v (%v), want ready=true", clearRep, err)
+	}
+	if pubClear, err := f.app.PublishPolicy(ctx, probeTenantA, f.policyA, clearDraft.Policy.Revision, now, f.actor); err != nil || pubClear.Policy.PublishedVersion == nil {
+		t.Fatalf("publish items:[] without allowlist with devLegacy failed: %v", err)
+	}
+
 	// 6. Upgrade devLegacy + give fresh inventory to all devices -> category policy publishes atomically!
 	mustExec(t, f.mig, `UPDATE device SET agent_capabilities = $2, agent_version = '0.3.0', agent_version_code = 9 WHERE id = $1`, devLegacy, pr2Caps)
 	insertApp(devOfflineStale, "com.sec.android.app.camera", true, &boolTrue, []string{"camera"}, nil, now.Add(-1*time.Hour))
@@ -713,6 +731,7 @@ func TestKioskPreflightAndPublishStage2(t *testing.T) {
 		`{"kiosk":{"allowlist":["id.cendoryx.agent","com.sli.qc"]}}`,
 		`{"kiosk":{"allowlist":["id.cendoryx.agent"]}}`,
 		`{"kiosk":{"allowlist":[],"items":[]}}`,
+		`{"kiosk":{"items":[]}}`,
 		`{"kiosk":{"allowlist":[]}}`,
 	} {
 		cur, err := f.app.GetPolicy(ctx, probeTenantA, f.policyA)

@@ -15,6 +15,7 @@ import id.cendoryx.agent.core.KioskCategory
  * resolution, and launchability checks shared across inventory reporting and kiosk apply/UI.
  */
 object KioskCategoryMatcher {
+    const val MAX_PACKAGES = 500
     private const val MAX_LABEL_LEN = 200
 
     private data class CategorySpec(
@@ -22,7 +23,7 @@ object KioskCategoryMatcher {
         val defaultIntents: List<Intent>,
     )
 
-    fun collect(context: Context, maxPackages: Int = Int.MAX_VALUE): List<InstalledApp> {
+    fun collect(context: Context, maxPackages: Int = MAX_PACKAGES): List<InstalledApp> {
         val pm = context.packageManager
         val packages = try {
             @Suppress("DEPRECATION")
@@ -30,6 +31,19 @@ object KioskCategoryMatcher {
         } catch (_: Exception) {
             return emptyList()
         }
+        if (maxPackages <= 0 || packages.isEmpty()) return emptyList()
+
+        // Sort deterministically (launchable apps first, then packageName) BEFORE capping at
+        // maxPackages so inventory upload and on-device KioskResolver see the exact same slice.
+        val selected = packages
+            .map { info -> info to isLaunchable(pm, info.packageName) }
+            .sortedWith(
+                compareByDescending<Pair<android.content.pm.PackageInfo, Boolean>> { it.second }
+                    .thenBy { it.first.packageName },
+            )
+            .take(maxPackages)
+            .sortedBy { it.first.packageName }
+
         val selfPackage = context.packageName
         val specs = categorySpecs()
         val candidatesByCat = LinkedHashMap<String, Set<String>>(specs.size)
@@ -39,15 +53,14 @@ object KioskCategoryMatcher {
             defaultsByCat[cat] = resolveDefault(pm, spec.defaultIntents, selfPackage)
         }
 
-        val out = ArrayList<InstalledApp>(minOf(packages.size, maxPackages))
-        for (info in packages) {
+        val out = ArrayList<InstalledApp>(selected.size)
+        for ((info, launchable) in selected) {
             val versionCode = @Suppress("DEPRECATION") info.versionCode.toLong()
             val label = try {
                 info.applicationInfo?.loadLabel(pm)?.toString()?.trim()?.take(MAX_LABEL_LEN) ?: ""
             } catch (_: Exception) {
                 ""
             }
-            val launchable = isLaunchable(pm, info.packageName)
             val cats = if (launchable) {
                 KioskCategory.ALL.filter { cat ->
                     candidatesByCat[cat]?.contains(info.packageName) == true ||
@@ -73,9 +86,8 @@ object KioskCategoryMatcher {
                     defaultCategories = defCats,
                 ),
             )
-            if (out.size >= maxPackages) break
         }
-        return out.sortedBy { it.packageName }
+        return out
     }
 
     fun isLaunchable(pm: PackageManager, packageName: String): Boolean = try {

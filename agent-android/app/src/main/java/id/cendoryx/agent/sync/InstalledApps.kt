@@ -8,8 +8,6 @@ import id.cendoryx.agent.core.InstalledApp
  * names, versions, system flag, label, launchability, and category intent handlers — never app data.
  */
 object InstalledApps {
-    private const val MAX = 500
-
     fun collect(context: Context): List<InstalledApp> =
-        KioskCategoryMatcher.collect(context, MAX)
+        KioskCategoryMatcher.collect(context, KioskCategoryMatcher.MAX_PACKAGES)
 }
