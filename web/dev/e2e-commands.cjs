@@ -118,7 +118,7 @@ const check = (label, actual, expected) => {
   await page.getByRole('dialog').locator('input').fill('not-the-device');
   const queueBtn = page.getByRole('button', { name: 'Start factory wipe & release' });
   check('a mismatched wipe confirm keeps dispatch disabled', await queueBtn.isDisabled(), true);
-  await page.getByRole('button', { name: 'Cancel' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).last().click();
 
   // Server rules, same session cookie, no UI involved: 201 -> 200 replay, 409 for a key
   // reused for a different command, 400/201 for the wipe confirmation.

@@ -102,7 +102,7 @@ func TestMoveDeviceGroupLifecycle(t *testing.T) {
 	if _, err := pMig.pool.Exec(ctx, `INSERT INTO shift_session
 		(id, tenant_id, site_id, device_id, operator_id, client_event_id, started_at, operator_employee_id, operator_name)
 		VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3::uuid, $4::uuid, gen_random_uuid(), $5, $6, 'Move Tester')`,
-		tenant, siteA, devID, operatorID, now); err != nil {
+		tenant, siteA, devID, operatorID, now, "EMP-"+run); err != nil {
 		t.Fatalf("seed shift: %v", err)
 	}
 
