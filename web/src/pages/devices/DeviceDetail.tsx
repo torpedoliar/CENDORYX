@@ -31,12 +31,17 @@ type Source = 'sample' | 'live'
 
 export function DeviceDetail() {
   const { t } = useTranslation()
+  const { mode } = useSession()
   const { deviceId } = useParams({ from: '/devices/$deviceId' })
   const apiBase = useMemo(resolveApiBase, [])
   const d = deviceById[deviceId]
   const [tab, setTab] = useState<Tab>('overview')
   const [source, setSource] = useState<Source>(apiBase ? 'live' : 'sample')
   useEffect(() => setTab('overview'), [deviceId])
+
+  if (mode === 'api') {
+    return <LiveDevice deviceId={deviceId} base={apiBase} source="live" onSource={setSource} />
+  }
 
   // A UUID opened from the live list has no sample row; live mode fetches the server's
   // single-device read model and command history. Sample mode never invents live facts.
@@ -155,8 +160,10 @@ function LiveDevice({ deviceId, base, source, onSource }: {
               </Button>
             )}
             {d && <Button size="sm" onClick={() => { void load(); setSummaryRevision((n) => n + 1) }}>{t('live.reload')}</Button>}
-            <Segmented label={t('live.toggle')} value={source} onChange={onSource}
-              options={[{ value: 'sample', label: t('live.sample') }, { value: 'live', label: t('live.live') }]} />
+            {mode !== 'api' && (
+              <Segmented label={t('live.toggle')} value={source} onChange={onSource}
+                options={[{ value: 'sample', label: t('live.sample') }, { value: 'live', label: t('live.live') }]} />
+            )}
           </div>
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2">

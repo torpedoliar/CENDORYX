@@ -506,15 +506,19 @@ async function readDownloadText(download) {
     assert.equal(await page.locator('tbody tr').count(), 5);
     console.log('ok: all 5 single-use batch tokens appear in token table');
 
-    // Batch revoke button revokes the 2 tokens from the latest downloaded .sh batch.
+    // Batch revoke button opens ConfirmDialog; cancelling keeps tokens active, confirming revokes the 2 tokens from the latest downloaded .sh batch.
     const revokeBatchBtn = page.getByTestId('adb-script-revoke-batch');
     await revokeBatchBtn.waitFor({ timeout: 5000 });
     assert.match(await revokeBatchBtn.innerText(), /\(2\)/);
     await revokeBatchBtn.click();
+    await page.getByTestId('confirm-dialog-cancel').click();
+    assert.equal(state.tokens.filter((t) => t.status === 'revoked').length, 0, 'cancelling batch revoke must leave all tokens active');
+    await revokeBatchBtn.click();
+    await page.getByTestId('confirm-dialog-proceed').click();
     await page.getByText(/Revoked 2 batch token|2 token batch dicabut/).first().waitFor({ timeout: 10000 });
     assert.equal(state.tokens.filter((t) => t.status === 'revoked').length, 2);
     assert.equal(state.tokens.filter((t) => t.status === 'active').length, 3);
-    console.log('ok: batch revoke revoked 2 batch tokens via X-Cendoryx-Token-Ids');
+    console.log('ok: batch revoke requires ConfirmDialog, cancel leaves active, confirm revokes 2 tokens');
 
     // Audit trail records enrollment.adb_script with device_count without raw tokens.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/audit`, { waitUntil: 'domcontentloaded' });

@@ -337,7 +337,18 @@ const ALERT_SUMMARY_MATCHERS: Array<[RegExp, (m: RegExpExecArray, t: TFunction) 
 ]
 
 /**
- * Formats an API alert's summary using i18n patterns/types, falling back to server text if unknown.
+ * Translates an API alert type into user-facing prose, falling back safely if unknown.
+ */
+export function formatAlertType(type: string, t: TFunction): string {
+  if (KNOWN_ALERT_TYPE_KEYS.has(type)) {
+    return t(`alerts.type.${type}`)
+  }
+  return t('alerts.type.unknown')
+}
+
+/**
+ * Formats an API alert's summary using i18n patterns/types, falling back to safe localized
+ * text without exposing raw server details if the alert type/summary is unknown.
  */
 export function formatAlertSummary(alert: { type: string; summary: string }, t: TFunction): string {
   const summary = alert.summary?.trim() ?? ''
@@ -354,5 +365,55 @@ export function formatAlertSummary(alert: { type: string; summary: string }, t: 
   if (KNOWN_ALERT_TYPE_KEYS.has(alert.type)) {
     return t(`alerts.type.${alert.type}`)
   }
-  return summary || alert.type
+  return t('alerts.summaries.unknown')
+}
+
+/**
+ * Translates a device command `failure_reason` without leaking raw server/agent internals.
+ */
+export function formatCommandFailureReason(reason: string | undefined, t: TFunction): string {
+  const r = reason?.trim()
+  if (!r) return ''
+  if (r.includes('INSTALL_FAILED_UPDATE_INCOMPATIBLE')) return t('device.policyRuleReasons.installUpdateIncompatible')
+  if (r.includes('INSTALL_FAILED_OLDER_SDK')) return t('device.policyRuleReasons.installOlderSdk')
+  if (r.includes('INSTALL_FAILED_NO_MATCHING_ABIS')) return t('device.policyRuleReasons.installNoMatchingAbis')
+  if (r.includes('INSTALL_FAILED_VERSION_DOWNGRADE')) return t('device.policyRuleReasons.installVersionDowngrade')
+  if (r.includes('INSTALL_FAILED_INVALID_APK')) return t('device.policyRuleReasons.installInvalidApk')
+  if (r.includes('INSTALL_FAILED_INSUFFICIENT_STORAGE')) return t('device.policyRuleReasons.installInsufficientStorage')
+  if (/device policy service unavailable/i.test(r)) return t('device.policyRuleReasons.dpmUnavailable')
+  if (/device owner required/i.test(r)) return t('device.policyRuleReasons.deviceOwnerRequired')
+  if (/timed? ?out/i.test(r)) return t('errors.network.timeout')
+  if (/unsupported|not supported/i.test(r)) return t('commands.failureReasons.unsupported')
+  if (/package.*not found|not installed/i.test(r)) return t('commands.failureReasons.packageNotFound')
+  if (/permission|security/i.test(r)) return t('commands.failureReasons.permissionDenied')
+  return t('commands.failureReasons.generic')
+}
+
+/**
+ * Translates an invitation/password-reset email delivery failure without exposing raw SMTP errors.
+ */
+export function formatEmailError(reason: string | undefined, t: TFunction): string {
+  const r = reason?.trim()
+  if (!r) return ''
+  if (/SMTP server.*not set|not configured/i.test(r)) return t('errors.reasons.smtpNotConfigured')
+  if (/timed? ?out/i.test(r)) return t('errors.network.timeout')
+  if (/auth|535|credentials/i.test(r)) return t('org.linkEmailAuthFailed')
+  return t('org.linkEmailFailedGeneric')
+}
+
+/**
+ * Translates server/updater failure or eligibility reasons without leaking raw server details.
+ */
+export function formatUpdateErrorReason(reason: string | undefined, t: TFunction): string {
+  const r = reason?.trim()
+  if (!r) return t('instance.updates.genericError')
+  if (/health check/i.test(r)) return t('instance.updates.reasonHealthCheck')
+  if (/signature|verify/i.test(r)) return t('instance.updates.reasonSignature')
+  if (/checksum|sha256/i.test(r)) return t('instance.updates.reasonChecksum')
+  if (/maintenance/i.test(r)) return t('instance.updates.reasonMaintenance')
+  if (/license/i.test(r)) return t('instance.updates.reasonLicense')
+  if (/downgrade|older/i.test(r)) return t('instance.updates.reasonDowngrade')
+  if (/timed? ?out/i.test(r)) return t('errors.network.timeout')
+  if (/unreachable|connection refused|dial/i.test(r)) return t('instance.updates.updaterDown')
+  return t('instance.updates.genericError')
 }

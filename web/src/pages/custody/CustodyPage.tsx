@@ -39,6 +39,22 @@ const UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0
 
 export function CustodyPage() {
   const { t } = useTranslation()
+  const { mode, admin } = useSession()
+  const canReadCustody = mode === 'api' && admin != null && CUSTODY_READ_ROLES.has(admin.role)
+
+  if (mode === 'api') {
+    return (
+      <div className="pb-8">
+        <PageHeader title={t('custody.title')} subtitle={t('custody.subtitle')} />
+        <div className="space-y-4 px-6">
+          {canReadCustody
+            ? <LiveCustodyPanel />
+            : <p className="text-[13px] text-ink-3">{t('errors.codes.forbidden')}</p>}
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="pb-8">
       <PageHeader title={t('custody.title')} subtitle={t('custody.subtitle')} />

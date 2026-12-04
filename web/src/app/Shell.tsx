@@ -6,7 +6,7 @@ import { Badge, Button, LogoMark, MechLabel, cx } from '../components/ui'
 import { devices, shiftAt, shifts, tenant } from '../mock/data'
 import { shortId } from '../lib/api'
 import { fmtNum, fmtTime } from '../lib/format'
-import { navSections } from './nav'
+import { visibleNavSections } from './nav'
 import { CommandPalette } from './CommandPalette'
 import { PrefsMenu } from './PrefsMenu'
 import { useSession } from './AuthSession'
@@ -40,17 +40,20 @@ function Sidebar() {
   const { signOut, mode, admin } = useSession()
   const { tenant: liveTenant } = useTaxonomy()
   const liveSession = mode === 'api'
-  const displayName = admin?.display_name ?? 'Rizky Yohanes'
-  const roleLabel = admin ? t('shell.role.' + admin.role, { defaultValue: admin.role.replace(/_/g, ' ') }) : t('shell.role.owner')
-  const initials = displayName.split(/\s+/).map((p) => p[0]).slice(0, 2).join('').toUpperCase()
+  const displayName = admin?.display_name ?? (liveSession ? '' : 'Rizky Yohanes')
+  const roleLabel = admin ? t('shell.role.' + admin.role, { defaultValue: admin.role.replace(/_/g, ' ') }) : (liveSession ? '' : t('shell.role.owner'))
+  const initials = displayName.split(/\s+/).filter(Boolean).map((p) => p[0]).slice(0, 2).join('').toUpperCase()
   // The real tenant name when the API answered, the short id while it loads, and the
   // sample tenant in demo mode.
-  const tenantLabel = liveTenant?.name ?? (admin ? shortId(admin.tenant_id) : tenant.name)
+  const tenantLabel = liveTenant?.name ?? (admin ? shortId(admin.tenant_id) : (liveSession ? '' : tenant.name))
   // The badge shows the real tenant's initials in API mode, never the sample tenant's.
-  const tenantBadge = admin ? tenantLabel.split(/\s+/).filter(Boolean).map((p) => p[0]).slice(0, 3).join('').toUpperCase() : tenant.short
+  const tenantBadge = liveSession
+    ? (tenantLabel.split(/\s+/).filter(Boolean).map((p) => p[0]).slice(0, 3).join('').toUpperCase() || '—')
+    : tenant.short
   const path = useRouterState({ select: (s) => s.location.pathname })
-  const used = devices.length
-  const pct = used / tenant.seats
+  const used = liveSession ? 0 : devices.length
+  const pct = liveSession ? 0 : used / tenant.seats
+  const sections = visibleNavSections(mode)
   return (
     <aside className="flex w-[244px] shrink-0 flex-col border-r border-line bg-surface">
       <div className="flex h-14 items-center gap-2.5 border-b border-line px-4">
@@ -61,12 +64,12 @@ function Sidebar() {
         <span className="flex size-7 items-center justify-center rounded-[4px] bg-graphite font-display text-[13px] font-semibold text-on-graphite">{tenantBadge}</span>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] font-semibold">{tenantLabel}</span>
-          <span className="block text-[11px] text-ink-3">{admin ? t('auth.tenantFromSession') : tenant.edition}</span>
+          <span className="block text-[11px] text-ink-3">{liveSession ? t('auth.tenantFromSession') : tenant.edition}</span>
         </span>
         <ChevronsUpDown className="size-4 text-ink-3" />
       </button>
       <nav className="mt-2 flex-1 overflow-y-auto px-3 pb-3">
-        {navSections.map((s) => (
+        {sections.map((s) => (
           <div key={s.key} className="mt-3">
             <MechLabel className="block px-2.5 pb-1">{t('nav.' + s.key)}</MechLabel>
             {s.items.map((it) => {
@@ -129,7 +132,7 @@ function Topbar({ onSearch }: { onSearch: () => void }) {
   const { mode } = useSession()
   const [now, setNow] = useState(Date.now())
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id) }, [])
-  const sh = shifts.find((s) => s.no === shiftAt(now))!
+  const sh = mode !== 'api' ? shifts.find((s) => s.no === shiftAt(now))! : null
   return (
     <header className="flex h-14 shrink-0 items-center gap-4 border-b border-line bg-paper px-5">
       <button onClick={onSearch} className="flex h-9 w-[420px] max-w-full items-center gap-2.5 rounded-ctl border border-line-strong bg-surface px-3 text-left text-[14px] text-ink-3 hover:border-ink-3">
@@ -139,7 +142,7 @@ function Topbar({ onSearch }: { onSearch: () => void }) {
       </button>
       <div className="ml-auto flex items-center gap-4">
         {/* The shift schedule is sample data (no shift-schedule API yet): demo mode only, labelled. */}
-        {mode !== 'api' && <>
+        {mode !== 'api' && sh && <>
           <span className="hidden items-center gap-2 text-[13px] text-ink-2 md:flex">
             <MechLabel className="text-ink-2">{t('shell.shift', { n: sh.no })}</MechLabel>
             <span className="font-mono text-[12px] text-ink-3">{String(sh.start).padStart(2, '0')}:00–{String(sh.end).padStart(2, '0')}:00</span>

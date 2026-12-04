@@ -15,7 +15,7 @@ import { ADMINS_MANAGE_ROLES, ORG_MANAGE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { useTaxonomy } from '../../app/Taxonomy'
 import { useToast } from '../../app/toast'
-import { formatUserError } from '../../lib/errors'
+import { formatEmailError, formatUserError } from '../../lib/errors'
 
 const ROLES: AdminRole[] = ['owner', 'admin', 'operator_manager', 'helpdesk', 'viewer']
 const MODES: DeviceMode[] = ['dedicated', 'shared_login', 'shared_anonymous']
@@ -239,7 +239,7 @@ function Admins({ base, selfId }: { base: string; selfId: string }) {
       <div className="m-4 rounded-ctl border border-safety/50 bg-safety-soft p-3 text-[12px] text-safety-ink" data-testid="reset-link-box">
         {link.r.emailed ? <p>{t('org.linkEmailed', { email: link.email })}</p> : <>
           <p className="font-semibold">{t('org.linkOnce', { email: link.email })}</p>
-          {link.r.email_error && <p>{t('org.linkEmailFailed', { reason: link.r.email_error })}</p>}
+          {link.r.email_error && <p>{formatEmailError(link.r.email_error, t)}</p>}
           <p className="mt-1 break-all font-mono" data-testid="reset-link">{link.r.reset_url}</p>
         </>}
         <Button size="sm" className="mt-2" onClick={() => setLink(null)}>{t('org.linkDone')}</Button>

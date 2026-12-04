@@ -10,6 +10,7 @@ import { deviceById, groupById, operatorById, policyById, siteById, sites, type 
 import { fmtAgo, fmtDate, fmtDateTime, fmtNum, fmtTime } from '../../lib/format'
 import { usePrefs } from '../../lib/prefs'
 import { useToast } from '../../app/toast'
+import { useSession } from '../../app/AuthSession'
 import { resolveApiBase } from '../../lib/api'
 import { LiveAuditPanel } from './LiveAuditPanel'
 
@@ -59,6 +60,25 @@ function useAuditLabels() {
 }
 
 export function AuditLogPage() {
+  const { mode } = useSession()
+  if (mode === 'api') return <LiveAuditOnlyPage />
+  return <SampleAuditLogPage />
+}
+
+function LiveAuditOnlyPage() {
+  const { t } = useTranslation()
+  const apiBase = useMemo(resolveApiBase, [])
+  return (
+    <div className="flex h-full flex-col pb-8">
+      <PageHeader title={t('audit.title')} subtitle={t('audit.subtitle')} />
+      {apiBase
+        ? <LiveAuditPanel base={apiBase} />
+        : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+    </div>
+  )
+}
+
+function SampleAuditLogPage() {
   const { t } = useTranslation()
   const { density } = usePrefs()
   const toast = useToast()

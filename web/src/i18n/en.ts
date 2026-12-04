@@ -353,7 +353,8 @@ export const en = {
       "device.storage_low": "Storage low",
       "device.geofence": "Device outside site geofence",
       "backup.failed": "Scheduled backup failed",
-      "license.server_unreachable": "License server unreachable"
+      "license.server_unreachable": "License server unreachable",
+      "unknown": "System alert"
     },
     "summaries": {
       "deviceOffline": "{{device}} offline ({{silent}}m without a heartbeat, threshold {{threshold}}m)",
@@ -363,7 +364,8 @@ export const en = {
       "operatorUnknown": "Check In refused: unknown or inactive operator {{operator}}",
       "shiftNotSharedMode": "Check In refused: device is not in shared-login mode",
       "licenseServerUnreachable": "License expires within 30 days or has expired, and the license server is unreachable.",
-      "backupFailed": "Backup failed — check backup directory and permissions."
+      "backupFailed": "Backup failed — check backup directory and permissions.",
+      "unknown": "System alert recorded. Inspect device or server status for details."
     }
   },
   "reports": {
@@ -559,6 +561,7 @@ export const en = {
     "system": "System",
     "overview": "Overview",
     "devices": "Devices",
+    "groups": "Groups",
     "enrollment": "Enrollment",
     "policies": "Policies",
     "apps": "Apps",
@@ -951,14 +954,32 @@ export const en = {
     },
     "liveBody": {
       "getStarted": "Get started",
-      "step1": "Create a site and a device group (bootstrap CLI).",
-      "step2": "Prepare a baseline policy in Policies.",
-      "step3": "Create an enrollment token and enroll your first device.",
-      "enroll": "Enroll a device",
-      "policies": "Open policies",
+      "checklist": {
+        "progress": "{{done}}/{{total}} complete",
+        "siteGroup": {
+          "title": "Create a site and device group",
+          "hint": "Organize locations and set how devices operate (dedicated or shared).",
+          "cta": "Open Groups"
+        },
+        "policy": {
+          "title": "Publish a baseline policy",
+          "hint": "Configure device restrictions, kiosk apps, or web rules and publish version 1.",
+          "cta": "Open Policies"
+        },
+        "enroll": {
+          "title": "Enroll your first device",
+          "hint": "Issue an enrollment QR code or download an ADB provisioning script.",
+          "cta": "Open Enrollment"
+        },
+        "online": {
+          "title": "Confirm a device is online",
+          "hint": "Verify the enrolled device checks in and reports online status.",
+          "cta": "Open Devices"
+        }
+      },
       "sites": "Sites",
-      "noSites": "No sites registered yet — add one via the bootstrap CLI, then enroll a device.",
-    "siteEmpty": "No devices yet",
+      "noSites": "No sites registered yet — add one in Organization, then enroll a device.",
+      "siteEmpty": "No devices yet",
       "noCoords": "{{n}} site(s) have no coordinates yet — set them to pin them on the map.",
       "attention": "Needs attention (live)",
       "noAlerts": "No open alerts.",
@@ -2089,6 +2110,12 @@ export const en = {
       "network": "The request did not reach the server. The command may or may not have been queued: retry with the same key to find out.",
       "timeout": "The request timed out. The command may or may not have been queued: retry with the same key to find out.",
       "failed": "Request failed: {{message}}"
+    },
+    "failureReasons": {
+      "unsupported": "This command is not supported on the device.",
+      "packageNotFound": "Target application package is not installed on the device.",
+      "permissionDenied": "Permission was refused by the device.",
+      "generic": "The command failed on the device."
     }
   },
   "enrollLive": {
@@ -2194,6 +2221,7 @@ export const en = {
       "tokenMeta": "{{count}}× single-use · expires {{expires}}",
       "leftoverWarning": "For .sh scripts keep permissions at chmod 600. If provisioning stops early or a device fails, revoke remaining batch tokens below and delete {{file}}.",
       "revokeBatch": "Revoke unused batch tokens ({{count}})",
+      "revokeBatchConfirm": "Revoke {{count}} unused batch enrollment token(s)? Devices not yet enrolled will no longer be able to use this script.",
       "revokingBatch": "Revoking batch tokens…",
       "batchRevoked": "Revoked {{count}} batch token(s).",
       "allBatchHandled": "All tokens in this batch are already used or revoked."
@@ -2287,8 +2315,28 @@ export const en = {
     "linkCreated": "Password link created",
     "linkEmailed": "The one-time link was emailed to {{email}}.",
     "linkOnce": "One-time link for {{email}}. Copy it now: it is not shown again.",
-    "linkEmailFailed": "The email could not be sent ({{reason}}).",
+    "linkEmailAuthFailed": "The email could not be sent (SMTP authentication failed).",
+    "linkEmailFailedGeneric": "The email could not be sent. Share the one-time link above manually.",
     "linkDone": "Done"
+  },
+  "groups": {
+    "title": "Device groups",
+    "subtitle": "Manage device groups, device modes, and assigned fleet counts",
+    "listTitle": "Groups",
+    "empty": "No device groups yet. Create one below to start organizing devices.",
+    "createSiteFirst": "Create a site in Organization first",
+    "noSitesOption": "No sites available",
+    "error": "Could not load or update device groups.",
+    "renameGroup": "Rename group {{name}}",
+    "renameInput": "New name for {{name}}",
+    "col": {
+      "name": "Group",
+      "site": "Site",
+      "devices": "Devices",
+      "mode": "Device mode",
+      "links": "Shortcuts",
+      "actions": "Actions"
+    }
   },
   "reset": {
     "kicker": "One-time link",
@@ -2381,6 +2429,13 @@ export const en = {
       "rollbackConfirm": "Roll back the server to v{{version}}? Previous binaries will be restored and the server will restart; database migrations are not reverted.",
       "rollbackStartedNotice": "Rollback to v{{version}} started. The server is restarting…",
       "rollbackError": "Failed to start rollback.",
+      "genericError": "Update operation failed. Check updater and server health.",
+      "reasonHealthCheck": "Post-update health check failed.",
+      "reasonSignature": "Update signature verification failed.",
+      "reasonChecksum": "Update checksum verification failed.",
+      "reasonMaintenance": "Maintenance period has expired.",
+      "reasonLicense": "License eligibility requirement not met.",
+      "reasonDowngrade": "Version downgrade is not permitted.",
       "col": {
         "version": "Version",
         "channel": "Channel",
@@ -2403,6 +2458,7 @@ export const en = {
       "saveFirst": "Save settings changes before backing up.",
       "runSuccess": "Backup written: {{file}}",
       "runError": "Backup failed.",
+      "runFailed": "Backup failed",
       "loadError": "Cannot load backup history.",
       "restoreTitle": "Restoring on a clean server",
       "restoreHint": "Use the installer restore mode; encrypted bootstrap files (cendoryx.conf.enc) are decrypted with cendoryx-admin decrypt-bootstrap.",
@@ -2575,7 +2631,7 @@ export const en = {
     "identity": { "title": "Installation identity", "instanceId": "Instance ID", "fingerprint": "Key fingerprint", "copy": "Copy", "copied": "Copied" },
     "db": { "title": "PostgreSQL" },
     "disk": { "title": "Disk capacity", "freeLabel": "free" },
-    "backup": { "title": "Last backup", "none": "None", "never": "No backup has been recorded yet." },
+    "backup": { "title": "Last backup", "none": "None", "never": "No backup has been recorded yet.", "failed": "Last backup failed" },
     "certs": { "title": "Certificates", "managed": "Managed PKI", "files": "Files", "serverCa": "Server CA", "deviceCa": "Device CA", "leaf": "Listener leaf", "daysLeft": "{{d}}d" },
     "notifications": { "title": "Notification queue", "queued": "Queued", "sending": "Sending", "failed": "Failed", "sent24h": "Sent (24h)" },
     "devices": { "title": "Device connectivity", "total": "Total active", "online": "Online", "offline": "Offline", "neverSeen": "Never seen" },

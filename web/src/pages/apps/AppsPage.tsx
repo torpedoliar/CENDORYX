@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { Link } from '@tanstack/react-router'
-import { Package, UploadCloud } from 'lucide-react'
+import { Package } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { PageHeader } from '../../components/ui2'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
@@ -21,15 +21,13 @@ export function AppsPage() {
   const base = useMemo(resolveApiBase, [])
   const live = mode === 'api' && admin != null && Boolean(base)
 
-  if (live) {
+  if (mode === 'api' || live) {
     return (
       <div className="pb-10">
-        <PageHeader
-          title={t('appCatalog.title')}
-          subtitle={t('appCatalog.subtitle')}
-          actions={<Link to="/releases"><Button variant="primary"><UploadCloud className="size-4" />{t('appCatalog.upload')}</Button></Link>}
-        />
-        <LiveAppsPanel />
+        <PageHeader title={t('appCatalog.title')} subtitle={t('appCatalog.subtitle')} />
+        {base
+          ? <LiveAppsPanel />
+          : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
       </div>
     )
   }

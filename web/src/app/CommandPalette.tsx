@@ -7,7 +7,7 @@ import { AssetTag, Led, MechLabel, cx } from '../components/ui'
 import { devices, operators, type Device, type Operator } from '../mock/data'
 import { fetchDevices, resolveApiBase, type ApiDevice } from '../lib/api'
 import { useSession } from './AuthSession'
-import { allNavItems, type NavItem } from './nav'
+import { visibleNavItems, type NavItem } from './nav'
 import { dur, snap } from '../lib/motion'
 
 type Result =
@@ -54,15 +54,16 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     return () => c.abort()
   }, [open, live, base])
 
+  const navItems = useMemo(() => visibleNavItems(mode), [mode])
   const results = useMemo<Result[]>(() => {
     const s = q.trim().toLowerCase()
-    const pages: Result[] = allNavItems
+    const pages: Result[] = navItems
       .filter((p) => !s || t('nav.' + p.key, { defaultValue: p.key }).toLowerCase().includes(s))
       .slice(0, s ? 4 : 6)
       .map((p) => ({ kind: 'page', p }))
     if (!s) return pages
     // Live mode never offers sample devices or operators: their ids do not exist on the server.
-    if (live) {
+    if (live || mode === 'api') {
       const ls: Result[] = (fleet ?? [])
         .filter((d) => [d.id, d.name, d.serial_number ?? '', d.model ?? '', d.manufacturer ?? ''].some((v) => v.toLowerCase().includes(s)))
         .slice(0, 8)
@@ -78,7 +79,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       .slice(0, 5)
       .map((o) => ({ kind: 'operator', o, holding: holderIndex.get(o.id) }))
     return [...ds, ...os, ...pages]
-  }, [q, t, live, fleet])
+  }, [q, t, live, mode, navItems, fleet])
 
   useEffect(() => setActive(0), [q])
 

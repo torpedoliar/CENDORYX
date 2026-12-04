@@ -23,7 +23,7 @@ const RANK: Record<DeviceStatus, number> = { danger: 3, warning: 2, offline: 1, 
  */
 export function OverviewPage() {
   const { mode, admin } = useSession()
-  if (mode === 'api' && admin != null) return <LiveOverviewBody />
+  if (mode === 'api') return admin != null ? <LiveOverviewBody /> : null
   return <SampleOverviewPage />
 }
 

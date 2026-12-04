@@ -260,6 +260,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
 
   const revokeBatch = async () => {
     if (!downloadedScript || revokingBatch || activeBatchTokenIds.length === 0) return
+    if (!(await askConfirm(t('enrollLive.adbScript.revokeBatchConfirm', { count: activeBatchTokenIds.length }), { danger: true }))) return
     setRevokingBatch(true)
     try {
       const settled = await Promise.allSettled(

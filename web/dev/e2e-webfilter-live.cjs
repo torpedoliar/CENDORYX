@@ -59,9 +59,11 @@ const check = (label, actual, expectedValue) => {
     check('blocklist mode labelled', await page.getByText('Blocked', { exact: true }).count() >= 1, true);
     if (groupName) check('scope shows the group', await page.getByText(groupName, { exact: false }).count() >= 1, true);
 
-    // The refreshed sample banner must no longer deny that enforcement exists.
+    // Clean Customer Mode (P4): no mock banner, mock Add rule button, or mock category/bypass panels.
     const banner = await page.getByText('Nothing is enforced on a device until', { exact: false }).count();
     check('stale banner text gone', banner, 0);
+    check('mock Add rule button gone', await page.getByRole('button', { name: 'Add rule' }).count(), 0);
+    check('mock bypass card gone', await page.getByText('Bypass protection', { exact: true }).count(), 0);
 
     check('no page errors', pageErrors.length, 0);
   } finally {

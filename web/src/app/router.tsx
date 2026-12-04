@@ -9,8 +9,8 @@ import { EnrollmentPage } from '../pages/enrollment/EnrollmentPage'
 import { PoliciesPage } from '../pages/policies/PoliciesPage'
 import { parseInventoryIntent, type InventoryAppIntent } from '../pages/policies/inventoryAppChange'
 import { OperatorsPage } from '../pages/operators/OperatorsPage'
-import { ReleasesPage } from '../pages/releases/ReleasesPage'
 import { AppsPage } from '../pages/apps/AppsPage'
+import { GroupsPage } from '../pages/groups/GroupsPage'
 import { AlertsPage } from '../pages/alerts/AlertsPage'
 import { WebFilterPage } from '../pages/webfilter/WebFilterPage'
 import { ReportsPage } from '../pages/reports/ReportsPage'
@@ -43,7 +43,8 @@ const enrollRoute = createRoute({ getParentRoute: () => root, path: '/enrollment
 export const policiesRoute = createRoute({ getParentRoute: () => root, path: '/policies', component: PoliciesPage, validateSearch: (search: Record<string, unknown>): Partial<InventoryAppIntent> => parseInventoryIntent(search) ?? {} })
 const operatorsRoute = createRoute({ getParentRoute: () => root, path: '/operators', component: OperatorsPage })
 const appsRoute = createRoute({ getParentRoute: () => root, path: '/apps', component: AppsPage })
-const releasesRoute = createRoute({ getParentRoute: () => root, path: '/releases', component: ReleasesPage })
+const groupsRoute = createRoute({ getParentRoute: () => root, path: '/groups', component: GroupsPage })
+const releasesRoute = createRoute({ getParentRoute: () => root, path: '/releases', beforeLoad: () => { throw redirect({ to: '/apps' }) } })
 const webFilterRoute = createRoute({ getParentRoute: () => root, path: '/web-filter', component: WebFilterPage })
 const alertsRoute = createRoute({ getParentRoute: () => root, path: '/alerts', component: AlertsPage })
 const settingsRoute = createRoute({ getParentRoute: () => root, path: '/settings', component: SettingsPage })
@@ -57,7 +58,7 @@ const soonRoutes = allNavItems
   .filter((n) => !n.ready)
   .map((n) => createRoute({ getParentRoute: () => root, path: n.to, component: () => <Soon navKey={n.key} /> }))
 
-const routeTree = root.addChildren([index, overviewRoute, devicesRoute, deviceRoute, custodyRoute, kioskRoute, agentRoute, enrollRoute, policiesRoute, operatorsRoute, appsRoute, releasesRoute, webFilterRoute, alertsRoute, settingsRoute, healthRoute, organizationRoute, partnerRoute, reportsRoute, auditRoute, designRoute, ...soonRoutes])
+const routeTree = root.addChildren([index, overviewRoute, devicesRoute, deviceRoute, custodyRoute, kioskRoute, agentRoute, enrollRoute, policiesRoute, operatorsRoute, appsRoute, groupsRoute, releasesRoute, webFilterRoute, alertsRoute, settingsRoute, healthRoute, organizationRoute, partnerRoute, reportsRoute, auditRoute, designRoute, ...soonRoutes])
 
 // Hash history: works from a double-clicked file:// HTML and from any static host.
 export const router = createRouter({ routeTree, history: createHashHistory(), defaultPreload: false })

@@ -171,7 +171,7 @@ export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
                     <td className="px-3 py-2">{r.trigger}</td>
                     <td className="px-3 py-2"><Badge tone={runTone(r.status)}>{r.status}</Badge></td>
                     <td className="px-3 py-2 font-mono break-all">
-                      {r.status === 'failed' ? (r.error_message || '—') : (r.file_name || r.destination)}
+                      {r.status === 'failed' ? t('instance.backup.runFailed') : (r.file_name || r.destination)}
                     </td>
                     <td className="whitespace-nowrap px-3 py-2 text-right font-mono">{r.size_bytes > 0 ? fmtBytes(r.size_bytes) : '—'}</td>
                   </tr>
