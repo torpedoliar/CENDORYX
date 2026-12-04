@@ -86,6 +86,7 @@ async function readDownloadText(download) {
   const state = {
     instanceAdmin: true,
     configured: false,
+    privateCA: false,
     configFail: false,
     tokens: [],
     auditEvents: [],
@@ -164,7 +165,24 @@ async function readDownloadText(download) {
         });
       }
       if (p === '/v1/instance/health' && m === 'GET') {
-        const cfg = !state.configured
+        const cfg = state.privateCA
+          ? {
+              ready_for_adb_script: true,
+              ready_for_blank_qr: false,
+              agent_public_url: 'https://10.10.6.9:8443',
+              agent_apk_url: 'https://10.10.6.9/agent/cendoryx-agent.apk',
+              agent_apk_version: '0.9.0',
+              agent_apk_sha256: sha,
+              has_spki_pins: true,
+              issues: [
+                {
+                  code: 'agent_apk_private_ca_qr_unsupported',
+                  field: 'dashboard_url',
+                  message: 'Factory-reset QR requires the APK on a publicly trusted HTTPS host; use the ADB script, or host the APK at an address with a publicly trusted certificate.',
+                },
+              ],
+            }
+          : !state.configured
           ? {
               ready_for_adb_script: false,
               ready_for_blank_qr: false,
@@ -257,6 +275,27 @@ async function readDownloadText(download) {
       if (p === '/v1/enrollment/config' && m === 'GET') {
         if (state.configFail) {
           return route.fulfill({ status: 500, json: { status: 'error', reason: 'simulated config failure' } });
+        }
+        if (state.privateCA) {
+          return route.fulfill({
+            headers: { 'Cache-Control': 'no-store' },
+            json: {
+              ready_for_adb_script: true,
+              ready_for_blank_qr: false,
+              agent_public_url: 'https://10.10.6.9:8443',
+              agent_apk_url: 'https://10.10.6.9/agent/cendoryx-agent.apk',
+              agent_apk_version: '0.9.0',
+              agent_apk_sha256: sha,
+              has_spki_pins: true,
+              issues: [
+                {
+                  code: 'agent_apk_private_ca_qr_unsupported',
+                  field: 'dashboard_url',
+                  message: 'Factory-reset QR requires the APK on a publicly trusted HTTPS host; use the ADB script, or host the APK at an address with a publicly trusted certificate.',
+                },
+              ],
+            },
+          });
         }
         if (!state.configured) {
           return route.fulfill({
@@ -536,10 +575,31 @@ async function readDownloadText(download) {
     state.configured = true;
     console.log('ok: fresh config re-check on issue & print fails closed when config degrades or errors');
 
-    // Health page displays Provisioning readiness card with ready status and quick links.
+    // Private-CA mode: ADB script IS enabled and downloads, while QR remains blocked with agent_apk_private_ca_qr_unsupported,
+    // and Health page must NOT show green "All ready" message.
+    state.privateCA = true;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('[data-testid="adb-script-download"]:not([disabled])').waitFor({ timeout: 10000 });
+    await page.getByTestId('provisioning-config-banner').getByText(/publicly trusted|dipercaya publik/i).waitFor({ timeout: 5000 });
+    await page.getByRole('button', { name: /Issue token|Terbitkan token/ }).click();
+    await page.getByTestId('qr-not-ready-badge').waitFor({ timeout: 10000 });
+    await page.getByTestId('qr-not-ready-warning').getByText(/publicly trusted|dipercaya publik/i).waitFor({ timeout: 5000 });
+    assert.equal(await page.getByRole('img', { name: 'QR code' }).count(), 0, 'private CA must block QR <svg>');
+    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin payload provisioning/ }).isDisabled(), true);
+
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/health`, { waitUntil: 'domcontentloaded' });
+    const privHealth = page.getByTestId('health-card-provisioning');
+    await privHealth.waitFor({ timeout: 10000 });
+    assert.equal(await page.getByTestId('health-provisioning-all-ready').count(), 0, 'Health must not show All ready when blank QR is false');
+    await page.getByTestId('health-provisioning-issues').getByText(/publicly trusted|dipercaya publik/i).waitFor({ timeout: 5000 });
+    state.privateCA = false;
+    console.log('ok: private CA keeps ADB script enabled while blocking QR and omitting Health All ready');
+
+    // Health page displays Provisioning readiness card with ready status and quick links.
+    await page.reload({ waitUntil: 'domcontentloaded' });
     const healthProv = page.getByTestId('health-card-provisioning');
     await healthProv.waitFor({ timeout: 10000 });
+    await page.getByTestId('health-provisioning-all-ready').waitFor({ timeout: 5000 });
     const healthProvText = await healthProv.innerText();
     assert.match(healthProvText, /Provisioning readiness|Kesiapan provisioning/i);
     assert.match(healthProvText, /10\.10\.6\.9:8443/);

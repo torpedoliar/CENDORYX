@@ -241,4 +241,29 @@ func TestInstanceHealthIncludesProvisioningReadiness(t *testing.T) {
 	if !hrOk.Provisioning.ReadyForADBScript || !hrOk.Provisioning.ReadyForBlankQR || len(hrOk.Provisioning.Issues) != 0 {
 		t.Fatalf("expected provisioning ready with 0 issues, got %+v", hrOk.Provisioning)
 	}
+
+	// Private APK host with CA: ADB ready, blank QR NOT ready (agent_apk_private_ca_qr_unsupported).
+	hPrivCA, cPrivCA, _ := instanceSettingsServerWith(t, true, func(o *Options) {
+		o.HealthReader = hReader
+		o.AgentPublicURL = "https://192.168.1.50:8443"
+		o.AgentSPKIPins = []string{"pin-1"}
+		o.AgentAPKURL = "https://192.168.1.50/agent/cendoryx-agent.apk"
+		o.AgentAPKSHA256 = strings.Repeat("a", 64)
+		o.AgentAPKSignatureChecksum = "sig-checksum-123"
+		o.NetworkStatus = func() NetworkStatus {
+			return NetworkStatus{StaticTLS: true, ServerCAPEM: "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----"}
+		}
+	})
+	rrPrivCA := settingsDo(hPrivCA, cPrivCA, http.MethodGet, "/v1/instance/health", "", "")
+	if rrPrivCA.Code != http.StatusOK {
+		t.Fatalf("GET health (private CA) = %d %s", rrPrivCA.Code, rrPrivCA.Body.String())
+	}
+	var hrPrivCA instanceHealthResponse
+	if err := json.Unmarshal(rrPrivCA.Body.Bytes(), &hrPrivCA); err != nil {
+		t.Fatalf("unmarshal private CA health: %v", err)
+	}
+	if !hrPrivCA.Provisioning.ReadyForADBScript || hrPrivCA.Provisioning.ReadyForBlankQR ||
+		len(hrPrivCA.Provisioning.Issues) != 1 || hrPrivCA.Provisioning.Issues[0].Code != "agent_apk_private_ca_qr_unsupported" {
+		t.Fatalf("expected ADB-ready/QR-blocked provisioning, got %+v", hrPrivCA.Provisioning)
+	}
 }

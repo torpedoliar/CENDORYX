@@ -2094,7 +2094,9 @@ export const en = {
         "agent_apk_url_not_https": "Agent APK download URL must use https:// (set Dashboard URL to HTTPS in Settings).",
         "agent_apk_url_localhost": "Agent APK download URL points to localhost, so other operator computers cannot download it.",
         "agent_apk_sha256_missing": "Agent APK SHA-256 checksum is missing.",
-        "agent_apk_ca_missing": "Agent APK download host uses a private or internal TLS certificate, but no public CA certificate is available to embed (upload the CA PEM in Settings → Network)."
+        "agent_apk_ca_missing": "Agent APK download host uses a private or internal TLS certificate, but no public CA certificate is available to embed (upload the CA PEM in Settings → Network).",
+        "agent_apk_private_ca_qr_unsupported": "Factory-reset QR requires the APK on a publicly trusted HTTPS host; use the ADB script, or host the APK at an address with a publicly trusted certificate.",
+        "agent_apk_signature_checksum_missing": "Agent APK signing certificate checksum is missing; upload the APK in Settings → Agent APK for factory-reset QR provisioning."
       }
     },
     "adbScript": {
@@ -2499,6 +2501,7 @@ export const en = {
       "pinsPresent": "Configured",
       "pinsMissing": "Missing",
       "allReady": "Server configuration is ready for both ADB scripts and factory-reset QR provisioning.",
+      "notReadyFallback": "Provisioning is not fully ready yet; check Settings → Network and Agent APK.",
       "openSettings": "Open Settings",
       "openEnrollment": "Open Enrollment"
     }

@@ -314,19 +314,56 @@ func TestEnrollmentConfigEndpointRBACAndReadiness(t *testing.T) {
 		t.Fatalf("issues = %+v, want 2 issues", cfgResp.Issues)
 	}
 
+	// Combination 1: Private APK host with CA -> ADB script ready, blank QR NOT ready (agent_apk_private_ca_qr_unsupported).
 	f2 := newScriptTestServer(t, "owner", nil)
 	seedUploadedAPK(t, f2)
 	rr2 := do(f2.h, f2.cookie, http.MethodGet, "/v1/enrollment/config", "")
 	if rr2.Code != http.StatusOK {
-		t.Fatalf("GET ready = %d %s", rr2.Code, rr2.Body.String())
+		t.Fatalf("GET private-ca ready = %d %s", rr2.Code, rr2.Body.String())
 	}
-	var ready enrollmentConfigResponse
-	_ = json.Unmarshal(rr2.Body.Bytes(), &ready)
-	if !ready.ReadyForADBScript || !ready.ReadyForBlankQR || len(ready.Issues) != 0 {
-		t.Fatalf("expected ready config, got %+v", ready)
+	var privWithCA enrollmentConfigResponse
+	_ = json.Unmarshal(rr2.Body.Bytes(), &privWithCA)
+	if !privWithCA.ReadyForADBScript || privWithCA.ReadyForBlankQR || len(privWithCA.Issues) != 1 || privWithCA.Issues[0].Code != "agent_apk_private_ca_qr_unsupported" {
+		t.Fatalf("expected ADB-ready/QR-blocked private-CA config, got %+v", privWithCA)
 	}
-	if ready.AgentAPKVersion != "0.9.0" {
-		t.Fatalf("AgentAPKVersion = %q, want 0.9.0", ready.AgentAPKVersion)
+	if privWithCA.AgentAPKVersion != "0.9.0" {
+		t.Fatalf("AgentAPKVersion = %q, want 0.9.0", privWithCA.AgentAPKVersion)
+	}
+	// ADB script POST must still succeed (not blocked by agent_apk_private_ca_qr_unsupported).
+	rrADB := do(f2.h, f2.cookie, http.MethodPost, "/v1/enrollment-scripts", `{"group_id":"`+testGroupID+`","platform":"windows"}`, "Origin", "http://localhost:5173")
+	if rrADB.Code != http.StatusOK {
+		t.Fatalf("POST /v1/enrollment-scripts with private CA = %d %s, want 200", rrADB.Code, rrADB.Body.String())
+	}
+
+	// Combination 2: Public APK host without CA -> both ADB script and blank QR ready with 0 issues.
+	fPub := newScriptTestServer(t, "owner", func(o *Options, _ *scriptTestFixture) {
+		o.Network = fakeNetwork{dashboard: "https://mdm.example.com"}
+		o.NetworkStatus = func() NetworkStatus { return NetworkStatus{ManagedPKI: true} }
+	})
+	seedUploadedAPK(t, fPub)
+	rrPub := do(fPub.h, fPub.cookie, http.MethodGet, "/v1/enrollment/config", "")
+	if rrPub.Code != http.StatusOK {
+		t.Fatalf("GET public ready = %d %s", rrPub.Code, rrPub.Body.String())
+	}
+	var pubReady enrollmentConfigResponse
+	_ = json.Unmarshal(rrPub.Body.Bytes(), &pubReady)
+	if !pubReady.ReadyForADBScript || !pubReady.ReadyForBlankQR || len(pubReady.Issues) != 0 {
+		t.Fatalf("expected public host both ready with 0 issues, got %+v", pubReady)
+	}
+
+	// Combination 3: Private APK host without CA -> both ADB script and blank QR NOT ready (agent_apk_ca_missing).
+	fNoCA := newScriptTestServer(t, "owner", func(o *Options, _ *scriptTestFixture) {
+		o.NetworkStatus = func() NetworkStatus { return NetworkStatus{ManagedPKI: true, ServerCAPEM: ""} }
+	})
+	seedUploadedAPK(t, fNoCA)
+	rrNoCA := do(fNoCA.h, fNoCA.cookie, http.MethodGet, "/v1/enrollment/config", "")
+	if rrNoCA.Code != http.StatusOK {
+		t.Fatalf("GET private-no-ca = %d %s", rrNoCA.Code, rrNoCA.Body.String())
+	}
+	var noCA enrollmentConfigResponse
+	_ = json.Unmarshal(rrNoCA.Body.Bytes(), &noCA)
+	if noCA.ReadyForADBScript || noCA.ReadyForBlankQR || len(noCA.Issues) != 1 || noCA.Issues[0].Code != "agent_apk_ca_missing" {
+		t.Fatalf("expected both not ready with agent_apk_ca_missing, got %+v", noCA)
 	}
 }
 
@@ -1117,8 +1154,8 @@ func TestEnrollmentScriptsStaticTLSModeAndReadiness(t *testing.T) {
 	}
 	var cfgResp enrollmentConfigResponse
 	_ = json.Unmarshal(rrCfg.Body.Bytes(), &cfgResp)
-	if !cfgResp.ReadyForADBScript || len(cfgResp.Issues) != 0 {
-		t.Fatalf("static TLS with CA should be ready, got %+v", cfgResp)
+	if !cfgResp.ReadyForADBScript || cfgResp.ReadyForBlankQR || len(cfgResp.Issues) != 1 || cfgResp.Issues[0].Code != "agent_apk_private_ca_qr_unsupported" {
+		t.Fatalf("static TLS with private-IP CA should be ADB-ready and QR-blocked, got %+v", cfgResp)
 	}
 	rrPs := do(fOk.h, fOk.cookie, http.MethodPost, "/v1/enrollment-scripts", `{"group_id":"`+testGroupID+`","platform":"windows"}`, "Origin", "http://localhost:5173")
 	if rrPs.Code != http.StatusOK || !strings.Contains(rrPs.Body.String(), "BEGIN CERTIFICATE") || strings.Contains(rrPs.Body.String(), "PRIVATE KEY") {

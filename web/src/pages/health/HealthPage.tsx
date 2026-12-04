@@ -130,14 +130,14 @@ export function HealthPage() {
                   </dd>
                 </div>
               </dl>
-              {health.provisioning.issues.length === 0 ? (
-                <p className="flex items-center gap-1.5 text-[13px] text-ok">
+              {health.provisioning.ready_for_adb_script && health.provisioning.ready_for_blank_qr ? (
+                <p className="flex items-center gap-1.5 text-[13px] text-ok" data-testid="health-provisioning-all-ready">
                   <CheckCircle2 className="size-4 shrink-0" aria-hidden />
                   {t('health.provisioning.allReady')}
                 </p>
               ) : (
-                <ul className="space-y-1 rounded-ctl border border-safety/40 bg-safety-soft px-3 py-2 text-[12px] text-safety-ink">
-                  {health.provisioning.issues.map((iss) => (
+                <ul className="space-y-1 rounded-ctl border border-safety/40 bg-safety-soft px-3 py-2 text-[12px] text-safety-ink" data-testid="health-provisioning-issues">
+                  {health.provisioning.issues.length > 0 ? health.provisioning.issues.map((iss) => (
                     <li key={iss.code} className="flex items-start gap-1.5">
                       <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                       <span>
@@ -147,7 +147,12 @@ export function HealthPage() {
                         })}
                       </span>
                     </li>
-                  ))}
+                  )) : (
+                    <li className="flex items-start gap-1.5">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                      <span>{t('health.provisioning.notReadyFallback')}</span>
+                    </li>
+                  )}
                 </ul>
               )}
               <div className="flex flex-wrap gap-3 text-[12px] font-medium">

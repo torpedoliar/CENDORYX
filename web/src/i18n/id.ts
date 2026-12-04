@@ -2097,7 +2097,9 @@ export const id: Shape<typeof en> = {
         "agent_apk_url_not_https": "URL unduhan APK agent harus memakai https:// (atur URL Dashboard HTTPS di Pengaturan).",
         "agent_apk_url_localhost": "URL unduhan APK agent mengarah ke localhost sehingga komputer operator lain tidak bisa mengunduhnya.",
         "agent_apk_sha256_missing": "Checksum SHA-256 APK agent belum tersedia.",
-        "agent_apk_ca_missing": "Host unduhan APK agent memakai sertifikat TLS privat/internal, tetapi sertifikat CA publik belum tersedia untuk disematkan (unggah PEM CA di Pengaturan → Jaringan)."
+        "agent_apk_ca_missing": "Host unduhan APK agent memakai sertifikat TLS privat/internal, tetapi sertifikat CA publik belum tersedia untuk disematkan (unggah PEM CA di Pengaturan → Jaringan).",
+        "agent_apk_private_ca_qr_unsupported": "QR pabrik memerlukan APK di HTTPS yang dipercaya publik; pakai skrip ADB, atau hosting APK di alamat dengan sertifikat publik.",
+        "agent_apk_signature_checksum_missing": "Checksum sertifikat tanda tangan APK agent belum tersedia; unggah APK di Pengaturan → APK Agent untuk QR perangkat kosong."
       }
     },
     "adbScript": {
@@ -2502,6 +2504,7 @@ export const id: Shape<typeof en> = {
       "pinsPresent": "Tersedia",
       "pinsMissing": "Belum ada",
       "allReady": "Konfigurasi server siap untuk skrip ADB maupun QR perangkat reset pabrik.",
+      "notReadyFallback": "Provisioning belum sepenuhnya siap; periksa Pengaturan → Jaringan dan APK Agent.",
       "openSettings": "Buka Pengaturan",
       "openEnrollment": "Buka Enrollment"
     }
