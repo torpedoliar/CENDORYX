@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
-import { Activity, Bell, Check, Copy, Database, HardDrive, HardDriveDownload, KeyRound, RefreshCw, ServerCog, ShieldCheck, Smartphone } from 'lucide-react'
+import { Activity, AlertTriangle, Bell, Check, CheckCircle2, Copy, Database, HardDrive, HardDriveDownload, KeyRound, RefreshCw, ServerCog, ShieldCheck, Smartphone, Wrench } from 'lucide-react'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { ApiError, fetchInstanceHealth, resolveApiBase, type ApiInstanceHealth } from '../../lib/api'
@@ -95,6 +96,66 @@ export function HealthPage() {
 
       {live && health && (
         <div className="mx-auto max-w-[1180px] space-y-5 px-6" data-testid="health-dashboard">
+          {health.provisioning && (
+            <Card className="p-5 space-y-3" data-testid="health-card-provisioning">
+              <div className="flex flex-wrap items-center gap-2">
+                <Wrench className="size-4 text-ink-3" aria-hidden />
+                <MechLabel>{t('health.provisioning.title')}</MechLabel>
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  <Badge tone={health.provisioning.ready_for_adb_script ? 'ok' : 'warn'}>
+                    {t('health.provisioning.adbScript')}: {health.provisioning.ready_for_adb_script ? t('health.provisioning.ready') : t('health.provisioning.notReady')}
+                  </Badge>
+                  <Badge tone={health.provisioning.ready_for_blank_qr ? 'ok' : 'warn'}>
+                    {t('health.provisioning.blankQr')}: {health.provisioning.ready_for_blank_qr ? t('health.provisioning.ready') : t('health.provisioning.notReady')}
+                  </Badge>
+                </div>
+              </div>
+              <dl className="grid gap-3 text-[12px] sm:grid-cols-3">
+                <div>
+                  <dt className="text-ink-3">{t('health.provisioning.agentUrl')}</dt>
+                  <dd className="mt-0.5 break-all font-mono">{health.provisioning.agent_public_url || '—'}</dd>
+                </div>
+                <div>
+                  <dt className="text-ink-3">{t('health.provisioning.apkUrl')}</dt>
+                  <dd className="mt-0.5 break-all font-mono">
+                    {health.provisioning.agent_apk_url
+                      ? `${health.provisioning.agent_apk_url}${health.provisioning.agent_apk_version ? ` (${health.provisioning.agent_apk_version})` : ''}`
+                      : '—'}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-ink-3">{t('health.provisioning.spkiPins')}</dt>
+                  <dd className="mt-0.5 font-mono">
+                    {health.provisioning.has_spki_pins ? t('health.provisioning.pinsPresent') : t('health.provisioning.pinsMissing')}
+                  </dd>
+                </div>
+              </dl>
+              {health.provisioning.issues.length === 0 ? (
+                <p className="flex items-center gap-1.5 text-[13px] text-ok">
+                  <CheckCircle2 className="size-4 shrink-0" aria-hidden />
+                  {t('health.provisioning.allReady')}
+                </p>
+              ) : (
+                <ul className="space-y-1 rounded-ctl border border-safety/40 bg-safety-soft px-3 py-2 text-[12px] text-safety-ink">
+                  {health.provisioning.issues.map((iss) => (
+                    <li key={iss.code} className="flex items-start gap-1.5">
+                      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+                      <span>
+                        {t('enrollLive.configIssues.codes.' + iss.code, {
+                          defaultValue: iss.message,
+                          url: health.provisioning?.agent_public_url ?? '',
+                        })}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="flex flex-wrap gap-3 text-[12px] font-medium">
+                <Link to="/settings" className="underline underline-offset-2 hover:opacity-80">{t('health.provisioning.openSettings')} →</Link>
+                <Link to="/enrollment" className="underline underline-offset-2 hover:opacity-80">{t('health.provisioning.openEnrollment')} →</Link>
+              </div>
+            </Card>
+          )}
           <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             {/* Build version */}
             <Card className="p-5 space-y-3" data-testid="health-card-build">

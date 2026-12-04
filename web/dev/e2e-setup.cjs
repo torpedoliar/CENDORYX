@@ -29,6 +29,8 @@ const check = (label, actual, expected) => {
   check('setup code file has a code', /^[A-Z2-7]{5}(-[A-Z2-7]{5}){3}$/.test(code), true);
   const status = await (await fetch(api + '/v1/setup')).json();
   check('server reports setup required', status.required, true);
+  check('setup status includes agent_port when pending', typeof status.agent_port === 'number' && status.agent_port > 0, true);
+  check('setup status suggested_agent_host is never localhost', !(status.suggested_agent_host || '').toLowerCase().includes('localhost'), true);
   const gated = await fetch(api + '/v1/devices');
   check('the API is gated before setup', gated.status, 503);
 
@@ -65,6 +67,16 @@ const check = (label, actual, expected) => {
     await next();
 
     check('dashboard URL prefilled', await page.getByLabel('Dashboard URL').inputValue(), dashboard);
+    const prefilledAgentHost = await page.getByLabel('Device address (host:port)').inputValue();
+    check('agent host prefilled from /v1/setup (never localhost)', prefilledAgentHost, status.suggested_agent_host || '');
+    await page.getByLabel('Device address (host:port)').fill('localhost:8443');
+    await next();
+    await page.getByRole('alert').filter({ hasText: /localhost|127\.0\.0\.1/i }).waitFor({ timeout: 5000 });
+    check('wizard rejects localhost agent_host', true, true);
+    await page.getByLabel('Device address (host:port)').fill('127.0.0.1:8443');
+    await next();
+    await page.getByRole('alert').filter({ hasText: /localhost|127\.0\.0\.1/i }).waitFor({ timeout: 5000 });
+    check('wizard rejects 127.0.0.1 agent_host', true, true);
     await page.getByLabel('Dashboard URL').fill('https://mdm.sinarlogam.example');
     await page.getByLabel('Device address (host:port)').fill('mdm-agent.sinarlogam.example:8443');
     await next();
@@ -76,6 +88,7 @@ const check = (label, actual, expected) => {
     // --- closed for good ---------------------------------------------------------------------
     const after = await (await fetch(api + '/v1/setup')).json();
     check('setup no longer required', after.required, false);
+    check('setup hides suggested_agent_host and ports once complete', 'suggested_agent_host' in after || 'agent_port' in after || 'dashboard_port' in after, false);
     const again = await fetch(api + '/v1/setup/complete', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Origin: dashboard },
       body: JSON.stringify({ code, organization: 'X', site_name: 'X', time_zone: 'Asia/Jakarta', group_name: 'X', admin_name: 'X', admin_email: 'x@example.com', password: 'another-password-1' }),
@@ -96,6 +109,10 @@ const check = (label, actual, expected) => {
     await page.waitForTimeout(1500);
     await page.goto(`${dashboard}/?api=${api}#/enrollment`, { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: 'Issue token' }).click({ timeout: 20000 });
+    await page.getByTestId('qr-not-ready-badge').waitFor({ timeout: 10000 });
+    await page.getByTestId('qr-not-ready-warning').waitFor({ timeout: 10000 });
+    check('QR preview dimmed/blocked before APK upload', (await page.getByTestId('enrollment-qr-preview').locator('.opacity-30').count()) > 0, true);
+    check('print button hidden while QR not ready', await page.getByRole('button', { name: 'Print enrollment QR sheet' }).count(), 0);
     await page.getByText('QR payload (JSON)').waitFor({ timeout: 20000 });
     await page.getByText('QR payload (JSON)').click();
     const payload = JSON.parse(await page.locator('details pre').last().innerText());

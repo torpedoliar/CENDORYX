@@ -98,6 +98,10 @@ type Options struct {
 	Network LiveNetwork
 	// NetworkStatus describes listeners and certificates for the settings page.
 	NetworkStatus func() NetworkStatus
+	// ListenAddr and AgentListenAddr describe the server's bound listener addresses;
+	// GET /v1/setup uses them to suggest an initial LAN agent_host during first-run setup.
+	ListenAddr      string
+	AgentListenAddr string
 	// AgentAPK is the provisioning APK uploaded in the dashboard (Task 4); nil disables the
 	// upload and the public download.
 	AgentAPK *agentapk.Store

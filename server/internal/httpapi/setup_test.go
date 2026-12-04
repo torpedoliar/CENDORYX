@@ -180,3 +180,106 @@ func TestSetupWritesRequireTheOrigin(t *testing.T) {
 		t.Fatalf("foreign origin = %d", rr.Code)
 	}
 }
+
+func TestSetupStatusIncludesLANHostOnlyWhenPending(t *testing.T) {
+	fs := &fakeSetup{pending: true, code: SetupCodeHash(testSetupCode)}
+	be := &settingsBackend{rows: map[string][]byte{}}
+	svc := settings.New(be, nil, settings.Defaults())
+	fa := newFakeAuth(t, testPassword, "", "owner")
+	h := New(Options{
+		Auth:             fa,
+		Devices:          &fakeReader{},
+		Enrollment:       &fakeEnrollment{},
+		Now:              time.Now,
+		InstanceSettings: svc,
+		AllowedOrigins:   []string{"http://localhost:5173"},
+		LoginLimiter:     ratelimit.New(50, 50),
+		Setup:            NewSetupGate(fs, true),
+		ListenAddr:       "0.0.0.0:18080",
+		AgentListenAddr:  "0.0.0.0:18443",
+	})
+
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/v1/setup", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("GET /v1/setup = %d %s", rr.Code, rr.Body.String())
+	}
+	var pending map[string]any
+	if err := json.Unmarshal(rr.Body.Bytes(), &pending); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if pending["required"] != true {
+		t.Fatalf("required = %v, want true", pending["required"])
+	}
+	if pending["agent_port"] != float64(18443) || pending["dashboard_port"] != float64(18080) {
+		t.Fatalf("unexpected ports: %+v", pending)
+	}
+	suggested, hasSuggested := pending["suggested_agent_host"].(string)
+	if !hasSuggested {
+		t.Fatalf("expected suggested_agent_host key when pending, got %+v", pending)
+	}
+	if suggested != "" {
+		if !strings.HasSuffix(suggested, ":18443") || isLocalOrUnspecifiedHost(splitHostOptionalPort(suggested)) {
+			t.Fatalf("invalid suggested_agent_host %q", suggested)
+		}
+	}
+
+	// Complete setup and confirm GET /v1/setup no longer exposes LAN IP or ports.
+	if done := setupPost(h, "/v1/setup/complete", completeBody(testSetupCode, nil)); done.Code != http.StatusCreated {
+		t.Fatalf("complete = %d %s", done.Code, done.Body.String())
+	}
+	rrAfter := httptest.NewRecorder()
+	h.ServeHTTP(rrAfter, httptest.NewRequest(http.MethodGet, "/v1/setup", nil))
+	if rrAfter.Code != http.StatusOK {
+		t.Fatalf("GET /v1/setup after = %d %s", rrAfter.Code, rrAfter.Body.String())
+	}
+	var after map[string]any
+	if err := json.Unmarshal(rrAfter.Body.Bytes(), &after); err != nil {
+		t.Fatalf("unmarshal after: %v", err)
+	}
+	if after["required"] != false || len(after) != 1 {
+		t.Fatalf("after setup must only return {required:false}, got %s", rrAfter.Body.String())
+	}
+}
+
+func TestSetupCompleteRejectsLocalhostAgentHost(t *testing.T) {
+	for _, host := range []string{
+		"localhost",
+		"localhost:8443",
+		"mdm.localhost:8443",
+		"127.0.0.1",
+		"127.0.0.1:8443",
+		"::1",
+		"[::1]:8443",
+		"0.0.0.0",
+		"0.0.0.0:8443",
+		"::",
+	} {
+		t.Run(host, func(t *testing.T) {
+			h, fs, _ := setupServer(t)
+			rr := setupPost(h, "/v1/setup/complete", completeBody(testSetupCode, map[string]any{
+				"dashboard_url": "http://localhost:5173",
+				"agent_host":    host,
+			}))
+			if rr.Code != http.StatusBadRequest {
+				t.Fatalf("host %q = %d %s, want 400", host, rr.Code, rr.Body.String())
+			}
+			if !strings.Contains(rr.Body.String(), `"invalid_request"`) {
+				t.Fatalf("host %q body = %s, want invalid_request", host, rr.Body.String())
+			}
+			if fs.calls != 0 {
+				t.Fatalf("store called %d times for rejected host %q", fs.calls, host)
+			}
+		})
+	}
+
+	// Dev dashboard_url on localhost is still allowed when agent_host is a non-loopback LAN/domain host.
+	h, fs, _ := setupServer(t)
+	rr := setupPost(h, "/v1/setup/complete", completeBody(testSetupCode, map[string]any{
+		"dashboard_url": "http://localhost:5173",
+		"agent_host":    "192.168.1.50:8443",
+	}))
+	if rr.Code != http.StatusCreated || fs.calls != 1 {
+		t.Fatalf("valid LAN agent_host with localhost dashboard_url = %d calls=%d %s", rr.Code, fs.calls, rr.Body.String())
+	}
+}

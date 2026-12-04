@@ -1,13 +1,33 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CheckCircle2 } from 'lucide-react'
 import { Button, Card, LogoMark, MechLabel } from '../../components/ui'
 import { inputCls } from '../../components/Modal'
 import { QrCode } from '../../components/QrCode'
-import { ApiError, beginSetupTOTP, completeSetup, verifySetupCode, type ApiSetupInput } from '../../lib/api'
+import { ApiError, beginSetupTOTP, completeSetup, fetchSetupStatus, verifySetupCode, type ApiSetupInput } from '../../lib/api'
 
 type Step = 'code' | 'org' | 'admin' | 'network' | 'review' | 'done'
 const STEPS: Step[] = ['code', 'org', 'admin', 'network', 'review']
+
+function extractHostPart(raw: string): string {
+  const s = raw.trim()
+  if (!s) return ''
+  if (s.startsWith('[')) {
+    const end = s.indexOf(']')
+    if (end > 0) return s.slice(1, end)
+  }
+  const colonCount = (s.match(/:/g) ?? []).length
+  if (colonCount === 1) return s.slice(0, s.lastIndexOf(':'))
+  return s
+}
+
+function isLocalOrUnspecifiedHost(raw: string): boolean {
+  const host = extractHostPart(raw).replace(/\.+$/, '').toLowerCase()
+  if (!host) return false
+  if (host === 'localhost' || host.endsWith('.localhost')) return true
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true
+  return host === '::1' || host === '0:0:0:0:0:0:0:1' || host === '0.0.0.0' || host === '::' || host === '0:0:0:0:0:0:0:0'
+}
 
 const ZONES: string[] = (() => {
   const intl = Intl as unknown as { supportedValuesOf?: (k: string) => string[] }
@@ -31,14 +51,29 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
   const [step, setStep] = useState<Step>('code')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const host = useMemo(() => window.location.hostname, [])
+  const agentHostEditedRef = useRef(false)
   const [f, setF] = useState({
     code: '', organization: '', site_name: '', time_zone: defaultZone(), group_name: '',
     admin_name: '', admin_email: '', password: '', password2: '',
     use2fa: false, totp_secret: '', totp_uri: '', totp_code: '',
-    dashboard_url: window.location.origin, agent_host: host ? `${host}:8443` : '', smtp_addr: '', smtp_from: '',
+    dashboard_url: window.location.origin, agent_host: '', smtp_addr: '', smtp_from: '',
   })
-  const set = (k: keyof typeof f, v: string | boolean) => { setF((x) => ({ ...x, [k]: v })); setError('') }
+  useEffect(() => {
+    const c = new AbortController()
+    fetchSetupStatus(base, c.signal)
+      .then((st) => {
+        if (!c.signal.aborted && st.required && st.suggested_agent_host && !agentHostEditedRef.current) {
+          setF((x) => (x.agent_host === '' ? { ...x, agent_host: st.suggested_agent_host! } : x))
+        }
+      })
+      .catch(() => { /* optional prefill; operator can enter manually */ })
+    return () => c.abort()
+  }, [base])
+  const set = (k: keyof typeof f, v: string | boolean) => {
+    if (k === 'agent_host') agentHostEditedRef.current = true
+    setF((x) => ({ ...x, [k]: v }))
+    setError('')
+  }
 
   const fail = (e: unknown) => setError(e instanceof ApiError ? e.message : t('setup.error'))
 
@@ -62,7 +97,13 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
       if (f.use2fa && !/^\d{6}$/.test(f.totp_code)) { setError(t('setup.totpNeeded')); return }
       setStep('network'); return
     }
-    if (step === 'network') { setStep('review'); return }
+    if (step === 'network') {
+      if (f.agent_host.trim() && isLocalOrUnspecifiedHost(f.agent_host)) {
+        setError(t('setup.agentHostLocalhost'))
+        return
+      }
+      setStep('review'); return
+    }
     if (step === 'review') {
       setBusy(true)
       const input: ApiSetupInput = {
@@ -137,7 +178,7 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
   if (step === 'network') body = <>
     <p className="text-[13px] text-ink-2">{t('setup.networkIntro')}</p>
     {field('dashboard_url', t('setup.dashboardUrl'), { hint: t('setup.dashboardUrlHint') })}
-    {field('agent_host', t('setup.agentHost'), { hint: t('setup.agentHostHint') })}
+    {field('agent_host', t('setup.agentHost'), { placeholder: '192.168.1.50:8443', hint: t('setup.agentHostHint') })}
     {field('smtp_addr', t('setup.smtpAddr'), { placeholder: 'smtp.example.com:587', hint: t('setup.optional') })}
     {field('smtp_from', t('setup.smtpFrom'), { placeholder: 'cendoryx@example.com', hint: t('setup.optional') })}
   </>

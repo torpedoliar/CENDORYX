@@ -69,7 +69,8 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
   const [issueError, setIssueError] = useState<string | null>(null)
   const [issued, setIssued] = useState<ApiIssuedEnrollmentToken | null>(null)
   const [batchId, setBatchId] = useState<string | null>(null)
-  const canPrint = issued != null && issued.status === 'active' &&
+  const blankQrReady = enrollConfig.k === 'ready' && enrollConfig.data.ready_for_blank_qr === true
+  const canPrint = blankQrReady && issued != null && issued.status === 'active' &&
     (!issued.expires_at || Date.parse(issued.expires_at) > Date.now()) && canProvisionBlankDevice(issued)
   const [revoking, setRevoking] = useState<string | null>(null)
   const [wifi, setWifi] = useState<{ ssid: string; password: string; security: WifiSecurity; hidden: boolean }>({ ssid: '', password: '', security: 'WPA', hidden: false })
@@ -503,15 +504,57 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
             <p>{groupName(issued.group_id)} · {t('enrollLive.maxUses')}: {issued.max_uses ?? '—'}</p>
             <p>{issued.expires_at ? fmtDateTime(Date.parse(issued.expires_at)) : t('enrollLive.noExpiry')}</p>
             <QrCode value={qrValue} size={360} />
+            <h2>{t('enrollLive.operatorStepsTitle')}</h2>
+            <ol>
+              <li>{t('enrollLive.operatorSteps.1')}</li>
+              <li>{t('enrollLive.operatorSteps.2')}</li>
+              <li>{t('enrollLive.operatorSteps.3')}</li>
+            </ol>
+            <p>
+              {issued.wifi_ssid
+                ? t('enrollLive.wifiNotes.autoConnect', {
+                  ssid: issued.wifi_ssid,
+                  security: issued.wifi_security === 'NONE' ? t('enrollLive.wifi.open') : (issued.wifi_security ?? 'WPA'),
+                })
+                : t('enrollLive.wifiNotes.manual')}
+            </p>
             <p>{t('enrollLive.printWarning')}</p>
           </section>, document.body)}
         {issued && (
-          <Card className="overflow-hidden">
+          <Card className="overflow-hidden" data-testid="issued-qr-card">
             <div className="flex items-center gap-2 border-b border-line px-5 py-3">
               <MechLabel>{t('enrollLive.qrTitle')}</MechLabel>
-              <span className="ml-auto"><Badge tone={statusTone(issued.status)}>{t('enroll.status.' + issued.status, { defaultValue: issued.status })}</Badge></span>
+              <span className="ml-auto flex items-center gap-2">
+                {!blankQrReady && <span data-testid="qr-not-ready-badge"><Badge tone="warn">{t('enrollLive.qrBlockedBadge')}</Badge></span>}
+                <Badge tone={statusTone(issued.status)}>{t('enroll.status.' + issued.status, { defaultValue: issued.status })}</Badge>
+              </span>
             </div>
             <div className="p-5">
+              {!blankQrReady && (
+                <div className="mb-3 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[12px] text-safety-ink" data-testid="qr-not-ready-warning">
+                  <p className="flex items-start gap-1.5 font-semibold">
+                    <AlertTriangle className="mt-[1px] size-3.5 shrink-0" aria-hidden />
+                    <span>{t('enrollLive.qrBlockedHint')}</span>
+                  </p>
+                  {enrollConfig.k === 'ready' && enrollConfig.data.issues.length > 0 && (
+                    <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
+                      {enrollConfig.data.issues.map((iss) => (
+                        <li key={iss.code}>
+                          {t('enrollLive.configIssues.codes.' + iss.code, {
+                            defaultValue: iss.message,
+                            url: enrollConfig.data.agent_public_url,
+                          })}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <p className="mt-1.5">
+                    {admin?.instance_admin
+                      ? <Link to="/settings" className="font-semibold underline underline-offset-2 hover:opacity-80">{t('enrollLive.configIssues.openSettings')} →</Link>
+                      : <span>{t('enrollLive.configIssues.contactAdmin')}</span>}
+                  </p>
+                </div>
+              )}
               {canProvisionBlankDevice(issued) ? (
                 <p className="mb-3 flex items-start gap-1.5 rounded-ctl border border-line bg-sunken px-3 py-2 text-[12px] text-ink-2">
                   <CheckCircle2 className="mt-[1px] size-3.5 shrink-0" aria-hidden />{t('enrollLive.blankReady')}
@@ -522,8 +565,17 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                 </p>
               )}
               <div className="flex flex-wrap gap-5">
-                <div className={issued.status === 'active' ? 'shrink-0 rounded-[6px] border border-line bg-white p-1.5' : 'shrink-0 rounded-[6px] border border-line bg-white p-1.5 opacity-30 grayscale'}>
-                  <QrCode value={qrValue} size={208} />
+                <div className="relative shrink-0 rounded-[6px] border border-line bg-white p-1.5" data-testid="enrollment-qr-preview">
+                  <div className={blankQrReady && issued.status === 'active' ? '' : 'pointer-events-none select-none opacity-30 grayscale'}>
+                    <QrCode value={qrValue} size={208} />
+                  </div>
+                  {!blankQrReady && (
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-2">
+                      <span className="rounded-ctl border border-safety/60 bg-surface/95 px-2.5 py-1 text-[11px] font-semibold text-safety-ink shadow-sm">
+                        {t('enrollLive.qrBlockedBadge')}
+                      </span>
+                    </div>
+                  )}
                 </div>
                 <dl className="min-w-0 flex-1 space-y-2.5 text-[13px]">
                   <div>
@@ -553,6 +605,23 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                     </div>
                   )}
                 </dl>
+              </div>
+              <div className="mt-3 space-y-2 rounded-ctl border border-line bg-sunken p-3 text-[12px]" data-testid="enrollment-operator-steps">
+                <p className="font-semibold text-ink-2">{t('enrollLive.operatorStepsTitle')}</p>
+                <ol className="list-decimal space-y-1 pl-5 text-ink-2">
+                  <li>{t('enrollLive.operatorSteps.1')}</li>
+                  <li>{t('enrollLive.operatorSteps.2')}</li>
+                  <li>{t('enrollLive.operatorSteps.3')}</li>
+                </ol>
+                <div className="border-t border-line pt-2 text-ink-3" data-testid="enrollment-wifi-notes">
+                  <span className="font-semibold text-ink-2">{t('enrollLive.wifiNotesTitle')}: </span>
+                  {issued.wifi_ssid
+                    ? t('enrollLive.wifiNotes.autoConnect', {
+                      ssid: issued.wifi_ssid,
+                      security: issued.wifi_security === 'NONE' ? t('enrollLive.wifi.open') : (issued.wifi_security ?? 'WPA'),
+                    })
+                    : t('enrollLive.wifiNotes.manual')}
+                </div>
               </div>
               {issued.status === 'active'
                 ? <p className="mt-3 text-[12px] font-medium text-safety-ink">{t('enrollLive.rawTokenHint')}</p>

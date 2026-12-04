@@ -67,6 +67,7 @@ type instanceHealthResponse struct {
 	Devices       store.DeviceHealthSummary `json:"devices"`
 	AgentVersions []store.AgentVersionCount `json:"agent_versions"`
 	LastBackup    *store.BackupRun          `json:"last_backup,omitempty"`
+	Provisioning  enrollmentConfigResponse  `json:"provisioning"`
 	CheckedAt     string                    `json:"checked_at"`
 }
 
@@ -226,6 +227,7 @@ func handleInstanceHealth(w http.ResponseWriter, r *http.Request, opts Options) 
 	out.Certificates.ServerCANotAfter = formatOptionalRFC3339(serverCA)
 	out.Certificates.DeviceCANotAfter = formatOptionalRFC3339(deviceCA)
 	out.Certificates.LeafNotAfter = formatOptionalRFC3339(leaf)
+	out.Provisioning = buildEnrollmentConfig(r, opts)
 
 	writeJSON(w, http.StatusOK, out)
 }

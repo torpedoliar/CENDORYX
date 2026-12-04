@@ -129,7 +129,7 @@ func validateProvisioningConfig(cfg provisioningConfig) []ProvisioningIssue {
 			Message: "Agent APK download URL points to localhost and cannot be reached from other machines.",
 		})
 	} else if cfg.ServerCAPEM == "" && needsEmbeddedAPKCA(cfg, u.Hostname()) {
-		msg := "Agent APK download URL points to a private or server-TLS host without an embedded CA certificate (set CENDORYX_TLS_CERT fullchain or CENDORYX_AGENT_APK_CA_CERT)."
+		msg := "Agent APK download URL points to a private or server-TLS host without an embedded CA certificate (upload the public CA PEM in Settings -> Network)."
 		if cfg.ServerCAPEMError != "" {
 			msg = cfg.ServerCAPEMError + "."
 		}
@@ -222,11 +222,10 @@ func isReadyForBlankQR(cfg provisioningConfig, issues []ProvisioningIssue) bool 
 	return true
 }
 
-func handleGetEnrollmentConfig(w http.ResponseWriter, r *http.Request, opts Options) {
+func buildEnrollmentConfig(r *http.Request, opts Options) enrollmentConfigResponse {
 	cfg := resolveProvisioningConfig(r, opts)
 	issues := validateProvisioningConfig(cfg)
-	// writeJSON already sets Cache-Control: no-store.
-	writeJSON(w, http.StatusOK, enrollmentConfigResponse{
+	return enrollmentConfigResponse{
 		ReadyForADBScript: len(issues) == 0,
 		ReadyForBlankQR:   isReadyForBlankQR(cfg, issues),
 		AgentPublicURL:    cfg.AgentPublicURL,
@@ -235,5 +234,10 @@ func handleGetEnrollmentConfig(w http.ResponseWriter, r *http.Request, opts Opti
 		AgentAPKSHA256:    cfg.AgentAPKSHA256,
 		HasSPKIPins:       len(cfg.ServerSPKIPins) > 0,
 		Issues:            issues,
-	})
+	}
+}
+
+func handleGetEnrollmentConfig(w http.ResponseWriter, r *http.Request, opts Options) {
+	// writeJSON already sets Cache-Control: no-store.
+	writeJSON(w, http.StatusOK, buildEnrollmentConfig(r, opts))
 }

@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { useRef, useState, type ChangeEvent } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Download } from 'lucide-react'
-import { Button, MechLabel, Segmented } from '../../components/ui'
+import { Download, Trash2, Upload } from 'lucide-react'
+import { Badge, Button, MechLabel, Segmented } from '../../components/ui'
 import type { ApiInstanceNetwork } from '../../lib/api'
 
 type Proxy = 'zoraxy' | 'npm'
@@ -25,17 +25,28 @@ function fmtDate(v?: string): string {
   return v ? v.slice(0, 10) : '—'
 }
 
+const MAX_CA_PEM_BYTES = 64 * 1024
+
+function countCertBlocks(pem: string): number {
+  return (pem.match(/-----BEGIN CERTIFICATE-----/g) ?? []).length
+}
+
 /**
  * Reverse proxy guide (pilot plan Task 3): the Zoraxy and Nginx Proxy Manager steps, filled
  * in from the network settings being edited and the server's real listeners, so the admin
  * copies values instead of working them out.
  */
-export function ProxyGuide({ draft, network }: {
-  draft: { dashboard_url: string; dashboard_internal_url: string; agent_host: string; trusted_proxies: string }
+export function ProxyGuide({ draft, network, savedCA = '', onUpdateCA }: {
+  draft: { dashboard_url: string; dashboard_internal_url: string; agent_host: string; trusted_proxies: string; agent_apk_ca_pem?: string }
   network: ApiInstanceNetwork | null
+  savedCA?: string
+  onUpdateCA?: (pem: string) => void
 }) {
   const { t } = useTranslation()
   const [proxy, setProxy] = useState<Proxy>('zoraxy')
+  const [caError, setCaError] = useState('')
+  const [caNotice, setCaNotice] = useState('')
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
   const agent = splitAgentHost(draft.agent_host)
   const v = {
     dashHost: hostOf(draft.dashboard_url) || 'mdm.example.com',
@@ -56,6 +67,39 @@ export function ProxyGuide({ draft, network }: {
     a.download = 'cendoryx-agent-server-ca.pem'
     a.click()
     URL.revokeObjectURL(url)
+  }
+
+  const currentCA = (draft.agent_apk_ca_pem ?? '').trim()
+  const certCount = countCertBlocks(currentCA)
+  const caDirty = currentCA !== savedCA.trim()
+
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    setCaError('')
+    setCaNotice('')
+    if (!file) return
+    if (file.size > MAX_CA_PEM_BYTES) {
+      setCaError(t('instance.cert.caTooLarge'))
+      return
+    }
+    const text = (await file.text()).trim()
+    if (/PRIVATE KEY/i.test(text)) {
+      setCaError(t('instance.cert.caPrivateKeyRejected'))
+      return
+    }
+    if (!/-----BEGIN CERTIFICATE-----[\s\S]+-----END CERTIFICATE-----/.test(text)) {
+      setCaError(t('instance.cert.caInvalidPem'))
+      return
+    }
+    onUpdateCA?.(text)
+    setCaNotice(t('instance.cert.caReadyToSave'))
+  }
+
+  const clearCA = () => {
+    setCaError('')
+    setCaNotice(savedCA.trim() ? t('instance.cert.caClearedToSave') : '')
+    onUpdateCA?.('')
   }
 
   return (
@@ -81,6 +125,44 @@ export function ProxyGuide({ draft, network }: {
             <dt className="text-ink-3">{t('instance.cert.listeners')}</dt>
             <dd className="font-mono">{network.dashboard_listen}{network.agent_listen ? ` · ${network.agent_listen}` : ''}</dd>
           </dl>
+        </div>
+      )}
+      {onUpdateCA && (
+        <div className="rounded-ctl border border-line bg-sunken p-3 text-[12px] space-y-2" data-testid="agent-apk-ca-card">
+          <div className="flex flex-wrap items-center gap-2">
+            <MechLabel>{t('instance.cert.caUploadTitle')}</MechLabel>
+            <span data-testid="agent-apk-ca-status">
+              <Badge tone={certCount > 0 ? 'ok' : 'neutral'}>
+                {certCount > 0 ? t('instance.cert.caConfigured', { count: certCount }) : t('instance.cert.caNotConfigured')}
+              </Badge>
+            </span>
+          </div>
+          <p className="text-ink-3">{t('instance.cert.caUploadHint')}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".pem,.crt,.cer,application/x-pem-file,application/pkix-cert"
+              aria-label={t('instance.cert.caUploadButton')}
+              data-testid="agent-apk-ca-file"
+              className="sr-only"
+              onChange={(e) => void handleFileChange(e)}
+            />
+            <Button type="button" size="sm" onClick={() => fileInputRef.current?.click()} data-testid="agent-apk-ca-upload-btn">
+              <Upload className="size-3.5" />{t('instance.cert.caUploadButton')}
+            </Button>
+            {(certCount > 0 || savedCA.trim() !== '') && (
+              <Button type="button" size="sm" variant="ghost" onClick={clearCA} data-testid="agent-apk-ca-clear">
+                <Trash2 className="size-3.5" />{t('instance.cert.caClearButton')}
+              </Button>
+            )}
+          </div>
+          {caError && <p role="alert" className="text-danger" data-testid="agent-apk-ca-error">{caError}</p>}
+          {!caError && (caNotice || caDirty) && (
+            <p className="text-safety-ink" data-testid="agent-apk-ca-notice">
+              {caNotice || (currentCA ? t('instance.cert.caReadyToSave') : t('instance.cert.caClearedToSave'))}
+            </p>
+          )}
         </div>
       )}
       <div>

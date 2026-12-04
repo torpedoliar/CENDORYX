@@ -70,12 +70,27 @@ async function readDownloadText(download) {
 
   const groupId = '00000000-0000-0000-0000-000000000031';
   const sha = 'a1b2c3d4'.repeat(8);
+  const samplePublicCertPem = [
+    '-----BEGIN CERTIFICATE-----',
+    'MIICATCCAWqgAwIBAgIUdGVzdGNlbmRvcnl4Y2EwMTIzNDU2Nzg5MA0GCSqGSIb3',
+    'DQEBCwUAMBMxETAPBgNVBAMMCENlbmRvcnl4MB4XDTI2MDEwMTAwMDAwMFoXDTM2',
+    'MDEwMTAwMDAwMFowEzERMA8GA1UEAwwIQ2VuZG9yeXgwggEiMA0GCSqGSIb3DQEB',
+    'AQUAA4IBDwAwggEKAoIBAQDMAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+    'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABAgMBAAEw',
+    'DQYJKoZIhvcNAQELBQADggEBAA==',
+    '-----END CERTIFICATE-----',
+  ].join('\n');
   const state = {
     instanceAdmin: true,
     configured: false,
     tokens: [],
     auditEvents: [],
     seq: 0,
+    caPem: '',
+    caPutCalls: [],
   };
 
   try {
@@ -115,6 +130,128 @@ async function readDownloadText(download) {
       }
       if (p === '/v1/enrollment-tokens' && m === 'GET') {
         return route.fulfill({ json: { tokens: state.tokens, next_page_token: '' } });
+      }
+      if (p === '/v1/enrollment-tokens' && m === 'POST') {
+        const body = req.postDataJSON();
+        state.seq += 1;
+        const tokId = `00000000-0000-4000-8000-${String(700 + state.seq).padStart(12, '0')}`;
+        const rawTok = `e2e_qr_tok_${state.seq}_xyz`;
+        const tok = {
+          id: tokId,
+          group_id: body.group_id,
+          server_address: state.configured ? 'https://10.10.6.9:8443' : 'https://localhost:9443',
+          status: 'active',
+          expires_at: new Date(Date.now() + 86400_000).toISOString(),
+          max_uses: body.max_uses || 1,
+          uses_count: 0,
+          created_at: '2026-12-03T15:00:00Z',
+          ...(body.wifi_ssid ? { wifi_ssid: body.wifi_ssid, wifi_security: body.wifi_security || 'WPA', wifi_hidden: Boolean(body.wifi_hidden) } : {}),
+        };
+        state.tokens.unshift(tok);
+        return route.fulfill({
+          status: 201,
+          json: {
+            ...tok,
+            token: rawTok,
+            server_spki_pins: ['pin-e2e-spki-1'],
+            ...(state.configured ? {
+              agent_apk_url: 'https://10.10.6.9/agent/cendoryx-agent.apk',
+              agent_apk_signature_checksum: 'sig-checksum-e2e',
+            } : {}),
+            ...(body.wifi_password ? { wifi_password: body.wifi_password } : {}),
+          },
+        });
+      }
+      if (p === '/v1/instance/health' && m === 'GET') {
+        const cfg = !state.configured
+          ? {
+              ready_for_adb_script: false,
+              ready_for_blank_qr: false,
+              agent_public_url: 'https://localhost:9443',
+              agent_apk_url: '',
+              agent_apk_version: '',
+              agent_apk_sha256: '',
+              has_spki_pins: true,
+              issues: [
+                { code: 'agent_public_url_localhost', field: 'agent_host', message: 'Agent public URL points to localhost and cannot be reached by devices.' },
+                { code: 'agent_apk_url_missing', field: 'agent_apk', message: 'No agent APK download URL is configured.' },
+              ],
+            }
+          : {
+              ready_for_adb_script: true,
+              ready_for_blank_qr: true,
+              agent_public_url: 'https://10.10.6.9:8443',
+              agent_apk_url: 'https://10.10.6.9/agent/cendoryx-agent.apk',
+              agent_apk_version: '0.9.0',
+              agent_apk_sha256: sha,
+              has_spki_pins: true,
+              issues: [],
+            };
+        return route.fulfill({
+          json: {
+            build: { version: '0.9.0-e2e' },
+            database: { ok: true, latency_ms: 2 },
+            disk: { path: '/var/lib/cendoryx', total_bytes: 1000000, free_bytes: 800000, used_bytes: 200000 },
+            certificates: { managed_pki: true },
+            notifications: { queued: 0, sending: 0, failed: 0, sent_24h: 0 },
+            devices: { total: 0, online: 0, offline: 0, never_seen: 0 },
+            agent_versions: [],
+            provisioning: cfg,
+            checked_at: '2026-12-04T08:00:00Z',
+          },
+        });
+      }
+      if (p === '/v1/instance/settings' && m === 'GET') {
+        return route.fulfill({
+          json: {
+            smtp_addr: '', smtp_from: '', smtp_user: '', smtp_password_set: false, telegram_bot_token_set: false,
+            alert_email_to: '', alert_telegram_chat_id: '', session_hours: 8, login_max_attempts: 5,
+            login_lock_seconds: 60, login_lock_max_seconds: 900, login_ip_burst: 10, login_ip_per_minute: 20,
+            custody_retention_days: 1825, secrets_writable: true,
+            dashboard_url: 'https://mdm.example.com', dashboard_internal_url: 'http://10.10.6.9:8080',
+            agent_host: '10.10.6.9:8443', agent_extra_hosts: '', trusted_proxies: '10.10.6.2',
+            enroll_per_token_per_minute: 300, enroll_global_per_minute: 1200,
+            backup_enabled: false, backup_time: '02:00', backup_dir: '', backup_retention_count: 14, backup_passphrase_set: false,
+            updates_window_enabled: false, updates_window_time: '03:00', updates_channel: 'stable',
+            agent_update_channel: 'stable', agent_update_rollout_percent: 100,
+            agent_apk_ca_pem: state.caPem, agent_apk_ca_set: Boolean(state.caPem),
+          },
+        });
+      }
+      if (p === '/v1/instance/settings' && m === 'PUT') {
+        const body = req.postDataJSON();
+        if (Object.prototype.hasOwnProperty.call(body, 'agent_apk_ca_pem')) {
+          state.caPutCalls.push(body.agent_apk_ca_pem);
+          state.caPem = body.agent_apk_ca_pem;
+        }
+        return route.fulfill({
+          json: {
+            smtp_addr: '', smtp_from: '', smtp_user: '', smtp_password_set: false, telegram_bot_token_set: false,
+            alert_email_to: '', alert_telegram_chat_id: '', session_hours: 8, login_max_attempts: 5,
+            login_lock_seconds: 60, login_lock_max_seconds: 900, login_ip_burst: 10, login_ip_per_minute: 20,
+            custody_retention_days: 1825, secrets_writable: true,
+            dashboard_url: 'https://mdm.example.com', dashboard_internal_url: 'http://10.10.6.9:8080',
+            agent_host: '10.10.6.9:8443', agent_extra_hosts: '', trusted_proxies: '10.10.6.2',
+            enroll_per_token_per_minute: 300, enroll_global_per_minute: 1200,
+            backup_enabled: false, backup_time: '02:00', backup_dir: '', backup_retention_count: 14, backup_passphrase_set: false,
+            updates_window_enabled: false, updates_window_time: '03:00', updates_channel: 'stable',
+            agent_update_channel: 'stable', agent_update_rollout_percent: 100,
+            agent_apk_ca_pem: state.caPem, agent_apk_ca_set: Boolean(state.caPem),
+          },
+        });
+      }
+      if (p === '/v1/instance/network' && m === 'GET') {
+        return route.fulfill({
+          json: {
+            managed_pki: true,
+            dashboard_listen: '0.0.0.0:8080',
+            agent_listen: '0.0.0.0:8443',
+            agent_public_url: 'https://10.10.6.9:8443',
+            server_spki_pins: ['pin-e2e-spki-1'],
+            leaf_hosts: ['10.10.6.9'],
+            server_ca_pem: state.caPem,
+          },
+        });
       }
       if (p === '/v1/enrollment/config' && m === 'GET') {
         if (!state.configured) {
@@ -257,7 +394,15 @@ async function readDownloadText(download) {
     assert.equal(conflictResp.status, 409);
     assert.equal(conflictResp.json.issues.length, 2);
     assert.equal(state.tokens.length, 0);
-    console.log('ok: misconfigured state blocks download with banner and 409');
+
+    // QR preview is dimmed/blocked and print button is hidden while ready_for_blank_qr is false.
+    await page.getByRole('button', { name: /Issue token|Terbitkan token/ }).click();
+    await page.getByTestId('qr-not-ready-badge').waitFor({ timeout: 10000 });
+    await page.getByTestId('qr-not-ready-warning').getByRole('link', { name: /Settings|Pengaturan/ }).waitFor();
+    assert.equal((await page.getByTestId('enrollment-qr-preview').locator('.opacity-30').count()) > 0, true);
+    assert.equal(await page.getByRole('button', { name: /Print enrollment QR sheet|Cetak lembar QR/ }).count(), 0);
+    state.tokens = [];
+    console.log('ok: misconfigured state blocks download with banner, 409, and dimmed/blocked QR');
 
     // Non-instance admin sees contact-admin note instead of Settings link.
     state.instanceAdmin = false;
@@ -331,6 +476,67 @@ async function readDownloadText(download) {
     assert.equal(auditBody.includes('e2e_secret_tok_'), false, 'audit UI must never show raw token');
     assert.equal(state.auditEvents.some((e) => e.action === 'enrollment.adb_script' && e.details.device_count === '3'), true);
     console.log('ok: audit page records enrollment.adb_script with device_count and no raw token');
+
+    // Configured QR issuance shows unblocked QR, 3 operator steps, Wi-Fi notes without plaintext password, and print sheet.
+    await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/enrollment`, { waitUntil: 'domcontentloaded' });
+    await page.locator('[data-testid="adb-script-download"]:not([disabled])').waitFor({ timeout: 10000 });
+    await page.getByText(/Wi-Fi for a factory-reset device|Wi-Fi untuk perangkat yang di-reset pabrik/).click();
+    await page.getByLabel(/Network name \(SSID\)|Nama jaringan \(SSID\)/).fill('Gudang-WiFi');
+    await page.getByLabel(/^Password$|^Kata sandi$/).fill('super-secret-wifi-pass');
+    await page.getByRole('button', { name: /Issue token|Terbitkan token/ }).click();
+    await page.getByTestId('enrollment-operator-steps').waitFor({ timeout: 10000 });
+    assert.equal(await page.getByTestId('qr-not-ready-badge').count(), 0);
+    assert.equal(await page.getByTestId('enrollment-qr-preview').locator('.opacity-30').count(), 0);
+    assert.equal(await page.getByTestId('enrollment-operator-steps').locator('ol li').count(), 3);
+    const wifiNotes = await page.getByTestId('enrollment-wifi-notes').innerText();
+    assert.match(wifiNotes, /Gudang-WiFi/);
+    assert.equal(wifiNotes.includes('super-secret-wifi-pass'), false, 'Wi-Fi notes must never expose plaintext password');
+    const qrCardText = await page.getByTestId('issued-qr-card').innerText();
+    assert.equal(qrCardText.includes('super-secret-wifi-pass'), false, 'QR card must never display plaintext Wi-Fi password');
+    const printSheetText = await page.locator('#enrollment-print-sheet').textContent();
+    assert.match(printSheetText, /Gudang-WiFi/);
+    assert.equal(printSheetText.includes('super-secret-wifi-pass'), false, 'print sheet must never expose plaintext Wi-Fi password');
+    assert.equal(await page.locator('#enrollment-print-sheet ol li').count(), 3);
+    console.log('ok: configured QR unblocked with 3 operator steps and safe Wi-Fi notes');
+
+    // Health page displays Provisioning readiness card with ready status and quick links.
+    await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/health`, { waitUntil: 'domcontentloaded' });
+    const healthProv = page.getByTestId('health-card-provisioning');
+    await healthProv.waitFor({ timeout: 10000 });
+    const healthProvText = await healthProv.innerText();
+    assert.match(healthProvText, /Provisioning readiness|Kesiapan provisioning/i);
+    assert.match(healthProvText, /10\.10\.6\.9:8443/);
+    await healthProv.getByRole('link', { name: /Open Settings|Buka Pengaturan/ }).waitFor();
+    await healthProv.getByRole('link', { name: /Open Enrollment|Buka Enrollment/ }).waitFor();
+    console.log('ok: health page shows Provisioning readiness card');
+
+    // Settings -> Network tab: rejects private key PEM, uploads/saves public CA PEM, and clears CA PEM.
+    await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/settings`, { waitUntil: 'domcontentloaded' });
+    const instanceCard = page.locator('div.mx-auto').filter({ hasText: /Applies to this whole Cendoryx server|Berlaku untuk seluruh server Cendoryx/ }).last();
+    await instanceCard.getByRole('radio', { name: /Network|Jaringan/ }).click();
+    await page.getByTestId('agent-apk-ca-card').waitFor({ timeout: 10000 });
+    await page.getByTestId('agent-apk-ca-file').setInputFiles({
+      name: 'bad-key.pem',
+      mimeType: 'application/x-pem-file',
+      buffer: Buffer.from('-----BEGIN PRIVATE KEY-----\nZmFrZQ==\n-----END PRIVATE KEY-----\n'),
+    });
+    await page.getByTestId('agent-apk-ca-error').waitFor({ timeout: 5000 });
+    await page.getByTestId('agent-apk-ca-file').setInputFiles({
+      name: 'proxy-ca.pem',
+      mimeType: 'application/x-pem-file',
+      buffer: Buffer.from(samplePublicCertPem),
+    });
+    await page.getByTestId('agent-apk-ca-notice').waitFor({ timeout: 5000 });
+    await instanceCard.getByRole('button', { name: /^(Save|Simpan)$/ }).click();
+    await page.getByText(/Saved\. Every server process|Tersimpan\. Semua proses server/).waitFor({ timeout: 10000 });
+    assert.equal(state.caPutCalls.length, 1);
+    assert.match(state.caPutCalls[0], /BEGIN CERTIFICATE/);
+    await page.getByTestId('agent-apk-ca-clear').click();
+    await instanceCard.getByRole('button', { name: /^(Save|Simpan)$/ }).click();
+    await page.getByText(/Saved\. Every server process|Tersimpan\. Semua proses server/).waitFor({ timeout: 10000 });
+    assert.equal(state.caPutCalls.length, 2);
+    assert.equal(state.caPutCalls[1], '');
+    console.log('ok: Settings -> Network rejects private key, saves public CA PEM, and clears CA PEM');
 
     // Sample mode preview button works.
     await page.goto(`${dashboard}/#/enrollment`, { waitUntil: 'domcontentloaded' });

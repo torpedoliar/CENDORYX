@@ -350,6 +350,19 @@ export const verifySetupCode = (base: string, code: string) => setupPost<{ statu
 export const beginSetupTOTP = (base: string, code: string, email: string) =>
   setupPost<{ secret: string; otpauth_uri: string }>(base, "totp", { code, email })
 
+export type ApiSetupStatus = {
+  required: boolean
+  suggested_agent_host?: string
+  agent_port?: number
+  dashboard_port?: number
+}
+
+export async function fetchSetupStatus(base: string, signal?: AbortSignal): Promise<ApiSetupStatus> {
+  const res = await fetchWithDeadline(base + "/v1/setup", signal, "omit")
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiSetupStatus
+}
+
 export const completeSetup = (base: string, input: ApiSetupInput) =>
   setupPost<{ status: string; admin_email: string }>(base, "complete", input)
 
@@ -1614,6 +1627,8 @@ export type ApiInstanceSettings = {
   updates_channel: "stable" | "pilot" | string
   agent_update_channel: "stable" | "pilot" | string
   agent_update_rollout_percent: number
+  agent_apk_ca_pem: string
+  agent_apk_ca_set: boolean
 }
 
 /** Listeners and certificates (Task 3): read-only, fills the reverse proxy guide. */
@@ -1670,7 +1685,7 @@ export async function fetchInstanceNetwork(base: string, opts: ApiRequestOptions
 }
 
 /** Only the fields present change; a secret sent as "" is cleared. */
-export type ApiInstanceSettingsPatch = Partial<Omit<ApiInstanceSettings, "smtp_password_set" | "telegram_bot_token_set" | "backup_passphrase_set" | "secrets_writable">> & {
+export type ApiInstanceSettingsPatch = Partial<Omit<ApiInstanceSettings, "smtp_password_set" | "telegram_bot_token_set" | "backup_passphrase_set" | "secrets_writable" | "agent_apk_ca_set">> & {
   smtp_password?: string
   telegram_bot_token?: string
   backup_passphrase?: string
@@ -1711,6 +1726,7 @@ export type ApiInstanceHealth = {
   devices: { total: number; online: number; offline: number; never_seen: number }
   agent_versions: { version: string; version_code?: number; count: number }[]
   last_backup?: ApiBackupRun
+  provisioning?: ApiEnrollmentConfig
   checked_at: string
 }
 

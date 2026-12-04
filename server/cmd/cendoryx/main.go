@@ -98,6 +98,8 @@ func run(ctx context.Context) {
 		TrustProxy:                cfg.TrustProxy,
 		TrustProxyHops:            cfg.TrustProxyHops,
 		ForceSecureCookie:         cfg.CookieSecure,
+		ListenAddr:                cfg.ListenAddr,
+		AgentListenAddr:           cfg.AgentListenAddr,
 		AgentPublicURL:            cfg.AgentPublicURL,
 		AgentSPKIPins:             cfg.AgentSPKIPins,
 		AgentAPKURL:               cfg.AgentAPKURL,

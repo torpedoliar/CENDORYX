@@ -68,6 +68,7 @@ type instanceSettingsPatch struct {
 	AgentHost               *string `json:"agent_host"`
 	AgentExtraHosts         *string `json:"agent_extra_hosts"`
 	TrustedProxies          *string `json:"trusted_proxies"`
+	AgentAPKCAPEM           *string `json:"agent_apk_ca_pem"`
 	EnrollPerTokenPerMinute *int    `json:"enroll_per_token_per_minute"`
 	EnrollGlobalPerMinute   *int    `json:"enroll_global_per_minute"`
 	// Backup (Task 9).
@@ -86,7 +87,7 @@ type instanceSettingsPatch struct {
 
 func handlePutInstanceSettings(w http.ResponseWriter, r *http.Request, svc *settings.Service, s store.Session) {
 	var in instanceSettingsPatch
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "body must be a known settings object"})
@@ -102,7 +103,7 @@ func handlePutInstanceSettings(w http.ResponseWriter, r *http.Request, svc *sett
 		LoginLockMaxSeconds: in.LoginLockMaxSeconds, LoginIPBurst: in.LoginIPBurst, LoginIPPerMinute: in.LoginIPPerMinute,
 		CustodyRetentionDays: in.CustodyRetentionDays,
 		DashboardURL:         in.DashboardURL, DashboardInternalURL: in.DashboardInternalURL, AgentHost: in.AgentHost,
-		AgentExtraHosts: in.AgentExtraHosts, TrustedProxies: in.TrustedProxies,
+		AgentExtraHosts: in.AgentExtraHosts, TrustedProxies: in.TrustedProxies, AgentAPKCAPEM: in.AgentAPKCAPEM,
 		EnrollPerTokenPerMinute: in.EnrollPerTokenPerMinute, EnrollGlobalPerMinute: in.EnrollGlobalPerMinute,
 		BackupEnabled: in.BackupEnabled, BackupTime: in.BackupTime, BackupDir: in.BackupDir,
 		BackupRetentionCount: in.BackupRetentionCount, BackupPassphrase: in.BackupPassphrase,
