@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CheckCircle2, Upload } from 'lucide-react'
 import { Button, MechLabel } from '../../components/ui'
-import { ApiError, fetchAgentAPK, uploadAgentAPK, type ApiAgentAPK } from '../../lib/api'
+import { fetchAgentAPK, uploadAgentAPK, type ApiAgentAPK } from '../../lib/api'
 import { fmtDateTime } from '../../lib/format'
+import { formatUserError } from '../../lib/errors'
 
 type Channel = 'none' | 'pilot' | 'stable'
 
@@ -41,7 +42,7 @@ export function AgentApkPanel({ base }: { base: string }) {
       setMessage(a.catalog_release_id ? t('instance.agent.uploadedPublished', { channel })
         : a.catalog_note ? t('instance.agent.uploadedNote', { note: a.catalog_note }) : t('instance.agent.uploaded'))
     } catch (e) {
-      setFailure(e instanceof ApiError ? e.message : t('instance.agent.uploadError'))
+      setFailure(formatUserError(e, t, 'instance.agent.uploadError'))
     } finally {
       setBusy(false)
     }

@@ -26,6 +26,7 @@ async function main() {
   const browser = await chromium.launch({ channel: 'chrome', headless: true })
   try {
     const context = await browser.newContext({ acceptDownloads: true })
+    await context.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en') })
     const page = await context.newPage()
     const errors = []
     page.on('pageerror', e => errors.push(e.message))

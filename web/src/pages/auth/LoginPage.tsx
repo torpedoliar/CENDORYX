@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Eye, EyeOff, KeyRound, LockKeyhole, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button, Card, LogoMark, MechLabel } from '../../components/ui'
+import { LanguageToggle } from '../../components/LanguageToggle'
 import { inputCls } from '../../components/Modal'
 import { useToast } from '../../app/toast'
 import { useSession } from '../../app/AuthSession'
@@ -77,6 +78,7 @@ export function LoginPage({ initialEmail = '' }: { initialEmail?: string } = {})
           <span className="block font-display text-[26px] leading-none font-semibold tracking-[0.12em]">CENDORYX</span>
           <span className="mt-1 block text-[12px] tracking-[0.02em] text-ink-3">{t('app.tagline')}</span>
         </span>
+        <div className="ml-auto"><LanguageToggle /></div>
       </div>
       <Card className="overflow-hidden"><div className="h-1 bg-safety" aria-hidden="true"/><div className="p-7 sm:p-8">
         <MechLabel>{t('auth.secure')}</MechLabel>

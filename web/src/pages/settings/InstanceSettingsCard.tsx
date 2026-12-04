@@ -4,9 +4,10 @@ import { Mail, Send, Server } from 'lucide-react'
 import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
 import { FormRow, inputCls } from '../../components/Modal'
 import {
-  ApiError, fetchInstanceNetwork, fetchInstanceSettings, resolveApiBase, saveInstanceSettings, testInstanceNotification,
+  fetchInstanceNetwork, fetchInstanceSettings, resolveApiBase, saveInstanceSettings, testInstanceNotification,
   type ApiInstanceNetwork, type ApiInstanceSettings, type ApiInstanceSettingsPatch,
 } from '../../lib/api'
+import { formatUserError } from '../../lib/errors'
 import { useSession } from '../../app/AuthSession'
 import { ProxyGuide } from './ProxyGuide'
 import { AgentApkPanel } from './AgentApkPanel'
@@ -124,7 +125,7 @@ export function InstanceSettingsCard() {
       setNetworkRev((n) => n + 1)
       setMessage(t('instance.saved'))
     } catch (e) {
-      setFailure(e instanceof ApiError ? e.message : t('instance.saveError'))
+      setFailure(formatUserError(e, t, 'instance.saveError'))
     } finally {
       setBusy(false)
     }
@@ -136,7 +137,7 @@ export function InstanceSettingsCard() {
       await testInstanceNotification(base, channel, testTo[channel].trim(), 'include')
       setMessage(t('instance.testSent', { to: testTo[channel].trim() }))
     } catch (e) {
-      setFailure(t('instance.testFailed', { reason: e instanceof ApiError ? e.message : String(e) }))
+      setFailure(t('instance.testFailed', { reason: formatUserError(e, t) }))
     } finally {
       setTesting('')
     }

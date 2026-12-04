@@ -2,9 +2,11 @@ import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CheckCircle2 } from 'lucide-react'
 import { Button, Card, LogoMark, MechLabel } from '../../components/ui'
+import { LanguageToggle } from '../../components/LanguageToggle'
 import { inputCls } from '../../components/Modal'
 import { QrCode } from '../../components/QrCode'
-import { ApiError, beginSetupTOTP, completeSetup, verifySetupCode, type ApiSetupInput } from '../../lib/api'
+import { beginSetupTOTP, completeSetup, verifySetupCode, type ApiSetupInput } from '../../lib/api'
+import { formatUserError } from '../../lib/errors'
 
 type Step = 'code' | 'org' | 'admin' | 'network' | 'review' | 'done'
 const STEPS: Step[] = ['code', 'org', 'admin', 'network', 'review']
@@ -64,7 +66,7 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
     setError('')
   }
 
-  const fail = (e: unknown) => setError(e instanceof ApiError ? e.message : t('setup.error'))
+  const fail = (e: unknown) => setError(formatUserError(e, t, 'setup.error'))
 
   const next = async (e: FormEvent) => {
     e.preventDefault()
@@ -200,6 +202,7 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
           <span className="block font-display text-[26px] leading-none font-semibold tracking-[0.12em]">CENDORYX</span>
           <span className="mt-1 block text-[12px] tracking-[0.02em] text-ink-3">{t('app.tagline')}</span>
         </span>
+        <div className="ml-auto"><LanguageToggle /></div>
       </div>
       <Card className="overflow-hidden"><div className="h-1 bg-safety" aria-hidden="true" /><div className="p-7 sm:p-8">
         <MechLabel>{t('setup.kicker')}</MechLabel>

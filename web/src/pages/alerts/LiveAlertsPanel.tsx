@@ -3,6 +3,7 @@ import { BellRing, Check, RefreshCw, ServerCog } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
 import { acknowledgeAlert, ApiError, fetchAlerts, shortId, type ApiAlert } from '../../lib/api'
+import { formatUserError } from '../../lib/errors'
 import { fmtAgo, fmtDateTime, fmtNum } from '../../lib/format'
 import { useToast } from '../../app/toast'
 
@@ -36,7 +37,7 @@ export function LiveAlertsPanel({ base }: { base: string }) {
       const alerts = await fetchAlerts(base, { status: wantStatus === 'all' ? undefined : wantStatus, signal: controller.signal })
       setState({ k: 'ready', alerts })
     } catch (e) {
-      const message = e instanceof ApiError ? e.message : t('alerts.liveError')
+      const message = formatUserError(e, t, 'alerts.liveError')
       setState({ k: 'error', message })
     } finally {
       clearTimeout(timer)

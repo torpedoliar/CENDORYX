@@ -4,6 +4,7 @@ import { AlertTriangle, ChevronLeft, ChevronRight, RefreshCw, Search, ServerCog 
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
 import { ApiError, fetchCertificates, fetchDevices, shortId, type ApiCertificates, type ApiDevice, type ApiDevicesPage } from '../../lib/api'
+import { formatUserError } from '../../lib/errors'
 import { useSession } from '../../app/AuthSession'
 import { useTaxonomy } from '../../app/Taxonomy'
 import { fmtAgo, fmtNum } from '../../lib/format'
@@ -65,8 +66,8 @@ export function LiveDevicesPanel({ base }: { base: string }) {
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') setState({ k: 'error', message: t('live.timeout') })
       else if (e instanceof TypeError) setState({ k: 'error', message: t('live.unreachable') })
-      else if (e instanceof ApiError) setState({ k: 'error', message: e.message, status: e.status })
-      else setState({ k: 'error', message: e instanceof Error ? e.message : t('live.failed') })
+      else if (e instanceof ApiError) setState({ k: 'error', message: formatUserError(e, t, 'live.failed'), status: e.status })
+      else setState({ k: 'error', message: formatUserError(e, t, 'live.failed') })
     } finally {
       clearTimeout(timer)
     }

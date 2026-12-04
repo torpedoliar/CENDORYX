@@ -4,6 +4,7 @@ import { AlertTriangle, Ban, CheckCircle2, Copy, Download, Loader2, Plus, Refres
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
 import { QrCode } from '../../components/QrCode'
+import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { createPortal } from 'react-dom'
 import { BatchProgress } from './BatchProgress'
 import {
@@ -16,11 +17,9 @@ import { fmtDateTime } from '../../lib/format'
 import { canProvisionBlankDevice, provisioningPayload } from '../../lib/enrollmentQr'
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
+import { formatUserError } from '../../lib/errors'
 
 type Load<T> = { k: 'loading' } | { k: 'error'; message: string } | { k: 'ready'; data: T }
-
-const failureMessage = (e: unknown): string =>
-  e instanceof ApiError ? e.message : e instanceof Error ? e.message : ''
 
 const statusTone = (status: string): 'ok' | 'warn' | 'danger' | 'neutral' =>
   status === 'active' ? 'ok' : status === 'exhausted' ? 'warn' : status === 'revoked' ? 'danger' : 'neutral'
@@ -73,6 +72,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
   const canPrint = blankQrReady && issued != null && issued.status === 'active' &&
     (!issued.expires_at || Date.parse(issued.expires_at) > Date.now()) && canProvisionBlankDevice(issued)
   const [revoking, setRevoking] = useState<string | null>(null)
+  const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
   const [wifi, setWifi] = useState<{ ssid: string; password: string; security: WifiSecurity; hidden: boolean }>({ ssid: '', password: '', security: 'WPA', hidden: false })
 
   const loadGroups = useCallback(async () => {
@@ -83,7 +83,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       const page = await fetchGroups(base, controller.signal, credentials)
       setGroups({ k: 'ready', data: page.groups })
     } catch (e) {
-      setGroups({ k: 'error', message: failureMessage(e) })
+      setGroups({ k: 'error', message: formatUserError(e, t) })
     } finally {
       clearTimeout(timer)
     }
@@ -98,7 +98,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       setTokens({ k: 'ready', data: page.tokens })
       setMoreTokens(Boolean(page.next_page_token))
     } catch (e) {
-      setTokens({ k: 'error', message: failureMessage(e) })
+      setTokens({ k: 'error', message: formatUserError(e, t) })
     } finally {
       clearTimeout(timer)
     }
@@ -112,7 +112,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       setEnrollConfig({ k: 'ready', data: cfg })
       return cfg
     } catch (e) {
-      setEnrollConfig({ k: 'error', message: failureMessage(e) })
+      setEnrollConfig({ k: 'error', message: formatUserError(e, t) })
       return null
     } finally {
       clearTimeout(timer)
@@ -153,7 +153,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       toast({ tone: 'ok', title: t('enrollLive.issued') })
       await loadTokens()
     } catch (e) {
-      setIssueError(failureMessage(e))
+      setIssueError(formatUserError(e, t))
     } finally {
       setIssuing(false)
     }
@@ -185,7 +185,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       toast({ tone: 'ok', title: t('enrollLive.revoked') })
       await loadTokens()
     } catch (e) {
-      toast({ tone: 'info', title: failureMessage(e) })
+      toast({ tone: 'info', title: formatUserError(e, t) })
     } finally {
       setRevoking(null)
     }
@@ -236,12 +236,12 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       if (e instanceof ApiError && e.issues && e.issues.length > 0) {
         const first = e.issues[0]
         setScriptError(t('enrollLive.configIssues.codes.' + first.code, {
-          defaultValue: first.message,
+          defaultValue: t('enrollLive.configIssues.unknown'),
           url: enrollConfig.k === 'ready' ? enrollConfig.data.agent_public_url : '',
         }))
         void loadEnrollConfig()
       } else {
-        setScriptError(failureMessage(e))
+        setScriptError(formatUserError(e, t))
       }
     } finally {
       setDownloadingScript(false)
@@ -274,7 +274,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       toast({ tone: 'ok', title: t('enrollLive.adbScript.batchRevoked', { count: okCount }) })
       await loadTokens()
     } catch (e) {
-      toast({ tone: 'info', title: failureMessage(e) })
+      toast({ tone: 'info', title: formatUserError(e, t) })
     } finally {
       setRevokingBatch(false)
     }
@@ -288,6 +288,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
 
   return (
     <div className="mx-6 mb-6 grid gap-4 xl:grid-cols-[minmax(0,1fr)_480px]">
+      {confirmDialog}
       <Card className="h-fit overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
           <ServerCog className="size-4 text-ink-3" aria-hidden />
@@ -409,7 +410,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
               {enrollConfig.data.issues.map((iss) => (
                 <li key={iss.code}>
                   {t('enrollLive.configIssues.codes.' + iss.code, {
-                    defaultValue: iss.message,
+                    defaultValue: t('enrollLive.configIssues.unknown'),
                     url: enrollConfig.data.agent_public_url,
                   })}
                 </li>
@@ -545,7 +546,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                       {enrollConfig.data.issues.map((iss) => (
                         <li key={iss.code}>
                           {t('enrollLive.configIssues.codes.' + iss.code, {
-                            defaultValue: iss.message,
+                            defaultValue: t('enrollLive.configIssues.unknown'),
                             url: enrollConfig.data.agent_public_url,
                           })}
                         </li>
@@ -643,7 +644,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                   if (issued.expires_at && Date.parse(issued.expires_at) <= Date.now()) return
                   const fresh = await loadEnrollConfig()
                   if (!fresh || fresh.ready_for_blank_qr !== true || !canProvisionBlankDevice(issued)) return
-                  if (!window.confirm(t('enrollLive.printWarning'))) return
+                  if (!(await askConfirm(t('enrollLive.printWarning')))) return
                   window.print()
                 })()}>{t('enrollLive.printBatch')}</Button>}
                 <Button onClick={() => { setIssued(null); setWifi(v => ({ ...v, password: '' })) }}>{t('common.close')}</Button>

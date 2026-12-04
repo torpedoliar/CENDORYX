@@ -12,6 +12,7 @@ const GROUP = process.env.T20_GROUP
   const browser = await chromium.launch({ channel: 'chrome', headless: true })
   try {
     const page = await browser.newPage({ viewport: { width: 1366, height: 950 } })
+    await page.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en') })
     const errors = []
     page.on('pageerror', e => errors.push(String(e)))
     await page.goto(`${D}/?api=${M}#/enrollment`)

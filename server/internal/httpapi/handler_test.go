@@ -719,3 +719,50 @@ func TestForcedSecureCookieIgnoresAClientSuppliedScheme(t *testing.T) {
 		t.Fatal("a forced-Secure deployment accepted a downgrade header")
 	}
 }
+
+func TestWithRequestIDSetsHeader(t *testing.T) {
+	secret, err := auth.NewTOTPSecret()
+	if err != nil {
+		t.Fatalf("totp secret: %v", err)
+	}
+	fa := newFakeAuth(t, testPassword, secret, "owner")
+	h := New(Options{Auth: fa, Devices: &fakeReader{}, AllowedOrigins: []string{"http://localhost:5173"}})
+
+	req := httptest.NewRequest("GET", "/v1/devices", nil)
+	req.Header.Set("Origin", "http://localhost:5173")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+
+	id1 := rr.Header().Get("X-Request-Id")
+	if id1 == "" || !strings.HasPrefix(id1, "req_") {
+		t.Fatalf("X-Request-Id = %q, want non-empty req_*", id1)
+	}
+	if exposed := rr.Header().Get("Access-Control-Expose-Headers"); !strings.Contains(exposed, "X-Request-Id") {
+		t.Fatalf("Access-Control-Expose-Headers = %q, want X-Request-Id", exposed)
+	}
+
+	// A second request without X-Request-Id receives a distinct generated ID.
+	rr2 := httptest.NewRecorder()
+	h.ServeHTTP(rr2, httptest.NewRequest("GET", "/v1/version", nil))
+	id2 := rr2.Header().Get("X-Request-Id")
+	if id2 == "" || id2 == id1 {
+		t.Fatalf("second X-Request-Id = %q (first=%q), want distinct non-empty", id2, id1)
+	}
+
+	// Safe caller-provided ID is preserved; unsafe input is replaced.
+	validReq := httptest.NewRequest("GET", "/v1/version", nil)
+	validReq.Header.Set("X-Request-Id", "proxy-trace-9a8b")
+	rr3 := httptest.NewRecorder()
+	h.ServeHTTP(rr3, validReq)
+	if got := rr3.Header().Get("X-Request-Id"); got != "proxy-trace-9a8b" {
+		t.Fatalf("preserved X-Request-Id = %q, want proxy-trace-9a8b", got)
+	}
+
+	unsafeReq := httptest.NewRequest("GET", "/v1/version", nil)
+	unsafeReq.Header.Set("X-Request-Id", "bad value\nheader")
+	rr4 := httptest.NewRecorder()
+	h.ServeHTTP(rr4, unsafeReq)
+	if got := rr4.Header().Get("X-Request-Id"); !strings.HasPrefix(got, "req_") {
+		t.Fatalf("unsafe X-Request-Id was not replaced: %q", got)
+	}
+}

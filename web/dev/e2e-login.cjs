@@ -47,6 +47,14 @@ const check = (label, actual, expected) => {
   };
 
   await page.goto(`${dashboard}/?api=${api}#/devices`, { waitUntil: 'domcontentloaded' });
+  await page.getByText('Masuk ke Cendoryx', { exact: false }).first().waitFor({ timeout: 20000 });
+  check('initial load without localStorage defaults to Indonesian', await page.evaluate(() => document.documentElement.lang), 'id');
+  const toggle = page.getByTestId('language-toggle');
+  await toggle.waitFor({ timeout: 10000 });
+  await toggle.getByRole('radio', { name: 'EN', exact: true }).click();
+  await page.getByText('Sign in to Cendoryx', { exact: false }).first().waitFor({ timeout: 10000 });
+  check('LanguageToggle switches LoginPage to English', await page.evaluate(() => localStorage.getItem('cendoryx.lang') + ':' + document.documentElement.lang), 'en:en');
+
   await signInForm('000000');
   // Every wait here is a bounded waitFor on the state being asserted: a fixed sleep plus
   // count() raced the API under CI load (observed once as a one-off failure), the same

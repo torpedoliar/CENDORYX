@@ -26,12 +26,16 @@ const check = (label, actual, expected) => {
 
   await page.goto(mockup + '#/devices', { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(1500);
-  check('starts signed in', await page.getByRole('button', { name: 'Sign out (demo)' }).count(), 1);
+  check('starts signed in (Indonesian default)', await page.getByRole('button', { name: 'Keluar (demo)' }).count(), 1);
+  check('initial document lang is id', await page.evaluate(() => document.documentElement.lang), 'id');
   check('sample rows render', await page.locator('[role="row"]').count() > 0, true);
 
-  await page.getByRole('button', { name: 'Sign out (demo)' }).click();
+  await page.getByRole('button', { name: 'Keluar (demo)' }).click();
   await page.waitForTimeout(900);
-  check('sign out shows the sign-in page', await page.getByText('Sign in to Cendoryx', { exact: false }).count() >= 1, true);
+  check('sign out shows the sign-in page (id)', await page.getByText('Masuk ke Cendoryx', { exact: false }).count() >= 1, true);
+  await page.getByTestId('language-toggle').getByRole('radio', { name: 'EN', exact: true }).click();
+  await page.waitForTimeout(300);
+  check('LanguageToggle switches to English', await page.getByText('Sign in to Cendoryx', { exact: false }).count() >= 1, true);
   check('demo notice', await page.getByText('Interactive frontend demo only', { exact: false }).count(), 1);
   check('no live notice', await page.getByText('This form posts to the API', { exact: false }).count(), 0);
 

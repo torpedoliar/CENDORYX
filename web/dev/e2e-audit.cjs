@@ -27,6 +27,7 @@ const check = (label, actual, expected) => {
   if (!hasTotpInput(code)) { console.error('usage: node dev/e2e-audit.cjs <totp-code>   (or set CENDORYX_TOTP_SECRET)'); process.exit(2); }
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  await page.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en'); });
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(String(e)));
 

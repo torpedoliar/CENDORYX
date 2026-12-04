@@ -50,6 +50,7 @@ const call = (page, method, path, body) => page.evaluate(async ({ base, method, 
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const owner = await browser.newContext({ viewport: { width: 1440, height: 1200 } });
+  await owner.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en'); });
   const page = await owner.newPage();
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(String(e)));
@@ -100,6 +101,7 @@ const call = (page, method, path, body) => page.evaluate(async ({ base, method, 
 
     // --- the new admin sets a password and signs in ------------------------------------------------
     const helpCtx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await helpCtx.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en'); });
     helpPage = await helpCtx.newPage();
     helpPage.on('pageerror', (e) => pageErrors.push(String(e)));
     await helpPage.goto(`${dashboard}/?api=${api}#/reset-password?token=${token}`, { waitUntil: 'domcontentloaded' });
@@ -129,8 +131,10 @@ const call = (page, method, path, body) => page.evaluate(async ({ base, method, 
 
     // --- the empty group and site are deleted ------------------------------------------------------
     await page.getByRole('button', { name: `Delete group ${groupName}` }).click();
+    await page.getByTestId('confirm-dialog-proceed').click();
     await page.getByText(`${groupName} deleted`, { exact: false }).first().waitFor({ timeout: 15000 });
     await page.getByRole('button', { name: `Delete site ${siteName}` }).click();
+    await page.getByTestId('confirm-dialog-proceed').click();
     await page.getByText(`${siteName} deleted`, { exact: false }).first().waitFor({ timeout: 15000 });
     const after = await call(page, 'GET', '/v1/sites?page_size=100');
     check('the e2e site is gone', (after.json.sites || []).some((s) => s.name === siteName), false);

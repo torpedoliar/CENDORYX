@@ -3,7 +3,9 @@ package httpapi
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -241,8 +243,9 @@ func checkAttestationStatus(opts Options, chain []*x509.Certificate, what string
 }
 
 type statusResponse struct {
-	Status string `json:"status"`
-	Reason string `json:"reason,omitempty"`
+	Status    string `json:"status"`
+	Reason    string `json:"reason,omitempty"`
+	RequestID string `json:"request_id,omitempty"`
 	// RetryAfterSeconds is set when a failure just started or extended a lock, so
 	// a person knows to wait instead of trying a sixth password.
 	RetryAfterSeconds int `json:"retry_after_seconds,omitempty"`
@@ -437,7 +440,7 @@ func New(opts Options) http.Handler {
 		}
 		http.NotFound(w, r)
 	})
-	return withCORS(withSetupGate(mux, opts), opts)
+	return withRequestID(withCORS(withSetupGate(mux, opts), opts))
 }
 
 // requireCap wraps a session handler with one capability check that fails closed.
@@ -731,6 +734,7 @@ func withCORS(next http.Handler, opts Options) http.Handler {
 		h := w.Header()
 		h.Set("Access-Control-Allow-Origin", origin)
 		h.Set("Vary", "Origin")
+		h.Set("Access-Control-Expose-Headers", "X-Request-Id")
 		if credentials {
 			h.Set("Access-Control-Allow-Credentials", "true")
 			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
@@ -772,4 +776,43 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+type requestIDKey struct{}
+
+// withRequestID attaches an opaque per-request correlation ID (X-Request-Id) to every
+// response so support tickets can reference server logs without leaking client data.
+func withRequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := sanitizeRequestID(r.Header.Get("X-Request-Id"))
+		if id == "" {
+			id = newRequestID()
+		}
+		w.Header().Set("X-Request-Id", id)
+		ctx := context.WithValue(r.Context(), requestIDKey{}, id)
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+func newRequestID() string {
+	var b [6]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "req_" + strconv.FormatInt(time.Now().UnixNano(), 36)
+	}
+	return "req_" + hex.EncodeToString(b[:])
+}
+
+func sanitizeRequestID(raw string) string {
+	s := strings.TrimSpace(raw)
+	if len(s) == 0 || len(s) > 64 {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'
+		if !ok {
+			return ""
+		}
+	}
+	return s
 }

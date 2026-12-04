@@ -3,11 +3,13 @@ import { useTranslation } from 'react-i18next'
 import { ArrowUpCircle, RefreshCw, Upload } from 'lucide-react'
 import { Badge, Button, MechLabel } from '../../components/ui'
 import { FormRow, inputCls } from '../../components/Modal'
+import { useConfirmDialog } from '../../components/ConfirmDialog'
 import {
-  ApiError, applyInstanceUpdate, fetchInstanceUpdates, rollbackInstanceUpdate, uploadInstanceUpdateBundle,
+  applyInstanceUpdate, fetchInstanceUpdates, rollbackInstanceUpdate, uploadInstanceUpdateBundle,
   type ApiInstanceSettings, type ApiInstanceUpdatesResponse,
 } from '../../lib/api'
 import { fmtDateTime } from '../../lib/format'
+import { formatUserError } from '../../lib/errors'
 
 export type UpdatesDraftFields = {
   updates_window_enabled: boolean
@@ -46,6 +48,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
   const [bundleFile, setBundleFile] = useState<File | null>(null)
   const [msg, setMsg] = useState('')
   const [err, setErr] = useState('')
+  const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
 
   const reload = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -56,7 +59,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
       }
     } catch (e) {
       if (!signal?.aborted) {
-        setErr(e instanceof ApiError ? e.message : t('instance.updates.loadError'))
+        setErr(formatUserError(e, t, 'instance.updates.loadError'))
         setLoading(false)
       }
     }
@@ -106,7 +109,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
       setMsg(t('instance.updates.startedNotice', { version }))
       await waitForRestart(version)
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : t('instance.updates.applyError'))
+      setErr(formatUserError(e, t, 'instance.updates.applyError'))
       await reload()
     } finally {
       setBusy(false)
@@ -122,7 +125,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
       setMsg(t('instance.updates.startedNotice', { version: res.run?.to_version || bundleFile.name }))
       await waitForRestart(res.run?.to_version || '')
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : t('instance.updates.uploadError'))
+      setErr(formatUserError(e, t, 'instance.updates.uploadError'))
       await reload()
     } finally {
       setBusy(false)
@@ -131,14 +134,14 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
 
   const triggerRollback = async (version: string) => {
     const cleanVer = version.replace(/^v/, '')
-    if (busy || !window.confirm(t('instance.updates.rollbackConfirm', { version: cleanVer }))) return
+    if (busy || !(await askConfirm(t('instance.updates.rollbackConfirm', { version: cleanVer }), { danger: true }))) return
     setBusy(true); setMsg(''); setErr('')
     try {
       await rollbackInstanceUpdate(base, 'include')
       setMsg(t('instance.updates.rollbackStartedNotice', { version: cleanVer }))
       await waitForRestart(cleanVer)
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : t('instance.updates.rollbackError'))
+      setErr(formatUserError(e, t, 'instance.updates.rollbackError'))
       await reload()
     } finally {
       setBusy(false)
@@ -149,6 +152,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
 
   return (
     <div className="mt-4 space-y-6">
+      {confirmDialog}
       {/* Status banner */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-ctl border border-line bg-surface-2 px-4 py-3">
         <div className="space-y-1 text-[13px]">

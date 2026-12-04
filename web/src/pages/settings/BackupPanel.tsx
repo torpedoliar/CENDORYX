@@ -4,10 +4,11 @@ import { HardDriveDownload, Play } from 'lucide-react'
 import { Badge, Button, MechLabel } from '../../components/ui'
 import { FormRow, inputCls } from '../../components/Modal'
 import {
-  ApiError, fetchInstanceBackups, runInstanceBackup,
+  fetchInstanceBackups, runInstanceBackup,
   type ApiBackupRun, type ApiBackupsList, type ApiInstanceSettings,
 } from '../../lib/api'
 import { fmtDateTime } from '../../lib/format'
+import { formatUserError } from '../../lib/errors'
 
 export type BackupDraftFields = {
   backup_enabled: boolean
@@ -74,7 +75,7 @@ export function BackupPanel({ base, loaded, draft, dirty, onUpdate }: Props) {
       setMsg(t('instance.backup.runSuccess', { file: res.run.file_name || 'archive' }))
       await reload()
     } catch (e) {
-      setErr(e instanceof ApiError ? e.message : t('instance.backup.runError'))
+      setErr(formatUserError(e, t, 'instance.backup.runError'))
       await reload()
     } finally {
       setRunning(false)

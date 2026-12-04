@@ -58,7 +58,7 @@ export function SecurityCard() {
     }
   }
 
-  const confirm = async () => {
+  const confirmEnable = async () => {
     setError(''); setBusy(true)
     try {
       await confirmTwoFactor(base, secret, code, password)
@@ -144,7 +144,7 @@ export function SecurityCard() {
             <Button variant="ghost" onClick={close}>{t('common.cancel')}</Button>
             {open === 'off' && <Button variant="danger" disabled={busy || !password} onClick={() => void disable()}>{t('security.disable')}</Button>}
             {open === 'on' && !secret && <Button disabled={busy || !password} onClick={() => void begin()}>{t('common.next')}</Button>}
-            {open === 'on' && secret && <Button variant="primary" disabled={busy || !password || code.length !== 6} onClick={() => void confirm()}>{t('security.enable')}</Button>}
+            {open === 'on' && secret && <Button variant="primary" disabled={busy || !password || code.length !== 6} onClick={() => void confirmEnable()}>{t('security.enable')}</Button>}
           </div>
         </div>
       </Modal>

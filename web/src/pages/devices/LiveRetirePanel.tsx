@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Archive, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button, Card, MechLabel } from '../../components/ui'
-import { ApiError, retireDevice, type ApiDeviceDetail } from '../../lib/api'
+import { retireDevice, type ApiDeviceDetail } from '../../lib/api'
+import { formatUserError } from '../../lib/errors'
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
 import { fmtDateTime } from '../../lib/format'
@@ -43,7 +44,7 @@ export function LiveRetirePanel({ base, device, onRetired }: { base: string; dev
       setTyped('')
       onRetired()
     } catch (e) {
-      toast({ tone: 'info', title: e instanceof ApiError ? e.message : t('device.retireError') })
+      toast({ tone: 'info', title: formatUserError(e, t, 'device.retireError') })
     } finally {
       setBusy(false)
     }

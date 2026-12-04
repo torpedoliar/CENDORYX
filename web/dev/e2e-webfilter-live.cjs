@@ -31,6 +31,7 @@ const check = (label, actual, expectedValue) => {
   if (!policyName || !domain) { console.error('set CENDORYX_WF_POLICY and CENDORYX_WF_DOMAIN'); process.exit(2); }
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  await page.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en'); });
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(String(e)));
 

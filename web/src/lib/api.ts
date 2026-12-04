@@ -121,19 +121,31 @@ export type ApiProvisioningIssue = {
 
 export class ApiError extends Error {
   readonly status: number
+  readonly reason: string
   readonly retryAfterSeconds?: number
   /** The machine-readable `status` string the server sent (e.g. "totp_required"). */
   readonly code?: string
   readonly preflight?: ApiKioskPreflight
   readonly issues?: ApiProvisioningIssue[]
-  constructor(status: number, message: string, retryAfterSeconds?: number, code?: string, preflight?: ApiKioskPreflight, issues?: ApiProvisioningIssue[]) {
+  readonly requestId?: string
+  constructor(
+    status: number,
+    message: string,
+    retryAfterSeconds?: number,
+    code?: string,
+    preflight?: ApiKioskPreflight,
+    issues?: ApiProvisioningIssue[],
+    requestId?: string,
+  ) {
     super(message)
     this.name = "ApiError"
     this.status = status
+    this.reason = message
     this.retryAfterSeconds = retryAfterSeconds
     this.code = code
     this.preflight = preflight
     this.issues = issues
+    this.requestId = requestId
   }
 }
 
@@ -160,6 +172,7 @@ async function readApiErrorBody(res: Response): Promise<ApiError> {
   let code: string | undefined
   let preflight: ApiKioskPreflight | undefined
   let issues: ApiProvisioningIssue[] | undefined
+  let requestId = res.headers.get("X-Request-Id")?.trim() || undefined
   try {
     const body = await res.json()
     if (body && typeof body.reason === "string") reason = body.reason
@@ -167,10 +180,13 @@ async function readApiErrorBody(res: Response): Promise<ApiError> {
     if (body && typeof body.retry_after_seconds === "number") retryAfterSeconds = body.retry_after_seconds
     if (body && body.preflight && typeof body.preflight === "object") preflight = body.preflight as ApiKioskPreflight
     if (body && Array.isArray(body.issues)) issues = body.issues as ApiProvisioningIssue[]
+    if (!requestId && body && typeof body.request_id === "string" && body.request_id.trim()) {
+      requestId = body.request_id.trim()
+    }
   } catch {
     // keep the status-only reason
   }
-  return new ApiError(res.status, reason, retryAfterSeconds, code, preflight, issues)
+  return new ApiError(res.status, reason, retryAfterSeconds, code, preflight, issues, requestId)
 }
 
 export type ApiCustodySession = {

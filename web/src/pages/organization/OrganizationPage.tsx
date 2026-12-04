@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { KeyRound, Plus, ShieldOff, Trash2 } from 'lucide-react'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { inputCls } from '../../components/Modal'
+import { useConfirmDialog } from '../../components/ConfirmDialog'
 import {
   ApiError, createGroup, createSite, deleteGroup, deleteSite, fetchAdmins, inviteAdmin, resetAdminPassword, resetAdminTwoFactor,
   resolveApiBase, updateAdmin, updateGroup, updateSite,
@@ -13,6 +15,7 @@ import { ADMINS_MANAGE_ROLES, ORG_MANAGE_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { useTaxonomy } from '../../app/Taxonomy'
 import { useToast } from '../../app/toast'
+import { formatUserError } from '../../lib/errors'
 
 const ROLES: AdminRole[] = ['owner', 'admin', 'operator_manager', 'helpdesk', 'viewer']
 const MODES: DeviceMode[] = ['dedicated', 'shared_login', 'shared_anonymous']
@@ -45,13 +48,12 @@ export function OrganizationPage() {
   )
 }
 
-function failure(t: (k: string) => string, e: unknown): string {
+function failure(t: TFunction, e: unknown): string {
   if (e instanceof ApiError) {
     if (e.status === 409 && e.code === 'in_use') return t('org.inUse')
     if (e.status === 409 && e.code === 'last_owner') return t('org.lastOwner')
-    return e.message
   }
-  return t('org.error')
+  return formatUserError(e, t, 'org.error')
 }
 
 type FenceDraft = { latitude: string; longitude: string; radius_m: string }
@@ -80,6 +82,7 @@ function SitesAndGroups({ base }: { base: string }) {
   const [site, setSite] = useState({ name: '', time_zone: 'Asia/Jakarta', latitude: '', longitude: '', radius_m: '' })
   const [editingFence, setEditingFence] = useState<(FenceDraft & { id: string }) | null>(null)
   const [group, setGroup] = useState({ site_id: '', name: '', device_mode: 'dedicated' as DeviceMode })
+  const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
   const run = async (fn: () => Promise<unknown>, ok: string): Promise<boolean> => {
     setBusy(true); setErr('')
     try { await fn(); toast({ tone: 'ok', title: ok }); reload(); return true } catch (e) { setErr(failure(t, e)); return false } finally { setBusy(false) }
@@ -114,7 +117,9 @@ function SitesAndGroups({ base }: { base: string }) {
                       if (name && name.trim() !== s.name) void run(() => updateSite(base, s.id, { name: name.trim() }), t('org.saved'))
                     }}>{t('org.rename')}</Button>
                     <Button size="sm" variant="ghost" disabled={busy} aria-label={t('org.deleteSite', { name: s.name })} onClick={() => {
-                      if (window.confirm(t('org.deleteConfirm', { name: s.name }))) void run(() => deleteSite(base, s.id), t('org.deleted', { name: s.name }))
+                      void askConfirm(t('org.deleteConfirm', { name: s.name }), { danger: true }).then((ok) => {
+                        if (ok) void run(() => deleteSite(base, s.id), t('org.deleted', { name: s.name }))
+                      })
                     }}><Trash2 className="size-3.5" /></Button>
                   </span>
                 </div>
@@ -180,7 +185,9 @@ function SitesAndGroups({ base }: { base: string }) {
                   {MODES.map((m) => <option key={m} value={m}>{t('org.mode.' + m)}</option>)}
                 </select>
                 <Button size="sm" variant="ghost" disabled={busy} aria-label={t('org.deleteGroup', { name: g.name })} onClick={() => {
-                  if (window.confirm(t('org.deleteConfirm', { name: g.name }))) void run(() => deleteGroup(base, g.id), t('org.deleted', { name: g.name }))
+                  void askConfirm(t('org.deleteConfirm', { name: g.name }), { danger: true }).then((ok) => {
+                    if (ok) void run(() => deleteGroup(base, g.id), t('org.deleted', { name: g.name }))
+                  })
                 }}><Trash2 className="size-3.5" /></Button>
               </span>
             </li>
@@ -203,6 +210,7 @@ function SitesAndGroups({ base }: { base: string }) {
         </form>
       </Card>
       {err && <p role="alert" className="text-[13px] text-danger lg:col-span-2">{err}</p>}
+      {confirmDialog}
     </div>
   )
 }
@@ -215,6 +223,7 @@ function Admins({ base, selfId }: { base: string; selfId: string }) {
   const [err, setErr] = useState('')
   const [link, setLink] = useState<{ email: string; r: ApiResetLink } | null>(null)
   const [form, setForm] = useState({ email: '', display_name: '', role: 'helpdesk' as AdminRole })
+  const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
   const load = useCallback(async (signal?: AbortSignal) => {
     try { setList(await fetchAdmins(base, signal)) } catch (e) { if (!signal?.aborted) setErr(failure(t, e)) }
   }, [base, t])
@@ -265,7 +274,9 @@ function Admins({ base, selfId }: { base: string; selfId: string }) {
                 </Button>
                 {a.two_factor && a.id !== selfId && (
                   <Button size="sm" disabled={busy} aria-label={t('org.reset2fa', { email: a.email })} onClick={() => {
-                    if (window.confirm(t('org.reset2faConfirm', { email: a.email }))) void run(() => resetAdminTwoFactor(base, a.id), t('org.saved'))
+                    void askConfirm(t('org.reset2faConfirm', { email: a.email }), { danger: true }).then((ok) => {
+                      if (ok) void run(() => resetAdminTwoFactor(base, a.id), t('org.saved'))
+                    })
                   }}><ShieldOff className="size-3.5" /></Button>
                 )}
               </span>
@@ -292,6 +303,7 @@ function Admins({ base, selfId }: { base: string; selfId: string }) {
         <p className="px-5 pb-4 text-[12px] text-ink-3">{t('org.inviteNote')}</p>
         {err && <p role="alert" className="px-5 pb-4 text-[13px] text-danger">{err}</p>}
       </Card>
+      {confirmDialog}
     </div>
   )
 }

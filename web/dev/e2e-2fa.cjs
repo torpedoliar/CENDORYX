@@ -45,6 +45,7 @@ function totp(b32) {
   if (!password) { console.error('usage: node dev/e2e-2fa.cjs <password>'); process.exit(2); }
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 950 } });
+  await page.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en'); });
   const errs = []; page.on('pageerror', (e) => errs.push(String(e)));
 
   const signIn = async (code) => {

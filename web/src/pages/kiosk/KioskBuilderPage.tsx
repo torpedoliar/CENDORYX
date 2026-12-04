@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Link } from '@tanstack/react-router'
 import { AnimatePresence, Reorder, motion, useDragControls } from 'motion/react'
 import { AlertTriangle, Check, Eye, EyeOff, GripVertical, Info, KeyRound, Lock, Plus, RefreshCw, Rocket, Save, Smartphone, Tablet, Undo2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -20,6 +21,7 @@ import {
   type KioskConfig, type KioskItem, type KioskProfile,
 } from './kioskModel'
 import { KioskPreview } from './KioskPreview'
+import { formatPreflightBlocked, formatUserError, LocalValidationError } from '../../lib/errors'
 
 const LAUNCHER_PKG = 'id.cendoryx.agent'
 const PKG_RE = /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/
@@ -346,7 +348,7 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
 
   const buildUpdatedRules = async (opts: { skipPinValidation?: boolean } = {}): Promise<{ revision: number; rules: Record<string, unknown> }> => {
     if (!active || !draft) throw new Error('missing profile')
-    if (!opts.skipPinValidation && newPin && !validExitPin(newPin)) throw new Error(t('pol.live.rule.exitPinInvalid'))
+    if (!opts.skipPinValidation && newPin && !validExitPin(newPin)) throw new LocalValidationError('pol.live.rule.exitPinInvalid')
     const latest = await fetchPolicyDetail(base, active.policy_id, { credentials: 'include' })
     const rules = currentRules(latest)
     const priorKiosk = (rules['kiosk'] as Record<string, unknown> | undefined) ?? {}
@@ -369,7 +371,7 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
       setPreflight(report)
     } catch (e) {
       setPreflight(null)
-      setPreflightError(e instanceof Error ? e.message : t('kiosk.preflightError'))
+      setPreflightError(formatUserError(e, t, 'kiosk.preflightError'))
     } finally {
       setPreflightLoading(false)
     }
@@ -391,7 +393,7 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
       toast({ tone: 'ok', title: t('kiosk.draftSaved') })
       await loadProfiles(undefined, active.group_id)
     } catch (e) {
-      setError(e instanceof ApiError && e.status === 409 ? t('kiosk.conflictError') : e instanceof Error ? e.message : t('kiosk.liveError'))
+      setError(e instanceof ApiError && e.status === 409 ? t('kiosk.conflictError') : formatUserError(e, t, 'kiosk.liveError'))
     } finally {
       setBusy(false)
     }
@@ -418,11 +420,11 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
     } catch (e) {
       if (e instanceof ApiError && e.status === 422 && e.preflight) {
         setPreflight(e.preflight)
-        setError(e.message)
+        setError(formatPreflightBlocked(e.preflight.publish_blocked_reason, t).text)
       } else if (e instanceof ApiError && e.status === 409) {
         setError(t('kiosk.conflictError'))
       } else {
-        setError(e instanceof Error ? e.message : t('kiosk.liveError'))
+        setError(formatUserError(e, t, 'kiosk.liveError'))
       }
     } finally {
       setBusy(false)
@@ -563,6 +565,18 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
                   <span>{t('kiosk.preflightItemsMismatch')}</span>
                 </div>
               )}
+              {(preflight.publish_blocked_reason === 'release_not_approved' || preflight.publish_blocked_reason === 'release_not_launchable') && (() => {
+                const blocked = formatPreflightBlocked(preflight.publish_blocked_reason, t)
+                return (
+                  <div role="alert" className="flex flex-wrap items-center gap-2 rounded-ctl border border-danger/40 bg-danger-soft px-3 py-2.5 text-[13px] text-danger">
+                    <AlertTriangle className="size-4 shrink-0" />
+                    <span>{blocked.text}</span>
+                    {blocked.linkTo && blocked.linkLabel && (
+                      <Link to={blocked.linkTo} className="ml-auto font-semibold underline underline-offset-2">{blocked.linkLabel} →</Link>
+                    )}
+                  </div>
+                )
+              })()}
               <div className="flex flex-wrap items-center gap-2 text-[13px]">
                 <Badge tone={preflight.ready ? 'ok' : 'warn'}>
                   {t('kiosk.preflightSummary', { ready: preflight.satisfied_count, total: preflight.target_device_count })}

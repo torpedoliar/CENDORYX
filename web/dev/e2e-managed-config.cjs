@@ -15,6 +15,7 @@ const DEVICE = process.env.T21_DEVICE
   const browser = await chromium.launch({ channel: 'chrome', headless: true })
   try {
     const page = await browser.newPage({ viewport: { width: 1400, height: 1000 } })
+    await page.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en') })
     const errors = []
     page.on('pageerror', e => errors.push(String(e)))
     await page.goto(`${DASH}/?api=${API}#/policies`)
@@ -29,8 +30,8 @@ const DEVICE = process.env.T21_DEVICE
     // A draft left by an earlier run shows its rule instead of the pickers; clear it first.
     const removeRule = editor.getByRole('button', { name: /Remove managed configuration|Hapus konfigurasi terkelola/i })
     if (await removeRule.count()) {
-      page.once('dialog', d => d.accept())
       await removeRule.click()
+      await page.getByTestId('confirm-dialog-proceed').click()
       await page.waitForTimeout(500)
     }
     const appSelect = editor.getByLabel(/Application|Aplikasi/i)

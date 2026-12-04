@@ -25,6 +25,7 @@ function detail(published, { draft, publishedVersion = 1, hasDraft = false, revi
 }
 
 async function withMocks(page, state) {
+  await page.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en'); });
   await page.route('**/v1/**', async (route) => {
     const request = route.request();
     const url = new URL(request.url());

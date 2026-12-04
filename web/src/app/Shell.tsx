@@ -95,7 +95,7 @@ function Sidebar() {
             endpoint yet, and showing a fake quota next to a real sign-in would mislead. */}
         {!liveSession && <>
           <div className="flex items-baseline justify-between">
-            <MechLabel>Seats</MechLabel>
+            <MechLabel>{t('shell.seats')}</MechLabel>
             <span className="font-mono text-[12px] text-ink-2">{fmtNum(used)} / {fmtNum(tenant.seats)}</span>
           </div>
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-sunken">
