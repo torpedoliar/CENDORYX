@@ -690,70 +690,46 @@ func TestBeginEnrollmentNonceRejectsExpiredToken(t *testing.T) {
 }
 
 func TestSweepEnrollmentRejectionsRetention(t *testing.T) {
-	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
-	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
-	if url == "" || migrator == "" {
-		t.Skip("database URLs not set")
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	pApp, err := Open(ctx, url)
-	if err != nil {
-		t.Fatalf("open app role: %v", err)
-	}
-	defer pApp.Close()
-	pMig, err := Open(ctx, migrator)
-	if err != nil {
-		t.Fatalf("open migrator: %v", err)
-	}
-	defer pMig.Close()
+	f := openPolicyFixture(t, ctx)
 
-	const tenantA = "00000000-0000-0000-0000-000000000011"
-	const tenantB = "00000000-0000-0000-0000-000000000012"
-	const groupA = "00000000-0000-0000-0000-000000000031"
-	const groupB = "00000000-0000-0000-0000-000000000032"
-	suffix := time.Now().UnixNano()
 	now := time.Now().UTC()
-	actor := AuditActor{Kind: "cli", Identifier: fmt.Sprintf("sweep-rej-%d", suffix)}
-	cleanup := func() {
-		bg := context.Background()
-		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE actor_identifier = $1 OR (action = 'enrollment.refused' AND occurred_at >= $2)", actor.Identifier, now.Add(-35*24*time.Hour))
-		_, _ = pMig.pool.Exec(bg, "DELETE FROM enrollment_token WHERE created_at >= $1", now.Add(-time.Minute))
-	}
-	cleanup()
-	defer cleanup()
-
 	rawA, _, _ := newDeviceCredential()
 	rawB, _, _ := newDeviceCredential()
-	tokA, err := pApp.IssueEnrollmentToken(ctx, tenantA, IssueEnrollment{
-		GroupID: groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(rawA),
+	tokA, err := f.app.IssueEnrollmentToken(ctx, probeTenantA, IssueEnrollment{
+		GroupID: f.groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(rawA),
 		ExpiresAt: now.Add(time.Hour), MaxUses: 1,
-	}, now, actor)
+	}, now, f.actor)
 	if err != nil {
 		t.Fatalf("issue A: %v", err)
 	}
-	tokB, err := pApp.IssueEnrollmentToken(ctx, tenantB, IssueEnrollment{
-		GroupID: groupB, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(rawB),
+	tokB, err := f.app.IssueEnrollmentToken(ctx, probeTenantB, IssueEnrollment{
+		GroupID: f.groupB, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(rawB),
 		ExpiresAt: now.Add(time.Hour), MaxUses: 1,
-	}, now, actor)
+	}, now, f.actor)
 	if err != nil {
 		t.Fatalf("issue B: %v", err)
 	}
+	t.Cleanup(func() {
+		bg := context.Background()
+		_, _ = f.mig.pool.Exec(bg, "DELETE FROM audit_event WHERE action = 'enrollment.refused' AND details->>'token_id' = ANY($1)", []string{tokA.ID, tokB.ID})
+	})
 
 	oldTime := now.Add(-31 * 24 * time.Hour)
 	freshTime := now.Add(-5 * 24 * time.Hour)
-	if err := pApp.RecordEnrollmentRejection(ctx, tenantA, tokA.ID, "token", "token_expired", "SN-OLD-1111", "", oldTime); err != nil {
+	if err := f.app.RecordEnrollmentRejection(ctx, probeTenantA, tokA.ID, "token", "token_expired", "SN-OLD-1111", "", oldTime); err != nil {
 		t.Fatal(err)
 	}
-	if err := pApp.RecordEnrollmentRejection(ctx, tenantA, tokA.ID, "token", "token_revoked", "SN-NEW-2222", "", freshTime); err != nil {
+	if err := f.app.RecordEnrollmentRejection(ctx, probeTenantA, tokA.ID, "token", "token_revoked", "SN-NEW-2222", "", freshTime); err != nil {
 		t.Fatal(err)
 	}
-	if err := pApp.RecordEnrollmentRejection(ctx, tenantB, tokB.ID, "token", "token_expired", "SN-OTR-3333", "", oldTime); err != nil {
+	if err := f.app.RecordEnrollmentRejection(ctx, probeTenantB, tokB.ID, "token", "token_expired", "SN-OTR-3333", "", oldTime); err != nil {
 		t.Fatal(err)
 	}
 
 	cutoff := now.Add(-time.Duration(RejectionRetentionDays) * 24 * time.Hour)
-	deleted, err := pApp.SweepEnrollmentRejections(ctx, tenantA, cutoff, 5000)
+	deleted, err := f.app.SweepEnrollmentRejections(ctx, probeTenantA, cutoff, 5000)
 	if err != nil {
 		t.Fatalf("SweepEnrollmentRejections: %v", err)
 	}
@@ -762,10 +738,10 @@ func TestSweepEnrollmentRejectionsRetention(t *testing.T) {
 	}
 
 	var leftA, leftB int
-	if err := pMig.pool.QueryRow(ctx, "SELECT count(*) FROM enrollment_rejection WHERE token_id = $1::uuid", tokA.ID).Scan(&leftA); err != nil {
+	if err := f.mig.pool.QueryRow(ctx, "SELECT count(*) FROM enrollment_rejection WHERE token_id = $1::uuid", tokA.ID).Scan(&leftA); err != nil {
 		t.Fatal(err)
 	}
-	if err := pMig.pool.QueryRow(ctx, "SELECT count(*) FROM enrollment_rejection WHERE token_id = $1::uuid", tokB.ID).Scan(&leftB); err != nil {
+	if err := f.mig.pool.QueryRow(ctx, "SELECT count(*) FROM enrollment_rejection WHERE token_id = $1::uuid", tokB.ID).Scan(&leftB); err != nil {
 		t.Fatal(err)
 	}
 	if leftA != 1 || leftB != 1 {
