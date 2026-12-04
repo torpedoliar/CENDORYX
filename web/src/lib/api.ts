@@ -746,11 +746,22 @@ export async function fetchEnrollmentTokens(
   return body
 }
 
+export type ApiEnrollmentRejection = {
+  id: string
+  category: 'token' | 'device' | 'license' | string
+  reason_code: string
+  serial_number?: string
+  occurred_at: string
+  last_seen_at?: string
+  attempt_count?: number
+}
+
 export type ApiEnrollmentBatchProgress = {
   token: ApiEnrollmentToken
   active_device_count: number
   devices: { id: string; serial_number?: string; last_seen_at?: string }[]
   next_page_token: string
+  rejections?: ApiEnrollmentRejection[]
 }
 
 export async function fetchEnrollmentBatchProgress(base: string, id: string, pageToken?: string, signal?: AbortSignal): Promise<ApiEnrollmentBatchProgress> {

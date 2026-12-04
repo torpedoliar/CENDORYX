@@ -73,6 +73,9 @@ func TestEnrollmentBatchProgressReturnsMetadataWithoutSecrets(t *testing.T) {
 		Token:             store.EnrollmentToken{ID: id, GroupID: testGroupID, UsesCount: 3, MaxUses: &max, CreatedAt: seen, WifiSSID: "Gudang"},
 		ActiveDeviceCount: 2,
 		Devices:           []store.EnrollmentBatchDevice{{ID: "d-1", SerialNumber: &serial, LastSeenAt: &seen}},
+		RecentRejections: []store.EnrollmentRejection{{
+			ID: "r-1", Category: "license", ReasonCode: "seat_limit_reached", SerialHint: "****1234", OccurredAt: seen, LastSeenAt: seen, AttemptCount: 3,
+		}},
 	}}
 	h, cookie := batchServer(t, en)
 	rr := do(h, cookie, http.MethodGet, "/v1/enrollment-tokens/"+id+"/progress", "")
@@ -83,7 +86,7 @@ func TestEnrollmentBatchProgressReturnsMetadataWithoutSecrets(t *testing.T) {
 		t.Fatalf("cache-control=%q", got)
 	}
 	body := rr.Body.String()
-	for _, want := range []string{`"active_device_count":2`, `"uses_count":3`, "SN-1", "Gudang"} {
+	for _, want := range []string{`"active_device_count":2`, `"uses_count":3`, "SN-1", "Gudang", `"rejections"`, `"seat_limit_reached"`, `"****1234"`, `"attempt_count":3`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body missing %q: %s", want, body)
 		}

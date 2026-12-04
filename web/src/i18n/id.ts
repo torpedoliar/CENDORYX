@@ -862,7 +862,8 @@ export const id: Shape<typeof en> = {
       "sendText": "Kirim",
       "inputHint": "Klik layar untuk ketuk, geser untuk usap",
       "inputRejected": "Perangkat belum siap menerima input"
-    }
+    },
+    "retiredReprovisionHint": "Untuk mendaftarkan ulang perangkat ini: reset pabrik lalu pindai QR provisioning baru dari site yang sama, atau jalankan skrip ADB dengan flag -Reprovision (Windows PowerShell) atau --reprovision (macOS/Linux Bash)."
   },
   "rule": {
     "kiosk_multi": "Kiosk — {{apps}} aplikasi",
@@ -1955,6 +1956,11 @@ export const id: Shape<typeof en> = {
       "empty": "Belum ada peristiwa dipilih",
       "emptyHint": "Pilih satu baris untuk membaca catatan lengkap, ID permintaan, dan diff sebelum/sesudah.",
       "close": "Tutup panel detail"
+    },
+    "enrollmentRefused": {
+      "title": "Pendaftaran perangkat ditolak",
+      "tokenLabel": "Token",
+      "serialLabel": "Petunjuk perangkat"
     }
   },
   "commands": {
@@ -2141,6 +2147,24 @@ export const id: Shape<typeof en> = {
     "wifiNotes": {
       "autoConnect": "Perangkat tersambung otomatis ke {{ssid}} ({{security}}) sebelum mengunduh agent. Kata sandi hanya disematkan di QR dan tidak pernah ditampilkan di sini.",
       "manual": "QR ini tidak menyematkan Wi-Fi. Pilih jaringan Wi-Fi secara manual di perangkat sebelum mengunduh agent."
+    },
+    "batchRejectionsTitle": "Penolakan terbaru",
+    "batchRejectionsEmpty": "Belum ada penolakan pendaftaran untuk token ini.",
+    "rejectionCategories": {
+      "token": "Token",
+      "device": "Perangkat",
+      "license": "Lisensi"
+    },
+    "rejectionReasons": {
+      "token_expired": "Token sudah kedaluwarsa",
+      "token_revoked": "Token sudah dicabut",
+      "token_exhausted": "Kuota token sudah habis",
+      "group_not_found": "Grup tujuan tidak ditemukan",
+      "seat_limit_reached": "Kuota lisensi perangkat sudah penuh",
+      "device_already_enrolled": "Perangkat sudah terdaftar dengan token lain",
+      "device_serial_conflict": "Nomor seri sudah dipakai perangkat lain",
+      "device_site_mismatch": "Perangkat yang dipensiunkan berasal dari site lain",
+      "device_credential_in_use": "Token tidak dapat dipakai ulang setelah perangkat aktif"
     }
   },
   "org": {

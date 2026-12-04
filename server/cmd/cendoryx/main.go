@@ -255,6 +255,12 @@ func run(ctx context.Context) {
 				_, _ = reader.FinishRemoteSession(stopCtx, tenantID, sessionID, reason, store.AuditActor{Kind: "system", Identifier: "system:remote-relay"}, time.Now().UTC())
 			})
 			defer opts.RemoteHub.Close()
+			opts.RefusalQueue = httpapi.NewRefusalQueue(reader, httpapi.DefaultRefusalQueueCapacity)
+			defer func() {
+				drainCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = opts.RefusalQueue.Close(drainCtx)
+			}()
 			opts.APKDir = cfg.APKDir
 			opts.Org = reader
 			// Licensing (ADR 0008 / ADR 0059): trusted authority public keys come from the
@@ -539,6 +545,11 @@ func run(ctx context.Context) {
 			if err := srv.Shutdown(shutCtx); err != nil {
 				slog.Error("shutdown failed", "address", srv.Addr, "error", err)
 				failed = true
+			}
+		}
+		if opts.RefusalQueue != nil {
+			if err := opts.RefusalQueue.Close(shutCtx); err != nil {
+				slog.Warn("enrollment refusal queue drain incomplete", "error", err)
 			}
 		}
 		if failed {

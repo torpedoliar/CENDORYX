@@ -123,8 +123,9 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 		return EnrolledDevice{}, err
 	}
 	// Revoked and expired are absolute: neither may mint a new credential, not even for the
-	// device that enrolled with this token before. "Exhausted" is deliberately NOT checked
-	// here — a handset retrying its own enrollment has already spent the use it needs.
+	// device that enrolled with this token before. "Exhausted" is checked below only for
+	// non-retry lookups so an exhausted token cannot probe whether a device exists under
+	// another token while a legitimate same-token retry still succeeds.
 	switch tok.Status(now) {
 	case "revoked":
 		return EnrolledDevice{}, ErrEnrollmentRevoked
@@ -138,8 +139,19 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 
 	var existingID, existingToken string
 	var existingRetired *time.Time
-	err = tx.QueryRow(ctx, "SELECT id::text, COALESCE(enrolled_via_token_id::text, ''), retired_at FROM device WHERE device_key = $1 FOR UPDATE", req.DeviceKey).
-		Scan(&existingID, &existingToken, &existingRetired)
+	if tok.Status(now) == "exhausted" {
+		err = tx.QueryRow(ctx, "SELECT id::text, enrolled_via_token_id::text, retired_at FROM device WHERE device_key = $1 AND enrolled_via_token_id = $2::uuid AND retired_at IS NULL FOR UPDATE", req.DeviceKey, tok.ID).
+			Scan(&existingID, &existingToken, &existingRetired)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return EnrolledDevice{}, ErrEnrollmentExhausted
+		}
+		if err != nil {
+			return EnrolledDevice{}, fmt.Errorf("look up device: %w", err)
+		}
+	} else {
+		err = tx.QueryRow(ctx, "SELECT id::text, COALESCE(enrolled_via_token_id::text, ''), retired_at FROM device WHERE device_key = $1 FOR UPDATE", req.DeviceKey).
+			Scan(&existingID, &existingToken, &existingRetired)
+	}
 	switch {
 	case err == nil && existingRetired != nil:
 		// A retired handset enrolling again (migration 0038): reactivate the same row in the

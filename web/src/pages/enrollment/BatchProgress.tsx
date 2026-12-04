@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Button, Card } from '../../components/ui'
+import { Badge, Button, Card } from '../../components/ui'
 import { fetchEnrollmentBatchProgress, type ApiEnrollmentBatchProgress } from '../../lib/api'
 import { fmtDateTime } from '../../lib/format'
 
@@ -39,6 +39,26 @@ export function BatchProgress({ base, id, close }: { base: string; id: string; c
         </li>)}
       </ul>
       <Button size="sm" disabled={!result.next_page_token} onClick={() => setCursor(result.next_page_token)}>{t('live.next')}</Button>
+      <div className="space-y-2 border-t border-line pt-3" data-testid="batch-rejections">
+        <h4 className="text-xs font-semibold uppercase tracking-wide text-ink-2">{t('enrollLive.batchRejectionsTitle')}</h4>
+        {!result.rejections || result.rejections.length === 0 ? (
+          <p className="text-xs text-ink-3">{t('enrollLive.batchRejectionsEmpty')}</p>
+        ) : (
+          <ul className="max-h-56 divide-y divide-line overflow-auto">
+            {result.rejections.map((rej) => (
+              <li key={rej.id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone="warn">{t('enrollLive.rejectionCategories.' + rej.category, { defaultValue: rej.category })}</Badge>
+                  <span className="font-medium text-ink">{t('enrollLive.rejectionReasons.' + rej.reason_code, { defaultValue: rej.reason_code })}</span>
+                  {rej.serial_number && <span className="font-mono text-ink-2">{rej.serial_number}</span>}
+                  {(rej.attempt_count ?? 1) > 1 && <span className="font-mono text-ink-3">({rej.attempt_count}×)</span>}
+                </div>
+                <time className="font-mono text-ink-3" dateTime={rej.last_seen_at ?? rej.occurred_at}>{fmtDateTime(Date.parse(rej.last_seen_at ?? rej.occurred_at))}</time>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </>}
   </Card>
 }

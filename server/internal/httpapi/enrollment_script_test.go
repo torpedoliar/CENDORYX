@@ -1691,6 +1691,102 @@ func TestEnrollmentScriptsVc9ProvisioningVerification(t *testing.T) {
 	}
 }
 
+func TestEnrollmentScriptDetectsUpdateIncompatible(t *testing.T) {
+	apkBytes := []byte("fake-apk-payload-for-install-detection")
+	apkSum := sha256.Sum256(apkBytes)
+	apkSHA := hex.EncodeToString(apkSum[:])
+	ts, fullchainPEM, _ := staticPrivateCATLSServer(t, apkBytes)
+
+	data := adbScriptData{
+		GroupName:         "Lab P2",
+		TokenIDs:          []string{"00000000-0000-4000-8000-000000000899"},
+		ExpiresAt:         "2026-12-03T12:00:00Z",
+		DeviceCount:       1,
+		ServerURL:         "https://10.10.6.9:8443",
+		Tokens:            []string{"tokP2InstallErr1"},
+		SPKIPins:          "9/UmRiDUr9Zg+GmhpBOewfuXZN0bJ7c1r/YLMFmWn70=",
+		AgentAPKURL:       ts.URL + AgentAPKPath,
+		ExpectedAPKSHA256: apkSHA,
+		ServerCAPEM:       fullchainPEM,
+	}
+
+	psScript := renderPowerShellProvisionScript(data)
+	shScript := renderBashProvisionScript(data)
+	for name, body := range map[string]string{"ps1": psScript, "sh": shScript} {
+		for _, want := range []string{
+			"INSTALL_FAILED_UPDATE_INCOMPATIBLE",
+			"INSTALL_FAILED_VERSION_DOWNGRADE",
+			"beda kunci tanda tangan",
+			"perlu reset pabrik",
+		} {
+			if !strings.Contains(body, want) {
+				t.Fatalf("%s script missing %q", name, want)
+			}
+		}
+	}
+	if strings.Contains(shScript, `install -r "$tmp_apk" >/dev/null 2>&1`) {
+		t.Fatal("sh script still redirects adb install -r output to /dev/null")
+	}
+
+	mockAdb := buildMockAdbBinary(t)
+	runInstallErr := func(t *testing.T, runner string, isPS bool, serial, wantSub string) {
+		t.Helper()
+		dir := t.TempDir()
+		stateDir := filepath.Join(dir, "state")
+		logFile := filepath.Join(dir, "adb.log")
+		var scriptPath string
+		var args []string
+		if isPS {
+			scriptPath = filepath.Join(dir, "p2.ps1")
+			if err := os.WriteFile(scriptPath, []byte(psScript), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath}
+		} else {
+			scriptPath = filepath.Join(dir, "p2.sh")
+			if err := os.WriteFile(scriptPath, []byte(shScript), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			args = []string{scriptPath}
+		}
+		outBytes, err := runProvisionScript(t, runner, args, mockAdb, serial+":device", logFile, stateDir, "")
+		out := string(outBytes)
+		t.Logf("%s (%s) simulation output:\n%s", filepath.Base(runner), serial, out)
+		if err == nil {
+			t.Fatalf("%s (%s) expected non-zero exit on install failure, got 0\n%s", runner, serial, out)
+		}
+		if !strings.Contains(out, wantSub) {
+			t.Fatalf("%s (%s) output missing %q:\n%s", runner, serial, wantSub, out)
+		}
+		logBytes, rerr := os.ReadFile(logFile)
+		if rerr != nil {
+			t.Fatal(rerr)
+		}
+		if strings.Contains(string(logBytes), "tokP2InstallErr1") {
+			t.Fatalf("%s (%s) consumed token despite install failure", runner, serial)
+		}
+	}
+
+	for _, psBin := range findPowerShells() {
+		psBin := psBin
+		tag := strings.TrimSuffix(strings.ToLower(filepath.Base(psBin)), filepath.Ext(psBin))
+		t.Run(tag+"_update_incompatible", func(t *testing.T) {
+			runInstallErr(t, psBin, true, "SER-INCOMPAT_1", "beda kunci tanda tangan")
+		})
+		t.Run(tag+"_version_downgrade", func(t *testing.T) {
+			runInstallErr(t, psBin, true, "SER-DOWNGRADE_1", "INSTALL_FAILED_VERSION_DOWNGRADE")
+		})
+	}
+	if bashBin := findRealBash(); bashBin != "" {
+		t.Run("bash_update_incompatible", func(t *testing.T) {
+			runInstallErr(t, bashBin, false, "SER-INCOMPAT_1", "beda kunci tanda tangan")
+		})
+		t.Run("bash_version_downgrade", func(t *testing.T) {
+			runInstallErr(t, bashBin, false, "SER-DOWNGRADE_1", "INSTALL_FAILED_VERSION_DOWNGRADE")
+		})
+	}
+}
+
 func buildMockAdbBinary(t *testing.T) string {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "cdx-mock-adb-*")
@@ -1763,6 +1859,14 @@ func main() {
 			}
 			return
 		case strings.HasPrefix(rest, "install -r "):
+			if strings.Contains(serial, "INCOMPAT_") {
+				fmt.Fprintln(os.Stderr, "adb: failed to install agent.apk: Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: Existing package id.cendoryx.agent signatures do not match newer version; ignoring!]")
+				os.Exit(1)
+			}
+			if strings.Contains(serial, "DOWNGRADE_") {
+				fmt.Fprintln(os.Stderr, "adb: failed to install agent.apk: Failure [INSTALL_FAILED_VERSION_DOWNGRADE]")
+				os.Exit(1)
+			}
 			fmt.Println("Success")
 			return
 		case rest == "shell dpm set-device-owner id.cendoryx.agent/.admin.CendoryxAdminReceiver":

@@ -859,7 +859,8 @@ export const en = {
       "sendText": "Send",
       "inputHint": "Click screen to tap, drag to swipe",
       "inputRejected": "Device not ready for input yet"
-    }
+    },
+    "retiredReprovisionHint": "To re-enroll this device: either factory-reset it and scan a new provisioning QR for the same site, or run the ADB script with -Reprovision (Windows PowerShell) or --reprovision (macOS/Linux Bash)."
   },
   "rule": {
     "kiosk_multi": "Kiosk — {{apps}} apps",
@@ -1952,6 +1953,11 @@ export const en = {
       "empty": "No event selected",
       "emptyHint": "Select a row to read the full record, its request IDs and the before/after diff.",
       "close": "Close detail panel"
+    },
+    "enrollmentRefused": {
+      "title": "Enrollment refused",
+      "tokenLabel": "Token",
+      "serialLabel": "Device hint"
     }
   },
   "commands": {
@@ -2138,6 +2144,24 @@ export const en = {
     "wifiNotes": {
       "autoConnect": "The device joins {{ssid}} ({{security}}) automatically before downloading the agent. Password is embedded in the QR only and never displayed here.",
       "manual": "No Wi-Fi is embedded in this QR. Select a Wi-Fi network manually on the device before it downloads the agent."
+    },
+    "batchRejectionsTitle": "Recent rejections",
+    "batchRejectionsEmpty": "No enrollment rejections recorded for this token.",
+    "rejectionCategories": {
+      "token": "Token",
+      "device": "Device",
+      "license": "License"
+    },
+    "rejectionReasons": {
+      "token_expired": "Token has expired",
+      "token_revoked": "Token has been revoked",
+      "token_exhausted": "Token quota has been used up",
+      "group_not_found": "Target group no longer exists",
+      "seat_limit_reached": "License seat limit reached",
+      "device_already_enrolled": "Device is already enrolled with another token",
+      "device_serial_conflict": "Serial number is already used by another device",
+      "device_site_mismatch": "Retired device belongs to another site",
+      "device_credential_in_use": "Token cannot be replayed after the device already authenticated"
     }
   },
   "org": {

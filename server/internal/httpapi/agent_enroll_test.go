@@ -15,7 +15,9 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,15 +27,61 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
+type recordedRefusal struct {
+	tokenHash  []byte
+	category   string
+	reasonCode string
+	serial     string
+	deviceKey  string
+	attempts   int
+	now        time.Time
+}
+
 type fakeAgentEnroll struct {
 	out          store.EnrolledDevice
 	err          error
+	beginErr     error
 	gotKey       string
 	calls        int
 	issuedCert   *store.DeviceCertificate
 	issueCertErr error
 	nonce        string
 	consumeErr   error
+
+	mu       sync.Mutex
+	refusals []recordedRefusal
+	gate     chan struct{}
+	entered  chan struct{}
+}
+
+func (f *fakeAgentEnroll) RecordTokenRefusalByHash(ctx context.Context, tokenHash []byte, category, reasonCode, serialNumber, deviceKey string, attempts int, now time.Time) error {
+	if f.entered != nil {
+		select {
+		case f.entered <- struct{}{}:
+		default:
+		}
+	}
+	if f.gate != nil {
+		select {
+		case <-f.gate:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	cp := append([]byte(nil), tokenHash...)
+	f.refusals = append(f.refusals, recordedRefusal{
+		tokenHash: cp, category: category, reasonCode: reasonCode,
+		serial: serialNumber, deviceKey: deviceKey, attempts: attempts, now: now,
+	})
+	return nil
+}
+
+func (f *fakeAgentEnroll) snapshotRefusals() []recordedRefusal {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]recordedRefusal(nil), f.refusals...)
 }
 
 func (f *fakeAgentEnroll) EnrollDevice(_ context.Context, _ string, req store.EnrollmentRequest, _ time.Time) (store.EnrolledDevice, error) {
@@ -53,6 +101,9 @@ func (f *fakeAgentEnroll) IssueDeviceCertificate(_ context.Context, _, _ string,
 	return f.issueCertErr
 }
 func (f *fakeAgentEnroll) BeginEnrollmentNonce(context.Context, string, time.Time) (string, time.Time, error) {
+	if f.beginErr != nil {
+		return "", time.Time{}, f.beginErr
+	}
 	if f.nonce == "" {
 		return "nonce-1", time.Now().Add(10 * time.Minute), nil
 	}
@@ -124,33 +175,208 @@ func TestAgentEnrollIssuesACredentialOnce(t *testing.T) {
 	}
 }
 
-// Every refusal must look identical, or the endpoint becomes an oracle for token state.
-func TestAgentEnrollRefusalsAreIndistinguishable(t *testing.T) {
+// Token refusals (plus pre-token shape checks) must be 100% byte-for-byte identical so
+// an unauthenticated caller cannot probe token state (zero oracle).
+func TestAgentEnrollTokenRefusalsAreIndistinguishable(t *testing.T) {
 	bodies := map[string]string{}
-	for name, err := range map[string]error{
-		"missing":   store.ErrEnrollmentNotFound,
-		"expired":   store.ErrEnrollmentExpired,
-		"revoked":   store.ErrEnrollmentRevoked,
-		"exhausted": store.ErrEnrollmentExhausted,
-		"enrolled":  store.ErrDeviceAlreadyEnrolled,
-		"badkey":    store.ErrDeviceKeyInvalid,
-		"seats":     store.ErrSeatLimitReached,
-		"site":      store.ErrDeviceSiteMismatch,
-		"replay":    store.ErrDeviceCredentialInUse,
+	for name, tc := range map[string]struct {
+		token string
+		body  string
+		err   error
+	}{
+		"missing_header":  {token: "", body: `{"device_key":"TC52-1234"}`},
+		"malformed_body":  {token: "raw-token", body: `not json`},
+		"not_found":       {token: "raw-token", body: `{"device_key":"TC52-1234"}`, err: store.ErrEnrollmentNotFound},
+		"expired":         {token: "raw-token", body: `{"device_key":"TC52-1234"}`, err: store.ErrEnrollmentExpired},
+		"revoked":         {token: "raw-token", body: `{"device_key":"TC52-1234"}`, err: store.ErrEnrollmentRevoked},
+		"exhausted":       {token: "raw-token", body: `{"device_key":"TC52-1234"}`, err: store.ErrEnrollmentExhausted},
+		"group_not_found": {token: "raw-token", body: `{"device_key":"TC52-1234"}`, err: store.ErrGroupNotFound},
+		"badkey":          {token: "raw-token", body: `{"device_key":"!"}`, err: store.ErrDeviceKeyInvalid},
 	} {
-		f := &fakeAgentEnroll{err: err}
+		f := &fakeAgentEnroll{err: tc.err}
 		h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
-		rr := enrollPost(h, "raw-token", `{"device_key":"TC52-1234"}`)
+		rr := enrollPost(h, tc.token, tc.body)
 		if rr.Code != http.StatusForbidden {
 			t.Fatalf("%s: status = %d, want 403", name, rr.Code)
 		}
 		bodies[name] = rr.Body.String()
 	}
-	ref := bodies["missing"]
+	// /v1/agent/enroll/begin token refusals must also match byte-for-byte.
+	for name, tc := range map[string]struct {
+		token string
+		err   error
+		want  int
+	}{
+		"begin_missing":   {token: ""},
+		"begin_not_found": {token: "raw-token", err: store.ErrEnrollmentNotFound},
+		"begin_expired":   {token: "raw-token", err: store.ErrEnrollmentExpired, want: 1},
+		"begin_revoked":   {token: "raw-token", err: store.ErrEnrollmentRevoked, want: 1},
+	} {
+		f := &fakeAgentEnroll{beginErr: tc.err}
+		q := NewRefusalQueue(f, 32)
+		h := New(Options{Devices: &fakeReader{}, Enrollment: f, RefusalQueue: q, Now: time.Now})
+		rr := agentDo(h, http.MethodPost, "/v1/agent/enroll/begin", `{}`, tc.token)
+		if rr.Code != http.StatusForbidden {
+			t.Fatalf("%s: status = %d, want 403", name, rr.Code)
+		}
+		if err := q.Close(context.Background()); err != nil {
+			t.Fatalf("%s: queue close: %v", name, err)
+		}
+		if got := len(f.snapshotRefusals()); got != tc.want {
+			t.Fatalf("%s: recorded refusals = %d, want count %d", name, got, tc.want)
+		}
+		bodies[name] = rr.Body.String()
+	}
+	ref := bodies["not_found"]
+	var parsed struct {
+		Status   string `json:"status"`
+		Reason   string `json:"reason"`
+		Category string `json:"category"`
+	}
+	if err := json.Unmarshal([]byte(ref), &parsed); err != nil {
+		t.Fatalf("decode ref: %v", err)
+	}
+	if parsed.Status != "forbidden" || parsed.Reason != "enrollment was refused" || parsed.Category != "token" {
+		t.Fatalf("unexpected token refusal payload: %+v", parsed)
+	}
 	for name, b := range bodies {
 		if b != ref {
 			t.Fatalf("%s answered %q, others answered %q", name, b, ref)
 		}
+	}
+}
+
+// Post-token refusals return only a coarse category ("device" or "license") while keeping
+// HTTP 403 and the generic reason string unchanged.
+func TestAgentEnrollCoarseCategories(t *testing.T) {
+	cases := map[string]struct {
+		err          error
+		wantCategory string
+	}{
+		"seats":    {err: store.ErrSeatLimitReached, wantCategory: "license"},
+		"enrolled": {err: store.ErrDeviceAlreadyEnrolled, wantCategory: "device"},
+		"serial":   {err: store.ErrDeviceSerialConflict, wantCategory: "device"},
+		"site":     {err: store.ErrDeviceSiteMismatch, wantCategory: "device"},
+		"replay":   {err: store.ErrDeviceCredentialInUse, wantCategory: "device"},
+	}
+	for name, tc := range cases {
+		f := &fakeAgentEnroll{err: tc.err}
+		h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
+		rr := enrollPost(h, "raw-token", `{"device_key":"TC52-1234"}`)
+		if rr.Code != http.StatusForbidden {
+			t.Fatalf("%s: status = %d, want 403", name, rr.Code)
+		}
+		var body struct {
+			Status   string `json:"status"`
+			Reason   string `json:"reason"`
+			Category string `json:"category"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s: decode: %v", name, err)
+		}
+		if body.Status != "forbidden" || body.Reason != "enrollment was refused" || body.Category != tc.wantCategory {
+			t.Fatalf("%s: body = %+v, want category %q", name, body, tc.wantCategory)
+		}
+	}
+}
+
+func TestAgentEnrollDenyIsNonBlockingAndBounded(t *testing.T) {
+	// 1. Slow/blocked recorder MUST NOT delay the HTTP 403 response.
+	gate := make(chan struct{})
+	entered := make(chan struct{}, 8)
+	f := &fakeAgentEnroll{err: store.ErrEnrollmentRevoked, beginErr: store.ErrEnrollmentExpired, gate: gate, entered: entered}
+	q := NewRefusalQueue(f, 16)
+	h := New(Options{Devices: &fakeReader{}, Enrollment: f, RefusalQueue: q, Now: time.Now})
+
+	start := time.Now()
+	rrEnroll := enrollPost(h, "known-tok-1", `{"device_key":"TC52-1234","serial_number":"SN-12345678"}`)
+	rrBegin := agentDo(h, http.MethodPost, "/v1/agent/enroll/begin", `{}`, "known-tok-1")
+	elapsed := time.Since(start)
+	if rrEnroll.Code != http.StatusForbidden || rrBegin.Code != http.StatusForbidden {
+		t.Fatalf("codes = %d/%d, want 403/403", rrEnroll.Code, rrBegin.Code)
+	}
+	if elapsed > 200*time.Millisecond {
+		t.Fatalf("403 responses blocked on recorder (%v)", elapsed)
+	}
+	// Worker entered and is waiting on gate without having blocked HTTP 403.
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("background worker never started")
+	}
+	close(gate)
+	if err := q.Close(context.Background()); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if got := len(f.snapshotRefusals()); got != 2 {
+		t.Fatalf("recorded refusals = %d, want 2", got)
+	}
+
+	// 2. Bounded queue coalesces repeated keys and drops when capacity is full.
+	gate2 := make(chan struct{})
+	entered2 := make(chan struct{}, 8)
+	f2 := &fakeAgentEnroll{gate: gate2, entered: entered2}
+	q2 := NewRefusalQueue(f2, 2)
+	// First item immediately popped by worker and held at gate2, freeing slot 0.
+	if !q2.Enqueue("tok-block", "token", "token_revoked", "SN-00000000", "", time.Now()) {
+		t.Fatal("expected initial item to enqueue")
+	}
+	select {
+	case <-entered2:
+	case <-time.After(time.Second):
+		t.Fatal("worker did not pop initial item")
+	}
+	// Now pending capacity is 2: enqueue 3 identical key-A attempts (coalesced), 1 key-B, 1 key-C (dropped).
+	for i := 0; i < 3; i++ {
+		if !q2.Enqueue("tok-A", "token", "token_exhausted", "SN-11112222", "", time.Now()) {
+			t.Fatalf("key A attempt %d unexpectedly dropped", i)
+		}
+	}
+	if !q2.Enqueue("tok-B", "device", "device_already_enrolled", "SN-33334444", "", time.Now()) {
+		t.Fatal("key B unexpectedly dropped")
+	}
+	if q2.Enqueue("tok-C", "license", "seat_limit_reached", "SN-55556666", "", time.Now()) {
+		t.Fatal("key C should be dropped when queue capacity is full")
+	}
+	if q2.coalesced.Load() != 2 || q2.dropped.Load() != 1 {
+		t.Fatalf("coalesced=%d dropped=%d, want 2/1", q2.coalesced.Load(), q2.dropped.Load())
+	}
+	close(gate2)
+	if err := q2.Close(context.Background()); err != nil {
+		t.Fatalf("close q2: %v", err)
+	}
+	recs := f2.snapshotRefusals()
+	if len(recs) != 3 {
+		t.Fatalf("recs = %d, want 3 (block + coalesced A + B): %+v", len(recs), recs)
+	}
+	if recs[1].reasonCode != "token_exhausted" || recs[1].attempts != 3 {
+		t.Fatalf("coalesced A = %+v, want attempts=3", recs[1])
+	}
+
+	// 3. Clean shutdown on cancelled context drains/stops without leaking goroutines.
+	beforeG := runtime.NumGoroutine()
+	gate3 := make(chan struct{})
+	f3 := &fakeAgentEnroll{gate: gate3}
+	q3 := NewRefusalQueue(f3, 4)
+	q3.Enqueue("tok-shut", "token", "token_revoked", "", "", time.Now())
+	shutCtx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	if err := q3.Close(shutCtx); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Close on blocked worker err = %v, want DeadlineExceeded", err)
+	}
+	if q3.Enqueue("tok-after-close", "token", "token_revoked", "", "", time.Now()) {
+		t.Fatal("enqueue after Close must return false")
+	}
+	// Allow scheduler to park/exit worker cleanly.
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if runtime.NumGoroutine() <= beforeG {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if afterG := runtime.NumGoroutine(); afterG > beforeG {
+		t.Fatalf("goroutine leak after Close: before=%d after=%d", beforeG, afterG)
 	}
 }
 

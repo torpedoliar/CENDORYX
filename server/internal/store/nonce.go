@@ -47,9 +47,9 @@ func (p *PG) BeginEnrollmentNonce(ctx context.Context, rawToken string, now time
 	// The token row is readable through the redeem-select policy; it names the tenant and
 	// says whether the token may still be used at all.
 	var tenantID, tokenID string
-	var revokedAt *time.Time
-	if err := tx.QueryRow(ctx, `SELECT tenant_id::text, id::text, revoked_at FROM enrollment_token WHERE token_hash = $1`, tokenHash).
-		Scan(&tenantID, &tokenID, &revokedAt); err != nil {
+	var revokedAt, tokenExpiresAt *time.Time
+	if err := tx.QueryRow(ctx, `SELECT tenant_id::text, id::text, revoked_at, expires_at FROM enrollment_token WHERE token_hash = $1`, tokenHash).
+		Scan(&tenantID, &tokenID, &revokedAt, &tokenExpiresAt); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", time.Time{}, ErrEnrollmentNotFound
 		}
@@ -57,6 +57,9 @@ func (p *PG) BeginEnrollmentNonce(ctx context.Context, rawToken string, now time
 	}
 	if revokedAt != nil {
 		return "", time.Time{}, ErrEnrollmentRevoked
+	}
+	if tokenExpiresAt != nil && !now.Before(*tokenExpiresAt) {
+		return "", time.Time{}, ErrEnrollmentExpired
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO enrollment_nonce (id, tenant_id, token_id, token_hash, nonce_hash, created_at, expires_at)
 		VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, $5, $6)`,

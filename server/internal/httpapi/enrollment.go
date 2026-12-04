@@ -164,13 +164,18 @@ func registerEnrollmentRoutes(mux *http.ServeMux, opts Options) {
 		case err != nil:
 			writeStoreError(w, "read batch progress", err)
 		default:
+			rejections := page.RecentRejections
+			if rejections == nil {
+				rejections = []store.EnrollmentRejection{}
+			}
 			w.Header().Set("Cache-Control", "no-store")
 			writeJSON(w, http.StatusOK, struct {
 				Token             enrollmentTokenDTO            `json:"token"`
 				ActiveDeviceCount int                           `json:"active_device_count"`
 				Devices           []store.EnrollmentBatchDevice `json:"devices"`
+				Rejections        []store.EnrollmentRejection   `json:"rejections"`
 				NextPageToken     string                        `json:"next_page_token"`
-			}{toEnrollmentDTO(page.Token, opts.Now()), page.ActiveDeviceCount, page.Devices, page.NextToken})
+			}{toEnrollmentDTO(page.Token, opts.Now()), page.ActiveDeviceCount, page.Devices, rejections, page.NextToken})
 		}
 	}))
 	mux.Handle("POST /v1/enrollment-tokens", requireWriteOrigin(requireCap(opts, auth.CapEnrollmentIssue, reason, func(w http.ResponseWriter, r *http.Request, s store.Session) {

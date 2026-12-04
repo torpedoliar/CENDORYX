@@ -213,6 +213,8 @@ type Options struct {
 	// Remote view (pilot plan Task 22): session persistence + WebSocket relay hub.
 	Remote    store.RemoteSessionStore
 	RemoteHub *remote.Hub
+	// RefusalQueue asynchronously persists known-token enrollment refusals after 403 responses.
+	RefusalQueue *RefusalQueue
 }
 
 // checkAttestationStatus returns true when the chain may proceed. A hit in enforce mode
@@ -357,6 +359,9 @@ func New(opts Options) http.Handler {
 		opts.RemoteHub = remote.NewHub(func(ctx context.Context, tenantID, sessionID, reason string) {
 			_, _ = rs.FinishRemoteSession(ctx, tenantID, sessionID, reason, store.AuditActor{Kind: "system", Identifier: "system:remote-relay"}, nowFn())
 		})
+	}
+	if opts.RefusalQueue == nil && opts.Enrollment != nil {
+		opts.RefusalQueue = NewRefusalQueue(opts.Enrollment, DefaultRefusalQueueCapacity)
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {

@@ -77,7 +77,33 @@ export function LiveAuditPanel({ base }: { base: string }) {
                   <span className="text-[12px] text-ink-2">{e.actor_identifier}</span>
                   {e.device_id && <span className="font-mono text-[12px] text-ink-3" title={e.device_id}>{shortId(e.device_id)}</span>}
                 </div>
-                {Object.keys(e.details).length > 0 && (
+                {e.action === 'enrollment.refused' ? (
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-ink-2" data-testid="audit-enrollment-refused">
+                    <span className="font-medium text-ink">
+                      {t('audit.enrollmentRefused.title')}:{' '}
+                      {t('enrollLive.rejectionReasons.' + String(e.details.reason_code ?? ''), {
+                        defaultValue: String(e.details.reason_code ?? ''),
+                      })}
+                    </span>
+                    {Boolean(e.details.category) && (
+                      <Badge tone="warn">
+                        {t('enrollLive.rejectionCategories.' + String(e.details.category), {
+                          defaultValue: String(e.details.category),
+                        })}
+                      </Badge>
+                    )}
+                    {Boolean(e.details.token_id) && (
+                      <span className="font-mono text-[11px] text-ink-3">
+                        {t('audit.enrollmentRefused.tokenLabel')}: {shortId(String(e.details.token_id))}
+                      </span>
+                    )}
+                    {Boolean(e.details.serial_hint) && (
+                      <span className="font-mono text-[11px] text-ink-3">
+                        {t('audit.enrollmentRefused.serialLabel')}: {String(e.details.serial_hint)}
+                      </span>
+                    )}
+                  </div>
+                ) : Object.keys(e.details).length > 0 && (
                   <div className="mt-1 flex flex-wrap gap-1.5">
                     {Object.entries(e.details).map(([k, v]) => (
                       <span key={k} className="rounded-ctl bg-sunken px-1.5 py-0.5 font-mono text-[11px] text-ink-2">{k}={String(v)}</span>

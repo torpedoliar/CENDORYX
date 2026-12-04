@@ -23,9 +23,12 @@ export function LiveRetirePanel({ base, device, onRetired }: { base: string; dev
 
   if (device.retired_at) {
     return (
-      <div role="status" className="mx-6 mb-4 rounded-card border border-line bg-sunken px-4 py-3 text-[13px] text-ink-2">
+      <div role="status" className="mx-6 mb-4 space-y-2 rounded-card border border-line bg-sunken px-4 py-3 text-[13px] text-ink-2">
         <div className="flex items-center gap-2 font-semibold text-ink"><Archive className="size-4" aria-hidden />{t('device.retiredTitle')}</div>
-        <p className="mt-1">{t('device.retiredBody', { time: fmtDateTime(Date.parse(device.retired_at)) })}</p>
+        <p>{t('device.retiredBody', { time: fmtDateTime(Date.parse(device.retired_at)) })}</p>
+        <p className="rounded-ctl border border-line bg-surface px-3 py-2 text-[12px] text-ink-2" data-testid="retired-reprovision-hint">
+          {t('device.retiredReprovisionHint')}
+        </p>
       </div>
     )
   }
@@ -54,6 +57,9 @@ export function LiveRetirePanel({ base, device, onRetired }: { base: string; dev
       </div>
       <div className="space-y-3 p-5 text-[13px] text-ink-2">
         <p>{t('device.liveRetireBody')}</p>
+        <p className="rounded-ctl border border-line bg-sunken px-3 py-2 text-[12px] text-ink-2" data-testid="retire-reprovision-guidance">
+          {t('device.retiredReprovisionHint')}
+        </p>
         <label htmlFor="retire-confirm" className="block">
           {t('device.retireConfirm')} <span className="font-mono font-medium text-ink">{expected}</span>
         </label>
