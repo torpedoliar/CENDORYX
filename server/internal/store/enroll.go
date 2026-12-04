@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -91,109 +90,78 @@ func newDeviceCredential() (raw string, hash []byte, err error) {
 	return raw, sum, nil
 }
 
-func classifyEnrollmentRejection(err error) (category, reasonCode string, ok bool) {
-	switch {
-	case errors.Is(err, ErrEnrollmentExpired):
-		return "token", "token_expired", true
-	case errors.Is(err, ErrEnrollmentRevoked):
-		return "token", "token_revoked", true
-	case errors.Is(err, ErrEnrollmentExhausted):
-		return "token", "token_exhausted", true
-	case errors.Is(err, ErrGroupNotFound):
-		return "token", "group_not_found", true
-	case errors.Is(err, ErrSeatLimitReached):
-		return "license", "seat_limit_reached", true
-	case errors.Is(err, ErrDeviceAlreadyEnrolled):
-		return "device", "device_already_enrolled", true
-	case errors.Is(err, ErrDeviceSerialConflict):
-		return "device", "device_serial_conflict", true
-	case errors.Is(err, ErrDeviceSiteMismatch):
-		return "device", "device_site_mismatch", true
-	case errors.Is(err, ErrDeviceCredentialInUse):
-		return "device", "device_credential_in_use", true
-	default:
-		return "", "", false
-	}
-}
-
 // EnrollDevice completes enrollment: it consumes one token use, creates the device and
 // issues its credential, all in one transaction. It is idempotent per (token, device_key):
 // a retry after a lost response rotates the credential and consumes nothing further, so a
 // flaky factory network cannot burn a single-use token and strand a handset.
-// When enrollment fails after resolving a known token row, the rejection and an
-// enrollment.refused audit event are recorded in a separate short transaction so the
-// main transaction's rollback does not discard them.
 func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRequest, now time.Time) (EnrolledDevice, error) {
-	out, tok, err := p.enrollDeviceTx(ctx, rawToken, req, now)
-	if err != nil && tok != nil {
-		if category, reasonCode, ok := classifyEnrollmentRejection(err); ok {
-			recCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-			defer cancel()
-			if recErr := p.RecordEnrollmentRejection(recCtx, tok.TenantID, tok.ID, category, reasonCode, req.SerialNumber, req.DeviceKey, now); recErr != nil {
-				slog.Warn("record enrollment rejection failed", "token_id", tok.ID, "reason_code", reasonCode, "error", recErr)
-			}
-		}
-	}
-	return out, err
-}
-
-func (p *PG) enrollDeviceTx(ctx context.Context, rawToken string, req EnrollmentRequest, now time.Time) (EnrolledDevice, *EnrollmentToken, error) {
 	if rawToken == "" {
-		return EnrolledDevice{}, nil, ErrEnrollmentNotFound
+		return EnrolledDevice{}, ErrEnrollmentNotFound
 	}
 	if !validDeviceKey(req.DeviceKey) {
-		return EnrolledDevice{}, nil, ErrDeviceKeyInvalid
+		return EnrolledDevice{}, ErrDeviceKeyInvalid
 	}
 	if req.Platform == "" {
 		req.Platform = "android"
 	}
 	if req.Platform != "android" && req.Platform != "windows" {
-		return EnrolledDevice{}, nil, ErrDeviceKeyInvalid
+		return EnrolledDevice{}, ErrDeviceKeyInvalid
 	}
 	hash := HashEnrollmentToken(rawToken)
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
-		return EnrolledDevice{}, nil, err
+		return EnrolledDevice{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.enrollment_token_hash', $1, true)", hex.EncodeToString(hash)); err != nil {
-		return EnrolledDevice{}, nil, fmt.Errorf("set token context: %w", err)
+		return EnrolledDevice{}, fmt.Errorf("set token context: %w", err)
 	}
 
 	// Resolve the token without consuming it: the use is only spent once the device exists.
 	tok, err := scanEnrollment(tx.QueryRow(ctx, "SELECT "+enrollmentColumns+" FROM enrollment_token WHERE token_hash = $1", hash))
 	if err != nil {
-		return EnrolledDevice{}, nil, err
+		return EnrolledDevice{}, err
 	}
 	// Revoked and expired are absolute: neither may mint a new credential, not even for the
-	// device that enrolled with this token before. "Exhausted" is deliberately NOT checked
-	// here — a handset retrying its own enrollment has already spent the use it needs.
+	// device that enrolled with this token before. "Exhausted" is checked below only for
+	// non-retry lookups so an exhausted token cannot probe whether a device exists under
+	// another token while a legitimate same-token retry still succeeds.
 	switch tok.Status(now) {
 	case "revoked":
-		return EnrolledDevice{}, &tok, ErrEnrollmentRevoked
+		return EnrolledDevice{}, ErrEnrollmentRevoked
 	case "expired":
-		return EnrolledDevice{}, &tok, ErrEnrollmentExpired
+		return EnrolledDevice{}, ErrEnrollmentExpired
 	}
 	if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tok.TenantID); err != nil {
-		return EnrolledDevice{}, &tok, fmt.Errorf("set tenant context: %w", err)
+		return EnrolledDevice{}, fmt.Errorf("set tenant context: %w", err)
 	}
 	actor := AuditActor{Kind: "agent", Identifier: "device:" + req.DeviceKey}
 
 	var existingID, existingToken string
 	var existingRetired *time.Time
-	err = tx.QueryRow(ctx, "SELECT id::text, COALESCE(enrolled_via_token_id::text, ''), retired_at FROM device WHERE device_key = $1 FOR UPDATE", req.DeviceKey).
-		Scan(&existingID, &existingToken, &existingRetired)
+	if tok.Status(now) == "exhausted" {
+		err = tx.QueryRow(ctx, "SELECT id::text, enrolled_via_token_id::text, retired_at FROM device WHERE device_key = $1 AND enrolled_via_token_id = $2::uuid AND retired_at IS NULL FOR UPDATE", req.DeviceKey, tok.ID).
+			Scan(&existingID, &existingToken, &existingRetired)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return EnrolledDevice{}, ErrEnrollmentExhausted
+		}
+		if err != nil {
+			return EnrolledDevice{}, fmt.Errorf("look up device: %w", err)
+		}
+	} else {
+		err = tx.QueryRow(ctx, "SELECT id::text, COALESCE(enrolled_via_token_id::text, ''), retired_at FROM device WHERE device_key = $1 FOR UPDATE", req.DeviceKey).
+			Scan(&existingID, &existingToken, &existingRetired)
+	}
 	switch {
 	case err == nil && existingRetired != nil:
 		// A retired handset enrolling again (migration 0038): reactivate the same row in the
 		// token's group so the hardware keeps one history. It needs a token use and a seat
 		// exactly like a new device, because retirement gave both back.
-		out, err := p.reactivateDevice(ctx, tx, tok, existingID, req, actor, now)
-		return out, &tok, err
+		return p.reactivateDevice(ctx, tx, tok, existingID, req, actor, now)
 	case err == nil:
 		// Same handset, retrying the same enrollment: rotate, never duplicate.
 		if existingToken != tok.ID {
-			return EnrolledDevice{}, &tok, ErrDeviceAlreadyEnrolled
+			return EnrolledDevice{}, ErrDeviceAlreadyEnrolled
 		}
 		// The same-token retry exists for one case only: the enroll response was lost, so the
 		// handset never received (let alone used) its credential. The agent discards the token
@@ -203,27 +171,27 @@ func (p *PG) enrollDeviceTx(ctx context.Context, rawToken string, req Enrollment
 		// real handset off. Recovery for a dead credential is retire + a new token.
 		var used bool
 		if err := tx.QueryRow(ctx, "SELECT last_seen_at IS NOT NULL AND last_seen_at > enrolled_at FROM device WHERE id = $1", existingID).Scan(&used); err != nil {
-			return EnrolledDevice{}, &tok, fmt.Errorf("read device activity: %w", err)
+			return EnrolledDevice{}, fmt.Errorf("read device activity: %w", err)
 		}
 		if used {
-			return EnrolledDevice{}, &tok, ErrDeviceCredentialInUse
+			return EnrolledDevice{}, ErrDeviceCredentialInUse
 		}
 		if _, err := endEnrollmentCommands(ctx, tx, existingID, now); err != nil {
-			return EnrolledDevice{}, &tok, fmt.Errorf("cancel pending commands: %w", err)
+			return EnrolledDevice{}, fmt.Errorf("cancel pending commands: %w", err)
 		}
 		raw, sum, err := newDeviceCredential()
 		if err != nil {
-			return EnrolledDevice{}, &tok, err
+			return EnrolledDevice{}, err
 		}
 		if _, err := tx.Exec(ctx, "UPDATE device_credential SET revoked_at = $2 WHERE device_id = $1 AND revoked_at IS NULL", existingID, now); err != nil {
-			return EnrolledDevice{}, &tok, fmt.Errorf("revoke previous credential: %w", err)
+			return EnrolledDevice{}, fmt.Errorf("revoke previous credential: %w", err)
 		}
 		// A re-enrolled handset may have been reinstalled: its outbox sequence counter starts
 		// again at 0 while this device row's watermark survives. Reset the watermark so new
 		// events are not refused as out_of_order forever; replay safety comes from the
 		// per-event client_event_id unique key, never from the sequence.
 		if _, err := tx.Exec(ctx, "UPDATE device SET event_seq = -1 WHERE id = $1", existingID); err != nil {
-			return EnrolledDevice{}, &tok, fmt.Errorf("reset event watermark: %w", err)
+			return EnrolledDevice{}, fmt.Errorf("reset event watermark: %w", err)
 		}
 		// Re-installing or re-provisioning also ended any custody the device was holding:
 		// the operator's session is closed in the same transaction, so history cannot keep
@@ -231,35 +199,35 @@ func (p *PG) enrollDeviceTx(ctx context.Context, rawToken string, req Enrollment
 		if _, err := tx.Exec(ctx, `UPDATE shift_session
 			   SET ended_at = GREATEST($2::timestamptz, started_at), close_reason = 're_enrolled'
 			 WHERE device_id = $1 AND ended_at IS NULL`, existingID, now); err != nil {
-			return EnrolledDevice{}, &tok, fmt.Errorf("close shift session on re-enroll: %w", err)
+			return EnrolledDevice{}, fmt.Errorf("close shift session on re-enroll: %w", err)
 		}
 		until := now.Add(credentialTTL)
 		if _, err := tx.Exec(ctx, `INSERT INTO device_credential (id, tenant_id, device_id, kind, secret_hash, created_at, expires_at)
 			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'bearer', $3, $4, $5)`, tok.TenantID, existingID, sum, now, until); err != nil {
-			return EnrolledDevice{}, &tok, fmt.Errorf("issue credential: %w", err)
+			return EnrolledDevice{}, fmt.Errorf("issue credential: %w", err)
 		}
 		var siteID string
 		if err := tx.QueryRow(ctx, "SELECT site_id::text FROM device WHERE id = $1", existingID).Scan(&siteID); err != nil {
-			return EnrolledDevice{}, &tok, err
+			return EnrolledDevice{}, err
 		}
 		details := map[string]string{"device_id": existingID, "token_id": tok.ID, "rotated": "true"}
 		if err := recordAudit(ctx, tx, tok.TenantID, &existingID, actor, "device.reenroll", details); err != nil {
-			return EnrolledDevice{}, &tok, fmt.Errorf("record audit: %w", err)
+			return EnrolledDevice{}, fmt.Errorf("record audit: %w", err)
 		}
 		if err := tx.Commit(ctx); err != nil {
-			return EnrolledDevice{}, &tok, err
+			return EnrolledDevice{}, err
 		}
 		return EnrolledDevice{DeviceID: existingID, TenantID: tok.TenantID, SiteID: siteID, GroupID: tok.GroupID,
-			Credential: raw, CredentialUntil: until, Rotated: true}, &tok, nil
+			Credential: raw, CredentialUntil: until, Rotated: true}, nil
 	case errors.Is(err, pgx.ErrNoRows):
 		// normal path below
 	default:
-		return EnrolledDevice{}, &tok, fmt.Errorf("look up device: %w", err)
+		return EnrolledDevice{}, fmt.Errorf("look up device: %w", err)
 	}
 
 	// A new handset needs a use, so exhaustion is only fatal here.
 	if tok.Status(now) == "exhausted" {
-		return EnrolledDevice{}, &tok, ErrEnrollmentExhausted
+		return EnrolledDevice{}, ErrEnrollmentExhausted
 	}
 
 	// Seat enforcement (roadmap Fase 3, ADR 0008/0050) applies to NEW devices only: a
@@ -267,7 +235,7 @@ func (p *PG) enrollDeviceTx(ctx context.Context, rawToken string, req Enrollment
 	// seat. No license row means licensing is not in force for this tenant (dev, or a SaaS
 	// tenant awaiting activation) and nothing is refused.
 	if err := p.checkSeat(ctx, tx, tok.TenantID); err != nil {
-		return EnrolledDevice{}, &tok, err
+		return EnrolledDevice{}, err
 	}
 
 	// A new handset: spend one use, then create the device. Both happen in this transaction,
@@ -279,18 +247,18 @@ func (p *PG) enrollDeviceTx(ctx context.Context, rawToken string, req Enrollment
 		   AND (max_uses IS NULL OR uses_count < max_uses)
 		RETURNING uses_count`, tok.ID, now).Scan(&uses)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return EnrolledDevice{}, &tok, ErrEnrollmentExhausted
+		return EnrolledDevice{}, ErrEnrollmentExhausted
 	}
 	if err != nil {
-		return EnrolledDevice{}, &tok, fmt.Errorf("consume enrollment token: %w", err)
+		return EnrolledDevice{}, fmt.Errorf("consume enrollment token: %w", err)
 	}
 
 	var siteID string
 	if err := tx.QueryRow(ctx, "SELECT site_id::text FROM device_group WHERE id = $1", tok.GroupID).Scan(&siteID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return EnrolledDevice{}, &tok, ErrGroupNotFound
+			return EnrolledDevice{}, ErrGroupNotFound
 		}
-		return EnrolledDevice{}, &tok, fmt.Errorf("resolve group site: %w", err)
+		return EnrolledDevice{}, fmt.Errorf("resolve group site: %w", err)
 	}
 	var serial *string
 	if req.SerialNumber != "" {
@@ -306,19 +274,19 @@ func (p *PG) enrollDeviceTx(ctx context.Context, rawToken string, req Enrollment
 		req.Manufacturer, req.Model, req.OsVersion, req.SdkInt).Scan(&deviceID); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "device_serial_unique" {
-			return EnrolledDevice{}, &tok, ErrDeviceSerialConflict
+			return EnrolledDevice{}, ErrDeviceSerialConflict
 		}
-		return EnrolledDevice{}, &tok, fmt.Errorf("create device: %w", err)
+		return EnrolledDevice{}, fmt.Errorf("create device: %w", err)
 	}
 
 	raw, sum, err := newDeviceCredential()
 	if err != nil {
-		return EnrolledDevice{}, &tok, err
+		return EnrolledDevice{}, err
 	}
 	until := now.Add(credentialTTL)
 	if _, err := tx.Exec(ctx, `INSERT INTO device_credential (id, tenant_id, device_id, kind, secret_hash, created_at, expires_at)
 		VALUES (gen_random_uuid(), $1::uuid, $2::uuid, 'bearer', $3, $4, $5)`, tok.TenantID, deviceID, sum, now, until); err != nil {
-		return EnrolledDevice{}, &tok, fmt.Errorf("issue credential: %w", err)
+		return EnrolledDevice{}, fmt.Errorf("issue credential: %w", err)
 	}
 	details := map[string]string{"device_id": deviceID, "token_id": tok.ID, "platform": req.Platform,
 		"uses_count": fmt.Sprint(uses)}
@@ -326,13 +294,13 @@ func (p *PG) enrollDeviceTx(ctx context.Context, rawToken string, req Enrollment
 		details["model"] = req.Model
 	}
 	if err := recordAudit(ctx, tx, tok.TenantID, &deviceID, actor, "device.enroll", details); err != nil {
-		return EnrolledDevice{}, &tok, fmt.Errorf("record audit: %w", err)
+		return EnrolledDevice{}, fmt.Errorf("record audit: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return EnrolledDevice{}, &tok, err
+		return EnrolledDevice{}, err
 	}
 	return EnrolledDevice{DeviceID: deviceID, TenantID: tok.TenantID, SiteID: siteID, GroupID: tok.GroupID,
-		Credential: raw, CredentialUntil: until}, &tok, nil
+		Credential: raw, CredentialUntil: until}, nil
 }
 
 // reactivateDevice brings a retired device back with a fresh token: one token use, one seat,

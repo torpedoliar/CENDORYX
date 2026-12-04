@@ -123,7 +123,7 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 	}
 	raw := bearerToken(r)
 	if raw == "" {
-		denyEnrollment(w, r, opts, "missing_token", "token", client, "", "", "")
+		denyEnrollment(w, opts, "missing_token", "token", client, "", "", "")
 		return
 	}
 	var req enrollRequest
@@ -131,7 +131,7 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 	// and a future agent sending one extra field must not fail enrollment.
 	dec := json.NewDecoder(io.LimitReader(r.Body, 8<<10))
 	if err := dec.Decode(&req); err != nil {
-		denyEnrollment(w, r, opts, "malformed_body", "token", client, "", "", "")
+		denyEnrollment(w, opts, "malformed_body", "token", client, "", "", "")
 		return
 	}
 	req = req.normalise()
@@ -189,28 +189,28 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 		switch {
 		case errors.Is(err, store.ErrDeviceAlreadyEnrolled):
 			// The handset is enrolled through a different token: an operator must unenroll first.
-			denyEnrollment(w, r, opts, "device_already_enrolled", "device", client, "", "", "")
+			denyEnrollment(w, opts, "device_already_enrolled", "device", client, raw, req.SerialNumber, req.DeviceKey)
 		case errors.Is(err, store.ErrDeviceKeyInvalid):
-			denyEnrollment(w, r, opts, "invalid_device_key", "token", client, "", "", "")
+			denyEnrollment(w, opts, "invalid_device_key", "token", client, "", "", "")
 		case errors.Is(err, store.ErrDeviceSerialConflict):
-			denyEnrollment(w, r, opts, "device_serial_conflict", "device", client, "", "", "")
+			denyEnrollment(w, opts, "device_serial_conflict", "device", client, raw, req.SerialNumber, req.DeviceKey)
 		case errors.Is(err, store.ErrSeatLimitReached):
 			// ADR 0050: a full license is the same 403 as any other refusal, not a 500.
-			denyEnrollment(w, r, opts, "seat_limit_reached", "license", client, "", "", "")
+			denyEnrollment(w, opts, "seat_limit_reached", "license", client, raw, req.SerialNumber, req.DeviceKey)
 		case errors.Is(err, store.ErrDeviceCredentialInUse):
-			denyEnrollment(w, r, opts, "device_credential_in_use", "device", client, "", "", "")
+			denyEnrollment(w, opts, "device_credential_in_use", "device", client, raw, req.SerialNumber, req.DeviceKey)
 		case errors.Is(err, store.ErrDeviceSiteMismatch):
-			denyEnrollment(w, r, opts, "device_site_mismatch", "device", client, "", "", "")
+			denyEnrollment(w, opts, "device_site_mismatch", "device", client, raw, req.SerialNumber, req.DeviceKey)
 		case errors.Is(err, store.ErrEnrollmentNotFound):
-			denyEnrollment(w, r, opts, "token_not_found", "token", client, "", "", "")
+			denyEnrollment(w, opts, "token_not_found", "token", client, "", "", "")
 		case errors.Is(err, store.ErrEnrollmentExpired):
-			denyEnrollment(w, r, opts, "token_expired", "token", client, "", "", "")
+			denyEnrollment(w, opts, "token_expired", "token", client, raw, req.SerialNumber, req.DeviceKey)
 		case errors.Is(err, store.ErrEnrollmentRevoked):
-			denyEnrollment(w, r, opts, "token_revoked", "token", client, "", "", "")
+			denyEnrollment(w, opts, "token_revoked", "token", client, raw, req.SerialNumber, req.DeviceKey)
 		case errors.Is(err, store.ErrEnrollmentExhausted):
-			denyEnrollment(w, r, opts, "token_exhausted", "token", client, "", "", "")
+			denyEnrollment(w, opts, "token_exhausted", "token", client, raw, req.SerialNumber, req.DeviceKey)
 		case errors.Is(err, store.ErrGroupNotFound):
-			denyEnrollment(w, r, opts, "group_not_found", "token", client, "", "", "")
+			denyEnrollment(w, opts, "group_not_found", "token", client, raw, req.SerialNumber, req.DeviceKey)
 		default:
 			slog.Error("enrollment failed", "error", err)
 			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "enrollment failed"})
@@ -297,33 +297,19 @@ type enrollRefusalResponse struct {
 	Category string `json:"category,omitempty"`
 }
 
-type tokenRefusalRecorder interface {
-	RecordTokenRefusalByRawToken(ctx context.Context, rawToken, category, reasonCode, serialNumber, deviceKey string, now time.Time) error
-}
-
 // denyEnrollment keeps the wire response identical across token errors, exposes only a
-// coarse post-token category, logs structured details, and optionally records refusals
-// for callers that have not already persisted one inside EnrollDevice.
-func denyEnrollment(w http.ResponseWriter, r *http.Request, opts Options, reasonCode, category, client, rawToken, serialNumber, deviceKey string) {
+// coarse post-token category, writes the HTTP 403 immediately, and enqueues known-token
+// refusals onto the bounded async queue so 403 responses never wait on DB writes.
+func denyEnrollment(w http.ResponseWriter, opts Options, reasonCode, category, client, rawToken, serialNumber, deviceKey string) {
 	slog.Info("enrollment refused", "reason", reasonCode, "category", category, "client", client)
-	if rawToken != "" {
-		if rec, ok := opts.Enrollment.(tokenRefusalRecorder); ok {
-			baseCtx := context.Background()
-			if r != nil {
-				baseCtx = context.WithoutCancel(r.Context())
-			}
-			recCtx, cancel := context.WithTimeout(baseCtx, 2*time.Second)
-			defer cancel()
-			if err := rec.RecordTokenRefusalByRawToken(recCtx, rawToken, category, reasonCode, serialNumber, deviceKey, opts.Now()); err != nil {
-				slog.Warn("record enrollment token refusal failed", "reason", reasonCode, "error", err)
-			}
-		}
-	}
 	writeJSON(w, http.StatusForbidden, enrollRefusalResponse{
 		Status:   "forbidden",
 		Reason:   "enrollment was refused",
 		Category: category,
 	})
+	if rawToken != "" && opts.RefusalQueue != nil {
+		opts.RefusalQueue.Enqueue(rawToken, category, reasonCode, serialNumber, deviceKey, opts.Now())
+	}
 }
 
 // validKeyLevel whitelists the platform key level; anything else is recorded as unknown
@@ -346,7 +332,7 @@ func handleAgentEnrollBegin(w http.ResponseWriter, r *http.Request, opts Options
 	}
 	raw := bearerToken(r)
 	if raw == "" {
-		denyEnrollment(w, r, opts, "missing_token", "token", client, "", "", "")
+		denyEnrollment(w, opts, "missing_token", "token", client, "", "", "")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -355,11 +341,11 @@ func handleAgentEnrollBegin(w http.ResponseWriter, r *http.Request, opts Options
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrEnrollmentRevoked):
-			denyEnrollment(w, r, opts, "token_revoked", "token", client, raw, "", "")
+			denyEnrollment(w, opts, "token_revoked", "token", client, raw, "", "")
 		case errors.Is(err, store.ErrEnrollmentExpired):
-			denyEnrollment(w, r, opts, "token_expired", "token", client, raw, "", "")
+			denyEnrollment(w, opts, "token_expired", "token", client, raw, "", "")
 		case errors.Is(err, store.ErrEnrollmentNotFound):
-			denyEnrollment(w, r, opts, "token_not_found", "token", client, "", "", "")
+			denyEnrollment(w, opts, "token_not_found", "token", client, "", "", "")
 		default:
 			slog.Error("issue enrollment nonce failed", "error", err)
 			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "enrollment failed"})

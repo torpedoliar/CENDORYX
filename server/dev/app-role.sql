@@ -211,6 +211,7 @@ GRANT SELECT, INSERT, UPDATE ON public.remote_session TO cendoryx_app;
 -- runtime role; activation runs under the migrator role via cendoryx-admin.
 GRANT SELECT ON public.instance_license TO cendoryx_app;
 GRANT EXECUTE ON FUNCTION public.cendoryx_installation_device_count() TO cendoryx_app;
--- Enrollment rejections (migration 0059, P2): append-only per-tenant refusal log shown in batch progress.
-GRANT SELECT, INSERT ON public.enrollment_rejection TO cendoryx_app;
+-- Enrollment rejections (migration 0059, P2): coalesced per-tenant refusal log with 30-day retention.
+GRANT SELECT, INSERT, DELETE ON public.enrollment_rejection TO cendoryx_app;
+GRANT UPDATE (last_seen_at, attempt_count) ON public.enrollment_rejection TO cendoryx_app;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;

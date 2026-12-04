@@ -147,15 +147,19 @@ function startStaticServer(dir) {
                 id: '00000000-0000-4000-8000-000000000801',
                 category: 'license',
                 reason_code: 'seat_limit_reached',
-                serial_number: 'SN-***1234',
+                serial_number: '****1234',
                 occurred_at: '2026-12-04T09:15:00Z',
+                last_seen_at: '2026-12-04T09:18:00Z',
+                attempt_count: 3,
               },
               {
                 id: '00000000-0000-4000-8000-000000000802',
                 category: 'device',
                 reason_code: 'device_already_enrolled',
-                serial_number: 'SN-***5678',
+                serial_number: '****5678',
                 occurred_at: '2026-12-04T09:12:00Z',
+                last_seen_at: '2026-12-04T09:12:00Z',
+                attempt_count: 1,
               },
             ],
             next_page_token: '',
@@ -175,7 +179,7 @@ function startStaticServer(dir) {
                   token_id: tokenId,
                   category: 'license',
                   reason_code: 'seat_limit_reached',
-                  serial_hint: 'SN-***1234',
+                  serial_hint: '****1234',
                 },
                 occurred_at: '2026-12-04T09:15:00Z',
               },
@@ -227,9 +231,10 @@ function startStaticServer(dir) {
     const rejText = await rejBox.innerText();
     assert.match(rejText, /License seat limit reached|Kuota lisensi perangkat sudah penuh/i);
     assert.match(rejText, /Device is already enrolled|Perangkat sudah terdaftar dengan token lain/i);
-    assert.match(rejText, /SN-\*\*\*1234/);
-    assert.match(rejText, /SN-\*\*\*5678/);
-    console.log('ok: BatchProgress shows translated recent rejections and masked serial hints');
+    assert.match(rejText, /\*\*\*\*1234/);
+    assert.match(rejText, /\*\*\*\*5678/);
+    assert.match(rejText, /3×/);
+    console.log('ok: BatchProgress shows translated recent rejections, attempt count, and masked serial hints');
 
     // 2. LiveAuditPanel formats enrollment.refused into readable operator text.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/audit`, { waitUntil: 'domcontentloaded' });
@@ -238,7 +243,7 @@ function startStaticServer(dir) {
     const auditText = await refusedRow.innerText();
     assert.match(auditText, /Enrollment refused|Pendaftaran perangkat ditolak/i);
     assert.match(auditText, /License seat limit reached|Kuota lisensi perangkat sudah penuh/i);
-    assert.match(auditText, /SN-\*\*\*1234/);
+    assert.match(auditText, /\*\*\*\*1234/);
     console.log('ok: LiveAuditPanel formats enrollment.refused into readable operator text');
 
     // 3. LiveRetirePanel shows -Reprovision / --reprovision guidance before retire AND after retired_at.

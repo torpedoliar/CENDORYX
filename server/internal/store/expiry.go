@@ -230,6 +230,10 @@ const nonceRetention = 24 * time.Hour
 // bounded storage.
 const EventRetentionDays = 90
 
+// RejectionRetentionDays bounds how long operator-visible enrollment_rejection rows are kept
+// (migration 0059); the immutable audit_event trail preserves long-term history.
+const RejectionRetentionDays = 30
+
 // ShiftSessionMaxOpenHours caps how long a shift_session may stay open. A device that goes
 // offline mid-shift leaves a session no logout will ever close; left alone, the custody
 // history would report an operator holding a device for weeks. After the limit the sweeper
@@ -269,6 +273,33 @@ func (p *PG) SweepStaleShiftSessions(ctx context.Context, tenantID string, now t
 		return nil
 	})
 	return closed, err
+}
+
+// SweepEnrollmentRejections deletes one tenant's enrollment_rejection rows whose
+// last_seen_at is older than cutoff, bounded per call inside the tenant's RLS scope.
+func (p *PG) SweepEnrollmentRejections(ctx context.Context, tenantID string, cutoff time.Time, limit int) (int, error) {
+	if !ids.IsUUID(tenantID) {
+		return 0, ErrInvalidTenant
+	}
+	if limit < 1 {
+		limit = 5000
+	}
+	deleted := 0
+	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `DELETE FROM enrollment_rejection
+			 WHERE id IN (
+			   SELECT id FROM enrollment_rejection
+			    WHERE tenant_id = $1::uuid AND last_seen_at < $2
+			    ORDER BY last_seen_at
+			    LIMIT $3)`,
+			ids.Normalize(tenantID), cutoff.UTC(), limit)
+		if err != nil {
+			return fmt.Errorf("delete old enrollment rejections: %w", err)
+		}
+		deleted = int(tag.RowsAffected())
+		return nil
+	})
+	return deleted, err
 }
 
 // SweepEvents deletes one tenant's telemetry older than cutoff, bounded per call so a large
@@ -337,7 +368,9 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 		// Event telemetry retention, per tenant, bounded per sweep. The same tenant walk
 		// closes shift sessions left open past the custody limit (late_offline).
 		eventCutoff := time.Now().UTC().Add(-time.Duration(EventRetentionDays) * 24 * time.Hour)
+		rejectionCutoff := time.Now().UTC().Add(-time.Duration(RejectionRetentionDays) * 24 * time.Hour)
 		eventsDeleted := 0
+		rejectionsDeleted := 0
 		staleShifts := 0
 		conditionAlerts := 0
 		for _, tenantID := range p.tenantIDsForSweep(sweepCtx) {
@@ -347,6 +380,11 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 				break
 			}
 			eventsDeleted += n
+			if r, err := p.SweepEnrollmentRejections(sweepCtx, tenantID, rejectionCutoff, 5000); err != nil {
+				nonceErr = errors.Join(nonceErr, err)
+			} else {
+				rejectionsDeleted += r
+			}
 			m, err := p.SweepStaleShiftSessions(sweepCtx, tenantID, time.Now(), 5000)
 			if err != nil {
 				nonceErr = errors.Join(nonceErr, err)
@@ -376,6 +414,9 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 		}
 		if eventsDeleted > 0 {
 			slog.Info("dropped expired events", "count", eventsDeleted)
+		}
+		if rejectionsDeleted > 0 {
+			slog.Info("dropped expired enrollment rejections", "count", rejectionsDeleted)
 		}
 		if staleShifts > 0 {
 			slog.Info("closed stale shift sessions as late_offline", "count", staleShifts)

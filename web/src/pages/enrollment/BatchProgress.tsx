@@ -51,8 +51,9 @@ export function BatchProgress({ base, id, close }: { base: string; id: string; c
                   <Badge tone="warn">{t('enrollLive.rejectionCategories.' + rej.category, { defaultValue: rej.category })}</Badge>
                   <span className="font-medium text-ink">{t('enrollLive.rejectionReasons.' + rej.reason_code, { defaultValue: rej.reason_code })}</span>
                   {rej.serial_number && <span className="font-mono text-ink-2">{rej.serial_number}</span>}
+                  {(rej.attempt_count ?? 1) > 1 && <span className="font-mono text-ink-3">({rej.attempt_count}×)</span>}
                 </div>
-                <time className="font-mono text-ink-3" dateTime={rej.occurred_at}>{fmtDateTime(Date.parse(rej.occurred_at))}</time>
+                <time className="font-mono text-ink-3" dateTime={rej.last_seen_at ?? rej.occurred_at}>{fmtDateTime(Date.parse(rej.last_seen_at ?? rej.occurred_at))}</time>
               </li>
             ))}
           </ul>

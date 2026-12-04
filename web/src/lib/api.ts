@@ -752,6 +752,8 @@ export type ApiEnrollmentRejection = {
   reason_code: string
   serial_number?: string
   occurred_at: string
+  last_seen_at?: string
+  attempt_count?: number
 }
 
 export type ApiEnrollmentBatchProgress = {
