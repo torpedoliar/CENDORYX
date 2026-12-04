@@ -7,6 +7,7 @@ import { QrCode } from '../../components/QrCode'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { createPortal } from 'react-dom'
 import { BatchProgress } from './BatchProgress'
+import { WindowsEnrollmentTab } from './WindowsEnrollmentTab'
 import {
   ApiError, downloadAdbProvisioningScript, fetchEnrollmentConfig, fetchEnrollmentTokens, fetchGroups,
   issueEnrollmentToken, revokeEnrollmentToken, shortId,
@@ -73,6 +74,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
     (!issued.expires_at || Date.parse(issued.expires_at) > Date.now()) && canProvisionBlankDevice(issued)
   const [revoking, setRevoking] = useState<string | null>(null)
   const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
+  const [platformTab, setPlatformTab] = useState<'android' | 'windows'>('android')
   const [wifi, setWifi] = useState<{ ssid: string; password: string; security: WifiSecurity; hidden: boolean }>({ ssid: '', password: '', security: 'WPA', hidden: false })
 
   const loadGroups = useCallback(async () => {
@@ -288,8 +290,21 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
     : ''
 
   return (
-    <div className="mx-6 mb-6 grid gap-4 xl:grid-cols-[minmax(0,1fr)_480px]">
+    <div className="mx-6 mb-6 space-y-4">
       {confirmDialog}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Segmented
+          label={t('enrollLive.platformTab.label')}
+          value={platformTab}
+          onChange={setPlatformTab}
+          size="md"
+          options={[
+            { value: 'android', label: t('enrollLive.platformTab.android') },
+            { value: 'windows', label: t('enrollLive.platformTab.windows') },
+          ]}
+        />
+      </div>
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_480px]">
       <Card className="h-fit overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
           <ServerCog className="size-4 text-ink-3" aria-hidden />
@@ -401,6 +416,22 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       </Card>
 
       <div className="space-y-4">
+        {platformTab === 'windows' ? (
+          <>
+            {batchId && <BatchProgress key={batchId} base={base} id={batchId} close={() => setBatchId(null)} />}
+            <WindowsEnrollmentTab
+              base={base}
+              credentials={credentials}
+              groups={groups}
+              enrollConfig={enrollConfig}
+              admin={admin}
+              groupName={groupName}
+              onReloadConfig={loadEnrollConfig}
+              onTokensChanged={loadTokens}
+            />
+          </>
+        ) : (
+          <>
         {enrollConfig.k === 'ready' && enrollConfig.data.issues.length > 0 && (
           <div role="status" data-testid="provisioning-config-banner" className="rounded-card border border-safety/50 bg-safety-soft p-4 text-[12px] text-safety-ink">
             <div className="flex items-start gap-2 font-semibold">
@@ -782,6 +813,9 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
             )}
           </div>
         </Card>
+          </>
+        )}
+      </div>
       </div>
     </div>
   )
