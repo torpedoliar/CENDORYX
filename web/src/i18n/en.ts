@@ -2125,6 +2125,7 @@ export const en = {
     },
     "qrBlockedBadge": "QR not ready",
     "qrBlockedHint": "Blank-device QR provisioning is locked until every configuration issue below is resolved.",
+    "qrConfigFetchFailed": "Could not verify provisioning readiness from the server. Reload or check server status before provisioning.",
     "operatorStepsTitle": "Operator steps (3 steps)",
     "operatorSteps": {
       "1": "Factory-reset the device (ensure 0 Google/Mi/Samsung accounts are signed in).",

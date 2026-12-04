@@ -29,8 +29,7 @@ const check = (label, actual, expected) => {
   check('setup code file has a code', /^[A-Z2-7]{5}(-[A-Z2-7]{5}){3}$/.test(code), true);
   const status = await (await fetch(api + '/v1/setup')).json();
   check('server reports setup required', status.required, true);
-  check('setup status includes agent_port when pending', typeof status.agent_port === 'number' && status.agent_port > 0, true);
-  check('setup status suggested_agent_host is never localhost', !(status.suggested_agent_host || '').toLowerCase().includes('localhost'), true);
+  check('GET /v1/setup returns only {required:true}', Object.keys(status).join(','), 'required');
   const gated = await fetch(api + '/v1/devices');
   check('the API is gated before setup', gated.status, 503);
 
@@ -45,11 +44,22 @@ const check = (label, actual, expected) => {
     check('the dashboard opens the setup wizard', true, true);
 
     await page.getByLabel('Setup code').fill('AAAAA-BBBBB-CCCCC-DDDDD');
-    await next();
+    const [badVerifyResp] = await Promise.all([
+      page.waitForResponse((r) => r.url().endsWith('/v1/setup/verify') && r.request().method() === 'POST'),
+      next(),
+    ]);
+    const badVerifyBody = await badVerifyResp.text();
+    check('wrong code verify returns 403 without host/port', badVerifyResp.status() === 403 && !badVerifyBody.includes('suggested_agent_host'), true);
     await page.getByRole('alert').filter({ hasText: 'not valid' }).waitFor({ timeout: 10000 });
     check('a wrong code is refused', true, true);
     await page.getByLabel('Setup code').fill(code.toLowerCase().replace(/-/g, ' '));
-    await next();
+    const [verifyResp] = await Promise.all([
+      page.waitForResponse((r) => r.url().endsWith('/v1/setup/verify') && r.request().method() === 'POST'),
+      next(),
+    ]);
+    const verified = await verifyResp.json();
+    check('POST /v1/setup/verify returns agent_port after valid code', typeof verified.agent_port === 'number' && verified.agent_port > 0, true);
+    check('POST /v1/setup/verify suggested_agent_host is never localhost', !(verified.suggested_agent_host || '').toLowerCase().includes('localhost'), true);
 
     await page.getByLabel('Organization name').fill('PT Sinar Logam E2E');
     await page.getByLabel('First site').fill('Cikarang');
@@ -68,7 +78,7 @@ const check = (label, actual, expected) => {
 
     check('dashboard URL prefilled', await page.getByLabel('Dashboard URL').inputValue(), dashboard);
     const prefilledAgentHost = await page.getByLabel('Device address (host:port)').inputValue();
-    check('agent host prefilled from /v1/setup (never localhost)', prefilledAgentHost, status.suggested_agent_host || '');
+    check('agent host prefilled from POST /v1/setup/verify (never localhost)', prefilledAgentHost, verified.suggested_agent_host || '');
     await page.getByLabel('Device address (host:port)').fill('localhost:8443');
     await next();
     await page.getByRole('alert').filter({ hasText: /localhost|127\.0\.0\.1/i }).waitFor({ timeout: 5000 });
@@ -111,7 +121,11 @@ const check = (label, actual, expected) => {
     await page.getByRole('button', { name: 'Issue token' }).click({ timeout: 20000 });
     await page.getByTestId('qr-not-ready-badge').waitFor({ timeout: 10000 });
     await page.getByTestId('qr-not-ready-warning').waitFor({ timeout: 10000 });
-    check('QR preview dimmed/blocked before APK upload', (await page.getByTestId('enrollment-qr-preview').locator('.opacity-30').count()) > 0, true);
+    await page.getByTestId('enrollment-qr-blocked').waitFor({ timeout: 10000 });
+    check('QR svg not rendered before APK upload', await page.getByRole('img', { name: 'QR code' }).count(), 0);
+    check('print sheet not rendered before APK upload', await page.locator('#enrollment-print-sheet').count(), 0);
+    check('no ready banner alongside warning', await page.getByText('This QR provisions a factory-reset device', { exact: false }).count(), 0);
+    check('copy payload disabled while QR not ready', await page.getByRole('button', { name: 'Copy provisioning payload' }).isDisabled(), true);
     check('print button hidden while QR not ready', await page.getByRole('button', { name: 'Print enrollment QR sheet' }).count(), 0);
     await page.getByText('QR payload (JSON)').waitFor({ timeout: 20000 });
     await page.getByText('QR payload (JSON)').click();

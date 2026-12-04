@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CheckCircle2 } from 'lucide-react'
 import { Button, Card, LogoMark, MechLabel } from '../../components/ui'
 import { inputCls } from '../../components/Modal'
 import { QrCode } from '../../components/QrCode'
-import { ApiError, beginSetupTOTP, completeSetup, fetchSetupStatus, verifySetupCode, type ApiSetupInput } from '../../lib/api'
+import { ApiError, beginSetupTOTP, completeSetup, verifySetupCode, type ApiSetupInput } from '../../lib/api'
 
 type Step = 'code' | 'org' | 'admin' | 'network' | 'review' | 'done'
 const STEPS: Step[] = ['code', 'org', 'admin', 'network', 'review']
@@ -58,17 +58,6 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
     use2fa: false, totp_secret: '', totp_uri: '', totp_code: '',
     dashboard_url: window.location.origin, agent_host: '', smtp_addr: '', smtp_from: '',
   })
-  useEffect(() => {
-    const c = new AbortController()
-    fetchSetupStatus(base, c.signal)
-      .then((st) => {
-        if (!c.signal.aborted && st.required && st.suggested_agent_host && !agentHostEditedRef.current) {
-          setF((x) => (x.agent_host === '' ? { ...x, agent_host: st.suggested_agent_host! } : x))
-        }
-      })
-      .catch(() => { /* optional prefill; operator can enter manually */ })
-    return () => c.abort()
-  }, [base])
   const set = (k: keyof typeof f, v: string | boolean) => {
     if (k === 'agent_host') agentHostEditedRef.current = true
     setF((x) => ({ ...x, [k]: v }))
@@ -83,7 +72,13 @@ export function SetupPage({ base, onDone }: { base: string; onDone: (email: stri
     setError('')
     if (step === 'code') {
       setBusy(true)
-      try { await verifySetupCode(base, f.code); setStep('org') } catch (err) { fail(err) } finally { setBusy(false) }
+      try {
+        const res = await verifySetupCode(base, f.code)
+        if (res.suggested_agent_host && !agentHostEditedRef.current) {
+          setF((x) => (x.agent_host === '' ? { ...x, agent_host: res.suggested_agent_host! } : x))
+        }
+        setStep('org')
+      } catch (err) { fail(err) } finally { setBusy(false) }
       return
     }
     if (step === 'org') {

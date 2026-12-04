@@ -343,25 +343,19 @@ async function setupPost<T>(base: string, path: string, body: unknown): Promise<
   return (await res.json()) as T
 }
 
-/** Checks the one-time setup code without spending it. */
-export const verifySetupCode = (base: string, code: string) => setupPost<{ status: string }>(base, "verify", { code })
-
-/** A fresh authenticator secret for the first admin. */
-export const beginSetupTOTP = (base: string, code: string, email: string) =>
-  setupPost<{ secret: string; otpauth_uri: string }>(base, "totp", { code, email })
-
-export type ApiSetupStatus = {
-  required: boolean
+export type ApiSetupVerify = {
+  status: string
   suggested_agent_host?: string
   agent_port?: number
   dashboard_port?: number
 }
 
-export async function fetchSetupStatus(base: string, signal?: AbortSignal): Promise<ApiSetupStatus> {
-  const res = await fetchWithDeadline(base + "/v1/setup", signal, "omit")
-  if (!res.ok) throw await readApiError(res)
-  return (await res.json()) as ApiSetupStatus
-}
+/** Checks the one-time setup code without spending it. */
+export const verifySetupCode = (base: string, code: string) => setupPost<ApiSetupVerify>(base, "verify", { code })
+
+/** A fresh authenticator secret for the first admin. */
+export const beginSetupTOTP = (base: string, code: string, email: string) =>
+  setupPost<{ secret: string; otpauth_uri: string }>(base, "totp", { code, email })
 
 export const completeSetup = (base: string, input: ApiSetupInput) =>
   setupPost<{ status: string; admin_email: string }>(base, "complete", input)

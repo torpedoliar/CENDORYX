@@ -2128,6 +2128,7 @@ export const id: Shape<typeof en> = {
     },
     "qrBlockedBadge": "QR belum siap",
     "qrBlockedHint": "QR untuk perangkat kosong dikunci sampai seluruh masalah konfigurasi di bawah ini diperbaiki.",
+    "qrConfigFetchFailed": "Gagal memverifikasi kesiapan provisioning dari server. Muat ulang atau periksa status server sebelum provisioning.",
     "operatorStepsTitle": "Langkah operator (3 langkah)",
     "operatorSteps": {
       "1": "Reset pabrik perangkat (pastikan 0 akun Google/Mi/Samsung masuk).",

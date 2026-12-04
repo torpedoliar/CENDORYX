@@ -86,6 +86,7 @@ async function readDownloadText(download) {
   const state = {
     instanceAdmin: true,
     configured: false,
+    configFail: false,
     tokens: [],
     auditEvents: [],
     seq: 0,
@@ -254,6 +255,9 @@ async function readDownloadText(download) {
         });
       }
       if (p === '/v1/enrollment/config' && m === 'GET') {
+        if (state.configFail) {
+          return route.fulfill({ status: 500, json: { status: 'error', reason: 'simulated config failure' } });
+        }
         if (!state.configured) {
           return route.fulfill({
             headers: { 'Cache-Control': 'no-store' },
@@ -395,14 +399,18 @@ async function readDownloadText(download) {
     assert.equal(conflictResp.json.issues.length, 2);
     assert.equal(state.tokens.length, 0);
 
-    // QR preview is dimmed/blocked and print button is hidden while ready_for_blank_qr is false.
+    // QR preview hides <svg>, blocks print sheet, disables Copy payload, and omits ready message while ready_for_blank_qr is false.
     await page.getByRole('button', { name: /Issue token|Terbitkan token/ }).click();
     await page.getByTestId('qr-not-ready-badge').waitFor({ timeout: 10000 });
     await page.getByTestId('qr-not-ready-warning').getByRole('link', { name: /Settings|Pengaturan/ }).waitFor();
-    assert.equal((await page.getByTestId('enrollment-qr-preview').locator('.opacity-30').count()) > 0, true);
+    await page.getByTestId('enrollment-qr-blocked').waitFor({ timeout: 5000 });
+    assert.equal(await page.getByRole('img', { name: 'QR code' }).count(), 0, 'QR <svg> must not render when not ready');
+    assert.equal(await page.locator('#enrollment-print-sheet').count(), 0, 'print sheet must not render when not ready');
+    assert.equal(await page.getByText(/This QR provisions a factory-reset device|QR ini memprovisikan/).count(), 0, 'no ready message alongside warning');
+    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin payload provisioning/ }).isDisabled(), true, 'Copy payload must be disabled when not ready');
     assert.equal(await page.getByRole('button', { name: /Print enrollment QR sheet|Cetak lembar QR/ }).count(), 0);
     state.tokens = [];
-    console.log('ok: misconfigured state blocks download with banner, 409, and dimmed/blocked QR');
+    console.log('ok: misconfigured state blocks download with banner, 409, and fail-closed QR blocking');
 
     // Non-instance admin sees contact-admin note instead of Settings link.
     state.instanceAdmin = false;
@@ -486,7 +494,8 @@ async function readDownloadText(download) {
     await page.getByRole('button', { name: /Issue token|Terbitkan token/ }).click();
     await page.getByTestId('enrollment-operator-steps').waitFor({ timeout: 10000 });
     assert.equal(await page.getByTestId('qr-not-ready-badge').count(), 0);
-    assert.equal(await page.getByTestId('enrollment-qr-preview').locator('.opacity-30').count(), 0);
+    assert.equal(await page.locator('[data-testid="enrollment-qr-preview"] svg[aria-label="QR code"]').count(), 1);
+    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin payload provisioning/ }).isDisabled(), false);
     assert.equal(await page.getByTestId('enrollment-operator-steps').locator('ol li').count(), 3);
     const wifiNotes = await page.getByTestId('enrollment-wifi-notes').innerText();
     assert.match(wifiNotes, /Gudang-WiFi/);
@@ -498,6 +507,34 @@ async function readDownloadText(download) {
     assert.equal(printSheetText.includes('super-secret-wifi-pass'), false, 'print sheet must never expose plaintext Wi-Fi password');
     assert.equal(await page.locator('#enrollment-print-sheet ol li').count(), 3);
     console.log('ok: configured QR unblocked with 3 operator steps and safe Wi-Fi notes');
+
+    // Fresh config re-check on print & issue: flip ready -> not-ready WITHOUT reloading the page.
+    state.configured = false;
+    await page.getByRole('button', { name: /Print enrollment QR sheet|Cetak lembar QR/ }).click();
+    await page.getByTestId('qr-not-ready-badge').waitFor({ timeout: 10000 });
+    assert.equal(await page.getByRole('img', { name: 'QR code' }).count(), 0, 'print must re-check config and hide QR <svg>');
+    assert.equal(await page.locator('#enrollment-print-sheet').count(), 0);
+    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin payload provisioning/ }).isDisabled(), true);
+
+    // Re-open page while configured, then flip to not-ready before clicking Issue token (stale mount state -> fresh re-fetch blocks QR).
+    state.configured = true;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.locator('[data-testid="adb-script-download"]:not([disabled])').waitFor({ timeout: 10000 });
+    state.configured = false;
+    await page.getByRole('button', { name: /Issue token|Terbitkan token/ }).click();
+    await page.getByTestId('qr-not-ready-badge').waitFor({ timeout: 10000 });
+    assert.equal(await page.getByRole('img', { name: 'QR code' }).count(), 0, 'issue must refresh config and hide QR <svg>');
+    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin payload provisioning/ }).isDisabled(), true);
+
+    // Fail-closed when /v1/enrollment/config fails (HTTP 500) during issue.
+    state.configFail = true;
+    await page.getByRole('button', { name: /Issue token|Terbitkan token/ }).click();
+    await page.getByTestId('enrollment-qr-blocked').waitFor({ timeout: 10000 });
+    assert.equal(await page.getByRole('img', { name: 'QR code' }).count(), 0, 'config fetch error must fail closed');
+    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin payload provisioning/ }).isDisabled(), true);
+    state.configFail = false;
+    state.configured = true;
+    console.log('ok: fresh config re-check on issue & print fails closed when config degrades or errors');
 
     // Health page displays Provisioning readiness card with ready status and quick links.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/health`, { waitUntil: 'domcontentloaded' });

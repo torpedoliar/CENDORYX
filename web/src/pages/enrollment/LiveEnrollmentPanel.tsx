@@ -104,15 +104,16 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
     }
   }, [base, credentials])
 
-  const loadEnrollConfig = useCallback(async () => {
+  const loadEnrollConfig = useCallback(async (): Promise<ApiEnrollmentConfig | null> => {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 6000)
-    setEnrollConfig({ k: 'loading' })
     try {
       const cfg = await fetchEnrollmentConfig(base, { credentials, signal: controller.signal })
       setEnrollConfig({ k: 'ready', data: cfg })
+      return cfg
     } catch (e) {
       setEnrollConfig({ k: 'error', message: failureMessage(e) })
+      return null
     } finally {
       clearTimeout(timer)
     }
@@ -138,13 +139,16 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
     setIssueError(null)
     try {
       const ssid = wifi.ssid.trim()
-      const token = await issueEnrollmentToken(base, {
-        group_id: groupId, ttl_seconds: ttlSeconds, max_uses: maxUses,
-        ...(ssid ? {
-          wifi_ssid: ssid, wifi_security: wifi.security, wifi_hidden: wifi.hidden,
-          ...(wifi.security !== 'NONE' && wifi.password ? { wifi_password: wifi.password } : {}),
-        } : {}),
-      }, { credentials })
+      const [token] = await Promise.all([
+        issueEnrollmentToken(base, {
+          group_id: groupId, ttl_seconds: ttlSeconds, max_uses: maxUses,
+          ...(ssid ? {
+            wifi_ssid: ssid, wifi_security: wifi.security, wifi_hidden: wifi.hidden,
+            ...(wifi.security !== 'NONE' && wifi.password ? { wifi_password: wifi.password } : {}),
+          } : {}),
+        }, { credentials }),
+        loadEnrollConfig(),
+      ])
       setIssued(token)
       toast({ tone: 'ok', title: t('enrollLive.issued') })
       await loadTokens()
@@ -548,6 +552,9 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                       ))}
                     </ul>
                   )}
+                  {enrollConfig.k === 'error' && (
+                    <p className="mt-1.5">{t('enrollLive.qrConfigFetchFailed')}</p>
+                  )}
                   <p className="mt-1.5">
                     {admin?.instance_admin
                       ? <Link to="/settings" className="font-semibold underline underline-offset-2 hover:opacity-80">{t('enrollLive.configIssues.openSettings')} →</Link>
@@ -555,7 +562,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                   </p>
                 </div>
               )}
-              {canProvisionBlankDevice(issued) ? (
+              {blankQrReady && (canProvisionBlankDevice(issued) ? (
                 <p className="mb-3 flex items-start gap-1.5 rounded-ctl border border-line bg-sunken px-3 py-2 text-[12px] text-ink-2">
                   <CheckCircle2 className="mt-[1px] size-3.5 shrink-0" aria-hidden />{t('enrollLive.blankReady')}
                 </p>
@@ -563,17 +570,20 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                 <p className="mb-3 flex items-start gap-1.5 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[12px] text-safety-ink">
                   <AlertTriangle className="mt-[1px] size-3.5 shrink-0" aria-hidden />{t('enrollLive.provisional')}
                 </p>
-              )}
+              ))}
               <div className="flex flex-wrap gap-5">
                 <div className="relative shrink-0 rounded-[6px] border border-line bg-white p-1.5" data-testid="enrollment-qr-preview">
-                  <div className={blankQrReady && issued.status === 'active' ? '' : 'pointer-events-none select-none opacity-30 grayscale'}>
-                    <QrCode value={qrValue} size={208} />
-                  </div>
-                  {!blankQrReady && (
-                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-2">
-                      <span className="rounded-ctl border border-safety/60 bg-surface/95 px-2.5 py-1 text-[11px] font-semibold text-safety-ink shadow-sm">
-                        {t('enrollLive.qrBlockedBadge')}
-                      </span>
+                  {blankQrReady ? (
+                    <div className={issued.status === 'active' ? '' : 'pointer-events-none select-none opacity-30 grayscale'}>
+                      <QrCode value={qrValue} size={208} />
+                    </div>
+                  ) : (
+                    <div
+                      data-testid="enrollment-qr-blocked"
+                      className="flex size-[208px] flex-col items-center justify-center gap-2 rounded-[4px] border border-dashed border-safety/60 bg-safety-soft/40 p-4 text-center text-[12px] text-safety-ink"
+                    >
+                      <AlertTriangle className="size-6 shrink-0" aria-hidden />
+                      <span className="font-semibold">{t('enrollLive.qrBlockedBadge')}</span>
                     </div>
                   )}
                 </div>
@@ -627,12 +637,15 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                 ? <p className="mt-3 text-[12px] font-medium text-safety-ink">{t('enrollLive.rawTokenHint')}</p>
                 : <p className="mt-3 text-[12px] font-medium text-danger">{t('enrollLive.notActive')}</p>}
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button variant="primary" onClick={() => copy(qrValue)}><Copy className="size-4" />{t('enrollLive.copyPayload')}</Button>
+                <Button variant="primary" disabled={!blankQrReady} onClick={() => copy(qrValue)}><Copy className="size-4" />{t('enrollLive.copyPayload')}</Button>
                 <Button onClick={() => copy(issued.token)}><Copy className="size-4" />{t('enrollLive.copyToken')}</Button>
-                {canPrint && <Button onClick={() => {
-                  if ((issued.expires_at && Date.parse(issued.expires_at) <= Date.now()) || !window.confirm(t('enrollLive.printWarning'))) return
+                {canPrint && <Button onClick={() => void (async () => {
+                  if (issued.expires_at && Date.parse(issued.expires_at) <= Date.now()) return
+                  const fresh = await loadEnrollConfig()
+                  if (!fresh || fresh.ready_for_blank_qr !== true || !canProvisionBlankDevice(issued)) return
+                  if (!window.confirm(t('enrollLive.printWarning'))) return
                   window.print()
-                }}>{t('enrollLive.printBatch')}</Button>}
+                })()}>{t('enrollLive.printBatch')}</Button>}
                 <Button onClick={() => { setIssued(null); setWifi(v => ({ ...v, password: '' })) }}>{t('common.close')}</Button>
               </div>
               <details className="mt-3">

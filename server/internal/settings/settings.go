@@ -474,7 +474,10 @@ func (s *Service) Current() Snapshot {
 // Public returns the dashboard-safe view.
 func (s *Service) Public() Public {
 	c := s.Current()
-	safeCA := ExtractPublicCertsPEM([]byte(c.AgentAPKCAPEM))
+	safeCA, err := ValidatePublicCertsPEM(c.AgentAPKCAPEM)
+	if err != nil {
+		safeCA = ""
+	}
 	return Public{
 		SMTPAddr: c.SMTPAddr, SMTPFrom: c.SMTPFrom, SMTPUser: c.SMTPUser, SMTPPasswordSet: c.SMTPPassword != "",
 		TelegramBotTokenSet: c.TelegramBotToken != "", AlertEmailTo: c.AlertEmailTo, AlertTelegramChatID: c.AlertTelegramChatID,
@@ -876,13 +879,17 @@ func ValidatePublicCertsPEM(raw string) (string, error) {
 	rest := []byte(trimmed)
 	var blocks []string
 	for {
+		rest = bytes.TrimLeft(rest, " \t\r\n")
+		if len(rest) == 0 {
+			break
+		}
+		if !bytes.HasPrefix(rest, []byte("-----BEGIN ")) {
+			return "", invalid("agent APK CA certificate contains invalid PEM data")
+		}
 		var blk *pem.Block
 		blk, rest = pem.Decode(rest)
 		if blk == nil {
-			if len(bytes.TrimSpace(rest)) > 0 {
-				return "", invalid("agent APK CA certificate contains invalid PEM data")
-			}
-			break
+			return "", invalid("agent APK CA certificate contains invalid PEM data")
 		}
 		if strings.Contains(strings.ToUpper(blk.Type), "PRIVATE KEY") {
 			return "", invalid("agent APK CA certificate must not contain private keys")

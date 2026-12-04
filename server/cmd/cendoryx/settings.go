@@ -91,7 +91,7 @@ func networkStatus(cfg config.Config, live *settings.Service, m *pki.Managed) fu
 		}
 
 		if customCA := strings.TrimSpace(live.Current().AgentAPKCAPEM); customCA != "" {
-			if !addPublicPEM([]byte(customCA)) {
+			if validCA, err := settings.ValidatePublicCertsPEM(customCA); err != nil || !addPublicPEM([]byte(validCA)) {
 				st.ServerCAPEMError = "configured agent APK CA certificate contains no valid public X.509 certificates"
 			}
 		}

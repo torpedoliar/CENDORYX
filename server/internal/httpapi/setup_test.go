@@ -208,15 +208,37 @@ func TestSetupStatusIncludesLANHostOnlyWhenPending(t *testing.T) {
 	if err := json.Unmarshal(rr.Body.Bytes(), &pending); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if pending["required"] != true {
-		t.Fatalf("required = %v, want true", pending["required"])
+	if pending["required"] != true || len(pending) != 1 {
+		t.Fatalf("GET /v1/setup while pending must only return {required:true}, got %s", rr.Body.String())
 	}
-	if pending["agent_port"] != float64(18443) || pending["dashboard_port"] != float64(18080) {
-		t.Fatalf("unexpected ports: %+v", pending)
+
+	// Wrong setup code must fail 403 and never disclose suggested_agent_host or ports.
+	badVerify := setupPost(h, "/v1/setup/verify", `{"code":"WRONG-CODE"}`)
+	if badVerify.Code != http.StatusForbidden {
+		t.Fatalf("POST /v1/setup/verify wrong code = %d %s", badVerify.Code, badVerify.Body.String())
 	}
-	suggested, hasSuggested := pending["suggested_agent_host"].(string)
+	if strings.Contains(badVerify.Body.String(), "suggested_agent_host") || strings.Contains(badVerify.Body.String(), "agent_port") {
+		t.Fatalf("wrong setup code leaked host/ports: %s", badVerify.Body.String())
+	}
+
+	// Valid setup code returns suggested_agent_host, agent_port, and dashboard_port.
+	okVerify := setupPost(h, "/v1/setup/verify", `{"code":"`+testSetupCode+`"}`)
+	if okVerify.Code != http.StatusOK {
+		t.Fatalf("POST /v1/setup/verify valid code = %d %s", okVerify.Code, okVerify.Body.String())
+	}
+	var verified map[string]any
+	if err := json.Unmarshal(okVerify.Body.Bytes(), &verified); err != nil {
+		t.Fatalf("unmarshal verify: %v", err)
+	}
+	if verified["status"] != "valid" {
+		t.Fatalf("verify status = %v, want valid", verified["status"])
+	}
+	if verified["agent_port"] != float64(18443) || verified["dashboard_port"] != float64(18080) {
+		t.Fatalf("unexpected verify ports: %+v", verified)
+	}
+	suggested, hasSuggested := verified["suggested_agent_host"].(string)
 	if !hasSuggested {
-		t.Fatalf("expected suggested_agent_host key when pending, got %+v", pending)
+		t.Fatalf("expected suggested_agent_host key in verify response, got %+v", verified)
 	}
 	if suggested != "" {
 		if !strings.HasSuffix(suggested, ":18443") || isLocalOrUnspecifiedHost(splitHostOptionalPort(suggested)) {
@@ -224,7 +246,7 @@ func TestSetupStatusIncludesLANHostOnlyWhenPending(t *testing.T) {
 		}
 	}
 
-	// Complete setup and confirm GET /v1/setup no longer exposes LAN IP or ports.
+	// Complete setup and confirm GET /v1/setup no longer exposes anything and /v1/setup/verify returns 410.
 	if done := setupPost(h, "/v1/setup/complete", completeBody(testSetupCode, nil)); done.Code != http.StatusCreated {
 		t.Fatalf("complete = %d %s", done.Code, done.Body.String())
 	}
@@ -239,6 +261,9 @@ func TestSetupStatusIncludesLANHostOnlyWhenPending(t *testing.T) {
 	}
 	if after["required"] != false || len(after) != 1 {
 		t.Fatalf("after setup must only return {required:false}, got %s", rrAfter.Body.String())
+	}
+	if afterVerify := setupPost(h, "/v1/setup/verify", `{"code":"`+testSetupCode+`"}`); afterVerify.Code != http.StatusGone {
+		t.Fatalf("verify after complete = %d, want 410", afterVerify.Code)
 	}
 }
 

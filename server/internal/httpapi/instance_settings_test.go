@@ -255,19 +255,29 @@ func TestInstanceSettingsAgentAPKCAPEM(t *testing.T) {
 		t.Fatalf("GET = %d %s", get.Code, get.Body.String())
 	}
 
-	// Private key alone, combined key+cert, garbage PEM, and oversized PEM (>64 KiB) are all rejected 400.
+	// Private key, combined key+cert, leading/interleaved/trailing non-PEM text, garbage PEM, and oversized PEM (>64 KiB) are all rejected 400.
 	oversized := strings.Repeat(certPEM, (settings.MaxAgentAPKCAPEMBytes/len(certPEM))+2)
 	for name, badPEM := range map[string]string{
-		"private key":        keyPEM,
-		"combined key+cert":  keyPEM + "\n" + certPEM,
-		"invalid pem":        "not a pem certificate",
-		"oversized > 64 KiB": oversized,
+		"private key":         keyPEM,
+		"combined key+cert":   keyPEM + "\n" + certPEM,
+		"leading non-pem":     "junk before cert\n" + certPEM,
+		"interleaved non-pem": certPEM + "\njunk between certs\n" + certPEM,
+		"trailing non-pem":    certPEM + "\njunk after cert",
+		"invalid pem":         "not a pem certificate",
+		"oversized > 64 KiB":  oversized,
 	} {
 		badBody, _ := json.Marshal(map[string]string{"agent_apk_ca_pem": badPEM})
 		badRR := settingsDo(h, c, http.MethodPut, "/v1/instance/settings", string(badBody), "http://localhost:5173")
 		if badRR.Code != http.StatusBadRequest || !strings.Contains(badRR.Body.String(), `"invalid_request"`) {
 			t.Errorf("%s = %d %s, want 400 invalid_request", name, badRR.Code, badRR.Body.String())
 		}
+	}
+
+	// Valid multi-cert bundle with surrounding/interleaved whitespace is accepted.
+	multiBody, _ := json.Marshal(map[string]string{"agent_apk_ca_pem": "\r\n  " + certPEM + "\n\t\n" + certPEM + "\n"})
+	multiRR := settingsDo(h, c, http.MethodPut, "/v1/instance/settings", string(multiBody), "http://localhost:5173")
+	if multiRR.Code != http.StatusOK {
+		t.Fatalf("PUT multi-cert with whitespace = %d %s", multiRR.Code, multiRR.Body.String())
 	}
 
 	// Clearing with "" removes the stored CA.

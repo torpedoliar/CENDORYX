@@ -114,10 +114,14 @@ func withSetupGate(next http.Handler, opts Options) http.Handler {
 }
 
 type setupStatusResponse struct {
-	Required           bool    `json:"required"`
-	SuggestedAgentHost *string `json:"suggested_agent_host,omitempty"`
-	AgentPort          *int    `json:"agent_port,omitempty"`
-	DashboardPort      *int    `json:"dashboard_port,omitempty"`
+	Required bool `json:"required"`
+}
+
+type setupVerifyResponse struct {
+	Status             string `json:"status"`
+	SuggestedAgentHost string `json:"suggested_agent_host"`
+	AgentPort          int    `json:"agent_port"`
+	DashboardPort      int    `json:"dashboard_port"`
 }
 
 var netInterfaces = net.Interfaces
@@ -242,8 +246,11 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 	}
 	g := opts.Setup
 	mux.HandleFunc("GET /v1/setup", func(w http.ResponseWriter, r *http.Request) {
-		if !g.Pending(r.Context()) {
-			writeJSON(w, http.StatusOK, setupStatusResponse{Required: false})
+		writeJSON(w, http.StatusOK, setupStatusResponse{Required: g.Pending(r.Context())})
+	})
+	mux.Handle("POST /v1/setup/verify", requireWriteOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var in setupCodeRequest
+		if !setupOpen(w, r, opts) || !decodeSetup(w, r, &in) || !setupCodeOK(w, r, opts, in.Code) {
 			return
 		}
 		agentPort := parsePortOrDefault(opts.AgentListenAddr, 8443)
@@ -252,19 +259,12 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 		if ip := detectLANIPv4(); ip != "" {
 			suggested = net.JoinHostPort(ip, strconv.Itoa(agentPort))
 		}
-		writeJSON(w, http.StatusOK, setupStatusResponse{
-			Required:           true,
-			SuggestedAgentHost: &suggested,
-			AgentPort:          &agentPort,
-			DashboardPort:      &dashPort,
+		writeJSON(w, http.StatusOK, setupVerifyResponse{
+			Status:             "valid",
+			SuggestedAgentHost: suggested,
+			AgentPort:          agentPort,
+			DashboardPort:      dashPort,
 		})
-	})
-	mux.Handle("POST /v1/setup/verify", requireWriteOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var in setupCodeRequest
-		if !setupOpen(w, r, opts) || !decodeSetup(w, r, &in) || !setupCodeOK(w, r, opts, in.Code) {
-			return
-		}
-		writeJSON(w, http.StatusOK, statusResponse{Status: "valid"})
 	}), opts))
 	mux.Handle("POST /v1/setup/totp", requireWriteOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
