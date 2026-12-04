@@ -6,14 +6,14 @@
 #   4. Enforces strictly increasing Android versionCode; verifies SHA-256 & manifest signatures
 #   5. Optional upload to License Server (`POST /v1/releases`) using a release Bearer token
 #
-#   pwsh -File deploy/build-signed-release.ps1 -Version 0.2.0 -Channel pilot -AndroidVersionCode 3 [-PgZip ...] [-Offline] [-InitKeys]
+#   pwsh -File deploy/build-signed-release.ps1 -Version 0.2.0 -Channel pilot -AndroidVersionCode 11 [-PgZip ...] [-Offline] [-InitKeys]
 param(
     [string]$Version = '0.2.0',
     [ValidateSet('pilot', 'stable')][string]$Channel = 'pilot',
     [string]$MinFromVersion = '0.1.0',
     [string]$Notes = '',
     [string[]]$Arch = @('amd64', 'arm64'),
-    [int64]$AndroidVersionCode = 3,
+    [int64]$AndroidVersionCode = 11,
     [string]$PgZip = '',
     [string]$KeyId = 'r1',
     [string]$KeysDir = '',
@@ -86,7 +86,7 @@ foreach ($mf in (Get-ChildItem $manifestDir -Filter 'cendoryx-*.manifest.json' -
     } catch { }
 }
 if (-not $SkipAndroid) {
-    if ($AndroidVersionCode -le 0) { throw "AndroidVersionCode must be > 0" }
+    if ($AndroidVersionCode -lt 11) { throw "AndroidVersionCode must be >= 11" }
     if ($AndroidVersionCode -le $minPrevCode) {
         throw "Android versionCode regression: requested $AndroidVersionCode, previous highest was $minPrevCode (must strictly increase)"
     }

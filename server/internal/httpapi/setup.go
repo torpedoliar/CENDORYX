@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -114,6 +117,100 @@ type setupStatusResponse struct {
 	Required bool `json:"required"`
 }
 
+type setupVerifyResponse struct {
+	Status             string `json:"status"`
+	SuggestedAgentHost string `json:"suggested_agent_host"`
+	AgentPort          int    `json:"agent_port"`
+	DashboardPort      int    `json:"dashboard_port"`
+}
+
+var netInterfaces = net.Interfaces
+
+func parsePortOrDefault(addr string, fallback int) int {
+	addr = strings.TrimSpace(addr)
+	if addr == "" {
+		return fallback
+	}
+	var portStr string
+	if _, p, err := net.SplitHostPort(addr); err == nil {
+		portStr = p
+	} else if strings.HasPrefix(addr, ":") {
+		portStr = addr[1:]
+	} else {
+		return fallback
+	}
+	n, err := strconv.Atoi(portStr)
+	if err != nil || n < 1 || n > 65535 {
+		return fallback
+	}
+	return n
+}
+
+func isVirtualInterfaceName(name string) bool {
+	n := strings.ToLower(strings.TrimSpace(name))
+	for _, pfx := range []string{"lo", "docker", "br-", "veth", "virbr", "vboxnet", "vmnet", "wsl", "hyper-v", "vethernet", "tailscale", "wg", "tun", "tap", "utun"} {
+		if n == pfx || strings.HasPrefix(n, pfx) || strings.Contains(n, "vethernet") || strings.Contains(n, "wsl") {
+			return true
+		}
+	}
+	return false
+}
+
+func detectLANIPv4() string {
+	ifaces, err := netInterfaces()
+	if err != nil {
+		return ""
+	}
+	var physical, virtual []string
+	for _, iface := range ifaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		isVirt := isVirtualInterfaceName(iface.Name)
+		for _, a := range addrs {
+			var ip net.IP
+			switch v := a.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			ip4 := ip.To4()
+			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() || ip4.IsUnspecified() || ip4.IsMulticast() {
+				continue
+			}
+			addr, ok := netip.AddrFromSlice(ip4)
+			if !ok || !addr.IsPrivate() {
+				continue
+			}
+			if isVirt {
+				virtual = append(virtual, addr.String())
+			} else {
+				physical = append(physical, addr.String())
+			}
+		}
+	}
+	if len(physical) > 0 {
+		return physical[0]
+	}
+	if len(virtual) > 0 {
+		return virtual[0]
+	}
+	return ""
+}
+
+func splitHostOptionalPort(v string) string {
+	v = strings.TrimSpace(v)
+	if h, _, err := net.SplitHostPort(v); err == nil {
+		return strings.Trim(h, "[]")
+	}
+	return strings.Trim(v, "[]")
+}
+
 type setupCodeRequest struct {
 	Code string `json:"code"`
 }
@@ -156,7 +253,18 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 		if !setupOpen(w, r, opts) || !decodeSetup(w, r, &in) || !setupCodeOK(w, r, opts, in.Code) {
 			return
 		}
-		writeJSON(w, http.StatusOK, statusResponse{Status: "valid"})
+		agentPort := parsePortOrDefault(opts.AgentListenAddr, 8443)
+		dashPort := parsePortOrDefault(opts.ListenAddr, 8080)
+		suggested := ""
+		if ip := detectLANIPv4(); ip != "" {
+			suggested = net.JoinHostPort(ip, strconv.Itoa(agentPort))
+		}
+		writeJSON(w, http.StatusOK, setupVerifyResponse{
+			Status:             "valid",
+			SuggestedAgentHost: suggested,
+			AgentPort:          agentPort,
+			DashboardPort:      dashPort,
+		})
 	}), opts))
 	mux.Handle("POST /v1/setup/totp", requireWriteOrigin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
@@ -272,6 +380,10 @@ func handleCompleteSetup(w http.ResponseWriter, r *http.Request, opts Options) {
 	}
 	setIf(&patch.DashboardURL, strings.TrimRight(in.DashboardURL, "/"))
 	setIf(&patch.AgentHost, in.AgentHost)
+	if patch.AgentHost != nil && isLocalOrUnspecifiedHost(splitHostOptionalPort(*patch.AgentHost)) {
+		bad("agent host cannot be localhost, loopback, or an unspecified address")
+		return
+	}
 	setIf(&patch.SMTPAddr, in.SMTPAddr)
 	setIf(&patch.SMTPFrom, in.SMTPFrom)
 	if opts.InstanceSettings != nil {

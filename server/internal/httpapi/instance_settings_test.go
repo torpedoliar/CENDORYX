@@ -3,7 +3,13 @@ package httpapi
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -200,4 +206,91 @@ func oneShotSMTP(t *testing.T) (string, chan string) {
 		}
 	}()
 	return ln.Addr().String(), got
+}
+
+func testCAPEMAndKey(t *testing.T, cn string) (certPEM, keyPEM string) {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: cn},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cPEM := string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+	kPEM := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+	return cPEM, kPEM
+}
+
+func TestInstanceSettingsAgentAPKCAPEM(t *testing.T) {
+	certPEM, keyPEM := testCAPEMAndKey(t, "Cendoryx Test Proxy CA")
+	h, c, be := instanceSettingsServer(t, true)
+
+	// Valid public X.509 certificate PEM is accepted and exposed via GET/PUT.
+	body, _ := json.Marshal(map[string]string{"agent_apk_ca_pem": certPEM})
+	rr := settingsDo(h, c, http.MethodPut, "/v1/instance/settings", string(body), "http://localhost:5173")
+	if rr.Code != http.StatusOK {
+		t.Fatalf("PUT valid CA PEM = %d %s", rr.Code, rr.Body.String())
+	}
+	var pub settings.Public
+	if err := json.Unmarshal(rr.Body.Bytes(), &pub); err != nil {
+		t.Fatalf("unmarshal PUT response: %v", err)
+	}
+	if !pub.AgentAPKCASet || !strings.Contains(pub.AgentAPKCAPEM, "BEGIN CERTIFICATE") {
+		t.Fatalf("expected CA PEM set in PUT response, got %+v", pub)
+	}
+
+	get := settingsDo(h, c, http.MethodGet, "/v1/instance/settings", "", "")
+	if get.Code != http.StatusOK || !strings.Contains(get.Body.String(), "BEGIN CERTIFICATE") {
+		t.Fatalf("GET = %d %s", get.Code, get.Body.String())
+	}
+
+	// Private key, combined key+cert, leading/interleaved/trailing non-PEM text, garbage PEM, and oversized PEM (>64 KiB) are all rejected 400.
+	oversized := strings.Repeat(certPEM, (settings.MaxAgentAPKCAPEMBytes/len(certPEM))+2)
+	for name, badPEM := range map[string]string{
+		"private key":         keyPEM,
+		"combined key+cert":   keyPEM + "\n" + certPEM,
+		"leading non-pem":     "junk before cert\n" + certPEM,
+		"interleaved non-pem": certPEM + "\njunk between certs\n" + certPEM,
+		"trailing non-pem":    certPEM + "\njunk after cert",
+		"invalid pem":         "not a pem certificate",
+		"oversized > 64 KiB":  oversized,
+	} {
+		badBody, _ := json.Marshal(map[string]string{"agent_apk_ca_pem": badPEM})
+		badRR := settingsDo(h, c, http.MethodPut, "/v1/instance/settings", string(badBody), "http://localhost:5173")
+		if badRR.Code != http.StatusBadRequest || !strings.Contains(badRR.Body.String(), `"invalid_request"`) {
+			t.Errorf("%s = %d %s, want 400 invalid_request", name, badRR.Code, badRR.Body.String())
+		}
+	}
+
+	// Valid multi-cert bundle with surrounding/interleaved whitespace is accepted.
+	multiBody, _ := json.Marshal(map[string]string{"agent_apk_ca_pem": "\r\n  " + certPEM + "\n\t\n" + certPEM + "\n"})
+	multiRR := settingsDo(h, c, http.MethodPut, "/v1/instance/settings", string(multiBody), "http://localhost:5173")
+	if multiRR.Code != http.StatusOK {
+		t.Fatalf("PUT multi-cert with whitespace = %d %s", multiRR.Code, multiRR.Body.String())
+	}
+
+	// Clearing with "" removes the stored CA.
+	clearRR := settingsDo(h, c, http.MethodPut, "/v1/instance/settings", `{"agent_apk_ca_pem":""}`, "http://localhost:5173")
+	if clearRR.Code != http.StatusOK {
+		t.Fatalf("clear CA PEM = %d %s", clearRR.Code, clearRR.Body.String())
+	}
+	var cleared settings.Public
+	_ = json.Unmarshal(clearRR.Body.Bytes(), &cleared)
+	if cleared.AgentAPKCASet || cleared.AgentAPKCAPEM != "" {
+		t.Fatalf("expected cleared CA PEM, got %+v", cleared)
+	}
+	if string(be.rows[settings.KeyAgentAPKCAPEM]) != `""` {
+		t.Fatalf("expected cleared row in backend, got %q", string(be.rows[settings.KeyAgentAPKCAPEM]))
+	}
 }

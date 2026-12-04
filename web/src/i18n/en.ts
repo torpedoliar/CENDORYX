@@ -2094,7 +2094,9 @@ export const en = {
         "agent_apk_url_not_https": "Agent APK download URL must use https:// (set Dashboard URL to HTTPS in Settings).",
         "agent_apk_url_localhost": "Agent APK download URL points to localhost, so other operator computers cannot download it.",
         "agent_apk_sha256_missing": "Agent APK SHA-256 checksum is missing.",
-        "agent_apk_ca_missing": "Agent APK download host uses a private or internal TLS certificate, but no public CA certificate is available to embed (check CENDORYX_TLS_CERT fullchain or CENDORYX_AGENT_APK_CA_CERT)."
+        "agent_apk_ca_missing": "Agent APK download host uses a private or internal TLS certificate, but no public CA certificate is available to embed (upload the CA PEM in Settings → Network).",
+        "agent_apk_private_ca_qr_unsupported": "Factory-reset QR requires the APK on a publicly trusted HTTPS host; use the ADB script, or host the APK at an address with a publicly trusted certificate.",
+        "agent_apk_signature_checksum_missing": "Agent APK signing certificate checksum is missing; upload the APK in Settings → Agent APK for factory-reset QR provisioning."
       }
     },
     "adbScript": {
@@ -2122,6 +2124,20 @@ export const en = {
       "revokingBatch": "Revoking batch tokens…",
       "batchRevoked": "Revoked {{count}} batch token(s).",
       "allBatchHandled": "All tokens in this batch are already used or revoked."
+    },
+    "qrBlockedBadge": "QR not ready",
+    "qrBlockedHint": "Blank-device QR provisioning is locked until every configuration issue below is resolved.",
+    "qrConfigFetchFailed": "Could not verify provisioning readiness from the server. Reload or check server status before provisioning.",
+    "operatorStepsTitle": "Operator steps (3 steps)",
+    "operatorSteps": {
+      "1": "Factory-reset the device (ensure 0 Google/Mi/Samsung accounts are signed in).",
+      "2": "On the Android Welcome screen, tap any empty area 6 times to open the QR scanner.",
+      "3": "Scan this QR code; the device joins Wi-Fi, downloads the agent, and enrolls automatically."
+    },
+    "wifiNotesTitle": "Wi-Fi provisioning notes",
+    "wifiNotes": {
+      "autoConnect": "The device joins {{ssid}} ({{security}}) automatically before downloading the agent. Password is embedded in the QR only and never displayed here.",
+      "manual": "No Wi-Fi is embedded in this QR. Select a Wi-Fi network manually on the device before it downloads the agent."
     }
   },
   "org": {
@@ -2238,7 +2254,8 @@ export const en = {
     "working": "Working…",
     "error": "Setup failed. Check the values and try again.",
     "done": "Setup is complete and closed. Sign in with the account you just created.",
-    "signIn": "Go to sign-in"
+    "signIn": "Go to sign-in",
+    "agentHostLocalhost": "Device address cannot be localhost, 127.0.0.1, ::1, or 0.0.0.0. Enter the server LAN IP or domain name."
   },
   "instance": {
     "title": "Installation settings",
@@ -2338,7 +2355,18 @@ export const en = {
       "leafHosts": "Listener certificate names",
       "expiry": "Valid until",
       "expiryValue": "listener {{leaf}} (renews itself) · server CA {{ca}} · device CA {{device}}",
-      "listeners": "Listeners on this server"
+      "listeners": "Listeners on this server",
+      "caUploadTitle": "Custom APK download CA certificate (PEM)",
+      "caUploadHint": "Upload the public .pem/.crt certificate of the reverse proxy or internal CA serving the agent APK. Private keys are rejected.",
+      "caUploadButton": "Upload CA (.pem/.crt)",
+      "caClearButton": "Clear CA",
+      "caConfigured": "CA certificate configured ({{count}} cert)",
+      "caNotConfigured": "No custom CA uploaded",
+      "caReadyToSave": "CA certificate loaded; click Save to apply.",
+      "caClearedToSave": "CA certificate marked for removal; click Save to apply.",
+      "caTooLarge": "CA certificate file must be at most 64 KiB.",
+      "caPrivateKeyRejected": "Private keys are not allowed here. Upload only public X.509 CERTIFICATE blocks.",
+      "caInvalidPem": "File does not contain a valid PEM X.509 CERTIFICATE block."
     },
     "guide": {
       "title": "Reverse proxy guide",
@@ -2460,7 +2488,23 @@ export const en = {
     "certs": { "title": "Certificates", "managed": "Managed PKI", "files": "Files", "serverCa": "Server CA", "deviceCa": "Device CA", "leaf": "Listener leaf" },
     "notifications": { "title": "Notification queue", "queued": "Queued", "sending": "Sending", "failed": "Failed", "sent24h": "Sent (24h)" },
     "devices": { "title": "Device connectivity", "total": "Total active", "online": "Online", "offline": "Offline", "neverSeen": "Never seen" },
-    "versions": { "title": "Agent versions", "empty": "No active devices yet.", "version": "Version", "code": "Version code", "count": "Devices" }
+    "versions": { "title": "Agent versions", "empty": "No active devices yet.", "version": "Version", "code": "Version code", "count": "Devices" },
+    "provisioning": {
+      "title": "Provisioning readiness",
+      "ready": "Ready",
+      "notReady": "Not ready",
+      "adbScript": "ADB USB script",
+      "blankQr": "Blank-device QR",
+      "agentUrl": "Agent URL",
+      "apkUrl": "Agent APK",
+      "spkiPins": "SPKI pins",
+      "pinsPresent": "Configured",
+      "pinsMissing": "Missing",
+      "allReady": "Server configuration is ready for both ADB scripts and factory-reset QR provisioning.",
+      "notReadyFallback": "Provisioning is not fully ready yet; check Settings → Network and Agent APK.",
+      "openSettings": "Open Settings",
+      "openEnrollment": "Open Enrollment"
+    }
   },
   "live": {
     "toggle": "Data source",

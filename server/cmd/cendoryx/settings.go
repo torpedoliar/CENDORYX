@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/x509"
 	"encoding/pem"
 	"log/slog"
 	"net/netip"
@@ -91,6 +90,12 @@ func networkStatus(cfg config.Config, live *settings.Service, m *pki.Managed) fu
 			return true
 		}
 
+		if customCA := strings.TrimSpace(live.Current().AgentAPKCAPEM); customCA != "" {
+			if validCA, err := settings.ValidatePublicCertsPEM(customCA); err != nil || !addPublicPEM([]byte(validCA)) {
+				st.ServerCAPEMError = "configured agent APK CA certificate contains no valid public X.509 certificates"
+			}
+		}
+
 		if m != nil {
 			ca, leaf, dev := m.ServerCANotAfter(), m.LeafNotAfter(), m.DeviceCANotAfter()
 			st.ManagedPKI = true
@@ -130,23 +135,7 @@ func networkStatus(cfg config.Config, live *settings.Service, m *pki.Managed) fu
 // extractPublicCertsPEM keeps only valid public X.509 CERTIFICATE blocks and discards any
 // private key or header-bearing PEM blocks so secrets never leave the process.
 func extractPublicCertsPEM(raw []byte) string {
-	rest := raw
-	var blocks []string
-	for {
-		var blk *pem.Block
-		blk, rest = pem.Decode(rest)
-		if blk == nil {
-			break
-		}
-		if blk.Type != "CERTIFICATE" || len(blk.Headers) > 0 {
-			continue
-		}
-		if _, err := x509.ParseCertificate(blk.Bytes); err != nil {
-			continue
-		}
-		blocks = append(blocks, strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: blk.Bytes}))))
-	}
-	return strings.Join(blocks, "\n")
+	return settings.ExtractPublicCertsPEM(raw)
 }
 
 func splitCertBlocks(pemBundle string) []string {

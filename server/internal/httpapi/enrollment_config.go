@@ -129,7 +129,7 @@ func validateProvisioningConfig(cfg provisioningConfig) []ProvisioningIssue {
 			Message: "Agent APK download URL points to localhost and cannot be reached from other machines.",
 		})
 	} else if cfg.ServerCAPEM == "" && needsEmbeddedAPKCA(cfg, u.Hostname()) {
-		msg := "Agent APK download URL points to a private or server-TLS host without an embedded CA certificate (set CENDORYX_TLS_CERT fullchain or CENDORYX_AGENT_APK_CA_CERT)."
+		msg := "Agent APK download URL points to a private or server-TLS host without an embedded CA certificate (upload the public CA PEM in Settings -> Network)."
 		if cfg.ServerCAPEMError != "" {
 			msg = cfg.ServerCAPEMError + "."
 		}
@@ -210,6 +210,31 @@ func isLowerHex64(s string) bool {
 	return true
 }
 
+// validateBlankQRIssues checks constraints that only block factory-reset ManagedProvisioning QR
+// (custom CAs are embedded into ADB scripts only, and blank QR requires an APK signature checksum).
+func validateBlankQRIssues(cfg provisioningConfig) []ProvisioningIssue {
+	var issues []ProvisioningIssue
+	if cfg.AgentAPKURL != "" {
+		if u, err := url.Parse(cfg.AgentAPKURL); err == nil && strings.EqualFold(u.Scheme, "https") && u.Host != "" && !isLocalOrUnspecifiedHost(u.Hostname()) {
+			if cfg.ServerCAPEM != "" && needsEmbeddedAPKCA(cfg, u.Hostname()) {
+				issues = append(issues, ProvisioningIssue{
+					Code:    "agent_apk_private_ca_qr_unsupported",
+					Field:   "dashboard_url",
+					Message: "Factory-reset QR requires the APK on a publicly trusted HTTPS host; use the ADB script, or host the APK at an address with a publicly trusted certificate.",
+				})
+			}
+		}
+		if cfg.AgentAPKSignatureChecksum == "" {
+			issues = append(issues, ProvisioningIssue{
+				Code:    "agent_apk_signature_checksum_missing",
+				Field:   "agent_apk",
+				Message: "Agent APK signing certificate checksum is missing; upload the APK in Settings -> Agent APK for factory-reset QR provisioning.",
+			})
+		}
+	}
+	return issues
+}
+
 func isReadyForBlankQR(cfg provisioningConfig, issues []ProvisioningIssue) bool {
 	if cfg.AgentAPKSignatureChecksum == "" {
 		return false
@@ -222,12 +247,15 @@ func isReadyForBlankQR(cfg provisioningConfig, issues []ProvisioningIssue) bool 
 	return true
 }
 
-func handleGetEnrollmentConfig(w http.ResponseWriter, r *http.Request, opts Options) {
+func buildEnrollmentConfig(r *http.Request, opts Options) enrollmentConfigResponse {
 	cfg := resolveProvisioningConfig(r, opts)
-	issues := validateProvisioningConfig(cfg)
-	// writeJSON already sets Cache-Control: no-store.
-	writeJSON(w, http.StatusOK, enrollmentConfigResponse{
-		ReadyForADBScript: len(issues) == 0,
+	adbIssues := validateProvisioningConfig(cfg)
+	qrIssues := validateBlankQRIssues(cfg)
+	issues := make([]ProvisioningIssue, 0, len(adbIssues)+len(qrIssues))
+	issues = append(issues, adbIssues...)
+	issues = append(issues, qrIssues...)
+	return enrollmentConfigResponse{
+		ReadyForADBScript: len(adbIssues) == 0,
 		ReadyForBlankQR:   isReadyForBlankQR(cfg, issues),
 		AgentPublicURL:    cfg.AgentPublicURL,
 		AgentAPKURL:       cfg.AgentAPKURL,
@@ -235,5 +263,10 @@ func handleGetEnrollmentConfig(w http.ResponseWriter, r *http.Request, opts Opti
 		AgentAPKSHA256:    cfg.AgentAPKSHA256,
 		HasSPKIPins:       len(cfg.ServerSPKIPins) > 0,
 		Issues:            issues,
-	})
+	}
+}
+
+func handleGetEnrollmentConfig(w http.ResponseWriter, r *http.Request, opts Options) {
+	// writeJSON already sets Cache-Control: no-store.
+	writeJSON(w, http.StatusOK, buildEnrollmentConfig(r, opts))
 }

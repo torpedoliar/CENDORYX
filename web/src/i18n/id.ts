@@ -2097,7 +2097,9 @@ export const id: Shape<typeof en> = {
         "agent_apk_url_not_https": "URL unduhan APK agent harus memakai https:// (atur URL Dashboard HTTPS di Pengaturan).",
         "agent_apk_url_localhost": "URL unduhan APK agent mengarah ke localhost sehingga komputer operator lain tidak bisa mengunduhnya.",
         "agent_apk_sha256_missing": "Checksum SHA-256 APK agent belum tersedia.",
-        "agent_apk_ca_missing": "Host unduhan APK agent memakai sertifikat TLS privat/internal, tetapi sertifikat CA publik belum tersedia untuk disematkan (periksa fullchain CENDORYX_TLS_CERT atau CENDORYX_AGENT_APK_CA_CERT)."
+        "agent_apk_ca_missing": "Host unduhan APK agent memakai sertifikat TLS privat/internal, tetapi sertifikat CA publik belum tersedia untuk disematkan (unggah PEM CA di Pengaturan → Jaringan).",
+        "agent_apk_private_ca_qr_unsupported": "QR pabrik memerlukan APK di HTTPS yang dipercaya publik; pakai skrip ADB, atau hosting APK di alamat dengan sertifikat publik.",
+        "agent_apk_signature_checksum_missing": "Checksum sertifikat tanda tangan APK agent belum tersedia; unggah APK di Pengaturan → APK Agent untuk QR perangkat kosong."
       }
     },
     "adbScript": {
@@ -2125,6 +2127,20 @@ export const id: Shape<typeof en> = {
       "revokingBatch": "Mencabut token batch…",
       "batchRevoked": "{{count}} token batch dicabut.",
       "allBatchHandled": "Seluruh token dalam batch ini sudah terpakai atau dicabut."
+    },
+    "qrBlockedBadge": "QR belum siap",
+    "qrBlockedHint": "QR untuk perangkat kosong dikunci sampai seluruh masalah konfigurasi di bawah ini diperbaiki.",
+    "qrConfigFetchFailed": "Gagal memverifikasi kesiapan provisioning dari server. Muat ulang atau periksa status server sebelum provisioning.",
+    "operatorStepsTitle": "Langkah operator (3 langkah)",
+    "operatorSteps": {
+      "1": "Reset pabrik perangkat (pastikan 0 akun Google/Mi/Samsung masuk).",
+      "2": "Di layar sambutan Android, ketuk area kosong 6 kali sampai pemindai QR terbuka.",
+      "3": "Pindai QR ini; perangkat otomatis tersambung ke Wi-Fi, mengunduh agent, dan mendaftar."
+    },
+    "wifiNotesTitle": "Catatan Wi-Fi provisioning",
+    "wifiNotes": {
+      "autoConnect": "Perangkat tersambung otomatis ke {{ssid}} ({{security}}) sebelum mengunduh agent. Kata sandi hanya disematkan di QR dan tidak pernah ditampilkan di sini.",
+      "manual": "QR ini tidak menyematkan Wi-Fi. Pilih jaringan Wi-Fi secara manual di perangkat sebelum mengunduh agent."
     }
   },
   "org": {
@@ -2241,7 +2257,8 @@ export const id: Shape<typeof en> = {
     "working": "Memproses…",
     "error": "Setup gagal. Periksa isian lalu coba lagi.",
     "done": "Setup selesai dan ditutup. Login dengan akun yang baru dibuat.",
-    "signIn": "Ke halaman login"
+    "signIn": "Ke halaman login",
+    "agentHostLocalhost": "Alamat perangkat tidak boleh localhost, 127.0.0.1, ::1, atau 0.0.0.0. Masukkan IP LAN atau nama domain server."
   },
   "instance": {
     "title": "Pengaturan instalasi",
@@ -2341,7 +2358,18 @@ export const id: Shape<typeof en> = {
       "leafHosts": "Nama di sertifikat listener",
       "expiry": "Berlaku sampai",
       "expiryValue": "listener {{leaf}} (diperbarui otomatis) · CA server {{ca}} · CA perangkat {{device}}",
-      "listeners": "Listener di server ini"
+      "listeners": "Listener di server ini",
+      "caUploadTitle": "Sertifikat CA unduhan APK kustom (PEM)",
+      "caUploadHint": "Unggah sertifikat publik .pem/.crt milik reverse proxy atau CA internal yang melayani APK agent. Private key ditolak.",
+      "caUploadButton": "Unggah CA (.pem/.crt)",
+      "caClearButton": "Hapus CA",
+      "caConfigured": "Sertifikat CA terpasang ({{count}} sertifikat)",
+      "caNotConfigured": "Belum ada CA kustom diunggah",
+      "caReadyToSave": "Sertifikat CA dimuat; klik Simpan untuk menerapkan.",
+      "caClearedToSave": "Sertifikat CA ditandai untuk dihapus; klik Simpan untuk menerapkan.",
+      "caTooLarge": "File sertifikat CA maksimal 64 KiB.",
+      "caPrivateKeyRejected": "Private key tidak diperbolehkan di sini. Unggah hanya blok publik X.509 CERTIFICATE.",
+      "caInvalidPem": "File tidak berisi blok PEM X.509 CERTIFICATE yang valid."
     },
     "guide": {
       "title": "Panduan reverse proxy",
@@ -2463,7 +2491,23 @@ export const id: Shape<typeof en> = {
     "certs": { "title": "Sertifikat", "managed": "PKI Terkelola", "files": "File", "serverCa": "CA Server", "deviceCa": "CA Perangkat", "leaf": "Leaf Listener" },
     "notifications": { "title": "Antrean notifikasi", "queued": "Antre", "sending": "Mengirim", "failed": "Gagal", "sent24h": "Terkirim (24j)" },
     "devices": { "title": "Konektivitas perangkat", "total": "Total aktif", "online": "Online", "offline": "Offline", "neverSeen": "Belum melapor" },
-    "versions": { "title": "Versi agent", "empty": "Belum ada perangkat aktif.", "version": "Versi", "code": "Kode versi", "count": "Perangkat" }
+    "versions": { "title": "Versi agent", "empty": "Belum ada perangkat aktif.", "version": "Versi", "code": "Kode versi", "count": "Perangkat" },
+    "provisioning": {
+      "title": "Kesiapan provisioning",
+      "ready": "Siap",
+      "notReady": "Belum siap",
+      "adbScript": "Skrip ADB USB",
+      "blankQr": "QR perangkat kosong",
+      "agentUrl": "URL Agent",
+      "apkUrl": "APK Agent",
+      "spkiPins": "Pin SPKI",
+      "pinsPresent": "Tersedia",
+      "pinsMissing": "Belum ada",
+      "allReady": "Konfigurasi server siap untuk skrip ADB maupun QR perangkat reset pabrik.",
+      "notReadyFallback": "Provisioning belum sepenuhnya siap; periksa Pengaturan → Jaringan dan APK Agent.",
+      "openSettings": "Buka Pengaturan",
+      "openEnrollment": "Buka Enrollment"
+    }
   },
   "live": {
     "toggle": "Sumber data",

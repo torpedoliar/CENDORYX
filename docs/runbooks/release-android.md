@@ -33,7 +33,7 @@ Rujukan: [ADR 0030](../decisions/0030-android-agent-skeleton.md), [ADR 0015](../
 ```powershell
 $env:JAVA_HOME = "$env:LOCALAPPDATA\cendoryx-tools\jdk-17.0.20.1+1"
 Set-Location agent-android
-.\gradlew.bat :app:assembleRelease -PcdxVersionCode=3 -PcdxVersionName=0.2.0
+.\gradlew.bat :app:assembleRelease -PcdxVersionCode=11 -PcdxVersionName=0.2.0
 & "$env:LOCALAPPDATA\Android\Sdk\build-tools\35.0.0\apksigner.bat" verify --print-certs --verbose `
     app\build\outputs\apk\release\app-release.apk
 ```
@@ -42,7 +42,7 @@ Build lewat pipeline penuh (Linux `amd64`/`arm64`, Windows MSI, APK rilis, manif
 
 ```powershell
 pwsh -File deploy/build-signed-release.ps1 -Version 0.2.0 -Channel pilot -MinFromVersion 0.1.0 `
-    -AndroidVersionCode 3 -PgZip E:\gotmp-k2\pg16-win.zip -InitKeys
+    -AndroidVersionCode 11 -PgZip E:\gotmp-k2\pg16-win.zip -InitKeys
 ```
 
 Untuk mengunggah langsung ke Server Lisensi dari script/CI: tambahkan `-LicenseServerUrl https://license.example -ReleaseToken cdxrel_...`.
@@ -63,4 +63,4 @@ Pemasangan ulang (`adb install -r`) di atas versi lama dengan kunci `keys/cendor
    - Arsip lokal (gitignored): `release/baseline/cendoryx-agent-0.2.1-vc5.apk`
    - SHA-256 APK (VirusTotal / Play Protect Appeal): `cda5cd7114d9f0f2e1c57f337a81c44373a0a2fdd7959387aec896d07b5ad5cd`
    - Signer SHA-256 (`keys/cendoryx-release.jks`): `5a239e5edbe397ae309a80cc63bed510aa07d19cf49acb9a0c6026665283af1a`
-2. **Jangan timpa APK baseline** di `release/baseline/` saat build versi baru (`versionCode >= 6`). Gunakan baseline `v5` untuk QR Setup Wizard / [provision-usb.ps1](../../deploy/provision-usb.ps1), lalu biarkan **self-update** dari katalog Cendoryx (Settings → APK Agent / Server Lisensi) menaikkan perangkat ter-enroll ke versi terbaru memakai keystore yang sama (`keys/cendoryx-release.jks`).
+2. **Jangan timpa APK baseline** di `release/baseline/` saat build versi baru (`versionCode >= 11`; build rilis baru wajib memakai `-AndroidVersionCode >= 11` agar selalu naik di atas build pilot sebelumnya). Gunakan baseline `v5` untuk QR Setup Wizard / [provision-usb.ps1](../../deploy/provision-usb.ps1), lalu biarkan **self-update** dari katalog Cendoryx (Settings → APK Agent / Server Lisensi) menaikkan perangkat ter-enroll ke versi terbaru memakai keystore yang sama (`keys/cendoryx-release.jks`).

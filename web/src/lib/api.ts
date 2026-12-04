@@ -343,8 +343,15 @@ async function setupPost<T>(base: string, path: string, body: unknown): Promise<
   return (await res.json()) as T
 }
 
+export type ApiSetupVerify = {
+  status: string
+  suggested_agent_host?: string
+  agent_port?: number
+  dashboard_port?: number
+}
+
 /** Checks the one-time setup code without spending it. */
-export const verifySetupCode = (base: string, code: string) => setupPost<{ status: string }>(base, "verify", { code })
+export const verifySetupCode = (base: string, code: string) => setupPost<ApiSetupVerify>(base, "verify", { code })
 
 /** A fresh authenticator secret for the first admin. */
 export const beginSetupTOTP = (base: string, code: string, email: string) =>
@@ -1614,6 +1621,8 @@ export type ApiInstanceSettings = {
   updates_channel: "stable" | "pilot" | string
   agent_update_channel: "stable" | "pilot" | string
   agent_update_rollout_percent: number
+  agent_apk_ca_pem: string
+  agent_apk_ca_set: boolean
 }
 
 /** Listeners and certificates (Task 3): read-only, fills the reverse proxy guide. */
@@ -1670,7 +1679,7 @@ export async function fetchInstanceNetwork(base: string, opts: ApiRequestOptions
 }
 
 /** Only the fields present change; a secret sent as "" is cleared. */
-export type ApiInstanceSettingsPatch = Partial<Omit<ApiInstanceSettings, "smtp_password_set" | "telegram_bot_token_set" | "backup_passphrase_set" | "secrets_writable">> & {
+export type ApiInstanceSettingsPatch = Partial<Omit<ApiInstanceSettings, "smtp_password_set" | "telegram_bot_token_set" | "backup_passphrase_set" | "secrets_writable" | "agent_apk_ca_set">> & {
   smtp_password?: string
   telegram_bot_token?: string
   backup_passphrase?: string
@@ -1711,6 +1720,7 @@ export type ApiInstanceHealth = {
   devices: { total: number; online: number; offline: number; never_seen: number }
   agent_versions: { version: string; version_code?: number; count: number }[]
   last_backup?: ApiBackupRun
+  provisioning?: ApiEnrollmentConfig
   checked_at: string
 }
 

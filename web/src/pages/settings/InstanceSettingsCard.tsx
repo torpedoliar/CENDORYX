@@ -16,7 +16,7 @@ import { UpdatesPanel } from './UpdatesPanel'
 type Tab = 'notify' | 'security' | 'network' | 'agent' | 'backup' | 'updates' | 'retention'
 
 /** Editable copy of the settings; secrets start empty and are only sent when typed. */
-type Draft = Omit<ApiInstanceSettings, 'smtp_password_set' | 'telegram_bot_token_set' | 'backup_passphrase_set' | 'secrets_writable'> & {
+type Draft = Omit<ApiInstanceSettings, 'smtp_password_set' | 'telegram_bot_token_set' | 'backup_passphrase_set' | 'secrets_writable' | 'agent_apk_ca_set'> & {
   smtp_password: string
   telegram_bot_token: string
   backup_passphrase: string
@@ -28,7 +28,7 @@ type Draft = Omit<ApiInstanceSettings, 'smtp_password_set' | 'telegram_bot_token
 const NUMBER_FIELDS = ['session_hours', 'login_max_attempts', 'login_lock_seconds', 'login_lock_max_seconds', 'login_ip_burst', 'login_ip_per_minute', 'custody_retention_days',
   'enroll_per_token_per_minute', 'enroll_global_per_minute', 'backup_retention_count', 'agent_update_rollout_percent'] as const
 const TEXT_FIELDS = ['smtp_addr', 'smtp_from', 'smtp_user', 'alert_email_to', 'alert_telegram_chat_id',
-  'dashboard_url', 'dashboard_internal_url', 'agent_host', 'agent_extra_hosts', 'trusted_proxies',
+  'dashboard_url', 'dashboard_internal_url', 'agent_host', 'agent_extra_hosts', 'trusted_proxies', 'agent_apk_ca_pem',
   'backup_time', 'backup_dir', 'updates_window_time', 'updates_channel', 'agent_update_channel'] as const
 
 function draftOf(s: ApiInstanceSettings): Draft {
@@ -39,7 +39,7 @@ function draftOf(s: ApiInstanceSettings): Draft {
     login_lock_max_seconds: s.login_lock_max_seconds, login_ip_burst: s.login_ip_burst, login_ip_per_minute: s.login_ip_per_minute,
     custody_retention_days: s.custody_retention_days,
     dashboard_url: s.dashboard_url, dashboard_internal_url: s.dashboard_internal_url, agent_host: s.agent_host,
-    agent_extra_hosts: s.agent_extra_hosts, trusted_proxies: s.trusted_proxies,
+    agent_extra_hosts: s.agent_extra_hosts, trusted_proxies: s.trusted_proxies, agent_apk_ca_pem: s.agent_apk_ca_pem ?? '',
     enroll_per_token_per_minute: s.enroll_per_token_per_minute, enroll_global_per_minute: s.enroll_global_per_minute,
     backup_enabled: s.backup_enabled, backup_time: s.backup_time, backup_dir: s.backup_dir, backup_retention_count: s.backup_retention_count,
     updates_window_enabled: s.updates_window_enabled, updates_window_time: s.updates_window_time,
@@ -53,7 +53,7 @@ function draftOf(s: ApiInstanceSettings): Draft {
 /** Only what changed: unchanged fields stay out of the PUT, so nothing is overwritten by accident. */
 function patchOf(loaded: ApiInstanceSettings, d: Draft): ApiInstanceSettingsPatch {
   const p: ApiInstanceSettingsPatch = {}
-  for (const k of TEXT_FIELDS) if (d[k].trim() !== loaded[k]) p[k] = d[k].trim()
+  for (const k of TEXT_FIELDS) if (d[k].trim() !== (loaded[k] ?? '').trim()) p[k] = d[k].trim()
   for (const k of NUMBER_FIELDS) if (d[k] !== loaded[k]) p[k] = d[k]
   if (d.backup_enabled !== loaded.backup_enabled) p.backup_enabled = d.backup_enabled
   if (d.updates_window_enabled !== loaded.updates_window_enabled) p.updates_window_enabled = d.updates_window_enabled
@@ -248,7 +248,12 @@ export function InstanceSettingsCard() {
                 {num('enroll_global_per_minute', 10, 1000000)}
               </div>
             </fieldset>
-            <ProxyGuide draft={draft} network={network} />
+            <ProxyGuide
+              draft={draft}
+              network={network}
+              savedCA={loaded?.agent_apk_ca_pem ?? ''}
+              onUpdateCA={(pem) => set('agent_apk_ca_pem', pem)}
+            />
           </div>
         )}
         {tab === 'agent' && <AgentApkPanel base={base} />}

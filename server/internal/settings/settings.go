@@ -11,8 +11,11 @@
 package settings
 
 import (
+	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"net"
@@ -51,6 +54,7 @@ const (
 	KeyAgentHost            = "network.agent_host"
 	KeyAgentExtraHosts      = "network.agent_extra_hosts"
 	KeyTrustedProxies       = "network.trusted_proxies"
+	KeyAgentAPKCAPEM        = "network.agent_apk_ca_pem"
 	KeyEnrollPerToken       = "enrollment.per_token_per_minute"
 	KeyEnrollGlobal         = "enrollment.global_per_minute"
 	// Backup (pilot plan Task 9).
@@ -71,13 +75,16 @@ const (
 // DefaultAgentPort is the device listener port when the agent host names none.
 const DefaultAgentPort = "8443"
 
+// MaxAgentAPKCAPEMBytes bounds the optional uploaded CA bundle for agent APK downloads.
+const MaxAgentAPKCAPEMBytes = 64 << 10
+
 var secretKeys = map[string]bool{KeySMTPPassword: true, KeyTelegramBotToken: true, KeyBackupPassphrase: true}
 
 var boolKeys = map[string]bool{KeyBackupEnabled: true, KeyUpdatesWindowEnabled: true}
 
 var stringKeys = map[string]bool{KeySMTPAddr: true, KeySMTPFrom: true, KeySMTPUser: true,
 	KeyAlertEmailTo: true, KeyAlertTelegramChat: true,
-	KeyDashboardURL: true, KeyDashboardInternalURL: true, KeyAgentHost: true, KeyAgentExtraHosts: true, KeyTrustedProxies: true,
+	KeyDashboardURL: true, KeyDashboardInternalURL: true, KeyAgentHost: true, KeyAgentExtraHosts: true, KeyTrustedProxies: true, KeyAgentAPKCAPEM: true,
 	KeyBackupTime: true, KeyBackupDir: true,
 	KeyUpdatesWindowTime: true, KeyUpdatesChannel: true, KeyUpdatesLastNotifiedVer: true, KeyAgentUpdateChannel: true}
 
@@ -111,6 +118,7 @@ type Snapshot struct {
 	DashboardURL, DashboardInternalURL string
 	AgentHost, AgentExtraHosts         string
 	TrustedProxies                     string
+	AgentAPKCAPEM                      string
 	EnrollPerTokenPerMinute            int
 	EnrollGlobalPerMinute              int
 	// Backup (Task 9).
@@ -322,6 +330,9 @@ func (s Snapshot) Validate() error {
 			return invalid("%q is not an IP address or CIDR", v)
 		}
 	}
+	if _, err := ValidatePublicCertsPEM(s.AgentAPKCAPEM); err != nil {
+		return err
+	}
 	if !validHHMM(s.BackupTime) {
 		return invalid("backup time must be HH:MM (00:00..23:59)")
 	}
@@ -370,6 +381,7 @@ type Patch struct {
 	DashboardURL, DashboardInternalURL         *string
 	AgentHost, AgentExtraHosts                 *string
 	TrustedProxies                             *string
+	AgentAPKCAPEM                              *string
 	EnrollPerTokenPerMinute                    *int
 	EnrollGlobalPerMinute                      *int
 	BackupEnabled                              *bool
@@ -409,6 +421,8 @@ type Public struct {
 	AgentHost               string `json:"agent_host"`
 	AgentExtraHosts         string `json:"agent_extra_hosts"`
 	TrustedProxies          string `json:"trusted_proxies"`
+	AgentAPKCAPEM           string `json:"agent_apk_ca_pem"`
+	AgentAPKCASet           bool   `json:"agent_apk_ca_set"`
 	EnrollPerTokenPerMinute int    `json:"enroll_per_token_per_minute"`
 	EnrollGlobalPerMinute   int    `json:"enroll_global_per_minute"`
 	// Backup (Task 9).
@@ -460,6 +474,10 @@ func (s *Service) Current() Snapshot {
 // Public returns the dashboard-safe view.
 func (s *Service) Public() Public {
 	c := s.Current()
+	safeCA, err := ValidatePublicCertsPEM(c.AgentAPKCAPEM)
+	if err != nil {
+		safeCA = ""
+	}
 	return Public{
 		SMTPAddr: c.SMTPAddr, SMTPFrom: c.SMTPFrom, SMTPUser: c.SMTPUser, SMTPPasswordSet: c.SMTPPassword != "",
 		TelegramBotTokenSet: c.TelegramBotToken != "", AlertEmailTo: c.AlertEmailTo, AlertTelegramChatID: c.AlertTelegramChatID,
@@ -468,6 +486,7 @@ func (s *Service) Public() Public {
 		CustodyRetentionDays: c.CustodyRetentionDays, SecretsWritable: s.box != nil,
 		DashboardURL: c.DashboardURL, DashboardInternalURL: c.DashboardInternalURL, AgentHost: c.AgentHost,
 		AgentExtraHosts: c.AgentExtraHosts, TrustedProxies: c.TrustedProxies,
+		AgentAPKCAPEM: safeCA, AgentAPKCASet: safeCA != "",
 		EnrollPerTokenPerMinute: c.EnrollPerTokenPerMinute, EnrollGlobalPerMinute: c.EnrollGlobalPerMinute,
 		BackupEnabled: c.BackupEnabled, BackupTime: c.BackupTime, BackupDir: c.BackupDir,
 		BackupRetentionCount: c.BackupRetentionCount, BackupPassphraseSet: c.BackupPassphrase != "",
@@ -634,7 +653,7 @@ func (s *Service) prepare(p Patch) (Snapshot, map[string][]byte, error) {
 		{KeyAlertEmailTo, p.AlertEmailTo, &next.AlertEmailTo}, {KeyAlertTelegramChat, p.AlertTelegramChatID, &next.AlertTelegramChatID},
 		{KeyDashboardURL, p.DashboardURL, &next.DashboardURL}, {KeyDashboardInternalURL, p.DashboardInternalURL, &next.DashboardInternalURL},
 		{KeyAgentHost, p.AgentHost, &next.AgentHost}, {KeyAgentExtraHosts, p.AgentExtraHosts, &next.AgentExtraHosts},
-		{KeyTrustedProxies, p.TrustedProxies, &next.TrustedProxies},
+		{KeyTrustedProxies, p.TrustedProxies, &next.TrustedProxies}, {KeyAgentAPKCAPEM, p.AgentAPKCAPEM, &next.AgentAPKCAPEM},
 		{KeyBackupTime, p.BackupTime, &next.BackupTime}, {KeyBackupDir, p.BackupDir, &next.BackupDir},
 		{KeyBackupPassphrase, p.BackupPassphrase, &next.BackupPassphrase},
 		{KeyUpdatesWindowTime, p.UpdatesWindowTime, &next.UpdatesWindowTime},
@@ -661,6 +680,18 @@ func (s *Service) prepare(p Patch) (Snapshot, map[string][]byte, error) {
 	putInt(KeyAgentUpdateRolloutPct, p.AgentUpdateRolloutPercent, &next.AgentUpdateRolloutPercent)
 	if err := next.Validate(); err != nil {
 		return Snapshot{}, nil, err
+	}
+	if p.AgentAPKCAPEM != nil {
+		norm, err := ValidatePublicCertsPEM(next.AgentAPKCAPEM)
+		if err != nil {
+			return Snapshot{}, nil, err
+		}
+		next.AgentAPKCAPEM = norm
+		enc, err := s.encode(KeyAgentAPKCAPEM, norm)
+		if err != nil {
+			return Snapshot{}, nil, err
+		}
+		values[KeyAgentAPKCAPEM] = enc
 	}
 	return next, values, nil
 }
@@ -773,6 +804,8 @@ func setString(dst *Snapshot, key, v string) error {
 		dst.AgentExtraHosts = v
 	case KeyTrustedProxies:
 		dst.TrustedProxies = v
+	case KeyAgentAPKCAPEM:
+		dst.AgentAPKCAPEM = v
 	case KeyBackupTime:
 		dst.BackupTime = v
 	case KeyBackupDir:
@@ -830,4 +863,69 @@ func boolField(dst *Snapshot, key string) *bool {
 		return &dst.UpdatesWindowEnabled
 	}
 	return nil
+}
+
+// ValidatePublicCertsPEM strictly validates an optional PEM bundle of X.509 CERTIFICATE blocks:
+// empty clears the setting; non-empty must be <= 64 KiB, contain at least one valid X.509
+// certificate, and must reject private keys, non-certificate PEM blocks, or trailing invalid PEM.
+func ValidatePublicCertsPEM(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if len(trimmed) > MaxAgentAPKCAPEMBytes {
+		return "", invalid("agent APK CA certificate must be at most 64 KiB")
+	}
+	rest := []byte(trimmed)
+	var blocks []string
+	for {
+		rest = bytes.TrimLeft(rest, " \t\r\n")
+		if len(rest) == 0 {
+			break
+		}
+		if !bytes.HasPrefix(rest, []byte("-----BEGIN ")) {
+			return "", invalid("agent APK CA certificate contains invalid PEM data")
+		}
+		var blk *pem.Block
+		blk, rest = pem.Decode(rest)
+		if blk == nil {
+			return "", invalid("agent APK CA certificate contains invalid PEM data")
+		}
+		if strings.Contains(strings.ToUpper(blk.Type), "PRIVATE KEY") {
+			return "", invalid("agent APK CA certificate must not contain private keys")
+		}
+		if blk.Type != "CERTIFICATE" || len(blk.Headers) > 0 {
+			return "", invalid("agent APK CA certificate must contain only public X.509 CERTIFICATE blocks")
+		}
+		if _, err := x509.ParseCertificate(blk.Bytes); err != nil {
+			return "", invalid("agent APK CA certificate contains an invalid X.509 certificate")
+		}
+		blocks = append(blocks, strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: blk.Bytes}))))
+	}
+	if len(blocks) == 0 {
+		return "", invalid("agent APK CA certificate contains no valid X.509 certificates")
+	}
+	return strings.Join(blocks, "\n"), nil
+}
+
+// ExtractPublicCertsPEM keeps only valid public X.509 CERTIFICATE blocks and discards any
+// private key or header-bearing PEM blocks so secrets never leave the process.
+func ExtractPublicCertsPEM(raw []byte) string {
+	rest := raw
+	var blocks []string
+	for {
+		var blk *pem.Block
+		blk, rest = pem.Decode(rest)
+		if blk == nil {
+			break
+		}
+		if blk.Type != "CERTIFICATE" || len(blk.Headers) > 0 {
+			continue
+		}
+		if _, err := x509.ParseCertificate(blk.Bytes); err != nil {
+			continue
+		}
+		blocks = append(blocks, strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: blk.Bytes}))))
+	}
+	return strings.Join(blocks, "\n")
 }

@@ -134,9 +134,11 @@ const check = (label, actual, expected) => {
 
     await page.goto(`${dashboard}/?api=${api}#/health`, { waitUntil: 'domcontentloaded' });
     await page.getByTestId('health-dashboard').waitFor({ timeout: 20000 });
-    for (const id of ['build', 'identity', 'db', 'disk', 'backup', 'certs', 'notifications', 'devices', 'versions']) {
+    for (const id of ['provisioning', 'build', 'identity', 'db', 'disk', 'backup', 'certs', 'notifications', 'devices', 'versions']) {
       check(`health card ${id} visible`, await page.getByTestId(`health-card-${id}`).isVisible(), true);
     }
+    const provText = await page.getByTestId('health-card-provisioning').innerText();
+    check('health provisioning card shows readiness status', provText.includes('ADB USB script') && provText.includes('Blank-device QR'), true);
     const buildVerText = (await page.getByTestId('health-build-version').innerText()).trim();
     if (expectVersion) {
       check('health build card shows expected version', buildVerText, expectVersion);
