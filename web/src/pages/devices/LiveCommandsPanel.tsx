@@ -93,7 +93,7 @@ export function LiveCommandsPanel({
   const load = useCallback(async () => {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 6000)
-    setState({ k: 'loading' })
+    setState((prev) => (prev.k === 'ready' ? prev : { k: 'loading' }))
     try {
       const page = await fetchDeviceCommands(base, deviceId, { pageSize: PAGE, credentials, signal: controller.signal })
       setState({ k: 'ready', commands: page.commands, next: page.next_page_token, loadingMore: false })

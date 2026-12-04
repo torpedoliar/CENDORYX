@@ -137,6 +137,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
   const [retiringNow, setRetiringNow] = useState(false)
   const [liveCommands, setLiveCommands] = useState<ApiCommand[]>([])
   const [summaryRevision, setSummaryRevision] = useState(0)
+  const [commandsRevision, setCommandsRevision] = useState(0)
   const locationFocusRef = useRef<HTMLDivElement | null>(null)
   const canRemote = mode === 'api' && admin != null && (admin.role === 'owner' || admin.role === 'admin' || admin.role === 'helpdesk')
   const canManage = mode === 'api' && admin != null && (admin.role === 'owner' || admin.role === 'admin' || admin.role === 'helpdesk')
@@ -174,6 +175,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
       await dispatchDeviceCommand(base, d.id, { type: 'resume_kiosk' }, newIdempotencyKey(), { credentials })
       toast({ tone: 'ok', title: t('device.resumeKioskQueued') })
       setSummaryRevision((n) => n + 1)
+      setCommandsRevision((n) => n + 1)
       await load()
     } catch (e) {
       toast({ tone: 'info', title: formatUserError(e, t, 'device.resumeKioskError') })
@@ -344,7 +346,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
         <LiveCommandsPanel
           base={base}
           deviceId={deviceId}
-          refreshKey={summaryRevision}
+          refreshKey={commandsRevision}
           onChanged={() => { void load(); setSummaryRevision((n) => n + 1) }}
           onCommandsLoaded={setLiveCommands}
         />
@@ -401,7 +403,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           deviceLabel={d.serial_number ?? d.name ?? deviceId}
           controlAvailable={d.control_available === true}
           credentials={credentials}
-          onClose={() => { setRemoteOpen(false); void load(); setSummaryRevision((n) => n + 1) }}
+          onClose={() => { setRemoteOpen(false); void load(); setSummaryRevision((n) => n + 1); setCommandsRevision((n) => n + 1) }}
         />
       )}
       {moveOpen && base && d && (
@@ -424,10 +426,11 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           canRetire={canRetire}
           canCommand={canCommand}
           onClose={() => setReleaseOpen(false)}
-          onRetired={() => { void load(); setSummaryRevision((n) => n + 1) }}
+          onRetired={() => { void load(); setSummaryRevision((n) => n + 1); setCommandsRevision((n) => n + 1) }}
           onCommandDispatched={(kind) => {
             void load()
             setSummaryRevision((n) => n + 1)
+            setCommandsRevision((n) => n + 1)
             if (kind === 'lock') {
               setTimeout(() => locationFocusRef.current?.focus(), 50)
             }
