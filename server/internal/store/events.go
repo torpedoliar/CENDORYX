@@ -52,7 +52,7 @@ type EventResult struct {
 // it is a REJECT: the outbox is not a place for agent-chosen text to accumulate.
 var lifecycleEvents = map[string]bool{
 	"enrolled": true, "rekeyed": true, "outbox_overflow": true, "started": true,
-	"kiosk_exit": true, "kiosk_exit_pin_failed": true,
+	"kiosk_exit": true, "kiosk_resumed": true, "kiosk_exit_pin_failed": true,
 	"kiosk_prereq_installed": true, "kiosk_prereq_failed": true,
 }
 
@@ -494,6 +494,30 @@ func (p *PG) UploadEvents(ctx context.Context, tenantID, deviceID string, events
 						// event that triggered it are atomic.
 						if gerr := p.checkGeofence(ctx, tx, tenantID, deviceID, payload); gerr != nil {
 							return fmt.Errorf("geofence check: %w", gerr)
+						}
+					}
+					if stored && e.Kind == "agent_lifecycle" {
+						var ev struct {
+							Event string `json:"event"`
+						}
+						if err := json.Unmarshal(payload, &ev); err == nil {
+							switch ev.Event {
+							case "kiosk_exit":
+								until := e.OccurredAt.UTC().Add(15 * time.Minute)
+								maxUntil := now.UTC().Add(24 * time.Hour)
+								if until.After(maxUntil) {
+									until = maxUntil
+								}
+								if _, err := tx.Exec(ctx, `UPDATE device
+									   SET kiosk_paused_until = LEAST(GREATEST(COALESCE(kiosk_paused_until, '-infinity'::timestamptz), $2::timestamptz), $3::timestamptz)
+									 WHERE id = $1`, ids.Normalize(deviceID), until, maxUntil); err != nil {
+									return fmt.Errorf("update kiosk_paused_until on kiosk_exit: %w", err)
+								}
+							case "kiosk_resumed":
+								if _, err := tx.Exec(ctx, `UPDATE device SET kiosk_paused_until = NULL WHERE id = $1`, ids.Normalize(deviceID)); err != nil {
+									return fmt.Errorf("clear kiosk_paused_until on kiosk_resumed: %w", err)
+								}
+							}
 						}
 					}
 					if stored {

@@ -96,6 +96,10 @@ type Device struct {
 	// RetiredAt is set once an admin retired the device (migration 0038). Only the
 	// single-device read returns retired devices; the list leaves them out.
 	RetiredAt *time.Time
+	// KioskPausedUntil is the expiry of an active admin-PIN kiosk exit pause (migration 0060).
+	KioskPausedUntil *time.Time
+	// RetireOnWipe marks a device awaiting wipe acknowledgement before auto-retirement (migration 0060).
+	RetireOnWipe bool
 }
 
 // ActiveShift is the operator currently holding a device.
@@ -126,6 +130,11 @@ type CredentialSummaryReader interface {
 // Reader so existing narrow test/demo readers need not implement detail semantics.
 type DeviceDetailReader interface {
 	GetDevice(ctx context.Context, tenantID, deviceID string) (Device, error)
+}
+
+// DeviceGroupMover moves an active device to another group within the same site.
+type DeviceGroupMover interface {
+	MoveDeviceGroup(ctx context.Context, tenantID, deviceID, targetGroupID string, actor AuditActor, now time.Time) (Device, error)
 }
 
 // DeviceLocationReader is an optional extension for a device's recorded location fixes

@@ -194,3 +194,125 @@ func TestRetireDeviceAndReactivate(t *testing.T) {
 		t.Fatalf("reactivate through another site = %v, want ErrDeviceSiteMismatch", err)
 	}
 }
+
+func TestRetireOnWipeAndKioskPauseLifecycle(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenant = "00000000-0000-0000-0000-000000000011"
+	const group = "00000000-0000-0000-0000-000000000031"
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	run := fmt.Sprintf("rowp5-%d", now.UnixNano())
+	deviceKey := "rowp5:" + run
+	actor := AuditActor{Kind: "admin", Identifier: "p5@" + run}
+
+	cleanup := func() {
+		bg := context.Background()
+		sub := "(SELECT id FROM device WHERE device_key = $1)"
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_event WHERE device_id IN "+sub, deviceKey)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM command WHERE device_id IN "+sub, deviceKey)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM alert WHERE device_id IN "+sub, deviceKey)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE device_id IN "+sub, deviceKey)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_credential WHERE device_id IN "+sub, deviceKey)
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE device_key = $1", deviceKey)
+	}
+	cleanup()
+	defer cleanup()
+
+	rawTok := fmt.Sprintf("tok-%d", now.UnixNano())
+	if _, err := pMig.pool.Exec(ctx, `INSERT INTO enrollment_token (id, tenant_id, group_id, token_hash, created_at, expires_at, max_uses, uses_count, server_address)
+		VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, $5, 1, 0, 'https://example.invalid')`,
+		tenant, group, HashEnrollmentToken(rawTok), now.Add(-time.Minute), now.Add(time.Hour)); err != nil {
+		t.Fatalf("issue token: %v", err)
+	}
+	enrolled, err := pApp.EnrollDevice(ctx, rawTok, EnrollmentRequest{
+		DeviceKey: deviceKey, Platform: "android", SerialNumber: "P5-" + run,
+	}, now)
+	if err != nil {
+		t.Fatalf("enroll: %v", err)
+	}
+	dev := enrolled.DeviceID
+
+	// 1. Heartbeat sets kiosk_paused_until, clamped to now + 24h.
+	farFuture := now.Add(72 * time.Hour).UnixMilli()
+	if err := pApp.RecordHeartbeat(ctx, tenant, dev, Heartbeat{KioskPausedUntilMs: &farFuture}, now); err != nil {
+		t.Fatalf("heartbeat pause: %v", err)
+	}
+	d, err := pApp.GetDevice(ctx, tenant, dev)
+	if err != nil || d.KioskPausedUntil == nil || d.KioskPausedUntil.After(now.Add(24*time.Hour+time.Second)) {
+		t.Fatalf("clamped pause = %v (%v), want <= now+24h", d.KioskPausedUntil, err)
+	}
+
+	// 2. resume_kiosk command ack succeeded clears kiosk_paused_until.
+	rk, _, err := pApp.DispatchCommand(ctx, tenant, dev, CommandResumeKiosk, CommandInput{}, run+"-rk", actor, now)
+	if err != nil {
+		t.Fatalf("dispatch resume_kiosk: %v", err)
+	}
+	if _, err := pApp.ClaimCommands(ctx, tenant, dev, 5, now); err != nil {
+		t.Fatalf("claim rk: %v", err)
+	}
+	if _, err := pApp.AcknowledgeCommand(ctx, tenant, dev, rk.ID, "succeeded", "", now.Add(time.Second)); err != nil {
+		t.Fatalf("ack rk: %v", err)
+	}
+	d, err = pApp.GetDevice(ctx, tenant, dev)
+	if err != nil || d.KioskPausedUntil != nil {
+		t.Fatalf("kiosk_paused_until after resume_kiosk = %v (%v), want nil", d.KioskPausedUntil, err)
+	}
+
+	// 3. Outbox kiosk_exit sets pause and kiosk_resumed clears it.
+	if _, _, err := pApp.UploadEvents(ctx, tenant, dev, []AgentEvent{{
+		ClientEventID: "11111111-1111-4111-8111-111111111111", Kind: "agent_lifecycle", Sequence: 0,
+		Payload: []byte(`{"event":"kiosk_exit"}`), OccurredAt: now,
+	}}, now); err != nil {
+		t.Fatalf("upload kiosk_exit: %v", err)
+	}
+	d, _ = pApp.GetDevice(ctx, tenant, dev)
+	if d.KioskPausedUntil == nil {
+		t.Fatal("kiosk_paused_until after kiosk_exit = nil, want set")
+	}
+	if _, _, err := pApp.UploadEvents(ctx, tenant, dev, []AgentEvent{{
+		ClientEventID: "22222222-2222-4222-8222-222222222222", Kind: "agent_lifecycle", Sequence: 1,
+		Payload: []byte(`{"event":"kiosk_resumed"}`), OccurredAt: now.Add(2 * time.Second),
+	}}, now.Add(2*time.Second)); err != nil {
+		t.Fatalf("upload kiosk_resumed: %v", err)
+	}
+	d, _ = pApp.GetDevice(ctx, tenant, dev)
+	if d.KioskPausedUntil != nil {
+		t.Fatalf("kiosk_paused_until after kiosk_resumed = %v, want nil", d.KioskPausedUntil)
+	}
+
+	// 4. wipe with retire_on_wipe=true sets flag, and ack succeeded auto-retires device.
+	wipeCmd, _, err := pApp.DispatchCommand(ctx, tenant, dev, CommandWipe, CommandInput{Confirm: "P5-" + run, RetireOnWipe: true}, run+"-wipe", actor, now.Add(5*time.Second))
+	if err != nil {
+		t.Fatalf("dispatch wipe: %v", err)
+	}
+	d, _ = pApp.GetDevice(ctx, tenant, dev)
+	if !d.RetireOnWipe || d.RetiredAt != nil {
+		t.Fatalf("before wipe ack: retire_on_wipe=%v retired_at=%v", d.RetireOnWipe, d.RetiredAt)
+	}
+	if _, err := pApp.ClaimCommands(ctx, tenant, dev, 5, now.Add(6*time.Second)); err != nil {
+		t.Fatalf("claim wipe: %v", err)
+	}
+	if _, err := pApp.AcknowledgeCommand(ctx, tenant, dev, wipeCmd.ID, "succeeded", "", now.Add(7*time.Second)); err != nil {
+		t.Fatalf("ack wipe: %v", err)
+	}
+	d, _ = pApp.GetDevice(ctx, tenant, dev)
+	if d.RetiredAt == nil || d.RetireOnWipe {
+		t.Fatalf("after wipe ack: retired_at=%v retire_on_wipe=%v, want retired_at!=nil & retire_on_wipe=false", d.RetiredAt, d.RetireOnWipe)
+	}
+}

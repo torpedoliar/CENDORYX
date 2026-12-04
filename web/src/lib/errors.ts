@@ -31,6 +31,7 @@ const KNOWN_ERROR_CODES = new Set([
   'backup_failed',
   'provisioning_not_configured',
   'kiosk_preflight_failed',
+  'cross_site_move_unsupported',
 ])
 
 const REASON_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [

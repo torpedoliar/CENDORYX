@@ -104,7 +104,24 @@ object AgentSync {
                 ?: return@ApkDownloader AgentResponse.Rejected(0, "no credential")
             apiDownload(api, secret, action, dest)
         }
-        val executor = AndroidCommandExecutor(context, store, apkDownloader)
+        val policyApplier = AndroidPolicyApplier(context, admin, store)
+        val executor = AndroidCommandExecutor(
+            context = context,
+            store = store,
+            apkDownloader = apkDownloader,
+            resumeKiosk = {
+                val outcome = policyApplier.resumeKioskFromCommand()
+                if (outcome.state == RuleApplyState.APPLIED) {
+                    runCatching {
+                        outbox.append("agent_lifecycle", mapOf("event" to "kiosk_resumed"), System.currentTimeMillis())
+                    }
+                    AgentScheduler.syncNow(context.applicationContext)
+                    ExecutionResult.Succeeded
+                } else {
+                    ExecutionResult.Failed(outcome.reason ?: "kiosk resume failed")
+                }
+            },
+        )
         fun buildEngine(client: HttpAgentApi): SyncEngine = SyncEngine(
             api = client,
             executor = executor,
@@ -112,7 +129,7 @@ object AgentSync {
             session = session,
             retrier = Retrier(BackoffPolicy(baseMs = 2_000, maxMs = 60_000, maxAttempts = 4)),
             retainPolicy = { policy -> synchronized(AndroidPolicyApplier.policyLock) { store.savePolicy(policy) } },
-            policyApplier = AndroidPolicyApplier(context, admin, store),
+            policyApplier = policyApplier,
             persistApplyState = { result ->
                 synchronized(AndroidPolicyApplier.policyLock) {
                     val ok = store.savePolicyApply(result)
@@ -597,7 +614,8 @@ object AgentSync {
     }
 
     fun heartbeatFacts(context: Context, policyVersionSeen: Long? = null): HeartbeatFacts {
-        val apply = AgentStore(context).policyApplyResult()
+        val store = AgentStore(context)
+        val apply = store.policyApplyResult()
         return HeartbeatFacts(
             batteryPercent = batteryPercent(context),
             storageFreeBytes = storageFreeBytes(context),
@@ -612,9 +630,10 @@ object AgentSync {
             policyApplyState = apply?.level(),
             policyRuleStatus = apply?.toWire() ?: emptyList(),
             controlAvailable = RemoteControlAccessibilityService.isEnabled(context),
-            agentCapabilities = listOf("kiosk_categories_v1", "kiosk_prereq_install_v1"),
+            agentCapabilities = listOf("kiosk_categories_v1", "kiosk_prereq_install_v1", "kiosk_resume_v1"),
             sdkInt = Build.VERSION.SDK_INT,
             supportedAbis = Build.SUPPORTED_ABIS?.toList() ?: emptyList(),
+            kioskPausedUntilMs = store.kioskPausedUntil(),
         ).withNetworkInventory(context)
     }
 

@@ -590,6 +590,99 @@ class AndroidPolicyApplier(
     }
 
     /**
+     * Re-enters multi-app or single-app kiosk from a remote `resume_kiosk` command.
+     * Clears `kioskPausedUntil` (never resetting `exitPinThrottle`), applies the active
+     * launcher or self-pin kiosk state, and returns FAILED if no kiosk policy is active.
+     */
+    fun resumeKioskFromCommand(): RuleOutcome = synchronized(policyLock) {
+        val dpm = context.getSystemService(DevicePolicyManager::class.java)
+            ?: return@synchronized RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, REASON_DPM_UNAVAILABLE)
+        if (!dpm.isDeviceOwnerApp(context.packageName)) {
+            return@synchronized RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, REASON_DEVICE_OWNER_REQUIRED)
+        }
+        val rulesMap = id.cendoryx.agent.ui.KioskExitGesture.policyRulesMap(store)
+        if (PolicyKiosk !in rulesMap) {
+            store.setKioskPausedUntil(0L)
+            return@synchronized RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, REASON_ANY_KIOSK_NOT_ACTIVE)
+        }
+        val parsed = PolicyRules.parse(rulesMap)
+        val rule = parsed.rules.filterIsInstance<KioskRule>().firstOrNull()
+        val blocked = parsed.rules.filterIsInstance<AppsRule>().firstOrNull()?.blocked?.toSet() ?: emptySet()
+
+        if (rule == null) {
+            val safe = store.lastSafeKiosk()
+            return@synchronized when (safe?.mode) {
+                KioskMode.LAUNCHER -> returnToKioskFromStatus()
+                KioskMode.SELF_PIN -> resumeSelfPin(dpm, safe.lockTaskPackages, safe.isAgentSelfPin, resolvedPlan = null, rule = null)
+                else -> {
+                    store.setKioskPausedUntil(0L)
+                    RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, REASON_ANY_KIOSK_NOT_ACTIVE)
+                }
+            }
+        }
+
+        val installed = KioskCategoryMatcher.collect(context)
+        val plan = KioskResolver.resolve(
+            rule = rule,
+            blockedPackages = blocked,
+            manufacturer = Build.MANUFACTURER ?: "",
+            model = Build.MODEL ?: "",
+            installedApps = installed,
+            agentPackage = context.packageName,
+            installedPackages = installed.mapTo(HashSet()) { it.packageName },
+        )
+        when (plan.decision.mode) {
+            KioskMode.LAUNCHER -> returnToKioskFromStatus()
+            KioskMode.SELF_PIN -> resumeSelfPin(dpm, plan.lockTaskPackages, plan.isAgentSelfPin, plan, rule)
+            KioskMode.FAILED -> {
+                val safe = store.lastSafeKiosk()
+                when (safe?.mode) {
+                    KioskMode.LAUNCHER -> returnToKioskFromStatus()
+                    KioskMode.SELF_PIN -> resumeSelfPin(dpm, safe.lockTaskPackages, safe.isAgentSelfPin, resolvedPlan = null, rule = null)
+                    else -> {
+                        store.setKioskPausedUntil(0L)
+                        RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, REASON_ANY_KIOSK_NOT_ACTIVE)
+                    }
+                }
+            }
+            KioskMode.NONE -> {
+                store.setKioskPausedUntil(0L)
+                RuleOutcome(PolicyKiosk, RuleApplyState.FAILED, REASON_ANY_KIOSK_NOT_ACTIVE)
+            }
+        }
+    }
+
+    private fun resumeSelfPin(
+        dpm: DevicePolicyManager,
+        lockTaskPackages: List<String>,
+        isAgentSelfPin: Boolean,
+        resolvedPlan: ResolvedKioskPlan?,
+        rule: KioskRule?,
+    ): RuleOutcome {
+        val previousPause = store.kioskPausedUntil()
+        store.setKioskPausedUntil(0L)
+        val outcome = guard(PolicyKiosk) {
+            applyKioskState(dpm, KioskMode.SELF_PIN, lockTaskPackages)
+        }
+        if (outcome.state == RuleApplyState.APPLIED) {
+            if (resolvedPlan != null && rule != null) {
+                store.saveLastSafeKiosk(LastSafeKioskPlan.from(resolvedPlan, rule))
+            }
+            if (isAgentSelfPin) {
+                runCatching {
+                    context.startActivity(
+                        Intent(context, id.cendoryx.agent.ui.StatusActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    )
+                }
+            }
+        } else if (previousPause > System.currentTimeMillis()) {
+            store.setKioskPausedUntil(previousPause)
+        }
+        return outcome
+    }
+
+    /**
      * Admin PIN exit: stopLockTask() only releases the caller's task, while an allowlisted app
      * opened from the kiosk holds its own lock-task task. Emptying the packages releases every
      * task, and HOME goes back to the stock launcher until the pause ends.
@@ -823,6 +916,7 @@ class AndroidPolicyApplier(
         internal const val REASON_DPM_UNAVAILABLE = "device policy service unavailable"
         internal const val REASON_DEVICE_OWNER_REQUIRED = "device owner required"
         internal const val REASON_KIOSK_NOT_ACTIVE = "multi-app kiosk policy is not active"
+        internal const val REASON_ANY_KIOSK_NOT_ACTIVE = "kiosk policy is not active"
 
         private const val PolicyAutoTime = "auto_time"
         private const val PolicyBluetooth = "bluetooth"

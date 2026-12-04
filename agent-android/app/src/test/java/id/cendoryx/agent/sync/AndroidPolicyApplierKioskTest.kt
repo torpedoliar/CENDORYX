@@ -675,6 +675,66 @@ class AndroidPolicyApplierKioskTest {
         assertEquals(kioskComp, resolvedHome())
     }
 
+    @Test fun resumeKioskFromCommandHandlesNoPolicyLauncherSelfPinAndThrottle() {
+        val throttle = id.cendoryx.agent.core.ExitPinThrottle(failures = 3, lockedUntilMs = System.currentTimeMillis() + 300_000L)
+        store.setExitPinThrottle(throttle)
+        store.setKioskPausedUntil(System.currentTimeMillis() + 60_000L)
+
+        // 1. No kiosk policy -> clears pause and returns FAILED ("kiosk policy is not active"), throttle untouched.
+        val noPolicy = applier.resumeKioskFromCommand()
+        assertEquals(RuleApplyState.FAILED, noPolicy.state)
+        assertEquals("kiosk policy is not active", noPolicy.reason)
+        assertEquals(0L, store.kioskPausedUntil())
+        assertEquals(3, store.exitPinThrottle().failures)
+
+        // 2. LAUNCHER kiosk paused -> resumes launcher kiosk and preserves exitPinThrottle.
+        installLaunchableApp("com.vendor.cam", "Vendor Camera", IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE), system = true)
+        installLaunchableApp("com.google.android.permissioncontroller", "Perm Controller", system = true)
+        store.savePolicy(
+            PublishedAgentPolicy(
+                policyId = "p-launcher",
+                version = 10L,
+                publishedAt = "2026-12-03T00:00:00Z",
+                rules = mapOf("kiosk" to mapOf("items" to listOf(mapOf("type" to "category", "category" to "camera")))),
+            ),
+        )
+        store.setKioskPausedUntil(System.currentTimeMillis() + 60_000L)
+        applier.releaseKioskForPause()
+        val resumedLauncher = applier.resumeKioskFromCommand()
+        assertEquals(RuleApplyState.APPLIED, resumedLauncher.state)
+        assertEquals(0L, store.kioskPausedUntil())
+        assertEquals(3, store.exitPinThrottle().failures)
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertEquals(kioskComp, resolvedHome())
+
+        // 3. SELF_PIN (agent self-pin) paused -> resumes lock task packages & launches StatusActivity.
+        store.savePolicy(
+            PublishedAgentPolicy(
+                policyId = "p-selfpin",
+                version = 11L,
+                publishedAt = "2026-12-03T00:00:00Z",
+                rules = mapOf("kiosk" to mapOf("allowlist" to listOf(app.packageName))),
+            ),
+        )
+        store.setKioskPausedUntil(System.currentTimeMillis() + 60_000L)
+        val resumedSelfPin = applier.resumeKioskFromCommand()
+        assertEquals(RuleApplyState.APPLIED, resumedSelfPin.state)
+        assertEquals(0L, store.kioskPausedUntil())
+        assertEquals(3, store.exitPinThrottle().failures)
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
+        val launched = shadowOf(app).nextStartedActivity
+        assertNotNull(launched)
+        assertEquals(id.cendoryx.agent.ui.StatusActivity::class.java.name, launched.component?.className)
+        assertTrue((launched.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+    }
+
+    @Test fun resumeKioskFromCommandRequiresDeviceOwner() {
+        shadowOf(dpm).setDeviceOwner(null)
+        val outcome = applier.resumeKioskFromCommand()
+        assertEquals(RuleApplyState.FAILED, outcome.state)
+        assertEquals("device owner required", outcome.reason)
+    }
+
     private fun resolvedHome(): ComponentName? =
         app.packageManager.resolveActivity(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),

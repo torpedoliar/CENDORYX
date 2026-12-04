@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { AlertTriangle, ChevronLeft, ChevronRight, RefreshCw, Search, ServerCog } from 'lucide-react'
+import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, Play, RefreshCw, Search, ServerCog } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
-import { ApiError, fetchCertificates, fetchDevices, shortId, type ApiCertificates, type ApiDevice, type ApiDevicesPage } from '../../lib/api'
+import { ApiError, dispatchDeviceCommand, fetchCertificates, fetchDevices, shortId, type ApiCertificates, type ApiDevice, type ApiDevicesPage } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
 import { useSession } from '../../app/AuthSession'
 import { useTaxonomy } from '../../app/Taxonomy'
+import { useToast } from '../../app/toast'
 import { fmtAgo, fmtNum } from '../../lib/format'
+import { newIdempotencyKey } from './LiveCommandsPanel'
 
 type State =
   | { k: 'loading' }
@@ -27,10 +29,13 @@ const PAGE = 10
  */
 export function LiveDevicesPanel({ base }: { base: string }) {
   const { t } = useTranslation()
-  const { mode } = useSession()
+  const toast = useToast()
+  const { mode, admin } = useSession()
   const { siteName, groupName } = useTaxonomy()
   const [state, setState] = useState<State>({ k: 'loading' })
   const [source, setSource] = useState<Source>(null)
+  const [resumingId, setResumingId] = useState<string | null>(null)
+  const canCommand = mode === 'api' && admin != null && (admin.role === 'owner' || admin.role === 'admin' || admin.role === 'helpdesk')
   // The mode string is shown exactly as the server sent it, never re-typed here.
   const [modeLabel, setModeLabel] = useState('')
   const [tokens, setTokens] = useState<string[]>([''])
@@ -90,6 +95,19 @@ export function LiveDevicesPanel({ base }: { base: string }) {
   }, [base, mode])
 
   const prev = () => setPageIndex((i) => Math.max(0, i - 1))
+
+  const resumeKioskQuick = async (deviceId: string) => {
+    if (!canCommand || resumingId) return
+    setResumingId(deviceId)
+    try {
+      await dispatchDeviceCommand(base, deviceId, { type: 'resume_kiosk' }, newIdempotencyKey(), { credentials: 'include' })
+      toast({ tone: 'ok', title: t('device.resumeKioskQueued') })
+    } catch (e) {
+      toast({ tone: 'info', title: formatUserError(e, t, 'device.resumeKioskError') })
+    } finally {
+      setResumingId(null)
+    }
+  }
 
   const hint = source === 'demo' ? t('live.hintDemo') : source === 'session' ? t('live.hintAuth') : t('live.hint')
 
@@ -169,6 +187,21 @@ export function LiveDevicesPanel({ base }: { base: string }) {
                         <Led tone={d.connection_state === 'online' ? 'online' : 'offline'} live={d.connection_state === 'online'} size={7} />
                         {t('conn.' + d.connection_state, { defaultValue: d.connection_state })}
                         {d.control_available && <Badge tone="ok">{t('device.remoteView.controlAvailable')}</Badge>}
+                        {d.platform === 'android' && d.kiosk_paused_until && Date.parse(d.kiosk_paused_until) > Date.now() && (
+                          <>
+                            <Badge tone="warn">{t('device.kioskPausedBadge')}</Badge>
+                            {canCommand && (
+                              <Button
+                                size="sm"
+                                disabled={resumingId === d.id}
+                                onClick={() => void resumeKioskQuick(d.id)}
+                              >
+                                {resumingId === d.id ? <Loader2 className="size-3 animate-spin" /> : <Play className="size-3" />}
+                                {resumingId === d.id ? t('device.resumingKioskBtn') : t('device.resumeKioskBtn')}
+                              </Button>
+                            )}
+                          </>
+                        )}
                       </span>
                     </td>
                     <td className="px-5 text-[12px] text-ink-2">

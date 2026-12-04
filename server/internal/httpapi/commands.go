@@ -78,6 +78,8 @@ type dispatchCommandRequest struct {
 	PushURL    string `json:"url"`
 	// Password (reset_password only): the new screen-lock PIN/password. Write-only.
 	Password string `json:"password"`
+	// RetireOnWipe (wipe only): automatically retire the device once wipe succeeds.
+	RetireOnWipe bool `json:"retire_on_wipe"`
 }
 
 func fmtTime(t *time.Time) *string {
@@ -141,7 +143,18 @@ func handleDispatchCommand(w http.ResponseWriter, r *http.Request, opts Options,
 		invalid(w, "body must be a single JSON object")
 		return
 	}
-	in := store.CommandInput{Text: req.Text, Confirm: req.Confirm, ReleaseID: req.ReleaseID, Package: req.Package, Password: req.Password}
+	if req.RetireOnWipe && req.Type != store.CommandWipe {
+		invalid(w, "retire_on_wipe is only allowed for wipe commands")
+		return
+	}
+	if req.RetireOnWipe {
+		role, ok := auth.ParseRole(s.Role)
+		if !ok || !role.Can(auth.CapDevicesRetire) {
+			writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "role cannot retire devices"})
+			return
+		}
+	}
+	in := store.CommandInput{Text: req.Text, Confirm: req.Confirm, RetireOnWipe: req.RetireOnWipe, ReleaseID: req.ReleaseID, Package: req.Package, Password: req.Password}
 	if req.Type == store.CommandPushFile {
 		if req.PushSize == nil {
 			invalid(w, "push_file requires the upload response fields (name, sha256, size_bytes, url)")

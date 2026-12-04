@@ -159,5 +159,42 @@ func TestGetDeviceHolderPresentFalseWhenFree(t *testing.T) {
 	}
 }
 
+func TestGetDeviceKioskPauseAndRetireOnWipeEmission(t *testing.T) {
+	future := time.Now().UTC().Add(10 * time.Minute)
+	past := time.Now().UTC().Add(-10 * time.Minute)
+
+	for _, tc := range []struct {
+		name      string
+		paused    *time.Time
+		retire    bool
+		wantPause bool
+		wantROW   bool
+	}{
+		{"active pause and retire_on_wipe", &future, true, true, true},
+		{"expired pause omitted", &past, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeDetailReader{fakeReader: &fakeReader{}, device: store.Device{
+				ID: detailDeviceID, KioskPausedUntil: tc.paused, RetireOnWipe: tc.retire,
+			}}
+			h, cookie := deviceDetailServer(t, f, "owner")
+			req := httptest.NewRequest(http.MethodGet, "/v1/devices/"+detailDeviceID, nil)
+			req.AddCookie(cookie)
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, req)
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rr.Code, rr.Body.String())
+			}
+			body := rr.Body.String()
+			if got := strings.Contains(body, `"kiosk_paused_until"`); got != tc.wantPause {
+				t.Fatalf("kiosk_paused_until present=%v, want %v; body=%s", got, tc.wantPause, body)
+			}
+			if got := strings.Contains(body, `"retire_on_wipe":true`); got != tc.wantROW {
+				t.Fatalf("retire_on_wipe present=%v, want %v; body=%s", got, tc.wantROW, body)
+			}
+		})
+	}
+}
+
 func strPtrDetail(v string) *string { return &v }
 func intPtrDetail(v int) *int       { return &v }

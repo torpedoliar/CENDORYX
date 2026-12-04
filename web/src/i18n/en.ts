@@ -849,6 +849,7 @@ export const en = {
       "policy": "Apply {{arg}}",
       "clear_app_data": "Clear app data",
       "remote_session": "Remote view",
+      "resume_kiosk": "Resume kiosk",
       "wipe": "Factory reset & wipe",
       "move": "Move group"
     },
@@ -918,7 +919,54 @@ export const en = {
         "generic": "Remote session ended by the device."
       }
     },
-    "retiredReprovisionHint": "To re-enroll this device: either factory-reset it and scan a new provisioning QR for the same site, or run the ADB script with -Reprovision (Windows PowerShell) or --reprovision (macOS/Linux Bash)."
+    "retiredReprovisionHint": "To re-enroll this device: either factory-reset it and scan a new provisioning QR for the same site, or run the ADB script with -Reprovision (Windows PowerShell) or --reprovision (macOS/Linux Bash).",
+    "kioskPausedBadge": "Kiosk paused",
+    "kioskPausedBanner": "Kiosk paused (~{{minutes}} min left, until {{time}})",
+    "resumeKioskBtn": "Resume kiosk",
+    "resumingKioskBtn": "Resuming kiosk…",
+    "resumeKioskQueued": "Resume kiosk command queued",
+    "resumeKioskError": "Could not queue resume kiosk command",
+    "moveGroupBtn": "Move group",
+    "moveGroupModal": {
+      "title": "Move device to another group",
+      "current": "Current site & group",
+      "targetLabel": "Target group (same site only)",
+      "selectPlaceholder": "Select a target group",
+      "sameSiteGroup": "Groups in {{site}}",
+      "otherSiteGroup": "Other sites (unavailable)",
+      "crossSiteHint": "To change site, release the device and re-enroll it in the target site.",
+      "noSameSiteGroups": "No other groups exist in this site.",
+      "noPublishedPolicyWarn": "The selected group has no published policy yet. The device will not receive new rules until a policy is published.",
+      "shiftCloseNote": "The active custody shift on this device will be closed automatically because the target group is not in shared-login mode.",
+      "submit": "Move group",
+      "submitting": "Moving…",
+      "done": "Device moved to {{group}}",
+      "error": "Could not move device group"
+    },
+    "releaseBtn": "Release device",
+    "retireOnWipeBanner": "Factory wipe & release is pending device acknowledgement. If the handset will never come back online, you can release its license seat now.",
+    "retireNowWithoutWipeBtn": "Release now without waiting for wipe",
+    "releaseModal": {
+      "title": "Release device",
+      "subtitle": "Choose how to handle this device before removing or securing it.",
+      "optionRetireTitle": "Returned / Release from management",
+      "optionRetireDesc": "Revokes credentials, frees the license seat, closes open shifts, and cancels queued commands without resetting device storage.",
+      "optionWipeTitle": "Lost / Stolen — Factory wipe & release",
+      "optionWipeDesc": "Dispatches a factory reset first and automatically retires the device once the wipe acknowledgement returns.",
+      "optionLockTitle": "Lock & Track (suspected missing)",
+      "optionLockDesc": "Locks the screen immediately while keeping credentials and location reporting active.",
+      "confirmSerialLabel": "Type {{expected}} (device serial number, or ID if none) to confirm:",
+      "confirmPlaceholder": "Type confirmation",
+      "noRetirePerm": "Only owner and admin roles can retire or wipe-release devices.",
+      "retireSubmit": "Release from fleet",
+      "wipeSubmit": "Start factory wipe & release",
+      "wipeQueued": "Factory wipe queued — device will auto-retire once wipe completes",
+      "wipeDispatchError": "Could not queue factory wipe",
+      "lockNote": "The device remains enrolled and continues reporting heartbeats and location fixes.",
+      "lockSubmit": "Lock device now",
+      "lockQueued": "Lock command queued — check Location and Commands below",
+      "lockError": "Could not queue lock command"
+    }
   },
   "rule": {
     "kiosk_multi": "Kiosk — {{apps}} apps",
@@ -2775,7 +2823,8 @@ export const en = {
       "not_ready": "The server is not ready yet.",
       "backup_failed": "Backup failed. Check the backup directory and permissions.",
       "provisioning_not_configured": "Provisioning configuration is incomplete.",
-      "kiosk_preflight_failed": "Target devices do not satisfy the kiosk requirements."
+      "kiosk_preflight_failed": "Target devices do not satisfy the kiosk requirements.",
+      "cross_site_move_unsupported": "Moving a device to another site is not supported. Release and re-enroll the device at the target site instead."
     },
     "reasons": {
       "domainNameInvalid": "The entry is not a valid domain name. Use hostnames without wildcards.",

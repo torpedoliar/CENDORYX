@@ -77,6 +77,10 @@ export type ApiDevice = {
   holder_present: boolean
   /** True when AccessibilityService remote control is enabled on the device (Task 23). */
   control_available?: boolean
+  /** RFC3339 deadline while admin-PIN kiosk exit pause is active (migration 0060). */
+  kiosk_paused_until?: string
+  /** True while awaiting wipe ack before automatic retirement (migration 0060). */
+  retire_on_wipe?: boolean
   current_shift?: ApiCurrentShift
 }
 
@@ -539,7 +543,7 @@ export async function fetchAuditEvents(
 }
 /* ── Device commands (ADR 0028) ─────────────────────────────────────── */
 
-export type ApiCommandType = "lock" | "reboot" | "ring" | "message" | "wipe" | "reset_password" | "install_app" | "uninstall_app" | "clear_app_data" | "push_file" | "remote_session"
+export type ApiCommandType = "lock" | "reboot" | "ring" | "message" | "wipe" | "reset_password" | "install_app" | "uninstall_app" | "clear_app_data" | "push_file" | "remote_session" | "resume_kiosk"
 
 /** A /v1/devices/{id}/commands row. Field names match the server DTO exactly. */
 export type ApiCommand = {
@@ -599,6 +603,8 @@ export type ApiCommandInput = {
   type: ApiCommandType
   text?: string
   confirm?: string
+  /** wipe only: auto-retire device once wipe is acknowledged succeeded. */
+  retireOnWipe?: boolean
   releaseId?: string
   // install_app by lane, uninstall_app, and push_file (T7/T9).
   package?: string
@@ -618,9 +624,12 @@ export async function dispatchDeviceCommand(
   idempotencyKey: string,
   opts: ApiRequestOptions = {},
 ): Promise<{ command: ApiCommand; replayed: boolean }> {
-  const body: Record<string, string | number> = { type: input.type }
+  const body: Record<string, string | number | boolean> = { type: input.type }
   if (input.type === "message") body.text = input.text ?? ""
-  if (input.type === "wipe") body.confirm = input.confirm ?? ""
+  if (input.type === "wipe") {
+    body.confirm = input.confirm ?? ""
+    if (input.retireOnWipe) body.retire_on_wipe = true
+  }
   if (input.type === "reset_password") body.password = input.password ?? ""
   if (input.type === "install_app") {
     if (input.releaseId) body.release_id = input.releaseId
@@ -912,6 +921,24 @@ export async function retireDevice(base: string, id: string, opts: ApiRequestOpt
   })
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiRetiredDevice
+}
+
+/** PATCH /v1/devices/{id}/group: move an active device to another group in the same site. */
+export async function moveDeviceGroup(
+  base: string,
+  deviceId: string,
+  groupId: string,
+  opts: ApiRequestOptions = {},
+): Promise<ApiDeviceDetail> {
+  const res = await fetch(base + "/v1/devices/" + encodeURIComponent(deviceId) + "/group", {
+    method: "PATCH",
+    signal: opts.signal,
+    credentials: opts.credentials ?? "omit",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ group_id: groupId }),
+  })
+  if (!res.ok) throw await readApiError(res)
+  return (await res.json()) as ApiDeviceDetail
 }
 
 export async function fetchDevice(base: string, id: string, opts: ApiRequestOptions = {}): Promise<ApiDeviceDetail> {

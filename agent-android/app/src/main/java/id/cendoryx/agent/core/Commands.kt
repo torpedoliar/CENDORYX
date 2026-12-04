@@ -61,6 +61,11 @@ sealed class CommandAction {
      */
     data class RemoteSession(val sessionId: String, val maxIdleSeconds: Int) : CommandAction()
 
+    /**
+     * Clears an active admin-PIN pause and immediately re-enters kiosk mode.
+     */
+    object ResumeKiosk : CommandAction()
+
     data class Unsupported(val reason: String) : CommandAction()
 }
 
@@ -136,6 +141,7 @@ object CommandMapping {
         "clear_app_data" -> packageCommand(command, CommandAction::ClearAppData)
         "push_file" -> pushFile(command)
         "remote_session" -> remoteSession(command)
+        "resume_kiosk" -> CommandAction.ResumeKiosk
         else -> CommandAction.Unsupported("unsupported command type: " + safeType(command.type))
     }
 

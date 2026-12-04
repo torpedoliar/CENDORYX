@@ -182,4 +182,8 @@ class CommandMappingTest {
             assertTrue("payload $payload must not execute", action is CommandAction.Unsupported)
         }
     }
+
+    @Test fun resumeKioskMapsToResumeKioskAction() {
+        assertEquals(CommandAction.ResumeKiosk, CommandMapping.actionFor(command("resume_kiosk")))
+    }
 }

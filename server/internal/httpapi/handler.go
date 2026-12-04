@@ -304,6 +304,10 @@ type deviceDTO struct {
 	ControlAvailable bool `json:"control_available"`
 	// RetiredAt marks a device taken out of the fleet (migration 0038).
 	RetiredAt *string `json:"retired_at,omitempty"`
+	// KioskPausedUntil is the expiry of an active admin-PIN pause (migration 0060).
+	KioskPausedUntil *string `json:"kiosk_paused_until,omitempty"`
+	// RetireOnWipe is true while awaiting wipe ack before auto-retirement (migration 0060).
+	RetireOnWipe bool `json:"retire_on_wipe,omitempty"`
 }
 
 type shiftDTO struct {
@@ -610,7 +614,7 @@ func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, ten
 		w.Header().Set(DemoModeHeader, DemoModeValue)
 	}
 	for _, d := range page.Devices {
-		out.Devices = append(out.Devices, toDeviceDTO(d, view))
+		out.Devices = append(out.Devices, toDeviceDTO(d, view, opts.Now()))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -618,7 +622,7 @@ func handleListDevices(w http.ResponseWriter, r *http.Request, opts Options, ten
 // toDeviceDTO shapes the device read model. includeShift gates the operator identity:
 // only callers whose role holds custody.read may see who is holding the device; every
 // caller always learns whether the device is held at all (ADR 0047).
-func toDeviceDTO(d store.Device, view deviceView) deviceDTO {
+func toDeviceDTO(d store.Device, view deviceView, now time.Time) deviceDTO {
 	dto := deviceDTO{
 		ID: d.ID, TenantID: d.TenantID, SiteID: d.SiteID, GroupID: d.GroupID, Name: d.Name,
 		Platform: d.Platform, ConnectionState: d.ConnectionState, ComplianceState: d.ComplianceState,
@@ -668,6 +672,11 @@ func toDeviceDTO(d store.Device, view deviceView) deviceDTO {
 		s := d.RetiredAt.UTC().Format(time.RFC3339)
 		dto.RetiredAt = &s
 	}
+	if d.KioskPausedUntil != nil && d.KioskPausedUntil.After(now) {
+		s := d.KioskPausedUntil.UTC().Format(time.RFC3339)
+		dto.KioskPausedUntil = &s
+	}
+	dto.RetireOnWipe = d.RetireOnWipe
 	if d.CurrentShift != nil && view.shift {
 		dto.CurrentShift = &shiftDTO{
 			EmployeeID: d.CurrentShift.OperatorEmployeeID,

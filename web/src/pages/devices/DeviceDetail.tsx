@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link, useParams } from '@tanstack/react-router'
 import { AnimatePresence, motion } from 'motion/react'
 import {
-  ArrowLeft, BellRing, Check, Copy, Eye, Lock, MessageSquare, RefreshCw, RotateCcw, Trash2, TriangleAlert, UserRound, X, Zap, Power,
+  Archive, ArrowLeft, ArrowRightLeft, BellRing, Check, Copy, Eye, Loader2, Lock, MessageSquare, Play, RefreshCw, RotateCcw, Trash2, TriangleAlert, UserRound, X, Zap, Power,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { AssetTag, Badge, BatteryGauge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
@@ -14,13 +14,15 @@ import {
 import { fmtAgo, fmtDate, fmtDateTime, fmtDay, fmtTime } from '../../lib/format'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
-import { fetchDevice, resolveApiBase, type ApiDeviceDetail } from '../../lib/api'
-import { formatRuleApplyReason } from '../../lib/errors'
+import { dispatchDeviceCommand, fetchDevice, resolveApiBase, retireDevice, type ApiCommand, type ApiDeviceDetail } from '../../lib/api'
+import { formatRuleApplyReason, formatUserError } from '../../lib/errors'
 import { InstalledAppsPanel } from './InstalledAppsPanel'
 import { useSession } from '../../app/AuthSession'
-import { LiveCommandsPanel } from './LiveCommandsPanel'
+import { useTaxonomy } from '../../app/Taxonomy'
+import { LiveCommandsPanel, newIdempotencyKey } from './LiveCommandsPanel'
 import { LiveLocationPanel } from './LiveLocationPanel'
-import { LiveRetirePanel } from './LiveRetirePanel'
+import { MoveGroupModal } from './MoveGroupModal'
+import { ReleaseDeviceModal } from './ReleaseDeviceModal'
 import { RemoteViewModal } from './RemoteViewModal'
 import { CommandSummary } from './CommandSummary'
 
@@ -124,11 +126,22 @@ function LiveDevice({ deviceId, base, source, onSource }: {
   onSource: (v: Source) => void
 }) {
   const { t } = useTranslation()
+  const toast = useToast()
   const { mode, admin } = useSession()
+  const { siteName, groupName } = useTaxonomy()
   const [detail, setDetail] = useState<{ k: 'loading' } | { k: 'error' } | { k: 'ready'; device: ApiDeviceDetail }>({ k: 'loading' })
   const [remoteOpen, setRemoteOpen] = useState(false)
+  const [moveOpen, setMoveOpen] = useState(false)
+  const [releaseOpen, setReleaseOpen] = useState(false)
+  const [resumingKiosk, setResumingKiosk] = useState(false)
+  const [retiringNow, setRetiringNow] = useState(false)
+  const [liveCommands, setLiveCommands] = useState<ApiCommand[]>([])
   const [summaryRevision, setSummaryRevision] = useState(0)
+  const locationFocusRef = useRef<HTMLDivElement | null>(null)
   const canRemote = mode === 'api' && admin != null && (admin.role === 'owner' || admin.role === 'admin' || admin.role === 'helpdesk')
+  const canManage = mode === 'api' && admin != null && (admin.role === 'owner' || admin.role === 'admin' || admin.role === 'helpdesk')
+  const canCommand = mode === 'api' && admin != null && (admin.role === 'owner' || admin.role === 'admin' || admin.role === 'helpdesk')
+  const canRetire = mode === 'api' && admin != null && (admin.role === 'owner' || admin.role === 'admin')
   const credentials: RequestCredentials = mode === 'api' ? 'include' : 'omit'
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!base) return
@@ -148,15 +161,60 @@ function LiveDevice({ deviceId, base, source, onSource }: {
     return () => c.abort()
   }, [load])
   const d = detail.k === 'ready' ? detail.device : null
+  const kioskPausedUntilMs = d?.platform === 'android' && d.retired_at == null && d.kiosk_paused_until
+    ? Date.parse(d.kiosk_paused_until)
+    : NaN
+  const kioskPaused = Number.isFinite(kioskPausedUntilMs) && kioskPausedUntilMs > Date.now()
+  const resumePending = resumingKiosk || liveCommands.some((c) => c.type === 'resume_kiosk' && (c.status === 'queued' || c.status === 'sent'))
+
+  const handleResumeKiosk = async () => {
+    if (!base || !d || !canCommand || resumePending) return
+    setResumingKiosk(true)
+    try {
+      await dispatchDeviceCommand(base, d.id, { type: 'resume_kiosk' }, newIdempotencyKey(), { credentials })
+      toast({ tone: 'ok', title: t('device.resumeKioskQueued') })
+      setSummaryRevision((n) => n + 1)
+      await load()
+    } catch (e) {
+      toast({ tone: 'info', title: formatUserError(e, t, 'device.resumeKioskError') })
+    } finally {
+      setResumingKiosk(false)
+    }
+  }
+
+  const handleRetireNowWithoutWipe = async () => {
+    if (!base || !d || !canRetire || retiringNow) return
+    setRetiringNow(true)
+    try {
+      const out = await retireDevice(base, d.id, { credentials })
+      toast({ tone: 'ok', title: t('device.retireDone', { commands: out.commands_cancelled, shifts: out.shifts_closed }) })
+      setSummaryRevision((n) => n + 1)
+      await load()
+    } catch (e) {
+      toast({ tone: 'info', title: formatUserError(e, t, 'device.retireError') })
+    } finally {
+      setRetiringNow(false)
+    }
+  }
   return (
     <div className="pb-10">
       <div className="px-6 pt-5 pb-5">
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/devices" className="inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink"><ArrowLeft className="size-3.5" />{t('device.back')}</Link>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex flex-wrap items-center gap-2">
             {d && canRemote && d.retired_at == null && (
               <Button size="sm" variant="primary" disabled={d.connection_state === 'offline'} onClick={() => setRemoteOpen(true)}>
                 <Eye className="size-4" />{t('device.actions.remote')}
+              </Button>
+            )}
+            {d && base && canManage && d.retired_at == null && (
+              <Button size="sm" onClick={() => setMoveOpen(true)}>
+                <ArrowRightLeft className="size-3.5" />{t('device.moveGroupBtn')}
+              </Button>
+            )}
+            {d && base && (canCommand || canRetire) && d.retired_at == null && (
+              <Button size="sm" variant="danger" onClick={() => setReleaseOpen(true)}>
+                <Archive className="size-3.5" />{t('device.releaseBtn')}
               </Button>
             )}
             {d && <Button size="sm" onClick={() => { void load(); setSummaryRevision((n) => n + 1) }}>{t('live.reload')}</Button>}
@@ -171,8 +229,41 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           {base && mode === 'api' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
           {d && <Badge tone={d.connection_state === 'online' ? 'ok' : 'neutral'}>{t('status.' + d.connection_state, { defaultValue: d.connection_state })}</Badge>}
           {d?.control_available && <Badge tone="ok">{t('device.remoteView.controlAvailable')}</Badge>}
+          {kioskPaused && <Badge tone="warn">{t('device.kioskPausedBadge')}</Badge>}
         </div>
         <h1 className="mt-2 break-all font-mono text-[22px] leading-tight font-semibold">{d?.name ?? deviceId}</h1>
+        {d && (
+          <p className="mt-1 text-[12px] text-ink-3" data-testid="live-device-placement">
+            {siteName(d.site_id)} · {groupName(d.group_id)}
+          </p>
+        )}
+        {kioskPaused && (
+          <div
+            role="status"
+            data-testid="kiosk-paused-banner"
+            className="mt-3 flex flex-wrap items-center gap-3 rounded-card border border-safety/50 bg-safety-soft px-4 py-2.5 text-[13px] text-safety-ink"
+          >
+            <TriangleAlert className="size-4 shrink-0" aria-hidden />
+            <span className="font-medium">
+              {t('device.kioskPausedBanner', {
+                minutes: Math.max(1, Math.ceil((kioskPausedUntilMs - Date.now()) / 60_000)),
+                time: fmtTime(kioskPausedUntilMs),
+              })}
+            </span>
+            {canCommand && base && (
+              <Button
+                size="sm"
+                variant="primary"
+                className="ml-auto"
+                disabled={resumePending}
+                onClick={() => void handleResumeKiosk()}
+              >
+                {resumePending ? <Loader2 className="size-3.5 animate-spin" /> : <Play className="size-3.5" />}
+                {resumePending ? t('device.resumingKioskBtn') : t('device.resumeKioskBtn')}
+              </Button>
+            )}
+          </div>
+        )}
         {detail.k === 'loading' && <p className="mt-2 text-[13px] text-ink-3">{t('device.liveLoading')}</p>}
         {detail.k === 'error' && <p role="alert" className="mt-2 text-[13px] text-danger">{t('device.liveDetailError')}</p>}
         {d && <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-[12px] text-ink-2">
@@ -242,12 +333,66 @@ function LiveDevice({ deviceId, base, source, onSource }: {
               )
             })}
           </ul>}
-        {d && base && <LiveLocationPanel base={base} deviceId={deviceId} credentials={credentials} />}
+        {d && base && (
+          <div ref={locationFocusRef} tabIndex={-1} className="outline-none">
+            <LiveLocationPanel base={base} deviceId={deviceId} credentials={credentials} />
+          </div>
+        )}
       </div>
       {base && <CommandSummary base={base} refreshKey={summaryRevision} />}
-      {base && d?.retired_at == null
-        && <LiveCommandsPanel base={base} deviceId={deviceId} onChanged={() => setSummaryRevision((n) => n + 1)} />}
-      {base && d && <LiveRetirePanel base={base} device={d} onRetired={() => { void load(); setSummaryRevision((n) => n + 1) }} />}
+      {base && d?.retired_at == null && (
+        <LiveCommandsPanel
+          base={base}
+          deviceId={deviceId}
+          refreshKey={summaryRevision}
+          onChanged={() => { void load(); setSummaryRevision((n) => n + 1) }}
+          onCommandsLoaded={setLiveCommands}
+        />
+      )}
+      {base && d?.retired_at != null && (
+        <div role="status" className="mx-6 mb-4 space-y-2 rounded-card border border-line bg-sunken px-4 py-3 text-[13px] text-ink-2">
+          <div className="flex items-center gap-2 font-semibold text-ink"><Archive className="size-4" aria-hidden />{t('device.retiredTitle')}</div>
+          <p>{t('device.retiredBody', { time: fmtDateTime(Date.parse(d.retired_at)) })}</p>
+          <p className="rounded-ctl border border-line bg-surface px-3 py-2 text-[12px] text-ink-2" data-testid="retired-reprovision-hint">
+            {t('device.retiredReprovisionHint')}
+          </p>
+        </div>
+      )}
+      {base && d && d.retired_at == null && d.retire_on_wipe && (
+        <div
+          role="status"
+          data-testid="retire-on-wipe-banner"
+          className="mx-6 mb-4 flex flex-wrap items-center gap-3 rounded-card border border-danger/30 bg-danger-soft px-4 py-3 text-[13px] text-danger"
+        >
+          <TriangleAlert className="size-4 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">{t('device.retireOnWipeBanner')}</span>
+          {canRetire && (
+            <Button size="sm" variant="danger" disabled={retiringNow} onClick={() => void handleRetireNowWithoutWipe()}>
+              {retiringNow ? <Loader2 className="size-3.5 animate-spin" /> : <Archive className="size-3.5" />}
+              {t('device.retireNowWithoutWipeBtn')}
+            </Button>
+          )}
+        </div>
+      )}
+      {base && d && d.retired_at == null && canRetire && (
+        <Card className="mx-6 mb-4 overflow-hidden">
+          <div className="flex items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
+            <Archive className="size-4 text-ink-3" aria-hidden />
+            <MechLabel>{t('device.releaseModal.title')}</MechLabel>
+          </div>
+          <div className="space-y-3 p-5 text-[13px] text-ink-2">
+            <p>{t('device.liveRetireBody')}</p>
+            <p className="rounded-ctl border border-line bg-sunken px-3 py-2 text-[12px] text-ink-2" data-testid="retire-reprovision-guidance">
+              {t('device.retiredReprovisionHint')}
+            </p>
+            <div>
+              <Button variant="danger" onClick={() => setReleaseOpen(true)}>
+                <Archive className="size-4" />{t('device.releaseBtn')}
+              </Button>
+            </div>
+          </div>
+        </Card>
+      )}
       {!base && <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
       {remoteOpen && base && d && (
         <RemoteViewModal
@@ -257,6 +402,36 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           controlAvailable={d.control_available === true}
           credentials={credentials}
           onClose={() => { setRemoteOpen(false); void load(); setSummaryRevision((n) => n + 1) }}
+        />
+      )}
+      {moveOpen && base && d && (
+        <MoveGroupModal
+          base={base}
+          device={d}
+          credentials={credentials}
+          onClose={() => setMoveOpen(false)}
+          onMoved={(updated) => {
+            setDetail({ k: 'ready', device: updated })
+            setSummaryRevision((n) => n + 1)
+          }}
+        />
+      )}
+      {releaseOpen && base && d && (
+        <ReleaseDeviceModal
+          base={base}
+          device={d}
+          credentials={credentials}
+          canRetire={canRetire}
+          canCommand={canCommand}
+          onClose={() => setReleaseOpen(false)}
+          onRetired={() => { void load(); setSummaryRevision((n) => n + 1) }}
+          onCommandDispatched={(kind) => {
+            void load()
+            setSummaryRevision((n) => n + 1)
+            if (kind === 'lock') {
+              setTimeout(() => locationFocusRef.current?.focus(), 50)
+            }
+          }}
         />
       )}
     </div>

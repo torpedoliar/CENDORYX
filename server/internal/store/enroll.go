@@ -346,6 +346,7 @@ func (p *PG) reactivateDevice(ctx context.Context, tx pgx.Tx, tok EnrollmentToke
 	// report describe a previous life: start them again.
 	if _, err := tx.Exec(ctx, `UPDATE device SET retired_at = NULL, enrolled_at = $2, last_seen_at = $2,
 		       group_id = $3::uuid, enrolled_via_token_id = $4::uuid, event_seq = -1,
+		       retire_on_wipe = false, kiosk_paused_until = NULL,
 		       policy_version_seen = NULL, applied_policy_version = NULL, policy_apply_state = NULL, policy_apply_detail = NULL
 		 WHERE id = $1`, deviceID, now, tok.GroupID, tok.ID); err != nil {
 		return EnrolledDevice{}, fmt.Errorf("reactivate device: %w", err)
