@@ -12,6 +12,7 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    await page.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en'); });
     const pageErrors = [];
     page.on('pageerror', (e) => pageErrors.push(String(e)));
 
@@ -573,11 +574,12 @@ const dashboard = process.env.CENDORYX_KIOSK_TEST_URL || 'http://127.0.0.1:18935
 
     // Device Detail: waiting vs failed distinct rendering.
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/devices/${devZebra}`, { waitUntil: 'domcontentloaded' });
-    await page.getByText('Waiting for prerequisite app install').waitFor({ timeout: 10000 });
-    await page.getByText('waiting_prereq: com.sli.qc (attempt 1/3)').waitFor();
+    await page.getByText('Waiting for prerequisite app install', { exact: false }).first().waitFor({ timeout: 10000 });
+    await page.locator('[title="waiting_prereq: com.sli.qc (attempt 1/3)"]').waitFor();
 
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/devices/${devSamsung}`, { waitUntil: 'domcontentloaded' });
-    await page.getByText('prereq_install_failed: INSTALL_FAILED_UPDATE_INCOMPATIBLE').waitFor({ timeout: 10000 });
+    await page.getByText('Prerequisite install failed: existing app has an incompatible signing certificate', { exact: false }).waitFor({ timeout: 10000 });
+    await page.locator('[title="prereq_install_failed: INSTALL_FAILED_UPDATE_INCOMPATIBLE"]').waitFor();
 
     assert.equal(pageErrors.length, 0);
   } finally {

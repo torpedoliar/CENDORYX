@@ -1,0 +1,358 @@
+import type { TFunction } from 'i18next'
+import { ApiError } from './api'
+
+const KNOWN_ERROR_CODES = new Set([
+  'invalid_request',
+  'unauthenticated',
+  'unauthorized',
+  'forbidden',
+  'not_found',
+  'conflict',
+  'rate_limited',
+  'too_many_requests',
+  'setup_required',
+  'setup_complete',
+  'updater_unconfigured',
+  'license_server_unavailable',
+  'license_unavailable',
+  'license_error',
+  'update_rejected',
+  'rollback_rejected',
+  'delivery_failed',
+  'totp_required',
+  'unavailable',
+  'error',
+  'in_use',
+  'last_owner',
+  'invalid_release',
+  'not_configured',
+  'not_implemented',
+  'not_ready',
+  'backup_failed',
+  'provisioning_not_configured',
+  'kiosk_preflight_failed',
+])
+
+const REASON_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/not a valid domain name/i, 'domainNameInvalid'],
+  [/setup code is not valid/i, 'setupCodeInvalid'],
+  [/not signed with APK Signature/i, 'apkNotSigned'],
+  [/not a readable APK/i, 'apkNotReadable'],
+  [/not the Cendoryx agent/i, 'apkWrongPackage'],
+  [/last active owner|last owner/i, 'lastOwner'],
+  [/still in use|in use|devices still|operators still/i, 'inUse'],
+  [/invalid credentials/i, 'invalidCreds'],
+  [/license expired/i, 'licenseExpiredReadOnly'],
+  [/password did not match/i, 'passwordMismatch'],
+  [/code does not match/i, 'totpMismatch'],
+  [/two-factor is already enabled/i, 'twoFactorAlreadyEnabled'],
+  [/two-factor is already disabled/i, 'twoFactorAlreadyDisabled'],
+  [/must be a UUID/i, 'invalidUUID'],
+  [/page_token is not valid/i, 'invalidPageToken'],
+  [/loopback|localhost|unspecified/i, 'localhostAgentHost'],
+  [/SMTP server.*not set/i, 'smtpNotConfigured'],
+  [/Telegram bot token is not set/i, 'telegramNotConfigured'],
+  [/no master key/i, 'masterKeyMissing'],
+  [/not approved for kiosk/i, 'kioskPrereqNotApproved'],
+  [/no launcher activity/i, 'kioskPrereqNoLauncher'],
+  [/cannot be in apps\.blocked|protected/i, 'kioskPrereqBlocked'],
+  [/kiosk preflight failed/i, 'kioskPreflightFailed'],
+  [/already claimed|already sent|cannot be cancelled/i, 'commandAlreadyClaimed'],
+]
+
+const PREFLIGHT_BLOCKED_CODES = new Set([
+  'no_capable_target_devices',
+  'agent_upgrade_required',
+  'kiosk_items_allowlist_mismatch',
+  'release_not_approved',
+  'release_not_launchable',
+  'unmet_requirements',
+])
+
+const PREFLIGHT_REASON_CODES = new Set([
+  'agent_unsupported',
+  'no_inventory',
+  'stale_inventory',
+  'missing_category',
+  'missing_package',
+  'not_launchable',
+  'blocked_by_apps_rule',
+  'release_not_approved',
+  'release_not_launchable',
+  'incompatible_sdk',
+  'unknown_device_sdk',
+  'incompatible_abi',
+  'insufficient_storage',
+  'incompatible_version_downgrade',
+  'unmet_requirements',
+])
+
+function clientErrorId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const buf = new Uint8Array(4)
+    crypto.getRandomValues(buf)
+    return 'client-' + [...buf].map((b) => b.toString(16).padStart(2, '0')).join('')
+  }
+  return 'client-' + Math.random().toString(36).slice(2, 10)
+}
+
+function withSupportSuffix(text: string, requestId: string | undefined, t: TFunction, forceInclude: boolean): string {
+  if (!requestId || !forceInclude) return text
+  return `${text} (${t('errors.supportRef', { id: requestId })})`
+}
+
+function matchReasonKey(reason: string): string | null {
+  for (const [pattern, key] of REASON_PATTERNS) {
+    if (pattern.test(reason)) return key
+  }
+  return null
+}
+
+function httpBucketKey(status: number): string | null {
+  if (status === 400 || status === 401 || status === 403 || status === 404 || status === 409 || status === 413 || status === 422 || status === 429) {
+    return String(status)
+  }
+  if (status >= 500 && status <= 599) return '5xx'
+  return null
+}
+
+/**
+ * Client-side validation error carrying an i18n key rather than raw prose.
+ */
+export class LocalValidationError extends Error {
+  readonly key: string
+  constructor(key: string) {
+    super(key)
+    this.name = 'LocalValidationError'
+    this.key = key
+  }
+}
+
+/**
+ * Formats any caught error into a translated, user-safe message.
+ * Never passes raw server/JS exception strings (`err.message`) to the DOM.
+ */
+export function formatUserError(err: unknown, t: TFunction, contextKey?: string): string {
+  if (err instanceof LocalValidationError) {
+    return t(err.key)
+  }
+  if (err instanceof DOMException && err.name === 'AbortError') {
+    return t('errors.network.timeout')
+  }
+  if (err instanceof TypeError) {
+    return t('errors.network.offline')
+  }
+  if (err instanceof ApiError) {
+    const isServerError = err.status >= 500 || err.code === 'error' || err.code === 'unavailable'
+
+    const reasonKey = err.reason ? matchReasonKey(err.reason) : null
+    if (reasonKey) {
+      return withSupportSuffix(t(`errors.reasons.${reasonKey}`), err.requestId, t, isServerError)
+    }
+
+    if (err.code && KNOWN_ERROR_CODES.has(err.code)) {
+      const msg = t(`errors.codes.${err.code}`, { seconds: err.retryAfterSeconds ?? 60 })
+      return withSupportSuffix(msg, err.requestId, t, isServerError)
+    }
+
+    const statusKey = httpBucketKey(err.status)
+    if (statusKey) {
+      const msg = t(`errors.http.${statusKey}`)
+      return withSupportSuffix(msg, err.requestId, t, isServerError)
+    }
+
+    if (contextKey) {
+      return withSupportSuffix(t(contextKey), err.requestId, t, Boolean(err.requestId))
+    }
+
+    return err.requestId
+      ? t('errors.fallbackWithSupport', { id: err.requestId })
+      : t('errors.fallbackNoId', { id: clientErrorId() })
+  }
+
+  if (contextKey) {
+    return t(contextKey)
+  }
+  return t('errors.fallbackNoId', { id: clientErrorId() })
+}
+
+export type PreflightBlockedView = {
+  text: string
+  linkTo?: '/apps' | '/devices'
+  linkLabel?: string
+}
+
+/**
+ * Formats a kiosk preflight block/reason code into translated text + optional remediation link.
+ */
+export function formatPreflightBlocked(code: string | undefined, t: TFunction): PreflightBlockedView {
+  if (!code) {
+    return { text: t('kiosk.preflightBlocked.unmet_requirements') }
+  }
+  if (PREFLIGHT_BLOCKED_CODES.has(code)) {
+    const text = t(`kiosk.preflightBlocked.${code}`)
+    if (code === 'release_not_approved' || code === 'release_not_launchable') {
+      return { text, linkTo: '/apps', linkLabel: t('kiosk.preflightBlocked.linkApps') }
+    }
+    if (code === 'no_capable_target_devices' || code === 'agent_upgrade_required') {
+      return { text, linkTo: '/devices', linkLabel: t('kiosk.preflightBlocked.linkDevices') }
+    }
+    return { text }
+  }
+  if (PREFLIGHT_REASON_CODES.has(code)) {
+    return { text: t(`kiosk.preflightReason.${code}`) }
+  }
+  return { text: t('kiosk.preflightBlocked.unmet_requirements') }
+}
+
+/**
+ * Translates an Android `policy_rule_status[].reason` string into user-facing prose.
+ * Keep the raw `reason` in a `title` tooltip if technical inspection is needed.
+ */
+export function formatRuleApplyReason(reason: string | undefined, t: TFunction): string {
+  if (!reason) return ''
+
+  const waiting = /^waiting_prereq:\s*(.+?)\s*\(attempt\s+(\d+)\/(\d+)\)$/i.exec(reason)
+  if (waiting) {
+    return t('device.policyRuleReasons.waitingPrereq', {
+      pkg: waiting[1],
+      attempt: waiting[2],
+      max: waiting[3],
+    })
+  }
+
+  const revoked = /^prereq_release_revoked:\s*(.+)$/i.exec(reason)
+  if (revoked) {
+    return t('device.policyRuleReasons.prereqReleaseRevoked', { pkg: revoked[1].trim() })
+  }
+
+  if (reason.startsWith('prereq_install_failed:')) {
+    const blocked = /^prereq_install_failed:\s*blocked package\s+(.+)$/i.exec(reason)
+    if (blocked) {
+      return t('device.policyRuleReasons.prereqBlockedPackage', { pkg: blocked[1].trim() })
+    }
+    const maxAttempts = /^prereq_install_failed:\s*max attempts exceeded for\s+(.+)$/i.exec(reason)
+    if (maxAttempts) {
+      return t('device.policyRuleReasons.prereqMaxAttempts', { pkg: maxAttempts[1].trim() })
+    }
+    if (reason.includes('INSTALL_FAILED_UPDATE_INCOMPATIBLE')) return t('device.policyRuleReasons.installUpdateIncompatible')
+    if (reason.includes('INSTALL_FAILED_OLDER_SDK')) return t('device.policyRuleReasons.installOlderSdk')
+    if (reason.includes('INSTALL_FAILED_NO_MATCHING_ABIS')) return t('device.policyRuleReasons.installNoMatchingAbis')
+    if (reason.includes('INSTALL_FAILED_VERSION_DOWNGRADE')) return t('device.policyRuleReasons.installVersionDowngrade')
+    if (reason.includes('INSTALL_FAILED_INVALID_APK')) return t('device.policyRuleReasons.installInvalidApk')
+    if (reason.includes('INSTALL_FAILED_INSUFFICIENT_STORAGE')) return t('device.policyRuleReasons.installInsufficientStorage')
+    if (reason.includes('INSTALL_FAILED_MISSING_SPLIT')) return t('device.policyRuleReasons.installMissingSplit')
+    if (reason.includes('INSTALL_FAILED_CONFLICTING_PROVIDER')) return t('device.policyRuleReasons.installConflictingProvider')
+    if (reason.includes('INSTALL_FAILED_PERMISSION_MODEL_DOWNGRADE')) return t('device.policyRuleReasons.installPermissionDowngrade')
+    return t('device.policyRuleReasons.prereqInstallFailed')
+  }
+
+  if (reason === 'lock_task_unavailable') return t('device.policyRuleReasons.lockTaskUnavailable')
+  if (reason === 'device policy service unavailable') return t('device.policyRuleReasons.dpmUnavailable')
+  if (reason === 'device owner required') return t('device.policyRuleReasons.deviceOwnerRequired')
+  if (reason === 'multi-app kiosk policy is not active') return t('device.policyRuleReasons.kioskNotActive')
+  if (reason === 'rejected: platform refused the status bar lock') return t('device.policyRuleReasons.statusBarRefused')
+  if (reason.startsWith('refused to block ') || reason.startsWith('platform refused ')) {
+    return t('device.policyRuleReasons.appsRefused')
+  }
+  if (reason.startsWith('rejected:')) return t('device.policyRuleReasons.rejected')
+
+  return t('device.policyRuleReasons.generic')
+}
+
+const REMOTE_STOP_REASON_KEYS: Record<string, string> = {
+  device_stop: 'device.remoteView.stopReasons.deviceStop',
+  device_overlay_stop: 'device.remoteView.stopReasons.deviceStop',
+  remote_control_stop: 'device.remoteView.stopReasons.deviceStop',
+  viewer_closed: 'device.remoteView.stopReasons.viewerClosed',
+  admin_stop: 'device.remoteView.stopReasons.adminStop',
+  max_duration: 'device.remoteView.stopReasons.maxDuration',
+  projection_stopped: 'device.remoteView.stopReasons.captureStopped',
+  encoder_ended: 'device.remoteView.stopReasons.captureStopped',
+  service_destroyed: 'device.remoteView.stopReasons.captureStopped',
+  agent_closed: 'device.remoteView.stopReasons.agentClosed',
+  conflict_race: 'device.remoteView.stopReasons.conflictRace',
+  'server URL not configured': 'device.remoteView.stopReasons.configIncomplete',
+  'TLS pins unavailable': 'device.remoteView.stopReasons.configIncomplete',
+  'media projection manager missing': 'device.remoteView.stopReasons.captureDenied',
+  'media projection null': 'device.remoteView.stopReasons.captureDenied',
+}
+
+/**
+ * Translates a WebSocket remote-control `stop.reason` value into user-facing prose.
+ */
+export function formatRemoteStopReason(reason: string | undefined, t: TFunction): string {
+  const r = reason?.trim()
+  if (!r) return t('device.remoteView.stopReasons.generic')
+  const key = REMOTE_STOP_REASON_KEYS[r]
+  if (key) return t(key)
+  if (r.startsWith('ws_closed:')) return t('device.remoteView.stopReasons.wsClosed')
+  if (r.startsWith('remote start failed:')) return t('device.remoteView.stopReasons.startFailed')
+  return t('device.remoteView.stopReasons.generic')
+}
+
+const KNOWN_ALERT_TYPE_KEYS = new Set([
+  'offline',
+  'low_battery',
+  'storage_low',
+  'outdated_agent',
+  'v_devOptions',
+  'v_unapprovedApp',
+  'v_usbDebug',
+  'operator.unknown',
+  'shift.not_shared_mode',
+  'device.offline',
+  'device.battery_low',
+  'device.storage_low',
+  'device.geofence',
+  'backup.failed',
+  'license.server_unreachable',
+])
+
+const ALERT_SUMMARY_MATCHERS: Array<[RegExp, (m: RegExpExecArray, t: TFunction) => string]> = [
+  [
+    /^(.+?)\s+offline since\s+.+?\((\d+)m without a heartbeat,\s*threshold\s+(\d+)m\)$/i,
+    (m, t) => t('alerts.summaries.deviceOffline', { device: m[1].trim(), silent: m[2], threshold: m[3] }),
+  ],
+  [
+    /^(.+?)\s+battery at\s+(\d+)%\s+and not charging$/i,
+    (m, t) => t('alerts.summaries.deviceBatteryLow', { device: m[1].trim(), pct: m[2] }),
+  ],
+  [
+    /^(.+?)\s+storage low:\s+(\d+)\s+MiB free$/i,
+    (m, t) => t('alerts.summaries.deviceStorageLow', { device: m[1].trim(), free: m[2] }),
+  ],
+  [
+    /^(.+?)\s+left the site geofence\s*\((\d+)\s*m from centre\)$/i,
+    (m, t) => t('alerts.summaries.deviceGeofence', { device: m[1].trim(), meters: m[2] }),
+  ],
+  [
+    /^Shift login refused:\s*unknown or inactive operator\s+(.+)$/i,
+    (m, t) => t('alerts.summaries.operatorUnknown', { operator: m[1].trim() }),
+  ],
+  [
+    /^Shift login refused:\s*device is not in shared-login mode$/i,
+    (_m, t) => t('alerts.summaries.shiftNotSharedMode'),
+  ],
+]
+
+/**
+ * Formats an API alert's summary using i18n patterns/types, falling back to server text if unknown.
+ */
+export function formatAlertSummary(alert: { type: string; summary: string }, t: TFunction): string {
+  const summary = alert.summary?.trim() ?? ''
+  for (const [re, render] of ALERT_SUMMARY_MATCHERS) {
+    const match = re.exec(summary)
+    if (match) return render(match, t)
+  }
+  if (alert.type === 'license.server_unreachable') {
+    return t('alerts.summaries.licenseServerUnreachable')
+  }
+  if (alert.type === 'backup.failed') {
+    return t('alerts.summaries.backupFailed')
+  }
+  if (KNOWN_ALERT_TYPE_KEYS.has(alert.type)) {
+    return t(`alerts.type.${alert.type}`)
+  }
+  return summary || alert.type
+}

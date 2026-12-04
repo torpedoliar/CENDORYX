@@ -445,8 +445,8 @@ async function readDownloadText(download) {
     await page.getByTestId('enrollment-qr-blocked').waitFor({ timeout: 5000 });
     assert.equal(await page.getByRole('img', { name: 'QR code' }).count(), 0, 'QR <svg> must not render when not ready');
     assert.equal(await page.locator('#enrollment-print-sheet').count(), 0, 'print sheet must not render when not ready');
-    assert.equal(await page.getByText(/This QR provisions a factory-reset device|QR ini memprovisikan/).count(), 0, 'no ready message alongside warning');
-    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin payload provisioning/ }).isDisabled(), true, 'Copy payload must be disabled when not ready');
+    assert.equal(await page.getByText(/This QR provisions a factory-reset device|QR ini menyiapkan perangkat/).count(), 0, 'no ready message alongside warning');
+    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin isi QR penyiapan perangkat/ }).isDisabled(), true, 'Copy payload must be disabled when not ready');
     assert.equal(await page.getByRole('button', { name: /Print enrollment QR sheet|Cetak lembar QR/ }).count(), 0);
     state.tokens = [];
     console.log('ok: misconfigured state blocks download with banner, 409, and fail-closed QR blocking');
@@ -456,7 +456,7 @@ async function readDownloadText(download) {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await banner.waitFor({ timeout: 10000 });
     assert.equal(await banner.getByRole('link').count(), 0);
-    await banner.getByText(/instance administrator/i).waitFor();
+    await banner.getByText(/instance administrator|administrator instansi/i).waitFor();
     state.instanceAdmin = true;
     console.log('ok: non-instance admin sees contact-admin guidance');
 
@@ -534,7 +534,7 @@ async function readDownloadText(download) {
     await page.getByTestId('enrollment-operator-steps').waitFor({ timeout: 10000 });
     assert.equal(await page.getByTestId('qr-not-ready-badge').count(), 0);
     assert.equal(await page.locator('[data-testid="enrollment-qr-preview"] svg[aria-label="QR code"]').count(), 1);
-    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin payload provisioning/ }).isDisabled(), false);
+    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin isi QR penyiapan perangkat/ }).isDisabled(), false);
     assert.equal(await page.getByTestId('enrollment-operator-steps').locator('ol li').count(), 3);
     const wifiNotes = await page.getByTestId('enrollment-wifi-notes').innerText();
     assert.match(wifiNotes, /Gudang-WiFi/);
@@ -553,7 +553,7 @@ async function readDownloadText(download) {
     await page.getByTestId('qr-not-ready-badge').waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('img', { name: 'QR code' }).count(), 0, 'print must re-check config and hide QR <svg>');
     assert.equal(await page.locator('#enrollment-print-sheet').count(), 0);
-    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin payload provisioning/ }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin isi QR penyiapan perangkat/ }).isDisabled(), true);
 
     // Re-open page while configured, then flip to not-ready before clicking Issue token (stale mount state -> fresh re-fetch blocks QR).
     state.configured = true;
@@ -563,14 +563,14 @@ async function readDownloadText(download) {
     await page.getByRole('button', { name: /Issue token|Terbitkan token/ }).click();
     await page.getByTestId('qr-not-ready-badge').waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('img', { name: 'QR code' }).count(), 0, 'issue must refresh config and hide QR <svg>');
-    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin payload provisioning/ }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin isi QR penyiapan perangkat/ }).isDisabled(), true);
 
     // Fail-closed when /v1/enrollment/config fails (HTTP 500) during issue.
     state.configFail = true;
     await page.getByRole('button', { name: /Issue token|Terbitkan token/ }).click();
     await page.getByTestId('enrollment-qr-blocked').waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('img', { name: 'QR code' }).count(), 0, 'config fetch error must fail closed');
-    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin payload provisioning/ }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin isi QR penyiapan perangkat/ }).isDisabled(), true);
     state.configFail = false;
     state.configured = true;
     console.log('ok: fresh config re-check on issue & print fails closed when config degrades or errors');
@@ -585,7 +585,7 @@ async function readDownloadText(download) {
     await page.getByTestId('qr-not-ready-badge').waitFor({ timeout: 10000 });
     await page.getByTestId('qr-not-ready-warning').getByText(/publicly trusted|dipercaya publik/i).waitFor({ timeout: 5000 });
     assert.equal(await page.getByRole('img', { name: 'QR code' }).count(), 0, 'private CA must block QR <svg>');
-    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin payload provisioning/ }).isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: /Copy provisioning payload|Salin isi QR penyiapan perangkat/ }).isDisabled(), true);
 
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/health`, { waitUntil: 'domcontentloaded' });
     const privHealth = page.getByTestId('health-card-provisioning');
@@ -601,10 +601,10 @@ async function readDownloadText(download) {
     await healthProv.waitFor({ timeout: 10000 });
     await page.getByTestId('health-provisioning-all-ready').waitFor({ timeout: 5000 });
     const healthProvText = await healthProv.innerText();
-    assert.match(healthProvText, /Provisioning readiness|Kesiapan provisioning/i);
+    assert.match(healthProvText, /Provisioning readiness|Kesiapan penyiapan perangkat/i);
     assert.match(healthProvText, /10\.10\.6\.9:8443/);
     await healthProv.getByRole('link', { name: /Open Settings|Buka Pengaturan/ }).waitFor();
-    await healthProv.getByRole('link', { name: /Open Enrollment|Buka Enrollment/ }).waitFor();
+    await healthProv.getByRole('link', { name: /Open Enrollment|Buka Pendaftaran/ }).waitFor();
     console.log('ok: health page shows Provisioning readiness card');
 
     // Settings -> Network tab: rejects private key PEM, uploads/saves public CA PEM, and clears CA PEM.

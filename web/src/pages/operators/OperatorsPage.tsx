@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { AssetTag, Badge, Button, Card, Led, MechLabel, Segmented, cx } from '../../components/ui'
 import { FilterSelect, PageHeader } from '../../components/ui2'
 import { FormRow, Modal, inputCls } from '../../components/Modal'
+import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { deviceCustody, devices, operators as seedOps, sites, siteById, type Operator, type SiteId } from '../../mock/data'
 import { fmtAgo, fmtNum } from '../../lib/format'
 import { useToast } from '../../app/toast'
@@ -50,6 +51,7 @@ function LiveOperatorsPanel() {
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
   const [rowBusy, setRowBusy] = useState<string | null>(null)
+  const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
   const load = useCallback(async (signal?: AbortSignal) => {
     if (!base) return
     try {
@@ -83,7 +85,7 @@ function LiveOperatorsPanel() {
     }
   }
   const remove = async (o: ApiOperator) => {
-    if (!window.confirm(t('ops.live.deleteConfirm', { name: o.name, emp: o.employee_id }))) return
+    if (!(await askConfirm(t('ops.live.deleteConfirm', { name: o.name, emp: o.employee_id }), { danger: true }))) return
     setRowBusy(o.id)
     try {
       await deleteOperator(base, o.id, 'include')
@@ -121,6 +123,7 @@ function LiveOperatorsPanel() {
   }
   return (
     <div className="px-6 pt-4">
+      {confirmDialog}
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <MechLabel>{t('ops.live.title')}</MechLabel>

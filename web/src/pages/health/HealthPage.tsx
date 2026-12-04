@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next'
 import { Activity, AlertTriangle, Bell, Check, CheckCircle2, Copy, Database, HardDrive, HardDriveDownload, KeyRound, RefreshCw, ServerCog, ShieldCheck, Smartphone, Wrench } from 'lucide-react'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
-import { ApiError, fetchInstanceHealth, resolveApiBase, type ApiInstanceHealth } from '../../lib/api'
+import { fetchInstanceHealth, resolveApiBase, type ApiInstanceHealth } from '../../lib/api'
+import { formatUserError } from '../../lib/errors'
 import { fmtDateTime } from '../../lib/format'
 import { useSession } from '../../app/AuthSession'
 
@@ -58,7 +59,7 @@ export function HealthPage() {
       const data = await fetchInstanceHealth(base, { signal, credentials: 'include' })
       if (!signal?.aborted) setHealth(data)
     } catch (e) {
-      if (!signal?.aborted) setError(e instanceof ApiError ? e.message : t('health.loadError'))
+      if (!signal?.aborted) setError(formatUserError(e, t, 'health.loadError'))
     } finally {
       if (!signal?.aborted) setLoading(false)
     }
@@ -142,7 +143,7 @@ export function HealthPage() {
                       <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
                       <span>
                         {t('enrollLive.configIssues.codes.' + iss.code, {
-                          defaultValue: iss.message,
+                          defaultValue: t('enrollLive.configIssues.unknown'),
                           url: health.provisioning?.agent_public_url ?? '',
                         })}
                       </span>
@@ -329,7 +330,7 @@ export function HealthPage() {
                       <dt className="text-ink-3">{label}</dt>
                       <dd className="flex items-center gap-2 font-mono">
                         <span>{iso ? fmtDateTime(Date.parse(iso)) : '—'}</span>
-                        {d != null && <Badge tone={certTone(iso)}>{d}d</Badge>}
+                        {d != null && <Badge tone={certTone(iso)}>{t('health.certs.daysLeft', { d })}</Badge>}
                       </dd>
                     </div>
                   )

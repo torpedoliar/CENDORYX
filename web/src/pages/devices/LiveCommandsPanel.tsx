@@ -3,6 +3,7 @@ import { AlertTriangle, BellRing, Check, Copy, Eraser, KeyRound, Loader2, Lock, 
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, cx } from '../../components/ui'
 import { ApiError, cancelDeviceCommand, dispatchDeviceCommand, fetchDeviceCommands, shortId, type ApiCommand, type ApiCommandType } from '../../lib/api'
+import { formatUserError } from '../../lib/errors'
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
 import { fmtDateTime } from '../../lib/format'
@@ -10,10 +11,10 @@ import { fmtDateTime } from '../../lib/format'
 const PAGE = 20
 
 type Failure =
-  | { kind: 'api'; status: number; reason: string }
+  | { kind: 'api'; status: number; err: ApiError }
   | { kind: 'network' }
   | { kind: 'timeout' }
-  | { kind: 'other'; message: string }
+  | { kind: 'other'; err: unknown }
 
 type ListState =
   | { k: 'loading' }
@@ -23,10 +24,10 @@ type ListState =
 type Outcome = { replayed: boolean; command: ApiCommand }
 
 function toFailure(e: unknown): Failure {
-  if (e instanceof ApiError) return { kind: 'api', status: e.status, reason: e.message }
+  if (e instanceof ApiError) return { kind: 'api', status: e.status, err: e }
   if (e instanceof DOMException && e.name === 'AbortError') return { kind: 'timeout' }
   if (e instanceof TypeError) return { kind: 'network' }
-  return { kind: 'other', message: e instanceof Error ? e.message : '' }
+  return { kind: 'other', err: e }
 }
 
 /**
@@ -198,17 +199,17 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
   const failureText = (f: Failure): string => {
     if (f.kind === 'api') {
       switch (f.status) {
-        case 400: return t('commands.error.invalid', { reason: f.reason })
+        case 400: return t('commands.error.invalid', { reason: formatUserError(f.err, t) })
         case 401: return t('commands.error.auth')
         case 403: return t('commands.error.forbidden')
         case 404: return t('commands.error.notFound')
         case 409: return t('commands.error.conflict')
-        default: return t('commands.error.failed', { message: f.reason })
+        default: return formatUserError(f.err, t)
       }
     }
     if (f.kind === 'network') return t('commands.error.network')
     if (f.kind === 'timeout') return t('commands.error.timeout')
-    return t('commands.error.failed', { message: f.message })
+    return formatUserError(f.err, t)
   }
 
   // A queued command (including a wipe) can be recalled until the agent claims it; once

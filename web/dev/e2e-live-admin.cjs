@@ -25,6 +25,7 @@ const check = (label, actual, expected) => {
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+  await page.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en'); });
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(String(e)));
   page.on('dialog', (d) => d.accept());
@@ -117,6 +118,7 @@ const check = (label, actual, expected) => {
     const op = (afterDeactivate.json.operators || []).find((o) => o.employee_id === tag);
     check('the operator is inactive on the server', op && op.active, false);
     await li.getByRole('button', { name: 'Delete E2E Probe ' + tag }).click();
+    await page.getByTestId('confirm-dialog-proceed').click();
     await page.getByText('E2E Probe ' + tag + ' deleted', { exact: false }).first().waitFor({ timeout: 15000 });
     const afterDelete = await call('GET', '/v1/operators');
     check('the operator is gone on the server', (afterDelete.json.operators || []).some((o) => o.employee_id === tag), false);

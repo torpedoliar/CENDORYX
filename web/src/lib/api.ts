@@ -121,19 +121,31 @@ export type ApiProvisioningIssue = {
 
 export class ApiError extends Error {
   readonly status: number
+  readonly reason: string
   readonly retryAfterSeconds?: number
   /** The machine-readable `status` string the server sent (e.g. "totp_required"). */
   readonly code?: string
   readonly preflight?: ApiKioskPreflight
   readonly issues?: ApiProvisioningIssue[]
-  constructor(status: number, message: string, retryAfterSeconds?: number, code?: string, preflight?: ApiKioskPreflight, issues?: ApiProvisioningIssue[]) {
+  readonly requestId?: string
+  constructor(
+    status: number,
+    message: string,
+    retryAfterSeconds?: number,
+    code?: string,
+    preflight?: ApiKioskPreflight,
+    issues?: ApiProvisioningIssue[],
+    requestId?: string,
+  ) {
     super(message)
     this.name = "ApiError"
     this.status = status
+    this.reason = message
     this.retryAfterSeconds = retryAfterSeconds
     this.code = code
     this.preflight = preflight
     this.issues = issues
+    this.requestId = requestId
   }
 }
 
@@ -160,6 +172,7 @@ async function readApiErrorBody(res: Response): Promise<ApiError> {
   let code: string | undefined
   let preflight: ApiKioskPreflight | undefined
   let issues: ApiProvisioningIssue[] | undefined
+  const requestId = res.headers.get("X-Request-Id")?.trim() || undefined
   try {
     const body = await res.json()
     if (body && typeof body.reason === "string") reason = body.reason
@@ -170,7 +183,7 @@ async function readApiErrorBody(res: Response): Promise<ApiError> {
   } catch {
     // keep the status-only reason
   }
-  return new ApiError(res.status, reason, retryAfterSeconds, code, preflight, issues)
+  return new ApiError(res.status, reason, retryAfterSeconds, code, preflight, issues, requestId)
 }
 
 export type ApiCustodySession = {

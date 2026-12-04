@@ -35,6 +35,7 @@ const check = (label, actual, expected) => {
 
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
+  await page.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en'); });
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(String(e)));
   const next = () => page.getByRole('button', { name: /^(Next|Finish setup)$/ }).click();

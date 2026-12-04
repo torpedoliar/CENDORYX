@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '../../components/ui'
+import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { fetchDevices, fetchManagedConfigSchemas, type ApiDevice, type ManagedConfigField, type ManagedConfigRule, type ManagedConfigSchema } from '../../lib/api'
 
 type Config = Record<string, unknown>
@@ -49,6 +50,7 @@ export function ManagedConfigEditor({ base, policy, group, rule, change }: { bas
   const [device, setDevice] = useState(rule?.schema_device_id ?? '')
   const [result, setResult] = useState<{ device: string; schemas: ManagedConfigSchema[] }>()
   const [error, setError] = useState(false)
+  const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
   useEffect(() => {
     const c = new AbortController()
     fetchDevices(base, { groupId: group, pageSize: 100, pageToken: page, credentials: 'include', signal: c.signal }).then(r => {
@@ -76,15 +78,19 @@ export function ManagedConfigEditor({ base, policy, group, rule, change }: { bas
     </select></label>
     {nextPage && <Button size="sm" onClick={() => { setPage(nextPage); setNextPage('') }}>{t('live.next')}</Button>}
     {schemas.length > 0 && <label className="grid gap-1 text-sm">{t('pol.managed.package')}<select aria-label={t('pol.managed.package')} className={inputClass} value={rule?.package ?? ''} onChange={e => {
-      const s = schemas.find(item => item.package === e.target.value)
-      if (s && (!rule || window.confirm(t('pol.managed.replace')))) change({ package: s.package, schema_revision: s.schema_revision, schema_device_id: device, restrictions: {} })
+      const val = e.target.value
+      void (async () => {
+        const s = schemas.find(item => item.package === val)
+        if (s && (!rule || await askConfirm(t('pol.managed.replace')))) change({ package: s.package, schema_revision: s.schema_revision, schema_device_id: device, restrictions: {} })
+      })()
     }}><option value="">—</option>{schemas.map(s => <option key={s.package}>{s.package}</option>)}</select></label>}
     {error && <p role="alert">{t('pol.live.error')}</p>}
     {result?.device === device && !schemas.length && <p>{t('pol.managed.empty')}</p>}
     {rule && <>
       <p className="text-sm">{rule.package}</p>
       {selected ? <Fields fields={selected.fields} values={rule.restrictions} change={restrictions => change({ ...rule, restrictions })} /> : <p>{t('pol.managed.stale')}</p>}
-      <Button size="sm" onClick={() => { if (window.confirm(t('pol.managed.replace'))) change(undefined) }}>{t('pol.managed.removeRule')}</Button>
+      <Button size="sm" onClick={() => void (async () => { if (await askConfirm(t('pol.managed.replace'), { danger: true })) change(undefined) })()}>{t('pol.managed.removeRule')}</Button>
     </>}
+    {confirmDialog}
   </section>
 }

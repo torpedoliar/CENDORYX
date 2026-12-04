@@ -10,6 +10,7 @@ import { DEVICES_COMMAND_ROLES, DEVICES_MANAGE_ROLES, POLICY_WRITE_ROLES } from 
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
 import { newIdempotencyKey } from '../devices/LiveCommandsPanel'
+import { formatUserError } from '../../lib/errors'
 
 const APK_UUID_RE = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/
 const sizeLabel = (n: number) => (n / 1_000_000).toFixed(1) + ' MB'
@@ -88,7 +89,7 @@ export function LiveAppsPanel() {
       toast({ tone: 'ok', title: t('releases.live.uploaded') })
       await load()
     } catch (e) {
-      setFailure(e instanceof Error ? e.message : String(e))
+      setFailure(formatUserError(e, t))
     } finally {
       setBusy(false)
     }
@@ -146,7 +147,7 @@ export function LiveAppsPanel() {
       toast({ tone: failed ? 'info' : 'ok', title, body: ids.length > 1 ? t('releases.live.groupResult', { queued, total: ids.length, failed }) : undefined })
       if (failed && ids.length === 1) setFailure(t('releases.live.dispatchFailed'))
     } catch (e) {
-      setFailure(e instanceof Error ? e.message : String(e))
+      setFailure(formatUserError(e, t))
     } finally {
       setBusy(false)
     }
@@ -168,7 +169,7 @@ export function LiveAppsPanel() {
       })
       await load()
     } catch (e) {
-      setFailure(e instanceof Error ? e.message : String(e))
+      setFailure(formatUserError(e, t))
     } finally {
       setBusy(false)
     }

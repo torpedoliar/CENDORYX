@@ -5,18 +5,19 @@ import { id } from './id'
 
 const KEY = 'cendoryx.lang'
 const saved = typeof localStorage !== 'undefined' ? localStorage.getItem(KEY) : null
+const initial = saved === 'en' || saved === 'id' ? saved : 'id'
 
 i18n.use(initReactI18next).init({
   resources: { en: { translation: en }, id: { translation: id } },
-  lng: saved === 'id' ? 'id' : 'en',
-  fallbackLng: 'en',
+  lng: initial,
+  fallbackLng: 'id',
   interpolation: { escapeValue: false },
 })
 
 i18n.on('languageChanged', (lng) => {
-  localStorage.setItem(KEY, lng)
-  document.documentElement.lang = lng
+  if (typeof localStorage !== 'undefined') localStorage.setItem(KEY, lng)
+  if (typeof document !== 'undefined') document.documentElement.lang = lng
 })
-document.documentElement.lang = i18n.language
+if (typeof document !== 'undefined') document.documentElement.lang = i18n.language
 
 export default i18n

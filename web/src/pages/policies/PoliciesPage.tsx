@@ -20,6 +20,8 @@ import type { ManagedConfigRule } from '../../lib/api'
 import { useSearch } from '@tanstack/react-router'
 import { fetchDevice, fetchDeviceApps, fetchGroupPolicies, fetchDevices, fetchGroups, type ApiDevice } from '../../lib/api'
 import { appRuleDiff, applyInventoryAppAction, parseInventoryIntent, publishedRules } from './inventoryAppChange'
+import { formatPreflightBlocked, formatRuleApplyReason, formatUserError } from '../../lib/errors'
+import { useConfirmDialog } from '../../components/ConfirmDialog'
 
 export function PoliciesPage() {
   const { t } = useTranslation()
@@ -324,6 +326,7 @@ function LivePoliciesPanel() {
   const { deviceId, packageId, appAction } = parseInventoryIntent(search) ?? {}
   const dirty = detail != null && JSON.stringify(rules) !== JSON.stringify(rulesOf(detail))
   const [confirm, setConfirm] = useState<{ revision: number; policyId: string; count: number; group: string } | null>(null)
+  const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
   const changes = detail ? appRuleDiff(publishedRules(detail), rulesOf(detail)) : []
   const unknownKeys = unknownRuleKeys(rules)
 
@@ -350,27 +353,33 @@ function LivePoliciesPanel() {
     const c = new AbortController()
     const opts = { signal: c.signal, credentials: 'include' as const }
     if (deviceId && packageId && appAction) {
-      if (dirtyRef.current && !window.confirm(t('inventoryPolicy.discard'))) return
-      ++detailRequest.current
-      setDetail(null)
-      setList(null)
-      setNotice('')
-      setConfirm(null)
-      setFailure('')
+      let cancelled = false
       void (async () => {
-        const [device, inventory] = await Promise.all([fetchDevice(base, deviceId, opts), fetchDeviceApps(base, deviceId, opts)])
-        if (device.platform !== 'android' || device.retired_at || !inventory.apps.some((item) => item.package === packageId)) throw new Error('Inventory target unavailable')
-        const candidates = await fetchGroupPolicies(base, device.group_id, c.signal)
-        if (candidates.length !== 1) throw new Error('Group policy unavailable')
-        const target = await fetchPolicyDetail(base, candidates[0].id, opts)
-        if (target.group_id !== device.group_id) throw new Error('Group policy changed')
-        if (c.signal.aborted) return
-        setList(candidates)
-        setSelected(target.id)
-        setDetail(target)
-        setRules(applyInventoryAppAction(rulesOf(target), packageId, appAction))
-      })().catch(() => { if (!c.signal.aborted) setFailure(t('inventoryPolicy.targetError')) })
-      return () => c.abort()
+        if (dirtyRef.current && !(await askConfirm(t('inventoryPolicy.discard')))) return
+        if (cancelled || c.signal.aborted) return
+        ++detailRequest.current
+        setDetail(null)
+        setList(null)
+        setNotice('')
+        setConfirm(null)
+        setFailure('')
+        try {
+          const [device, inventory] = await Promise.all([fetchDevice(base, deviceId, opts), fetchDeviceApps(base, deviceId, opts)])
+          if (device.platform !== 'android' || device.retired_at || !inventory.apps.some((item) => item.package === packageId)) throw new Error('Inventory target unavailable')
+          const candidates = await fetchGroupPolicies(base, device.group_id, c.signal)
+          if (candidates.length !== 1) throw new Error('Group policy unavailable')
+          const target = await fetchPolicyDetail(base, candidates[0].id, opts)
+          if (target.group_id !== device.group_id) throw new Error('Group policy changed')
+          if (cancelled || c.signal.aborted) return
+          setList(candidates)
+          setSelected(target.id)
+          setDetail(target)
+          setRules(applyInventoryAppAction(rulesOf(target), packageId, appAction))
+        } catch {
+          if (!cancelled && !c.signal.aborted) setFailure(t('inventoryPolicy.targetError'))
+        }
+      })()
+      return () => { cancelled = true; c.abort() }
     }
     fetchPolicies(base, opts)
       .then((r) => {
@@ -382,7 +391,7 @@ function LivePoliciesPanel() {
       })
       .catch(() => { if (!c.signal.aborted) setFailure(t("pol.live.error")) })
     return () => c.abort()
-  }, [base, canWrite, loadDetail, t, deviceId, packageId, appAction])
+  }, [base, canWrite, loadDetail, t, deviceId, packageId, appAction, askConfirm])
 
   useEffect(() => {
     if (!base || !detail?.group_id) { setGroupDevices([]); return }
@@ -444,12 +453,13 @@ function LivePoliciesPanel() {
       else if (e instanceof ApiError && e.status === 422 && e.preflight) {
         const unmet = e.preflight.unmet_devices.map((d) => {
           const ver = d.agent_version ? ` v${d.agent_version}` : ''
-          return `${d.device_name}${ver} (${d.reason})`
+          const reasonText = t(`kiosk.preflightReason.${d.reason}`, { defaultValue: formatPreflightBlocked(d.reason, t).text })
+          return `${d.device_name}${ver} (${reasonText})`
         }).join(', ')
-        const blocked = e.preflight.publish_blocked_reason ? ` [${e.preflight.publish_blocked_reason}]` : ''
-        setFailure(unmet ? `${e.message}${blocked}: ${unmet}` : `${e.message}${blocked}`)
+        const blocked = formatPreflightBlocked(e.preflight.publish_blocked_reason, t).text
+        setFailure(unmet ? `${blocked}: ${unmet}` : blocked)
       }
-      else setFailure(e instanceof Error ? e.message : String(e))
+      else setFailure(formatUserError(e, t, "pol.live.error"))
     } finally {
       setBusy(false)
     }
@@ -517,7 +527,7 @@ function LivePoliciesPanel() {
                   <li key={dev.id} className="flex flex-wrap items-center gap-2 text-[12px]">
                     <span className="font-mono font-medium text-ink">{dev.serial_number ?? dev.name ?? dev.id}</span>
                     <Badge tone={tone}>{label}</Badge>
-                    {kr.reason && <span className="font-mono text-[11px] text-ink-2">{kr.reason}</span>}
+                    {kr.reason && <span className="text-[11px] text-ink-2" title={kr.reason}>{formatRuleApplyReason(kr.reason, t)}</span>}
                   </li>
                 )
               })}
@@ -527,6 +537,7 @@ function LivePoliciesPanel() {
         {failure && <p role="alert" className="px-5 pb-3 text-[13px] text-danger">{failure}</p>}
         {notice && <p role="status" className="px-5 pb-3 text-[13px] text-ok">{notice}</p>}
       </Card>
+      {confirmDialog}
     </div>
   )
 }

@@ -53,6 +53,7 @@ function handshake(servername) {
 (async () => {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   const page = await browser.newPage({ viewport: { width: 1440, height: 1200 } });
+  await page.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en'); });
   const pageErrors = [];
   page.on('pageerror', (e) => pageErrors.push(String(e)));
   const call = (method, path, body) => page.evaluate(async ({ base, method, path, body }) => {

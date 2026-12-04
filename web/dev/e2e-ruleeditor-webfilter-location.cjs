@@ -83,6 +83,7 @@ function validateServerRules(rules) {
 
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
+    await page.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en'); });
     const pageErrors = [];
     page.on('pageerror', (e) => pageErrors.push(String(e)));
 

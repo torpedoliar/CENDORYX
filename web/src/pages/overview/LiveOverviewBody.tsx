@@ -6,6 +6,7 @@ import { Badge, Button, Card, Led, MechLabel } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { useSession } from '../../app/AuthSession'
 import { fetchAlerts, fetchDevices, fetchOverview, fetchSites, fetchTenant, resolveApiBase, type ApiAlert, type ApiDevice, type ApiSite } from '../../lib/api'
+import { formatAlertSummary } from '../../lib/errors'
 import { fmtAgo } from '../../lib/format'
 import { SiteMap, type MapSite } from '../../components/SiteMap'
 import { LiveOverviewStrip } from './LiveOverviewStrip'
@@ -158,7 +159,7 @@ export function LiveOverviewBody() {
                       <li key={a.id} className="flex items-start gap-2 py-2">
                         <span className="mt-1"><Led tone={a.severity === 'critical' ? 'danger' : a.severity === 'warning' ? 'warning' : 'info'} size={7} /></span>
                         <div className="min-w-0">
-                          <div className="text-[13px] text-ink"><span className="mr-1.5 font-semibold">{t('severity.' + a.severity, { defaultValue: a.severity })}</span>{a.summary}</div>
+                          <div className="text-[13px] text-ink"><span className="mr-1.5 font-semibold">{t('severity.' + a.severity, { defaultValue: a.severity })}</span>{formatAlertSummary(a, t)}</div>
                           <div className="font-mono text-[11.5px] text-ink-3">{t('overview.liveBody.raised')} {fmtAgo(Date.parse(a.raised_at))}</div>
                         </div>
                       </li>

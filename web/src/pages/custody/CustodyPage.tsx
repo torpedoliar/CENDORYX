@@ -9,6 +9,7 @@ import { FilterSelect, PageHeader } from '../../components/ui2'
 import { NOW, devices, groupById, groups, siteById, sites, type Device, type SiteId } from '../../mock/data'
 import { fmtDateTime, fmtDay, fmtNum, fmtTime } from '../../lib/format'
 import { fetchCustodySessions, resolveApiBase, type ApiCustodySession } from '../../lib/api'
+import { formatUserError } from '../../lib/errors'
 import { CUSTODY_READ_ROLES } from '../../lib/roles'
 import { useSession } from '../../app/AuthSession'
 import { dur, snap } from '../../lib/motion'
@@ -443,7 +444,7 @@ function LiveCustodyPanel() {
     } catch (e) {
       if (controller.signal.aborted || seq !== seqRef.current) return
       setFailure('fetch')
-      setDetail(e instanceof Error ? e.message : String(e))
+      setDetail(formatUserError(e, t))
     } finally {
       if (seq === seqRef.current) setLoading(false)
     }

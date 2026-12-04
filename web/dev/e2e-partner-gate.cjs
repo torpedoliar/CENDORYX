@@ -150,8 +150,12 @@ function startStubApi() {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     page.on('pageerror', (e) => pageErrors.push(String(e)));
 
-    // 1. Unauthenticated #/partner works standalone in EN
+    // 1. Fresh load defaults to Indonesian; then switch to EN for English assertions
     await page.goto(`${baseUrl}#/partner`, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('h1');
+    check('fresh load #/partner defaults to Indonesian', (await page.locator('h1').textContent()).trim(), 'Organisasi partner');
+    await page.evaluate(() => localStorage.setItem('cendoryx.lang', 'en'));
+    await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector('h1');
     check('unauth #/partner h1 (en)', (await page.locator('h1').textContent()).trim(), 'Partner tenants');
     check('unauth #/partner has no sidebar', await page.locator('aside').count(), 0);
@@ -183,7 +187,7 @@ function startStubApi() {
     await page.evaluate(() => localStorage.setItem('cendoryx.lang', 'id'));
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector('h1');
-    check('unauth #/partner h1 (id)', (await page.locator('h1').textContent()).trim(), 'Tenant partner');
+    check('unauth #/partner h1 (id)', (await page.locator('h1').textContent()).trim(), 'Organisasi partner');
     const bodyId = await page.locator('body').innerText();
     check('unauth #/partner has no raw partner.* keys (id)', /\bpartner\.[a-zA-Z]+/.test(bodyId), false);
     await page.evaluate(() => localStorage.setItem('cendoryx.lang', 'en'));

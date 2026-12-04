@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { RefreshCw, ScrollText } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
-import { ApiError, fetchAuditEvents, shortId, type ApiAuditEvent } from '../../lib/api'
+import { fetchAuditEvents, shortId, type ApiAuditEvent } from '../../lib/api'
+import { formatUserError } from '../../lib/errors'
 import { fmtDateTime } from '../../lib/format'
 
 type State =
@@ -26,7 +27,7 @@ export function LiveAuditPanel({ base }: { base: string }) {
       const page = await fetchAuditEvents(base, { signal: controller.signal })
       setState({ k: 'ready', events: page.events, next: page.next_page_token, loadingMore: false })
     } catch (e) {
-      setState({ k: 'error', message: e instanceof ApiError ? e.message : t('audit.liveError') })
+      setState({ k: 'error', message: formatUserError(e, t, 'audit.liveError') })
     } finally {
       clearTimeout(timer)
     }

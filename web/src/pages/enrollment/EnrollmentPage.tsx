@@ -7,6 +7,7 @@ import { AssetTag, Button, Card, Led, MechLabel, Segmented, cx } from '../../com
 import { PageHeader } from '../../components/ui2'
 import { QrCode } from '../../components/QrCode'
 import { FormRow, Modal, inputCls } from '../../components/Modal'
+import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { NOW, groupById, groups, siteById } from '../../mock/data'
 import { DAY } from '../../mock/time'
 import { enrollServer, qrPayload, recentEnrolled, tokenStatus, tokens as seed, type Token, type TokenStatus } from '../../mock/admin'
@@ -27,6 +28,7 @@ export function EnrollmentPage() {
   const [list, setList] = useState<Token[]>(seed)
   const [sel, setSel] = useState(seed[0].id)
   const [creating, setCreating] = useState(false)
+  const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
   const apiBase = useMemo(resolveApiBase, [])
   const [source, setSource] = useState<'sample' | 'live'>(apiBase ? 'live' : 'sample')
   const headerActions = (
@@ -34,8 +36,8 @@ export function EnrollmentPage() {
       options={[{ value: 'sample', label: t('live.sample') }, { value: 'live', label: t('live.live') }]} />
   )
   const tk = list.find((x) => x.id === sel)
-  const revoke = () => {
-    if (!tk || !confirm(t('enroll.revokeConfirm'))) return
+  const revoke = async () => {
+    if (!tk || !(await askConfirm(t('enroll.revokeConfirm'), { danger: true }))) return
     setList((s) => s.map((x) => (x.id === tk.id ? { ...x, revoked: true } : x)))
     toast({ tone: 'ok', title: t('enroll.revoked') })
   }
@@ -90,11 +92,12 @@ export function EnrollmentPage() {
         </div>
         <AnimatePresence mode="wait" initial={false}>
           <motion.div key={tk?.id ?? 'none'} initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: dur.quick, ease: snap }}>
-            {tk ? <QrPanel tk={tk} onRevoke={revoke} agentVersion={agent?.version} /> : <Card className="p-10 text-center text-ink-3">{t('enroll.empty')}</Card>}
+            {tk ? <QrPanel tk={tk} onRevoke={() => void revoke()} agentVersion={agent?.version} /> : <Card className="p-10 text-center text-ink-3">{t('enroll.empty')}</Card>}
           </motion.div>
         </AnimatePresence>
       </div>
       <NewToken open={creating} onClose={() => setCreating(false)} onCreate={(x) => { setList((s) => [x, ...s]); setSel(x.id); setCreating(false); toast({ tone: 'ok', title: t('enroll.form.created', { name: x.name }) }) }} />
+      {confirmDialog}
     </div>
   )
 }

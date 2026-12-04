@@ -6,6 +6,7 @@ const dashboard = process.env.CENDORYX_PILOT_TEST_URL || 'http://127.0.0.1:18931
   const browser = await chromium.launch({ channel: 'chrome' });
   try {
     const page = await browser.newPage();
+    await page.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en'); });
     await page.route('**/v1/**', async (route) => {
       const url = new URL(route.request().url());
       if (url.pathname === '/v1/auth/me') {

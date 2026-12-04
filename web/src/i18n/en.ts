@@ -350,7 +350,20 @@ export const en = {
       "shift.not_shared_mode": "Check In on a non-shared device",
       "device.offline": "Device offline",
       "device.battery_low": "Battery low",
-      "device.storage_low": "Storage low"
+      "device.storage_low": "Storage low",
+      "device.geofence": "Device outside site geofence",
+      "backup.failed": "Scheduled backup failed",
+      "license.server_unreachable": "License server unreachable"
+    },
+    "summaries": {
+      "deviceOffline": "{{device}} offline ({{silent}}m without a heartbeat, threshold {{threshold}}m)",
+      "deviceBatteryLow": "{{device}} battery at {{pct}}% and not charging",
+      "deviceStorageLow": "{{device}} storage low ({{free}} MiB free)",
+      "deviceGeofence": "{{device}} left the site geofence ({{meters}} m from centre)",
+      "operatorUnknown": "Check In refused: unknown or inactive operator {{operator}}",
+      "shiftNotSharedMode": "Check In refused: device is not in shared-login mode",
+      "licenseServerUnreachable": "License expires within 30 days or has expired, and the license server is unreachable.",
+      "backupFailed": "Backup failed — check backup directory and permissions."
     }
   },
   "reports": {
@@ -575,7 +588,7 @@ export const en = {
     },
     "search": "Search devices, IMEI, employee ID…",
     "allSites": "All sites",
-    "seats": "{{used}} / {{total}} seats",
+    "seats": "Seats",
     "theme": "Theme",
     "light": "Light",
     "dark": "Dark",
@@ -589,7 +602,8 @@ export const en = {
     "signOut": "Sign out",
     "preferences": "Preferences",
     "shift": "Shift {{n}}",
-    "live": "Live"
+    "live": "Live",
+    "notDesignedYet": "Not designed yet"
   },
   "cmdk": {
     "placeholder": "Type a serial, IMEI, device tag, employee ID or page…",
@@ -648,6 +662,7 @@ export const en = {
     "vendor": "Vendor",
     "all": "All",
     "clear": "Clear filters",
+    "clearInput": "Clear search",
     "showing": "{{shown}} of {{total}} devices",
     "col": {
       "device": "Device",
@@ -742,6 +757,30 @@ export const en = {
     "policyApplyState": { "pending": "Applying", "applied": "All rules applied", "partial": "Partially applied" },
     "policyRuleIssues": "Policy rules that did not apply",
     "policyRuleState": { "applied": "Applied", "waiting": "Waiting", "unsupported": "Unsupported", "failed": "Failed" },
+    "policyRuleReasons": {
+      "waitingPrereq": "Waiting for prerequisite app install: {{pkg}} (attempt {{attempt}} of {{max}})",
+      "prereqReleaseRevoked": "Prerequisite app release was revoked for {{pkg}}.",
+      "prereqBlockedPackage": "Prerequisite package {{pkg}} is blocked by the apps rule.",
+      "prereqMaxAttempts": "Prerequisite app {{pkg}} failed after maximum install attempts.",
+      "installUpdateIncompatible": "Prerequisite install failed: existing app has an incompatible signing certificate (uninstall or factory reset required).",
+      "installOlderSdk": "Prerequisite install failed: device Android version is too old for this APK.",
+      "installNoMatchingAbis": "Prerequisite install failed: device CPU architecture (ABI) is not compatible.",
+      "installVersionDowngrade": "Prerequisite install failed: a newer version is already installed.",
+      "installInvalidApk": "Prerequisite install failed: invalid or corrupted APK package.",
+      "installInsufficientStorage": "Prerequisite install failed: insufficient free storage on the device.",
+      "installMissingSplit": "Prerequisite install failed: APK is missing required split files.",
+      "installConflictingProvider": "Prerequisite install failed: conflicting content provider on the device.",
+      "installPermissionDowngrade": "Prerequisite install failed: permission model downgrade is not allowed.",
+      "prereqInstallFailed": "Prerequisite app installation failed on the device.",
+      "lockTaskUnavailable": "Lock task mode is unavailable on this device.",
+      "dpmUnavailable": "Device Policy Manager service is unavailable on this device.",
+      "deviceOwnerRequired": "Device Owner permission is required to enforce this rule.",
+      "kioskNotActive": "Multi-app kiosk policy is not currently active on this device.",
+      "statusBarRefused": "Android platform refused to lock the status bar.",
+      "appsRefused": "Android platform refused to block one or more requested packages.",
+      "rejected": "Android platform rejected applying this rule.",
+      "generic": "Rule could not be applied on the device."
+    },
     "kioskRuleWaiting": "Waiting for prerequisite app install",
     "locationTitle": "Location history (live)",
     "locationHint": "Fixes the device uploaded while the location rule is on — newest first. Collection is opt-in per policy.",
@@ -831,6 +870,8 @@ export const en = {
     "retireBtn": "Retire",
     "lastHolder": "Last holder",
     "notFound": "Device not found",
+    "commandTimeline": "Command timeline",
+    "commandFlow": "Queued → Sent → Acknowledged → Succeeded",
     "policyPending": "v{{v}} pending · device still on v{{applied}}",
     "cmdCol": {
       "type": "Command",
@@ -858,7 +899,21 @@ export const en = {
       "textPlaceholder": "Text for focused field…",
       "sendText": "Send",
       "inputHint": "Click screen to tap, drag to swipe",
-      "inputRejected": "Device not ready for input yet"
+      "inputRejected": "Device not ready for input yet",
+      "stopReasons": {
+        "deviceStop": "Screen sharing stopped on the device.",
+        "viewerClosed": "Remote session closed from the dashboard.",
+        "adminStop": "Remote session stopped by an administrator.",
+        "maxDuration": "Remote session reached the maximum duration.",
+        "captureStopped": "Screen capture ended on the device.",
+        "agentClosed": "The device closed the remote session connection.",
+        "conflictRace": "Replaced by a newer remote session.",
+        "configIncomplete": "Remote session aborted: server URL or TLS pins are not configured.",
+        "captureDenied": "Screen capture permission was not granted on the device.",
+        "wsClosed": "Remote session connection closed unexpectedly.",
+        "startFailed": "The device could not start screen capture.",
+        "generic": "Remote session ended by the device."
+      }
     },
     "retiredReprovisionHint": "To re-enroll this device: either factory-reset it and scan a new provisioning QR for the same site, or run the ADB script with -Reprovision (Windows PowerShell) or --reprovision (macOS/Linux Bash)."
   },
@@ -1195,7 +1250,18 @@ export const en = {
       "unknown_device_sdk": "Device SDK version unknown",
       "incompatible_abi": "Incompatible CPU ABI",
       "insufficient_storage": "Insufficient free storage",
-      "incompatible_version_downgrade": "Higher version already installed"
+      "incompatible_version_downgrade": "Higher version already installed",
+      "unmet_requirements": "App requirements unmet"
+    },
+    "preflightBlocked": {
+      "no_capable_target_devices": "No active Android devices in this group yet. Enroll at least one capable device before publishing.",
+      "agent_upgrade_required": "One or more target devices run an older agent without required kiosk capabilities. Upgrade the agent first.",
+      "kiosk_items_allowlist_mismatch": "Kiosk items and allowlist do not match. Re-save from Kiosk Builder before publishing.",
+      "release_not_approved": "One or more prerequisite APK releases are no longer approved for kiosk.",
+      "release_not_launchable": "One or more prerequisite APK releases have no launcher activity.",
+      "unmet_requirements": "Some target devices do not satisfy the kiosk app requirements.",
+      "linkApps": "Open Apps & releases",
+      "linkDevices": "Open Devices"
     },
     "cat": {
       "camera": "Camera",
@@ -2103,7 +2169,8 @@ export const en = {
         "agent_apk_ca_missing": "Agent APK download host uses a private or internal TLS certificate, but no public CA certificate is available to embed (upload the CA PEM in Settings → Network).",
         "agent_apk_private_ca_qr_unsupported": "Factory-reset QR requires the APK on a publicly trusted HTTPS host; use the ADB script, or host the APK at an address with a publicly trusted certificate.",
         "agent_apk_signature_checksum_missing": "Agent APK signing certificate checksum is missing; upload the APK in Settings → Agent APK for factory-reset QR provisioning."
-      }
+      },
+      "unknown": "Provisioning configuration requires attention in Settings."
     },
     "adbScript": {
       "title": "ADB USB provisioning script",
@@ -2509,7 +2576,7 @@ export const en = {
     "db": { "title": "PostgreSQL" },
     "disk": { "title": "Disk capacity", "freeLabel": "free" },
     "backup": { "title": "Last backup", "none": "None", "never": "No backup has been recorded yet." },
-    "certs": { "title": "Certificates", "managed": "Managed PKI", "files": "Files", "serverCa": "Server CA", "deviceCa": "Device CA", "leaf": "Listener leaf" },
+    "certs": { "title": "Certificates", "managed": "Managed PKI", "files": "Files", "serverCa": "Server CA", "deviceCa": "Device CA", "leaf": "Listener leaf", "daysLeft": "{{d}}d" },
     "notifications": { "title": "Notification queue", "queued": "Queued", "sending": "Sending", "failed": "Failed", "sent24h": "Sent (24h)" },
     "devices": { "title": "Device connectivity", "total": "Total active", "online": "Online", "offline": "Offline", "neverSeen": "Never seen" },
     "versions": { "title": "Agent versions", "empty": "No active devices yet.", "version": "Version", "code": "Version code", "count": "Devices" },
@@ -2571,5 +2638,88 @@ export const en = {
     "certsExpiring": "{{count}} expiring in 30 days",
     "certsExpired": "{{count}} already expired",
     "subtitle": "Live API · tenant decided by the server"
+  },
+  "confirm": {
+    "title": "Confirm action",
+    "cancel": "Cancel",
+    "proceed": "Confirm"
+  },
+  "errors": {
+    "network": {
+      "offline": "Cannot reach the server. Check your network connection and try again.",
+      "timeout": "The request timed out. Please try again."
+    },
+    "codes": {
+      "invalid_request": "The submitted data is invalid. Check your input and try again.",
+      "unauthenticated": "Your session has ended. Please sign in again.",
+      "unauthorized": "Authentication failed. Check your credentials.",
+      "forbidden": "You do not have permission to perform this action.",
+      "not_found": "The requested item could not be found.",
+      "conflict": "This record was modified elsewhere. Reload and try again.",
+      "rate_limited": "Too many attempts. Wait {{seconds}} seconds and try again.",
+      "too_many_requests": "Too many attempts. Wait {{seconds}} seconds and try again.",
+      "setup_required": "Initial server setup has not been completed yet.",
+      "setup_complete": "Initial server setup has already been completed.",
+      "updater_unconfigured": "The updater service is not configured on this server.",
+      "license_server_unavailable": "License server connection and installation identity are required.",
+      "license_unavailable": "License state is currently unavailable.",
+      "license_error": "License update failed.",
+      "update_rejected": "The update bundle or version was rejected by the updater.",
+      "rollback_rejected": "Rollback was rejected by the updater.",
+      "delivery_failed": "Notification delivery failed. Check your SMTP or Telegram settings.",
+      "totp_required": "Enter the 6-digit authenticator code.",
+      "unavailable": "The service is temporarily unavailable. Try again shortly.",
+      "error": "A server error occurred while processing the request.",
+      "in_use": "Still in use by devices, operators, or enrollment tokens.",
+      "last_owner": "This is the last active owner. Promote another admin to owner first.",
+      "invalid_release": "The selected release is not valid.",
+      "not_configured": "This feature is not configured on the server.",
+      "not_implemented": "This capability is not enabled on this server.",
+      "not_ready": "The server is not ready yet.",
+      "backup_failed": "Backup failed. Check the backup directory and permissions.",
+      "provisioning_not_configured": "Provisioning configuration is incomplete.",
+      "kiosk_preflight_failed": "Target devices do not satisfy the kiosk requirements."
+    },
+    "reasons": {
+      "domainNameInvalid": "The entry is not a valid domain name. Use hostnames without wildcards.",
+      "setupCodeInvalid": "The setup code is not valid.",
+      "apkNotSigned": "The APK is not signed with APK Signature Scheme v2 or v3.",
+      "apkNotReadable": "The uploaded file is not a readable APK.",
+      "apkWrongPackage": "The uploaded APK is not the Cendoryx agent package.",
+      "lastOwner": "This is the last active owner. Make another administrator an owner first.",
+      "inUse": "Still in use: devices, groups, operators, or enrollment tokens still reference it.",
+      "invalidCreds": "Email, password, or authenticator code is incorrect.",
+      "licenseExpiredReadOnly": "License expired — the dashboard is in read-only mode.",
+      "passwordMismatch": "The current password did not match.",
+      "totpMismatch": "The 6-digit code does not match.",
+      "twoFactorAlreadyEnabled": "Two-factor authentication is already enabled.",
+      "twoFactorAlreadyDisabled": "Two-factor authentication is already disabled.",
+      "invalidUUID": "An invalid identifier was supplied.",
+      "invalidPageToken": "The page cursor is no longer valid. Reload the list.",
+      "localhostAgentHost": "Device address cannot be localhost or a loopback address.",
+      "smtpNotConfigured": "SMTP server and sender address are not configured.",
+      "telegramNotConfigured": "Telegram bot token is not configured.",
+      "masterKeyMissing": "Installation master key is missing; secrets cannot be saved.",
+      "kioskPrereqNotApproved": "One or more prerequisite APK releases are not approved for kiosk.",
+      "kioskPrereqNoLauncher": "One or more prerequisite APK releases have no launcher activity.",
+      "kioskPrereqBlocked": "A prerequisite package is protected or blocked by the apps rule.",
+      "kioskPreflightFailed": "Some target devices do not satisfy the kiosk requirements.",
+      "wipeConfirmMismatch": "Confirmation text does not match the device serial or ID.",
+      "commandAlreadyClaimed": "Too late: the device already claimed this command."
+    },
+    "http": {
+      "400": "The request could not be processed. Check your input.",
+      "401": "Authentication required. Sign in again.",
+      "403": "Access denied for this action.",
+      "404": "Requested resource was not found.",
+      "409": "Conflict with current state. Reload and try again.",
+      "413": "The uploaded file exceeds the maximum allowed size.",
+      "422": "The server could not apply this change.",
+      "429": "Too many requests. Wait a moment and try again.",
+      "5xx": "A server error occurred."
+    },
+    "fallbackWithSupport": "Something went wrong. Try again or contact support with ID: {{id}}.",
+    "fallbackNoId": "Something went wrong. Please try again (ref: {{id}}).",
+    "supportRef": "Support ID: {{id}}"
   }
 } as const

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { KeyRound } from 'lucide-react'
 import { Badge, Card, MechLabel } from '../../components/ui'
 import { fetchLicense, resolveApiBase, updateLicense, type ApiLicense } from '../../lib/api'
+import { formatUserError } from '../../lib/errors'
 import { useSession } from '../../app/AuthSession'
 
 /**
@@ -28,7 +29,7 @@ export function LicenseCard() {
       setLicense(await fetchLicense(base, { credentials: 'include' }))
       setMessage(t('settings.license.saved'))
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : t('settings.license.unavailable'))
+      setMessage(formatUserError(error, t, 'settings.license.unavailable'))
     } finally { setBusy(false) }
   }
 

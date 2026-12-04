@@ -3,6 +3,7 @@ import { BellRing, Check, RefreshCw, ServerCog } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
 import { acknowledgeAlert, ApiError, fetchAlerts, shortId, type ApiAlert } from '../../lib/api'
+import { formatAlertSummary, formatUserError } from '../../lib/errors'
 import { fmtAgo, fmtDateTime, fmtNum } from '../../lib/format'
 import { useToast } from '../../app/toast'
 
@@ -36,7 +37,7 @@ export function LiveAlertsPanel({ base }: { base: string }) {
       const alerts = await fetchAlerts(base, { status: wantStatus === 'all' ? undefined : wantStatus, signal: controller.signal })
       setState({ k: 'ready', alerts })
     } catch (e) {
-      const message = e instanceof ApiError ? e.message : t('alerts.liveError')
+      const message = formatUserError(e, t, 'alerts.liveError')
       setState({ k: 'error', message })
     } finally {
       clearTimeout(timer)
@@ -115,7 +116,7 @@ export function LiveAlertsPanel({ base }: { base: string }) {
                   <span className="text-[14px] font-semibold">{t('alerts.type.' + a.type, { defaultValue: a.type })}</span>
                   <Badge tone={a.status === 'open' ? 'warn' : a.status === 'acknowledged' ? 'ok' : 'neutral'}>{t('alerts.status.' + a.status)}</Badge>
                 </div>
-                {a.summary && <div className="mt-0.5 text-[13px] text-ink-2">{a.summary}</div>}
+                {a.summary && <div className="mt-0.5 text-[13px] text-ink-2">{formatAlertSummary(a, t)}</div>}
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
                   {a.device_id && <span className="font-mono" title={a.device_id}>{shortId(a.device_id)}</span>}
                   <time dateTime={a.raised_at} title={fmtDateTime(Date.parse(a.raised_at))}>{fmtAgo(Date.parse(a.raised_at))}</time>

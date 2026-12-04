@@ -15,6 +15,7 @@ import { fmtAgo, fmtDate, fmtDateTime, fmtDay, fmtTime } from '../../lib/format'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
 import { fetchDevice, resolveApiBase, type ApiDeviceDetail } from '../../lib/api'
+import { formatRuleApplyReason } from '../../lib/errors'
 import { InstalledAppsPanel } from './InstalledAppsPanel'
 import { useSession } from '../../app/AuthSession'
 import { LiveCommandsPanel } from './LiveCommandsPanel'
@@ -229,7 +230,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
                   <Led tone={ledTone} size={6} />
                   <span className="font-mono font-semibold">{r.rule}</span>
                   <Badge tone={badgeTone}>{label}</Badge>
-                  {r.reason && <span className="font-mono text-[11px]">{r.reason}</span>}
+                  {r.reason && <span className="text-[11px]" title={r.reason}>{formatRuleApplyReason(r.reason, t)}</span>}
                 </li>
               )
             })}
@@ -549,7 +550,7 @@ function CommandsTab({ d }: { d: Device }) {
       </Card>
       <Card className="h-fit p-5">
         <div className="flex items-center justify-between">
-          <MechLabel>{live ? t('device.cmdType.policy', { arg: '' }) : 'Command timeline'}</MechLabel>
+          <MechLabel>{live ? t('device.cmdType.policy', { arg: '' }) : t('device.commandTimeline')}</MechLabel>
           <Button size="sm" variant="primary" onClick={send}><RefreshCw className="size-3.5" />{t('device.actions.sync')}</Button>
         </div>
         {live ? (
@@ -571,7 +572,7 @@ function CommandsTab({ d }: { d: Device }) {
               )
             })}
           </ol>
-        ) : <p className="mt-3 text-[13px] text-ink-3">Queued → Sent → Acknowledged → Succeeded</p>}
+        ) : <p className="mt-3 text-[13px] text-ink-3">{t('device.commandFlow')}</p>}
       </Card>
     </div>
   )

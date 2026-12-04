@@ -82,8 +82,8 @@ function Sidebar() {
                 >
                   {on && <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-full bg-safety" />}
                   <it.icon className={cx('size-[18px]', on ? 'text-ink' : 'text-ink-3')} />
-                  <span className="flex-1 truncate">{t('nav.' + it.key, { defaultValue: it.key === 'design' ? 'Design system' : it.key })}</span>
-                  {!it.ready && <span className="size-1.5 rounded-full bg-line-strong" title="Not designed yet" />}
+                  <span className="flex-1 truncate">{t('nav.' + it.key, { defaultValue: it.key })}</span>
+                  {!it.ready && <span className="size-1.5 rounded-full bg-line-strong" title={t('shell.notDesignedYet')} />}
                 </Link>
               )
             })}
@@ -95,7 +95,7 @@ function Sidebar() {
             endpoint yet, and showing a fake quota next to a real sign-in would mislead. */}
         {!liveSession && <>
           <div className="flex items-baseline justify-between">
-            <MechLabel>Seats</MechLabel>
+            <MechLabel>{t('shell.seats')}</MechLabel>
             <span className="font-mono text-[12px] text-ink-2">{fmtNum(used)} / {fmtNum(tenant.seats)}</span>
           </div>
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-sunken">

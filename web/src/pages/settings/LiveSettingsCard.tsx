@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
 import { FormRow, inputCls } from '../../components/Modal'
-import { ApiError, fetchSettings, resolveApiBase, saveSettings, type ApiSettings } from '../../lib/api'
+import { fetchSettings, resolveApiBase, saveSettings, type ApiSettings } from '../../lib/api'
+import { formatUserError } from '../../lib/errors'
 import { useSession } from '../../app/AuthSession'
 
 /** One alert channel: deployment default, a tenant override, or explicitly off (T13). */
@@ -75,7 +76,7 @@ export function LiveSettingsCard() {
       apply(saved)
       setMessage(t('settings.live.saved'))
     } catch (e) {
-      setFailure(e instanceof ApiError ? e.message : t('settings.live.saveError'))
+      setFailure(formatUserError(e, t, 'settings.live.saveError'))
     } finally {
       setBusy(false)
     }

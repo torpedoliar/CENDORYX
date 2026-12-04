@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Segmented, cx } from '../../components/ui'
 import { deriveExitPin, validExitPin, type ExitPinVerifier } from '../../lib/exitPin'
+import { formatUserError } from '../../lib/errors'
 import { syncKioskItemsFromAllowlist } from './inventoryAppChange'
 
 /**
@@ -246,7 +247,7 @@ function ExitPinControl({ set, onSet, onClear }: { set: boolean; onSet: (v: Exit
       onSet(await deriveExitPin(pin))
       setPin('')
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(formatUserError(e, t))
     } finally {
       setBusy(false)
     }
