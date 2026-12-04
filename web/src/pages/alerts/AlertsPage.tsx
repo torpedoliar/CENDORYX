@@ -7,6 +7,7 @@ import { FilterSelect, PageHeader } from '../../components/ui2'
 import { devices, siteById, sites, type Device, type Issue, type SiteId } from '../../mock/data'
 import { fmtAgo, fmtDateTime, fmtNum } from '../../lib/format'
 import { resolveApiBase } from '../../lib/api'
+import { useSession } from '../../app/AuthSession'
 import { LiveAlertsPanel } from './LiveAlertsPanel'
 
 type AlertType = Issue | 'offline'
@@ -31,6 +32,25 @@ function alertTone(type: AlertType): 'danger' | 'warning' | 'offline' {
 }
 
 export function AlertsPage() {
+  const { mode } = useSession()
+  if (mode === 'api') return <LiveAlertsOnlyPage />
+  return <SampleAlertsPage />
+}
+
+function LiveAlertsOnlyPage() {
+  const { t } = useTranslation()
+  const apiBase = useMemo(resolveApiBase, [])
+  return (
+    <div className="pb-8">
+      <PageHeader title={t('alerts.title')} subtitle={t('alerts.subtitle')} />
+      {apiBase
+        ? <LiveAlertsPanel base={apiBase} />
+        : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+    </div>
+  )
+}
+
+function SampleAlertsPage() {
   const { t } = useTranslation()
   const [query, setQuery] = useState('')
   const [site, setSite] = useState<SiteId | 'all'>('all')

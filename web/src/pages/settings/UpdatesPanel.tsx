@@ -9,7 +9,7 @@ import {
   type ApiInstanceSettings, type ApiInstanceUpdatesResponse,
 } from '../../lib/api'
 import { fmtDateTime } from '../../lib/format'
-import { formatUserError } from '../../lib/errors'
+import { formatUpdateErrorReason, formatUserError } from '../../lib/errors'
 
 export type UpdatesDraftFields = {
   updates_window_enabled: boolean
@@ -83,11 +83,11 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
           if (latest?.status === 'rolled_back') {
             setErr(t('instance.updates.rolledBackNotice', {
               to: targetVersion || latest.to_version || '?',
-              reason: latest.rollback_reason || latest.error_message || 'health check failed',
+              reason: formatUpdateErrorReason(latest.rollback_reason || latest.error_message, t),
             }))
             setMsg('')
           } else if (latest?.status === 'failed') {
-            setErr(latest.error_message || t('instance.updates.applyError'))
+            setErr(latest.error_message ? formatUpdateErrorReason(latest.error_message, t) : t('instance.updates.applyError'))
             setMsg('')
           } else {
             setMsg(t('instance.updates.completedNotice', { version: res.current_version }))
@@ -172,10 +172,10 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
             )}
           </div>
           {upd && !upd.reachable && upd.error && (
-            <p className="text-[12px] text-ink-3">{upd.error}</p>
+            <p className="text-[12px] text-ink-3">{formatUpdateErrorReason(upd.error, t)}</p>
           )}
           {data?.license_server_error && (
-            <p className="text-[12px] text-safety-ink">{t('instance.updates.licenseServerError')}: {data.license_server_error}</p>
+            <p className="text-[12px] text-safety-ink">{t('instance.updates.licenseServerError')}</p>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -333,7 +333,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
                     <td className="px-3 py-2 text-ink-2">
                       <div>{rel.release_notes || '—'}</div>
                       {!rel.eligible && rel.ineligible_reason && (
-                        <div className="mt-0.5 text-[11px] text-danger">{rel.ineligible_reason}</div>
+                        <div className="mt-0.5 text-[11px] text-danger">{formatUpdateErrorReason(rel.ineligible_reason, t)}</div>
                       )}
                     </td>
                     <td className="px-3 py-2 text-right whitespace-nowrap">
@@ -381,7 +381,9 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
                     <td className="px-3 py-2 text-ink-2">{run.trigger}</td>
                     <td className="px-3 py-2"><Badge tone={statusTone(run.status)}>{run.status}</Badge></td>
                     <td className="px-3 py-2 text-[12px] text-ink-2">
-                      {run.rollback_reason || run.error_message || run.backup_path || '—'}
+                      {run.rollback_reason || run.error_message
+                        ? formatUpdateErrorReason(run.rollback_reason || run.error_message, t)
+                        : (run.backup_path || '—')}
                     </td>
                   </tr>
                 ))}

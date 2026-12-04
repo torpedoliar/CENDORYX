@@ -267,7 +267,7 @@ export function HealthPage() {
                 </div>
               </div>
               {health.disk.error ? (
-                <p className="text-[13px] text-danger break-all">{health.disk.error}</p>
+                <p className="text-[13px] text-danger">{t('health.error')}</p>
               ) : (
                 <>
                   <p className="font-mono text-[20px] font-semibold">
@@ -294,9 +294,9 @@ export function HealthPage() {
               </div>
               {health.last_backup ? (
                 <>
-                  <p className="truncate font-mono text-[13px] font-medium" title={health.last_backup.file_name || health.last_backup.error_message}>
+                  <p className="truncate font-mono text-[13px] font-medium" title={health.last_backup.file_name || undefined}>
                     {health.last_backup.status === 'failed'
-                      ? (health.last_backup.error_message || t('health.error'))
+                      ? t('health.backup.failed')
                       : (health.last_backup.file_name || '—')}
                   </p>
                   <p className="text-[12px] text-ink-3">

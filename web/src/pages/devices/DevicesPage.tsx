@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react'
-import { useNavigate, useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { AnimatePresence, motion } from 'motion/react'
 import { ArrowDown, ArrowUp, ChevronRight, Download, FolderInput, Lock, MessageSquare, PackagePlus, Plus, RotateCcw, Search, SearchX, X } from 'lucide-react'
@@ -11,6 +11,7 @@ import { fmtAgo, fmtNum } from '../../lib/format'
 import { usePrefs } from '../../lib/prefs'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
+import { useSession } from '../../app/AuthSession'
 import { resolveApiBase } from '../../lib/api'
 import { LiveDevicesPanel } from './LiveDevicesPanel'
 
@@ -20,6 +21,29 @@ const STATUSES: DeviceStatus[] = ['online', 'warning', 'danger', 'offline']
 const COLS = 'grid-cols-[44px_minmax(250px,1.5fr)_minmax(140px,1fr)_minmax(170px,1.1fr)_minmax(170px,1.1fr)_140px_64px_96px_32px]'
 
 export function DevicesPage() {
+  const { mode } = useSession()
+  if (mode === 'api') return <LiveDevicesOnlyPage />
+  return <SampleDevicesPage />
+}
+
+function LiveDevicesOnlyPage() {
+  const { t } = useTranslation()
+  const apiBase = useMemo(resolveApiBase, [])
+  return (
+    <div className="flex h-full flex-col pb-8">
+      <PageHeader
+        title={t('devices.title')}
+        subtitle={t('live.subtitle')}
+        actions={<Link to="/enrollment"><Button variant="primary"><Plus className="size-4" />{t('devices.enroll')}</Button></Link>}
+      />
+      {apiBase
+        ? <LiveDevicesPanel base={apiBase} />
+        : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+    </div>
+  )
+}
+
+function SampleDevicesPage() {
   const { t } = useTranslation()
   const { density } = usePrefs()
   const navigate = useNavigate()

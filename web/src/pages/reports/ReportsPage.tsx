@@ -24,6 +24,24 @@ const axisDate = (ts: number, lng: string) =>
   new Intl.DateTimeFormat(lng === 'id' ? 'id-ID' : 'en-US', { timeZone: 'Asia/Jakarta', day: '2-digit', month: 'short' }).format(ts)
 
 export function ReportsPage() {
+  const { mode } = useSession()
+  if (mode === 'api') return <LiveReportsPage />
+  return <SampleReportsPage />
+}
+
+function LiveReportsPage() {
+  const { t } = useTranslation()
+  return (
+    <div className="pb-8">
+      <PageHeader title={t('reports.title')} subtitle={t('reports.subtitle')} />
+      <LivePilotPanel />
+      <LiveUsagePanel />
+      <LiveFleetPanel />
+    </div>
+  )
+}
+
+function SampleReportsPage() {
   const { t } = useTranslation()
   const toast = useToast()
   const [range, setRange] = useState<RangeDays>(30)

@@ -78,6 +78,18 @@ export function SettingsPage() {
   const reset = () => { setConfig({ ...saved, admins: saved.admins.map((admin) => ({ ...admin })), retention: { ...saved.retention } }); setMessage('') }
   const roleLabel = (role: Role) => t('settings.roles.' + role)
 
+  if (mode === 'api') {
+    return (
+      <div className="pb-10">
+        <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
+        <LicenseCard />
+        <InstanceSettingsCard />
+        <LiveSettingsCard />
+        <SecurityCard />
+      </div>
+    )
+  }
+
   return <div className="pb-10">
     <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
     <LicenseCard />
@@ -146,7 +158,7 @@ export function SettingsPage() {
         <p className="mt-5 rounded-ctl bg-sunken px-4 py-3 text-[13px] text-ink-2">{t('settings.privacyNote')}</p>
       </Card>
 
-      {mode !== 'api' && <Card className="p-5 sm:p-6">
+      <Card className="p-5 sm:p-6">
         <SectionTitle icon={<Cloud className="size-5" />} title={t('settings.licenseTitle')} detail={t('settings.licenseHint')} />
         <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_1.2fr]">
           <div><MechLabel>{t('settings.deployment')}</MechLabel><div className="mt-2"><Segmented label={t('settings.deployment')} value={config.deployment} onChange={(value) => set('deployment', value)} options={[{ value: 'cloud', label: t('settings.cloud') }, { value: 'onPrem', label: t('settings.onPrem') }]} /></div><p className="mt-3 text-[13px] text-ink-3">{t(config.deployment === 'cloud' ? 'settings.cloudHint' : 'settings.onPremHint')}</p></div>
@@ -154,7 +166,7 @@ export function SettingsPage() {
             <FormRow label={t('settings.billingState')}><select className={inputCls} value={config.billing} onChange={(e) => set('billing', e.target.value as Config['billing'])}><option value="active">{t('settings.billing.active')}</option><option value="trial">{t('settings.billing.trial')}</option><option value="pastDue">{t('settings.billing.pastDue')}</option></select></FormRow><p className="text-[12px] text-ink-3">{t('settings.billingNote')}</p>
           </div>
         </div>
-      </Card>}
+      </Card>
       <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 rounded-card border border-line bg-surface p-3 shadow-[0_8px_28px_rgba(0,0,0,.12)] sm:px-5">
         <span className="text-[13px] text-ink-2" role="status" aria-live="polite">{message || (dirty ? t('settings.unsaved') : t('settings.current'))}</span>
         <div className="flex gap-2"><Button type="button" onClick={reset} disabled={!dirty}>{t('settings.discard')}</Button><Button type="submit" variant="primary" disabled={!dirty}>{t('settings.save')}</Button></div>

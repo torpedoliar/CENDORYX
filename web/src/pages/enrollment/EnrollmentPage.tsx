@@ -14,6 +14,7 @@ import { enrollServer, qrPayload, recentEnrolled, tokenStatus, tokens as seed, t
 import { fmtAgo, fmtNum } from '../../lib/format'
 import { dur, snap } from '../../lib/motion'
 import { useToast } from '../../app/toast'
+import { useSession } from '../../app/AuthSession'
 import { latestAgent, useReleases } from '../../app/releases'
 import { resolveApiBase } from '../../lib/api'
 import { LiveEnrollmentPanel } from './LiveEnrollmentPanel'
@@ -21,6 +22,25 @@ import { LiveEnrollmentPanel } from './LiveEnrollmentPanel'
 const TONE: Record<TokenStatus, 'online' | 'offline' | 'warning' | 'danger'> = { active: 'online', expired: 'offline', exhausted: 'warning', revoked: 'danger' }
 
 export function EnrollmentPage() {
+  const { mode } = useSession()
+  if (mode === 'api') return <LiveEnrollmentOnlyPage />
+  return <SampleEnrollmentPage />
+}
+
+function LiveEnrollmentOnlyPage() {
+  const { t } = useTranslation()
+  const apiBase = useMemo(resolveApiBase, [])
+  return (
+    <div className="pb-8">
+      <PageHeader title={t('enroll.title')} subtitle={t('enroll.subtitle')} />
+      {apiBase
+        ? <LiveEnrollmentPanel base={apiBase} />
+        : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+    </div>
+  )
+}
+
+function SampleEnrollmentPage() {
   const { t } = useTranslation()
   const toast = useToast()
   const releases = useReleases()

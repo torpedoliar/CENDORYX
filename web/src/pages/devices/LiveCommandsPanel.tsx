@@ -3,7 +3,7 @@ import { AlertTriangle, BellRing, Check, Copy, Eraser, KeyRound, Loader2, Lock, 
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, cx } from '../../components/ui'
 import { ApiError, cancelDeviceCommand, dispatchDeviceCommand, fetchDeviceCommands, shortId, type ApiCommand, type ApiCommandType } from '../../lib/api'
-import { formatUserError } from '../../lib/errors'
+import { formatCommandFailureReason, formatUserError } from '../../lib/errors'
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
 import { fmtDateTime } from '../../lib/format'
@@ -284,7 +284,7 @@ export function LiveCommandsPanel({ base, deviceId, onChanged }: { base: string;
                       </td>
                       <td className="px-5 py-2.5">
                         <Badge tone={statusTone(c.status)}>{t('device.cmdStatus.' + c.status, { defaultValue: c.status })}</Badge>
-                        {c.failure_reason && <div className="mt-1 max-w-[220px] text-[11px] text-danger">{c.failure_reason}</div>}
+                        {c.failure_reason && <div className="mt-1 max-w-[220px] text-[11px] text-danger">{formatCommandFailureReason(c.failure_reason, t)}</div>}
                         {c.status === 'queued' && (
                           <div className="mt-1.5">
                             <Button size="sm" disabled={cancelling === c.id} onClick={() => void cancelQueued(c)}>

@@ -19,7 +19,21 @@ const DEPTS = ['Warehouse', 'Receiving', 'Production', 'Quality', 'Logistics', '
 
 export function OperatorsPage() {
   const { t } = useTranslation()
+  const { mode, admin } = useSession()
   const [tab, setTab] = useState<'operators' | 'shifts'>('operators')
+  const canManage = mode === 'api' && admin != null && PEOPLE_MANAGE_ROLES.has(admin.role)
+
+  if (mode === 'api') {
+    return (
+      <div className="flex h-full flex-col pb-8">
+        <PageHeader title={t('ops.title')} subtitle={t('ops.subtitle')} />
+        {canManage
+          ? <LiveOperatorsPanel />
+          : <p className="px-6 text-[13px] text-ink-3">{t('errors.codes.forbidden')}</p>}
+      </div>
+    )
+  }
+
   return (
     <div className="flex h-full flex-col">
       <PageHeader title={t('ops.title')} subtitle={t('ops.subtitle')}

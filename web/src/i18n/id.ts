@@ -356,7 +356,8 @@ export const id: Shape<typeof en> = {
       "device.storage_low": "Penyimpanan tinggal sedikit",
       "device.geofence": "Perangkat di luar geofence lokasi",
       "backup.failed": "Pencadangan terjadwal gagal",
-      "license.server_unreachable": "Server lisensi tidak terjangkau"
+      "license.server_unreachable": "Server lisensi tidak terjangkau",
+      "unknown": "Peringatan sistem"
     },
     "summaries": {
       "deviceOffline": "{{device}} offline ({{silent}} mnt tanpa heartbeat, ambang {{threshold}} mnt)",
@@ -366,7 +367,8 @@ export const id: Shape<typeof en> = {
       "operatorUnknown": "Check In ditolak: operator {{operator}} tidak dikenal atau tidak aktif",
       "shiftNotSharedMode": "Check In ditolak: perangkat tidak dalam mode bersama (login)",
       "licenseServerUnreachable": "Lisensi berakhir dalam 30 hari atau sudah kedaluwarsa, dan server lisensi tidak terjangkau.",
-      "backupFailed": "Pencadangan gagal — periksa direktori cadangan dan izin akses."
+      "backupFailed": "Pencadangan gagal — periksa direktori cadangan dan izin akses.",
+      "unknown": "Peringatan sistem tercatat. Periksa status perangkat atau server untuk detailnya."
     }
   },
   "reports": {
@@ -562,6 +564,7 @@ export const id: Shape<typeof en> = {
     "system": "Sistem",
     "overview": "Ringkasan",
     "devices": "Perangkat",
+    "groups": "Grup",
     "enrollment": "Pendaftaran",
     "policies": "Kebijakan",
     "apps": "Aplikasi",
@@ -954,14 +957,32 @@ export const id: Shape<typeof en> = {
     },
     "liveBody": {
       "getStarted": "Mulai dari awal",
-      "step1": "Buat lokasi dan grup perangkat (bootstrap CLI).",
-      "step2": "Siapkan kebijakan baseline di halaman Kebijakan.",
-      "step3": "Buat token pendaftaran dan daftarkan perangkat pertama Anda.",
-      "enroll": "Daftarkan perangkat",
-      "policies": "Buka Kebijakan",
+      "checklist": {
+        "progress": "{{done}}/{{total}} selesai",
+        "siteGroup": {
+          "title": "Buat lokasi dan grup perangkat",
+          "hint": "Atur lokasi serta mode kerja perangkat (khusus atau bersama).",
+          "cta": "Buka Grup"
+        },
+        "policy": {
+          "title": "Terbitkan kebijakan baseline",
+          "hint": "Atur pembatasan perangkat, aplikasi kiosk, atau aturan web lalu terbitkan versi 1.",
+          "cta": "Buka Kebijakan"
+        },
+        "enroll": {
+          "title": "Daftarkan perangkat pertama",
+          "hint": "Terbitkan kode QR pendaftaran atau unduh skrip penyiapan ADB.",
+          "cta": "Buka Pendaftaran"
+        },
+        "online": {
+          "title": "Pastikan perangkat online",
+          "hint": "Verifikasi perangkat terdaftar melapor dan berstatus online.",
+          "cta": "Buka Perangkat"
+        }
+      },
       "sites": "Lokasi",
-      "noSites": "Belum ada lokasi terdaftar — tambahkan lewat bootstrap CLI, lalu daftarkan perangkat.",
-    "siteEmpty": "Belum ada perangkat",
+      "noSites": "Belum ada lokasi terdaftar — tambahkan di halaman Organisasi, lalu daftarkan perangkat.",
+      "siteEmpty": "Belum ada perangkat",
       "noCoords": "{{n}} lokasi belum punya koordinat — isi dulu agar tampil di peta.",
       "attention": "Perlu perhatian (live)",
       "noAlerts": "Tidak ada peringatan terbuka.",
@@ -2092,6 +2113,12 @@ export const id: Shape<typeof en> = {
       "network": "Permintaan tidak sampai ke server. Perintah mungkin sudah diantrekan atau belum: coba lagi dengan kunci yang sama untuk memastikannya.",
       "timeout": "Permintaan melewati batas waktu. Perintah mungkin sudah diantrekan atau belum: coba lagi dengan kunci yang sama untuk memastikannya.",
       "failed": "Permintaan gagal: {{message}}"
+    },
+    "failureReasons": {
+      "unsupported": "Perintah ini tidak didukung oleh perangkat.",
+      "packageNotFound": "Paket aplikasi target belum terpasang di perangkat.",
+      "permissionDenied": "Izin ditolak oleh perangkat.",
+      "generic": "Perintah gagal dijalankan di perangkat."
     }
   },
   "enrollLive": {
@@ -2197,6 +2224,7 @@ export const id: Shape<typeof en> = {
       "tokenMeta": "{{count}}× sekali pakai · kedaluwarsa {{expires}}",
       "leftoverWarning": "Untuk skrip .sh pastikan izin berkas chmod 600. Jika penyiapan berhenti atau ada perangkat gagal, cabut sisa token batch di bawah lalu hapus {{file}}.",
       "revokeBatch": "Cabut sisa token batch ({{count}})",
+      "revokeBatchConfirm": "Cabut {{count}} token batch pendaftaran yang belum terpakai? Perangkat yang belum terdaftar tidak dapat memakai skrip ini lagi.",
       "revokingBatch": "Mencabut token batch…",
       "batchRevoked": "{{count}} token batch dicabut.",
       "allBatchHandled": "Seluruh token dalam batch ini sudah terpakai atau dicabut."
@@ -2290,8 +2318,28 @@ export const id: Shape<typeof en> = {
     "linkCreated": "Tautan kata sandi dibuat",
     "linkEmailed": "Tautan sekali pakai dikirim ke {{email}}.",
     "linkOnce": "Tautan sekali pakai untuk {{email}}. Salin sekarang: tidak ditampilkan lagi.",
-    "linkEmailFailed": "Email tidak terkirim ({{reason}}).",
+    "linkEmailAuthFailed": "Email tidak terkirim (autentikasi SMTP gagal).",
+    "linkEmailFailedGeneric": "Email tidak terkirim. Bagikan tautan sekali pakai di atas secara manual.",
     "linkDone": "Selesai"
+  },
+  "groups": {
+    "title": "Grup perangkat",
+    "subtitle": "Kelola grup perangkat, mode perangkat, dan jumlah perangkat aktif",
+    "listTitle": "Daftar grup",
+    "empty": "Belum ada grup perangkat. Buat grup di bawah untuk mulai mengelompokkan perangkat.",
+    "createSiteFirst": "Buat lokasi di halaman Organisasi terlebih dahulu",
+    "noSitesOption": "Belum ada lokasi",
+    "error": "Gagal memuat atau memperbarui grup perangkat.",
+    "renameGroup": "Ganti nama grup {{name}}",
+    "renameInput": "Nama baru untuk {{name}}",
+    "col": {
+      "name": "Grup",
+      "site": "Lokasi",
+      "devices": "Perangkat",
+      "mode": "Mode perangkat",
+      "links": "Pintasan",
+      "actions": "Aksi"
+    }
   },
   "reset": {
     "kicker": "Tautan sekali pakai",
@@ -2384,6 +2432,13 @@ export const id: Shape<typeof en> = {
       "rollbackConfirm": "Rollback server ke v{{version}}? Binary versi sebelumnya akan dipulihkan dan server akan restart; migrasi database tidak dikembalikan.",
       "rollbackStartedNotice": "Rollback ke v{{version}} dimulai. Server sedang restart…",
       "rollbackError": "Gagal memulai rollback.",
+      "genericError": "Pembaruan gagal. Periksa layanan updater dan kesehatan server.",
+      "reasonHealthCheck": "Pemeriksaan kesehatan pasca-pembaruan gagal.",
+      "reasonSignature": "Verifikasi tanda tangan pembaruan gagal.",
+      "reasonChecksum": "Verifikasi checksum pembaruan gagal.",
+      "reasonMaintenance": "Masa pemeliharaan telah berakhir.",
+      "reasonLicense": "Syarat kelayakan lisensi belum terpenuhi.",
+      "reasonDowngrade": "Penurunan versi tidak diizinkan.",
       "col": {
         "version": "Versi",
         "channel": "Kanal",
@@ -2406,6 +2461,7 @@ export const id: Shape<typeof en> = {
       "saveFirst": "Simpan perubahan pengaturan sebelum menjalankan backup.",
       "runSuccess": "Backup tersimpan: {{file}}",
       "runError": "Backup gagal.",
+      "runFailed": "Backup gagal",
       "loadError": "Gagal memuat riwayat backup.",
       "restoreTitle": "Restore di server bersih",
       "restoreHint": "Gunakan mode restore installer; file bootstrap terenkripsi (cendoryx.conf.enc) didekripsi memakai cendoryx-admin decrypt-bootstrap.",
@@ -2578,7 +2634,7 @@ export const id: Shape<typeof en> = {
     "identity": { "title": "Identitas instalasi", "instanceId": "ID Instalasi", "fingerprint": "Fingerprint kunci", "copy": "Salin", "copied": "Disalin" },
     "db": { "title": "PostgreSQL" },
     "disk": { "title": "Kapasitas disk", "freeLabel": "kosong" },
-    "backup": { "title": "Backup terakhir", "none": "Belum ada", "never": "Belum ada riwayat backup." },
+    "backup": { "title": "Backup terakhir", "none": "Belum ada", "never": "Belum ada riwayat backup.", "failed": "Backup terakhir gagal" },
     "certs": { "title": "Sertifikat", "managed": "PKI Terkelola", "files": "File", "serverCa": "CA Server", "deviceCa": "CA Perangkat", "leaf": "Leaf Listener", "daysLeft": "{{d}} hari" },
     "notifications": { "title": "Antrean notifikasi", "queued": "Antre", "sending": "Mengirim", "failed": "Gagal", "sent24h": "Terkirim (24j)" },
     "devices": { "title": "Konektivitas perangkat", "total": "Total aktif", "online": "Online", "offline": "Offline", "neverSeen": "Belum melapor" },

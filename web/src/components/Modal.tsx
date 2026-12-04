@@ -1,23 +1,102 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'motion/react'
 import { X } from 'lucide-react'
 import { dur, snap } from '../lib/motion'
 import { cx } from './ui'
 
+const FOCUSABLE_SELECTOR = [
+  'a[href]',
+  'button:not([disabled])',
+  'textarea:not([disabled])',
+  'input:not([disabled]):not([type="hidden"])',
+  'select:not([disabled])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',')
+
+function getFocusable(root: HTMLElement | null): HTMLElement[] {
+  if (!root) return []
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+    (el) => el.getAttribute('aria-hidden') !== 'true' && (el.offsetParent !== null || el.getClientRects().length > 0),
+  )
+}
+
 export function Modal({ open, onClose, title, children, footer, width = 520 }: { open: boolean; onClose: () => void; title: ReactNode; children: ReactNode; footer?: ReactNode; width?: number }) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const prevFocusRef = useRef<HTMLElement | null>(null)
+  const wasOpenRef = useRef(false)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+
+  useEffect(() => {
+    if (open) {
+      if (!wasOpenRef.current) {
+        prevFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        wasOpenRef.current = true
+      }
+      const dialog = dialogRef.current
+      if (dialog && !dialog.contains(document.activeElement)) {
+        const items = getFocusable(dialog)
+        ;(items[0] ?? dialog).focus()
+      }
+      return
+    }
+    if (wasOpenRef.current) {
+      wasOpenRef.current = false
+      const prev = prevFocusRef.current
+      prevFocusRef.current = null
+      if (prev && prev.isConnected) prev.focus()
+    }
+  }, [open])
+
+  useEffect(() => () => {
+    if (wasOpenRef.current) {
+      wasOpenRef.current = false
+      const prev = prevFocusRef.current
+      prevFocusRef.current = null
+      if (prev && prev.isConnected) prev.focus()
+    }
+  }, [])
+
   useEffect(() => {
     if (!open) return
-    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', k)
-    return () => window.removeEventListener('keydown', k)
-  }, [open, onClose])
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onCloseRef.current()
+        return
+      }
+      if (e.key !== 'Tab') return
+      const dialog = dialogRef.current
+      if (!dialog) return
+      const items = getFocusable(dialog)
+      if (items.length === 0) {
+        e.preventDefault()
+        dialog.focus()
+        return
+      }
+      const first = items[0]
+      const last = items[items.length - 1]
+      const active = document.activeElement
+      if (e.shiftKey) {
+        if (active === first || !dialog.contains(active)) {
+          e.preventDefault()
+          last.focus()
+        }
+      } else if (active === last || !dialog.contains(active)) {
+        e.preventDefault()
+        first.focus()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open])
+
   return (
     <AnimatePresence>
       {open && (
         <motion.div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: dur.quick }} onMouseDown={onClose}>
-          <motion.div role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}
+          <motion.div ref={dialogRef} tabIndex={-1} role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}
             initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 10 }} transition={{ duration: dur.quick, ease: snap }}
-            className={cx('flex max-h-[calc(100vh-32px)] w-full flex-col overflow-hidden rounded-card border border-line bg-surface shadow-[0_24px_60px_rgba(0,0,0,.25)]')} style={{ maxWidth: width }}>
+            className={cx('flex max-h-[calc(100vh-32px)] w-full flex-col overflow-hidden rounded-card border border-line bg-surface shadow-[0_24px_60px_rgba(0,0,0,.25)] outline-none')} style={{ maxWidth: width }}>
             <div className="flex items-center border-b border-line px-5 py-3.5">
               <h2 className="text-[16px] font-semibold">{title}</h2>
               <button aria-label="Close" onClick={onClose} className="ml-auto flex size-8 items-center justify-center rounded-ctl text-ink-3 hover:bg-sunken hover:text-ink"><X className="size-4" /></button>

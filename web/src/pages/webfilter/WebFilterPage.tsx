@@ -12,11 +12,32 @@ import {
 } from '../../mock/webFilter'
 import { fmtAgo, fmtNum } from '../../lib/format'
 import { useToast } from '../../app/toast'
+import { useSession } from '../../app/AuthSession'
 import { LiveWebFilterPanel } from './LiveWebFilterPanel'
 
 const HOSTNAME = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i
 
 export function WebFilterPage() {
+  const { mode } = useSession()
+  if (mode === 'api') return <LiveWebFilterPage />
+  return <SampleWebFilterPage />
+}
+
+function LiveWebFilterPage() {
+  const { t } = useTranslation()
+  return (
+    <div className="pb-8">
+      <PageHeader
+        title={t('webFilter.title')}
+        subtitle={t('webFilter.subtitle')}
+        actions={<Link to="/policies"><Button variant="primary">{t('webFilter.openPolicy')} →</Button></Link>}
+      />
+      <LiveWebFilterPanel />
+    </div>
+  )
+}
+
+function SampleWebFilterPage() {
   const { t } = useTranslation()
   const toast = useToast()
   const [rules, setRules] = useState<DomainRule[]>(initialRules)
