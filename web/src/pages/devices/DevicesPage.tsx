@@ -116,7 +116,7 @@ export function DevicesPage() {
         <label className="flex h-9 w-[320px] items-center gap-2 rounded-ctl border border-line-strong bg-surface px-3 focus-within:border-ink">
           <Search className="size-4 text-ink-3" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('devices.filterSearch')} className="w-full bg-transparent text-[14px] outline-none placeholder:text-ink-3" />
-          {q && <button onClick={() => setQ('')} aria-label="Clear"><X className="size-3.5 text-ink-3" /></button>}
+          {q && <button onClick={() => setQ('')} aria-label={t('devices.clearInput')}><X className="size-3.5 text-ink-3" /></button>}
         </label>
         <FilterSelect label={t('devices.status')} value={status} onChange={setStatus} allLabel={t('devices.all')}
           options={STATUSES.map((s) => ({ value: s, label: <><Led tone={s} size={7} />{t('status.' + s)}</>, count: statusCounts[s] }))} />

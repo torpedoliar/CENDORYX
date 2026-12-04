@@ -550,7 +550,7 @@ function CommandsTab({ d }: { d: Device }) {
       </Card>
       <Card className="h-fit p-5">
         <div className="flex items-center justify-between">
-          <MechLabel>{live ? t('device.cmdType.policy', { arg: '' }) : 'Command timeline'}</MechLabel>
+          <MechLabel>{live ? t('device.cmdType.policy', { arg: '' }) : t('device.commandTimeline')}</MechLabel>
           <Button size="sm" variant="primary" onClick={send}><RefreshCw className="size-3.5" />{t('device.actions.sync')}</Button>
         </div>
         {live ? (
@@ -572,7 +572,7 @@ function CommandsTab({ d }: { d: Device }) {
               )
             })}
           </ol>
-        ) : <p className="mt-3 text-[13px] text-ink-3">Queued → Sent → Acknowledged → Succeeded</p>}
+        ) : <p className="mt-3 text-[13px] text-ink-3">{t('device.commandFlow')}</p>}
       </Card>
     </div>
   )

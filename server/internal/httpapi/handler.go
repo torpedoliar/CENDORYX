@@ -243,9 +243,8 @@ func checkAttestationStatus(opts Options, chain []*x509.Certificate, what string
 }
 
 type statusResponse struct {
-	Status    string `json:"status"`
-	Reason    string `json:"reason,omitempty"`
-	RequestID string `json:"request_id,omitempty"`
+	Status string `json:"status"`
+	Reason string `json:"reason,omitempty"`
 	// RetryAfterSeconds is set when a failure just started or extended a lock, so
 	// a person knows to wait instead of trying a sixth password.
 	RetryAfterSeconds int `json:"retry_after_seconds,omitempty"`
@@ -778,8 +777,6 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-type requestIDKey struct{}
-
 // withRequestID attaches an opaque per-request correlation ID (X-Request-Id) to every
 // response so support tickets can reference server logs without leaking client data.
 func withRequestID(next http.Handler) http.Handler {
@@ -789,8 +786,7 @@ func withRequestID(next http.Handler) http.Handler {
 			id = newRequestID()
 		}
 		w.Header().Set("X-Request-Id", id)
-		ctx := context.WithValue(r.Context(), requestIDKey{}, id)
-		next.ServeHTTP(w, r.WithContext(ctx))
+		next.ServeHTTP(w, r)
 	})
 }
 

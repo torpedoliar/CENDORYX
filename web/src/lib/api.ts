@@ -172,7 +172,7 @@ async function readApiErrorBody(res: Response): Promise<ApiError> {
   let code: string | undefined
   let preflight: ApiKioskPreflight | undefined
   let issues: ApiProvisioningIssue[] | undefined
-  let requestId = res.headers.get("X-Request-Id")?.trim() || undefined
+  const requestId = res.headers.get("X-Request-Id")?.trim() || undefined
   try {
     const body = await res.json()
     if (body && typeof body.reason === "string") reason = body.reason
@@ -180,9 +180,6 @@ async function readApiErrorBody(res: Response): Promise<ApiError> {
     if (body && typeof body.retry_after_seconds === "number") retryAfterSeconds = body.retry_after_seconds
     if (body && body.preflight && typeof body.preflight === "object") preflight = body.preflight as ApiKioskPreflight
     if (body && Array.isArray(body.issues)) issues = body.issues as ApiProvisioningIssue[]
-    if (!requestId && body && typeof body.request_id === "string" && body.request_id.trim()) {
-      requestId = body.request_id.trim()
-    }
   } catch {
     // keep the status-only reason
   }

@@ -765,4 +765,35 @@ func TestWithRequestIDSetsHeader(t *testing.T) {
 	if got := rr4.Header().Get("X-Request-Id"); !strings.HasPrefix(got, "req_") {
 		t.Fatalf("unsafe X-Request-Id was not replaced: %q", got)
 	}
+
+	// Dashboard error responses (e.g. POST /v1/auth/login 400/401) carry X-Request-Id in the
+	// header and expose it via CORS, without mutating the JSON error body.
+	for _, tc := range []struct {
+		name string
+		body string
+		code int
+	}{
+		{"bad json 400", "{", http.StatusBadRequest},
+		{"bad credentials 401", `{"email":"owner@example.com","password":"wrong-password"}`, http.StatusUnauthorized},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			errReq := httptest.NewRequest("POST", "/v1/auth/login", strings.NewReader(tc.body))
+			errReq.Header.Set("Origin", "http://localhost:5173")
+			errReq.Header.Set("Content-Type", "application/json")
+			errRR := httptest.NewRecorder()
+			h.ServeHTTP(errRR, errReq)
+			if errRR.Code != tc.code {
+				t.Fatalf("status = %d, want %d (body=%s)", errRR.Code, tc.code, errRR.Body.String())
+			}
+			if reqID := errRR.Header().Get("X-Request-Id"); !strings.HasPrefix(reqID, "req_") {
+				t.Fatalf("X-Request-Id = %q, want req_*", reqID)
+			}
+			if exposed := errRR.Header().Get("Access-Control-Expose-Headers"); !strings.Contains(exposed, "X-Request-Id") {
+				t.Fatalf("Access-Control-Expose-Headers = %q, want X-Request-Id", exposed)
+			}
+			if strings.Contains(errRR.Body.String(), "request_id") {
+				t.Fatalf("error body unexpectedly contains request_id: %s", errRR.Body.String())
+			}
+		})
+	}
 }

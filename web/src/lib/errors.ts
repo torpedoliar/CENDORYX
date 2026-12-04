@@ -259,3 +259,100 @@ export function formatRuleApplyReason(reason: string | undefined, t: TFunction):
 
   return t('device.policyRuleReasons.generic')
 }
+
+const REMOTE_STOP_REASON_KEYS: Record<string, string> = {
+  device_stop: 'device.remoteView.stopReasons.deviceStop',
+  device_overlay_stop: 'device.remoteView.stopReasons.deviceStop',
+  remote_control_stop: 'device.remoteView.stopReasons.deviceStop',
+  viewer_closed: 'device.remoteView.stopReasons.viewerClosed',
+  admin_stop: 'device.remoteView.stopReasons.adminStop',
+  max_duration: 'device.remoteView.stopReasons.maxDuration',
+  projection_stopped: 'device.remoteView.stopReasons.captureStopped',
+  encoder_ended: 'device.remoteView.stopReasons.captureStopped',
+  service_destroyed: 'device.remoteView.stopReasons.captureStopped',
+  agent_closed: 'device.remoteView.stopReasons.agentClosed',
+  conflict_race: 'device.remoteView.stopReasons.conflictRace',
+  'server URL not configured': 'device.remoteView.stopReasons.configIncomplete',
+  'TLS pins unavailable': 'device.remoteView.stopReasons.configIncomplete',
+  'media projection manager missing': 'device.remoteView.stopReasons.captureDenied',
+  'media projection null': 'device.remoteView.stopReasons.captureDenied',
+}
+
+/**
+ * Translates a WebSocket remote-control `stop.reason` value into user-facing prose.
+ */
+export function formatRemoteStopReason(reason: string | undefined, t: TFunction): string {
+  const r = reason?.trim()
+  if (!r) return t('device.remoteView.stopReasons.generic')
+  const key = REMOTE_STOP_REASON_KEYS[r]
+  if (key) return t(key)
+  if (r.startsWith('ws_closed:')) return t('device.remoteView.stopReasons.wsClosed')
+  if (r.startsWith('remote start failed:')) return t('device.remoteView.stopReasons.startFailed')
+  return t('device.remoteView.stopReasons.generic')
+}
+
+const KNOWN_ALERT_TYPE_KEYS = new Set([
+  'offline',
+  'low_battery',
+  'storage_low',
+  'outdated_agent',
+  'v_devOptions',
+  'v_unapprovedApp',
+  'v_usbDebug',
+  'operator.unknown',
+  'shift.not_shared_mode',
+  'device.offline',
+  'device.battery_low',
+  'device.storage_low',
+  'device.geofence',
+  'backup.failed',
+  'license.server_unreachable',
+])
+
+const ALERT_SUMMARY_MATCHERS: Array<[RegExp, (m: RegExpExecArray, t: TFunction) => string]> = [
+  [
+    /^(.+?)\s+offline since\s+.+?\((\d+)m without a heartbeat,\s*threshold\s+(\d+)m\)$/i,
+    (m, t) => t('alerts.summaries.deviceOffline', { device: m[1].trim(), silent: m[2], threshold: m[3] }),
+  ],
+  [
+    /^(.+?)\s+battery at\s+(\d+)%\s+and not charging$/i,
+    (m, t) => t('alerts.summaries.deviceBatteryLow', { device: m[1].trim(), pct: m[2] }),
+  ],
+  [
+    /^(.+?)\s+storage low:\s+(\d+)\s+MiB free$/i,
+    (m, t) => t('alerts.summaries.deviceStorageLow', { device: m[1].trim(), free: m[2] }),
+  ],
+  [
+    /^(.+?)\s+left the site geofence\s*\((\d+)\s*m from centre\)$/i,
+    (m, t) => t('alerts.summaries.deviceGeofence', { device: m[1].trim(), meters: m[2] }),
+  ],
+  [
+    /^Shift login refused:\s*unknown or inactive operator\s+(.+)$/i,
+    (m, t) => t('alerts.summaries.operatorUnknown', { operator: m[1].trim() }),
+  ],
+  [
+    /^Shift login refused:\s*device is not in shared-login mode$/i,
+    (_m, t) => t('alerts.summaries.shiftNotSharedMode'),
+  ],
+]
+
+/**
+ * Formats an API alert's summary using i18n patterns/types, falling back to server text if unknown.
+ */
+export function formatAlertSummary(alert: { type: string; summary: string }, t: TFunction): string {
+  const summary = alert.summary?.trim() ?? ''
+  for (const [re, render] of ALERT_SUMMARY_MATCHERS) {
+    const match = re.exec(summary)
+    if (match) return render(match, t)
+  }
+  if (alert.type === 'license.server_unreachable') {
+    return t('alerts.summaries.licenseServerUnreachable')
+  }
+  if (alert.type === 'backup.failed') {
+    return t('alerts.summaries.backupFailed')
+  }
+  if (KNOWN_ALERT_TYPE_KEYS.has(alert.type)) {
+    return t(`alerts.type.${alert.type}`)
+  }
+  return summary || alert.type
+}

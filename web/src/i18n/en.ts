@@ -350,7 +350,20 @@ export const en = {
       "shift.not_shared_mode": "Check In on a non-shared device",
       "device.offline": "Device offline",
       "device.battery_low": "Battery low",
-      "device.storage_low": "Storage low"
+      "device.storage_low": "Storage low",
+      "device.geofence": "Device outside site geofence",
+      "backup.failed": "Scheduled backup failed",
+      "license.server_unreachable": "License server unreachable"
+    },
+    "summaries": {
+      "deviceOffline": "{{device}} offline ({{silent}}m without a heartbeat, threshold {{threshold}}m)",
+      "deviceBatteryLow": "{{device}} battery at {{pct}}% and not charging",
+      "deviceStorageLow": "{{device}} storage low ({{free}} MiB free)",
+      "deviceGeofence": "{{device}} left the site geofence ({{meters}} m from centre)",
+      "operatorUnknown": "Check In refused: unknown or inactive operator {{operator}}",
+      "shiftNotSharedMode": "Check In refused: device is not in shared-login mode",
+      "licenseServerUnreachable": "License expires within 30 days or has expired, and the license server is unreachable.",
+      "backupFailed": "Backup failed — check backup directory and permissions."
     }
   },
   "reports": {
@@ -589,7 +602,8 @@ export const en = {
     "signOut": "Sign out",
     "preferences": "Preferences",
     "shift": "Shift {{n}}",
-    "live": "Live"
+    "live": "Live",
+    "notDesignedYet": "Not designed yet"
   },
   "cmdk": {
     "placeholder": "Type a serial, IMEI, device tag, employee ID or page…",
@@ -648,6 +662,7 @@ export const en = {
     "vendor": "Vendor",
     "all": "All",
     "clear": "Clear filters",
+    "clearInput": "Clear search",
     "showing": "{{shown}} of {{total}} devices",
     "col": {
       "device": "Device",
@@ -855,6 +870,8 @@ export const en = {
     "retireBtn": "Retire",
     "lastHolder": "Last holder",
     "notFound": "Device not found",
+    "commandTimeline": "Command timeline",
+    "commandFlow": "Queued → Sent → Acknowledged → Succeeded",
     "policyPending": "v{{v}} pending · device still on v{{applied}}",
     "cmdCol": {
       "type": "Command",
@@ -882,7 +899,21 @@ export const en = {
       "textPlaceholder": "Text for focused field…",
       "sendText": "Send",
       "inputHint": "Click screen to tap, drag to swipe",
-      "inputRejected": "Device not ready for input yet"
+      "inputRejected": "Device not ready for input yet",
+      "stopReasons": {
+        "deviceStop": "Screen sharing stopped on the device.",
+        "viewerClosed": "Remote session closed from the dashboard.",
+        "adminStop": "Remote session stopped by an administrator.",
+        "maxDuration": "Remote session reached the maximum duration.",
+        "captureStopped": "Screen capture ended on the device.",
+        "agentClosed": "The device closed the remote session connection.",
+        "conflictRace": "Replaced by a newer remote session.",
+        "configIncomplete": "Remote session aborted: server URL or TLS pins are not configured.",
+        "captureDenied": "Screen capture permission was not granted on the device.",
+        "wsClosed": "Remote session connection closed unexpectedly.",
+        "startFailed": "The device could not start screen capture.",
+        "generic": "Remote session ended by the device."
+      }
     },
     "retiredReprovisionHint": "To re-enroll this device: either factory-reset it and scan a new provisioning QR for the same site, or run the ADB script with -Reprovision (Windows PowerShell) or --reprovision (macOS/Linux Bash)."
   },
@@ -2545,7 +2576,7 @@ export const en = {
     "db": { "title": "PostgreSQL" },
     "disk": { "title": "Disk capacity", "freeLabel": "free" },
     "backup": { "title": "Last backup", "none": "None", "never": "No backup has been recorded yet." },
-    "certs": { "title": "Certificates", "managed": "Managed PKI", "files": "Files", "serverCa": "Server CA", "deviceCa": "Device CA", "leaf": "Listener leaf" },
+    "certs": { "title": "Certificates", "managed": "Managed PKI", "files": "Files", "serverCa": "Server CA", "deviceCa": "Device CA", "leaf": "Listener leaf", "daysLeft": "{{d}}d" },
     "notifications": { "title": "Notification queue", "queued": "Queued", "sending": "Sending", "failed": "Failed", "sent24h": "Sent (24h)" },
     "devices": { "title": "Device connectivity", "total": "Total active", "online": "Online", "offline": "Offline", "neverSeen": "Never seen" },
     "versions": { "title": "Agent versions", "empty": "No active devices yet.", "version": "Version", "code": "Version code", "count": "Devices" },

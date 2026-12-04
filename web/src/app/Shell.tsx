@@ -82,8 +82,8 @@ function Sidebar() {
                 >
                   {on && <span className="absolute inset-y-1.5 left-0 w-[3px] rounded-full bg-safety" />}
                   <it.icon className={cx('size-[18px]', on ? 'text-ink' : 'text-ink-3')} />
-                  <span className="flex-1 truncate">{t('nav.' + it.key, { defaultValue: it.key === 'design' ? 'Design system' : it.key })}</span>
-                  {!it.ready && <span className="size-1.5 rounded-full bg-line-strong" title="Not designed yet" />}
+                  <span className="flex-1 truncate">{t('nav.' + it.key, { defaultValue: it.key })}</span>
+                  {!it.ready && <span className="size-1.5 rounded-full bg-line-strong" title={t('shell.notDesignedYet')} />}
                 </Link>
               )
             })}

@@ -330,7 +330,7 @@ export function HealthPage() {
                       <dt className="text-ink-3">{label}</dt>
                       <dd className="flex items-center gap-2 font-mono">
                         <span>{iso ? fmtDateTime(Date.parse(iso)) : '—'}</span>
-                        {d != null && <Badge tone={certTone(iso)}>{d}d</Badge>}
+                        {d != null && <Badge tone={certTone(iso)}>{t('health.certs.daysLeft', { d })}</Badge>}
                       </dd>
                     </div>
                   )

@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowLeft, Eye, Home, Layers, Loader2, Send, Square, X }
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel } from '../../components/ui'
 import { startRemoteSession, stopRemoteSession } from '../../lib/api'
-import { formatUserError } from '../../lib/errors'
+import { formatRemoteStopReason, formatUserError } from '../../lib/errors'
 
 const KIND_H264_CONFIG = 1
 const KIND_H264_KEY = 2
@@ -152,7 +152,7 @@ export function RemoteViewModal({
                 setCodec(msg.codec)
               } else if (msg.event === 'stop') {
                 setStatus('ended')
-                if (msg.reason) setErrMsg(msg.reason)
+                if (msg.reason) setErrMsg(formatRemoteStopReason(msg.reason, t))
               } else if (msg.event === 'input_rejected') {
                 setInputNotice(t('device.remoteView.inputRejected'))
               }
