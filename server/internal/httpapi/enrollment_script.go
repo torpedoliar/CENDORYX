@@ -928,12 +928,18 @@ try {
 
         Write-Host '[5/6] Memasang APK & mengaktifkan Device Owner... / Installing APK & activating Device Owner...'
         $installRes = Invoke-AdbCapture -AdbArgs @('-s', $dev, 'install', '-r', $tmpApk)
-        if ($installRes.ExitCode -ne 0) {
+        if ($installRes.ExitCode -ne 0 -or $installRes.Text -match 'INSTALL_FAILED_UPDATE_INCOMPATIBLE|INSTALL_FAILED_VERSION_DOWNGRADE') {
             $hasFailure = $true
+            $installReason = "Pemasangan APK gagal (periksa Play Protect atau Xiaomi 'Install via USB'). / APK install failed (check Play Protect or Xiaomi 'Install via USB')."
+            if ($installRes.Text -match 'INSTALL_FAILED_UPDATE_INCOMPATIBLE') {
+                $installReason = "APK agen sudah terpasang dengan beda kunci tanda tangan (INSTALL_FAILED_UPDATE_INCOMPATIBLE). Hapus aplikasi lama terlebih dahulu; jika sudah menjadi Device Owner, perlu reset pabrik. / Existing agent APK has a different signing key (INSTALL_FAILED_UPDATE_INCOMPATIBLE). Uninstall the existing app first; if already Device Owner, factory reset is required."
+            } elseif ($installRes.Text -match 'INSTALL_FAILED_VERSION_DOWNGRADE') {
+                $installReason = "Versi APK yang dipasang lebih lama dari yang sudah ada di perangkat (INSTALL_FAILED_VERSION_DOWNGRADE). Unggah APK versi lebih baru atau hapus aplikasi lama. / Device already has a newer agent APK version (INSTALL_FAILED_VERSION_DOWNGRADE). Upload a newer APK or uninstall the existing app."
+            }
             $results.Add([pscustomobject]@{
                 Serial = $masked
                 Status = 'FAILED'
-                Reason = "Pemasangan APK gagal (periksa Play Protect atau Xiaomi 'Install via USB'). / APK install failed (check Play Protect or Xiaomi 'Install via USB')."
+                Reason = $installReason
             })
             continue
         }
@@ -1552,11 +1558,20 @@ main() {
     fi
 
     echo "[5/6] Memasang APK & mengaktifkan Device Owner... / Installing APK & activating Device Owner..."
-    if ! "$adb_cmd" -s "$dev" install -r "$tmp_apk" >/dev/null 2>&1; then
+    install_out=""
+    install_rc=0
+    install_out="$("$adb_cmd" -s "$dev" install -r "$tmp_apk" 2>&1)" || install_rc=$?
+    if [[ "$install_rc" -ne 0 ]] || printf '%s\n' "$install_out" | grep -qE 'INSTALL_FAILED_UPDATE_INCOMPATIBLE|INSTALL_FAILED_VERSION_DOWNGRADE'; then
       has_failure=1
+      install_reason="Pemasangan APK gagal (periksa Play Protect atau Xiaomi 'Install via USB'). / APK install failed (check Play Protect or Xiaomi 'Install via USB')."
+      if printf '%s\n' "$install_out" | grep -q 'INSTALL_FAILED_UPDATE_INCOMPATIBLE'; then
+        install_reason="APK agen sudah terpasang dengan beda kunci tanda tangan (INSTALL_FAILED_UPDATE_INCOMPATIBLE). Hapus aplikasi lama terlebih dahulu; jika sudah menjadi Device Owner, perlu reset pabrik. / Existing agent APK has a different signing key (INSTALL_FAILED_UPDATE_INCOMPATIBLE). Uninstall the existing app first; if already Device Owner, factory reset is required."
+      elif printf '%s\n' "$install_out" | grep -q 'INSTALL_FAILED_VERSION_DOWNGRADE'; then
+        install_reason="Versi APK yang dipasang lebih lama dari yang sudah ada di perangkat (INSTALL_FAILED_VERSION_DOWNGRADE). Unggah APK versi lebih baru atau hapus aplikasi lama. / Device already has a newer agent APK version (INSTALL_FAILED_VERSION_DOWNGRADE). Upload a newer APK or uninstall the existing app."
+      fi
       res_serial+=("$masked")
       res_status+=("FAILED")
-      res_reason+=("Pemasangan APK gagal (periksa Play Protect atau Xiaomi 'Install via USB'). / APK install failed (check Play Protect or Xiaomi 'Install via USB').")
+      res_reason+=("$install_reason")
       continue
     fi
     if [[ "$already_our_do" -eq 1 ]]; then

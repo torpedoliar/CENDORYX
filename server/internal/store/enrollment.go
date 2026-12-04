@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/ids"
@@ -85,14 +86,23 @@ type EnrollmentBatchDevice struct {
 	LastSeenAt   *time.Time `json:"last_seen_at,omitempty"`
 }
 
+type EnrollmentRejection struct {
+	ID         string    `json:"id"`
+	Category   string    `json:"category"`
+	ReasonCode string    `json:"reason_code"`
+	SerialHint string    `json:"serial_number,omitempty"`
+	OccurredAt time.Time `json:"occurred_at"`
+}
+
 type EnrollmentBatchProgress struct {
 	Token             EnrollmentToken
 	ActiveDeviceCount int
 	Devices           []EnrollmentBatchDevice
+	RecentRejections  []EnrollmentRejection
 	NextToken         string
 }
 
-// EnrollmentBatchProgress reads token metadata and currently active devices in its tenant.
+// EnrollmentBatchProgress reads token metadata, active devices, and recent rejections in its tenant.
 func (p *PG) EnrollmentBatchProgress(ctx context.Context, tenantID, tokenID string, pageSize int, pageToken string) (EnrollmentBatchProgress, error) {
 	var out EnrollmentBatchProgress
 	if !ids.IsUUID(tokenID) {
@@ -104,6 +114,7 @@ func (p *PG) EnrollmentBatchProgress(ctx context.Context, tenantID, tokenID stri
 	}
 	tokenID = ids.Normalize(tokenID)
 	out.Devices = make([]EnrollmentBatchDevice, 0, pageSize)
+	out.RecentRejections = make([]EnrollmentRejection, 0)
 	err = p.withTenant(ctx, tenantID, func(tx pgx.Tx) error {
 		token, err := scanEnrollment(tx.QueryRow(ctx, `SELECT `+enrollmentColumns+` FROM enrollment_token WHERE id=$1`, tokenID))
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -121,21 +132,138 @@ func (p *PG) EnrollmentBatchProgress(ctx context.Context, tenantID, tokenID stri
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
 		for rows.Next() {
 			var d EnrollmentBatchDevice
 			if err := rows.Scan(&d.ID, &d.SerialNumber, &d.LastSeenAt); err != nil {
+				rows.Close()
 				return err
 			}
 			out.Devices = append(out.Devices, d)
 		}
-		return rows.Err()
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		rejRows, err := tx.Query(ctx, `SELECT id::text, category, reason_code, serial_hint, occurred_at
+			FROM enrollment_rejection
+			WHERE token_id = $1
+			ORDER BY occurred_at DESC, id DESC
+			LIMIT 20`, tokenID)
+		if err != nil {
+			return err
+		}
+		defer rejRows.Close()
+		for rejRows.Next() {
+			var r EnrollmentRejection
+			if err := rejRows.Scan(&r.ID, &r.Category, &r.ReasonCode, &r.SerialHint, &r.OccurredAt); err != nil {
+				return err
+			}
+			out.RecentRejections = append(out.RecentRejections, r)
+		}
+		return rejRows.Err()
 	})
 	if len(out.Devices) > pageSize {
 		out.Devices = out.Devices[:pageSize]
 		out.NextToken = encodeToken(offset + pageSize)
 	}
 	return out, err
+}
+
+func sanitizeSerialHint(serialNumber, deviceKey string) string {
+	clean := func(raw string) string {
+		var b strings.Builder
+		for _, r := range strings.TrimSpace(raw) {
+			if r >= 0x20 && r <= 0x7e {
+				b.WriteRune(r)
+			}
+		}
+		s := b.String()
+		if len(s) > 64 {
+			s = s[:64]
+		}
+		return s
+	}
+	if s := clean(serialNumber); s != "" {
+		switch {
+		case len(s) <= 4:
+			return "****"
+		case len(s) <= 7:
+			return s[:1] + "***" + s[len(s)-1:]
+		default:
+			return s[:3] + "***" + s[len(s)-4:]
+		}
+	}
+	if k := clean(deviceKey); k != "" {
+		if len(k) <= 4 {
+			return "key:****"
+		}
+		return "key:***" + k[len(k)-4:]
+	}
+	return ""
+}
+
+// RecordEnrollmentRejection persists one refused enrollment attempt for a known token and
+// records an immutable enrollment.refused audit row in its own short transaction.
+func (p *PG) RecordEnrollmentRejection(ctx context.Context, tenantID, tokenID, category, reasonCode, serialNumber, deviceKey string, now time.Time) error {
+	if !ids.IsUUID(tenantID) || !ids.IsUUID(tokenID) {
+		return nil
+	}
+	tn := ids.Normalize(tenantID)
+	tid := ids.Normalize(tokenID)
+	hint := sanitizeSerialHint(serialNumber, deviceKey)
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	return p.withTenantWrite(ctx, tn, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `INSERT INTO enrollment_rejection (id, tenant_id, token_id, category, reason_code, serial_hint, occurred_at)
+			VALUES (gen_random_uuid(), $1::uuid, $2::uuid, $3, $4, $5, $6)`,
+			tn, tid, category, reasonCode, hint, now); err != nil {
+			return fmt.Errorf("record enrollment rejection: %w", err)
+		}
+		details := map[string]string{
+			"token_id":    tid,
+			"category":    category,
+			"reason_code": reasonCode,
+		}
+		if hint != "" {
+			details["serial_hint"] = hint
+		}
+		actor := AuditActor{Kind: "agent", Identifier: "enrollment-token:" + tid}
+		if err := recordAudit(ctx, tx, tn, nil, actor, "enrollment.refused", details); err != nil {
+			return fmt.Errorf("record refusal audit: %w", err)
+		}
+		return nil
+	})
+}
+
+// RecordTokenRefusalByRawToken resolves a raw enrollment token by its SHA-256 hash and
+// records a refusal only when the token exists; unknown tokens write nothing.
+func (p *PG) RecordTokenRefusalByRawToken(ctx context.Context, rawToken, category, reasonCode, serialNumber, deviceKey string, now time.Time) error {
+	if rawToken == "" {
+		return nil
+	}
+	hash := HashEnrollmentToken(rawToken)
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	var tenantID, tokenID string
+	lookupErr := func() error {
+		defer func() { _ = tx.Rollback(ctx) }()
+		if _, err := tx.Exec(ctx, "SELECT set_config('app.enrollment_token_hash', $1, true)", hex.EncodeToString(hash)); err != nil {
+			return fmt.Errorf("set token context: %w", err)
+		}
+		return tx.QueryRow(ctx, "SELECT tenant_id::text, id::text FROM enrollment_token WHERE token_hash = $1", hash).Scan(&tenantID, &tokenID)
+	}()
+	if errors.Is(lookupErr, pgx.ErrNoRows) {
+		return nil
+	}
+	if lookupErr != nil {
+		return lookupErr
+	}
+	return p.RecordEnrollmentRejection(ctx, tenantID, tokenID, category, reasonCode, serialNumber, deviceKey, now)
 }
 
 // Redemption is what a successful redeem hands the future agent path: where the device

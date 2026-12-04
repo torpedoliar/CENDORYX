@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
@@ -384,4 +385,148 @@ func tokenIDByHash(t *testing.T, ctx context.Context, p *PG, rawToken string) st
 		t.Fatal(err)
 	}
 	return id
+}
+
+func TestEnrollDeviceRecordsRejectionForKnownToken(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenantA = "00000000-0000-0000-0000-000000000011"
+	const groupA = "00000000-0000-0000-0000-000000000031"
+	suffix := time.Now().UnixNano()
+	now := time.Now().UTC()
+	actor := AuditActor{Kind: "cli", Identifier: fmt.Sprintf("rej-test-%d", suffix)}
+	keyPrefix := fmt.Sprintf("probe-rej-%d", suffix)
+	cleanup := func() {
+		bg := context.Background()
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device_credential WHERE device_id IN (SELECT id FROM device WHERE device_key LIKE $1)", keyPrefix+"%")
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM audit_event WHERE actor_identifier = $1 OR (action = 'enrollment.refused' AND tenant_id = $2::uuid AND occurred_at >= $3)", actor.Identifier, tenantA, now.Add(-time.Minute))
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM device WHERE device_key LIKE $1", keyPrefix+"%")
+		_, _ = pMig.pool.Exec(bg, "DELETE FROM enrollment_token WHERE tenant_id = $1::uuid AND created_at >= $2", tenantA, now.Add(-time.Minute))
+	}
+	cleanup()
+	defer cleanup()
+
+	raw, _, err := newDeviceCredential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok, err := pApp.IssueEnrollmentToken(ctx, tenantA, IssueEnrollment{
+		GroupID: groupA, ServerAddress: "https://mdm.example", TokenHash: HashEnrollmentToken(raw),
+		ExpiresAt: now.Add(time.Hour), MaxUses: 1,
+	}, now, actor)
+	if err != nil {
+		t.Fatalf("issue token: %v", err)
+	}
+
+	firstSerial := fmt.Sprintf("SN-REJ-%d-1234", suffix)
+	if _, err := pApp.EnrollDevice(ctx, raw, EnrollmentRequest{
+		DeviceKey: keyPrefix + "-dev1", Platform: "android", SerialNumber: firstSerial,
+	}, now); err != nil {
+		t.Fatalf("first enroll: %v", err)
+	}
+
+	// Second device hits exhausted token -> must commit rejection + audit despite main tx rollback.
+	secondKey := keyPrefix + "-dev2-secretkey"
+	secondSerial := fmt.Sprintf("SN-EXH-%d-9876", suffix)
+	if _, err := pApp.EnrollDevice(ctx, raw, EnrollmentRequest{
+		DeviceKey: secondKey, Platform: "android", SerialNumber: secondSerial,
+	}, now.Add(time.Second)); !errors.Is(err, ErrEnrollmentExhausted) {
+		t.Fatalf("err = %v, want ErrEnrollmentExhausted", err)
+	}
+
+	// RecordTokenRefusalByRawToken (used by BeginEnrollmentNonce) records too.
+	if err := pApp.RecordTokenRefusalByRawToken(ctx, raw, "token", "token_revoked", "", secondKey, now.Add(2*time.Second)); err != nil {
+		t.Fatalf("RecordTokenRefusalByRawToken: %v", err)
+	}
+
+	progress, err := pApp.EnrollmentBatchProgress(ctx, tenantA, tok.ID, 10, "")
+	if err != nil {
+		t.Fatalf("EnrollmentBatchProgress: %v", err)
+	}
+	if len(progress.RecentRejections) != 2 {
+		t.Fatalf("rejections count = %d, want 2: %+v", len(progress.RecentRejections), progress.RecentRejections)
+	}
+	if progress.RecentRejections[0].ReasonCode != "token_revoked" || progress.RecentRejections[1].ReasonCode != "token_exhausted" {
+		t.Fatalf("unexpected rejection order/codes: %+v", progress.RecentRejections)
+	}
+	for _, r := range progress.RecentRejections {
+		if strings.Contains(r.SerialHint, raw) || strings.Contains(r.SerialHint, secondKey) || strings.Contains(r.SerialHint, secondSerial) {
+			t.Fatalf("serial_hint leaked raw secret/full identifier: %q", r.SerialHint)
+		}
+	}
+
+	var auditCount int
+	if err := pMig.pool.QueryRow(ctx, `SELECT count(*) FROM audit_event
+		WHERE tenant_id = $1::uuid AND action = 'enrollment.refused' AND details->>'token_id' = $2`,
+		tenantA, tok.ID).Scan(&auditCount); err != nil {
+		t.Fatal(err)
+	}
+	if auditCount != 2 {
+		t.Fatalf("enrollment.refused audit count = %d, want 2", auditCount)
+	}
+}
+
+func TestEnrollDeviceDoesNotFailOnUnknownTokenAudit(t *testing.T) {
+	url := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migrator := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if url == "" || migrator == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, url)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migrator)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	var beforeRej, beforeAudit int
+	if err := pMig.pool.QueryRow(ctx, "SELECT count(*) FROM enrollment_rejection").Scan(&beforeRej); err != nil {
+		t.Fatal(err)
+	}
+	if err := pMig.pool.QueryRow(ctx, "SELECT count(*) FROM audit_event WHERE action = 'enrollment.refused'").Scan(&beforeAudit); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	if _, err := pApp.EnrollDevice(ctx, "unknown-raw-token-never-issued", EnrollmentRequest{
+		DeviceKey: "probe-unknown-12345678", Platform: "android", SerialNumber: "SN-UNKNOWN-1",
+	}, now); !errors.Is(err, ErrEnrollmentNotFound) {
+		t.Fatalf("err = %v, want ErrEnrollmentNotFound", err)
+	}
+	if err := pApp.RecordTokenRefusalByRawToken(ctx, "unknown-raw-token-never-issued", "token", "token_revoked", "SN-UNKNOWN-1", "probe-unknown-12345678", now); err != nil {
+		t.Fatalf("RecordTokenRefusalByRawToken unknown: %v", err)
+	}
+
+	var afterRej, afterAudit int
+	if err := pMig.pool.QueryRow(ctx, "SELECT count(*) FROM enrollment_rejection").Scan(&afterRej); err != nil {
+		t.Fatal(err)
+	}
+	if err := pMig.pool.QueryRow(ctx, "SELECT count(*) FROM audit_event WHERE action = 'enrollment.refused'").Scan(&afterAudit); err != nil {
+		t.Fatal(err)
+	}
+	if afterRej != beforeRej || afterAudit != beforeAudit {
+		t.Fatalf("unknown token wrote DB rows: rej %d->%d audit %d->%d", beforeRej, afterRej, beforeAudit, afterAudit)
+	}
 }

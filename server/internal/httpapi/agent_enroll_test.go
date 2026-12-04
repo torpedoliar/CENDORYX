@@ -28,12 +28,19 @@ import (
 type fakeAgentEnroll struct {
 	out          store.EnrolledDevice
 	err          error
+	beginErr     error
 	gotKey       string
 	calls        int
 	issuedCert   *store.DeviceCertificate
 	issueCertErr error
 	nonce        string
 	consumeErr   error
+	refusals     []string
+}
+
+func (f *fakeAgentEnroll) RecordTokenRefusalByRawToken(_ context.Context, rawToken, category, reasonCode, _, _ string, _ time.Time) error {
+	f.refusals = append(f.refusals, rawToken+":"+category+":"+reasonCode)
+	return nil
 }
 
 func (f *fakeAgentEnroll) EnrollDevice(_ context.Context, _ string, req store.EnrollmentRequest, _ time.Time) (store.EnrolledDevice, error) {
@@ -53,6 +60,9 @@ func (f *fakeAgentEnroll) IssueDeviceCertificate(_ context.Context, _, _ string,
 	return f.issueCertErr
 }
 func (f *fakeAgentEnroll) BeginEnrollmentNonce(context.Context, string, time.Time) (string, time.Time, error) {
+	if f.beginErr != nil {
+		return "", time.Time{}, f.beginErr
+	}
 	if f.nonce == "" {
 		return "nonce-1", time.Now().Add(10 * time.Minute), nil
 	}
@@ -124,32 +134,103 @@ func TestAgentEnrollIssuesACredentialOnce(t *testing.T) {
 	}
 }
 
-// Every refusal must look identical, or the endpoint becomes an oracle for token state.
-func TestAgentEnrollRefusalsAreIndistinguishable(t *testing.T) {
+// Token refusals (plus pre-token shape checks) must be 100% byte-for-byte identical so
+// an unauthenticated caller cannot probe token state (zero oracle).
+func TestAgentEnrollTokenRefusalsAreIndistinguishable(t *testing.T) {
 	bodies := map[string]string{}
-	for name, err := range map[string]error{
-		"missing":   store.ErrEnrollmentNotFound,
-		"expired":   store.ErrEnrollmentExpired,
-		"revoked":   store.ErrEnrollmentRevoked,
-		"exhausted": store.ErrEnrollmentExhausted,
-		"enrolled":  store.ErrDeviceAlreadyEnrolled,
-		"badkey":    store.ErrDeviceKeyInvalid,
-		"seats":     store.ErrSeatLimitReached,
-		"site":      store.ErrDeviceSiteMismatch,
-		"replay":    store.ErrDeviceCredentialInUse,
+	for name, tc := range map[string]struct {
+		token string
+		body  string
+		err   error
+	}{
+		"missing_header":  {token: "", body: `{"device_key":"TC52-1234"}`},
+		"malformed_body":  {token: "raw-token", body: `not json`},
+		"not_found":       {token: "raw-token", body: `{"device_key":"TC52-1234"}`, err: store.ErrEnrollmentNotFound},
+		"expired":         {token: "raw-token", body: `{"device_key":"TC52-1234"}`, err: store.ErrEnrollmentExpired},
+		"revoked":         {token: "raw-token", body: `{"device_key":"TC52-1234"}`, err: store.ErrEnrollmentRevoked},
+		"exhausted":       {token: "raw-token", body: `{"device_key":"TC52-1234"}`, err: store.ErrEnrollmentExhausted},
+		"group_not_found": {token: "raw-token", body: `{"device_key":"TC52-1234"}`, err: store.ErrGroupNotFound},
+		"badkey":          {token: "raw-token", body: `{"device_key":"!"}`, err: store.ErrDeviceKeyInvalid},
 	} {
-		f := &fakeAgentEnroll{err: err}
+		f := &fakeAgentEnroll{err: tc.err}
 		h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
-		rr := enrollPost(h, "raw-token", `{"device_key":"TC52-1234"}`)
+		rr := enrollPost(h, tc.token, tc.body)
 		if rr.Code != http.StatusForbidden {
 			t.Fatalf("%s: status = %d, want 403", name, rr.Code)
 		}
 		bodies[name] = rr.Body.String()
 	}
-	ref := bodies["missing"]
+	// /v1/agent/enroll/begin token refusals must also match byte-for-byte.
+	for name, tc := range map[string]struct {
+		token string
+		err   error
+		want  int
+	}{
+		"begin_missing":   {token: ""},
+		"begin_not_found": {token: "raw-token", err: store.ErrEnrollmentNotFound},
+		"begin_expired":   {token: "raw-token", err: store.ErrEnrollmentExpired, want: 1},
+		"begin_revoked":   {token: "raw-token", err: store.ErrEnrollmentRevoked, want: 1},
+	} {
+		f := &fakeAgentEnroll{beginErr: tc.err}
+		h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
+		rr := agentDo(h, http.MethodPost, "/v1/agent/enroll/begin", `{}`, tc.token)
+		if rr.Code != http.StatusForbidden {
+			t.Fatalf("%s: status = %d, want 403", name, rr.Code)
+		}
+		if len(f.refusals) != tc.want {
+			t.Fatalf("%s: recorded refusals = %v, want count %d", name, f.refusals, tc.want)
+		}
+		bodies[name] = rr.Body.String()
+	}
+	ref := bodies["not_found"]
+	var parsed struct {
+		Status   string `json:"status"`
+		Reason   string `json:"reason"`
+		Category string `json:"category"`
+	}
+	if err := json.Unmarshal([]byte(ref), &parsed); err != nil {
+		t.Fatalf("decode ref: %v", err)
+	}
+	if parsed.Status != "forbidden" || parsed.Reason != "enrollment was refused" || parsed.Category != "token" {
+		t.Fatalf("unexpected token refusal payload: %+v", parsed)
+	}
 	for name, b := range bodies {
 		if b != ref {
 			t.Fatalf("%s answered %q, others answered %q", name, b, ref)
+		}
+	}
+}
+
+// Post-token refusals return only a coarse category ("device" or "license") while keeping
+// HTTP 403 and the generic reason string unchanged.
+func TestAgentEnrollCoarseCategories(t *testing.T) {
+	cases := map[string]struct {
+		err          error
+		wantCategory string
+	}{
+		"seats":    {err: store.ErrSeatLimitReached, wantCategory: "license"},
+		"enrolled": {err: store.ErrDeviceAlreadyEnrolled, wantCategory: "device"},
+		"serial":   {err: store.ErrDeviceSerialConflict, wantCategory: "device"},
+		"site":     {err: store.ErrDeviceSiteMismatch, wantCategory: "device"},
+		"replay":   {err: store.ErrDeviceCredentialInUse, wantCategory: "device"},
+	}
+	for name, tc := range cases {
+		f := &fakeAgentEnroll{err: tc.err}
+		h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
+		rr := enrollPost(h, "raw-token", `{"device_key":"TC52-1234"}`)
+		if rr.Code != http.StatusForbidden {
+			t.Fatalf("%s: status = %d, want 403", name, rr.Code)
+		}
+		var body struct {
+			Status   string `json:"status"`
+			Reason   string `json:"reason"`
+			Category string `json:"category"`
+		}
+		if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s: decode: %v", name, err)
+		}
+		if body.Status != "forbidden" || body.Reason != "enrollment was refused" || body.Category != tc.wantCategory {
+			t.Fatalf("%s: body = %+v, want category %q", name, body, tc.wantCategory)
 		}
 	}
 }

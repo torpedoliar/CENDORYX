@@ -63,9 +63,10 @@ const GROUP = process.env.T20_GROUP
     await progressButtons.first().click()
     const progressPanel = page.locator('[aria-label="Batch progress"], [aria-label="Progres batch"]').first()
     await page.getByText(/Currently assigned devices|Perangkat yang masih terdaftar/i).first().waitFor({ timeout: 15000 })
+    await progressPanel.getByTestId('batch-rejections').waitFor({ timeout: 10000 })
     const text = await progressPanel.innerText()
     assert.doesNotMatch(text, /CDX-|wifi_password/i)
-    console.log('ok: batch progress opens without secrets')
+    console.log('ok: batch progress opens with rejections panel and without secrets')
 
     assert.deepEqual(errors, [])
     const rowsAfter = await page.locator('tbody tr').count()
