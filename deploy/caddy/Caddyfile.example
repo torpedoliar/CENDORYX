@@ -1,0 +1,67 @@
+# ==============================================================================
+# Contoh Konfigurasi Caddy v2 untuk Cendoryx MDM (Dashboard HTTPS :8080)
+# ==============================================================================
+# Salin ke /etc/caddy/Caddyfile (Linux) atau lokasi Caddyfile Anda, lalu ganti
+# mdm.example.com dengan domain/FQDN dashboard Anda.
+#
+# PENTING — DUA JALUR PORT BERBEDA (:8080 vs :8443):
+#   1. Dashboard & API Admin (:8080 -> diproksi HTTPS oleh Caddy di :443)
+#      - Caddy mengakhiri TLS publik (ACME / sertifikat internal) dan meneruskan
+#        HTTP polos ke listener dashboard Cendoryx (default 127.0.0.1:8080 atau
+#        0.0.0.0:8080 sesuai --dashboard-port / DASHBOARDPORT saat instalasi).
+#   2. Jalur Agen Perangkat (:8443) — JANGAN DITERMINASI OLEH CADDY!
+#      - Agen Android dan Windows memakai SPKI pinning ke Agent Server CA serta
+#        autentikasi mTLS sertifikat klien yang diterminasi LANGSUNG di dalam
+#        proses Go Cendoryx (server/cmd/cendoryx/main.go).
+#      - Jika Caddy melakukan terminasi TLS pada port 8443, sertifikat ACME
+#        milik Caddy akan ditolak oleh agen (SPKI pin mismatch) dan handshake
+#        mTLS sertifikat perangkat gagal (fail-closed).
+#      - Biarkan perangkat terhubung LANGSUNG ke host Cendoryx port 8443, atau
+#        gunakan L4 TCP/TLS passthrough mentah (mis. stream TCP di Zoraxy/NPM
+#        atau modul caddy-l4 tanpa blok terminasi `tls`).
+#
+# CATATAN TRUSTED PROXIES (WAJIB AGAR X-Forwarded-Proto & IP KLIEN DIPERCAYA):
+#   - Di server Cendoryx, daftar IP/CIDR proxy tepercaya dikonfigurasi lewat
+#     Dashboard: Pengaturan -> Pengaturan instalasi -> Jaringan ->
+#     "Proxy tepercaya (IP atau CIDR)" (kunci setting: `network.trusted_proxies`,
+#     dipisah koma, maks. 32 entri, mis. `127.0.0.1/32` bila Caddy di host sama
+#     atau `10.0.0.2, 192.168.10.0/24` bila Caddy di host terpisah).
+#   - Catatan env var: pada kode `main` (`server/internal/config/config.go`),
+#     tidak ada env var `CENDORYX_TRUSTED_PROXIES`; env var yang ada hanyalah
+#     `CENDORYX_TRUST_PROXY=<0-5>` (jumlah hop proxy) sebagai fallback bila
+#     `network.trusted_proxies` di Pengaturan Jaringan masih kosong.
+#   - Mengapa `trusted_proxies` wajib diisi dengan IP Caddy:
+#     1) `isTrustedProxyPeer()` / `forwardedScheme()` di `httpapi/network.go`
+#        hanya memercayai `X-Forwarded-Proto: https` apabila IP koneksi peer
+#        berada di `trusted_proxies` (kecuali `CENDORYX_COOKIE_SECURE=1` atau
+#        `network.dashboard_url` berawalan `https://` sudah diset). Tanpa itu,
+#        deteksi HTTPS fallback untuk cookie sesi & URL unduhan APK ditolak.
+#     2) `clientKey()` / `proxiedClient()` hanya membaca `X-Forwarded-For` dari
+#        peer di `trusted_proxies`. Tanpa itu, seluruh admin dianggap berasal
+#        dari 1 IP Caddy pada rate-limiter login (satu akun terkunci memblokir
+#        pengguna lain).
+#   - Pastikan juga saat instalasi native Anda menyertakan `--dashboard-https`
+#     (Linux `install.sh`) atau `-DashboardHttps` (Windows `setup.ps1`), serta
+#     mengisi `URL dashboard` (`https://mdm.example.com`) di Pengaturan Jaringan.
+
+mdm.example.com {
+	# Dukungan WebSocket:
+	# Caddy v2 secara otomatis meneruskan header Upgrade dan Connection untuk
+	# WebSocket (dipakai misalnya oleh sesi lihat layar langsung
+	# GET /v1/devices/{id}/remote-sessions/{sid}/ws), sehingga tidak perlu
+	# directive `header_up Connection/Upgrade` manual.
+
+	# Jika Caddy berjalan di host yang sama dengan Cendoryx:
+	reverse_proxy 127.0.0.1:8080 {
+		# Jika Caddy di host berbeda, ganti target di atas dengan <IP_SERVER_CENDORYX>:8080.
+
+		# Caddy v2 otomatis mengisi X-Forwarded-Proto dan menambahkan IP klien ke
+		# X-Forwarded-For, serta mempertahankan Host asli (dibutuhkan oleh
+		# `requireWriteOrigin` di API). Deklarasi eksplisit di bawah memastikan
+		# X-Forwarded-Proto selalu sesuai skema koneksi masuk:
+		header_up X-Forwarded-Proto {scheme}
+
+		# Nonaktifkan buffering respons untuk streaming / unduhan APK besar:
+		flush_interval -1
+	}
+}

@@ -1,122 +1,93 @@
-# Cendoryx Server on Windows
+# Cendoryx Server di Windows Server
 
-`cendoryx-server-<version>-x64.msi` installs everything one server needs: `cendoryx.exe`
-with the dashboard embedded, `cendoryx-admin.exe`, a private PostgreSQL 16 and the
-setup scripts. Nothing is downloaded during the install.
+`cendoryx-server-<versi>-x64.msi` memasang seluruh komponen yang dibutuhkan satu server: `cendoryx.exe` (dengan dashboard sudah ter-embed), `cendoryx-admin.exe`, `cendoryx-updater.exe`, PostgreSQL 16 privat, serta skrip setup (`setup.ps1`, `retention.ps1`). Tidak ada komponen yang diunduh selama proses instalasi.
 
-## Install
+Untuk panduan end-to-end mulai dari instalasi hingga pendaftaran perangkat pertama, lihat [`docs/quick-start-id.md`](../../docs/quick-start-id.md).
 
-Double-click the MSI. The **Network** page asks for the dashboard port, the device port
-and the proxy address. Any free ports work, and Cendoryx uses whatever you enter there: the
-bootstrap file, the firewall rules and the services all follow it. **Next** checks both
-ports on this server. A port that Windows reserved (Hyper-V, WSL 2 and Docker Desktop
-reserve blocks of ports at boot) or that another program uses is refused with the reason
-and a free port to use instead. On a first install the page opens with 8080/8443, or with
-free ports when those cannot be used. The private database picks its own free port
-(54329 or the next free one).
+## Instal
 
-Quiet install, from an elevated prompt:
+Klik dua kali file MSI. Halaman **Network** akan menanyakan port dashboard, port perangkat, dan alamat IP reverse proxy. Port apa pun yang bebas dapat digunakan, dan seluruh konfigurasi mengikuti pilihan tersebut: file bootstrap, aturan firewall, serta layanan Windows. Tombol **Next** memvalidasi kedua port di server ini; port yang dipesan Windows (Hyper-V, WSL 2, atau Docker Desktop memesan blok port saat boot) atau sedang dipakai program lain ditolak lengkap dengan alasannya serta saran port yang bebas. Pada instalasi pertama, halaman dimulai dengan `8080`/`8443` (atau port bebas terdekat bila sudah terpakai). PostgreSQL privat memilih port bebasnya sendiri (`54329` atau port bebas berikutnya).
+
+Instalasi senyap (*quiet install*) dari Command Prompt atau PowerShell **Administrator**:
 
 ```powershell
 msiexec /i cendoryx-server-0.2.0-x64.msi PROXYIP=10.0.0.2 DASHBOARDPORT=8080 AGENTPORT=8443 /qn /l*v install.log
 ```
 
-| Property | Default | Meaning |
+| Properti MSI | Default | Arti |
 |---|---|---|
-| `PROXYIP` | empty | Address of the reverse proxy. The firewall rules admit only it; empty means the local subnet. |
-| `DASHBOARDPORT` | 8080 | Dashboard and API port. |
-| `AGENTPORT` | 8443 | Device (mTLS) port. |
+| `PROXYIP` | kosong | Alamat IP reverse proxy. Aturan firewall hanya mengizinkan alamat ini; bila kosong, firewall mengizinkan `LocalSubnet`. |
+| `DASHBOARDPORT` | `8080` | Port Dashboard dan API Admin. |
+| `AGENTPORT` | `8443` | Port jalur agen perangkat (mTLS). |
+| `PURGE` | kosong | Set `PURGE=1` saat uninstall untuk ikut menghapus data dan database di `%ProgramData%\Cendoryx`. |
 
-The chosen values are recorded in `HKLM\SOFTWARE\Cendoryx\Server`. An upgrade or a
-reinstall without these properties keeps them; giving a property changes it (the
-bootstrap file and firewall follow). A quiet install checks the ports the same way and
-stops with the reason before anything else is set up.
+Nilai yang dipilih disimpan di `HKLM\SOFTWARE\Cendoryx\Server`. Upgrade atau instal ulang tanpa properti tersebut mempertahankan nilai lama; memberikan properti baru akan memperbaruinya (file bootstrap dan aturan firewall ikut disesuaikan). Instalasi senyap melakukan validasi port yang sama dan berhenti dengan pesan alasan sebelum mengubah sistem bila port tidak tersedia.
 
-The reverse proxy must forward to the ports chosen here.
+Jika dashboard diakses melalui reverse proxy HTTPS (lihat [`deploy/caddy/Caddyfile.example`](../caddy/Caddyfile.example)), jalankan `setup.ps1` dengan `-DashboardHttps` (atau pastikan `CENDORYX_COOKIE_SECURE=1` ada di `%ProgramData%\Cendoryx\cendoryx.conf` lalu restart service `Cendoryx`):
 
-The install log ends with a `SETUP REQUIRED` line naming the restricted file that holds the one-time code; the code itself is never logged. The same line is in
-`%ProgramData%\Cendoryx\logs\setup.log`. Open the dashboard and enter that code in the
-setup wizard. No file has to be edited afterwards.
+```powershell
+powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode install -ProxyIp 10.0.0.2 -DashboardPort 8080 -AgentPort 8443 -DashboardHttps
+```
 
-## What is where
+Log instalasi diakhiri dengan baris `SETUP REQUIRED` yang menunjuk file terbatas `%ProgramData%\Cendoryx\data\setup-code.txt` berisi kode setup sekali pakai (kodenya sendiri tidak pernah ditulis ke log). Baris yang sama tercatat di `%ProgramData%\Cendoryx\logs\setup.log`. Baca kode tersebut sebagai Administrator, lalu buka dashboard dan jalankan wizard setup. Tidak ada file konfigurasi yang perlu diedit manual setelahnya.
 
-| Item | Location |
+## Firewall & Reverse Proxy (`:8080` vs `:8443`)
+
+| Port default | Peran | Aturan firewall & proxy yang disarankan |
+|---|---|---|
+| `:8080` (`CENDORYX_LISTEN_ADDR`) | Dashboard Web & Admin API (HTTP polos) | Diterminasi HTTPS oleh reverse proxy (mis. Caddy di [`deploy/caddy/Caddyfile.example`](../caddy/Caddyfile.example)). Izinkan `:8080` **hanya** dari IP reverse proxy (`PROXYIP`) atau loopback jika proxy berada di host yang sama. |
+| `:8443` (`CENDORYX_AGENT_LISTEN_ADDR`) | Jalur Agen Perangkat (mTLS + SPKI pin di `cendoryx.exe`) | **Jangan** diterminasi TLS-nya oleh reverse proxy. Perangkat harus terhubung langsung ke `:8443` atau melalui L4 TCP/TLS passthrough. Bila perangkat terhubung langsung tanpa stream proxy, buka aturan firewall Windows untuk `:8443` dari subnet perangkat. |
+
+Catatan: `setup.ps1` saat diberi `-ProxyIp` / `PROXYIP` membuat dua aturan firewall (`Cendoryx dashboard` dan `Cendoryx devices`) yang masing-masing hanya mengizinkan `RemoteAddress` dari IP proxy tersebut; jika `-ProxyIp` kosong, keduanya dibuka ke `LocalSubnet`. Sesuaikan aturan `Cendoryx devices` di Windows Defender Firewall jika perangkat Anda mengakses `:8443` langsung tanpa melewati proxy L4.
+
+## Lokasi File & Layanan
+
+| Komponen | Lokasi |
 |---|---|
-| Programs | `C:\Program Files\Cendoryx\` |
-| Bootstrap file | `%ProgramData%\Cendoryx\cendoryx.conf` |
-| Data (PKI, files) | `%ProgramData%\Cendoryx\data\` |
-| Database cluster | `%ProgramData%\Cendoryx\pgdata\` (port 54329, 127.0.0.1 only) |
-| Logs | `%ProgramData%\Cendoryx\logs\setup.log`, `cendoryx.log` |
-| Backups | `%ProgramData%\Cendoryx\backups\` |
-| Services | `Cendoryx` (`NT SERVICE\Cendoryx`, delayed start), `CendoryxPostgreSQL` (NetworkService), `CendoryxUpdater` (`LocalSystem`, loopback `127.0.0.1:18910`) |
-| Updater config & state | `%ProgramData%\Cendoryx\updater.conf`, `%ProgramData%\Cendoryx\data\updater-cache\`, `updater-backups\`, `updater-logs\` |
-| Scheduled task | `Cendoryx custody retention` |
+| Program | `C:\Program Files\Cendoryx\` (`cendoryx.exe`, `cendoryx-admin.exe`, `cendoryx-updater.exe`, `setup.ps1`, `retention.ps1`, `pgsql\`, `migrations\`) |
+| File bootstrap | `%ProgramData%\Cendoryx\cendoryx.conf` |
+| Data (PKI, APK, setup code) | `%ProgramData%\Cendoryx\data\` |
+| Cluster database | `%ProgramData%\Cendoryx\pgdata\` (port `54329`, `127.0.0.1` saja) |
+| Log | `%ProgramData%\Cendoryx\logs\setup.log`, `cendoryx.log` |
+| Backup | `%ProgramData%\Cendoryx\backups\` |
+| Layanan Windows | `Cendoryx` (`NT SERVICE\Cendoryx`, delayed start), `CendoryxPostgreSQL` (`NetworkService`), `CendoryxUpdater` (`LocalSystem`, loopback `127.0.0.1:18910`) |
+| Konfigurasi & state updater | `%ProgramData%\Cendoryx\updater.conf`, `%ProgramData%\Cendoryx\data\updater-cache\`, `updater-backups\`, `updater-logs\` |
+| Tugas terjadwal | `Cendoryx custody retention` |
 
-## Upgrade, uninstall, backup, restore
+## Upgrade, Uninstall, Backup & Restore
 
-- **Update from Dashboard (recommended):** `setup.ps1` installs the `CendoryxUpdater` Windows
-  service (`%ProgramData%\Cendoryx\updater.conf`, wired automatically into `cendoryx.conf`).
-  In the dashboard (**Instance settings → Updates**), admins can trigger a **1-click online
-  update** (or schedule a daily maintenance window) or **upload an offline signed bundle**
-  (`.tar.gz` / `.zip` targeting `windows-x64` for air-gapped hosts):
-  1. `CendoryxUpdater` verifies the Ed25519 signature, SHA-256 hashes, license entitlement,
-     and checks that no other `msiexec` installation is running.
-  2. It writes a pre-update database dump to `%ProgramData%\Cendoryx\data\updater-backups\` and
-     caches both the current (`N-1`) and new (`N`) MSIs under
-     `%ProgramData%\Cendoryx\data\updater-cache\` (`cendoryx-server-<version>-x64.msi`).
-  3. It persists `%ProgramData%\Cendoryx\data\updater-pending.json` and launches silent MSI
-     execution: `msiexec.exe /i <cached-msi> /qn /norestart /l*v <updater-logs\msi-<run>.log>`.
-     Because the MSI invokes `setup.ps1 -Mode preupgrade`, Windows services are stopped cleanly
-     before files are replaced, keeping *Add/Remove Programs*, PostgreSQL 16, and
-     `cendoryx-updater.exe` in sync.
-  4. When `CendoryxUpdater` starts again after the MSI finishes, it runs `reconcilePending`,
-     waits for `/readyz` and `/v1/version` (or inspects the MSI log status on failure), and
-     records the final `succeeded` or `rolled_back` status.
-- **Rollback (Dashboard or manual `msiexec`):** Click **Rollback to v\<version\>** in the
-  dashboard to launch a silent `msiexec` downgrade using the cached `N-1` MSI from
-  `updater-cache\` (supported because `cendoryx-server.wxs` sets `AllowDowngrades="yes"` on
-  `<MajorUpgrade>`). If the dashboard is unreachable, run an elevated `msiexec` manually:
+- **Pembaruan dari Dashboard (direkomendasikan):** `setup.ps1` memasang layanan `CendoryxUpdater` (`%ProgramData%\Cendoryx\updater.conf`, terhubung otomatis ke `cendoryx.conf`). Di dashboard (**Pengaturan → Pengaturan instalasi → Pembaruan**), admin instansi dapat memicu **Update sekarang** (1-klik online atau terjadwal saat maintenance window) maupun **Unggah & Terapkan** bundle offline bertanda tangan Ed25519 (`.zip` / `.tar.gz` target `windows-x64`):
+  1. `CendoryxUpdater` memverifikasi tanda tangan Ed25519, hash SHA-256, kelayakan lisensi, dan memastikan tidak ada proses `msiexec` lain yang berjalan.
+  2. Menyimpan dump database pra-update ke `%ProgramData%\Cendoryx\data\updater-backups\` serta menyimpan cache MSI `N-1` dan `N` di `%ProgramData%\Cendoryx\data\updater-cache\` (`cendoryx-server-<versi>-x64.msi`).
+  3. Menulis `%ProgramData%\Cendoryx\data\updater-pending.json` dan menjalankan MSI senyap: `msiexec.exe /i <cached-msi> /qn /norestart /l*v <updater-logs\msi-<run>.log>`. Karena MSI memanggil `setup.ps1 -Mode preupgrade`, layanan Windows dihentikan dengan bersih sebelum file diganti.
+  4. Saat `CendoryxUpdater` menyala kembali setelah MSI selesai, ia memeriksa `/readyz` dan `/v1/version` dan mencatat status akhir `succeeded` atau `rolled_back`.
+- **Rollback (Dashboard atau `msiexec` manual):** Klik **Rollback ke v\<versi\>** di halaman **Pembaruan** untuk menurunkan versi memakai MSI `N-1` di `updater-cache\` (didukung karena `cendoryx-server.wxs` menyetel `AllowDowngrades="yes"`). Jika dashboard tidak bisa diakses, jalankan sebagai Administrator:
 
   ```powershell
-  msiexec /i "%ProgramData%\Cendoryx\data\updater-cache\cendoryx-server-<prev-version>-x64.msi" /qn /l*v rollback.log
+  msiexec /i "%ProgramData%\Cendoryx\data\updater-cache\cendoryx-server-<versi-sebelumnya>-x64.msi" /qn /l*v rollback.log
   ```
 
-  Database migrations are expand-only and are not reverted automatically; restore a backup if a
-  full database revert is required.
-- Upgrade (manual CLI): install the newer MSI the same way. It writes a `cendoryx-pre-upgrade-*.zip`
-  backup first. If the new version does not become ready, the MSI rolls back to the
-  installed version.
-- Uninstall: `msiexec /x <msi> /qn` removes the programs and keeps the database and
-  `%ProgramData%\Cendoryx`, so installing again picks them up. Add `PURGE=1` to delete the
-  data as well.
-- Backup by hand: `powershell -File "C:\Program Files\Cendoryx\setup.ps1" -Mode backup`.
-- Restore: `powershell -File "C:\Program Files\Cendoryx\setup.ps1" -Mode restore -Backup <zip>`.
+  Migrasi database bersifat *expand-only* dan tidak dibatalkan otomatis; lakukan restore backup bila perlu kembali ke skema database sebelumnya.
+- **Upgrade (CLI manual):** instal MSI versi lebih baru dengan cara yang sama (`setup.ps1 -Mode preupgrade` otomatis membuat backup `cendoryx-pre-upgrade-*.zip` terlebih dahulu).
+- **Uninstall:** `msiexec /x <msi> /qn` menghapus program namun tetap menyimpan database dan `%ProgramData%\Cendoryx` sehingga instal ulang tetap memakai data lama. Tambahkan `PURGE=1` untuk ikut menghapus seluruh data.
+- **Backup manual:** `powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode backup` (menulis arsip `cendoryx-manual-*.zip` ke `%ProgramData%\Cendoryx\backups\`).
+- **Restore:** `powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode restore -Backup <file.zip> [-Passphrase <frasa-sandi>]`.
 
-## Troubleshooting
+> **PERINGATAN BACKUP OFF-HOST (KUNCI MASTER):**
+> Setiap arsip backup (`.zip`) berisi dump PostgreSQL (`db.dump`), folder data (`data.zip`: CA managed PKI, APK, katalog), dan file bootstrap (`cendoryx.conf` atau `cendoryx.conf.enc`) yang memuat **`CENDORYX_MASTER_KEY`**. Aktifkan **Frasa sandi enkripsi bootstrap** di **Pengaturan → Pengaturan instalasi → Backup** dan **salin file backup secara berkala ke penyimpanan di luar host (off-host)** yang aman. Tanpa salinan off-host + kunci master, seluruh identitas PKI dan rahasia instalasi tidak dapat dipulihkan jika disk server rusak.
 
-- **EDR or antivirus.** Allow `C:\Program Files\Cendoryx\` (both services and the
-  PowerShell setup script that the installer runs) in the EDR/AV policy before installing.
-  If an EDR blocks `cendoryx.exe`, the install fails with 1603 and the System event log
-  shows event 7000 for service Cendoryx with error code 5 (access denied).
-- **Install fails with 1603.** The reason is in the MSI log:
+## Pemecahan Masalah (Troubleshooting)
+
+- **EDR atau antivirus:** Izinkan folder `C:\Program Files\Cendoryx\` (seluruh layanan dan skrip PowerShell setup) di kebijakan EDR/AV sebelum instalasi. Jika EDR memblokir `cendoryx.exe`, instalasi gagal dengan kode `1603` dan Event Log System mencatat event `7000` untuk layanan `Cendoryx` dengan kode error `5` (*access denied*).
+- **Instalasi gagal dengan 1603:** Periksa penyebabnya di log MSI:
   `Get-Content install.log -Encoding Unicode | Select-String 'WixQuietExec:'`.
-- **PostgreSQL does not start** ("pre-existing shared memory block is still in use" in the
-  Application event log, source PostgreSQL). A postgres.exe from an earlier run is still
-  alive. Setup stops those itself; if one survives, reboot.
-- **Port already in use or reserved.** Another program listens on the port, or Windows
-  reserved it for Hyper-V, WSL 2 or Docker Desktop (`netsh int ipv4 show excludedportrange
-  protocol=tcp`). The Network page and a quiet install both refuse such a port and name a
-  free one. The reserved blocks are chosen at boot and can move after a reboot, so a port
-  that worked can become reserved later; the server log then says `bind: An attempt was
-  made to access a socket in a way forbidden by its access permissions`. Run the MSI again
-  and pick other ports (the data is kept), then point the proxy at them.
+- **PostgreSQL gagal menyala** (*"pre-existing shared memory block is still in use"* di Event Log Application, sumber PostgreSQL): masih ada proses `postgres.exe` sisa dari run sebelumnya. `setup.ps1` menghentikan proses sisa secara otomatis; jika masih tertahan, restart server.
+- **Port sudah dipakai atau dipesan Windows:** Program lain sedang memakai port, atau Windows memesannya untuk Hyper-V, WSL 2, atau Docker Desktop (`netsh int ipv4 show excludedportrange protocol=tcp`). Halaman Network dan silent install sama-sama menolak port tersebut dan menawarkan port bebas. Blok port cadangan dipilih ulang tiap boot; jika setelah reboot muncul error `bind: An attempt was made to access a socket in a way forbidden by its access permissions`, jalankan ulang MSI dengan port baru (`DASHBOARDPORT`/`AGENTPORT`) lalu arahkan proxy ke port baru tersebut.
 
-## Mengaktifkan lisensi setelah install
+## Mengaktifkan Lisensi Setelah Instalasi
 
-Release `0.2.3` embeds the authority public key at build time (`CENDORYX_EMBEDDED_LICENSE_KEYS`). For builds without an embedded key, or to add/rotate authority keys without reinstalling:
+Rilis `0.2.3` menanam authority public key secara *build-time* (`CENDORYX_EMBEDDED_LICENSE_KEYS`). Untuk build tanpa embedded key, atau untuk menambah/merotasi authority key tanpa menginstal ulang:
 
-1. Append `CENDORYX_LICENSE_PUBLIC_KEY=k1:<base64>` (format `kid:base64`, comma-separated for multiple keys from License Server `GET /v1/authority-keys`) to `%ProgramData%\Cendoryx\cendoryx.conf` (default `C:\ProgramData\Cendoryx\cendoryx.conf`).
-2. Restart the service from an elevated prompt: `Restart-Service Cendoryx`.
-3. Verify `%ProgramData%\Cendoryx\logs\cendoryx.log` logs `"license verification enabled"` and the Dashboard **Settings → License** card displays the activation form.
-
-Subsequent releases embed the authority keys at build time (`CENDORYX_EMBEDDED_LICENSE_KEYS`).
+1. Tambahkan `CENDORYX_LICENSE_PUBLIC_KEY=k1:<base64>` (format `kid:base64`, dipisah koma untuk beberapa key dari License Server `GET /v1/authority-keys`) ke `%ProgramData%\Cendoryx\cendoryx.conf` (default `C:\ProgramData\Cendoryx\cendoryx.conf`).
+2. Restart layanan dari PowerShell Administrator: `Restart-Service Cendoryx`.
+3. Pastikan `%ProgramData%\Cendoryx\logs\cendoryx.log` mencatat `"license verification enabled"` dan kartu **Pengaturan → Lisensi** menampilkan form aktivasi.
