@@ -2460,6 +2460,23 @@ export const en = {
     "saveDraft": "Save draft",
     "publish": "Publish",
     "discard": "Discard",
+    "draftSavedBadge": "Draft saved",
+    "otherDraftSections": "Unpublished draft changes in: {{sections}}",
+    "publishConfirm": {
+      "title": "Publish policy changes?",
+      "intro": "Publishing applies one shared policy document to all active devices in this group.",
+      "changedSections": "Sections changed vs. published version:",
+      "noneChanged": "Draft matches the currently published policy.",
+      "targetNote": "Target group: {{group}} ({{count}} devices)",
+      "confirm": "Publish policy"
+    },
+    "unsaved": {
+      "title": "Unsaved changes",
+      "body": "You have unsaved edits on this tab. Save them to the group draft before leaving, or discard them?",
+      "saveFirst": "Save first",
+      "discard": "Discard changes",
+      "cancel": "Cancel"
+    },
     "advancedMode": "Advanced mode",
     "advancedKioskHint": "Raw allowlist package list and kiosk JSON stored in this policy.",
     "advancedKioskAllowlist": "Raw allowlist packages (one per line)",

@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, useBlocker, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { ArrowLeft, Check, Globe, Layers, LayoutGrid, Package, Pencil, RefreshCw, ShieldCheck, Smartphone, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, cx } from '../../components/ui'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
-import { inputCls } from '../../components/Modal'
+import { Modal, inputCls } from '../../components/Modal'
 import {
   ApiError, deleteGroup, fetchDevices, fetchGroups, fetchSites, resolveApiBase, shortId, updateGroup,
   type ApiGroup, type ApiSite, type DeviceMode,
@@ -17,6 +17,7 @@ import { useTaxonomy } from '../../app/Taxonomy'
 import { useToast } from '../../app/toast'
 import { groupById, siteById } from '../../mock/data'
 import { useGroupPolicy } from './useGroupPolicy'
+import { CLEAN_TAB_CONTROLS, type TabDirtyControls } from './GroupPolicyControls'
 import { GroupKioskTab } from './GroupKioskTab'
 import { GroupAppsTab } from './GroupAppsTab'
 import { GroupWebTab } from './GroupWebTab'
@@ -58,6 +59,30 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
   const [renaming, setRenaming] = useState<string | null>(null)
   const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
 
+  const tabControlsRef = useRef<TabDirtyControls>(CLEAN_TAB_CONTROLS)
+  const [tabDirty, setTabDirty] = useState(false)
+  const [tabCanSave, setTabCanSave] = useState(true)
+  const [pendingTab, setPendingTab] = useState<GroupTab | null>(null)
+  const bypassBlockerRef = useRef(false)
+
+  const handleDirtyChange = useCallback((controls: TabDirtyControls) => {
+    tabControlsRef.current = controls
+    setTabDirty(controls.dirty)
+    setTabCanSave(controls.canSave)
+  }, [])
+
+  useEffect(() => {
+    tabControlsRef.current = CLEAN_TAB_CONTROLS
+    setTabDirty(false)
+    setTabCanSave(true)
+  }, [activeTab, groupId])
+
+  const blocker = useBlocker({
+    shouldBlockFn: () => !bypassBlockerRef.current && tabControlsRef.current.dirty,
+    enableBeforeUnload: tabDirty,
+    withResolver: true,
+  })
+
   const loadGroup = useCallback(async (signal?: AbortSignal) => {
     if (!base) return
     setLoadingGroup(true)
@@ -93,8 +118,62 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
     return sites.find((s) => s.id === group.site_id)?.name ?? shortId(group.site_id)
   }, [group, sites])
 
-  const setTab = (tab: GroupTab) => {
+  const performTabNav = useCallback((tab: GroupTab) => {
+    bypassBlockerRef.current = true
     void navigate({ to: '/groups/$groupId', params: { groupId }, search: { tab } })
+      .finally(() => { bypassBlockerRef.current = false })
+  }, [groupId, navigate])
+
+  const setTab = (tab: GroupTab) => {
+    if (tab === activeTab) return
+    if (tabControlsRef.current.dirty) {
+      setPendingTab(tab)
+      return
+    }
+    performTabNav(tab)
+  }
+
+  const unsavedOpen = pendingTab !== null || blocker.status === 'blocked'
+
+  const handleUnsavedCancel = () => {
+    setPendingTab(null)
+    if (blocker.status === 'blocked') blocker.reset()
+  }
+
+  const handleUnsavedDiscard = () => {
+    const nextTab = pendingTab
+    setPendingTab(null)
+    tabControlsRef.current.discard()
+    tabControlsRef.current = CLEAN_TAB_CONTROLS
+    setTabDirty(false)
+    if (nextTab) {
+      performTabNav(nextTab)
+    } else if (blocker.status === 'blocked') {
+      bypassBlockerRef.current = true
+      blocker.proceed()
+      queueMicrotask(() => { bypassBlockerRef.current = false })
+    }
+  }
+
+  const handleUnsavedSaveFirst = async () => {
+    const saved = await tabControlsRef.current.saveDraft()
+    if (!saved) {
+      // Keep the user on the current tab so validation/conflict errors are visible.
+      setPendingTab(null)
+      if (blocker.status === 'blocked') blocker.reset()
+      return
+    }
+    const nextTab = pendingTab
+    setPendingTab(null)
+    tabControlsRef.current = CLEAN_TAB_CONTROLS
+    setTabDirty(false)
+    if (nextTab) {
+      performTabNav(nextTab)
+    } else if (blocker.status === 'blocked') {
+      bypassBlockerRef.current = true
+      blocker.proceed()
+      queueMicrotask(() => { bypassBlockerRef.current = false })
+    }
   }
 
   const handleUpdateGroup = async (patch: { name?: string; device_mode?: DeviceMode }) => {
@@ -124,7 +203,8 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
       await deleteGroup(base, group.id)
       reloadTaxonomy()
       toast({ tone: 'ok', title: t('org.deleted', { name: group.name }) })
-      void navigate({ to: '/groups' })
+      bypassBlockerRef.current = true
+      void navigate({ to: '/groups' }).finally(() => { bypassBlockerRef.current = false })
     } catch (e) {
       if (e instanceof ApiError && e.status === 409 && e.code === 'in_use') {
         setGroupErr(t('org.inUse'))
@@ -311,26 +391,36 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
             deviceCount={deviceCount}
             canWrite={canWritePolicy}
             policy={policy}
+            onDirtyChange={handleDirtyChange}
           />
         )}
         {activeTab === 'apps' && (
           <GroupAppsTab
             base={base}
             groupId={groupId}
+            groupName={group.name}
+            deviceCount={deviceCount}
             canWrite={canWritePolicy}
             policy={policy}
+            onDirtyChange={handleDirtyChange}
           />
         )}
         {activeTab === 'web' && (
           <GroupWebTab
+            groupName={group.name}
+            deviceCount={deviceCount}
             canWrite={canWritePolicy}
             policy={policy}
+            onDirtyChange={handleDirtyChange}
           />
         )}
         {activeTab === 'security' && (
           <GroupSecurityTab
+            groupName={group.name}
+            deviceCount={deviceCount}
             canWrite={canWritePolicy}
             policy={policy}
+            onDirtyChange={handleDirtyChange}
           />
         )}
         {activeTab === 'devices' && (
@@ -341,6 +431,27 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
           />
         )}
       </div>
+
+      <Modal
+        open={unsavedOpen}
+        onClose={handleUnsavedCancel}
+        title={t('groupHub.unsaved.title')}
+        footer={
+          <>
+            <Button size="sm" variant="ghost" disabled={policy.busy} onClick={handleUnsavedCancel}>
+              {t('groupHub.unsaved.cancel')}
+            </Button>
+            <Button size="sm" variant="danger" disabled={policy.busy} onClick={handleUnsavedDiscard}>
+              {t('groupHub.unsaved.discard')}
+            </Button>
+            <Button size="sm" variant="primary" disabled={policy.busy || !tabCanSave} onClick={() => void handleUnsavedSaveFirst()}>
+              {t('groupHub.unsaved.saveFirst')}
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[13px] text-ink-2">{t('groupHub.unsaved.body')}</p>
+      </Modal>
 
       {confirmDialog}
     </div>

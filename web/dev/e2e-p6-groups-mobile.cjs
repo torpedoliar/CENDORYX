@@ -9,7 +9,7 @@ const path = require('node:path')
 const { chromium } = require('playwright-core')
 
 const DIST = path.resolve(__dirname, '../dist')
-const SCREENSHOT_DIR = 'C:\\Users\\IT10\\.gemini\\antigravity-cli\\brain\\993b6364-f145-4204-9ad8-35f694deb46c\\scratch'
+const SCREENSHOT_DIR = process.env.P6_SCREENSHOT_DIR ? path.resolve(process.env.P6_SCREENSHOT_DIR) : ''
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -31,6 +31,7 @@ function createState() {
     publishedVersion: 2,
     hasDraft: false,
     injectConflictOnce: false,
+    injectPublishPreflight422: false,
     publishedRules: {
       kiosk: {
         allowlist: ['com.company.wms'],
@@ -199,7 +200,7 @@ function startMockServer(st) {
             st.policyRevision += 1
             return send(409, { error: { code: 'conflict', message: 'revision conflict' } })
           }
-          if (body.expected_revision != null && body.expected_revision !== st.policyRevision) {
+          if (body.revision == null || body.revision !== st.policyRevision) {
             return send(409, { error: { code: 'conflict', message: 'revision conflict' } })
           }
           st.draftRules = body.rules || {}
@@ -208,8 +209,23 @@ function startMockServer(st) {
           return send(200, buildPolicyDetail(st))
         }
         if (req.method === 'POST' && p === '/v1/policies/pol-1/publish') {
-          if (body.expected_revision != null && body.expected_revision !== st.policyRevision) {
+          if (body.revision == null || body.revision !== st.policyRevision) {
             return send(409, { error: { code: 'conflict', message: 'revision conflict' } })
+          }
+          if (st.injectPublishPreflight422) {
+            st.injectPublishPreflight422 = false
+            return send(422, {
+              status: 'kiosk_preflight_failed',
+              reason: 'kiosk preflight blocked',
+              preflight: {
+                ready: false,
+                target_device_count: 1,
+                satisfied_count: 0,
+                offline_cached_count: 0,
+                publish_blocked_reason: 'no_capable_target_devices',
+                unmet_devices: [],
+              },
+            })
           }
           if (st.hasDraft) {
             st.publishedRules = st.draftRules
@@ -220,7 +236,13 @@ function startMockServer(st) {
           return send(200, buildPolicyDetail(st))
         }
         if (req.method === 'POST' && p === '/v1/policies/pol-1/kiosk-preflight') {
-          return send(200, { ok: true, blocked_by: [], warnings: [], device_count: st.devices.length })
+          return send(200, {
+            ready: true,
+            target_device_count: st.devices.length,
+            satisfied_count: st.devices.length,
+            offline_cached_count: 0,
+            unmet_devices: [],
+          })
         }
         if (req.method === 'GET' && p === '/v1/policies/pol-1/managed-config/schemas') {
           return send(200, { apps: [] })
@@ -354,15 +376,37 @@ async function main() {
     assert.ok(await page.getByText('Gudang Bekasi').first().isVisible(), 'Site shown in header')
     assert.ok(await page.getByRole('button', { name: 'Ubah nama' }).isVisible(), 'Owner sees Rename button')
 
-    // 2. Kiosk tab: Mode lanjutan collapsed by default, expands on click
+    // 2. Kiosk tab: Mode lanjutan collapsed by default + save-then-publish 422 preflight stays visible
     const kioskAdv = page.getByTestId('kiosk-advanced-mode')
     await kioskAdv.waitFor()
     assert.equal(await kioskAdv.getAttribute('open'), null, 'Kiosk Mode lanjutan collapsed by default')
     await kioskAdv.locator('summary').click()
     assert.notEqual(await kioskAdv.getAttribute('open'), null, 'Kiosk Mode lanjutan expands on click')
 
+    // Medium 1: modify kiosk title, trigger Review -> Confirm publish -> Publish modal, server rejects 422 after draft save bumps revision.
+    st.injectPublishPreflight422 = true
+    const headerTitleInput = page.getByLabel('Header title').or(page.getByLabel('Judul header'))
+    await headerTitleInput.fill('Station Alpha')
+    await page.getByRole('button', { name: /Tinjau & terbitkan/ }).click()
+    const reviewRegion = page.getByRole('region', { name: /Tinjau dampak perubahan kiosk/i })
+    await reviewRegion.waitFor()
+    await reviewRegion.getByRole('button', { name: /Konfirmasi terbitkan/i }).click()
+    const kioskConfirmModal = page.getByRole('dialog', { name: /Terbitkan perubahan kebijakan/i })
+    await kioskConfirmModal.waitFor()
+    assert.ok(await kioskConfirmModal.getByTestId('publish-diff-sections').getByText('Kiosk').isVisible(), 'Publish modal lists Kiosk section')
+    await kioskConfirmModal.getByRole('button', { name: 'Terbitkan kebijakan' }).click()
+    const preflightAlert = page.getByRole('alert').filter({ hasText: /Belum ada perangkat Android aktif/i }).first()
+    await preflightAlert.waitFor()
+    await page.waitForTimeout(250)
+    assert.equal(await preflightAlert.isVisible(), true, 'Preflight 422 alert must stay visible after save-then-publish revision bump')
+    // Reset server draft to published baseline before testing cross-tab Apps + Web diff
+    st.draftRules = JSON.parse(JSON.stringify(st.publishedRules))
+    st.hasDraft = false
+    st.policyRevision += 1
+    await page.goto(urlFor('/groups/grp-1?tab=apps'), { waitUntil: 'networkidle' })
+    await page.reload({ waitUntil: 'networkidle' })
+
     // 3. Apps tab: blocklist add + save draft + catalog shortcut
-    await page.getByRole('tab', { name: 'Aplikasi' }).click()
     const pkgInput = page.getByPlaceholder('com.example.aplikasi')
     await pkgInput.fill('com.example.game')
     await page.getByRole('button', { name: 'Blokir aplikasi' }).click()
@@ -372,8 +416,12 @@ async function main() {
     await page.waitForTimeout(200)
     assert.deepEqual(st.draftRules.apps.blocked, ['com.example.game'], 'Apps blocked list saved in draft')
 
-    // 4. Web tab: validation, save draft, publish, reload persistence
+    // 4. Web tab: cross-tab draft badge (Apps), validation, publish diff modal (Apps + Web), reload persistence
     await page.getByRole('tab', { name: 'Web' }).click()
+    const crossTabBadge = page.getByTestId('cross-tab-draft-badge')
+    await crossTabBadge.waitFor()
+    assert.ok((await crossTabBadge.innerText()).includes('Aplikasi'), 'Clean Web tab surfaces cross-tab draft in Aplikasi')
+
     await page.getByRole('radio', { name: 'Blokir domain dalam daftar' }).click()
     const domainBox = page.getByLabel('Daftar domain (satu per baris)')
     await domainBox.fill('*.bad.com')
@@ -384,14 +432,19 @@ async function main() {
     await page.getByRole('button', { name: 'Simpan draf' }).click()
     await page.waitForTimeout(200)
     await page.getByRole('button', { name: 'Terbitkan' }).click()
-    await page.waitForTimeout(200)
+    const webConfirmModal = page.getByRole('dialog', { name: /Terbitkan perubahan kebijakan/i })
+    await webConfirmModal.waitFor()
+    const diffPills = await webConfirmModal.getByTestId('publish-diff-sections').innerText()
+    assert.ok(diffPills.includes('Aplikasi') && diffPills.includes('Web'), `Publish confirm modal lists Aplikasi and Web, got: ${diffPills}`)
+    await webConfirmModal.getByRole('button', { name: 'Terbitkan kebijakan' }).click()
+    await page.waitForTimeout(250)
     assert.equal(st.publishedRules.web_filter.mode, 'blocklist')
     assert.deepEqual(st.publishedRules.web_filter.domains, ['facebook.com', 'tiktok.com'])
 
     await page.goto(urlFor('/groups/grp-1?tab=web'), { waitUntil: 'networkidle' })
     assert.equal(await page.getByLabel('Daftar domain (satu per baris)').inputValue(), 'facebook.com\ntiktok.com')
 
-    // 5. 409 revision conflict handling
+    // 5. 409 revision conflict handling + Medium 2b unsaved dirty guard
     const prevRev = st.policyRevision
     st.injectConflictOnce = true
     await page.getByLabel('Daftar domain (satu per baris)').fill('youtube.com')
@@ -401,8 +454,35 @@ async function main() {
     assert.equal(st.policyRevision, prevRev + 1, 'Server bumped revision on simulated conflict')
     assert.deepEqual(st.publishedRules.web_filter.domains, ['facebook.com', 'tiktok.com'], '409 conflict must not overwrite existing rules')
 
-    // 6. Security tab: Kata sandi layar kunci, Mode lanjutan collapsed by default, save draft
+    // Medium 2b: unsaved edits on Web tab -> switching tab asks Cancel / Discard / Save first
+    await page.getByLabel('Daftar domain (satu per baris)').fill('reddit.com')
     await page.getByRole('tab', { name: 'Keamanan' }).click()
+    const unsavedDlg = page.getByRole('dialog', { name: /Perubahan belum disimpan/i })
+    await unsavedDlg.waitFor()
+    await unsavedDlg.getByRole('button', { name: 'Batal' }).click()
+    await unsavedDlg.waitFor({ state: 'detached' })
+    assert.equal(await unsavedDlg.count(), 0, 'Cancel closes unsaved dialog')
+    assert.equal(await page.getByLabel('Daftar domain (satu per baris)').inputValue(), 'reddit.com', 'Cancel preserves unsaved edit on Web tab')
+
+    // Save first proceeds to Security tab cleanly
+    await page.getByRole('tab', { name: 'Keamanan' }).click()
+    await unsavedDlg.waitFor()
+    await unsavedDlg.getByRole('button', { name: 'Simpan dulu' }).click()
+    await page.waitForTimeout(250)
+    assert.deepEqual(st.draftRules.web_filter.domains, ['reddit.com'], 'Save first saved Web draft before switching tab')
+
+    // Also test leaving page guard + Discard
+    await page.getByText('Kata sandi layar kunci').waitFor()
+    await page.getByRole('radiogroup', { name: 'Tangkapan layar' }).getByRole('radio', { name: 'Blokir', exact: true }).click()
+    await page.getByRole('link', { name: 'Grup', exact: true }).first().click()
+    await unsavedDlg.waitFor()
+    await unsavedDlg.getByRole('button', { name: 'Buang' }).click()
+    await page.waitForTimeout(150)
+    assert.ok(page.url().endsWith('#/groups') || page.url().includes('#/groups?'), 'Discard leaves group page after confirming')
+
+    // Re-enter Security tab cleanly
+    await page.goto(urlFor('/groups/grp-1?tab=security'), { waitUntil: 'networkidle' })
+    await page.getByText('Kata sandi layar kunci').waitFor()
     assert.ok(await page.getByText('Kata sandi layar kunci').isVisible(), 'Indonesian term Kata sandi layar kunci visible')
     const secAdv = page.getByTestId('security-advanced-mode')
     assert.equal(await secAdv.getAttribute('open'), null, 'Security Mode lanjutan collapsed by default')
@@ -446,14 +526,24 @@ async function main() {
     assert.equal(await page.getByRole('button', { name: 'Pindah grup' }).count(), 0, 'Viewer cannot move group')
     assert.equal(await page.getByRole('button', { name: 'Lepas perangkat' }).count(), 0, 'Viewer cannot release device')
 
-    // 8. 375x812 Mobile responsiveness + Drawer + 2 screenshots
+    // Low 3: read-only viewer sees readOnlyNotice and disabled ExitPinControl / ManagedConfigEditor
+    await page.goto(urlFor('/groups/grp-1?tab=apps'), { waitUntil: 'networkidle' })
+    await page.getByText(/Akses hanya baca/).first().waitFor()
+    assert.ok(await page.getByText(/Akses hanya baca/).first().isVisible(), 'Viewer sees readOnlyNotice on Apps tab')
+    assert.equal(await page.getByLabel(/Perangkat referensi|Pilih perangkat/i).count(), 1, 'ManagedConfigEditor hides interactive device select for read-only viewer')
+    await page.goto(urlFor('/groups/grp-1?tab=security'), { waitUntil: 'networkidle' })
+    await page.getByText(/Akses hanya baca/).first().waitFor()
+    assert.ok(await page.getByText(/Akses hanya baca/).first().isVisible(), 'Viewer sees readOnlyNotice on Security tab')
+    assert.equal(await page.getByLabel('PIN keluar', { exact: true }).isDisabled(), true, 'ExitPinControl input disabled for viewer')
+
+    // 8. 375x812 Mobile responsiveness + Drawer + Low 1 (focus outside & >= lg auto-close) + optional screenshots
     st.role = 'owner'
-    fs.mkdirSync(SCREENSHOT_DIR, { recursive: true })
+    if (SCREENSHOT_DIR) fs.mkdirSync(SCREENSHOT_DIR, { recursive: true })
     await page.setViewportSize({ width: 375, height: 812 })
 
     await page.goto(urlFor('/groups/grp-1?tab=kiosk'), { waitUntil: 'networkidle' })
     await page.reload({ waitUntil: 'networkidle' })
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'p6-mobile-group-detail.png') })
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'p6-mobile-group-detail.png') })
 
     const menuBtn = page.locator('button[aria-controls="mobile-nav-drawer"]')
     await menuBtn.waitFor()
@@ -463,9 +553,29 @@ async function main() {
     await menuBtn.click()
     const drawer = page.locator('#mobile-nav-drawer')
     await drawer.waitFor()
-    await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'p6-mobile-drawer.png') })
+    if (SCREENSHOT_DIR) await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'p6-mobile-drawer.png') })
+
+    // Low 1: CommandPalette open while drawer open -> Tab does not trap inside drawer, Escape closes CommandPalette first
+    await page.keyboard.press('Control+k')
+    const cmdkInput = page.locator('[cmdk-input], input[placeholder*="Cari"], [role="dialog"] input').last()
+    await cmdkInput.waitFor()
+    await page.keyboard.press('Tab')
+    const activeInDrawer = await page.evaluate(() => {
+      const d = document.getElementById('mobile-nav-drawer')
+      return Boolean(d && d.contains(document.activeElement))
+    })
+    assert.equal(activeInDrawer, false, 'Drawer focus trap must not intercept Tab when focus is outside drawer')
+    await page.keyboard.press('Escape')
+
+    // Low 1: resizing viewport >= 1024px auto-closes drawer
+    await page.setViewportSize({ width: 1280, height: 860 })
+    await page.waitForTimeout(100)
+    assert.equal(await drawer.count(), 0, 'Drawer auto-closes when viewport becomes >= lg')
+    await page.setViewportSize({ width: 375, height: 812 })
 
     // Escape closes drawer
+    await menuBtn.click()
+    await drawer.waitFor()
     await page.keyboard.press('Escape')
     assert.equal(await drawer.count(), 0, 'Escape closes mobile drawer')
 

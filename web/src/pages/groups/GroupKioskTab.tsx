@@ -14,7 +14,8 @@ import {
   buildKioskPayload, BuilderWorkspace, configFromPolicyKioskRule, Field, KioskReviewPanel,
   modelKey, ModelOverridesSection, PKG_RE, PROTECTED_OVERRIDE_PKGS, type DeviceModelGroup,
 } from '../kiosk/KioskBuilderShared'
-import type { GroupPolicyHandle } from './useGroupPolicy'
+import { OtherDraftBadge, PublishConfirmModal, type TabDirtyControls } from './GroupPolicyControls'
+import type { GroupPolicyHandle, PolicySection } from './useGroupPolicy'
 
 export function GroupKioskTab({
   base,
@@ -23,6 +24,7 @@ export function GroupKioskTab({
   deviceCount,
   canWrite,
   policy,
+  onDirtyChange,
 }: {
   base: string
   groupId: string
@@ -30,6 +32,7 @@ export function GroupKioskTab({
   deviceCount: number
   canWrite: boolean
   policy: GroupPolicyHandle
+  onDirtyChange?: (controls: TabDirtyControls) => void
 }) {
   const { t, i18n } = useTranslation()
   const detail = policy.detail
@@ -49,20 +52,27 @@ export function GroupKioskTab({
   const [tablet, setTablet] = useState(false)
   const [lang, setLang] = useState<'en' | 'id'>((i18n.language as 'en' | 'id') ?? 'en')
   const [rawAllowText, setRawAllowText] = useState('')
+  const [publishConfirmSections, setPublishConfirmSections] = useState<PolicySection[] | null>(null)
 
   useEffect(() => {
     const cfg = configFromPolicyKioskRule(kioskRule, groupName)
     setBaseline(cfg)
     setDraft(cfg)
     setNewPin('')
-    setLocalError('')
-    setPreflight(null)
-    setPreflightError('')
     const allow = Array.isArray(kioskRule?.['allowlist'])
       ? (kioskRule['allowlist'] as unknown[]).filter((x): x is string => typeof x === 'string')
       : []
     setRawAllowText(allow.join('\n'))
   }, [detail?.id, detail?.revision, groupId, groupName])
+
+  // Only clear errors/preflight when switching group or policy record, never on own save revision bump.
+  useEffect(() => {
+    setLocalError('')
+    setPreflight(null)
+    setPreflightError('')
+    setReviewOpen(false)
+    setPublishConfirmSections(null)
+  }, [detail?.id, groupId])
 
   useEffect(() => {
     const c = new AbortController()
@@ -147,12 +157,15 @@ export function GroupKioskTab({
       return { ...d, [k]: v }
     })
   }
-  const setStrip = (k: keyof KioskConfig['strip'], v: boolean) =>
+  const setStrip = (k: keyof KioskConfig['strip'], v: boolean) => {
+    setPreflight(null)
+    setLocalError('')
     setDraft((d) => ({ ...d, strip: { ...d.strip, [k]: v } }))
+  }
 
-  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline) || newPin !== ''
+  const dirty = Boolean(detail) && (JSON.stringify(draft) !== JSON.stringify(baseline) || newPin !== '')
 
-  const buildPatch = async (opts: { skipPinValidation?: boolean } = {}) => {
+  const buildPatch = useCallback(async (opts: { skipPinValidation?: boolean } = {}) => {
     if (!opts.skipPinValidation && newPin && !validExitPin(newPin)) {
       throw new LocalValidationError('pol.live.rule.exitPinInvalid')
     }
@@ -168,7 +181,7 @@ export function GroupKioskTab({
       }
       return { ...rules, kiosk: mergedKiosk }
     }
-  }
+  }, [draft, newPin])
 
   const runPreflight = async () => {
     if (!detail) return
@@ -192,13 +205,42 @@ export function GroupKioskTab({
     void runPreflight()
   }
 
-  const saveDraft = async () => {
-    if (!detail || !canWrite || policy.busy) return
+  const saveDraft = useCallback(async (): Promise<boolean> => {
+    if (!detail || !canWrite || policy.busy) return false
     setLocalError('')
     try {
       const patchFn = await buildPatch()
       const saved = await policy.saveRulesPatch(patchFn)
-      if (saved) setNewPin('')
+      if (saved) {
+        setNewPin('')
+        return true
+      }
+      return false
+    } catch (e) {
+      setLocalError(formatUserError(e, t, 'kiosk.liveError'))
+      return false
+    }
+  }, [buildPatch, canWrite, detail, policy, t])
+
+  const discard = useCallback(() => {
+    setDraft(baseline)
+    setNewPin('')
+    setPreflight(null)
+    setLocalError('')
+  }, [baseline])
+
+  useEffect(() => {
+    onDirtyChange?.({ dirty, canSave: true, saveDraft, discard })
+  }, [dirty, discard, onDirtyChange, saveDraft])
+
+  const openPublishDialog = async () => {
+    if (!detail || !canWrite || policy.busy) return
+    setLocalError('')
+    try {
+      const needSave = dirty || !detail.has_draft
+      const patchFn = needSave ? await buildPatch() : undefined
+      const candidate = patchFn ? patchFn(policy.rules) : policy.rules
+      setPublishConfirmSections(policy.diffAgainstPublished(candidate))
     } catch (e) {
       setLocalError(formatUserError(e, t, 'kiosk.liveError'))
     }
@@ -214,6 +256,7 @@ export function GroupKioskTab({
       if (published) {
         setReviewOpen(false)
         setPreflight(null)
+        setLocalError('')
         setNewPin('')
       }
     } catch (e) {
@@ -223,6 +266,8 @@ export function GroupKioskTab({
       } else {
         setLocalError(formatUserError(e, t, 'kiosk.liveError'))
       }
+    } finally {
+      setPublishConfirmSections(null)
     }
   }
 
@@ -251,7 +296,7 @@ export function GroupKioskTab({
               <span className="size-2 rounded-full bg-safety" />{t('kiosk.draft')}
             </span>
           ) : detail.has_draft ? (
-            <Badge tone="warn">{t('kiosk.draft')}</Badge>
+            <Badge tone="warn">{t('groupHub.draftSavedBadge')}</Badge>
           ) : detail.published_version != null ? (
             <span className="flex items-center gap-1.5 font-mono text-[13px] text-ink-3">
               <Check className="size-3.5 text-ok" />{t('kiosk.published', { v: detail.published_version })}
@@ -259,10 +304,11 @@ export function GroupKioskTab({
           ) : (
             <span className="font-mono text-[13px] text-ink-3">{t('kiosk.neverPublished')}</span>
           )}
+          <OtherDraftBadge storedDraftSections={policy.storedDraftSections} currentSection="kiosk" />
         </div>
         {canWrite && (
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={!dirty || policy.busy} onClick={() => { setDraft(baseline); setNewPin(''); setPreflight(null); setLocalError('') }}>
+            <Button size="sm" disabled={!dirty || policy.busy} onClick={discard}>
               <Undo2 className="size-4" />{t('kiosk.discard')}
             </Button>
             <Button size="sm" disabled={!dirty || policy.busy} onClick={() => void saveDraft()}>
@@ -297,10 +343,20 @@ export function GroupKioskTab({
           preflightLoading={preflightLoading}
           preflightError={preflightError}
           onRecheck={() => void runPreflight()}
-          onConfirm={() => void confirmPublish()}
+          onConfirm={() => void openPublishDialog()}
           onCancel={() => setReviewOpen(false)}
         />
       )}
+
+      <PublishConfirmModal
+        open={publishConfirmSections !== null}
+        onClose={() => setPublishConfirmSections(null)}
+        onConfirm={() => void confirmPublish()}
+        busy={policy.busy}
+        sections={publishConfirmSections ?? []}
+        groupName={groupName}
+        deviceCount={deviceCount}
+      />
 
       <BuilderWorkspace
         containerClassName="px-0"
@@ -331,7 +387,7 @@ export function GroupKioskTab({
             {canWrite && (
               <Field label={t('kiosk.setPinLabel')}>
                 <input aria-label={t('kiosk.setPinLabel')} type="password" inputMode="numeric" autoComplete="new-password"
-                  value={newPin} onChange={(e) => setNewPin(e.target.value)}
+                  value={newPin} onChange={(e) => { setNewPin(e.target.value); setPreflight(null); setLocalError('') }}
                   placeholder="••••••" className="h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[14px] outline-none focus:border-ink" />
               </Field>
             )}

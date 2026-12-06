@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { AlertTriangle, ExternalLink, Package, Plus, RefreshCw, Rocket, Save, Trash2, Undo2 } from 'lucide-react'
+import { ExternalLink, Package, Plus, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import { fetchDeviceApps, fetchDevices, type ApiDevice, type ApiDeviceApp, type ManagedConfigRule } from '../../lib/api'
@@ -8,6 +8,7 @@ import { formatUserError } from '../../lib/errors'
 import { ManagedConfigEditor } from '../policies/ManagedConfigEditor'
 import { packagesIn } from '../policies/inventoryAppChange'
 import { PKG_RE } from '../kiosk/KioskBuilderShared'
+import { GroupPolicyActionBar, type TabDirtyControls } from './GroupPolicyControls'
 import type { GroupPolicyHandle } from './useGroupPolicy'
 
 const PROTECTED_BLOCK_PKGS = new Set(['id.cendoryx.agent', 'android', 'com.android.systemui'])
@@ -15,13 +16,19 @@ const PROTECTED_BLOCK_PKGS = new Set(['id.cendoryx.agent', 'android', 'com.andro
 export function GroupAppsTab({
   base,
   groupId,
+  groupName,
+  deviceCount,
   canWrite,
   policy,
+  onDirtyChange,
 }: {
   base: string
   groupId: string
+  groupName: string
+  deviceCount: number
   canWrite: boolean
   policy: GroupPolicyHandle
+  onDirtyChange?: (controls: TabDirtyControls) => void
 }) {
   const { t } = useTranslation()
   const detail = policy.detail
@@ -70,16 +77,42 @@ export function GroupAppsTab({
     return () => c.abort()
   }, [base, selectedDeviceId, t])
 
+  const dirty =
+    Boolean(detail) &&
+    (JSON.stringify(blocked) !== JSON.stringify(savedBlocked) ||
+      JSON.stringify(managedConfig ?? null) !== JSON.stringify(savedManaged ?? null))
+
+  const patchFn = useCallback((rules: Record<string, unknown>) => {
+    const next = { ...rules }
+    if (blocked.length > 0) next['apps'] = { blocked }
+    else delete next['apps']
+    if (managedConfig) next['managed_config'] = managedConfig
+    else delete next['managed_config']
+    return next
+  }, [blocked, managedConfig])
+
+  const saveDraft = useCallback(async () => {
+    if (!canWrite || policy.busy) return false
+    const saved = await policy.saveRulesPatch(patchFn)
+    return Boolean(saved)
+  }, [canWrite, patchFn, policy])
+
+  const discard = useCallback(() => {
+    setBlocked(packagesIn(policy.rules, 'apps'))
+    setManagedConfig(policy.rules['managed_config'] as ManagedConfigRule | undefined)
+    setPkgError('')
+  }, [policy.rules])
+
+  useEffect(() => {
+    onDirtyChange?.({ dirty, canSave: true, saveDraft, discard })
+  }, [dirty, discard, onDirtyChange, saveDraft])
+
   if (policy.loading && !detail) {
     return <p className="text-[13px] text-ink-3">{t('groupHub.policyLoading')}</p>
   }
   if (!detail) {
     return <p className="text-[13px] text-ink-3">{policy.error || t('groupHub.policyMissing')}</p>
   }
-
-  const dirty =
-    JSON.stringify(blocked) !== JSON.stringify(savedBlocked) ||
-    JSON.stringify(managedConfig ?? null) !== JSON.stringify(savedManaged ?? null)
 
   const addBlocked = () => {
     const pkg = pkgInput.trim()
@@ -97,47 +130,20 @@ export function GroupAppsTab({
     setBlocked((prev) => (prev.includes(pkg) ? prev.filter((x) => x !== pkg) : [...prev, pkg]))
   }
 
-  const patchFn = (rules: Record<string, unknown>) => {
-    const next = { ...rules }
-    if (blocked.length > 0) next['apps'] = { blocked }
-    else delete next['apps']
-    if (managedConfig) next['managed_config'] = managedConfig
-    else delete next['managed_config']
-    return next
-  }
-
   return (
     <div className="space-y-4">
-      {canWrite && (
-        <div className="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 sm:px-5">
-          <span className="text-[13px] text-ink-2">
-            {dirty ? t('kiosk.draft') : detail.has_draft ? t('pol.live.draftBadge') : detail.published_version != null ? t('kiosk.published', { v: detail.published_version }) : t('kiosk.neverPublished')}
-          </span>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={!dirty || policy.busy} onClick={() => { setBlocked(savedBlocked); setManagedConfig(savedManaged); setPkgError('') }}>
-              <Undo2 className="size-4" />{t('groupHub.discard')}
-            </Button>
-            <Button size="sm" disabled={!dirty || policy.busy} onClick={() => void policy.saveRulesPatch(patchFn)}>
-              <Save className="size-4" />{t('groupHub.saveDraft')}
-            </Button>
-            <Button size="sm" variant="primary" disabled={policy.busy || (!dirty && !detail.has_draft)} onClick={() => void policy.saveAndPublish(dirty ? patchFn : undefined)}>
-              <Rocket className="size-4" />{t('groupHub.publish')}
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {policy.error && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-card border border-danger/40 bg-danger-soft px-4 py-2.5 text-[13px] text-danger">
-          <AlertTriangle className="size-4 shrink-0" />
-          <span>{policy.error}</span>
-          {policy.conflict && (
-            <Button size="sm" className="ml-auto" onClick={() => void policy.reload()}>
-              <RefreshCw className="size-3.5" />{t('live.reload')}
-            </Button>
-          )}
-        </div>
-      )}
+      <GroupPolicyActionBar
+        section="apps"
+        canWrite={canWrite}
+        dirty={dirty}
+        policy={policy}
+        groupName={groupName}
+        deviceCount={deviceCount}
+        onDiscard={discard}
+        onSaveDraft={saveDraft}
+        buildCandidateRules={() => patchFn(policy.rules)}
+        onConfirmPublish={async () => Boolean(await policy.saveAndPublish(dirty ? patchFn : undefined))}
+      />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card className="p-4 sm:p-5">
@@ -195,6 +201,7 @@ export function GroupAppsTab({
               group={groupId}
               rule={managedConfig}
               change={setManagedConfig}
+              readOnly={!canWrite}
             />
           </div>
         </Card>

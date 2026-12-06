@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
-import { AlertTriangle, Globe, RefreshCw, Rocket, Save, Undo2 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Globe } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
+import { Badge, Card, MechLabel, Segmented } from '../../components/ui'
+import { GroupPolicyActionBar, type TabDirtyControls } from './GroupPolicyControls'
 import type { GroupPolicyHandle } from './useGroupPolicy'
 
 type WebFilterMode = 'off' | 'blocklist' | 'allowlist'
@@ -24,11 +25,17 @@ function readWebFilter(rules: Record<string, unknown>): { mode: WebFilterMode; d
 }
 
 export function GroupWebTab({
+  groupName,
+  deviceCount,
   canWrite,
   policy,
+  onDirtyChange,
 }: {
+  groupName: string
+  deviceCount: number
   canWrite: boolean
   policy: GroupPolicyHandle
+  onDirtyChange?: (controls: TabDirtyControls) => void
 }) {
   const { t } = useTranslation()
   const detail = policy.detail
@@ -58,6 +65,35 @@ export function GroupWebTab({
     return { domains, lineErrors }
   }, [rawText])
 
+  const effectiveDomains = mode === 'off' ? [] : parsed.domains
+  const tooMany = mode !== 'off' && effectiveDomains.length > 100
+  const hasErrors = mode !== 'off' && (parsed.lineErrors.length > 0 || tooMany)
+
+  const dirty =
+    Boolean(detail) &&
+    (mode !== saved.mode ||
+      (mode !== 'off' && (hasErrors || JSON.stringify(effectiveDomains) !== JSON.stringify(saved.domains))))
+
+  const patchFn = useCallback((rules: Record<string, unknown>) => ({
+    ...rules,
+    web_filter: { mode, domains: effectiveDomains },
+  }), [effectiveDomains, mode])
+
+  const saveDraft = useCallback(async () => {
+    if (!canWrite || policy.busy || hasErrors) return false
+    const res = await policy.saveRulesPatch(patchFn)
+    return Boolean(res)
+  }, [canWrite, hasErrors, patchFn, policy])
+
+  const discard = useCallback(() => {
+    setMode(saved.mode)
+    setRawText(saved.domains.join('\n'))
+  }, [saved.domains, saved.mode])
+
+  useEffect(() => {
+    onDirtyChange?.({ dirty, canSave: !hasErrors, saveDraft, discard })
+  }, [dirty, discard, hasErrors, onDirtyChange, saveDraft])
+
   if (policy.loading && !detail) {
     return <p className="text-[13px] text-ink-3">{t('groupHub.policyLoading')}</p>
   }
@@ -65,51 +101,22 @@ export function GroupWebTab({
     return <p className="text-[13px] text-ink-3">{policy.error || t('groupHub.policyMissing')}</p>
   }
 
-  const effectiveDomains = mode === 'off' ? [] : parsed.domains
-  const tooMany = mode !== 'off' && effectiveDomains.length > 100
-  const hasErrors = mode !== 'off' && (parsed.lineErrors.length > 0 || tooMany)
-
-  const dirty =
-    mode !== saved.mode ||
-    (mode !== 'off' && JSON.stringify(effectiveDomains) !== JSON.stringify(saved.domains))
-
-  const patchFn = (rules: Record<string, unknown>) => ({
-    ...rules,
-    web_filter: { mode, domains: effectiveDomains },
-  })
-
   return (
     <div className="space-y-4">
-      {canWrite && (
-        <div className="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 sm:px-5">
-          <span className="text-[13px] text-ink-2">
-            {dirty ? t('kiosk.draft') : detail.has_draft ? t('pol.live.draftBadge') : detail.published_version != null ? t('kiosk.published', { v: detail.published_version }) : t('kiosk.neverPublished')}
-          </span>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={!dirty || policy.busy} onClick={() => { setMode(saved.mode); setRawText(saved.domains.join('\n')) }}>
-              <Undo2 className="size-4" />{t('groupHub.discard')}
-            </Button>
-            <Button size="sm" disabled={!dirty || policy.busy || hasErrors} onClick={() => void policy.saveRulesPatch(patchFn)}>
-              <Save className="size-4" />{t('groupHub.saveDraft')}
-            </Button>
-            <Button size="sm" variant="primary" disabled={policy.busy || hasErrors || (!dirty && !detail.has_draft)} onClick={() => void policy.saveAndPublish(dirty ? patchFn : undefined)}>
-              <Rocket className="size-4" />{t('groupHub.publish')}
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {policy.error && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-card border border-danger/40 bg-danger-soft px-4 py-2.5 text-[13px] text-danger">
-          <AlertTriangle className="size-4 shrink-0" />
-          <span>{policy.error}</span>
-          {policy.conflict && (
-            <Button size="sm" className="ml-auto" onClick={() => void policy.reload()}>
-              <RefreshCw className="size-3.5" />{t('live.reload')}
-            </Button>
-          )}
-        </div>
-      )}
+      <GroupPolicyActionBar
+        section="web"
+        canWrite={canWrite}
+        dirty={dirty}
+        canSave={!hasErrors}
+        canPublish={!hasErrors}
+        policy={policy}
+        groupName={groupName}
+        deviceCount={deviceCount}
+        onDiscard={discard}
+        onSaveDraft={saveDraft}
+        buildCandidateRules={() => (hasErrors ? null : patchFn(policy.rules))}
+        onConfirmPublish={async () => Boolean(await policy.saveAndPublish(dirty ? patchFn : undefined))}
+      />
 
       <Card className="p-4 sm:p-5">
         <div className="flex flex-wrap items-center gap-2">
@@ -125,6 +132,7 @@ export function GroupWebTab({
           <div className="overflow-x-auto">
             <div className="mb-1.5"><MechLabel>{t('groupHub.web.modeLabel')}</MechLabel></div>
             <Segmented
+              disabled={!canWrite}
               label={t('groupHub.web.modeLabel')}
               value={mode}
               onChange={(v) => { if (canWrite) setMode(v) }}

@@ -2463,6 +2463,23 @@ export const id: Shape<typeof en> = {
     "saveDraft": "Simpan draf",
     "publish": "Terbitkan",
     "discard": "Buang perubahan",
+    "draftSavedBadge": "Draf tersimpan",
+    "otherDraftSections": "Ada draf belum terbit di: {{sections}}",
+    "publishConfirm": {
+      "title": "Terbitkan perubahan kebijakan?",
+      "intro": "Menerbitkan kebijakan akan menerapkan satu dokumen gabungan ke semua perangkat aktif di grup ini.",
+      "changedSections": "Bagian yang berubah dibanding versi terbit:",
+      "noneChanged": "Draf saat ini sama dengan versi yang sudah terbit.",
+      "targetNote": "Grup target: {{group}} ({{count}} perangkat)",
+      "confirm": "Terbitkan kebijakan"
+    },
+    "unsaved": {
+      "title": "Perubahan belum disimpan",
+      "body": "Anda memiliki perubahan yang belum disimpan di tab ini. Simpan ke draf grup sebelum berpindah, atau buang perubahan?",
+      "saveFirst": "Simpan dulu",
+      "discard": "Buang",
+      "cancel": "Batal"
+    },
     "advancedMode": "Mode lanjutan",
     "advancedKioskHint": "Daftar paket allowlist mentah dan JSON kiosk yang tersimpan pada kebijakan ini.",
     "advancedKioskAllowlist": "Daftar allowlist mentah (satu per baris)",

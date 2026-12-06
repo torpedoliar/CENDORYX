@@ -108,12 +108,13 @@ export function RuleRow({ label, children }: { label: string; children: React.Re
 
 const QUALITIES = ['none', 'something', 'numeric', 'alphabetic', 'alphanumeric', 'complex']
 
-export function PasswordEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules) => void }) {
+export function PasswordEditor({ rules, onChange, readOnly = false }: { rules: Rules; onChange: (next: Rules) => void; readOnly?: boolean }) {
   const { t } = useTranslation()
   const obj = (rules['password'] ?? null) as Record<string, unknown> | null
   const quality = obj != null && typeof obj === 'object' ? (obj['quality'] as string | undefined) : undefined
   const len = obj != null && typeof obj === 'object' ? (obj['min_length'] as number | undefined) : undefined
   const put = (q: string | undefined, l: number | undefined) => {
+    if (readOnly) return
     if (q == null) { onChange(without(rules, 'password')); return }
     const next: Record<string, unknown> = { quality: q }
     if (q !== 'none' && l != null && l >= 1) next['min_length'] = l
@@ -121,7 +122,7 @@ export function PasswordEditor({ rules, onChange }: { rules: Rules; onChange: (n
   }
   if (quality == null) {
     return (
-      <Segmented label={t('pol.live.rule.r_password')} value="absent" onChange={(v) => { if (v !== 'absent') put('numeric', undefined) }}
+      <Segmented disabled={readOnly} label={t('pol.live.rule.r_password')} value="absent" onChange={(v) => { if (v !== 'absent') put('numeric', undefined) }}
         options={[
           { value: 'absent', label: t('pol.live.rule.default') },
           { value: 'on', label: t('pol.live.rule.passwordOn') },
@@ -130,13 +131,13 @@ export function PasswordEditor({ rules, onChange }: { rules: Rules; onChange: (n
   }
   return (
     <span className="flex flex-wrap items-center gap-2">
-      <select aria-label={t('pol.live.rule.passwordQuality')} value={quality} onChange={(e) => put(e.target.value, len)} className="h-9 rounded-ctl border border-line-strong bg-surface px-3 text-[14px]">
+      <select disabled={readOnly} aria-label={t('pol.live.rule.passwordQuality')} value={quality} onChange={(e) => put(e.target.value, len)} className="h-9 rounded-ctl border border-line-strong bg-surface px-3 text-[14px] disabled:opacity-60">
         {QUALITIES.map((q) => <option key={q} value={q}>{q}</option>)}
       </select>
-      <input aria-label={t('pol.live.rule.passwordLength')} type="number" min={1} max={64} value={len ?? ''} disabled={quality === 'none'}
+      <input aria-label={t('pol.live.rule.passwordLength')} type="number" min={1} max={64} value={len ?? ''} disabled={readOnly || quality === 'none'}
         onChange={(e) => { const n = e.target.value === '' ? undefined : Number(e.target.value); put(quality, n) }}
-        className={cx('h-9 w-20 rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink', quality === 'none' && 'opacity-40')} />
-      <button onClick={() => put(undefined, undefined)} className="h-9 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>
+        className={cx('h-9 w-20 rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink', (readOnly || quality === 'none') && 'opacity-40')} />
+      {!readOnly && <button onClick={() => put(undefined, undefined)} className="h-9 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>}
     </span>
   )
 }
@@ -234,12 +235,13 @@ function KioskEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules
  * Kiosk exit PIN (ADR 0055): the admin types a 4–8 digit PIN; only its PBKDF2 verifier is
  * stored in the policy. The PIN itself is never shown again — it can only be replaced.
  */
-export function ExitPinControl({ set, onSet, onClear }: { set: boolean; onSet: (v: ExitPinVerifier) => void; onClear: () => void }) {
+export function ExitPinControl({ set, onSet, onClear, readOnly = false }: { set: boolean; onSet: (v: ExitPinVerifier) => void; onClear: () => void; readOnly?: boolean }) {
   const { t } = useTranslation()
   const [pin, setPin] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const save = async () => {
+    if (readOnly) return
     if (!validExitPin(pin)) { setError(t('pol.live.rule.exitPinInvalid')); return }
     setBusy(true)
     setError('')
@@ -257,13 +259,14 @@ export function ExitPinControl({ set, onSet, onClear }: { set: boolean; onSet: (
       <span className="flex items-center gap-2 text-[12px]">
         <span className="label-mech">{t('pol.live.rule.exitPin')}</span>
         <span className="text-ink-2">{set ? t('pol.live.rule.exitPinSet') : t('pol.live.rule.exitPinNone')}</span>
-        {set && <button onClick={onClear} className="text-[12px] text-ink-3 underline hover:text-ink">{t('pol.live.rule.remove')}</button>}
+        {set && !readOnly && <button onClick={onClear} className="text-[12px] text-ink-3 underline hover:text-ink">{t('pol.live.rule.remove')}</button>}
       </span>
       <span className="flex items-center gap-2">
         <input aria-label={t('pol.live.rule.exitPin')} type="password" inputMode="numeric" autoComplete="new-password" maxLength={8}
+          disabled={readOnly}
           value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
-          className="h-9 w-32 rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[14px] outline-none focus:border-ink" />
-        <button onClick={() => void save()} disabled={busy || pin === ''} className="h-9 rounded-ctl border border-line px-3 text-[13px] hover:border-ink disabled:opacity-40">
+          className="h-9 w-32 rounded-ctl border border-line-strong bg-surface px-3 font-mono text-[14px] outline-none focus:border-ink disabled:opacity-50" />
+        <button onClick={() => void save()} disabled={readOnly || busy || pin === ''} className="h-9 rounded-ctl border border-line px-3 text-[13px] hover:border-ink disabled:opacity-40">
           {set ? t('pol.live.rule.exitPinReplace') : t('pol.live.rule.exitPinSave')}
         </button>
       </span>
@@ -277,13 +280,13 @@ export function ExitPinControl({ set, onSet, onClear }: { set: boolean; onSet: (
  * Location collection (T10): a plain opt-in. The schema only carries `mode`, and an absent
  * rule resets the permission to denied, so two states cover the contract honestly.
  */
-export function LocationEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules) => void }) {
+export function LocationEditor({ rules, onChange, readOnly = false }: { rules: Rules; onChange: (next: Rules) => void; readOnly?: boolean }) {
   const { t } = useTranslation()
   const obj = (rules['location'] ?? null) as Record<string, unknown> | null
   const mode = obj != null && typeof obj === 'object' ? (obj['mode'] as string | undefined) : undefined
   if (mode == null) {
     return (
-      <Segmented label={t('pol.live.rule.r_location')} value="absent" onChange={(v) => { if (v !== 'absent') onChange({ ...rules, location: { mode: 'on' } }) }}
+      <Segmented disabled={readOnly} label={t('pol.live.rule.r_location')} value="absent" onChange={(v) => { if (!readOnly && v !== 'absent') onChange({ ...rules, location: { mode: 'on' } }) }}
         options={[
           { value: 'absent', label: t('pol.live.rule.default') },
           { value: 'on', label: t('pol.live.rule.locationOn') },
@@ -292,9 +295,9 @@ export function LocationEditor({ rules, onChange }: { rules: Rules; onChange: (n
   }
   return (
     <span className="flex items-center gap-2">
-      <Segmented label={t('pol.live.rule.r_location')} value={mode} onChange={(v) => onChange({ ...rules, location: { mode: v } })}
+      <Segmented disabled={readOnly} label={t('pol.live.rule.r_location')} value={mode} onChange={(v) => { if (!readOnly) onChange({ ...rules, location: { mode: v } }) }}
         options={[{ value: 'on', label: t('pol.live.rule.locationOn') }, { value: 'off', label: t('pol.live.rule.locationOff') }]} />
-      <button onClick={() => onChange(without(rules, 'location'))} className="h-9 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>
+      {!readOnly && <button onClick={() => onChange(without(rules, 'location'))} className="h-9 rounded-ctl border border-line px-3 text-[13px] text-ink-3 hover:text-ink">{t('pol.live.rule.remove')}</button>}
     </span>
   )
 }

@@ -140,28 +140,32 @@ export function RollingCounter({ value, className }: { value: number; className?
 
 /* ── Segmented control ──────────────────────────────────────────────── */
 export function Segmented<T extends string>({
-  value, options, onChange, label, size = 'sm',
+  value, options, onChange, label, size = 'sm', disabled = false,
 }: {
   value: T
   options: { value: T; label: ReactNode }[]
   onChange: (v: T) => void
   label: string
   size?: 'sm' | 'md'
+  disabled?: boolean
 }) {
   const id = useId()
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex rounded-ctl border border-line bg-sunken p-[2px]">
+    <div role="radiogroup" aria-label={label} aria-disabled={disabled || undefined} className={cx('inline-flex rounded-ctl border border-line bg-sunken p-[2px]', disabled && 'opacity-60')}>
       {options.map((o) => {
         const on = o.value === value
         return (
           <button
             key={o.value}
+            type="button"
             role="radio"
             aria-checked={on}
-            onClick={() => onChange(o.value)}
+            disabled={disabled}
+            onClick={() => { if (!disabled) onChange(o.value) }}
             className={cx(
               'relative inline-flex items-center gap-1.5 rounded-[4px] font-medium transition-colors duration-[120ms]',
               size === 'sm' ? 'h-7 px-2.5 text-[13px]' : 'h-9 px-3.5 text-[14px]',
+              disabled && 'cursor-not-allowed',
               on ? 'text-ink' : 'text-ink-3 hover:text-ink',
             )}
           >
@@ -189,9 +193,9 @@ const badgeTone: Record<Tone, string> = {
   info: 'bg-info-soft text-info',
   neutral: 'bg-sunken text-ink-2',
 }
-export function Badge({ tone = 'neutral', children }: { tone?: Tone; children: ReactNode }) {
+export function Badge({ tone = 'neutral', className, children, ...rest }: HTMLAttributes<HTMLSpanElement> & { tone?: Tone; children: ReactNode }) {
   return (
-    <span className={cx('inline-flex h-[22px] items-center gap-1.5 rounded-[4px] px-2 text-[12px] font-semibold', badgeTone[tone])}>
+    <span className={cx('inline-flex h-[22px] items-center gap-1.5 rounded-[4px] px-2 text-[12px] font-semibold', badgeTone[tone], className)} {...rest}>
       {children}
     </span>
   )

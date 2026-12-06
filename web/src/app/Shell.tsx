@@ -7,6 +7,7 @@ import { getFocusable } from '../components/Modal'
 import { devices, shiftAt, shifts, tenant } from '../mock/data'
 import { shortId } from '../lib/api'
 import { fmtNum, fmtTime } from '../lib/format'
+import { useMediaQuery } from '../lib/useMediaQuery'
 import { visibleNavSections } from './nav'
 import { CommandPalette } from './CommandPalette'
 import { PrefsMenu } from './PrefsMenu'
@@ -17,6 +18,7 @@ export function Shell() {
   const { t } = useTranslation()
   const [cmdk, setCmdk] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  const isDesktop = useMediaQuery('(min-width: 1024px)')
   const menuBtnRef = useRef<HTMLButtonElement>(null)
   const drawerRef = useRef<HTMLDivElement>(null)
 
@@ -24,6 +26,10 @@ export function Shell() {
     setDrawerOpen(false)
     requestAnimationFrame(() => menuBtnRef.current?.focus())
   }, [])
+
+  useEffect(() => {
+    if (isDesktop && drawerOpen) setDrawerOpen(false)
+  }, [isDesktop, drawerOpen])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -42,11 +48,13 @@ export function Shell() {
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (cmdk) return
         e.preventDefault()
         closeDrawer()
         return
       }
       if (e.key === 'Tab' && drawerRef.current) {
+        if (!drawerRef.current.contains(document.activeElement)) return
         const list = getFocusable(drawerRef.current)
         if (!list.length) {
           e.preventDefault()
@@ -66,7 +74,7 @@ export function Shell() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [drawerOpen, closeDrawer])
+  }, [cmdk, drawerOpen, closeDrawer])
 
   return (
     <div className="flex h-full">

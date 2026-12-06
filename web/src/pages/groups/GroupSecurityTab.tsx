@@ -1,11 +1,12 @@
-import { useEffect, useState } from 'react'
-import { AlertTriangle, KeyRound, RefreshCw, Rocket, Save, ShieldCheck, Sliders, Undo2 } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
+import { KeyRound, ShieldCheck, Sliders } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
 import { PKG_RE } from '../kiosk/KioskBuilderShared'
 import {
   ExitPinControl, FLAG_FIELD, KNOWN_RULES, LocationEditor, PasswordEditor, RuleRow, triOf, without, type Tri,
 } from '../policies/RuleEditor'
+import { GroupPolicyActionBar, type TabDirtyControls } from './GroupPolicyControls'
 import type { GroupPolicyHandle } from './useGroupPolicy'
 
 const HUB_KNOWN = new Set<string>([...KNOWN_RULES, 'managed_config', 'oem_config'])
@@ -60,11 +61,17 @@ function parseOemRestrictions(text: string): Record<string, string | number | bo
 }
 
 export function GroupSecurityTab({
+  groupName,
+  deviceCount,
   canWrite,
   policy,
+  onDirtyChange,
 }: {
+  groupName: string
+  deviceCount: number
   canWrite: boolean
   policy: GroupPolicyHandle
+  onDirtyChange?: (controls: TabDirtyControls) => void
 }) {
   const { t } = useTranslation()
   const detail = policy.detail
@@ -83,18 +90,11 @@ export function GroupSecurityTab({
     setRawJsonError('')
   }, [detail?.id, detail?.revision])
 
-  if (policy.loading && !detail) {
-    return <p className="text-[13px] text-ink-3">{t('groupHub.policyLoading')}</p>
-  }
-  if (!detail) {
-    return <p className="text-[13px] text-ink-3">{policy.error || t('groupHub.policyMissing')}</p>
-  }
-
-  const updateRules = (next: Record<string, unknown>) => {
+  const updateRules = useCallback((next: Record<string, unknown>) => {
     setLocalRules(next)
     setRawJsonText(JSON.stringify(next, null, 2))
     setRawJsonError('')
-  }
+  }, [])
 
   const setFlag = (key: string, field: string, v: Tri) => {
     if (!canWrite) return
@@ -102,7 +102,7 @@ export function GroupSecurityTab({
     else updateRules({ ...localRules, [key]: { [field]: v === 'yes' } })
   }
 
-  const buildNextRules = (): Record<string, unknown> | null => {
+  const buildNextRules = useCallback((): Record<string, unknown> | null => {
     const next = { ...localRules }
     if (oem.enabled) {
       const pkg = oem.pkg.trim()
@@ -121,7 +121,7 @@ export function GroupSecurityTab({
     }
     setOemError('')
     return next
-  }
+  }, [localRules, oem, t])
 
   const currentOemSerialized = oem.enabled
     ? (() => {
@@ -134,25 +134,43 @@ export function GroupSecurityTab({
     : 'none'
 
   const dirty =
-    JSON.stringify(localRules) !== JSON.stringify(policy.rules) ||
-    currentOemSerialized !== savedOemSerialized
+    Boolean(detail) &&
+    (JSON.stringify(localRules) !== JSON.stringify(policy.rules) ||
+      currentOemSerialized !== savedOemSerialized)
 
-  const saveDraft = async () => {
-    if (!canWrite || policy.busy) return
+  const saveDraft = useCallback(async () => {
+    if (!canWrite || policy.busy) return false
     const next = buildNextRules()
-    if (!next) return
-    await policy.saveRulesPatch(() => next)
+    if (!next) return false
+    const saved = await policy.saveRulesPatch(() => next)
+    return Boolean(saved)
+  }, [buildNextRules, canWrite, policy])
+
+  const discard = useCallback(() => {
+    updateRules(policy.rules)
+    setOem(oemDraftFromRules(policy.rules))
+    setOemError('')
+  }, [policy.rules, updateRules])
+
+  useEffect(() => {
+    onDirtyChange?.({ dirty, canSave: true, saveDraft, discard })
+  }, [dirty, discard, onDirtyChange, saveDraft])
+
+  if (policy.loading && !detail) {
+    return <p className="text-[13px] text-ink-3">{t('groupHub.policyLoading')}</p>
+  }
+  if (!detail) {
+    return <p className="text-[13px] text-ink-3">{policy.error || t('groupHub.policyMissing')}</p>
   }
 
-  const saveAndPublish = async () => {
-    if (!canWrite || policy.busy) return
+  const saveAndPublish = async (): Promise<boolean> => {
+    if (!canWrite || policy.busy) return false
     if (dirty) {
       const next = buildNextRules()
-      if (!next) return
-      await policy.saveAndPublish(() => next)
-    } else {
-      await policy.publish()
+      if (!next) return false
+      return Boolean(await policy.saveAndPublish(() => next))
     }
+    return Boolean(await policy.publish())
   }
 
   const kioskObj = (localRules['kiosk'] as Record<string, unknown> | undefined) ?? undefined
@@ -161,40 +179,18 @@ export function GroupSecurityTab({
 
   return (
     <div className="space-y-4">
-      {canWrite && (
-        <div className="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 sm:px-5">
-          <span className="text-[13px] text-ink-2">
-            {dirty ? t('kiosk.draft') : detail.has_draft ? t('pol.live.draftBadge') : detail.published_version != null ? t('kiosk.published', { v: detail.published_version }) : t('kiosk.neverPublished')}
-          </span>
-          <div className="ml-auto flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={!dirty || policy.busy} onClick={() => {
-              updateRules(policy.rules)
-              setOem(oemDraftFromRules(policy.rules))
-              setOemError('')
-            }}>
-              <Undo2 className="size-4" />{t('groupHub.discard')}
-            </Button>
-            <Button size="sm" disabled={!dirty || policy.busy} onClick={() => void saveDraft()}>
-              <Save className="size-4" />{t('groupHub.saveDraft')}
-            </Button>
-            <Button size="sm" variant="primary" disabled={policy.busy || (!dirty && !detail.has_draft)} onClick={() => void saveAndPublish()}>
-              <Rocket className="size-4" />{t('groupHub.publish')}
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {policy.error && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 rounded-card border border-danger/40 bg-danger-soft px-4 py-2.5 text-[13px] text-danger">
-          <AlertTriangle className="size-4 shrink-0" />
-          <span>{policy.error}</span>
-          {policy.conflict && (
-            <Button size="sm" className="ml-auto" onClick={() => void policy.reload()}>
-              <RefreshCw className="size-3.5" />{t('live.reload')}
-            </Button>
-          )}
-        </div>
-      )}
+      <GroupPolicyActionBar
+        section="security"
+        canWrite={canWrite}
+        dirty={dirty}
+        policy={policy}
+        groupName={groupName}
+        deviceCount={deviceCount}
+        onDiscard={discard}
+        onSaveDraft={saveDraft}
+        buildCandidateRules={buildNextRules}
+        onConfirmPublish={saveAndPublish}
+      />
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
         <Card className="p-4 sm:p-5">
@@ -206,7 +202,7 @@ export function GroupSecurityTab({
 
           <div className="mt-3 divide-y divide-line">
             <RuleRow label={t('pol.live.rule.r_password')}>
-              <PasswordEditor rules={localRules} onChange={(next) => { if (canWrite) updateRules(next) }} />
+              <PasswordEditor readOnly={!canWrite} rules={localRules} onChange={(next) => { if (canWrite) updateRules(next) }} />
             </RuleRow>
 
             {SECURITY_FLAG_KEYS.map((key) => {
@@ -214,6 +210,7 @@ export function GroupSecurityTab({
               return (
                 <RuleRow key={key} label={t(`pol.live.rule.r_${key}`)}>
                   <Segmented
+                    disabled={!canWrite}
                     label={t(`pol.live.rule.r_${key}`)}
                     value={triOf(localRules, key, field)}
                     onChange={(v) => setFlag(key, field, v as Tri)}
@@ -228,7 +225,7 @@ export function GroupSecurityTab({
             })}
 
             <RuleRow label={t('pol.live.rule.r_location')}>
-              <LocationEditor rules={localRules} onChange={(next) => { if (canWrite) updateRules(next) }} />
+              <LocationEditor readOnly={!canWrite} rules={localRules} onChange={(next) => { if (canWrite) updateRules(next) }} />
             </RuleRow>
           </div>
         </Card>
@@ -242,6 +239,7 @@ export function GroupSecurityTab({
             <p className="mt-1 text-[13px] text-ink-3">{t('groupHub.security.exitPinDesc')}</p>
             <div className="mt-2">
               <ExitPinControl
+                readOnly={!canWrite}
                 set={exitPinSet}
                 onSet={(verifier) => {
                   if (!canWrite) return
