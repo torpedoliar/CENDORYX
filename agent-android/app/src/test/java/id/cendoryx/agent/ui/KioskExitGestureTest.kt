@@ -22,6 +22,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlertDialog
 import java.io.File
 import java.util.Base64
+import java.util.concurrent.Executor
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -44,7 +45,10 @@ class KioskExitGestureTest {
         val outbox = EventOutbox(File(tmp.root, "events.jsonl"))
         var exits = 0
         val header = View(activity)
-        KioskExitGesture(activity, store, outbox) { exits++ }.attach(header)
+        KioskExitGesture(activity, store, outbox) { exits++ }.apply {
+            backgroundExecutor = Executor { task -> task.run() }
+            attach(header)
+        }
 
         for (pin in listOf("0000", "4821")) {
             repeat(KioskExitGesture.TAPS) { header.performClick() }
@@ -52,9 +56,6 @@ class KioskExitGestureTest {
             (shadowOf(dialog).view as EditText).setText(pin)
             dialog.getButton(DialogInterface.BUTTON_POSITIVE).performClick()
             shadowOf(activity.mainLooper).idle() // AlertDialog delivers button clicks via its handler
-            val deadline = System.currentTimeMillis() + 10_000
-            while (outbox.size() < (if (pin == "0000") 1 else 2) && System.currentTimeMillis() < deadline) Thread.sleep(20)
-            shadowOf(activity.mainLooper).idle()
         }
 
         assertEquals(listOf("kiosk_exit_pin_failed", "kiosk_exit"), outbox.snapshot().map { it.payload["event"] })

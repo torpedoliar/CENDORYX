@@ -83,6 +83,7 @@ dependencies {
     implementation("org.bouncycastle:bcpkix-jdk15on:1.70")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("androidx.work:work-testing:2.9.1")
     // Robolectric's newer bouncycastle shadows bcpkix 1.70 on the test classpath (Pkcs10Test).
     testImplementation("org.robolectric:robolectric:4.14.1") { exclude(group = "org.bouncycastle") }
 }

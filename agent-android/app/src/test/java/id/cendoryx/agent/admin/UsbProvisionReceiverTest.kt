@@ -13,6 +13,9 @@ import android.os.Build
 import androidx.work.Configuration
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
+import androidx.work.impl.WorkManagerImpl
+import androidx.work.testing.SynchronousExecutor
+import androidx.work.testing.WorkManagerTestInitHelper
 import id.cendoryx.agent.core.AgentCredential
 import id.cendoryx.agent.core.AgentPhase
 import id.cendoryx.agent.core.AgentState
@@ -47,6 +50,7 @@ import java.util.Collections
 import java.util.Date
 import java.util.Enumeration
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.KeyGeneratorSpi
 import javax.crypto.SecretKey
@@ -68,15 +72,22 @@ class UsbProvisionReceiverTest {
     @Before
     fun setUp() {
         InMemoryAndroidKeyStoreProvider.install()
-        runCatching { WorkManager.getInstance(app) }.onFailure {
-            WorkManager.initialize(app, Configuration.Builder().build())
-        }
+        // Isolate WorkManager per test with an in-memory DB and synchronous task executor so
+        // Robolectric's per-test TempDirectory teardown never races background SQLite threads
+        // or leaks a stale WorkManager singleton across tests.
+        val config = Configuration.Builder()
+            .setTaskExecutor(SynchronousExecutor())
+            .setExecutor(Executor { /* keep enqueued work pending without running network sync */ })
+            .build()
+        WorkManagerTestInitHelper.initializeTestWorkManager(app, config)
         shadowOf(app).grantPermissions(Manifest.permission.DUMP)
         ShadowLog.clear()
     }
 
     @After
     fun tearDown() {
+        WorkManagerTestInitHelper.closeWorkDatabase()
+        WorkManagerImpl.setDelegate(null)
         InMemoryAndroidKeyStoreProvider.uninstall()
     }
 
