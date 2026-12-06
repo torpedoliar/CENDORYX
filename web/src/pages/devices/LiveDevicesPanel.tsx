@@ -112,15 +112,15 @@ export function LiveDevicesPanel({ base }: { base: string }) {
   const hint = source === 'demo' ? t('live.hintDemo') : source === 'session' ? t('live.hintAuth') : t('live.hint')
 
   return (
-    <Card className="mx-6 mb-4 overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
+    <Card className="mx-4 mb-4 overflow-hidden sm:mx-6">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
         <ServerCog className="size-4 text-ink-3" aria-hidden />
         <MechLabel>{t('live.title')}</MechLabel>
         {source === 'demo' && <Badge tone="warn">{modeLabel}</Badge>}
         {source === 'session' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
         <span className="font-mono text-[12px] text-ink-3">{base}</span>
-        <div className="ml-auto flex items-center gap-1.5">
-          <label className="flex h-8 w-[220px] items-center gap-2 rounded-ctl border border-line-strong bg-surface px-2.5 focus-within:border-ink">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <label className="flex h-8 w-full items-center gap-2 rounded-ctl border border-line-strong bg-surface px-2.5 focus-within:border-ink sm:w-[220px]">
             <Search className="size-3.5 text-ink-3" aria-hidden />
             <input value={search} onChange={(e) => setSearch(e.target.value)} maxLength={64} spellCheck={false}
               placeholder={t('live.searchHint')} aria-label={t('live.search')} title={t('live.searchHint')}
@@ -132,7 +132,7 @@ export function LiveDevicesPanel({ base }: { base: string }) {
           <Button size="sm" onClick={next} disabled={state.k !== 'ready' || !state.page.next_page_token} aria-label={t('live.next')}><ChevronRight className="size-3.5" /></Button>
         </div>
       </div>
-      <p className="border-b border-line px-5 py-2 text-[12px] text-ink-3">{hint}</p>
+      <p className="border-b border-line px-4 py-2 text-[13px] text-ink-3 sm:px-5">{hint}</p>
       <p className="border-b border-line px-5 py-2 text-[12px] text-safety-ink">{t('live.missingFields')}</p>
       {certs && (certs.server_tls_not_after || certs.device_ca_not_after || typeof certs.live_credentials === 'number') &&
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-5 py-2 text-[12px] text-ink-2">

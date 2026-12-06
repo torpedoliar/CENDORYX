@@ -45,7 +45,7 @@ function LiveAlertsOnlyPage() {
       <PageHeader title={t('alerts.title')} subtitle={t('alerts.subtitle')} />
       {apiBase
         ? <LiveAlertsPanel base={apiBase} />
-        : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+        : <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">{t('live.unavailable')}</div>}
     </div>
   )
 }
@@ -83,7 +83,7 @@ function SampleAlertsPage() {
         <PageHeader title={t('alerts.title')} subtitle={t('alerts.subtitle')} actions={headerActions} />
         {apiBase
           ? <LiveAlertsPanel base={apiBase} />
-          : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+          : <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">{t('live.unavailable')}</div>}
       </div>
     )
   }
@@ -91,12 +91,12 @@ function SampleAlertsPage() {
   return (
     <div className="pb-8">
       <PageHeader title={t('alerts.title')} subtitle={t('alerts.subtitle')} actions={headerActions} />
-      <div className="mx-6 mb-4 flex items-start gap-3 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink" role="note">
+      <div className="mx-4 mb-4 flex items-start gap-3 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6" role="note">
         <BellRing aria-hidden className="mt-0.5 size-4 shrink-0" />
         <span><strong>{t('alerts.mockLabel')}</strong> {t('alerts.sampleReadOnly')}</span>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 px-6 py-4">
+      <div className="flex flex-wrap items-center gap-2 px-4 py-4 sm:px-6">
         <label className="flex h-9 w-full items-center gap-2 rounded-ctl border border-line-strong bg-surface px-3 focus-within:border-ink sm:w-[310px]">
           <Search aria-hidden className="size-4 shrink-0 text-ink-3" />
           <span className="sr-only">{t('alerts.search')}</span>
@@ -112,7 +112,7 @@ function SampleAlertsPage() {
         <span className="ml-auto font-mono text-[12px] text-ink-3">{t('alerts.showing', { shown: fmtNum(filtered.length), total: fmtNum(ALERTS.length) })}</span>
       </div>
 
-      <Card className="mx-6 overflow-hidden">
+      <Card className="mx-4 overflow-hidden sm:mx-6">
         <div className="flex flex-wrap items-center gap-3 border-b border-line bg-sunken px-4 py-2.5">
           <MechLabel>{t('alerts.queue')}</MechLabel>
           <span className="font-mono text-[11px] text-ink-3">{t('alerts.snapshot')}</span>

@@ -38,7 +38,7 @@ function LiveDevicesOnlyPage() {
       />
       {apiBase
         ? <LiveDevicesPanel base={apiBase} />
-        : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+        : <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">{t('live.unavailable')}</div>}
     </div>
   )
 }
@@ -117,9 +117,9 @@ function SampleDevicesPage() {
       />
 
       {source === 'live' && apiBase && <LiveDevicesPanel base={apiBase} />}
-      {source === 'live' && !apiBase && <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+      {source === 'live' && !apiBase && <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">{t('live.unavailable')}</div>}
       {/* status summary strip */}
-      <div className={cx('grid grid-cols-4 gap-3 px-6', source === 'live' && 'hidden')}>
+      <div className={cx('grid grid-cols-2 gap-3 px-4 sm:px-6 lg:grid-cols-4', source === 'live' && 'hidden')}>
         {STATUSES.map((s) => {
           const on = status === s
           return (
@@ -136,8 +136,8 @@ function SampleDevicesPage() {
       </div>
 
       {/* filters */}
-      <div className={cx('flex flex-wrap items-center gap-2 px-6 pt-4 pb-3', source === 'live' && 'hidden')}>
-        <label className="flex h-9 w-[320px] items-center gap-2 rounded-ctl border border-line-strong bg-surface px-3 focus-within:border-ink">
+      <div className={cx('flex flex-wrap items-center gap-2 px-4 pt-4 pb-3 sm:px-6', source === 'live' && 'hidden')}>
+        <label className="flex h-9 w-full items-center gap-2 rounded-ctl border border-line-strong bg-surface px-3 focus-within:border-ink sm:w-[320px]">
           <Search className="size-4 text-ink-3" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('devices.filterSearch')} className="w-full bg-transparent text-[14px] outline-none placeholder:text-ink-3" />
           {q && <button onClick={() => setQ('')} aria-label={t('devices.clearInput')}><X className="size-3.5 text-ink-3" /></button>}
@@ -155,7 +155,7 @@ function SampleDevicesPage() {
       </div>
 
       {/* table */}
-      <div className={cx('relative mx-6 mb-6 flex min-h-0 flex-1 flex-col overflow-hidden rounded-card border border-line bg-surface', source === 'live' && 'hidden')}>
+      <div className={cx('relative mx-4 mb-6 flex min-h-0 flex-1 flex-col overflow-hidden rounded-card border border-line bg-surface sm:mx-6', source === 'live' && 'hidden')}>
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-auto">
           <div className="min-w-[1106px]">
             <div className={cx('sticky top-0 z-10 grid h-9 items-center border-b border-line bg-sunken', COLS)} role="row">

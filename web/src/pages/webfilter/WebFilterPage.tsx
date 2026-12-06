@@ -30,7 +30,7 @@ function LiveWebFilterPage() {
       <PageHeader
         title={t('webFilter.title')}
         subtitle={t('webFilter.subtitle')}
-        actions={<Link to="/policies"><Button variant="primary">{t('webFilter.openPolicy')} →</Button></Link>}
+        actions={<Link to="/groups"><Button variant="primary">{t('groupHub.legacyOpenGroup')} →</Button></Link>}
       />
       <LiveWebFilterPanel />
     </div>

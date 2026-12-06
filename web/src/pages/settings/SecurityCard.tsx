@@ -92,7 +92,7 @@ export function SecurityCard() {
         {askEnabled === true && <Badge tone="ok">{t('security.on')}</Badge>}
         {askEnabled === false && <Badge tone="neutral">{t('security.off')}</Badge>}
       </div>
-      <p className="mt-1 text-[12px] text-ink-3">{t('security.hint')}</p>
+      <p className="mt-1 text-[13px] text-ink-3">{t('security.hint')}</p>
       {failure && <p role="alert" className="mt-2 text-[13px] text-danger">{t('security.failed')}</p>}
       {askEnabled !== null && (
         <div className="mt-3">

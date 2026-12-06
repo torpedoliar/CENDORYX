@@ -290,7 +290,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
     : ''
 
   return (
-    <div className="mx-6 mb-6 space-y-4">
+    <div className="mx-4 mb-6 space-y-4 sm:mx-6">
       {confirmDialog}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Segmented
@@ -306,7 +306,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       </div>
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_480px]">
       <Card className="h-fit overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
           <ServerCog className="size-4 text-ink-3" aria-hidden />
           <MechLabel>{t('enrollLive.listTitle')}</MechLabel>
           {mode === 'api' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
@@ -315,7 +315,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
             <Button size="sm" onClick={() => void loadTokens()} aria-label={t('live.reload')}><RefreshCw className="size-3.5" /></Button>
           </div>
         </div>
-        <p className="border-b border-line px-5 py-2 text-[12px] text-ink-3">{t('enrollLive.note')}</p>
+        <p className="border-b border-line px-4 py-2 text-[13px] text-ink-3 sm:px-5">{t('enrollLive.note')}</p>
         {tokens.k === 'loading' && (
           <div className="space-y-2 p-5" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-9 animate-pulse rounded-ctl bg-sunken" />)}</div>
         )}
@@ -472,7 +472,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                 {groups.k === 'ready' && groups.data.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
               </select>
             </label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-1.5">
                 <span className="label-mech">{t('enrollLive.ttl')}</span>
                 <select value={ttlSeconds} disabled={issuing} onChange={(e) => setTtlSeconds(Number(e.target.value))}
@@ -488,16 +488,16 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                 </select>
               </label>
             </div>
-            <p className="text-[11px] text-ink-3">{t('enrollLive.ttlNote')}</p>
+            <p className="text-[13px] text-ink-3">{t('enrollLive.ttlNote')}</p>
             <details className="rounded-ctl border border-line px-3 py-2" open={wifi.ssid !== ''}>
-              <summary className="cursor-pointer text-[12px] font-semibold text-ink-2">{t('enrollLive.wifi.title')}</summary>
+              <summary className="cursor-pointer text-[13px] font-semibold text-ink-2">{t('enrollLive.wifi.title')}</summary>
               <div className="mt-2 space-y-2">
                 <label className="flex flex-col gap-1.5">
                   <span className="label-mech">{t('enrollLive.wifi.ssid')}</span>
                   <input className={inputCls} value={wifi.ssid} maxLength={32} disabled={issuing} aria-label={t('enrollLive.wifi.ssid')}
                     onChange={(e) => setWifi({ ...wifi, ssid: e.target.value })} />
                 </label>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <label className="flex flex-col gap-1.5">
                     <span className="label-mech">{t('enrollLive.wifi.security')}</span>
                     <select value={wifi.security} disabled={issuing || !wifi.ssid} onChange={(e) => setWifi({ ...wifi, security: e.target.value as WifiSecurity })}
@@ -513,11 +513,11 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                       disabled={issuing || !wifi.ssid || wifi.security === 'NONE'} onChange={(e) => setWifi({ ...wifi, password: e.target.value })} />
                   </label>
                 </div>
-                <label className="flex items-center gap-2 text-[12px] text-ink-2">
+                <label className="flex items-center gap-2 text-[13px] text-ink-2">
                   <input type="checkbox" checked={wifi.hidden} disabled={issuing || !wifi.ssid} onChange={(e) => setWifi({ ...wifi, hidden: e.target.checked })} />
                   {t('enrollLive.wifi.hidden')}
                 </label>
-                <p className="text-[11px] text-ink-3">{t('enrollLive.wifi.note')}</p>
+                <p className="text-[13px] text-ink-3">{t('enrollLive.wifi.note')}</p>
               </div>
             </details>
             <Button variant="primary" className="w-full" disabled={!groupId || issuing || groups.k !== 'ready'} onClick={() => void issue()}>

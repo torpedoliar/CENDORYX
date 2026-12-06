@@ -171,13 +171,13 @@ export function InstanceSettingsCard() {
   )
 
   return (
-    <div className="mx-auto max-w-[1180px] px-6 pb-5">
+    <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6">
       <Card className="p-5 sm:p-6">
         <div className="flex flex-wrap items-center gap-2">
           <Server className="size-4 text-ink-3" aria-hidden />
           <MechLabel>{t('instance.title')}</MechLabel>
           <Badge tone="ok">{t('shell.live')}</Badge>
-          <div className="ml-auto">
+          <div className="ml-auto max-w-full overflow-x-auto">
             <Segmented label={t('instance.title')} value={tab} onChange={setTab} options={[
               { value: 'notify', label: t('instance.tab.notify') },
               { value: 'security', label: t('instance.tab.security') },
@@ -189,8 +189,8 @@ export function InstanceSettingsCard() {
             ]} />
           </div>
         </div>
-        <p className="mt-1 text-[12px] text-ink-3">{t('instance.hint')}</p>
-        {loaded && !loaded.secrets_writable && <p className="mt-3 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[12px] text-safety-ink">{t('instance.noMasterKey')}</p>}
+        <p className="mt-1 text-[13px] text-ink-3">{t('instance.hint')}</p>
+        {loaded && !loaded.secrets_writable && <p className="mt-3 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[13px] text-safety-ink">{t('instance.noMasterKey')}</p>}
         {failure && <p role="alert" className="mt-3 text-[13px] text-danger">{failure}</p>}
         {draft == null && !failure && <p className="mt-3 text-[13px] text-ink-3">{t('instance.loading')}</p>}
         {draft && loaded && tab === 'notify' && (
@@ -202,7 +202,7 @@ export function InstanceSettingsCard() {
               {text('smtp_user', '')}
               {secret('smtp_password', loaded.smtp_password_set)}
               {text('alert_email_to', 'ops@example.com')}
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <input className={inputCls} value={testTo.email} placeholder={t('instance.testTo')} aria-label={t('instance.testEmailTo')}
                   onChange={(e) => setTestTo({ ...testTo, email: e.target.value })} />
                 <Button type="button" disabled={testing !== '' || dirty || !testTo.email.trim()} onClick={() => void sendTest('email')}>
@@ -214,14 +214,14 @@ export function InstanceSettingsCard() {
               <legend className="mb-2 flex items-center gap-2 font-semibold"><Send className="size-4" aria-hidden />{t('instance.telegramTitle')}</legend>
               {secret('telegram_bot_token', loaded.telegram_bot_token_set)}
               {text('alert_telegram_chat_id', '-100123456789')}
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
                 <input className={inputCls} value={testTo.telegram} placeholder="-100123456789" aria-label={t('instance.testTelegramTo')}
                   onChange={(e) => setTestTo({ ...testTo, telegram: e.target.value })} />
                 <Button type="button" disabled={testing !== '' || dirty || !testTo.telegram.trim()} onClick={() => void sendTest('telegram')}>
                   <Send className="size-4" />{t('instance.testButton')}
                 </Button>
               </div>
-              <p className="text-[12px] text-ink-3">{t('instance.testNote')}</p>
+              <p className="text-[13px] text-ink-3">{t('instance.testNote')}</p>
             </fieldset>
           </div>
         )}
