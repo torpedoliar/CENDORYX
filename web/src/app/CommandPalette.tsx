@@ -33,8 +33,21 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
   const [fleet, setFleet] = useState<ApiDevice[] | null>(null)
   const [capped, setCapped] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   useEffect(() => { if (open) { setQ(''); setActive(0); setTimeout(() => inputRef.current?.focus(), 10) } }, [open])
+  useEffect(() => {
+    if (!open) return
+    const onWindowKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        onCloseRef.current()
+      }
+    }
+    window.addEventListener('keydown', onWindowKey)
+    return () => window.removeEventListener('keydown', onWindowKey)
+  }, [open])
   useEffect(() => {
     if (!open || !live || !base) return
     const c = new AbortController()

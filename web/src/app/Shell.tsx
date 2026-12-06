@@ -46,27 +46,35 @@ export function Shell() {
       const first = getFocusable(root)[0]
       ;(first ?? root).focus()
     }
+  }, [drawerOpen])
+
+  useEffect(() => {
+    if (!drawerOpen) return
     const onKey = (e: KeyboardEvent) => {
+      if (cmdk) return
+      const root = drawerRef.current
+      if (!root) return
+      const active = document.activeElement
+      if (active && active !== document.body && !root.contains(active)) return
       if (e.key === 'Escape') {
-        if (cmdk) return
         e.preventDefault()
         closeDrawer()
         return
       }
-      if (e.key === 'Tab' && drawerRef.current) {
-        if (!drawerRef.current.contains(document.activeElement)) return
-        const list = getFocusable(drawerRef.current)
+      if (e.key === 'Tab') {
+        if (!root.contains(active)) return
+        const list = getFocusable(root)
         if (!list.length) {
           e.preventDefault()
-          drawerRef.current.focus()
+          root.focus()
           return
         }
         const first = list[0]!
         const last = list[list.length - 1]!
-        if (e.shiftKey && document.activeElement === first) {
+        if (e.shiftKey && active === first) {
           e.preventDefault()
           last.focus()
-        } else if (!e.shiftKey && document.activeElement === last) {
+        } else if (!e.shiftKey && active === last) {
           e.preventDefault()
           first.focus()
         }

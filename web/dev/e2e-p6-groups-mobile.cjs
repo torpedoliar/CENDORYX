@@ -557,8 +557,10 @@ async function main() {
 
     // Low 1: CommandPalette open while drawer open -> Tab does not trap inside drawer, Escape closes CommandPalette first
     await page.keyboard.press('Control+k')
-    const cmdkInput = page.locator('[cmdk-input], input[placeholder*="Cari"], [role="dialog"] input').last()
+    const cmdkDialog = page.getByRole('dialog', { name: 'Command palette' })
+    const cmdkInput = cmdkDialog.getByRole('combobox')
     await cmdkInput.waitFor()
+    await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'combobox')
     await page.keyboard.press('Tab')
     const activeInDrawer = await page.evaluate(() => {
       const d = document.getElementById('mobile-nav-drawer')
@@ -566,10 +568,12 @@ async function main() {
     })
     assert.equal(activeInDrawer, false, 'Drawer focus trap must not intercept Tab when focus is outside drawer')
     await page.keyboard.press('Escape')
+    await cmdkDialog.waitFor({ state: 'hidden' })
+    assert.equal(await drawer.isVisible(), true, 'Drawer must stay open after CommandPalette closes')
 
     // Low 1: resizing viewport >= 1024px auto-closes drawer
     await page.setViewportSize({ width: 1280, height: 860 })
-    await page.waitForTimeout(100)
+    await drawer.waitFor({ state: 'detached' })
     assert.equal(await drawer.count(), 0, 'Drawer auto-closes when viewport becomes >= lg')
     await page.setViewportSize({ width: 375, height: 812 })
 
