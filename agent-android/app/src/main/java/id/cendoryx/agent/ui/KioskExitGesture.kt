@@ -16,6 +16,7 @@ import id.cendoryx.agent.core.PolicyRules
 import id.cendoryx.agent.store.AgentStore
 import id.cendoryx.agent.sync.AgentSync
 import id.cendoryx.agent.work.AgentScheduler
+import java.util.concurrent.Executor
 
 /**
  * Leaving the kiosk on the device (design-system §12b, ADR 0055): five taps on the header
@@ -31,6 +32,7 @@ class KioskExitGesture(
 ) {
     private var taps = 0
     private var firstTapMs = 0L
+    internal var backgroundExecutor: Executor = Executor { task -> Thread(task).start() }
 
     fun attach(view: View) {
         view.setOnClickListener {
@@ -64,7 +66,7 @@ class KioskExitGesture(
             .setPositiveButton(R.string.kiosk_exit_ok) { _, _ ->
                 val typed = input.text.toString()
                 // PBKDF2 with 100k+ iterations takes a moment: never on the main thread.
-                Thread {
+                backgroundExecutor.execute {
                     val ok = pin.matches(typed)
                     val event = if (ok) "kiosk_exit" else "kiosk_exit_pin_failed"
                     // No PIN or verifier in telemetry. A disk/Keystore error must not trap
@@ -74,7 +76,7 @@ class KioskExitGesture(
                         AgentScheduler.syncNow(activity.applicationContext)
                     }.onFailure { Log.e("CendoryxKiosk", "could not queue kiosk telemetry: " + it.javaClass.simpleName) }
                     activity.runOnUiThread { onResult(ok) }
-                }.start()
+                }
             }
             .show()
     }
