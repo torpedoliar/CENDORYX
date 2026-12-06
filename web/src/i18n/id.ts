@@ -2352,6 +2352,9 @@ export const id: Shape<typeof en> = {
       "revoking": "Mencabut…",
       "revoked": "Token Windows dicabut",
       "revokedNotice": "Token ini telah dicabut dan tidak bisa lagi dipakai mendaftarkan perangkat.",
+      "exhaustedNotice": "Token ini sudah habis dipakai dan tidak bisa lagi digunakan untuk mendaftarkan perangkat.",
+      "expiredNotice": "Token ini telah kedaluwarsa dan tidak bisa lagi dipakai mendaftarkan perangkat.",
+      "inactiveNotice": "Token ini sudah tidak aktif dan tidak bisa lagi dipakai mendaftarkan perangkat.",
       "revokeMissingId": "ID token tidak ada di respons server. Muat ulang dan cabut dari daftar token bila diperlukan.",
       "invalidPayload": "Server mengembalikan data pendaftaran yang tidak valid atau tidak aman ({{message}}). Perintah diblokir."
     }

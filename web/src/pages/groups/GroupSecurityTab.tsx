@@ -43,34 +43,34 @@ function oemDraftFromRules(rules: Record<string, unknown>): OemDraft {
   }
 }
 
-function parseOemRestrictions(text: string): Record<string, string | number | boolean> | null {
+export function parseOemRestrictions(text: string): Record<string, string | number | boolean> | null {
   try {
     const parsed = JSON.parse(text) as unknown
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null
-    const out: Record<string, string | number | boolean> = {}
+    const entries: [string, string | number | boolean][] = []
     for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
       if (!k || k.length > 200) return null
       if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') return null
-      out[k] = v
+      entries.push([k, v])
     }
-    if (Object.keys(out).length > 100) return null
-    return out
+    if (entries.length > 100) return null
+    // Use Object.fromEntries so special keys like __proto__ stay own data properties.
+    return Object.fromEntries(entries)
   } catch {
     return null
   }
 }
 
-function normalizeOemConfig(raw: unknown): string {
+export function normalizeOemConfig(raw: unknown): string {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'none'
   const obj = raw as { package?: unknown; restrictions?: unknown }
   const pkg = typeof obj.package === 'string' ? obj.package.trim() : ''
   const rawRestr = obj.restrictions
-  const sortedRestr: Record<string, unknown> = {}
-  if (rawRestr && typeof rawRestr === 'object' && !Array.isArray(rawRestr)) {
-    for (const k of Object.keys(rawRestr as Record<string, unknown>).sort()) {
-      sortedRestr[k] = (rawRestr as Record<string, unknown>)[k]
-    }
-  }
+  const sortedEntries: [string, unknown][] =
+    rawRestr && typeof rawRestr === 'object' && !Array.isArray(rawRestr)
+      ? Object.entries(rawRestr as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      : []
+  const sortedRestr = Object.fromEntries(sortedEntries)
   return JSON.stringify({ package: pkg, restrictions: sortedRestr })
 }
 

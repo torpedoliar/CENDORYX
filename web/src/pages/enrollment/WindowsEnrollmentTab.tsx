@@ -143,6 +143,14 @@ export function WindowsEnrollmentTab({
   }
 
   const isActive = issued?.status === 'active'
+  const inactiveNotice =
+    issued?.status === 'revoked'
+      ? t('enrollLive.windows.revokedNotice')
+      : issued?.status === 'exhausted'
+        ? t('enrollLive.windows.exhaustedNotice')
+        : issued?.status === 'expired'
+          ? t('enrollLive.windows.expiredNotice')
+          : t('enrollLive.windows.inactiveNotice')
 
   return (
     <div className="space-y-4" data-testid="windows-enrollment-tab">
@@ -307,8 +315,11 @@ export function WindowsEnrollmentTab({
                 <p className="text-[12px] font-medium text-safety-ink">{t('enrollLive.windows.ephemeralHint')}</p>
               )
             ) : (
-              <p className="text-[12px] font-medium text-danger" data-testid="windows-revoked-notice">
-                {t('enrollLive.windows.revokedNotice')}
+              <p
+                className="text-[12px] font-medium text-danger"
+                data-testid={issued.status === 'revoked' ? 'windows-revoked-notice' : 'windows-status-notice'}
+              >
+                {inactiveNotice}
               </p>
             )}
 

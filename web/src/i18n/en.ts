@@ -2349,6 +2349,9 @@ export const en = {
       "revoking": "Revoking…",
       "revoked": "Windows token revoked",
       "revokedNotice": "This token has been revoked and can no longer enroll a device.",
+      "exhaustedNotice": "This token has been used up and can no longer enroll a device.",
+      "expiredNotice": "This token has expired and can no longer enroll a device.",
+      "inactiveNotice": "This token is no longer active and cannot enroll a device.",
       "revokeMissingId": "Token ID is missing from the server response. Refresh and revoke it from the token list if needed.",
       "invalidPayload": "Server returned an invalid or unsafe enrollment payload ({{message}}). Commands were blocked."
     }
