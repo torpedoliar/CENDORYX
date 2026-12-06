@@ -38,17 +38,25 @@ Log instalasi diakhiri dengan baris `SETUP REQUIRED` yang menunjuk file terbatas
 | `:8080` (`CENDORYX_LISTEN_ADDR`) | Dashboard Web & Admin API (HTTP polos) | Diterminasi HTTPS oleh reverse proxy (mis. Caddy di [`deploy/caddy/Caddyfile.example`](../caddy/Caddyfile.example)). Izinkan `:8080` **hanya** dari IP reverse proxy (`PROXYIP`) atau loopback jika proxy berada di host yang sama. |
 | `:8443` (`CENDORYX_AGENT_LISTEN_ADDR`) | Jalur Agen Perangkat (mTLS + SPKI pin di `cendoryx.exe`) | **Jangan** diterminasi TLS-nya oleh reverse proxy. Perangkat harus terhubung langsung ke `:8443` atau melalui L4 TCP/TLS passthrough. Bila perangkat terhubung langsung tanpa stream proxy, buka aturan firewall Windows untuk `:8443` dari subnet perangkat. |
 
-Catatan: `setup.ps1` saat diberi `-ProxyIp` / `PROXYIP` membuat dua aturan firewall (`Cendoryx dashboard` dan `Cendoryx devices`) yang masing-masing hanya mengizinkan `RemoteAddress` dari IP proxy tersebut; jika `-ProxyIp` kosong, keduanya dibuka ke `LocalSubnet`. Sesuaikan aturan `Cendoryx devices` di Windows Defender Firewall jika perangkat Anda mengakses `:8443` langsung tanpa melewati proxy L4.
+Catatan: `setup.ps1` saat diberi `-ProxyIp` / `PROXYIP` membuat dua aturan firewall (`Cendoryx dashboard` dan `Cendoryx devices`) yang masing-masing hanya mengizinkan `RemoteAddress` dari IP proxy tersebut; jika `-ProxyIp` kosong, keduanya dibuka ke `LocalSubnet`.
+- **Jika reverse proxy (mis. Caddy) berjalan di host Windows yang sama (`127.0.0.1`):** tutup/hapus rule firewall `Cendoryx dashboard` agar port `:8080` HTTP polos tidak terbuka ke `LocalSubnet` (trafik loopback dari proxy ke `127.0.0.1:8080` tetap diizinkan tanpa rule inbound LAN):
+  ```powershell
+  Remove-NetFirewallRule -DisplayName "Cendoryx dashboard" -ErrorAction SilentlyContinue
+  ```
+- **Jika perangkat terhubung langsung ke `:8443` tanpa melalui proxy L4:** tambahkan/sesuaikan aturan firewall Windows untuk mengizinkan port `:8443/tcp` dari subnet perangkat Anda:
+  ```powershell
+  New-NetFirewallRule -DisplayName "Cendoryx devices LAN" -Direction Inbound -Protocol TCP -LocalPort 8443 -RemoteAddress <SUBNET_PERANGKAT> -Action Allow
+  ```
 
 ## Lokasi File & Layanan
 
 | Komponen | Lokasi |
 |---|---|
-| Program | `C:\Program Files\Cendoryx\` (`cendoryx.exe`, `cendoryx-admin.exe`, `cendoryx-updater.exe`, `setup.ps1`, `retention.ps1`, `pgsql\`, `migrations\`) |
+| Program | `C:\Program Files\Cendoryx\` (`cendoryx.exe`, `cendoryx-admin.exe`, `cendoryx-updater.exe`, `setup.ps1`, `retention.ps1`, `app-role.sql`, `VERSION`, `pgsql\`, `migrations\`) |
 | File bootstrap | `%ProgramData%\Cendoryx\cendoryx.conf` |
 | Data (PKI, APK, setup code) | `%ProgramData%\Cendoryx\data\` |
 | Cluster database | `%ProgramData%\Cendoryx\pgdata\` (port `54329`, `127.0.0.1` saja) |
-| Log | `%ProgramData%\Cendoryx\logs\setup.log`, `cendoryx.log` |
+| Log | `%ProgramData%\Cendoryx\logs\setup.log`, `cendoryx.log`, `updater.log`, `retention.log` |
 | Backup | `%ProgramData%\Cendoryx\backups\` |
 | Layanan Windows | `Cendoryx` (`NT SERVICE\Cendoryx`, delayed start), `CendoryxPostgreSQL` (`NetworkService`), `CendoryxUpdater` (`LocalSystem`, loopback `127.0.0.1:18910`) |
 | Konfigurasi & state updater | `%ProgramData%\Cendoryx\updater.conf`, `%ProgramData%\Cendoryx\data\updater-cache\`, `updater-backups\`, `updater-logs\` |
@@ -71,7 +79,16 @@ Catatan: `setup.ps1` saat diberi `-ProxyIp` / `PROXYIP` membuat dua aturan firew
 - **Upgrade (CLI manual):** instal MSI versi lebih baru dengan cara yang sama (`setup.ps1 -Mode preupgrade` otomatis membuat backup `cendoryx-pre-upgrade-*.zip` terlebih dahulu).
 - **Uninstall:** `msiexec /x <msi> /qn` menghapus program namun tetap menyimpan database dan `%ProgramData%\Cendoryx` sehingga instal ulang tetap memakai data lama. Tambahkan `PURGE=1` untuk ikut menghapus seluruh data.
 - **Backup manual:** `powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode backup` (menulis arsip `cendoryx-manual-*.zip` ke `%ProgramData%\Cendoryx\backups\`).
-- **Restore:** `powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode restore -Backup <file.zip> [-Passphrase <frasa-sandi>]`.
+- **Restore:** untuk arsip dengan bootstrap terenkripsi (`cendoryx.conf.enc`), isi `CENDORYX_BACKUP_PASSPHRASE` lewat prompt aman (hindari menaruh frasa sandi di argumen CLI), lalu jalankan `setup.ps1 -Mode restore`:
+  ```powershell
+  $sec = Read-Host -Prompt "Passphrase backup" -AsSecureString
+  $env:CENDORYX_BACKUP_PASSPHRASE = [Net.NetworkCredential]::new('', $sec).Password
+  try {
+    powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode restore -Backup <file.zip>
+  } finally {
+    Remove-Item Env:CENDORYX_BACKUP_PASSPHRASE -ErrorAction SilentlyContinue
+  }
+  ```
 
 > **PERINGATAN BACKUP OFF-HOST (KUNCI MASTER):**
 > Setiap arsip backup (`.zip`) berisi dump PostgreSQL (`db.dump`), folder data (`data.zip`: CA managed PKI, APK, katalog), dan file bootstrap (`cendoryx.conf` atau `cendoryx.conf.enc`) yang memuat **`CENDORYX_MASTER_KEY`**. Aktifkan **Frasa sandi enkripsi bootstrap** di **Pengaturan → Pengaturan instalasi → Backup** dan **salin file backup secara berkala ke penyimpanan di luar host (off-host)** yang aman. Tanpa salinan off-host + kunci master, seluruh identitas PKI dan rahasia instalasi tidak dapat dipulihkan jika disk server rusak.

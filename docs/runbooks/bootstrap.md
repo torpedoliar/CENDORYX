@@ -67,7 +67,10 @@ CENDORYX_ADMIN_PASSWORD='...' cendoryx-admin set-password <email>
 cendoryx-admin reset-totp <email>
 cendoryx-admin enable-2fa <email>
 cendoryx-admin disable-2fa <email>
-cendoryx-admin decrypt-bootstrap [--passphrase <pass>] <in.enc> <out.conf>
+read -r -s -p "Backup passphrase: " CENDORYX_BACKUP_PASSPHRASE && echo
+export CENDORYX_BACKUP_PASSPHRASE
+cendoryx-admin decrypt-bootstrap <in.enc> <out.conf>
+unset CENDORYX_BACKUP_PASSPHRASE
 ```
 
 ## Setelah bootstrap
@@ -90,7 +93,8 @@ tetap tidak bisa diambil alih oleh token lain.
 
 ## Yang sengaja tidak ada
 
-- Endpoint HTTP untuk membuat partner/tenant: permukaan tulis publik untuk bootstrap adalah
-  backdoor (doktrin yang sama dengan ADR 0023). Dashboard Partner (multi-tenant) menunggu
-  autentikasi partner (Fase 6).
+- Endpoint HTTP untuk membuat partner/tenant baru: permukaan tulis publik untuk bootstrap
+  adalah backdoor (doktrin yang sama dengan ADR 0023). Halaman baca daftar tenant bagi
+  partner sudah tersedia secara mandiri di rute `#/partner` (`web/src/pages/partner/PartnerPage.tsx`,
+  tersembunyi dari sidebar melalui `INTERNAL_KEYS` dan memakai access key di memori).
 - Self-service signup: butuh Central + billing (rencana T11/T-C4).
