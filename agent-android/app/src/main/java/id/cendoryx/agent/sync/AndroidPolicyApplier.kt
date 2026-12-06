@@ -182,7 +182,7 @@ class AndroidPolicyApplier(
             if (PolicyKiosk in unsupportedRules) {
                 // Key "kiosk" was present in the policy but failed to parse: preserve lastSafeKiosk
                 // and lock task; SyncEngine emits the single UNSUPPORTED outcome for "kiosk".
-                if (System.currentTimeMillis() >= store.kioskPausedUntil()) {
+                if (!store.isKioskPaused()) {
                     store.lastSafeKiosk()?.let { safe ->
                         runCatching { applyKioskState(dpm, safe.mode, safe.lockTaskPackages) }
                     }
@@ -403,7 +403,7 @@ class AndroidPolicyApplier(
                 // Preserve the last known safe kiosk state on resolution failure or prerequisite
                 // wait/failure during upgrade (do NOT call clearLastSafeKiosk). Once an exit-PIN
                 // pause has expired, re-apply lastSafeKiosk so the device cannot stay open.
-                if (System.currentTimeMillis() >= store.kioskPausedUntil()) {
+                if (!store.isKioskPaused()) {
                     runCatching { applyKioskState(dpm, existingSafe.mode, existingSafe.lockTaskPackages, forceLauncherLaunch) }
                 }
             } else if (rule.prerequisites.isNotEmpty()) {
@@ -440,7 +440,7 @@ class AndroidPolicyApplier(
         }
         // Admin PIN exit (ADR 0055): stay released for the whole pause, including the sync the
         // exit event triggers; the first sync after the pause re-claims HOME and lock task.
-        if (plan.decision.mode == KioskMode.LAUNCHER && System.currentTimeMillis() < store.kioskPausedUntil()) {
+        if (plan.decision.mode == KioskMode.LAUNCHER && store.isKioskPaused()) {
             store.saveLastSafeKiosk(LastSafeKioskPlan.from(plan, rule))
             return clearKiosk(dpm)
         }

@@ -65,8 +65,8 @@ data class HeartbeatFacts(
     val agentCapabilities: List<String> = emptyList(),
     val sdkInt: Int? = null,
     val supportedAbis: List<String> = emptyList(),
-    // Active kiosk exit pause expiry in epoch ms (0 = not paused, null = omitted).
-    val kioskPausedUntilMs: Long? = null,
+    // Remaining duration of an active kiosk exit pause in ms (0 = not paused, null = omitted).
+    val kioskPauseRemainingMs: Long? = null,
 )
 
 /** Server-trusted tenant release metadata hydrated on GET /v1/agent/policy (Kiosk Stage 3). */
@@ -178,7 +178,7 @@ object AgentWire {
         if (facts.agentCapabilities.isNotEmpty()) body["agent_capabilities"] = facts.agentCapabilities
         facts.sdkInt?.let { if (it > 0) body["sdk_int"] = it }
         if (facts.supportedAbis.isNotEmpty()) body["supported_abis"] = facts.supportedAbis
-        facts.kioskPausedUntilMs?.let { body["kiosk_paused_until_ms"] = it }
+        facts.kioskPauseRemainingMs?.let { body["kiosk_pause_remaining_ms"] = it }
         return HttpRequest(
             method = "POST",
             url = serverUrl + HEARTBEAT_PATH,

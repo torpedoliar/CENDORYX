@@ -420,4 +420,12 @@ func TestDispatchResumeKioskAndRetireOnWipe(t *testing.T) {
 	if rr.Code != http.StatusCreated || !fc.gotInput.RetireOnWipe {
 		t.Fatalf("retire_on_wipe owner = %d retire=%v body=%s", rr.Code, fc.gotInput.RetireOnWipe, rr.Body.String())
 	}
+
+	// store.ErrForbidden also maps to 403 at HTTP layer.
+	fcErr := &fakeCommands{dispatchErr: store.ErrForbidden}
+	hErr, cookiesErr := commandsServer(t, fcErr, "owner")
+	rr = doCmd(hErr, cookiesErr, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), key: "rw4", body: `{"type":"wipe","confirm":"SN-1","retire_on_wipe":true}`})
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("store.ErrForbidden status = %d, want 403", rr.Code)
+	}
 }

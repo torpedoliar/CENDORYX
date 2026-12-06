@@ -503,11 +503,8 @@ func (p *PG) UploadEvents(ctx context.Context, tenantID, deviceID string, events
 						if err := json.Unmarshal(payload, &ev); err == nil {
 							switch ev.Event {
 							case "kiosk_exit":
-								until := e.OccurredAt.UTC().Add(15 * time.Minute)
-								maxUntil := now.UTC().Add(24 * time.Hour)
-								if until.After(maxUntil) {
-									until = maxUntil
-								}
+								until := now.UTC().Add(KioskPauseDuration)
+								maxUntil := now.UTC().Add(KioskPauseMaxRemaining)
 								if _, err := tx.Exec(ctx, `UPDATE device
 									   SET kiosk_paused_until = LEAST(GREATEST(COALESCE(kiosk_paused_until, '-infinity'::timestamptz), $2::timestamptz), $3::timestamptz)
 									 WHERE id = $1`, ids.Normalize(deviceID), until, maxUntil); err != nil {

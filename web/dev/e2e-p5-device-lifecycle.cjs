@@ -248,7 +248,7 @@ function startStaticServer(dir) {
           id: 'cmd-' + dispatched.length,
           device_id: id,
           type: body.type,
-          payload: {},
+          payload: body.type === 'wipe' && body.retire_on_wipe ? { retire_on_wipe: true } : {},
           status: 'queued',
           idempotency_key: req.headers()['idempotency-key'] || 'k',
           created_at: new Date().toISOString(),

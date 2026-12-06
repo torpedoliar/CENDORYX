@@ -54,10 +54,17 @@ type Heartbeat struct {
 	// SDKInt and SupportedABIs (migration 0058, Kiosk Stage 3) are nil-safe device facts.
 	SDKInt        *int
 	SupportedABIs []string
-	// KioskPausedUntilMs (migration 0060) carries the agent's active kiosk exit pause
-	// deadline in epoch milliseconds (0 = not paused; nil = older agent, leave untouched).
-	KioskPausedUntilMs *int64
+	// KioskPauseRemainingMs (migration 0060) carries the remaining duration of an active
+	// kiosk exit pause in milliseconds (0 = not paused; nil = older agent, leave untouched).
+	KioskPauseRemainingMs *int64
 }
+
+const (
+	// KioskPauseDuration is the fixed server-side duration for a kiosk exit pause.
+	KioskPauseDuration = 15 * time.Minute
+	// KioskPauseMaxRemaining caps heartbeat-reported remaining pause (15m + 1m clock slack).
+	KioskPauseMaxRemaining = 16 * time.Minute
+)
 
 // AgentCommand is the agent's view of a queued command.
 type AgentCommand struct {
@@ -124,14 +131,15 @@ func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb 
 	}
 	var updatePause bool
 	var pauseUntil *time.Time
-	if hb.KioskPausedUntilMs != nil {
+	if hb.KioskPauseRemainingMs != nil {
 		updatePause = true
-		if *hb.KioskPausedUntilMs > 0 {
-			t := time.UnixMilli(*hb.KioskPausedUntilMs).UTC()
-			maxUntil := now.UTC().Add(24 * time.Hour)
-			if t.After(maxUntil) {
-				t = maxUntil
+		const maxRemainingMs = int64(KioskPauseMaxRemaining / time.Millisecond)
+		ms := *hb.KioskPauseRemainingMs
+		if ms > 0 {
+			if ms > maxRemainingMs {
+				ms = maxRemainingMs
 			}
+			t := now.UTC().Add(time.Duration(ms) * time.Millisecond)
 			pauseUntil = &t
 		}
 	}
@@ -266,6 +274,14 @@ func (p *PG) AcknowledgeCommand(ctx context.Context, tenantID, deviceID, command
 	}
 	var out AgentCommand
 	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
+		// Lock device FOR UPDATE before command, matching DispatchCommand and retireDeviceTx.
+		var retiredAt *time.Time
+		if err := tx.QueryRow(ctx, "SELECT retired_at FROM device WHERE id = $1 FOR UPDATE", normDev).Scan(&retiredAt); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrCommandNotFound
+			}
+			return fmt.Errorf("lock device: %w", err)
+		}
 		c, err := scanAgentCommand(tx.QueryRow(ctx, `UPDATE command
 			   SET status = $3,
 			       acknowledged_at = COALESCE(acknowledged_at, $4),
@@ -278,34 +294,13 @@ func (p *PG) AcknowledgeCommand(ctx context.Context, tenantID, deviceID, command
 				// A successful wipe destroyed the operator's session along with everything
 				// else on the device (ADR 0032). Close it in the same transaction, so custody
 				// history does not keep a holder waiting for a logout that can never come.
+				// Credentials are NOT revoked here: if retire_on_wipe is set in the command
+				// payload, the sweeper retires the device after WipeRetireGracePeriod so an
+				// agent that missed the 200 ack response can replay it cleanly.
 				if _, err := tx.Exec(ctx, `UPDATE shift_session
 					   SET ended_at = GREATEST($2::timestamptz, started_at), close_reason = 'wiped'
 					 WHERE device_id = $1 AND ended_at IS NULL`, normDev, now); err != nil {
 					return fmt.Errorf("close shift session on wipe: %w", err)
-				}
-				var retireOnWipe bool
-				var retiredAt *time.Time
-				if err := tx.QueryRow(ctx, "SELECT retire_on_wipe, retired_at FROM device WHERE id = $1 FOR UPDATE", normDev).
-					Scan(&retireOnWipe, &retiredAt); err != nil {
-					return fmt.Errorf("check retire_on_wipe: %w", err)
-				}
-				if retireOnWipe && retiredAt == nil {
-					if _, err := retireDeviceTx(ctx, tx, ids.Normalize(tenantID), normDev,
-						AuditActor{Kind: "device", Identifier: normDev}, now, "wiped", "wiped"); err != nil {
-						return fmt.Errorf("auto-retire on wipe: %w", err)
-					}
-				}
-			}
-			if c.Type == CommandWipe && result == "failed" {
-				if _, err := tx.Exec(ctx, `UPDATE device
-					   SET retire_on_wipe = false
-					 WHERE id = $1 AND retire_on_wipe = true
-					   AND NOT EXISTS (
-					       SELECT 1 FROM command
-					        WHERE device_id = $1 AND command_type = 'wipe'
-					          AND status IN ('queued', 'sent', 'acknowledged')
-					   )`, normDev); err != nil {
-					return fmt.Errorf("clear retire_on_wipe on failed wipe: %w", err)
 				}
 			}
 			if c.Type == CommandResumeKiosk && result == "succeeded" {

@@ -79,7 +79,6 @@ func retireDeviceTx(ctx context.Context, tx pgx.Tx, tn, dn string, actor AuditAc
 	}
 	if err := tx.QueryRow(ctx, `UPDATE device
 		   SET retired_at = GREATEST($2::timestamptz, enrolled_at),
-		       retire_on_wipe = false,
 		       kiosk_paused_until = NULL
 		 WHERE id = $1 RETURNING retired_at`,
 		dn, now).Scan(&out.RetiredAt); err != nil {

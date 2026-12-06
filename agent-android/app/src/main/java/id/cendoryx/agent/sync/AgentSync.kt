@@ -633,7 +633,7 @@ object AgentSync {
             agentCapabilities = listOf("kiosk_categories_v1", "kiosk_prereq_install_v1", "kiosk_resume_v1"),
             sdkInt = Build.VERSION.SDK_INT,
             supportedAbis = Build.SUPPORTED_ABIS?.toList() ?: emptyList(),
-            kioskPausedUntilMs = store.kioskPausedUntil(),
+            kioskPauseRemainingMs = store.kioskPauseRemainingMs(),
         ).withNetworkInventory(context)
     }
 

@@ -228,13 +228,15 @@ func handleDispatchCommand(w http.ResponseWriter, r *http.Request, opts Options,
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	actor := store.AuditActor{Kind: "admin", Identifier: s.Email, ID: s.AdminID}
+	actor := store.AuditActor{Kind: "admin", Identifier: s.Email, ID: s.AdminID, Role: s.Role}
 	cmd, created, err := opts.Commands.DispatchCommand(ctx, s.TenantID, deviceID, req.Type, in, key, actor, opts.Now())
 	if err != nil {
 		var ve *store.CommandValidationError
 		switch {
 		case errors.As(err, &ve):
 			invalid(w, ve.Reason)
+		case errors.Is(err, store.ErrForbidden):
+			writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "role cannot retire devices"})
 		case errors.Is(err, store.ErrDeviceNotFound):
 			deviceNotFound(w)
 		case errors.Is(err, store.ErrDeviceRetired):

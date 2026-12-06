@@ -117,8 +117,8 @@ type heartbeatRequest struct {
 	// SDKInt and SupportedABIs (migration 0058) carry device SDK and ABI facts.
 	SDKInt        *int     `json:"sdk_int"`
 	SupportedABIs []string `json:"supported_abis"`
-	// KioskPausedUntilMs (migration 0060) carries the active kiosk pause deadline (0 = unpaused).
-	KioskPausedUntilMs *int64 `json:"kiosk_paused_until_ms"`
+	// KioskPauseRemainingMs (migration 0060) carries remaining kiosk exit pause ms (0 = unpaused).
+	KioskPauseRemainingMs *int64 `json:"kiosk_pause_remaining_ms"`
 }
 
 var (
@@ -314,8 +314,8 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "sdk_int must be 26..99"})
 		return
 	}
-	if req.KioskPausedUntilMs != nil && *req.KioskPausedUntilMs < 0 {
-		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "kiosk_paused_until_ms must not be negative"})
+	if req.KioskPauseRemainingMs != nil && *req.KioskPauseRemainingMs < 0 {
+		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "kiosk_pause_remaining_ms must not be negative"})
 		return
 	}
 	if reason := validateNetworkInventory(&req); reason != "" {
@@ -354,7 +354,7 @@ func handleAgentHeartbeat(w http.ResponseWriter, r *http.Request, opts Options, 
 		IPAddress: req.IPAddress, Carrier: req.Carrier, SignalDBM: req.SignalDBM,
 		ControlAvailable: req.ControlAvailable, AgentCapabilities: caps,
 		SDKInt: req.SDKInt, SupportedABIs: abis,
-		KioskPausedUntilMs: req.KioskPausedUntilMs,
+		KioskPauseRemainingMs: req.KioskPauseRemainingMs,
 	}, opts.Now())
 	if err != nil {
 		if errors.Is(err, store.ErrDeviceNotFound) {

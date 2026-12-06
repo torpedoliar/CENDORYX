@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/jackc/pgx/v5"
 )
@@ -236,6 +237,9 @@ func ValidateCommand(commandType string, in CommandInput) (map[string]any, error
 		if strings.TrimSpace(in.Confirm) == "" {
 			return nil, invalidCommand("wipe requires confirm set to the device serial number or id")
 		}
+		if in.RetireOnWipe {
+			return map[string]any{"retire_on_wipe": true}, nil
+		}
 		return map[string]any{}, nil
 	case CommandInstallApp:
 		if in.Text != "" || in.Confirm != "" {
@@ -365,6 +369,17 @@ func endEnrollmentCommands(ctx context.Context, tx pgx.Tx, deviceID string, now 
 	return tag.RowsAffected(), err
 }
 
+func actorCanRetire(actor AuditActor) bool {
+	if actor.Kind == "cli" {
+		return true
+	}
+	if actor.Kind != "admin" {
+		return false
+	}
+	role, ok := auth.ParseRole(actor.Role)
+	return ok && role.Can(auth.CapDevicesRetire)
+}
+
 // DispatchCommand queues a command and its audit record in one transaction.
 // Replaying the same idempotency key and request returns the first command unchanged.
 func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandType string, in CommandInput, idempotencyKey string, actor AuditActor, now time.Time) (Command, bool, error) {
@@ -383,6 +398,9 @@ func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandTyp
 	}
 	if strings.TrimSpace(actor.Kind) == "" || strings.TrimSpace(actor.Identifier) == "" {
 		return Command{}, false, errors.New("dispatch requires an actor")
+	}
+	if commandType == CommandWipe && in.RetireOnWipe && !actorCanRetire(actor) {
+		return Command{}, false, ErrForbidden
 	}
 	var actorAdminID *string
 	if ids.IsUUID(actor.ID) {
@@ -426,11 +444,6 @@ func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandTyp
 		"ON CONFLICT (tenant_id, device_id, idempotency_key) DO NOTHING RETURNING "+commandColumns,
 		tn, dn, idempotencyKey, commandType, string(rawPayload), now, now.Add(CommandTTL), actor.Kind, actor.Identifier, actorAdminID))
 	if insErr == nil {
-		if commandType == CommandWipe && in.RetireOnWipe {
-			if _, err := tx.Exec(ctx, "UPDATE device SET retire_on_wipe = true WHERE id = $1", dn); err != nil {
-				return Command{}, false, fmt.Errorf("mark retire_on_wipe: %w", err)
-			}
-		}
 		details := map[string]string{"command_id": cmd.ID, "command_type": cmd.Type, "idempotency_key": idempotencyKey}
 		if commandType == CommandMessage {
 			// The text itself stays in the command row; the trail records only its size.
@@ -541,18 +554,6 @@ func (p *PG) CancelCommand(ctx context.Context, tenantID, commandID string, acto
 		"payload = CASE WHEN command_type = 'reset_password' THEN '{}'::jsonb ELSE payload END "+
 		"WHERE id = $1 AND status = 'queued' AND expires_at > $2 RETURNING "+commandColumns, cn, now))
 	if upErr == nil {
-		if cmd.Type == CommandWipe {
-			if _, err := tx.Exec(ctx, `UPDATE device
-				   SET retire_on_wipe = false
-				 WHERE id = $1 AND retire_on_wipe = true
-				   AND NOT EXISTS (
-				       SELECT 1 FROM command
-				        WHERE device_id = $1 AND command_type = 'wipe'
-				          AND status IN ('queued', 'sent', 'acknowledged')
-				   )`, cmd.DeviceID); err != nil {
-				return Command{}, fmt.Errorf("clear retire_on_wipe on cancel: %w", err)
-			}
-		}
 		details := map[string]string{"command_id": cmd.ID, "command_type": cmd.Type}
 		dev := cmd.DeviceID
 		if err := recordAudit(ctx, tx, tn, &dev, actor, "device.command.cancel", details); err != nil {

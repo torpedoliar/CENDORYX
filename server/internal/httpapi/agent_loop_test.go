@@ -652,15 +652,15 @@ func TestHeartbeatAcceptsWaitingRuleStateAndDeviceSDKABIs(t *testing.T) {
 		"sdk too high":    `{"sdk_int":100}`,
 		"bad abi":         `{"supported_abis":["arm64/v8a"]}`,
 		"too many abis":   `{"supported_abis":[` + strings.TrimSuffix(strings.Repeat(`"arm64-v8a",`, 17), ",") + `]}`,
-		"neg kiosk pause": `{"kiosk_paused_until_ms":-1}`,
+		"neg kiosk pause": `{"kiosk_pause_remaining_ms":-1}`,
 	} {
 		if rr := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", body, "cred"); rr.Code != http.StatusBadRequest {
 			t.Errorf("%s = %d, want 400", name, rr.Code)
 		}
 	}
 
-	rrPause := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", `{"kiosk_paused_until_ms":1765000000000}`, "cred")
-	if rrPause.Code != http.StatusOK || ag.hb.KioskPausedUntilMs == nil || *ag.hb.KioskPausedUntilMs != 1765000000000 {
-		t.Fatalf("kiosk_paused_until_ms = %v (status=%d)", ag.hb.KioskPausedUntilMs, rrPause.Code)
+	rrPause := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", `{"kiosk_pause_remaining_ms":900000}`, "cred")
+	if rrPause.Code != http.StatusOK || ag.hb.KioskPauseRemainingMs == nil || *ag.hb.KioskPauseRemainingMs != 900000 {
+		t.Fatalf("kiosk_pause_remaining_ms = %v (status=%d)", ag.hb.KioskPauseRemainingMs, rrPause.Code)
 	}
 }

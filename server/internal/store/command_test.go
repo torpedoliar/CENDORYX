@@ -34,6 +34,8 @@ func TestValidateCommand(t *testing.T) {
 		{"message empty", CommandMessage, CommandInput{}, true},
 		{"wipe needs confirm", CommandWipe, CommandInput{}, true},
 		{"wipe with confirm", CommandWipe, CommandInput{Confirm: "TC52000101"}, false},
+		{"wipe with retire_on_wipe", CommandWipe, CommandInput{Confirm: "TC52000101", RetireOnWipe: true}, false},
+		{"retire_on_wipe on lock", CommandLock, CommandInput{RetireOnWipe: true}, true},
 		{"lock rejects text", CommandLock, CommandInput{Text: "x"}, true},
 		{"message rejects confirm", CommandMessage, CommandInput{Text: "x", Confirm: "y"}, true},
 		{"unknown type", "install", CommandInput{}, true},

@@ -29,6 +29,9 @@ var ErrSeatLimitReached = errors.New("seat limit reached")
 var ErrAlertNotFound = errors.New("alert not found")
 var ErrAlertResolved = errors.New("alert is already resolved")
 
+// ErrForbidden is returned when the caller's role lacks the required capability.
+var ErrForbidden = errors.New("forbidden")
+
 // Filter narrows a device listing. An empty field means "no filter".
 type Filter struct {
 	SiteID  string
@@ -98,7 +101,7 @@ type Device struct {
 	RetiredAt *time.Time
 	// KioskPausedUntil is the expiry of an active admin-PIN kiosk exit pause (migration 0060).
 	KioskPausedUntil *time.Time
-	// RetireOnWipe marks a device awaiting wipe acknowledgement before auto-retirement (migration 0060).
+	// RetireOnWipe is true while the active device has an active or grace-period wipe command with retire_on_wipe=true.
 	RetireOnWipe bool
 }
 

@@ -121,7 +121,15 @@ SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
        d.manufacturer, d.model,
        EXISTS (SELECT 1 FROM shift_session s WHERE s.device_id = d.id AND s.ended_at IS NULL) AS holder_present,
        d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm, d.control_available,
-       d.kiosk_paused_until, d.retire_on_wipe
+       d.kiosk_paused_until,
+       (d.retired_at IS NULL AND EXISTS (
+           SELECT 1 FROM command c
+            WHERE c.device_id = d.id
+              AND c.command_type = 'wipe'
+              AND (c.payload ->> 'retire_on_wipe') = 'true'
+              AND c.created_at >= d.enrolled_at
+              AND ((c.status IN ('queued', 'sent') AND c.expires_at > now()) OR c.status = 'succeeded')
+       )) AS retire_on_wipe
   FROM device d
  WHERE d.retired_at IS NULL
    AND ($1::text = '' OR d.site_id = NULLIF($1, '')::uuid)
@@ -215,7 +223,15 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 	       c.kind, c.not_after, c.key_security_level, c.attestation,
 	       s.started_at, s.operator_employee_id, s.operator_name, d.retired_at,
 	       d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm, d.control_available,
-	       d.kiosk_paused_until, d.retire_on_wipe
+	       d.kiosk_paused_until,
+	       (d.retired_at IS NULL AND EXISTS (
+	           SELECT 1 FROM command c
+	            WHERE c.device_id = d.id
+	              AND c.command_type = 'wipe'
+	              AND (c.payload ->> 'retire_on_wipe') = 'true'
+	              AND c.created_at >= d.enrolled_at
+	              AND ((c.status IN ('queued', 'sent') AND c.expires_at > now()) OR c.status = 'succeeded')
+	       )) AS retire_on_wipe
 	  FROM device d
 	  LEFT JOIN device_credential c ON c.device_id = d.id AND c.revoked_at IS NULL
 	  LEFT JOIN shift_session s ON s.device_id = d.id AND s.ended_at IS NULL
