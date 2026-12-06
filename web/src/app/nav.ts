@@ -36,11 +36,15 @@ export const navSections: { key: string; items: NavItem[] }[] = [
 ]
 
 const INTERNAL_KEYS = new Set(['agent', 'partner', 'design'])
+const LEGACY_API_KEYS = new Set(['policies', 'webFilter', 'kiosk'])
 
 export function visibleNavSections(mode: SessionMode) {
   if (mode !== 'api') return navSections
   return navSections
-    .map((s) => ({ ...s, items: s.items.filter((it) => !INTERNAL_KEYS.has(it.key)) }))
+    .map((s) => ({
+      ...s,
+      items: s.items.filter((it) => !INTERNAL_KEYS.has(it.key) && !LEGACY_API_KEYS.has(it.key)),
+    }))
     .filter((s) => s.items.length > 0)
 }
 

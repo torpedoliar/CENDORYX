@@ -97,13 +97,13 @@ export function SignalBars({ rssi }: { rssi: number }) {
 /* ── Page header ────────────────────────────────────────────────────── */
 export function PageHeader({ title, subtitle, actions, eyebrow }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; eyebrow?: ReactNode }) {
   return (
-    <div className="flex flex-wrap items-end gap-4 px-6 pt-6 pb-4">
+    <div className="flex flex-wrap items-end gap-4 px-4 pt-4 pb-3 sm:px-6 sm:pt-6 sm:pb-4">
       <div className="min-w-0">
         {eyebrow}
-        <h1 className="font-display text-[34px] leading-none font-semibold tracking-[0.01em] uppercase">{title}</h1>
+        <h1 className="font-display text-[28px] leading-none font-semibold tracking-[0.01em] uppercase sm:text-[34px]">{title}</h1>
         {subtitle && <p className="mt-1.5 text-[14px] text-ink-3">{subtitle}</p>}
       </div>
-      {actions && <div className="ml-auto flex items-center gap-2">{actions}</div>}
+      {actions && <div className="ml-auto flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   )
 }

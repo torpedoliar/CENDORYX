@@ -45,7 +45,7 @@ export function LicenseCard() {
   if (!base || mode !== 'api' || failed) return null
   const tone = license?.state === 'valid' ? 'ok' : license?.state === 'grace' ? 'warn' : 'neutral'
   return (
-    <div className="mx-auto max-w-[1180px] px-6 pt-5">
+    <div className="mx-auto max-w-[1180px] px-4 pt-5 sm:px-6">
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <KeyRound className="size-4 text-ink-2" />

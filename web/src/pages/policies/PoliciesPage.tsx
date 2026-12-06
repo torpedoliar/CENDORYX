@@ -17,7 +17,7 @@ import { CATS, diffCount, draftByPolicy, minApi, type PolicyDraft } from './poli
 import { FLAG_FIELD, RuleEditor, unknownRuleKeys } from './RuleEditor'
 import { ManagedConfigEditor } from './ManagedConfigEditor'
 import type { ManagedConfigRule } from '../../lib/api'
-import { useSearch } from '@tanstack/react-router'
+import { useSearch, Link } from '@tanstack/react-router'
 import { fetchDevice, fetchDeviceApps, fetchGroupPolicies, fetchDevices, fetchGroups, type ApiDevice } from '../../lib/api'
 import { appRuleDiff, applyInventoryAppAction, parseInventoryIntent, publishedRules } from './inventoryAppChange'
 import { formatPreflightBlocked, formatRuleApplyReason, formatUserError } from '../../lib/errors'
@@ -466,7 +466,16 @@ function LivePoliciesPanel() {
   }
 
   return (
-    <div className="px-6 pb-4">
+    <div className="space-y-4 px-4 pb-4 sm:px-6">
+      {detail?.group_id && (
+        <div className="flex flex-wrap items-center gap-2 rounded-card border border-line bg-sunken px-4 py-2.5 text-[13px] text-ink-2">
+          <Info className="size-4 shrink-0 text-ink-3" />
+          <span>{t('groupHub.legacyBanner')}</span>
+          <Link to="/groups/$groupId" params={{ groupId: detail.group_id }} search={{ tab: 'security' }} className="ml-auto font-semibold text-ink underline underline-offset-2">
+            {t('groupHub.legacyOpenGroup')} →
+          </Link>
+        </div>
+      )}
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <MechLabel>{t("pol.live.title")}</MechLabel>

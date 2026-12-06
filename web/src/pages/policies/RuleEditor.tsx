@@ -37,16 +37,16 @@ export function unknownRuleKeys(rules: Rules): string[] {
   return Object.keys(rules).filter((k) => !(KNOWN_RULES as readonly string[]).includes(k))
 }
 
-function without(rules: Rules, key: string): Rules {
+export function without(rules: Rules, key: string): Rules {
   const next = { ...rules }
   delete next[key]
   return next
 }
 
 /** Three states per flag rule: absent (device default), knob true, knob false. */
-type Tri = 'absent' | 'yes' | 'no'
+export type Tri = 'absent' | 'yes' | 'no'
 
-function triOf(rules: Rules, key: string, field: string): Tri {
+export function triOf(rules: Rules, key: string, field: string): Tri {
   const obj = rules[key]
   if (obj == null || typeof obj !== 'object') return 'absent'
   const v = (obj as Record<string, unknown>)[field]
@@ -97,7 +97,7 @@ export function RuleEditor({ rules, onChange }: { rules: Rules; onChange: (next:
   )
 }
 
-function RuleRow({ label, children }: { label: string; children: React.ReactNode }) {
+export function RuleRow({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex min-h-[52px] flex-wrap items-center justify-between gap-3 py-2.5">
       <div className="text-[14px]">{label}</div>
@@ -108,7 +108,7 @@ function RuleRow({ label, children }: { label: string; children: React.ReactNode
 
 const QUALITIES = ['none', 'something', 'numeric', 'alphabetic', 'alphanumeric', 'complex']
 
-function PasswordEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules) => void }) {
+export function PasswordEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules) => void }) {
   const { t } = useTranslation()
   const obj = (rules['password'] ?? null) as Record<string, unknown> | null
   const quality = obj != null && typeof obj === 'object' ? (obj['quality'] as string | undefined) : undefined
@@ -234,7 +234,7 @@ function KioskEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules
  * Kiosk exit PIN (ADR 0055): the admin types a 4–8 digit PIN; only its PBKDF2 verifier is
  * stored in the policy. The PIN itself is never shown again — it can only be replaced.
  */
-function ExitPinControl({ set, onSet, onClear }: { set: boolean; onSet: (v: ExitPinVerifier) => void; onClear: () => void }) {
+export function ExitPinControl({ set, onSet, onClear }: { set: boolean; onSet: (v: ExitPinVerifier) => void; onClear: () => void }) {
   const { t } = useTranslation()
   const [pin, setPin] = useState('')
   const [busy, setBusy] = useState(false)
@@ -277,7 +277,7 @@ function ExitPinControl({ set, onSet, onClear }: { set: boolean; onSet: (v: Exit
  * Location collection (T10): a plain opt-in. The schema only carries `mode`, and an absent
  * rule resets the permission to denied, so two states cover the contract honestly.
  */
-function LocationEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules) => void }) {
+export function LocationEditor({ rules, onChange }: { rules: Rules; onChange: (next: Rules) => void }) {
   const { t } = useTranslation()
   const obj = (rules['location'] ?? null) as Record<string, unknown> | null
   const mode = obj != null && typeof obj === 'object' ? (obj['mode'] as string | undefined) : undefined

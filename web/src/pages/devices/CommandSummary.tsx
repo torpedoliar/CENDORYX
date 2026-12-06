@@ -19,7 +19,7 @@ export function CommandSummary({ base, refreshKey }: { base: string; refreshKey:
 
   if (!summary) return null
   return (
-    <div className="mx-6 mb-4">
+    <div className="mx-4 mb-4 sm:mx-6">
       <p className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wide text-ink-3">{t('commands.summaryScope')}</p>
       <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
         {(['queued','sent','acknowledged','succeeded','failed','cancelled','expired','total'] as const).map((key) => (

@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
-import { ChevronsUpDown, Search, LogOut } from 'lucide-react'
+import { ChevronsUpDown, LogOut, Menu, Search, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, LogoMark, MechLabel, cx } from '../components/ui'
+import { getFocusable } from '../components/Modal'
 import { devices, shiftAt, shifts, tenant } from '../mock/data'
 import { shortId } from '../lib/api'
 import { fmtNum, fmtTime } from '../lib/format'
@@ -13,7 +14,17 @@ import { useSession } from './AuthSession'
 import { useTaxonomy } from './Taxonomy'
 
 export function Shell() {
+  const { t } = useTranslation()
   const [cmdk, setCmdk] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const menuBtnRef = useRef<HTMLButtonElement>(null)
+  const drawerRef = useRef<HTMLDivElement>(null)
+
+  const closeDrawer = useCallback(() => {
+    setDrawerOpen(false)
+    requestAnimationFrame(() => menuBtnRef.current?.focus())
+  }, [])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setCmdk((v) => !v) }
@@ -21,12 +32,67 @@ export function Shell() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+
+  useEffect(() => {
+    if (!drawerOpen) return
+    const root = drawerRef.current
+    if (root) {
+      const first = getFocusable(root)[0]
+      ;(first ?? root).focus()
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        closeDrawer()
+        return
+      }
+      if (e.key === 'Tab' && drawerRef.current) {
+        const list = getFocusable(drawerRef.current)
+        if (!list.length) {
+          e.preventDefault()
+          drawerRef.current.focus()
+          return
+        }
+        const first = list[0]!
+        const last = list[list.length - 1]!
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [drawerOpen, closeDrawer])
+
   return (
     <div className="flex h-full">
-      <Sidebar />
+      <Sidebar className="hidden lg:flex" />
+      {drawerOpen && (
+        <div
+          id="mobile-nav-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('shell.navigation')}
+          className="fixed inset-0 z-40 flex lg:hidden"
+        >
+          <div className="fixed inset-0 bg-ink/40" aria-hidden="true" onClick={closeDrawer} />
+          <div ref={drawerRef} tabIndex={-1} className="relative z-10 flex h-full outline-none">
+            <Sidebar mobile onClose={closeDrawer} onNavigate={() => setDrawerOpen(false)} />
+          </div>
+        </div>
+      )}
       <div className="flex min-w-0 flex-1 flex-col">
-        <Topbar onSearch={() => setCmdk(true)} />
-        <main className="min-h-0 flex-1 overflow-auto">
+        <Topbar
+          onSearch={() => setCmdk(true)}
+          drawerOpen={drawerOpen}
+          onToggleDrawer={() => setDrawerOpen((v) => !v)}
+          menuBtnRef={menuBtnRef}
+        />
+        <main className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto">
           <Outlet />
         </main>
       </div>
@@ -35,7 +101,7 @@ export function Shell() {
   )
 }
 
-function Sidebar() {
+function Sidebar({ className, mobile, onClose, onNavigate }: { className?: string; mobile?: boolean; onClose?: () => void; onNavigate?: () => void }) {
   const { t } = useTranslation()
   const { signOut, mode, admin } = useSession()
   const { tenant: liveTenant } = useTaxonomy()
@@ -55,10 +121,20 @@ function Sidebar() {
   const pct = liveSession ? 0 : used / tenant.seats
   const sections = visibleNavSections(mode)
   return (
-    <aside className="flex w-[244px] shrink-0 flex-col border-r border-line bg-surface">
+    <aside className={cx('flex w-[244px] shrink-0 flex-col border-r border-line bg-surface', className)}>
       <div className="flex h-14 items-center gap-2.5 border-b border-line px-4">
         <LogoMark size={24} />
         <span className="font-display text-[19px] leading-none font-semibold tracking-[0.12em]">CENDORYX</span>
+        {mobile && onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t('shell.closeMenu')}
+            className="ml-auto flex size-11 items-center justify-center rounded-ctl text-ink-3 hover:bg-sunken hover:text-ink"
+          >
+            <X className="size-5" />
+          </button>
+        )}
       </div>
       <button className="mx-3 mt-3 flex items-center gap-2.5 rounded-ctl border border-line px-2.5 py-2 text-left hover:bg-sunken">
         <span className="flex size-7 items-center justify-center rounded-[4px] bg-graphite font-display text-[13px] font-semibold text-on-graphite">{tenantBadge}</span>
@@ -78,8 +154,10 @@ function Sidebar() {
                 <Link
                   key={it.to}
                   to={it.to}
+                  onClick={onNavigate}
                   className={cx(
-                    'relative flex h-9 items-center gap-2.5 rounded-ctl px-2.5 text-[14px] transition-colors duration-[120ms]',
+                    'relative flex items-center gap-2.5 rounded-ctl px-2.5 text-[14px] transition-colors duration-[120ms]',
+                    mobile ? 'min-h-11 py-2' : 'h-9',
                     on ? 'bg-sunken font-semibold text-ink' : 'text-ink-2 hover:bg-sunken/60 hover:text-ink',
                   )}
                 >
@@ -127,20 +205,41 @@ function zoneLabel(at: number): string {
   }
 }
 
-function Topbar({ onSearch }: { onSearch: () => void }) {
+function Topbar({
+  onSearch,
+  drawerOpen,
+  onToggleDrawer,
+  menuBtnRef,
+}: {
+  onSearch: () => void
+  drawerOpen: boolean
+  onToggleDrawer: () => void
+  menuBtnRef: React.RefObject<HTMLButtonElement | null>
+}) {
   const { t } = useTranslation()
   const { mode } = useSession()
   const [now, setNow] = useState(Date.now())
   useEffect(() => { const id = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(id) }, [])
   const sh = mode !== 'api' ? shifts.find((s) => s.no === shiftAt(now))! : null
   return (
-    <header className="flex h-14 shrink-0 items-center gap-4 border-b border-line bg-paper px-5">
-      <button onClick={onSearch} className="flex h-9 w-[420px] max-w-full items-center gap-2.5 rounded-ctl border border-line-strong bg-surface px-3 text-left text-[14px] text-ink-3 hover:border-ink-3">
-        <Search className="size-4" />
-        <span className="flex-1 truncate">{t('shell.search')}</span>
-        <kbd className="rounded-[3px] border border-line px-1.5 font-mono text-[11px]">Ctrl K</kbd>
+    <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-paper px-3 sm:gap-4 sm:px-5">
+      <button
+        ref={menuBtnRef}
+        type="button"
+        onClick={onToggleDrawer}
+        aria-label={drawerOpen ? t('shell.closeMenu') : t('shell.openMenu')}
+        aria-expanded={drawerOpen}
+        aria-controls="mobile-nav-drawer"
+        className="flex size-11 shrink-0 items-center justify-center rounded-ctl border border-line bg-surface text-ink hover:bg-sunken lg:hidden"
+      >
+        <Menu className="size-5" />
       </button>
-      <div className="ml-auto flex items-center gap-4">
+      <button onClick={onSearch} className="flex h-9 min-w-0 flex-1 max-w-[420px] items-center gap-2.5 rounded-ctl border border-line-strong bg-surface px-3 text-left text-[14px] text-ink-3 hover:border-ink-3">
+        <Search className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1 truncate">{t('shell.search')}</span>
+        <kbd className="hidden rounded-[3px] border border-line px-1.5 font-mono text-[11px] sm:inline-block">Ctrl K</kbd>
+      </button>
+      <div className="ml-auto flex shrink-0 items-center gap-2 sm:gap-4">
         {/* The shift schedule is sample data (no shift-schedule API yet): demo mode only, labelled. */}
         {mode !== 'api' && sh && <>
           <span className="hidden items-center gap-2 text-[13px] text-ink-2 md:flex">
@@ -148,9 +247,9 @@ function Topbar({ onSearch }: { onSearch: () => void }) {
             <span className="font-mono text-[12px] text-ink-3">{String(sh.start).padStart(2, '0')}:00–{String(sh.end).padStart(2, '0')}:00</span>
             <Badge tone="neutral">{t('shell.sample')}</Badge>
           </span>
-          <span className="h-5 w-px bg-line-strong" />
+          <span className="hidden h-5 w-px bg-line-strong md:block" />
         </>}
-        <span className="font-mono text-[13px] text-ink tnum">{fmtTime(now, true)} <span className="text-ink-3">{zoneLabel(now)}</span></span>
+        <span className="font-mono text-[13px] whitespace-nowrap text-ink tnum">{fmtTime(now, true)} <span className="hidden text-ink-3 sm:inline">{zoneLabel(now)}</span></span>
         <PrefsMenu />
       </div>
     </header>

@@ -1094,7 +1094,7 @@ export async function fetchCommandSummary(base: string, opts: ApiRequestOptions 
   return (await res.json()) as ApiCommandSummary
 }
 /** Short stable label for an opaque UUID: first 8 characters. */
-export const shortId = (id: string) => id.slice(0, 8)
+export const shortId = (id: string | null | undefined) => (typeof id === 'string' ? id.slice(0, 8) : '')
 
 /** One UTC day of custody usage (wave task 16B). */
 export type ApiUsageDay = {

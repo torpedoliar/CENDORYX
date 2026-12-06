@@ -35,7 +35,7 @@ function LiveEnrollmentOnlyPage() {
       <PageHeader title={t('enroll.title')} subtitle={t('enroll.subtitle')} />
       {apiBase
         ? <LiveEnrollmentPanel base={apiBase} />
-        : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+        : <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">{t('live.unavailable')}</div>}
     </div>
   )
 }
@@ -67,18 +67,19 @@ function SampleEnrollmentPage() {
         <PageHeader title={t('enroll.title')} subtitle={t('enroll.subtitle')} actions={headerActions} />
         {apiBase
           ? <LiveEnrollmentPanel base={apiBase} />
-          : <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+          : <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">{t('live.unavailable')}</div>}
       </div>
     )
   }
   return (
     <div className="pb-8">
       <PageHeader title={t('enroll.title')} subtitle={t('enroll.subtitle')} actions={<>{headerActions}<Button variant="primary" onClick={() => setCreating(true)}><Plus className="size-4" />{t('enroll.newToken')}</Button></>} />
-      <div className="grid gap-4 px-6 xl:grid-cols-[minmax(0,1fr)_480px]">
+      <div className="grid gap-4 px-4 sm:px-6 xl:grid-cols-[minmax(0,1fr)_480px]">
         <div className="space-y-4">
           <Card className="overflow-hidden">
             <div className="border-b border-line px-5 py-3"><h2 className="text-[15px] font-semibold">{t('enroll.tokens')}</h2></div>
-            <table className="w-full text-left text-[14px]">
+            <div className="overflow-x-auto">
+            <table className="w-full min-w-[540px] text-left text-[14px]">
               <thead className="bg-sunken"><tr className="h-9">
                 {(['name', 'group', 'uses', 'expires', 'status'] as const).map((k) => <th key={k} className="px-4 font-normal first:pl-5"><MechLabel>{t('enroll.col.' + k)}</MechLabel></th>)}
               </tr></thead>
@@ -106,6 +107,7 @@ function SampleEnrollmentPage() {
                 })}
               </tbody>
             </table>
+            </div>
           </Card>
           <AgentAccess agent={agent} onDownload={() => agent && releases.download(agent.id)} />
           {tk && <Recent tk={tk} />}

@@ -219,9 +219,9 @@ export function LiveCommandsPanel({
   }
 
   return (
-    <div className="mx-6 mb-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+    <div className="mx-4 mb-4 grid gap-4 sm:mx-6 xl:grid-cols-[minmax(0,1fr)_380px]">
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
           <ServerCog className="size-4 text-ink-3" aria-hidden />
           <MechLabel>{t('commands.title')}</MechLabel>
           {mode === 'api' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
@@ -232,7 +232,7 @@ export function LiveCommandsPanel({
             </Button>
           </div>
         </div>
-        <p className="border-b border-line px-5 py-2 text-[12px] text-ink-3">{t('commands.note')}</p>
+        <p className="border-b border-line px-4 py-2 text-[13px] text-ink-3 sm:px-5">{t('commands.note')}</p>
 
         {state.k === 'loading' && (
           <div className="space-y-2 p-5" aria-busy="true">{[0, 1, 2].map((i) => <div key={i} className="h-9 animate-pulse rounded-ctl bg-sunken" />)}</div>
@@ -300,7 +300,7 @@ export function LiveCommandsPanel({
       <Card className="h-fit overflow-hidden">
         <div className="border-b border-line bg-sunken px-5 py-2.5"><MechLabel>{t('commands.form.title')}</MechLabel></div>
         <div className="p-5">
-          <div role="group" aria-label={t('commands.form.type')} className="grid grid-cols-2 gap-1.5">
+          <div role="group" aria-label={t('commands.form.type')} className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
             {([
               { value: 'lock', icon: <Lock className="size-3.5" />, label: t('device.cmdType.lock') },
               { value: 'reboot', icon: <RotateCcw className="size-3.5" />, label: t('device.cmdType.reboot') },

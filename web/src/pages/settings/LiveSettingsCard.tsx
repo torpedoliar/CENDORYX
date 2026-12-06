@@ -98,7 +98,7 @@ export function LiveSettingsCard() {
   )
 
   return (
-    <div className="mx-auto max-w-[1180px] px-6 pb-5">
+    <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6">
       <Card className="p-5 sm:p-6">
         <div className="flex flex-wrap items-center gap-2">
           <MechLabel>{t('settings.live.title')}</MechLabel>
@@ -109,7 +109,7 @@ export function LiveSettingsCard() {
             </span>
           )}
         </div>
-        <p className="mt-1 text-[12px] text-ink-3">{t('settings.live.hint')}</p>
+        <p className="mt-1 text-[13px] text-ink-3">{t('settings.live.hint')}</p>
         {failure && <p role="alert" className="mt-3 text-[13px] text-danger">{failure}</p>}
         {loaded == null && !failure && <p className="mt-3 text-[13px] text-ink-3">{t('settings.live.loading')}</p>}
         {loaded != null && (
@@ -128,7 +128,7 @@ export function LiveSettingsCard() {
           </div>
         )}
         <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-line pt-3">
-          <p className="text-[12px] text-ink-3">{canWrite ? t('settings.live.ownerNote') : t('settings.live.readOnly')}</p>
+          <p className="text-[13px] text-ink-3">{canWrite ? t('settings.live.ownerNote') : t('settings.live.readOnly')}</p>
           <span className="ml-auto text-[13px] text-ink-2" role="status" aria-live="polite">{message}</span>
           <Button variant="primary" onClick={() => void save()} disabled={!canWrite || busy || loaded == null}>{t('settings.live.saveButton')}</Button>
         </div>

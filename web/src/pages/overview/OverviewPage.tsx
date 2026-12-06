@@ -57,10 +57,10 @@ function SampleOverviewPage() {
         title={t('overview.title')}
         subtitle={<span className="flex flex-wrap items-center gap-2">{t('overview.subtitleSample', { tenant: tenant.name })}<Badge tone="neutral">{t('shell.sample')}</Badge></span>}
         actions={
-          <div className="flex rounded-ctl border border-line bg-sunken p-[2px]">
+          <div className="flex max-w-full overflow-x-auto rounded-ctl border border-line bg-sunken p-[2px]">
             {[null, ...sites.map((s) => s.id)].map((id) => (
               <button key={id ?? 'all'} onClick={() => setSite(id)} aria-pressed={site === id}
-                className={cx('h-8 rounded-[4px] px-3 text-[13px] font-medium transition-colors', site === id ? 'border border-line-strong bg-surface text-ink' : 'text-ink-3 hover:text-ink')}>
+                className={cx('h-8 shrink-0 rounded-[4px] px-3 text-[13px] font-medium transition-colors', site === id ? 'border border-line-strong bg-surface text-ink' : 'text-ink-3 hover:text-ink')}>
                 {id ? siteById[id as keyof typeof siteById].name : t('shell.allSites')}
               </button>
             ))}
@@ -68,7 +68,7 @@ function SampleOverviewPage() {
         }
       />
 
-      <div className="grid gap-4 px-6 xl:grid-cols-[1.25fr_1fr]">
+      <div className="grid gap-4 px-4 sm:px-6 xl:grid-cols-[1.25fr_1fr]">
         {/* KPI + map column */}
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -94,7 +94,7 @@ function SampleOverviewPage() {
               {site && <button onClick={() => setSite(null)} className="ml-auto text-[13px] text-ink-3 hover:text-ink">{t('shell.allSites')} ×</button>}
             </div>
             <SiteMap sites={mapSites} selected={site} onSelect={onSelect} className="h-[380px]" />
-            <div className="grid grid-cols-3 divide-x divide-line border-t border-line">
+            <div className="grid grid-cols-1 divide-y divide-line border-t border-line sm:grid-cols-3 sm:divide-x sm:divide-y-0">
               {mapSites.map((s) => (
                 <button key={s.id} onClick={() => onSelect(s.id)} className={cx('px-5 py-3 text-left transition-colors hover:bg-sunken/60', site === s.id && 'bg-safety-soft')}>
                   <div className="flex items-center gap-2"><Led tone={s.worst} size={7} /><span className="text-[14px] font-semibold">{s.name}</span></div>

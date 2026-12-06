@@ -65,13 +65,13 @@ export function LiveAlertsPanel({ base }: { base: string }) {
   const openCount = alerts.filter((a) => a.status === 'open').length
 
   return (
-    <Card className="mx-6 mb-4 overflow-hidden">
-      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
+    <Card className="mx-4 mb-4 overflow-hidden sm:mx-6">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
         <ServerCog className="size-4 text-ink-3" aria-hidden />
         <MechLabel>{t('alerts.queue')}</MechLabel>
         <Badge tone="ok">{t('live.authenticated')}</Badge>
         <span className="font-mono text-[12px] text-ink-3">{base}</span>
-        <div className="ml-auto flex items-center gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center gap-1.5">
           {STATUSES.map((s) => {
             const on = status === s
             return (

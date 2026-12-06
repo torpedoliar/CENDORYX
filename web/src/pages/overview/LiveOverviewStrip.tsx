@@ -40,19 +40,19 @@ export function LiveOverviewStrip() {
     [t('overview.live.appReleases'), String(counts.app_releases)],
   ] : []
   return (
-    <div className="px-6 pt-5">
+    <div className="px-4 pt-4 sm:px-6 sm:pt-5">
       <Card className="overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-3 sm:px-5">
           <MechLabel>{t('overview.live.title')}</MechLabel>
           <Badge tone="ok">{t('shell.live')}</Badge>
-          <span className="text-[12px] text-ink-3">{t('overview.live.hint')}</span>
+          <span className="text-[13px] text-ink-3">{t('overview.live.hint')}</span>
           <Button size="sm" className="ml-auto" onClick={() => void load()}>{t('live.reload')}</Button>
         </div>
-        {failure && <p role="alert" className="px-5 py-2 text-[13px] text-danger">{t('overview.live.error')}</p>}
+        {failure && <p role="alert" className="px-4 py-2 text-[13px] text-danger sm:px-5">{t('overview.live.error')}</p>}
         {counts && (
           <div className="grid grid-cols-2 divide-line sm:grid-cols-3 lg:grid-cols-6">
             {items.map(([label, value, tone]) => (
-              <div key={label} className="border-b border-line px-5 py-3 last:border-0 lg:border-b-0 lg:border-r lg:last:border-r-0">
+              <div key={label} className="border-b border-line px-4 py-3 last:border-0 sm:px-5 lg:border-b-0 lg:border-r lg:last:border-r-0">
                 <div className="label-mech">{label}</div>
                 <div className="mt-1 flex items-center gap-2 font-display text-[26px] leading-none font-semibold tnum">
                   {tone === 'ok' ? <Led tone="online" size={7} /> : tone === 'warn' ? <Led tone="warning" size={7} /> : null}

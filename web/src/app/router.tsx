@@ -11,6 +11,7 @@ import { parseInventoryIntent, type InventoryAppIntent } from '../pages/policies
 import { OperatorsPage } from '../pages/operators/OperatorsPage'
 import { AppsPage } from '../pages/apps/AppsPage'
 import { GroupsPage } from '../pages/groups/GroupsPage'
+import { GROUP_TABS, GroupDetailPage, type GroupTab } from '../pages/groups/GroupDetailPage'
 import { AlertsPage } from '../pages/alerts/AlertsPage'
 import { WebFilterPage } from '../pages/webfilter/WebFilterPage'
 import { ReportsPage } from '../pages/reports/ReportsPage'
@@ -44,6 +45,15 @@ export const policiesRoute = createRoute({ getParentRoute: () => root, path: '/p
 const operatorsRoute = createRoute({ getParentRoute: () => root, path: '/operators', component: OperatorsPage })
 const appsRoute = createRoute({ getParentRoute: () => root, path: '/apps', component: AppsPage })
 const groupsRoute = createRoute({ getParentRoute: () => root, path: '/groups', component: GroupsPage })
+const groupDetailRoute = createRoute({
+  getParentRoute: () => root,
+  path: '/groups/$groupId',
+  component: GroupDetailPage,
+  validateSearch: (s: Record<string, unknown>): { tab?: GroupTab } => {
+    const raw = typeof s.tab === 'string' ? s.tab.replace(/\?api=.*$/, '') : ''
+    return GROUP_TABS.includes(raw as GroupTab) ? { tab: raw as GroupTab } : { tab: 'kiosk' }
+  },
+})
 const releasesRoute = createRoute({ getParentRoute: () => root, path: '/releases', beforeLoad: () => { throw redirect({ to: '/apps' }) } })
 const webFilterRoute = createRoute({ getParentRoute: () => root, path: '/web-filter', component: WebFilterPage })
 const alertsRoute = createRoute({ getParentRoute: () => root, path: '/alerts', component: AlertsPage })
@@ -58,7 +68,7 @@ const soonRoutes = allNavItems
   .filter((n) => !n.ready)
   .map((n) => createRoute({ getParentRoute: () => root, path: n.to, component: () => <Soon navKey={n.key} /> }))
 
-const routeTree = root.addChildren([index, overviewRoute, devicesRoute, deviceRoute, custodyRoute, kioskRoute, agentRoute, enrollRoute, policiesRoute, operatorsRoute, appsRoute, groupsRoute, releasesRoute, webFilterRoute, alertsRoute, settingsRoute, healthRoute, organizationRoute, partnerRoute, reportsRoute, auditRoute, designRoute, ...soonRoutes])
+const routeTree = root.addChildren([index, overviewRoute, devicesRoute, deviceRoute, custodyRoute, kioskRoute, agentRoute, enrollRoute, policiesRoute, operatorsRoute, appsRoute, groupsRoute, groupDetailRoute, releasesRoute, webFilterRoute, alertsRoute, settingsRoute, healthRoute, organizationRoute, partnerRoute, reportsRoute, auditRoute, designRoute, ...soonRoutes])
 
 // Hash history: works from a double-clicked file:// HTML and from any static host.
 export const router = createRouter({ routeTree, history: createHashHistory(), defaultPreload: false })

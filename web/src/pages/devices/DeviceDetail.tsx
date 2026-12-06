@@ -55,11 +55,11 @@ export function DeviceDetail() {
   return (
     <div className="pb-10">
       <Header d={d} source={source} onSource={setSource} />
-      <div className="sticky top-0 z-10 border-b border-line bg-paper px-6">
-        <div role="tablist" className="flex gap-1">
+      <div className="sticky top-0 z-10 border-b border-line bg-paper px-4 sm:px-6">
+        <div role="tablist" className="flex gap-1 overflow-x-auto whitespace-nowrap">
           {TABS.map((k) => (
             <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
-              className={cx('relative h-11 px-3 text-[14px] transition-colors', tab === k ? 'font-semibold text-ink' : 'text-ink-3 hover:text-ink', k === 'danger' && 'ml-auto')}>
+              className={cx('relative h-11 shrink-0 px-3 text-[14px] transition-colors', tab === k ? 'font-semibold text-ink' : 'text-ink-3 hover:text-ink', k === 'danger' && 'ml-auto')}>
               <span className={cx(k === 'danger' && 'text-danger')}>{t('device.tabs.' + k)}</span>
               {tab === k && <motion.span layoutId="dev-tab" className="absolute inset-x-2 bottom-0 h-[3px] rounded-t-full bg-safety" transition={{ duration: dur.quick, ease: snap }} />}
             </button>
@@ -67,7 +67,7 @@ export function DeviceDetail() {
         </div>
       </div>
       <AnimatePresence mode="wait" initial={false}>
-        <motion.div key={tab + d.id} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: dur.quick, ease: snap }} className="px-6 pt-5">
+        <motion.div key={tab + d.id} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: dur.quick, ease: snap }} className="px-4 pt-5 sm:px-6">
           {tab === 'overview' && <OverviewTab d={d} />}
           {tab === 'apps' && <AppsTab d={d} />}
           {tab === 'policy' && <PolicyTab d={d} />}
@@ -88,7 +88,7 @@ function Header({ d, source, onSource }: { d: Device; source: Source; onSource: 
   const statusNote = d.status === 'online' ? t('status.compliant') : d.status === 'offline' ? t('status.offline') + ' · ' + fmtAgo(d.lastSeen) : t('issue.' + d.issues[0])
   const act = (k: string) => toast({ tone: d.status === 'offline' ? 'info' : 'ok', title: t('device.cmdType.' + (k === 'sync' ? 'policy' : k), { arg: policyById[d.policyId].name }) + ' → ' + d.id, body: d.status === 'offline' ? t('devices.willApply') : undefined })
   return (
-    <div className="px-6 pt-5 pb-5">
+    <div className="px-4 pt-5 pb-5 sm:px-6">
       <Link to="/devices" className="inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink"><ArrowLeft className="size-3.5" />{t('device.back')}</Link>
       <div className="mt-3 flex flex-wrap items-start gap-5">
         <div className="min-w-0">
@@ -200,7 +200,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
   }
   return (
     <div className="pb-10">
-      <div className="px-6 pt-5 pb-5">
+      <div className="px-4 pt-5 pb-5 sm:px-6">
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/devices" className="inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink"><ArrowLeft className="size-3.5" />{t('device.back')}</Link>
           <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -236,7 +236,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
         <h1 className="mt-2 break-all font-mono text-[22px] leading-tight font-semibold">{d?.name ?? deviceId}</h1>
         {d && (
           <p className="mt-1 text-[12px] text-ink-3" data-testid="live-device-placement">
-            {siteName(d.site_id)} · {groupName(d.group_id)}
+            {[d.site_id ? siteName(d.site_id) : null, groupName(d.group_id)].filter(Boolean).join(' · ')}
           </p>
         )}
         {kioskPaused && (
@@ -352,10 +352,10 @@ function LiveDevice({ deviceId, base, source, onSource }: {
         />
       )}
       {base && d?.retired_at != null && (
-        <div role="status" className="mx-6 mb-4 space-y-2 rounded-card border border-line bg-sunken px-4 py-3 text-[13px] text-ink-2">
+        <div role="status" className="mx-4 mb-4 space-y-2 rounded-card border border-line bg-sunken px-4 py-3 text-[13px] text-ink-2 sm:mx-6">
           <div className="flex items-center gap-2 font-semibold text-ink"><Archive className="size-4" aria-hidden />{t('device.retiredTitle')}</div>
           <p>{t('device.retiredBody', { time: fmtDateTime(Date.parse(d.retired_at)) })}</p>
-          <p className="rounded-ctl border border-line bg-surface px-3 py-2 text-[12px] text-ink-2" data-testid="retired-reprovision-hint">
+          <p className="rounded-ctl border border-line bg-surface px-3 py-2 text-[13px] text-ink-2" data-testid="retired-reprovision-hint">
             {t('device.retiredReprovisionHint')}
           </p>
         </div>
@@ -364,7 +364,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
         <div
           role="status"
           data-testid="retire-on-wipe-banner"
-          className="mx-6 mb-4 flex flex-wrap items-center gap-3 rounded-card border border-danger/30 bg-danger-soft px-4 py-3 text-[13px] text-danger"
+          className="mx-4 mb-4 flex flex-wrap items-center gap-3 rounded-card border border-danger/30 bg-danger-soft px-4 py-3 text-[13px] text-danger sm:mx-6"
         >
           <TriangleAlert className="size-4 shrink-0" aria-hidden />
           <span className="min-w-0 flex-1">{t('device.retireOnWipeBanner')}</span>
@@ -377,14 +377,14 @@ function LiveDevice({ deviceId, base, source, onSource }: {
         </div>
       )}
       {base && d && d.retired_at == null && canRetire && (
-        <Card className="mx-6 mb-4 overflow-hidden">
-          <div className="flex items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
+        <Card className="mx-4 mb-4 overflow-hidden sm:mx-6">
+          <div className="flex items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
             <Archive className="size-4 text-ink-3" aria-hidden />
             <MechLabel>{t('device.releaseModal.title')}</MechLabel>
           </div>
-          <div className="space-y-3 p-5 text-[13px] text-ink-2">
+          <div className="space-y-3 p-4 text-[13px] text-ink-2 sm:p-5">
             <p>{t('device.liveRetireBody')}</p>
-            <p className="rounded-ctl border border-line bg-sunken px-3 py-2 text-[12px] text-ink-2" data-testid="retire-reprovision-guidance">
+            <p className="rounded-ctl border border-line bg-sunken px-3 py-2 text-[13px] text-ink-2" data-testid="retire-reprovision-guidance">
               {t('device.retiredReprovisionHint')}
             </p>
             <div>
@@ -395,7 +395,7 @@ function LiveDevice({ deviceId, base, source, onSource }: {
           </div>
         </Card>
       )}
-      {!base && <div className="mx-6 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">{t('live.unavailable')}</div>}
+      {!base && <div className="mx-4 mb-4 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink sm:mx-6">{t('live.unavailable')}</div>}
       {remoteOpen && base && d && (
         <RemoteViewModal
           base={base}

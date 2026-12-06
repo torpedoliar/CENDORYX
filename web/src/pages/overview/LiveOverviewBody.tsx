@@ -103,8 +103,8 @@ export function LiveOverviewBody() {
       />
 
       {showChecklist && checklistSteps && (
-        <div className="px-6" data-testid="live-onboarding-checklist">
-          <Card className="p-5">
+        <div className="px-4 sm:px-6" data-testid="live-onboarding-checklist">
+          <Card className="p-4 sm:p-5">
             <div className="flex items-center gap-2">
               <MechLabel>{t('overview.liveBody.getStarted')}</MechLabel>
               <Badge tone={completedSteps === checklistSteps.length ? 'ok' : 'info'}>
@@ -126,7 +126,7 @@ export function LiveOverviewBody() {
                   key={step.key}
                   data-testid={`onboarding-step-${i + 1}`}
                   data-done={step.done ? 'true' : 'false'}
-                  className="flex items-start gap-3 rounded-ctl border border-line bg-surface px-3.5 py-2.5"
+                  className="flex flex-wrap items-start gap-3 rounded-ctl border border-line bg-surface px-3.5 py-2.5 sm:flex-nowrap"
                 >
                   {step.done
                     ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />
@@ -135,7 +135,7 @@ export function LiveOverviewBody() {
                     <div className="text-[13px] font-semibold text-ink">
                       {i + 1}. {t(`overview.liveBody.checklist.${step.key}.title`)}
                     </div>
-                    <p className="mt-0.5 text-[12px] text-ink-3">
+                    <p className="mt-0.5 text-[13px] text-ink-3">
                       {t(`overview.liveBody.checklist.${step.key}.hint`)}
                     </p>
                   </div>
@@ -152,19 +152,19 @@ export function LiveOverviewBody() {
         </div>
       )}
 
-      <div className="mt-4 px-6">
+      <div className="mt-4 px-4 sm:px-6">
         <Card className="overflow-hidden">
-          <div className="flex flex-wrap items-center gap-3 border-b border-line px-5 py-3">
+          <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 sm:px-5">
             <h2 className="text-[15px] font-semibold">{t('overview.map')}</h2>
             <span className="font-mono text-[12px] text-ink-3">{t('overview.sitesN', { n: mapSites.length })}</span>
             {sites != null && mapSites.length < sites.length &&
-              <span className="text-[12px] text-ink-3">{t('overview.liveBody.noCoords', { n: sites.length - mapSites.length })}</span>}
+              <span className="text-[13px] text-ink-3">{t('overview.liveBody.noCoords', { n: sites.length - mapSites.length })}</span>}
           </div>
           <SiteMap sites={mapSites} selected={null} onSelect={() => { /* pins are informational on this screen */ }} className="h-[380px]" />
         </Card>
       </div>
 
-      <div className="mt-4 grid gap-4 px-6 lg:grid-cols-2">
+      <div className="mt-4 grid gap-4 px-4 sm:px-6 lg:grid-cols-2">
         <Card className="p-5">
           <div className="flex items-center gap-2">
             <Building2 className="size-4 text-ink-3" />
@@ -181,9 +181,9 @@ export function LiveOverviewBody() {
                     const own = (devices ?? []).filter((d) => d.site_id === s.id)
                     const online = own.filter((d) => d.connection_state === 'online').length
                     return (
-                      <li key={s.id} className="flex items-center gap-2 py-2 text-[14px]">
+                      <li key={s.id} className="flex flex-wrap items-center gap-2 py-2 text-[14px]">
                         <span className="font-medium">{s.name}</span>
-                        <span className="ml-auto flex items-center gap-2 text-[12px] text-ink-2">
+                        <span className="ml-auto flex items-center gap-2 text-[13px] text-ink-2">
                           {devices == null
                             ? t('live.loading')
                             : own.length === 0

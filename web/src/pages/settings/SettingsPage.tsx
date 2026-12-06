@@ -85,7 +85,7 @@ export function SettingsPage() {
         <LicenseCard />
         <InstanceSettingsCard />
         <LiveSettingsCard />
-        <SecurityCard />
+        <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6"><SecurityCard /></div>
       </div>
     )
   }
@@ -95,8 +95,8 @@ export function SettingsPage() {
     <LicenseCard />
     <InstanceSettingsCard />
     <LiveSettingsCard />
-    <SecurityCard />
-    <form onSubmit={save} className="mx-auto max-w-[1180px] space-y-5 px-6">
+    <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6"><SecurityCard /></div>
+    <form onSubmit={save} className="mx-auto max-w-[1180px] space-y-5 px-4 sm:px-6">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-safety/50 bg-safety-soft px-4 py-3 text-[13px] text-safety-ink">
         <span className="font-medium">{t('settings.localOnly')}</span>
         <span>{t('settings.localDetail')}</span>
