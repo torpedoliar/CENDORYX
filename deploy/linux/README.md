@@ -2,6 +2,8 @@
 
 Ubuntu 22.04/24.04 dan Debian 12 didukung. Keluarga RHEL (dnf) best effort. Butuh systemd.
 
+Untuk panduan end-to-end mulai dari instalasi hingga pendaftaran perangkat pertama, lihat [`docs/quick-start-id.md`](../../docs/quick-start-id.md). Tersedia juga contoh konfigurasi reverse proxy Caddy di [`deploy/caddy/Caddyfile.example`](../caddy/Caddyfile.example).
+
 Tersedia dua varian paket:
 
 - **Online** (`-online`, lebih kecil): memasang PostgreSQL dari repositori distro (`apt`/`dnf`)
@@ -25,9 +27,9 @@ pwsh -File deploy/build-release.ps1 -Version 0.2.0 -Offline
 # hasil: release/cendoryx-0.2.0-linux-amd64-offline.tar.gz dan ...-linux-arm64-offline.tar.gz
 ```
 
-Paket berisi `cendoryx` (dashboard sudah ter-embed), `cendoryx-admin`, `install.sh`,
-`migrate.sh`, `migrations/`, `app-role.sql`, `VERSION`, dan `VARIANT` (ditambah `debs/<distro>/`
-pada varian offline).
+Paket berisi `cendoryx` (dashboard sudah ter-embed), `cendoryx-admin`, `cendoryx-updater`,
+`install.sh`, `migrate.sh`, `migrations/`, `app-role.sql`, `VERSION`, dan `VARIANT`
+(ditambah `debs/<distro>/` pada varian offline).
 
 ## Instal
 
@@ -62,7 +64,30 @@ nilainya. Baca sebagai root (`sudo cat /var/lib/cendoryx/setup-code.txt`), lalu 
 dan jalankan wizard setup.
 
 Opsi: `--dashboard-port N`, `--agent-port N`, `--proxy-ip A`, `--dashboard-https` (dashboard
-diakses lewat https; menulis `CENDORYX_COOKIE_SECURE=1`) (`--listen host:port` tetap diterima).
+diakses lewat https; menulis `CENDORYX_COOKIE_SECURE=1`), `--unattended`, `--purge`
+(untuk `uninstall`) (`--listen host:port` tetap diterima). Untuk `restore` arsip terenkripsi
+(`cendoryx.conf.enc`), gunakan prompt interaktif atau variabel lingkungan
+`CENDORYX_BACKUP_PASSPHRASE` (hindari menempatkan frasa sandi di argumen CLI).
+
+### Firewall & Reverse Proxy (`:8080` vs `:8443`)
+
+- **Dashboard (`--dashboard-port`, default `8080`):** dibungkus HTTPS oleh reverse proxy (lihat
+  [`deploy/caddy/Caddyfile.example`](../caddy/Caddyfile.example)). Hanya izinkan dari IP proxy
+  (atau loopback bila proxy berada di host yang sama).
+- **Jalur agen (`--agent-port`, default `8443`):** memakai TLS + mTLS + SPKI pin di proses Go
+  `cendoryx`; **jangan** diterminasi TLS-nya oleh reverse proxy. Bila `--proxy-ip` diisi,
+  `install.sh` membatasi `:8080` dan `:8443` di `ufw`/`firewalld` hanya dari IP proxy tersebut
+  (cocok untuk topologi stream proxy L4 passthrough). Jika perangkat terhubung langsung ke `:8443`
+  tanpa melalui proxy L4, tambahkan rule firewall untuk mengizinkan `:8443/tcp` dari subnet perangkat:
+
+  ```bash
+  # Ubuntu / Debian (ufw):
+  sudo ufw allow from <SUBNET_PERANGKAT> to any port 8443 proto tcp
+
+  # RHEL / Fedora / Rocky (firewalld):
+  sudo firewall-cmd --permanent --add-rich-rule='rule family="ipv4" source address="<SUBNET_PERANGKAT>" port port="8443" protocol="tcp" accept'
+  sudo firewall-cmd --reload
+  ```
 
 ## Upgrade, restore, uninstall
 
@@ -70,6 +95,8 @@ diakses lewat https; menulis `CENDORYX_COOKIE_SECURE=1`) (`--listen host:port` t
 sudo bash install.sh upgrade                    # backup dulu, ganti binary, migrasi, cek /readyz
                                                 # (port dan proxy tetap, kecuali diberi opsi)
 sudo bash install.sh restore <backup.tar.gz>    # DB + data dir (CA, APK) + file bootstrap
+                                                # (meminta frasa sandi interaktif bila cendoryx.conf.enc ada,
+                                                #  atau baca CENDORYX_BACKUP_PASSPHRASE dari environment)
 sudo bash install.sh uninstall                  # data dan database disimpan
 sudo bash install.sh uninstall --purge          # hapus semuanya (ketik DELETE)
 ```
@@ -78,6 +105,15 @@ Upgrade menyimpan backup di `/var/lib/cendoryx/backups/cendoryx-pre-upgrade-*.ta
 binary lama sebagai `*.old`. Bila versi baru tidak siap dalam 60 detik, binary lama dipulihkan
 otomatis. Migrasi bersifat expand-only, jadi binary lama tetap jalan di skema baru; restore
 backup bila tetap perlu kembali penuh.
+
+> **PERINGATAN BACKUP OFF-HOST (KUNCI MASTER):**
+> Setiap arsip backup (`/var/lib/cendoryx/backups/*.tar.gz`) berisi `db.dump`, `data.tar.gz`
+> (kunci & sertifikat CA managed PKI, APK, katalog), serta `/etc/cendoryx/cendoryx.conf`
+> (atau `cendoryx.conf.enc`) yang memuat **`CENDORYX_MASTER_KEY`**. Aktifkan
+> **Frasa sandi enkripsi bootstrap** di **Pengaturan → Pengaturan instalasi → Backup**
+> dan **salin arsip backup secara berkala ke penyimpanan di luar host (off-host)** yang aman.
+> Tanpa salinan off-host dan kunci master, identitas CA perangkat dan rahasia instansi tidak
+> dapat dipulihkan bila disk server rusak.
 
 ## Update dari Dashboard & Rollback
 

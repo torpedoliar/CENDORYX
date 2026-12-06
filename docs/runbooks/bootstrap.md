@@ -1,16 +1,17 @@
-# Runbook: Bootstrap Partner & Tenant pertama (open-questions B9)
+# Runbook: Bootstrap & Pemulihan CLI (`cendoryx-admin`)
 
-Instalasi baru datang tanpa satu pun tenant — jalur istimewa untuk membuatnya adalah CLI,
-bukan HTTP: siapa pun yang bisa menjalankan proses dengan peran database berprivilese
-adalah kanal bootstrap, persis seperti pemulihan admin (ADR 0023).
+> **Instalasi produksi (installer native):** Pada instalasi native Linux/Windows yang memakai `CENDORYX_DATA_DIR`, bootstrap pertama (organisasi, lokasi pertama, grup pertama, admin owner pertama, dan alamat jaringan) dilakukan melalui **wizard setup pertama di browser** menggunakan kode satu kali dari `setup-code.txt` (lihat [`../quick-start-id.md`](../quick-start-id.md)).
+> Setelah setup selesai, **lokasi (site), grup perangkat, dan undangan admin tambahan kini dikelola langsung dari UI** di halaman **Organisasi** (`#/organization`) dan **Grup** (`#/groups`).
+>
+> CLI `cendoryx-admin` di bawah ini **hanya dipakai untuk bootstrap awal** pada lingkungan tanpa wizard setup (mis. penyiapan multi-tenant/partner atau lab Docker Compose) **atau untuk pemulihan offline** (ADR 0023).
 
-## Prasyarat
+## Prasyarat CLI
 
-- `CENDORYX_DATABASE_URL` menunjuk ke peran yang boleh menulis `partner`/`tenant`
-  (`cendoryx_migrator` di development; pemilik instalasi on-prem).
-- Kapan pun, `cendoryx-admin license …` untuk memberi tenant lisensinya (ADR 0050).
+- `CENDORYX_DATABASE_URL` menunjuk ke peran database yang boleh menulis `partner`/`tenant`/`admin_user`
+  (`cendoryx_migrator` di development atau superuser `postgres` lokal pada instalasi native).
+- Kapan pun, `cendoryx-admin license …` dapat dipakai untuk menerbitkan atau mengaktifkan lisensi (ADR 0050).
 
-## Langkah
+## Bootstrap Partner & Tenant (bila tidak memakai wizard setup)
 
 ```bash
 # 1. Partner (reseller/MSP; untuk self-host, satu partner internal saja cukup).
@@ -29,12 +30,13 @@ tenant barunya, aktor `cli:os:<user>`. Pembuatan partner tidak ter-audit di tabe
 invokasi CLI itu sendiri; bila butuh jejak yang lebih kuat, jalankan dari sesi yang
 tercatat (bastion/terminal logging).
 
-## Site, group, dan admin pertama
+## Site, group, dan admin pertama (via UI atau fallback CLI)
 
-Dashboard belum punya layar untuk membuat site atau group, jadi CLI yang sama
-menyelesaikan bootstrap sampai token enrollment pertama bisa diterbitkan. Semua langkah di
-bawah ter-audit di trail tenant (`site.create`, `group.create`, `admin.create`, aktor
-`cli:os:<user>`).
+Di dashboard yang sudah aktif, buat site dan grup baru langsung lewat:
+- **Organisasi** (`#/organization`): tambah/ubah lokasi (beserta zona waktu IANA dan geofence), tambah/ubah grup, serta undang administrator baru.
+- **Grup** (`#/groups`): kelola grup perangkat dan mode kerja (`dedicated`, `shared_login`, `shared_anonymous`).
+
+Gunakan perintah CLI di bawah **hanya** untuk bootstrap awal sebelum ada admin yang bisa masuk dashboard (atau saat otomasi lab). Semua langkah di bawah ter-audit di trail tenant (`site.create`, `group.create`, `admin.create`, aktor `cli:os:<user>`):
 
 ```bash
 # 4. Site = pabrik/gudang. Zona waktu wajib nama IANA: laporan pemakaian dihitung per
@@ -54,15 +56,28 @@ CENDORYX_ADMIN_PASSWORD='...' cendoryx-admin admin create <tenant-uuid> owner@pa
 Nama site per tenant dan nama group per site unik; email admin unik di seluruh instalasi.
 Duplikat ditolak dengan pesan `already exists`, tidak ditimpa.
 
+## Perintah Pemulihan Offline (`cendoryx-admin`)
+
+Untuk situasi darurat saat admin terkunci atau kehilangan akses 2FA/backup:
+
+```bash
+cendoryx-admin list
+cendoryx-admin unlock <email>
+CENDORYX_ADMIN_PASSWORD='...' cendoryx-admin set-password <email>
+cendoryx-admin reset-totp <email>
+cendoryx-admin enable-2fa <email>
+cendoryx-admin disable-2fa <email>
+read -r -s -p "Backup passphrase: " CENDORYX_BACKUP_PASSPHRASE && echo
+export CENDORYX_BACKUP_PASSPHRASE
+cendoryx-admin decrypt-bootstrap <in.enc> <out.conf>
+unset CENDORYX_BACKUP_PASSPHRASE
+```
+
 ## Setelah bootstrap
 
-1. Aktifkan lisensi: `cendoryx-admin license issue … -tenant <uuid>` lalu `activate`.
-2. Masuk dashboard sebagai admin tadi, buka policy group itu dan terbitkan versi pertamanya.
-3. Terbitkan token enrollment untuk group itu (menu Enrollment). QR-nya membawa
-   `CENDORYX_AGENT_PUBLIC_URL` dan `CENDORYX_AGENT_SPKI_PINS`. Bila
-   `CENDORYX_AGENT_APK_URL` dan `CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM` diisi, QR juga
-   membawa lokasi unduhan APK, sehingga perangkat yang baru di-reset pabrik bisa
-   diprovisikan dari QR saja.
+1. Aktifkan lisensi di UI **Pengaturan → Lisensi** (`#/settings`) atau via CLI `cendoryx-admin license issue …` lalu `activate`.
+2. Masuk dashboard sebagai admin, buka **Kebijakan** (`#/policies`) untuk grup tersebut dan terbitkan versi pertamanya.
+3. Lengkapi **Pengaturan → Pengaturan instalasi → Jaringan & APK Agent** (`#/settings`), lalu buka **Pendaftaran** (`#/enrollment`) untuk menerbitkan QR Code (Android), mengunduh skrip ADB USB, atau menerbitkan token pendaftaran **Windows** (tab Windows).
 
 ## Memensiunkan dan mendaftarkan ulang perangkat
 
@@ -78,7 +93,8 @@ tetap tidak bisa diambil alih oleh token lain.
 
 ## Yang sengaja tidak ada
 
-- Endpoint HTTP untuk membuat partner/tenant: permukaan tulis publik untuk bootstrap adalah
-  backdoor (doktrin yang sama dengan ADR 0023). Dashboard Partner (multi-tenant) menunggu
-  autentikasi partner (Fase 6).
+- Endpoint HTTP untuk membuat partner/tenant baru: permukaan tulis publik untuk bootstrap
+  adalah backdoor (doktrin yang sama dengan ADR 0023). Halaman baca daftar tenant bagi
+  partner sudah tersedia secara mandiri di rute `#/partner` (`web/src/pages/partner/PartnerPage.tsx`,
+  tersembunyi dari sidebar melalui `INTERNAL_KEYS` dan memakai access key di memori).
 - Self-service signup: butuh Central + billing (rencana T11/T-C4).

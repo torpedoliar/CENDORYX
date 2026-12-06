@@ -11,6 +11,8 @@ Tersedia dalam dua mode deployment dengan satu codebase:
 - **Cendoryx On-Premises** — diinstal di server pelanggan, bisa berjalan 100% offline.
 
 ## Dokumentasi
+- [**Panduan Cepat Deployment Produksi (Indonesia)**](docs/quick-start-id.md) — alur end-to-end instalasi native, firewall, wizard setup, APK agen, kebijakan, enroll Android/Windows, hingga backup off-host
+- [Panduan Installer Linux](deploy/linux/README.md) · [Panduan Installer Windows MSI](deploy/windows/README.md) · [Contoh Caddyfile](deploy/caddy/Caddyfile.example)
 - [PRODUCT.md](PRODUCT.md) — ringkasan produk, pengguna, dan batas kebenaran
 - [DESIGN.md](DESIGN.md) — kontrak visual ringkas
 - [Audit terakhir](docs/audits/2026-11-20-audit.md) — temuan & perbaikan
@@ -22,30 +24,38 @@ Tersedia dalam dua mode deployment dengan satu codebase:
 - [Roadmap](docs/roadmap.md)
 - [Pertanyaan Terbuka](docs/open-questions.md)
 - [Architecture Decision Records](docs/decisions/README.md)
-- [Lingkungan Development](docs/dev-environment.md)
+- [Lingkungan Development & Lab Lokal](docs/dev-environment.md)
 - [Design System v1.0 — patokan desain](docs/design/design-system.md) · [style tile (HTML)](docs/design/reference/style-tile-v1.0.html)
 
 ## Struktur repo
 ```
 cendoryx/
-├── proto/            # kontrak rujukan Protobuf v1 (wire saat ini JSON; belum ada codegen, ADR 0003)
-├── server/           # ✅ Go API: RLS per tenant, login + 2FA opsional, perintah, policy, enrollment mTLS, lisensi, alert
-│   └── cmd/central/  # ✅ otoritas lisensi pusat (token operator wajib)
-├── web/              # ✅ dashboard React: mode live (API) dan mode demo berlabel sampel
-├── agent-android/    # ✅ agent Kotlin Device Owner (pra-pilot; teruji di emulator + Zebra TC22)
-├── agent-windows/    # ⏳ awal — program konsol Go (belum Windows Service)
-├── deploy/           # ✅ compose produksi satu host (listener mTLS untuk perangkat)
+├── proto/            # kontrak rujukan Protobuf v1 (wire saat ini JSON; ADR 0003)
+├── server/           # Go API: PostgreSQL 16 + RLS, auth + TOTP 2FA opsional, setup wizard, managed PKI,
+│                     #         mTLS perangkat, katalog APK, remote view WebSocket, backup, updater
+│   ├── cmd/central/  # otoritas lisensi pusat (License Server)
+│   └── cmd/updater/  # layanan updater transaksional (native & Docker sidecar)
+├── web/              # dashboard React (di-embed ke binary server; mendukung mode live & demo)
+├── agent-android/    # agent Kotlin Device Owner (enrollment QR/ADB + mTLS, kebijakan, kiosk, DNS filter, shift, remote view)
+├── agent-windows/    # agent Windows Go Service (cendoryx-agent-windows.exe + WiX MSI; enrollment mTLS + SPKI pin, heartbeat, perintah dasar)
+├── deploy/           # installer native produksi (linux/install.sh, windows/setup.ps1 + MSI), contoh Caddy,
+│                     # serta compose.prod.yml (khusus developer / lab lokal)
 └── docs/
 ```
 
-## Status (2026-11-20)
-**Pra-pilot.** Server, dashboard, dan agent Android berjalan end-to-end di lingkungan pengembangan dan di satu Zebra TC22 fisik; belum pernah berjalan di jaringan pabrik pelanggan. Ringkasan jujur ada di [PRODUCT.md](PRODUCT.md) (Truth constraints) dan [audit 2026-11-20](docs/audits/2026-11-20-audit.md).
+## Jalur Deployment
 
-`Cendoryx-Mockup.html` di root adalah build mandiri dashboard (`pnpm build:file` di `web/`) dalam mode demo dengan data contoh; file ini di-gitignore. Mockup yang disetujui 2026-10-31 disimpan sebagai `Cendoryx-Mockup.approved-2026-10-31.html`.
+### Pelanggan Produksi (Direkomendasikan): Installer Native
+Gunakan installer native untuk mendapatkan managed PKI (`CENDORYX_DATA_DIR`), wizard setup pertama, backup terenkripsi dari UI, dan pembaruan transaksional satu-klik:
+- **Panduan end-to-end:** [docs/quick-start-id.md](docs/quick-start-id.md)
+- **Linux (`systemd` + `install.sh`):** [deploy/linux/README.md](deploy/linux/README.md)
+- **Windows Server (MSI + `setup.ps1`):** [deploy/windows/README.md](deploy/windows/README.md)
+- **Reverse proxy HTTPS dashboard (`:8080` -> `:443`):** [deploy/caddy/Caddyfile.example](deploy/caddy/Caddyfile.example) (jalur agen `:8443` tetap langsung ke host / L4 passthrough tanpa terminasi TLS di proxy)
 
-## Deployment
-Lihat `deploy/compose.prod.yml` dan `deploy/.env.example`. Perangkat terhubung ke listener mTLS terpisah (port 8443) yang membutuhkan materi CA di `deploy/tls/` sebelum `docker compose up` (lihat [runbook CA](docs/runbooks/ca-backup-and-rotation.md)).
-## Menjalankan dashboard
+### Developer / Lab Lokal: Docker Compose
+`deploy/compose.prod.yml` dan `deploy/.env.example` ditujukan **khusus untuk developer dan lab lokal** (bukan untuk deployment produksi pelanggan: wizard `/setup` tidak aktif tanpa `CENDORYX_DATA_DIR`, Backup UI butuh `pg_dump` di luar container `api`, dan pembaruan satu-klik membutuhkan registry publik / manifest bertanda tangan). Lihat [docs/dev-environment.md](docs/dev-environment.md) dan [runbook CA](docs/runbooks/ca-backup-and-rotation.md).
+
+## Menjalankan dashboard (Development)
 ```
 cd web
 pnpm install

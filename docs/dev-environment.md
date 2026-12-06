@@ -1,4 +1,4 @@
-# Lingkungan Development — Cendoryx
+# Lingkungan Development & Lab Lokal — Cendoryx
 
 Dicek 2026-10-30 di mesin developer (Windows).
 
@@ -6,12 +6,22 @@ Dicek 2026-10-30 di mesin developer (Windows).
 |---|---|---|
 | Go 1.26 | ✅ terpasang | server, agent Windows |
 | Node 25 + pnpm 10 | ✅ terpasang | dashboard |
-| Docker | ✅ terpasang | PostgreSQL, NATS, MinIO (dev) |
+| Docker | ✅ terpasang | PostgreSQL dev (`server/docker-compose.yml`) & lab lokal (`deploy/compose.prod.yml`) |
 | Git | ✅ terpasang | |
 | JDK 17/21 | ⚠️ baru JDK 8 — perlu upgrade | agent Android (Gradle/AGP) |
 | Android Studio + SDK + Emulator | ❌ belum | agent Android (Fase 1) |
 | Buf CLI | ❌ belum — `go install github.com/bufbuild/buf/cmd/buf@latest` | Protobuf |
 | sqlc | ❌ belum — `go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest` | query DB |
+
+## Peran Docker Compose (`server/docker-compose.yml` vs `deploy/compose.prod.yml`)
+
+- **`server/docker-compose.yml`:** menjalankan PostgreSQL 16 lokal untuk pengujian unit/integrasi Go dan dashboard dev.
+- **`deploy/compose.prod.yml` dan `deploy/.env.example`:** stack kontainer lengkap (PostgreSQL + migrate + API + web nginx + updater sidecar) **KHUSUS untuk developer dan lab lokal**, **bukan** untuk deployment produksi pelanggan. Alasan teknis terverifikasi:
+  1. **Wizard `/setup` tidak aktif:** `CENDORYX_DATA_DIR` tidak diset di `deploy/compose.prod.yml`, sehingga server tidak membuat `setup-code.txt` dan tidak mencetak kode setup ke log (`server/cmd/cendoryx/setup.go`). Bootstrap tenant/admin di lab Compose dilakukan lewat `cendoryx-admin` atau skrip seed.
+  2. **Backup UI tidak berjalan di container `api`:** image `api` (`server/Dockerfile` target `api`) tidak menyertakan `pg_dump` (`postgresql16-client` hanya ada di target `updater`). Di lab Compose, gunakan `deploy/backup.sh` atau `deploy/backup.ps1` dari host.
+  3. **Pembaruan satu-klik membutuhkan registry publik / manifest bertanda tangan:** default Compose memakai image `:local`, sedangkan sidecar `updater` mewajibkan pull dari `CENDORYX_IMAGE_ALLOWLIST` (`ghcr.io/`) atau bundle offline `docker-archive`.
+
+Untuk instalasi produksi pelanggan, selalu arahkan ke installer native: [`docs/quick-start-id.md`](quick-start-id.md), [`deploy/linux/README.md`](../deploy/linux/README.md), dan [`deploy/windows/README.md`](../deploy/windows/README.md).
 
 ## Verifikasi backend (Windows)
 ```powershell

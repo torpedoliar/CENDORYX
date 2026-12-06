@@ -1,5 +1,28 @@
-# Production-shaped single-host deployment (ADR 0027).
-#   cp deploy/.env.example deploy/.env   # then fill in real secrets
+# ==============================================================================
+# PERINGATAN: KHUSUS DEVELOPER / LAB LOKAL — BUKAN UNTUK DEPLOYMENT PRODUKSI
+# ==============================================================================
+# File Compose ini hanya untuk pengujian lokal dan lab developer (ADR 0027):
+#   1. Wizard /setup tidak aktif di Compose ini: CENDORYX_DATA_DIR tidak diset
+#      (hanya CENDORYX_APK_DIR + file TLS statis ./tls), sehingga server tidak
+#      menulis setup-code.txt dan tidak pernah mencetak kode setup ke log
+#      (lihat server/cmd/cendoryx/setup.go).
+#   2. Backup UI (Pengaturan -> Backup) tidak berjalan dari container api:
+#      image api (server/Dockerfile target api) tidak menyertakan pg_dump
+#      (postgresql16-client hanya ada di image updater) dan berjalan sebagai
+#      cendoryx_app tanpa CENDORYX_PG_DUMP / CENDORYX_BACKUP_DATABASE_URL.
+#      Gunakan deploy/backup.sh atau deploy/backup.ps1 dari host.
+#   3. Pembaruan satu-klik (1-click update) dari Dashboard tidak berjalan tanpa
+#      registry publik / manifest rilis bertanda tangan Ed25519 (default
+#      compose memakai tag :local, sedangkan updater mewajibkan pull dari
+#      CENDORYX_IMAGE_ALLOWLIST seperti ghcr.io/ atau bundle offline).
+#
+# Pelanggan produksi WAJIB memakai installer native:
+#   - Panduan lengkap : docs/quick-start-id.md
+#   - Linux           : deploy/linux/README.md (deploy/linux/install.sh)
+#   - Windows Server  : deploy/windows/README.md (MSI + deploy/windows/setup.ps1)
+#
+# Penggunaan lab lokal:
+#   cp deploy/.env.example deploy/.env   # lalu isi nilai placeholder lab
 #   docker compose -f deploy/compose.prod.yml up -d --build
 # Devices connect to a dedicated mTLS listener terminated inside the API (ADR 0032 §4/§5).
 # Put the CA material in deploy/tls/ first (see .env.example and
