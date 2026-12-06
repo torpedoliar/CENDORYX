@@ -28,6 +28,6 @@ func handleGetDevice(w http.ResponseWriter, r *http.Request, opts Options, s sto
 		writeStoreError(w, "read device", err)
 		return
 	}
-	dto := toDeviceDTO(d, viewFor(s.Role))
+	dto := toDeviceDTO(d, viewFor(s.Role), opts.Now())
 	writeJSON(w, http.StatusOK, dto)
 }

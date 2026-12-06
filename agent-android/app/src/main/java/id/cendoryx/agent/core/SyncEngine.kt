@@ -604,7 +604,7 @@ class SyncEngine(
             is CommandAction.Unsupported -> MappedOutcome(AckOutcome.failed(action.reason), executedSomething = false)
             is CommandAction.ShowMessage, is CommandAction.Lock, is CommandAction.Ring, is CommandAction.ResetPassword,
             is CommandAction.InstallApp, is CommandAction.UninstallApp, is CommandAction.ClearAppData, is CommandAction.PushFile,
-            is CommandAction.RemoteSession -> {
+            is CommandAction.RemoteSession, is CommandAction.ResumeKiosk -> {
                 // Write the local marker before the platform call: if the process dies
                 // between the effect and the final record, redelivery must not repeat it
                 // (agent-v1 §6 rule 1). The marker is never sent as an ack.

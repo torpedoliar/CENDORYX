@@ -18,6 +18,7 @@ type AuditActor struct {
 	Kind       string // "admin" or "cli"
 	Identifier string // email, or the command name
 	ID         string // immutable admin id when known
+	Role       string // optional: admin role for store-level capability checks
 }
 
 // recordAudit appends one immutable event inside an existing transaction. The runtime role

@@ -852,6 +852,7 @@ export const id: Shape<typeof en> = {
       "policy": "Terapkan {{arg}}",
       "clear_app_data": "Hapus data aplikasi",
       "remote_session": "Lihat layar langsung",
+      "resume_kiosk": "Lanjutkan kiosk",
       "wipe": "Reset pabrik & hapus",
       "move": "Pindah grup"
     },
@@ -921,7 +922,54 @@ export const id: Shape<typeof en> = {
         "generic": "Sesi remote dihentikan oleh perangkat."
       }
     },
-    "retiredReprovisionHint": "Untuk mendaftarkan ulang perangkat ini: reset pabrik lalu pindai QR penyiapan perangkat baru dari lokasi yang sama, atau jalankan skrip ADB dengan flag -Reprovision (Windows PowerShell) atau --reprovision (macOS/Linux Bash)."
+    "retiredReprovisionHint": "Untuk mendaftarkan ulang perangkat ini: reset pabrik lalu pindai QR penyiapan perangkat baru dari lokasi yang sama, atau jalankan skrip ADB dengan flag -Reprovision (Windows PowerShell) atau --reprovision (macOS/Linux Bash).",
+    "kioskPausedBadge": "Kiosk dijeda",
+    "kioskPausedBanner": "Kiosk dijeda (sisa ~{{minutes}} menit, hingga {{time}})",
+    "resumeKioskBtn": "Lanjutkan kiosk",
+    "resumingKioskBtn": "Melanjutkan kiosk…",
+    "resumeKioskQueued": "Perintah lanjutkan kiosk diantrekan",
+    "resumeKioskError": "Gagal mengantrekan perintah lanjutkan kiosk",
+    "moveGroupBtn": "Pindah grup",
+    "moveGroupModal": {
+      "title": "Pindah grup perangkat",
+      "current": "Lokasi & grup saat ini",
+      "targetLabel": "Grup tujuan (hanya lokasi yang sama)",
+      "selectPlaceholder": "Pilih grup tujuan",
+      "sameSiteGroup": "Grup di {{site}}",
+      "otherSiteGroup": "Lokasi lain (tidak tersedia)",
+      "crossSiteHint": "Untuk pindah site, lepas lalu enroll ulang perangkat di lokasi tujuan.",
+      "noSameSiteGroups": "Tidak ada grup lain di lokasi ini.",
+      "noPublishedPolicyWarn": "Grup tujuan belum memiliki kebijakan terbit. Perangkat tidak akan menerima aturan baru sampai kebijakan diterbitkan.",
+      "shiftCloseNote": "Shift aktif pada perangkat ini akan ditutup otomatis karena grup tujuan bukan mode shared-login.",
+      "submit": "Pindah grup",
+      "submitting": "Memindahkan…",
+      "done": "Perangkat dipindahkan ke {{group}}",
+      "error": "Gagal memindahkan grup perangkat"
+    },
+    "releaseBtn": "Lepas perangkat",
+    "retireOnWipeBanner": "Wipe pabrik & lepas sedang menunggu konfirmasi perangkat. Jika perangkat tidak pernah online lagi, Anda dapat melepas kuota lisensinya sekarang.",
+    "retireNowWithoutWipeBtn": "Lepas sekarang tanpa menunggu wipe",
+    "releaseModal": {
+      "title": "Lepas perangkat",
+      "subtitle": "Pilih tindakan yang sesuai sebelum melepas atau mengamankan perangkat.",
+      "optionRetireTitle": "Dikembalikan / Lepas dari manajemen",
+      "optionRetireDesc": "Mencabut kredensial, membebaskan kuota lisensi, menutup shift aktif, dan membatalkan perintah antre tanpa mereset data perangkat.",
+      "optionWipeTitle": "Hilang / Dicuri — Wipe pabrik & lepas",
+      "optionWipeDesc": "Mengirim perintah reset pabrik terlebih dahulu lalu memensiunkan perangkat otomatis saat wipe berhasil dikonfirmasi.",
+      "optionLockTitle": "Kunci & Lacak (sementara dicurigai hilang)",
+      "optionLockDesc": "Mengunci layar seketika sambil menjaga kredensial dan pelaporan lokasi tetap aktif.",
+      "confirmSerialLabel": "Ketik {{expected}} (nomor seri perangkat, atau ID bila kosong) untuk konfirmasi:",
+      "confirmPlaceholder": "Ketik konfirmasi",
+      "noRetirePerm": "Hanya peran owner dan admin yang dapat melepas atau me-wipe perangkat.",
+      "retireSubmit": "Lepas dari armada",
+      "wipeSubmit": "Mulai wipe pabrik & lepas",
+      "wipeQueued": "Wipe pabrik diantrekan — perangkat akan otomatis dilepas setelah wipe selesai",
+      "wipeDispatchError": "Gagal mengantrekan wipe pabrik",
+      "lockNote": "Perangkat tetap terdaftar dan terus mengirim heartbeat serta titik lokasi.",
+      "lockSubmit": "Kunci perangkat sekarang",
+      "lockQueued": "Perintah kunci diantrekan — periksa panel Lokasi dan Perintah di bawah",
+      "lockError": "Gagal mengantrekan perintah kunci"
+    }
   },
   "rule": {
     "kiosk_multi": "Kiosk — {{apps}} aplikasi",
@@ -2778,7 +2826,8 @@ export const id: Shape<typeof en> = {
       "not_ready": "Server belum siap.",
       "backup_failed": "Pencadangan gagal. Periksa direktori cadangan dan izin akses.",
       "provisioning_not_configured": "Konfigurasi penyiapan perangkat belum lengkap.",
-      "kiosk_preflight_failed": "Perangkat target belum memenuhi persyaratan kiosk."
+      "kiosk_preflight_failed": "Perangkat target belum memenuhi persyaratan kiosk.",
+      "cross_site_move_unsupported": "Pindah perangkat ke lokasi lain tidak didukung. Lepas perangkat lalu daftarkan ulang di lokasi tujuan."
     },
     "reasons": {
       "domainNameInvalid": "Entri bukan nama domain yang valid. Gunakan nama host tanpa wildcard.",

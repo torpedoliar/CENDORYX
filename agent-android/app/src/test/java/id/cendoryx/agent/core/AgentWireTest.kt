@@ -291,4 +291,17 @@ class AgentWireTest {
         assertEquals(false, pol.kioskPrerequisites[1].approved)
         assertEquals("", pol.kioskPrerequisites[1].url)
     }
+
+    @Test fun heartbeatIncludesKioskPauseRemainingMsWhenSet() {
+        val paused = AgentWire.heartbeat(server, credential, facts.copy(kioskPauseRemainingMs = 900_000L), userAgent)
+        assertEquals(900_000L, Json.parseObject(paused.body)["kiosk_pause_remaining_ms"])
+
+        val unpaused = AgentWire.heartbeat(server, credential, facts.copy(kioskPauseRemainingMs = 0L), userAgent)
+        val unpausedBody = Json.parseObject(unpaused.body)
+        assertTrue(unpausedBody.containsKey("kiosk_pause_remaining_ms"))
+        assertEquals(0L, unpausedBody["kiosk_pause_remaining_ms"])
+
+        val omitted = AgentWire.heartbeat(server, credential, facts, userAgent)
+        assertFalse(Json.parseObject(omitted.body).containsKey("kiosk_pause_remaining_ms"))
+    }
 }

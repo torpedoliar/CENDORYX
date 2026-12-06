@@ -110,13 +110,15 @@ const check = (label, actual, expected) => {
   await page.getByText(message, { exact: true }).first().waitFor({ timeout: 15000 });
   check('the message is in the command list', await page.getByText(message, { exact: true }).count() >= 1, true);
 
-  // The UI guards a mismatched wipe confirm client-side (the send button stays disabled),
-  // so the server rule itself is exercised directly in the replay block below (wipeWrong).
+  // The UI guards a mismatched wipe confirm client-side inside ReleaseDeviceModal (the submit
+  // button stays disabled), so the server rule itself is exercised directly in the replay block below (wipeWrong).
   // Here we assert the guard: a wrong confirm must not enable dispatch.
-  await page.getByRole('button', { name: 'Factory reset & wipe' }).click();
-  await page.getByLabel('Type the device serial number or device ID to confirm').fill('not-the-device');
-  const queueBtn = page.getByRole('button', { name: 'Queue command' }).last();
+  await page.getByRole('button', { name: 'Release device' }).first().click();
+  await page.getByRole('radio', { name: /Lost \/ Stolen/i }).click();
+  await page.getByRole('dialog').locator('input').fill('not-the-device');
+  const queueBtn = page.getByRole('button', { name: 'Start factory wipe & release' });
   check('a mismatched wipe confirm keeps dispatch disabled', await queueBtn.isDisabled(), true);
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).last().click();
 
   // Server rules, same session cookie, no UI involved: 201 -> 200 replay, 409 for a key
   // reused for a different command, 400/201 for the wipe confirmation.

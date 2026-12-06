@@ -675,6 +675,106 @@ class AndroidPolicyApplierKioskTest {
         assertEquals(kioskComp, resolvedHome())
     }
 
+    @Test fun resumeKioskFromCommandHandlesNoPolicyLauncherSelfPinAndThrottle() {
+        val throttle = id.cendoryx.agent.core.ExitPinThrottle(failures = 3, lockedUntilMs = System.currentTimeMillis() + 300_000L)
+        store.setExitPinThrottle(throttle)
+        store.setKioskPausedUntil(System.currentTimeMillis() + 60_000L)
+
+        // 1. No kiosk policy -> clears pause and returns FAILED ("kiosk policy is not active"), throttle untouched.
+        val noPolicy = applier.resumeKioskFromCommand()
+        assertEquals(RuleApplyState.FAILED, noPolicy.state)
+        assertEquals("kiosk policy is not active", noPolicy.reason)
+        assertEquals(0L, store.kioskPausedUntil())
+        assertEquals(3, store.exitPinThrottle().failures)
+
+        // 2. LAUNCHER kiosk paused -> resumes launcher kiosk and preserves exitPinThrottle.
+        installLaunchableApp("com.vendor.cam", "Vendor Camera", IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE), system = true)
+        installLaunchableApp("com.google.android.permissioncontroller", "Perm Controller", system = true)
+        store.savePolicy(
+            PublishedAgentPolicy(
+                policyId = "p-launcher",
+                version = 10L,
+                publishedAt = "2026-12-03T00:00:00Z",
+                rules = mapOf("kiosk" to mapOf("items" to listOf(mapOf("type" to "category", "category" to "camera")))),
+            ),
+        )
+        store.setKioskPausedUntil(System.currentTimeMillis() + 60_000L)
+        applier.releaseKioskForPause()
+        val resumedLauncher = applier.resumeKioskFromCommand()
+        assertEquals(RuleApplyState.APPLIED, resumedLauncher.state)
+        assertEquals(0L, store.kioskPausedUntil())
+        assertEquals(3, store.exitPinThrottle().failures)
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertEquals(kioskComp, resolvedHome())
+
+        // 3. SELF_PIN (agent self-pin) paused -> resumes lock task packages & launches StatusActivity.
+        store.savePolicy(
+            PublishedAgentPolicy(
+                policyId = "p-selfpin",
+                version = 11L,
+                publishedAt = "2026-12-03T00:00:00Z",
+                rules = mapOf("kiosk" to mapOf("allowlist" to listOf(app.packageName))),
+            ),
+        )
+        store.setKioskPausedUntil(System.currentTimeMillis() + 60_000L)
+        val resumedSelfPin = applier.resumeKioskFromCommand()
+        assertEquals(RuleApplyState.APPLIED, resumedSelfPin.state)
+        assertEquals(0L, store.kioskPausedUntil())
+        assertEquals(3, store.exitPinThrottle().failures)
+        assertTrue(dpm.isLockTaskPermitted(app.packageName))
+        val launched = shadowOf(app).nextStartedActivity
+        assertNotNull(launched)
+        assertEquals(id.cendoryx.agent.ui.StatusActivity::class.java.name, launched.component?.className)
+        assertTrue((launched.flags and Intent.FLAG_ACTIVITY_NEW_TASK) != 0)
+    }
+
+    @Test fun resumeKioskFromCommandRequiresDeviceOwner() {
+        shadowOf(dpm).setDeviceOwner(null)
+        val outcome = applier.resumeKioskFromCommand()
+        assertEquals(RuleApplyState.FAILED, outcome.state)
+        assertEquals("device owner required", outcome.reason)
+    }
+
+    @Test fun kioskPauseClearsOnNaturalExpiryAndNeverReopensWhenClockMovesBackward() {
+        val t0 = 1_765_000_000_000L
+        val e0 = 50_000L
+        val pauseMs = id.cendoryx.agent.ui.KioskExitGesture.PAUSE_MS
+        store.setKioskPausedUntil(t0 + pauseMs, nowMs = t0, elapsedNowMs = e0)
+
+        // Mid-pause reports remaining duration.
+        assertEquals(pauseMs - 300_000L, store.kioskPauseRemainingMs(nowMs = t0 + 300_000L, elapsedNowMs = e0 + 300_000L))
+        assertTrue(store.isKioskPaused(nowMs = t0 + 300_000L, elapsedNowMs = e0 + 300_000L))
+
+        // Natural expiry zeroes persisted kioskPausedUntil so a subsequent backward clock jump cannot reopen it.
+        assertEquals(0L, store.kioskPauseRemainingMs(nowMs = t0 + pauseMs + 1_000L, elapsedNowMs = e0 + pauseMs + 1_000L))
+        assertEquals(0L, store.kioskPausedUntil())
+        assertFalse(store.isKioskPaused(nowMs = t0 + 60_000L, elapsedNowMs = e0 + pauseMs + 2_000L))
+
+        // Backward clock jump without an intermediate check (elapsed passed) still keeps pause closed and zeroes state.
+        store.setKioskPausedUntil(t0 + pauseMs, nowMs = t0, elapsedNowMs = e0)
+        assertEquals(0L, store.kioskPauseRemainingMs(nowMs = t0 + 60_000L, elapsedNowMs = e0 + pauseMs + 1_000L))
+        assertEquals(0L, store.kioskPausedUntil())
+
+        // Backward clock jump before pausedAt (e.g. NTP correcting a future-skewed clock) zeroes pause and re-locks kiosk.
+        installLaunchableApp("com.vendor.cam", "Vendor Camera", IntentFilter(MediaStore.ACTION_IMAGE_CAPTURE), system = true)
+        installLaunchableApp("com.google.android.permissioncontroller", "Perm Controller", system = true)
+        val rule = KioskRule(emptyList(), items = listOf(KioskItem.Category("camera")), hasItems = true)
+        val futureClock = System.currentTimeMillis() + 86_400_000L
+        store.setKioskPausedUntil(futureClock + pauseMs, nowMs = futureClock, elapsedNowMs = android.os.SystemClock.elapsedRealtime())
+        assertFalse(id.cendoryx.agent.ui.KioskExitGesture.paused(store))
+        assertEquals(0L, store.kioskPausedUntil())
+        val applied = applier.applyAll(listOf(rule)).first { it.rule == "kiosk" }
+        assertEquals(RuleApplyState.APPLIED, applied.state)
+        assertTrue(dpm.isLockTaskPermitted("com.vendor.cam"))
+        assertEquals(kioskComp, resolvedHome())
+        assertEquals(0L, AgentSync.heartbeatFacts(app).kioskPauseRemainingMs)
+
+        // Active pause is reflected as positive remaining ms in AgentSync.heartbeatFacts.
+        store.setKioskPausedUntil(System.currentTimeMillis() + 60_000L)
+        val remaining = requireNotNull(AgentSync.heartbeatFacts(app).kioskPauseRemainingMs)
+        assertTrue("expected positive remaining ms, got $remaining", remaining in 1L..60_000L)
+    }
+
     private fun resolvedHome(): ComponentName? =
         app.packageManager.resolveActivity(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),

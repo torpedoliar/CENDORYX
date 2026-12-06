@@ -686,4 +686,18 @@ class SyncEngineTest {
 
         override fun wipeBlockedReason(): String? = wipeBlocked
     }
+
+    @Test fun resumeKioskCommandExecutesAndAcksSucceeded() {
+        val api = FakeApi()
+        val command = AgentCommand("c-rk", "resume_kiosk", emptyMap(), null)
+        api.claimResponses.add(AgentResponse.Success(listOf(command)))
+        val executor = FakeExecutor()
+        val report = engine(api, executor).sync(heartbeatFacts)
+
+        assertEquals(SyncOutcome.SYNCED, report.outcome)
+        assertEquals(1, report.executed)
+        assertEquals(1, report.acked)
+        assertEquals(listOf<CommandAction>(CommandAction.ResumeKiosk), executor.actions)
+        assertEquals("c-rk" to AckOutcome.Succeeded, api.acks.single())
+    }
 }

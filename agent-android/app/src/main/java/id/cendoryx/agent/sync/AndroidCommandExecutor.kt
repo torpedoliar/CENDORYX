@@ -37,6 +37,7 @@ class AndroidCommandExecutor(
     private val context: Context,
     private val store: AgentStore,
     private val apkDownloader: ApkDownloader? = null,
+    private val resumeKiosk: (() -> ExecutionResult)? = null,
 ) : CommandExecutor {
 
     override fun execute(action: CommandAction): ExecutionResult = when (action) {
@@ -51,6 +52,7 @@ class AndroidCommandExecutor(
         is CommandAction.ClearAppData -> clearAppData(action.packageName)
         is CommandAction.PushFile -> pushFile(action)
         is CommandAction.RemoteSession -> startRemoteSession(action)
+        is CommandAction.ResumeKiosk -> resumeKiosk?.invoke() ?: ExecutionResult.Failed("resume kiosk is unavailable")
         is CommandAction.Unsupported -> ExecutionResult.Failed(action.reason)
     }
 

@@ -83,7 +83,7 @@ class KioskExitGesture(
         val now = System.currentTimeMillis()
         if (ok) {
             store.setExitPinThrottle(id.cendoryx.agent.core.ExitPinThrottle())
-            store.setKioskPausedUntil(now + PAUSE_MS)
+            store.setKioskPausedUntil(now + PAUSE_MS, now, android.os.SystemClock.elapsedRealtime())
             toast(R.string.kiosk_exit_done)
             onExit()
         } else {
@@ -99,7 +99,7 @@ class KioskExitGesture(
         const val WINDOW_MS = 3_000L
         const val PAUSE_MS = 15 * 60 * 1000L
 
-        fun paused(store: AgentStore): Boolean = System.currentTimeMillis() < store.kioskPausedUntil()
+        fun paused(store: AgentStore): Boolean = store.isKioskPaused()
 
         fun kioskRule(store: AgentStore): KioskRule? {
             val snapshot = store.policySnapshot() ?: return null

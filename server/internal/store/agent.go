@@ -54,7 +54,17 @@ type Heartbeat struct {
 	// SDKInt and SupportedABIs (migration 0058, Kiosk Stage 3) are nil-safe device facts.
 	SDKInt        *int
 	SupportedABIs []string
+	// KioskPauseRemainingMs (migration 0060) carries the remaining duration of an active
+	// kiosk exit pause in milliseconds (0 = not paused; nil = older agent, leave untouched).
+	KioskPauseRemainingMs *int64
 }
+
+const (
+	// KioskPauseDuration is the fixed server-side duration for a kiosk exit pause.
+	KioskPauseDuration = 15 * time.Minute
+	// KioskPauseMaxRemaining caps heartbeat-reported remaining pause (15m + 1m clock slack).
+	KioskPauseMaxRemaining = 16 * time.Minute
+)
 
 // AgentCommand is the agent's view of a queued command.
 type AgentCommand struct {
@@ -119,6 +129,20 @@ func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb 
 	if caps == nil {
 		caps = []string{}
 	}
+	var updatePause bool
+	var pauseUntil *time.Time
+	if hb.KioskPauseRemainingMs != nil {
+		updatePause = true
+		const maxRemainingMs = int64(KioskPauseMaxRemaining / time.Millisecond)
+		ms := *hb.KioskPauseRemainingMs
+		if ms > 0 {
+			if ms > maxRemainingMs {
+				ms = maxRemainingMs
+			}
+			t := now.UTC().Add(time.Duration(ms) * time.Millisecond)
+			pauseUntil = &t
+		}
+	}
 	return p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE device
 			   SET last_seen_at = $2,
@@ -144,13 +168,14 @@ func (p *PG) RecordHeartbeat(ctx context.Context, tenantID, deviceID string, hb 
 			       control_available = COALESCE($22, control_available),
 			       agent_capabilities = $23,
 			       sdk_int = COALESCE($24, sdk_int),
-			       supported_abis = COALESCE($25, supported_abis)
+			       supported_abis = COALESCE($25, supported_abis),
+			       kiosk_paused_until = CASE WHEN $26 THEN $27::timestamptz ELSE kiosk_paused_until END
 			 WHERE id = $1`,
 			ids.Normalize(deviceID), now, hb.BatteryPercent, hb.StorageFreeBytes, hb.AgentVersion,
 			hb.OsVersion, hb.SecurityPatch, hb.BatteryCycleCount, hb.Charging, hb.AgentVersionCode, hb.PolicyVersionSeen,
 			hb.AppliedPolicyVersion, hb.PolicyApplyState, hb.PolicyApplyDetail,
 			hb.IMEI, hb.MEID, hb.WifiMAC, hb.WifiSSID, hb.IPAddress, hb.Carrier, hb.SignalDBM, hb.ControlAvailable, caps,
-			hb.SDKInt, hb.SupportedABIs)
+			hb.SDKInt, hb.SupportedABIs, updatePause, pauseUntil)
 		if err != nil {
 			return fmt.Errorf("record heartbeat: %w", err)
 		}
@@ -249,6 +274,14 @@ func (p *PG) AcknowledgeCommand(ctx context.Context, tenantID, deviceID, command
 	}
 	var out AgentCommand
 	err := p.withTenantWrite(ctx, tenantID, func(tx pgx.Tx) error {
+		// Lock device FOR UPDATE before command, matching DispatchCommand and retireDeviceTx.
+		var retiredAt *time.Time
+		if err := tx.QueryRow(ctx, "SELECT retired_at FROM device WHERE id = $1 FOR UPDATE", normDev).Scan(&retiredAt); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrCommandNotFound
+			}
+			return fmt.Errorf("lock device: %w", err)
+		}
 		c, err := scanAgentCommand(tx.QueryRow(ctx, `UPDATE command
 			   SET status = $3,
 			       acknowledged_at = COALESCE(acknowledged_at, $4),
@@ -261,10 +294,18 @@ func (p *PG) AcknowledgeCommand(ctx context.Context, tenantID, deviceID, command
 				// A successful wipe destroyed the operator's session along with everything
 				// else on the device (ADR 0032). Close it in the same transaction, so custody
 				// history does not keep a holder waiting for a logout that can never come.
+				// Credentials are NOT revoked here: if retire_on_wipe is set in the command
+				// payload, the sweeper retires the device after WipeRetireGracePeriod so an
+				// agent that missed the 200 ack response can replay it cleanly.
 				if _, err := tx.Exec(ctx, `UPDATE shift_session
 					   SET ended_at = GREATEST($2::timestamptz, started_at), close_reason = 'wiped'
 					 WHERE device_id = $1 AND ended_at IS NULL`, normDev, now); err != nil {
 					return fmt.Errorf("close shift session on wipe: %w", err)
+				}
+			}
+			if c.Type == CommandResumeKiosk && result == "succeeded" {
+				if _, err := tx.Exec(ctx, "UPDATE device SET kiosk_paused_until = NULL WHERE id = $1", normDev); err != nil {
+					return fmt.Errorf("clear kiosk_paused_until on resume_kiosk: %w", err)
 				}
 			}
 			if c.Type == CommandResetPassword {

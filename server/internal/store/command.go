@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/jackc/pgx/v5"
 )
@@ -39,6 +40,8 @@ const (
 	// CommandResetPassword sets a new screen-lock PIN/password with the reset token the agent
 	// armed at enrollment (ADR 0054). The password is scrubbed once the command finishes.
 	CommandResetPassword = "reset_password"
+	// CommandResumeKiosk clears an active admin-PIN pause and returns the device to kiosk.
+	CommandResumeKiosk = "resume_kiosk"
 )
 
 // Bounds of a reset_password value: at least 4 characters (a PIN), at most 64.
@@ -123,8 +126,9 @@ type CommandInput struct {
 	// RemoteSession (remote_session only) names the relay session id and idle timeout.
 	RemoteSession *CommandRemoteSessionPayload
 
-	Text    string // message only
-	Confirm string // wipe only: the device serial number or id
+	Text         string // message only
+	Confirm      string // wipe only: the device serial number or id
+	RetireOnWipe bool   // wipe only: auto-retire device when wipe acks succeeded
 	// Password (reset_password only): the new screen-lock PIN/password. It lives in the
 	// command row only until the command finishes, never in the audit trail or API reads.
 	Password string
@@ -187,8 +191,11 @@ func ValidateCommand(commandType string, in CommandInput) (map[string]any, error
 	if in.Password != "" && commandType != CommandResetPassword {
 		return nil, invalidCommand("password is only allowed for reset_password commands")
 	}
+	if in.RetireOnWipe && commandType != CommandWipe {
+		return nil, invalidCommand("retire_on_wipe is only allowed for wipe commands")
+	}
 	switch commandType {
-	case CommandLock, CommandReboot, CommandRing:
+	case CommandLock, CommandReboot, CommandRing, CommandResumeKiosk:
 		if in.Text != "" {
 			return nil, invalidCommand("text is only allowed for message commands")
 		}
@@ -229,6 +236,9 @@ func ValidateCommand(commandType string, in CommandInput) (map[string]any, error
 		}
 		if strings.TrimSpace(in.Confirm) == "" {
 			return nil, invalidCommand("wipe requires confirm set to the device serial number or id")
+		}
+		if in.RetireOnWipe {
+			return map[string]any{"retire_on_wipe": true}, nil
 		}
 		return map[string]any{}, nil
 	case CommandInstallApp:
@@ -291,7 +301,7 @@ func ValidateCommand(commandType string, in CommandInput) (map[string]any, error
 	case "":
 		return nil, invalidCommand("type is required")
 	default:
-		return nil, invalidCommand("type must be lock, reboot, ring, message, wipe, reset_password, install_app, uninstall_app, clear_app_data, push_file or remote_session")
+		return nil, invalidCommand("type must be lock, reboot, ring, resume_kiosk, message, wipe, reset_password, install_app, uninstall_app, clear_app_data, push_file or remote_session")
 	}
 }
 
@@ -359,6 +369,17 @@ func endEnrollmentCommands(ctx context.Context, tx pgx.Tx, deviceID string, now 
 	return tag.RowsAffected(), err
 }
 
+func actorCanRetire(actor AuditActor) bool {
+	if actor.Kind == "cli" {
+		return true
+	}
+	if actor.Kind != "admin" {
+		return false
+	}
+	role, ok := auth.ParseRole(actor.Role)
+	return ok && role.Can(auth.CapDevicesRetire)
+}
+
 // DispatchCommand queues a command and its audit record in one transaction.
 // Replaying the same idempotency key and request returns the first command unchanged.
 func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandType string, in CommandInput, idempotencyKey string, actor AuditActor, now time.Time) (Command, bool, error) {
@@ -377,6 +398,9 @@ func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandTyp
 	}
 	if strings.TrimSpace(actor.Kind) == "" || strings.TrimSpace(actor.Identifier) == "" {
 		return Command{}, false, errors.New("dispatch requires an actor")
+	}
+	if commandType == CommandWipe && in.RetireOnWipe && !actorCanRetire(actor) {
+		return Command{}, false, ErrForbidden
 	}
 	var actorAdminID *string
 	if ids.IsUUID(actor.ID) {
@@ -424,6 +448,9 @@ func (p *PG) DispatchCommand(ctx context.Context, tenantID, deviceID, commandTyp
 		if commandType == CommandMessage {
 			// The text itself stays in the command row; the trail records only its size.
 			details["text_length"] = fmt.Sprint(utf8.RuneCountInString(in.Text))
+		}
+		if commandType == CommandWipe && in.RetireOnWipe {
+			details["retire_on_wipe"] = "true"
 		}
 		if err := recordAudit(ctx, tx, tn, &dn, actor, "device.command.dispatch", details); err != nil {
 			return Command{}, false, fmt.Errorf("record audit: %w", err)

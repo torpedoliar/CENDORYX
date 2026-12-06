@@ -135,6 +135,8 @@ GRANT EXECUTE ON FUNCTION public.cendoryx_complete_setup(bytea, text, text, text
 -- enrolls again is reactivated into the new token's group. Still no DELETE on device.
 -- The site never changes: shift_session history is keyed by (site, device).
 GRANT UPDATE (retired_at, enrolled_at, group_id, enrolled_via_token_id) ON public.device TO cendoryx_app;
+-- P5 (migration 0060): kiosk pause window.
+GRANT UPDATE (kiosk_paused_until) ON public.device TO cendoryx_app;
 -- Device renewal nonces (migration 0016, ADR 0032 §2/§3): issued with tenant context,
 -- consumed under the same narrow hash-GUC discipline as the enrollment nonce.
 GRANT SELECT, INSERT, UPDATE ON public.device_nonce TO cendoryx_app;

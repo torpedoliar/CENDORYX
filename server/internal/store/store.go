@@ -29,6 +29,9 @@ var ErrSeatLimitReached = errors.New("seat limit reached")
 var ErrAlertNotFound = errors.New("alert not found")
 var ErrAlertResolved = errors.New("alert is already resolved")
 
+// ErrForbidden is returned when the caller's role lacks the required capability.
+var ErrForbidden = errors.New("forbidden")
+
 // Filter narrows a device listing. An empty field means "no filter".
 type Filter struct {
 	SiteID  string
@@ -96,6 +99,10 @@ type Device struct {
 	// RetiredAt is set once an admin retired the device (migration 0038). Only the
 	// single-device read returns retired devices; the list leaves them out.
 	RetiredAt *time.Time
+	// KioskPausedUntil is the expiry of an active admin-PIN kiosk exit pause (migration 0060).
+	KioskPausedUntil *time.Time
+	// RetireOnWipe is true while the active device has an active or grace-period wipe command with retire_on_wipe=true.
+	RetireOnWipe bool
 }
 
 // ActiveShift is the operator currently holding a device.
@@ -126,6 +133,11 @@ type CredentialSummaryReader interface {
 // Reader so existing narrow test/demo readers need not implement detail semantics.
 type DeviceDetailReader interface {
 	GetDevice(ctx context.Context, tenantID, deviceID string) (Device, error)
+}
+
+// DeviceGroupMover moves an active device to another group within the same site.
+type DeviceGroupMover interface {
+	MoveDeviceGroup(ctx context.Context, tenantID, deviceID, targetGroupID string, actor AuditActor, now time.Time) (Device, error)
 }
 
 // DeviceLocationReader is an optional extension for a device's recorded location fixes

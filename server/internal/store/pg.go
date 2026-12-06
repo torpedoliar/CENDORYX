@@ -120,7 +120,16 @@ SELECT d.id::text, d.tenant_id::text, d.site_id::text, d.group_id::text,
        d.applied_policy_version, d.policy_apply_state, d.policy_apply_detail,
        d.manufacturer, d.model,
        EXISTS (SELECT 1 FROM shift_session s WHERE s.device_id = d.id AND s.ended_at IS NULL) AS holder_present,
-       d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm, d.control_available
+       d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm, d.control_available,
+       d.kiosk_paused_until,
+       (d.retired_at IS NULL AND EXISTS (
+           SELECT 1 FROM command c
+            WHERE c.device_id = d.id
+              AND c.command_type = 'wipe'
+              AND (c.payload ->> 'retire_on_wipe') = 'true'
+              AND c.created_at >= d.enrolled_at
+              AND ((c.status IN ('queued', 'sent') AND c.expires_at > now()) OR c.status = 'succeeded')
+       )) AS retire_on_wipe
   FROM device d
  WHERE d.retired_at IS NULL
    AND ($1::text = '' OR d.site_id = NULLIF($1, '')::uuid)
@@ -153,7 +162,8 @@ func (p *PG) ListDevices(ctx context.Context, tenantID string, f Filter, pageSiz
 				&d.ConnectionState, &d.LastSeenAt, &d.SerialNumber, &d.BatteryPercent, &d.AgentVersion, &d.PolicyVersionSeen,
 				&d.AppliedPolicyVersion, &d.PolicyApplyState, &d.PolicyApplyDetail,
 				&d.Manufacturer, &d.Model, &d.HolderPresent,
-				&d.IMEI, &d.MEID, &d.WifiMAC, &d.WifiSSID, &d.IPAddress, &d.Carrier, &d.SignalDBM, &d.ControlAvailable); err != nil {
+				&d.IMEI, &d.MEID, &d.WifiMAC, &d.WifiSSID, &d.IPAddress, &d.Carrier, &d.SignalDBM, &d.ControlAvailable,
+				&d.KioskPausedUntil, &d.RetireOnWipe); err != nil {
 				return err
 			}
 			d.ComplianceState = "unspecified"
@@ -212,7 +222,16 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 	       d.manufacturer, d.model, d.os_version, d.sdk_int, d.security_patch, d.battery_cycle_count,
 	       c.kind, c.not_after, c.key_security_level, c.attestation,
 	       s.started_at, s.operator_employee_id, s.operator_name, d.retired_at,
-	       d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm, d.control_available
+	       d.imei, d.meid, d.wifi_mac, d.wifi_ssid, d.ip_address, d.carrier, d.signal_dbm, d.control_available,
+	       d.kiosk_paused_until,
+	       (d.retired_at IS NULL AND EXISTS (
+	           SELECT 1 FROM command c
+	            WHERE c.device_id = d.id
+	              AND c.command_type = 'wipe'
+	              AND (c.payload ->> 'retire_on_wipe') = 'true'
+	              AND c.created_at >= d.enrolled_at
+	              AND ((c.status IN ('queued', 'sent') AND c.expires_at > now()) OR c.status = 'succeeded')
+	       )) AS retire_on_wipe
 	  FROM device d
 	  LEFT JOIN device_credential c ON c.device_id = d.id AND c.revoked_at IS NULL
 	  LEFT JOIN shift_session s ON s.device_id = d.id AND s.ended_at IS NULL
@@ -223,7 +242,8 @@ func (p *PG) GetDevice(ctx context.Context, tenantID, deviceID string) (Device, 
 				&out.Manufacturer, &out.Model, &out.OsVersion, &out.SdkInt, &out.SecurityPatch, &out.BatteryCycleCount,
 				&out.CredentialKind, &out.CredentialNotAfter, &out.CredentialKeyLevel, &out.CredentialAttestation,
 				&shiftStarted, &shiftEmployee, &shiftName, &out.RetiredAt,
-				&out.IMEI, &out.MEID, &out.WifiMAC, &out.WifiSSID, &out.IPAddress, &out.Carrier, &out.SignalDBM, &out.ControlAvailable)
+				&out.IMEI, &out.MEID, &out.WifiMAC, &out.WifiSSID, &out.IPAddress, &out.Carrier, &out.SignalDBM, &out.ControlAvailable,
+				&out.KioskPausedUntil, &out.RetireOnWipe)
 	})
 	if errors.Is(err, pgxErrNoRows) {
 		return Device{}, ErrDeviceNotFound

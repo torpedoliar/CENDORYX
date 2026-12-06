@@ -392,3 +392,40 @@ func TestDispatchInstallByChannelAndUninstall(t *testing.T) {
 		}
 	}
 }
+
+func TestDispatchResumeKioskAndRetireOnWipe(t *testing.T) {
+	fc := &fakeCommands{cmd: queuedCommand(), created: true}
+	hHelpdesk, cookiesHelpdesk := commandsServer(t, fc, "helpdesk")
+
+	// resume_kiosk is allowed for helpdesk (CapDevicesCommand).
+	rr := doCmd(hHelpdesk, cookiesHelpdesk, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), key: "rk1", body: `{"type":"resume_kiosk"}`})
+	if rr.Code != http.StatusCreated || fc.gotType != store.CommandResumeKiosk {
+		t.Fatalf("resume_kiosk helpdesk = %d type=%q body=%s", rr.Code, fc.gotType, rr.Body.String())
+	}
+
+	// helpdesk cannot set retire_on_wipe=true (lacks CapDevicesRetire -> 403).
+	prevDispatches := fc.dispatches
+	rr = doCmd(hHelpdesk, cookiesHelpdesk, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), key: "rw1", body: `{"type":"wipe","confirm":"SN-1","retire_on_wipe":true}`})
+	if rr.Code != http.StatusForbidden || fc.dispatches != prevDispatches {
+		t.Fatalf("retire_on_wipe helpdesk = %d dispatches=%d/%d body=%s", rr.Code, fc.dispatches, prevDispatches, rr.Body.String())
+	}
+
+	// admin/owner can set retire_on_wipe=true on wipe, and retire_on_wipe on non-wipe is 400.
+	hOwner, cookiesOwner := commandsServer(t, fc, "owner")
+	rr = doCmd(hOwner, cookiesOwner, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), key: "rw2", body: `{"type":"lock","retire_on_wipe":true}`})
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("retire_on_wipe on lock = %d, want 400", rr.Code)
+	}
+	rr = doCmd(hOwner, cookiesOwner, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), key: "rw3", body: `{"type":"wipe","confirm":"SN-1","retire_on_wipe":true}`})
+	if rr.Code != http.StatusCreated || !fc.gotInput.RetireOnWipe {
+		t.Fatalf("retire_on_wipe owner = %d retire=%v body=%s", rr.Code, fc.gotInput.RetireOnWipe, rr.Body.String())
+	}
+
+	// store.ErrForbidden also maps to 403 at HTTP layer.
+	fcErr := &fakeCommands{dispatchErr: store.ErrForbidden}
+	hErr, cookiesErr := commandsServer(t, fcErr, "owner")
+	rr = doCmd(hErr, cookiesErr, cmdReq{method: "POST", path: dispatchPath(cmdTestDevice), key: "rw4", body: `{"type":"wipe","confirm":"SN-1","retire_on_wipe":true}`})
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("store.ErrForbidden status = %d, want 403", rr.Code)
+	}
+}

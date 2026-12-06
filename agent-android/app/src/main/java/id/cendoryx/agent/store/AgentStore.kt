@@ -508,8 +508,71 @@ class AgentStore(context: Context) {
     fun kioskPausedUntil(): Long = prefs.getLong(KEY_KIOSK_PAUSED_UNTIL, 0L)
 
     fun setKioskPausedUntil(epochMs: Long) {
-        prefs.edit().putLong(KEY_KIOSK_PAUSED_UNTIL, epochMs).commit()
+        setKioskPausedUntil(epochMs, System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime())
     }
+
+    fun setKioskPausedUntil(epochMs: Long, nowMs: Long, elapsedNowMs: Long) {
+        if (epochMs <= 0L) {
+            prefs.edit()
+                .putLong(KEY_KIOSK_PAUSED_UNTIL, 0L)
+                .remove(KEY_KIOSK_PAUSED_AT)
+                .remove(KEY_KIOSK_PAUSE_ELAPSED_START)
+                .remove(KEY_KIOSK_PAUSE_ELAPSED_UNTIL)
+                .commit()
+            return
+        }
+        val remaining = (epochMs - nowMs).coerceAtMost(MAX_KIOSK_PAUSE_MS)
+        val editor = prefs.edit()
+            .putLong(KEY_KIOSK_PAUSED_UNTIL, epochMs)
+            .putLong(KEY_KIOSK_PAUSED_AT, nowMs)
+        if (remaining > 0L) {
+            editor.putLong(KEY_KIOSK_PAUSE_ELAPSED_START, elapsedNowMs)
+            editor.putLong(KEY_KIOSK_PAUSE_ELAPSED_UNTIL, elapsedNowMs + remaining)
+        } else {
+            editor.remove(KEY_KIOSK_PAUSE_ELAPSED_START)
+            editor.remove(KEY_KIOSK_PAUSE_ELAPSED_UNTIL)
+        }
+        editor.commit()
+    }
+
+    /**
+     * Remaining kiosk exit pause in milliseconds (0 when not paused or expired).
+     * Zeroes `kioskPausedUntil` on natural expiry or backward wall-clock jumps so
+     * correcting the device clock backwards never re-opens an expired or skewed pause.
+     */
+    fun kioskPauseRemainingMs(
+        nowMs: Long = System.currentTimeMillis(),
+        elapsedNowMs: Long = android.os.SystemClock.elapsedRealtime(),
+    ): Long {
+        val until = prefs.getLong(KEY_KIOSK_PAUSED_UNTIL, 0L)
+        if (until <= 0L) return 0L
+        val pausedAt = prefs.getLong(KEY_KIOSK_PAUSED_AT, 0L)
+        if (pausedAt > 0L && nowMs < pausedAt) {
+            setKioskPausedUntil(0L, nowMs, elapsedNowMs)
+            return 0L
+        }
+        val wallRemaining = until - nowMs
+        if (wallRemaining <= 0L || wallRemaining > MAX_KIOSK_PAUSE_MS) {
+            setKioskPausedUntil(0L, nowMs, elapsedNowMs)
+            return 0L
+        }
+        val elapsedStart = prefs.getLong(KEY_KIOSK_PAUSE_ELAPSED_START, 0L)
+        val elapsedUntil = prefs.getLong(KEY_KIOSK_PAUSE_ELAPSED_UNTIL, 0L)
+        if (elapsedUntil > 0L && elapsedNowMs >= elapsedStart) {
+            val monoRemaining = elapsedUntil - elapsedNowMs
+            if (monoRemaining <= 0L) {
+                setKioskPausedUntil(0L, nowMs, elapsedNowMs)
+                return 0L
+            }
+            return minOf(wallRemaining, monoRemaining)
+        }
+        return wallRemaining
+    }
+
+    fun isKioskPaused(
+        nowMs: Long = System.currentTimeMillis(),
+        elapsedNowMs: Long = android.os.SystemClock.elapsedRealtime(),
+    ): Boolean = kioskPauseRemainingMs(nowMs, elapsedNowMs) > 0L
 
     /** Last known safe kiosk plan preserved when a newer policy fails resolution. */
     @Synchronized fun lastSafeKiosk(): id.cendoryx.agent.core.LastSafeKioskPlan? =
@@ -734,6 +797,10 @@ class AgentStore(context: Context) {
         const val KEY_SUSPENDED_PACKAGES = "suspended_packages"
         const val SECURE_RESET_TOKEN = "reset_password_token"
         const val KEY_KIOSK_PAUSED_UNTIL = "kiosk_paused_until"
+        const val KEY_KIOSK_PAUSED_AT = "kiosk_paused_at"
+        const val KEY_KIOSK_PAUSE_ELAPSED_START = "kiosk_pause_elapsed_start"
+        const val KEY_KIOSK_PAUSE_ELAPSED_UNTIL = "kiosk_pause_elapsed_until"
+        const val MAX_KIOSK_PAUSE_MS = 15 * 60 * 1000L
         const val KEY_LAST_SAFE_KIOSK = "last_safe_kiosk_plan"
         const val KEY_KIOSK_PREREQ_STATE = "kiosk_prereq_state"
         const val KEY_EXIT_PIN_FAILURES = "exit_pin_failures"

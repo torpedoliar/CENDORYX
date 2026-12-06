@@ -240,6 +240,108 @@ const RejectionRetentionDays = 30
 // closes it as late_offline.
 const ShiftSessionMaxOpenHours = 72
 
+// WipeRetireGracePeriod is how long a succeeded wipe command with retire_on_wipe waits
+// before the sweeper retires the device. Keeping credentials active across this window
+// lets an agent that missed the 200 ack response replay the ack and execute the reset.
+const WipeRetireGracePeriod = 15 * time.Minute
+
+// SweepRetireOnWipe retires active devices whose wipe command carrying retire_on_wipe=true
+// was acknowledged succeeded at or before now - WipeRetireGracePeriod. Devices already
+// retired manually during the grace window are skipped without error.
+func (p *PG) SweepRetireOnWipe(ctx context.Context, tenantID string, now time.Time, limit int) (int, error) {
+	if !ids.IsUUID(tenantID) {
+		return 0, ErrInvalidTenant
+	}
+	if limit < 1 {
+		limit = ExpiryBatchSize
+	}
+	if limit > ExpiryMaxBatch {
+		limit = ExpiryMaxBatch
+	}
+	tn := ids.Normalize(tenantID)
+	now = now.UTC()
+	cutoff := now.Add(-WipeRetireGracePeriod)
+
+	var deviceIDs []string
+	err := p.withTenant(ctx, tn, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT c.device_id::text
+			  FROM command c
+			  JOIN device d ON d.id = c.device_id
+			 WHERE c.tenant_id = $1::uuid
+			   AND d.retired_at IS NULL
+			   AND c.command_type = 'wipe'
+			   AND c.status = 'succeeded'
+			   AND (c.payload ->> 'retire_on_wipe') = 'true'
+			   AND c.acknowledged_at IS NOT NULL
+			   AND c.acknowledged_at <= $2
+			   AND c.created_at >= d.enrolled_at
+			 GROUP BY c.device_id
+			 ORDER BY MIN(c.acknowledged_at), c.device_id::text
+			 LIMIT $3`, tn, cutoff, limit)
+		if err != nil {
+			return fmt.Errorf("find wipe-retire devices: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			deviceIDs = append(deviceIDs, id)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return 0, err
+	}
+
+	retired := 0
+	for _, dn := range deviceIDs {
+		err := p.withTenantWrite(ctx, tn, func(tx pgx.Tx) error {
+			var retiredAt *time.Time
+			var enrolledAt time.Time
+			if err := tx.QueryRow(ctx, "SELECT retired_at, enrolled_at FROM device WHERE id = $1 FOR UPDATE", dn).
+				Scan(&retiredAt, &enrolledAt); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil
+				}
+				return fmt.Errorf("lock device: %w", err)
+			}
+			if retiredAt != nil {
+				return nil
+			}
+			var stillDue bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (
+				SELECT 1 FROM command c
+				 WHERE c.device_id = $1::uuid
+				   AND c.command_type = 'wipe'
+				   AND c.status = 'succeeded'
+				   AND (c.payload ->> 'retire_on_wipe') = 'true'
+				   AND c.acknowledged_at IS NOT NULL
+				   AND c.acknowledged_at <= $2
+				   AND c.created_at >= $3
+			)`, dn, cutoff, enrolledAt).Scan(&stillDue); err != nil {
+				return fmt.Errorf("recheck wipe-retire: %w", err)
+			}
+			if !stillDue {
+				return nil
+			}
+			if _, err := retireDeviceTx(ctx, tx, tn, dn, expiryActor, now, "wiped", "wiped"); err != nil {
+				if errors.Is(err, ErrDeviceRetired) {
+					return nil
+				}
+				return err
+			}
+			retired++
+			return nil
+		})
+		if err != nil {
+			return retired, err
+		}
+	}
+	return retired, nil
+}
+
 // SweepStaleShiftSessions closes one tenant's shift sessions that have been open past
 // ShiftSessionMaxOpenHours, bounded per call like the other sweeps. ended_at is set to
 // started_at plus the limit — not to the sweep time — because the real end is unknown:
@@ -373,6 +475,7 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 		rejectionsDeleted := 0
 		staleShifts := 0
 		conditionAlerts := 0
+		wipeRetired := 0
 		for _, tenantID := range p.tenantIDsForSweep(sweepCtx) {
 			n, err := p.SweepEvents(sweepCtx, tenantID, eventCutoff, 5000)
 			if err != nil {
@@ -399,6 +502,12 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 				continue
 			}
 			conditionAlerts += a
+			rw, err := p.SweepRetireOnWipe(sweepCtx, tenantID, time.Now(), ExpiryBatchSize)
+			if err != nil {
+				nonceErr = errors.Join(nonceErr, err)
+				continue
+			}
+			wipeRetired += rw
 		}
 		cancel()
 		if err != nil {
@@ -423,6 +532,9 @@ func (p *PG) RunExpirySweeper(interval time.Duration) {
 		}
 		if conditionAlerts > 0 {
 			slog.Info("raised device condition alerts", "count", conditionAlerts)
+		}
+		if wipeRetired > 0 {
+			slog.Info("auto-retired devices after wipe grace period", "count", wipeRetired)
 		}
 		select {
 		case <-ctx.Done():
