@@ -59,6 +59,7 @@ export function PublishConfirmModal({
     <Modal
       open={open}
       onClose={() => { if (!busy) onClose() }}
+      closeDisabled={busy}
       title={t('groupHub.publishConfirm.title')}
       footer={
         <>
@@ -74,7 +75,7 @@ export function PublishConfirmModal({
     >
       <div className="space-y-3 text-[13px] text-ink-2">
         <p>{t('groupHub.publishConfirm.intro')}</p>
-        <p className="font-mono text-[12px] text-ink-3">
+        <p className="font-mono text-[13px] text-ink-3">
           {t('groupHub.publishConfirm.targetNote', { group: groupName, count: deviceCount })}
         </p>
         <div className="rounded-ctl border border-line bg-sunken px-3.5 py-2.5">

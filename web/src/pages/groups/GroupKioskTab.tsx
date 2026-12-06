@@ -17,6 +17,13 @@ import {
 import { OtherDraftBadge, PublishConfirmModal, type TabDirtyControls } from './GroupPolicyControls'
 import type { GroupPolicyHandle, PolicySection } from './useGroupPolicy'
 
+function allowTextFromKioskRule(kioskRule: Record<string, unknown> | undefined): string {
+  const allow = Array.isArray(kioskRule?.['allowlist'])
+    ? (kioskRule['allowlist'] as unknown[]).filter((x): x is string => typeof x === 'string')
+    : []
+  return allow.join('\n')
+}
+
 export function GroupKioskTab({
   base,
   groupId,
@@ -51,7 +58,7 @@ export function GroupKioskTab({
   const [approvedReleases, setApprovedReleases] = useState<ApiAppRelease[]>([])
   const [tablet, setTablet] = useState(false)
   const [lang, setLang] = useState<'en' | 'id'>((i18n.language as 'en' | 'id') ?? 'en')
-  const [rawAllowText, setRawAllowText] = useState('')
+  const [rawAllowText, setRawAllowText] = useState(() => allowTextFromKioskRule(kioskRule))
   const [publishConfirmSections, setPublishConfirmSections] = useState<PolicySection[] | null>(null)
 
   useEffect(() => {
@@ -59,10 +66,7 @@ export function GroupKioskTab({
     setBaseline(cfg)
     setDraft(cfg)
     setNewPin('')
-    const allow = Array.isArray(kioskRule?.['allowlist'])
-      ? (kioskRule['allowlist'] as unknown[]).filter((x): x is string => typeof x === 'string')
-      : []
-    setRawAllowText(allow.join('\n'))
+    setRawAllowText(allowTextFromKioskRule(kioskRule))
   }, [detail?.id, detail?.revision, groupId, groupName])
 
   // Only clear errors/preflight when switching group or policy record, never on own save revision bump.
@@ -225,9 +229,10 @@ export function GroupKioskTab({
   const discard = useCallback(() => {
     setDraft(baseline)
     setNewPin('')
+    setRawAllowText(allowTextFromKioskRule(kioskRule))
     setPreflight(null)
     setLocalError('')
-  }, [baseline])
+  }, [baseline, kioskRule])
 
   useEffect(() => {
     onDirtyChange?.({ dirty, canSave: true, saveDraft, discard })

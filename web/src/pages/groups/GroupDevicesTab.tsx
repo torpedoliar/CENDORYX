@@ -142,13 +142,13 @@ export function GroupDevicesTab({
           <div className="flex flex-wrap items-center gap-1.5">
             <Badge tone={tone}>{t('groupHub.devices.policyApplied', { v: d.applied_policy_version })}</Badge>
             {d.policy_apply_state && (
-              <span className="text-[12px] text-ink-2">
+              <span className="text-[13px] text-ink-2">
                 {t(`device.policyApplyState.${d.policy_apply_state}`, { defaultValue: d.policy_apply_state })}
               </span>
             )}
           </div>
           {kioskRule && kioskRule.state !== 'applied' && kioskRule.reason && (
-            <div className="text-[12px] text-ink-3" title={kioskRule.reason}>
+            <div className="text-[13px] text-ink-3" title={kioskRule.reason}>
               {formatRuleApplyReason(kioskRule.reason, t)}
             </div>
           )}
@@ -285,7 +285,7 @@ export function GroupDevicesTab({
                         </div>
                       </td>
                       <td className="px-4 py-3">{renderPolicyBadge(d)}</td>
-                      <td className="px-4 py-3 font-mono text-[12px] text-ink-2">
+                      <td className="px-4 py-3 font-mono text-[13px] text-ink-2">
                         {d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : t('live.unknown')}
                       </td>
                       <td className="px-5 py-3">

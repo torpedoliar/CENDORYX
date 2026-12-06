@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react'
 import { Link } from '@tanstack/react-router'
 import { AlertTriangle, Ban, CheckCircle2, Copy, Download, Loader2, Monitor, Plus, ShieldAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -34,6 +34,8 @@ export function WindowsEnrollmentTab({
   enrollConfig,
   admin,
   groupName,
+  issued,
+  onIssuedChange,
   onReloadConfig,
   onTokensChanged,
 }: {
@@ -43,6 +45,8 @@ export function WindowsEnrollmentTab({
   enrollConfig: Load<ApiEnrollmentConfig>
   admin: ApiAdmin | null | undefined
   groupName: (id: string) => string
+  issued: ApiIssuedEnrollmentToken | null
+  onIssuedChange: Dispatch<SetStateAction<ApiIssuedEnrollmentToken | null>>
   onReloadConfig: () => Promise<ApiEnrollmentConfig | null>
   onTokensChanged: () => Promise<void>
 }) {
@@ -53,8 +57,6 @@ export function WindowsEnrollmentTab({
   const [ttlSeconds, setTtlSeconds] = useState<number>(3600)
   const [issuing, setIssuing] = useState(false)
   const [issueError, setIssueError] = useState<string | null>(null)
-  // Ephemeral token state: kept only in React memory, never written to storage or URL.
-  const [issued, setIssued] = useState<ApiIssuedEnrollmentToken | null>(null)
   const [revoking, setRevoking] = useState(false)
 
   useEffect(() => {
@@ -83,7 +85,7 @@ export function WindowsEnrollmentTab({
         }, { credentials }),
         onReloadConfig(),
       ])
-      setIssued(token)
+      onIssuedChange(token)
       toast({ tone: 'ok', title: t('enrollLive.windows.issued') })
       await onTokensChanged()
     } catch (e) {
@@ -94,11 +96,11 @@ export function WindowsEnrollmentTab({
   }
 
   const revokeIssued = async () => {
-    if (!issued || revoking || issued.status === 'revoked') return
+    if (!issued || !issued.id || revoking || issued.status === 'revoked') return
     setRevoking(true)
     try {
       const updated = await revokeEnrollmentToken(base, issued.id, { credentials })
-      setIssued((prev) => prev && prev.id === updated.id ? { ...prev, ...updated } : prev)
+      onIssuedChange((prev) => prev && prev.id === updated.id ? { ...prev, ...updated } : prev)
       toast({ tone: 'ok', title: t('enrollLive.windows.revoked') })
       await onTokensChanged()
     } catch (e) {
@@ -265,6 +267,10 @@ export function WindowsEnrollmentTab({
                 <dd className="font-mono">{issued.expires_at ? fmtDateTime(Date.parse(issued.expires_at)) : t('enrollLive.noExpiry')}</dd>
               </div>
               <div className="col-span-2">
+                <dt className="label-mech">{t('enrollLive.windows.tokenIdSummary')}</dt>
+                <dd className="break-all font-mono" data-testid="windows-issued-id">{issued.id || '—'}</dd>
+              </div>
+              <div className="col-span-2">
                 <dt className="label-mech">{t('enrollLive.windows.serverSummary')}</dt>
                 <dd className="break-all font-mono">{issued.server_address}</dd>
               </div>
@@ -281,30 +287,40 @@ export function WindowsEnrollmentTab({
             )}
 
             {commandsResult?.ok && (
-              <>
-                <div className="space-y-2 rounded-ctl border border-line bg-sunken p-3 text-[12px]">
-                  <p className="flex items-center gap-1.5 font-semibold text-ink-2">
-                    <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
-                    {t('enrollLive.windows.step1Title')}
-                  </p>
-                  <p className="font-semibold text-ink-2">{t('enrollLive.windows.step2Title')}</p>
-                  <pre
-                    data-testid="windows-enroll-commands"
-                    className="overflow-x-auto rounded-ctl border border-line bg-surface p-3 font-mono text-[11px] leading-relaxed text-ink whitespace-pre-wrap break-all"
-                  >
-                    {commandsResult.commands.combinedCommand}
-                  </pre>
-                </div>
+              <div className="space-y-2 rounded-ctl border border-line bg-sunken p-3 text-[12px]">
+                <p className="flex items-center gap-1.5 font-semibold text-ink-2">
+                  <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
+                  {t('enrollLive.windows.step1Title')}
+                </p>
+                <p className="font-semibold text-ink-2">{t('enrollLive.windows.step2Title')}</p>
+                <pre
+                  data-testid="windows-enroll-commands"
+                  className="overflow-x-auto rounded-ctl border border-line bg-surface p-3 font-mono text-[11px] leading-relaxed text-ink whitespace-pre-wrap break-all"
+                >
+                  {commandsResult.commands.combinedCommand}
+                </pre>
+              </div>
+            )}
 
-                {isActive ? (
-                  <p className="text-[12px] font-medium text-safety-ink">{t('enrollLive.windows.ephemeralHint')}</p>
-                ) : (
-                  <p className="text-[12px] font-medium text-danger" data-testid="windows-revoked-notice">
-                    {t('enrollLive.windows.revokedNotice')}
-                  </p>
-                )}
+            {isActive ? (
+              commandsResult?.ok && (
+                <p className="text-[12px] font-medium text-safety-ink">{t('enrollLive.windows.ephemeralHint')}</p>
+              )
+            ) : (
+              <p className="text-[12px] font-medium text-danger" data-testid="windows-revoked-notice">
+                {t('enrollLive.windows.revokedNotice')}
+              </p>
+            )}
 
-                <div className="flex flex-wrap gap-2">
+            {!issued.id && (
+              <p role="alert" data-testid="windows-missing-id-notice" className="text-[12px] text-danger">
+                {t('enrollLive.windows.revokeMissingId')}
+              </p>
+            )}
+
+            <div className="flex flex-wrap gap-2">
+              {commandsResult?.ok && (
+                <>
                   <Button
                     variant="primary"
                     data-testid="windows-copy-commands"
@@ -322,22 +338,24 @@ export function WindowsEnrollmentTab({
                     <Download className="size-4" />
                     {t('enrollLive.windows.downloadPs1')}
                   </Button>
-                  <Button
-                    variant="danger"
-                    data-testid="windows-revoke-token"
-                    disabled={revoking || issued.status === 'revoked'}
-                    onClick={() => void revokeIssued()}
-                  >
-                    {revoking ? <Loader2 className="size-4 animate-spin" /> : <Ban className="size-4" />}
-                    {revoking ? t('enrollLive.windows.revoking') : t('enrollLive.windows.revokeToken')}
-                  </Button>
-                  <Button onClick={() => setIssued(null)}>{t('common.close')}</Button>
-                </div>
+                </>
+              )}
+              <Button
+                variant="danger"
+                data-testid="windows-revoke-token"
+                disabled={!issued.id || revoking || issued.status === 'revoked'}
+                onClick={() => void revokeIssued()}
+              >
+                {revoking ? <Loader2 className="size-4 animate-spin" /> : <Ban className="size-4" />}
+                {revoking ? t('enrollLive.windows.revoking') : t('enrollLive.windows.revokeToken')}
+              </Button>
+              <Button onClick={() => onIssuedChange(null)}>{t('common.close')}</Button>
+            </div>
 
-                <p className="rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[11px] text-safety-ink" data-testid="windows-ps1-delete-warning">
-                  {t('enrollLive.windows.ps1DeleteWarning', { file: commandsResult.script.filename })}
-                </p>
-              </>
+            {commandsResult?.ok && (
+              <p className="rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[11px] text-safety-ink" data-testid="windows-ps1-delete-warning">
+                {t('enrollLive.windows.ps1DeleteWarning', { file: commandsResult.script.filename })}
+              </p>
             )}
           </div>
         </Card>

@@ -60,6 +60,20 @@ function parseOemRestrictions(text: string): Record<string, string | number | bo
   }
 }
 
+function normalizeOemConfig(raw: unknown): string {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'none'
+  const obj = raw as { package?: unknown; restrictions?: unknown }
+  const pkg = typeof obj.package === 'string' ? obj.package.trim() : ''
+  const rawRestr = obj.restrictions
+  const sortedRestr: Record<string, unknown> = {}
+  if (rawRestr && typeof rawRestr === 'object' && !Array.isArray(rawRestr)) {
+    for (const k of Object.keys(rawRestr as Record<string, unknown>).sort()) {
+      sortedRestr[k] = (rawRestr as Record<string, unknown>)[k]
+    }
+  }
+  return JSON.stringify({ package: pkg, restrictions: sortedRestr })
+}
+
 export function GroupSecurityTab({
   groupName,
   deviceCount,
@@ -126,12 +140,10 @@ export function GroupSecurityTab({
   const currentOemSerialized = oem.enabled
     ? (() => {
         const r = parseOemRestrictions(oem.restrictionsText)
-        return r ? JSON.stringify({ package: oem.pkg.trim(), restrictions: r }) : 'invalid'
+        return r ? normalizeOemConfig({ package: oem.pkg.trim(), restrictions: r }) : 'invalid'
       })()
     : 'none'
-  const savedOemSerialized = policy.rules['oem_config']
-    ? JSON.stringify(policy.rules['oem_config'])
-    : 'none'
+  const savedOemSerialized = normalizeOemConfig(policy.rules['oem_config'])
 
   const dirty =
     Boolean(detail) &&

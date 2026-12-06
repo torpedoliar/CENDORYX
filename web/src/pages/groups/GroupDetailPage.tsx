@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useBlocker, useNavigate, useParams, useSearch } from '@tanstack/react-router'
-import { ArrowLeft, Check, Globe, Layers, LayoutGrid, Package, Pencil, RefreshCw, ShieldCheck, Smartphone, Trash2, X } from 'lucide-react'
+import { ArrowLeft, Check, Globe, Layers, LayoutGrid, Loader2, Package, Pencil, RefreshCw, ShieldCheck, Smartphone, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, cx } from '../../components/ui'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
@@ -63,6 +63,7 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
   const [tabDirty, setTabDirty] = useState(false)
   const [tabCanSave, setTabCanSave] = useState(true)
   const [pendingTab, setPendingTab] = useState<GroupTab | null>(null)
+  const [savingUnsaved, setSavingUnsaved] = useState(false)
   const bypassBlockerRef = useRef(false)
 
   const handleDirtyChange = useCallback((controls: TabDirtyControls) => {
@@ -134,13 +135,16 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
   }
 
   const unsavedOpen = pendingTab !== null || blocker.status === 'blocked'
+  const unsavedBusy = policy.busy || savingUnsaved
 
   const handleUnsavedCancel = () => {
+    if (unsavedBusy) return
     setPendingTab(null)
     if (blocker.status === 'blocked') blocker.reset()
   }
 
   const handleUnsavedDiscard = () => {
+    if (unsavedBusy) return
     const nextTab = pendingTab
     setPendingTab(null)
     tabControlsRef.current.discard()
@@ -156,23 +160,29 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
   }
 
   const handleUnsavedSaveFirst = async () => {
-    const saved = await tabControlsRef.current.saveDraft()
-    if (!saved) {
-      // Keep the user on the current tab so validation/conflict errors are visible.
+    if (unsavedBusy) return
+    setSavingUnsaved(true)
+    try {
+      const saved = await tabControlsRef.current.saveDraft()
+      if (!saved) {
+        // Keep the user on the current tab so validation/conflict errors are visible.
+        setPendingTab(null)
+        if (blocker.status === 'blocked') blocker.reset()
+        return
+      }
+      const nextTab = pendingTab
       setPendingTab(null)
-      if (blocker.status === 'blocked') blocker.reset()
-      return
-    }
-    const nextTab = pendingTab
-    setPendingTab(null)
-    tabControlsRef.current = CLEAN_TAB_CONTROLS
-    setTabDirty(false)
-    if (nextTab) {
-      performTabNav(nextTab)
-    } else if (blocker.status === 'blocked') {
-      bypassBlockerRef.current = true
-      blocker.proceed()
-      queueMicrotask(() => { bypassBlockerRef.current = false })
+      tabControlsRef.current = CLEAN_TAB_CONTROLS
+      setTabDirty(false)
+      if (nextTab) {
+        performTabNav(nextTab)
+      } else if (blocker.status === 'blocked') {
+        bypassBlockerRef.current = true
+        blocker.proceed()
+        queueMicrotask(() => { bypassBlockerRef.current = false })
+      }
+    } finally {
+      setSavingUnsaved(false)
     }
   }
 
@@ -435,16 +445,18 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
       <Modal
         open={unsavedOpen}
         onClose={handleUnsavedCancel}
+        closeDisabled={unsavedBusy}
         title={t('groupHub.unsaved.title')}
         footer={
           <>
-            <Button size="sm" variant="ghost" disabled={policy.busy} onClick={handleUnsavedCancel}>
+            <Button size="sm" variant="ghost" disabled={unsavedBusy} onClick={handleUnsavedCancel}>
               {t('groupHub.unsaved.cancel')}
             </Button>
-            <Button size="sm" variant="danger" disabled={policy.busy} onClick={handleUnsavedDiscard}>
+            <Button size="sm" variant="danger" disabled={unsavedBusy} onClick={handleUnsavedDiscard}>
               {t('groupHub.unsaved.discard')}
             </Button>
-            <Button size="sm" variant="primary" disabled={policy.busy || !tabCanSave} onClick={() => void handleUnsavedSaveFirst()}>
+            <Button size="sm" variant="primary" disabled={unsavedBusy || !tabCanSave} aria-busy={unsavedBusy} onClick={() => void handleUnsavedSaveFirst()}>
+              {unsavedBusy && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
               {t('groupHub.unsaved.saveFirst')}
             </Button>
           </>

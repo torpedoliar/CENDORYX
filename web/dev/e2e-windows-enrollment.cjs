@@ -116,12 +116,20 @@ function runHelperSecurityChecks() {
     token: 'CDX-VALID-1',
     server_spki_pins: [pinA, pinB],
   });
-  assert.equal(cmds.installCommand, 'msiexec /i cendoryx-agent.msi /qn');
+  assert.equal(cmds.installCommand, 'msiexec /i cendoryx-agent.msi /qn | Out-Null');
+  assert.ok(cmds.combinedCommand.startsWith('msiexec /i cendoryx-agent.msi /qn | Out-Null\n'), 'combinedCommand must wait for msiexec before enroll');
   assert.ok(!cmds.installCommand.includes('CDX-VALID-1'));
   assert.ok(!cmds.installCommand.includes(pinA));
   assert.ok(cmds.enrollCommand.includes(`-pin '${pinA},${pinB}'`));
   assert.ok(!cmds.enrollCommand.includes('-allow-insecure-http'));
   assert.ok(!cmds.enrollCommand.includes('-system-trust'));
+  const script = lib.buildWindowsEnrollScript({
+    id: 'a1b2c3d4-0000-4000-8000-000000000601',
+    server_address: 'https://mdm.example:8443',
+    token: 'CDX-VALID-1',
+    server_spki_pins: [pinA, pinB],
+  });
+  assert.ok(script.content.includes('msiexec /i cendoryx-agent.msi /qn | Out-Null'));
   console.log('ok: windowsEnrollment.ts quoting, readiness, and validation helper checks passed');
 }
 
@@ -168,7 +176,10 @@ async function readDownloadText(download) {
   const group1 = '00000000-0000-4000-8000-000000000031';
   const group2 = '00000000-0000-4000-8000-000000000032';
   const tokenId = 'a1b2c3d4-0000-4000-8000-000000000601';
+  const tokenId2 = 'b2c3d4e5-0000-4000-8000-000000000603';
+  const unsafeTokenId = 'deadbeef-0000-4000-8000-000000000602';
   const rawToken = 'cdx-test-win-token-01';
+  const rawToken2 = 'cdx-test-win-token-02';
   const pin1 = Buffer.alloc(32, 0x41).toString('base64');
   const pin2 = Buffer.alloc(32, 0x42).toString('base64');
 
@@ -178,6 +189,7 @@ async function readDownloadText(download) {
     revokeCalls: [],
     tokens: [],
     injectUnsafeTokenOnce: false,
+    issueSeq: 0,
   };
 
   function currentConfig() {
@@ -287,24 +299,31 @@ async function readDownloadText(download) {
         state.issuePayloads.push(body);
         if (state.injectUnsafeTokenOnce) {
           state.injectUnsafeTokenOnce = false;
+          const unsafeTok = {
+            id: unsafeTokenId,
+            group_id: body.group_id,
+            server_address: 'https://mdm.example:8443',
+            status: 'active',
+            expires_at: '2026-12-06T00:00:00Z',
+            max_uses: body.max_uses,
+            uses_count: 0,
+            created_at: '2026-12-05T00:00:00Z',
+          };
+          state.tokens = [unsafeTok, ...state.tokens];
           return route.fulfill({
             status: 201,
             json: {
-              id: 'deadbeef-0000-4000-8000-000000000602',
-              group_id: body.group_id,
-              server_address: 'https://mdm.example:8443',
-              status: 'active',
-              expires_at: '2026-12-06T00:00:00Z',
-              max_uses: body.max_uses,
-              uses_count: 0,
-              created_at: '2026-12-05T00:00:00Z',
+              ...unsafeTok,
               token: "unsafe'; Start-Process calc #",
               server_spki_pins: [pin1],
             },
           });
         }
+        state.issueSeq += 1;
+        const issuedId = state.issueSeq === 1 ? tokenId : tokenId2;
+        const issuedSecret = state.issueSeq === 1 ? rawToken : rawToken2;
         const tok = {
-          id: tokenId,
+          id: issuedId,
           group_id: body.group_id,
           server_address: 'https://mdm.example:8443',
           status: 'active',
@@ -318,18 +337,21 @@ async function readDownloadText(download) {
           status: 201,
           json: {
             ...tok,
-            token: rawToken,
+            token: issuedSecret,
             server_spki_pins: [pin1, pin2],
           },
         });
       }
-      if (p === `/v1/enrollment-tokens/${tokenId}/revoke` && m === 'POST') {
-        state.revokeCalls.push(tokenId);
-        state.tokens = state.tokens.map((t) => (t.id === tokenId ? { ...t, status: 'revoked' } : t));
+      const revokeMatch = p.match(/^\/v1\/enrollment-tokens\/([^/]+)\/revoke$/);
+      if (revokeMatch && m === 'POST') {
+        const revId = revokeMatch[1];
+        state.revokeCalls.push(revId);
+        state.tokens = state.tokens.map((t) => (t.id === revId ? { ...t, status: 'revoked' } : t));
+        const existing = state.tokens.find((t) => t.id === revId);
         return route.fulfill({
           json: {
-            id: tokenId,
-            group_id: group2,
+            id: revId,
+            group_id: existing ? existing.group_id : group2,
             server_address: 'https://mdm.example:8443',
             status: 'revoked',
             expires_at: '2026-12-06T00:00:00Z',
@@ -394,12 +416,18 @@ async function readDownloadText(download) {
     assert.match(msiBannerText, /unsigned/i);
     assert.match(msiBannerText, /working directory/i);
 
-    // 4. Fail-closed check when API returns unsafe/injected token string.
+    // 4. Fail-closed check when API returns unsafe/injected token string; inline revoke button remains visible & usable.
     state.injectUnsafeTokenOnce = true;
     await page.getByTestId('windows-issue-button').click();
     await page.getByTestId('windows-payload-error').waitFor({ timeout: 10000 });
     assert.equal(await page.getByTestId('windows-enroll-commands').count(), 0);
-    console.log('ok: unsafe server token payload fails closed without rendering commands');
+    assert.equal(await page.getByTestId('windows-issued-id').innerText(), unsafeTokenId);
+    assert.equal(await page.getByTestId('windows-revoke-token').isVisible(), true);
+    assert.equal(await page.getByTestId('windows-revoke-token').isDisabled(), false);
+    await page.getByTestId('windows-revoke-token').click();
+    await page.getByTestId('windows-revoked-notice').waitFor({ timeout: 10000 });
+    assert.deepEqual(state.revokeCalls, [unsafeTokenId]);
+    console.log('ok: unsafe server token payload fails closed while inline revoke remains available');
 
     // 5. Issue real Windows token with selected group & TTL (default 1h -> select 24h -> 7d -> 24h), no Wi-Fi fields.
     const ttlSelect = page.getByTestId('windows-ttl-select');
@@ -418,10 +446,10 @@ async function readDownloadText(download) {
     assert.equal('wifi_password' in sent, false);
     console.log('ok: Windows token issuance sends max_uses=1, selected group/TTL, and no Wi-Fi fields');
 
-    // 6. Verify rendered commands & flags.
+    // 6. Verify rendered commands & flags (including waiting on msiexec via | Out-Null).
     const cmdText = await page.getByTestId('windows-enroll-commands').innerText();
     const lines = cmdText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    assert.equal(lines[0], 'msiexec /i cendoryx-agent.msi /qn');
+    assert.equal(lines[0], 'msiexec /i cendoryx-agent.msi /qn | Out-Null');
     assert.ok(!lines[0].includes(rawToken) && !lines[0].includes(pin1), 'msiexec line must not include token or pin');
     assert.ok(lines[1].includes('& "C:\\Program Files\\Cendoryx Agent\\cendoryx-agent-windows.exe" enroll'));
     assert.ok(lines[1].includes(`-server 'https://mdm.example:8443'`));
@@ -435,7 +463,7 @@ async function readDownloadText(download) {
     await page.getByTestId('windows-copy-commands').click();
     const copied = await page.evaluate(() => window.__copiedTexts);
     assert.equal(copied.length, 1);
-    assert.ok(copied[0].includes('msiexec /i cendoryx-agent.msi /qn'));
+    assert.ok(copied[0].includes('msiexec /i cendoryx-agent.msi /qn | Out-Null'));
     assert.ok(copied[0].includes(`-token '${rawToken}'`));
 
     const [download] = await Promise.all([
@@ -458,14 +486,30 @@ async function readDownloadText(download) {
     // 8. Check no raw token persisted in storage or URL before revoke.
     await assertNoTokenInStorageOrUrl(rawToken);
 
-    // 9. Revoke token button calls POST /v1/enrollment-tokens/{id}/revoke.
-    await page.getByTestId('windows-revoke-token').click();
+    // 9a. Revoking the same token from the left-hand token table updates the Windows card status & actions.
+    const tokenRow = page.locator('table tbody tr', { hasText: 'a1b2c3d4' }).first();
+    await tokenRow.getByRole('button', { name: 'Revoke' }).click();
+    const confirmInput = page.locator('table tbody input').first();
+    await confirmInput.fill('a1b2c3d4');
+    await page.locator('table tbody tr').filter({ hasText: 'Type a1b2c3d4' }).getByRole('button', { name: 'Revoke' }).click();
     await page.getByTestId('windows-revoked-notice').waitFor({ timeout: 10000 });
-    assert.deepEqual(state.revokeCalls, [tokenId]);
+    assert.ok(state.revokeCalls.includes(tokenId), 'Table revoke must call API for tokenId');
     assert.equal(await page.getByTestId('windows-copy-commands').isDisabled(), true);
     assert.equal(await page.getByTestId('windows-download-ps1').isDisabled(), true);
     assert.equal(await page.getByTestId('windows-revoke-token').isDisabled(), true);
     await assertNoTokenInStorageOrUrl(rawToken);
+    console.log('ok: revoking token from token table updates Windows card status and disables actions');
+
+    // 9b. Issue a second token and test inline Revoke token button calls POST /v1/enrollment-tokens/{id}/revoke.
+    await page.getByTestId('windows-issue-button').click();
+    await page.locator('[data-testid="windows-copy-commands"]:not([disabled])').waitFor({ timeout: 10000 });
+    await page.getByTestId('windows-revoke-token').click();
+    await page.getByTestId('windows-revoked-notice').waitFor({ timeout: 10000 });
+    assert.ok(state.revokeCalls.includes(tokenId2), 'Inline revoke button must call API for tokenId2');
+    assert.equal(await page.getByTestId('windows-copy-commands').isDisabled(), true);
+    assert.equal(await page.getByTestId('windows-download-ps1').isDisabled(), true);
+    assert.equal(await page.getByTestId('windows-revoke-token').isDisabled(), true);
+    await assertNoTokenInStorageOrUrl(rawToken2);
     console.log('ok: Revoke token button calls API and disables active actions');
 
     // 10. Reload discards ephemeral token completely.

@@ -189,8 +189,9 @@ export function buildWindowsEnrollCommands(
   const token = validateWindowsToken(issued.token)
   const pins = validateWindowsSpkiPins(issued.server_spki_pins)
 
-  // Step 1 installs only the MSI service without embedding token/pin properties in msiexec.
-  const installCommand = 'msiexec /i cendoryx-agent.msi /qn'
+  // Step 1 installs only the MSI service without embedding token/pin properties in msiexec;
+  // piping to Out-Null makes PowerShell wait for msiexec.exe before running Step 2.
+  const installCommand = 'msiexec /i cendoryx-agent.msi /qn | Out-Null'
   // Step 2 enrolls via pinned TLS only (never -allow-insecure-http or -system-trust).
   const enrollCommand =
     `& "C:\\Program Files\\Cendoryx Agent\\cendoryx-agent-windows.exe" enroll ` +
@@ -213,7 +214,7 @@ export function buildWindowsEnrollScript(
     '#Requires -RunAsAdministrator',
     "$ErrorActionPreference = 'Stop'",
     '',
-    'msiexec /i cendoryx-agent.msi /qn | Out-Null',
+    cmds.installCommand,
     'if ($LASTEXITCODE -ne 0 -and $LASTEXITCODE -ne 3010) {',
     '  throw "msiexec failed with exit code $LASTEXITCODE"',
     '}',

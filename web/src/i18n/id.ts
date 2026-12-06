@@ -2336,6 +2336,7 @@ export const id: Shape<typeof en> = {
       "issued": "Token pendaftaran Windows diterbitkan",
       "issueError": "Gagal menerbitkan token Windows: {{message}}",
       "commandsTitle": "Perintah pendaftaran Windows",
+      "tokenIdSummary": "ID token",
       "tokenSummary": "Token (ditampilkan sekali)",
       "serverSummary": "Alamat listener agent",
       "groupSummary": "Grup tujuan",
@@ -2351,6 +2352,7 @@ export const id: Shape<typeof en> = {
       "revoking": "Mencabut…",
       "revoked": "Token Windows dicabut",
       "revokedNotice": "Token ini telah dicabut dan tidak bisa lagi dipakai mendaftarkan perangkat.",
+      "revokeMissingId": "ID token tidak ada di respons server. Muat ulang dan cabut dari daftar token bila diperlukan.",
       "invalidPayload": "Server mengembalikan data pendaftaran yang tidak valid atau tidak aman ({{message}}). Perintah diblokir."
     }
   },
