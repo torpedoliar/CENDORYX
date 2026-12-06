@@ -2333,6 +2333,7 @@ export const en = {
       "issued": "Windows enrollment token issued",
       "issueError": "Could not issue Windows token: {{message}}",
       "commandsTitle": "Windows enrollment commands",
+      "tokenIdSummary": "Token ID",
       "tokenSummary": "Token (shown once)",
       "serverSummary": "Agent listener",
       "groupSummary": "Target group",
@@ -2348,6 +2349,7 @@ export const en = {
       "revoking": "Revoking…",
       "revoked": "Windows token revoked",
       "revokedNotice": "This token has been revoked and can no longer enroll a device.",
+      "revokeMissingId": "Token ID is missing from the server response. Refresh and revoke it from the token list if needed.",
       "invalidPayload": "Server returned an invalid or unsafe enrollment payload ({{message}}). Commands were blocked."
     }
   },

@@ -32,6 +32,7 @@ function createState() {
     hasDraft: false,
     injectConflictOnce: false,
     injectPublishPreflight422: false,
+    delayDraftSaveMs: 0,
     publishedRules: {
       kiosk: {
         allowlist: ['com.company.wms'],
@@ -195,18 +196,24 @@ function startMockServer(st) {
           return send(200, buildPolicyDetail(st))
         }
         if (req.method === 'PUT' && p === '/v1/policies/pol-1/draft') {
-          if (st.injectConflictOnce) {
-            st.injectConflictOnce = false
+          const respondDraft = () => {
+            if (st.injectConflictOnce) {
+              st.injectConflictOnce = false
+              st.policyRevision += 1
+              return send(409, { error: { code: 'conflict', message: 'revision conflict' } })
+            }
+            if (body.revision == null || body.revision !== st.policyRevision) {
+              return send(409, { error: { code: 'conflict', message: 'revision conflict' } })
+            }
+            st.draftRules = body.rules || {}
+            st.hasDraft = true
             st.policyRevision += 1
-            return send(409, { error: { code: 'conflict', message: 'revision conflict' } })
+            return send(200, buildPolicyDetail(st))
           }
-          if (body.revision == null || body.revision !== st.policyRevision) {
-            return send(409, { error: { code: 'conflict', message: 'revision conflict' } })
+          if (st.delayDraftSaveMs > 0) {
+            return setTimeout(respondDraft, st.delayDraftSaveMs)
           }
-          st.draftRules = body.rules || {}
-          st.hasDraft = true
-          st.policyRevision += 1
-          return send(200, buildPolicyDetail(st))
+          return respondDraft()
         }
         if (req.method === 'POST' && p === '/v1/policies/pol-1/publish') {
           if (body.revision == null || body.revision !== st.policyRevision) {
@@ -383,6 +390,15 @@ async function main() {
     await kioskAdv.locator('summary').click()
     assert.notEqual(await kioskAdv.getAttribute('open'), null, 'Kiosk Mode lanjutan expands on click')
 
+    // Item 2: discard() resets rawAllowText in Mode lanjutan back to saved allowlist
+    const rawAllowInput = page.getByLabel('Daftar allowlist mentah (satu per baris)')
+    assert.equal(await rawAllowInput.inputValue(), 'com.company.wms', 'Initial rawAllowText matches saved allowlist')
+    await rawAllowInput.fill('com.company.wms\ncom.extra.scanner')
+    assert.equal(await page.getByRole('button', { name: 'Buang', exact: true }).isDisabled(), false, 'Discard enabled after rawAllowText edit')
+    await page.getByRole('button', { name: 'Buang', exact: true }).click()
+    assert.equal(await rawAllowInput.inputValue(), 'com.company.wms', 'Discard resets rawAllowText to saved allowlist')
+    assert.equal(await page.getByRole('button', { name: 'Buang', exact: true }).isDisabled(), true, 'Discard disabled after reset')
+
     // Medium 1: modify kiosk title, trigger Review -> Confirm publish -> Publish modal, server rejects 422 after draft save bumps revision.
     st.injectPublishPreflight422 = true
     const headerTitleInput = page.getByLabel('Header title').or(page.getByLabel('Judul header'))
@@ -464,11 +480,21 @@ async function main() {
     assert.equal(await unsavedDlg.count(), 0, 'Cancel closes unsaved dialog')
     assert.equal(await page.getByLabel('Daftar domain (satu per baris)').inputValue(), 'reddit.com', 'Cancel preserves unsaved edit on Web tab')
 
-    // Save first proceeds to Security tab cleanly
+    // Item 1 + Save first proceeds to Security tab cleanly (modal cannot be closed while policy.busy)
     await page.getByRole('tab', { name: 'Keamanan' }).click()
     await unsavedDlg.waitFor()
+    st.delayDraftSaveMs = 500
     await unsavedDlg.getByRole('button', { name: 'Simpan dulu' }).click()
-    await page.waitForTimeout(250)
+    assert.equal(await unsavedDlg.getByRole('button', { name: 'Batal' }).isDisabled(), true, 'Cancel button disabled during Simpan dulu')
+    assert.equal(await unsavedDlg.getByRole('button', { name: 'Buang' }).isDisabled(), true, 'Discard button disabled during Simpan dulu')
+    assert.equal(await unsavedDlg.getByRole('button', { name: 'Simpan dulu' }).isDisabled(), true, 'Save first button disabled during Simpan dulu')
+    assert.equal(await unsavedDlg.getByRole('button', { name: 'Close' }).isDisabled(), true, 'Close X button disabled during Simpan dulu')
+    await page.keyboard.press('Escape')
+    assert.equal(await unsavedDlg.isVisible(), true, 'Escape must not close unsaved modal while Simpan dulu is busy')
+    await page.mouse.click(10, 10)
+    assert.equal(await unsavedDlg.isVisible(), true, 'Backdrop click must not close unsaved modal while Simpan dulu is busy')
+    await unsavedDlg.waitFor({ state: 'detached' })
+    st.delayDraftSaveMs = 0
     assert.deepEqual(st.draftRules.web_filter.domains, ['reddit.com'], 'Save first saved Web draft before switching tab')
 
     // Also test leaving page guard + Discard

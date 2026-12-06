@@ -68,6 +68,8 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
   const [issuing, setIssuing] = useState(false)
   const [issueError, setIssueError] = useState<string | null>(null)
   const [issued, setIssued] = useState<ApiIssuedEnrollmentToken | null>(null)
+  // Ephemeral Windows token state: kept only in React memory, never written to storage or URL.
+  const [windowsIssued, setWindowsIssued] = useState<ApiIssuedEnrollmentToken | null>(null)
   const [batchId, setBatchId] = useState<string | null>(null)
   const blankQrReady = enrollConfig.k === 'ready' && enrollConfig.data.ready_for_blank_qr === true
   const canPrint = blankQrReady && issued != null && issued.status === 'active' &&
@@ -132,6 +134,16 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
     }
   }, [groups, groupId, scriptGroupId])
 
+  useEffect(() => {
+    if (tokens.k !== 'ready') return
+    setWindowsIssued((prev) => {
+      if (!prev) return prev
+      const match = tokens.data.find((tok) => tok.id === prev.id)
+      if (!match || (match.status === prev.status && match.uses_count === prev.uses_count)) return prev
+      return { ...prev, status: match.status, uses_count: match.uses_count }
+    })
+  }, [tokens])
+
   const groupName = (id: string): string =>
     groups.k === 'ready' ? groups.data.find((g) => g.id === id)?.name ?? shortId(id) : shortId(id)
 
@@ -184,6 +196,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       // Keep the one-time QR card in step with the server: the raw token stays visible
       // (it is already on screen), but its badge and warning must say it is revoked.
       setIssued((prev) => prev && prev.id === id ? { ...prev, ...updated } : prev)
+      setWindowsIssued((prev) => prev && prev.id === id ? { ...prev, ...updated } : prev)
       toast({ tone: 'ok', title: t('enrollLive.revoked') })
       await loadTokens()
     } catch (e) {
@@ -426,6 +439,8 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
               enrollConfig={enrollConfig}
               admin={admin}
               groupName={groupName}
+              issued={windowsIssued}
+              onIssuedChange={setWindowsIssued}
               onReloadConfig={loadEnrollConfig}
               onTokensChanged={loadTokens}
             />
