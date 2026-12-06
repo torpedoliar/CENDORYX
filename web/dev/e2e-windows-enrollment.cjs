@@ -177,9 +177,13 @@ async function readDownloadText(download) {
   const group2 = '00000000-0000-4000-8000-000000000032';
   const tokenId = 'a1b2c3d4-0000-4000-8000-000000000601';
   const tokenId2 = 'b2c3d4e5-0000-4000-8000-000000000603';
+  const tokenId3 = 'c3d4e5f6-0000-4000-8000-000000000604';
+  const tokenId4 = 'd4e5f6a7-0000-4000-8000-000000000605';
   const unsafeTokenId = 'deadbeef-0000-4000-8000-000000000602';
   const rawToken = 'cdx-test-win-token-01';
   const rawToken2 = 'cdx-test-win-token-02';
+  const rawToken3 = 'cdx-test-win-token-03';
+  const rawToken4 = 'cdx-test-win-token-04';
   const pin1 = Buffer.alloc(32, 0x41).toString('base64');
   const pin2 = Buffer.alloc(32, 0x42).toString('base64');
 
@@ -320,8 +324,10 @@ async function readDownloadText(download) {
           });
         }
         state.issueSeq += 1;
-        const issuedId = state.issueSeq === 1 ? tokenId : tokenId2;
-        const issuedSecret = state.issueSeq === 1 ? rawToken : rawToken2;
+        const issuedIds = [tokenId, tokenId2, tokenId3, tokenId4];
+        const issuedSecrets = [rawToken, rawToken2, rawToken3, rawToken4];
+        const issuedId = issuedIds[state.issueSeq - 1] || `e5f6a7b8-0000-4000-8000-00000000060${state.issueSeq + 1}`;
+        const issuedSecret = issuedSecrets[state.issueSeq - 1] || `cdx-test-win-token-0${state.issueSeq}`;
         const tok = {
           id: issuedId,
           group_id: body.group_id,
@@ -505,12 +511,53 @@ async function readDownloadText(download) {
     await page.locator('[data-testid="windows-copy-commands"]:not([disabled])').waitFor({ timeout: 10000 });
     await page.getByTestId('windows-revoke-token').click();
     await page.getByTestId('windows-revoked-notice').waitFor({ timeout: 10000 });
+    assert.match(await page.getByTestId('windows-revoked-notice').innerText(), /revoked/i);
     assert.ok(state.revokeCalls.includes(tokenId2), 'Inline revoke button must call API for tokenId2');
     assert.equal(await page.getByTestId('windows-copy-commands').isDisabled(), true);
     assert.equal(await page.getByTestId('windows-download-ps1').isDisabled(), true);
     assert.equal(await page.getByTestId('windows-revoke-token').isDisabled(), true);
     await assertNoTokenInStorageOrUrl(rawToken2);
     console.log('ok: Revoke token button calls API and disables active actions');
+
+    // 9c. Exhausted token status displays exhausted copy (EN + ID) instead of revoked copy.
+    await page.getByTestId('windows-issue-button').click();
+    await page.locator('[data-testid="windows-copy-commands"]:not([disabled])').waitFor({ timeout: 10000 });
+    assert.equal(await page.getByTestId('windows-issued-id').innerText(), tokenId3);
+    state.tokens = state.tokens.map((t) => (t.id === tokenId3 ? { ...t, status: 'exhausted', uses_count: 1 } : t));
+    await page.getByRole('button', { name: 'Reload' }).click();
+    await page.getByTestId('windows-status-notice').waitFor({ timeout: 10000 });
+    const exhaustedEn = await page.getByTestId('windows-status-notice').innerText();
+    assert.match(exhaustedEn, /used up/i);
+    assert.doesNotMatch(exhaustedEn, /revoked/i);
+    assert.equal(await page.getByTestId('windows-copy-commands').isDisabled(), true);
+    assert.equal(await page.getByTestId('windows-download-ps1').isDisabled(), true);
+    await page.getByRole('button', { name: 'Preferences' }).click();
+    await page.getByRole('radio', { name: 'Indonesia', exact: true }).click();
+    await page.keyboard.press('Escape');
+    const exhaustedId = await page.getByTestId('windows-status-notice').innerText();
+    assert.match(exhaustedId, /habis dipakai/i);
+    assert.doesNotMatch(exhaustedId, /dicabut/i);
+    console.log('ok: exhausted token status displays localized exhausted notice (EN + ID)');
+
+    // 9d. Expired token status displays expired copy (ID + EN) instead of revoked copy.
+    await page.getByTestId('windows-issue-button').click();
+    await page.locator('[data-testid="windows-copy-commands"]:not([disabled])').waitFor({ timeout: 10000 });
+    assert.equal(await page.getByTestId('windows-issued-id').innerText(), tokenId4);
+    state.tokens = state.tokens.map((t) => (t.id === tokenId4 ? { ...t, status: 'expired' } : t));
+    await page.getByRole('button', { name: 'Muat ulang' }).click();
+    await page.getByTestId('windows-status-notice').waitFor({ timeout: 10000 });
+    const expiredId = await page.getByTestId('windows-status-notice').innerText();
+    assert.match(expiredId, /kedaluwarsa/i);
+    assert.doesNotMatch(expiredId, /dicabut/i);
+    await page.getByRole('button', { name: 'Preferensi' }).click();
+    await page.getByRole('radio', { name: 'English', exact: true }).click();
+    await page.keyboard.press('Escape');
+    const expiredEn = await page.getByTestId('windows-status-notice').innerText();
+    assert.match(expiredEn, /expired/i);
+    assert.doesNotMatch(expiredEn, /revoked/i);
+    assert.equal(await page.getByTestId('windows-copy-commands').isDisabled(), true);
+    assert.equal(await page.getByTestId('windows-download-ps1').isDisabled(), true);
+    console.log('ok: expired token status displays localized expired notice (ID + EN)');
 
     // 10. Reload discards ephemeral token completely.
     await page.reload({ waitUntil: 'domcontentloaded' });

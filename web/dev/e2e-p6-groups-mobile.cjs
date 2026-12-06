@@ -521,6 +521,36 @@ async function main() {
     await page.waitForTimeout(200)
     assert.equal(st.draftRules.screen_capture?.blocked, true, 'screen_capture saved to draft')
 
+    // PR #22 Low: OEMConfig restrictions with __proto__ key preserves own property, serializes cleanly, and does not cause false dirty state
+    await page.getByRole('button', { name: 'Aktifkan OEMConfig' }).click()
+    await page.getByLabel('ID paket OEMConfig').fill('com.zebra.oemconfig.common')
+    await page.getByLabel('Aturan JSON datar').fill('{"__proto__": "legacy", "b": 2, "a": true}')
+    await page.getByRole('button', { name: 'Simpan draf' }).click()
+    await page.waitForTimeout(200)
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(st.draftRules.oem_config?.restrictions, '__proto__'),
+      true,
+      '__proto__ key must be preserved as own property on saved oem_config.restrictions',
+    )
+    assert.equal(st.draftRules.oem_config?.restrictions?.['__proto__'], 'legacy')
+
+    await page.goto(urlFor('/groups/grp-1?tab=security'), { waitUntil: 'networkidle' })
+    await page.getByLabel('Aturan JSON datar').waitFor()
+    assert.equal(
+      await page.getByRole('button', { name: 'Simpan draf' }).isDisabled(),
+      true,
+      'Loading saved oem_config with __proto__ must not trigger false dirty state',
+    )
+    const reloadedRestr = JSON.parse(await page.getByLabel('Aturan JSON datar').inputValue())
+    assert.equal(Object.prototype.hasOwnProperty.call(reloadedRestr, '__proto__'), true)
+    assert.equal(reloadedRestr['__proto__'], 'legacy')
+
+    // Editing __proto__ value triggers dirty state, and Discard clears it
+    await page.getByLabel('Aturan JSON datar').fill('{"__proto__": "updated", "b": 2, "a": true}')
+    assert.equal(await page.getByRole('button', { name: 'Simpan draf' }).isDisabled(), false, 'Changing __proto__ value enables Simpan draf')
+    await page.getByRole('button', { name: 'Buang' }).click()
+    assert.equal(await page.getByRole('button', { name: 'Simpan draf' }).isDisabled(), true, 'Discard restores clean state')
+
     // 7. Devices tab: list, resume kiosk, move group modal, release device modal, RBAC
     await page.getByRole('tab', { name: 'Perangkat' }).click()
     await page.getByText('Scanner-01').waitFor()
