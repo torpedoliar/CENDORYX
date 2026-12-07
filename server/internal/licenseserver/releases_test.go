@@ -41,27 +41,39 @@ func TestOptional2FASetupLoginAndAdminActivation(t *testing.T) {
 		t.Fatalf("recovery pack = %d %s", packRec.Code, packRec.Body.String())
 	}
 
-	// Setup completes WITHOUT totp_secret / totp_code (2FA optional at first setup).
-	comp := h.do(http.MethodPost, "/v1/setup/complete", map[string]any{
+	// Setup WITHOUT totp_secret / totp_code is rejected for initial owner.
+	no2FAComp := h.do(http.MethodPost, "/v1/setup/complete", map[string]any{
 		"code":         code,
-		"email":        "founder-no2fa@vendor.example",
+		"email":        "founder@vendor.example",
 		"display_name": "Founder",
 		"password":     "founder-password-1234",
 	}, nil)
-	if comp.Code != http.StatusCreated {
-		t.Fatalf("setup complete without 2FA = %d %s", comp.Code, comp.Body.String())
-	}
-	if !strings.Contains(comp.Body.String(), `"totp_enabled":false`) {
-		t.Fatalf("expected totp_enabled:false in %s", comp.Body.String())
+	if no2FAComp.Code != http.StatusBadRequest {
+		t.Fatalf("setup complete without 2FA = %d %s, want 400", no2FAComp.Code, no2FAComp.Body.String())
 	}
 
-	// Owner signs in with email + password only (no TOTP required yet).
+	// Setup WITH mandatory TOTP succeeds.
+	ownerSec, _ := auth.NewTOTPSecret()
+	ownerCode, _ := auth.TOTPCode(ownerSec, uint64(h.now.Unix()/30))
+	comp := h.do(http.MethodPost, "/v1/setup/complete", map[string]any{
+		"code":         code,
+		"email":        "founder@vendor.example",
+		"display_name": "Founder",
+		"password":     "founder-password-1234",
+		"totp_secret":  ownerSec,
+		"totp_code":    ownerCode,
+	}, nil)
+	if comp.Code != http.StatusCreated || !strings.Contains(comp.Body.String(), `"totp_enabled":true`) {
+		t.Fatalf("setup complete with 2FA = %d %s", comp.Code, comp.Body.String())
+	}
+
 	loginRec := h.do(http.MethodPost, "/v1/auth/login", map[string]string{
-		"email":    "founder-no2fa@vendor.example",
-		"password": "founder-password-1234",
+		"email":     "founder@vendor.example",
+		"password":  "founder-password-1234",
+		"totp_code": ownerCode,
 	}, nil)
 	if loginRec.Code != http.StatusOK {
-		t.Fatalf("login without 2FA = %d %s", loginRec.Code, loginRec.Body.String())
+		t.Fatalf("login with 2FA = %d %s", loginRec.Code, loginRec.Body.String())
 	}
 	var ownerCookie *http.Cookie
 	for _, c := range loginRec.Result().Cookies() {
@@ -73,37 +85,49 @@ func TestOptional2FASetupLoginAndAdminActivation(t *testing.T) {
 		t.Fatal("missing session cookie")
 	}
 
-	// Create another operator without 2FA (default optional).
-	opRec := h.do(http.MethodPost, "/v1/operators", map[string]string{
+	// Creating operator without 2FA is rejected; viewer without 2FA is allowed.
+	opReject := h.do(http.MethodPost, "/v1/operators", map[string]any{
 		"email":        "ops-no2fa@vendor.example",
 		"display_name": "Ops User",
 		"role":         RoleOperator,
 		"password":     "operator-password-1234",
+		"enable_2fa":   false,
 	}, ownerCookie)
-	if opRec.Code != http.StatusCreated {
-		t.Fatalf("create operator = %d %s", opRec.Code, opRec.Body.String())
+	if opReject.Code != http.StatusBadRequest || !strings.Contains(opReject.Body.String(), "totp_required") {
+		t.Fatalf("create operator without 2FA = %d %s, want 400 totp_required", opReject.Code, opReject.Body.String())
 	}
-	var opResp struct {
+
+	viewerRec := h.do(http.MethodPost, "/v1/operators", map[string]any{
+		"email":        "viewer-no2fa@vendor.example",
+		"display_name": "Viewer User",
+		"role":         RoleViewer,
+		"password":     "viewer-password-1234",
+		"enable_2fa":   false,
+	}, ownerCookie)
+	if viewerRec.Code != http.StatusCreated {
+		t.Fatalf("create viewer without 2FA = %d %s", viewerRec.Code, viewerRec.Body.String())
+	}
+	var viewerResp struct {
 		Operator Operator `json:"operator"`
 	}
-	if err := json.Unmarshal(opRec.Body.Bytes(), &opResp); err != nil {
+	if err := json.Unmarshal(viewerRec.Body.Bytes(), &viewerResp); err != nil {
 		t.Fatal(err)
 	}
-	if opResp.Operator.TOTPEnabled {
-		t.Fatal("new operator unexpectedly had 2FA enabled by default")
+	if viewerResp.Operator.TOTPEnabled {
+		t.Fatal("new viewer unexpectedly had 2FA enabled by default")
 	}
 
-	// Operator signs in with password only.
-	opLogin1 := h.do(http.MethodPost, "/v1/auth/login", map[string]string{
-		"email":    "ops-no2fa@vendor.example",
-		"password": "operator-password-1234",
+	// Viewer signs in with password only.
+	viewerLogin1 := h.do(http.MethodPost, "/v1/auth/login", map[string]string{
+		"email":    "viewer-no2fa@vendor.example",
+		"password": "viewer-password-1234",
 	}, nil)
-	if opLogin1.Code != http.StatusOK {
-		t.Fatalf("operator login without 2FA = %d %s", opLogin1.Code, opLogin1.Body.String())
+	if viewerLogin1.Code != http.StatusOK {
+		t.Fatalf("viewer login without 2FA = %d %s", viewerLogin1.Code, viewerLogin1.Body.String())
 	}
 
-	// Admin/owner starts 2FA enrollment for that operator.
-	setup2FARec := h.do(http.MethodPost, "/v1/operators/"+opResp.Operator.ID+"/2fa/setup", map[string]any{}, ownerCookie)
+	// Owner starts 2FA enrollment for that viewer.
+	setup2FARec := h.do(http.MethodPost, "/v1/operators/"+viewerResp.Operator.ID+"/2fa/setup", map[string]any{}, ownerCookie)
 	if setup2FARec.Code != http.StatusOK {
 		t.Fatalf("2fa/setup = %d %s", setup2FARec.Code, setup2FARec.Body.String())
 	}
@@ -115,54 +139,63 @@ func TestOptional2FASetupLoginAndAdminActivation(t *testing.T) {
 		t.Fatalf("invalid 2fa/setup resp: %v %s", err, setup2FARec.Body.String())
 	}
 
-	// Wrong 6-digit code fails activation (the owner proves with their own password).
-	badEnable := h.do(http.MethodPost, "/v1/operators/"+opResp.Operator.ID+"/2fa/enable", map[string]string{
-		"totp_secret": totpSetup.Secret,
-		"totp_code":   "000000",
-		"password":    "founder-password-1234",
+	h.advance(30 * time.Second)
+	ownerActorCode, _ := auth.TOTPCode(ownerSec, uint64(h.now.Unix()/30))
+	// Wrong 6-digit code fails activation (the owner proves with their own password and TOTP).
+	badEnable := h.do(http.MethodPost, "/v1/operators/"+viewerResp.Operator.ID+"/2fa/enable", map[string]string{
+		"totp_secret":       totpSetup.Secret,
+		"totp_code":         "000000",
+		"password":          "founder-password-1234",
+		"current_totp_code": ownerActorCode,
 	}, ownerCookie)
 	if badEnable.Code != http.StatusBadRequest {
 		t.Fatalf("enable with wrong TOTP = %d, want 400", badEnable.Code)
 	}
 
-	// Valid TOTP code activates 2FA.
+	// Valid TOTP code activates 2FA (advance step because ownerActorCode was consumed above).
+	h.advance(30 * time.Second)
+	ownerActorCode2, _ := auth.TOTPCode(ownerSec, uint64(h.now.Unix()/30))
 	validCode, _ := auth.TOTPCode(totpSetup.Secret, uint64(h.now.Unix()/30))
-	okEnable := h.do(http.MethodPost, "/v1/operators/"+opResp.Operator.ID+"/2fa/enable", map[string]string{
-		"totp_secret": totpSetup.Secret,
-		"totp_code":   validCode,
-		"password":    "founder-password-1234",
+	okEnable := h.do(http.MethodPost, "/v1/operators/"+viewerResp.Operator.ID+"/2fa/enable", map[string]string{
+		"totp_secret":       totpSetup.Secret,
+		"totp_code":         validCode,
+		"password":          "founder-password-1234",
+		"current_totp_code": ownerActorCode2,
 	}, ownerCookie)
 	if okEnable.Code != http.StatusOK || !strings.Contains(okEnable.Body.String(), `"totp_enabled":true`) {
 		t.Fatalf("2fa/enable = %d %s", okEnable.Code, okEnable.Body.String())
 	}
 
-	// Now operator CANNOT login without TOTP, and CAN login with valid TOTP.
+	// Now viewer CANNOT login without TOTP, and CAN login with valid TOTP.
 	noCodeLogin := h.do(http.MethodPost, "/v1/auth/login", map[string]string{
-		"email":    "ops-no2fa@vendor.example",
-		"password": "operator-password-1234",
+		"email":    "viewer-no2fa@vendor.example",
+		"password": "viewer-password-1234",
 	}, nil)
 	if noCodeLogin.Code != http.StatusUnauthorized {
 		t.Fatalf("login without TOTP after enabling 2FA = %d, want 401", noCodeLogin.Code)
 	}
 	withCodeLogin := h.do(http.MethodPost, "/v1/auth/login", map[string]string{
-		"email":     "ops-no2fa@vendor.example",
-		"password":  "operator-password-1234",
+		"email":     "viewer-no2fa@vendor.example",
+		"password":  "viewer-password-1234",
 		"totp_code": validCode,
 	}, nil)
 	if withCodeLogin.Code != http.StatusOK {
 		t.Fatalf("login with TOTP = %d %s", withCodeLogin.Code, withCodeLogin.Body.String())
 	}
 
-	// Owner can disable 2FA again; login returns to password-only.
-	disableRec := h.do(http.MethodPost, "/v1/operators/"+opResp.Operator.ID+"/2fa/disable", map[string]string{
-		"password": "founder-password-1234",
+	// Owner can disable 2FA for viewer with step-up; login returns to password-only.
+	h.advance(30 * time.Second)
+	ownerActorCode3, _ := auth.TOTPCode(ownerSec, uint64(h.now.Unix()/30))
+	disableRec := h.do(http.MethodPost, "/v1/operators/"+viewerResp.Operator.ID+"/2fa/disable", map[string]string{
+		"password":  "founder-password-1234",
+		"totp_code": ownerActorCode3,
 	}, ownerCookie)
 	if disableRec.Code != http.StatusOK || !strings.Contains(disableRec.Body.String(), `"totp_enabled":false`) {
 		t.Fatalf("2fa/disable = %d %s", disableRec.Code, disableRec.Body.String())
 	}
 	afterDisable := h.do(http.MethodPost, "/v1/auth/login", map[string]string{
-		"email":    "ops-no2fa@vendor.example",
-		"password": "operator-password-1234",
+		"email":    "viewer-no2fa@vendor.example",
+		"password": "viewer-password-1234",
 	}, nil)
 	if afterDisable.Code != http.StatusOK {
 		t.Fatalf("login after 2fa disable = %d %s", afterDisable.Code, afterDisable.Body.String())

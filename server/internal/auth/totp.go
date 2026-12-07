@@ -58,25 +58,32 @@ func TOTPCode(secret string, counter uint64) (string, error) {
 	return s, nil
 }
 
-// VerifyTOTP checks a code against the secret at the given time, allowing one step of drift.
-func VerifyTOTP(secret, code string, now time.Time) error {
+// VerifyTOTPWithStep checks a code against the secret at the given time, allowing one step
+// of drift, and returns the matched 30-second time-step counter.
+func VerifyTOTPWithStep(secret, code string, now time.Time) (int64, error) {
 	code = strings.TrimSpace(code)
 	if len(code) != totpDigits {
-		return ErrInvalidTOTP
+		return 0, ErrInvalidTOTP
 	}
-	counter := uint64(now.Unix() / totpPeriod)
+	counter := now.Unix() / totpPeriod
 	for delta := -totpWindow; delta <= totpWindow; delta++ {
-		step := int64(counter) + int64(delta)
+		step := counter + int64(delta)
 		if step < 0 {
 			continue
 		}
 		want, err := TOTPCode(secret, uint64(step))
 		if err != nil {
-			return ErrInvalidTOTP
+			return 0, ErrInvalidTOTP
 		}
 		if subtle.ConstantTimeCompare([]byte(want), []byte(code)) == 1 {
-			return nil
+			return step, nil
 		}
 	}
-	return ErrInvalidTOTP
+	return 0, ErrInvalidTOTP
+}
+
+// VerifyTOTP checks a code against the secret at the given time, allowing one step of drift.
+func VerifyTOTP(secret, code string, now time.Time) error {
+	_, err := VerifyTOTPWithStep(secret, code, now)
+	return err
 }

@@ -51,6 +51,17 @@ func withSetupGate(opts Options, next http.Handler) http.Handler {
 	})
 }
 
+func takeSetupLimit(w http.ResponseWriter, r *http.Request, opts Options) bool {
+	if opts.LoginLimiter == nil {
+		return true
+	}
+	if ok, retry := opts.LoginLimiter.Take("setup:" + clientIP(r, opts)); !ok {
+		writeTooManyRequests(w, retry)
+		return false
+	}
+	return true
+}
+
 func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 	mux.HandleFunc("GET /v1/setup", func(w http.ResponseWriter, r *http.Request) {
 		pending, st, err := isSetupPending(r.Context(), opts)
@@ -69,6 +80,9 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 	})
 
 	mux.Handle("POST /v1/setup/totp", requireWriteOrigin(opts, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !takeSetupLimit(w, r, opts) {
+			return
+		}
 		pending, _, err := isSetupPending(r.Context(), opts)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "error", "failed to inspect setup state")
@@ -101,12 +115,8 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 	})))
 
 	mux.Handle("POST /v1/setup/verify", requireWriteOrigin(opts, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		client := clientIP(r, opts)
-		if opts.LoginLimiter != nil {
-			if ok, retry := opts.LoginLimiter.Take("setup:" + client); !ok {
-				writeTooManyRequests(w, retry)
-				return
-			}
+		if !takeSetupLimit(w, r, opts) {
+			return
 		}
 		pending, st, err := isSetupPending(r.Context(), opts)
 		if err != nil {
@@ -132,6 +142,9 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 	})))
 
 	mux.Handle("POST /v1/setup/recovery-pack", requireWriteOrigin(opts, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !takeSetupLimit(w, r, opts) {
+			return
+		}
 		pending, st, err := isSetupPending(r.Context(), opts)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "error", "failed to inspect setup state")
@@ -182,6 +195,9 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 	})))
 
 	mux.Handle("POST /v1/setup/restore-recovery", requireWriteOrigin(opts, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !takeSetupLimit(w, r, opts) {
+			return
+		}
 		pending, st, err := isSetupPending(r.Context(), opts)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "error", "failed to inspect setup state")
@@ -234,6 +250,9 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 	})))
 
 	mux.Handle("POST /v1/setup/complete", requireWriteOrigin(opts, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !takeSetupLimit(w, r, opts) {
+			return
+		}
 		pending, st, err := isSetupPending(r.Context(), opts)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "error", "failed to inspect setup state")
@@ -271,29 +290,36 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 			return
 		}
 
-		// Validate all inputs before checking/consuming the setup code.
+		// Perform all cheap checks (setup code, recovery pack gate, input format, TOTP,
+		// settings validation) BEFORE running Argon2id password hashing (L12 CPU DoS guard).
+		if !verifySetupCodeHash(req.Code, st.CodeHash) {
+			writeError(w, http.StatusForbidden, "invalid_code", "setup code is not valid")
+			return
+		}
+		if st.RecoveryPackDownloadedAt == nil {
+			writeError(w, http.StatusConflict, "recovery_pack_required", "encrypted recovery pack must be downloaded or restored before completing setup")
+			return
+		}
 		email := auth.NormalizeEmail(req.Email)
 		if !strings.Contains(email, "@") || len(email) > 254 || strings.TrimSpace(req.DisplayName) == "" {
 			writeError(w, http.StatusBadRequest, "invalid_request", "valid email and display_name are required")
 			return
 		}
-		passHash, err := auth.HashPassword(req.Password)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		now := opts.now()
+		totpSecret := strings.TrimSpace(req.TOTPSecret)
+		totpCode := strings.TrimSpace(req.TOTPCode)
+		if totpSecret == "" || totpCode == "" {
+			writeError(w, http.StatusBadRequest, "invalid_request", "owner account requires 2FA TOTP enrollment")
 			return
 		}
-		now := opts.now()
-		var sealedTOTP string
-		if strings.TrimSpace(req.TOTPSecret) != "" || strings.TrimSpace(req.TOTPCode) != "" {
-			if strings.TrimSpace(req.TOTPSecret) == "" || auth.VerifyTOTP(req.TOTPSecret, req.TOTPCode, now) != nil {
-				writeError(w, http.StatusBadRequest, "invalid_request", "valid 2FA TOTP secret and 6-digit code are required when enabling 2FA")
-				return
-			}
-			sealedTOTP, err = opts.Box.Seal([]byte(strings.TrimSpace(req.TOTPSecret)), operatorTOTPLabel(email))
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "error", "failed to seal 2FA secret")
-				return
-			}
+		if auth.VerifyTOTP(totpSecret, totpCode, now) != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "valid 2FA TOTP secret and 6-digit code are required")
+			return
+		}
+		sealedTOTP, err := opts.Box.Seal([]byte(totpSecret), operatorTOTPLabel(email))
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to seal 2FA secret")
+			return
 		}
 
 		initialSettings, _, err := validateAndPrepareSettingsPatch(SettingsPatch{
@@ -312,18 +338,15 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 			BackupDir:            req.BackupDir,
 			BackupRetentionCount: req.BackupRetentionCount,
 			BackupPassphrase:     req.BackupPassphrase,
-		}, opts.Box)
+		}, opts.Box, opts.BootstrapPath, false, false)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
 
-		if !verifySetupCodeHash(req.Code, st.CodeHash) {
-			writeError(w, http.StatusForbidden, "invalid_code", "setup code is not valid")
-			return
-		}
-		if st.RecoveryPackDownloadedAt == nil {
-			writeError(w, http.StatusConflict, "recovery_pack_required", "encrypted recovery pack must be downloaded or restored before completing setup")
+		passHash, err := auth.HashPassword(req.Password)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
 

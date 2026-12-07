@@ -93,7 +93,7 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     await page.locator('#wiz-verify-btn').click();
     await page.locator('#wiz-steps').waitFor({ state: 'visible', timeout: 10000 });
 
-    await page.locator('#wiz-enable-2fa').check();
+    check('2FA checkbox checked & locked in wizard', await page.locator('#wiz-enable-2fa').isChecked() && await page.locator('#wiz-enable-2fa').isDisabled(), true);
     await page.locator('#wiz-totp-box').waitFor({ state: 'visible', timeout: 10000 });
     const rawTotpTextA = await page.locator('#wiz-totp-secret').innerText();
     const secretA = rawTotpTextA.split(' ')[0].trim();
@@ -140,8 +140,9 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     origK1PubB64 = keysA.keys.find((k) => k.key_id === 'k1').public_key;
     check('Server A has active k1 key', Boolean(origK1PubB64), true);
 
-    // Settings tab: update settings & trigger manual backup
+    // Settings tab: wait for initial settings load, then update settings
     await page.locator('button.tab[data-tab="settings"]').click();
+    await page.waitForFunction(() => Boolean(document.getElementById('set-backup-time')?.value));
     await page.locator('#set-smtp-addr').fill('smtp.cendoryx.example:587');
     await page.locator('#set-smtp-from').fill('ops@cendoryx.example');
     await page.locator('#settings-save-btn').click();
@@ -165,7 +166,6 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     await pageB.locator('#wiz-verify-btn').click();
     await pageB.locator('#wiz-steps').waitFor({ state: 'visible', timeout: 10000 });
 
-    await pageB.locator('#wiz-enable-2fa').check();
     await pageB.locator('#wiz-totp-box').waitFor({ state: 'visible', timeout: 10000 });
     const rawTotpTextB = await pageB.locator('#wiz-totp-secret').innerText();
     const secretB = rawTotpTextB.split(' ')[0].trim();
@@ -190,6 +190,7 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     await pageB.locator('#console-view').waitFor({ state: 'visible', timeout: 15000 });
 
     // Create customer + sign offline license on Server B -> verify signature against Server A's ORIGINAL k1 public key!
+    await pageB.locator('button.tab[data-tab="customers"]').click();
     await pageB.locator('#cust-name').fill('PT Restored');
     await pageB.locator('#customer-form button[type="submit"]').click();
     await pageB.locator('#customers-table').getByText('PT Restored').waitFor({ timeout: 10000 });
@@ -207,7 +208,9 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     };
     const offSig = crypto.sign(null, Buffer.from(JSON.stringify(offPayload), 'utf8'), privateKey).toString('base64');
 
-    await pageB.locator('button.tab[data-tab="offline"]').click();
+    await pageB.locator('button.tab[data-tab="licenses"]').click();
+    await pageB.locator('button[data-method="offline"]').click();
+    await pageB.locator('#tab-offline summary').click();
     await pageB.locator('#offline-req-json').fill(JSON.stringify({ ...offPayload, signature: offSig }));
     await pageB.locator('#offline-seats').fill('300');
     await pageB.locator('#offline-form button[type="submit"]').click();

@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -212,6 +213,12 @@ func defaultReleasesDir(dataDir string) string {
 	return filepath.Join(dataDir, "releases")
 }
 
+var ErrBackupPassphraseRequired = errors.New("backup passphrase (>= 12 chars) must be configured before running backups")
+
+func ReadPublicSettings(ctx context.Context, st Store, dataDir string) (ServerSettingsPublic, error) {
+	return readPublicSettings(ctx, st, dataDir)
+}
+
 func readPublicSettings(ctx context.Context, st Store, dataDir string) (ServerSettingsPublic, error) {
 	rows, err := st.GetAllServerSettings(ctx)
 	if err != nil {
@@ -261,7 +268,7 @@ func readPublicSettings(ctx context.Context, st Store, dataDir string) (ServerSe
 	return out, nil
 }
 
-func validateAndPrepareSettingsPatch(patch SettingsPatch, box *secretbox.Box) (map[string][]byte, []string, error) {
+func validateAndPrepareSettingsPatch(patch SettingsPatch, box *secretbox.Box, bootstrapPath string, existingBackupEnabled, hasSavedBackupPassphrase bool) (map[string][]byte, []string, error) {
 	out := make(map[string][]byte)
 	var keys []string
 	setStr := func(key, val string) {
@@ -345,7 +352,11 @@ func validateAndPrepareSettingsPatch(patch SettingsPatch, box *secretbox.Box) (m
 		setStr(SettingTelegramChatID, *patch.TelegramChatID)
 	}
 	if patch.ReleaseStorageDir != nil {
-		setStr(SettingReleaseStorageDir, *patch.ReleaseStorageDir)
+		cleanDir, err := validateSafeStorageDir("release_storage_dir", *patch.ReleaseStorageDir, bootstrapPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		setStr(SettingReleaseStorageDir, cleanDir)
 	}
 	if patch.BackupEnabled != nil {
 		b, _ := json.Marshal(*patch.BackupEnabled)
@@ -360,7 +371,11 @@ func validateAndPrepareSettingsPatch(patch SettingsPatch, box *secretbox.Box) (m
 		setStr(SettingBackupTime, bt)
 	}
 	if patch.BackupDir != nil {
-		setStr(SettingBackupDir, *patch.BackupDir)
+		cleanDir, err := validateSafeStorageDir("backup_dir", *patch.BackupDir, bootstrapPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		setStr(SettingBackupDir, cleanDir)
 	}
 	if patch.BackupRetentionCount != nil {
 		if *patch.BackupRetentionCount < 1 || *patch.BackupRetentionCount > 365 {
@@ -371,8 +386,18 @@ func validateAndPrepareSettingsPatch(patch SettingsPatch, box *secretbox.Box) (m
 		keys = append(keys, SettingBackupRetention)
 	}
 	if patch.BackupPassphrase != nil {
-		if err := setSealed(SettingBackupPassphrase, *patch.BackupPassphrase); err != nil {
+		trimmed := strings.TrimSpace(*patch.BackupPassphrase)
+		if len(trimmed) < 12 {
+			return nil, nil, errors.New("backup_passphrase must be at least 12 characters")
+		}
+		if err := setSealed(SettingBackupPassphrase, trimmed); err != nil {
 			return nil, nil, err
+		}
+	}
+	if patch.BackupEnabled != nil && *patch.BackupEnabled && !existingBackupEnabled && !hasSavedBackupPassphrase {
+		hasNewPassphrase := patch.BackupPassphrase != nil && len(strings.TrimSpace(*patch.BackupPassphrase)) >= 12
+		if !hasNewPassphrase {
+			return nil, nil, errors.New("backup_passphrase must be at least 12 characters before enabling automated backups")
 		}
 	}
 	if patch.UpdatesWindowEnabled != nil {
@@ -396,6 +421,79 @@ func validateAndPrepareSettingsPatch(patch SettingsPatch, box *secretbox.Box) (m
 	}
 	sort.Strings(keys)
 	return out, keys, nil
+}
+
+func hasDotDotSegment(raw string) bool {
+	for _, seg := range strings.FieldsFunc(raw, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+func isForbiddenSystemDir(clean string) bool {
+	norm := strings.ToLower(filepath.ToSlash(clean))
+	if norm == "/" {
+		return true
+	}
+	if len(norm) == 3 && norm[1] == ':' && norm[2] == '/' {
+		return true
+	}
+	prefixes := []string{"/etc", "/bin", "/sbin", "/usr", "/boot", "/lib", "/lib64", "/proc", "/sys", "/dev", "c:/windows"}
+	for _, p := range prefixes {
+		if norm == p || strings.HasPrefix(norm, p+"/") {
+			return true
+		}
+	}
+	if sysRoot := strings.TrimSpace(os.Getenv("SystemRoot")); sysRoot != "" {
+		sr := strings.ToLower(filepath.ToSlash(filepath.Clean(sysRoot)))
+		if norm == sr || strings.HasPrefix(norm, sr+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func isSameOrParentDir(candidate, target string) bool {
+	c := filepath.Clean(candidate)
+	t := filepath.Clean(target)
+	if runtime.GOOS == "windows" {
+		c = strings.ToLower(c)
+		t = strings.ToLower(t)
+	}
+	if c == t {
+		return true
+	}
+	rel, err := filepath.Rel(c, t)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func validateSafeStorageDir(field, raw, bootstrapPath string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if hasDotDotSegment(trimmed) {
+		return "", fmt.Errorf("%s must not contain '..' path segments", field)
+	}
+	clean := filepath.Clean(trimmed)
+	if !filepath.IsAbs(clean) {
+		return "", fmt.Errorf("%s must be an absolute path", field)
+	}
+	if isForbiddenSystemDir(clean) {
+		return "", fmt.Errorf("%s must not point to a system directory", field)
+	}
+	if strings.TrimSpace(bootstrapPath) != "" {
+		bootDir := filepath.Dir(strings.TrimSpace(bootstrapPath))
+		if isSameOrParentDir(clean, bootDir) {
+			return "", fmt.Errorf("%s must not equal or contain the bootstrap configuration directory", field)
+		}
+	}
+	return clean, nil
 }
 
 func validateHHMM(v string) error {
@@ -440,7 +538,10 @@ func RunBackup(ctx context.Context, opts Options, trigger string) (BackupRun, er
 	if err != nil {
 		return BackupRun{}, err
 	}
-	passphrase := openSealedSetting(rows[SettingBackupPassphrase], opts.Box, SettingBackupPassphrase)
+	passphrase := strings.TrimSpace(openSealedSetting(rows[SettingBackupPassphrase], opts.Box, SettingBackupPassphrase))
+	if len(passphrase) < 12 {
+		return BackupRun{}, ErrBackupPassphraseRequired
+	}
 
 	run := BackupRun{
 		Trigger:   trigger,
@@ -511,6 +612,135 @@ func RunBackup(ctx context.Context, opts Options, trigger string) (BackupRun, er
 	return run, nil
 }
 
+func escapePgPass(v string) string {
+	v = strings.ReplaceAll(v, `\`, `\\`)
+	return strings.ReplaceAll(v, `:`, `\:`)
+}
+
+var pgURIUserInfoPattern = regexp.MustCompile(`(?i)\b(postgres(?:ql)?://)([^\s/@]+@)`)
+
+func sanitizePgDumpOutput(rawOut, dbURL string) string {
+	safe := strings.TrimSpace(rawOut)
+	if safe == "" {
+		return ""
+	}
+	trimmedDSN := strings.TrimSpace(dbURL)
+	if trimmedDSN != "" {
+		safe = strings.ReplaceAll(safe, trimmedDSN, "[redacted-dsn]")
+		if u, err := url.Parse(trimmedDSN); err == nil && u.User != nil {
+			if pass, hasPass := u.User.Password(); hasPass && pass != "" {
+				safe = strings.ReplaceAll(safe, pass, "[REDACTED]")
+				if escaped := url.QueryEscape(pass); escaped != "" && escaped != pass {
+					safe = strings.ReplaceAll(safe, escaped, "[REDACTED]")
+				}
+			}
+		}
+	}
+	return pgURIUserInfoPattern.ReplaceAllString(safe, "${1}[REDACTED]@")
+}
+
+func preparePgDumpCommand(ctx context.Context, bin, dbURL, outFile string) (*exec.Cmd, func(), error) {
+	cleanup := func() {}
+	if strings.ContainsAny(dbURL, "\r\n\x00") {
+		return nil, cleanup, errors.New("database DSN contains invalid control characters")
+	}
+	trimmed := strings.TrimSpace(dbURL)
+	if trimmed == "" {
+		return nil, cleanup, errors.New("database DSN is required for pg_dump")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil {
+		return nil, cleanup, errors.New("invalid database DSN format for pg_dump")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "postgres" && scheme != "postgresql" {
+		return nil, cleanup, errors.New("unsupported database DSN scheme for pg_dump")
+	}
+	q := u.Query()
+	for k := range q {
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "password", "passfile":
+			return nil, cleanup, fmt.Errorf("database DSN query parameter %q is not permitted for pg_dump", strings.ToLower(strings.TrimSpace(k)))
+		}
+	}
+
+	safeURL := u.String()
+	var extraEnv []string
+
+	if u.User != nil {
+		if pass, hasPass := u.User.Password(); hasPass {
+			for k := range q {
+				switch strings.ToLower(strings.TrimSpace(k)) {
+				case "host", "hostaddr", "dbname", "user", "port", "service":
+					return nil, cleanup, fmt.Errorf("database DSN query parameter %q is not permitted with credentials for pg_dump", strings.ToLower(strings.TrimSpace(k)))
+				}
+			}
+			host := u.Hostname()
+			if host == "" || host == "*" || strings.ContainsAny(host, ",/\r\n\x00") {
+				return nil, cleanup, errors.New("database DSN with credentials requires an explicit host")
+			}
+			port := u.Port()
+			if port == "" {
+				port = "*"
+			}
+			if strings.ContainsAny(port, ",/\r\n\x00") {
+				return nil, cleanup, errors.New("database DSN with credentials has invalid port")
+			}
+			dbname := strings.TrimPrefix(u.Path, "/")
+			if dbname == "" || dbname == "*" || strings.ContainsAny(dbname, "/\r\n\x00") {
+				return nil, cleanup, errors.New("database DSN with credentials requires an explicit database name")
+			}
+			username := u.User.Username()
+			if username == "" || username == "*" || strings.ContainsAny(username, "\r\n\x00") {
+				return nil, cleanup, errors.New("database DSN with credentials requires an explicit username")
+			}
+			line := fmt.Sprintf("%s:%s:%s:%s:%s\n",
+				escapePgPass(host),
+				escapePgPass(port),
+				escapePgPass(dbname),
+				escapePgPass(username),
+				escapePgPass(pass),
+			)
+			f, err := os.CreateTemp("", "cdx-pgpass-*")
+			if err != nil {
+				return nil, cleanup, fmt.Errorf("create pgpass file: %w", err)
+			}
+			pgpassPath := f.Name()
+			cleanup = func() { _ = os.Remove(pgpassPath) }
+			if err := os.Chmod(pgpassPath, 0o600); err != nil {
+				_ = f.Close()
+				cleanup()
+				return nil, func() {}, fmt.Errorf("chmod pgpass file: %w", err)
+			}
+			if _, err := f.WriteString(line); err != nil {
+				_ = f.Close()
+				cleanup()
+				return nil, func() {}, fmt.Errorf("write pgpass file: %w", err)
+			}
+			if err := f.Close(); err != nil {
+				cleanup()
+				return nil, func() {}, fmt.Errorf("close pgpass file: %w", err)
+			}
+			u.User = url.User(username)
+			safeURL = u.String()
+			extraEnv = append(extraEnv, "PGPASSFILE="+pgpassPath)
+		}
+	}
+
+	cmd := exec.CommandContext(ctx, bin, "-Fc", "-d", safeURL, "-f", outFile)
+	if len(extraEnv) > 0 {
+		env := make([]string, 0, len(os.Environ())+len(extraEnv))
+		for _, kv := range os.Environ() {
+			if strings.HasPrefix(kv, "PGPASSFILE=") || strings.HasPrefix(kv, "PGPASSWORD=") {
+				continue
+			}
+			env = append(env, kv)
+		}
+		cmd.Env = append(env, extraEnv...)
+	}
+	return cmd, cleanup, nil
+}
+
 func execPgDump(ctx context.Context, pgDumpPath, dbURL, outFile string) error {
 	bin := strings.TrimSpace(pgDumpPath)
 	if bin == "" {
@@ -529,19 +759,37 @@ func execPgDump(ctx context.Context, pgDumpPath, dbURL, outFile string) error {
 			}
 		}
 	}
-	cmd := exec.CommandContext(ctx, bin, "-Fc", "-d", dbURL, "-f", outFile)
+	cmd, cleanup, err := preparePgDumpCommand(ctx, bin, dbURL, outFile)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("pg_dump failed: %v (%s)", err, strings.TrimSpace(string(out)))
+		safeOut := sanitizePgDumpOutput(string(out), dbURL)
+		if safeOut != "" {
+			return fmt.Errorf("pg_dump failed (%v): %s", err, safeOut)
+		}
+		return fmt.Errorf("pg_dump failed: %v", err)
 	}
 	return nil
 }
 
 func writeLicenseBackupZip(zipPath, dumpPath, bootstrapPath, passphrase string) error {
+	passphrase = strings.TrimSpace(passphrase)
+	if len(passphrase) < 12 {
+		return ErrBackupPassphraseRequired
+	}
 	f, err := os.OpenFile(zipPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 	zw := zip.NewWriter(f)
+	failZip := func(e error) error {
+		_ = zw.Close()
+		_ = f.Close()
+		_ = os.Remove(zipPath)
+		return e
+	}
 	addBytes := func(name string, b []byte) error {
 		w, err := zw.Create(name)
 		if err != nil {
@@ -552,40 +800,27 @@ func writeLicenseBackupZip(zipPath, dumpPath, bootstrapPath, passphrase string) 
 	}
 	dumpBytes, err := os.ReadFile(dumpPath)
 	if err != nil {
-		_ = zw.Close()
-		_ = f.Close()
-		return err
+		return failZip(err)
 	}
 	if err := addBytes("db.dump", dumpBytes); err != nil {
-		_ = zw.Close()
-		_ = f.Close()
-		return err
+		return failZip(err)
 	}
-	if strings.TrimSpace(bootstrapPath) != "" {
-		if confBytes, err := os.ReadFile(bootstrapPath); err == nil {
-			if passphrase != "" {
-				sealed, err := backup.SealBootstrap(confBytes, passphrase)
-				if err != nil {
-					_ = zw.Close()
-					_ = f.Close()
-					return err
-				}
-				if err := addBytes("license-server.conf.enc", sealed); err != nil {
-					_ = zw.Close()
-					_ = f.Close()
-					return err
-				}
-			} else {
-				if err := addBytes("license-server.conf", confBytes); err != nil {
-					_ = zw.Close()
-					_ = f.Close()
-					return err
-				}
-			}
+	if bootPath := strings.TrimSpace(bootstrapPath); bootPath != "" {
+		confBytes, err := os.ReadFile(bootPath)
+		if err != nil {
+			return failZip(fmt.Errorf("read bootstrap configuration for backup: %w", err))
+		}
+		sealed, err := backup.SealBootstrap(confBytes, passphrase)
+		if err != nil {
+			return failZip(err)
+		}
+		if err := addBytes("license-server.conf.enc", sealed); err != nil {
+			return failZip(err)
 		}
 	}
 	if err := zw.Close(); err != nil {
 		_ = f.Close()
+		_ = os.Remove(zipPath)
 		return err
 	}
 	return f.Close()

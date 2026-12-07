@@ -87,6 +87,7 @@ function signCanonical(obj, privateKey) {
     check('signed in to License Server console', await page.locator('#operator-badge').innerText(), `${email} (owner)`);
 
     // 3. Demo: Create customer "PT X"
+    await page.locator('button.tab[data-tab="customers"]').click();
     await page.locator('#cust-name').fill('PT X');
     await page.locator('#cust-contact').fill('Budi Santoso');
     await page.locator('#cust-email').fill('budi@ptx.example');
@@ -96,7 +97,8 @@ function signCanonical(obj, privateKey) {
     check('customer PT X visible in table', true, true);
 
     // 4. Generate one-time activation code for PT X
-    await page.locator('button.tab[data-tab="codes"]').click();
+    await page.locator('button.tab[data-tab="licenses"]').click();
+    await page.locator('button[data-method="code"]').click();
     await page.locator('#code-customer').waitFor({ state: 'visible', timeout: 10000 });
     const ptXVal = await page.locator('#code-customer option', { hasText: 'PT X' }).getAttribute('value');
     await page.locator('#code-customer').selectOption(ptXVal);

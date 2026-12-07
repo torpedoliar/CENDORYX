@@ -28,6 +28,7 @@ type Config struct {
 	TrustProxy        bool
 	TrustProxyHops    int
 	CookieSecure      bool
+	PublicURL         string
 	SessionTTL        time.Duration
 	ShutdownTimeout   time.Duration
 	UpdaterURL        string
@@ -132,7 +133,9 @@ func LoadConfig(path string) (Config, string, error) {
 		cfg.TrustProxyHops = hops
 	}
 
-	cfg.CookieSecure = strings.TrimSpace(get("CENDORYX_CENTRAL_COOKIE_SECURE")) == "1"
+	cookieSecureRaw := strings.TrimSpace(get("CENDORYX_CENTRAL_COOKIE_SECURE"))
+	cfg.CookieSecure = cookieSecureRaw == "1" || strings.EqualFold(cookieSecureRaw, "true")
+	cfg.PublicURL = strings.TrimRight(strings.TrimSpace(get("CENDORYX_CENTRAL_PUBLIC_URL")), "/")
 	cfg.ReleasePublicKeys = strings.TrimSpace(get("CENDORYX_RELEASE_PUBLIC_KEYS"))
 	cfg.UpdaterURL = strings.TrimRight(strings.TrimSpace(get("CENDORYX_CENTRAL_UPDATER_URL")), "/")
 	cfg.UpdaterToken = strings.TrimSpace(get("CENDORYX_CENTRAL_UPDATER_TOKEN"))

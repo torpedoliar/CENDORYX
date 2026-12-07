@@ -16,6 +16,9 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/release"
 )
 
+// ErrLastOwner is returned when an update would deactivate or demote the last active owner.
+var ErrLastOwner = errors.New("cannot deactivate or demote the last active owner")
+
 // Store defines the persistence contract of the License Server.
 type Store interface {
 	ListAuthorityKeys(ctx context.Context) ([]AuthorityKeyRecord, error)
@@ -41,6 +44,9 @@ type Store interface {
 	ListOperators(ctx context.Context) ([]Operator, error)
 	CreateOperator(ctx context.Context, in OperatorCreate, now time.Time) (Operator, error)
 	UpdateOperator(ctx context.Context, id string, in OperatorUpdate, now time.Time) (Operator, error)
+	// ConsumeTOTPCode atomically advances totp_last_step if step > current totp_last_step.
+	// Returns true when accepted, false on replay within the same/earlier 30s step.
+	ConsumeTOTPCode(ctx context.Context, operatorID string, step int64) (bool, error)
 
 	CreateSession(ctx context.Context, operatorID string, tokenHash []byte, expiresAt, now time.Time) error
 	LookupSession(ctx context.Context, tokenHash []byte, now time.Time) (OperatorSession, error)
@@ -198,38 +204,105 @@ func (s *PGStore) CreateOperator(ctx context.Context, in OperatorCreate, now tim
 	return op, mapPGErr(err)
 }
 
+const pgAdvisoryLockOperatorMutation int64 = 15016
+
 func (s *PGStore) UpdateOperator(ctx context.Context, id string, in OperatorUpdate, now time.Time) (Operator, error) {
-	cur, err := s.GetOperator(ctx, id)
+	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Operator{}, err
 	}
+	defer tx.Rollback(ctx)
+
+	// Serialize role/active mutations before acquiring operator row locks to
+	// prevent concurrent owner demotion/deactivation deadlocks and races.
+	if in.Role != nil || in.Active != nil {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, pgAdvisoryLockOperatorMutation); err != nil {
+			return Operator{}, err
+		}
+	}
+
+	var cur Operator
+	err = tx.QueryRow(ctx, `SELECT id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at
+		FROM license_operator WHERE id = $1::uuid FOR UPDATE`, id).
+		Scan(&cur.ID, &cur.Email, &cur.DisplayName, &cur.Role, &cur.PasswordHash, &cur.TOTPSecretSealed, &cur.Active, &cur.CreatedAt, &cur.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Operator{}, ErrNotFound
+	}
+	if err != nil {
+		return Operator{}, mapPGErr(err)
+	}
+
+	newDisplayName := cur.DisplayName
 	if in.DisplayName != nil {
-		cur.DisplayName = strings.TrimSpace(*in.DisplayName)
+		newDisplayName = strings.TrimSpace(*in.DisplayName)
 	}
+	newRole := cur.Role
 	if in.Role != nil {
-		cur.Role = *in.Role
+		newRole = *in.Role
 	}
+	newActive := cur.Active
 	if in.Active != nil {
-		cur.Active = *in.Active
+		newActive = *in.Active
 	}
-	if in.TOTPSecretSealed != nil {
-		cur.TOTPSecretSealed = *in.TOTPSecretSealed
+	newTOTPSealed := cur.TOTPSecretSealed
+	totpChanged := in.TOTPSecretSealed != nil
+	if totpChanged {
+		newTOTPSealed = *in.TOTPSecretSealed
 	}
+
+	if cur.Role == RoleOwner && cur.Active && (newRole != RoleOwner || !newActive) {
+		rows, err := tx.Query(ctx, `SELECT id FROM license_operator WHERE role = 'owner' AND active = true ORDER BY id FOR UPDATE`)
+		if err != nil {
+			return Operator{}, err
+		}
+		activeOwners := 0
+		for rows.Next() {
+			activeOwners++
+		}
+		rerr := rows.Err()
+		rows.Close()
+		if rerr != nil {
+			return Operator{}, rerr
+		}
+		if activeOwners <= 1 {
+			return Operator{}, ErrLastOwner
+		}
+	}
+
 	var op Operator
-	err = s.pool.QueryRow(ctx, `UPDATE license_operator
-		SET display_name = $2, role = $3, active = $4, totp_secret_sealed = $5, updated_at = $6
+	err = tx.QueryRow(ctx, `UPDATE license_operator
+		SET display_name = $2, role = $3, active = $4, totp_secret_sealed = $5,
+			totp_last_step = CASE WHEN $7 THEN NULL ELSE totp_last_step END,
+			updated_at = $6
 		WHERE id = $1::uuid
 		RETURNING id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at`,
-		id, cur.DisplayName, cur.Role, cur.Active, cur.TOTPSecretSealed, now).
+		id, newDisplayName, newRole, newActive, newTOTPSealed, now, totpChanged).
 		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.Active, &op.CreatedAt, &op.UpdatedAt)
 	if err != nil {
 		return Operator{}, mapPGErr(err)
 	}
 	op.TOTPEnabled = op.TOTPSecretSealed != ""
-	if !op.Active {
-		_ = s.RevokeOperatorSessions(ctx, op.ID)
+
+	if !op.Active || op.Role != cur.Role || totpChanged {
+		if _, err := tx.Exec(ctx, `DELETE FROM license_operator_session WHERE operator_id = $1::uuid`, op.ID); err != nil {
+			return Operator{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Operator{}, err
 	}
 	return op, nil
+}
+
+func (s *PGStore) ConsumeTOTPCode(ctx context.Context, operatorID string, step int64) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE license_operator
+		SET totp_last_step = $2
+		WHERE id = $1::uuid AND (totp_last_step IS NULL OR totp_last_step < $2)`,
+		operatorID, step)
+	if err != nil {
+		return false, mapPGErr(err)
+	}
+	return tag.RowsAffected() == 1, nil
 }
 
 func (s *PGStore) CreateSession(ctx context.Context, operatorID string, tokenHash []byte, expiresAt, now time.Time) error {

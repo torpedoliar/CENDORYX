@@ -114,8 +114,9 @@ func TestSetupWizardRequiresRecoveryPackAndCrossServerRestore(t *testing.T) {
 		t.Fatal("wrong passphrase opened recovery pack")
 	}
 
-	// 5. Complete setup on Server A succeeds; setup-code.txt removed; second complete returns 410.
-	completeRec := hA.do(http.MethodPost, "/v1/setup/complete", map[string]any{
+	// 5. Reject enabling automated backup without >=12-char passphrase during setup;
+	// completing setup without backup_enabled defaults it to false; second complete returns 410.
+	bkTrueNoPass := hA.do(http.MethodPost, "/v1/setup/complete", map[string]any{
 		"code":                   codeA,
 		"email":                  "founder@vendor.example",
 		"display_name":           "Founder",
@@ -125,6 +126,21 @@ func TestSetupWizardRequiresRecoveryPackAndCrossServerRestore(t *testing.T) {
 		"public_url":             "https://license.vendor.example",
 		"trusted_proxies":        "10.0.0.2/32",
 		"backup_enabled":         true,
+		"backup_time":            "02:30",
+		"backup_retention_count": 7,
+	}, nil)
+	if bkTrueNoPass.Code != http.StatusBadRequest {
+		t.Fatalf("setup complete backup_enabled without passphrase = %d %s, want 400", bkTrueNoPass.Code, bkTrueNoPass.Body.String())
+	}
+	completeRec := hA.do(http.MethodPost, "/v1/setup/complete", map[string]any{
+		"code":                   codeA,
+		"email":                  "founder@vendor.example",
+		"display_name":           "Founder",
+		"password":               "founder-password-1234",
+		"totp_secret":            totpSec,
+		"totp_code":              totpCode,
+		"public_url":             "https://license.vendor.example",
+		"trusted_proxies":        "10.0.0.2/32",
 		"backup_time":            "02:30",
 		"backup_retention_count": 7,
 	}, nil)
@@ -259,7 +275,13 @@ func TestSettingsKeyRotationReminderAndBackup(t *testing.T) {
 	if !strings.Contains(getAfterRot.Body.String(), `"recovery_pack_stale":true`) {
 		t.Fatalf("expected recovery_pack_stale=true after key rotation, got %s", getAfterRot.Body.String())
 	}
-	packRec := h.do(http.MethodPost, "/v1/recovery-pack", map[string]string{"passphrase": "new-recovery-passphrase"}, owner)
+	h.advance(30 * time.Second)
+	totpCodeOwner, _ := auth.TOTPCode(h.ownerTOTP, uint64(h.now.Unix()/30))
+	packRec := h.do(http.MethodPost, "/v1/recovery-pack", map[string]string{
+		"passphrase": "new-recovery-passphrase",
+		"password":   h.ownerPass,
+		"totp_code":  totpCodeOwner,
+	}, owner)
 	if packRec.Code != http.StatusOK {
 		t.Fatalf("POST /v1/recovery-pack = %d %s", packRec.Code, packRec.Body.String())
 	}

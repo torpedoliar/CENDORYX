@@ -1,6 +1,7 @@
 package licenseserver
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/auth"
 )
 
 func TestEmbeddedUIServesWithSecurityHeaders(t *testing.T) {
@@ -41,10 +44,12 @@ func TestEmbeddedUIServesWithSecurityHeaders(t *testing.T) {
 	}
 }
 
-// Regression test for Bug #3: executes the real embedded License Server UI (ui/app.js)
-// against a live httptest server to verify self-2FA enable and disable cleanly redirect
-// to #login-view without displaying a 401 error, while wrong-password proof stays blocked
-// (401 in-console) and managing another operator's 2FA keeps the owner signed in.
+// Regression test for Bug #3 + PR-A2 UI flows: executes the real embedded License Server UI
+// (ui/app.js) against a live httptest server to verify:
+//  1. A legacy pre-A2 unenrolled owner lands in #self-enroll-2fa-panel, rejects wrong password,
+//     and on valid enrollment redirects cleanly to #login-view with old session revoked.
+//  2. An enrolled owner managing a viewer's 2FA (enable + disable via step-up) stays in #console-view,
+//     and "Nonaktifkan 2FA" is hidden for privileged roles.
 func TestUISelfTwoFactorRedirectsToLoginWithout401Error(t *testing.T) {
 	nodeBin, err := exec.LookPath("node")
 	if err != nil {
@@ -54,29 +59,42 @@ func TestUISelfTwoFactorRedirectsToLoginWithout401Error(t *testing.T) {
 	h, code := newUnsetHarness(t)
 	h.now = time.Now().UTC().Truncate(time.Second)
 
-	// Complete initial setup without 2FA so the owner starts with password-only login.
+	// Complete initial setup with mandatory 2FA for the primary founder, then seed a legacy
+	// pre-A2 unenrolled owner in store to exercise the transitional self-enrollment UI.
 	if rec := h.do(http.MethodPost, "/v1/setup/recovery-pack", map[string]string{
 		"code": code, "passphrase": "recovery-passphrase-2026",
 	}, nil); rec.Code != http.StatusOK {
 		t.Fatalf("recovery pack = %d %s", rec.Code, rec.Body.String())
 	}
-	const ownerEmail = "ui-owner@vendor.example"
-	const ownerPass = "owner-password-1234"
+	founderSec, _ := auth.NewTOTPSecret()
+	founderCode, _ := auth.TOTPCode(founderSec, uint64(h.now.Unix()/30))
 	if rec := h.do(http.MethodPost, "/v1/setup/complete", map[string]any{
-		"code": code, "email": ownerEmail, "display_name": "UI Owner", "password": ownerPass,
+		"code": code, "email": "founder-ui@vendor.example", "display_name": "Founder UI",
+		"password": "founder-password-1234", "totp_secret": founderSec, "totp_code": founderCode,
 	}, nil); rec.Code != http.StatusCreated {
 		t.Fatalf("setup complete = %d %s", rec.Code, rec.Body.String())
 	}
 
-	// Create a second operator so we can verify owner enabling 2FA on another operator keeps the owner in #console-view.
-	ownerCookie := cookieOf(t, h.do(http.MethodPost, "/v1/auth/login", map[string]string{
-		"email": ownerEmail, "password": ownerPass,
+	const ownerEmail = "ui-owner@vendor.example"
+	const ownerPass = "owner-password-1234"
+	ownerHash, err := auth.HashPassword(ownerPass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.CreateOperator(context.Background(), OperatorCreate{
+		Email: ownerEmail, DisplayName: "Legacy UI Owner", Role: RoleOwner, PasswordHash: ownerHash,
+	}, h.now); err != nil {
+		t.Fatal(err)
+	}
+
+	founderCookie := cookieOf(t, h.do(http.MethodPost, "/v1/auth/login", map[string]string{
+		"email": "founder-ui@vendor.example", "password": "founder-password-1234", "totp_code": founderCode,
 	}, nil))
-	const otherEmail = "ui-other@vendor.example"
-	if rec := h.do(http.MethodPost, "/v1/operators", map[string]string{
-		"email": otherEmail, "display_name": "Other Op", "role": RoleOperator, "password": "other-password-1234",
-	}, ownerCookie); rec.Code != http.StatusCreated {
-		t.Fatalf("create second operator = %d %s", rec.Code, rec.Body.String())
+	const otherEmail = "ui-viewer@vendor.example"
+	if rec := h.do(http.MethodPost, "/v1/operators", map[string]any{
+		"email": otherEmail, "display_name": "Viewer User", "role": RoleViewer, "password": "other-password-1234", "enable_2fa": false,
+	}, founderCookie); rec.Code != http.StatusCreated {
+		t.Fatalf("create viewer operator = %d %s", rec.Code, rec.Body.String())
 	}
 
 	ts := httptest.NewServer(h.handler)
@@ -275,10 +293,44 @@ async function main() {
     await getEl('login-form').dispatch('submit');
   }
 
-  // 1. Login as owner without 2FA -> #console-view visible, operators table populated.
+  // 1. Login as legacy unenrolled owner without 2FA -> #self-enroll-2fa-panel visible with secret.
   await loginViaUI(OWNER_EMAIL, OWNER_PASS, '');
   assert(!getEl('console-view').classList.contains('hidden'), 'login must show #console-view');
   assert(getEl('login-view').classList.contains('hidden'), 'login must hide #login-view');
+  assert(!getEl('self-enroll-2fa-panel').classList.contains('hidden'), 'unenrolled owner must see #self-enroll-2fa-panel');
+  const rawSecret = getEl('self-enroll-secret').textContent.split(' ')[0].trim();
+  assert(rawSecret.length >= 16, 'self-enroll totp secret must be populated');
+
+  // 2a. Wrong password proof must stay 401 in-console and NOT redirect or weaken auth.
+  getEl('self-enroll-password').value = 'wrong-password';
+  getEl('self-enroll-code').value = totp(rawSecret, SERVER_UNIX);
+  await getEl('self-enroll-2fa-form').dispatch('submit');
+  assert(getEl('login-view').classList.contains('hidden'), 'wrong password must NOT leave console');
+  assert(!getEl('console-view').classList.contains('hidden'), 'wrong password must keep #console-view visible');
+  assert(getEl('global-alert').classList.contains('error'), 'wrong password must show error alert');
+
+  // 2b. Correct password + valid TOTP on SELF -> must redirect cleanly to #login-view with NO 401 error!
+  getEl('self-enroll-password').value = OWNER_PASS;
+  getEl('self-enroll-code').value = totp(rawSecret, SERVER_UNIX);
+  await getEl('self-enroll-2fa-form').dispatch('submit');
+
+  assert(!getEl('login-view').classList.contains('hidden'), 'self-2FA enable must show #login-view');
+  assert(getEl('console-view').classList.contains('hidden'), 'self-2FA enable must hide #console-view');
+  assert(getEl('login-error').classList.contains('hidden'), 'self-2FA enable must NOT show #login-error');
+  assert(!getEl('global-alert').classList.contains('error'), 'self-2FA enable must NOT set error on #global-alert (got: ' + getEl('global-alert').textContent + ')');
+
+  // Confirm old session cookie really was revoked on the backend (auth not weakened).
+  const meAfterEnable = await wrappedFetch('/v1/auth/me', { method: 'GET' });
+  assert(meAfterEnable.status === 401, 'old session after self-2FA enable must return 401, got ' + meAfterEnable.status);
+
+  // 2c. Re-login without TOTP must be rejected; with TOTP (at SERVER_UNIX - 30 so current/next step stay unused) must succeed.
+  await loginViaUI(OWNER_EMAIL, OWNER_PASS, '');
+  assert(!getEl('login-error').classList.contains('hidden'), 'login without TOTP after 2FA enabled must fail');
+  assert(!getEl('login-view').classList.contains('hidden'), 'failed login must remain on #login-view');
+
+  await loginViaUI(OWNER_EMAIL, OWNER_PASS, totp(rawSecret, SERVER_UNIX - 30));
+  assert(!getEl('console-view').classList.contains('hidden'), 'login with valid TOTP must enter #console-view');
+  assert(getEl('self-enroll-2fa-panel').classList.contains('hidden'), 'enrolled owner must hide #self-enroll-2fa-panel');
 
   function findRowButton(email, label) {
     const tbody = getEl('operators-table').querySelector('tbody');
@@ -292,68 +344,33 @@ async function main() {
     return null;
   }
 
-  // 2. Click "Aktifkan 2FA" on owner's OWN row.
-  const enableSelfBtn = findRowButton(OWNER_EMAIL, 'Aktifkan 2FA');
-  assert(enableSelfBtn, 'owner row must have Aktifkan 2FA button');
-  await enableSelfBtn.onclick();
-  assert(!getEl('op-2fa-panel').classList.contains('hidden'), '#op-2fa-panel must open');
-  const rawSecret = getEl('op-2fa-secret').textContent.split(' ')[0].trim();
-  assert(rawSecret.length >= 16, 'totp secret must be populated');
+  // Owner row must hide "Nonaktifkan 2FA" and show "Reset 2FA".
+  assert(!findRowButton(OWNER_EMAIL, 'Nonaktifkan 2FA'), 'owner row must hide Nonaktifkan 2FA');
+  assert(findRowButton(OWNER_EMAIL, 'Reset 2FA'), 'owner row must show Reset 2FA');
 
-  // 2a. Wrong password proof must stay 401 in-console and NOT redirect or weaken auth.
-  getEl('op-2fa-password').value = 'wrong-password';
-  getEl('op-2fa-code').value = totp(rawSecret, SERVER_UNIX);
-  await getEl('op-2fa-enable-form').dispatch('submit');
-  assert(getEl('login-view').classList.contains('hidden'), 'wrong password must NOT leave console');
-  assert(!getEl('console-view').classList.contains('hidden'), 'wrong password must keep #console-view visible');
-  assert(getEl('global-alert').classList.contains('error'), 'wrong password must show error alert');
-
-  // 2b. Correct password + valid TOTP on SELF -> must redirect cleanly to #login-view with NO 401 error!
-  getEl('op-2fa-password').value = OWNER_PASS;
-  getEl('op-2fa-code').value = totp(rawSecret, SERVER_UNIX);
-  await getEl('op-2fa-enable-form').dispatch('submit');
-
-  assert(!getEl('login-view').classList.contains('hidden'), 'self-2FA enable must show #login-view');
-  assert(getEl('console-view').classList.contains('hidden'), 'self-2FA enable must hide #console-view');
-  assert(getEl('login-error').classList.contains('hidden'), 'self-2FA enable must NOT show #login-error');
-  assert(!getEl('global-alert').classList.contains('error'), 'self-2FA enable must NOT set error on #global-alert (got: ' + getEl('global-alert').textContent + ')');
-
-  // Confirm old session cookie really was revoked on the backend (auth not weakened).
-  const meAfterEnable = await wrappedFetch('/v1/auth/me', { method: 'GET' });
-  assert(meAfterEnable.status === 401, 'old session after self-2FA enable must return 401, got ' + meAfterEnable.status);
-
-  // 2c. Re-login without TOTP must be rejected; with TOTP must succeed.
-  await loginViaUI(OWNER_EMAIL, OWNER_PASS, '');
-  assert(!getEl('login-error').classList.contains('hidden'), 'login without TOTP after 2FA enabled must fail');
-  assert(!getEl('login-view').classList.contains('hidden'), 'failed login must remain on #login-view');
-
-  await loginViaUI(OWNER_EMAIL, OWNER_PASS, totp(rawSecret, SERVER_UNIX));
-  assert(!getEl('console-view').classList.contains('hidden'), 'login with valid TOTP must enter #console-view');
-
-  // 3. Owner enabling 2FA for ANOTHER operator must keep owner in #console-view (no false redirect).
+  // 3. Owner enabling 2FA for viewer must keep owner in #console-view (no false redirect).
   const enableOtherBtn = findRowButton(OTHER_EMAIL, 'Aktifkan 2FA');
-  assert(enableOtherBtn, 'other operator row must have Aktifkan 2FA button');
+  assert(enableOtherBtn, 'viewer row must have Aktifkan 2FA button');
   await enableOtherBtn.onclick();
   const otherSecret = getEl('op-2fa-secret').textContent.split(' ')[0].trim();
   getEl('op-2fa-password').value = OWNER_PASS;
+  getEl('op-2fa-current-code').value = totp(rawSecret, SERVER_UNIX);
   getEl('op-2fa-code').value = totp(otherSecret, SERVER_UNIX);
   await getEl('op-2fa-enable-form').dispatch('submit');
-  assert(!getEl('console-view').classList.contains('hidden'), 'enabling 2FA for another operator must keep owner in #console-view');
-  assert(getEl('login-view').classList.contains('hidden'), 'enabling 2FA for another operator must NOT show #login-view');
-  assert(!getEl('global-alert').classList.contains('error'), 'enabling 2FA for another operator must not error: ' + getEl('global-alert').textContent);
+  assert(!getEl('console-view').classList.contains('hidden'), 'enabling 2FA for viewer must keep owner in #console-view');
+  assert(getEl('login-view').classList.contains('hidden'), 'enabling 2FA for viewer must NOT show #login-view');
+  assert(!getEl('global-alert').classList.contains('error'), 'enabling 2FA for viewer must not error: ' + getEl('global-alert').textContent);
 
-  // 4. Self-2FA disable must ALSO redirect cleanly to #login-view without a 401 error.
-  const disableSelfBtn = findRowButton(OWNER_EMAIL, 'Nonaktifkan 2FA');
-  assert(disableSelfBtn, 'owner row must have Nonaktifkan 2FA button');
-  nextPrompt = OWNER_PASS;
-  await disableSelfBtn.onclick();
-  assert(!getEl('login-view').classList.contains('hidden'), 'self-2FA disable must show #login-view');
-  assert(getEl('console-view').classList.contains('hidden'), 'self-2FA disable must hide #console-view');
-  assert(getEl('login-error').classList.contains('hidden'), 'self-2FA disable must NOT show #login-error');
-  assert(!getEl('global-alert').classList.contains('error'), 'self-2FA disable must NOT set error on #global-alert (got: ' + getEl('global-alert').textContent + ')');
-
-  const meAfterDisable = await wrappedFetch('/v1/auth/me', { method: 'GET' });
-  assert(meAfterDisable.status === 401, 'old session after self-2FA disable must return 401, got ' + meAfterDisable.status);
+  // 4. Disabling 2FA for viewer uses step-up panel and keeps owner signed in.
+  const disableViewerBtn = findRowButton(OTHER_EMAIL, 'Nonaktifkan 2FA');
+  assert(disableViewerBtn, 'viewer row must have Nonaktifkan 2FA button');
+  disableViewerBtn.onclick();
+  assert(!getEl('op-stepup-panel').classList.contains('hidden'), 'stepup panel must open for viewer 2FA disable');
+  getEl('op-stepup-password').value = OWNER_PASS;
+  getEl('op-stepup-totp').value = totp(rawSecret, SERVER_UNIX + 30);
+  await getEl('op-stepup-form').dispatch('submit');
+  assert(!getEl('console-view').classList.contains('hidden'), 'disabling viewer 2FA must keep owner in #console-view');
+  assert(!getEl('global-alert').classList.contains('error'), 'disabling viewer 2FA must not error: ' + getEl('global-alert').textContent);
 }
 
 main().catch((err) => {

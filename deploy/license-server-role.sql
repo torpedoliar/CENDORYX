@@ -3,14 +3,18 @@
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_license') THEN
-    CREATE ROLE cendoryx_license LOGIN PASSWORD 'local-development-only'
-      NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT;
+    RAISE EXCEPTION 'role cendoryx_license must be created by installer with a generated secret password';
   END IF;
 END
 $$;
 
 GRANT USAGE ON SCHEMA public TO cendoryx_license;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO cendoryx_license;
-GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO cendoryx_license;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO cendoryx_license;
+GRANT USAGE, SELECT, UPDATE ON ALL SEQUENCES IN SCHEMA public TO cendoryx_license;
+
+-- Audit log is append-only for the runtime role: no updates, deletes, truncates, or sequence resets.
+REVOKE UPDATE, DELETE, TRUNCATE ON TABLE license_audit_log FROM cendoryx_license;
+GRANT SELECT, INSERT ON TABLE license_audit_log TO cendoryx_license;
+REVOKE UPDATE ON SEQUENCE license_audit_log_id_seq FROM cendoryx_license;
+GRANT USAGE, SELECT ON SEQUENCE license_audit_log_id_seq TO cendoryx_license;

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 )
@@ -42,21 +43,25 @@ func TestOperatorTwoFactorRequiresFreshProof(t *testing.T) {
 	if pack.Code != http.StatusOK {
 		t.Fatalf("recovery pack = %d %s", pack.Code, pack.Body.String())
 	}
+	ownerSecret := mustSecret(t)
+	ownerCode, _ := auth.TOTPCode(ownerSecret, uint64(h.now.Unix()/30))
 	comp := h.do(http.MethodPost, "/v1/setup/complete", map[string]any{
-		"code": code, "email": "founder-2fa@vendor.example", "display_name": "Founder", "password": "founder-password-1234",
+		"code": code, "email": "founder-2fa@vendor.example", "display_name": "Founder",
+		"password": "founder-password-1234", "totp_secret": ownerSecret, "totp_code": ownerCode,
 	}, nil)
 	if comp.Code != http.StatusCreated {
 		t.Fatalf("setup = %d %s", comp.Code, comp.Body.String())
 	}
 	ownerCookie := cookieOf(t, h.do(http.MethodPost, "/v1/auth/login", map[string]string{
-		"email": "founder-2fa@vendor.example", "password": "founder-password-1234",
+		"email": "founder-2fa@vendor.example", "password": "founder-password-1234", "totp_code": ownerCode,
 	}, nil))
 
-	opRec := h.do(http.MethodPost, "/v1/operators", map[string]string{
-		"email": "ops-2fa@vendor.example", "display_name": "Ops", "role": RoleOperator, "password": "operator-password-1234",
+	// Viewer may be created without 2FA; owner/operator require enable_2fa=true.
+	opRec := h.do(http.MethodPost, "/v1/operators", map[string]any{
+		"email": "viewer-2fa@vendor.example", "display_name": "Viewer", "role": RoleViewer, "password": "viewer-password-1234",
 	}, ownerCookie)
 	if opRec.Code != http.StatusCreated {
-		t.Fatalf("create operator = %d %s", opRec.Code, opRec.Body.String())
+		t.Fatalf("create viewer = %d %s", opRec.Code, opRec.Body.String())
 	}
 	var opResp struct {
 		Operator Operator `json:"operator"`
@@ -76,32 +81,41 @@ func TestOperatorTwoFactorRequiresFreshProof(t *testing.T) {
 	if err := json.Unmarshal(setup.Body.Bytes(), &totp); err != nil || totp.Secret == "" {
 		t.Fatalf("setup body = %s", setup.Body.String())
 	}
+	h.advance(30 * time.Second)
 	validCode, _ := auth.TOTPCode(totp.Secret, uint64(h.now.Unix()/30))
+	ownerActorCode, _ := auth.TOTPCode(ownerSecret, uint64(h.now.Unix()/30))
 
-	// The owner acting on another operator proves with the OWNER's password.
+	// The owner acting on another account proves with the OWNER's password and TOTP.
 	if rec := h.do(http.MethodPost, opPath+"/2fa/enable", map[string]string{
-		"totp_secret": totp.Secret, "totp_code": validCode,
+		"totp_secret": totp.Secret, "totp_code": validCode, "current_totp_code": ownerActorCode,
 	}, ownerCookie); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("enable without a password = %d, want 401", rec.Code)
 	}
 	if rec := h.do(http.MethodPost, opPath+"/2fa/enable", map[string]string{
-		"totp_secret": totp.Secret, "totp_code": validCode, "password": "wrong-password",
+		"totp_secret": totp.Secret, "totp_code": validCode, "password": "wrong-password", "current_totp_code": ownerActorCode,
 	}, ownerCookie); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("enable with a wrong password = %d, want 401", rec.Code)
 	}
-	okEnable := h.do(http.MethodPost, opPath+"/2fa/enable", map[string]string{
+	if rec := h.do(http.MethodPost, opPath+"/2fa/enable", map[string]string{
 		"totp_secret": totp.Secret, "totp_code": validCode, "password": "founder-password-1234",
+	}, ownerCookie); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("enable without actor TOTP = %d, want 401", rec.Code)
+	}
+	okEnable := h.do(http.MethodPost, opPath+"/2fa/enable", map[string]string{
+		"totp_secret": totp.Secret, "totp_code": validCode, "password": "founder-password-1234", "current_totp_code": ownerActorCode,
 	}, ownerCookie)
 	if okEnable.Code != http.StatusOK || !strings.Contains(okEnable.Body.String(), `"totp_enabled":true`) {
 		t.Fatalf("enable with proof = %d %s", okEnable.Code, okEnable.Body.String())
 	}
 
-	// Disable is equally gated.
-	if rec := h.do(http.MethodPost, opPath+"/2fa/disable", map[string]any{}, ownerCookie); rec.Code != http.StatusUnauthorized {
+	// Disable is equally gated (password + actor TOTP) for viewers.
+	h.advance(30 * time.Second)
+	ownerActorCode2, _ := auth.TOTPCode(ownerSecret, uint64(h.now.Unix()/30))
+	if rec := h.do(http.MethodPost, opPath+"/2fa/disable", map[string]any{"totp_code": ownerActorCode2}, ownerCookie); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("disable without a password = %d, want 401", rec.Code)
 	}
 	okDisable := h.do(http.MethodPost, opPath+"/2fa/disable", map[string]string{
-		"password": "founder-password-1234",
+		"password": "founder-password-1234", "totp_code": ownerActorCode2,
 	}, ownerCookie)
 	if okDisable.Code != http.StatusOK || !strings.Contains(okDisable.Body.String(), `"totp_enabled":false`) {
 		t.Fatalf("disable with proof = %d %s", okDisable.Code, okDisable.Body.String())
@@ -141,6 +155,7 @@ func TestSelfTwoFactorRotationRequiresBothCodes(t *testing.T) {
 	}
 	selfPath := "/v1/operators/" + me.Operator.ID
 
+	h.advance(30 * time.Second)
 	rotated := mustSecret(t)
 	rotatedCode, _ := auth.TOTPCode(rotated, uint64(h.now.Unix()/30))
 	currentCode, _ := auth.TOTPCode(setupSecret, uint64(h.now.Unix()/30))

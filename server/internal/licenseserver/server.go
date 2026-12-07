@@ -39,6 +39,7 @@ type Options struct {
 	TrustProxy     bool
 	TrustProxyHops int
 	CookieSecure   bool
+	PublicURL      string
 	SessionTTL     time.Duration
 	LoginPolicy    auth.LoginPolicy
 	LoginLimiter   *ratelimit.Limiter
@@ -101,7 +102,10 @@ func NewHandler(opts Options) http.Handler {
 		handleLogout(w, r, opts)
 	})))
 	mux.Handle("GET /v1/auth/me", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, op Operator) {
-		writeJSON(w, http.StatusOK, map[string]any{"operator": op})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"operator":                 op,
+			"totp_enrollment_required": op.Role != RoleViewer && !op.TOTPEnabled,
+		})
 	}))
 
 	// Operator management (owner only)
@@ -132,6 +136,10 @@ func NewHandler(opts Options) http.Handler {
 		}
 		if !ValidRole(req.Role) {
 			writeError(w, http.StatusBadRequest, "invalid_request", "role must be owner, operator, or viewer")
+			return
+		}
+		if (req.Role == RoleOwner || req.Role == RoleOperator) && !req.Enable2FA {
+			writeError(w, http.StatusBadRequest, "totp_required", "2FA TOTP is mandatory for owner and operator roles")
 			return
 		}
 		passHash, err := auth.HashPassword(req.Password)
@@ -192,6 +200,8 @@ func NewHandler(opts Options) http.Handler {
 			Role        *string `json:"role"`
 			Active      *bool   `json:"active"`
 			Reset2FA    bool    `json:"reset_2fa"`
+			Password    string  `json:"password"`
+			TOTPCode    string  `json:"totp_code"`
 		}
 		if err := decodeJSON(w, r, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -214,39 +224,80 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusInternalServerError, "error", "failed to load operator")
 			return
 		}
-		var newSecret string
+		now := opts.now()
+		needsStepUp := req.Reset2FA || (req.Role != nil && *req.Role == RoleOwner) || (existing.Role == RoleOwner && (req.Role != nil || req.Active != nil))
+		if needsStepUp {
+			denyStepUpAudit := func(reason string) {
+				details := map[string]any{
+					"reason":      reason,
+					"target_role": existing.Role,
+					"reset_2fa":   req.Reset2FA,
+				}
+				if req.Role != nil {
+					details["requested_role"] = *req.Role
+				}
+				if req.Active != nil {
+					details["requested_active"] = *req.Active
+				}
+				_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+					OccurredAt: now,
+					ActorType:  "operator",
+					ActorID:    actor.ID,
+					ActorLabel: actor.Email,
+					Action:     "operator.step_up_denied",
+					TargetType: "operator",
+					TargetID:   existing.ID,
+					Details:    mustAuditJSON(details),
+				})
+			}
+			if !operatorPasswordMatches(actor, req.Password) {
+				denyStepUpAudit("invalid_password")
+				writeError(w, http.StatusUnauthorized, "unauthenticated", "current password is required")
+				return
+			}
+			if err := verifyAndConsumeOperatorTOTP(r.Context(), opts, actor, req.TOTPCode, now); err != nil {
+				if errors.Is(err, auth.ErrInvalidTOTP) {
+					denyStepUpAudit("invalid_totp")
+					writeError(w, http.StatusUnauthorized, "unauthenticated", "valid authenticator code is required")
+					return
+				}
+				writeError(w, http.StatusInternalServerError, "error", "two-factor verification failed")
+				return
+			}
+		}
 		upd := OperatorUpdate{DisplayName: req.DisplayName, Role: req.Role, Active: req.Active}
 		if req.Reset2FA {
-			sec, err := auth.NewTOTPSecret()
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "error", "failed to rotate 2FA secret")
-				return
-			}
-			sealed, err := opts.Box.Seal([]byte(sec), operatorTOTPLabel(existing.Email))
-			if err != nil {
-				writeError(w, http.StatusInternalServerError, "error", "failed to seal 2FA secret")
-				return
-			}
-			newSecret = sec
-			upd.TOTPSecretSealed = &sealed
+			empty := ""
+			upd.TOTPSecretSealed = &empty
 		}
-		now := opts.now()
 		op, err := opts.Store.UpdateOperator(r.Context(), id, upd, now)
+		if errors.Is(err, ErrLastOwner) {
+			writeError(w, http.StatusConflict, "last_owner", err.Error())
+			return
+		}
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "operator not found")
+			return
+		}
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "error", "failed to update operator")
 			return
 		}
-		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
-			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
-			Action: "operator.update", TargetType: "operator", TargetID: op.ID,
-			Details: mustAuditJSON(map[string]any{"role": op.Role, "active": op.Active, "reset_2fa": req.Reset2FA}),
-		})
-		resp := map[string]any{"operator": op}
-		if newSecret != "" {
-			resp["totp_secret"] = newSecret
-			resp["otpauth_uri"] = fmt.Sprintf("otpauth://totp/Cendoryx%%20License%%20Server:%s?secret=%s&issuer=Cendoryx+License+Server", url.QueryEscape(op.Email), newSecret)
+		if req.Reset2FA {
+			_ = opts.Store.RevokeOperatorSessions(r.Context(), id)
+			_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+				OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+				Action: "operator.2fa_reset", TargetType: "operator", TargetID: op.ID,
+				Details: mustAuditJSON(map[string]any{"email": op.Email, "role": op.Role, "active": op.Active}),
+			})
+		} else {
+			_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+				OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+				Action: "operator.update", TargetType: "operator", TargetID: op.ID,
+				Details: mustAuditJSON(map[string]any{"role": op.Role, "active": op.Active}),
+			})
 		}
-		writeJSON(w, http.StatusOK, resp)
+		writeJSON(w, http.StatusOK, map[string]any{"operator": op})
 	})))
 
 	// Customers
@@ -643,7 +694,15 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
-		values, keys, err := validateAndPrepareSettingsPatch(patch, opts.Box)
+		existingRows, err := opts.Store.GetAllServerSettings(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to read existing settings")
+			return
+		}
+		wasBackupEnabled := false
+		decodeBool(existingRows[SettingBackupEnabled], &wasBackupEnabled)
+		hasSavedBackupPass := len(strings.TrimSpace(openSealedSetting(existingRows[SettingBackupPassphrase], opts.Box, SettingBackupPassphrase))) >= 12
+		values, keys, err := validateAndPrepareSettingsPatch(patch, opts.Box, opts.BootstrapPath, wasBackupEnabled, hasSavedBackupPass)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
@@ -670,12 +729,39 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("POST /v1/recovery-pack", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
 		var req struct {
 			Passphrase string `json:"passphrase"`
+			Password   string `json:"password"`
+			TOTPCode   string `json:"totp_code"`
 		}
 		if err := decodeJSON(w, r, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
+		if actor.TOTPSecretSealed == "" {
+			writeError(w, http.StatusForbidden, "totp_required", "2FA TOTP must be enabled before exporting recovery pack")
+			return
+		}
 		now := opts.now()
+		denyAudit := func(reason string) {
+			_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+				OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+				Action: "authority_key.recovery_pack_denied", TargetType: "authority_key", TargetID: opts.Authority.ActiveKeyID(),
+				Details: mustAuditJSON(map[string]any{"reason": reason}),
+			})
+		}
+		if !operatorPasswordMatches(actor, req.Password) {
+			denyAudit("invalid_password")
+			writeError(w, http.StatusUnauthorized, "unauthenticated", "current password is required")
+			return
+		}
+		if err := verifyAndConsumeOperatorTOTP(r.Context(), opts, actor, req.TOTPCode, now); err != nil {
+			if errors.Is(err, auth.ErrInvalidTOTP) {
+				denyAudit("invalid_totp")
+				writeError(w, http.StatusUnauthorized, "unauthenticated", "valid authenticator code is required")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "error", "two-factor verification failed")
+			return
+		}
 		pubSet, _ := readPublicSettings(r.Context(), opts.Store, opts.DataDir)
 		packBytes, err := opts.Authority.ExportRecoveryPack(req.Passphrase, pubSet.PublicURL, now)
 		if err != nil {
@@ -709,6 +795,10 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("POST /v1/backups/run", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
 		run, err := RunBackup(r.Context(), opts, "manual")
 		if err != nil {
+			if errors.Is(err, ErrBackupPassphraseRequired) {
+				writeError(w, http.StatusBadRequest, "backup_passphrase_required", err.Error())
+				return
+			}
 			writeError(w, http.StatusInternalServerError, "backup_failed", err.Error())
 			return
 		}
@@ -803,14 +893,13 @@ func handleLogin(w http.ResponseWriter, r *http.Request, opts Options) {
 			reject()
 			return
 		}
-		totpRaw, err := opts.Box.Open(op.TOTPSecretSealed, operatorTOTPLabel(op.Email))
-		if err != nil {
-			slog.Error("failed to decrypt operator 2FA secret", "operator_id", op.ID, "error", err)
+		if err := verifyAndConsumeOperatorTOTP(ctx, opts, op, req.TOTPCode, now); err != nil {
+			if errors.Is(err, auth.ErrInvalidTOTP) {
+				reject()
+				return
+			}
+			slog.Error("failed to verify operator 2FA", "operator_id", op.ID, "error", err)
 			writeError(w, http.StatusInternalServerError, "error", "two-factor verification failed")
-			return
-		}
-		if err := auth.VerifyTOTP(string(totpRaw), req.TOTPCode, now); err != nil {
-			reject()
 			return
 		}
 	}
@@ -840,8 +929,9 @@ func handleLogin(w http.ResponseWriter, r *http.Request, opts Options) {
 		Secure: isSecureCookie(r, opts), Expires: expires, MaxAge: int(opts.sessionTTL().Seconds()),
 	})
 	writeJSON(w, http.StatusOK, map[string]any{
-		"operator":   op,
-		"expires_at": expires.UTC().Format(time.RFC3339),
+		"operator":                 op,
+		"expires_at":               expires.UTC().Format(time.RFC3339),
+		"totp_enrollment_required": op.Role != RoleViewer && !op.TOTPEnabled,
 	})
 }
 
@@ -1019,12 +1109,35 @@ func requireRole(opts Options, minRole string, next func(http.ResponseWriter, *h
 			writeError(w, http.StatusUnauthorized, "unauthenticated", "session invalid or expired")
 			return
 		}
+		if sess.Operator.Role != RoleViewer && !sess.Operator.TOTPEnabled {
+			if !isAllowedUnenrolledRoute(r, sess.Operator.ID) {
+				writeError(w, http.StatusForbidden, "totp_enrollment_required", "2FA TOTP enrollment is required before accessing the console")
+				return
+			}
+		}
 		if rank(sess.Operator.Role) < rank(minRole) {
 			writeError(w, http.StatusForbidden, "forbidden", "insufficient operator role")
 			return
 		}
 		next(w, r, sess.Operator)
 	})
+}
+
+func isAllowedUnenrolledRoute(r *http.Request, selfID string) bool {
+	p := r.URL.Path
+	if r.Method == http.MethodGet && p == "/v1/auth/me" {
+		return true
+	}
+	if r.Method == http.MethodPost && p == "/v1/auth/logout" {
+		return true
+	}
+	if r.Method == http.MethodPost {
+		if strings.EqualFold(p, "/v1/operators/"+selfID+"/2fa/setup") ||
+			strings.EqualFold(p, "/v1/operators/"+selfID+"/2fa/enable") {
+			return true
+		}
+	}
+	return false
 }
 
 func requireWriteOrigin(opts Options, next http.Handler) http.Handler {
@@ -1091,7 +1204,35 @@ func clientIP(r *http.Request, opts Options) string {
 }
 
 func isSecureCookie(r *http.Request, opts Options) bool {
-	return opts.CookieSecure || r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
+	return opts.CookieSecure ||
+		r.TLS != nil ||
+		strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") ||
+		strings.HasPrefix(strings.ToLower(opts.PublicURL), "https://")
+}
+
+func verifyAndConsumeOperatorTOTP(ctx context.Context, opts Options, op Operator, code string, now time.Time) error {
+	if op.TOTPSecretSealed == "" || strings.TrimSpace(code) == "" {
+		return auth.ErrInvalidTOTP
+	}
+	if opts.Box == nil {
+		return errors.New("master key box unavailable")
+	}
+	totpRaw, err := opts.Box.Open(op.TOTPSecretSealed, operatorTOTPLabel(op.Email))
+	if err != nil {
+		return fmt.Errorf("decrypt operator 2FA secret: %w", err)
+	}
+	step, err := auth.VerifyTOTPWithStep(string(totpRaw), code, now)
+	if err != nil {
+		return auth.ErrInvalidTOTP
+	}
+	accepted, err := opts.Store.ConsumeTOTPCode(ctx, op.ID, step)
+	if err != nil {
+		return fmt.Errorf("consume TOTP step: %w", err)
+	}
+	if !accepted {
+		return auth.ErrInvalidTOTP
+	}
+	return nil
 }
 
 func operatorTOTPLabel(email string) string {

@@ -1,4 +1,4 @@
-# Creates and prepares the ISOLATED integration-test database (cendoryx_test) so the store
+﻿# Creates and prepares the ISOLATED integration-test database (cendoryx_test) so the store
 # tests stop littering the dev database. This is the Windows re-implementation of
 # init-test-db.sh: it needs no host psql or bash — psql runs inside the docker-compose
 # Postgres container (server/docker-compose.yml), and go runs the seed on the host.
@@ -38,3 +38,24 @@ $env:CENDORYX_DATABASE_URL = "postgres://${PGUSER}:${PGPASSWORD}@127.0.0.1:5432/
 go run ./cmd/seed
 if ($LASTEXITCODE -ne 0) { throw "seed failed" }
 Write-Host "cendoryx_test ready"
+
+# Prepare isolated License Server test database (cendoryx_central_test) and provision
+# cendoryx_license before applying deploy/license-server-role.sql.
+$LICENSE_DB_PASSWORD = if ($env:CENDORYX_LICENSE_DB_PASSWORD) { $env:CENDORYX_LICENSE_DB_PASSWORD } else { 'local-development-only' }
+docker compose exec -T -e "PGPASSWORD=$PGPASSWORD" postgres psql -v ON_ERROR_STOP=1 -q -U $PGUSER -d postgres `
+    -c "DROP DATABASE IF EXISTS cendoryx_central_test WITH (FORCE)" `
+    -c "CREATE DATABASE cendoryx_central_test"
+if ($LASTEXITCODE -ne 0) { throw "recreate cendoryx_central_test failed" }
+
+"SELECT format('CREATE ROLE cendoryx_license LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT', :'pw') WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_license')\gexec" |
+    docker compose exec -T -e "PGPASSWORD=$PGPASSWORD" postgres psql -v ON_ERROR_STOP=1 -q -U $PGUSER -d postgres -v "pw=$LICENSE_DB_PASSWORD"
+if ($LASTEXITCODE -ne 0) { throw "create cendoryx_license role failed" }
+
+Get-ChildItem -Path 'migrations-central' -Filter '*.sql' | Sort-Object Name | ForEach-Object {
+    Invoke-MigrationFile $_.FullName 'cendoryx_central_test'
+}
+$licenseRoleSql = Join-Path '..' 'deploy/license-server-role.sql'
+if (Test-Path -LiteralPath $licenseRoleSql) {
+    Invoke-MigrationFile $licenseRoleSql 'cendoryx_central_test'
+}
+Write-Host "cendoryx_central_test ready"
