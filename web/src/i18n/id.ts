@@ -73,6 +73,9 @@ export const id: Shape<typeof en> = {
       "switch": "Ganti Server Lisensi",
       "export": "Unduh permintaan offline",
       "import": "Unggah berkas lisensi bertanda tangan digital",
+      "confirmOfflineTitle": "Alihkan ke mode lisensi offline?",
+      "confirmOfflineBody": "Mengunggah berkas bertanda tangan ini akan memutus koneksi server dari {{url}} dan beralih ke mode lisensi offline. Check-in otomatis dan pembaruan jarak jauh akan berhenti.",
+      "confirmOfflineFallback": "Server ini sedang terhubung ke server lisensi. Konfirmasi pemutusan koneksi dan peralihan ke mode lisensi offline.",
       "invalidFile": "Pilih berkas JSON lisensi yang valid, kurang dari 120 KiB.",
       "saved": "Pengaturan lisensi tersimpan."
     },
@@ -2943,6 +2946,7 @@ export const id: Shape<typeof en> = {
       "license_server_unavailable": "Koneksi server lisensi dan identitas instalasi diperlukan.",
       "license_unavailable": "Status lisensi sedang tidak tersedia.",
       "license_error": "Pembaruan lisensi gagal.",
+      "offline_confirmation_required": "Konfirmasi peralihan dari server lisensi online ke mode offline sebelum melanjutkan.",
       "update_rejected": "Berkas atau versi pembaruan ditolak oleh layanan pembaruan.",
       "rollback_rejected": "Pemulihan versi sebelumnya (rollback) ditolak oleh layanan pembaruan.",
       "delivery_failed": "Pengiriman notifikasi gagal. Periksa pengaturan SMTP atau Telegram Anda.",

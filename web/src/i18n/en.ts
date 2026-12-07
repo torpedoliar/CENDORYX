@@ -70,6 +70,9 @@ export const en = {
       "switch": "Change license server",
       "export": "Download offline request",
       "import": "Upload signed license",
+      "confirmOfflineTitle": "Switch to offline license mode?",
+      "confirmOfflineBody": "Uploading this signed file will disconnect this server from {{url}} and switch licensing to offline mode. Automatic check-ins and remote renewals will stop.",
+      "confirmOfflineFallback": "This server is currently connected to a license server. Confirm disconnecting and switching to offline license mode.",
       "invalidFile": "Select a valid license JSON file under 120 KiB.",
       "saved": "License settings saved."
     },
@@ -2940,6 +2943,7 @@ export const en = {
       "license_server_unavailable": "License server connection and installation identity are required.",
       "license_unavailable": "License state is currently unavailable.",
       "license_error": "License update failed.",
+      "offline_confirmation_required": "Confirm switching from online license server to offline mode before continuing.",
       "update_rejected": "The update bundle or version was rejected by the updater.",
       "rollback_rejected": "Rollback was rejected by the updater.",
       "delivery_failed": "Notification delivery failed. Check your SMTP or Telegram settings.",

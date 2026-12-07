@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"time"
 
@@ -27,10 +28,11 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 		}))
 		mux.Handle("POST /v1/instance/license", requireWriteOrigin(requireInstanceAdmin(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
 			var in struct {
-				Action string          `json:"action"`
-				URL    string          `json:"url"`
-				Code   string          `json:"code"`
-				File   json.RawMessage `json:"file"`
+				Action         string          `json:"action"`
+				URL            string          `json:"url"`
+				Code           string          `json:"code"`
+				File           json.RawMessage `json:"file"`
+				ConfirmOffline bool            `json:"confirm_offline"`
 			}
 			d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
 			d.DisallowUnknownFields()
@@ -39,7 +41,11 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 				return
 			}
 			audit := store.SettingsAudit{TenantID: s.TenantID, Actor: store.AuditActor{Kind: "admin", Identifier: s.Email, ID: s.AdminID}}
-			if err := lc.Apply(r.Context(), in.Action, in.URL, in.Code, in.File, audit, opts.Now()); err != nil {
+			if err := lc.ApplyWithOptions(r.Context(), in.Action, in.URL, in.Code, in.File, audit, opts.Now(), licenseserver.ApplyOptions{ConfirmOffline: in.ConfirmOffline}); err != nil {
+				if errors.Is(err, licenseserver.ErrOfflineSwitchConfirmRequired) {
+					writeJSON(w, http.StatusConflict, statusResponse{Status: "offline_confirmation_required", Reason: err.Error()})
+					return
+				}
 				writeJSON(w, 422, statusResponse{Status: "license_error", Reason: err.Error()})
 				return
 			}
