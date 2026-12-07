@@ -17,6 +17,15 @@ import (
 const statusKey = "license.connection"
 const signedFileKey = "license.signed_file"
 
+// ErrOfflineSwitchConfirmRequired is returned when importing an offline license while
+// connected to a License Server without explicit confirmation.
+var ErrOfflineSwitchConfirmRequired = errors.New("switching from online license server to offline mode requires explicit confirmation")
+
+// ApplyOptions configures optional safeguards for Lifecycle transitions.
+type ApplyOptions struct {
+	ConfirmOffline bool
+}
+
 type Connection struct {
 	URL         string     `json:"url"`
 	LastCheckIn *time.Time `json:"last_check_in,omitempty"`
@@ -66,6 +75,10 @@ func (l *Lifecycle) save(ctx context.Context, s Connection, f *license.File, aud
 }
 
 func (l *Lifecycle) Apply(ctx context.Context, action, server, code string, raw []byte, audit store.SettingsAudit, now time.Time) error {
+	return l.ApplyWithOptions(ctx, action, server, code, raw, audit, now, ApplyOptions{})
+}
+
+func (l *Lifecycle) ApplyWithOptions(ctx context.Context, action, server, code string, raw []byte, audit store.SettingsAudit, now time.Time, opts ApplyOptions) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s, err := l.Status(ctx)
@@ -82,7 +95,7 @@ func (l *Lifecycle) Apply(ctx context.Context, action, server, code string, raw 
 		if err != nil {
 			return err
 		}
-		if err := l.rejectOlder(ctx, f); err != nil {
+		if err := l.rejectOlder(ctx, f, s.Revoked); err != nil {
 			return err
 		}
 		return l.save(ctx, Connection{URL: server}, &f, audit, now)
@@ -91,12 +104,24 @@ func (l *Lifecycle) Apply(ctx context.Context, action, server, code string, raw 
 		if err != nil {
 			return err
 		}
-		if err := l.rejectOlder(ctx, f); err != nil {
+		if err := l.rejectOlder(ctx, f, s.Revoked); err != nil {
 			return err
 		}
-		if s.Revoked {
-			if old, err := l.DB.GetInstanceLicense(ctx); err != nil || old != nil && !f.License.IssuedAt.After(old.IssuedAt) {
-				return errors.New("a newly issued license is required after revocation")
+		if s.URL != "" {
+			if !opts.ConfirmOffline {
+				return ErrOfflineSwitchConfirmRequired
+			}
+			old, err := l.DB.GetInstanceLicense(ctx)
+			if err != nil {
+				return err
+			}
+			if old != nil && !old.IssuedAt.IsZero() && !f.License.IssuedAt.After(old.IssuedAt) {
+				return errors.New("a newly issued offline license is required to disconnect from the license server")
+			}
+			audit.Action = "license.mode_offline"
+			audit.Details = map[string]string{
+				"previous_url": s.URL,
+				"key_id":       f.License.KeyID,
 			}
 		}
 		return l.save(ctx, Connection{}, &f, audit, now)
@@ -112,12 +137,24 @@ func (l *Lifecycle) Apply(ctx context.Context, action, server, code string, raw 
 	}
 }
 
-func (l *Lifecycle) rejectOlder(ctx context.Context, f license.File) error {
+func (l *Lifecycle) rejectOlder(ctx context.Context, f license.File, revoked bool) error {
 	old, err := l.DB.GetInstanceLicense(ctx)
 	if err != nil {
 		return err
 	}
-	if old != nil && (f.License.IssuedAt.Before(old.IssuedAt) || old.FormatVersion == 2 && f.License.FormatVersion != 2) {
+	if old == nil {
+		return nil
+	}
+	if old.FormatVersion == 2 && f.License.FormatVersion != 2 {
+		return errors.New("older license format cannot replace v2 license")
+	}
+	if revoked {
+		if !f.License.IssuedAt.After(old.IssuedAt) {
+			return errors.New("a newly issued license is required after revocation")
+		}
+		return nil
+	}
+	if f.License.IssuedAt.Before(old.IssuedAt) {
 		return errors.New("older license cannot replace the installed license")
 	}
 	return nil
@@ -156,17 +193,8 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 		if err != nil {
 			return err
 		}
-		if err := l.rejectOlder(ctx, incoming); err != nil {
+		if err := l.rejectOlder(ctx, incoming, s.Revoked); err != nil {
 			return err
-		}
-		if s.Revoked {
-			old, err := l.DB.GetInstanceLicense(ctx)
-			if err != nil {
-				return err
-			}
-			if old != nil && !incoming.License.IssuedAt.After(old.IssuedAt) {
-				return errors.New("a newly issued license is required after revocation")
-			}
 		}
 		f = &incoming
 	}

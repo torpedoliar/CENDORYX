@@ -1579,7 +1579,10 @@ export type ApiLicense = {
   server_warning?: boolean
 }
 
-export async function updateLicense(base: string, body: { action: 'activate' | 'switch' | 'import'; url?: string; code?: string; file?: unknown }) {
+export async function updateLicense(
+  base: string,
+  body: { action: 'activate' | 'switch' | 'import'; url?: string; code?: string; file?: unknown; confirm_offline?: boolean },
+) {
   const res = await fetch(base + '/v1/instance/license', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) })
   if (!res.ok) throw await readApiError(res)
 }

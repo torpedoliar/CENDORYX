@@ -83,10 +83,17 @@ async function main() {
     assert.ok(switched.last_check_in)
     console.log('ok: switched via Chrome; renewal 80 seats and verified check-in')
     const offline = await central(context.request,b,'POST','/v1/offline/sign',{ customer_id:customer.id,seats:90,edition:'enterprise',term:'monthly',months:3,request },201)
+    const filePayload = { name:'license.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(offline.license)) }
+    await page.getByLabel('Upload signed license').setInputFiles(filePayload)
+    await page.getByTestId('confirm-dialog-cancel').click()
+    assert.equal((await state()).server_url, b, 'cancelling offline confirmation must keep server_url')
     const uploaded = page.waitForResponse(r => r.url() === `${mdm}/v1/instance/license` && r.request().method() === 'POST')
-    await page.getByLabel('Upload signed license').setInputFiles({name:'license.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(offline.license))})
+    await page.getByLabel('Upload signed license').setInputFiles(filePayload)
+    await page.getByTestId('confirm-dialog-proceed').click()
     const response = await uploaded
     assert.equal(response.status(),204, await response.text())
+    assert.equal(JSON.parse(response.request().postData()).confirm_offline, true)
+    await page.getByText('License settings saved.',{ exact:true }).waitFor()
     const imported = await state()
     assert.equal(imported.seats,90)
     assert.ok(!imported.server_url)

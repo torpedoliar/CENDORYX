@@ -16,6 +16,7 @@ const KNOWN_ERROR_CODES = new Set([
   'license_server_unavailable',
   'license_unavailable',
   'license_error',
+  'offline_confirmation_required',
   'update_rejected',
   'rollback_rejected',
   'delivery_failed',

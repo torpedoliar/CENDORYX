@@ -18,10 +18,13 @@ import (
 const SettingsChannel = "cendoryx_settings"
 
 // SettingsAudit names who changed instance settings and in which tenant's trail the change
-// is recorded. A zero value (seeding at startup) writes no audit row.
+// is recorded. A zero value (seeding at startup) writes no audit row. Action and Details
+// optionally record an additional domain audit event inside the same transaction.
 type SettingsAudit struct {
 	TenantID string
 	Actor    AuditActor
+	Action   string
+	Details  map[string]string
 }
 
 // ListInstanceSettings returns every stored setting as raw JSON, keyed by setting key.
@@ -83,6 +86,11 @@ func (p *PG) PutInstanceSettings(ctx context.Context, values map[string][]byte, 
 			details := map[string]string{"keys": strings.Join(keys, ",")}
 			if err := recordAudit(ctx, tx, ids.Normalize(audit.TenantID), nil, audit.Actor, "instance.settings.update", details); err != nil {
 				return 0, fmt.Errorf("record audit: %w", err)
+			}
+			if audit.Action != "" {
+				if err := recordAudit(ctx, tx, ids.Normalize(audit.TenantID), nil, audit.Actor, audit.Action, audit.Details); err != nil {
+					return 0, fmt.Errorf("record audit: %w", err)
+				}
 			}
 		}
 		return changed, nil
