@@ -22,6 +22,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -61,6 +63,10 @@ func main() {
 		if err := runRestoreRecoveryPack(configPath, rest, os.Stdout); err != nil {
 			log.Fatal(err)
 		}
+	case "encrypt-bootstrap":
+		if err := runEncryptBootstrap(rest); err != nil {
+			log.Fatal(err)
+		}
 	case "decrypt-bootstrap":
 		if err := runDecryptBootstrap(rest); err != nil {
 			log.Fatal(err)
@@ -70,7 +76,7 @@ func main() {
 			log.Fatal(err)
 		}
 	default:
-		log.Fatalf("unknown subcommand %q (expected serve, bootstrap-operator, restore-recovery-pack, decrypt-bootstrap, or reset-totp)", sub)
+		log.Fatalf("unknown subcommand %q (expected serve, bootstrap-operator, restore-recovery-pack, encrypt-bootstrap, decrypt-bootstrap, or reset-totp)", sub)
 	}
 }
 
@@ -306,7 +312,9 @@ func bootstrapOperatorWithStore(ctx context.Context, st licenseserver.Store, box
 func runRestoreRecoveryPack(configPath string, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("restore-recovery-pack", flag.ContinueOnError)
 	file := fs.String("file", "", "path to cendoryx-license-recovery-pack.json")
-	passphrase := fs.String("passphrase", "", "recovery pack passphrase")
+	passphrase := fs.String("passphrase", "", "recovery pack passphrase (legacy; prefer CENDORYX_RECOVERY_PASSPHRASE or --passphrase-file)")
+	passFile := fs.String("passphrase-file", "", "path to file containing recovery pack passphrase")
+	passFD := fs.Int("passphrase-fd", -1, "file descriptor to read recovery pack passphrase from (Unix)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -315,10 +323,15 @@ func runRestoreRecoveryPack(configPath string, args []string, out io.Writer) err
 	}
 	pass := strings.TrimSpace(*passphrase)
 	if pass == "" {
-		pass = strings.TrimSpace(os.Getenv("CENDORYX_RECOVERY_PASSPHRASE"))
+		var err error
+		pass, err = readSecretPassphrase(*passFile, *passFD, "CENDORYX_RECOVERY_PASSPHRASE")
+		if err != nil {
+			return err
+		}
+		pass = strings.TrimSpace(pass)
 	}
 	if pass == "" {
-		return errors.New("--passphrase or CENDORYX_RECOVERY_PASSPHRASE is required")
+		return errors.New("CENDORYX_RECOVERY_PASSPHRASE, --passphrase-file, or --passphrase-fd is required")
 	}
 	data, err := os.ReadFile(*file)
 	if err != nil {
@@ -355,15 +368,185 @@ func runRestoreRecoveryPack(configPath string, args []string, out io.Writer) err
 	return nil
 }
 
+func hasLiteralPassphraseFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		if a == "--passphrase" || a == "-passphrase" ||
+			strings.HasPrefix(a, "--passphrase=") || strings.HasPrefix(a, "-passphrase=") {
+			return true
+		}
+	}
+	return false
+}
+
+func parseBootstrapCryptoArgs(cmdName string, args []string) (passFile string, passFD int, pos []string, err error) {
+	if hasLiteralPassphraseFlag(args) {
+		return "", -1, nil, fmt.Errorf("%s: --passphrase in argv is rejected; use --passphrase-file, --passphrase-fd, or CENDORYX_BACKUP_PASSPHRASE", cmdName)
+	}
+	passFD = -1
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--":
+			pos = append(pos, args[i+1:]...)
+			return passFile, passFD, pos, nil
+		case a == "--passphrase-file" || a == "-passphrase-file":
+			if i+1 >= len(args) {
+				return "", -1, nil, fmt.Errorf("%s: --passphrase-file requires a path", cmdName)
+			}
+			passFile = args[i+1]
+			i++
+		case strings.HasPrefix(a, "--passphrase-file=") || strings.HasPrefix(a, "-passphrase-file="):
+			_, val, _ := strings.Cut(a, "=")
+			passFile = val
+		case a == "--passphrase-fd" || a == "-passphrase-fd":
+			if i+1 >= len(args) {
+				return "", -1, nil, fmt.Errorf("%s: --passphrase-fd requires a file descriptor", cmdName)
+			}
+			n, perr := strconv.Atoi(args[i+1])
+			if perr != nil || n < 0 {
+				return "", -1, nil, fmt.Errorf("%s: invalid --passphrase-fd", cmdName)
+			}
+			passFD = n
+			i++
+		case strings.HasPrefix(a, "--passphrase-fd=") || strings.HasPrefix(a, "-passphrase-fd="):
+			_, val, _ := strings.Cut(a, "=")
+			n, perr := strconv.Atoi(val)
+			if perr != nil || n < 0 {
+				return "", -1, nil, fmt.Errorf("%s: invalid --passphrase-fd", cmdName)
+			}
+			passFD = n
+		case strings.HasPrefix(a, "-"):
+			return "", -1, nil, fmt.Errorf("%s: unknown flag %s", cmdName, a)
+		default:
+			pos = append(pos, a)
+		}
+	}
+	return passFile, passFD, pos, nil
+}
+
+func readSecretPassphrase(passFile string, passFD int, envVar string) (string, error) {
+	if passFile != "" && passFD >= 0 {
+		return "", errors.New("specify only one of --passphrase-file or --passphrase-fd")
+	}
+	if passFile != "" {
+		info, err := os.Lstat(passFile)
+		if err != nil {
+			return "", fmt.Errorf("stat --passphrase-file: %w", err)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return "", errors.New("--passphrase-file must be a regular file, not a symlink")
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+			return "", errors.New("--passphrase-file permissions are too open (require 0600 or stricter)")
+		}
+		raw, err := os.ReadFile(passFile)
+		if err != nil {
+			return "", fmt.Errorf("read --passphrase-file: %w", err)
+		}
+		return strings.TrimRight(string(raw), "\r\n"), nil
+	}
+	if passFD >= 0 {
+		if runtime.GOOS == "windows" {
+			return "", errors.New("--passphrase-fd is only supported on Unix; use --passphrase-file or " + envVar)
+		}
+		f := os.NewFile(uintptr(passFD), "passphrase-fd")
+		if f == nil {
+			return "", errors.New("invalid --passphrase-fd")
+		}
+		if passFD > 2 {
+			defer func() { _ = f.Close() }()
+		}
+		raw, err := io.ReadAll(io.LimitReader(f, 64*1024))
+		if err != nil {
+			return "", fmt.Errorf("read --passphrase-fd: %w", err)
+		}
+		return strings.TrimRight(string(raw), "\r\n"), nil
+	}
+	return os.Getenv(envVar), nil
+}
+
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".cdx-bootstrap-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if runtime.GOOS != "windows" {
+		if err := tmp.Chmod(mode); err != nil {
+			_ = tmp.Close()
+			return err
+		}
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(path, mode)
+	}
+	return nil
+}
+
+func runEncryptBootstrap(args []string) error {
+	passFile, passFD, pos, err := parseBootstrapCryptoArgs("encrypt-bootstrap", args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 2 {
+		return errors.New("usage: encrypt-bootstrap [--passphrase-file <path> | --passphrase-fd <n>] <in.conf> <out.conf.enc>")
+	}
+	pass, err := readSecretPassphrase(passFile, passFD, "CENDORYX_BACKUP_PASSPHRASE")
+	if err != nil {
+		return err
+	}
+	pass = strings.TrimSpace(pass)
+	if len(pass) < 12 {
+		return errors.New("backup passphrase must be at least 12 characters")
+	}
+	plain, err := os.ReadFile(pos[0])
+	if err != nil {
+		return err
+	}
+	sealed, err := backup.SealBootstrap(plain, pass)
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(pos[1], sealed, 0o600)
+}
+
 func runDecryptBootstrap(args []string) error {
-	if len(args) != 2 {
-		return errors.New("usage: decrypt-bootstrap <encrypted.conf.enc> <out.conf>")
+	passFile, passFD, pos, err := parseBootstrapCryptoArgs("decrypt-bootstrap", args)
+	if err != nil {
+		return err
 	}
-	pass := os.Getenv("CENDORYX_BACKUP_PASSPHRASE")
+	if len(pos) != 2 {
+		return errors.New("usage: decrypt-bootstrap [--passphrase-file <path> | --passphrase-fd <n>] <encrypted.conf.enc> <out.conf>")
+	}
+	pass, err := readSecretPassphrase(passFile, passFD, "CENDORYX_BACKUP_PASSPHRASE")
+	if err != nil {
+		return err
+	}
 	if pass == "" {
-		return errors.New("CENDORYX_BACKUP_PASSPHRASE is required")
+		return errors.New("CENDORYX_BACKUP_PASSPHRASE, --passphrase-file, or --passphrase-fd is required")
 	}
-	sealed, err := os.ReadFile(args[0])
+	sealed, err := os.ReadFile(pos[0])
 	if err != nil {
 		return err
 	}
@@ -371,7 +554,7 @@ func runDecryptBootstrap(args []string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(args[1], plain, 0o600)
+	return writeFileAtomic(pos[1], plain, 0o600)
 }
 
 func isLoopbackListen(addr string) bool {

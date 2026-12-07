@@ -4,8 +4,9 @@
 #
 #   sudo ./install-license-server.sh
 #   sudo ./install-license-server.sh --unattended --proxy-ip 10.0.0.2 [--port 18800]
-#   sudo ./install-license-server.sh upgrade
-#   sudo ./install-license-server.sh restore <backup.zip|backup.tar.gz>
+#   sudo ./install-license-server.sh upgrade [--unattended] [--port 18800] [--proxy-ip 10.0.0.2]
+#   sudo ./install-license-server.sh backup [--passphrase-file <path> | --passphrase-fd <n> | --passphrase-stdin]
+#   sudo ./install-license-server.sh restore <backup.tar.gz|backup.zip> [--passphrase-file <path> | --passphrase-fd <n> | --passphrase-stdin] [--use-local-conf] [--reject-legacy-plaintext]
 #   sudo ./install-license-server.sh uninstall [--purge]
 set -euo pipefail
 export LC_ALL=C
@@ -17,6 +18,7 @@ CONF="$CONF_DIR/license-server.conf"
 INSTALLER_CONF="$CONF_DIR/installer.conf"
 DATA_DIR=/var/lib/cendoryx-license-server
 BACKUP_DIR="$DATA_DIR/backups"
+SNAPSHOT_DIR="$DATA_DIR/snapshots"
 SERVICE=cendoryx-license-server
 UPDATER_SERVICE=cendoryx-license-updater
 UPDATER_CONF="$CONF_DIR/updater.conf"
@@ -33,22 +35,53 @@ PORT=""
 OLD_PORT=""
 OLD_PROXY_IP=""
 RESTORE_FILE=""
-PASSPHRASE=""
+PASSPHRASE_FILE=""
+PASSPHRASE_FD=""
+PASSPHRASE_STDIN=0
+USE_LOCAL_CONF=0
+REJECT_LEGACY_PLAINTEXT=0
+
+declare -a CLEANUP_DIRS=()
+cleanup_on_exit() {
+  local d
+  for d in "${CLEANUP_DIRS[@]:-}"; do
+    [ -n "$d" ] && rm -rf "$d" 2>/dev/null || true
+  done
+  unset CENDORYX_BACKUP_PASSPHRASE 2>/dev/null || true
+}
+trap cleanup_on_exit EXIT
+
+make_stage() {
+  local d
+  d="$(mktemp -d)"
+  chown root:root "$d"
+  chmod 0700 "$d"
+  CLEANUP_DIRS+=("$d")
+  echo "$d"
+}
 
 say()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
-usage() { sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    install|upgrade|uninstall) MODE="$1" ;;
+    install|upgrade|uninstall|backup) MODE="$1" ;;
     restore) MODE=restore; RESTORE_FILE="${2:-}"; shift ;;
     --unattended) UNATTENDED=1 ;;
     --purge) PURGE=1 ;;
     --proxy-ip) PROXY_IP="${2:-}"; shift ;;
     --port|--listen) PORT="${2:-}"; PORT="${PORT##*:}"; shift ;;
-    --passphrase) PASSPHRASE="${2:-}"; shift ;;
+    --passphrase|--passphrase=*)
+      die "--passphrase in command-line arguments is rejected; use --passphrase-file, --passphrase-fd, --passphrase-stdin, or CENDORYX_BACKUP_PASSPHRASE" ;;
+    --passphrase-file) PASSPHRASE_FILE="${2:-}"; shift ;;
+    --passphrase-file=*) PASSPHRASE_FILE="${1#--passphrase-file=}" ;;
+    --passphrase-fd) PASSPHRASE_FD="${2:-}"; shift ;;
+    --passphrase-fd=*) PASSPHRASE_FD="${1#--passphrase-fd=}" ;;
+    --passphrase-stdin) PASSPHRASE_STDIN=1 ;;
+    --use-local-conf) USE_LOCAL_CONF=1 ;;
+    --reject-legacy-plaintext) REJECT_LEGACY_PLAINTEXT=1 ;;
     -h|--help) usage ;;
     *) die "unknown argument: $1 (see --help)" ;;
   esac
@@ -76,7 +109,86 @@ psql_db() { as_pg psql -v ON_ERROR_STOP=1 -q -d "$DB" "$@"; }
 interactive() { [ "$UNATTENDED" -eq 0 ] && { [ -t 0 ] || [ "${CENDORYX_INSTALL_INTERACTIVE:-}" = 1 ]; }; }
 
 conf_port() { [ -f "$CONF" ] && sed -n "s/^$1=.*:\([0-9][0-9]*\)[[:space:]]*\$/\1/p" "$CONF" | tail -1; return 0; }
+conf_port_from() { local f="$1" k="$2"; [ -f "$f" ] && sed -n "s/^$k=.*:\([0-9][0-9]*\)[[:space:]]*\$/\1/p" "$f" | tail -1; return 0; }
 remembered_proxy() { [ -f "$INSTALLER_CONF" ] && sed -n 's/^PROXY_IP=//p' "$INSTALLER_CONF" | tail -1; return 0; }
+
+crypto_bin() {
+  if [ -x "$PKG_DIR/cendoryx-license-server" ]; then
+    echo "$PKG_DIR/cendoryx-license-server"
+  elif [ -x "$PREFIX/bin/cendoryx-license-server" ]; then
+    echo "$PREFIX/bin/cendoryx-license-server"
+  else
+    die "cendoryx-license-server binary not found"
+  fi
+}
+
+trim_ws() {
+  local s="$1"
+  s="${s#"${s%%[![:space:]]*}"}"
+  s="${s%"${s##*[![:space:]]}"}"
+  printf '%s' "$s"
+}
+
+resolve_passphrase() {
+  local purpose="$1" out_file="$2" confirm="${3:-0}"
+  local src_count=0 pass="" pass2="" perm="" owner=""
+
+  [ -n "$PASSPHRASE_FILE" ] && src_count=$((src_count + 1))
+  [ -n "$PASSPHRASE_FD" ] && src_count=$((src_count + 1))
+  [ "$PASSPHRASE_STDIN" -eq 1 ] && src_count=$((src_count + 1))
+  [ "$src_count" -le 1 ] || die "specify at most one of --passphrase-file, --passphrase-fd, or --passphrase-stdin"
+
+  if [ -n "$PASSPHRASE_FILE" ]; then
+    [ -e "$PASSPHRASE_FILE" ] || die "--passphrase-file not found"
+    [ ! -L "$PASSPHRASE_FILE" ] || die "--passphrase-file must not be a symlink"
+    [ -f "$PASSPHRASE_FILE" ] || die "--passphrase-file must be a regular file"
+    owner="$(stat -c '%u' "$PASSPHRASE_FILE")"
+    [ "$owner" -eq 0 ] || [ "$owner" -eq "$(id -u)" ] || die "--passphrase-file must be owned by root"
+    perm="$(stat -c '%a' "$PASSPHRASE_FILE")"
+    if [ $(( 8#$perm & 8#077 )) -ne 0 ]; then
+      die "--passphrase-file permissions ($perm) are too open; require 0600 or stricter"
+    fi
+    IFS= read -r pass <"$PASSPHRASE_FILE" || true
+    pass="${pass%$'\r'}"
+  elif [ -n "$PASSPHRASE_FD" ]; then
+    case "$PASSPHRASE_FD" in ''|*[!0-9]*) die "invalid --passphrase-fd" ;; esac
+    IFS= read -r -u "$PASSPHRASE_FD" pass || true
+    pass="${pass%$'\r'}"
+  elif [ "$PASSPHRASE_STDIN" -eq 1 ]; then
+    IFS= read -r pass || true
+    pass="${pass%$'\r'}"
+  elif [ -n "${CENDORYX_BACKUP_PASSPHRASE:-}" ]; then
+    pass="$CENDORYX_BACKUP_PASSPHRASE"
+  elif interactive; then
+    if [ "$confirm" -eq 1 ]; then
+      read -r -s -p "Backup passphrase ($purpose, min 12 chars): " pass || true
+      echo >&2
+      read -r -s -p "Confirm backup passphrase: " pass2 || true
+      echo >&2
+      [ "$pass" = "$pass2" ] || die "backup passphrases do not match"
+    else
+      read -r -s -p "Backup passphrase ($purpose): " pass || true
+      echo >&2
+    fi
+  fi
+
+  unset CENDORYX_BACKUP_PASSPHRASE 2>/dev/null || true
+
+  if [ "$confirm" -eq 1 ]; then
+    pass="$(trim_ws "$pass")"
+    [ "${#pass}" -ge 12 ] || die "backup passphrase must be at least 12 characters (use --passphrase-file, --passphrase-fd, --passphrase-stdin, or CENDORYX_BACKUP_PASSPHRASE)"
+  else
+    [ -n "$pass" ] || die "encrypted bootstrap requires --passphrase-file, --passphrase-fd, --passphrase-stdin, or CENDORYX_BACKUP_PASSPHRASE"
+  fi
+
+  (
+    umask 077
+    printf '%s' "$pass" >"$out_file"
+    chmod 0600 "$out_file"
+  )
+  pass=""
+  pass2=""
+}
 
 listening() {
   local hex
@@ -156,7 +268,9 @@ remember_network() {
 }
 
 sync_bootstrap() {
-  sed -i -e "s|^CENDORYX_CENTRAL_LISTEN_ADDR=.*|CENDORYX_CENTRAL_LISTEN_ADDR=0.0.0.0:${PORT}|" "$CONF"
+  sed -i -e "s|^CENDORYX_CENTRAL_LISTEN_ADDR=.*|CENDORYX_CENTRAL_LISTEN_ADDR=0.0.0.0:${PORT}|" \
+    -e "s|^CENDORYX_CENTRAL_DATA_DIR=.*|CENDORYX_CENTRAL_DATA_DIR=${DATA_DIR}|" \
+    -e "s|@127\.0\.0\.1:[0-9][0-9]*/${DB}|@127.0.0.1:5432/${DB}|" "$CONF"
   [ "$OLD_PORT" = "$PORT" ] || say "bootstrap file: port is now $PORT"
   ensure_updater_config
 }
@@ -284,12 +398,24 @@ ensure_user_and_dirs() {
   install -d -m 0755 "$PREFIX" "$PREFIX/bin" "$PREFIX/share"
   install -d -m 0750 -o root -g "$SVC_USER" "$CONF_DIR"
   install -d -m 0750 -o "$SVC_USER" -g "$SVC_USER" "$DATA_DIR" "$BACKUP_DIR" "$DATA_DIR/releases"
+  install -d -m 0700 -o root -g root "$SNAPSHOT_DIR"
 }
 
-install_files() {
+validate_package_dir() {
   [ -f "$PKG_DIR/cendoryx-license-server" ] || die "cendoryx-license-server binary missing"
   [ -f "$PKG_DIR/license-server-role.sql" ] || die "license-server-role.sql missing"
   [ -d "$PKG_DIR/migrations-central" ] || die "migrations-central/ missing"
+  local magic
+  magic="$(od -An -tx1 -N4 "$PKG_DIR/cendoryx-license-server" 2>/dev/null | tr -d ' \n')"
+  [ "$magic" = "7f454c46" ] || die "cendoryx-license-server is not a valid ELF executable"
+  if [ -f "$PKG_DIR/cendoryx-updater" ]; then
+    magic="$(od -An -tx1 -N4 "$PKG_DIR/cendoryx-updater" 2>/dev/null | tr -d ' \n')"
+    [ "$magic" = "7f454c46" ] || die "cendoryx-updater is not a valid ELF executable"
+  fi
+}
+
+install_files() {
+  validate_package_dir
 
   install -m 0755 "$PKG_DIR/cendoryx-license-server" "$PREFIX/bin/cendoryx-license-server.new"
   if [ -f "$PKG_DIR/cendoryx-updater" ]; then
@@ -297,7 +423,12 @@ install_files() {
   fi
   rm -rf "$PREFIX/share/migrations-central.new"
   cp -r "$PKG_DIR/migrations-central" "$PREFIX/share/migrations-central.new"
+  [ -f "$PREFIX/share/license-server-role.sql" ] && cp -a "$PREFIX/share/license-server-role.sql" "$PREFIX/share/license-server-role.sql.old" || true
   install -m 0644 "$PKG_DIR/license-server-role.sql" "$PREFIX/share/license-server-role.sql"
+  if [ -f "$PKG_DIR/VERSION" ]; then
+    [ -f "$PREFIX/share/VERSION" ] && cp -a "$PREFIX/share/VERSION" "$PREFIX/share/VERSION.old" || true
+    install -m 0644 "$PKG_DIR/VERSION" "$PREFIX/share/VERSION"
+  fi
   chmod -R a+rX "$PREFIX/share"
   [ -f "$PREFIX/bin/cendoryx-license-server" ] && mv -f "$PREFIX/bin/cendoryx-license-server" "$PREFIX/bin/cendoryx-license-server.old"
   mv -f "$PREFIX/bin/cendoryx-license-server.new" "$PREFIX/bin/cendoryx-license-server"
@@ -305,8 +436,9 @@ install_files() {
     [ -f "$PREFIX/bin/cendoryx-updater" ] && mv -f "$PREFIX/bin/cendoryx-updater" "$PREFIX/bin/cendoryx-updater.old"
     mv -f "$PREFIX/bin/cendoryx-updater.new" "$PREFIX/bin/cendoryx-updater"
   fi
-  rm -rf "$PREFIX/share/migrations-central"
-  mv "$PREFIX/share/migrations-central.new" "$PREFIX/share/migrations-central"
+  rm -rf "$PREFIX/share/migrations-central.old"
+  [ -d "$PREFIX/share/migrations-central" ] && mv -f "$PREFIX/share/migrations-central" "$PREFIX/share/migrations-central.old"
+  mv -f "$PREFIX/share/migrations-central.new" "$PREFIX/share/migrations-central"
 }
 
 db_password() {
@@ -464,19 +596,168 @@ wait_ready() {
   return 1
 }
 
-backup() {
-  local label="$1" ts out tmp
+pack_data_dir() {
+  local out_tar="$1"
+  if [ -d "$DATA_DIR" ]; then
+    tar -C "$DATA_DIR" \
+      --exclude=./backups --exclude=./backups/\* \
+      --exclude=./snapshots --exclude=./snapshots/\* \
+      --exclude=./releases --exclude=./releases/\* \
+      --exclude=./setup-code.txt \
+      -czf "$out_tar" .
+  else
+    local empty
+    empty="$(make_stage)"
+    tar -C "$empty" -czf "$out_tar" .
+  fi
+}
+
+create_encrypted_backup() {
+  local label="$1" ts out out_tmp tmp pass_file bin
+  [ -f "$CONF" ] || die "no installation found ($CONF missing); run install first"
+  bin="$(crypto_bin)"
+  tmp="$(make_stage)"
+  pass_file="$tmp/.passphrase"
+  resolve_passphrase "encrypt license-server.conf.enc" "$pass_file" 1
+
+  ensure_postgres
+  install -d -m 0750 -o "$SVC_USER" -g "$SVC_USER" "$BACKUP_DIR"
+
+  as_pg pg_dump -Fc -d "$DB" >"$tmp/db.dump"
+  as_pg pg_restore -l <"$tmp/db.dump" >/dev/null || die "pg_dump verification (pg_restore -l) failed"
+
+  "$bin" encrypt-bootstrap --passphrase-file "$pass_file" "$CONF" "$tmp/license-server.conf.enc" || {
+    rm -f "$pass_file"
+    die "failed to encrypt license-server.conf"
+  }
+  rm -f "$pass_file"
+
+  pack_data_dir "$tmp/data.tar.gz"
+
   ts="$(date -u +%Y%m%dT%H%M%SZ)"
   out="$BACKUP_DIR/cendoryx-license-$label-$ts.tar.gz"
-  tmp="$(mktemp -d)"
-  chmod 0755 "$tmp"
-  as_pg pg_dump -Fc -d "$DB" >"$tmp/db.dump"
-  cp -a "$CONF" "$tmp/license-server.conf"
-  tar -C "$DATA_DIR" --exclude=./backups -czf "$tmp/data.tar.gz" .
-  tar -C "$tmp" -czf "$out" db.dump license-server.conf data.tar.gz
-  chmod 0600 "$out"
-  rm -rf "$tmp"
+  out_tmp="$(mktemp "$BACKUP_DIR/.cendoryx-bk-XXXXXX")"
+  chmod 0600 "$out_tmp"
+  tar -C "$tmp" -czf "$out_tmp" db.dump license-server.conf.enc data.tar.gz
+  chmod 0600 "$out_tmp"
+  mv -f "$out_tmp" "$out"
   echo "$out"
+}
+
+create_local_pre_upgrade_snapshot() {
+  local ts out out_tmp tmp db_sha ver listen_port
+  tmp="$(make_stage)"
+  install -d -m 0700 -o root -g root "$SNAPSHOT_DIR"
+
+  as_pg pg_dump -Fc -d "$DB" >"$tmp/db.dump"
+  as_pg pg_restore -l <"$tmp/db.dump" >/dev/null || die "pre-upgrade pg_dump verification failed"
+
+  db_sha="$(sha256sum "$tmp/db.dump" | awk '{print $1}')"
+  ver="unknown"
+  if [ -f "$PREFIX/share/VERSION" ]; then
+    ver="$(tr -d '\r\n"' <"$PREFIX/share/VERSION")"
+  elif [ -f "$PKG_DIR/VERSION" ]; then
+    ver="$(tr -d '\r\n"' <"$PKG_DIR/VERSION")"
+  fi
+  listen_port="$(conf_port CENDORYX_CENTRAL_LISTEN_ADDR)"
+  [ -n "$listen_port" ] || listen_port="18800"
+  ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+  cat >"$tmp/snapshot-manifest.json" <<EOF
+{
+  "kind": "local-pre-upgrade",
+  "has_bootstrap": false,
+  "version": "${ver}",
+  "pg_port": 5432,
+  "listen_port": ${listen_port},
+  "db_sha256": "${db_sha}",
+  "created_at": "${ts}"
+}
+EOF
+
+  pack_data_dir "$tmp/data.tar.gz"
+
+  local fname_ts
+  fname_ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  out="$SNAPSHOT_DIR/cendoryx-license-pre-upgrade-$fname_ts.local.tar.gz"
+  out_tmp="$(mktemp "$SNAPSHOT_DIR/.cendoryx-snap-XXXXXX")"
+  chown root:root "$out_tmp"
+  chmod 0600 "$out_tmp"
+  tar -C "$tmp" -czf "$out_tmp" db.dump snapshot-manifest.json data.tar.gz
+  chown root:root "$out_tmp"
+  chmod 0600 "$out_tmp"
+  mv -f "$out_tmp" "$out"
+  echo "$out"
+}
+
+validate_tar_gz_entries() {
+  local archive="$1" entry line ftype
+  while IFS= read -r entry; do
+    case "$entry" in
+      /*|*/../*|*/..|../*|..)
+        die "unsafe path in archive: $entry" ;;
+    esac
+  done < <(tar -tzf "$archive")
+
+  while IFS= read -r line; do
+    ftype="${line:0:1}"
+    case "$ftype" in
+      -|d) ;;
+      *) die "unsafe entry type '$ftype' in archive" ;;
+    esac
+  done < <(tar -tvzf "$archive")
+}
+
+validate_and_extract_archive() {
+  local archive="$1" dest="$2"
+  case "$archive" in
+    *.zip)
+      if command -v python3 >/dev/null; then
+        python3 - "$archive" "$dest" <<'PY' || die "unsafe or invalid zip archive"
+import os, posixpath, stat, sys, zipfile
+
+arc, dest = sys.argv[1], os.path.realpath(sys.argv[2])
+with zipfile.ZipFile(arc) as zf:
+    for info in zf.infolist():
+        name = info.filename.replace("\\", "/")
+        if not name or name.startswith("/") or (len(name) > 1 and name[1] == ":"):
+            raise SystemExit(f"unsafe absolute path: {info.filename}")
+        parts = [p for p in name.split("/") if p not in ("", ".")]
+        if ".." in parts:
+            raise SystemExit(f"path traversal: {info.filename}")
+        mode = (info.external_attr >> 16) & 0o170000
+        if stat.S_ISLNK(mode):
+            raise SystemExit(f"symlink entry rejected: {info.filename}")
+        if info.is_dir():
+            if parts:
+                os.makedirs(os.path.join(dest, *parts), exist_ok=True)
+            continue
+        target = os.path.realpath(os.path.join(dest, *parts))
+        if target != dest and not target.startswith(dest + os.sep):
+            raise SystemExit(f"escaping path: {info.filename}")
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with zf.open(info, "r") as src, open(target, "wb") as dst:
+            dst.write(src.read())
+PY
+      else
+        command -v unzip >/dev/null || die "unzip or python3 is required for .zip archives"
+        local zline
+        while IFS= read -r zline; do
+          case "$zline" in
+            /*|*/../*|*/..|../*|..) die "unsafe path in zip archive: $zline" ;;
+          esac
+        done < <(unzip -Z1 "$archive")
+        if unzip -Zl "$archive" | awk '$1 ~ /^l/' | grep -q .; then
+          die "symlink entry rejected in zip archive"
+        fi
+        unzip -q "$archive" -d "$dest"
+      fi
+      ;;
+    *)
+      validate_tar_gz_entries "$archive"
+      tar -C "$dest" -xzf "$archive"
+      ;;
+  esac
 }
 
 print_setup_code() {
@@ -487,6 +768,12 @@ print_setup_code() {
     say "open the License Server UI and complete the first-run setup wizard with this code:"
     printf '\n      \033[1m%s\033[0m\n\n' "$(cat "$code_file")"
   fi
+}
+
+do_backup() {
+  local out
+  out="$(create_encrypted_backup manual)"
+  say "backup written: $out"
 }
 
 do_install() {
@@ -510,59 +797,205 @@ do_install() {
   print_setup_code
 }
 
-do_upgrade() {
-  [ -f "$CONF" ] || die "no installation found ($CONF missing); run install first"
-  ensure_postgres
-  say "backing up before upgrade"
-  local bk change=0
-  bk="$(backup pre-upgrade)"
-  say "backup: $bk"
-  [ -n "$PORT$PROXY_IP" ] && change=1
-  systemctl stop "$SERVICE"
-  if [ "$change" -eq 1 ]; then UNATTENDED=1 choose_network; fi
-  install_files
-  migrate "$(db_password)"
-  if [ "$change" -eq 1 ]; then sync_bootstrap; firewall; remember_network; fi
-  write_units
-  systemctl start "$SERVICE"
-  if wait_ready; then
-    say "upgrade complete"
-    return
+rollback_upgrade() {
+  local snap="$1" unit_bak="$2" upd_unit_bak="$3" changed="$4"
+  warn "upgrade failed; rolling back to previous installation"
+  systemctl stop "$SERVICE" 2>/dev/null || true
+  systemctl stop "$UPDATER_SERVICE" 2>/dev/null || true
+
+  [ -f "$PREFIX/bin/cendoryx-license-server.old" ] && mv -f "$PREFIX/bin/cendoryx-license-server.old" "$PREFIX/bin/cendoryx-license-server" || true
+  [ -f "$PREFIX/bin/cendoryx-updater.old" ] && mv -f "$PREFIX/bin/cendoryx-updater.old" "$PREFIX/bin/cendoryx-updater" || true
+  if [ -d "$PREFIX/share/migrations-central.old" ]; then
+    rm -rf "$PREFIX/share/migrations-central"
+    mv -f "$PREFIX/share/migrations-central.old" "$PREFIX/share/migrations-central"
   fi
-  warn "new version failed readiness check; rolling back"
-  [ -f "$PREFIX/bin/cendoryx-license-server.old" ] && mv -f "$PREFIX/bin/cendoryx-license-server.old" "$PREFIX/bin/cendoryx-license-server"
-  systemctl restart "$SERVICE"
-  wait_ready && warn "rolled back; restore $bk if schema restore needed" || die "rollback failed: restore $bk"
-  exit 1
+  [ -f "$PREFIX/share/license-server-role.sql.old" ] && mv -f "$PREFIX/share/license-server-role.sql.old" "$PREFIX/share/license-server-role.sql" || true
+  [ -f "$PREFIX/share/VERSION.old" ] && mv -f "$PREFIX/share/VERSION.old" "$PREFIX/share/VERSION" || true
+
+  [ -f "$CONF.pre-upgrade" ] && install -m 0640 -o root -g "$SVC_USER" "$CONF.pre-upgrade" "$CONF" || true
+  [ -f "$INSTALLER_CONF.pre-upgrade" ] && install -m 0600 -o root -g root "$INSTALLER_CONF.pre-upgrade" "$INSTALLER_CONF" || true
+  [ -f "$UPDATER_CONF.pre-upgrade" ] && install -m 0600 -o root -g root "$UPDATER_CONF.pre-upgrade" "$UPDATER_CONF" || true
+
+  if [ "$changed" -eq 1 ]; then
+    local new_p="$PORT" new_ip="$PROXY_IP"
+    PORT="$OLD_PORT"
+    PROXY_IP="$OLD_PROXY_IP"
+    OLD_PORT="$new_p"
+    OLD_PROXY_IP="$new_ip"
+    firewall 2>/dev/null || true
+  fi
+
+  [ -f "$unit_bak" ] && cp -f "$unit_bak" "/etc/systemd/system/$SERVICE.service" || true
+  [ -f "$upd_unit_bak" ] && cp -f "$upd_unit_bak" "/etc/systemd/system/$UPDATER_SERVICE.service" || true
+  systemctl daemon-reload 2>/dev/null || true
+
+  if [ -f "/etc/systemd/system/$UPDATER_SERVICE.service" ]; then
+    systemctl restart "$UPDATER_SERVICE" 2>/dev/null || true
+  fi
+  systemctl restart "$SERVICE" 2>/dev/null || true
+
+  if wait_ready; then
+    warn "rolled back to previous binaries; if schema migration already mutated the DB, restore $snap with: $0 restore \"$snap\" --use-local-conf"
+    exit 1
+  fi
+  die "rollback failed: restore $snap with: $0 restore \"$snap\" --use-local-conf"
+}
+
+do_upgrade() {
+  # Phase 1: Pre-validation (fail-before-mutate; zero service/disk/DB mutation).
+  [ -f "$CONF" ] || die "no installation found ($CONF missing); run install first"
+  validate_package_dir
+
+  local change=0 errs="" avail_kb=0
+  OLD_PORT="$(conf_port CENDORYX_CENTRAL_LISTEN_ADDR)"
+  OLD_PROXY_IP="$(remembered_proxy)"
+  [ -n "$PORT$PROXY_IP" ] && change=1
+  [ -n "$PORT" ] || PORT="${OLD_PORT:-18800}"
+  [ -n "$PROXY_IP" ] || PROXY_IP="$OLD_PROXY_IP"
+  errs="$(port_errors)"
+  [ -z "$errs" ] || die "cannot use these settings: $(printf '%s; ' "$errs")run again with another --port"
+  say "network: port $PORT; proxy ${PROXY_IP:-none (local firewall not restricted)}"
+
+  avail_kb="$(df -Pk "$DATA_DIR" | awk 'NR==2 {print $4}')"
+  [ "${avail_kb:-0}" -ge 32768 ] || die "insufficient disk space in $DATA_DIR (${avail_kb} KB free)"
+  avail_kb="$(df -Pk "$PREFIX" | awk 'NR==2 {print $4}')"
+  [ "${avail_kb:-0}" -ge 32768 ] || die "insufficient disk space in $PREFIX (${avail_kb} KB free)"
+
+  ensure_postgres
+
+  # Phase 2: Local pre-upgrade snapshot before stopping service or swapping files.
+  say "creating local pre-upgrade snapshot"
+  local snap
+  snap="$(create_local_pre_upgrade_snapshot)"
+  say "snapshot: $snap"
+
+  install -m 0600 -o root -g root "$CONF" "$CONF.pre-upgrade"
+  [ -f "$INSTALLER_CONF" ] && install -m 0600 -o root -g root "$INSTALLER_CONF" "$INSTALLER_CONF.pre-upgrade" || true
+  [ -f "$UPDATER_CONF" ] && install -m 0600 -o root -g root "$UPDATER_CONF" "$UPDATER_CONF.pre-upgrade" || true
+
+  local unit_stage unit_bak upd_unit_bak
+  unit_stage="$(make_stage)"
+  unit_bak="$unit_stage/$SERVICE.service"
+  upd_unit_bak="$unit_stage/$UPDATER_SERVICE.service"
+  [ -f "/etc/systemd/system/$SERVICE.service" ] && cp -a "/etc/systemd/system/$SERVICE.service" "$unit_bak" || true
+  [ -f "/etc/systemd/system/$UPDATER_SERVICE.service" ] && cp -a "/etc/systemd/system/$UPDATER_SERVICE.service" "$upd_unit_bak" || true
+
+  # Phase 3: Stop service, mutate, and roll back deterministically on any failure.
+  systemctl stop "$SERVICE"
+  systemctl stop "$UPDATER_SERVICE" 2>/dev/null || true
+
+  set +e
+  (
+    set -euo pipefail
+    install_files
+    migrate "$(db_password)"
+    sync_bootstrap
+    if [ "$change" -eq 1 ]; then
+      firewall
+      remember_network
+    fi
+    write_units
+    systemctl start "$SERVICE"
+    wait_ready
+  )
+  local rc=$?
+  set -e
+  if [ "$rc" -ne 0 ]; then
+    rollback_upgrade "$snap" "$unit_bak" "$upd_unit_bak" "$change"
+  fi
+  say "upgrade complete"
 }
 
 do_restore() {
   [ -f "$RESTORE_FILE" ] || die "usage: $0 restore <backup.tar.gz|backup.zip>"
-  ensure_postgres
-  ensure_user_and_dirs
-  local tmp
-  tmp="$(mktemp -d)"
-  chmod 0755 "$tmp"
-  case "$RESTORE_FILE" in
-    *.zip) command -v unzip >/dev/null && unzip -q "$RESTORE_FILE" -d "$tmp" || python3 -m zipfile -e "$RESTORE_FILE" "$tmp" ;;
-    *) tar -C "$tmp" -xzf "$RESTORE_FILE" ;;
-  esac
+
+  local tmp has_plain=0 has_enc=0 has_manifest=0 kind="" bin=""
+  tmp="$(make_stage)"
+  validate_and_extract_archive "$RESTORE_FILE" "$tmp"
   [ -f "$tmp/db.dump" ] || die "not a License Server backup: db.dump missing"
-  [ -f "$tmp/license-server.conf" ] || [ -f "$tmp/license-server.conf.enc" ] || die "license-server.conf(.enc) missing"
-  [ -x "$PREFIX/bin/cendoryx-license-server" ] || install_files
-  if [ ! -f "$tmp/license-server.conf" ] && [ -f "$tmp/license-server.conf.enc" ]; then
-    local pass="${PASSPHRASE:-${CENDORYX_BACKUP_PASSPHRASE:-}}"
-    if [ -z "$pass" ] && interactive; then
-      read -r -s -p "Backup passphrase (to decrypt license-server.conf.enc): " pass || true
-      echo
-    fi
-    [ -n "$pass" ] || die "encrypted bootstrap requires --passphrase or CENDORYX_BACKUP_PASSPHRASE"
-    CENDORYX_BACKUP_PASSPHRASE="$pass" "$PREFIX/bin/cendoryx-license-server" decrypt-bootstrap "$tmp/license-server.conf.enc" "$tmp/license-server.conf" || die "failed to decrypt license-server.conf.enc"
+
+  [ -f "$tmp/license-server.conf" ] && has_plain=1
+  [ -f "$tmp/license-server.conf.enc" ] && has_enc=1
+  [ -f "$tmp/snapshot-manifest.json" ] && has_manifest=1
+
+  # Type C: Ambiguous / tampered archive (both plaintext and encrypted bootstrap).
+  if [ "$has_plain" -eq 1 ] && [ "$has_enc" -eq 1 ]; then
+    die "ambiguous backup archive: contains both license-server.conf and license-server.conf.enc; refusing restore"
   fi
+
+  # Validate data archive before mutating anything.
+  if [ -f "$tmp/data.tar.gz" ]; then
+    validate_tar_gz_entries "$tmp/data.tar.gz"
+  elif [ -f "$tmp/data.zip" ]; then
+    local data_check
+    data_check="$(make_stage)"
+    validate_and_extract_archive "$tmp/data.zip" "$data_check"
+  fi
+
+  # Classify bootstrap source before PostgreSQL or service mutation.
+  if [ "$has_manifest" -eq 1 ]; then
+    if [ "$has_plain" -eq 1 ] || [ "$has_enc" -eq 1 ]; then
+      die "invalid archive: snapshot-manifest.json cannot be combined with license-server.conf(.enc)"
+    fi
+    kind="$(sed -n 's/.*"kind"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/snapshot-manifest.json" | head -1)"
+    [ "$kind" = "local-pre-upgrade" ] || die "unsupported snapshot manifest kind: ${kind:-unknown}"
+    if [ "$USE_LOCAL_CONF" -ne 1 ]; then
+      die "local pre-upgrade snapshot does not contain license-server.conf(.enc); use an encrypted off-host backup on a fresh host, or pass --use-local-conf on the original host"
+    fi
+    local local_conf=""
+    if [ -f "$CONF" ]; then
+      local_conf="$CONF"
+    elif [ -f "$CONF.pre-upgrade" ]; then
+      local_conf="$CONF.pre-upgrade"
+    else
+      die "--use-local-conf requested, but neither $CONF nor $CONF.pre-upgrade exists on this host; restore requires an encrypted off-host backup"
+    fi
+    install -m 0600 -o root -g root "$local_conf" "$tmp/license-server.conf"
+  elif [ "$has_enc" -eq 1 ]; then
+    bin="$(crypto_bin)"
+    local pass_file="$tmp/.passphrase"
+    resolve_passphrase "decrypt license-server.conf.enc" "$pass_file" 0
+    "$bin" decrypt-bootstrap --passphrase-file "$pass_file" "$tmp/license-server.conf.enc" "$tmp/license-server.conf" || {
+      rm -f "$pass_file"
+      die "failed to decrypt license-server.conf.enc"
+    }
+    rm -f "$pass_file"
+  elif [ "$has_plain" -eq 1 ]; then
+    if [ "$REJECT_LEGACY_PLAINTEXT" -eq 1 ]; then
+      die "legacy plaintext backup rejected by --reject-legacy-plaintext"
+    fi
+    warn "LEGACY PLAINTEXT BACKUP: archive contains unencrypted license-server.conf; rotate CENDORYX_CENTRAL_MASTER_KEY and DB credentials and create a new encrypted backup after restore"
+  else
+    die "not a License Server backup: license-server.conf(.enc) or snapshot-manifest.json missing"
+  fi
+
+  # Pre-validate network settings before stopping service or dropping database.
+  local cfg_port errs
+  OLD_PORT="$(conf_port CENDORYX_CENTRAL_LISTEN_ADDR)"
+  OLD_PROXY_IP="$(remembered_proxy)"
+  cfg_port="$(conf_port_from "$tmp/license-server.conf" CENDORYX_CENTRAL_LISTEN_ADDR)"
+  [ -n "$PORT" ] || PORT="${cfg_port:-18800}"
+  [ -n "$PROXY_IP" ] || PROXY_IP="$OLD_PROXY_IP"
+  if ! interactive; then
+    errs="$(port_errors)"
+    [ -z "$errs" ] || die "cannot use these settings: $(printf '%s; ' "$errs")run again with another --port"
+  fi
+
+  # Ensure PostgreSQL tools exist and verify db.dump TOC before stopping service or dropping DB.
+  ensure_postgres
+  as_pg pg_restore -l <"$tmp/db.dump" >/dev/null || die "corrupt or invalid db.dump: pg_restore -l failed"
+
+  # Mutation phase starts here.
+  ensure_user_and_dirs
+  [ -x "$PREFIX/bin/cendoryx-license-server" ] || install_files
+
   systemctl stop "$SERVICE" 2>/dev/null || true
+  systemctl stop "$UPDATER_SERVICE" 2>/dev/null || true
+
   say "restoring database"
   local pw
   pw="$(sed -n "s|^CENDORYX_CENTRAL_DATABASE_URL=postgres://${DB_ROLE}:\([^@]*\)@.*|\1|p" "$tmp/license-server.conf")"
+  [ -n "$pw" ] || die "restored license-server.conf does not contain $DB_ROLE database URL"
   as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$pw" <<SQL
 SELECT format('CREATE ROLE ${DB_ROLE} LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT', :'pw')
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${DB_ROLE}')
@@ -570,16 +1003,37 @@ SELECT format('CREATE ROLE ${DB_ROLE} LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB N
 SQL
   as_pg psql -v ON_ERROR_STOP=1 -qc "DROP DATABASE IF EXISTS $DB WITH (FORCE)"
   as_pg createdb "$DB"
-  chmod 0644 "$tmp/db.dump"
-  as_pg pg_restore --no-owner --role=postgres -d "$DB" "$tmp/db.dump" || warn "pg_restore reported warnings"
-  if [ -f "$tmp/data.tar.gz" ]; then
-    find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name backups -exec rm -rf {} +
-    tar -C "$DATA_DIR" -xzf "$tmp/data.tar.gz"
+  as_pg pg_restore --no-owner --role=postgres --exit-on-error -d "$DB" <"$tmp/db.dump" || die "pg_restore failed"
+
+  if [ -f "$tmp/data.tar.gz" ] || [ -f "$tmp/data.zip" ]; then
+    find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name backups ! -name snapshots -exec rm -rf {} +
+    if [ -f "$tmp/data.tar.gz" ]; then
+      tar -C "$DATA_DIR" \
+        --exclude=./backups --exclude=./backups/\* \
+        --exclude=./snapshots --exclude=./snapshots/\* \
+        --exclude=./setup-code.txt \
+        -xzf "$tmp/data.tar.gz"
+    else
+      local data_ext
+      data_ext="$(make_stage)"
+      validate_and_extract_archive "$tmp/data.zip" "$data_ext"
+      rm -rf "$data_ext/backups" "$data_ext/snapshots" "$data_ext/setup-code.txt"
+      cp -a "$data_ext"/. "$DATA_DIR"/ 2>/dev/null || true
+    fi
+    rm -f "$DATA_DIR/setup-code.txt"
     chown -R "$SVC_USER:$SVC_USER" "$DATA_DIR"
+    install -d -m 0700 -o root -g root "$SNAPSHOT_DIR"
+    install -d -m 0750 -o "$SVC_USER" -g "$SVC_USER" "$BACKUP_DIR" "$DATA_DIR/releases"
   fi
-  install -m 0640 -o root -g "$SVC_USER" "$tmp/license-server.conf" "$CONF"
-  rm -rf "$tmp"
-  choose_network
+
+  tr -d '\r' <"$tmp/license-server.conf" >"$tmp/license-server.conf.lf"
+  install -m 0640 -o root -g "$SVC_USER" "$tmp/license-server.conf.lf" "$CONF"
+  # Re-apply interactive network prompt if interactive, otherwise use already-validated PORT/PROXY_IP.
+  if interactive; then
+    choose_network
+  else
+    say "network: port $PORT; proxy ${PROXY_IP:-none (local firewall not restricted)}"
+  fi
   sync_bootstrap
   firewall
   remember_network
@@ -617,6 +1071,7 @@ do_uninstall() {
 case "$MODE" in
   install) do_install ;;
   upgrade) do_upgrade ;;
+  backup) do_backup ;;
   restore) do_restore ;;
   uninstall) do_uninstall ;;
 esac
