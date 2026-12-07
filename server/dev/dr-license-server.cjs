@@ -30,15 +30,24 @@ async function call(base,route,status,data,cookie,method=data===undefined?'GET':
   const text=await r.text();assert.equal(r.status,status,`${method} ${route}: ${r.status===status?'':text}`)
   return {body:text?JSON.parse(text):null,cookie:r.headers.get('set-cookie')?.split(';')[0]}
 }
-function otp(secret) {
+function otp(secret, step = Math.floor(Date.now()/30000)) {
   const bits=[...secret.replace(/=+$/,'')].map(c=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5,'0')).join('')
-  const ctr=Buffer.alloc(8);ctr.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)))
+  const ctr=Buffer.alloc(8);ctr.writeBigUInt64BE(BigInt(step))
   const h=createHmac('sha1',Buffer.from(bits.match(/.{8}/g).map(b=>parseInt(b,2)))).update(ctr).digest()
   return String((h.readUInt32BE(h[19]&15)&0x7fffffff)%1000000).padStart(6,'0')
 }
+const usedTotpSteps = new Map()
+function nextOtp(secret) {
+  const nowStep = Math.floor(Date.now()/30000)
+  const prev = usedTotpSteps.get(secret)
+  const step = prev === undefined ? nowStep - 1 : Math.max(prev + 1, nowStep)
+  usedTotpSteps.set(secret, step)
+  return otp(secret, step)
+}
 function bootstrap(env) {return cli(env,['bootstrap-operator','--email','dr@example.invalid','--password',pass]).match(/TOTP_SECRET=(\S+)/)[1]}
-async function signIn(base,secret) {return (await call(base,'/v1/auth/login',200,{email:'dr@example.invalid',password:pass,totp_code:otp(secret)})).cookie}
+async function signIn(base,secret) {return (await call(base,'/v1/auth/login',200,{email:'dr@example.invalid',password:pass,totp_code:nextOtp(secret)})).cookie}
 async function main() {
+  if (Date.now() % 30000 > 24000) await new Promise(r => setTimeout(r, 30050 - (Date.now() % 30000)))
   const ae=centralEnv('a',17831), be=centralEnv('b',17832), ce=centralEnv('c',17833,Buffer.alloc(32,18).toString('base64'))
   const secret=bootstrap(ae), conf=path.join(root,'a.conf')
   fs.writeFileSync(conf,Object.entries(ae).map(([k,v])=>`${k}=${v}\n`).join(''))
@@ -61,7 +70,7 @@ async function main() {
   assert.notEqual(mdms[0].id,mdms[1].id);console.log('PASS two independently activated installations')
   const backups=path.join(root,'backups')
   await call(ca,'/v1/settings',200,{backup_dir:backups,backup_passphrase:recovery},ac,'PUT')
-  const pack=(await call(ca,'/v1/recovery-pack',200,{passphrase:recovery},ac)).body.recovery_pack
+  const pack=(await call(ca,'/v1/recovery-pack',200,{passphrase:recovery,password:pass,totp_code:nextOtp(secret)},ac)).body.recovery_pack
   const packPath=path.join(root,'recovery.json');fs.writeFileSync(packPath,JSON.stringify(pack))
   const backup=(await call(ca,'/v1/backups/run',201,{},ac)).body
   const zip=path.join(backups,backup.file_name)
@@ -86,7 +95,7 @@ async function main() {
     assert.equal(state.seats,80);assert.equal(state.server_url,cb);assert.ok(state.last_check_in)
   }
   console.log(`PASS both renewed via B; service recovery elapsed ${((performance.now()-begin)/1000).toFixed(2)} s`)
-  const cs=bootstrap(ce);cli(ce,['restore-recovery-pack','--file',packPath,'--passphrase',recovery]);start('T17_CENTRAL',ce);await ready(cc)
+  const cs=bootstrap(ce);cli({...ce,CENDORYX_RECOVERY_PASSPHRASE:recovery},['restore-recovery-pack','--file',packPath]);start('T17_CENTRAL',ce);await ready(cc)
   const ck=await signIn(cc,cs);assert.equal((await keys(cc,ck))[0].public_key,key.public_key)
   const emergency=(await call(cc,'/v1/customers',201,{name:'Offline DR test'},ck)).body
   const [m,other]=mdms
