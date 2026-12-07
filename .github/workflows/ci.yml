@@ -90,7 +90,12 @@ jobs:
       - name: Smoke 200 agents through the local TLS proxy
         run: bash dev/loadagent-smoke.sh
       - name: Docker image builds
-        run: docker build -t cendoryx-api:ci .
+        run: |
+          if docker build -t cendoryx-api:ci-fail . 2>/dev/null; then
+            echo "expected docker build without LICENSE_KEYS to fail closed"
+            exit 1
+          fi
+          docker build --build-arg ALLOW_DEV_WITHOUT_LICENSE_KEYS=true -t cendoryx-api:ci .
 
   web:
     name: web (tsc, build, i18n parity)

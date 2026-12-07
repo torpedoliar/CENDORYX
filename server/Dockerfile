@@ -7,6 +7,56 @@
 # run the tests, then replace the digest (and the tag next to it for readability).
 FROM golang:1.26-alpine@sha256:ecb67f987aa1a57794c91d19ade7ae0209f2f0f5496aaef9e6ae85ddf92d02ab AS build
 WORKDIR /src
+ARG VERSION=dev
+ARG RELEASE_KEYS=
+ARG LICENSE_KEYS=
+ARG ALLOW_DEV_WITHOUT_LICENSE_KEYS=false
+RUN set -eu; \
+    case "${ALLOW_DEV_WITHOUT_LICENSE_KEYS}" in \
+      true|false) ;; \
+      *) echo "error: ALLOW_DEV_WITHOUT_LICENSE_KEYS must be true or false" >&2; exit 1 ;; \
+    esac; \
+    if [ -z "${LICENSE_KEYS}" ]; then \
+      if [ "${ALLOW_DEV_WITHOUT_LICENSE_KEYS}" != "true" ]; then \
+        echo "error: LICENSE_KEYS build-arg is required (pass --build-arg ALLOW_DEV_WITHOUT_LICENSE_KEYS=true only for local dev/test builds)" >&2; \
+        exit 1; \
+      fi; \
+      echo "warning: building DEV image without embedded authority license keys (ALLOW_DEV_WITHOUT_LICENSE_KEYS=true)" >&2; \
+    else \
+      case "${LICENSE_KEYS}" in \
+        *[[:space:]]*) echo "error: LICENSE_KEYS must not contain whitespace" >&2; exit 1 ;; \
+        ,*|*,|*,,*) echo "error: LICENSE_KEYS contains an empty entry" >&2; exit 1 ;; \
+      esac; \
+      seen=""; old_ifs="$IFS"; IFS=","; set -f; \
+      for entry in ${LICENSE_KEYS}; do \
+        case "$entry" in \
+          *:*) ;; \
+          *) echo "error: invalid LICENSE_KEYS entry '$entry' (expected <key_id>:<base64>)" >&2; exit 1 ;; \
+        esac; \
+        key_id="${entry%%:*}"; b64="${entry#*:}"; \
+        if [ -z "$key_id" ] || [ "${#key_id}" -gt 64 ] || ! printf '%s' "$key_id" | grep -Eq '^[A-Za-z0-9._-]+$'; then \
+          echo "error: invalid LICENSE_KEYS key_id '$key_id'" >&2; exit 1; \
+        fi; \
+        case "$seen" in \
+          *"|$key_id|"*) echo "error: duplicate LICENSE_KEYS key_id '$key_id'" >&2; exit 1 ;; \
+        esac; \
+        seen="${seen}|${key_id}|"; \
+        if [ -z "$b64" ] || ! printf '%s' "$b64" | grep -Eq '^[A-Za-z0-9+/=]+$'; then \
+          echo "error: invalid base64 for LICENSE_KEYS key '$key_id'" >&2; exit 1; \
+        fi; \
+        tmp_raw=$(mktemp); \
+        if ! printf '%s' "$b64" | base64 -d >"$tmp_raw" 2>/dev/null; then \
+          rm -f "$tmp_raw"; echo "error: invalid base64 for LICENSE_KEYS key '$key_id'" >&2; exit 1; \
+        fi; \
+        raw_len=$(wc -c <"$tmp_raw" | tr -d '[:space:]'); \
+        re_b64=$(base64 <"$tmp_raw" | tr -d '\r\n'); \
+        rm -f "$tmp_raw"; \
+        if [ "$raw_len" != "32" ] || [ "$re_b64" != "$b64" ]; then \
+          echo "error: LICENSE_KEYS key '$key_id' must be canonical base64 for 32-byte Ed25519 key (got $raw_len bytes)" >&2; exit 1; \
+        fi; \
+      done; \
+      set +f; IFS="$old_ifs"; \
+    fi
 # Dependencies first so the module cache survives source-only changes.
 COPY go.mod go.sum ./
 RUN go mod download
@@ -14,9 +64,6 @@ COPY cmd ./cmd
 COPY internal ./internal
 # Static, reproducible binaries: no cgo, no local paths, no debug tables.
 ENV CGO_ENABLED=0 GOOS=linux
-ARG VERSION=dev
-ARG RELEASE_KEYS=
-ARG LICENSE_KEYS=
 RUN ldflags="-s -w -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Version=${VERSION}"; \
     if [ -n "${LICENSE_KEYS}" ]; then ldflags="${ldflags} -X github.com/cendoryx/cendoryx/server/internal/license.EmbeddedAuthorityKeys=${LICENSE_KEYS}"; fi; \
     if [ -n "${RELEASE_KEYS}" ]; then ldflags="${ldflags} -X github.com/cendoryx/cendoryx/server/internal/release.EmbeddedReleaseKeys=${RELEASE_KEYS}"; fi; \

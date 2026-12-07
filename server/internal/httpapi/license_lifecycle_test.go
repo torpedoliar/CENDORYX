@@ -288,3 +288,166 @@ func TestOnlineToOfflineRequiresConfirmAndAudits(t *testing.T) {
 		t.Fatalf("unexpected audit details: %+v", found.Details)
 	}
 }
+
+func TestLegacyManagedInvalidLicenseRecoveryEndToEnd(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	pApp, migPool := openIsolatedMDMDBForLicenseTest(t, ctx)
+
+	const partnerID = "10000000-0000-4000-8000-000000000001"
+	const tenantID = "10000000-0000-4000-8000-000000000011"
+	const adminEmail = "inst-recovery@example.test"
+	const adminPass = "test-admin-password-123"
+
+	passHash, err := auth.HashPassword(adminPass)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migPool.Exec(ctx, `INSERT INTO partner (id, name) VALUES ($1::uuid, 'Test Partner')`, partnerID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migPool.Exec(ctx, `INSERT INTO tenant (id, partner_id, name) VALUES ($1::uuid, $2::uuid, 'Test Tenant')`, tenantID, partnerID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := migPool.Exec(ctx, `INSERT INTO admin_user (id, tenant_id, email, display_name, password_hash, totp_secret, role, instance_admin)
+		VALUES (gen_random_uuid(), $1::uuid, $2, 'Recovery Admin', $3, NULL, 'owner', true)`,
+		tenantID, adminEmail, passHash); err != nil {
+		t.Fatal(err)
+	}
+
+	vendorPub, vendorPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, legacyPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instPub, instPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fpSum := sha256.Sum256(instPub)
+	instID := identity.Identity{
+		ID:          "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+		PublicKey:   instPub,
+		PrivateKey:  instPriv,
+		Fingerprint: hex.EncodeToString(fpSum[:]),
+	}
+	holder := new(identity.Holder)
+	holder.Set(instID)
+
+	ring := license.KeyRing{"vendor-k1": vendorPub}
+	lc := &licenseserver.Lifecycle{DB: pApp, Identity: holder, Ring: ring, Version: "test"}
+	pApp.SetManagedLicenseVerifier(lc.Verify)
+
+	t0 := time.Now().UTC().Truncate(time.Second)
+	t1 := t0.Add(5 * time.Minute)
+	legacyFile := signTestV2License(t, legacyPriv, "legacy-custom", instID, 40, t0)
+	legacyRaw, _ := json.Marshal(legacyFile)
+	lastCheckIn := t0.Add(time.Minute)
+	connRaw, _ := json.Marshal(licenseserver.Connection{
+		URL:         "https://old-custom-ls.example",
+		LastCheckIn: &lastCheckIn,
+		Revoked:     true, // verify GET /v1/license keeps state="invalid" rather than overwriting with "revoked"
+	})
+	if _, err := migPool.Exec(ctx, `INSERT INTO instance_settings (key, value, updated_by, updated_at) VALUES
+		('license.signed_file', $1::jsonb, 'legacy', $3),
+		('license.connection', $2::jsonb, 'legacy', $3)`,
+		string(legacyRaw), string(connRaw), t0); err != nil {
+		t.Fatal(err)
+	}
+
+	h := New(Options{
+		Auth:                   pApp,
+		Audit:                  pApp,
+		Devices:                pApp,
+		Policies:               pApp,
+		License:                pApp,
+		LicenseLifecycle:       lc,
+		LicenseKeys:            ring,
+		LicenseOverrideIgnored: true,
+		AllowedOrigins:         []string{"http://localhost:5173"},
+		Now:                    func() time.Time { return t1 },
+	})
+
+	loginBody := fmt.Sprintf(`{"email":%q,"password":%q}`, adminEmail, adminPass)
+	loginReq := httptest.NewRequest(http.MethodPost, "/v1/auth/login", strings.NewReader(loginBody))
+	loginReq.Header.Set("Origin", "http://localhost:5173")
+	loginRR := httptest.NewRecorder()
+	h.ServeHTTP(loginRR, loginReq)
+	if loginRR.Code != http.StatusOK || len(loginRR.Result().Cookies()) == 0 {
+		t.Fatalf("login failed: %d %s", loginRR.Code, loginRR.Body.String())
+	}
+	cookie := loginRR.Result().Cookies()[0]
+
+	// 1. GET /v1/license returns 200 state=invalid, error_reason=untrusted_key, override_ignored=true, managed=true, server_url.
+	getReq := httptest.NewRequest(http.MethodGet, "/v1/license", nil)
+	getReq.AddCookie(cookie)
+	getRR := httptest.NewRecorder()
+	h.ServeHTTP(getRR, getReq)
+	if getRR.Code != http.StatusOK {
+		t.Fatalf("GET /v1/license = %d %s", getRR.Code, getRR.Body.String())
+	}
+	var dto struct {
+		Managed         bool   `json:"managed"`
+		ServerURL       string `json:"server_url"`
+		OverrideIgnored bool   `json:"override_ignored"`
+		State           string `json:"state"`
+		ErrorReason     string `json:"error_reason"`
+		Seats           int    `json:"seats"`
+	}
+	if err := json.Unmarshal(getRR.Body.Bytes(), &dto); err != nil {
+		t.Fatal(err)
+	}
+	if !dto.Managed || !dto.OverrideIgnored || dto.State != "invalid" || dto.ErrorReason != "untrusted_key" || dto.ServerURL != "https://old-custom-ls.example" || dto.Seats != 0 {
+		t.Fatalf("unexpected invalid /v1/license dto: %+v", dto)
+	}
+
+	// 2. Non-recovery mutation is blocked with 403.
+	mutReq := httptest.NewRequest(http.MethodPut, "/v1/policies/00000000-0000-0000-0000-000000000001/draft", strings.NewReader(`{}`))
+	mutReq.AddCookie(cookie)
+	mutReq.Header.Set("Origin", "http://localhost:5173")
+	mutRR := httptest.NewRecorder()
+	h.ServeHTTP(mutRR, mutReq)
+	if mutRR.Code != http.StatusForbidden {
+		t.Fatalf("non-recovery PUT = %d %s, want 403", mutRR.Code, mutRR.Body.String())
+	}
+
+	// 3. Recovery import without confirm_offline returns 409 offline_confirmation_required.
+	vendorFile := signTestV2License(t, vendorPriv, "vendor-k1", instID, 100, t1)
+	postLicense := func(payload map[string]any) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(payload)
+		req := httptest.NewRequest(http.MethodPost, "/v1/instance/license", strings.NewReader(string(raw)))
+		req.AddCookie(cookie)
+		req.Header.Set("Origin", "http://localhost:5173")
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		return rr
+	}
+	if rr := postLicense(map[string]any{"action": "import", "file": vendorFile}); rr.Code != http.StatusConflict {
+		t.Fatalf("import without confirm_offline = %d %s, want 409", rr.Code, rr.Body.String())
+	}
+
+	// 4. Recovery import with confirm_offline: true succeeds and transitions to valid.
+	if rr := postLicense(map[string]any{"action": "import", "file": vendorFile, "confirm_offline": true}); rr.Code != http.StatusNoContent {
+		t.Fatalf("recovery import = %d %s, want 204", rr.Code, rr.Body.String())
+	}
+	getRR2 := httptest.NewRecorder()
+	h.ServeHTTP(getRR2, getReq)
+	var dto2 struct {
+		Managed         bool   `json:"managed"`
+		ServerURL       string `json:"server_url"`
+		OverrideIgnored bool   `json:"override_ignored"`
+		State           string `json:"state"`
+		ErrorReason     string `json:"error_reason"`
+		Seats           int    `json:"seats"`
+	}
+	if err := json.Unmarshal(getRR2.Body.Bytes(), &dto2); err != nil {
+		t.Fatal(err)
+	}
+	if dto2.State != "valid" || dto2.Seats != 100 || dto2.ErrorReason != "" || dto2.ServerURL != "" {
+		t.Fatalf("expected valid 100-seat offline license after recovery, got %+v", dto2)
+	}
+}

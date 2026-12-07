@@ -3,7 +3,7 @@
 # Go, pnpm and node with web/node_modules (playwright-core, Chrome). Results go to
 # release\linux-lifecycle-result.txt (online) or release\linux-offline-result.txt (offline).
 #
-#   pwsh -File deploy/linux/test/run.ps1 [-Variant online|offline] [-SkipBuild] [-Keep]
+#   pwsh -File deploy/linux/test/run.ps1 [-Variant online|offline] [-SkipBuild] [-Keep] [-AllowDevWithoutLicenseKeys]
 #
 #  1. builds two amd64 packages (0.2.0-pilot1 to install, 0.2.0-pilot2 to upgrade to) and a
 #     broken one whose server exits with code 3;
@@ -18,7 +18,8 @@
 param(
     [ValidateSet('online', 'offline')][string]$Variant = 'online',
     [switch]$SkipBuild,
-    [switch]$Keep
+    [switch]$Keep,
+    [switch]$AllowDevWithoutLicenseKeys
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent) -Parent
@@ -31,6 +32,9 @@ $script:fails = 0
 $fwdProc = $null
 $fwdFiles = @()
 $extraContainers = New-Object System.Collections.Generic.List[string]
+$hadLicenseKeysEnv = Test-Path Env:CENDORYX_EMBEDDED_LICENSE_KEYS
+$prevLicenseKeysEnv = $env:CENDORYX_EMBEDDED_LICENSE_KEYS
+$tempLicenseKeyDir = $null
 function Say([string]$m) { Write-Output $m; $lines.Add($m) }
 function Check([string]$label, $actual, $expected) {
     if ("$actual" -eq "$expected") { Say "ok   $label = $actual" } else { Say "FAIL $label = $actual (want $expected)"; $script:fails++ }
@@ -61,8 +65,20 @@ try {
     $pkgBroken = "cendoryx-broken-linux-amd64-$Variant"
     if (-not $SkipBuild) {
         $isOffline = ($Variant -eq 'offline')
-        & (Join-Path $repo 'deploy/build-release.ps1') -Version 0.2.0-pilot1 -Arch amd64 -Offline:$isOffline | Out-Null
-        & (Join-Path $repo 'deploy/build-release.ps1') -Version 0.2.0-pilot2 -Arch amd64 -SkipWeb -Offline:$isOffline | Out-Null
+        if (-not $AllowDevWithoutLicenseKeys -and [string]::IsNullOrWhiteSpace($env:CENDORYX_EMBEDDED_LICENSE_KEYS)) {
+            $tempLicenseKeyDir = Join-Path $env:TEMP ('cdx-linux-lickeys-' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force $tempLicenseKeyDir | Out-Null
+            Push-Location (Join-Path $repo 'server')
+            try {
+                go run ./cmd/license-dev keygen -out (Join-Path $tempLicenseKeyDir 'lic') -id test1 | Out-Null
+                if ($LASTEXITCODE -ne 0) { throw 'generating synthetic license key for Linux lifecycle test failed' }
+            } finally { Pop-Location }
+            $pubB64 = ([IO.File]::ReadAllText((Join-Path $tempLicenseKeyDir 'lic.pub'))).Trim()
+            $env:CENDORYX_EMBEDDED_LICENSE_KEYS = "test1:$pubB64"
+            Say "generated synthetic CENDORYX_EMBEDDED_LICENSE_KEYS (test1) for lifecycle test"
+        }
+        & (Join-Path $repo 'deploy/build-release.ps1') -Version 0.2.0-pilot1 -Arch amd64 -Offline:$isOffline -AllowDevWithoutLicenseKeys:$AllowDevWithoutLicenseKeys | Out-Null
+        & (Join-Path $repo 'deploy/build-release.ps1') -Version 0.2.0-pilot2 -Arch amd64 -SkipWeb -Offline:$isOffline -AllowDevWithoutLicenseKeys:$AllowDevWithoutLicenseKeys | Out-Null
         $broken = Join-Path $release $pkgBroken
         if (Test-Path $broken) { Remove-Item -Recurse -Force $broken }
         Copy-Item -Recurse (Join-Path $release $pkgB) $broken
@@ -220,6 +236,8 @@ srv.listen(port, '127.0.0.1', () => fs.writeFileSync(readyFile, '1'));
 } finally {
     if ($fwdProc -and -not $fwdProc.HasExited) { Stop-Process -Id $fwdProc.Id -Force -ErrorAction SilentlyContinue }
     foreach ($f in $fwdFiles) { Remove-Item $f -Force -ErrorAction SilentlyContinue }
+    if ($tempLicenseKeyDir -and (Test-Path $tempLicenseKeyDir)) { Remove-Item -Recurse -Force $tempLicenseKeyDir -ErrorAction SilentlyContinue }
+    if ($hadLicenseKeysEnv) { $env:CENDORYX_EMBEDDED_LICENSE_KEYS = $prevLicenseKeysEnv } else { Remove-Item Env:CENDORYX_EMBEDDED_LICENSE_KEYS -ErrorAction SilentlyContinue }
     Say "=== SUMMARY: failures=$($script:fails) ==="
     [IO.File]::WriteAllLines($result, $lines, (New-Object Text.UTF8Encoding $false))
     if (-not $Keep) {

@@ -19,19 +19,21 @@ import (
 
 	"github.com/cendoryx/cendoryx/server/internal/identity"
 	"github.com/cendoryx/cendoryx/server/internal/license"
+	"github.com/cendoryx/cendoryx/server/internal/licenseserver"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
-func parseLicenseActivateArgs(args []string) (filePath, pubSpec string, err error) {
+func parseLicenseActivateArgs(args []string) (filePath, pubSpec string, replaceManaged bool, err error) {
 	fs := flag.NewFlagSet("license activate", flag.ContinueOnError)
 	tenant := fs.String("tenant", "", "legacy tenant uuid (optional; license now covers the whole installation)")
 	file := fs.String("file", "license.json", "license file from the authority")
 	pub := fs.String("public", "", "authority public key/keyring spec or file path (dev builds without embedded keys only)")
+	replace := fs.Bool("replace-managed", false, "replace existing managed license configuration (instance_settings['license.signed_file'])")
 	if err := fs.Parse(args); err != nil {
-		return "", "", err
+		return "", "", false, err
 	}
 	_ = *tenant
-	return *file, *pub, nil
+	return *file, *pub, *replace, nil
 }
 
 func resolveActivateKeyRing(pubSpec, envOverride string) (license.KeyRing, error) {
@@ -62,10 +64,121 @@ func resolveActivateKeyRing(pubSpec, envOverride string) (license.KeyRing, error
 	return ring, nil
 }
 
+type licenseActivateDB interface {
+	QueryPublicIdentity(ctx context.Context) (identity.Public, error)
+	ListInstanceSettings(ctx context.Context) (map[string][]byte, error)
+	GetLicenseReplacementFloor(ctx context.Context) (*store.LicenseReplacementFloor, error)
+	PutInstanceSettings(ctx context.Context, values map[string][]byte, updatedBy string, audit store.SettingsAudit, onlyIfAbsent bool, now time.Time) (int, error)
+	ActivateInstanceLicense(ctx context.Context, lp license.Payload, payload []byte, signature string, now time.Time) (store.LicenseRecord, error)
+}
+
+type pgLicenseActivateDB struct {
+	db *store.PG
+}
+
+func (p pgLicenseActivateDB) QueryPublicIdentity(ctx context.Context) (identity.Public, error) {
+	return identity.ReadPublic(ctx, p.db)
+}
+
+func (p pgLicenseActivateDB) ListInstanceSettings(ctx context.Context) (map[string][]byte, error) {
+	return p.db.ListInstanceSettings(ctx)
+}
+
+func (p pgLicenseActivateDB) GetLicenseReplacementFloor(ctx context.Context) (*store.LicenseReplacementFloor, error) {
+	return p.db.GetLicenseReplacementFloor(ctx)
+}
+
+func (p pgLicenseActivateDB) PutInstanceSettings(ctx context.Context, values map[string][]byte, updatedBy string, audit store.SettingsAudit, onlyIfAbsent bool, now time.Time) (int, error) {
+	return p.db.PutInstanceSettings(ctx, values, updatedBy, audit, onlyIfAbsent, now)
+}
+
+func (p pgLicenseActivateDB) ActivateInstanceLicense(ctx context.Context, lp license.Payload, payload []byte, signature string, now time.Time) (store.LicenseRecord, error) {
+	return p.db.ActivateInstanceLicense(ctx, lp, payload, signature, now)
+}
+
+func activateLicenseWithDB(ctx context.Context, db licenseActivateDB, data []byte, ring license.KeyRing, replaceManaged bool, now time.Time) (store.LicenseRecord, string, error) {
+	instPub, err := db.QueryPublicIdentity(ctx)
+	if err != nil {
+		return store.LicenseRecord{}, "", fmt.Errorf("read installation identity: %w", err)
+	}
+	lp, err := license.VerifyForInstallation(data, ring, instPub.InstanceID, instPub.KeyFingerprint)
+	if err != nil {
+		return store.LicenseRecord{}, "", fmt.Errorf("license does not verify: %w", err)
+	}
+	var f license.File
+	if err := json.Unmarshal(data, &f); err != nil {
+		return store.LicenseRecord{}, "", fmt.Errorf("decode license file: %w", err)
+	}
+
+	settings, err := db.ListInstanceSettings(ctx)
+	if err != nil {
+		return store.LicenseRecord{}, "", fmt.Errorf("read instance settings: %w", err)
+	}
+	_, hasManaged := settings["license.signed_file"]
+	var conn licenseserver.Connection
+	if rawConn, ok := settings["license.connection"]; ok && len(rawConn) > 0 {
+		if err := json.Unmarshal(rawConn, &conn); err != nil {
+			return store.LicenseRecord{}, "", fmt.Errorf("decode license.connection: %w", err)
+		}
+	}
+	if hasManaged && !replaceManaged {
+		return store.LicenseRecord{}, "", errors.New("managed license configuration (instance_settings['license.signed_file']) takes precedence over instance_license, so CLI activation into instance_license alone would not take effect; use the dashboard/API (POST /v1/instance/license) or re-run with -replace-managed")
+	}
+
+	if (hasManaged && replaceManaged) || (!hasManaged && conn.Revoked) {
+		floor, err := db.GetLicenseReplacementFloor(ctx)
+		if err != nil {
+			return store.LicenseRecord{}, "", fmt.Errorf("read license replacement floor: %w", err)
+		}
+		if err := licenseserver.CheckReplacementFloor(lp, floor, conn, true); err != nil {
+			return store.LicenseRecord{}, "", err
+		}
+	}
+
+	canonical, err := json.Marshal(lp)
+	if err != nil {
+		return store.LicenseRecord{}, "", fmt.Errorf("marshal canonical license: %w", err)
+	}
+	source := "instance_license"
+	if hasManaged && replaceManaged {
+		fileBytes, err := json.Marshal(license.File{License: lp, Signature: f.Signature})
+		if err != nil {
+			return store.LicenseRecord{}, "", fmt.Errorf("marshal managed license file: %w", err)
+		}
+		connBytes, err := json.Marshal(licenseserver.Connection{})
+		if err != nil {
+			return store.LicenseRecord{}, "", fmt.Errorf("marshal license connection: %w", err)
+		}
+		kv := map[string][]byte{
+			"license.signed_file": fileBytes,
+			"license.connection":  connBytes,
+		}
+		if _, err := db.PutInstanceSettings(ctx, kv, "cli:license-activate", store.SettingsAudit{}, false, now); err != nil {
+			return store.LicenseRecord{}, "", fmt.Errorf("replace managed license: %w", err)
+		}
+		source = "managed"
+	} else if !hasManaged && conn.Revoked {
+		connBytes, err := json.Marshal(licenseserver.Connection{})
+		if err != nil {
+			return store.LicenseRecord{}, "", fmt.Errorf("marshal license connection: %w", err)
+		}
+		if _, err := db.PutInstanceSettings(ctx, map[string][]byte{"license.connection": connBytes}, "cli:license-activate", store.SettingsAudit{}, false, now); err != nil {
+			return store.LicenseRecord{}, "", fmt.Errorf("clear revoked license connection: %w", err)
+		}
+	}
+
+	rec, err := db.ActivateInstanceLicense(ctx, lp, canonical, f.Signature, now)
+	if err != nil {
+		return store.LicenseRecord{}, "", fmt.Errorf("activate: %w", err)
+	}
+	return rec, source, nil
+}
+
 // licenseActivate verifies the file against trusted authority keys (and for v2, this
-// installation's instance_id and public key fingerprint) and stores it in instance_license.
+// installation's instance_id and public key fingerprint) and stores it in instance_license
+// (and instance_settings when -replace-managed is set).
 func licenseActivate(ctx context.Context, db *store.PG, args []string) {
-	filePath, pubSpec, err := parseLicenseActivateArgs(args)
+	filePath, pubSpec, replaceManaged, err := parseLicenseActivateArgs(args)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -80,20 +193,9 @@ func licenseActivate(ctx context.Context, db *store.PG, args []string) {
 		log.Fatal(err)
 	}
 
-	instPub, err := identity.ReadPublic(ctx, db)
+	rec, source, err := activateLicenseWithDB(ctx, pgLicenseActivateDB{db: db}, data, ring, replaceManaged, time.Now().UTC())
 	if err != nil {
-		log.Fatalf("read installation identity: %v", err)
+		log.Fatal(err)
 	}
-	lp, err := license.VerifyForInstallation(data, ring, instPub.InstanceID, instPub.KeyFingerprint)
-	if err != nil {
-		log.Fatalf("license does not verify: %v", err)
-	}
-	var f license.File
-	_ = json.Unmarshal(data, &f)
-	canonical, _ := json.Marshal(lp)
-	rec, err := db.ActivateInstanceLicense(ctx, lp, canonical, f.Signature, time.Now().UTC())
-	if err != nil {
-		log.Fatalf("activate: %v", err)
-	}
-	fmt.Printf("license activated (v%d): %d seats, %s edition, %s term, instance=%s\n", rec.FormatVersion, rec.Seats, rec.Edition, rec.Term, rec.InstanceID)
+	fmt.Printf("license activated (v%d): %d seats, %s edition, %s term, instance=%s authoritative_source=%s\n", rec.FormatVersion, rec.Seats, rec.Edition, rec.Term, rec.InstanceID, source)
 }

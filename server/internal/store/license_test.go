@@ -222,3 +222,136 @@ func TestInstallationLicenseSeatLimitAcrossTenants(t *testing.T) {
 		t.Fatalf("LicenseState mismatch: st=%+v err=%v", st, err)
 	}
 }
+
+func TestManagedLicenseInvalidErrorMatching(t *testing.T) {
+	sentinels := []error{
+		license.ErrUnknownKeyID,
+		license.ErrBadSignature,
+		license.ErrInstanceMismatch,
+		license.ErrFingerprintMismatch,
+		license.ErrMalformed,
+	}
+	for _, s := range sentinels {
+		wrapped := &ManagedLicenseInvalidError{Err: fmt.Errorf("detail: %w", s)}
+		if !errors.Is(wrapped, ErrManagedLicenseInvalid) {
+			t.Fatalf("errors.Is(%v, ErrManagedLicenseInvalid) = false", wrapped)
+		}
+		if !errors.Is(wrapped, s) {
+			t.Fatalf("errors.Is(%v, %v) = false", wrapped, s)
+		}
+	}
+	nilInner := &ManagedLicenseInvalidError{}
+	if !errors.Is(nilInner, ErrManagedLicenseInvalid) || nilInner.Error() == "" {
+		t.Fatalf("unexpected nil-inner ManagedLicenseInvalidError behavior: %q", nilInner.Error())
+	}
+}
+
+func TestManagedLicenseFailClosedAndReplacementFloor(t *testing.T) {
+	dbURL := os.Getenv("CENDORYX_TEST_DATABASE_URL")
+	migURL := os.Getenv("CENDORYX_TEST_MIGRATOR_URL")
+	if dbURL == "" || migURL == "" {
+		t.Skip("database URLs not set")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	pApp, err := Open(ctx, dbURL)
+	if err != nil {
+		t.Fatalf("open app role: %v", err)
+	}
+	defer pApp.Close()
+	pMig, err := Open(ctx, migURL)
+	if err != nil {
+		t.Fatalf("open migrator: %v", err)
+	}
+	defer pMig.Close()
+
+	const tenant = "00000000-0000-0000-0000-000000000011"
+	cleanup := func() {
+		bg := context.Background()
+		_, _ = pMig.pool.Exec(bg, `DELETE FROM instance_settings WHERE key IN ('license.signed_file', 'license.connection')`)
+		_, _ = pMig.pool.Exec(bg, `DELETE FROM instance_license`)
+		_, _ = pMig.pool.Exec(bg, `DELETE FROM license WHERE tenant_id = $1::uuid`, tenant)
+	}
+	cleanup()
+	defer cleanup()
+
+	// Empty store -> replacement floor is nil.
+	floor, err := pApp.GetLicenseReplacementFloor(ctx)
+	if err != nil || floor != nil {
+		t.Fatalf("empty GetLicenseReplacementFloor = (%+v, %v), want (nil, nil)", floor, err)
+	}
+
+	// Put a valid instance_license fallback row (so we prove invalid managed license never falls through to it).
+	now := time.Now().UTC().Truncate(time.Second)
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	v1LP := license.Payload{
+		InstanceID: "11111111-2222-4333-8444-555555556666",
+		Seats:      15, Edition: "professional", Term: "annual", IssuedAt: now.Add(-time.Hour),
+		ExpiresAt: func() *time.Time { e := now.AddDate(1, 0, 0); return &e }(),
+	}
+	v1Canon, _ := json.Marshal(v1LP)
+	v1Sig := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, v1Canon))
+	if _, err := pMig.ActivateInstanceLicense(ctx, v1LP, v1Canon, v1Sig, now); err != nil {
+		t.Fatalf("ActivateInstanceLicense: %v", err)
+	}
+
+	// Without license.signed_file, floor reads instance_license.
+	floor, err = pApp.GetLicenseReplacementFloor(ctx)
+	if err != nil || floor == nil || !floor.Parseable || floor.FormatVersion != 1 || !floor.IssuedAt.Equal(v1LP.IssuedAt) {
+		t.Fatalf("instance_license floor = %+v, err=%v", floor, err)
+	}
+
+	// Store a v2 license.signed_file that fails verification against pApp's verifier.
+	v2LP := license.Payload{
+		FormatVersion:          2,
+		InstanceID:             "11111111-2222-4333-8444-555555556666",
+		InstanceKeyFingerprint: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		KeyID:                  "untrusted-k",
+		Seats:                  99, Edition: "enterprise", Term: "annual", IssuedAt: now,
+		ExpiresAt: func() *time.Time { e := now.AddDate(1, 0, 0); return &e }(),
+	}
+	v2Raw, _ := json.Marshal(license.File{License: v2LP, Signature: v1Sig})
+	if _, err := pMig.PutInstanceSettings(ctx, map[string][]byte{"license.signed_file": v2Raw}, "test", SettingsAudit{}, false, now); err != nil {
+		t.Fatalf("PutInstanceSettings: %v", err)
+	}
+
+	pApp.SetManagedLicenseVerifier(func([]byte) (license.File, error) {
+		return license.File{}, fmt.Errorf("%w: untrusted-k", license.ErrUnknownKeyID)
+	})
+
+	if rec, err := pApp.GetInstanceLicense(ctx); rec != nil || !errors.Is(err, ErrManagedLicenseInvalid) || !errors.Is(err, license.ErrUnknownKeyID) {
+		t.Fatalf("GetInstanceLicense = (%+v, %v), want nil + ErrManagedLicenseInvalid(ErrUnknownKeyID)", rec, err)
+	}
+	if rec, err := pApp.GetLicense(ctx, tenant); rec != nil || !errors.Is(err, ErrManagedLicenseInvalid) {
+		t.Fatalf("GetLicense = (%+v, %v), want nil + ErrManagedLicenseInvalid", rec, err)
+	}
+	if st, err := pApp.LicenseState(ctx, tenant); st.Record != nil || !errors.Is(err, ErrManagedLicenseInvalid) {
+		t.Fatalf("LicenseState = (%+v, %v), want empty + ErrManagedLicenseInvalid", st, err)
+	}
+
+	// Floor reads unverified license.signed_file directly (even when verifier rejects OR verifier is nil on pMig).
+	for name, st := range map[string]*PG{"app-with-failing-verifier": pApp, "admin-no-verifier": pMig} {
+		floor, err = st.GetLicenseReplacementFloor(ctx)
+		if err != nil || floor == nil || !floor.Parseable || floor.FormatVersion != 2 || !floor.IssuedAt.Equal(v2LP.IssuedAt) {
+			t.Fatalf("%s floor = %+v, err=%v", name, floor, err)
+		}
+	}
+
+	// Corrupt JSON in license.signed_file falls back to instance_license if present...
+	if _, err := pMig.PutInstanceSettings(ctx, map[string][]byte{"license.signed_file": []byte(`"not-a-license-object"`)}, "test", SettingsAudit{}, false, now); err != nil {
+		t.Fatalf("PutInstanceSettings corrupt: %v", err)
+	}
+	floor, err = pApp.GetLicenseReplacementFloor(ctx)
+	if err != nil || floor == nil || !floor.Parseable || floor.FormatVersion != 1 {
+		t.Fatalf("corrupt signed_file with instance_license fallback floor = %+v, err=%v", floor, err)
+	}
+
+	// ...and returns Parseable=false when instance_license is also absent.
+	if _, err := pMig.pool.Exec(ctx, `DELETE FROM instance_license`); err != nil {
+		t.Fatal(err)
+	}
+	floor, err = pApp.GetLicenseReplacementFloor(ctx)
+	if err != nil || floor == nil || floor.Parseable {
+		t.Fatalf("corrupt signed_file without instance_license = %+v, err=%v (want Parseable=false)", floor, err)
+	}
+}

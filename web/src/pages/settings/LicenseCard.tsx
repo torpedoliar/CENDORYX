@@ -15,7 +15,7 @@ import { useSession } from '../../app/AuthSession'
  */
 export function LicenseCard() {
   const { t } = useTranslation()
-  const { mode } = useSession()
+  const { mode, admin } = useSession()
   const base = useMemo(resolveApiBase, [])
   const [license, setLicense] = useState<ApiLicense | null>(null)
   const [failed, setFailed] = useState(false)
@@ -42,6 +42,7 @@ export function LicenseCard() {
         }
       }
       setLicense(await fetchLicense(base, { credentials: 'include' }))
+      setFailed(false)
       setMessage(t('settings.license.saved'))
     } catch (error) {
       setMessage(formatUserError(error, t, 'settings.license.unavailable'))
@@ -52,34 +53,68 @@ export function LicenseCard() {
     if (!base || mode !== 'api') return
     const c = new AbortController()
     fetchLicense(base, { credentials: 'include', signal: c.signal })
-      .then((v) => { if (!c.signal.aborted) setLicense(v) })
+      .then((v) => {
+        if (!c.signal.aborted) {
+          setLicense(v)
+          setFailed(false)
+        }
+      })
       .catch(() => { if (!c.signal.aborted) setFailed(true) })
     return () => c.abort()
   }, [base, mode])
 
-  if (!base || mode !== 'api' || failed) return null
-  const tone = license?.state === 'valid' ? 'ok' : license?.state === 'grace' ? 'warn' : 'neutral'
+  if (!base || mode !== 'api') return null
+  const canManage = license?.managed ?? Boolean(admin?.instance_admin)
+  const serverUrl = license?.server_url ?? ''
+  const tone = failed || license?.state === 'expired' || license?.state === 'revoked' || license?.state === 'invalid'
+    ? 'danger'
+    : license?.state === 'valid'
+      ? 'ok'
+      : license?.state === 'grace'
+        ? 'warn'
+        : 'neutral'
   return (
     <div className="mx-auto max-w-[1180px] px-4 pt-5 sm:px-6">
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <KeyRound className="size-4 text-ink-2" />
           <MechLabel>{t('settings.license.title')}</MechLabel>
-          {license && <Badge tone={tone}>{t('settings.license.state.' + license.state, { defaultValue: license.state })}</Badge>}
+          {license
+            ? <Badge tone={tone}>{t('settings.license.state.' + license.state, { defaultValue: license.state })}</Badge>
+            : failed && <Badge tone="danger">{t('settings.license.state.unavailable')}</Badge>}
         </div>
         {!license
           ? <p className="px-5 py-3 text-[13px] text-ink-3">{t('settings.license.unavailable')}</p>
-          : <div className="grid gap-x-6 gap-y-2 px-5 py-3 text-[13px] sm:grid-cols-2 lg:grid-cols-3">
-              <span>{t('settings.license.seats')}: <span className="font-mono">{license.devices_used}/{license.seats ?? '—'}</span></span>
-              <span>{t('settings.license.edition')}: <span className="font-mono">{license.edition ?? t('settings.license.none')}</span></span>
-              <span>{t('settings.license.term')}: <span className="font-mono">{license.term ?? t('settings.license.none')}</span></span>
-              {license.expires_at && <span>{t('settings.license.expires')}: <span className="font-mono">{license.expires_at.slice(0, 10)}</span></span>}
-              {license.maintenance_until && <span>{t('settings.license.maintenance')}: <span className="font-mono">{license.maintenance_until.slice(0, 10)}</span></span>}
-              {license.server_url && <span className="break-all">{t('settings.license.server')}: {license.server_url}</span>}
-              {license.last_check_in && <span>{t('settings.license.lastCheckIn')}: {new Date(license.last_check_in).toLocaleString()}</span>}
-            </div>}
+          : license.state === 'invalid'
+            ? (serverUrl || license.last_check_in) && (
+              <div className="grid gap-x-6 gap-y-2 px-5 py-3 text-[13px] sm:grid-cols-2 lg:grid-cols-3">
+                {serverUrl && <span className="break-all">{t('settings.license.server')}: {serverUrl}</span>}
+                {license.last_check_in && <span>{t('settings.license.lastCheckIn')}: {new Date(license.last_check_in).toLocaleString()}</span>}
+              </div>
+            )
+            : <div className="grid gap-x-6 gap-y-2 px-5 py-3 text-[13px] sm:grid-cols-2 lg:grid-cols-3">
+                <span>{t('settings.license.seats')}: <span className="font-mono">{license.devices_used}/{license.seats ?? '—'}</span></span>
+                <span>{t('settings.license.edition')}: <span className="font-mono">{license.edition ?? t('settings.license.none')}</span></span>
+                <span>{t('settings.license.term')}: <span className="font-mono">{license.term ?? t('settings.license.none')}</span></span>
+                {license.expires_at && <span>{t('settings.license.expires')}: <span className="font-mono">{license.expires_at.slice(0, 10)}</span></span>}
+                {license.maintenance_until && <span>{t('settings.license.maintenance')}: <span className="font-mono">{license.maintenance_until.slice(0, 10)}</span></span>}
+                {serverUrl && <span className="break-all">{t('settings.license.server')}: {serverUrl}</span>}
+                {license.last_check_in && <span>{t('settings.license.lastCheckIn')}: {new Date(license.last_check_in).toLocaleString()}</span>}
+              </div>}
+        {license?.override_ignored && (
+          <p role="alert" className="border-t border-line bg-safety-soft px-5 py-3 text-sm text-safety-ink">
+            {t('settings.license.overrideIgnored')}
+          </p>
+        )}
+        {license?.state === 'invalid' && (
+          <p role="alert" className="border-t border-line bg-danger-soft px-5 py-3 text-sm text-danger">
+            {t('settings.license.invalidReason.' + (license.error_reason ?? 'verification_failed'), {
+              defaultValue: t('settings.license.invalidReason.verification_failed'),
+            })}
+          </p>
+        )}
         {license?.server_warning && <p role="alert" className="border-t border-line px-5 py-3 text-sm">{t('settings.license.warning')}</p>}
-        {license?.managed && <div className="space-y-4 border-t border-line px-5 py-4 text-sm">
+        {canManage && <div className="space-y-4 border-t border-line px-5 py-4 text-sm">
           <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => {
             e.preventDefault()
             const data = new FormData(e.currentTarget)
@@ -88,9 +123,9 @@ export function LicenseCard() {
             if (input instanceof HTMLInputElement) input.value = ''
             void apply({ action: code ? 'activate' : 'switch', url: String(data.get('url')), code })
           }}>
-            <label className="grid gap-1">{t('settings.license.server')}<input className="rounded border border-line bg-transparent px-2 py-1" name="url" type="url" required defaultValue={license.server_url} placeholder="https://" /></label>
-            <label className="grid gap-1">{t('settings.license.code')}<input className="rounded border border-line bg-transparent px-2 py-1" name="code" type="password" autoComplete="off" maxLength={256} required={!license.server_url} /></label>
-            <button className="rounded border border-line px-3 py-1 disabled:opacity-50" disabled={busy}>{t(license.server_url ? 'settings.license.switch' : 'settings.license.activate')}</button>
+            <label className="grid gap-1">{t('settings.license.server')}<input className="rounded border border-line bg-transparent px-2 py-1" name="url" type="url" required defaultValue={serverUrl} placeholder="https://" /></label>
+            <label className="grid gap-1">{t('settings.license.code')}<input className="rounded border border-line bg-transparent px-2 py-1" name="code" type="password" autoComplete="off" maxLength={256} required={!serverUrl} /></label>
+            <button className="rounded border border-line px-3 py-1 disabled:opacity-50" disabled={busy}>{t(serverUrl ? 'settings.license.switch' : 'settings.license.activate')}</button>
           </form>
           <div className="flex flex-wrap items-center gap-3">
             <a className="underline" href={`${base}/v1/instance/license/request`} download>{t('settings.license.export')}</a>
@@ -107,8 +142,8 @@ export function LicenseCard() {
                 setMessage(t('settings.license.invalidFile'))
                 return
               }
-              if (license?.server_url) {
-                const ok = await askConfirm(t('settings.license.confirmOfflineBody', { url: license.server_url }), {
+              if (serverUrl) {
+                const ok = await askConfirm(t('settings.license.confirmOfflineBody', { url: serverUrl }), {
                   title: t('settings.license.confirmOfflineTitle'),
                   danger: true,
                 })

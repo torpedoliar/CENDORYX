@@ -34,8 +34,18 @@ type Connection struct {
 	Warned      bool       `json:"warned"`
 }
 
+// LifecycleDB is the store subset needed by Lifecycle. *store.PG implements it.
+type LifecycleDB interface {
+	ListInstanceSettings(ctx context.Context) (map[string][]byte, error)
+	PutInstanceSettings(ctx context.Context, values map[string][]byte, updatedBy string, audit store.SettingsAudit, onlyIfAbsent bool, now time.Time) (int, error)
+	GetLicenseReplacementFloor(ctx context.Context) (*store.LicenseReplacementFloor, error)
+	GetInstanceLicense(ctx context.Context) (*store.LicenseRecord, error)
+	InstallationTelemetry(ctx context.Context) (int, string, error)
+	RaiseLicenseOfflineAlert(ctx context.Context, now time.Time) error
+}
+
 type Lifecycle struct {
-	DB             *store.PG
+	DB             LifecycleDB
 	Identity       *identity.Holder
 	Ring           license.KeyRing
 	Version        string
@@ -95,7 +105,7 @@ func (l *Lifecycle) ApplyWithOptions(ctx context.Context, action, server, code s
 		if err != nil {
 			return err
 		}
-		if err := l.rejectOlder(ctx, f, s.Revoked); err != nil {
+		if err := l.rejectOlder(ctx, f, s); err != nil {
 			return err
 		}
 		return l.save(ctx, Connection{URL: server}, &f, audit, now)
@@ -104,19 +114,19 @@ func (l *Lifecycle) ApplyWithOptions(ctx context.Context, action, server, code s
 		if err != nil {
 			return err
 		}
-		if err := l.rejectOlder(ctx, f, s.Revoked); err != nil {
+		floor, err := l.DB.GetLicenseReplacementFloor(ctx)
+		if err != nil {
+			return err
+		}
+		if err := CheckReplacementFloor(f.License, floor, s, false); err != nil {
 			return err
 		}
 		if s.URL != "" {
 			if !opts.ConfirmOffline {
 				return ErrOfflineSwitchConfirmRequired
 			}
-			old, err := l.DB.GetInstanceLicense(ctx)
-			if err != nil {
+			if err := CheckReplacementFloor(f.License, floor, s, true); err != nil {
 				return err
-			}
-			if old != nil && !old.IssuedAt.IsZero() && !f.License.IssuedAt.After(old.IssuedAt) {
-				return errors.New("a newly issued offline license is required to disconnect from the license server")
 			}
 			audit.Action = "license.mode_offline"
 			audit.Details = map[string]string{
@@ -137,25 +147,59 @@ func (l *Lifecycle) ApplyWithOptions(ctx context.Context, action, server, code s
 	}
 }
 
-func (l *Lifecycle) rejectOlder(ctx context.Context, f license.File, revoked bool) error {
-	old, err := l.DB.GetInstanceLicense(ctx)
+func (l *Lifecycle) rejectOlder(ctx context.Context, f license.File, s Connection) error {
+	floor, err := l.DB.GetLicenseReplacementFloor(ctx)
 	if err != nil {
 		return err
 	}
-	if old == nil {
+	return CheckReplacementFloor(f.License, floor, s, false)
+}
+
+// CheckReplacementFloor enforces v2 non-downgrade, IssuedAt monotonicity, and post-revocation
+// / online-disconnect freshness against the non-entitlement replacement floor.
+func CheckReplacementFloor(lp license.Payload, floor *store.LicenseReplacementFloor, s Connection, requireStrictlyNewerWhenOnline bool) error {
+	if floor == nil {
+		if s.Revoked {
+			if s.LastCheckIn == nil || s.LastCheckIn.IsZero() || !lp.IssuedAt.After(*s.LastCheckIn) {
+				return errors.New("a newly issued license is required after revocation")
+			}
+		}
 		return nil
 	}
-	if old.FormatVersion == 2 && f.License.FormatVersion != 2 {
-		return errors.New("older license format cannot replace v2 license")
+	if floor.Parseable {
+		if floor.FormatVersion == 2 && lp.FormatVersion != 2 {
+			return errors.New("older license format cannot replace v2 license")
+		}
+		if s.Revoked {
+			if !lp.IssuedAt.After(floor.IssuedAt) {
+				return errors.New("a newly issued license is required after revocation")
+			}
+			return nil
+		}
+		if requireStrictlyNewerWhenOnline && s.URL != "" && !floor.IssuedAt.IsZero() {
+			if !lp.IssuedAt.After(floor.IssuedAt) {
+				return errors.New("a newly issued offline license is required to disconnect from the license server")
+			}
+			return nil
+		}
+		if lp.IssuedAt.Before(floor.IssuedAt) {
+			return errors.New("older license cannot replace the installed license")
+		}
+		return nil
 	}
-	if revoked {
-		if !f.License.IssuedAt.After(old.IssuedAt) {
+	// Corrupt/unparseable managed license with no instance_license fallback: enforce
+	// post-revocation / online-disconnect freshness against LastCheckIn; otherwise allow
+	// replacement since lp has already verified against embedded keys and identity.
+	if s.Revoked {
+		if s.LastCheckIn == nil || s.LastCheckIn.IsZero() || !lp.IssuedAt.After(*s.LastCheckIn) {
 			return errors.New("a newly issued license is required after revocation")
 		}
 		return nil
 	}
-	if f.License.IssuedAt.Before(old.IssuedAt) {
-		return errors.New("older license cannot replace the installed license")
+	if requireStrictlyNewerWhenOnline && s.URL != "" && s.LastCheckIn != nil && !s.LastCheckIn.IsZero() {
+		if !lp.IssuedAt.After(*s.LastCheckIn) {
+			return errors.New("a newly issued offline license is required to disconnect from the license server")
+		}
 	}
 	return nil
 }
@@ -193,7 +237,7 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 		if err != nil {
 			return err
 		}
-		if err := l.rejectOlder(ctx, incoming, s.Revoked); err != nil {
+		if err := l.rejectOlder(ctx, incoming, s); err != nil {
 			return err
 		}
 		f = &incoming

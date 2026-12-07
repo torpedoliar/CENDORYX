@@ -26,6 +26,8 @@ param(
     [switch]$SkipAndroid,
     [switch]$InitKeys
 )
+. (Join-Path $PSScriptRoot 'lib/license-keys.ps1')
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $out = Join-Path $root 'release'
@@ -64,11 +66,12 @@ if ($pubKeySpec -notmatch '^[A-Za-z0-9._-]+:[A-Za-z0-9+/=]+$') {
 }
 if ($pubKeySpec -match '^([^:]+):') { $KeyId = $Matches[1] }
 
-# Embed trusted release keys (and authority license keys if provided) into every Go binary.
+# Embed trusted release keys and validate authority license keys up front.
 $env:CENDORYX_EMBEDDED_RELEASE_KEYS = $pubKeySpec
 if (-not [string]::IsNullOrWhiteSpace($LicenseKeys)) {
     $env:CENDORYX_EMBEDDED_LICENSE_KEYS = $LicenseKeys
 }
+[void](Resolve-EmbeddedLicenseKeySpec -Spec $env:CENDORYX_EMBEDDED_LICENSE_KEYS)
 
 # 2. Enforce strictly increasing Android versionCode BEFORE spending time building.
 [int64]$minPrevCode = 0

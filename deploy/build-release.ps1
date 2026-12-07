@@ -22,41 +22,10 @@ $site = Join-Path $root 'server/internal/webui/site'
 $out = Join-Path $root 'release'
 if ([string]::IsNullOrWhiteSpace($DebCache)) { $DebCache = Join-Path $out '.deb-cache' }
 
-function Test-EmbeddedLicenseKeySpec([string]$Spec) {
-    $trimmed = $Spec.Trim()
-    if ($trimmed -match '\s') {
-        throw 'CENDORYX_EMBEDDED_LICENSE_KEYS must not contain whitespace (use comma-separated "<key_id>:<base64>" entries)'
-    }
-    $seen = @{}
-    foreach ($entry in $trimmed.Split(',')) {
-        if ($entry -notmatch '^([A-Za-z0-9._-]{1,64}):([A-Za-z0-9+/=]+)$') {
-            throw "Invalid CENDORYX_EMBEDDED_LICENSE_KEYS entry '$entry' (expected <key_id>:<base64>)"
-        }
-        $keyId = $Matches[1]
-        $b64 = $Matches[2]
-        if ($seen.ContainsKey($keyId)) {
-            throw "Duplicate key_id '$keyId' in CENDORYX_EMBEDDED_LICENSE_KEYS"
-        }
-        $seen[$keyId] = $true
-        try {
-            $raw = [Convert]::FromBase64String($b64)
-        } catch {
-            throw "Invalid base64 for license key '$keyId' in CENDORYX_EMBEDDED_LICENSE_KEYS"
-        }
-        if ($raw.Length -ne 32) {
-            throw "License key '$keyId' in CENDORYX_EMBEDDED_LICENSE_KEYS must decode to 32 bytes (Ed25519 public key), got $($raw.Length)"
-        }
-    }
-    return $trimmed
-}
+. (Join-Path $PSScriptRoot 'lib/license-keys.ps1')
 
-$embeddedLicenseKeys = ''
-if (-not [string]::IsNullOrWhiteSpace($env:CENDORYX_EMBEDDED_LICENSE_KEYS)) {
-    $embeddedLicenseKeys = Test-EmbeddedLicenseKeySpec $env:CENDORYX_EMBEDDED_LICENSE_KEYS
-} elseif ($Arch.Count -gt 0) {
-    if (-not $AllowDevWithoutLicenseKeys) {
-        throw 'CENDORYX_EMBEDDED_LICENSE_KEYS is required for release builds (expected "<key_id>:<base64>[,<key_id>:<base64>...]"; pass -AllowDevWithoutLicenseKeys only for unembedded dev/test builds)'
-    }
+$embeddedLicenseKeys = Resolve-EmbeddedLicenseKeySpec -Spec $env:CENDORYX_EMBEDDED_LICENSE_KEYS -AllowDevWithoutLicenseKeys:($AllowDevWithoutLicenseKeys -or $Arch.Count -eq 0)
+if ($Arch.Count -gt 0 -and $embeddedLicenseKeys -eq '') {
     Write-Warning 'Building DEV package WITHOUT embedded authority license keys (-AllowDevWithoutLicenseKeys). Do NOT ship to customers.'
 }
 
