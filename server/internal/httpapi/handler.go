@@ -172,10 +172,11 @@ type Options struct {
 	// Licensing (ADR 0008 / ADR 0059): License reads the activated license and
 	// LicenseKeys (or legacy LicenseKey) holds the trusted authority public keys.
 	// Without any configured key, dev mode allows everything and labels itself unlicensed.
-	License          store.LicenseStore
-	LicenseLifecycle *licenseserver.Lifecycle
-	LicenseKey       ed25519.PublicKey
-	LicenseKeys      license.KeyRing
+	License                store.LicenseStore
+	LicenseLifecycle       *licenseserver.Lifecycle
+	LicenseKey             ed25519.PublicKey
+	LicenseKeys            license.KeyRing
+	LicenseOverrideIgnored bool
 	// AgentPackage (T8): the application id whose stable catalog lane carries agent
 	// updates. Empty disables the self-update flag even with a catalog mounted.
 	AgentPackage string
@@ -481,8 +482,8 @@ func requireSession(opts Options, next func(http.ResponseWriter, *http.Request, 
 		// untouched — policy keeps enforcing on the device — and /v1/auth/* stays available so
 		// the admin can always sign out.
 		r = r.WithContext(context.WithValue(r.Context(), sessionKey{}, sess))
-		if opts.licenseWriteBlocked(r) {
-			writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "license expired — the dashboard is in read-only mode"})
+		if reason, blocked := opts.licenseWriteBlockReason(r); blocked {
+			writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: reason})
 			return
 		}
 		next(w, r, sess)
@@ -494,42 +495,50 @@ func (o Options) hasLicenseEnforcement() bool {
 }
 
 // licenseWriteBlocked reports whether this admin request is a mutation that the installation's
-// expired license forbids. No store or no trusted keys means dev mode.
+// expired, revoked, or invalid license forbids. No store or no trusted keys means dev mode.
 func (o Options) licenseWriteBlocked(r *http.Request) bool {
+	_, blocked := o.licenseWriteBlockReason(r)
+	return blocked
+}
+
+func (o Options) licenseWriteBlockReason(r *http.Request) (string, bool) {
 	if !o.hasLicenseEnforcement() {
-		return false
+		return "", false
 	}
 	switch r.Method {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
-		return false
+		return "", false
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/auth/") || (r.Method == http.MethodPost && r.URL.Path == "/v1/instance/license") {
-		return false
+		return "", false
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
 	if o.LicenseLifecycle != nil {
 		status, err := o.LicenseLifecycle.Status(ctx)
-		if err != nil || status.Revoked {
-			return true
+		if err == nil && status.Revoked {
+			return "license revoked — the dashboard is in read-only mode", true
 		}
 	}
 	rec, err := o.License.GetLicense(ctx, o.authTenantID(r))
-	if err != nil && o.LicenseLifecycle != nil {
-		return true
+	if errors.Is(err, store.ErrManagedLicenseInvalid) {
+		return "license is invalid — activate or import a valid license to resume changes", true
 	}
 	if err != nil || rec == nil {
-		return false // read failure or unlicensed tenant never locks a dashboard out
+		return "", false // read failure or unlicensed tenant never locks a dashboard out
 	}
 	var lp license.Payload
 	if json.Unmarshal(rec.Payload, &lp) != nil {
-		return false
+		return "", false
 	}
 	now := time.Now()
 	if o.Now != nil {
 		now = o.Now()
 	}
-	return lp.Evaluate(now, true) == license.StateExpired
+	if lp.Evaluate(now, true) == license.StateExpired {
+		return "license expired — the dashboard is in read-only mode", true
+	}
+	return "", false
 }
 
 // authTenantID returns the session tenant stashed by the auth middleware; the license

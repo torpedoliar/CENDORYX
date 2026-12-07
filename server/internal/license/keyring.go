@@ -5,12 +5,14 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 )
 
 // EmbeddedAuthorityKeys holds the authority's trusted Ed25519 public keys injected at
 // build time via -ldflags ("-X .../license.EmbeddedAuthorityKeys=k1:b64,k2:b64"). Multiple
-// entries support seamless key rotation; CENDORYX_LICENSE_PUBLIC_KEY overrides it for dev.
+// entries support seamless key rotation. In release builds with embedded keys,
+// CENDORYX_LICENSE_PUBLIC_KEY is ignored; overrides apply only to non-release dev builds.
 var EmbeddedAuthorityKeys = ""
 
 // KeyRing maps authority key IDs to Ed25519 public keys.
@@ -88,15 +90,61 @@ func validKeyID(id string) bool {
 	return true
 }
 
+// HasEmbeddedAuthorityKeys reports whether vendor authority keys were compiled into the binary.
+func HasEmbeddedAuthorityKeys() bool {
+	return strings.TrimSpace(EmbeddedAuthorityKeys) != ""
+}
+
+// KeyRingResolution describes the resolved trust anchor and non-secret diagnostic state.
+type KeyRingResolution struct {
+	Ring            KeyRing
+	Source          string // "embedded", "override", or "none"
+	OverrideIgnored bool
+}
+
 // EmbeddedKeyRing parses the authority public keys compiled into the binary.
 func EmbeddedKeyRing() (KeyRing, error) {
 	return ParseKeyRing(EmbeddedAuthorityKeys)
 }
 
-// ResolveKeyRing returns the dev override keyring when set, otherwise the embedded keys.
-func ResolveKeyRing(devOverride string) (KeyRing, error) {
-	if strings.TrimSpace(devOverride) != "" {
-		return ParseKeyRing(devOverride)
+// ResolveKeyRingWithStatus resolves the trusted authority keyring and reports non-secret
+// diagnostic state. When EmbeddedAuthorityKeys is non-empty, devOverride is ignored with
+// a warning instead of widening trust or crashing startup.
+func ResolveKeyRingWithStatus(devOverride string) (KeyRingResolution, error) {
+	if HasEmbeddedAuthorityKeys() {
+		ignored := strings.TrimSpace(devOverride) != ""
+		if ignored {
+			slog.Warn("ignoring CENDORYX_LICENSE_PUBLIC_KEY override because release binary embeds authority keys")
+		}
+		ring, err := EmbeddedKeyRing()
+		if err != nil {
+			return KeyRingResolution{}, err
+		}
+		return KeyRingResolution{
+			Ring:            ring,
+			Source:          "embedded",
+			OverrideIgnored: ignored,
+		}, nil
 	}
-	return EmbeddedKeyRing()
+	if strings.TrimSpace(devOverride) != "" {
+		ring, err := ParseKeyRing(devOverride)
+		if err != nil {
+			return KeyRingResolution{}, err
+		}
+		return KeyRingResolution{
+			Ring:   ring,
+			Source: "override",
+		}, nil
+	}
+	return KeyRingResolution{Source: "none"}, nil
+}
+
+// ResolveKeyRing returns the embedded keys when compiled into the binary (ignoring any
+// devOverride), or parses devOverride in non-release dev/test builds.
+func ResolveKeyRing(devOverride string) (KeyRing, error) {
+	res, err := ResolveKeyRingWithStatus(devOverride)
+	if err != nil {
+		return nil, err
+	}
+	return res.Ring, nil
 }

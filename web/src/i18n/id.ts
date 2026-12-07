@@ -55,8 +55,19 @@ export const id: Shape<typeof en> = {
         "grace": "Masa tenggang",
         "expired": "Kedaluwarsa — hanya baca",
         "revoked": "Dicabut — hanya baca",
+        "invalid": "Tidak valid — hanya baca",
+        "unavailable": "Tidak tersedia",
         "unlicensed": "Tanpa lisensi",
         "none": "Belum diatur"
+      },
+      "overrideIgnored": "CENDORYX_LICENSE_PUBLIC_KEY diabaikan karena biner rilis menggunakan kunci otoritas vendor tertanam. Hapus override usang dari environment atau konfigurasi Anda.",
+      "invalidReason": {
+        "untrusted_key": "Lisensi terpasang ditandatangani oleh kunci yang tidak dipercaya. Aktifkan secara online atau unggah lisensi bertanda tangan vendor yang valid untuk melanjutkan perubahan.",
+        "invalid_signature": "Tanda tangan lisensi terpasang gagal diverifikasi. Aktifkan secara online atau unggah lisensi yang valid untuk melanjutkan perubahan.",
+        "instance_mismatch": "Lisensi terpasang tidak cocok dengan ID instansi server ini. Unduh permintaan offline dan aktifkan lisensi yang sesuai.",
+        "fingerprint_mismatch": "Lisensi terpasang tidak cocok dengan sidik jari kunci instansi server ini. Unduh permintaan offline dan aktifkan lisensi yang sesuai.",
+        "malformed_license": "Berkas lisensi terpasang rusak atau tidak sesuai format. Aktifkan secara online atau unggah lisensi yang valid untuk melanjutkan perubahan.",
+        "verification_failed": "Lisensi terpasang gagal diverifikasi. Aktifkan secara online atau unggah lisensi yang valid untuk melanjutkan perubahan."
       },
       "seats": "Kuota perangkat (terpakai/total)",
       "edition": "Edisi",

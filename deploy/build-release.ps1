@@ -6,20 +6,28 @@
 #      -Offline, bundling PostgreSQL 16 .debs and SHA256SUMS for Ubuntu 22.04/24.04 and
 #      Debian 12) with the installer, migrations and runtime-role grants.
 #
-#   pwsh -File deploy/build-release.ps1 [-Version 0.2.0] [-Arch amd64,arm64] [-SkipWeb] [-Offline]
+#   pwsh -File deploy/build-release.ps1 [-Version 0.2.0] [-Arch amd64,arm64] [-SkipWeb] [-Offline] [-AllowDevWithoutLicenseKeys]
 param(
     [string]$Version = '0.2.0-dev',
     [string[]]$Arch = @('amd64', 'arm64'),
     [switch]$SkipWeb,
     [switch]$Offline,
     [string[]]$Distros = @('ubuntu-22.04', 'ubuntu-24.04', 'debian-12'),
-    [string]$DebCache = ''
+    [string]$DebCache = '',
+    [switch]$AllowDevWithoutLicenseKeys
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $site = Join-Path $root 'server/internal/webui/site'
 $out = Join-Path $root 'release'
 if ([string]::IsNullOrWhiteSpace($DebCache)) { $DebCache = Join-Path $out '.deb-cache' }
+
+. (Join-Path $PSScriptRoot 'lib/license-keys.ps1')
+
+$embeddedLicenseKeys = Resolve-EmbeddedLicenseKeySpec -Spec $env:CENDORYX_EMBEDDED_LICENSE_KEYS -AllowDevWithoutLicenseKeys:($AllowDevWithoutLicenseKeys -or $Arch.Count -eq 0)
+if ($Arch.Count -gt 0 -and $embeddedLicenseKeys -eq '') {
+    Write-Warning 'Building DEV package WITHOUT embedded authority license keys (-AllowDevWithoutLicenseKeys). Do NOT ship to customers.'
+}
 
 $distroMap = @{
     'ubuntu-22.04' = @{ Image = 'ubuntu:22.04'; Codename = 'jammy'; Pgdg = $true }
@@ -119,8 +127,8 @@ if (Test-Path (Join-Path $root '.git')) {
 $builtAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 $ldflags = "-s -w -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Version=$Version -X github.com/cendoryx/cendoryx/server/internal/buildinfo.BuiltAt=$builtAt"
 if ($commit -ne '') { $ldflags += " -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Commit=$commit" }
-if (-not [string]::IsNullOrWhiteSpace($env:CENDORYX_EMBEDDED_LICENSE_KEYS)) {
-    $ldflags += " -X github.com/cendoryx/cendoryx/server/internal/license.EmbeddedAuthorityKeys=$($env:CENDORYX_EMBEDDED_LICENSE_KEYS)"
+if ($embeddedLicenseKeys -ne '') {
+    $ldflags += " -X github.com/cendoryx/cendoryx/server/internal/license.EmbeddedAuthorityKeys=$embeddedLicenseKeys"
 }
 if (-not [string]::IsNullOrWhiteSpace($env:CENDORYX_EMBEDDED_RELEASE_KEYS)) {
     $ldflags += " -X github.com/cendoryx/cendoryx/server/internal/release.EmbeddedReleaseKeys=$($env:CENDORYX_EMBEDDED_RELEASE_KEYS)"

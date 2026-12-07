@@ -1563,7 +1563,9 @@ export async function fetchOverview(
 /** License state for the dashboard card (roadmap Fase 3, ADR 0008). Read-only: activation is the CLI's job. */
 export type ApiLicense = {
   configured: boolean
-  state: "valid" | "grace" | "expired" | "unlicensed" | "none" | string
+  override_ignored?: boolean
+  state: "valid" | "grace" | "expired" | "revoked" | "invalid" | "unlicensed" | "none" | string
+  error_reason?: string
   format_version?: number
   key_id?: string
   instance_id?: string

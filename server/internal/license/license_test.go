@@ -1,11 +1,13 @@
 package license
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -156,14 +158,95 @@ func TestKeyRingAndResolution(t *testing.T) {
 
 	origEmbedded := EmbeddedAuthorityKeys
 	t.Cleanup(func() { EmbeddedAuthorityKeys = origEmbedded })
+
 	EmbeddedAuthorityKeys = "emb1:" + b1
 	resolvedEmb, err := ResolveKeyRing("")
 	if err != nil || !resolvedEmb["emb1"].Equal(pub1) {
-		t.Fatalf("ResolveKeyRing fallback failed: %v %+v", err, resolvedEmb)
+		t.Fatalf("ResolveKeyRing embedded failed: %v %+v", err, resolvedEmb)
 	}
+
+	EmbeddedAuthorityKeys = ""
 	resolvedDev, err := ResolveKeyRing("dev2:" + b2)
 	if err != nil || resolvedDev.Len() != 1 || !resolvedDev["dev2"].Equal(pub2) {
 		t.Fatalf("ResolveKeyRing dev override failed: %v %+v", err, resolvedDev)
+	}
+	devRes, err := ResolveKeyRingWithStatus("dev2:" + b2)
+	if err != nil || devRes.Source != "override" || devRes.OverrideIgnored {
+		t.Fatalf("ResolveKeyRingWithStatus dev = %+v err=%v", devRes, err)
+	}
+	noneRes, err := ResolveKeyRingWithStatus("")
+	if err != nil || noneRes.Source != "none" || noneRes.OverrideIgnored || noneRes.Ring.Len() != 0 {
+		t.Fatalf("ResolveKeyRingWithStatus none = %+v err=%v", noneRes, err)
+	}
+}
+
+func TestResolveKeyRingIgnoresOverrideWhenEmbedded(t *testing.T) {
+	pubEmb, _, _ := ed25519.GenerateKey(rand.Reader)
+	pubDev, privDev, _ := ed25519.GenerateKey(rand.Reader)
+	bEmb := base64.StdEncoding.EncodeToString(pubEmb)
+	bDev := base64.StdEncoding.EncodeToString(pubDev)
+
+	origEmbedded := EmbeddedAuthorityKeys
+	origLogger := slog.Default()
+	t.Cleanup(func() {
+		EmbeddedAuthorityKeys = origEmbedded
+		slog.SetDefault(origLogger)
+	})
+
+	var logBuf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, nil)))
+
+	EmbeddedAuthorityKeys = "emb1:" + bEmb
+	res, err := ResolveKeyRingWithStatus("dev1:" + bDev)
+	if err != nil {
+		t.Fatalf("ResolveKeyRingWithStatus unexpected error: %v", err)
+	}
+	if !res.OverrideIgnored || res.Source != "embedded" {
+		t.Fatalf("got diagnostic Source=%q OverrideIgnored=%v, want embedded/true", res.Source, res.OverrideIgnored)
+	}
+	if res.Ring.Len() != 1 || !res.Ring["emb1"].Equal(pubEmb) {
+		t.Fatalf("expected only embedded key emb1, got %+v", res.Ring)
+	}
+	if _, ok := res.Ring.Lookup("dev1"); ok {
+		t.Fatal("override key dev1 must not enter keyring when embedded keys exist")
+	}
+	logOut := logBuf.String()
+	if !strings.Contains(logOut, "ignoring CENDORYX_LICENSE_PUBLIC_KEY override") {
+		t.Fatalf("expected non-secret warning in log, got %q", logOut)
+	}
+	if strings.Contains(logOut, bDev) || strings.Contains(logOut, bEmb) {
+		t.Fatalf("warning log must not contain raw key material: %q", logOut)
+	}
+
+	// Even a malformed override must not crash when embedded keys are present.
+	resMalformed, err := ResolveKeyRingWithStatus("not-a-valid-key")
+	if err != nil || !resMalformed.OverrideIgnored || !resMalformed.Ring["emb1"].Equal(pubEmb) {
+		t.Fatalf("malformed override should be ignored when embedded keys exist: res=%+v err=%v", resMalformed, err)
+	}
+
+	// A license signed by the ignored dev key must be rejected against the resolved ring.
+	expires := time.Now().UTC().AddDate(1, 0, 0)
+	const instID = "11111111-2222-4333-8444-555555556666"
+	fp := strings.Repeat("a", 64)
+	devLic := sign(t, privDev, Payload{
+		FormatVersion:          2,
+		InstanceID:             instID,
+		InstanceKeyFingerprint: fp,
+		KeyID:                  "dev1",
+		Seats:                  10,
+		Edition:                "professional",
+		Term:                   "annual",
+		IssuedAt:               time.Now().UTC(),
+		ExpiresAt:              &expires,
+	})
+	if _, err := VerifyForInstallation(devLic, res.Ring, instID, fp); !errors.Is(err, ErrUnknownKeyID) {
+		t.Fatalf("dev-signed license error = %v, want ErrUnknownKeyID", err)
+	}
+
+	// Invalid embedded key configuration returns an error and never falls back to devOverride.
+	EmbeddedAuthorityKeys = "emb1:not-base64"
+	if _, err := ResolveKeyRing("dev1:" + bDev); err == nil {
+		t.Fatal("invalid EmbeddedAuthorityKeys must fail instead of falling back to devOverride")
 	}
 }
 

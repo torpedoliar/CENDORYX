@@ -59,12 +59,35 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		state, err := opts.License.LicenseState(ctx, s.TenantID)
+		configured := opts.hasLicenseEnforcement()
 		if err != nil {
+			if errors.Is(err, store.ErrManagedLicenseInvalid) {
+				out := licenseStateDTO{
+					Configured:      configured,
+					OverrideIgnored: opts.LicenseOverrideIgnored,
+					State:           "invalid",
+					ErrorReason:     licenseErrorReason(err),
+				}
+				if pg, ok := opts.License.(*store.PG); ok {
+					if n, cntErr := pg.CountInstallationDevices(ctx); cntErr == nil {
+						out.DevicesUsed = n
+					}
+				}
+				if lc := opts.LicenseLifecycle; lc != nil {
+					out.Managed = s.InstanceAdmin
+					if s.InstanceAdmin {
+						if status, stErr := lc.Status(ctx); stErr == nil {
+							out.ServerURL, out.LastCheckIn = status.URL, status.LastCheckIn
+						}
+					}
+				}
+				writeJSON(w, http.StatusOK, out)
+				return
+			}
 			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "could not read the license"})
 			return
 		}
-		configured := opts.hasLicenseEnforcement()
-		out := licenseStateDTO{Configured: configured}
+		out := licenseStateDTO{Configured: configured, OverrideIgnored: opts.LicenseOverrideIgnored}
 		if state.Record != nil {
 			var lp license.Payload
 			if json.Unmarshal(state.Record.Payload, &lp) == nil {
@@ -128,7 +151,9 @@ type licenseStateDTO struct {
 	LastCheckIn      *time.Time `json:"last_check_in,omitempty"`
 	Warn             bool       `json:"server_warning,omitempty"`
 	Configured       bool       `json:"configured"`
+	OverrideIgnored  bool       `json:"override_ignored,omitempty"`
 	State            string     `json:"state"`
+	ErrorReason      string     `json:"error_reason,omitempty"`
 	FormatVersion    int        `json:"format_version,omitempty"`
 	KeyID            string     `json:"key_id,omitempty"`
 	InstanceID       string     `json:"instance_id,omitempty"`
@@ -159,4 +184,21 @@ func editionGate(opts Options, w http.ResponseWriter, r *http.Request, s store.S
 	}
 	writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "the " + lp.Edition + " edition does not include this feature"})
 	return false
+}
+
+func licenseErrorReason(err error) string {
+	switch {
+	case errors.Is(err, license.ErrUnknownKeyID):
+		return "untrusted_key"
+	case errors.Is(err, license.ErrBadSignature):
+		return "invalid_signature"
+	case errors.Is(err, license.ErrInstanceMismatch):
+		return "instance_mismatch"
+	case errors.Is(err, license.ErrFingerprintMismatch):
+		return "fingerprint_mismatch"
+	case errors.Is(err, license.ErrMalformed):
+		return "malformed_license"
+	default:
+		return "verification_failed"
+	}
 }

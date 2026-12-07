@@ -2,6 +2,9 @@ package licenseserver
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -313,4 +316,228 @@ func TestRevokeAfterActivateBypassBlocked(t *testing.T) {
 	if err != nil || rec == nil || rec.Seats != 60 {
 		t.Fatalf("expected 60-seat newer license installed, got %+v (%v)", rec, err)
 	}
+}
+
+type fakeLifecycleDB struct {
+	settings map[string][]byte
+	floor    *store.LicenseReplacementFloor
+	floorErr error
+	instRec  *store.LicenseRecord
+	instErr  error
+}
+
+func (f *fakeLifecycleDB) ListInstanceSettings(context.Context) (map[string][]byte, error) {
+	out := make(map[string][]byte, len(f.settings))
+	for k, v := range f.settings {
+		out[k] = v
+	}
+	return out, nil
+}
+
+func (f *fakeLifecycleDB) PutInstanceSettings(_ context.Context, values map[string][]byte, _ string, _ store.SettingsAudit, _ bool, _ time.Time) (int, error) {
+	if f.settings == nil {
+		f.settings = map[string][]byte{}
+	}
+	for k, v := range values {
+		f.settings[k] = v
+	}
+	if raw, ok := values[signedFileKey]; ok {
+		var lf license.File
+		if json.Unmarshal(raw, &lf) == nil && !lf.License.IssuedAt.IsZero() {
+			fv := lf.License.FormatVersion
+			if fv == 0 {
+				fv = 1
+			}
+			f.floor = &store.LicenseReplacementFloor{FormatVersion: fv, IssuedAt: lf.License.IssuedAt, Parseable: true}
+		}
+	}
+	return len(values), nil
+}
+
+func (f *fakeLifecycleDB) GetLicenseReplacementFloor(context.Context) (*store.LicenseReplacementFloor, error) {
+	return f.floor, f.floorErr
+}
+
+func (f *fakeLifecycleDB) GetInstanceLicense(context.Context) (*store.LicenseRecord, error) {
+	return f.instRec, f.instErr
+}
+
+func (f *fakeLifecycleDB) InstallationTelemetry(context.Context) (int, string, error) {
+	return 0, "unlicensed", nil
+}
+
+func (f *fakeLifecycleDB) RaiseLicenseOfflineAlert(context.Context, time.Time) error {
+	return nil
+}
+
+func signFakeV2(t *testing.T, priv ed25519.PrivateKey, keyID string, id identity.Identity, seats int, issuedAt time.Time) license.File {
+	t.Helper()
+	exp := issuedAt.Add(30 * 24 * time.Hour)
+	lp := license.Payload{
+		FormatVersion:          2,
+		InstanceID:             id.ID,
+		InstanceKeyFingerprint: id.Fingerprint,
+		KeyID:                  keyID,
+		Seats:                  seats,
+		Edition:                "enterprise",
+		Term:                   "monthly",
+		IssuedAt:               issuedAt.UTC(),
+		ExpiresAt:              &exp,
+	}
+	canonical, _ := json.Marshal(lp)
+	sig := ed25519.Sign(priv, canonical)
+	return license.File{License: lp, Signature: base64.StdEncoding.EncodeToString(sig)}
+}
+
+func signFakeV1(t *testing.T, priv ed25519.PrivateKey, instanceID string, seats int, issuedAt time.Time) license.File {
+	t.Helper()
+	exp := issuedAt.Add(30 * 24 * time.Hour)
+	lp := license.Payload{
+		InstanceID: instanceID,
+		Seats:      seats,
+		Edition:    "enterprise",
+		Term:       "monthly",
+		IssuedAt:   issuedAt.UTC(),
+		ExpiresAt:  &exp,
+	}
+	canonical, _ := json.Marshal(lp)
+	sig := ed25519.Sign(priv, canonical)
+	return license.File{License: lp, Signature: base64.StdEncoding.EncodeToString(sig)}
+}
+
+func TestLifecycleReplaceInvalidManagedLicenseAndEnforceFloor(t *testing.T) {
+	vendorPub, vendorPriv, _ := ed25519.GenerateKey(rand.Reader)
+	_, customPriv, _ := ed25519.GenerateKey(rand.Reader)
+	instPub, instPriv, fp := newInstKeys(t)
+	id := identity.Identity{ID: "cccccccc-cccc-4ccc-8ccc-cccccccccccc", PublicKey: instPub, PrivateKey: instPriv, Fingerprint: fp}
+	holder := new(identity.Holder)
+	holder.Set(id)
+
+	t0 := time.Now().UTC().Truncate(time.Second)
+	t1 := t0.Add(time.Hour)
+	t2 := t1.Add(time.Hour)
+
+	oldCustom := signFakeV2(t, customPriv, "custom-1", id, 25, t1)
+	oldCustomRaw, _ := json.Marshal(oldCustom)
+	olderVendorV2 := signFakeV2(t, vendorPriv, "vendor-1", id, 30, t0)
+	olderVendorV2Raw, _ := json.Marshal(olderVendorV2)
+	sameTsVendorV2 := signFakeV2(t, vendorPriv, "vendor-1", id, 40, t1)
+	sameTsVendorV2Raw, _ := json.Marshal(sameTsVendorV2)
+	newerVendorV1 := signFakeV1(t, vendorPriv, id.ID, 50, t2)
+	newerVendorV1Raw, _ := json.Marshal(newerVendorV1)
+	newerVendorV2 := signFakeV2(t, vendorPriv, "vendor-1", id, 80, t2)
+	newerVendorV2Raw, _ := json.Marshal(newerVendorV2)
+
+	t.Run("online custom-authority invalid license rejects older/same-IssuedAt/v1 and allows strictly newer offline import with confirm", func(t *testing.T) {
+		connRaw, _ := json.Marshal(Connection{URL: "https://custom-ls.example", LastCheckIn: &t1})
+		fdb := &fakeLifecycleDB{
+			settings: map[string][]byte{signedFileKey: oldCustomRaw, statusKey: connRaw},
+			floor:    &store.LicenseReplacementFloor{FormatVersion: 2, IssuedAt: t1, Parseable: true},
+			instErr:  &store.ManagedLicenseInvalidError{Err: license.ErrUnknownKeyID},
+		}
+		lc := &Lifecycle{DB: fdb, Identity: holder, Ring: license.KeyRing{"vendor-1": vendorPub}, Version: "test"}
+		ctx := context.Background()
+
+		// v1 cannot replace v2 floor
+		if err := lc.ApplyWithOptions(ctx, "import", "", "", newerVendorV1Raw, store.SettingsAudit{}, t2, ApplyOptions{ConfirmOffline: true}); err == nil || !strings.Contains(err.Error(), "older license format") {
+			t.Fatalf("v1 import over v2 floor = %v, want older license format error", err)
+		}
+		// older IssuedAt rejected
+		if err := lc.ApplyWithOptions(ctx, "import", "", "", olderVendorV2Raw, store.SettingsAudit{}, t2, ApplyOptions{ConfirmOffline: true}); err == nil || !strings.Contains(err.Error(), "older license") {
+			t.Fatalf("older IssuedAt import = %v, want older license error", err)
+		}
+		// online->offline without confirm_offline returns ErrOfflineSwitchConfirmRequired
+		if err := lc.ApplyWithOptions(ctx, "import", "", "", newerVendorV2Raw, store.SettingsAudit{}, t2, ApplyOptions{}); !errors.Is(err, ErrOfflineSwitchConfirmRequired) {
+			t.Fatalf("import without confirm_offline = %v, want ErrOfflineSwitchConfirmRequired", err)
+		}
+		// online->offline with same IssuedAt rejected even with confirm_offline
+		if err := lc.ApplyWithOptions(ctx, "import", "", "", sameTsVendorV2Raw, store.SettingsAudit{}, t2, ApplyOptions{ConfirmOffline: true}); err == nil || !strings.Contains(err.Error(), "newly issued offline license") {
+			t.Fatalf("same-IssuedAt online->offline import = %v, want newly issued offline license error", err)
+		}
+		// strictly newer vendor v2 with confirm_offline succeeds and atomically replaces signed_file + clears connection
+		if err := lc.ApplyWithOptions(ctx, "import", "", "", newerVendorV2Raw, store.SettingsAudit{}, t2, ApplyOptions{ConfirmOffline: true}); err != nil {
+			t.Fatalf("valid recovery offline import failed: %v", err)
+		}
+		gotF, err := lc.Verify(fdb.settings[signedFileKey])
+		if err != nil || gotF.License.Seats != 80 {
+			t.Fatalf("replaced signed_file verify = (%+v, %v), want 80 seats", gotF, err)
+		}
+		st, err := lc.Status(ctx)
+		if err != nil || st.URL != "" {
+			t.Fatalf("expected disconnected status after offline import, got %+v (%v)", st, err)
+		}
+	})
+
+	t.Run("corrupt unparseable floor enforces LastCheckIn when revoked and allows replacement when not revoked", func(t *testing.T) {
+		fdb := &fakeLifecycleDB{
+			settings: map[string][]byte{
+				signedFileKey: []byte(`"corrupt"`),
+				statusKey: func() []byte {
+					b, _ := json.Marshal(Connection{URL: "https://ls.example", Revoked: true, LastCheckIn: &t1})
+					return b
+				}(),
+			},
+			floor: &store.LicenseReplacementFloor{Parseable: false},
+		}
+		lc := &Lifecycle{DB: fdb, Identity: holder, Ring: license.KeyRing{"vendor-1": vendorPub}, Version: "test"}
+		ctx := context.Background()
+		if err := lc.ApplyWithOptions(ctx, "import", "", "", sameTsVendorV2Raw, store.SettingsAudit{}, t2, ApplyOptions{ConfirmOffline: true}); err == nil || !strings.Contains(err.Error(), "after revocation") {
+			t.Fatalf("revoked unparseable floor with same LastCheckIn = %v, want revocation error", err)
+		}
+		if err := lc.ApplyWithOptions(ctx, "import", "", "", newerVendorV2Raw, store.SettingsAudit{}, t2, ApplyOptions{ConfirmOffline: true}); err != nil {
+			t.Fatalf("revoked unparseable floor with IssuedAt > LastCheckIn failed: %v", err)
+		}
+
+		// Non-revoked unparseable floor allows replacement
+		fdb2 := &fakeLifecycleDB{
+			settings: map[string][]byte{signedFileKey: []byte(`"corrupt"`)},
+			floor:    &store.LicenseReplacementFloor{Parseable: false},
+		}
+		lc2 := &Lifecycle{DB: fdb2, Identity: holder, Ring: license.KeyRing{"vendor-1": vendorPub}, Version: "test"}
+		if err := lc2.ApplyWithOptions(ctx, "import", "", "", olderVendorV2Raw, store.SettingsAudit{}, t2, ApplyOptions{}); err != nil {
+			t.Fatalf("non-revoked unparseable floor replacement failed: %v", err)
+		}
+	})
+
+	t.Run("activate and switch replace invalid managed license via HTTP", func(t *testing.T) {
+		h := newTestHarness(t)
+		vFile, _, _, err := h.authority.SignLicenseV2(id.ID, fp, 120, "enterprise", "annual", 1, 0, t2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		vRaw, _ := json.Marshal(vFile)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			switch r.URL.Path {
+			case "/v1/installations/activate":
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(map[string]any{"license": json.RawMessage(vRaw)})
+			case "/v1/installations/checkin":
+				var req CheckInRequest
+				_ = json.NewDecoder(r.Body).Decode(&req)
+				resp := CheckInResponse{Status: "ok", CheckedInAt: t2, License: json.RawMessage(vRaw)}
+				_ = h.authority.signCheckInResponse(req, &resp)
+				_ = json.NewEncoder(w).Encode(resp)
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		defer srv.Close()
+
+		fdb := &fakeLifecycleDB{
+			settings: map[string][]byte{signedFileKey: oldCustomRaw},
+			floor:    &store.LicenseReplacementFloor{FormatVersion: 2, IssuedAt: t1, Parseable: true},
+		}
+		lc := &Lifecycle{DB: fdb, Identity: holder, Ring: h.authority.KeyRing(), Version: "test"}
+		if err := lc.Apply(context.Background(), "activate", srv.URL, "CODE-NEW", nil, store.SettingsAudit{}, t2); err != nil {
+			t.Fatalf("activate recovery failed: %v", err)
+		}
+		if err := lc.Apply(context.Background(), "switch", srv.URL, "", nil, store.SettingsAudit{}, t2); err != nil {
+			t.Fatalf("switch recovery failed: %v", err)
+		}
+		gotF, err := lc.Verify(fdb.settings[signedFileKey])
+		if err != nil || gotF.License.Seats != 120 {
+			t.Fatalf("expected 120 seats after activate+switch, got %+v (%v)", gotF, err)
+		}
+	})
 }

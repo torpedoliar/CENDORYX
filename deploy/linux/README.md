@@ -20,6 +20,7 @@ Di mesin build (Windows, butuh Go, pnpm, tar; `-Offline` juga butuh Docker Deskt
 saat build untuk mengunduh `.deb` PostgreSQL 16 ke cache):
 
 ```powershell
+$env:CENDORYX_EMBEDDED_LICENSE_KEYS = 'k1:<base64-ed25519-pub>'
 pwsh -File deploy/build-release.ps1 -Version 0.2.0
 # hasil: release/cendoryx-0.2.0-linux-amd64-online.tar.gz dan ...-linux-arm64-online.tar.gz
 
@@ -27,9 +28,11 @@ pwsh -File deploy/build-release.ps1 -Version 0.2.0 -Offline
 # hasil: release/cendoryx-0.2.0-linux-amd64-offline.tar.gz dan ...-linux-arm64-offline.tar.gz
 ```
 
-Paket berisi `cendoryx` (dashboard sudah ter-embed), `cendoryx-admin`, `cendoryx-updater`,
+`CENDORYX_EMBEDDED_LICENSE_KEYS` wajib diisi dan valid (`<key_id>:<base64>` 32-byte Ed25519, dipisah koma untuk rotasi kunci) baik untuk paket `-online` maupun `-offline`. Untuk build dev/uji internal tanpa kunci tertanam, gunakan flag eksplisit `-AllowDevWithoutLicenseKeys` (jangan pernah dikirim ke pelanggan).
+
+Paket berisi `cendoryx` (dashboard sudah ter-embed), `cendoryx-admin` (hanya `license activate`, tanpa `keygen`/`issue`), `cendoryx-updater`,
 `install.sh`, `migrate.sh`, `migrations/`, `app-role.sql`, `VERSION`, dan `VARIANT`
-(ditambah `debs/<distro>/` pada varian offline).
+(ditambah `debs/<distro>/` pada varian offline). Tool internal `server/cmd/license-dev` tidak pernah dikemas ke tarball rilis.
 
 ## Instal
 
@@ -161,15 +164,21 @@ pwsh -File deploy/linux/test/run.ps1 -Variant offline
 # hasil: release/linux-offline-result.txt
 ```
 
-## Mengaktifkan lisensi setelah install
+## Lisensi, Trust Anchor & Validasi Pra-Upgrade
 
-Rilis `0.2.3` menanam authority public key secara *build-time* (`CENDORYX_EMBEDDED_LICENSE_KEYS`). Untuk rilis lama tanpa embedded key, atau untuk menambah/merotasi key tanpa install ulang:
+Rilis produksi menanam public key authority vendor langsung ke dalam binary saat build (`CENDORYX_EMBEDDED_LICENSE_KEYS`). Pada binary rilis:
 
-1. Tambahkan baris berikut ke `/etc/cendoryx/cendoryx.conf` dengan format `kid:base64` (masukkan seluruh key aktif + rotasi dari License Server `GET /v1/authority-keys`, dipisah koma):
-   ```ini
-   CENDORYX_LICENSE_PUBLIC_KEY=k1:<base64>
+- `CENDORYX_LICENSE_PUBLIC_KEY` di `/etc/cendoryx/cendoryx.conf` **diabaikan** (tidak memperluas trust anchor dan tidak menggagalkan startup; server mencatat warning di log serta menandai `override_ignored: true` pada `GET /v1/license`). Jangan tambahkan `CENDORYX_LICENSE_PUBLIC_KEY` pada instalasi produksi.
+- `cendoryx-admin license activate` hanya menerima lisensi yang terverifikasi oleh kunci tertanam (`-public` ditolak pada binary rilis), dan `cendoryx-admin` tidak lagi menyertakan `license keygen` atau `license issue`.
+- Untuk pengujian lokal/dev tanpa kunci tertanam, gunakan tool internal di repo `server/cmd/license-dev` (`go run ./cmd/license-dev keygen|issue`) pada build dev saja.
+
+### Validasi kepercayaan sebelum upgrade (existing deployments)
+
+Sebelum melakukan `install.sh upgrade` dari versi lama:
+
+1. Periksa `/etc/cendoryx/cendoryx.conf` apakah masih memuat override kustom:
+   ```bash
+   sudo grep -n '^CENDORYX_LICENSE_PUBLIC_KEY=' /etc/cendoryx/cendoryx.conf || true
    ```
-2. Restart layanan: `sudo systemctl restart cendoryx`.
-3. Periksa `journalctl -u cendoryx -n 30` memuat `"license verification enabled"` dan form aktivasi muncul di **Pengaturan → Lisensi** pada dashboard.
-
-Rilis berikutnya menanam key tersebut langsung saat build (`CENDORYX_EMBEDDED_LICENSE_KEYS`).
+2. Periksa lisensi aktif lewat `GET /v1/license` (atau tabel `instance_license` / `license` di PostgreSQL) untuk memastikan `format_version` (`v2`) dan `key_id` sesuai dengan authority key vendor yang tertanam pada paket rilis target. Jika instalasi memakai kunci dev/kustom atau lisensi `v1` lama, terbitkan dan aktifkan lisensi `v2` bertanda tangan authority vendor sebelum atau segera setelah upgrade, lalu hapus baris `CENDORYX_LICENSE_PUBLIC_KEY` yang usang dari `/etc/cendoryx/cendoryx.conf`.
+3. Setelah upgrade, periksa `journalctl -u cendoryx -n 30` memuat `"license verification enabled"` dengan `source=embedded` dan form aktivasi tersedia di **Pengaturan → Lisensi** pada dashboard (pastikan tidak ada warning `override_ignored` tersisa setelah config dibersihkan).

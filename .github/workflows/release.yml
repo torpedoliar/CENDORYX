@@ -124,6 +124,10 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+      - name: Validate embedded authority license keys
+        env:
+          LIC_PUB: ${{ secrets.CENDORYX_EMBEDDED_LICENSE_KEYS }}
+        run: bash deploy/validate-license-keys.sh "$LIC_PUB"
       - name: Build web dashboard for embed
         working-directory: web
         run: |
@@ -140,8 +144,7 @@ jobs:
           cp -r web/dist/* server/internal/webui/site/
           mkdir -p dist-artifacts/cendoryx dist-artifacts/license-server
           ver="$REL_VERSION"
-          ldflags="-s -w -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Version=${ver}"
-          if [ -n "$LIC_PUB" ]; then ldflags="$ldflags -X github.com/cendoryx/cendoryx/server/internal/license.EmbeddedAuthorityKeys=${LIC_PUB}"; fi
+          ldflags="-s -w -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Version=${ver} -X github.com/cendoryx/cendoryx/server/internal/license.EmbeddedAuthorityKeys=${LIC_PUB}"
           if [ -n "$REL_PUB" ]; then ldflags="$ldflags -X github.com/cendoryx/cendoryx/server/internal/release.EmbeddedReleaseKeys=${REL_PUB}"; fi
           cd server
           for arch in amd64 arm64; do
@@ -221,6 +224,8 @@ jobs:
           PG_WIN_ZIP_URL: ${{ vars.PG16_WIN_ZIP_URL }}
         run: |
           $ErrorActionPreference = 'Stop'
+          . ./deploy/lib/license-keys.ps1
+          [void](Resolve-EmbeddedLicenseKeySpec -Spec $env:CENDORYX_EMBEDDED_LICENSE_KEYS)
           Push-Location web; try { pnpm install --frozen-lockfile; $env:VITE_API_BASE = '.'; pnpm build } finally { Pop-Location }
           Copy-Item -Recurse -Force web/dist/* server/internal/webui/site/
           if ([string]::IsNullOrWhiteSpace($env:PG_WIN_ZIP_URL)) { Write-Output "PG16_WIN_ZIP_URL var not configured; skipping MSI build"; exit 0 }
@@ -253,6 +258,10 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Validate embedded authority license keys
+        env:
+          LIC_PUB: ${{ secrets.CENDORYX_EMBEDDED_LICENSE_KEYS }}
+        run: bash deploy/validate-license-keys.sh "$LIC_PUB"
       - name: Build and push multi-arch images and export offline OCI archives
         env:
           REL_PUB: ${{ secrets.CENDORYX_EMBEDDED_RELEASE_KEYS }}
@@ -273,7 +282,7 @@ jobs:
             if [ -n "$extra" ]; then args+=($extra); fi
             if [ "$svc" = "api" ] || [ "$svc" = "updater" ]; then
               args+=(--build-arg "VERSION=${ver}")
-              if [ -n "$LIC_PUB" ]; then args+=(--build-arg "LICENSE_KEYS=${LIC_PUB}"); fi
+              args+=(--build-arg "LICENSE_KEYS=${LIC_PUB}")
               if [ -n "$REL_PUB" ]; then args+=(--build-arg "RELEASE_KEYS=${REL_PUB}"); fi
             fi
 

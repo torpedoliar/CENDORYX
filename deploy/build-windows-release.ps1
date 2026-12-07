@@ -3,12 +3,13 @@
 # bin/lib/share (+ the app-local MSVC runtime), the migrations and setup scripts, packed
 # with WiX v4 into release/cendoryx-server-<version>-x64.msi.
 #
-#   pwsh -File deploy/build-windows-release.ps1 -Version 0.2.0 -PgZip <postgresql-16.x-windows-x64-binaries.zip>
+#   pwsh -File deploy/build-windows-release.ps1 -Version 0.2.0 -PgZip <postgresql-16.x-windows-x64-binaries.zip> [-AllowDevWithoutLicenseKeys]
 #   (run deploy/build-release.ps1 first, or pass -BuildWeb, so the dashboard is embedded)
 param(
     [string]$Version = '0.2.0',
     [Parameter(Mandatory = $true)][string]$PgZip,
-    [switch]$BuildWeb
+    [switch]$BuildWeb,
+    [switch]$AllowDevWithoutLicenseKeys
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
@@ -17,7 +18,14 @@ $stage = Join-Path $out "cendoryx-server-$Version-windows"
 $msiVersion = ($Version -replace '[^0-9.].*$', '')
 if (($msiVersion -split '\.').Count -lt 3) { throw "Version must start with major.minor.patch (got $Version)" }
 
-if ($BuildWeb) { & (Join-Path $PSScriptRoot 'build-release.ps1') -Version $Version -Arch @() }
+. (Join-Path $PSScriptRoot 'lib/license-keys.ps1')
+
+$embeddedLicenseKeys = Resolve-EmbeddedLicenseKeySpec -Spec $env:CENDORYX_EMBEDDED_LICENSE_KEYS -AllowDevWithoutLicenseKeys:$AllowDevWithoutLicenseKeys
+if ($embeddedLicenseKeys -eq '') {
+    Write-Warning 'Building DEV MSI WITHOUT embedded authority license keys (-AllowDevWithoutLicenseKeys). Do NOT ship to customers.'
+}
+
+if ($BuildWeb) { & (Join-Path $PSScriptRoot 'build-release.ps1') -Version $Version -Arch @() -AllowDevWithoutLicenseKeys:$AllowDevWithoutLicenseKeys }
 if (-not (Test-Path (Join-Path $root 'server/internal/webui/site/index.html'))) { throw 'no embedded dashboard: run deploy/build-release.ps1 first or pass -BuildWeb' }
 
 $commit = ''
@@ -28,8 +36,8 @@ if (Test-Path (Join-Path $root '.git')) {
 $builtAt = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
 $ldflags = "-s -w -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Version=$Version -X github.com/cendoryx/cendoryx/server/internal/buildinfo.BuiltAt=$builtAt"
 if ($commit -ne '') { $ldflags += " -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Commit=$commit" }
-if (-not [string]::IsNullOrWhiteSpace($env:CENDORYX_EMBEDDED_LICENSE_KEYS)) {
-    $ldflags += " -X github.com/cendoryx/cendoryx/server/internal/license.EmbeddedAuthorityKeys=$($env:CENDORYX_EMBEDDED_LICENSE_KEYS)"
+if ($embeddedLicenseKeys -ne '') {
+    $ldflags += " -X github.com/cendoryx/cendoryx/server/internal/license.EmbeddedAuthorityKeys=$embeddedLicenseKeys"
 }
 if (-not [string]::IsNullOrWhiteSpace($env:CENDORYX_EMBEDDED_RELEASE_KEYS)) {
     $ldflags += " -X github.com/cendoryx/cendoryx/server/internal/release.EmbeddedReleaseKeys=$($env:CENDORYX_EMBEDDED_RELEASE_KEYS)"

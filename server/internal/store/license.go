@@ -46,6 +46,43 @@ type LicenseStore interface {
 	LicenseState(ctx context.Context, tenantID string) (LicenseState, error)
 }
 
+// ErrManagedLicenseInvalid is returned when instance_settings['license.signed_file'] exists
+// but fails signature, keyring, or installation-identity verification.
+var ErrManagedLicenseInvalid = errors.New("managed license failed verification")
+
+// ManagedLicenseInvalidError wraps the underlying verification error while matching
+// errors.Is(err, ErrManagedLicenseInvalid) and the underlying license sentinel error.
+type ManagedLicenseInvalidError struct {
+	Err error
+}
+
+func (e *ManagedLicenseInvalidError) Error() string {
+	if e == nil || e.Err == nil {
+		return ErrManagedLicenseInvalid.Error()
+	}
+	return fmt.Sprintf("%s: %v", ErrManagedLicenseInvalid, e.Err)
+}
+
+func (e *ManagedLicenseInvalidError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
+
+func (e *ManagedLicenseInvalidError) Is(target error) bool {
+	return target == ErrManagedLicenseInvalid
+}
+
+// LicenseReplacementFloor carries non-entitlement monotonicity metadata from the existing
+// installed license so recovery/upgrade paths can enforce anti-rollback even when an old
+// managed license fails signature or key verification against embedded authority keys.
+type LicenseReplacementFloor struct {
+	FormatVersion int
+	IssuedAt      time.Time
+	Parseable     bool
+}
+
 // SetManagedLicenseVerifier is called only during startup, before serving requests.
 func (p *PG) SetManagedLicenseVerifier(verify func([]byte) (license.File, error)) {
 	p.managedLicenseVerifier = verify
@@ -67,7 +104,7 @@ func (p *PG) managedLicense(ctx context.Context, db interface {
 	}
 	f, err := p.managedLicenseVerifier(raw)
 	if err != nil {
-		return nil, fmt.Errorf("verify managed license: %w", err)
+		return nil, &ManagedLicenseInvalidError{Err: err}
 	}
 	lp := f.License
 	payload, err := json.Marshal(lp)
@@ -75,6 +112,50 @@ func (p *PG) managedLicense(ctx context.Context, db interface {
 		return nil, err
 	}
 	return &LicenseRecord{InstanceID: lp.InstanceID, FormatVersion: lp.FormatVersion, KeyID: lp.KeyID, InstanceKeyFingerprint: lp.InstanceKeyFingerprint, Seats: lp.Seats, Edition: lp.Edition, Term: lp.Term, IssuedAt: lp.IssuedAt, ExpiresAt: lp.ExpiresAt, MaintenanceUntil: lp.MaintenanceUntil, Payload: payload, Signature: f.Signature}, nil
+}
+
+// GetLicenseReplacementFloor reads non-entitlement format_version and issued_at metadata
+// from instance_settings['license.signed_file'] (falling back to instance_license) without
+// trusting unverified claims as entitlement or requiring signature verification to succeed.
+func (p *PG) GetLicenseReplacementFloor(ctx context.Context) (*LicenseReplacementFloor, error) {
+	var raw []byte
+	err := p.pool.QueryRow(ctx, `SELECT value FROM instance_settings WHERE key = 'license.signed_file'`).Scan(&raw)
+	hasManaged := false
+	if err == nil {
+		hasManaged = true
+		var f license.File
+		if json.Unmarshal(raw, &f) == nil && !f.License.IssuedAt.IsZero() {
+			fv := f.License.FormatVersion
+			if fv == 0 && f.License.InstanceID != "" {
+				fv = 1
+			}
+			return &LicenseReplacementFloor{
+				FormatVersion: fv,
+				IssuedAt:      f.License.IssuedAt,
+				Parseable:     true,
+			}, nil
+		}
+	} else if !errors.Is(err, pgxErrNoRows) {
+		return nil, err
+	}
+
+	var fv int
+	var issuedAt time.Time
+	err = p.pool.QueryRow(ctx, `SELECT format_version, issued_at FROM instance_license WHERE singleton`).Scan(&fv, &issuedAt)
+	if err == nil {
+		return &LicenseReplacementFloor{
+			FormatVersion: fv,
+			IssuedAt:      issuedAt,
+			Parseable:     true,
+		}, nil
+	}
+	if errors.Is(err, pgxErrNoRows) {
+		if hasManaged {
+			return &LicenseReplacementFloor{Parseable: false}, nil
+		}
+		return nil, nil
+	}
+	return nil, err
 }
 
 // GetInstanceLicense prefers a verified dashboard license, then the legacy singleton (ADR 0059).

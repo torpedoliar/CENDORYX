@@ -52,8 +52,19 @@ export const en = {
         "grace": "Grace period",
         "expired": "Expired — read-only",
         "revoked": "Revoked — read-only",
+        "invalid": "Invalid — read-only",
+        "unavailable": "Unavailable",
         "unlicensed": "Unlicensed",
         "none": "Not configured"
+      },
+      "overrideIgnored": "CENDORYX_LICENSE_PUBLIC_KEY was ignored because this release binary uses embedded vendor authority keys. Remove the stale override from your environment or config.",
+      "invalidReason": {
+        "untrusted_key": "The installed license was signed by an untrusted key. Activate online or upload a valid vendor-signed license to resume changes.",
+        "invalid_signature": "The installed license signature could not be verified. Activate online or upload a valid license to resume changes.",
+        "instance_mismatch": "The installed license does not match this server's instance ID. Download an offline request and activate a matching license.",
+        "fingerprint_mismatch": "The installed license does not match this server's installation key fingerprint. Download an offline request and activate a matching license.",
+        "malformed_license": "The installed license payload is malformed. Activate online or upload a valid license to resume changes.",
+        "verification_failed": "The installed license failed verification. Activate online or upload a valid license to resume changes."
       },
       "seats": "Seats (used/total)",
       "edition": "Edition",

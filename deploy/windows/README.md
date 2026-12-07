@@ -101,10 +101,23 @@ Catatan: `setup.ps1` saat diberi `-ProxyIp` / `PROXYIP` membuat dua aturan firew
 - **PostgreSQL gagal menyala** (*"pre-existing shared memory block is still in use"* di Event Log Application, sumber PostgreSQL): masih ada proses `postgres.exe` sisa dari run sebelumnya. `setup.ps1` menghentikan proses sisa secara otomatis; jika masih tertahan, restart server.
 - **Port sudah dipakai atau dipesan Windows:** Program lain sedang memakai port, atau Windows memesannya untuk Hyper-V, WSL 2, atau Docker Desktop (`netsh int ipv4 show excludedportrange protocol=tcp`). Halaman Network dan silent install sama-sama menolak port tersebut dan menawarkan port bebas. Blok port cadangan dipilih ulang tiap boot; jika setelah reboot muncul error `bind: An attempt was made to access a socket in a way forbidden by its access permissions`, jalankan ulang MSI dengan port baru (`DASHBOARDPORT`/`AGENTPORT`) lalu arahkan proxy ke port baru tersebut.
 
-## Mengaktifkan Lisensi Setelah Instalasi
+## Lisensi, Trust Anchor & Validasi Pra-Upgrade
 
-Rilis `0.2.3` menanam authority public key secara *build-time* (`CENDORYX_EMBEDDED_LICENSE_KEYS`). Untuk build tanpa embedded key, atau untuk menambah/merotasi authority key tanpa menginstal ulang:
+Rilis MSI produksi dibangun dengan `$env:CENDORYX_EMBEDDED_LICENSE_KEYS` (wajib dan divalidasi oleh `deploy/build-windows-release.ps1`, misalnya `k1:<base64>`; opsi `-AllowDevWithoutLicenseKeys` hanya untuk build dev/uji internal dan tidak boleh dikirim ke pelanggan). Tool dev `server/cmd/license-dev` (`keygen`/`issue`) tidak pernah dibangun atau dikemas ke dalam MSI, dan `cendoryx-admin.exe` hanya menyediakan `license activate`.
 
-1. Tambahkan `CENDORYX_LICENSE_PUBLIC_KEY=k1:<base64>` (format `kid:base64`, dipisah koma untuk beberapa key dari License Server `GET /v1/authority-keys`) ke `%ProgramData%\Cendoryx\cendoryx.conf` (default `C:\ProgramData\Cendoryx\cendoryx.conf`).
-2. Restart layanan dari PowerShell Administrator: `Restart-Service Cendoryx`.
-3. Pastikan `%ProgramData%\Cendoryx\logs\cendoryx.log` mencatat `"license verification enabled"` dan kartu **Pengaturan → Lisensi** menampilkan form aktivasi.
+Pada binary rilis:
+
+- `CENDORYX_LICENSE_PUBLIC_KEY` di `%ProgramData%\Cendoryx\cendoryx.conf` **diabaikan** (tidak memperluas trust anchor dan tidak menggagalkan startup; `cendoryx.exe` mencatat warning di log serta mengembalikan `override_ignored: true` pada `GET /v1/license`). Jangan tambahkan `CENDORYX_LICENSE_PUBLIC_KEY` pada instalasi produksi.
+- `cendoryx-admin.exe license activate` menolak flag `-public` pada binary rilis dengan embedded keys.
+- Untuk pengujian lokal/dev tanpa kunci tertanam, gunakan `go run ./cmd/license-dev keygen|issue` dari `server/` pada build dev saja.
+
+### Validasi kepercayaan sebelum upgrade (existing deployments)
+
+Sebelum menjalankan upgrade MSI dari versi lama:
+
+1. Periksa `%ProgramData%\Cendoryx\cendoryx.conf` dari PowerShell Administrator untuk mendeteksi override lama:
+   ```powershell
+   Select-String -Path "$env:ProgramData\Cendoryx\cendoryx.conf" -Pattern '^CENDORYX_LICENSE_PUBLIC_KEY='
+   ```
+2. Periksa `GET /v1/license` (atau tabel `instance_license` / `license`) guna memastikan `format_version` (`v2`) dan `key_id` sesuai dengan authority key vendor yang tertanam di MSI target. Jika instalasi memakai kunci kustom/dev atau lisensi `v1`, siapkan/aktifkan lisensi `v2` bertanda tangan authority vendor sebelum cutover, lalu hapus baris `CENDORYX_LICENSE_PUBLIC_KEY` yang usang dari `%ProgramData%\Cendoryx\cendoryx.conf` dan restart service (`Restart-Service Cendoryx`).
+3. Setelah upgrade, pastikan `%ProgramData%\Cendoryx\logs\cendoryx.log` mencatat `"license verification enabled"` dengan `source=embedded` dan kartu **Pengaturan → Lisensi** menampilkan status aktif tanpa warning `override_ignored`.
