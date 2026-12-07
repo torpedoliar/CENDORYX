@@ -701,3 +701,24 @@ func TestAgentAPKCAFileConfig(t *testing.T) {
 		t.Fatalf("AgentAPKCAFile = %q", got.AgentAPKCAFile)
 	}
 }
+
+func TestLicensePhase2PolicyFlagsDefaultOff(t *testing.T) {
+	clearEnv(t)
+	def, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if def.LicenseRejectV1 || def.LicenseStrictUnlicensed {
+		t.Fatalf("Phase 2 cutoff flags must default OFF, got reject_v1=%v strict_unlicensed=%v", def.LicenseRejectV1, def.LicenseStrictUnlicensed)
+	}
+
+	t.Setenv("CENDORYX_LICENSE_REJECT_V1", "1")
+	t.Setenv("CENDORYX_LICENSE_STRICT_UNLICENSED", "1")
+	strict, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strict.LicenseRejectV1 || !strict.LicenseStrictUnlicensed {
+		t.Fatalf("expected Phase 2 cutoff flags enabled, got %+v", strict)
+	}
+}

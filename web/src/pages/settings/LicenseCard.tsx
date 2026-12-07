@@ -70,7 +70,7 @@ export function LicenseCard() {
     ? 'danger'
     : license?.state === 'valid'
       ? 'ok'
-      : license?.state === 'grace'
+      : license?.state === 'grace' || license?.state === 'unavailable'
         ? 'warn'
         : 'neutral'
   return (
@@ -83,8 +83,18 @@ export function LicenseCard() {
             ? <Badge tone={tone}>{t('settings.license.state.' + license.state, { defaultValue: license.state })}</Badge>
             : failed && <Badge tone="danger">{t('settings.license.state.unavailable')}</Badge>}
         </div>
-        {!license
-          ? <p className="px-5 py-3 text-[13px] text-ink-3">{t('settings.license.unavailable')}</p>
+        {!license || license.state === 'unavailable'
+          ? (
+            <>
+              <p className="px-5 py-3 text-[13px] text-ink-3">{t('settings.license.unavailable')}</p>
+              {(serverUrl || license?.last_check_in) && (
+                <div className="grid gap-x-6 gap-y-2 border-t border-line px-5 py-3 text-[13px] sm:grid-cols-2 lg:grid-cols-3">
+                  {serverUrl && <span className="break-all">{t('settings.license.server')}: {serverUrl}</span>}
+                  {license?.last_check_in && <span>{t('settings.license.lastCheckIn')}: {new Date(license.last_check_in).toLocaleString()}</span>}
+                </div>
+              )}
+            </>
+          )
           : license.state === 'invalid'
             ? (serverUrl || license.last_check_in) && (
               <div className="grid gap-x-6 gap-y-2 px-5 py-3 text-[13px] sm:grid-cols-2 lg:grid-cols-3">
@@ -104,6 +114,11 @@ export function LicenseCard() {
         {license?.override_ignored && (
           <p role="alert" className="border-t border-line bg-safety-soft px-5 py-3 text-sm text-safety-ink">
             {t('settings.license.overrideIgnored')}
+          </p>
+        )}
+        {license?.legacy_v1 && (
+          <p role="alert" className="border-t border-line bg-safety-soft px-5 py-3 text-sm text-safety-ink">
+            {t('settings.license.legacyV1Warning')}
           </p>
         )}
         {license?.state === 'invalid' && (

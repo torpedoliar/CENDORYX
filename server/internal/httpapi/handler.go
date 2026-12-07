@@ -177,6 +177,7 @@ type Options struct {
 	LicenseKey             ed25519.PublicKey
 	LicenseKeys            license.KeyRing
 	LicenseOverrideIgnored bool
+	LicensePolicy          license.Policy
 	// AgentPackage (T8): the application id whose stable catalog lane carries agent
 	// updates. Empty disables the self-update flag even with a catalog mounted.
 	AgentPackage string
@@ -514,31 +515,18 @@ func (o Options) licenseWriteBlockReason(r *http.Request) (string, bool) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	if o.LicenseLifecycle != nil {
-		status, err := o.LicenseLifecycle.Status(ctx)
-		if err == nil && status.Revoked {
-			return "license revoked — the dashboard is in read-only mode", true
-		}
-	}
-	rec, err := o.License.GetLicense(ctx, o.authTenantID(r))
-	if errors.Is(err, store.ErrManagedLicenseInvalid) {
-		return "license is invalid — activate or import a valid license to resume changes", true
-	}
-	if err != nil || rec == nil {
-		return "", false // read failure or unlicensed tenant never locks a dashboard out
-	}
-	var lp license.Payload
-	if json.Unmarshal(rec.Payload, &lp) != nil {
+	eff := resolveEffectiveLicense(ctx, o, o.authTenantID(r))
+	switch eff.Status {
+	case store.LicenseStatusRevoked:
+		return "license revoked — the dashboard is in read-only mode", true
+	case store.LicenseStatusInvalid:
+		return "license record invalid — import or reactivate", true
+	case store.LicenseStatusExpired:
+		return "license expired — the dashboard is in read-only mode", true
+	default:
+		// none, valid, grace, unlicensed, and unavailable never lock out dashboard recovery (ADR 0050).
 		return "", false
 	}
-	now := time.Now()
-	if o.Now != nil {
-		now = o.Now()
-	}
-	if lp.Evaluate(now, true) == license.StateExpired {
-		return "license expired — the dashboard is in read-only mode", true
-	}
-	return "", false
 }
 
 // authTenantID returns the session tenant stashed by the auth middleware; the license

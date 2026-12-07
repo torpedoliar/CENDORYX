@@ -54,7 +54,7 @@ func TestLifecycleOutageAndRecoveredAuthority(t *testing.T) {
 		t.Fatalf("test requires a clean license state: %d (%v)", existing, err)
 	}
 	defer func() {
-		_, _ = mig.Exec(context.Background(), `DELETE FROM instance_settings WHERE key IN ($1,$2)`, statusKey, signedFileKey)
+		_, _ = mig.Exec(context.Background(), `DELETE FROM instance_settings WHERE key IN ($1,$2,$3)`, statusKey, signedFileKey, highWaterAtKey)
 	}()
 	db.SetAlertDelivery(store.AlertDelivery{EmailTo: "test@example.invalid", EmailTransport: true, TelegramChat: "test", TelegramTransport: true})
 	f, _, _, err := h.authority.SignLicenseV2(id.ID, fp, 50, "enterprise", "monthly", 1, 0, h.now)
@@ -193,7 +193,7 @@ func TestRevokeAfterActivateBypassBlocked(t *testing.T) {
 		t.Fatalf("test requires a clean license state: %d (%v)", existing, err)
 	}
 	defer func() {
-		_, _ = mig.Exec(context.Background(), `DELETE FROM instance_settings WHERE key IN ($1,$2)`, statusKey, signedFileKey)
+		_, _ = mig.Exec(context.Background(), `DELETE FROM instance_settings WHERE key IN ($1,$2,$3)`, statusKey, signedFileKey, highWaterAtKey)
 	}()
 
 	h := newTestHarness(t)
@@ -438,9 +438,9 @@ func TestLifecycleReplaceInvalidManagedLicenseAndEnforceFloor(t *testing.T) {
 		lc := &Lifecycle{DB: fdb, Identity: holder, Ring: license.KeyRing{"vendor-1": vendorPub}, Version: "test"}
 		ctx := context.Background()
 
-		// v1 cannot replace v2 floor
-		if err := lc.ApplyWithOptions(ctx, "import", "", "", newerVendorV1Raw, store.SettingsAudit{}, t2, ApplyOptions{ConfirmOffline: true}); err == nil || !strings.Contains(err.Error(), "older license format") {
-			t.Fatalf("v1 import over v2 floor = %v, want older license format error", err)
+		// v1 licenses are rejected for new import regardless of floor
+		if err := lc.ApplyWithOptions(ctx, "import", "", "", newerVendorV1Raw, store.SettingsAudit{}, t2, ApplyOptions{ConfirmOffline: true}); !errors.Is(err, license.ErrLegacyV1NotAccepted) {
+			t.Fatalf("v1 import = %v, want ErrLegacyV1NotAccepted", err)
 		}
 		// older IssuedAt rejected
 		if err := lc.ApplyWithOptions(ctx, "import", "", "", olderVendorV2Raw, store.SettingsAudit{}, t2, ApplyOptions{ConfirmOffline: true}); err == nil || !strings.Contains(err.Error(), "older license") {
@@ -540,4 +540,112 @@ func TestLifecycleReplaceInvalidManagedLicenseAndEnforceFloor(t *testing.T) {
 			t.Fatalf("expected 120 seats after activate+switch, got %+v (%v)", gotF, err)
 		}
 	})
+}
+
+func TestImportRejectsV1License(t *testing.T) {
+	vendorPub, vendorPriv, _ := ed25519.GenerateKey(rand.Reader)
+	instPub, instPriv, fp := newInstKeys(t)
+	id := identity.Identity{ID: "abababab-abab-4bab-8bab-abababababab", PublicKey: instPub, PrivateKey: instPriv, Fingerprint: fp}
+	holder := new(identity.Holder)
+	holder.Set(id)
+
+	v1 := signFakeV1(t, vendorPriv, id.ID, 50, time.Now().UTC())
+	v1Raw, _ := json.Marshal(v1)
+
+	fdb := &fakeLifecycleDB{settings: map[string][]byte{}}
+	lc := &Lifecycle{DB: fdb, Identity: holder, Ring: license.KeyRing{"vendor-1": vendorPub}, Version: "test"}
+	err := lc.Apply(context.Background(), "import", "", "", v1Raw, store.SettingsAudit{}, time.Now().UTC())
+	if !errors.Is(err, license.ErrLegacyV1NotAccepted) {
+		t.Fatalf("v1 import err = %v, want ErrLegacyV1NotAccepted", err)
+	}
+	if _, ok := fdb.settings[signedFileKey]; ok {
+		t.Fatal("v1 license must not be written on rejected import")
+	}
+}
+
+func TestLifecycleHighWaterMarkMonotonic(t *testing.T) {
+	h := newTestHarness(t)
+	instPub, instPriv, fp := newInstKeys(t)
+	id := identity.Identity{ID: "bcbcbcbc-bcbc-4cbc-8cbc-bcbcbcbcbcbc", PublicKey: instPub, PrivateKey: instPriv, Fingerprint: fp}
+	holder := new(identity.Holder)
+	holder.Set(id)
+
+	t1 := h.now.UTC().Truncate(time.Second)
+	t2 := t1.Add(2 * time.Hour)
+	t3 := t2.Add(24 * time.Hour)
+	t4 := t3.Add(24 * time.Hour)
+
+	f1, _, _, err := h.authority.SignLicenseV2(id.ID, fp, 30, "enterprise", "monthly", 1, 0, t1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f2, _, _, err := h.authority.SignLicenseV2(id.ID, fp, 40, "enterprise", "monthly", 1, 0, t3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f4, _, _, err := h.authority.SignLicenseV2(id.ID, fp, 50, "enterprise", "monthly", 1, 0, t4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := func(f license.File) []byte { b, _ := json.Marshal(f); return b }
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/installations/activate":
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{"license": json.RawMessage(raw(f1))})
+		case "/v1/installations/checkin":
+			var req CheckInRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			resp := CheckInResponse{Status: "ok", CheckedInAt: t3, License: json.RawMessage(raw(f2))}
+			_ = h.authority.signCheckInResponse(req, &resp)
+			_ = json.NewEncoder(w).Encode(resp)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	fdb := &fakeLifecycleDB{settings: map[string][]byte{}}
+	lc := &Lifecycle{DB: fdb, Identity: holder, Ring: h.authority.KeyRing(), Version: "test"}
+	ctx := context.Background()
+
+	// 1. activate sets license.high_water_at = t1.
+	if err := lc.Apply(ctx, "activate", srv.URL, "CODE-1", nil, store.SettingsAudit{}, t1); err != nil {
+		t.Fatalf("activate: %v", err)
+	}
+	if got := parseHighWaterAt(fdb.settings[highWaterAtKey]); !got.Equal(t1) {
+		t.Fatalf("HWM after activate = %v, want %v", got, t1)
+	}
+
+	// 2. tick at t2 advances HWM to t2.
+	lc.tick(ctx, t2)
+	if got := parseHighWaterAt(fdb.settings[highWaterAtKey]); !got.Equal(t2) {
+		t.Fatalf("HWM after tick(t2) = %v, want %v", got, t2)
+	}
+
+	// 3. tick with rolled-back clock (t1 < t2) must NOT regress HWM.
+	lc.tick(ctx, t1)
+	if got := parseHighWaterAt(fdb.settings[highWaterAtKey]); !got.Equal(t2) {
+		t.Fatalf("HWM regressed on clock rollback: got %v, want %v", got, t2)
+	}
+
+	// 4. check via tick(t3) advances HWM to t3.
+	lc.tick(ctx, t3)
+	if got := parseHighWaterAt(fdb.settings[highWaterAtKey]); !got.Equal(t3) {
+		t.Fatalf("HWM after check-in(t3) = %v, want %v", got, t3)
+	}
+
+	// 5. import at t4 advances HWM to t4, and rollback import at t1 preserves t4.
+	if err := lc.ApplyWithOptions(ctx, "import", "", "", raw(f4), store.SettingsAudit{}, t4, ApplyOptions{ConfirmOffline: true}); err != nil {
+		t.Fatalf("import(t4): %v", err)
+	}
+	if got := parseHighWaterAt(fdb.settings[highWaterAtKey]); !got.Equal(t4) {
+		t.Fatalf("HWM after import(t4) = %v, want %v", got, t4)
+	}
+	lc.tick(ctx, t1)
+	if got := parseHighWaterAt(fdb.settings[highWaterAtKey]); !got.Equal(t4) {
+		t.Fatalf("HWM regressed after import: got %v, want %v", got, t4)
+	}
 }

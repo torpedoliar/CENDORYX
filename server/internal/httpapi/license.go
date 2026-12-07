@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -13,12 +15,143 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
 
+type effectiveLicenseResolver interface {
+	ResolveEffectiveLicense(ctx context.Context, tenantID string, now time.Time) store.EffectiveLicense
+}
+
+func optsNow(opts Options) time.Time {
+	if opts.Now != nil {
+		return opts.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// resolveEffectiveLicense is the single canonical license evaluation path in httpapi.
+func resolveEffectiveLicense(ctx context.Context, opts Options, tenantID string) store.EffectiveLicense {
+	now := optsNow(opts)
+	if !opts.hasLicenseEnforcement() {
+		eff := store.EffectiveLicense{
+			Status:       store.LicenseStatusNone,
+			Configured:   false,
+			EffectiveNow: now,
+		}
+		if opts.License != nil {
+			if rec, err := opts.License.GetLicense(ctx, tenantID); err == nil && rec != nil {
+				var lp license.Payload
+				if json.Unmarshal(rec.Payload, &lp) == nil && lp.Edition != "" {
+					eff.Record = rec
+					eff.Payload = &lp
+				}
+			}
+		}
+		return eff
+	}
+
+	if resolver, ok := opts.License.(effectiveLicenseResolver); ok {
+		return resolver.ResolveEffectiveLicense(ctx, tenantID, now)
+	}
+
+	// Fallback path for in-memory test doubles implementing store.LicenseStore.
+	var conn store.LicenseConnectionSummary
+	if lc := opts.LicenseLifecycle; lc != nil {
+		if status, stErr := lc.Status(ctx); stErr == nil {
+			conn = store.LicenseConnectionSummary{
+				URL:         status.URL,
+				LastCheckIn: status.LastCheckIn,
+				Unreachable: status.Unreachable,
+				Revoked:     status.Revoked,
+			}
+		}
+	}
+
+	rec, err := opts.License.GetLicense(ctx, tenantID)
+	if err != nil {
+		if errors.Is(err, store.ErrLicenseInvalid) {
+			return store.EffectiveLicense{
+				Status:           store.LicenseStatusInvalid,
+				Configured:       true,
+				StrictUnlicensed: opts.LicensePolicy.StrictUnlicensed,
+				Error:            err,
+				EffectiveNow:     license.EffectiveTime(now, time.Time{}, time.Time{}, conn.LastCheckIn),
+				Connection:       conn,
+			}
+		}
+		return store.EffectiveLicense{
+			Status:           store.LicenseStatusUnavailable,
+			Configured:       true,
+			StrictUnlicensed: opts.LicensePolicy.StrictUnlicensed,
+			Error:            fmt.Errorf("%w: %v", store.ErrLicenseReadUnavailable, err),
+			EffectiveNow:     license.EffectiveTime(now, time.Time{}, time.Time{}, conn.LastCheckIn),
+			Connection:       conn,
+		}
+	}
+	if rec == nil {
+		st := store.LicenseStatusUnlicensed
+		if conn.Revoked {
+			st = store.LicenseStatusRevoked
+		}
+		return store.EffectiveLicense{
+			Status:           st,
+			Configured:       true,
+			StrictUnlicensed: opts.LicensePolicy.StrictUnlicensed,
+			EffectiveNow:     license.EffectiveTime(now, time.Time{}, time.Time{}, conn.LastCheckIn),
+			Connection:       conn,
+		}
+	}
+
+	var lp license.Payload
+	if json.Unmarshal(rec.Payload, &lp) != nil {
+		return store.EffectiveLicense{
+			Status:           store.LicenseStatusInvalid,
+			Configured:       true,
+			StrictUnlicensed: opts.LicensePolicy.StrictUnlicensed,
+			Error:            &store.ManagedLicenseInvalidError{Err: license.ErrMalformed},
+			EffectiveNow:     license.EffectiveTime(now, time.Time{}, time.Time{}, conn.LastCheckIn),
+			Connection:       conn,
+		}
+	}
+	legacyV1 := lp.EffectiveFormatVersion() < 2
+	if legacyV1 && opts.LicensePolicy.RejectStoredV1 {
+		return store.EffectiveLicense{
+			Status:           store.LicenseStatusInvalid,
+			Configured:       true,
+			LegacyV1:         true,
+			StrictUnlicensed: opts.LicensePolicy.StrictUnlicensed,
+			Error:            &store.ManagedLicenseInvalidError{Err: license.ErrLegacyV1Cutoff},
+			EffectiveNow:     license.EffectiveTime(now, time.Time{}, lp.IssuedAt, conn.LastCheckIn),
+			Connection:       conn,
+		}
+	}
+	effNow := license.EffectiveTime(now, time.Time{}, lp.IssuedAt, conn.LastCheckIn)
+	st := store.LicenseStatusValid
+	if conn.Revoked {
+		st = store.LicenseStatusRevoked
+	} else {
+		switch lp.Evaluate(effNow, true) {
+		case license.StateGrace:
+			st = store.LicenseStatusGrace
+		case license.StateExpired:
+			st = store.LicenseStatusExpired
+		}
+	}
+	return store.EffectiveLicense{
+		Status:           st,
+		Configured:       true,
+		Record:           rec,
+		Payload:          &lp,
+		LegacyV1:         legacyV1,
+		StrictUnlicensed: opts.LicensePolicy.StrictUnlicensed,
+		EffectiveNow:     effNow,
+		Connection:       conn,
+	}
+}
+
 // registerLicenseRoutes exposes license status and lets instance admins install
 // entitlement signed by a trusted authority. The dashboard cannot mint it.
 func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 	if lc := opts.LicenseLifecycle; lc != nil {
 		mux.Handle("GET /v1/instance/license/request", requireInstanceAdmin(opts, func(w http.ResponseWriter, r *http.Request, _ store.Session) {
-			file, err := licenseserver.ExportOfflineRequest(lc.Identity.Current(), lc.Version, opts.Now())
+			file, err := licenseserver.ExportOfflineRequest(lc.Identity.Current(), lc.Version, optsNow(opts))
 			if err != nil {
 				writeJSON(w, 409, statusResponse{Status: "license_unavailable", Reason: err.Error()})
 				return
@@ -41,7 +174,7 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 				return
 			}
 			audit := store.SettingsAudit{TenantID: s.TenantID, Actor: store.AuditActor{Kind: "admin", Identifier: s.Email, ID: s.AdminID}}
-			if err := lc.ApplyWithOptions(r.Context(), in.Action, in.URL, in.Code, in.File, audit, opts.Now(), licenseserver.ApplyOptions{ConfirmOffline: in.ConfirmOffline}); err != nil {
+			if err := lc.ApplyWithOptions(r.Context(), in.Action, in.URL, in.Code, in.File, audit, optsNow(opts), licenseserver.ApplyOptions{ConfirmOffline: in.ConfirmOffline}); err != nil {
 				if errors.Is(err, licenseserver.ErrOfflineSwitchConfirmRequired) {
 					writeJSON(w, http.StatusConflict, statusResponse{Status: "offline_confirmation_required", Reason: err.Error()})
 					return
@@ -58,88 +191,66 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 	mux.Handle("GET /v1/license", requireCap(opts, auth.CapDevicesRead, "role cannot read the license", func(w http.ResponseWriter, r *http.Request, s store.Session) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		state, err := opts.License.LicenseState(ctx, s.TenantID)
-		configured := opts.hasLicenseEnforcement()
-		if err != nil {
-			if errors.Is(err, store.ErrManagedLicenseInvalid) {
-				out := licenseStateDTO{
-					Configured:      configured,
-					OverrideIgnored: opts.LicenseOverrideIgnored,
-					State:           "invalid",
-					ErrorReason:     licenseErrorReason(err),
-				}
-				if pg, ok := opts.License.(*store.PG); ok {
-					if n, cntErr := pg.CountInstallationDevices(ctx); cntErr == nil {
-						out.DevicesUsed = n
-					}
-				}
-				if lc := opts.LicenseLifecycle; lc != nil {
-					out.Managed = s.InstanceAdmin
-					if s.InstanceAdmin {
-						if status, stErr := lc.Status(ctx); stErr == nil {
-							out.ServerURL, out.LastCheckIn = status.URL, status.LastCheckIn
-						}
-					}
-				}
-				writeJSON(w, http.StatusOK, out)
-				return
+		eff := resolveEffectiveLicense(ctx, opts, s.TenantID)
+		out := licenseStateDTO{
+			Configured:      eff.Configured,
+			OverrideIgnored: opts.LicenseOverrideIgnored,
+			State:           string(eff.Status),
+			LegacyV1:        eff.LegacyV1,
+		}
+		if pg, ok := opts.License.(*store.PG); ok {
+			if n, cntErr := pg.CountInstallationDevices(ctx); cntErr == nil {
+				out.DevicesUsed = n
 			}
-			writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "could not read the license"})
+		} else if eff.Record != nil {
+			if st, stErr := opts.License.LicenseState(ctx, s.TenantID); stErr == nil {
+				out.DevicesUsed = st.DevicesUsed
+			}
+		}
+		if s.InstanceAdmin {
+			if opts.LicenseLifecycle != nil {
+				out.Managed = true
+				if status, stErr := opts.LicenseLifecycle.Status(ctx); stErr == nil {
+					out.ServerURL, out.LastCheckIn = status.URL, status.LastCheckIn
+				} else if eff.Connection.URL != "" || eff.Connection.LastCheckIn != nil {
+					out.ServerURL, out.LastCheckIn = eff.Connection.URL, eff.Connection.LastCheckIn
+				}
+			} else if eff.Connection.URL != "" || eff.Connection.LastCheckIn != nil {
+				out.ServerURL, out.LastCheckIn = eff.Connection.URL, eff.Connection.LastCheckIn
+			}
+		}
+
+		switch eff.Status {
+		case store.LicenseStatusInvalid:
+			out.ErrorReason = licenseErrorReason(eff.Error)
+			writeJSON(w, http.StatusOK, out)
+			return
+		case store.LicenseStatusUnavailable:
+			out.ErrorReason = "unavailable"
+			writeJSON(w, http.StatusOK, out)
 			return
 		}
-		out := licenseStateDTO{Configured: configured, OverrideIgnored: opts.LicenseOverrideIgnored}
-		if state.Record != nil {
-			var lp license.Payload
-			if json.Unmarshal(state.Record.Payload, &lp) == nil {
-				out.Edition = lp.Edition
-				out.Term = lp.Term
-				out.Seats = lp.Seats
-				out.FormatVersion = lp.FormatVersion
-				if out.FormatVersion == 0 {
-					out.FormatVersion = state.Record.FormatVersion
-				}
-				if out.FormatVersion == 0 {
-					out.FormatVersion = 1
-				}
-				out.KeyID = lp.KeyID
-				if out.KeyID == "" {
-					out.KeyID = state.Record.KeyID
-				}
-				if lp.ExpiresAt != nil {
-					e := lp.ExpiresAt.UTC().Format(time.RFC3339)
-					out.ExpiresAt = &e
-				}
-				if lp.MaintenanceUntil != nil {
-					m := lp.MaintenanceUntil.UTC().Format(time.RFC3339)
-					out.MaintenanceUntil = &m
-				}
+
+		if eff.Payload != nil && eff.Record != nil {
+			lp := *eff.Payload
+			out.Edition = lp.Edition
+			out.Term = lp.Term
+			out.Seats = lp.Seats
+			out.FormatVersion = lp.EffectiveFormatVersion()
+			out.KeyID = lp.KeyID
+			if out.KeyID == "" {
+				out.KeyID = eff.Record.KeyID
 			}
-			out.InstanceID = state.Record.InstanceID
-			out.DevicesUsed = state.DevicesUsed
-			switch lp.Evaluate(opts.Now(), configured) {
-			case license.StateValid:
-				out.State = "valid"
-			case license.StateGrace:
-				out.State = "grace"
-			case license.StateExpired:
-				out.State = "expired"
-			default:
-				out.State = "none"
+			if lp.ExpiresAt != nil {
+				e := lp.ExpiresAt.UTC().Format(time.RFC3339)
+				out.ExpiresAt = &e
 			}
-		} else {
-			out.State = "unlicensed"
-		}
-		if lc := opts.LicenseLifecycle; lc != nil {
-			out.Managed = s.InstanceAdmin
-			if status, err := lc.Status(ctx); err == nil {
-				if s.InstanceAdmin {
-					out.ServerURL, out.LastCheckIn = status.URL, status.LastCheckIn
-				}
-				out.Warn = status.Unreachable && state.Record != nil && state.Record.ExpiresAt != nil && !state.Record.ExpiresAt.After(opts.Now().Add(licenseserver.ExpiringSoonWindow))
-				if status.Revoked {
-					out.State = "revoked"
-				}
+			if lp.MaintenanceUntil != nil {
+				m := lp.MaintenanceUntil.UTC().Format(time.RFC3339)
+				out.MaintenanceUntil = &m
 			}
+			out.InstanceID = eff.Record.InstanceID
+			out.Warn = eff.Connection.Unreachable && lp.ExpiresAt != nil && !lp.ExpiresAt.After(eff.EffectiveNow.Add(licenseserver.ExpiringSoonWindow))
 		}
 		writeJSON(w, http.StatusOK, out)
 	}))
@@ -152,6 +263,7 @@ type licenseStateDTO struct {
 	Warn             bool       `json:"server_warning,omitempty"`
 	Configured       bool       `json:"configured"`
 	OverrideIgnored  bool       `json:"override_ignored,omitempty"`
+	LegacyV1         bool       `json:"legacy_v1,omitempty"`
 	State            string     `json:"state"`
 	ErrorReason      string     `json:"error_reason,omitempty"`
 	FormatVersion    int        `json:"format_version,omitempty"`
@@ -165,29 +277,32 @@ type licenseStateDTO struct {
 	MaintenanceUntil *string    `json:"maintenance_until,omitempty"`
 }
 
-// editionGate refuses a write when the installation's activated license does not include
-// the feature (editions.md). No license or no trusted key = dev mode: everything allowed.
+// editionGate refuses a write when the installation's effective edition does not include
+// the feature (editions.md). Dev mode (no trusted key) allows everything; expired, revoked,
+// invalid, unavailable, and Phase 2 strict unlicensed licenses fall back to essential.
 func editionGate(opts Options, w http.ResponseWriter, r *http.Request, s store.Session, feature string) bool {
 	if !opts.hasLicenseEnforcement() {
 		return true
 	}
-	rec, err := opts.License.GetLicense(r.Context(), s.TenantID)
-	if err != nil || rec == nil {
+	eff := resolveEffectiveLicense(r.Context(), opts, s.TenantID)
+	effEdition := eff.EffectiveEdition()
+	if effEdition == "" {
+		if eff.Status == store.LicenseStatusUnlicensed {
+			slog.Warn("allowing feature write on unlicensed installation (Phase 1 compatibility mode)", "feature", feature, "tenant_id", s.TenantID)
+		}
 		return true
 	}
-	var lp license.Payload
-	if json.Unmarshal(rec.Payload, &lp) != nil {
+	if license.HasFeature(effEdition, feature) {
 		return true
 	}
-	if license.HasFeature(lp.Edition, feature) {
-		return true
-	}
-	writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "the " + lp.Edition + " edition does not include this feature"})
+	writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "the " + effEdition + " edition does not include this feature"})
 	return false
 }
 
 func licenseErrorReason(err error) string {
 	switch {
+	case errors.Is(err, license.ErrLegacyV1Cutoff):
+		return "v1_cutoff"
 	case errors.Is(err, license.ErrUnknownKeyID):
 		return "untrusted_key"
 	case errors.Is(err, license.ErrBadSignature):

@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -221,11 +222,34 @@ func TestActivateLicenseWithDBManagedPrecedenceAndReplace(t *testing.T) {
 		t.Fatalf("expected reset license.connection, got %s (%v)", string(db.settings["license.connection"]), err)
 	}
 
-	// 4. Without license.signed_file, writes instance_license and reports authoritative_source=instance_license.
+	// 4. Without license.signed_file, writes instance_license, advances HWM, and reports authoritative_source=instance_license.
 	dbPlain := &fakeAdminLicenseDB{pub: pub, settings: map[string][]byte{}}
 	rec2, src2, err := activateLicenseWithDB(context.Background(), dbPlain, newLicense, ring, false, t1)
-	if err != nil || src2 != "instance_license" || rec2.Seats != 90 || dbPlain.putCalled || !dbPlain.activateCalled {
+	if err != nil || src2 != "instance_license" || rec2.Seats != 90 || !dbPlain.activateCalled {
 		t.Fatalf("unexpected plain activation: src=%s rec=%+v err=%v", src2, rec2, err)
+	}
+	if _, hasManaged := dbPlain.settings[store.SettingLicenseSignedFile]; hasManaged {
+		t.Fatal("plain activation must not create license.signed_file")
+	}
+	if _, hasHWM := dbPlain.settings[store.SettingLicenseHighWaterAt]; !hasHWM {
+		t.Fatal("plain activation should advance license.high_water_at")
+	}
+
+	// 5. v1 license is rejected on CLI activate.
+	v1Exp := t1.Add(30 * 24 * time.Hour)
+	v1LP := license.Payload{
+		InstanceID: pub.InstanceID,
+		Seats:      10,
+		Edition:    "essential",
+		Term:       "annual",
+		IssuedAt:   t1,
+		ExpiresAt:  &v1Exp,
+	}
+	v1Canon, _ := json.Marshal(v1LP)
+	v1Sig := ed25519.Sign(authPriv, v1Canon)
+	v1Bytes, _ := json.Marshal(license.File{License: v1LP, Signature: base64.StdEncoding.EncodeToString(v1Sig)})
+	if _, _, err := activateLicenseWithDB(context.Background(), dbPlain, v1Bytes, ring, false, t1); !errors.Is(err, license.ErrLegacyV1NotAccepted) {
+		t.Fatalf("v1 CLI activate = %v, want ErrLegacyV1NotAccepted", err)
 	}
 }
 
@@ -257,7 +281,7 @@ func TestPGActivateLicenseReplaceManaged(t *testing.T) {
 
 	cleanup := func() {
 		bg := context.Background()
-		_, _ = migConn.Exec(bg, `DELETE FROM instance_settings WHERE key IN ('license.signed_file', 'license.connection', 'instance.id', 'instance.public_key')`)
+		_, _ = migConn.Exec(bg, `DELETE FROM instance_settings WHERE key IN ('license.signed_file', 'license.connection', 'license.high_water_at', 'instance.id', 'instance.public_key')`)
 		_, _ = migConn.Exec(bg, `DELETE FROM instance_license`)
 	}
 	cleanup()

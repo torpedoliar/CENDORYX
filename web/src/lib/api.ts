@@ -1564,7 +1564,8 @@ export async function fetchOverview(
 export type ApiLicense = {
   configured: boolean
   override_ignored?: boolean
-  state: "valid" | "grace" | "expired" | "revoked" | "invalid" | "unlicensed" | "none" | string
+  legacy_v1?: boolean
+  state: "valid" | "grace" | "expired" | "revoked" | "invalid" | "unavailable" | "unlicensed" | "none" | string
   error_reason?: string
   format_version?: number
   key_id?: string

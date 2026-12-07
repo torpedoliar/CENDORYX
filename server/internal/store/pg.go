@@ -21,6 +21,10 @@ import (
 type PG struct {
 	pool                   *pgxpool.Pool
 	managedLicenseVerifier func([]byte) (license.File, error)
+	licenseRing            license.KeyRing
+	licenseIdentityFn      func() (string, string)
+	licensePolicy          license.Policy
+	licenseNowFn           func() time.Time
 	// delivery is the alert-notification configuration (ADR 0010); empty targets disable
 	// their channel. Guarded because SetAlertDelivery may run after Open.
 	deliveryMu sync.RWMutex

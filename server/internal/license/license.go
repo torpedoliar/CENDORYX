@@ -24,6 +24,8 @@ var (
 	ErrUnknownKeyID        = errors.New("license key_id is not trusted by this binary")
 	ErrInstanceMismatch    = errors.New("license instance_id does not match this installation")
 	ErrFingerprintMismatch = errors.New("license instance_key_fingerprint does not match this installation")
+	ErrLegacyV1NotAccepted = errors.New("v1 licenses are no longer accepted for new activation; request a v2 license")
+	ErrLegacyV1Cutoff      = errors.New("v1 license is past cutoff; request a v2 license")
 )
 
 // GracePeriod is how long a server keeps accepting admin writes after expiry before it
@@ -51,6 +53,43 @@ type Payload struct {
 type File struct {
 	License   Payload `json:"license"`
 	Signature string  `json:"signature"`
+}
+
+// EffectiveFormatVersion returns the normalized format version (legacy v1 payloads may omit
+// format_version and deserialize as 0, which normalizes to 1).
+func (p Payload) EffectiveFormatVersion() int {
+	if p.FormatVersion == 0 {
+		return 1
+	}
+	return p.FormatVersion
+}
+
+// Policy controls Phase 1 -> Phase 2 license transition cutoffs. Both default to false for
+// Phase 1 compatibility: already-stored v1 rows warn with legacy_v1=true, and unlicensed
+// installs log/warn without blocking new onboarding until inventory & reissue complete.
+type Policy struct {
+	RejectStoredV1   bool
+	StrictUnlicensed bool
+}
+
+// EffectiveTime returns the monotonic evaluation timestamp (M3) by taking the maximum of
+// wallNow, the persisted high-water mark, the license's issued_at, and lastCheckIn.
+//
+// Residual risk (on-prem threat model): a host root user who simultaneously rolls back the
+// OS clock and deletes or rewrites instance_settings['license.high_water_at'] in PostgreSQL
+// can bypass local clock-rollback detection because customer-controlled hosts have no
+// external trusted hardware clock.
+func EffectiveTime(wallNow, highWaterMark, issuedAt time.Time, lastCheckIn *time.Time) time.Time {
+	eff := wallNow.UTC()
+	for _, candidate := range []time.Time{highWaterMark, issuedAt} {
+		if !candidate.IsZero() && candidate.UTC().After(eff) {
+			eff = candidate.UTC()
+		}
+	}
+	if lastCheckIn != nil && !lastCheckIn.IsZero() && lastCheckIn.UTC().After(eff) {
+		eff = lastCheckIn.UTC()
+	}
+	return eff
 }
 
 // ParseAndVerify verifies the signature over the canonical payload encoding using a single
