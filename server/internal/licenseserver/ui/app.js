@@ -345,7 +345,13 @@
       tr.appendChild(tdSt);
 
       const td2fa = document.createElement('td');
-      td2fa.appendChild(pill(op.totp_enabled ? 'Aktif' : 'Belum aktif', op.totp_enabled ? 'ok' : 'warn'));
+      if (op.totp_enabled) {
+        td2fa.appendChild(pill('Aktif', 'ok'));
+      } else if (op.role !== 'viewer') {
+        td2fa.appendChild(pill('Wajib daftar 2FA saat login', 'warn'));
+      } else {
+        td2fa.appendChild(pill('Belum aktif', 'warn'));
+      }
       tr.appendChild(td2fa);
 
       const tdAct = document.createElement('td');
@@ -364,6 +370,8 @@
             $('op-2fa-email').textContent = op.email;
             $('op-2fa-secret').textContent = res.data.totp_secret + ' (' + res.data.otpauth_uri + ')';
             $('op-2fa-code').value = '';
+            $('op-2fa-current-code').value = '';
+            $('op-2fa-current-code').required = Boolean(state.operator && state.operator.totp_enabled);
             $('op-2fa-panel').classList.remove('hidden');
           } catch (e) {
             showAlert(e.message, true);
@@ -371,28 +379,36 @@
         };
         tdAct.appendChild(b2);
       } else {
-        const b2 = document.createElement('button');
-        b2.type = 'button';
-        b2.className = 'btn small danger';
-        b2.textContent = 'Nonaktifkan 2FA';
-        b2.onclick = async () => {
-          clearAlert();
-          const proof = prompt('Kata sandi Anda untuk menonaktifkan 2FA ' + op.email);
-          if (!proof) return;
-          const isSelf = Boolean(state.operator && op.id === state.operator.id);
-          try {
-            await api('POST', '/v1/operators/' + op.id + '/2fa/disable', { password: proof });
-            if (isSelf) {
-              signOutToLogin('2FA dinonaktifkan. Sesi Anda dicabut; silakan masuk kembali.');
-              return;
-            }
-            showAlert('2FA dinonaktifkan untuk ' + op.email, false);
-            await loadAll();
-          } catch (e) {
-            showAlert(e.message, true);
-          }
+        if (op.role === 'viewer') {
+          const b2 = document.createElement('button');
+          b2.type = 'button';
+          b2.className = 'btn small danger';
+          b2.textContent = 'Nonaktifkan 2FA';
+          b2.onclick = () => {
+            openOperatorStepUp({
+              id: op.id,
+              action: 'disable_2fa',
+              title: 'Nonaktifkan 2FA Viewer — ' + op.email,
+              desc: 'Masukkan kata sandi dan kode Authenticator Anda untuk menonaktifkan 2FA akun viewer ini.',
+              requireTotp: Boolean(state.operator && state.operator.totp_enabled)
+            });
+          };
+          tdAct.appendChild(b2);
+        }
+        const bReset = document.createElement('button');
+        bReset.type = 'button';
+        bReset.className = 'btn small danger';
+        bReset.textContent = 'Reset 2FA';
+        bReset.onclick = () => {
+          openOperatorStepUp({
+            id: op.id,
+            action: 'reset_2fa',
+            title: 'Reset 2FA — ' + op.email,
+            desc: 'Setelah 2FA direset, semua sesi ' + op.email + ' dicabut dan operator target harus mendaftarkan QR/secret 2FA baru saat login berikutnya.',
+            requireTotp: Boolean(state.operator && state.operator.totp_enabled)
+          });
         };
-        tdAct.appendChild(b2);
+        tdAct.appendChild(bReset);
       }
 
       if (op.id !== state.operator.id) {
@@ -401,6 +417,18 @@
         b.className = 'btn small';
         b.textContent = op.active ? 'Nonaktifkan' : 'Aktifkan';
         b.onclick = async () => {
+          clearAlert();
+          if (op.role === 'owner') {
+            openOperatorStepUp({
+              id: op.id,
+              action: 'toggle_active',
+              nextActive: !op.active,
+              title: (op.active ? 'Nonaktifkan Owner — ' : 'Aktifkan Owner — ') + op.email,
+              desc: 'Perubahan status akun owner memerlukan verifikasi ulang kata sandi dan kode Authenticator Anda.',
+              requireTotp: Boolean(state.operator && state.operator.totp_enabled)
+            });
+            return;
+          }
           try {
             await api('PATCH', '/v1/operators/' + op.id, { active: !op.active });
             await loadAll();
@@ -634,8 +662,10 @@
     $('set-backup-time').value = s.backup_time || '02:30';
     $('set-backup-dir').value = s.backup_dir || '';
     $('set-backup-retention').value = String(s.backup_retention_count || 7);
-    $('set-backup-pass').placeholder = s.backup_passphrase_set ? '(tersimpan)' : '';
+    $('set-backup-pass').placeholder = s.backup_passphrase_set ? '(tersimpan — min 12 karakter untuk ubah)' : 'Wajib min 12 karakter';
     $('set-backup-enabled').checked = Boolean(s.backup_enabled);
+    if ($('backup-run-now-btn')) $('backup-run-now-btn').disabled = !s.backup_passphrase_set;
+    if ($('backup-passphrase-hint')) $('backup-passphrase-hint').classList.toggle('hidden', Boolean(s.backup_passphrase_set));
     $('set-updates-time').value = s.updates_window_time || '03:00';
     $('set-updates-channel').value = s.updates_channel || 'stable';
     $('set-updates-enabled').checked = Boolean(s.updates_window_enabled);
@@ -807,17 +837,32 @@
     }
     updateTopbarClock();
     if (!clockTimer) clockTimer = setInterval(updateTopbarClock, 1000);
-    const isOwner = op.role === 'owner';
+    const needs2FAEnroll = op.role !== 'viewer' && !op.totp_enabled;
+    const isOwner = op.role === 'owner' && !needs2FAEnroll;
     const isViewer = op.role === 'viewer';
     document.querySelectorAll('.owner-only').forEach((el) => el.classList.toggle('hidden', !isOwner));
     document.querySelectorAll('.write-op').forEach((el) => el.classList.toggle('hidden', isViewer));
-    consoleStatus = 'loading';
-    navigate('overview', false);
-    renderOverview();
     try {
       const v = await api('GET', '/v1/version');
       $('version-badge').textContent = 'v' + (v.data.version || 'dev');
     } catch { /* ignore */ }
+    if (needs2FAEnroll) {
+      document.querySelectorAll('.tab-panel').forEach((p) => p.classList.add('hidden'));
+      if ($('self-enroll-2fa-panel')) $('self-enroll-2fa-panel').classList.remove('hidden');
+      $('section-title').textContent = 'Pendaftaran 2FA TOTP Wajib';
+      try {
+        const res = await api('POST', '/v1/operators/' + op.id + '/2fa/setup', {});
+        state.pending2FASecret = res.data.totp_secret;
+        if ($('self-enroll-secret')) $('self-enroll-secret').textContent = res.data.totp_secret + ' (' + res.data.otpauth_uri + ')';
+      } catch (e) {
+        showAlert(e.message, true);
+      }
+      return;
+    }
+    if ($('self-enroll-2fa-panel')) $('self-enroll-2fa-panel').classList.add('hidden');
+    consoleStatus = 'loading';
+    navigate('overview', false);
+    renderOverview();
     await loadAll().catch(() => {});
   }
 
@@ -873,26 +918,13 @@
       if (!$('wiz-public-url').value) {
         $('wiz-public-url').value = window.location.origin;
       }
-      showWizMsg('Kode setup valid. Lanjutkan konfigurasi awal di bawah ini.', false);
-    } catch (e) {
-      showWizMsg(e.message, true);
-    }
-  });
-
-  $('wiz-enable-2fa').addEventListener('change', async (ev) => {
-    const enabled = ev.target.checked;
-    $('wiz-totp-box').classList.toggle('hidden', !enabled);
-    $('wiz-totp-code').required = enabled;
-    if (!enabled) {
-      state.setupTotpSecret = '';
-      $('wiz-totp-secret').textContent = '';
-      $('wiz-totp-code').value = '';
-      return;
-    }
-    try {
+      $('wiz-enable-2fa').checked = true;
+      $('wiz-totp-box').classList.remove('hidden');
+      $('wiz-totp-code').required = true;
       const totpRes = await api('POST', '/v1/setup/totp', { email: $('wiz-email').value || '' });
       state.setupTotpSecret = totpRes.data.totp_secret;
       $('wiz-totp-secret').textContent = totpRes.data.totp_secret + ' (' + totpRes.data.otpauth_uri + ')';
+      showWizMsg('Kode setup valid. Lanjutkan konfigurasi awal dan daftarkan 2FA TOTP Owner di bawah ini.', false);
     } catch (e) {
       showWizMsg(e.message, true);
     }
@@ -938,12 +970,19 @@
   $('wiz-complete-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     showWizMsg('', false);
+    const totpCode = ($('wiz-totp-code').value || '').trim();
+    if (!state.setupTotpSecret || !/^\d{6}$/.test(totpCode)) {
+      showWizMsg('Kode 6-digit TOTP dari aplikasi authenticator wajib diisi untuk akun Owner.', true);
+      return;
+    }
     try {
       const payload = {
         code: state.setupCode,
         email: $('wiz-email').value,
         display_name: $('wiz-name').value,
         password: $('wiz-password').value,
+        totp_secret: state.setupTotpSecret,
+        totp_code: totpCode,
         public_url: $('wiz-public-url').value,
         trusted_proxies: $('wiz-trusted-proxies').value,
         smtp_addr: $('wiz-smtp-addr').value,
@@ -954,10 +993,6 @@
         backup_dir: $('wiz-backup-dir').value,
         backup_retention_count: Number($('wiz-backup-retention').value || 7)
       };
-      if ($('wiz-enable-2fa').checked) {
-        payload.totp_secret = state.setupTotpSecret;
-        payload.totp_code = $('wiz-totp-code').value;
-      }
       await api('POST', '/v1/setup/complete', payload);
       $('login-email').value = $('wiz-email').value;
       showLoginView();
@@ -1218,6 +1253,57 @@
     }
   });
 
+  function syncOpCreate2FAState() {
+    if (!$('op-role') || !$('op-enable-2fa')) return;
+    const role = $('op-role').value;
+    const mandatory = role === 'owner' || role === 'operator';
+    if (mandatory) {
+      $('op-enable-2fa').checked = true;
+      $('op-enable-2fa').disabled = true;
+    } else {
+      $('op-enable-2fa').disabled = false;
+    }
+  }
+  if ($('op-role')) {
+    $('op-role').addEventListener('change', syncOpCreate2FAState);
+    syncOpCreate2FAState();
+  }
+
+  function openOperatorStepUp(cfg) {
+    clearAlert();
+    $('op-stepup-id').value = cfg.id;
+    $('op-stepup-action').value = cfg.action;
+    $('op-stepup-next-active').value = cfg.nextActive ? '1' : '0';
+    $('op-stepup-title').textContent = cfg.title;
+    $('op-stepup-desc').textContent = cfg.desc;
+    $('op-stepup-password').value = '';
+    $('op-stepup-totp').value = '';
+    $('op-stepup-totp').required = Boolean(cfg.requireTotp);
+    $('op-stepup-panel').classList.remove('hidden');
+  }
+
+  if ($('self-enroll-2fa-form')) {
+    $('self-enroll-2fa-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      clearAlert();
+      const op = state.operator;
+      if (!op) return;
+      try {
+        await api('POST', '/v1/operators/' + op.id + '/2fa/enable', {
+          totp_secret: state.pending2FASecret,
+          totp_code: $('self-enroll-code').value,
+          password: $('self-enroll-password').value
+        });
+        $('self-enroll-password').value = '';
+        $('self-enroll-code').value = '';
+        state.pending2FASecret = '';
+        signOutToLogin('2FA berhasil diaktifkan. Silakan masuk kembali dengan kode Authenticator Anda.');
+      } catch (e) {
+        showAlert(e.message, true);
+      }
+    });
+  }
+
   $('operator-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     clearAlert();
@@ -1230,6 +1316,7 @@
         enable_2fa: $('op-enable-2fa').checked
       });
       $('operator-form').reset();
+      syncOpCreate2FAState();
       if (res.data.totp_secret) {
         $('new-operator-totp').textContent = res.data.totp_secret + ' (' + res.data.otpauth_uri + ')';
         $('operator-totp-box').classList.remove('hidden');
@@ -1242,6 +1329,57 @@
       showAlert(e.message, true);
     }
   });
+
+  if ($('op-stepup-form')) {
+    $('op-stepup-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      clearAlert();
+      const targetId = $('op-stepup-id').value;
+      const action = $('op-stepup-action').value;
+      const password = $('op-stepup-password').value;
+      const totpCode = $('op-stepup-totp').value;
+      const isSelf = Boolean(state.operator && targetId === state.operator.id);
+      try {
+        if (action === 'reset_2fa') {
+          await api('PATCH', '/v1/operators/' + targetId, {
+            reset_2fa: true,
+            password,
+            totp_code: totpCode
+          });
+          $('op-stepup-panel').classList.add('hidden');
+          if (isSelf) {
+            signOutToLogin('2FA Anda direset. Silakan masuk kembali untuk mendaftarkan 2FA baru.');
+            return;
+          }
+          showAlert('2FA direset. Sesi target dicabut dan target harus mendaftarkan 2FA baru saat login berikutnya.', false);
+          await loadAll();
+        } else if (action === 'disable_2fa') {
+          await api('POST', '/v1/operators/' + targetId + '/2fa/disable', {
+            password,
+            totp_code: totpCode
+          });
+          $('op-stepup-panel').classList.add('hidden');
+          showAlert('2FA dinonaktifkan untuk viewer.', false);
+          await loadAll();
+        } else if (action === 'toggle_active') {
+          const nextActive = $('op-stepup-next-active').value === '1';
+          await api('PATCH', '/v1/operators/' + targetId, {
+            active: nextActive,
+            password,
+            totp_code: totpCode
+          });
+          $('op-stepup-panel').classList.add('hidden');
+          showAlert('Status operator diperbarui.', false);
+          await loadAll();
+        }
+      } catch (e) {
+        showAlert(e.message, true);
+      }
+    });
+    $('op-stepup-cancel-btn').addEventListener('click', () => {
+      $('op-stepup-panel').classList.add('hidden');
+    });
+  }
 
   $('op-2fa-enable-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -1346,7 +1484,13 @@
     };
     if ($('set-smtp-pass').value) payload.smtp_password = $('set-smtp-pass').value;
     if ($('set-tg-token').value) payload.telegram_bot_token = $('set-tg-token').value;
-    if ($('set-backup-pass').value) payload.backup_passphrase = $('set-backup-pass').value;
+    if ($('set-backup-pass').value) {
+      if ($('set-backup-pass').value.trim().length < 12) {
+        showAlert('Frasa sandi backup minimal 12 karakter.', true);
+        return;
+      }
+      payload.backup_passphrase = $('set-backup-pass').value;
+    }
     try {
       await api('PUT', '/v1/settings', payload);
       $('set-smtp-pass').value = '';
@@ -1363,9 +1507,15 @@
     ev.preventDefault();
     clearAlert();
     try {
-      const res = await api('POST', '/v1/recovery-pack', { passphrase: $('settings-recovery-pass').value });
+      const res = await api('POST', '/v1/recovery-pack', {
+        passphrase: $('settings-recovery-pass').value,
+        password: $('settings-recovery-actor-pass').value,
+        totp_code: $('settings-recovery-actor-totp').value
+      });
       triggerDownload(res.data.filename || 'cendoryx-license-recovery-pack.json', res.data.recovery_pack);
       $('settings-recovery-pass').value = '';
+      $('settings-recovery-actor-pass').value = '';
+      $('settings-recovery-actor-totp').value = '';
       showAlert('Paket pemulihan terenkripsi terbaru diunduh.', false);
       await loadAll();
     } catch (e) {

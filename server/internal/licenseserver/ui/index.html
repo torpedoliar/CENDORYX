@@ -61,15 +61,15 @@
                 </div>
               </div>
               <label class="checkbox-row">
-                <input id="wiz-enable-2fa" type="checkbox" />
-                <span>Aktifkan 2FA TOTP sekarang (opsional — dapat diaktifkan nanti dari menu Operator)</span>
+                <input id="wiz-enable-2fa" type="checkbox" checked disabled />
+                <span>2FA TOTP Wajib untuk akun Owner (daftarkan ke aplikasi authenticator)</span>
               </label>
-              <div id="wiz-totp-box" class="notice hidden">
+              <div id="wiz-totp-box" class="notice">
                 <div><strong>Rahasia 2FA TOTP (daftarkan ke aplikasi authenticator):</strong></div>
                 <code id="wiz-totp-secret" data-testid="wiz-totp-secret"></code>
                 <div class="field mt-sm">
                   <label for="wiz-totp-code">Kode 6-digit saat ini dari Authenticator</label>
-                  <input id="wiz-totp-code" class="input-mono" type="text" inputmode="numeric" maxlength="6" placeholder="123456" />
+                  <input id="wiz-totp-code" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
                 </div>
               </div>
               <div class="form-grid-2 mt-md">
@@ -315,6 +315,28 @@
           </div>
 
           <div id="global-alert" class="alert hidden" role="alert"></div>
+
+          <section id="self-enroll-2fa-panel" class="card hidden">
+            <h2>Pendaftaran 2FA TOTP Wajib</h2>
+            <p class="muted mb-sm">Akun ini dibuat sebelum kebijakan 2FA wajib aktif. Daftarkan 2FA TOTP sekarang untuk membuka akses konsol.</p>
+            <div class="notice mb-sm">
+              <div><strong>Rahasia 2FA TOTP Anda:</strong></div>
+              <code id="self-enroll-secret" data-testid="self-enroll-secret"></code>
+            </div>
+            <form id="self-enroll-2fa-form" class="stack">
+              <div class="field">
+                <label for="self-enroll-password">Kata sandi Anda</label>
+                <input id="self-enroll-password" type="password" autocomplete="current-password" required />
+              </div>
+              <div class="field">
+                <label for="self-enroll-code">Kode 6-digit dari Authenticator</label>
+                <input id="self-enroll-code" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
+              </div>
+              <div>
+                <button type="submit" id="self-enroll-submit-btn" class="btn primary">Verifikasi &amp; Aktifkan 2FA</button>
+              </div>
+            </form>
+          </section>
 
           <section id="tab-overview" class="tab-panel">
             <div class="kpi-grid">
@@ -653,8 +675,8 @@
                     <input id="op-password" type="password" minlength="12" required />
                   </div>
                   <label class="checkbox-row">
-                    <input id="op-enable-2fa" type="checkbox" />
-                    <span>Aktifkan 2FA TOTP langsung</span>
+                    <input id="op-enable-2fa" type="checkbox" checked disabled />
+                    <span>Aktifkan 2FA TOTP (wajib untuk owner &amp; operator)</span>
                   </label>
                   <button type="submit" class="btn primary">Buat Operator</button>
                 </form>
@@ -672,16 +694,37 @@
                       <input id="op-2fa-password" type="password" autocomplete="current-password" required />
                     </div>
                     <div class="field">
-                      <label for="op-2fa-current-code">Kode Authenticator akun ini saat ini (saat ganti faktor)</label>
+                      <label for="op-2fa-current-code">Kode Authenticator Anda saat ini (wajib saat ganti faktor atau mengatur operator lain)</label>
                       <input id="op-2fa-current-code" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" />
                     </div>
                     <div class="field">
-                      <label for="op-2fa-code">Masukkan kode 6-digit dari Authenticator</label>
+                      <label for="op-2fa-code">Masukkan kode 6-digit baru untuk akun target</label>
                       <input id="op-2fa-code" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
                     </div>
                     <div class="row-actions">
                       <button type="submit" id="op-2fa-confirm-btn" class="btn primary">Verifikasi &amp; Aktifkan 2FA</button>
                       <button type="button" id="op-2fa-cancel-btn" class="btn">Batal</button>
+                    </div>
+                  </form>
+                </div>
+                <div id="op-stepup-panel" class="notice hidden">
+                  <div><strong id="op-stepup-title">Konfirmasi Keamanan Operator</strong></div>
+                  <p id="op-stepup-desc" class="muted mt-xs"></p>
+                  <form id="op-stepup-form" class="stack mt-sm">
+                    <input id="op-stepup-id" type="hidden" />
+                    <input id="op-stepup-action" type="hidden" />
+                    <input id="op-stepup-next-active" type="hidden" />
+                    <div class="field">
+                      <label for="op-stepup-password">Kata sandi Anda</label>
+                      <input id="op-stepup-password" type="password" autocomplete="current-password" required />
+                    </div>
+                    <div class="field">
+                      <label for="op-stepup-totp">Kode Authenticator 6-digit Anda</label>
+                      <input id="op-stepup-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" />
+                    </div>
+                    <div class="row-actions">
+                      <button type="submit" id="op-stepup-confirm-btn" class="btn danger">Konfirmasi</button>
+                      <button type="button" id="op-stepup-cancel-btn" class="btn">Batal</button>
                     </div>
                   </form>
                 </div>
@@ -879,8 +922,8 @@
                       <input id="set-backup-dir" class="input-mono" type="text" />
                     </div>
                     <div class="field span-2">
-                      <label for="set-backup-pass">Frasa Sandi Enkripsi Bootstrap Backup</label>
-                      <input id="set-backup-pass" type="password" placeholder="Kosongkan jika tetap" />
+                      <label for="set-backup-pass">Frasa Sandi Enkripsi Bootstrap Backup (wajib min 12 karakter)</label>
+                      <input id="set-backup-pass" type="password" minlength="12" placeholder="Min 12 karakter (kosongkan jika tetap)" />
                     </div>
                   </div>
                   <label class="checkbox-row">
@@ -930,8 +973,16 @@
                 </div>
                 <form id="settings-recovery-form" class="stack">
                   <div class="field">
-                    <label for="settings-recovery-pass">Frasa Sandi Enkripsi (min 12 karakter)</label>
+                    <label for="settings-recovery-pass">Frasa Sandi Enkripsi Paket Pemulihan (min 12 karakter)</label>
                     <input id="settings-recovery-pass" type="password" minlength="12" required />
+                  </div>
+                  <div class="field">
+                    <label for="settings-recovery-actor-pass">Kata Sandi Anda (konfirmasi)</label>
+                    <input id="settings-recovery-actor-pass" type="password" autocomplete="current-password" required />
+                  </div>
+                  <div class="field">
+                    <label for="settings-recovery-actor-totp">Kode Authenticator 6-digit Anda</label>
+                    <input id="settings-recovery-actor-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
                   </div>
                   <div>
                     <button type="submit" id="settings-download-pack-btn" class="btn primary">Unduh Paket Pemulihan</button>
@@ -944,6 +995,7 @@
                   <h2>Backup</h2>
                   <button type="button" id="backup-run-now-btn" class="btn primary small">Backup Sekarang</button>
                 </div>
+                <p id="backup-passphrase-hint" class="muted mb-sm hidden">Atur frasa sandi backup (min 12 karakter) di Pengaturan terlebih dahulu sebelum menjalankan backup.</p>
                 <div class="table-wrap">
                   <table id="backups-table">
                     <thead><tr><th>Waktu</th><th>Pemicu</th><th>Status</th><th>File</th></tr></thead>

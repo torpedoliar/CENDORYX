@@ -19,6 +19,7 @@ type MemStore struct {
 	mu            sync.Mutex
 	authorityKeys map[string]AuthorityKeyRecord
 	operators     map[string]Operator
+	totpLastSteps map[string]int64
 	sessions      map[string]OperatorSession
 	throttle      map[string]ThrottleState
 	throttleLast  map[string]time.Time
@@ -40,6 +41,7 @@ func NewMemStore() *MemStore {
 	return &MemStore{
 		authorityKeys: make(map[string]AuthorityKeyRecord),
 		operators:     make(map[string]Operator),
+		totpLastSteps: make(map[string]int64),
 		sessions:      make(map[string]OperatorSession),
 		throttle:      make(map[string]ThrottleState),
 		throttleLast:  make(map[string]time.Time),
@@ -163,10 +165,11 @@ func (m *MemStore) CreateOperator(_ context.Context, in OperatorCreate, now time
 func (m *MemStore) UpdateOperator(_ context.Context, id string, in OperatorUpdate, now time.Time) (Operator, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	op, ok := m.operators[id]
+	cur, ok := m.operators[id]
 	if !ok {
 		return Operator{}, ErrNotFound
 	}
+	op := cur
 	if in.DisplayName != nil {
 		op.DisplayName = strings.TrimSpace(*in.DisplayName)
 	}
@@ -176,15 +179,30 @@ func (m *MemStore) UpdateOperator(_ context.Context, id string, in OperatorUpdat
 	if in.Active != nil {
 		op.Active = *in.Active
 	}
-	if in.TOTPSecretSealed != nil {
+	totpChanged := in.TOTPSecretSealed != nil
+	if totpChanged {
 		op.TOTPSecretSealed = *in.TOTPSecretSealed
+	}
+	if cur.Role == RoleOwner && cur.Active && (op.Role != RoleOwner || !op.Active) {
+		activeOwners := 0
+		for _, candidate := range m.operators {
+			if candidate.Role == RoleOwner && candidate.Active {
+				activeOwners++
+			}
+		}
+		if activeOwners <= 1 {
+			return Operator{}, ErrLastOwner
+		}
 	}
 	op.TOTPEnabled = op.TOTPSecretSealed != ""
 	op.UpdatedAt = now
 	m.operators[id] = op
+	if totpChanged {
+		delete(m.totpLastSteps, id)
+	}
 	for k, s := range m.sessions {
 		if s.Operator.ID == id {
-			if !op.Active {
+			if !op.Active || op.Role != cur.Role || totpChanged {
 				delete(m.sessions, k)
 			} else {
 				s.Operator = op
@@ -193,6 +211,19 @@ func (m *MemStore) UpdateOperator(_ context.Context, id string, in OperatorUpdat
 		}
 	}
 	return op, nil
+}
+
+func (m *MemStore) ConsumeTOTPCode(_ context.Context, operatorID string, step int64) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.operators[operatorID]; !ok {
+		return false, ErrNotFound
+	}
+	if last, ok := m.totpLastSteps[operatorID]; ok && step <= last {
+		return false, nil
+	}
+	m.totpLastSteps[operatorID] = step
+	return true, nil
 }
 
 func (m *MemStore) CreateSession(_ context.Context, operatorID string, tokenHash []byte, expiresAt, _ time.Time) error {

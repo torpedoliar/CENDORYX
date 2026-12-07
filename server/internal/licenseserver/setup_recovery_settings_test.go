@@ -259,7 +259,13 @@ func TestSettingsKeyRotationReminderAndBackup(t *testing.T) {
 	if !strings.Contains(getAfterRot.Body.String(), `"recovery_pack_stale":true`) {
 		t.Fatalf("expected recovery_pack_stale=true after key rotation, got %s", getAfterRot.Body.String())
 	}
-	packRec := h.do(http.MethodPost, "/v1/recovery-pack", map[string]string{"passphrase": "new-recovery-passphrase"}, owner)
+	h.advance(30 * time.Second)
+	totpCodeOwner, _ := auth.TOTPCode(h.ownerTOTP, uint64(h.now.Unix()/30))
+	packRec := h.do(http.MethodPost, "/v1/recovery-pack", map[string]string{
+		"passphrase": "new-recovery-passphrase",
+		"password":   h.ownerPass,
+		"totp_code":  totpCodeOwner,
+	}, owner)
 	if packRec.Code != http.StatusOK {
 		t.Fatalf("POST /v1/recovery-pack = %d %s", packRec.Code, packRec.Body.String())
 	}

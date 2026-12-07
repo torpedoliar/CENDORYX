@@ -99,10 +99,28 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 			writeError(w, http.StatusUnauthorized, "unauthenticated", "current password is required")
 			return
 		}
-		if actor.ID == id && target.TOTPSecretSealed != "" {
-			raw, oerr := opts.Box.Open(target.TOTPSecretSealed, operatorTOTPLabel(target.Email))
-			if oerr != nil || auth.VerifyTOTP(string(raw), strings.TrimSpace(req.CurrentTOTPCode), now) != nil {
-				writeError(w, http.StatusBadRequest, "invalid_request", "the current authenticator code is required to rotate the factor")
+		if actor.ID == id {
+			if target.TOTPSecretSealed != "" {
+				if err := verifyAndConsumeOperatorTOTP(r.Context(), opts, target, req.CurrentTOTPCode, now); err != nil {
+					if errors.Is(err, auth.ErrInvalidTOTP) {
+						writeError(w, http.StatusBadRequest, "invalid_request", "the current authenticator code is required to rotate the factor")
+						return
+					}
+					writeError(w, http.StatusInternalServerError, "error", "two-factor verification failed")
+					return
+				}
+			}
+		} else {
+			if actor.TOTPSecretSealed == "" {
+				writeError(w, http.StatusForbidden, "totp_required", "actor must have 2FA enabled to configure another operator's 2FA")
+				return
+			}
+			if err := verifyAndConsumeOperatorTOTP(r.Context(), opts, actor, req.CurrentTOTPCode, now); err != nil {
+				if errors.Is(err, auth.ErrInvalidTOTP) {
+					writeError(w, http.StatusUnauthorized, "unauthenticated", "valid authenticator code is required")
+					return
+				}
+				writeError(w, http.StatusInternalServerError, "error", "two-factor verification failed")
 				return
 			}
 		}
@@ -143,17 +161,41 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 		}
 		var req struct {
 			Password string `json:"password"`
+			TOTPCode string `json:"totp_code"`
 		}
 		if err := decodeJSON(w, r, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		target, err := opts.Store.GetOperator(r.Context(), id)
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "operator not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to load operator")
+			return
+		}
+		if target.Role == RoleOwner || target.Role == RoleOperator {
+			writeError(w, http.StatusForbidden, "forbidden", "2FA cannot be disabled for privileged roles")
 			return
 		}
 		if !operatorPasswordMatches(actor, req.Password) {
 			writeError(w, http.StatusUnauthorized, "unauthenticated", "current password is required")
 			return
 		}
-		empty := ""
 		now := opts.now()
+		if actor.TOTPSecretSealed != "" {
+			if err := verifyAndConsumeOperatorTOTP(r.Context(), opts, actor, req.TOTPCode, now); err != nil {
+				if errors.Is(err, auth.ErrInvalidTOTP) {
+					writeError(w, http.StatusUnauthorized, "unauthenticated", "valid authenticator code is required")
+					return
+				}
+				writeError(w, http.StatusInternalServerError, "error", "two-factor verification failed")
+				return
+			}
+		}
+		empty := ""
 		op, err := opts.Store.UpdateOperator(r.Context(), id, OperatorUpdate{TOTPSecretSealed: &empty}, now)
 		if errors.Is(err, ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "operator not found")

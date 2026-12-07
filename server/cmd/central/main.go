@@ -16,6 +16,7 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -64,8 +65,12 @@ func main() {
 		if err := runDecryptBootstrap(rest); err != nil {
 			log.Fatal(err)
 		}
+	case "reset-totp":
+		if err := runResetTOTP(configPath, rest, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
 	default:
-		log.Fatalf("unknown subcommand %q (expected serve, bootstrap-operator, restore-recovery-pack, or decrypt-bootstrap)", sub)
+		log.Fatalf("unknown subcommand %q (expected serve, bootstrap-operator, restore-recovery-pack, decrypt-bootstrap, or reset-totp)", sub)
 	}
 }
 
@@ -157,6 +162,16 @@ func serveContext(ctx context.Context, configPath string) error {
 		return fmt.Errorf("invalid release public keys: %w", err)
 	}
 
+	pubURL := cfg.PublicURL
+	if pubURL == "" {
+		if pubSet, rerr := licenseserver.ReadPublicSettings(ctx, st, cfg.DataDir); rerr == nil {
+			pubURL = pubSet.PublicURL
+		}
+	}
+	if !isLoopbackListen(cfg.ListenAddr) && !cfg.CookieSecure && !cfg.TrustProxy && !strings.HasPrefix(strings.ToLower(pubURL), "https://") {
+		slog.Warn("CookieSecure is disabled on non-loopback listener; enable TLS proxy and CENDORYX_CENTRAL_COOKIE_SECURE=1 in production", "listen_addr", cfg.ListenAddr)
+	}
+
 	opts := licenseserver.Options{
 		Store:          st,
 		Authority:      authMgr,
@@ -170,6 +185,7 @@ func serveContext(ctx context.Context, configPath string) error {
 		TrustProxy:     cfg.TrustProxy,
 		TrustProxyHops: cfg.TrustProxyHops,
 		CookieSecure:   cfg.CookieSecure,
+		PublicURL:      pubURL,
 		SessionTTL:     cfg.SessionTTL,
 		LoginPolicy:    auth.DefaultLoginPolicy,
 		LoginLimiter:   ratelimit.New(15, 30),
@@ -356,4 +372,94 @@ func runDecryptBootstrap(args []string) error {
 		return err
 	}
 	return os.WriteFile(args[1], plain, 0o600)
+}
+
+func isLoopbackListen(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func runResetTOTP(configPath string, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("reset-totp", flag.ContinueOnError)
+	email := fs.String("email", "", "operator email to reset 2FA TOTP")
+	clear := fs.Bool("clear", false, "clear TOTP secret so the operator enrolls a new secret on next sign-in")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	cfg, _, err := licenseserver.LoadConfig(configPath)
+	if err != nil {
+		return err
+	}
+	box, err := secretbox.New(cfg.MasterKey)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return fmt.Errorf("connect database: %w", err)
+	}
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		return fmt.Errorf("ping database: %w", err)
+	}
+	st := licenseserver.NewPGStore(pool)
+	return resetTOTPWithStore(ctx, st, box, *email, *clear, time.Now().UTC(), out)
+}
+
+func resetTOTPWithStore(ctx context.Context, st licenseserver.Store, box *secretbox.Box, email string, clear bool, now time.Time, out io.Writer) error {
+	normEmail := auth.NormalizeEmail(email)
+	if !strings.Contains(normEmail, "@") || len(normEmail) > 254 {
+		return errors.New("valid --email is required")
+	}
+	op, err := st.GetOperatorByEmail(ctx, normEmail)
+	if err != nil {
+		return err
+	}
+	var sealed string
+	var totpSecret string
+	if !clear {
+		if box == nil {
+			return errors.New("master key box is required to seal new TOTP secret")
+		}
+		totpSecret, err = auth.NewTOTPSecret()
+		if err != nil {
+			return err
+		}
+		sealed, err = box.Seal([]byte(totpSecret), "operator_totp:"+op.Email)
+		if err != nil {
+			return err
+		}
+	}
+	updated, err := st.UpdateOperator(ctx, op.ID, licenseserver.OperatorUpdate{TOTPSecretSealed: &sealed}, now)
+	if err != nil {
+		return err
+	}
+	_ = st.RevokeOperatorSessions(ctx, updated.ID)
+	details, _ := json.Marshal(map[string]any{"email": updated.Email, "role": updated.Role, "cleared": clear})
+	_ = st.RecordAudit(ctx, licenseserver.AuditEntry{
+		OccurredAt: now,
+		ActorType:  "cli",
+		ActorID:    updated.ID,
+		ActorLabel: "reset-totp",
+		Action:     "operator.2fa_reset",
+		TargetType: "operator",
+		TargetID:   updated.ID,
+		Details:    details,
+	})
+	if clear {
+		_, _ = fmt.Fprintf(out, "TOTP cleared for %s (%s); operator must enroll 2FA on next sign-in\n", updated.Email, updated.Role)
+		return nil
+	}
+	uri := fmt.Sprintf("otpauth://totp/Cendoryx%%20License%%20Server:%s?secret=%s&issuer=Cendoryx+License+Server", url.QueryEscape(updated.Email), totpSecret)
+	_, _ = fmt.Fprintf(out, "TOTP reset for %s (%s)\nTOTP_SECRET=%s\nOTPAUTH_URI=%s\n", updated.Email, updated.Role, totpSecret, uri)
+	return nil
 }
