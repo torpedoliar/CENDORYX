@@ -64,7 +64,7 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 			return
 		}
 		configured := opts.hasLicenseEnforcement()
-		out := licenseStateDTO{Configured: configured}
+		out := licenseStateDTO{Configured: configured, OverrideIgnored: opts.LicenseOverrideIgnored}
 		if state.Record != nil {
 			var lp license.Payload
 			if json.Unmarshal(state.Record.Payload, &lp) == nil {
@@ -128,6 +128,7 @@ type licenseStateDTO struct {
 	LastCheckIn      *time.Time `json:"last_check_in,omitempty"`
 	Warn             bool       `json:"server_warning,omitempty"`
 	Configured       bool       `json:"configured"`
+	OverrideIgnored  bool       `json:"override_ignored,omitempty"`
 	State            string     `json:"state"`
 	FormatVersion    int        `json:"format_version,omitempty"`
 	KeyID            string     `json:"key_id,omitempty"`

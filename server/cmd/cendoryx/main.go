@@ -264,18 +264,20 @@ func run(ctx context.Context) {
 			opts.APKDir = cfg.APKDir
 			opts.Org = reader
 			// Licensing (ADR 0008 / ADR 0059): trusted authority public keys come from the
-			// embedded build keyring, optionally overridden by CENDORYX_LICENSE_PUBLIC_KEY in dev.
-			// When at least one authority key is active, enforcement is enabled.
-			ring, err := license.ResolveKeyRing(cfg.LicensePublicKey)
+			// embedded build keyring in release binaries (ignoring CENDORYX_LICENSE_PUBLIC_KEY
+			// with a warning), or CENDORYX_LICENSE_PUBLIC_KEY in non-release dev builds.
+			ringRes, err := license.ResolveKeyRingWithStatus(cfg.LicensePublicKey)
 			if err != nil {
 				slog.Error("invalid license public key configuration", "error", err)
 				os.Exit(2)
 			}
+			ring := ringRes.Ring
+			opts.LicenseOverrideIgnored = ringRes.OverrideIgnored
 			if ring.Len() > 0 {
 				opts.LicenseKeys = ring
 				opts.LicenseKey = ring.First()
 				opts.License = reader
-				slog.Info("license verification enabled", "keys", ring.Len())
+				slog.Info("license verification enabled", "keys", ring.Len(), "source", ringRes.Source, "override_ignored", ringRes.OverrideIgnored)
 			}
 			// Self-update lane (T8, ADR 0015): the heartbeat flags a newer stable agent
 			// release; the agent confirms by evidence (its next heartbeat reports the new

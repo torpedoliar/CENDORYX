@@ -6,10 +6,12 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
@@ -119,6 +121,39 @@ func TestLicenseWriteBlockedOnlyWhenExpiredAndConfigured(t *testing.T) {
 			t.Fatalf("essential edition should block app_catalog: code=%d", edRec.Code)
 		}
 	})
+}
+
+func TestGetLicenseSurfacesOverrideIgnoredDiagnostic(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	fa := newFakeAuth(t, "test-password-1234", "", "owner")
+	fa.session = store.Session{AdminID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011", Role: "owner", Email: "owner@example.com"}
+	const tok = "test-session-token"
+	fa.created[string(auth.HashToken(tok))] = true
+
+	h := New(Options{
+		Auth:                   fa,
+		License:                &fakeLicenseStore{},
+		LicenseKeys:            license.KeyRing{"k1": pub},
+		LicenseOverrideIgnored: true,
+	})
+	req := httptest.NewRequest(http.MethodGet, "/v1/license", nil)
+	req.AddCookie(&http.Cookie{Name: SessionCookie, Value: tok})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/license status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var got struct {
+		Configured      bool   `json:"configured"`
+		OverrideIgnored bool   `json:"override_ignored"`
+		State           string `json:"state"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !got.Configured || !got.OverrideIgnored || got.State != "unlicensed" {
+		t.Fatalf("unexpected /v1/license payload: %+v", got)
+	}
 }
 
 type brokenLicenseStore struct{}

@@ -172,10 +172,11 @@ type Options struct {
 	// Licensing (ADR 0008 / ADR 0059): License reads the activated license and
 	// LicenseKeys (or legacy LicenseKey) holds the trusted authority public keys.
 	// Without any configured key, dev mode allows everything and labels itself unlicensed.
-	License          store.LicenseStore
-	LicenseLifecycle *licenseserver.Lifecycle
-	LicenseKey       ed25519.PublicKey
-	LicenseKeys      license.KeyRing
+	License                store.LicenseStore
+	LicenseLifecycle       *licenseserver.Lifecycle
+	LicenseKey             ed25519.PublicKey
+	LicenseKeys            license.KeyRing
+	LicenseOverrideIgnored bool
 	// AgentPackage (T8): the application id whose stable catalog lane carries agent
 	// updates. Empty disables the self-update flag even with a catalog mounted.
 	AgentPackage string

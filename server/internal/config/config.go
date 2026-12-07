@@ -394,7 +394,7 @@ func Load() (Config, error) {
 		c.ManagedPKI = true
 	}
 	c.LicensePublicKey = strings.TrimSpace(getenv("CENDORYX_LICENSE_PUBLIC_KEY"))
-	if c.LicensePublicKey != "" {
+	if c.LicensePublicKey != "" && !license.HasEmbeddedAuthorityKeys() {
 		if _, err := license.ParseKeyRing(c.LicensePublicKey); err != nil {
 			return Config{}, fmt.Errorf("CENDORYX_LICENSE_PUBLIC_KEY: %w", err)
 		}

@@ -28,6 +28,9 @@ $relPubKey = Join-Path $repo 'keys\release-signing.pub'
 # elevated test only installs them. -Build rebuilds them here when that account is the same.
 if ($Build) {
     $pgZip = 'E:\gotmp-k2\pg16-win.zip'
+    if ([string]::IsNullOrWhiteSpace($env:CENDORYX_EMBEDDED_LICENSE_KEYS)) {
+        throw 'CENDORYX_EMBEDDED_LICENSE_KEYS must be set when running lifecycle.ps1 -Build (step 8 verifies embedded authority trust)'
+    }
     if ((Test-Path $relPubKey) -and [string]::IsNullOrWhiteSpace($env:CENDORYX_EMBEDDED_RELEASE_KEYS)) {
         $env:CENDORYX_EMBEDDED_RELEASE_KEYS = ([IO.File]::ReadAllText($relPubKey)).Trim()
     }
@@ -531,11 +534,18 @@ try {
         Remove-Item $updBundleZip, $brkBundleZip -Force -ErrorAction SilentlyContinue
     }
 
-    # 8. Embedded license verification (k1) & post-install CENDORYX_LICENSE_PUBLIC_KEY override
-    Write-Output '--- 8. Embedded license verification (k1) & CENDORYX_LICENSE_PUBLIC_KEY override ---'
+    # 8. Embedded license verification (k1), packaging isolation & CENDORYX_LICENSE_PUBLIC_KEY override rejection
+    Write-Output '--- 8. Embedded license verification (k1) & CENDORYX_LICENSE_PUBLIC_KEY override rejection ---'
     $svcLogPath = Join-Path $programData 'logs\cendoryx.log'
     $svcLogBefore = if (Test-Path $svcLogPath) { Get-Content -Raw $svcLogPath } else { '' }
     CheckTrue 'server log contains license verification enabled on startup' ($svcLogBefore -match 'license verification enabled')
+
+    $adminExe = Join-Path $installDir 'cendoryx-admin.exe'
+    Check 'release package does not ship license-dev.exe' (Test-Path (Join-Path $installDir 'license-dev.exe')) $false
+    & $adminExe license keygen *> $null
+    Check 'cendoryx-admin rejects license keygen' ($LASTEXITCODE -ne 0) $true
+    & $adminExe license issue *> $null
+    Check 'cendoryx-admin rejects license issue' ($LASTEXITCODE -ne 0) $true
 
     $devLicDir = Join-Path $env:TEMP ('cdx-lic-test-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $devLicDir | Out-Null
@@ -543,7 +553,6 @@ try {
     $origConfRaw = [IO.File]::ReadAllText($confPath)
     $licVerifyScript = Join-Path $devLicDir 'verify-lic.cjs'
     try {
-        $adminExe = Join-Path $installDir 'cendoryx-admin.exe'
         $pgPw = (Get-Content -Raw (Join-Path $programData 'pgsuper.pw')).Trim()
         $env:CENDORYX_DATABASE_URL = "postgres://postgres:${pgPw}@127.0.0.1:$(PgPortNow)/cendoryx?sslmode=disable"
         try {
@@ -582,12 +591,26 @@ function totp(sec) {
   await p.waitForTimeout(1000);
   const st = await p.evaluate(async () => {
     const r = await fetch('./v1/license', { credentials: 'include' });
-    return { status: r.status, body: await r.json() };
+    const req = await fetch('./v1/instance/license/request', { credentials: 'include' });
+    return {
+      status: r.status,
+      body: await r.json(),
+      req: req.ok ? await req.json() : null,
+    };
   });
   await p.goto(base + '/#/settings', { waitUntil: 'domcontentloaded' });
   await p.locator('input[name="code"]').waitFor({ timeout: 15000 });
   const hasUrl = await p.locator('input[name="url"]').isVisible();
-  console.log(JSON.stringify({ status: st.status, configured: st.body.configured, managed: st.body.managed, state: st.body.state, hasForm: hasUrl }));
+  console.log(JSON.stringify({
+    status: st.status,
+    configured: st.body.configured,
+    managed: st.body.managed,
+    state: st.body.state,
+    override_ignored: !!st.body.override_ignored,
+    hasForm: hasUrl,
+    instance_id: st.req ? st.req.instance_id : '',
+    key_fingerprint: st.req ? st.req.key_fingerprint : '',
+  }));
   await b.close();
 })().catch((e) => { console.error(e); process.exit(1); });
 '@ | Set-Content -Path $licVerifyScript -Encoding UTF8
@@ -601,17 +624,29 @@ function totp(sec) {
             Pop-Location
         }
         Check 'license activation UI check exit' $licUiRc 0
+        $instId = ''
+        $instFp = ''
         if ($licUiRc -eq 0) {
             $licUi = $licUiRaw | ConvertFrom-Json
             Check 'GET /v1/license status' $licUi.status 200
             Check 'GET /v1/license configured' $licUi.configured $true
             Check 'GET /v1/license managed' $licUi.managed $true
+            Check 'GET /v1/license override_ignored before override' $licUi.override_ignored $false
             Check 'Dashboard Settings License card shows activation form' $licUi.hasForm $true
+            $instId = [string]$licUi.instance_id
+            $instFp = [string]$licUi.key_fingerprint
         }
+        CheckTrue 'offline request returned installation identity' (($instId -ne '') -and ($instFp.Length -eq 64))
 
         $licOutPrefix = Join-Path $devLicDir 'devlic'
-        $kgOut = & $adminExe license keygen -id devtest1 -out $licOutPrefix 2>&1
-        if ($LASTEXITCODE -ne 0) { throw "license keygen failed: $kgOut" }
+        $devLicJson = Join-Path $devLicDir 'dev-signed-license.json'
+        Push-Location (Join-Path $repo 'server')
+        try {
+            $kgOut = & go run ./cmd/license-dev keygen -id devtest1 -out $licOutPrefix 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "license-dev keygen failed: $kgOut" }
+            $issOut = & go run ./cmd/license-dev issue -private "$licOutPrefix.ed25519" -key-id devtest1 -instance $instId -fingerprint $instFp -seats 50 -edition professional -term annual -months 12 -out $devLicJson 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "license-dev issue failed: $issOut" }
+        } finally { Pop-Location }
         $pubB64 = ([IO.File]::ReadAllText("$licOutPrefix.pub")).Trim()
         $licLine = "CENDORYX_LICENSE_PUBLIC_KEY=devtest1:$pubB64"
         $logOffset = (Get-Item $svcLogPath).Length
@@ -630,7 +665,20 @@ function totp(sec) {
             $srLog = New-Object System.IO.StreamReader($fsLog)
             $newLogText = $srLog.ReadToEnd()
         } finally { $fsLog.Close() }
-        CheckTrue 'server logs license verification enabled with override key' ($newLogText -match 'license verification enabled')
+        CheckTrue 'server logs license verification enabled with embedded keys' ($newLogText -match 'license verification enabled')
+        CheckTrue 'server logs non-secret warning ignoring CENDORYX_LICENSE_PUBLIC_KEY override' (($newLogText -match 'ignoring CENDORYX_LICENSE_PUBLIC_KEY override') -and ($newLogText -notmatch [regex]::Escape($pubB64)))
+
+        # Verify release binary rejects dev-signed license even when CENDORYX_LICENSE_PUBLIC_KEY is set.
+        $env:CENDORYX_DATABASE_URL = "postgres://postgres:${pgPw}@127.0.0.1:$(PgPortNow)/cendoryx?sslmode=disable"
+        $env:CENDORYX_LICENSE_PUBLIC_KEY = "devtest1:$pubB64"
+        try {
+            $actEnvOut = (& $adminExe license activate -file $devLicJson 2>&1 | Out-String)
+            Check 'release cendoryx-admin rejects dev-signed license despite CENDORYX_LICENSE_PUBLIC_KEY' ($LASTEXITCODE -ne 0) $true
+            $actPubOut = (& $adminExe license activate -file $devLicJson -public "devtest1:$pubB64" 2>&1 | Out-String)
+            Check 'release cendoryx-admin rejects -public flag on embedded binary' ($LASTEXITCODE -ne 0) $true
+        } finally {
+            Remove-Item Env:CENDORYX_DATABASE_URL, Env:CENDORYX_LICENSE_PUBLIC_KEY -ErrorAction SilentlyContinue
+        }
     } finally {
         [IO.File]::WriteAllText($confPath, $origConfRaw, (New-Object Text.UTF8Encoding $false))
         Restart-Service 'Cendoryx' -Force -ErrorAction SilentlyContinue

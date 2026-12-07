@@ -28,22 +28,12 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 {
+	if !validatePreDBCommand(os.Args) {
 		usage()
 	}
 	if os.Args[1] == "decrypt-bootstrap" {
 		decryptBootstrap(os.Args[2:])
 		return
-	}
-	if os.Args[1] == "license" && len(os.Args) >= 3 {
-		switch os.Args[2] {
-		case "keygen":
-			licenseKeygen(os.Args[3:])
-			return
-		case "issue":
-			licenseIssue(os.Args[3:])
-			return
-		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -118,10 +108,6 @@ func main() {
 			usage()
 		}
 		switch os.Args[2] {
-		case "keygen":
-			licenseKeygen(os.Args[3:])
-		case "issue":
-			licenseIssue(os.Args[3:])
 		case "activate":
 			licenseActivate(ctx, db, os.Args[3:])
 		default:
@@ -130,6 +116,16 @@ func main() {
 	default:
 		usage()
 	}
+}
+
+func validatePreDBCommand(args []string) bool {
+	if len(args) < 2 {
+		return false
+	}
+	if args[1] == "license" && (len(args) < 3 || args[2] != "activate") {
+		return false
+	}
+	return true
 }
 
 func arg(n int) string {
@@ -148,7 +144,7 @@ func usage() {
 		"  cendoryx-admin reset-totp <email>",
 		"  cendoryx-admin enable-2fa <email>   (mint + print the secret, ADR 0051)",
 		"  cendoryx-admin disable-2fa <email>  (turn the second factor off)",
-		"  cendoryx-admin license keygen|issue|activate  (ADR 0008)",
+		"  cendoryx-admin license activate -file license.json  (ADR 0008)",
 		"  cendoryx-admin decrypt-bootstrap [--passphrase <pass>] <in.enc> <out.conf>",
 		"  cendoryx-admin retention [args...]  (per-category windows, ADR 0010)",
 		"  cendoryx-admin partner create <name>|tenants <uuid>|key <uuid>  (bootstrap, ADR 0023)",
