@@ -39,7 +39,7 @@
 
     <SetProperty Id="RunPreUpgrade" Sequence="execute" Before="RunPreUpgrade"
       Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup-license-server.ps1&quot; -Mode preupgrade" />
-    <CustomAction Id="RunPreUpgrade" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="ignore" />
+    <CustomAction Id="RunPreUpgrade" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
 
     <SetProperty Id="RunRollbackStart" Sequence="execute" Before="RunRollbackStart"
       Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup-license-server.ps1&quot; -Mode start" />

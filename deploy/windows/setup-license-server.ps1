@@ -4,8 +4,8 @@
 #   setup-license-server.ps1 -Mode install [-ProxyIp 10.0.0.2] [-Port 18800]
 #   setup-license-server.ps1 -Mode upgrade
 #   setup-license-server.ps1 -Mode uninstall [-Purge]
-#   setup-license-server.ps1 -Mode restore -Backup C:\path\backup.zip [-Passphrase <pass>]
-#   setup-license-server.ps1 -Mode backup
+#   setup-license-server.ps1 -Mode restore -Backup C:\path\backup.zip [-PassphraseFile C:\path\pass.txt | -PassphraseStdin] [-UseLocalConf] [-RejectLegacyPlaintext]
+#   setup-license-server.ps1 -Mode backup [-PassphraseFile C:\path\pass.txt | -PassphraseStdin]
 #   setup-license-server.ps1 -Mode start
 [CmdletBinding()]
 param(
@@ -14,10 +14,18 @@ param(
     [int]$Port = 0,
     [string]$Backup = '',
     [string]$Passphrase = '',
+    [string]$PassphraseFile = '',
+    [switch]$PassphraseStdin,
+    [switch]$UseLocalConf,
+    [switch]$RejectLegacyPlaintext,
+    [switch]$NonInteractive,
     [switch]$Purge
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+
+Add-Type -AssemblyName System.IO.Compression -ErrorAction SilentlyContinue
+Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction SilentlyContinue
 
 $App = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Root = Join-Path $env:ProgramData 'CendoryxLicenseServer'
@@ -27,6 +35,7 @@ $DataDir = Join-Path $Root 'data'
 $PgData = Join-Path $Root 'pgdata'
 $Logs = Join-Path $Root 'logs'
 $Backups = Join-Path $Root 'backups'
+$Snapshots = Join-Path $Root 'snapshots'
 $SuperPw = Join-Path $Root 'pgsuper.pw'
 $PgBin = Join-Path $App 'pgsql\bin'
 
@@ -54,12 +63,27 @@ $DbRole = 'cendoryx_license'
 
 New-Item -ItemType Directory -Force -Path $Root, $Logs | Out-Null
 $LogFile = Join-Path $Logs 'setup.log'
+function SanitizeLog([string]$text) {
+    if (-not $text) { return $text }
+    $s = [regex]::Replace($text, '(postgres://[^:\s]+:)[^@\s]+(@)', '$1***$2')
+    $s = [regex]::Replace($s, "(?i)(PASSWORD\s+')[^']*(')", '$1***$2')
+    if ($Passphrase) { $s = $s.Replace($Passphrase, '***') }
+    if ($env:CENDORYX_BACKUP_PASSPHRASE) { $s = $s.Replace($env:CENDORYX_BACKUP_PASSPHRASE, '***') }
+    return $s
+}
 function Log([string]$m) {
-    $line = '{0} {1}' -f (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'), $m
+    $line = '{0} {1}' -f (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ'), (SanitizeLog $m)
     Add-Content -Path $LogFile -Value $line
     [Console]::Out.WriteLine($line)
 }
-function Fail([string]$m) { Log ('ERROR ' + $m); throw $m }
+function Fail([string]$m) { Log ('ERROR ' + $m); throw (SanitizeLog $m) }
+
+function RejectArgvPassphrase {
+    if ($PSBoundParameters.ContainsKey('Passphrase') -or $Passphrase) {
+        $script:Passphrase = ''
+        Fail '-Passphrase on the command line is rejected; use -PassphraseFile, -PassphraseStdin, or CENDORYX_BACKUP_PASSPHRASE'
+    }
+}
 
 function RandomString([int]$bytes) {
     $b = New-Object byte[] $bytes
@@ -87,6 +111,90 @@ function Restrict([string]$path, [string[]]$extraModify) {
     foreach ($a in $extraModify) { Exec 'icacls.exe' @($path, '/grant:r', ($a + ":${inh}M")) | Out-Null }
 }
 
+function NewStrictStage([string]$prefix) {
+    $stage = Join-Path $env:TEMP ($prefix + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    Restrict $stage @()
+    return $stage
+}
+
+function IsInteractiveSession {
+    if ($NonInteractive) { return $false }
+    if (-not [Environment]::UserInteractive) { return $false }
+    try {
+        if ([Console]::IsInputRedirected) { return $false }
+    } catch {}
+    return $true
+}
+
+function ReadSecureLine([string]$prompt) {
+    $sec = Read-Host -Prompt $prompt -AsSecureString
+    $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+    try { return [Runtime.InteropServices.Marshal]::PtrToStringAuto($ptr) }
+    finally {
+        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr)
+        $sec.Dispose()
+    }
+}
+
+function AssertStrictPassphraseFileAcl([string]$path) {
+    $acl = Get-Acl -LiteralPath $path
+    foreach ($rule in $acl.Access) {
+        if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow) { continue }
+        $id = $rule.IdentityReference.Value
+        if ($id -match '^(BUILTIN\\Users|Everyone|NT AUTHORITY\\Authenticated Users)$') {
+            Fail "-PassphraseFile ACL is too open ($id allowed); restrict to Administrators/SYSTEM/owner only"
+        }
+    }
+}
+
+function ResolvePassphrase([string]$purpose, [bool]$confirm) {
+    RejectArgvPassphrase
+    if ($PassphraseFile -and $PassphraseStdin) {
+        Fail 'specify at most one of -PassphraseFile or -PassphraseStdin'
+    }
+    $pass = ''
+    try {
+        if ($PassphraseFile) {
+            if (-not (Test-Path -LiteralPath $PassphraseFile -PathType Leaf)) { Fail '-PassphraseFile not found' }
+            $item = Get-Item -LiteralPath $PassphraseFile -Force
+            if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                Fail '-PassphraseFile must not be a symlink or reparse point'
+            }
+            AssertStrictPassphraseFileAcl $PassphraseFile
+            $pass = ([IO.File]::ReadAllText($PassphraseFile)).TrimEnd("`r", "`n")
+        } elseif ($PassphraseStdin) {
+            $line = [Console]::In.ReadLine()
+            if ($null -ne $line) { $pass = $line.TrimEnd("`r", "`n") }
+        } elseif ($env:CENDORYX_BACKUP_PASSPHRASE) {
+            $pass = $env:CENDORYX_BACKUP_PASSPHRASE
+        } elseif (IsInteractiveSession) {
+            if ($confirm) {
+                $p1 = ReadSecureLine "Backup passphrase ($purpose, min 12 chars)"
+                $p2 = ReadSecureLine 'Confirm backup passphrase'
+                if ($p1 -ne $p2) { Fail 'backup passphrases do not match' }
+                $pass = $p1
+            } else {
+                $pass = ReadSecureLine "Backup passphrase ($purpose)"
+            }
+        }
+    } finally {
+        Remove-Item Env:CENDORYX_BACKUP_PASSPHRASE -ErrorAction SilentlyContinue
+    }
+
+    if ($confirm) {
+        $trimmed = if ($pass) { $pass.Trim() } else { '' }
+        if ($trimmed.Length -lt 12) {
+            Fail 'backup passphrase must be at least 12 characters (use -PassphraseFile, -PassphraseStdin, or CENDORYX_BACKUP_PASSPHRASE)'
+        }
+        return $trimmed
+    }
+    if (-not $pass) {
+        Fail 'encrypted bootstrap requires -PassphraseFile, -PassphraseStdin, or CENDORYX_BACKUP_PASSPHRASE'
+    }
+    return $pass
+}
+
 function SuperPassword {
     if (-not (Test-Path $SuperPw)) { Fail "missing $SuperPw" }
     return (Get-Content -Raw $SuperPw).Trim()
@@ -102,9 +210,16 @@ function Scalar([string]$database, [string]$sql) { return ((Psql $database @('-t
 function WaitPostgres {
     for ($i = 0; $i -lt 60; $i++) {
         $env:PGPASSWORD = SuperPassword
-        $ErrorActionPreference = 'Continue'; & (Join-Path $PgBin 'pg_isready.exe') -h 127.0.0.1 -p $PgPort -U postgres -q 2>$null; $ErrorActionPreference = 'Stop'
-        $ok = $LASTEXITCODE -eq 0
-        Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+        $ok = $false
+        try {
+            $prev = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            & (Join-Path $PgBin 'pg_isready.exe') -h 127.0.0.1 -p $PgPort -U postgres -q 2>$null
+            $ok = ($LASTEXITCODE -eq 0)
+            $ErrorActionPreference = $prev
+        } finally {
+            Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+        }
         if ($ok) { return }
         Start-Sleep -Seconds 1
     }
@@ -205,8 +320,10 @@ function InitCluster {
         Restrict $SuperPw @()
         $pwFile = Join-Path $env:TEMP ('cdx-ls-pw-' + [guid]::NewGuid().ToString('N'))
         Set-Content -Path $pwFile -Value (SuperPassword) -NoNewline -Encoding ASCII
-        try { Exec (Join-Path $PgBin 'initdb.exe') @('-D', $PgData, '-U', 'postgres', '-E', 'UTF8', '--locale=C', '-A', 'scram-sha-256', "--pwfile=$pwFile") | Out-Null }
-        finally { Remove-Item $pwFile -Force -ErrorAction SilentlyContinue }
+        try {
+            Restrict $pwFile @()
+            Exec (Join-Path $PgBin 'initdb.exe') @('-D', $PgData, '-U', 'postgres', '-E', 'UTF8', '--locale=C', '-A', 'scram-sha-256', "--pwfile=$pwFile") | Out-Null
+        } finally { Remove-Item $pwFile -Force -ErrorAction SilentlyContinue }
         if (PortProblem $PgPort) {
             $script:PgPort = FreePort ($PgPort + 1) @($Port)
         }
@@ -269,6 +386,7 @@ function SyncBootstrap {
     $newUrl = $url -replace '@127\.0\.0\.1:\d+/', "@127.0.0.1:$PgPort/"
     if (SetConfLine 'CENDORYX_CENTRAL_DATABASE_URL' $newUrl) { Log "bootstrap file: database port is now $PgPort" }
     if (SetConfLine 'CENDORYX_CENTRAL_LISTEN_ADDR' "0.0.0.0:$Port") { Log "bootstrap file: port is now $Port" }
+    if (SetConfLine 'CENDORYX_CENTRAL_DATA_DIR' $DataDir) { Log "bootstrap file: data directory is now $DataDir" }
     EnsureUpdaterConfig
 }
 
@@ -315,7 +433,7 @@ function WriteBootstrap([string]$appPw) {
 }
 
 function SecureFiles {
-    New-Item -ItemType Directory -Force -Path $DataDir, $Backups, (Join-Path $DataDir 'releases') | Out-Null
+    New-Item -ItemType Directory -Force -Path $DataDir, $Backups, $Snapshots, (Join-Path $DataDir 'releases') | Out-Null
     Restrict $Root @()
     Exec 'icacls.exe' @($Root, '/grant', ($ServiceAccount + ':(RX)')) | Out-Null
     Exec 'icacls.exe' @($Conf, '/grant', ($ServiceAccount + ':(R)')) | Out-Null
@@ -323,6 +441,7 @@ function SecureFiles {
     Exec 'icacls.exe' @($Logs, '/grant', ($ServiceAccount + ':(OI)(CI)M')) | Out-Null
     Exec 'icacls.exe' @($PgData, '/grant', '*S-1-5-20:(OI)(CI)M') | Out-Null
     Exec 'icacls.exe' @($Backups, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '/grant:r', ($ServiceAccount + ':(OI)(CI)M')) | Out-Null
+    Restrict $Snapshots @()
     Exec 'icacls.exe' @($SuperPw, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/grant:r', '*S-1-5-32-544:F') | Out-Null
     if (Test-Path $UpdaterConf) {
         Exec 'icacls.exe' @($UpdaterConf, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/grant:r', '*S-1-5-32-544:F') | Out-Null
@@ -402,25 +521,156 @@ function StartAll {
     if ((Get-Service $UpdaterService -ErrorAction SilentlyContinue) -and (Get-Service $UpdaterService).Status -ne 'Running') { Start-Service $UpdaterService }
 }
 
+function PackDataZip([string]$destZip) {
+    $zf = [IO.Compression.ZipFile]::Open($destZip, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        if (-not (Test-Path -LiteralPath $DataDir -PathType Container)) { return }
+        $base = ((Resolve-Path -LiteralPath $DataDir).Path).TrimEnd('\', '/')
+        foreach ($f in (Get-ChildItem -LiteralPath $DataDir -Recurse -File -Force -ErrorAction SilentlyContinue)) {
+            $rel = $f.FullName.Substring($base.Length).TrimStart('\', '/').Replace('\', '/')
+            if ($rel -eq 'setup-code.txt' -or $rel -eq 'backups' -or $rel -like 'backups/*' -or $rel -eq 'snapshots' -or $rel -like 'snapshots/*' -or $rel -eq 'releases' -or $rel -like 'releases/*') {
+                continue
+            }
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zf, $f.FullName, $rel, [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        }
+    } finally {
+        $zf.Dispose()
+    }
+}
+
+function WriteZipAtomic([string]$destPath, [string[]]$filePaths, [bool]$strictAdminOnly) {
+    $dir = Split-Path -Parent $destPath
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $tmpPath = Join-Path $dir ('.tmp-' + [guid]::NewGuid().ToString('N') + '.zip')
+    try {
+        $zf = [IO.Compression.ZipFile]::Open($tmpPath, [IO.Compression.ZipArchiveMode]::Create)
+        try {
+            foreach ($fp in $filePaths) {
+                $name = Split-Path -Leaf $fp
+                [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zf, $fp, $name, [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+            }
+        } finally {
+            $zf.Dispose()
+        }
+        if ($strictAdminOnly) { Restrict $tmpPath @() }
+        if (Test-Path -LiteralPath $destPath) { Remove-Item -LiteralPath $destPath -Force }
+        Move-Item -LiteralPath $tmpPath -Destination $destPath -Force
+    } finally {
+        Remove-Item -LiteralPath $tmpPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function SafeExtractZip([string]$zipPath, [string]$destDir, [bool]$skipReservedData) {
+    $destFull = [IO.Path]::GetFullPath($destDir).TrimEnd('\', '/') + '\'
+    $zf = [IO.Compression.ZipFile]::OpenRead($zipPath)
+    try {
+        # Pre-validate every entry before writing anything.
+        foreach ($entry in $zf.Entries) {
+            $raw = $entry.FullName.Replace('\', '/')
+            if ([string]::IsNullOrEmpty($raw)) { continue }
+            if ($raw.StartsWith('/') -or $raw -match '^[A-Za-z]:') { Fail "unsafe absolute path in archive: $($entry.FullName)" }
+            $segs = $raw.Split('/') | Where-Object { $_ -ne '' -and $_ -ne '.' }
+            if ($segs -contains '..') { Fail "unsafe traversal path in archive: $($entry.FullName)" }
+            if ($segs.Count -eq 0) { continue }
+            $target = [IO.Path]::GetFullPath((Join-Path $destDir ($segs -join '\')))
+            if (-not $target.StartsWith($destFull, [StringComparison]::OrdinalIgnoreCase)) {
+                Fail "archive entry escapes staging: $($entry.FullName)"
+            }
+        }
+        foreach ($entry in $zf.Entries) {
+            $raw = $entry.FullName.Replace('\', '/')
+            if ([string]::IsNullOrEmpty($raw) -or $raw.EndsWith('/')) { continue }
+            $segs = @($raw.Split('/') | Where-Object { $_ -ne '' -and $_ -ne '.' })
+            if ($segs.Count -eq 0) { continue }
+            $norm = $segs -join '/'
+            if ($skipReservedData -and ($norm -eq 'setup-code.txt' -or $norm -eq 'backups' -or $norm -like 'backups/*' -or $norm -eq 'snapshots' -or $norm -like 'snapshots/*')) {
+                continue
+            }
+            $target = [IO.Path]::GetFullPath((Join-Path $destDir ($segs -join '\')))
+            $parent = Split-Path -Parent $target
+            if (-not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Force -Path $parent | Out-Null }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $target, $true)
+        }
+    } finally {
+        $zf.Dispose()
+    }
+}
+
 function DoBackup([string]$label) {
+    RejectArgvPassphrase
+    if (-not (Test-Path -LiteralPath $Conf -PathType Leaf)) { Fail "missing bootstrap file $Conf" }
+    $pass = ResolvePassphrase 'encrypt license-server.conf.enc' $true
     New-Item -ItemType Directory -Force -Path $Backups | Out-Null
     $ts = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
-    $stage = Join-Path $env:TEMP ('cdx-ls-bk-' + $ts)
-    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    $stage = NewStrictStage 'cdx-ls-bk-'
+    $passFile = Join-Path $stage '.passphrase'
     try {
+        $dumpPath = Join-Path $stage 'db.dump'
         $env:PGPASSWORD = SuperPassword
-        Exec (Join-Path $PgBin 'pg_dump.exe') @('-h', '127.0.0.1', '-p', "$PgPort", '-U', 'postgres', '-Fc', '-d', $Db, '-f', (Join-Path $stage 'db.dump')) | Out-Null
-        Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
-        Copy-Item $Conf (Join-Path $stage 'license-server.conf')
-        if (Get-ChildItem -Force -Path $DataDir -ErrorAction SilentlyContinue) {
-            Compress-Archive -Path (Join-Path $DataDir '*') -DestinationPath (Join-Path $stage 'data.zip') -Force
-        } else {
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            [IO.Compression.ZipFile]::Open((Join-Path $stage 'data.zip'), [IO.Compression.ZipArchiveMode]::Create).Dispose()
+        try {
+            Exec (Join-Path $PgBin 'pg_dump.exe') @('-h', '127.0.0.1', '-p', "$PgPort", '-U', 'postgres', '-Fc', '-d', $Db, '-f', $dumpPath) | Out-Null
+        } finally {
+            Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
         }
+        Exec (Join-Path $PgBin 'pg_restore.exe') @('-l', $dumpPath) | Out-Null
+
+        [IO.File]::WriteAllText($passFile, $pass, (New-Object Text.UTF8Encoding $false))
+        Restrict $passFile @()
+        $encConf = Join-Path $stage 'license-server.conf.enc'
+        Exec (Join-Path $App 'cendoryx-license-server.exe') @('encrypt-bootstrap', '--passphrase-file', $passFile, $Conf, $encConf) | Out-Null
+        Remove-Item -LiteralPath $passFile -Force -ErrorAction SilentlyContinue
+
+        $dataZip = Join-Path $stage 'data.zip'
+        PackDataZip $dataZip
+
         $out = Join-Path $Backups ("cendoryx-license-$label-$ts.zip")
-        Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $out -Force
+        WriteZipAtomic $out @($dumpPath, $encConf, $dataZip) $true
         Log "backup written: $out"
+        return $out
+    } finally {
+        $pass = $null
+        Remove-Item Env:CENDORYX_BACKUP_PASSPHRASE, Env:PGPASSWORD -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $passFile -Force -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+    }
+}
+
+function CreateLocalPreUpgradeSnapshot {
+    New-Item -ItemType Directory -Force -Path $Snapshots | Out-Null
+    Restrict $Snapshots @()
+    $ts = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
+    $stage = NewStrictStage 'cdx-ls-snap-'
+    try {
+        $dumpPath = Join-Path $stage 'db.dump'
+        $env:PGPASSWORD = SuperPassword
+        try {
+            Exec (Join-Path $PgBin 'pg_dump.exe') @('-h', '127.0.0.1', '-p', "$PgPort", '-U', 'postgres', '-Fc', '-d', $Db, '-f', $dumpPath) | Out-Null
+        } finally {
+            Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+        }
+        Exec (Join-Path $PgBin 'pg_restore.exe') @('-l', $dumpPath) | Out-Null
+
+        $dbSha = (Get-FileHash -LiteralPath $dumpPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $verPath = Join-Path $App 'VERSION'
+        $ver = if (Test-Path -LiteralPath $verPath) { (Get-Content -Raw -LiteralPath $verPath).Trim() } else { 'unknown' }
+        $manifestPath = Join-Path $stage 'snapshot-manifest.json'
+        $manifest = [ordered]@{
+            kind          = 'local-pre-upgrade'
+            has_bootstrap = $false
+            version       = $ver
+            pg_port       = $PgPort
+            listen_port   = $Port
+            db_sha256     = $dbSha
+            created_at    = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+        } | ConvertTo-Json -Depth 4
+        [IO.File]::WriteAllText($manifestPath, $manifest + "`r`n", (New-Object Text.UTF8Encoding $false))
+
+        $dataZip = Join-Path $stage 'data.zip'
+        PackDataZip $dataZip
+
+        $out = Join-Path $Snapshots ("cendoryx-license-pre-upgrade-$ts.local.zip")
+        WriteZipAtomic $out @($dumpPath, $manifestPath, $dataZip) $true
+        Log "local pre-upgrade snapshot written: $out"
         return $out
     } finally {
         Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
@@ -435,12 +685,50 @@ function PrintSetupCode {
     if (Test-Path $f) { Log "SETUP REQUIRED: read the License Server one-time code from $f" }
 }
 
+function WarnLegacyPreUpgradeArchives {
+    if (-not (Test-Path -LiteralPath $Backups -PathType Container)) { return }
+    foreach ($f in (Get-ChildItem -LiteralPath $Backups -Filter 'cendoryx-license-pre-upgrade-*.zip' -File -ErrorAction SilentlyContinue)) {
+        try {
+            $zf = [IO.Compression.ZipFile]::OpenRead($f.FullName)
+            try {
+                $hasPlain = @($zf.Entries | Where-Object { $_.FullName -eq 'license-server.conf' }).Count -gt 0
+                if ($hasPlain) {
+                    Log ("WARNING: legacy N-1 pre-upgrade archive contains plaintext license-server.conf: {0}. Verify this upgrade succeeded, then delete it or create a new encrypted backup (-Mode backup)." -f $f.FullName)
+                }
+            } finally {
+                $zf.Dispose()
+            }
+        } catch {}
+    }
+}
+
 function DoPreUpgrade {
     if (-not (Get-Service $Service -ErrorAction SilentlyContinue)) { return }
-    if ((Test-Path $Conf) -and (Test-Path $SuperPw)) {
-        StartAll
-        DoBackup 'pre-upgrade' | Out-Null
+
+    # Fail-before-mutate pre-checks before stopping any service.
+    if (-not (Test-Path -LiteralPath $Conf -PathType Leaf)) { Fail "pre-upgrade check failed: missing $Conf" }
+    if (-not (Test-Path -LiteralPath $SuperPw -PathType Leaf)) { Fail "pre-upgrade check failed: missing $SuperPw" }
+    $pgDump = Join-Path $PgBin 'pg_dump.exe'
+    $pgRestore = Join-Path $PgBin 'pg_restore.exe'
+    if (-not (Test-Path -LiteralPath $pgDump -PathType Leaf)) { Fail "pre-upgrade check failed: missing $pgDump" }
+    if (-not (Test-Path -LiteralPath $pgRestore -PathType Leaf)) { Fail "pre-upgrade check failed: missing $pgRestore" }
+
+    $qual = Split-Path -Qualifier $Root
+    if ($qual) {
+        $drive = [IO.DriveInfo]::new($qual)
+        if ($drive.AvailableFreeSpace -lt (32MB)) { Fail "pre-upgrade check failed: insufficient disk space on $qual" }
     }
+
+    StartAll
+    CreateLocalPreUpgradeSnapshot | Out-Null
+
+    Copy-Item -LiteralPath $Conf -Destination ($Conf + '.pre-upgrade') -Force
+    Restrict ($Conf + '.pre-upgrade') @()
+    if (Test-Path -LiteralPath $UpdaterConf -PathType Leaf) {
+        Copy-Item -LiteralPath $UpdaterConf -Destination ($UpdaterConf + '.pre-upgrade') -Force
+        Restrict ($UpdaterConf + '.pre-upgrade') @()
+    }
+
     if ((Get-Service $UpdaterService -ErrorAction SilentlyContinue) -and (Get-Service $UpdaterService).Status -ne 'Stopped') { Stop-Service $UpdaterService -Force }
     if ((Get-Service $Service).Status -ne 'Stopped') { Stop-Service $Service -Force }
     if ((Get-Service $PgService -ErrorAction SilentlyContinue) -and (Get-Service $PgService).Status -ne 'Stopped') { Stop-Service $PgService -Force }
@@ -475,6 +763,7 @@ function DoInstall {
     if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
     if (-not (WaitReady)) { Fail "License Server did not become ready on port $Port" }
     RememberSettings
+    WarnLegacyPreUpgradeArchives
     Log "Cendoryx License Server is running on port $Port"
     PrintSetupCode
 }
@@ -505,65 +794,150 @@ function DoUninstall {
 }
 
 function DoRestore {
-    if (-not (Test-Path $Backup)) { Fail 'usage: setup-license-server.ps1 -Mode restore -Backup <file.zip>' }
-    $stage = Join-Path $env:TEMP ('cdx-ls-restore-' + [guid]::NewGuid().ToString('N'))
-    Expand-Archive -Path $Backup -DestinationPath $stage
-    if (-not (Test-Path (Join-Path $stage 'db.dump'))) { Fail 'not a License Server backup: db.dump missing' }
-    $plainConf = Join-Path $stage 'license-server.conf'
-    $encConf = Join-Path $stage 'license-server.conf.enc'
-    if (-not (Test-Path $plainConf)) {
-        if (-not (Test-Path $encConf)) { Fail 'not a License Server backup: license-server.conf(.enc) missing' }
-        $pass = if ($Passphrase) { $Passphrase } else { $env:CENDORYX_BACKUP_PASSPHRASE }
-        if (-not $pass) { Fail 'encrypted bootstrap requires -Passphrase or CENDORYX_BACKUP_PASSPHRASE' }
-        $env:CENDORYX_BACKUP_PASSPHRASE = $pass
-        try {
-            Exec (Join-Path $App 'cendoryx-license-server.exe') @('decrypt-bootstrap', $encConf, $plainConf) | Out-Null
-        } finally { Remove-Item Env:CENDORYX_BACKUP_PASSPHRASE -ErrorAction SilentlyContinue }
+    RejectArgvPassphrase
+    if (-not $Backup -or -not (Test-Path -LiteralPath $Backup -PathType Leaf)) {
+        Fail 'usage: setup-license-server.ps1 -Mode restore -Backup <file.zip>'
     }
-    EnsurePostgres
-    if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Stop-Service $UpdaterService -Force -ErrorAction SilentlyContinue }
-    if (Get-Service $Service -ErrorAction SilentlyContinue) { Stop-Service $Service -Force -ErrorAction SilentlyContinue }
-    Copy-Item $plainConf $Conf -Force
-    $script:Port = ConfPort $Conf '^CENDORYX_CENTRAL_LISTEN_ADDR=.*:(\d+)\s*$'
-    if ($script:Port -le 0) { $script:Port = 18800 }
-    SyncBootstrap
-    CheckPorts
-    if (-not $ProxyIp) { $script:ProxyIp = RememberedProxyIp }
-    $pw = AppPassword
-    if ((Scalar 'postgres' "SELECT count(*) FROM pg_roles WHERE rolname = '$DbRole'") -ne '1') {
-        Psql 'postgres' @('-c', "CREATE ROLE $DbRole LOGIN PASSWORD '$pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT") | Out-Null
+    $pgRestore = Join-Path $PgBin 'pg_restore.exe'
+    if (-not (Test-Path -LiteralPath $pgRestore -PathType Leaf)) {
+        Fail "missing $pgRestore"
     }
-    Log 'restoring database'
-    Psql 'postgres' @('-c', "DROP DATABASE IF EXISTS $Db WITH (FORCE)", '-c', "CREATE DATABASE $Db") | Out-Null
-    $env:PGPASSWORD = SuperPassword
-    $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+
+    $stage = NewStrictStage 'cdx-ls-restore-'
+    $passFile = Join-Path $stage '.passphrase'
     try {
-        & (Join-Path $PgBin 'pg_restore.exe') -h 127.0.0.1 -p $PgPort -U postgres --no-owner --role=postgres -d $Db (Join-Path $stage 'db.dump') 2>&1 | Out-Null
+        # Pre-mutation validation & classification inside isolated staging.
+        SafeExtractZip $Backup $stage $false
+
+        $dumpPath = Join-Path $stage 'db.dump'
+        if (-not (Test-Path -LiteralPath $dumpPath -PathType Leaf)) { Fail 'not a License Server backup: db.dump missing' }
+
+        $plainConf = Join-Path $stage 'license-server.conf'
+        $encConf = Join-Path $stage 'license-server.conf.enc'
+        $manifestPath = Join-Path $stage 'snapshot-manifest.json'
+        $hasPlain = Test-Path -LiteralPath $plainConf -PathType Leaf
+        $hasEnc = Test-Path -LiteralPath $encConf -PathType Leaf
+        $hasManifest = Test-Path -LiteralPath $manifestPath -PathType Leaf
+
+        # Type C: Ambiguous / tampered archive.
+        if ($hasPlain -and $hasEnc) {
+            Fail 'ambiguous backup archive: contains both license-server.conf and license-server.conf.enc; refusing restore'
+        }
+
+        if ($hasManifest) {
+            if ($hasPlain -or $hasEnc) {
+                Fail 'invalid archive: snapshot-manifest.json cannot be combined with license-server.conf(.enc)'
+            }
+            $manifest = (Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json)
+            if ($manifest.kind -ne 'local-pre-upgrade') {
+                Fail "unsupported snapshot manifest kind: $($manifest.kind)"
+            }
+            if (-not $UseLocalConf) {
+                Fail 'local pre-upgrade snapshot does not contain license-server.conf(.enc); use an encrypted off-host backup on a fresh host, or pass -UseLocalConf on the original host'
+            }
+            $localSrc = if (Test-Path -LiteralPath $Conf -PathType Leaf) { $Conf } elseif (Test-Path -LiteralPath ($Conf + '.pre-upgrade') -PathType Leaf) { $Conf + '.pre-upgrade' } else { '' }
+            if (-not $localSrc) {
+                Fail '-UseLocalConf requested, but no existing license-server.conf(.pre-upgrade) found on this host; restore requires an encrypted off-host backup'
+            }
+            Copy-Item -LiteralPath $localSrc -Destination $plainConf -Force
+            Restrict $plainConf @()
+        } elseif ($hasEnc) {
+            $pass = ResolvePassphrase 'decrypt license-server.conf.enc' $false
+            [IO.File]::WriteAllText($passFile, $pass, (New-Object Text.UTF8Encoding $false))
+            Restrict $passFile @()
+            $pass = $null
+            Exec (Join-Path $App 'cendoryx-license-server.exe') @('decrypt-bootstrap', '--passphrase-file', $passFile, $encConf, $plainConf) | Out-Null
+            Remove-Item -LiteralPath $passFile -Force -ErrorAction SilentlyContinue
+        } elseif ($hasPlain) {
+            if ($RejectLegacyPlaintext) {
+                Fail 'legacy plaintext backup rejected by -RejectLegacyPlaintext'
+            }
+            Log 'WARNING: LEGACY PLAINTEXT BACKUP: archive contains unencrypted license-server.conf; after restore, rotate CENDORYX_CENTRAL_MASTER_KEY and DB credentials and create a new encrypted backup'
+        } else {
+            Fail 'not a License Server backup: license-server.conf(.enc) or snapshot-manifest.json missing'
+        }
+
+        # Validate data.zip entry paths and db.dump TOC before stopping services or mutating DB/conf.
+        $dataZip = Join-Path $stage 'data.zip'
+        if (Test-Path -LiteralPath $dataZip -PathType Leaf) {
+            $dataStageCheck = Join-Path $stage '_datacheck'
+            New-Item -ItemType Directory -Force -Path $dataStageCheck | Out-Null
+            SafeExtractZip $dataZip $dataStageCheck $true
+            Remove-Item -Recurse -Force $dataStageCheck -ErrorAction SilentlyContinue
+        }
+
+        Exec $pgRestore @('-l', $dumpPath) | Out-Null
+
+        # Pre-check target port before stopping services, dropping DB, or overwriting $Conf.
+        $currentConfPort = ConfPort $Conf '^CENDORYX_CENTRAL_LISTEN_ADDR=.*:(\d+)\s*$'
+        $restoredPort = ConfPort $plainConf '^CENDORYX_CENTRAL_LISTEN_ADDR=.*:(\d+)\s*$'
+        if (-not $PSBoundParameters.ContainsKey('Port') -or $Port -le 0) {
+            $script:Port = if ($restoredPort -gt 0) { $restoredPort } else { 18800 }
+        }
+        $svcRunningOnSamePort = $false
+        $existingSvc = Get-Service $Service -ErrorAction SilentlyContinue
+        if ($existingSvc -and $existingSvc.Status -eq 'Running' -and $currentConfPort -gt 0 -and $Port -eq $currentConfPort) {
+            $svcRunningOnSamePort = $true
+        }
+        if (-not $svcRunningOnSamePort) { CheckPorts }
+
+        # Mutation phase starts here.
+        EnsurePostgres
+        if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Stop-Service $UpdaterService -Force -ErrorAction SilentlyContinue }
+        if (Get-Service $Service -ErrorAction SilentlyContinue) { Stop-Service $Service -Force -ErrorAction SilentlyContinue }
+
+        # Normalize CRLF and update paths/ports in bootstrap config.
+        $confText = ([IO.File]::ReadAllText($plainConf)).Replace("`r`n", "`n").Replace("`n", "`r`n")
+        [IO.File]::WriteAllText($Conf, $confText, (New-Object Text.UTF8Encoding $false))
+        SyncBootstrap
+        if (-not $ProxyIp) { $script:ProxyIp = RememberedProxyIp }
+
+        $pw = AppPassword
+        if ((Scalar 'postgres' "SELECT count(*) FROM pg_roles WHERE rolname = '$DbRole'") -ne '1') {
+            Psql 'postgres' @('-c', "CREATE ROLE $DbRole LOGIN PASSWORD '$pw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT") | Out-Null
+        }
+        Log 'restoring database'
+        Psql 'postgres' @('-c', "DROP DATABASE IF EXISTS $Db WITH (FORCE)", '-c', "CREATE DATABASE $Db") | Out-Null
+        $env:PGPASSWORD = SuperPassword
+        $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try {
+            $pgOut = & $pgRestore -h 127.0.0.1 -p $PgPort -U postgres --no-owner --role=postgres --exit-on-error -d $Db $dumpPath 2>&1
+            $pgRc = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevEap
+            Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+        }
+        if ($pgRc -ne 0) { Fail ("pg_restore failed ({0}): {1}" -f $pgRc, ($pgOut -join "`n")) }
+
+        if (Test-Path -LiteralPath $dataZip -PathType Leaf) {
+            if (Test-Path -LiteralPath $DataDir) { Remove-Item -Recurse -Force $DataDir }
+            New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+            SafeExtractZip $dataZip $DataDir $true
+            $leftoverSetup = Join-Path $DataDir 'setup-code.txt'
+            if (Test-Path -LiteralPath $leftoverSetup) { Remove-Item -LiteralPath $leftoverSetup -Force -ErrorAction SilentlyContinue }
+        }
+
+        Migrate $pw
+        EnsureService
+        SecureFiles
+        EnsureFirewall
+        Start-Service $Service
+        if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
+        if (-not (WaitReady)) { Fail 'restored License Server did not become ready' }
+        RememberSettings
+        Log 'restore complete'
     } finally {
-        $ErrorActionPreference = $prevEap
-        Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+        Remove-Item Env:CENDORYX_BACKUP_PASSPHRASE, Env:PGPASSWORD -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $passFile -Force -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
     }
-    if (Test-Path (Join-Path $stage 'data.zip')) {
-        if (Test-Path $DataDir) { Remove-Item -Recurse -Force $DataDir }
-        New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
-        Expand-Archive -Path (Join-Path $stage 'data.zip') -DestinationPath $DataDir -Force
-    }
-    Remove-Item -Recurse -Force $stage
-    Migrate $pw
-    EnsureService
-    SecureFiles
-    EnsureFirewall
-    Start-Service $Service
-    if (Get-Service $UpdaterService -ErrorAction SilentlyContinue) { Start-Service $UpdaterService }
-    if (-not (WaitReady)) { Fail 'restored License Server did not become ready' }
-    RememberSettings
-    Log 'restore complete'
 }
 
 if ($MyInvocation.InvocationName -eq '.') { return }
 
 try {
     Log "setup-license-server.ps1 -Mode $Mode (package $App)"
+    RejectArgvPassphrase
     switch ($Mode) {
         'install' { DoInstall }
         'upgrade' { DoPreUpgrade; DoInstall }

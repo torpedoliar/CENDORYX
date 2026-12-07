@@ -24,8 +24,9 @@ pwsh -File deploy/build-license-server-release.ps1 -Version 0.2.0 [-Offline]
 tar xzf cendoryx-license-server-0.2.0-linux-amd64-online.tar.gz && cd cendoryx-license-server-0.2.0-linux-amd64-online
 sudo bash install-license-server.sh
 sudo bash install-license-server.sh --unattended --proxy-ip 10.0.0.2 --port 18800
-sudo bash install-license-server.sh upgrade
-sudo bash install-license-server.sh restore <backup.tar.gz|backup.zip> [--passphrase ...]
+sudo bash install-license-server.sh upgrade [--unattended]
+sudo bash install-license-server.sh backup [--passphrase-file /root/bk.pass | --passphrase-fd 3 | --passphrase-stdin]
+sudo bash install-license-server.sh restore <backup.tar.gz|backup.zip> [--passphrase-file /root/bk.pass | --passphrase-fd 3 | --passphrase-stdin] [--use-local-conf] [--reject-legacy-plaintext]
 sudo bash install-license-server.sh uninstall [--purge]
 ```
 
@@ -40,9 +41,18 @@ Lokasi Windows:
 - Program: `C:\Program Files\Cendoryx License Server\`
 - Bootstrap: `%ProgramData%\CendoryxLicenseServer\license-server.conf`
 - Data & setup code: `%ProgramData%\CendoryxLicenseServer\data\`
+- Backup off-host terenkripsi: `%ProgramData%\CendoryxLicenseServer\backups\`
+- Snapshot lokal pre-upgrade: `%ProgramData%\CendoryxLicenseServer\snapshots\` (ACL `SYSTEM:F`, `Administrators:F` saja)
 - Database cluster: `%ProgramData%\CendoryxLicenseServer\pgdata\` (port 54330+, `127.0.0.1`)
 - Log & kode setup: `%ProgramData%\CendoryxLicenseServer\logs\setup.log`, `license-server.log`
 - Services: `CendoryxLicenseServerPG`, `CendoryxLicenseServer`
+
+## Backup Terenkripsi, Snapshot Pre-Upgrade & Transisi MSI `N-1 -> N`
+
+- **Backup off-host (`backup`):** wajib passphrase minimal 12 karakter via `--passphrase-file`/`-PassphraseFile` (izin ketat, non-symlink), `--passphrase-stdin`/`-PassphraseStdin`, `CENDORYX_BACKUP_PASSPHRASE`, atau prompt interaktif tersembunyi. Flag `--passphrase` / `-Passphrase` di `argv` ditolak fail-closed. Arsip hanya memuat `db.dump`, `license-server.conf.enc` (Argon2id + AES-256-GCM format A2), serta `data.{tar.gz,zip}` tanpa `backups/`, `snapshots/`, `releases/`, maupun `setup-code.txt`.
+- **Snapshot lokal pre-upgrade (`upgrade` / `-Mode preupgrade`):** ditulis otomatis tanpa passphrase ke `snapshots/cendoryx-license-pre-upgrade-<ts>.local.{tar.gz,zip}` berisi `db.dump`, `snapshot-manifest.json` (`has_bootstrap: false`), dan `data.{tar.gz,zip}` (tanpa `license-server.conf` maupun `.enc`). Snapshot ini hanya untuk rollback pada host asal dengan `--use-local-conf` / `-UseLocalConf`, dan ditolak fail-closed pada host kosong.
+- **Kompatibilitas restore legacy:** arsip lama yang masih memuat `license-server.conf` polos tetap dipulihkan dengan peringatan agar operator merotasi `CENDORYX_CENTRAL_MASTER_KEY` dan kredensial DB (dapat ditolak dengan `--reject-legacy-plaintext` / `-RejectLegacyPlaintext`). Arsip ambigu yang memuat `.conf` dan `.enc` sekaligus selalu ditolak sebelum mutasi.
+- **Transisi MSI Windows `N-1 -> N`:** saat `MajorUpgrade` pertama dari instalasi `N-1` ke `N`, Windows Installer mengeksekusi skrip `preupgrade` milik `N-1` sebelum `InstallFiles` menimpa file terpasang. Jika instalasi `N-1` meninggalkan `backups\cendoryx-license-pre-upgrade-*.zip` yang memuat `license-server.conf` polos, langkah `DoInstall` milik `N` akan mendeteksinya secara non-destruktif dan menulis peringatan ke `logs\setup.log`. Setelah memverifikasi upgrade sukses, hapus atau enkripsi ulang arsip lama tersebut dengan `-Mode backup`. Sejak `N -> N+1` dan seterusnya, `RunPreUpgrade` memakai `Return="check"` dan hanya menulis snapshot lokal bebas plaintext.
 
 ## Wizard Setup Pertama & Paket Pemulihan Terenkripsi
 
@@ -73,8 +83,9 @@ Pada instalasi baru tanpa operator:
 ## CLI Darurat & Pemulihan
 
 - `bootstrap-operator --email ... --password ... [--name ...] [--role owner]` — membuat operator + mencetak `TOTP_SECRET` dan `OTPAUTH_URI`.
-- `restore-recovery-pack --file cendoryx-license-recovery-pack.json --passphrase ...` — memulihkan seluruh pasangan kunci otoritas ke DB dan menyegel ulang di bawah master key instalasi aktif.
-- `decrypt-bootstrap <in.conf.enc> <out.conf>` — mendekripsi bootstrap terenkripsi dari arsip backup (`CENDORYX_BACKUP_PASSPHRASE`).
+- `restore-recovery-pack --file cendoryx-license-recovery-pack.json [--passphrase-file <path> | --passphrase-fd <n>]` — memulihkan seluruh pasangan kunci otoritas ke DB dan menyegel ulang di bawah master key instalasi aktif (membaca `CENDORYX_RECOVERY_PASSPHRASE`, `--passphrase-file`, atau `--passphrase-fd`).
+- `encrypt-bootstrap [--passphrase-file <path> | --passphrase-fd <n>] <in.conf> <out.conf.enc>` — mengenkripsi file bootstrap ke format A2 (`CENDORYX_BACKUP_PASSPHRASE` / file / fd, minimal 12 karakter, menolak `--passphrase` di `argv`).
+- `decrypt-bootstrap [--passphrase-file <path> | --passphrase-fd <n>] <in.conf.enc> <out.conf>` — mendekripsi bootstrap terenkripsi dari arsip backup (`CENDORYX_BACKUP_PASSPHRASE` / file / fd, menolak `--passphrase` di `argv`).
 
 ## Peran RBAC & Permukaan API
 
