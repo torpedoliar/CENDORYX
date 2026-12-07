@@ -338,7 +338,7 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 			BackupDir:            req.BackupDir,
 			BackupRetentionCount: req.BackupRetentionCount,
 			BackupPassphrase:     req.BackupPassphrase,
-		}, opts.Box, opts.BootstrapPath)
+		}, opts.Box, opts.BootstrapPath, false, false)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return

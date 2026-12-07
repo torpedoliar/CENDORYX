@@ -225,14 +225,39 @@ func NewHandler(opts Options) http.Handler {
 			return
 		}
 		now := opts.now()
-		needsStepUp := req.Reset2FA || (existing.Role == RoleOwner && (req.Role != nil || req.Active != nil))
+		needsStepUp := req.Reset2FA || (req.Role != nil && *req.Role == RoleOwner) || (existing.Role == RoleOwner && (req.Role != nil || req.Active != nil))
 		if needsStepUp {
+			denyStepUpAudit := func(reason string) {
+				details := map[string]any{
+					"reason":      reason,
+					"target_role": existing.Role,
+					"reset_2fa":   req.Reset2FA,
+				}
+				if req.Role != nil {
+					details["requested_role"] = *req.Role
+				}
+				if req.Active != nil {
+					details["requested_active"] = *req.Active
+				}
+				_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+					OccurredAt: now,
+					ActorType:  "operator",
+					ActorID:    actor.ID,
+					ActorLabel: actor.Email,
+					Action:     "operator.step_up_denied",
+					TargetType: "operator",
+					TargetID:   existing.ID,
+					Details:    mustAuditJSON(details),
+				})
+			}
 			if !operatorPasswordMatches(actor, req.Password) {
+				denyStepUpAudit("invalid_password")
 				writeError(w, http.StatusUnauthorized, "unauthenticated", "current password is required")
 				return
 			}
 			if err := verifyAndConsumeOperatorTOTP(r.Context(), opts, actor, req.TOTPCode, now); err != nil {
 				if errors.Is(err, auth.ErrInvalidTOTP) {
+					denyStepUpAudit("invalid_totp")
 					writeError(w, http.StatusUnauthorized, "unauthenticated", "valid authenticator code is required")
 					return
 				}
@@ -669,7 +694,15 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
-		values, keys, err := validateAndPrepareSettingsPatch(patch, opts.Box, opts.BootstrapPath)
+		existingRows, err := opts.Store.GetAllServerSettings(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to read existing settings")
+			return
+		}
+		wasBackupEnabled := false
+		decodeBool(existingRows[SettingBackupEnabled], &wasBackupEnabled)
+		hasSavedBackupPass := len(strings.TrimSpace(openSealedSetting(existingRows[SettingBackupPassphrase], opts.Box, SettingBackupPassphrase))) >= 12
+		values, keys, err := validateAndPrepareSettingsPatch(patch, opts.Box, opts.BootstrapPath, wasBackupEnabled, hasSavedBackupPass)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return

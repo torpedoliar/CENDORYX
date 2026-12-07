@@ -544,3 +544,234 @@ func TestIsSecureCookie(t *testing.T) {
 		t.Fatal("TLS request should mark cookie Secure")
 	}
 }
+
+func TestOperatorPromotionStepUpAndSecretFreeAudit(t *testing.T) {
+	h := newTestHarness(t)
+	ownerCookie := h.signIn(h.ownerEmail, h.ownerPass, h.ownerTOTP)
+	opCookie := h.signIn(h.opEmail, h.opPass, h.opTOTP)
+
+	// Look up the non-owner operator's ID.
+	listRec := h.do(http.MethodGet, "/v1/operators", nil, ownerCookie)
+	if listRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/operators = %d %s", listRec.Code, listRec.Body.String())
+	}
+	var opsResp struct {
+		Operators []Operator `json:"operators"`
+	}
+	if err := json.Unmarshal(listRec.Body.Bytes(), &opsResp); err != nil {
+		t.Fatal(err)
+	}
+	var opID string
+	for _, op := range opsResp.Operators {
+		if op.Email == h.opEmail {
+			opID = op.ID
+		}
+	}
+	if opID == "" {
+		t.Fatal("target operator not found")
+	}
+
+	// 1. Promoting operator -> owner without step-up credentials MUST be rejected (401)
+	// and must record a secret-free audit entry.
+	noStep := h.do(http.MethodPatch, "/v1/operators/"+opID, map[string]any{
+		"role": RoleOwner,
+	}, ownerCookie)
+	if noStep.Code != http.StatusUnauthorized {
+		t.Fatalf("promote without step-up = %d %s, want 401", noStep.Code, noStep.Body.String())
+	}
+
+	// 2. Promoting with valid password + invalid TOTP code MUST also fail 401 and audit denial.
+	wrongTOTP := "000000"
+	badTOTP := h.do(http.MethodPatch, "/v1/operators/"+opID, map[string]any{
+		"role":      RoleOwner,
+		"password":  h.ownerPass,
+		"totp_code": wrongTOTP,
+	}, ownerCookie)
+	if badTOTP.Code != http.StatusUnauthorized {
+		t.Fatalf("promote with bad TOTP = %d %s, want 401", badTOTP.Code, badTOTP.Body.String())
+	}
+
+	auditRec := h.do(http.MethodGet, "/v1/audit", nil, ownerCookie)
+	if auditRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/audit = %d %s", auditRec.Code, auditRec.Body.String())
+	}
+	auditBody := auditRec.Body.String()
+	if !strings.Contains(auditBody, "operator.step_up_denied") {
+		t.Fatalf("expected operator.step_up_denied audit entry, got %s", auditBody)
+	}
+	for _, secret := range []string{h.ownerPass, h.opPass, h.ownerTOTP, h.opTOTP, wrongTOTP} {
+		if strings.Contains(auditBody, secret) {
+			t.Fatalf("secret %q leaked into audit log: %s", secret, auditBody)
+		}
+	}
+
+	// 3. Valid password + fresh TOTP code promotes cleanly and revokes target sessions.
+	h.advance(30 * time.Second)
+	freshCode, err := auth.TOTPCode(h.ownerTOTP, uint64(h.now.Unix()/30))
+	if err != nil {
+		t.Fatal(err)
+	}
+	okProm := h.do(http.MethodPatch, "/v1/operators/"+opID, map[string]any{
+		"role":      RoleOwner,
+		"password":  h.ownerPass,
+		"totp_code": freshCode,
+	}, ownerCookie)
+	if okProm.Code != http.StatusOK {
+		t.Fatalf("promote with valid step-up = %d %s, want 200", okProm.Code, okProm.Body.String())
+	}
+	if !strings.Contains(okProm.Body.String(), `"role":"owner"`) {
+		t.Fatalf("expected promoted role=owner, got %s", okProm.Body.String())
+	}
+	if check := h.do(http.MethodGet, "/v1/auth/me", nil, opCookie); check.Code != http.StatusUnauthorized {
+		t.Fatalf("target operator session after promotion = %d, want 401", check.Code)
+	}
+}
+
+func TestRunBackupFailsWhenBootstrapMissingOrUnreadable(t *testing.T) {
+	h := newTestHarness(t)
+	tmp := t.TempDir()
+	backupDir := filepath.Join(tmp, "backups")
+	missingConf := filepath.Join(tmp, "does-not-exist", "license-server.conf")
+	passVal := "synthetic-bk-pass-" + "2026"
+	sealedPass, err := h.box.Seal([]byte(passVal), "ls_setting:"+SettingBackupPassphrase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawSealed, _ := json.Marshal(sealedSetting{Sealed: sealedPass})
+	rawDir, _ := json.Marshal(backupDir)
+	if err := h.store.PutServerSettings(context.Background(), map[string][]byte{
+		SettingBackupPassphrase: rawSealed,
+		SettingBackupDir:        rawDir,
+	}, h.ownerEmail, h.now); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = RunBackup(context.Background(), Options{
+		Store:         h.store,
+		Box:           h.box,
+		DataDir:       filepath.Join(tmp, "data"),
+		BootstrapPath: missingConf,
+		BackupDumpFunc: func(_ context.Context, outFile string) error {
+			return os.WriteFile(outFile, []byte("PGDMP-TEST"), 0o600)
+		},
+		Now: func() time.Time { return h.now },
+	}, "manual")
+	if err == nil || !strings.Contains(err.Error(), "bootstrap") {
+		t.Fatalf("expected explicit error for missing BootstrapPath, got %v", err)
+	}
+}
+
+func TestExecPgDumpRejectsUnsafeDSNAndRedactsErrors(t *testing.T) {
+	outFile := filepath.Join(t.TempDir(), "out.dump")
+	secretTok := "synth-secret-pg-" + "999"
+
+	badDSNs := []struct {
+		name string
+		dsn  string
+	}{
+		{"empty", ""},
+		{"keyword_value", "host=127.0.0.1 dbname=cendoryx_central user=u password=" + secretTok},
+		{"malformed_url", "postgres://u:" + secretTok + "@[invalid/db"},
+		{"non_postgres_scheme", "mysql://u:" + secretTok + "@127.0.0.1:3306/db"},
+		{"query_password", "postgres://u@127.0.0.1:5432/db?password=" + secretTok},
+		{"query_passfile", "postgres://u@127.0.0.1:5432/db?passfile=/tmp/pgpass"},
+		{"missing_host_with_creds", "postgres://u:" + secretTok + "@/db"},
+		{"missing_dbname_with_creds", "postgres://u:" + secretTok + "@127.0.0.1:5432/"},
+		{"query_host_override_with_creds", "postgres://u:" + secretTok + "@127.0.0.1:5432/db?host=/tmp"},
+		{"trailing_newline_in_dsn", "postgres://u:" + secretTok + "@127.0.0.1:5432/db\n"},
+		{"embedded_newline_in_dsn", "postgres://u:" + secretTok + "\n*:*:*:*@127.0.0.1:5432/db"},
+	}
+	for _, tc := range badDSNs {
+		_, cleanup, err := preparePgDumpCommand(context.Background(), "pg_dump", tc.dsn, outFile)
+		cleanup()
+		if err == nil {
+			t.Fatalf("%s: expected error for unsafe DSN, got nil", tc.name)
+		}
+		if strings.Contains(err.Error(), secretTok) || (tc.dsn != "" && strings.Contains(err.Error(), tc.dsn)) {
+			t.Fatalf("%s: error leaked raw DSN/secret: %v", tc.name, err)
+		}
+	}
+
+	// Verify execPgDump sanitizes failing pg_dump stderr/output so secrets and raw DSN never appear.
+	mockDir := t.TempDir()
+	mockSrc := filepath.Join(mockDir, "fail_pg_dump.go")
+	mockBin := filepath.Join(mockDir, "pg_dump")
+	if runtime.GOOS == "windows" {
+		mockBin += ".exe"
+	}
+	failSrc := `package main
+import (
+	"fmt"
+	"os"
+)
+func main() {
+	dsn := os.Getenv("TEST_RAW_DSN")
+	pass := os.Getenv("TEST_SECRET_TOK")
+	fmt.Fprintf(os.Stderr, "pg_dump: error: failed connecting to %s with secret %s\n", dsn, pass)
+	os.Exit(1)
+}`
+	if err := os.WriteFile(mockSrc, []byte(failSrc), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	buildCmd := exec.Command("go", "build", "-o", mockBin, mockSrc)
+	if out, err := buildCmd.CombinedOutput(); err != nil {
+		t.Fatalf("build failing mock pg_dump: %v: %s", err, string(out))
+	}
+	rawDSN := "postgres://cendoryx_license:" + secretTok + "@127.0.0.1:5432/cendoryx_central?sslmode=disable"
+	t.Setenv("TEST_RAW_DSN", rawDSN)
+	t.Setenv("TEST_SECRET_TOK", secretTok)
+	err := execPgDump(context.Background(), mockBin, rawDSN, outFile)
+	if err == nil {
+		t.Fatal("expected error from failing mock pg_dump")
+	}
+	if strings.Contains(err.Error(), secretTok) || strings.Contains(err.Error(), rawDSN) {
+		t.Fatalf("execPgDump leaked secret/raw DSN in error: %v", err)
+	}
+}
+
+func TestBackupDisabledDefaultAndPassphraseGate(t *testing.T) {
+	h := newTestHarness(t)
+	ownerCookie := h.signIn(h.ownerEmail, h.ownerPass, h.ownerTOTP)
+
+	// 1. Default backup_enabled is false when unconfigured.
+	getInit := h.do(http.MethodGet, "/v1/settings", nil, ownerCookie)
+	if getInit.Code != http.StatusOK || !strings.Contains(getInit.Body.String(), `"backup_enabled":false`) {
+		t.Fatalf("initial GET /v1/settings = %d %s, want backup_enabled:false", getInit.Code, getInit.Body.String())
+	}
+
+	// 2. Enabling backup_enabled=true via PUT /v1/settings without passphrase MUST return 400.
+	enable := true
+	badEnable := h.do(http.MethodPut, "/v1/settings", SettingsPatch{BackupEnabled: &enable}, ownerCookie)
+	if badEnable.Code != http.StatusBadRequest {
+		t.Fatalf("PUT /v1/settings enable without passphrase = %d %s, want 400", badEnable.Code, badEnable.Body.String())
+	}
+
+	// 3. Setting >=12-char passphrase alongside backup_enabled=true succeeds.
+	validPass := "synthetic-bk-pass-" + "2026"
+	okEnable := h.do(http.MethodPut, "/v1/settings", SettingsPatch{
+		BackupEnabled:    &enable,
+		BackupPassphrase: &validPass,
+	}, ownerCookie)
+	if okEnable.Code != http.StatusOK || !strings.Contains(okEnable.Body.String(), `"backup_enabled":true`) {
+		t.Fatalf("PUT /v1/settings enable with passphrase = %d %s", okEnable.Code, okEnable.Body.String())
+	}
+
+	// 4. Existing installation with pre-existing backup_enabled=true stays active and writable
+	// for unrelated settings even if no passphrase row exists yet.
+	h2 := newTestHarness(t)
+	owner2 := h2.signIn(h2.ownerEmail, h2.ownerPass, h2.ownerTOTP)
+	trueJSON, _ := json.Marshal(true)
+	if err := h2.store.PutServerSettings(context.Background(), map[string][]byte{
+		SettingBackupEnabled: trueJSON,
+	}, h2.ownerEmail, h2.now); err != nil {
+		t.Fatal(err)
+	}
+	pub := "https://license-existing.example"
+	upd := h2.do(http.MethodPut, "/v1/settings", SettingsPatch{
+		PublicURL:     &pub,
+		BackupEnabled: &enable,
+	}, owner2)
+	if upd.Code != http.StatusOK || !strings.Contains(upd.Body.String(), `"backup_enabled":true`) {
+		t.Fatalf("updating existing installation with active backup = %d %s", upd.Code, upd.Body.String())
+	}
+}

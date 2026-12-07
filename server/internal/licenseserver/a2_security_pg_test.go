@@ -2,8 +2,11 @@ package licenseserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -16,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
 	"github.com/cendoryx/cendoryx/server/internal/testpg"
 )
 
@@ -182,5 +186,206 @@ END $$;`, testPass, testPass)); err != nil {
 	}
 	if !strings.EqualFold(dataType, "bigint") || !strings.EqualFold(isNullable, "YES") {
 		t.Fatalf("totp_last_step = (%s, nullable=%s), want (bigint, YES)", dataType, isNullable)
+	}
+}
+
+func TestPGConcurrentOwnerDemoteDeactivateSerialized(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	_, pool := testpg.CentralDB(t, ctx, true)
+	st := NewPGStore(pool)
+	box := testBox(t)
+	now := time.Now().UTC().Truncate(time.Second)
+
+	passHash, err := auth.HashPassword("concurrent-owner-test-pw")
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeOwner := func(email string) Operator {
+		sec, err := auth.NewTOTPSecret()
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealed, err := box.Seal([]byte(sec), operatorTOTPLabel(email))
+		if err != nil {
+			t.Fatal(err)
+		}
+		op, err := st.CreateOperator(ctx, OperatorCreate{
+			Email:            email,
+			DisplayName:      email,
+			Role:             RoleOwner,
+			PasswordHash:     passHash,
+			TOTPSecretSealed: sealed,
+		}, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return op
+	}
+
+	// 1. Direct PGStore concurrency stress: 5 rounds racing demote vs deactivate on 2 owners.
+	for iter := 0; iter < 5; iter++ {
+		o1 := makeOwner(fmt.Sprintf("race-a-%d@test", iter))
+		o2 := makeOwner(fmt.Sprintf("race-b-%d@test", iter))
+
+		// Clean previous owners so exactly 2 active owners exist for this round.
+		ops, err := st.ListOperators(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		demote := RoleOperator
+		for _, op := range ops {
+			if op.ID != o1.ID && op.ID != o2.ID && op.Role == RoleOwner && op.Active {
+				if _, err := st.UpdateOperator(ctx, op.ID, OperatorUpdate{Role: &demote}, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+
+		inactive := false
+		start := make(chan struct{})
+		errs := make([]error, 2)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, errs[0] = st.UpdateOperator(ctx, o1.ID, OperatorUpdate{Role: &demote}, now)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			_, errs[1] = st.UpdateOperator(ctx, o2.ID, OperatorUpdate{Active: &inactive}, now)
+		}()
+		close(start)
+		wg.Wait()
+
+		okCount := 0
+		lastOwnerCount := 0
+		for _, e := range errs {
+			if e == nil {
+				okCount++
+			} else if errors.Is(e, ErrLastOwner) {
+				lastOwnerCount++
+			} else {
+				t.Fatalf("iter %d: unexpected concurrent UpdateOperator error (possible deadlock): %v", iter, e)
+			}
+		}
+		if okCount != 1 || lastOwnerCount != 1 {
+			t.Fatalf("iter %d: got ok=%d last_owner=%d errs=%v, want 1 and 1", iter, okCount, lastOwnerCount, errs)
+		}
+	}
+
+	// 2. HTTP handler concurrency: two owners race PATCH /v1/operators/{id}; expect one 200 and one 409 (never 500).
+	ops, err := st.ListOperators(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var curOwnerID string
+	for _, op := range ops {
+		if op.Role == RoleOwner && op.Active {
+			curOwnerID = op.ID
+		}
+	}
+	if curOwnerID == "" {
+		t.Fatal("missing surviving active owner")
+	}
+	actorSec1, _ := auth.NewTOTPSecret()
+	sealed1, _ := box.Seal([]byte(actorSec1), operatorTOTPLabel("http-owner1@test"))
+	hOwner1, err := st.CreateOperator(ctx, OperatorCreate{
+		Email: "http-owner1@test", DisplayName: "O1", Role: RoleOwner,
+		PasswordHash: passHash, TOTPSecretSealed: sealed1,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	actorSec2, _ := auth.NewTOTPSecret()
+	sealed2, _ := box.Seal([]byte(actorSec2), operatorTOTPLabel("http-owner2@test"))
+	hOwner2, err := st.CreateOperator(ctx, OperatorCreate{
+		Email: "http-owner2@test", DisplayName: "O2", Role: RoleOwner,
+		PasswordHash: passHash, TOTPSecretSealed: sealed2,
+	}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Remove extra surviving owner so only hOwner1 + hOwner2 remain active owners.
+	demote := RoleOperator
+	if _, err := st.UpdateOperator(ctx, curOwnerID, OperatorUpdate{Role: &demote}, now); err != nil {
+		t.Fatal(err)
+	}
+
+	authMgr, err := LoadOrInitAuthority(ctx, st, box, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := NewHandler(Options{
+		Store:        st,
+		Authority:    authMgr,
+		Box:          box,
+		DataDir:      t.TempDir(),
+		SessionTTL:   time.Hour,
+		LoginPolicy:  auth.DefaultLoginPolicy,
+		LoginLimiter: ratelimit.New(50, 100),
+		Now:          func() time.Time { return now },
+	})
+	signInPG := func(email, totpSec string) *http.Cookie {
+		code, _ := auth.TOTPCode(totpSec, uint64(now.Unix()/30))
+		body, _ := json.Marshal(map[string]string{
+			"email": email, "password": "concurrent-owner-test-pw", "totp_code": code,
+		})
+		req := httptest.NewRequest(http.MethodPost, "/v1/auth/login", strings.NewReader(string(body)))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("login %s = %d %s", email, rec.Code, rec.Body.String())
+		}
+		return rec.Result().Cookies()[0]
+	}
+	c1 := signInPG("http-owner1@test", actorSec1)
+	c2 := signInPG("http-owner2@test", actorSec2)
+
+	stepNow := now.Add(30 * time.Second)
+	code1, _ := auth.TOTPCode(actorSec1, uint64(stepNow.Unix()/30))
+	code2, _ := auth.TOTPCode(actorSec2, uint64(stepNow.Unix()/30))
+	now = stepNow
+
+	start := make(chan struct{})
+	codes := make([]int, 2)
+	bodies := make([]string, 2)
+	var wg sync.WaitGroup
+	wg.Add(2)
+	patchRace := func(idx int, targetID string, actorCookie *http.Cookie, totpCode string) {
+		defer wg.Done()
+		raw, _ := json.Marshal(map[string]any{
+			"active": false, "password": "concurrent-owner-test-pw", "totp_code": totpCode,
+		})
+		req := httptest.NewRequest(http.MethodPatch, "/v1/operators/"+targetID, strings.NewReader(string(raw)))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(actorCookie)
+		rec := httptest.NewRecorder()
+		<-start
+		handler.ServeHTTP(rec, req)
+		codes[idx] = rec.Code
+		bodies[idx] = rec.Body.String()
+	}
+	go patchRace(0, hOwner2.ID, c1, code1)
+	go patchRace(1, hOwner1.ID, c2, code2)
+	close(start)
+	wg.Wait()
+
+	got200, got409 := 0, 0
+	for i, code := range codes {
+		if code == http.StatusOK {
+			got200++
+		} else if code == http.StatusConflict && strings.Contains(bodies[i], "last_owner") {
+			got409++
+		} else {
+			t.Fatalf("HTTP concurrent owner deactivate returned unexpected %d %s", code, bodies[i])
+		}
+	}
+	if got200 != 1 || got409 != 1 {
+		t.Fatalf("HTTP race codes = %v (%v), want one 200 and one 409 last_owner", codes, bodies)
 	}
 }

@@ -204,12 +204,22 @@ func (s *PGStore) CreateOperator(ctx context.Context, in OperatorCreate, now tim
 	return op, mapPGErr(err)
 }
 
+const pgAdvisoryLockOperatorMutation int64 = 15016
+
 func (s *PGStore) UpdateOperator(ctx context.Context, id string, in OperatorUpdate, now time.Time) (Operator, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Operator{}, err
 	}
 	defer tx.Rollback(ctx)
+
+	// Serialize role/active mutations before acquiring operator row locks to
+	// prevent concurrent owner demotion/deactivation deadlocks and races.
+	if in.Role != nil || in.Active != nil {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, pgAdvisoryLockOperatorMutation); err != nil {
+			return Operator{}, err
+		}
+	}
 
 	var cur Operator
 	err = tx.QueryRow(ctx, `SELECT id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at
@@ -241,7 +251,7 @@ func (s *PGStore) UpdateOperator(ctx context.Context, id string, in OperatorUpda
 	}
 
 	if cur.Role == RoleOwner && cur.Active && (newRole != RoleOwner || !newActive) {
-		rows, err := tx.Query(ctx, `SELECT id FROM license_operator WHERE role = 'owner' AND active = true FOR UPDATE`)
+		rows, err := tx.Query(ctx, `SELECT id FROM license_operator WHERE role = 'owner' AND active = true ORDER BY id FOR UPDATE`)
 		if err != nil {
 			return Operator{}, err
 		}

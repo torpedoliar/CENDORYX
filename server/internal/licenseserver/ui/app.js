@@ -664,6 +664,7 @@
     $('set-backup-retention').value = String(s.backup_retention_count || 7);
     $('set-backup-pass').placeholder = s.backup_passphrase_set ? '(tersimpan — min 12 karakter untuk ubah)' : 'Wajib min 12 karakter';
     $('set-backup-enabled').checked = Boolean(s.backup_enabled);
+    syncBackupToggleState();
     if ($('backup-run-now-btn')) $('backup-run-now-btn').disabled = !s.backup_passphrase_set;
     if ($('backup-passphrase-hint')) $('backup-passphrase-hint').classList.toggle('hidden', Boolean(s.backup_passphrase_set));
     $('set-updates-time').value = s.updates_window_time || '03:00';
@@ -967,12 +968,47 @@
     }
   });
 
+  function syncWizardBackupToggle() {
+    const passEl = $('wiz-backup-pass');
+    const toggleEl = $('wiz-backup-enabled');
+    if (!toggleEl) return;
+    const ok = Boolean(passEl && passEl.value.trim().length >= 12);
+    toggleEl.disabled = !ok;
+    if (!ok) toggleEl.checked = false;
+  }
+  function syncBackupToggleState() {
+    const passEl = $('set-backup-pass');
+    const toggleEl = $('set-backup-enabled');
+    if (!toggleEl) return;
+    const s = state.settings || {};
+    const ok = Boolean(s.backup_enabled || s.backup_passphrase_set || (passEl && passEl.value.trim().length >= 12));
+    toggleEl.disabled = !ok;
+    if (!ok) toggleEl.checked = false;
+  }
+  if ($('wiz-backup-pass')) {
+    $('wiz-backup-pass').addEventListener('input', syncWizardBackupToggle);
+    syncWizardBackupToggle();
+  }
+  if ($('set-backup-pass')) {
+    $('set-backup-pass').addEventListener('input', syncBackupToggleState);
+  }
+
   $('wiz-complete-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     showWizMsg('', false);
     const totpCode = ($('wiz-totp-code').value || '').trim();
     if (!state.setupTotpSecret || !/^\d{6}$/.test(totpCode)) {
       showWizMsg('Kode 6-digit TOTP dari aplikasi authenticator wajib diisi untuk akun Owner.', true);
+      return;
+    }
+    const bkInput = $('wiz-backup-pass');
+    const bkTrimmed = bkInput ? bkInput.value.trim() : '';
+    if (bkTrimmed && bkTrimmed.length < 12) {
+      showWizMsg('Frasa sandi backup minimal 12 karakter.', true);
+      return;
+    }
+    if ($('wiz-backup-enabled').checked && bkTrimmed.length < 12) {
+      showWizMsg('Frasa sandi backup minimal 12 karakter wajib diisi sebelum mengaktifkan backup otomatis.', true);
       return;
     }
     try {
@@ -993,6 +1029,9 @@
         backup_dir: $('wiz-backup-dir').value,
         backup_retention_count: Number($('wiz-backup-retention').value || 7)
       };
+      if (bkTrimmed.length >= 12) {
+        payload.backup_passphrase = $('wiz-backup-pass').value;
+      }
       await api('POST', '/v1/setup/complete', payload);
       $('login-email').value = $('wiz-email').value;
       showLoginView();
@@ -1490,6 +1529,10 @@
         return;
       }
       payload.backup_passphrase = $('set-backup-pass').value;
+    }
+    if (payload.backup_enabled && !(state.settings && (state.settings.backup_enabled || state.settings.backup_passphrase_set)) && !$('set-backup-pass').value) {
+      showAlert('Frasa sandi backup minimal 12 karakter wajib diisi sebelum mengaktifkan backup otomatis.', true);
+      return;
     }
     try {
       await api('PUT', '/v1/settings', payload);

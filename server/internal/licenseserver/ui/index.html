@@ -157,10 +157,14 @@
                   <label for="wiz-backup-retention">Simpan Backup (jumlah)</label>
                   <input id="wiz-backup-retention" class="tnum" type="number" min="1" max="365" value="7" />
                 </div>
+                <div class="field span-2">
+                  <label for="wiz-backup-pass">Frasa Sandi Enkripsi Backup (opsional saat setup, min 12 karakter untuk mengaktifkan backup otomatis)</label>
+                  <input id="wiz-backup-pass" type="password" minlength="12" placeholder="Min 12 karakter untuk mengaktifkan backup otomatis" />
+                </div>
               </div>
               <label class="checkbox-row">
-                <input id="wiz-backup-enabled" type="checkbox" checked />
-                <span>Aktifkan backup harian otomatis</span>
+                <input id="wiz-backup-enabled" type="checkbox" disabled />
+                <span>Aktifkan backup harian otomatis (memerlukan frasa sandi min 12 karakter)</span>
               </label>
             </div>
 
