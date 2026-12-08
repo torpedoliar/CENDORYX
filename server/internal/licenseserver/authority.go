@@ -329,13 +329,19 @@ func (a *Authority) SignLicenseV2(instanceID, fingerprint string, seats int, edi
 		IssuedAt:               issued,
 	}
 	if term == "perpetual" {
-		if maintenanceMonths <= 0 {
+		if maintenanceMonths < 0 || maintenanceMonths > 120 {
+			return license.File{}, nil, "", errors.New("maintenance_months must be between 1 and 120")
+		}
+		if maintenanceMonths == 0 {
 			maintenanceMonths = 12
 		}
 		m := issued.AddDate(0, maintenanceMonths, 0)
 		lp.MaintenanceUntil = &m
 	} else {
-		if months <= 0 {
+		if months < 0 || months > 120 {
+			return license.File{}, nil, "", errors.New("months must be between 1 and 120")
+		}
+		if months == 0 {
 			if term == "monthly" {
 				months = 1
 			} else {

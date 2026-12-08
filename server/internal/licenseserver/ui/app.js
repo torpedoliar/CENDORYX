@@ -62,6 +62,7 @@
     if (!res.ok) {
       const err = new Error(data.reason || ('HTTP ' + res.status));
       err.status = res.status;
+      err.code = data.status || '';
       throw err;
     }
     return { ok: true, status: res.status, data };
@@ -126,7 +127,7 @@
       tbody.appendChild(tr);
     }
 
-    for (const selId of ['code-customer', 'offline-customer']) {
+    for (const selId of ['code-customer', 'offline-customer', 'rekey-customer']) {
       const sel = $(selId);
       const prev = sel.value;
       clearEl(sel);
@@ -180,6 +181,9 @@
         const l = inst.latest_license;
         const statusPill = l.revoked_at ? pill('Dicabut', 'bad') : pill(`${l.edition} (${l.seats}) · ${l.term}`, 'ok');
         tdLic.appendChild(statusPill);
+        if (!l.revoked_at && inst.license_state && inst.license_state !== 'valid') {
+          tdLic.appendChild(pill(inst.license_state, inst.license_state === 'expired' ? 'bad' : 'warn'));
+        }
         const exp = document.createElement('div');
         exp.className = 'muted';
         exp.textContent = l.revoked_at ? ('Alasan: ' + l.revoked_reason) : (l.expires_at ? 'Exp: ' + fmtDate(l.expires_at) : 'Maint: ' + fmtDate(l.maintenance_until));
@@ -267,6 +271,26 @@
             }
           };
           tdAct.appendChild(btnClr);
+        }
+        if (state.operator && state.operator.role === 'owner') {
+          const btnRekey = document.createElement('button');
+          btnRekey.type = 'button';
+          btnRekey.className = 'btn small';
+          btnRekey.textContent = 'Rekey';
+          btnRekey.onclick = () => {
+            $('rekey-inst-id').value = inst.id;
+            $('rekey-inst-label').textContent = (inst.name || inst.id) + ' (' + (inst.customer_name || '') + ')';
+            $('rekey-customer').value = inst.customer_id || '';
+            $('rekey-req-file').value = '';
+            $('rekey-req-json').value = '';
+            $('rekey-public-key').value = inst.public_key || '';
+            $('rekey-fingerprint').value = inst.key_fingerprint || '';
+            $('rekey-reason').value = '';
+            $('rekey-password').value = '';
+            $('rekey-totp').value = '';
+            $('rekey-panel').classList.remove('hidden');
+          };
+          tdAct.appendChild(btnRekey);
         }
       }
       tr.appendChild(tdAct);
@@ -1252,6 +1276,47 @@
   });
   $('pin-cancel').addEventListener('click', () => $('pin-panel').classList.add('hidden'));
 
+  $('rekey-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    clearAlert();
+    try {
+      const id = $('rekey-inst-id').value;
+      const file = $('rekey-req-file').files[0];
+      if (file && file.size > 128 * 1024) throw new Error('File permintaan JSON maksimal 128 KiB.');
+      const source = file ? await file.text() : $('rekey-req-json').value.trim();
+      const body = {
+        customer_id: $('rekey-customer').value,
+        reason: $('rekey-reason').value.trim(),
+        password: $('rekey-password').value,
+        totp_code: $('rekey-totp').value.trim()
+      };
+      if (source) {
+        let parsedReq;
+        try { parsedReq = JSON.parse(source); } catch { throw new Error('File permintaan offline bukan JSON yang valid.'); }
+        if (!parsedReq || typeof parsedReq !== 'object' || Array.isArray(parsedReq)) throw new Error('Isi file permintaan JSON tidak valid.');
+        body.offline_request = parsedReq;
+      } else {
+        body.public_key = $('rekey-public-key').value.trim();
+        body.key_fingerprint = $('rekey-fingerprint').value.trim();
+      }
+      await api('POST', '/v1/installations/' + encodeURIComponent(id) + '/rekey', body);
+      $('rekey-panel').classList.add('hidden');
+      $('rekey-password').value = '';
+      $('rekey-totp').value = '';
+      showAlert('Identitas instalasi berhasil di-rekey.', false);
+      await loadAll();
+    } catch (e) {
+      showAlert(e.message, true);
+    }
+  });
+  $('rekey-cancel').addEventListener('click', () => {
+    $('rekey-panel').classList.add('hidden');
+    $('rekey-password').value = '';
+    $('rekey-totp').value = '';
+  });
+  $('rekey-req-json').addEventListener('input', () => { $('rekey-req-file').value = ''; });
+  $('rekey-req-file').addEventListener('change', () => { $('rekey-req-json').value = ''; });
+
   $('offline-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     if (method !== 'offline' || consoleStatus !== 'ready' || !['owner', 'operator'].includes(state.operator?.role)) return;
@@ -1286,7 +1351,13 @@
       showAlert('Lisensi offline ditandatangani.', false);
       await loadAll().catch(() => {});
     } catch (e) {
-      if (requestGeneration === generation) showAlert(e.message, true);
+      if (requestGeneration === generation) {
+        if (e.status === 409 && e.code === 'rekey_required') {
+          showAlert('Instalasi sudah terdaftar dengan kunci atau pelanggan berbeda. Pemilik (owner) harus melakukan rekey terlebih dahulu melalui tab Instalasi → Rekey.', true);
+        } else {
+          showAlert(e.message, true);
+        }
+      }
     } finally {
       submit.disabled = false;
     }
