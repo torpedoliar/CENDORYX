@@ -524,6 +524,60 @@
                 </form>
               </div>
             </div>
+
+            <div id="rekey-panel" class="card hidden">
+              <h3>Rekey Identitas Instalasi — <span id="rekey-inst-label"></span></h3>
+              <div class="stack mt-sm">
+                <div class="notice warn">
+                  <strong>Konfirmasi Keamanan Pemilik:</strong> Rekey mengganti kunci publik atau pelanggan instalasi dan menghapus peringatan identitas ganda. Aksi ini dicatat permanen di log audit.
+                </div>
+                <form id="rekey-form" class="stack">
+                  <input id="rekey-inst-id" type="hidden" />
+                  <div class="field">
+                    <label for="rekey-customer">Pelanggan</label>
+                    <select id="rekey-customer" required></select>
+                  </div>
+                  <div class="field">
+                    <label for="rekey-req-file">File permintaan lisensi offline baru (opsional)</label>
+                    <input id="rekey-req-file" type="file" accept=".json,application/json" />
+                  </div>
+                  <details><summary>Atau tempel JSON permintaan offline / isi kunci manual</summary>
+                    <div class="stack mt-xs">
+                      <div class="field">
+                        <label for="rekey-req-json">JSON permintaan offline</label>
+                        <textarea id="rekey-req-json" rows="4" maxlength="131072"></textarea>
+                      </div>
+                      <div class="field">
+                        <label for="rekey-public-key">Public Key (Base64 Ed25519, jika tanpa JSON)</label>
+                        <input id="rekey-public-key" class="input-mono" type="text" />
+                      </div>
+                      <div class="field">
+                        <label for="rekey-fingerprint">Key Fingerprint (64 hex, jika tanpa JSON)</label>
+                        <input id="rekey-fingerprint" class="input-mono" type="text" maxlength="64" />
+                      </div>
+                    </div>
+                  </details>
+                  <div class="field">
+                    <label for="rekey-reason">Alasan Rekey (wajib, maks 500 karakter)</label>
+                    <input id="rekey-reason" type="text" maxlength="500" placeholder="mis. Penggantian hardware motherboard tiket #441" required />
+                  </div>
+                  <div class="form-grid-2">
+                    <div class="field">
+                      <label for="rekey-password">Kata sandi Anda</label>
+                      <input id="rekey-password" type="password" autocomplete="current-password" required />
+                    </div>
+                    <div class="field">
+                      <label for="rekey-totp">Kode Authenticator 6-digit Anda</label>
+                      <input id="rekey-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
+                    </div>
+                  </div>
+                  <div class="row-actions">
+                    <button type="submit" id="rekey-submit-btn" class="btn danger">Konfirmasi Rekey</button>
+                    <button type="button" id="rekey-cancel" class="btn">Batal</button>
+                  </div>
+                </form>
+              </div>
+            </div>
           </section>
 
           <!-- TAB: KODE AKTIVASI -->
@@ -636,7 +690,17 @@
                   </div>
                   <div class="field">
                     <label for="offline-months">Durasi (bulan) / masa pemeliharaan permanen</label>
-                    <input id="offline-months" class="tnum" type="number" min="1" value="12" required />
+                    <input id="offline-months" class="tnum" type="number" min="1" max="120" value="12" required />
+                  </div>
+                </div>
+                <div id="offline-rekey-box" class="notice hidden">
+                  <label class="checkbox-row">
+                    <input id="offline-confirm-rekey" type="checkbox" />
+                    <span>Konfirmasi rekey instalasi (instance_id sudah terdaftar dengan kunci/pelanggan berbeda)</span>
+                  </label>
+                  <div class="field mt-xs">
+                    <label for="offline-rekey-reason">Alasan Rekey (wajib jika konfirmasi rekey dicentang)</label>
+                    <input id="offline-rekey-reason" type="text" maxlength="500" placeholder="mis. Reinstall server pada host baru" />
                   </div>
                 </div>
                 <div>

@@ -65,7 +65,8 @@ type Store interface {
 
 	ListInstallations(ctx context.Context, now time.Time) ([]Installation, error)
 	GetInstallation(ctx context.Context, id string, now time.Time) (Installation, error)
-	UpsertOfflineInstallationAndLicense(ctx context.Context, customerID string, req OfflineLicenseRequest, lic IssuedLicense, actorID, actorLabel string, now time.Time) (Installation, IssuedLicense, error)
+	UpsertOfflineInstallationAndLicense(ctx context.Context, customerID string, req OfflineLicenseRequest, lic IssuedLicense, confirmRekey bool, rekeyReason, actorID, actorLabel string, now time.Time) (Installation, IssuedLicense, error)
+	RekeyInstallation(ctx context.Context, instID, newCustomerID, publicKey, keyFingerprint, reason, actorID, actorLabel string, now time.Time) (Installation, error)
 	IssueLicense(ctx context.Context, lic IssuedLicense, actorID, actorLabel string, now time.Time) (IssuedLicense, error)
 	RevokeLicense(ctx context.Context, licenseID, reason, actorID, actorLabel string, now time.Time) (IssuedLicense, error)
 	ClearDuplicateWarning(ctx context.Context, instID, actorID, actorLabel string, now time.Time) error
@@ -582,23 +583,44 @@ func intVal(p *int) int {
 	return *p
 }
 
-func (s *PGStore) UpsertOfflineInstallationAndLicense(ctx context.Context, customerID string, req OfflineLicenseRequest, lic IssuedLicense, actorID, actorLabel string, now time.Time) (Installation, IssuedLicense, error) {
+func (s *PGStore) UpsertOfflineInstallationAndLicense(ctx context.Context, customerID string, req OfflineLicenseRequest, lic IssuedLicense, confirmRekey bool, rekeyReason, actorID, actorLabel string, now time.Time) (Installation, IssuedLicense, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Installation{}, IssuedLicense{}, err
 	}
 	defer tx.Rollback(ctx)
 
-	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT true FROM license_customer WHERE id = $1::uuid`, customerID).Scan(&exists); err != nil {
+	var custActive bool
+	if err := tx.QueryRow(ctx, `SELECT active FROM license_customer WHERE id = $1::uuid`, customerID).Scan(&custActive); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return Installation{}, IssuedLicense{}, ErrNotFound
 		}
 		return Installation{}, IssuedLicense{}, mapPGErr(err)
 	}
+	if !custActive {
+		return Installation{}, IssuedLicense{}, ErrCustomerInactive
+	}
 
-	if _, err := tx.Exec(ctx, `INSERT INTO license_installation (id, customer_id, name, platform, region, public_key, key_fingerprint, server_version, license_state, created_at, updated_at)
-		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, 'valid', $9, $9)
+	newFP := strings.ToLower(strings.TrimSpace(req.KeyFingerprint))
+	reason := strings.TrimSpace(rekeyReason)
+	allowRekey := confirmRekey && reason != ""
+	var oldCustID, oldFP string
+	rekeyed := false
+	err = tx.QueryRow(ctx, `SELECT customer_id::text, key_fingerprint FROM license_installation WHERE id = $1::uuid FOR UPDATE`, req.InstanceID).Scan(&oldCustID, &oldFP)
+	if err == nil {
+		if oldCustID != customerID || !strings.EqualFold(oldFP, newFP) {
+			if !allowRekey {
+				return Installation{}, IssuedLicense{}, ErrRekeyRequired
+			}
+			rekeyed = true
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return Installation{}, IssuedLicense{}, mapPGErr(err)
+	}
+
+	authState := computeAuthoritativeLicenseState(&lic, now)
+	tag, err := tx.Exec(ctx, `INSERT INTO license_installation (id, customer_id, name, platform, region, public_key, key_fingerprint, server_version, license_state, created_at, updated_at)
+		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $10)
 		ON CONFLICT (id) DO UPDATE SET
 			customer_id = EXCLUDED.customer_id,
 			name = COALESCE(NULLIF(EXCLUDED.name, ''), license_installation.name),
@@ -607,10 +629,19 @@ func (s *PGStore) UpsertOfflineInstallationAndLicense(ctx context.Context, custo
 			public_key = EXCLUDED.public_key,
 			key_fingerprint = EXCLUDED.key_fingerprint,
 			server_version = COALESCE(NULLIF(EXCLUDED.server_version, ''), license_installation.server_version),
-			updated_at = EXCLUDED.updated_at`,
+			license_state = EXCLUDED.license_state,
+			duplicate_warning = CASE WHEN $11 THEN false ELSE license_installation.duplicate_warning END,
+			duplicate_warning_reason = CASE WHEN $11 THEN '' ELSE license_installation.duplicate_warning_reason END,
+			duplicate_warning_at = CASE WHEN $11 THEN NULL ELSE license_installation.duplicate_warning_at END,
+			updated_at = EXCLUDED.updated_at
+		WHERE $11 OR (license_installation.customer_id = EXCLUDED.customer_id AND lower(license_installation.key_fingerprint) = lower(EXCLUDED.key_fingerprint))`,
 		req.InstanceID, customerID, strings.TrimSpace(req.Name), strings.TrimSpace(req.Platform), strings.TrimSpace(req.Region),
-		strings.TrimSpace(req.PublicKey), strings.ToLower(strings.TrimSpace(req.KeyFingerprint)), strings.TrimSpace(req.ServerVersion), now); err != nil {
+		strings.TrimSpace(req.PublicKey), newFP, strings.TrimSpace(req.ServerVersion), authState, now, allowRekey)
+	if err != nil {
 		return Installation{}, IssuedLicense{}, mapPGErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return Installation{}, IssuedLicense{}, ErrRekeyRequired
 	}
 
 	lic.ID = newUUIDString()
@@ -622,9 +653,24 @@ func (s *PGStore) UpsertOfflineInstallationAndLicense(ctx context.Context, custo
 		lic.IssuedAt, lic.ExpiresAt, lic.MaintenanceUntil, string(lic.SignedFile), actorID, now); err != nil {
 		return Installation{}, IssuedLicense{}, mapPGErr(err)
 	}
-	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.offline_sign", "installation", req.InstanceID, map[string]any{
-		"license_id": lic.ID, "seats": lic.Seats, "edition": lic.Edition, "term": lic.Term, "key_id": lic.KeyID,
-	}); err != nil {
+	if rekeyed {
+		if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "installation.rekey", "installation", req.InstanceID, map[string]any{
+			"old_customer_id": oldCustID,
+			"new_customer_id": customerID,
+			"old_fingerprint": oldFP,
+			"new_fingerprint": newFP,
+			"reason":          reason,
+		}); err != nil {
+			return Installation{}, IssuedLicense{}, err
+		}
+	}
+	offlineAudit := map[string]any{
+		"license_id": lic.ID, "seats": lic.Seats, "edition": lic.Edition, "term": lic.Term, "key_id": lic.KeyID, "rekeyed": rekeyed,
+	}
+	if rekeyed {
+		offlineAudit["rekey_reason"] = reason
+	}
+	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.offline_sign", "installation", req.InstanceID, offlineAudit); err != nil {
 		return Installation{}, IssuedLicense{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -634,12 +680,89 @@ func (s *PGStore) UpsertOfflineInstallationAndLicense(ctx context.Context, custo
 	return inst, lic, err
 }
 
+func (s *PGStore) RekeyInstallation(ctx context.Context, instID, newCustomerID, publicKey, keyFingerprint, reason, actorID, actorLabel string, now time.Time) (Installation, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Installation{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var oldCustomerID, oldFP string
+	err = tx.QueryRow(ctx, `SELECT customer_id::text, key_fingerprint FROM license_installation WHERE id = $1::uuid FOR UPDATE`, instID).
+		Scan(&oldCustomerID, &oldFP)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Installation{}, ErrNotFound
+	}
+	if err != nil {
+		return Installation{}, mapPGErr(err)
+	}
+
+	targetCustomerID := oldCustomerID
+	if newCustomerID != "" {
+		var custActive bool
+		if err := tx.QueryRow(ctx, `SELECT active FROM license_customer WHERE id = $1::uuid`, newCustomerID).Scan(&custActive); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return Installation{}, ErrNotFound
+			}
+			return Installation{}, mapPGErr(err)
+		}
+		if !custActive {
+			return Installation{}, ErrCustomerInactive
+		}
+		targetCustomerID = newCustomerID
+	}
+
+	newFP := strings.ToLower(strings.TrimSpace(keyFingerprint))
+	if _, err := tx.Exec(ctx, `UPDATE license_installation
+		SET customer_id = $2::uuid,
+			public_key = $3,
+			key_fingerprint = $4,
+			duplicate_warning = false,
+			duplicate_warning_reason = '',
+			duplicate_warning_at = NULL,
+			updated_at = $5
+		WHERE id = $1::uuid`,
+		instID, targetCustomerID, strings.TrimSpace(publicKey), newFP, now); err != nil {
+		return Installation{}, mapPGErr(err)
+	}
+	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "installation.rekey", "installation", instID, map[string]any{
+		"old_customer_id": oldCustomerID,
+		"new_customer_id": targetCustomerID,
+		"old_fingerprint": oldFP,
+		"new_fingerprint": newFP,
+		"reason":          strings.TrimSpace(reason),
+	}); err != nil {
+		return Installation{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Installation{}, err
+	}
+	return s.GetInstallation(ctx, instID, now)
+}
+
 func (s *PGStore) IssueLicense(ctx context.Context, lic IssuedLicense, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return IssuedLicense{}, err
 	}
 	defer tx.Rollback(ctx)
+
+	var custActive bool
+	err = tx.QueryRow(ctx, `SELECT c.active
+		FROM license_installation i
+		JOIN license_customer c ON c.id = i.customer_id
+		WHERE i.id = $1::uuid
+		FOR UPDATE OF i`, lic.InstallationID).Scan(&custActive)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return IssuedLicense{}, ErrNotFound
+	}
+	if err != nil {
+		return IssuedLicense{}, mapPGErr(err)
+	}
+	if !custActive {
+		return IssuedLicense{}, ErrCustomerInactive
+	}
+
 	lic.ID = newUUIDString()
 	lic.CreatedAt = now
 	if _, err := tx.Exec(ctx, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, maintenance_until, signed_file, issued_by, created_at)
@@ -648,7 +771,8 @@ func (s *PGStore) IssueLicense(ctx context.Context, lic IssuedLicense, actorID, 
 		lic.IssuedAt, lic.ExpiresAt, lic.MaintenanceUntil, string(lic.SignedFile), actorID, now); err != nil {
 		return IssuedLicense{}, mapPGErr(err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE license_installation SET license_state = 'valid', updated_at = $2 WHERE id = $1::uuid`, lic.InstallationID, now); err != nil {
+	authState := computeAuthoritativeLicenseState(&lic, now)
+	if _, err := tx.Exec(ctx, `UPDATE license_installation SET license_state = $2, updated_at = $3 WHERE id = $1::uuid`, lic.InstallationID, authState, now); err != nil {
 		return IssuedLicense{}, err
 	}
 	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.issue", "installation", lic.InstallationID, map[string]any{
@@ -688,12 +812,28 @@ func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason, actorID,
 		licenseID, now, reason, actorID); err != nil {
 		return IssuedLicense{}, err
 	}
-	if _, err := tx.Exec(ctx, `UPDATE license_installation SET license_state = 'revoked', updated_at = $2 WHERE id = $1::uuid`, lic.InstallationID, now); err != nil {
-		return IssuedLicense{}, err
-	}
 	lic.RevokedAt = &now
 	lic.RevokedReason = reason
 	lic.RevokedBy = actorID
+
+	var latestID, latestTerm string
+	var latestExp, latestRev *time.Time
+	err = tx.QueryRow(ctx, `SELECT id::text, term, expires_at, revoked_at
+		FROM license_issued
+		WHERE installation_id = $1::uuid
+		ORDER BY issued_at DESC, created_at DESC
+		LIMIT 1`, lic.InstallationID).Scan(&latestID, &latestTerm, &latestExp, &latestRev)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return IssuedLicense{}, mapPGErr(err)
+	}
+	if err == nil && latestID == lic.ID {
+		authState := computeAuthoritativeLicenseState(&IssuedLicense{
+			ID: latestID, Term: latestTerm, ExpiresAt: latestExp, RevokedAt: latestRev,
+		}, now)
+		if _, err := tx.Exec(ctx, `UPDATE license_installation SET license_state = $2, updated_at = $3 WHERE id = $1::uuid`, lic.InstallationID, authState, now); err != nil {
+			return IssuedLicense{}, err
+		}
+	}
 	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.revoke", "license", lic.ID, map[string]any{
 		"installation_id": lic.InstallationID, "reason": reason,
 	}); err != nil {
@@ -753,11 +893,15 @@ func (s *PGStore) CreateActivationCode(ctx context.Context, in ActivationCodeCre
 	}
 	defer tx.Rollback(ctx)
 	var custName string
-	if err := tx.QueryRow(ctx, `SELECT name FROM license_customer WHERE id = $1::uuid`, in.CustomerID).Scan(&custName); err != nil {
+	var custActive bool
+	if err := tx.QueryRow(ctx, `SELECT name, active FROM license_customer WHERE id = $1::uuid`, in.CustomerID).Scan(&custName, &custActive); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ActivationCode{}, ErrNotFound
 		}
 		return ActivationCode{}, mapPGErr(err)
+	}
+	if !custActive {
+		return ActivationCode{}, ErrCustomerInactive
 	}
 	id := newUUIDString()
 	var ac ActivationCode
@@ -844,40 +988,30 @@ func (s *PGStore) RedeemActivationCode(ctx context.Context, codeHash string, pay
 		return Installation{}, IssuedLicense{}, ErrCodeExpired
 	}
 
-	// Check existing installation for duplicate identity (different public key claiming the same instance_id).
-	var prevFP string
-	dupWarn := false
-	dupReason := ""
-	var dupAt *time.Time
-	err = tx.QueryRow(ctx, `SELECT key_fingerprint FROM license_installation WHERE id = $1::uuid`, payload.InstanceID).Scan(&prevFP)
-	if err == nil && !strings.EqualFold(prevFP, payload.KeyFingerprint) {
-		dupWarn = true
-		dupReason = "activation with different public key on existing instance_id"
-		dupAt = &now
-	} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return Installation{}, IssuedLicense{}, err
+	var custActive bool
+	if err := tx.QueryRow(ctx, `SELECT active FROM license_customer WHERE id = $1::uuid`, ac.CustomerID).Scan(&custActive); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Installation{}, IssuedLicense{}, ErrNotFound
+		}
+		return Installation{}, IssuedLicense{}, mapPGErr(err)
+	}
+	if !custActive {
+		return Installation{}, IssuedLicense{}, ErrCustomerInactive
 	}
 
-	if _, err := tx.Exec(ctx, `INSERT INTO license_installation
-		(id, customer_id, name, platform, region, public_key, key_fingerprint, server_version, license_state, last_ip, duplicate_warning, duplicate_warning_reason, duplicate_warning_at, created_at, updated_at)
-		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, 'valid', $9, $10, $11, $12, $13, $13)
-		ON CONFLICT (id) DO UPDATE SET
-			customer_id = EXCLUDED.customer_id,
-			name = COALESCE(NULLIF(EXCLUDED.name, ''), license_installation.name),
-			platform = COALESCE(NULLIF(EXCLUDED.platform, ''), license_installation.platform),
-			region = COALESCE(NULLIF(EXCLUDED.region, ''), license_installation.region),
-			public_key = EXCLUDED.public_key,
-			key_fingerprint = EXCLUDED.key_fingerprint,
-			server_version = COALESCE(NULLIF(EXCLUDED.server_version, ''), license_installation.server_version),
-			license_state = 'valid',
-			last_ip = EXCLUDED.last_ip,
-			duplicate_warning = CASE WHEN $10 THEN true ELSE license_installation.duplicate_warning END,
-			duplicate_warning_reason = CASE WHEN $10 THEN $11 ELSE license_installation.duplicate_warning_reason END,
-			duplicate_warning_at = CASE WHEN $10 THEN $12 ELSE license_installation.duplicate_warning_at END,
-			updated_at = $13`,
-		payload.InstanceID, ac.CustomerID, strings.TrimSpace(payload.Name), strings.TrimSpace(payload.Platform), strings.TrimSpace(payload.Region),
-		strings.TrimSpace(payload.PublicKey), strings.ToLower(strings.TrimSpace(payload.KeyFingerprint)), strings.TrimSpace(payload.ServerVersion),
-		clientIP, dupWarn, dupReason, dupAt, now); err != nil {
+	// Immutable binding: reject activation for an existing installation if customer or key fingerprint differs.
+	newFP := strings.ToLower(strings.TrimSpace(payload.KeyFingerprint))
+	var existingCustomerID, existingFP string
+	err = tx.QueryRow(ctx, `SELECT customer_id::text, key_fingerprint FROM license_installation WHERE id = $1::uuid FOR UPDATE`, payload.InstanceID).
+		Scan(&existingCustomerID, &existingFP)
+	if err == nil {
+		if existingCustomerID != ac.CustomerID {
+			return Installation{}, IssuedLicense{}, ErrCustomerMismatch
+		}
+		if !strings.EqualFold(existingFP, newFP) {
+			return Installation{}, IssuedLicense{}, ErrInstallationKeyMismatch
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return Installation{}, IssuedLicense{}, mapPGErr(err)
 	}
 
@@ -888,6 +1022,37 @@ func (s *PGStore) RedeemActivationCode(ctx context.Context, codeHash string, pay
 	lic.ID = newUUIDString()
 	lic.InstallationID = payload.InstanceID
 	lic.CreatedAt = now
+	authState := computeAuthoritativeLicenseState(&lic, now)
+
+	tag, err := tx.Exec(ctx, `INSERT INTO license_installation
+		(id, customer_id, name, platform, region, public_key, key_fingerprint, server_version, license_state, last_ip, created_at, updated_at)
+		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
+		ON CONFLICT (id) DO UPDATE SET
+			name = COALESCE(NULLIF(EXCLUDED.name, ''), license_installation.name),
+			platform = COALESCE(NULLIF(EXCLUDED.platform, ''), license_installation.platform),
+			region = COALESCE(NULLIF(EXCLUDED.region, ''), license_installation.region),
+			server_version = COALESCE(NULLIF(EXCLUDED.server_version, ''), license_installation.server_version),
+			license_state = EXCLUDED.license_state,
+			last_ip = EXCLUDED.last_ip,
+			updated_at = EXCLUDED.updated_at
+		WHERE license_installation.customer_id = EXCLUDED.customer_id
+			AND lower(license_installation.key_fingerprint) = lower(EXCLUDED.key_fingerprint)`,
+		payload.InstanceID, ac.CustomerID, strings.TrimSpace(payload.Name), strings.TrimSpace(payload.Platform), strings.TrimSpace(payload.Region),
+		strings.TrimSpace(payload.PublicKey), newFP, strings.TrimSpace(payload.ServerVersion),
+		authState, clientIP, now)
+	if err != nil {
+		return Installation{}, IssuedLicense{}, mapPGErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		if err := tx.QueryRow(ctx, `SELECT customer_id::text, key_fingerprint FROM license_installation WHERE id = $1::uuid`, payload.InstanceID).
+			Scan(&existingCustomerID, &existingFP); err == nil {
+			if existingCustomerID != ac.CustomerID {
+				return Installation{}, IssuedLicense{}, ErrCustomerMismatch
+			}
+			return Installation{}, IssuedLicense{}, ErrInstallationKeyMismatch
+		}
+		return Installation{}, IssuedLicense{}, ErrInstallationKeyMismatch
+	}
 	if _, err := tx.Exec(ctx, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, maintenance_until, signed_file, created_at)
 		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12)`,
 		lic.ID, lic.InstallationID, lic.KeyID, lic.FormatVersion, lic.Seats, lic.Edition, lic.Term,
@@ -918,9 +1083,10 @@ func (s *PGStore) RecordCheckIn(ctx context.Context, payload CheckInPayload, cli
 	defer tx.Rollback(ctx)
 
 	var prevIP string
-	var prevCheckin *time.Time
-	err = tx.QueryRow(ctx, `SELECT last_ip, last_checkin_at FROM license_installation WHERE id = $1::uuid FOR UPDATE`, payload.InstanceID).
-		Scan(&prevIP, &prevCheckin)
+	var prevCheckin, prevDupAt *time.Time
+	var prevDupWarn bool
+	err = tx.QueryRow(ctx, `SELECT last_ip, last_checkin_at, duplicate_warning, duplicate_warning_at FROM license_installation WHERE id = $1::uuid FOR UPDATE`, payload.InstanceID).
+		Scan(&prevIP, &prevCheckin, &prevDupWarn, &prevDupAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Installation{}, ErrNotFound
 	}
@@ -928,13 +1094,31 @@ func (s *PGStore) RecordCheckIn(ctx context.Context, payload CheckInPayload, cli
 		return Installation{}, mapPGErr(err)
 	}
 
-	dupWarn := false
+	var latest *IssuedLicense
+	var term string
+	var expAt, revAt *time.Time
+	err = tx.QueryRow(ctx, `SELECT term, expires_at, revoked_at
+		FROM license_issued
+		WHERE installation_id = $1::uuid
+		ORDER BY issued_at DESC, created_at DESC
+		LIMIT 1`, payload.InstanceID).Scan(&term, &expAt, &revAt)
+	if err == nil {
+		latest = &IssuedLicense{Term: term, ExpiresAt: expAt, RevokedAt: revAt}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return Installation{}, mapPGErr(err)
+	}
+	authState := computeAuthoritativeLicenseState(latest, now)
+
 	dupReason := ""
 	var dupAt *time.Time
+	shouldAuditDup := false
 	if prevIP != "" && clientIP != "" && prevIP != clientIP && prevCheckin != nil && now.Sub(*prevCheckin) < RapidIPChangeWindow {
-		dupWarn = true
 		dupReason = fmt.Sprintf("check-in IP changed rapidly (%s -> %s)", prevIP, clientIP)
 		dupAt = &now
+		// Coalesce rapid-IP flapping audits to at most once per hour while duplicate_warning remains active.
+		if !prevDupWarn || prevDupAt == nil || now.Sub(*prevDupAt) >= time.Hour {
+			shouldAuditDup = true
+		}
 	}
 
 	var updAt *time.Time
@@ -950,7 +1134,7 @@ func (s *PGStore) RecordCheckIn(ctx context.Context, payload CheckInPayload, cli
 		agent_version = COALESCE(NULLIF($3, ''), agent_version),
 		device_count = $4,
 		seats_used = $5,
-		license_state = COALESCE(NULLIF($6, ''), license_state),
+		license_state = $6,
 		last_checkin_at = $7,
 		last_ip = $8,
 		duplicate_warning = CASE WHEN $9 THEN true ELSE duplicate_warning END,
@@ -962,12 +1146,12 @@ func (s *PGStore) RecordCheckIn(ctx context.Context, payload CheckInPayload, cli
 		updated_at = $7
 		WHERE id = $1::uuid`,
 		payload.InstanceID, strings.TrimSpace(payload.ServerVersion), strings.TrimSpace(payload.AgentVersion),
-		payload.DeviceCount, payload.SeatsUsed, strings.TrimSpace(payload.LicenseState), now, clientIP,
-		dupWarn, dupReason, dupAt,
+		payload.DeviceCount, payload.SeatsUsed, authState, now, clientIP,
+		shouldAuditDup, dupReason, dupAt,
 		strings.TrimSpace(payload.LastUpdateStatus), strings.TrimSpace(payload.LastUpdateVersion), updAt); err != nil {
 		return Installation{}, err
 	}
-	if dupWarn {
+	if shouldAuditDup {
 		if err := insertAuditTx(ctx, tx, now, "installation", payload.InstanceID, payload.InstanceID, "installation.duplicate_identity", "installation", payload.InstanceID, map[string]any{
 			"reason": dupReason, "client_ip": clientIP,
 		}); err != nil {

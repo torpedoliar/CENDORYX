@@ -420,6 +420,10 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusNotFound, "not_found", "customer not found")
 			return
 		}
+		if errors.Is(err, ErrCustomerInactive) {
+			writeError(w, http.StatusConflict, "customer_inactive", "customer is inactive")
+			return
+		}
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "error", "failed to create activation code")
 			return
@@ -493,6 +497,99 @@ func NewHandler(opts Options) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})))
+	mux.Handle("POST /v1/installations/{id}/rekey", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid installation id")
+			return
+		}
+		var req struct {
+			Password       string                 `json:"password"`
+			TOTPCode       string                 `json:"totp_code"`
+			Reason         string                 `json:"reason"`
+			CustomerID     string                 `json:"customer_id"`
+			OfflineRequest *OfflineLicenseRequest `json:"offline_request"`
+			PublicKey      string                 `json:"public_key"`
+			KeyFingerprint string                 `json:"key_fingerprint"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		reason := strings.TrimSpace(req.Reason)
+		if reason == "" || len(reason) > 500 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "reason is required (1..500 chars)")
+			return
+		}
+		custID := ""
+		if strings.TrimSpace(req.CustomerID) != "" {
+			custID = ids.Normalize(req.CustomerID)
+			if !ids.IsUUID(custID) {
+				writeError(w, http.StatusBadRequest, "invalid_request", "invalid customer_id")
+				return
+			}
+		}
+		now := opts.now()
+		var pubKey, keyFP string
+		if req.OfflineRequest != nil {
+			off := *req.OfflineRequest
+			off.InstanceID = ids.Normalize(off.InstanceID)
+			off.KeyFingerprint = strings.ToLower(strings.TrimSpace(off.KeyFingerprint))
+			if off.InstanceID != id {
+				writeError(w, http.StatusBadRequest, "invalid_request", "offline_request instance_id must match installation id")
+				return
+			}
+			if _, err := VerifyOfflineRequest(off, now); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_request", "offline request verification failed: "+err.Error())
+				return
+			}
+			pubKey = strings.TrimSpace(off.PublicKey)
+			keyFP = off.KeyFingerprint
+		} else {
+			if _, err := parseEd25519PublicAndFingerprint(req.PublicKey, req.KeyFingerprint); err != nil {
+				writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+				return
+			}
+			pubKey = strings.TrimSpace(req.PublicKey)
+			keyFP = strings.ToLower(strings.TrimSpace(req.KeyFingerprint))
+		}
+		if actor.TOTPSecretSealed == "" {
+			writeError(w, http.StatusForbidden, "totp_required", "2FA TOTP must be enabled before rekeying installations")
+			return
+		}
+		denyAudit := func(denyReason string) {
+			_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+				OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+				Action: "installation.rekey_denied", TargetType: "installation", TargetID: id,
+				Details: mustAuditJSON(map[string]any{"reason": denyReason}),
+			})
+		}
+		if !operatorPasswordMatches(actor, req.Password) {
+			denyAudit("invalid_password")
+			writeError(w, http.StatusUnauthorized, "unauthenticated", "current password is required")
+			return
+		}
+		if err := verifyAndConsumeOperatorTOTP(r.Context(), opts, actor, req.TOTPCode, now); err != nil {
+			if errors.Is(err, auth.ErrInvalidTOTP) {
+				denyAudit("invalid_totp")
+				writeError(w, http.StatusUnauthorized, "unauthenticated", "valid authenticator code is required")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "error", "two-factor verification failed")
+			return
+		}
+		updated, err := opts.Store.RekeyInstallation(r.Context(), id, custID, pubKey, keyFP, reason, actor.ID, actor.Email, now)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "installation or customer not found")
+		case errors.Is(err, ErrCustomerInactive):
+			writeError(w, http.StatusConflict, "customer_inactive", "customer is inactive")
+		case err != nil:
+			writeError(w, http.StatusInternalServerError, "error", "failed to rekey installation")
+		default:
+			writeJSON(w, http.StatusOK, updated)
+		}
+	})))
 	mux.Handle("POST /v1/installations/{id}/licenses", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
 		id := ids.Normalize(r.PathValue("id"))
 		if !ids.IsUUID(id) {
@@ -520,6 +617,10 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusInternalServerError, "error", "failed to load installation")
 			return
 		}
+		if cust, cerr := opts.Store.GetCustomer(r.Context(), inst.CustomerID); cerr == nil && !cust.Active {
+			writeError(w, http.StatusConflict, "customer_inactive", "customer is inactive")
+			return
+		}
 		lf, raw, keyID, err := opts.Authority.SignLicenseV2(inst.ID, inst.KeyFingerprint, req.Seats, req.Edition, req.Term, req.Months, req.MaintenanceMonths, now)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -538,6 +639,14 @@ func NewHandler(opts Options) http.Handler {
 			SignedFile:       raw,
 			IssuedBy:         actor.ID,
 		}, actor.ID, actor.Email, now)
+		if errors.Is(err, ErrCustomerInactive) {
+			writeError(w, http.StatusConflict, "customer_inactive", "customer is inactive")
+			return
+		}
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "installation not found")
+			return
+		}
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "error", "failed to store issued license")
 			return
@@ -583,6 +692,8 @@ func NewHandler(opts Options) http.Handler {
 			Term              string                `json:"term"`
 			Months            int                   `json:"months"`
 			MaintenanceMonths int                   `json:"maintenance_months"`
+			ConfirmRekey      bool                  `json:"confirm_rekey"`
+			RekeyReason       string                `json:"rekey_reason"`
 			Request           OfflineLicenseRequest `json:"request"`
 		}
 		if err := decodeJSON(w, r, &req); err != nil {
@@ -594,13 +705,17 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusBadRequest, "invalid_request", "valid customer_id is required")
 			return
 		}
-		req.Request.InstanceID = ids.Normalize(req.Request.InstanceID)
-		req.Request.KeyFingerprint = strings.ToLower(strings.TrimSpace(req.Request.KeyFingerprint))
-		if _, err := VerifyOfflineRequest(req.Request); err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_request", "offline request signature verification failed: "+err.Error())
+		if len(strings.TrimSpace(req.RekeyReason)) > 500 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "rekey_reason must be <= 500 chars")
 			return
 		}
 		now := opts.now()
+		req.Request.InstanceID = ids.Normalize(req.Request.InstanceID)
+		req.Request.KeyFingerprint = strings.ToLower(strings.TrimSpace(req.Request.KeyFingerprint))
+		if _, err := VerifyOfflineRequest(req.Request, now); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "offline request signature verification failed: "+err.Error())
+			return
+		}
 		lf, raw, keyID, err := opts.Authority.SignLicenseV2(req.Request.InstanceID, req.Request.KeyFingerprint, req.Seats, req.Edition, req.Term, req.Months, req.MaintenanceMonths, now)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -618,12 +733,18 @@ func NewHandler(opts Options) http.Handler {
 			MaintenanceUntil: lf.License.MaintenanceUntil,
 			SignedFile:       raw,
 			IssuedBy:         actor.ID,
-		}, actor.ID, actor.Email, now)
-		if errors.Is(err, ErrNotFound) {
+		}, req.ConfirmRekey, req.RekeyReason, actor.ID, actor.Email, now)
+		switch {
+		case errors.Is(err, ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "customer not found")
 			return
-		}
-		if err != nil {
+		case errors.Is(err, ErrCustomerInactive):
+			writeError(w, http.StatusConflict, "customer_inactive", "customer is inactive")
+			return
+		case errors.Is(err, ErrRekeyRequired):
+			writeError(w, http.StatusConflict, "rekey_required", "installation already belongs to a different key or customer; confirm_rekey and rekey_reason are required")
+			return
+		case err != nil:
 			writeError(w, http.StatusInternalServerError, "error", "failed to persist offline signed license")
 			return
 		}
@@ -996,6 +1117,12 @@ func handleInstallationActivate(w http.ResponseWriter, r *http.Request, opts Opt
 		writeError(w, http.StatusGone, "code_expired", "activation code has expired")
 	case errors.Is(err, ErrCodeRevoked):
 		writeError(w, http.StatusGone, "code_revoked", "activation code has been revoked")
+	case errors.Is(err, ErrCustomerInactive):
+		writeError(w, http.StatusForbidden, "customer_inactive", "customer is inactive")
+	case errors.Is(err, ErrCustomerMismatch):
+		writeError(w, http.StatusConflict, "customer_mismatch", "installation belongs to a different customer")
+	case errors.Is(err, ErrInstallationKeyMismatch):
+		writeError(w, http.StatusConflict, "key_mismatch", "installation public key does not match registered identity")
 	case err != nil:
 		slog.Error("redeem activation code failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "error", "activation failed")
@@ -1024,6 +1151,10 @@ func handleInstallationCheckIn(w http.ResponseWriter, r *http.Request, opts Opti
 		writeError(w, http.StatusBadRequest, "invalid_request", "device_count and seats_used must be >= 0")
 		return
 	}
+	if len(req.ServerVersion) > 64 || len(req.AgentVersion) > 64 || len(req.LastUpdateVersion) > 64 {
+		writeError(w, http.StatusBadRequest, "invalid_request", "server_version, agent_version, and last_update_version must be <= 64 chars")
+		return
+	}
 	switch strings.TrimSpace(req.LastUpdateStatus) {
 	case "", "running", "succeeded", "rolled_back", "failed":
 	default:
@@ -1050,11 +1181,12 @@ func handleInstallationCheckIn(w http.ResponseWriter, r *http.Request, opts Opti
 	}
 
 	if !strings.EqualFold(req.KeyFingerprint, inst.KeyFingerprint) {
-		_ = opts.Store.FlagDuplicateIdentity(r.Context(), inst.ID, "check-in key fingerprint mismatch ("+truncateStr(req.KeyFingerprint, 12)+")", ip, now)
+		slog.Warn("check-in key fingerprint mismatch", "instance_id", inst.ID, "client_ip", ip)
 		writeError(w, http.StatusUnauthorized, "invalid_signature", "installation public key fingerprint does not match registered identity")
 		return
 	}
 	if err := VerifyCheckIn(req, inst.PublicKey, now); err != nil {
+		slog.Warn("check-in signature verification failed", "instance_id", inst.ID, "client_ip", ip, "error", err)
 		writeError(w, http.StatusUnauthorized, "invalid_signature", err.Error())
 		return
 	}
@@ -1284,13 +1416,6 @@ func writeTooManyRequests(w http.ResponseWriter, retry time.Duration) {
 func mustAuditJSON(v map[string]any) json.RawMessage {
 	b, _ := json.Marshal(v)
 	return b
-}
-
-func truncateStr(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
 }
 
 // Unused compile guard ensuring ed25519 stays imported when needed by tests/helpers.

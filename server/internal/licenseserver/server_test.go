@@ -600,7 +600,7 @@ func TestSignedCheckinRevocationAndDuplicateWarning(t *testing.T) {
 		t.Fatalf("revoked checkin response = %+v", ci3Resp)
 	}
 
-	// Duplicate identity check: check-in using same instance_id but another key triggers duplicate_warning.
+	// Unauthenticated check-in with wrong key returns 401 without mutating duplicate_warning or audit log.
 	_, roguePriv, rogueFP := newInstKeys(t)
 	rogueCI, _ := SignCheckIn(CheckInPayload{
 		InstanceID: instID, KeyFingerprint: rogueFP, Timestamp: h.now.Format(time.RFC3339),
@@ -611,14 +611,17 @@ func TestSignedCheckinRevocationAndDuplicateWarning(t *testing.T) {
 	instAfter := h.do(http.MethodGet, "/v1/installations/"+instID, nil, op)
 	var gotInst Installation
 	_ = json.Unmarshal(instAfter.Body.Bytes(), &gotInst)
-	if !gotInst.DuplicateWarning {
-		t.Fatalf("expected DuplicateWarning=true after key mismatch check-in, got %+v", gotInst)
+	if gotInst.DuplicateWarning {
+		t.Fatalf("expected DuplicateWarning=false after unauthenticated key mismatch check-in, got %+v", gotInst)
 	}
 
-	// Audit log contains revocation and duplicate identity alert.
+	// Audit log contains revocation and no unauthenticated duplicate_identity mutation.
 	aud := h.do(http.MethodGet, "/v1/audit", nil, op)
-	if !strings.Contains(aud.Body.String(), "license.revoke") || !strings.Contains(aud.Body.String(), "installation.duplicate_identity") {
-		t.Fatalf("audit missing expected entries: %s", aud.Body.String())
+	if !strings.Contains(aud.Body.String(), "license.revoke") {
+		t.Fatalf("audit missing license.revoke: %s", aud.Body.String())
+	}
+	if strings.Contains(aud.Body.String(), "installation.duplicate_identity") {
+		t.Fatalf("unauthenticated check-in must not write installation.duplicate_identity: %s", aud.Body.String())
 	}
 }
 

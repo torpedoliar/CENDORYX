@@ -24,6 +24,10 @@ const (
 
 	// CheckInSkew bounds signed check-in timestamp drift to limit replay attacks.
 	CheckInSkew = 15 * time.Minute
+	// OfflineRequestMaxAge bounds how long an exported offline request remains valid.
+	OfflineRequestMaxAge = 30 * 24 * time.Hour
+	// LicenseGraceWindow matches the 14-day post-expiry grace period enforced by MDM.
+	LicenseGraceWindow = 14 * 24 * time.Hour
 	// ExpiringSoonWindow flags licenses expiring within 30 days.
 	ExpiringSoonWindow = 30 * 24 * time.Hour
 	// RapidIPChangeWindow flags sudden IP changes for duplicate identity review.
@@ -31,15 +35,19 @@ const (
 )
 
 var (
-	ErrNotFound              = errors.New("not found")
-	ErrDuplicate             = errors.New("already exists")
-	ErrCodeUsed              = errors.New("activation code already used")
-	ErrCodeExpired           = errors.New("activation code expired")
-	ErrCodeRevoked           = errors.New("activation code revoked")
-	ErrAlreadyRevoked        = errors.New("already revoked")
-	ErrInvalidSignature      = errors.New("invalid signature")
-	ErrVersionCodeRegression = errors.New("android version_code must strictly increase")
-	ErrUpdaterUnconfigured   = errors.New("updater service is not configured")
+	ErrNotFound                = errors.New("not found")
+	ErrDuplicate               = errors.New("already exists")
+	ErrCodeUsed                = errors.New("activation code already used")
+	ErrCodeExpired             = errors.New("activation code expired")
+	ErrCodeRevoked             = errors.New("activation code revoked")
+	ErrAlreadyRevoked          = errors.New("already revoked")
+	ErrInvalidSignature        = errors.New("invalid signature")
+	ErrVersionCodeRegression   = errors.New("android version_code must strictly increase")
+	ErrUpdaterUnconfigured     = errors.New("updater service is not configured")
+	ErrCustomerInactive        = errors.New("customer is inactive")
+	ErrCustomerMismatch        = errors.New("installation belongs to a different customer")
+	ErrInstallationKeyMismatch = errors.New("installation public key does not match registered identity")
+	ErrRekeyRequired           = errors.New("installation key or customer change requires explicit rekey")
 )
 
 func ValidRole(role string) bool {
@@ -377,6 +385,9 @@ func VerifyActivationRequest(req ActivationRequest, now time.Time) (ed25519.Publ
 	if !ids.IsUUID(normID) {
 		return nil, errors.New("instance_id must be a canonical UUID")
 	}
+	if err := validateInstallationMetadata(req.Name, req.Platform, req.Region, req.ServerVersion); err != nil {
+		return nil, err
+	}
 	pub, err := parseEd25519PublicAndFingerprint(req.PublicKey, req.KeyFingerprint)
 	if err != nil {
 		return nil, err
@@ -434,9 +445,16 @@ func SignOfflineRequest(p OfflineRequestPayload, priv ed25519.PrivateKey) (Offli
 	return OfflineLicenseRequest{OfflineRequestPayload: p, Signature: base64.StdEncoding.EncodeToString(sig)}, nil
 }
 
-func VerifyOfflineRequest(req OfflineLicenseRequest) (ed25519.PublicKey, error) {
+func VerifyOfflineRequest(req OfflineLicenseRequest, now time.Time) (ed25519.PublicKey, error) {
 	if !ids.IsUUID(ids.Normalize(req.InstanceID)) {
 		return nil, errors.New("instance_id must be a canonical UUID")
+	}
+	if err := validateInstallationMetadata(req.Name, req.Platform, req.Region, req.ServerVersion); err != nil {
+		return nil, err
+	}
+	ts, err := time.Parse(time.RFC3339, strings.TrimSpace(req.Timestamp))
+	if err != nil || ts.After(now.Add(CheckInSkew)) || now.Sub(ts) > OfflineRequestMaxAge {
+		return nil, errors.New("offline request timestamp is expired or invalid")
 	}
 	pub, err := parseEd25519PublicAndFingerprint(req.PublicKey, req.KeyFingerprint)
 	if err != nil {
@@ -450,6 +468,40 @@ func VerifyOfflineRequest(req OfflineLicenseRequest) (ed25519.PublicKey, error) 
 		return nil, err
 	}
 	return pub, nil
+}
+
+func validateInstallationMetadata(name, platform, region, serverVersion string) error {
+	if len(name) > 200 {
+		return errors.New("name must be <= 200 chars")
+	}
+	if len(platform) > 64 {
+		return errors.New("platform must be <= 64 chars")
+	}
+	if len(region) > 64 {
+		return errors.New("region must be <= 64 chars")
+	}
+	if len(serverVersion) > 64 {
+		return errors.New("server_version must be <= 64 chars")
+	}
+	return nil
+}
+
+func computeAuthoritativeLicenseState(latest *IssuedLicense, now time.Time) string {
+	if latest == nil {
+		return "unlicensed"
+	}
+	if latest.RevokedAt != nil {
+		return "revoked"
+	}
+	if latest.Term != "perpetual" && latest.ExpiresAt != nil {
+		if now.After(latest.ExpiresAt.Add(LicenseGraceWindow)) {
+			return "expired"
+		}
+		if now.After(*latest.ExpiresAt) {
+			return "grace"
+		}
+	}
+	return "valid"
 }
 
 func parseEd25519PublicAndFingerprint(pubB64, fp string) (ed25519.PublicKey, error) {
