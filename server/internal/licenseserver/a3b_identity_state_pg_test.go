@@ -49,4 +49,28 @@ func TestPGStoreA3bParitySuite(t *testing.T) {
 		h := newTestHarnessWithStore(t, st)
 		runStoreParityInactiveCustomerAndRekey(t, st, h)
 	})
+	t.Run("RekeyStepUpOrderAndSecretFreeAudit", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, pool := testpg.CentralDB(t, ctx, true)
+		st := NewPGStore(pool)
+		h := newTestHarnessWithStore(t, st)
+		runStoreParityRekeyStepUpOrderAndSecretFreeAudit(t, st, h)
+	})
+	t.Run("IssueLicenseTransactionalKeyBinding", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, pool := testpg.CentralDB(t, ctx, true)
+		st := NewPGStore(pool)
+		h := newTestHarnessWithStore(t, st)
+		runStoreParityIssueLicenseTransactionalKeyBinding(t, st, h)
+	})
+	t.Run("PostRekeyIssuanceAndCheckInFlow", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, pool := testpg.CentralDB(t, ctx, true)
+		st := NewPGStore(pool)
+		h := newTestHarnessWithStore(t, st)
+		runStoreParityPostRekeyIssuanceAndCheckInFlow(t, st, h)
+	})
 }

@@ -572,11 +572,25 @@ func runStoreParityInactiveCustomerAndRekey(t *testing.T, st Store, h *testHarne
 	pub2, priv2, fp2 := newInstKeys(t)
 	offReq2, _ := ExportOfflineRequest(identity.Identity{ID: instID, PublicKey: pub2, PrivateKey: priv2, Fingerprint: fp2}, "0.3.0", h.now)
 
-	// Offline sign to different key/customer without confirm_rekey -> 409 rekey_required.
+	// Offline sign to different key/customer is ALWAYS rejected with 409 rekey_required (even with confirm_rekey).
 	if rec := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
 		"customer_id": c2.ID, "seats": 25, "edition": "enterprise", "term": "annual", "months": 12, "request": offReq2,
 	}, op); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "rekey_required") {
-		t.Fatalf("offline sign without confirm_rekey = %d %s, want 409 rekey_required", rec.Code, rec.Body.String())
+		t.Fatalf("offline sign without rekey = %d %s, want 409 rekey_required", rec.Code, rec.Body.String())
+	}
+	if rec := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+		"customer_id": c2.ID, "seats": 25, "edition": "enterprise", "term": "annual", "months": 12,
+		"confirm_rekey": true, "rekey_reason": "Attempted offline bypass", "request": offReq2,
+	}, op); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "rekey_required") {
+		t.Fatalf("offline sign with confirm_rekey = %d %s, want 409 rekey_required", rec.Code, rec.Body.String())
+	}
+	// Verify installation remains bound to c1 + fp1 and no rekey audit was emitted.
+	instPreRekey, err := st.GetInstallation(ctx, instID, h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if instPreRekey.CustomerID != c1.ID || !strings.EqualFold(instPreRekey.KeyFingerprint, fp1) {
+		t.Fatalf("offline sign mutated binding on 409: %+v", instPreRekey)
 	}
 
 	// Operator role cannot call /rekey.
@@ -614,38 +628,75 @@ func runStoreParityInactiveCustomerAndRekey(t *testing.T, st Store, h *testHarne
 		t.Fatalf("valid rekey = %d %s", rekeyRec.Code, rekeyRec.Body.String())
 	}
 
-	// Check-in with old key now fails (401), check-in with new key succeeds (200).
+	// Check-in with old key now fails (401), check-in with new key succeeds (200) and does NOT return old fp1 SignedFile.
 	ciOld, _ := SignCheckIn(CheckInPayload{InstanceID: instID, KeyFingerprint: fp1, Timestamp: h.now.Format(time.RFC3339)}, priv1)
 	if rec := h.do(http.MethodPost, "/v1/installations/checkin", ciOld, nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("old key checkin after rekey = %d, want 401", rec.Code)
 	}
 	ciNew, _ := SignCheckIn(CheckInPayload{InstanceID: instID, KeyFingerprint: fp2, Timestamp: h.now.Format(time.RFC3339)}, priv2)
-	if rec := h.do(http.MethodPost, "/v1/installations/checkin", ciNew, nil); rec.Code != http.StatusOK {
-		t.Fatalf("new key checkin after rekey = %d %s, want 200", rec.Code, rec.Body.String())
+	ciNewRec := h.do(http.MethodPost, "/v1/installations/checkin", ciNew, nil)
+	if ciNewRec.Code != http.StatusOK {
+		t.Fatalf("new key checkin after rekey = %d %s, want 200", ciNewRec.Code, ciNewRec.Body.String())
+	}
+	var ciNewResp CheckInResponse
+	if err := json.Unmarshal(ciNewRec.Body.Bytes(), &ciNewResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(ciNewResp.License) != 0 || !ciNewResp.Revoked {
+		t.Fatalf("expected post-rekey checkin before new license to omit old license and mark revoked=true, got %+v", ciNewResp)
 	}
 
-	// Offline sign with confirm_rekey + rekey_reason to a 3rd key succeeds and records installation.rekey + license.offline_sign.
-	pub3, priv3, fp3 := newInstKeys(t)
-	offReq3, _ := ExportOfflineRequest(identity.Identity{ID: instID, PublicKey: pub3, PrivateKey: priv3, Fingerprint: fp3}, "0.3.1", h.now)
-	offSignRekey := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
-		"customer_id": c2.ID, "seats": 40, "edition": "enterprise", "term": "annual", "months": 12,
-		"confirm_rekey": true, "rekey_reason": "Second hardware swap", "request": offReq3,
-	}, op)
-	if offSignRekey.Code != http.StatusCreated {
-		t.Fatalf("offline sign with confirm_rekey = %d %s", offSignRekey.Code, offSignRekey.Body.String())
+	// Flag duplicate_warning on instID, then perform same-binding offline sign (even with confirm_rekey=true):
+	// it must succeed, keep binding unchanged, NEVER clear duplicate_warning, and emit NO installation.rekey audit.
+	if err := st.FlagDuplicateIdentity(ctx, instID, "suspected clone", "198.51.100.9", h.now); err != nil {
+		t.Fatal(err)
 	}
-	audEntries, err := st.ListAudit(ctx, 200)
+	audBeforeSameOffline, err := st.ListAudit(ctx, 200)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rekeyAudits := 0
-	for _, e := range audEntries {
+	sameBindOffline := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+		"customer_id": c2.ID, "seats": 40, "edition": "enterprise", "term": "annual", "months": 12,
+		"confirm_rekey": true, "rekey_reason": "should not rekey or clear warning", "request": offReq2,
+	}, op)
+	if sameBindOffline.Code != http.StatusCreated {
+		t.Fatalf("same-binding offline sign = %d %s, want 201", sameBindOffline.Code, sameBindOffline.Body.String())
+	}
+	instAfterSameOffline, err := st.GetInstallation(ctx, instID, h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !instAfterSameOffline.DuplicateWarning || instAfterSameOffline.DuplicateWarningReason != "suspected clone" || instAfterSameOffline.DuplicateWarningAt == nil {
+		t.Fatalf("same-binding offline sign cleared duplicate_warning: %+v", instAfterSameOffline)
+	}
+	audAfterSameOffline, err := st.ListAudit(ctx, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rekeyCountBefore := 0
+	for _, e := range audBeforeSameOffline {
 		if e.Action == "installation.rekey" && e.TargetID == instID {
-			rekeyAudits++
+			rekeyCountBefore++
 		}
 	}
-	if rekeyAudits < 2 {
-		t.Fatalf("expected >= 2 installation.rekey audits, got %d", rekeyAudits)
+	rekeyCountAfter := 0
+	for _, e := range audAfterSameOffline {
+		if e.Action == "installation.rekey" && e.TargetID == instID {
+			rekeyCountAfter++
+		}
+	}
+	if rekeyCountBefore != 1 || rekeyCountAfter != 1 {
+		t.Fatalf("expected exactly 1 installation.rekey audit before/after same-binding offline sign, got %d -> %d", rekeyCountBefore, rekeyCountAfter)
+	}
+
+	// Offline sign with confirm_rekey to a 3rd key still rejected (409 rekey_required).
+	pub3, priv3, fp3 := newInstKeys(t)
+	offReq3, _ := ExportOfflineRequest(identity.Identity{ID: instID, PublicKey: pub3, PrivateKey: priv3, Fingerprint: fp3}, "0.3.1", h.now)
+	if rec := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+		"customer_id": c2.ID, "seats": 40, "edition": "enterprise", "term": "annual", "months": 12,
+		"confirm_rekey": true, "rekey_reason": "Second hardware swap", "request": offReq3,
+	}, op); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "rekey_required") {
+		t.Fatalf("offline sign with confirm_rekey to new key = %d %s, want 409 rekey_required", rec.Code, rec.Body.String())
 	}
 
 	// Owner rekey via raw public_key + key_fingerprint (without offline_request) also succeeds.
@@ -671,6 +722,294 @@ func runStoreParityInactiveCustomerAndRekey(t *testing.T, st Store, h *testHarne
 	}, priv4)
 	if rec := h.do(http.MethodPost, "/v1/installations/activate", actAfterMove, nil); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "customer_mismatch") {
 		t.Fatalf("activate c1 code on inst moved to c2 = %d %s, want 409 customer_mismatch", rec.Code, rec.Body.String())
+	}
+}
+
+func runStoreParityRekeyStepUpOrderAndSecretFreeAudit(t *testing.T, st Store, h *testHarness) {
+	t.Helper()
+	ctx := context.Background()
+	op := h.signIn(h.opEmail, h.opPass, h.opTOTP)
+	owner := h.signIn(h.ownerEmail, h.ownerPass, h.ownerTOTP)
+
+	custRec := h.do(http.MethodPost, "/v1/customers", map[string]string{"name": "StepUp Audit Cust"}, op)
+	if custRec.Code != http.StatusCreated {
+		t.Fatalf("create customer = %d %s", custRec.Code, custRec.Body.String())
+	}
+	var cust Customer
+	_ = json.Unmarshal(custRec.Body.Bytes(), &cust)
+
+	instID := newUUIDString()
+	pub1, priv1, fp1 := newInstKeys(t)
+	offReq1, _ := ExportOfflineRequest(identity.Identity{ID: instID, PublicKey: pub1, PrivateKey: priv1, Fingerprint: fp1}, "0.2.0", h.now)
+	if rec := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+		"customer_id": cust.ID, "seats": 10, "edition": "enterprise", "term": "annual", "months": 12, "request": offReq1,
+	}, op); rec.Code != http.StatusCreated {
+		t.Fatalf("initial offline sign = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Bad password with malformed public_key, malformed fingerprint, invalid customer_id, and empty reason
+	// must fail step-up FIRST (401, not 400) and emit secret-free installation.rekey_denied.
+	badAttempt := "wrong-test-input-value-1"
+	badCode := "999888"
+	badPub := "not-valid-base64-input"
+	if rec := h.do(http.MethodPost, "/v1/installations/"+instID+"/rekey", map[string]any{
+		"password":        badAttempt,
+		"totp_code":       badCode,
+		"reason":          "",
+		"customer_id":     "not-a-uuid",
+		"public_key":      badPub,
+		"key_fingerprint": "short",
+	}, owner); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bad password with malformed payload = %d %s, want 401", rec.Code, rec.Body.String())
+	}
+
+	// Valid password + bad TOTP with malformed offline_request must fail step-up FIRST (401, not 400)
+	// and emit secret-free installation.rekey_denied.
+	if rec := h.do(http.MethodPost, "/v1/installations/"+instID+"/rekey", map[string]any{
+		"password":  h.ownerPass,
+		"totp_code": badCode,
+		"reason":    "",
+		"offline_request": map[string]any{
+			"instance_id":     "00000000-0000-0000-0000-000000000000",
+			"public_key":      badPub,
+			"key_fingerprint": "bad",
+			"timestamp":       "invalid",
+			"signature":       "invalid",
+		},
+	}, owner); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bad totp with malformed offline_request = %d %s, want 401", rec.Code, rec.Body.String())
+	}
+
+	audEntries, err := st.ListAudit(ctx, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var deniedReasons []string
+	for _, e := range audEntries {
+		if e.Action != "installation.rekey_denied" || e.TargetID != instID {
+			continue
+		}
+		rawDetails := string(e.Details)
+		for _, forbidden := range []string{h.ownerPass, badAttempt, badCode, badPub} {
+			if strings.Contains(rawDetails, forbidden) {
+				t.Fatalf("installation.rekey_denied leaked secret %q in details: %s", forbidden, rawDetails)
+			}
+		}
+		var details struct {
+			Reason string `json:"reason"`
+		}
+		_ = json.Unmarshal(e.Details, &details)
+		deniedReasons = append(deniedReasons, details.Reason)
+	}
+	if len(deniedReasons) != 2 {
+		t.Fatalf("expected 2 installation.rekey_denied entries, got %d (%v)", len(deniedReasons), deniedReasons)
+	}
+
+	// Owner without TOTP enrolled must receive 403 totp_required before payload validation.
+	noTotpEmail := "owner-no-totp@vendor.example"
+	noTotpInput := "unenrolled-test-input-" + "1234"
+	noTotpHash, _ := auth.HashPassword(noTotpInput)
+	if _, err := st.CreateOperator(ctx, OperatorCreate{
+		Email: noTotpEmail, DisplayName: "Owner No2FA", Role: RoleOwner, PasswordHash: noTotpHash, TOTPSecretSealed: "",
+	}, h.now); err != nil {
+		t.Fatal(err)
+	}
+	noTotpSessVal := "unenrolled-session-" + newUUIDString()
+	if err := st.CreateSession(ctx, func() string {
+		opRec, _ := st.GetOperatorByEmail(ctx, noTotpEmail)
+		return opRec.ID
+	}(), auth.HashToken(noTotpSessVal), h.now.Add(time.Hour), h.now); err != nil {
+		t.Fatal(err)
+	}
+	noTotpCookie := &http.Cookie{Name: SessionCookie, Value: noTotpSessVal}
+	// Note: requireRole gates unenrolled non-viewer accounts with 403 totp_enrollment_required before the handler,
+	// and even if an unenrolled owner reached the handler, actor.TOTPSecretSealed == "" returns 403.
+	if rec := h.do(http.MethodPost, "/v1/installations/"+instID+"/rekey", map[string]any{
+		"password": noTotpInput, "totp_code": "123456", "public_key": "bad",
+	}, noTotpCookie); rec.Code != http.StatusForbidden {
+		t.Fatalf("unenrolled owner rekey = %d %s, want 403", rec.Code, rec.Body.String())
+	}
+}
+
+func runStoreParityIssueLicenseTransactionalKeyBinding(t *testing.T, st Store, h *testHarness) {
+	t.Helper()
+	ctx := context.Background()
+	op := h.signIn(h.opEmail, h.opPass, h.opTOTP)
+
+	custRec := h.do(http.MethodPost, "/v1/customers", map[string]string{"name": "IssueBinding Cust"}, op)
+	var cust Customer
+	_ = json.Unmarshal(custRec.Body.Bytes(), &cust)
+
+	instID := newUUIDString()
+	pub1, priv1, fp1 := newInstKeys(t)
+	offReq1, _ := ExportOfflineRequest(identity.Identity{ID: instID, PublicKey: pub1, PrivateKey: priv1, Fingerprint: fp1}, "0.2.0", h.now)
+	if rec := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+		"customer_id": cust.ID, "seats": 10, "edition": "essential", "term": "monthly", "months": 1, "request": offReq1,
+	}, op); rec.Code != http.StatusCreated {
+		t.Fatalf("offline sign = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Rekey installation to fp2 (passing valid UUID actorID for PGStore).
+	ownerActor, err := st.GetOperatorByEmail(ctx, h.ownerEmail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opActor, err := st.GetOperatorByEmail(ctx, h.opEmail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub2, _, fp2 := newInstKeys(t)
+	if _, err := st.RekeyInstallation(ctx, instID, "", base64.StdEncoding.EncodeToString(pub2), fp2, "concurrent rekey", ownerActor.ID, h.ownerEmail, h.now); err != nil {
+		t.Fatal(err)
+	}
+
+	// Attempt IssueLicense with stale expectedKeyFingerprint (fp1) -> ErrInstallationKeyMismatch.
+	lfStale, rawStale, keyIDStale, err := h.authority.SignLicenseV2(instID, fp1, 20, "enterprise", "annual", 12, 0, h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleLic := IssuedLicense{
+		InstallationID: instID, KeyID: keyIDStale, FormatVersion: 2,
+		Seats: lfStale.License.Seats, Edition: lfStale.License.Edition, Term: lfStale.License.Term,
+		IssuedAt: lfStale.License.IssuedAt, ExpiresAt: lfStale.License.ExpiresAt,
+		SignedFile: rawStale,
+	}
+	if _, err := st.IssueLicense(ctx, staleLic, fp1, opActor.ID, h.opEmail, h.now); !errors.Is(err, ErrInstallationKeyMismatch) {
+		t.Fatalf("IssueLicense with stale fp1 = %v, want ErrInstallationKeyMismatch", err)
+	}
+	if _, err := st.IssueLicense(ctx, staleLic, "", opActor.ID, h.opEmail, h.now); !errors.Is(err, ErrInstallationKeyMismatch) {
+		t.Fatalf("IssueLicense with empty expectedKeyFingerprint = %v, want ErrInstallationKeyMismatch", err)
+	}
+
+	// IssueLicense with current locked fp2 succeeds.
+	lfNew, rawNew, keyIDNew, err := h.authority.SignLicenseV2(instID, fp2, 20, "enterprise", "annual", 12, 0, h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued, err := st.IssueLicense(ctx, IssuedLicense{
+		InstallationID: instID, KeyID: keyIDNew, FormatVersion: 2,
+		Seats: lfNew.License.Seats, Edition: lfNew.License.Edition, Term: lfNew.License.Term,
+		IssuedAt: lfNew.License.IssuedAt, ExpiresAt: lfNew.License.ExpiresAt,
+		SignedFile: rawNew,
+	}, fp2, opActor.ID, h.opEmail, h.now)
+	if err != nil {
+		t.Fatalf("IssueLicense with matching fp2 failed: %v", err)
+	}
+	inst, err := st.GetInstallation(ctx, instID, h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inst.LatestLicense == nil || inst.LatestLicense.ID != issued.ID || inst.LicenseState != "valid" {
+		t.Fatalf("unexpected installation state after IssueLicense: %+v", inst)
+	}
+}
+
+func runStoreParityPostRekeyIssuanceAndCheckInFlow(t *testing.T, st Store, h *testHarness) {
+	t.Helper()
+	ctx := context.Background()
+	// Start an HTTP server so we exercise client.CheckIn / client.Activate end-to-end (VerifyForInstallation).
+	srv := httptest.NewServer(h.handler)
+	defer srv.Close()
+	op := h.signIn(h.opEmail, h.opPass, h.opTOTP)
+	owner := h.signIn(h.ownerEmail, h.ownerPass, h.ownerTOTP)
+
+	custRec := h.do(http.MethodPost, "/v1/customers", map[string]string{"name": "PostRekey Flow Cust"}, op)
+	var cust Customer
+	_ = json.Unmarshal(custRec.Body.Bytes(), &cust)
+
+	createCode := func() string {
+		rec := h.do(http.MethodPost, "/v1/activation-codes", map[string]any{
+			"customer_id": cust.ID, "seats": 30, "edition": "enterprise", "term": "annual", "duration_months": 12, "valid_hours": 24,
+		}, op)
+		var out struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.Code
+	}
+
+	instID := newUUIDString()
+	pub1, priv1, fp1 := newInstKeys(t)
+	id1 := identity.Identity{ID: instID, PublicKey: pub1, PrivateKey: priv1, Fingerprint: fp1}
+	ring := h.authority.KeyRing()
+
+	// 1. Activate installation with key 1.
+	code1 := createCode()
+	lf1, err := Activate(ctx, srv.URL, code1, id1, "0.2.0", h.now, ring)
+	if err != nil {
+		t.Fatalf("initial Activate failed: %v", err)
+	}
+	if lf1.License.InstanceKeyFingerprint != fp1 {
+		t.Fatalf("initial license fingerprint = %s, want %s", lf1.License.InstanceKeyFingerprint, fp1)
+	}
+	ci1, err := CheckIn(ctx, srv.URL, id1, CheckInPayload{Timestamp: h.now.Format(time.RFC3339)}, ring)
+	if err != nil || ci1.Revoked || len(ci1.License) == 0 {
+		t.Fatalf("initial CheckIn failed: out=%+v err=%v", ci1, err)
+	}
+
+	// 2. Owner rekeys installation to key 2 (advance 30s so step-up uses next TOTP step after signIn).
+	h.advance(30 * time.Second)
+	pub2, priv2, fp2 := newInstKeys(t)
+	id2 := identity.Identity{ID: instID, PublicKey: pub2, PrivateKey: priv2, Fingerprint: fp2}
+	totp2, _ := auth.TOTPCode(h.ownerTOTP, uint64(h.now.Unix()/30))
+	rekeyRec := h.do(http.MethodPost, "/v1/installations/"+instID+"/rekey", map[string]any{
+		"password": h.ownerPass, "totp_code": totp2, "reason": "Host migration",
+		"public_key": base64.StdEncoding.EncodeToString(pub2), "key_fingerprint": fp2,
+	}, owner)
+	if rekeyRec.Code != http.StatusOK {
+		t.Fatalf("rekey to fp2 = %d %s", rekeyRec.Code, rekeyRec.Body.String())
+	}
+
+	// 3. Before issuing a new license, CheckIn with key 2 must succeed without returning old fp1 SignedFile.
+	ciPreIssue, err := CheckIn(ctx, srv.URL, id2, CheckInPayload{Timestamp: h.now.Format(time.RFC3339)}, ring)
+	if err != nil {
+		t.Fatalf("post-rekey CheckIn before new license failed: %v", err)
+	}
+	if !ciPreIssue.Revoked || len(ciPreIssue.License) != 0 {
+		t.Fatalf("expected post-rekey pre-issue CheckIn to report revoked=true and empty license, got %+v", ciPreIssue)
+	}
+
+	// 4. Issue a new license via POST /v1/installations/{id}/licenses; CheckIn with key 2 now returns valid fp2 license.
+	issRec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", map[string]any{
+		"seats": 50, "edition": "enterprise", "term": "annual", "months": 12,
+	}, op)
+	if issRec.Code != http.StatusCreated {
+		t.Fatalf("post-rekey manual license issue = %d %s", issRec.Code, issRec.Body.String())
+	}
+	ciPostIssue, err := CheckIn(ctx, srv.URL, id2, CheckInPayload{Timestamp: h.now.Format(time.RFC3339)}, ring)
+	if err != nil {
+		t.Fatalf("post-rekey CheckIn after issuing new license failed: %v", err)
+	}
+	if ciPostIssue.Revoked || len(ciPostIssue.License) == 0 {
+		t.Fatalf("expected valid license on post-rekey CheckIn, got %+v", ciPostIssue)
+	}
+	lp2, err := license.VerifyForInstallation(ciPostIssue.License, ring, instID, fp2)
+	if err != nil || lp2.Seats != 50 {
+		t.Fatalf("post-rekey issued license failed VerifyForInstallation: lp=%+v err=%v", lp2, err)
+	}
+
+	// 5. Rekey again to key 3, then activate online with a new activation code for key 3.
+	h.advance(30 * time.Second)
+	pub3, priv3, fp3 := newInstKeys(t)
+	id3 := identity.Identity{ID: instID, PublicKey: pub3, PrivateKey: priv3, Fingerprint: fp3}
+	totp3, _ := auth.TOTPCode(h.ownerTOTP, uint64(h.now.Unix()/30))
+	if rec := h.do(http.MethodPost, "/v1/installations/"+instID+"/rekey", map[string]any{
+		"password": h.ownerPass, "totp_code": totp3, "reason": "Second key rotation",
+		"public_key": base64.StdEncoding.EncodeToString(pub3), "key_fingerprint": fp3,
+	}, owner); rec.Code != http.StatusOK {
+		t.Fatalf("rekey to fp3 = %d %s", rec.Code, rec.Body.String())
+	}
+	code2 := createCode()
+	lf3, err := Activate(ctx, srv.URL, code2, id3, "0.2.1", h.now, ring)
+	if err != nil {
+		t.Fatalf("post-rekey Activate failed: %v", err)
+	}
+	if lf3.License.InstanceKeyFingerprint != fp3 {
+		t.Fatalf("post-rekey activated license fp = %s, want %s", lf3.License.InstanceKeyFingerprint, fp3)
+	}
+	ci3, err := CheckIn(ctx, srv.URL, id3, CheckInPayload{Timestamp: h.now.Format(time.RFC3339)}, ring)
+	if err != nil || ci3.Revoked || len(ci3.License) == 0 {
+		t.Fatalf("post-rekey Activate CheckIn failed: out=%+v err=%v", ci3, err)
 	}
 }
 
@@ -708,6 +1047,24 @@ func TestExplicitRekeyFlow(t *testing.T) {
 	st := NewMemStore()
 	h := newTestHarnessWithStore(t, st)
 	runStoreParityInactiveCustomerAndRekey(t, st, h)
+}
+
+func TestRekeyStepUpOrderAndSecretFreeAudit(t *testing.T) {
+	st := NewMemStore()
+	h := newTestHarnessWithStore(t, st)
+	runStoreParityRekeyStepUpOrderAndSecretFreeAudit(t, st, h)
+}
+
+func TestIssueLicenseTransactionalKeyBinding(t *testing.T) {
+	st := NewMemStore()
+	h := newTestHarnessWithStore(t, st)
+	runStoreParityIssueLicenseTransactionalKeyBinding(t, st, h)
+}
+
+func TestPostRekeyIssuanceAndCheckInFlow(t *testing.T) {
+	st := NewMemStore()
+	h := newTestHarnessWithStore(t, st)
+	runStoreParityPostRekeyIssuanceAndCheckInFlow(t, st, h)
 }
 
 func TestManualIssuanceTermCapAndOfflineRequestExpiry(t *testing.T) {
@@ -805,12 +1162,18 @@ func TestEmbeddedUIRekeyAndOfflineConfirmControls(t *testing.T) {
 		`id="rekey-reason"`,
 		`id="rekey-password"`,
 		`id="rekey-totp"`,
+	} {
+		if !strings.Contains(html, marker) {
+			t.Fatalf("embedded UI HTML missing %s", marker)
+		}
+	}
+	for _, removed := range []string{
 		`id="offline-rekey-box"`,
 		`id="offline-confirm-rekey"`,
 		`id="offline-rekey-reason"`,
 	} {
-		if !strings.Contains(html, marker) {
-			t.Fatalf("embedded UI HTML missing %s", marker)
+		if strings.Contains(html, removed) {
+			t.Fatalf("embedded UI HTML still contains removed bypass control %s", removed)
 		}
 	}
 
@@ -821,13 +1184,14 @@ func TestEmbeddedUIRekeyAndOfflineConfirmControls(t *testing.T) {
 	js := jsRec.Body.String()
 	for _, marker := range []string{
 		`'/rekey'`,
-		`confirm_rekey`,
-		`rekey_reason`,
 		`rekey_required`,
 		`state.operator.role === 'owner'`,
 	} {
 		if !strings.Contains(js, marker) {
 			t.Fatalf("embedded UI app.js missing %s", marker)
 		}
+	}
+	if strings.Contains(js, `confirm_rekey`) {
+		t.Fatal("embedded UI app.js still contains confirm_rekey bypass")
 	}
 }

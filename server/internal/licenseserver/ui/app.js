@@ -1142,9 +1142,6 @@
     $('tab-offline').classList.toggle('hidden', next !== 'offline');
     $('offline-req-file').value = '';
     $('offline-req-json').value = '';
-    if ($('offline-confirm-rekey')) $('offline-confirm-rekey').checked = false;
-    if ($('offline-rekey-reason')) $('offline-rekey-reason').value = '';
-    if ($('offline-rekey-box')) $('offline-rekey-box').classList.add('hidden');
   }
 
   function navigate(name, focus = true) {
@@ -1339,11 +1336,6 @@
       if (requestGeneration !== generation) return;
       const term = $('offline-term').value;
       const m = Number($('offline-months').value);
-      const confirmRekey = Boolean($('offline-confirm-rekey') && $('offline-confirm-rekey').checked);
-      const rekeyReason = $('offline-rekey-reason') ? $('offline-rekey-reason').value.trim() : '';
-      if (confirmRekey && !rekeyReason) {
-        throw new Error('Isi alasan rekey sebelum mengonfirmasi rekey instalasi.');
-      }
       const res = await api('POST', '/v1/offline/sign', {
         customer_id: $('offline-customer').value,
         seats: Number($('offline-seats').value),
@@ -1351,24 +1343,20 @@
         term,
         months: term === 'perpetual' ? 0 : m,
         maintenance_months: term === 'perpetual' ? m : 0,
-        confirm_rekey: confirmRekey,
-        rekey_reason: rekeyReason,
         request: parsedReq
       });
       if (requestGeneration !== generation) return;
-      if ($('offline-confirm-rekey')) $('offline-confirm-rekey').checked = false;
-      if ($('offline-rekey-reason')) $('offline-rekey-reason').value = '';
-      if ($('offline-rekey-box')) $('offline-rekey-box').classList.add('hidden');
       $('offline-license-json').textContent = JSON.stringify(res.data.license, null, 2);
       $('offline-result').classList.remove('hidden');
       showAlert('Lisensi offline ditandatangani.', false);
       await loadAll().catch(() => {});
     } catch (e) {
       if (requestGeneration === generation) {
-        if (e.status === 409 && e.code === 'rekey_required' && $('offline-rekey-box')) {
-          $('offline-rekey-box').classList.remove('hidden');
+        if (e.status === 409 && e.code === 'rekey_required') {
+          showAlert('Instalasi sudah terdaftar dengan kunci atau pelanggan berbeda. Pemilik (owner) harus melakukan rekey terlebih dahulu melalui tab Instalasi → Rekey.', true);
+        } else {
+          showAlert(e.message, true);
         }
-        showAlert(e.message, true);
       }
     } finally {
       submit.disabled = false;

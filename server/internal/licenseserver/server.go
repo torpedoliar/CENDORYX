@@ -516,6 +516,32 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
+		if actor.TOTPSecretSealed == "" {
+			writeError(w, http.StatusForbidden, "totp_required", "2FA TOTP must be enabled before rekeying installations")
+			return
+		}
+		now := opts.now()
+		denyAudit := func(denyReason string) {
+			_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+				OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+				Action: "installation.rekey_denied", TargetType: "installation", TargetID: id,
+				Details: mustAuditJSON(map[string]any{"reason": denyReason}),
+			})
+		}
+		if !operatorPasswordMatches(actor, req.Password) {
+			denyAudit("invalid_password")
+			writeError(w, http.StatusUnauthorized, "unauthenticated", "current password is required")
+			return
+		}
+		if err := verifyAndConsumeOperatorTOTP(r.Context(), opts, actor, req.TOTPCode, now); err != nil {
+			if errors.Is(err, auth.ErrInvalidTOTP) {
+				denyAudit("invalid_totp")
+				writeError(w, http.StatusUnauthorized, "unauthenticated", "valid authenticator code is required")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "error", "two-factor verification failed")
+			return
+		}
 		reason := strings.TrimSpace(req.Reason)
 		if reason == "" || len(reason) > 500 {
 			writeError(w, http.StatusBadRequest, "invalid_request", "reason is required (1..500 chars)")
@@ -529,7 +555,6 @@ func NewHandler(opts Options) http.Handler {
 				return
 			}
 		}
-		now := opts.now()
 		var pubKey, keyFP string
 		if req.OfflineRequest != nil {
 			off := *req.OfflineRequest
@@ -552,31 +577,6 @@ func NewHandler(opts Options) http.Handler {
 			}
 			pubKey = strings.TrimSpace(req.PublicKey)
 			keyFP = strings.ToLower(strings.TrimSpace(req.KeyFingerprint))
-		}
-		if actor.TOTPSecretSealed == "" {
-			writeError(w, http.StatusForbidden, "totp_required", "2FA TOTP must be enabled before rekeying installations")
-			return
-		}
-		denyAudit := func(denyReason string) {
-			_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
-				OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
-				Action: "installation.rekey_denied", TargetType: "installation", TargetID: id,
-				Details: mustAuditJSON(map[string]any{"reason": denyReason}),
-			})
-		}
-		if !operatorPasswordMatches(actor, req.Password) {
-			denyAudit("invalid_password")
-			writeError(w, http.StatusUnauthorized, "unauthenticated", "current password is required")
-			return
-		}
-		if err := verifyAndConsumeOperatorTOTP(r.Context(), opts, actor, req.TOTPCode, now); err != nil {
-			if errors.Is(err, auth.ErrInvalidTOTP) {
-				denyAudit("invalid_totp")
-				writeError(w, http.StatusUnauthorized, "unauthenticated", "valid authenticator code is required")
-				return
-			}
-			writeError(w, http.StatusInternalServerError, "error", "two-factor verification failed")
-			return
 		}
 		updated, err := opts.Store.RekeyInstallation(r.Context(), id, custID, pubKey, keyFP, reason, actor.ID, actor.Email, now)
 		switch {
@@ -638,9 +638,13 @@ func NewHandler(opts Options) http.Handler {
 			MaintenanceUntil: lf.License.MaintenanceUntil,
 			SignedFile:       raw,
 			IssuedBy:         actor.ID,
-		}, actor.ID, actor.Email, now)
+		}, inst.KeyFingerprint, actor.ID, actor.Email, now)
 		if errors.Is(err, ErrCustomerInactive) {
 			writeError(w, http.StatusConflict, "customer_inactive", "customer is inactive")
+			return
+		}
+		if errors.Is(err, ErrInstallationKeyMismatch) {
+			writeError(w, http.StatusConflict, "key_mismatch", "installation public key changed during issuance; retry")
 			return
 		}
 		if errors.Is(err, ErrNotFound) {
@@ -692,8 +696,8 @@ func NewHandler(opts Options) http.Handler {
 			Term              string                `json:"term"`
 			Months            int                   `json:"months"`
 			MaintenanceMonths int                   `json:"maintenance_months"`
-			ConfirmRekey      bool                  `json:"confirm_rekey"`
-			RekeyReason       string                `json:"rekey_reason"`
+			ConfirmRekey      bool                  `json:"confirm_rekey"` // accepted for JSON compat and strictly ignored
+			RekeyReason       string                `json:"rekey_reason"`  // accepted for JSON compat and strictly ignored
 			Request           OfflineLicenseRequest `json:"request"`
 		}
 		if err := decodeJSON(w, r, &req); err != nil {
@@ -703,10 +707,6 @@ func NewHandler(opts Options) http.Handler {
 		custID := ids.Normalize(req.CustomerID)
 		if !ids.IsUUID(custID) {
 			writeError(w, http.StatusBadRequest, "invalid_request", "valid customer_id is required")
-			return
-		}
-		if len(strings.TrimSpace(req.RekeyReason)) > 500 {
-			writeError(w, http.StatusBadRequest, "invalid_request", "rekey_reason must be <= 500 chars")
 			return
 		}
 		now := opts.now()
@@ -733,7 +733,7 @@ func NewHandler(opts Options) http.Handler {
 			MaintenanceUntil: lf.License.MaintenanceUntil,
 			SignedFile:       raw,
 			IssuedBy:         actor.ID,
-		}, req.ConfirmRekey, req.RekeyReason, actor.ID, actor.Email, now)
+		}, actor.ID, actor.Email, now)
 		switch {
 		case errors.Is(err, ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "customer not found")
@@ -742,7 +742,7 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusConflict, "customer_inactive", "customer is inactive")
 			return
 		case errors.Is(err, ErrRekeyRequired):
-			writeError(w, http.StatusConflict, "rekey_required", "installation already belongs to a different key or customer; confirm_rekey and rekey_reason are required")
+			writeError(w, http.StatusConflict, "rekey_required", "installation already belongs to a different key or customer; owner step-up rekey via POST /v1/installations/{id}/rekey is required")
 			return
 		case err != nil:
 			writeError(w, http.StatusInternalServerError, "error", "failed to persist offline signed license")
@@ -1206,7 +1206,7 @@ func handleInstallationCheckIn(w http.ResponseWriter, r *http.Request, opts Opti
 			resp.Revoked = true
 			resp.RevokedAt = updated.LatestLicense.RevokedAt
 			resp.RevokedReason = updated.LatestLicense.RevokedReason
-		} else {
+		} else if licenseMatchesInstallation(updated.LatestLicense.SignedFile, updated.ID, updated.KeyFingerprint) {
 			resp.License = updated.LatestLicense.SignedFile
 		}
 	}
@@ -1215,6 +1215,15 @@ func handleInstallationCheckIn(w http.ResponseWriter, r *http.Request, opts Opti
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func licenseMatchesInstallation(raw []byte, instID, keyFP string) bool {
+	var f license.File
+	if len(raw) == 0 || json.Unmarshal(raw, &f) != nil || f.License.FormatVersion != 2 {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(f.License.InstanceID), strings.TrimSpace(instID)) &&
+		strings.EqualFold(strings.TrimSpace(f.License.InstanceKeyFingerprint), strings.TrimSpace(keyFP))
 }
 
 func requireRole(opts Options, minRole string, next func(http.ResponseWriter, *http.Request, Operator)) http.Handler {

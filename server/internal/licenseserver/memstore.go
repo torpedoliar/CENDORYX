@@ -27,6 +27,8 @@ type MemStore struct {
 	installations map[string]Installation
 	codes         map[string]ActivationCode
 	licenses      map[string]IssuedLicense
+	licenseSeq    map[string]int64
+	nextLicSeq    int64
 	releaseTokens map[string]ReleaseToken
 	releases      map[string]ReleaseRecord
 	setupState    SetupState
@@ -49,6 +51,7 @@ func NewMemStore() *MemStore {
 		installations: make(map[string]Installation),
 		codes:         make(map[string]ActivationCode),
 		licenses:      make(map[string]IssuedLicense),
+		licenseSeq:    make(map[string]int64),
 		releaseTokens: make(map[string]ReleaseToken),
 		releases:      make(map[string]ReleaseRecord),
 		settings:      make(map[string][]byte),
@@ -388,13 +391,31 @@ func (m *MemStore) UpdateCustomer(_ context.Context, id string, in CustomerInput
 	return c, nil
 }
 
+func (m *MemStore) putLicenseLocked(lic IssuedLicense) {
+	if m.licenseSeq == nil {
+		m.licenseSeq = make(map[string]int64)
+	}
+	m.nextLicSeq++
+	m.licenseSeq[lic.ID] = m.nextLicSeq
+	m.licenses[lic.ID] = lic
+}
+
 func (m *MemStore) latestLicenseLocked(instID string) *IssuedLicense {
 	var latest *IssuedLicense
 	for _, l := range m.licenses {
 		if l.InstallationID != instID {
 			continue
 		}
-		if latest == nil || l.IssuedAt.After(latest.IssuedAt) || (l.IssuedAt.Equal(latest.IssuedAt) && l.CreatedAt.After(latest.CreatedAt)) {
+		if latest == nil {
+			cp := l
+			latest = &cp
+			continue
+		}
+		newer := l.IssuedAt.After(latest.IssuedAt) ||
+			(l.IssuedAt.Equal(latest.IssuedAt) && l.CreatedAt.After(latest.CreatedAt)) ||
+			(l.IssuedAt.Equal(latest.IssuedAt) && l.CreatedAt.Equal(latest.CreatedAt) && l.RevokedAt == nil && latest.RevokedAt != nil) ||
+			(l.IssuedAt.Equal(latest.IssuedAt) && l.CreatedAt.Equal(latest.CreatedAt) && (l.RevokedAt == nil) == (latest.RevokedAt == nil) && m.licenseSeq[l.ID] > m.licenseSeq[latest.ID])
+		if newer {
 			cp := l
 			latest = &cp
 		}
@@ -431,7 +452,7 @@ func (m *MemStore) GetInstallation(_ context.Context, id string, now time.Time) 
 	return m.buildInstallationLocked(inst, now), nil
 }
 
-func (m *MemStore) UpsertOfflineInstallationAndLicense(_ context.Context, customerID string, req OfflineLicenseRequest, lic IssuedLicense, confirmRekey bool, rekeyReason, actorID, actorLabel string, now time.Time) (Installation, IssuedLicense, error) {
+func (m *MemStore) UpsertOfflineInstallationAndLicense(_ context.Context, customerID string, req OfflineLicenseRequest, lic IssuedLicense, actorID, actorLabel string, now time.Time) (Installation, IssuedLicense, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cust, ok := m.customers[customerID]
@@ -442,41 +463,30 @@ func (m *MemStore) UpsertOfflineInstallationAndLicense(_ context.Context, custom
 		return Installation{}, IssuedLicense{}, ErrCustomerInactive
 	}
 	newFP := strings.ToLower(strings.TrimSpace(req.KeyFingerprint))
-	reason := strings.TrimSpace(rekeyReason)
 	inst, exists := m.installations[req.InstanceID]
-	var oldCustID, oldFP string
-	rekeyed := false
 	if !exists {
 		inst = Installation{
-			ID:        req.InstanceID,
-			CreatedAt: now,
+			ID:             req.InstanceID,
+			CustomerID:     customerID,
+			PublicKey:      strings.TrimSpace(req.PublicKey),
+			KeyFingerprint: newFP,
+			CreatedAt:      now,
 		}
 	} else if inst.CustomerID != customerID || !strings.EqualFold(inst.KeyFingerprint, newFP) {
-		if !confirmRekey || reason == "" {
-			return Installation{}, IssuedLicense{}, ErrRekeyRequired
-		}
-		oldCustID = inst.CustomerID
-		oldFP = inst.KeyFingerprint
-		rekeyed = true
-		inst.DuplicateWarning = false
-		inst.DuplicateWarningReason = ""
-		inst.DuplicateWarningAt = nil
+		return Installation{}, IssuedLicense{}, ErrRekeyRequired
 	}
-	inst.CustomerID = customerID
-	if req.Name != "" {
-		inst.Name = req.Name
+	if s := strings.TrimSpace(req.Name); s != "" {
+		inst.Name = s
 	}
-	if req.Platform != "" {
-		inst.Platform = req.Platform
+	if s := strings.TrimSpace(req.Platform); s != "" {
+		inst.Platform = s
 	}
-	if req.Region != "" {
-		inst.Region = req.Region
+	if s := strings.TrimSpace(req.Region); s != "" {
+		inst.Region = s
 	}
-	if req.ServerVersion != "" {
-		inst.ServerVersion = req.ServerVersion
+	if s := strings.TrimSpace(req.ServerVersion); s != "" {
+		inst.ServerVersion = s
 	}
-	inst.PublicKey = strings.TrimSpace(req.PublicKey)
-	inst.KeyFingerprint = newFP
 	inst.LicenseState = computeAuthoritativeLicenseState(&lic, now)
 	inst.UpdatedAt = now
 	m.installations[inst.ID] = inst
@@ -484,21 +494,9 @@ func (m *MemStore) UpsertOfflineInstallationAndLicense(_ context.Context, custom
 	lic.ID = newUUIDString()
 	lic.InstallationID = inst.ID
 	lic.CreatedAt = now
-	m.licenses[lic.ID] = lic
-	if rekeyed {
-		m.appendAuditLocked(now, "operator", actorID, actorLabel, "installation.rekey", "installation", inst.ID, map[string]any{
-			"old_customer_id": oldCustID,
-			"new_customer_id": customerID,
-			"old_fingerprint": oldFP,
-			"new_fingerprint": newFP,
-			"reason":          reason,
-		})
-	}
+	m.putLicenseLocked(lic)
 	offlineAudit := map[string]any{
-		"license_id": lic.ID, "seats": lic.Seats, "edition": lic.Edition, "term": lic.Term, "key_id": lic.KeyID, "rekeyed": rekeyed,
-	}
-	if rekeyed {
-		offlineAudit["rekey_reason"] = reason
+		"license_id": lic.ID, "seats": lic.Seats, "edition": lic.Edition, "term": lic.Term, "key_id": lic.KeyID,
 	}
 	m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.offline_sign", "installation", inst.ID, offlineAudit)
 	return m.buildInstallationLocked(inst, now), lic, nil
@@ -525,12 +523,25 @@ func (m *MemStore) RekeyInstallation(_ context.Context, instID, newCustomerID, p
 		targetCustomerID = newCustomerID
 	}
 	newFP := strings.ToLower(strings.TrimSpace(keyFingerprint))
+	keyChanged := !strings.EqualFold(oldFP, newFP)
 	inst.CustomerID = targetCustomerID
 	inst.PublicKey = strings.TrimSpace(publicKey)
 	inst.KeyFingerprint = newFP
 	inst.DuplicateWarning = false
 	inst.DuplicateWarningReason = ""
 	inst.DuplicateWarningAt = nil
+	if keyChanged {
+		for id, l := range m.licenses {
+			if l.InstallationID == instID && l.RevokedAt == nil {
+				t := now
+				l.RevokedAt = &t
+				l.RevokedReason = "installation rekeyed"
+				l.RevokedBy = actorID
+				m.licenses[id] = l
+			}
+		}
+		inst.LicenseState = computeAuthoritativeLicenseState(m.latestLicenseLocked(instID), now)
+	}
 	inst.UpdatedAt = now
 	m.installations[instID] = inst
 	m.appendAuditLocked(now, "operator", actorID, actorLabel, "installation.rekey", "installation", instID, map[string]any{
@@ -543,7 +554,7 @@ func (m *MemStore) RekeyInstallation(_ context.Context, instID, newCustomerID, p
 	return m.buildInstallationLocked(inst, now), nil
 }
 
-func (m *MemStore) IssueLicense(_ context.Context, lic IssuedLicense, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
+func (m *MemStore) IssueLicense(_ context.Context, lic IssuedLicense, expectedKeyFingerprint, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	inst, ok := m.installations[lic.InstallationID]
@@ -553,9 +564,12 @@ func (m *MemStore) IssueLicense(_ context.Context, lic IssuedLicense, actorID, a
 	if c, ok := m.customers[inst.CustomerID]; !ok || !c.Active {
 		return IssuedLicense{}, ErrCustomerInactive
 	}
+	if strings.TrimSpace(expectedKeyFingerprint) == "" || !strings.EqualFold(strings.TrimSpace(inst.KeyFingerprint), strings.TrimSpace(expectedKeyFingerprint)) {
+		return IssuedLicense{}, ErrInstallationKeyMismatch
+	}
 	lic.ID = newUUIDString()
 	lic.CreatedAt = now
-	m.licenses[lic.ID] = lic
+	m.putLicenseLocked(lic)
 	inst.LicenseState = computeAuthoritativeLicenseState(&lic, now)
 	inst.UpdatedAt = now
 	m.installations[inst.ID] = inst
@@ -750,7 +764,7 @@ func (m *MemStore) RedeemActivationCode(_ context.Context, codeHash string, payl
 	inst.LicenseState = computeAuthoritativeLicenseState(&lic, now)
 
 	m.installations[inst.ID] = inst
-	m.licenses[lic.ID] = lic
+	m.putLicenseLocked(lic)
 	target.UsedAt = &now
 	target.UsedByInstallationID = inst.ID
 	m.codes[target.ID] = *target
