@@ -34,6 +34,22 @@ type Authority struct {
 	keys     map[string]loadedKey
 }
 
+// NewAuthorityForRecovery constructs an Authority without reading or decrypting existing
+// database keys, allowing disaster recovery under a new master key before ImportRecoveryPack.
+func NewAuthorityForRecovery(st Store, box *secretbox.Box) (*Authority, error) {
+	if st == nil {
+		return nil, errors.New("store is required for license authority recovery")
+	}
+	if box == nil {
+		return nil, errors.New("master key is required for license authority recovery")
+	}
+	return &Authority{
+		store: st,
+		box:   box,
+		keys:  make(map[string]loadedKey),
+	}, nil
+}
+
 // LoadOrInitAuthority loads existing encrypted authority keys from store, or generates k1
 // on a fresh database. If box cannot decrypt a stored private key, it fails closed.
 func LoadOrInitAuthority(ctx context.Context, st Store, box *secretbox.Box, now time.Time) (*Authority, error) {
@@ -243,22 +259,50 @@ func (a *Authority) ExportRecoveryPack(passphrase, publicURL string, now time.Ti
 	}, passphrase)
 }
 
+// RecoveryOptions controls how ImportRecoveryPackWithOptions handles existing secrets
+// encrypted under an unreachable previous master key.
+type RecoveryOptions struct {
+	ResetUnreadableSecrets bool
+}
+
+// RecoveryReport summarizes a committed recovery pack import without exposing secret values.
+type RecoveryReport struct {
+	Payload         RecoveryPackPayload
+	ResetOperators  []string
+	ClearedSettings []string
+}
+
 // ImportRecoveryPack decrypts data with passphrase, re-seals all authority private seeds
 // under this installation's master key (a.box), persists them atomically, and reloads memory.
-func (a *Authority) ImportRecoveryPack(ctx context.Context, data []byte, passphrase string, _ time.Time) (RecoveryPackPayload, error) {
-	payload, err := OpenRecoveryPack(data, passphrase)
+func (a *Authority) ImportRecoveryPack(ctx context.Context, data []byte, passphrase string, now time.Time) (RecoveryPackPayload, error) {
+	rep, err := a.ImportRecoveryPackWithOptions(ctx, data, passphrase, RecoveryOptions{}, now)
 	if err != nil {
 		return RecoveryPackPayload{}, err
+	}
+	return rep.Payload, nil
+}
+
+// ImportRecoveryPackWithOptions validates data and passphrase before opening any DB transaction,
+// re-seals all authority seeds under a.box, atomically replaces authority keys in-place (preserving
+// license_issued foreign keys) and optionally clears unreadable operator TOTP/settings when
+// opts.ResetUnreadableSecrets is true, then reloads memory after commit.
+func (a *Authority) ImportRecoveryPackWithOptions(ctx context.Context, data []byte, passphrase string, opts RecoveryOptions, now time.Time) (RecoveryReport, error) {
+	if a == nil || a.box == nil || a.store == nil {
+		return RecoveryReport{}, errors.New("authority recovery requires store and master key")
+	}
+	payload, err := OpenRecoveryPack(data, passphrase)
+	if err != nil {
+		return RecoveryReport{}, err
 	}
 	recs := make([]AuthorityKeyRecord, 0, len(payload.Keys))
 	for _, k := range payload.Keys {
 		seed, err := base64.StdEncoding.DecodeString(k.PrivateSeedB64)
 		if err != nil {
-			return RecoveryPackPayload{}, err
+			return RecoveryReport{}, err
 		}
 		sealed, err := a.box.Seal(seed, authorityKeyLabel(k.KeyID))
 		if err != nil {
-			return RecoveryPackPayload{}, fmt.Errorf("re-seal authority key %s: %w", k.KeyID, err)
+			return RecoveryReport{}, fmt.Errorf("re-seal authority key %s: %w", k.KeyID, err)
 		}
 		recs = append(recs, AuthorityKeyRecord{
 			KeyID:            k.KeyID,
@@ -268,13 +312,22 @@ func (a *Authority) ImportRecoveryPack(ctx context.Context, data []byte, passphr
 			CreatedAt:        k.CreatedAt,
 		})
 	}
-	if err := a.store.ReplaceAuthorityKeys(ctx, recs); err != nil {
-		return RecoveryPackPayload{}, fmt.Errorf("persist imported authority keys: %w", err)
+	resetReport, err := a.store.RecoverAuthorityAndSecrets(ctx, recs, a.box, opts.ResetUnreadableSecrets, now)
+	if err != nil {
+		return RecoveryReport{}, err
 	}
-	if err := a.loadAll(recs); err != nil {
-		return RecoveryPackPayload{}, err
+	allRecs, err := a.store.ListAuthorityKeys(ctx)
+	if err != nil {
+		return RecoveryReport{}, fmt.Errorf("reload authority keys after commit: %w", err)
 	}
-	return payload, nil
+	if err := a.loadAll(allRecs); err != nil {
+		return RecoveryReport{}, err
+	}
+	return RecoveryReport{
+		Payload:         payload,
+		ResetOperators:  resetReport.ResetOperators,
+		ClearedSettings: resetReport.ClearedSettings,
+	}, nil
 }
 
 func nextAuthorityKeyID(existing map[string]loadedKey) string {

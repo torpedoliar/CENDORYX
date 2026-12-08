@@ -4,7 +4,7 @@
 #   setup-license-server.ps1 -Mode install [-ProxyIp 10.0.0.2] [-Port 18800]
 #   setup-license-server.ps1 -Mode upgrade
 #   setup-license-server.ps1 -Mode uninstall [-Purge]
-#   setup-license-server.ps1 -Mode restore -Backup C:\path\backup.zip [-PassphraseFile C:\path\pass.txt | -PassphraseStdin] [-UseLocalConf] [-RejectLegacyPlaintext]
+#   setup-license-server.ps1 -Mode restore -Backup C:\path\backup.zip [-PassphraseFile C:\path\pass.txt | -PassphraseStdin] [-RecoveryPack C:\path\recovery.json -RecoveryPassphraseFile C:\path\rec.txt | -RecoveryPassphraseStdin] [-UseLocalConf] [-RejectLegacyPlaintext]
 #   setup-license-server.ps1 -Mode backup [-PassphraseFile C:\path\pass.txt | -PassphraseStdin]
 #   setup-license-server.ps1 -Mode start
 [CmdletBinding()]
@@ -16,6 +16,10 @@ param(
     [string]$Passphrase = '',
     [string]$PassphraseFile = '',
     [switch]$PassphraseStdin,
+    [string]$RecoveryPack = '',
+    [string]$RecoveryPassphrase = '',
+    [string]$RecoveryPassphraseFile = '',
+    [switch]$RecoveryPassphraseStdin,
     [switch]$UseLocalConf,
     [switch]$RejectLegacyPlaintext,
     [switch]$NonInteractive,
@@ -68,7 +72,9 @@ function SanitizeLog([string]$text) {
     $s = [regex]::Replace($text, '(postgres://[^:\s]+:)[^@\s]+(@)', '$1***$2')
     $s = [regex]::Replace($s, "(?i)(PASSWORD\s+')[^']*(')", '$1***$2')
     if ($Passphrase) { $s = $s.Replace($Passphrase, '***') }
+    if ($RecoveryPassphrase) { $s = $s.Replace($RecoveryPassphrase, '***') }
     if ($env:CENDORYX_BACKUP_PASSPHRASE) { $s = $s.Replace($env:CENDORYX_BACKUP_PASSPHRASE, '***') }
+    if ($env:CENDORYX_RECOVERY_PASSPHRASE) { $s = $s.Replace($env:CENDORYX_RECOVERY_PASSPHRASE, '***') }
     return $s
 }
 function Log([string]$m) {
@@ -82,6 +88,10 @@ function RejectArgvPassphrase {
     if ($PSBoundParameters.ContainsKey('Passphrase') -or $Passphrase) {
         $script:Passphrase = ''
         Fail '-Passphrase on the command line is rejected; use -PassphraseFile, -PassphraseStdin, or CENDORYX_BACKUP_PASSPHRASE'
+    }
+    if ($PSBoundParameters.ContainsKey('RecoveryPassphrase') -or $RecoveryPassphrase) {
+        $script:RecoveryPassphrase = ''
+        Fail '-RecoveryPassphrase on the command line is rejected; use -RecoveryPassphraseFile, -RecoveryPassphraseStdin, or CENDORYX_RECOVERY_PASSPHRASE'
     }
 }
 
@@ -137,62 +147,74 @@ function ReadSecureLine([string]$prompt) {
     }
 }
 
-function AssertStrictPassphraseFileAcl([string]$path) {
+function AssertStrictPassphraseFileAcl([string]$path, [string]$flagName) {
     $acl = Get-Acl -LiteralPath $path
     foreach ($rule in $acl.Access) {
         if ($rule.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow) { continue }
         $id = $rule.IdentityReference.Value
         if ($id -match '^(BUILTIN\\Users|Everyone|NT AUTHORITY\\Authenticated Users)$') {
-            Fail "-PassphraseFile ACL is too open ($id allowed); restrict to Administrators/SYSTEM/owner only"
+            Fail "$flagName ACL is too open ($id allowed); restrict to Administrators/SYSTEM/owner only"
         }
     }
 }
 
-function ResolvePassphrase([string]$purpose, [bool]$confirm) {
+function ResolveSecretPassphrase([string]$purpose, [string]$flagPrefix, [string]$filePath, [bool]$useStdin, [string]$envName, [bool]$confirm, [string]$missingMsg) {
     RejectArgvPassphrase
-    if ($PassphraseFile -and $PassphraseStdin) {
-        Fail 'specify at most one of -PassphraseFile or -PassphraseStdin'
+    if ($filePath -and $useStdin) {
+        Fail "specify at most one of ${flagPrefix}File or ${flagPrefix}Stdin"
     }
     $pass = ''
     try {
-        if ($PassphraseFile) {
-            if (-not (Test-Path -LiteralPath $PassphraseFile -PathType Leaf)) { Fail '-PassphraseFile not found' }
-            $item = Get-Item -LiteralPath $PassphraseFile -Force
+        if ($filePath) {
+            if (-not (Test-Path -LiteralPath $filePath -PathType Leaf)) { Fail "${flagPrefix}File not found" }
+            $item = Get-Item -LiteralPath $filePath -Force
             if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-                Fail '-PassphraseFile must not be a symlink or reparse point'
+                Fail "${flagPrefix}File must not be a symlink or reparse point"
             }
-            AssertStrictPassphraseFileAcl $PassphraseFile
-            $pass = ([IO.File]::ReadAllText($PassphraseFile)).TrimEnd("`r", "`n")
-        } elseif ($PassphraseStdin) {
+            AssertStrictPassphraseFileAcl $filePath "${flagPrefix}File"
+            $pass = ([IO.File]::ReadAllText($filePath)).TrimEnd("`r", "`n")
+        } elseif ($useStdin) {
             $line = [Console]::In.ReadLine()
             if ($null -ne $line) { $pass = $line.TrimEnd("`r", "`n") }
-        } elseif ($env:CENDORYX_BACKUP_PASSPHRASE) {
-            $pass = $env:CENDORYX_BACKUP_PASSPHRASE
-        } elseif (IsInteractiveSession) {
-            if ($confirm) {
-                $p1 = ReadSecureLine "Backup passphrase ($purpose, min 12 chars)"
-                $p2 = ReadSecureLine 'Confirm backup passphrase'
-                if ($p1 -ne $p2) { Fail 'backup passphrases do not match' }
-                $pass = $p1
-            } else {
-                $pass = ReadSecureLine "Backup passphrase ($purpose)"
+        } else {
+            $envVal = [Environment]::GetEnvironmentVariable($envName, 'Process')
+            if ($envVal) {
+                $pass = $envVal
+            } elseif (IsInteractiveSession) {
+                if ($confirm) {
+                    $p1 = ReadSecureLine "Passphrase ($purpose, min 12 chars)"
+                    $p2 = ReadSecureLine 'Confirm passphrase'
+                    if ($p1 -ne $p2) { Fail 'passphrases do not match' }
+                    $pass = $p1
+                } else {
+                    $pass = ReadSecureLine "Passphrase ($purpose)"
+                }
             }
         }
     } finally {
-        Remove-Item Env:CENDORYX_BACKUP_PASSPHRASE -ErrorAction SilentlyContinue
+        [Environment]::SetEnvironmentVariable($envName, $null, 'Process')
     }
 
     if ($confirm) {
         $trimmed = if ($pass) { $pass.Trim() } else { '' }
         if ($trimmed.Length -lt 12) {
-            Fail 'backup passphrase must be at least 12 characters (use -PassphraseFile, -PassphraseStdin, or CENDORYX_BACKUP_PASSPHRASE)'
+            Fail $missingMsg
         }
         return $trimmed
     }
     if (-not $pass) {
-        Fail 'encrypted bootstrap requires -PassphraseFile, -PassphraseStdin, or CENDORYX_BACKUP_PASSPHRASE'
+        Fail $missingMsg
     }
     return $pass
+}
+
+function ResolvePassphrase([string]$purpose, [bool]$confirm) {
+    $msg = if ($confirm) {
+        'backup passphrase must be at least 12 characters (use -PassphraseFile, -PassphraseStdin, or CENDORYX_BACKUP_PASSPHRASE)'
+    } else {
+        'encrypted bootstrap requires -PassphraseFile, -PassphraseStdin, or CENDORYX_BACKUP_PASSPHRASE'
+    }
+    return ResolveSecretPassphrase $purpose '-Passphrase' $PassphraseFile ([bool]$PassphraseStdin) 'CENDORYX_BACKUP_PASSPHRASE' $confirm $msg
 }
 
 function SuperPassword {
@@ -418,9 +440,7 @@ function EnsureUpdaterConfig {
     [IO.File]::WriteAllText($UpdaterConf, ($ulines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
 }
 
-function WriteBootstrap([string]$appPw) {
-    if (Test-Path $Conf) { Log "keeping existing bootstrap file $Conf"; SyncBootstrap; return }
-    Log "writing bootstrap file $Conf"
+function FormatBootstrapText([string]$appPw) {
     $lines = @(
         "# Written once by Cendoryx License Server installer on $((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')).",
         "CENDORYX_CENTRAL_DATABASE_URL=postgres://${DbRole}:${appPw}@127.0.0.1:${PgPort}/${Db}?sslmode=disable",
@@ -428,7 +448,13 @@ function WriteBootstrap([string]$appPw) {
         "CENDORYX_CENTRAL_DATA_DIR=$DataDir",
         "CENDORYX_CENTRAL_MASTER_KEY=$(RandomString 32)"
     )
-    [IO.File]::WriteAllText($Conf, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
+    return ($lines -join "`r`n") + "`r`n"
+}
+
+function WriteBootstrap([string]$appPw) {
+    if (Test-Path $Conf) { Log "keeping existing bootstrap file $Conf"; SyncBootstrap; return }
+    Log "writing bootstrap file $Conf"
+    [IO.File]::WriteAllText($Conf, (FormatBootstrapText $appPw), (New-Object Text.UTF8Encoding $false))
     EnsureUpdaterConfig
 }
 
@@ -471,6 +497,7 @@ function EnsureService {
     } else {
         Invoke-ScExe ('config {0} binPath= {1}' -f $Service, $bin)
     }
+    Invoke-ScExe ('failureflag {0} 1' -f $Service)
     $updExe = Join-Path $App 'cendoryx-updater.exe'
     if (Test-Path $updExe) {
         $updBin = '"\"{0}\" -config \"{1}\""' -f $updExe, $UpdaterConf
@@ -482,6 +509,7 @@ function EnsureService {
         } else {
             Invoke-ScExe ('config {0} binPath= {1}' -f $UpdaterService, $updBin)
         }
+        Invoke-ScExe ('failureflag {0} 1' -f $UpdaterService)
     }
 }
 
@@ -798,14 +826,34 @@ function DoRestore {
     if (-not $Backup -or -not (Test-Path -LiteralPath $Backup -PathType Leaf)) {
         Fail 'usage: setup-license-server.ps1 -Mode restore -Backup <file.zip>'
     }
+    if ($PassphraseStdin -and $RecoveryPassphraseStdin) {
+        Fail 'specify at most one of -PassphraseStdin or -RecoveryPassphraseStdin'
+    }
     $pgRestore = Join-Path $PgBin 'pg_restore.exe'
     if (-not (Test-Path -LiteralPath $pgRestore -PathType Leaf)) {
         Fail "missing $pgRestore"
     }
+    $centralExe = Join-Path $App 'cendoryx-license-server.exe'
 
     $stage = NewStrictStage 'cdx-ls-restore-'
     $passFile = Join-Path $stage '.passphrase'
+    $recPassFile = Join-Path $stage '.recovery-passphrase'
     try {
+        # Pre-validate Type E recovery pack + passphrase before inspecting/mutating DB or conf.
+        if ($RecoveryPack) {
+            if (-not (Test-Path -LiteralPath $RecoveryPack -PathType Leaf)) { Fail '-RecoveryPack not found' }
+            $rpItem = Get-Item -LiteralPath $RecoveryPack -Force
+            if ($rpItem.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                Fail '-RecoveryPack must not be a symlink or reparse point'
+            }
+            if (-not (Test-Path -LiteralPath $centralExe -PathType Leaf)) { Fail "missing $centralExe" }
+            $recPass = ResolveSecretPassphrase 'decrypt recovery pack' '-RecoveryPassphrase' $RecoveryPassphraseFile ([bool]$RecoveryPassphraseStdin) 'CENDORYX_RECOVERY_PASSPHRASE' $false 'recovery pack requires -RecoveryPassphraseFile, -RecoveryPassphraseStdin, or CENDORYX_RECOVERY_PASSPHRASE'
+            [IO.File]::WriteAllText($recPassFile, $recPass, (New-Object Text.UTF8Encoding $false))
+            Restrict $recPassFile @()
+            $recPass = $null
+            Exec $centralExe @('restore-recovery-pack', '--verify-only', '--file', $RecoveryPack, '--passphrase-file', $recPassFile) | Out-Null
+        }
+
         # Pre-mutation validation & classification inside isolated staging.
         SafeExtractZip $Backup $stage $false
 
@@ -824,6 +872,24 @@ function DoRestore {
             Fail 'ambiguous backup archive: contains both license-server.conf and license-server.conf.enc; refusing restore'
         }
 
+        # Validate data.zip entry paths before resolving bootstrap or mutating DB/conf.
+        $dataZip = Join-Path $stage 'data.zip'
+        if (Test-Path -LiteralPath $dataZip -PathType Leaf) {
+            $dataStageCheck = Join-Path $stage '_datacheck'
+            New-Item -ItemType Directory -Force -Path $dataStageCheck | Out-Null
+            SafeExtractZip $dataZip $dataStageCheck $true
+            Remove-Item -Recurse -Force $dataStageCheck -ErrorAction SilentlyContinue
+        }
+
+        $copyLocalConf = {
+            $localSrc = if (Test-Path -LiteralPath $Conf -PathType Leaf) { $Conf } elseif (Test-Path -LiteralPath ($Conf + '.pre-upgrade') -PathType Leaf) { $Conf + '.pre-upgrade' } else { '' }
+            if (-not $localSrc) {
+                Fail '-UseLocalConf requested, but no existing license-server.conf(.pre-upgrade) found on this host; restore requires an encrypted off-host backup'
+            }
+            Copy-Item -LiteralPath $localSrc -Destination $plainConf -Force
+            Restrict $plainConf @()
+        }
+
         if ($hasManifest) {
             if ($hasPlain -or $hasEnc) {
                 Fail 'invalid archive: snapshot-manifest.json cannot be combined with license-server.conf(.enc)'
@@ -832,38 +898,33 @@ function DoRestore {
             if ($manifest.kind -ne 'local-pre-upgrade') {
                 Fail "unsupported snapshot manifest kind: $($manifest.kind)"
             }
-            if (-not $UseLocalConf) {
-                Fail 'local pre-upgrade snapshot does not contain license-server.conf(.enc); use an encrypted off-host backup on a fresh host, or pass -UseLocalConf on the original host'
+            if ($UseLocalConf) {
+                & $copyLocalConf
+            } elseif ($RecoveryPack) {
+                [IO.File]::WriteAllText($plainConf, (FormatBootstrapText (RandomPassword)), (New-Object Text.UTF8Encoding $false))
+                Restrict $plainConf @()
+            } else {
+                Fail 'local pre-upgrade snapshot does not contain license-server.conf(.enc); use an encrypted off-host backup on a fresh host, pass -UseLocalConf on the original host, or pass -RecoveryPack for Type E recovery'
             }
-            $localSrc = if (Test-Path -LiteralPath $Conf -PathType Leaf) { $Conf } elseif (Test-Path -LiteralPath ($Conf + '.pre-upgrade') -PathType Leaf) { $Conf + '.pre-upgrade' } else { '' }
-            if (-not $localSrc) {
-                Fail '-UseLocalConf requested, but no existing license-server.conf(.pre-upgrade) found on this host; restore requires an encrypted off-host backup'
-            }
-            Copy-Item -LiteralPath $localSrc -Destination $plainConf -Force
-            Restrict $plainConf @()
+        } elseif ($UseLocalConf -and $RecoveryPack) {
+            & $copyLocalConf
         } elseif ($hasEnc) {
             $pass = ResolvePassphrase 'decrypt license-server.conf.enc' $false
             [IO.File]::WriteAllText($passFile, $pass, (New-Object Text.UTF8Encoding $false))
             Restrict $passFile @()
             $pass = $null
-            Exec (Join-Path $App 'cendoryx-license-server.exe') @('decrypt-bootstrap', '--passphrase-file', $passFile, $encConf, $plainConf) | Out-Null
+            Exec $centralExe @('decrypt-bootstrap', '--passphrase-file', $passFile, $encConf, $plainConf) | Out-Null
             Remove-Item -LiteralPath $passFile -Force -ErrorAction SilentlyContinue
         } elseif ($hasPlain) {
             if ($RejectLegacyPlaintext) {
                 Fail 'legacy plaintext backup rejected by -RejectLegacyPlaintext'
             }
             Log 'WARNING: LEGACY PLAINTEXT BACKUP: archive contains unencrypted license-server.conf; after restore, rotate CENDORYX_CENTRAL_MASTER_KEY and DB credentials and create a new encrypted backup'
+        } elseif ($RecoveryPack) {
+            [IO.File]::WriteAllText($plainConf, (FormatBootstrapText (RandomPassword)), (New-Object Text.UTF8Encoding $false))
+            Restrict $plainConf @()
         } else {
             Fail 'not a License Server backup: license-server.conf(.enc) or snapshot-manifest.json missing'
-        }
-
-        # Validate data.zip entry paths and db.dump TOC before stopping services or mutating DB/conf.
-        $dataZip = Join-Path $stage 'data.zip'
-        if (Test-Path -LiteralPath $dataZip -PathType Leaf) {
-            $dataStageCheck = Join-Path $stage '_datacheck'
-            New-Item -ItemType Directory -Force -Path $dataStageCheck | Out-Null
-            SafeExtractZip $dataZip $dataStageCheck $true
-            Remove-Item -Recurse -Force $dataStageCheck -ErrorAction SilentlyContinue
         }
 
         Exec $pgRestore @('-l', $dumpPath) | Out-Null
@@ -918,6 +979,11 @@ function DoRestore {
         }
 
         Migrate $pw
+        if ($RecoveryPack) {
+            Log 'restoring authority recovery pack and resetting unreadable secrets'
+            Exec $centralExe @('-config', $Conf, 'restore-recovery-pack', '--file', $RecoveryPack, '--passphrase-file', $recPassFile, '--reset-unreadable-secrets') | Out-Null
+            Remove-Item -LiteralPath $recPassFile -Force -ErrorAction SilentlyContinue
+        }
         EnsureService
         SecureFiles
         EnsureFirewall
@@ -927,8 +993,8 @@ function DoRestore {
         RememberSettings
         Log 'restore complete'
     } finally {
-        Remove-Item Env:CENDORYX_BACKUP_PASSPHRASE, Env:PGPASSWORD -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $passFile -Force -ErrorAction SilentlyContinue
+        Remove-Item Env:CENDORYX_BACKUP_PASSPHRASE, Env:CENDORYX_RECOVERY_PASSPHRASE, Env:PGPASSWORD -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $passFile, $recPassFile -Force -ErrorAction SilentlyContinue
         Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
     }
 }

@@ -95,7 +95,7 @@ async function main() {
     assert.equal(state.seats,80);assert.equal(state.server_url,cb);assert.ok(state.last_check_in)
   }
   console.log(`PASS both renewed via B; service recovery elapsed ${((performance.now()-begin)/1000).toFixed(2)} s`)
-  const cs=bootstrap(ce);cli({...ce,CENDORYX_RECOVERY_PASSPHRASE:recovery},['restore-recovery-pack','--file',packPath]);start('T17_CENTRAL',ce);await ready(cc)
+  const cs=bootstrap(ce);cli({...ce,CENDORYX_RECOVERY_PASSPHRASE:recovery},['restore-recovery-pack','--file',packPath]);const c=start('T17_CENTRAL',ce);await ready(cc)
   const ck=await signIn(cc,cs);assert.equal((await keys(cc,ck))[0].public_key,key.public_key)
   const emergency=(await call(cc,'/v1/customers',201,{name:'Offline DR test'},ck)).body
   const [m,other]=mdms
@@ -105,5 +105,30 @@ async function main() {
   await call(m.base,'/v1/instance/license',204,{action:'import',file:signed},m.cookie)
   assert.equal((await call(m.base,'/v1/license',200,undefined,m.cookie)).body.seats,90)
   console.log('PASS recovered pack signs emergency file accepted only by the intended installation')
+
+  // Type E: Restore A's db.dump under C's new master key via restore-recovery-pack --reset-unreadable-secrets.
+  await stop(c)
+  pgTool('pg_restore',['--clean','--if-exists','--exit-on-error','-d',pg('c'),path.join(root,'db.dump')])
+  assert.throws(()=>cli({...ce,CENDORYX_RECOVERY_PASSPHRASE:recovery},['restore-recovery-pack','--file',packPath]))
+  const resetOut=cli({...ce,CENDORYX_RECOVERY_PASSPHRASE:recovery},['restore-recovery-pack','--file',packPath,'--reset-unreadable-secrets'])
+  assert.match(resetOut,/Restored 1 authority keys/)
+  assert.ok(!resetOut.includes(recovery)&&!resetOut.includes(centralKey))
+  const c2=start('T17_CENTRAL',ce);await ready(cc)
+  const partial=await call(cc,'/v1/auth/login',200,{email:'dr@example.invalid',password:pass})
+  assert.equal(partial.body.totp_enrollment_required,true)
+  await call(cc,'/v1/customers',403,undefined,partial.cookie)
+  const totpSetup=(await call(cc,`/v1/operators/${partial.body.operator.id}/2fa/setup`,200,{},partial.cookie)).body
+  await call(cc,`/v1/operators/${partial.body.operator.id}/2fa/enable`,200,{password:pass,totp_secret:totpSetup.totp_secret,totp_code:nextOtp(totpSetup.totp_secret)},partial.cookie)
+  const ck2=await signIn(cc,totpSetup.totp_secret)
+  assert.equal((await keys(cc,ck2))[0].public_key,key.public_key)
+  const insts=(await call(cc,'/v1/installations',200,undefined,ck2)).body.installations
+  assert.equal(insts.length,2)
+  for (const inst of insts) { assert.equal(inst.latest_license.key_id,key.key_id) }
+  const settings=(await call(cc,'/v1/settings',200,undefined,ck2)).body.settings
+  assert.equal(settings.backup_passphrase_set,false)
+  const auditEntries=(await call(cc,'/v1/audit',200,undefined,ck2)).body.entries
+  assert.ok(auditEntries.some(e=>e.action==='operator.2fa_reset'))
+  assert.ok(auditEntries.some(e=>e.action==='authority_key.recovery_pack_restored'))
+  console.log('PASS Type E recovery under new master key preserves issued history and resets unreadable secrets')
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1}).finally(async()=>{for(const p of processes.reverse())await stop(p);if(!process.exitCode)fs.rmSync(root,{recursive:true,force:true});else console.error('Local diagnostic logs:',root)})

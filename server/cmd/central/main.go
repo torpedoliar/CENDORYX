@@ -128,6 +128,10 @@ func runServe(configPath string, args []string) error {
 }
 
 func serveContext(ctx context.Context, configPath string) error {
+	return serveContextWithReady(ctx, configPath, nil)
+}
+
+func serveContextWithReady(ctx context.Context, configPath string, ready chan<- struct{}) error {
 	cfg, loadedPath, err := licenseserver.LoadConfig(configPath)
 	if err != nil {
 		return err
@@ -209,6 +213,14 @@ func serveContext(ctx context.Context, configPath string) error {
 		ReadTimeout:  15 * time.Second,
 		WriteTimeout: 30 * time.Second,
 	}
+	ln, err := net.Listen("tcp", cfg.ListenAddr)
+	if err != nil {
+		return fmt.Errorf("listen %s: %w", cfg.ListenAddr, err)
+	}
+	if ctx.Err() != nil {
+		_ = ln.Close()
+		return ctx.Err()
+	}
 	go func() {
 		<-ctx.Done()
 		shCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
@@ -216,13 +228,16 @@ func serveContext(ctx context.Context, configPath string) error {
 		_ = srv.Shutdown(shCtx)
 	}()
 
+	if ready != nil {
+		close(ready)
+	}
 	slog.Info("Cendoryx License Server listening",
 		"version", buildinfo.Current().Version,
-		"address", cfg.ListenAddr,
+		"address", ln.Addr().String(),
 		"active_key_id", authMgr.ActiveKeyID(),
 		"config", loadedPath,
 	)
-	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return fmt.Errorf("serve: %w", err)
 	}
 	return nil
@@ -310,26 +325,26 @@ func bootstrapOperatorWithStore(ctx context.Context, st licenseserver.Store, box
 }
 
 func runRestoreRecoveryPack(configPath string, args []string, out io.Writer) error {
+	if hasLiteralPassphraseFlag(args) {
+		return errors.New("restore-recovery-pack: --passphrase in argv is rejected; use --passphrase-file, --passphrase-fd, or CENDORYX_RECOVERY_PASSPHRASE")
+	}
 	fs := flag.NewFlagSet("restore-recovery-pack", flag.ContinueOnError)
 	file := fs.String("file", "", "path to cendoryx-license-recovery-pack.json")
-	passphrase := fs.String("passphrase", "", "recovery pack passphrase (legacy; prefer CENDORYX_RECOVERY_PASSPHRASE or --passphrase-file)")
 	passFile := fs.String("passphrase-file", "", "path to file containing recovery pack passphrase")
 	passFD := fs.Int("passphrase-fd", -1, "file descriptor to read recovery pack passphrase from (Unix)")
+	resetUnreadableSecrets := fs.Bool("reset-unreadable-secrets", false, "clear operator TOTP secrets and encrypted settings that cannot be decrypted with the current master key")
+	verifyOnly := fs.Bool("verify-only", false, "validate the recovery pack and passphrase without connecting to or mutating the database")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if strings.TrimSpace(*file) == "" {
 		return errors.New("--file is required")
 	}
-	pass := strings.TrimSpace(*passphrase)
-	if pass == "" {
-		var err error
-		pass, err = readSecretPassphrase(*passFile, *passFD, "CENDORYX_RECOVERY_PASSPHRASE")
-		if err != nil {
-			return err
-		}
-		pass = strings.TrimSpace(pass)
+	pass, err := readSecretPassphrase(*passFile, *passFD, "CENDORYX_RECOVERY_PASSPHRASE")
+	if err != nil {
+		return err
 	}
+	pass = strings.TrimRight(pass, "\r\n")
 	if pass == "" {
 		return errors.New("CENDORYX_RECOVERY_PASSPHRASE, --passphrase-file, or --passphrase-fd is required")
 	}
@@ -337,6 +352,15 @@ func runRestoreRecoveryPack(configPath string, args []string, out io.Writer) err
 	if err != nil {
 		return err
 	}
+	payload, err := licenseserver.OpenRecoveryPack(data, pass)
+	if err != nil {
+		return err
+	}
+	if *verifyOnly {
+		_, _ = fmt.Fprintf(out, "Verified recovery pack (%d authority keys)\n", len(payload.Keys))
+		return nil
+	}
+
 	cfg, _, err := licenseserver.LoadConfig(configPath)
 	if err != nil {
 		return err
@@ -352,19 +376,27 @@ func runRestoreRecoveryPack(configPath string, args []string, out io.Writer) err
 		return fmt.Errorf("connect database: %w", err)
 	}
 	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		return fmt.Errorf("ping database: %w", err)
+	}
 
 	st := licenseserver.NewPGStore(pool)
 	now := time.Now().UTC()
-	authMgr, err := licenseserver.LoadOrInitAuthority(ctx, st, box, now)
+	authMgr, err := licenseserver.NewAuthorityForRecovery(st, box)
 	if err != nil {
 		return err
 	}
-	payload, err := authMgr.ImportRecoveryPack(ctx, data, pass, now)
+	report, err := authMgr.ImportRecoveryPackWithOptions(ctx, data, pass, licenseserver.RecoveryOptions{
+		ResetUnreadableSecrets: *resetUnreadableSecrets,
+	}, now)
 	if err != nil {
 		return err
 	}
-	_ = st.MarkRecoveryPackDownloaded(ctx, now)
-	_, _ = fmt.Fprintf(out, "Restored %d authority keys (active: %s)\n", len(payload.Keys), authMgr.ActiveKeyID())
+	_, _ = fmt.Fprintf(out, "Restored %d authority keys (active: %s)\n", len(report.Payload.Keys), authMgr.ActiveKeyID())
+	if len(report.ResetOperators) > 0 || len(report.ClearedSettings) > 0 {
+		_, _ = fmt.Fprintf(out, "Reset %d unreadable operator 2FA secret(s) (enrollment required on next sign-in) and cleared %d unreadable encrypted setting(s)\n",
+			len(report.ResetOperators), len(report.ClearedSettings))
+	}
 	return nil
 }
 

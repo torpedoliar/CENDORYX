@@ -6,7 +6,7 @@
 #   sudo ./install-license-server.sh --unattended --proxy-ip 10.0.0.2 [--port 18800]
 #   sudo ./install-license-server.sh upgrade [--unattended] [--port 18800] [--proxy-ip 10.0.0.2]
 #   sudo ./install-license-server.sh backup [--passphrase-file <path> | --passphrase-fd <n> | --passphrase-stdin]
-#   sudo ./install-license-server.sh restore <backup.tar.gz|backup.zip> [--passphrase-file <path> | --passphrase-fd <n> | --passphrase-stdin] [--use-local-conf] [--reject-legacy-plaintext]
+#   sudo ./install-license-server.sh restore <backup.tar.gz|backup.zip> [--passphrase-file <path> | --passphrase-fd <n> | --passphrase-stdin] [--recovery-pack <file> [--recovery-passphrase-file <path> | --recovery-passphrase-fd <n> | --recovery-passphrase-stdin]] [--use-local-conf] [--reject-legacy-plaintext]
 #   sudo ./install-license-server.sh uninstall [--purge]
 set -euo pipefail
 export LC_ALL=C
@@ -38,6 +38,10 @@ RESTORE_FILE=""
 PASSPHRASE_FILE=""
 PASSPHRASE_FD=""
 PASSPHRASE_STDIN=0
+RECOVERY_PACK=""
+RECOVERY_PASSPHRASE_FILE=""
+RECOVERY_PASSPHRASE_FD=""
+RECOVERY_PASSPHRASE_STDIN=0
 USE_LOCAL_CONF=0
 REJECT_LEGACY_PLAINTEXT=0
 
@@ -47,7 +51,7 @@ cleanup_on_exit() {
   for d in "${CLEANUP_DIRS[@]:-}"; do
     [ -n "$d" ] && rm -rf "$d" 2>/dev/null || true
   done
-  unset CENDORYX_BACKUP_PASSPHRASE 2>/dev/null || true
+  unset CENDORYX_BACKUP_PASSPHRASE CENDORYX_RECOVERY_PASSPHRASE 2>/dev/null || true
 }
 trap cleanup_on_exit EXIT
 
@@ -80,6 +84,15 @@ while [ $# -gt 0 ]; do
     --passphrase-fd) PASSPHRASE_FD="${2:-}"; shift ;;
     --passphrase-fd=*) PASSPHRASE_FD="${1#--passphrase-fd=}" ;;
     --passphrase-stdin) PASSPHRASE_STDIN=1 ;;
+    --recovery-pack) RECOVERY_PACK="${2:-}"; shift ;;
+    --recovery-pack=*) RECOVERY_PACK="${1#--recovery-pack=}" ;;
+    --recovery-passphrase|--recovery-passphrase=*)
+      die "--recovery-passphrase in command-line arguments is rejected; use --recovery-passphrase-file, --recovery-passphrase-fd, --recovery-passphrase-stdin, or CENDORYX_RECOVERY_PASSPHRASE" ;;
+    --recovery-passphrase-file) RECOVERY_PASSPHRASE_FILE="${2:-}"; shift ;;
+    --recovery-passphrase-file=*) RECOVERY_PASSPHRASE_FILE="${1#--recovery-passphrase-file=}" ;;
+    --recovery-passphrase-fd) RECOVERY_PASSPHRASE_FD="${2:-}"; shift ;;
+    --recovery-passphrase-fd=*) RECOVERY_PASSPHRASE_FD="${1#--recovery-passphrase-fd=}" ;;
+    --recovery-passphrase-stdin) RECOVERY_PASSPHRASE_STDIN=1 ;;
     --use-local-conf) USE_LOCAL_CONF=1 ;;
     --reject-legacy-plaintext) REJECT_LEGACY_PLAINTEXT=1 ;;
     -h|--help) usage ;;
@@ -129,56 +142,56 @@ trim_ws() {
   printf '%s' "$s"
 }
 
-resolve_passphrase() {
-  local purpose="$1" out_file="$2" confirm="${3:-0}"
+resolve_secret_passphrase() {
+  local purpose="$1" flag_prefix="$2" p_file="$3" p_fd="$4" p_stdin="$5" env_name="$6" out_file="$7" confirm="$8" missing_msg="$9"
   local src_count=0 pass="" pass2="" perm="" owner=""
 
-  [ -n "$PASSPHRASE_FILE" ] && src_count=$((src_count + 1))
-  [ -n "$PASSPHRASE_FD" ] && src_count=$((src_count + 1))
-  [ "$PASSPHRASE_STDIN" -eq 1 ] && src_count=$((src_count + 1))
-  [ "$src_count" -le 1 ] || die "specify at most one of --passphrase-file, --passphrase-fd, or --passphrase-stdin"
+  [ -n "$p_file" ] && src_count=$((src_count + 1))
+  [ -n "$p_fd" ] && src_count=$((src_count + 1))
+  [ "$p_stdin" -eq 1 ] && src_count=$((src_count + 1))
+  [ "$src_count" -le 1 ] || die "specify at most one of ${flag_prefix}-file, ${flag_prefix}-fd, or ${flag_prefix}-stdin"
 
-  if [ -n "$PASSPHRASE_FILE" ]; then
-    [ -e "$PASSPHRASE_FILE" ] || die "--passphrase-file not found"
-    [ ! -L "$PASSPHRASE_FILE" ] || die "--passphrase-file must not be a symlink"
-    [ -f "$PASSPHRASE_FILE" ] || die "--passphrase-file must be a regular file"
-    owner="$(stat -c '%u' "$PASSPHRASE_FILE")"
-    [ "$owner" -eq 0 ] || [ "$owner" -eq "$(id -u)" ] || die "--passphrase-file must be owned by root"
-    perm="$(stat -c '%a' "$PASSPHRASE_FILE")"
+  if [ -n "$p_file" ]; then
+    [ -e "$p_file" ] || die "${flag_prefix}-file not found"
+    [ ! -L "$p_file" ] || die "${flag_prefix}-file must not be a symlink"
+    [ -f "$p_file" ] || die "${flag_prefix}-file must be a regular file"
+    owner="$(stat -c '%u' "$p_file")"
+    [ "$owner" -eq 0 ] || [ "$owner" -eq "$(id -u)" ] || die "${flag_prefix}-file must be owned by root"
+    perm="$(stat -c '%a' "$p_file")"
     if [ $(( 8#$perm & 8#077 )) -ne 0 ]; then
-      die "--passphrase-file permissions ($perm) are too open; require 0600 or stricter"
+      die "${flag_prefix}-file permissions ($perm) are too open; require 0600 or stricter"
     fi
-    IFS= read -r pass <"$PASSPHRASE_FILE" || true
+    IFS= read -r pass <"$p_file" || true
     pass="${pass%$'\r'}"
-  elif [ -n "$PASSPHRASE_FD" ]; then
-    case "$PASSPHRASE_FD" in ''|*[!0-9]*) die "invalid --passphrase-fd" ;; esac
-    IFS= read -r -u "$PASSPHRASE_FD" pass || true
+  elif [ -n "$p_fd" ]; then
+    case "$p_fd" in ''|*[!0-9]*) die "invalid ${flag_prefix}-fd" ;; esac
+    IFS= read -r -u "$p_fd" pass || true
     pass="${pass%$'\r'}"
-  elif [ "$PASSPHRASE_STDIN" -eq 1 ]; then
+  elif [ "$p_stdin" -eq 1 ]; then
     IFS= read -r pass || true
     pass="${pass%$'\r'}"
-  elif [ -n "${CENDORYX_BACKUP_PASSPHRASE:-}" ]; then
-    pass="$CENDORYX_BACKUP_PASSPHRASE"
+  elif [ -n "${!env_name:-}" ]; then
+    pass="${!env_name}"
   elif interactive; then
     if [ "$confirm" -eq 1 ]; then
-      read -r -s -p "Backup passphrase ($purpose, min 12 chars): " pass || true
+      read -r -s -p "Passphrase ($purpose, min 12 chars): " pass || true
       echo >&2
-      read -r -s -p "Confirm backup passphrase: " pass2 || true
+      read -r -s -p "Confirm passphrase: " pass2 || true
       echo >&2
-      [ "$pass" = "$pass2" ] || die "backup passphrases do not match"
+      [ "$pass" = "$pass2" ] || die "passphrases do not match"
     else
-      read -r -s -p "Backup passphrase ($purpose): " pass || true
+      read -r -s -p "Passphrase ($purpose): " pass || true
       echo >&2
     fi
   fi
 
-  unset CENDORYX_BACKUP_PASSPHRASE 2>/dev/null || true
+  unset "$env_name" 2>/dev/null || true
 
   if [ "$confirm" -eq 1 ]; then
     pass="$(trim_ws "$pass")"
-    [ "${#pass}" -ge 12 ] || die "backup passphrase must be at least 12 characters (use --passphrase-file, --passphrase-fd, --passphrase-stdin, or CENDORYX_BACKUP_PASSPHRASE)"
+    [ "${#pass}" -ge 12 ] || die "$missing_msg"
   else
-    [ -n "$pass" ] || die "encrypted bootstrap requires --passphrase-file, --passphrase-fd, --passphrase-stdin, or CENDORYX_BACKUP_PASSPHRASE"
+    [ -n "$pass" ] || die "$missing_msg"
   fi
 
   (
@@ -188,6 +201,16 @@ resolve_passphrase() {
   )
   pass=""
   pass2=""
+}
+
+resolve_passphrase() {
+  local purpose="$1" out_file="$2" confirm="${3:-0}" missing_msg=""
+  if [ "$confirm" -eq 1 ]; then
+    missing_msg="backup passphrase must be at least 12 characters (use --passphrase-file, --passphrase-fd, --passphrase-stdin, or CENDORYX_BACKUP_PASSPHRASE)"
+  else
+    missing_msg="encrypted bootstrap requires --passphrase-file, --passphrase-fd, --passphrase-stdin, or CENDORYX_BACKUP_PASSPHRASE"
+  fi
+  resolve_secret_passphrase "$purpose" "--passphrase" "$PASSPHRASE_FILE" "$PASSPHRASE_FD" "$PASSPHRASE_STDIN" "CENDORYX_BACKUP_PASSPHRASE" "$out_file" "$confirm" "$missing_msg"
 }
 
 listening() {
@@ -908,9 +931,30 @@ do_upgrade() {
 
 do_restore() {
   [ -f "$RESTORE_FILE" ] || die "usage: $0 restore <backup.tar.gz|backup.zip>"
+  if [ "$PASSPHRASE_STDIN" -eq 1 ] && [ "$RECOVERY_PASSPHRASE_STDIN" -eq 1 ]; then
+    die "specify at most one of --passphrase-stdin or --recovery-passphrase-stdin"
+  fi
 
-  local tmp has_plain=0 has_enc=0 has_manifest=0 kind="" bin=""
+  local tmp has_plain=0 has_enc=0 has_manifest=0 kind="" bin="" rec_pass_file=""
   tmp="$(make_stage)"
+
+  # Pre-validate Type E recovery pack + passphrase before inspecting/mutating DB or conf.
+  if [ -n "$RECOVERY_PACK" ]; then
+    [ -e "$RECOVERY_PACK" ] || die "--recovery-pack not found"
+    [ ! -L "$RECOVERY_PACK" ] || die "--recovery-pack must not be a symlink"
+    [ -f "$RECOVERY_PACK" ] || die "--recovery-pack must be a regular file"
+    bin="$(crypto_bin)"
+    rec_pass_file="$tmp/.recovery-passphrase"
+    resolve_secret_passphrase "decrypt recovery pack" "--recovery-passphrase" \
+      "$RECOVERY_PASSPHRASE_FILE" "$RECOVERY_PASSPHRASE_FD" "$RECOVERY_PASSPHRASE_STDIN" \
+      "CENDORYX_RECOVERY_PASSPHRASE" "$rec_pass_file" 0 \
+      "recovery pack requires --recovery-passphrase-file, --recovery-passphrase-fd, --recovery-passphrase-stdin, or CENDORYX_RECOVERY_PASSPHRASE"
+    "$bin" restore-recovery-pack --verify-only --file "$RECOVERY_PACK" --passphrase-file "$rec_pass_file" >/dev/null || {
+      rm -f "$rec_pass_file"
+      die "invalid recovery pack or passphrase"
+    }
+  fi
+
   validate_and_extract_archive "$RESTORE_FILE" "$tmp"
   [ -f "$tmp/db.dump" ] || die "not a License Server backup: db.dump missing"
 
@@ -932,16 +976,7 @@ do_restore() {
     validate_and_extract_archive "$tmp/data.zip" "$data_check"
   fi
 
-  # Classify bootstrap source before PostgreSQL or service mutation.
-  if [ "$has_manifest" -eq 1 ]; then
-    if [ "$has_plain" -eq 1 ] || [ "$has_enc" -eq 1 ]; then
-      die "invalid archive: snapshot-manifest.json cannot be combined with license-server.conf(.enc)"
-    fi
-    kind="$(sed -n 's/.*"kind"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/snapshot-manifest.json" | head -1)"
-    [ "$kind" = "local-pre-upgrade" ] || die "unsupported snapshot manifest kind: ${kind:-unknown}"
-    if [ "$USE_LOCAL_CONF" -ne 1 ]; then
-      die "local pre-upgrade snapshot does not contain license-server.conf(.enc); use an encrypted off-host backup on a fresh host, or pass --use-local-conf on the original host"
-    fi
+  copy_local_conf_for_restore() {
     local local_conf=""
     if [ -f "$CONF" ]; then
       local_conf="$CONF"
@@ -951,6 +986,38 @@ do_restore() {
       die "--use-local-conf requested, but neither $CONF nor $CONF.pre-upgrade exists on this host; restore requires an encrypted off-host backup"
     fi
     install -m 0600 -o root -g root "$local_conf" "$tmp/license-server.conf"
+  }
+
+  write_fresh_recovery_conf() {
+    (
+      umask 077
+      cat >"$tmp/license-server.conf" <<EOF
+# Written once by Cendoryx License Server installer on $(date -u +%Y-%m-%dT%H:%M:%SZ).
+CENDORYX_CENTRAL_DATABASE_URL=postgres://${DB_ROLE}:$(random_pw)@127.0.0.1:5432/${DB}?sslmode=disable
+CENDORYX_CENTRAL_LISTEN_ADDR=0.0.0.0:${PORT:-18800}
+CENDORYX_CENTRAL_DATA_DIR=${DATA_DIR}
+CENDORYX_CENTRAL_MASTER_KEY=$(random_b64 32)
+EOF
+      chmod 0600 "$tmp/license-server.conf"
+    )
+  }
+
+  # Classify bootstrap source before PostgreSQL or service mutation.
+  if [ "$has_manifest" -eq 1 ]; then
+    if [ "$has_plain" -eq 1 ] || [ "$has_enc" -eq 1 ]; then
+      die "invalid archive: snapshot-manifest.json cannot be combined with license-server.conf(.enc)"
+    fi
+    kind="$(sed -n 's/.*"kind"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$tmp/snapshot-manifest.json" | head -1)"
+    [ "$kind" = "local-pre-upgrade" ] || die "unsupported snapshot manifest kind: ${kind:-unknown}"
+    if [ "$USE_LOCAL_CONF" -eq 1 ]; then
+      copy_local_conf_for_restore
+    elif [ -n "$RECOVERY_PACK" ]; then
+      write_fresh_recovery_conf
+    else
+      die "local pre-upgrade snapshot does not contain license-server.conf(.enc); use an encrypted off-host backup on a fresh host, pass --use-local-conf on the original host, or pass --recovery-pack for Type E recovery"
+    fi
+  elif [ "$USE_LOCAL_CONF" -eq 1 ] && [ -n "$RECOVERY_PACK" ]; then
+    copy_local_conf_for_restore
   elif [ "$has_enc" -eq 1 ]; then
     bin="$(crypto_bin)"
     local pass_file="$tmp/.passphrase"
@@ -965,6 +1032,8 @@ do_restore() {
       die "legacy plaintext backup rejected by --reject-legacy-plaintext"
     fi
     warn "LEGACY PLAINTEXT BACKUP: archive contains unencrypted license-server.conf; rotate CENDORYX_CENTRAL_MASTER_KEY and DB credentials and create a new encrypted backup after restore"
+  elif [ -n "$RECOVERY_PACK" ]; then
+    write_fresh_recovery_conf
   else
     die "not a License Server backup: license-server.conf(.enc) or snapshot-manifest.json missing"
   fi
@@ -1038,6 +1107,15 @@ SQL
   firewall
   remember_network
   migrate "$(db_password)"
+  if [ -n "$RECOVERY_PACK" ]; then
+    say "restoring authority recovery pack and resetting unreadable secrets"
+    bin="$(crypto_bin)"
+    "$bin" -config "$CONF" restore-recovery-pack --file "$RECOVERY_PACK" --passphrase-file "$rec_pass_file" --reset-unreadable-secrets || {
+      rm -f "$rec_pass_file"
+      die "restore-recovery-pack failed"
+    }
+    rm -f "$rec_pass_file"
+  fi
   write_units
   systemctl enable "$SERVICE" >/dev/null 2>&1
   systemctl restart "$SERVICE"

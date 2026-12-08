@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -15,6 +16,8 @@ import (
 )
 
 const ServiceName = "CendoryxLicenseServer"
+
+type serveReadyFunc func(ctx context.Context, configPath string, ready chan<- struct{}) error
 
 func runAsService(configPath string) bool {
 	is, err := svc.IsWindowsService()
@@ -32,7 +35,7 @@ func runAsService(configPath string) bool {
 		out = f
 	}
 	slog.SetDefault(slog.New(slog.NewTextHandler(out, nil)))
-	if err := svc.Run(ServiceName, lsServiceHandler{configPath: configPath}); err != nil {
+	if err := svc.Run(ServiceName, lsServiceHandler{configPath: configPath, serve: serveContextWithReady}); err != nil {
 		slog.Error("license server service failed", "error", err)
 		os.Exit(1)
 	}
@@ -41,37 +44,78 @@ func runAsService(configPath string) bool {
 
 type lsServiceHandler struct {
 	configPath string
+	serve      serveReadyFunc
 }
 
 func (h lsServiceHandler) Execute(_ []string, req <-chan svc.ChangeRequest, status chan<- svc.Status) (bool, uint32) {
-	status <- svc.Status{State: svc.StartPending}
+	status <- svc.Status{State: svc.StartPending, WaitHint: 20000}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	done := make(chan struct{})
+
+	serveFn := h.serve
+	if serveFn == nil {
+		serveFn = serveContextWithReady
+	}
+	readyCh := make(chan struct{})
+	errCh := make(chan error, 1)
 	go func() {
-		if err := serveContext(ctx, h.configPath); err != nil {
-			slog.Error("license server exited with error", "error", err)
-		}
-		close(done)
+		errCh <- serveFn(ctx, h.configPath, readyCh)
 	}()
-	status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
-	for {
+
+	stopAndWait := func(stoppingStatus svc.Status) uint32 {
+		status <- stoppingStatus
+		cancel()
 		select {
-		case <-done:
+		case err := <-errCh:
+			if err != nil && !errors.Is(err, context.Canceled) {
+				slog.Error("license server exited with error during shutdown", "error", err)
+				return 1
+			}
+			return 0
+		case <-time.After(20 * time.Second):
+			slog.Error("license server shutdown timed out")
+			return 1
+		}
+	}
+
+	started := false
+	for !started {
+		select {
+		case <-readyCh:
+			started = true
+			status <- svc.Status{State: svc.Running, Accepts: svc.AcceptStop | svc.AcceptShutdown}
+		case err := <-errCh:
 			status <- svc.Status{State: svc.StopPending}
+			if err != nil {
+				slog.Error("license server failed during startup", "error", err)
+				return false, 1
+			}
 			return false, 0
 		case c := <-req:
 			switch c.Cmd {
 			case svc.Interrogate:
 				status <- c.CurrentStatus
 			case svc.Stop, svc.Shutdown:
-				status <- svc.Status{State: svc.StopPending, WaitHint: 20000}
-				cancel()
-				select {
-				case <-done:
-				case <-time.After(20 * time.Second):
-				}
-				return false, 0
+				return false, stopAndWait(svc.Status{State: svc.StopPending, WaitHint: 20000})
+			}
+		}
+	}
+
+	for {
+		select {
+		case err := <-errCh:
+			status <- svc.Status{State: svc.StopPending}
+			if err != nil {
+				slog.Error("license server exited with error", "error", err)
+				return false, 1
+			}
+			return false, 0
+		case c := <-req:
+			switch c.Cmd {
+			case svc.Interrogate:
+				status <- c.CurrentStatus
+			case svc.Stop, svc.Shutdown:
+				return false, stopAndWait(svc.Status{State: svc.StopPending, WaitHint: 20000})
 			}
 		}
 	}

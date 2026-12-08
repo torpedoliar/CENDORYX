@@ -26,7 +26,7 @@ sudo bash install-license-server.sh
 sudo bash install-license-server.sh --unattended --proxy-ip 10.0.0.2 --port 18800
 sudo bash install-license-server.sh upgrade [--unattended]
 sudo bash install-license-server.sh backup [--passphrase-file /root/bk.pass | --passphrase-fd 3 | --passphrase-stdin]
-sudo bash install-license-server.sh restore <backup.tar.gz|backup.zip> [--passphrase-file /root/bk.pass | --passphrase-fd 3 | --passphrase-stdin] [--use-local-conf] [--reject-legacy-plaintext]
+sudo bash install-license-server.sh restore <backup.tar.gz|backup.zip> [--passphrase-file /root/bk.pass | --passphrase-fd 3 | --passphrase-stdin] [--recovery-pack /root/recovery.json [--recovery-passphrase-file /root/rec.pass | --recovery-passphrase-fd 3 | --recovery-passphrase-stdin]] [--use-local-conf] [--reject-legacy-plaintext]
 sudo bash install-license-server.sh uninstall [--purge]
 ```
 
@@ -53,6 +53,14 @@ Lokasi Windows:
 - **Snapshot lokal pre-upgrade (`upgrade` / `-Mode preupgrade`):** ditulis otomatis tanpa passphrase ke `snapshots/cendoryx-license-pre-upgrade-<ts>.local.{tar.gz,zip}` berisi `db.dump`, `snapshot-manifest.json` (`has_bootstrap: false`), dan `data.{tar.gz,zip}` (tanpa `license-server.conf` maupun `.enc`). Snapshot ini hanya untuk rollback pada host asal dengan `--use-local-conf` / `-UseLocalConf`, dan ditolak fail-closed pada host kosong.
 - **Kompatibilitas restore legacy:** arsip lama yang masih memuat `license-server.conf` polos tetap dipulihkan dengan peringatan agar operator merotasi `CENDORYX_CENTRAL_MASTER_KEY` dan kredensial DB (dapat ditolak dengan `--reject-legacy-plaintext` / `-RejectLegacyPlaintext`). Arsip ambigu yang memuat `.conf` dan `.enc` sekaligus selalu ditolak sebelum mutasi.
 - **Transisi MSI Windows `N-1 -> N`:** saat `MajorUpgrade` pertama dari instalasi `N-1` ke `N`, Windows Installer mengeksekusi skrip `preupgrade` milik `N-1` sebelum `InstallFiles` menimpa file terpasang. Jika instalasi `N-1` meninggalkan `backups\cendoryx-license-pre-upgrade-*.zip` yang memuat `license-server.conf` polos, langkah `DoInstall` milik `N` akan mendeteksinya secara non-destruktif dan menulis peringatan ke `logs\setup.log`. Setelah memverifikasi upgrade sukses, hapus atau enkripsi ulang arsip lama tersebut dengan `-Mode backup`. Sejak `N -> N+1` dan seterusnya, `RunPreUpgrade` memakai `Return="check"` dan hanya menulis snapshot lokal bebas plaintext.
+- **Pemulihan Tipe E (Master Key Baru + Paket Pemulihan):** mode `restore` menerima `--recovery-pack <file>` (Linux) / `-RecoveryPack <file>` (Windows) beserta jalur rahasia `--recovery-passphrase-file`/`--recovery-passphrase-fd`/`--recovery-passphrase-stdin` atau `-RecoveryPassphraseFile`/`-RecoveryPassphraseStdin` atau `CENDORYX_RECOVERY_PASSPHRASE` (flag `--recovery-passphrase`/`-RecoveryPassphrase` di `argv` ditolak fail-closed). Installer memvalidasi integritas paket pemulihan dan passphrase sebelum menyentuh layanan atau DB, lalu sesudah `pg_restore` dan migrasi menjalankan `restore-recovery-pack --reset-unreadable-secrets` untuk menyegel ulang kunci otoritas in-place (menjaga FK `license_issued`) dan mereset TOTP/pengaturan terenkripsi yang tidak dapat dibuka dengan master key baru.
+- **Kebijakan Identitas Standby (`MDM L5`):** memulihkan backup Server Lisensi atau MDM ke host standby **wajib** menjaga standby terisolasi dan nonaktif sampai cutover resmi; dua instance aktif dengan identitas atau `CENDORYX_CENTRAL_MASTER_KEY` identik merupakan clone yang tidak dapat dicegah secara kriptografis pada mode offline.
+- **Kesiapan Windows SCM & `failureflag`:** `CendoryxLicenseServer` menunggu listener HTTP siap sebelum melapor `RUNNING` ke SCM dan keluar dengan `Win32ExitCode = 1` jika gagal saat startup atau runtime. `setup-license-server.ps1` menyetel `sc.exe failureflag <service> 1` pada `CendoryxLicenseServer` dan `CendoryxLicenseUpdater` agar SCM menjalankan aksi restart otomatis pada non-zero exit code.
+
+## Kompatibilitas & Rollback (`PR-A4`)
+
+- `PR-A4` tidak menambah atau mengubah kolom/migrasi database, sehingga binary `N-1` tetap kompatibel penuh terhadap skema DB.
+- Untuk rollback ke `N-1`: hentikan layanan, pulihkan binary `N-1` (gunakan snapshot lokal dengan `--use-local-conf` / `-UseLocalConf` bila melakukan rollback di host yang sama), dan nyalakan kembali layanan. Setelan `failureflag 1` pada Windows SCM tetap aman untuk `N-1`. Bila pemulihan Tipe E telah membersihkan TOTP operator atau rahasia pengaturan, operator tetap harus mendaftarkan ulang 2FA dan mengisi kembali rahasia tersebut.
 
 ## Wizard Setup Pertama & Paket Pemulihan Terenkripsi
 
@@ -83,7 +91,7 @@ Pada instalasi baru tanpa operator:
 ## CLI Darurat & Pemulihan
 
 - `bootstrap-operator --email ... --password ... [--name ...] [--role owner]` — membuat operator + mencetak `TOTP_SECRET` dan `OTPAUTH_URI`.
-- `restore-recovery-pack --file cendoryx-license-recovery-pack.json [--passphrase-file <path> | --passphrase-fd <n>]` — memulihkan seluruh pasangan kunci otoritas ke DB dan menyegel ulang di bawah master key instalasi aktif (membaca `CENDORYX_RECOVERY_PASSPHRASE`, `--passphrase-file`, atau `--passphrase-fd`).
+- `restore-recovery-pack --file cendoryx-license-recovery-pack.json [--passphrase-file <path> | --passphrase-fd <n>] [--reset-unreadable-secrets] [--verify-only]` — memulihkan seluruh pasangan kunci otoritas ke DB dan menyegel ulang di bawah master key instalasi aktif tanpa memutus FK `license_issued` (membaca `CENDORYX_RECOVERY_PASSPHRASE`, `--passphrase-file`, atau `--passphrase-fd`; menolak `--passphrase` di `argv`). Tanpa `--reset-unreadable-secrets`, perintah gagal bersih sebelum mutasi DB jika ada TOTP operator atau pengaturan terenkripsi yang tidak dapat dibuka dengan master key baru; dengan `--reset-unreadable-secrets`, secret yang tak terbaca direset/dibersihkan secara teraudit (tanpa mencatat nilai rahasia). `--verify-only` memvalidasi paket dan passphrase tanpa menyentuh DB.
 - `encrypt-bootstrap [--passphrase-file <path> | --passphrase-fd <n>] <in.conf> <out.conf.enc>` — mengenkripsi file bootstrap ke format A2 (`CENDORYX_BACKUP_PASSPHRASE` / file / fd, minimal 12 karakter, menolak `--passphrase` di `argv`).
 - `decrypt-bootstrap [--passphrase-file <path> | --passphrase-fd <n>] <in.conf.enc> <out.conf>` — mendekripsi bootstrap terenkripsi dari arsip backup (`CENDORYX_BACKUP_PASSPHRASE` / file / fd, menolak `--passphrase` di `argv`).
 
