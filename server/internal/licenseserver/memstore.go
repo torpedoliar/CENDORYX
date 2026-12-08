@@ -1205,6 +1205,23 @@ func (m *MemStore) InsertUpdateRun(_ context.Context, run UpdateRun) (UpdateRun,
 	return run, nil
 }
 
+func (m *MemStore) SetUpdaterRunID(_ context.Context, id, updaterRunID, toVersion string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := range m.updateRuns {
+		if m.updateRuns[i].ID == id {
+			if updaterRunID != "" {
+				m.updateRuns[i].UpdaterRunID = updaterRunID
+			}
+			if toVersion != "" {
+				m.updateRuns[i].ToVersion = toVersion
+			}
+			return nil
+		}
+	}
+	return ErrNotFound
+}
+
 func (m *MemStore) FinishUpdateRun(_ context.Context, id, status, toVersion, backupPath, rollbackReason, errMsg string, finishedAt time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()

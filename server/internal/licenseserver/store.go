@@ -97,6 +97,7 @@ type Store interface {
 	SetInstallationPin(ctx context.Context, id, version, actor string) (Installation, error)
 
 	InsertUpdateRun(ctx context.Context, run UpdateRun) (UpdateRun, error)
+	SetUpdaterRunID(ctx context.Context, id, updaterRunID, toVersion string) error
 	FinishUpdateRun(ctx context.Context, id, status, toVersion, backupPath, rollbackReason, errMsg string, finishedAt time.Time) error
 	ListUpdateRuns(ctx context.Context, limit int) ([]UpdateRun, error)
 }
@@ -1708,11 +1709,19 @@ func (s *PGStore) InsertUpdateRun(ctx context.Context, run UpdateRun) (UpdateRun
 		run.Product = release.ProductLicenseServer
 	}
 	_, err := s.pool.Exec(ctx, `INSERT INTO license_update_run
-		(id, product, from_version, to_version, trigger, status, backup_path, rollback_reason, error_message, triggered_by, started_at, finished_at)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+		(id, product, from_version, to_version, trigger, status, backup_path, rollback_reason, error_message, triggered_by, updater_run_id, started_at, finished_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
 		run.ID, run.Product, run.FromVersion, run.ToVersion, run.Trigger, run.Status,
-		run.BackupPath, run.RollbackReason, run.ErrorMessage, run.TriggeredBy, run.StartedAt.UTC(), run.FinishedAt)
+		run.BackupPath, run.RollbackReason, run.ErrorMessage, run.TriggeredBy, run.UpdaterRunID, run.StartedAt.UTC(), run.FinishedAt)
 	return run, err
+}
+
+func (s *PGStore) SetUpdaterRunID(ctx context.Context, id, updaterRunID, toVersion string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE license_update_run
+		SET updater_run_id = COALESCE(NULLIF($2, ''), updater_run_id),
+			to_version = COALESCE(NULLIF($3, ''), to_version)
+		WHERE id = $1::uuid`, id, updaterRunID, toVersion)
+	return err
 }
 
 func (s *PGStore) FinishUpdateRun(ctx context.Context, id, status, toVersion, backupPath, rollbackReason, errMsg string, finishedAt time.Time) error {
@@ -1732,7 +1741,7 @@ func (s *PGStore) ListUpdateRuns(ctx context.Context, limit int) ([]UpdateRun, e
 		limit = 30
 	}
 	rows, err := s.pool.Query(ctx, `SELECT id::text, product, from_version, to_version, trigger, status,
-		backup_path, rollback_reason, error_message, triggered_by, started_at, finished_at
+		backup_path, rollback_reason, error_message, triggered_by, updater_run_id, started_at, finished_at
 		FROM license_update_run ORDER BY started_at DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
@@ -1742,7 +1751,7 @@ func (s *PGStore) ListUpdateRuns(ctx context.Context, limit int) ([]UpdateRun, e
 	for rows.Next() {
 		var r UpdateRun
 		if err := rows.Scan(&r.ID, &r.Product, &r.FromVersion, &r.ToVersion, &r.Trigger, &r.Status,
-			&r.BackupPath, &r.RollbackReason, &r.ErrorMessage, &r.TriggeredBy, &r.StartedAt, &r.FinishedAt); err != nil {
+			&r.BackupPath, &r.RollbackReason, &r.ErrorMessage, &r.TriggeredBy, &r.UpdaterRunID, &r.StartedAt, &r.FinishedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

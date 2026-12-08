@@ -204,10 +204,11 @@ func serveContext(ctx context.Context, configPath string) error {
 	go licenseserver.StartUpdateScheduler(ctx, opts)
 
 	srv := &http.Server{
-		Addr:         cfg.ListenAddr,
-		Handler:      licenseserver.NewHandler(opts),
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 30 * time.Second,
+		Addr:              cfg.ListenAddr,
+		Handler:           licenseserver.NewHandler(opts),
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {
 		<-ctx.Done()
