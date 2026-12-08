@@ -153,6 +153,9 @@ func TestInstallationTelemetryReflectsLicensedGraceExpired(t *testing.T) {
 	instFP := hex.EncodeToString(fpSum[:])
 	const instID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
 	const keyID = "k-tel"
+	pApp.SetLicenseVerifier(license.KeyRing{keyID: authPub}, func() (string, string) {
+		return instID, instFP
+	}, license.Policy{})
 
 	signPayload := func(term string, expiresAt, maintenanceUntil *time.Time) (license.Payload, []byte, string, []byte) {
 		now := time.Now().UTC()

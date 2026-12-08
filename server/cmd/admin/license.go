@@ -105,6 +105,9 @@ func activateLicenseWithDB(ctx context.Context, db licenseActivateDB, data []byt
 	if err != nil {
 		return store.LicenseRecord{}, "", fmt.Errorf("license does not verify: %w", err)
 	}
+	if lp.EffectiveFormatVersion() < 2 {
+		return store.LicenseRecord{}, "", license.ErrLegacyV1NotAccepted
+	}
 	var f license.File
 	if err := json.Unmarshal(data, &f); err != nil {
 		return store.LicenseRecord{}, "", fmt.Errorf("decode license file: %w", err)
@@ -139,6 +142,22 @@ func activateLicenseWithDB(ctx context.Context, db licenseActivateDB, data []byt
 	if err != nil {
 		return store.LicenseRecord{}, "", fmt.Errorf("marshal canonical license: %w", err)
 	}
+	var hwmBytes []byte
+	if nowUTC := now.UTC(); !nowUTC.IsZero() {
+		var storedHWM time.Time
+		if rawHWM, ok := settings[store.SettingLicenseHighWaterAt]; ok && len(rawHWM) > 0 {
+			var s string
+			if json.Unmarshal(rawHWM, &s) == nil {
+				if parsed, pErr := time.Parse(time.RFC3339Nano, strings.TrimSpace(s)); pErr == nil {
+					storedHWM = parsed.UTC()
+				}
+			}
+		}
+		if nowUTC.After(storedHWM) {
+			hwmBytes, _ = json.Marshal(nowUTC.Format(time.RFC3339))
+		}
+	}
+
 	source := "instance_license"
 	if hasManaged && replaceManaged {
 		fileBytes, err := json.Marshal(license.File{License: lp, Signature: f.Signature})
@@ -150,8 +169,11 @@ func activateLicenseWithDB(ctx context.Context, db licenseActivateDB, data []byt
 			return store.LicenseRecord{}, "", fmt.Errorf("marshal license connection: %w", err)
 		}
 		kv := map[string][]byte{
-			"license.signed_file": fileBytes,
-			"license.connection":  connBytes,
+			store.SettingLicenseSignedFile: fileBytes,
+			store.SettingLicenseConnection: connBytes,
+		}
+		if len(hwmBytes) > 0 {
+			kv[store.SettingLicenseHighWaterAt] = hwmBytes
 		}
 		if _, err := db.PutInstanceSettings(ctx, kv, "cli:license-activate", store.SettingsAudit{}, false, now); err != nil {
 			return store.LicenseRecord{}, "", fmt.Errorf("replace managed license: %w", err)
@@ -162,8 +184,16 @@ func activateLicenseWithDB(ctx context.Context, db licenseActivateDB, data []byt
 		if err != nil {
 			return store.LicenseRecord{}, "", fmt.Errorf("marshal license connection: %w", err)
 		}
-		if _, err := db.PutInstanceSettings(ctx, map[string][]byte{"license.connection": connBytes}, "cli:license-activate", store.SettingsAudit{}, false, now); err != nil {
+		kv := map[string][]byte{store.SettingLicenseConnection: connBytes}
+		if len(hwmBytes) > 0 {
+			kv[store.SettingLicenseHighWaterAt] = hwmBytes
+		}
+		if _, err := db.PutInstanceSettings(ctx, kv, "cli:license-activate", store.SettingsAudit{}, false, now); err != nil {
 			return store.LicenseRecord{}, "", fmt.Errorf("clear revoked license connection: %w", err)
+		}
+	} else if len(hwmBytes) > 0 {
+		if _, err := db.PutInstanceSettings(ctx, map[string][]byte{store.SettingLicenseHighWaterAt: hwmBytes}, "cli:license-activate", store.SettingsAudit{}, false, now); err != nil {
+			return store.LicenseRecord{}, "", fmt.Errorf("update license high-water mark: %w", err)
 		}
 	}
 

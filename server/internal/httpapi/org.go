@@ -211,6 +211,9 @@ func handleCreateSite(w http.ResponseWriter, r *http.Request, opts Options, s st
 		}
 		fence = &g
 	}
+	if fence != nil && !editionGate(opts, w, r, s, "geofence") {
+		return
+	}
 	site, err := opts.Org.CreateSiteWithGeofence(r.Context(), s.TenantID, in.Name, in.TimeZone, fence, sessionActor(s))
 	if err != nil {
 		orgResult(w, err, "site")
@@ -254,6 +257,9 @@ func handleUpdateSite(w http.ResponseWriter, r *http.Request, opts Options, s st
 			badRequest(w, "latitude, longitude, and radius_m must all be set together or all null")
 			return
 		}
+	}
+	if ch.Geofence != nil && !editionGate(opts, w, r, s, "geofence") {
+		return
 	}
 	site, err := opts.Org.UpdateSite(r.Context(), s.TenantID, r.PathValue("id"), ch, sessionActor(s))
 	if err != nil {

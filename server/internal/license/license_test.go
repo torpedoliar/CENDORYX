@@ -324,3 +324,33 @@ func TestVerifyForInstallationV2AndV1Transition(t *testing.T) {
 		t.Fatalf("unexpected v1 payload: %+v", gotV1)
 	}
 }
+
+func TestEffectiveFormatVersionAndEffectiveTime(t *testing.T) {
+	if got := (Payload{}).EffectiveFormatVersion(); got != 1 {
+		t.Fatalf("FormatVersion 0 EffectiveFormatVersion = %d, want 1", got)
+	}
+	if got := (Payload{FormatVersion: 1}).EffectiveFormatVersion(); got != 1 {
+		t.Fatalf("FormatVersion 1 EffectiveFormatVersion = %d, want 1", got)
+	}
+	if got := (Payload{FormatVersion: 2}).EffectiveFormatVersion(); got != 2 {
+		t.Fatalf("FormatVersion 2 EffectiveFormatVersion = %d, want 2", got)
+	}
+
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(24 * time.Hour)
+	t2 := t0.Add(48 * time.Hour)
+	t3 := t0.Add(72 * time.Hour)
+
+	if got := EffectiveTime(t2, t1, t0, &t0); !got.Equal(t2) {
+		t.Fatalf("EffectiveTime wall latest = %v, want %v", got, t2)
+	}
+	if got := EffectiveTime(t0, t2, t1, nil); !got.Equal(t2) {
+		t.Fatalf("EffectiveTime HWM latest = %v, want %v", got, t2)
+	}
+	if got := EffectiveTime(t0, t1, t3, &t2); !got.Equal(t3) {
+		t.Fatalf("EffectiveTime issuedAt latest = %v, want %v", got, t3)
+	}
+	if got := EffectiveTime(t0, t1, t2, &t3); !got.Equal(t3) {
+		t.Fatalf("EffectiveTime lastCheckIn latest = %v, want %v", got, t3)
+	}
+}

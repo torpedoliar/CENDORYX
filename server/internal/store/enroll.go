@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -234,7 +235,7 @@ func (p *PG) EnrollDevice(ctx context.Context, rawToken string, req EnrollmentRe
 	// handset retrying or rotating its own enrollment (handled above) already holds its
 	// seat. No license row means licensing is not in force for this tenant (dev, or a SaaS
 	// tenant awaiting activation) and nothing is refused.
-	if err := p.checkSeat(ctx, tx, tok.TenantID); err != nil {
+	if err := p.checkSeat(ctx, tx, tok.TenantID, now); err != nil {
 		return EnrolledDevice{}, err
 	}
 
@@ -310,7 +311,7 @@ func (p *PG) reactivateDevice(ctx context.Context, tx pgx.Tx, tok EnrollmentToke
 	if tok.Status(now) == "exhausted" {
 		return EnrolledDevice{}, ErrEnrollmentExhausted
 	}
-	if err := p.checkSeat(ctx, tx, tok.TenantID); err != nil {
+	if err := p.checkSeat(ctx, tx, tok.TenantID, now); err != nil {
 		return EnrolledDevice{}, err
 	}
 	var uses int
@@ -439,37 +440,50 @@ func (p *PG) authenticateByHash(ctx context.Context, hash []byte, kind string, n
 	return d, nil
 }
 
-// checkSeat refuses a new device once the installation's activated license is full. An
-// installation-scoped transaction advisory lock serialises concurrent enrollments across all
-// tenants, so two handsets enrolling at once cannot both take the last seat. Both the lock
-// and SECURITY DEFINER device counter need no cross-tenant SELECT privilege on device.
-func (p *PG) checkSeat(ctx context.Context, tx pgx.Tx, tenantID string) error {
+// checkSeat refuses a new device once the installation's verified license is full,
+// expired, revoked, invalid, or (in Phase 2 strict mode) unlicensed. An installation-scoped
+// transaction advisory lock serialises concurrent enrollments across all tenants, so two
+// handsets enrolling at once cannot both take the last seat.
+func (p *PG) checkSeat(ctx context.Context, tx pgx.Tx, tenantID string, now time.Time) error {
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('cendoryx.seat:instance', 0))"); err != nil {
 		return fmt.Errorf("lock seats: %w", err)
 	}
-	var seats int
-	var installationWide bool
-	rec, err := p.managedLicense(ctx, tx)
-	if err != nil {
-		return err
-	}
-	if rec != nil {
-		seats = rec.Seats
-	} else {
-		err = tx.QueryRow(ctx, "SELECT seats FROM instance_license WHERE singleton").Scan(&seats)
-	}
-	if err == nil {
-		installationWide = true
-	} else if errors.Is(err, pgx.ErrNoRows) {
-		err = tx.QueryRow(ctx, "SELECT seats FROM license WHERE tenant_id = $1::uuid", tenantID).Scan(&seats)
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil // unlicensed: allowed
-	}
-	if err != nil {
-		return fmt.Errorf("read license: %w", err)
-	}
-	if installationWide {
+	eff := p.resolveEffectiveLicenseWithDB(ctx, tx, tenantID, now)
+	switch eff.Status {
+	case LicenseStatusNone:
+		return nil
+	case LicenseStatusUnavailable:
+		return eff.Error
+	case LicenseStatusInvalid:
+		return ErrLicenseInvalid
+	case LicenseStatusRevoked:
+		return ErrLicenseRevoked
+	case LicenseStatusExpired:
+		return ErrLicenseExpired
+	case LicenseStatusUnlicensed:
+		if eff.StrictUnlicensed {
+			return ErrLicenseRequired
+		}
+		slog.Warn("allowing new device enrollment without an active license (Phase 1 compatibility mode)", "tenant_id", tenantID)
+		return nil
+	case LicenseStatusValid, LicenseStatusGrace:
+		if eff.Payload == nil {
+			return ErrLicenseInvalid
+		}
+		seats := eff.Payload.Seats
+		if eff.Source == "tenant_license" {
+			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('cendoryx.seat:' || $1::text, 0))", tenantID); err != nil {
+				return fmt.Errorf("lock seats: %w", err)
+			}
+			var used int
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM device WHERE tenant_id = $1::uuid AND retired_at IS NULL", tenantID).Scan(&used); err != nil {
+				return fmt.Errorf("count seats: %w", err)
+			}
+			if used >= seats {
+				return ErrSeatLimitReached
+			}
+			return nil
+		}
 		var used int
 		if err := tx.QueryRow(ctx, "SELECT public.cendoryx_installation_device_count()").Scan(&used); err != nil {
 			return fmt.Errorf("count seats: %w", err)
@@ -478,16 +492,7 @@ func (p *PG) checkSeat(ctx context.Context, tx pgx.Tx, tenantID string) error {
 			return ErrSeatLimitReached
 		}
 		return nil
+	default:
+		return ErrLicenseInvalid
 	}
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('cendoryx.seat:' || $1::text, 0))", tenantID); err != nil {
-		return fmt.Errorf("lock seats: %w", err)
-	}
-	var used int
-	if err := tx.QueryRow(ctx, "SELECT count(*) FROM device WHERE tenant_id = $1::uuid AND retired_at IS NULL", tenantID).Scan(&used); err != nil {
-		return fmt.Errorf("count seats: %w", err)
-	}
-	if used >= seats {
-		return ErrSeatLimitReached
-	}
-	return nil
 }

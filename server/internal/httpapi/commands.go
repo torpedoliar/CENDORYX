@@ -154,6 +154,16 @@ func handleDispatchCommand(w http.ResponseWriter, r *http.Request, opts Options,
 			return
 		}
 	}
+	switch req.Type {
+	case store.CommandInstallApp:
+		if !editionGate(opts, w, r, s, "app_catalog") {
+			return
+		}
+	case store.CommandPushFile:
+		if !editionGate(opts, w, r, s, "file_push") {
+			return
+		}
+	}
 	in := store.CommandInput{Text: req.Text, Confirm: req.Confirm, RetireOnWipe: req.RetireOnWipe, ReleaseID: req.ReleaseID, Package: req.Package, Password: req.Password}
 	if req.Type == store.CommandPushFile {
 		if req.PushSize == nil {

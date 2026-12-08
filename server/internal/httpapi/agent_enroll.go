@@ -197,6 +197,14 @@ func handleAgentEnroll(w http.ResponseWriter, r *http.Request, opts Options) {
 		case errors.Is(err, store.ErrSeatLimitReached):
 			// ADR 0050: a full license is the same 403 as any other refusal, not a 500.
 			denyEnrollment(w, opts, "seat_limit_reached", "license", client, raw, req.SerialNumber, req.DeviceKey)
+		case errors.Is(err, store.ErrLicenseExpired):
+			denyEnrollment(w, opts, "license_expired", "license", client, raw, req.SerialNumber, req.DeviceKey)
+		case errors.Is(err, store.ErrLicenseRevoked):
+			denyEnrollment(w, opts, "license_revoked", "license", client, raw, req.SerialNumber, req.DeviceKey)
+		case errors.Is(err, store.ErrLicenseRequired):
+			denyEnrollment(w, opts, "license_required", "license", client, raw, req.SerialNumber, req.DeviceKey)
+		case errors.Is(err, store.ErrLicenseInvalid):
+			denyEnrollment(w, opts, "license_invalid", "license", client, raw, req.SerialNumber, req.DeviceKey)
 		case errors.Is(err, store.ErrDeviceCredentialInUse):
 			denyEnrollment(w, opts, "device_credential_in_use", "device", client, raw, req.SerialNumber, req.DeviceKey)
 		case errors.Is(err, store.ErrDeviceSiteMismatch):

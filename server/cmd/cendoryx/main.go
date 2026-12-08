@@ -272,12 +272,18 @@ func run(ctx context.Context) {
 				os.Exit(2)
 			}
 			ring := ringRes.Ring
+			licensePolicy := license.Policy{
+				RejectStoredV1:   cfg.LicenseRejectV1,
+				StrictUnlicensed: cfg.LicenseStrictUnlicensed,
+			}
 			opts.LicenseOverrideIgnored = ringRes.OverrideIgnored
+			opts.LicensePolicy = licensePolicy
 			if ring.Len() > 0 {
 				opts.LicenseKeys = ring
 				opts.LicenseKey = ring.First()
 				opts.License = reader
-				slog.Info("license verification enabled", "keys", ring.Len(), "source", ringRes.Source, "override_ignored", ringRes.OverrideIgnored)
+				slog.Info("license verification enabled", "keys", ring.Len(), "source", ringRes.Source, "override_ignored", ringRes.OverrideIgnored,
+					"reject_stored_v1", licensePolicy.RejectStoredV1, "strict_unlicensed", licensePolicy.StrictUnlicensed)
 			}
 			// Self-update lane (T8, ADR 0015): the heartbeat flags a newer stable agent
 			// release; the agent confirms by evidence (its next heartbeat reports the new
@@ -384,6 +390,10 @@ func run(ctx context.Context) {
 			})
 			opts.Notify = sender
 			if ring.Len() > 0 {
+				reader.SetLicenseVerifier(ring, func() (string, string) {
+					id := idHolder.Current()
+					return id.ID, id.Fingerprint
+				}, licensePolicy)
 				lc := &licenseserver.Lifecycle{
 					DB:       reader,
 					Identity: idHolder,
@@ -403,6 +413,7 @@ func run(ctx context.Context) {
 				}
 				reader.SetManagedLicenseVerifier(lc.Verify)
 				opts.LicenseLifecycle = lc
+				initStartupLicensing(ctx, reader, time.Now().UTC())
 				go lc.Run(ctx)
 			}
 			go httpapi.StartUpdateScheduler(ctx, opts)
@@ -575,4 +586,27 @@ func certNotAfterOf(path string) (time.Time, error) {
 		return time.Time{}, err
 	}
 	return cert.NotAfter.UTC(), nil
+}
+
+type startupLicenseEvaluator interface {
+	AdvanceLicenseHighWaterMark(ctx context.Context, now time.Time, updatedBy string) (time.Time, error)
+	ResolveEffectiveLicense(ctx context.Context, tenantID string, now time.Time) store.EffectiveLicense
+}
+
+func initStartupLicensing(ctx context.Context, eval startupLicenseEvaluator, now time.Time) {
+	if _, err := eval.AdvanceLicenseHighWaterMark(ctx, now, "server:startup"); err != nil {
+		slog.Warn("could not advance license high-water mark on startup", "error", err)
+	}
+	eff := eval.ResolveEffectiveLicense(ctx, "", now)
+	if eff.LegacyV1 {
+		slog.Warn("legacy v1 license is active; reissue a v2 license before Phase 2 cutoff", "source", eff.Source)
+	}
+	switch eff.Status {
+	case store.LicenseStatusUnlicensed:
+		slog.Warn("no active license installed; new device enrollment depends on Phase 2 strict_unlicensed policy", "strict_unlicensed", eff.StrictUnlicensed)
+	case store.LicenseStatusInvalid:
+		slog.Warn("installed license failed verification; dashboard writes are read-only until recovered", "source", eff.Source, "error", eff.Error)
+	case store.LicenseStatusUnavailable:
+		slog.Warn("could not evaluate license on startup", "error", eff.Error)
+	}
 }

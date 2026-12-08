@@ -237,7 +237,7 @@ func TestGetLicenseInvalidManagedStateAndWriteBlock(t *testing.T) {
 			mut.Header.Set("Origin", "http://localhost:5173")
 			mutRec := httptest.NewRecorder()
 			h.ServeHTTP(mutRec, mut)
-			if mutRec.Code != http.StatusForbidden || !strings.Contains(mutRec.Body.String(), "license is invalid") {
+			if mutRec.Code != http.StatusForbidden || !strings.Contains(mutRec.Body.String(), "license record invalid") {
 				t.Fatalf("non-recovery POST = %d %s, want 403 invalid", mutRec.Code, mutRec.Body.String())
 			}
 
@@ -251,17 +251,32 @@ func TestGetLicenseInvalidManagedStateAndWriteBlock(t *testing.T) {
 		})
 	}
 
-	// Transient non-ErrManagedLicenseInvalid error from LicenseState still returns 500.
+	// Transient DB read error returns 200 state="unavailable" (never 500 or locking recovery, ADR 0050).
 	fa := newFakeAuth(t, "test-password-1234", "", "owner")
-	fa.session = store.Session{AdminID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011", Role: "owner", Email: "owner@example.com"}
+	fa.session = store.Session{AdminID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011", Role: "owner", Email: "owner@example.com", InstanceAdmin: true}
 	fa.created[string(auth.HashToken("tok"))] = true
-	hErr := New(Options{Auth: fa, License: brokenLicenseStore{}, LicenseKeys: license.KeyRing{"k1": pub}})
+	hErr := New(Options{Auth: fa, Apps: &fakeAppStore{}, License: brokenLicenseStore{}, LicenseKeys: license.KeyRing{"k1": pub}, AllowedOrigins: []string{"http://localhost:5173"}})
 	req := httptest.NewRequest(http.MethodGet, "/v1/license", nil)
 	req.AddCookie(&http.Cookie{Name: SessionCookie, Value: "tok"})
 	rr := httptest.NewRecorder()
 	hErr.ServeHTTP(rr, req)
-	if rr.Code != http.StatusInternalServerError {
-		t.Fatalf("non-invalid error status = %d, want 500", rr.Code)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("unavailable GET /v1/license status = %d, want 200", rr.Code)
+	}
+	var unavail struct {
+		State       string `json:"state"`
+		ErrorReason string `json:"error_reason"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &unavail); err != nil || unavail.State != "unavailable" {
+		t.Fatalf("unexpected unavailable payload: %s (%v)", rr.Body.String(), err)
+	}
+	// Unavailable does not lock dashboard recovery out, and editionGate degrades to essential.
+	if (Options{License: brokenLicenseStore{}, LicenseKeys: license.KeyRing{"k1": pub}}).licenseWriteBlocked(httptest.NewRequest(http.MethodPost, "/v1/instance/license", nil)) {
+		t.Fatal("unavailable must never lock recovery")
+	}
+	edRec := httptest.NewRecorder()
+	if editionGate(Options{License: brokenLicenseStore{}, LicenseKeys: license.KeyRing{"k1": pub}}, edRec, req, fa.session, "app_catalog") || edRec.Code != http.StatusForbidden {
+		t.Fatalf("unavailable editionGate should fall back to essential: code=%d", edRec.Code)
 	}
 
 	// Ensure unused imports don't creep in if licenseserver/identity are checked: also verify LicenseLifecycle non-nil does not overwrite invalid with revoked.
@@ -270,3 +285,219 @@ func TestGetLicenseInvalidManagedStateAndWriteBlock(t *testing.T) {
 }
 
 func ptrLicenseTime(t time.Time) *time.Time { return &t }
+
+func TestCheckSeatAndEditionGateUnlicensedProduction(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	ring := license.KeyRing{"k1": pub}
+	fa := newFakeAuth(t, "test-password-1234", "", "owner")
+	fa.session = store.Session{AdminID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011", Role: "owner", Email: "owner@example.com"}
+	fa.created[string(auth.HashToken("tok"))] = true
+	post := httptest.NewRequest(http.MethodPost, "/v1/sites", nil)
+
+	// Phase 1 default (StrictUnlicensed=false): unlicensed allows editionGate (warns, does not cut off pilot).
+	optsP1 := Options{Auth: fa, License: &fakeLicenseStore{}, LicenseKeys: ring, LicensePolicy: license.Policy{StrictUnlicensed: false}}
+	recP1 := httptest.NewRecorder()
+	if !editionGate(optsP1, recP1, post, fa.session, "geofence") {
+		t.Fatalf("Phase 1 unlicensed should allow feature write: code=%d", recP1.Code)
+	}
+
+	// Phase 2 strict (StrictUnlicensed=true): unlicensed falls back to essential (blocks geofence/app_catalog, allows kiosk/basic),
+	// while dashboard writes remain open for onboarding/setup & recovery, and already-enrolled device heartbeat stays open.
+	optsP2 := Options{Auth: fa, Devices: &fakeReader{}, Agent: &fakeAgent{}, Enrollment: &rolloutDevice{fakeDevice: &fakeDevice{}, id: "00000000-0000-0000-0000-000000000100"}, License: &fakeLicenseStore{}, LicenseKeys: ring, LicensePolicy: license.Policy{StrictUnlicensed: true}}
+	recP2 := httptest.NewRecorder()
+	if editionGate(optsP2, recP2, post, fa.session, "geofence") || recP2.Code != http.StatusForbidden {
+		t.Fatalf("Phase 2 strict unlicensed must fall back to essential: code=%d", recP2.Code)
+	}
+	if optsP2.licenseWriteBlocked(post) {
+		t.Fatal("unlicensed onboarding/recovery writes must not be locked out")
+	}
+	hP2 := New(optsP2)
+	hb := agentDo(hP2, http.MethodPost, "/v1/agent/heartbeat", `{"agent_version_code":2}`, "cred")
+	if hb.Code != http.StatusOK {
+		t.Fatalf("enrolled device sync under strict unlicensed = %d %s, want 200", hb.Code, hb.Body.String())
+	}
+}
+
+func TestExpiredAndRevokedBlockPaidGatesAndKeepEnrolledDevicesSyncing(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	ring := license.KeyRing{"k1": pub}
+	now := time.Now().UTC()
+
+	// Enterprise license that is expired (past grace): editionGate MUST fall back to essential!
+	expired := licensePayload(t, ptrLicenseTime(now.Add(-license.GracePeriod-time.Hour)))
+	// Force enterprise in payload to prove expired does not grant enterprise features.
+	entLP := license.Payload{
+		FormatVersion: 2, InstanceID: "0f0e0d0c-1111-4222-8333-444455556666",
+		InstanceKeyFingerprint: strings.Repeat("a", 64), KeyID: "k1",
+		Seats: 50, Edition: "enterprise", Term: "monthly",
+		IssuedAt: now.Add(-60 * 24 * time.Hour), ExpiresAt: ptrLicenseTime(now.Add(-license.GracePeriod - time.Hour)),
+	}
+	entRaw, _ := json.Marshal(entLP)
+	expired.Payload = entRaw
+	expired.Edition = "enterprise"
+
+	fa := newFakeAuth(t, "test-password-1234", "", "owner")
+	fa.session = store.Session{AdminID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011", Role: "owner", Email: "owner@example.com"}
+	opts := Options{
+		Auth:        fa,
+		Devices:     &fakeReader{},
+		Agent:       &fakeAgent{},
+		Enrollment:  &rolloutDevice{fakeDevice: &fakeDevice{}, id: "00000000-0000-0000-0000-000000000100"},
+		License:     &fakeLicenseStore{rec: &expired},
+		LicenseKeys: ring,
+		Now:         func() time.Time { return now },
+	}
+	edRec := httptest.NewRecorder()
+	if editionGate(opts, edRec, httptest.NewRequest(http.MethodPost, "/v1/sites", nil), fa.session, "geofence") || edRec.Code != http.StatusForbidden {
+		t.Fatalf("expired enterprise license must fall back to essential: code=%d", edRec.Code)
+	}
+	if !opts.licenseWriteBlocked(httptest.NewRequest(http.MethodPost, "/v1/policies/p/draft", nil)) {
+		t.Fatal("expired license must block non-recovery writes")
+	}
+	if opts.licenseWriteBlocked(httptest.NewRequest(http.MethodGet, "/v1/instance/license/request", nil)) {
+		t.Fatal("GET /v1/instance/license/request must remain reachable when expired")
+	}
+	if opts.licenseWriteBlocked(httptest.NewRequest(http.MethodPost, "/v1/instance/license", nil)) {
+		t.Fatal("POST /v1/instance/license must remain reachable when expired")
+	}
+	h := New(opts)
+	hb := agentDo(h, http.MethodPost, "/v1/agent/heartbeat", `{"agent_version_code":2}`, "cred")
+	if hb.Code != http.StatusOK {
+		t.Fatalf("enrolled device heartbeat under expired license = %d %s, want 200", hb.Code, hb.Body.String())
+	}
+}
+
+func TestSiteGeofenceAndCommandDispatchEditionGate(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	ring := license.KeyRing{"k1": pub}
+	now := time.Now().UTC()
+	exp := now.Add(30 * 24 * time.Hour)
+
+	makeServer := func(edition string) (http.Handler, []*http.Cookie) {
+		lp := license.Payload{
+			FormatVersion: 2, InstanceID: "0f0e0d0c-1111-4222-8333-444455556666",
+			InstanceKeyFingerprint: strings.Repeat("a", 64), KeyID: "k1",
+			Seats: 50, Edition: edition, Term: "annual", IssuedAt: now, ExpiresAt: &exp,
+		}
+		raw, _ := json.Marshal(lp)
+		rec := &store.LicenseRecord{TenantID: "00000000-0000-0000-0000-000000000011", FormatVersion: 2, KeyID: "k1", Seats: 50, Edition: edition, Term: "annual", Payload: raw}
+		secret, _ := auth.NewTOTPSecret()
+		fa := newFakeAuth(t, testPassword, secret, "owner")
+		fa.session = store.Session{AdminID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011", Role: "owner", Email: "owner@example.com", InstanceAdmin: true}
+		h := New(Options{
+			Auth:           fa,
+			Devices:        &fakeReader{},
+			Org:            &fakeOrg{},
+			Commands:       &fakeCommands{cmd: queuedCommand(), created: true},
+			Apps:           &fakeAppStore{releases: []store.APKRelease{{ID: "00000000-0000-0000-0000-0000000000b1", Package: "id.example.app", VersionCode: 1, SHA256: strings.Repeat("a", 64), SizeBytes: 100}}},
+			License:        &fakeLicenseStore{rec: rec},
+			LicenseKeys:    ring,
+			AllowedOrigins: []string{"http://localhost:5173"},
+			Now:            func() time.Time { return now },
+		})
+		code, _ := auth.TOTPCode(secret, uint64(now.Unix()/30))
+		login := loginReq(t, h, "owner@example.com", testPassword, code)
+		return h, login.Result().Cookies()
+	}
+
+	// Professional edition: geofence blocked (enterprise-only), clearing geofence allowed,
+	// site without geofence allowed, install_app & push_file allowed.
+	hPro, cPro := makeServer("professional")
+	const orig = "http://localhost:5173"
+	if rr := settingsDo(hPro, cPro[0], http.MethodPost, "/v1/sites", `{"name":"PlainSite","time_zone":"Asia/Jakarta"}`, orig); rr.Code != http.StatusCreated {
+		t.Fatalf("POST /v1/sites without geofence on pro = %d %s, want 201", rr.Code, rr.Body.String())
+	}
+	if rr := settingsDo(hPro, cPro[0], http.MethodPost, "/v1/sites", `{"name":"GeoSite","time_zone":"Asia/Jakarta","latitude":-6.2,"longitude":106.8,"radius_m":200}`, orig); rr.Code != http.StatusForbidden {
+		t.Fatalf("POST /v1/sites with geofence on pro = %d %s, want 403", rr.Code, rr.Body.String())
+	}
+	if rr := settingsDo(hPro, cPro[0], http.MethodPatch, "/v1/sites/00000000-0000-0000-0000-00000000c001", `{"latitude":-6.2,"longitude":106.8,"radius_m":200}`, orig); rr.Code != http.StatusForbidden {
+		t.Fatalf("PATCH /v1/sites set geofence on pro = %d %s, want 403", rr.Code, rr.Body.String())
+	}
+	if rr := settingsDo(hPro, cPro[0], http.MethodPatch, "/v1/sites/00000000-0000-0000-0000-00000000c001", `{"latitude":null,"longitude":null,"radius_m":null}`, orig); rr.Code != http.StatusOK {
+		t.Fatalf("PATCH /v1/sites clear geofence on pro = %d %s, want 200", rr.Code, rr.Body.String())
+	}
+
+	// Essential edition: install_app & push_file commands blocked, basic lock command allowed.
+	hEss, cEss := makeServer("essential")
+	if rr := doCmd(hEss, cEss, cmdReq{method: http.MethodPost, path: dispatchPath(cmdTestDevice), body: `{"type":"install_app","release_id":"00000000-0000-0000-0000-0000000000b1"}`, key: "k-app", origin: orig}); rr.Code != http.StatusForbidden {
+		t.Fatalf("install_app on essential = %d %s, want 403", rr.Code, rr.Body.String())
+	}
+	if rr := doCmd(hEss, cEss, cmdReq{method: http.MethodPost, path: dispatchPath(cmdTestDevice), body: `{"type":"push_file","name":"a.pdf","sha256":"` + strings.Repeat("a", 64) + `","size_bytes":10,"url":"https://x/f"}`, key: "k-file", origin: orig}); rr.Code != http.StatusForbidden {
+		t.Fatalf("push_file on essential = %d %s, want 403", rr.Code, rr.Body.String())
+	}
+	if rr := doCmd(hEss, cEss, cmdReq{method: http.MethodPost, path: dispatchPath(cmdTestDevice), body: `{"type":"lock"}`, key: "k-lock", origin: orig}); rr.Code != http.StatusCreated {
+		t.Fatalf("lock on essential = %d %s, want 201", rr.Code, rr.Body.String())
+	}
+
+	// Enterprise edition: geofence, install_app, push_file all allowed.
+	hEnt, cEnt := makeServer("enterprise")
+	if rr := settingsDo(hEnt, cEnt[0], http.MethodPost, "/v1/sites", `{"name":"GeoEnt","time_zone":"Asia/Jakarta","latitude":-6.2,"longitude":106.8,"radius_m":200}`, orig); rr.Code != http.StatusCreated {
+		t.Fatalf("POST /v1/sites with geofence on enterprise = %d %s, want 201", rr.Code, rr.Body.String())
+	}
+	if rr := doCmd(hEnt, cEnt, cmdReq{method: http.MethodPost, path: dispatchPath(cmdTestDevice), body: `{"type":"install_app","release_id":"00000000-0000-0000-0000-0000000000b1"}`, key: "k-app2", origin: orig}); rr.Code != http.StatusCreated {
+		t.Fatalf("install_app on enterprise = %d %s, want 201", rr.Code, rr.Body.String())
+	}
+}
+
+func TestV1StoredWarningAndPhase2CutoffHTTP(t *testing.T) {
+	pub, _, _ := ed25519.GenerateKey(rand.Reader)
+	ring := license.KeyRing{"k1": pub}
+	now := time.Now().UTC()
+	exp := now.Add(30 * 24 * time.Hour)
+	v1LP := license.Payload{
+		InstanceID: "0f0e0d0c-1111-4222-8333-444455556666",
+		Seats:      15, Edition: "professional", Term: "annual", IssuedAt: now, ExpiresAt: &exp,
+	}
+	v1Raw, _ := json.Marshal(v1LP)
+	rec := &store.LicenseRecord{InstanceID: v1LP.InstanceID, FormatVersion: 1, Seats: 15, Edition: "professional", Term: "annual", Payload: v1Raw}
+
+	fa := newFakeAuth(t, "test-password-1234", "", "owner")
+	fa.session = store.Session{AdminID: "admin-1", TenantID: "00000000-0000-0000-0000-000000000011", Role: "owner", Email: "owner@example.com"}
+	fa.created[string(auth.HashToken("tok"))] = true
+
+	// Phase 1: legacy_v1=true, state="valid"
+	h1 := New(Options{Auth: fa, License: &fakeLicenseStore{rec: rec}, LicenseKeys: ring, Now: func() time.Time { return now }})
+	req := httptest.NewRequest(http.MethodGet, "/v1/license", nil)
+	req.AddCookie(&http.Cookie{Name: SessionCookie, Value: "tok"})
+	rr := httptest.NewRecorder()
+	h1.ServeHTTP(rr, req)
+	var dto1 licenseStateDTO
+	if err := json.Unmarshal(rr.Body.Bytes(), &dto1); err != nil || dto1.State != "valid" || !dto1.LegacyV1 {
+		t.Fatalf("Phase 1 GET /v1/license = %s (%v), want valid + legacy_v1=true", rr.Body.String(), err)
+	}
+
+	// Phase 2: RejectStoredV1=true -> state="invalid", error_reason="v1_cutoff"
+	h2 := New(Options{Auth: fa, License: &fakeLicenseStore{rec: rec}, LicenseKeys: ring, LicensePolicy: license.Policy{RejectStoredV1: true}, Now: func() time.Time { return now }})
+	rr2 := httptest.NewRecorder()
+	h2.ServeHTTP(rr2, req)
+	var dto2 licenseStateDTO
+	if err := json.Unmarshal(rr2.Body.Bytes(), &dto2); err != nil || dto2.State != "invalid" || dto2.ErrorReason != "v1_cutoff" {
+		t.Fatalf("Phase 2 GET /v1/license = %s (%v), want invalid + error_reason=v1_cutoff", rr2.Body.String(), err)
+	}
+}
+
+func TestAgentEnrollLicenseRefusalReasons(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		err      error
+		wantCode int
+	}{
+		{"expired", store.ErrLicenseExpired, http.StatusForbidden},
+		{"revoked", store.ErrLicenseRevoked, http.StatusForbidden},
+		{"required", store.ErrLicenseRequired, http.StatusForbidden},
+		{"invalid", store.ErrLicenseInvalid, http.StatusForbidden},
+		{"unavailable", store.ErrLicenseReadUnavailable, http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeAgentEnroll{err: tc.err}
+			h := New(Options{Devices: &fakeReader{}, Enrollment: f, Now: time.Now})
+			rr := enrollPost(h, "raw-token", `{"device_key":"TC52-1234"}`)
+			if rr.Code != tc.wantCode {
+				t.Fatalf("%s: status = %d, want %d (%s)", tc.name, rr.Code, tc.wantCode, rr.Body.String())
+			}
+			if tc.wantCode == http.StatusForbidden && !strings.Contains(rr.Body.String(), `"category":"license"`) {
+				t.Fatalf("%s: expected category=license, got %s", tc.name, rr.Body.String())
+			}
+		})
+	}
+}

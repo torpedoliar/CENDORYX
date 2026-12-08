@@ -16,6 +16,7 @@ import (
 
 const statusKey = "license.connection"
 const signedFileKey = "license.signed_file"
+const highWaterAtKey = "license.high_water_at"
 
 // ErrOfflineSwitchConfirmRequired is returned when importing an offline license while
 // connected to a License Server without explicit confirmation.
@@ -67,6 +68,49 @@ func (l *Lifecycle) Status(ctx context.Context) (Connection, error) {
 	return s, err
 }
 
+func parseHighWaterAt(raw []byte) time.Time {
+	if len(raw) == 0 {
+		return time.Time{}
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil {
+		return time.Time{}
+	}
+	t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(s))
+	if err != nil {
+		return time.Time{}
+	}
+	return t.UTC()
+}
+
+func (l *Lifecycle) withMonotonicHighWater(ctx context.Context, kv map[string][]byte, now time.Time) {
+	nowUTC := now.UTC()
+	if nowUTC.IsZero() {
+		return
+	}
+	rows, err := l.DB.ListInstanceSettings(ctx)
+	if err != nil {
+		return
+	}
+	if stored := parseHighWaterAt(rows[highWaterAtKey]); !nowUTC.After(stored) {
+		return
+	}
+	if raw, err := json.Marshal(nowUTC.Format(time.RFC3339)); err == nil {
+		kv[highWaterAtKey] = raw
+	}
+}
+
+func (l *Lifecycle) advanceHighWater(ctx context.Context, now time.Time) {
+	kv := map[string][]byte{}
+	l.withMonotonicHighWater(ctx, kv, now)
+	if len(kv) == 0 {
+		return
+	}
+	if _, err := l.DB.PutInstanceSettings(ctx, kv, "license:lifecycle", store.SettingsAudit{}, false, now.UTC()); err != nil && ctx.Err() == nil {
+		slog.Warn("license high-water mark not saved", "error", err)
+	}
+}
+
 func (l *Lifecycle) save(ctx context.Context, s Connection, f *license.File, audit store.SettingsAudit, now time.Time) error {
 	raw, err := json.Marshal(s)
 	if err != nil {
@@ -80,6 +124,7 @@ func (l *Lifecycle) save(ctx context.Context, s Connection, f *license.File, aud
 		}
 		kv[signedFileKey] = raw
 	}
+	l.withMonotonicHighWater(ctx, kv, now)
 	_, err = l.DB.PutInstanceSettings(ctx, kv, "license:lifecycle", audit, false, now)
 	return err
 }
@@ -105,6 +150,9 @@ func (l *Lifecycle) ApplyWithOptions(ctx context.Context, action, server, code s
 		if err != nil {
 			return err
 		}
+		if f.License.EffectiveFormatVersion() < 2 {
+			return license.ErrLegacyV1NotAccepted
+		}
 		if err := l.rejectOlder(ctx, f, s); err != nil {
 			return err
 		}
@@ -113,6 +161,9 @@ func (l *Lifecycle) ApplyWithOptions(ctx context.Context, action, server, code s
 		f, err := l.Verify(raw)
 		if err != nil {
 			return err
+		}
+		if f.License.EffectiveFormatVersion() < 2 {
+			return license.ErrLegacyV1NotAccepted
 		}
 		floor, err := l.DB.GetLicenseReplacementFloor(ctx)
 		if err != nil {
@@ -237,6 +288,9 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 		if err != nil {
 			return err
 		}
+		if incoming.License.EffectiveFormatVersion() < 2 {
+			return license.ErrLegacyV1NotAccepted
+		}
 		if err := l.rejectOlder(ctx, incoming, s); err != nil {
 			return err
 		}
@@ -284,6 +338,7 @@ func (l *Lifecycle) Run(ctx context.Context) {
 func (l *Lifecycle) tick(ctx context.Context, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.advanceHighWater(ctx, now)
 	s, err := l.Status(ctx)
 	if err == nil && s.URL != "" && (s.LastCheckIn == nil || now.Sub(*s.LastCheckIn) >= 24*time.Hour) {
 		err = l.check(ctx, s, store.SettingsAudit{}, now)

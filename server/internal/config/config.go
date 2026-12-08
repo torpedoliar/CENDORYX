@@ -101,7 +101,9 @@ type Config struct {
 
 	// Licensing (ADR 0008, roadmap Fase 3): base64 Ed25519 public key of the central
 	// license authority. Empty = licensing off (dev mode); set = enforcement is live.
-	LicensePublicKey string
+	LicensePublicKey        string
+	LicenseRejectV1         bool // Phase 2 cutoff: reject stored v1 licenses
+	LicenseStrictUnlicensed bool // Phase 2 cutoff: block new enrollments & paid gates when unlicensed
 
 	// AgentPackage (T8): the application id whose stable catalog lane carries agent
 	// updates. Defaults to the product agent; a deployment that never uploads agent
@@ -399,6 +401,8 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("CENDORYX_LICENSE_PUBLIC_KEY: %w", err)
 		}
 	}
+	c.LicenseRejectV1 = getenv("CENDORYX_LICENSE_REJECT_V1") == "1"
+	c.LicenseStrictUnlicensed = getenv("CENDORYX_LICENSE_STRICT_UNLICENSED") == "1"
 
 	maxAttempts, err := envInt("CENDORYX_LOGIN_MAX_ATTEMPTS", c.LoginMaxAttempts, 1, 20)
 	if err != nil {

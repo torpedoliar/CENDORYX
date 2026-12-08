@@ -57,24 +57,24 @@ func resolveLicenseServerURL(ctx context.Context, opts Options) string {
 	return strings.TrimSpace(opts.CentralURL)
 }
 
-func resolveInstanceLicensePayload(ctx context.Context, opts Options, tenantID string) *license.Payload {
-	if pg, ok := opts.License.(*store.PG); ok && pg != nil {
-		if rec, err := pg.GetInstanceLicense(ctx); err == nil && rec != nil {
-			var lp license.Payload
-			if json.Unmarshal(rec.Payload, &lp) == nil && lp.Edition != "" {
-				return &lp
-			}
+func licenseBlocksInstanceUpdates(eff store.EffectiveLicense) string {
+	switch eff.Status {
+	case store.LicenseStatusRevoked, store.LicenseStatusInvalid, store.LicenseStatusExpired, store.LicenseStatusUnavailable:
+		return "license is " + string(eff.Status)
+	case store.LicenseStatusUnlicensed:
+		if eff.StrictUnlicensed {
+			return "license is required"
 		}
 	}
-	if opts.License != nil && tenantID != "" {
-		if rec, err := opts.License.GetLicense(ctx, tenantID); err == nil && rec != nil {
-			var lp license.Payload
-			if json.Unmarshal(rec.Payload, &lp) == nil && lp.Edition != "" {
-				return &lp
-			}
-		}
+	return ""
+}
+
+func resolveEffectiveUpdateLicense(ctx context.Context, opts Options, tenantID string) (store.EffectiveLicense, *license.Payload, time.Time, string) {
+	eff := resolveEffectiveLicense(ctx, opts, tenantID)
+	if block := licenseBlocksInstanceUpdates(eff); block != "" {
+		return eff, nil, eff.EffectiveNow, block
 	}
-	return nil
+	return eff, eff.Payload, eff.EffectiveNow, ""
 }
 
 func mergeMDMUpdateRuns(dbRuns []store.UpdateRun, diskRuns []updater.RunRecord) []store.UpdateRun {
@@ -124,24 +124,29 @@ func mergeMDMUpdateRuns(dbRuns []store.UpdateRun, diskRuns []updater.RunRecord) 
 	return out
 }
 
-func filterReleasesWithLocalLicense(rels []licenseserver.AvailableReleaseDTO, curVer string, lp *license.Payload, now time.Time) []licenseserver.AvailableReleaseDTO {
-	if lp == nil {
+func filterReleasesWithEffectiveLicense(rels []licenseserver.AvailableReleaseDTO, curVer string, lp *license.Payload, now time.Time, blockReason string) []licenseserver.AvailableReleaseDTO {
+	if blockReason == "" && lp == nil {
 		return rels
 	}
 	out := make([]licenseserver.AvailableReleaseDTO, 0, len(rels))
 	for _, rel := range rels {
 		if rel.Eligible {
-			m := release.Manifest{
-				FormatVersion:  release.FormatVersion,
-				Product:        rel.Product,
-				Version:        rel.Version,
-				Channel:        rel.Channel,
-				MinFromVersion: rel.MinFromVersion,
-				ReleasedAt:     rel.ReleasedAt.UTC().Format(time.RFC3339),
-			}
-			if err := release.CheckEntitlement(m, curVer, lp, now); err != nil {
+			if blockReason != "" {
 				rel.Eligible = false
-				rel.IneligibleReason = err.Error()
+				rel.IneligibleReason = blockReason
+			} else {
+				m := release.Manifest{
+					FormatVersion:  release.FormatVersion,
+					Product:        rel.Product,
+					Version:        rel.Version,
+					Channel:        rel.Channel,
+					MinFromVersion: rel.MinFromVersion,
+					ReleasedAt:     rel.ReleasedAt.UTC().Format(time.RFC3339),
+				}
+				if err := release.CheckEntitlement(m, curVer, lp, now); err != nil {
+					rel.Eligible = false
+					rel.IneligibleReason = err.Error()
+				}
 			}
 		}
 		out = append(out, rel)
@@ -164,7 +169,7 @@ func handleGetInstanceUpdates(w http.ResponseWriter, r *http.Request, opts Optio
 	}
 
 	serverURL := resolveLicenseServerURL(r.Context(), opts)
-	lp := resolveInstanceLicensePayload(r.Context(), opts, s.TenantID)
+	_, lp, effNow, blockReason := resolveEffectiveUpdateLicense(r.Context(), opts, s.TenantID)
 	var releases []licenseserver.AvailableReleaseDTO
 	var licenseServerError string
 	if serverURL != "" && opts.Identity != nil {
@@ -174,7 +179,7 @@ func handleGetInstanceUpdates(w http.ResponseWriter, r *http.Request, opts Optio
 		if err != nil {
 			licenseServerError = err.Error()
 		} else {
-			releases = filterReleasesWithLocalLicense(resp.Releases, curVer, lp, opts.Now())
+			releases = filterReleasesWithEffectiveLicense(resp.Releases, curVer, lp, effNow, blockReason)
 		}
 	}
 
@@ -225,7 +230,11 @@ func handleApplyInstanceUpdate(w http.ResponseWriter, r *http.Request, opts Opti
 		writeJSON(w, http.StatusBadRequest, statusResponse{Status: "invalid_request", Reason: "valid release_id is required"})
 		return
 	}
-	lp := resolveInstanceLicensePayload(r.Context(), opts, s.TenantID)
+	_, lp, _, blockReason := resolveEffectiveUpdateLicense(r.Context(), opts, s.TenantID)
+	if blockReason != "" {
+		writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: blockReason})
+		return
+	}
 	run, code, status, reason := triggerInstanceUpdateFromRelease(r.Context(), opts, uc, serverURL, relID, "manual", s.Email, lp)
 	if status != "" {
 		writeJSON(w, code, statusResponse{Status: status, Reason: reason})
@@ -320,7 +329,11 @@ func handleUploadInstanceUpdate(w http.ResponseWriter, r *http.Request, opts Opt
 
 	curVer := effectiveBuildInfo(opts).Version
 	now := opts.Now()
-	lp := resolveInstanceLicensePayload(r.Context(), opts, s.TenantID)
+	_, lp, _, blockReason := resolveEffectiveUpdateLicense(r.Context(), opts, s.TenantID)
+	if blockReason != "" {
+		writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: blockReason})
+		return
+	}
 
 	var run store.UpdateRun
 	if opts.UpdateStore != nil {
@@ -457,8 +470,12 @@ func runScheduledUpdateTick(ctx context.Context, opts Options, uc *updater.Clien
 	if err != nil {
 		return
 	}
-	lp := resolveInstanceLicensePayload(ctx, opts, "")
-	rels := filterReleasesWithLocalLicense(resp.Releases, curVer, lp, opts.Now())
+	_, lp, effNow, blockReason := resolveEffectiveUpdateLicense(ctx, opts, "")
+	if blockReason != "" {
+		slog.Warn("scheduled cendoryx update skipped due to license state", "reason", blockReason)
+		return
+	}
+	rels := filterReleasesWithEffectiveLicense(resp.Releases, curVer, lp, effNow, "")
 	best := pickBestEligibleRelease(rels, snap.UpdatesChannel, "")
 	if best == nil {
 		return
@@ -521,8 +538,11 @@ func checkAvailableReleaseNotifications(ctx context.Context, opts Options, lastC
 	if err != nil {
 		return
 	}
-	lp := resolveInstanceLicensePayload(ctx, opts, "")
-	rels := filterReleasesWithLocalLicense(resp.Releases, curVer, lp, now)
+	_, lp, effNow, blockReason := resolveEffectiveUpdateLicense(ctx, opts, "")
+	if blockReason != "" {
+		return
+	}
+	rels := filterReleasesWithEffectiveLicense(resp.Releases, curVer, lp, effNow, "")
 	snap := opts.InstanceSettings.Current()
 	best := pickBestEligibleRelease(rels, snap.UpdatesChannel, curVer)
 	if best == nil {
