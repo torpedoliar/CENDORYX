@@ -449,9 +449,19 @@ func runActivateBlocksOfflineAndN1Parity(t *testing.T, st Store) {
 	for _, a := range audits {
 		if a.Action == "authority_key.activate" && a.TargetID == "k2" {
 			foundActivate = true
-			raw := string(a.Details)
-			if !strings.Contains(raw, `"forced":true`) || !strings.Contains(raw, "USB courier") || !strings.Contains(raw, `"offline_unverified":1`) {
-				t.Fatalf("activate audit missing forced/snapshot details: %s", raw)
+			// PG stores jsonb with normalized spacing; parse instead of substring-match.
+			var det struct {
+				Forced      bool   `json:"forced"`
+				ForceReason string `json:"force_reason"`
+				Readiness   struct {
+					OfflineUnverified int `json:"offline_unverified"`
+				} `json:"readiness_counts"`
+			}
+			if err := json.Unmarshal(a.Details, &det); err != nil {
+				t.Fatalf("activate audit details not JSON: %v %s", err, string(a.Details))
+			}
+			if !det.Forced || det.ForceReason != "Offline release distributed via USB courier" || det.Readiness.OfflineUnverified != 1 {
+				t.Fatalf("activate audit missing forced/snapshot details: %s", string(a.Details))
 			}
 		}
 	}
