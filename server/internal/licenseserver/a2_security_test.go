@@ -535,8 +535,18 @@ func TestIsSecureCookie(t *testing.T) {
 	}
 	fwdReq := httptest.NewRequest(http.MethodPost, "http://license.example/v1/auth/login", nil)
 	fwdReq.Header.Set("X-Forwarded-Proto", "https")
-	if !isSecureCookie(fwdReq, Options{}) {
-		t.Fatal("X-Forwarded-Proto: https should mark cookie Secure")
+	if isSecureCookie(fwdReq, Options{}) {
+		t.Fatal("untrusted X-Forwarded-Proto: https without trusted proxy must not mark cookie Secure")
+	}
+	trustedNets, err := ParseTrustedProxies("192.0.2.0/24")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !isSecureCookie(fwdReq, Options{TrustedProxies: trustedNets}) {
+		t.Fatal("X-Forwarded-Proto: https from trusted proxy should mark cookie Secure")
+	}
+	if !isSecureCookie(fwdReq, Options{TrustProxy: true}) {
+		t.Fatal("legacy TrustProxy=true with X-Forwarded-Proto: https should mark cookie Secure")
 	}
 	tlsReq := httptest.NewRequest(http.MethodPost, "https://license.example/v1/auth/login", nil)
 	tlsReq.TLS = &tls.ConnectionState{}

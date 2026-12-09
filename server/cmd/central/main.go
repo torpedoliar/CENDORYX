@@ -8,7 +8,11 @@
 package main
 
 import (
+	"bufio"
+	"compress/gzip"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -75,8 +79,12 @@ func main() {
 		if err := runResetTOTP(configPath, rest, os.Stdout); err != nil {
 			log.Fatal(err)
 		}
+	case "prune-audit":
+		if err := runPruneAudit(configPath, rest, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
 	default:
-		log.Fatalf("unknown subcommand %q (expected serve, bootstrap-operator, restore-recovery-pack, encrypt-bootstrap, decrypt-bootstrap, or reset-totp)", sub)
+		log.Fatalf("unknown subcommand %q (expected serve, bootstrap-operator, restore-recovery-pack, encrypt-bootstrap, decrypt-bootstrap, reset-totp, or prune-audit)", sub)
 	}
 }
 
@@ -204,8 +212,10 @@ func serveContextWithReady(ctx context.Context, configPath string, ready chan<- 
 		UpdaterToken:   cfg.UpdaterToken,
 	}
 
+	licenseserver.CleanupOrphanReleaseDirs(ctx, opts)
 	go licenseserver.StartBackupScheduler(ctx, opts)
 	go licenseserver.StartUpdateScheduler(ctx, opts)
+	go licenseserver.StartRetentionCleanupScheduler(ctx, opts)
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
@@ -460,26 +470,30 @@ func parseBootstrapCryptoArgs(cmdName string, args []string) (passFile string, p
 	return passFile, passFD, pos, nil
 }
 
+func readSecretFile(flagName, path string) (string, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", fmt.Errorf("stat --%s: %w", flagName, err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return "", fmt.Errorf("--%s must be a regular file, not a symlink", flagName)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("--%s permissions are too open (require 0600 or stricter)", flagName)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read --%s: %w", flagName, err)
+	}
+	return strings.TrimRight(string(raw), "\r\n"), nil
+}
+
 func readSecretPassphrase(passFile string, passFD int, envVar string) (string, error) {
 	if passFile != "" && passFD >= 0 {
 		return "", errors.New("specify only one of --passphrase-file or --passphrase-fd")
 	}
 	if passFile != "" {
-		info, err := os.Lstat(passFile)
-		if err != nil {
-			return "", fmt.Errorf("stat --passphrase-file: %w", err)
-		}
-		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return "", errors.New("--passphrase-file must be a regular file, not a symlink")
-		}
-		if runtime.GOOS != "windows" && info.Mode().Perm()&0o077 != 0 {
-			return "", errors.New("--passphrase-file permissions are too open (require 0600 or stricter)")
-		}
-		raw, err := os.ReadFile(passFile)
-		if err != nil {
-			return "", fmt.Errorf("read --passphrase-file: %w", err)
-		}
-		return strings.TrimRight(string(raw), "\r\n"), nil
+		return readSecretFile("passphrase-file", passFile)
 	}
 	if passFD >= 0 {
 		if runtime.GOOS == "windows" {
@@ -677,5 +691,253 @@ func resetTOTPWithStore(ctx context.Context, st licenseserver.Store, box *secret
 	}
 	uri := fmt.Sprintf("otpauth://totp/Cendoryx%%20License%%20Server:%s?secret=%s&issuer=Cendoryx+License+Server", url.QueryEscape(updated.Email), totpSecret)
 	_, _ = fmt.Fprintf(out, "TOTP reset for %s (%s)\nTOTP_SECRET=%s\nOTPAUTH_URI=%s\n", updated.Email, updated.Role, totpSecret, uri)
+	return nil
+}
+
+func hasLiteralDatabaseURLFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			break
+		}
+		if a == "--database-url" || a == "-database-url" ||
+			strings.HasPrefix(a, "--database-url=") || strings.HasPrefix(a, "-database-url=") {
+			return true
+		}
+	}
+	return false
+}
+
+func resolvePruneAuditDSN(configPath, dbURLFile string) (string, error) {
+	if strings.TrimSpace(dbURLFile) != "" {
+		dsn, err := readSecretFile("database-url-file", dbURLFile)
+		if err != nil {
+			return "", err
+		}
+		dsn = strings.TrimSpace(dsn)
+		if dsn == "" {
+			return "", errors.New("--database-url-file is empty")
+		}
+		return dsn, nil
+	}
+	if v := strings.TrimSpace(os.Getenv("CENDORYX_CENTRAL_ADMIN_DATABASE_URL")); v != "" {
+		return v, nil
+	}
+	if v := strings.TrimSpace(os.Getenv("CENDORYX_CENTRAL_DATABASE_URL")); v != "" {
+		return v, nil
+	}
+	cfg, _, err := licenseserver.LoadConfig(configPath)
+	if err != nil {
+		return "", err
+	}
+	return cfg.DatabaseURL, nil
+}
+
+func runPruneAudit(configPath string, args []string, out io.Writer) error {
+	if hasLiteralDatabaseURLFlag(args) {
+		return errors.New("prune-audit: --database-url in argv is rejected; use CENDORYX_CENTRAL_ADMIN_DATABASE_URL, CENDORYX_CENTRAL_DATABASE_URL, or --database-url-file")
+	}
+	fs := flag.NewFlagSet("prune-audit", flag.ContinueOnError)
+	olderThanDays := fs.Int("older-than-days", 365, "archive and delete audit entries older than N days (minimum 90)")
+	archivePath := fs.String("archive", "", "output .jsonl.gz archive path (required unless --dry-run)")
+	dryRun := fs.Bool("dry-run", false, "count eligible rows without archiving or deleting")
+	dbURLFile := fs.String("database-url-file", "", "path to file containing admin/migrator PostgreSQL DSN")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *olderThanDays < 90 {
+		return errors.New("prune-audit: --older-than-days must be >= 90")
+	}
+	arch := strings.TrimSpace(*archivePath)
+	if !*dryRun && arch == "" {
+		return errors.New("prune-audit: --archive is required when not using --dry-run")
+	}
+	dsn, err := resolvePruneAuditDSN(configPath, *dbURLFile)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	pool, err := pgxpool.New(ctx, dsn)
+	if err != nil {
+		return errors.New("prune-audit: failed to configure database connection")
+	}
+	defer pool.Close()
+	if err := pool.Ping(ctx); err != nil {
+		return errors.New("prune-audit: failed to connect to database")
+	}
+	return pruneAuditWithPool(ctx, pool, *olderThanDays, arch, *dryRun, time.Now().UTC(), out)
+}
+
+func verifyGzipJSONLArchive(path string, expectedCount int64) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	gzr, err := gzip.NewReader(f)
+	if err != nil {
+		return err
+	}
+	defer gzr.Close()
+	r := bufio.NewReader(gzr)
+	var count int64
+	for {
+		line, err := r.ReadBytes('\n')
+		if len(line) > 0 {
+			trimmed := strings.TrimSpace(string(line))
+			if trimmed != "" {
+				var obj map[string]any
+				if jerr := json.Unmarshal([]byte(trimmed), &obj); jerr != nil {
+					return fmt.Errorf("invalid archive JSON line %d: %w", count+1, jerr)
+				}
+				count++
+			}
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if count != expectedCount {
+		return fmt.Errorf("archive line count=%d want=%d", count, expectedCount)
+	}
+	return nil
+}
+
+func pruneAuditWithPool(ctx context.Context, pool *pgxpool.Pool, olderThanDays int, archivePath string, dryRun bool, now time.Time, out io.Writer) error {
+	if olderThanDays < 90 {
+		return errors.New("prune-audit: --older-than-days must be >= 90")
+	}
+	archivePath = strings.TrimSpace(archivePath)
+	if !dryRun && archivePath == "" {
+		return errors.New("prune-audit: --archive is required when not using --dry-run")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	cutoff := now.UTC().Add(-time.Duration(olderThanDays) * 24 * time.Hour)
+
+	if dryRun {
+		var count, maxID int64
+		if err := pool.QueryRow(ctx, `SELECT COUNT(*)::bigint, COALESCE(MAX(id), 0)::bigint FROM license_audit_log WHERE occurred_at < $1`, cutoff).Scan(&count, &maxID); err != nil {
+			return fmt.Errorf("prune-audit dry-run query: %w", err)
+		}
+		_, _ = fmt.Fprintf(out, "DRY-RUN prune-audit: cutoff=%s eligible=%d max_id=%d\n", cutoff.Format(time.RFC3339), count, maxID)
+		return nil
+	}
+
+	archiveDir := filepath.Dir(archivePath)
+	if err := os.MkdirAll(archiveDir, 0o750); err != nil {
+		return fmt.Errorf("create archive directory: %w", err)
+	}
+	tmpFile, err := os.CreateTemp(archiveDir, ".audit-prune-*.jsonl.gz.tmp")
+	if err != nil {
+		return fmt.Errorf("create temporary archive: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = tmpFile.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if runtime.GOOS != "windows" {
+		if err := tmpFile.Chmod(0o600); err != nil {
+			return err
+		}
+	}
+
+	hasher := sha256.New()
+	gz := gzip.NewWriter(io.MultiWriter(tmpFile, hasher))
+
+	rows, err := pool.Query(ctx, `SELECT id, occurred_at, actor_type, actor_id, actor_label, action, target_type, target_id, details
+		FROM license_audit_log WHERE occurred_at < $1 ORDER BY occurred_at ASC, id ASC`, cutoff)
+	if err != nil {
+		return fmt.Errorf("stream audit log: %w", err)
+	}
+	var archivedCount, maxArchivedID int64
+	for rows.Next() {
+		var e licenseserver.AuditEntry
+		if err := rows.Scan(&e.ID, &e.OccurredAt, &e.ActorType, &e.ActorID, &e.ActorLabel, &e.Action, &e.TargetType, &e.TargetID, &e.Details); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan audit log: %w", err)
+		}
+		line, err := json.Marshal(e)
+		if err != nil {
+			rows.Close()
+			return fmt.Errorf("marshal audit entry: %w", err)
+		}
+		if _, err := gz.Write(append(line, '\n')); err != nil {
+			rows.Close()
+			return fmt.Errorf("write archive entry: %w", err)
+		}
+		archivedCount++
+		if e.ID > maxArchivedID {
+			maxArchivedID = e.ID
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("iterate audit log: %w", err)
+	}
+	rows.Close()
+
+	if err := gz.Flush(); err != nil {
+		return fmt.Errorf("flush archive: %w", err)
+	}
+	if err := gz.Close(); err != nil {
+		return fmt.Errorf("close gzip archive: %w", err)
+	}
+	if err := tmpFile.Sync(); err != nil {
+		return fmt.Errorf("sync archive: %w", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		return fmt.Errorf("close archive file: %w", err)
+	}
+	if err := verifyGzipJSONLArchive(tmpPath, archivedCount); err != nil {
+		return fmt.Errorf("verify archive: %w", err)
+	}
+	if _, err := os.Lstat(archivePath); err == nil {
+		return fmt.Errorf("archive already exists: %s (refusing to overwrite)", archivePath)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("check archive path: %w", err)
+	}
+	if err := os.Rename(tmpPath, archivePath); err != nil {
+		return fmt.Errorf("rename archive: %w", err)
+	}
+	cleanup = false
+	archiveSHA256 := hex.EncodeToString(hasher.Sum(nil))
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin prune transaction: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	tag, err := tx.Exec(ctx, `DELETE FROM license_audit_log WHERE occurred_at < $1 AND id <= $2`, cutoff, maxArchivedID)
+	if err != nil {
+		return fmt.Errorf("delete archived audit rows: %w", err)
+	}
+	deletedCount := tag.RowsAffected()
+	details, _ := json.Marshal(map[string]any{
+		"cutoff":         cutoff.Format(time.RFC3339),
+		"deleted_count":  deletedCount,
+		"max_id":         maxArchivedID,
+		"archive_sha256": archiveSHA256,
+		"archive_file":   filepath.Base(archivePath),
+	})
+	if _, err := tx.Exec(ctx, `INSERT INTO license_audit_log (occurred_at, actor_type, actor_id, actor_label, action, target_type, target_id, details)
+		VALUES ($1, 'cli', '', 'prune-audit', 'audit.prune', 'audit_log', $2, $3::jsonb)`,
+		now.UTC(), strconv.FormatInt(maxArchivedID, 10), string(details)); err != nil {
+		return fmt.Errorf("record audit.prune summary: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit prune transaction: %w", err)
+	}
+	_, _ = fmt.Fprintf(out, "Pruned %d audit entries (max_id=%d, cutoff=%s, archive_sha256=%s)\n",
+		deletedCount, maxArchivedID, cutoff.Format(time.RFC3339), archiveSHA256)
 	return nil
 }

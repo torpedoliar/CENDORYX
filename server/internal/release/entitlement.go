@@ -66,7 +66,7 @@ func CompareSemver(a, b string) (int, bool) {
 		}
 		return 1, true
 	}
-	// Release without suffix beats prerelease (-dev, -rc1).
+	// Release without suffix beats prerelease (-dev, -rc.1); +build metadata is ignored.
 	if sufA == sufB {
 		return 0, true
 	}
@@ -76,10 +76,60 @@ func CompareSemver(a, b string) (int, bool) {
 	if sufB == "" {
 		return -1, true
 	}
-	if sufA < sufB {
-		return -1, true
+	return comparePrerelease(strings.TrimPrefix(sufA, "-"), strings.TrimPrefix(sufB, "-")), true
+}
+
+func comparePrerelease(a, b string) int {
+	partsA := strings.Split(a, ".")
+	partsB := strings.Split(b, ".")
+	for i := 0; i < len(partsA) && i < len(partsB); i++ {
+		pa, pb := partsA[i], partsB[i]
+		if pa == pb {
+			continue
+		}
+		numA, numB := isDigitsOnly(pa), isDigitsOnly(pb)
+		switch {
+		case numA && numB:
+			if len(pa) != len(pb) {
+				if len(pa) < len(pb) {
+					return -1
+				}
+				return 1
+			}
+			if pa < pb {
+				return -1
+			}
+			return 1
+		case numA:
+			return -1
+		case numB:
+			return 1
+		default:
+			if pa < pb {
+				return -1
+			}
+			return 1
+		}
 	}
-	return 1, true
+	if len(partsA) < len(partsB) {
+		return -1
+	}
+	if len(partsA) > len(partsB) {
+		return 1
+	}
+	return 0
+}
+
+func isDigitsOnly(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // CheckEntitlement enforces version monotonicity, min_from_version, and license entitlement

@@ -122,6 +122,8 @@ func checkReleaseRecordEntitlement(rec ReleaseRecord, currentVersion string, lp 
 		if err := release.VerifyManifest(m, kr); err != nil {
 			return m, false, "untrusted release signature: " + err.Error()
 		}
+	} else if err := release.ValidateManifest(m); err != nil {
+		return m, false, "invalid manifest: " + err.Error()
 	}
 	if noLicReason != "" {
 		return m, false, noLicReason
@@ -346,12 +348,9 @@ func (b *bundleBuilder) ensureCached(ctx context.Context, storageRoot string, re
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if !release.ValidProduct(rec.Product) {
-		return nil, fmt.Errorf("invalid release product %q", rec.Product)
-	}
-	ver := strings.TrimSpace(rec.Version)
-	if ver == "" || ver == "." || strings.ContainsAny(ver, "/\\") || strings.Contains(ver, "..") {
-		return nil, fmt.Errorf("unsafe release version %q", rec.Version)
+	cacheDir, ok := releaseBundleCacheDir(storageRoot, rec.Product, rec.Version)
+	if !ok {
+		return nil, fmt.Errorf("unsafe release product/version %q/%q", rec.Product, rec.Version)
 	}
 	target = strings.TrimSpace(target)
 	if target == "" || target == "." || strings.ContainsAny(target, "/\\") || strings.Contains(target, "..") {
@@ -368,10 +367,8 @@ func (b *bundleBuilder) ensureCached(ctx context.Context, storageRoot string, re
 	sum := sha256.Sum256(rawM)
 	manifestSHA := hex.EncodeToString(sum[:])
 
-	cacheRoot := filepath.Clean(filepath.Join(storageRoot, ".bundle-cache"))
-	cacheDir := filepath.Clean(filepath.Join(cacheRoot, rec.Product, ver))
 	cachePath := filepath.Clean(filepath.Join(cacheDir, fmt.Sprintf("%s-%s.tar.gz", target, manifestSHA)))
-	if !strings.HasPrefix(cachePath, cacheRoot+string(filepath.Separator)) {
+	if !strings.HasPrefix(cachePath, cacheDir+string(filepath.Separator)) {
 		return nil, errors.New("invalid bundle cache path")
 	}
 

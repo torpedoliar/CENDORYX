@@ -33,6 +33,8 @@ type MemStore struct {
 	nextLicSeq    int64
 	releaseTokens map[string]ReleaseToken
 	releases      map[string]ReleaseRecord
+	releaseLockMu sync.Mutex
+	releaseLocks  map[string]*sync.Mutex
 	setupState    SetupState
 	settings      map[string][]byte
 	backupRuns    []BackupRun
@@ -56,6 +58,7 @@ func NewMemStore() *MemStore {
 		licenseSeq:    make(map[string]int64),
 		releaseTokens: make(map[string]ReleaseToken),
 		releases:      make(map[string]ReleaseRecord),
+		releaseLocks:  make(map[string]*sync.Mutex),
 		settings:      make(map[string][]byte),
 	}
 }
@@ -1178,6 +1181,68 @@ func (m *MemStore) MaxCendoryxAndroidVersionCode(_ context.Context) (int64, erro
 		}
 	}
 	return maxCode, nil
+}
+
+func (m *MemStore) HasRelease(_ context.Context, product, version string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.releases {
+		if r.Product == product && r.Version == version {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (m *MemStore) WithReleaseLock(ctx context.Context, product, version string, fn func(context.Context) error) error {
+	key := product + "\x00" + version
+	m.releaseLockMu.Lock()
+	if m.releaseLocks == nil {
+		m.releaseLocks = make(map[string]*sync.Mutex)
+	}
+	lk, ok := m.releaseLocks[key]
+	if !ok {
+		lk = &sync.Mutex{}
+		m.releaseLocks[key] = lk
+	}
+	m.releaseLockMu.Unlock()
+
+	lk.Lock()
+	defer lk.Unlock()
+	return fn(ctx)
+}
+
+func (m *MemStore) CleanupRuntimeRetention(_ context.Context, now time.Time) (int64, int64, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	now = now.UTC()
+	sessCutoff := now.Add(-24 * time.Hour)
+	throttleCutoff := now.Add(-7 * 24 * time.Hour)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	var sessDeleted int64
+	for k, s := range m.sessions {
+		if s.ExpiresAt.Before(sessCutoff) {
+			delete(m.sessions, k)
+			sessDeleted++
+		}
+	}
+
+	var throtDeleted int64
+	for k, st := range m.throttle {
+		lockedOK := st.LockedUntil == nil || st.LockedUntil.Before(throttleCutoff)
+		last, hasLast := m.throttleLast[k]
+		lastOK := !hasLast || last.IsZero() || last.Before(throttleCutoff)
+		if lockedOK && lastOK {
+			delete(m.throttle, k)
+			delete(m.throttleLast, k)
+			throtDeleted++
+		}
+	}
+	return sessDeleted, throtDeleted, nil
 }
 
 func (m *MemStore) CreateRelease(_ context.Context, rec ReleaseRecord, actorType, actorID, actorLabel string, now time.Time) (ReleaseRecord, error) {

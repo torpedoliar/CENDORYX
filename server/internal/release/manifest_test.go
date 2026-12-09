@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cendoryx/cendoryx/server/internal/apkinfo"
@@ -264,3 +265,103 @@ func (b sliceReaderAt) ReadAt(p []byte, off int64) (int, error) {
 }
 
 func bytesReaderAt(b []byte) sliceReaderAt { return sliceReaderAt(b) }
+
+func TestManifestSemver200AndPathSafety(t *testing.T) {
+	priv, kr := genTestReleaseKeys(t, "r1")
+	dir := t.TempDir()
+	art := writeTestArtifact(t, dir, "cendoryx-1.2.3-linux-amd64.tar.gz", []byte("pkg"))
+
+	// Valid SemVer 2.0.0 versions (including prerelease & +build) must pass canonicalization and signing.
+	for _, validVer := range []string{"1.2.3", "v1.2.3", "1.2.3-rc.10", "1.2.3-alpha.1+build.42", "0.0.1+exp.sha.5114f85"} {
+		m := release.Manifest{
+			FormatVersion: release.FormatVersion,
+			Product:       release.ProductCendoryx,
+			Version:       validVer,
+			Channel:       release.ChannelStable,
+			ReleasedAt:    "2026-12-09T12:00:00Z",
+			Notes:         strings.Repeat("n", 8192),
+			Artifacts:     []release.ArtifactSpec{art},
+		}
+		signed, err := release.SignManifest(m, "r1", priv)
+		if err != nil {
+			t.Fatalf("SignManifest(%q): %v", validVer, err)
+		}
+		if err := release.VerifyManifest(signed, kr); err != nil {
+			t.Fatalf("VerifyManifest(%q): %v", validVer, err)
+		}
+	}
+
+	// Path traversal, whitespace, and malformed versions must be rejected.
+	for _, badVer := range []string{
+		"",
+		"../1.0.0",
+		"1.0.0/../../etc",
+		`1.0.0\..\evil`,
+		"1.0.0..1",
+		"1.0.0-rc..1",
+		" 1.0.0",
+		"1.0.0 ",
+		"1.0.0 evil",
+		"1.0.0\n",
+		"01.0.0",
+		"1.0",
+		"1.0.0-",
+		"1.0.0+",
+		"1.0.0-01",
+		"1.0.0-.1",
+		"dev",
+	} {
+		m := release.Manifest{
+			FormatVersion: release.FormatVersion,
+			Product:       release.ProductCendoryx,
+			Version:       badVer,
+			Channel:       release.ChannelStable,
+			ReleasedAt:    "2026-12-09T12:00:00Z",
+			Artifacts:     []release.ArtifactSpec{art},
+		}
+		if err := release.ValidateManifest(m); err == nil {
+			t.Fatalf("ValidateManifest unexpectedly accepted unsafe/invalid version %q", badVer)
+		}
+	}
+
+	// Release notes exceeding 8192 chars must be rejected.
+	tooLongNotes := release.Manifest{
+		FormatVersion: release.FormatVersion,
+		Product:       release.ProductCendoryx,
+		Version:       "1.2.3",
+		Channel:       release.ChannelStable,
+		ReleasedAt:    "2026-12-09T12:00:00Z",
+		Notes:         strings.Repeat("n", 8193),
+		Artifacts:     []release.ArtifactSpec{art},
+	}
+	if err := release.ValidateManifest(tooLongNotes); err == nil {
+		t.Fatal("ValidateManifest unexpectedly accepted release_notes > 8192 chars")
+	}
+
+	// SemVer 2.0.0 ordering rules: +build ignored, numeric > lexicographical, stable > prerelease.
+	cmpCases := []struct {
+		a, b string
+		want int
+	}{
+		{"1.0.0+build.1", "1.0.0+build.2", 0},
+		{"1.0.0", "1.0.0+20130313", 0},
+		{"1.0.0-rc.10", "1.0.0-rc.2", 1},
+		{"1.0.0-rc.2", "1.0.0-rc.10", -1},
+		{"1.0.0", "1.0.0-rc.1", 1},
+		{"1.0.0-1", "1.0.0-alpha", -1},
+		{"1.0.0-alpha", "1.0.0-alpha.1", -1},
+		{"1.0.0-alpha.1", "1.0.0-alpha.beta", -1},
+		{"1.0.0-alpha.beta", "1.0.0-beta", -1},
+		{"1.0.0-beta", "1.0.0-beta.2", -1},
+		{"1.0.0-beta.2", "1.0.0-beta.11", -1},
+		{"1.0.0-beta.11", "1.0.0-rc.1", -1},
+		{"1.0.0-rc.1+b1", "1.0.0-rc.1+b99", 0},
+		{"v1.2.3", "1.2.3", 0},
+	}
+	for _, tc := range cmpCases {
+		got, ok := release.CompareSemver(tc.a, tc.b)
+		if !ok || got != tc.want {
+			t.Fatalf("CompareSemver(%q, %q) = (%d, %v), want (%d, true)", tc.a, tc.b, got, ok, tc.want)
+		}
+	}
+}
