@@ -60,9 +60,10 @@
     if (res.status === 204) return { ok: true, status: 204, data: null };
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const err = new Error(data.reason || ('HTTP ' + res.status));
+      const err = new Error(data.reason || data.message || ('HTTP ' + res.status));
       err.status = res.status;
       err.code = data.status || '';
+      err.data = data;
       throw err;
     }
     return { ok: true, status: res.status, data };
@@ -413,7 +414,7 @@
     if (!data) return;
     $('key-readiness-empty').classList.add('hidden');
     $('key-readiness-panel').classList.remove('hidden');
-    $('key-readiness-title').textContent = `Kesiapan Kunci ${data.key_id} (${data.ready_to_activate ? 'Siap' : 'Belum Siap'})`;
+    $('key-readiness-title').textContent = `Kesiapan Kunci ${data.key_id || 'Baru'} (${data.ready_to_activate ? 'Siap' : 'Belum Siap'})`;
     const c = data.counts || {};
     $('key-readiness-counts').textContent =
       `Total dievaluasi: ${c.total_evaluated || 0} · Siap: ${c.ready || 0} · Belum percaya: ${c.not_trusted || 0} · N-1/Stale: ${c.n_minus_1_or_stale || 0} · Offline: ${c.offline_unverified || 0}`;
@@ -458,7 +459,8 @@
     const labels = {
       activate: `Aktifkan Kunci ${keyID}`,
       retire: `Pensiunkan Kunci ${keyID}`,
-      revoke: `Cabut Permanen Kunci ${keyID} (Irreversible)`
+      revoke: `Cabut Permanen Kunci ${keyID} (Irreversible)`,
+      rotate: 'Rotasi Langsung ke Kunci Baru (Step-Up & Readiness Gate)'
     };
     $('key-action-summary').textContent = labels[action] || action;
     $('key-force-wrap').classList.toggle('hidden', action === 'retire');
@@ -1675,15 +1677,9 @@
   $('releases-product-filter').addEventListener('change', renderReleases);
   $('refresh-releases').addEventListener('click', () => loadAll().catch((e) => showAlert(e.message, true)));
 
-  $('rotate-key-btn').addEventListener('click', async () => {
+  $('rotate-key-btn').addEventListener('click', () => {
     clearAlert();
-    try {
-      const res = await api('POST', '/v1/authority-keys/rotate', {});
-      showAlert('Kunci otoritas dirotasi ke ' + res.data.key_id + '. Segera unduh ulang paket pemulihan!', false);
-      await loadAll();
-    } catch (e) {
-      showAlert(e.message, true);
-    }
+    openKeyAction('', 'rotate');
   });
 
   if ($('prepare-key-form')) {
@@ -1721,20 +1717,28 @@
         password: $('key-action-password').value,
         totp_code: $('key-action-totp').value.trim()
       };
-      if (action === 'activate') {
+      if (action === 'activate' || action === 'rotate') {
         payload.force = $('key-action-force').checked;
         if (payload.force) payload.force_reason = $('key-action-reason').value.trim();
       } else if (action === 'revoke') {
         payload.reason = $('key-action-reason').value.trim();
       }
+      const endpoint = action === 'rotate'
+        ? '/v1/authority-keys/rotate'
+        : '/v1/authority-keys/' + encodeURIComponent(keyID) + '/' + action;
       try {
-        const res = await api('POST', '/v1/authority-keys/' + encodeURIComponent(keyID) + '/' + action, payload);
+        const res = await api('POST', endpoint, payload);
         $('key-action-form').classList.add('hidden');
         if (res.data && res.data.readiness) renderKeyReadiness(res.data.readiness);
-        showAlert(`Aksi ${action} pada kunci ${keyID} berhasil. Segera unduh ulang paket pemulihan!`, false);
+        if (action === 'rotate') {
+          showAlert('Kunci otoritas dirotasi ke ' + res.data.key_id + '. Segera unduh ulang paket pemulihan!', false);
+        } else {
+          showAlert(`Aksi ${action} pada kunci ${keyID} berhasil. Segera unduh ulang paket pemulihan!`, false);
+        }
         await loadAll();
       } catch (e) {
-        if (e && e.data && e.data.readiness) renderKeyReadiness(e.data.readiness);
+        const readiness = e && e.data ? (e.data.readiness || (e.data.counts ? e.data : null)) : null;
+        if (readiness) renderKeyReadiness(readiness);
         showAlert(e.message, true);
       }
     });

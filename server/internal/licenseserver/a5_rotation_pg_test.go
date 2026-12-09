@@ -41,6 +41,18 @@ func TestPGStoreA5ParitySuite(t *testing.T) {
 		_, pool := testpg.CentralDB(t, ctx, true)
 		runRecoveryPackPreservesKeyStatesParity(t, NewPGStore(pool))
 	})
+	t.Run("RotateStepUpAndReadinessGate", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, pool := testpg.CentralDB(t, ctx, true)
+		runRotateStepUpAndReadinessParity(t, NewPGStore(pool))
+	})
+	t.Run("RetiredKeysClearPlaintextPrivAndStillUnseal", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		_, pool := testpg.CentralDB(t, ctx, true)
+		runRetiredKeysClearPrivParity(t, NewPGStore(pool))
+	})
 	t.Run("Migration0010IdempotentAndSyncsActiveFlag", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

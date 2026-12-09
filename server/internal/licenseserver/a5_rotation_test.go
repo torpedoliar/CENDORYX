@@ -751,3 +751,283 @@ func runRecoveryPackPreservesKeyStatesParity(t *testing.T, st Store) {
 	_ = hex.ErrLength
 	_ = rand.Reader
 }
+
+func TestRotateStepUpAndReadinessGate(t *testing.T) {
+	runRotateStepUpAndReadinessParity(t, NewMemStore())
+}
+
+func runRotateStepUpAndReadinessParity(t *testing.T, st Store) {
+	t.Helper()
+	h := newTestHarnessWithStore(t, st)
+	ctx := context.Background()
+	ownerOp, err := st.GetOperatorByEmail(ctx, h.ownerEmail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerCookie := h.signIn(h.ownerEmail, h.ownerPass, h.ownerTOTP)
+	h.advance(30 * time.Second)
+
+	var cust Customer
+	_ = json.Unmarshal(h.do(http.MethodPost, "/v1/customers", map[string]string{"name": "Rotate Gate Fleet"}, ownerCookie).Body.Bytes(), &cust)
+
+	// Seed 3 active installations: 1 online trusting only k1 (not_trusted for k2), 1 N-1, 1 offline.
+	k1OnlyID, _ := seedA5Installation(t, st, h.authority, cust.ID, ownerOp.ID, h.ownerEmail, "K1OnlyMDM", "0.3.0", "annual", nil, h.now)
+	_, _ = st.RecordCheckInWithTrustCaps(ctx, CheckInPayload{
+		InstanceID: k1OnlyID.ID, KeyFingerprint: k1OnlyID.Fingerprint, ServerVersion: "0.3.0", Timestamp: h.now.Format(time.RFC3339),
+	}, "10.0.2.1", &VerifiedTrustCaps{TrustedKeyIDs: []string{"k1"}, TrustSource: "embedded"}, h.now)
+
+	n1ID, _ := seedA5Installation(t, st, h.authority, cust.ID, ownerOp.ID, h.ownerEmail, "RotateN1MDM", "0.2.0", "annual", nil, h.now)
+	_, _ = st.RecordCheckInWithTrustCaps(ctx, CheckInPayload{
+		InstanceID: n1ID.ID, KeyFingerprint: n1ID.Fingerprint, ServerVersion: "0.2.0", Timestamp: h.now.Format(time.RFC3339),
+	}, "10.0.2.2", nil, h.now)
+
+	_, _ = seedA5Installation(t, st, h.authority, cust.ID, ownerOp.ID, h.ownerEmail, "RotateAirgapMDM", "0.3.0", "perpetual", nil, h.now)
+
+	// 1. Missing step-up, wrong password, and wrong TOTP are rejected 401 with secret-free denial audits.
+	type stepUpBody struct {
+		Password string `json:"password,omitempty"`
+		TOTPCode string `json:"totp_code,omitempty"`
+	}
+	v := h.ownerPass + "-mismatch-" + newUUIDString()
+	z := "000000"
+	totpNow, _ := auth.TOTPCode(h.ownerTOTP, uint64(h.now.Unix()/30))
+	for _, tc := range []struct {
+		name string
+		body any
+	}{
+		{"empty_body", map[string]any{}},
+		{"wrong_password", stepUpBody{Password: v, TOTPCode: totpNow}},
+		{"wrong_totp", stepUpBody{Password: h.ownerPass, TOTPCode: z}},
+	} {
+		res := h.do(http.MethodPost, "/v1/authority-keys/rotate", tc.body, ownerCookie)
+		if res.Code != http.StatusUnauthorized {
+			t.Fatalf("%s rotate without valid step-up = %d %s, want 401", tc.name, res.Code, res.Body.String())
+		}
+	}
+	if h.authority.ActiveKeyID() != "k1" || len(h.authority.PublicKeys()) != 1 {
+		t.Fatalf("failed step-up must not mutate keys: active=%s count=%d", h.authority.ActiveKeyID(), len(h.authority.PublicKeys()))
+	}
+
+	// Verify denial audit entries exist and never leak passwords, TOTP codes/secrets, or tokens.
+	denyAudits, err := st.ListAudit(ctx, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var denyCount int
+	for _, a := range denyAudits {
+		if a.Action == "authority_key.rotate_denied" {
+			denyCount++
+			raw := string(a.Details)
+			for _, secret := range []string{h.ownerPass, v, h.ownerTOTP, totpNow, z} {
+				if strings.Contains(raw, secret) {
+					t.Fatalf("rotate_denied audit leaked secret %q: %s", secret, raw)
+				}
+			}
+			var det map[string]any
+			if err := json.Unmarshal(a.Details, &det); err != nil {
+				t.Fatalf("rotate_denied details not JSON: %v", err)
+			}
+			if det["reason"] != "invalid_password" && det["reason"] != "invalid_totp" {
+				t.Fatalf("unexpected rotate_denied reason: %v", det)
+			}
+		}
+	}
+	if denyCount != 3 {
+		t.Fatalf("rotate_denied audit count = %d, want 3", denyCount)
+	}
+
+	// 2. Valid step-up without force is blocked 409 fleet_not_ready with all blocker buckets.
+	h.advance(30 * time.Second)
+	totpGate, _ := auth.TOTPCode(h.ownerTOTP, uint64(h.now.Unix()/30))
+	blockRes := h.do(http.MethodPost, "/v1/authority-keys/rotate", map[string]any{
+		"password":  h.ownerPass,
+		"totp_code": totpGate,
+	}, ownerCookie)
+	if blockRes.Code != http.StatusConflict {
+		t.Fatalf("rotate without force = %d %s, want 409", blockRes.Code, blockRes.Body.String())
+	}
+	var blockBody struct {
+		Status    string                  `json:"status"`
+		Counts    ReadinessCounts         `json:"counts"`
+		Blockers  []ReadinessInstallation `json:"blockers"`
+		Readiness *AuthorityKeyReadiness  `json:"readiness"`
+	}
+	if err := json.Unmarshal(blockRes.Body.Bytes(), &blockBody); err != nil {
+		t.Fatalf("decode 409 rotate body: %v", err)
+	}
+	if blockBody.Status != "fleet_not_ready" || blockBody.Counts.TotalEvaluated != 3 ||
+		blockBody.Counts.NotTrusted != 1 || blockBody.Counts.NMinus1OrStale != 1 || blockBody.Counts.OfflineUnverified != 1 ||
+		len(blockBody.Blockers) != 3 || blockBody.Readiness == nil {
+		t.Fatalf("unexpected 409 rotate readiness payload: %+v", blockBody)
+	}
+	if h.authority.ActiveKeyID() != "k1" || len(h.authority.PublicKeys()) != 1 {
+		t.Fatalf("blocked rotate mutated keys: active=%s count=%d", h.authority.ActiveKeyID(), len(h.authority.PublicKeys()))
+	}
+
+	// 3. Replaying the same TOTP step is rejected 401.
+	replayRes := h.do(http.MethodPost, "/v1/authority-keys/rotate", map[string]any{
+		"password":     h.ownerPass,
+		"totp_code":    totpGate,
+		"force":        true,
+		"force_reason": "Should not replay TOTP",
+	}, ownerCookie)
+	if replayRes.Code != http.StatusUnauthorized {
+		t.Fatalf("replayed TOTP on rotate = %d %s, want 401", replayRes.Code, replayRes.Body.String())
+	}
+
+	// 4. force=true with empty force_reason is rejected 400.
+	h.advance(30 * time.Second)
+	totpEmptyReason, _ := auth.TOTPCode(h.ownerTOTP, uint64(h.now.Unix()/30))
+	emptyReasonRes := h.do(http.MethodPost, "/v1/authority-keys/rotate", map[string]any{
+		"password":     h.ownerPass,
+		"totp_code":    totpEmptyReason,
+		"force":        true,
+		"force_reason": "   ",
+	}, ownerCookie)
+	if emptyReasonRes.Code != http.StatusBadRequest {
+		t.Fatalf("rotate force without reason = %d %s, want 400", emptyReasonRes.Code, emptyReasonRes.Body.String())
+	}
+
+	// 5. force=true with valid force_reason succeeds 201 and writes detailed secret-free audit.
+	h.advance(30 * time.Second)
+	totpForce, _ := auth.TOTPCode(h.ownerTOTP, uint64(h.now.Unix()/30))
+	forceReason := "Emergency rotate after out-of-band key distribution"
+	forceRes := h.do(http.MethodPost, "/v1/authority-keys/rotate", map[string]any{
+		"password":     h.ownerPass,
+		"totp_code":    totpForce,
+		"force":        true,
+		"force_reason": forceReason,
+	}, ownerCookie)
+	if forceRes.Code != http.StatusCreated {
+		t.Fatalf("forced rotate = %d %s, want 201", forceRes.Code, forceRes.Body.String())
+	}
+	if h.authority.ActiveKeyID() != "k2" {
+		t.Fatalf("ActiveKeyID after forced rotate = %s, want k2", h.authority.ActiveKeyID())
+	}
+	if h.authority.keys["k1"].priv != nil {
+		t.Fatal("retired key k1 retained plaintext private key in memory after RotateKey")
+	}
+
+	audits, err := st.ListAudit(ctx, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var foundRotate bool
+	for _, a := range audits {
+		if a.Action == "authority_key.rotate" && a.TargetID == "k2" {
+			foundRotate = true
+			raw := string(a.Details)
+			for _, secret := range []string{h.ownerPass, h.ownerTOTP, totpForce} {
+				if strings.Contains(raw, secret) {
+					t.Fatalf("authority_key.rotate audit leaked secret %q: %s", secret, raw)
+				}
+			}
+			var det struct {
+				KeyID       string          `json:"key_id"`
+				PrevActive  string          `json:"previous_active_key_id"`
+				Forced      bool            `json:"forced"`
+				ForceReason string          `json:"force_reason"`
+				Readiness   ReadinessCounts `json:"readiness_counts"`
+			}
+			if err := json.Unmarshal(a.Details, &det); err != nil {
+				t.Fatalf("rotate audit details not JSON: %v", err)
+			}
+			if det.KeyID != "k2" || det.PrevActive != "k1" || !det.Forced || det.ForceReason != forceReason ||
+				det.Readiness.NotTrusted != 1 || det.Readiness.NMinus1OrStale != 1 || det.Readiness.OfflineUnverified != 1 {
+				t.Fatalf("rotate audit details mismatch: %+v (%s)", det, raw)
+			}
+		}
+	}
+	if !foundRotate {
+		t.Fatal("missing authority_key.rotate audit entry")
+	}
+}
+
+func TestRetiredKeysClearPlaintextPrivAndStillUnseal(t *testing.T) {
+	runRetiredKeysClearPrivParity(t, NewMemStore())
+}
+
+func runRetiredKeysClearPrivParity(t *testing.T, st Store) {
+	t.Helper()
+	h := newTestHarnessWithStore(t, st)
+	ctx := context.Background()
+
+	// Path 1: RotateKey retires k1 and clears k1.priv.
+	k2, err := h.authority.RotateKey(ctx, h.now.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("RotateKey: %v", err)
+	}
+	if k2.KeyID != "k2" || h.authority.ActiveKeyID() != "k2" {
+		t.Fatalf("RotateKey active = %s, want k2", h.authority.ActiveKeyID())
+	}
+	if h.authority.keys["k1"].info.State != KeyStateRetired || h.authority.keys["k1"].priv != nil {
+		t.Fatalf("k1 after RotateKey: state=%s privNil=%v", h.authority.keys["k1"].info.State, h.authority.keys["k1"].priv == nil)
+	}
+
+	// Path 2: PrepareKey + ActivateKey retires k2 and clears k2.priv.
+	if _, err := h.authority.PrepareKey(ctx, "", h.now.Add(2*time.Minute)); err != nil {
+		t.Fatalf("PrepareKey k3: %v", err)
+	}
+	if _, _, _, err := h.authority.ActivateKey(ctx, "k3", h.now.Add(3*time.Minute)); err != nil {
+		t.Fatalf("ActivateKey k3: %v", err)
+	}
+	if h.authority.keys["k2"].info.State != KeyStateRetired || h.authority.keys["k2"].priv != nil {
+		t.Fatalf("k2 after ActivateKey(k3): state=%s privNil=%v", h.authority.keys["k2"].info.State, h.authority.keys["k2"].priv == nil)
+	}
+
+	// Path 3: loadAll (via LoadOrInitAuthority) keeps retired k1/k2 priv nil and active k3 non-nil.
+	reloaded, err := LoadOrInitAuthority(ctx, st, h.box, h.now.Add(4*time.Minute))
+	if err != nil {
+		t.Fatalf("LoadOrInitAuthority: %v", err)
+	}
+	for _, retiredID := range []string{"k1", "k2"} {
+		lk, ok := reloaded.keys[retiredID]
+		if !ok || lk.info.State != KeyStateRetired || lk.priv != nil {
+			t.Fatalf("reloaded retired key %s retained priv or wrong state: ok=%v state=%s privNil=%v", retiredID, ok, lk.info.State, lk.priv == nil)
+		}
+	}
+	if reloaded.keys["k3"].priv == nil {
+		t.Fatal("reloaded active key k3 missing priv")
+	}
+
+	// Unseal path A: ExportRecoveryPack unseals retired k1 and k2 from PrivateKeySealed.
+	pass := newUUIDString()
+	packBytes, err := reloaded.ExportRecoveryPack(pass, "https://license.vendor.example", h.now.Add(5*time.Minute))
+	if err != nil {
+		t.Fatalf("ExportRecoveryPack with retired keys: %v", err)
+	}
+	opened, err := OpenRecoveryPack(packBytes, pass)
+	if err != nil {
+		t.Fatalf("OpenRecoveryPack: %v", err)
+	}
+	if len(opened.Keys) != 3 {
+		t.Fatalf("recovery pack keys = %d, want 3", len(opened.Keys))
+	}
+	for _, rk := range opened.Keys {
+		seed, err := base64.StdEncoding.DecodeString(rk.PrivateSeedB64)
+		if err != nil || len(seed) != ed25519.SeedSize {
+			t.Fatalf("recovered key %s invalid seed: len=%d err=%v", rk.KeyID, len(seed), err)
+		}
+		priv := ed25519.NewKeyFromSeed(seed)
+		if base64.StdEncoding.EncodeToString(priv.Public().(ed25519.PublicKey)) != rk.PublicKey {
+			t.Fatalf("recovered key %s public/private mismatch", rk.KeyID)
+		}
+	}
+
+	// Unseal path B: ActivateKey rollback to retired k1 unseals k1, retires k3, and signs under k1.
+	if _, _, _, err := reloaded.ActivateKey(ctx, "k1", h.now.Add(6*time.Minute)); err != nil {
+		t.Fatalf("rollback ActivateKey(k1): %v", err)
+	}
+	if reloaded.keys["k1"].priv == nil || reloaded.keys["k3"].priv != nil {
+		t.Fatalf("after rollback to k1: k1.privNil=%v k3.privNil=%v", reloaded.keys["k1"].priv == nil, reloaded.keys["k3"].priv == nil)
+	}
+	instID := newUUIDString()
+	fp := strings.Repeat("b", 64)
+	_, rawLic, kid, err := reloaded.SignLicenseV2(instID, fp, 10, "enterprise", "annual", 12, 0, h.now.Add(6*time.Minute))
+	if err != nil || kid != "k1" {
+		t.Fatalf("SignLicenseV2 after retired k1 rollback: kid=%s err=%v", kid, err)
+	}
+	if _, err := license.VerifyForInstallation(rawLic, reloaded.KeyRing(), instID, fp); err != nil {
+		t.Fatalf("VerifyForInstallation after retired k1 rollback: %v", err)
+	}
+}
