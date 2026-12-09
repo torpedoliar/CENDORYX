@@ -758,3 +758,231 @@ func TestRuntimeCleanupExcludesAuditLogMemStore(t *testing.T) {
 		t.Fatalf("audit log was modified by runtime cleanup: %+v, err=%v", audits, err)
 	}
 }
+
+func TestReleaseReadAndEntitlementFailClosedWhenKeyringEmpty(t *testing.T) {
+	now := time.Date(2026, 12, 9, 14, 0, 0, 0, time.UTC)
+	box := testBox(t)
+	st := NewMemStore()
+	dataDir := t.TempDir()
+	authMgr, err := LoadOrInitAuthority(context.Background(), st, box, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relPriv, relPubEntry, err := release.GenerateSigningKeyPair("r1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	relKR, err := license.ParseKeyRing(relPubEntry)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	updSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/health":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "ok", "version": "0.1.0", "product": release.ProductLicenseServer, "mode": "native", "busy": false,
+			})
+		case "/v1/apply":
+			w.WriteHeader(http.StatusAccepted)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"status": "running",
+				"run":    map[string]any{"id": "upd-1", "product": release.ProductLicenseServer, "to_version": "0.2.0", "status": "running", "started_at": now},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer updSrv.Close()
+
+	buildHarness := func(kr license.KeyRing) *testHarness {
+		h := &testHarness{
+			t:           t,
+			store:       st,
+			box:         box,
+			authority:   authMgr,
+			now:         now,
+			ownerEmail:  "owner@vendor.example",
+			ownerPass:   "owner-secret-password-1",
+			opEmail:     "ops@vendor.example",
+			opPass:      "operator-secret-password-1",
+			viewerEmail: "viewer@vendor.example",
+			viewerPass:  "viewer-secret-password-1",
+		}
+		if _, err := st.GetOperatorByEmail(context.Background(), h.ownerEmail); err != nil {
+			h.ownerTOTP = h.seedOperator("Owner", h.ownerEmail, h.ownerPass, RoleOwner)
+			h.opTOTP = h.seedOperator("Operator", h.opEmail, h.opPass, RoleOperator)
+			h.viewerTOTP = h.seedOperator("Viewer", h.viewerEmail, h.viewerPass, RoleViewer)
+		}
+		h.handler = NewHandler(Options{
+			Store:           st,
+			Authority:       authMgr,
+			Box:             box,
+			DataDir:         dataDir,
+			ReleaseKeys:     kr,
+			SessionTTL:      8 * time.Hour,
+			LoginPolicy:     auth.DefaultLoginPolicy,
+			LoginLimiter:    ratelimit.New(50, 120),
+			DownloadLimiter: ratelimit.New(50, 120),
+			Now:             func() time.Time { return now },
+			UpdaterURL:      updSrv.URL,
+			UpdaterToken:    "test-updater-token-123",
+		})
+		return h
+	}
+
+	hEmpty := buildHarness(nil)
+	ownerOp, err := st.GetOperatorByEmail(context.Background(), hEmpty.ownerEmail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerCookie := hEmpty.signIn(hEmpty.ownerEmail, hEmpty.ownerPass, hEmpty.ownerTOTP)
+	viewerCookie := hEmpty.signIn(hEmpty.viewerEmail, hEmpty.viewerPass, hEmpty.viewerTOTP)
+
+	recCdx, _, fnameCdx := seedA6ReleaseFixture(t, st, dataDir, ownerOp, relPriv, release.ProductCendoryx, "0.2.0", now)
+	recLS, _, _ := seedA6ReleaseFixture(t, st, dataDir, ownerOp, relPriv, release.ProductLicenseServer, "0.2.0", now)
+	inst := seedA6Installation(t, st, authMgr, ownerOp, "33333333-3333-4333-8333-333333333333", now)
+
+	// Reference 503 error payload from POST /v1/releases when keyring is empty.
+	uploadCT, uploadBody := buildA7UploadBody(t, recCdx.Manifest, map[string][]byte{fnameCdx: []byte("dummy")})
+	uploadReq := httptest.NewRequest(http.MethodPost, "/v1/releases", uploadBody)
+	uploadReq.Header.Set("Content-Type", uploadCT)
+	uploadReq.AddCookie(ownerCookie)
+	uploadRes := httptest.NewRecorder()
+	hEmpty.handler.ServeHTTP(uploadRes, uploadReq)
+	if uploadRes.Code != http.StatusServiceUnavailable {
+		t.Fatalf("POST /v1/releases without keyring = %d %s, want 503", uploadRes.Code, uploadRes.Body.String())
+	}
+	var wantErr struct {
+		Status string `json:"status"`
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(uploadRes.Body.Bytes(), &wantErr); err != nil {
+		t.Fatal(err)
+	}
+	if wantErr.Status != "release_key_unconfigured" || wantErr.Reason == "" {
+		t.Fatalf("unexpected upload 503 payload: %+v", wantErr)
+	}
+
+	assert503MatchesUpload := func(name string, res *httptest.ResponseRecorder) {
+		t.Helper()
+		if res.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s without keyring = %d %s, want 503", name, res.Code, res.Body.String())
+		}
+		var got struct {
+			Status string `json:"status"`
+			Reason string `json:"reason"`
+		}
+		if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil {
+			t.Fatalf("%s invalid json: %v (%s)", name, err, res.Body.String())
+		}
+		if got.Status != wantErr.Status || got.Reason != wantErr.Reason {
+			t.Fatalf("%s 503 payload = %+v, want %+v", name, got, wantErr)
+		}
+	}
+
+	// 1. GET /v1/releases/{id}/bundle must fail closed with 503 release_key_unconfigured.
+	bundleRes := hEmpty.do(http.MethodGet, "/v1/releases/"+recCdx.ID+"/bundle?target=linux-amd64", nil, viewerCookie)
+	assert503MatchesUpload("GET /v1/releases/{id}/bundle", bundleRes)
+
+	// 2. GET /v1/releases/{id}/artifacts/{filename} must fail closed with 503 release_key_unconfigured.
+	artRes := hEmpty.do(http.MethodGet, "/v1/releases/"+recCdx.ID+"/artifacts/"+fnameCdx, nil, viewerCookie)
+	assert503MatchesUpload("GET /v1/releases/{id}/artifacts/{filename}", artRes)
+
+	// 3. Entitlement & download HTTP paths must fail closed when keyring is empty.
+	dlBody, err := SignInstallationReleasesRequest(InstallationReleasesPayload{
+		InstanceID:     inst.ID,
+		KeyFingerprint: inst.Fingerprint,
+		Product:        release.ProductCendoryx,
+		CurrentVersion: "0.1.0",
+		Timestamp:      now.Format(time.RFC3339),
+	}, inst.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instDLRes := hEmpty.do(http.MethodPost, "/v1/installations/releases/"+recCdx.ID+"/download", dlBody, nil)
+	assert503MatchesUpload("POST /v1/installations/releases/{id}/download", instDLRes)
+
+	applyRes := hEmpty.do(http.MethodPost, "/v1/self-updates/apply", map[string]string{"release_id": recLS.ID}, ownerCookie)
+	assert503MatchesUpload("POST /v1/self-updates/apply", applyRes)
+
+	// Direct checkReleaseRecordEntitlement and catalog endpoints must also deny eligibility.
+	if _, ok, reason := checkReleaseRecordEntitlement(recCdx, "0.1.0", nil, "", nil, now); ok || reason != wantErr.Reason {
+		t.Fatalf("checkReleaseRecordEntitlement with nil keyring = (%v, %q), want (false, %q)", ok, reason, wantErr.Reason)
+	}
+	instListRes := hEmpty.do(http.MethodPost, "/v1/installations/releases", dlBody, nil)
+	if instListRes.Code != http.StatusOK {
+		t.Fatalf("POST /v1/installations/releases = %d %s", instListRes.Code, instListRes.Body.String())
+	}
+	var instListResp InstallationReleasesResponse
+	if err := json.Unmarshal(instListRes.Body.Bytes(), &instListResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(instListResp.Releases) != 1 || instListResp.Releases[0].Eligible || instListResp.Releases[0].IneligibleReason != wantErr.Reason {
+		t.Fatalf("unexpected installation catalog without keyring: %+v", instListResp.Releases)
+	}
+	selfListRes := hEmpty.do(http.MethodGet, "/v1/self-updates", nil, ownerCookie)
+	if selfListRes.Code != http.StatusOK {
+		t.Fatalf("GET /v1/self-updates = %d %s", selfListRes.Code, selfListRes.Body.String())
+	}
+	var selfListResp struct {
+		Releases []AvailableReleaseDTO `json:"releases"`
+	}
+	if err := json.Unmarshal(selfListRes.Body.Bytes(), &selfListResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(selfListResp.Releases) != 1 || selfListResp.Releases[0].Eligible || selfListResp.Releases[0].IneligibleReason != wantErr.Reason {
+		t.Fatalf("unexpected self-updates catalog without keyring: %+v", selfListResp.Releases)
+	}
+
+	// 4. With configured keyring: valid signed manifests pass all 4 routes + checkReleaseRecordEntitlement.
+	hWithKR := buildHarness(relKR)
+	if okBundle := hWithKR.do(http.MethodGet, "/v1/releases/"+recCdx.ID+"/bundle?target=linux-amd64", nil, viewerCookie); okBundle.Code != http.StatusOK {
+		t.Fatalf("GET /bundle with valid keyring = %d %s", okBundle.Code, okBundle.Body.String())
+	}
+	if okArt := hWithKR.do(http.MethodGet, "/v1/releases/"+recCdx.ID+"/artifacts/"+fnameCdx, nil, viewerCookie); okArt.Code != http.StatusOK {
+		t.Fatalf("GET /artifacts with valid keyring = %d %s", okArt.Code, okArt.Body.String())
+	}
+	if okInstDL := hWithKR.do(http.MethodPost, "/v1/installations/releases/"+recCdx.ID+"/download", dlBody, nil); okInstDL.Code != http.StatusOK {
+		t.Fatalf("POST /installations/releases/{id}/download with valid keyring = %d %s", okInstDL.Code, okInstDL.Body.String())
+	}
+	if okApply := hWithKR.do(http.MethodPost, "/v1/self-updates/apply", map[string]string{"release_id": recLS.ID}, ownerCookie); okApply.Code != http.StatusAccepted {
+		t.Fatalf("POST /self-updates/apply with valid keyring = %d %s", okApply.Code, okApply.Body.String())
+	}
+	if _, ok, reason := checkReleaseRecordEntitlement(recCdx, "0.1.0", nil, "", relKR, now); !ok || reason != "" {
+		t.Fatalf("checkReleaseRecordEntitlement with valid keyring = (%v, %q), want (true, \"\")", ok, reason)
+	}
+
+	// 5. With configured keyring: tampered/invalid signature is still rejected across all paths.
+	tamperManifest := func(id string) {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		var m release.Manifest
+		if err := json.Unmarshal(st.releases[id].Manifest, &m); err != nil {
+			t.Fatal(err)
+		}
+		m.Notes = "tampered-notes"
+		raw, _ := json.Marshal(m)
+		r := st.releases[id]
+		r.Manifest = raw
+		st.releases[id] = r
+	}
+	tamperManifest(recCdx.ID)
+	tamperManifest(recLS.ID)
+
+	if badBundle := hWithKR.do(http.MethodGet, "/v1/releases/"+recCdx.ID+"/bundle?target=linux-amd64", nil, viewerCookie); badBundle.Code != http.StatusInternalServerError || !strings.Contains(badBundle.Body.String(), "invalid_signature") {
+		t.Fatalf("GET /bundle tampered sig = %d %s, want 500 invalid_signature", badBundle.Code, badBundle.Body.String())
+	}
+	if badArt := hWithKR.do(http.MethodGet, "/v1/releases/"+recCdx.ID+"/artifacts/"+fnameCdx, nil, viewerCookie); badArt.Code != http.StatusInternalServerError || !strings.Contains(badArt.Body.String(), "invalid_signature") {
+		t.Fatalf("GET /artifacts tampered sig = %d %s, want 500 invalid_signature", badArt.Code, badArt.Body.String())
+	}
+	if badInstDL := hWithKR.do(http.MethodPost, "/v1/installations/releases/"+recCdx.ID+"/download", dlBody, nil); badInstDL.Code != http.StatusForbidden || !strings.Contains(badInstDL.Body.String(), "untrusted release signature") {
+		t.Fatalf("POST /installations/releases/{id}/download tampered sig = %d %s, want 403 untrusted release signature", badInstDL.Code, badInstDL.Body.String())
+	}
+	if badApply := hWithKR.do(http.MethodPost, "/v1/self-updates/apply", map[string]string{"release_id": recLS.ID}, ownerCookie); badApply.Code != http.StatusForbidden || !strings.Contains(badApply.Body.String(), "untrusted release signature") {
+		t.Fatalf("POST /self-updates/apply tampered sig = %d %s, want 403 untrusted release signature", badApply.Code, badApply.Body.String())
+	}
+	if _, ok, reason := checkReleaseRecordEntitlement(st.releases[recCdx.ID], "0.1.0", nil, "", relKR, now); ok || !strings.Contains(reason, "untrusted release signature") {
+		t.Fatalf("checkReleaseRecordEntitlement tampered sig = (%v, %q), want untrusted release signature", ok, reason)
+	}
+}
