@@ -26,27 +26,28 @@ import (
 const SessionCookie = "cendoryx_license_session"
 
 type Options struct {
-	Store          Store
-	Authority      *Authority
-	Box            *secretbox.Box
-	ReleaseKeys    license.KeyRing
-	DataDir        string
-	BootstrapPath  string
-	DatabaseURL    string
-	PgDumpPath     string
-	BackupDumpFunc func(context.Context, string) error
-	AllowedOrigins []string
-	TrustProxy     bool
-	TrustProxyHops int
-	CookieSecure   bool
-	PublicURL      string
-	SessionTTL     time.Duration
-	LoginPolicy    auth.LoginPolicy
-	LoginLimiter   *ratelimit.Limiter
-	Now            func() time.Time
-	CheckReady     func(context.Context) error
-	UpdaterURL     string
-	UpdaterToken   string
+	Store           Store
+	Authority       *Authority
+	Box             *secretbox.Box
+	ReleaseKeys     license.KeyRing
+	DataDir         string
+	BootstrapPath   string
+	DatabaseURL     string
+	PgDumpPath      string
+	BackupDumpFunc  func(context.Context, string) error
+	AllowedOrigins  []string
+	TrustProxy      bool
+	TrustProxyHops  int
+	CookieSecure    bool
+	PublicURL       string
+	SessionTTL      time.Duration
+	LoginPolicy     auth.LoginPolicy
+	LoginLimiter    *ratelimit.Limiter
+	DownloadLimiter *ratelimit.Limiter
+	Now             func() time.Time
+	CheckReady      func(context.Context) error
+	UpdaterURL      string
+	UpdaterToken    string
 }
 
 func (o Options) now() time.Time {
@@ -73,6 +74,9 @@ func (o Options) loginPolicy() auth.LoginPolicy {
 func NewHandler(opts Options) http.Handler {
 	if opts.LoginLimiter == nil {
 		opts.LoginLimiter = ratelimit.New(15, 30)
+	}
+	if opts.DownloadLimiter == nil {
+		opts.DownloadLimiter = ratelimit.New(12, 30)
 	}
 	mux := http.NewServeMux()
 
@@ -1410,6 +1414,10 @@ func writeError(w http.ResponseWriter, code int, status, reason string) {
 }
 
 func writeTooManyRequests(w http.ResponseWriter, retry time.Duration) {
+	writeRateLimited(w, retry, "too many failed sign-in attempts; try again later")
+}
+
+func writeRateLimited(w http.ResponseWriter, retry time.Duration, reason string) {
 	secs := int(math.Ceil(retry.Seconds()))
 	if secs < 1 {
 		secs = 1
@@ -1417,7 +1425,7 @@ func writeTooManyRequests(w http.ResponseWriter, retry time.Duration) {
 	w.Header().Set("Retry-After", strconv.Itoa(secs))
 	writeJSON(w, http.StatusTooManyRequests, map[string]any{
 		"status":              "too_many_requests",
-		"reason":              "too many failed sign-in attempts; try again later",
+		"reason":              reason,
 		"retry_after_seconds": secs,
 	})
 }

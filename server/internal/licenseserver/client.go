@@ -41,11 +41,16 @@ var installationClient = &http.Client{
 	Timeout:       15 * time.Second,
 	CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse },
 	Transport: &http.Transport{
+		Proxy:             http.ProxyFromEnvironment,
 		DialContext:       (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
 		ForceAttemptHTTP2: true,
 		IdleConnTimeout:   90 * time.Second,
 	},
 }
+
+const defaultMaxReleaseBundleBytes int64 = 1024 << 20 // 1 GiB
+
+var maxReleaseBundleBytes = defaultMaxReleaseBundleBytes
 
 func installationPost(ctx context.Context, server, path string, in, out any, want int) error {
 	base, err := ServerURL(server)
@@ -246,9 +251,24 @@ func DownloadReleaseBundle(ctx context.Context, server string, id identity.Ident
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(f, io.LimitReader(resp.Body, 1024<<20)); err != nil {
+	limit := maxReleaseBundleBytes
+	if limit <= 0 {
+		limit = defaultMaxReleaseBundleBytes
+	}
+	n, err := io.Copy(f, io.LimitReader(resp.Body, limit+1))
+	if err != nil {
 		_ = f.Close()
+		_ = os.Remove(dstPath)
 		return err
 	}
-	return f.Close()
+	if n > limit {
+		_ = f.Close()
+		_ = os.Remove(dstPath)
+		return errors.New("release bundle exceeds 1 GiB limit")
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(dstPath)
+		return err
+	}
+	return nil
 }

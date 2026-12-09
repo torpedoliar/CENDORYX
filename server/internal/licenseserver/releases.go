@@ -26,7 +26,61 @@ import (
 const (
 	maxManifestUploadBytes int64 = 2 << 20
 	maxReleaseUploadBytes  int64 = 1024 << 20 // 1 GiB per upload
+	releaseTransferTimeout       = 15 * time.Minute
 )
+
+func extendTransferDeadlines(w http.ResponseWriter, d time.Duration) {
+	rc := http.NewResponseController(w)
+	deadline := time.Now().Add(d)
+	if err := rc.SetReadDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		slog.Debug("extend transfer read deadline", "error", err)
+	}
+	if err := rc.SetWriteDeadline(deadline); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		slog.Debug("extend transfer write deadline", "error", err)
+	}
+}
+
+func checkDownloadIPRateLimit(w http.ResponseWriter, r *http.Request, opts Options) bool {
+	if opts.DownloadLimiter == nil {
+		return true
+	}
+	if ok, retry := opts.DownloadLimiter.Take("dl:ip:" + clientIP(r, opts)); !ok {
+		writeRateLimited(w, retry, "too many release download requests; try again later")
+		return false
+	}
+	return true
+}
+
+func checkDownloadInstanceRateLimit(w http.ResponseWriter, opts Options, instID string) bool {
+	if opts.DownloadLimiter == nil || instID == "" {
+		return true
+	}
+	if ok, retry := opts.DownloadLimiter.Take("dl:inst:" + instID); !ok {
+		writeRateLimited(w, retry, "too many release download requests; try again later")
+		return false
+	}
+	return true
+}
+
+func checkDownloadRateLimit(w http.ResponseWriter, r *http.Request, opts Options, instID string) bool {
+	if !checkDownloadIPRateLimit(w, r, opts) {
+		return false
+	}
+	return checkDownloadInstanceRateLimit(w, opts, instID)
+}
+
+func writeUploadReadError(w http.ResponseWriter, err error, fallbackReason string) {
+	var maxErr *http.MaxBytesError
+	if errors.As(err, &maxErr) {
+		writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "upload exceeds maximum allowed size")
+		return
+	}
+	if errors.Is(err, io.ErrUnexpectedEOF) {
+		writeError(w, http.StatusBadRequest, "incomplete_upload", "upload stream interrupted or truncated")
+		return
+	}
+	writeError(w, http.StatusBadRequest, "invalid_request", fallbackReason)
+}
 
 func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 	// Optional 2FA management (owner or the operator themselves)
@@ -319,6 +373,9 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 	}))
 
 	mux.Handle("GET /v1/releases/{id}/artifacts/{filename}", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		if !checkDownloadRateLimit(w, r, opts, "") {
+			return
+		}
 		id := ids.Normalize(r.PathValue("id"))
 		fname := r.PathValue("filename")
 		if !ids.IsUUID(id) || !release.SafeFilename(fname) {
@@ -355,6 +412,7 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 			writeError(w, http.StatusInternalServerError, "integrity_error", "stored artifact failed integrity check")
 			return
 		}
+		extendTransferDeadlines(w, releaseTransferTimeout)
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fname))
 		http.ServeFile(w, r, full)
 	}))
@@ -436,6 +494,9 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 	})))
 
 	mux.Handle("GET /v1/releases/{id}/bundle", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		if !checkDownloadRateLimit(w, r, opts, "") {
+			return
+		}
 		id := ids.Normalize(r.PathValue("id"))
 		if !ids.IsUUID(id) {
 			writeError(w, http.StatusBadRequest, "invalid_request", "invalid release id")
@@ -466,16 +527,13 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 			return
 		}
 		m.Artifacts = selected
-		bundleFile, err := stageFilteredReleaseTarGz(r.Context(), opts, rel, m)
+		extendTransferDeadlines(w, releaseTransferTimeout)
+		bundleFile, err := stageFilteredReleaseTarGz(r.Context(), opts, rel, m, target)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "bundle_error", err.Error())
 			return
 		}
-		defer func() {
-			name := bundleFile.Name()
-			_ = bundleFile.Close()
-			_ = os.Remove(name)
-		}()
+		defer func() { _ = bundleFile.Close() }()
 		fname := fmt.Sprintf("%s-%s-%s.tar.gz", rel.Product, rel.Version, target)
 		w.Header().Set("Content-Type", "application/gzip")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fname))
@@ -620,6 +678,7 @@ func handleUploadRelease(w http.ResponseWriter, r *http.Request, opts Options) {
 		return
 	}
 
+	extendTransferDeadlines(w, releaseTransferTimeout)
 	r.Body = http.MaxBytesReader(w, r.Body, maxReleaseUploadBytes)
 	mr, err := r.MultipartReader()
 	if err != nil {
@@ -647,15 +706,19 @@ func handleUploadRelease(w http.ResponseWriter, r *http.Request, opts Options) {
 			break
 		}
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_request", "malformed multipart upload")
+			writeUploadReadError(w, err, "malformed multipart upload")
 			return
 		}
 		switch part.FormName() {
 		case "manifest":
 			b, err := io.ReadAll(io.LimitReader(part, maxManifestUploadBytes+1))
 			_ = part.Close()
-			if err != nil || int64(len(b)) > maxManifestUploadBytes {
-				writeError(w, http.StatusBadRequest, "invalid_request", "manifest too large or unreadable")
+			if err != nil {
+				writeUploadReadError(w, err, "manifest unreadable")
+				return
+			}
+			if int64(len(b)) > maxManifestUploadBytes {
+				writeError(w, http.StatusRequestEntityTooLarge, "payload_too_large", "manifest exceeds 2 MiB limit")
 				return
 			}
 			rawManifest = b
@@ -682,8 +745,12 @@ func handleUploadRelease(w http.ResponseWriter, r *http.Request, opts Options) {
 			_, copyErr := io.Copy(f, part)
 			closeErr := f.Close()
 			_ = part.Close()
-			if copyErr != nil || closeErr != nil {
-				writeError(w, http.StatusBadRequest, "invalid_request", "failed reading artifact upload")
+			if copyErr != nil {
+				writeUploadReadError(w, copyErr, "failed reading artifact upload")
+				return
+			}
+			if closeErr != nil {
+				writeError(w, http.StatusInternalServerError, "storage_error", "failed saving artifact upload")
 				return
 			}
 		default:

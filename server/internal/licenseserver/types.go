@@ -596,6 +596,7 @@ type UpdateRun struct {
 	RollbackReason string     `json:"rollback_reason,omitempty"`
 	ErrorMessage   string     `json:"error_message,omitempty"`
 	TriggeredBy    string     `json:"triggered_by,omitempty"`
+	UpdaterRunID   string     `json:"updater_run_id,omitempty"`
 	StartedAt      time.Time  `json:"started_at"`
 	FinishedAt     *time.Time `json:"finished_at,omitempty"`
 }

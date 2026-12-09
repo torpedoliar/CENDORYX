@@ -2,6 +2,8 @@ package licenseserver
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +14,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/buildinfo"
@@ -102,6 +105,10 @@ func verifyInstallationReleaseRequest(w http.ResponseWriter, r *http.Request, op
 		writeError(w, http.StatusUnauthorized, "unauthenticated", err.Error())
 		return SignedInstallationReleasesRequest{}, Installation{}, nil, "", false
 	}
+	if req.Product != release.ProductCendoryx {
+		writeError(w, http.StatusForbidden, "product_forbidden", "installations may only access cendoryx releases")
+		return SignedInstallationReleasesRequest{}, Installation{}, nil, "", false
+	}
 	lp, noLicReason := activeInstallationLicensePayload(inst)
 	return req, inst, lp, noLicReason, true
 }
@@ -180,7 +187,7 @@ func handleInstallationReleases(w http.ResponseWriter, r *http.Request, opts Opt
 		out.Edition = lp.Edition
 	}
 	for _, rec := range list {
-		if rec.YankedAt != nil {
+		if rec.Product != release.ProductCendoryx || rec.YankedAt != nil {
 			continue
 		}
 		_, eligible, reason := checkReleaseRecordEntitlement(rec, req.CurrentVersion, lp, noLicReason, kr, now)
@@ -217,6 +224,9 @@ func handleInstallationReleases(w http.ResponseWriter, r *http.Request, opts Opt
 }
 
 func handleInstallationReleaseDownload(w http.ResponseWriter, r *http.Request, opts Options) {
+	if !checkDownloadIPRateLimit(w, r, opts) {
+		return
+	}
 	id := ids.Normalize(r.PathValue("id"))
 	if !ids.IsUUID(id) {
 		writeError(w, http.StatusBadRequest, "invalid_request", "invalid release id")
@@ -226,6 +236,9 @@ func handleInstallationReleaseDownload(w http.ResponseWriter, r *http.Request, o
 	if !ok {
 		return
 	}
+	if !checkDownloadInstanceRateLimit(w, opts, req.InstanceID) {
+		return
+	}
 	rec, err := opts.Store.GetRelease(r.Context(), id)
 	if errors.Is(err, ErrNotFound) {
 		writeError(w, http.StatusNotFound, "not_found", "release not found")
@@ -233,6 +246,10 @@ func handleInstallationReleaseDownload(w http.ResponseWriter, r *http.Request, o
 	}
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "error", "failed to load release")
+		return
+	}
+	if rec.Product != release.ProductCendoryx {
+		writeError(w, http.StatusForbidden, "product_forbidden", "release is not available for installations")
 		return
 	}
 	if rec.YankedAt != nil {
@@ -251,19 +268,58 @@ func handleInstallationReleaseDownload(w http.ResponseWriter, r *http.Request, o
 		writeError(w, http.StatusForbidden, "entitlement_denied", reason)
 		return
 	}
+	extendTransferDeadlines(w, releaseTransferTimeout)
 	bundleFile, err := stageReleaseTarGz(r.Context(), opts, rec, m)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "bundle_error", err.Error())
 		return
 	}
-	defer func() {
-		name := bundleFile.Name()
-		_ = bundleFile.Close()
-		_ = os.Remove(name)
-	}()
+	defer func() { _ = bundleFile.Close() }()
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fmt.Sprintf("%s-%s.tar.gz", rec.Product, rec.Version)))
 	http.ServeContent(w, r, fmt.Sprintf("%s-%s.tar.gz", rec.Product, rec.Version), rec.ReleasedAt, bundleFile)
+}
+
+const maxConcurrentBundleBuilds = 2
+
+type bundleFlightCall struct {
+	done chan struct{}
+	path string
+	err  error
+}
+
+type bundleBuilder struct {
+	mu       sync.Mutex
+	inFlight map[string]*bundleFlightCall
+	sem      chan struct{}
+	buildFn  func(ctx context.Context, relDir string, m release.Manifest, rawManifest []byte, w io.Writer) error
+}
+
+func newBundleBuilder(maxConcurrent int) *bundleBuilder {
+	if maxConcurrent < 1 {
+		maxConcurrent = 1
+	}
+	return &bundleBuilder{
+		inFlight: make(map[string]*bundleFlightCall),
+		sem:      make(chan struct{}, maxConcurrent),
+		buildFn: func(_ context.Context, relDir string, m release.Manifest, rawManifest []byte, w io.Writer) error {
+			return updater.BuildReleaseTarGz(relDir, m, rawManifest, w)
+		},
+	}
+}
+
+var defaultBundleBuilder = newBundleBuilder(maxConcurrentBundleBuilds)
+
+type ctxWriter struct {
+	ctx context.Context
+	w   io.Writer
+}
+
+func (cw ctxWriter) Write(p []byte) (int, error) {
+	if err := cw.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return cw.w.Write(p)
 }
 
 func stageReleaseTarGz(ctx context.Context, opts Options, rec ReleaseRecord, m release.Manifest) (*os.File, error) {
@@ -275,32 +331,130 @@ func stageReleaseTarGz(ctx context.Context, opts Options, rec ReleaseRecord, m r
 		filtered = append(filtered, a)
 	}
 	m.Artifacts = filtered
-	return stageFilteredReleaseTarGz(ctx, opts, rec, m)
+	return stageFilteredReleaseTarGz(ctx, opts, rec, m, "installation")
 }
 
-func stageFilteredReleaseTarGz(ctx context.Context, opts Options, rec ReleaseRecord, m release.Manifest) (*os.File, error) {
+func stageFilteredReleaseTarGz(ctx context.Context, opts Options, rec ReleaseRecord, m release.Manifest, target string) (*os.File, error) {
 	storageRoot, err := resolveReleaseStorageDir(ctx, opts)
 	if err != nil {
 		return nil, err
 	}
-	relDir := filepath.Join(storageRoot, filepath.FromSlash(rec.StorageRelDir))
-	f, err := os.CreateTemp("", "cdx-bundle-*.tar.gz")
+	return defaultBundleBuilder.ensureCached(ctx, storageRoot, rec, m, target)
+}
+
+func (b *bundleBuilder) ensureCached(ctx context.Context, storageRoot string, rec ReleaseRecord, m release.Manifest, target string) (*os.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !release.ValidProduct(rec.Product) {
+		return nil, fmt.Errorf("invalid release product %q", rec.Product)
+	}
+	ver := strings.TrimSpace(rec.Version)
+	if ver == "" || ver == "." || strings.ContainsAny(ver, "/\\") || strings.Contains(ver, "..") {
+		return nil, fmt.Errorf("unsafe release version %q", rec.Version)
+	}
+	target = strings.TrimSpace(target)
+	if target == "" || target == "." || strings.ContainsAny(target, "/\\") || strings.Contains(target, "..") {
+		return nil, fmt.Errorf("unsafe bundle target %q", target)
+	}
+	rawM := rec.Manifest
+	if len(rawM) == 0 {
+		var err error
+		rawM, err = json.Marshal(m)
+		if err != nil {
+			return nil, err
+		}
+	}
+	sum := sha256.Sum256(rawM)
+	manifestSHA := hex.EncodeToString(sum[:])
+
+	cacheRoot := filepath.Clean(filepath.Join(storageRoot, ".bundle-cache"))
+	cacheDir := filepath.Clean(filepath.Join(cacheRoot, rec.Product, ver))
+	cachePath := filepath.Clean(filepath.Join(cacheDir, fmt.Sprintf("%s-%s.tar.gz", target, manifestSHA)))
+	if !strings.HasPrefix(cachePath, cacheRoot+string(filepath.Separator)) {
+		return nil, errors.New("invalid bundle cache path")
+	}
+
+	if info, err := os.Stat(cachePath); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+		if f, oerr := os.Open(cachePath); oerr == nil {
+			return f, nil
+		}
+	}
+
+	flightKey := fmt.Sprintf("%s|%s|%s|%s", storageRoot, rec.ID, target, manifestSHA)
+	b.mu.Lock()
+	if call, ok := b.inFlight[flightKey]; ok {
+		b.mu.Unlock()
+		select {
+		case <-call.done:
+			if call.err != nil {
+				return nil, call.err
+			}
+			return os.Open(call.path)
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	call := &bundleFlightCall{done: make(chan struct{})}
+	b.inFlight[flightKey] = call
+	b.mu.Unlock()
+
+	buildPath, buildErr := b.buildLockedCall(ctx, storageRoot, cacheDir, cachePath, rec, m)
+	b.mu.Lock()
+	call.path = buildPath
+	call.err = buildErr
+	delete(b.inFlight, flightKey)
+	close(call.done)
+	b.mu.Unlock()
+
+	if buildErr != nil {
+		return nil, buildErr
+	}
+	return os.Open(buildPath)
+}
+
+func (b *bundleBuilder) buildLockedCall(ctx context.Context, storageRoot, cacheDir, cachePath string, rec ReleaseRecord, m release.Manifest) (string, error) {
+	select {
+	case b.sem <- struct{}{}:
+		defer func() { <-b.sem }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+
+	if info, err := os.Stat(cachePath); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
+		return cachePath, nil
+	}
+	if err := os.MkdirAll(cacheDir, 0o750); err != nil {
+		return "", err
+	}
+	tmpFile, err := os.CreateTemp(cacheDir, ".tmp-*.tar.gz")
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	if err := updater.BuildReleaseTarGz(relDir, m, rec.Manifest, f); err != nil {
-		name := f.Name()
-		_ = f.Close()
-		_ = os.Remove(name)
-		return nil, err
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = tmpFile.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	relDir := filepath.Join(storageRoot, filepath.FromSlash(rec.StorageRelDir))
+	if err := b.buildFn(ctx, relDir, m, rec.Manifest, ctxWriter{ctx: ctx, w: tmpFile}); err != nil {
+		return "", err
 	}
-	if _, err := f.Seek(0, io.SeekStart); err != nil {
-		name := f.Name()
-		_ = f.Close()
-		_ = os.Remove(name)
-		return nil, err
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
-	return f, nil
+	if err := tmpFile.Close(); err != nil {
+		return "", err
+	}
+	if err := renameWithRetry(tmpPath, cachePath); err != nil {
+		return "", err
+	}
+	cleanup = false
+	return cachePath, nil
 }
 
 func mergeUpdateRuns(dbRuns []UpdateRun, diskRuns []updater.RunRecord) []UpdateRun {
@@ -308,9 +462,18 @@ func mergeUpdateRuns(dbRuns []UpdateRun, diskRuns []updater.RunRecord) []UpdateR
 	order := make([]string, 0, len(dbRuns)+len(diskRuns))
 	add := func(r UpdateRun) {
 		k := fmt.Sprintf("%s|%s|%s|%d", r.Product, r.ToVersion, r.Trigger, r.StartedAt.UTC().Unix())
+		if r.UpdaterRunID != "" {
+			k = "upd:" + r.UpdaterRunID
+		}
 		if existing, ok := byKey[k]; ok {
 			// Disk history survives DB restore rollback, so rolled_back/succeeded from updater wins over stale DB running.
 			if existing.Status == "running" || (existing.Status != "rolled_back" && r.Status == "rolled_back") {
+				if r.TriggeredBy == "" {
+					r.TriggeredBy = existing.TriggeredBy
+				}
+				if existing.ID != "" {
+					r.ID = existing.ID
+				}
 				byKey[k] = r
 			}
 			return
@@ -336,6 +499,7 @@ func mergeUpdateRuns(dbRuns []UpdateRun, diskRuns []updater.RunRecord) []UpdateR
 			BackupPath:     dr.BackupFile,
 			RollbackReason: rbReason,
 			ErrorMessage:   dr.ErrorMessage,
+			UpdaterRunID:   dr.ID,
 			StartedAt:      dr.StartedAt,
 			FinishedAt:     dr.FinishedAt,
 		})
@@ -349,6 +513,130 @@ func mergeUpdateRuns(dbRuns []UpdateRun, diskRuns []updater.RunRecord) []UpdateR
 		out = out[:30]
 	}
 	return out
+}
+
+func isTerminalSelfUpdateStatus(status string) bool {
+	return status == "succeeded" || status == "rolled_back" || status == "failed"
+}
+
+func firstNonEmptyStr(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
+}
+
+func matchSelfUpdateRun(dbRun UpdateRun, history []updater.RunRecord, byID map[string]updater.RunRecord, claimed map[string]bool) (updater.RunRecord, bool) {
+	if dbRun.UpdaterRunID != "" {
+		hr, ok := byID[dbRun.UpdaterRunID]
+		return hr, ok
+	}
+	if dbRun.ID != "" {
+		if hr, ok := byID[dbRun.ID]; ok {
+			if hr.ID != "" {
+				claimed[hr.ID] = true
+			}
+			return hr, true
+		}
+	}
+	var best updater.RunRecord
+	var bestDiff time.Duration
+	found := false
+	for _, hr := range history {
+		if hr.ID != "" && claimed[hr.ID] {
+			continue
+		}
+		if hr.Product != dbRun.Product || hr.Trigger != dbRun.Trigger {
+			continue
+		}
+		if dbRun.ToVersion != "" && hr.ToVersion != "" && hr.ToVersion != dbRun.ToVersion {
+			continue
+		}
+		diff := hr.StartedAt.Sub(dbRun.StartedAt)
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > 5*time.Minute {
+			continue
+		}
+		if !found || diff < bestDiff {
+			best = hr
+			bestDiff = diff
+			found = true
+		}
+	}
+	if found && best.ID != "" {
+		claimed[best.ID] = true
+	}
+	return best, found
+}
+
+// reconcileSelfUpdateRuns matches running rows in license_update_run against updater
+// history (via uc.History, falling back to health history when provided) and persists
+// terminal status, to_version, backup_path, rollback_reason, and finished_at across restarts.
+func reconcileSelfUpdateRuns(ctx context.Context, opts Options, uc *updater.Client, fallbackHistory []updater.RunRecord) {
+	if uc == nil || !uc.Configured() || opts.Store == nil {
+		return
+	}
+	dbRuns, err := opts.Store.ListUpdateRuns(ctx, 30)
+	if err != nil || len(dbRuns) == 0 {
+		return
+	}
+	hasRunning := false
+	for _, r := range dbRuns {
+		if r.Status == "running" {
+			hasRunning = true
+			break
+		}
+	}
+	if !hasRunning {
+		return
+	}
+	history, herr := uc.History(ctx)
+	if (herr != nil || len(history) == 0) && len(fallbackHistory) > 0 {
+		history = fallbackHistory
+	}
+	if len(history) == 0 {
+		return
+	}
+
+	byID := make(map[string]updater.RunRecord, len(history))
+	for _, hr := range history {
+		if hr.ID != "" {
+			byID[hr.ID] = hr
+		}
+	}
+	claimed := make(map[string]bool, len(dbRuns))
+	for _, r := range dbRuns {
+		if r.UpdaterRunID != "" {
+			claimed[r.UpdaterRunID] = true
+		}
+	}
+
+	for _, dbRun := range dbRuns {
+		if dbRun.Status != "running" {
+			continue
+		}
+		hr, ok := matchSelfUpdateRun(dbRun, history, byID, claimed)
+		if !ok || !isTerminalSelfUpdateStatus(hr.Status) {
+			continue
+		}
+		if dbRun.UpdaterRunID == "" && hr.ID != "" {
+			_ = opts.Store.SetUpdaterRunID(ctx, dbRun.ID, hr.ID, hr.ToVersion)
+		}
+		finishedAt := opts.now()
+		if hr.FinishedAt != nil && !hr.FinishedAt.IsZero() {
+			finishedAt = *hr.FinishedAt
+		}
+		toVer := firstNonEmptyStr(hr.ToVersion, dbRun.ToVersion)
+		rbReason := ""
+		if hr.Status == "rolled_back" {
+			rbReason = hr.ErrorMessage
+		}
+		if err := opts.Store.FinishUpdateRun(ctx, dbRun.ID, hr.Status, toVer, hr.BackupFile, rbReason, hr.ErrorMessage, finishedAt); err != nil {
+			slog.Warn("reconcile self update run failed", "run_id", dbRun.ID, "error", err)
+		}
+	}
 }
 
 func handleGetSelfUpdates(w http.ResponseWriter, r *http.Request, opts Options) {
@@ -394,9 +682,10 @@ func handleGetSelfUpdates(w http.ResponseWriter, r *http.Request, opts Options) 
 		return releases[i].ReleasedAt.After(releases[j].ReleasedAt)
 	})
 
-	dbRuns, _ := opts.Store.ListUpdateRuns(r.Context(), 30)
 	uc := updater.NewClient(opts.UpdaterURL, opts.UpdaterToken)
 	health := uc.Health(r.Context())
+	reconcileSelfUpdateRuns(r.Context(), opts, uc, health.History)
+	dbRuns, _ := opts.Store.ListUpdateRuns(r.Context(), 30)
 	var diskRuns []updater.RunRecord
 	if health.Reachable {
 		diskRuns = health.History
@@ -464,11 +753,7 @@ func triggerSelfUpdateByRelease(ctx context.Context, opts Options, uc *updater.C
 	if err != nil {
 		return UpdateRun{}, http.StatusInternalServerError, "bundle_error", err.Error()
 	}
-	defer func() {
-		name := bundleFile.Name()
-		_ = bundleFile.Close()
-		_ = os.Remove(name)
-	}()
+	defer func() { _ = bundleFile.Close() }()
 
 	now := opts.now()
 	run, _ := opts.Store.InsertUpdateRun(ctx, UpdateRun{
@@ -489,9 +774,17 @@ func triggerSelfUpdateByRelease(ctx context.Context, opts Options, uc *updater.C
 	})
 	if applyErr != nil {
 		if run.ID != "" {
-			_ = opts.Store.FinishUpdateRun(ctx, run.ID, "failed", rec.Version, "", "", applyErr.Error(), opts.now())
+			if updRun.ID != "" {
+				_ = opts.Store.SetUpdaterRunID(ctx, run.ID, updRun.ID, updRun.ToVersion)
+			}
+			_ = opts.Store.FinishUpdateRun(ctx, run.ID, "failed", firstNonEmptyStr(updRun.ToVersion, rec.Version), "", "", applyErr.Error(), opts.now())
 		}
 		return run, http.StatusUnprocessableEntity, "update_rejected", applyErr.Error()
+	}
+	if run.ID != "" && (updRun.ID != "" || updRun.ToVersion != "") {
+		_ = opts.Store.SetUpdaterRunID(ctx, run.ID, updRun.ID, updRun.ToVersion)
+		run.UpdaterRunID = updRun.ID
+		run.ToVersion = firstNonEmptyStr(updRun.ToVersion, rec.Version)
 	}
 	_ = opts.Store.RecordAudit(ctx, AuditEntry{
 		OccurredAt: now, ActorType: "operator", ActorID: actorID, ActorLabel: actorLabel,
@@ -502,14 +795,15 @@ func triggerSelfUpdateByRelease(ctx context.Context, opts Options, uc *updater.C
 		return run, 0, "", ""
 	}
 	return UpdateRun{
-		ID:          run.ID,
-		Product:     release.ProductLicenseServer,
-		FromVersion: curVer,
-		ToVersion:   rec.Version,
-		Trigger:     trigger,
-		Status:      updRun.Status,
-		TriggeredBy: actorLabel,
-		StartedAt:   updRun.StartedAt,
+		ID:           run.ID,
+		Product:      release.ProductLicenseServer,
+		FromVersion:  curVer,
+		ToVersion:    firstNonEmptyStr(updRun.ToVersion, rec.Version),
+		Trigger:      trigger,
+		Status:       updRun.Status,
+		TriggeredBy:  actorLabel,
+		UpdaterRunID: updRun.ID,
+		StartedAt:    updRun.StartedAt,
 	}, 0, "", ""
 }
 
@@ -519,9 +813,10 @@ func handleUploadSelfUpdate(w http.ResponseWriter, r *http.Request, opts Options
 		writeError(w, http.StatusServiceUnavailable, "updater_unconfigured", ErrUpdaterUnconfigured.Error())
 		return
 	}
+	extendTransferDeadlines(w, releaseTransferTimeout)
 	r.Body = http.MaxBytesReader(w, r.Body, 512<<20)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "multipart bundle upload required")
+		writeUploadReadError(w, err, "multipart bundle upload required")
 		return
 	}
 	defer r.MultipartForm.RemoveAll()
@@ -552,27 +847,35 @@ func handleUploadSelfUpdate(w http.ResponseWriter, r *http.Request, opts Options
 	})
 	if applyErr != nil {
 		if run.ID != "" {
+			if updRun.ID != "" {
+				_ = opts.Store.SetUpdaterRunID(r.Context(), run.ID, updRun.ID, updRun.ToVersion)
+			}
 			_ = opts.Store.FinishUpdateRun(r.Context(), run.ID, "failed", updRun.ToVersion, "", "", applyErr.Error(), opts.now())
 		}
 		writeError(w, http.StatusUnprocessableEntity, "update_rejected", applyErr.Error())
 		return
 	}
+	if run.ID != "" && (updRun.ID != "" || updRun.ToVersion != "") {
+		_ = opts.Store.SetUpdaterRunID(r.Context(), run.ID, updRun.ID, updRun.ToVersion)
+		run.UpdaterRunID = updRun.ID
+	}
 	_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
 		OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
 		Action: "self_update.upload", TargetType: "update", TargetID: run.ID,
-		Details: mustAuditJSON(map[string]any{"from": curVer, "to": updRun.ToVersion, "filename": hdr.Filename}),
+		Details: mustAuditJSON(map[string]any{"from": curVer, "to": updRun.ToVersion, "filename": hdr.Filename, "updater_run": updRun.ID}),
 	})
 	run.ToVersion = updRun.ToVersion
 	writeJSON(w, http.StatusAccepted, map[string]any{"status": "running", "run": run})
 }
 
-// StartUpdateScheduler polls every 30s and automatically starts eligible self-updates inside
-// the configured daily maintenance window when enabled.
+// StartUpdateScheduler polls every 30s, reconciles running self-updates with updater history,
+// and automatically starts eligible self-updates inside the configured daily maintenance window when enabled.
 func StartUpdateScheduler(ctx context.Context, opts Options) {
 	uc := updater.NewClient(opts.UpdaterURL, opts.UpdaterToken)
 	if !uc.Configured() {
 		return
 	}
+	reconcileSelfUpdateRuns(ctx, opts, uc, nil)
 	t := time.NewTicker(30 * time.Second)
 	defer t.Stop()
 	lastDay := ""
@@ -581,6 +884,7 @@ func StartUpdateScheduler(ctx context.Context, opts Options) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+			reconcileSelfUpdateRuns(ctx, opts, uc, nil)
 			pubSet, err := readPublicSettings(ctx, opts.Store, opts.DataDir)
 			if err != nil || !pubSet.UpdatesWindowEnabled {
 				continue
