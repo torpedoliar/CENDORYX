@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -309,14 +310,8 @@ func validateAndPrepareSettingsPatch(patch SettingsPatch, box *secretbox.Box, bo
 	}
 	if patch.TrustedProxies != nil {
 		raw := strings.TrimSpace(*patch.TrustedProxies)
-		if raw != "" {
-			for _, tok := range strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' }) {
-				if _, _, err := net.ParseCIDR(tok); err != nil {
-					if ip := net.ParseIP(tok); ip == nil {
-						return nil, nil, fmt.Errorf("trusted_proxies entry %q must be an IP or CIDR", tok)
-					}
-				}
-			}
+		if _, err := ParseTrustedProxies(raw); err != nil {
+			return nil, nil, err
 		}
 		setStr(SettingTrustedProxies, raw)
 	}
@@ -421,6 +416,42 @@ func validateAndPrepareSettingsPatch(patch SettingsPatch, box *secretbox.Box, bo
 	}
 	sort.Strings(keys)
 	return out, keys, nil
+}
+
+// ParseTrustedProxies parses a comma/whitespace-separated list of IP addresses or CIDRs
+// into normalized netip.Prefix entries.
+func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, nil
+	}
+	var out []netip.Prefix
+	for _, tok := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ' ' || r == '\t' || r == '\r' || r == '\n'
+	}) {
+		if strings.Contains(tok, "/") {
+			p, err := netip.ParsePrefix(tok)
+			if err != nil {
+				return nil, fmt.Errorf("trusted_proxies entry %q must be an IP or CIDR", tok)
+			}
+			if a := p.Addr(); a.Is4In6() {
+				bits := p.Bits() - 96
+				if bits < 0 {
+					bits = 0
+				}
+				p = netip.PrefixFrom(a.Unmap(), bits)
+			}
+			out = append(out, p.Masked())
+			continue
+		}
+		a, err := netip.ParseAddr(tok)
+		if err != nil {
+			return nil, fmt.Errorf("trusted_proxies entry %q must be an IP or CIDR", tok)
+		}
+		a = a.Unmap()
+		out = append(out, netip.PrefixFrom(a, a.BitLen()))
+	}
+	return out, nil
 }
 
 func hasDotDotSegment(raw string) bool {

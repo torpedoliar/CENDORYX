@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -158,6 +159,20 @@ func SafeFilename(name string) bool {
 	return true
 }
 
+var strictSemverRe = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
+
+// ValidSemver reports whether v is a strict SemVer 2.0.0 string (optional leading "v")
+// without path traversal or whitespace characters.
+func ValidSemver(v string) bool {
+	if v == "" || len(v) > 64 {
+		return false
+	}
+	if strings.Contains(v, "..") || strings.ContainsAny(v, `/\ `+"\t\r\n") {
+		return false
+	}
+	return strictSemverRe.MatchString(v)
+}
+
 func canonicalCopy(m Manifest) (Manifest, []byte, error) {
 	if m.FormatVersion != FormatVersion {
 		return Manifest{}, nil, fmt.Errorf("%w: unsupported format_version %d", ErrInvalidManifest, m.FormatVersion)
@@ -166,9 +181,14 @@ func canonicalCopy(m Manifest) (Manifest, []byte, error) {
 	if !ValidProduct(m.Product) {
 		return Manifest{}, nil, fmt.Errorf("%w: unsupported product %q", ErrInvalidManifest, m.Product)
 	}
-	m.Version = strings.TrimSpace(m.Version)
-	if m.Version == "" || len(m.Version) > 64 {
-		return Manifest{}, nil, fmt.Errorf("%w: version is required", ErrInvalidManifest)
+	if !ValidSemver(m.Version) {
+		return Manifest{}, nil, fmt.Errorf("%w: version %q must be strict SemVer 2.0.0 without path traversal or whitespace", ErrInvalidManifest, m.Version)
+	}
+	if m.MinFromVersion != "" && !ValidSemver(m.MinFromVersion) {
+		return Manifest{}, nil, fmt.Errorf("%w: min_from_version %q must be strict SemVer 2.0.0", ErrInvalidManifest, m.MinFromVersion)
+	}
+	if len(m.Notes) > 8192 {
+		return Manifest{}, nil, fmt.Errorf("%w: release notes must be <= 8192 chars", ErrInvalidManifest)
 	}
 	m.Channel = strings.TrimSpace(m.Channel)
 	if !ValidChannel(m.Channel) {
@@ -444,16 +464,22 @@ func InferArtifactSpec(path string) (ArtifactSpec, error) {
 	return spec, nil
 }
 
-// ParseSemver parses major.minor.patch (optional -suffix) for monotonic comparisons.
+// ParseSemver parses strict SemVer 2.0.0 (major.minor.patch with optional -prerelease
+// and +build metadata). Returned suffix contains only -prerelease because +build
+// metadata does not affect version ordering.
 func ParseSemver(v string) (major, minor, patch int, suffix string, ok bool) {
-	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
-	if v == "" {
+	v = strings.TrimSpace(v)
+	if !ValidSemver(v) {
 		return 0, 0, 0, "", false
 	}
+	v = strings.TrimPrefix(v, "v")
+	if plusIdx := strings.IndexByte(v, '+'); plusIdx >= 0 {
+		v = v[:plusIdx]
+	}
 	core := v
-	if idx := strings.IndexAny(v, "-+"); idx >= 0 {
-		core = v[:idx]
-		suffix = v[idx:]
+	if dashIdx := strings.IndexByte(v, '-'); dashIdx >= 0 {
+		core = v[:dashIdx]
+		suffix = v[dashIdx:]
 	}
 	parts := strings.Split(core, ".")
 	if len(parts) != 3 {

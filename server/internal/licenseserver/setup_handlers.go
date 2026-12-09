@@ -301,8 +301,8 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 			return
 		}
 		email := auth.NormalizeEmail(req.Email)
-		if !strings.Contains(email, "@") || len(email) > 254 || strings.TrimSpace(req.DisplayName) == "" {
-			writeError(w, http.StatusBadRequest, "invalid_request", "valid email and display_name are required")
+		if !strings.Contains(email, "@") || len(email) > 254 || strings.TrimSpace(req.DisplayName) == "" || len(req.DisplayName) > 200 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "valid email and display_name (1..200 chars) are required")
 			return
 		}
 		now := opts.now()
@@ -364,6 +364,11 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "error", "failed to complete setup")
 			return
+		}
+		if req.TrustedProxies != nil {
+			if nets, perr := ParseTrustedProxies(*req.TrustedProxies); perr == nil {
+				opts.trustedProxies.set(nets)
+			}
 		}
 		RemoveSetupCodeFile(opts.DataDir)
 		writeJSON(w, http.StatusCreated, map[string]any{

@@ -82,6 +82,108 @@ func writeUploadReadError(w http.ResponseWriter, err error, fallbackReason strin
 	writeError(w, http.StatusBadRequest, "invalid_request", fallbackReason)
 }
 
+func parseAllowYanked(r *http.Request) bool {
+	v := strings.TrimSpace(r.URL.Query().Get("allow_yanked"))
+	return v == "1" || strings.EqualFold(v, "true")
+}
+
+// checkYankedReleaseDownload gates downloads of yanked releases before any cache,
+// singleflight, semaphore, or disk access.
+func checkYankedReleaseDownload(w http.ResponseWriter, r *http.Request, rel ReleaseRecord, actor Operator) (proceed, forensic bool) {
+	if rel.YankedAt == nil {
+		return true, false
+	}
+	if !parseAllowYanked(r) {
+		writeError(w, http.StatusForbidden, "release_yanked", "release has been yanked")
+		return false, false
+	}
+	if actor.Role != RoleOwner {
+		writeError(w, http.StatusForbidden, "forbidden", "forensic download of yanked release requires owner role")
+		return false, false
+	}
+	return true, true
+}
+
+func releaseBundleCacheDir(storageRoot, product, version string) (string, bool) {
+	if !release.ValidProduct(product) {
+		return "", false
+	}
+	ver := strings.TrimSpace(version)
+	if ver == "" || ver == "." || strings.ContainsAny(ver, "/\\") || strings.Contains(ver, "..") {
+		return "", false
+	}
+	cacheRoot := filepath.Clean(filepath.Join(storageRoot, ".bundle-cache"))
+	cacheDir := filepath.Clean(filepath.Join(cacheRoot, product, ver))
+	if !strings.HasPrefix(cacheDir, cacheRoot+string(filepath.Separator)) {
+		return "", false
+	}
+	return cacheDir, true
+}
+
+func invalidateReleaseBundleCache(ctx context.Context, opts Options, product, version string) {
+	storageRoot, err := resolveReleaseStorageDir(ctx, opts)
+	if err != nil {
+		slog.Debug("skip release bundle cache invalidation: storage dir unavailable", "product", product, "version", version, "error", err)
+		return
+	}
+	cacheDir, ok := releaseBundleCacheDir(storageRoot, product, version)
+	if !ok {
+		return
+	}
+	if err := os.RemoveAll(cacheDir); err != nil {
+		slog.Warn("failed to invalidate release bundle cache", "product", product, "version", version, "cache_dir", cacheDir, "error", err)
+	}
+}
+
+const orphanStagingMaxAge = 1 * time.Hour
+
+// CleanupOrphanReleaseDirs removes stale .staging-* directories older than 1 hour from
+// the configured release storage directory at startup, without touching .bundle-cache.
+func CleanupOrphanReleaseDirs(ctx context.Context, opts Options) {
+	storageRoot, err := resolveReleaseStorageDir(ctx, opts)
+	if err != nil {
+		return
+	}
+	if err := cleanupOrphanReleaseDirs(storageRoot, orphanStagingMaxAge, opts.now()); err != nil {
+		slog.Warn("startup orphan release directory cleanup failed", "storage_dir", storageRoot, "error", err)
+	}
+}
+
+func cleanupOrphanReleaseDirs(storageRoot string, maxAge time.Duration, now time.Time) error {
+	if strings.TrimSpace(storageRoot) == "" {
+		return nil
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	entries, err := os.ReadDir(storageRoot)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	for _, de := range entries {
+		name := de.Name()
+		if !de.IsDir() || name == ".bundle-cache" || !strings.HasPrefix(name, ".staging-") {
+			continue
+		}
+		info, ierr := de.Info()
+		if ierr != nil {
+			continue
+		}
+		if now.Sub(info.ModTime()) > maxAge {
+			full := filepath.Join(storageRoot, name)
+			if rerr := os.RemoveAll(full); rerr != nil {
+				slog.Warn("failed to remove stale release staging directory", "dir", full, "error", rerr)
+			} else {
+				slog.Info("removed stale release staging directory", "dir", full)
+			}
+		}
+	}
+	return nil
+}
+
 func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 	// Optional 2FA management (owner or the operator themselves)
 	mux.Handle("POST /v1/operators/{id}/2fa/setup", requireWriteOrigin(opts, requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, actor Operator) {
@@ -372,7 +474,7 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 		_, _ = w.Write(rel.Manifest)
 	}))
 
-	mux.Handle("GET /v1/releases/{id}/artifacts/{filename}", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+	mux.Handle("GET /v1/releases/{id}/artifacts/{filename}", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, actor Operator) {
 		if !checkDownloadRateLimit(w, r, opts, "") {
 			return
 		}
@@ -391,15 +493,34 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 			writeError(w, http.StatusInternalServerError, "error", "failed to load release")
 			return
 		}
+		proceed, forensic := checkYankedReleaseDownload(w, r, rel, actor)
+		if !proceed {
+			return
+		}
+		var m release.Manifest
+		if err := json.Unmarshal(rel.Manifest, &m); err != nil {
+			writeError(w, http.StatusInternalServerError, "invalid_manifest", "stored release manifest is invalid")
+			return
+		}
+		kr := resolveReleaseKeys(opts)
+		if kr.Len() > 0 {
+			if err := release.VerifyManifest(m, kr); err != nil {
+				writeError(w, http.StatusInternalServerError, "invalid_signature", "stored release manifest failed signature verification")
+				return
+			}
+		} else if err := release.ValidateManifest(m); err != nil {
+			writeError(w, http.StatusInternalServerError, "invalid_manifest", "stored release manifest is invalid")
+			return
+		}
 		storageRoot, err := resolveReleaseStorageDir(r.Context(), opts)
 		if err != nil {
 			writeError(w, http.StatusServiceUnavailable, "storage_unavailable", err.Error())
 			return
 		}
 		var spec *release.ArtifactSpec
-		for i := range rel.Artifacts {
-			if rel.Artifacts[i].Filename == fname {
-				spec = &rel.Artifacts[i]
+		for i := range m.Artifacts {
+			if m.Artifacts[i].Filename == fname && m.Artifacts[i].Kind != "docker" {
+				spec = &m.Artifacts[i]
 				break
 			}
 		}
@@ -408,9 +529,27 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 			return
 		}
 		full := filepath.Join(storageRoot, filepath.FromSlash(rel.StorageRelDir), fname)
-		if err := release.VerifyArtifactFile(*spec, full, nil); err != nil {
+		if err := release.VerifyArtifactFile(*spec, full, m.Android); err != nil {
 			writeError(w, http.StatusInternalServerError, "integrity_error", "stored artifact failed integrity check")
 			return
+		}
+		if forensic {
+			_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+				OccurredAt: opts.now(),
+				ActorType:  "operator",
+				ActorID:    actor.ID,
+				ActorLabel: actor.Email,
+				Action:     "release.yanked_download",
+				TargetType: "release",
+				TargetID:   rel.ID,
+				Details: mustAuditJSON(map[string]any{
+					"release_id": rel.ID,
+					"product":    rel.Product,
+					"version":    rel.Version,
+					"filename":   fname,
+					"actor":      actor.Email,
+				}),
+			})
 		}
 		extendTransferDeadlines(w, releaseTransferTimeout)
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fname))
@@ -463,6 +602,10 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
+		if len(req.Reason) > 500 || len(strings.TrimSpace(req.Reason)) > 500 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "yank reason must be <= 500 chars")
+			return
+		}
 		rel, err := opts.Store.YankRelease(r.Context(), id, req.Reason, actor.Email, opts.now())
 		if errors.Is(err, ErrNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "release not found")
@@ -472,6 +615,7 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 			writeError(w, http.StatusInternalServerError, "error", "failed to yank release")
 			return
 		}
+		invalidateReleaseBundleCache(r.Context(), opts, rel.Product, rel.Version)
 		writeJSON(w, http.StatusOK, map[string]any{"release": rel})
 	})))
 
@@ -493,7 +637,7 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 		writeJSON(w, http.StatusOK, map[string]any{"release": rel})
 	})))
 
-	mux.Handle("GET /v1/releases/{id}/bundle", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+	mux.Handle("GET /v1/releases/{id}/bundle", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, actor Operator) {
 		if !checkDownloadRateLimit(w, r, opts, "") {
 			return
 		}
@@ -516,6 +660,10 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 			writeError(w, http.StatusInternalServerError, "error", "failed to load release")
 			return
 		}
+		proceed, forensic := checkYankedReleaseDownload(w, r, rel, actor)
+		if !proceed {
+			return
+		}
 		selected := filterArtifactsForTarget(rel.Artifacts, target)
 		if len(selected) == 0 {
 			writeError(w, http.StatusNotFound, "not_found", "target artifacts not available in release")
@@ -526,6 +674,13 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 			writeError(w, http.StatusInternalServerError, "invalid_manifest", "stored release manifest is invalid")
 			return
 		}
+		kr := resolveReleaseKeys(opts)
+		if kr.Len() > 0 {
+			if err := release.VerifyManifest(m, kr); err != nil {
+				writeError(w, http.StatusInternalServerError, "invalid_signature", "stored release manifest failed signature verification")
+				return
+			}
+		}
 		m.Artifacts = selected
 		extendTransferDeadlines(w, releaseTransferTimeout)
 		bundleFile, err := stageFilteredReleaseTarGz(r.Context(), opts, rel, m, target)
@@ -534,6 +689,24 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 			return
 		}
 		defer func() { _ = bundleFile.Close() }()
+		if forensic {
+			_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+				OccurredAt: opts.now(),
+				ActorType:  "operator",
+				ActorID:    actor.ID,
+				ActorLabel: actor.Email,
+				Action:     "release.yanked_download",
+				TargetType: "release",
+				TargetID:   rel.ID,
+				Details: mustAuditJSON(map[string]any{
+					"release_id": rel.ID,
+					"product":    rel.Product,
+					"version":    rel.Version,
+					"target":     target,
+					"actor":      actor.Email,
+				}),
+			})
+		}
 		fname := fmt.Sprintf("%s-%s-%s.tar.gz", rel.Product, rel.Version, target)
 		w.Header().Set("Content-Type", "application/gzip")
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fname))
@@ -700,6 +873,7 @@ func handleUploadRelease(w http.ResponseWriter, r *http.Request, opts Options) {
 
 	var rawManifest []byte
 	seenFiles := map[string]struct{}{}
+	var seenOrder []string
 	for {
 		part, err := mr.NextPart()
 		if errors.Is(err, io.EOF) {
@@ -735,6 +909,7 @@ func handleUploadRelease(w http.ResponseWriter, r *http.Request, opts Options) {
 				return
 			}
 			seenFiles[fname] = struct{}{}
+			seenOrder = append(seenOrder, fname)
 			dstPath := filepath.Join(stagingDir, fname)
 			f, err := os.OpenFile(dstPath, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0o640)
 			if err != nil {
@@ -768,8 +943,24 @@ func handleUploadRelease(w http.ResponseWriter, r *http.Request, opts Options) {
 		return
 	}
 	if err := release.VerifyManifest(m, kr); err != nil {
+		if errors.Is(err, release.ErrInvalidManifest) {
+			writeError(w, http.StatusBadRequest, "invalid_manifest", err.Error())
+			return
+		}
 		writeError(w, http.StatusBadRequest, "invalid_signature", err.Error())
 		return
+	}
+	expectedArtifacts := make(map[string]struct{}, len(m.Artifacts))
+	for _, a := range m.Artifacts {
+		if a.Kind != "docker" {
+			expectedArtifacts[a.Filename] = struct{}{}
+		}
+	}
+	for _, fname := range seenOrder {
+		if _, ok := expectedArtifacts[fname]; !ok {
+			writeError(w, http.StatusBadRequest, "unexpected_artifact", fmt.Sprintf("artifact %q is not listed in signed manifest", fname))
+			return
+		}
 	}
 	if err := release.VerifyArtifactsDir(m, stagingDir); err != nil {
 		writeError(w, http.StatusBadRequest, "artifact_mismatch", err.Error())
@@ -778,10 +969,6 @@ func handleUploadRelease(w http.ResponseWriter, r *http.Request, opts Options) {
 
 	relDir := filepath.ToSlash(filepath.Join(m.Product, m.Version))
 	finalDir := filepath.Join(storageRoot, m.Product, m.Version)
-	if _, err := os.Stat(finalDir); err == nil {
-		writeError(w, http.StatusConflict, "duplicate", "release version directory already exists")
-		return
-	}
 
 	var androidPkg, androidName, androidSig string
 	var androidCode int64
@@ -790,24 +977,6 @@ func handleUploadRelease(w http.ResponseWriter, r *http.Request, opts Options) {
 		androidCode = m.Android.VersionCode
 		androidName = m.Android.VersionName
 		androidSig = m.Android.SignatureChecksum
-	}
-
-	if err := os.MkdirAll(filepath.Dir(finalDir), 0o750); err != nil {
-		writeError(w, http.StatusInternalServerError, "storage_error", "cannot prepare product directory")
-		return
-	}
-	if err := renameWithRetry(stagingDir, finalDir); err != nil {
-		// The underlying error is logged (never returned): on Windows it distinguishes a
-		// transient sharing violation from a real permission or layout problem, which the
-		// generic wire message cannot.
-		slog.Error("store release artifacts", "error", err, "staging", stagingDir, "final", finalDir)
-		writeError(w, http.StatusInternalServerError, "storage_error", "failed to store release artifacts")
-		return
-	}
-	if err := os.WriteFile(filepath.Join(finalDir, "manifest.json"), rawManifest, 0o640); err != nil {
-		_ = os.RemoveAll(finalDir)
-		writeError(w, http.StatusInternalServerError, "storage_error", "failed to write manifest")
-		return
 	}
 
 	releasedAt, _ := parseRFC3339OrNow(m.ReleasedAt, opts.now())
@@ -831,17 +1000,74 @@ func handleUploadRelease(w http.ResponseWriter, r *http.Request, opts Options) {
 		UploadedBy:         actorLabel,
 	}
 
-	saved, err := opts.Store.CreateRelease(r.Context(), rec, actorType, actorID, actorLabel, now)
-	if err != nil {
-		_ = os.RemoveAll(finalDir)
-		switch {
-		case errors.Is(err, ErrDuplicate):
-			writeError(w, http.StatusConflict, "duplicate", "release product/version already exists")
-		case errors.Is(err, ErrVersionCodeRegression):
-			writeError(w, http.StatusConflict, "version_code_regression", err.Error())
-		default:
-			writeError(w, http.StatusInternalServerError, "error", "failed to save release metadata")
+	type uploadFailure struct {
+		httpCode int
+		status   string
+		reason   string
+	}
+	var saved ReleaseRecord
+	var fail *uploadFailure
+	lockErr := opts.Store.WithReleaseLock(r.Context(), m.Product, m.Version, func(lockCtx context.Context) error {
+		exists, herr := opts.Store.HasRelease(lockCtx, m.Product, m.Version)
+		if herr != nil {
+			fail = &uploadFailure{http.StatusInternalServerError, "error", "failed to check existing release"}
+			return nil
 		}
+		if exists {
+			fail = &uploadFailure{http.StatusConflict, "duplicate", "release product/version already exists"}
+			return nil
+		}
+		if _, statErr := os.Stat(finalDir); statErr == nil {
+			slog.Warn("removing orphan release directory without database record", "product", m.Product, "version", m.Version, "dir", finalDir)
+			if rerr := os.RemoveAll(finalDir); rerr != nil {
+				fail = &uploadFailure{http.StatusInternalServerError, "storage_error", "failed to clean orphan release directory"}
+				return nil
+			}
+		}
+		if cacheDir, ok := releaseBundleCacheDir(storageRoot, m.Product, m.Version); ok {
+			if rerr := os.RemoveAll(cacheDir); rerr != nil {
+				slog.Warn("failed to clean stale release bundle cache during upload", "product", m.Product, "version", m.Version, "cache_dir", cacheDir, "error", rerr)
+			}
+		}
+		if mkErr := os.MkdirAll(filepath.Dir(finalDir), 0o750); mkErr != nil {
+			fail = &uploadFailure{http.StatusInternalServerError, "storage_error", "cannot prepare product directory"}
+			return nil
+		}
+		if renErr := renameWithRetry(stagingDir, finalDir); renErr != nil {
+			// The underlying error is logged (never returned): on Windows it distinguishes a
+			// transient sharing violation from a real permission or layout problem, which the
+			// generic wire message cannot.
+			slog.Error("store release artifacts", "error", renErr, "staging", stagingDir, "final", finalDir)
+			fail = &uploadFailure{http.StatusInternalServerError, "storage_error", "failed to store release artifacts"}
+			return nil
+		}
+		if werr := os.WriteFile(filepath.Join(finalDir, "manifest.json"), rawManifest, 0o640); werr != nil {
+			_ = os.RemoveAll(finalDir)
+			fail = &uploadFailure{http.StatusInternalServerError, "storage_error", "failed to write manifest"}
+			return nil
+		}
+		var cerr error
+		saved, cerr = opts.Store.CreateRelease(lockCtx, rec, actorType, actorID, actorLabel, now)
+		if cerr != nil {
+			_ = os.RemoveAll(finalDir)
+			switch {
+			case errors.Is(cerr, ErrDuplicate):
+				fail = &uploadFailure{http.StatusConflict, "duplicate", "release product/version already exists"}
+			case errors.Is(cerr, ErrVersionCodeRegression):
+				fail = &uploadFailure{http.StatusConflict, "version_code_regression", cerr.Error()}
+			default:
+				fail = &uploadFailure{http.StatusInternalServerError, "error", "failed to save release metadata"}
+			}
+			return nil
+		}
+		return nil
+	})
+	if lockErr != nil {
+		writeError(w, http.StatusInternalServerError, "error", "failed to acquire release upload lock")
+		return
+	}
+	if fail != nil {
+		writeError(w, fail.httpCode, fail.status, fail.reason)
 		return
 	}
 	committed = true

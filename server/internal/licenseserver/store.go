@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"sort"
 	"strings"
 	"time"
@@ -97,6 +98,8 @@ type Store interface {
 	AuthenticateReleaseToken(ctx context.Context, tokenHash []byte, now time.Time) (ReleaseToken, error)
 
 	MaxCendoryxAndroidVersionCode(ctx context.Context) (int64, error)
+	HasRelease(ctx context.Context, product, version string) (bool, error)
+	WithReleaseLock(ctx context.Context, product, version string, fn func(context.Context) error) error
 	CreateRelease(ctx context.Context, rec ReleaseRecord, actorType, actorID, actorLabel string, now time.Time) (ReleaseRecord, error)
 	ListReleases(ctx context.Context, product string) ([]ReleaseRecord, error)
 	GetRelease(ctx context.Context, id string) (ReleaseRecord, error)
@@ -104,6 +107,8 @@ type Store interface {
 	YankRelease(ctx context.Context, id, reason, actor string, now time.Time) (ReleaseRecord, error)
 	UnyankRelease(ctx context.Context, id, actor string) (ReleaseRecord, error)
 	SetInstallationPin(ctx context.Context, id, version, actor string) (Installation, error)
+
+	CleanupRuntimeRetention(ctx context.Context, now time.Time) (sessionsDeleted, throttlesDeleted int64, err error)
 
 	InsertUpdateRun(ctx context.Context, run UpdateRun) (UpdateRun, error)
 	SetUpdaterRunID(ctx context.Context, id, updaterRunID, toVersion string) error
@@ -1722,6 +1727,61 @@ func (s *PGStore) MaxCendoryxAndroidVersionCode(ctx context.Context) (int64, err
 	var maxCode int64
 	err := s.pool.QueryRow(ctx, `SELECT COALESCE(MAX(android_version_code), 0) FROM license_release WHERE product = 'cendoryx'`).Scan(&maxCode)
 	return maxCode, err
+}
+
+func (s *PGStore) HasRelease(ctx context.Context, product, version string) (bool, error) {
+	var exists bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM license_release WHERE product = $1 AND version = $2)`, product, version).Scan(&exists)
+	return exists, err
+}
+
+func pgReleaseAdvisoryKey(product, version string) int64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte("release:"))
+	_, _ = h.Write([]byte(product))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(version))
+	return int64(h.Sum64())
+}
+
+func (s *PGStore) WithReleaseLock(ctx context.Context, product, version string, fn func(context.Context) error) error {
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+
+	key := pgReleaseAdvisoryKey(product, version)
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
+		return err
+	}
+	defer func() {
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, key)
+	}()
+	return fn(ctx)
+}
+
+func (s *PGStore) CleanupRuntimeRetention(ctx context.Context, now time.Time) (int64, int64, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	now = now.UTC()
+	sessCutoff := now.Add(-24 * time.Hour)
+	throttleCutoff := now.Add(-7 * 24 * time.Hour)
+
+	sessTag, err := s.pool.Exec(ctx, `DELETE FROM license_operator_session WHERE expires_at < $1`, sessCutoff)
+	if err != nil {
+		return 0, 0, err
+	}
+	throtTag, err := s.pool.Exec(ctx, `DELETE FROM license_login_throttle
+		WHERE (locked_until IS NULL OR locked_until < $1)
+		  AND (last_failure_at IS NULL OR last_failure_at < $1)`, throttleCutoff)
+	if err != nil {
+		return sessTag.RowsAffected(), 0, err
+	}
+	return sessTag.RowsAffected(), throtTag.RowsAffected(), nil
 }
 
 const pgReleaseColumns = `id::text, product, version, channel, COALESCE(published_channel, ''), min_from_version, release_notes, released_at, signer_key_id, verified,

@@ -10,9 +10,11 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
@@ -38,6 +40,8 @@ type Options struct {
 	AllowedOrigins  []string
 	TrustProxy      bool
 	TrustProxyHops  int
+	TrustedProxies  []netip.Prefix
+	trustedProxies  *trustedProxyCache
 	CookieSecure    bool
 	PublicURL       string
 	SessionTTL      time.Duration
@@ -48,6 +52,47 @@ type Options struct {
 	CheckReady      func(context.Context) error
 	UpdaterURL      string
 	UpdaterToken    string
+}
+
+type trustedProxyCache struct {
+	mu   sync.RWMutex
+	nets []netip.Prefix
+}
+
+func (c *trustedProxyCache) get() []netip.Prefix {
+	if c == nil {
+		return nil
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if len(c.nets) == 0 {
+		return nil
+	}
+	out := make([]netip.Prefix, len(c.nets))
+	copy(out, c.nets)
+	return out
+}
+
+func (c *trustedProxyCache) set(nets []netip.Prefix) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(nets) == 0 {
+		c.nets = nil
+		return
+	}
+	cp := make([]netip.Prefix, len(nets))
+	copy(cp, nets)
+	c.nets = cp
+}
+
+func (o Options) effectiveTrustedProxies() []netip.Prefix {
+	if o.trustedProxies != nil {
+		return o.trustedProxies.get()
+	}
+	return o.TrustedProxies
 }
 
 func (o Options) now() time.Time {
@@ -77,6 +122,19 @@ func NewHandler(opts Options) http.Handler {
 	}
 	if opts.DownloadLimiter == nil {
 		opts.DownloadLimiter = ratelimit.New(12, 30)
+	}
+	opts.trustedProxies = &trustedProxyCache{}
+	if len(opts.TrustedProxies) > 0 {
+		opts.trustedProxies.set(opts.TrustedProxies)
+	} else if opts.Store != nil {
+		if pub, err := readPublicSettings(context.Background(), opts.Store, opts.DataDir); err == nil && pub.TrustedProxies != "" {
+			if nets, perr := ParseTrustedProxies(pub.TrustedProxies); perr == nil {
+				opts.trustedProxies.set(nets)
+			}
+		}
+	}
+	if len(opts.effectiveTrustedProxies()) == 0 && opts.TrustProxy {
+		slog.Warn("CENDORYX_CENTRAL_TRUST_PROXY hop mode is deprecated; configure network.trusted_proxies with explicit IP/CIDR entries")
 	}
 	mux := http.NewServeMux()
 
@@ -134,8 +192,8 @@ func NewHandler(opts Options) http.Handler {
 			return
 		}
 		email := auth.NormalizeEmail(req.Email)
-		if !strings.Contains(email, "@") || len(email) > 254 || strings.TrimSpace(req.DisplayName) == "" {
-			writeError(w, http.StatusBadRequest, "invalid_request", "valid email and display_name are required")
+		if !strings.Contains(email, "@") || len(email) > 254 || strings.TrimSpace(req.DisplayName) == "" || len(req.DisplayName) > 200 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "valid email and display_name (1..200 chars) are required")
 			return
 		}
 		if !ValidRole(req.Role) {
@@ -213,6 +271,10 @@ func NewHandler(opts Options) http.Handler {
 		}
 		if req.Role != nil && !ValidRole(*req.Role) {
 			writeError(w, http.StatusBadRequest, "invalid_request", "invalid role")
+			return
+		}
+		if req.DisplayName != nil && (strings.TrimSpace(*req.DisplayName) == "" || len(*req.DisplayName) > 200) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "display_name must be 1..200 chars")
 			return
 		}
 		if id == actor.ID && req.Active != nil && !*req.Active {
@@ -323,6 +385,14 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusBadRequest, "invalid_request", "customer name is required (<= 200 chars)")
 			return
 		}
+		if len(req.Notes) > 2000 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "customer notes must be <= 2000 chars")
+			return
+		}
+		if len(req.ContactName) > 200 || len(req.ContactEmail) > 254 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "contact_name (<= 200) and contact_email (<= 254) length exceeded")
+			return
+		}
 		c, err := opts.Store.CreateCustomer(r.Context(), req, actor.ID, actor.Email, opts.now())
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "error", "failed to create customer")
@@ -339,6 +409,18 @@ func NewHandler(opts Options) http.Handler {
 		var req CustomerInput
 		if err := decodeJSON(w, r, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		if len(req.Name) > 200 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "customer name must be <= 200 chars")
+			return
+		}
+		if len(req.Notes) > 2000 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "customer notes must be <= 2000 chars")
+			return
+		}
+		if len(req.ContactName) > 200 || len(req.ContactEmail) > 254 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "contact_name (<= 200) and contact_email (<= 254) length exceeded")
 			return
 		}
 		c, err := opts.Store.UpdateCustomer(r.Context(), id, req, actor.ID, actor.Email, opts.now())
@@ -379,6 +461,10 @@ func NewHandler(opts Options) http.Handler {
 		custID := ids.Normalize(req.CustomerID)
 		if !ids.IsUUID(custID) || req.Seats < 1 || req.Seats > 1_000_000 || !license.Editions[req.Edition] || !license.Terms[req.Term] {
 			writeError(w, http.StatusBadRequest, "invalid_request", "valid customer_id, seats (1..1000000), edition, and term are required")
+			return
+		}
+		if len(req.Label) > 120 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "activation code label must be <= 120 chars")
 			return
 		}
 		months := req.DurationMonths
@@ -547,7 +633,7 @@ func NewHandler(opts Options) http.Handler {
 			return
 		}
 		reason := strings.TrimSpace(req.Reason)
-		if reason == "" || len(reason) > 500 {
+		if reason == "" || len(req.Reason) > 500 || len(reason) > 500 {
 			writeError(w, http.StatusBadRequest, "invalid_request", "reason is required (1..500 chars)")
 			return
 		}
@@ -674,8 +760,8 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
-		if strings.TrimSpace(req.Reason) == "" {
-			writeError(w, http.StatusBadRequest, "invalid_request", "revocation reason is required")
+		if strings.TrimSpace(req.Reason) == "" || len(req.Reason) > 500 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "revocation reason is required (1..500 chars)")
 			return
 		}
 		lic, err := opts.Store.RevokeLicense(r.Context(), id, req.Reason, actor.ID, actor.Email, opts.now())
@@ -837,6 +923,11 @@ func NewHandler(opts Options) http.Handler {
 			if err := opts.Store.PutServerSettings(r.Context(), values, actor.Email, now); err != nil {
 				writeError(w, http.StatusInternalServerError, "error", "failed to persist settings")
 				return
+			}
+			if patch.TrustedProxies != nil {
+				if nets, perr := ParseTrustedProxies(*patch.TrustedProxies); perr == nil {
+					opts.trustedProxies.set(nets)
+				}
 			}
 			_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
 				OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
@@ -1325,7 +1416,63 @@ func containsOrigin(list []string, origin string) bool {
 	return false
 }
 
+func canonicalHost(remoteAddr string) string {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	host = strings.TrimSpace(host)
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Unmap().String()
+	}
+	return host
+}
+
+func inPrefixes(a netip.Addr, nets []netip.Prefix) bool {
+	for _, p := range nets {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func isTrustedProxyPeer(r *http.Request, nets []netip.Prefix) bool {
+	if r == nil || len(nets) == 0 {
+		return false
+	}
+	peer := canonicalHost(r.RemoteAddr)
+	addr, err := netip.ParseAddr(peer)
+	return err == nil && inPrefixes(addr.Unmap(), nets)
+}
+
 func clientIP(r *http.Request, opts Options) string {
+	if r == nil {
+		return ""
+	}
+	peer := canonicalHost(r.RemoteAddr)
+	nets := opts.effectiveTrustedProxies()
+	if len(nets) > 0 {
+		addr, err := netip.ParseAddr(peer)
+		if err != nil || !inPrefixes(addr.Unmap(), nets) {
+			return peer
+		}
+		var entries []string
+		for _, h := range r.Header.Values("X-Forwarded-For") {
+			entries = append(entries, strings.Split(h, ",")...)
+		}
+		for i := len(entries) - 1; i >= 0; i-- {
+			a, err := netip.ParseAddr(strings.TrimSpace(entries[i]))
+			if err != nil {
+				return peer
+			}
+			a = a.Unmap()
+			if !inPrefixes(a, nets) {
+				return a.String()
+			}
+		}
+		return peer
+	}
 	if r.TLS == nil && opts.TrustProxy && opts.TrustProxyHops > 0 {
 		var entries []string
 		for _, h := range r.Header.Values("X-Forwarded-For") {
@@ -1338,21 +1485,47 @@ func clientIP(r *http.Request, opts Options) string {
 			}
 		}
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		host = r.RemoteAddr
-	}
-	if ip := net.ParseIP(host); ip != nil {
-		return ip.String()
-	}
-	return host
+	return peer
 }
 
 func isSecureCookie(r *http.Request, opts Options) bool {
-	return opts.CookieSecure ||
-		r.TLS != nil ||
-		strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") ||
-		strings.HasPrefix(strings.ToLower(opts.PublicURL), "https://")
+	if opts.CookieSecure || (r != nil && r.TLS != nil) || strings.HasPrefix(strings.ToLower(opts.PublicURL), "https://") {
+		return true
+	}
+	if r == nil || !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		return false
+	}
+	nets := opts.effectiveTrustedProxies()
+	if len(nets) > 0 {
+		return isTrustedProxyPeer(r, nets)
+	}
+	return opts.TrustProxy
+}
+
+// StartRetentionCleanupScheduler runs hourly cleanup of expired operator sessions
+// (>24h past expiry) and stale login throttle rows (>7d). It never deletes audit logs.
+func StartRetentionCleanupScheduler(ctx context.Context, opts Options) {
+	if opts.Store == nil {
+		return
+	}
+	run := func() {
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		if _, _, err := opts.Store.CleanupRuntimeRetention(cctx, opts.now()); err != nil {
+			slog.Warn("runtime retention cleanup failed", "error", err)
+		}
+	}
+	run()
+	t := time.NewTicker(1 * time.Hour)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			run()
+		}
+	}
 }
 
 func verifyAndConsumeOperatorTOTP(ctx context.Context, opts Options, op Operator, code string, now time.Time) error {

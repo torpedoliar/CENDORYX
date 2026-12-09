@@ -490,6 +490,9 @@ func (e *Engine) checkRollback() (targetVer, currentVer, rollbackPath string, er
 			return "", "", "", err
 		}
 		rollbackPath = msiCachePath(e.cfg.DataDir, last.FromVersion)
+		if rollbackPath == "" {
+			return "", "", "", fmt.Errorf("unsafe rollback version %q", last.FromVersion)
+		}
 		if st, serr := os.Stat(rollbackPath); serr != nil || st.IsDir() {
 			return "", "", "", fmt.Errorf("missing cached rollback msi %s", filepath.Base(rollbackPath))
 		}
@@ -505,7 +508,7 @@ func (e *Engine) checkRollback() (targetVer, currentVer, rollbackPath string, er
 	if verr != nil {
 		return "", "", "", fmt.Errorf("check active version: %w", verr)
 	}
-	if stripVersionV(activeVer) != stripVersionV(last.ToVersion) {
+	if stripVersionV(last.ToVersion) == "" || stripVersionV(activeVer) != stripVersionV(last.ToVersion) {
 		return "", "", "", fmt.Errorf("active version %q does not match latest update %q", activeVer, last.ToVersion)
 	}
 	return last.FromVersion, last.ToVersion, rollbackPath, nil
@@ -1000,6 +1003,9 @@ func (e *Engine) applyDocker(ctx context.Context, m release.Manifest, stageDir s
 	newImages := make(map[string]string, len(activeVariants))
 	if offline {
 		verTag := stripVersionV(m.Version)
+		if verTag == "" {
+			return finish("failed", fmt.Errorf("unsafe release version %q", m.Version))
+		}
 		for _, v := range activeVariants {
 			a := archives[v]
 			loaded, err := e.docker.Load(ctx, filepath.Join(stageDir, a.Filename))
@@ -1385,7 +1391,11 @@ func (e *Engine) pendingPath() string {
 }
 
 func stripVersionV(v string) string {
-	return strings.TrimPrefix(strings.TrimSpace(v), "v")
+	s := strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if s == "" || strings.Contains(s, "..") || strings.ContainsAny(s, `/\ `+"\t\r\n") {
+		return ""
+	}
+	return s
 }
 
 func msiCacheDir(dataDir string) string {
@@ -1393,11 +1403,24 @@ func msiCacheDir(dataDir string) string {
 }
 
 func msiCacheFilename(ver string) string {
-	return fmt.Sprintf("cendoryx-server-%s-x64.msi", stripVersionV(ver))
+	safe := stripVersionV(ver)
+	if safe == "" || !release.ValidSemver("v"+safe) {
+		return ""
+	}
+	return fmt.Sprintf("cendoryx-server-%s-x64.msi", safe)
 }
 
 func msiCachePath(dataDir, ver string) string {
-	return filepath.Join(msiCacheDir(dataDir), msiCacheFilename(ver))
+	name := msiCacheFilename(ver)
+	if name == "" {
+		return ""
+	}
+	cacheDir := filepath.Clean(msiCacheDir(dataDir))
+	p := filepath.Clean(filepath.Join(cacheDir, name))
+	if !strings.HasPrefix(p, cacheDir+string(filepath.Separator)) {
+		return ""
+	}
+	return p
 }
 
 func writeJSONAtomic(path string, v any) error {
@@ -1425,6 +1448,9 @@ func cacheWindowsMSI(dataDir, srcMSI, toVersion, fromVersion string) (string, er
 		return "", err
 	}
 	dst := msiCachePath(dataDir, toVersion)
+	if dst == "" {
+		return "", fmt.Errorf("unsafe version %q for msi cache", toVersion)
+	}
 	tmp := dst + ".tmp"
 	if err := copyFileMode(srcMSI, tmp, 0o644); err != nil {
 		_ = os.Remove(tmp)
