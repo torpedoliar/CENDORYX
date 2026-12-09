@@ -327,13 +327,109 @@ func runNewMasterKeyRecoverySuite(t *testing.T, newStore func(t *testing.T) Stor
 		t.Fatalf("missing audit actions: 2fa_reset=%v pack_restored=%v", saw2FAReset, sawPackRestored)
 	}
 
-	// Operator whose TOTP was reset gets totp_enrollment_required=true on password login and can re-enroll.
-	handler := NewHandler(Options{Store: st, Authority: loadedB, Box: boxB, Now: func() time.Time { return now.Add(6 * time.Minute) }})
-	loginBody, _ := json.Marshal(map[string]string{"email": ownerEmail, "password": "recovery-owner-pass-2026"})
-	loginRec := httptest.NewRecorder()
-	handler.ServeHTTP(loginRec, httptest.NewRequest(http.MethodPost, "/v1/auth/login", bytes.NewReader(loginBody)))
+	// Operator whose TOTP was reset gets totp_enrollment_required=true on password login and can re-enroll,
+	// then read top-level GET /v1/settings and preserved installation license history.
+	postNow := now.Add(6 * time.Minute)
+	handler := NewHandler(Options{Store: st, Authority: loadedB, Box: boxB, Now: func() time.Time { return postNow }})
+	doReq := func(method, path string, body any, cookie *http.Cookie) *httptest.ResponseRecorder {
+		var rbody *bytes.Reader
+		if body != nil {
+			raw, _ := json.Marshal(body)
+			rbody = bytes.NewReader(raw)
+		} else {
+			rbody = bytes.NewReader(nil)
+		}
+		req := httptest.NewRequest(method, path, rbody)
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	loginRec := doReq(http.MethodPost, "/v1/auth/login", map[string]string{
+		"email":    ownerEmail,
+		"password": "recovery-owner-pass-2026",
+	}, nil)
 	if loginRec.Code != http.StatusOK || !strings.Contains(loginRec.Body.String(), `"totp_enrollment_required":true`) {
 		t.Fatalf("post-recovery login = %d %s", loginRec.Code, loginRec.Body.String())
+	}
+	partialCookie := cookieOf(t, loginRec)
+	if blocked := doReq(http.MethodGet, "/v1/customers", nil, partialCookie); blocked.Code != http.StatusForbidden {
+		t.Fatalf("unenrolled GET /v1/customers = %d %s, want 403", blocked.Code, blocked.Body.String())
+	}
+	setupRec := doReq(http.MethodPost, "/v1/operators/"+op.ID+"/2fa/setup", map[string]any{}, partialCookie)
+	if setupRec.Code != http.StatusOK {
+		t.Fatalf("2fa/setup = %d %s", setupRec.Code, setupRec.Body.String())
+	}
+	var setupOut struct {
+		TOTPSecret string `json:"totp_secret"`
+	}
+	if err := json.Unmarshal(setupRec.Body.Bytes(), &setupOut); err != nil || setupOut.TOTPSecret == "" {
+		t.Fatalf("invalid 2fa/setup body: %v %s", err, setupRec.Body.String())
+	}
+	totpStep := uint64(postNow.Unix() / 30)
+	code1, err := auth.TOTPCode(setupOut.TOTPSecret, totpStep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enableRec := doReq(http.MethodPost, "/v1/operators/"+op.ID+"/2fa/enable", map[string]string{
+		"password":    "recovery-owner-pass-2026",
+		"totp_secret": setupOut.TOTPSecret,
+		"totp_code":   code1,
+	}, partialCookie)
+	if enableRec.Code != http.StatusOK {
+		t.Fatalf("2fa/enable = %d %s", enableRec.Code, enableRec.Body.String())
+	}
+	code2, err := auth.TOTPCode(setupOut.TOTPSecret, totpStep+1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postNow = postNow.Add(30 * time.Second)
+	fullLoginRec := doReq(http.MethodPost, "/v1/auth/login", map[string]string{
+		"email":     ownerEmail,
+		"password":  "recovery-owner-pass-2026",
+		"totp_code": code2,
+	}, nil)
+	if fullLoginRec.Code != http.StatusOK {
+		t.Fatalf("post-reenroll login = %d %s", fullLoginRec.Code, fullLoginRec.Body.String())
+	}
+	fullCookie := cookieOf(t, fullLoginRec)
+
+	settingsRec := doReq(http.MethodGet, "/v1/settings", nil, fullCookie)
+	if settingsRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/settings = %d %s", settingsRec.Code, settingsRec.Body.String())
+	}
+	var settingsMap map[string]any
+	if err := json.Unmarshal(settingsRec.Body.Bytes(), &settingsMap); err != nil {
+		t.Fatalf("decode GET /v1/settings: %v", err)
+	}
+	if _, hasNested := settingsMap["settings"]; hasNested {
+		t.Fatalf("GET /v1/settings must return top-level object, got nested settings key: %s", settingsRec.Body.String())
+	}
+	for _, k := range []string{"backup_passphrase_set", "smtp_password_set", "telegram_bot_token_set"} {
+		v, ok := settingsMap[k].(bool)
+		if !ok || v {
+			t.Fatalf("GET /v1/settings[%q] = %#v, want bool false", k, settingsMap[k])
+		}
+	}
+	if settingsMap["public_url"] != "https://license.vendor.example" {
+		t.Fatalf("GET /v1/settings[public_url] = %#v, want preserved URL", settingsMap["public_url"])
+	}
+
+	instsRec := doReq(http.MethodGet, "/v1/installations", nil, fullCookie)
+	if instsRec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/installations = %d %s", instsRec.Code, instsRec.Body.String())
+	}
+	var instsOut struct {
+		Installations []Installation `json:"installations"`
+	}
+	if err := json.Unmarshal(instsRec.Body.Bytes(), &instsOut); err != nil || len(instsOut.Installations) != 1 || instsOut.Installations[0].LatestLicense == nil || instsOut.Installations[0].LatestLicense.KeyID != "k2" {
+		t.Fatalf("GET /v1/installations = %s (err=%v)", instsRec.Body.String(), err)
 	}
 }
 
