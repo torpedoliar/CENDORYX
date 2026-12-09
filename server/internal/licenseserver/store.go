@@ -1755,10 +1755,20 @@ func (s *PGStore) WithReleaseLock(ctx context.Context, product, version string, 
 	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, key); err != nil {
 		return err
 	}
+	unlocked := false
 	defer func() {
 		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, _ = conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, key)
+		if _, err := conn.Exec(unlockCtx, `SELECT pg_advisory_unlock($1)`, key); err == nil {
+			unlocked = true
+		}
+		// If the session-scoped advisory lock could not be released, do not
+		// return this connection to the pool with the lock still held; close it.
+		if !unlocked {
+			if hijacked := conn.Hijack(); hijacked != nil {
+				_ = hijacked.Close(context.Background())
+			}
+		}
 	}()
 	return fn(ctx)
 }

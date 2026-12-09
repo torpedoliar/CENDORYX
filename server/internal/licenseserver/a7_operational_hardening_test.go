@@ -102,6 +102,35 @@ func buildA7UploadBody(t *testing.T, rawManifest []byte, parts map[string][]byte
 	return mw.FormDataContentType(), &buf
 }
 
+func TestBundleSelectsArtifactsFromSignedManifestNotDB(t *testing.T) {
+	h, dataDir, relPriv, _ := newA7ReleaseHarness(t)
+	ownerCookie := h.signIn(h.ownerEmail, h.ownerPass, h.ownerTOTP)
+	ownerOp, err := h.store.GetOperatorByEmail(context.Background(), h.ownerEmail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _, _ := seedA6ReleaseFixture(t, h.store, dataDir, ownerOp, relPriv, release.ProductCendoryx, "0.2.0", h.now)
+
+	// Tamper the DB-side artifact column only; the signed manifest stays intact.
+	ms := h.store
+	ms.mu.Lock()
+	tampered := ms.releases[rec.ID]
+	tampered.Artifacts = []release.ArtifactSpec{{
+		OS: "linux", Arch: "amd64", Variant: "online", Kind: "tar.gz",
+		Filename: "tampered.tar.gz", SizeBytes: 11, SHA256: "deadbeef",
+	}}
+	ms.releases[rec.ID] = tampered
+	ms.mu.Unlock()
+
+	res := h.do(http.MethodGet, "/v1/releases/"+rec.ID+"/bundle?target=linux-amd64", nil, ownerCookie)
+	if res.Code != http.StatusOK {
+		t.Fatalf("GET /bundle = %d %s, want 200 using signed manifest", res.Code, res.Body.String())
+	}
+	if bytes.Contains(res.Body.Bytes(), []byte("tampered.tar.gz")) {
+		t.Fatal("bundle used DB artifact column instead of the signed manifest")
+	}
+}
+
 func TestYankCheckedBeforeCacheAndInvalidatesCache(t *testing.T) {
 	h, dataDir, relPriv, _ := newA7ReleaseHarness(t)
 	ownerCookie := h.signIn(h.ownerEmail, h.ownerPass, h.ownerTOTP)

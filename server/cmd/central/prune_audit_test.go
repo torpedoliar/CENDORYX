@@ -198,6 +198,18 @@ END $$;`, testPass, testPass)); err != nil {
 		t.Fatalf("dry-run unexpectedly created archive")
 	}
 
+	// 3b. prune-audit must refuse to overwrite an existing archive file.
+	existingArchive := filepath.Join(t.TempDir(), "existing.jsonl.gz")
+	if err := os.WriteFile(existingArchive, []byte("keep-me"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := pruneAuditWithPool(ctx, migratorPool, 365, existingArchive, false, now, io.Discard); err == nil {
+		t.Fatal("prune-audit overwrote an existing archive, want refusal")
+	}
+	if got, err := os.ReadFile(existingArchive); err != nil || string(got) != "keep-me" {
+		t.Fatalf("existing archive changed: %q err=%v", got, err)
+	}
+
 	// 4. Real prune-audit as migrator archives 2 old rows to .jsonl.gz, deletes only them, and records audit.prune.
 	archivePath := filepath.Join(t.TempDir(), "audit-prune.jsonl.gz")
 	var outBuf bytes.Buffer

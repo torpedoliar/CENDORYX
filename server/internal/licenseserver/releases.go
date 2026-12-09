@@ -664,11 +664,6 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 		if !proceed {
 			return
 		}
-		selected := filterArtifactsForTarget(rel.Artifacts, target)
-		if len(selected) == 0 {
-			writeError(w, http.StatusNotFound, "not_found", "target artifacts not available in release")
-			return
-		}
 		var m release.Manifest
 		if err := json.Unmarshal(rel.Manifest, &m); err != nil {
 			writeError(w, http.StatusInternalServerError, "invalid_manifest", "stored release manifest is invalid")
@@ -680,6 +675,14 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 				writeError(w, http.StatusInternalServerError, "invalid_signature", "stored release manifest failed signature verification")
 				return
 			}
+		} else if err := release.ValidateManifest(m); err != nil {
+			writeError(w, http.StatusInternalServerError, "invalid_manifest", "stored release manifest is invalid")
+			return
+		}
+		selected := filterArtifactsForTarget(m.Artifacts, target)
+		if len(selected) == 0 {
+			writeError(w, http.StatusNotFound, "not_found", "target artifacts not available in release")
+			return
 		}
 		m.Artifacts = selected
 		extendTransferDeadlines(w, releaseTransferTimeout)

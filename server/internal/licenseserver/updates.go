@@ -122,6 +122,8 @@ func checkReleaseRecordEntitlement(rec ReleaseRecord, currentVersion string, lp 
 		if err := release.VerifyManifest(m, kr); err != nil {
 			return m, false, "untrusted release signature: " + err.Error()
 		}
+	} else if err := release.ValidateManifest(m); err != nil {
+		return m, false, "invalid manifest: " + err.Error()
 	}
 	if noLicReason != "" {
 		return m, false, noLicReason

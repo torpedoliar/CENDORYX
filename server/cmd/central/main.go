@@ -900,6 +900,11 @@ func pruneAuditWithPool(ctx context.Context, pool *pgxpool.Pool, olderThanDays i
 	if err := verifyGzipJSONLArchive(tmpPath, archivedCount); err != nil {
 		return fmt.Errorf("verify archive: %w", err)
 	}
+	if _, err := os.Lstat(archivePath); err == nil {
+		return fmt.Errorf("archive already exists: %s (refusing to overwrite)", archivePath)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("check archive path: %w", err)
+	}
 	if err := os.Rename(tmpPath, archivePath); err != nil {
 		return fmt.Errorf("rename archive: %w", err)
 	}
