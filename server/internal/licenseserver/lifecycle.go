@@ -46,12 +46,14 @@ type LifecycleDB interface {
 }
 
 type Lifecycle struct {
-	DB             LifecycleDB
-	Identity       *identity.Holder
-	Ring           license.KeyRing
-	Version        string
-	LastUpdateFunc func(context.Context) (status, version string, at *time.Time)
-	mu             sync.Mutex
+	DB              LifecycleDB
+	Identity        *identity.Holder
+	Ring            license.KeyRing
+	TrustSource     string
+	OverrideIgnored bool
+	Version         string
+	LastUpdateFunc  func(context.Context) (status, version string, at *time.Time)
+	mu              sync.Mutex
 }
 
 func (l *Lifecycle) Verify(raw []byte) (license.File, error) {
@@ -275,7 +277,11 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 			payload.LastUpdateAt = at.UTC().Format(time.RFC3339)
 		}
 	}
-	out, err := CheckIn(ctx, s.URL, l.Identity.Current(), payload, l.Ring)
+	out, err := CheckInWithTrustCaps(ctx, s.URL, l.Identity.Current(), payload, l.Ring, TrustCapsSpec{
+		Ring:            l.Ring,
+		Source:          l.TrustSource,
+		OverrideIgnored: l.OverrideIgnored,
+	})
 	if err != nil {
 		return err
 	}

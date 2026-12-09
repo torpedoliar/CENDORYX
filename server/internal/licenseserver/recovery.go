@@ -18,11 +18,17 @@ const recoverySealLabel = "cendoryx-license-recovery-v1"
 
 // RecoveryKeyEntry holds one authority Ed25519 key inside a decrypted recovery pack.
 type RecoveryKeyEntry struct {
-	KeyID          string    `json:"key_id"`
-	PublicKey      string    `json:"public_key"`
-	PrivateSeedB64 string    `json:"private_seed_b64"`
-	Active         bool      `json:"active"`
-	CreatedAt      time.Time `json:"created_at"`
+	KeyID          string     `json:"key_id"`
+	PublicKey      string     `json:"public_key"`
+	PrivateSeedB64 string     `json:"private_seed_b64"`
+	Active         bool       `json:"active"`
+	State          string     `json:"state,omitempty"`
+	MinMDMVersion  string     `json:"min_mdm_version,omitempty"`
+	PreparedAt     *time.Time `json:"prepared_at,omitempty"`
+	ActivatedAt    *time.Time `json:"activated_at,omitempty"`
+	RetiredAt      *time.Time `json:"retired_at,omitempty"`
+	RevokedAt      *time.Time `json:"revoked_at,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
 }
 
 // RecoveryPackPayload is the plaintext structure sealed into an encrypted recovery pack.
@@ -134,6 +140,22 @@ func OpenRecoveryPack(data []byte, passphrase string) (RecoveryPackPayload, erro
 		if derived, ok := priv.Public().(ed25519.PublicKey); !ok || !derived.Equal(ed25519.PublicKey(pubRaw)) {
 			return RecoveryPackPayload{}, fmt.Errorf("recovery pack key %s public/private mismatch", keyID)
 		}
+		state := strings.TrimSpace(k.State)
+		if state == "" {
+			if k.Active {
+				state = KeyStateActive
+			} else {
+				state = KeyStateRetired
+			}
+		} else {
+			if !ValidKeyState(state) {
+				return RecoveryPackPayload{}, fmt.Errorf("recovery pack key %s has invalid state %q", keyID, state)
+			}
+			if (state == KeyStateActive) != k.Active {
+				return RecoveryPackPayload{}, fmt.Errorf("recovery pack key %s has inconsistent active=%v and state=%q", keyID, k.Active, state)
+			}
+		}
+		payload.Keys[i].State = state
 		if k.Active {
 			activeCount++
 		}

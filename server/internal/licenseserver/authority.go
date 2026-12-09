@@ -20,14 +20,16 @@ import (
 )
 
 type loadedKey struct {
-	info AuthorityKeyInfo
-	pub  ed25519.PublicKey
-	priv ed25519.PrivateKey
+	info   AuthorityKeyInfo
+	pub    ed25519.PublicKey
+	priv   ed25519.PrivateKey
+	sealed string
 }
 
 // Authority manages encrypted Ed25519 signing keys and signs v2 licenses.
 type Authority struct {
 	mu       sync.RWMutex
+	opMu     sync.Mutex
 	store    Store
 	box      *secretbox.Box
 	activeID string
@@ -66,7 +68,7 @@ func LoadOrInitAuthority(ctx context.Context, st Store, box *secretbox.Box, now 
 		return nil, fmt.Errorf("list authority keys: %w", err)
 	}
 	if len(recs) == 0 {
-		rec, lk, err := a.generateKey("k1", true, now)
+		rec, lk, err := a.generateKey("k1", KeyStateActive, "", now)
 		if err != nil {
 			return nil, err
 		}
@@ -91,10 +93,27 @@ func LoadOrInitAuthority(ctx context.Context, st Store, box *secretbox.Box, now 
 	return a, nil
 }
 
+func authorityKeyInfoFromRecord(r AuthorityKeyRecord) AuthorityKeyInfo {
+	r = normalizeAuthorityKeyRecord(r)
+	return AuthorityKeyInfo{
+		KeyID:         r.KeyID,
+		PublicKey:     r.PublicKey,
+		Active:        r.Active,
+		State:         r.State,
+		MinMDMVersion: r.MinMDMVersion,
+		PreparedAt:    r.PreparedAt,
+		ActivatedAt:   r.ActivatedAt,
+		RetiredAt:     r.RetiredAt,
+		RevokedAt:     r.RevokedAt,
+		CreatedAt:     r.CreatedAt,
+	}
+}
+
 func (a *Authority) loadAll(recs []AuthorityKeyRecord) error {
 	loaded := make(map[string]loadedKey, len(recs))
 	var active string
 	for _, r := range recs {
+		r = normalizeAuthorityKeyRecord(r)
 		pubRaw, err := base64.StdEncoding.DecodeString(r.PublicKey)
 		if err != nil || len(pubRaw) != ed25519.PublicKeySize {
 			return fmt.Errorf("authority key %s has invalid public key", r.KeyID)
@@ -104,24 +123,31 @@ func (a *Authority) loadAll(recs []AuthorityKeyRecord) error {
 			return fmt.Errorf("open authority key %s: %w", r.KeyID, err)
 		}
 		if len(seed) != ed25519.SeedSize {
+			clear(seed)
 			return fmt.Errorf("authority key %s decrypted seed has unexpected size %d", r.KeyID, len(seed))
 		}
 		priv := ed25519.NewKeyFromSeed(seed)
+		clear(seed)
 		pub := ed25519.PublicKey(pubRaw)
 		if derived, ok := priv.Public().(ed25519.PublicKey); !ok || !derived.Equal(pub) {
+			clear(priv)
 			return fmt.Errorf("authority key %s public/private mismatch", r.KeyID)
 		}
-		loaded[r.KeyID] = loadedKey{
-			info: AuthorityKeyInfo{
-				KeyID:     r.KeyID,
-				PublicKey: r.PublicKey,
-				Active:    r.Active,
-				CreatedAt: r.CreatedAt,
-			},
-			pub:  pub,
-			priv: priv,
+		// Never retain plaintext private keys in memory for staged or revoked keys.
+		if r.State == KeyStateStaged || r.State == KeyStateRevoked {
+			clear(priv)
+			priv = nil
 		}
-		if r.Active {
+		loaded[r.KeyID] = loadedKey{
+			info:   authorityKeyInfoFromRecord(r),
+			pub:    pub,
+			priv:   priv,
+			sealed: r.PrivateKeySealed,
+		}
+		if r.State == KeyStateActive {
+			if active != "" {
+				return errors.New("multiple active authority signing keys")
+			}
 			active = r.KeyID
 		}
 	}
@@ -135,32 +161,52 @@ func (a *Authority) loadAll(recs []AuthorityKeyRecord) error {
 	return nil
 }
 
-func (a *Authority) generateKey(keyID string, active bool, now time.Time) (AuthorityKeyRecord, loadedKey, error) {
+func (a *Authority) generateKey(keyID, state, minMDMVersion string, now time.Time) (AuthorityKeyRecord, loadedKey, error) {
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return AuthorityKeyRecord{}, loadedKey{}, fmt.Errorf("generate authority key: %w", err)
 	}
 	sealed, err := a.box.Seal(priv.Seed(), authorityKeyLabel(keyID))
 	if err != nil {
+		clear(priv)
 		return AuthorityKeyRecord{}, loadedKey{}, fmt.Errorf("seal authority key: %w", err)
 	}
+	nowUTC := now.UTC()
+	state = normalizeKeyState(state, state == KeyStateActive)
+	active := state == KeyStateActive
 	pubB64 := base64.StdEncoding.EncodeToString(pub)
 	rec := AuthorityKeyRecord{
 		KeyID:            keyID,
 		PublicKey:        pubB64,
 		PrivateKeySealed: sealed,
 		Active:           active,
-		CreatedAt:        now.UTC(),
+		State:            state,
+		MinMDMVersion:    strings.TrimSpace(minMDMVersion),
+		CreatedAt:        nowUTC,
+	}
+	switch state {
+	case KeyStateStaged:
+		t := nowUTC
+		rec.PreparedAt = &t
+	case KeyStateActive:
+		t := nowUTC
+		rec.ActivatedAt = &t
+	case KeyStateRetired:
+		t := nowUTC
+		rec.RetiredAt = &t
+	case KeyStateRevoked:
+		t := nowUTC
+		rec.RevokedAt = &t
+	}
+	if state == KeyStateStaged || state == KeyStateRevoked {
+		clear(priv)
+		priv = nil
 	}
 	lk := loadedKey{
-		info: AuthorityKeyInfo{
-			KeyID:     keyID,
-			PublicKey: pubB64,
-			Active:    active,
-			CreatedAt: rec.CreatedAt,
-		},
-		pub:  pub,
-		priv: priv,
+		info:   authorityKeyInfoFromRecord(rec),
+		pub:    pub,
+		priv:   priv,
+		sealed: sealed,
 	}
 	return rec, lk, nil
 }
@@ -171,13 +217,20 @@ func authorityKeyLabel(keyID string) string {
 
 func (a *Authority) signCheckInResponse(req CheckInRequest, resp *CheckInResponse) error {
 	a.mu.RLock()
-	defer a.mu.RUnlock()
+	lk, ok := a.keys[a.activeID]
+	if !ok || lk.info.State != KeyStateActive || !lk.info.Active || len(lk.priv) != ed25519.PrivateKeySize {
+		a.mu.RUnlock()
+		return errors.New("no active authority key loaded")
+	}
 	resp.KeyID = a.activeID
 	b, err := resp.signingBytes(req)
 	if err != nil {
+		a.mu.RUnlock()
 		return err
 	}
-	resp.Signature = base64.StdEncoding.EncodeToString(ed25519.Sign(a.keys[a.activeID].priv, b))
+	sig := ed25519.Sign(lk.priv, b)
+	a.mu.RUnlock()
+	resp.Signature = base64.StdEncoding.EncodeToString(sig)
 	return nil
 }
 
@@ -192,9 +245,36 @@ func (a *Authority) KeyRing() license.KeyRing {
 	defer a.mu.RUnlock()
 	ring := make(license.KeyRing, len(a.keys))
 	for id, k := range a.keys {
+		if k.info.State == KeyStateRevoked {
+			continue
+		}
 		ring[id] = append(ed25519.PublicKey(nil), k.pub...)
 	}
 	return ring
+}
+
+func (a *Authority) GetKey(keyID string) (AuthorityKeyInfo, bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	k, ok := a.keys[keyID]
+	if !ok {
+		return AuthorityKeyInfo{}, false
+	}
+	return k.info, true
+}
+
+// EmbeddedKeysSnippet returns the comma-separated CENDORYX_EMBEDDED_LICENSE_KEYS value
+// containing all non-revoked authority public keys (active + staged + retired).
+func (a *Authority) EmbeddedKeysSnippet() string {
+	keys := a.PublicKeys()
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if k.State == KeyStateRevoked {
+			continue
+		}
+		parts = append(parts, k.KeyID+":"+k.PublicKey)
+	}
+	return strings.Join(parts, ",")
 }
 
 func (a *Authority) PublicKeys() []AuthorityKeyInfo {
@@ -213,12 +293,126 @@ func (a *Authority) PublicKeys() []AuthorityKeyInfo {
 	return out
 }
 
+// PrepareKey creates the next numbered authority key (k2, k3, ...) in staged state (active=false).
+func (a *Authority) PrepareKey(ctx context.Context, minMDMVersion string, now time.Time) (AuthorityKeyRecord, error) {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	a.mu.RLock()
+	nextID := nextAuthorityKeyID(a.keys)
+	a.mu.RUnlock()
+	rec, lk, err := a.generateKey(nextID, KeyStateStaged, minMDMVersion, now)
+	if err != nil {
+		return AuthorityKeyRecord{}, err
+	}
+	if err := a.store.CreateAuthorityKey(ctx, rec); err != nil {
+		return AuthorityKeyRecord{}, fmt.Errorf("persist staged authority key: %w", err)
+	}
+	a.mu.Lock()
+	a.keys[rec.KeyID] = lk
+	a.mu.Unlock()
+	return rec, nil
+}
+
+// ActivateKey promotes a staged or retired authority key to active and retires the previous active key.
+func (a *Authority) ActivateKey(ctx context.Context, keyID string, now time.Time) (prevActiveID, prevState string, rec AuthorityKeyRecord, err error) {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	nowUTC := now.UTC()
+	prevActiveID, prevState, rec, err = a.store.ActivateAuthorityKey(ctx, keyID, nowUTC)
+	if err != nil {
+		return "", "", AuthorityKeyRecord{}, err
+	}
+	seed, err := a.box.Open(rec.PrivateKeySealed, authorityKeyLabel(rec.KeyID))
+	if err != nil {
+		return "", "", AuthorityKeyRecord{}, fmt.Errorf("open activated authority key %s: %w", rec.KeyID, err)
+	}
+	if len(seed) != ed25519.SeedSize {
+		clear(seed)
+		return "", "", AuthorityKeyRecord{}, fmt.Errorf("activated authority key %s seed has unexpected size %d", rec.KeyID, len(seed))
+	}
+	priv := ed25519.NewKeyFromSeed(seed)
+	clear(seed)
+	pubRaw, err := base64.StdEncoding.DecodeString(rec.PublicKey)
+	if err != nil || len(pubRaw) != ed25519.PublicKeySize {
+		clear(priv)
+		return "", "", AuthorityKeyRecord{}, fmt.Errorf("activated authority key %s has invalid public key", rec.KeyID)
+	}
+	pub := ed25519.PublicKey(pubRaw)
+	if derived, ok := priv.Public().(ed25519.PublicKey); !ok || !derived.Equal(pub) {
+		clear(priv)
+		return "", "", AuthorityKeyRecord{}, fmt.Errorf("activated authority key %s public/private mismatch", rec.KeyID)
+	}
+
+	a.mu.Lock()
+	if prevActiveID != "" && prevActiveID != rec.KeyID {
+		if prev, ok := a.keys[prevActiveID]; ok {
+			prev.info.Active = false
+			prev.info.State = KeyStateRetired
+			t := nowUTC
+			prev.info.RetiredAt = &t
+			a.keys[prevActiveID] = prev
+		}
+	}
+	a.keys[rec.KeyID] = loadedKey{
+		info:   authorityKeyInfoFromRecord(rec),
+		pub:    pub,
+		priv:   priv,
+		sealed: rec.PrivateKeySealed,
+	}
+	a.activeID = rec.KeyID
+	a.mu.Unlock()
+	return prevActiveID, prevState, rec, nil
+}
+
+// RetireKey moves a staged key to retired without activating it. Active keys cannot be retired directly.
+func (a *Authority) RetireKey(ctx context.Context, keyID string, now time.Time) (string, AuthorityKeyRecord, error) {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	nowUTC := now.UTC()
+	prevState, rec, err := a.store.RetireAuthorityKey(ctx, keyID, nowUTC)
+	if err != nil {
+		return "", AuthorityKeyRecord{}, err
+	}
+	a.mu.Lock()
+	if cur, ok := a.keys[rec.KeyID]; ok {
+		clear(cur.priv)
+		cur.priv = nil
+		cur.info = authorityKeyInfoFromRecord(rec)
+		a.keys[rec.KeyID] = cur
+	}
+	a.mu.Unlock()
+	return prevState, rec, nil
+}
+
+// RevokeKey permanently revokes a non-active key, wipes its private key from memory, and removes it from KeyRing.
+func (a *Authority) RevokeKey(ctx context.Context, keyID string, now time.Time) (string, AuthorityKeyRecord, error) {
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	nowUTC := now.UTC()
+	prevState, rec, err := a.store.RevokeAuthorityKey(ctx, keyID, nowUTC)
+	if err != nil {
+		return "", AuthorityKeyRecord{}, err
+	}
+	a.mu.Lock()
+	if cur, ok := a.keys[rec.KeyID]; ok {
+		clear(cur.priv)
+		cur.priv = nil
+		cur.info = authorityKeyInfoFromRecord(rec)
+		a.keys[rec.KeyID] = cur
+	}
+	a.mu.Unlock()
+	return prevState, rec, nil
+}
+
 // RotateKey creates the next numbered authority key (k2, k3, ...) and marks it active.
 func (a *Authority) RotateKey(ctx context.Context, now time.Time) (AuthorityKeyRecord, error) {
-	a.mu.Lock()
+	a.opMu.Lock()
+	defer a.opMu.Unlock()
+	nowUTC := now.UTC()
+	a.mu.RLock()
 	nextID := nextAuthorityKeyID(a.keys)
-	rec, lk, err := a.generateKey(nextID, true, now)
-	a.mu.Unlock()
+	a.mu.RUnlock()
+	rec, lk, err := a.generateKey(nextID, KeyStateActive, "", nowUTC)
 	if err != nil {
 		return AuthorityKeyRecord{}, err
 	}
@@ -227,8 +421,13 @@ func (a *Authority) RotateKey(ctx context.Context, now time.Time) (AuthorityKeyR
 	}
 	a.mu.Lock()
 	for id, existing := range a.keys {
-		existing.info.Active = false
-		a.keys[id] = existing
+		if existing.info.State == KeyStateActive || existing.info.Active {
+			existing.info.Active = false
+			existing.info.State = KeyStateRetired
+			t := nowUTC
+			existing.info.RetiredAt = &t
+			a.keys[id] = existing
+		}
 	}
 	a.keys[rec.KeyID] = lk
 	a.activeID = rec.KeyID
@@ -236,20 +435,42 @@ func (a *Authority) RotateKey(ctx context.Context, now time.Time) (AuthorityKeyR
 	return rec, nil
 }
 
-// ExportRecoveryPack seals all authority keys (active and archived) under passphrase.
+// ExportRecoveryPack seals all authority keys (including staged, retired, and revoked states) under passphrase.
 func (a *Authority) ExportRecoveryPack(passphrase, publicURL string, now time.Time) ([]byte, error) {
 	a.mu.RLock()
-	entries := make([]RecoveryKeyEntry, 0, len(a.keys))
+	snapshot := make([]loadedKey, 0, len(a.keys))
 	for _, k := range a.keys {
+		snapshot = append(snapshot, k)
+	}
+	a.mu.RUnlock()
+
+	entries := make([]RecoveryKeyEntry, 0, len(snapshot))
+	for _, k := range snapshot {
+		var seedB64 string
+		if len(k.priv) == ed25519.PrivateKeySize {
+			seedB64 = base64.StdEncoding.EncodeToString(k.priv.Seed())
+		} else {
+			seed, err := a.box.Open(k.sealed, authorityKeyLabel(k.info.KeyID))
+			if err != nil {
+				return nil, fmt.Errorf("open sealed authority key %s for recovery pack: %w", k.info.KeyID, err)
+			}
+			seedB64 = base64.StdEncoding.EncodeToString(seed)
+			clear(seed)
+		}
 		entries = append(entries, RecoveryKeyEntry{
 			KeyID:          k.info.KeyID,
 			PublicKey:      k.info.PublicKey,
-			PrivateSeedB64: base64.StdEncoding.EncodeToString(k.priv.Seed()),
+			PrivateSeedB64: seedB64,
 			Active:         k.info.Active,
+			State:          k.info.State,
+			MinMDMVersion:  k.info.MinMDMVersion,
+			PreparedAt:     k.info.PreparedAt,
+			ActivatedAt:    k.info.ActivatedAt,
+			RetiredAt:      k.info.RetiredAt,
+			RevokedAt:      k.info.RevokedAt,
 			CreatedAt:      k.info.CreatedAt,
 		})
 	}
-	a.mu.RUnlock()
 	sort.Slice(entries, func(i, j int) bool { return entries[i].KeyID < entries[j].KeyID })
 	return SealRecoveryPack(RecoveryPackPayload{
 		FormatVersion: 1,
@@ -301,16 +522,23 @@ func (a *Authority) ImportRecoveryPackWithOptions(ctx context.Context, data []by
 			return RecoveryReport{}, err
 		}
 		sealed, err := a.box.Seal(seed, authorityKeyLabel(k.KeyID))
+		clear(seed)
 		if err != nil {
 			return RecoveryReport{}, fmt.Errorf("re-seal authority key %s: %w", k.KeyID, err)
 		}
-		recs = append(recs, AuthorityKeyRecord{
+		recs = append(recs, normalizeAuthorityKeyRecord(AuthorityKeyRecord{
 			KeyID:            k.KeyID,
 			PublicKey:        k.PublicKey,
 			PrivateKeySealed: sealed,
 			Active:           k.Active,
+			State:            k.State,
+			MinMDMVersion:    k.MinMDMVersion,
+			PreparedAt:       k.PreparedAt,
+			ActivatedAt:      k.ActivatedAt,
+			RetiredAt:        k.RetiredAt,
+			RevokedAt:        k.RevokedAt,
 			CreatedAt:        k.CreatedAt,
-		})
+		}))
 	}
 	resetReport, err := a.store.RecoverAuthorityAndSecrets(ctx, recs, a.box, opts.ResetUnreadableSecrets, now)
 	if err != nil {
@@ -366,7 +594,7 @@ func (a *Authority) SignLicenseV2(instanceID, fingerprint string, seats int, edi
 	keyID := a.activeID
 	lk, ok := a.keys[keyID]
 	a.mu.RUnlock()
-	if !ok {
+	if !ok || lk.info.State != KeyStateActive || !lk.info.Active || len(lk.priv) != ed25519.PrivateKeySize {
 		return license.File{}, nil, "", errors.New("no active authority key loaded")
 	}
 

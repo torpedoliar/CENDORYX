@@ -176,6 +176,7 @@ type Options struct {
 	LicenseLifecycle       *licenseserver.Lifecycle
 	LicenseKey             ed25519.PublicKey
 	LicenseKeys            license.KeyRing
+	LicenseTrustSource     string
 	LicenseOverrideIgnored bool
 	LicensePolicy          license.Policy
 	// AgentPackage (T8): the application id whose stable catalog lane carries agent

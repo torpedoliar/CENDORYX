@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,36 +23,38 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
+	"github.com/cendoryx/cendoryx/server/internal/release"
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 )
 
 const SessionCookie = "cendoryx_license_session"
 
 type Options struct {
-	Store           Store
-	Authority       *Authority
-	Box             *secretbox.Box
-	ReleaseKeys     license.KeyRing
-	DataDir         string
-	BootstrapPath   string
-	DatabaseURL     string
-	PgDumpPath      string
-	BackupDumpFunc  func(context.Context, string) error
-	AllowedOrigins  []string
-	TrustProxy      bool
-	TrustProxyHops  int
-	TrustedProxies  []netip.Prefix
-	trustedProxies  *trustedProxyCache
-	CookieSecure    bool
-	PublicURL       string
-	SessionTTL      time.Duration
-	LoginPolicy     auth.LoginPolicy
-	LoginLimiter    *ratelimit.Limiter
-	DownloadLimiter *ratelimit.Limiter
-	Now             func() time.Time
-	CheckReady      func(context.Context) error
-	UpdaterURL      string
-	UpdaterToken    string
+	Store                Store
+	Authority            *Authority
+	Box                  *secretbox.Box
+	ReleaseKeys          license.KeyRing
+	DataDir              string
+	BootstrapPath        string
+	DatabaseURL          string
+	PgDumpPath           string
+	BackupDumpFunc       func(context.Context, string) error
+	AllowedOrigins       []string
+	TrustProxy           bool
+	TrustProxyHops       int
+	TrustedProxies       []netip.Prefix
+	trustedProxies       *trustedProxyCache
+	CookieSecure         bool
+	PublicURL            string
+	SessionTTL           time.Duration
+	LoginPolicy          auth.LoginPolicy
+	LoginLimiter         *ratelimit.Limiter
+	DownloadLimiter      *ratelimit.Limiter
+	ReadinessStaleWindow time.Duration
+	Now                  func() time.Time
+	CheckReady           func(context.Context) error
+	UpdaterURL           string
+	UpdaterToken         string
 }
 
 type trustedProxyCache struct {
@@ -114,6 +117,13 @@ func (o Options) loginPolicy() auth.LoginPolicy {
 		return o.LoginPolicy
 	}
 	return auth.DefaultLoginPolicy
+}
+
+func (o Options) readinessStaleWindow() time.Duration {
+	if o.ReadinessStaleWindow > 0 {
+		return o.ReadinessStaleWindow
+	}
+	return ReadinessStaleWindow
 }
 
 func NewHandler(opts Options) http.Handler {
@@ -850,11 +860,264 @@ func NewHandler(opts Options) http.Handler {
 		keys := opts.Authority.PublicKeys()
 		pubSet, _ := readPublicSettings(r.Context(), opts.Store, opts.DataDir)
 		writeJSON(w, http.StatusOK, map[string]any{
-			"keys":                keys,
-			"active_key_id":       opts.Authority.ActiveKeyID(),
-			"recovery_pack_stale": pubSet.RecoveryPackStale,
+			"keys":                  keys,
+			"active_key_id":         opts.Authority.ActiveKeyID(),
+			"embedded_license_keys": opts.Authority.EmbeddedKeysSnippet(),
+			"recovery_pack_stale":   pubSet.RecoveryPackStale,
 		})
 	}))
+	mux.Handle("POST /v1/authority-keys/prepare", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		var req struct {
+			Password      string `json:"password"`
+			TOTPCode      string `json:"totp_code"`
+			MinMDMVersion string `json:"min_mdm_version"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		now := opts.now()
+		if !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "authority_key.prepare_denied", "authority_key", opts.Authority.ActiveKeyID(), now) {
+			return
+		}
+		minVer := strings.TrimSpace(req.MinMDMVersion)
+		if minVer != "" {
+			if _, _, _, _, ok := release.ParseSemver(minVer); !ok {
+				writeError(w, http.StatusBadRequest, "invalid_request", "min_mdm_version must be valid semver (e.g. 0.3.0)")
+				return
+			}
+			minVer = strings.TrimPrefix(minVer, "v")
+		}
+		rec, err := opts.Authority.PrepareKey(r.Context(), minVer, now)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to prepare staged authority key")
+			return
+		}
+		markRecoveryPackStale(r.Context(), opts.Store, actor.Email, now)
+		snippet := opts.Authority.EmbeddedKeysSnippet()
+		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+			Action: "authority_key.prepare", TargetType: "authority_key", TargetID: rec.KeyID,
+			Details: mustAuditJSON(map[string]any{
+				"key_id":          rec.KeyID,
+				"public_key":      rec.PublicKey,
+				"state":           rec.State,
+				"min_mdm_version": rec.MinMDMVersion,
+			}),
+		})
+		info, _ := opts.Authority.GetKey(rec.KeyID)
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"key":                   info,
+			"key_id":                rec.KeyID,
+			"public_key":            rec.PublicKey,
+			"active":                rec.Active,
+			"state":                 rec.State,
+			"min_mdm_version":       rec.MinMDMVersion,
+			"prepared_at":           rec.PreparedAt,
+			"created_at":            rec.CreatedAt,
+			"embedded_license_keys": snippet,
+			"env_snippet":           "CENDORYX_EMBEDDED_LICENSE_KEYS=" + snippet,
+			"recovery_pack_stale":   true,
+		})
+	})))
+	mux.Handle("GET /v1/authority-keys/{id}/readiness", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		keyID := strings.TrimSpace(r.PathValue("id"))
+		info, ok := opts.Authority.GetKey(keyID)
+		if !ok {
+			writeError(w, http.StatusNotFound, "not_found", "authority key not found")
+			return
+		}
+		readiness, err := evaluateAuthorityKeyReadiness(r.Context(), opts.Store, info, opts.readinessStaleWindow(), opts.now())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to evaluate authority key readiness")
+			return
+		}
+		writeJSON(w, http.StatusOK, readiness)
+	}))
+	mux.Handle("POST /v1/authority-keys/{id}/activate", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		keyID := strings.TrimSpace(r.PathValue("id"))
+		var req struct {
+			Password    string `json:"password"`
+			TOTPCode    string `json:"totp_code"`
+			Force       bool   `json:"force"`
+			ForceReason string `json:"force_reason"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		now := opts.now()
+		if !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "authority_key.activate_denied", "authority_key", keyID, now) {
+			return
+		}
+		info, ok := opts.Authority.GetKey(keyID)
+		if !ok {
+			writeError(w, http.StatusNotFound, "not_found", "authority key not found")
+			return
+		}
+		if info.State == KeyStateRevoked {
+			writeError(w, http.StatusConflict, "key_revoked", "revoked authority key cannot be activated")
+			return
+		}
+		readiness, err := evaluateAuthorityKeyReadiness(r.Context(), opts.Store, info, opts.readinessStaleWindow(), now)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to evaluate authority key readiness")
+			return
+		}
+		var forceReason string
+		if (info.State == KeyStateStaged || info.State == KeyStateRetired) && !readiness.ReadyToActivate {
+			if !req.Force {
+				writeJSON(w, http.StatusConflict, map[string]any{
+					"status":    "fleet_not_ready",
+					"message":   "installation fleet is not ready for authority key activation; distribute embedded keys or pass force=true with force_reason",
+					"counts":    readiness.Counts,
+					"blockers":  readiness.Blockers,
+					"readiness": readiness,
+				})
+				return
+			}
+			forceReason = strings.TrimSpace(req.ForceReason)
+			if forceReason == "" || len(forceReason) > 500 {
+				writeError(w, http.StatusBadRequest, "invalid_request", "force_reason is required (1..500 chars) when force=true")
+				return
+			}
+		} else if req.Force {
+			forceReason = strings.TrimSpace(req.ForceReason)
+			if forceReason == "" || len(forceReason) > 500 {
+				writeError(w, http.StatusBadRequest, "invalid_request", "force_reason is required (1..500 chars) when force=true")
+				return
+			}
+		}
+		prevID, prevState, rec, err := opts.Authority.ActivateKey(r.Context(), keyID, now)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "authority key not found")
+			return
+		case errors.Is(err, ErrKeyRevoked):
+			writeError(w, http.StatusConflict, "key_revoked", "revoked authority key cannot be activated")
+			return
+		case err != nil:
+			writeError(w, http.StatusInternalServerError, "error", "failed to activate authority key")
+			return
+		}
+		markRecoveryPackStale(r.Context(), opts.Store, actor.Email, now)
+		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+			Action: "authority_key.activate", TargetType: "authority_key", TargetID: rec.KeyID,
+			Details: mustAuditJSON(map[string]any{
+				"key_id":                 rec.KeyID,
+				"previous_active_key_id": prevID,
+				"previous_state":         prevState,
+				"forced":                 req.Force,
+				"force_reason":           forceReason,
+				"readiness_counts":       readiness.Counts,
+			}),
+		})
+		updatedInfo, _ := opts.Authority.GetKey(rec.KeyID)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"key":                   updatedInfo,
+			"active_key_id":         opts.Authority.ActiveKeyID(),
+			"embedded_license_keys": opts.Authority.EmbeddedKeysSnippet(),
+			"readiness":             readiness,
+			"recovery_pack_stale":   true,
+		})
+	})))
+	mux.Handle("POST /v1/authority-keys/{id}/retire", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		keyID := strings.TrimSpace(r.PathValue("id"))
+		var req struct {
+			Password string `json:"password"`
+			TOTPCode string `json:"totp_code"`
+			Reason   string `json:"reason"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		now := opts.now()
+		if !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "authority_key.retire_denied", "authority_key", keyID, now) {
+			return
+		}
+		reason := strings.TrimSpace(req.Reason)
+		if len(reason) > 500 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "reason must be <= 500 chars")
+			return
+		}
+		prevState, rec, err := opts.Authority.RetireKey(r.Context(), keyID, now)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "authority key not found")
+			return
+		case errors.Is(err, ErrActiveKeyCannotRetire):
+			writeError(w, http.StatusConflict, "cannot_retire_active_key", err.Error())
+			return
+		case errors.Is(err, ErrKeyRevoked):
+			writeError(w, http.StatusConflict, "key_revoked", "revoked authority key cannot be retired")
+			return
+		case err != nil:
+			writeError(w, http.StatusInternalServerError, "error", "failed to retire authority key")
+			return
+		}
+		markRecoveryPackStale(r.Context(), opts.Store, actor.Email, now)
+		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+			Action: "authority_key.retire", TargetType: "authority_key", TargetID: rec.KeyID,
+			Details: mustAuditJSON(map[string]any{"key_id": rec.KeyID, "previous_state": prevState, "reason": reason}),
+		})
+		updatedInfo, _ := opts.Authority.GetKey(rec.KeyID)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"key":                   updatedInfo,
+			"embedded_license_keys": opts.Authority.EmbeddedKeysSnippet(),
+			"recovery_pack_stale":   true,
+		})
+	})))
+	mux.Handle("POST /v1/authority-keys/{id}/revoke", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		keyID := strings.TrimSpace(r.PathValue("id"))
+		var req struct {
+			Password string `json:"password"`
+			TOTPCode string `json:"totp_code"`
+			Reason   string `json:"reason"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		now := opts.now()
+		if !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "authority_key.revoke_denied", "authority_key", keyID, now) {
+			return
+		}
+		reason := strings.TrimSpace(req.Reason)
+		if len(reason) > 500 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "reason must be <= 500 chars")
+			return
+		}
+		prevState, rec, err := opts.Authority.RevokeKey(r.Context(), keyID, now)
+		switch {
+		case errors.Is(err, ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "authority key not found")
+			return
+		case errors.Is(err, ErrActiveKeyCannotRevoke):
+			writeError(w, http.StatusConflict, "active_key_cannot_be_revoked", err.Error())
+			return
+		case errors.Is(err, ErrAlreadyRevoked):
+			writeError(w, http.StatusConflict, "already_revoked", "authority key is already revoked")
+			return
+		case err != nil:
+			writeError(w, http.StatusInternalServerError, "error", "failed to revoke authority key")
+			return
+		}
+		markRecoveryPackStale(r.Context(), opts.Store, actor.Email, now)
+		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+			Action: "authority_key.revoke", TargetType: "authority_key", TargetID: rec.KeyID,
+			Details: mustAuditJSON(map[string]any{"key_id": rec.KeyID, "previous_state": prevState, "reason": reason}),
+		})
+		updatedInfo, _ := opts.Authority.GetKey(rec.KeyID)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"key":                   updatedInfo,
+			"embedded_license_keys": opts.Authority.EmbeddedKeysSnippet(),
+			"recovery_pack_stale":   true,
+		})
+	})))
 	mux.Handle("POST /v1/authority-keys/rotate", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
 		now := opts.now()
 		rec, err := opts.Authority.RotateKey(r.Context(), now)
@@ -862,19 +1125,20 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusInternalServerError, "error", "failed to rotate authority key")
 			return
 		}
-		staleJSON, _ := json.Marshal(true)
-		_ = opts.Store.PutServerSettings(r.Context(), map[string][]byte{SettingRecoveryPackStale: staleJSON}, actor.Email, now)
+		markRecoveryPackStale(r.Context(), opts.Store, actor.Email, now)
 		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
 			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
 			Action: "authority_key.rotate", TargetType: "authority_key", TargetID: rec.KeyID,
 			Details: mustAuditJSON(map[string]any{"key_id": rec.KeyID, "public_key": rec.PublicKey}),
 		})
 		writeJSON(w, http.StatusCreated, map[string]any{
-			"key_id":              rec.KeyID,
-			"public_key":          rec.PublicKey,
-			"active":              rec.Active,
-			"created_at":          rec.CreatedAt,
-			"recovery_pack_stale": true,
+			"key_id":                rec.KeyID,
+			"public_key":            rec.PublicKey,
+			"active":                rec.Active,
+			"state":                 rec.State,
+			"created_at":            rec.CreatedAt,
+			"embedded_license_keys": opts.Authority.EmbeddedKeysSnippet(),
+			"recovery_pack_stale":   true,
 		})
 	})))
 	mux.Handle("GET /v1/audit", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
@@ -1286,7 +1550,25 @@ func handleInstallationCheckIn(w http.ResponseWriter, r *http.Request, opts Opti
 		return
 	}
 
-	updated, err := opts.Store.RecordCheckIn(r.Context(), req.CheckInPayload, ip, now)
+	caps, err := VerifyTrustCapsHeaders(
+		r.Header.Get(HeaderTrustCaps),
+		r.Header.Get(HeaderTrustCapsSig),
+		inst.PublicKey,
+		req.InstanceID,
+		req.Nonce,
+		req.Timestamp,
+	)
+	if err != nil {
+		slog.Warn("check-in trust capability verification failed", "instance_id", inst.ID, "client_ip", ip, "error", err)
+		if errors.Is(err, ErrInvalidSignature) {
+			writeError(w, http.StatusUnauthorized, "invalid_signature", err.Error())
+		} else {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		}
+		return
+	}
+
+	updated, err := opts.Store.RecordCheckInWithTrustCaps(r.Context(), req.CheckInPayload, ip, caps, now)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "error", "check-in persistence failed")
 		return
@@ -1310,6 +1592,125 @@ func handleInstallationCheckIn(w http.ResponseWriter, r *http.Request, opts Opti
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func verifyOperatorStepUp(w http.ResponseWriter, r *http.Request, opts Options, actor Operator, password, totpCode, denyAction, targetType, targetID string, now time.Time) bool {
+	if actor.TOTPSecretSealed == "" {
+		writeError(w, http.StatusForbidden, "totp_required", "2FA TOTP must be enabled before performing this action")
+		return false
+	}
+	denyAudit := func(reason string) {
+		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
+			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
+			Action: denyAction, TargetType: targetType, TargetID: targetID,
+			Details: mustAuditJSON(map[string]any{"reason": reason}),
+		})
+	}
+	if !operatorPasswordMatches(actor, password) {
+		denyAudit("invalid_password")
+		writeError(w, http.StatusUnauthorized, "unauthenticated", "current password is required")
+		return false
+	}
+	if err := verifyAndConsumeOperatorTOTP(r.Context(), opts, actor, totpCode, now); err != nil {
+		if errors.Is(err, auth.ErrInvalidTOTP) {
+			denyAudit("invalid_totp")
+			writeError(w, http.StatusUnauthorized, "unauthenticated", "valid authenticator code is required")
+			return false
+		}
+		writeError(w, http.StatusInternalServerError, "error", "two-factor verification failed")
+		return false
+	}
+	return true
+}
+
+func markRecoveryPackStale(ctx context.Context, st Store, actorEmail string, now time.Time) {
+	staleJSON, _ := json.Marshal(true)
+	_ = st.PutServerSettings(ctx, map[string][]byte{SettingRecoveryPackStale: staleJSON}, actorEmail, now)
+}
+
+func evaluateAuthorityKeyReadiness(ctx context.Context, st Store, key AuthorityKeyInfo, staleWindow time.Duration, now time.Time) (AuthorityKeyReadiness, error) {
+	if staleWindow <= 0 {
+		staleWindow = ReadinessStaleWindow
+	}
+	installs, err := st.ListInstallations(ctx, now)
+	if err != nil {
+		return AuthorityKeyReadiness{}, err
+	}
+	out := AuthorityKeyReadiness{
+		KeyID:            key.KeyID,
+		State:            key.State,
+		MinMDMVersion:    key.MinMDMVersion,
+		StaleWindowHours: int(staleWindow.Hours()),
+		EvaluatedAt:      now.UTC(),
+		Blockers:         []ReadinessInstallation{},
+	}
+	for _, inst := range installs {
+		if !inst.CustomerActive || inst.LatestLicense == nil {
+			continue
+		}
+		authState := computeAuthoritativeLicenseState(inst.LatestLicense, now)
+		if authState != "valid" && authState != "grace" {
+			continue
+		}
+		out.Counts.TotalEvaluated++
+		bucket, reason := classifyInstallationReadiness(inst, key, staleWindow, now)
+		switch bucket {
+		case ReadinessBucketReady:
+			out.Counts.Ready++
+		case ReadinessBucketNotTrusted:
+			out.Counts.NotTrusted++
+		case ReadinessBucketNMinus1OrStale:
+			out.Counts.NMinus1OrStale++
+		case ReadinessBucketOfflineUnverified:
+			out.Counts.OfflineUnverified++
+		}
+		if bucket != ReadinessBucketReady {
+			out.Blockers = append(out.Blockers, ReadinessInstallation{
+				ID:            inst.ID,
+				CustomerID:    inst.CustomerID,
+				CustomerName:  inst.CustomerName,
+				Name:          inst.Name,
+				ServerVersion: inst.ServerVersion,
+				LicenseState:  authState,
+				TrustSource:   inst.TrustSource,
+				TrustedKeyIDs: append([]string(nil), inst.TrustedKeyIDs...),
+				TrustedKeysAt: inst.TrustedKeysAt,
+				LastCheckinAt: inst.LastCheckinAt,
+				Bucket:        bucket,
+				Reason:        reason,
+			})
+		}
+	}
+	out.ReadyToActivate = out.Counts.NotTrusted == 0 && out.Counts.NMinus1OrStale == 0 && out.Counts.OfflineUnverified == 0
+	return out, nil
+}
+
+func classifyInstallationReadiness(inst Installation, key AuthorityKeyInfo, staleWindow time.Duration, now time.Time) (string, string) {
+	if inst.LastCheckinAt == nil {
+		return ReadinessBucketOfflineUnverified, "no online check-in recorded (offline/air-gapped)"
+	}
+	if inst.TrustedKeysAt == nil {
+		return ReadinessBucketNMinus1OrStale, "N-1 MDM binary (no signed trust capabilities reported)"
+	}
+	if now.Sub(*inst.LastCheckinAt) > staleWindow || now.Sub(*inst.TrustedKeysAt) > staleWindow {
+		return ReadinessBucketNMinus1OrStale, "trust capability report is older than readiness stale window"
+	}
+	if inst.TrustSource != "embedded" {
+		return ReadinessBucketNotTrusted, fmt.Sprintf("trust_source is %q (embedded keys required)", inst.TrustSource)
+	}
+	if !slices.Contains(inst.TrustedKeyIDs, key.KeyID) {
+		return ReadinessBucketNotTrusted, fmt.Sprintf("target authority key %s is not in trusted_key_ids", key.KeyID)
+	}
+	if key.MinMDMVersion != "" {
+		cmp, ok := release.CompareSemver(inst.ServerVersion, key.MinMDMVersion)
+		if !ok {
+			return ReadinessBucketNotTrusted, fmt.Sprintf("server_version %q is not valid semver (requires >= %s)", inst.ServerVersion, key.MinMDMVersion)
+		}
+		if cmp < 0 {
+			return ReadinessBucketNotTrusted, fmt.Sprintf("server_version %s is below min_mdm_version %s", inst.ServerVersion, key.MinMDMVersion)
+		}
+	}
+	return ReadinessBucketReady, ""
 }
 
 func licenseMatchesInstallation(raw []byte, instID, keyFP string) bool {

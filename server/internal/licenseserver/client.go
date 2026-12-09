@@ -53,6 +53,10 @@ const defaultMaxReleaseBundleBytes int64 = 1024 << 20 // 1 GiB
 var maxReleaseBundleBytes = defaultMaxReleaseBundleBytes
 
 func installationPost(ctx context.Context, server, path string, in, out any, want int) error {
+	return installationPostWithHeaders(ctx, server, path, in, out, want, nil)
+}
+
+func installationPostWithHeaders(ctx context.Context, server, path string, in, out any, want int, headers map[string]string) error {
 	base, err := ServerURL(server)
 	if err != nil {
 		return err
@@ -66,6 +70,9 @@ func installationPost(ctx context.Context, server, path string, in, out any, wan
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
 	resp, err := installationClient.Do(req)
 	if err != nil {
 		return err
@@ -134,8 +141,16 @@ func ExportOfflineRequest(id identity.Identity, version string, now time.Time) (
 
 // CheckIn returns only an authority-authenticated reply for this unique request.
 func CheckIn(ctx context.Context, server string, id identity.Identity, facts CheckInPayload, ring license.KeyRing) (CheckInResponse, error) {
+	return CheckInWithTrustCaps(ctx, server, id, facts, ring, TrustCapsSpec{Ring: ring})
+}
+
+// CheckInWithTrustCaps sends a signed check-in along with authenticated trust-capability headers.
+func CheckInWithTrustCaps(ctx context.Context, server string, id identity.Identity, facts CheckInPayload, ring license.KeyRing, spec TrustCapsSpec) (CheckInResponse, error) {
 	if len(id.PrivateKey) != ed25519.PrivateKeySize {
 		return CheckInResponse{}, errors.New("installation signing key unavailable")
+	}
+	if spec.Ring == nil && ring != nil {
+		spec.Ring = ring
 	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
@@ -146,8 +161,17 @@ func CheckIn(ctx context.Context, server string, id identity.Identity, facts Che
 	if err != nil {
 		return CheckInResponse{}, err
 	}
+	capsPayload := BuildTrustCapsPayload(id.ID, facts.Nonce, facts.Timestamp, spec)
+	capsHdr, sigHdr, err := SignTrustCapsHeaders(capsPayload, id.PrivateKey)
+	if err != nil {
+		return CheckInResponse{}, err
+	}
+	headers := map[string]string{
+		HeaderTrustCaps:    capsHdr,
+		HeaderTrustCapsSig: sigHdr,
+	}
 	var out CheckInResponse
-	if err := installationPost(ctx, server, "/v1/installations/checkin", req, &out, http.StatusOK); err != nil {
+	if err := installationPostWithHeaders(ctx, server, "/v1/installations/checkin", req, &out, http.StatusOK, headers); err != nil {
 		return CheckInResponse{}, err
 	}
 	if err := out.Verify(req, ring); err != nil {
@@ -170,24 +194,48 @@ func CheckIn(ctx context.Context, server string, id identity.Identity, facts Che
 
 // FetchAvailableReleases queries the configured License Server with a signed installation request.
 func FetchAvailableReleases(ctx context.Context, server string, id identity.Identity, product, currentVersion string, now time.Time) (InstallationReleasesResponse, error) {
+	var spec TrustCapsSpec
+	if license.HasEmbeddedAuthorityKeys() {
+		if ring, err := license.EmbeddedKeyRing(); err == nil {
+			spec = TrustCapsSpec{Ring: ring, Source: "embedded"}
+		}
+	}
+	return FetchAvailableReleasesWithTrustCaps(ctx, server, id, product, currentVersion, now, spec)
+}
+
+// FetchAvailableReleasesWithTrustCaps queries available releases while reporting signed MDM trust capabilities.
+func FetchAvailableReleasesWithTrustCaps(ctx context.Context, server string, id identity.Identity, product, currentVersion string, now time.Time, spec TrustCapsSpec) (InstallationReleasesResponse, error) {
 	if len(id.PrivateKey) != ed25519.PrivateKeySize {
 		return InstallationReleasesResponse{}, errors.New("installation signing key unavailable")
 	}
 	if product == "" {
 		product = release.ProductCendoryx
 	}
+	ts := now.UTC().Format(time.RFC3339)
 	req, err := SignInstallationReleasesRequest(InstallationReleasesPayload{
 		InstanceID:     id.ID,
 		KeyFingerprint: id.Fingerprint,
 		Product:        product,
 		CurrentVersion: currentVersion,
-		Timestamp:      now.UTC().Format(time.RFC3339),
+		Timestamp:      ts,
 	}, id.PrivateKey)
 	if err != nil {
 		return InstallationReleasesResponse{}, err
 	}
+	var headers map[string]string
+	if spec.Source != "" || spec.Ring.Len() > 0 {
+		capsPayload := BuildTrustCapsPayload(id.ID, "", ts, spec)
+		capsHdr, sigHdr, err := SignTrustCapsHeaders(capsPayload, id.PrivateKey)
+		if err != nil {
+			return InstallationReleasesResponse{}, err
+		}
+		headers = map[string]string{
+			HeaderTrustCaps:    capsHdr,
+			HeaderTrustCapsSig: sigHdr,
+		}
+	}
 	var out InstallationReleasesResponse
-	if err := installationPost(ctx, server, "/v1/installations/releases", req, &out, http.StatusOK); err != nil {
+	if err := installationPostWithHeaders(ctx, server, "/v1/installations/releases", req, &out, http.StatusOK, headers); err != nil {
 		return InstallationReleasesResponse{}, err
 	}
 	return out, nil
