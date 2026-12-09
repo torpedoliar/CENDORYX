@@ -303,7 +303,12 @@ func TestOperatorRBACAndCSRF(t *testing.T) {
 	if opRec.Code != http.StatusCreated || !strings.Contains(opRec.Body.String(), "totp_secret") {
 		t.Fatalf("owner create operator = %d %s", opRec.Code, opRec.Body.String())
 	}
-	if rot := h.do(http.MethodPost, "/v1/authority-keys/rotate", map[string]any{}, owner); rot.Code != http.StatusCreated {
+	h.advance(30 * time.Second)
+	totpOwner, _ := auth.TOTPCode(h.ownerTOTP, uint64(h.now.Unix()/30))
+	if rot := h.do(http.MethodPost, "/v1/authority-keys/rotate", map[string]any{
+		"password":  h.ownerPass,
+		"totp_code": totpOwner,
+	}, owner); rot.Code != http.StatusCreated {
 		t.Fatalf("owner rotate = %d %s", rot.Code, rot.Body.String())
 	}
 }

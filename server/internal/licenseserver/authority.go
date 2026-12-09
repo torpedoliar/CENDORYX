@@ -133,8 +133,8 @@ func (a *Authority) loadAll(recs []AuthorityKeyRecord) error {
 			clear(priv)
 			return fmt.Errorf("authority key %s public/private mismatch", r.KeyID)
 		}
-		// Never retain plaintext private keys in memory for staged or revoked keys.
-		if r.State == KeyStateStaged || r.State == KeyStateRevoked {
+		// Never retain plaintext private keys in memory for non-active keys (staged, retired, revoked).
+		if r.State != KeyStateActive {
 			clear(priv)
 			priv = nil
 		}
@@ -198,7 +198,7 @@ func (a *Authority) generateKey(keyID, state, minMDMVersion string, now time.Tim
 		t := nowUTC
 		rec.RevokedAt = &t
 	}
-	if state == KeyStateStaged || state == KeyStateRevoked {
+	if state != KeyStateActive {
 		clear(priv)
 		priv = nil
 	}
@@ -232,6 +232,13 @@ func (a *Authority) signCheckInResponse(req CheckInRequest, resp *CheckInRespons
 	a.mu.RUnlock()
 	resp.Signature = base64.StdEncoding.EncodeToString(sig)
 	return nil
+}
+
+// NextKeyID returns the next sequential authority key ID that PrepareKey or RotateKey will allocate.
+func (a *Authority) NextKeyID() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return nextAuthorityKeyID(a.keys)
 }
 
 func (a *Authority) ActiveKeyID() string {
@@ -350,6 +357,8 @@ func (a *Authority) ActivateKey(ctx context.Context, keyID string, now time.Time
 			prev.info.State = KeyStateRetired
 			t := nowUTC
 			prev.info.RetiredAt = &t
+			clear(prev.priv)
+			prev.priv = nil
 			a.keys[prevActiveID] = prev
 		}
 	}
@@ -426,6 +435,8 @@ func (a *Authority) RotateKey(ctx context.Context, now time.Time) (AuthorityKeyR
 			existing.info.State = KeyStateRetired
 			t := nowUTC
 			existing.info.RetiredAt = &t
+			clear(existing.priv)
+			existing.priv = nil
 			a.keys[id] = existing
 		}
 	}

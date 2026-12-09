@@ -149,9 +149,13 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     await page.locator('#global-alert').waitFor({ state: 'visible', timeout: 10000 });
     check('Settings saved via UI', (await page.locator('#global-alert').innerText()).includes('disimpan'), true);
 
-    // Rotate key -> stale banner in Keys tab
+    // Rotate key -> stale banner in Keys tab (requires owner step-up)
     await page.locator('button.tab[data-tab="keys"]').click();
     await page.locator('#rotate-key-btn').click();
+    await page.locator('#key-action-form').waitFor({ state: 'visible', timeout: 10000 });
+    await page.locator('#key-action-password').fill(ownerPass);
+    await page.locator('#key-action-totp').fill(totp(secretA, Date.now() + 30000));
+    await page.locator('#key-action-submit').click();
     await page.locator('#stale-pack-banner').waitFor({ state: 'visible', timeout: 10000 });
     check('Key rotation displays recovery pack stale reminder', true, true);
 

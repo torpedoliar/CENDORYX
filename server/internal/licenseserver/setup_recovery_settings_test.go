@@ -268,7 +268,12 @@ func TestSettingsKeyRotationReminderAndBackup(t *testing.T) {
 	}
 
 	// Rotating authority key marks recovery_pack_stale=true; re-downloading clears it.
-	if rot := h.do(http.MethodPost, "/v1/authority-keys/rotate", map[string]any{}, owner); rot.Code != http.StatusCreated {
+	h.advance(30 * time.Second)
+	totpRotateOwner, _ := auth.TOTPCode(h.ownerTOTP, uint64(h.now.Unix()/30))
+	if rot := h.do(http.MethodPost, "/v1/authority-keys/rotate", map[string]any{
+		"password":  h.ownerPass,
+		"totp_code": totpRotateOwner,
+	}, owner); rot.Code != http.StatusCreated {
 		t.Fatalf("rotate key = %d %s", rot.Code, rot.Body.String())
 	}
 	getAfterRot := h.do(http.MethodGet, "/v1/settings", nil, owner)

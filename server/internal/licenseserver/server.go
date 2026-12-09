@@ -959,34 +959,9 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusConflict, "key_revoked", "revoked authority key cannot be activated")
 			return
 		}
-		readiness, err := evaluateAuthorityKeyReadiness(r.Context(), opts.Store, info, opts.readinessStaleWindow(), now)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "error", "failed to evaluate authority key readiness")
+		readiness, forceReason, ok := evaluateAndGateAuthorityActivation(w, r, opts, info, req.Force, req.ForceReason, now)
+		if !ok {
 			return
-		}
-		var forceReason string
-		if (info.State == KeyStateStaged || info.State == KeyStateRetired) && !readiness.ReadyToActivate {
-			if !req.Force {
-				writeJSON(w, http.StatusConflict, map[string]any{
-					"status":    "fleet_not_ready",
-					"message":   "installation fleet is not ready for authority key activation; distribute embedded keys or pass force=true with force_reason",
-					"counts":    readiness.Counts,
-					"blockers":  readiness.Blockers,
-					"readiness": readiness,
-				})
-				return
-			}
-			forceReason = strings.TrimSpace(req.ForceReason)
-			if forceReason == "" || len(forceReason) > 500 {
-				writeError(w, http.StatusBadRequest, "invalid_request", "force_reason is required (1..500 chars) when force=true")
-				return
-			}
-		} else if req.Force {
-			forceReason = strings.TrimSpace(req.ForceReason)
-			if forceReason == "" || len(forceReason) > 500 {
-				writeError(w, http.StatusBadRequest, "invalid_request", "force_reason is required (1..500 chars) when force=true")
-				return
-			}
 		}
 		prevID, prevState, rec, err := opts.Authority.ActivateKey(r.Context(), keyID, now)
 		switch {
@@ -1119,7 +1094,27 @@ func NewHandler(opts Options) http.Handler {
 		})
 	})))
 	mux.Handle("POST /v1/authority-keys/rotate", requireWriteOrigin(opts, requireRole(opts, RoleOwner, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		var req struct {
+			Password    string `json:"password"`
+			TOTPCode    string `json:"totp_code"`
+			Force       bool   `json:"force"`
+			ForceReason string `json:"force_reason"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
 		now := opts.now()
+		nextKeyID := opts.Authority.NextKeyID()
+		if !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "authority_key.rotate_denied", "authority_key", nextKeyID, now) {
+			return
+		}
+		targetInfo := AuthorityKeyInfo{KeyID: nextKeyID, State: KeyStateStaged}
+		readiness, forceReason, ok := evaluateAndGateAuthorityActivation(w, r, opts, targetInfo, req.Force, req.ForceReason, now)
+		if !ok {
+			return
+		}
+		prevID := opts.Authority.ActiveKeyID()
 		rec, err := opts.Authority.RotateKey(r.Context(), now)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "error", "failed to rotate authority key")
@@ -1129,15 +1124,25 @@ func NewHandler(opts Options) http.Handler {
 		_ = opts.Store.RecordAudit(r.Context(), AuditEntry{
 			OccurredAt: now, ActorType: "operator", ActorID: actor.ID, ActorLabel: actor.Email,
 			Action: "authority_key.rotate", TargetType: "authority_key", TargetID: rec.KeyID,
-			Details: mustAuditJSON(map[string]any{"key_id": rec.KeyID, "public_key": rec.PublicKey}),
+			Details: mustAuditJSON(map[string]any{
+				"key_id":                 rec.KeyID,
+				"public_key":             rec.PublicKey,
+				"previous_active_key_id": prevID,
+				"forced":                 req.Force,
+				"force_reason":           forceReason,
+				"readiness_counts":       readiness.Counts,
+			}),
 		})
+		updatedInfo, _ := opts.Authority.GetKey(rec.KeyID)
 		writeJSON(w, http.StatusCreated, map[string]any{
+			"key":                   updatedInfo,
 			"key_id":                rec.KeyID,
 			"public_key":            rec.PublicKey,
 			"active":                rec.Active,
 			"state":                 rec.State,
 			"created_at":            rec.CreatedAt,
 			"embedded_license_keys": opts.Authority.EmbeddedKeysSnippet(),
+			"readiness":             readiness,
 			"recovery_pack_stale":   true,
 		})
 	})))
@@ -1626,6 +1631,41 @@ func verifyOperatorStepUp(w http.ResponseWriter, r *http.Request, opts Options, 
 func markRecoveryPackStale(ctx context.Context, st Store, actorEmail string, now time.Time) {
 	staleJSON, _ := json.Marshal(true)
 	_ = st.PutServerSettings(ctx, map[string][]byte{SettingRecoveryPackStale: staleJSON}, actorEmail, now)
+}
+
+// evaluateAndGateAuthorityActivation checks fleet readiness for activating or rotating to key
+// and enforces the 409 fleet_not_ready gate unless force=true with a valid force_reason is given.
+func evaluateAndGateAuthorityActivation(w http.ResponseWriter, r *http.Request, opts Options, key AuthorityKeyInfo, force bool, rawForceReason string, now time.Time) (AuthorityKeyReadiness, string, bool) {
+	readiness, err := evaluateAuthorityKeyReadiness(r.Context(), opts.Store, key, opts.readinessStaleWindow(), now)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "error", "failed to evaluate authority key readiness")
+		return AuthorityKeyReadiness{}, "", false
+	}
+	var forceReason string
+	if (key.State == KeyStateStaged || key.State == KeyStateRetired) && !readiness.ReadyToActivate {
+		if !force {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"status":    "fleet_not_ready",
+				"message":   "installation fleet is not ready for authority key activation; distribute embedded keys or pass force=true with force_reason",
+				"counts":    readiness.Counts,
+				"blockers":  readiness.Blockers,
+				"readiness": readiness,
+			})
+			return AuthorityKeyReadiness{}, "", false
+		}
+		forceReason = strings.TrimSpace(rawForceReason)
+		if forceReason == "" || len(forceReason) > 500 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "force_reason is required (1..500 chars) when force=true")
+			return AuthorityKeyReadiness{}, "", false
+		}
+	} else if force {
+		forceReason = strings.TrimSpace(rawForceReason)
+		if forceReason == "" || len(forceReason) > 500 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "force_reason is required (1..500 chars) when force=true")
+			return AuthorityKeyReadiness{}, "", false
+		}
+	}
+	return readiness, forceReason, true
 }
 
 func evaluateAuthorityKeyReadiness(ctx context.Context, st Store, key AuthorityKeyInfo, staleWindow time.Duration, now time.Time) (AuthorityKeyReadiness, error) {
