@@ -466,10 +466,11 @@ func TestClientIPTrustedProxiesCIDRRightToLeft(t *testing.T) {
 	}
 
 	// Verify startup-loaded handler honors live trusted proxies during login cookie Secure flag.
-	loginPayload, _ := json.Marshal(map[string]string{
-		"email": h.viewerEmail, "password": h.viewerPass,
+	viewerCode1, _ := auth.TOTPCode(h.viewerTOTP, uint64(h.now.Unix()/30))
+	loginPayload1, _ := json.Marshal(map[string]string{
+		"email": h.viewerEmail, "password": h.viewerPass, "totp_code": viewerCode1,
 	})
-	loginUntrusted := httptest.NewRequest(http.MethodPost, "/v1/auth/login", bytes.NewReader(loginPayload))
+	loginUntrusted := httptest.NewRequest(http.MethodPost, "/v1/auth/login", bytes.NewReader(loginPayload1))
 	loginUntrusted.Header.Set("Content-Type", "application/json")
 	loginUntrusted.RemoteAddr = "203.0.113.9:9999"
 	loginUntrusted.Header.Set("X-Forwarded-Proto", "https")
@@ -482,7 +483,12 @@ func TestClientIPTrustedProxiesCIDRRightToLeft(t *testing.T) {
 		t.Fatal("expected non-Secure cookie for untrusted peer spoofing X-Forwarded-Proto")
 	}
 
-	loginTrusted := httptest.NewRequest(http.MethodPost, "/v1/auth/login", bytes.NewReader(loginPayload))
+	h.advance(30 * time.Second)
+	viewerCode2, _ := auth.TOTPCode(h.viewerTOTP, uint64(h.now.Unix()/30))
+	loginPayload2, _ := json.Marshal(map[string]string{
+		"email": h.viewerEmail, "password": h.viewerPass, "totp_code": viewerCode2,
+	})
+	loginTrusted := httptest.NewRequest(http.MethodPost, "/v1/auth/login", bytes.NewReader(loginPayload2))
 	loginTrusted.Header.Set("Content-Type", "application/json")
 	loginTrusted.RemoteAddr = "10.1.2.3:9999"
 	loginTrusted.Header.Set("X-Forwarded-Proto", "https")

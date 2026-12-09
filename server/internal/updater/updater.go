@@ -1391,11 +1391,10 @@ func (e *Engine) pendingPath() string {
 }
 
 func stripVersionV(v string) string {
-	s := strings.TrimPrefix(strings.TrimSpace(v), "v")
-	if s == "" || strings.Contains(s, "..") || strings.ContainsAny(s, `/\ `+"\t\r\n") {
+	if v == "" || strings.Contains(v, "..") || strings.ContainsAny(v, `/\ `+"\t\r\n") {
 		return ""
 	}
-	return s
+	return strings.TrimPrefix(v, "v")
 }
 
 func msiCacheDir(dataDir string) string {
