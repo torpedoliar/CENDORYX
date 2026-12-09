@@ -174,7 +174,11 @@ func handleGetInstanceUpdates(w http.ResponseWriter, r *http.Request, opts Optio
 	var licenseServerError string
 	if serverURL != "" && opts.Identity != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-		resp, err := licenseserver.FetchAvailableReleases(ctx, serverURL, opts.Identity.Current(), release.ProductCendoryx, curVer, opts.Now())
+		resp, err := licenseserver.FetchAvailableReleasesWithTrustCaps(ctx, serverURL, opts.Identity.Current(), release.ProductCendoryx, curVer, opts.Now(), licenseserver.TrustCapsSpec{
+			Ring:            opts.LicenseKeys,
+			Source:          opts.LicenseTrustSource,
+			OverrideIgnored: opts.LicenseOverrideIgnored,
+		})
 		cancel()
 		if err != nil {
 			licenseServerError = err.Error()
@@ -466,7 +470,11 @@ func runScheduledUpdateTick(ctx context.Context, opts Options, uc *updater.Clien
 		return
 	}
 	curVer := effectiveBuildInfo(opts).Version
-	resp, err := licenseserver.FetchAvailableReleases(ctx, serverURL, opts.Identity.Current(), release.ProductCendoryx, curVer, opts.Now())
+	resp, err := licenseserver.FetchAvailableReleasesWithTrustCaps(ctx, serverURL, opts.Identity.Current(), release.ProductCendoryx, curVer, opts.Now(), licenseserver.TrustCapsSpec{
+		Ring:            opts.LicenseKeys,
+		Source:          opts.LicenseTrustSource,
+		OverrideIgnored: opts.LicenseOverrideIgnored,
+	})
 	if err != nil {
 		return
 	}
@@ -533,7 +541,11 @@ func checkAvailableReleaseNotifications(ctx context.Context, opts Options, lastC
 	}
 	curVer := effectiveBuildInfo(opts).Version
 	fetchCtx, cancel := context.WithTimeout(ctx, 12*time.Second)
-	resp, err := licenseserver.FetchAvailableReleases(fetchCtx, serverURL, opts.Identity.Current(), release.ProductCendoryx, curVer, now)
+	resp, err := licenseserver.FetchAvailableReleasesWithTrustCaps(fetchCtx, serverURL, opts.Identity.Current(), release.ProductCendoryx, curVer, now, licenseserver.TrustCapsSpec{
+		Ring:            opts.LicenseKeys,
+		Source:          opts.LicenseTrustSource,
+		OverrideIgnored: opts.LicenseOverrideIgnored,
+	})
 	cancel()
 	if err != nil {
 		return

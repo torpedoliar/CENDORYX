@@ -33,6 +33,9 @@ type Store interface {
 	ListAuthorityKeys(ctx context.Context) ([]AuthorityKeyRecord, error)
 	CreateAuthorityKey(ctx context.Context, rec AuthorityKeyRecord) error
 	RotateAuthorityKey(ctx context.Context, rec AuthorityKeyRecord) error
+	ActivateAuthorityKey(ctx context.Context, keyID string, now time.Time) (prevActiveID string, prevState string, rec AuthorityKeyRecord, err error)
+	RetireAuthorityKey(ctx context.Context, keyID string, now time.Time) (prevState string, rec AuthorityKeyRecord, err error)
+	RevokeAuthorityKey(ctx context.Context, keyID string, now time.Time) (prevState string, rec AuthorityKeyRecord, err error)
 	ReplaceAuthorityKeys(ctx context.Context, recs []AuthorityKeyRecord) error
 	RecoverAuthorityAndSecrets(ctx context.Context, recs []AuthorityKeyRecord, box *secretbox.Box, resetUnreadableSecrets bool, now time.Time) (RecoveryResetReport, error)
 
@@ -87,6 +90,8 @@ type Store interface {
 	RedeemActivationCode(ctx context.Context, codeHash string, payload ActivationPayload, clientIP string, now time.Time, issueFn func(code ActivationCode) (IssuedLicense, error)) (Installation, IssuedLicense, error)
 
 	RecordCheckIn(ctx context.Context, payload CheckInPayload, clientIP string, now time.Time) (Installation, error)
+	RecordCheckInWithTrustCaps(ctx context.Context, payload CheckInPayload, clientIP string, caps *VerifiedTrustCaps, now time.Time) (Installation, error)
+	UpdateInstallationTrustCaps(ctx context.Context, instID string, caps VerifiedTrustCaps, now time.Time) error
 	FlagDuplicateIdentity(ctx context.Context, instID, reason, clientIP string, now time.Time) error
 
 	RecordAudit(ctx context.Context, entry AuditEntry) error
@@ -124,16 +129,29 @@ func NewPGStore(pool *pgxpool.Pool) *PGStore {
 	return &PGStore{pool: pool}
 }
 
+func scanAuthorityKey(sc pgScanner) (AuthorityKeyRecord, error) {
+	var r AuthorityKeyRecord
+	if err := sc.Scan(
+		&r.KeyID, &r.PublicKey, &r.PrivateKeySealed, &r.Active, &r.State,
+		&r.MinMDMVersion, &r.PreparedAt, &r.ActivatedAt, &r.RetiredAt, &r.RevokedAt, &r.CreatedAt,
+	); err != nil {
+		return AuthorityKeyRecord{}, err
+	}
+	return normalizeAuthorityKeyRecord(r), nil
+}
+
 func (s *PGStore) ListAuthorityKeys(ctx context.Context) ([]AuthorityKeyRecord, error) {
-	rows, err := s.pool.Query(ctx, `SELECT key_id, public_key, private_key_sealed, active, created_at FROM license_authority_key ORDER BY created_at, key_id`)
+	rows, err := s.pool.Query(ctx, `SELECT key_id, public_key, private_key_sealed, active, state, min_mdm_version,
+			prepared_at, activated_at, retired_at, revoked_at, created_at
+		FROM license_authority_key ORDER BY created_at, key_id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []AuthorityKeyRecord{}
 	for rows.Next() {
-		var r AuthorityKeyRecord
-		if err := rows.Scan(&r.KeyID, &r.PublicKey, &r.PrivateKeySealed, &r.Active, &r.CreatedAt); err != nil {
+		r, err := scanAuthorityKey(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -142,8 +160,12 @@ func (s *PGStore) ListAuthorityKeys(ctx context.Context) ([]AuthorityKeyRecord, 
 }
 
 func (s *PGStore) CreateAuthorityKey(ctx context.Context, rec AuthorityKeyRecord) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO license_authority_key (key_id, public_key, private_key_sealed, active, created_at) VALUES ($1, $2, $3, $4, $5)`,
-		rec.KeyID, rec.PublicKey, rec.PrivateKeySealed, rec.Active, rec.CreatedAt)
+	rec = normalizeAuthorityKeyRecord(rec)
+	_, err := s.pool.Exec(ctx, `INSERT INTO license_authority_key
+		(key_id, public_key, private_key_sealed, active, state, min_mdm_version, prepared_at, activated_at, retired_at, revoked_at, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		rec.KeyID, rec.PublicKey, rec.PrivateKeySealed, rec.Active, rec.State, rec.MinMDMVersion,
+		rec.PreparedAt, rec.ActivatedAt, rec.RetiredAt, rec.RevokedAt, rec.CreatedAt)
 	return mapPGErr(err)
 }
 
@@ -153,14 +175,169 @@ func (s *PGStore) RotateAuthorityKey(ctx context.Context, rec AuthorityKeyRecord
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `UPDATE license_authority_key SET active = false WHERE active = true`); err != nil {
+	rec.State = KeyStateActive
+	rec.Active = true
+	if rec.ActivatedAt == nil {
+		t := rec.CreatedAt
+		rec.ActivatedAt = &t
+	}
+	if _, err := tx.Exec(ctx, `UPDATE license_authority_key
+		SET active = false,
+			state = CASE WHEN state = 'active' THEN 'retired' ELSE state END,
+			retired_at = CASE WHEN state = 'active' THEN COALESCE(retired_at, $1) ELSE retired_at END
+		WHERE active = true OR state = 'active'`, rec.CreatedAt); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO license_authority_key (key_id, public_key, private_key_sealed, active, created_at) VALUES ($1, $2, $3, true, $4)`,
-		rec.KeyID, rec.PublicKey, rec.PrivateKeySealed, rec.CreatedAt); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO license_authority_key
+		(key_id, public_key, private_key_sealed, active, state, min_mdm_version, prepared_at, activated_at, retired_at, revoked_at, created_at)
+		VALUES ($1, $2, $3, true, 'active', $4, $5, $6, $7, $8, $9)`,
+		rec.KeyID, rec.PublicKey, rec.PrivateKeySealed, rec.MinMDMVersion, rec.PreparedAt, rec.ActivatedAt, rec.RetiredAt, rec.RevokedAt, rec.CreatedAt); err != nil {
 		return mapPGErr(err)
 	}
 	return tx.Commit(ctx)
+}
+
+func (s *PGStore) ActivateAuthorityKey(ctx context.Context, keyID string, now time.Time) (string, string, AuthorityKeyRecord, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", "", AuthorityKeyRecord{}, err
+	}
+	defer tx.Rollback(ctx)
+	rows, err := tx.Query(ctx, `SELECT key_id, public_key, private_key_sealed, active, state, min_mdm_version,
+			prepared_at, activated_at, retired_at, revoked_at, created_at
+		FROM license_authority_key ORDER BY key_id FOR UPDATE`)
+	if err != nil {
+		return "", "", AuthorityKeyRecord{}, err
+	}
+	var target *AuthorityKeyRecord
+	var prevActiveID string
+	for rows.Next() {
+		r, err := scanAuthorityKey(rows)
+		if err != nil {
+			rows.Close()
+			return "", "", AuthorityKeyRecord{}, err
+		}
+		if r.KeyID == keyID {
+			cp := r
+			target = &cp
+		}
+		if r.State == KeyStateActive || r.Active {
+			prevActiveID = r.KeyID
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return "", "", AuthorityKeyRecord{}, err
+	}
+	rows.Close()
+	if target == nil {
+		return "", "", AuthorityKeyRecord{}, ErrNotFound
+	}
+	if target.State == KeyStateRevoked {
+		return "", "", AuthorityKeyRecord{}, ErrKeyRevoked
+	}
+	prevState := target.State
+	if target.State == KeyStateActive && target.Active {
+		if err := tx.Commit(ctx); err != nil {
+			return "", "", AuthorityKeyRecord{}, err
+		}
+		return prevActiveID, prevState, *target, nil
+	}
+	if _, err := tx.Exec(ctx, `UPDATE license_authority_key
+		SET active = false, state = 'retired', retired_at = $1
+		WHERE (active = true OR state = 'active') AND key_id <> $2`, now, keyID); err != nil {
+		return "", "", AuthorityKeyRecord{}, err
+	}
+	updated, err := scanAuthorityKey(tx.QueryRow(ctx, `UPDATE license_authority_key
+		SET active = true, state = 'active', activated_at = $2
+		WHERE key_id = $1
+		RETURNING key_id, public_key, private_key_sealed, active, state, min_mdm_version, prepared_at, activated_at, retired_at, revoked_at, created_at`,
+		keyID, now))
+	if err != nil {
+		return "", "", AuthorityKeyRecord{}, mapPGErr(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", "", AuthorityKeyRecord{}, err
+	}
+	return prevActiveID, prevState, updated, nil
+}
+
+func (s *PGStore) RetireAuthorityKey(ctx context.Context, keyID string, now time.Time) (string, AuthorityKeyRecord, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", AuthorityKeyRecord{}, err
+	}
+	defer tx.Rollback(ctx)
+	cur, err := scanAuthorityKey(tx.QueryRow(ctx, `SELECT key_id, public_key, private_key_sealed, active, state, min_mdm_version,
+			prepared_at, activated_at, retired_at, revoked_at, created_at
+		FROM license_authority_key WHERE key_id = $1 FOR UPDATE`, keyID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", AuthorityKeyRecord{}, ErrNotFound
+	}
+	if err != nil {
+		return "", AuthorityKeyRecord{}, mapPGErr(err)
+	}
+	if cur.State == KeyStateActive || cur.Active {
+		return "", AuthorityKeyRecord{}, ErrActiveKeyCannotRetire
+	}
+	if cur.State == KeyStateRevoked {
+		return "", AuthorityKeyRecord{}, ErrKeyRevoked
+	}
+	prevState := cur.State
+	if cur.State == KeyStateRetired {
+		if err := tx.Commit(ctx); err != nil {
+			return "", AuthorityKeyRecord{}, err
+		}
+		return prevState, cur, nil
+	}
+	updated, err := scanAuthorityKey(tx.QueryRow(ctx, `UPDATE license_authority_key
+		SET active = false, state = 'retired', retired_at = $2
+		WHERE key_id = $1
+		RETURNING key_id, public_key, private_key_sealed, active, state, min_mdm_version, prepared_at, activated_at, retired_at, revoked_at, created_at`,
+		keyID, now))
+	if err != nil {
+		return "", AuthorityKeyRecord{}, mapPGErr(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", AuthorityKeyRecord{}, err
+	}
+	return prevState, updated, nil
+}
+
+func (s *PGStore) RevokeAuthorityKey(ctx context.Context, keyID string, now time.Time) (string, AuthorityKeyRecord, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return "", AuthorityKeyRecord{}, err
+	}
+	defer tx.Rollback(ctx)
+	cur, err := scanAuthorityKey(tx.QueryRow(ctx, `SELECT key_id, public_key, private_key_sealed, active, state, min_mdm_version,
+			prepared_at, activated_at, retired_at, revoked_at, created_at
+		FROM license_authority_key WHERE key_id = $1 FOR UPDATE`, keyID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", AuthorityKeyRecord{}, ErrNotFound
+	}
+	if err != nil {
+		return "", AuthorityKeyRecord{}, mapPGErr(err)
+	}
+	if cur.State == KeyStateActive || cur.Active {
+		return "", AuthorityKeyRecord{}, ErrActiveKeyCannotRevoke
+	}
+	if cur.State == KeyStateRevoked {
+		return "", AuthorityKeyRecord{}, ErrAlreadyRevoked
+	}
+	prevState := cur.State
+	updated, err := scanAuthorityKey(tx.QueryRow(ctx, `UPDATE license_authority_key
+		SET active = false, state = 'revoked', revoked_at = $2
+		WHERE key_id = $1
+		RETURNING key_id, public_key, private_key_sealed, active, state, min_mdm_version, prepared_at, activated_at, retired_at, revoked_at, created_at`,
+		keyID, now))
+	if err != nil {
+		return "", AuthorityKeyRecord{}, mapPGErr(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return "", AuthorityKeyRecord{}, err
+	}
+	return prevState, updated, nil
 }
 
 func (s *PGStore) GetOperatorByEmail(ctx context.Context, email string) (Operator, error) {
@@ -482,10 +659,11 @@ func (s *PGStore) UpdateCustomer(ctx context.Context, id string, in CustomerInpu
 }
 
 func (s *PGStore) ListInstallations(ctx context.Context, now time.Time) ([]Installation, error) {
-	rows, err := s.pool.Query(ctx, `SELECT i.id::text, i.customer_id::text, c.name, i.name, i.platform, i.region,
+	rows, err := s.pool.Query(ctx, `SELECT i.id::text, i.customer_id::text, c.name, c.active, i.name, i.platform, i.region,
 			i.public_key, i.key_fingerprint, i.server_version, i.agent_version, i.device_count, i.seats_used,
 			i.license_state, i.last_checkin_at, i.last_ip, i.duplicate_warning, i.duplicate_warning_reason,
 			i.duplicate_warning_at, i.pinned_version, i.last_update_status, i.last_update_version, i.last_update_at,
+			i.trusted_key_ids, i.trust_source, i.trusted_keys_at,
 			i.created_at, i.updated_at,
 			l.id::text, l.key_id, l.format_version, l.seats, l.edition, l.term, l.issued_at, l.expires_at,
 			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.created_at
@@ -511,10 +689,11 @@ func (s *PGStore) ListInstallations(ctx context.Context, now time.Time) ([]Insta
 }
 
 func (s *PGStore) GetInstallation(ctx context.Context, id string, now time.Time) (Installation, error) {
-	row := s.pool.QueryRow(ctx, `SELECT i.id::text, i.customer_id::text, c.name, i.name, i.platform, i.region,
+	row := s.pool.QueryRow(ctx, `SELECT i.id::text, i.customer_id::text, c.name, c.active, i.name, i.platform, i.region,
 			i.public_key, i.key_fingerprint, i.server_version, i.agent_version, i.device_count, i.seats_used,
 			i.license_state, i.last_checkin_at, i.last_ip, i.duplicate_warning, i.duplicate_warning_reason,
 			i.duplicate_warning_at, i.pinned_version, i.last_update_status, i.last_update_version, i.last_update_at,
+			i.trusted_key_ids, i.trust_source, i.trusted_keys_at,
 			i.created_at, i.updated_at,
 			l.id::text, l.key_id, l.format_version, l.seats, l.edition, l.term, l.issued_at, l.expires_at,
 			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.created_at
@@ -543,18 +722,22 @@ func scanInstallationWithLatest(sc pgScanner) (Installation, error) {
 	var licID, keyID, edition, term, revReason, revBy, issBy *string
 	var fmtVer, seats *int
 	var issuedAt, expiresAt, maintUntil, revAt, licCreated *time.Time
-	var signedFile []byte
+	var trustedKeyIDsRaw, signedFile []byte
 	err := sc.Scan(
-		&inst.ID, &inst.CustomerID, &inst.CustomerName, &inst.Name, &inst.Platform, &inst.Region,
+		&inst.ID, &inst.CustomerID, &inst.CustomerName, &inst.CustomerActive, &inst.Name, &inst.Platform, &inst.Region,
 		&inst.PublicKey, &inst.KeyFingerprint, &inst.ServerVersion, &inst.AgentVersion, &inst.DeviceCount, &inst.SeatsUsed,
 		&inst.LicenseState, &inst.LastCheckinAt, &inst.LastIP, &inst.DuplicateWarning, &inst.DuplicateWarningReason,
 		&inst.DuplicateWarningAt, &inst.PinnedVersion, &inst.LastUpdateStatus, &inst.LastUpdateVersion, &inst.LastUpdateAt,
+		&trustedKeyIDsRaw, &inst.TrustSource, &inst.TrustedKeysAt,
 		&inst.CreatedAt, &inst.UpdatedAt,
 		&licID, &keyID, &fmtVer, &seats, &edition, &term, &issuedAt, &expiresAt,
 		&maintUntil, &signedFile, &revAt, &revReason, &revBy, &issBy, &licCreated,
 	)
 	if err != nil {
 		return Installation{}, err
+	}
+	if len(trustedKeyIDsRaw) > 0 {
+		_ = json.Unmarshal(trustedKeyIDsRaw, &inst.TrustedKeyIDs)
 	}
 	if licID != nil {
 		lic := &IssuedLicense{
@@ -1102,6 +1285,10 @@ func (s *PGStore) RedeemActivationCode(ctx context.Context, codeHash string, pay
 }
 
 func (s *PGStore) RecordCheckIn(ctx context.Context, payload CheckInPayload, clientIP string, now time.Time) (Installation, error) {
+	return s.RecordCheckInWithTrustCaps(ctx, payload, clientIP, nil, now)
+}
+
+func (s *PGStore) RecordCheckInWithTrustCaps(ctx context.Context, payload CheckInPayload, clientIP string, caps *VerifiedTrustCaps, now time.Time) (Installation, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return Installation{}, err
@@ -1155,6 +1342,24 @@ func (s *PGStore) RecordCheckIn(ctx context.Context, payload CheckInPayload, cli
 		}
 	}
 
+	trustedKeyJSON := "[]"
+	trustSource := ""
+	var trustedKeysAt *time.Time
+	if caps != nil {
+		idsSlice := caps.TrustedKeyIDs
+		if idsSlice == nil {
+			idsSlice = []string{}
+		}
+		b, merr := json.Marshal(idsSlice)
+		if merr != nil {
+			return Installation{}, merr
+		}
+		trustedKeyJSON = string(b)
+		trustSource = caps.TrustSource
+		t := now.UTC()
+		trustedKeysAt = &t
+	}
+
 	if _, err := tx.Exec(ctx, `UPDATE license_installation SET
 		server_version = COALESCE(NULLIF($2, ''), server_version),
 		agent_version = COALESCE(NULLIF($3, ''), agent_version),
@@ -1169,12 +1374,16 @@ func (s *PGStore) RecordCheckIn(ctx context.Context, payload CheckInPayload, cli
 		last_update_status = COALESCE(NULLIF($12, ''), last_update_status),
 		last_update_version = COALESCE(NULLIF($13, ''), last_update_version),
 		last_update_at = COALESCE($14, last_update_at),
+		trusted_key_ids = $15::jsonb,
+		trust_source = $16,
+		trusted_keys_at = $17,
 		updated_at = $7
 		WHERE id = $1::uuid`,
 		payload.InstanceID, strings.TrimSpace(payload.ServerVersion), strings.TrimSpace(payload.AgentVersion),
 		payload.DeviceCount, payload.SeatsUsed, authState, now, clientIP,
 		shouldAuditDup, dupReason, dupAt,
-		strings.TrimSpace(payload.LastUpdateStatus), strings.TrimSpace(payload.LastUpdateVersion), updAt); err != nil {
+		strings.TrimSpace(payload.LastUpdateStatus), strings.TrimSpace(payload.LastUpdateVersion), updAt,
+		trustedKeyJSON, trustSource, trustedKeysAt); err != nil {
 		return Installation{}, err
 	}
 	if shouldAuditDup {
@@ -1188,6 +1397,28 @@ func (s *PGStore) RecordCheckIn(ctx context.Context, payload CheckInPayload, cli
 		return Installation{}, err
 	}
 	return s.GetInstallation(ctx, payload.InstanceID, now)
+}
+
+func (s *PGStore) UpdateInstallationTrustCaps(ctx context.Context, instID string, caps VerifiedTrustCaps, now time.Time) error {
+	idsSlice := caps.TrustedKeyIDs
+	if idsSlice == nil {
+		idsSlice = []string{}
+	}
+	b, err := json.Marshal(idsSlice)
+	if err != nil {
+		return err
+	}
+	tag, err := s.pool.Exec(ctx, `UPDATE license_installation
+		SET trusted_key_ids = $2::jsonb, trust_source = $3, trusted_keys_at = $4, updated_at = $4
+		WHERE id = $1::uuid`,
+		instID, string(b), caps.TrustSource, now.UTC())
+	if err != nil {
+		return mapPGErr(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *PGStore) FlagDuplicateIdentity(ctx context.Context, instID, reason, clientIP string, now time.Time) error {
@@ -1250,18 +1481,32 @@ func (s *PGStore) ReplaceAuthorityKeys(ctx context.Context, recs []AuthorityKeyR
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `UPDATE license_authority_key SET active = false WHERE active = true`); err != nil {
+	now := time.Now().UTC()
+	if _, err := tx.Exec(ctx, `UPDATE license_authority_key
+		SET active = false,
+			state = CASE WHEN state = 'active' THEN 'retired' ELSE state END,
+			retired_at = CASE WHEN state = 'active' THEN COALESCE(retired_at, $1) ELSE retired_at END
+		WHERE active = true OR state = 'active'`, now); err != nil {
 		return err
 	}
 	for _, r := range recs {
-		if _, err := tx.Exec(ctx, `INSERT INTO license_authority_key (key_id, public_key, private_key_sealed, active, created_at)
-			VALUES ($1, $2, $3, $4, $5)
+		r = normalizeAuthorityKeyRecord(r)
+		if _, err := tx.Exec(ctx, `INSERT INTO license_authority_key
+			(key_id, public_key, private_key_sealed, active, state, min_mdm_version, prepared_at, activated_at, retired_at, revoked_at, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 			ON CONFLICT (key_id) DO UPDATE SET
 				public_key = EXCLUDED.public_key,
 				private_key_sealed = EXCLUDED.private_key_sealed,
 				active = EXCLUDED.active,
+				state = EXCLUDED.state,
+				min_mdm_version = EXCLUDED.min_mdm_version,
+				prepared_at = EXCLUDED.prepared_at,
+				activated_at = EXCLUDED.activated_at,
+				retired_at = EXCLUDED.retired_at,
+				revoked_at = EXCLUDED.revoked_at,
 				created_at = EXCLUDED.created_at`,
-			r.KeyID, r.PublicKey, r.PrivateKeySealed, r.Active, r.CreatedAt); err != nil {
+			r.KeyID, r.PublicKey, r.PrivateKeySealed, r.Active, r.State, r.MinMDMVersion,
+			r.PreparedAt, r.ActivatedAt, r.RetiredAt, r.RevokedAt, r.CreatedAt); err != nil {
 			return mapPGErr(err)
 		}
 	}
@@ -1394,18 +1639,31 @@ func (s *PGStore) RecoverAuthorityAndSecrets(ctx context.Context, recs []Authori
 	}
 
 	// All pre-checks passed; apply mutations atomically inside the same transaction.
-	if _, err := tx.Exec(ctx, `UPDATE license_authority_key SET active = false WHERE active = true`); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE license_authority_key
+		SET active = false,
+			state = CASE WHEN state = 'active' THEN 'retired' ELSE state END,
+			retired_at = CASE WHEN state = 'active' THEN COALESCE(retired_at, $1) ELSE retired_at END
+		WHERE active = true OR state = 'active'`, now); err != nil {
 		return RecoveryResetReport{}, err
 	}
 	for _, r := range recs {
-		if _, err := tx.Exec(ctx, `INSERT INTO license_authority_key (key_id, public_key, private_key_sealed, active, created_at)
-			VALUES ($1, $2, $3, $4, $5)
+		r = normalizeAuthorityKeyRecord(r)
+		if _, err := tx.Exec(ctx, `INSERT INTO license_authority_key
+			(key_id, public_key, private_key_sealed, active, state, min_mdm_version, prepared_at, activated_at, retired_at, revoked_at, created_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 			ON CONFLICT (key_id) DO UPDATE SET
 				public_key = EXCLUDED.public_key,
 				private_key_sealed = EXCLUDED.private_key_sealed,
 				active = EXCLUDED.active,
+				state = EXCLUDED.state,
+				min_mdm_version = EXCLUDED.min_mdm_version,
+				prepared_at = EXCLUDED.prepared_at,
+				activated_at = EXCLUDED.activated_at,
+				retired_at = EXCLUDED.retired_at,
+				revoked_at = EXCLUDED.revoked_at,
 				created_at = EXCLUDED.created_at`,
-			r.KeyID, r.PublicKey, r.PrivateKeySealed, r.Active, r.CreatedAt); err != nil {
+			r.KeyID, r.PublicKey, r.PrivateKeySealed, r.Active, r.State, r.MinMDMVersion,
+			r.PreparedAt, r.ActivatedAt, r.RetiredAt, r.RevokedAt, r.CreatedAt); err != nil {
 			return RecoveryResetReport{}, mapPGErr(err)
 		}
 	}

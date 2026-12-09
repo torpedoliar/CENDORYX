@@ -804,18 +804,79 @@
           <!-- TAB: KUNCI OTORITAS -->
           <section id="tab-keys" class="tab-panel hidden">
             <div id="stale-pack-banner" class="alert error hidden" role="alert">
-              Kunci otoritas baru saja dirotasi. Segera unduh ulang paket pemulihan terenkripsi di tab Pengaturan agar kunci terbaru ikut tersimpan.
+              Kunci otoritas baru saja berubah. Segera unduh ulang paket pemulihan terenkripsi di tab Pengaturan agar kunci terbaru ikut tersimpan.
             </div>
             <div class="card">
               <div class="row-between">
                 <h2>Kunci Publik Otoritas</h2>
-                <button type="button" id="rotate-key-btn" class="btn danger owner-only hidden">Rotasi Kunci</button>
+                <button type="button" id="rotate-key-btn" class="btn danger owner-only hidden">Rotasi Langsung</button>
+              </div>
+              <div class="notice mt-sm mb-sm">
+                <div><strong>CENDORYX_EMBEDDED_LICENSE_KEYS (semua kunci non-revoked):</strong></div>
+                <code id="keys-embedded-snippet" class="mono">—</code>
               </div>
               <div class="table-wrap">
                 <table id="keys-table">
-                  <thead><tr><th>Key ID</th><th>Public Key (Base64 Ed25519)</th><th>Status</th><th>Dibuat</th></tr></thead>
+                  <thead><tr><th>Key ID</th><th>Public Key (Base64 Ed25519)</th><th>Status</th><th>Min MDM</th><th>Dibuat</th><th>Aksi</th></tr></thead>
                   <tbody></tbody>
                 </table>
+              </div>
+            </div>
+            <div class="grid-2 owner-only hidden" id="keys-owner-controls">
+              <div class="card">
+                <h2>Tahap 1: Siapkan Kunci Staged</h2>
+                <p class="muted mb-sm">Membuat kunci baru berstatus <code>staged</code> (tidak menandatangani lisensi) agar dapat ditanam ke rilis MDM terlebih dahulu.</p>
+                <form id="prepare-key-form" class="stack">
+                  <div class="field">
+                    <label for="prep-min-mdm">Versi MDM minimum (opsional SemVer, mis. 0.3.0)</label>
+                    <input id="prep-min-mdm" type="text" placeholder="0.3.0" />
+                  </div>
+                  <div class="field">
+                    <label for="prep-password">Kata sandi Anda</label>
+                    <input id="prep-password" type="password" autocomplete="current-password" required />
+                  </div>
+                  <div class="field">
+                    <label for="prep-totp">Kode Authenticator 6-digit Anda</label>
+                    <input id="prep-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
+                  </div>
+                  <button type="submit" id="prepare-key-btn" class="btn primary">Siapkan Kunci Staged</button>
+                </form>
+              </div>
+              <div class="card">
+                <h2>Kesiapan &amp; Aksi Kunci</h2>
+                <p id="key-readiness-empty" class="muted">Pilih "Kesiapan", "Aktifkan", "Pensiunkan", atau "Cabut" pada tabel kunci.</p>
+                <div id="key-readiness-panel" class="hidden">
+                  <div class="mb-sm"><strong id="key-readiness-title">Kesiapan Kunci</strong></div>
+                  <div id="key-readiness-counts" class="notice mb-sm"></div>
+                  <div id="key-readiness-blockers" class="table-wrap mb-sm"></div>
+                </div>
+                <form id="key-action-form" class="stack hidden">
+                  <input id="key-action-id" type="hidden" />
+                  <input id="key-action-type" type="hidden" />
+                  <div class="notice mb-sm"><strong id="key-action-summary">Konfirmasi Aksi Kunci</strong></div>
+                  <div class="field">
+                    <label for="key-action-password">Kata sandi Anda</label>
+                    <input id="key-action-password" type="password" autocomplete="current-password" required />
+                  </div>
+                  <div class="field">
+                    <label for="key-action-totp">Kode Authenticator 6-digit Anda</label>
+                    <input id="key-action-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
+                  </div>
+                  <div id="key-force-wrap" class="stack hidden">
+                    <label class="checkbox-row">
+                      <input id="key-action-force" type="checkbox" />
+                      <span>Paksa aktivasi meski ada instalasi belum siap / offline</span>
+                    </label>
+                    <div class="field">
+                      <label for="key-action-reason">Alasan paksa / pencabutan (1–500 karakter)</label>
+                      <input id="key-action-reason" type="text" maxlength="500" placeholder="Paket rilis offline sudah didistribusikan out-of-band" />
+                    </div>
+                  </div>
+                  <div class="row-actions">
+                    <button type="submit" id="key-action-submit" class="btn primary">Konfirmasi</button>
+                    <button type="button" id="key-action-cancel" class="btn">Batal</button>
+                  </div>
+                </form>
               </div>
             </div>
           </section>

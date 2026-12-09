@@ -62,6 +62,19 @@ Lokasi Windows:
 - `PR-A4` tidak menambah atau mengubah kolom/migrasi database, sehingga binary `N-1` tetap kompatibel penuh terhadap skema DB.
 - Untuk rollback ke `N-1`: hentikan layanan, pulihkan binary `N-1` (gunakan snapshot lokal dengan `--use-local-conf` / `-UseLocalConf` bila melakukan rollback di host yang sama), dan nyalakan kembali layanan. Setelan `failureflag 1` pada Windows SCM tetap aman untuk `N-1`. Bila pemulihan Tipe E telah membersihkan TOTP operator atau rahasia pengaturan, operator tetap harus mendaftarkan ulang 2FA dan mengisi kembali rahasia tersebut.
 
+## Rotasi Authority Key Dua Tahap (`PR-A5`)
+
+1. **Prepare (`POST /v1/authority-keys/prepare`, Owner + step-up):** membuat kunci baru `k{N+1}` berstatus `staged` (`active = false`) tanpa menandatangani lisensi baru, lalu mengembalikan nilai `CENDORYX_EMBEDDED_LICENSE_KEYS` berisi semua kunci non-revoked (`active` + `staged` + `retired`).
+2. **Distribute:** bangun dan distribusikan rilis MDM dengan seluruh kunci non-revoked tertanam. Saat check-in (`POST /v1/installations/checkin`) dan kueri rilis (`POST /v1/installations/releases`), MDM mengirim kapabilitas trust melalui header terautentikasi `X-Cendoryx-Trust-Caps` dan `X-Cendoryx-Trust-Caps-Sig` (tanpa mengubah JSON body agar tetap kompatibel dengan Central `N-1`).
+3. **Readiness & Activate (`GET /v1/authority-keys/{id}/readiness` -> `POST /v1/authority-keys/{id}/activate`, Owner + step-up):** mengevaluasi bucket `ready`, `not_trusted`, `n_minus_1_or_stale`, dan `offline_unverified` (jendela stale default 72 jam). Secara default (`force: false`), aktivasi ditolak `409 fleet_not_ready` bila ada bucket penghambat; opsi darurat/out-of-band memerlukan `force: true` dan `force_reason` (`1–500` karakter).
+4. **Retire / Rollback & Revoke (`POST /v1/authority-keys/{id}/retire` & `/revoke`, Owner + step-up):**
+   - Kunci `retired` (non-kompromi) dapat diaktifkan kembali (`POST /v1/authority-keys/{kN}/activate`, `retired -> active`).
+   - Kunci `revoked` bersifat **permanen/irreversible**, tidak dapat diaktifkan kembali maupun masuk ke `KeyRing()`, serta private key-nya dikosongkan dari memori. Kunci `active` tidak dapat langsung di-revoke sebelum ada kunci pengganti aktif (`409`).
+5. **Kompatibilitas N-1 & Prosedur Rollback (`PR-A5`):**
+   - Migrasi `0010_authority_rotation_states.sql` bersifat expand-only dengan kolom `active` dan unique partial index `license_authority_key_one_active_idx` tetap disinkronkan secara atomik (`active = (state = 'active')`), sehingga tidak memerlukan down-migration SQL.
+   - MDM baru tetap dapat check-in ke Central `N-1` (header `X-Cendoryx-Trust-Caps*` diabaikan Central `N-1`).
+   - **Syarat wajib sebelum rollback binary:** jika `k{N+1}` sudah diaktifkan sementara masih ada armada MDM `N-1`/offline yang hanya mempercayai `k{N}`, aktifkan kembali kunci lama terlebih dahulu lewat `POST /v1/authority-keys/{kN}/activate` **sebelum** menurunkan binary Central atau MDM. Jangan rollback ke binary `N-1` apabila terdapat kunci `revoked` yang harus tetap dibedakan dari `retired`.
+
 ## Wizard Setup Pertama & Paket Pemulihan Terenkripsi
 
 Pada instalasi baru tanpa operator:
@@ -99,6 +112,6 @@ Pada instalasi baru tanpa operator:
 
 - **RBAC:** `viewer` (baca konsol & audit), `operator` (+ pelanggan, kode aktivasi, terbit/ubah/cabut lisensi, signing offline), `owner` (+ operator, rotasi kunci, pengaturan, paket pemulihan, backup).
 - **Setup & Pengaturan:** `GET /v1/setup`, `POST /v1/setup/{verify,totp,recovery-pack,restore-recovery,complete}`, `GET/PUT /v1/settings`, `POST /v1/recovery-pack`, `GET /v1/backups`, `POST /v1/backups/run`.
-- **Auth & Konsol:** `POST /v1/auth/{login,logout}`, `GET /v1/auth/me`, `GET/POST/PATCH /v1/operators*`, `POST /v1/operators/{id}/2fa/{setup,enable,disable}`, `GET/POST/PATCH /v1/customers*`, `GET /v1/installations*`, `POST /v1/installations/{id}/licenses`, `POST /v1/licenses/{id}/revoke`, `GET/POST /v1/activation-codes*`, `POST /v1/offline/sign`, `GET /v1/authority-keys`, `POST /v1/authority-keys/rotate`, `GET /v1/audit`.
+- **Auth & Konsol:** `POST /v1/auth/{login,logout}`, `GET /v1/auth/me`, `GET/POST/PATCH /v1/operators*`, `POST /v1/operators/{id}/2fa/{setup,enable,disable}`, `GET/POST/PATCH /v1/customers*`, `GET /v1/installations*`, `POST /v1/installations/{id}/licenses`, `POST /v1/licenses/{id}/revoke`, `GET/POST /v1/activation-codes*`, `POST /v1/offline/sign`, `GET /v1/authority-keys`, `POST /v1/authority-keys/prepare`, `GET /v1/authority-keys/{id}/readiness`, `POST /v1/authority-keys/{id}/{activate,retire,revoke}`, `POST /v1/authority-keys/rotate`, `GET /v1/audit`.
 - **Rilis Bertanda Tangan:** `GET/POST /v1/releases`, `GET /v1/releases/{id}/manifest`, `GET /v1/releases/{id}/artifacts/{filename}`, `GET/POST /v1/release-tokens`, `POST /v1/release-tokens/{id}/revoke` (`CENDORYX_RELEASE_PUBLIC_KEYS` / `release.EmbeddedReleaseKeys`).
 - **Instalasi Cendoryx (Ed25519):** `POST /v1/installations/activate` dan `POST /v1/installations/checkin`.

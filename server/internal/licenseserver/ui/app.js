@@ -341,6 +341,11 @@
     $('stale-pack-banner').classList.toggle('hidden', !state.recoveryPackStale);
     const activeKey = (state.keys || []).find((k) => k.active);
     if ($('topbar-key-chip')) $('topbar-key-chip').textContent = activeKey ? ('Key: ' + activeKey.key_id) : 'Key: —';
+    if ($('keys-embedded-snippet')) {
+      $('keys-embedded-snippet').textContent = state.embeddedLicenseKeys || '—';
+    }
+    const isOwner = state.operator && state.operator.role === 'owner';
+    if ($('keys-owner-controls')) $('keys-owner-controls').classList.toggle('hidden', !isOwner);
     const tbody = $('keys-table').querySelector('tbody');
     clearEl(tbody);
     for (const k of state.keys) {
@@ -348,10 +353,118 @@
       tr.appendChild(cell(k.key_id, 'mono'));
       tr.appendChild(cell(k.public_key, 'mono'));
       const tdSt = document.createElement('td');
-      tdSt.appendChild(pill(k.active ? 'Aktif' : 'Arsip', k.active ? 'ok' : ''));
+      const st = k.state || (k.active ? 'active' : 'retired');
+      const stLabel = st === 'active' ? 'Aktif' : st === 'staged' ? 'Staged' : st === 'revoked' ? 'Dicabut Permanen' : 'Retired';
+      const stTone = st === 'active' ? 'ok' : st === 'staged' ? 'warn' : st === 'revoked' ? 'bad' : '';
+      tdSt.appendChild(pill(stLabel, stTone));
       tr.appendChild(tdSt);
+      tr.appendChild(cell(k.min_mdm_version || '—', 'mono'));
       tr.appendChild(cell(fmtDate(k.created_at), 'mono'));
+      const tdAct = document.createElement('td');
+      const actWrap = document.createElement('div');
+      actWrap.className = 'row-actions';
+      const bReady = document.createElement('button');
+      bReady.type = 'button';
+      bReady.className = 'btn small';
+      bReady.textContent = 'Kesiapan';
+      bReady.onclick = () => checkKeyReadiness(k.key_id);
+      actWrap.appendChild(bReady);
+      if (isOwner && (st === 'staged' || st === 'retired')) {
+        const bAct = document.createElement('button');
+        bAct.type = 'button';
+        bAct.className = 'btn small primary';
+        bAct.textContent = 'Aktifkan';
+        bAct.onclick = () => openKeyAction(k.key_id, 'activate');
+        actWrap.appendChild(bAct);
+      }
+      if (isOwner && st === 'staged') {
+        const bRet = document.createElement('button');
+        bRet.type = 'button';
+        bRet.className = 'btn small';
+        bRet.textContent = 'Pensiunkan';
+        bRet.onclick = () => openKeyAction(k.key_id, 'retire');
+        actWrap.appendChild(bRet);
+      }
+      if (isOwner && (st === 'staged' || st === 'retired')) {
+        const bRev = document.createElement('button');
+        bRev.type = 'button';
+        bRev.className = 'btn small danger';
+        bRev.textContent = 'Cabut';
+        bRev.onclick = () => openKeyAction(k.key_id, 'revoke');
+        actWrap.appendChild(bRev);
+      }
+      tdAct.appendChild(actWrap);
+      tr.appendChild(tdAct);
       tbody.appendChild(tr);
+    }
+  }
+
+  async function checkKeyReadiness(keyID) {
+    clearAlert();
+    try {
+      const res = await api('GET', '/v1/authority-keys/' + encodeURIComponent(keyID) + '/readiness');
+      renderKeyReadiness(res.data);
+    } catch (e) {
+      showAlert(e.message, true);
+    }
+  }
+
+  function renderKeyReadiness(data) {
+    if (!data) return;
+    $('key-readiness-empty').classList.add('hidden');
+    $('key-readiness-panel').classList.remove('hidden');
+    $('key-readiness-title').textContent = `Kesiapan Kunci ${data.key_id} (${data.ready_to_activate ? 'Siap' : 'Belum Siap'})`;
+    const c = data.counts || {};
+    $('key-readiness-counts').textContent =
+      `Total dievaluasi: ${c.total_evaluated || 0} · Siap: ${c.ready || 0} · Belum percaya: ${c.not_trusted || 0} · N-1/Stale: ${c.n_minus_1_or_stale || 0} · Offline: ${c.offline_unverified || 0}`;
+    const wrap = $('key-readiness-blockers');
+    clearEl(wrap);
+    if (!data.blockers || data.blockers.length === 0) {
+      const p = document.createElement('p');
+      p.className = 'muted';
+      p.textContent = 'Semua instalasi aktif siap mengaktifkan kunci ini.';
+      wrap.appendChild(p);
+      return;
+    }
+    const tbl = document.createElement('table');
+    const thead = document.createElement('thead');
+    const htr = document.createElement('tr');
+    for (const h of ['Instalasi', 'Bucket', 'Alasan']) {
+      const th = document.createElement('th');
+      th.textContent = h;
+      htr.appendChild(th);
+    }
+    thead.appendChild(htr);
+    tbl.appendChild(thead);
+    const tb = document.createElement('tbody');
+    for (const b of data.blockers) {
+      const tr = document.createElement('tr');
+      tr.appendChild(cell(b.name || b.id));
+      tr.appendChild(cell(b.bucket, 'mono'));
+      tr.appendChild(cell(b.reason || '—'));
+      tb.appendChild(tr);
+    }
+    tbl.appendChild(tb);
+    wrap.appendChild(tbl);
+  }
+
+  async function openKeyAction(keyID, action) {
+    $('key-action-id').value = keyID;
+    $('key-action-type').value = action;
+    $('key-action-password').value = '';
+    $('key-action-totp').value = '';
+    $('key-action-force').checked = false;
+    $('key-action-reason').value = '';
+    const labels = {
+      activate: `Aktifkan Kunci ${keyID}`,
+      retire: `Pensiunkan Kunci ${keyID}`,
+      revoke: `Cabut Permanen Kunci ${keyID} (Irreversible)`
+    };
+    $('key-action-summary').textContent = labels[action] || action;
+    $('key-force-wrap').classList.toggle('hidden', action === 'retire');
+    $('key-action-form').classList.remove('hidden');
+    if (action === 'activate') {
+      await checkKeyReadiness(keyID);
     }
   }
 
@@ -813,6 +926,7 @@
     state.installations = inst.data.installations || [];
     state.codes = codes.data.activation_codes || [];
     state.keys = keys.data.keys || [];
+    state.embeddedLicenseKeys = keys.data.embedded_license_keys || '';
     state.releases = rels.data.releases || [];
     state.recoveryPackStale = Boolean(keys.data.recovery_pack_stale);
     state.audit = aud.data.entries || [];
@@ -1571,6 +1685,60 @@
       showAlert(e.message, true);
     }
   });
+
+  if ($('prepare-key-form')) {
+    $('prepare-key-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      clearAlert();
+      try {
+        const res = await api('POST', '/v1/authority-keys/prepare', {
+          min_mdm_version: $('prep-min-mdm').value.trim(),
+          password: $('prep-password').value,
+          totp_code: $('prep-totp').value.trim()
+        });
+        $('prepare-key-form').reset();
+        showAlert('Kunci staged ' + res.data.key_id + ' disiapkan. Tanam CENDORYX_EMBEDDED_LICENSE_KEYS ke rilis MDM sebelum aktivasi.', false);
+        await loadAll();
+      } catch (e) {
+        showAlert(e.message, true);
+      }
+    });
+  }
+
+  if ($('key-action-cancel')) {
+    $('key-action-cancel').addEventListener('click', () => {
+      $('key-action-form').classList.add('hidden');
+    });
+  }
+
+  if ($('key-action-form')) {
+    $('key-action-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      clearAlert();
+      const keyID = $('key-action-id').value;
+      const action = $('key-action-type').value;
+      const payload = {
+        password: $('key-action-password').value,
+        totp_code: $('key-action-totp').value.trim()
+      };
+      if (action === 'activate') {
+        payload.force = $('key-action-force').checked;
+        if (payload.force) payload.force_reason = $('key-action-reason').value.trim();
+      } else if (action === 'revoke') {
+        payload.reason = $('key-action-reason').value.trim();
+      }
+      try {
+        const res = await api('POST', '/v1/authority-keys/' + encodeURIComponent(keyID) + '/' + action, payload);
+        $('key-action-form').classList.add('hidden');
+        if (res.data && res.data.readiness) renderKeyReadiness(res.data.readiness);
+        showAlert(`Aksi ${action} pada kunci ${keyID} berhasil. Segera unduh ulang paket pemulihan!`, false);
+        await loadAll();
+      } catch (e) {
+        if (e && e.data && e.data.readiness) renderKeyReadiness(e.data.readiness);
+        showAlert(e.message, true);
+      }
+    });
+  }
 
   $('settings-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();

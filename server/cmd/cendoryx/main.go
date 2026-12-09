@@ -276,6 +276,7 @@ func run(ctx context.Context) {
 				RejectStoredV1:   cfg.LicenseRejectV1,
 				StrictUnlicensed: cfg.LicenseStrictUnlicensed,
 			}
+			opts.LicenseTrustSource = ringRes.Source
 			opts.LicenseOverrideIgnored = ringRes.OverrideIgnored
 			opts.LicensePolicy = licensePolicy
 			if ring.Len() > 0 {
@@ -395,10 +396,12 @@ func run(ctx context.Context) {
 					return id.ID, id.Fingerprint
 				}, licensePolicy)
 				lc := &licenseserver.Lifecycle{
-					DB:       reader,
-					Identity: idHolder,
-					Ring:     ring,
-					Version:  buildinfo.Current().Version,
+					DB:              reader,
+					Identity:        idHolder,
+					Ring:            ring,
+					TrustSource:     ringRes.Source,
+					OverrideIgnored: ringRes.OverrideIgnored,
+					Version:         buildinfo.Current().Version,
 					LastUpdateFunc: func(c context.Context) (string, string, *time.Time) {
 						runs, err := reader.ListUpdateRuns(c, 1)
 						if err != nil || len(runs) == 0 {

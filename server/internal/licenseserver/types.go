@@ -1,6 +1,7 @@
 package licenseserver
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -32,6 +34,21 @@ const (
 	ExpiringSoonWindow = 30 * 24 * time.Hour
 	// RapidIPChangeWindow flags sudden IP changes for duplicate identity review.
 	RapidIPChangeWindow = 5 * time.Minute
+	// ReadinessStaleWindow bounds how recent an installation's trust-capability report must be.
+	ReadinessStaleWindow = 72 * time.Hour
+
+	KeyStateStaged  = "staged"
+	KeyStateActive  = "active"
+	KeyStateRetired = "retired"
+	KeyStateRevoked = "revoked"
+
+	HeaderTrustCaps    = "X-Cendoryx-Trust-Caps"
+	HeaderTrustCapsSig = "X-Cendoryx-Trust-Caps-Sig"
+
+	ReadinessBucketReady             = "ready"
+	ReadinessBucketNotTrusted        = "not_trusted"
+	ReadinessBucketNMinus1OrStale    = "n_minus_1_or_stale"
+	ReadinessBucketOfflineUnverified = "offline_unverified"
 )
 
 var (
@@ -50,25 +67,63 @@ var (
 	ErrRekeyRequired                 = errors.New("installation key or customer change requires explicit rekey")
 	ErrRecoveryKeyMismatch           = errors.New("recovery pack public key does not match existing database key")
 	ErrUnreadableSecretsRequireReset = errors.New("database contains secrets unreadable with current master key; pass --reset-unreadable-secrets to clear them")
+	ErrKeyRevoked                    = errors.New("authority key has been permanently revoked")
+	ErrActiveKeyCannotRevoke         = errors.New("cannot revoke active authority key before activating a replacement")
+	ErrActiveKeyCannotRetire         = errors.New("cannot retire active authority key before activating a replacement")
+	ErrFleetNotReady                 = errors.New("installation fleet is not ready for authority key activation")
 )
 
 func ValidRole(role string) bool {
 	return role == RoleOwner || role == RoleOperator || role == RoleViewer
 }
 
+func ValidKeyState(state string) bool {
+	return state == KeyStateStaged || state == KeyStateActive || state == KeyStateRetired || state == KeyStateRevoked
+}
+
+func normalizeKeyState(state string, active bool) string {
+	s := strings.TrimSpace(state)
+	if ValidKeyState(s) {
+		return s
+	}
+	if active {
+		return KeyStateActive
+	}
+	return KeyStateRetired
+}
+
+func normalizeAuthorityKeyRecord(r AuthorityKeyRecord) AuthorityKeyRecord {
+	r.State = normalizeKeyState(r.State, r.Active)
+	r.Active = r.State == KeyStateActive
+	r.MinMDMVersion = strings.TrimSpace(r.MinMDMVersion)
+	return r
+}
+
 type AuthorityKeyRecord struct {
-	KeyID            string    `json:"key_id"`
-	PublicKey        string    `json:"public_key"`
-	PrivateKeySealed string    `json:"-"`
-	Active           bool      `json:"active"`
-	CreatedAt        time.Time `json:"created_at"`
+	KeyID            string     `json:"key_id"`
+	PublicKey        string     `json:"public_key"`
+	PrivateKeySealed string     `json:"-"`
+	Active           bool       `json:"active"`
+	State            string     `json:"state"`
+	MinMDMVersion    string     `json:"min_mdm_version,omitempty"`
+	PreparedAt       *time.Time `json:"prepared_at,omitempty"`
+	ActivatedAt      *time.Time `json:"activated_at,omitempty"`
+	RetiredAt        *time.Time `json:"retired_at,omitempty"`
+	RevokedAt        *time.Time `json:"revoked_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
 }
 
 type AuthorityKeyInfo struct {
-	KeyID     string    `json:"key_id"`
-	PublicKey string    `json:"public_key"`
-	Active    bool      `json:"active"`
-	CreatedAt time.Time `json:"created_at"`
+	KeyID         string     `json:"key_id"`
+	PublicKey     string     `json:"public_key"`
+	Active        bool       `json:"active"`
+	State         string     `json:"state"`
+	MinMDMVersion string     `json:"min_mdm_version,omitempty"`
+	PreparedAt    *time.Time `json:"prepared_at,omitempty"`
+	ActivatedAt   *time.Time `json:"activated_at,omitempty"`
+	RetiredAt     *time.Time `json:"retired_at,omitempty"`
+	RevokedAt     *time.Time `json:"revoked_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
 }
 
 type Operator struct {
@@ -182,6 +237,7 @@ type Installation struct {
 	ID                     string         `json:"id"`
 	CustomerID             string         `json:"customer_id"`
 	CustomerName           string         `json:"customer_name,omitempty"`
+	CustomerActive         bool           `json:"customer_active"`
 	Name                   string         `json:"name"`
 	Platform               string         `json:"platform"`
 	Region                 string         `json:"region"`
@@ -201,6 +257,9 @@ type Installation struct {
 	LastUpdateStatus       string         `json:"last_update_status,omitempty"`
 	LastUpdateVersion      string         `json:"last_update_version,omitempty"`
 	LastUpdateAt           *time.Time     `json:"last_update_at,omitempty"`
+	TrustedKeyIDs          []string       `json:"trusted_key_ids,omitempty"`
+	TrustSource            string         `json:"trust_source,omitempty"`
+	TrustedKeysAt          *time.Time     `json:"trusted_keys_at,omitempty"`
 	LatestLicense          *IssuedLicense `json:"latest_license,omitempty"`
 	ExpiringSoon           bool           `json:"expiring_soon"`
 	CreatedAt              time.Time      `json:"created_at"`
@@ -675,4 +734,201 @@ func VerifyInstallationReleasesRequest(req SignedInstallationReleasesRequest, pu
 		return err
 	}
 	return verifyEd25519Sig(ed25519.PublicKey(rawPub), canonical, req.Signature)
+}
+
+// TrustCapsPayload carries signed MDM authority-key trust capabilities in X-Cendoryx-Trust-Caps.
+type TrustCapsPayload struct {
+	InstanceID      string   `json:"instance_id"`
+	Nonce           string   `json:"nonce,omitempty"`
+	Timestamp       string   `json:"timestamp"`
+	TrustedKeyIDs   []string `json:"trusted_key_ids"`
+	TrustSource     string   `json:"trust_source"`
+	OverrideIgnored bool     `json:"override_ignored"`
+}
+
+// TrustCapsSpec supplies the MDM's resolved keyring and trust anchor metadata.
+type TrustCapsSpec struct {
+	Ring            license.KeyRing
+	Source          string
+	OverrideIgnored bool
+}
+
+// VerifiedTrustCaps holds validated, deduplicated trust capability fields persisted by Central.
+type VerifiedTrustCaps struct {
+	TrustedKeyIDs   []string
+	TrustSource     string
+	OverrideIgnored bool
+}
+
+// ReadinessInstallation describes one active licensed installation evaluated for key activation readiness.
+type ReadinessInstallation struct {
+	ID            string     `json:"id"`
+	CustomerID    string     `json:"customer_id"`
+	CustomerName  string     `json:"customer_name,omitempty"`
+	Name          string     `json:"name"`
+	ServerVersion string     `json:"server_version,omitempty"`
+	LicenseState  string     `json:"license_state"`
+	TrustSource   string     `json:"trust_source,omitempty"`
+	TrustedKeyIDs []string   `json:"trusted_key_ids,omitempty"`
+	TrustedKeysAt *time.Time `json:"trusted_keys_at,omitempty"`
+	LastCheckinAt *time.Time `json:"last_checkin_at,omitempty"`
+	Bucket        string     `json:"bucket"`
+	Reason        string     `json:"reason,omitempty"`
+}
+
+// ReadinessCounts summarizes installation buckets for two-stage authority key activation.
+type ReadinessCounts struct {
+	Ready             int `json:"ready"`
+	NotTrusted        int `json:"not_trusted"`
+	NMinus1OrStale    int `json:"n_minus_1_or_stale"`
+	OfflineUnverified int `json:"offline_unverified"`
+	TotalEvaluated    int `json:"total_evaluated"`
+}
+
+// AuthorityKeyReadiness is returned by GET /v1/authority-keys/{id}/readiness and 409 activation gates.
+type AuthorityKeyReadiness struct {
+	KeyID            string                  `json:"key_id"`
+	State            string                  `json:"state"`
+	MinMDMVersion    string                  `json:"min_mdm_version,omitempty"`
+	StaleWindowHours int                     `json:"stale_window_hours"`
+	EvaluatedAt      time.Time               `json:"evaluated_at"`
+	ReadyToActivate  bool                    `json:"ready_to_activate"`
+	Counts           ReadinessCounts         `json:"counts"`
+	Blockers         []ReadinessInstallation `json:"blockers"`
+}
+
+func validTrustKeyID(id string) bool {
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeTrustKeyIDs(raw []string) ([]string, error) {
+	if len(raw) > 32 {
+		return nil, errors.New("trusted_key_ids exceeds 32 entries")
+	}
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		id := strings.TrimSpace(item)
+		if !validTrustKeyID(id) {
+			return nil, fmt.Errorf("invalid trusted key_id %q", item)
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// BuildTrustCapsPayload constructs a canonical TrustCapsPayload from a KeyRing and source metadata.
+func BuildTrustCapsPayload(instanceID, nonce, timestamp string, spec TrustCapsSpec) TrustCapsPayload {
+	idsList := make([]string, 0, len(spec.Ring))
+	for k := range spec.Ring {
+		idsList = append(idsList, k)
+	}
+	sort.Strings(idsList)
+	src := strings.TrimSpace(spec.Source)
+	if src == "" {
+		switch {
+		case license.HasEmbeddedAuthorityKeys():
+			src = "embedded"
+		case spec.Ring.Len() > 0:
+			src = "override"
+		default:
+			src = "none"
+		}
+	}
+	return TrustCapsPayload{
+		InstanceID:      ids.Normalize(instanceID),
+		Nonce:           strings.TrimSpace(nonce),
+		Timestamp:       strings.TrimSpace(timestamp),
+		TrustedKeyIDs:   idsList,
+		TrustSource:     src,
+		OverrideIgnored: spec.OverrideIgnored,
+	}
+}
+
+// SignTrustCapsHeaders encodes and signs canonical trust capabilities for HTTP header transport.
+func SignTrustCapsHeaders(p TrustCapsPayload, priv ed25519.PrivateKey) (string, string, error) {
+	if len(priv) != ed25519.PrivateKeySize {
+		return "", "", errors.New("installation signing key unavailable")
+	}
+	p.InstanceID = ids.Normalize(p.InstanceID)
+	p.Nonce = strings.TrimSpace(p.Nonce)
+	p.Timestamp = strings.TrimSpace(p.Timestamp)
+	normIDs, err := normalizeTrustKeyIDs(p.TrustedKeyIDs)
+	if err != nil {
+		return "", "", err
+	}
+	p.TrustedKeyIDs = normIDs
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return "", "", err
+	}
+	sig := ed25519.Sign(priv, raw)
+	return base64.RawURLEncoding.EncodeToString(raw), base64.StdEncoding.EncodeToString(sig), nil
+}
+
+// VerifyTrustCapsHeaders parses and verifies X-Cendoryx-Trust-Caps and X-Cendoryx-Trust-Caps-Sig.
+// When both headers are absent (MDM N-1), it returns (nil, nil).
+func VerifyTrustCapsHeaders(rawCapsHdr, sigHdr, pubB64, expectedInstanceID, expectedNonce, expectedTimestamp string) (*VerifiedTrustCaps, error) {
+	rawCapsHdr = strings.TrimSpace(rawCapsHdr)
+	sigHdr = strings.TrimSpace(sigHdr)
+	if rawCapsHdr == "" && sigHdr == "" {
+		return nil, nil
+	}
+	if rawCapsHdr == "" || sigHdr == "" {
+		return nil, fmt.Errorf("%w: incomplete trust capability headers", ErrInvalidSignature)
+	}
+	if len(rawCapsHdr) > 16384 {
+		return nil, errors.New("trust capability header exceeds maximum size")
+	}
+	rawJSON, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(rawCapsHdr, "="))
+	if err != nil {
+		return nil, fmt.Errorf("%w: malformed trust capability encoding", ErrInvalidSignature)
+	}
+	rawPub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pubB64))
+	if err != nil || len(rawPub) != ed25519.PublicKeySize {
+		return nil, errors.New("stored installation public key is invalid")
+	}
+	if err := verifyEd25519Sig(ed25519.PublicKey(rawPub), rawJSON, sigHdr); err != nil {
+		return nil, err
+	}
+	var caps TrustCapsPayload
+	dec := json.NewDecoder(bytes.NewReader(rawJSON))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&caps); err != nil {
+		return nil, fmt.Errorf("invalid trust capability payload: %w", err)
+	}
+	if ids.Normalize(caps.InstanceID) != ids.Normalize(expectedInstanceID) ||
+		strings.TrimSpace(caps.Nonce) != strings.TrimSpace(expectedNonce) ||
+		strings.TrimSpace(caps.Timestamp) != strings.TrimSpace(expectedTimestamp) {
+		return nil, fmt.Errorf("%w: trust capability header binding mismatch", ErrInvalidSignature)
+	}
+	switch caps.TrustSource {
+	case "embedded", "override", "none":
+	default:
+		return nil, errors.New("trust_source must be embedded, override, or none")
+	}
+	normIDs, err := normalizeTrustKeyIDs(caps.TrustedKeyIDs)
+	if err != nil {
+		return nil, err
+	}
+	return &VerifiedTrustCaps{
+		TrustedKeyIDs:   normIDs,
+		TrustSource:     caps.TrustSource,
+		OverrideIgnored: caps.OverrideIgnored,
+	}, nil
 }

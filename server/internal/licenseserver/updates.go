@@ -109,6 +109,32 @@ func verifyInstallationReleaseRequest(w http.ResponseWriter, r *http.Request, op
 		writeError(w, http.StatusForbidden, "product_forbidden", "installations may only access cendoryx releases")
 		return SignedInstallationReleasesRequest{}, Installation{}, nil, "", false
 	}
+	caps, err := VerifyTrustCapsHeaders(
+		r.Header.Get(HeaderTrustCaps),
+		r.Header.Get(HeaderTrustCapsSig),
+		inst.PublicKey,
+		req.InstanceID,
+		"",
+		req.Timestamp,
+	)
+	if err != nil {
+		if errors.Is(err, ErrInvalidSignature) {
+			writeError(w, http.StatusUnauthorized, "invalid_signature", err.Error())
+		} else {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		}
+		return SignedInstallationReleasesRequest{}, Installation{}, nil, "", false
+	}
+	if caps != nil {
+		if err := opts.Store.UpdateInstallationTrustCaps(r.Context(), inst.ID, *caps, now); err != nil {
+			slog.Warn("failed to update installation trust capabilities on release request", "instance_id", inst.ID, "error", err)
+		} else {
+			inst.TrustedKeyIDs = append([]string(nil), caps.TrustedKeyIDs...)
+			inst.TrustSource = caps.TrustSource
+			t := now.UTC()
+			inst.TrustedKeysAt = &t
+		}
+	}
 	lp, noLicReason := activeInstallationLicensePayload(inst)
 	return req, inst, lp, noLicReason, true
 }

@@ -84,9 +84,14 @@ func (m *MemStore) ListAuthorityKeys(context.Context) ([]AuthorityKeyRecord, err
 	defer m.mu.Unlock()
 	out := make([]AuthorityKeyRecord, 0, len(m.authorityKeys))
 	for _, r := range m.authorityKeys {
-		out = append(out, r)
+		out = append(out, normalizeAuthorityKeyRecord(r))
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].KeyID < out[j].KeyID })
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].KeyID < out[j].KeyID
+		}
+		return out[i].CreatedAt.Before(out[j].CreatedAt)
+	})
 	return out, nil
 }
 
@@ -96,7 +101,7 @@ func (m *MemStore) CreateAuthorityKey(_ context.Context, rec AuthorityKeyRecord)
 	if _, exists := m.authorityKeys[rec.KeyID]; exists {
 		return ErrDuplicate
 	}
-	m.authorityKeys[rec.KeyID] = rec
+	m.authorityKeys[rec.KeyID] = normalizeAuthorityKeyRecord(rec)
 	return nil
 }
 
@@ -104,12 +109,114 @@ func (m *MemStore) RotateAuthorityKey(_ context.Context, rec AuthorityKeyRecord)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for id, k := range m.authorityKeys {
-		k.Active = false
-		m.authorityKeys[id] = k
+		k = normalizeAuthorityKeyRecord(k)
+		if k.State == KeyStateActive || k.Active {
+			k.Active = false
+			k.State = KeyStateRetired
+			if k.RetiredAt == nil {
+				t := rec.CreatedAt
+				k.RetiredAt = &t
+			}
+			m.authorityKeys[id] = k
+		}
 	}
 	rec.Active = true
-	m.authorityKeys[rec.KeyID] = rec
+	rec.State = KeyStateActive
+	if rec.ActivatedAt == nil {
+		t := rec.CreatedAt
+		rec.ActivatedAt = &t
+	}
+	m.authorityKeys[rec.KeyID] = normalizeAuthorityKeyRecord(rec)
 	return nil
+}
+
+func (m *MemStore) ActivateAuthorityKey(_ context.Context, keyID string, now time.Time) (string, string, AuthorityKeyRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	target, ok := m.authorityKeys[keyID]
+	if !ok {
+		return "", "", AuthorityKeyRecord{}, ErrNotFound
+	}
+	target = normalizeAuthorityKeyRecord(target)
+	if target.State == KeyStateRevoked {
+		return "", "", AuthorityKeyRecord{}, ErrKeyRevoked
+	}
+	var prevActiveID string
+	for id, k := range m.authorityKeys {
+		k = normalizeAuthorityKeyRecord(k)
+		if k.State == KeyStateActive || k.Active {
+			prevActiveID = id
+		}
+	}
+	prevState := target.State
+	if target.State == KeyStateActive && target.Active {
+		return prevActiveID, prevState, target, nil
+	}
+	for id, k := range m.authorityKeys {
+		k = normalizeAuthorityKeyRecord(k)
+		if (k.State == KeyStateActive || k.Active) && id != keyID {
+			k.Active = false
+			k.State = KeyStateRetired
+			t := now
+			k.RetiredAt = &t
+			m.authorityKeys[id] = k
+		}
+	}
+	t := now
+	target.Active = true
+	target.State = KeyStateActive
+	target.ActivatedAt = &t
+	m.authorityKeys[keyID] = target
+	return prevActiveID, prevState, target, nil
+}
+
+func (m *MemStore) RetireAuthorityKey(_ context.Context, keyID string, now time.Time) (string, AuthorityKeyRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.authorityKeys[keyID]
+	if !ok {
+		return "", AuthorityKeyRecord{}, ErrNotFound
+	}
+	cur = normalizeAuthorityKeyRecord(cur)
+	if cur.State == KeyStateActive || cur.Active {
+		return "", AuthorityKeyRecord{}, ErrActiveKeyCannotRetire
+	}
+	if cur.State == KeyStateRevoked {
+		return "", AuthorityKeyRecord{}, ErrKeyRevoked
+	}
+	prevState := cur.State
+	if cur.State == KeyStateRetired {
+		return prevState, cur, nil
+	}
+	t := now
+	cur.Active = false
+	cur.State = KeyStateRetired
+	cur.RetiredAt = &t
+	m.authorityKeys[keyID] = cur
+	return prevState, cur, nil
+}
+
+func (m *MemStore) RevokeAuthorityKey(_ context.Context, keyID string, now time.Time) (string, AuthorityKeyRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur, ok := m.authorityKeys[keyID]
+	if !ok {
+		return "", AuthorityKeyRecord{}, ErrNotFound
+	}
+	cur = normalizeAuthorityKeyRecord(cur)
+	if cur.State == KeyStateActive || cur.Active {
+		return "", AuthorityKeyRecord{}, ErrActiveKeyCannotRevoke
+	}
+	if cur.State == KeyStateRevoked {
+		return "", AuthorityKeyRecord{}, ErrAlreadyRevoked
+	}
+	prevState := cur.State
+	t := now
+	cur.Active = false
+	cur.State = KeyStateRevoked
+	cur.RevokedAt = &t
+	m.authorityKeys[keyID] = cur
+	return prevState, cur, nil
 }
 
 func (m *MemStore) GetOperatorByEmail(_ context.Context, email string) (Operator, error) {
@@ -431,6 +538,10 @@ func (m *MemStore) latestLicenseLocked(instID string) *IssuedLicense {
 func (m *MemStore) buildInstallationLocked(inst Installation, now time.Time) Installation {
 	if c, ok := m.customers[inst.CustomerID]; ok {
 		inst.CustomerName = c.Name
+		inst.CustomerActive = c.Active
+	}
+	if len(inst.TrustedKeyIDs) > 0 {
+		inst.TrustedKeyIDs = append([]string(nil), inst.TrustedKeyIDs...)
 	}
 	inst.LatestLicense = m.latestLicenseLocked(inst.ID)
 	return enrichInstallation(inst, now)
@@ -779,7 +890,11 @@ func (m *MemStore) RedeemActivationCode(_ context.Context, codeHash string, payl
 	return m.buildInstallationLocked(inst, now), lic, nil
 }
 
-func (m *MemStore) RecordCheckIn(_ context.Context, payload CheckInPayload, clientIP string, now time.Time) (Installation, error) {
+func (m *MemStore) RecordCheckIn(ctx context.Context, payload CheckInPayload, clientIP string, now time.Time) (Installation, error) {
+	return m.RecordCheckInWithTrustCaps(ctx, payload, clientIP, nil, now)
+}
+
+func (m *MemStore) RecordCheckInWithTrustCaps(_ context.Context, payload CheckInPayload, clientIP string, caps *VerifiedTrustCaps, now time.Time) (Installation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	inst, ok := m.installations[payload.InstanceID]
@@ -818,12 +933,38 @@ func (m *MemStore) RecordCheckIn(_ context.Context, payload CheckInPayload, clie
 			inst.LastUpdateAt = &u
 		}
 	}
+	if caps != nil {
+		inst.TrustedKeyIDs = append([]string(nil), caps.TrustedKeyIDs...)
+		inst.TrustSource = caps.TrustSource
+		tCaps := now.UTC()
+		inst.TrustedKeysAt = &tCaps
+	} else {
+		inst.TrustedKeyIDs = nil
+		inst.TrustSource = ""
+		inst.TrustedKeysAt = nil
+	}
 	t := now
 	inst.LastCheckinAt = &t
 	inst.LastIP = clientIP
 	inst.UpdatedAt = now
 	m.installations[inst.ID] = inst
 	return m.buildInstallationLocked(inst, now), nil
+}
+
+func (m *MemStore) UpdateInstallationTrustCaps(_ context.Context, instID string, caps VerifiedTrustCaps, now time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, ok := m.installations[instID]
+	if !ok {
+		return ErrNotFound
+	}
+	inst.TrustedKeyIDs = append([]string(nil), caps.TrustedKeyIDs...)
+	inst.TrustSource = caps.TrustSource
+	tCaps := now.UTC()
+	inst.TrustedKeysAt = &tCaps
+	inst.UpdatedAt = now
+	m.installations[instID] = inst
+	return nil
 }
 
 func (m *MemStore) FlagDuplicateIdentity(_ context.Context, instID, reason, clientIP string, now time.Time) error {
@@ -872,12 +1013,21 @@ func (m *MemStore) ListAudit(_ context.Context, limit int) ([]AuditEntry, error)
 func (m *MemStore) ReplaceAuthorityKeys(_ context.Context, recs []AuthorityKeyRecord) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	now := time.Now().UTC()
 	for id, k := range m.authorityKeys {
-		k.Active = false
-		m.authorityKeys[id] = k
+		k = normalizeAuthorityKeyRecord(k)
+		if k.State == KeyStateActive || k.Active {
+			k.Active = false
+			k.State = KeyStateRetired
+			if k.RetiredAt == nil {
+				t := now
+				k.RetiredAt = &t
+			}
+			m.authorityKeys[id] = k
+		}
 	}
 	for _, r := range recs {
-		m.authorityKeys[r.KeyID] = r
+		m.authorityKeys[r.KeyID] = normalizeAuthorityKeyRecord(r)
 	}
 	return nil
 }
@@ -947,11 +1097,19 @@ func (m *MemStore) RecoverAuthorityAndSecrets(_ context.Context, recs []Authorit
 	}
 
 	for id, k := range m.authorityKeys {
-		k.Active = false
-		m.authorityKeys[id] = k
+		k = normalizeAuthorityKeyRecord(k)
+		if k.State == KeyStateActive || k.Active {
+			k.Active = false
+			k.State = KeyStateRetired
+			if k.RetiredAt == nil {
+				t := now
+				k.RetiredAt = &t
+			}
+			m.authorityKeys[id] = k
+		}
 	}
 	for _, r := range recs {
-		m.authorityKeys[r.KeyID] = r
+		m.authorityKeys[r.KeyID] = normalizeAuthorityKeyRecord(r)
 	}
 
 	report := RecoveryResetReport{
