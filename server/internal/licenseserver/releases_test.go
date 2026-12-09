@@ -576,10 +576,24 @@ func TestReleasePromoteAndTargetedBundleDownload(t *testing.T) {
 	if badRec := h.do(http.MethodGet, "/v1/releases/"+saved.ID+"/bundle?target=freebsd", nil, viewer); badRec.Code != http.StatusBadRequest {
 		t.Fatalf("invalid target = %d, want 400", badRec.Code)
 	}
+	// The license-server record in this fixture stores only the linux-amd64 artifact.
+	// Sign a matching manifest so target selection (now manifest-first) still proves 404.
+	lsM, err := release.SignManifest(release.Manifest{
+		FormatVersion: release.FormatVersion,
+		Product:       release.ProductLicenseServer,
+		Version:       "1.0.0",
+		Channel:       release.ChannelPilot,
+		ReleasedAt:    now.Format(time.RFC3339),
+		Artifacts:     []release.ArtifactSpec{artifacts[0]},
+	}, "r1", relPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lsRawM, _ := json.Marshal(lsM)
 	lsSaved, err := st.CreateRelease(context.Background(), ReleaseRecord{
 		Product: release.ProductLicenseServer, Version: "1.0.0", Channel: release.ChannelPilot,
 		ReleasedAt: now, SignerKeyID: "r1", Verified: true,
-		Manifest: rawM, Artifacts: []release.ArtifactSpec{artifacts[0]}, StorageRelDir: release.ProductCendoryx + "/1.0.0",
+		Manifest: lsRawM, Artifacts: []release.ArtifactSpec{artifacts[0]}, StorageRelDir: release.ProductCendoryx + "/1.0.0",
 	}, "operator", "op", h.opEmail, now)
 	if err != nil {
 		t.Fatal(err)
