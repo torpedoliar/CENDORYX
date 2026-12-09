@@ -25,10 +25,39 @@ function start(binary,env,args=[]) {
 function cli(env,args) {return execFileSync(process.env.T17_CENTRAL,args,{env:{...process.env,...env},encoding:'utf8',stdio:['ignore','pipe','pipe']})}
 async function stop(p) {if(p.exitCode!==null||p.signalCode!==null)return;const done=new Promise(r=>p.once('exit',r));p.kill();await done}
 async function ready(base) {for(let i=0;i<75;i++){if((await fetch(base+'/readyz',{signal:AbortSignal.timeout(1000)}).catch(()=>null))?.ok)return;await new Promise(r=>setTimeout(r,250))}throw new Error('not ready: '+base)}
+function describeValue(v) {
+  if (v === null) return 'null'
+  if (Array.isArray(v)) return 'array'
+  return typeof v
+}
+function assertObject(v, label) {
+  assert.ok(v !== null && typeof v === 'object' && !Array.isArray(v), `${label}: expected JSON object, got ${describeValue(v)}`)
+  return v
+}
+function assertArray(v, label) {
+  assert.ok(Array.isArray(v), `${label}: expected array, got ${describeValue(v)}`)
+  return v
+}
+function assertNonEmptyString(v, label) {
+  assert.ok(typeof v === 'string' && v.length > 0, `${label}: expected non-empty string, got ${describeValue(v)}`)
+  return v
+}
+function assertBoolean(v, label) {
+  assert.ok(typeof v === 'boolean', `${label}: expected boolean, got ${describeValue(v)}`)
+  return v
+}
 async function call(base,route,status,data,cookie,method=data===undefined?'GET':'POST') {
   const r=await fetch(base+route,{method,headers:{'content-type':'application/json',...(cookie?{cookie}:{})},body:data===undefined?undefined:JSON.stringify(data),signal:AbortSignal.timeout(30000)})
   const text=await r.text();assert.equal(r.status,status,`${method} ${route}: ${r.status===status?'':text}`)
-  return {body:text?JSON.parse(text):null,cookie:r.headers.get('set-cookie')?.split(';')[0]}
+  if (status === 204) {
+    assert.equal(text, '', `${method} ${route}: expected empty body for 204, got ${text}`)
+    return {body:null,cookie:r.headers.get('set-cookie')?.split(';')[0]}
+  }
+  let body = null
+  if (text) {
+    try { body = JSON.parse(text) } catch (err) { assert.fail(`${method} ${route}: invalid JSON response (${err.message}): ${text}`) }
+  }
+  return {body,cookie:r.headers.get('set-cookie')?.split(';')[0]}
 }
 function otp(secret, step = Math.floor(Date.now()/30000)) {
   const bits=[...secret.replace(/=+$/,'')].map(c=>'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(c).toString(2).padStart(5,'0')).join('')
@@ -44,8 +73,21 @@ function nextOtp(secret) {
   usedTotpSteps.set(secret, step)
   return otp(secret, step)
 }
-function bootstrap(env) {return cli(env,['bootstrap-operator','--email','dr@example.invalid','--password',pass]).match(/TOTP_SECRET=(\S+)/)[1]}
-async function signIn(base,secret) {return (await call(base,'/v1/auth/login',200,{email:'dr@example.invalid',password:pass,totp_code:nextOtp(secret)})).cookie}
+function bootstrap(env) {
+  const out = cli(env,['bootstrap-operator','--email','dr@example.invalid','--password',pass])
+  const m = out.match(/TOTP_SECRET=(\S+)/)
+  assert.ok(m, `bootstrap-operator output missing TOTP_SECRET: ${out}`)
+  return m[1]
+}
+async function signIn(base,secret) {
+  const res = await call(base,'/v1/auth/login',200,{email:'dr@example.invalid',password:pass,totp_code:nextOtp(secret)})
+  assertObject(res.body, 'POST /v1/auth/login')
+  assertObject(res.body.operator, 'POST /v1/auth/login.operator')
+  assertNonEmptyString(res.body.operator.id, 'POST /v1/auth/login.operator.id')
+  assert.equal(res.body.totp_enrollment_required, false, 'POST /v1/auth/login.totp_enrollment_required')
+  assertNonEmptyString(res.cookie, 'POST /v1/auth/login Set-Cookie')
+  return res.cookie
+}
 async function main() {
   if (Date.now() % 30000 > 24000) await new Promise(r => setTimeout(r, 30050 - (Date.now() % 30000)))
   const ae=centralEnv('a',17831), be=centralEnv('b',17832), ce=centralEnv('c',17833,Buffer.alloc(32,18).toString('base64'))
@@ -53,31 +95,51 @@ async function main() {
   fs.writeFileSync(conf,Object.entries(ae).map(([k,v])=>`${k}=${v}\n`).join(''))
   const a=start('T17_CENTRAL',ae,['-config',conf]);await ready(ca)
   const ac=await signIn(ca,secret)
-  const keys=async (base,cookie)=>(await call(base,'/v1/authority-keys',200,undefined,cookie)).body.keys
+  const keys=async (base,cookie)=>{
+    const body = assertObject((await call(base,'/v1/authority-keys',200,undefined,cookie)).body, 'GET /v1/authority-keys')
+    const list = assertArray(body.keys, 'GET /v1/authority-keys.keys')
+    assert.ok(list.length > 0, 'GET /v1/authority-keys.keys must not be empty')
+    assertObject(list[0], 'GET /v1/authority-keys.keys[0]')
+    assertNonEmptyString(list[0].key_id, 'GET /v1/authority-keys.keys[0].key_id')
+    assertNonEmptyString(list[0].public_key, 'GET /v1/authority-keys.keys[0].public_key')
+    return list
+  }
   const [key]=await keys(ca,ac)
-  const customer=(await call(ca,'/v1/customers',201,{name:'DR test'},ac)).body
+  const customer=assertObject((await call(ca,'/v1/customers',201,{name:'DR test'},ac)).body, 'POST /v1/customers')
+  assertNonEmptyString(customer.id, 'POST /v1/customers.id')
   const mdms=[]
   for (const [i,label] of ['one','two'].entries()) {
     const port=17834+i, base=`http://127.0.0.1:${port}`
     start('T17_MDM',{CENDORYX_DATABASE_URL:db(`${prefix}_${label}`,'cendoryx_app'),CENDORYX_AUTH_ENABLED:'1',CENDORYX_LISTEN_ADDR:`127.0.0.1:${port}`,CENDORYX_LICENSE_PUBLIC_KEY:`${key.key_id}:${key.public_key}`,CENDORYX_MASTER_KEY:Buffer.alloc(32,40+i).toString('base64')})
     await ready(base)
-    const cookie=(await call(base,'/v1/auth/login',200,{email:'owner@sinarlogam.example',password:'dev-password-change-me'})).cookie
-    const code=(await call(ca,'/v1/activation-codes',201,{customer_id:customer.id,edition:'enterprise',term:'monthly',seats:50,duration_months:1,valid_hours:24},ac)).body.code
+    const loginRes=await call(base,'/v1/auth/login',200,{email:'owner@sinarlogam.example',password:'dev-password-change-me'})
+    assertObject(loginRes.body, 'MDM POST /v1/auth/login')
+    assertObject(loginRes.body.admin, 'MDM POST /v1/auth/login.admin')
+    assertNonEmptyString(loginRes.body.admin.id, 'MDM POST /v1/auth/login.admin.id')
+    const cookie=assertNonEmptyString(loginRes.cookie, 'MDM POST /v1/auth/login Set-Cookie')
+    const codeBody=assertObject((await call(ca,'/v1/activation-codes',201,{customer_id:customer.id,edition:'enterprise',term:'monthly',seats:50,duration_months:1,valid_hours:24},ac)).body, 'POST /v1/activation-codes')
+    const code=assertNonEmptyString(codeBody.code, 'POST /v1/activation-codes.code')
     await call(base,'/v1/instance/license',204,{action:'activate',url:ca,code},cookie)
-    const state=(await call(base,'/v1/license',200,undefined,cookie)).body
-    assert.equal(state.seats,50);mdms.push({base,cookie,id:state.instance_id})
+    const state=assertObject((await call(base,'/v1/license',200,undefined,cookie)).body, 'MDM GET /v1/license')
+    assert.equal(state.state,'valid','MDM GET /v1/license.state')
+    assert.equal(state.seats,50,'MDM GET /v1/license.seats')
+    assertNonEmptyString(state.instance_id,'MDM GET /v1/license.instance_id')
+    mdms.push({base,cookie,id:state.instance_id})
   }
   assert.notEqual(mdms[0].id,mdms[1].id);console.log('PASS two independently activated installations')
   const backups=path.join(root,'backups')
-  await call(ca,'/v1/settings',200,{backup_dir:backups,backup_passphrase:recovery},ac,'PUT')
-  const pack=(await call(ca,'/v1/recovery-pack',200,{passphrase:recovery,password:pass,totp_code:nextOtp(secret)},ac)).body.recovery_pack
+  const putSettings=assertObject((await call(ca,'/v1/settings',200,{backup_dir:backups,backup_passphrase:recovery},ac,'PUT')).body, 'PUT /v1/settings')
+  assert.equal(putSettings.backup_passphrase_set, true, 'PUT /v1/settings.backup_passphrase_set')
+  assert.equal(putSettings.backup_dir, backups, 'PUT /v1/settings.backup_dir')
+  const packBody=assertObject((await call(ca,'/v1/recovery-pack',200,{passphrase:recovery,password:pass,totp_code:nextOtp(secret)},ac)).body, 'POST /v1/recovery-pack')
+  const pack=assertObject(packBody.recovery_pack, 'POST /v1/recovery-pack.recovery_pack')
   const packPath=path.join(root,'recovery.json');fs.writeFileSync(packPath,JSON.stringify(pack))
-  const backup=(await call(ca,'/v1/backups/run',201,{},ac)).body
-  const zip=path.join(backups,backup.file_name)
-  assert.equal(backup.status,'succeeded');assert.equal(require('node:crypto').createHash('sha256').update(fs.readFileSync(zip)).digest('hex'),backup.sha256)
+  const backup=assertObject((await call(ca,'/v1/backups/run',201,{},ac)).body, 'POST /v1/backups/run')
+  const zip=path.join(backups,assertNonEmptyString(backup.file_name, 'POST /v1/backups/run.file_name'))
+  assert.equal(backup.status,'succeeded');assert.equal(require('node:crypto').createHash('sha256').update(fs.readFileSync(zip)).digest('hex'),assertNonEmptyString(backup.sha256, 'POST /v1/backups/run.sha256'))
   console.log('PASS application backup SHA-256 and recovery pack')
   const begin=performance.now();await stop(a);await assert.rejects(fetch(ca+'/readyz'))
-  const continuity=async()=>{for(const m of mdms){const state=(await call(m.base,'/v1/license',200,undefined,m.cookie)).body;assert.equal(state.state,'valid');await call(m.base,'/v1/devices',200,undefined,m.cookie)}}
+  const continuity=async()=>{for(const m of mdms){const state=assertObject((await call(m.base,'/v1/license',200,undefined,m.cookie)).body,'MDM GET /v1/license');assert.equal(state.state,'valid');const devBody=assertObject((await call(m.base,'/v1/devices',200,undefined,m.cookie)).body,'MDM GET /v1/devices');assertArray(devBody.devices,'MDM GET /v1/devices.devices')}}
   await continuity();console.log('PASS both installations serve devices while A is down')
   execFileSync(path.join(process.env.SystemRoot,'System32','tar.exe'),['-xf',zip,'-C',root]);assert.ok(!fs.existsSync(path.join(root,'license-server.conf')))
   const restored=path.join(root,'restored.conf')
@@ -89,21 +151,84 @@ async function main() {
   const bc=await signIn(cb,secret);assert.equal((await keys(cb,bc))[0].public_key,key.public_key)
   console.log(`PASS B ready with same authority and operator; elapsed ${((performance.now()-begin)/1000).toFixed(2)} s`)
   for(const m of mdms){
-    await call(cb,`/v1/installations/${m.id}/licenses`,201,{edition:'enterprise',term:'monthly',seats:80,months:2},bc)
+    const issued=assertObject((await call(cb,`/v1/installations/${m.id}/licenses`,201,{edition:'enterprise',term:'monthly',seats:80,months:2},bc)).body, 'POST /v1/installations/{id}/licenses')
+    assert.equal(issued.seats,80,'POST /v1/installations/{id}/licenses.seats')
+    assert.equal(issued.key_id,key.key_id,'POST /v1/installations/{id}/licenses.key_id')
     await call(m.base,'/v1/instance/license',204,{action:'switch',url:cb},m.cookie)
-    const state=(await call(m.base,'/v1/license',200,undefined,m.cookie)).body
-    assert.equal(state.seats,80);assert.equal(state.server_url,cb);assert.ok(state.last_check_in)
+    const state=assertObject((await call(m.base,'/v1/license',200,undefined,m.cookie)).body, 'MDM GET /v1/license')
+    assert.equal(state.seats,80);assert.equal(state.server_url,cb);assertNonEmptyString(state.last_check_in,'MDM GET /v1/license.last_check_in')
   }
   console.log(`PASS both renewed via B; service recovery elapsed ${((performance.now()-begin)/1000).toFixed(2)} s`)
-  const cs=bootstrap(ce);cli({...ce,CENDORYX_RECOVERY_PASSPHRASE:recovery},['restore-recovery-pack','--file',packPath]);start('T17_CENTRAL',ce);await ready(cc)
+  const cs=bootstrap(ce);cli({...ce,CENDORYX_RECOVERY_PASSPHRASE:recovery},['restore-recovery-pack','--file',packPath]);const c=start('T17_CENTRAL',ce);await ready(cc)
   const ck=await signIn(cc,cs);assert.equal((await keys(cc,ck))[0].public_key,key.public_key)
-  const emergency=(await call(cc,'/v1/customers',201,{name:'Offline DR test'},ck)).body
+  const emergency=assertObject((await call(cc,'/v1/customers',201,{name:'Offline DR test'},ck)).body, 'POST /v1/customers')
+  assertNonEmptyString(emergency.id, 'POST /v1/customers.id')
   const [m,other]=mdms
-  const request=(await call(m.base,'/v1/instance/license/request',200,undefined,m.cookie)).body
-  const signed=(await call(cc,'/v1/offline/sign',201,{customer_id:emergency.id,edition:'enterprise',term:'monthly',seats:90,months:3,request},ck)).body.license
-  await call(other.base,'/v1/instance/license',422,{action:'import',file:signed},other.cookie)
+  const request=assertObject((await call(m.base,'/v1/instance/license/request',200,undefined,m.cookie)).body, 'MDM GET /v1/instance/license/request')
+  assert.equal(request.instance_id, m.id, 'MDM GET /v1/instance/license/request.instance_id')
+  const signedBody=assertObject((await call(cc,'/v1/offline/sign',201,{customer_id:emergency.id,edition:'enterprise',term:'monthly',seats:90,months:3,request},ck)).body, 'POST /v1/offline/sign')
+  const signed=assertObject(signedBody.license, 'POST /v1/offline/sign.license')
+  const mismatch=await call(other.base,'/v1/instance/license',422,{action:'import',file:signed},other.cookie)
+  assertObject(mismatch.body, 'MDM POST /v1/instance/license 422')
+  assert.equal(mismatch.body.status, 'license_error', 'MDM POST /v1/instance/license 422 status')
   await call(m.base,'/v1/instance/license',204,{action:'import',file:signed},m.cookie)
-  assert.equal((await call(m.base,'/v1/license',200,undefined,m.cookie)).body.seats,90)
+  const importedState=assertObject((await call(m.base,'/v1/license',200,undefined,m.cookie)).body, 'MDM GET /v1/license')
+  assert.equal(importedState.seats,90)
   console.log('PASS recovered pack signs emergency file accepted only by the intended installation')
+
+  // Type E: Restore A's db.dump under C's new master key via restore-recovery-pack --reset-unreadable-secrets.
+  await stop(c)
+  pgTool('pg_restore',['--clean','--if-exists','--exit-on-error','-d',pg('c'),path.join(root,'db.dump')])
+  assert.throws(
+    ()=>cli({...ce,CENDORYX_RECOVERY_PASSPHRASE:recovery},['restore-recovery-pack','--file',packPath]),
+    err => {
+      const msg = `${err?.stderr || ''}\n${err?.message || ''}`
+      assert.match(msg, /--reset-unreadable-secrets/, `expected --reset-unreadable-secrets refusal, got: ${msg}`)
+      assert.ok(!msg.includes(recovery) && !msg.includes(centralKey), 'CLI error output must not leak secrets')
+      return true
+    }
+  )
+  const resetOut=cli({...ce,CENDORYX_RECOVERY_PASSPHRASE:recovery},['restore-recovery-pack','--file',packPath,'--reset-unreadable-secrets'])
+  assert.match(resetOut,/Restored 1 authority keys/)
+  assert.ok(!resetOut.includes(recovery)&&!resetOut.includes(centralKey))
+  const c2=start('T17_CENTRAL',ce);await ready(cc)
+  const partial=await call(cc,'/v1/auth/login',200,{email:'dr@example.invalid',password:pass})
+  assertObject(partial.body, 'POST /v1/auth/login partial')
+  assert.equal(partial.body.totp_enrollment_required,true,'POST /v1/auth/login.totp_enrollment_required')
+  assertObject(partial.body.operator, 'POST /v1/auth/login.operator')
+  assertNonEmptyString(partial.body.operator.id, 'POST /v1/auth/login.operator.id')
+  assertNonEmptyString(partial.cookie, 'POST /v1/auth/login partial Set-Cookie')
+  const blocked=await call(cc,'/v1/customers',403,undefined,partial.cookie)
+  assertObject(blocked.body, 'GET /v1/customers 403')
+  assert.equal(blocked.body.status, 'totp_enrollment_required', 'GET /v1/customers 403 status')
+  const totpSetup=assertObject((await call(cc,`/v1/operators/${partial.body.operator.id}/2fa/setup`,200,{},partial.cookie)).body, 'POST /v1/operators/{id}/2fa/setup')
+  assertNonEmptyString(totpSetup.totp_secret, 'POST /v1/operators/{id}/2fa/setup.totp_secret')
+  assertNonEmptyString(totpSetup.otpauth_uri, 'POST /v1/operators/{id}/2fa/setup.otpauth_uri')
+  const enableBody=assertObject((await call(cc,`/v1/operators/${partial.body.operator.id}/2fa/enable`,200,{password:pass,totp_secret:totpSetup.totp_secret,totp_code:nextOtp(totpSetup.totp_secret)},partial.cookie)).body, 'POST /v1/operators/{id}/2fa/enable')
+  assertObject(enableBody.operator, 'POST /v1/operators/{id}/2fa/enable.operator')
+  assert.equal(enableBody.operator.totp_enabled, true, 'POST /v1/operators/{id}/2fa/enable.operator.totp_enabled')
+  const ck2=await signIn(cc,totpSetup.totp_secret)
+  assert.equal((await keys(cc,ck2))[0].public_key,key.public_key)
+  const instsBody=assertObject((await call(cc,'/v1/installations',200,undefined,ck2)).body, 'GET /v1/installations')
+  const insts=assertArray(instsBody.installations, 'GET /v1/installations.installations')
+  assert.equal(insts.length,2)
+  for (const inst of insts) {
+    assertObject(inst, 'GET /v1/installations item')
+    assertObject(inst.latest_license, 'GET /v1/installations item.latest_license')
+    assert.equal(inst.latest_license.key_id,key.key_id)
+  }
+  const settings=assertObject((await call(cc,'/v1/settings',200,undefined,ck2)).body, 'GET /v1/settings')
+  assert.equal('settings' in settings,false,'GET /v1/settings must return top-level fields without .settings wrapper')
+  assertBoolean(settings.backup_passphrase_set,'GET /v1/settings.backup_passphrase_set')
+  assertBoolean(settings.smtp_password_set,'GET /v1/settings.smtp_password_set')
+  assertBoolean(settings.telegram_bot_token_set,'GET /v1/settings.telegram_bot_token_set')
+  assert.equal(settings.backup_passphrase_set,false)
+  assert.equal(settings.smtp_password_set,false)
+  assert.equal(settings.telegram_bot_token_set,false)
+  const auditBody=assertObject((await call(cc,'/v1/audit',200,undefined,ck2)).body, 'GET /v1/audit')
+  const auditEntries=assertArray(auditBody.entries, 'GET /v1/audit.entries')
+  assert.ok(auditEntries.some(e=>e.action==='operator.2fa_reset'))
+  assert.ok(auditEntries.some(e=>e.action==='authority_key.recovery_pack_restored'))
+  console.log('PASS Type E recovery under new master key preserves issued history and resets unreadable secrets')
 }
 main().catch(e=>{console.error(e.message);process.exitCode=1}).finally(async()=>{for(const p of processes.reverse())await stop(p);if(!process.exitCode)fs.rmSync(root,{recursive:true,force:true});else console.error('Local diagnostic logs:',root)})

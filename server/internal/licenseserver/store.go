@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -14,7 +15,14 @@ import (
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/release"
+	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 )
+
+// RecoveryResetReport lists secret-free identifiers cleared during atomic master-key recovery.
+type RecoveryResetReport struct {
+	ResetOperators  []string
+	ClearedSettings []string
+}
 
 // ErrLastOwner is returned when an update would deactivate or demote the last active owner.
 var ErrLastOwner = errors.New("cannot deactivate or demote the last active owner")
@@ -25,6 +33,7 @@ type Store interface {
 	CreateAuthorityKey(ctx context.Context, rec AuthorityKeyRecord) error
 	RotateAuthorityKey(ctx context.Context, rec AuthorityKeyRecord) error
 	ReplaceAuthorityKeys(ctx context.Context, recs []AuthorityKeyRecord) error
+	RecoverAuthorityAndSecrets(ctx context.Context, recs []AuthorityKeyRecord, box *secretbox.Box, resetUnreadableSecrets bool, now time.Time) (RecoveryResetReport, error)
 
 	CountOperators(ctx context.Context) (int, error)
 	GetSetupState(ctx context.Context) (SetupState, error)
@@ -1252,6 +1261,212 @@ func (s *PGStore) ReplaceAuthorityKeys(ctx context.Context, recs []AuthorityKeyR
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+func (s *PGStore) RecoverAuthorityAndSecrets(ctx context.Context, recs []AuthorityKeyRecord, box *secretbox.Box, resetUnreadableSecrets bool, now time.Time) (RecoveryResetReport, error) {
+	if box == nil {
+		return RecoveryResetReport{}, errors.New("master key box is required")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return RecoveryResetReport{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var completedAt *time.Time
+	err = tx.QueryRow(ctx, `SELECT completed_at FROM license_setup_state WHERE singleton = true FOR UPDATE`).Scan(&completedAt)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return RecoveryResetReport{}, err
+	}
+
+	byID := make(map[string]AuthorityKeyRecord, len(recs))
+	var activeKeyID string
+	for _, r := range recs {
+		byID[r.KeyID] = r
+		if r.Active {
+			activeKeyID = r.KeyID
+		}
+	}
+
+	// Lock existing authority keys and validate compatibility before any mutation.
+	keyRows, err := tx.Query(ctx, `SELECT key_id, public_key, private_key_sealed FROM license_authority_key ORDER BY key_id FOR UPDATE`)
+	if err != nil {
+		return RecoveryResetReport{}, err
+	}
+	type existingKey struct {
+		keyID, pub, sealed string
+	}
+	var existingKeys []existingKey
+	for keyRows.Next() {
+		var ek existingKey
+		if err := keyRows.Scan(&ek.keyID, &ek.pub, &ek.sealed); err != nil {
+			keyRows.Close()
+			return RecoveryResetReport{}, err
+		}
+		existingKeys = append(existingKeys, ek)
+	}
+	if rerr := keyRows.Err(); rerr != nil {
+		keyRows.Close()
+		return RecoveryResetReport{}, rerr
+	}
+	keyRows.Close()
+
+	for _, ek := range existingKeys {
+		if inc, ok := byID[ek.keyID]; ok {
+			if ek.pub != inc.PublicKey {
+				var hasIssued bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM license_issued WHERE key_id = $1)`, ek.keyID).Scan(&hasIssued); err != nil {
+					return RecoveryResetReport{}, err
+				}
+				if completedAt != nil || hasIssued {
+					return RecoveryResetReport{}, fmt.Errorf("%w: key %s", ErrRecoveryKeyMismatch, ek.keyID)
+				}
+			}
+		} else {
+			if _, err := box.Open(ek.sealed, authorityKeyLabel(ek.keyID)); err != nil {
+				return RecoveryResetReport{}, fmt.Errorf("%w: existing authority key %s is not in recovery pack and cannot be opened with current master key", ErrRecoveryKeyMismatch, ek.keyID)
+			}
+		}
+	}
+
+	// Inspect operator TOTP secrets and encrypted settings for readability under box.
+	opRows, err := tx.Query(ctx, `SELECT id::text, email, totp_secret_sealed FROM license_operator ORDER BY created_at, email FOR UPDATE`)
+	if err != nil {
+		return RecoveryResetReport{}, err
+	}
+	type unreadableOp struct {
+		id, email string
+	}
+	var unreadableOps []unreadableOp
+	for opRows.Next() {
+		var id, email, sealed string
+		if err := opRows.Scan(&id, &email, &sealed); err != nil {
+			opRows.Close()
+			return RecoveryResetReport{}, err
+		}
+		if sealed == "" {
+			continue
+		}
+		if _, err := box.Open(sealed, operatorTOTPLabel(email)); err != nil {
+			unreadableOps = append(unreadableOps, unreadableOp{id: id, email: email})
+		}
+	}
+	if rerr := opRows.Err(); rerr != nil {
+		opRows.Close()
+		return RecoveryResetReport{}, rerr
+	}
+	opRows.Close()
+
+	setRows, err := tx.Query(ctx, `SELECT key, value FROM license_server_settings ORDER BY key FOR UPDATE`)
+	if err != nil {
+		return RecoveryResetReport{}, err
+	}
+	var unreadableSettings []string
+	for setRows.Next() {
+		var k string
+		var v []byte
+		if err := setRows.Scan(&k, &v); err != nil {
+			setRows.Close()
+			return RecoveryResetReport{}, err
+		}
+		if isUnreadableSealedSetting(k, v, box) {
+			unreadableSettings = append(unreadableSettings, k)
+		}
+	}
+	if rerr := setRows.Err(); rerr != nil {
+		setRows.Close()
+		return RecoveryResetReport{}, rerr
+	}
+	setRows.Close()
+	sort.Strings(unreadableSettings)
+
+	if (len(unreadableOps) > 0 || len(unreadableSettings) > 0) && !resetUnreadableSecrets {
+		return RecoveryResetReport{}, fmt.Errorf("%w (%d operator 2FA secret(s), %d encrypted setting(s))",
+			ErrUnreadableSecretsRequireReset, len(unreadableOps), len(unreadableSettings))
+	}
+
+	// All pre-checks passed; apply mutations atomically inside the same transaction.
+	if _, err := tx.Exec(ctx, `UPDATE license_authority_key SET active = false WHERE active = true`); err != nil {
+		return RecoveryResetReport{}, err
+	}
+	for _, r := range recs {
+		if _, err := tx.Exec(ctx, `INSERT INTO license_authority_key (key_id, public_key, private_key_sealed, active, created_at)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (key_id) DO UPDATE SET
+				public_key = EXCLUDED.public_key,
+				private_key_sealed = EXCLUDED.private_key_sealed,
+				active = EXCLUDED.active,
+				created_at = EXCLUDED.created_at`,
+			r.KeyID, r.PublicKey, r.PrivateKeySealed, r.Active, r.CreatedAt); err != nil {
+			return RecoveryResetReport{}, mapPGErr(err)
+		}
+	}
+
+	report := RecoveryResetReport{
+		ResetOperators:  make([]string, 0, len(unreadableOps)),
+		ClearedSettings: append([]string{}, unreadableSettings...),
+	}
+	for _, op := range unreadableOps {
+		if _, err := tx.Exec(ctx, `UPDATE license_operator SET totp_secret_sealed = '', totp_last_step = NULL, updated_at = $2 WHERE id = $1::uuid`, op.id, now); err != nil {
+			return RecoveryResetReport{}, err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM license_operator_session WHERE operator_id = $1::uuid`, op.id); err != nil {
+			return RecoveryResetReport{}, err
+		}
+		if err := insertAuditTx(ctx, tx, now, "cli", op.id, "restore-recovery-pack", "operator.2fa_reset", "operator", op.id, map[string]any{
+			"email":  op.email,
+			"reason": "recovery_new_master_key",
+		}); err != nil {
+			return RecoveryResetReport{}, err
+		}
+		report.ResetOperators = append(report.ResetOperators, op.email)
+	}
+
+	clearedJSON, _ := json.Marshal(sealedSetting{Sealed: ""})
+	for _, k := range unreadableSettings {
+		if _, err := tx.Exec(ctx, `UPDATE license_server_settings SET value = $2::jsonb, updated_by = 'restore-recovery-pack', updated_at = $3 WHERE key = $1`,
+			k, string(clearedJSON), now); err != nil {
+			return RecoveryResetReport{}, err
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `INSERT INTO license_setup_state (singleton, recovery_pack_downloaded_at)
+		VALUES (true, $1)
+		ON CONFLICT (singleton) DO UPDATE SET recovery_pack_downloaded_at = EXCLUDED.recovery_pack_downloaded_at`, now); err != nil {
+		return RecoveryResetReport{}, err
+	}
+
+	tsJSON, _ := json.Marshal(now.UTC().Format(time.RFC3339))
+	staleFalse, _ := json.Marshal(false)
+	for k, val := range map[string][]byte{
+		SettingLastRecoveryPackAt: tsJSON,
+		SettingRecoveryPackStale:  staleFalse,
+	} {
+		if _, err := tx.Exec(ctx, `INSERT INTO license_server_settings (key, value, updated_by, updated_at)
+			VALUES ($1, $2::jsonb, 'restore-recovery-pack', $3)
+			ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
+			k, string(val), now); err != nil {
+			return RecoveryResetReport{}, err
+		}
+	}
+
+	if err := insertAuditTx(ctx, tx, now, "cli", "", "restore-recovery-pack", "authority_key.recovery_pack_restored", "authority_key", activeKeyID, map[string]any{
+		"restored_keys":            len(recs),
+		"active_key_id":            activeKeyID,
+		"reset_unreadable_secrets": resetUnreadableSecrets,
+		"totp_reset_count":         len(report.ResetOperators),
+		"cleared_settings":         report.ClearedSettings,
+	}); err != nil {
+		return RecoveryResetReport{}, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return RecoveryResetReport{}, err
+	}
+	return report, nil
 }
 
 func (s *PGStore) CountOperators(ctx context.Context) (int, error) {

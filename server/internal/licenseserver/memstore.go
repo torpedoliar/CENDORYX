@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/release"
+	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 )
 
 // MemStore is an in-memory Store for unit and HTTP surface tests.
@@ -875,6 +877,122 @@ func (m *MemStore) ReplaceAuthorityKeys(_ context.Context, recs []AuthorityKeyRe
 		m.authorityKeys[r.KeyID] = r
 	}
 	return nil
+}
+
+func (m *MemStore) RecoverAuthorityAndSecrets(_ context.Context, recs []AuthorityKeyRecord, box *secretbox.Box, resetUnreadableSecrets bool, now time.Time) (RecoveryResetReport, error) {
+	if box == nil {
+		return RecoveryResetReport{}, errors.New("master key box is required")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	byID := make(map[string]AuthorityKeyRecord, len(recs))
+	var activeKeyID string
+	for _, r := range recs {
+		byID[r.KeyID] = r
+		if r.Active {
+			activeKeyID = r.KeyID
+		}
+	}
+
+	for keyID, ek := range m.authorityKeys {
+		if inc, ok := byID[keyID]; ok {
+			if ek.PublicKey != inc.PublicKey {
+				hasIssued := false
+				for _, l := range m.licenses {
+					if l.KeyID == keyID {
+						hasIssued = true
+						break
+					}
+				}
+				if m.setupState.CompletedAt != nil || hasIssued {
+					return RecoveryResetReport{}, fmt.Errorf("%w: key %s", ErrRecoveryKeyMismatch, keyID)
+				}
+			}
+		} else {
+			if _, err := box.Open(ek.PrivateKeySealed, authorityKeyLabel(keyID)); err != nil {
+				return RecoveryResetReport{}, fmt.Errorf("%w: existing authority key %s is not in recovery pack and cannot be opened with current master key", ErrRecoveryKeyMismatch, keyID)
+			}
+		}
+	}
+
+	var unreadableOps []Operator
+	for _, op := range m.operators {
+		if op.TOTPSecretSealed == "" {
+			continue
+		}
+		if _, err := box.Open(op.TOTPSecretSealed, operatorTOTPLabel(op.Email)); err != nil {
+			unreadableOps = append(unreadableOps, op)
+		}
+	}
+	sort.Slice(unreadableOps, func(i, j int) bool { return unreadableOps[i].Email < unreadableOps[j].Email })
+
+	var unreadableSettings []string
+	for k, v := range m.settings {
+		if isUnreadableSealedSetting(k, v, box) {
+			unreadableSettings = append(unreadableSettings, k)
+		}
+	}
+	sort.Strings(unreadableSettings)
+
+	if (len(unreadableOps) > 0 || len(unreadableSettings) > 0) && !resetUnreadableSecrets {
+		return RecoveryResetReport{}, fmt.Errorf("%w (%d operator 2FA secret(s), %d encrypted setting(s))",
+			ErrUnreadableSecretsRequireReset, len(unreadableOps), len(unreadableSettings))
+	}
+
+	for id, k := range m.authorityKeys {
+		k.Active = false
+		m.authorityKeys[id] = k
+	}
+	for _, r := range recs {
+		m.authorityKeys[r.KeyID] = r
+	}
+
+	report := RecoveryResetReport{
+		ResetOperators:  make([]string, 0, len(unreadableOps)),
+		ClearedSettings: append([]string{}, unreadableSettings...),
+	}
+	for _, op := range unreadableOps {
+		op.TOTPSecretSealed = ""
+		op.TOTPEnabled = false
+		op.UpdatedAt = now
+		m.operators[op.ID] = op
+		delete(m.totpLastSteps, op.ID)
+		for tok, s := range m.sessions {
+			if s.Operator.ID == op.ID {
+				delete(m.sessions, tok)
+			}
+		}
+		m.appendAuditLocked(now, "cli", op.ID, "restore-recovery-pack", "operator.2fa_reset", "operator", op.ID, map[string]any{
+			"email":  op.Email,
+			"reason": "recovery_new_master_key",
+		})
+		report.ResetOperators = append(report.ResetOperators, op.Email)
+	}
+
+	clearedJSON, _ := json.Marshal(sealedSetting{Sealed: ""})
+	for _, k := range unreadableSettings {
+		m.settings[k] = append([]byte(nil), clearedJSON...)
+	}
+
+	t := now
+	m.setupState.RecoveryPackDownloadedAt = &t
+	tsJSON, _ := json.Marshal(now.UTC().Format(time.RFC3339))
+	staleFalse, _ := json.Marshal(false)
+	m.settings[SettingLastRecoveryPackAt] = tsJSON
+	m.settings[SettingRecoveryPackStale] = staleFalse
+
+	m.appendAuditLocked(now, "cli", "", "restore-recovery-pack", "authority_key.recovery_pack_restored", "authority_key", activeKeyID, map[string]any{
+		"restored_keys":            len(recs),
+		"active_key_id":            activeKeyID,
+		"reset_unreadable_secrets": resetUnreadableSecrets,
+		"totp_reset_count":         len(report.ResetOperators),
+		"cleared_settings":         report.ClearedSettings,
+	})
+	return report, nil
 }
 
 func (m *MemStore) CountOperators(context.Context) (int, error) {

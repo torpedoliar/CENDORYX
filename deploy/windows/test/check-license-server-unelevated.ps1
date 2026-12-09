@@ -317,6 +317,80 @@ try {
     WarnLegacyPreUpgradeArchives
     Check 'N-1 -> N legacy pre-upgrade warning logged' ([bool](Select-String -Path $LogFile -Pattern 'legacy N-1 pre-upgrade archive contains plaintext license-server\.conf' -Quiet)) True
     Check 'N-1 -> N legacy pre-upgrade file preserved (non-destructive)' (Test-Path $legacyPreUp) True
+
+    # WIN-10: Type E restore contract (-RecoveryPack), argv hygiene, and SCM failureflag wiring (mocked).
+    $recProbe = 'fixture-rec-probe-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $pOutRec = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $scriptCopy -Mode restore -Backup $bk -RecoveryPack (Join-Path $testRoot 'missing.json') -RecoveryPassphrase $recProbe 2>&1
+    CheckTrue 'WIN-10 -RecoveryPassphrase argv rejected' ($LASTEXITCODE -ne 0) "rc=$LASTEXITCODE"
+    Check 'WIN-10 recovery probe absent from stdout/stderr' ((($pOutRec -join "`n").Contains($recProbe))) False
+    Check 'WIN-10 recovery probe absent from setup.log' ((Get-Content -Raw $LogFile).Contains($recProbe)) False
+
+    # Mock Invoke-ScExe to verify EnsureService emits failureflag 1 for service and updater without mutating host services.
+    $script:scCalls = New-Object System.Collections.Generic.List[string]
+    function Invoke-ScExe { param([string]$commandLine) $script:scCalls.Add($commandLine) }
+    $fakeUpd = Join-Path $App 'cendoryx-updater.exe'
+    $hadFakeUpd = Test-Path -LiteralPath $fakeUpd
+    if (-not $hadFakeUpd) { Set-Content -Path $fakeUpd -Value 'stub' -NoNewline }
+    try {
+        EnsureService
+    } finally {
+        if (-not $hadFakeUpd) { Remove-Item -LiteralPath $fakeUpd -Force -ErrorAction SilentlyContinue }
+    }
+    Check 'WIN-10 EnsureService sets failureflag 1 on CendoryxLicenseServer' (@($script:scCalls | Where-Object { $_ -eq "failureflag $Service 1" }).Count -ge 1) True
+    Check 'WIN-10 EnsureService sets failureflag 1 on CendoryxLicenseUpdater' (@($script:scCalls | Where-Object { $_ -eq "failureflag $UpdaterService 1" }).Count -ge 1) True
+
+    # Create a real recovery pack + operator with 2FA sealed under old master key, snapshot DB, then restore Type E under a new master key.
+    $oldMasterLine = (Select-String -Path $Conf -Pattern '^CENDORYX_CENTRAL_MASTER_KEY=').Line
+    $pubKeyBefore = Scalar $Db 'SELECT public_key FROM license_authority_key WHERE active = true'
+    Check 'WIN-10 server started for recovery pack export' (ServerStart) True
+    $setupCode = (Get-Content -Raw (Join-Path $DataDir 'setup-code.txt')).Trim()
+    $recPassVal = 'win10-recovery-passphrase-123'
+    $recBody = @{ code = $setupCode; passphrase = $recPassVal } | ConvertTo-Json
+    $recResp = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "http://127.0.0.1:$HttpPort/v1/setup/recovery-pack" -ContentType 'application/json' -Body $recBody
+    $recPackObj = ($recResp.Content | ConvertFrom-Json).recovery_pack
+    $recPackPath = Join-Path $testRoot 'win10-recovery.json'
+    [IO.File]::WriteAllText($recPackPath, ($recPackObj | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
+    ServerStop
+
+    Exec (Join-Path $App 'cendoryx-license-server.exe') @('-config', $Conf, 'bootstrap-operator', '--email', 'win10@vendor.example', '--password', 'win10-operator-pass-123') | Out-Null
+    $snapTypeE = CreateLocalPreUpgradeSnapshot
+    $factsTypeE = Facts
+
+    # Wrong recovery passphrase fails BEFORE dropping DB or changing $Conf.
+    $confHashTypeE = (Get-FileHash $Conf -Algorithm SHA256).Hash
+    $Backup = $snapTypeE
+    $RecoveryPack = $recPackPath
+    $env:CENDORYX_RECOVERY_PASSPHRASE = 'wrong-recovery-passphrase-123'
+    $w10Wrong = try { DoRestore; $false } catch { $true }
+    Remove-Item Env:CENDORYX_RECOVERY_PASSPHRASE -ErrorAction SilentlyContinue
+    $RecoveryPack = ''
+    Check 'WIN-10 wrong recovery passphrase rejected before mutation' $w10Wrong True
+    Check 'WIN-10 DB untouched after wrong recovery passphrase' (Facts) $factsTypeE
+    Check 'WIN-10 conf untouched after wrong recovery passphrase' ((Get-FileHash $Conf -Algorithm SHA256).Hash) $confHashTypeE
+
+    # Wipe host completely and perform Type E restore with -RecoveryPack + -RecoveryPassphraseFile.
+    PgStop
+    Remove-Item -Recurse -Force $PgData, $DataDir
+    Remove-Item $Conf, ($Conf + '.pre-upgrade') -ErrorAction SilentlyContinue
+    InitCluster
+    PgStart
+
+    $recPassFilePath = Join-Path $testRoot 'rec-pass.txt'
+    [IO.File]::WriteAllText($recPassFilePath, $recPassVal, (New-Object Text.UTF8Encoding $false))
+    $Backup = $snapTypeE
+    $RecoveryPack = $recPackPath
+    $RecoveryPassphraseFile = $recPassFilePath
+    DoRestore
+    $RecoveryPack = ''
+    $RecoveryPassphraseFile = ''
+    $newMasterLine = (Select-String -Path $Conf -Pattern '^CENDORYX_CENTRAL_MASTER_KEY=').Line
+    Check 'WIN-10 Type E generated new master key' ($newMasterLine -ne $oldMasterLine) True
+    Check 'WIN-10 Type E preserved authority public key' (Scalar $Db 'SELECT public_key FROM license_authority_key WHERE active = true') $pubKeyBefore
+    Check 'WIN-10 Type E cleared unreadable operator TOTP' (Scalar $Db "SELECT totp_secret_sealed FROM license_operator WHERE email='win10@vendor.example'") ''
+    $loginBody = @{ email = 'win10@vendor.example'; password = 'win10-operator-pass-123' } | ConvertTo-Json
+    $loginResp = Invoke-WebRequest -UseBasicParsing -Method Post -Uri "http://127.0.0.1:$HttpPort/v1/auth/login" -ContentType 'application/json' -Body $loginBody
+    Check 'WIN-10 Type E operator login requires TOTP re-enrollment' ([bool]($loginResp.Content -match '"totp_enrollment_required":true')) True
+    ServerStop
 } finally {
     ServerStop
     PgStop

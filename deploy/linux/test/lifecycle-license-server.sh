@@ -178,5 +178,38 @@ check "LIN-08 same-host local snapshot restore exit" "$?" 0
 check "LIN-08 ready after local snapshot restore" "$(ready)" yes
 check "LIN-08 facts restored from local snapshot" "$(facts)" "$before"
 
+# --- LIN-09: Type E restore with --recovery-pack under a new master key ---
+rec_probe="fixture-lin09-rec-$$"
+rec_argv_out="$(bash install-license-server.sh restore /root/local-snap.tar.gz --recovery-pack /root/missing.json --recovery-passphrase "$rec_probe" 2>&1)"
+rec_argv_rc=$?
+check_true "LIN-09 --recovery-passphrase argv rejected" "[ $rec_argv_rc -ne 0 ]"
+check_true "LIN-09 probe absent from output" "! printf '%s' \"\$rec_argv_out\" | grep -Fq \"$rec_probe\""
+
+rec_pass_val="lin09-recovery-passphrase-123"
+rec_pass_file=/root/ls-rec-pass.txt
+printf '%s\n' "$rec_pass_val" >"$rec_pass_file"
+chmod 0600 "$rec_pass_file"
+setup_code="$(cat /var/lib/cendoryx-license-server/data/setup-code.txt)"
+curl -fsS -H 'Content-Type: application/json' \
+  -d "{\"code\":\"${setup_code}\",\"passphrase\":\"${rec_pass_val}\"}" \
+  "http://127.0.0.1:${PORT}/v1/setup/recovery-pack" \
+  | python3 -c "import json,sys; print(json.dumps(json.load(sys.stdin)['recovery_pack']))" >/root/lin09-recovery.json
+/opt/cendoryx-license-server/bin/cendoryx-license-server -config /etc/cendoryx-license-server/license-server.conf \
+  bootstrap-operator --email lin09@vendor.example --password lin09-operator-pass-123 >/dev/null
+pub_before="$(q 'select public_key from license_authority_key where active = true')"
+old_master="$(grep '^CENDORYX_CENTRAL_MASTER_KEY=' /etc/cendoryx-license-server/license-server.conf)"
+
+CENDORYX_RECOVERY_PASSPHRASE="wrong-recovery-passphrase" bash install-license-server.sh restore /root/local-snap.tar.gz --unattended --proxy-ip "$PROXY" --recovery-pack /root/lin09-recovery.json >/root/lin09-wrong.log 2>&1
+rc=$?
+check_true "LIN-09 wrong recovery passphrase rejected" "[ $rc -ne 0 ]"
+check "LIN-09 master key untouched after wrong recovery passphrase" "$(grep '^CENDORYX_CENTRAL_MASTER_KEY=' /etc/cendoryx-license-server/license-server.conf)" "$old_master"
+
+bash install-license-server.sh uninstall --purge --unattended >/root/lin09-purge.log 2>&1
+bash install-license-server.sh restore /root/local-snap.tar.gz --unattended --port "$PORT" --proxy-ip "$PROXY" --recovery-pack /root/lin09-recovery.json --recovery-passphrase-file "$rec_pass_file" >/root/lin09-ok.log 2>&1
+check "LIN-09 Type E restore exit" "$?" 0
+check "LIN-09 Type E ready" "$(ready)" yes
+check_true "LIN-09 Type E new master key generated" "[ \"\$(grep '^CENDORYX_CENTRAL_MASTER_KEY=' /etc/cendoryx-license-server/license-server.conf)\" != \"$old_master\" ]"
+check "LIN-09 Type E preserved authority public key" "$(q 'select public_key from license_authority_key where active = true')" "$pub_before"
+
 echo "failures: $fails"
 exit "$fails"

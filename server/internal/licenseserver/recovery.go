@@ -111,21 +111,28 @@ func OpenRecoveryPack(data []byte, passphrase string) (RecoveryPackPayload, erro
 		return RecoveryPackPayload{}, errors.New("recovery pack contains no authority keys")
 	}
 	activeCount := 0
-	for _, k := range payload.Keys {
-		if strings.TrimSpace(k.KeyID) == "" {
-			return RecoveryPackPayload{}, errors.New("recovery pack entry missing key_id")
+	seen := make(map[string]bool, len(payload.Keys))
+	for i, k := range payload.Keys {
+		keyID := strings.TrimSpace(k.KeyID)
+		if keyID == "" || len(keyID) > 64 {
+			return RecoveryPackPayload{}, errors.New("recovery pack entry has invalid key_id")
 		}
+		if seen[keyID] {
+			return RecoveryPackPayload{}, fmt.Errorf("recovery pack contains duplicate key_id %q", keyID)
+		}
+		seen[keyID] = true
+		payload.Keys[i].KeyID = keyID
 		pubRaw, err := base64.StdEncoding.DecodeString(k.PublicKey)
 		if err != nil || len(pubRaw) != ed25519.PublicKeySize {
-			return RecoveryPackPayload{}, fmt.Errorf("recovery pack key %s has invalid public key", k.KeyID)
+			return RecoveryPackPayload{}, fmt.Errorf("recovery pack key %s has invalid public key", keyID)
 		}
 		seed, err := base64.StdEncoding.DecodeString(k.PrivateSeedB64)
 		if err != nil || len(seed) != ed25519.SeedSize {
-			return RecoveryPackPayload{}, fmt.Errorf("recovery pack key %s has invalid private seed", k.KeyID)
+			return RecoveryPackPayload{}, fmt.Errorf("recovery pack key %s has invalid private seed", keyID)
 		}
 		priv := ed25519.NewKeyFromSeed(seed)
 		if derived, ok := priv.Public().(ed25519.PublicKey); !ok || !derived.Equal(ed25519.PublicKey(pubRaw)) {
-			return RecoveryPackPayload{}, fmt.Errorf("recovery pack key %s public/private mismatch", k.KeyID)
+			return RecoveryPackPayload{}, fmt.Errorf("recovery pack key %s public/private mismatch", keyID)
 		}
 		if k.Active {
 			activeCount++
@@ -135,4 +142,25 @@ func OpenRecoveryPack(data []byte, passphrase string) (RecoveryPackPayload, erro
 		return RecoveryPackPayload{}, errors.New("recovery pack must designate exactly one active key")
 	}
 	return payload, nil
+}
+
+// isUnreadableSealedSetting reports whether a server setting row holds an encrypted
+// secret that cannot be opened with box.
+func isUnreadableSealedSetting(key string, raw []byte, box *secretbox.Box) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	knownEncrypted := key == SettingSMTPPassword || key == SettingTelegramBotToken || key == SettingBackupPassphrase
+	var sw sealedSetting
+	if err := json.Unmarshal(raw, &sw); err != nil {
+		return knownEncrypted
+	}
+	if sw.Sealed == "" {
+		return false
+	}
+	if box == nil {
+		return true
+	}
+	_, err := box.Open(sw.Sealed, "ls_setting:"+key)
+	return err != nil
 }
