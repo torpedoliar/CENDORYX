@@ -497,19 +497,8 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 		if !proceed {
 			return
 		}
-		var m release.Manifest
-		if err := json.Unmarshal(rel.Manifest, &m); err != nil {
-			writeError(w, http.StatusInternalServerError, "invalid_manifest", "stored release manifest is invalid")
-			return
-		}
-		kr := resolveReleaseKeys(opts)
-		if kr.Len() > 0 {
-			if err := release.VerifyManifest(m, kr); err != nil {
-				writeError(w, http.StatusInternalServerError, "invalid_signature", "stored release manifest failed signature verification")
-				return
-			}
-		} else if err := release.ValidateManifest(m); err != nil {
-			writeError(w, http.StatusInternalServerError, "invalid_manifest", "stored release manifest is invalid")
+		m, ok := verifyStoredReleaseManifest(w, opts, rel.Manifest)
+		if !ok {
 			return
 		}
 		storageRoot, err := resolveReleaseStorageDir(r.Context(), opts)
@@ -664,19 +653,8 @@ func registerReleaseAnd2FARoutes(mux *http.ServeMux, opts Options) {
 		if !proceed {
 			return
 		}
-		var m release.Manifest
-		if err := json.Unmarshal(rel.Manifest, &m); err != nil {
-			writeError(w, http.StatusInternalServerError, "invalid_manifest", "stored release manifest is invalid")
-			return
-		}
-		kr := resolveReleaseKeys(opts)
-		if kr.Len() > 0 {
-			if err := release.VerifyManifest(m, kr); err != nil {
-				writeError(w, http.StatusInternalServerError, "invalid_signature", "stored release manifest failed signature verification")
-				return
-			}
-		} else if err := release.ValidateManifest(m); err != nil {
-			writeError(w, http.StatusInternalServerError, "invalid_manifest", "stored release manifest is invalid")
+		m, ok := verifyStoredReleaseManifest(w, opts, rel.Manifest)
+		if !ok {
 			return
 		}
 		selected := filterArtifactsForTarget(m.Artifacts, target)
@@ -788,12 +766,43 @@ func resolveReleaseStorageDir(ctx context.Context, opts Options) (string, error)
 	return dir, nil
 }
 
+const (
+	errCodeReleaseKeyUnconfigured = "release_key_unconfigured"
+	errMsgReleaseKeyUnconfigured  = "release verification keys are not configured"
+)
+
 func resolveReleaseKeys(opts Options) license.KeyRing {
 	if opts.ReleaseKeys.Len() > 0 {
 		return opts.ReleaseKeys
 	}
 	kr, _ := release.ResolveKeyRing("")
 	return kr
+}
+
+func requireReleaseKeyRing(w http.ResponseWriter, opts Options) (license.KeyRing, bool) {
+	kr := resolveReleaseKeys(opts)
+	if kr.Len() == 0 {
+		writeError(w, http.StatusServiceUnavailable, errCodeReleaseKeyUnconfigured, errMsgReleaseKeyUnconfigured)
+		return nil, false
+	}
+	return kr, true
+}
+
+func verifyStoredReleaseManifest(w http.ResponseWriter, opts Options, rawManifest []byte) (release.Manifest, bool) {
+	kr, ok := requireReleaseKeyRing(w, opts)
+	if !ok {
+		return release.Manifest{}, false
+	}
+	var m release.Manifest
+	if err := json.Unmarshal(rawManifest, &m); err != nil {
+		writeError(w, http.StatusInternalServerError, "invalid_manifest", "stored release manifest is invalid")
+		return release.Manifest{}, false
+	}
+	if err := release.VerifyManifest(m, kr); err != nil {
+		writeError(w, http.StatusInternalServerError, "invalid_signature", "stored release manifest failed signature verification")
+		return release.Manifest{}, false
+	}
+	return m, true
 }
 
 func authenticateReleaseUpload(r *http.Request, opts Options) (actorType, actorID, actorLabel string, status int, msg string) {
@@ -839,9 +848,8 @@ func handleUploadRelease(w http.ResponseWriter, r *http.Request, opts Options) {
 		return
 	}
 
-	kr := resolveReleaseKeys(opts)
-	if kr.Len() == 0 {
-		writeError(w, http.StatusServiceUnavailable, "release_key_unconfigured", "release verification keys are not configured")
+	kr, ok := requireReleaseKeyRing(w, opts)
+	if !ok {
 		return
 	}
 	storageRoot, err := resolveReleaseStorageDir(r.Context(), opts)

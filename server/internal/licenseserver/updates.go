@@ -140,16 +140,15 @@ func verifyInstallationReleaseRequest(w http.ResponseWriter, r *http.Request, op
 }
 
 func checkReleaseRecordEntitlement(rec ReleaseRecord, currentVersion string, lp *license.Payload, noLicReason string, kr license.KeyRing, now time.Time) (release.Manifest, bool, string) {
+	if kr.Len() == 0 {
+		return release.Manifest{}, false, errMsgReleaseKeyUnconfigured
+	}
 	var m release.Manifest
 	if err := json.Unmarshal(rec.Manifest, &m); err != nil {
 		return release.Manifest{}, false, "invalid manifest"
 	}
-	if kr.Len() > 0 {
-		if err := release.VerifyManifest(m, kr); err != nil {
-			return m, false, "untrusted release signature: " + err.Error()
-		}
-	} else if err := release.ValidateManifest(m); err != nil {
-		return m, false, "invalid manifest: " + err.Error()
+	if err := release.VerifyManifest(m, kr); err != nil {
+		return m, false, "untrusted release signature: " + err.Error()
 	}
 	if noLicReason != "" {
 		return m, false, noLicReason
@@ -290,7 +289,10 @@ func handleInstallationReleaseDownload(w http.ResponseWriter, r *http.Request, o
 			return
 		}
 	}
-	kr := resolveReleaseKeys(opts)
+	kr, ok := requireReleaseKeyRing(w, opts)
+	if !ok {
+		return
+	}
 	m, eligible, reason := checkReleaseRecordEntitlement(rec, req.CurrentVersion, lp, noLicReason, kr, opts.now())
 	if !eligible {
 		writeError(w, http.StatusForbidden, "entitlement_denied", reason)
@@ -767,8 +769,12 @@ func triggerSelfUpdateByRelease(ctx context.Context, opts Options, uc *updater.C
 	if rec.YankedAt != nil {
 		return UpdateRun{}, http.StatusForbidden, "release_yanked", "release has been yanked"
 	}
+	kr := resolveReleaseKeys(opts)
+	if kr.Len() == 0 {
+		return UpdateRun{}, http.StatusServiceUnavailable, errCodeReleaseKeyUnconfigured, errMsgReleaseKeyUnconfigured
+	}
 	curVer := buildinfo.Current().Version
-	m, eligible, reason := checkReleaseRecordEntitlement(rec, curVer, nil, "", resolveReleaseKeys(opts), opts.now())
+	m, eligible, reason := checkReleaseRecordEntitlement(rec, curVer, nil, "", kr, opts.now())
 	if !eligible {
 		return UpdateRun{}, http.StatusForbidden, "entitlement_denied", reason
 	}
@@ -924,6 +930,9 @@ func StartUpdateScheduler(ctx context.Context, opts Options) {
 			}
 			curVer := buildinfo.Current().Version
 			kr := resolveReleaseKeys(opts)
+			if kr.Len() == 0 {
+				continue
+			}
 			var best *ReleaseRecord
 			for i := range list {
 				rec := list[i]
