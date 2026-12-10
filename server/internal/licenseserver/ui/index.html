@@ -71,6 +71,11 @@
                   <label for="wiz-totp-code">Kode 6-digit saat ini dari Authenticator</label>
                   <input id="wiz-totp-code" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
                 </div>
+                <label class="checkbox-row">
+                  <input id="wiz-skip-2fa" type="checkbox" />
+                  <span>Lewati untuk sekarang <span class="muted">(tidak disarankan — Anda dapat mengaktifkannya nanti dari Pengaturan → Keamanan 2FA saya, atau tab Operator)</span></span>
+                </label>
+                <p class="muted mt-sm">Kode setup dan paket pemulihan tetap wajib pada kedua jalur. Selama 2FA belum aktif, operasi sensitif (ekspor paket pemulihan, rotasi kunci, rekey, dan pengelolaan 2FA akun lain) tetap tertutup.</p>
               </div>
               <div class="form-grid-2 mt-md">
                 <div class="field">
@@ -206,7 +211,7 @@
             <input id="login-password" type="password" autocomplete="current-password" required />
           </div>
           <div class="field">
-            <label for="login-totp">Kode Authenticator (opsional — wajib jika 2FA aktif)</label>
+            <label for="login-totp">Kode Authenticator (opsional — wajib jika 2FA aktif; jika setup awal memakai "Lewati untuk sekarang", aktifkan nanti dari Pengaturan → Keamanan 2FA saya)</label>
             <input id="login-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" />
           </div>
           <button type="submit" class="btn primary mt-xs">Masuk</button>
@@ -1079,6 +1084,28 @@
                 <div class="form-actions">
                   <span class="muted">Perubahan diterapkan segera setelah disimpan.</span>
                   <button type="submit" id="settings-save-btn" class="btn primary">Simpan Pengaturan</button>
+                </div>
+              </form>
+            </div>
+
+            <div class="card hidden" id="settings-2fa-panel">
+              <h2>Keamanan 2FA saya</h2>
+              <p class="muted mb-sm">Akun ini dibuat pada setup awal tanpa 2FA TOTP ("Lewati untuk sekarang"). Disarankan mengaktifkannya sekarang: daftarkan rahasia berikut ke aplikasi authenticator lalu konfirmasi dengan kode 6-digit. Setelah aktif, sesi saat ini dicabut dan Anda masuk kembali dengan kode authenticator.</p>
+              <div class="notice mb-sm">
+                <div><strong>Rahasia 2FA TOTP Anda:</strong></div>
+                <code id="settings-2fa-secret" data-testid="settings-2fa-secret"></code>
+              </div>
+              <form id="settings-2fa-form" class="stack">
+                <div class="field">
+                  <label for="settings-2fa-password">Kata sandi Anda</label>
+                  <input id="settings-2fa-password" type="password" autocomplete="current-password" required />
+                </div>
+                <div class="field">
+                  <label for="settings-2fa-code">Kode 6-digit dari Authenticator</label>
+                  <input id="settings-2fa-code" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
+                </div>
+                <div>
+                  <button type="submit" id="settings-2fa-submit-btn" class="btn primary">Verifikasi &amp; Aktifkan 2FA</button>
                 </div>
               </form>
             </div>

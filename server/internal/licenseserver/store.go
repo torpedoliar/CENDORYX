@@ -343,9 +343,9 @@ func (s *PGStore) RevokeAuthorityKey(ctx context.Context, keyID string, now time
 func (s *PGStore) GetOperatorByEmail(ctx context.Context, email string) (Operator, error) {
 	norm := auth.NormalizeEmail(email)
 	var op Operator
-	err := s.pool.QueryRow(ctx, `SELECT id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at
+	err := s.pool.QueryRow(ctx, `SELECT id::text, email, display_name, role, password_hash, totp_secret_sealed, totp_deferred, active, created_at, updated_at
 		FROM license_operator WHERE email = $1`, norm).
-		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.Active, &op.CreatedAt, &op.UpdatedAt)
+		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.TotpDeferred, &op.Active, &op.CreatedAt, &op.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Operator{}, ErrNotFound
 	}
@@ -355,9 +355,9 @@ func (s *PGStore) GetOperatorByEmail(ctx context.Context, email string) (Operato
 
 func (s *PGStore) GetOperator(ctx context.Context, id string) (Operator, error) {
 	var op Operator
-	err := s.pool.QueryRow(ctx, `SELECT id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at
+	err := s.pool.QueryRow(ctx, `SELECT id::text, email, display_name, role, password_hash, totp_secret_sealed, totp_deferred, active, created_at, updated_at
 		FROM license_operator WHERE id = $1::uuid`, id).
-		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.Active, &op.CreatedAt, &op.UpdatedAt)
+		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.TotpDeferred, &op.Active, &op.CreatedAt, &op.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Operator{}, ErrNotFound
 	}
@@ -366,7 +366,7 @@ func (s *PGStore) GetOperator(ctx context.Context, id string) (Operator, error) 
 }
 
 func (s *PGStore) ListOperators(ctx context.Context) ([]Operator, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at
+	rows, err := s.pool.Query(ctx, `SELECT id::text, email, display_name, role, password_hash, totp_secret_sealed, totp_deferred, active, created_at, updated_at
 		FROM license_operator ORDER BY created_at, email`)
 	if err != nil {
 		return nil, err
@@ -375,7 +375,7 @@ func (s *PGStore) ListOperators(ctx context.Context) ([]Operator, error) {
 	out := []Operator{}
 	for rows.Next() {
 		var op Operator
-		if err := rows.Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.Active, &op.CreatedAt, &op.UpdatedAt); err != nil {
+		if err := rows.Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.TotpDeferred, &op.Active, &op.CreatedAt, &op.UpdatedAt); err != nil {
 			return nil, err
 		}
 		op.TOTPEnabled = op.TOTPSecretSealed != ""
@@ -388,11 +388,11 @@ func (s *PGStore) CreateOperator(ctx context.Context, in OperatorCreate, now tim
 	id := newUUIDString()
 	email := auth.NormalizeEmail(in.Email)
 	var op Operator
-	err := s.pool.QueryRow(ctx, `INSERT INTO license_operator (id, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, true, $7, $7)
-		RETURNING id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at`,
-		id, email, strings.TrimSpace(in.DisplayName), in.Role, in.PasswordHash, in.TOTPSecretSealed, now).
-		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.Active, &op.CreatedAt, &op.UpdatedAt)
+	err := s.pool.QueryRow(ctx, `INSERT INTO license_operator (id, email, display_name, role, password_hash, totp_secret_sealed, totp_deferred, active, created_at, updated_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $8, true, $7, $7)
+		RETURNING id::text, email, display_name, role, password_hash, totp_secret_sealed, totp_deferred, active, created_at, updated_at`,
+		id, email, strings.TrimSpace(in.DisplayName), in.Role, in.PasswordHash, in.TOTPSecretSealed, now, in.SkipTOTPEnrollment && in.TOTPSecretSealed == "").
+		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.TotpDeferred, &op.Active, &op.CreatedAt, &op.UpdatedAt)
 	op.TOTPEnabled = op.TOTPSecretSealed != ""
 	return op, mapPGErr(err)
 }
@@ -415,9 +415,9 @@ func (s *PGStore) UpdateOperator(ctx context.Context, id string, in OperatorUpda
 	}
 
 	var cur Operator
-	err = tx.QueryRow(ctx, `SELECT id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at
+	err = tx.QueryRow(ctx, `SELECT id::text, email, display_name, role, password_hash, totp_secret_sealed, totp_deferred, active, created_at, updated_at
 		FROM license_operator WHERE id = $1::uuid FOR UPDATE`, id).
-		Scan(&cur.ID, &cur.Email, &cur.DisplayName, &cur.Role, &cur.PasswordHash, &cur.TOTPSecretSealed, &cur.Active, &cur.CreatedAt, &cur.UpdatedAt)
+		Scan(&cur.ID, &cur.Email, &cur.DisplayName, &cur.Role, &cur.PasswordHash, &cur.TOTPSecretSealed, &cur.TotpDeferred, &cur.Active, &cur.CreatedAt, &cur.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Operator{}, ErrNotFound
 	}
@@ -466,11 +466,12 @@ func (s *PGStore) UpdateOperator(ctx context.Context, id string, in OperatorUpda
 	err = tx.QueryRow(ctx, `UPDATE license_operator
 		SET display_name = $2, role = $3, active = $4, totp_secret_sealed = $5,
 			totp_last_step = CASE WHEN $7 THEN NULL ELSE totp_last_step END,
+			totp_deferred = totp_deferred AND NOT ($7 AND $5::text <> ''),
 			updated_at = $6
 		WHERE id = $1::uuid
-		RETURNING id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at`,
+		RETURNING id::text, email, display_name, role, password_hash, totp_secret_sealed, totp_deferred, active, created_at, updated_at`,
 		id, newDisplayName, newRole, newActive, newTOTPSealed, now, totpChanged).
-		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.Active, &op.CreatedAt, &op.UpdatedAt)
+		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.TotpDeferred, &op.Active, &op.CreatedAt, &op.UpdatedAt)
 	if err != nil {
 		return Operator{}, mapPGErr(err)
 	}
@@ -507,12 +508,12 @@ func (s *PGStore) CreateSession(ctx context.Context, operatorID string, tokenHas
 func (s *PGStore) LookupSession(ctx context.Context, tokenHash []byte, now time.Time) (OperatorSession, error) {
 	var out OperatorSession
 	out.TokenHash = tokenHash
-	err := s.pool.QueryRow(ctx, `SELECT s.expires_at, o.id::text, o.email, o.display_name, o.role, o.password_hash, o.totp_secret_sealed, o.active, o.created_at, o.updated_at
+	err := s.pool.QueryRow(ctx, `SELECT s.expires_at, o.id::text, o.email, o.display_name, o.role, o.password_hash, o.totp_secret_sealed, o.totp_deferred, o.active, o.created_at, o.updated_at
 		FROM license_operator_session s
 		JOIN license_operator o ON o.id = s.operator_id
 		WHERE s.token_hash = $1 AND s.expires_at > $2 AND o.active = true`, tokenHash, now).
 		Scan(&out.ExpiresAt, &out.Operator.ID, &out.Operator.Email, &out.Operator.DisplayName, &out.Operator.Role,
-			&out.Operator.PasswordHash, &out.Operator.TOTPSecretSealed, &out.Operator.Active, &out.Operator.CreatedAt, &out.Operator.UpdatedAt)
+			&out.Operator.PasswordHash, &out.Operator.TOTPSecretSealed, &out.Operator.TotpDeferred, &out.Operator.Active, &out.Operator.CreatedAt, &out.Operator.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return OperatorSession{}, ErrNotFound
 	}
@@ -1673,7 +1674,7 @@ func (s *PGStore) RecoverAuthorityAndSecrets(ctx context.Context, recs []Authori
 		ClearedSettings: append([]string{}, unreadableSettings...),
 	}
 	for _, op := range unreadableOps {
-		if _, err := tx.Exec(ctx, `UPDATE license_operator SET totp_secret_sealed = '', totp_last_step = NULL, updated_at = $2 WHERE id = $1::uuid`, op.id, now); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE license_operator SET totp_secret_sealed = '', totp_last_step = NULL, totp_deferred = false, updated_at = $2 WHERE id = $1::uuid`, op.id, now); err != nil {
 			return RecoveryResetReport{}, err
 		}
 		if _, err := tx.Exec(ctx, `DELETE FROM license_operator_session WHERE operator_id = $1::uuid`, op.id); err != nil {
@@ -1782,11 +1783,11 @@ func (s *PGStore) CompleteSetup(ctx context.Context, in OperatorCreate, initialS
 	id := newUUIDString()
 	email := auth.NormalizeEmail(in.Email)
 	var op Operator
-	if err := tx.QueryRow(ctx, `INSERT INTO license_operator (id, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, true, $7, $7)
-		RETURNING id::text, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at`,
-		id, email, strings.TrimSpace(in.DisplayName), in.Role, in.PasswordHash, in.TOTPSecretSealed, now).
-		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.Active, &op.CreatedAt, &op.UpdatedAt); err != nil {
+	if err := tx.QueryRow(ctx, `INSERT INTO license_operator (id, email, display_name, role, password_hash, totp_secret_sealed, totp_deferred, active, created_at, updated_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, $8, true, $7, $7)
+		RETURNING id::text, email, display_name, role, password_hash, totp_secret_sealed, totp_deferred, active, created_at, updated_at`,
+		id, email, strings.TrimSpace(in.DisplayName), in.Role, in.PasswordHash, in.TOTPSecretSealed, now, in.SkipTOTPEnrollment && in.TOTPSecretSealed == "").
+		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.TotpDeferred, &op.Active, &op.CreatedAt, &op.UpdatedAt); err != nil {
 		return Operator{}, mapPGErr(err)
 	}
 

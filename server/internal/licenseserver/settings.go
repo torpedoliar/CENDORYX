@@ -62,7 +62,11 @@ type SetupState struct {
 }
 
 type SetupStatus struct {
-	Required               bool               `json:"required"`
+	Required bool `json:"required"`
+	// TotpSkipAvailable tells the wizard it may offer the first-owner "skip for now" path
+	// (MDM #225): true only while first-run setup is still pending. When setup is complete
+	// the wizard never runs, so the field is always false outside fresh installs.
+	TotpSkipAvailable      bool               `json:"totp_skip_available"`
 	RecoveryPackDownloaded bool               `json:"recovery_pack_downloaded"`
 	OperatorCount          int                `json:"operator_count"`
 	PublicKeys             []AuthorityKeyInfo `json:"public_keys,omitempty"`

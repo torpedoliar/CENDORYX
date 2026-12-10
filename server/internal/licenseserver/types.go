@@ -127,16 +127,21 @@ type AuthorityKeyInfo struct {
 }
 
 type Operator struct {
-	ID               string    `json:"id"`
-	Email            string    `json:"email"`
-	DisplayName      string    `json:"display_name"`
-	Role             string    `json:"role"`
-	PasswordHash     string    `json:"-"`
-	TOTPSecretSealed string    `json:"-"`
-	TOTPEnabled      bool      `json:"totp_enabled"`
-	Active           bool      `json:"active"`
-	CreatedAt        time.Time `json:"created_at"`
-	UpdatedAt        time.Time `json:"updated_at"`
+	ID               string `json:"id"`
+	Email            string `json:"email"`
+	DisplayName      string `json:"display_name"`
+	Role             string `json:"role"`
+	PasswordHash     string `json:"-"`
+	TOTPSecretSealed string `json:"-"`
+	TOTPEnabled      bool   `json:"totp_enabled"`
+	// TotpDeferred is the server-truth first-run skip state (MDM #225): true only for the
+	// first owner created by a fresh-install setup that explicitly skipped TOTP enrollment.
+	// It is never set by any other creation/upsert path, and cleared atomically whenever a
+	// TOTP secret is written (enroll or reset), so it cannot outlive an enrolled factor.
+	TotpDeferred bool      `json:"totp_deferred"`
+	Active       bool      `json:"active"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
 }
 
 type ReleaseToken struct {
@@ -189,6 +194,10 @@ type OperatorCreate struct {
 	Role             string
 	PasswordHash     string
 	TOTPSecretSealed string
+	// SkipTOTPEnrollment records the explicit first-owner fresh-install skip (MDM #225).
+	// Set only together with an empty TOTPSecretSealed by the setup handler; ignored
+	// whenever a TOTP secret is provided, and never honored by normal operator creation.
+	SkipTOTPEnrollment bool
 }
 
 type OperatorUpdate struct {

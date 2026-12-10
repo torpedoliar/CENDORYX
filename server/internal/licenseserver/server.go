@@ -176,7 +176,7 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("GET /v1/auth/me", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, op Operator) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"operator":                 op,
-			"totp_enrollment_required": op.Role != RoleViewer && !op.TOTPEnabled,
+			"totp_enrollment_required": op.Role != RoleViewer && !op.TOTPEnabled && !op.TotpDeferred,
 		})
 	}))
 
@@ -1416,7 +1416,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request, opts Options) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"operator":                 op,
 		"expires_at":               expires.UTC().Format(time.RFC3339),
-		"totp_enrollment_required": op.Role != RoleViewer && !op.TOTPEnabled,
+		"totp_enrollment_required": op.Role != RoleViewer && !op.TOTPEnabled && !op.TotpDeferred,
 	})
 }
 
@@ -1786,7 +1786,10 @@ func requireRole(opts Options, minRole string, next func(http.ResponseWriter, *h
 			writeError(w, http.StatusUnauthorized, "unauthenticated", "session invalid or expired")
 			return
 		}
-		if sess.Operator.Role != RoleViewer && !sess.Operator.TOTPEnabled {
+		// Unenrolled non-viewer accounts are confined to self-enrollment/logout — except the
+		// first-run deferred owner (MDM #225), whose server-truth TotpDeferred flag admits the
+		// console but never step-up: every step-up handler re-checks a real enrolled factor.
+		if sess.Operator.Role != RoleViewer && !sess.Operator.TOTPEnabled && !sess.Operator.TotpDeferred {
 			if !isAllowedUnenrolledRoute(r, sess.Operator.ID) {
 				writeError(w, http.StatusForbidden, "totp_enrollment_required", "2FA TOTP enrollment is required before accessing the console")
 				return
