@@ -834,6 +834,11 @@ func authenticateReleaseUpload(r *http.Request, opts Options) (actorType, actorI
 	if sess.Operator.Role != RoleOwner {
 		return "", "", "", http.StatusForbidden, "only owner operators can upload releases"
 	}
+	// A deferred first-run owner has no enrolled factor; publishing signed releases is an
+	// administrative mutation, so it is closed until TOTP is enabled (fail closed).
+	if !sess.Operator.TOTPEnabled {
+		return "", "", "", http.StatusForbidden, "2FA TOTP must be enabled before publishing releases"
+	}
 	return "operator", sess.Operator.ID, sess.Operator.Email, 0, ""
 }
 

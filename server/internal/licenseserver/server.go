@@ -176,7 +176,7 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("GET /v1/auth/me", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, op Operator) {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"operator":                 op,
-			"totp_enrollment_required": op.Role != RoleViewer && !op.TOTPEnabled,
+			"totp_enrollment_required": op.Role != RoleViewer && !op.TOTPEnabled && !op.TotpDeferred,
 		})
 	}))
 
@@ -1416,7 +1416,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request, opts Options) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"operator":                 op,
 		"expires_at":               expires.UTC().Format(time.RFC3339),
-		"totp_enrollment_required": op.Role != RoleViewer && !op.TOTPEnabled,
+		"totp_enrollment_required": op.Role != RoleViewer && !op.TOTPEnabled && !op.TotpDeferred,
 	})
 }
 
@@ -1786,8 +1786,17 @@ func requireRole(opts Options, minRole string, next func(http.ResponseWriter, *h
 			writeError(w, http.StatusUnauthorized, "unauthenticated", "session invalid or expired")
 			return
 		}
+		// Unenrolled non-viewer accounts are confined to self-enrollment/logout. The first-run
+		// deferred owner (MDM #225) is further limited to self-service routes: read-only GETs
+		// and its own 2FA setup/enable. Any non-GET route outside that set is refused here, so
+		// sensitive admin mutations never rely solely on per-handler step-up checks.
 		if sess.Operator.Role != RoleViewer && !sess.Operator.TOTPEnabled {
-			if !isAllowedUnenrolledRoute(r, sess.Operator.ID) {
+			if sess.Operator.TotpDeferred {
+				if r.Method != http.MethodGet && !isAllowedUnenrolledRoute(r, sess.Operator.ID) {
+					writeError(w, http.StatusForbidden, "totp_required", "2FA TOTP must be enabled before performing this action")
+					return
+				}
+			} else if !isAllowedUnenrolledRoute(r, sess.Operator.ID) {
 				writeError(w, http.StatusForbidden, "totp_enrollment_required", "2FA TOTP enrollment is required before accessing the console")
 				return
 			}

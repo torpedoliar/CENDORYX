@@ -297,6 +297,10 @@ func (m *MemStore) UpdateOperator(_ context.Context, id string, in OperatorUpdat
 	totpChanged := in.TOTPSecretSealed != nil
 	if totpChanged {
 		op.TOTPSecretSealed = *in.TOTPSecretSealed
+		if *in.TOTPSecretSealed != "" {
+			// Enrolled/replaced factor: the first-run skip cannot outlive it.
+			op.TotpDeferred = false
+		}
 	}
 	if cur.Role == RoleOwner && cur.Active && (op.Role != RoleOwner || !op.Active) {
 		activeOwners := 0
@@ -1199,6 +1203,7 @@ func (m *MemStore) CompleteSetup(_ context.Context, in OperatorCreate, initialSe
 		PasswordHash:     in.PasswordHash,
 		TOTPSecretSealed: in.TOTPSecretSealed,
 		TOTPEnabled:      in.TOTPSecretSealed != "",
+		TotpDeferred:     in.SkipTOTPEnrollment && in.TOTPSecretSealed == "",
 		Active:           true,
 		CreatedAt:        now,
 		UpdatedAt:        now,

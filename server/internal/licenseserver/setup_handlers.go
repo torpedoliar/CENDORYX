@@ -71,6 +71,7 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 		}
 		resp := SetupStatus{
 			Required:               pending,
+			TotpSkipAvailable:      pending,
 			RecoveryPackDownloaded: st.RecoveryPackDownloadedAt != nil,
 		}
 		if pending && opts.Authority != nil {
@@ -263,12 +264,16 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 			return
 		}
 		var req struct {
-			Code                 string  `json:"code"`
-			Email                string  `json:"email"`
-			DisplayName          string  `json:"display_name"`
-			Password             string  `json:"password"`
-			TOTPSecret           string  `json:"totp_secret"`
-			TOTPCode             string  `json:"totp_code"`
+			Code        string `json:"code"`
+			Email       string `json:"email"`
+			DisplayName string `json:"display_name"`
+			Password    string `json:"password"`
+			TOTPSecret  string `json:"totp_secret"`
+			TOTPCode    string `json:"totp_code"`
+			// SkipTOTPEnrollment is the explicit first-owner "skip for now" choice (MDM #225).
+			// Only honored in this first-install handler, together with a valid setup code and
+			// the mandatory recovery-pack gate; any TOTP material in the same request wins.
+			SkipTOTPEnrollment   bool    `json:"skip_totp_enrollment"`
 			PublicURL            *string `json:"public_url"`
 			TrustedProxies       *string `json:"trusted_proxies"`
 			SMTPAddr             *string `json:"smtp_addr"`
@@ -308,18 +313,29 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 		now := opts.now()
 		totpSecret := strings.TrimSpace(req.TOTPSecret)
 		totpCode := strings.TrimSpace(req.TOTPCode)
-		if totpSecret == "" || totpCode == "" {
-			writeError(w, http.StatusBadRequest, "invalid_request", "owner account requires 2FA TOTP enrollment")
-			return
-		}
-		if auth.VerifyTOTP(totpSecret, totpCode, now) != nil {
-			writeError(w, http.StatusBadRequest, "invalid_request", "valid 2FA TOTP secret and 6-digit code are required")
-			return
-		}
-		sealedTOTP, err := opts.Box.Seal([]byte(totpSecret), operatorTOTPLabel(email))
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "error", "failed to seal 2FA secret")
-			return
+		skipTOTP := false
+		var sealedTOTP string
+		if totpSecret == "" && totpCode == "" && req.SkipTOTPEnrollment {
+			// MDM #225: explicit skip is honored only here — first-run setup of the first
+			// owner, after the setup-code and recovery-pack gates above. The deferral is
+			// stored atomically with the operator row by CompleteSetup; every step-up and
+			// other-account factor operation still fail-closes for this account.
+			skipTOTP = true
+		} else {
+			if totpSecret == "" || totpCode == "" {
+				writeError(w, http.StatusBadRequest, "invalid_request", "owner account requires 2FA TOTP enrollment")
+				return
+			}
+			if auth.VerifyTOTP(totpSecret, totpCode, now) != nil {
+				writeError(w, http.StatusBadRequest, "invalid_request", "valid 2FA TOTP secret and 6-digit code are required")
+				return
+			}
+			sealed, err := opts.Box.Seal([]byte(totpSecret), operatorTOTPLabel(email))
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "error", "failed to seal 2FA secret")
+				return
+			}
+			sealedTOTP = sealed
 		}
 
 		initialSettings, _, err := validateAndPrepareSettingsPatch(SettingsPatch{
@@ -351,11 +367,12 @@ func registerSetupRoutes(mux *http.ServeMux, opts Options) {
 		}
 
 		op, err := opts.Store.CompleteSetup(r.Context(), OperatorCreate{
-			Email:            email,
-			DisplayName:      req.DisplayName,
-			Role:             RoleOwner,
-			PasswordHash:     passHash,
-			TOTPSecretSealed: sealedTOTP,
+			Email:              email,
+			DisplayName:        req.DisplayName,
+			Role:               RoleOwner,
+			PasswordHash:       passHash,
+			TOTPSecretSealed:   sealedTOTP,
+			SkipTOTPEnrollment: skipTOTP,
 		}, initialSettings, now)
 		if errors.Is(err, ErrDuplicate) {
 			writeError(w, http.StatusGone, "setup_complete", "setup has already been completed")

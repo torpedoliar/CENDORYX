@@ -15,7 +15,10 @@
     audit: [],
     setupCode: '',
     setupTotpSecret: '',
-    pending2FASecret: ''
+    pending2FASecret: '',
+    // Settings self-enrollment keeps its own secret so the admin/operator form state
+    // (pending2FASecret) is never overwritten by the owner's own enrollment flow.
+    settings2FASecret: ''
   };
 
   const $ = (id) => document.getElementById(id);
@@ -978,7 +981,7 @@
     }
     updateTopbarClock();
     if (!clockTimer) clockTimer = setInterval(updateTopbarClock, 1000);
-    const needs2FAEnroll = op.role !== 'viewer' && !op.totp_enabled;
+    const needs2FAEnroll = op.role !== 'viewer' && !op.totp_enabled && !op.totp_deferred;
     const isOwner = op.role === 'owner' && !needs2FAEnroll;
     const isViewer = op.role === 'viewer';
     document.querySelectorAll('.owner-only').forEach((el) => el.classList.toggle('hidden', !isOwner));
@@ -1005,12 +1008,58 @@
     navigate('overview', false);
     renderOverview();
     await loadAll().catch(() => {});
+    if (!op.totp_enabled) {
+      // Deferred first owner (or any unenrolled owner reaching the console): offer the same
+      // self-service enrollment from Settings instead of the forced panel.
+      await setupDeferredSettings2FA(op);
+    } else if ($('settings-2fa-panel')) {
+      $('settings-2fa-panel').classList.add('hidden');
+    }
+  }
+
+  async function setupDeferredSettings2FA(op) {
+    const panel = $('settings-2fa-panel');
+    if (!panel || !op) return;
+    panel.classList.remove('hidden');
+    try {
+      const res = await api('POST', '/v1/operators/' + op.id + '/2fa/setup', {});
+      state.settings2FASecret = res.data.totp_secret;
+      if ($('settings-2fa-secret')) $('settings-2fa-secret').textContent = res.data.totp_secret + ' (' + res.data.otpauth_uri + ')';
+    } catch (e) {
+      showAlert(e.message, true);
+    }
+  }
+
+  if ($('settings-2fa-form')) {
+    $('settings-2fa-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      clearAlert();
+      const op = state.operator;
+      if (!op || !state.settings2FASecret) return;
+      try {
+        await api('POST', '/v1/operators/' + op.id + '/2fa/enable', {
+          totp_secret: state.settings2FASecret,
+          totp_code: $('settings-2fa-code').value,
+          password: $('settings-2fa-password').value
+        });
+        // The server revoked every session for this account when the factor changed;
+        // send the user to login instead of rendering a raw 401 from the next request.
+        state.settings2FASecret = '';
+        $('settings-2fa-password').value = '';
+        $('settings-2fa-code').value = '';
+        signOutToLogin('2FA berhasil diaktifkan. Silakan masuk kembali dengan kode Authenticator Anda.');
+      } catch (e) {
+        showAlert(e.message, true);
+      }
+    });
   }
 
   function showSetupWizard(statusData) {
     $('login-view').classList.add('hidden');
     $('console-view').classList.add('hidden');
     $('setup-view').classList.remove('hidden');
+    const skipRow = $('wiz-skip-2fa');
+    if (skipRow) skipRow.closest('label').classList.toggle('hidden', !(statusData && statusData.totp_skip_available));
     if (statusData && statusData.recovery_pack_downloaded) {
       $('wiz-pack-status').className = 'pill ok';
       $('wiz-pack-status').textContent = 'Paket pemulihan tersimpan';
@@ -1062,6 +1111,7 @@
       $('wiz-enable-2fa').checked = true;
       $('wiz-totp-box').classList.remove('hidden');
       $('wiz-totp-code').required = true;
+      if ($('wiz-skip-2fa')) { $('wiz-skip-2fa').checked = false; $('wiz-skip-2fa').addEventListener('change', syncWizardSkipState); }
       const totpRes = await api('POST', '/v1/setup/totp', { email: $('wiz-email').value || '' });
       state.setupTotpSecret = totpRes.data.totp_secret;
       $('wiz-totp-secret').textContent = totpRes.data.totp_secret + ' (' + totpRes.data.otpauth_uri + ')';
@@ -1133,11 +1183,28 @@
     $('set-backup-pass').addEventListener('input', syncBackupToggleState);
   }
 
+  function syncWizardSkipState() {
+    const skip = Boolean($('wiz-skip-2fa') && $('wiz-skip-2fa').checked);
+    if ($('wiz-enable-2fa')) {
+      $('wiz-enable-2fa').checked = !skip;
+      $('wiz-enable-2fa').disabled = true;
+    }
+    if ($('wiz-totp-code')) $('wiz-totp-code').required = !skip;
+    // Hide the secret block + code field (keep guidance + skip row) when skipped.
+    const box = $('wiz-totp-box');
+    if (box) {
+      for (const el of box.children) {
+        el.classList.toggle('hidden', skip && !(el.contains($('wiz-skip-2fa')) || el.tagName === 'P'));
+      }
+    }
+  }
+
   $('wiz-complete-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     showWizMsg('', false);
+    const skip2FA = Boolean($('wiz-skip-2fa') && $('wiz-skip-2fa').checked);
     const totpCode = ($('wiz-totp-code').value || '').trim();
-    if (!state.setupTotpSecret || !/^\d{6}$/.test(totpCode)) {
+    if (!skip2FA && (!state.setupTotpSecret || !/^\d{6}$/.test(totpCode))) {
       showWizMsg('Kode 6-digit TOTP dari aplikasi authenticator wajib diisi untuk akun Owner.', true);
       return;
     }
@@ -1157,8 +1224,9 @@
         email: $('wiz-email').value,
         display_name: $('wiz-name').value,
         password: $('wiz-password').value,
-        totp_secret: state.setupTotpSecret,
-        totp_code: totpCode,
+        totp_secret: skip2FA ? '' : state.setupTotpSecret,
+        totp_code: skip2FA ? '' : totpCode,
+        skip_totp_enrollment: skip2FA,
         public_url: $('wiz-public-url').value,
         trusted_proxies: $('wiz-trusted-proxies').value,
         smtp_addr: $('wiz-smtp-addr').value,

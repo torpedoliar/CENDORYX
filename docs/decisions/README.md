@@ -60,3 +60,4 @@ Setiap keputusan penting dicatat sebagai ADR bernomor. Jangan ubah ADR yang suda
 - [ADR 0056: Pengerasan go-live (re-enroll, web filter, doorbell, notifikasi, readiness, backup)](0056-go-live-hardening.md)
 - [ADR 0057: PKI terkelola dan pengaturan jaringan dari dashboard](0057-managed-pki-and-network-settings.md)
 - [ADR 0058: Setup pertama dari dashboard dan file bootstrap](0058-first-run-setup.md)
+- [ADR 0064: Lewati 2FA untuk sekarang pada setup awal owner pertama (MDM #225)](0064-first-run-skip-2fa.md)
