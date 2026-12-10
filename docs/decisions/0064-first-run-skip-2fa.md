@@ -19,14 +19,25 @@ terhambat, padahal penundaan sesaat dapat diterima selama permukaan sensitif tet
    `0011_license_operator_totp_deferred.sql`, `operator.totp_deferred` pada payload login/me).
    Hanya `CompleteSetup` yang boleh menulisnya, dalam transaksi yang sama dengan insert owner
    pertama; `GET /v1/setup` mengekspos `totp_skip_available` hanya selama setup belum selesai.
-4. Owner yang di-defer dapat masuk dengan password saja dan membuka konsol, tetapi **semua
-   step-up tetap fail-closed** (ekspor paket pemulihan, prepare/activate/retire/revoke/rotate
-   kunci, rekey): handler memeriksa faktor terdaftar sungguhan, bukan flag deferral. Pengelolaan
-   faktor akun lain oleh owner yang belum enroll juga tertutup (`403 totp_required`).
+4. Owner yang di-defer dapat masuk dengan password saja dan membuka konsol **read-only**, tetapi
+   semua mutasi selain self-enrollment ditolak `403 totp_required` di gate `requireRole`:
+   - **Ditolak (fail-closed):** pembuatan/perubahan operator lain (create/PATCH operator, role,
+     status, reset), pengelolaan faktor akun lain (setup/enable/disable/reset 2FA operator
+     lain), `PUT /v1/settings` (konfigurasi keamanan/jaringan/backup), pembuatan/pencabutan
+     release token, unggah rilis via sesi owner, apply/upload self-update, backup manual,
+     prepare/activate/retire/revoke/rotate kunci otoritas, rekey instalasi, ekspor paket
+     pemulihan, serta mutasi pelanggan/kode aktivasi/lisensi lain yang melewati gate role.
+   - **Tetap boleh:** login, logout, `/v1/auth/me`, seluruh GET read-only (role-gated seperti
+     biasa), dan `POST /v1/operators/{self}/2fa/{setup,enable}` untuk mendaftarkan faktor milik
+     sendiri (wajib password akun; sesi lama dicabut setelah berhasil).
+   Release upload dengan **bearer release token** tidak memakai sesi owner dan karenanya tidak
+   terpengaruh; token itu sendiri hanya dapat dibuat akun yang sudah enroll.
 5. Pengecualian hanya melekat pada baris owner pertama itu: pencabutan terjadi atomik di dalam
    UPDATE yang sama saat TOTP pertama berhasil diaktifkan/diratasikan (`totp_deferred = false`
    bersama secret baru), termasuk jalur reset recovery. Kegagalan simpan membatalkan keduanya;
-   flag tidak pernah hidup kembali setelah enroll/reset sukses.
+   flag tidak pernah hidup kembali setelah enroll/reset sukses. `CreateOperator` dan
+   `UpdateOperator` generik **tidak pernah** menulis/menghidupkan flag; hanya `CompleteSetup`
+   yang menulisnya.
 6. Akun yang sudah ada sebelum fitur ini, akun kedua (jalur operator-create tetap mewajibkan
    `enable_2fa`), dan akun pasca-reset tidak pernah menerima pengecualian; mereka tetap pada
    gerbang `totp_enrollment_required`.

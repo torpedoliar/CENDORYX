@@ -195,8 +195,8 @@ type OperatorCreate struct {
 	PasswordHash     string
 	TOTPSecretSealed string
 	// SkipTOTPEnrollment records the explicit first-owner fresh-install skip (MDM #225).
-	// Set only together with an empty TOTPSecretSealed by the setup handler; ignored
-	// whenever a TOTP secret is provided, and never honored by normal operator creation.
+	// Only CompleteSetup honors it, and only together with an empty TOTPSecretSealed;
+	// CreateOperator/UpdateOperator never write the deferral.
 	SkipTOTPEnrollment bool
 }
 

@@ -15,7 +15,10 @@
     audit: [],
     setupCode: '',
     setupTotpSecret: '',
-    pending2FASecret: ''
+    pending2FASecret: '',
+    // Settings self-enrollment keeps its own secret so the admin/operator form state
+    // (pending2FASecret) is never overwritten by the owner's own enrollment flow.
+    settings2FASecret: ''
   };
 
   const $ = (id) => document.getElementById(id);
@@ -1008,7 +1011,7 @@
     if (!op.totp_enabled) {
       // Deferred first owner (or any unenrolled owner reaching the console): offer the same
       // self-service enrollment from Settings instead of the forced panel.
-      setupDeferredSettings2FA(op);
+      await setupDeferredSettings2FA(op);
     } else if ($('settings-2fa-panel')) {
       $('settings-2fa-panel').classList.add('hidden');
     }
@@ -1020,11 +1023,35 @@
     panel.classList.remove('hidden');
     try {
       const res = await api('POST', '/v1/operators/' + op.id + '/2fa/setup', {});
-      state.pending2FASecret = res.data.totp_secret;
+      state.settings2FASecret = res.data.totp_secret;
       if ($('settings-2fa-secret')) $('settings-2fa-secret').textContent = res.data.totp_secret + ' (' + res.data.otpauth_uri + ')';
     } catch (e) {
       showAlert(e.message, true);
     }
+  }
+
+  if ($('settings-2fa-form')) {
+    $('settings-2fa-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      clearAlert();
+      const op = state.operator;
+      if (!op || !state.settings2FASecret) return;
+      try {
+        await api('POST', '/v1/operators/' + op.id + '/2fa/enable', {
+          totp_secret: state.settings2FASecret,
+          totp_code: $('settings-2fa-code').value,
+          password: $('settings-2fa-password').value
+        });
+        // The server revoked every session for this account when the factor changed;
+        // send the user to login instead of rendering a raw 401 from the next request.
+        state.settings2FASecret = '';
+        $('settings-2fa-password').value = '';
+        $('settings-2fa-code').value = '';
+        signOutToLogin('2FA berhasil diaktifkan. Silakan masuk kembali dengan kode Authenticator Anda.');
+      } catch (e) {
+        showAlert(e.message, true);
+      }
+    });
   }
 
   function showSetupWizard(statusData) {

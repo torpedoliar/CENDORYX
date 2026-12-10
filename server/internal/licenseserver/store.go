@@ -388,10 +388,12 @@ func (s *PGStore) CreateOperator(ctx context.Context, in OperatorCreate, now tim
 	id := newUUIDString()
 	email := auth.NormalizeEmail(in.Email)
 	var op Operator
-	err := s.pool.QueryRow(ctx, `INSERT INTO license_operator (id, email, display_name, role, password_hash, totp_secret_sealed, totp_deferred, active, created_at, updated_at)
-		VALUES ($1::uuid, $2, $3, $4, $5, $6, $8, true, $7, $7)
+	// The first-run deferral is written only by CompleteSetup (same tx as the first owner
+	// insert); normal creation can never set or revive it.
+	err := s.pool.QueryRow(ctx, `INSERT INTO license_operator (id, email, display_name, role, password_hash, totp_secret_sealed, active, created_at, updated_at)
+		VALUES ($1::uuid, $2, $3, $4, $5, $6, true, $7, $7)
 		RETURNING id::text, email, display_name, role, password_hash, totp_secret_sealed, totp_deferred, active, created_at, updated_at`,
-		id, email, strings.TrimSpace(in.DisplayName), in.Role, in.PasswordHash, in.TOTPSecretSealed, now, in.SkipTOTPEnrollment && in.TOTPSecretSealed == "").
+		id, email, strings.TrimSpace(in.DisplayName), in.Role, in.PasswordHash, in.TOTPSecretSealed, now).
 		Scan(&op.ID, &op.Email, &op.DisplayName, &op.Role, &op.PasswordHash, &op.TOTPSecretSealed, &op.TotpDeferred, &op.Active, &op.CreatedAt, &op.UpdatedAt)
 	op.TOTPEnabled = op.TOTPSecretSealed != ""
 	return op, mapPGErr(err)

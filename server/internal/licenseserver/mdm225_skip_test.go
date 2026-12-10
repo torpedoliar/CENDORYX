@@ -125,11 +125,15 @@ func TestSetupSkipTOTPDeferral(t *testing.T) {
 		t.Fatalf("deferred owner export recovery pack = %d %s, want 403 totp_required", packDl.Code, packDl.Body.String())
 	}
 
-	second := h.do(http.MethodPost, "/v1/operators", map[string]any{
-		"email": "second@vendor.example", "display_name": "Second", "role": RoleOwner, "password": "second-password-1234",
-	}, deferredCookie)
-	if second.Code != http.StatusBadRequest || !strings.Contains(second.Body.String(), "totp_required") {
-		t.Fatalf("second owner without 2FA = %d %s, want 400 totp_required", second.Code, second.Body.String())
+	// The deferred owner cannot create ANY operator (viewer, operator, or owner): requireRole
+	// refuses every non-GET route outside self-enrollment before the handler runs.
+	for _, role := range []string{RoleViewer, RoleOperator, RoleOwner} {
+		second := h.do(http.MethodPost, "/v1/operators", map[string]any{
+			"email": "second@vendor.example", "display_name": "Second", "role": role, "password": "second-password-1234", "enable_2fa": true,
+		}, deferredCookie)
+		if second.Code != http.StatusForbidden || !strings.Contains(second.Body.String(), "totp_required") {
+			t.Fatalf("deferred owner create %s operator = %d %s, want 403 totp_required", role, second.Code, second.Body.String())
+		}
 	}
 
 	h.seedOperator("Viewer", "viewer@vendor.example", "viewer-password-1234", RoleViewer)
@@ -167,6 +171,77 @@ func TestSetupSkipTOTPDeferral(t *testing.T) {
 	}, deferredCookie)
 	if otherEnable.Code != http.StatusForbidden || !strings.Contains(otherEnable.Body.String(), "totp_required") {
 		t.Fatalf("deferred owner enabling viewer 2FA = %d %s, want 403 totp_required", otherEnable.Code, otherEnable.Body.String())
+	}
+	// Other-account factor setup/disable/reset and operator PATCH are refused the same way.
+	for _, tc := range []struct {
+		name, method, path string
+		body               any
+	}{
+		{"viewer 2fa setup", http.MethodPost, "/v1/operators/" + viewer.ID + "/2fa/setup", map[string]any{}},
+		{"viewer 2fa disable", http.MethodPost, "/v1/operators/" + viewer.ID + "/2fa/disable", map[string]any{"password": "founder-password-1234", "totp_code": "123456"}},
+		{"patch viewer", http.MethodPatch, "/v1/operators/" + viewer.ID, map[string]any{"display_name": "Renamed"}},
+		{"patch self reset", http.MethodPatch, "/v1/operators/" + owner.ID, map[string]any{"reset_2fa": true, "password": "founder-password-1234", "totp_code": "123456"}},
+	} {
+		rec := h.do(tc.method, tc.path, tc.body, deferredCookie)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "totp_required") {
+			t.Fatalf("deferred owner %s = %d %s, want 403 totp_required", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+	// Sensitive admin mutations are closed for the deferred owner at the gate too.
+	for _, tc := range []struct {
+		name, path string
+		body       any
+	}{
+		{"settings put", "/v1/settings", map[string]any{"public_url": "https://evil.example"}},
+		{"release token create", "/v1/release-tokens", map[string]any{"label": "x"}},
+		{"release token revoke", "/v1/release-tokens/00000000-0000-4000-8000-000000000000/revoke", map[string]any{}},
+		{"backup run", "/v1/backups/run", map[string]any{}},
+		{"self-update apply", "/v1/self-updates/apply", map[string]any{"release_id": "00000000-0000-4000-8000-000000000000"}},
+		{"customer create", "/v1/customers", map[string]any{"name": "PT X"}},
+		{"activation code create", "/v1/activation-codes", map[string]any{}},
+	} {
+		rec := h.do(http.MethodPost, tc.path, tc.body, deferredCookie)
+		if tc.name == "settings put" {
+			rec = h.do(http.MethodPut, tc.path, tc.body, deferredCookie)
+		}
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "totp_required") {
+			t.Fatalf("deferred owner %s = %d %s, want 403 totp_required", tc.name, rec.Code, rec.Body.String())
+		}
+	}
+	// Releasing via the session cookie is also closed (bearer tokens remain a separate path).
+	upload := h.do(http.MethodPost, "/v1/releases", map[string]any{}, deferredCookie)
+	if upload.Code != http.StatusForbidden || !strings.Contains(upload.Body.String(), "2FA TOTP must be enabled") {
+		t.Fatalf("deferred owner release upload = %d %s, want 403", upload.Code, upload.Body.String())
+	}
+	// Read-only console access still works for the deferred owner.
+	for _, path := range []string{"/v1/settings", "/v1/release-tokens", "/v1/backups", "/v1/self-updates", "/v1/customers"} {
+		if rec := h.do(http.MethodGet, path, nil, deferredCookie); rec.Code != http.StatusOK {
+			t.Fatalf("deferred owner GET %s = %d %s, want 200", path, rec.Code, rec.Body.String())
+		}
+	}
+	// Generic store updates can never set the deferral; only CompleteSetup writes it.
+	if _, err := h.store.UpdateOperator(context.Background(), legacy.ID, OperatorUpdate{TOTPSecretSealed: &[]string{""}[0]}, h.now); err != nil {
+		t.Fatal(err)
+	}
+	gotLegacy, err := h.store.GetOperator(context.Background(), legacy.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotLegacy.TotpDeferred {
+		t.Fatalf("generic UpdateOperator set deferral on legacy account: %+v", gotLegacy)
+	}
+	if _, err := h.store.CreateOperator(context.Background(), OperatorCreate{
+		Email: "sneaky@vendor.example", DisplayName: "Sneaky", Role: RoleOwner,
+		PasswordHash: legacyHash, SkipTOTPEnrollment: true,
+	}, h.now); err != nil {
+		t.Fatal(err)
+	}
+	sneaky, err := h.store.GetOperatorByEmail(context.Background(), "sneaky@vendor.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sneaky.TotpDeferred {
+		t.Fatalf("CreateOperator honored SkipTOTPEnrollment outside CompleteSetup: %+v", sneaky)
 	}
 
 	newSecret := mustSecret(t)

@@ -1786,11 +1786,17 @@ func requireRole(opts Options, minRole string, next func(http.ResponseWriter, *h
 			writeError(w, http.StatusUnauthorized, "unauthenticated", "session invalid or expired")
 			return
 		}
-		// Unenrolled non-viewer accounts are confined to self-enrollment/logout — except the
-		// first-run deferred owner (MDM #225), whose server-truth TotpDeferred flag admits the
-		// console but never step-up: every step-up handler re-checks a real enrolled factor.
-		if sess.Operator.Role != RoleViewer && !sess.Operator.TOTPEnabled && !sess.Operator.TotpDeferred {
-			if !isAllowedUnenrolledRoute(r, sess.Operator.ID) {
+		// Unenrolled non-viewer accounts are confined to self-enrollment/logout. The first-run
+		// deferred owner (MDM #225) is further limited to self-service routes: read-only GETs
+		// and its own 2FA setup/enable. Any non-GET route outside that set is refused here, so
+		// sensitive admin mutations never rely solely on per-handler step-up checks.
+		if sess.Operator.Role != RoleViewer && !sess.Operator.TOTPEnabled {
+			if sess.Operator.TotpDeferred {
+				if r.Method != http.MethodGet && !isAllowedUnenrolledRoute(r, sess.Operator.ID) {
+					writeError(w, http.StatusForbidden, "totp_required", "2FA TOTP must be enabled before performing this action")
+					return
+				}
+			} else if !isAllowedUnenrolledRoute(r, sess.Operator.ID) {
 				writeError(w, http.StatusForbidden, "totp_enrollment_required", "2FA TOTP enrollment is required before accessing the console")
 				return
 			}

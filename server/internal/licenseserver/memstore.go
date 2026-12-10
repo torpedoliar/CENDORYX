@@ -269,7 +269,6 @@ func (m *MemStore) CreateOperator(_ context.Context, in OperatorCreate, now time
 		PasswordHash:     in.PasswordHash,
 		TOTPSecretSealed: in.TOTPSecretSealed,
 		TOTPEnabled:      in.TOTPSecretSealed != "",
-		TotpDeferred:     in.SkipTOTPEnrollment && in.TOTPSecretSealed == "",
 		Active:           true,
 		CreatedAt:        now,
 		UpdatedAt:        now,
