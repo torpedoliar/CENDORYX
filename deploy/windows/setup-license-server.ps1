@@ -663,9 +663,33 @@ function DoBackup([string]$label) {
     }
 }
 
+function RequirePostgresReady {
+    $psqlExe = Join-Path $PgBin 'psql.exe'
+    $pgDumpExe = Join-Path $PgBin 'pg_dump.exe'
+    $pgRestoreExe = Join-Path $PgBin 'pg_restore.exe'
+    if (-not (Test-Path -LiteralPath $psqlExe -PathType Leaf)) { Fail "psql.exe not found under $PgBin; refusing upgrade without mutating installation" }
+    if (-not (Test-Path -LiteralPath $pgDumpExe -PathType Leaf)) { Fail "pg_dump.exe not found under $PgBin; refusing upgrade without mutating installation" }
+    if (-not (Test-Path -LiteralPath $pgRestoreExe -PathType Leaf)) { Fail "pg_restore.exe not found under $PgBin; refusing upgrade without mutating installation" }
+    $pgSvc = Get-Service $PgService -ErrorAction SilentlyContinue
+    if (-not $pgSvc -or $pgSvc.Status -ne 'Running') {
+        Fail "PostgreSQL service $PgService is not running; refusing upgrade without mutating installation"
+    }
+    $env:PGPASSWORD = SuperPassword
+    try {
+        $prev = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $out = & $psqlExe -h 127.0.0.1 -p "$PgPort" -U postgres -d $Db -v ON_ERROR_STOP=1 -qtAc 'SELECT 1' 2>&1
+        $rc = $LASTEXITCODE
+        $ErrorActionPreference = $prev
+    } finally {
+        Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
+    }
+    if ($rc -ne 0) {
+        Fail ("PostgreSQL does not answer for database {0}; refusing upgrade without mutating installation: {1}" -f $Db, ($out -join "`n"))
+    }
+}
+
 function CreateLocalPreUpgradeSnapshot {
-    New-Item -ItemType Directory -Force -Path $Snapshots | Out-Null
-    Restrict $Snapshots @()
     $ts = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
     $stage = NewStrictStage 'cdx-ls-snap-'
     try {
@@ -696,6 +720,8 @@ function CreateLocalPreUpgradeSnapshot {
         $dataZip = Join-Path $stage 'data.zip'
         PackDataZip $dataZip
 
+        New-Item -ItemType Directory -Force -Path $Snapshots | Out-Null
+        Restrict $Snapshots @()
         $out = Join-Path $Snapshots ("cendoryx-license-pre-upgrade-$ts.local.zip")
         WriteZipAtomic $out @($dumpPath, $manifestPath, $dataZip) $true
         Log "local pre-upgrade snapshot written: $out"
@@ -747,7 +773,7 @@ function DoPreUpgrade {
         if ($drive.AvailableFreeSpace -lt (32MB)) { Fail "pre-upgrade check failed: insufficient disk space on $qual" }
     }
 
-    StartAll
+    RequirePostgresReady
     CreateLocalPreUpgradeSnapshot | Out-Null
 
     Copy-Item -LiteralPath $Conf -Destination ($Conf + '.pre-upgrade') -Force
@@ -971,8 +997,21 @@ function DoRestore {
         if ($pgRc -ne 0) { Fail ("pg_restore failed ({0}): {1}" -f $pgRc, ($pgOut -join "`n")) }
 
         if (Test-Path -LiteralPath $dataZip -PathType Leaf) {
-            if (Test-Path -LiteralPath $DataDir) { Remove-Item -Recurse -Force $DataDir }
             New-Item -ItemType Directory -Force -Path $DataDir | Out-Null
+            foreach ($child in (Get-ChildItem -LiteralPath $DataDir -Force -ErrorAction SilentlyContinue)) {
+                if ($child.Name -in @('backups', 'snapshots', 'releases')) { continue }
+                if ($child.Name -ieq 'data' -and $child.PSIsContainer -and -not ($child.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    foreach ($sub in (Get-ChildItem -LiteralPath $child.FullName -Force -ErrorAction SilentlyContinue)) {
+                        if ($sub.Name -ieq 'releases') { continue }
+                        Remove-Item -LiteralPath $sub.FullName -Recurse -Force
+                    }
+                    if (@(Get-ChildItem -LiteralPath $child.FullName -Force -ErrorAction SilentlyContinue).Count -eq 0) {
+                        Remove-Item -LiteralPath $child.FullName -Force
+                    }
+                    continue
+                }
+                Remove-Item -LiteralPath $child.FullName -Recurse -Force
+            }
             SafeExtractZip $dataZip $DataDir $true
             $leftoverSetup = Join-Path $DataDir 'setup-code.txt'
             if (Test-Path -LiteralPath $leftoverSetup) { Remove-Item -LiteralPath $leftoverSetup -Force -ErrorAction SilentlyContinue }

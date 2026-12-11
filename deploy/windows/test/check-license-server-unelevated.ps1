@@ -165,21 +165,49 @@ try {
 
     # WIN-04 & WIN-05: DoPreUpgrade snapshot + fail-before-mutate check.
     $script:stoppedServices = New-Object System.Collections.Generic.List[string]
+    $script:startedServices = New-Object System.Collections.Generic.List[string]
+    $script:mockPgStatus = 'Running'
     function Get-Service {
         param($Name, $ErrorAction)
-        if ($Name -in @($Service, $PgService, $UpdaterService)) { return [pscustomobject]@{ Name = $Name; Status = 'Running' } }
+        if ($Name -eq $PgService) { return [pscustomobject]@{ Name = $Name; Status = $script:mockPgStatus } }
+        if ($Name -in @($Service, $UpdaterService)) { return [pscustomobject]@{ Name = $Name; Status = 'Running' } }
         return $null
     }
-    function Start-Service { param($Name) }
+    function Start-Service { param($Name) $script:startedServices.Add($Name) }
     function Stop-Service { param($Name, [switch]$Force, $ErrorAction) $script:stoppedServices.Add($Name) }
 
-    # WIN-05: invalid PgBin aborts DoPreUpgrade BEFORE stopping any service.
+    # WIN-05: invalid PgBin aborts DoPreUpgrade BEFORE stopping/starting any service or creating $Snapshots.
+    if (Test-Path -LiteralPath $Snapshots) { Remove-Item -Recurse -Force $Snapshots }
     $savedPgBin = $PgBin
     $PgBin = Join-Path $testRoot 'missing-pgbin'
     $w05Failed = try { DoPreUpgrade; $false } catch { $true }
     $PgBin = $savedPgBin
     Check 'WIN-05 DoPreUpgrade fails when PgBin invalid' $w05Failed True
-    Check 'WIN-05 no services stopped on pre-upgrade failure' $script:stoppedServices.Count 0
+    Check 'WIN-05 no services stopped on missing PgBin' $script:stoppedServices.Count 0
+    Check 'WIN-05 no services started on missing PgBin' $script:startedServices.Count 0
+    Check 'WIN-05 Snapshots dir not created on missing PgBin' (Test-Path -LiteralPath $Snapshots) False
+
+    # WIN-05: stopped PostgreSQL service aborts DoPreUpgrade read-only without starting PG or creating $Snapshots.
+    $script:mockPgStatus = 'Stopped'
+    $w05PgStopped = try { DoPreUpgrade; $false } catch { $true }
+    $script:mockPgStatus = 'Running'
+    Check 'WIN-05 DoPreUpgrade fails when PostgreSQL service Stopped' $w05PgStopped True
+    Check 'WIN-05 PostgreSQL not started on stopped-PG failure' $script:startedServices.Count 0
+    Check 'WIN-05 no services stopped on stopped-PG failure' $script:stoppedServices.Count 0
+    Check 'WIN-05 Snapshots dir not created on stopped-PG failure' (Test-Path -LiteralPath $Snapshots) False
+
+    # WIN-05: pg_dump.exe failure aborts DoPreUpgrade before creating $Snapshots or stopping services.
+    $badDumpBin = Join-Path $testRoot 'bad-pgdump-bin'
+    New-Item -ItemType Directory -Force -Path $badDumpBin | Out-Null
+    Copy-Item (Join-Path $savedPgBin '*') $badDumpBin -Force
+    Copy-Item (Join-Path $env:windir 'System32\whoami.exe') (Join-Path $badDumpBin 'pg_dump.exe') -Force
+    $PgBin = $badDumpBin
+    $w05DumpFail = try { DoPreUpgrade; $false } catch { $true }
+    $PgBin = $savedPgBin
+    Check 'WIN-05 DoPreUpgrade fails when pg_dump.exe fails' $w05DumpFail True
+    Check 'WIN-05 no services stopped on pg_dump failure' $script:stoppedServices.Count 0
+    Check 'WIN-05 no services started on pg_dump failure' $script:startedServices.Count 0
+    Check 'WIN-05 Snapshots dir not created on pg_dump failure' (Test-Path -LiteralPath $Snapshots) False
 
     # WIN-04: valid DoPreUpgrade writes local snapshot without plaintext conf and saves .pre-upgrade conf.
     $script:stoppedServices.Clear()
@@ -286,6 +314,46 @@ try {
     $PassphraseFile = ''
     Check 'WIN-06 encrypted restore brings back migrations, setup state, and authority key' (Facts) $before
     Check 'WIN-06 restored DataDir has keep-me.txt' (Test-Path (Join-Path $DataDir 'keep-me.txt')) True
+    ServerStop
+
+    # WIN-06 (part 3): End-to-end in-place DoRestore preserves active releases\ and data\releases\ while skipping archive releases and cleaning stale files.
+    $inPlaceStage = Join-Path $testRoot 'inplace-src'
+    $inPlaceDataDir = Join-Path $inPlaceStage 'data-src'
+    New-Item -ItemType Directory -Force -Path $inPlaceDataDir | Out-Null
+    SafeExtractZip $bk $inPlaceStage $false
+    SafeExtractZip (Join-Path $inPlaceStage 'data.zip') $inPlaceDataDir $false
+    New-Item -ItemType Directory -Force -Path (Join-Path $inPlaceDataDir 'Releases'), (Join-Path $inPlaceDataDir 'Data\Releases'), (Join-Path $inPlaceDataDir 'sub\releases') | Out-Null
+    Set-Content -Path (Join-Path $inPlaceDataDir 'Releases\stale.bin') -Value 'stale' -NoNewline
+    Set-Content -Path (Join-Path $inPlaceDataDir 'Data\Releases\stale-nested.bin') -Value 'stale-nested' -NoNewline
+    Set-Content -Path (Join-Path $inPlaceDataDir 'sub\releases\keep-sub.txt') -Value 'keep-sub-release' -NoNewline
+    $inPlaceDataZip = Join-Path $inPlaceStage 'data.zip'
+    Remove-Item -LiteralPath $inPlaceDataZip -Force
+    $zfIp = [IO.Compression.ZipFile]::Open($inPlaceDataZip, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        $ipBase = ((Resolve-Path -LiteralPath $inPlaceDataDir).Path).TrimEnd('\', '/')
+        foreach ($f in (Get-ChildItem -LiteralPath $inPlaceDataDir -Recurse -File -Force)) {
+            $r = $f.FullName.Substring($ipBase.Length).TrimStart('\', '/').Replace('\', '/')
+            [IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zfIp, $f.FullName, $r, [IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        }
+    } finally { $zfIp.Dispose() }
+    $inPlaceZip = Join-Path $testRoot 'inplace-legacy-rel.zip'
+    WriteZipAtomic $inPlaceZip @((Join-Path $inPlaceStage 'db.dump'), (Join-Path $inPlaceStage 'license-server.conf.enc'), $inPlaceDataZip) $false
+
+    New-Item -ItemType Directory -Force -Path (Join-Path $DataDir 'releases'), (Join-Path $DataDir 'data\releases') | Out-Null
+    Set-Content -Path (Join-Path $DataDir 'releases\active-rel.bin') -Value 'active-rel' -NoNewline
+    Set-Content -Path (Join-Path $DataDir 'data\releases\active-nested.bin') -Value 'active-nested' -NoNewline
+    Set-Content -Path (Join-Path $DataDir 'stale-host.txt') -Value 'stale-host' -NoNewline
+
+    $Backup = $inPlaceZip
+    $PassphraseFile = $passFilePath
+    DoRestore
+    $PassphraseFile = ''
+    Check 'WIN-06 in-place DoRestore preserves active releases\active-rel.bin' (Get-Content -Raw (Join-Path $DataDir 'releases\active-rel.bin')) 'active-rel'
+    Check 'WIN-06 in-place DoRestore preserves active data\releases\active-nested.bin' (Get-Content -Raw (Join-Path $DataDir 'data\releases\active-nested.bin')) 'active-nested'
+    Check 'WIN-06 in-place DoRestore skips archive Releases\stale.bin' (Test-Path (Join-Path $DataDir 'releases\stale.bin')) False
+    Check 'WIN-06 in-place DoRestore skips archive Data\Releases\stale-nested.bin' (Test-Path (Join-Path $DataDir 'data\releases\stale-nested.bin')) False
+    Check 'WIN-06 in-place DoRestore restores anchored sub\releases\keep-sub.txt' (Get-Content -Raw (Join-Path $DataDir 'sub\releases\keep-sub.txt')) 'keep-sub-release'
+    Check 'WIN-06 in-place DoRestore cleans stale-host.txt' (Test-Path (Join-Path $DataDir 'stale-host.txt')) False
     ServerStop
 
     # WIN-07: Synthetic legacy plaintext archive restores with warning + setup-code cleanup; -RejectLegacyPlaintext blocks it.

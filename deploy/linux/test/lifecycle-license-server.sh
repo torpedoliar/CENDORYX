@@ -169,22 +169,47 @@ check_true "LIN-06 keep-me.txt restored" "test -f /var/lib/cendoryx-license-serv
 check_true "LIN-06 releases/rel.bin not restored" "! test -e /var/lib/cendoryx-license-server/releases/rel.bin"
 check_true "LIN-06 data/releases/nested.bin not restored" "! test -e /var/lib/cendoryx-license-server/data/releases/nested.bin"
 
-# Verify restore also skips releases/ and data/releases/ if present in an older backup archive.
+# Verify restore also skips releases/ and data/releases/ if present in an older backup archive,
+# and verify in-place restore (without purge) preserves active release artifacts, nested sub/releases/, and snapshot ownership/mode.
 mkdir -p /root/lin06-rel-stage/data/releases /root/lin06-rel-stage/releases
 tar -C /root/lin06-rel-stage -xzf /root/a2-backup.tar.gz data.tar.gz
 mkdir -p /root/lin06-rel-data
 tar -C /root/lin06-rel-data -xzf /root/lin06-rel-stage/data.tar.gz
-mkdir -p /root/lin06-rel-data/releases /root/lin06-rel-data/data/releases
+mkdir -p /root/lin06-rel-data/releases /root/lin06-rel-data/data/releases /root/lin06-rel-data/sub/releases
 printf 'stale-release' >/root/lin06-rel-data/releases/stale.bin
 printf 'stale-nested' >/root/lin06-rel-data/data/releases/stale-nested.bin
+printf 'keep-sub-release' >/root/lin06-rel-data/sub/releases/keep-sub.txt
 tar -C /root/lin06-rel-data -czf /root/lin06-rel-stage/data.tar.gz .
 tar -C /root/lin06-rel-stage -xzf /root/a2-backup.tar.gz db.dump license-server.conf.enc
 tar -C /root/lin06-rel-stage -czf /root/lin06-legacy-rel-backup.tar.gz db.dump license-server.conf.enc data.tar.gz
+
+# Plant active release artifacts in both layouts + stale top-level file + root-owned snapshot file before in-place restore.
+mkdir -p /var/lib/cendoryx-license-server/releases /var/lib/cendoryx-license-server/data/releases /var/lib/cendoryx-license-server/snapshots
+printf 'active-rel' >/var/lib/cendoryx-license-server/releases/active-rel.bin
+printf 'active-nested' >/var/lib/cendoryx-license-server/data/releases/active-nested.bin
+printf 'stale-host-file' >/var/lib/cendoryx-license-server/stale-host.txt
+chown -R cendoryx-license:cendoryx-license /var/lib/cendoryx-license-server/releases /var/lib/cendoryx-license-server/data
+cp /root/local-snap.tar.gz /var/lib/cendoryx-license-server/snapshots/pre.local.tar.gz
+chown root:root /var/lib/cendoryx-license-server/snapshots /var/lib/cendoryx-license-server/snapshots/pre.local.tar.gz
+chmod 0700 /var/lib/cendoryx-license-server/snapshots
+chmod 0600 /var/lib/cendoryx-license-server/snapshots/pre.local.tar.gz
+snap_dir_meta_before="$(stat -c '%a:%U:%G' /var/lib/cendoryx-license-server/snapshots)"
+snap_file_before="/var/lib/cendoryx-license-server/snapshots/pre.local.tar.gz"
+snap_file_meta_before="$(stat -c '%a:%U:%G' "$snap_file_before")"
+
 bash install-license-server.sh restore /root/lin06-legacy-rel-backup.tar.gz --unattended --proxy-ip "$PROXY" --passphrase-file "$pass_file" >/root/lin06-rel-restore.log 2>&1
-check "LIN-06 restore with legacy releases in archive exit" "$?" 0
+check "LIN-06 in-place restore with legacy releases in archive exit" "$?" 0
 check_true "LIN-06 restore skips releases/ from archive" "! test -e /var/lib/cendoryx-license-server/releases/stale.bin"
 check_true "LIN-06 restore skips data/releases/ from archive" "! test -e /var/lib/cendoryx-license-server/data/releases/stale-nested.bin"
 check_true "LIN-06 restore keeps keep-me.txt when skipping releases" "test -f /var/lib/cendoryx-license-server/keep-me.txt"
+check "LIN-06 in-place restore restores anchored nested sub/releases/keep-sub.txt" "$(cat /var/lib/cendoryx-license-server/sub/releases/keep-sub.txt 2>/dev/null || true)" "keep-sub-release"
+check_true "LIN-06 in-place restore cleans stale non-release host file" "! test -e /var/lib/cendoryx-license-server/stale-host.txt"
+check "LIN-06 in-place restore preserves active releases/active-rel.bin" "$(cat /var/lib/cendoryx-license-server/releases/active-rel.bin 2>/dev/null || true)" "active-rel"
+check "LIN-06 in-place restore preserves active data/releases/active-nested.bin" "$(cat /var/lib/cendoryx-license-server/data/releases/active-nested.bin 2>/dev/null || true)" "active-nested"
+check "LIN-06 in-place restore preserves snapshot dir mode/owner" "$(stat -c '%a:%U:%G' /var/lib/cendoryx-license-server/snapshots)" "700:root:root"
+check "LIN-06 in-place restore preserves snapshot file mode/owner" "$(stat -c '%a:%U:%G' "$snap_file_before")" "600:root:root"
+check "LIN-06 snapshot file metadata matched before" "$(stat -c '%a:%U:%G' "$snap_file_before")" "$snap_file_meta_before"
+check "LIN-06 snapshot dir metadata matched before" "$(stat -c '%a:%U:%G' /var/lib/cendoryx-license-server/snapshots)" "$snap_dir_meta_before"
 rm -rf /root/lin06-rel-stage /root/lin06-rel-data /root/lin06-legacy-rel-backup.tar.gz
 
 # --- LIN-07: synthetic legacy plaintext archive & ambiguous archive ---

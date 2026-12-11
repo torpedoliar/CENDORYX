@@ -631,6 +631,7 @@ pack_data_dir() {
   local out_tar="$1"
   if [ -d "$DATA_DIR" ]; then
     tar -C "$DATA_DIR" \
+      --anchored \
       --exclude=./backups --exclude=./backups/\* \
       --exclude=./snapshots --exclude=./snapshots/\* \
       --exclude=./releases --exclude=./releases/\* \
@@ -1084,9 +1085,16 @@ SQL
   as_pg pg_restore --no-owner --role=postgres --exit-on-error -d "$DB" <"$tmp/db.dump" || die "pg_restore failed"
 
   if [ -f "$tmp/data.tar.gz" ] || [ -f "$tmp/data.zip" ]; then
-    find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name backups ! -name snapshots -exec rm -rf {} +
+    find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name backups ! -name snapshots ! -name releases ! -name data -exec rm -rf {} +
+    if [ -d "$DATA_DIR/data" ] && [ ! -L "$DATA_DIR/data" ]; then
+      find "$DATA_DIR/data" -mindepth 1 -maxdepth 1 ! -name releases -exec rm -rf {} +
+      rmdir "$DATA_DIR/data" 2>/dev/null || true
+    elif [ -e "$DATA_DIR/data" ] || [ -L "$DATA_DIR/data" ]; then
+      rm -rf "$DATA_DIR/data"
+    fi
     if [ -f "$tmp/data.tar.gz" ]; then
       tar -C "$DATA_DIR" \
+        --anchored \
         --exclude=./backups --exclude=./backups/\* \
         --exclude=./snapshots --exclude=./snapshots/\* \
         --exclude=./releases --exclude=./releases/\* \
@@ -1098,14 +1106,19 @@ SQL
         --exclude=./setup-code.txt --exclude=setup-code.txt \
         -xzf "$tmp/data.tar.gz"
     else
-      local data_ext
+      local data_ext ddir
       data_ext="$(make_stage)"
       validate_and_extract_archive "$tmp/data.zip" "$data_ext"
-      rm -rf "$data_ext/backups" "$data_ext/snapshots" "$data_ext/releases" "$data_ext/data/releases" "$data_ext/setup-code.txt"
+      find "$data_ext" -mindepth 1 -maxdepth 1 \( -iname backups -o -iname snapshots -o -iname releases -o -iname setup-code.txt \) -exec rm -rf {} +
+      while IFS= read -r -d '' ddir; do
+        find "$ddir" -mindepth 1 -maxdepth 1 -iname releases -exec rm -rf {} +
+        rmdir "$ddir" 2>/dev/null || true
+      done < <(find "$data_ext" -mindepth 1 -maxdepth 1 -type d -iname data -print0)
       cp -a "$data_ext"/. "$DATA_DIR"/ 2>/dev/null || true
     fi
     rm -f "$DATA_DIR/setup-code.txt"
-    chown -R "$SVC_USER:$SVC_USER" "$DATA_DIR"
+    chown "$SVC_USER:$SVC_USER" "$DATA_DIR"
+    find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name snapshots ! -name backups -exec chown -R "$SVC_USER:$SVC_USER" {} +
     install -d -m 0700 -o root -g root "$SNAPSHOT_DIR"
     install -d -m 0750 -o "$SVC_USER" -g "$SVC_USER" "$BACKUP_DIR" "$DATA_DIR/releases"
   fi
