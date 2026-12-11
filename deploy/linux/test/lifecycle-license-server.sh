@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # License Server installer lifecycle check inside the systemd test container (PR-A2b).
-# Covers LIN-01..LIN-08. (LIN-09 is post-A4 and out of scope.)
+# Covers LIN-01..LIN-09.
 #
 #   PORT=18800 BUSY=18855 PROXY=172.17.0.1 PKG_A=... PKG_B=... PKG_BROKEN=... bash lifecycle-license-server.sh
 set -u
@@ -22,10 +22,11 @@ before="$(facts)"
 echo "facts before: $before"
 
 # Plant synthetic data file and excluded release/setup files for archive checks.
-mkdir -p /var/lib/cendoryx-license-server/data/releases
-printf 'keep-data' >/var/lib/cendoryx-license-server/data/keep-me.txt
-printf 'rel-artifact' >/var/lib/cendoryx-license-server/data/releases/rel.bin
-chown -R cendoryx-license:cendoryx-license /var/lib/cendoryx-license-server/data
+mkdir -p /var/lib/cendoryx-license-server/releases /var/lib/cendoryx-license-server/data/releases
+printf 'keep-data' >/var/lib/cendoryx-license-server/keep-me.txt
+printf 'rel-artifact' >/var/lib/cendoryx-license-server/releases/rel.bin
+printf 'nested-rel-artifact' >/var/lib/cendoryx-license-server/data/releases/nested.bin
+chown -R cendoryx-license:cendoryx-license /var/lib/cendoryx-license-server/keep-me.txt /var/lib/cendoryx-license-server/releases /var/lib/cendoryx-license-server/data
 
 # --- LIN-01: backup rejects missing passphrase and --passphrase in argv ---
 cd "$PKG_A"
@@ -65,6 +66,8 @@ tar -C /root/lin02-check -xzf "$bk_file" data.tar.gz
 check_true "LIN-02 data.tar.gz includes keep-me.txt" "tar -tzf /root/lin02-check/data.tar.gz | grep -q 'keep-me.txt'"
 check_true "LIN-02 data.tar.gz excludes setup-code.txt" "! tar -tzf /root/lin02-check/data.tar.gz | grep -q 'setup-code.txt'"
 check_true "LIN-02 data.tar.gz excludes releases/" "! tar -tzf /root/lin02-check/data.tar.gz | grep -q 'releases'"
+check_true "LIN-02 active releases/rel.bin preserved on disk" "test -f /var/lib/cendoryx-license-server/releases/rel.bin"
+check_true "LIN-02 active data/releases/nested.bin preserved on disk" "test -f /var/lib/cendoryx-license-server/data/releases/nested.bin"
 rm -rf /root/lin02-check
 
 sleep 1
@@ -97,14 +100,44 @@ check "LIN-04 service PID unchanged on busy port failure" "$(systemctl show -p M
 check "LIN-04 ready after busy port refusal" "$(ready)" yes
 check "LIN-04 no snapshot created on busy port failure" "$(ls /var/lib/cendoryx-license-server/snapshots/*.local.tar.gz | wc -l | tr -d ' ')" "$snap_count_before"
 
-# Simulate pg_dump failure by stopping postgresql briefly before upgrade.
+# Case (a): PostgreSQL stopped before upgrade -> fail-closed without starting PostgreSQL or mutating installation.
+bin_sha_before="$(sha256sum /opt/cendoryx-license-server/bin/cendoryx-license-server | awk '{print $1}')"
+conf_sha_before="$(sha256sum /etc/cendoryx-license-server/license-server.conf | awk '{print $1}')"
+ver_before="$(cat /opt/cendoryx-license-server/share/VERSION)"
 systemctl stop postgresql
+pg_stopped_pid="$(systemctl show -p MainPID --value cendoryx-license-server)"
 bash install-license-server.sh upgrade --unattended >/root/lin04-pg.log 2>&1
 rc=$?
-check_true "LIN-04 pg_dump/postgres failure rejected" "[ $rc -ne 0 ]"
+check_true "LIN-04 stopped postgresql upgrade rejected" "[ $rc -ne 0 ]"
+check "LIN-04 postgresql remains inactive after rejected upgrade" "$(systemctl is-active postgresql || true)" inactive
+check "LIN-04 service PID unchanged on stopped postgresql failure" "$(systemctl show -p MainPID --value cendoryx-license-server)" "$pg_stopped_pid"
+check "LIN-04 no snapshot created on stopped postgresql failure" "$(ls /var/lib/cendoryx-license-server/snapshots/*.local.tar.gz | wc -l | tr -d ' ')" "$snap_count_before"
+check "LIN-04 binary unchanged after stopped postgresql failure" "$(sha256sum /opt/cendoryx-license-server/bin/cendoryx-license-server | awk '{print $1}')" "$bin_sha_before"
+check "LIN-04 conf unchanged after stopped postgresql failure" "$(sha256sum /etc/cendoryx-license-server/license-server.conf | awk '{print $1}')" "$conf_sha_before"
+check "LIN-04 VERSION unchanged after stopped postgresql failure" "$(cat /opt/cendoryx-license-server/share/VERSION)" "$ver_before"
 systemctl start postgresql
-check "LIN-04 service PID unchanged after pg failure" "$(systemctl show -p MainPID --value cendoryx-license-server)" "$pid_before"
+systemctl start cendoryx-license-server
+for _ in $(seq 1 20); do [ "$(ready)" = yes ] && break; sleep 1; done
 check "LIN-04 ready after pg restored" "$(ready)" yes
+
+# Case (b): PostgreSQL active but pg_dump fails -> upgrade aborts before stopping service or mutating installation.
+pid_before_pgdump="$(systemctl show -p MainPID --value cendoryx-license-server)"
+cat >/usr/local/bin/pg_dump <<'EOF'
+#!/usr/bin/env bash
+echo "simulated pg_dump failure" >&2
+exit 1
+EOF
+chmod 0755 /usr/local/bin/pg_dump
+bash install-license-server.sh upgrade --unattended >/root/lin04-pgdump.log 2>&1
+rc=$?
+rm -f /usr/local/bin/pg_dump
+check_true "LIN-04 pg_dump failure upgrade rejected" "[ $rc -ne 0 ]"
+check "LIN-04 service PID unchanged on pg_dump failure" "$(systemctl show -p MainPID --value cendoryx-license-server)" "$pid_before_pgdump"
+check "LIN-04 ready stays yes on pg_dump failure" "$(ready)" yes
+check "LIN-04 no snapshot created on pg_dump failure" "$(ls /var/lib/cendoryx-license-server/snapshots/*.local.tar.gz | wc -l | tr -d ' ')" "$snap_count_before"
+check "LIN-04 binary unchanged after pg_dump failure" "$(sha256sum /opt/cendoryx-license-server/bin/cendoryx-license-server | awk '{print $1}')" "$bin_sha_before"
+check "LIN-04 conf unchanged after pg_dump failure" "$(sha256sum /etc/cendoryx-license-server/license-server.conf | awk '{print $1}')" "$conf_sha_before"
+check "LIN-04 VERSION unchanged after pg_dump failure" "$(cat /opt/cendoryx-license-server/share/VERSION)" "$ver_before"
 
 # --- LIN-05: broken upgrade rolls back binaries, migrations, conf, and units ---
 cd "$PKG_BROKEN"
@@ -132,7 +165,27 @@ check "LIN-06 ready after restore" "$(ready)" yes
 check "LIN-06 facts restored" "$(facts)" "$before"
 check "LIN-06 port restored" "$(conf_port CENDORYX_CENTRAL_LISTEN_ADDR)" "$PORT"
 check "LIN-06 firewall restored" "$(rules)" "$PORT $PROXY"
-check_true "LIN-06 keep-me.txt restored" "test -f /var/lib/cendoryx-license-server/data/keep-me.txt"
+check_true "LIN-06 keep-me.txt restored" "test -f /var/lib/cendoryx-license-server/keep-me.txt"
+check_true "LIN-06 releases/rel.bin not restored" "! test -e /var/lib/cendoryx-license-server/releases/rel.bin"
+check_true "LIN-06 data/releases/nested.bin not restored" "! test -e /var/lib/cendoryx-license-server/data/releases/nested.bin"
+
+# Verify restore also skips releases/ and data/releases/ if present in an older backup archive.
+mkdir -p /root/lin06-rel-stage/data/releases /root/lin06-rel-stage/releases
+tar -C /root/lin06-rel-stage -xzf /root/a2-backup.tar.gz data.tar.gz
+mkdir -p /root/lin06-rel-data
+tar -C /root/lin06-rel-data -xzf /root/lin06-rel-stage/data.tar.gz
+mkdir -p /root/lin06-rel-data/releases /root/lin06-rel-data/data/releases
+printf 'stale-release' >/root/lin06-rel-data/releases/stale.bin
+printf 'stale-nested' >/root/lin06-rel-data/data/releases/stale-nested.bin
+tar -C /root/lin06-rel-data -czf /root/lin06-rel-stage/data.tar.gz .
+tar -C /root/lin06-rel-stage -xzf /root/a2-backup.tar.gz db.dump license-server.conf.enc
+tar -C /root/lin06-rel-stage -czf /root/lin06-legacy-rel-backup.tar.gz db.dump license-server.conf.enc data.tar.gz
+bash install-license-server.sh restore /root/lin06-legacy-rel-backup.tar.gz --unattended --proxy-ip "$PROXY" --passphrase-file "$pass_file" >/root/lin06-rel-restore.log 2>&1
+check "LIN-06 restore with legacy releases in archive exit" "$?" 0
+check_true "LIN-06 restore skips releases/ from archive" "! test -e /var/lib/cendoryx-license-server/releases/stale.bin"
+check_true "LIN-06 restore skips data/releases/ from archive" "! test -e /var/lib/cendoryx-license-server/data/releases/stale-nested.bin"
+check_true "LIN-06 restore keeps keep-me.txt when skipping releases" "test -f /var/lib/cendoryx-license-server/keep-me.txt"
+rm -rf /root/lin06-rel-stage /root/lin06-rel-data /root/lin06-legacy-rel-backup.tar.gz
 
 # --- LIN-07: synthetic legacy plaintext archive & ambiguous archive ---
 mkdir -p /root/lin07-stage
@@ -189,7 +242,7 @@ rec_pass_val="lin09-recovery-passphrase-123"
 rec_pass_file=/root/ls-rec-pass.txt
 printf '%s\n' "$rec_pass_val" >"$rec_pass_file"
 chmod 0600 "$rec_pass_file"
-setup_code="$(cat /var/lib/cendoryx-license-server/data/setup-code.txt)"
+setup_code="$(cat /var/lib/cendoryx-license-server/setup-code.txt)"
 curl -fsS -H 'Content-Type: application/json' \
   -d "{\"code\":\"${setup_code}\",\"passphrase\":\"${rec_pass_val}\"}" \
   "http://127.0.0.1:${PORT}/v1/setup/recovery-pack" \

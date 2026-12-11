@@ -91,9 +91,11 @@ try {
 
     ServerStop
 
-    # Plant synthetic files in DataDir: keep-me.txt must be archived; releases/ and setup-code.txt must NOT.
+    # Plant synthetic files in DataDir: keep-me.txt must be archived; releases/, data/releases/, and setup-code.txt must NOT.
+    New-Item -ItemType Directory -Force -Path (Join-Path $DataDir 'data\releases') | Out-Null
     Set-Content -Path (Join-Path $DataDir 'keep-me.txt') -Value 'keep-data' -NoNewline
     Set-Content -Path (Join-Path $DataDir 'releases\rel.bin') -Value 'release-artifact' -NoNewline
+    Set-Content -Path (Join-Path $DataDir 'data\releases\nested.bin') -Value 'nested-release-artifact' -NoNewline
 
     # WIN-01: DoBackup without passphrase / < 12 chars fails before creating any zip.
     Remove-Item Env:CENDORYX_BACKUP_PASSPHRASE -ErrorAction SilentlyContinue
@@ -139,7 +141,27 @@ try {
     $dataEntries = ZipEntries (Join-Path $checkDataDir 'data.zip')
     Check 'WIN-03 data.zip includes keep-me.txt' ($dataEntries -contains 'keep-me.txt') True
     Check 'WIN-03 data.zip excludes setup-code.txt' ($dataEntries -contains 'setup-code.txt') False
-    Check 'WIN-03 data.zip excludes releases/' (@($dataEntries | Where-Object { $_ -like 'releases/*' -or $_ -eq 'releases' }).Count) 0
+    Check 'WIN-03 data.zip excludes releases/' (@($dataEntries | Where-Object { $_ -like 'releases/*' -or $_ -eq 'releases' -or $_ -like 'data/releases/*' -or $_ -eq 'data/releases' }).Count) 0
+    Check 'WIN-03 active releases\rel.bin preserved on disk' (Test-Path (Join-Path $DataDir 'releases\rel.bin')) True
+    Check 'WIN-03 active data\releases\nested.bin preserved on disk' (Test-Path (Join-Path $DataDir 'data\releases\nested.bin')) True
+
+    # Parity check: SafeExtractZip($skipReservedData=$true) skips releases/* and data/releases/* during restore.
+    $relZip = Join-Path $testRoot 'rel-restore-check.zip'
+    $zfRel = [IO.Compression.ZipFile]::Open($relZip, [IO.Compression.ZipArchiveMode]::Create)
+    try {
+        foreach ($pair in @(@('keep-me.txt', 'keep'), @('releases/stale.bin', 'stale'), @('data/releases/nested.bin', 'nested'))) {
+            $e = $zfRel.CreateEntry($pair[0])
+            $sw = New-Object IO.StreamWriter($e.Open())
+            $sw.Write($pair[1])
+            $sw.Dispose()
+        }
+    } finally { $zfRel.Dispose() }
+    $relOut = Join-Path $testRoot 'rel-extract-check'
+    New-Item -ItemType Directory -Force -Path $relOut | Out-Null
+    SafeExtractZip $relZip $relOut $true
+    Check 'WIN-03 SafeExtractZip keeps keep-me.txt' (Test-Path (Join-Path $relOut 'keep-me.txt')) True
+    Check 'WIN-03 SafeExtractZip skips releases/*' (Test-Path (Join-Path $relOut 'releases\stale.bin')) False
+    Check 'WIN-03 SafeExtractZip skips data/releases/*' (Test-Path (Join-Path $relOut 'data\releases\nested.bin')) False
 
     # WIN-04 & WIN-05: DoPreUpgrade snapshot + fail-before-mutate check.
     $script:stoppedServices = New-Object System.Collections.Generic.List[string]

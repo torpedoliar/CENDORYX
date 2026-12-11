@@ -416,6 +416,14 @@ ensure_postgres() {
   die "PostgreSQL does not answer"
 }
 
+require_postgres_ready() {
+  command -v psql >/dev/null || die "psql not found; PostgreSQL is required for upgrade"
+  command -v pg_dump >/dev/null || die "pg_dump not found; PostgreSQL backup tools are required for upgrade"
+  command -v pg_restore >/dev/null || die "pg_restore not found; PostgreSQL backup tools are required for upgrade"
+  systemctl is-active -q postgresql || die "PostgreSQL service is not active; refusing upgrade without mutating installation"
+  as_pg psql -qtAc 'SELECT 1' >/dev/null 2>&1 || die "PostgreSQL does not answer; refusing upgrade without mutating installation"
+}
+
 ensure_user_and_dirs() {
   id "$SVC_USER" >/dev/null 2>&1 || useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin "$SVC_USER"
   install -d -m 0755 "$PREFIX" "$PREFIX/bin" "$PREFIX/share"
@@ -626,6 +634,7 @@ pack_data_dir() {
       --exclude=./backups --exclude=./backups/\* \
       --exclude=./snapshots --exclude=./snapshots/\* \
       --exclude=./releases --exclude=./releases/\* \
+      --exclude=./data/releases --exclude=./data/releases/\* \
       --exclude=./setup-code.txt \
       -czf "$out_tar" .
   else
@@ -670,9 +679,8 @@ create_encrypted_backup() {
 create_local_pre_upgrade_snapshot() {
   local ts out out_tmp tmp db_sha ver listen_port
   tmp="$(make_stage)"
-  install -d -m 0700 -o root -g root "$SNAPSHOT_DIR"
 
-  as_pg pg_dump -Fc -d "$DB" >"$tmp/db.dump"
+  as_pg pg_dump -Fc -d "$DB" >"$tmp/db.dump" || die "pre-upgrade pg_dump failed"
   as_pg pg_restore -l <"$tmp/db.dump" >/dev/null || die "pre-upgrade pg_dump verification failed"
 
   db_sha="$(sha256sum "$tmp/db.dump" | awk '{print $1}')"
@@ -702,6 +710,7 @@ EOF
 
   local fname_ts
   fname_ts="$(date -u +%Y%m%dT%H%M%SZ)"
+  install -d -m 0700 -o root -g root "$SNAPSHOT_DIR"
   out="$SNAPSHOT_DIR/cendoryx-license-pre-upgrade-$fname_ts.local.tar.gz"
   out_tmp="$(mktemp "$SNAPSHOT_DIR/.cendoryx-snap-XXXXXX")"
   chown root:root "$out_tmp"
@@ -884,7 +893,7 @@ do_upgrade() {
   avail_kb="$(df -Pk "$PREFIX" | awk 'NR==2 {print $4}')"
   [ "${avail_kb:-0}" -ge 32768 ] || die "insufficient disk space in $PREFIX (${avail_kb} KB free)"
 
-  ensure_postgres
+  require_postgres_ready
 
   # Phase 2: Local pre-upgrade snapshot before stopping service or swapping files.
   say "creating local pre-upgrade snapshot"
@@ -1080,13 +1089,19 @@ SQL
       tar -C "$DATA_DIR" \
         --exclude=./backups --exclude=./backups/\* \
         --exclude=./snapshots --exclude=./snapshots/\* \
-        --exclude=./setup-code.txt \
+        --exclude=./releases --exclude=./releases/\* \
+        --exclude=./data/releases --exclude=./data/releases/\* \
+        --exclude=backups --exclude=backups/\* \
+        --exclude=snapshots --exclude=snapshots/\* \
+        --exclude=releases --exclude=releases/\* \
+        --exclude=data/releases --exclude=data/releases/\* \
+        --exclude=./setup-code.txt --exclude=setup-code.txt \
         -xzf "$tmp/data.tar.gz"
     else
       local data_ext
       data_ext="$(make_stage)"
       validate_and_extract_archive "$tmp/data.zip" "$data_ext"
-      rm -rf "$data_ext/backups" "$data_ext/snapshots" "$data_ext/setup-code.txt"
+      rm -rf "$data_ext/backups" "$data_ext/snapshots" "$data_ext/releases" "$data_ext/data/releases" "$data_ext/setup-code.txt"
       cp -a "$data_ext"/. "$DATA_DIR"/ 2>/dev/null || true
     fi
     rm -f "$DATA_DIR/setup-code.txt"
