@@ -60,22 +60,9 @@ if [ -n "$project_name" ]; then
   compose_base+=(-p "$project_name")
 fi
 
-# Snapshot active image refs (from .env first, falling back to running container inspection).
-snapshot_service_image() {
-  local env_key="$1" svc="$2" ref="" cid=""
-  ref="$(cdx_read_env_var "$env_file" "$env_key")"
-  if [ -z "$ref" ]; then
-    cid="$("${compose_base[@]}" ps -a -q "$svc" | head -1 || true)"
-    if [ -n "$cid" ]; then
-      ref="$(docker inspect --format '{{.Config.Image}}' "$cid" 2>/dev/null || true)"
-    fi
-  fi
-  printf '%s' "$ref"
-}
-
-prev_api_image="$(snapshot_service_image CENDORYX_API_IMAGE api)"
-prev_web_image="$(snapshot_service_image CENDORYX_WEB_IMAGE web)"
-prev_migrate_image="$(snapshot_service_image CENDORYX_MIGRATE_IMAGE migrate)"
+prev_api_image="$(cdx_snapshot_service_image "$env_file" CENDORYX_API_IMAGE api "${compose_base[@]}")"
+prev_web_image="$(cdx_snapshot_service_image "$env_file" CENDORYX_WEB_IMAGE web "${compose_base[@]}")"
+prev_migrate_image="$(cdx_snapshot_service_image "$env_file" CENDORYX_MIGRATE_IMAGE migrate "${compose_base[@]}")"
 
 cdx_verify_local_image_digest "$api_image" "$skip_pull"
 [ -z "$web_image" ] || cdx_verify_local_image_digest "$web_image" "$skip_pull"
@@ -85,41 +72,71 @@ ts="$(date -u +%Y%m%dT%H%M%SZ)"
 bk_dir="$(dirname "$compose_file")/backups"
 mkdir -p "$bk_dir"
 bk_file="$bk_dir/pre-update-mdm-${ts}.dump"
-env_bak="$bk_dir/.env.pre-update-${ts}"
+data_bk_file="$bk_dir/pre-update-mdm-data-${ts}.tar.gz"
+apk_bk_file="$bk_dir/pre-update-mdm-apk-${ts}.tar.gz"
 
+tmp="$(mktemp -d)"
+chmod 0700 "$tmp"
+env_bak="$tmp/.env.pre-update"
 (umask 077; cp "$env_file" "$env_bak"; chmod 0600 "$env_bak")
 cleanup() {
-  rm -f "$env_bak"
+  rm -rf "$tmp"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 cdx_say "Taking pre-update PostgreSQL dump ($bk_file)"
-dump_in_pg="/tmp/cdx-preupdate-${ts}.dump"
-"${compose_base[@]}" exec -T postgres pg_dump -U cendoryx_migrator -d cendoryx -Fc -f "$dump_in_pg"
-"${compose_base[@]}" exec -T postgres pg_restore -l "$dump_in_pg" >/dev/null || cdx_die "pre-update pg_restore -l verification failed"
-"${compose_base[@]}" cp "postgres:${dump_in_pg}" "$(cdx_host_path "$bk_file")"
-"${compose_base[@]}" exec -T postgres rm -f "$dump_in_pg"
+cdx_pg_dump_to_file "cendoryx" "$bk_file" "${compose_base[@]}"
 chmod 0600 "$bk_file"
+
+data_vol=""
+apk_vol=""
+has_volume_snapshot=0
+if [ -n "$("${compose_base[@]}" ps -a -q api | head -1 || true)" ]; then
+  data_vol="$(cdx_resolve_service_volume "mdm" api /var/lib/cendoryx/data "${compose_base[@]}")"
+  apk_vol="$(cdx_resolve_service_volume "mdm" api /var/lib/cendoryx/apk "${compose_base[@]}")"
+  cdx_say "Taking pre-update volume snapshots ($data_vol, $apk_vol)"
+  (umask 077; docker run --rm --user 0:0 -v "${data_vol}:/src:ro" --entrypoint sh "$api_image" \
+    -c 'tar -C /src --exclude=./backups --exclude=backups -czf - .' > "$data_bk_file")
+  chmod 0600 "$data_bk_file"
+  (umask 077; docker run --rm --user 0:0 -v "${apk_vol}:/src:ro" --entrypoint sh "$api_image" \
+    -c 'tar -C /src -czf - .' > "$apk_bk_file")
+  chmod 0600 "$apk_bk_file"
+  has_volume_snapshot=1
+else
+  cdx_warn "no existing api container found; skipping pre-update data/apk volume snapshot"
+fi
 
 rollback() {
   local reason="$1"
-  cdx_warn "Upgrade failed ($reason); rolling back images (API, WEB, MIGRATE) and PostgreSQL DB"
+  cdx_warn "Upgrade failed ($reason); rolling back images (API, WEB, MIGRATE), PostgreSQL DB, and data volumes"
   "${compose_base[@]}" stop api web >/dev/null 2>&1 || true
 
-  chmod 0600 "$env_bak"
-  cp -f "$env_bak" "$env_file"
-  chmod 0600 "$env_file"
+  if [ -f "$env_bak" ]; then
+    chmod 0600 "$env_bak"
+    cp -f "$env_bak" "$env_file"
+    chmod 0600 "$env_file"
+    rm -f "$env_bak"
+  fi
   [ -z "$prev_api_image" ] || cdx_set_env_var "$env_file" CENDORYX_API_IMAGE "$prev_api_image"
   [ -z "$prev_web_image" ] || cdx_set_env_var "$env_file" CENDORYX_WEB_IMAGE "$prev_web_image"
   [ -z "$prev_migrate_image" ] || cdx_set_env_var "$env_file" CENDORYX_MIGRATE_IMAGE "$prev_migrate_image"
 
-  "${compose_base[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d postgres -c \
-    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'cendoryx' AND pid <> pg_backend_pid();" >/dev/null || true
-  "${compose_base[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d postgres -c "DROP DATABASE IF EXISTS cendoryx WITH (FORCE);" >/dev/null
-  "${compose_base[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d postgres -c "CREATE DATABASE cendoryx;" >/dev/null
-  "${compose_base[@]}" cp "$(cdx_host_path "$bk_file")" postgres:/tmp/rollback.dump
-  "${compose_base[@]}" exec -T postgres pg_restore -U cendoryx_migrator -d cendoryx --clean --if-exists --no-owner --exit-on-error /tmp/rollback.dump
-  "${compose_base[@]}" exec -T postgres rm -f /tmp/rollback.dump
+  cdx_pg_restore_dump "cendoryx" "$bk_file" "${compose_base[@]}"
+
+  if [ "$has_volume_snapshot" -eq 1 ]; then
+    cdx_say "Restoring pre-update cendoryx_data and cendoryx_apk volumes"
+    docker run --rm -i --user 0:0 -v "${data_vol}:/target" --entrypoint sh "$api_image" \
+      -c 'find /target -mindepth 1 -maxdepth 1 ! -name backups -exec rm -rf {} + && tar -C /target -xzf - && chown -R 10001:10001 /target' \
+      < "$data_bk_file"
+    docker run --rm -i --user 0:0 -v "${apk_vol}:/target" --entrypoint sh "$api_image" \
+      -c 'find /target -mindepth 1 -maxdepth 1 -exec rm -rf {} + && tar -C /target -xzf - && chown -R 10001:10001 /target' \
+      < "$apk_bk_file"
+  else
+    cdx_warn "No pre-update volume snapshot available; verify cendoryx_data/cendoryx_apk consistency manually"
+  fi
 
   "${compose_base[@]}" up --no-build --no-deps --force-recreate --exit-code-from migrate migrate
   "${compose_base[@]}" up -d --no-build api web
@@ -154,4 +171,5 @@ if ! cdx_wait_http_200 "http://127.0.0.1:${web_port}/nginx-health" 20 1; then
   rollback "web /nginx-health check failed"
 fi
 
+rm -f "$env_bak"
 cdx_say "MDM production upgrade verified: api=$api_image web=${web_image:-$prev_web_image} migrate=${migrate_image:-$prev_migrate_image}"

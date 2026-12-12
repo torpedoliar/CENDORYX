@@ -22,7 +22,7 @@
 #   - Zoraxy HTTPS terminates public TLS -> http://127.0.0.1:${CENDORYX_WEB_PORT:-8902}
 #   - Zoraxy Stream Proxy (TCP/TLS passthrough, NO TLS termination) ->
 #     ${CENDORYX_AGENT_BIND:-127.0.0.1}:${CENDORYX_AGENT_PORT:-8443}
-#   - Default subnet 172.28.0.0/24 is trusted by CENDORYX_TRUSTED_PROXIES so
+#   - Default subnet 10.240.0.0/24 is trusted by CENDORYX_TRUSTED_PROXIES so
 #     X-Forwarded-For preserves real client IPs behind Zoraxy + bundled nginx.
 name: cendoryx
 

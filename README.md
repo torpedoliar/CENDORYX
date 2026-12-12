@@ -38,22 +38,25 @@ cendoryx/
 ├── web/              # dashboard React (di-embed ke binary server; mendukung mode live & demo)
 ├── agent-android/    # agent Kotlin Device Owner (enrollment QR/ADB + mTLS, kebijakan, kiosk, DNS filter, shift, remote view)
 ├── agent-windows/    # agent Windows Go Service (cendoryx-agent-windows.exe + WiX MSI; enrollment mTLS + SPKI pin, heartbeat, perintah dasar)
-├── deploy/           # installer native produksi (linux/install.sh, windows/setup.ps1 + MSI), contoh Caddy,
-│                     # serta compose.prod.yml (khusus developer / lab lokal)
+├── deploy/           # installer native produksi (linux/install.sh, windows/setup.ps1 + MSI), stack Docker
+│                     # Compose produksi (compose.prod.yml MDM & compose.license-server.yml), skrip backup/restore/update, contoh Caddy
 └── docs/
 ```
 
 ## Jalur Deployment
 
-### Pelanggan Produksi (Direkomendasikan): Installer Native
-Gunakan installer native untuk mendapatkan managed PKI (`CENDORYX_DATA_DIR`), wizard setup pertama, backup terenkripsi dari UI, dan pembaruan transaksional satu-klik:
+### 1. Installer Native (Linux & Windows Server)
+Cocok untuk instalasi langsung di host dengan pembaruan satu-klik terintegrasi dan layanan `systemd` / Windows Service:
 - **Panduan end-to-end:** [docs/quick-start-id.md](docs/quick-start-id.md)
 - **Linux (`systemd` + `install.sh`):** [deploy/linux/README.md](deploy/linux/README.md)
 - **Windows Server (MSI + `setup.ps1`):** [deploy/windows/README.md](deploy/windows/README.md)
 - **Reverse proxy HTTPS dashboard (`:8080` -> `:443`):** [deploy/caddy/Caddyfile.example](deploy/caddy/Caddyfile.example) (jalur agen `:8443` tetap langsung ke host / L4 passthrough tanpa terminasi TLS di proxy)
 
-### Developer / Lab Lokal: Docker Compose
-`deploy/compose.prod.yml` dan `deploy/.env.example` ditujukan **khusus untuk developer dan lab lokal** (bukan untuk deployment produksi pelanggan: wizard `/setup` tidak aktif tanpa `CENDORYX_DATA_DIR`, Backup UI butuh `pg_dump` di luar container `api`, dan pembaruan satu-klik membutuhkan registry publik / manifest bertanda tangan). Lihat [docs/dev-environment.md](docs/dev-environment.md) dan [runbook CA](docs/runbooks/ca-backup-and-rotation.md).
+### 2. Docker Compose Produksi (MDM & License Server Terpisah)
+Stack kontainer produksi menggunakan image `@sha256:` immutable, kontainer non-root (`10001:10001`) `read_only`, `ManagedPKI` + `/setup` aktif (`CENDORYX_DATA_DIR=/var/lib/cendoryx/data`), dan pembaruan manual terverifikasi dengan rollback otomatis:
+- **Cendoryx MDM:** `deploy/compose.prod.yml` + `deploy/.env.example` (opsional `deploy/compose.static-tls.yml` untuk TLS eksternal di `deploy/tls/`, dan `deploy/compose.build.yml` untuk build lokal). Operasi: `deploy/backup.sh` / `deploy/backup.ps1`, `deploy/restore.sh`, `deploy/docker-update.sh`.
+- **Cendoryx License Server:** `deploy/compose.license-server.yml` + `deploy/.env.license-server.example` (opsional `deploy/compose.license-server.build.yml`). Operasi: `deploy/backup-license-server.sh`, `deploy/restore-license-server.sh`, `deploy/docker-update-license-server.sh`.
+- **Development lokal Go & database uji:** gunakan `server/docker-compose.yml` dan lihat [docs/dev-environment.md](docs/dev-environment.md) serta [runbook CA](docs/runbooks/ca-backup-and-rotation.md).
 
 ## Menjalankan dashboard (Development)
 ```
