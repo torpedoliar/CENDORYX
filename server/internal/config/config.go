@@ -187,6 +187,13 @@ func Load() (Config, error) {
 	if c.BackupDatabaseURL == "" {
 		c.BackupDatabaseURL = c.DatabaseURL
 	}
+	// In the Docker production stack the backup DSN carries no password; the password is
+	// supplied separately so it never sits in the compose file's URL string.
+	if pw := strings.TrimSpace(getenv("CENDORYX_BACKUP_DB_PASSWORD")); pw != "" {
+		if injected, err := withURLPassword(c.BackupDatabaseURL, pw); err == nil {
+			c.BackupDatabaseURL = injected
+		}
+	}
 	c.PgDumpPath = strings.TrimSpace(getenv("CENDORYX_PG_DUMP"))
 	c.DemoReadAPI = getenv("CENDORYX_DEMO_READ_API") == "1"
 	// CENDORYX_TRUST_PROXY is the number of reverse proxies in front of the API: 1 = only the
@@ -558,4 +565,18 @@ func validateTrustedProxies(raw string) error {
 		return fmt.Errorf("CENDORYX_TRUSTED_PROXIES: %q is not an IP address or CIDR", tok)
 	}
 	return nil
+}
+
+// withURLPassword returns raw with its password replaced, keeping every other part of the
+// DSN intact. It returns an error when raw is not a postgres URL.
+func withURLPassword(raw, password string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "", err
+	}
+	if u.Scheme != "postgres" && u.Scheme != "postgresql" {
+		return "", errors.New("not a postgres URL")
+	}
+	u.User = url.UserPassword(u.User.Username(), password)
+	return u.String(), nil
 }
