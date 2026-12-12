@@ -117,7 +117,8 @@ CMD ["cendoryx-license-server"]
 # without adding a health subcommand to the binary. Nothing else is installed.
 # Kept last so `docker build server` without --target still produces the API image.
 FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS api
-RUN apk add --no-cache ca-certificates tzdata \
+# postgresql16-client provides pg_dump, which the in-app backup runs directly.
+RUN apk add --no-cache ca-certificates tzdata postgresql16-client \
  && addgroup -S -g 10001 cendoryx \
  && adduser -S -D -H -u 10001 -G cendoryx -s /sbin/nologin cendoryx
 COPY --from=build /out/cendoryx /out/cendoryx-admin /usr/local/bin/
