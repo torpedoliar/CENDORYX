@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/cendoryx/cendoryx/server/internal/pgdump"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -368,7 +369,11 @@ func (r *Runner) runPgDump(ctx context.Context, outFile string) error {
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, bin, "-Fc", "-d", r.DatabaseURL, "-f", outFile)
+	cmd, cleanup, err := pgdump.Prepare(ctx, bin, r.DatabaseURL, outFile)
+	if err != nil {
+		return fmt.Errorf("prepare pg_dump: %w", err)
+	}
+	defer cleanup()
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		detail := strings.TrimSpace(string(out))
