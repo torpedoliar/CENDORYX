@@ -2015,14 +2015,14 @@ func publishPilotAPKAllTenants(ctx context.Context, dbURL, apkBaseDir, apkPath s
 	insertedAny := false
 	for _, tid := range tenants {
 		tDir := filepath.Join(apkBaseDir, tid)
-		if err := os.MkdirAll(tDir, 0o700); err != nil {
+		if err := os.MkdirAll(tDir, 0o750); err != nil {
 			return err
 		}
 		var rnd [16]byte
 		_, _ = rand.Read(rnd[:])
 		stored := hex.EncodeToString(rnd[:]) + ".apk"
 		dst := filepath.Join(tDir, stored)
-		if err := copyFileMode(apkPath, dst, 0o600); err != nil {
+		if err := copyFileMode(apkPath, dst, 0o644); err != nil {
 			return err
 		}
 		tx, err := pool.Begin(ctx)

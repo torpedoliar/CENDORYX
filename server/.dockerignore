@@ -1,0 +1,11 @@
+.git
+*.exe
+*.test
+*.out
+*.log
+backups/
+data/
+tmp/
+dev/*
+!dev/app-role.sql
+**/*_test.go

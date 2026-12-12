@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strconv"
@@ -37,6 +38,7 @@ type Config struct {
 	LoginIPPerMinute float64
 	TrustProxy       bool // read X-Forwarded-For for the per-client limit
 	TrustProxyHops   int  // how many proxies append to X-Forwarded-For in front of the API
+	TrustedProxies   string
 	// CookieSecure forces the session cookie's Secure flag (production behind HTTPS).
 	CookieSecure bool
 	// AgentPublicURL/AgentSPKIPins are written into enrollment tokens so the QR names the
@@ -195,6 +197,12 @@ func Load() (Config, error) {
 			return Config{}, errors.New("CENDORYX_TRUST_PROXY must be the number of proxies in front of the API (0-5)")
 		}
 		c.TrustProxy, c.TrustProxyHops = true, n
+	}
+	if v := strings.TrimSpace(getenv("CENDORYX_TRUSTED_PROXIES")); v != "" {
+		if err := validateTrustedProxies(v); err != nil {
+			return Config{}, err
+		}
+		c.TrustedProxies = v
 	}
 	origins, err := parseOrigins(getenv("CENDORYX_ALLOWED_ORIGINS"))
 	if err != nil {
@@ -529,4 +537,25 @@ func isHex64(s string) bool {
 		}
 	}
 	return true
+}
+
+func validateTrustedProxies(raw string) error {
+	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == ';' })
+	if len(parts) > 32 {
+		return errors.New("CENDORYX_TRUSTED_PROXIES holds at most 32 entries")
+	}
+	for _, tok := range parts {
+		tok = strings.TrimSpace(tok)
+		if tok == "" {
+			continue
+		}
+		if _, err := netip.ParsePrefix(tok); err == nil {
+			continue
+		}
+		if _, err := netip.ParseAddr(tok); err == nil {
+			continue
+		}
+		return fmt.Errorf("CENDORYX_TRUSTED_PROXIES: %q is not an IP address or CIDR", tok)
+	}
+	return nil
 }

@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Production image for the Cendoryx API (ADR 0027).
+# Production images for Cendoryx MDM and Cendoryx License Server (ADR 0027).
 # Build context is server/:  docker build -t cendoryx-api server
 
 # Base images are pinned by digest so a rebuild produces the tested image, not whatever
@@ -69,22 +69,51 @@ RUN ldflags="-s -w -X github.com/cendoryx/cendoryx/server/internal/buildinfo.Ver
     if [ -n "${RELEASE_KEYS}" ]; then ldflags="${ldflags} -X github.com/cendoryx/cendoryx/server/internal/release.EmbeddedReleaseKeys=${RELEASE_KEYS}"; fi; \
     go build -buildvcs=false -trimpath -ldflags="${ldflags}" -o /out/cendoryx ./cmd/cendoryx && \
     go build -buildvcs=false -trimpath -ldflags="${ldflags}" -o /out/cendoryx-admin ./cmd/admin && \
-    go build -buildvcs=false -trimpath -ldflags="${ldflags}" -o /out/cendoryx-updater ./cmd/updater
+    go build -buildvcs=false -trimpath -ldflags="${ldflags}" -o /out/cendoryx-updater ./cmd/updater && \
+    go build -buildvcs=false -trimpath -ldflags="${ldflags}" -o /out/cendoryx-license-server ./cmd/central
 
-# One-shot migration image: embeds SQL migrations, app-role.sql, and migrate.sh.
+# One-shot migration image for MDM: embeds SQL migrations, app-role.sql, and migrate.sh.
 FROM postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c AS migrate
 COPY migrations /cendoryx/migrations
 COPY dev/app-role.sql /cendoryx/app-role.sql
 COPY --from=deploy migrate.sh /cendoryx/migrate.sh
 ENTRYPOINT ["bash", "/cendoryx/migrate.sh"]
 
-# Sidecar updater image: holds Docker CLI + Compose + pg_dump/psql so API remains hardened.
+# One-shot migration image for License Server: embeds migrations-central, role SQL, and migrate-central.sh.
+FROM postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c AS migrate-central
+COPY migrations-central /cendoryx/migrations-central
+COPY --from=deploy license-server-role.sql /cendoryx/license-server-role.sql
+COPY --from=deploy migrate-central.sh /cendoryx/migrate-central.sh
+ENTRYPOINT ["bash", "/cendoryx/migrate-central.sh"]
+
+# Non-production/release-compatibility updater stage (never mounted in compose.prod.yml).
 FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS updater
-RUN apk add --no-cache ca-certificates tzdata docker-cli docker-cli-compose postgresql16-client
+RUN apk add --no-cache ca-certificates tzdata docker-cli docker-cli-compose postgresql16-client \
+ && addgroup -S -g 10001 cendoryx \
+ && adduser -S -D -H -u 10001 -G cendoryx -s /sbin/nologin cendoryx \
+ && mkdir -p /var/lib/cendoryx-updater /var/lib/cendoryx/apk \
+ && chown -R 10001:10001 /var/lib/cendoryx-updater /var/lib/cendoryx
 COPY --from=build /out/cendoryx-updater /usr/local/bin/cendoryx-updater
+USER 10001:10001
 CMD ["cendoryx-updater"]
 
-# Alpine instead of distroless: busybox wget gives the container a /healthz probe
+# Production Cendoryx License Server image (separate stack from MDM).
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS license-server
+RUN apk add --no-cache ca-certificates tzdata \
+ && addgroup -S -g 10001 cendoryx \
+ && adduser -S -D -H -u 10001 -G cendoryx -s /sbin/nologin cendoryx \
+ && mkdir -p /var/lib/cendoryx-license-server \
+ && chown -R 10001:10001 /var/lib/cendoryx-license-server
+COPY --from=build /out/cendoryx-license-server /usr/local/bin/cendoryx-license-server
+USER 10001:10001
+ENV CENDORYX_CENTRAL_LISTEN_ADDR=0.0.0.0:18800 \
+    CENDORYX_CENTRAL_DATA_DIR=/var/lib/cendoryx-license-server
+EXPOSE 18800
+HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
+  CMD wget -q -O /dev/null http://127.0.0.1:18800/readyz || exit 1
+CMD ["cendoryx-license-server"]
+
+# Alpine instead of distroless: busybox wget gives the container a /readyz probe
 # without adding a health subcommand to the binary. Nothing else is installed.
 # Kept last so `docker build server` without --target still produces the API image.
 FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f AS api
@@ -92,15 +121,15 @@ RUN apk add --no-cache ca-certificates tzdata \
  && addgroup -S -g 10001 cendoryx \
  && adduser -S -D -H -u 10001 -G cendoryx -s /sbin/nologin cendoryx
 COPY --from=build /out/cendoryx /out/cendoryx-admin /usr/local/bin/
-# App catalog storage (Fase 2). A named volume mounted here inherits this ownership on
-# first use, so the non-root process can write despite the read-only root filesystem.
-RUN mkdir -p /var/lib/cendoryx/apk && chown -R 10001:10001 /var/lib/cendoryx
+# Persistent data (setup-code.txt, ManagedPKI, agent provisioning APK) and app catalog storage.
+# Named volumes mounted here inherit 10001:10001 ownership on first use despite read_only rootfs.
+RUN mkdir -p /var/lib/cendoryx/data /var/lib/cendoryx/apk && chown -R 10001:10001 /var/lib/cendoryx
 USER 10001:10001
 # The process defaults to 127.0.0.1:8080, unreachable from outside the container.
 ENV CENDORYX_LISTEN_ADDR=0.0.0.0:8080
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \
-  CMD wget -q -O /dev/null http://127.0.0.1:8080/healthz || exit 1
+  CMD wget -q -O /dev/null http://127.0.0.1:8080/readyz || exit 1
 # CMD (not ENTRYPOINT) so the recovery CLI runs from the same image:
 #   docker compose run --rm api cendoryx-admin list
 CMD ["cendoryx"]

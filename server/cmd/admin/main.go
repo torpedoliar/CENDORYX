@@ -31,6 +31,10 @@ func main() {
 	if !validatePreDBCommand(os.Args) {
 		usage()
 	}
+	if os.Args[1] == "encrypt-bootstrap" {
+		encryptBootstrap(os.Args[2:])
+		return
+	}
 	if os.Args[1] == "decrypt-bootstrap" {
 		decryptBootstrap(os.Args[2:])
 		return
@@ -145,7 +149,8 @@ func usage() {
 		"  cendoryx-admin enable-2fa <email>   (mint + print the secret, ADR 0051)",
 		"  cendoryx-admin disable-2fa <email>  (turn the second factor off)",
 		"  cendoryx-admin license activate -file license.json  (ADR 0008)",
-		"  cendoryx-admin decrypt-bootstrap [--passphrase <pass>] <in.enc> <out.conf>",
+		"  cendoryx-admin encrypt-bootstrap [--passphrase-file <path> | --passphrase-fd <n>] <in.conf> <out.conf.enc>",
+		"  cendoryx-admin decrypt-bootstrap [--passphrase-file <path> | --passphrase-fd <n> | --passphrase <pass>] <in.enc> <out.conf>",
 		"  cendoryx-admin retention [args...]  (per-category windows, ADR 0010)",
 		"  cendoryx-admin partner create <name>|tenants <uuid>|key <uuid>  (bootstrap, ADR 0023)",
 		"  cendoryx-admin tenant create <partner-uuid> <name>",

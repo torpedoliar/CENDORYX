@@ -722,3 +722,20 @@ func TestLicensePhase2PolicyFlagsDefaultOff(t *testing.T) {
 		t.Fatalf("expected Phase 2 cutoff flags enabled, got %+v", strict)
 	}
 }
+
+func TestTrustedProxiesConfig(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("CENDORYX_TRUSTED_PROXIES", "172.28.0.0/24, 10.0.0.2")
+	got, err := Load()
+	if err != nil {
+		t.Fatalf("Load valid CENDORYX_TRUSTED_PROXIES: %v", err)
+	}
+	if got.TrustedProxies != "172.28.0.0/24, 10.0.0.2" {
+		t.Fatalf("TrustedProxies = %q", got.TrustedProxies)
+	}
+
+	t.Setenv("CENDORYX_TRUSTED_PROXIES", "not-an-ip")
+	if _, err := Load(); err == nil {
+		t.Fatal("expected invalid CENDORYX_TRUSTED_PROXIES to fail")
+	}
+}

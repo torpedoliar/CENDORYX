@@ -1,0 +1,27 @@
+# Local build override for deploy/compose.prod.yml.
+# Usage:
+#   docker compose --env-file deploy/.env -f deploy/compose.prod.yml -f deploy/compose.build.yml build
+services:
+  migrate:
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+      target: migrate
+      additional_contexts:
+        deploy: .
+
+  api:
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+      target: api
+      args:
+        VERSION: ${CENDORYX_BUILD_VERSION:-dev}
+        LICENSE_KEYS: ${CENDORYX_BUILD_LICENSE_KEYS:-}
+        RELEASE_KEYS: ${CENDORYX_BUILD_RELEASE_KEYS:-}
+        ALLOW_DEV_WITHOUT_LICENSE_KEYS: ${ALLOW_DEV_WITHOUT_LICENSE_KEYS:-false}
+
+  web:
+    build:
+      context: ../web
+      dockerfile: Dockerfile

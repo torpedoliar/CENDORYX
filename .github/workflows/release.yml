@@ -273,14 +273,15 @@ jobs:
           ver="$REL_VERSION"
           OWNER_LC=$(printf '%s' "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           echo '[]' > dist-docker/docker-refs.json
+          echo '[]' > dist-docker/license-server-docker-refs.json
 
           build_svc() {
-            local svc="$1" ctx="$2" target="$3" extra="$4"
+            local refs_file="$1" svc="$2" ctx="$3" target="$4" extra="$5"
             local ref="ghcr.io/${OWNER_LC}/cendoryx-${svc}:${ver}"
             local args=()
             if [ -n "$target" ]; then args+=(--target "$target"); fi
             if [ -n "$extra" ]; then args+=($extra); fi
-            if [ "$svc" = "api" ] || [ "$svc" = "updater" ]; then
+            if [ "$svc" = "api" ] || [ "$svc" = "updater" ] || [ "$svc" = "license-server" ]; then
               args+=(--build-arg "VERSION=${ver}")
               args+=(--build-arg "LICENSE_KEYS=${LIC_PUB}")
               if [ -n "$REL_PUB" ]; then args+=(--build-arg "RELEASE_KEYS=${REL_PUB}"); fi
@@ -316,14 +317,16 @@ jobs:
 
             jq --arg v "$svc" --arg r "$pinned_ref" --arg d "$digest" --argjson a "$archives_json" \
               '. + [{"variant": $v, "ref": $r, "digest": $d, "archives": $a}]' \
-              dist-docker/docker-refs.json > /tmp/docker-refs.tmp
-            mv /tmp/docker-refs.tmp dist-docker/docker-refs.json
+              "$refs_file" > /tmp/docker-refs.tmp
+            mv /tmp/docker-refs.tmp "$refs_file"
           }
 
-          build_svc api server api ""
-          build_svc migrate server migrate "--build-context deploy=deploy"
-          build_svc updater server updater ""
-          build_svc web web "" ""
+          build_svc dist-docker/docker-refs.json api server api ""
+          build_svc dist-docker/docker-refs.json migrate server migrate "--build-context deploy=deploy"
+          build_svc dist-docker/docker-refs.json updater server updater ""
+          build_svc dist-docker/docker-refs.json web web "" ""
+          build_svc dist-docker/license-server-docker-refs.json license-server server license-server ""
+          build_svc dist-docker/license-server-docker-refs.json migrate-central server migrate-central "--build-context deploy=deploy"
       - uses: actions/upload-artifact@v4
         with:
           name: docker-artifacts
@@ -382,7 +385,16 @@ jobs:
           mkdir -p bundle/cendoryx bundle/license-server
           if compgen -G "bundle/windows/cendoryx-server-*.msi" >/dev/null; then cp bundle/windows/cendoryx-server-*.msi bundle/cendoryx/; fi
           if compgen -G "bundle/windows/cendoryx-license-server-*.msi" >/dev/null; then cp bundle/windows/cendoryx-license-server-*.msi bundle/license-server/; fi
-          if compgen -G "bundle/docker/*.tar.gz" >/dev/null; then cp bundle/docker/*.tar.gz bundle/cendoryx/; fi
+          for pat in api migrate-[0-9] updater web; do
+            if compgen -G "bundle/docker/cendoryx-docker-${pat}*.tar.gz" >/dev/null; then
+              cp bundle/docker/cendoryx-docker-${pat}*.tar.gz bundle/cendoryx/
+            fi
+          done
+          for pat in license-server migrate-central; do
+            if compgen -G "bundle/docker/cendoryx-docker-${pat}-*.tar.gz" >/dev/null; then
+              cp bundle/docker/cendoryx-docker-${pat}-*.tar.gz bundle/license-server/
+            fi
+          done
           if [ -z "$REL_PRIV_KEY" ] || [ -z "$REL_PUB_KEY" ]; then
             echo "RELEASE_SIGNING_PRIVATE_KEY / CENDORYX_EMBEDDED_RELEASE_KEYS secrets not configured; skipping signing"
             exit 0
@@ -397,7 +409,8 @@ jobs:
           go run ./cmd/release verify -manifest ../bundle/cendoryx.manifest.json -dir ../bundle/cendoryx -pub "$REL_PUB_KEY"
           go run ./cmd/release sign -product cendoryx-license-server -version "$REL_VERSION" -channel "$REL_CHANNEL" \
             -min-from "$REL_MIN_FROM" -notes "$REL_NOTES" \
-            -dir ../bundle/license-server -key /tmp/rel.key -out ../bundle/license-server.manifest.json
+            -dir ../bundle/license-server -docker-refs ../bundle/docker/license-server-docker-refs.json \
+            -key /tmp/rel.key -out ../bundle/license-server.manifest.json
           go run ./cmd/release verify -manifest ../bundle/license-server.manifest.json -dir ../bundle/license-server -pub "$REL_PUB_KEY"
           if [ -n "$LS_URL" ] && [ -n "$LS_TOKEN" ]; then
             go run ./cmd/release upload -url "$LS_URL" -token "$LS_TOKEN" -manifest ../bundle/cendoryx.manifest.json -dir ../bundle/cendoryx

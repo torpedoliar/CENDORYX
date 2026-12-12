@@ -1,0 +1,105 @@
+# ==============================================================================
+# Cendoryx License Server — Production Docker Compose Stack (Separate from MDM)
+# ==============================================================================
+# Strict production profile:
+#   - Isolated PostgreSQL instance (`cendoryx_central`) and persistent `central_data`
+#     volume (/var/lib/cendoryx-license-server, owned 10001:10001).
+#   - Immutable @sha256 image references only (no :local tags, no inline build:).
+#   - No /var/run/docker.sock, no docker-socket-proxy, no container self-updater.
+#     Use deploy/docker-update-license-server.sh for verified manual upgrades/rollback.
+#   - Runtime container runs non-root (10001:10001), read-only rootfs, cap_drop: ALL,
+#     and no-new-privileges: true.
+#
+# Quick start:
+#   cp deploy/.env.license-server.example deploy/.env.license-server
+#   chmod 600 deploy/.env.license-server
+#   docker compose --env-file deploy/.env.license-server -f deploy/compose.license-server.yml up -d
+name: cendoryx-license-server
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  postgres:
+    logging: *default-logging
+    image: postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: cendoryx_central
+      POSTGRES_USER: cendoryx_migrator
+      POSTGRES_PASSWORD: ${CENDORYX_CENTRAL_MIGRATOR_DB_PASSWORD:?}
+    volumes:
+      - central_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cendoryx_migrator -d cendoryx_central"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  migrate-central:
+    logging: *default-logging
+    image: ${CENDORYX_CENTRAL_MIGRATE_IMAGE:?set CENDORYX_CENTRAL_MIGRATE_IMAGE (repo@sha256:...) in deploy/.env.license-server}
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: cendoryx_migrator
+      PGDATABASE: cendoryx_central
+      PGPASSWORD: ${CENDORYX_CENTRAL_MIGRATOR_DB_PASSWORD:?}
+      CENDORYX_LICENSE_DB_PASSWORD: ${CENDORYX_CENTRAL_APP_DB_PASSWORD:?}
+    entrypoint: ["bash", "/cendoryx/migrate-central.sh"]
+
+  central:
+    logging: *default-logging
+    image: ${CENDORYX_CENTRAL_IMAGE:?set CENDORYX_CENTRAL_IMAGE (repo@sha256:...) in deploy/.env.license-server}
+    user: "10001:10001"
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate-central:
+        condition: service_completed_successfully
+    environment:
+      CENDORYX_CENTRAL_LISTEN_ADDR: 0.0.0.0:18800
+      CENDORYX_CENTRAL_DATA_DIR: /var/lib/cendoryx-license-server
+      CENDORYX_CENTRAL_DATABASE_URL: postgres://cendoryx_license@postgres:5432/cendoryx_central?sslmode=disable
+      PGPASSWORD: ${CENDORYX_CENTRAL_APP_DB_PASSWORD:?}
+      CENDORYX_CENTRAL_MASTER_KEY: ${CENDORYX_CENTRAL_MASTER_KEY:?}
+      CENDORYX_CENTRAL_TRUSTED_PROXIES: ${CENDORYX_CENTRAL_TRUSTED_PROXIES:-10.241.0.0/24}
+      CENDORYX_CENTRAL_TRUST_PROXY: ${CENDORYX_CENTRAL_TRUST_PROXY:-1}
+      CENDORYX_CENTRAL_COOKIE_SECURE: ${CENDORYX_CENTRAL_COOKIE_SECURE:-1}
+      CENDORYX_CENTRAL_ALLOWED_ORIGINS: ${CENDORYX_CENTRAL_ALLOWED_ORIGINS:-}
+      CENDORYX_CENTRAL_PUBLIC_URL: ${CENDORYX_CENTRAL_PUBLIC_URL:-}
+      CENDORYX_CENTRAL_SESSION_HOURS: ${CENDORYX_CENTRAL_SESSION_HOURS:-8}
+      CENDORYX_RELEASE_PUBLIC_KEYS: ${CENDORYX_RELEASE_PUBLIC_KEYS:-}
+    volumes:
+      - central_data:/var/lib/cendoryx-license-server
+    ports:
+      - "127.0.0.1:${CENDORYX_CENTRAL_PORT:-18800}:18800"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=512m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:18800/readyz"]
+      interval: 15s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${CENDORYX_CENTRAL_DOCKER_SUBNET:-10.241.0.0/24}
+
+volumes:
+  central_pgdata:
+  central_data:

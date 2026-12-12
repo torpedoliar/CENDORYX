@@ -202,6 +202,7 @@ func serveContextWithReady(ctx context.Context, configPath string, ready chan<- 
 		AllowedOrigins: cfg.AllowedOrigins,
 		TrustProxy:     cfg.TrustProxy,
 		TrustProxyHops: cfg.TrustProxyHops,
+		TrustedProxies: cfg.TrustedProxies,
 		CookieSecure:   cfg.CookieSecure,
 		PublicURL:      pubURL,
 		SessionTTL:     cfg.SessionTTL,
@@ -461,6 +462,8 @@ func parseBootstrapCryptoArgs(cmdName string, args []string) (passFile string, p
 				return "", -1, nil, fmt.Errorf("%s: invalid --passphrase-fd", cmdName)
 			}
 			passFD = n
+		case a == "-":
+			pos = append(pos, a)
 		case strings.HasPrefix(a, "-"):
 			return "", -1, nil, fmt.Errorf("%s: unknown flag %s", cmdName, a)
 		default:
@@ -567,12 +570,21 @@ func runEncryptBootstrap(args []string) error {
 	if len(pass) < 12 {
 		return errors.New("backup passphrase must be at least 12 characters")
 	}
-	plain, err := os.ReadFile(pos[0])
+	var plain []byte
+	if pos[0] == "-" {
+		plain, err = io.ReadAll(io.LimitReader(os.Stdin, 16<<20))
+	} else {
+		plain, err = os.ReadFile(pos[0])
+	}
 	if err != nil {
 		return err
 	}
 	sealed, err := backup.SealBootstrap(plain, pass)
 	if err != nil {
+		return err
+	}
+	if pos[1] == "-" {
+		_, err = os.Stdout.Write(sealed)
 		return err
 	}
 	return writeFileAtomic(pos[1], sealed, 0o600)
@@ -593,12 +605,21 @@ func runDecryptBootstrap(args []string) error {
 	if pass == "" {
 		return errors.New("CENDORYX_BACKUP_PASSPHRASE, --passphrase-file, or --passphrase-fd is required")
 	}
-	sealed, err := os.ReadFile(pos[0])
+	var sealed []byte
+	if pos[0] == "-" {
+		sealed, err = io.ReadAll(io.LimitReader(os.Stdin, 32<<20))
+	} else {
+		sealed, err = os.ReadFile(pos[0])
+	}
 	if err != nil {
 		return err
 	}
 	plain, err := backup.OpenBootstrap(sealed, pass)
 	if err != nil {
+		return err
+	}
+	if pos[1] == "-" {
+		_, err = os.Stdout.Write(plain)
 		return err
 	}
 	return writeFileAtomic(pos[1], plain, 0o600)

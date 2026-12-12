@@ -136,7 +136,8 @@ func NewHandler(opts Options) http.Handler {
 	opts.trustedProxies = &trustedProxyCache{}
 	if len(opts.TrustedProxies) > 0 {
 		opts.trustedProxies.set(opts.TrustedProxies)
-	} else if opts.Store != nil {
+	}
+	if opts.Store != nil {
 		if pub, err := readPublicSettings(context.Background(), opts.Store, opts.DataDir); err == nil && pub.TrustedProxies != "" {
 			if nets, perr := ParseTrustedProxies(pub.TrustedProxies); perr == nil {
 				opts.trustedProxies.set(nets)
