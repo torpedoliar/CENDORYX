@@ -289,6 +289,19 @@ function Migrate([string]$appPw) {
     if ($exists -ne '1') { Psql 'postgres' @('-c', "CREATE ROLE cendoryx_app LOGIN PASSWORD '$appPw' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT") | Out-Null }
     Psql $Db @('-f', (Join-Path $App 'app-role.sql')) | Out-Null
     Psql 'postgres' @('-c', "ALTER ROLE cendoryx_app PASSWORD '$appPw'") | Out-Null
+    # In-app backup reads every table (pg_dump takes ACCESS SHARE locks) while the API role
+    # deliberately cannot, so it gets a dedicated read-only role instead of a superuser.
+    $bpwFile = Join-Path $Root 'backup-role.pw'
+    $bpw = if (Test-Path $bpwFile) { (Get-Content $bpwFile -Raw).Trim() } else { '' }
+    if (-not $bpw) {
+        $bpw = RandomString 32
+        [IO.File]::WriteAllText($bpwFile, $bpw, (New-Object Text.UTF8Encoding $false))
+    }
+    $exists = Scalar 'postgres' "SELECT count(*) FROM pg_roles WHERE rolname = 'cendoryx_backup'"
+    if ($exists -ne '1') { Psql 'postgres' @('-c', "CREATE ROLE cendoryx_backup LOGIN PASSWORD '$bpw' NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS") | Out-Null }
+    Psql 'postgres' @('-c', "ALTER ROLE cendoryx_backup PASSWORD '$bpw'") | Out-Null
+    Psql $Db @('-c', 'GRANT USAGE ON SCHEMA public TO cendoryx_backup', '-c', 'GRANT SELECT ON ALL TABLES IN SCHEMA public TO cendoryx_backup', '-c', 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO cendoryx_backup', '-c', 'GRANT USAGE ON SCHEMA cendoryx_deploy TO cendoryx_backup', '-c', 'GRANT SELECT ON ALL TABLES IN SCHEMA cendoryx_deploy TO cendoryx_backup', '-c', 'GRANT SELECT ON ALL SEQUENCES IN SCHEMA cendoryx_deploy TO cendoryx_backup') | Out-Null
+    $script:BackupRolePassword = $bpw
 }
 
 # SetConfLine replaces KEY=... in the bootstrap file, keeping every other line as it is.
@@ -348,7 +361,7 @@ function EnsureUpdaterConfig {
     [IO.File]::WriteAllText($UpdaterConf, ($ulines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
 }
 
-function WriteBootstrap([string]$appPw) {
+function WriteBootstrap([string]$appPw, [string]$backupPw) {
     if (Test-Path $Conf) { Log "keeping the existing bootstrap file $Conf"; SyncBootstrap; return }
     Log "writing the bootstrap file $Conf"
     $lines = @(
@@ -356,6 +369,10 @@ function WriteBootstrap([string]$appPw) {
         '# everything else is configured in the dashboard. Keep a copy with the backups.',
         'CENDORYX_AUTH_ENABLED=1',
         "CENDORYX_DATABASE_URL=postgres://cendoryx_app:$appPw@127.0.0.1:$PgPort/${Db}?sslmode=disable",
+        # In-app backup reads every table (pg_dump takes ACCESS SHARE locks) while the API
+        # role deliberately cannot, so it uses a dedicated read-only role instead of a
+        # database-owner credential.
+        "CENDORYX_BACKUP_DATABASE_URL=postgres://cendoryx_backup:$backupPw@127.0.0.1:$PgPort/${Db}?sslmode=disable",
         "CENDORYX_LISTEN_ADDR=0.0.0.0:$DashboardPort",
         "CENDORYX_AGENT_LISTEN_ADDR=0.0.0.0:$AgentPort",
         "CENDORYX_DATA_DIR=$DataDir",
@@ -378,6 +395,8 @@ function SecureFiles {
     Exec 'icacls.exe' @($PgData, '/grant', '*S-1-5-20:(OI)(CI)M') | Out-Null
     Exec 'icacls.exe' @($Backups, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '/grant:r', '*S-1-5-32-544:(OI)(CI)F', '/grant:r', ($ServiceAccount + ':(OI)(CI)M')) | Out-Null
     Exec 'icacls.exe' @($SuperPw, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/grant:r', '*S-1-5-32-544:F') | Out-Null
+    $bpwFile = Join-Path $Root 'backup-role.pw'
+    if (Test-Path $bpwFile) { Exec 'icacls.exe' @($bpwFile, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/grant:r', '*S-1-5-32-544:F') | Out-Null }
     if (Test-Path $UpdaterConf) {
         Exec 'icacls.exe' @($UpdaterConf, '/inheritance:r', '/grant:r', '*S-1-5-18:F', '/grant:r', '*S-1-5-32-544:F') | Out-Null
     }
@@ -596,7 +615,7 @@ function DoInstall {
     EnsurePostgres
     $pw = AppPassword
     Migrate $pw
-    WriteBootstrap $pw
+    WriteBootstrap $pw $script:BackupRolePassword
     EnsureService
     SecureFiles
     EnsureFirewall

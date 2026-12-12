@@ -54,6 +54,20 @@ check "data kept by the upgrade" "$(facts)" "$before"
 check "ports kept by the upgrade" "$(ports)" "$DASH/$AGENT"
 check "firewall kept by the upgrade" "$(rules)" "$DASH $PROXY,$AGENT $PROXY"
 check "a pre-upgrade backup exists" "$(ls /var/lib/cendoryx/backups/cendoryx-pre-upgrade-*.tar.gz 2>/dev/null | wc -l | tr -d ' ')" 1
+
+# The in-app backup must be able to read every table (pg_dump takes ACCESS SHARE locks).
+# Regression guard for the 0.2.6 "permission denied for schema cendoryx_deploy" blocker.
+line="$(grep '^CENDORYX_BACKUP_DATABASE_URL=' /etc/cendoryx/cendoryx.conf | tail -1)"
+rest="${line#*://}"; cred="${rest%%@*}"; bk_user="${cred%%:*}"; bk_pass="${cred#*:}"
+path_part="${rest#*@}"; db_part="${path_part#*/}"; db_name="${db_part%%\?*}"
+check "bootstrap file carries a backup role" "$bk_user" "cendoryx_backup"
+PGPASSWORD="$bk_pass" pg_dump -h 127.0.0.1 -U "$bk_user" -d "${db_name:-cendoryx}" -Fc -f /root/inapp.dump 2>/root/inapp.err && dump_rc=0 || dump_rc=$?
+check "backup role can dump the whole database" "$dump_rc" 0
+dep_entries="$(pg_restore -l /root/inapp.dump 2>/dev/null | grep -c 'cendoryx_deploy')"
+check "backup dump includes deploy bookkeeping tables" "$([ "${dep_entries:-0}" -ge 2 ] && echo yes || echo no)" yes
+ok_tables="$(runuser -u postgres -- psql -tA -d cendoryx -c "select has_table_privilege('cendoryx_backup','public.app_release','SELECT')")"
+check "backup role can read app_release" "$ok_tables" "t"
+if [ "$dump_rc" -ne 0 ]; then tail -3 /root/inapp.err; fi
 check "the previous binary is kept" "$(test -x /opt/cendoryx/bin/cendoryx.old && echo yes)" yes
 check "setup stays closed" "$(setup_state)" '{"required":false}'
 
