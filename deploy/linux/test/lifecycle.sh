@@ -32,7 +32,8 @@ pin_before="$(pin)"
   printf '%s\n' 'set -euo pipefail'   # the shift that eats the next option must abort, as in install.sh
   printf '%s\n' 'MODE=install; UNATTENDED=0; PURGE=0; PROXY_IP=""; DASHBOARD_HTTPS=""; DASHBOARD_PORT=""; AGENT_PORT=""; RESTORE_FILE=""; PASSPHRASE=""'
   printf '%s\n' 'die() { echo "die: $*" >&2; exit 1; }' 'usage() { exit 2; }'
-  sed -n '/^while \[ \$# -gt 0 \]/,/^done$/p' install.sh
+  # Extract the parser from the package's install.sh, not the caller's cwd.
+  sed -n '/^while \[ \$# -gt 0 \]/,/^done$/p' "$PKG_B/install.sh"
   printf '%s\n' 'printf "%s/%s\n" "${DASHBOARD_HTTPS:-0}" "${AGENT_PORT:-0}"'
 } >/root/parse.sh
 check "--dashboard-https alone" "$(bash /root/parse.sh --dashboard-https 2>&1)" "1/0"
