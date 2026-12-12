@@ -7,6 +7,7 @@
 # Usage:
 #   deploy/backup-license-server.sh [-p <project>] [-f deploy/compose.license-server.yml]
 #                                   [--env-file deploy/.env.license-server] [-o deploy/backups]
+#                                   [--image <repo@sha256:...>]
 #                                   [--passphrase-file <path> | --passphrase-fd <n>]
 set -euo pipefail
 
@@ -18,6 +19,7 @@ compose_file="$here/compose.license-server.yml"
 env_file="${CENDORYX_CENTRAL_ENV_FILE:-$here/.env.license-server}"
 out_dir="$here/backups"
 project_name="${COMPOSE_PROJECT_NAME:-}"
+central_image="${CENDORYX_CENTRAL_IMAGE:-}"
 pass_file=""
 pass_fd=""
 
@@ -26,6 +28,7 @@ while [ $# -gt 0 ]; do
     -p|--project|--project-name) project_name="${2:-}"; shift ;;
     -f|--file) compose_file="${2:-}"; shift ;;
     --env-file) env_file="${2:-}"; shift ;;
+    --image|--central-image) central_image="${2:-}"; shift ;;
     -o|--out-dir) out_dir="${2:-}"; shift ;;
     --passphrase|--passphrase=*)
       cdx_die "--passphrase in argv is rejected; use --passphrase-file, --passphrase-fd, or CENDORYX_BACKUP_PASSPHRASE" ;;
@@ -33,7 +36,7 @@ while [ $# -gt 0 ]; do
     --passphrase-file=*) pass_file="${1#--passphrase-file=}" ;;
     --passphrase-fd) pass_fd="${2:-}"; shift ;;
     --passphrase-fd=*) pass_fd="${1#--passphrase-fd=}" ;;
-    -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) cdx_die "unknown flag: $1" ;;
     *) out_dir="$1" ;;
   esac
@@ -47,8 +50,11 @@ if [ -z "$project_name" ]; then
   project_name="$(cdx_read_env_var "$env_file" "COMPOSE_PROJECT_NAME")"
 fi
 
-central_image="$(cdx_read_env_var "$env_file" "CENDORYX_CENTRAL_IMAGE")"
-[ -n "$central_image" ] || cdx_die "CENDORYX_CENTRAL_IMAGE is not set in $env_file"
+if [ -z "$central_image" ]; then
+  central_image="$(cdx_read_env_var "$env_file" "CENDORYX_CENTRAL_IMAGE")"
+fi
+[ -n "$central_image" ] || cdx_die "CENDORYX_CENTRAL_IMAGE is not set in $env_file (or pass --image)"
+cdx_require_digest_ref "$central_image" "CENDORYX_CENTRAL_IMAGE"
 
 compose_base=(docker compose --env-file "$(cdx_host_path "$env_file")" -f "$(cdx_host_path "$compose_file")")
 if [ -n "$project_name" ]; then
@@ -68,13 +74,9 @@ pass_tmp="$tmp/.pass"
 cdx_resolve_passphrase "encrypt license-server.env.enc" "$pass_file" "$pass_fd" "$pass_tmp" 1
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-dump_in_pg="/tmp/cdx-ls-bk-${stamp}.dump"
 
 cdx_say "Dumping and verifying PostgreSQL database (pg_dump -Fc + pg_restore -l)"
-"${compose_base[@]}" exec -T postgres pg_dump -U cendoryx_migrator -d cendoryx_central -Fc -f "$dump_in_pg"
-"${compose_base[@]}" exec -T postgres pg_restore -l "$dump_in_pg" >/dev/null || cdx_die "pg_restore -l verification failed"
-"${compose_base[@]}" cp "postgres:${dump_in_pg}" "$(cdx_host_path "$tmp/db.dump")"
-"${compose_base[@]}" exec -T postgres rm -f "$dump_in_pg"
+cdx_pg_dump_to_file "cendoryx_central" "$tmp/db.dump" "${compose_base[@]}"
 
 data_vol="$(cdx_resolve_service_volume "license-server" central /var/lib/cendoryx-license-server "${compose_base[@]}")"
 

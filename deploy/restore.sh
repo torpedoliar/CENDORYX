@@ -55,16 +55,42 @@ if [ -z "$api_image" ] && [ -f "$env_file" ]; then
   api_image="$(cdx_read_env_var "$env_file" "CENDORYX_API_IMAGE")"
 fi
 [ -n "$api_image" ] || cdx_die "--api-image (or CENDORYX_API_IMAGE in env/existing .env) is required to run cendoryx-admin decrypt-bootstrap"
+cdx_require_digest_ref "$api_image" "CENDORYX_API_IMAGE"
 
 tmp="$(mktemp -d)"
-cleanup() {
-  rm -rf "$tmp"
-  unset CENDORYX_BACKUP_PASSPHRASE 2>/dev/null || true
-}
-trap cleanup EXIT
 chmod 0700 "$tmp"
 
-cdx_say "Validating backup archive structure"
+rollback_needed=0
+db_mutated=0
+db_had_snapshot=0
+had_active_env=0
+stopped_services=()
+compose_active=()
+compose_staging=()
+compose_ops=()
+
+cleanup() {
+  local rc=$?
+  if [ "$rollback_needed" -eq 1 ]; then
+    if [ "$db_mutated" -eq 1 ] && [ "$db_had_snapshot" -eq 1 ] && [ -f "$tmp/pre-restore.dump" ]; then
+      cdx_warn "Restore failed before commit; rolling back PostgreSQL database"
+      cdx_pg_restore_dump "cendoryx" "$tmp/pre-restore.dump" "${compose_ops[@]}" || cdx_warn "pre-restore database rollback failed"
+    fi
+    if [ "$had_active_env" -eq 1 ] && [ "${#stopped_services[@]}" -gt 0 ]; then
+      cdx_warn "Restarting previously running services (${stopped_services[*]}) with untouched active env/tls"
+      "${compose_active[@]}" up -d --no-build --no-deps "${stopped_services[@]}" || cdx_warn "failed to restart services: ${stopped_services[*]}"
+    fi
+  fi
+  rm -rf "$tmp"
+  unset CENDORYX_BACKUP_PASSPHRASE 2>/dev/null || true
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+cdx_say "Validating backup archive structure (read-only)"
 cdx_validate_tar_gz_entries "$backup_file"
 tar -C "$tmp" -xzf "$backup_file"
 
@@ -78,13 +104,16 @@ fi
 if [ -f "$tmp/.env" ]; then
   cdx_die "refusing plaintext .env inside backup archive; encrypted .env.enc is required"
 fi
+if [ -f "$tmp/tls.tar.gz" ]; then
+  cdx_die "refusing plaintext tls.tar.gz inside backup archive; encrypted tls.tar.gz.enc is required"
+fi
 
+pass_tmp="$tmp/.pass"
 if [ "$use_local_env" -eq 1 ]; then
   cdx_check_secret_file_perms "$env_file" "local env file"
   cp "$env_file" "$tmp/.env.restored"
 else
   [ -f "$tmp/.env.enc" ] || cdx_die "encrypted .env.enc missing from backup archive (pass --use-local-env to keep local $env_file)"
-  pass_tmp="$tmp/.pass"
   cdx_resolve_passphrase "decrypt backup (.env.enc)" "$pass_file" "$pass_fd" "$pass_tmp" 0
   cdx_say "Decrypting .env.enc via cendoryx-admin"
   (
@@ -93,20 +122,30 @@ else
     docker run --rm -i -e CENDORYX_BACKUP_PASSPHRASE "$api_image" \
       cendoryx-admin decrypt-bootstrap - - < "$tmp/.env.enc" > "$tmp/.env.restored"
   )
-  if [ -f "$tmp/tls.tar.gz.enc" ]; then
-    (
-      export CENDORYX_BACKUP_PASSPHRASE
-      CENDORYX_BACKUP_PASSPHRASE="$(cat "$pass_tmp")"
-      docker run --rm -i -e CENDORYX_BACKUP_PASSPHRASE "$api_image" \
-        cendoryx-admin decrypt-bootstrap - - < "$tmp/tls.tar.gz.enc" > "$tmp/tls.tar.gz"
-    )
-    cdx_validate_tar_gz_entries "$tmp/tls.tar.gz"
-  fi
-  rm -f "$pass_tmp"
 fi
 
+if [ -f "$tmp/tls.tar.gz.enc" ]; then
+  if [ ! -f "$pass_tmp" ]; then
+    cdx_resolve_passphrase "decrypt backup (tls.tar.gz.enc)" "$pass_file" "$pass_fd" "$pass_tmp" 0
+  fi
+  cdx_say "Decrypting tls.tar.gz.enc via cendoryx-admin"
+  (
+    export CENDORYX_BACKUP_PASSPHRASE
+    CENDORYX_BACKUP_PASSPHRASE="$(cat "$pass_tmp")"
+    docker run --rm -i -e CENDORYX_BACKUP_PASSPHRASE "$api_image" \
+      cendoryx-admin decrypt-bootstrap - - < "$tmp/tls.tar.gz.enc" > "$tmp/tls.decrypted.tar.gz"
+  )
+  cdx_validate_tar_gz_entries "$tmp/tls.decrypted.tar.gz"
+fi
+rm -f "$pass_tmp"
+
 chmod 0600 "$tmp/.env.restored"
-cdx_require_env_keys "$tmp/.env.restored" CENDORYX_MASTER_KEY CENDORYX_APP_DB_PASSWORD CENDORYX_MIGRATOR_DB_PASSWORD
+cdx_require_env_keys "$tmp/.env.restored" \
+  CENDORYX_MASTER_KEY CENDORYX_APP_DB_PASSWORD CENDORYX_MIGRATOR_DB_PASSWORD \
+  CENDORYX_API_IMAGE CENDORYX_WEB_IMAGE CENDORYX_MIGRATE_IMAGE
+cdx_require_digest_ref "$(cdx_read_env_var "$tmp/.env.restored" "CENDORYX_API_IMAGE")" "restored CENDORYX_API_IMAGE"
+cdx_require_digest_ref "$(cdx_read_env_var "$tmp/.env.restored" "CENDORYX_WEB_IMAGE")" "restored CENDORYX_WEB_IMAGE"
+cdx_require_digest_ref "$(cdx_read_env_var "$tmp/.env.restored" "CENDORYX_MIGRATE_IMAGE")" "restored CENDORYX_MIGRATE_IMAGE"
 
 cdx_say "Verifying db.dump TOC (pg_restore -l)"
 docker run --rm -i --entrypoint pg_restore "$POSTGRES_IMAGE" -l < "$tmp/db.dump" >/dev/null || cdx_die "corrupt db.dump: pg_restore -l failed"
@@ -114,57 +153,90 @@ docker run --rm -i --entrypoint pg_restore "$POSTGRES_IMAGE" -l < "$tmp/db.dump"
 if [ -z "$project_name" ]; then
   project_name="$(cdx_read_env_var "$tmp/.env.restored" "COMPOSE_PROJECT_NAME")"
 fi
-
-if [ "$use_local_env" -eq 0 ]; then
-  mkdir -p "$(dirname "$env_file")"
-  install_tmp="$(mktemp "$(dirname "$env_file")/.cdx-env.XXXXXX")"
-  chmod 0600 "$install_tmp"
-  tr -d '\r' < "$tmp/.env.restored" > "$install_tmp"
-  chmod 0600 "$install_tmp"
-  mv -f "$install_tmp" "$env_file"
+if [ -z "$project_name" ] && [ -f "$env_file" ]; then
+  project_name="$(cdx_read_env_var "$env_file" "COMPOSE_PROJECT_NAME")"
 fi
 
-if [ -f "$tmp/tls.tar.gz" ]; then
-  tls_dir="$(dirname "$compose_file")/tls"
-  mkdir -p "$tls_dir"
-  tar -C "$tls_dir" -xzf "$tmp/tls.tar.gz"
-fi
+staged_dir="$tmp/staged"
+mkdir -p "$staged_dir"
+chmod 0700 "$staged_dir"
+staged_env="$staged_dir/.env"
+tr -d '\r' < "$tmp/.env.restored" > "$staged_env"
+chmod 0600 "$staged_env"
 
-compose_base=(docker compose --env-file "$(cdx_host_path "$env_file")" -f "$(cdx_host_path "$compose_file")")
+compose_staging=(docker compose --env-file "$(cdx_host_path "$staged_env")" -f "$(cdx_host_path "$compose_file")")
 if [ -n "$project_name" ]; then
-  compose_base+=(-p "$project_name")
+  compose_staging+=(-p "$project_name")
 fi
 
-cdx_say "Stopping api and web services and ensuring postgres is healthy"
-"${compose_base[@]}" up -d --no-build postgres
-for _ in $(seq 1 30); do
-  if "${compose_base[@]}" exec -T postgres pg_isready -U cendoryx_migrator -d cendoryx >/dev/null 2>&1; then
-    break
+if [ -f "$env_file" ]; then
+  had_active_env=1
+  compose_active=(docker compose --env-file "$(cdx_host_path "$env_file")" -f "$(cdx_host_path "$compose_file")")
+  if [ -n "$project_name" ]; then
+    compose_active+=(-p "$project_name")
   fi
-  sleep 2
-done
-"${compose_base[@]}" exec -T postgres pg_isready -U cendoryx_migrator -d cendoryx >/dev/null 2>&1 || cdx_die "postgres did not become healthy"
-"${compose_base[@]}" stop api web >/dev/null 2>&1 || true
+  compose_ops=("${compose_active[@]}")
+else
+  compose_ops=("${compose_staging[@]}")
+fi
+
+cdx_say "Ensuring postgres service is healthy"
+"${compose_ops[@]}" up -d --no-build postgres
+cdx_wait_pg_healthy "cendoryx" 30 2 "${compose_ops[@]}" || cdx_die "postgres did not become healthy"
+
+cdx_say "Stopping api and web services"
+if [ "$had_active_env" -eq 1 ]; then
+  for svc in api web; do
+    if [ -n "$("${compose_active[@]}" ps -q --status running "$svc" 2>/dev/null || true)" ]; then
+      stopped_services+=("$svc")
+    fi
+  done
+  "${compose_active[@]}" stop api web >/dev/null 2>&1 || true
+fi
+rollback_needed=1
+
+cdx_say "Preparing staged env and TLS (active host env/tls remain untouched)"
+staged_tls=""
+if [ -f "$tmp/tls.decrypted.tar.gz" ]; then
+  staged_tls="$staged_dir/tls"
+  mkdir -p "$staged_tls"
+  tar -C "$staged_tls" -xzf "$tmp/tls.decrypted.tar.gz"
+fi
+
+migrator_pw="$(cdx_read_env_var "$staged_env" "CENDORYX_MIGRATOR_DB_PASSWORD")"
+app_pw="$(cdx_read_env_var "$staged_env" "CENDORYX_APP_DB_PASSWORD")"
+[ -n "$migrator_pw" ] || cdx_die "CENDORYX_MIGRATOR_DB_PASSWORD missing in staged env"
+[ -n "$app_pw" ] || cdx_die "CENDORYX_APP_DB_PASSWORD missing in staged env"
+
+cdx_say "Verifying PostgreSQL TCP auth for cendoryx_migrator before destructive restore"
+if ! cdx_verify_pg_tcp_auth "$POSTGRES_IMAGE" "cendoryx_migrator" "postgres" "$migrator_pw" "${compose_ops[@]}"; then
+  cdx_die "TCP authentication failed for role 'cendoryx_migrator' with restored env credentials before DROP/CREATE DATABASE (existing pgdata volume likely has a different migrator password; use --use-local-env or reset pgdata for a clean restore)"
+fi
+
+if [ "$had_active_env" -eq 1 ] && cdx_pg_db_exists "cendoryx" "${compose_ops[@]}"; then
+  cdx_say "Taking pre-restore safety snapshot of existing cendoryx database"
+  cdx_pg_dump_to_file "cendoryx" "$tmp/pre-restore.dump" "${compose_ops[@]}"
+  db_had_snapshot=1
+fi
 
 cdx_say "Restoring PostgreSQL database (pg_restore --clean --if-exists --exit-on-error)"
-app_pw="$(cdx_read_env_var "$env_file" "CENDORYX_APP_DB_PASSWORD")"
-[ -n "$app_pw" ] || cdx_die "CENDORYX_APP_DB_PASSWORD missing in $env_file"
-cdx_ensure_pg_runtime_role "cendoryx_app" "$app_pw" "${compose_base[@]}"
-"${compose_base[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d postgres -c \
-  "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'cendoryx' AND pid <> pg_backend_pid();" >/dev/null
-"${compose_base[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d postgres -c "DROP DATABASE IF EXISTS cendoryx WITH (FORCE);" >/dev/null
-"${compose_base[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d postgres -c "CREATE DATABASE cendoryx;" >/dev/null
-"${compose_base[@]}" cp "$(cdx_host_path "$tmp/db.dump")" postgres:/tmp/restore.dump
-"${compose_base[@]}" exec -T postgres pg_restore -U cendoryx_migrator -d cendoryx --clean --if-exists --no-owner --exit-on-error /tmp/restore.dump
-"${compose_base[@]}" exec -T postgres rm -f /tmp/restore.dump
+cdx_ensure_pg_runtime_role "cendoryx_app" "$app_pw" "${compose_ops[@]}"
+db_mutated=1
+cdx_pg_restore_dump "cendoryx" "$tmp/db.dump" "${compose_ops[@]}" || cdx_die "pg_restore failed"
 
 cdx_say "Running database migrations and syncing runtime role"
-"${compose_base[@]}" up --no-build --no-deps --force-recreate --exit-code-from migrate migrate
+"${compose_staging[@]}" up --no-build --no-deps --force-recreate --exit-code-from migrate migrate
+
+cdx_say "Verifying PostgreSQL TCP authentication with restored credentials"
+cdx_verify_pg_tcp_auth "$POSTGRES_IMAGE" "cendoryx_migrator" "cendoryx" "$migrator_pw" "${compose_ops[@]}" || cdx_die "post-restore TCP auth failed for cendoryx_migrator"
+cdx_verify_pg_tcp_auth "$POSTGRES_IMAGE" "cendoryx_app" "cendoryx" "$app_pw" "${compose_ops[@]}" || cdx_die "post-restore TCP auth failed for cendoryx_app"
 
 cdx_say "Restoring cendoryx_data and cendoryx_apk volumes (ownership 10001:10001)"
-"${compose_base[@]}" up --no-start --no-build api web >/dev/null
-data_vol="$(cdx_resolve_service_volume "mdm" api /var/lib/cendoryx/data "${compose_base[@]}")"
-apk_vol="$(cdx_resolve_service_volume "mdm" api /var/lib/cendoryx/apk "${compose_base[@]}")"
+if [ -z "$("${compose_ops[@]}" ps -a -q api | head -1 || true)" ]; then
+  "${compose_staging[@]}" up --no-start --no-build --no-deps api web >/dev/null
+fi
+data_vol="$(cdx_resolve_service_volume "mdm" api /var/lib/cendoryx/data "${compose_ops[@]}")"
+apk_vol="$(cdx_resolve_service_volume "mdm" api /var/lib/cendoryx/apk "${compose_ops[@]}")"
 
 if [ -f "$tmp/cendoryx_data.tar.gz" ]; then
   docker run --rm -i --user 0:0 -v "${data_vol}:/target" --entrypoint sh "$api_image" \
@@ -177,8 +249,23 @@ if [ -f "$tmp/cendoryx_apk.tar.gz" ]; then
     < "$tmp/cendoryx_apk.tar.gz"
 fi
 
+cdx_say "Promoting staged env and TLS to active host paths"
+rollback_needed=0
+if [ "$use_local_env" -eq 0 ]; then
+  cdx_atomic_install_env "$staged_env" "$env_file"
+fi
+if [ -n "$staged_tls" ] && [ -d "$staged_tls" ]; then
+  tls_dir="$(dirname "$compose_file")/tls"
+  cdx_atomic_install_dir "$staged_tls" "$tls_dir"
+fi
+
+compose_final=(docker compose --env-file "$(cdx_host_path "$env_file")" -f "$(cdx_host_path "$compose_file")")
+if [ -n "$project_name" ]; then
+  compose_final+=(-p "$project_name")
+fi
+
 cdx_say "Starting api and web services"
-"${compose_base[@]}" up -d --no-build api web
+"${compose_final[@]}" up -d --no-build --no-deps --force-recreate api web
 
 api_port="$(cdx_read_env_var "$env_file" "CENDORYX_API_PORT")"
 web_port="$(cdx_read_env_var "$env_file" "CENDORYX_WEB_PORT")"

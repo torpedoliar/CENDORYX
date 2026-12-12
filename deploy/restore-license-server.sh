@@ -70,14 +70,40 @@ if [ -z "$central_image" ] && [ -f "$env_file" ]; then
   central_image="$(cdx_read_env_var "$env_file" "CENDORYX_CENTRAL_IMAGE")"
 fi
 [ -n "$central_image" ] || cdx_die "--image (or CENDORYX_CENTRAL_IMAGE in env/existing .env.license-server) is required"
+cdx_require_digest_ref "$central_image" "CENDORYX_CENTRAL_IMAGE"
 
 tmp="$(mktemp -d)"
+chmod 0700 "$tmp"
+
+rollback_needed=0
+db_mutated=0
+db_had_snapshot=0
+had_active_env=0
+stopped_services=()
+compose_active=()
+compose_staging=()
+compose_ops=()
+
 cleanup() {
+  local rc=$?
+  if [ "$rollback_needed" -eq 1 ]; then
+    if [ "$db_mutated" -eq 1 ] && [ "$db_had_snapshot" -eq 1 ] && [ -f "$tmp/pre-restore.dump" ]; then
+      cdx_warn "License Server restore failed before commit; rolling back PostgreSQL database"
+      cdx_pg_restore_dump "cendoryx_central" "$tmp/pre-restore.dump" "${compose_ops[@]}" || cdx_warn "pre-restore database rollback failed"
+    fi
+    if [ "$had_active_env" -eq 1 ] && [ "${#stopped_services[@]}" -gt 0 ]; then
+      cdx_warn "Restarting previously running services (${stopped_services[*]}) with untouched active env"
+      "${compose_active[@]}" up -d --no-build --no-deps "${stopped_services[@]}" || cdx_warn "failed to restart services: ${stopped_services[*]}"
+    fi
+  fi
   rm -rf "$tmp"
   unset CENDORYX_BACKUP_PASSPHRASE CENDORYX_RECOVERY_PASSPHRASE 2>/dev/null || true
+  exit "$rc"
 }
 trap cleanup EXIT
-chmod 0700 "$tmp"
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 if [ -n "$recovery_pack" ]; then
   cdx_check_secret_file_perms "$recovery_pack" "--recovery-pack"
@@ -97,7 +123,7 @@ if [ -n "$recovery_pack" ]; then
   chmod 0600 "$rec_tmp"
 fi
 
-cdx_say "Validating License Server backup archive"
+cdx_say "Validating License Server backup archive (read-only)"
 cdx_validate_tar_gz_entries "$backup_file"
 tar -C "$tmp" -xzf "$backup_file"
 
@@ -129,7 +155,11 @@ else
 fi
 
 chmod 0600 "$tmp/.env.restored"
-cdx_require_env_keys "$tmp/.env.restored" CENDORYX_CENTRAL_MASTER_KEY CENDORYX_CENTRAL_APP_DB_PASSWORD CENDORYX_CENTRAL_MIGRATOR_DB_PASSWORD
+cdx_require_env_keys "$tmp/.env.restored" \
+  CENDORYX_CENTRAL_MASTER_KEY CENDORYX_CENTRAL_APP_DB_PASSWORD CENDORYX_CENTRAL_MIGRATOR_DB_PASSWORD \
+  CENDORYX_CENTRAL_IMAGE CENDORYX_CENTRAL_MIGRATE_IMAGE
+cdx_require_digest_ref "$(cdx_read_env_var "$tmp/.env.restored" "CENDORYX_CENTRAL_IMAGE")" "restored CENDORYX_CENTRAL_IMAGE"
+cdx_require_digest_ref "$(cdx_read_env_var "$tmp/.env.restored" "CENDORYX_CENTRAL_MIGRATE_IMAGE")" "restored CENDORYX_CENTRAL_MIGRATE_IMAGE"
 
 cdx_say "Verifying db.dump TOC (pg_restore -l)"
 docker run --rm -i --entrypoint pg_restore "$POSTGRES_IMAGE" -l < "$tmp/db.dump" >/dev/null || cdx_die "corrupt db.dump: pg_restore -l failed"
@@ -137,78 +167,83 @@ docker run --rm -i --entrypoint pg_restore "$POSTGRES_IMAGE" -l < "$tmp/db.dump"
 if [ -z "$project_name" ]; then
   project_name="$(cdx_read_env_var "$tmp/.env.restored" "COMPOSE_PROJECT_NAME")"
 fi
-
-if [ "$use_local_env" -eq 0 ]; then
-  mkdir -p "$(dirname "$env_file")"
-  install_tmp="$(mktemp "$(dirname "$env_file")/.cdx-ls-env.XXXXXX")"
-  chmod 0600 "$install_tmp"
-  tr -d '\r' < "$tmp/.env.restored" > "$install_tmp"
-  chmod 0600 "$install_tmp"
-  mv -f "$install_tmp" "$env_file"
+if [ -z "$project_name" ] && [ -f "$env_file" ]; then
+  project_name="$(cdx_read_env_var "$env_file" "COMPOSE_PROJECT_NAME")"
 fi
 
-compose_base=(docker compose --env-file "$(cdx_host_path "$env_file")" -f "$(cdx_host_path "$compose_file")")
+staged_dir="$tmp/staged"
+mkdir -p "$staged_dir"
+chmod 0700 "$staged_dir"
+staged_env="$staged_dir/.env.license-server"
+tr -d '\r' < "$tmp/.env.restored" > "$staged_env"
+chmod 0600 "$staged_env"
+
+compose_staging=(docker compose --env-file "$(cdx_host_path "$staged_env")" -f "$(cdx_host_path "$compose_file")")
 if [ -n "$project_name" ]; then
-  compose_base+=(-p "$project_name")
+  compose_staging+=(-p "$project_name")
 fi
 
-cdx_say "Stopping central and ensuring postgres is healthy"
-"${compose_base[@]}" up -d --no-build postgres
-for _ in $(seq 1 30); do
-  if "${compose_base[@]}" exec -T postgres pg_isready -U cendoryx_migrator -d cendoryx_central >/dev/null 2>&1; then
-    break
+if [ -f "$env_file" ]; then
+  had_active_env=1
+  compose_active=(docker compose --env-file "$(cdx_host_path "$env_file")" -f "$(cdx_host_path "$compose_file")")
+  if [ -n "$project_name" ]; then
+    compose_active+=(-p "$project_name")
   fi
-  sleep 2
-done
-"${compose_base[@]}" exec -T postgres pg_isready -U cendoryx_migrator -d cendoryx_central >/dev/null 2>&1 || cdx_die "postgres did not become healthy"
-"${compose_base[@]}" stop central >/dev/null 2>&1 || true
+  compose_ops=("${compose_active[@]}")
+else
+  compose_ops=("${compose_staging[@]}")
+fi
+
+cdx_say "Ensuring postgres service is healthy"
+"${compose_ops[@]}" up -d --no-build postgres
+cdx_wait_pg_healthy "cendoryx_central" 30 2 "${compose_ops[@]}" || cdx_die "postgres did not become healthy"
+
+cdx_say "Stopping central service"
+if [ "$had_active_env" -eq 1 ]; then
+  if [ -n "$("${compose_active[@]}" ps -q --status running central 2>/dev/null || true)" ]; then
+    stopped_services+=(central)
+  fi
+  "${compose_active[@]}" stop central >/dev/null 2>&1 || true
+fi
+rollback_needed=1
+
+cdx_say "Using staged env (active host env remains untouched)"
+migrator_pw="$(cdx_read_env_var "$staged_env" "CENDORYX_CENTRAL_MIGRATOR_DB_PASSWORD")"
+app_pw="$(cdx_read_env_var "$staged_env" "CENDORYX_CENTRAL_APP_DB_PASSWORD")"
+[ -n "$migrator_pw" ] || cdx_die "CENDORYX_CENTRAL_MIGRATOR_DB_PASSWORD missing in staged env"
+[ -n "$app_pw" ] || cdx_die "CENDORYX_CENTRAL_APP_DB_PASSWORD missing in staged env"
+
+cdx_say "Verifying PostgreSQL TCP auth for cendoryx_migrator before destructive restore"
+if ! cdx_verify_pg_tcp_auth "$POSTGRES_IMAGE" "cendoryx_migrator" "postgres" "$migrator_pw" "${compose_ops[@]}"; then
+  cdx_die "TCP authentication failed for role 'cendoryx_migrator' with restored env credentials before DROP/CREATE DATABASE (existing pgdata volume likely has a different migrator password; use --use-local-env or reset central_pgdata for a clean restore)"
+fi
+
+if [ "$had_active_env" -eq 1 ] && cdx_pg_db_exists "cendoryx_central" "${compose_ops[@]}"; then
+  cdx_say "Taking pre-restore safety snapshot of existing cendoryx_central database"
+  cdx_pg_dump_to_file "cendoryx_central" "$tmp/pre-restore.dump" "${compose_ops[@]}"
+  db_had_snapshot=1
+fi
 
 cdx_say "Restoring cendoryx_central database (pg_restore --clean --if-exists --exit-on-error)"
-app_pw="$(cdx_read_env_var "$env_file" "CENDORYX_CENTRAL_APP_DB_PASSWORD")"
-[ -n "$app_pw" ] || cdx_die "CENDORYX_CENTRAL_APP_DB_PASSWORD missing in $env_file"
-cdx_ensure_pg_runtime_role "cendoryx_license" "$app_pw" "${compose_base[@]}"
-"${compose_base[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d postgres -c \
-  "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'cendoryx_central' AND pid <> pg_backend_pid();" >/dev/null
-"${compose_base[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d postgres -c "DROP DATABASE IF EXISTS cendoryx_central WITH (FORCE);" >/dev/null
-"${compose_base[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d postgres -c "CREATE DATABASE cendoryx_central;" >/dev/null
-"${compose_base[@]}" cp "$(cdx_host_path "$tmp/db.dump")" postgres:/tmp/restore.dump
-"${compose_base[@]}" exec -T postgres pg_restore -U cendoryx_migrator -d cendoryx_central --clean --if-exists --no-owner --exit-on-error /tmp/restore.dump
-"${compose_base[@]}" exec -T postgres rm -f /tmp/restore.dump
+cdx_ensure_pg_runtime_role "cendoryx_license" "$app_pw" "${compose_ops[@]}"
+db_mutated=1
+cdx_pg_restore_dump "cendoryx_central" "$tmp/db.dump" "${compose_ops[@]}" || cdx_die "pg_restore failed"
 
 cdx_say "Running migrate-central and syncing cendoryx_license role"
-"${compose_base[@]}" up --no-build --no-deps --force-recreate --exit-code-from migrate-central migrate-central
+"${compose_staging[@]}" up --no-build --no-deps --force-recreate --exit-code-from migrate-central migrate-central
+
+cdx_say "Verifying PostgreSQL TCP authentication with restored credentials"
+cdx_verify_pg_tcp_auth "$POSTGRES_IMAGE" "cendoryx_migrator" "cendoryx_central" "$migrator_pw" "${compose_ops[@]}" || cdx_die "post-restore TCP auth failed for cendoryx_migrator"
+cdx_verify_pg_tcp_auth "$POSTGRES_IMAGE" "cendoryx_license" "cendoryx_central" "$app_pw" "${compose_ops[@]}" || cdx_die "post-restore TCP auth failed for cendoryx_license"
 
 cdx_say "Restoring central_data volume (preserving active releases/, excluding archive releases/ & setup-code.txt, owned 10001:10001)"
-"${compose_base[@]}" up --no-start --no-build central >/dev/null
-data_vol="$(cdx_resolve_service_volume "license-server" central /var/lib/cendoryx-license-server "${compose_base[@]}")"
+if [ -z "$("${compose_ops[@]}" ps -a -q central | head -1 || true)" ]; then
+  "${compose_staging[@]}" up --no-start --no-build --no-deps central >/dev/null
+fi
+data_vol="$(cdx_resolve_service_volume "license-server" central /var/lib/cendoryx-license-server "${compose_ops[@]}")"
 
 if [ -f "$tmp/data.tar.gz" ]; then
-  docker run --rm -i --user 0:0 -v "${data_vol}:/target" --entrypoint sh "$central_image" -c '
-    set -eu
-    for p in /target/* /target/.[!.]* /target/..?*; do
-      [ -e "$p" ] || continue
-      base="$(basename "$p")"
-      case "$base" in
-        backups|snapshots|releases|data) ;;
-        *) rm -rf "$p" ;;
-      esac
-    done
-    if [ -d /target/data ] && [ ! -L /target/data ]; then
-      for p in /target/data/* /target/data/.[!.]* /target/data/..?*; do
-        [ -e "$p" ] || continue
-        [ "$(basename "$p")" = "releases" ] || rm -rf "$p"
-      done
-      rmdir /target/data 2>/dev/null || true
-    elif [ -e /target/data ] || [ -L /target/data ]; then
-      rm -rf /target/data
-    fi
-    tar -C /target \
-      --exclude=./backups --exclude=./snapshots --exclude=./releases \
-      --exclude=./data/releases --exclude=./setup-code.txt --exclude=setup-code.txt \
-      -xzf -
-    rm -f /target/setup-code.txt
-    chown -R 10001:10001 /target
-  ' < "$tmp/data.tar.gz"
+  cdx_restore_central_data_tar "$data_vol" "$central_image" "$tmp/data.tar.gz"
 fi
 
 if [ -n "$recovery_pack" ]; then
@@ -216,14 +251,25 @@ if [ -n "$recovery_pack" ]; then
   (
     export CENDORYX_RECOVERY_PASSPHRASE
     CENDORYX_RECOVERY_PASSPHRASE="$(cat "$tmp/.rec-pass")"
-    "${compose_base[@]}" run --rm -T --no-deps -e CENDORYX_RECOVERY_PASSPHRASE central \
+    "${compose_staging[@]}" run --rm -T --no-deps -e CENDORYX_RECOVERY_PASSPHRASE central \
       sh -c 'cat > /tmp/rec.json && pass_f=/tmp/rec.pass && printf "%s" "$CENDORYX_RECOVERY_PASSPHRASE" > "$pass_f" && chmod 0600 "$pass_f" && cendoryx-license-server restore-recovery-pack --file /tmp/rec.json --passphrase-file "$pass_f" --reset-unreadable-secrets && rm -f /tmp/rec.json "$pass_f"' \
       < "$recovery_pack"
   )
 fi
 
+cdx_say "Promoting staged env to active host path"
+rollback_needed=0
+if [ "$use_local_env" -eq 0 ]; then
+  cdx_atomic_install_env "$staged_env" "$env_file"
+fi
+
+compose_final=(docker compose --env-file "$(cdx_host_path "$env_file")" -f "$(cdx_host_path "$compose_file")")
+if [ -n "$project_name" ]; then
+  compose_final+=(-p "$project_name")
+fi
+
 cdx_say "Starting central service"
-"${compose_base[@]}" up -d --no-build central
+"${compose_final[@]}" up -d --no-build --no-deps --force-recreate central
 
 central_port="$(cdx_read_env_var "$env_file" "CENDORYX_CENTRAL_PORT")"
 central_port="${central_port:-18800}"

@@ -55,20 +55,8 @@ if [ -n "$project_name" ]; then
   compose_base+=(-p "$project_name")
 fi
 
-snapshot_service_image() {
-  local env_key="$1" svc="$2" ref="" cid=""
-  ref="$(cdx_read_env_var "$env_file" "$env_key")"
-  if [ -z "$ref" ]; then
-    cid="$("${compose_base[@]}" ps -a -q "$svc" | head -1 || true)"
-    if [ -n "$cid" ]; then
-      ref="$(docker inspect --format '{{.Config.Image}}' "$cid" 2>/dev/null || true)"
-    fi
-  fi
-  printf '%s' "$ref"
-}
-
-prev_central_image="$(snapshot_service_image CENDORYX_CENTRAL_IMAGE central)"
-prev_migrate_image="$(snapshot_service_image CENDORYX_CENTRAL_MIGRATE_IMAGE migrate-central)"
+prev_central_image="$(cdx_snapshot_service_image "$env_file" CENDORYX_CENTRAL_IMAGE central "${compose_base[@]}")"
+prev_migrate_image="$(cdx_snapshot_service_image "$env_file" CENDORYX_CENTRAL_MIGRATE_IMAGE migrate-central "${compose_base[@]}")"
 
 cdx_verify_local_image_digest "$central_image" "$skip_pull"
 [ -z "$migrate_image" ] || cdx_verify_local_image_digest "$migrate_image" "$skip_pull"
@@ -77,40 +65,60 @@ ts="$(date -u +%Y%m%dT%H%M%SZ)"
 bk_dir="$(dirname "$compose_file")/backups"
 mkdir -p "$bk_dir"
 bk_file="$bk_dir/pre-update-ls-${ts}.dump"
-env_bak="$bk_dir/.env.ls.pre-update-${ts}"
+data_bk_file="$bk_dir/pre-update-ls-data-${ts}.tar.gz"
 
+tmp="$(mktemp -d)"
+chmod 0700 "$tmp"
+env_bak="$tmp/.env.ls.pre-update"
 (umask 077; cp "$env_file" "$env_bak"; chmod 0600 "$env_bak")
 cleanup() {
-  rm -f "$env_bak"
+  rm -rf "$tmp"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 
 cdx_say "Taking pre-update PostgreSQL dump ($bk_file)"
-dump_in_pg="/tmp/cdx-ls-preupdate-${ts}.dump"
-"${compose_base[@]}" exec -T postgres pg_dump -U cendoryx_migrator -d cendoryx_central -Fc -f "$dump_in_pg"
-"${compose_base[@]}" exec -T postgres pg_restore -l "$dump_in_pg" >/dev/null || cdx_die "pre-update pg_restore -l verification failed"
-"${compose_base[@]}" cp "postgres:${dump_in_pg}" "$(cdx_host_path "$bk_file")"
-"${compose_base[@]}" exec -T postgres rm -f "$dump_in_pg"
+cdx_pg_dump_to_file "cendoryx_central" "$bk_file" "${compose_base[@]}"
 chmod 0600 "$bk_file"
+
+data_vol=""
+has_volume_snapshot=0
+if [ -n "$("${compose_base[@]}" ps -a -q central | head -1 || true)" ]; then
+  data_vol="$(cdx_resolve_service_volume "license-server" central /var/lib/cendoryx-license-server "${compose_base[@]}")"
+  cdx_say "Taking pre-update central_data volume snapshot ($data_vol)"
+  (umask 077; docker run --rm --user 0:0 -v "${data_vol}:/src:ro" --entrypoint sh "$central_image" \
+    -c 'tar -C /src --exclude=./backups --exclude=backups --exclude=./snapshots --exclude=snapshots --exclude=./releases --exclude=releases --exclude=./data/releases --exclude=data/releases -czf - .' \
+    > "$data_bk_file")
+  chmod 0600 "$data_bk_file"
+  has_volume_snapshot=1
+else
+  cdx_warn "no existing central container found; skipping pre-update central_data volume snapshot"
+fi
 
 rollback() {
   local reason="$1"
-  cdx_warn "License Server upgrade failed ($reason); rolling back images and PostgreSQL DB"
+  cdx_warn "License Server upgrade failed ($reason); rolling back images, PostgreSQL DB, and central_data volume"
   "${compose_base[@]}" stop central >/dev/null 2>&1 || true
 
-  chmod 0600 "$env_bak"
-  cp -f "$env_bak" "$env_file"
-  chmod 0600 "$env_file"
+  if [ -f "$env_bak" ]; then
+    chmod 0600 "$env_bak"
+    cp -f "$env_bak" "$env_file"
+    chmod 0600 "$env_file"
+    rm -f "$env_bak"
+  fi
   [ -z "$prev_central_image" ] || cdx_set_env_var "$env_file" CENDORYX_CENTRAL_IMAGE "$prev_central_image"
   [ -z "$prev_migrate_image" ] || cdx_set_env_var "$env_file" CENDORYX_CENTRAL_MIGRATE_IMAGE "$prev_migrate_image"
 
-  "${compose_base[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d postgres -c \
-    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'cendoryx_central' AND pid <> pg_backend_pid();" >/dev/null || true
-  "${compose_base[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d postgres -c "DROP DATABASE IF EXISTS cendoryx_central WITH (FORCE);" >/dev/null
-  "${compose_base[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d postgres -c "CREATE DATABASE cendoryx_central;" >/dev/null
-  "${compose_base[@]}" cp "$(cdx_host_path "$bk_file")" postgres:/tmp/rollback.dump
-  "${compose_base[@]}" exec -T postgres pg_restore -U cendoryx_migrator -d cendoryx_central --clean --if-exists --no-owner --exit-on-error /tmp/rollback.dump
-  "${compose_base[@]}" exec -T postgres rm -f /tmp/rollback.dump
+  cdx_pg_restore_dump "cendoryx_central" "$bk_file" "${compose_base[@]}"
+
+  if [ "$has_volume_snapshot" -eq 1 ]; then
+    cdx_say "Restoring pre-update central_data volume (preserving active releases/)"
+    cdx_restore_central_data_tar "$data_vol" "$central_image" "$data_bk_file"
+  else
+    cdx_warn "No pre-update central_data snapshot available; verify volume consistency manually"
+  fi
 
   "${compose_base[@]}" up --no-build --no-deps --force-recreate --exit-code-from migrate-central migrate-central
   "${compose_base[@]}" up -d --no-build central
@@ -141,4 +149,5 @@ if ! cdx_wait_http_200 "$health_url" 30 2; then
   rollback "central /readyz check failed"
 fi
 
+rm -f "$env_bak"
 cdx_say "License Server production upgrade verified: central=$central_image migrate-central=${migrate_image:-$prev_migrate_image}"

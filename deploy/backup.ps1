@@ -43,6 +43,9 @@ if ([string]::IsNullOrWhiteSpace($ProjectName)) {
 }
 $apiImage = Read-EnvKey $EnvFile 'CENDORYX_API_IMAGE'
 if ([string]::IsNullOrWhiteSpace($apiImage)) { throw "CENDORYX_API_IMAGE is not set in $EnvFile" }
+if ($apiImage -notmatch '^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}$') {
+  throw "CENDORYX_API_IMAGE must be pinned by immutable <repo>@sha256:<64hex> digest: $apiImage"
+}
 
 $pass = ''
 if ($PassphraseFile) {

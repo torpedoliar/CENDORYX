@@ -5,7 +5,8 @@
 #
 # Usage:
 #   deploy/backup.sh [-p <project>] [-f deploy/compose.prod.yml] [--env-file deploy/.env]
-#                    [-o deploy/backups] [--passphrase-file <path> | --passphrase-fd <n>]
+#                    [-o deploy/backups] [--api-image <repo@sha256:...>]
+#                    [--passphrase-file <path> | --passphrase-fd <n>]
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -16,6 +17,7 @@ compose_file="$here/compose.prod.yml"
 env_file="${CENDORYX_ENV_FILE:-$here/.env}"
 out_dir="$here/backups"
 project_name="${COMPOSE_PROJECT_NAME:-}"
+api_image="${CENDORYX_API_IMAGE:-}"
 pass_file=""
 pass_fd=""
 
@@ -24,6 +26,7 @@ while [ $# -gt 0 ]; do
     -p|--project|--project-name) project_name="${2:-}"; shift ;;
     -f|--file) compose_file="${2:-}"; shift ;;
     --env-file) env_file="${2:-}"; shift ;;
+    --api-image) api_image="${2:-}"; shift ;;
     -o|--out-dir) out_dir="${2:-}"; shift ;;
     --passphrase|--passphrase=*)
       cdx_die "--passphrase in argv is rejected; use --passphrase-file, --passphrase-fd, or CENDORYX_BACKUP_PASSPHRASE" ;;
@@ -31,7 +34,7 @@ while [ $# -gt 0 ]; do
     --passphrase-file=*) pass_file="${1#--passphrase-file=}" ;;
     --passphrase-fd) pass_fd="${2:-}"; shift ;;
     --passphrase-fd=*) pass_fd="${1#--passphrase-fd=}" ;;
-    -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) cdx_die "unknown flag: $1" ;;
     *) out_dir="$1" ;;
   esac
@@ -45,8 +48,11 @@ if [ -z "$project_name" ]; then
   project_name="$(cdx_read_env_var "$env_file" "COMPOSE_PROJECT_NAME")"
 fi
 
-api_image="$(cdx_read_env_var "$env_file" "CENDORYX_API_IMAGE")"
-[ -n "$api_image" ] || cdx_die "CENDORYX_API_IMAGE is not set in $env_file"
+if [ -z "$api_image" ]; then
+  api_image="$(cdx_read_env_var "$env_file" "CENDORYX_API_IMAGE")"
+fi
+[ -n "$api_image" ] || cdx_die "CENDORYX_API_IMAGE is not set in $env_file (or pass --api-image)"
+cdx_require_digest_ref "$api_image" "CENDORYX_API_IMAGE"
 
 compose_base=(docker compose --env-file "$(cdx_host_path "$env_file")" -f "$(cdx_host_path "$compose_file")")
 if [ -n "$project_name" ]; then
@@ -66,13 +72,9 @@ pass_tmp="$tmp/.pass"
 cdx_resolve_passphrase "encrypt MDM backup (.env.enc)" "$pass_file" "$pass_fd" "$pass_tmp" 1
 
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
-dump_in_pg="/tmp/cdx-bk-${stamp}.dump"
 
 cdx_say "Dumping and verifying PostgreSQL database (pg_dump -Fc + pg_restore -l)"
-"${compose_base[@]}" exec -T postgres pg_dump -U cendoryx_migrator -d cendoryx -Fc -f "$dump_in_pg"
-"${compose_base[@]}" exec -T postgres pg_restore -l "$dump_in_pg" >/dev/null || cdx_die "pg_restore -l verification failed"
-"${compose_base[@]}" cp "postgres:${dump_in_pg}" "$(cdx_host_path "$tmp/db.dump")"
-"${compose_base[@]}" exec -T postgres rm -f "$dump_in_pg"
+cdx_pg_dump_to_file "cendoryx" "$tmp/db.dump" "${compose_base[@]}"
 
 data_vol="$(cdx_resolve_service_volume "mdm" api /var/lib/cendoryx/data "${compose_base[@]}")"
 apk_vol="$(cdx_resolve_service_volume "mdm" api /var/lib/cendoryx/apk "${compose_base[@]}")"
