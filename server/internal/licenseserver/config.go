@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -27,6 +28,7 @@ type Config struct {
 	AllowedOrigins    []string
 	TrustProxy        bool
 	TrustProxyHops    int
+	TrustedProxies    []netip.Prefix
 	CookieSecure      bool
 	PublicURL         string
 	SessionTTL        time.Duration
@@ -131,6 +133,13 @@ func LoadConfig(path string) (Config, string, error) {
 		}
 		cfg.TrustProxy = true
 		cfg.TrustProxyHops = hops
+	}
+	if v := strings.TrimSpace(get("CENDORYX_CENTRAL_TRUSTED_PROXIES")); v != "" {
+		nets, err := ParseTrustedProxies(v)
+		if err != nil {
+			return Config{}, path, fmt.Errorf("CENDORYX_CENTRAL_TRUSTED_PROXIES: %w", err)
+		}
+		cfg.TrustedProxies = nets
 	}
 
 	cookieSecureRaw := strings.TrimSpace(get("CENDORYX_CENTRAL_COOKIE_SECURE"))

@@ -1,0 +1,14 @@
+# Optional override for deploy/compose.prod.yml when terminating device mTLS using
+# externally managed CA/TLS certificates under deploy/tls/ instead of ManagedPKI.
+# Usage:
+#   docker compose --env-file deploy/.env -f deploy/compose.prod.yml -f deploy/compose.static-tls.yml up -d
+services:
+  api:
+    environment:
+      CENDORYX_TLS_CERT: /run/cendoryx/tls/server-fullchain.pem
+      CENDORYX_TLS_KEY: /run/cendoryx/tls/server-key.pem
+      CENDORYX_DEVICE_CLIENT_CA: /run/cendoryx/tls/device-ca.pem
+      CENDORYX_DEVICE_CA_CERT: /run/cendoryx/tls/device-ca.pem
+      CENDORYX_DEVICE_CA_KEY: /run/cendoryx/tls/device-ca-key.pem
+    volumes:
+      - ./tls:/run/cendoryx/tls:ro

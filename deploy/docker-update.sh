@@ -1,91 +1,157 @@
 #!/usr/bin/env bash
-# Digest-pinned Docker Compose update with pre-update backup and automatic rollback (pilot plan Task 16).
+# Verified manual Docker Compose upgrade for Cendoryx MDM with pre-update DB snapshot
+# and automatic full rollback (API, WEB, MIGRATE image refs + PostgreSQL DB).
+#
 # Usage:
-#   ./deploy/docker-update.sh --api-image <repo@sha256:...> [--web-image <repo@sha256:...>] [-f deploy/compose.prod.yml]
+#   deploy/docker-update.sh --api-image <repo@sha256:...> [--web-image <repo@sha256:...>]
+#                           [--migrate-image <repo@sha256:...>] [-p <project>]
+#                           [-f deploy/compose.prod.yml] [--env-file deploy/.env]
 set -euo pipefail
 
-COMPOSE_FILE="${CENDORYX_COMPOSE_FILE:-deploy/compose.prod.yml}"
-ENV_FILE="${CENDORYX_ENV_FILE:-deploy/.env}"
-API_IMAGE=""
-WEB_IMAGE=""
-HEALTH_URL="${CENDORYX_READY_URL:-http://127.0.0.1:${CENDORYX_API_PORT:-8080}/readyz}"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/docker-common.sh
+source "$here/lib/docker-common.sh"
+
+compose_file="$here/compose.prod.yml"
+env_file="${CENDORYX_ENV_FILE:-$here/.env}"
+project_name="${COMPOSE_PROJECT_NAME:-}"
+api_image=""
+web_image=""
+migrate_image=""
+health_url="${CENDORYX_READY_URL:-}"
+skip_pull=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --api-image) API_IMAGE="${2:-}"; shift ;;
-    --web-image) WEB_IMAGE="${2:-}"; shift ;;
-    -f|--file) COMPOSE_FILE="${2:-}"; shift ;;
-    --env-file) ENV_FILE="${2:-}"; shift ;;
-    --health-url) HEALTH_URL="${2:-}"; shift ;;
-    *) echo "unknown flag: $1" >&2; exit 2 ;;
+    --api-image) api_image="${2:-}"; shift ;;
+    --web-image) web_image="${2:-}"; shift ;;
+    --migrate-image) migrate_image="${2:-}"; shift ;;
+    -p|--project|--project-name) project_name="${2:-}"; shift ;;
+    -f|--file) compose_file="${2:-}"; shift ;;
+    --env-file) env_file="${2:-}"; shift ;;
+    --health-url) health_url="${2:-}"; shift ;;
+    --skip-pull) skip_pull=1 ;;
+    -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) cdx_die "unknown flag: $1" ;;
   esac
   shift
 done
 
-[ -n "$API_IMAGE" ] || { echo "--api-image <image@sha256:...> is required" >&2; exit 2; }
-case "$API_IMAGE" in
-  *@sha256:[0-9a-fA-F]*) ;;
-  *) echo "API image must be pinned by @sha256 digest: $API_IMAGE" >&2; exit 2 ;;
-esac
-if [ -n "$WEB_IMAGE" ]; then
-  case "$WEB_IMAGE" in
-    *@sha256:[0-9a-fA-F]*) ;;
-    *) echo "Web image must be pinned by @sha256 digest: $WEB_IMAGE" >&2; exit 2 ;;
-  esac
+cdx_check_secret_file_perms "$env_file" "env file"
+[ -f "$compose_file" ] || cdx_die "compose file not found: $compose_file"
+
+[ -n "$api_image" ] || cdx_die "--api-image <image@sha256:...> is required"
+cdx_require_digest_ref "$api_image" "CENDORYX_API_IMAGE"
+[ -z "$web_image" ] || cdx_require_digest_ref "$web_image" "CENDORYX_WEB_IMAGE"
+[ -z "$migrate_image" ] || cdx_require_digest_ref "$migrate_image" "CENDORYX_MIGRATE_IMAGE"
+
+if [ -z "$project_name" ]; then
+  project_name="$(cdx_read_env_var "$env_file" "COMPOSE_PROJECT_NAME")"
 fi
 
-PREV_API_IMAGE="$(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" images -q api >/dev/null 2>&1 && docker inspect --format='{{index .RepoDigests 0}}' "$(docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" ps -q api | head -1)" 2>/dev/null || true)"
+api_port="$(cdx_read_env_var "$env_file" "CENDORYX_API_PORT")"
+web_port="$(cdx_read_env_var "$env_file" "CENDORYX_WEB_PORT")"
+api_port="${api_port:-8080}"
+web_port="${web_port:-8902}"
+[ -n "$health_url" ] || health_url="http://127.0.0.1:${api_port}/readyz"
 
-echo "==> Pulling and verifying digest for $API_IMAGE"
-docker pull "$API_IMAGE"
-GOT_DIGEST="$(docker image inspect --format='{{index .RepoDigests 0}}' "$API_IMAGE" | sed -n 's/.*@\(sha256:[0-9a-fA-F]*\)$/\1/p')"
-WANT_DIGEST="${API_IMAGE#*@}"
-[ "$GOT_DIGEST" = "$WANT_DIGEST" ] || { echo "digest mismatch: got $GOT_DIGEST want $WANT_DIGEST" >&2; exit 1; }
-
-if [ -n "$WEB_IMAGE" ]; then
-  echo "==> Pulling and verifying digest for $WEB_IMAGE"
-  docker pull "$WEB_IMAGE"
-  GOT_WEB="$(docker image inspect --format='{{index .RepoDigests 0}}' "$WEB_IMAGE" | sed -n 's/.*@\(sha256:[0-9a-fA-F]*\)$/\1/p')"
-  WANT_WEB="${WEB_IMAGE#*@}"
-  [ "$GOT_WEB" = "$WANT_WEB" ] || { echo "web digest mismatch: got $GOT_WEB want $WANT_WEB" >&2; exit 1; }
+compose_base=(docker compose --env-file "$(cdx_host_path "$env_file")" -f "$(cdx_host_path "$compose_file")")
+if [ -n "$project_name" ]; then
+  compose_base+=(-p "$project_name")
 fi
 
-echo "==> Pre-update PostgreSQL backup"
-TS="$(date -u +%Y%m%dT%H%M%SZ)"
-BK_DIR="$(dirname "$COMPOSE_FILE")/backups"
-mkdir -p "$BK_DIR"
-docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" exec -T postgres pg_dump -Fc -U cendoryx_migrator cendoryx >"$BK_DIR/pre-update-$TS.dump"
-
-set_env_var() {
-  local key="$1" val="$2"
-  touch "$ENV_FILE"
-  if grep -q "^${key}=" "$ENV_FILE"; then
-    sed -i "s|^${key}=.*|${key}=${val}|" "$ENV_FILE"
-  else
-    printf '%s=%s\n' "$key" "$val" >>"$ENV_FILE"
+# Snapshot active image refs (from .env first, falling back to running container inspection).
+snapshot_service_image() {
+  local env_key="$1" svc="$2" ref="" cid=""
+  ref="$(cdx_read_env_var "$env_file" "$env_key")"
+  if [ -z "$ref" ]; then
+    cid="$("${compose_base[@]}" ps -a -q "$svc" | head -1 || true)"
+    if [ -n "$cid" ]; then
+      ref="$(docker inspect --format '{{.Config.Image}}' "$cid" 2>/dev/null || true)"
+    fi
   fi
+  printf '%s' "$ref"
 }
 
-set_env_var CENDORYX_API_IMAGE "$API_IMAGE"
-[ -n "$WEB_IMAGE" ] && set_env_var CENDORYX_WEB_IMAGE "$WEB_IMAGE"
+prev_api_image="$(snapshot_service_image CENDORYX_API_IMAGE api)"
+prev_web_image="$(snapshot_service_image CENDORYX_WEB_IMAGE web)"
+prev_migrate_image="$(snapshot_service_image CENDORYX_MIGRATE_IMAGE migrate)"
 
-echo "==> Applying migrations and restarting containers"
-docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d migrate
-docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" wait migrate >/dev/null 2>&1 || true
-docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d --no-build api web
+cdx_verify_local_image_digest "$api_image" "$skip_pull"
+[ -z "$web_image" ] || cdx_verify_local_image_digest "$web_image" "$skip_pull"
+[ -z "$migrate_image" ] || cdx_verify_local_image_digest "$migrate_image" "$skip_pull"
 
-echo "==> Checking health endpoint: $HEALTH_URL"
-for _ in $(seq 1 30); do
-  if curl -fsS "$HEALTH_URL" >/dev/null 2>&1; then
-    echo "Docker digest update complete: $API_IMAGE"
-    exit 0
+ts="$(date -u +%Y%m%dT%H%M%SZ)"
+bk_dir="$(dirname "$compose_file")/backups"
+mkdir -p "$bk_dir"
+bk_file="$bk_dir/pre-update-mdm-${ts}.dump"
+env_bak="$bk_dir/.env.pre-update-${ts}"
+
+(umask 077; cp "$env_file" "$env_bak"; chmod 0600 "$env_bak")
+cleanup() {
+  rm -f "$env_bak"
+}
+trap cleanup EXIT
+
+cdx_say "Taking pre-update PostgreSQL dump ($bk_file)"
+dump_in_pg="/tmp/cdx-preupdate-${ts}.dump"
+"${compose_base[@]}" exec -T postgres pg_dump -U cendoryx_migrator -d cendoryx -Fc -f "$dump_in_pg"
+"${compose_base[@]}" exec -T postgres pg_restore -l "$dump_in_pg" >/dev/null || cdx_die "pre-update pg_restore -l verification failed"
+"${compose_base[@]}" cp "postgres:${dump_in_pg}" "$(cdx_host_path "$bk_file")"
+"${compose_base[@]}" exec -T postgres rm -f "$dump_in_pg"
+chmod 0600 "$bk_file"
+
+rollback() {
+  local reason="$1"
+  cdx_warn "Upgrade failed ($reason); rolling back images (API, WEB, MIGRATE) and PostgreSQL DB"
+  "${compose_base[@]}" stop api web >/dev/null 2>&1 || true
+
+  chmod 0600 "$env_bak"
+  cp -f "$env_bak" "$env_file"
+  chmod 0600 "$env_file"
+  [ -z "$prev_api_image" ] || cdx_set_env_var "$env_file" CENDORYX_API_IMAGE "$prev_api_image"
+  [ -z "$prev_web_image" ] || cdx_set_env_var "$env_file" CENDORYX_WEB_IMAGE "$prev_web_image"
+  [ -z "$prev_migrate_image" ] || cdx_set_env_var "$env_file" CENDORYX_MIGRATE_IMAGE "$prev_migrate_image"
+
+  "${compose_base[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d postgres -c \
+    "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'cendoryx' AND pid <> pg_backend_pid();" >/dev/null || true
+  "${compose_base[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d postgres -c "DROP DATABASE IF EXISTS cendoryx WITH (FORCE);" >/dev/null
+  "${compose_base[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -U cendoryx_migrator -d postgres -c "CREATE DATABASE cendoryx;" >/dev/null
+  "${compose_base[@]}" cp "$(cdx_host_path "$bk_file")" postgres:/tmp/rollback.dump
+  "${compose_base[@]}" exec -T postgres pg_restore -U cendoryx_migrator -d cendoryx --clean --if-exists --no-owner --exit-on-error /tmp/rollback.dump
+  "${compose_base[@]}" exec -T postgres rm -f /tmp/rollback.dump
+
+  "${compose_base[@]}" up --no-build --no-deps --force-recreate --exit-code-from migrate migrate
+  "${compose_base[@]}" up -d --no-build api web
+  if cdx_wait_http_200 "$health_url" 30 2; then
+    cdx_warn "Rollback succeeded; previous stack is healthy again"
+  else
+    cdx_warn "Rollback containers started but readiness probe ($health_url) did not pass"
   fi
-  sleep 2
-done
+  exit 1
+}
 
-echo "Healthcheck failed! Rolling back to previous image: ${PREV_API_IMAGE:-none}" >&2
-if [ -n "$PREV_API_IMAGE" ]; then
-  set_env_var CENDORYX_API_IMAGE "$PREV_API_IMAGE"
-  docker compose -f "$COMPOSE_FILE" --env-file "$ENV_FILE" up -d --no-build api web || true
+cdx_say "Updating pinned image references in $env_file"
+cdx_set_env_var "$env_file" CENDORYX_API_IMAGE "$api_image"
+[ -z "$web_image" ] || cdx_set_env_var "$env_file" CENDORYX_WEB_IMAGE "$web_image"
+[ -z "$migrate_image" ] || cdx_set_env_var "$env_file" CENDORYX_MIGRATE_IMAGE "$migrate_image"
+
+cdx_say "Applying database migrations"
+if ! "${compose_base[@]}" up --no-build --no-deps --force-recreate --exit-code-from migrate migrate; then
+  rollback "migrate exited non-zero"
 fi
-exit 1
+
+cdx_say "Restarting api and web containers"
+if ! "${compose_base[@]}" up -d --no-build api web; then
+  rollback "docker compose up api web failed"
+fi
+
+cdx_say "Checking readiness ($health_url and http://127.0.0.1:${web_port}/nginx-health)"
+if ! cdx_wait_http_200 "$health_url" 30 2; then
+  rollback "api /readyz check failed"
+fi
+if ! cdx_wait_http_200 "http://127.0.0.1:${web_port}/nginx-health" 20 1; then
+  rollback "web /nginx-health check failed"
+fi
+
+cdx_say "MDM production upgrade verified: api=$api_image web=${web_image:-$prev_web_image} migrate=${migrate_image:-$prev_migrate_image}"

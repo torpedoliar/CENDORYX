@@ -39,6 +39,7 @@ func envSnapshot(cfg config.Config) settings.Snapshot {
 	s.LoginIPPerMinute = int(cfg.LoginIPPerMinute)
 	s.CustodyRetentionDays = cfg.CustodyRetentionDays
 	s.AgentHost = agentHostOf(cfg.AgentPublicURL)
+	s.TrustedProxies = cfg.TrustedProxies
 	return s
 }
 

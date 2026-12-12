@@ -1,37 +1,31 @@
 # ==============================================================================
-# PERINGATAN: KHUSUS DEVELOPER / LAB LOKAL — BUKAN UNTUK DEPLOYMENT PRODUKSI
+# Cendoryx MDM — Production Docker Compose Stack
 # ==============================================================================
-# File Compose ini hanya untuk pengujian lokal dan lab developer (ADR 0027):
-#   1. Wizard /setup tidak aktif di Compose ini: CENDORYX_DATA_DIR tidak diset
-#      (hanya CENDORYX_APK_DIR + file TLS statis ./tls), sehingga server tidak
-#      menulis setup-code.txt dan tidak pernah mencetak kode setup ke log
-#      (lihat server/cmd/cendoryx/setup.go).
-#   2. Backup UI (Pengaturan -> Backup) tidak berjalan dari container api:
-#      image api (server/Dockerfile target api) tidak menyertakan pg_dump
-#      (postgresql16-client hanya ada di image updater) dan berjalan sebagai
-#      cendoryx_app tanpa CENDORYX_PG_DUMP / CENDORYX_BACKUP_DATABASE_URL.
-#      Gunakan deploy/backup.sh atau deploy/backup.ps1 dari host.
-#   3. Pembaruan satu-klik (1-click update) dari Dashboard tidak berjalan tanpa
-#      registry publik / manifest rilis bertanda tangan Ed25519 (default
-#      compose memakai tag :local, sedangkan updater mewajibkan pull dari
-#      CENDORYX_IMAGE_ALLOWLIST seperti ghcr.io/ atau bundle offline).
+# Strict production profile:
+#   - Immutable @sha256 image references only (no :local tags, no inline build:).
+#   - ManagedPKI enabled by default via persistent volume `cendoryx_data`
+#     (CENDORYX_DATA_DIR=/var/lib/cendoryx/data, owned 10001:10001).
+#   - No /var/run/docker.sock, no docker-socket-proxy, no container self-updater.
+#     Use deploy/docker-update.sh for verified manual upgrades and rollback.
+#   - All runtime services run non-root (10001:10001), read-only rootfs,
+#     cap_drop: ALL, and no-new-privileges: true.
 #
-# Pelanggan produksi WAJIB memakai installer native:
-#   - Panduan lengkap : docs/quick-start-id.md
-#   - Linux           : deploy/linux/README.md (deploy/linux/install.sh)
-#   - Windows Server  : deploy/windows/README.md (MSI + deploy/windows/setup.ps1)
+# Quick start (with pre-built/pulled digest-pinned images):
+#   cp deploy/.env.example deploy/.env && chmod 600 deploy/.env
+#   docker compose --env-file deploy/.env -f deploy/compose.prod.yml up -d
 #
-# Penggunaan lab lokal:
-#   cp deploy/.env.example deploy/.env   # lalu isi nilai placeholder lab
-#   docker compose -f deploy/compose.prod.yml up -d --build
-# Devices connect to a dedicated mTLS listener terminated inside the API (ADR 0032 §4/§5).
-# Put the CA material in deploy/tls/ first (see .env.example and
-# docs/runbooks/ca-backup-and-rotation.md); the API refuses to start without it.
-# Not covered here: dashboard TLS termination, a secrets manager, more than one API replica.
+# Optional overrides:
+#   - Local build:      -f deploy/compose.build.yml
+#   - Static external CA/TLS (deploy/tls/): -f deploy/compose.static-tls.yml
+#
+# Reverse proxy topology (Zoraxy -> web -> api):
+#   - Zoraxy HTTPS terminates public TLS -> http://127.0.0.1:${CENDORYX_WEB_PORT:-8902}
+#   - Zoraxy Stream Proxy (TCP/TLS passthrough, NO TLS termination) ->
+#     ${CENDORYX_AGENT_BIND:-127.0.0.1}:${CENDORYX_AGENT_PORT:-8443}
+#   - Default subnet 172.28.0.0/24 is trusted by CENDORYX_TRUSTED_PROXIES so
+#     X-Forwarded-For preserves real client IPs behind Zoraxy + bundled nginx.
 name: cendoryx
 
-# Docker's json-file driver keeps container logs forever by default; a plant server that
-# runs for months fills its disk with them. 5 x 10 MB per container is enough to debug.
 x-logging: &default-logging
   driver: json-file
   options:
@@ -41,35 +35,23 @@ x-logging: &default-logging
 services:
   postgres:
     logging: *default-logging
-    # Pinned by digest so a rebuild or a new host gets exactly the tested database image.
-    # To upgrade: docker pull postgres:16, test, then copy the new RepoDigest here.
     image: postgres:16@sha256:1beaa3084eee2676f20a9cd9928f0bf2c5bf674f8e49f81017912183d377c61c
     restart: unless-stopped
     environment:
       POSTGRES_DB: cendoryx
       POSTGRES_USER: cendoryx_migrator
-      # No default: compose refuses to start when the variable is missing or empty.
-      POSTGRES_PASSWORD: ${CENDORYX_MIGRATOR_DB_PASSWORD:?set CENDORYX_MIGRATOR_DB_PASSWORD in deploy/.env}
+      POSTGRES_PASSWORD: ${CENDORYX_MIGRATOR_DB_PASSWORD:?}
     volumes:
       - pgdata:/var/lib/postgresql/data
-    # No published port: only services on this compose network reach the database.
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U cendoryx_migrator -d cendoryx"]
       interval: 5s
       timeout: 5s
       retries: 12
 
-  # One-shot: applies pending migrations, then the least-privilege runtime role, then
-  # sets that role's password from the environment. Safe to re-run on every deploy.
   migrate:
     logging: *default-logging
-    build:
-      context: ../server
-      dockerfile: Dockerfile
-      target: migrate
-      additional_contexts:
-        deploy: .
-    image: ${CENDORYX_MIGRATE_IMAGE:-cendoryx-migrate:local}
+    image: ${CENDORYX_MIGRATE_IMAGE:?set CENDORYX_MIGRATE_IMAGE (repo@sha256:...) in deploy/.env}
     restart: "no"
     depends_on:
       postgres:
@@ -78,18 +60,14 @@ services:
       PGHOST: postgres
       PGUSER: cendoryx_migrator
       PGDATABASE: cendoryx
-      PGPASSWORD: ${CENDORYX_MIGRATOR_DB_PASSWORD:?set CENDORYX_MIGRATOR_DB_PASSWORD in deploy/.env}
-      CENDORYX_APP_DB_PASSWORD: ${CENDORYX_APP_DB_PASSWORD:?set CENDORYX_APP_DB_PASSWORD in deploy/.env}
+      PGPASSWORD: ${CENDORYX_MIGRATOR_DB_PASSWORD:?}
+      CENDORYX_APP_DB_PASSWORD: ${CENDORYX_APP_DB_PASSWORD:?}
     entrypoint: ["bash", "/cendoryx/migrate.sh"]
 
   api:
     logging: *default-logging
-    build:
-      context: ../server
-      dockerfile: Dockerfile
-      target: api
-    # Production hosts may pin by digest (set CENDORYX_API_IMAGE=repo@sha256:...) via updater or deploy/.env.
-    image: ${CENDORYX_API_IMAGE:-cendoryx-api:${CENDORYX_IMAGE_TAG:-local}}
+    image: ${CENDORYX_API_IMAGE:?set CENDORYX_API_IMAGE (repo@sha256:...) in deploy/.env}
+    user: "10001:10001"
     restart: unless-stopped
     depends_on:
       postgres:
@@ -99,40 +77,26 @@ services:
     environment:
       CENDORYX_AUTH_ENABLED: "1"
       CENDORYX_LISTEN_ADDR: 0.0.0.0:8080
-      # The API always connects as cendoryx_app (NOBYPASSRLS), never as the migrator.
-      # The password must be URL-safe (the example generates hex).
-      CENDORYX_DATABASE_URL: postgres://cendoryx_app:${CENDORYX_APP_DB_PASSWORD:?set CENDORYX_APP_DB_PASSWORD in deploy/.env}@postgres:5432/cendoryx?sslmode=disable
+      CENDORYX_DATABASE_URL: postgres://cendoryx_app@postgres:5432/cendoryx?sslmode=disable
+      PGPASSWORD: ${CENDORYX_APP_DB_PASSWORD:?}
+      CENDORYX_DATA_DIR: /var/lib/cendoryx/data
+      CENDORYX_APK_DIR: /var/lib/cendoryx/apk
+      CENDORYX_MASTER_KEY: ${CENDORYX_MASTER_KEY:?}
       CENDORYX_ALLOWED_ORIGINS: ${CENDORYX_ALLOWED_ORIGINS:-}
-      CENDORYX_TRUST_PROXY: ${CENDORYX_TRUST_PROXY:-0}
-      CENDORYX_SESSION_HOURS: ${CENDORYX_SESSION_HOURS:-8}
-      # Seals secrets saved in the dashboard settings (SMTP password, bot token). Without it
-      # those secrets cannot be stored. The native installers generate it automatically.
-      CENDORYX_MASTER_KEY: ${CENDORYX_MASTER_KEY:-}
-      # The dashboard listener is plain HTTP behind the TLS proxy, so the request alone cannot
-      # prove HTTPS: production forces the Secure flag on the session cookie.
+      CENDORYX_TRUSTED_PROXIES: ${CENDORYX_TRUSTED_PROXIES:-10.240.0.0/24}
+      CENDORYX_TRUST_PROXY: ${CENDORYX_TRUST_PROXY:-2}
       CENDORYX_COOKIE_SECURE: ${CENDORYX_COOKIE_SECURE:-1}
-      # Written into every enrollment token / QR: the device listener's public URL, the
-      # Agent Server CA pins release agents require, and (optional) the release APK that a
-      # factory-reset handset downloads during QR provisioning.
+      CENDORYX_SESSION_HOURS: ${CENDORYX_SESSION_HOURS:-8}
       CENDORYX_AGENT_PUBLIC_URL: ${CENDORYX_AGENT_PUBLIC_URL:-}
       CENDORYX_AGENT_SPKI_PINS: ${CENDORYX_AGENT_SPKI_PINS:-}
       CENDORYX_AGENT_APK_URL: ${CENDORYX_AGENT_APK_URL:-}
       CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM: ${CENDORYX_AGENT_APK_SIGNATURE_CHECKSUM:-}
-      # Device transport (ADR 0032, 0042, 0043): devices reach a separate TLS listener that
-      # verifies their client certificate in this process; the dashboard listener above
-      # stays plain HTTP behind the same-host proxy. The bearer path is retired by default
-      # (fail closed); CENDORYX_AGENT_REQUIRE_MTLS=0 is for a lab only.
       CENDORYX_AGENT_LISTEN_ADDR: 0.0.0.0:8443
-      CENDORYX_TLS_CERT: /run/cendoryx/tls/server-fullchain.pem
-      CENDORYX_TLS_KEY: /run/cendoryx/tls/server-key.pem
-      CENDORYX_DEVICE_CLIENT_CA: /run/cendoryx/tls/device-ca.pem
-      CENDORYX_DEVICE_CA_CERT: /run/cendoryx/tls/device-ca.pem
-      CENDORYX_DEVICE_CA_KEY: /run/cendoryx/tls/device-ca-key.pem
       CENDORYX_AGENT_REQUIRE_MTLS: ${CENDORYX_AGENT_REQUIRE_MTLS:-1}
       CENDORYX_ATTESTATION_ROOTS: ${CENDORYX_ATTESTATION_ROOTS:-}
-      # App catalog (Fase 2): uploaded APKs live on the named volume below.
-      CENDORYX_APK_DIR: /var/lib/cendoryx/apk
-      # Alert delivery (ADR 0010): an empty value disables that channel.
+      CENDORYX_LICENSE_PUBLIC_KEY: ${CENDORYX_LICENSE_PUBLIC_KEY:-}
+      CENDORYX_LICENSE_REJECT_V1: ${CENDORYX_LICENSE_REJECT_V1:-0}
+      CENDORYX_LICENSE_STRICT_UNLICENSED: ${CENDORYX_LICENSE_STRICT_UNLICENSED:-0}
       CENDORYX_ALERT_EMAIL_TO: ${CENDORYX_ALERT_EMAIL_TO:-}
       CENDORYX_SMTP_ADDR: ${CENDORYX_SMTP_ADDR:-}
       CENDORYX_SMTP_FROM: ${CENDORYX_SMTP_FROM:-}
@@ -140,21 +104,12 @@ services:
       CENDORYX_SMTP_PASS: ${CENDORYX_SMTP_PASS:-}
       CENDORYX_ALERT_TELEGRAM_CHAT_ID: ${CENDORYX_ALERT_TELEGRAM_CHAT_ID:-}
       CENDORYX_TELEGRAM_BOT_TOKEN: ${CENDORYX_TELEGRAM_BOT_TOKEN:-}
-      # Sidecar updater (Fase 5): API talks over internal updater_net only.
-      CENDORYX_UPDATER_URL: http://updater:18910
-      CENDORYX_UPDATER_TOKEN: ${CENDORYX_UPDATER_TOKEN:?set CENDORYX_UPDATER_TOKEN in deploy/.env}
     volumes:
+      - cendoryx_data:/var/lib/cendoryx/data
       - cendoryx_apk:/var/lib/cendoryx/apk
-      # CA and server key material (readable by uid 10001), never baked into the image.
-      - ./tls:/run/cendoryx/tls:ro
     ports:
-      # Dashboard API: loopback only; a TLS-terminating reverse proxy on the host fronts it.
       - "127.0.0.1:${CENDORYX_API_PORT:-8080}:8080"
-      # Device listener: reachable from the factory network; TLS and mTLS end in the API.
-      - "${CENDORYX_AGENT_BIND:-0.0.0.0}:${CENDORYX_AGENT_PORT:-8443}:8443"
-    networks:
-      - default
-      - updater_net
+      - "${CENDORYX_AGENT_BIND:-127.0.0.1}:${CENDORYX_AGENT_PORT:-8443}:8443"
     read_only: true
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=1536m,mode=1777
@@ -162,66 +117,44 @@ services:
     security_opt:
       - no-new-privileges:true
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/readyz"]
       interval: 15s
       timeout: 3s
       start_period: 10s
       retries: 3
 
-# The dashboard build + reverse proxy. One host serves both the SPA and /v1, so the app
-  # needs no ?api= parameter (same-origin API base, ADR 0051).
   web:
     logging: *default-logging
-    build:
-      context: ../web
-      dockerfile: Dockerfile
-    image: ${CENDORYX_WEB_IMAGE:-cendoryx-web:${CENDORYX_IMAGE_TAG:-local}}
+    image: ${CENDORYX_WEB_IMAGE:?set CENDORYX_WEB_IMAGE (repo@sha256:...) in deploy/.env}
+    user: "10001:10001"
     restart: unless-stopped
     depends_on:
       api:
         condition: service_healthy
     ports:
-      # Loopback only, like the API: front it with the real TLS terminator in production.
-      - "127.0.0.1:${CENDORYX_WEB_PORT:-8902}:80"
-
-  # Sidecar updater: holds docker.sock so api remains read_only + cap_drop: ALL.
-  # No published ports; reachable only from api on internal updater_net.
-  updater:
-    logging: *default-logging
-    build:
-      context: ../server
-      dockerfile: Dockerfile
-      target: updater
-    image: ${CENDORYX_UPDATER_IMAGE:-cendoryx-updater:local}
-    restart: unless-stopped
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ${CENDORYX_DEPLOY_DIR:?set CENDORYX_DEPLOY_DIR in deploy/.env}:${CENDORYX_DEPLOY_DIR:?set CENDORYX_DEPLOY_DIR in deploy/.env}
-      - cendoryx_apk:/var/lib/cendoryx/apk
-      - updater_data:/var/lib/cendoryx-updater
-    environment:
-      CENDORYX_UPDATER_PRODUCT: cendoryx
-      CENDORYX_UPDATER_MODE: docker
-      CENDORYX_UPDATER_LISTEN_ADDR: 0.0.0.0:18910
-      CENDORYX_UPDATER_TOKEN: ${CENDORYX_UPDATER_TOKEN:?set CENDORYX_UPDATER_TOKEN in deploy/.env}
-      CENDORYX_UPDATER_DOCKER_COMPOSE_FILE: ${CENDORYX_DEPLOY_DIR}/compose.prod.yml
-      CENDORYX_UPDATER_ENV_FILE: ${CENDORYX_DEPLOY_DIR}/.env
-      CENDORYX_UPDATER_IMAGE_ALLOWLIST: ${CENDORYX_IMAGE_ALLOWLIST:-ghcr.io/}
-      CENDORYX_UPDATER_READY_URL: http://api:8080/readyz
-      CENDORYX_UPDATER_VERSION_URL: http://api:8080/v1/version
-      CENDORYX_UPDATER_DATABASE_URL: postgres://cendoryx_migrator:${CENDORYX_MIGRATOR_DB_PASSWORD:?set CENDORYX_MIGRATOR_DB_PASSWORD in deploy/.env}@postgres:5432/cendoryx?sslmode=disable
-      CENDORYX_UPDATER_DATA_DIR: /var/lib/cendoryx-updater
-      CENDORYX_UPDATER_APK_DIR: /var/lib/cendoryx/apk
-    networks:
-      - default
-      - updater_net
+      - "127.0.0.1:${CENDORYX_WEB_PORT:-8902}:8080"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m,mode=1777
+      - /var/cache/nginx:rw,noexec,nosuid,size=64m,mode=1777
+      - /var/run:rw,noexec,nosuid,size=16m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/nginx-health"]
+      interval: 15s
+      timeout: 3s
+      start_period: 5s
+      retries: 3
 
 networks:
-  updater_net:
-    internal: true
+  default:
+    ipam:
+      config:
+        - subnet: ${CENDORYX_DOCKER_SUBNET:-10.240.0.0/24}
 
 volumes:
   pgdata:
-  # Uploaded APK bytes; rebuildable by re-upload, so it is not part of the database backup.
+  cendoryx_data:
   cendoryx_apk:
-  updater_data:

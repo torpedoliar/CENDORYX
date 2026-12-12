@@ -1,0 +1,22 @@
+# Local build override for deploy/compose.license-server.yml.
+# Usage:
+#   docker compose --env-file deploy/.env.license-server -f deploy/compose.license-server.yml -f deploy/compose.license-server.build.yml build
+services:
+  migrate-central:
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+      target: migrate-central
+      additional_contexts:
+        deploy: .
+
+  central:
+    build:
+      context: ../server
+      dockerfile: Dockerfile
+      target: license-server
+      args:
+        VERSION: ${CENDORYX_BUILD_VERSION:-dev}
+        LICENSE_KEYS: ${CENDORYX_BUILD_LICENSE_KEYS:-}
+        RELEASE_KEYS: ${CENDORYX_BUILD_RELEASE_KEYS:-}
+        ALLOW_DEV_WITHOUT_LICENSE_KEYS: ${ALLOW_DEV_WITHOUT_LICENSE_KEYS:-false}

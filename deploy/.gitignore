@@ -1,6 +1,8 @@
 backups/
 .env
-# The root .gitignore ignores .env.*; the template carries no secrets and is tracked.
+.env.license-server
+# The root .gitignore ignores .env.*; templates carry no secrets and are tracked.
 !.env.example
-# CA and server keys for the device listener: never committed.
+!.env.license-server.example
+# CA and server keys for static TLS override: never committed.
 tls/

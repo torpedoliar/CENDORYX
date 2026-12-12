@@ -1,58 +1,121 @@
 #!/usr/bin/env bash
-# Logical backup of the production database (ADR 0027).
-#   deploy/backup.sh [output-dir]        default: deploy/backups
-# Writes cendoryx-YYYYMMDD-HHMMSS.dump (pg_dump custom format, compressed).
+# Encrypted backup for Cendoryx MDM production Docker Compose stack.
+# Captures PostgreSQL (pg_dump -Fc + pg_restore -l verification), cendoryx_data,
+# cendoryx_apk, and encrypted .env (Argon2id + AES-256-GCM via cendoryx-admin).
 #
-# pg_dump runs as cendoryx_migrator (superuser), so FORCE ROW LEVEL SECURITY does not
-# hide rows; a non-bypassing role would make pg_dump fail instead of dumping a subset.
-#
-# RESTORE (into an empty database; stop the API first):
-#   docker compose -f deploy/compose.prod.yml stop api
-#   docker compose -f deploy/compose.prod.yml cp ./cendoryx-XXXX.dump postgres:/tmp/restore.dump
-#   docker compose -f deploy/compose.prod.yml exec -T postgres \
-#     pg_restore -U cendoryx_migrator -d cendoryx --clean --if-exists --exit-on-error /tmp/restore.dump
-#   docker compose -f deploy/compose.prod.yml run --rm migrate   # re-applies grants + app password
-#   docker compose -f deploy/compose.prod.yml start api
-# Roles are cluster-wide and not part of the dump; the migrate job recreates cendoryx_app.
-#
-# RESTORE the files archive (cendoryx-XXXX-files.tar.gz) BEFORE starting the stack:
-#   mkdir restore && tar -xzf cendoryx-XXXX-files.tar.gz -C restore
-#   cp -a restore/config/tls deploy/tls && cp restore/config/.env deploy/.env
-#   docker compose -f deploy/compose.prod.yml up -d api
-#   docker compose -f deploy/compose.prod.yml cp restore/apk/. api:/var/lib/cendoryx/apk
-# Test a restore regularly: an untested backup is not a backup.
+# Usage:
+#   deploy/backup.sh [-p <project>] [-f deploy/compose.prod.yml] [--env-file deploy/.env]
+#                    [-o deploy/backups] [--passphrase-file <path> | --passphrase-fd <n>]
 set -euo pipefail
-# Git Bash on Windows would rewrite /tmp/... container paths into Windows paths.
-export MSYS_NO_PATHCONV=1
-here=$(cd "$(dirname "$0")" && pwd)
-out=${1:-$here/backups}
-mkdir -p "$out"
-stamp=$(date -u +%Y%m%d-%H%M%S)
-file=cendoryx-$stamp.dump
-# compose interpolates required secrets even for exec, so pass the same env file the
-# stack was started with (default deploy/.env). COMPOSE_PROJECT_NAME is honoured as usual.
-env_file=${CENDORYX_ENV_FILE:-$here/.env}
-compose=(docker compose --env-file "$env_file" -f "$here/compose.prod.yml")
 
-# Dump inside the container and copy the file out, so no binary stream crosses a shell pipe.
-"${compose[@]}" exec -T postgres pg_dump -U cendoryx_migrator -d cendoryx -Fc -f "/tmp/$file"
-"${compose[@]}" cp "postgres:/tmp/$file" "$out/$file"
-"${compose[@]}" exec -T postgres rm -f "/tmp/$file"
-chmod 600 "$out/$file"
-echo "backup written: $out/$file ($(wc -c < "$out/$file") bytes)"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=lib/docker-common.sh
+source "$here/lib/docker-common.sh"
 
-# The database alone does not restore an installation. Without the device CA key no device
-# can renew its certificate, without the Agent Server key every pinned agent refuses the new
-# server, and without the APK volume app installs point at files that no longer exist.
-# They go into a second archive next to the dump. It holds secrets (CA keys, .env passwords):
-# keep it as tightly as the CA keys themselves (docs/runbooks/ca-backup-and-rotation.md).
-files=cendoryx-$stamp-files.tar.gz
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/config"
-[ -d "$here/tls" ] && cp -a "$here/tls" "$tmp/config/tls"
-[ -f "$env_file" ] && cp "$env_file" "$tmp/config/.env"
-# docker compose cp works on a stopped container too; the volume is mounted at the APK dir.
-"${compose[@]}" cp api:/var/lib/cendoryx/apk "$tmp/apk"
-(umask 077 && tar -czf "$out/$files" -C "$tmp" .)
-echo "files written:  $out/$files ($(wc -c < "$out/$files") bytes; contains secrets)"
+compose_file="$here/compose.prod.yml"
+env_file="${CENDORYX_ENV_FILE:-$here/.env}"
+out_dir="$here/backups"
+project_name="${COMPOSE_PROJECT_NAME:-}"
+pass_file=""
+pass_fd=""
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -p|--project|--project-name) project_name="${2:-}"; shift ;;
+    -f|--file) compose_file="${2:-}"; shift ;;
+    --env-file) env_file="${2:-}"; shift ;;
+    -o|--out-dir) out_dir="${2:-}"; shift ;;
+    --passphrase|--passphrase=*)
+      cdx_die "--passphrase in argv is rejected; use --passphrase-file, --passphrase-fd, or CENDORYX_BACKUP_PASSPHRASE" ;;
+    --passphrase-file) pass_file="${2:-}"; shift ;;
+    --passphrase-file=*) pass_file="${1#--passphrase-file=}" ;;
+    --passphrase-fd) pass_fd="${2:-}"; shift ;;
+    --passphrase-fd=*) pass_fd="${1#--passphrase-fd=}" ;;
+    -h|--help) sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) cdx_die "unknown flag: $1" ;;
+    *) out_dir="$1" ;;
+  esac
+  shift
+done
+
+cdx_check_secret_file_perms "$env_file" "env file"
+[ -f "$compose_file" ] || cdx_die "compose file not found: $compose_file"
+
+if [ -z "$project_name" ]; then
+  project_name="$(cdx_read_env_var "$env_file" "COMPOSE_PROJECT_NAME")"
+fi
+
+api_image="$(cdx_read_env_var "$env_file" "CENDORYX_API_IMAGE")"
+[ -n "$api_image" ] || cdx_die "CENDORYX_API_IMAGE is not set in $env_file"
+
+compose_base=(docker compose --env-file "$(cdx_host_path "$env_file")" -f "$(cdx_host_path "$compose_file")")
+if [ -n "$project_name" ]; then
+  compose_base+=(-p "$project_name")
+fi
+
+mkdir -p "$out_dir"
+tmp="$(mktemp -d)"
+cleanup() {
+  rm -rf "$tmp"
+  unset CENDORYX_BACKUP_PASSPHRASE 2>/dev/null || true
+}
+trap cleanup EXIT
+chmod 0700 "$tmp"
+
+pass_tmp="$tmp/.pass"
+cdx_resolve_passphrase "encrypt MDM backup (.env.enc)" "$pass_file" "$pass_fd" "$pass_tmp" 1
+
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+dump_in_pg="/tmp/cdx-bk-${stamp}.dump"
+
+cdx_say "Dumping and verifying PostgreSQL database (pg_dump -Fc + pg_restore -l)"
+"${compose_base[@]}" exec -T postgres pg_dump -U cendoryx_migrator -d cendoryx -Fc -f "$dump_in_pg"
+"${compose_base[@]}" exec -T postgres pg_restore -l "$dump_in_pg" >/dev/null || cdx_die "pg_restore -l verification failed"
+"${compose_base[@]}" cp "postgres:${dump_in_pg}" "$(cdx_host_path "$tmp/db.dump")"
+"${compose_base[@]}" exec -T postgres rm -f "$dump_in_pg"
+
+data_vol="$(cdx_resolve_service_volume "mdm" api /var/lib/cendoryx/data "${compose_base[@]}")"
+apk_vol="$(cdx_resolve_service_volume "mdm" api /var/lib/cendoryx/apk "${compose_base[@]}")"
+
+cdx_say "Archiving cendoryx_data volume ($data_vol)"
+docker run --rm --user 0:0 -v "${data_vol}:/src:ro" --entrypoint sh "$api_image" \
+  -c 'tar -C /src --exclude=./backups --exclude=./setup-code.txt -czf - .' > "$tmp/cendoryx_data.tar.gz"
+
+cdx_say "Archiving cendoryx_apk volume ($apk_vol)"
+docker run --rm --user 0:0 -v "${apk_vol}:/src:ro" --entrypoint sh "$api_image" \
+  -c 'tar -C /src -czf - .' > "$tmp/cendoryx_apk.tar.gz"
+
+cdx_say "Encrypting $env_file with Argon2id + AES-256-GCM (cendoryx-admin)"
+(
+  export CENDORYX_BACKUP_PASSPHRASE
+  CENDORYX_BACKUP_PASSPHRASE="$(cat "$pass_tmp")"
+  docker run --rm -i -e CENDORYX_BACKUP_PASSPHRASE "$api_image" \
+    cendoryx-admin encrypt-bootstrap - - < "$env_file" > "$tmp/.env.enc"
+)
+[ -s "$tmp/.env.enc" ] || cdx_die "encrypted .env.enc is empty"
+
+bundle_files=(db.dump .env.enc cendoryx_data.tar.gz cendoryx_apk.tar.gz)
+tls_dir="$(dirname "$compose_file")/tls"
+if [ -d "$tls_dir" ]; then
+  cdx_say "Encrypting optional static TLS directory ($tls_dir)"
+  tar -C "$tls_dir" -czf "$tmp/tls.tar.gz" .
+  (
+    export CENDORYX_BACKUP_PASSPHRASE
+    CENDORYX_BACKUP_PASSPHRASE="$(cat "$pass_tmp")"
+    docker run --rm -i -e CENDORYX_BACKUP_PASSPHRASE "$api_image" \
+      cendoryx-admin encrypt-bootstrap - - < "$tmp/tls.tar.gz" > "$tmp/tls.tar.gz.enc"
+  )
+  rm -f "$tmp/tls.tar.gz"
+  bundle_files+=(tls.tar.gz.enc)
+fi
+
+rm -f "$pass_tmp"
+
+out_file="$out_dir/cendoryx-docker-$stamp.tar.gz"
+out_tmp="$(mktemp "$out_dir/.cdx-bk.XXXXXX")"
+chmod 0600 "$out_tmp"
+tar -C "$tmp" -czf "$out_tmp" "${bundle_files[@]}"
+chmod 0600 "$out_tmp"
+mv -f "$out_tmp" "$out_file"
+
+cdx_say "Encrypted backup written: $out_file ($(wc -c < "$out_file" | tr -d '[:space:]') bytes)"
