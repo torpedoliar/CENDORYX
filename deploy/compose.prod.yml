@@ -62,6 +62,7 @@ services:
       PGDATABASE: cendoryx
       PGPASSWORD: ${CENDORYX_MIGRATOR_DB_PASSWORD:?}
       CENDORYX_APP_DB_PASSWORD: ${CENDORYX_APP_DB_PASSWORD:?}
+      CENDORYX_BACKUP_DB_PASSWORD: ${CENDORYX_BACKUP_DB_PASSWORD:?}
     entrypoint: ["bash", "/cendoryx/migrate.sh"]
 
   api:
@@ -79,6 +80,8 @@ services:
       CENDORYX_LISTEN_ADDR: 0.0.0.0:8080
       CENDORYX_DATABASE_URL: postgres://cendoryx_app@postgres:5432/cendoryx?sslmode=disable
       PGPASSWORD: ${CENDORYX_APP_DB_PASSWORD:?}
+      CENDORYX_BACKUP_DATABASE_URL: postgres://cendoryx_backup@postgres:5432/cendoryx?sslmode=disable
+      CENDORYX_BACKUP_DB_PASSWORD: ${CENDORYX_BACKUP_DB_PASSWORD:?}
       CENDORYX_DATA_DIR: /var/lib/cendoryx/data
       CENDORYX_APK_DIR: /var/lib/cendoryx/apk
       CENDORYX_MASTER_KEY: ${CENDORYX_MASTER_KEY:?}

@@ -55,6 +55,26 @@ SELECT format('CREATE ROLE cendoryx_app LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB
  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_app')
 \gexec
 SQL
+# In-app backup reads every table and sequence (pg_dump), including tenant tables behind RLS,
+# while the runtime role deliberately cannot. A dedicated SELECT-only role with BYPASSRLS is
+# the narrowest privilege that allows a full dump. Its password comes from the same env file
+# as the other service passwords, so the API can be pointed at it.
+: "${CENDORYX_BACKUP_DB_PASSWORD:?CENDORYX_BACKUP_DB_PASSWORD is required}"
+psql_run -v backup_password="$CENDORYX_BACKUP_DB_PASSWORD" <<'SQL'
+SELECT format('CREATE ROLE cendoryx_backup LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS', :'backup_password')
+ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_backup')
+\gexec
+SQL
+psql_run -v backup_password="$CENDORYX_BACKUP_DB_PASSWORD" <<'SQL'
+ALTER ROLE cendoryx_backup WITH LOGIN BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE;
+ALTER ROLE cendoryx_backup PASSWORD :'backup_password';
+GRANT USAGE ON SCHEMA public TO cendoryx_backup;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO cendoryx_backup;
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO cendoryx_backup;
+GRANT USAGE ON SCHEMA cendoryx_deploy TO cendoryx_backup;
+GRANT SELECT ON ALL TABLES IN SCHEMA cendoryx_deploy TO cendoryx_backup;
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA cendoryx_deploy TO cendoryx_backup;
+SQL
 psql_run -f "$APP_ROLE_SQL"
 psql_run -v app_password="$CENDORYX_APP_DB_PASSWORD" <<'SQL'
 ALTER ROLE cendoryx_app PASSWORD :'app_password';
