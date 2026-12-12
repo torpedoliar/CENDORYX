@@ -232,6 +232,31 @@ SELECT format('CREATE ROLE cendoryx_updater SUPERUSER LOGIN PASSWORD %L', :'pw')
 \gexec
 SQL
   as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$upw" <<<"ALTER ROLE cendoryx_updater WITH SUPERUSER PASSWORD :'pw';"
+  # In-app backup must read every table and sequence (pg_dump), including tenant tables
+  # protected by row-level security, while the API role deliberately cannot. A dedicated
+  # SELECT-only role with BYPASSRLS is the narrowest privilege that allows a full dump: no
+  # DDL, no writes, no role changes, and separate credentials from the API.
+  bpw=""
+  if [ -f "$CONF" ]; then
+    bpw="$(sed -n 's|^CENDORYX_BACKUP_DATABASE_URL=postgres://cendoryx_backup:\([^@]*\)@.*|\1|p' "$CONF" | tail -1 || true)"
+  fi
+  [ -n "$bpw" ] || bpw="$(random_pw)"
+  as_pg psql -v ON_ERROR_STOP=1 -q -v pw="$bpw" -d "$DB" <<SQL
+SELECT format('CREATE ROLE cendoryx_backup LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE BYPASSRLS', :'pw')
+ WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'cendoryx_backup')
+\gexec
+ALTER ROLE cendoryx_backup WITH BYPASSRLS NOSUPERUSER NOCREATEDB NOCREATEROLE;
+GRANT USAGE ON SCHEMA public TO cendoryx_backup;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO cendoryx_backup;
+GRANT USAGE ON SCHEMA cendoryx_deploy TO cendoryx_backup;
+GRANT SELECT ON ALL TABLES IN SCHEMA cendoryx_deploy TO cendoryx_backup;
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA public TO cendoryx_backup;
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA cendoryx_deploy TO cendoryx_backup;
+SQL
+  if [ -f "$CONF" ] && ! grep -q '^CENDORYX_BACKUP_DATABASE_URL=' "$CONF"; then
+    printf 'CENDORYX_BACKUP_DATABASE_URL=postgres://cendoryx_backup:%s@127.0.0.1:5432/%s?sslmode=disable\n' "$bpw" "$DB" >>"$CONF"
+    say "bootstrap file: in-app backup uses a read-only backup role"
+  fi
   (
     umask 077
     cat >"$UPDATER_CONF" <<EOF
