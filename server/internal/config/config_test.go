@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -737,5 +738,44 @@ func TestTrustedProxiesConfig(t *testing.T) {
 	t.Setenv("CENDORYX_TRUSTED_PROXIES", "not-an-ip")
 	if _, err := Load(); err == nil {
 		t.Fatal("expected invalid CENDORYX_TRUSTED_PROXIES to fail")
+	}
+}
+
+func TestBackupPasswordInjectionRequiresUsableURL(t *testing.T) {
+	cases := []struct{ name, url, wantErr string }{
+		{"empty url", "", "unusable"},
+		{"not a url", "://bad", "unusable"},
+		{"wrong scheme", "mysql://cendoryx_backup@db/cendoryx", "unusable"},
+		{"no username", "postgres://db:5432/cendoryx", "unusable"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CENDORYX_BACKUP_DB_PASSWORD", "secret")
+			if tc.url != "" {
+				t.Setenv("CENDORYX_BACKUP_DATABASE_URL", tc.url)
+			}
+			t.Setenv("CENDORYX_DATABASE_URL", "postgres://app@db/cendoryx")
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), "CENDORYX_BACKUP_DB_PASSWORD") {
+				t.Fatalf("Load() error = %v, want a fail-closed error naming CENDORYX_BACKUP_DB_PASSWORD", err)
+			}
+		})
+	}
+}
+
+func TestBackupPasswordInjectedIntoDSN(t *testing.T) {
+	t.Setenv("CENDORYX_BACKUP_DB_PASSWORD", "p@ss:word")
+	t.Setenv("CENDORYX_BACKUP_DATABASE_URL", "postgres://cendoryx_backup@db/cendoryx")
+	t.Setenv("CENDORYX_DATABASE_URL", "postgres://app@db/cendoryx")
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	u, err := url.Parse(c.BackupDatabaseURL)
+	if err != nil {
+		t.Fatalf("parse injected URL: %v", err)
+	}
+	pw, _ := u.User.Password()
+	if u.User.Username() != "cendoryx_backup" || pw != "p@ss:word" {
+		t.Fatalf("injected URL userinfo = %q/%q, want cendoryx_backup/p@ss:word", u.User.Username(), pw)
 	}
 }
