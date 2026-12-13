@@ -190,9 +190,16 @@ func Load() (Config, error) {
 	// In the Docker production stack the backup DSN carries no password; the password is
 	// supplied separately so it never sits in the compose file's URL string.
 	if pw := strings.TrimSpace(getenv("CENDORYX_BACKUP_DB_PASSWORD")); pw != "" {
-		if injected, err := withURLPassword(c.BackupDatabaseURL, pw); err == nil {
-			c.BackupDatabaseURL = injected
+		// A password for the backup role must never be injected into the runtime role's DSN,
+		// so the backup URL has to be set explicitly in that mode.
+		if strings.TrimSpace(getenv("CENDORYX_BACKUP_DATABASE_URL")) == "" {
+			return Config{}, errors.New("CENDORYX_BACKUP_DB_PASSWORD is set but CENDORYX_BACKUP_DATABASE_URL is empty")
 		}
+		injected, err := withURLPassword(c.BackupDatabaseURL, pw)
+		if err != nil {
+			return Config{}, fmt.Errorf("CENDORYX_BACKUP_DB_PASSWORD is set but the backup database URL is unusable: %w", err)
+		}
+		c.BackupDatabaseURL = injected
 	}
 	c.PgDumpPath = strings.TrimSpace(getenv("CENDORYX_PG_DUMP"))
 	c.DemoReadAPI = getenv("CENDORYX_DEMO_READ_API") == "1"
@@ -576,6 +583,9 @@ func withURLPassword(raw, password string) (string, error) {
 	}
 	if u.Scheme != "postgres" && u.Scheme != "postgresql" {
 		return "", errors.New("not a postgres URL")
+	}
+	if u.User == nil || u.User.Username() == "" {
+		return "", errors.New("postgres URL has no username")
 	}
 	u.User = url.UserPassword(u.User.Username(), password)
 	return u.String(), nil
