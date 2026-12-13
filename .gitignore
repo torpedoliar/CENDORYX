@@ -57,3 +57,12 @@ server/internal/webui/site/*
 !server/internal/webui/site/README.txt
 # Release output.
 /release/
+
+# Orca bot working directories
+.claude/
+# Local Docker smoke helper
+deploy/compose.smoke.yml
+# graphify index and local release archives
+graphify-out/
+release-arsip/
+server/internal/licenseserver/ui/.impeccable/
