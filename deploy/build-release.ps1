@@ -8,7 +8,7 @@
 #
 #   pwsh -File deploy/build-release.ps1 [-Version 0.2.0] [-Arch amd64,arm64] [-SkipWeb] [-Offline] [-AllowDevWithoutLicenseKeys]
 param(
-    [string]$Version = '0.2.0-dev',
+    [string]$Version = '0.2.7-dev',
     [string[]]$Arch = @('amd64', 'arm64'),
     [switch]$SkipWeb,
     [switch]$Offline,
