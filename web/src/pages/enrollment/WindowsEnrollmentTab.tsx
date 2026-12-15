@@ -38,6 +38,7 @@ export function WindowsEnrollmentTab({
   onIssuedChange,
   onReloadConfig,
   onTokensChanged,
+  canIssue,
 }: {
   base: string
   credentials: RequestCredentials
@@ -49,6 +50,8 @@ export function WindowsEnrollmentTab({
   onIssuedChange: Dispatch<SetStateAction<ApiIssuedEnrollmentToken | null>>
   onReloadConfig: () => Promise<ApiEnrollmentConfig | null>
   onTokensChanged: () => Promise<void>
+  /** False when the role or the license forbids issuing: the page is read-only. */
+  canIssue: boolean
 }) {
   const { t } = useTranslation()
   const toast = useToast()
@@ -70,10 +73,10 @@ export function WindowsEnrollmentTab({
     [enrollConfig],
   )
 
-  const canIssue = enrollConfig.k === 'ready' && readiness.ready && groups.k === 'ready' && Boolean(groupId) && !issuing
+  const canSubmit = canIssue && enrollConfig.k === 'ready' && readiness.ready && groups.k === 'ready' && Boolean(groupId) && !issuing
 
   const issue = async () => {
-    if (!canIssue) return
+    if (!canSubmit) return
     setIssuing(true)
     setIssueError(null)
     try {
@@ -201,6 +204,7 @@ export function WindowsEnrollmentTab({
         <p className="mt-1.5 leading-relaxed">{t('enrollLive.windows.msiBlockerBody')}</p>
       </div>
 
+      {canIssue ? (
       <Card className="overflow-hidden" data-testid="windows-issue-card">
         <div className="flex items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
           <Monitor className="size-4 text-ink-3" aria-hidden />
@@ -242,7 +246,7 @@ export function WindowsEnrollmentTab({
             variant="primary"
             className="w-full"
             data-testid="windows-issue-button"
-            disabled={!canIssue}
+            disabled={!canSubmit}
             onClick={() => void issue()}
           >
             {issuing ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
@@ -255,6 +259,7 @@ export function WindowsEnrollmentTab({
           )}
         </div>
       </Card>
+      ) : null}
 
       {issued && (
         <Card className="overflow-hidden" data-testid="windows-issued-card">
@@ -351,15 +356,17 @@ export function WindowsEnrollmentTab({
                   </Button>
                 </>
               )}
-              <Button
-                variant="danger"
-                data-testid="windows-revoke-token"
-                disabled={!issued.id || revoking || issued.status === 'revoked'}
-                onClick={() => void revokeIssued()}
-              >
-                {revoking ? <Loader2 className="size-4 animate-spin" /> : <Ban className="size-4" />}
-                {revoking ? t('enrollLive.windows.revoking') : t('enrollLive.windows.revokeToken')}
-              </Button>
+              {canIssue && (
+                <Button
+                  variant="danger"
+                  data-testid="windows-revoke-token"
+                  disabled={!issued.id || revoking || issued.status === 'revoked'}
+                  onClick={() => void revokeIssued()}
+                >
+                  {revoking ? <Loader2 className="size-4 animate-spin" /> : <Ban className="size-4" />}
+                  {revoking ? t('enrollLive.windows.revoking') : t('enrollLive.windows.revokeToken')}
+                </Button>
+              )}
               <Button onClick={() => onIssuedChange(null)}>{t('common.close')}</Button>
             </div>
 

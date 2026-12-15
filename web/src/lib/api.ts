@@ -1537,6 +1537,34 @@ export async function uploadApk(
   return (await res.json()) as ApiAppRelease
 }
 
+/* ── Local basemap package (revisi pilot Task 6) ──────────────────────────────────── */
+
+/** What GET /v1/maps/config reports: a state, never an error, plus the local routes. */
+export type ApiMapConfig = {
+  state: "ready" | "missing" | "invalid" | string
+  reason?: string
+  version?: string
+  attribution?: string
+  license?: string
+  min_zoom?: number
+  max_zoom?: number
+  has_buildings?: boolean
+  tiles_url?: string
+  style_url?: string
+  glyphs_url?: string
+}
+
+export async function fetchMapConfig(
+  base: string,
+  opts: { signal?: AbortSignal; credentials?: RequestCredentials } = {},
+): Promise<ApiMapConfig> {
+  const res = await fetchWithDeadline(base + "/v1/maps/config", opts.signal, opts.credentials ?? "omit")
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as ApiMapConfig
+  if (typeof body.state !== "string") throw new Error("Malformed response")
+  return body
+}
+
 /* ── Overview (dashboard landing): real, tenant-scoped counts ──────────────────────── */
 
 export type ApiOverview = {
@@ -1566,6 +1594,10 @@ export type ApiLicense = {
   override_ignored?: boolean
   legacy_v1?: boolean
   state: "valid" | "grace" | "expired" | "revoked" | "invalid" | "unavailable" | "unlicensed" | "none" | string
+  /** Phase 2 policy: new enrollments need a license (the dashboard stays writable). */
+  strict_unlicensed?: boolean
+  /** The server turns every mutation into 403 for this license (expired/revoked/invalid). */
+  writes_blocked?: boolean
   error_reason?: string
   format_version?: number
   key_id?: string

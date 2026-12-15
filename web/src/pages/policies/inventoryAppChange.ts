@@ -2,6 +2,8 @@ import type { ApiPolicyDetail } from '../../lib/api'
 
 export type InventoryAppAction = 'add-kiosk' | 'remove-kiosk' | 'block' | 'unblock'
 export type InventoryAppIntent = { deviceId: string; packageId: string; appAction: InventoryAppAction }
+/** The same context when it arrives at the group hub instead of the legacy /policies editor. */
+export type GroupHandoff = InventoryAppIntent
 export const inventoryActions: InventoryAppAction[] = ['add-kiosk', 'remove-kiosk', 'block', 'unblock']
 type Rules = Record<string, unknown>
 

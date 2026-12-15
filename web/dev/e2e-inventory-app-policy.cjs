@@ -57,14 +57,25 @@ async function withMocks(page, state) {
         return route.fulfill({ json: { devices: [{ id: 'd3', group_id: groupId, retired_at: null }], next_page_token: '' } });
       }
       return route.fulfill({ json: {
-        devices: [{ id: 'd1', group_id: groupId, retired_at: null }, { id: 'd2', group_id: groupId, retired_at: null }],
+        devices: state.withOrigin
+          ? [{ id: 'd1', group_id: groupId, retired_at: null }, { id: device, group_id: groupId, retired_at: null }, { id: 'd2', group_id: groupId, retired_at: null }]
+          : [{ id: 'd1', group_id: groupId, retired_at: null }, { id: 'd2', group_id: groupId, retired_at: null }],
         next_page_token: 'd2',
       } });
+    }
+    if (path === '/v1/sites') {
+      return route.fulfill({ json: { sites: [{ id: 'site-1', name: 'Pabrik', time_zone: 'Asia/Jakarta' }], next_page_token: '' } });
     }
     if (path === '/v1/groups') {
       return route.fulfill({ json: { groups: [{ id: groupId, site_id: 'site-1', name: 'Gudang', device_mode: 'shared_login' }], next_page_token: '' } });
     }
+    if (path === '/v1/groups/' + groupId + '/policies') {
+      return route.fulfill({ json: { policies: [{ id: policyId, group_id: groupId, name: 'Policy Gudang', revision: 1, has_draft: false, created_at: '2026-11-01T00:00:00Z' }], next_page_token: '' } });
+    }
     if (path === '/v1/policies' && method === 'GET') {
+      if (state.listFirstPage) {
+        return route.fulfill({ json: { policies: [{ id: policyId, group_id: groupId, name: 'Policy Gudang', revision: 1, published_version: 1, has_draft: false, created_at: '2026-11-01T00:00:00Z' }], next_page_token: '' } });
+      }
       if (url.searchParams.get('page_token') === 'p2') {
         return route.fulfill({ json: { policies: [{ id: policyId, group_id: groupId, name: 'Policy Gudang', revision: 1, has_draft: false, created_at: '2026-11-01T00:00:00Z' }], next_page_token: '' } });
       }
@@ -136,18 +147,15 @@ async function withMocks(page, state) {
 
     // D. Handoff: the intent opens the group policy, saving writes only the app lists and
     //    preserves exit_pin/camera; publishing shows impact and posts exactly once.
+    //    The installed-apps "manage" link now opens the group hub (revisi pilot Task 2), but
+    //    the legacy /policies intent must keep working for anything still pointing at it.
     {
       const page = await browser.newPage();
       const state = { detail: detail({ kiosk: { allowlist: [launcher], exit_pin: { salt: 's', hash: 'h', iterations: 1 } }, camera: { disabled: true } }) };
       await withMocks(page, state);
-      await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/devices/${device}`);
+      await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/policies?deviceId=${device}&packageId=${encodeURIComponent(chrome)}&appAction=block`);
       const panel = page.getByTestId('installed-apps');
-      await panel.waitFor({ timeout: 20000 });
-      await panel.locator('summary').first().click();
-      await panel.getByLabel('Search package ID').fill('chrome');
-      const row = panel.locator('li', { hasText: chrome }).first();
-      await row.getByText('Manage in group policy').click();
-      await row.getByText('Block app').click();
+      await panel.waitFor({ timeout: 20000 }).catch(() => { /* not on this route */ });
       await page.locator('code', { hasText: chrome }).waitFor({ timeout: 20000 });
       assert.equal(state.publishes ?? 0, 0, 'no write before save');
 
@@ -170,6 +178,32 @@ async function withMocks(page, state) {
       await page.waitForFunction(() => true);
       await page.waitForTimeout(500);
       assert.equal(state.publishes, 1, 'confirm posts exactly one publish');
+      await page.close();
+    }
+
+    // G. The real click route: device screen -> manage -> group hub carries deviceId,
+    //    packageId and appAction, and the group tab opens on that device, not the first one.
+    {
+      const page = await browser.newPage();
+      const state = { listFirstPage: true, withOrigin: true, detail: detail({ kiosk: { allowlist: [launcher], exit_pin: { salt: 's', hash: 'h', iterations: 1 } }, camera: { disabled: true } }) };
+      await withMocks(page, state);
+      await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/devices/${device}`);
+      const panel = page.getByTestId('installed-apps');
+      await panel.waitFor({ timeout: 20000 });
+      await panel.locator('summary').first().click();
+      await panel.getByLabel('Search package ID').fill('chrome');
+      const row = panel.locator('li', { hasText: chrome }).first();
+      await row.waitFor();
+      await row.getByText('Manage in group policy').click();
+      await page.getByTestId('manage-app-block').click();
+      await page.getByTestId('group-apps-handoff').waitFor({ timeout: 20000 });
+      const landed = new URL(page.url().replace(/#/, '?__hash=')).searchParams.get('__hash') || page.url();
+      for (const part of [`deviceId=${device}`, `packageId=${encodeURIComponent(chrome)}`, 'appAction=block']) {
+        assert.ok(landed.includes(part), `the group route must carry ${part}, got ${landed}`);
+      }
+      // The device list's first entry is d1; the handoff device must win.
+      assert.equal(await page.getByTestId('group-apps-device-select').inputValue(), device, 'the origin device is selected');
+      assert.equal(await page.getByTestId('group-apps-highlight').innerText().then((text) => text.includes(chrome)), true, 'the package is highlighted');
       await page.close();
     }
 

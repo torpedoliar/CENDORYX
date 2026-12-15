@@ -192,11 +192,14 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
 		eff := resolveEffectiveLicense(ctx, opts, s.TenantID)
+		_, writesBlocked := opts.writeBlockedReason(eff)
 		out := licenseStateDTO{
-			Configured:      eff.Configured,
-			OverrideIgnored: opts.LicenseOverrideIgnored,
-			State:           string(eff.Status),
-			LegacyV1:        eff.LegacyV1,
+			Configured:       eff.Configured,
+			OverrideIgnored:  opts.LicenseOverrideIgnored,
+			State:            string(eff.Status),
+			LegacyV1:         eff.LegacyV1,
+			StrictUnlicensed: eff.StrictUnlicensed,
+			WritesBlocked:    writesBlocked,
 		}
 		if pg, ok := opts.License.(*store.PG); ok {
 			if n, cntErr := pg.CountInstallationDevices(ctx); cntErr == nil {
@@ -257,24 +260,32 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 }
 
 type licenseStateDTO struct {
-	Managed          bool       `json:"managed,omitempty"`
-	ServerURL        string     `json:"server_url,omitempty"`
-	LastCheckIn      *time.Time `json:"last_check_in,omitempty"`
-	Warn             bool       `json:"server_warning,omitempty"`
-	Configured       bool       `json:"configured"`
-	OverrideIgnored  bool       `json:"override_ignored,omitempty"`
-	LegacyV1         bool       `json:"legacy_v1,omitempty"`
-	State            string     `json:"state"`
-	ErrorReason      string     `json:"error_reason,omitempty"`
-	FormatVersion    int        `json:"format_version,omitempty"`
-	KeyID            string     `json:"key_id,omitempty"`
-	InstanceID       string     `json:"instance_id,omitempty"`
-	Edition          string     `json:"edition,omitempty"`
-	Term             string     `json:"term,omitempty"`
-	Seats            int        `json:"seats,omitempty"`
-	DevicesUsed      int        `json:"devices_used"`
-	ExpiresAt        *string    `json:"expires_at,omitempty"`
-	MaintenanceUntil *string    `json:"maintenance_until,omitempty"`
+	Managed         bool       `json:"managed,omitempty"`
+	ServerURL       string     `json:"server_url,omitempty"`
+	LastCheckIn     *time.Time `json:"last_check_in,omitempty"`
+	Warn            bool       `json:"server_warning,omitempty"`
+	Configured      bool       `json:"configured"`
+	OverrideIgnored bool       `json:"override_ignored,omitempty"`
+	LegacyV1        bool       `json:"legacy_v1,omitempty"`
+	State           string     `json:"state"`
+	ErrorReason     string     `json:"error_reason,omitempty"`
+	// StrictUnlicensed is the Phase 2 policy flag: new enrollments need a license even
+	// though unlicensed installs stay writable (ADR 0050). The onboarding checklist must
+	// read this instead of inferring it from the edition.
+	StrictUnlicensed bool `json:"strict_unlicensed,omitempty"`
+	// WritesBlocked mirrors licenseWriteBlockReason for this session: expired, revoked and
+	// invalid licenses turn every mutation into 403. The dashboard hides write CTAs on this
+	// signal alone and never guesses from the state name.
+	WritesBlocked    bool    `json:"writes_blocked,omitempty"`
+	FormatVersion    int     `json:"format_version,omitempty"`
+	KeyID            string  `json:"key_id,omitempty"`
+	InstanceID       string  `json:"instance_id,omitempty"`
+	Edition          string  `json:"edition,omitempty"`
+	Term             string  `json:"term,omitempty"`
+	Seats            int     `json:"seats,omitempty"`
+	DevicesUsed      int     `json:"devices_used"`
+	ExpiresAt        *string `json:"expires_at,omitempty"`
+	MaintenanceUntil *string `json:"maintenance_until,omitempty"`
 }
 
 // editionGate refuses a write when the installation's effective edition does not include

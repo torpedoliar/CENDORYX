@@ -9,13 +9,15 @@ import { createPortal } from 'react-dom'
 import { BatchProgress } from './BatchProgress'
 import { WindowsEnrollmentTab } from './WindowsEnrollmentTab'
 import {
-  ApiError, downloadAdbProvisioningScript, fetchEnrollmentConfig, fetchEnrollmentTokens, fetchGroups,
+  ApiError, downloadAdbProvisioningScript, fetchEnrollmentConfig, fetchEnrollmentTokens, fetchGroups, fetchLicense,
   issueEnrollmentToken, revokeEnrollmentToken, shortId,
   type ApiAdbScriptDownload, type ApiAdbScriptPlatform, type ApiEnrollmentConfig, type ApiEnrollmentToken,
-  type ApiGroup, type ApiIssuedEnrollmentToken,
+  type ApiGroup, type ApiIssuedEnrollmentToken, type ApiLicense,
 } from '../../lib/api'
 import { fmtDateTime } from '../../lib/format'
 import { canProvisionBlankDevice, provisioningPayload } from '../../lib/enrollmentQr'
+import { ENROLLMENT_ISSUE_ROLES } from '../../lib/roles'
+import { licenseBlocksEnrollment, licenseWriteState } from '../../lib/licenseReadiness'
 import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
 import { formatUserError } from '../../lib/errors'
@@ -78,6 +80,27 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
   const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
   const [platformTab, setPlatformTab] = useState<'android' | 'windows'>('android')
   const [wifi, setWifi] = useState<{ ssid: string; password: string; security: WifiSecurity; hidden: boolean }>({ ssid: '', password: '', security: 'WPA', hidden: false })
+
+  // Whether this visitor may perform an enrollment action at all. The server is still the
+  // enforcement boundary; this only stops the page from offering a button that cannot work,
+  // and from showing a write surface to a viewer or to a license that blocks enrollment.
+  const [license, setLicense] = useState<ApiLicense | null>(null)
+  const [licenseUnread, setLicenseUnread] = useState(false)
+  useEffect(() => {
+    if (mode !== 'api') return
+    const c = new AbortController()
+    fetchLicense(base, { signal: c.signal, credentials })
+      .then((v) => { if (!c.signal.aborted) setLicense(v) })
+      .catch(() => { if (!c.signal.aborted) setLicenseUnread(true) })
+    return () => c.abort()
+  }, [base, credentials, mode])
+  const roleMayIssue = admin != null && ENROLLMENT_ISSUE_ROLES.has(admin.role)
+  const writeState = licenseWriteState(license, licenseUnread)
+  const readonlyReason: 'role' | 'license' | 'unknown' | null = !roleMayIssue ? 'role'
+    : writeState === 'unknown' ? 'unknown'
+      : writeState === 'readonly' || licenseBlocksEnrollment(license) ? 'license'
+        : null
+  const canWrite = readonlyReason == null
 
   const loadGroups = useCallback(async () => {
     const controller = new AbortController()
@@ -305,6 +328,12 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
   return (
     <div className="mx-4 mb-6 space-y-4 sm:mx-6">
       {confirmDialog}
+      {readonlyReason && (
+        <div role="note" data-testid="enrollment-readonly-notice" className="rounded-card border border-line bg-sunken px-4 py-3 text-[13px] text-ink-2">
+          <p className="font-semibold text-ink">{t('enrollLive.readOnly.title')}</p>
+          <p className="mt-0.5">{t(`enrollLive.readOnly.${readonlyReason}`)}</p>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Segmented
           label={t('enrollLive.platformTab.label')}
@@ -318,7 +347,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
         />
       </div>
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_480px]">
-      <Card className="h-fit overflow-hidden">
+      <Card className="h-fit overflow-hidden" data-testid="enrollment-tokens-card">
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
           <ServerCog className="size-4 text-ink-3" aria-hidden />
           <MechLabel>{t('enrollLive.listTitle')}</MechLabel>
@@ -372,10 +401,13 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                     </td>
                     <td className="px-5 py-2.5 text-right">
                       <Button size="sm" variant="ghost" onClick={() => setBatchId(tok.id)}>{t('enrollLive.batchProgress')}</Button>
-                      {tok.status !== 'revoked' && armed?.id !== tok.id && (
-                        <Button size="sm" variant="ghost" className="text-danger" disabled={revoking === tok.id || armed != null} onClick={() => setArmed({ id: tok.id, typed: '', countdown: null })}>
+                      {canWrite && tok.status !== 'revoked' && armed?.id !== tok.id && (
+                        <Button size="sm" variant="ghost" className="text-danger" disabled={revoking === tok.id || armed != null} onClick={() => setArmed({ id: tok.id, typed: '', countdown: null })} data-testid="enrollment-revoke">
                           <Ban className="size-3.5" />{t('enrollLive.revoke')}
                         </Button>
+                      )}
+                      {!canWrite && tok.status !== 'revoked' && (
+                        <Badge tone="neutral">{t('enrollLive.readOnly.badge')}</Badge>
                       )}
                     </td>
                   </tr>
@@ -443,6 +475,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
               onIssuedChange={setWindowsIssued}
               onReloadConfig={loadEnrollConfig}
               onTokensChanged={loadTokens}
+              canIssue={canWrite}
             />
           </>
         ) : (
@@ -471,7 +504,8 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
           </div>
         )}
 
-        <Card className="overflow-hidden">
+        {canWrite ? (
+        <Card className="overflow-hidden" data-testid="enrollment-issue-card">
           <div className="border-b border-line bg-sunken px-5 py-2.5"><MechLabel>{t('enrollLive.issueTitle')}</MechLabel></div>
           <div className="space-y-3 p-5">
             {groups.k === 'error' && <p className="text-[12px] text-danger">{t('enrollLive.groupsError')}</p>}
@@ -546,6 +580,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
             )}
           </div>
         </Card>
+        ) : null}
 
         {batchId && <BatchProgress key={batchId} base={base} id={batchId} close={() => setBatchId(null)} />}
         {canPrint && createPortal(
@@ -704,6 +739,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
           </Card>
         )}
 
+        {canWrite && (
         <Card className="overflow-hidden" data-testid="adb-script-card">
           <div className="flex items-center gap-2 border-b border-line bg-sunken px-5 py-2.5">
             <Terminal className="size-4 text-ink-3" aria-hidden />
@@ -828,6 +864,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
             )}
           </div>
         </Card>
+        )}
           </>
         )}
       </div>

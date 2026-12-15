@@ -66,6 +66,12 @@ membuka kedua port hanya untuk IP proxy (ufw atau firewalld). Kode setup sekali 
 nilainya. Baca sebagai root (`sudo cat /var/lib/cendoryx/setup-code.txt`), lalu buka dashboard
 dan jalankan wizard setup.
 
+Paket basemap (peta) disimpan di `/var/lib/cendoryx/maps`, di dalam data dir tetapi
+dikecualikan dari arsip `data.tar.gz`. Paket dipertahankan saat `upgrade`, saat `restore`,
+dan saat `uninstall` tanpa `--purge`; `uninstall --purge` menghapusnya bersama data dir.
+Lokasinya ditulis sebagai `CENDORYX_MAP_DIR` di `/etc/cendoryx/cendoryx.conf`; ubah dengan
+`MAP_DIR=/path` saat memasang bila ingin lokasi lain.
+
 Opsi: `--dashboard-port N`, `--agent-port N`, `--proxy-ip A`, `--dashboard-https` (dashboard
 diakses lewat https; menulis `CENDORYX_COOKIE_SECURE=1`), `--unattended`, `--purge`
 (untuk `uninstall`) (`--listen host:port` tetap diterima). Untuk `restore` arsip terenkripsi

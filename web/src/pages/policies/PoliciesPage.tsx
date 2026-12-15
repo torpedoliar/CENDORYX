@@ -466,16 +466,18 @@ function LivePoliciesPanel() {
   }
 
   return (
-    <div className="space-y-4 px-4 pb-4 sm:px-6">
-      {detail?.group_id && (
-        <div className="flex flex-wrap items-center gap-2 rounded-card border border-line bg-sunken px-4 py-2.5 text-[13px] text-ink-2">
-          <Info className="size-4 shrink-0 text-ink-3" />
-          <span>{t('groupHub.legacyBanner')}</span>
-          <Link to="/groups/$groupId" params={{ groupId: detail.group_id }} search={{ tab: 'security' }} className="ml-auto font-semibold text-ink underline underline-offset-2">
+    <div className="space-y-4 px-4 pb-4 sm:px-6" data-testid="policies-live-root">
+      {/* Shown even with no policy loaded: the migration note does not depend on one, and
+          the group link appears only when a real group id is known. */}
+      <div role="note" data-testid="legacy-route-banner" className="flex flex-wrap items-center gap-2 rounded-card border border-line bg-sunken px-4 py-2.5 text-[13px] text-ink-2">
+        <Info className="size-4 shrink-0 text-ink-3" />
+        <span>{t('groupHub.legacyBanner')}</span>
+        {detail?.group_id && (
+          <Link to="/groups/$groupId" params={{ groupId: detail.group_id }} search={{ tab: 'security' }} className="ml-auto font-semibold text-ink underline underline-offset-2" data-testid="legacy-route-open">
             {t('groupHub.legacyOpenGroup')} →
           </Link>
-        </div>
-      )}
+        )}
+      </div>
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <MechLabel>{t("pol.live.title")}</MechLabel>

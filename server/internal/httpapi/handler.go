@@ -24,6 +24,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/licenseserver"
+	"github.com/cendoryx/cendoryx/server/internal/mappack"
 	"github.com/cendoryx/cendoryx/server/internal/notify"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
@@ -115,6 +116,9 @@ type Options struct {
 	Org OrgStore
 	// WebUI serves the embedded dashboard for every non-API path (Task 7); nil = none.
 	WebUI http.Handler
+	// MapPack serves the local basemap package (revisi pilot Task 4). Nil keeps every
+	// /v1/maps/* route unmounted: the feature is off when no package directory is set.
+	MapPack *mappack.Store
 	// TrustProxy makes the client limiters read X-Forwarded-For (see TrustProxyHops).
 	// Leave it off unless the API is only reachable through reverse proxies.
 	TrustProxy bool
@@ -434,6 +438,7 @@ func New(opts Options) http.Handler {
 		registerOrgRoutes,
 		registerPartnerRoutes,
 		registerRemoteRoutes,
+		registerMapRoutes,
 	} {
 		register(mux, opts)
 	}
@@ -516,7 +521,15 @@ func (o Options) licenseWriteBlockReason(r *http.Request) (string, bool) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	eff := resolveEffectiveLicense(ctx, o, o.authTenantID(r))
+	return o.writeBlockedReason(resolveEffectiveLicense(ctx, o, o.authTenantID(r)))
+}
+
+// writeBlockedReason is the license-status half of the write gate, shared with GET
+// /v1/license so the dashboard sees exactly the rule the middleware enforces.
+func (o Options) writeBlockedReason(eff store.EffectiveLicense) (string, bool) {
+	if !o.hasLicenseEnforcement() {
+		return "", false
+	}
 	switch eff.Status {
 	case store.LicenseStatusRevoked:
 		return "license revoked — the dashboard is in read-only mode", true

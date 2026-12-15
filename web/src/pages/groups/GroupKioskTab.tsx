@@ -16,6 +16,7 @@ import {
 } from '../kiosk/KioskBuilderShared'
 import { OtherDraftBadge, PublishConfirmModal, type TabDirtyControls } from './GroupPolicyControls'
 import type { GroupPolicyHandle, PolicySection } from './useGroupPolicy'
+import type { GroupHandoff } from '../policies/inventoryAppChange'
 
 function allowTextFromKioskRule(kioskRule: Record<string, unknown> | undefined): string {
   const allow = Array.isArray(kioskRule?.['allowlist'])
@@ -32,6 +33,7 @@ export function GroupKioskTab({
   canWrite,
   policy,
   onDirtyChange,
+  handoff,
 }: {
   base: string
   groupId: string
@@ -40,6 +42,8 @@ export function GroupKioskTab({
   canWrite: boolean
   policy: GroupPolicyHandle
   onDirtyChange?: (controls: TabDirtyControls) => void
+  /** Device, package and action carried from the installed-apps panel. */
+  handoff?: GroupHandoff
 }) {
   const { t, i18n } = useTranslation()
   const detail = policy.detail
@@ -150,6 +154,17 @@ export function GroupKioskTab({
       /* manual package entry remains available */
     }
   }, [appsByDevice, base])
+
+  // The handoff names a device: show its readable name, not a bare id.
+  const [handoffDeviceName, setHandoffDeviceName] = useState('')
+  useEffect(() => {
+    if (!handoff?.deviceId) { setHandoffDeviceName(''); return }
+    const c = new AbortController()
+    fetchDevices(base, { groupId, pageSize: 50, signal: c.signal, credentials: 'include' })
+      .then((res) => { if (!c.signal.aborted) setHandoffDeviceName(res.devices.find((d) => d.id === handoff.deviceId)?.name ?? '') })
+      .catch(() => { /* the id stays as the fallback label */ })
+    return () => c.abort()
+  }, [base, groupId, handoff?.deviceId])
 
   const set = <K extends keyof KioskConfig>(k: K, v: KioskConfig[K]) => {
     setPreflight(null)
@@ -362,6 +377,39 @@ export function GroupKioskTab({
         groupName={groupName}
         deviceCount={deviceCount}
       />
+
+      {handoff && (
+        <div role="note" data-testid="kiosk-handoff" className="mb-4 flex flex-wrap items-center gap-2 rounded-card border border-line bg-sunken px-4 py-2.5 text-[13px] text-ink-2">
+          <Info className="size-4 shrink-0 text-ink-3" />
+          <span>{t('groupHub.kiosk.handoff', {
+            app: handoff.packageId,
+            device: handoffDeviceName || handoff.deviceId,
+          })}</span>
+          {canWrite && (() => {
+            const inKiosk = draft.items.some((it) => it.type === 'package' && it.package === handoff.packageId)
+            return (
+              <Button
+                size="sm"
+                className="ml-auto"
+                data-testid="kiosk-handoff-toggle"
+                onClick={() => {
+                  setPreflight(null)
+                  setLocalError('')
+                  setDraft((d) => ({
+                    ...d,
+                    items: inKiosk
+                      ? d.items.filter((it) => !(it.type === 'package' && it.package === handoff.packageId))
+                      : [...d.items, { type: 'package' as const, package: handoff.packageId }],
+                  }))
+                }}
+              >
+                {inKiosk ? t('groupHub.kiosk.handoffRemove') : t('groupHub.kiosk.handoffAdd')}
+              </Button>
+            )
+          })()}
+          {!canWrite && <span className="ml-auto">{t('groupHub.kiosk.handoffReadOnly')}</span>}
+        </div>
+      )}
 
       <BuilderWorkspace
         containerClassName="px-0"

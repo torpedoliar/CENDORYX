@@ -13,6 +13,9 @@ export const POLICY_WRITE_ROLES: ReadonlySet<string> = new Set(['owner', 'admin'
 /** The roles the server grants devices.manage (rbac.go): APK uploads ride on it. */
 export const DEVICES_MANAGE_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'helpdesk'])
 
+/** The roles the server grants enrollment.issue (rbac.go): tokens, ADB scripts and revoke. */
+export const ENROLLMENT_ISSUE_ROLES: ReadonlySet<string> = new Set(['owner', 'admin'])
+
 /** The roles the server grants devices.command (rbac.go): the Install action rides on it. */
 export const DEVICES_COMMAND_ROLES: ReadonlySet<string> = new Set(['owner', 'admin', 'helpdesk'])
 

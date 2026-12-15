@@ -10,6 +10,9 @@ import { allowedInventoryActions, packagesIn, publishedRules } from '../policies
 export function InstalledAppsPanel({ base, device }: { base: string; device: ApiDeviceDetail }) {
   const { t } = useTranslation()
   const { mode, admin } = useSession()
+  // Policy edits now live in the group hub (revisi pilot Task 2). The device belongs to one
+  // group, so "manage" continues there: kiosk actions in its Kiosk tab, block actions in Apps.
+  const manageTab = (action: string) => (action === 'add-kiosk' || action === 'remove-kiosk' ? 'kiosk' : 'apps')
   const [inventory, setInventory] = useState<ApiDeviceApps | 'error' | null>(null)
   const [policy, setPolicy] = useState<{ name: string; rules: Record<string, unknown> } | null>(null)
   const [query, setQuery] = useState('')
@@ -30,7 +33,11 @@ export function InstalledAppsPanel({ base, device }: { base: string; device: Api
     return () => controller.abort()
   }, [base, device.id, device.group_id, live])
 
-  const apps = inventory && inventory !== 'error' ? inventory.apps.filter((app) => app.package.toLowerCase().includes(query.trim().toLowerCase())) : []
+  // A malformed inventory response (no apps array) is an error state, not a crash: the
+  // whole device page must keep rendering when one endpoint answers oddly.
+  const apps = inventory && inventory !== 'error' && Array.isArray(inventory.apps)
+    ? inventory.apps.filter((app) => app.package.toLowerCase().includes(query.trim().toLowerCase()))
+    : []
   const label = (key: string) => t(`inventoryPolicy.${key}`)
   return <details className="mt-3 rounded-lg border border-line bg-surface px-3 py-2 text-sm" data-testid="installed-apps">
     <summary className="cursor-pointer font-medium">{t('device.appsTitle')}{inventory && inventory !== 'error' ? ` (${inventory.count})` : ''}</summary>
@@ -49,7 +56,15 @@ export function InstalledAppsPanel({ base, device }: { base: string; device: Api
             {editable && policy && <details className="ml-auto">
               <summary className="cursor-pointer underline">{label('manage')}</summary>
               <ul>{allowedInventoryActions(policy.rules, app.package).map((action) => <li key={action}>
-                <Link className="inline-block px-2 py-1 underline" to="/policies" search={{ deviceId: device.id, packageId: app.package, appAction: action }}>{label(action)}</Link>
+                <Link
+                  className="inline-block px-2 py-1 underline"
+                  to="/groups/$groupId"
+                  params={{ groupId: device.group_id }}
+                  search={{ tab: manageTab(action), deviceId: device.id, packageId: app.package, appAction: action }}
+                  data-testid={`manage-app-${action}`}
+                >
+                  {label(action)}
+                </Link>
               </li>)}</ul>
             </details>}
           </li>

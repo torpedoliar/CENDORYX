@@ -1,21 +1,50 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import type { TFunction } from 'i18next'
 import { Link } from '@tanstack/react-router'
-import { AlertTriangle, ArrowRight, Building2, CheckCircle2, Circle, MapPin, X } from 'lucide-react'
-import { Badge, Button, Card, Led, MechLabel } from '../../components/ui'
+import { AlertTriangle, ArrowRight, Building2, CheckCircle2, Circle, CircleHelp, MapPin, ShieldAlert, X } from 'lucide-react'
+import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { useSession } from '../../app/AuthSession'
 import {
-  fetchAlerts, fetchDevices, fetchGroups, fetchOverview, fetchPolicies, fetchSites, fetchTenant,
-  resolveApiBase, type ApiAlert, type ApiDevice, type ApiGroup, type ApiOverview, type ApiPolicy, type ApiSite,
+  fetchAlerts, fetchDevices, fetchGroups, fetchLicense, fetchOverview, fetchPolicies, fetchSites, fetchTenant,
+  resolveApiBase, type ApiAlert, type ApiDevice, type ApiGroup, type ApiLicense, type ApiOverview, type ApiPolicy, type ApiSite,
 } from '../../lib/api'
 import { formatAlertSummary } from '../../lib/errors'
 import { fmtAgo } from '../../lib/format'
+import { ENROLLMENT_ISSUE_ROLES, POLICY_WRITE_ROLES } from '../../lib/roles'
+import { licenseBlocksEnrollment, licenseWriteState, KNOWN_LICENSE_STATES } from '../../lib/licenseReadiness'
 import { SiteMap, type MapSite } from '../../components/SiteMap'
 import { LiveOverviewStrip } from './LiveOverviewStrip'
 
+/** Where a checklist step sends the admin; the typed router rejects a union target. */
+type StepLink =
+  | { to: '/organization' | '/groups' | '/enrollment' | '/devices' }
+  | { to: '/groups/$groupId'; groupId: string }
+
+function StepCta({ step, labelKey, link, done, action, t }: {
+  step: number
+  labelKey: string
+  link: StepLink
+  done: boolean
+  action: boolean
+  t: TFunction
+}) {
+  // When the permission is not proven the CTA becomes labelled navigation, not a dead primary
+  // button: the destination stays reachable and the label says what it actually opens.
+  const inner = (
+    <Button size="sm" variant={done || !action ? 'ghost' : 'secondary'}>
+      {t(`overview.liveBody.checklist.${labelKey}`)}
+      <ArrowRight className="size-3.5" />
+    </Button>
+  )
+  return link.to === '/groups/$groupId'
+    ? <Link to={link.to} params={{ groupId: link.groupId }} search={{ tab: 'kiosk' }} className="shrink-0" data-testid={action ? `onboarding-step-${step}-action` : undefined}>{inner}</Link>
+    : <Link to={link.to} className="shrink-0" data-testid={action ? `onboarding-step-${step}-action` : undefined}>{inner}</Link>
+}
+
 /**
- * The live landing page (ADR 0051 same-origin / API mode). It deliberately holds NO sample
+ * The landing page (ADR 0051 same-origin / API mode). It deliberately holds NO sample
  * data: only the server's counts (LiveOverviewStrip), the tenant's real sites and the open
  * alerts. When onboarding is incomplete or no devices are online yet, it shows a live
  * API-driven checklist instead of fake numbers.
@@ -34,6 +63,8 @@ export function LiveOverviewBody() {
   const [policies, setPolicies] = useState<ApiPolicy[] | null>(null)
   const [overview, setOverview] = useState<ApiOverview | null>(null)
   const [devices, setDevices] = useState<ApiDevice[] | null>(null)
+  const [license, setLicense] = useState<ApiLicense | null>(null)
+  const [licenseUnread, setLicenseUnread] = useState(false)
   const [checklistDismissed, setChecklistDismissed] = useState(false)
 
   useEffect(() => {
@@ -45,6 +76,10 @@ export function LiveOverviewBody() {
     fetchGroups(base, c.signal, 'include').then((v) => { if (!c.signal.aborted) setGroups(v.groups) }).catch(() => { if (!c.signal.aborted) setGroups([]) })
     fetchPolicies(base, { signal: c.signal, credentials: 'include' }).then((v) => { if (!c.signal.aborted) setPolicies(v.policies) }).catch(() => { if (!c.signal.aborted) setPolicies([]) })
     fetchOverview(base, { signal: c.signal, credentials: 'include' }).then((v) => { if (!c.signal.aborted) setOverview(v) }).catch(() => {})
+    // The checklist never guesses permissions from the state name: unreadable stays unknown.
+    fetchLicense(base, { signal: c.signal, credentials: 'include' })
+      .then((v) => { if (!c.signal.aborted) setLicense(v) })
+      .catch(() => { if (!c.signal.aborted) setLicenseUnread(true) })
     void (async () => {
       // The map's per-site counts need the fleet; page with the same cap the reports panel
       // uses so a very large fleet cannot stall the landing page.
@@ -77,22 +112,63 @@ export function LiveOverviewBody() {
       })
   }, [sites, devices])
 
+  /** The license step: what the server says, and what the admin may do about it. */
+  const licenseStep = useMemo(() => {
+    // Unknown covers every case where the answer is not authoritative: the read failed, or
+    // the server itself could not evaluate the license (unavailable) / sent a state this
+    // build does not know. None of those is "ready" and none is an activation warning.
+    const known = license != null && KNOWN_LICENSE_STATES.has(license.state)
+    if (licenseUnread || (license != null && !known)) return { k: 'unknown' as const, done: false }
+    if (!license) return null
+    if (license.writes_blocked) return { k: 'readonly' as const, done: false }
+    if (license.strict_unlicensed && license.state === 'unlicensed') return { k: 'required' as const, done: false }
+    // Warning states never block the next step; they only keep the badge showing.
+    const warn = license.state === 'grace' || license.state === 'unlicensed' || license.legacy_v1 === true
+    if (warn) return { k: 'warn' as const, done: true }
+    return { k: 'ready' as const, done: license.state === 'valid' || license.state === 'none' }
+  }, [license, licenseUnread])
+
+  // Unknown never grants a write permission: the dashboard must not assume the server will
+  // accept a mutation it could not vouch for.
+  const licenseKnown = licenseStep != null && licenseStep.k !== 'unknown'
+  // Enrollment needs enrollment.issue (owner/admin) and a license that permits new devices;
+  // without both the step stays a read-only link, never an action CTA.
+  const isViewerEnrollment = admin == null || !ENROLLMENT_ISSUE_ROLES.has(admin.role)
+  const canWritePolicy = licenseKnown && admin != null && POLICY_WRITE_ROLES.has(admin.role) && licenseWriteState(license, licenseUnread) === 'ok'
+  const canEnroll = licenseKnown && !isViewerEnrollment && licenseWriteState(license, licenseUnread) === 'ok' && !licenseBlocksEnrollment(license)
+  const canOpenSettings = licenseKnown && Boolean(admin?.instance_admin)
+
   const checklistSteps = useMemo(() => {
-    if (!overview || !sites || !groups || !policies) return null
-    const step1 = sites.length > 0 && groups.length > 0
+    if (!overview || !sites || !groups || !policies || !licenseStep) return null
     const step2 = policies.some((p) => p.published_version != null)
     const step3 = overview.devices_total > 0
     const step4 = overview.devices_online > 0
+    // Kiosk lives on the group: one group is a direct link, none starts at the Groups list
+    // (a site is created there); Organization is only for a tenant that has no site at all.
+    const kiosk: StepLink = sites.length === 0
+      ? { to: '/organization' }
+      : groups.length === 1 ? { to: '/groups/$groupId', groupId: groups[0].id } : { to: '/groups' }
     return [
-      { key: 'siteGroup' as const, done: step1, to: (sites.length === 0 ? '/organization' : '/groups') as '/organization' | '/groups' },
-      { key: 'policy' as const, done: step2, to: '/policies' as const },
-      { key: 'enroll' as const, done: step3, to: '/enrollment' as const },
-      { key: 'online' as const, done: step4, to: '/devices' as const },
+      { key: 'license' as const, done: licenseStep.done, action: false, link: null, label: 'license' },
+      // The label names the destination, never a deeper screen the click does not open.
+      { key: 'kioskPolicy' as const, done: step2, action: canWritePolicy, link: kiosk, label: kiosk.to === '/organization' ? 'kioskPolicyNoSite' : kiosk.to === '/groups' ? (groups.length === 0 ? 'kioskPolicyNoGroup' : 'kioskPolicyManyGroups') : 'kioskPolicy' },
+      { key: 'enroll' as const, done: step3, action: canEnroll, link: { to: '/enrollment' } as const, label: 'enroll' },
+      { key: 'online' as const, done: step4, action: true, link: { to: '/devices' } as const, label: 'online' },
     ]
-  }, [overview, sites, groups, policies])
+  }, [overview, sites, groups, policies, licenseStep, canWritePolicy, canEnroll])
 
   const completedSteps = checklistSteps ? checklistSteps.filter((s) => s.done).length : 0
+  const nextStep = checklistSteps?.find((s) => !s.done)?.key
   const showChecklist = !checklistDismissed && checklistSteps != null && overview != null && (overview.devices_online === 0 || completedSteps < checklistSteps.length)
+
+  const licenseSignal = licenseStep && licenseStep.k !== 'ready'
+    ? {
+        warn: { testid: 'onboarding-license-warning', tone: 'warn' as const, icon: <AlertTriangle className="size-3.5" aria-hidden />, key: 'warn' },
+        readonly: { testid: 'onboarding-license-readonly', tone: 'danger' as const, icon: <ShieldAlert className="size-3.5" aria-hidden />, key: 'readonly' },
+        required: { testid: 'onboarding-license-required', tone: 'warn' as const, icon: <ShieldAlert className="size-3.5" aria-hidden />, key: 'required' },
+        unknown: { testid: 'onboarding-license-unknown', tone: 'neutral' as const, icon: <CircleHelp className="size-3.5" aria-hidden />, key: 'unknown' },
+      }[licenseStep.k]
+    : null
 
   return (
     <div className="pb-8">
@@ -121,30 +197,58 @@ export function LiveOverviewBody() {
               </button>
             </div>
             <ol className="mt-3 grid gap-2.5 md:grid-cols-2">
+              {licenseSignal && (
+                <li
+                  data-testid={licenseSignal.testid}
+                  className="flex flex-wrap items-start gap-3 rounded-ctl border border-line bg-surface px-3.5 py-2.5 sm:flex-nowrap md:col-span-2"
+                >
+                  <span className="mt-0.5 shrink-0">{licenseSignal.icon}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2 text-[13px] font-semibold text-ink">
+                      {t('overview.liveBody.license.title')}
+                      <Badge tone={licenseSignal.tone}>{t(`overview.liveBody.license.${licenseSignal.key}`)}</Badge>
+                    </div>
+                    <p className="mt-0.5 text-[13px] text-ink-3">{t(`overview.liveBody.license.hint.${licenseSignal.key}`)}</p>
+                  </div>
+                  {canOpenSettings && (
+                    <Link to="/settings" className="shrink-0" data-testid="onboarding-license-settings">
+                      <Button size="sm" variant="secondary">
+                        {t('overview.liveBody.license.cta')}
+                        <ArrowRight className="size-3.5" />
+                      </Button>
+                    </Link>
+                  )}
+                </li>
+              )}
               {checklistSteps.map((step, i) => (
                 <li
                   key={step.key}
                   data-testid={`onboarding-step-${i + 1}`}
                   data-done={step.done ? 'true' : 'false'}
-                  className="flex flex-wrap items-start gap-3 rounded-ctl border border-line bg-surface px-3.5 py-2.5 sm:flex-nowrap"
+                  data-active={step.key === nextStep ? 'true' : 'false'}
+                  aria-current={step.key === nextStep ? 'step' : undefined}
+                  className={cx(
+                    'flex flex-wrap items-start gap-3 rounded-ctl border bg-surface px-3.5 py-2.5 sm:flex-nowrap',
+                    step.key === nextStep ? 'border-line-strong' : 'border-line',
+                  )}
                 >
                   {step.done
                     ? <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-ok" aria-hidden />
-                    : <Circle className="mt-0.5 size-4 shrink-0 text-ink-3" aria-hidden />}
+                    : <Circle className={cx('mt-0.5 size-4 shrink-0', step.key === nextStep ? 'text-ink' : 'text-ink-3')} aria-hidden />}
                   <div className="min-w-0 flex-1">
-                    <div className="text-[13px] font-semibold text-ink">
+                    <div className="flex flex-wrap items-center gap-2 text-[13px] font-semibold text-ink">
                       {i + 1}. {t(`overview.liveBody.checklist.${step.key}.title`)}
+                      {step.key === nextStep && <Badge tone="info">{t('overview.liveBody.nextStep')}</Badge>}
                     </div>
                     <p className="mt-0.5 text-[13px] text-ink-3">
-                      {t(`overview.liveBody.checklist.${step.key}.hint`)}
+                      {t(`overview.liveBody.checklist.${step.label}.hint`, {
+                        defaultValue: t(`overview.liveBody.checklist.${step.key}.hint`),
+                      })}
                     </p>
                   </div>
-                  <Link to={step.to} className="shrink-0">
-                    <Button size="sm" variant={step.done ? 'ghost' : 'secondary'}>
-                      {t(`overview.liveBody.checklist.${step.key}.cta`)}
-                      <ArrowRight className="size-3.5" />
-                    </Button>
-                  </Link>
+                  {step.link && (
+                    <StepCta step={i + 1} labelKey={`${step.label}.${step.action ? 'cta' : 'viewCta'}`} link={step.link} done={step.done} action={step.action} t={t} />
+                  )}
                 </li>
               ))}
             </ol>
@@ -152,8 +256,7 @@ export function LiveOverviewBody() {
         </div>
       )}
 
-      <div className="mt-4 px-4 sm:px-6">
-        <Card className="overflow-hidden">
+      <div className="mt-4 px-4 sm:px-6">        <Card className="overflow-hidden">
           <div className="flex flex-wrap items-center gap-3 border-b border-line px-4 py-3 sm:px-5">
             <h2 className="text-[15px] font-semibold">{t('overview.map')}</h2>
             <span className="font-mono text-[12px] text-ink-3">{t('overview.sitesN', { n: mapSites.length })}</span>

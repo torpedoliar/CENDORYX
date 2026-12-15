@@ -814,6 +814,7 @@ export const en = {
     "locationMore": "+{{n}} older fixes on the server",
     "locationPlot": "Trail of recorded fixes",
     "locationPlotHint": "Scale-free plot of the fixes above (no basemap): oldest → newest.",
+    "locationMapHint": "Local basemap with each fix and its accuracy circle, drawn from the reported values only.",
     "batteryHealth": "Battery health",
     "storage": "Storage",
     "good": "Good",
@@ -1021,27 +1022,62 @@ export const en = {
     },
     "liveBody": {
       "getStarted": "Get started",
+      "nextStep": "Next step",
+      "license": {
+        "title": "License status",
+        "warn": "Warning — does not block",
+        "readonly": "Read-only",
+        "required": "License required",
+        "unknown": "Status unknown",
+        "hint": {
+          "warn": "The next steps still work. Activate a license before the pilot ends.",
+          "readonly": "Writes are refused until the license is valid again. Reads and sign-out keep working.",
+          "required": "This installation needs a license before new devices can enroll. Policies and Kiosk still work.",
+          "unknown": "The license status could not be established, so write permissions are unknown. Nothing is labelled ready or blocked until the server answers."
+        },
+        "cta": "Open Settings"
+      },
       "checklist": {
         "progress": "{{done}}/{{total}} complete",
-        "siteGroup": {
-          "title": "Create a site and device group",
-          "hint": "Organize locations and set how devices operate (dedicated or shared).",
-          "cta": "Open Groups"
+        "license": {
+          "title": "Check server and license",
+          "hint": "Confirm the server is reachable and what the license allows."
         },
-        "policy": {
-          "title": "Publish a baseline policy",
-          "hint": "Configure device restrictions, kiosk apps, or web rules and publish version 1.",
-          "cta": "Open Policies"
+        "kioskPolicy": {
+          "title": "Pick a group and set its Kiosk policy",
+          "hint": "Kiosk and policy are managed per group: create a group, then open its Kiosk tab.",
+          "cta": "Open Kiosk",
+          "viewCta": "View Kiosk"
+        },
+        "kioskPolicyNoSite": {
+          "title": "Pick a group and set its Kiosk policy",
+          "hint": "Kiosk and policy are managed per group, and a group belongs to a site. Add a site first.",
+          "cta": "Open Organization",
+          "viewCta": "Open Organization"
+        },
+        "kioskPolicyNoGroup": {
+          "title": "Pick a group and set its Kiosk policy",
+          "hint": "Kiosk and policy are managed per group. Create the first group, then open its Kiosk tab.",
+          "cta": "Open Groups",
+          "viewCta": "Open Groups"
+        },
+        "kioskPolicyManyGroups": {
+          "title": "Pick a group and set its Kiosk policy",
+          "hint": "You have more than one group. Open Groups and choose the group whose Kiosk tab you want to edit.",
+          "cta": "Open Groups",
+          "viewCta": "Open Groups"
         },
         "enroll": {
           "title": "Enroll your first device",
           "hint": "Issue an enrollment QR code or download an ADB provisioning script.",
-          "cta": "Open Enrollment"
+          "cta": "Open Enrollment",
+          "viewCta": "Review enrollment"
         },
         "online": {
           "title": "Confirm a device is online",
           "hint": "Verify the enrolled device checks in and reports online status.",
-          "cta": "Open Devices"
+          "cta": "Open Devices",
+          "viewCta": "Open Devices"
         }
       },
       "sites": "Sites",
@@ -1066,6 +1102,13 @@ export const en = {
     "offlineLong": "{{n}} offline > 24 h",
     "map": "Sites",
     "mapNote": "Offline basemap · Natural Earth",
+    "mapFallback": {
+      "missing": "Map package not installed",
+      "invalid": "Map package invalid",
+      "unreadable": "Map package status unknown",
+      "rangeFailed": "Map package unreadable — using the offline basemap"
+    },
+    "mapWebglFallback": "3D maps are unavailable in this browser, so the sites are listed.",
     "fitAll": "Show all sites",
     "zoomIn": "Zoom in",
     "zoomOut": "Zoom out",
@@ -1902,7 +1945,7 @@ export const en = {
       "error": "Could not read policies.",
       "loading": "Reading published policies…",
       "empty": "No published policy carries a web_filter rule yet.",
-      "emptyCta": "Open policies",
+      "emptyCta": "Open Groups",
       "policies": "Filtered policies",
       "colAction": "Action",
       "colPolicy": "Policy"
@@ -2238,6 +2281,13 @@ export const en = {
     "server": "Server address",
     "rawTokenHint": "Copy or scan it now. Reloading this page discards it.",
     "batchProgress": "Batch progress",
+    "readOnly": {
+      "title": "Read-only: enrollment actions are unavailable",
+      "role": "Your role can inspect enrollment tokens but cannot issue, download a script, or revoke. An admin role is required.",
+      "license": "The license does not allow new devices to enroll right now. The token list stays readable.",
+      "unknown": "The license status could not be established, so enrollment actions stay unavailable until the server answers.",
+      "badge": "Read-only"
+    },
     "batchLoading": "Loading batch progress…",
     "batchFailed": "Could not load batch progress. Try reloading.",
     "batchActive": "Currently assigned devices: {{count}}",
@@ -2506,8 +2556,15 @@ export const en = {
     "advancedKioskHint": "Raw allowlist package list and kiosk JSON stored in this policy.",
     "advancedKioskAllowlist": "Raw allowlist packages (one per line)",
     "advancedKioskJson": "Kiosk JSON",
-    "legacyBanner": "Group policies, kiosk, web filter, and devices are now organized together inside each Group.",
+    "legacyBanner": "Policies, kiosk, web filter, and devices have moved into each Group. This screen still works; the same settings now live in the Group hub.",
     "legacyOpenGroup": "Open in Group hub",
+    "readOnlyBadge": "Read-only",
+    "kiosk": {
+      "handoff": "{{app}} from {{device}}: add or remove it in the allowlist below.",
+      "handoffAdd": "Add to allowlist",
+      "handoffRemove": "Remove from allowlist",
+      "handoffReadOnly": "Your role can view but not edit the allowlist."
+    },
     "apps": {
       "blocklistTitle": "Blocked apps",
       "blocklistHint": "Blocked apps remain installed on the device but cannot be opened. The Cendoryx agent cannot be blocked.",
@@ -2518,6 +2575,9 @@ export const en = {
       "removePkg": "Unblock {{pkg}}",
       "fleetAppsTitle": "Installed apps on group devices",
       "fleetAppsHint": "Inspect reported apps from a device in this group to block or unblock them.",
+      "handoff": "{{app}} from {{device}} — chosen action: {{action}}.",
+      "handoffProtected": "Protected package: change it with a manual policy edit.",
+      "handoffUnverified": "The origin device could not be verified in this group, so no action is offered.",
       "selectDevice": "Inspect device",
       "noDevices": "No devices enrolled in this group yet.",
       "loadingApps": "Loading installed apps…",

@@ -114,6 +114,11 @@ function startStaticServer(dir) {
           },
         });
       }
+      // The onboarding checklist now leads with the license (revisi pilot Task 1); a valid
+      // license keeps this regression's 4-step expectations about groups/policy/enroll/online.
+      if (p === '/v1/license' && m === 'GET') {
+        return route.fulfill({ json: { configured: true, state: 'valid', writes_blocked: false, devices_used: 0, seats: 5, edition: 'professional', term: 'annual' } });
+      }
       if (p === '/v1/tenant' && m === 'GET') {
         return route.fulfill({ json: { id: '00000000-0000-0000-0000-000000000011', name: 'PT Pelanggan Nyata' } });
       }

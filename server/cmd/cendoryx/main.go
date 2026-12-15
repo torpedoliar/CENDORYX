@@ -27,6 +27,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/identity"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/licenseserver"
+	"github.com/cendoryx/cendoryx/server/internal/mappack"
 	"github.com/cendoryx/cendoryx/server/internal/notify"
 	"github.com/cendoryx/cendoryx/server/internal/pki"
 	"github.com/cendoryx/cendoryx/server/internal/ratelimit"
@@ -285,6 +286,22 @@ func run(ctx context.Context) {
 				opts.License = reader
 				slog.Info("license verification enabled", "keys", ring.Len(), "source", ringRes.Source, "override_ignored", ringRes.OverrideIgnored,
 					"reject_stored_v1", licensePolicy.RejectStoredV1, "strict_unlicensed", licensePolicy.StrictUnlicensed)
+			}
+			// Local basemap package (revisi pilot Task 3/4). The signing keys come from a
+			// dedicated map keyring (CENDORYX_MAP_PUBLIC_KEY), never the license authority
+			// keys; an empty keyring simply means no package can be trusted, and the
+			// dashboard falls back. The store is closed on shutdown so its snapshots and
+			// the pinned package directory are released.
+			if cfg.MapDir != "" {
+				mapRing, kerr := license.ParseKeyRing(cfg.MapPublicKey)
+				if kerr != nil {
+					slog.Error("invalid map public key configuration", "error", kerr)
+					os.Exit(2)
+				}
+				mapStore := mappack.NewStore(cfg.MapDir, mapRing)
+				opts.MapPack = mapStore
+				defer func() { _ = mapStore.Close() }()
+				slog.Info("map package configured", "dir", cfg.MapDir, "trusted_keys", mapRing.Len())
 			}
 			// Self-update lane (T8, ADR 0015): the heartbeat flags a newer stable agent
 			// release; the agent confirms by evidence (its next heartbeat reports the new

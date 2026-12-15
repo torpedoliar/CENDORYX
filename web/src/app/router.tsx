@@ -12,6 +12,9 @@ import { OperatorsPage } from '../pages/operators/OperatorsPage'
 import { AppsPage } from '../pages/apps/AppsPage'
 import { GroupsPage } from '../pages/groups/GroupsPage'
 import { GROUP_TABS, GroupDetailPage, type GroupTab } from '../pages/groups/GroupDetailPage'
+
+/** The group route search: the tab, plus the optional installed-apps handoff context. */
+export type GroupSearch = { tab?: GroupTab } & Partial<InventoryAppIntent>
 import { AlertsPage } from '../pages/alerts/AlertsPage'
 import { WebFilterPage } from '../pages/webfilter/WebFilterPage'
 import { ReportsPage } from '../pages/reports/ReportsPage'
@@ -49,9 +52,15 @@ const groupDetailRoute = createRoute({
   getParentRoute: () => root,
   path: '/groups/$groupId',
   component: GroupDetailPage,
-  validateSearch: (s: Record<string, unknown>): { tab?: GroupTab } => {
+  validateSearch: (s: Record<string, unknown>): GroupSearch => {
     const raw = typeof s.tab === 'string' ? s.tab.replace(/\?api=.*$/, '') : ''
-    return GROUP_TABS.includes(raw as GroupTab) ? { tab: raw as GroupTab } : { tab: 'kiosk' }
+    // The installed-apps handoff carries the origin device, package and action so the tab
+    // can open on that device and package instead of the group's first device.
+    const intent = parseInventoryIntent(s)
+    return {
+      tab: GROUP_TABS.includes(raw as GroupTab) ? (raw as GroupTab) : 'kiosk',
+      ...(intent ? { deviceId: intent.deviceId, packageId: intent.packageId, appAction: intent.appAction } : {}),
+    }
   },
 })
 const releasesRoute = createRoute({ getParentRoute: () => root, path: '/releases', beforeLoad: () => { throw redirect({ to: '/apps' }) } })

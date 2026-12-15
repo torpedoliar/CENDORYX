@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ExternalLink, Package, Plus, Trash2 } from 'lucide-react'
+import { ExternalLink, Info, Package, Plus, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import { fetchDeviceApps, fetchDevices, type ApiDevice, type ApiDeviceApp, type ManagedConfigRule } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
 import { ManagedConfigEditor } from '../policies/ManagedConfigEditor'
-import { packagesIn } from '../policies/inventoryAppChange'
+import { packagesIn, type GroupHandoff } from '../policies/inventoryAppChange'
 import { PKG_RE } from '../kiosk/KioskBuilderShared'
 import { GroupPolicyActionBar, type TabDirtyControls } from './GroupPolicyControls'
 import type { GroupPolicyHandle } from './useGroupPolicy'
@@ -21,6 +21,7 @@ export function GroupAppsTab({
   canWrite,
   policy,
   onDirtyChange,
+  handoff,
 }: {
   base: string
   groupId: string
@@ -29,6 +30,8 @@ export function GroupAppsTab({
   canWrite: boolean
   policy: GroupPolicyHandle
   onDirtyChange?: (controls: TabDirtyControls) => void
+  /** Device, package and action carried from the installed-apps panel. */
+  handoff?: GroupHandoff
 }) {
   const { t } = useTranslation()
   const detail = policy.detail
@@ -53,17 +56,29 @@ export function GroupAppsTab({
     setPkgError('')
   }, [detail?.id, detail?.revision])
 
+  // The handoff URL only selects and shows context. It never mutates the draft by itself:
+  // the one explicit action below uses the same block toggle as the manual list, and only
+  // when the origin device is proven to belong to this group, the role may write, and the
+  // package passes the same protection rule as a manual action.
+  const handoffDevice = handoff ? devices.find((d) => d.id === handoff.deviceId) : undefined
+  const handoffProtected = handoff ? PROTECTED_BLOCK_PKGS.has(handoff.packageId) : true
+  const handoffCanAct = Boolean(handoff) && detail != null && canWrite && handoffDevice != null && !handoffProtected
+
   useEffect(() => {
     const c = new AbortController()
     fetchDevices(base, { groupId, pageSize: 50, signal: c.signal, credentials: 'include' })
       .then((res) => {
         if (c.signal.aborted) return
         setDevices(res.devices)
-        setSelectedDeviceId((prev) => (prev && res.devices.some((d) => d.id === prev) ? prev : res.devices[0]?.id ?? ''))
+        // A handoff names the device the admin came from: follow it even when it is not first.
+        setSelectedDeviceId((prev) => {
+          if (handoff?.deviceId && res.devices.some((d) => d.id === handoff.deviceId)) return handoff.deviceId
+          return prev && res.devices.some((d) => d.id === prev) ? prev : res.devices[0]?.id ?? ''
+        })
       })
       .catch(() => { if (!c.signal.aborted) setDevices([]) })
     return () => c.abort()
-  }, [base, groupId])
+  }, [base, groupId, handoff?.deviceId])
 
   useEffect(() => {
     if (!selectedDeviceId) { setDeviceApps(null); return }
@@ -132,6 +147,30 @@ export function GroupAppsTab({
 
   return (
     <div className="space-y-4">
+      {handoff && (
+        <div role="note" data-testid="group-apps-handoff" className="flex flex-wrap items-center gap-2 rounded-card border border-line bg-sunken px-4 py-2.5 text-[13px] text-ink-2">
+          <Info className="size-4 shrink-0 text-ink-3" />
+          <span>{t('groupHub.apps.handoff', {
+            app: handoff.packageId,
+            device: handoffDevice?.name || handoff.deviceId,
+            action: t(`inventoryPolicy.${handoff.appAction}`),
+          })}</span>
+          {handoffCanAct ? (
+            <Button
+              size="sm"
+              className="ml-auto"
+              data-testid="group-apps-handoff-action"
+              onClick={() => toggleBlock(handoff.packageId)}
+            >
+              {blocked.includes(handoff.packageId) ? t('groupHub.apps.unblockAction') : t('groupHub.apps.blockAction')}
+            </Button>
+          ) : (
+            <span className="ml-auto" data-testid="group-apps-handoff-note">
+              {!canWrite ? t('groupHub.readOnlyBadge') : handoffProtected ? t('groupHub.apps.handoffProtected') : t('groupHub.apps.handoffUnverified')}
+            </span>
+          )}
+        </div>
+      )}
       <GroupPolicyActionBar
         section="apps"
         canWrite={canWrite}
@@ -147,7 +186,7 @@ export function GroupAppsTab({
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card className="p-4 sm:p-5">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2" data-testid="group-apps-blocklist">
             <MechLabel>{t('groupHub.apps.blocklistTitle')}</MechLabel>
             <Badge tone="neutral">{String(blocked.length)}</Badge>
           </div>
@@ -217,6 +256,7 @@ export function GroupAppsTab({
                 <label className="mt-3 flex flex-col gap-1.5">
                   <span className="label-mech">{t('groupHub.apps.selectDevice')}</span>
                   <select
+                    data-testid="group-apps-device-select"
                     aria-label={t('groupHub.apps.selectDevice')}
                     value={selectedDeviceId}
                     onChange={(e) => setSelectedDeviceId(e.target.value)}
@@ -238,8 +278,9 @@ export function GroupAppsTab({
                       const isBlocked = blocked.includes(app.package)
                       const isKiosk = kioskPkgs.has(app.package)
                       const isProtected = PROTECTED_BLOCK_PKGS.has(app.package)
+                      const isHandoff = handoff?.packageId === app.package
                       return (
-                        <li key={app.package} className="flex flex-wrap items-center gap-2 px-3 py-2 text-[13px]">
+                        <li key={app.package} data-testid={isHandoff ? 'group-apps-highlight' : undefined} className={`flex flex-wrap items-center gap-2 px-3 py-2 text-[13px]${isHandoff ? ' bg-safety-soft/40' : ''}`}>
                           <div className="min-w-0 flex-1">
                             <div className="truncate font-medium text-ink">{app.label || app.package}</div>
                             <div className="truncate font-mono text-[12px] text-ink-3">{app.package}</div>

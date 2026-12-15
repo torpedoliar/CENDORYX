@@ -17,6 +17,7 @@ import { useTaxonomy } from '../../app/Taxonomy'
 import { useToast } from '../../app/toast'
 import { groupById, siteById } from '../../mock/data'
 import { useGroupPolicy } from './useGroupPolicy'
+import type { GroupHandoff } from '../policies/inventoryAppChange'
 import { CLEAN_TAB_CONTROLS, type TabDirtyControls } from './GroupPolicyControls'
 import { GroupKioskTab } from './GroupKioskTab'
 import { GroupAppsTab } from './GroupAppsTab'
@@ -45,6 +46,10 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
   const { reload: reloadTaxonomy } = useTaxonomy()
   const search = useSearch({ from: '/groups/$groupId' })
   const activeTab: GroupTab = GROUP_TABS.includes(search.tab as GroupTab) ? (search.tab as GroupTab) : 'kiosk'
+  // The installed-apps handoff: a device, a package and the action the admin picked there.
+  const handoff: GroupHandoff | undefined = search.deviceId && search.packageId && search.appAction
+    ? { deviceId: search.deviceId, packageId: search.packageId, appAction: search.appAction }
+    : undefined
   const base = useMemo(resolveApiBase, [])
 
   const canManage = admin != null && ORG_MANAGE_ROLES.has(admin.role)
@@ -271,7 +276,7 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
   const detail = policy.detail
 
   return (
-    <div className="pb-10">
+    <div className="pb-10" data-testid="group-hub-root">
       <div className="px-4 pt-4 pb-4 sm:px-6 sm:pt-6">
         <div className="flex flex-wrap items-center gap-2">
           <Link to="/groups" className="inline-flex items-center gap-1.5 text-[13px] text-ink-3 hover:text-ink">
@@ -402,6 +407,7 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
             canWrite={canWritePolicy}
             policy={policy}
             onDirtyChange={handleDirtyChange}
+            handoff={handoff}
           />
         )}
         {activeTab === 'apps' && (
@@ -413,6 +419,7 @@ function LiveGroupDetailPage({ groupId }: { groupId: string }) {
             canWrite={canWritePolicy}
             policy={policy}
             onDirtyChange={handleDirtyChange}
+            handoff={handoff}
           />
         )}
         {activeTab === 'web' && (

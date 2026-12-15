@@ -15,13 +15,16 @@
 # Nothing has to be edited afterwards; the dashboard's setup wizard takes over.
 [CmdletBinding()]
 param(
-    [ValidateSet('install', 'upgrade', 'preupgrade', 'uninstall', 'restore', 'backup', 'start')][string]$Mode = 'install',
+    [ValidateSet('install', 'install-basemap', 'upgrade', 'preupgrade', 'uninstall', 'restore', 'backup', 'start')][string]$Mode = 'install',
     [string]$ProxyIp = '',
     [switch]$DashboardHttps,
     [int]$DashboardPort = 0,
     [int]$AgentPort = 0,
     [string]$Backup = '',
     [string]$Passphrase = '',
+    # Local folder holding a signed basemap package to install (never a URL): the manifest
+    # is verified and every asset hashed before anything is copied into the maps dir.
+    [string]$BasemapPath = '',
     [switch]$Purge
 )
 $ErrorActionPreference = 'Stop'
@@ -33,6 +36,9 @@ $Root = Join-Path $env:ProgramData 'Cendoryx'
 if ($env:CENDORYX_SETUP_TEST_ROOT) { $Root = $env:CENDORYX_SETUP_TEST_ROOT }
 $Conf = Join-Path $Root 'cendoryx.conf'
 $DataDir = Join-Path $Root 'data'
+# The basemap package lives beside the data dir, never inside it: backups zip only
+# $DataDir, the MSI never includes maps, and an uninstall without -Purge keeps $Root.
+$MapsDir = Join-Path $Root 'maps'
 $PgData = Join-Path $Root 'pgdata'
 $Logs = Join-Path $Root 'logs'
 $Backups = Join-Path $Root 'backups'
@@ -316,6 +322,138 @@ function SetConfLine([string]$key, [string]$value) {
     return $changed
 }
 
+# SecureMapsDir grants the Cendoryx service read-only, inheritable access to the basemap
+# package. Root's grant to the service account is not inheritable, so without this ACE the
+# server process cannot open any file under maps\ and the map falls back for everyone.
+# The service must never be able to modify the package it serves.
+function SecureMapsDir {
+    if (-not (Test-Path -LiteralPath $MapsDir)) { return }
+    Exec 'icacls.exe' @($MapsDir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '/grant:r', '*S-1-5-32-544:(OI)(CI)F',
+        '/grant:r', ($ServiceAccount + ':(OI)(CI)RX')) | Out-Null
+}
+
+# Test-ManifestPath validates one manifest-supplied relative path and returns its absolute
+# location under the package root. It refuses absolute paths, drive letters, parent
+# segments and backslashes, so a manifest can never point outside the imported package.
+function Test-ManifestPath([string]$root, [string]$rel, [string]$label) {
+    if (-not $rel) { Fail "basemap manifest is missing $label" }
+    # Absolute paths, drive letters, UNC shares and any '..' segment are refused: a
+    # manifest-supplied name may only point inside the imported package.
+    if ($rel -match '^([\\/])' -or $rel -match '^[a-zA-Z]:' -or
+        ($rel -split '[\\/]') -contains '..') {
+        Fail "basemap manifest has an unsafe $label path: $rel"
+    }
+    return (Join-Path $root $rel)
+}
+
+# Assert-RegularAsset refuses anything that is not a real file inside the package: a
+# symlink, junction or other reparse point could redirect the copy to a system path.
+function Assert-RegularAsset([string]$path, [string]$label) {
+    $item = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+    if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+        Fail "basemap $label is a link or reparse point, which is never imported: $path"
+    }
+    if (-not $item.PSIsContainer -and -not (Test-Path -LiteralPath $path -PathType Leaf)) {
+        Fail "basemap $label is not a file: $path"
+    }
+}
+
+# AssertPackageHashes verifies the manifest and every asset it names (PMTiles, style and
+# each glyph) in $packageDir. It is run twice: once on the source, and again on the staged
+# copy, so a change between verification and swap is caught before anything is served.
+function AssertPackageHashes([string]$packageDir, $manifest) {
+    foreach ($name in @('pmtiles_file', 'pmtiles_sha256', 'style_file', 'style_sha256', 'glyphs_dir')) {
+        if (-not $manifest.$name) { Fail "basemap manifest is missing $name" }
+    }
+    $verify = {
+        param([string]$rel, [string]$want, [string]$label)
+        $path = Test-ManifestPath $packageDir $rel $label
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { Fail "basemap package is missing $label file: $rel" }
+        Assert-RegularAsset $path $label
+        $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $path).Hash.ToLowerInvariant()
+        if ($got -ne "$want".ToLowerInvariant()) { Fail "basemap $label does not match the manifest hash: $rel" }
+        return $path
+    }
+    $files = @(
+        (& $verify $manifest.pmtiles_file $manifest.pmtiles_sha256 'pmtiles'),
+        (& $verify $manifest.style_file $manifest.style_sha256 'style')
+    )
+    if ($manifest.glyphs) {
+        foreach ($prop in $manifest.glyphs.PSObject.Properties) {
+            $files += (& $verify (Join-Path $manifest.glyphs_dir $prop.Name) $prop.Value 'glyph')
+        }
+    }
+    return $files
+}
+
+# SetMapConf writes CENDORYX_MAP_DIR into the bootstrap file, including on upgrade and on
+# a first run that already has a conf. It adds the line when an older file lacks it, so an
+# upgrade from a pre-map install starts pointing at the persistent maps dir.
+function SetMapConf {
+    if (-not (Test-Path $Conf)) { return }
+    if (Select-String -Path $Conf -Pattern '^CENDORYX_MAP_DIR=' -Quiet) {
+        if (SetConfLine 'CENDORYX_MAP_DIR' $MapsDir) { Log "bootstrap file: maps dir is now $MapsDir" }
+        return
+    }
+    Add-Content -Path $Conf -Value "CENDORYX_MAP_DIR=$MapsDir"
+    Log "bootstrap file: maps dir added ($MapsDir)"
+}
+
+# ImportBasemap installs a packaged basemap from local media into $MapsDir. It never
+# accepts a URL: only a local folder. Only the manifest and the exact assets it names are
+# copied (never extra files the folder happens to contain), links and reparse points are
+# refused, the source is verified, the staged copy is verified again, and only then is the
+# old package swapped out. The Cendoryx service is stopped for the swap and restarted
+# afterwards so it never holds an open handle to a half-replaced package.
+function ImportBasemap([string]$source) {
+    if (-not $source) { Fail 'usage: setup.ps1 -Mode install-basemap -BasemapPath <local folder>' }
+    if ($source -match '^[a-zA-Z][a-zA-Z0-9+.-]*://') { Fail "basemap source must be a local folder, not a URL: $source" }
+    $source = (Resolve-Path -LiteralPath $source -ErrorAction Stop).Path
+    $manifestPath = Join-Path $source 'manifest.json'
+    if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { Fail "basemap package has no manifest.json: $source" }
+    Assert-RegularAsset $manifestPath 'manifest'
+    $m = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
+    $files = AssertPackageHashes $source $m
+
+    New-Item -ItemType Directory -Force -Path $Root | Out-Null
+    $stage = Join-Path $Root ('maps.new-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Force -Path $stage | Out-Null
+    $wasRunning = $false
+    try {
+        Copy-Item -LiteralPath $manifestPath -Destination (Join-Path $stage 'manifest.json') -Force
+        foreach ($file in $files) {
+            $rel = $file.Substring($source.Length).TrimStart([char]92, [char]47)
+            $dest = Join-Path $stage $rel
+            New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dest) | Out-Null
+            Copy-Item -LiteralPath $file -Destination $dest -Force
+        }
+        # Re-verify what actually landed in staging before touching the live package.
+        $null = AssertPackageHashes $stage $m
+        # Stop the service for the swap so no reader holds a half-replaced package. A service
+        # that is installed but cannot be stopped aborts the import: swapping underneath a
+        # running server would serve a mixture of old and new files.
+        $svc = Get-Service $Service -ErrorAction SilentlyContinue
+        if ($svc -and $svc.Status -ne 'Stopped') {
+            try {
+                Stop-Service $Service -Force -ErrorAction Stop
+                $wasRunning = $true
+            } catch {
+                # Only the staging folder is cleaned up (the finally below); MapsDir is untouched.
+                throw "cannot stop $Service for the basemap swap ($($_.Exception.Message)); the import was not applied"
+            }
+        }
+        if (Test-Path -LiteralPath $MapsDir) { Remove-Item -Recurse -Force -Confirm:$false -LiteralPath $MapsDir }
+        Move-Item -LiteralPath $stage -Destination $MapsDir
+        # The ACL comes next, before the service is allowed to start again below: the server
+        # must never come up against a package it cannot read.
+        SecureMapsDir
+    } finally {
+        if (Test-Path -LiteralPath $stage) { Remove-Item -Recurse -Force -Confirm:$false -LiteralPath $stage -ErrorAction SilentlyContinue }
+        if ($wasRunning) { Start-Service $Service }
+    }
+    Log "basemap package installed into $MapsDir (version $($m.version))"
+}
+
 # SyncBootstrap makes an existing bootstrap file match the chosen ports and the cluster's
 # port; secrets and every other line stay.
 function SyncBootstrap {
@@ -376,6 +514,7 @@ function WriteBootstrap([string]$appPw, [string]$backupPw) {
         "CENDORYX_LISTEN_ADDR=0.0.0.0:$DashboardPort",
         "CENDORYX_AGENT_LISTEN_ADDR=0.0.0.0:$AgentPort",
         "CENDORYX_DATA_DIR=$DataDir",
+        "CENDORYX_MAP_DIR=$MapsDir",
         "CENDORYX_MASTER_KEY=$(RandomString 32)"
     )
     # The Secure cookie flag is written only when the operator declared an https dashboard.
@@ -493,6 +632,19 @@ function StartAll {
     if ((Get-Service $UpdaterService -ErrorAction SilentlyContinue) -and (Get-Service $UpdaterService).Status -ne 'Running') { Start-Service $UpdaterService }
 }
 
+# CompressDataDir zips the data directory only. The basemap package lives in $MapsDir,
+# deliberately outside $DataDir, so a backup never carries gigabytes of map tiles; this
+# is the single place that decides what a backup contains.
+function CompressDataDir([string]$destination) {
+    if (Get-ChildItem -Force -Path $DataDir -ErrorAction SilentlyContinue) {
+        Compress-Archive -Path (Join-Path $DataDir '*') -DestinationPath $destination -Force
+    } else {
+        # Create an empty zip archive if DataDir has no entries.
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [IO.Compression.ZipFile]::Open($destination, [IO.Compression.ZipArchiveMode]::Create).Dispose()
+    }
+}
+
 function DoBackup([string]$label) {
     New-Item -ItemType Directory -Force -Path $Backups | Out-Null
     $ts = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
@@ -503,13 +655,7 @@ function DoBackup([string]$label) {
         Exec (Join-Path $PgBin 'pg_dump.exe') @('-h', '127.0.0.1', '-p', "$PgPort", '-U', 'postgres', '-Fc', '-d', $Db, '-f', (Join-Path $stage 'db.dump')) | Out-Null
         Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
         Copy-Item $Conf (Join-Path $stage 'cendoryx.conf')
-        if (Get-ChildItem -Force -Path $DataDir -ErrorAction SilentlyContinue) {
-            Compress-Archive -Path (Join-Path $DataDir '*') -DestinationPath (Join-Path $stage 'data.zip') -Force
-        } else {
-            # Create an empty zip archive if DataDir has no entries.
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            [IO.Compression.ZipFile]::Open((Join-Path $stage 'data.zip'), [IO.Compression.ZipArchiveMode]::Create).Dispose()
-        }
+        CompressDataDir (Join-Path $stage 'data.zip')
         $out = Join-Path $Backups ("cendoryx-$label-$ts.zip")
         Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $out -Force
         Log "backup written: $out"
@@ -616,6 +762,12 @@ function DoInstall {
     $pw = AppPassword
     Migrate $pw
     WriteBootstrap $pw $script:BackupRolePassword
+    # Persistent basemap directory: created on install and upgrade, readable by the
+    # service, kept by uninstall without -Purge, and never part of the MSI or a backup.
+    New-Item -ItemType Directory -Force -Path $MapsDir | Out-Null
+    SecureMapsDir
+    SetMapConf
+    if ($BasemapPath) { ImportBasemap $BasemapPath }
     EnsureService
     SecureFiles
     EnsureFirewall
@@ -655,7 +807,7 @@ function DoUninstall {
         if (-not $env:CENDORYX_SETUP_TEST_ROOT) { Remove-Item -Recurse -Force 'HKLM:\SOFTWARE\Cendoryx' -ErrorAction SilentlyContinue }
         Write-Output 'Cendoryx and its data were removed'
     } else {
-        Log "Cendoryx was removed; the database and $Root were kept (installing again picks them up)"
+        Log "Cendoryx was removed; the database, $Root and the basemap package in $MapsDir were kept (installing again picks them up)"
     }
 }
 
@@ -727,6 +879,12 @@ try {
     Log "setup.ps1 -Mode $Mode (package $App)"
     switch ($Mode) {
         'install' { DoInstall }
+        'install-basemap' {
+            New-Item -ItemType Directory -Force -Path $MapsDir | Out-Null
+            ImportBasemap $BasemapPath
+            SetMapConf
+            SecureMapsDir
+        }
         'upgrade' { DoPreUpgrade; DoInstall }
         'preupgrade' { DoPreUpgrade }
         'uninstall' { DoUninstall }

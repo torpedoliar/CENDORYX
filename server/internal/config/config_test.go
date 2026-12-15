@@ -779,3 +779,61 @@ func TestBackupPasswordInjectedIntoDSN(t *testing.T) {
 		t.Fatalf("injected URL userinfo = %q/%q, want cendoryx_backup/p@ss:word", u.User.Username(), pw)
 	}
 }
+
+func TestMapDirConfig(t *testing.T) {
+	clearEnv(t)
+	def, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if def.MapDir != "" {
+		t.Fatalf("MapDir must default to empty without a data dir, got %q", def.MapDir)
+	}
+
+	// The basemap lives beside the data dir, never inside it: a backup of the data dir
+	// (data.zip / data.tar.gz) must not grow by gigabytes of map tiles.
+	dataDir := t.TempDir()
+	t.Setenv("CENDORYX_DATA_DIR", dataDir)
+	t.Setenv("CENDORYX_MASTER_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	derived, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(filepath.Dir(dataDir), "maps"); derived.MapDir != want {
+		t.Fatalf("MapDir = %q, want %q", derived.MapDir, want)
+	}
+
+	explicit := t.TempDir()
+	t.Setenv("CENDORYX_MAP_DIR", explicit)
+	got, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MapDir != explicit {
+		t.Fatalf("MapDir = %q, want the explicit %q", got.MapDir, explicit)
+	}
+}
+
+func TestMapPublicKeyConfig(t *testing.T) {
+	clearEnv(t)
+	def, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if def.MapPublicKey != "" {
+		t.Fatalf("MapPublicKey must default to empty, got %q", def.MapPublicKey)
+	}
+	// The map signing key is deliberately separate from the license authority key: the
+	// two ring sources must not be the same variable.
+	// A valid Ed25519 public key is 32 bytes of base64.
+	key := "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+	t.Setenv("CENDORYX_MAP_PUBLIC_KEY", "map1:"+key)
+	t.Setenv("CENDORYX_LICENSE_PUBLIC_KEY", "lic1:"+key)
+	got, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.MapPublicKey != "map1:"+key || got.LicensePublicKey != "lic1:"+key {
+		t.Fatalf("keys mixed: map=%q license=%q", got.MapPublicKey, got.LicensePublicKey)
+	}
+}

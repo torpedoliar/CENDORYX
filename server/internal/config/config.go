@@ -127,6 +127,15 @@ type Config struct {
 	// created and renewed by the server (pilot plan Task 3).
 	DataDir    string
 	ManagedPKI bool
+	// MapDir holds the local Indonesia basemap package (revisi pilot Task 3). It is
+	// deliberately OUTSIDE DataDir so DB+PKI backups never grow by gigabytes of tiles,
+	// and outside the MSI: CENDORYX_MAP_DIR wins, else <parent(DataDir)>/maps.
+	MapDir string
+	// MapPublicKey is the trusted signing keyring for map packages:
+	// "<key_id>:<base64>" pairs or a single base64 key. Deliberately a different variable
+	// from the license authority key: map packages are signed by the release pipeline and
+	// verified with release keys, never with license trust.
+	MapPublicKey string
 	// AgentAPKDir holds the provisioning agent APK uploaded in the dashboard (Task 4):
 	// <data dir>/agent, or <APK dir>/_agent in development. Empty disables the upload.
 	AgentAPKDir string
@@ -239,6 +248,11 @@ func Load() (Config, error) {
 	if c.DataDir != "" {
 		c.AgentAPKDir = filepath.Join(c.DataDir, "agent")
 	}
+	c.MapDir = strings.TrimSpace(getenv("CENDORYX_MAP_DIR"))
+	if c.MapDir == "" && c.DataDir != "" {
+		c.MapDir = filepath.Join(filepath.Dir(c.DataDir), "maps")
+	}
+	c.MapPublicKey = strings.TrimSpace(getenv("CENDORYX_MAP_PUBLIC_KEY"))
 	if v := strings.TrimRight(strings.TrimSpace(getenv("CENDORYX_AGENT_PUBLIC_URL")), "/"); v != "" {
 		u, err := url.Parse(v)
 		if err != nil || u.Scheme != "https" || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {

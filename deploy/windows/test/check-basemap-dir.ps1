@@ -1,0 +1,255 @@
+# Offline check for the persistent basemap directory (revisi pilot Task 5). No MSI build,
+# no national map data, no services: it dot-sources setup.ps1 against a throw-away root,
+# copies a synthetic package, and asserts archive/MSI isolation and persistence rules.
+#
+#   pwsh -NoProfile -File deploy/windows/test/check-basemap-dir.ps1
+param([string]$RepoRoot = '')
+$ErrorActionPreference = 'Stop'
+if (-not $RepoRoot) { $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..\..')).Path }
+$windows = Join-Path $RepoRoot 'deploy\windows'
+$linux = Join-Path $RepoRoot 'deploy\linux'
+$script:fails = 0
+function Check([string]$label, $actual, $expected) {
+    if ("$actual" -eq "$expected") { Write-Output ('ok   {0} = {1}' -f $label, $actual) }
+    else { Write-Output ('FAIL {0} = {1} (want {2})' -f $label, $actual, $expected); $script:fails++ }
+}
+function CheckTrue([string]$label, [bool]$cond) { Check $label ($cond ? 'yes' : 'no') 'yes' }
+
+# ── 1. The MSI never ships the map package ───────────────────────────────────────────────
+$wxs = Get-Content -Raw (Join-Path $windows 'cendoryx-server.wxs')
+CheckTrue 'wxs has no pmtiles file' (-not ($wxs -match '(?i)\.pmtiles'))
+CheckTrue 'wxs has no maps directory' (-not ($wxs -match '(?i)Directory Id="[^"]*Maps'))
+CheckTrue 'wxs has no maps harvest' (-not ($wxs -match '(?i)HeatDirectory[^>]*maps'))
+
+# ── 2. setup.ps1 places the package outside the data dir ────────────────────────────────
+$setupText = Get-Content -Raw (Join-Path $windows 'setup.ps1')
+$testRoot = Join-Path ([IO.Path]::GetTempPath()) ('cdx-maps-check-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+$env:CENDORYX_SETUP_TEST_ROOT = $testRoot
+$script:Log = { param($m) }
+function Log([string]$m) { }
+function Fail([string]$m) { throw $m }
+. (Join-Path $windows 'setup.ps1')
+# ACLs need administrator rights, so the real SecureMapsDir (like Restrict and SecureFiles
+# in the other unelevated checks) is exercised structurally in section 8 below and stubbed
+# here, where the functions run in the caller's own temp folder.
+function SecureMapsDir { }
+# The service is not installed here; a real registered service from another run cannot be
+# stopped without administrator rights, which would make every import fail closed. The
+# service is stubbed as "not installed" for the happy paths, and the fail-closed behaviour
+# is exercised explicitly in section 12 with a service that refuses to stop.
+$script:servicePresent = $false
+$script:serviceStops = $true
+$script:serviceCalls = @()
+function Get-Service { param([string]$Name, [switch]$ErrorAction) if ($script:servicePresent) { [pscustomobject]@{ Status = 'Running' } } }
+function Stop-Service { param([string]$Name, [switch]$Force, [switch]$ErrorAction) $script:serviceCalls += 'stop'; if (-not $script:serviceStops) { throw 'service is locked' } }
+function Start-Service { param([string]$Name) $script:serviceCalls += 'start' }
+
+CheckTrue 'MapsDir is defined under Root' ($MapsDir -eq (Join-Path $Root 'maps'))
+CheckTrue 'MapsDir is outside DataDir' (-not $MapsDir.StartsWith($DataDir + [IO.Path]::DirectorySeparatorChar))
+CheckTrue 'MapsDir is outside PgData' (-not $MapsDir.StartsWith($PgData + [IO.Path]::DirectorySeparatorChar))
+
+# ── 3. A backup of the data dir never contains the maps ────────────────────────────────
+New-Item -ItemType Directory -Force -Path $DataDir, $MapsDir | Out-Null
+Set-Content -Path (Join-Path $DataDir 'setup-code.txt') -Value 'x' -NoNewline
+Set-Content -Path (Join-Path $MapsDir 'basemap.pmtiles') -Value 'tiles' -NoNewline
+$zip = Join-Path $testRoot 'data.zip'
+CompressDataDir $zip
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$entries = [IO.Compression.ZipFile]::OpenRead($zip).Entries | ForEach-Object { $_.FullName }
+CheckTrue 'data.zip contains the data dir file' ([bool]($entries -match 'setup-code'))
+CheckTrue 'data.zip contains no maps entry' (-not [bool]($entries -match '(?i)mapps|basemap\.pmtiles'))
+
+# ── 4. Local import verifies the manifest before copying ───────────────────────────────
+$pkg = Join-Path $testRoot 'package'
+New-Item -ItemType Directory -Force -Path $pkg, (Join-Path $pkg 'glyphs\Noto Sans Regular') | Out-Null
+Set-Content -NoNewline -Path (Join-Path $pkg 'basemap.pmtiles') -Value 'synthetic-tiles'
+Set-Content -NoNewline -Path (Join-Path $pkg 'style.json') -Value '{"version":8}'
+Set-Content -NoNewline -Path (Join-Path $pkg 'glyphs\Noto Sans Regular\0-255.pbf') -Value 'glyph'
+function Sha([string]$path) { (Get-FileHash -Algorithm SHA256 -Path $path).Hash.ToLowerInvariant() }
+$manifest = [ordered]@{
+    format_version = 1; id = 'test'; version = '1.0.0'
+    attribution = 'x'; license = 'ODbL-1.0'; min_zoom = 0; max_zoom = 14; has_buildings = $false
+    pmtiles_file = 'basemap.pmtiles'; pmtiles_sha256 = (Sha (Join-Path $pkg 'basemap.pmtiles'))
+    style_file = 'style.json'; style_sha256 = (Sha (Join-Path $pkg 'style.json'))
+    glyphs_dir = 'glyphs'
+    glyphs = @{ 'Noto Sans Regular/0-255.pbf' = (Sha (Join-Path $pkg 'glyphs\Noto Sans Regular\0-255.pbf')) }
+    signature = 'not-checked-by-the-installer'
+}
+$manifest | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $pkg 'manifest.json')
+ImportBasemap $pkg
+CheckTrue 'import copies the verified package' (Test-Path (Join-Path $MapsDir 'basemap.pmtiles'))
+CheckTrue 'import copies the manifest' (Test-Path (Join-Path $MapsDir 'manifest.json'))
+
+# A tampered asset is refused and nothing is copied over the good package.
+Set-Content -NoNewline -Path (Join-Path $pkg 'basemap.pmtiles') -Value 'tampered'
+$refused = $false
+try { ImportBasemap $pkg } catch { $refused = $true }
+CheckTrue 'import refuses a package whose hash does not match' $refused
+CheckTrue 'refused import leaves the installed package intact' ((Get-Content -Raw (Join-Path $MapsDir 'basemap.pmtiles')) -eq 'synthetic-tiles')
+
+# ── 5. The conf carries CENDORYX_MAP_DIR, including on upgrade ─────────────────────────
+Set-Content -Path $Conf -Value "CENDORYX_DATA_DIR=$DataDir`r`n"
+SetMapConf
+$confText = Get-Content -Raw $Conf
+CheckTrue 'conf carries CENDORYX_MAP_DIR' ([bool]([regex]::IsMatch($confText, '(?m)^CENDORYX_MAP_DIR=' + [regex]::Escape($MapsDir) + '?$')))
+# Running again must not duplicate the line (upgrade reuses an existing conf).
+SetMapConf
+$count = ([regex]::Matches((Get-Content -Raw $Conf), '(?m)^CENDORYX_MAP_DIR=')).Count
+Check 'conf has exactly one CENDORYX_MAP_DIR line after a second upgrade' $count 1
+
+# ── 6. Non-purge uninstall keeps the maps; purge removes them ──────────────────────────
+# DoUninstall needs services, so the persistence rule is asserted structurally: the maps
+# directory lives under $Root, and only the purge branch removes $Root.
+CheckTrue 'maps dir lives under the kept Root' ($MapsDir.StartsWith($Root + [IO.Path]::DirectorySeparatorChar))
+$uninstall = ($setupText -split 'function DoUninstall')[1]
+$purgeOnly = ($uninstall -split "if \(\`$Purge\)")[1]
+CheckTrue 'DoUninstall removes Root only in the purge branch' ($purgeOnly -match 'Remove-Item -Recurse -Force \$Root')
+CheckTrue 'the kept branch names the maps dir as kept' ($uninstall -match '(?i)maps')
+
+# ── 7. install.sh: maps outside the data dir and outside the backup tarball ────────────
+$sh = Get-Content -Raw (Join-Path $linux 'install.sh')
+CheckTrue 'install.sh defines MAP_DIR sibling to DATA_DIR' ($sh -match 'MAP_DIR="\$\{MAP_DIR:-')
+CheckTrue 'install.sh writes CENDORYX_MAP_DIR into the conf' ($sh -match 'CENDORYX_MAP_DIR=')
+CheckTrue 'install.sh backup tars only DATA_DIR' ($sh -match 'tar -C "\$DATA_DIR"[^\r\n]*-czf[^\r\n]*data\.tar\.gz')
+CheckTrue 'install.sh backup does not add MAP_DIR to the tarball' (-not ($sh -match 'tar[^\r\n]*MAP_DIR'))
+# bash -n is a parse check: the script must stay valid shell.
+$bash = Get-Command bash -ErrorAction SilentlyContinue
+if ($bash) {
+    & $bash.Source -n (Join-Path $linux 'install.sh') 2>&1 | Out-Null
+    Check 'bash -n install.sh' $LASTEXITCODE 0
+} else {
+    Write-Output 'skip bash -n (bash not available)'
+}
+
+
+# ── 8. The Cendoryx service can read MapsDir (read-only, inheritable) ──────────────────
+# Root's grant to the service account is not inheritable, so MapsDir needs its own ACE or
+# the server cannot open the package at all.
+$setupText2 = Get-Content -Raw (Join-Path $windows 'setup.ps1')
+CheckTrue 'setup has a SecureMapsDir function' ($setupText2 -match 'function SecureMapsDir')
+$secureBody = [regex]::Match($setupText2, '(?s)function SecureMapsDir.*?^\}', 'Multiline').Value
+CheckTrue 'the maps dir grant is read-only, never Modify' ($secureBody -match "RX'")
+CheckTrue 'the maps dir grant is inheritable over the package tree' ($secureBody -match '\(OI\)\(CI\)')
+CheckTrue 'the maps dir grant names the service account' ($secureBody -match 'ServiceAccount')
+CheckTrue 'the service is granted read on MapsDir during Install (before Start-Service)' `
+    ([bool]([regex]::Match($setupText2, '(?s)function DoInstall.*?SecureMapsDir.*?Start-Service \$Service').Success))
+
+# ── 9. Import copies only the manifest and the assets it names, and refuses links ─────
+$pkg2 = Join-Path $testRoot 'package2'
+New-Item -ItemType Directory -Force -Path $pkg2, (Join-Path $pkg2 'glyphs\Noto Sans Regular'), (Join-Path $pkg2 'extras') | Out-Null
+Set-Content -NoNewline -Path (Join-Path $pkg2 'basemap.pmtiles') -Value 'v2-tiles'
+Set-Content -NoNewline -Path (Join-Path $pkg2 'style.json') -Value '{"version":8}'
+Set-Content -NoNewline -Path (Join-Path $pkg2 'glyphs\Noto Sans Regular\0-255.pbf') -Value 'glyph'
+Set-Content -NoNewline -Path (Join-Path $pkg2 'extras\notes.txt') -Value 'unrelated'
+$m2 = [ordered]@{
+    format_version = 1; id = 'test2'; version = '2.0.0'
+    attribution = 'x'; license = 'ODbL-1.0'; min_zoom = 0; max_zoom = 14; has_buildings = $false
+    pmtiles_file = 'basemap.pmtiles'; pmtiles_sha256 = (Sha (Join-Path $pkg2 'basemap.pmtiles'))
+    style_file = 'style.json'; style_sha256 = (Sha (Join-Path $pkg2 'style.json'))
+    glyphs_dir = 'glyphs'
+    glyphs = @{ 'Noto Sans Regular/0-255.pbf' = (Sha (Join-Path $pkg2 'glyphs\Noto Sans Regular\0-255.pbf')) }
+    signature = 'x'
+}
+$m2 | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $pkg2 'manifest.json')
+ImportBasemap $pkg2
+CheckTrue 'import installs the new version' ((Get-Content -Raw (Join-Path $MapsDir 'basemap.pmtiles')) -eq 'v2-tiles')
+CheckTrue 'import copies the manifest' (Test-Path (Join-Path $MapsDir 'manifest.json'))
+CheckTrue 'import does not copy unlisted files' (-not (Test-Path (Join-Path $MapsDir 'extras\notes.txt')))
+CheckTrue 'import does not copy the extras folder' (-not (Test-Path (Join-Path $MapsDir 'extras')))
+
+# A reparse point (symlink/junction) anywhere in the package is refused.
+$linkOk = $false
+try {
+    New-Item -ItemType SymbolicLink -Path (Join-Path $pkg2 'linked.pmtiles') -Target (Join-Path $pkg2 'basemap.pmtiles') -ErrorAction Stop | Out-Null
+    $linkOk = $true
+} catch { }
+if ($linkOk) {
+    $m2.pmtiles_file = 'linked.pmtiles'
+    $m2 | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $pkg2 'manifest.json')
+    $refusedLink = $false
+    try { ImportBasemap $pkg2 } catch { $refusedLink = $true }
+    CheckTrue 'import refuses a reparse-point asset' $refusedLink
+    $m2.pmtiles_file = 'basemap.pmtiles'
+} else {
+    Write-Output 'skip reparse-point fixture (symlink creation not permitted)'
+}
+CheckTrue 'setup.ps1 checks for reparse points' ($setupText2 -match '(?i)ReparsePoint')
+
+# glyphs_dir is validated like any other manifest path.
+foreach ($evil in @('..\..\Windows', '/etc', 'C:\Windows', '')) {
+    $m2.glyphs_dir = $evil
+    $m2 | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $pkg2 'manifest.json')
+    $refusedDir = $false
+    try { ImportBasemap $pkg2 } catch { $refusedDir = $true }
+    CheckTrue ("import refuses glyphs_dir '" + $evil + "'") $refusedDir
+}
+
+# ── 10. The service is stopped for the swap and restarted afterwards ──────────────────
+$importBody = [regex]::Match($setupText2, '(?s)function ImportBasemap.*?\r?\n\}', 'Multiline').Value
+CheckTrue 'import stops the Cendoryx service before the swap' ($importBody -match 'Stop-Service')
+CheckTrue 'import starts it again after the swap' ($importBody -match 'Start-Service')
+CheckTrue 'the swap happens while the service is stopped' `
+    ($importBody.IndexOf('Stop-Service') -lt $importBody.IndexOf('Move-Item -LiteralPath $stage'))
+CheckTrue 'the staged copy is verified before the swap' `
+    ([bool]([regex]::Match($importBody, '(?s)Copy-Item.*?(AssertPackageHashes|Get-FileHash).*?Move-Item').Success))
+
+# ── 11. install.sh: approved location, backup exclusion, upgrade, purge ──────────────
+$sh2 = Get-Content -Raw (Join-Path $linux 'install.sh')
+CheckTrue 'MAP_DIR defaults to the documented /var/lib/cendoryx/maps' `
+    ($sh2 -match 'MAP_DIR="\$\{MAP_DIR:-\$DATA_DIR/maps\}"')
+CheckTrue 'backup excludes ./maps from the data tarball' ($sh2 -match '--exclude=\./maps')
+$restoreBody = [regex]::Match($sh2, '(?s)do_restore\(\).*?\n\}', 'Multiline').Value
+CheckTrue 'restore keeps the maps dir' ($restoreBody -match '! -name maps')
+$upgradeBody = [regex]::Match($sh2, '(?s)do_upgrade\(\).*?\n\}', 'Multiline').Value
+CheckTrue 'upgrade ensures the maps dir and writes the conf unconditionally' `
+    ($upgradeBody -match 'ensure_map_dir' -and $upgradeBody -match 'sync_bootstrap')
+$uninstallBody = [regex]::Match($sh2, '(?s)do_uninstall\(\).*?\n\}', 'Multiline').Value
+CheckTrue 'purge removes the maps dir together with DATA_DIR (MAP_DIR lives inside it)' `
+    ($uninstallBody -match 'rm -rf "\$DATA_DIR"' -and $sh2 -match 'MAP_DIR="\$\{MAP_DIR:-\$DATA_DIR/maps\}"')
+
+
+# ── 12. ACL is applied before the service starts, and a failed stop fails the import ──
+# The service must never start against a package it cannot read: SecureMapsDir has to run
+# after the swap and before the Start-Service in ImportBasemap's finally block.
+$importBody2 = [regex]::Match($setupText2, '(?s)function ImportBasemap.*?\r?\n\}', 'Multiline').Value
+$moveAt = $importBody2.IndexOf('Move-Item -LiteralPath $stage')
+$aclAt = $importBody2.IndexOf('SecureMapsDir', $moveAt)
+$startAt = $importBody2.IndexOf('Start-Service', $moveAt)
+CheckTrue 'the swap precedes the ACL step' ($moveAt -lt $aclAt)
+CheckTrue 'the ACL step precedes the restart' ($aclAt -lt $startAt)
+
+# A service that cannot be stopped must abort the import instead of swapping under it.
+CheckTrue 'a failed stop aborts the import' `
+    (($importBody2 -match 'cannot stop') -and -not ($importBody2 -match 'could not stop[^\r\n]*continuing'))
+CheckTrue 'the failure path only cleans staging, never MapsDir' `
+    ([bool]([regex]::Match($importBody2, '(?s)finally \{.*?Remove-Item[^\r\n]*\$stage').Success) -and
+     -not [bool]([regex]::Match($importBody2, '(?s)finally \{.*?Remove-Item[^\r\n]*\$MapsDir').Success))
+
+# Install and upgrade create + secure the maps dir before starting the service.
+CheckTrue 'DoInstall secures MapsDir before Start-Service' `
+    ([bool]([regex]::Match($setupText2, '(?s)function DoInstall.*?SecureMapsDir.*?Start-Service \$Service').Success))
+CheckTrue 'the install-basemap mode secures MapsDir after the import' `
+    ([bool]([regex]::Match($setupText2, "(?s)'install-basemap' \{.*?ImportBasemap.*?SecureMapsDir").Success))
+
+
+# ── 13. A service that refuses to stop fails the import and leaves MapsDir untouched ──
+# Restore a valid manifest: the glyphs_dir loop above left the last one hostile.
+$m2.glyphs_dir = 'glyphs'
+$m2 | ConvertTo-Json -Depth 5 | Set-Content -Path (Join-Path $pkg2 'manifest.json')
+$beforeTiles = Get-Content -Raw (Join-Path $MapsDir 'basemap.pmtiles')
+$script:servicePresent = $true
+$script:serviceStops = $false
+$script:serviceCalls = @()
+$aborted = $false
+try { ImportBasemap $pkg2 } catch { $aborted = ($_.Exception.Message -match 'cannot stop') }
+CheckTrue 'an unstoppable service aborts the import' $aborted
+CheckTrue 'the aborted import never started the service' (-not ($script:serviceCalls -contains 'start'))
+CheckTrue 'the aborted import left MapsDir untouched' ((Get-Content -Raw (Join-Path $MapsDir 'basemap.pmtiles')) -eq $beforeTiles)
+$leftover = @(Get-ChildItem -Path $Root -Filter 'maps.new-*' -Directory -ErrorAction SilentlyContinue)
+Check 'the aborted import left no staging folder' $leftover.Count 0
+$script:servicePresent = $false
+
+Remove-Item -Recurse -Force $testRoot -ErrorAction SilentlyContinue
+Write-Output ''
+if ($script:fails -gt 0) { Write-Output ("basemap dir check: {0} failure(s)" -f $script:fails); exit 1 }
+Write-Output 'basemap dir check: all checks passed'

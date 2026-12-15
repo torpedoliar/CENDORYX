@@ -817,6 +817,7 @@ export const id: Shape<typeof en> = {
     "locationMore": "+{{n}} fix lebih lama di server",
     "locationPlot": "Jejak fix tercatat",
     "locationPlotHint": "Plot tanpa skala dari fix di atas (tanpa basemap): lama → baru.",
+    "locationMapHint": "Peta dasar lokal dengan setiap fix dan lingkaran akurasinya, digambar hanya dari nilai yang dilaporkan.",
     "batteryHealth": "Kesehatan baterai",
     "storage": "Penyimpanan",
     "good": "Baik",
@@ -1024,27 +1025,62 @@ export const id: Shape<typeof en> = {
     },
     "liveBody": {
       "getStarted": "Mulai dari awal",
+      "nextStep": "Langkah berikutnya",
+      "license": {
+        "title": "Status lisensi",
+        "warn": "Peringatan — tidak memblokir",
+        "readonly": "Hanya baca",
+        "required": "Perlu lisensi",
+        "unknown": "Status belum diketahui",
+        "hint": {
+          "warn": "Langkah berikutnya tetap bisa dijalankan. Aktifkan lisensi sebelum pilot berakhir.",
+          "readonly": "Penulisan ditolak sampai lisensi valid kembali. Pembacaan dan keluar tetap berfungsi.",
+          "required": "Instalasi ini perlu lisensi sebelum perangkat baru bisa didaftarkan. Kebijakan dan Kiosk tetap berfungsi.",
+          "unknown": "Status lisensi tidak bisa dipastikan, jadi izin tulis belum diketahui. Tidak ada yang ditandai siap atau terblokir sampai server menjawab."
+        },
+        "cta": "Buka Pengaturan"
+      },
       "checklist": {
         "progress": "{{done}}/{{total}} selesai",
-        "siteGroup": {
-          "title": "Buat lokasi dan grup perangkat",
-          "hint": "Atur lokasi serta mode kerja perangkat (khusus atau bersama).",
-          "cta": "Buka Grup"
+        "license": {
+          "title": "Cek server dan lisensi",
+          "hint": "Pastikan server dapat dijangkau dan apa yang diizinkan lisensi."
         },
-        "policy": {
-          "title": "Terbitkan kebijakan baseline",
-          "hint": "Atur pembatasan perangkat, aplikasi kiosk, atau aturan web lalu terbitkan versi 1.",
-          "cta": "Buka Kebijakan"
+        "kioskPolicy": {
+          "title": "Pilih grup dan atur kebijakan Kiosk",
+          "hint": "Kiosk dan kebijakan dikelola per grup: buat grup, lalu buka tab Kiosk-nya.",
+          "cta": "Buka Kiosk",
+          "viewCta": "Lihat Kiosk"
+        },
+        "kioskPolicyNoSite": {
+          "title": "Pilih grup dan atur kebijakan Kiosk",
+          "hint": "Kiosk dan kebijakan dikelola per grup, dan grup berada di dalam lokasi. Tambahkan lokasi dulu.",
+          "cta": "Buka Organisasi",
+          "viewCta": "Buka Organisasi"
+        },
+        "kioskPolicyNoGroup": {
+          "title": "Pilih grup dan atur kebijakan Kiosk",
+          "hint": "Kiosk dan kebijakan dikelola per grup. Buat grup pertama, lalu buka tab Kiosk-nya.",
+          "cta": "Buka Grup",
+          "viewCta": "Buka Grup"
+        },
+        "kioskPolicyManyGroups": {
+          "title": "Pilih grup dan atur kebijakan Kiosk",
+          "hint": "Anda punya lebih dari satu grup. Buka Grup dan pilih grup yang tab Kiosk-nya ingin diubah.",
+          "cta": "Buka Grup",
+          "viewCta": "Buka Grup"
         },
         "enroll": {
           "title": "Daftarkan perangkat pertama",
           "hint": "Terbitkan kode QR pendaftaran atau unduh skrip penyiapan ADB.",
-          "cta": "Buka Pendaftaran"
+          "cta": "Buka Pendaftaran",
+          "viewCta": "Lihat pendaftaran"
         },
         "online": {
           "title": "Pastikan perangkat online",
           "hint": "Verifikasi perangkat terdaftar melapor dan berstatus online.",
-          "cta": "Buka Perangkat"
+          "cta": "Buka Perangkat",
+          "viewCta": "Buka Perangkat"
         }
       },
       "sites": "Lokasi",
@@ -1069,6 +1105,13 @@ export const id: Shape<typeof en> = {
     "offlineLong": "{{n}} offline > 24 jam",
     "map": "Lokasi",
     "mapNote": "Peta dasar offline · Natural Earth",
+    "mapFallback": {
+      "missing": "Paket peta belum terpasang",
+      "invalid": "Paket peta tidak valid",
+      "unreadable": "Status paket peta belum diketahui",
+      "rangeFailed": "Paket peta tidak terbaca — memakai peta dasar offline"
+    },
+    "mapWebglFallback": "Peta 3D tidak tersedia di browser ini, jadi lokasi ditampilkan sebagai daftar.",
     "fitAll": "Tampilkan semua lokasi",
     "zoomIn": "Perbesar",
     "zoomOut": "Perkecil",
@@ -1905,7 +1948,7 @@ export const id: Shape<typeof en> = {
       "error": "Tidak bisa membaca kebijakan.",
       "loading": "Membaca kebijakan terbit…",
       "empty": "Belum ada kebijakan terbit yang membawa aturan web_filter.",
-      "emptyCta": "Buka Kebijakan",
+      "emptyCta": "Buka Grup",
       "policies": "Kebijakan terfilter",
       "colAction": "Aksi",
       "colPolicy": "Kebijakan"
@@ -2241,6 +2284,13 @@ export const id: Shape<typeof en> = {
     "server": "Alamat server",
     "rawTokenHint": "Salin atau pindai sekarang. Memuat ulang halaman ini membuang token.",
     "batchProgress": "Progres batch",
+    "readOnly": {
+      "title": "Hanya baca: tindakan pendaftaran tidak tersedia",
+      "role": "Peran Anda dapat meninjau token pendaftaran tetapi tidak dapat menerbitkan, mengunduh skrip, atau mencabut. Diperlukan peran admin.",
+      "license": "Lisensi tidak mengizinkan perangkat baru mendaftar saat ini. Daftar token tetap bisa dibaca.",
+      "unknown": "Status lisensi belum bisa dipastikan, jadi tindakan pendaftaran tidak tersedia sampai server menjawab.",
+      "badge": "Hanya baca"
+    },
     "batchLoading": "Memuat progres batch…",
     "batchFailed": "Progres batch gagal dimuat. Coba muat ulang.",
     "batchActive": "Perangkat yang masih terdaftar: {{count}}",
@@ -2509,8 +2559,15 @@ export const id: Shape<typeof en> = {
     "advancedKioskHint": "Daftar paket allowlist mentah dan JSON kiosk yang tersimpan pada kebijakan ini.",
     "advancedKioskAllowlist": "Daftar allowlist mentah (satu per baris)",
     "advancedKioskJson": "JSON kiosk",
-    "legacyBanner": "Kebijakan, kiosk, filter web, dan perangkat kini dikelola terpusat di dalam setiap Grup.",
+    "legacyBanner": "Kebijakan, kiosk, filter web, dan perangkat sudah dipindahkan ke dalam setiap Grup. Layar ini masih berfungsi; pengaturan yang sama kini ada di pusat Grup.",
     "legacyOpenGroup": "Buka di pusat Grup",
+    "readOnlyBadge": "Hanya baca",
+    "kiosk": {
+      "handoff": "{{app}} dari {{device}}: tambahkan atau hapus di daftar izin di bawah.",
+      "handoffAdd": "Tambahkan ke daftar izin",
+      "handoffRemove": "Hapus dari daftar izin",
+      "handoffReadOnly": "Peran Anda dapat melihat tetapi tidak mengubah daftar izin."
+    },
     "apps": {
       "blocklistTitle": "Aplikasi diblokir",
       "blocklistHint": "Aplikasi yang diblokir tetap terpasang di perangkat tetapi tidak dapat dibuka. Agen Cendoryx tidak dapat diblokir.",
@@ -2521,6 +2578,9 @@ export const id: Shape<typeof en> = {
       "removePkg": "Buka blokir {{pkg}}",
       "fleetAppsTitle": "Aplikasi terpasang di perangkat grup",
       "fleetAppsHint": "Lihat aplikasi yang dilaporkan perangkat di grup ini untuk diblokir atau dibuka blokirnya.",
+      "handoff": "{{app}} dari {{device}} — aksi dipilih: {{action}}.",
+      "handoffProtected": "Paket terlindungi: ubah lewat edit kebijakan manual.",
+      "handoffUnverified": "Perangkat asal tidak dapat diverifikasi di grup ini, jadi tidak ada aksi yang ditawarkan.",
       "selectDevice": "Pilih perangkat",
       "noDevices": "Belum ada perangkat yang terdaftar di grup ini.",
       "loadingApps": "Memuat daftar aplikasi…",

@@ -24,6 +24,10 @@ CONF="$CONF_DIR/cendoryx.conf"
 # What the installer remembers for the next run (the proxy address); the ports live in $CONF.
 INSTALLER_CONF="$CONF_DIR/installer.conf"
 DATA_DIR=/var/lib/cendoryx
+# The basemap package lives at /var/lib/cendoryx/maps, the location the plan and README
+# name. It sits inside $DATA_DIR so --purge removes it with the data, and the backup
+# tarball excludes it explicitly so data.tar.gz never carries tiles.
+MAP_DIR="${MAP_DIR:-$DATA_DIR/maps}"
 BACKUP_DIR="$DATA_DIR/backups"
 SERVICE=cendoryx
 UPDATER_SERVICE=cendoryx-updater
@@ -197,7 +201,8 @@ remember_network() {
   chmod 0600 "$INSTALLER_CONF"
 }
 
-# sync_bootstrap makes an existing bootstrap file use the chosen ports; secrets stay.
+# sync_bootstrap makes an existing bootstrap file use the chosen ports; secrets stay. The
+# map directory line is owned by ensure_map_dir, which every install and upgrade calls.
 sync_bootstrap() {
   sed -i -e "s|^CENDORYX_LISTEN_ADDR=.*|CENDORYX_LISTEN_ADDR=0.0.0.0:${DASHBOARD_PORT}|" \
     -e "s|^CENDORYX_AGENT_LISTEN_ADDR=.*|CENDORYX_AGENT_LISTEN_ADDR=0.0.0.0:${AGENT_PORT}|" "$CONF"
@@ -373,6 +378,17 @@ ensure_postgres() {
   die "PostgreSQL does not answer"
 }
 
+# ensure_map_dir creates the persistent basemap directory and keeps the bootstrap file
+# pointing at it. Called on install and on every upgrade.
+ensure_map_dir() {
+  install -d -m 0750 -o "$SVC_USER" -g "$SVC_USER" "$MAP_DIR"
+  [ -f "$CONF" ] || return 0
+  if ! grep -q '^CENDORYX_MAP_DIR=' "$CONF"; then
+    printf 'CENDORYX_MAP_DIR=%s\n' "$MAP_DIR" >>"$CONF"
+    say "bootstrap file: maps dir added ($MAP_DIR)"
+  fi
+}
+
 ensure_user_and_dirs() {
   id "$SVC_USER" >/dev/null 2>&1 || useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin "$SVC_USER"
   install -d -m 0755 "$PREFIX" "$PREFIX/bin" "$PREFIX/share"
@@ -444,6 +460,7 @@ CENDORYX_DATABASE_URL=postgres://cendoryx_app:${pw}@127.0.0.1:5432/${DB}?sslmode
 CENDORYX_LISTEN_ADDR=0.0.0.0:${DASHBOARD_PORT}
 CENDORYX_AGENT_LISTEN_ADDR=0.0.0.0:${AGENT_PORT}
 CENDORYX_DATA_DIR=${DATA_DIR}
+CENDORYX_MAP_DIR=${MAP_DIR}
 CENDORYX_MASTER_KEY=$(random_b64 32)
 EOF
   # The Secure cookie flag is written only when the operator declared an https dashboard;
@@ -604,7 +621,7 @@ backup() {
   chmod 0755 "$tmp"
   as_pg pg_dump -Fc -d "$DB" >"$tmp/db.dump"
   cp -a "$CONF" "$tmp/cendoryx.conf"
-  tar -C "$DATA_DIR" --exclude=./backups -czf "$tmp/data.tar.gz" .
+  tar -C "$DATA_DIR" --exclude=./backups --exclude=./maps -czf "$tmp/data.tar.gz" .
   tar -C "$tmp" -czf "$out" db.dump cendoryx.conf data.tar.gz
   chmod 0600 "$out"
   rm -rf "$tmp"
@@ -627,6 +644,7 @@ print_setup_code() {
 do_install() {
   ensure_postgres
   ensure_user_and_dirs
+  ensure_map_dir
   choose_network
   local pw
   pw="$(app_password)"
@@ -658,8 +676,14 @@ do_upgrade() {
   # An upgrade keeps the network settings unless new ones are given.
   if [ "$change" -eq 1 ]; then UNATTENDED=1 choose_network; fi
   install_files
+  # An upgrade always ensures the maps dir and its bootstrap line, not only when the
+  # network settings changed: a pre-map install gains CENDORYX_MAP_DIR here.
+  ensure_map_dir
   migrate "$(app_password)"
-  if [ "$change" -eq 1 ]; then sync_bootstrap; firewall; remember_network; fi
+  # The bootstrap file always gets the current ports and map dir; the firewall and the
+  # remembered proxy only change when the operator passed new network settings.
+  sync_bootstrap
+  if [ "$change" -eq 1 ]; then firewall; remember_network; fi
   write_units
   systemctl start "$SERVICE"
   if wait_ready; then
@@ -680,6 +704,7 @@ do_restore() {
   [ -f "$RESTORE_FILE" ] || die "usage: $0 restore <backup.tar.gz>"
   ensure_postgres
   ensure_user_and_dirs
+  ensure_map_dir
   local tmp
   tmp="$(mktemp -d)"
   chmod 0755 "$tmp"
@@ -711,7 +736,8 @@ SQL
   chmod 0644 "$tmp/db.dump"
   as_pg pg_restore --no-owner --role=postgres -d "$DB" "$tmp/db.dump" || warn "pg_restore reported problems (see above)"
   say "restoring the data dir and the bootstrap file"
-  find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name backups -exec rm -rf {} +
+  # Keep backups and the basemap package: neither travels in data.tar.gz.
+  find "$DATA_DIR" -mindepth 1 -maxdepth 1 ! -name backups ! -name maps -exec rm -rf {} +
   tar -C "$DATA_DIR" -xzf "$tmp/data.tar.gz"
   chown -R "$SVC_USER:$SVC_USER" "$DATA_DIR"
   chmod 0750 "$BACKUP_DIR"

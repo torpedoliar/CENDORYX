@@ -101,7 +101,7 @@ export function LiveWebFilterPanel() {
             {rules.length === 0
               ? <p className="mt-4 text-[13px] text-ink-3">
                   {t('webFilter.live.empty')}{' '}
-                  <Link to="/policies" className="underline">{t('webFilter.live.emptyCta')}</Link>
+                  <Link to="/groups" className="underline" data-testid="webfilter-empty-cta">{t('webFilter.live.emptyCta')}</Link>
                 </p>
               : <div className="mt-4 overflow-x-auto">
                   <table className="w-full text-[13px]">

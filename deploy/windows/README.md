@@ -58,6 +58,7 @@ Catatan: `setup.ps1` saat diberi `-ProxyIp` / `PROXYIP` membuat dua aturan firew
 | Cluster database | `%ProgramData%\Cendoryx\pgdata\` (port `54329`, `127.0.0.1` saja) |
 | Log | `%ProgramData%\Cendoryx\logs\setup.log`, `cendoryx.log`, `updater.log`, `retention.log` |
 | Backup | `%ProgramData%\Cendoryx\backups\` |
+| Paket basemap (peta) | `%ProgramData%\Cendoryx\maps\` — di luar MSI, di luar `data.zip`, dan dipertahankan saat upgrade serta uninstall tanpa `-Purge`. Lokasi diatur `CENDORYX_MAP_DIR` di `cendoryx.conf`. Impor dari media lokal: `setup.ps1 -Mode install-basemap -BasemapPath D:\media\maps` (manifest dan setiap SHA-256 diverifikasi dua kali, hanya file yang disebut manifest yang disalin, link/reparse point ditolak, layanan dihentikan saat swap; tidak menerima URL). Akun layanan diberi akses baca (RX) pada folder ini. |
 | Layanan Windows | `Cendoryx` (`NT SERVICE\Cendoryx`, delayed start), `CendoryxPostgreSQL` (`NetworkService`), `CendoryxUpdater` (`LocalSystem`, loopback `127.0.0.1:18910`) |
 | Konfigurasi & state updater | `%ProgramData%\Cendoryx\updater.conf`, `%ProgramData%\Cendoryx\data\updater-cache\`, `updater-backups\`, `updater-logs\` |
 | Tugas terjadwal | `Cendoryx custody retention` |

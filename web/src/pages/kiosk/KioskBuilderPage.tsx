@@ -305,7 +305,7 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
   }
 
   return (
-    <div className="pb-8">
+    <div className="pb-8" data-testid="kiosk-live-root">
       <PageHeader
         title={t('kiosk.title')}
         subtitle={t('kiosk.subtitle')}
@@ -322,10 +322,10 @@ function LiveKioskBuilder({ base, canWrite }: { base: string; canWrite: boolean 
         }
       />
 
-      <div className="mx-4 mb-4 flex flex-wrap items-center gap-2 rounded-card border border-line bg-sunken px-4 py-2.5 text-[13px] text-ink-2 sm:mx-6">
+      <div data-testid="legacy-route-banner" className="mx-4 mb-4 flex flex-wrap items-center gap-2 rounded-card border border-line bg-sunken px-4 py-2.5 text-[13px] text-ink-2 sm:mx-6">
         <Info className="size-4 shrink-0 text-ink-3" />
         <span>{t('groupHub.legacyBanner')}</span>
-        <Link to="/groups/$groupId" params={{ groupId: active.group_id }} search={{ tab: 'kiosk' }} className="ml-auto font-semibold text-ink underline underline-offset-2">
+        <Link to="/groups/$groupId" params={{ groupId: active.group_id }} search={{ tab: 'kiosk' }} className="ml-auto font-semibold text-ink underline underline-offset-2" data-testid="legacy-route-open">
           {t('groupHub.legacyOpenGroup')} →
         </Link>
       </div>
