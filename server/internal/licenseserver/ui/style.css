@@ -782,3 +782,13 @@ tbody td a:hover { text-decoration: underline; }
   .span-2 { grid-column: auto; }
   .topbar { padding: 0 16px; }
 }
+
+/* Task 7 drill-down: customer groups, detail sub-tabs, and old -> current diffs. */
+.customer-groups { display: flex; flex-direction: column; gap: 14px; }
+.customer-group { border-top: 1px solid var(--line); padding-top: 12px; }
+.customer-group:first-child { border-top: 0; padding-top: 0; }
+.customer-group .row-between { align-items: baseline; }
+.clickable-row { cursor: pointer; }
+.subtabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; }
+.inst-tab.active { border-color: var(--ink); color: var(--ink); }
+.diff-cell { font-family: var(--font-mono); font-size: 12.5px; line-height: 1.5; }

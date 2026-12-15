@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"flag"
@@ -22,6 +23,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/backup"
 	"github.com/cendoryx/cendoryx/server/internal/buildinfo"
+	"github.com/cendoryx/cendoryx/server/internal/central"
 	"github.com/cendoryx/cendoryx/server/internal/config"
 	"github.com/cendoryx/cendoryx/server/internal/httpapi"
 	"github.com/cendoryx/cendoryx/server/internal/identity"
@@ -35,6 +37,7 @@ import (
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 	"github.com/cendoryx/cendoryx/server/internal/settings"
 	"github.com/cendoryx/cendoryx/server/internal/store"
+	"github.com/cendoryx/cendoryx/server/internal/updater"
 	"github.com/cendoryx/cendoryx/server/internal/webui"
 )
 
@@ -430,11 +433,137 @@ func run(ctx context.Context) {
 						}
 						return runs[0].Status, runs[0].ToVersion, &at
 					},
+					// Metadata-only console health: aggregated DB health, free disk bytes, certificate
+					// presence, updater reachability, and the last backup's status/size/checksum/time.
+					// Paths, file names, error text, and device/user data never enter the report.
+					// The callback runs under Lifecycle's short health deadline (2-3s), so every
+					// local read below honours that context. Any failed or timed-out read leaves its
+					// field zeroed rather than inventing a value, and the check-in still proceeds.
+					LastHealthFunc: func(c context.Context) *licenseserver.ReportedHealth {
+						now := time.Now().UTC()
+						var databaseOK bool
+						var lastBackup *store.BackupRun
+						if metrics, err := reader.InstanceHealthMetrics(c, now); err == nil {
+							databaseOK = metrics.DatabaseOK
+							lastBackup = metrics.LastBackup
+						}
+						certsOK := true
+						if managed != nil {
+							certsOK = managed.ServerCANotAfter().After(now) && managed.DeviceCANotAfter().After(now) && managed.LeafNotAfter().After(now)
+						} else if cfg.TLSCertFile == "" {
+							// No managed PKI and no static certificate leaves no certificate to report on.
+							certsOK = false
+						}
+						var diskFree int64
+						if total, free, err := backup.DiskUsage(diskPath); err == nil && free <= total {
+							diskFree = int64(free)
+						}
+						// Probe the updater only while the health budget is still open, in a child
+						// context so an abandoned probe dies before any network handshake.
+						updaterReachable := false
+						if cfg.UpdaterURL != "" {
+							updaterReachable = updater.NewClient(cfg.UpdaterURL, cfg.UpdaterToken).Health(c).Reachable
+						}
+						return licenseserver.HealthReportFromLocalMetrics(databaseOK, diskFree, certsOK, updaterReachable, lastBackup)
+					},
 				}
 				reader.SetManagedLicenseVerifier(lc.Verify)
 				opts.LicenseLifecycle = lc
 				initStartupLicensing(ctx, reader, time.Now().UTC())
 				go lc.Run(ctx)
+
+				// Central console task queue (Item 258, Task 10): the runner persists tasks,
+				// gates them behind the local approval policy, and executes only refresh_status
+				// and sync_license in-process. backup_local and upgrade_official stay refused
+				// until Task 12+.
+				channel := &central.Channel{
+					ServerURL: func(c context.Context) string {
+						if st, err := lc.Status(c); err == nil && strings.TrimSpace(st.URL) != "" {
+							return strings.TrimSpace(st.URL)
+						}
+						return strings.TrimSpace(cfg.CentralURL)
+					},
+					Identity: func() identity.Identity { return idHolder.Current() },
+					Ring:     ring,
+				}
+				executor := &central.TaskExecutor{
+					Lifecycle: lc,
+					License:   &central.LifecycleLicenseSync{Lifecycle: lc, ReportApproved: channel.ReportApproved},
+					// backup_local runs the local backup runner only after the task was
+					// approved; the archive never leaves this installation.
+					Backup: central.RunnerAdapter{Runner: backupRunner},
+					// upgrade_official downloads the official, verified bundle, records the
+					// update run first, then hands it to the updater.
+					Upgrade: &central.OfficialUpgrade{
+						ServerURL: func(c context.Context) string {
+							if st, err := lc.Status(c); err == nil && strings.TrimSpace(st.URL) != "" {
+								return strings.TrimSpace(st.URL)
+							}
+							return strings.TrimSpace(cfg.CentralURL)
+						},
+						Identity:    func() identity.Identity { return idHolder.Current() },
+						Version:     func() string { return buildinfo.Current().Version },
+						UpdateStore: reader,
+						Updater:     updater.NewClient(cfg.UpdaterURL, cfg.UpdaterToken),
+						// The updater checks the bundle's maintenance window against the
+						// installation's signed entitlement. A stored license that cannot be
+						// read or parsed fails the task (fail closed); no license at all means
+						// the installation is unlicensed and the updater's check is skipped,
+						// exactly like the dashboard update path.
+						LicensePayload: func(c context.Context) (*license.Payload, error) {
+							rec, err := reader.GetInstanceLicense(c)
+							if err != nil {
+								return nil, err
+							}
+							if rec == nil {
+								return nil, nil
+							}
+							var lp license.Payload
+							if err := json.Unmarshal(rec.Payload, &lp); err != nil {
+								return nil, err
+							}
+							return &lp, nil
+						},
+						Now: time.Now,
+					},
+					// Audit rows are tenant-scoped in the MDM trail. The task queue is
+					// installation-wide, so the row is written under the first tenant the
+					// server knows (single-tenant installs have exactly one); the task id in
+					// details keeps it traceable across tenants.
+					Audit: func(c context.Context, action, taskID, outcome, actor, mode string) {
+						tenants, terr := reader.ExpiryTenants(c)
+						if terr != nil || len(tenants) == 0 {
+							return
+						}
+						_ = reader.RecordAdminAudit(c, tenants[0],
+							store.AuditActor{Kind: "system", Identifier: "central:task"},
+							"central.task."+outcome, map[string]string{"action_type": action, "task_id": taskID, "actor": actor, "approval_mode": mode},
+							time.Now().UTC())
+					},
+				}
+				runner := central.NewTaskRunner(idHolder.Current().ID, central.PGStore{DB: reader}, liveCentralPolicy(live), executor, channel)
+				// A restart must resolve an upgrade task from the updater's own recorded outcome
+				// instead of assuming the worst (or worse, re-running it).
+				runner.UpdateRuns = reader
+				runner.Audit = func(c context.Context, outcome string, t central.Task) {
+					tenants, terr := reader.ExpiryTenants(c)
+					if terr != nil || len(tenants) == 0 {
+						return
+					}
+					mode := t.ApprovalMode
+					if mode == "" {
+						mode = approvalModeFor(t)
+					}
+					_ = reader.RecordAdminAudit(c, tenants[0],
+						store.AuditActor{Kind: "admin", Identifier: t.ApprovedBy},
+						"central.task."+outcome, map[string]string{"action_type": t.ActionType, "task_id": t.TaskID, "actor": t.ApprovedBy, "approval_mode": mode},
+						time.Now().UTC())
+				}
+				if err := runner.ReconcileStartup(ctx); err != nil {
+					slog.Warn("central task reconciliation failed", "error", err)
+				}
+				opts.CentralTasks = centralTaskAPI{runner: runner}
+				go runner.Run(ctx, channel.Poll, central.DefaultPollInterval)
 			}
 			go httpapi.StartUpdateScheduler(ctx, opts)
 			// Alert delivery (ADR 0010): the worker always runs and the sender reads the live

@@ -1614,9 +1614,33 @@ export type ApiLicense = {
   server_warning?: boolean
 }
 
+export type LicenseUpdateAction = 'register' | 'activate' | 'switch' | 'import'
+
+export type LicenseRegistrationRequest = {
+  action: LicenseUpdateAction
+  url?: string
+  code?: string
+  file?: unknown
+  confirm_offline?: boolean
+  /** SHA-256 fingerprint the MDM admin read from the central console out of band. */
+  expected_authority_fingerprint?: string
+}
+
+/** Normalizes a pasted authority fingerprint, or "" when it is not 64 lowercase hex. */
+export function normalizeAuthorityFingerprint(raw: string | null | undefined): string {
+  const trimmed = String(raw ?? '').trim().toLowerCase()
+  return /^[0-9a-f]{64}$/.test(trimmed) ? trimmed : ''
+}
+
+/** Display form of a fingerprint: grouped by 8 so a human can compare it out loud. */
+export function formatAuthorityFingerprint(raw: string | null | undefined): string {
+  const fp = normalizeAuthorityFingerprint(raw)
+  return fp ? fp.replace(/(.{8})/g, '$1 ').trim() : ''
+}
+
 export async function updateLicense(
   base: string,
-  body: { action: 'activate' | 'switch' | 'import'; url?: string; code?: string; file?: unknown; confirm_offline?: boolean },
+  body: LicenseRegistrationRequest,
 ) {
   const res = await fetch(base + '/v1/instance/license', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) })
   if (!res.ok) throw await readApiError(res)
@@ -1707,6 +1731,14 @@ export type ApiInstanceSettings = {
   /* Updates & agent rollout (pilot plan Task 16). */
   updates_window_enabled: boolean
   updates_window_time: string
+  /* Central console task policy (Item 258, Task 9). */
+  central_auto_approve_sync_license: boolean
+  central_auto_approve_backup: boolean
+  central_auto_approve_upgrade: boolean
+  central_maintenance_window_enabled: boolean
+  central_maintenance_window_start: string
+  central_maintenance_window_end: string
+  central_maintenance_window_timezone: string
   updates_channel: "stable" | "pilot" | string
   agent_update_channel: "stable" | "pilot" | string
   agent_update_rollout_percent: number
@@ -1839,6 +1871,61 @@ export async function fetchInstanceSettings(base: string, opts: ApiRequestOption
   const res = await fetchWithDeadline(base + "/v1/instance/settings", opts.signal, opts.credentials ?? "omit")
   if (!res.ok) throw await readApiError(res)
   return (await res.json()) as ApiInstanceSettings
+}
+
+/** One central-console task awaiting (or past) local approval. */
+export type ApiCentralTask = {
+  id: string
+  installation_id: string
+  action_type: "refresh_status" | "sync_license" | string
+  params: unknown
+  requires_approval: boolean
+  status: string
+  proposed_by_label?: string
+  proposed_at: string
+  expires_at: string
+  approved_by?: string
+  approval_mode?: string
+  decided_at?: string
+  finished_at?: string
+  result_summary?: string
+  result_meta?: unknown
+  error_message?: string
+}
+
+export async function fetchCentralTasks(base: string, credentials?: RequestCredentials): Promise<ApiCentralTask[]> {
+  const res = await fetchWithDeadline(base + "/v1/instance/central-tasks", undefined, credentials ?? "include")
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as { tasks?: ApiCentralTask[] }
+  return body.tasks ?? []
+}
+
+export async function approveCentralTask(base: string, id: string, credentials?: RequestCredentials): Promise<void> {
+  const res = await fetchWithDeadlineInit(base + "/v1/instance/central-tasks/" + encodeURIComponent(id) + "/approve", {
+    method: "POST",
+    headers: { Accept: "application/json" },
+    credentials: credentials ?? "include",
+  })
+  if (!res.ok) throw await readApiError(res)
+}
+
+export async function rejectCentralTask(base: string, id: string, reason: string, credentials?: RequestCredentials): Promise<void> {
+  const res = await fetchWithDeadlineInit(base + "/v1/instance/central-tasks/" + encodeURIComponent(id) + "/reject", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    credentials: credentials ?? "include",
+    body: JSON.stringify({ reason }),
+  })
+  if (!res.ok) throw await readApiError(res)
+}
+
+export async function pollCentralTasks(base: string, credentials?: RequestCredentials): Promise<void> {
+  const res = await fetchWithDeadlineInit(base + "/v1/instance/central-tasks/poll", {
+    method: "POST",
+    headers: { Accept: "application/json" },
+    credentials: credentials ?? "include",
+  })
+  if (!res.ok) throw await readApiError(res)
 }
 
 export async function saveInstanceSettings(base: string, patch: ApiInstanceSettingsPatch, credentials?: RequestCredentials): Promise<ApiInstanceSettings> {
@@ -1995,6 +2082,9 @@ export type ApiUpdateRun = {
   triggered_by?: string
   started_at: string
   finished_at?: string
+  /** The updater migrated the database (or restored it): an automatic downgrade is unsafe. */
+  migrations_applied?: boolean
+  db_restored?: boolean
 }
 
 export type ApiInstanceUpdatesResponse = {

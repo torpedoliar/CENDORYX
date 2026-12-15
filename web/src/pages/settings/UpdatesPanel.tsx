@@ -17,6 +17,13 @@ export type UpdatesDraftFields = {
   updates_channel: string
   agent_update_channel: string
   agent_update_rollout_percent: number
+  central_auto_approve_sync_license: boolean
+  central_auto_approve_backup: boolean
+  central_auto_approve_upgrade: boolean
+  central_maintenance_window_enabled: boolean
+  central_maintenance_window_start: string
+  central_maintenance_window_end: string
+  central_maintenance_window_timezone: string
 }
 
 type Props = {
@@ -38,6 +45,17 @@ function statusTone(status: string): 'ok' | 'danger' | 'warn' | 'info' {
   if (status === 'failed') return 'danger'
   if (status === 'rolled_back') return 'warn'
   return 'info'
+}
+
+// recoveryState maps an update run that did not end cleanly to the state a human must resolve.
+// After migrations ran (or the DB was restored), an automatic MSI downgrade is not safe, so
+// the panel shows a recovery state instead of offering one.
+function recoveryState(run: { status: string; migrations_applied?: boolean; db_restored?: boolean }): 'manual_recovery_required' | 'manual_check_required' | '' {
+  if (run.status === 'rolled_back' || run.status === 'failed') {
+    return run.migrations_applied || run.db_restored ? 'manual_recovery_required' : ''
+  }
+  if (run.status === 'running') return 'manual_check_required'
+  return ''
 }
 
 export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
@@ -234,6 +252,74 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
           </div>
 
           <div className="border-t border-line pt-3">
+            <MechLabel>{t('instance.updates.centralPolicyTitle')}</MechLabel>
+            <p className="mt-1 text-[12px] text-ink-3">{t('instance.updates.centralPolicyHint')}</p>
+            <label className="mt-2 flex items-center gap-2 text-[13px] font-medium">
+              <input
+                type="checkbox"
+                checked={draft.central_maintenance_window_enabled}
+                onChange={(e) => onUpdate({ central_maintenance_window_enabled: e.target.checked })}
+              />
+              {t('instance.field.central_maintenance_window_enabled')}
+            </label>
+            <div className="mt-2 grid gap-3 sm:grid-cols-3">
+              <FormRow label={t('instance.field.central_maintenance_window_start')} hint={t('instance.fieldHint.central_maintenance_window_start')}>
+                <input
+                  className={inputCls}
+                  value={draft.central_maintenance_window_start}
+                  placeholder="01:00"
+                  aria-label={t('instance.field.central_maintenance_window_start')}
+                  onChange={(e) => onUpdate({ central_maintenance_window_start: e.target.value })}
+                />
+              </FormRow>
+              <FormRow label={t('instance.field.central_maintenance_window_end')} hint={t('instance.fieldHint.central_maintenance_window_end')}>
+                <input
+                  className={inputCls}
+                  value={draft.central_maintenance_window_end}
+                  placeholder="04:00"
+                  aria-label={t('instance.field.central_maintenance_window_end')}
+                  onChange={(e) => onUpdate({ central_maintenance_window_end: e.target.value })}
+                />
+              </FormRow>
+              <FormRow label={t('instance.field.central_maintenance_window_timezone')} hint={t('instance.fieldHint.central_maintenance_window_timezone')}>
+                <input
+                  className={inputCls}
+                  value={draft.central_maintenance_window_timezone}
+                  placeholder="Asia/Jakarta"
+                  aria-label={t('instance.field.central_maintenance_window_timezone')}
+                  onChange={(e) => onUpdate({ central_maintenance_window_timezone: e.target.value })}
+                />
+              </FormRow>
+            </div>
+            <div className="mt-2 grid gap-2">
+              <label className="flex items-center gap-2 text-[13px]">
+                <input
+                  type="checkbox"
+                  checked={draft.central_auto_approve_sync_license}
+                  onChange={(e) => onUpdate({ central_auto_approve_sync_license: e.target.checked })}
+                />
+                {t('instance.field.central_auto_approve_sync_license')}
+              </label>
+              <label className="flex items-center gap-2 text-[13px]">
+                <input
+                  type="checkbox"
+                  checked={draft.central_auto_approve_backup}
+                  onChange={(e) => onUpdate({ central_auto_approve_backup: e.target.checked })}
+                />
+                {t('instance.field.central_auto_approve_backup')}
+              </label>
+              <label className="flex items-center gap-2 text-[13px]">
+                <input
+                  type="checkbox"
+                  checked={draft.central_auto_approve_upgrade}
+                  onChange={(e) => onUpdate({ central_auto_approve_upgrade: e.target.checked })}
+                />
+                {t('instance.field.central_auto_approve_upgrade')}
+              </label>
+            </div>
+          </div>
+
+          <div className="border-t border-line pt-3">
             <MechLabel>{t('instance.updates.agentRolloutTitle')}</MechLabel>
             <div className="mt-2 grid gap-3 sm:grid-cols-2">
               <FormRow label={t('instance.field.agent_update_channel')} hint={t('instance.fieldHint.agent_update_channel')}>
@@ -372,21 +458,34 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
-                {data.history.map((run) => (
+                {data.history.map((run) => {
+                  const recovery = recoveryState(run)
+                  return (
                   <tr key={run.id}>
                     <td className="px-3 py-2 whitespace-nowrap text-ink-2">{fmtIso(run.started_at)}</td>
                     <td className="px-3 py-2 font-mono text-[12px]">
                       {run.from_version || '?'} → {run.to_version || '?'}
                     </td>
                     <td className="px-3 py-2 text-ink-2">{run.trigger}</td>
-                    <td className="px-3 py-2"><Badge tone={statusTone(run.status)}>{run.status}</Badge></td>
+                    <td className="px-3 py-2">
+                      <Badge tone={recovery === 'manual_recovery_required' ? 'danger' : recovery ? 'warn' : statusTone(run.status)}>
+                        {recovery ? t('instance.centralTasks.statusLabel.' + recovery) : run.status}
+                      </Badge>
+                    </td>
                     <td className="px-3 py-2 text-[12px] text-ink-2">
-                      {run.rollback_reason || run.error_message
-                        ? formatUpdateErrorReason(run.rollback_reason || run.error_message, t)
-                        : (run.backup_path || '—')}
+                      {recovery === 'manual_recovery_required' ? (
+                        <span>{t('instance.updates.manualRecoveryNotice', { backup: run.backup_path || '—' })}</span>
+                      ) : recovery ? (
+                        <span>{t('instance.updates.manualCheckNotice')}</span>
+                      ) : run.rollback_reason || run.error_message ? (
+                        formatUpdateErrorReason(run.rollback_reason || run.error_message, t)
+                      ) : (
+                        run.backup_path || '—'
+                      )}
                     </td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </div>

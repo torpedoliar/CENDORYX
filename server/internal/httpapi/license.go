@@ -161,11 +161,12 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 		}))
 		mux.Handle("POST /v1/instance/license", requireWriteOrigin(requireInstanceAdmin(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
 			var in struct {
-				Action         string          `json:"action"`
-				URL            string          `json:"url"`
-				Code           string          `json:"code"`
-				File           json.RawMessage `json:"file"`
-				ConfirmOffline bool            `json:"confirm_offline"`
+				Action                       string          `json:"action"`
+				URL                          string          `json:"url"`
+				Code                         string          `json:"code"`
+				File                         json.RawMessage `json:"file"`
+				ConfirmOffline               bool            `json:"confirm_offline"`
+				ExpectedAuthorityFingerprint string          `json:"expected_authority_fingerprint"`
 			}
 			d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128<<10))
 			d.DisallowUnknownFields()
@@ -174,15 +175,23 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 				return
 			}
 			audit := store.SettingsAudit{TenantID: s.TenantID, Actor: store.AuditActor{Kind: "admin", Identifier: s.Email, ID: s.AdminID}}
-			if err := lc.ApplyWithOptions(r.Context(), in.Action, in.URL, in.Code, in.File, audit, optsNow(opts), licenseserver.ApplyOptions{ConfirmOffline: in.ConfirmOffline}); err != nil {
-				if errors.Is(err, licenseserver.ErrOfflineSwitchConfirmRequired) {
-					writeJSON(w, http.StatusConflict, statusResponse{Status: "offline_confirmation_required", Reason: err.Error()})
-					return
-				}
-				writeJSON(w, 422, statusResponse{Status: "license_error", Reason: err.Error()})
+			err := lc.ApplyWithOptions(r.Context(), in.Action, in.URL, in.Code, in.File, audit, optsNow(opts), licenseserver.ApplyOptions{
+				ConfirmOffline:               in.ConfirmOffline,
+				ExpectedAuthorityFingerprint: in.ExpectedAuthorityFingerprint,
+			})
+			switch {
+			case err == nil:
+				w.WriteHeader(204)
 				return
+			case errors.Is(err, licenseserver.ErrOfflineSwitchConfirmRequired):
+				writeJSON(w, http.StatusConflict, statusResponse{Status: "offline_confirmation_required", Reason: err.Error()})
+			case errors.Is(err, licenseserver.ErrAuthorityFingerprintMismatch):
+				writeJSON(w, 422, statusResponse{Status: "authority_fingerprint_mismatch", Reason: err.Error()})
+			case errors.Is(err, licenseserver.ErrUntrustedAuthority):
+				writeJSON(w, 422, statusResponse{Status: "untrusted_authority", Reason: err.Error()})
+			default:
+				writeJSON(w, 422, statusResponse{Status: "license_error", Reason: err.Error()})
 			}
-			w.WriteHeader(204)
 		}), opts))
 	}
 	if opts.License == nil {

@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,6 +22,7 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/identity"
+	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/release"
 )
@@ -112,6 +115,214 @@ func Activate(ctx context.Context, server, code string, id identity.Identity, ve
 		return license.File{}, errors.New("online activation must return a v2 license")
 	}
 	return f, err
+}
+
+// FetchAuthorityInfo reads the authority's public trust fingerprint. It is informational:
+// callers must compare the fingerprint through a trusted channel and verify the active key
+// against their own embedded ring before trusting anything the server says.
+func FetchAuthorityInfo(ctx context.Context, server string) (AuthorityTrustInfo, error) {
+	base, err := ServerURL(server)
+	if err != nil {
+		return AuthorityTrustInfo{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/v1/authority/info", nil)
+	if err != nil {
+		return AuthorityTrustInfo{}, err
+	}
+	resp, err := installationClient.Do(req)
+	if err != nil {
+		return AuthorityTrustInfo{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return AuthorityTrustInfo{}, fmt.Errorf("license server returned HTTP %d", resp.StatusCode)
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10+1))
+	if err != nil || len(raw) > 64<<10 {
+		return AuthorityTrustInfo{}, errors.New("could not read authority info")
+	}
+	var info AuthorityTrustInfo
+	if err := json.Unmarshal(raw, &info); err != nil {
+		return AuthorityTrustInfo{}, err
+	}
+	return info, nil
+}
+
+// ErrAuthorityFingerprintMismatch rejects a server whose public fingerprint was not the one
+// an admin confirmed out of band.
+var ErrAuthorityFingerprintMismatch = errors.New("authority fingerprint does not match the confirmed fingerprint")
+
+// ErrUntrustedAuthority rejects an authority that the built-in keyring does not already trust.
+var ErrUntrustedAuthority = errors.New("authority is not trusted by the built-in roots; use an official package that embeds this authority's public key")
+
+// TrustAuthorityInfo validates an untrusted /v1/authority/info read against the admin-confirmed
+// fingerprint and the built-in ring, without sending a code. Activation uses it so an explicit
+// fingerprint choice can never be ignored by the server.
+func TrustAuthorityInfo(info AuthorityTrustInfo, expectedFP string, ring license.KeyRing) error {
+	wantFP := strings.ToLower(strings.TrimSpace(expectedFP))
+	if len(wantFP) != 64 || !isLowerHex(wantFP) {
+		return ErrAuthorityFingerprintMismatch
+	}
+	if ring.Len() == 0 {
+		return ErrUntrustedAuthority
+	}
+	if subtle.ConstantTimeCompare([]byte(strings.ToLower(strings.TrimSpace(info.AuthorityFingerprint))), []byte(wantFP)) != 1 {
+		return ErrAuthorityFingerprintMismatch
+	}
+	if got := AuthorityFingerprintFromKeys(info.Keys); subtle.ConstantTimeCompare([]byte(got), []byte(wantFP)) != 1 {
+		return ErrAuthorityFingerprintMismatch
+	}
+	active, ok := ring.Lookup(info.ActiveKeyID)
+	if !ok || !keyInfoMatchesRing(info.Keys, info.ActiveKeyID, active) {
+		return ErrUntrustedAuthority
+	}
+	return nil
+}
+
+// Register links this installation to a central console using a one-time registration code.
+// Trust is proven, never acquired: the admin-confirmed fingerprint must match the server's
+// own claim, the active signing key must already be in ring, and the signed response must
+// verify against that same ring. The ring is never extended from server data or TLS.
+func Register(ctx context.Context, server, code, expectedAuthorityFP string, id identity.Identity, version string, now time.Time, ring license.KeyRing) (RegistrationResponse, error) {
+	if len(id.PrivateKey) != ed25519.PrivateKeySize {
+		return RegistrationResponse{}, errors.New("registration requires an installation signing key")
+	}
+	code = normalizeRegistrationCode(code)
+	if code == "" || len(code) > 64 {
+		return RegistrationResponse{}, errors.New("registration requires a valid one-time code")
+	}
+	wantFP := strings.ToLower(strings.TrimSpace(expectedAuthorityFP))
+	if len(wantFP) != 64 || !isLowerHex(wantFP) {
+		return RegistrationResponse{}, ErrAuthorityFingerprintMismatch
+	}
+	if ring.Len() == 0 {
+		return RegistrationResponse{}, ErrUntrustedAuthority
+	}
+	base, err := ServerURL(server)
+	if err != nil {
+		return RegistrationResponse{}, err
+	}
+	info, err := FetchAuthorityInfo(ctx, base)
+	if err != nil {
+		return RegistrationResponse{}, err
+	}
+	if err := TrustAuthorityInfo(info, wantFP, ring); err != nil {
+		return RegistrationResponse{}, err
+	}
+	req, err := SignRegistrationRequest(RegistrationPayload{
+		RegistrationCode: code,
+		InstanceID:       id.ID,
+		PublicKey:        id.Public().PublicKey,
+		KeyFingerprint:   id.Fingerprint,
+		Platform:         runtime.GOOS,
+		ServerVersion:    version,
+		Timestamp:        now.UTC().Format(time.RFC3339),
+	}, id.PrivateKey)
+	if err != nil {
+		return RegistrationResponse{}, err
+	}
+	var resp RegistrationResponse
+	if err := installationPost(ctx, base, "/v1/installations/register", req, &resp, http.StatusCreated); err != nil {
+		return RegistrationResponse{}, err
+	}
+	if err := resp.Verify(req, ring); err != nil {
+		return RegistrationResponse{}, err
+	}
+	if resp.Status != "registered" || resp.KeyID != info.ActiveKeyID || resp.Installation.ID != id.ID {
+		return RegistrationResponse{}, errors.New("invalid registration confirmation")
+	}
+	if !strings.EqualFold(resp.Installation.KeyFingerprint, id.Fingerprint) {
+		return RegistrationResponse{}, errors.New("registration confirmation is bound to a different installation key")
+	}
+	if subtle.ConstantTimeCompare([]byte(strings.ToLower(resp.AuthorityFingerprint)), []byte(wantFP)) != 1 {
+		return RegistrationResponse{}, ErrAuthorityFingerprintMismatch
+	}
+	return resp, nil
+}
+
+// keyInfoMatchesRing verifies that the key advertised for keyID carries exactly the material
+// already in the trusted ring.
+func keyInfoMatchesRing(keys []AuthorityKeyInfo, keyID string, trusted ed25519.PublicKey) bool {
+	for _, k := range keys {
+		if k.KeyID != keyID {
+			continue
+		}
+		if k.State == KeyStateRevoked {
+			return false
+		}
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(k.PublicKey))
+		if err != nil || len(raw) != ed25519.PublicKeySize {
+			return false
+		}
+		return subtle.ConstantTimeCompare(raw, trusted) == 1
+	}
+	return false
+}
+
+func isLowerHex(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// PollTasks fetches this installation's active task queue. The signed response is verified
+// against ring before any task is trusted; it never triggers execution by itself.
+func PollTasks(ctx context.Context, server string, id identity.Identity, now time.Time, ring license.KeyRing) (TaskPollResponse, error) {
+	if len(id.PrivateKey) != ed25519.PrivateKeySize {
+		return TaskPollResponse{}, errors.New("installation signing key unavailable")
+	}
+	if ring.Len() == 0 {
+		return TaskPollResponse{}, errors.New("task polling requires a trusted authority ring")
+	}
+	req, err := SignTaskPoll(TaskPollPayload{
+		InstanceID: id.ID, KeyFingerprint: id.Fingerprint, Timestamp: now.UTC().Format(time.RFC3339),
+	}, id.PrivateKey)
+	if err != nil {
+		return TaskPollResponse{}, err
+	}
+	var out TaskPollResponse
+	if err := installationPost(ctx, server, "/v1/installations/tasks/poll", req, &out, http.StatusOK); err != nil {
+		return TaskPollResponse{}, err
+	}
+	if err := out.Verify(req, ring); err != nil {
+		return TaskPollResponse{}, err
+	}
+	return out, nil
+}
+
+// ReportTask sends one task status change and verifies the signed acknowledgement. Any
+// license in the reply is returned raw for the caller to verify with its own keyring.
+func ReportTask(ctx context.Context, server string, id identity.Identity, report TaskReportPayload, now time.Time, ring license.KeyRing) (TaskReportResponse, error) {
+	if len(id.PrivateKey) != ed25519.PrivateKeySize {
+		return TaskReportResponse{}, errors.New("installation signing key unavailable")
+	}
+	if ring.Len() == 0 {
+		return TaskReportResponse{}, errors.New("task reporting requires a trusted authority ring")
+	}
+	if !ids.IsUUID(ids.Normalize(report.TaskID)) {
+		return TaskReportResponse{}, errors.New("task_id must be a canonical UUID")
+	}
+	report.InstanceID = id.ID
+	report.KeyFingerprint = id.Fingerprint
+	if strings.TrimSpace(report.Timestamp) == "" {
+		report.Timestamp = now.UTC().Format(time.RFC3339)
+	}
+	req, err := SignTaskReport(report, id.PrivateKey)
+	if err != nil {
+		return TaskReportResponse{}, err
+	}
+	var out TaskReportResponse
+	if err := installationPost(ctx, server, "/v1/installations/tasks/"+url.PathEscape(ids.Normalize(report.TaskID))+"/report", req, &out, http.StatusOK); err != nil {
+		return TaskReportResponse{}, err
+	}
+	if err := out.Verify(req, ring); err != nil {
+		return TaskReportResponse{}, err
+	}
+	return out, nil
 }
 
 // VerifiedFile validates the authority signature and v2 installation binding.

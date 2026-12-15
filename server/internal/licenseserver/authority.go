@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -234,6 +236,72 @@ func (a *Authority) signCheckInResponse(req CheckInRequest, resp *CheckInRespons
 	return nil
 }
 
+// signRegistrationResponse signs the acknowledgement with the active authority key, binding
+// the request and the persisted installation inside domain cendoryx/registration-response/v1.
+func (a *Authority) SignRegistrationResponse(req RegistrationRequest, resp *RegistrationResponse) error {
+	a.mu.RLock()
+	lk, ok := a.keys[a.activeID]
+	if !ok || lk.info.State != KeyStateActive || !lk.info.Active || len(lk.priv) != ed25519.PrivateKeySize {
+		a.mu.RUnlock()
+		return errors.New("no active authority key loaded")
+	}
+	resp.KeyID = a.activeID
+	b, err := resp.signingBytes(req)
+	if err != nil {
+		a.mu.RUnlock()
+		return err
+	}
+	sig := ed25519.Sign(lk.priv, b)
+	a.mu.RUnlock()
+	resp.Signature = base64.StdEncoding.EncodeToString(sig)
+	return nil
+}
+
+// signWithActive reads the active key id and signs b while holding one read lock, so the id
+// reported to the caller is always the id of the key that produced the signature, even if a
+// rotation happens concurrently.
+func (a *Authority) signWithActive(b func(keyID string) ([]byte, error)) (string, string, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	lk, ok := a.keys[a.activeID]
+	if !ok || lk.info.State != KeyStateActive || !lk.info.Active || len(lk.priv) != ed25519.PrivateKeySize {
+		return "", "", errors.New("no active authority key loaded")
+	}
+	keyID := a.activeID
+	raw, err := b(keyID)
+	if err != nil {
+		return "", "", err
+	}
+	return keyID, base64.StdEncoding.EncodeToString(ed25519.Sign(lk.priv, raw)), nil
+}
+
+// SignTaskPollResponse signs a poll answer under the task-poll domain. The key id is part of
+// the signed bytes, so the bytes are built with the id read under the same lock that signs.
+func (a *Authority) SignTaskPollResponse(req TaskPollRequest, resp *TaskPollResponse) error {
+	keyID, sig, err := a.signWithActive(func(keyID string) ([]byte, error) {
+		resp.KeyID = keyID
+		return resp.signingBytes(req)
+	})
+	if err != nil {
+		return err
+	}
+	resp.KeyID, resp.Signature = keyID, sig
+	return nil
+}
+
+// SignTaskReportResponse signs a report acknowledgement under the task-report domain.
+func (a *Authority) SignTaskReportResponse(req TaskReportRequest, resp *TaskReportResponse) error {
+	keyID, sig, err := a.signWithActive(func(keyID string) ([]byte, error) {
+		resp.KeyID = keyID
+		return resp.signingBytes(req)
+	})
+	if err != nil {
+		return err
+	}
+	resp.KeyID, resp.Signature = keyID, sig
+	return nil
+}
+
 // NextKeyID returns the next sequential authority key ID that PrepareKey or RotateKey will allocate.
 func (a *Authority) NextKeyID() string {
 	a.mu.RLock()
@@ -301,6 +369,52 @@ func (a *Authority) PublicKeys() []AuthorityKeyInfo {
 }
 
 // PrepareKey creates the next numbered authority key (k2, k3, ...) in staged state (active=false).
+// AuthorityTrustInfo describes the authority's public trust fingerprint without private key material.
+type AuthorityTrustInfo struct {
+	AuthorityFingerprint string             `json:"authority_fingerprint"`
+	ActiveKeyID          string             `json:"active_key_id"`
+	Keys                 []AuthorityKeyInfo `json:"keys"`
+}
+
+// AuthorityFingerprint returns the SHA-256 hex digest over the sorted non-revoked
+// "<key_id>:<public_key>" entries, so an MDM admin can compare one short value through a
+// trusted channel instead of transcribing every key. It is derived only from public data.
+func (a *Authority) AuthorityFingerprint() string {
+	return AuthorityFingerprintFromKeys(a.PublicKeys())
+}
+
+// AuthorityFingerprintFromKeys computes the canonical fingerprint over public key info,
+// ignoring revoked keys and input order (sorted by key_id).
+func AuthorityFingerprintFromKeys(keys []AuthorityKeyInfo) string {
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if k.State == KeyStateRevoked {
+			continue
+		}
+		parts = append(parts, k.KeyID+":"+k.PublicKey)
+	}
+	sort.Strings(parts)
+	sum := sha256.Sum256([]byte(strings.Join(parts, ",")))
+	return hex.EncodeToString(sum[:])
+}
+
+// TrustInfo exposes the fingerprint, the active key id, and the non-revoked public keys.
+func (a *Authority) TrustInfo() AuthorityTrustInfo {
+	keys := a.PublicKeys()
+	filtered := make([]AuthorityKeyInfo, 0, len(keys))
+	for _, k := range keys {
+		if k.State == KeyStateRevoked {
+			continue
+		}
+		filtered = append(filtered, k)
+	}
+	return AuthorityTrustInfo{
+		AuthorityFingerprint: AuthorityFingerprintFromKeys(keys),
+		ActiveKeyID:          a.ActiveKeyID(),
+		Keys:                 filtered,
+	}
+}
+
 func (a *Authority) PrepareKey(ctx context.Context, minMDMVersion string, now time.Time) (AuthorityKeyRecord, error) {
 	a.opMu.Lock()
 	defer a.opMu.Unlock()

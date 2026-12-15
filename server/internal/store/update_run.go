@@ -25,6 +25,10 @@ type UpdateRun struct {
 	StartedAt      time.Time  `json:"started_at"`
 	FinishedAt     *time.Time `json:"finished_at,omitempty"`
 	NotifiedAt     *time.Time `json:"notified_at,omitempty"`
+	// MigrationsApplied and DBRestored are the updater's own evidence that the schema moved
+	// (or was rolled back): an upgrade task left mid-flight is never auto-downgraded after them.
+	MigrationsApplied bool `json:"migrations_applied,omitempty"`
+	DBRestored        bool `json:"db_restored,omitempty"`
 }
 
 // InsertUpdateRun inserts a new update_run row and returns it with generated id.
@@ -53,7 +57,15 @@ func (p *PG) InsertUpdateRun(ctx context.Context, run UpdateRun) (UpdateRun, err
 }
 
 // FinishUpdateRun updates a running update_run row once completed, rolled back, or failed.
+// migrationsApplied and dbRestored carry the updater's own evidence; both are sticky, so a
+// later reconciliation can never clear what an earlier one recorded.
 func (p *PG) FinishUpdateRun(ctx context.Context, id, status, toVersion, backupPath, rollbackReason, errMsg string, finishedAt time.Time) error {
+	return p.FinishUpdateRunWithEvidence(ctx, id, status, toVersion, backupPath, rollbackReason, errMsg, finishedAt, false, false)
+}
+
+// FinishUpdateRunWithEvidence finishes a run and records whether migrations ran or the
+// database was restored during the attempt.
+func (p *PG) FinishUpdateRunWithEvidence(ctx context.Context, id, status, toVersion, backupPath, rollbackReason, errMsg string, finishedAt time.Time, migrationsApplied, dbRestored bool) error {
 	if !ids.IsUUID(id) {
 		return errors.New("update run id must be a UUID")
 	}
@@ -63,9 +75,12 @@ func (p *PG) FinishUpdateRun(ctx context.Context, id, status, toVersion, backupP
 	if _, err := p.pool.Exec(ctx, `UPDATE public.update_run
 		SET status = $2, to_version = COALESCE(NULLIF($3, ''), to_version),
 			backup_path = COALESCE(NULLIF($4, ''), backup_path),
-			rollback_reason = $5, error_message = $6, finished_at = $7
+			rollback_reason = $5, error_message = $6, finished_at = $7,
+			migrations_applied = migrations_applied OR $8,
+			db_restored = db_restored OR $9
 		WHERE id = $1::uuid`,
 		ids.Normalize(id), status, toVersion, backupPath, rollbackReason, errMsg, finishedAt.UTC(),
+		migrationsApplied, dbRestored,
 	); err != nil {
 		return fmt.Errorf("finish update run: %w", err)
 	}
@@ -124,7 +139,8 @@ func (p *PG) ListUpdateRuns(ctx context.Context, limit int) ([]UpdateRun, error)
 		limit = 200
 	}
 	rows, err := p.pool.Query(ctx, `SELECT id::text, product, from_version, to_version, trigger, status,
-		backup_path, rollback_reason, error_message, triggered_by, updater_run_id, started_at, finished_at, notified_at
+		backup_path, rollback_reason, error_message, triggered_by, updater_run_id, started_at, finished_at, notified_at,
+		migrations_applied, db_restored
 		FROM public.update_run
 		ORDER BY started_at DESC, id DESC
 		LIMIT $1`, limit)
@@ -136,7 +152,8 @@ func (p *PG) ListUpdateRuns(ctx context.Context, limit int) ([]UpdateRun, error)
 	for rows.Next() {
 		var r UpdateRun
 		if err := rows.Scan(&r.ID, &r.Product, &r.FromVersion, &r.ToVersion, &r.Trigger, &r.Status,
-			&r.BackupPath, &r.RollbackReason, &r.ErrorMessage, &r.TriggeredBy, &r.UpdaterRunID, &r.StartedAt, &r.FinishedAt, &r.NotifiedAt); err != nil {
+			&r.BackupPath, &r.RollbackReason, &r.ErrorMessage, &r.TriggeredBy, &r.UpdaterRunID, &r.StartedAt, &r.FinishedAt, &r.NotifiedAt,
+			&r.MigrationsApplied, &r.DBRestored); err != nil {
 			return nil, fmt.Errorf("scan update run: %w", err)
 		}
 		out = append(out, r)

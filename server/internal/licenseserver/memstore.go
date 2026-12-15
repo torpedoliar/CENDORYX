@@ -12,54 +12,61 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/release"
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 )
 
 // MemStore is an in-memory Store for unit and HTTP surface tests.
 type MemStore struct {
-	mu            sync.Mutex
-	authorityKeys map[string]AuthorityKeyRecord
-	operators     map[string]Operator
-	totpLastSteps map[string]int64
-	sessions      map[string]OperatorSession
-	throttle      map[string]ThrottleState
-	throttleLast  map[string]time.Time
-	customers     map[string]Customer
-	installations map[string]Installation
-	codes         map[string]ActivationCode
-	licenses      map[string]IssuedLicense
-	licenseSeq    map[string]int64
-	nextLicSeq    int64
-	releaseTokens map[string]ReleaseToken
-	releases      map[string]ReleaseRecord
-	releaseLockMu sync.Mutex
-	releaseLocks  map[string]*sync.Mutex
-	setupState    SetupState
-	settings      map[string][]byte
-	backupRuns    []BackupRun
-	updateRuns    []UpdateRun
-	audit         []AuditEntry
-	nextAuditID   int64
+	mu                sync.Mutex
+	authorityKeys     map[string]AuthorityKeyRecord
+	operators         map[string]Operator
+	totpLastSteps     map[string]int64
+	sessions          map[string]OperatorSession
+	throttle          map[string]ThrottleState
+	throttleLast      map[string]time.Time
+	customers         map[string]Customer
+	installations     map[string]Installation
+	codes             map[string]ActivationCode
+	registrationCodes map[string]RegistrationCode
+	activities        []InstallationActivity
+	nextActivityID    int64
+	remoteTasks       map[string]RemoteTask
+	licenses          map[string]IssuedLicense
+	licenseSeq        map[string]int64
+	nextLicSeq        int64
+	releaseTokens     map[string]ReleaseToken
+	releases          map[string]ReleaseRecord
+	releaseLockMu     sync.Mutex
+	releaseLocks      map[string]*sync.Mutex
+	setupState        SetupState
+	settings          map[string][]byte
+	backupRuns        []BackupRun
+	updateRuns        []UpdateRun
+	audit             []AuditEntry
+	nextAuditID       int64
 }
 
 func NewMemStore() *MemStore {
 	return &MemStore{
-		authorityKeys: make(map[string]AuthorityKeyRecord),
-		operators:     make(map[string]Operator),
-		totpLastSteps: make(map[string]int64),
-		sessions:      make(map[string]OperatorSession),
-		throttle:      make(map[string]ThrottleState),
-		throttleLast:  make(map[string]time.Time),
-		customers:     make(map[string]Customer),
-		installations: make(map[string]Installation),
-		codes:         make(map[string]ActivationCode),
-		licenses:      make(map[string]IssuedLicense),
-		licenseSeq:    make(map[string]int64),
-		releaseTokens: make(map[string]ReleaseToken),
-		releases:      make(map[string]ReleaseRecord),
-		releaseLocks:  make(map[string]*sync.Mutex),
-		settings:      make(map[string][]byte),
+		authorityKeys:     make(map[string]AuthorityKeyRecord),
+		operators:         make(map[string]Operator),
+		totpLastSteps:     make(map[string]int64),
+		sessions:          make(map[string]OperatorSession),
+		throttle:          make(map[string]ThrottleState),
+		throttleLast:      make(map[string]time.Time),
+		customers:         make(map[string]Customer),
+		installations:     make(map[string]Installation),
+		codes:             make(map[string]ActivationCode),
+		registrationCodes: make(map[string]RegistrationCode),
+		remoteTasks:       make(map[string]RemoteTask),
+		licenses:          make(map[string]IssuedLicense),
+		licenseSeq:        make(map[string]int64),
+		releaseTokens:     make(map[string]ReleaseToken),
+		releases:          make(map[string]ReleaseRecord),
+		releaseLocks:      make(map[string]*sync.Mutex),
+		settings:          make(map[string][]byte),
 	}
 }
 
@@ -808,6 +815,155 @@ func (m *MemStore) RevokeActivationCode(_ context.Context, id, actorID, actorLab
 	return ac, nil
 }
 
+func (m *MemStore) ListRegistrationCodes(context.Context) ([]RegistrationCode, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]RegistrationCode, 0, len(m.registrationCodes))
+	for _, rc := range m.registrationCodes {
+		if c, ok := m.customers[rc.CustomerID]; ok {
+			rc.CustomerName = c.Name
+		}
+		out = append(out, rc)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out, nil
+}
+
+func (m *MemStore) CreateRegistrationCode(_ context.Context, in RegistrationCodeCreate, now time.Time) (RegistrationCode, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cust, ok := m.customers[in.CustomerID]
+	if !ok {
+		return RegistrationCode{}, ErrNotFound
+	}
+	if !cust.Active {
+		return RegistrationCode{}, ErrCustomerInactive
+	}
+	for _, rc := range m.registrationCodes {
+		if rc.CodeHash == in.CodeHash {
+			return RegistrationCode{}, ErrDuplicate
+		}
+	}
+	id := newUUIDString()
+	rc := RegistrationCode{
+		ID:           id,
+		CustomerID:   in.CustomerID,
+		CustomerName: cust.Name,
+		CodeHash:     in.CodeHash,
+		CodePrefix:   registrationCodePrefix(id),
+		Label:        strings.TrimSpace(in.Label),
+		ExpiresAt:    in.ExpiresAt,
+		CreatedBy:    in.CreatedBy,
+		CreatedAt:    now,
+	}
+	m.registrationCodes[rc.ID] = rc
+	m.appendAuditLocked(now, "operator", in.CreatedBy, in.ActorLabel, "registration_code.create", "registration_code", rc.ID, map[string]any{
+		"customer_id": rc.CustomerID, "customer_name": cust.Name, "code_prefix": rc.CodePrefix, "expires_at": rc.ExpiresAt,
+	})
+	return rc, nil
+}
+
+func (m *MemStore) RevokeRegistrationCode(_ context.Context, id, actorID, actorLabel string, now time.Time) (RegistrationCode, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rc, ok := m.registrationCodes[id]
+	if !ok {
+		return RegistrationCode{}, ErrNotFound
+	}
+	if rc.RevokedAt != nil {
+		return RegistrationCode{}, ErrAlreadyRevoked
+	}
+	if rc.UsedAt != nil {
+		return RegistrationCode{}, ErrCodeUsed
+	}
+	rc.RevokedAt = &now
+	m.registrationCodes[id] = rc
+	m.appendAuditLocked(now, "operator", actorID, actorLabel, "registration_code.revoke", "registration_code", rc.ID, map[string]any{"code_prefix": rc.CodePrefix})
+	return rc, nil
+}
+
+func (m *MemStore) RedeemRegistrationCode(_ context.Context, codeHash string, payload RegistrationPayload, clientIP string, now time.Time) (Installation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var target *RegistrationCode
+	for _, rc := range m.registrationCodes {
+		if rc.CodeHash == codeHash {
+			cp := rc
+			target = &cp
+			break
+		}
+	}
+	if target == nil {
+		return Installation{}, ErrNotFound
+	}
+	if target.UsedAt != nil {
+		return Installation{}, ErrCodeUsed
+	}
+	if target.RevokedAt != nil {
+		return Installation{}, ErrCodeRevoked
+	}
+	if !now.Before(target.ExpiresAt) {
+		return Installation{}, ErrCodeExpired
+	}
+	cust, ok := m.customers[target.CustomerID]
+	if !ok {
+		return Installation{}, ErrNotFound
+	}
+	if !cust.Active {
+		return Installation{}, ErrCustomerInactive
+	}
+
+	instID := ids.Normalize(payload.InstanceID)
+	if !ids.IsUUID(instID) {
+		return Installation{}, ErrNotFound
+	}
+	newFP := strings.ToLower(strings.TrimSpace(payload.KeyFingerprint))
+	inst, exists := m.installations[instID]
+	if exists {
+		if inst.CustomerID != target.CustomerID {
+			return Installation{}, ErrCustomerMismatch
+		}
+		if !strings.EqualFold(inst.KeyFingerprint, newFP) {
+			return Installation{}, ErrInstallationKeyMismatch
+		}
+	} else {
+		inst = Installation{
+			ID:             instID,
+			CustomerID:     target.CustomerID,
+			PublicKey:      strings.TrimSpace(payload.PublicKey),
+			KeyFingerprint: newFP,
+			LicenseState:   "unlicensed",
+			CreatedAt:      now,
+		}
+	}
+	if s := strings.TrimSpace(payload.Name); s != "" {
+		inst.Name = s
+	}
+	if s := strings.TrimSpace(payload.Platform); s != "" {
+		inst.Platform = s
+	}
+	if s := strings.TrimSpace(payload.Region); s != "" {
+		inst.Region = s
+	}
+	if s := strings.TrimSpace(payload.ServerVersion); s != "" {
+		inst.ServerVersion = s
+	}
+	inst.LastIP = clientIP
+	inst.LastRegistrationAt = &now
+	inst.LastRegistrationStatus = "succeeded"
+	inst.UpdatedAt = now
+	m.installations[inst.ID] = inst
+
+	used := now
+	target.UsedAt = &used
+	target.UsedByInstallationID = inst.ID
+	m.registrationCodes[target.ID] = *target
+	m.appendAuditLocked(now, "installation", inst.ID, inst.Name, "installation.register", "installation", inst.ID, map[string]any{
+		"customer_id": target.CustomerID, "customer_name": cust.Name, "code_id": target.ID, "code_prefix": target.CodePrefix, "client_ip": clientIP,
+	})
+	return m.buildInstallationLocked(inst, now), nil
+}
+
 func (m *MemStore) RedeemActivationCode(_ context.Context, codeHash string, payload ActivationPayload, clientIP string, now time.Time, issueFn func(code ActivationCode) (IssuedLicense, error)) (Installation, IssuedLicense, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -898,6 +1054,268 @@ func (m *MemStore) RecordCheckIn(ctx context.Context, payload CheckInPayload, cl
 	return m.RecordCheckInWithTrustCaps(ctx, payload, clientIP, nil, now)
 }
 
+// ListCustomerInstallations returns one customer's installations, newest first.
+func (m *MemStore) ListCustomerInstallations(_ context.Context, customerID string, now time.Time) ([]Installation, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []Installation{}
+	for _, inst := range m.installations {
+		if inst.CustomerID != customerID {
+			continue
+		}
+		out = append(out, m.buildInstallationLocked(inst, now))
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
+	return out, nil
+}
+
+// ListInstallationActivity returns one installation's activity inside one customer.
+func (m *MemStore) ListInstallationActivity(_ context.Context, instID, customerID string, limit int) ([]InstallationActivity, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	out := []InstallationActivity{}
+	for i := len(m.activities) - 1; i >= 0 && len(out) < limit; i-- {
+		if m.activities[i].InstallationID == instID && m.activities[i].CustomerID == customerID {
+			out = append(out, m.activities[i])
+		}
+	}
+	return out, nil
+}
+
+// CreateRemoteTask stores an operator proposal for an installation that must exist.
+func (m *MemStore) CreateRemoteTask(_ context.Context, task RemoteTask, auditDetails map[string]any, now time.Time) (RemoteTask, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, ok := m.installations[task.InstallationID]
+	if !ok {
+		return RemoteTask{}, ErrNotFound
+	}
+	if task.CustomerID != "" && task.CustomerID != inst.CustomerID {
+		return RemoteTask{}, ErrCustomerMismatch
+	}
+	task.CustomerID = inst.CustomerID
+	task.ID = newUUIDString()
+	task.ProposedAt = now.UTC()
+	task.Status = TaskStatusPendingDelivery
+	m.remoteTasks[task.ID] = task
+	details := map[string]any{}
+	for k, v := range auditDetails {
+		details[k] = v
+	}
+	details["action_type"] = task.ActionType
+	details["requires_approval"] = task.RequiresApproval
+	details["expires_at"] = task.ExpiresAt
+	m.appendAuditLocked(now, "operator", task.ProposedBy, task.ProposedByLabel, "task.propose", "remote_task", task.ID, details)
+	m.nextActivityID++
+	oldRaw, _ := json.Marshal(map[string]any{})
+	newRaw, _ := json.Marshal(map[string]any{"action_type": task.ActionType, "status": task.Status})
+	m.activities = append(m.activities, InstallationActivity{
+		ID: m.nextActivityID, InstallationID: task.InstallationID, CustomerID: task.CustomerID,
+		OccurredAt: now, Kind: "task", Summary: "Task " + task.ActionType + " proposed",
+		OldState: oldRaw, NewState: newRaw, TaskID: task.ID,
+	})
+	return task, nil
+}
+
+func (m *MemStore) expireTasksLocked(instID string, now time.Time) {
+	expired := 0
+	for id, t := range m.remoteTasks {
+		if t.InstallationID != instID || !now.After(t.ExpiresAt) || taskStatusTerminal(t.Status) {
+			continue
+		}
+		t.Status = TaskStatusExpired
+		m.remoteTasks[id] = t
+		expired++
+	}
+	if expired > 0 {
+		m.appendAuditLocked(now, "system", "", "central", "task.expired", "installation", instID, map[string]any{"count": expired})
+	}
+}
+
+func (m *MemStore) ListRemoteTasks(_ context.Context, instID string, now time.Time) ([]RemoteTask, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.expireTasksLocked(instID, now)
+	out := []RemoteTask{}
+	for _, t := range m.remoteTasks {
+		if t.InstallationID == instID {
+			out = append(out, t)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ProposedAt.After(out[j].ProposedAt) })
+	return out, nil
+}
+
+func (m *MemStore) CancelRemoteTask(_ context.Context, instID, taskID, actorID, actorLabel string, now time.Time) (RemoteTask, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.remoteTasks[taskID]
+	if !ok || t.InstallationID != instID {
+		return RemoteTask{}, ErrNotFound
+	}
+	if taskStatusTerminal(t.Status) {
+		return RemoteTask{}, ErrTaskTerminal
+	}
+	prev := t.Status
+	t.Status = TaskStatusCancelled
+	m.remoteTasks[taskID] = t
+	m.appendAuditLocked(now, "operator", actorID, actorLabel, "task.cancel", "remote_task", taskID, map[string]any{
+		"previous_status": prev, "installation_id": instID,
+	})
+	return t, nil
+}
+
+func (m *MemStore) PollRemoteTasks(_ context.Context, instID string, now time.Time) ([]RemoteTask, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.expireTasksLocked(instID, now)
+	out := []RemoteTask{}
+	for id, t := range m.remoteTasks {
+		if t.InstallationID != instID || !t.ExpiresAt.After(now) {
+			continue
+		}
+		switch t.Status {
+		case TaskStatusPendingDelivery, TaskStatusDelivered, TaskStatusPendingCustomerApprove, TaskStatusApproved:
+			if t.Status == TaskStatusPendingDelivery {
+				delivered := now
+				t.Status = TaskStatusDelivered
+				t.DeliveredAt = &delivered
+				m.remoteTasks[id] = t
+			}
+			out = append(out, t)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ProposedAt.Before(out[j].ProposedAt) })
+	return out, nil
+}
+
+func (m *MemStore) ReportRemoteTask(_ context.Context, report TaskReportRequest, now time.Time, issue TaskLicenseIssuer) (RemoteTask, *IssuedLicense, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t, ok := m.remoteTasks[report.TaskID]
+	if !ok || t.InstallationID != report.InstanceID {
+		return RemoteTask{}, nil, ErrNotFound
+	}
+	if taskStatusTerminal(t.Status) {
+		if t.Status == report.Status {
+			return t, m.licenseForTaskLocked(t), nil
+		}
+		return RemoteTask{}, nil, ErrTaskTerminal
+	}
+	// Expiry wins over the same-status shortcut and over any late approval/execution report.
+	if !now.Before(t.ExpiresAt) && report.Status != TaskStatusExpired {
+		m.expireTaskLocked(t, now)
+		return RemoteTask{}, nil, ErrTaskExpired
+	}
+	if t.Status == report.Status {
+		return t, m.licenseForTaskLocked(t), nil
+	}
+	next, ok := taskTransitions(t.Status, report.Status, t.RequiresApproval)
+	if !ok {
+		return RemoteTask{}, nil, ErrTaskInvalidTransition
+	}
+	// Captured before the transition so the audit and activity trail keep the real prior state.
+	prevStatus := t.Status
+	t.Status = next
+	if s := strings.TrimSpace(report.Summary); s != "" {
+		t.ResultSummary = s
+	}
+	if len(report.Meta) > 0 {
+		t.ResultMeta = sanitizeReportMeta(report.Meta)
+	}
+	if s := strings.TrimSpace(report.Error); s != "" {
+		t.ErrorMessage = s
+	}
+	if next == TaskStatusApproved || next == TaskStatusRejected {
+		t.DecidedAt = &now
+	}
+	if next == TaskStatusExecuting && t.StartedAt == nil {
+		t.StartedAt = &now
+	}
+	if taskStatusTerminal(next) && t.FinishedAt == nil {
+		t.FinishedAt = &now
+	}
+	var issued *IssuedLicense
+	if next == TaskStatusApproved && t.ActionType == TaskActionSyncLicense {
+		if t.LicenseID != "" {
+			if l, ok := m.licenses[t.LicenseID]; ok {
+				cp := l
+				issued = &cp
+			}
+		} else {
+			if issue == nil {
+				return RemoteTask{}, nil, errors.New("sync_license approval requires a license issuer")
+			}
+			inst := m.installations[t.InstallationID]
+			lic, ierr := issue(t, m.buildInstallationLocked(inst, now))
+			if ierr != nil {
+				return RemoteTask{}, nil, ierr
+			}
+			lic.ID = newUUIDString()
+			lic.InstallationID = t.InstallationID
+			lic.CreatedAt = now
+			m.putLicenseLocked(lic)
+			inst.LicenseState = computeAuthoritativeLicenseState(&lic, now)
+			inst.UpdatedAt = now
+			m.installations[inst.ID] = inst
+			t.LicenseID = lic.ID
+			issued = &lic
+		}
+	}
+	m.remoteTasks[t.ID] = t
+	if action, ok := taskReportAudit[next]; ok {
+		m.appendAuditLocked(now, "installation", report.InstanceID, report.InstanceID, action, "remote_task", report.TaskID, map[string]any{
+			"installation_id": report.InstanceID, "status": next, "previous_status": prevStatus, "action_type": t.ActionType,
+		})
+	}
+	if taskStatusTerminal(next) {
+		// prevStatus is captured before the transition, so the trail never shows the new
+		// status as both sides of the diff.
+		oldRaw, _ := json.Marshal(map[string]string{"status": prevStatus})
+		newRaw, _ := json.Marshal(map[string]string{"status": next})
+		m.nextActivityID++
+		m.activities = append(m.activities, InstallationActivity{
+			ID: m.nextActivityID, InstallationID: t.InstallationID, CustomerID: t.CustomerID,
+			OccurredAt: now, Kind: "task", Summary: "Task " + t.ActionType + " " + next,
+			OldState: oldRaw, NewState: newRaw, TaskID: t.ID,
+		})
+	}
+	return t, issued, nil
+}
+
+// licenseForTaskLocked returns the license referenced by a task, if it still exists.
+func (m *MemStore) licenseForTaskLocked(t RemoteTask) *IssuedLicense {
+	if t.LicenseID == "" {
+		return nil
+	}
+	l, ok := m.licenses[t.LicenseID]
+	if !ok {
+		return nil
+	}
+	return &l
+}
+
+// expireTaskLocked marks one task expired with audit and activity.
+func (m *MemStore) expireTaskLocked(t RemoteTask, now time.Time) {
+	t.Status = TaskStatusExpired
+	t.FinishedAt = &now
+	m.remoteTasks[t.ID] = t
+	m.appendAuditLocked(now, "system", "", "central", "task.expired", "remote_task", t.ID, map[string]any{
+		"installation_id": t.InstallationID, "action_type": t.ActionType,
+	})
+	oldRaw, _ := json.Marshal(map[string]string{"status": t.Status})
+	newRaw, _ := json.Marshal(map[string]string{"status": TaskStatusExpired})
+	m.nextActivityID++
+	m.activities = append(m.activities, InstallationActivity{
+		ID: m.nextActivityID, InstallationID: t.InstallationID, CustomerID: t.CustomerID,
+		OccurredAt: now, Kind: "task", Summary: "Task " + t.ActionType + " expired",
+		OldState: oldRaw, NewState: newRaw, TaskID: t.ID,
+	})
+}
+
 func (m *MemStore) RecordCheckInWithTrustCaps(_ context.Context, payload CheckInPayload, clientIP string, caps *VerifiedTrustCaps, now time.Time) (Installation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -946,6 +1364,32 @@ func (m *MemStore) RecordCheckInWithTrustCaps(_ context.Context, payload CheckIn
 		inst.TrustedKeyIDs = nil
 		inst.TrustSource = ""
 		inst.TrustedKeysAt = nil
+	}
+	// Metadata-only inventory: only a health-bearing check-in advances the snapshot, so a
+	// legacy payload keeps the stored health and both snapshots intact.
+	if payload.Health != nil {
+		h := *payload.Health
+		inst.LastHealth = &h
+		newSnap := checkInSnapshot(payload, caps)
+		newSnap.LicenseState = inst.LicenseState
+		hasBaseline := !snapshotIsZero(inst.CurrentSnapshot)
+		if hasBaseline && !snapshotsEqual(inst.CurrentSnapshot, newSnap) {
+			inst.PreviousSnapshot = inst.CurrentSnapshot
+			oldRaw, _ := json.Marshal(inst.PreviousSnapshot)
+			newRaw, _ := json.Marshal(newSnap)
+			m.nextActivityID++
+			m.activities = append(m.activities, InstallationActivity{
+				ID:             m.nextActivityID,
+				InstallationID: inst.ID,
+				CustomerID:     inst.CustomerID,
+				OccurredAt:     now,
+				Kind:           "checkin_diff",
+				Summary:        "Check-in changed reported state",
+				OldState:       oldRaw,
+				NewState:       newRaw,
+			})
+		}
+		inst.CurrentSnapshot = newSnap
 	}
 	t := now
 	inst.LastCheckinAt = &t

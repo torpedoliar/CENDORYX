@@ -454,6 +454,164 @@
 
           <!-- TAB: INSTALASI -->
           <section id="tab-installations" class="tab-panel hidden">
+            <div class="card write-op" id="authority-fingerprint-display">
+              <div class="row-between">
+                <h2>Fingerprint Otoritas Saat Ini</h2>
+                <button type="button" id="copy-authority-fingerprint" class="btn small">Salin</button>
+              </div>
+              <p class="muted mt-xs">Bacakan nilai ini ke admin MDM pelanggan melalui kanal tepercaya (bukan email biasa). Admin MDM memasukkan fingerprint ini saat registrasi agar instalasinya hanya mempercayai otoritas ini.</p>
+              <code id="authority-fingerprint-value" class="input-mono" data-testid="authority-fingerprint">—</code>
+            </div>
+
+            <div class="card write-op" id="registration-code-card">
+              <h2>Buat Kode Registrasi MDM</h2>
+              <p class="muted mt-xs">Kode sekali pakai berumur pendek; setelah dipakai, instalasi MDM terhubung ke pelanggan yang dipilih. Riwayat hanya menyimpan label record, bukan karakter rahasia kode.</p>
+              <form id="reg-code-form" class="grid-form mt-sm">
+                <div class="field">
+                  <label for="reg-code-customer">Pelanggan</label>
+                  <select id="reg-code-customer" required></select>
+                </div>
+                <div class="field">
+                  <label for="reg-code-valid-minutes">Masa berlaku (menit, 5–1440)</label>
+                  <input id="reg-code-valid-minutes" class="tnum" type="number" min="5" max="1440" value="30" required />
+                </div>
+                <div class="field">
+                  <label for="reg-code-label">Label (opsional)</label>
+                  <input id="reg-code-label" type="text" maxlength="120" placeholder="mis. Pabrik Cikarang" />
+                </div>
+                <div class="row-actions">
+                  <button type="submit" class="btn primary">Buat Kode Registrasi</button>
+                </div>
+              </form>
+              <div id="reg-code-result" class="notice hidden">
+                <div><strong>Kode registrasi (tampil sekali):</strong></div>
+                <code id="reg-code-value" data-testid="generated-registration-code"></code>
+                <p class="mt-xs">Berikan kepada admin MDM bersama URL konsol dan fingerprint otoritas di atas. Kode tidak akan ditampilkan lagi.</p>
+                <button id="copy-registration-code" type="button" class="btn small mt-xs">Salin kode</button>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="row-between">
+                <h2>Riwayat Kode Registrasi</h2>
+              </div>
+              <div class="table-wrap">
+                <table id="reg-codes-table">
+                  <thead><tr><th>Label record</th><th>Pelanggan</th><th>Kedaluwarsa</th><th>Status</th><th>Aksi</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="row-between">
+                <h2>Instalasi per Pelanggan</h2>
+                <button type="button" id="refresh-installations-by-customer" class="btn">Muat Ulang</button>
+              </div>
+              <div id="installations-by-customer" class="customer-groups"></div>
+            </div>
+
+            <div id="installation-detail" class="card hidden">
+              <div class="row-between">
+                <h2>Detail Server — <span id="installation-detail-label"></span></h2>
+                <button type="button" id="installation-detail-close" class="btn small">Tutup</button>
+              </div>
+              <div class="subtabs" role="tablist">
+                <button type="button" class="btn small inst-tab active" id="inst-tab-summary" data-inst-tab="summary">Ringkasan</button>
+                <button type="button" class="btn small inst-tab" id="inst-tab-activity" data-inst-tab="activity">Aktivitas</button>
+                <button type="button" class="btn small inst-tab" id="inst-tab-license" data-inst-tab="license">Lisensi</button>
+                <button type="button" class="btn small inst-tab" id="inst-tab-tasks" data-inst-tab="tasks">Tugas</button>
+              </div>
+
+              <div id="inst-panel-summary" class="inst-panel">
+                <div id="inst-summary-meta" class="stack mt-sm"></div>
+                <div class="notice mt-sm" data-testid="connection-note">
+                  <strong>Putus koneksi tidak berarti server mati.</strong> Status hanya menjawab kapan server terakhir terlihat; jadwal perawatan atau jaringan bisa membuatnya terputus sementara.
+                </div>
+                <div id="inst-summary-health" class="stack mt-sm"></div>
+              </div>
+
+              <div id="inst-panel-activity" class="inst-panel hidden">
+                <div class="table-wrap">
+                  <table id="inst-activity-table">
+                    <thead><tr><th>Waktu</th><th>Jenis</th><th>Ringkasan</th><th>Status Lama</th><th>Status Terkini</th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+                <p id="inst-activity-empty" class="empty-state hidden">Belum ada aktivitas tercatat untuk server ini.</p>
+              </div>
+
+              <div id="inst-panel-license" class="inst-panel hidden">
+                <div id="inst-license-summary" class="stack mt-sm"></div>
+              </div>
+
+              <div id="inst-panel-tasks" class="inst-panel hidden">
+                <p class="muted">Antrean tugas resmi. Hanya <strong>refresh status</strong> (baca) dan <strong>sinkron lisensi</strong> yang dapat diusulkan saat ini; backup lokal dan upgrade paket resmi belum tersedia. Konsol ini tidak memiliki tombol eksekusi jarak jauh: eksekusi berjalan di MDM pelanggan setelah admin pelanggan menyetujuinya.</p>
+
+                <div id="inst-tasks-propose" class="write-op">
+                <form id="inst-task-form" class="grid-form mt-sm">
+                  <div class="field">
+                    <label for="inst-task-action">Aksi resmi</label>
+                    <select id="inst-task-action" required>
+                      <option value="refresh_status" selected>Refresh status (hanya baca)</option>
+                      <option value="sync_license">Sinkron lisensi (perlu persetujuan pelanggan)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="inst-task-expires">Berlaku (menit, 1–1440)</label>
+                    <input id="inst-task-expires" class="tnum" type="number" min="1" max="1440" value="30" required />
+                  </div>
+                  <div class="field">
+                    <label for="inst-task-window-start">Awal jendela perawatan (opsional)</label>
+                    <input id="inst-task-window-start" type="datetime-local" />
+                  </div>
+                  <div class="field">
+                    <label for="inst-task-window-end">Akhir jendela perawatan (opsional)</label>
+                    <input id="inst-task-window-end" type="datetime-local" />
+                  </div>
+                  <div id="inst-task-sync-params" class="grid-form hidden">
+                    <div class="field">
+                      <label for="inst-task-seats">Seat</label>
+                      <input id="inst-task-seats" class="tnum" type="number" min="1" max="1000000" value="10" />
+                    </div>
+                    <div class="field">
+                      <label for="inst-task-edition">Edisi</label>
+                      <select id="inst-task-edition">
+                        <option value="essential">essential</option>
+                        <option value="professional">professional</option>
+                        <option value="enterprise" selected>enterprise</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="inst-task-term">Jangka</label>
+                      <select id="inst-task-term">
+                        <option value="monthly">monthly</option>
+                        <option value="annual" selected>annual</option>
+                        <option value="perpetual">perpetual</option>
+                      </select>
+                    </div>
+                    <div class="field">
+                      <label for="inst-task-months">Bulan (1–120)</label>
+                      <input id="inst-task-months" class="tnum" type="number" min="1" max="120" value="12" />
+                    </div>
+                  </div>
+                  <div id="inst-tasks-propose-warning" class="notice warn hidden">Sinkron lisensi memerlukan persetujuan admin pelanggan di MDM sebelum dijalankan.</div>
+                  <div class="row-actions">
+                    <button type="submit" class="btn primary">Usulkan tugas</button>
+                  </div>
+                </form>
+                </div>
+
+                <div id="inst-tasks-placeholder" class="notice mt-sm">Belum ada tugas.</div>
+                <div id="inst-tasks-history" class="table-wrap hidden">
+                  <table id="inst-tasks-table">
+                    <thead><tr><th>Aksi</th><th>Status</th><th>Diusulkan</th><th>Kedaluwarsa</th><th>Aksi operator</th></tr></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
             <div class="card">
               <div class="row-between">
                 <h2>Instalasi Terdaftar</h2>

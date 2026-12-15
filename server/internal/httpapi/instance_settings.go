@@ -83,6 +83,14 @@ type instanceSettingsPatch struct {
 	UpdatesChannel            *string `json:"updates_channel"`
 	AgentUpdateChannel        *string `json:"agent_update_channel"`
 	AgentUpdateRolloutPercent *int    `json:"agent_update_rollout_percent"`
+	// Central console task policy (Item 258, Task 9).
+	CentralAutoApproveSyncLicense *bool   `json:"central_auto_approve_sync_license"`
+	CentralAutoApproveBackup      *bool   `json:"central_auto_approve_backup"`
+	CentralAutoApproveUpgrade     *bool   `json:"central_auto_approve_upgrade"`
+	CentralMaintenanceWindowOn    *bool   `json:"central_maintenance_window_enabled"`
+	CentralMaintenanceWindowStart *string `json:"central_maintenance_window_start"`
+	CentralMaintenanceWindowEnd   *string `json:"central_maintenance_window_end"`
+	CentralMaintenanceWindowTZ    *string `json:"central_maintenance_window_timezone"`
 }
 
 func handlePutInstanceSettings(w http.ResponseWriter, r *http.Request, svc *settings.Service, s store.Session) {
@@ -109,7 +117,11 @@ func handlePutInstanceSettings(w http.ResponseWriter, r *http.Request, svc *sett
 		BackupRetentionCount: in.BackupRetentionCount, BackupPassphrase: in.BackupPassphrase,
 		UpdatesWindowEnabled: in.UpdatesWindowEnabled, UpdatesWindowTime: in.UpdatesWindowTime,
 		UpdatesChannel: in.UpdatesChannel, AgentUpdateChannel: in.AgentUpdateChannel,
-		AgentUpdateRolloutPercent: in.AgentUpdateRolloutPercent,
+		AgentUpdateRolloutPercent:     in.AgentUpdateRolloutPercent,
+		CentralAutoApproveSyncLicense: in.CentralAutoApproveSyncLicense, CentralAutoApproveBackup: in.CentralAutoApproveBackup,
+		CentralAutoApproveUpgrade: in.CentralAutoApproveUpgrade, CentralMaintenanceWindowOn: in.CentralMaintenanceWindowOn,
+		CentralMaintenanceWindowStart: in.CentralMaintenanceWindowStart, CentralMaintenanceWindowEnd: in.CentralMaintenanceWindowEnd,
+		CentralMaintenanceWindowTimezone: in.CentralMaintenanceWindowTZ,
 	}, "admin:"+s.Email, store.SettingsAudit{TenantID: s.TenantID, Actor: actor})
 	var ve *settings.ValidationError
 	switch {

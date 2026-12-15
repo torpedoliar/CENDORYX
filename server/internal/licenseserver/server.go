@@ -30,26 +30,28 @@ import (
 const SessionCookie = "cendoryx_license_session"
 
 type Options struct {
-	Store                Store
-	Authority            *Authority
-	Box                  *secretbox.Box
-	ReleaseKeys          license.KeyRing
-	DataDir              string
-	BootstrapPath        string
-	DatabaseURL          string
-	PgDumpPath           string
-	BackupDumpFunc       func(context.Context, string) error
-	AllowedOrigins       []string
-	TrustProxy           bool
-	TrustProxyHops       int
-	TrustedProxies       []netip.Prefix
-	trustedProxies       *trustedProxyCache
-	CookieSecure         bool
-	PublicURL            string
-	SessionTTL           time.Duration
-	LoginPolicy          auth.LoginPolicy
-	LoginLimiter         *ratelimit.Limiter
-	DownloadLimiter      *ratelimit.Limiter
+	Store           Store
+	Authority       *Authority
+	Box             *secretbox.Box
+	ReleaseKeys     license.KeyRing
+	DataDir         string
+	BootstrapPath   string
+	DatabaseURL     string
+	PgDumpPath      string
+	BackupDumpFunc  func(context.Context, string) error
+	AllowedOrigins  []string
+	TrustProxy      bool
+	TrustProxyHops  int
+	TrustedProxies  []netip.Prefix
+	trustedProxies  *trustedProxyCache
+	CookieSecure    bool
+	PublicURL       string
+	SessionTTL      time.Duration
+	LoginPolicy     auth.LoginPolicy
+	LoginLimiter    *ratelimit.Limiter
+	DownloadLimiter *ratelimit.Limiter
+	// RegistrationLimiter bounds unauthenticated registration attempts per client IP.
+	RegistrationLimiter  *ratelimit.Limiter
 	ReadinessStaleWindow time.Duration
 	Now                  func() time.Time
 	CheckReady           func(context.Context) error
@@ -132,6 +134,9 @@ func NewHandler(opts Options) http.Handler {
 	}
 	if opts.DownloadLimiter == nil {
 		opts.DownloadLimiter = ratelimit.New(12, 30)
+	}
+	if opts.RegistrationLimiter == nil {
+		opts.RegistrationLimiter = ratelimit.New(10, 20)
 	}
 	opts.trustedProxies = &trustedProxyCache{}
 	if len(opts.TrustedProxies) > 0 {
@@ -564,6 +569,55 @@ func NewHandler(opts Options) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"installations": list})
 	}))
+	mux.Handle("GET /v1/customers/{id}/installations", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid customer id")
+			return
+		}
+		cust, err := opts.Store.GetCustomer(r.Context(), id)
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "customer not found")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to load customer")
+			return
+		}
+		list, err := opts.Store.ListCustomerInstallations(r.Context(), id, opts.now())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to list installations")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"customer": cust, "installations": list})
+	}))
+	// Activity is bound to (installation, customer) in the store query: the customer id comes
+	// from the caller (URL) but the row only exists if that pair really belongs together, so a
+	// viewer of one customer can never read another customer's trail by guessing ids.
+	mux.Handle("GET /v1/installations/{id}/activity", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		customerID := ids.Normalize(r.URL.Query().Get("customer_id"))
+		if !ids.IsUUID(id) || !ids.IsUUID(customerID) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "valid installation and customer ids are required")
+			return
+		}
+		inst, err := opts.Store.GetInstallation(r.Context(), id, opts.now())
+		if errors.Is(err, ErrNotFound) || (err == nil && inst.CustomerID != customerID) {
+			writeError(w, http.StatusNotFound, "not_found", "installation not found for that customer")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to load installation")
+			return
+		}
+		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+		acts, err := opts.Store.ListInstallationActivity(r.Context(), id, customerID, limit)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to list activity")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"installation": inst, "activity": acts})
+	}))
 	mux.Handle("GET /v1/installations/{id}", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
 		id := ids.Normalize(r.PathValue("id"))
 		if !ids.IsUUID(id) {
@@ -856,6 +910,98 @@ func NewHandler(opts Options) http.Handler {
 		})
 	})))
 
+	// Authority info & registration codes (Item 258, Task 2). Nothing here changes runtime
+	// MDM trust: the fingerprint is informational until the MDM admin confirms it manually.
+	mux.HandleFunc("GET /v1/authority/info", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, opts.Authority.TrustInfo())
+	})
+	mux.Handle("GET /v1/registration-codes", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		list, err := opts.Store.ListRegistrationCodes(r.Context())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to list registration codes")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"registration_codes": list})
+	}))
+	mux.Handle("POST /v1/registration-codes", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		var req struct {
+			CustomerID   string `json:"customer_id"`
+			Label        string `json:"label"`
+			ValidMinutes int    `json:"valid_minutes"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		custID := ids.Normalize(req.CustomerID)
+		if !ids.IsUUID(custID) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "valid customer_id is required")
+			return
+		}
+		if len(req.Label) > 120 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "registration code label must be <= 120 chars")
+			return
+		}
+		validMinutes := req.ValidMinutes
+		if validMinutes == 0 {
+			validMinutes = 30
+		}
+		if validMinutes < 5 || validMinutes > 1440 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "valid_minutes must be between 5 and 1440")
+			return
+		}
+		rawCode, err := generateRegistrationCode()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to generate code")
+			return
+		}
+		now := opts.now()
+		rc, err := opts.Store.CreateRegistrationCode(r.Context(), RegistrationCodeCreate{
+			CustomerID: custID,
+			CodeHash:   sha256HexString(normalizeRegistrationCode(rawCode)),
+			Label:      req.Label,
+			ExpiresAt:  now.Add(time.Duration(validMinutes) * time.Minute),
+			CreatedBy:  actor.ID,
+			ActorLabel: actor.Email,
+		}, now)
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "customer not found")
+			return
+		}
+		if errors.Is(err, ErrCustomerInactive) {
+			writeError(w, http.StatusConflict, "customer_inactive", "customer is inactive")
+			return
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to create registration code")
+			return
+		}
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"code":              rawCode,
+			"registration_code": rc,
+		})
+	})))
+	mux.Handle("POST /v1/registration-codes/{id}/revoke", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid registration code id")
+			return
+		}
+		rc, err := opts.Store.RevokeRegistrationCode(r.Context(), id, actor.ID, actor.Email, opts.now())
+		switch {
+		case errors.Is(err, ErrNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "registration code not found")
+		case errors.Is(err, ErrCodeUsed):
+			writeError(w, http.StatusConflict, "code_used", "registration code already redeemed")
+		case errors.Is(err, ErrAlreadyRevoked):
+			writeError(w, http.StatusConflict, "already_revoked", "registration code already revoked")
+		case err != nil:
+			writeError(w, http.StatusInternalServerError, "error", "failed to revoke registration code")
+		default:
+			writeJSON(w, http.StatusOK, rc)
+		}
+	})))
+
 	// Authority keys & Audit
 	mux.Handle("GET /v1/authority-keys", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
 		keys := opts.Authority.PublicKeys()
@@ -863,6 +1009,7 @@ func NewHandler(opts Options) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"keys":                  keys,
 			"active_key_id":         opts.Authority.ActiveKeyID(),
+			"authority_fingerprint": opts.Authority.AuthorityFingerprint(),
 			"embedded_license_keys": opts.Authority.EmbeddedKeysSnippet(),
 			"recovery_pack_stale":   pubSet.RecoveryPackStale,
 		})
@@ -1303,6 +1450,10 @@ func NewHandler(opts Options) http.Handler {
 	mux.HandleFunc("POST /v1/installations/checkin", func(w http.ResponseWriter, r *http.Request) {
 		handleInstallationCheckIn(w, r, opts)
 	})
+	mux.HandleFunc("POST /v1/installations/register", func(w http.ResponseWriter, r *http.Request) {
+		handleInstallationRegister(w, r, opts)
+	})
+	registerTaskRoutes(mux, opts)
 	registerUpdateRoutes(mux, opts)
 
 	// Embedded License Server UI
@@ -1500,6 +1651,68 @@ func handleInstallationActivate(w http.ResponseWriter, r *http.Request, opts Opt
 	}
 }
 
+// handleInstallationRegister redeems a one-time registration code for an installation whose
+// Ed25519 key ownership is proven by the request signature. The response is signed by the
+// authority so the MDM can confirm it reached the authority it already trusts; registering
+// never changes the MDM's own trust anchors.
+func handleInstallationRegister(w http.ResponseWriter, r *http.Request, opts Options) {
+	if opts.RegistrationLimiter != nil {
+		if ok, retry := opts.RegistrationLimiter.Take("reg:ip:" + clientIP(r, opts)); !ok {
+			writeRateLimited(w, retry, "too many registration attempts; try again later")
+			return
+		}
+	}
+	var req RegistrationRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
+	}
+	req.InstanceID = ids.Normalize(req.InstanceID)
+	req.KeyFingerprint = strings.ToLower(strings.TrimSpace(req.KeyFingerprint))
+	now := opts.now()
+	if _, err := VerifyRegistrationRequest(req, now); err != nil {
+		if errors.Is(err, ErrInvalidSignature) {
+			writeError(w, http.StatusUnauthorized, "invalid_signature", err.Error())
+		} else {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		}
+		return
+	}
+	codeHash := sha256HexString(normalizeRegistrationCode(req.RegistrationCode))
+	inst, err := opts.Store.RedeemRegistrationCode(r.Context(), codeHash, req.RegistrationPayload, clientIP(r, opts), now)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "unknown registration code")
+	case errors.Is(err, ErrCodeUsed):
+		writeError(w, http.StatusConflict, "code_used", "registration code has already been redeemed")
+	case errors.Is(err, ErrCodeExpired):
+		writeError(w, http.StatusGone, "code_expired", "registration code has expired")
+	case errors.Is(err, ErrCodeRevoked):
+		writeError(w, http.StatusGone, "code_revoked", "registration code has been revoked")
+	case errors.Is(err, ErrCustomerInactive):
+		writeError(w, http.StatusForbidden, "customer_inactive", "customer is inactive")
+	case errors.Is(err, ErrCustomerMismatch):
+		writeError(w, http.StatusConflict, "customer_mismatch", "installation belongs to a different customer")
+	case errors.Is(err, ErrInstallationKeyMismatch):
+		writeError(w, http.StatusConflict, "key_mismatch", "installation public key does not match registered identity")
+	case err != nil:
+		slog.Error("redeem registration code failed", "error", err)
+		writeError(w, http.StatusInternalServerError, "error", "registration failed")
+	default:
+		resp := RegistrationResponse{
+			Status:               "registered",
+			AuthorityFingerprint: opts.Authority.AuthorityFingerprint(),
+			Installation:         inst,
+			RegisteredAt:         now,
+		}
+		if err := opts.Authority.SignRegistrationResponse(req, &resp); err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "could not sign registration response")
+			return
+		}
+		writeJSON(w, http.StatusCreated, resp)
+	}
+}
+
 func handleInstallationCheckIn(w http.ResponseWriter, r *http.Request, opts Options) {
 	var req CheckInRequest
 	if err := decodeJSON(w, r, &req); err != nil {
@@ -1531,6 +1744,12 @@ func handleInstallationCheckIn(w http.ResponseWriter, r *http.Request, opts Opti
 			writeError(w, http.StatusBadRequest, "invalid_request", "last_update_at must be RFC3339")
 			return
 		}
+	}
+	// Health is a closed allowlist: decodeJSON already refuses unknown fields anywhere in the
+	// payload, and Validate rejects path-like backup names, raw hashes, and negative counters.
+	if err := req.Health.Validate(); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		return
 	}
 
 	now := opts.now()

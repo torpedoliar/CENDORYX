@@ -71,6 +71,10 @@ var (
 	ErrActiveKeyCannotRevoke         = errors.New("cannot revoke active authority key before activating a replacement")
 	ErrActiveKeyCannotRetire         = errors.New("cannot retire active authority key before activating a replacement")
 	ErrFleetNotReady                 = errors.New("installation fleet is not ready for authority key activation")
+	// Remote task queue errors (Task 8).
+	ErrTaskTerminal          = errors.New("task already reached a terminal state")
+	ErrTaskInvalidTransition = errors.New("task status transition is not allowed")
+	ErrTaskExpired           = errors.New("task has expired")
 )
 
 func ValidRole(role string) bool {
@@ -243,36 +247,42 @@ type CustomerInput struct {
 }
 
 type Installation struct {
-	ID                     string         `json:"id"`
-	CustomerID             string         `json:"customer_id"`
-	CustomerName           string         `json:"customer_name,omitempty"`
-	CustomerActive         bool           `json:"customer_active"`
-	Name                   string         `json:"name"`
-	Platform               string         `json:"platform"`
-	Region                 string         `json:"region"`
-	PublicKey              string         `json:"public_key"`
-	KeyFingerprint         string         `json:"key_fingerprint"`
-	ServerVersion          string         `json:"server_version"`
-	AgentVersion           string         `json:"agent_version"`
-	DeviceCount            int            `json:"device_count"`
-	SeatsUsed              int            `json:"seats_used"`
-	LicenseState           string         `json:"license_state"`
-	LastCheckinAt          *time.Time     `json:"last_checkin_at,omitempty"`
-	LastIP                 string         `json:"last_ip,omitempty"`
-	DuplicateWarning       bool           `json:"duplicate_warning"`
-	DuplicateWarningReason string         `json:"duplicate_warning_reason,omitempty"`
-	DuplicateWarningAt     *time.Time     `json:"duplicate_warning_at,omitempty"`
-	PinnedVersion          string         `json:"pinned_version,omitempty"`
-	LastUpdateStatus       string         `json:"last_update_status,omitempty"`
-	LastUpdateVersion      string         `json:"last_update_version,omitempty"`
-	LastUpdateAt           *time.Time     `json:"last_update_at,omitempty"`
-	TrustedKeyIDs          []string       `json:"trusted_key_ids,omitempty"`
-	TrustSource            string         `json:"trust_source,omitempty"`
-	TrustedKeysAt          *time.Time     `json:"trusted_keys_at,omitempty"`
-	LatestLicense          *IssuedLicense `json:"latest_license,omitempty"`
-	ExpiringSoon           bool           `json:"expiring_soon"`
-	CreatedAt              time.Time      `json:"created_at"`
-	UpdatedAt              time.Time      `json:"updated_at"`
+	ID                     string               `json:"id"`
+	CustomerID             string               `json:"customer_id"`
+	CustomerName           string               `json:"customer_name,omitempty"`
+	CustomerActive         bool                 `json:"customer_active"`
+	Name                   string               `json:"name"`
+	Platform               string               `json:"platform"`
+	Region                 string               `json:"region"`
+	PublicKey              string               `json:"public_key"`
+	KeyFingerprint         string               `json:"key_fingerprint"`
+	ServerVersion          string               `json:"server_version"`
+	AgentVersion           string               `json:"agent_version"`
+	DeviceCount            int                  `json:"device_count"`
+	SeatsUsed              int                  `json:"seats_used"`
+	LicenseState           string               `json:"license_state"`
+	LastCheckinAt          *time.Time           `json:"last_checkin_at,omitempty"`
+	LastIP                 string               `json:"last_ip,omitempty"`
+	DuplicateWarning       bool                 `json:"duplicate_warning"`
+	DuplicateWarningReason string               `json:"duplicate_warning_reason,omitempty"`
+	DuplicateWarningAt     *time.Time           `json:"duplicate_warning_at,omitempty"`
+	LastRegistrationAt     *time.Time           `json:"last_registration_at,omitempty"`
+	LastRegistrationStatus string               `json:"last_registration_status,omitempty"`
+	PinnedVersion          string               `json:"pinned_version,omitempty"`
+	LastUpdateStatus       string               `json:"last_update_status,omitempty"`
+	LastUpdateVersion      string               `json:"last_update_version,omitempty"`
+	LastUpdateAt           *time.Time           `json:"last_update_at,omitempty"`
+	TrustedKeyIDs          []string             `json:"trusted_key_ids,omitempty"`
+	TrustSource            string               `json:"trust_source,omitempty"`
+	TrustedKeysAt          *time.Time           `json:"trusted_keys_at,omitempty"`
+	LastHealth             *ReportedHealth      `json:"last_health,omitempty"`
+	PreviousSnapshot       InstallationSnapshot `json:"previous_snapshot"`
+	CurrentSnapshot        InstallationSnapshot `json:"current_snapshot"`
+	ConnectionState        string               `json:"connection_state"`
+	LatestLicense          *IssuedLicense       `json:"latest_license,omitempty"`
+	ExpiringSoon           bool                 `json:"expiring_soon"`
+	CreatedAt              time.Time            `json:"created_at"`
+	UpdatedAt              time.Time            `json:"updated_at"`
 }
 
 type ActivationCode struct {
@@ -306,6 +316,367 @@ type ActivationCodeCreate struct {
 	ExpiresAt      time.Time
 	CreatedBy      string
 	ActorLabel     string
+}
+
+type RegistrationCode struct {
+	ID string `json:"id"`
+	// CodePrefix is a display label, never part of the secret: the public record ID is short
+	// enough to identify the row, so no characters of the one-time code are ever exposed.
+	CodePrefix           string     `json:"code_prefix"`
+	CustomerID           string     `json:"customer_id"`
+	CustomerName         string     `json:"customer_name,omitempty"`
+	CodeHash             string     `json:"-"`
+	Label                string     `json:"label"`
+	ExpiresAt            time.Time  `json:"expires_at"`
+	UsedAt               *time.Time `json:"used_at,omitempty"`
+	UsedByInstallationID string     `json:"used_by_installation_id,omitempty"`
+	RevokedAt            *time.Time `json:"revoked_at,omitempty"`
+	CreatedBy            string     `json:"created_by,omitempty"`
+	CreatedAt            time.Time  `json:"created_at"`
+}
+
+// registrationCodePrefix returns the fixed metadata label shown in listings and audit logs.
+func registrationCodePrefix(id string) string {
+	return "CDX-REG-" + id[:8]
+}
+
+type RegistrationCodeCreate struct {
+	CustomerID string
+	CodeHash   string
+	Label      string
+	ExpiresAt  time.Time
+	CreatedBy  string
+	ActorLabel string
+}
+
+// RegistrationPayload is the canonical signed body sent by an installation to redeem a
+// one-time registration code. It carries identity proof, never private key material.
+type RegistrationPayload struct {
+	RegistrationCode string `json:"registration_code"`
+	InstanceID       string `json:"instance_id"`
+	PublicKey        string `json:"public_key"`
+	KeyFingerprint   string `json:"key_fingerprint"`
+	Name             string `json:"name,omitempty"`
+	Platform         string `json:"platform,omitempty"`
+	Region           string `json:"region,omitempty"`
+	ServerVersion    string `json:"server_version,omitempty"`
+	Timestamp        string `json:"timestamp"`
+}
+
+type RegistrationRequest struct {
+	RegistrationPayload
+	Signature string `json:"signature"`
+}
+
+// SignRegistrationRequest signs the canonical payload with the installation's Ed25519 key.
+func SignRegistrationRequest(p RegistrationPayload, priv ed25519.PrivateKey) (RegistrationRequest, error) {
+	p.RegistrationCode = normalizeRegistrationCode(p.RegistrationCode)
+	p.InstanceID = ids.Normalize(p.InstanceID)
+	p.KeyFingerprint = strings.ToLower(strings.TrimSpace(p.KeyFingerprint))
+	b, err := json.Marshal(p)
+	if err != nil {
+		return RegistrationRequest{}, err
+	}
+	sig := ed25519.Sign(priv, b)
+	return RegistrationRequest{RegistrationPayload: p, Signature: base64.StdEncoding.EncodeToString(sig)}, nil
+}
+
+// VerifyRegistrationRequest proves key ownership before a code is redeemed and returns the
+// verified public key. Error text stays actionable but never echoes the raw one-time code.
+func VerifyRegistrationRequest(req RegistrationRequest, now time.Time) (ed25519.PublicKey, error) {
+	if strings.TrimSpace(req.RegistrationCode) == "" {
+		return nil, errors.New("registration_code is required")
+	}
+	if !ids.IsUUID(ids.Normalize(req.InstanceID)) {
+		return nil, errors.New("instance_id must be a canonical UUID")
+	}
+	if err := validateInstallationMetadata(req.Name, req.Platform, req.Region, req.ServerVersion); err != nil {
+		return nil, err
+	}
+	pub, err := parseEd25519PublicAndFingerprint(req.PublicKey, req.KeyFingerprint)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkTimestamp(req.Timestamp, now, CheckInSkew); err != nil {
+		return nil, err
+	}
+	canonical, err := json.Marshal(req.RegistrationPayload)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyEd25519Sig(pub, canonical, req.Signature); err != nil {
+		return nil, err
+	}
+	return pub, nil
+}
+
+// TaskAction* is the closed set of official remote actions. Nothing outside this list may be
+// proposed: there is no shell, arbitrary command, or download-from-URL action by design.
+const (
+	TaskActionRefreshStatus   = "refresh_status"
+	TaskActionSyncLicense     = "sync_license"
+	TaskActionBackupLocal     = "backup_local"
+	TaskActionUpgradeOfficial = "upgrade_official"
+)
+
+const (
+	TaskStatusPendingDelivery        = "pending_delivery"
+	TaskStatusDelivered              = "delivered"
+	TaskStatusPendingCustomerApprove = "pending_customer_approval"
+	TaskStatusApproved               = "approved"
+	TaskStatusExecuting              = "executing"
+	TaskStatusSucceeded              = "succeeded"
+	TaskStatusFailed                 = "failed"
+	TaskStatusRejected               = "rejected"
+	TaskStatusExpired                = "expired"
+	TaskStatusCancelled              = "cancelled"
+	TaskStatusManualCheckRequired    = "manual_check_required"
+	TaskStatusManualRecoveryRequired = "manual_recovery_required"
+)
+
+// TaskActionAllowed reports whether action is one of the four official actions.
+func TaskActionAllowed(action string) bool {
+	switch action {
+	case TaskActionRefreshStatus, TaskActionSyncLicense, TaskActionBackupLocal, TaskActionUpgradeOfficial:
+		return true
+	}
+	return false
+}
+
+// TaskActionMutates reports whether the action changes installation state (and therefore needs
+// the customer admin's approval). refresh_status only reads.
+func TaskActionMutates(action string) bool {
+	return action == TaskActionSyncLicense || action == TaskActionBackupLocal || action == TaskActionUpgradeOfficial
+}
+
+// taskStatusTerminal reports whether a task can no longer change state.
+func taskStatusTerminal(status string) bool {
+	switch status {
+	case TaskStatusSucceeded, TaskStatusFailed, TaskStatusRejected, TaskStatusExpired,
+		TaskStatusCancelled, TaskStatusManualCheckRequired, TaskStatusManualRecoveryRequired:
+		return true
+	}
+	return false
+}
+
+// TaskSyncLicenseParams is the closed parameter set for a sync_license task.
+type TaskSyncLicenseParams struct {
+	Seats   int    `json:"seats"`
+	Edition string `json:"edition"`
+	Term    string `json:"term"`
+	Months  int    `json:"months"`
+}
+
+// RemoteTask is one operator proposal in the customer-scoped queue.
+type RemoteTask struct {
+	ID               string          `json:"id"`
+	InstallationID   string          `json:"installation_id"`
+	CustomerID       string          `json:"customer_id"`
+	ActionType       string          `json:"action_type"`
+	Params           json.RawMessage `json:"params"`
+	RequiresApproval bool            `json:"requires_approval"`
+	Status           string          `json:"status"`
+	ProposedBy       string          `json:"proposed_by,omitempty"`
+	ProposedByLabel  string          `json:"proposed_by_label,omitempty"`
+	ProposedAt       time.Time       `json:"proposed_at"`
+	ExpiresAt        time.Time       `json:"expires_at"`
+	DeliveredAt      *time.Time      `json:"delivered_at,omitempty"`
+	WindowStart      *time.Time      `json:"window_start,omitempty"`
+	WindowEnd        *time.Time      `json:"window_end,omitempty"`
+	DecidedByLabel   string          `json:"decided_by_label,omitempty"`
+	DecidedAt        *time.Time      `json:"decided_at,omitempty"`
+	StartedAt        *time.Time      `json:"started_at,omitempty"`
+	FinishedAt       *time.Time      `json:"finished_at,omitempty"`
+	ResultSummary    string          `json:"result_summary,omitempty"`
+	ResultMeta       json.RawMessage `json:"result_meta,omitempty"`
+	ErrorMessage     string          `json:"error_message,omitempty"`
+	// LicenseID is server-internal bookkeeping: the license issued for this task, if any.
+	// It is never accepted from an installation report and never serialized to clients.
+	LicenseID string `json:"-"`
+}
+
+// TaskPollPayload is the canonical signed body an installation sends to poll its queue.
+type TaskPollPayload struct {
+	InstanceID     string `json:"instance_id"`
+	KeyFingerprint string `json:"key_fingerprint"`
+	Timestamp      string `json:"timestamp"`
+	Nonce          string `json:"nonce,omitempty"`
+}
+
+type TaskPollRequest struct {
+	TaskPollPayload
+	Signature string `json:"signature"`
+}
+
+func SignTaskPoll(p TaskPollPayload, priv ed25519.PrivateKey) (TaskPollRequest, error) {
+	p.InstanceID = ids.Normalize(p.InstanceID)
+	p.KeyFingerprint = strings.ToLower(strings.TrimSpace(p.KeyFingerprint))
+	b, err := json.Marshal(p)
+	if err != nil {
+		return TaskPollRequest{}, err
+	}
+	return TaskPollRequest{TaskPollPayload: p, Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, b))}, nil
+}
+
+// VerifyTaskPoll proves key ownership and freshness for a poll request.
+func VerifyTaskPoll(req TaskPollRequest, pubB64 string, now time.Time) error {
+	if !ids.IsUUID(ids.Normalize(req.InstanceID)) {
+		return errors.New("instance_id must be a canonical UUID")
+	}
+	if err := checkTimestamp(req.Timestamp, now, CheckInSkew); err != nil {
+		return err
+	}
+	rawPub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pubB64))
+	if err != nil || len(rawPub) != ed25519.PublicKeySize {
+		return errors.New("stored installation public key is invalid")
+	}
+	canonical, err := json.Marshal(req.TaskPollPayload)
+	if err != nil {
+		return err
+	}
+	return verifyEd25519Sig(ed25519.PublicKey(rawPub), canonical, req.Signature)
+}
+
+// TaskPollResponse is the authority-signed answer to a poll, bound to the exact request.
+type TaskPollResponse struct {
+	KeyID     string          `json:"key_id,omitempty"`
+	Signature string          `json:"signature,omitempty"`
+	Tasks     []RemoteTask    `json:"tasks"`
+	License   json.RawMessage `json:"license,omitempty"`
+	PolledAt  time.Time       `json:"polled_at"`
+}
+
+func (r TaskPollResponse) signingBytes(req TaskPollRequest) ([]byte, error) {
+	r.Signature = ""
+	return json.Marshal(struct {
+		Domain   string           `json:"domain"`
+		Request  TaskPollRequest  `json:"request"`
+		Response TaskPollResponse `json:"response"`
+	}{"cendoryx/task-poll-response/v1", req, r})
+}
+
+func (r TaskPollResponse) Verify(req TaskPollRequest, ring license.KeyRing) error {
+	pub, ok := ring.Lookup(r.KeyID)
+	if !ok {
+		return license.ErrUnknownKeyID
+	}
+	b, err := r.signingBytes(req)
+	if err != nil {
+		return err
+	}
+	return verifyEd25519Sig(pub, b, r.Signature)
+}
+
+// TaskReportPayload is the canonical signed body an installation sends to report task status.
+type TaskReportPayload struct {
+	InstanceID     string          `json:"instance_id"`
+	KeyFingerprint string          `json:"key_fingerprint"`
+	TaskID         string          `json:"task_id"`
+	Status         string          `json:"status"`
+	Summary        string          `json:"summary,omitempty"`
+	Meta           json.RawMessage `json:"meta,omitempty"`
+	Error          string          `json:"error,omitempty"`
+	Timestamp      string          `json:"timestamp"`
+}
+
+type TaskReportRequest struct {
+	TaskReportPayload
+	Signature string `json:"signature"`
+}
+
+func SignTaskReport(p TaskReportPayload, priv ed25519.PrivateKey) (TaskReportRequest, error) {
+	p.InstanceID = ids.Normalize(p.InstanceID)
+	p.TaskID = ids.Normalize(p.TaskID)
+	p.KeyFingerprint = strings.ToLower(strings.TrimSpace(p.KeyFingerprint))
+	b, err := json.Marshal(p)
+	if err != nil {
+		return TaskReportRequest{}, err
+	}
+	return TaskReportRequest{TaskReportPayload: p, Signature: base64.StdEncoding.EncodeToString(ed25519.Sign(priv, b))}, nil
+}
+
+// VerifyTaskReport proves key ownership and freshness for a report request.
+func VerifyTaskReport(req TaskReportRequest, pubB64 string, now time.Time) error {
+	if !ids.IsUUID(ids.Normalize(req.InstanceID)) || !ids.IsUUID(ids.Normalize(req.TaskID)) {
+		return errors.New("instance_id and task_id must be canonical UUIDs")
+	}
+	if err := checkTimestamp(req.Timestamp, now, CheckInSkew); err != nil {
+		return err
+	}
+	rawPub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pubB64))
+	if err != nil || len(rawPub) != ed25519.PublicKeySize {
+		return errors.New("stored installation public key is invalid")
+	}
+	canonical, err := json.Marshal(req.TaskReportPayload)
+	if err != nil {
+		return err
+	}
+	return verifyEd25519Sig(ed25519.PublicKey(rawPub), canonical, req.Signature)
+}
+
+// TaskReportResponse is the authority-signed acknowledgement, optionally carrying a freshly
+// issued license so the MDM can verify it against the same ring before applying it.
+type TaskReportResponse struct {
+	KeyID      string          `json:"key_id,omitempty"`
+	Signature  string          `json:"signature,omitempty"`
+	Task       RemoteTask      `json:"task"`
+	License    json.RawMessage `json:"license,omitempty"`
+	ReportedAt time.Time       `json:"reported_at"`
+}
+
+func (r TaskReportResponse) signingBytes(req TaskReportRequest) ([]byte, error) {
+	r.Signature = ""
+	return json.Marshal(struct {
+		Domain   string             `json:"domain"`
+		Request  TaskReportRequest  `json:"request"`
+		Response TaskReportResponse `json:"response"`
+	}{"cendoryx/task-report-response/v1", req, r})
+}
+
+func (r TaskReportResponse) Verify(req TaskReportRequest, ring license.KeyRing) error {
+	pub, ok := ring.Lookup(r.KeyID)
+	if !ok {
+		return license.ErrUnknownKeyID
+	}
+	b, err := r.signingBytes(req)
+	if err != nil {
+		return err
+	}
+	return verifyEd25519Sig(pub, b, r.Signature)
+}
+
+// RegistrationResponse is the authority's signed acknowledgement of a registration. It binds
+// the request, the persisted installation, and the public trust fingerprint so the MDM can
+// prove it reached the authority it already trusts (domain cendoryx/registration-response/v1).
+type RegistrationResponse struct {
+	Status               string       `json:"status"`
+	KeyID                string       `json:"key_id,omitempty"`
+	AuthorityFingerprint string       `json:"authority_fingerprint"`
+	Installation         Installation `json:"installation"`
+	RegisteredAt         time.Time    `json:"registered_at"`
+	Signature            string       `json:"signature,omitempty"`
+}
+
+func (r RegistrationResponse) signingBytes(req RegistrationRequest) ([]byte, error) {
+	r.Signature = ""
+	return json.Marshal(struct {
+		Domain   string               `json:"domain"`
+		Request  RegistrationRequest  `json:"request"`
+		Response RegistrationResponse `json:"response"`
+	}{"cendoryx/registration-response/v1", req, r})
+}
+
+// Verify authenticates the response and binds it to the exact registration request.
+func (r RegistrationResponse) Verify(req RegistrationRequest, ring license.KeyRing) error {
+	pub, ok := ring.Lookup(r.KeyID)
+	if !ok {
+		return license.ErrUnknownKeyID
+	}
+	b, err := r.signingBytes(req)
+	if err != nil {
+		return err
+	}
+	return verifyEd25519Sig(pub, b, r.Signature)
 }
 
 type IssuedLicense struct {
@@ -359,18 +730,100 @@ type ActivationRequest struct {
 
 // CheckInPayload is the canonical signed body sent periodically by an activated installation.
 type CheckInPayload struct {
-	InstanceID        string `json:"instance_id"`
-	KeyFingerprint    string `json:"key_fingerprint"`
-	ServerVersion     string `json:"server_version,omitempty"`
-	AgentVersion      string `json:"agent_version,omitempty"`
-	DeviceCount       int    `json:"device_count"`
-	SeatsUsed         int    `json:"seats_used"`
-	LicenseState      string `json:"license_state,omitempty"`
-	LastUpdateStatus  string `json:"last_update_status,omitempty"`
-	LastUpdateVersion string `json:"last_update_version,omitempty"`
-	LastUpdateAt      string `json:"last_update_at,omitempty"`
-	Timestamp         string `json:"timestamp"`
-	Nonce             string `json:"nonce,omitempty"`
+	InstanceID        string          `json:"instance_id"`
+	KeyFingerprint    string          `json:"key_fingerprint"`
+	ServerVersion     string          `json:"server_version,omitempty"`
+	AgentVersion      string          `json:"agent_version,omitempty"`
+	DeviceCount       int             `json:"device_count"`
+	SeatsUsed         int             `json:"seats_used"`
+	LicenseState      string          `json:"license_state,omitempty"`
+	LastUpdateStatus  string          `json:"last_update_status,omitempty"`
+	LastUpdateVersion string          `json:"last_update_version,omitempty"`
+	LastUpdateAt      string          `json:"last_update_at,omitempty"`
+	Health            *ReportedHealth `json:"health,omitempty"`
+	Timestamp         string          `json:"timestamp"`
+	Nonce             string          `json:"nonce,omitempty"`
+}
+
+// ReportedHealth is the closed, metadata-only health allowlist an installation may report.
+// It deliberately has no device, user, credential, backup-content, raw-error, or backup-file
+// name fields: a backup file name can itself be sensitive, so the console only learns the
+// backup status, size, checksum, and time.
+type ReportedHealth struct {
+	DatabaseOK         bool   `json:"database_ok"`
+	DiskFreeBytes      int64  `json:"disk_free_bytes"`
+	CertificatesOK     bool   `json:"certificates_ok"`
+	UpdaterReachable   bool   `json:"updater_reachable"`
+	LastBackupStatus   string `json:"last_backup_status,omitempty"`
+	LastBackupSizeByte int64  `json:"last_backup_size_bytes"`
+	LastBackupSHA256   string `json:"last_backup_sha256,omitempty"`
+	LastBackupAt       string `json:"last_backup_at,omitempty"`
+}
+
+// InstallationSnapshot is the comparable subset of installation state used to show "what
+// changed since the last check-in" without storing any payload beyond the allowlist.
+type InstallationSnapshot struct {
+	ServerVersion       string   `json:"server_version,omitempty"`
+	AgentVersion        string   `json:"agent_version,omitempty"`
+	DeviceCount         int      `json:"device_count"`
+	SeatsUsed           int      `json:"seats_used"`
+	LicenseState        string   `json:"license_state,omitempty"`
+	LastUpdateStatus    string   `json:"last_update_status,omitempty"`
+	LastUpdateVersion   string   `json:"last_update_version,omitempty"`
+	DatabaseOK          bool     `json:"database_ok"`
+	DiskFreeBytes       int64    `json:"disk_free_bytes"`
+	CertificatesOK      bool     `json:"certificates_ok"`
+	UpdaterReachable    bool     `json:"updater_reachable"`
+	LastBackupStatus    string   `json:"last_backup_status,omitempty"`
+	LastBackupSizeBytes int64    `json:"last_backup_size_bytes"`
+	LastBackupSHA256    string   `json:"last_backup_sha256,omitempty"`
+	LastBackupAt        string   `json:"last_backup_at,omitempty"`
+	TrustedKeyIDs       []string `json:"trusted_key_ids,omitempty"`
+	TrustSource         string   `json:"trust_source,omitempty"`
+}
+
+// InstallationActivity is one append-only row of the customer-scoped activity trail.
+type InstallationActivity struct {
+	ID             int64           `json:"id"`
+	InstallationID string          `json:"installation_id"`
+	CustomerID     string          `json:"customer_id"`
+	OccurredAt     time.Time       `json:"occurred_at"`
+	Kind           string          `json:"kind"`
+	Summary        string          `json:"summary"`
+	OldState       json.RawMessage `json:"old_state"`
+	NewState       json.RawMessage `json:"new_state"`
+	TaskID         string          `json:"task_id,omitempty"`
+}
+
+func (h *ReportedHealth) Validate() error {
+	if h == nil {
+		return nil
+	}
+	if h.DiskFreeBytes < 0 {
+		return errors.New("health.disk_free_bytes must be >= 0")
+	}
+	if h.LastBackupSizeByte < 0 {
+		return errors.New("health.last_backup_size_bytes must be >= 0")
+	}
+	switch strings.TrimSpace(h.LastBackupStatus) {
+	case "", "running", "succeeded", "failed":
+	default:
+		return errors.New("health.last_backup_status must be empty, running, succeeded, or failed")
+	}
+	if sha := strings.TrimSpace(h.LastBackupSHA256); sha != "" {
+		if len(sha) != 64 || !isLowerHex(strings.ToLower(sha)) {
+			return errors.New("health.last_backup_sha256 must be empty or 64 hex chars")
+		}
+	}
+	if at := strings.TrimSpace(h.LastBackupAt); at != "" {
+		if _, err := time.Parse(time.RFC3339, at); err != nil {
+			return errors.New("health.last_backup_at must be RFC3339")
+		}
+	}
+	if h.LastBackupStatus == "" && (h.LastBackupSizeByte != 0 || strings.TrimSpace(h.LastBackupSHA256) != "" || strings.TrimSpace(h.LastBackupAt) != "") {
+		return errors.New("health.last_backup_* fields require last_backup_status")
+	}
+	return nil
 }
 
 type CheckInRequest struct {
@@ -620,7 +1073,77 @@ func enrichInstallation(inst Installation, now time.Time) Installation {
 			inst.ExpiringSoon = true
 		}
 	}
+	// Disconnection is not death: a silent installation is labeled "disconnected" so an
+	// operator never reads it as a dead server.
+	switch {
+	case inst.LastCheckinAt == nil:
+		inst.ConnectionState = "never_connected"
+	case now.Sub(*inst.LastCheckinAt) > 26*time.Hour:
+		inst.ConnectionState = "disconnected"
+	default:
+		inst.ConnectionState = "connected"
+	}
 	return inst
+}
+
+// snapshotIsZero reports whether no snapshot has been stored yet (all allowlisted fields
+// at their zero values).
+func snapshotIsZero(s InstallationSnapshot) bool {
+	zero, _ := json.Marshal(InstallationSnapshot{})
+	raw, _ := json.Marshal(s)
+	return bytes.Equal(raw, zero)
+}
+
+// snapshotsEqual compares the allowlisted fields, treating nil and empty key lists alike.
+func snapshotsEqual(a, b InstallationSnapshot) bool {
+	ab, _ := json.Marshal(a)
+	bb, _ := json.Marshal(b)
+	return bytes.Equal(ab, bb)
+}
+
+// nullableJSON passes nil through as SQL NULL so COALESCE keeps the stored column, and a
+// value as its jsonb literal otherwise.
+func nullableJSON(raw []byte) *string {
+	if len(raw) == 0 {
+		return nil
+	}
+	s := string(raw)
+	return &s
+}
+
+// jsonOrEmptyObject returns a valid jsonb literal, defaulting absent state to "{}".
+func jsonOrEmptyObject(raw []byte) string {
+	if len(raw) == 0 {
+		return "{}"
+	}
+	return string(raw)
+}
+
+// checkInSnapshot builds the new state for a check-in that carries a health report.
+func checkInSnapshot(payload CheckInPayload, caps *VerifiedTrustCaps) InstallationSnapshot {
+	snap := InstallationSnapshot{
+		ServerVersion:     strings.TrimSpace(payload.ServerVersion),
+		AgentVersion:      strings.TrimSpace(payload.AgentVersion),
+		DeviceCount:       payload.DeviceCount,
+		SeatsUsed:         payload.SeatsUsed,
+		LastUpdateStatus:  strings.TrimSpace(payload.LastUpdateStatus),
+		LastUpdateVersion: strings.TrimSpace(payload.LastUpdateVersion),
+	}
+	if payload.Health != nil {
+		snap.DatabaseOK = payload.Health.DatabaseOK
+		snap.DiskFreeBytes = payload.Health.DiskFreeBytes
+		snap.CertificatesOK = payload.Health.CertificatesOK
+		snap.UpdaterReachable = payload.Health.UpdaterReachable
+		snap.LastBackupStatus = strings.TrimSpace(payload.Health.LastBackupStatus)
+		snap.LastBackupSizeBytes = payload.Health.LastBackupSizeByte
+		snap.LastBackupSHA256 = strings.TrimSpace(payload.Health.LastBackupSHA256)
+		snap.LastBackupAt = strings.TrimSpace(payload.Health.LastBackupAt)
+	}
+	if caps != nil {
+		snap.TrustedKeyIDs = append([]string(nil), caps.TrustedKeyIDs...)
+		snap.TrustSource = caps.TrustSource
+	}
+	return snap
 }
 
 func sha256HexString(s string) string {
@@ -652,6 +1175,25 @@ func generateActivationCode() (string, error) {
 
 func normalizeActivationCode(code string) string {
 	return strings.ToUpper(strings.TrimSpace(code))
+}
+
+// normalizeRegistrationCode canonicalizes a one-time registration code before hashing.
+func normalizeRegistrationCode(code string) string {
+	return strings.ToUpper(strings.TrimSpace(code))
+}
+
+// generateRegistrationCode returns a one-time code in the CDX-REG-XXXXX-XXXXX shape using
+// the same unambiguous alphabet as activation codes (10 bytes -> ~49 bits of entropy).
+func generateRegistrationCode() (string, error) {
+	var buf [10]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		return "", err
+	}
+	chars := make([]byte, len(buf))
+	for i, b := range buf {
+		chars[i] = codeAlphabet[int(b)%len(codeAlphabet)]
+	}
+	return fmt.Sprintf("CDX-REG-%s-%s", string(chars[0:5]), string(chars[5:10])), nil
 }
 
 // UpdateRun records a self-update or rollback attempt in license_update_run (Task 16).

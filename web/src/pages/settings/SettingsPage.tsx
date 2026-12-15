@@ -5,9 +5,11 @@ import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
 import { PageHeader } from '../../components/ui2'
 import { FormRow, inputCls } from '../../components/Modal'
 import { tenant } from '../../mock/data'
+import { resolveApiBase } from '../../lib/api'
 import { LicenseCard } from './LicenseCard'
 import { LiveSettingsCard } from './LiveSettingsCard'
 import { InstanceSettingsCard } from './InstanceSettingsCard'
+import { CentralTasksPanel } from './CentralTasksPanel'
 import { SecurityCard } from './SecurityCard'
 import { useSession } from '../../app/AuthSession'
 
@@ -52,7 +54,7 @@ export function SettingsPage() {
   const { t } = useTranslation()
   // In API mode the live LicenseCard above is the only license on the page; a second,
   // sample "Enterprise · N seats" block would contradict it.
-  const { mode } = useSession()
+  const { mode, admin } = useSession()
   const [config, setConfig] = useState<Config>(fresh)
   const [saved, setSaved] = useState<Config>(fresh)
   const [nextId, setNextId] = useState(6)
@@ -84,6 +86,9 @@ export function SettingsPage() {
         <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
         <LicenseCard />
         <InstanceSettingsCard />
+        <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6">
+          {admin?.instance_admin === true && <CentralTasksPanel base={resolveApiBase() ?? ''} />}
+        </div>
         <LiveSettingsCard />
         <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6"><SecurityCard /></div>
       </div>

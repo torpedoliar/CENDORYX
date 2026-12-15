@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/buildinfo"
+	"github.com/cendoryx/cendoryx/server/internal/central"
 	"github.com/cendoryx/cendoryx/server/internal/identity"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/licenseserver"
@@ -411,6 +412,120 @@ type fakeNotifySender struct {
 func (f *fakeNotifySender) Send(_ context.Context, msg notify.Message) error {
 	f.msgs = append(f.msgs, msg)
 	return nil
+}
+
+func TestReconcileUpdateRunsFinalizesCentralUpgradeTask(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	started := now.Add(-2 * time.Minute)
+	finished := now.Add(-30 * time.Second)
+	const taskID = "55555555-5555-4555-8555-555555555555"
+
+	updSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/health" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "ok", "product": "cendoryx", "busy": false,
+			"history": []updater.RunRecord{{
+				ID: "upd-async-1", Product: release.ProductCendoryx, FromVersion: "0.2.0", ToVersion: "0.3.0",
+				Trigger: "manual", Status: "succeeded", StartedAt: started, FinishedAt: &finished,
+			}},
+		})
+	}))
+	defer updSrv.Close()
+
+	uStore := &memUpdateStore{runs: []store.UpdateRun{{
+		ID: "00000000-0000-0000-0000-0000000000b2", Product: release.ProductCendoryx,
+		FromVersion: "0.2.0", Trigger: "manual", Status: "running",
+		TriggeredBy: "central:" + taskID, UpdaterRunID: "upd-async-1", StartedAt: started,
+	}}}
+	fin := &recordingFinalizer{}
+	opts := Options{
+		TenantID:     "00000000-0000-0000-0000-000000000011",
+		UpdaterURL:   updSrv.URL,
+		UpdaterToken: "upd-secret-token-123456",
+		UpdateStore:  uStore,
+		CentralTasks: fin,
+		Now:          func() time.Time { return now },
+	}
+	reconcileUpdateRuns(context.Background(), opts)
+
+	if len(fin.calls) != 1 {
+		t.Fatalf("finalizer calls = %v, want 1", fin.calls)
+	}
+	got := fin.calls[0]
+	if got.taskID != taskID || got.updaterRunID != "upd-async-1" || got.outcome.Status != "succeeded" || got.toVersion != "0.3.0" {
+		t.Fatalf("finalize call = %+v", got)
+	}
+	// Already reconciled (status no longer running): the finalizer is not called again.
+	uStore.runs[0].Status = "succeeded"
+	reconcileUpdateRuns(context.Background(), opts)
+	if len(fin.calls) != 1 {
+		t.Fatalf("finalizer re-called: %v", fin.calls)
+	}
+}
+
+// TestReconcileUpdateRunsCarriesMigrationEvidence proves a rollback after migrations reaches
+// the task as manual recovery, with the updater's evidence persisted on the update_run row.
+func TestReconcileUpdateRunsCarriesMigrationEvidence(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	started := now.Add(-2 * time.Minute)
+	finished := now.Add(-30 * time.Second)
+	const taskID = "66666666-6666-4666-8666-666666666666"
+
+	updSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"status": "ok", "product": "cendoryx", "busy": false,
+			"history": []updater.RunRecord{{
+				ID: "upd-async-2", Product: release.ProductCendoryx, FromVersion: "0.2.0", ToVersion: "0.2.0",
+				Trigger: "manual", Status: "rolled_back", MigrationsApplied: true,
+				BackupFile: "pre-update-20261215T100000Z.dump", ErrorMessage: "health check failed",
+				StartedAt: started, FinishedAt: &finished,
+			}},
+		})
+	}))
+	defer updSrv.Close()
+
+	uStore := &memUpdateStore{runs: []store.UpdateRun{{
+		ID: "00000000-0000-0000-0000-0000000000c3", Product: release.ProductCendoryx,
+		FromVersion: "0.2.0", Trigger: "manual", Status: "running",
+		TriggeredBy: "central:" + taskID, UpdaterRunID: "upd-async-2", StartedAt: started,
+	}}}
+	fin := &recordingFinalizer{}
+	opts := Options{
+		TenantID:     "00000000-0000-0000-0000-000000000011",
+		UpdaterURL:   updSrv.URL,
+		UpdaterToken: "upd-secret-token-123456",
+		UpdateStore:  uStore,
+		CentralTasks: fin,
+		Now:          func() time.Time { return now },
+	}
+	reconcileUpdateRuns(context.Background(), opts)
+
+	if len(fin.calls) != 1 {
+		t.Fatalf("finalizer calls = %v", fin.calls)
+	}
+	out := fin.calls[0].outcome
+	if out.Status != "rolled_back" || !out.DatabaseMigrated || out.BackupRef != "pre-update-20261215T100000Z.dump" {
+		t.Fatalf("outcome = %+v, want rolled_back with migrations and the backup", out)
+	}
+}
+
+type finalizeCall struct {
+	taskID, updaterRunID, toVersion string
+	outcome                         central.UpdateRunOutcome
+}
+
+// recordingFinalizer is a CentralTasks that records finalize calls and does nothing else.
+type recordingFinalizer struct {
+	fakeCentralTasks
+	calls []finalizeCall
+}
+
+func (f *recordingFinalizer) FinalizeAsyncUpgrade(_ context.Context, taskID, updaterRunID string, out central.UpdateRunOutcome, toVersion, _ string) (bool, error) {
+	f.calls = append(f.calls, finalizeCall{taskID: taskID, updaterRunID: updaterRunID, toVersion: toVersion, outcome: out})
+	return true, nil
 }
 
 func TestReconcileUpdateRunsAuditsAndNotifiesOnce(t *testing.T) {

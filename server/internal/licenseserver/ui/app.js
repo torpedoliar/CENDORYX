@@ -4,6 +4,14 @@
     customers: [],
     installations: [],
     codes: [],
+    registrationCodes: [],
+    authorityFingerprint: '',
+    selectedInstallation: null,
+    selectedInstallationActivity: [],
+    selectedInstallationTasks: [],
+    installTasksStatus: '',
+    selectedInstallTab: 'summary',
+    installActivityStatus: '',
     keys: [],
     releases: [],
     releaseTokens: [],
@@ -131,7 +139,7 @@
       tbody.appendChild(tr);
     }
 
-    for (const selId of ['code-customer', 'offline-customer', 'rekey-customer']) {
+    for (const selId of ['code-customer', 'offline-customer', 'rekey-customer', 'reg-code-customer']) {
       const sel = $(selId);
       const prev = sel.value;
       clearEl(sel);
@@ -302,6 +310,446 @@
     }
   }
 
+  const CONNECTION_LABELS = {
+    connected: ['Terhubung', 'ok'],
+    disconnected: ['Terputus', 'warn'],
+    never_connected: ['Belum Pernah Check-in', '']
+  };
+
+  function connectionStateLabel(inst) {
+    const key = (inst && inst.connection_state) || 'never_connected';
+    return CONNECTION_LABELS[key] || ['Terputus', 'warn'];
+  }
+
+  // Customer -> server drill-down. Each group is built from the customers the server already
+  // scoped for this operator; counts and connection pills come from the same installation
+  // rows the detail panel uses, so a disconnected server is never called dead.
+  function renderInstallationsByCustomer() {
+    const host = $('installations-by-customer');
+    if (!host) return;
+    clearEl(host);
+    if (!state.customers.length) {
+      const empty = document.createElement('p');
+      empty.className = 'empty-state';
+      empty.textContent = 'Belum ada pelanggan terdaftar.';
+      host.appendChild(empty);
+      return;
+    }
+    for (const cust of state.customers) {
+      const group = document.createElement('section');
+      group.className = 'customer-group';
+      const head = document.createElement('div');
+      head.className = 'row-between';
+      const title = document.createElement('h3');
+      title.textContent = cust.name;
+      head.appendChild(title);
+      const insts = state.installations.filter((i) => i.customer_id === cust.id);
+      head.appendChild(pill(insts.length + ' server', insts.length ? 'ok' : ''));
+      group.appendChild(head);
+
+      if (!insts.length) {
+        const none = document.createElement('p');
+        none.className = 'muted';
+        none.textContent = 'Belum ada server terdaftar untuk pelanggan ini.';
+        group.appendChild(none);
+      } else {
+        const tableWrap = document.createElement('div');
+        tableWrap.className = 'table-wrap';
+        const table = document.createElement('table');
+        const thead = document.createElement('thead');
+        const hr = document.createElement('tr');
+        for (const label of ['Server', 'Status', 'Terakhir Terlihat', 'Lisensi', 'Peringatan']) hr.appendChild(cell(label));
+        thead.appendChild(hr);
+        table.appendChild(thead);
+        const tbody = document.createElement('tbody');
+        for (const inst of insts) {
+          const tr = document.createElement('tr');
+          tr.className = 'clickable-row';
+          tr.onclick = () => selectInstallation(inst.id);
+          const tdName = document.createElement('td');
+          const nameEl = document.createElement('strong');
+          nameEl.textContent = inst.name || inst.id;
+          tdName.appendChild(nameEl);
+          const meta = document.createElement('div');
+          meta.className = 'muted';
+          meta.textContent = inst.id;
+          tdName.appendChild(meta);
+          tr.appendChild(tdName);
+
+          const conn = connectionStateLabel(inst);
+          const tdConn = document.createElement('td');
+          tdConn.appendChild(pill(conn[0], conn[1]));
+          tr.appendChild(tdConn);
+
+          tr.appendChild(cell(fmtDate(inst.last_checkin_at)));
+          tr.appendChild(cell(inst.latest_license
+            ? inst.latest_license.edition + ' (' + inst.latest_license.seats + ')' + (inst.latest_license.revoked_at ? ' · dicabut' : '')
+            : 'Belum ada'));
+          const tdWarn = document.createElement('td');
+          if (inst.duplicate_warning) tdWarn.appendChild(pill('Identitas Ganda', 'bad'));
+          if (inst.expiring_soon) tdWarn.appendChild(pill('Segera Habis', 'warn'));
+          if (!inst.duplicate_warning && !inst.expiring_soon) tdWarn.textContent = '—';
+          tr.appendChild(tdWarn);
+          tbody.appendChild(tr);
+        }
+        table.appendChild(tbody);
+        tableWrap.appendChild(table);
+        group.appendChild(tableWrap);
+      }
+      host.appendChild(group);
+    }
+  }
+
+  function selectInstallation(id) {
+    const inst = state.installations.find((i) => i.id === id) || null;
+    state.selectedInstallation = inst;
+    state.selectedInstallationActivity = [];
+    state.selectedInstallationTasks = [];
+    state.installActivityStatus = inst ? 'loading' : '';
+    state.installTasksStatus = inst ? 'loading' : '';
+    renderInstallationDetail();
+    if (!inst) return;
+    api('GET', '/v1/installations/' + encodeURIComponent(inst.id) + '/tasks')
+      .then((res) => {
+        if (state.selectedInstallation !== inst) return;
+        state.selectedInstallationTasks = (res.data && res.data.tasks) || [];
+        state.installTasksStatus = 'ready';
+        renderInstallationDetail();
+      })
+      .catch(() => {
+        if (state.selectedInstallation !== inst) return;
+        state.installTasksStatus = 'error';
+        state.selectedInstallationTasks = [];
+        renderInstallationDetail();
+      });
+    // The activity read is customer-scoped on the server; send the id from the selected row.
+    api('GET', '/v1/installations/' + encodeURIComponent(inst.id) + '/activity?customer_id=' + encodeURIComponent(inst.customer_id) + '&limit=50')
+      .then((res) => {
+        if (state.selectedInstallation !== inst) return;
+        state.selectedInstallationActivity = (res.data && res.data.activity) || [];
+        state.installActivityStatus = 'ready';
+        renderInstallationDetail();
+      })
+      .catch((e) => {
+        if (state.selectedInstallation !== inst) return;
+        state.installActivityStatus = 'error';
+        state.selectedInstallationActivity = [];
+        renderInstallationDetail();
+        showAlert(e.message, true);
+      });
+  }
+
+  function switchInstallTab(tab) {
+    state.selectedInstallTab = tab;
+    renderInstallationDetail();
+  }
+
+  function renderSnapshotDiff(oldState, newState) {
+    const wrap = document.createElement('div');
+    wrap.className = 'diff-cell';
+    const keys = ['server_version', 'seats_used', 'license_state', 'last_update_status', 'last_backup_status'];
+    let any = false;
+    for (const key of keys) {
+      const before = oldState ? oldState[key] : undefined;
+      const after = newState ? newState[key] : undefined;
+      if ((before === undefined || before === '') && (after === undefined || after === '')) continue;
+      any = true;
+      const line = document.createElement('div');
+      line.textContent = key.replace(/_/g, ' ') + ': ' + (before === undefined || before === '' ? '—' : before) + ' → ' + (after === undefined || after === '' ? '—' : after);
+      wrap.appendChild(line);
+    }
+    if (!any) wrap.textContent = '—';
+    return wrap;
+  }
+
+  function renderInstallationDetail() {
+    const inst = state.selectedInstallation;
+    const panel = $('installation-detail');
+    if (!panel) return;
+    panel.classList.toggle('hidden', !inst);
+    if (!inst) return;
+    $('installation-detail-label').textContent = (inst.name || inst.id) + ' (' + (inst.customer_name || inst.customer_id) + ')';
+    for (const tab of ['summary', 'activity', 'license', 'tasks']) {
+      $('inst-panel-' + tab).classList.toggle('hidden', tab !== state.selectedInstallTab);
+      $('inst-tab-' + tab).classList.toggle('active', tab === state.selectedInstallTab);
+    }
+
+    const meta = $('inst-summary-meta');
+    clearEl(meta);
+    const conn = connectionStateLabel(inst);
+    const lines = [
+      ['Server', inst.server_version || '—'],
+      ['Agent', inst.agent_version || '—'],
+      ['Status koneksi', conn[0]],
+      ['Terakhir terlihat', fmtDate(inst.last_checkin_at)],
+      ['Lisensi', inst.latest_license ? inst.latest_license.edition + ' (' + inst.latest_license.seats + ')' : 'Belum ada'],
+      ['Seat terpakai', String(inst.seats_used || 0) + '/' + String(inst.device_count || 0)],
+      ['Registrasi terakhir', inst.last_registration_at ? fmtDate(inst.last_registration_at) + (inst.last_registration_status ? ' · ' + inst.last_registration_status : '') : '—']
+    ];
+    for (const [label, value] of lines) {
+      const row = document.createElement('div');
+      row.textContent = label + ': ' + value;
+      meta.appendChild(row);
+    }
+    meta.appendChild(pill(conn[0], conn[1]));
+
+    const health = $('inst-summary-health');
+    clearEl(health);
+    if (inst.last_health) {
+      const h = inst.last_health;
+      const rows = [
+        ['Database', h.database_ok ? 'OK' : 'Bermasalah'],
+        ['Disk bebas', h.disk_free_bytes ? String(h.disk_free_bytes) + ' byte' : '—'],
+        ['Sertifikat', h.certificates_ok ? 'OK' : 'Bermasalah'],
+        ['Updater', h.updater_reachable ? 'Terjangkau' : 'Tidak terjangkau'],
+        ['Backup terakhir', (h.last_backup_status || '—') + (h.last_backup_at ? ' · ' + fmtDate(h.last_backup_at) : '') + (h.last_backup_size_bytes ? ' · ' + String(h.last_backup_size_bytes) + ' byte' : '')]
+      ];
+      for (const [label, value] of rows) {
+        const row = document.createElement('div');
+        row.textContent = label + ': ' + value;
+        health.appendChild(row);
+      }
+    } else {
+      health.textContent = 'Belum ada laporan kesehatan. Server belum pernah check-in dengan metadata kesehatan.';
+    }
+
+    const tbody = $('inst-activity-table').querySelector('tbody');
+    clearEl(tbody);
+    const empty = $('inst-activity-empty');
+    for (const act of state.selectedInstallationActivity) {
+      const tr = document.createElement('tr');
+      tr.appendChild(cell(fmtDate(act.occurred_at)));
+      tr.appendChild(cell(act.kind));
+      tr.appendChild(cell(act.summary || '—'));
+      const tdOld = document.createElement('td');
+      const tdNew = document.createElement('td');
+      let oldState = null;
+      let newState = null;
+      try { oldState = JSON.parse(act.old_state || '{}'); } catch { oldState = null; }
+      try { newState = JSON.parse(act.new_state || '{}'); } catch { newState = null; }
+      tdOld.appendChild(renderSnapshotDiff(oldState, null));
+      tdNew.appendChild(renderSnapshotDiff(null, newState));
+      tr.appendChild(tdOld);
+      tr.appendChild(tdNew);
+      tbody.appendChild(tr);
+    }
+    if (state.installActivityStatus === 'loading') empty.textContent = 'Memuat aktivitas…';
+    else empty.textContent = 'Belum ada aktivitas tercatat untuk server ini.';
+    empty.classList.toggle('hidden', Boolean(state.selectedInstallationActivity.length) || state.installActivityStatus === 'loading');
+
+    const lic = $('inst-license-summary');
+    clearEl(lic);
+    if (inst.latest_license) {
+      const l = inst.latest_license;
+      const rows = [
+        ['Edisi', l.edition],
+        ['Seat', String(l.seats)],
+        ['Jangka', l.term],
+        ['Berakhir', fmtDate(l.expires_at)],
+        ['Dicabut', l.revoked_at ? fmtDate(l.revoked_at) + (l.revoked_reason ? ' · ' + l.revoked_reason : '') : 'Tidak']
+      ];
+      for (const [label, value] of rows) {
+        const row = document.createElement('div');
+        row.textContent = label + ': ' + (value || '—');
+        lic.appendChild(row);
+      }
+    } else {
+      lic.textContent = 'Belum ada lisensi diterbitkan untuk server ini.';
+    }
+
+    // Tasks tab: real queue rows, read-only. Execution happens on the MDM after its own
+    // admin approves; this console never offers a run button.
+    renderInstallationTasks();
+  }
+
+  // TASK_ACTIONS is the closed set this build can propose. backup_local and upgrade_official
+  // are deliberately absent: their executors do not exist yet, so offering them would let an
+  // operator queue work nothing can run.
+  const TASK_ACTIONS = {
+    refresh_status: { label: 'Refresh status', mutating: false },
+    sync_license: { label: 'Sinkron lisensi', mutating: true }
+  };
+
+  // canCancelTask mirrors the server rule: only before a terminal state.
+  const TASK_CANCELLABLE = ['pending_delivery', 'delivered', 'pending_customer_approval', 'approved'];
+
+  function canCancelTask(t) {
+    return Boolean(t && TASK_CANCELLABLE.includes(t.status));
+  }
+
+  function taskStatusLabel(status) {
+    const labels = {
+      pending_delivery: ['Menunggu pengiriman', ''],
+      delivered: ['Terkirim ke MDM', ''],
+      pending_customer_approval: ['Menunggu persetujuan pelanggan', 'warn'],
+      approved: ['Disetujui', 'ok'],
+      executing: ['Sedang dijalankan', 'warn'],
+      succeeded: ['Selesai', 'ok'],
+      failed: ['Gagal', 'bad'],
+      rejected: ['Ditolak', 'bad'],
+      expired: ['Kedaluwarsa', 'warn'],
+      cancelled: ['Dibatalkan', 'bad'],
+      manual_check_required: ['Perlu pemeriksaan manual', 'warn'],
+      manual_recovery_required: ['Perlu pemulihan manual', 'bad']
+    };
+    return labels[status] || [status, ''];
+  }
+
+  // taskBackupRef reads the pre-upgrade backup the MDM reported, if any. Only a basename is
+  // ever displayed; a path would be dropped rather than shown.
+  function taskBackupRef(t) {
+    let meta = t && t.result_meta;
+    if (typeof meta === 'string') {
+      try { meta = JSON.parse(meta); } catch { return ''; }
+    }
+    const ref = meta && typeof meta.backup_ref === 'string' ? meta.backup_ref : '';
+    if (!ref || ref.includes('/') || ref.includes('\\')) return '';
+    return ref;
+  }
+
+  function taskWindowValid() {
+    const start = $('inst-task-window-start').value;
+    const end = $('inst-task-window-end').value;
+    if (!start && !end) return true;
+    if (!start || !end) return false;
+    return new Date(end) > new Date(start);
+  }
+
+  function renderInstallationTasks() {
+    const host = $('inst-tasks-placeholder');
+    if (!host) return;
+    clearEl(host);
+    const history = $('inst-tasks-history');
+    const tbody = $('inst-tasks-table').querySelector('tbody');
+    clearEl(tbody);
+
+    if (state.installTasksStatus === 'loading') {
+      host.textContent = 'Memuat tugas…';
+      host.classList.remove('hidden');
+      history.classList.add('hidden');
+      return;
+    }
+    if (state.installTasksStatus === 'error') {
+      host.textContent = 'Tugas gagal dimuat.';
+      host.classList.remove('hidden');
+      history.classList.add('hidden');
+      return;
+    }
+    const tasks = state.selectedInstallationTasks || [];
+    host.classList.toggle('hidden', tasks.length > 0);
+    history.classList.toggle('hidden', tasks.length === 0);
+    if (!tasks.length) {
+      host.textContent = 'Belum ada tugas.';
+      return;
+    }
+    const canWrite = state.operator && (state.operator.role === 'owner' || state.operator.role === 'operator');
+    for (const t of tasks) {
+      const tr = document.createElement('tr');
+      tr.appendChild(cell(t.action_type, 'mono'));
+      const [label, tone] = taskStatusLabel(t.status);
+      const tdStatus = document.createElement('td');
+      tdStatus.appendChild(pill(label, tone));
+      // A recovery/check state also names the pre-upgrade backup when the MDM reported one.
+      // It is read-only metadata for the runbook: there is deliberately no downgrade control.
+      const backupRef = taskBackupRef(t);
+      if (backupRef && (t.status === 'manual_recovery_required' || t.status === 'manual_check_required')) {
+        const note = document.createElement('div');
+        note.className = 'muted small';
+        note.textContent = 'Backup pra-upgrade: ' + backupRef;
+        tdStatus.appendChild(note);
+      }
+      tr.appendChild(tdStatus);
+      tr.appendChild(cell(fmtDate(t.proposed_at)));
+      tr.appendChild(cell(fmtDate(t.expires_at)));
+      const tdAct = document.createElement('td');
+      if (canWrite && canCancelTask(t)) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn small danger';
+        b.textContent = 'Batalkan';
+        b.onclick = async () => {
+          try {
+            await api('POST', '/v1/installations/' + encodeURIComponent(t.installation_id) + '/tasks/' + encodeURIComponent(t.id) + '/cancel', {});
+            await refreshSelectedTasks();
+            showAlert('Tugas dibatalkan.', false);
+          } catch (e) {
+            showAlert(e.message, true);
+          }
+        };
+        tdAct.appendChild(b);
+      } else {
+        tdAct.textContent = '—';
+      }
+      tr.appendChild(tdAct);
+      tbody.appendChild(tr);
+    }
+  }
+
+  function refreshSelectedTasks() {
+    const inst = state.selectedInstallation;
+    if (!inst) return Promise.resolve();
+    return api('GET', '/v1/installations/' + encodeURIComponent(inst.id) + '/tasks').then((res) => {
+      if (state.selectedInstallation !== inst) return;
+      state.selectedInstallationTasks = (res.data && res.data.tasks) || [];
+      state.installTasksStatus = 'ready';
+      renderInstallationDetail();
+    });
+  }
+
+  async function proposeInstallationTask(ev) {
+    ev.preventDefault();
+    const inst = state.selectedInstallation;
+    if (!inst) return;
+    if (state.installTasksStatus === 'loading') return;
+    if (!['owner', 'operator'].includes(state.operator?.role)) return;
+    const action = $('inst-task-action').value;
+    if (!TASK_ACTIONS[action]) return;
+    const minutes = Number($('inst-task-expires').value);
+    if (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440) {
+      showAlert('Masa berlaku tugas harus 1–1440 menit.', true);
+      return;
+    }
+    if (!taskWindowValid()) {
+      showAlert('Isi awal dan akhir jendela perawatan, atau kosongkan keduanya; akhir harus setelah awal.', true);
+      return;
+    }
+    const body = { action_type: action, expires_in_minutes: minutes };
+    if (action === 'sync_license') {
+      const seats = Number($('inst-task-seats').value);
+      const months = Number($('inst-task-months').value);
+      if (!Number.isInteger(seats) || seats < 1 || seats > 1000000 || !Number.isInteger(months) || months < 1 || months > 120) {
+        showAlert('Seat harus 1–1000000 dan bulan 1–120.', true);
+        return;
+      }
+      body.params = {
+        seats: seats,
+        edition: $('inst-task-edition').value,
+        term: $('inst-task-term').value,
+        months: months
+      };
+    }
+    const start = $('inst-task-window-start').value;
+    const end = $('inst-task-window-end').value;
+    if (start && end) {
+      body.window_start = new Date(start).toISOString();
+      body.window_end = new Date(end).toISOString();
+    }
+    clearAlert();
+    try {
+      await api('POST', '/v1/installations/' + encodeURIComponent(inst.id) + '/tasks', body);
+      showAlert('Tugas diusulkan.', false);
+      await refreshSelectedTasks();
+    } catch (e) {
+      showAlert(e.message, true);
+    }
+  }
+
+  function syncTaskActionFields() {
+    const action = $('inst-task-action').value;
+    $('inst-task-sync-params').classList.toggle('hidden', action !== 'sync_license');
+    $('inst-tasks-propose-warning').classList.toggle('hidden', action !== 'sync_license');
+  }
+
   function renderCodes() {
     const tbody = $('codes-table').querySelector('tbody');
     clearEl(tbody);
@@ -339,6 +787,58 @@
       tr.appendChild(tdAct);
       tbody.appendChild(tr);
     }
+  }
+
+  function registrationCodeStatus(rc) {
+    if (rc.revoked_at) return ['Dicabut', 'bad'];
+    if (rc.used_at) return ['Terpakai', 'ok'];
+    if (new Date(rc.expires_at) < new Date()) return ['Kedaluwarsa', 'warn'];
+    return ['Aktif', 'ok'];
+  }
+
+  // The history shows only the record label derived from the public id. It must never render
+  // a fragment of the one-time code, so the label is whatever the API returned as code_prefix
+  // (server-derived from the record id) and never raw code characters.
+  function renderRegistrationCodes() {
+    const tbody = $('reg-codes-table').querySelector('tbody');
+    clearEl(tbody);
+    const canWrite = state.operator && (state.operator.role === 'owner' || state.operator.role === 'operator');
+    for (const rc of state.registrationCodes) {
+      const tr = document.createElement('tr');
+      tr.appendChild(cell(rc.code_prefix || rc.id.slice(0, 8), 'mono'));
+      tr.appendChild(cell((rc.customer_name || rc.customer_id) + (rc.label ? ' · ' + rc.label : '')));
+      tr.appendChild(cell(new Date(rc.expires_at).toLocaleString()));
+      const [label, tone] = registrationCodeStatus(rc);
+      const tdSt = document.createElement('td');
+      tdSt.appendChild(pill(label, tone));
+      tr.appendChild(tdSt);
+
+      const tdAct = document.createElement('td');
+      if (canWrite && !rc.used_at && !rc.revoked_at && registrationCodeStatus(rc)[0] === 'Aktif') {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn small danger';
+        b.textContent = 'Cabut';
+        b.onclick = async () => {
+          try {
+            await api('POST', '/v1/registration-codes/' + rc.id + '/revoke', {});
+            await loadAll();
+          } catch (e) {
+            showAlert(e.message, true);
+          }
+        };
+        tdAct.appendChild(b);
+      } else {
+        tdAct.textContent = '—';
+      }
+      tr.appendChild(tdAct);
+      tbody.appendChild(tr);
+    }
+  }
+
+  function renderAuthorityFingerprint() {
+    const el = $('authority-fingerprint-value');
+    if (el) el.textContent = state.authorityFingerprint || '—';
   }
 
   function renderKeys() {
@@ -918,10 +1418,12 @@
   }
 
   async function fetchConsoleData(op) {
-    const [cust, inst, codes, keys, rels, aud] = await Promise.all([
+    const [cust, inst, codes, regCodes, authorityInfo, keys, rels, aud] = await Promise.all([
       api('GET', '/v1/customers'),
       api('GET', '/v1/installations'),
       api('GET', '/v1/activation-codes'),
+      api('GET', '/v1/registration-codes'),
+      api('GET', '/v1/authority/info'),
       api('GET', '/v1/authority-keys'),
       api('GET', '/v1/releases'),
       api('GET', '/v1/audit')
@@ -930,6 +1432,8 @@
     state.customers = cust.data.customers || [];
     state.installations = inst.data.installations || [];
     state.codes = codes.data.activation_codes || [];
+    state.registrationCodes = regCodes.data.registration_codes || [];
+    state.authorityFingerprint = (authorityInfo.data && authorityInfo.data.authority_fingerprint) || keys.data.authority_fingerprint || '';
     state.keys = keys.data.keys || [];
     state.embeddedLicenseKeys = keys.data.embedded_license_keys || '';
     state.releases = rels.data.releases || [];
@@ -954,7 +1458,10 @@
     }
     renderCustomers();
     renderInstallations();
+    renderInstallationsByCustomer();
     renderCodes();
+    renderRegistrationCodes();
+    renderAuthorityFingerprint();
     renderKeys();
     renderReleases();
     renderAudit();
@@ -1364,6 +1871,52 @@
       await navigator.clipboard.writeText($('generated-code').textContent);
       showAlert('Kode disalin.', false);
     } catch { showAlert('Clipboard tidak tersedia. Pilih teks kode dan salin manual.', true); }
+  });
+  $('inst-task-action').addEventListener('change', syncTaskActionFields);
+  $('inst-task-form').addEventListener('submit', proposeInstallationTask);
+  syncTaskActionFields();
+  for (const btn of document.querySelectorAll('[data-inst-tab]')) {
+    btn.addEventListener('click', () => switchInstallTab(btn.dataset.instTab));
+  }
+  $('refresh-installations-by-customer').addEventListener('click', () => loadAll().catch((e) => showAlert(e.message, true)));
+  $('installation-detail-close').addEventListener('click', () => selectInstallation(''));
+  $('copy-authority-fingerprint').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(state.authorityFingerprint || '');
+      showAlert('Fingerprint disalin. Bandingkan melalui kanal tepercaya.', false);
+    } catch { showAlert('Clipboard tidak tersedia. Pilih teks fingerprint dan salin manual.', true); }
+  });
+  $('copy-registration-code').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('reg-code-value').textContent);
+      showAlert('Kode registrasi disalin.', false);
+    } catch { showAlert('Clipboard tidak tersedia. Pilih teks kode dan salin manual.', true); }
+  });
+  $('reg-code-form').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    if (consoleStatus !== 'ready' || !['owner', 'operator'].includes(state.operator?.role)) return;
+    const submit = ev.currentTarget.querySelector('button[type="submit"]');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    clearAlert();
+    $('reg-code-result').classList.add('hidden');
+    $('reg-code-value').textContent = '';
+    try {
+      const res = await api('POST', '/v1/registration-codes', {
+        customer_id: $('reg-code-customer').value,
+        label: $('reg-code-label').value,
+        valid_minutes: Number($('reg-code-valid-minutes').value)
+      });
+      $('reg-code-value').textContent = res.data.code;
+      $('reg-code-result').classList.remove('hidden');
+      showAlert('Kode registrasi dibuat. Salin sekarang; kode tidak ditampilkan lagi.', false);
+      $('reg-code-label').value = '';
+      await loadAll().catch(() => {});
+    } catch (e) {
+      showAlert(e.message, true);
+    } finally {
+      submit.disabled = false;
+    }
   });
   $('download-offline-license').addEventListener('click', () => {
     const json = $('offline-license-json').textContent;

@@ -25,6 +25,10 @@ var ErrOfflineSwitchConfirmRequired = errors.New("switching from online license 
 // ApplyOptions configures optional safeguards for Lifecycle transitions.
 type ApplyOptions struct {
 	ConfirmOffline bool
+	// ExpectedAuthorityFingerprint is the SHA-256 keyring fingerprint an MDM admin read from
+	// the central console through a trusted channel. Registration (and an explicit activate)
+	// refuses to proceed unless the server proves the same fingerprint.
+	ExpectedAuthorityFingerprint string
 }
 
 type Connection struct {
@@ -53,8 +57,18 @@ type Lifecycle struct {
 	OverrideIgnored bool
 	Version         string
 	LastUpdateFunc  func(context.Context) (status, version string, at *time.Time)
-	mu              sync.Mutex
+	// LastHealthFunc supplies the metadata-only health report sent with each check-in. It
+	// must return only allowlisted fields and respect context cancellation; a nil return
+	// simply omits health (legacy check-in).
+	LastHealthFunc func(context.Context) *ReportedHealth
+	// HealthTimeout bounds local health collection (database + updater reads). Zero uses
+	// HealthCollectionTimeout. It never bounds or cancels the network check-in itself.
+	HealthTimeout time.Duration
+	mu            sync.Mutex
 }
+
+// HealthCollectionTimeout is the default budget for collecting local health before a check-in.
+const HealthCollectionTimeout = 3 * time.Second
 
 func (l *Lifecycle) Verify(raw []byte) (license.File, error) {
 	id := l.Identity.Current()
@@ -131,6 +145,38 @@ func (l *Lifecycle) save(ctx context.Context, s Connection, f *license.File, aud
 	return err
 }
 
+// ApplySignedLicense installs a v2 license delivered through the central task queue. It runs
+// the same trust checks as an imported file: the signature must verify against the built-in
+// keyring for this installation's id and key fingerprint, and the replacement floor must
+// allow the issuance. The connection state (server URL) is intentionally untouched: the
+// license arrived through the authenticated task channel, not by changing where check-ins go.
+func (l *Lifecycle) ApplySignedLicense(ctx context.Context, raw []byte, audit store.SettingsAudit, now time.Time) (license.File, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s, err := l.Status(ctx)
+	if err != nil {
+		return license.File{}, err
+	}
+	f, err := l.Verify(raw)
+	if err != nil {
+		return license.File{}, err
+	}
+	if f.License.EffectiveFormatVersion() < 2 {
+		return license.File{}, license.ErrLegacyV1NotAccepted
+	}
+	floor, err := l.DB.GetLicenseReplacementFloor(ctx)
+	if err != nil {
+		return license.File{}, err
+	}
+	if err := CheckReplacementFloor(f.License, floor, s, false); err != nil {
+		return license.File{}, err
+	}
+	if err := l.save(ctx, s, &f, audit, now); err != nil {
+		return license.File{}, err
+	}
+	return f, nil
+}
+
 func (l *Lifecycle) Apply(ctx context.Context, action, server, code string, raw []byte, audit store.SettingsAudit, now time.Time) error {
 	return l.ApplyWithOptions(ctx, action, server, code, raw, audit, now, ApplyOptions{})
 }
@@ -143,10 +189,26 @@ func (l *Lifecycle) ApplyWithOptions(ctx context.Context, action, server, code s
 		return err
 	}
 	switch action {
+	case "register":
+		// A registration link is a trust decision, so it needs a confirmed fingerprint and the
+		// authority's signed proof even though it grants no license and touches no license file.
+		server, err = ServerURL(server)
+		if err != nil {
+			return err
+		}
+		if _, err := Register(ctx, server, code, opts.ExpectedAuthorityFingerprint, l.Identity.Current(), l.Version, now, l.Ring); err != nil {
+			return err
+		}
+		return l.save(ctx, Connection{URL: server}, nil, audit, now)
 	case "activate":
 		server, err = ServerURL(server)
 		if err != nil {
 			return err
+		}
+		if fp := strings.TrimSpace(opts.ExpectedAuthorityFingerprint); fp != "" {
+			if err := verifyAuthorityFingerprint(ctx, server, fp, l.Ring); err != nil {
+				return err
+			}
 		}
 		f, err := Activate(ctx, server, code, l.Identity.Current(), l.Version, now, l.Ring)
 		if err != nil {
@@ -200,6 +262,105 @@ func (l *Lifecycle) ApplyWithOptions(ctx context.Context, action, server, code s
 	}
 }
 
+// collectHealth gathers local health under its own short deadline. The collection call is
+// synchronous: the contract is that LastHealthFunc returns once its context is done, so no
+// goroutine is left behind for an operation that cannot be cancelled. If the deadline fires,
+// no health is sent at all — partial values would be invented metrics — and the check-in
+// itself continues on the caller's context.
+func (l *Lifecycle) collectHealth(ctx context.Context) *ReportedHealth {
+	budget := l.HealthTimeout
+	if budget <= 0 {
+		budget = HealthCollectionTimeout
+	}
+	hctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	report := l.LastHealthFunc(hctx)
+	if hctx.Err() != nil {
+		return nil
+	}
+	return sanitizeReportedHealth(report)
+}
+
+// HealthReportFromLocalMetrics builds the allowlisted check-in health from local MDM facts.
+// It is the only place local data becomes a ReportedHealth, so nothing outside the allowlist
+// (backup paths, file names, error text, device or user data) can reach the central console.
+// The caller supplies an already-aggregated backup row; the file name is deliberately ignored.
+func HealthReportFromLocalMetrics(databaseOK bool, diskFreeBytes int64, certificatesOK, updaterReachable bool, lastBackup *store.BackupRun) *ReportedHealth {
+	report := &ReportedHealth{
+		DatabaseOK:       databaseOK,
+		DiskFreeBytes:    diskFreeBytes,
+		CertificatesOK:   certificatesOK,
+		UpdaterReachable: updaterReachable,
+	}
+	if lastBackup != nil {
+		report.LastBackupStatus = strings.ToLower(strings.TrimSpace(lastBackup.Status))
+		report.LastBackupSizeByte = lastBackup.SizeBytes
+		report.LastBackupSHA256 = lastBackup.SHA256
+		at := lastBackup.StartedAt
+		if lastBackup.FinishedAt != nil && !lastBackup.FinishedAt.IsZero() {
+			at = *lastBackup.FinishedAt
+		}
+		if !at.IsZero() {
+			report.LastBackupAt = at.UTC().Format(time.RFC3339)
+		}
+	}
+	return sanitizeReportedHealth(report)
+}
+
+// sanitizeReportedHealth re-applies the allowlist before anything leaves the installation.
+// Non-backup metrics are always preserved. The backup block is validated field-by-field: an
+// unrecognized status blanks the whole backup block (its other fields are meaningless without
+// it), while a malformed checksum or timestamp drops only that field so a valid sibling, the
+// status, and every health metric survive. It never adds fields.
+func sanitizeReportedHealth(h *ReportedHealth) *ReportedHealth {
+	if h == nil {
+		return nil
+	}
+	out := ReportedHealth{
+		DatabaseOK:       h.DatabaseOK,
+		CertificatesOK:   h.CertificatesOK,
+		UpdaterReachable: h.UpdaterReachable,
+	}
+	if h.DiskFreeBytes > 0 {
+		out.DiskFreeBytes = h.DiskFreeBytes
+	}
+	status := strings.ToLower(strings.TrimSpace(h.LastBackupStatus))
+	switch status {
+	case "", "running", "succeeded", "failed":
+		out.LastBackupStatus = status
+	default:
+		// Unknown status: report no backup information rather than an invented one.
+		return &out
+	}
+	if status == "" {
+		return &out
+	}
+	if h.LastBackupSizeByte > 0 {
+		out.LastBackupSizeByte = h.LastBackupSizeByte
+	}
+	if sha := strings.ToLower(strings.TrimSpace(h.LastBackupSHA256)); len(sha) == 64 && isLowerHex(sha) {
+		out.LastBackupSHA256 = sha
+	}
+	if at := strings.TrimSpace(h.LastBackupAt); at != "" {
+		if _, err := time.Parse(time.RFC3339, at); err == nil {
+			out.LastBackupAt = at
+		}
+	}
+	return &out
+}
+
+// verifyAuthorityFingerprint applies the same proof rules as Register but stops short of
+// sending a code: the server's claimed fingerprint must equal the confirmed one, and the
+// advertised active key must already be trusted by the ring.
+func verifyAuthorityFingerprint(ctx context.Context, server, expectedFP string, ring license.KeyRing) error {
+	info, err := FetchAuthorityInfo(ctx, server)
+	if err != nil {
+		return err
+	}
+	return TrustAuthorityInfo(info, expectedFP, ring)
+}
+
+// rejectOlder enforces v2 non-downgrade and replacement-floor rules.
 func (l *Lifecycle) rejectOlder(ctx context.Context, f license.File, s Connection) error {
 	floor, err := l.DB.GetLicenseReplacementFloor(ctx)
 	if err != nil {
@@ -276,6 +437,9 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 		if at != nil && !at.IsZero() {
 			payload.LastUpdateAt = at.UTC().Format(time.RFC3339)
 		}
+	}
+	if l.LastHealthFunc != nil {
+		payload.Health = l.collectHealth(ctx)
 	}
 	out, err := CheckInWithTrustCaps(ctx, s.URL, l.Identity.Current(), payload, l.Ring, TrustCapsSpec{
 		Ring:            l.Ring,

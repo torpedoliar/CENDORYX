@@ -30,7 +30,8 @@ const NUMBER_FIELDS = ['session_hours', 'login_max_attempts', 'login_lock_second
   'enroll_per_token_per_minute', 'enroll_global_per_minute', 'backup_retention_count', 'agent_update_rollout_percent'] as const
 const TEXT_FIELDS = ['smtp_addr', 'smtp_from', 'smtp_user', 'alert_email_to', 'alert_telegram_chat_id',
   'dashboard_url', 'dashboard_internal_url', 'agent_host', 'agent_extra_hosts', 'trusted_proxies', 'agent_apk_ca_pem',
-  'backup_time', 'backup_dir', 'updates_window_time', 'updates_channel', 'agent_update_channel'] as const
+  'backup_time', 'backup_dir', 'updates_window_time', 'updates_channel', 'agent_update_channel',
+  'central_maintenance_window_start', 'central_maintenance_window_end', 'central_maintenance_window_timezone'] as const
 
 function draftOf(s: ApiInstanceSettings): Draft {
   return {
@@ -44,6 +45,13 @@ function draftOf(s: ApiInstanceSettings): Draft {
     enroll_per_token_per_minute: s.enroll_per_token_per_minute, enroll_global_per_minute: s.enroll_global_per_minute,
     backup_enabled: s.backup_enabled, backup_time: s.backup_time, backup_dir: s.backup_dir, backup_retention_count: s.backup_retention_count,
     updates_window_enabled: s.updates_window_enabled, updates_window_time: s.updates_window_time,
+    central_auto_approve_sync_license: s.central_auto_approve_sync_license,
+    central_auto_approve_backup: s.central_auto_approve_backup,
+    central_auto_approve_upgrade: s.central_auto_approve_upgrade,
+    central_maintenance_window_enabled: s.central_maintenance_window_enabled,
+    central_maintenance_window_start: s.central_maintenance_window_start,
+    central_maintenance_window_end: s.central_maintenance_window_end,
+    central_maintenance_window_timezone: s.central_maintenance_window_timezone,
     updates_channel: s.updates_channel, agent_update_channel: s.agent_update_channel,
     agent_update_rollout_percent: s.agent_update_rollout_percent,
     smtp_password: '', telegram_bot_token: '', backup_passphrase: '',
@@ -58,6 +66,10 @@ function patchOf(loaded: ApiInstanceSettings, d: Draft): ApiInstanceSettingsPatc
   for (const k of NUMBER_FIELDS) if (d[k] !== loaded[k]) p[k] = d[k]
   if (d.backup_enabled !== loaded.backup_enabled) p.backup_enabled = d.backup_enabled
   if (d.updates_window_enabled !== loaded.updates_window_enabled) p.updates_window_enabled = d.updates_window_enabled
+  if (d.central_auto_approve_sync_license !== loaded.central_auto_approve_sync_license) p.central_auto_approve_sync_license = d.central_auto_approve_sync_license
+  if (d.central_auto_approve_backup !== loaded.central_auto_approve_backup) p.central_auto_approve_backup = d.central_auto_approve_backup
+  if (d.central_auto_approve_upgrade !== loaded.central_auto_approve_upgrade) p.central_auto_approve_upgrade = d.central_auto_approve_upgrade
+  if (d.central_maintenance_window_enabled !== loaded.central_maintenance_window_enabled) p.central_maintenance_window_enabled = d.central_maintenance_window_enabled
   if (d.clear_smtp_password) p.smtp_password = ''
   else if (d.smtp_password !== '') p.smtp_password = d.smtp_password
   if (d.clear_telegram_bot_token) p.telegram_bot_token = ''

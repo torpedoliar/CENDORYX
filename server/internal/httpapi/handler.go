@@ -218,6 +218,8 @@ type Options struct {
 	UpdaterToken string
 	UpdateStore  UpdateStore
 	CentralURL   string
+	// CentralTasks is the MDM side of the central console task queue (Item 258, Task 10).
+	CentralTasks CentralTasks
 	Notify       notify.Sender
 	// Remote view (pilot plan Task 22): session persistence + WebSocket relay hub.
 	Remote    store.RemoteSessionStore
@@ -431,6 +433,7 @@ func New(opts Options) http.Handler {
 		registerSettingsRoutes,
 		registerInstanceSettingsRoutes,
 		registerBackupHealthRoutes,
+		registerCentralTaskRoutes,
 		registerUpdatesRoutes,
 		registerNetworkRoutes,
 		registerAgentAPKRoutes,

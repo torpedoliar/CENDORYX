@@ -70,6 +70,15 @@ const (
 	KeyUpdatesLastNotifiedVer = "updates.last_notified_version"
 	KeyAgentUpdateChannel     = "agent.update_channel"
 	KeyAgentUpdateRolloutPct  = "agent.update_rollout_percent"
+	// Central console task policy (Item 258, Task 9). Every boolean defaults to false and the
+	// maintenance window to disabled: absent configuration means no auto-approval.
+	KeyCentralAutoApproveSync   = "central.auto_approve_sync_license"
+	KeyCentralAutoApproveBackup = "central.auto_approve_backup"
+	KeyCentralAutoApproveUpgr   = "central.auto_approve_upgrade"
+	KeyCentralWindowEnabled     = "central.maintenance_window_enabled"
+	KeyCentralWindowStart       = "central.maintenance_window_start"
+	KeyCentralWindowEnd         = "central.maintenance_window_end"
+	KeyCentralWindowTimezone    = "central.maintenance_window_timezone"
 )
 
 // DefaultAgentPort is the device listener port when the agent host names none.
@@ -80,13 +89,16 @@ const MaxAgentAPKCAPEMBytes = 64 << 10
 
 var secretKeys = map[string]bool{KeySMTPPassword: true, KeyTelegramBotToken: true, KeyBackupPassphrase: true}
 
-var boolKeys = map[string]bool{KeyBackupEnabled: true, KeyUpdatesWindowEnabled: true}
+var boolKeys = map[string]bool{KeyBackupEnabled: true, KeyUpdatesWindowEnabled: true,
+	KeyCentralAutoApproveSync: true, KeyCentralAutoApproveBackup: true, KeyCentralAutoApproveUpgr: true,
+	KeyCentralWindowEnabled: true}
 
 var stringKeys = map[string]bool{KeySMTPAddr: true, KeySMTPFrom: true, KeySMTPUser: true,
 	KeyAlertEmailTo: true, KeyAlertTelegramChat: true,
 	KeyDashboardURL: true, KeyDashboardInternalURL: true, KeyAgentHost: true, KeyAgentExtraHosts: true, KeyTrustedProxies: true, KeyAgentAPKCAPEM: true,
 	KeyBackupTime: true, KeyBackupDir: true,
-	KeyUpdatesWindowTime: true, KeyUpdatesChannel: true, KeyUpdatesLastNotifiedVer: true, KeyAgentUpdateChannel: true}
+	KeyUpdatesWindowTime: true, KeyUpdatesChannel: true, KeyUpdatesLastNotifiedVer: true, KeyAgentUpdateChannel: true,
+	KeyCentralWindowStart: true, KeyCentralWindowEnd: true, KeyCentralWindowTimezone: true}
 
 // ErrNoMasterKey means a secret was written but this installation has no master key to
 // seal it with (dev without CENDORYX_MASTER_KEY; installers always write one).
@@ -134,6 +146,17 @@ type Snapshot struct {
 	UpdatesLastNotifiedVersion string
 	AgentUpdateChannel         string
 	AgentUpdateRolloutPercent  int
+	// Central console task policy (Item 258): pre-approval is opt-in per action and only
+	// applies inside the maintenance window.
+	CentralAutoApproveSyncLicense bool
+	CentralAutoApproveBackup      bool
+	CentralAutoApproveUpgrade     bool
+	CentralMaintenanceWindowOn    bool
+	CentralMaintenanceWindowStart string
+	CentralMaintenanceWindowEnd   string
+	// CentralMaintenanceWindowTimezone is the IANA name the window is written in. It is
+	// explicit on purpose: "01:00" is meaningless without a zone.
+	CentralMaintenanceWindowTimezone string
 }
 
 // Defaults are the built-in values (ADR 0020 throttling, ADR 0010 retention). Enrollment is
@@ -147,6 +170,8 @@ func Defaults() Snapshot {
 		BackupEnabled: false, BackupTime: "02:00", BackupRetentionCount: 14,
 		UpdatesWindowEnabled: false, UpdatesWindowTime: "03:00", UpdatesChannel: "stable",
 		AgentUpdateChannel: "stable", AgentUpdateRolloutPercent: 100,
+		CentralMaintenanceWindowStart: "01:00", CentralMaintenanceWindowEnd: "04:00",
+		CentralMaintenanceWindowTimezone: "UTC",
 	}
 }
 
@@ -177,6 +202,15 @@ func withDefaults(s Snapshot) Snapshot {
 	}
 	if s.AgentUpdateChannel == "" {
 		s.AgentUpdateChannel = d.AgentUpdateChannel
+	}
+	if s.CentralMaintenanceWindowStart == "" {
+		s.CentralMaintenanceWindowStart = d.CentralMaintenanceWindowStart
+	}
+	if s.CentralMaintenanceWindowEnd == "" {
+		s.CentralMaintenanceWindowEnd = d.CentralMaintenanceWindowEnd
+	}
+	if s.CentralMaintenanceWindowTimezone == "" {
+		s.CentralMaintenanceWindowTimezone = d.CentralMaintenanceWindowTimezone
 	}
 	return s
 }
@@ -351,6 +385,15 @@ func (s Snapshot) Validate() error {
 	if s.AgentUpdateRolloutPercent < 0 || s.AgentUpdateRolloutPercent > 100 {
 		return invalid("agent update rollout percent must be 0..100")
 	}
+	if !validHHMM(s.CentralMaintenanceWindowStart) || !validHHMM(s.CentralMaintenanceWindowEnd) {
+		return invalid("central maintenance window must be HH:MM (00:00..23:59)")
+	}
+	if s.CentralMaintenanceWindowStart == s.CentralMaintenanceWindowEnd {
+		return invalid("central maintenance window start and end must differ")
+	}
+	if _, err := time.LoadLocation(s.CentralMaintenanceWindowTimezone); err != nil {
+		return invalid("central maintenance window timezone must be an IANA name such as UTC or Asia/Jakarta")
+	}
 	return nil
 }
 
@@ -395,6 +438,13 @@ type Patch struct {
 	UpdatesLastNotifiedVersion                 *string
 	AgentUpdateChannel                         *string
 	AgentUpdateRolloutPercent                  *int
+	CentralAutoApproveSyncLicense              *bool
+	CentralAutoApproveBackup                   *bool
+	CentralAutoApproveUpgrade                  *bool
+	CentralMaintenanceWindowOn                 *bool
+	CentralMaintenanceWindowStart              *string
+	CentralMaintenanceWindowEnd                *string
+	CentralMaintenanceWindowTimezone           *string
 }
 
 // Public is what the dashboard may see: every value except secrets, which are reduced to
@@ -437,6 +487,14 @@ type Public struct {
 	UpdatesChannel            string `json:"updates_channel"`
 	AgentUpdateChannel        string `json:"agent_update_channel"`
 	AgentUpdateRolloutPercent int    `json:"agent_update_rollout_percent"`
+	// Central console task policy (Item 258, Task 9).
+	CentralAutoApproveSyncLicense    bool   `json:"central_auto_approve_sync_license"`
+	CentralAutoApproveBackup         bool   `json:"central_auto_approve_backup"`
+	CentralAutoApproveUpgrade        bool   `json:"central_auto_approve_upgrade"`
+	CentralMaintenanceWindowOn       bool   `json:"central_maintenance_window_enabled"`
+	CentralMaintenanceWindowStart    string `json:"central_maintenance_window_start"`
+	CentralMaintenanceWindowEnd      string `json:"central_maintenance_window_end"`
+	CentralMaintenanceWindowTimezone string `json:"central_maintenance_window_timezone"`
 }
 
 // Backend is the storage the service needs (store.PG implements it).
@@ -492,7 +550,13 @@ func (s *Service) Public() Public {
 		BackupRetentionCount: c.BackupRetentionCount, BackupPassphraseSet: c.BackupPassphrase != "",
 		UpdatesWindowEnabled: c.UpdatesWindowEnabled, UpdatesWindowTime: c.UpdatesWindowTime,
 		UpdatesChannel: c.UpdatesChannel, AgentUpdateChannel: c.AgentUpdateChannel,
-		AgentUpdateRolloutPercent: c.AgentUpdateRolloutPercent,
+		AgentUpdateRolloutPercent:     c.AgentUpdateRolloutPercent,
+		CentralAutoApproveSyncLicense: c.CentralAutoApproveSyncLicense, CentralAutoApproveBackup: c.CentralAutoApproveBackup,
+		CentralAutoApproveUpgrade:        c.CentralAutoApproveUpgrade,
+		CentralMaintenanceWindowOn:       c.CentralMaintenanceWindowOn,
+		CentralMaintenanceWindowStart:    c.CentralMaintenanceWindowStart,
+		CentralMaintenanceWindowEnd:      c.CentralMaintenanceWindowEnd,
+		CentralMaintenanceWindowTimezone: c.CentralMaintenanceWindowTimezone,
 	}
 }
 
@@ -660,6 +724,9 @@ func (s *Service) prepare(p Patch) (Snapshot, map[string][]byte, error) {
 		{KeyUpdatesChannel, p.UpdatesChannel, &next.UpdatesChannel},
 		{KeyUpdatesLastNotifiedVer, p.UpdatesLastNotifiedVersion, &next.UpdatesLastNotifiedVersion},
 		{KeyAgentUpdateChannel, p.AgentUpdateChannel, &next.AgentUpdateChannel},
+		{KeyCentralWindowStart, p.CentralMaintenanceWindowStart, &next.CentralMaintenanceWindowStart},
+		{KeyCentralWindowEnd, p.CentralMaintenanceWindowEnd, &next.CentralMaintenanceWindowEnd},
+		{KeyCentralWindowTimezone, p.CentralMaintenanceWindowTimezone, &next.CentralMaintenanceWindowTimezone},
 	} {
 		if err := putStr(f.key, f.v, f.dst); err != nil {
 			return Snapshot{}, nil, err
@@ -667,6 +734,10 @@ func (s *Service) prepare(p Patch) (Snapshot, map[string][]byte, error) {
 	}
 	putBool(KeyBackupEnabled, p.BackupEnabled, &next.BackupEnabled)
 	putBool(KeyUpdatesWindowEnabled, p.UpdatesWindowEnabled, &next.UpdatesWindowEnabled)
+	putBool(KeyCentralAutoApproveSync, p.CentralAutoApproveSyncLicense, &next.CentralAutoApproveSyncLicense)
+	putBool(KeyCentralAutoApproveBackup, p.CentralAutoApproveBackup, &next.CentralAutoApproveBackup)
+	putBool(KeyCentralAutoApproveUpgr, p.CentralAutoApproveUpgrade, &next.CentralAutoApproveUpgrade)
+	putBool(KeyCentralWindowEnabled, p.CentralMaintenanceWindowOn, &next.CentralMaintenanceWindowOn)
 	putInt(KeySessionHours, p.SessionHours, &next.SessionHours)
 	putInt(KeyLoginMaxAttempts, p.LoginMaxAttempts, &next.LoginMaxAttempts)
 	putInt(KeyLoginLockSeconds, p.LoginLockSeconds, &next.LoginLockSeconds)
@@ -820,6 +891,12 @@ func setString(dst *Snapshot, key, v string) error {
 		dst.UpdatesLastNotifiedVersion = v
 	case KeyAgentUpdateChannel:
 		dst.AgentUpdateChannel = v
+	case KeyCentralWindowStart:
+		dst.CentralMaintenanceWindowStart = v
+	case KeyCentralWindowEnd:
+		dst.CentralMaintenanceWindowEnd = v
+	case KeyCentralWindowTimezone:
+		dst.CentralMaintenanceWindowTimezone = v
 	default:
 		// A key a newer version wrote: ignored, so a rollback to this binary keeps working
 		// (expand/contract).
@@ -861,6 +938,14 @@ func boolField(dst *Snapshot, key string) *bool {
 		return &dst.BackupEnabled
 	case KeyUpdatesWindowEnabled:
 		return &dst.UpdatesWindowEnabled
+	case KeyCentralAutoApproveSync:
+		return &dst.CentralAutoApproveSyncLicense
+	case KeyCentralAutoApproveBackup:
+		return &dst.CentralAutoApproveBackup
+	case KeyCentralAutoApproveUpgr:
+		return &dst.CentralAutoApproveUpgrade
+	case KeyCentralWindowEnabled:
+		return &dst.CentralMaintenanceWindowOn
 	}
 	return nil
 }

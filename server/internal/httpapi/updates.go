@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/central"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/licenseserver"
@@ -28,6 +29,13 @@ type UpdateStore interface {
 	SetUpdaterRunID(ctx context.Context, id, updaterRunID, toVersion string) error
 	MarkUpdateRunNotified(ctx context.Context, id string, notifiedAt time.Time) error
 	ListUpdateRuns(ctx context.Context, limit int) ([]store.UpdateRun, error)
+}
+
+// updateRunEvidenceStore is implemented by *store.PG: finishing a reconciled run also records
+// whether the updater migrated the database or restored it, which a post-restart upgrade task
+// needs to decide between a plain failure and manual recovery.
+type updateRunEvidenceStore interface {
+	FinishUpdateRunWithEvidence(ctx context.Context, id, status, toVersion, backupPath, rollbackReason, errMsg string, finishedAt time.Time, migrationsApplied, dbRestored bool) error
 }
 
 func registerUpdatesRoutes(mux *http.ServeMux, opts Options) {
@@ -579,6 +587,38 @@ func checkAvailableReleaseNotifications(ctx context.Context, opts Options, lastC
 	}
 }
 
+// centralUpgradeFinalizer is implemented by the central task API: it resolves a task left
+// executing for an async upgrade once the updater's run has a terminal record.
+type centralUpgradeFinalizer interface {
+	FinalizeAsyncUpgrade(ctx context.Context, taskID, updaterRunID string, out central.UpdateRunOutcome, toVersion, errMessage string) (bool, error)
+}
+
+// finalizeCentralUpgrade links an updater record back to the central task that started it. The
+// task id is carried in update_run.triggered_by as "central:<task id>", and the method itself
+// is a compare-and-swap that ignores a task no longer executing or bound to another run.
+func finalizeCentralUpgrade(ctx context.Context, opts Options, dbRun store.UpdateRun, hr updater.RunRecord) {
+	fin, ok := opts.CentralTasks.(centralUpgradeFinalizer)
+	if !ok {
+		return
+	}
+	taskID, found := strings.CutPrefix(dbRun.TriggeredBy, "central:")
+	if !found || !ids.IsUUID(ids.Normalize(taskID)) {
+		return
+	}
+	updaterRunID := firstNonEmpty(hr.ID, dbRun.UpdaterRunID)
+	if updaterRunID == "" {
+		return
+	}
+	out := central.UpdateRunOutcome{
+		Status:           hr.Status,
+		DatabaseMigrated: hr.MigrationsApplied || hr.DBRestored || dbRun.MigrationsApplied || dbRun.DBRestored,
+		BackupRef:        firstNonEmpty(hr.BackupFile, dbRun.BackupPath),
+	}
+	if _, err := fin.FinalizeAsyncUpgrade(ctx, ids.Normalize(taskID), updaterRunID, out, hr.ToVersion, hr.ErrorMessage); err != nil {
+		slog.Warn("finalize central upgrade task failed", "task_id", taskID, "error", err)
+	}
+}
+
 func reconcileUpdateRuns(ctx context.Context, opts Options) {
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -637,10 +677,29 @@ func reconcileUpdateRuns(ctx context.Context, opts Options) {
 		}
 
 		if dbRun.Status == "running" {
-			if err := opts.UpdateStore.FinishUpdateRun(ctx, dbRun.ID, hr.Status, toVer, hr.BackupFile, rbReason, hr.ErrorMessage, finishedAt); err != nil {
+			finished := false
+			if ev, ok := opts.UpdateStore.(updateRunEvidenceStore); ok {
+				// Persist what the updater actually did first: the task resolution below
+				// reads it back to tell a plain failure from manual recovery.
+				if err := ev.FinishUpdateRunWithEvidence(ctx, dbRun.ID, hr.Status, toVer, hr.BackupFile, rbReason, hr.ErrorMessage, finishedAt, hr.MigrationsApplied, hr.DBRestored); err != nil {
+					slog.Warn("reconcile finish update run failed", "run_id", dbRun.ID, "error", err)
+				} else {
+					finished = true
+					dbRun.MigrationsApplied = dbRun.MigrationsApplied || hr.MigrationsApplied
+					dbRun.DBRestored = dbRun.DBRestored || hr.DBRestored
+				}
+			} else if err := opts.UpdateStore.FinishUpdateRun(ctx, dbRun.ID, hr.Status, toVer, hr.BackupFile, rbReason, hr.ErrorMessage, finishedAt); err != nil {
 				slog.Warn("reconcile finish update run failed", "run_id", dbRun.ID, "error", err)
+			} else {
+				finished = true
+			}
+			if !finished {
 				continue
 			}
+			// A central upgrade task stays 'executing' until this point: the updater's
+			// terminal record is what proves the swap finished, so finalize the task now
+			// instead of leaving it executing forever.
+			finalizeCentralUpgrade(ctx, opts, dbRun, hr)
 		}
 
 		if dbRun.NotifiedAt != nil {

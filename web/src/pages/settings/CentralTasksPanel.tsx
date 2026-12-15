@@ -1,0 +1,157 @@
+import { useCallback, useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { useConfirmDialog } from '../../components/ConfirmDialog'
+import { Badge, Button, Card, MechLabel } from '../../components/ui'
+import {
+  approveCentralTask,
+  fetchCentralTasks,
+  pollCentralTasks,
+  rejectCentralTask,
+  type ApiCentralTask,
+} from '../../lib/api'
+import { formatUserError } from '../../lib/errors'
+
+/**
+ * Central console task approval (Item 258, Task 10–11). An instance admin sees the queue an
+ * operator proposed and approves or rejects with a reason. Only refresh_status and sync_license
+ * are executable; backup_local and upgrade_official arrive in a later release and are shown
+ * with their status but never offered an approve button. The pre-approval policy and the
+ * maintenance window (with its timezone) live in the Updates tab of the instance settings card,
+ * so this panel does not duplicate them.
+ */
+
+const EXECUTABLE = new Set(['refresh_status', 'sync_license'])
+
+// backupRefOf reads the pre-upgrade backup basename the MDM reported. A path is never shown.
+function backupRefOf(task: ApiCentralTask): string {
+  const meta = task.result_meta
+  const ref = meta && typeof meta === 'object' && typeof (meta as Record<string, unknown>).backup_ref === 'string'
+    ? String((meta as Record<string, unknown>).backup_ref)
+    : ''
+  return ref.includes('/') || ref.includes('\\') ? '' : ref
+}
+
+const STATUS_TONE: Record<string, 'ok' | 'danger' | 'warn' | 'neutral'> = {
+  pending_customer_approval: 'warn',
+  approved: 'ok',
+  executing: 'warn',
+  succeeded: 'ok',
+  failed: 'danger',
+  rejected: 'danger',
+  expired: 'warn',
+  cancelled: 'danger',
+  manual_check_required: 'warn',
+  manual_recovery_required: 'danger',
+}
+
+export function CentralTasksPanel({ base }: { base: string }) {
+  const { t } = useTranslation()
+  const [tasks, setTasks] = useState<ApiCentralTask[]>([])
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
+
+  const load = useCallback(async () => {
+    try {
+      setTasks(await fetchCentralTasks(base))
+    } catch (error) {
+      setMessage(formatUserError(error, t, 'instance.centralTasks.loadError'))
+    }
+  }, [base, t])
+
+  useEffect(() => { void load() }, [load])
+
+  async function run(action: () => Promise<void>, okMessage: string) {
+    setBusy(true)
+    setMessage('')
+    try {
+      await action()
+      setMessage(okMessage)
+      await load()
+    } catch (error) {
+      setMessage(formatUserError(error, t, 'instance.centralTasks.actionError'))
+    } finally { setBusy(false) }
+  }
+
+  async function approve(task: ApiCentralTask) {
+    if (!EXECUTABLE.has(task.action_type)) return
+    const ok = await askConfirm(t('instance.centralTasks.approveConfirm', { action: task.action_type }), {
+      title: t('instance.centralTasks.approveTitle'),
+    })
+    if (!ok) return
+    await run(() => approveCentralTask(base, task.id), t('instance.centralTasks.approved'))
+  }
+
+  async function reject(task: ApiCentralTask) {
+    const reason = window.prompt(t('instance.centralTasks.rejectPrompt'))
+    if (reason === null) return
+    await run(() => rejectCentralTask(base, task.id, reason.slice(0, 500)), t('instance.centralTasks.rejected'))
+  }
+
+  return (
+    <Card className="overflow-hidden" data-testid="central-tasks-panel">
+      <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
+        <MechLabel>{t('instance.centralTasks.title')}</MechLabel>
+        <Button type="button" disabled={busy} onClick={() => void run(() => pollCentralTasks(base), t('instance.centralTasks.polled'))}>
+          {t('instance.centralTasks.refresh')}
+        </Button>
+      </div>
+      <p className="px-5 pt-3 text-[13px] text-ink-3">{t('instance.centralTasks.hint')}</p>
+
+      {tasks.length === 0
+        ? <p className="px-5 py-3 text-[13px] text-ink-2">{t('instance.centralTasks.empty')}</p>
+        : (
+          <div className="table-wrap px-5 py-3">
+            <table className="w-full text-[13px]">
+              <thead><tr>
+                <th className="text-left">{t('instance.centralTasks.action')}</th>
+                <th className="text-left">{t('instance.centralTasks.status')}</th>
+                <th className="text-left">{t('instance.centralTasks.proposed')}</th>
+                <th className="text-left">{t('instance.centralTasks.expires')}</th>
+                <th className="text-left">{t('instance.centralTasks.controls')}</th>
+              </tr></thead>
+              <tbody>
+                {tasks.map((task) => {
+                  const pending = task.status === 'pending_customer_approval'
+                  const executable = EXECUTABLE.has(task.action_type)
+                  return (
+                    <tr key={task.id}>
+                      <td className="font-mono">{task.action_type}</td>
+                      <td><Badge tone={STATUS_TONE[task.status] ?? 'neutral'}>{t('instance.centralTasks.statusLabel.' + task.status, { defaultValue: task.status })}</Badge></td>
+                      <td>{new Date(task.proposed_at).toLocaleString()}</td>
+                      <td>{new Date(task.expires_at).toLocaleString()}</td>
+                      <td className="flex flex-wrap gap-2">
+                        {pending && executable && (
+                          <>
+                            <Button type="button" variant="primary" disabled={busy} onClick={() => void approve(task)}>
+                              {t('instance.centralTasks.approve')}
+                            </Button>
+                            <Button type="button" disabled={busy} onClick={() => void reject(task)}>
+                              {t('instance.centralTasks.reject')}
+                            </Button>
+                          </>
+                        )}
+                        {pending && !executable && (
+                          <span className="text-ink-3">{t('instance.centralTasks.notExecutable')}</span>
+                        )}
+                        {(task.status === 'manual_recovery_required' || task.status === 'manual_check_required') && (
+                          // A recovery state is informational only: the runbook is a human
+                          // procedure, so the panel never offers an automatic MSI downgrade.
+                          <span className="text-ink-3">
+                            {t('instance.centralTasks.manualRequired.' + task.status, { backup: backupRefOf(task) || '—' })}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+      <p role="status" className="px-5 pb-4 text-[13px] text-ink-2">{message}</p>
+      {confirmDialog}
+    </Card>
+  )
+}

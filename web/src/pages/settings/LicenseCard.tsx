@@ -1,9 +1,17 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { KeyRound } from 'lucide-react'
 import { Badge, Card, MechLabel } from '../../components/ui'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
-import { ApiError, fetchLicense, resolveApiBase, updateLicense, type ApiLicense } from '../../lib/api'
+import {
+  ApiError,
+  fetchLicense,
+  formatAuthorityFingerprint,
+  normalizeAuthorityFingerprint,
+  resolveApiBase,
+  updateLicense,
+  type ApiLicense,
+} from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
 import { useSession } from '../../app/AuthSession'
 
@@ -21,6 +29,10 @@ export function LicenseCard() {
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  const [regURL, setRegURL] = useState('')
+  const [regCode, setRegCode] = useState('')
+  const [regFingerprint, setRegFingerprint] = useState('')
+  const [regConsent, setRegConsent] = useState(false)
   const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
   async function apply(body: Parameters<typeof updateLicense>[1]) {
     if (!base) return
@@ -45,8 +57,33 @@ export function LicenseCard() {
       setFailed(false)
       setMessage(t('settings.license.saved'))
     } catch (error) {
-      setMessage(formatUserError(error, t, 'settings.license.unavailable'))
+      // The two trust refusals get their own explicit, actionable message instead of a
+      // generic "license error": one means the pasted value was wrong, the other means the
+      // authority is not part of the built-in roots (an official package is required).
+      if (error instanceof ApiError && error.code === 'authority_fingerprint_mismatch') {
+        setMessage(t('settings.license.registerFingerprintMismatch'))
+      } else if (error instanceof ApiError && error.code === 'untrusted_authority') {
+        setMessage(t('settings.license.registerUntrustedAuthority'))
+      } else {
+        setMessage(formatUserError(error, t, 'settings.license.unavailable'))
+      }
     } finally { setBusy(false) }
+  }
+
+  const normalizedFingerprint = normalizeAuthorityFingerprint(regFingerprint)
+  const canRegister = Boolean(base) && !busy && regConsent && normalizedFingerprint !== '' &&
+    regURL.trim() !== '' && regCode.trim() !== ''
+
+  async function registerCentral(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if (!base || !canRegister) return
+    await apply({
+      action: 'register',
+      url: regURL.trim(),
+      code: regCode.trim(),
+      expected_authority_fingerprint: normalizedFingerprint,
+    })
+    setRegCode('')
   }
 
   useEffect(() => {
@@ -130,6 +167,42 @@ export function LicenseCard() {
         )}
         {license?.server_warning && <p role="alert" className="border-t border-line px-5 py-3 text-sm">{t('settings.license.warning')}</p>}
         {canManage && <div className="space-y-4 border-t border-line px-5 py-4 text-sm">
+          <form className="grid gap-3" onSubmit={registerCentral} data-testid="central-registration-form">
+            <div>
+              <MechLabel>{t('settings.license.registerTitle')}</MechLabel>
+              <p className="mt-1 text-[13px] text-ink-3">{t('settings.license.registerHint')}</p>
+            </div>
+            <label className="grid gap-1">{t('settings.license.registerUrl')}
+              <input className="rounded border border-line bg-transparent px-2 py-1" type="url" required placeholder="https://"
+                value={regURL} onChange={(e) => setRegURL(e.currentTarget.value)} autoComplete="off" />
+            </label>
+            <label className="grid gap-1">{t('settings.license.registerCode')}
+              <input className="rounded border border-line bg-transparent px-2 py-1 font-mono" type="password" required autoComplete="off" maxLength={64}
+                value={regCode} onChange={(e) => setRegCode(e.currentTarget.value)} />
+            </label>
+            <label className="grid gap-1">{t('settings.license.registerFingerprint')}
+              <input className="rounded border border-line bg-transparent px-2 py-1 font-mono" type="text" required autoComplete="off" maxLength={64}
+                spellCheck={false} value={regFingerprint} onChange={(e) => setRegFingerprint(e.currentTarget.value)}
+                placeholder={t('settings.license.registerFingerprintPlaceholder')} />
+            </label>
+            {regFingerprint.trim() !== '' && normalizedFingerprint === '' && (
+              <p role="alert" className="text-danger">{t('settings.license.registerFingerprintInvalid')}</p>
+            )}
+            {normalizedFingerprint !== '' && (
+              <p className="font-mono text-[12px] break-all text-ink-3" data-testid="normalized-authority-fingerprint">
+                {formatAuthorityFingerprint(normalizedFingerprint)}
+              </p>
+            )}
+            <label className="flex items-start gap-2">
+              <input type="checkbox" required checked={regConsent} onChange={(e) => setRegConsent(e.currentTarget.checked)} />
+              <span>{t('settings.license.registerConsent')}</span>
+            </label>
+            <div>
+              <button className="rounded border border-line px-3 py-1 disabled:opacity-50" disabled={!canRegister}>
+                {t('settings.license.registerSubmit')}
+              </button>
+            </div>
+          </form>
           <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => {
             e.preventDefault()
             const data = new FormData(e.currentTarget)
