@@ -22,6 +22,11 @@
 ## Urutan yang selalu berlaku
 
 1. **License Server dulu, baru MDM.** Katalog rilis dan pencatatan versi ada di License Server.
+   Untuk 0.2.8 urutan ini **wajib**, bukan sekadar anjuran: MDM 0.2.8 ikut mengirim field
+   `installed_issued_at` saat check-in, dan License Server versi lama **menolak** field yang tidak
+   dikenalnya, sehingga MDM baru terhadap License Server lama gagal check-in. License Server 0.2.8
+   (dengan migrasi `0013_installation_installed_issued_at`) menerima MDM lama maupun baru. Jadi:
+   perbarui License Server ke 0.2.8, pastikan sehat, **baru** perbarui MDM. Jangan dibalik.
 2. **Backup dulu, verifikasi arsipnya, salin off-host.** Backup otomatis tinggal di server yang sama.
 3. **Satu update pada satu waktu** (`another update is already running`).
 4. **Paket dan License Server dari rilis yang sama** (`00-Panduan/Memahami-Kunci.md`) agar kunci

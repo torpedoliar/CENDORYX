@@ -62,7 +62,19 @@ Periksa tanpa membuka rahasia: tab **Kunci Otoritas** License Server dan `key_id
 | paket ada, peta tidak muncul | `CENDORYX_MAP_DIR`, `CENDORYX_MAP_PUBLIC_KEY` | pastikan kunci m1 terisi dan folder benar |
 | `state` bukan ready | tanda tangan manifest tidak cocok | pakai paket resmi yang ditandatangani |
 | setelah restore/VM baru | peta tidak ikut backup | salin paket lagi dari media |
-| baru memasang peta, dashboard menulis "sedang diverifikasi" (`state` = `verifying`) | layanan memverifikasi paket di latar belakang setiap start (hash seluruh berkas, termasuk arsip 2,4 GB, lalu menyalinnya ke folder temp layanan) | tunggu 1-4 menit (disk lambat lebih lama); peta muncul sendiri, muat ulang halaman bila perlu. Jangan hapus atau ganti berkas peta selama verifikasi. Butuh minimal 2,4 GB ruang bebas di drive sistem (snapshot di folder temp layanan); bila penuh, status menjadi `invalid` dan log memuat "verification finished" |
+| baru memasang peta, dashboard menulis "sedang diverifikasi" (`state` = `verifying`) | layanan memverifikasi paket di latar belakang setiap start (hash seluruh berkas, termasuk arsip 2,4 GB, lalu menyalinnya sebagai snapshot ke `maps-cache` di dalam `DATA_DIR`) | tunggu 1-4 menit (disk lambat lebih lama); dashboard menampilkan persen, `GET /v1/maps/config` memuat `progress_bytes`/`total_bytes`, dan log mencatat `map package verification progress` (persen) lalu `verification finished`. Peta muncul sendiri; muat ulang halaman bila perlu. Jangan hapus atau ganti berkas peta selama verifikasi. Butuh ruang bebas minimal 2,4 GB di drive tempat `DATA_DIR` berada (Windows: `C:\ProgramData\Cendoryx\data`; Linux/Docker: nilai `CENDORYX_DATA_DIR`). Bila ruang kurang, status menjadi `invalid` dengan alasan ruang disk tidak cukup |
+| `state` = `invalid` setelah verifikasi lama | verifikasi selalu berakhir di status akhir: batas 30 menit, panik/kegagalan baca dicatat sebagai `invalid`, tidak lagi menggantung di `verifying` | bebaskan ruang di drive data (min. 2,4 GB), lalu restart layanan; snapshot basi di `maps-cache` dibersihkan otomatis saat start |
+
+### Peta macet: data yang diminta dari pemilik
+
+Bila peta tetap `verifying` lebih dari 30 menit atau `invalid` padahal ruang cukup, kirim ke vendor
+(tanpa kunci, token, atau kata sandi):
+
+1. Isi `GET /v1/maps/config` (butuh sesi login): `state`, `reason`, `progress_bytes`, `total_bytes`.
+2. Baris log yang memuat `map package verification` (`started`, `progress`, `finished`/`failed`, beserta `elapsed`).
+3. Ruang kosong drive `DATA_DIR` dan isi folder `maps-cache` (nama dan ukuran berkas saja).
+4. Jenis installer, versi (`/v1/version`), jenis disk (SSD/HDD/jaringan), dan ada tidaknya antivirus yang memindai folder peta.
+5. Isi `manifest.json` paket peta yang terpasang (versi paket) dan hasil `sha256sum -c` paket di media asal.
 
 ## F. Perangkat tidak bisa mendaftar
 

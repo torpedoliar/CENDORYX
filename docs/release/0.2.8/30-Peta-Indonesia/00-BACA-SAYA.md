@@ -50,6 +50,19 @@ Installer memasang peta **sekali** pada instalasi pertama:
 | Linux | `51-Peta-Linux.md` |
 | Docker | `52-Peta-Docker.md` |
 
+## Verifikasi di latar belakang (0.2.8)
+
+Setiap layanan start, paket diverifikasi di latar belakang (hash semua berkas, lalu snapshot arsip):
+
+- Status `verifying` bisa 1-4 menit; dashboard menampilkan **persen**, dan `GET /v1/maps/config`
+  memuat `progress_bytes` dan `total_bytes`. Log mencatat `map package verification started`,
+  `... progress` (persen), lalu `... finished` atau `... failed` beserta `elapsed`.
+- Snapshot disimpan di **`maps-cache` di dalam `DATA_DIR`** (bukan folder temp sistem). Drive data
+  butuh **ruang kosong minimal 2,4 GB**; bila kurang, status `invalid` dengan alasan ruang disk.
+  Sisa snapshot lama dibersihkan otomatis saat start.
+- Verifikasi **selalu berakhir**: batas 30 menit; kegagalan atau panik dicatat sebagai `invalid`.
+- Peta macet: kumpulkan data di `00-Panduan/90-Masalah-Umum.md` bagian E ("Peta macet: data yang diminta dari pemilik").
+
 ## Verifikasi peta tampil
 
 - Dashboard menampilkan peta Indonesia setelah halaman dimuat ulang.
