@@ -1,8 +1,8 @@
-# Assembles the Cendoryx-Deployment-0.2.8 package folder from the 0.2.8 build output.
+# Assembles the Cendoryx-Deployment-0.2.9 package folder from the 0.2.9 build output.
 # Copies (never moves) artifacts, fills the SHA-256 tables inside the documents from the real
 # files, writes SHA256SUMS.txt per folder, and verifies every copied hash against its source.
 #
-#   pwsh -File deploy/assemble-deployment-package.ps1 -Source <0.2.8 build output> -Dest <deployment dir>
+#   pwsh -File deploy/assemble-deployment-package.ps1 -Source <0.2.9 build output> -Dest <deployment dir>
 #   pwsh -File deploy/assemble-deployment-package.ps1 -Source <dir> -Dest <dir> -MapPackage <map package folder>
 #
 # Source layout expected (what build-signed-release.ps1 writes):
@@ -22,7 +22,7 @@
 param(
     [Parameter(Mandatory = $true)][string]$Source,
     [Parameter(Mandatory = $true)][string]$Dest,
-    [string]$Version = '0.2.8',
+    [string]$Version = '0.2.9',
     [string]$DocsRoot = '',
     [string]$MapPackage = '',
     # Reuse an already assembled tree (docs and artifacts already copied) instead of copying again.
@@ -31,7 +31,7 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $Source = (Resolve-Path -LiteralPath $Source).Path
-if (-not $DocsRoot) { $DocsRoot = Join-Path $PSScriptRoot '..\docs\release\0.2.8' }
+if (-not $DocsRoot) { $DocsRoot = Join-Path $PSScriptRoot '..\docs\release\0.2.9' }
 $DocsRoot = (Resolve-Path -LiteralPath $DocsRoot).Path
 $script:copied = 0
 $script:skipped = New-Object System.Collections.Generic.List[string]

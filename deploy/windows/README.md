@@ -38,7 +38,7 @@ Peta tetap paket terpisah (tidak ada di dalam MSI). Installer memasangnya **seka
 Urutan pencarian otomatis (MSI `/qn` maupun wizard): `MAPSOURCE` bila diisi; lalu folder MSI (`[SourceDir]`), induknya, dan `C:\Peta`; di tiap lokasi: folder itu sendiri bila berisi `manifest.json`, lalu `Peta-Indonesia\package`, lalu `peta\package`.
 
 ```powershell
-msiexec /i cendoryx-server-0.2.8-x64.msi MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v install.log
+msiexec /i cendoryx-server-0.2.9-x64.msi MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v install.log
 ```
 
 Peta tidak ada atau rusak **tidak menggagalkan** instalasi: `setup.log` mencatat `warning:` dan dashboard berjalan tanpa peta. Pasang kemudian dengan klik dua kali `C:\Program Files\Cendoryx\Pasang-Peta.cmd` (meminta hak admin, membuka pemilih folder) atau `setup.ps1 -Mode install-basemap -BasemapPath <folder>`. Wizard MSI tidak punya kolom lokasi peta; gunakan `MAPSOURCE`, auto-deteksi, atau `Pasang-Peta.cmd`.

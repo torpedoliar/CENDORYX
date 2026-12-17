@@ -24,8 +24,8 @@ android {
         targetSdk = 34
         // -PcdxVersionCode=N and -PcdxVersionName=X.Y.Z let the release pipeline build a
         // strictly newer agent without editing this file (T8 / Task 15, ADR 0015).
-        versionCode = (project.findProperty("cdxVersionCode") as String?)?.toInt() ?: 19
-        versionName = (project.findProperty("cdxVersionName") as String?) ?: "0.2.8"
+        versionCode = (project.findProperty("cdxVersionCode") as String?)?.toInt() ?: 20
+        versionName = (project.findProperty("cdxVersionName") as String?) ?: "0.2.9"
     }
 
     signingConfigs {
