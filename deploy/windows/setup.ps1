@@ -3,7 +3,10 @@
 # an elevated Windows PowerShell 5.1 (Windows Server 2019/2022 have no PowerShell 7).
 #
 #   setup.ps1 -Mode install [-ProxyIp 10.0.0.2] [-DashboardPort 8080] [-AgentPort 8443] [-DashboardHttps]
-#                  (a port left out keeps the one in cendoryx.conf; a new install uses 8080/8443)
+#                  [-MapSource D:\Peta\package]
+#                  (a port left out keeps the one in cendoryx.conf; a new install uses 8080/8443;
+#                  -MapSource is the MSI's MAPSOURCE property; without it the map package is
+#                  looked for beside the MSI, and a missing map never fails the install)
 #   setup.ps1 -Mode upgrade        (the MSI runs it on a major upgrade: backup, migrate, check)
 #   setup.ps1 -Mode uninstall [-Purge]
 #   setup.ps1 -Mode restore -Backup C:\path\cendoryx-backup.zip
@@ -25,12 +28,23 @@ param(
     # Local folder holding a signed basemap package to install (never a URL): the manifest
     # is verified and every asset hashed before anything is copied into the maps dir.
     [string]$BasemapPath = '',
+    # Folder holding a signed basemap package, given by the MSI as MAPSOURCE; see
+    # InstallBasemapIfNeeded. MapSearchDir is the MSI's [SourceDir], searched when empty.
+    [string]$MapSource = '',
+    [string]$MapSearchDir = '',
     [switch]$Purge
 )
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
 $App = Split-Path -Parent $MyInvocation.MyCommand.Path
+# The map package helpers (search order, package validity, version comparison) live in
+# map-package.ps1, shipped next to this script and shared with Pasang-Peta.ps1.
+if (Test-Path (Join-Path $App 'map-package.ps1')) { . (Join-Path $App 'map-package.ps1') }
+# The map signing key the installer trusts. The build writes it from keys/map-signing.pub
+# (public); it is never taken from the package folder, or a signature would prove nothing.
+# Empty in a build without that file: then nothing is written and the server falls back.
+$MapPublicKey = 'm1:Tlh1X4apm+hy9sdkJMGy/hcYNf0DSaWGqCYcb3oFquA='
 $Root = Join-Path $env:ProgramData 'Cendoryx'
 # The unelevated check (deploy/windows/test/check-unelevated.ps1) works in its own folder.
 if ($env:CENDORYX_SETUP_TEST_ROOT) { $Root = $env:CENDORYX_SETUP_TEST_ROOT }
@@ -399,6 +413,71 @@ function SetMapConf {
     Log "bootstrap file: maps dir added ($MapsDir)"
 }
 
+# SetMapKeyConf writes the map signing key the installer trusts (CENDORYX_MAP_PUBLIC_KEY)
+# once. An existing value belongs to the owner (a rotated keyring) and is never replaced.
+function SetMapKeyConf {
+    if (-not (Test-Path $Conf) -or -not $MapPublicKey) { return }
+    if (Select-String -Path $Conf -Pattern '^CENDORYX_MAP_PUBLIC_KEY=' -Quiet) { return }
+    Add-Content -Path $Conf -Value "CENDORYX_MAP_PUBLIC_KEY=$MapPublicKey"
+    Log 'bootstrap file: map signing key added (CENDORYX_MAP_PUBLIC_KEY)'
+}
+
+# InstallBasemapIfNeeded installs the map package given (-MapSource) or found beside the
+# MSI, but only when MapsDir holds no valid package of the same or a newer version. It
+# NEVER fails the installation: a missing, incomplete or unreadable package is logged as a
+# warning and the dashboard comes up without maps, as before maps existed. The package is
+# installed once; a later MSI without MAPSOURCE skips it because a valid package is there.
+# MapSearchRoots is the auto-detection order, documented in deploy/windows/README.md: the
+# MSI source folder ([SourceDir], given by the MSI as -MapSearchDir; the install folder when
+# it was not given), its parent, then the fixed data folder <SystemDrive>\Peta.
+function MapSearchRoots {
+    # The MSI passes [SourceDir] with a trailing '.' and MAPSOURCE possibly with a trailing
+    # backslash (which escapes the closing quote): strip those artifacts.
+    $script:MapSearchDir = ($MapSearchDir.Trim('"')).TrimEnd('.', [char]92)
+    $script:MapSource = ($MapSource.Trim('"')).TrimEnd([char]92)
+    $roots = @()
+    if ($MapSearchDir) { $roots += $MapSearchDir } else { $roots += $App }
+    $roots += (Split-Path -Parent $roots[0])
+    $roots += (Join-Path $env:SystemDrive 'Peta')
+    return , $roots
+}
+
+function InstallBasemapIfNeeded([string]$source) {
+    if (-not $source) {
+        # Under each root: Peta-Indonesia\package, then peta\package (or the root itself if
+        # it already is a package).
+        $dir = $null
+        if (Get-Command Find-MapPackage -ErrorAction SilentlyContinue) {
+            $dir = Find-MapPackage -Root (MapSearchRoots)
+        }
+        if ($dir) { Log "map package found automatically: $dir"; $source = $dir }
+        else { Log 'no map package given (MAPSOURCE) or found beside the MSI; continuing without installing maps' }
+    }
+    if (-not $source) { return }
+    $reason = ''
+    try {
+        $decision = Get-MapPackageDecision $source $MapsDir ([ref]$reason)
+    } catch {
+        Log "warning: the map package in $source could not be read ($($_.Exception.Message)); no maps were installed"
+        return
+    }
+    switch ($decision) {
+        'none' { return }
+        'invalid' { Log "warning: $reason. No maps were installed; run C:\Program Files\Cendoryx\Pasang-Peta.cmd with a good package later."; return }
+        'skip' { Log "map package: $reason"; return }
+        'install' {
+            Log "installing the map package from $source ($reason)"
+            try {
+                ImportBasemap $source
+            } catch {
+                Log "warning: installing the map package failed ($($_.Exception.Message)); the server continues without (new) maps"
+                return
+            }
+            SetMapKeyConf
+        }
+    }
+}
+
 # ImportBasemap installs a packaged basemap from local media into $MapsDir. It never
 # accepts a URL: only a local folder. Only the manifest and the exact assets it names are
 # copied (never extra files the folder happens to contain), links and reparse points are
@@ -517,6 +596,9 @@ function WriteBootstrap([string]$appPw, [string]$backupPw) {
         "CENDORYX_MAP_DIR=$MapsDir",
         "CENDORYX_MASTER_KEY=$(RandomString 32)"
     )
+    # The key that makes a signed map package trustworthy; the installer brings it, the
+    # package folder never does.
+    if ($MapPublicKey) { $lines += "CENDORYX_MAP_PUBLIC_KEY=$MapPublicKey" }
     # The Secure cookie flag is written only when the operator declared an https dashboard.
     if ($DashboardHttps) { $lines += 'CENDORYX_COOKIE_SECURE=1' }
     [IO.File]::WriteAllText($Conf, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
@@ -767,7 +849,9 @@ function DoInstall {
     New-Item -ItemType Directory -Force -Path $MapsDir | Out-Null
     SecureMapsDir
     SetMapConf
+    SetMapKeyConf
     if ($BasemapPath) { ImportBasemap $BasemapPath }
+    else { MapSearchRoots | Out-Null; InstallBasemapIfNeeded $MapSource }
     EnsureService
     SecureFiles
     EnsureFirewall
@@ -782,6 +866,10 @@ function DoInstall {
     }
     RememberSettings
     Log "Cendoryx is running on port $DashboardPort (devices: port $AgentPort)"
+    $script:MapsInstalled = Test-MapPackage $MapsDir
+    if (-not $script:MapsInstalled) {
+        Log 'WARNING: no map package is installed; the dashboard works without maps. Install one later with C:\Program Files\Cendoryx\Pasang-Peta.cmd (or setup.ps1 -Mode install-basemap -BasemapPath <folder>).'
+    }
     PrintSetupCode
 }
 
@@ -880,9 +968,19 @@ try {
     switch ($Mode) {
         'install' { DoInstall }
         'install-basemap' {
+            if (-not $BasemapPath) {
+                $found = $null
+                if (Get-Command Find-MapPackage -ErrorAction SilentlyContinue) {
+                    $found = Find-MapPackage -Root (MapSearchRoots)
+                }
+                if (-not $found) { Fail 'no map package given (-BasemapPath) and none found beside the installer' }
+                $BasemapPath = $found
+                Log "map package found automatically: $found"
+            }
             New-Item -ItemType Directory -Force -Path $MapsDir | Out-Null
             ImportBasemap $BasemapPath
             SetMapConf
+            SetMapKeyConf
             SecureMapsDir
         }
         'upgrade' { DoPreUpgrade; DoInstall }

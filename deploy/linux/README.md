@@ -78,6 +78,10 @@ diakses lewat https; menulis `CENDORYX_COOKIE_SECURE=1`), `--unattended`, `--pur
 (`cendoryx.conf.enc`), gunakan prompt interaktif atau variabel lingkungan
 `CENDORYX_BACKUP_PASSPHRASE` (hindari menempatkan frasa sandi di argumen CLI).
 
+## Paket peta (basemap) otomatis
+
+Peta tidak ada di tarball. `install.sh` (install dan upgrade, online/offline, amd64/arm64) memasangnya sekali bila menemukannya: `--maps <folder>` atau `MAPS_SRC=<folder>`, kalau tidak, otomatis dicari di folder paket, induknya, folder kerja, dan `/opt/Peta` (`Peta-Indonesia/package`, lalu `peta/package`). Manifest dan SHA-256 diverifikasi, disalin ke staging, diverifikasi ulang, lalu `mv` atomik ke `MAP_DIR`; layanan dihentikan hanya saat swap. Paket valid yang sama/lebih baru dilewati. Peta hilang/rusak hanya memberi peringatan. `CENDORYX_MAP_PUBLIC_KEY` ditulis dari kunci yang dibawa installer bila belum ada. Untuk memasang belakangan: `sudo bash install-maps.sh /media/peta/package`.
+
 ### Firewall & Reverse Proxy (`:8080` vs `:8443`)
 
 - **Dashboard (`--dashboard-port`, default `8080`):** dibungkus HTTPS oleh reverse proxy (lihat

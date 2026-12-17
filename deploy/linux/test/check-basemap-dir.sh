@@ -109,6 +109,92 @@ echo "$upgrade_body" | grep -q '^  sync_bootstrap$' && ok 'upgrade syncs the boo
 uninstall_body="$(awk '/^do_uninstall\(\) \{/{g=1} g{print} g&&/^}/{exit}' "$script")"
 echo "$uninstall_body" | grep -q 'rm -rf "\$DATA_DIR" "\$CONF_DIR"' && ok 'purge removes DATA_DIR (maps lives inside it)' || bad 'purge does not remove DATA_DIR'
 
+# ── 7. Map package helpers (item 283) run against a throw-away tree ───────────────────
+# map-package.sh is the shipped text; here it runs with the same functions install.sh uses.
+# shellcheck source=../map-package.sh
+. "$here/../map-package.sh"
+PKG_DIR="$tmp/pkg"
+MAPS_SRC=""
+mkdir -p "$PKG_DIR"
+make_pkg() { # dir version tiles
+  mkdir -p "$1/glyphs/Noto Sans Regular"
+  printf '%s' "$3" >"$1/basemap.pmtiles"
+  printf '%s' '{"version":8}' >"$1/style.json"
+  printf 'glyph' >"$1/glyphs/Noto Sans Regular/0-255.pbf"
+  cat >"$1/manifest.json" <<EOF
+{"format_version":1,"id":"t","version":"$2","attribution":"x","license":"ODbL-1.0","min_zoom":0,"max_zoom":15,
+ "pmtiles_file":"basemap.pmtiles","pmtiles_sha256":"$(sha256sum "$1/basemap.pmtiles" | awk '{print $1}')",
+ "style_file":"style.json","style_sha256":"$(sha256sum "$1/style.json" | awk '{print $1}')",
+ "glyphs_dir":"glyphs","glyphs":{"Noto Sans Regular/0-255.pbf":"$(sha256sum "$1/glyphs/Noto Sans Regular/0-255.pbf" | awk '{print $1}')"},
+ "signature":"x"}
+EOF
+}
+
+# Auto-detect under the release folder: Peta-Indonesia/package, then peta/package.
+make_pkg "$PKG_DIR/Peta-Indonesia/package" '2026.12.16-z15' 'auto-tiles'
+check 'auto-detect finds Peta-Indonesia/package' "$(find_map_package)" "$PKG_DIR/Peta-Indonesia/package"
+rm -rf "$PKG_DIR/Peta-Indonesia"
+make_pkg "$PKG_DIR/peta/package" '2026.12.16-z15' 'auto-tiles'
+check 'auto-detect falls back to peta/package' "$(find_map_package)" "$PKG_DIR/peta/package"
+
+# A valid package passes; one changed byte fails.
+MAP_DIR="$tmp/maps"
+map_hashes_ok "$PKG_DIR/peta/package" && ok 'a valid package passes the hash check' || bad 'a valid package was refused'
+printf 'auto-tilez' >"$PKG_DIR/peta/package/basemap.pmtiles"
+map_hashes_ok "$PKG_DIR/peta/package" && bad 'a one-byte change passed the hash check' || ok 'a one-byte change is refused'
+make_pkg "$PKG_DIR/peta/package" '2026.12.16-z15' 'auto-tiles'
+
+# Every glyph is verified, including the last one of several (regression: the last was dropped).
+make_pkg "$tmp/multi" '2026.12.16-z15' 'multi-tiles'
+printf 'glyph2' >"$tmp/multi/glyphs/Noto Sans Regular/256-511.pbf"
+g1="$(sha256sum "$tmp/multi/glyphs/Noto Sans Regular/0-255.pbf" | awk '{print $1}')"
+g2="$(sha256sum "$tmp/multi/glyphs/Noto Sans Regular/256-511.pbf" | awk '{print $1}')"
+sed -i "s|\"glyphs\":{[^}]*}|\"glyphs\":{\"Noto Sans Regular/0-255.pbf\":\"$g1\",\"Noto Sans Regular/256-511.pbf\":\"$g2\"}|" "$tmp/multi/manifest.json"
+check 'multi-glyph manifest lists every asset' "$(map_manifest_paths "$tmp/multi" | wc -l | tr -d ' ')" 4
+map_hashes_ok "$tmp/multi" && ok 'multi-glyph package passes' || bad 'multi-glyph package refused'
+printf 'glyphX' >"$tmp/multi/glyphs/Noto Sans Regular/256-511.pbf"
+map_hashes_ok "$tmp/multi" && bad 'a changed LAST glyph passed' || ok 'a changed last glyph is refused'
+
+# Explicit source wins over auto-detect.
+MAPS_SRC="$tmp/media/package"
+make_pkg "$MAPS_SRC" '2026.12.17-z15' 'explicit-tiles'
+check 'an explicit MAPS_SRC wins over auto-detect' "$(find_map_package)" "$MAPS_SRC"
+MAPS_SRC=""
+
+# Decision: install when nothing valid is there, skip the same, install a newer, skip older.
+check 'decision with an empty MAP_DIR' "$(map_package_decision "$PKG_DIR/peta/package")" install
+mkdir -p "$MAP_DIR"
+cp -a "$PKG_DIR/peta/package/." "$MAP_DIR/"
+check 'decision when the same package is installed' "$(map_package_decision "$PKG_DIR/peta/package")" skip
+make_pkg "$tmp/newer" '2026.12.17-z15' 'newer-tiles'
+check 'decision when a newer package is available' "$(map_package_decision "$tmp/newer")" install
+make_pkg "$tmp/older" '2026.12.15-z15' 'older-tiles'
+check 'decision when only an older package is available' "$(map_package_decision "$tmp/older")" skip
+check 'version compare z16 over z15' "$(map_version_cmp '2026.12.16-z15' '2026.12.16-z16')" newer
+check 'version compare by date' "$(map_version_cmp '2026.12.15-z15' '2026.12.17-z15')" newer
+
+# The key is written once and the owner's value is kept.
+CONF="$tmp/etc/cendoryx/cendoryx.conf"
+mkdir -p "$(dirname "$CONF")"
+MAP_PUBLIC_KEY='m1:Tlh1X4apm+hy9sdkJMGy/hcYNf0DSaWGqCYcb3oFquA='
+printf 'CENDORYX_DATA_DIR=/x\n' >"$CONF"
+ensure_map_key
+check 'the map key is written' "$(grep -c "^CENDORYX_MAP_PUBLIC_KEY=$MAP_PUBLIC_KEY$" "$CONF")" 1
+sed -i 's/^CENDORYX_MAP_PUBLIC_KEY=.*/CENDORYX_MAP_PUBLIC_KEY=m9:owner/' "$CONF"
+ensure_map_key
+check 'an owner-set map key is not overwritten' "$(grep '^CENDORYX_MAP_PUBLIC_KEY=' "$CONF")" 'CENDORYX_MAP_PUBLIC_KEY=m9:owner'
+
+# install.sh wiring: --maps option, helper call, and no maps in the tarball.
+grep -q -- '--maps) MAPS_SRC=' "$script" && ok 'install.sh has --maps' || bad 'install.sh has no --maps option'
+grep -q 'install_map_package' "$script" && ok 'install.sh calls install_map_package' || bad 'install.sh never installs the map package'
+grep -q 'install-maps.sh' "$script" && ok 'install.sh points at install-maps.sh' || bad 'install.sh never names install-maps.sh'
+grep -q 'MAP_PUBLIC_KEY=' "$script" && ok 'install.sh pins CENDORYX_MAP_PUBLIC_KEY' || bad 'install.sh has no pinned map key'
+
+# Syntax of every map-related shell script.
+for s in "$here/../install.sh" "$here/../install-maps.sh" "$here/../map-package.sh" "$here/../../docker-install-maps.sh"; do
+  bash -n "$s" && ok "bash -n $(basename "$s")" || bad "bash -n $(basename "$s")"
+done
+
 echo
 if [ "$fails" -gt 0 ]; then echo "linux basemap check: $fails failure(s)"; exit 1; fi
 echo 'linux basemap check: all checks passed'

@@ -84,6 +84,11 @@ services:
       CENDORYX_BACKUP_DB_PASSWORD: ${CENDORYX_BACKUP_DB_PASSWORD:?}
       CENDORYX_DATA_DIR: /var/lib/cendoryx/data
       CENDORYX_APK_DIR: /var/lib/cendoryx/apk
+      # Basemap package: the volume below is read-only, and the key comes from .env (or the
+      # installer's docker-install-maps, which writes it from map-public-key.txt). The
+      # license-server stack has no maps at all.
+      CENDORYX_MAP_DIR: /var/lib/cendoryx/maps
+      CENDORYX_MAP_PUBLIC_KEY: ${CENDORYX_MAP_PUBLIC_KEY:-}
       CENDORYX_MASTER_KEY: ${CENDORYX_MASTER_KEY:?}
       CENDORYX_ALLOWED_ORIGINS: ${CENDORYX_ALLOWED_ORIGINS:-}
       CENDORYX_TRUSTED_PROXIES: ${CENDORYX_TRUSTED_PROXIES:-10.240.0.0/24}
@@ -110,6 +115,9 @@ services:
     volumes:
       - cendoryx_data:/var/lib/cendoryx/data
       - cendoryx_apk:/var/lib/cendoryx/apk
+      # The map package is never baked into the image: docker-install-maps fills this volume
+      # (and it is not part of the data volume, so backups never carry gigabytes of tiles).
+      - cendoryx_maps:/var/lib/cendoryx/maps:ro
     ports:
       - "127.0.0.1:${CENDORYX_API_PORT:-8080}:8080"
       - "${CENDORYX_AGENT_BIND:-127.0.0.1}:${CENDORYX_AGENT_PORT:-8443}:8443"
@@ -161,3 +169,6 @@ volumes:
   pgdata:
   cendoryx_data:
   cendoryx_apk:
+  # Filled by deploy/docker-install-maps.sh; kept across updates and backups (like the map on
+  # Windows/Linux native installs, it is reinstalled from the package media, not backed up).
+  cendoryx_maps:

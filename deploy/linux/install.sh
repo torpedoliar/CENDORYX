@@ -9,6 +9,8 @@
 #   sudo ./install.sh upgrade               back up, replace the binaries, migrate, check
 #   sudo ./install.sh restore <backup.tar.gz>
 #   sudo ./install.sh uninstall [--purge]   data and database are kept unless --purge
+#   sudo ./install.sh --maps /media/peta/package   (or MAPS_SRC=...) install the signed
+#                                           basemap package found or given, once
 #
 # It runs next to the files of the release package: cendoryx, cendoryx-admin, migrations/,
 # app-role.sql and migrate.sh. Nothing has to be edited afterwards: the installer writes the
@@ -18,6 +20,8 @@ set -euo pipefail
 export LC_ALL=C
 
 PKG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# The map package helpers live next to install.sh in the release tarball (map-package.sh).
+if [ -f "$PKG_DIR/map-package.sh" ]; then . "$PKG_DIR/map-package.sh"; fi
 PREFIX=/opt/cendoryx
 CONF_DIR=/etc/cendoryx
 CONF="$CONF_DIR/cendoryx.conf"
@@ -28,6 +32,10 @@ DATA_DIR=/var/lib/cendoryx
 # name. It sits inside $DATA_DIR so --purge removes it with the data, and the backup
 # tarball excludes it explicitly so data.tar.gz never carries tiles.
 MAP_DIR="${MAP_DIR:-$DATA_DIR/maps}"
+# The map signing key the installer trusts. The build writes it from keys/map-signing.pub
+# (public); it never comes from the package folder, or a signature would prove nothing.
+# Empty in a build without that file: nothing is written and the server falls back.
+MAP_PUBLIC_KEY="${MAP_PUBLIC_KEY:-m1:Tlh1X4apm+hy9sdkJMGy/hcYNf0DSaWGqCYcb3oFquA=}"
 BACKUP_DIR="$DATA_DIR/backups"
 SERVICE=cendoryx
 UPDATER_SERVICE=cendoryx-updater
@@ -48,12 +56,14 @@ DASHBOARD_PORT=""
 AGENT_PORT=""
 RESTORE_FILE=""
 PASSPHRASE=""
+# Folder with a signed basemap package: --maps, or MAPS_SRC, or found beside the installer.
+MAPS_SRC="${MAPS_SRC:-}"
 
 say()  { printf '\033[1m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -67,6 +77,7 @@ while [ $# -gt 0 ]; do
     --listen) DASHBOARD_PORT="${2:-}"; DASHBOARD_PORT="${DASHBOARD_PORT##*:}"; shift ;;   # older spelling: host:port
     --agent-port) AGENT_PORT="${2:-}"; shift ;;
     --passphrase) PASSPHRASE="${2:-}"; shift ;;
+    --maps) MAPS_SRC="${2:-}"; shift ;;
     -h|--help) usage ;;
     *) die "unknown argument: $1 (see --help)" ;;
   esac
@@ -389,6 +400,59 @@ ensure_map_dir() {
   fi
 }
 
+# install_map_package installs the basemap package given (--maps / MAPS_SRC) or found beside
+# the installer, once: it is skipped when MAP_DIR already holds a valid package of the same
+# or a newer version. A missing, incomplete or unreadable package is a warning, never a
+# failed installation (the dashboard works without maps). The copy goes to a staging folder
+# next to MAP_DIR, is re-verified there, and is swapped in with an atomic rename; the
+# service is restarted only when the package really changed.
+install_map_package() {
+  if ! command -v map_package_decision >/dev/null 2>&1; then
+    [ -z "$MAPS_SRC" ] || warn "map-package.sh is missing next to install.sh; the map package was not installed"
+    return 0
+  fi
+  local src decision reason was_running=0
+  src="$(find_map_package || true)"
+  if [ -z "$src" ]; then
+    say "no map package given (--maps) or found; the dashboard runs without maps (install one later with install-maps.sh)"
+    return 0
+  fi
+  say "map package: $src"
+  MAP_DIR="$MAP_DIR" decision="$(map_package_decision "$src")"
+  reason="$MAP_DECISION_REASON"
+  case "$decision" in
+    none|skip) say "map package: $reason"; return 0 ;;
+    invalid)
+      warn "$reason; no maps were installed (run install-maps.sh with a good package later)"
+      return 0 ;;
+  esac
+  say "installing the map package ($reason)"
+  local stage old
+  stage="$(mktemp -d "$(dirname "$MAP_DIR")/.maps-stage.XXXXXX")"
+  old="$(mktemp -d "$(dirname "$MAP_DIR")/.maps-old.XXXXXX")"
+  if ! cp -a "$src/." "$stage/" || ! map_hashes_ok "$stage"; then
+    rm -rf "$stage" "$old"
+    warn "copying the map package failed or the copy does not match its manifest; MAP_DIR is untouched"
+    return 0
+  fi
+  chown -R "$SVC_USER:$SVC_USER" "$stage"
+  chmod -R u=rwX,go=rX "$stage"
+  systemctl is-active -q "$SERVICE" 2>/dev/null && was_running=1
+  [ "$was_running" -eq 0 ] || systemctl stop "$SERVICE"
+  if [ -e "$MAP_DIR" ]; then mv "$MAP_DIR" "$old/maps"; fi
+  if ! mv "$stage" "$MAP_DIR"; then
+    [ ! -e "$old/maps" ] || mv "$old/maps" "$MAP_DIR"
+    rm -rf "$stage" "$old"
+    warn "swapping the map package in failed; the previous package is back"
+    [ "$was_running" -eq 0 ] || systemctl start "$SERVICE"
+    return 0
+  fi
+  rm -rf "$old"
+  [ "$was_running" -eq 0 ] || systemctl start "$SERVICE"
+  ensure_map_key
+  say "map package installed in $MAP_DIR (version $(map_package_version "$MAP_DIR"))"
+}
+
 ensure_user_and_dirs() {
   id "$SVC_USER" >/dev/null 2>&1 || useradd --system --home-dir "$DATA_DIR" --shell /usr/sbin/nologin "$SVC_USER"
   install -d -m 0755 "$PREFIX" "$PREFIX/bin" "$PREFIX/share"
@@ -467,6 +531,10 @@ EOF
   # on plain-HTTP native installs it would make sign-in impossible.
   if [ -n "$DASHBOARD_HTTPS" ]; then
     printf 'CENDORYX_COOKIE_SECURE=1\n' >>"$CONF"
+  fi
+  # The installer's pinned map signing key, so the signed package can be trusted.
+  if [ -n "$MAP_PUBLIC_KEY" ]; then
+    printf 'CENDORYX_MAP_PUBLIC_KEY=%s\n' "$MAP_PUBLIC_KEY" >>"$CONF"
   fi
   chown root:"$SVC_USER" "$CONF"
   chmod 0640 "$CONF"
@@ -646,11 +714,13 @@ do_install() {
   ensure_user_and_dirs
   ensure_map_dir
   choose_network
+
   local pw
   pw="$(app_password)"
   install_files
   migrate "$pw"
   write_bootstrap "$pw"
+  install_map_package
   write_units
   firewall
   remember_network
@@ -679,6 +749,8 @@ do_upgrade() {
   # An upgrade always ensures the maps dir and its bootstrap line, not only when the
   # network settings changed: a pre-map install gains CENDORYX_MAP_DIR here.
   ensure_map_dir
+  install_map_package
+  ensure_map_key
   migrate "$(app_password)"
   # The bootstrap file always gets the current ports and map dir; the firewall and the
   # remembered proxy only change when the operator passed new network settings.
@@ -747,6 +819,7 @@ SQL
   # are checked again because this machine may use them for something else.
   choose_network
   sync_bootstrap
+  ensure_map_key
   firewall
   remember_network
   # The runtime role (cluster-wide) gets the password the restored bootstrap file names.

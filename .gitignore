@@ -66,3 +66,5 @@ deploy/compose.smoke.yml
 graphify-out/
 release-arsip/
 server/internal/licenseserver/ui/.impeccable/
+*.msi
+*.wixpdb

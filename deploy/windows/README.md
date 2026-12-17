@@ -31,6 +31,18 @@ powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -
 
 Log instalasi diakhiri dengan baris `SETUP REQUIRED` yang menunjuk file terbatas `%ProgramData%\Cendoryx\data\setup-code.txt` berisi kode setup sekali pakai (kodenya sendiri tidak pernah ditulis ke log). Baris yang sama tercatat di `%ProgramData%\Cendoryx\logs\setup.log`. Baca kode tersebut sebagai Administrator, lalu buka dashboard dan jalankan wizard setup. Tidak ada file konfigurasi yang perlu diedit manual setelahnya.
 
+## Paket peta (basemap) otomatis
+
+Peta tetap paket terpisah (tidak ada di dalam MSI). Installer memasangnya **sekali** pada instalasi pertama, dan update berikutnya melewatinya selama folder `maps\` sudah berisi paket valid dengan versi sama atau lebih baru. Kunci publik penandatangan (`CENDORYX_MAP_PUBLIC_KEY`) dibawa installer sendiri (dari `keys/map-signing.pub` saat build), ditulis ke `cendoryx.conf` hanya bila belum ada, dan tidak pernah menimpa nilai pemilik.
+
+Urutan pencarian otomatis (MSI `/qn` maupun wizard): `MAPSOURCE` bila diisi; lalu folder MSI (`[SourceDir]`), induknya, dan `C:\Peta`; di tiap lokasi: folder itu sendiri bila berisi `manifest.json`, lalu `Peta-Indonesia\package`, lalu `peta\package`.
+
+```powershell
+msiexec /i cendoryx-server-0.2.8-x64.msi MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v install.log
+```
+
+Peta tidak ada atau rusak **tidak menggagalkan** instalasi: `setup.log` mencatat `warning:` dan dashboard berjalan tanpa peta. Pasang kemudian dengan klik dua kali `C:\Program Files\Cendoryx\Pasang-Peta.cmd` (meminta hak admin, membuka pemilih folder) atau `setup.ps1 -Mode install-basemap -BasemapPath <folder>`. Wizard MSI tidak punya kolom lokasi peta; gunakan `MAPSOURCE`, auto-deteksi, atau `Pasang-Peta.cmd`.
+
 ## Firewall & Reverse Proxy (`:8080` vs `:8443`)
 
 | Port default | Peran | Aturan firewall & proxy yang disarankan |
