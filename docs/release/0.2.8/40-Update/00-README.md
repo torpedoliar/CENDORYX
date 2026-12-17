@@ -69,7 +69,7 @@ key ring `k1` tertanam (`CENDORYX_EMBEDDED_LICENSE_KEYS`, lihat `deploy/lib/lice
   simpan offline; jangan wipe/Purge License Server produksi (`00-Panduan/Memahami-Kunci.md`).
 - Lisensi dari kunci lain ditolak: `license key_id is not trusted by this binary`
   (`server/internal/license/license.go`).
-- Periksa tanpa membuka rahasia: halaman **Kunci Otoritas** License Server dan `key_id` lisensi aktif
+- Periksa tanpa membuka rahasia: menu **Keamanan** (`Kunci Publik Otoritas`) License Server dan `key_id` lisensi aktif
   (`GET /v1/license` di MDM). Rincian: `00-Panduan/Memahami-Kunci.md`.
 
 ## Temuan dan keputusan

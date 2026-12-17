@@ -51,7 +51,7 @@ Invoke-RestMethod http://localhost:18800/readyz
 Invoke-RestMethod http://localhost:18800/v1/version
 ```
 
-Login UI -> tab **Kunci Otoritas** menampilkan fingerprint yang cocok dengan `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152` (juga di `/v1/authority/info`) -> tab **Rilis** berisi katalog.
+Login UI -> menu **Keamanan** menampilkan fingerprint otoritas yang cocok dengan `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152` (juga di `/v1/authority/info`) -> menu **Rilis** berisi katalog.
 
 ## 7. Rollback
 
@@ -65,4 +65,4 @@ Login UI -> tab **Kunci Otoritas** menampilkan fingerprint yang cocok dengan `53
 | 1603 | izinkan folder program di EDR; baca `ls-install.log` |
 | Port ditolak | ganti port di halaman Network |
 | Kunci otoritas tidak cocok dengan MDM | pulihkan Paket Pemulihan yang benar (Opsi B, hanya sebelum setup selesai); jangan membuat kunci baru. Setelah setup selesai, jangan wipe/Purge (`PURGE=1`) server produksi: kunci baru = MDM tidak cocok |
-| 2FA hilang | owner lain me-reset dari tab Operator; atau recovery pack |
+| 2FA hilang | owner lain me-reset dari menu **Keamanan** (Operator); atau recovery pack |

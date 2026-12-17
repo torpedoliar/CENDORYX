@@ -77,5 +77,5 @@ Rollback otomatis terjadi bila health check gagal setelah update.
 | `set CENDORYX_CENTRAL_IMAGE ... in deploy/.env.license-server` | isi variabel wajib |
 | `.env` terlalu terbuka | `chmod 600` |
 | UI kosong/502 | cek `logs central`; arahkan proxy ke 18800 |
-| 2FA hilang | operator lain reset dari tab Operator, atau Paket Pemulihan |
+| 2FA hilang | operator lain reset dari menu **Keamanan** (Operator), atau Paket Pemulihan |
 | Kunci otoritas tidak cocok dengan MDM | pulihkan Paket Pemulihan yang benar (Opsi B, hanya sebelum setup selesai); jangan `down -v`/wipe server produksi |

@@ -43,7 +43,7 @@ curl -i http://127.0.0.1:8080/readyz
 | `license is expired` | lisensi kedaluwarsa | perpanjang |
 | `override_ignored` di `GET /v1/license` | ada `CENDORYX_LICENSE_PUBLIC_KEY` di conf yang diabaikan | hapus baris itu dari `cendoryx.conf`, restart |
 
-Periksa tanpa membuka rahasia: tab **Kunci Otoritas** License Server dan `key_id` di `GET /v1/license`.
+Periksa tanpa membuka rahasia: menu **Keamanan** (`Kunci Publik Otoritas`) License Server dan `key_id` di `GET /v1/license`.
 
 ## D. 2FA
 
@@ -51,7 +51,7 @@ Periksa tanpa membuka rahasia: tab **Kunci Otoritas** License Server dan `key_id
 |---|---|
 | Kode 6 digit ditolak | sinkronkan jam ponsel; pakai kode terbaru; pastikan secret utuh |
 | QR tidak terbaca | ketik secret manual |
-| Ponsel hilang | License Server: owner lain reset dari tab Operator. MDM: restore backup atau hubungi vendor |
+| Ponsel hilang | License Server: owner lain reset dari menu **Keamanan** (daftar Operator). MDM: restore backup atau hubungi vendor |
 | Operasi tertutup ("2FA belum aktif") | aktifkan 2FA dulu (License Server mewajibkannya untuk aksi sensitif) |
 
 ## E. Peta tidak tampil

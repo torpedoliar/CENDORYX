@@ -93,7 +93,7 @@ Invoke-RestMethod http://localhost:18800/readyz
 Invoke-RestMethod http://localhost:18800/v1/version
 ```
 
-Login UI License Server, cek **Kunci Otoritas** dan **Rilis**.
+Login UI License Server, cek **Keamanan** (kunci otoritas) dan **Rilis**.
 
 ### 5b. MDM `[Dari skrip]`
 

@@ -15,8 +15,8 @@ internet tetap bisa).
 | Wizard setup pertama | saat mendaftarkan 2FA TOTP owner |
 | Pendaftaran mandiri | akun lama yang belum 2FA, saat login |
 | Pengaturan → Keamanan 2FA saya | owner mengaktifkan 2FA untuk akunnya |
-| Operator → aktivasi 2FA | saat mengaktifkan 2FA operator yang ada |
-| Operator → operator baru | saat membuat operator baru dengan 2FA |
+| Keamanan → aktivasi 2FA | saat mengaktifkan 2FA operator yang ada |
+| Keamanan → operator baru | saat membuat operator baru dengan 2FA |
 
 ## 2. Langkah pindai QR
 
@@ -40,12 +40,12 @@ Cadangan: simpan secret teks di tempat aman (perangkat 2FA hilang). Jangan simpa
 ## 4. Operator
 
 - Owner membuat operator baru: QR untuk operator itu ditampilkan sekali; operator memindainya saat login pertama.
-- Operator yang kehilangan 2FA: owner lain me-reset dari tab **Operator** (aksi `reset_2fa`, butuh step-up owner). Secret tidak pernah dikirim ke pemanggil.
+- Operator yang kehilangan 2FA: owner lain me-reset dari menu **Keamanan** (daftar **Operator**, aksi `reset_2fa`, butuh step-up owner). Secret tidak pernah dikirim ke pemanggil.
 
 ## 5. Verifikasi berhasil
 
 - Login berikutnya meminta kode 6 digit.
-- Tab **Operator** menampilkan status 2FA aktif untuk akun itu.
+- Menu **Keamanan** (daftar **Operator**) menampilkan status 2FA aktif untuk akun itu.
 - Audit berisi entri `operator.2fa_reset` bila pernah di-reset.
 
 ## 6. Kalau gagal

@@ -15,7 +15,7 @@ Binary MDM menanam k1 saat build (`CENDORYX_EMBEDDED_LICENSE_KEYS`, lihat
 tertanam hanya **satu** kunci: **kunci otoritas k1 milik License Server vendor**
 (`https://license-cendoryx.santos.co.id`), fingerprint **`53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`**
 (awal `53e39545...`; = SHA-256 dari teks `k1:<kunci publik>`, ditampilkan di
-`GET /v1/authority/info` License Server dan di tab **Kunci Otoritas**). Lisensi hanya diterima bila
+`GET /v1/authority/info` License Server, di menu **Keamanan**, dan di **Pelanggan → detail → tab Kode**). Lisensi hanya diterima bila
 ditandatangani License Server yang kunci otoritasnya sama dengan yang tertanam itu.
 
 ### Aturan penting
@@ -37,7 +37,7 @@ ditandatangani License Server yang kunci otoritasnya sama dengan yang tertanam i
 4. **Registrasi atau lisensi ditolak "kunci otoritas tidak dipercaya"**
    (`license key_id is not trusted by this binary`):
    - Ambil fingerprint License Server: `GET https://license-cendoryx.santos.co.id/v1/authority/info`
-     (atau tab **Kunci Otoritas**).
+     (atau menu **Keamanan** di License Server).
    - Bandingkan dengan fingerprint paket ini: `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`.
    - Bandingkan juga kunci yang tertanam di biner MDM (`strings cendoryx | grep -o 'k1:[A-Za-z0-9+/=]*'`;
      harus `k1:39SvOY3/BPNT4wW/Sv1wRk+R+d93yc7E/VEMaL4zBuc=`).
@@ -52,7 +52,7 @@ ditandatangani License Server yang kunci otoritasnya sama dengan yang tertanam i
 ## Cara memeriksa tanpa membuka rahasia
 
 - MDM: `GET /v1/license` menampilkan `key_id` lisensi aktif dan `override_ignored`.
-- License Server: login owner, tab **Kunci Otoritas** (`Kunci Publik Otoritas`): cocokkan `Key ID`
+- License Server: login owner, menu **Keamanan** (`Kunci Publik Otoritas`): cocokkan `Key ID`
   dan beberapa karakter awal kunci publik.
 - Jangan pernah menyalin kunci penuh, apalagi kunci privat, ke tiket, chat, atau dokumen.
 

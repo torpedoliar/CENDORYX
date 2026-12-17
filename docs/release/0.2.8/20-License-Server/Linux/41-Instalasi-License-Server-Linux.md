@@ -57,7 +57,7 @@ curl -fsS http://127.0.0.1:18800/v1/version
 sudo journalctl -u cendoryx-license-server -n 50 --no-pager
 ```
 
-Login UI, cek tab **Kunci Otoritas** (fingerprint `53e39545...`, juga di `/v1/authority/info`) dan **Rilis**.
+Login UI, cek menu **Keamanan** (fingerprint `53e39545...`, juga di `/v1/authority/info`) dan **Rilis**.
 
 ## 7. Rollback
 
