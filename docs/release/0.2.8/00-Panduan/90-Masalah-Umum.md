@@ -62,6 +62,7 @@ Periksa tanpa membuka rahasia: tab **Kunci Otoritas** License Server dan `key_id
 | paket ada, peta tidak muncul | `CENDORYX_MAP_DIR`, `CENDORYX_MAP_PUBLIC_KEY` | pastikan kunci m1 terisi dan folder benar |
 | `state` bukan ready | tanda tangan manifest tidak cocok | pakai paket resmi yang ditandatangani |
 | setelah restore/VM baru | peta tidak ikut backup | salin paket lagi dari media |
+| baru memasang peta, dashboard menulis "sedang diverifikasi" (`state` = `verifying`) | layanan memverifikasi paket di latar belakang setiap start (hash seluruh berkas, termasuk arsip 2,4 GB, lalu menyalinnya ke folder temp layanan) | tunggu 1-4 menit (disk lambat lebih lama); peta muncul sendiri, muat ulang halaman bila perlu. Jangan hapus atau ganti berkas peta selama verifikasi. Butuh minimal 2,4 GB ruang bebas di drive sistem (snapshot di folder temp layanan); bila penuh, status menjadi `invalid` dan log memuat "verification finished" |
 
 ## F. Perangkat tidak bisa mendaftar
 
