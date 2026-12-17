@@ -452,7 +452,10 @@ function MapSearchRoots {
     $script:MapSource = ($MapSource.Trim('"')).TrimEnd([char]92)
     $roots = @()
     if ($MapSearchDir) { $roots += $MapSearchDir } else { $roots += $App }
-    $roots += (Split-Path -Parent $roots[0])
+    # A drive root ('C:') has no parent and Split-Path throws on it: skip the parent then.
+    $parent = $null
+    try { $parent = Split-Path -Parent $roots[0] } catch { }
+    if ($parent) { $roots += $parent }
     $roots += (Join-Path $env:SystemDrive 'Peta')
     return , $roots
 }
@@ -866,7 +869,10 @@ function DoInstall {
     SetMapConf
     SetMapKeyConf
     if ($BasemapPath) { ImportBasemap $BasemapPath }
-    else { MapSearchRoots | Out-Null; InstallBasemapIfNeeded $MapSource }
+    else {
+        try { MapSearchRoots | Out-Null; InstallBasemapIfNeeded $MapSource }
+        catch { Log "warning: the map step failed ($($_.Exception.Message)); continuing without maps" }
+    }
     EnsureService
     SecureMapsDir
     SecureFiles
