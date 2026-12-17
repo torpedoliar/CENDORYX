@@ -45,6 +45,7 @@ package mappack
 
 import (
 	"bytes"
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/base64"
@@ -61,6 +62,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/license"
@@ -79,6 +81,17 @@ const (
 // "verifying": long enough for a small or broken package, far below any client deadline.
 var verifyGrace = 2 * time.Second
 
+// verifyTimeout bounds one whole verification. A package that cannot be copied and hashed
+// in this time (hung disk, antivirus stall) becomes "invalid" with a readable reason
+// instead of "verifying" forever.
+var verifyTimeout = 30 * time.Minute
+
+// freeSpaceFn is replaceable in tests.
+var freeSpaceFn = freeSpace
+
+// snapshotPrefix names every snapshot file; startup cleanup removes leftovers by it.
+const snapshotPrefix = "cendoryx-mapsnapshot-"
+
 var (
 	// ErrInvalidPath is returned when a requested name is not a safe relative path.
 	ErrInvalidPath = errors.New("mappack: path escapes the package root")
@@ -93,6 +106,9 @@ var (
 	errHashMismatch = errors.New("mappack: content hash mismatch")
 	errNotRegular   = errors.New("mappack: asset is not a regular file")
 	errVerifying    = errors.New("mappack: verification in progress")
+	errTimeout      = errors.New("mappack: verification timed out")
+	errCache        = errors.New("mappack: snapshot folder is not usable")
+	errNoSpace      = errors.New("mappack: not enough free disk space for the archive snapshot")
 )
 
 // Manifest is the signed index of one map package. Every asset is named with its SHA-256,
@@ -126,6 +142,9 @@ type Status struct {
 	MinZoom      int    `json:"min_zoom,omitempty"`
 	MaxZoom      int    `json:"max_zoom,omitempty"`
 	HasBuildings bool   `json:"has_buildings,omitempty"`
+	// ProgressBytes/TotalBytes describe a running verification (state "verifying").
+	ProgressBytes int64 `json:"progress_bytes,omitempty"`
+	TotalBytes    int64 `json:"total_bytes,omitempty"`
 }
 
 // Store reads one package directory. All fields below the configuration are guarded by
@@ -133,6 +152,11 @@ type Status struct {
 type Store struct {
 	dir  string
 	ring license.KeyRing
+	// cacheDir holds the archive snapshots; empty means os.TempDir(). A Windows service
+	// runs as LocalSystem, whose temp is C:\Windows\Temp on the (small) system disk.
+	cacheDir string
+	// progress of the running verification, read lock-free by Inspect.
+	progDone, progTotal atomic.Int64
 
 	mu     sync.Mutex
 	root   *os.Root // pinned package directory
@@ -169,6 +193,21 @@ type cachedPack struct {
 // ring means no manifest can ever be trusted.
 func NewStore(dir string, ring license.KeyRing) *Store {
 	return &Store{dir: filepath.Clean(dir), ring: ring}
+}
+
+// UseCacheDir puts the archive snapshots under dir and removes snapshot files a previous
+// run left behind (here and in the OS temp dir, where older versions wrote them). Call it
+// once at startup, before Warm: no snapshot of this process exists yet.
+func (s *Store) UseCacheDir(dir string) {
+	s.cacheDir = filepath.Clean(dir)
+	for _, d := range []string{s.cacheDir, os.TempDir()} {
+		old, _ := filepath.Glob(filepath.Join(d, snapshotPrefix+"*"))
+		for _, f := range old {
+			if os.Remove(f) == nil {
+				slog.Info("removed stale map snapshot", "file", filepath.Base(f))
+			}
+		}
+	}
 }
 
 // Dir returns the cleaned package root.
@@ -218,7 +257,8 @@ func (s *Store) Inspect() Status {
 	st, _, _, err := s.load()
 	if err != nil {
 		if errors.Is(err, errVerifying) {
-			return Status{State: StateVerifying, Reason: "map package is being verified"}
+			return Status{State: StateVerifying, Reason: "map package is being verified",
+				ProgressBytes: s.progDone.Load(), TotalBytes: s.progTotal.Load()}
 		}
 		if errors.Is(err, os.ErrNotExist) {
 			return Status{State: StateMissing, Reason: "map package not installed"}
@@ -235,6 +275,12 @@ func (s *Store) Inspect() Status {
 // anything unknown is "verification failed", never the underlying text.
 func inspectReason(err error) string {
 	switch {
+	case errors.Is(err, errTimeout):
+		return "map package verification timed out"
+	case errors.Is(err, errCache):
+		return "map cache folder is not writable"
+	case errors.Is(err, errNoSpace):
+		return "not enough free disk space to verify the map package"
 	case errors.Is(err, ErrInvalidPath):
 		return "map package contains an unsafe path"
 	case errors.Is(err, errUnsigned):
@@ -301,7 +347,7 @@ func (s *Store) loadLocked() (Status, Manifest, []byte, error) {
 	s.releaseCurrentLocked()
 	if stamp == "" {
 		// No readable manifest: verification fails on the first read, nothing to wait for.
-		st, m, style, snap, err := s.verify(root)
+		st, m, style, snap, err := s.verify(context.Background(), root)
 		s.finishLocked(stamp, st, m, style, snap, err)
 		return st, m, style, err
 	}
@@ -312,25 +358,72 @@ func (s *Store) loadLocked() (Status, Manifest, []byte, error) {
 	return Status{}, Manifest{}, nil, errVerifying
 }
 
+// verifyResult is what verify returns, so it can cross a goroutine boundary.
+type verifyResult struct {
+	st   Status
+	m    Manifest
+	body []byte
+	snap *os.File
+	err  error
+}
+
 // runVerify hashes the package without holding the store lock, then publishes the result
-// under it. A store closed meanwhile discards the snapshot instead of adopting it.
+// under it. It always ends in a final state: a panic, a failure or the verifyTimeout is
+// cached as invalid, never left as "verifying". A store closed meanwhile discards the
+// snapshot instead of adopting it.
 func (s *Store) runVerify(root *os.Root, stamp string, done chan struct{}) {
 	defer close(done)
-	st, m, style, snap, err := s.verify(root)
+	start := time.Now()
+	slog.Info("map package verification started", "dir", s.dir)
+	s.progDone.Store(0)
+	s.progTotal.Store(0)
+
+	ctx, cancel := context.WithTimeout(context.Background(), verifyTimeout)
+	defer cancel()
+	ch := make(chan verifyResult, 1)
+	go func() {
+		var r verifyResult
+		defer func() {
+			if p := recover(); p != nil {
+				r = verifyResult{err: fmt.Errorf("verification panicked: %v", p)}
+			}
+			ch <- r
+		}()
+		r.st, r.m, r.body, r.snap, r.err = s.verify(ctx, root)
+	}()
+	var r verifyResult
+	select {
+	case r = <-ch:
+	case <-ctx.Done():
+		// The worker may be stuck in a read that never returns; give up on it and free
+		// whatever it eventually produces.
+		go func() {
+			if late := <-ch; late.snap != nil {
+				discardSnapshot(late.snap)
+			}
+		}()
+		r = verifyResult{err: errTimeout}
+	}
+	if r.err != nil && ctx.Err() != nil && !errors.Is(r.err, errTimeout) {
+		r.err = fmt.Errorf("%w: %v", errTimeout, r.err)
+	}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.verifying = false
 	if s.closed {
-		if snap != nil {
-			discardSnapshot(snap)
+		if r.snap != nil {
+			discardSnapshot(r.snap)
 		}
 		return
 	}
-	s.finishLocked(stamp, st, m, style, snap, err)
-	if err != nil {
-		slog.Warn("map package verification finished", "state", StateInvalid, "reason", inspectReason(err))
+	s.finishLocked(stamp, r.st, r.m, r.body, r.snap, r.err)
+	if r.err != nil {
+		slog.Warn("map package verification failed", "state", StateInvalid, "reason", inspectReason(r.err),
+			"error", r.err, "elapsed", time.Since(start).Round(time.Second).String())
 	} else {
-		slog.Info("map package verification finished", "state", StateReady, "version", m.Version)
+		slog.Info("map package verification finished", "state", StateReady, "version", r.m.Version,
+			"elapsed", time.Since(start).Round(time.Second).String())
 	}
 }
 
@@ -398,7 +491,7 @@ func (s *Store) stampLocked(root *os.Root) string {
 // and the style URL allowlist are all checked here, once per package version. It needs no
 // lock (it touches only the immutable keyring and the pinned root) and returns the
 // verified archive snapshot, which the caller adopts or discards.
-func (s *Store) verify(root *os.Root) (Status, Manifest, []byte, *os.File, error) {
+func (s *Store) verify(ctx context.Context, root *os.Root) (Status, Manifest, []byte, *os.File, error) {
 	fail := func(err error) (Status, Manifest, []byte, *os.File, error) {
 		return Status{}, Manifest{}, nil, nil, err
 	}
@@ -428,7 +521,7 @@ func (s *Store) verify(root *os.Root) (Status, Manifest, []byte, *os.File, error
 
 	// Archive: copy into a private snapshot while hashing, then verify the snapshot.
 	// Readers are served the snapshot, so a later change to the package cannot reach them.
-	snapshot, err := s.snapshotArchive(root, m)
+	snapshot, err := s.snapshotArchive(ctx, root, m)
 	if err != nil {
 		return fail(err)
 	}
@@ -480,43 +573,77 @@ func (s *Store) verify(root *os.Root) (Status, Manifest, []byte, *os.File, error
 // copy as it goes, and checks the copy against the manifest. The package file is never
 // served directly: whatever a writer does afterwards, the snapshot holds the verified
 // bytes. A write racing the copy changes the copy's hash and is refused, never served.
-func (s *Store) snapshotArchive(root *os.Root, m Manifest) (*os.File, error) {
+func (s *Store) snapshotArchive(ctx context.Context, root *os.Root, m Manifest) (*os.File, error) {
 	src, err := root.Open(m.PMTilesFile)
 	if err != nil {
 		return nil, err
 	}
 	defer src.Close()
-	if info, err := src.Stat(); err != nil || !info.Mode().IsRegular() {
+	info, err := src.Stat()
+	if err != nil || !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%w: %s", errNotRegular, m.PMTilesFile)
 	}
-	snap, err := os.CreateTemp("", "cendoryx-mapsnapshot-*.pmtiles")
+	total := info.Size()
+	s.progTotal.Store(total)
+	dir := s.cacheDir
+	if dir == "" {
+		dir = os.TempDir()
+	} else if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("%w: %v", errCache, err)
+	}
+	if free, ok := freeSpaceFn(dir); ok && free < uint64(total) {
+		return nil, fmt.Errorf("%w: need %d bytes in %s, %d free", errNoSpace, total, dir, free)
+	}
+	snap, err := os.CreateTemp(dir, snapshotPrefix+"*.pmtiles")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errCache, err)
 	}
 	// The snapshot is unlinked at once: only this handle keeps it, so it lives exactly
 	// as long as the store and no name can reach it. Windows refuses the unlink while
 	// the handle is open; there the file is removed on Close instead.
-	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(snap, h), src); err != nil {
+	fail := func(err error) (*os.File, error) {
 		snap.Close()
 		os.Remove(snap.Name())
 		return nil, err
+	}
+	h := sha256.New()
+	buf := make([]byte, 1<<20)
+	var done int64
+	step := total/10 + 1
+	nextLog := step
+	for {
+		if err := ctx.Err(); err != nil {
+			return fail(errTimeout)
+		}
+		n, rerr := src.Read(buf)
+		if n > 0 {
+			h.Write(buf[:n])
+			if _, werr := snap.Write(buf[:n]); werr != nil {
+				return fail(werr)
+			}
+			done += int64(n)
+			s.progDone.Store(done)
+			if total > 0 && done >= nextLog {
+				slog.Info("map package verification progress", "bytes", done, "total", total, "percent", done*100/total)
+				nextLog += step
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			return fail(rerr)
+		}
 	}
 	want, err := parseHash(m.PMTilesSHA256)
 	if err != nil {
-		snap.Close()
-		os.Remove(snap.Name())
-		return nil, err
+		return fail(err)
 	}
 	if !bytes.Equal(h.Sum(nil), want) {
-		snap.Close()
-		os.Remove(snap.Name())
-		return nil, fmt.Errorf("%s: content does not match the manifest hash", filepath.Base(m.PMTilesFile))
+		return fail(fmt.Errorf("%s: content does not match the manifest hash: %w", filepath.Base(m.PMTilesFile), errHashMismatch))
 	}
 	if _, err := snap.Seek(0, io.SeekStart); err != nil {
-		snap.Close()
-		os.Remove(snap.Name())
-		return nil, err
+		return fail(err)
 	}
 	return snap, nil
 }

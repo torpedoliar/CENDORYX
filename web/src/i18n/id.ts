@@ -1120,6 +1120,7 @@ export const id: Shape<typeof en> = {
       "missing": "Paket peta belum terpasang",
       "invalid": "Paket peta tidak valid",
       "verifying": "Paket peta sedang diverifikasi, muat ulang beberapa menit lagi",
+      "verifyingPct": "Paket peta sedang diverifikasi: {{pct}}%",
       "unreadable": "Status paket peta belum diketahui",
       "rangeFailed": "Paket peta tidak terbaca — memakai peta dasar offline"
     },

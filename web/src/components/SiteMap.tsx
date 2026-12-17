@@ -178,7 +178,7 @@ type MapMode = 'package-2d' | 'package-3d' | 'basemap-2d'
 type MapState = 'loading' | 'ready' | 'missing' | 'invalid' | 'verifying' | 'unreadable' | 'rangefailed'
 
 // The server hashes a national package in the background and answers `verifying` meanwhile.
-const VERIFY_POLL_MS = 15_000
+const VERIFY_POLL_MS = 5_000
 
 export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSite[]; onSelect: (id: string) => void; selected: string | null; className?: string }) {
   const { t } = useTranslation()
@@ -453,8 +453,8 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
   const attribution = attached ? (config?.attribution || '© OpenStreetMap contributors') : 'Natural Earth'
   const statusBadge =
     state === 'missing' ? t('overview.mapFallback.missing')
-      : state === 'invalid' ? t('overview.mapFallback.invalid')
-        : state === 'verifying' ? t('overview.mapFallback.verifying')
+      : state === 'invalid' ? (config?.reason ? `${t('overview.mapFallback.invalid')}: ${config.reason}` : t('overview.mapFallback.invalid'))
+        : state === 'verifying' ? (config?.total_bytes ? t('overview.mapFallback.verifyingPct', { pct: Math.min(100, Math.floor(((config.progress_bytes ?? 0) * 100) / config.total_bytes)) }) : t('overview.mapFallback.verifying'))
         : state === 'unreadable' ? t('overview.mapFallback.unreadable')
           : state === 'rangefailed' ? t('overview.mapFallback.rangeFailed')
             : null

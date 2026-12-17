@@ -715,3 +715,92 @@ func TestSlowVerificationAnswersVerifyingThenReady(t *testing.T) {
 		t.Fatalf("verification ran %d times, want 1", n)
 	}
 }
+
+func waitFinal(t *testing.T, s *Store) Status {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if st := s.Inspect(); st.State != StateVerifying {
+			return st
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("still verifying: no final state")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A verification that never returns must end as invalid with a readable reason.
+func TestVerifyTimeoutBecomesInvalid(t *testing.T) {
+	oldG, oldT := verifyGrace, verifyTimeout
+	verifyGrace, verifyTimeout = 10*time.Millisecond, 100*time.Millisecond
+	t.Cleanup(func() { verifyGrace, verifyTimeout = oldG, oldT })
+	f := newFixture(t)
+	s := newStore(t, f.dir, f.ring)
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) })
+	s.beforeSnapshot = func() { <-block }
+	s.Warm()
+	st := waitFinal(t, s)
+	if st.State != StateInvalid || st.Reason != "map package verification timed out" {
+		t.Fatalf("got %+v", st)
+	}
+}
+
+func TestVerifyPanicBecomesInvalid(t *testing.T) {
+	f := newFixture(t)
+	s := newStore(t, f.dir, f.ring)
+	s.beforeSnapshot = func() { panic("boom") }
+	s.Warm()
+	if st := waitFinal(t, s); st.State != StateInvalid {
+		t.Fatalf("got %+v", st)
+	}
+}
+
+// A failure while copying (cache dir unusable) is a final invalid state, not "verifying".
+func TestSnapshotCopyErrorBecomesInvalid(t *testing.T) {
+	f := newFixture(t)
+	s := newStore(t, f.dir, f.ring)
+	blocker := filepath.Join(t.TempDir(), "file")
+	mustWrite(t, blocker, []byte("x"))
+	s.cacheDir = filepath.Join(blocker, "cache") // a path under a regular file
+	s.Warm()
+	if st := waitFinal(t, s); st.State != StateInvalid {
+		t.Fatalf("got %+v", st)
+	}
+}
+
+func TestNotEnoughFreeSpace(t *testing.T) {
+	old := freeSpaceFn
+	freeSpaceFn = func(string) (uint64, bool) { return 1, true }
+	t.Cleanup(func() { freeSpaceFn = old })
+	f := newFixture(t)
+	s := newStore(t, f.dir, f.ring)
+	s.Warm()
+	st := waitFinal(t, s)
+	if st.State != StateInvalid || st.Reason != "not enough free disk space to verify the map package" {
+		t.Fatalf("got %+v", st)
+	}
+}
+
+// The snapshot lives under the cache dir, stale snapshots are removed at start, and the
+// progress counters are final afterwards.
+func TestCacheDirAndStaleCleanup(t *testing.T) {
+	f := newFixture(t)
+	s := newStore(t, f.dir, f.ring)
+	cache := filepath.Join(t.TempDir(), "maps-cache")
+	mustWrite(t, filepath.Join(cache, snapshotPrefix+"old.pmtiles"), []byte("stale"))
+	s.UseCacheDir(cache)
+	if m, _ := filepath.Glob(filepath.Join(cache, snapshotPrefix+"*")); len(m) != 0 {
+		t.Fatalf("stale snapshot kept: %v", m)
+	}
+	if st := waitFinal(t, s); st.State != StateReady {
+		t.Fatalf("got %+v", st)
+	}
+	if m, _ := filepath.Glob(filepath.Join(cache, snapshotPrefix+"*")); len(m) != 1 {
+		t.Fatalf("snapshot not under cache dir: %v", m)
+	}
+	if s.progDone.Load() != s.progTotal.Load() || s.progTotal.Load() == 0 {
+		t.Fatalf("progress %d/%d", s.progDone.Load(), s.progTotal.Load())
+	}
+}

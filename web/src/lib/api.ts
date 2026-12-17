@@ -1549,6 +1549,9 @@ export type ApiMapConfig = {
   min_zoom?: number
   max_zoom?: number
   has_buildings?: boolean
+  /** Bytes hashed so far / archive size while state is "verifying". */
+  progress_bytes?: number
+  total_bytes?: number
   tiles_url?: string
   style_url?: string
   glyphs_url?: string

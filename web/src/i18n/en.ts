@@ -1117,6 +1117,7 @@ export const en = {
       "missing": "Map package not installed",
       "invalid": "Map package invalid",
       "verifying": "Map package is being verified — reload in a few minutes",
+      "verifyingPct": "Map package is being verified: {{pct}}%",
       "unreadable": "Map package status unknown",
       "rangeFailed": "Map package unreadable — using the offline basemap"
     },

@@ -33,9 +33,12 @@ type mapConfigDTO struct {
 	MinZoom      int    `json:"min_zoom,omitempty"`
 	MaxZoom      int    `json:"max_zoom,omitempty"`
 	HasBuildings bool   `json:"has_buildings,omitempty"`
-	TilesURL     string `json:"tiles_url,omitempty"`
-	StyleURL     string `json:"style_url,omitempty"`
-	GlyphsURL    string `json:"glyphs_url,omitempty"`
+	// Progress of a running verification, in bytes of the archive.
+	ProgressBytes int64  `json:"progress_bytes,omitempty"`
+	TotalBytes    int64  `json:"total_bytes,omitempty"`
+	TilesURL      string `json:"tiles_url,omitempty"`
+	StyleURL      string `json:"style_url,omitempty"`
+	GlyphsURL     string `json:"glyphs_url,omitempty"`
 }
 
 // registerMapRoutes mounts the map routes only when a store is configured: without a
@@ -73,6 +76,9 @@ func handleMapConfig(w http.ResponseWriter, opts Options) {
 		MinZoom:      st.MinZoom,
 		MaxZoom:      st.MaxZoom,
 		HasBuildings: st.HasBuildings,
+
+		ProgressBytes: st.ProgressBytes,
+		TotalBytes:    st.TotalBytes,
 	}
 	if st.State == mappack.StateReady {
 		out.TilesURL = mapTilesPath

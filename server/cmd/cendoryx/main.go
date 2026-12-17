@@ -303,6 +303,11 @@ func run(ctx context.Context) {
 				}
 				mapStore := mappack.NewStore(cfg.MapDir, mapRing)
 				opts.MapPack = mapStore
+				// Snapshots go under the data dir, not the OS temp dir (a Windows service's
+				// temp is C:\Windows\Temp on the system disk); stale ones are removed here.
+				if cfg.DataDir != "" {
+					mapStore.UseCacheDir(filepath.Join(cfg.DataDir, "maps-cache"))
+				}
 				// Hash the national archive now, in the background, so the dashboard never
 				// triggers (or waits for) a multi-minute verification.
 				mapStore.Warm()
