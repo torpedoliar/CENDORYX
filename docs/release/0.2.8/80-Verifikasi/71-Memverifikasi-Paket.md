@@ -42,7 +42,7 @@ hanya untuk salinan media.
 
 | Yang diperiksa | Di mana |
 |---|---|
-| k1 MDM vs License Server | License Server tab **Kunci Otoritas** (`Key ID`, awal kunci publik) vs `GET /v1/license` (`key_id`) MDM |
+| k1 MDM vs License Server | fingerprint kunci otoritas License Server (`GET /v1/authority/info` atau tab **Kunci Otoritas**) harus `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152` (awal `53e39545...`), sama dengan k1 tertanam di biner MDM; `key_id` lisensi aktif di `GET /v1/license` MDM. Bila berbeda: `00-Panduan/Memahami-Kunci.md` aturan 4 |
 | kunci peta m1 | terisi di `cendoryx.conf` / `.env` sebagai `CENDORYX_MAP_PUBLIC_KEY`; tidak diambil dari folder paket |
 | kunci rilis r1 | `release-signing.pub`; dipakai verifikasi manifest |
 

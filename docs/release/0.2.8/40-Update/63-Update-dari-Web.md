@@ -42,7 +42,7 @@ Terminal: `curl -fsS http://127.0.0.1:8080/v1/version`.
 | `release signature verification failed` / `checksum` | bundle rusak | unduh ulang bundle resmi |
 | `insufficient disk space` | < 128 MiB | kosongkan disk |
 | `another update is already running` | update ganda | tunggu |
-| `license key_id is not trusted by this binary` | kunci License Server != k1 MDM | pakai License Server lini kunci yang sama |
+| `license key_id is not trusted by this binary` | kunci License Server != k1 tertanam di MDM | bandingkan fingerprint (`53e39545...`) via `/v1/authority/info`; lihat `00-Panduan/Memahami-Kunci.md` aturan 4 |
 
 ## 4. Backup `[Dari skrip]`
 

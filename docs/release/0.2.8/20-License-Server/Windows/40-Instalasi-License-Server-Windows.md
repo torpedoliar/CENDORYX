@@ -12,7 +12,7 @@ Sumber: `deploy/windows/setup-license-server.ps1`,
 
 - Windows Server x64, PowerShell 5.1, Administrator.
 - Port 18800 bebas (atau pilihan Anda).
-- **Recovery pack yang cocok dengan k1 MDM** sudah disiapkan operator (jangan buat kunci baru untuk menggantikan k1).
+- **Server baru pertama kali (produksi):** wizard membuat kunci otoritas acak; kunci ini yang tertanam di paket MDM (fingerprint `53e39545...`) hanya bila ini License Server vendor yang sama. **Server pengganti/cadangan:** siapkan Paket Pemulihan + frasa sandinya dari penyimpanan offline; jangan membuat kunci baru.
 - Formulir data instalasi terisi (bagian License Server).
 
 ## 2. Cocokkan berkas
@@ -41,7 +41,7 @@ Get-Content "$env:ProgramData\CendoryxLicenseServer\data\setup-code.txt"
 ## 5. Wizard pertama + 2FA
 
 Buka `http://localhost:18800` dan ikuti `2FA-License-Server.md`: buat akun owner, pindai QR 2FA
-(atau **Lewati untuk sekarang**), dan **pulihkan recovery pack** yang cocok dengan MDM.
+(atau **Lewati untuk sekarang**), dan selesaikan langkah kunci: **server baru** = Opsi A (unduh Paket Pemulihan, simpan **offline** segera); **server cadangan/pengganti** = **Opsi B: Pulihkan Paket Pemulihan** (hanya sebelum wizard selesai).
 
 ## 6. Verifikasi berhasil
 
@@ -51,7 +51,7 @@ Invoke-RestMethod http://localhost:18800/readyz
 Invoke-RestMethod http://localhost:18800/v1/version
 ```
 
-Login UI -> tab **Kunci Otoritas** menampilkan Key ID yang cocok dengan k1 MDM -> tab **Rilis** berisi katalog.
+Login UI -> tab **Kunci Otoritas** menampilkan fingerprint yang cocok dengan `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152` (juga di `/v1/authority/info`) -> tab **Rilis** berisi katalog.
 
 ## 7. Rollback
 
@@ -64,5 +64,5 @@ Login UI -> tab **Kunci Otoritas** menampilkan Key ID yang cocok dengan k1 MDM -
 |---|---|
 | 1603 | izinkan folder program di EDR; baca `ls-install.log` |
 | Port ditolak | ganti port di halaman Network |
-| Kunci otoritas tidak cocok dengan MDM | pulihkan recovery pack yang benar; jangan membuat kunci baru |
+| Kunci otoritas tidak cocok dengan MDM | pulihkan Paket Pemulihan yang benar (Opsi B, hanya sebelum setup selesai); jangan membuat kunci baru. Setelah setup selesai, jangan wipe/Purge (`PURGE=1`) server produksi: kunci baru = MDM tidak cocok |
 | 2FA hilang | owner lain me-reset dari tab Operator; atau recovery pack |

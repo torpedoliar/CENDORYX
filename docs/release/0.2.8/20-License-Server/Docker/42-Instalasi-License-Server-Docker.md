@@ -7,6 +7,14 @@ Sumber: `deploy/compose.license-server.yml`, `deploy/.env.license-server.example
 
 > Status: `[Dari skrip]`.
 
+> **Kunci License Server (wajib dipahami):** License Server baru membuat kunci otoritas acak saat start
+> pertama di database kosong; MDM hanya mempercayai kunci yang tertanam saat build (fingerprint paket ini
+> `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`). Segera setelah setup, ekspor
+> **Paket Pemulihan** (Pengaturan -> Paket Pemulihan Terenkripsi) dan simpan offline; kehilangannya = semua
+> MDM harus dibangun ulang. Server cadangan/pengganti: wizard **Opsi B: Pulihkan Paket Pemulihan** (hanya
+> sebelum setup selesai). **Jangan wipe/Purge** License Server produksi (kunci baru = MDM tidak cocok).
+> Rincian dan langkah bila registrasi ditolak: `../00-Panduan/Memahami-Kunci.md`.
+
 ## 1. Prasyarat
 
 - Host Docker Linux dengan `docker compose` v2.
@@ -39,10 +47,10 @@ docker compose --env-file .env.license-server -f compose.license-server.yml exec
 
 (`/var/lib/cendoryx-license-server` adalah `CENDORYX_CENTRAL_DATA_DIR` di `compose.license-server.yml`.)
 
-## 5. Wizard + 2FA
+## 5. Wizard + 2FA + Paket Pemulihan
 
 Buka UI di balik proxy HTTPS dan ikuti `2FA-License-Server.md` (2FA boleh dilewati saat setup,
-tapi operasi sensitif tetap tertutup sampai 2FA aktif).
+tapi operasi sensitif tetap tertutup sampai 2FA aktif). Langkah kunci: server baru = **Opsi A** (unduh Paket Pemulihan, simpan offline); server pengganti = **Opsi B: Pulihkan Paket Pemulihan** (hanya sebelum wizard selesai). Jangan menghapus volume/database License Server produksi (`down -v`): kunci baru = MDM tidak cocok.
 
 ## 6. Verifikasi
 
@@ -69,4 +77,5 @@ Rollback otomatis terjadi bila health check gagal setelah update.
 | `set CENDORYX_CENTRAL_IMAGE ... in deploy/.env.license-server` | isi variabel wajib |
 | `.env` terlalu terbuka | `chmod 600` |
 | UI kosong/502 | cek `logs central`; arahkan proxy ke 18800 |
-| 2FA hilang | operator lain reset dari tab Operator, atau recovery pack |
+| 2FA hilang | operator lain reset dari tab Operator, atau Paket Pemulihan |
+| Kunci otoritas tidak cocok dengan MDM | pulihkan Paket Pemulihan yang benar (Opsi B, hanya sebelum setup selesai); jangan `down -v`/wipe server produksi |

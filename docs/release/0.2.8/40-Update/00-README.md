@@ -59,8 +59,9 @@ MDM hanya menerima lisensi yang ditandatangani License Server yang kunci otorita
 key ring `k1` tertanam (`CENDORYX_EMBEDDED_LICENSE_KEYS`, lihat `deploy/lib/license-keys.ps1` dan
 `server/internal/license/keyring.go`).
 
-- Paket standar 0.2.8 menanam k1 berawalan `8G7Y`. Semua MDM dan License Server harus berasal dari
-  rilis yang sama; recovery pack di wizard License Server harus dari kunci yang sama.
+- Paket standar 0.2.8 menanam satu kunci: kunci otoritas k1 milik License Server vendor (fingerprint
+  `53e39545...`). Kunci License Server harus dijaga: ekspor Paket Pemulihan segera setelah setup dan
+  simpan offline; jangan wipe/Purge License Server produksi (`00-Panduan/Memahami-Kunci.md`).
 - Lisensi dari kunci lain ditolak: `license key_id is not trusted by this binary`
   (`server/internal/license/license.go`).
 - Periksa tanpa membuka rahasia: halaman **Kunci Otoritas** License Server dan `key_id` lisensi aktif

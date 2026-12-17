@@ -1,4 +1,4 @@
-# Verifies the 0.2.8 release artifacts (single variant: the pilot license key k1 8G7Y...).
+# Verifies the 0.2.8 release artifacts (single variant: k1 = the vendor License Server authority key, fingerprint 53e39545...).
 #   pwsh -File docs/reports/release-0.2.8/verify.ps1
 # Writes verify-<check>.log next to this script and prints one line per check.
 param()
@@ -9,8 +9,8 @@ $logDir = $PSScriptRoot
 $relCli = Join-Path $root 'release/release-cli.exe'
 $keysDir = 'E:\Vibe\Mobile Device Management\keys'
 
-# The shipped variant is the pilot key only (owner decision 2026-12-16).
-$expected = @{ License = '8G7Y' }
+# The shipped variant carries exactly one k1: the vendor License Server authority key (owner decision 2026-12-17).
+$expected = @{ License = 'k1:39SvOY3/BPNT4wW/Sv1wRk+R+d93yc7E/VEMaL4zBuc='; Old = @('8G7Y', 'ae+m') }
 
 function Log([string]$name, [string[]]$lines, [int]$code) {
     $file = Join-Path $logDir "verify-$name.log"
@@ -84,6 +84,8 @@ Run-Check 'embedded-keys' {
         $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($b.Path))
         $r1 = $text.Contains('r1:')
         $lic = $text.Contains($expected.License)
+        $old = @($expected.Old | Where-Object { $text.Contains($_) }).Count -gt 0
+        $nk1 = ([regex]::Matches($text, 'k1:[A-Za-z0-9+/]{43}=')).Count
         # What each binary is supposed to carry (same shape as 0.2.7):
         #   cendoryx / cendoryx-admin  -> authority license key k1
         #   cendoryx-updater          -> release manifest key r1
@@ -91,12 +93,12 @@ Run-Check 'embedded-keys' {
         $ok = switch -Wildcard ($b.Name.Split('/')[-1]) {
             'cendoryx-updater' { $r1 }
             'cendoryx-license-server' { $r1 -and -not $lic }
-            default { $lic }
+            default { $lic -and -not $old -and $nk1 -eq 1 }
         }
-        "CHECK $($b.Name) r1=$r1 license-$($expected.License)=$lic ok=$ok"
+        "CHECK $($b.Name) r1=$r1 k1-39SvOY3=$lic oldkey=$old k1count=$nk1 ok=$ok"
         if (-not $ok) { $bad++ }
     }
-    if ($bad -eq 0) { "OK embedded keys match the expected shape (pilot k1 8G7Y, r1 in updater/license-server) across $($binaries.Count) binaries" } else { 'FAIL embedded keys' }
+    if ($bad -eq 0) { "OK embedded keys match the expected shape (only k1:39SvOY3..., no 8G7Y/ae+m; r1 in updater/license-server) across $($binaries.Count) binaries" } else { 'FAIL embedded keys' }
 }
 
 Run-Check 'map-key' {

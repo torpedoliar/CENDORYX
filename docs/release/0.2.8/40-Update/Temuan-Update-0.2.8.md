@@ -48,11 +48,12 @@ diperbaiki diam-diam.
 
 ## Temuan G: keputusan satu varian
 
-- **Bukti:** keputusan pemilik (2026-12-16): hanya satu varian, kunci k1 `8G7Y` (paket standar);
+- **Bukti:** keputusan pemilik (2026-12-16): hanya satu varian, kunci otoritas k1 milik License Server vendor (fingerprint 53e39545...; paket standar);
   folder dan dokumen PILOT/PRODUKSI dihapus.
 - **Dampak:** perakit menghasilkan satu pohon folder, tanpa cabang varian. Seluruh MDM dan License Server
   harus dari rilis yang sama.
-- **Catatan:** kunci tidak diubah oleh dokumentasi ini.
+- **Catatan:** kunci tidak diubah oleh dokumentasi ini. Pembaruan 2026-12-17: License Server pilot lama sudah
+  tidak ada; paket dibangun ulang dengan kunci otoritas License Server baru milik pemilik.
 
 ## Temuan G: alat verifikasi versi perangkat tidak seragam
 
@@ -63,7 +64,7 @@ diperbaiki diam-diam.
 
 ## Catatan kompatibilitas kunci (bukan temuan baru)
 
-Peringatan kunci (k1 `8G7Y` pada paket standar; MDM dan License Server harus satu rilis) ada di
+Peringatan kunci (k1 = kunci otoritas License Server vendor, fingerprint 53e39545..., pada paket standar; Paket Pemulihan wajib disimpan offline) ada di
 `00-Panduan/Memahami-Kunci.md` dan README indeks. Setelah keputusan pemilik (satu varian, tanpa
 PILOT/PRODUKSI), dokumen tidak lagi membahas pencampuran antar varian. Dokumen hanya menyebut
 awalan/`key_id`; nilai kunci tidak pernah dibaca atau dicetak.

@@ -23,7 +23,7 @@ Isi dulu, simpan di tempat aman. **Jangan tulis kata sandi di sini.**
 | 13 | Email admin pertama | it@perusahaan.com | |
 | 14 | Server SMTP (opsional) | smtp.perusahaan.com:587 | |
 | 15 | Lokasi backup di luar server | NAS \\nas01\backup-mdm | |
-| 16 | Lini kunci (catatan) | k1 berawalan 8G7Y (lihat Memahami-Kunci.md) | |
+| 16 | Kunci otoritas k1 milik License Server vendor (catatan) | fingerprint 53e39545...; Paket Pemulihan disimpan offline (lihat Memahami-Kunci.md) | |
 | 17 | Port License Server (bila ada) | 18800 | |
 
 Nilai 8080/8443/18800 adalah bawaan; port lain boleh selama bebas.

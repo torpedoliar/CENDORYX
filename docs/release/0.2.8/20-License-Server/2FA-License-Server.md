@@ -33,7 +33,7 @@ Cadangan: simpan secret teks di tempat aman (perangkat 2FA hilang). Jangan simpa
 1. Buat akun owner (email + kata sandi).
 2. Panel **2FA TOTP Wajib untuk akun Owner** menampilkan QR + secret.
 3. Pindai, masukkan kode, lanjutkan.
-4. Pulihkan **recovery pack** yang cocok dengan k1 MDM di langkah berikutnya.
+4. Di langkah berikutnya selesaikan kunci: server baru = unduh Paket Pemulihan dan simpan offline; server pengganti = **Opsi B: Pulihkan Paket Pemulihan** (lihat `../00-Panduan/Memahami-Kunci.md`).
 5. Boleh memilih **Lewati untuk sekarang** (tidak disarankan): operasi sensitif tetap tertutup
    sampai 2FA aktif.
 

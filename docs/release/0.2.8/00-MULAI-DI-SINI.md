@@ -2,8 +2,15 @@
 
 Satu jalur: paket ini disebut **paket standar**. Semua instalasi memakai lini kunci yang sama.
 
-> Catatan kunci: kunci otoritas lisensi `k1` binary MDM pada rilis ini berawalan `8G7Y`.
-> MDM dan License Server harus berasal dari rilis yang sama (lihat `00-Panduan/Memahami-Kunci.md`).
+> **Catatan kunci (baca sebelum memasang License Server):** binary MDM pada rilis ini hanya mempercayai
+> satu kunci, yaitu **kunci otoritas k1 milik License Server vendor (fingerprint 53e39545...)**.
+> - License Server baru membuat kunci acak saat start pertama di database kosong. **Segera setelah setup,
+>   ekspor Paket Pemulihan (Pengaturan -> Paket Pemulihan Terenkripsi) dan simpan offline.** Kehilangan
+>   kunci = semua MDM harus dibangun ulang.
+> - License Server cadangan/pengganti: wizard **Opsi B: Pulihkan Paket Pemulihan** (hanya sebelum setup selesai).
+> - **Jangan wipe/Purge License Server produksi** (kunci baru = MDM tidak cocok).
+> - Registrasi ditolak "kunci otoritas tidak dipercaya": bandingkan fingerprint dan kunci tertanam
+>   (`00-Panduan/Memahami-Kunci.md`, aturan 4).
 
 ## Saya harus membuka folder yang mana?
 

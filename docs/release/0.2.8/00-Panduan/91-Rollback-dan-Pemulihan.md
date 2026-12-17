@@ -110,4 +110,4 @@ Bila kunci otoritas harus ikut dipulihkan, siapkan recovery pack + frasa sandiny
 | `postgres did not become healthy` saat restore Docker | `--use-local-env` atau reset volume |
 | Frasa sandi ditolak | cek frasa asli; tanpa passphrase arsip tidak bisa dibuka |
 | Versi binary lebih lama dari skema DB | restore juga database dari arsip yang sama |
-| Kunci otoritas berbeda setelah restore | pulihkan recovery pack yang cocok dengan k1 MDM |
+| Kunci otoritas berbeda setelah restore | pulihkan Paket Pemulihan License Server yang benar (wizard Opsi B, hanya sebelum setup selesai); jangan wipe/Purge License Server produksi |

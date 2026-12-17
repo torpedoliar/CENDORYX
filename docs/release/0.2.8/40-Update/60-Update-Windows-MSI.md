@@ -19,7 +19,7 @@ Sumber: `deploy/windows/cendoryx-server.wxs`, `deploy/windows/setup.ps1`,
   < 128 MiB (`MinDiskBytes = 128 << 20`).
 - Tidak ada proses `msiexec` lain.
 - EDR: izinkan `C:\Program Files\Cendoryx\`.
-- **MSI dari rilis yang sama** dengan License Server yang dipakai (kunci k1 harus cocok).
+- **MSI dari rilis yang sama** dengan License Server yang dipakai (kunci otoritas k1 milik License Server vendor harus cocok).
 - Paket peta tersedia di samping MSI bila ingin peta ikut diperbarui (opsional).
 
 ## 2. Cek versi saat ini `[Terverifikasi]`

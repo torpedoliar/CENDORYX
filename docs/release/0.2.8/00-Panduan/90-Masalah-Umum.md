@@ -39,7 +39,7 @@ curl -i http://127.0.0.1:8080/readyz
 
 | Pesan | Arti | Solusi |
 |---|---|---|
-| `license key_id is not trusted by this binary` | License Server memakai kunci lain dari k1 MDM | pakai MDM dan License Server dari rilis yang sama (`00-Panduan/Memahami-Kunci.md`) |
+| `license key_id is not trusted by this binary` / "kunci otoritas tidak dipercaya" saat registrasi | kunci License Server berbeda dari k1 tertanam di MDM (fingerprint paket ini `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`) | bandingkan `GET /v1/authority/info` License Server dengan fingerprint itu dan dengan kunci tertanam di biner MDM; bila berbeda, pulihkan Paket Pemulihan yang benar (wizard Opsi B, hanya sebelum setup selesai) atau bangun ulang MDM. Jangan wipe/Purge License Server produksi (`00-Panduan/Memahami-Kunci.md`) |
 | `license is expired` | lisensi kedaluwarsa | perpanjang |
 | `override_ignored` di `GET /v1/license` | ada `CENDORYX_LICENSE_PUBLIC_KEY` di conf yang diabaikan | hapus baris itu dari `cendoryx.conf`, restart |
 
