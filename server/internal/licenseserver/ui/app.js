@@ -13,6 +13,11 @@
     selectedInstallationTasks: [],
     installTasksStatus: '',
     selectedInstallTab: 'summary',
+    licHist: {},
+    licInst: '',
+    licDetailId: '',
+    cTab: 'installs',
+    wiz: null,
     installActivityStatus: '',
     keys: [],
     releases: [],
@@ -200,162 +205,42 @@
     }
   }
 
-  function renderInstallations() {
-    const tbody = $('installations-table').querySelector('tbody');
-    clearEl(tbody);
-    const canWrite = state.operator && (state.operator.role === 'owner' || state.operator.role === 'operator');
-    for (const inst of state.installations) {
-      if (state.customerFilter && inst.customer_id !== state.customerFilter) continue;
-      const tr = document.createElement('tr');
-      const tdId = document.createElement('td');
-      const nameEl = document.createElement('strong');
-      nameEl.textContent = inst.name || inst.id;
-      tdId.appendChild(nameEl);
-      const meta = document.createElement('div');
-      meta.className = 'muted';
-      meta.textContent = inst.id + (inst.platform ? ' · ' + inst.platform : '') + (inst.region ? ' · ' + inst.region : '');
-      tdId.appendChild(meta);
-      tr.appendChild(tdId);
+  function openPin(inst) {
+    $('pin-inst-id').value = inst.id;
+    $('pin-inst-label').textContent = instLabel(inst.name, inst.id) + ' (' + (inst.customer_name || '') + ')';
+    $('pin-version').value = inst.pinned_version || '';
+    $('pin-inst-meta').textContent =
+      `Server aktif: ${inst.server_version || '—'} | Pin: ${inst.pinned_version ? 'v' + inst.pinned_version : 'tidak di-pin'} | ` +
+      `Update terakhir: ${inst.last_update_status || '—'}${inst.last_update_version ? ' v' + inst.last_update_version : ''}${inst.last_update_at ? ' (' + fmtDate(inst.last_update_at) + ')' : ''}`;
+    $('pin-panel').classList.remove('hidden');
+  }
 
-      tr.appendChild(cell(inst.customer_name || inst.customer_id));
+  function openRekey(inst) {
+    $('rekey-inst-id').value = inst.id;
+    $('rekey-inst-label').textContent = instLabel(inst.name, inst.id) + ' (' + (inst.customer_name || '') + ')';
+    $('rekey-customer').value = inst.customer_id || '';
+    $('rekey-req-file').value = '';
+    $('rekey-req-json').value = '';
+    $('rekey-public-key').value = inst.public_key || '';
+    $('rekey-fingerprint').value = inst.key_fingerprint || '';
+    $('rekey-reason').value = '';
+    $('rekey-password').value = '';
+    $('rekey-totp').value = '';
+    $('rekey-panel').classList.remove('hidden');
+  }
 
-      const tdVer = document.createElement('td');
-      const verLine = document.createElement('div');
-      verLine.textContent = `Server: ${inst.server_version || '—'} · Agent: ${inst.agent_version || '—'} · Seat ${inst.seats_used}/${inst.device_count}`;
-      tdVer.appendChild(verLine);
-      if (inst.pinned_version) {
-        tdVer.appendChild(pill('Pin v' + inst.pinned_version, 'warn'));
-      }
-      if (inst.last_update_status || inst.last_update_version || inst.last_update_at) {
-        const updLine = document.createElement('div');
-        updLine.className = 'muted';
-        updLine.textContent = `Update: ${inst.last_update_status || '—'}${inst.last_update_version ? ' v' + inst.last_update_version : ''}${inst.last_update_at ? ' (' + fmtDate(inst.last_update_at) + ')' : ''}`;
-        tdVer.appendChild(updLine);
-      }
-      tr.appendChild(tdVer);
-
-      tr.appendChild(cell(fmtDate(inst.last_checkin_at)));
-
-      const tdLic = document.createElement('td');
-      if (inst.latest_license) {
-        const l = inst.latest_license;
-        const statusPill = l.revoked_at ? pill('Dicabut', 'bad') : pill(`${l.edition} (${l.seats}) · ${l.term}`, 'ok');
-        tdLic.appendChild(statusPill);
-        if (!l.revoked_at && inst.license_state && inst.license_state !== 'valid') {
-          tdLic.appendChild(pill(inst.license_state, inst.license_state === 'expired' ? 'bad' : 'warn'));
-        }
-        const exp = document.createElement('div');
-        exp.className = 'muted';
-        exp.textContent = l.revoked_at ? ('Alasan: ' + l.revoked_reason) : (l.expires_at ? 'Exp: ' + fmtDate(l.expires_at) : 'Maint: ' + fmtDate(l.maintenance_until));
-        tdLic.appendChild(exp);
-      } else {
-        tdLic.appendChild(pill('Belum ada', ''));
-      }
-      tr.appendChild(tdLic);
-
-      const tdWarn = document.createElement('td');
-      if (inst.duplicate_warning) {
-        tdWarn.appendChild(pill('Identitas Ganda', 'bad'));
-        const wr = document.createElement('div');
-        wr.className = 'muted';
-        wr.textContent = inst.duplicate_warning_reason || '';
-        tdWarn.appendChild(wr);
-      }
-      if (inst.expiring_soon) {
-        tdWarn.appendChild(pill('Segera Habis', 'warn'));
-      }
-      if (!inst.duplicate_warning && !inst.expiring_soon) tdWarn.textContent = '—';
-      tr.appendChild(tdWarn);
-
-      const tdAct = document.createElement('td');
-      tdAct.className = 'row-actions';
-      if (canWrite) {
-        const btnIssue = document.createElement('button');
-        btnIssue.type = 'button';
-        btnIssue.className = 'btn small primary';
-        btnIssue.textContent = 'Lisensi Baru';
-        btnIssue.onclick = () => {
-          $('issue-inst-id').value = inst.id;
-          $('issue-inst-label').textContent = (inst.name || inst.id) + ' (' + (inst.customer_name || '') + ')';
-          if (inst.latest_license) {
-            $('issue-seats').value = inst.latest_license.seats;
-            $('issue-edition').value = inst.latest_license.edition;
-            $('issue-term').value = inst.latest_license.term;
-          }
-          $('issue-panel').classList.remove('hidden');
-        };
-        tdAct.appendChild(btnIssue);
-
-        const btnPin = document.createElement('button');
-        btnPin.type = 'button';
-        btnPin.className = 'btn small';
-        btnPin.textContent = 'Pin versi';
-        btnPin.onclick = () => {
-          $('pin-inst-id').value = inst.id;
-          $('pin-inst-label').textContent = (inst.name || inst.id) + ' (' + (inst.customer_name || '') + ')';
-          $('pin-version').value = inst.pinned_version || '';
-          $('pin-inst-meta').textContent =
-            `Server aktif: ${inst.server_version || '—'} | Pin: ${inst.pinned_version ? 'v' + inst.pinned_version : 'tidak di-pin'} | ` +
-            `Update terakhir: ${inst.last_update_status || '—'}${inst.last_update_version ? ' v' + inst.last_update_version : ''}${inst.last_update_at ? ' (' + fmtDate(inst.last_update_at) + ')' : ''}`;
-          $('pin-panel').classList.remove('hidden');
-        };
-        tdAct.appendChild(btnPin);
-
-        if (inst.latest_license && !inst.latest_license.revoked_at) {
-          const btnRev = document.createElement('button');
-          btnRev.type = 'button';
-          btnRev.className = 'btn small danger';
-          btnRev.textContent = 'Cabut';
-          btnRev.onclick = async () => {
-            try {
-              await api('POST', '/v1/licenses/' + inst.latest_license.id + '/revoke', { reason: 'Dicabut operator via konsol' });
-              showAlert('Lisensi dicabut.', false);
-              await loadAll();
-            } catch (e) {
-              showAlert(e.message, true);
-            }
-          };
-          tdAct.appendChild(btnRev);
-        }
-        if (inst.duplicate_warning) {
-          const btnClr = document.createElement('button');
-          btnClr.type = 'button';
-          btnClr.className = 'btn small';
-          btnClr.textContent = 'Hapus Peringatan';
-          btnClr.onclick = async () => {
-            try {
-              await api('POST', '/v1/installations/' + inst.id + '/clear-warning', {});
-              await loadAll();
-            } catch (e) {
-              showAlert(e.message, true);
-            }
-          };
-          tdAct.appendChild(btnClr);
-        }
-        if (state.operator && state.operator.role === 'owner') {
-          const btnRekey = document.createElement('button');
-          btnRekey.type = 'button';
-          btnRekey.className = 'btn small';
-          btnRekey.textContent = 'Rekey';
-          btnRekey.onclick = () => {
-            $('rekey-inst-id').value = inst.id;
-            $('rekey-inst-label').textContent = (inst.name || inst.id) + ' (' + (inst.customer_name || '') + ')';
-            $('rekey-customer').value = inst.customer_id || '';
-            $('rekey-req-file').value = '';
-            $('rekey-req-json').value = '';
-            $('rekey-public-key').value = inst.public_key || '';
-            $('rekey-fingerprint').value = inst.key_fingerprint || '';
-            $('rekey-reason').value = '';
-            $('rekey-password').value = '';
-            $('rekey-totp').value = '';
-            $('rekey-panel').classList.remove('hidden');
-          };
-          tdAct.appendChild(btnRekey);
-        }
-      }
-      tr.appendChild(tdAct);
-      tbody.appendChild(tr);
+  function renderInstActions(inst) {
+    const host = $('inst-actions');
+    if (!host) return;
+    clearEl(host);
+    const mk = (text, cls, fn) => { const b = el('button', 'btn small ' + cls, text); b.type = 'button'; b.onclick = fn; host.appendChild(b); };
+    mk('Pin versi', '', () => openPin(inst));
+    if (inst.duplicate_warning) {
+      mk('Hapus peringatan identitas ganda', '', async () => {
+        try { await api('POST', '/v1/installations/' + inst.id + '/clear-warning', {}); await loadAll(); } catch (e) { showAlert(e.message, true); }
+      });
     }
+    if (state.operator && state.operator.role === 'owner') mk('Rekey identitas…', '', () => openRekey(inst));
   }
 
   const CONNECTION_LABELS = {
@@ -369,87 +254,79 @@
     return CONNECTION_LABELS[key] || ['Terputus', 'warn'];
   }
 
-  // Customer -> server drill-down. Each group is built from the customers the server already
-  // scoped for this operator; counts and connection pills come from the same installation
-  // rows the detail panel uses, so a disconnected server is never called dead.
+  // Customer -> server drill-down: one table of the customer's installations with the shared
+  // delivery vocabulary. A silent server is "Terputus", never dead.
   function renderInstallationsByCustomer() {
     const host = $('installations-by-customer');
     if (!host) return;
     clearEl(host);
-    if (!state.customers.length) {
-      const empty = document.createElement('p');
-      empty.className = 'empty-state';
-      empty.textContent = 'Belum ada pelanggan terdaftar.';
-      host.appendChild(empty);
+    const cid = state.customerFilter;
+    const insts = state.installations.filter((i) => !cid || i.customer_id === cid);
+    if (!insts.length) {
+      host.appendChild(el('p', 'empty-state', state.customers.length ? 'Belum ada instalasi untuk pelanggan ini. Buat kode registrasi di tab Kode, lalu masukkan di MDM pelanggan.' : 'Belum ada pelanggan terdaftar.'));
       return;
     }
-    for (const cust of state.customers) {
-      if (state.customerFilter && cust.id !== state.customerFilter) continue;
-      const group = document.createElement('section');
-      group.className = 'customer-group';
-      const head = document.createElement('div');
-      head.className = 'row-between';
-      const title = document.createElement('h3');
-      title.textContent = cust.name;
-      head.appendChild(title);
-      const insts = state.installations.filter((i) => i.customer_id === cust.id);
-      head.appendChild(pill(insts.length + ' server', insts.length ? 'ok' : ''));
-      group.appendChild(head);
+    const canWrite = state.operator && (state.operator.role === 'owner' || state.operator.role === 'operator');
+    const group = el('section', 'customer-group');
+    const tableWrap = el('div', 'table-wrap');
+    const table = el('table');
+    const thead = el('thead');
+    const hr = el('tr');
+    for (const label of ['Instalasi', 'Lisensi saat ini', 'Status penyaluran', 'Check-in terakhir', '']) hr.appendChild(cell(label));
+    thead.appendChild(hr);
+    table.appendChild(thead);
+    const tbody = el('tbody');
+    for (const inst of insts) {
+      const tr = el('tr', 'clickable-row');
+      tr.onclick = () => selectInstallation(inst.id);
+      const tdName = el('td');
+      tdName.appendChild(el('strong', '', instLabel(inst.name, inst.id)));
+      tdName.appendChild(el('div', 'muted mono', shortId(inst.id) + (inst.server_version ? ' · MDM ' + inst.server_version : '')));
+      tr.appendChild(tdName);
 
-      if (!insts.length) {
-        const none = document.createElement('p');
-        none.className = 'muted';
-        none.textContent = 'Belum ada server terdaftar untuk pelanggan ini.';
-        group.appendChild(none);
+      const l = inst.latest_license;
+      const tdLic = el('td');
+      if (l) {
+        tdLic.appendChild(el('div', '', `${cap(l.edition)} · ${l.seats} seat`));
+        tdLic.appendChild(el('div', 'muted', l.revoked_at ? 'dicabut ' + fmtDay(l.revoked_at) : l.expires_at ? 'berakhir ' + fmtDay(l.expires_at) : 'permanen'));
       } else {
-        const tableWrap = document.createElement('div');
-        tableWrap.className = 'table-wrap';
-        const table = document.createElement('table');
-        const thead = document.createElement('thead');
-        const hr = document.createElement('tr');
-        for (const label of ['Server', 'Status', 'Check-in terakhir', 'Lisensi', 'Penyaluran', 'Peringatan']) hr.appendChild(cell(label));
-        thead.appendChild(hr);
-        table.appendChild(thead);
-        const tbody = document.createElement('tbody');
-        for (const inst of insts) {
-          const tr = document.createElement('tr');
-          tr.className = 'clickable-row';
-          tr.onclick = () => selectInstallation(inst.id);
-          const tdName = document.createElement('td');
-          const nameEl = document.createElement('strong');
-          nameEl.textContent = inst.name || inst.id;
-          tdName.appendChild(nameEl);
-          const meta = document.createElement('div');
-          meta.className = 'muted';
-          meta.textContent = inst.id;
-          tdName.appendChild(meta);
-          tr.appendChild(tdName);
-
-          const conn = connectionStateLabel(inst);
-          const tdConn = document.createElement('td');
-          tdConn.appendChild(pill(conn[0], conn[1]));
-          tr.appendChild(tdConn);
-
-          tr.appendChild(cell(fmtDate(inst.last_checkin_at)));
-          tr.appendChild(cell(inst.latest_license
-            ? inst.latest_license.edition + ' (' + inst.latest_license.seats + ')' + (inst.latest_license.revoked_at ? ' · dicabut' : '')
-            : 'Belum ada'));
-          const tdDel = document.createElement('td');
-          tdDel.appendChild(deliveryPill(inst));
-          tr.appendChild(tdDel);
-          const tdWarn = document.createElement('td');
-          if (inst.duplicate_warning) tdWarn.appendChild(pill('Identitas Ganda', 'bad'));
-          if (inst.expiring_soon) tdWarn.appendChild(pill('Segera Habis', 'warn'));
-          if (!inst.duplicate_warning && !inst.expiring_soon) tdWarn.textContent = '—';
-          tr.appendChild(tdWarn);
-          tbody.appendChild(tr);
-        }
-        table.appendChild(tbody);
-        tableWrap.appendChild(table);
-        group.appendChild(tableWrap);
+        tdLic.textContent = '—';
       }
-      host.appendChild(group);
+      tr.appendChild(tdLic);
+
+      const tdDel = el('td');
+      if (l && licExpired(l) && !l.revoked_at) tdDel.appendChild(pill('Kedaluwarsa', ''));
+      else tdDel.appendChild(deliveryPill(inst));
+      tr.appendChild(tdDel);
+
+      const tdChk = el('td');
+      tdChk.appendChild(el('div', '', inst.last_checkin_at ? fmtDayTime(inst.last_checkin_at) + ' · ' + relTime(inst.last_checkin_at) : '—'));
+      const conn = connectionStateLabel(inst);
+      const sub = el('div', 'muted');
+      sub.appendChild(pill(conn[0], conn[1]));
+      if (inst.delivery_state === 'terbit_belum_diambil') sub.appendChild(el('span', 'muted', ' lisensi menunggu diambil'));
+      tdChk.appendChild(sub);
+      tr.appendChild(tdChk);
+
+      const tdAct = el('td', 'row-actions end');
+      if (canWrite) {
+        const hasLic = l && !l.revoked_at;
+        const b = el('button', 'btn small', hasLic ? 'Perpanjang' : 'Terbitkan');
+        b.type = 'button';
+        b.onclick = (ev) => { ev.stopPropagation(); openWizard({ customerId: inst.customer_id, instId: inst.id, kind: hasLic ? 'renew' : 'new' }); };
+        tdAct.appendChild(b);
+        const r = el('button', 'btn small link-btn', 'Riwayat');
+        r.type = 'button';
+        r.onclick = (ev) => { ev.stopPropagation(); state.licInst = inst.id; showCTab('licenses'); };
+        tdAct.appendChild(r);
+      }
+      tr.appendChild(tdAct);
+      tbody.appendChild(tr);
     }
+    table.appendChild(tbody);
+    tableWrap.appendChild(table);
+    group.appendChild(tableWrap);
+    host.appendChild(group);
   }
 
   function selectInstallation(id) {
@@ -520,7 +397,8 @@
     if (!panel) return;
     panel.classList.toggle('hidden', !inst);
     if (!inst) return;
-    $('installation-detail-label').textContent = (inst.name || inst.id) + ' (' + (inst.customer_name || inst.customer_id) + ')';
+    $('installation-detail-label').textContent = instLabel(inst.name, inst.id) + ' (' + (inst.customer_name || inst.customer_id) + ')';
+    renderInstActions(inst);
     for (const tab of ['summary', 'activity', 'license', 'tasks']) {
       $('inst-panel-' + tab).classList.toggle('hidden', tab !== state.selectedInstallTab);
       $('inst-tab-' + tab).classList.toggle('active', tab === state.selectedInstallTab);
@@ -1514,8 +1392,8 @@
     }
     renderCustomers();
     syncCustomerDetail();
-    renderInstallations();
     renderInstallationsByCustomer();
+    renderCustomerDetail();
     renderCodes();
     renderRegistrationCodes();
     renderAuthorityFingerprint();
@@ -1552,7 +1430,7 @@
     document.querySelectorAll('.write-op').forEach((el) => el.classList.toggle('hidden', isViewer));
     try {
       const v = await api('GET', '/v1/version');
-      $('version-badge').textContent = 'v' + (v.data.version || 'dev');
+      setVersionBadge(v.data);
     } catch { /* ignore */ }
     if (needs2FAEnroll) {
       document.querySelectorAll('.tab-panel').forEach((p) => p.classList.add('hidden'));
@@ -1857,10 +1735,10 @@
   }
 
   function attentionText(a) {
-    const who = a.installation_name ? `${a.installation_name} · ${a.customer_name}` : a.customer_name;
+    const who = a.installation_name ? `${instLabel(a.installation_name, a.installation_id)} · ${a.customer_name}` : a.customer_name;
     switch (a.kind) {
-      case 'expiring': return [who, `Lisensi berakhir ${a.days <= 0 ? 'hari ini' : 'dalam ' + a.days + ' hari'} (${fmtDate(a.at)})`, 'Perpanjang', 'issue'];
-      case 'pending_pickup': return [who, `Lisensi terbit ${fmtDate(a.at)}, belum diambil MDM`, 'Lihat', 'customer/' + a.customer_id];
+      case 'expiring': return [who, `Lisensi berakhir ${a.days <= 0 ? 'hari ini' : 'dalam ' + a.days + ' hari'} (${fmtDay(a.at)})`, 'Perpanjang', 'issue'];
+      case 'pending_pickup': return [who, `Lisensi terbit ${fmtDay(a.at)}, belum diambil MDM`, 'Lihat', 'customer/' + a.customer_id];
       case 'silent': return [who, `Tidak check-in selama ${a.days} hari`, 'Lihat', 'customer/' + a.customer_id];
       default: return [who, `Kode registrasi ${a.label || ''} kedaluwarsa tanpa dipakai`, 'Buat kode baru', 'customer/' + a.customer_id];
     }
@@ -1884,7 +1762,7 @@
       li.appendChild(body);
       const b = el('button', 'btn small', actionLabel);
       b.type = 'button';
-      b.onclick = () => navigate(target);
+      b.onclick = () => (target === 'issue' ? openWizard({ customerId: a.customer_id, instId: a.installation_id, kind: 'renew' }) : navigate(target));
       li.appendChild(b);
       list.appendChild(li);
     }
@@ -1913,6 +1791,46 @@
     if (!total) bar.appendChild(el('span', 'seg-empty', 'Belum ada instalasi'));
   }
 
+  // Audit action -> one Indonesian sentence. Unknown actions fall back to the raw code.
+  function activityText(e) {
+    let d = e.details;
+    if (typeof d === 'string') { try { d = JSON.parse(d); } catch { d = {}; } }
+    d = d || {};
+    const who = (e.actor_label || '').split('@')[0];
+    const actor = who ? cap(who) : e.actor_type === 'system' ? 'Sistem' : 'Seseorang';
+    const instId = e.target_type === 'installation' ? e.target_id : d.installation_id;
+    const inst = state.installations.find((i) => i.id === instId);
+    const cust = (inst && inst.customer_name) || (state.customers.find((c) => c.id === (e.target_type === 'customer' ? e.target_id : inst && inst.customer_id)) || {}).name || d.name || '';
+    const iname = inst ? instLabel(inst.name, inst.id) : 'instalasi';
+    const forCust = cust ? ' untuk ' + cust : '';
+    const T = {
+      'license.issue': `${actor} menerbitkan lisensi${forCust}`,
+      'license.revoke': `${actor} mencabut lisensi${forCust}`,
+      'license.offline_sign': `${actor} menandatangani lisensi offline${forCust}`,
+      'installation.activate': `${iname}${cust ? ' (' + cust + ')' : ''} berhasil diaktivasi`,
+      'installation.register': `${iname}${cust ? ' (' + cust + ')' : ''} terdaftar`,
+      'installation.rekey': `${actor} mengganti identitas ${iname}`,
+      'installation.pin': `${actor} mengatur versi ${iname}`,
+      'installation.clear_duplicate_warning': `${actor} menghapus peringatan identitas ganda ${iname}`,
+      'installation.duplicate_identity': `Identitas ganda terdeteksi pada ${iname}`,
+      'customer.create': `${actor} menambahkan pelanggan ${d.name || cust}`,
+      'customer.update': `${actor} mengubah data pelanggan ${d.name || cust}`,
+      'registration_code.create': `${actor} membuat kode registrasi${forCust}`,
+      'registration_code.revoke': `${actor} mencabut kode registrasi`,
+      'activation_code.create': `${actor} membuat kode aktivasi${forCust}`,
+      'activation_code.revoke': `${actor} mencabut kode aktivasi`,
+      'operator.login': `${actor} masuk ke konsol`,
+      'operator.create': `${actor} menambahkan operator`,
+      'operator.update': `${actor} mengubah operator`,
+      'release.upload': `${actor} mengunggah rilis`,
+      'release.promote': `${actor} mempromosikan rilis`,
+      'release.yank': `${actor} menarik rilis`,
+      'backup.run': `${actor} menjalankan backup`,
+      'settings.update': `${actor} mengubah pengaturan`
+    };
+    return T[e.action] || e.action;
+  }
+
   function renderActivity(ov) {
     const list = $('activity-list');
     clearEl(list);
@@ -1922,8 +1840,8 @@
     }
     for (const e of ov.activity) {
       const li = el('li', 'activity-row');
-      li.appendChild(el('code', '', e.action));
-      li.appendChild(el('span', 'muted', `${e.actor_label || e.actor_type || '—'} · ${fmtDate(e.occurred_at)}`));
+      li.appendChild(el('span', 'activity-text', activityText(e)));
+      li.appendChild(el('span', 'muted', fmtDay(e.occurred_at) + ' ' + String(new Date(e.occurred_at).getHours()).padStart(2, '0') + ':' + String(new Date(e.occurred_at).getMinutes()).padStart(2, '0') + ' · ' + relTime(e.occurred_at)));
       list.appendChild(li);
     }
   }
@@ -1980,7 +1898,7 @@
     }
     $('license-prerequisite').textContent = !ready ? 'Data pelanggan belum tersedia.' : hasCustomer ? 'Pilih cara pelanggan mengaktifkan lisensi.' : 'Belum ada pelanggan aktif. Tambahkan pelanggan dari menu Pelanggan.';
     document.querySelectorAll('[data-method]').forEach((btn) => { btn.disabled = !ready || !hasCustomer || !canWrite; });
-    for (const [id, rows, message] of [['customers-table', state.customers, 'Belum ada pelanggan terdaftar. Pakai tombol Tambah Pelanggan untuk memulai.'], ['installations-table', state.installations, 'Belum ada instalasi. Instalasi online muncul setelah kode aktivasi digunakan.']]) {
+    for (const [id, rows, message] of [['customers-table', state.customers, 'Belum ada pelanggan terdaftar. Pakai tombol Tambah Pelanggan untuk memulai.']]) {
       const table = $(id);
       const wrap = table.closest('.table-wrap') || table;
       let empty = $(id + '-empty');
@@ -2018,14 +1936,618 @@
     $('offline-req-json').value = '';
   }
 
+  // ---- Shared display helpers -------------------------------------------------------------
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
+  const MONTHS_ID = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  const EDITIONS = ['essential', 'professional', 'enterprise'];
+  const TERM_LABELS = { monthly: 'Bulanan', annual: 'Tahunan', perpetual: 'Permanen' };
+
+  function cap(s) { s = String(s || ''); return s.charAt(0).toUpperCase() + s.slice(1); }
+  function shortId(id) { id = String(id || ''); return id.length > 14 ? id.slice(0, 8) + '…' + id.slice(-4) : id; }
+  // A UUID is never a name: an installation without a name shows a short id instead of 36 characters.
+  function instLabel(name, id) { return name && !UUID_RE.test(name) ? name : 'Instalasi ' + String(id || name || '').slice(0, 8); }
+  function licCode(id) { return 'LIC-' + String(id || '').replace(/-/g, '').slice(0, 8).toUpperCase(); }
+  function fmtDay(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    return d.getDate() + ' ' + MONTHS_ID[d.getMonth()] + ' ' + d.getFullYear();
+  }
+  function fmtDayTime(iso) {
+    const d = new Date(iso);
+    return d.getDate() + ' ' + MONTHS_ID[d.getMonth()] + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+  function fmtDT(iso) { return fmtDay(iso) + ' ' + String(new Date(iso).getHours()).padStart(2, '0') + ':' + String(new Date(iso).getMinutes()).padStart(2, '0'); }
+  function relTime(iso) {
+    const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+    if (s < 90) return 'baru saja';
+    if (s < 3600) return Math.round(s / 60) + ' mnt lalu';
+    if (s < 86400) return Math.round(s / 3600) + ' jam lalu';
+    return Math.round(s / 86400) + ' hari lalu';
+  }
+  function setVersionBadge(v) {
+    const ver = String((v && v.version) || '').trim();
+    // Release builds carry a real number (0.2.8 -> "v0.2.8"); a dev server has none and says "dev".
+    $('version-badge').textContent = /^\d/.test(ver) ? 'v' + ver : (ver || 'dev');
+    if (v && (v.commit || v.built_at)) $('version-badge').title = [v.commit && 'commit ' + v.commit, v.built_at && 'build ' + v.built_at].filter(Boolean).join(' · ');
+  }
+  function h(tag, cls, kids) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    for (const k of [].concat(kids == null ? [] : kids)) {
+      if (k == null || k === false) continue;
+      if (typeof k === 'string') {
+        const t = el('span');
+        t.textContent = k;
+        e.appendChild(t);
+      } else e.appendChild(k);
+    }
+    return e;
+  }
+  const canIssue = () => ['owner', 'operator'].includes(state.operator?.role);
+  const addMonths = (d, m) => { const x = new Date(d.getTime()); x.setUTCMonth(x.getUTCMonth() + m); return x; };
+  // The signed term is "months from the issue date", so a target date is covered by the smallest
+  // whole number of months from now that reaches it (same calendar rule the server applies).
+  function monthsCover(now, target) {
+    for (let m = 1; m <= 120; m++) if (addMonths(now, m) >= target) return m;
+    return 120;
+  }
+  async function copyText(text, okMsg) {
+    try { await navigator.clipboard.writeText(text); showAlert(okMsg, false); } catch { showAlert('Clipboard tidak tersedia. Pilih teks dan salin manual.', true); }
+  }
+
+  // ---- Customer detail: KPI strip, tabs, license history, license detail -------------------
+  function isLive(inst) { return licLive(inst.latest_license); }
+  // "Expired" needs the expiry date, not just license_state: the stored state is only refreshed on
+  // write, so a license that ran out since the last write would otherwise still look active.
+  function licExpired(l) {
+    if (!l || l.term === 'perpetual' || !l.expires_at) return false;
+    return Date.now() > new Date(l.expires_at).getTime() + 30 * 86400000; // 30-day grace, as the MDM
+  }
+  function licLive(l) { return Boolean(l) && !l.revoked_at && !licExpired(l); }
+
+  function renderCustomerDetail() {
+    if (!state.customerFilter || !$('ck-installs')) return;
+    const cid = state.customerFilter;
+    const insts = state.installations.filter((i) => i.customer_id === cid);
+    const live = insts.filter(isLive);
+    $('ck-installs').textContent = String(insts.length);
+    $('ck-installs-sub').textContent = insts.filter((i) => i.last_checkin_at && Date.now() - new Date(i.last_checkin_at) < 86400000).length + ' check-in ≤ 24 jam';
+    $('ck-active').textContent = String(live.length);
+    $('ck-active-sub').textContent = 'dari ' + insts.length + ' instalasi';
+    const used = live.reduce((n, i) => n + (i.seats_used || 0), 0);
+    const quota = live.reduce((n, i) => n + i.latest_license.seats, 0);
+    $('ck-seats').textContent = live.length ? used + ' / ' + quota : '—';
+    $('ck-seats-sub').textContent = live.length ? 'perangkat / kuota seat' : 'belum ada lisensi aktif';
+    let soon = null;
+    for (const i of live) if (i.latest_license.expires_at && (!soon || new Date(i.latest_license.expires_at) < new Date(soon.latest_license.expires_at))) soon = i;
+    $('ck-expiry').textContent = soon ? fmtDay(soon.latest_license.expires_at) : '—';
+    $('ck-expiry-sub').textContent = soon ? instLabel(soon.name, soon.id) : 'tidak ada masa berlaku';
+    const nHist = insts.reduce((n, i) => n + ((state.licHist[i.id] && state.licHist[i.id].list.length) || 0), 0);
+    $('ctab-n-installs').textContent = String(insts.length);
+    $('ctab-n-licenses').textContent = String(nHist);
+    $('ctab-n-codes').textContent = String(state.registrationCodes.filter((r) => r.customer_id === cid).length + state.codes.filter((c) => c.customer_id === cid).length);
+    renderCustomerActivationCodes();
+    renderLicenseHistory();
+  }
+
+  function renderCustomerActivationCodes() {
+    const body = $('cust-act-table').querySelector('tbody');
+    clearEl(body);
+    const rows = state.codes.filter((c) => c.customer_id === state.customerFilter);
+    $('ctab-n-codes').textContent = String(rows.length + state.registrationCodes.filter((r) => r.customer_id === state.customerFilter).length);
+    $('cust-act-empty').classList.toggle('hidden', rows.length > 0);
+    $('cust-act-wrap').classList.toggle('hidden', rows.length === 0);
+    for (const ac of rows) {
+      const tr = el('tr');
+      tr.appendChild(cell((ac.code_prefix || '') + '…', 'mono'));
+      tr.appendChild(cell(`${cap(ac.edition)} · ${ac.seats} seat · ${TERM_LABELS[ac.term] || ac.term}`));
+      tr.appendChild(cell(ac.used_at ? 'Sekali pakai' : fmtDay(ac.expires_at)));
+      const td = el('td');
+      let st = ['Tersedia', 'ok'];
+      if (ac.used_at) st = ['Terpakai', ''];
+      else if (ac.revoked_at) st = ['Dicabut', 'bad'];
+      else if (new Date(ac.expires_at) < new Date()) st = ['Kedaluwarsa', 'bad'];
+      td.appendChild(pill(st[0], st[1]));
+      tr.appendChild(td);
+      body.appendChild(tr);
+    }
+  }
+
+  function showCTab(name) {
+    state.cTab = name;
+    for (const b of document.querySelectorAll('#cust-tabs [data-ctab]')) {
+      const on = b.dataset.ctab === name;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+    for (const n of ['installs', 'licenses', 'codes']) $('cpane-' + n).classList.toggle('hidden', n !== name);
+    if (name === 'licenses') { renderLicenseHistory(); void loadCustomerLicenses(); }
+  }
+
+  async function loadCustomerLicenses() {
+    const cid = state.customerFilter;
+    if (!cid || !canIssue()) { renderLicenseHistory(); return; }
+    const insts = state.installations.filter((i) => i.customer_id === cid);
+    await Promise.all(insts.map(async (i) => {
+      try {
+        const res = await api('GET', '/v1/installations/' + encodeURIComponent(i.id) + '/licenses');
+        state.licHist[i.id] = { status: 'ready', list: res.data.licenses || [] };
+      } catch (e) {
+        state.licHist[i.id] = { status: e.status === 403 ? 'forbidden' : 'error', list: [] };
+      }
+    }));
+    if (state.customerFilter === cid) renderCustomerDetail();
+  }
+
+  // The kind is read off the change versus the next-older license of the same installation.
+  function licKind(list, i) {
+    const l = list[i];
+    if (l.kind === 'trial') return 'Trial 1 bulan';
+    const o = list[i + 1];
+    if (!o) return 'Baru';
+    if (l.edition !== o.edition) return 'Ubah edisi';
+    if (l.seats > o.seats) return 'Tambah seat';
+    return 'Perpanjang';
+  }
+  function licPeriod(l) {
+    if (l.expires_at) return fmtDay(l.issued_at) + ' → ' + fmtDay(l.expires_at);
+    return fmtDay(l.issued_at) + ' → permanen' + (l.maintenance_until ? ' (pemeliharaan s.d. ' + fmtDay(l.maintenance_until) + ')' : '');
+  }
+  function licDelivery(l, inst) {
+    if (l.status === 'dicabut') return 'dicabut';
+    if (licExpired(l)) return 'kedaluwarsa';
+    if (l.status === 'digantikan') return 'digantikan';
+    if (inst && inst.installed_issued_at && new Date(l.issued_at) <= new Date(inst.installed_issued_at)) return 'terpasang';
+    return 'terbit_belum_diambil';
+  }
+  function licStatusPill(l, inst) {
+    if (l.status === 'digantikan') return pill('Digantikan', '');
+    if (l.status === 'kedaluwarsa' || licExpired(l)) return pill('Kedaluwarsa', '');
+    const d = licDelivery(l, inst);
+    if (d === 'dicabut') return pill('Dicabut', 'bad');
+    return d === 'terpasang' ? pill('Aktif · terpasang', 'ok') : pill('Terbit, belum diambil MDM', 'warn');
+  }
+
+  function renderLicenseHistory() {
+    const sel = $('lic-hist-inst');
+    if (!sel || !state.customerFilter) return;
+    const insts = state.installations.filter((i) => i.customer_id === state.customerFilter);
+    if (!insts.some((i) => i.id === state.licInst)) state.licInst = insts[0] ? insts[0].id : '';
+    clearEl(sel);
+    for (const i of insts) {
+      const o = el('option', '', instLabel(i.name, i.id) + ' · ' + shortId(i.id));
+      o.value = i.id;
+      sel.appendChild(o);
+    }
+    sel.value = state.licInst;
+    const body = $('lic-hist-table').querySelector('tbody');
+    clearEl(body);
+    const msg = $('lic-hist-msg');
+    const hist = state.licHist[state.licInst];
+    let text = '';
+    if (!insts.length) text = 'Pelanggan ini belum punya instalasi, jadi belum ada lisensi.';
+    else if (!canIssue()) text = 'Riwayat lisensi hanya tersedia untuk operator.';
+    else if (!hist) text = 'Memuat riwayat lisensi…';
+    else if (hist.status !== 'ready') text = 'Riwayat lisensi gagal dimuat. Muat ulang halaman atau coba lagi.';
+    else if (!hist.list.length) text = 'Instalasi ini belum pernah diberi lisensi. Pakai tombol Terbitkan Lisensi.';
+    msg.textContent = text;
+    msg.classList.toggle('hidden', !text);
+    $('lic-hist-wrap').classList.toggle('hidden', Boolean(text));
+    if (text) return;
+    const inst = insts.find((i) => i.id === state.licInst);
+    hist.list.forEach((l, idx) => {
+      const tr = el('tr', 'clickable-row' + (state.licDetailId === l.id ? ' selected' : ''));
+      tr.tabIndex = 0;
+      tr.onclick = () => openLicenseDetail(l, hist.list, idx, inst);
+      tr.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); tr.onclick(); } };
+      tr.appendChild(cell(licCode(l.id), 'mono strong'));
+      const tdK = el('td');
+      tdK.appendChild(document.createTextNode(licKind(hist.list, idx) + ' '));
+      if (l.kind === 'trial') tdK.appendChild(el('span', 'tag-trial', 'TRIAL'));
+      tr.appendChild(tdK);
+      tr.appendChild(cell(`${cap(l.edition)} · ${l.seats}`));
+      tr.appendChild(cell(licPeriod(l)));
+      tr.appendChild(cell(fmtDay(l.created_at)));
+      const tdS = el('td');
+      tdS.appendChild(licStatusPill(l, inst));
+      tr.appendChild(tdS);
+      body.appendChild(tr);
+    });
+  }
+
+  async function openLicenseDetail(l, list, idx, inst) {
+    state.licDetailId = l.id;
+    renderLicenseHistory();
+    const box = $('license-detail');
+    box.classList.remove('hidden');
+    $('ld-code').textContent = licCode(l.id);
+    $('ld-revoke-form').classList.add('hidden');
+    let det = null;
+    try { det = (await api('GET', '/v1/licenses/' + encodeURIComponent(l.id))).data; } catch (e) { showAlert(e.message, true); }
+    if (state.licDetailId !== l.id) return;
+    const lic = det ? det.license : l;
+    const grid = $('ld-grid');
+    clearEl(grid);
+    const add = (k, v) => { grid.appendChild(el('dt', '', k)); const dd = el('dd'); if (typeof v === 'string') dd.textContent = v; else dd.appendChild(v); grid.appendChild(dd); };
+    add('Kode / ID lisensi', el('span', 'mono', lic.id));
+    add('Instalasi', det ? instLabel(det.installation.name, det.installation.id) + ' · ' + (det.installation.customer_name || '') : instLabel(inst && inst.name, l.installation_id));
+    add('Jenis', licKind(list, idx) + (lic.kind === 'trial' ? ' (label TRIAL)' : ''));
+    add('Edisi · seat', `${cap(lic.edition)} · ${lic.seats} seat`);
+    add('Jangka', TERM_LABELS[lic.term] || lic.term);
+    add('Masa berlaku', licPeriod(lic));
+    add('Maintenance', lic.maintenance_until ? 's.d. ' + fmtDay(lic.maintenance_until) : '—');
+    add('Diterbitkan', fmtDT(lic.created_at));
+    add('Kunci penanda tangan', lic.key_id + ' · format v' + lic.format_version);
+    add('Status', licStatusPill(lic, inst));
+    const dState = det ? det.delivery_state : '';
+    add('Penyaluran ke MDM', dState === 'digantikan' ? 'Digantikan lisensi yang lebih baru' : (DELIVERY_LABELS[dState] || DELIVERY_LABELS.belum_terbit)[0]);
+    add('Check-in terakhir MDM', det && det.installation.last_check_in_at ? fmtDT(det.installation.last_check_in_at) + ' · ' + relTime(det.installation.last_check_in_at) : 'Belum pernah');
+    if (lic.revoked_at) add('Dicabut', fmtDT(lic.revoked_at) + (lic.revoked_reason ? ' · ' + lic.revoked_reason : ''));
+    const hist = $('ld-history');
+    clearEl(hist);
+    const events = (det ? det.history : []).map((x) => [x.at, x.kind === 'issued' ? 'Diterbitkan' : x.kind === 'revoked' ? 'Dicabut (void)' + (x.note ? ' — ' + x.note : '') : x.kind]);
+    if (!det) events.push([lic.created_at, 'Diterbitkan']);
+    if (lic.status === 'digantikan' && idx > 0) events.push([list[idx - 1].created_at, 'Digantikan oleh ' + licCode(list[idx - 1].id)]);
+    events.sort((a, b) => new Date(a[0]) - new Date(b[0]));
+    for (const [at, text] of events) hist.appendChild(h('li', '', [el('span', 'tl-at', fmtDT(at)), el('span', '', text)]));
+    $('ld-copy').onclick = () => copyText(lic.id, 'ID lisensi disalin.');
+    $('ld-download').onclick = async () => {
+      try {
+        const res = await fetch('/v1/licenses/' + encodeURIComponent(lic.id) + '/file', { credentials: 'include' });
+        if (!res.ok) throw new Error('Gagal mengunduh berkas lisensi (HTTP ' + res.status + ')');
+        triggerDownload('cendoryx-license-' + licCode(lic.id).toLowerCase() + '.json', JSON.parse(await res.text()));
+      } catch (e) { showAlert(e.message, true); }
+    };
+    const canRevoke = canIssue() && (lic.status === 'aktif');
+    $('ld-revoke-open').classList.toggle('hidden', !canRevoke);
+    $('ld-revoke-open').onclick = () => { $('ld-revoke-form').classList.remove('hidden'); $('ld-revoke-reason').focus(); };
+    $('ld-revoke-cancel').onclick = () => $('ld-revoke-form').classList.add('hidden');
+    $('ld-revoke-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const reason = $('ld-revoke-reason').value.trim();
+      if (!reason) return;
+      try {
+        await api('POST', '/v1/licenses/' + encodeURIComponent(lic.id) + '/revoke', { reason });
+        $('ld-revoke-reason').value = '';
+        showAlert('Lisensi ' + licCode(lic.id) + ' dicabut. Terbitkan lisensi baru bila pelanggan masih perlu memakainya.', false);
+        state.licDetailId = '';
+        $('license-detail').classList.add('hidden');
+        await loadAll();
+        await loadCustomerLicenses();
+      } catch (err) { showAlert(err.message, true); }
+    };
+    if (box.scrollIntoView) box.scrollIntoView({ block: 'nearest' });
+  }
+
+  // ---- Wizard "Terbitkan Lisensi" ---------------------------------------------------------
+  const KINDS = [
+    { id: 'new', label: 'Baru', desc: 'Lisensi untuk instalasi yang belum atau tidak lagi berlisensi (belum ada, dicabut, atau kedaluwarsa).' },
+    { id: 'renew', label: 'Perpanjang', desc: 'Sambung masa berlaku dari tanggal berakhir sekarang; seat dan edisi bisa disesuaikan.' },
+    { id: 'seats', label: 'Tambah seat', desc: 'Naikkan kuota perangkat sekarang; masa berlaku tetap. Terbit sebagai lisensi baru yang menggantikan.' },
+    { id: 'edition', label: 'Ubah edisi', desc: 'Naikkan ke edisi yang lebih tinggi; seat dan masa berlaku tetap.' },
+    { id: 'trial', label: 'Trial 1 bulan', trial: true, desc: 'Hanya untuk instalasi tanpa lisensi dan hanya sekali per instalasi. Berlaku 1 bulan, diberi label TRIAL.' }
+  ];
+  const PERIODS = [['1', '1 bulan'], ['3', '3 bulan'], ['6', '6 bulan'], ['12', '12 bulan'], ['24', '24 bulan'], ['36', '36 bulan'], ['perpetual', 'Permanen (pemeliharaan 12 bulan)']];
+
+  function wizInst() { return state.installations.find((i) => i.id === (state.wiz && state.wiz.instId)) || null; }
+
+  // Returns [available, reason]. Unavailable options stay visible, dimmed, with the reason.
+  function kindAvailability(kind, inst) {
+    const l = inst && inst.latest_license;
+    const name = inst ? instLabel(inst.name, inst.id) : 'Instalasi';
+    switch (kind) {
+      case 'new': return isLive(inst) ? [false, name + ' sudah berlisensi aktif. Pakai Perpanjang, Tambah seat, atau Ubah edisi.'] : [true, ''];
+      case 'renew': return !l ? [false, name + ' belum punya lisensi.'] : l.revoked_at ? [false, 'Lisensi ' + name + ' sudah dicabut. Pakai Baru.'] : [true, ''];
+      case 'seats': return isLive(inst) ? [true, ''] : [false, name + ' tidak punya lisensi aktif.'];
+      case 'edition': return !isLive(inst) ? [false, name + ' tidak punya lisensi aktif.'] : l.edition === 'enterprise' ? [false, 'Sudah di edisi tertinggi (Enterprise).'] : [true, ''];
+      default: return l ? [false, name + ' sudah pernah berlisensi; trial hanya untuk instalasi tanpa lisensi dan hanya sekali.'] : [true, ''];
+    }
+  }
+
+  function openWizard(init) {
+    const inst = init && init.instId ? state.installations.find((i) => i.id === init.instId) : null;
+    const customerId = (init && init.customerId) || (inst && inst.customer_id) || state.customerFilter || '';
+    state.wiz = { step: 1, customerId, instId: inst ? inst.id : '', kind: (init && init.kind) || '', seats: 10, edition: 'professional', period: '12', addMonths: '12', delta: 10, result: null, busy: false };
+    if (inst && init.kind) {
+      state.wiz.step = 2;
+      seedWizard(inst);
+    }
+    navigate('issue');
+  }
+
+  function seedWizard(inst) {
+    const l = inst && inst.latest_license;
+    const w = state.wiz;
+    w.seats = l ? l.seats : 10;
+    w.edition = l ? l.edition : 'professional';
+    if (w.kind === 'edition' && l) w.edition = EDITIONS[Math.min(EDITIONS.indexOf(l.edition) + 1, 2)];
+  }
+
+  // The request and the preview come from one computation so the diff can never promise a
+  // date the server will not sign.
+  function wizPlan() {
+    const w = state.wiz;
+    const inst = wizInst();
+    const l = inst && inst.latest_license;
+    const now = new Date();
+    const baseEnd = l ? new Date(l.expires_at || l.maintenance_until || now) : now;
+    const keepFrom = baseEnd > now ? baseEnd : now;
+    let seats = Number(w.seats); let edition = w.edition; let term = 'annual'; let months = 12; let maint = 0;
+    let end;
+    if (w.kind === 'trial') { term = 'monthly'; months = 1; end = addMonths(now, 1); }
+    else if (w.kind === 'new') {
+      if (w.period === 'perpetual') { term = 'perpetual'; months = 0; maint = 12; end = addMonths(now, 12); }
+      else { months = Number(w.period); term = months < 12 ? 'monthly' : 'annual'; end = addMonths(now, months); }
+    } else {
+      term = l ? l.term : 'annual';
+      let target = keepFrom;
+      if (w.kind === 'renew') target = addMonths(keepFrom, Number(w.addMonths));
+      if (w.kind === 'seats') { seats = (l ? l.seats : 0) + Number(w.delta); edition = l ? l.edition : edition; }
+      if (w.kind === 'edition') seats = l ? l.seats : seats;
+      const m = monthsCover(now, target);
+      if (term === 'perpetual') { months = 0; maint = m; } else months = m;
+      end = addMonths(now, m);
+    }
+    return { seats, edition, term, months, maint, end, kind: w.kind };
+  }
+
+  function wizBody() {
+    const w = state.wiz;
+    const body = $('lw-body');
+    clearEl(body);
+    const fld = (label, node, help) => h('div', 'field', [h('label', '', label), node, help ? el('span', 'muted', help) : null]);
+    const sel = (opts, val, onch) => { const s = el('select'); for (const [v, t] of opts) { const o = el('option', '', t); o.value = v; s.appendChild(o); } s.value = val; s.onchange = () => onch(s.value); return s; };
+    const num = (val, min, max, onch) => { const i = el('input', 'tnum'); i.type = 'number'; i.min = min; i.max = max; i.value = val; i.oninput = () => onch(i.value); return i; };
+    if (w.step === 1) {
+      const actives = state.customers.filter((c) => c.active);
+      if (!w.customerId && actives[0]) w.customerId = actives[0].id;
+      const csel = sel(actives.map((c) => [c.id, c.name]), w.customerId, (v) => { w.customerId = v; w.instId = ''; w.kind = ''; wizBody(); });
+      const insts = state.installations.filter((i) => i.customer_id === w.customerId);
+      const list = el('div', 'opt-list');
+      for (const i of insts) {
+        const l = i.latest_license;
+        const row = el('label', 'opt inst-opt' + (w.instId === i.id ? ' on' : ''));
+        const r = el('input'); r.type = 'radio'; r.name = 'lw-inst'; r.checked = w.instId === i.id;
+        r.onchange = () => { w.instId = i.id; w.kind = ''; seedWizard(i); wizBody(); };
+        const t = h('div', 'opt-t', [
+          h('div', '', [el('strong', '', instLabel(i.name, i.id)), el('span', 'mono muted', ' ' + shortId(i.id))]),
+          el('div', 'muted', l ? `Lisensi saat ini: ${licCode(l.id)} ${cap(l.edition)} · ${l.seats} seat · ${l.revoked_at ? 'dicabut' : l.expires_at ? 'berakhir ' + fmtDay(l.expires_at) : 'permanen'}` : 'Belum ada lisensi')
+        ]);
+        row.appendChild(r); row.appendChild(t); row.appendChild(deliveryPill(i));
+        list.appendChild(row);
+      }
+      if (!insts.length) list.appendChild(el('p', 'empty-state', actives.length ? 'Pelanggan ini belum punya instalasi. Buat kode registrasi di halaman pelanggan, atau pakai kode aktivasi / file offline.' : 'Belum ada pelanggan aktif. Tambahkan pelanggan dari menu Pelanggan.'));
+      const top = el('div', 'form-grid-2');
+      top.appendChild(fld('Pelanggan', csel));
+      top.appendChild(h('div', 'field', [h('label', '', 'Instalasi'), el('span', 'muted', insts.length ? insts.length + ' instalasi — pilih satu' : '—')]));
+      body.appendChild(top);
+      body.appendChild(list);
+      const alt = el('p', 'muted mt-sm');
+      alt.appendChild(el('span', '', 'Instalasi yang belum terdaftar? Gunakan '));
+      const a = el('button', 'btn small link-btn', 'kode aktivasi atau file offline');
+      a.type = 'button'; a.onclick = () => navigate('activate');
+      alt.appendChild(a);
+      body.appendChild(alt);
+    } else if (w.step === 2) {
+      const inst = wizInst();
+      const list = el('div', 'opt-grid');
+      for (const k of KINDS) {
+        const [ok, why] = kindAvailability(k.id, inst);
+        const row = el('label', 'opt' + (ok ? '' : ' dim') + (w.kind === k.id ? ' on' : ''));
+        const r = el('input'); r.type = 'radio'; r.name = 'lw-kind'; r.disabled = !ok; r.checked = w.kind === k.id;
+        r.onchange = () => { w.kind = k.id; seedWizard(inst); wizBody(); };
+        const t = el('div', 'opt-t');
+        t.appendChild(el('strong', '', k.label));
+        if (k.trial) t.appendChild(el('span', 'tag-trial', 'TRIAL'));
+        t.appendChild(el('div', 'muted', k.desc));
+        if (!ok) t.appendChild(el('div', 'muted why', 'Tidak tersedia: ' + why));
+        row.appendChild(r); row.appendChild(t);
+        list.appendChild(row);
+      }
+      body.appendChild(list);
+    } else if (w.step === 3) {
+      const inst = wizInst();
+      const l = inst && inst.latest_license;
+      const g = el('div', 'form-grid-3');
+      const kind = w.kind;
+      if (kind === 'seats') {
+        g.appendChild(fld('Tambah seat', num(w.delta, 1, 1000000, (v) => { w.delta = v; wizPreview(); }), 'Seat sekarang ' + (l ? l.seats : 0) + ' · terpakai ' + (inst ? inst.seats_used || 0 : 0)));
+      } else if (kind === 'edition') {
+        const higher = EDITIONS.slice(EDITIONS.indexOf(l.edition) + 1);
+        g.appendChild(fld('Edisi baru', sel(higher.map((e) => [e, cap(e)]), w.edition, (v) => { w.edition = v; wizPreview(); }), 'Hanya naik edisi. Sekarang: ' + cap(l.edition)));
+      } else {
+        g.appendChild(fld('Jumlah seat', num(w.seats, 1, 1000000, (v) => { w.seats = v; wizPreview(); }), l ? 'Seat sekarang ' + l.seats + ' · terpakai ' + (inst.seats_used || 0) : ''));
+        g.appendChild(fld('Edisi', sel(EDITIONS.map((e) => [e, cap(e)]), w.edition, (v) => { w.edition = v; wizPreview(); })));
+        if (kind === 'trial') g.appendChild(fld('Masa berlaku', sel([['1', '1 bulan (Trial)']], '1', () => {})));
+        else if (kind === 'renew') g.appendChild(fld('Tambah masa berlaku', sel(PERIODS.slice(0, 6).map(([v, t]) => [v, '+ ' + t]), w.addMonths, (v) => { w.addMonths = v; wizPreview(); }), l && l.term === 'perpetual' ? 'Menambah masa pemeliharaan' : ''));
+        else g.appendChild(fld('Masa berlaku', sel(PERIODS, w.period, (v) => { w.period = v; wizPreview(); })));
+      }
+      body.appendChild(g);
+      if (kind !== 'new' && kind !== 'trial') body.appendChild(el('div', 'notice info mt-sm', 'Masa berlaku dihitung dalam bulan penuh sejak tanggal terbit. Tanggal berakhir disambung dari lisensi sekarang dan dibulatkan ke atas ke bulan penuh, jadi bisa maju hingga sebulan.'));
+      const pv = el('div', 'notice mt-sm');
+      pv.id = 'lw-preview';
+      body.appendChild(pv);
+      wizPreview();
+    } else {
+      wizSummary(body);
+    }
+  }
+
+  function wizPreview() {
+    const pv = $('lw-preview');
+    if (!pv) return;
+    const p = wizPlan();
+    const inst = wizInst();
+    const bad = !(Number(p.seats) >= 1 && Number(p.seats) <= 1000000);
+    const used = inst ? inst.seats_used || 0 : 0;
+    pv.className = 'notice mt-sm' + (!bad && p.seats < used ? ' warn' : ' info');
+    pv.textContent = bad ? 'Jumlah seat harus 1 sampai 1.000.000.' :
+      (p.term === 'perpetual' ? 'Pemeliharaan sampai ' : 'Berakhir ') + fmtDay(p.end.toISOString()) + '. ' +
+      (p.seats < used ? `Seat ${p.seats} lebih kecil dari ${used} perangkat terdaftar.` : `Seat ${p.seats} cukup untuk ${used} perangkat terdaftar (sisa ${p.seats - used}).`);
+  }
+
+  function wizSummary(body) {
+    const w = state.wiz;
+    const inst = wizInst();
+    const l = inst.latest_license;
+    const p = wizPlan();
+    const k = KINDS.find((x) => x.id === w.kind);
+    const cust = state.customers.find((c) => c.id === w.customerId);
+    body.appendChild(el('p', '', 'Periksa perubahan di bawah. Setelah diterbitkan, lisensi tidak dapat diubah — hanya bisa dicabut (void) lalu diterbitkan ulang.'));
+    const t = el('table', 'diff-table');
+    const thead = el('thead'); const hr = el('tr');
+    for (const x of ['Item', 'Sekarang' + (l ? ' (' + licCode(l.id) + ')' : ''), '', 'Lisensi baru']) hr.appendChild(el('th', '', x));
+    thead.appendChild(hr); t.appendChild(thead);
+    const tb = el('tbody');
+    const endLabel = p.term === 'perpetual' ? 'Pemeliharaan' : 'Berakhir';
+    const curEnd = l ? fmtDay(l.expires_at || l.maintenance_until) : '—';
+    const rows = [
+      ['Pelanggan', cust ? cust.name : '—', cust ? cust.name : '—'],
+      ['Instalasi', instLabel(inst.name, inst.id), instLabel(inst.name, inst.id)],
+      ['Jenis', '—', k.label + (p.kind === 'trial' ? ' (TRIAL)' : '')],
+      ['Edisi', l ? cap(l.edition) : '—', cap(p.edition)],
+      ['Seat', l ? String(l.seats) : '—', String(p.seats) + (l && l.seats === Number(p.seats) ? ' (tidak berubah)' : '')],
+      [endLabel, curEnd, fmtDay(p.end.toISOString())]
+    ];
+    for (const [item, a, b] of rows) {
+      const tr = el('tr');
+      tr.appendChild(el('td', 'muted', item));
+      tr.appendChild(el('td', a !== b && a !== '—' && item !== 'Jenis' ? 'was' : '', a));
+      tr.appendChild(el('td', 'arrow', '→'));
+      tr.appendChild(el('td', 'now', b));
+      tb.appendChild(tr);
+    }
+    t.appendChild(tb);
+    const wrap = el('div', 'table-wrap');
+    wrap.appendChild(t);
+    body.appendChild(wrap);
+    const used = inst.seats_used || 0;
+    if (p.seats < used) body.appendChild(el('div', 'notice warn mt-sm', `Seat ${p.seats} lebih kecil dari ${used} perangkat terdaftar; MDM akan membatasi penambahan perangkat baru.`));
+    body.appendChild(el('div', 'notice mt-sm', 'Setelah terbit, status instalasi menjadi “Terbit, belum diambil MDM” sampai MDM check-in berikutnya.'));
+  }
+
+  function wizValidate() {
+    const w = state.wiz;
+    const inst = wizInst();
+    if (w.step === 1) return !w.customerId ? 'Pilih pelanggan.' : !inst ? 'Pilih satu instalasi.' : '';
+    if (w.step === 2) {
+      if (!w.kind) return 'Pilih jenis lisensi.';
+      const [ok, why] = kindAvailability(w.kind, inst);
+      return ok ? '' : why;
+    }
+    if (w.step === 3) {
+      const p = wizPlan();
+      if (!Number.isInteger(Number(p.seats)) || p.seats < 1 || p.seats > 1000000) return 'Jumlah seat harus bilangan bulat 1 sampai 1.000.000.';
+      if (w.kind === 'seats' && !(Number.isInteger(Number(w.delta)) && Number(w.delta) >= 1)) return 'Tambahan seat minimal 1.';
+      if (w.kind === 'edition' && EDITIONS.indexOf(w.edition) <= EDITIONS.indexOf(inst.latest_license.edition)) return 'Pilih edisi yang lebih tinggi.';
+    }
+    return '';
+  }
+
+  function renderWizard() {
+    const w = state.wiz;
+    if (!w) return;
+    const done = Boolean(w.result);
+    $('lw-flow').classList.toggle('hidden', done);
+    $('lw-done').classList.toggle('hidden', !done);
+    if (done) { renderWizardDone(); return; }
+    document.querySelectorAll('#lw-stepper [data-step]').forEach((li) => {
+      const n = Number(li.dataset.step);
+      li.classList.toggle('active', n === w.step);
+      li.classList.toggle('done', n < w.step);
+      li.firstElementChild.textContent = n < w.step ? '✓' : String(n);
+    });
+    $('lw-title').textContent = ['Pelanggan & instalasi', 'Jenis lisensi', 'Seat, edisi & masa berlaku', 'Ringkasan & terbit'][w.step - 1];
+    wizError('');
+    $('lw-count').textContent = 'Langkah ' + w.step + ' dari 4';
+    $('lw-back').textContent = w.step === 1 ? 'Batal' : '‹ Kembali';
+    const next = $('lw-next');
+    next.textContent = w.step === 4 ? '✓ Terbitkan lisensi' : 'Lanjut';
+    next.disabled = w.busy;
+    wizBody();
+  }
+
+  function wizError(msg) { const e = $('lw-error'); e.textContent = msg; e.classList.toggle('hidden', !msg); }
+
+  function wizBack() {
+    const w = state.wiz;
+    if (w.step > 1) { w.step--; renderWizard(); return; }
+    navigate(w.customerId ? 'customer/' + w.customerId : 'overview');
+  }
+
+  async function wizNext() {
+    const w = state.wiz;
+    const err = wizValidate();
+    if (err) { wizError(err); return; }
+    wizError('');
+    if (w.step < 4) { w.step++; renderWizard(); return; }
+    if (w.busy) return;
+    const p = wizPlan();
+    w.busy = true; $('lw-next').disabled = true;
+    try {
+      const body = { seats: Number(p.seats), edition: p.edition, term: p.term, months: p.months, maintenance_months: p.maint };
+      if (p.kind === 'trial') body.kind = 'trial';
+      const res = await api('POST', '/v1/installations/' + encodeURIComponent(w.instId) + '/licenses', body);
+      w.result = res.data;
+      state.licHist = {};
+      await loadAll().catch(() => {});
+      renderWizard();
+    } catch (e) {
+      wizError(e.code === 'trial_not_allowed' ? 'Trial hanya untuk instalasi tanpa lisensi dan hanya sekali per instalasi.' : e.message);
+    } finally {
+      w.busy = false; $('lw-next').disabled = false;
+    }
+  }
+
+  function renderWizardDone() {
+    const w = state.wiz;
+    const lic = w.result;
+    const box = $('lw-done');
+    clearEl(box);
+    const inst = wizInst();
+    box.appendChild(el('div', 'done-ico', '✓'));
+    box.appendChild(el('h2', 'center', 'Lisensi ' + licCode(lic.id) + ' diterbitkan'));
+    box.appendChild(el('p', 'muted center', `${instLabel(inst && inst.name, w.instId)} · ${cap(lic.edition)} · ${lic.seats} seat · ${lic.expires_at ? 'berlaku sampai ' + fmtDay(lic.expires_at) : 'permanen'}${lic.kind === 'trial' ? ' · TRIAL' : ''}`));
+    const row = el('div', 'center');
+    row.appendChild(pill('Terbit, belum diambil MDM', 'warn'));
+    row.appendChild(el('span', 'muted', ' MDM akan mengambilnya saat check-in berikutnya'));
+    box.appendChild(row);
+    const idRow = el('div', 'row-actions center mt-sm');
+    const codeBtn = el('button', 'btn small mono', licCode(lic.id) + ' — lihat detail');
+    codeBtn.type = 'button';
+    codeBtn.onclick = () => openIssuedDetail(lic);
+    const cp = el('button', 'btn small', 'Salin ID lisensi'); cp.type = 'button'; cp.onclick = () => copyText(lic.id, 'ID lisensi disalin.');
+    const dl = el('button', 'btn small', 'Unduh berkas'); dl.type = 'button';
+    dl.onclick = () => triggerDownload('cendoryx-license-' + licCode(lic.id).toLowerCase() + '.json', typeof lic.signed_file === 'string' ? JSON.parse(lic.signed_file) : lic.signed_file);
+    for (const b of [codeBtn, cp, dl]) idRow.appendChild(b);
+    box.appendChild(idRow);
+    const act = el('div', 'row-actions center mt-md');
+    const a1 = el('button', 'btn primary', 'Lihat riwayat lisensi'); a1.type = 'button'; a1.onclick = () => openIssuedDetail(lic);
+    const a2 = el('button', 'btn', 'Kembali ke Ringkasan'); a2.type = 'button'; a2.onclick = () => navigate('overview');
+    act.appendChild(a1); act.appendChild(a2);
+    box.appendChild(act);
+  }
+
+  async function openIssuedDetail(lic) {
+    const inst = state.installations.find((i) => i.id === lic.installation_id);
+    navigate('customer/' + (inst ? inst.customer_id : state.wiz.customerId));
+    state.licInst = lic.installation_id;
+    showCTab('licenses');
+    await loadCustomerLicenses();
+    const hist = state.licHist[lic.installation_id];
+    const idx = hist ? hist.list.findIndex((x) => x.id === lic.id) : -1;
+    if (idx >= 0) openLicenseDetail(hist.list[idx], hist.list, idx, inst);
+  }
+
   // Hash router (no dependencies). Route = "name" or "customer/<id>". `nav` is the sidebar item
   // highlighted; `panels` are the existing sections shown for that page.
   const ROUTES = {
     overview: { nav: 'overview', panels: ['tab-overview'], title: 'Ringkasan', sub: 'Kondisi lisensi dan instalasi MDM saat ini.', issue: true },
     customers: { nav: 'customers', panels: ['tab-customers'], title: 'Pelanggan', sub: 'Organisasi pelanggan, instalasi, dan lisensinya.', issue: true },
     customer: { nav: 'customers', panels: ['tab-installations'], title: 'Detail Pelanggan', sub: 'Instalasi, kode registrasi, dan lisensi pelanggan.', crumbs: [['Pelanggan', 'customers']], issue: true },
+    issue: { nav: 'customers', panels: ['tab-wizard'], title: 'Terbitkan Lisensi', sub: 'Empat langkah: instalasi, jenis, seat dan masa berlaku, lalu ringkasan.', kicker: 'WIZARD' },
     licenses: { nav: 'licenses', panels: ['tab-licenses-global'], title: 'Lisensi', sub: 'Semua lisensi yang diterbitkan.', issue: true },
-    issue: { nav: 'licenses', panels: ['tab-licenses'], title: 'Terbitkan Lisensi', sub: 'Pilih cara pelanggan mengaktifkan lisensi.', crumbs: [['Lisensi', 'licenses']] },
+    activate: { nav: 'customers', panels: ['tab-licenses'], title: 'Kode aktivasi & file offline', sub: 'Untuk instalasi yang belum terdaftar atau tidak bisa terhubung langsung.', crumbs: [['Pelanggan', 'customers']] },
     security: { nav: 'security', panels: ['tab-operators', 'tab-keys'], title: 'Keamanan', sub: 'Operator konsol dan kunci otoritas penanda tangan lisensi.' },
     releases: { nav: 'releases', panels: ['tab-releases'], title: 'Rilis', sub: 'Paket rilis MDM yang ditandatangani.' },
     settings: { nav: 'settings', panels: ['tab-settings'], title: 'Pengaturan', sub: '2FA saya, paket pemulihan, backup, dan pembaruan server.' },
@@ -2035,8 +2557,6 @@
 
   function syncCustomerDetail() {
     const c = state.customers.find((x) => x.id === state.customerFilter);
-    $('customer-detail-name').textContent = c ? c.name : 'Semua pelanggan';
-    $('customer-detail-meta').textContent = c ? [c.contact_name, c.contact_email, c.notes].filter(Boolean).join(' · ') : '';
     if (c) for (const selId of ['code-customer', 'reg-code-customer']) if ([...$(selId).options].some((o) => o.value === c.id)) $(selId).value = c.id;
   }
 
@@ -2050,8 +2570,11 @@
     const route = ROUTES[name];
     const isOwner = state.operator?.role === 'owner';
     chooseMethod('');
+    const prevCustomer = state.customerFilter;
     state.customerFilter = name === 'customer' && arg ? arg : '';
-    if (name === 'customer') { renderInstallationsByCustomer(); renderInstallations(); renderRegistrationCodes(); syncCustomerDetail(); }
+    if (name === 'customer' && prevCustomer !== state.customerFilter) { state.licDetailId = ''; state.cTab = 'installs'; $('license-detail').classList.add('hidden'); selectInstallation(''); }
+    if (name === 'issue') { if (!state.wiz) state.wiz = { step: 1, customerId: '', instId: '', kind: '', seats: 10, edition: 'professional', period: '12', addMonths: '12', delta: 10, result: null, busy: false }; renderWizard(); }
+    if (name === 'customer') { renderInstallationsByCustomer(); renderRegistrationCodes(); syncCustomerDetail(); renderCustomerDetail(); showCTab(state.cTab); }
     for (const other of buttons) {
       const on = other.dataset.tab === route.nav;
       other.classList.toggle('active', on);
@@ -2064,20 +2587,25 @@
     });
     const cust = name === 'customer' ? state.customers.find((c) => c.id === arg) : null;
     $('section-title').textContent = cust ? cust.name : route.title;
-    $('section-sub').textContent = route.sub || '';
+    $('section-sub').textContent = cust ? [cust.contact_name, cust.contact_email, cust.notes].filter(Boolean).join(' · ') || route.sub : route.sub || '';
     // Breadcrumb: group label › parent pages › current page (parents are links).
     const crumb = $('breadcrumb');
     clearEl(crumb);
-    const groupLabel = buttons.find((b) => b.dataset.tab === route.nav)?.closest('.nav-group')?.querySelector('.nav-label')?.textContent.trim() || 'OPERASIONAL';
+    const groupLabel = route.kicker || buttons.find((b) => b.dataset.tab === route.nav)?.closest('.nav-group')?.querySelector('.nav-label')?.textContent.trim() || 'OPERASIONAL';
     crumb.appendChild(el('span', 'label-mech', groupLabel));
-    for (const [label, target] of route.crumbs || []) {
+    let crumbs = route.crumbs || [];
+    if (name === 'issue') {
+      const wc = state.wiz && state.customers.find((c) => c.id === state.wiz.customerId);
+      crumbs = [['Pelanggan', 'customers']].concat(wc ? [[wc.name, 'customer/' + wc.id]] : []);
+    }
+    for (const [label, target] of crumbs) {
       crumb.appendChild(el('span', 'crumb-sep', '›'));
       const a = el('button', 'crumb-link', label);
       a.type = 'button';
       a.dataset.go = target;
       crumb.appendChild(a);
     }
-    if (route.crumbs) {
+    if (name === 'issue' || route.crumbs) {
       crumb.appendChild(el('span', 'crumb-sep', '›'));
       crumb.appendChild(el('span', 'crumb-current', cust ? cust.name : route.title));
     }
@@ -2098,9 +2626,11 @@
   }
 
   $('console-view').addEventListener('click', (ev) => {
-    const button = ev.target.closest('button[data-tab], button[data-go], button[data-method]');
+    const button = ev.target.closest('button[data-tab], button[data-go], button[data-method], button[data-ctab], button[data-ctab-go]');
     if (!button || button.disabled) return;
-    if (button.dataset.method) {
+    if (button.dataset.ctab || button.dataset.ctabGo) showCTab(button.dataset.ctab || button.dataset.ctabGo);
+    else if (button.dataset.go === 'issue') openWizard({ customerId: state.customerFilter });
+    else if (button.dataset.method) {
       chooseMethod(button.dataset.method);
       $(method + '-customer').focus();
     } else navigate(button.dataset.tab || button.dataset.go);
@@ -2125,7 +2655,6 @@
   for (const btn of document.querySelectorAll('[data-inst-tab]')) {
     btn.addEventListener('click', () => switchInstallTab(btn.dataset.instTab));
   }
-  $('refresh-installations-by-customer').addEventListener('click', () => loadAll().catch((e) => showAlert(e.message, true)));
   $('installation-detail-close').addEventListener('click', () => selectInstallation(''));
   $('copy-authority-fingerprint').addEventListener('click', async () => {
     try {
@@ -2222,28 +2751,10 @@
     }
   });
 
-  $('issue-form').addEventListener('submit', async (ev) => {
-    ev.preventDefault();
-    clearAlert();
-    try {
-      const id = $('issue-inst-id').value;
-      const term = $('issue-term').value;
-      const m = Number($('issue-months').value);
-      await api('POST', '/v1/installations/' + id + '/licenses', {
-        seats: Number($('issue-seats').value),
-        edition: $('issue-edition').value,
-        term,
-        months: term === 'perpetual' ? 0 : m,
-        maintenance_months: term === 'perpetual' ? m : 0
-      });
-      $('issue-panel').classList.add('hidden');
-      showAlert('Lisensi baru diterbitkan.', false);
-      await loadAll();
-    } catch (e) {
-      showAlert(e.message, true);
-    }
-  });
-  $('issue-cancel').addEventListener('click', () => $('issue-panel').classList.add('hidden'));
+  $('lw-back').addEventListener('click', wizBack);
+  $('lw-next').addEventListener('click', wizNext);
+  $('ld-close').addEventListener('click', () => { state.licDetailId = ''; $('license-detail').classList.add('hidden'); renderLicenseHistory(); });
+  $('lic-hist-inst').addEventListener('change', () => { state.licInst = $('lic-hist-inst').value; state.licDetailId = ''; $('license-detail').classList.add('hidden'); renderLicenseHistory(); });
 
   $('pin-form').addEventListener('submit', async (ev) => {
     ev.preventDefault();
@@ -2701,7 +3212,7 @@
         const [suRes, verRes] = await Promise.all([api('GET', '/v1/self-updates'), api('GET', '/v1/version')]);
         const latest = suRes.data && suRes.data.history && suRes.data.history[0];
         if (!latest || latest.status !== 'running') {
-          if (verRes.data && verRes.data.version) $('version-badge').textContent = 'v' + verRes.data.version;
+          if (verRes.data && verRes.data.version) setVersionBadge(verRes.data);
           await loadAll();
           if (latest && latest.status === 'rolled_back') {
             showAlert('Self-update ke ' + (targetVer || latest.to_version || '?') + ' di-rollback otomatis: ' + (latest.rollback_reason || latest.error_message || 'healthcheck gagal'), true);
@@ -2737,7 +3248,6 @@
     }
   });
 
-  $('refresh-installations').addEventListener('click', () => loadAll().catch((e) => showAlert(e.message, true)));
   $('refresh-audit').addEventListener('click', () => loadAll().catch((e) => showAlert(e.message, true)));
 
   (async () => {

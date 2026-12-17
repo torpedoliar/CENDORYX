@@ -694,6 +694,18 @@ func (m *MemStore) IssueLicense(_ context.Context, lic IssuedLicense, expectedKe
 	if strings.TrimSpace(expectedKeyFingerprint) == "" || !strings.EqualFold(strings.TrimSpace(inst.KeyFingerprint), strings.TrimSpace(expectedKeyFingerprint)) {
 		return IssuedLicense{}, ErrInstallationKeyMismatch
 	}
+	if lic.Kind == LicenseKindTrial {
+		var anyLic, anyTrial bool
+		for _, l := range m.licenses {
+			if l.InstallationID == lic.InstallationID {
+				anyLic = true
+				anyTrial = anyTrial || l.Kind == LicenseKindTrial
+			}
+		}
+		if err := trialVerdict(anyLic, anyTrial); err != nil {
+			return IssuedLicense{}, err
+		}
+	}
 	lic.ID = newUUIDString()
 	lic.CreatedAt = now
 	m.putLicenseLocked(lic)
@@ -704,6 +716,41 @@ func (m *MemStore) IssueLicense(_ context.Context, lic IssuedLicense, expectedKe
 		"license_id": lic.ID, "seats": lic.Seats, "edition": lic.Edition, "term": lic.Term, "key_id": lic.KeyID,
 	})
 	return lic, nil
+}
+
+func (m *MemStore) ListInstallationLicenses(_ context.Context, instID string) ([]IssuedLicense, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []IssuedLicense{}
+	for _, l := range m.licenses {
+		if l.InstallationID == instID {
+			out = append(out, l)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if !a.IssuedAt.Equal(b.IssuedAt) {
+			return a.IssuedAt.After(b.IssuedAt)
+		}
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.After(b.CreatedAt)
+		}
+		if (a.RevokedAt == nil) != (b.RevokedAt == nil) {
+			return a.RevokedAt == nil
+		}
+		return m.licenseSeq[a.ID] > m.licenseSeq[b.ID]
+	})
+	return out, nil
+}
+
+func (m *MemStore) GetLicense(_ context.Context, id string) (IssuedLicense, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	l, ok := m.licenses[id]
+	if !ok {
+		return IssuedLicense{}, ErrNotFound
+	}
+	return l, nil
 }
 
 func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {

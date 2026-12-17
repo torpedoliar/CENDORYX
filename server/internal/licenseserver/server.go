@@ -757,9 +757,19 @@ func NewHandler(opts Options) http.Handler {
 			Term              string `json:"term"`
 			Months            int    `json:"months"`
 			MaintenanceMonths int    `json:"maintenance_months"`
+			Kind              string `json:"kind"` // "" regular | "trial"
 		}
 		if err := decodeJSON(w, r, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		switch req.Kind {
+		case "":
+		case LicenseKindTrial:
+			// A trial is always a 1-month monthly license; the term is not the caller's choice.
+			req.Term, req.Months, req.MaintenanceMonths = "monthly", 1, 0
+		default:
+			writeError(w, http.StatusBadRequest, "invalid_request", "kind must be empty or trial")
 			return
 		}
 		now := opts.now()
@@ -793,7 +803,12 @@ func NewHandler(opts Options) http.Handler {
 			MaintenanceUntil: lf.License.MaintenanceUntil,
 			SignedFile:       raw,
 			IssuedBy:         actor.ID,
+			Kind:             req.Kind,
 		}, inst.KeyFingerprint, actor.ID, actor.Email, now)
+		if errors.Is(err, ErrTrialHasLicense) || errors.Is(err, ErrTrialUsed) {
+			writeError(w, http.StatusConflict, "trial_not_allowed", err.Error())
+			return
+		}
 		if errors.Is(err, ErrCustomerInactive) {
 			writeError(w, http.StatusConflict, "customer_inactive", "customer is inactive")
 			return
@@ -812,6 +827,97 @@ func NewHandler(opts Options) http.Handler {
 		}
 		writeJSON(w, http.StatusCreated, lic)
 	})))
+	// License history/detail. Operator role (not viewer): the detail carries the signed file.
+	mux.Handle("GET /v1/installations/{id}/licenses", requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid installation id")
+			return
+		}
+		now := opts.now()
+		if _, err := opts.Store.GetInstallation(r.Context(), id, now); errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "installation not found")
+			return
+		} else if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to load installation")
+			return
+		}
+		list, err := opts.Store.ListInstallationLicenses(r.Context(), id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to list licenses")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"licenses": licenseViews(list, now, false)})
+	}))
+	loadLicense := func(w http.ResponseWriter, r *http.Request) (IssuedLicense, bool) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid license id")
+			return IssuedLicense{}, false
+		}
+		lic, err := opts.Store.GetLicense(r.Context(), id)
+		if errors.Is(err, ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "license not found")
+			return IssuedLicense{}, false
+		}
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to load license")
+			return IssuedLicense{}, false
+		}
+		return lic, true
+	}
+	mux.Handle("GET /v1/licenses/{id}", requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		lic, ok := loadLicense(w, r)
+		if !ok {
+			return
+		}
+		now := opts.now()
+		inst, err := opts.Store.GetInstallation(r.Context(), lic.InstallationID, now)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to load installation")
+			return
+		}
+		all, err := opts.Store.ListInstallationLicenses(r.Context(), lic.InstallationID)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to list licenses")
+			return
+		}
+		view := LicenseView{IssuedLicense: lic, Status: "digantikan"}
+		for _, v := range licenseViews(all, now, true) {
+			if v.ID == lic.ID {
+				view = v
+			}
+		}
+		// Delivery as the MDM would see it for THIS license: installed once the MDM reported an
+		// issued_at at or after it; a license that is not the latest is never "waiting" to be picked up.
+		delivery := "digantikan"
+		switch view.Status {
+		case "dicabut":
+			delivery = "dicabut"
+		case "aktif", "kedaluwarsa":
+			delivery = deliveryState(Installation{LatestLicense: &lic, InstalledIssuedAt: inst.InstalledIssuedAt})
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"license": view,
+			"installation": map[string]any{
+				"id": inst.ID, "name": inst.Name, "customer_id": inst.CustomerID, "customer_name": inst.CustomerName,
+				"last_check_in_at": inst.LastCheckinAt, "installed_issued_at": inst.InstalledIssuedAt,
+			},
+			"delivery_state": delivery,
+			"history":        licenseHistory(view),
+		})
+	}))
+	mux.Handle("GET /v1/licenses/{id}/file", requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		lic, ok := loadLicense(w, r)
+		if !ok {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Disposition", `attachment; filename="license-`+lic.ID+`.json"`)
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(lic.SignedFile)
+	}))
 	mux.Handle("POST /v1/licenses/{id}/revoke", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
 		id := ids.Normalize(r.PathValue("id"))
 		if !ids.IsUUID(id) {

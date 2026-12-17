@@ -82,6 +82,10 @@ type Store interface {
 	UpsertOfflineInstallationAndLicense(ctx context.Context, customerID string, req OfflineLicenseRequest, lic IssuedLicense, actorID, actorLabel string, now time.Time) (Installation, IssuedLicense, error)
 	RekeyInstallation(ctx context.Context, instID, newCustomerID, publicKey, keyFingerprint, reason, actorID, actorLabel string, now time.Time) (Installation, error)
 	IssueLicense(ctx context.Context, lic IssuedLicense, expectedKeyFingerprint, actorID, actorLabel string, now time.Time) (IssuedLicense, error)
+	// ListInstallationLicenses returns every license of an installation, newest first (the
+	// same order that defines "latest"). GetLicense returns one license incl. its signed file.
+	ListInstallationLicenses(ctx context.Context, instID string) ([]IssuedLicense, error)
+	GetLicense(ctx context.Context, id string) (IssuedLicense, error)
 	RevokeLicense(ctx context.Context, licenseID, reason, actorID, actorLabel string, now time.Time) (IssuedLicense, error)
 	ClearDuplicateWarning(ctx context.Context, instID, actorID, actorLabel string, now time.Time) error
 
@@ -1012,12 +1016,23 @@ func (s *PGStore) IssueLicense(ctx context.Context, lic IssuedLicense, expectedK
 		return IssuedLicense{}, ErrInstallationKeyMismatch
 	}
 
+	if lic.Kind == LicenseKindTrial {
+		// The installation row is locked FOR UPDATE above, so two concurrent trials cannot both pass.
+		var anyLic, anyTrial bool
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) > 0, COALESCE(bool_or(kind = 'trial'), false)
+			FROM license_issued WHERE installation_id = $1::uuid`, lic.InstallationID).Scan(&anyLic, &anyTrial); err != nil {
+			return IssuedLicense{}, mapPGErr(err)
+		}
+		if err := trialVerdict(anyLic, anyTrial); err != nil {
+			return IssuedLicense{}, err
+		}
+	}
 	lic.ID = newUUIDString()
 	lic.CreatedAt = now
-	if _, err := tx.Exec(ctx, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, maintenance_until, signed_file, issued_by, created_at)
-		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, NULLIF($12, '')::uuid, $13)`,
+	if _, err := tx.Exec(ctx, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, maintenance_until, signed_file, issued_by, kind, created_at)
+		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, NULLIF($12, '')::uuid, $13, $14)`,
 		lic.ID, lic.InstallationID, lic.KeyID, lic.FormatVersion, lic.Seats, lic.Edition, lic.Term,
-		lic.IssuedAt, lic.ExpiresAt, lic.MaintenanceUntil, string(lic.SignedFile), actorID, now); err != nil {
+		lic.IssuedAt, lic.ExpiresAt, lic.MaintenanceUntil, string(lic.SignedFile), actorID, lic.Kind, now); err != nil {
 		return IssuedLicense{}, mapPGErr(err)
 	}
 	authState := computeAuthoritativeLicenseState(&lic, now)
@@ -1033,6 +1048,44 @@ func (s *PGStore) IssueLicense(ctx context.Context, lic IssuedLicense, expectedK
 		return IssuedLicense{}, err
 	}
 	return lic, nil
+}
+
+const licenseCols = `id::text, installation_id::text, key_id, format_version, seats, edition, term, issued_at, expires_at,
+	maintenance_until, signed_file, revoked_at, revoked_reason, COALESCE(revoked_by::text, ''), COALESCE(issued_by::text, ''), kind, created_at`
+
+func scanLicense(sc pgScanner) (IssuedLicense, error) {
+	var l IssuedLicense
+	var signed []byte
+	err := sc.Scan(&l.ID, &l.InstallationID, &l.KeyID, &l.FormatVersion, &l.Seats, &l.Edition, &l.Term, &l.IssuedAt, &l.ExpiresAt,
+		&l.MaintenanceUntil, &signed, &l.RevokedAt, &l.RevokedReason, &l.RevokedBy, &l.IssuedBy, &l.Kind, &l.CreatedAt)
+	l.SignedFile = json.RawMessage(signed)
+	return l, err
+}
+
+func (s *PGStore) ListInstallationLicenses(ctx context.Context, instID string) ([]IssuedLicense, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+licenseCols+` FROM license_issued WHERE installation_id = $1::uuid
+		ORDER BY issued_at DESC, created_at DESC, (revoked_at IS NULL) DESC, id DESC`, instID)
+	if err != nil {
+		return nil, mapPGErr(err)
+	}
+	defer rows.Close()
+	out := []IssuedLicense{}
+	for rows.Next() {
+		l, err := scanLicense(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) GetLicense(ctx context.Context, id string) (IssuedLicense, error) {
+	l, err := scanLicense(s.pool.QueryRow(ctx, `SELECT `+licenseCols+` FROM license_issued WHERE id = $1::uuid`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return IssuedLicense{}, ErrNotFound
+	}
+	return l, mapPGErr(err)
 }
 
 func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {

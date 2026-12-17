@@ -58,6 +58,8 @@ var (
 	ErrCodeExpired                   = errors.New("activation code expired")
 	ErrCodeRevoked                   = errors.New("activation code revoked")
 	ErrAlreadyRevoked                = errors.New("already revoked")
+	ErrTrialHasLicense               = errors.New("trial is only for an installation without a license")
+	ErrTrialUsed                     = errors.New("this installation already used its trial")
 	ErrInvalidSignature              = errors.New("invalid signature")
 	ErrVersionCodeRegression         = errors.New("android version_code must strictly increase")
 	ErrUpdaterUnconfigured           = errors.New("updater service is not configured")
@@ -701,7 +703,44 @@ type IssuedLicense struct {
 	RevokedReason    string          `json:"revoked_reason,omitempty"`
 	RevokedBy        string          `json:"revoked_by,omitempty"`
 	IssuedBy         string          `json:"issued_by,omitempty"`
-	CreatedAt        time.Time       `json:"created_at"`
+	// Kind is a marker stored beside (never inside) the signed payload: "" regular, "trial".
+	Kind      string    `json:"kind,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+const LicenseKindTrial = "trial"
+
+// LicenseView is the history/detail shape of one issued license. Status: aktif | digantikan |
+// kedaluwarsa | dicabut. The signed file is only attached by the detail endpoint.
+type LicenseView struct {
+	IssuedLicense
+	Status string `json:"status"`
+}
+
+// licenseStatus: revoked wins; a non-latest license is superseded; the latest one is active
+// until its term (plus the grace window the MDM honours) has passed.
+func licenseStatus(l IssuedLicense, isLatest bool, now time.Time) string {
+	switch {
+	case l.RevokedAt != nil:
+		return "dicabut"
+	case !isLatest:
+		return "digantikan"
+	case computeAuthoritativeLicenseState(&l, now) == "expired":
+		return "kedaluwarsa"
+	default:
+		return "aktif"
+	}
+}
+
+func licenseViews(list []IssuedLicense, now time.Time, withFile bool) []LicenseView {
+	out := make([]LicenseView, 0, len(list))
+	for i, l := range list { // list is newest first
+		if !withFile {
+			l.SignedFile = nil
+		}
+		out = append(out, LicenseView{IssuedLicense: l, Status: licenseStatus(l, i == 0, now)})
+	}
+	return out
 }
 
 type AuditEntry struct {
@@ -1518,4 +1557,31 @@ func VerifyTrustCapsHeaders(rawCapsHdr, sigHdr, pubB64, expectedInstanceID, expe
 		TrustSource:     caps.TrustSource,
 		OverrideIgnored: caps.OverrideIgnored,
 	}, nil
+}
+
+// trialVerdict: a trial needs an installation that never held any license (which also means it
+// never had a trial). The two errors only differ in the message the operator sees.
+func trialVerdict(anyLicense, anyTrial bool) error {
+	switch {
+	case anyTrial:
+		return ErrTrialUsed
+	case anyLicense:
+		return ErrTrialHasLicense
+	}
+	return nil
+}
+
+// LicenseEvent is one line of a license's change history, derived from the license row itself.
+type LicenseEvent struct {
+	At   time.Time `json:"at"`
+	Kind string    `json:"kind"` // issued | revoked
+	Note string    `json:"note,omitempty"`
+}
+
+func licenseHistory(v LicenseView) []LicenseEvent {
+	ev := []LicenseEvent{{At: v.CreatedAt, Kind: "issued"}}
+	if v.RevokedAt != nil {
+		ev = append(ev, LicenseEvent{At: *v.RevokedAt, Kind: "revoked", Note: v.RevokedReason})
+	}
+	return ev
 }
