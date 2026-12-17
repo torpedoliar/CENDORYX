@@ -13,7 +13,7 @@ import {
   type ApiLicense,
 } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
-import { daysUntil, licenseView, type LicenseView } from '../../lib/licenseView'
+import { checkInIntervalParts, daysUntil, licenseView, type LicenseView } from '../../lib/licenseView'
 import { useSession } from '../../app/AuthSession'
 import { LicenseConnectDialog } from './LicenseConnectDialog'
 import { LicenseOfflineDialog } from './LicenseOfflineDialog'
@@ -208,6 +208,13 @@ export function LicenseCard() {
   const needsAction = view === 'pending' || view === 'revoked' || view === 'expired'
   const shortId = installId.length > 18 ? `${installId.slice(0, 9)}…${installId.slice(-4)}` : installId
   const link = 'text-[13px] font-semibold text-ink-2 underline-offset-2 hover:text-ink hover:underline disabled:opacity-40'
+  const interval = checkInIntervalParts(license?.check_in_interval_seconds)
+  const autoNoteText = interval
+    ? t(interval.unit === 'minutes' ? 'settings.license.ui.autoNoteIntervalMinutes' : 'settings.license.ui.autoNoteIntervalHours', { count: interval.count })
+    : t('settings.license.ui.autoNote')
+  const heroDesc = view === 'revoked' && license?.revoked_at
+    ? t('settings.license.ui.hero.revoked.descWithDate', { date: fmtDate(license.revoked_at) })
+    : t(`settings.license.ui.hero.${heroKey}.desc`)
 
   return (
     <div className="mx-auto max-w-[1180px] px-4 pt-5 sm:px-6">
@@ -223,7 +230,7 @@ export function LicenseCard() {
           <div className={cx('flex size-11 shrink-0 items-center justify-center rounded-card', TILE[tone])}>{HERO_ICON[view]}</div>
           <div className={cx('min-w-0 flex-1', view === 'none' && 'basis-full flex-none')}>
             <h3 className="font-display text-[22px] font-semibold leading-tight" data-testid="license-hero-title">{t(`settings.license.ui.hero.${heroKey}.title`)}</h3>
-            <p className={cx('mt-0.5 text-[13px] text-ink-2', view === 'none' && 'mx-auto max-w-[460px]')}>{t(`settings.license.ui.hero.${heroKey}.desc`)}</p>
+            <p className={cx('mt-0.5 text-[13px] text-ink-2', view === 'none' && 'mx-auto max-w-[460px]')} data-testid={view === 'revoked' && license?.revoked_at ? 'license-revoked-at' : undefined}>{heroDesc}</p>
             {view === 'invalid' && (
               <p role="alert" className="mt-2 text-[13px] text-danger">
                 {t('settings.license.invalidReason.' + (license?.error_reason ?? 'verification_failed'), {
@@ -281,6 +288,24 @@ export function LicenseCard() {
         {license?.override_ignored && <p role="alert" className="border-t border-line bg-safety-soft px-5 py-3 text-sm text-safety-ink">{t('settings.license.overrideIgnored')}</p>}
         {license?.legacy_v1 && <p role="alert" className="border-t border-line bg-safety-soft px-5 py-3 text-sm text-safety-ink">{t('settings.license.legacyV1Warning')}</p>}
         {(license?.server_warning || heroKey === 'grace') && <p role="alert" className="border-t border-line px-5 py-3 text-sm">{license?.server_warning ? t('settings.license.warning') : t('settings.license.ui.graceNote')}</p>}
+        {view === 'revoked' && (license?.revoked_reason || license?.revoked_at) && (
+          <div className="border-t border-line px-5 py-3.5">
+            <div role="alert" data-testid="license-revoked-reason" className="flex items-start gap-2.5 rounded-ctl border border-danger/30 bg-danger-soft px-4 py-2.5 text-[13px] text-danger">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+              <p className="min-w-0 leading-relaxed">
+                {license?.revoked_reason ? (
+                  <>
+                    <strong className="font-semibold">{t('settings.license.ui.revokedReasonLabel')}:</strong>{' '}
+                    “{license.revoked_reason}”{' '}
+                  </>
+                ) : (
+                  <>{t('settings.license.ui.revokedReasonEmpty')}{' '}</>
+                )}
+                {t('settings.license.ui.revokedReasonHint')}
+              </p>
+            </div>
+          </div>
+        )}
 
         {needsAction && canManage && (
           <div className="border-t border-line px-5 py-4">
@@ -343,7 +368,7 @@ export function LicenseCard() {
         {message && !connectOpen && !offlineOpen && <p role="status" className="border-t border-line px-5 py-3 text-[13px]">{message}</p>}
       </Card>
       {view !== 'none' && view !== 'error' && canManage && (
-        <p className="mt-3 rounded-card border border-line px-4 py-2.5 text-[12px] text-ink-3">{t('settings.license.ui.autoNote')}</p>
+        <p data-testid="license-auto-note" className="mt-3 rounded-card border border-line px-4 py-2.5 text-[12px] text-ink-3">{autoNoteText}</p>
       )}
       {canManage && (
         <>

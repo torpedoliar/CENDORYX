@@ -62,8 +62,9 @@ const full = { edition: 'professional', term: 'annual', seats: 75, expires_at: i
 const cases = [
   { name: 'aktif', lang: 'id', body: lic('valid', full), title: 'Lisensi aktif', pill: 'Aktif', text: ['62', '/ 75 seat', 'Professional', '13 seat tersisa · 83% terpakai'], noText: ['Yang perlu dilakukan'] },
   { name: 'grace', lang: 'id', body: lic('grace', { ...full, expires_at: iso(-3), last_result: 'unreachable' }), title: 'Lisensi aktif (masa tenggang)', pill: 'Masa tenggang' },
-  { name: 'menunggu', lang: 'id', body: lic('unlicensed', { devices_used: 0, server_url: SERVER, last_check_in_at: ago(1), last_result: 'pending_license' }), title: 'Menunggu lisensi', pill: 'Menunggu lisensi', text: ['Yang perlu dilakukan', 'Belum ada kuota', 'Terhubung — belum ada lisensi diterbitkan', 'inst-c70d…92f0'] },
-  { name: 'dicabut', lang: 'id', body: lic('revoked', { ...full, last_result: 'revoked' }), title: 'Lisensi dicabut', pill: 'Dicabut', text: ['hanya-baca', 'Yang perlu dilakukan', 'Lisensi dicabut oleh License Server'] },
+  { name: 'menunggu', lang: 'id', body: lic('unlicensed', { devices_used: 0, server_url: SERVER, last_check_in_at: ago(1), last_result: 'pending_license', check_in_interval_seconds: 900 }), title: 'Menunggu lisensi', pill: 'Menunggu lisensi', text: ['Yang perlu dilakukan', 'Belum ada kuota', 'Terhubung — belum ada lisensi diterbitkan', 'inst-c70d…92f0', 'tiap 15 menit'] },
+  { name: 'dicabut', lang: 'id', body: lic('revoked', { ...full, last_result: 'revoked', revoked_at: '2026-12-15T00:00:00Z', revoked_reason: 'Salah edisi, lisensi pengganti sedang disiapkan.', check_in_interval_seconds: 86400 }), title: 'Lisensi dicabut', pill: 'Dicabut', text: ['hanya-baca', 'Yang perlu dilakukan', 'Lisensi dicabut oleh License Server', 'Alasan dari operator', 'Salah edisi, lisensi pengganti sedang disiapkan.', 'tiap 24 jam'] },
+  { name: 'dicabut-en', lang: 'en', body: lic('revoked', { ...full, last_result: 'revoked', revoked_at: '2026-12-15T00:00:00Z', revoked_reason: 'Wrong edition, replacement license being prepared.', check_in_interval_seconds: 86400 }), title: 'License revoked', pill: 'Revoked', text: ['Operator reason', 'Wrong edition, replacement license being prepared.', 'every 24 hour(s)'] },
   { name: 'kedaluwarsa', lang: 'id', body: lic('expired', { ...full, expires_at: iso(-12), last_result: 'ok' }), title: 'Lisensi kedaluwarsa', pill: 'Kedaluwarsa', text: ['Yang perlu dilakukan', 'berakhir 12 hari lalu'] },
   { name: 'tidak-valid', lang: 'id', body: lic('invalid', { error_reason: 'instance_mismatch', server_url: SERVER, last_check_in_at: ago(5), last_result: 'ok' }), title: 'Lisensi tidak valid', pill: 'Tidak valid', text: ['ID instansi server ini'] },
   { name: 'belum-terhubung', lang: 'id', body: lic('unlicensed', { devices_used: 0 }), title: 'Hubungkan ke License Server', pill: null, text: ['Belum terhubung', 'Tidak ada jaringan?'] },
@@ -188,7 +189,7 @@ async function mount(browser, dashboard, lang, state) {
 
     // Connect wizard: opens from "not connected", keeps the fingerprint/consent contract.
     {
-      const state = { body: cases[6].body };
+      const state = { body: cases.find((c) => c.name === 'belum-terhubung').body };
       const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
       await page.getByRole('button', { name: 'Hubungkan ke License Server' }).click();
       const dlg = page.getByRole('dialog');

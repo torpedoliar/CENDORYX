@@ -25,3 +25,10 @@ export function daysUntil(iso: string | undefined, now = Date.now()): number | n
   const t = iso ? Date.parse(iso) : NaN
   return Number.isNaN(t) ? null : Math.ceil((t - now) / 86400000)
 }
+
+/** Formats API check_in_interval_seconds into whole minutes or hours for UI copy. */
+export function checkInIntervalParts(seconds: number | undefined): { unit: 'minutes' | 'hours'; count: number } | null {
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return null
+  if (seconds < 3600) return { unit: 'minutes', count: Math.max(1, Math.round(seconds / 60)) }
+  return { unit: 'hours', count: Math.max(1, Math.round(seconds / 3600)) }
+}

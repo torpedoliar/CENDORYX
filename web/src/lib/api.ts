@@ -1618,7 +1618,12 @@ export type ApiLicense = {
   last_check_in_at?: string
   /** ok | pending_license | revoked | rejected | unreachable; empty before the first attempt. */
   last_result?: string
+  /** Active background check-in interval in seconds (admin only, when connected). */
+  check_in_interval_seconds?: number
   issued_at?: string
+  /** Revocation timestamp and operator reason (admin only, when revoked). */
+  revoked_at?: string
+  revoked_reason?: string
   server_warning?: boolean
 }
 
