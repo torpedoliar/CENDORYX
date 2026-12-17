@@ -35,6 +35,7 @@ function Fail([string]$m) { throw $m }
 # ACLs need administrator rights, so the real SecureMapsDir (like Restrict and SecureFiles
 # in the other unelevated checks) is exercised structurally in section 8 below and stubbed
 # here, where the functions run in the caller's own temp folder.
+$realSecureMapsDir = ${function:SecureMapsDir}
 function SecureMapsDir { }
 # The service is not installed here; a real registered service from another run cannot be
 # stopped without administrator rights, which would make every import fail closed. The
@@ -350,6 +351,27 @@ CheckTrue 'wxs declares MAPSOURCE as a Secure property' ([bool]([regex]::Match($
 CheckTrue 'wxs passes MAPSOURCE to setup.ps1' ($wxs2 -match '\[MAPSOURCE\]')
 CheckTrue 'wxs passes the MSI source dir for auto-detection' ($wxs2 -match '-MapSearchDir &quot;\[SourceDir\]\.&quot;')
 CheckTrue 'wxs still ships no map data' (-not ($wxs2 -match '(?i)\.pmtiles'))
+
+# 14.7 New install order: the maps ACL must not name NT SERVICE\Cendoryx before the service
+# exists (icacls fails with 1332 and the whole install rolled back), and an icacls failure
+# is a warning, never an exception. icacls is stubbed; nothing touches the real ACLs.
+$script:iclCalls = @()
+$script:svcKnown = $false
+function ServiceAccountResolves { return $script:svcKnown }
+function Exec([string]$file, [string[]]$arguments) { $script:iclCalls += ,($arguments -join ' '); if ($script:iclFail) { throw 'icacls failed (1332)' } }
+$script:iclFail = $false
+New-Item -ItemType Directory -Force -Path $script:MapsDir | Out-Null
+& $realSecureMapsDir
+CheckTrue 'new install: no service yet -> one icacls call' ($script:iclCalls.Count -eq 1)
+CheckTrue 'new install: maps ACL does not name the unregistered service' (-not ($script:iclCalls[0] -match 'NT SERVICE'))
+CheckTrue 'new install: SYSTEM and Administrators still get the maps dir' ($script:iclCalls[0] -match 'S-1-5-18' -and $script:iclCalls[0] -match 'S-1-5-32-544')
+$script:iclCalls = @(); $script:svcKnown = $true
+& $realSecureMapsDir
+CheckTrue 'update / after registration: service gets read-only inheritable access' ($script:iclCalls[0] -match 'NT SERVICE\\Cendoryx:\(OI\)\(CI\)RX')
+$script:iclFail = $true; $threw = $false
+try { & $realSecureMapsDir } catch { $threw = $true }
+CheckTrue 'a failing icacls on the maps dir is not fatal' (-not $threw)
+CheckTrue 'DoInstall secures the maps dir again after EnsureService' ([bool]([regex]::Match($setupText2, '(?s)function DoInstall.*?EnsureService\s+SecureMapsDir\s+SecureFiles').Success))
 
 $script:MapsDir = $savedMaps; $Conf = $savedConf
 Remove-Item -Recurse -Force $testRoot -ErrorAction SilentlyContinue

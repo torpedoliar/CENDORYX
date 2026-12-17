@@ -342,8 +342,23 @@ function SetConfLine([string]$key, [string]$value) {
 # The service must never be able to modify the package it serves.
 function SecureMapsDir {
     if (-not (Test-Path -LiteralPath $MapsDir)) { return }
-    Exec 'icacls.exe' @($MapsDir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '/grant:r', '*S-1-5-32-544:(OI)(CI)F',
-        '/grant:r', ($ServiceAccount + ':(OI)(CI)RX')) | Out-Null
+    # The maps are optional, so this never fails an install. The service account only
+    # resolves once the service is registered: on a new install the first call comes before
+    # EnsureService, so it grants SYSTEM and Administrators only; DoInstall calls it again
+    # after EnsureService (and before Start-Service) to add the service's read access.
+    $acl = @($MapsDir, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '/grant:r', '*S-1-5-32-544:(OI)(CI)F')
+    $withService = ServiceAccountResolves
+    if ($withService) { $acl += @('/grant:r', ($ServiceAccount + ':(OI)(CI)RX')) }
+    else { Log 'maps dir: the Cendoryx service is not registered yet; its read access is added after registration' }
+    try { Exec 'icacls.exe' $acl | Out-Null }
+    catch { Log "warning: could not set the maps dir permissions ($($_.Exception.Message)); the dashboard works without maps until this is fixed" }
+}
+
+# ServiceAccountResolves is true once Windows knows the service's virtual account (the
+# service is registered); icacls fails with 1332 for NT SERVICE\<name> before that.
+function ServiceAccountResolves {
+    try { [void](New-Object Security.Principal.NTAccount($ServiceAccount)).Translate([Security.Principal.SecurityIdentifier]); return $true }
+    catch { return $false }
 }
 
 # Test-ManifestPath validates one manifest-supplied relative path and returns its absolute
@@ -853,6 +868,7 @@ function DoInstall {
     if ($BasemapPath) { ImportBasemap $BasemapPath }
     else { MapSearchRoots | Out-Null; InstallBasemapIfNeeded $MapSource }
     EnsureService
+    SecureMapsDir
     SecureFiles
     EnsureFirewall
     EnsureRetentionTask
