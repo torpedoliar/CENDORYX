@@ -567,7 +567,7 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusInternalServerError, "error", "failed to list installations")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"installations": list})
+		writeJSON(w, http.StatusOK, map[string]any{"installations": redactInstallationsSignedFile(list)})
 	}))
 	mux.Handle("GET /v1/customers/{id}/installations", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
 		id := ids.Normalize(r.PathValue("id"))
@@ -589,7 +589,7 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusInternalServerError, "error", "failed to list installations")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"customer": cust, "installations": list})
+		writeJSON(w, http.StatusOK, map[string]any{"customer": cust, "installations": redactInstallationsSignedFile(list)})
 	}))
 	// Activity is bound to (installation, customer) in the store query: the customer id comes
 	// from the caller (URL) but the row only exists if that pair really belongs together, so a
@@ -616,7 +616,7 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusInternalServerError, "error", "failed to list activity")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"installation": inst, "activity": acts})
+		writeJSON(w, http.StatusOK, map[string]any{"installation": redactInstallationSignedFile(inst), "activity": acts})
 	}))
 	mux.Handle("GET /v1/installations/{id}", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
 		id := ids.Normalize(r.PathValue("id"))
@@ -633,7 +633,7 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusInternalServerError, "error", "failed to load installation")
 			return
 		}
-		writeJSON(w, http.StatusOK, inst)
+		writeJSON(w, http.StatusOK, redactInstallationSignedFile(inst))
 	}))
 	mux.Handle("POST /v1/installations/{id}/clear-warning", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
 		id := ids.Normalize(r.PathValue("id"))
@@ -1643,6 +1643,25 @@ func NewHandler(opts Options) http.Handler {
 	mux.Handle("/", embeddedUIHandler())
 
 	return withSetupGate(opts, mux)
+}
+
+// redactInstallationSignedFile strips the signed license payload from installation API
+// responses: signed files are only exposed through operator-only license detail/file routes.
+func redactInstallationSignedFile(inst Installation) Installation {
+	if inst.LatestLicense != nil {
+		cp := *inst.LatestLicense
+		cp.SignedFile = nil
+		inst.LatestLicense = &cp
+	}
+	return inst
+}
+
+func redactInstallationsSignedFile(list []Installation) []Installation {
+	out := make([]Installation, len(list))
+	for i, inst := range list {
+		out[i] = redactInstallationSignedFile(inst)
+	}
+	return out
 }
 
 func handleLogin(w http.ResponseWriter, r *http.Request, opts Options) {

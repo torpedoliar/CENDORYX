@@ -92,7 +92,7 @@ const decodeInPage = async (locator) => locator.evaluate((el) => {
     check('operator signs in', true);
 
     // Operator tab: create an operator with 2FA → one-time QR.
-    await page.locator('.tab[data-tab="operators"]').click();
+    await page.locator('.tab[data-tab="security"]').click();
     const opEmail = `qr-e2e-${Date.now()}@vendor.example`;
     await page.locator('#op-email').fill(opEmail);
     await page.locator('#op-name').fill('QR E2E Operator');

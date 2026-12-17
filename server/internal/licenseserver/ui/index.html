@@ -1091,6 +1091,16 @@
                 <button type="button" id="rotate-key-btn" class="btn danger owner-only hidden">Rotasi Langsung</button>
               </div>
               <div class="notice mt-sm mb-sm">
+                <div class="row-between">
+                  <div>
+                    <div><strong>Fingerprint Otoritas Saat Ini (SHA-256):</strong></div>
+                    <code id="keys-authority-fingerprint" class="mono" data-testid="keys-authority-fingerprint">—</code>
+                  </div>
+                  <button type="button" id="copy-keys-authority-fingerprint" class="btn small">Salin</button>
+                </div>
+                <p class="muted mt-xs">Cocokkan nilai ini saat admin MDM menghubungkan instalasi (wizard Hubungkan ke License Server).</p>
+              </div>
+              <div class="notice mt-sm mb-sm">
                 <div><strong>CENDORYX_EMBEDDED_LICENSE_KEYS (semua kunci non-revoked):</strong></div>
                 <code id="keys-embedded-snippet" class="mono">—</code>
               </div>

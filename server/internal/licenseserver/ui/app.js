@@ -185,7 +185,7 @@
       tr.appendChild(tdName);
       tr.appendChild(cell([c.contact_name, c.contact_email].filter(Boolean).join(' · ') || '—'));
       tr.appendChild(cell(String(c.installation_count || 0)));
-      const active = state.installations.filter((i) => i.customer_id === c.id && i.latest_license && !i.latest_license.revoked_at).length;
+      const active = state.installations.filter((i) => i.customer_id === c.id && isLive(i)).length;
       tr.appendChild(cell(String(active)));
       const tdSt = document.createElement('td');
       tdSt.appendChild(pill(c.active ? 'Aktif' : 'Nonaktif', c.active ? 'ok' : 'bad'));
@@ -773,6 +773,8 @@
   function renderAuthorityFingerprint() {
     const el = $('authority-fingerprint-value');
     if (el) el.textContent = state.authorityFingerprint || '—';
+    const secEl = $('keys-authority-fingerprint');
+    if (secEl) secEl.textContent = state.authorityFingerprint || '—';
   }
 
   function renderKeys() {
@@ -1748,7 +1750,7 @@
   function attentionText(a) {
     const who = a.installation_name ? `${instLabel(a.installation_name, a.installation_id)} · ${a.customer_name}` : a.customer_name;
     switch (a.kind) {
-      case 'expiring': return [who, `Lisensi berakhir ${a.days <= 0 ? 'hari ini' : 'dalam ' + a.days + ' hari'} (${fmtDay(a.at)})`, 'Perpanjang', 'issue'];
+      case 'expiring': return [who, a.days < 0 ? `Dalam masa tenggang (berakhir ${fmtDay(a.at)})` : `Lisensi berakhir ${a.days === 0 ? 'hari ini' : 'dalam ' + a.days + ' hari'} (${fmtDay(a.at)})`, 'Perpanjang', 'issue'];
       case 'pending_pickup': return [who, `Lisensi terbit ${fmtDay(a.at)}, belum diambil MDM`, 'Lihat', 'customer/' + a.customer_id];
       case 'silent': return [who, `Tidak check-in selama ${a.days} hari`, 'Lihat', 'customer/' + a.customer_id];
       default: return [who, `Kode registrasi ${a.label || ''} kedaluwarsa tanpa dipakai`, 'Buat kode baru', 'customer/' + a.customer_id];
@@ -2017,7 +2019,7 @@
   // write, so a license that ran out since the last write would otherwise still look active.
   function licExpired(l) {
     if (!l || l.term === 'perpetual' || !l.expires_at) return false;
-    return Date.now() > new Date(l.expires_at).getTime() + 30 * 86400000; // 30-day grace, as the MDM
+    return Date.now() > new Date(l.expires_at).getTime() + 14 * 86400000; // 14-day grace, matching server/internal/license/license.go
   }
   function licLive(l) { return Boolean(l) && !l.revoked_at && !licExpired(l); }
 
@@ -2511,6 +2513,7 @@
       if (w.kind === 'seats') { seats = (l ? l.seats : 0) + Number(w.delta); edition = l ? l.edition : edition; }
       if (w.kind === 'edition') seats = l ? l.seats : seats;
       const m = monthsCover(now, target);
+      if (w.kind === 'renew' && term !== 'perpetual') term = m >= 12 ? 'annual' : 'monthly';
       if (term === 'perpetual') { months = 0; maint = m; } else months = m;
       end = addMonths(now, m);
     }
@@ -2589,7 +2592,7 @@
         else g.appendChild(fld('Masa berlaku', sel(PERIODS, w.period, (v) => { w.period = v; wizPreview(); })));
       }
       body.appendChild(g);
-      if (kind !== 'new' && kind !== 'trial') body.appendChild(el('div', 'notice info mt-sm', 'Masa berlaku dihitung dalam bulan penuh sejak tanggal terbit. Tanggal berakhir disambung dari lisensi sekarang dan dibulatkan ke atas ke bulan penuh, jadi bisa maju hingga sebulan.'));
+      if (kind !== 'new' && kind !== 'trial') body.appendChild(el('div', 'notice info mt-sm', 'Masa berlaku dihitung dalam bulan penuh sejak tanggal terbit. Tanggal berakhir disambung dari lisensi sekarang dan dibulatkan ke atas ke bulan penuh, jadi bisa maju hingga sebulan.' + (l && l.kind === 'trial' ? ' Trial yang diperpanjang/diubah menjadi lisensi reguler (bukan trial).' : '')));
       const pv = el('div', 'notice mt-sm');
       pv.id = 'lw-preview';
       body.appendChild(pv);
@@ -2630,7 +2633,7 @@
     const rows = [
       ['Pelanggan', cust ? cust.name : '—', cust ? cust.name : '—'],
       ['Instalasi', instLabel(inst.name, inst.id), instLabel(inst.name, inst.id)],
-      ['Jenis', '—', k.label + (p.kind === 'trial' ? ' (TRIAL)' : '')],
+      ['Jenis', '—', k.label + (p.kind === 'trial' ? ' (TRIAL)' : (l && l.kind === 'trial' ? ' (Konversi Trial → Reguler)' : ''))],
       ['Edisi', l ? cap(l.edition) : '—', cap(p.edition)],
       ['Seat', l ? String(l.seats) : '—', String(p.seats) + (l && l.seats === Number(p.seats) ? ' (tidak berubah)' : '')],
       [endLabel, curEnd, fmtDay(p.end.toISOString())]
@@ -2794,6 +2797,7 @@
     const navBtn = (n) => buttons.find((b) => b.dataset.tab === n && !b.classList.contains('hidden'));
     // Fake/limited DOMs in tests have no nav buttons; real consoles always do.
     if (buttons.length && !navBtn(ROUTES[name].nav)) name = 'overview';
+    if ((name === 'issue' || name === 'activate') && !canIssue()) name = 'overview';
     const route = ROUTES[name];
     const isOwner = state.operator?.role === 'owner';
     chooseMethod('');
@@ -2890,6 +2894,14 @@
       showAlert('Fingerprint disalin. Bandingkan melalui kanal tepercaya.', false);
     } catch { showAlert('Clipboard tidak tersedia. Pilih teks fingerprint dan salin manual.', true); }
   });
+  if ($('copy-keys-authority-fingerprint')) {
+    $('copy-keys-authority-fingerprint').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(state.authorityFingerprint || '');
+        showAlert('Fingerprint disalin. Bandingkan melalui kanal tepercaya.', false);
+      } catch { showAlert('Clipboard tidak tersedia. Pilih teks fingerprint dan salin manual.', true); }
+    });
+  }
   $('copy-registration-code').addEventListener('click', async () => {
     try {
       await navigator.clipboard.writeText($('reg-code-value').textContent);

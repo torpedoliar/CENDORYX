@@ -27,6 +27,12 @@ func TestBuildOverviewAggregates(t *testing.T) {
 			LatestLicense: &IssuedLicense{Seats: 99, RevokedAt: ago(day)}},
 		// never licensed, never connected
 		{ID: "i4", CustomerID: "c2", CustomerName: "B", DeliveryState: "belum_terbit"},
+		// inside 14-day grace window -> still active and needs attention
+		{ID: "i5", CustomerID: "c2", CustomerName: "B", DeliveryState: "terpasang", ExpiringSoon: true,
+			LatestLicense: &IssuedLicense{Seats: 8, Term: "annual", ExpiresAt: ago(3 * day)}},
+		// past 14-day grace window -> expired, not active
+		{ID: "i6", CustomerID: "c2", CustomerName: "B", DeliveryState: "terpasang", ExpiringSoon: true,
+			LatestLicense: &IssuedLicense{Seats: 12, Term: "annual", ExpiresAt: ago(20 * day)}},
 	}
 	reg := []RegistrationCode{
 		{CodePrefix: "CDX-REG-aaaa", CustomerID: "c1", ExpiresAt: now.Add(-day)},                       // expired, unused -> attention
@@ -39,13 +45,13 @@ func TestBuildOverviewAggregates(t *testing.T) {
 	if o.Customers.Total != 3 || o.Customers.Active != 2 || o.Customers.Inactive != 1 {
 		t.Fatalf("customers = %+v", o.Customers)
 	}
-	if o.Installations.Total != 4 || o.Installations.CheckedIn24h != 1 {
+	if o.Installations.Total != 6 || o.Installations.CheckedIn24h != 1 {
 		t.Fatalf("installations = %+v", o.Installations)
 	}
-	if o.Licenses.Active != 2 || o.Licenses.Seats != 15 || o.Licenses.Expiring30d != 1 || o.Licenses.PendingPickup != 1 {
+	if o.Licenses.Active != 3 || o.Licenses.Seats != 23 || o.Licenses.Expiring30d != 2 || o.Licenses.PendingPickup != 1 {
 		t.Fatalf("licenses = %+v", o.Licenses)
 	}
-	want := map[string]int{"belum_terbit": 1, "terbit_belum_diambil": 1, "terpasang": 1, "dicabut": 1}
+	want := map[string]int{"belum_terbit": 1, "terbit_belum_diambil": 1, "terpasang": 3, "dicabut": 1}
 	for k, v := range want {
 		if o.Delivery[k] != v {
 			t.Fatalf("delivery[%s] = %d, want %d", k, o.Delivery[k], v)
@@ -55,10 +61,10 @@ func TestBuildOverviewAggregates(t *testing.T) {
 	for _, a := range o.Attention {
 		kinds = append(kinds, a.Kind)
 	}
-	if o.AttentionTotal != 4 || len(kinds) != 4 || kinds[0] != "expiring" || o.Attention[0].Severity != "danger" || o.Attention[0].Days != 5 {
+	if o.AttentionTotal != 5 || len(kinds) != 5 || kinds[0] != "expiring" || o.Attention[0].Severity != "danger" || o.Attention[0].Days != 5 {
 		t.Fatalf("attention = %+v", o.Attention)
 	}
-	if kinds[1] != "pending_pickup" || kinds[2] != "silent" || kinds[3] != "registration_expired" || o.Attention[2].Days != 10 {
+	if kinds[1] != "expiring" || o.Attention[1].Severity != "danger" || kinds[2] != "pending_pickup" || kinds[3] != "silent" || kinds[4] != "registration_expired" {
 		t.Fatalf("attention order = %v", kinds)
 	}
 	if len(o.Activity) != overviewActivityMax {

@@ -698,7 +698,7 @@ type IssuedLicense struct {
 	IssuedAt         time.Time       `json:"issued_at"`
 	ExpiresAt        *time.Time      `json:"expires_at,omitempty"`
 	MaintenanceUntil *time.Time      `json:"maintenance_until,omitempty"`
-	SignedFile       json.RawMessage `json:"signed_file"`
+	SignedFile       json.RawMessage `json:"signed_file,omitempty"`
 	RevokedAt        *time.Time      `json:"revoked_at,omitempty"`
 	RevokedReason    string          `json:"revoked_reason,omitempty"`
 	RevokedBy        string          `json:"revoked_by,omitempty"`

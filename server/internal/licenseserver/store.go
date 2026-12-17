@@ -695,7 +695,7 @@ func (s *PGStore) ListInstallations(ctx context.Context, now time.Time) ([]Insta
 			i.last_health_json, i.previous_snapshot, i.current_snapshot,
 			i.created_at, i.updated_at,
 			l.id::text, l.key_id, l.format_version, l.seats, l.edition, l.term, l.issued_at, l.expires_at,
-			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.created_at
+			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.kind, l.created_at
 		FROM license_installation i
 		JOIN license_customer c ON c.id = i.customer_id
 		LEFT JOIN LATERAL (
@@ -727,7 +727,7 @@ func (s *PGStore) GetInstallation(ctx context.Context, id string, now time.Time)
 			i.last_health_json, i.previous_snapshot, i.current_snapshot,
 			i.created_at, i.updated_at,
 			l.id::text, l.key_id, l.format_version, l.seats, l.edition, l.term, l.issued_at, l.expires_at,
-			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.created_at
+			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.kind, l.created_at
 		FROM license_installation i
 		JOIN license_customer c ON c.id = i.customer_id
 		LEFT JOIN LATERAL (
@@ -750,7 +750,7 @@ type pgScanner interface {
 
 func scanInstallationWithLatest(sc pgScanner) (Installation, error) {
 	var inst Installation
-	var licID, keyID, edition, term, revReason, revBy, issBy *string
+	var licID, keyID, edition, term, revReason, revBy, issBy, kind *string
 	var fmtVer, seats *int
 	var issuedAt, expiresAt, maintUntil, revAt, licCreated *time.Time
 	var trustedKeyIDsRaw, signedFile, healthRaw, previousRaw, currentRaw []byte
@@ -764,7 +764,7 @@ func scanInstallationWithLatest(sc pgScanner) (Installation, error) {
 		&healthRaw, &previousRaw, &currentRaw,
 		&inst.CreatedAt, &inst.UpdatedAt,
 		&licID, &keyID, &fmtVer, &seats, &edition, &term, &issuedAt, &expiresAt,
-		&maintUntil, &signedFile, &revAt, &revReason, &revBy, &issBy, &licCreated,
+		&maintUntil, &signedFile, &revAt, &revReason, &revBy, &issBy, &kind, &licCreated,
 	)
 	if err != nil {
 		return Installation{}, err
@@ -800,6 +800,7 @@ func scanInstallationWithLatest(sc pgScanner) (Installation, error) {
 			RevokedReason:    strVal(revReason),
 			RevokedBy:        strVal(revBy),
 			IssuedBy:         strVal(issBy),
+			Kind:             strVal(kind),
 		}
 		if issuedAt != nil {
 			lic.IssuedAt = *issuedAt
@@ -1774,7 +1775,7 @@ func (s *PGStore) ListCustomerInstallations(ctx context.Context, customerID stri
 			i.last_health_json, i.previous_snapshot, i.current_snapshot,
 			i.created_at, i.updated_at,
 			l.id::text, l.key_id, l.format_version, l.seats, l.edition, l.term, l.issued_at, l.expires_at,
-			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.created_at
+			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.kind, l.created_at
 		FROM license_installation i
 		JOIN license_customer c ON c.id = i.customer_id
 		LEFT JOIN LATERAL (

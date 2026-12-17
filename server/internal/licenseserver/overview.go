@@ -90,18 +90,21 @@ func buildOverview(now time.Time, customers []Customer, insts []Installation, re
 		}
 		base := OverviewAttention{CustomerID: in.CustomerID, CustomerName: cname, InstallationID: in.ID, InstallationName: name}
 
-		if l := in.LatestLicense; l != nil && l.RevokedAt == nil && (l.ExpiresAt == nil || l.ExpiresAt.After(now)) {
-			o.Licenses.Active++
-			o.Licenses.Seats += l.Seats
-			if in.ExpiringSoon && l.ExpiresAt != nil {
-				o.Licenses.Expiring30d++
-				a := base
-				a.Kind, a.Severity, a.At = "expiring", "warn", l.ExpiresAt
-				a.Days = int(l.ExpiresAt.Sub(now).Hours() / 24)
-				if a.Days <= 7 {
-					a.Severity = "danger"
+		if l := in.LatestLicense; l != nil {
+			authState := computeAuthoritativeLicenseState(l, now)
+			if authState == "valid" || authState == "grace" {
+				o.Licenses.Active++
+				o.Licenses.Seats += l.Seats
+				if in.ExpiringSoon && l.ExpiresAt != nil {
+					o.Licenses.Expiring30d++
+					a := base
+					a.Kind, a.Severity, a.At = "expiring", "warn", l.ExpiresAt
+					a.Days = int(l.ExpiresAt.Sub(now).Hours() / 24)
+					if a.Days <= 7 {
+						a.Severity = "danger"
+					}
+					items = append(items, a)
 				}
-				items = append(items, a)
 			}
 		}
 		if in.DeliveryState == "terbit_belum_diambil" {

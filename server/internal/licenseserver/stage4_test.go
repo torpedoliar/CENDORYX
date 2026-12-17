@@ -186,6 +186,21 @@ func runStage4Suite(t *testing.T, st Store, h *testHarness) {
 	if r := h.do(http.MethodGet, "/v1/licenses", nil, viewer); r.Code != http.StatusForbidden {
 		t.Fatalf("viewer GET /v1/licenses = %d, want 403", r.Code)
 	}
+	// Viewer installation endpoints must never leak latest_license.signed_file / signature.
+	for _, path := range []string{
+		"/v1/installations",
+		"/v1/customers/" + c2.ID + "/installations",
+		"/v1/installations/" + inst2ID,
+		"/v1/installations/" + inst2ID + "/activity?customer_id=" + c2.ID,
+	} {
+		rec := h.do(http.MethodGet, path, nil, viewer)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("viewer GET %s = %d %s", path, rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "signed_file") || strings.Contains(rec.Body.String(), "signature") {
+			t.Fatalf("viewer GET %s leaked signed_file/signature: %s", path, rec.Body.String())
+		}
+	}
 
 	allRec := h.do(http.MethodGet, "/v1/licenses", nil, op)
 	if allRec.Code != http.StatusOK {

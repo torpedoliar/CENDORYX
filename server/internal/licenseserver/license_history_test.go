@@ -85,6 +85,26 @@ func TestLicenseHistoryAndTrial(t *testing.T) {
 	if r := issue(map[string]any{"kind": "trial", "seats": 1, "edition": "essential"}); r.Code != http.StatusConflict {
 		t.Fatalf("trial after regular = %d", r.Code)
 	}
+	// Renewing a trial into a regular annual license clears kind and supersedes the trial.
+	inst2 := bareInstallation(t, st, h, op)
+	tr2 := h.do(http.MethodPost, "/v1/installations/"+inst2+"/licenses", map[string]any{"kind": "trial", "seats": 5, "edition": "essential"}, op)
+	if tr2.Code != http.StatusCreated {
+		t.Fatalf("trial2 = %d %s", tr2.Code, tr2.Body.String())
+	}
+	h.advance(time.Hour)
+	op = h.signIn(h.opEmail, h.opPass, h.opTOTP)
+	ren2 := h.do(http.MethodPost, "/v1/installations/"+inst2+"/licenses", map[string]any{"seats": 10, "edition": "professional", "term": "annual", "months": 12}, op)
+	if ren2.Code != http.StatusCreated {
+		t.Fatalf("renew trial2 = %d %s", ren2.Code, ren2.Body.String())
+	}
+	var ren2Lic IssuedLicense
+	_ = json.Unmarshal(ren2.Body.Bytes(), &ren2Lic)
+	if ren2Lic.Kind != "" || ren2Lic.Term != "annual" {
+		t.Fatalf("renewed trial must become regular annual license, got kind=%q term=%q", ren2Lic.Kind, ren2Lic.Term)
+	}
+	if r := h.do(http.MethodPost, "/v1/installations/"+inst2+"/licenses", map[string]any{"kind": "trial", "seats": 5, "edition": "essential"}, op); r.Code != http.StatusConflict {
+		t.Fatalf("second trial after renewal = %d, want 409", r.Code)
+	}
 
 	rec = h.do(http.MethodGet, "/v1/installations/"+inst+"/licenses", nil, op)
 	_ = json.Unmarshal(rec.Body.Bytes(), &hist)
