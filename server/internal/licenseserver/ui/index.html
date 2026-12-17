@@ -257,6 +257,7 @@
             <button type="button" class="tab" data-tab="licenses">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15l2 2 4-4"/></svg>
               <span>Lisensi</span>
+              <span id="nav-licenses-count" class="nav-count hidden">0</span>
             </button>
           </div>
           <div class="nav-group">
@@ -403,9 +404,46 @@
 
           <section id="tab-licenses-global" class="tab-panel hidden">
             <div class="card">
-              <h2>Daftar lisensi lintas pelanggan</h2>
-              <p class="empty-state">Segera hadir. Halaman ini akan memuat semua lisensi yang diterbitkan beserta status penyalurannya. Untuk saat ini, lihat lisensi per pelanggan lewat menu Pelanggan, atau terbitkan lisensi baru.</p>
-              <div class="row-actions"><button type="button" class="btn primary write-op" data-go="issue">Terbitkan Lisensi</button><button type="button" class="btn" data-go="customers">Buka Pelanggan</button></div>
+              <div id="gl-controls" class="gl-toolbar">
+                <input id="gl-search" class="search-input" type="search" placeholder="Cari nomor lisensi atau pelanggan…" aria-label="Cari lisensi" />
+                <select id="gl-status" aria-label="Filter status penyaluran">
+                  <option value="">Semua status penyaluran</option>
+                  <option value="terbit_belum_diambil">Terbit, belum diambil MDM</option>
+                  <option value="terpasang">Terpasang di MDM</option>
+                  <option value="dicabut">Dicabut (void)</option>
+                  <option value="kedaluwarsa">Kedaluwarsa</option>
+                  <option value="digantikan">Digantikan</option>
+                </select>
+                <select id="gl-expiring" aria-label="Filter masa berlaku">
+                  <option value="">Berakhir: semua</option>
+                  <option value="30d">Berakhir ≤ 30 hari</option>
+                  <option value="expired">Sudah kedaluwarsa</option>
+                  <option value="perpetual">Permanen</option>
+                </select>
+              </div>
+              <p id="gl-msg" class="empty-state hidden"></p>
+              <div class="table-wrap" id="gl-wrap">
+                <table id="global-licenses-table">
+                  <thead>
+                    <tr>
+                      <th>No. Lisensi</th>
+                      <th>Pelanggan · Instalasi</th>
+                      <th>Jenis</th>
+                      <th>Edisi · Seat</th>
+                      <th>Berakhir</th>
+                      <th>Status Penyaluran</th>
+                    </tr>
+                  </thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+              <div id="gl-pager" class="row-between gl-pager hidden">
+                <span id="gl-page-info" class="muted"></span>
+                <div class="row-actions">
+                  <button type="button" id="gl-prev" class="btn small">Sebelumnya</button>
+                  <button type="button" id="gl-next" class="btn small">Berikutnya</button>
+                </div>
+              </div>
             </div>
           </section>
 
@@ -708,6 +746,13 @@
             </div>
 
             <div id="cpane-licenses" class="cpane hidden">
+              <div id="void-success-banner" class="void-banner hidden" role="status" aria-live="polite">
+                <div class="void-banner-head">
+                  <span class="void-banner-ico" aria-hidden="true">⚠</span>
+                  <div id="void-banner-text"></div>
+                </div>
+                <button type="button" id="void-banner-issue" class="btn safety">+ Terbitkan lisensi baru untuk instalasi ini</button>
+              </div>
               <div class="card">
                 <div class="row-between">
                   <h2>Riwayat lisensi</h2>
@@ -716,11 +761,11 @@
                 <p id="lic-hist-msg" class="empty-state hidden"></p>
                 <div class="table-wrap" id="lic-hist-wrap">
                   <table id="lic-hist-table">
-                    <thead><tr><th>No.</th><th>Jenis</th><th>Edisi · seat</th><th>Masa berlaku</th><th>Diterbitkan</th><th>Status</th></tr></thead>
+                    <thead><tr><th>No.</th><th>Jenis</th><th>Edisi · seat</th><th>Masa berlaku</th><th>Diterbitkan</th><th>Status</th><th></th></tr></thead>
                     <tbody></tbody>
                   </table>
                 </div>
-                <div class="notice info mt-sm">Hanya satu lisensi yang berlaku per instalasi; lisensi baru otomatis menggantikan yang lama. Klik baris untuk melihat detail, mengunduh berkas lisensi, atau mencabutnya (void).</div>
+                <div class="notice info mt-sm">Hanya satu lisensi yang berlaku per instalasi; lisensi baru otomatis menggantikan yang lama. Void mencabut lisensi sebelum waktunya dan tidak bisa dibatalkan.</div>
               </div>
 
               <div id="license-detail" class="card hidden" aria-live="polite">
@@ -734,16 +779,8 @@
                 <div class="row-actions mt-md" id="ld-actions">
                   <button type="button" id="ld-copy" class="btn small">Salin ID lisensi</button>
                   <button type="button" id="ld-download" class="btn small primary">Unduh berkas lisensi</button>
-                  <button type="button" id="ld-revoke-open" class="btn small danger write-op hidden">Cabut lisensi…</button>
+                  <button type="button" id="ld-revoke-open" class="btn small danger write-op hidden">Void lisensi…</button>
                 </div>
-                <form id="ld-revoke-form" class="notice warn hidden mt-sm">
-                  <label for="ld-revoke-reason"><strong>Cabut (void) lisensi ini.</strong> MDM tidak lagi menerima lisensi ini dan tindakan tidak bisa dibatalkan; pemulihannya hanya lewat lisensi baru.</label>
-                  <div class="row-actions mt-xs">
-                    <input id="ld-revoke-reason" type="text" maxlength="500" placeholder="Alasan pencabutan (wajib)" class="grow" required />
-                    <button type="submit" class="btn small danger">Cabut sekarang</button>
-                    <button type="button" id="ld-revoke-cancel" class="btn small">Batal</button>
-                  </div>
-                </form>
               </div>
             </div>
 
@@ -1448,6 +1485,55 @@
         </main>
       </div>
     </section>
+  </div>
+  <div id="void-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="void-modal-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div class="modal-ico bad" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="m4.93 4.93 14.14 14.14"/></svg>
+        </div>
+        <div class="modal-head-text">
+          <h2 id="void-modal-title">Void lisensi</h2>
+          <div id="void-modal-sub" class="muted"></div>
+        </div>
+        <button type="button" id="void-modal-x" class="modal-close" aria-label="Tutup">×</button>
+      </div>
+      <form id="void-form">
+        <div class="modal-body">
+          <div id="void-modal-warn" class="void-warn-box">
+            <span class="void-warn-ico" aria-hidden="true">⚠</span>
+            <div id="void-modal-warn-text"><strong>Void tidak bisa dibatalkan.</strong> MDM instalasi ini akan menampilkan “Dicabut” pada check-in berikutnya dan pembatasan fitur berlaku. Untuk memulihkan, Anda harus menerbitkan lisensi baru.</div>
+          </div>
+          <div id="void-modal-error" class="alert error hidden"></div>
+          <div class="field">
+            <label for="void-reason">Alasan void <span class="req">*</span></label>
+            <textarea id="void-reason" rows="3" maxlength="500" placeholder="mis. Salah edisi — pelanggan seharusnya Enterprise, bukan Professional." required></textarea>
+            <div class="muted field-help">Bebas ditulis; tersimpan di Log Audit.</div>
+          </div>
+          <div class="form-grid-2">
+            <div class="field">
+              <label for="void-password">Kata sandi Anda</label>
+              <input id="void-password" type="password" autocomplete="current-password" required />
+            </div>
+            <div class="field">
+              <label for="void-totp">Kode TOTP (6 digit)</label>
+              <input id="void-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" required />
+            </div>
+          </div>
+          <label class="checkbox-row">
+            <input id="void-confirm" type="checkbox" required />
+            <span id="void-confirm-label">Saya mengerti lisensi ini akan dicabut dan instalasi tidak berlisensi sampai lisensi baru diterbitkan.</span>
+          </label>
+        </div>
+        <div class="modal-foot">
+          <span id="void-foot-hint" class="muted">Setelah void: tombol “Terbitkan lisensi baru” muncul di halaman ini.</span>
+          <div class="row-actions">
+            <button type="button" id="void-cancel" class="btn">Batal</button>
+            <button type="submit" id="void-submit" class="btn danger">Void lisensi</button>
+          </div>
+        </div>
+      </form>
+    </div>
   </div>
   <script src="/assets/vendor/qrcode.js"></script>
   <script src="/assets/app.js"></script>

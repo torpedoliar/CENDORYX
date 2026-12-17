@@ -56,10 +56,12 @@ func resolveEffectiveLicense(ctx context.Context, opts Options, tenantID string)
 	if lc := opts.LicenseLifecycle; lc != nil {
 		if status, stErr := lc.Status(ctx); stErr == nil {
 			conn = store.LicenseConnectionSummary{
-				URL:         status.URL,
-				LastCheckIn: status.LastCheckIn,
-				Unreachable: status.Unreachable,
-				Revoked:     status.Revoked,
+				URL:           status.URL,
+				LastCheckIn:   status.LastCheckIn,
+				Unreachable:   status.Unreachable,
+				Revoked:       status.Revoked,
+				RevokedAt:     status.RevokedAt,
+				RevokedReason: status.RevokedReason,
 			}
 		}
 	}
@@ -249,12 +251,27 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 					if out.LastCheckInAt == nil {
 						out.LastCheckInAt = status.LastCheckIn
 					}
+					if interval := licenseserver.CheckInInterval(status); interval > 0 {
+						out.CheckInIntervalSeconds = int(interval.Seconds())
+					}
+					if eff.Status == store.LicenseStatusRevoked {
+						out.RevokedAt = status.RevokedAt
+						out.RevokedReason = status.RevokedReason
+					}
 					opts.LicenseLifecycle.RequestCheckInIfStale(status)
-				} else if eff.Connection.URL != "" || eff.Connection.LastCheckIn != nil {
+				} else if eff.Connection.URL != "" || eff.Connection.LastCheckIn != nil || eff.Connection.Revoked {
 					out.ServerURL, out.LastCheckIn = eff.Connection.URL, eff.Connection.LastCheckIn
+					if eff.Status == store.LicenseStatusRevoked {
+						out.RevokedAt = eff.Connection.RevokedAt
+						out.RevokedReason = eff.Connection.RevokedReason
+					}
 				}
-			} else if eff.Connection.URL != "" || eff.Connection.LastCheckIn != nil {
+			} else if eff.Connection.URL != "" || eff.Connection.LastCheckIn != nil || eff.Connection.Revoked {
 				out.ServerURL, out.LastCheckIn = eff.Connection.URL, eff.Connection.LastCheckIn
+				if eff.Status == store.LicenseStatusRevoked {
+					out.RevokedAt = eff.Connection.RevokedAt
+					out.RevokedReason = eff.Connection.RevokedReason
+				}
 			}
 		}
 
@@ -306,15 +323,18 @@ type licenseStateDTO struct {
 	// is ok | pending_license | revoked | rejected | unreachable (empty before the first
 	// attempt of this version). IssuedAt is the issued_at of the installed license. All three
 	// are additive and admin-only (managed installations).
-	LastCheckInAt   *time.Time `json:"last_check_in_at,omitempty"`
-	LastResult      string     `json:"last_result,omitempty"`
-	IssuedAt        *string    `json:"issued_at,omitempty"`
-	Warn            bool       `json:"server_warning,omitempty"`
-	Configured      bool       `json:"configured"`
-	OverrideIgnored bool       `json:"override_ignored,omitempty"`
-	LegacyV1        bool       `json:"legacy_v1,omitempty"`
-	State           string     `json:"state"`
-	ErrorReason     string     `json:"error_reason,omitempty"`
+	LastCheckInAt          *time.Time `json:"last_check_in_at,omitempty"`
+	LastResult             string     `json:"last_result,omitempty"`
+	CheckInIntervalSeconds int        `json:"check_in_interval_seconds,omitempty"`
+	IssuedAt               *string    `json:"issued_at,omitempty"`
+	RevokedAt              *time.Time `json:"revoked_at,omitempty"`
+	RevokedReason          string     `json:"revoked_reason,omitempty"`
+	Warn                   bool       `json:"server_warning,omitempty"`
+	Configured             bool       `json:"configured"`
+	OverrideIgnored        bool       `json:"override_ignored,omitempty"`
+	LegacyV1               bool       `json:"legacy_v1,omitempty"`
+	State                  string     `json:"state"`
+	ErrorReason            string     `json:"error_reason,omitempty"`
 	// StrictUnlicensed is the Phase 2 policy flag: new enrollments need a license even
 	// though unlicensed installs stay writable (ADR 0050). The onboarding checklist must
 	// read this instead of inferring it from the edition.

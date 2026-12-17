@@ -743,6 +743,142 @@ func licenseViews(list []IssuedLicense, now time.Time, withFile bool) []LicenseV
 	return out
 }
 
+// GlobalLicenseFilter filters and paginates GET /v1/licenses.
+type GlobalLicenseFilter struct {
+	Status        string
+	DeliveryState string
+	CustomerID    string
+	Expiring      string
+	Query         string
+	Limit         int
+	Offset        int
+}
+
+// GlobalLicenseView is one row returned by GET /v1/licenses (never includes signed_file).
+type GlobalLicenseView struct {
+	LicenseView
+	CustomerID       string     `json:"customer_id"`
+	CustomerName     string     `json:"customer_name"`
+	InstallationName string     `json:"installation_name"`
+	DeliveryState    string     `json:"delivery_state"`
+	ActionKind       string     `json:"action_kind"`
+	IssuedByLabel    string     `json:"issued_by_label,omitempty"`
+	LastCheckInAt    *time.Time `json:"last_check_in_at,omitempty"`
+}
+
+// GlobalLicenseSummary summarizes all issued licenses across customers.
+type GlobalLicenseSummary struct {
+	Total       int `json:"total"`
+	Aktif       int `json:"aktif"`
+	Terpasang   int `json:"terpasang"`
+	Pending     int `json:"terbit_belum_diambil"`
+	Dicabut     int `json:"dicabut"`
+	Digantikan  int `json:"digantikan"`
+	Kedaluwarsa int `json:"kedaluwarsa"`
+}
+
+// GlobalLicensesPage is the paginated response of GET /v1/licenses.
+type GlobalLicensesPage struct {
+	Licenses []GlobalLicenseView  `json:"licenses"`
+	Total    int                  `json:"total"`
+	Limit    int                  `json:"limit"`
+	Offset   int                  `json:"offset"`
+	Summary  GlobalLicenseSummary `json:"summary"`
+}
+
+func licenseCode(id string) string {
+	clean := strings.ReplaceAll(strings.TrimSpace(id), "-", "")
+	if len(clean) > 8 {
+		clean = clean[:8]
+	}
+	return "LIC-" + strings.ToUpper(clean)
+}
+
+func deriveActionKind(cur IssuedLicense, prevSeats *int, prevEdition string) string {
+	if cur.Kind == LicenseKindTrial {
+		return LicenseKindTrial
+	}
+	if prevSeats == nil {
+		return "baru"
+	}
+	if prevEdition != "" && cur.Edition != prevEdition {
+		return "ubah_edisi"
+	}
+	if cur.Seats > *prevSeats {
+		return "tambah_seat"
+	}
+	return "perpanjang"
+}
+
+func licenseDeliveryState(l IssuedLicense, status string, installedIssuedAt *time.Time) string {
+	switch status {
+	case "dicabut":
+		return "dicabut"
+	case "kedaluwarsa":
+		return "kedaluwarsa"
+	case "digantikan":
+		return "digantikan"
+	}
+	if installedIssuedAt != nil && !l.IssuedAt.After(*installedIssuedAt) {
+		return "terpasang"
+	}
+	return "terbit_belum_diambil"
+}
+
+func matchesGlobalLicenseFilter(v GlobalLicenseView, f GlobalLicenseFilter, now time.Time) bool {
+	if f.CustomerID != "" && !strings.EqualFold(v.CustomerID, f.CustomerID) {
+		return false
+	}
+	if f.Status != "" {
+		switch f.Status {
+		case "terpasang", "terbit_belum_diambil":
+			if v.DeliveryState != f.Status {
+				return false
+			}
+		default:
+			if v.Status != f.Status {
+				return false
+			}
+		}
+	}
+	if f.DeliveryState != "" && v.DeliveryState != f.DeliveryState {
+		return false
+	}
+	switch f.Expiring {
+	case "30d":
+		if v.RevokedAt != nil || v.Status != "aktif" || v.Term == "perpetual" || v.ExpiresAt == nil {
+			return false
+		}
+		if v.ExpiresAt.Before(now) || v.ExpiresAt.After(now.Add(ExpiringSoonWindow)) {
+			return false
+		}
+	case "expired":
+		if v.Status != "kedaluwarsa" {
+			return false
+		}
+	case "perpetual":
+		if v.Term != "perpetual" {
+			return false
+		}
+	}
+	if f.Query != "" {
+		q := strings.ToLower(strings.TrimSpace(f.Query))
+		haystack := strings.ToLower(strings.Join([]string{
+			licenseCode(v.ID),
+			v.ID,
+			v.CustomerName,
+			v.InstallationName,
+			v.InstallationID,
+			v.Edition,
+			v.RevokedReason,
+		}, " "))
+		if !strings.Contains(haystack, q) {
+			return false
+		}
+	}
+	return true
+}
+
 type AuditEntry struct {
 	ID         int64           `json:"id"`
 	OccurredAt time.Time       `json:"occurred_at"`

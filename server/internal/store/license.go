@@ -116,10 +116,12 @@ const (
 
 // LicenseConnectionSummary holds non-entitlement metadata from instance_settings['license.connection'].
 type LicenseConnectionSummary struct {
-	URL         string     `json:"url"`
-	LastCheckIn *time.Time `json:"last_check_in,omitempty"`
-	Unreachable bool       `json:"unreachable"`
-	Revoked     bool       `json:"revoked"`
+	URL           string     `json:"url"`
+	LastCheckIn   *time.Time `json:"last_check_in,omitempty"`
+	Unreachable   bool       `json:"unreachable"`
+	Revoked       bool       `json:"revoked"`
+	RevokedAt     *time.Time `json:"revoked_at,omitempty"`
+	RevokedReason string     `json:"revoked_reason,omitempty"`
 }
 
 // EffectiveLicense is the single canonical result returned by ResolveEffectiveLicense.

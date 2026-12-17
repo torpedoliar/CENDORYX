@@ -827,6 +827,74 @@ func NewHandler(opts Options) http.Handler {
 		}
 		writeJSON(w, http.StatusCreated, lic)
 	})))
+	mux.Handle("GET /v1/licenses", requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		q := r.URL.Query()
+		custID := strings.TrimSpace(q.Get("customer_id"))
+		if custID != "" {
+			custID = ids.Normalize(custID)
+			if !ids.IsUUID(custID) {
+				writeError(w, http.StatusBadRequest, "invalid_request", "invalid customer_id")
+				return
+			}
+		}
+		status := strings.TrimSpace(q.Get("status"))
+		switch status {
+		case "", "aktif", "dicabut", "digantikan", "kedaluwarsa", "terpasang", "terbit_belum_diambil":
+		default:
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid status filter")
+			return
+		}
+		delivery := strings.TrimSpace(q.Get("delivery_state"))
+		switch delivery {
+		case "", "terpasang", "terbit_belum_diambil", "dicabut", "digantikan", "kedaluwarsa":
+		default:
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid delivery_state filter")
+			return
+		}
+		expiring := strings.TrimSpace(q.Get("expiring"))
+		switch expiring {
+		case "", "30d", "expired", "perpetual":
+		default:
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid expiring filter")
+			return
+		}
+		limit := 50
+		if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 || n > 200 {
+				writeError(w, http.StatusBadRequest, "invalid_request", "limit must be between 1 and 200")
+				return
+			}
+			limit = n
+		}
+		offset := 0
+		if raw := strings.TrimSpace(q.Get("offset")); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 0 {
+				writeError(w, http.StatusBadRequest, "invalid_request", "offset must be >= 0")
+				return
+			}
+			offset = n
+		}
+		search := strings.TrimSpace(q.Get("q"))
+		if search == "" {
+			search = strings.TrimSpace(q.Get("search"))
+		}
+		page, err := opts.Store.ListLicenses(r.Context(), GlobalLicenseFilter{
+			Status:        status,
+			DeliveryState: delivery,
+			CustomerID:    custID,
+			Expiring:      expiring,
+			Query:         search,
+			Limit:         limit,
+			Offset:        offset,
+		}, opts.now())
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to list licenses")
+			return
+		}
+		writeJSON(w, http.StatusOK, page)
+	}))
 	// License history/detail. Operator role (not viewer): the detail carries the signed file.
 	mux.Handle("GET /v1/installations/{id}/licenses", requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, _ Operator) {
 		id := ids.Normalize(r.PathValue("id"))
@@ -925,17 +993,24 @@ func NewHandler(opts Options) http.Handler {
 			return
 		}
 		var req struct {
-			Reason string `json:"reason"`
+			Reason   string `json:"reason"`
+			Password string `json:"password"`
+			TOTPCode string `json:"totp_code"`
 		}
 		if err := decodeJSON(w, r, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
-		if strings.TrimSpace(req.Reason) == "" || len(req.Reason) > 500 {
+		now := opts.now()
+		if !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "license.revoke_denied", "license", id, now) {
+			return
+		}
+		reason := strings.TrimSpace(req.Reason)
+		if reason == "" || len(reason) > 500 {
 			writeError(w, http.StatusBadRequest, "invalid_request", "revocation reason is required (1..500 chars)")
 			return
 		}
-		lic, err := opts.Store.RevokeLicense(r.Context(), id, req.Reason, actor.ID, actor.Email, opts.now())
+		lic, err := opts.Store.RevokeLicense(r.Context(), id, reason, actor.ID, actor.Email, now)
 		switch {
 		case errors.Is(err, ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "license not found")

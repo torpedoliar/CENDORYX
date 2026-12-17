@@ -467,7 +467,9 @@ func runStoreParityAuthoritativeLicenseState(t *testing.T, st Store, h *testHarn
 	var secondLic IssuedLicense
 	_ = json.Unmarshal(issRec.Body.Bytes(), &secondLic)
 
-	if rec := h.do(http.MethodPost, "/v1/licenses/"+firstLicID+"/revoke", map[string]string{"reason": "cleanup old"}, op); rec.Code != http.StatusOK {
+	h.advance(30 * time.Second)
+	totpOld, _ := auth.TOTPCode(h.opTOTP, uint64(h.now.Unix()/30))
+	if rec := h.do(http.MethodPost, "/v1/licenses/"+firstLicID+"/revoke", map[string]any{"reason": "cleanup old", "password": h.opPass, "totp_code": totpOld}, op); rec.Code != http.StatusOK {
 		t.Fatalf("revoke old license = %d %s", rec.Code, rec.Body.String())
 	}
 	inst, _ = st.GetInstallation(ctx, instID, h.now)
@@ -476,7 +478,9 @@ func runStoreParityAuthoritativeLicenseState(t *testing.T, st Store, h *testHarn
 	}
 
 	// Revoke latest license; check-in claiming "licensed" still keeps "revoked" and returns revoked=true.
-	if rec := h.do(http.MethodPost, "/v1/licenses/"+secondLic.ID+"/revoke", map[string]string{"reason": "nonpayment"}, op); rec.Code != http.StatusOK {
+	h.advance(30 * time.Second)
+	totpLatest, _ := auth.TOTPCode(h.opTOTP, uint64(h.now.Unix()/30))
+	if rec := h.do(http.MethodPost, "/v1/licenses/"+secondLic.ID+"/revoke", map[string]any{"reason": "nonpayment", "password": h.opPass, "totp_code": totpLatest}, op); rec.Code != http.StatusOK {
 		t.Fatalf("revoke latest license = %d %s", rec.Code, rec.Body.String())
 	}
 	ciRev, _ := SignCheckIn(CheckInPayload{

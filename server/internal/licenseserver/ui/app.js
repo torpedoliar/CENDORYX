@@ -17,6 +17,9 @@
     licInst: '',
     licDetailId: '',
     cTab: 'installs',
+    voidBanner: null,
+    voidTarget: null,
+    globalLicenses: { items: [], total: 0, limit: 50, offset: 0, summary: null, status: 'idle', q: '', filterStatus: '', expiring: '' },
     wiz: null,
     installActivityStatus: '',
     keys: [],
@@ -1373,6 +1376,14 @@
     state.recoveryPackStale = Boolean(keys.data.recovery_pack_stale);
     state.audit = aud.data.entries || [];
     state.overview = ov ? ov.data : null;
+    if (state.operator && ['owner', 'operator'].includes(state.operator.role)) {
+      const glSummary = await api('GET', '/v1/licenses?limit=1').catch(() => null);
+      if (state.operator !== op) return;
+      if (glSummary && glSummary.data) {
+        state.globalLicenses.summary = glSummary.data.summary || null;
+        renderNavLicensesCount();
+      }
+    }
     if (state.operator && state.operator.role === 'owner') {
       const [ops, sets, bks, rtoks, su] = await Promise.all([
         api('GET', '/v1/operators'),
@@ -1952,6 +1963,11 @@
     const d = new Date(iso);
     return d.getDate() + ' ' + MONTHS_ID[d.getMonth()] + ' ' + d.getFullYear();
   }
+  function fmtDayShort(iso) {
+    if (!iso) return '—';
+    const d = new Date(iso);
+    return d.getDate() + ' ' + MONTHS_ID[d.getMonth()];
+  }
   function fmtDayTime(iso) {
     const d = new Date(iso);
     return d.getDate() + ' ' + MONTHS_ID[d.getMonth()] + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
@@ -2104,11 +2120,48 @@
     if (l.status === 'digantikan') return pill('Digantikan', '');
     if (l.status === 'kedaluwarsa' || licExpired(l)) return pill('Kedaluwarsa', '');
     const d = licDelivery(l, inst);
-    if (d === 'dicabut') return pill('Dicabut', 'bad');
+    if (d === 'dicabut') return pill('Dicabut (void)', 'bad');
     return d === 'terpasang' ? pill('Aktif · terpasang', 'ok') : pill('Terbit, belum diambil MDM', 'warn');
   }
 
+  function renderNavLicensesCount() {
+    const badge = $('nav-licenses-count');
+    if (!badge) return;
+    const sum = state.globalLicenses && state.globalLicenses.summary;
+    if (!canIssue() || !sum) {
+      badge.classList.add('hidden');
+      return;
+    }
+    badge.textContent = String(sum.total || 0);
+    badge.classList.remove('hidden');
+  }
+
+  function renderVoidBanner() {
+    const box = $('void-success-banner');
+    if (!box) return;
+    const b = state.voidBanner;
+    if (!b || b.customerId !== state.customerFilter) {
+      box.classList.add('hidden');
+      return;
+    }
+    const inst = state.installations.find((x) => x.id === b.instId);
+    if (inst && inst.latest_license && !inst.latest_license.revoked_at) {
+      state.voidBanner = null;
+      box.classList.add('hidden');
+      return;
+    }
+    const txt = $('void-banner-text');
+    clearEl(txt);
+    txt.appendChild(el('strong', '', b.licCode));
+    txt.appendChild(document.createTextNode(' sudah di-void. Instalasi ' + b.instName + ' kini '));
+    txt.appendChild(el('strong', '', 'tanpa lisensi aktif'));
+    txt.appendChild(document.createTextNode('; MDM akan menampilkan “Dicabut” pada check-in berikutnya. Void tidak bisa dibatalkan — untuk memulihkan layanan, terbitkan lisensi baru.'));
+    box.classList.remove('hidden');
+    $('void-banner-issue').onclick = () => openWizard({ customerId: b.customerId, instId: b.instId, kind: 'new' });
+  }
+
   function renderLicenseHistory() {
+    renderVoidBanner();
     const sel = $('lic-hist-inst');
     if (!sel || !state.customerFilter) return;
     const insts = state.installations.filter((i) => i.customer_id === state.customerFilter);
@@ -2150,9 +2203,65 @@
       tr.appendChild(cell(fmtDay(l.created_at)));
       const tdS = el('td');
       tdS.appendChild(licStatusPill(l, inst));
+      if (l.status === 'dicabut' && (l.revoked_at || l.revoked_reason)) {
+        const sub = el('div', 'void-reason-sub');
+        const parts = [];
+        if (l.revoked_at) parts.push(fmtDayShort(l.revoked_at));
+        if (l.revoked_reason) parts.push('“' + l.revoked_reason + '”');
+        sub.textContent = parts.join(' · ');
+        tdS.appendChild(sub);
+      }
       tr.appendChild(tdS);
+      const tdAct = el('td');
+      if (canIssue() && l.status === 'aktif') {
+        const btn = el('button', 'btn small danger', 'Void');
+        btn.type = 'button';
+        btn.onclick = (ev) => { ev.stopPropagation(); openVoidDialog(l, inst); };
+        tdAct.appendChild(btn);
+      }
+      tr.appendChild(tdAct);
       body.appendChild(tr);
     });
+  }
+
+  function openVoidDialog(lic, inst) {
+    const modal = $('void-modal');
+    if (!modal || !lic) return;
+    const instObj = state.installations.find((x) => x.id === lic.installation_id) || inst;
+    const isLatest = !instObj || !instObj.latest_license || instObj.latest_license.id === lic.id;
+    state.voidTarget = { lic, inst: instObj, isLatest };
+    $('void-modal-title').textContent = 'Void lisensi ' + licCode(lic.id);
+    const expText = lic.expires_at ? 'berakhir ' + fmtDay(lic.expires_at) : 'permanen';
+    $('void-modal-sub').textContent = `${instLabel(instObj && instObj.name, lic.installation_id)} · ${cap(lic.edition)} · ${lic.seats} seat · ${expText}`;
+    const warnEl = $('void-modal-warn-text');
+    clearEl(warnEl);
+    if (isLatest) {
+      warnEl.appendChild(el('strong', '', 'Void tidak bisa dibatalkan.'));
+      warnEl.appendChild(document.createTextNode(' MDM instalasi ini akan menampilkan “Dicabut” pada check-in berikutnya dan pembatasan fitur berlaku. Untuk memulihkan, Anda harus menerbitkan lisensi baru.'));
+      $('void-confirm-label').textContent = 'Saya mengerti lisensi ini akan dicabut dan instalasi tidak berlisensi sampai lisensi baru diterbitkan.';
+      $('void-foot-hint').textContent = 'Setelah void: tombol “Terbitkan lisensi baru” muncul di halaman ini.';
+    } else {
+      warnEl.appendChild(el('strong', '', 'Void tidak bisa dibatalkan.'));
+      warnEl.appendChild(document.createTextNode(' Lisensi lama ini dicabut permanen dari riwayat; lisensi aktif instalasi saat ini tetap berlaku.'));
+      $('void-confirm-label').textContent = 'Saya mengerti lisensi lama ini akan dicabut permanen dan dicatat di Log Audit.';
+      $('void-foot-hint').textContent = 'Tindakan ini dicatat permanen di Log Audit.';
+    }
+    $('void-modal-error').textContent = '';
+    $('void-modal-error').classList.add('hidden');
+    $('void-reason').value = '';
+    $('void-password').value = '';
+    $('void-totp').value = '';
+    $('void-confirm').checked = false;
+    $('void-submit').disabled = false;
+    modal.classList.remove('hidden');
+    $('void-reason').focus();
+  }
+
+  function closeVoidDialog() {
+    const modal = $('void-modal');
+    if (!modal) return;
+    modal.classList.add('hidden');
+    state.voidTarget = null;
   }
 
   async function openLicenseDetail(l, list, idx, inst) {
@@ -2161,7 +2270,6 @@
     const box = $('license-detail');
     box.classList.remove('hidden');
     $('ld-code').textContent = licCode(l.id);
-    $('ld-revoke-form').classList.add('hidden');
     let det = null;
     try { det = (await api('GET', '/v1/licenses/' + encodeURIComponent(l.id))).data; } catch (e) { showAlert(e.message, true); }
     if (state.licDetailId !== l.id) return;
@@ -2198,25 +2306,143 @@
         triggerDownload('cendoryx-license-' + licCode(lic.id).toLowerCase() + '.json', JSON.parse(await res.text()));
       } catch (e) { showAlert(e.message, true); }
     };
-    const canRevoke = canIssue() && (lic.status === 'aktif');
+    const canRevoke = canIssue() && !lic.revoked_at;
     $('ld-revoke-open').classList.toggle('hidden', !canRevoke);
-    $('ld-revoke-open').onclick = () => { $('ld-revoke-form').classList.remove('hidden'); $('ld-revoke-reason').focus(); };
-    $('ld-revoke-cancel').onclick = () => $('ld-revoke-form').classList.add('hidden');
-    $('ld-revoke-form').onsubmit = async (e) => {
-      e.preventDefault();
-      const reason = $('ld-revoke-reason').value.trim();
-      if (!reason) return;
-      try {
-        await api('POST', '/v1/licenses/' + encodeURIComponent(lic.id) + '/revoke', { reason });
-        $('ld-revoke-reason').value = '';
-        showAlert('Lisensi ' + licCode(lic.id) + ' dicabut. Terbitkan lisensi baru bila pelanggan masih perlu memakainya.', false);
-        state.licDetailId = '';
-        $('license-detail').classList.add('hidden');
-        await loadAll();
-        await loadCustomerLicenses();
-      } catch (err) { showAlert(err.message, true); }
-    };
+    $('ld-revoke-open').onclick = () => openVoidDialog(lic, (det && det.installation) || inst);
     if (box.scrollIntoView) box.scrollIntoView({ block: 'nearest' });
+  }
+
+  function globalKindText(l) {
+    switch (l.action_kind) {
+      case 'trial': return 'Trial';
+      case 'baru': return 'Baru';
+      case 'ubah_edisi': return 'Ubah edisi';
+      case 'tambah_seat': return 'Tambah seat';
+      case 'perpanjang': return 'Perpanjang';
+      default: return l.kind === 'trial' ? 'Trial' : 'Baru';
+    }
+  }
+
+  function globalDeliveryPill(l) {
+    switch (l.delivery_state) {
+      case 'terpasang': return pill('Terpasang di MDM', 'ok');
+      case 'terbit_belum_diambil': return pill('Terbit, belum diambil MDM', 'warn');
+      case 'dicabut': return pill('Dicabut (void)', 'bad');
+      case 'kedaluwarsa': return pill('Kedaluwarsa', '');
+      case 'digantikan': return pill('Digantikan', '');
+      default: return pill(l.delivery_state || '—', '');
+    }
+  }
+
+  async function loadGlobalLicenses() {
+    if (!state.operator) return;
+    const gl = state.globalLicenses;
+    if (!canIssue()) {
+      gl.status = 'forbidden';
+      renderGlobalLicenses();
+      return;
+    }
+    gl.status = 'loading';
+    renderGlobalLicenses();
+    const qs = new URLSearchParams();
+    qs.set('limit', String(gl.limit));
+    qs.set('offset', String(gl.offset));
+    if (gl.q) qs.set('q', gl.q);
+    if (gl.filterStatus) qs.set('status', gl.filterStatus);
+    if (gl.expiring) qs.set('expiring', gl.expiring);
+    try {
+      const res = await api('GET', '/v1/licenses?' + qs.toString());
+      gl.items = res.data.licenses || [];
+      gl.total = res.data.total || 0;
+      gl.summary = res.data.summary || null;
+      gl.status = 'ready';
+      renderNavLicensesCount();
+    } catch (e) {
+      gl.status = e.status === 403 ? 'forbidden' : 'error';
+      gl.items = [];
+      gl.total = 0;
+    }
+    renderGlobalLicenses();
+  }
+
+  function renderGlobalLicenses() {
+    const table = $('global-licenses-table');
+    if (!table) return;
+    const gl = state.globalLicenses;
+    const body = table.querySelector('tbody');
+    clearEl(body);
+    const msg = $('gl-msg');
+    const wrap = $('gl-wrap');
+    const pager = $('gl-pager');
+    const controls = $('gl-controls');
+    if (controls) controls.classList.toggle('hidden', !canIssue());
+
+    let text = '';
+    if (!canIssue()) text = 'Daftar lisensi lintas pelanggan hanya tersedia untuk peran operator dan owner.';
+    else if (gl.status === 'loading' && !gl.items.length) text = 'Memuat daftar lisensi…';
+    else if (gl.status === 'error') text = 'Daftar lisensi gagal dimuat. Muat ulang halaman atau coba lagi.';
+    else if (gl.status === 'ready' && !gl.items.length) text = (gl.q || gl.filterStatus || gl.expiring) ? 'Tidak ada lisensi yang cocok dengan filter saat ini.' : 'Belum ada lisensi yang diterbitkan.';
+    msg.textContent = text;
+    msg.classList.toggle('hidden', !text);
+    wrap.classList.toggle('hidden', Boolean(text));
+    pager.classList.add('hidden');
+    if (text) return;
+
+    for (const l of gl.items) {
+      const tr = el('tr', 'clickable-row');
+      tr.tabIndex = 0;
+      tr.onclick = () => openGlobalLicenseDetail(l);
+      tr.onkeydown = (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); tr.onclick(); } };
+
+      const tdCode = el('td');
+      const codeBtn = el('button', 'link-code', licCode(l.id));
+      codeBtn.type = 'button';
+      codeBtn.onclick = (ev) => { ev.stopPropagation(); openGlobalLicenseDetail(l); };
+      tdCode.appendChild(codeBtn);
+      tr.appendChild(tdCode);
+
+      const tdCust = el('td');
+      tdCust.appendChild(el('strong', '', l.customer_name || '—'));
+      tdCust.appendChild(el('div', 'muted', instLabel(l.installation_name, l.installation_id)));
+      tr.appendChild(tdCust);
+
+      const tdKind = el('td');
+      tdKind.appendChild(document.createTextNode(globalKindText(l) + ' '));
+      if (l.kind === 'trial') tdKind.appendChild(el('span', 'tag-trial', 'TRIAL'));
+      tr.appendChild(tdKind);
+
+      tr.appendChild(cell(`${cap(l.edition)} · ${l.seats}`));
+      tr.appendChild(cell(l.revoked_at ? '—' : l.term === 'perpetual' ? 'Permanen' : fmtDay(l.expires_at)));
+
+      const tdSt = el('td');
+      tdSt.appendChild(globalDeliveryPill(l));
+      tr.appendChild(tdSt);
+
+      body.appendChild(tr);
+    }
+
+    if (gl.total > 0) {
+      const from = gl.offset + 1;
+      const to = Math.min(gl.offset + gl.items.length, gl.total);
+      $('gl-page-info').textContent = `Menampilkan ${from}–${to} dari ${gl.total} lisensi`;
+      $('gl-prev').disabled = gl.offset <= 0;
+      $('gl-next').disabled = gl.offset + gl.limit >= gl.total;
+      pager.classList.toggle('hidden', gl.total <= gl.limit && gl.offset === 0);
+    }
+  }
+
+  async function openGlobalLicenseDetail(l) {
+    navigate('customer/' + l.customer_id);
+    state.licInst = l.installation_id;
+    state.licDetailId = l.id;
+    showCTab('licenses');
+    await loadCustomerLicenses();
+    const hist = state.licHist[l.installation_id];
+    const inst = state.installations.find((x) => x.id === l.installation_id);
+    if (hist && hist.list.length) {
+      const idx = hist.list.findIndex((x) => x.id === l.id);
+      if (idx >= 0) openLicenseDetail(hist.list[idx], hist.list, idx, inst);
+    }
   }
 
   // ---- Wizard "Terbitkan Lisensi" ---------------------------------------------------------
@@ -2490,6 +2716,7 @@
       const res = await api('POST', '/v1/installations/' + encodeURIComponent(w.instId) + '/licenses', body);
       w.result = res.data;
       state.licHist = {};
+      if (state.voidBanner && state.voidBanner.instId === w.instId) state.voidBanner = null;
       await loadAll().catch(() => {});
       renderWizard();
     } catch (e) {
@@ -2546,7 +2773,7 @@
     customers: { nav: 'customers', panels: ['tab-customers'], title: 'Pelanggan', sub: 'Organisasi pelanggan, instalasi, dan lisensinya.', issue: true },
     customer: { nav: 'customers', panels: ['tab-installations'], title: 'Detail Pelanggan', sub: 'Instalasi, kode registrasi, dan lisensi pelanggan.', crumbs: [['Pelanggan', 'customers']], issue: true },
     issue: { nav: 'customers', panels: ['tab-wizard'], title: 'Terbitkan Lisensi', sub: 'Empat langkah: instalasi, jenis, seat dan masa berlaku, lalu ringkasan.', kicker: 'WIZARD' },
-    licenses: { nav: 'licenses', panels: ['tab-licenses-global'], title: 'Lisensi', sub: 'Semua lisensi yang diterbitkan.', issue: true },
+    licenses: { nav: 'licenses', panels: ['tab-licenses-global'], title: 'Lisensi', sub: 'Semua lisensi lintas pelanggan. Untuk riwayat per instalasi, buka detail pelanggan.', issue: true },
     activate: { nav: 'customers', panels: ['tab-licenses'], title: 'Kode aktivasi & file offline', sub: 'Untuk instalasi yang belum terdaftar atau tidak bisa terhubung langsung.', crumbs: [['Pelanggan', 'customers']] },
     security: { nav: 'security', panels: ['tab-operators', 'tab-keys'], title: 'Keamanan', sub: 'Operator konsol dan kunci otoritas penanda tangan lisensi.' },
     releases: { nav: 'releases', panels: ['tab-releases'], title: 'Rilis', sub: 'Paket rilis MDM yang ditandatangani.' },
@@ -2572,9 +2799,10 @@
     chooseMethod('');
     const prevCustomer = state.customerFilter;
     state.customerFilter = name === 'customer' && arg ? arg : '';
-    if (name === 'customer' && prevCustomer !== state.customerFilter) { state.licDetailId = ''; state.cTab = 'installs'; $('license-detail').classList.add('hidden'); selectInstallation(''); }
+    if (name === 'customer' && prevCustomer !== state.customerFilter) { state.licDetailId = ''; state.cTab = 'installs'; if (state.voidBanner && state.voidBanner.customerId !== state.customerFilter) state.voidBanner = null; $('license-detail').classList.add('hidden'); selectInstallation(''); }
     if (name === 'issue') { if (!state.wiz) state.wiz = { step: 1, customerId: '', instId: '', kind: '', seats: 10, edition: 'professional', period: '12', addMonths: '12', delta: 10, result: null, busy: false }; renderWizard(); }
     if (name === 'customer') { renderInstallationsByCustomer(); renderRegistrationCodes(); syncCustomerDetail(); renderCustomerDetail(); showCTab(state.cTab); }
+    if (name === 'licenses') { renderGlobalLicenses(); void loadGlobalLicenses(); }
     for (const other of buttons) {
       const on = other.dataset.tab === route.nav;
       other.classList.toggle('active', on);
@@ -3249,6 +3477,115 @@
   });
 
   $('refresh-audit').addEventListener('click', () => loadAll().catch((e) => showAlert(e.message, true)));
+
+  if ($('gl-search')) {
+    let glTimer = null;
+    $('gl-search').addEventListener('input', () => {
+      clearTimeout(glTimer);
+      glTimer = setTimeout(() => {
+        state.globalLicenses.q = ($('gl-search').value || '').trim();
+        state.globalLicenses.offset = 0;
+        void loadGlobalLicenses();
+      }, 180);
+    });
+  }
+  if ($('gl-status')) {
+    $('gl-status').addEventListener('change', () => {
+      state.globalLicenses.filterStatus = $('gl-status').value || '';
+      state.globalLicenses.offset = 0;
+      void loadGlobalLicenses();
+    });
+  }
+  if ($('gl-expiring')) {
+    $('gl-expiring').addEventListener('change', () => {
+      state.globalLicenses.expiring = $('gl-expiring').value || '';
+      state.globalLicenses.offset = 0;
+      void loadGlobalLicenses();
+    });
+  }
+  if ($('gl-prev')) {
+    $('gl-prev').addEventListener('click', () => {
+      state.globalLicenses.offset = Math.max(0, state.globalLicenses.offset - state.globalLicenses.limit);
+      void loadGlobalLicenses();
+    });
+  }
+  if ($('gl-next')) {
+    $('gl-next').addEventListener('click', () => {
+      state.globalLicenses.offset += state.globalLicenses.limit;
+      void loadGlobalLicenses();
+    });
+  }
+  if ($('void-totp')) {
+    $('void-totp').addEventListener('input', () => {
+      const clean = $('void-totp').value.replace(/\D/g, '').slice(0, 6);
+      if ($('void-totp').value !== clean) $('void-totp').value = clean;
+    });
+  }
+  if ($('void-modal-x')) $('void-modal-x').addEventListener('click', closeVoidDialog);
+  if ($('void-cancel')) $('void-cancel').addEventListener('click', closeVoidDialog);
+  if ($('void-modal')) {
+    $('void-modal').addEventListener('click', (ev) => {
+      if (ev.target === $('void-modal') && !$('void-submit').disabled) closeVoidDialog();
+    });
+  }
+  if (document.addEventListener) {
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape' && $('void-modal') && !$('void-modal').classList.contains('hidden') && !$('void-submit').disabled) {
+        closeVoidDialog();
+      }
+    });
+  }
+  if ($('void-form')) {
+    $('void-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const target = state.voidTarget;
+      if (!target || $('void-submit').disabled) return;
+      const errBox = $('void-modal-error');
+      const setModalErr = (msg) => {
+        errBox.textContent = msg || '';
+        errBox.classList.toggle('hidden', !msg);
+      };
+      setModalErr('');
+      const reason = ($('void-reason').value || '').trim();
+      const password = $('void-password').value || '';
+      const totpCode = ($('void-totp').value || '').replace(/\D/g, '');
+      if (!reason) { setModalErr('Alasan void wajib diisi.'); $('void-reason').focus(); return; }
+      if (!password) { setModalErr('Kata sandi Anda wajib diisi.'); $('void-password').focus(); return; }
+      if (!/^\d{6}$/.test(totpCode)) { setModalErr('Kode TOTP harus 6 digit angka.'); $('void-totp').focus(); return; }
+      if (!$('void-confirm').checked) { setModalErr('Centang kotak konfirmasi sebelum melanjutkan.'); $('void-confirm').focus(); return; }
+
+      $('void-submit').disabled = true;
+      try {
+        await api('POST', '/v1/licenses/' + encodeURIComponent(target.lic.id) + '/revoke', {
+          reason,
+          password,
+          totp_code: totpCode
+        });
+        const licId = target.lic.id;
+        const code = licCode(licId);
+        const instId = target.lic.installation_id;
+        const instName = instLabel(target.inst && target.inst.name, instId);
+        const customerId = (target.inst && target.inst.customer_id) || state.customerFilter;
+        const isLatest = target.isLatest;
+        closeVoidDialog();
+        if (isLatest) {
+          state.voidBanner = { licId, licCode: code, instId, instName, customerId };
+        } else {
+          showAlert('Lisensi ' + code + ' sudah di-void. Lisensi aktif instalasi saat ini tetap berlaku.', false);
+        }
+        state.licDetailId = '';
+        $('license-detail').classList.add('hidden');
+        state.licHist = {};
+        await loadAll();
+        if (state.customerFilter) await loadCustomerLicenses();
+        if ((window.location.hash || '').startsWith('#licenses')) await loadGlobalLicenses();
+      } catch (e) {
+        setModalErr(e.message || 'Gagal melakukan void lisensi.');
+      } finally {
+        $('void-submit').disabled = false;
+      }
+    });
+  }
 
   (async () => {
     try {

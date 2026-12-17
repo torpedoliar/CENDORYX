@@ -591,7 +591,9 @@ func TestSignedCheckinRevocationAndDuplicateWarning(t *testing.T) {
 	}
 
 	// Revoke license -> recorded and check-in reports revoked=true.
-	revRec := h.do(http.MethodPost, "/v1/licenses/"+issued.ID+"/revoke", map[string]string{"reason": "contract cancelled"}, op)
+	h.advance(30 * time.Second)
+	totpRev, _ := auth.TOTPCode(h.opTOTP, uint64(h.now.Unix()/30))
+	revRec := h.do(http.MethodPost, "/v1/licenses/"+issued.ID+"/revoke", map[string]any{"reason": "contract cancelled", "password": h.opPass, "totp_code": totpRev}, op)
 	if revRec.Code != http.StatusOK {
 		t.Fatalf("revoke license = %d %s", revRec.Code, revRec.Body.String())
 	}

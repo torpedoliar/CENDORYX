@@ -727,6 +727,11 @@ func (m *MemStore) ListInstallationLicenses(_ context.Context, instID string) ([
 			out = append(out, l)
 		}
 	}
+	m.sortInstLicensesLocked(out)
+	return out, nil
+}
+
+func (m *MemStore) sortInstLicensesLocked(out []IssuedLicense) {
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		if !a.IssuedAt.Equal(b.IssuedAt) {
@@ -740,7 +745,132 @@ func (m *MemStore) ListInstallationLicenses(_ context.Context, instID string) ([
 		}
 		return m.licenseSeq[a.ID] > m.licenseSeq[b.ID]
 	})
-	return out, nil
+}
+
+func (m *MemStore) ListLicenses(_ context.Context, filter GlobalLicenseFilter, now time.Time) (GlobalLicensesPage, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+
+	byInst := map[string][]IssuedLicense{}
+	for _, l := range m.licenses {
+		byInst[l.InstallationID] = append(byInst[l.InstallationID], l)
+	}
+
+	var summary GlobalLicenseSummary
+	all := make([]GlobalLicenseView, 0, len(m.licenses))
+	nowUTC := now.UTC()
+	for instID, list := range byInst {
+		m.sortInstLicensesLocked(list)
+		inst, hasInst := m.installations[instID]
+		custName := ""
+		if hasInst {
+			custName = inst.CustomerName
+			if cust, ok := m.customers[inst.CustomerID]; ok && cust.Name != "" {
+				custName = cust.Name
+			}
+		}
+		for i, l := range list {
+			l.SignedFile = nil
+			st := licenseStatus(l, i == 0, nowUTC)
+			var instIssuedAt, lastCheckIn *time.Time
+			instName, custID := "", ""
+			if hasInst {
+				instIssuedAt = inst.InstalledIssuedAt
+				lastCheckIn = inst.LastCheckinAt
+				instName = inst.Name
+				custID = inst.CustomerID
+			}
+			del := licenseDeliveryState(l, st, instIssuedAt)
+			var prevSeats *int
+			prevEdition := ""
+			if i+1 < len(list) {
+				ps := list[i+1].Seats
+				prevSeats = &ps
+				prevEdition = list[i+1].Edition
+			}
+			issuerLabel := ""
+			if l.IssuedBy != "" {
+				if op, ok := m.operators[l.IssuedBy]; ok {
+					issuerLabel = op.DisplayName
+					if issuerLabel == "" {
+						issuerLabel = op.Email
+					}
+				}
+			}
+
+			summary.Total++
+			switch st {
+			case "aktif":
+				summary.Aktif++
+			case "dicabut":
+				summary.Dicabut++
+			case "digantikan":
+				summary.Digantikan++
+			case "kedaluwarsa":
+				summary.Kedaluwarsa++
+			}
+			switch del {
+			case "terpasang":
+				summary.Terpasang++
+			case "terbit_belum_diambil":
+				summary.Pending++
+			}
+
+			v := GlobalLicenseView{
+				LicenseView:      LicenseView{IssuedLicense: l, Status: st},
+				CustomerID:       custID,
+				CustomerName:     custName,
+				InstallationName: instName,
+				DeliveryState:    del,
+				ActionKind:       deriveActionKind(l, prevSeats, prevEdition),
+				IssuedByLabel:    issuerLabel,
+				LastCheckInAt:    lastCheckIn,
+			}
+			if matchesGlobalLicenseFilter(v, filter, nowUTC) {
+				all = append(all, v)
+			}
+		}
+	}
+
+	sort.Slice(all, func(i, j int) bool {
+		a, b := all[i], all[j]
+		if !a.CreatedAt.Equal(b.CreatedAt) {
+			return a.CreatedAt.After(b.CreatedAt)
+		}
+		if !a.IssuedAt.Equal(b.IssuedAt) {
+			return a.IssuedAt.After(b.IssuedAt)
+		}
+		return m.licenseSeq[a.ID] > m.licenseSeq[b.ID]
+	})
+
+	total := len(all)
+	start := offset
+	if start > total {
+		start = total
+	}
+	end := start + limit
+	if end > total {
+		end = total
+	}
+	return GlobalLicensesPage{
+		Licenses: all[start:end],
+		Total:    total,
+		Limit:    limit,
+		Offset:   offset,
+		Summary:  summary,
+	}, nil
 }
 
 func (m *MemStore) GetLicense(_ context.Context, id string) (IssuedLicense, error) {

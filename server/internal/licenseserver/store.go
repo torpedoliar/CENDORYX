@@ -85,6 +85,7 @@ type Store interface {
 	// ListInstallationLicenses returns every license of an installation, newest first (the
 	// same order that defines "latest"). GetLicense returns one license incl. its signed file.
 	ListInstallationLicenses(ctx context.Context, instID string) ([]IssuedLicense, error)
+	ListLicenses(ctx context.Context, filter GlobalLicenseFilter, now time.Time) (GlobalLicensesPage, error)
 	GetLicense(ctx context.Context, id string) (IssuedLicense, error)
 	RevokeLicense(ctx context.Context, licenseID, reason, actorID, actorLabel string, now time.Time) (IssuedLicense, error)
 	ClearDuplicateWarning(ctx context.Context, instID, actorID, actorLabel string, now time.Time) error
@@ -1078,6 +1079,189 @@ func (s *PGStore) ListInstallationLicenses(ctx context.Context, instID string) (
 		out = append(out, l)
 	}
 	return out, rows.Err()
+}
+
+func escapeILIKE(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
+}
+
+func (s *PGStore) ListLicenses(ctx context.Context, filter GlobalLicenseFilter, now time.Time) (GlobalLicensesPage, error) {
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 200 {
+		limit = 200
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	nowUTC := now.UTC()
+	graceCutoff := nowUTC.Add(-LicenseGraceWindow)
+	soonCutoff := nowUTC.Add(ExpiringSoonWindow)
+
+	const cte = `WITH ranked AS (
+		SELECT
+			l.id::text AS id,
+			l.installation_id::text AS installation_id,
+			l.key_id,
+			l.format_version,
+			l.seats,
+			l.edition,
+			l.term,
+			l.issued_at,
+			l.expires_at,
+			l.maintenance_until,
+			l.revoked_at,
+			l.revoked_reason,
+			COALESCE(l.revoked_by::text, '') AS revoked_by,
+			COALESCE(l.issued_by::text, '') AS issued_by,
+			COALESCE(NULLIF(op.display_name, ''), op.email, '') AS issued_by_label,
+			l.kind,
+			l.created_at,
+			i.name AS installation_name,
+			i.customer_id::text AS customer_id,
+			c.name AS customer_name,
+			i.last_checkin_at,
+			i.installed_issued_at,
+			(ROW_NUMBER() OVER (
+				PARTITION BY l.installation_id
+				ORDER BY l.issued_at DESC, l.created_at DESC, (l.revoked_at IS NULL) DESC, l.id DESC
+			) = 1) AS is_latest,
+			LAG(l.seats) OVER (
+				PARTITION BY l.installation_id
+				ORDER BY l.issued_at ASC, l.created_at ASC, (l.revoked_at IS NULL) ASC, l.id ASC
+			) AS prev_seats,
+			COALESCE(LAG(l.edition) OVER (
+				PARTITION BY l.installation_id
+				ORDER BY l.issued_at ASC, l.created_at ASC, (l.revoked_at IS NULL) ASC, l.id ASC
+			), '') AS prev_edition
+		FROM license_issued l
+		JOIN license_installation i ON i.id = l.installation_id
+		JOIN license_customer c ON c.id = i.customer_id
+		LEFT JOIN license_operator op ON op.id = l.issued_by
+	),
+	computed AS (
+		SELECT *,
+			CASE
+				WHEN revoked_at IS NOT NULL THEN 'dicabut'
+				WHEN NOT is_latest THEN 'digantikan'
+				WHEN term <> 'perpetual' AND expires_at IS NOT NULL AND expires_at < $2 THEN 'kedaluwarsa'
+				ELSE 'aktif'
+			END AS status,
+			CASE
+				WHEN revoked_at IS NOT NULL THEN 'dicabut'
+				WHEN NOT is_latest THEN 'digantikan'
+				WHEN term <> 'perpetual' AND expires_at IS NOT NULL AND expires_at < $2 THEN 'kedaluwarsa'
+				WHEN installed_issued_at IS NOT NULL AND issued_at <= installed_issued_at THEN 'terpasang'
+				ELSE 'terbit_belum_diambil'
+			END AS delivery_state
+		FROM ranked
+	)`
+
+	// $1=nowUTC, $2=graceCutoff, $3=soonCutoff, $4=customerID, $5=status, $6=deliveryState, $7=expiring, $8=likePattern
+	likePattern := ""
+	if q := strings.TrimSpace(filter.Query); q != "" {
+		likePattern = "%" + escapeILIKE(q) + "%"
+	}
+	const whereClause = `
+		WHERE ($4 = '' OR customer_id = $4::uuid)
+		  AND ($5 = '' OR ($5 IN ('terpasang', 'terbit_belum_diambil') AND delivery_state = $5) OR ($5 NOT IN ('terpasang', 'terbit_belum_diambil') AND status = $5))
+		  AND ($6 = '' OR delivery_state = $6)
+		  AND (
+			$7 = ''
+			OR ($7 = '30d' AND revoked_at IS NULL AND status = 'aktif' AND term <> 'perpetual' AND expires_at IS NOT NULL AND expires_at >= $1 AND expires_at <= $3)
+			OR ($7 = 'expired' AND status = 'kedaluwarsa')
+			OR ($7 = 'perpetual' AND term = 'perpetual')
+		  )
+		  AND (
+			$8 = ''
+			OR ('LIC-' || upper(left(replace(id, '-', ''), 8))) ILIKE $8 ESCAPE '\'
+			OR id ILIKE $8 ESCAPE '\'
+			OR customer_name ILIKE $8 ESCAPE '\'
+			OR installation_name ILIKE $8 ESCAPE '\'
+			OR installation_id ILIKE $8 ESCAPE '\'
+			OR edition ILIKE $8 ESCAPE '\'
+			OR revoked_reason ILIKE $8 ESCAPE '\'
+		  )`
+
+	args := []any{
+		nowUTC,
+		graceCutoff,
+		soonCutoff,
+		strings.TrimSpace(filter.CustomerID),
+		strings.TrimSpace(filter.Status),
+		strings.TrimSpace(filter.DeliveryState),
+		strings.TrimSpace(filter.Expiring),
+		likePattern,
+	}
+
+	page := GlobalLicensesPage{
+		Licenses: []GlobalLicenseView{},
+		Limit:    limit,
+		Offset:   offset,
+	}
+
+	if err := s.pool.QueryRow(ctx, cte+`
+		SELECT
+			count(*),
+			count(*) FILTER (WHERE status = 'aktif'),
+			count(*) FILTER (WHERE delivery_state = 'terpasang'),
+			count(*) FILTER (WHERE delivery_state = 'terbit_belum_diambil'),
+			count(*) FILTER (WHERE status = 'dicabut'),
+			count(*) FILTER (WHERE status = 'digantikan'),
+			count(*) FILTER (WHERE status = 'kedaluwarsa'),
+			(SELECT count(*) FROM computed`+whereClause+`)
+		FROM computed`, args...).Scan(
+		&page.Summary.Total,
+		&page.Summary.Aktif,
+		&page.Summary.Terpasang,
+		&page.Summary.Pending,
+		&page.Summary.Dicabut,
+		&page.Summary.Digantikan,
+		&page.Summary.Kedaluwarsa,
+		&page.Total,
+	); err != nil {
+		return GlobalLicensesPage{}, mapPGErr(err)
+	}
+
+	pageArgs := append(args, limit, offset)
+	rows, err := s.pool.Query(ctx, cte+`
+		SELECT id, installation_id, key_id, format_version, seats, edition, term,
+			issued_at, expires_at, maintenance_until, revoked_at, revoked_reason,
+			revoked_by, issued_by, issued_by_label, kind, created_at,
+			installation_name, customer_id, customer_name, last_checkin_at,
+			status, delivery_state, prev_seats, prev_edition
+		FROM computed`+whereClause+`
+		ORDER BY created_at DESC, issued_at DESC, id DESC
+		LIMIT $9 OFFSET $10`, pageArgs...)
+	if err != nil {
+		return GlobalLicensesPage{}, mapPGErr(err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var v GlobalLicenseView
+		var prevSeats *int
+		var prevEdition string
+		if err := rows.Scan(
+			&v.ID, &v.InstallationID, &v.KeyID, &v.FormatVersion, &v.Seats, &v.Edition, &v.Term,
+			&v.IssuedAt, &v.ExpiresAt, &v.MaintenanceUntil, &v.RevokedAt, &v.RevokedReason,
+			&v.RevokedBy, &v.IssuedBy, &v.IssuedByLabel, &v.Kind, &v.CreatedAt,
+			&v.InstallationName, &v.CustomerID, &v.CustomerName, &v.LastCheckInAt,
+			&v.Status, &v.DeliveryState, &prevSeats, &prevEdition,
+		); err != nil {
+			return GlobalLicensesPage{}, err
+		}
+		v.ActionKind = deriveActionKind(v.IssuedLicense, prevSeats, prevEdition)
+		page.Licenses = append(page.Licenses, v)
+	}
+	if err := rows.Err(); err != nil {
+		return GlobalLicensesPage{}, err
+	}
+	return page, nil
 }
 
 func (s *PGStore) GetLicense(ctx context.Context, id string) (IssuedLicense, error) {

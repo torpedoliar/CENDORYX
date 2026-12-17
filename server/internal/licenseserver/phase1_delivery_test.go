@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/identity"
 	"github.com/cendoryx/cendoryx/server/internal/store"
 )
@@ -105,7 +106,9 @@ func runStoreParityDeliveryState(t *testing.T, st Store, h *testHarness) {
 	if got := state().DeliveryState; got != "terpasang" {
 		t.Fatalf("new install reported = %q, want terpasang", got)
 	}
-	if rec := h.do(http.MethodPost, "/v1/licenses/"+second.ID+"/revoke", map[string]string{"reason": "test"}, op); rec.Code != http.StatusOK {
+	h.advance(30 * time.Second)
+	totpRev, _ := auth.TOTPCode(h.opTOTP, uint64(h.now.Unix()/30))
+	if rec := h.do(http.MethodPost, "/v1/licenses/"+second.ID+"/revoke", map[string]any{"reason": "test", "password": h.opPass, "totp_code": totpRev}, op); rec.Code != http.StatusOK {
 		t.Fatalf("revoke = %d %s", rec.Code, rec.Body.String())
 	}
 	if got := state().DeliveryState; got != "dicabut" {

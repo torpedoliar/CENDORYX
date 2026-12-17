@@ -43,6 +43,8 @@ type Connection struct {
 	LastResult    string     `json:"last_result,omitempty"`
 	Unreachable   bool       `json:"unreachable"`
 	Revoked       bool       `json:"revoked"`
+	RevokedAt     *time.Time `json:"revoked_at,omitempty"`
+	RevokedReason string     `json:"revoked_reason,omitempty"`
 	Warned        bool       `json:"warned"`
 }
 
@@ -574,6 +576,11 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 	result := ResultOK
 	if out.Revoked {
 		result = ResultRevoked
+		s.RevokedAt = out.RevokedAt
+		s.RevokedReason = strings.TrimSpace(out.RevokedReason)
+	} else {
+		s.RevokedAt = nil
+		s.RevokedReason = ""
 	}
 	s.LastCheckIn, s.LastAttemptAt, s.LastResult = &now, &now, result
 	s.Revoked = out.Revoked
@@ -723,6 +730,21 @@ func (l *Lifecycle) Run(ctx context.Context) {
 				l.checkDue(ctx, time.Now().UTC())
 			}
 		}
+	}
+}
+
+// CheckInInterval returns the active background check-in interval for the current connection.
+func CheckInInterval(s Connection) time.Duration {
+	if s.URL == "" {
+		return 0
+	}
+	switch s.LastResult {
+	case ResultPending:
+		return pendingRetryInterval
+	case ResultUnreachable, ResultRejected:
+		return failureRetryInterval
+	default:
+		return regularCheckInInterval
 	}
 }
 
