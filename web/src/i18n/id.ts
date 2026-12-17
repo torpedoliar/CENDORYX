@@ -1119,6 +1119,7 @@ export const id: Shape<typeof en> = {
     "mapFallback": {
       "missing": "Paket peta belum terpasang",
       "invalid": "Paket peta tidak valid",
+      "verifying": "Paket peta sedang diverifikasi, muat ulang beberapa menit lagi",
       "unreadable": "Status paket peta belum diketahui",
       "rangeFailed": "Paket peta tidak terbaca — memakai peta dasar offline"
     },

@@ -53,6 +53,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/url"
 	"os"
 	"path"
@@ -60,6 +61,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/license"
 )
@@ -69,7 +71,13 @@ const (
 	StateReady   = "ready"
 	StateMissing = "missing"
 	StateInvalid = "invalid"
+	// StateVerifying: the archive is still being hashed in the background; ask again.
+	StateVerifying = "verifying"
 )
+
+// verifyGrace is how long a caller waits for a fresh verification before answering
+// "verifying": long enough for a small or broken package, far below any client deadline.
+var verifyGrace = 2 * time.Second
 
 var (
 	// ErrInvalidPath is returned when a requested name is not a safe relative path.
@@ -84,6 +92,7 @@ var (
 	errStyleURL     = errors.New("mappack: style references an external location")
 	errHashMismatch = errors.New("mappack: content hash mismatch")
 	errNotRegular   = errors.New("mappack: asset is not a regular file")
+	errVerifying    = errors.New("mappack: verification in progress")
 )
 
 // Manifest is the signed index of one map package. Every asset is named with its SHA-256,
@@ -130,6 +139,11 @@ type Store struct {
 	stamp  string   // stamp of the cached verification
 	cached cachedPack
 	closed bool
+	// verifying is true while runVerify hashes the package; verifyDone closes when it ends.
+	verifying  bool
+	verifyDone chan struct{}
+	// beforeSnapshot is a test hook run at the start of every verification.
+	beforeSnapshot func()
 	// snapshots holds every verified archive still reachable: the current one (refs 1
 	// for the store itself) and any older one a reader has not closed yet. A snapshot's
 	// file is removed when its last reference is released.
@@ -203,6 +217,9 @@ func (s *Store) Close() error {
 func (s *Store) Inspect() Status {
 	st, _, _, err := s.load()
 	if err != nil {
+		if errors.Is(err, errVerifying) {
+			return Status{State: StateVerifying, Reason: "map package is being verified"}
+		}
 		if errors.Is(err, os.ErrNotExist) {
 			return Status{State: StateMissing, Reason: "map package not installed"}
 		}
@@ -237,20 +254,43 @@ func inspectReason(err error) string {
 
 // load returns the verified package. The stamp is read, compared and updated under the
 // same mutex that guards the cache, so two goroutines can never pair one stamp with
-// another version's verification result.
+// another version's verification result. When a verification has to start, load waits
+// only verifyGrace for it: a small or broken package answers at once, a national one
+// answers errVerifying and finishes in the background (see loadLocked).
 func (s *Store) load() (Status, Manifest, []byte, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.loadLocked()
+	st, m, style, err := s.loadLocked()
+	done := s.verifyDone
+	s.mu.Unlock()
+	if !errors.Is(err, errVerifying) || done == nil {
+		return st, m, style, err
+	}
+	select {
+	case <-done:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.loadLocked()
+	case <-time.After(verifyGrace):
+		return st, m, style, err
+	}
 }
+
+// Warm starts the verification now, in the background, so the first dashboard request
+// finds a finished result instead of triggering a multi-minute hash of the archive.
+func (s *Store) Warm() { s.load() }
 
 // loadLocked is load without the lock: the cache choice and any snapshot reference taken
 // for it happen together, so a reader can never pair a cache entry with another version's
-// snapshot (or with one already released).
+// snapshot (or with one already released). It never hashes the archive itself: a stale
+// stamp starts one background verification (runVerify) and answers errVerifying until
+// that finishes, so no request and no lock holder waits on the national archive.
 func (s *Store) loadLocked() (Status, Manifest, []byte, error) {
 	root, err := s.rootLocked()
 	if err != nil {
 		return Status{}, Manifest{}, nil, os.ErrNotExist
+	}
+	if s.verifying {
+		return Status{}, Manifest{}, nil, errVerifying
 	}
 	stamp := s.stampLocked(root)
 	if stamp != "" && stamp == s.stamp {
@@ -259,10 +299,48 @@ func (s *Store) loadLocked() (Status, Manifest, []byte, error) {
 	// A different stamp is a package replacement: the previous snapshot stays alive only
 	// for readers still holding it.
 	s.releaseCurrentLocked()
-	st, m, style, err := s.verifyLocked(root)
+	if stamp == "" {
+		// No readable manifest: verification fails on the first read, nothing to wait for.
+		st, m, style, snap, err := s.verify(root)
+		s.finishLocked(stamp, st, m, style, snap, err)
+		return st, m, style, err
+	}
+	s.verifying = true
+	done := make(chan struct{})
+	s.verifyDone = done
+	go s.runVerify(root, stamp, done)
+	return Status{}, Manifest{}, nil, errVerifying
+}
+
+// runVerify hashes the package without holding the store lock, then publishes the result
+// under it. A store closed meanwhile discards the snapshot instead of adopting it.
+func (s *Store) runVerify(root *os.Root, stamp string, done chan struct{}) {
+	defer close(done)
+	st, m, style, snap, err := s.verify(root)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.verifying = false
+	if s.closed {
+		if snap != nil {
+			discardSnapshot(snap)
+		}
+		return
+	}
+	s.finishLocked(stamp, st, m, style, snap, err)
+	if err != nil {
+		slog.Warn("map package verification finished", "state", StateInvalid, "reason", inspectReason(err))
+	} else {
+		slog.Info("map package verification finished", "state", StateReady, "version", m.Version)
+	}
+}
+
+// finishLocked records a verification result and adopts its snapshot on success.
+func (s *Store) finishLocked(stamp string, st Status, m Manifest, style []byte, snap *os.File, err error) {
+	if err == nil {
+		s.adoptLocked(snap)
+	}
 	s.stamp = stamp
 	s.cached = cachedPack{status: st, m: m, style: style, err: err}
-	return st, m, style, err
 }
 
 // rootLocked opens the package directory once. os.Root refuses every name that would
@@ -316,11 +394,16 @@ func (s *Store) stampLocked(root *os.Root) string {
 	return b.String()
 }
 
-// verifyLocked is the single validation point: signature, regular files, every asset
-// hash, and the style URL allowlist are all checked here, once per package version.
-func (s *Store) verifyLocked(root *os.Root) (Status, Manifest, []byte, error) {
-	fail := func(err error) (Status, Manifest, []byte, error) {
-		return Status{}, Manifest{}, nil, err
+// verify is the single validation point: signature, regular files, every asset hash,
+// and the style URL allowlist are all checked here, once per package version. It needs no
+// lock (it touches only the immutable keyring and the pinned root) and returns the
+// verified archive snapshot, which the caller adopts or discards.
+func (s *Store) verify(root *os.Root) (Status, Manifest, []byte, *os.File, error) {
+	fail := func(err error) (Status, Manifest, []byte, *os.File, error) {
+		return Status{}, Manifest{}, nil, nil, err
+	}
+	if s.beforeSnapshot != nil {
+		s.beforeSnapshot()
 	}
 	raw, err := readRegular(root, "manifest.json")
 	if err != nil {
@@ -382,7 +465,6 @@ func (s *Store) verifyLocked(root *os.Root) (Status, Manifest, []byte, error) {
 		}
 	}
 
-	s.adoptLocked(snapshot)
 	return Status{
 		State:        StateReady,
 		Version:      m.Version,
@@ -391,7 +473,7 @@ func (s *Store) verifyLocked(root *os.Root) (Status, Manifest, []byte, error) {
 		MinZoom:      m.MinZoom,
 		MaxZoom:      m.MaxZoom,
 		HasBuildings: m.HasBuildings,
-	}, m, style, nil
+	}, m, style, snapshot, nil
 }
 
 // snapshotArchive copies the archive into a private file the store owns, hashing the
@@ -755,6 +837,7 @@ func (r *Reader) Close() error {
 // snapshot reference are taken under the same lock, so the reader can never be paired
 // with another version's snapshot. The caller must Close the reader.
 func (s *Store) OpenPMTiles() (*Reader, os.FileInfo, error) {
+	s.load() // waits out a fresh verification (bounded), so the locked read below hits the cache
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, _, _, err := s.loadLocked()

@@ -303,6 +303,9 @@ func run(ctx context.Context) {
 				}
 				mapStore := mappack.NewStore(cfg.MapDir, mapRing)
 				opts.MapPack = mapStore
+				// Hash the national archive now, in the background, so the dashboard never
+				// triggers (or waits for) a multi-minute verification.
+				mapStore.Warm()
 				defer func() { _ = mapStore.Close() }()
 				slog.Info("map package configured", "dir", cfg.MapDir, "trusted_keys", mapRing.Len())
 			}

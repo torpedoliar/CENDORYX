@@ -1541,7 +1541,7 @@ export async function uploadApk(
 
 /** What GET /v1/maps/config reports: a state, never an error, plus the local routes. */
 export type ApiMapConfig = {
-  state: "ready" | "missing" | "invalid" | string
+  state: "ready" | "missing" | "invalid" | "verifying" | string
   reason?: string
   version?: string
   attribution?: string

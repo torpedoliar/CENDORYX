@@ -15,7 +15,9 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/license"
 )
@@ -675,5 +677,41 @@ func TestStyleSourceDataStringAllowlisted(t *testing.T) {
 	good := []byte(`{"version":8,"sources":{"b":{"type":"geojson","data":"/v1/maps/geojson/sites.geojson"}}}`)
 	if err := validateStyleURLs(good); err != nil {
 		t.Fatalf("local data reference refused: %v", err)
+	}
+}
+
+// A slow verification (the national archive on a slow disk) must never hold a caller:
+// Inspect answers "verifying" within the grace, other reads stay responsive, and the
+// background result lands as ready without a second hash.
+func TestSlowVerificationAnswersVerifyingThenReady(t *testing.T) {
+	old := verifyGrace
+	verifyGrace = 20 * time.Millisecond
+	t.Cleanup(func() { verifyGrace = old })
+
+	f := newFixture(t)
+	s := newStore(t, f.dir, f.ring)
+	release := make(chan struct{})
+	var runs int32
+	s.beforeSnapshot = func() { atomic.AddInt32(&runs, 1); <-release }
+
+	s.Warm()
+	for i := 0; i < 3; i++ {
+		if got := s.Inspect(); got.State != StateVerifying {
+			t.Fatalf("Inspect() during verification = %+v, want verifying", got)
+		}
+	}
+	if _, _, err := s.OpenPMTiles(); err == nil {
+		t.Fatal("OpenPMTiles must refuse while verifying")
+	}
+	close(release)
+	deadline := time.Now().Add(5 * time.Second)
+	for s.Inspect().State != StateReady {
+		if time.Now().After(deadline) {
+			t.Fatalf("never became ready: %+v", s.Inspect())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := atomic.LoadInt32(&runs); n != 1 {
+		t.Fatalf("verification ran %d times, want 1", n)
 	}
 }

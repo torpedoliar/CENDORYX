@@ -175,7 +175,10 @@ function packageStyle(serverStyle: StyleSpecification, theme: 'light' | 'dark', 
 }
 
 type MapMode = 'package-2d' | 'package-3d' | 'basemap-2d'
-type MapState = 'loading' | 'ready' | 'missing' | 'invalid' | 'unreadable' | 'rangefailed'
+type MapState = 'loading' | 'ready' | 'missing' | 'invalid' | 'verifying' | 'unreadable' | 'rangefailed'
+
+// The server hashes a national package in the background and answers `verifying` meanwhile.
+const VERIFY_POLL_MS = 15_000
 
 export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSite[]; onSelect: (id: string) => void; selected: string | null; className?: string }) {
   const { t } = useTranslation()
@@ -207,14 +210,19 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
   useEffect(() => {
     if (!base) { setState('missing'); return }
     const c = new AbortController()
-    fetchMapConfig(base, { signal: c.signal, credentials: 'include' })
-      .then((cfg) => {
-        if (c.signal.aborted) return
-        setConfig(cfg)
-        setState(cfg.state === 'ready' ? 'ready' : cfg.state === 'invalid' ? 'invalid' : 'missing')
-      })
-      .catch(() => { if (!c.signal.aborted) { setConfig(null); setState('unreadable') } })
-    return () => c.abort()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const poll = () => {
+      fetchMapConfig(base, { signal: c.signal, credentials: 'include' })
+        .then((cfg) => {
+          if (c.signal.aborted) return
+          setConfig(cfg)
+          setState(cfg.state === 'ready' ? 'ready' : cfg.state === 'invalid' ? 'invalid' : cfg.state === 'verifying' ? 'verifying' : 'missing')
+          if (cfg.state === 'verifying') timer = setTimeout(poll, VERIFY_POLL_MS)
+        })
+        .catch(() => { if (!c.signal.aborted) { setConfig(null); setState('unreadable') } })
+    }
+    poll()
+    return () => { c.abort(); clearTimeout(timer) }
   }, [base])
 
   const fit = (animate = true) => {
@@ -446,6 +454,7 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
   const statusBadge =
     state === 'missing' ? t('overview.mapFallback.missing')
       : state === 'invalid' ? t('overview.mapFallback.invalid')
+        : state === 'verifying' ? t('overview.mapFallback.verifying')
         : state === 'unreadable' ? t('overview.mapFallback.unreadable')
           : state === 'rangefailed' ? t('overview.mapFallback.rangeFailed')
             : null
