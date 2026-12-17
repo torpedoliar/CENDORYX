@@ -72,6 +72,7 @@ export const id: Shape<typeof en> = {
         "seatsOver": "Melebihi kuota {{over}} seat · {{pct}}% terpakai",
         "edition": "Edisi",
         "term": "Jenis: {{term}}",
+        "terms": { "monthly": "Bulanan", "annual": "Tahunan", "perpetual": "Permanen" },
         "validity": "Masa berlaku",
         "daysLeft": "sisa {{count}} hari",
         "expiredAgo": "berakhir {{count}} hari lalu",
@@ -108,6 +109,7 @@ export const id: Shape<typeof en> = {
         "disconnectBtn": "Putuskan koneksi",
         "changeServerBtn": "Ganti server…",
         "connectBtn": "Hubungkan ke License Server",
+        "activateWithCodeLink": "Punya kode aktivasi? Aktifkan dengan kode",
         "noNetwork": "Tidak ada jaringan? Gunakan mode offline (unggah berkas)",
         "revokedReasonLabel": "Alasan dari operator",
         "revokedReasonEmpty": "Lisensi ini dicabut oleh operator License Server.",
@@ -119,6 +121,9 @@ export const id: Shape<typeof en> = {
         "connect": {
           "title": "Hubungkan ke License Server",
           "subtitle": "Dilakukan sekali. Setelah terhubung, kartu Lisensi menampilkan status otomatis.",
+          "modeRegister": "Kode registrasi",
+          "modeActivate": "Kode aktivasi",
+          "modeSwitch": "Ganti server",
           "step1": "Alamat server",
           "step2": "Kode registrasi",
           "step3": "Verifikasi & hubungkan",
@@ -128,7 +133,11 @@ export const id: Shape<typeof en> = {
           "fingerprintLabel": "Fingerprint otoritas (dari operator)",
           "fingerprintHint": "Bandingkan dengan fingerprint di License Server → Keamanan. Harus identik agar koneksi dipercaya.",
           "offlineLink": "Atau gunakan mode offline",
-          "registerCodeHint": "Kode sekali pakai dari operator License Server."
+          "registerCodeHint": "Kode sekali pakai dari operator License Server.",
+          "activateHint": "URL HTTPS License Server yang menerbitkan kode aktivasi.",
+          "activateCodeHint": "Kode aktivasi sekali pakai dari License Server (Pelanggan → tab Kode).",
+          "switchHint": "Arahkan MDM ke URL HTTPS License Server pengganti/baru.",
+          "switchCodeHint": "Opsional — isi hanya bila ingin sekaligus menukarkan kode aktivasi baru."
         },
         "offline": {
           "title": "Mode lisensi offline",

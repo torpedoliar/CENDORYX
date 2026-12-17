@@ -228,6 +228,45 @@ async function mount(browser, dashboard, lang, state) {
       await context.close();
     }
 
+    // Activation code flow & Switch server flow (parity with pre-redesign LicenseCard).
+    {
+      const state = { body: cases.find((c) => c.name === 'belum-terhubung').body };
+      state.update = (route) => { state.body = lic('valid', { ...full }); return route.fulfill({ status: 204 }); };
+      const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      await page.getByRole('button', { name: 'Punya kode aktivasi? Aktifkan dengan kode' }).click();
+      const dlg = page.getByRole('dialog');
+      await dlg.getByLabel('URL Server Lisensi').fill(SERVER);
+      await dlg.getByRole('textbox', { name: /^Kode aktivasi/ }).fill('ACT-CODE-789');
+      await page.waitForTimeout(250);
+      if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'm2-activate.png') });
+      await dlg.getByRole('button', { name: 'Aktifkan online' }).click();
+      await page.getByTestId('license-hero-title').filter({ hasText: 'Lisensi aktif' }).waitFor();
+      await page.getByRole('dialog').waitFor({ state: 'detached' });
+      assert.deepEqual(state.posts[0], { action: 'activate', url: SERVER, code: 'ACT-CODE-789' });
+      assert.deepEqual(pageErrors, []);
+      console.log('ok: activate with code posts action=activate and flips to active');
+      await context.close();
+    }
+    {
+      const state = { body: cases[0].body };
+      const nextUrl = 'https://dr.cendoryx.example';
+      state.update = (route) => { state.body = lic('valid', { ...full, server_url: nextUrl }); return route.fulfill({ status: 204 }); };
+      const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      await page.getByRole('button', { name: 'Ganti server…' }).click();
+      const dlg = page.getByRole('dialog');
+      const urlInput = dlg.getByLabel('URL Server Lisensi');
+      assert.equal(await urlInput.inputValue(), SERVER);
+      await urlInput.fill(nextUrl);
+      await page.waitForTimeout(250);
+      if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'm2-switch.png') });
+      await dlg.getByRole('button', { name: 'Ganti Server Lisensi', exact: true }).click();
+      await page.getByRole('dialog').waitFor({ state: 'detached' });
+      assert.deepEqual(state.posts[0], { action: 'switch', url: nextUrl });
+      assert.deepEqual(pageErrors, []);
+      console.log('ok: change server posts action=switch');
+      await context.close();
+    }
+
     // Offline dialog wraps the request download + file upload (and confirms leaving the server).
     {
       const state = { body: cases[0].body };

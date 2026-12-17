@@ -15,7 +15,7 @@ import {
 import { formatUserError } from '../../lib/errors'
 import { checkInIntervalParts, daysUntil, licenseView, type LicenseView } from '../../lib/licenseView'
 import { useSession } from '../../app/AuthSession'
-import { LicenseConnectDialog } from './LicenseConnectDialog'
+import { LicenseConnectDialog, type ConnectMode } from './LicenseConnectDialog'
 import { LicenseOfflineDialog } from './LicenseOfflineDialog'
 
 type Tone = 'ok' | 'danger' | 'warn' | 'info' | 'neutral'
@@ -44,6 +44,7 @@ export function LicenseCard() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [connectOpen, setConnectOpen] = useState(false)
+  const [connectMode, setConnectMode] = useState<ConnectMode>('register')
   const [offlineOpen, setOfflineOpen] = useState(false)
   const [installId, setInstallId] = useState('')
   const [copied, setCopied] = useState(false)
@@ -131,8 +132,26 @@ export function LicenseCard() {
     } finally { setBusy(false) }
   }
 
+  function openConnect(mode: ConnectMode) {
+    setMessage('')
+    setConnectMode(mode)
+    setConnectOpen(true)
+  }
+
   async function register(b: { url: string; code: string; fingerprint: string }) {
     const ok = await apply({ action: 'register', url: b.url, code: b.code, expected_authority_fingerprint: b.fingerprint })
+    if (ok) { setConnectOpen(false); setCheckNote(null) }
+    return ok
+  }
+
+  async function activateCode(b: { url: string; code: string }) {
+    const ok = await apply({ action: 'activate', url: b.url, code: b.code })
+    if (ok) { setConnectOpen(false); setCheckNote(null) }
+    return ok
+  }
+
+  async function switchServer(b: { url: string }) {
+    const ok = await apply({ action: 'switch', url: b.url })
     if (ok) { setConnectOpen(false); setCheckNote(null) }
     return ok
   }
@@ -243,8 +262,11 @@ export function LicenseCard() {
           {view === 'error' && <Badge tone="neutral" data-testid="license-pill">{t('settings.license.ui.pill.error')}</Badge>}
           {view === 'none' && canManage && (
             <div className="grid basis-full justify-items-center gap-3">
-              <Button variant="primary" onClick={() => { setMessage(''); setConnectOpen(true) }}><Link2 className="size-4" />{t('settings.license.ui.connectBtn')}</Button>
-              <button type="button" className="text-[13px] text-info underline" onClick={() => { setMessage(''); setOfflineOpen(true) }}>{t('settings.license.ui.noNetwork')}</button>
+              <Button variant="primary" onClick={() => openConnect('register')}><Link2 className="size-4" />{t('settings.license.ui.connectBtn')}</Button>
+              <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-[13px]">
+                <button type="button" className="text-info underline" onClick={() => openConnect('activate')}>{t('settings.license.ui.activateWithCodeLink')}</button>
+                <button type="button" className="text-info underline" onClick={() => { setMessage(''); setOfflineOpen(true) }}>{t('settings.license.ui.noNetwork')}</button>
+              </div>
             </div>
           )}
         </div>
@@ -271,7 +293,7 @@ export function LicenseCard() {
             <div className="border-t border-line px-5 py-4 md:border-t-0">
               <MechLabel>{t('settings.license.ui.edition')}</MechLabel>
               <p className="mt-2 font-display text-[32px] font-semibold capitalize leading-none">{hasLicense && license?.edition ? license.edition : '—'}</p>
-              {hasLicense && license?.term && <p className="mt-2.5 text-[12px] text-ink-3">{t('settings.license.ui.term', { term: license.term })}</p>}
+              {hasLicense && license?.term && <p className="mt-2.5 text-[12px] text-ink-3">{t('settings.license.ui.term', { term: t('settings.license.ui.terms.' + license.term, { defaultValue: license.term }) })}</p>}
             </div>
             <div className="border-t border-line px-5 py-4 md:border-t-0">
               <MechLabel>{t('settings.license.ui.validity')}</MechLabel>
@@ -352,11 +374,8 @@ export function LicenseCard() {
             <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
               <button type="button" className={link} onClick={() => { setMessage(''); setOfflineOpen(true) }}>{t('settings.license.ui.offlineBtn')}</button>
               {connected
-                ? <>
-                    <button type="button" className={link} onClick={() => { setMessage(''); setConnectOpen(true) }}>{t('settings.license.ui.changeServerBtn')}</button>
-                    <button type="button" className={link} onClick={() => { setMessage(''); setOfflineOpen(true) }}>{t('settings.license.ui.disconnectBtn')}</button>
-                  </>
-                : <button type="button" className={link} onClick={() => { setMessage(''); setConnectOpen(true) }}>{t('settings.license.ui.connectBtn')}</button>}
+                ? <button type="button" className={link} onClick={() => openConnect('switch')}>{t('settings.license.ui.changeServerBtn')}</button>
+                : <button type="button" className={link} onClick={() => openConnect('register')}>{t('settings.license.ui.connectBtn')}</button>}
               {connected && (
                 <Button variant="primary" onClick={() => void checkNow()} disabled={checking || cooldown} data-testid="license-check-now">
                   <RefreshCw className={cx('size-4', checking && 'animate-spin')} />{checking ? t('settings.license.ui.checking') : t('settings.license.ui.checkNowBtn')}
@@ -373,7 +392,8 @@ export function LicenseCard() {
       {canManage && (
         <>
           <LicenseConnectDialog open={connectOpen} busy={busy} error={connectOpen ? message : ''} installId={installId}
-            onClose={() => setConnectOpen(false)} onRegister={register}
+            serverUrl={serverUrl} initialMode={connectMode}
+            onClose={() => setConnectOpen(false)} onRegister={register} onActivate={activateCode} onSwitch={switchServer}
             onOffline={() => { setConnectOpen(false); setOfflineOpen(true) }} />
           <LicenseOfflineDialog open={offlineOpen} busy={busy} base={base} serverUrl={serverUrl}
             message={offlineOpen ? message : ''} onClose={() => setOfflineOpen(false)} onFile={(f) => void importFile(f)} />

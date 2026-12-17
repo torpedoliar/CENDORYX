@@ -69,6 +69,7 @@ export const en = {
         "seatsOver": "{{over}} over quota · {{pct}}% used",
         "edition": "Edition",
         "term": "Term: {{term}}",
+        "terms": { "monthly": "Monthly", "annual": "Annual", "perpetual": "Perpetual" },
         "validity": "Valid until",
         "daysLeft": "{{count}} day(s) left",
         "expiredAgo": "ended {{count}} day(s) ago",
@@ -105,6 +106,7 @@ export const en = {
         "disconnectBtn": "Disconnect",
         "changeServerBtn": "Change server…",
         "connectBtn": "Connect to License Server",
+        "activateWithCodeLink": "Have an activation code? Activate with code",
         "noNetwork": "No network? Use offline mode (upload a file)",
         "revokedReasonLabel": "Operator reason",
         "revokedReasonEmpty": "This license was revoked by the License Server operator.",
@@ -116,6 +118,9 @@ export const en = {
         "connect": {
           "title": "Connect to License Server",
           "subtitle": "Done once. After connecting, the License card shows the status automatically.",
+          "modeRegister": "Registration code",
+          "modeActivate": "Activation code",
+          "modeSwitch": "Change server",
           "step1": "Server address",
           "step2": "Registration code",
           "step3": "Verify & connect",
@@ -125,7 +130,11 @@ export const en = {
           "fingerprintLabel": "Authority fingerprint (from the operator)",
           "fingerprintHint": "Compare it with the fingerprint in the License Server under Security. It must be identical for the connection to be trusted.",
           "offlineLink": "Or use offline mode",
-          "registerCodeHint": "One-time code from the License Server operator."
+          "registerCodeHint": "One-time code from the License Server operator.",
+          "activateHint": "HTTPS URL of the License Server that issued the activation code.",
+          "activateCodeHint": "One-time activation code from the License Server (Customer → Codes tab).",
+          "switchHint": "Point this MDM to the new or replacement HTTPS License Server URL.",
+          "switchCodeHint": "Optional — enter only if redeeming a new activation code at the same time."
         },
         "offline": {
           "title": "Offline license mode",
