@@ -101,6 +101,30 @@
     while (el.firstChild) el.removeChild(el.firstChild);
   }
 
+  // Offline QR for authenticator enrollment. qrcode.js is vendored under ui/vendor and
+  // embedded in the binary, so nothing is fetched from the network (on-prem servers may
+  // have no internet). typeNumber 0 auto-fits; 'M' tolerates a dirty screen or print.
+  // Only the otpauth URI is encoded here, never logged.
+  function renderQr(container, text) {
+    if (!container) return;
+    clearEl(container);
+    container.classList.add('hidden');
+    if (!text) return;
+    try {
+      const qr = qrcode(0, 'M');
+      qr.addData(text);
+      qr.make();
+      const svg = document.createElement('div');
+      // margin 4 modules = the quiet zone the spec requires for scanners to lock on.
+      svg.innerHTML = qr.createSvgTag({ cellSize: 4, margin: 4, scalable: true, alt: 'QR 2FA' });
+      container.appendChild(svg.firstChild);
+      container.classList.remove('hidden');
+    } catch (e) {
+      // Too long to encode: the manual key below stays usable, so fail quietly.
+      container.classList.add('hidden');
+    }
+  }
+
   function cell(text, cls) {
     const td = document.createElement('td');
     if (cls) td.className = cls;
@@ -1011,6 +1035,7 @@
             $('op-2fa-id').value = op.id;
             $('op-2fa-email').textContent = op.email;
             $('op-2fa-secret').textContent = res.data.totp_secret + ' (' + res.data.otpauth_uri + ')';
+            renderQr($('op-2fa-qr'), res.data.otpauth_uri);
             $('op-2fa-code').value = '';
             $('op-2fa-current-code').value = '';
             $('op-2fa-current-code').required = Boolean(state.operator && state.operator.totp_enabled);
@@ -1505,6 +1530,7 @@
         const res = await api('POST', '/v1/operators/' + op.id + '/2fa/setup', {});
         state.pending2FASecret = res.data.totp_secret;
         if ($('self-enroll-secret')) $('self-enroll-secret').textContent = res.data.totp_secret + ' (' + res.data.otpauth_uri + ')';
+        renderQr($('self-enroll-qr'), res.data.otpauth_uri);
       } catch (e) {
         showAlert(e.message, true);
       }
@@ -1532,6 +1558,7 @@
       const res = await api('POST', '/v1/operators/' + op.id + '/2fa/setup', {});
       state.settings2FASecret = res.data.totp_secret;
       if ($('settings-2fa-secret')) $('settings-2fa-secret').textContent = res.data.totp_secret + ' (' + res.data.otpauth_uri + ')';
+      renderQr($('settings-2fa-qr'), res.data.otpauth_uri);
     } catch (e) {
       showAlert(e.message, true);
     }
@@ -1622,6 +1649,7 @@
       const totpRes = await api('POST', '/v1/setup/totp', { email: $('wiz-email').value || '' });
       state.setupTotpSecret = totpRes.data.totp_secret;
       $('wiz-totp-secret').textContent = totpRes.data.totp_secret + ' (' + totpRes.data.otpauth_uri + ')';
+      renderQr($('wiz-totp-qr'), totpRes.data.otpauth_uri);
       showWizMsg('Kode setup valid. Lanjutkan konfigurasi awal dan daftarkan 2FA TOTP Owner di bawah ini.', false);
     } catch (e) {
       showWizMsg(e.message, true);
@@ -2166,6 +2194,7 @@
       syncOpCreate2FAState();
       if (res.data.totp_secret) {
         $('new-operator-totp').textContent = res.data.totp_secret + ' (' + res.data.otpauth_uri + ')';
+        renderQr($('new-operator-totp-qr'), res.data.otpauth_uri);
         $('operator-totp-box').classList.remove('hidden');
       } else {
         $('operator-totp-box').classList.add('hidden');
