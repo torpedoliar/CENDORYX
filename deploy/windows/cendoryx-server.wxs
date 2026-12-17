@@ -49,6 +49,12 @@
     <SetProperty Id="AGENTPORT" Action="CdxCmdAgentPort" Value="[CDX_CMD_AGENTPORT]" After="AppSearch" Sequence="first" Condition="CDX_CMD_AGENTPORT" />
     <SetProperty Id="DASHBOARDPORT" Action="CdxDefaultDashboardPort" Value="8080" After="CdxCmdDashboardPort" Sequence="first" Condition="NOT DASHBOARDPORT" />
     <SetProperty Id="AGENTPORT" Action="CdxDefaultAgentPort" Value="8443" After="CdxCmdAgentPort" Sequence="first" Condition="NOT AGENTPORT" />
+    <!-- Map package folder (revisi pilot item 283). Public so a quiet install can pass it:
+         msiexec /i cendoryx-server.msi MAPSOURCE="D:\Peta\package" PROXYIP=... /qn
+         setup.ps1 installs it once, beside any other package folder beside the MSI
+         (Peta-Indonesia\package, then peta\package, under [SourceDir] and its parent);
+         a missing package never fails the install. -->
+    <Property Id="MAPSOURCE" Secure="yes" />
     <Property Id="PURGE" Secure="yes" />
     <Property Id="POWERSHELLEXE" Value="powershell.exe" />
     <!-- Keep the Restart Manager away from our processes. In a quiet install it terminates
@@ -67,8 +73,10 @@
     </Feature>
 
     <!-- Deferred, as SYSTEM. setup.ps1 logs to ProgramData\Cendoryx\logs\setup.log. -->
+    <!-- MAPSOURCE is empty when nobody gave one: setup.ps1 then searches [SourceDir] and its
+         parent and installs nothing when no package is found. -->
     <SetProperty Id="RunSetup" Sequence="execute" Before="RunSetup"
-      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup.ps1&quot; -Mode install -ProxyIp &quot;[PROXYIP]&quot; -DashboardPort [DASHBOARDPORT] -AgentPort [AGENTPORT]" />
+      Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]setup.ps1&quot; -Mode install -ProxyIp &quot;[PROXYIP]&quot; -DashboardPort [DASHBOARDPORT] -AgentPort [AGENTPORT] -MapSearchDir &quot;[SourceDir].&quot; -MapSource &quot;[MAPSOURCE]&quot;" />
     <CustomAction Id="RunSetup" BinaryRef="Wix4UtilCA_X64" DllEntry="WixQuietExec" Execute="deferred" Impersonate="no" Return="check" />
 
     <SetProperty Id="RunPreUpgrade" Sequence="execute" Before="RunPreUpgrade"
@@ -128,6 +136,17 @@
       </Component>
       <Component Id="VersionFile" Guid="{2B4D6F81-9E0A-4C35-B7A2-5D1E8F3C6B90}">
         <File Id="VersionFileFile" Source="$(var.Stage)\VERSION" KeyPath="yes" />
+      </Component>
+      <!-- Map helpers: the package checks shared with setup.ps1, and the double-click
+           install of a map package later (Pasang-Peta.cmd asks for admin rights). -->
+      <Component Id="MapPackageLib" Guid="{7A1C3E59-4B8D-4F26-8E03-5C9D2A7B1F48}">
+        <File Id="MapPackageLibFile" Source="$(var.Stage)\map-package.ps1" KeyPath="yes" />
+      </Component>
+      <Component Id="PasangPetaScript" Guid="{3E8B5D12-9C47-4A60-B1F5-6D2E0C8A9B73}">
+        <File Id="PasangPetaScriptFile" Source="$(var.Stage)\Pasang-Peta.ps1" KeyPath="yes" />
+      </Component>
+      <Component Id="PasangPetaCmd" Guid="{5D0F7A23-1E6C-4B89-A472-8C3B9E1D6F05}">
+        <File Id="PasangPetaCmdFile" Source="$(var.Stage)\Pasang-Peta.cmd" KeyPath="yes" />
       </Component>
     </ComponentGroup>
   </Fragment>

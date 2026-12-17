@@ -6,7 +6,7 @@
 #   pwsh -File deploy/build-windows-release.ps1 -Version 0.2.0 -PgZip <postgresql-16.x-windows-x64-binaries.zip> [-AllowDevWithoutLicenseKeys]
 #   (run deploy/build-release.ps1 first, or pass -BuildWeb, so the dashboard is embedded)
 param(
-    [string]$Version = '0.2.7',
+    [string]$Version = '0.2.8',
     [Parameter(Mandatory = $true)][string]$PgZip,
     [switch]$BuildWeb,
     [switch]$AllowDevWithoutLicenseKeys
@@ -19,6 +19,7 @@ $msiVersion = ($Version -replace '[^0-9.].*$', '')
 if (($msiVersion -split '\.').Count -lt 3) { throw "Version must start with major.minor.patch (got $Version)" }
 
 . (Join-Path $PSScriptRoot 'lib/license-keys.ps1')
+. (Join-Path $PSScriptRoot 'lib/map-keys.ps1')
 
 $embeddedLicenseKeys = Resolve-EmbeddedLicenseKeySpec -Spec $env:CENDORYX_EMBEDDED_LICENSE_KEYS -AllowDevWithoutLicenseKeys:$AllowDevWithoutLicenseKeys
 if ($embeddedLicenseKeys -eq '') {
@@ -56,6 +57,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'build cendoryx-updater.exe failed' }
 } finally { Remove-Item Env:GOOS, Env:GOARCH, Env:CGO_ENABLED -ErrorAction SilentlyContinue; Pop-Location }
 Copy-Item (Join-Path $PSScriptRoot 'windows/setup.ps1'), (Join-Path $PSScriptRoot 'windows/retention.ps1') $stage
+# The map package helpers and the double-click installer travel with the MSI; the map
+# signing key is pinned into setup.ps1 from keys/map-signing.pub (public, never the
+# private key), so the installer itself carries the trust anchor.
+Copy-Item (Join-Path $PSScriptRoot 'windows/map-package.ps1'), (Join-Path $PSScriptRoot 'windows/Pasang-Peta.ps1'), (Join-Path $PSScriptRoot 'windows/Pasang-Peta.cmd') $stage
+$mapPublicKey = Resolve-MapSigningPublicKey -RepoRoot $root
+Set-MapKeyInFile (Join-Path $stage 'setup.ps1') $mapPublicKey
 Copy-Item (Join-Path $root 'server/dev/app-role.sql') $stage
 Copy-Item -Recurse (Join-Path $root 'server/migrations') (Join-Path $stage 'migrations')
 Set-Content -Path (Join-Path $stage 'VERSION') -Value $Version -NoNewline

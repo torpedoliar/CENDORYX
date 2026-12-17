@@ -8,7 +8,7 @@
 #
 #   pwsh -File deploy/build-release.ps1 [-Version 0.2.0] [-Arch amd64,arm64] [-SkipWeb] [-Offline] [-AllowDevWithoutLicenseKeys]
 param(
-    [string]$Version = '0.2.7-dev',
+    [string]$Version = '0.2.8-dev',
     [string[]]$Arch = @('amd64', 'arm64'),
     [switch]$SkipWeb,
     [switch]$Offline,
@@ -23,6 +23,7 @@ $out = Join-Path $root 'release'
 if ([string]::IsNullOrWhiteSpace($DebCache)) { $DebCache = Join-Path $out '.deb-cache' }
 
 . (Join-Path $PSScriptRoot 'lib/license-keys.ps1')
+. (Join-Path $PSScriptRoot 'lib/map-keys.ps1')
 
 $embeddedLicenseKeys = Resolve-EmbeddedLicenseKeySpec -Spec $env:CENDORYX_EMBEDDED_LICENSE_KEYS -AllowDevWithoutLicenseKeys:($AllowDevWithoutLicenseKeys -or $Arch.Count -eq 0)
 if ($Arch.Count -gt 0 -and $embeddedLicenseKeys -eq '') {
@@ -156,10 +157,15 @@ foreach ($a in $Arch) {
     Copy-Item -Recurse (Join-Path $root 'server/migrations') (Join-Path $stage 'migrations')
     Copy-Item (Join-Path $root 'server/dev/app-role.sql') (Join-Path $stage 'app-role.sql')
     # Shell scripts must keep LF endings whatever the checkout does.
-    foreach ($s in @(@('deploy/linux/install.sh', 'install.sh'), @('deploy/migrate.sh', 'migrate.sh'))) {
+    foreach ($s in @(@('deploy/linux/install.sh', 'install.sh'), @('deploy/linux/install-maps.sh', 'install-maps.sh'), @('deploy/linux/map-package.sh', 'map-package.sh'), @('deploy/migrate.sh', 'migrate.sh'))) {
         $text = [IO.File]::ReadAllText((Join-Path $root $s[0])).Replace("`r`n", "`n")
         [IO.File]::WriteAllText((Join-Path $stage $s[1]), $text, [Text.UTF8Encoding]::new($false))
     }
+    # The map signing key is pinned into install.sh from keys/map-signing.pub (public,
+    # never the private key); the tarball still never contains map data.
+    $mapPublicKey = Resolve-MapSigningPublicKey -RepoRoot $root
+    Set-MapKeyInFile (Join-Path $stage 'install.sh') $mapPublicKey
+    Set-Content -Path (Join-Path $stage 'map-public-key.txt') -Value $mapPublicKey -NoNewline
     if ($Offline) {
         foreach ($d in $Distros) {
             $cacheDir = Join-Path $DebCache "$a/$d"
