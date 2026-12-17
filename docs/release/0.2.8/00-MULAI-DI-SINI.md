@@ -20,6 +20,7 @@ Satu jalur: paket ini disebut **paket standar**. Semua instalasi memakai lini ku
 | memasang MDM di **Linux** (tar.gz) | `10-Instalasi-MDM/Linux/20-Instalasi-MDM-Linux.md` |
 | memasang MDM dengan **Docker** | `10-Instalasi-MDM/Docker/30-Instalasi-MDM-Docker.md` |
 | menerbitkan lisensi (vendor) | `20-License-Server/Docker/42-Instalasi-License-Server-Docker.md` |
+| mendaftarkan MDM, **menerbitkan lisensi**, memastikan MDM mengambilnya, dan **memaksa check-in** | `00-Panduan/Alur-Lisensi-Lengkap.md` |
 | perlu memasang/memperbarui **peta Indonesia** | `30-Peta-Indonesia/00-BACA-SAYA.md` |
 | **memperbarui** server yang sudah jalan | `40-Update/00-README.md` |
 | mendaftarkan **perangkat Android** | `22-Daftar-Agent-Android.md` (Linux) atau `32-Daftar-Agent-Android.md` (Docker) |
@@ -57,7 +58,8 @@ Ringkasan hash semua installer: `01-INSTALLER/RINGKASAN-ARTEFAK.md` dan `01-INST
    `.../Linux/21-...`, `.../Docker/31-...`, dan `20-License-Server/2FA-License-Server.md`).
 4. **Peta Indonesia**: otomatis bila paket ada di samping installer; bila tidak,
    `30-Peta-Indonesia/`.
-5. **Aktifkan lisensi** di dashboard MDM: **Pengaturan → Lisensi**.
+5. **Aktifkan lisensi** di dashboard MDM: **Pengaturan → Lisensi**. Alur lengkap daftar → terbit → ambil → verifikasi:
+   `00-Panduan/Alur-Lisensi-Lengkap.md`.
 6. **Daftarkan satu perangkat** sebagai uji sebelum rollout.
 
 ## Versi di rilis ini

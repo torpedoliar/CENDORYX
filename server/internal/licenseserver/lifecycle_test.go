@@ -608,7 +608,7 @@ func TestLifecycleHighWaterMarkMonotonic(t *testing.T) {
 	defer srv.Close()
 
 	fdb := &fakeLifecycleDB{settings: map[string][]byte{}}
-	lc := &Lifecycle{DB: fdb, Identity: holder, Ring: h.authority.KeyRing(), Version: "test"}
+	lc := &Lifecycle{DB: fdb, Identity: holder, Ring: h.authority.KeyRing(), Version: "test", noAutoCheckIn: true}
 	ctx := context.Background()
 
 	// 1. activate sets license.high_water_at = t1.

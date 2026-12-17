@@ -1745,6 +1745,12 @@ func handleInstallationCheckIn(w http.ResponseWriter, r *http.Request, opts Opti
 			return
 		}
 	}
+	if rawAt := strings.TrimSpace(req.InstalledIssuedAt); rawAt != "" {
+		if _, err := time.Parse(time.RFC3339, rawAt); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", "installed_issued_at must be RFC3339")
+			return
+		}
+	}
 	// Health is a closed allowlist: decodeJSON already refuses unknown fields anywhere in the
 	// payload, and Validate rejects path-like backup names, raw hashes, and negative counters.
 	if err := req.Health.Validate(); err != nil {

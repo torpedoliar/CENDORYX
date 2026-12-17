@@ -280,9 +280,15 @@ type Installation struct {
 	CurrentSnapshot        InstallationSnapshot `json:"current_snapshot"`
 	ConnectionState        string               `json:"connection_state"`
 	LatestLicense          *IssuedLicense       `json:"latest_license,omitempty"`
-	ExpiringSoon           bool                 `json:"expiring_soon"`
-	CreatedAt              time.Time            `json:"created_at"`
-	UpdatedAt              time.Time            `json:"updated_at"`
+	// InstalledIssuedAt is the issued_at the MDM last reported as installed (nil: never reported).
+	InstalledIssuedAt *time.Time `json:"installed_issued_at,omitempty"`
+	// DeliveryState: belum_terbit | terbit_belum_diambil | terpasang | dicabut.
+	DeliveryState string `json:"delivery_state"`
+	// LastCheckInAt mirrors last_checkin_at under the name the delivery UI uses.
+	LastCheckInAt *time.Time `json:"last_check_in_at,omitempty"`
+	ExpiringSoon  bool       `json:"expiring_soon"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
 type ActivationCode struct {
@@ -741,8 +747,11 @@ type CheckInPayload struct {
 	LastUpdateVersion string          `json:"last_update_version,omitempty"`
 	LastUpdateAt      string          `json:"last_update_at,omitempty"`
 	Health            *ReportedHealth `json:"health,omitempty"`
-	Timestamp         string          `json:"timestamp"`
-	Nonce             string          `json:"nonce,omitempty"`
+	// InstalledIssuedAt is the issued_at (RFC3339) of the license the MDM currently has
+	// installed. Optional: legacy MDMs omit it. It is covered by the request signature.
+	InstalledIssuedAt string `json:"installed_issued_at,omitempty"`
+	Timestamp         string `json:"timestamp"`
+	Nonce             string `json:"nonce,omitempty"`
 }
 
 // ReportedHealth is the closed, metadata-only health allowlist an installation may report.
@@ -1066,7 +1075,34 @@ func checkTimestamp(raw string, now time.Time, skew time.Duration) error {
 	return nil
 }
 
+// deliveryState says whether the newest issued license reached the MDM. Delivery is pull-only:
+// the MDM fetches it on check-in and reports the issued_at it installed.
+func deliveryState(inst Installation) string {
+	l := inst.LatestLicense
+	switch {
+	case l == nil:
+		return "belum_terbit"
+	case l.RevokedAt != nil:
+		return "dicabut"
+	case inst.InstalledIssuedAt != nil && !l.IssuedAt.After(*inst.InstalledIssuedAt):
+		return "terpasang"
+	default:
+		return "terbit_belum_diambil"
+	}
+}
+
+func parseInstalledIssuedAt(raw string) *time.Time {
+	t, err := time.Parse(time.RFC3339, strings.TrimSpace(raw))
+	if err != nil {
+		return nil
+	}
+	t = t.UTC()
+	return &t
+}
+
 func enrichInstallation(inst Installation, now time.Time) Installation {
+	inst.DeliveryState = deliveryState(inst)
+	inst.LastCheckInAt = inst.LastCheckinAt
 	inst.ExpiringSoon = false
 	if inst.LatestLicense != nil && inst.LatestLicense.RevokedAt == nil && inst.LatestLicense.ExpiresAt != nil {
 		if !inst.LatestLicense.ExpiresAt.After(now.Add(ExpiringSoonWindow)) {

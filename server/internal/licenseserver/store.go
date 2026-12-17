@@ -686,7 +686,7 @@ func (s *PGStore) ListInstallations(ctx context.Context, now time.Time) ([]Insta
 			i.license_state, i.last_checkin_at, i.last_ip, i.duplicate_warning, i.duplicate_warning_reason,
 			i.duplicate_warning_at, i.pinned_version, i.last_update_status, i.last_update_version, i.last_update_at,
 			i.trusted_key_ids, i.trust_source, i.trusted_keys_at,
-			i.last_registration_at, i.last_registration_status,
+			i.last_registration_at, i.last_registration_status, i.installed_issued_at,
 			i.last_health_json, i.previous_snapshot, i.current_snapshot,
 			i.created_at, i.updated_at,
 			l.id::text, l.key_id, l.format_version, l.seats, l.edition, l.term, l.issued_at, l.expires_at,
@@ -718,7 +718,7 @@ func (s *PGStore) GetInstallation(ctx context.Context, id string, now time.Time)
 			i.license_state, i.last_checkin_at, i.last_ip, i.duplicate_warning, i.duplicate_warning_reason,
 			i.duplicate_warning_at, i.pinned_version, i.last_update_status, i.last_update_version, i.last_update_at,
 			i.trusted_key_ids, i.trust_source, i.trusted_keys_at,
-			i.last_registration_at, i.last_registration_status,
+			i.last_registration_at, i.last_registration_status, i.installed_issued_at,
 			i.last_health_json, i.previous_snapshot, i.current_snapshot,
 			i.created_at, i.updated_at,
 			l.id::text, l.key_id, l.format_version, l.seats, l.edition, l.term, l.issued_at, l.expires_at,
@@ -755,7 +755,7 @@ func scanInstallationWithLatest(sc pgScanner) (Installation, error) {
 		&inst.LicenseState, &inst.LastCheckinAt, &inst.LastIP, &inst.DuplicateWarning, &inst.DuplicateWarningReason,
 		&inst.DuplicateWarningAt, &inst.PinnedVersion, &inst.LastUpdateStatus, &inst.LastUpdateVersion, &inst.LastUpdateAt,
 		&trustedKeyIDsRaw, &inst.TrustSource, &inst.TrustedKeysAt,
-		&inst.LastRegistrationAt, &inst.LastRegistrationStatus,
+		&inst.LastRegistrationAt, &inst.LastRegistrationStatus, &inst.InstalledIssuedAt,
 		&healthRaw, &previousRaw, &currentRaw,
 		&inst.CreatedAt, &inst.UpdatedAt,
 		&licID, &keyID, &fmtVer, &seats, &edition, &term, &issuedAt, &expiresAt,
@@ -1533,7 +1533,7 @@ func (s *PGStore) ListCustomerInstallations(ctx context.Context, customerID stri
 			i.license_state, i.last_checkin_at, i.last_ip, i.duplicate_warning, i.duplicate_warning_reason,
 			i.duplicate_warning_at, i.pinned_version, i.last_update_status, i.last_update_version, i.last_update_at,
 			i.trusted_key_ids, i.trust_source, i.trusted_keys_at,
-			i.last_registration_at, i.last_registration_status,
+			i.last_registration_at, i.last_registration_status, i.installed_issued_at,
 			i.last_health_json, i.previous_snapshot, i.current_snapshot,
 			i.created_at, i.updated_at,
 			l.id::text, l.key_id, l.format_version, l.seats, l.edition, l.term, l.issued_at, l.expires_at,
@@ -1722,13 +1722,14 @@ func (s *PGStore) RecordCheckInWithTrustCaps(ctx context.Context, payload CheckI
 		last_health_json = $18::jsonb,
 		previous_snapshot = COALESCE($19::jsonb, previous_snapshot),
 		current_snapshot = COALESCE($20::jsonb, current_snapshot),
+		installed_issued_at = COALESCE($21, installed_issued_at),
 		updated_at = $7
 		WHERE id = $1::uuid`,
 		payload.InstanceID, strings.TrimSpace(payload.ServerVersion), strings.TrimSpace(payload.AgentVersion),
 		payload.DeviceCount, payload.SeatsUsed, authState, now, clientIP,
 		shouldAuditDup, dupReason, dupAt,
 		strings.TrimSpace(payload.LastUpdateStatus), strings.TrimSpace(payload.LastUpdateVersion), updAt,
-		trustedKeyJSON, trustSource, trustedKeysAt, jsonOrEmptyObject(healthJSON), nullableJSON(prevSnapshotJSON), nullableJSON(newSnapshotJSON)); err != nil {
+		trustedKeyJSON, trustSource, trustedKeysAt, jsonOrEmptyObject(healthJSON), nullableJSON(prevSnapshotJSON), nullableJSON(newSnapshotJSON), parseInstalledIssuedAt(payload.InstalledIssuedAt)); err != nil {
 		return Installation{}, err
 	}
 	if diffOld != nil {

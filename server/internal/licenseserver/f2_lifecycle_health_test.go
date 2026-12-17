@@ -101,7 +101,7 @@ func TestLifecycleCheckSendsHealthMetadataOnly(t *testing.T) {
 		},
 	}
 
-	if err := lc.check(context.Background(), Connection{URL: capture.srv.URL}, store.SettingsAudit{}, time.Now().UTC()); err != nil {
+	if _, err := lc.check(context.Background(), Connection{URL: capture.srv.URL}, store.SettingsAudit{}, time.Now().UTC()); err != nil {
 		t.Fatalf("check: %v", err)
 	}
 	got := capture.last(t)
@@ -151,7 +151,7 @@ func TestLifecycleCheckHealthPayloadCarriesNoSensitiveFields(t *testing.T) {
 			}
 		},
 	}
-	if err := lc.check(context.Background(), Connection{URL: capture.srv.URL}, store.SettingsAudit{}, time.Now().UTC()); err != nil {
+	if _, err := lc.check(context.Background(), Connection{URL: capture.srv.URL}, store.SettingsAudit{}, time.Now().UTC()); err != nil {
 		t.Fatalf("check: %v", err)
 	}
 	raw, err := json.Marshal(capture.last(t))
@@ -183,7 +183,7 @@ func TestLifecycleCheckWithoutHealthStaysCompatible(t *testing.T) {
 	})
 	capture := newCapturedCheckIns(t, h.authority)
 	lc := &Lifecycle{DB: &fakeLifecycleDB{settings: map[string][]byte{}}, Identity: holder, Version: "0.2.7-test", Ring: h.authority.KeyRing()}
-	if err := lc.check(context.Background(), Connection{URL: capture.srv.URL}, store.SettingsAudit{}, time.Now().UTC()); err != nil {
+	if _, err := lc.check(context.Background(), Connection{URL: capture.srv.URL}, store.SettingsAudit{}, time.Now().UTC()); err != nil {
 		t.Fatalf("check: %v", err)
 	}
 	if got := capture.last(t); got.Health != nil {
@@ -324,7 +324,7 @@ func TestLifecycleCheckBoundsUnresponsiveHealthCollection(t *testing.T) {
 		},
 	}
 	start := time.Now()
-	if err := lc.check(context.Background(), Connection{URL: capture.srv.URL}, store.SettingsAudit{}, time.Now().UTC()); err != nil {
+	if _, err := lc.check(context.Background(), Connection{URL: capture.srv.URL}, store.SettingsAudit{}, time.Now().UTC()); err != nil {
 		t.Fatalf("check with unresponsive health dependency: %v", err)
 	}
 	elapsed := time.Since(start)
@@ -363,7 +363,7 @@ func TestLifecycleCheckDoesNotUseChildContextForCheckIn(t *testing.T) {
 			return nil
 		},
 	}
-	if err := lc.check(context.Background(), Connection{URL: capture.srv.URL}, store.SettingsAudit{}, time.Now().UTC()); err != nil {
+	if _, err := lc.check(context.Background(), Connection{URL: capture.srv.URL}, store.SettingsAudit{}, time.Now().UTC()); err != nil {
 		t.Fatalf("check: %v", err)
 	}
 	if !parentAlive {

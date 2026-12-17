@@ -194,6 +194,26 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 			}
 		}), opts))
 	}
+	if lc := opts.LicenseLifecycle; lc != nil {
+		// "Check now": a bounded, synchronous signed check-in. Same RBAC/origin guard as the other
+		// license actions; Lifecycle.CheckNow also throttles repeat calls. The response carries a
+		// result code and a fixed message only, never the server URL or error text.
+		mux.Handle("POST /v1/instance/license/check-now", requireWriteOrigin(requireInstanceAdmin(opts, func(w http.ResponseWriter, r *http.Request, _ store.Session) {
+			out, err := lc.CheckNow(r.Context())
+			switch {
+			case err == nil:
+				writeJSON(w, http.StatusOK, out)
+			case errors.Is(err, licenseserver.ErrNotConnected):
+				writeJSON(w, http.StatusConflict, statusResponse{Status: "not_connected", Reason: "Instalasi ini tidak terhubung ke License Server (mode offline)."})
+			case errors.Is(err, licenseserver.ErrCheckInThrottled):
+				w.Header().Set("Retry-After", "10")
+				writeJSON(w, http.StatusTooManyRequests, statusResponse{Status: "rate_limited", Reason: "Tunggu beberapa detik sebelum memeriksa lagi."})
+			default:
+				slog.Warn("manual license check-in not run", "error", err)
+				writeJSON(w, http.StatusInternalServerError, statusResponse{Status: "error", Reason: "Pemeriksaan tidak dapat dijalankan."})
+			}
+		}), opts))
+	}
 	if opts.License == nil {
 		return
 	}
@@ -224,6 +244,12 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 				out.Managed = true
 				if status, stErr := opts.LicenseLifecycle.Status(ctx); stErr == nil {
 					out.ServerURL, out.LastCheckIn = status.URL, status.LastCheckIn
+					out.LastResult = status.LastResult
+					out.LastCheckInAt = status.LastAttemptAt
+					if out.LastCheckInAt == nil {
+						out.LastCheckInAt = status.LastCheckIn
+					}
+					opts.LicenseLifecycle.RequestCheckInIfStale(status)
 				} else if eff.Connection.URL != "" || eff.Connection.LastCheckIn != nil {
 					out.ServerURL, out.LastCheckIn = eff.Connection.URL, eff.Connection.LastCheckIn
 				}
@@ -262,6 +288,10 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 				out.MaintenanceUntil = &m
 			}
 			out.InstanceID = eff.Record.InstanceID
+			if !lp.IssuedAt.IsZero() {
+				ia := lp.IssuedAt.UTC().Format(time.RFC3339)
+				out.IssuedAt = &ia
+			}
 			out.Warn = eff.Connection.Unreachable && lp.ExpiresAt != nil && !lp.ExpiresAt.After(eff.EffectiveNow.Add(licenseserver.ExpiringSoonWindow))
 		}
 		writeJSON(w, http.StatusOK, out)
@@ -269,9 +299,16 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 }
 
 type licenseStateDTO struct {
-	Managed         bool       `json:"managed,omitempty"`
-	ServerURL       string     `json:"server_url,omitempty"`
-	LastCheckIn     *time.Time `json:"last_check_in,omitempty"`
+	Managed     bool       `json:"managed,omitempty"`
+	ServerURL   string     `json:"server_url,omitempty"`
+	LastCheckIn *time.Time `json:"last_check_in,omitempty"`
+	// LastCheckInAt is the time of the most recent check-in attempt of any outcome; LastResult
+	// is ok | pending_license | revoked | rejected | unreachable (empty before the first
+	// attempt of this version). IssuedAt is the issued_at of the installed license. All three
+	// are additive and admin-only (managed installations).
+	LastCheckInAt   *time.Time `json:"last_check_in_at,omitempty"`
+	LastResult      string     `json:"last_result,omitempty"`
+	IssuedAt        *string    `json:"issued_at,omitempty"`
 	Warn            bool       `json:"server_warning,omitempty"`
 	Configured      bool       `json:"configured"`
 	OverrideIgnored bool       `json:"override_ignored,omitempty"`

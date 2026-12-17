@@ -1391,6 +1391,9 @@ func (m *MemStore) RecordCheckInWithTrustCaps(_ context.Context, payload CheckIn
 		}
 		inst.CurrentSnapshot = newSnap
 	}
+	if at := parseInstalledIssuedAt(payload.InstalledIssuedAt); at != nil {
+		inst.InstalledIssuedAt = at
+	}
 	t := now
 	inst.LastCheckinAt = &t
 	inst.LastIP = clientIP

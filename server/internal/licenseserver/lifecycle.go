@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -32,11 +35,15 @@ type ApplyOptions struct {
 }
 
 type Connection struct {
-	URL         string     `json:"url"`
-	LastCheckIn *time.Time `json:"last_check_in,omitempty"`
-	Unreachable bool       `json:"unreachable"`
-	Revoked     bool       `json:"revoked"`
-	Warned      bool       `json:"warned"`
+	URL string `json:"url"`
+	// LastCheckIn is the last authenticated answer from the License Server (license, pending
+	// or revoked). LastAttemptAt/LastResult describe the most recent attempt of any outcome.
+	LastCheckIn   *time.Time `json:"last_check_in,omitempty"`
+	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
+	LastResult    string     `json:"last_result,omitempty"`
+	Unreachable   bool       `json:"unreachable"`
+	Revoked       bool       `json:"revoked"`
+	Warned        bool       `json:"warned"`
 }
 
 // LifecycleDB is the store subset needed by Lifecycle. *store.PG implements it.
@@ -65,6 +72,83 @@ type Lifecycle struct {
 	// HealthCollectionTimeout. It never bounds or cancels the network check-in itself.
 	HealthTimeout time.Duration
 	mu            sync.Mutex
+
+	reqMu       sync.Mutex // guards the debounce fields below
+	lastRequest time.Time
+	lastManual  time.Time
+
+	noAutoCheckIn bool // tests that drive a fake clock turn the background trigger off
+}
+
+// ErrLicensePending: the License Server answered but has not issued a license yet. It is a
+// normal waiting state, not a network failure.
+var ErrLicensePending = errors.New("license server did not return a license")
+
+// ErrNotConnected is returned by CheckNow when no License Server is configured (offline mode).
+var ErrNotConnected = errors.New("no license server configured")
+
+// ErrCheckInThrottled is returned by CheckNow when a manual check-in ran moments ago.
+var ErrCheckInThrottled = errors.New("check-in requested too soon")
+
+// Check-in results recorded in Connection.LastResult.
+const (
+	ResultOK          = "ok"
+	ResultPending     = "pending_license"
+	ResultRevoked     = "revoked"
+	ResultRejected    = "rejected"
+	ResultUnreachable = "unreachable"
+)
+
+const (
+	pendingRetryInterval     = 15 * time.Minute // waiting for the vendor to issue a license
+	failureRetryInterval     = time.Hour        // network/rejected errors: the old hourly retry
+	regularCheckInInterval   = 24 * time.Hour
+	checkInRequestDebounce   = 20 * time.Second // automatic triggers (register/activate/status page)
+	manualCheckInMinInterval = 10 * time.Second
+	manualCheckInTimeout     = 25 * time.Second
+	failedStatusRetrigger    = time.Minute // status endpoint re-triggers a stale failed/pending check-in
+)
+
+// CheckOutcome is the safe, UI-facing result of one check-in attempt: no URLs, no error text.
+type CheckOutcome struct {
+	Result  string    `json:"result"`
+	At      time.Time `json:"at"`
+	Message string    `json:"message"`
+}
+
+func outcomeMessage(result string) string {
+	switch result {
+	case ResultOK:
+		return "Check-in berhasil; lisensi terbaru dari License Server sudah terpasang."
+	case ResultPending:
+		return "License Server belum menerbitkan lisensi untuk instalasi ini. MDM mengecek ulang tiap 15 menit."
+	case ResultRevoked:
+		return "License Server melaporkan lisensi ini dicabut."
+	case ResultRejected:
+		return "License Server atau lisensi yang diterima ditolak. Hubungi penerbit lisensi."
+	default:
+		return "License Server tidak terjangkau. MDM akan mencoba lagi otomatis."
+	}
+}
+
+// classifyCheckErr maps a check-in error to a Result. Anything that is not a clear network or
+// server-side failure (HTTP 4xx, bad signature, bad license) counts as rejected.
+func classifyCheckErr(err error) string {
+	var he *ServerHTTPError
+	var ne net.Error
+	var ue *url.Error
+	switch {
+	case errors.Is(err, ErrLicensePending):
+		return ResultPending
+	case errors.As(err, &he):
+		if he.Code >= 500 || he.Code == http.StatusTooManyRequests || he.Code == http.StatusRequestTimeout {
+			return ResultUnreachable
+		}
+		return ResultRejected
+	case errors.As(err, &ne), errors.As(err, &ue), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
+		return ResultUnreachable
+	}
+	return ResultRejected
 }
 
 // HealthCollectionTimeout is the default budget for collecting local health before a check-in.
@@ -182,6 +266,14 @@ func (l *Lifecycle) Apply(ctx context.Context, action, server, code string, raw 
 }
 
 func (l *Lifecycle) ApplyWithOptions(ctx context.Context, action, server, code string, raw []byte, audit store.SettingsAudit, now time.Time, opts ApplyOptions) error {
+	err := l.applyLocked(ctx, action, server, code, raw, audit, now, opts)
+	if err == nil && (action == "register" || action == "activate" || action == "switch") {
+		l.RequestCheckIn() // pull the license / report the installed one without waiting for the 24h tick
+	}
+	return err
+}
+
+func (l *Lifecycle) applyLocked(ctx context.Context, action, server, code string, raw []byte, audit store.SettingsAudit, now time.Time, opts ApplyOptions) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	s, err := l.Status(ctx)
@@ -256,7 +348,8 @@ func (l *Lifecycle) ApplyWithOptions(ctx context.Context, action, server, code s
 			return err
 		}
 		s.URL = server
-		return l.check(ctx, s, audit, now)
+		_, err = l.check(ctx, s, audit, now)
+		return err
 	default:
 		return errors.New("unknown license action")
 	}
@@ -418,10 +511,21 @@ func CheckReplacementFloor(lp license.Payload, floor *store.LicenseReplacementFl
 	return nil
 }
 
-func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.SettingsAudit, now time.Time) error {
+// installedIssuedAt is the issued_at of the license currently installed, or "" when none.
+func (l *Lifecycle) installedIssuedAt(ctx context.Context) string {
+	if rec, err := l.DB.GetInstanceLicense(ctx); err == nil && rec != nil && !rec.IssuedAt.IsZero() {
+		return rec.IssuedAt.UTC().Format(time.RFC3339)
+	}
+	return ""
+}
+
+// check sends one signed check-in and, on success, persists the connection state (and the
+// license, if one came back). ErrLicensePending and other errors persist nothing: runCheck
+// records those. The caller holds l.mu.
+func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.SettingsAudit, now time.Time) (string, error) {
 	count, state, err := l.DB.InstallationTelemetry(ctx)
 	if err != nil {
-		return err
+		return "", err
 	}
 	payload := CheckInPayload{
 		ServerVersion: l.Version,
@@ -430,6 +534,7 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 		LicenseState:  state,
 		Timestamp:     now.UTC().Format(time.RFC3339),
 	}
+	payload.InstalledIssuedAt = l.installedIssuedAt(ctx)
 	if l.LastUpdateFunc != nil {
 		st, ver, at := l.LastUpdateFunc(ctx)
 		payload.LastUpdateStatus = strings.TrimSpace(st)
@@ -447,30 +552,76 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 		OverrideIgnored: l.OverrideIgnored,
 	})
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !out.Revoked && len(out.License) == 0 {
-		return errors.New("license server did not return a license")
+		return "", ErrLicensePending
 	}
 	var f *license.File
 	if !out.Revoked {
 		incoming, err := l.Verify(out.License)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if incoming.License.EffectiveFormatVersion() < 2 {
-			return license.ErrLegacyV1NotAccepted
+			return "", license.ErrLegacyV1NotAccepted
 		}
 		if err := l.rejectOlder(ctx, incoming, s); err != nil {
-			return err
+			return "", err
 		}
 		f = &incoming
 	}
-	s.LastCheckIn = &now
+	result := ResultOK
+	if out.Revoked {
+		result = ResultRevoked
+	}
+	s.LastCheckIn, s.LastAttemptAt, s.LastResult = &now, &now, result
 	s.Revoked = out.Revoked
 	s.Unreachable = false
 	s.Warned = false
-	return l.save(ctx, s, f, audit, now)
+	return result, l.save(ctx, s, f, audit, now)
+}
+
+// runCheck is check plus bookkeeping for the failure outcomes, shared by the periodic tick,
+// triggers and CheckNow. Pending is a waiting state (the server answered); every other error
+// marks the connection unreachable as before. A cancelled context (shutdown) records nothing.
+// The caller holds l.mu.
+func (l *Lifecycle) runCheck(ctx context.Context, s Connection, now time.Time) (string, error) {
+	prev := l.installedIssuedAt(ctx)
+	result, err := l.check(ctx, s, store.SettingsAudit{}, now)
+	if err == nil {
+		if cur := l.installedIssuedAt(ctx); cur != "" && cur != prev {
+			// A new license was just installed: tell the License Server right away so its
+			// delivery_state flips to "terpasang" instead of waiting for the next tick.
+			if s2, e := l.Status(ctx); e == nil {
+				_, _ = l.check(ctx, s2, store.SettingsAudit{}, now)
+			}
+		}
+		return result, nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return ResultUnreachable, err
+	}
+	result = classifyCheckErr(err)
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	s.LastAttemptAt, s.LastResult = &now, result
+	if result == ResultPending {
+		s.LastCheckIn, s.Unreachable, s.Warned = &now, false, false
+	} else {
+		s.Unreachable = true
+		if rec, e := l.DB.GetInstanceLicense(sctx); e == nil && rec != nil && rec.ExpiresAt != nil && !s.Warned && !rec.ExpiresAt.After(now.Add(ExpiringSoonWindow)) {
+			if e := l.DB.RaiseLicenseOfflineAlert(sctx, now); e == nil {
+				s.Warned = true
+			} else {
+				slog.Warn("license warning not queued", "error", e)
+			}
+		}
+	}
+	if e := l.save(sctx, s, nil, store.SettingsAudit{}, now); e != nil {
+		slog.Warn("license status not saved", "error", e)
+	}
+	return result, err
 }
 
 // TriggerCheckIn sends an immediate check-in when connected to a License Server
@@ -485,46 +636,131 @@ func (l *Lifecycle) TriggerCheckIn(ctx context.Context) error {
 	if err != nil || s.URL == "" {
 		return err
 	}
-	if err := l.check(ctx, s, store.SettingsAudit{}, time.Now().UTC()); err != nil {
+	if _, err := l.runCheck(ctx, s, time.Now().UTC()); err != nil {
 		slog.Warn("triggered license check-in failed", "error", err)
 		return err
 	}
 	return nil
 }
 
+// RequestCheckIn starts a check-in in the background and returns immediately. Requests that
+// arrive within checkInRequestDebounce of the previous one are dropped, so register/activate
+// bursts and a polled status page cannot flood the License Server.
+func (l *Lifecycle) RequestCheckIn() {
+	if l == nil || l.DB == nil || l.noAutoCheckIn {
+		return
+	}
+	l.reqMu.Lock()
+	now := time.Now()
+	if now.Sub(l.lastRequest) < checkInRequestDebounce {
+		l.reqMu.Unlock()
+		return
+	}
+	l.lastRequest = now
+	l.reqMu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), manualCheckInTimeout)
+		defer cancel()
+		_ = l.TriggerCheckIn(ctx)
+	}()
+}
+
+// RequestCheckInIfStale is for the status endpoint: when the last attempt failed or is still
+// waiting for a license, kick a (debounced, background) check-in so the page heals itself.
+func (l *Lifecycle) RequestCheckInIfStale(s Connection) {
+	if s.URL == "" || s.LastResult == ResultOK || s.LastResult == ResultRevoked {
+		return
+	}
+	if s.LastAttemptAt != nil && time.Since(*s.LastAttemptAt) < failedStatusRetrigger {
+		return
+	}
+	l.RequestCheckIn()
+}
+
+// CheckNow is the admin "check now" action: a synchronous, time-boxed check-in whose result is
+// returned in a form safe to show. It is throttled to one call per manualCheckInMinInterval.
+func (l *Lifecycle) CheckNow(ctx context.Context) (CheckOutcome, error) {
+	l.reqMu.Lock()
+	if time.Since(l.lastManual) < manualCheckInMinInterval {
+		l.reqMu.Unlock()
+		return CheckOutcome{}, ErrCheckInThrottled
+	}
+	l.lastManual = time.Now()
+	l.reqMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, manualCheckInTimeout)
+	defer cancel()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s, err := l.Status(ctx)
+	if err != nil {
+		return CheckOutcome{}, err
+	}
+	if s.URL == "" {
+		return CheckOutcome{}, ErrNotConnected
+	}
+	now := time.Now().UTC()
+	result, err := l.runCheck(ctx, s, now)
+	if err != nil {
+		slog.Warn("manual license check-in failed", "result", result, "error", err)
+	}
+	return CheckOutcome{Result: result, At: now, Message: outcomeMessage(result)}, nil
+}
+
 func (l *Lifecycle) Run(ctx context.Context) {
-	ticker := time.NewTicker(time.Hour)
-	defer ticker.Stop()
+	hourly := time.NewTicker(time.Hour)
+	retry := time.NewTicker(time.Minute)
+	defer hourly.Stop()
+	defer retry.Stop()
 	for {
 		l.tick(ctx, time.Now().UTC())
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
+		for waiting := true; waiting; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-hourly.C:
+				waiting = false
+			case <-retry.C:
+				l.checkDue(ctx, time.Now().UTC())
+			}
 		}
 	}
+}
+
+// checkInDue says whether the periodic loop should check in now: every 24h normally, every
+// 15 minutes while the vendor has not issued a license, hourly after a failure.
+func checkInDue(s Connection, now time.Time) bool {
+	if s.URL == "" {
+		return false
+	}
+	since := func(t *time.Time, every time.Duration) bool { return t == nil || now.Sub(*t) >= every }
+	switch s.LastResult {
+	case ResultPending:
+		return since(s.LastAttemptAt, pendingRetryInterval)
+	case ResultUnreachable, ResultRejected:
+		return since(s.LastAttemptAt, failureRetryInterval)
+	}
+	return since(s.LastCheckIn, regularCheckInInterval)
 }
 
 func (l *Lifecycle) tick(ctx context.Context, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.advanceHighWater(ctx, now)
+	l.checkDueLocked(ctx, now)
+}
+
+func (l *Lifecycle) checkDue(ctx context.Context, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.checkDueLocked(ctx, now)
+}
+
+func (l *Lifecycle) checkDueLocked(ctx context.Context, now time.Time) {
 	s, err := l.Status(ctx)
-	if err == nil && s.URL != "" && (s.LastCheckIn == nil || now.Sub(*s.LastCheckIn) >= 24*time.Hour) {
-		err = l.check(ctx, s, store.SettingsAudit{}, now)
-		if err != nil && ctx.Err() == nil {
-			slog.Warn("license check-in failed", "error", err)
-			s.Unreachable = true
-			if rec, e := l.DB.GetInstanceLicense(ctx); e == nil && rec != nil && rec.ExpiresAt != nil && !s.Warned && !rec.ExpiresAt.After(now.Add(ExpiringSoonWindow)) {
-				if e := l.DB.RaiseLicenseOfflineAlert(ctx, now); e == nil {
-					s.Warned = true
-				} else {
-					slog.Warn("license warning not queued", "error", e)
-				}
-			}
-			if e := l.save(ctx, s, nil, store.SettingsAudit{}, now); e != nil {
-				slog.Warn("license status not saved", "error", e)
-			}
-		}
+	if err != nil || !checkInDue(s, now) {
+		return
+	}
+	if _, err := l.runCheck(ctx, s, now); err != nil && ctx.Err() == nil {
+		slog.Warn("license check-in failed", "error", err)
 	}
 }
