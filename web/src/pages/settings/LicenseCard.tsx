@@ -1,41 +1,101 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
-import { KeyRound } from 'lucide-react'
-import { Badge, Card, MechLabel } from '../../components/ui'
+import { AlertTriangle, Ban, Check, Clock, Copy, KeyRound, Link2, RefreshCw } from 'lucide-react'
+import { Badge, Button, Card, MechLabel, cx } from '../../components/ui'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
 import {
   ApiError,
+  checkLicenseNow,
+  fetchInstanceHealth,
   fetchLicense,
-  formatAuthorityFingerprint,
-  normalizeAuthorityFingerprint,
   resolveApiBase,
   updateLicense,
   type ApiLicense,
 } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
+import { daysUntil, licenseView, type LicenseView } from '../../lib/licenseView'
 import { useSession } from '../../app/AuthSession'
+import { LicenseConnectDialog } from './LicenseConnectDialog'
+import { LicenseOfflineDialog } from './LicenseOfflineDialog'
+
+type Tone = 'ok' | 'danger' | 'warn' | 'info' | 'neutral'
+const POLL_MS = 60_000
+const RESULT_TONE: Record<string, Tone> = { ok: 'ok', pending_license: 'warn', revoked: 'danger', rejected: 'danger', unreachable: 'warn' }
+const HERO_TONE: Record<LicenseView, Tone> = { active: 'ok', pending: 'warn', revoked: 'danger', expired: 'danger', invalid: 'danger', none: 'info', error: 'neutral' }
+const HERO_ICON: Record<LicenseView, ReactNode> = {
+  active: <Check className="size-5" />, pending: <Clock className="size-5" />, revoked: <Ban className="size-5" />,
+  expired: <AlertTriangle className="size-5" />, invalid: <AlertTriangle className="size-5" />, none: <Link2 className="size-5" />,
+  error: <KeyRound className="size-5" />,
+}
+const TILE: Record<Tone, string> = { ok: 'bg-ok-soft text-ok', warn: 'bg-safety-soft text-safety-ink', danger: 'bg-danger-soft text-danger', info: 'bg-info-soft text-info', neutral: 'bg-sunken text-ink-2' }
 
 /**
- * The live license card (roadmap Fase 3, ADR 0008): what the tenant is entitled to and
- * how much of it is used. Shown only for authenticated API sessions; the sample settings
- * form below keeps its clear local-only label. "Unlicensed" is an honest state, not an
- * error — dev and pilot installs run without a license.
+ * The live license card (mockup M1, ADR 0008): one status hero, seat/edition/validity, what
+ * to do next, and the last check with "Check now". Connection details (URL, code,
+ * fingerprint) live only in the connect dialog. "Unlicensed" is an honest state, not an
+ * error: dev and pilot installs run without a license.
  */
 export function LicenseCard() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { mode, admin } = useSession()
   const base = useMemo(resolveApiBase, [])
   const [license, setLicense] = useState<ApiLicense | null>(null)
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
-  const [regURL, setRegURL] = useState('')
-  const [regCode, setRegCode] = useState('')
-  const [regFingerprint, setRegFingerprint] = useState('')
-  const [regConsent, setRegConsent] = useState(false)
+  const [connectOpen, setConnectOpen] = useState(false)
+  const [offlineOpen, setOfflineOpen] = useState(false)
+  const [installId, setInstallId] = useState('')
+  const [copied, setCopied] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const [checkNote, setCheckNote] = useState<{ tone: Tone; text: string } | null>(null)
+  const [cooldown, setCooldown] = useState(false)
   const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
-  async function apply(body: Parameters<typeof updateLicense>[1]) {
+
+  const reload = useCallback(async (signal?: AbortSignal) => {
     if (!base) return
+    try {
+      const v = await fetchLicense(base, { credentials: 'include', signal })
+      if (signal?.aborted) return
+      setLicense(v)
+      setFailed(false)
+    } catch {
+      if (!signal?.aborted) setFailed(true)
+    }
+  }, [base])
+
+  useEffect(() => {
+    if (!base || mode !== 'api') return
+    const c = new AbortController()
+    void reload(c.signal)
+    return () => c.abort()
+  }, [base, mode, reload])
+
+  const view = licenseView(license, failed)
+  const connected = Boolean(license?.server_url)
+
+  // Light polling while waiting for the operator to issue a license.
+  useEffect(() => {
+    if (view !== 'pending') return
+    const c = new AbortController()
+    const id = setInterval(() => { void reload(c.signal) }, POLL_MS)
+    return () => { clearInterval(id); c.abort() }
+  }, [view, reload])
+
+  // The installation ID is what the operator needs; the license record only has it once issued.
+  const licenseInstanceId = license?.instance_id ?? ''
+  useEffect(() => {
+    if (!base || mode !== 'api' || !license?.managed) return
+    if (licenseInstanceId) { setInstallId(licenseInstanceId); return }
+    const c = new AbortController()
+    fetchInstanceHealth(base, { credentials: 'include', signal: c.signal })
+      .then((h) => { if (!c.signal.aborted) setInstallId(h.identity?.instance_id ?? '') })
+      .catch(() => { /* the ID is a convenience; the card works without it */ })
+    return () => c.abort()
+  }, [base, mode, license?.managed, licenseInstanceId])
+
+  async function apply(body: Parameters<typeof updateLicense>[1]): Promise<boolean> {
+    if (!base) return false
     setBusy(true)
     setMessage('')
     try {
@@ -47,15 +107,15 @@ export function LicenseCard() {
             title: t('settings.license.confirmOfflineTitle'),
             danger: true,
           })
-          if (!ok) return
+          if (!ok) return false
           await updateLicense(base, { ...body, confirm_offline: true })
         } else {
           throw error
         }
       }
-      setLicense(await fetchLicense(base, { credentials: 'include' }))
-      setFailed(false)
+      await reload()
       setMessage(t('settings.license.saved'))
+      return true
     } catch (error) {
       // The two trust refusals get their own explicit, actionable message instead of a
       // generic "license error": one means the pasted value was wrong, the other means the
@@ -67,184 +127,233 @@ export function LicenseCard() {
       } else {
         setMessage(formatUserError(error, t, 'settings.license.unavailable'))
       }
+      return false
     } finally { setBusy(false) }
   }
 
-  const normalizedFingerprint = normalizeAuthorityFingerprint(regFingerprint)
-  const canRegister = Boolean(base) && !busy && regConsent && normalizedFingerprint !== '' &&
-    regURL.trim() !== '' && regCode.trim() !== ''
-
-  async function registerCentral(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault()
-    if (!base || !canRegister) return
-    await apply({
-      action: 'register',
-      url: regURL.trim(),
-      code: regCode.trim(),
-      expected_authority_fingerprint: normalizedFingerprint,
-    })
-    setRegCode('')
+  async function register(b: { url: string; code: string; fingerprint: string }) {
+    const ok = await apply({ action: 'register', url: b.url, code: b.code, expected_authority_fingerprint: b.fingerprint })
+    if (ok) { setConnectOpen(false); setCheckNote(null) }
+    return ok
   }
 
-  useEffect(() => {
-    if (!base || mode !== 'api') return
-    const c = new AbortController()
-    fetchLicense(base, { credentials: 'include', signal: c.signal })
-      .then((v) => {
-        if (!c.signal.aborted) {
-          setLicense(v)
-          setFailed(false)
-        }
+  async function importFile(file: File) {
+    let parsed: unknown
+    try {
+      if (file.size > 120 * 1024) throw new Error()
+      parsed = JSON.parse(await file.text())
+    } catch {
+      setMessage(t('settings.license.invalidFile'))
+      return
+    }
+    const serverUrl = license?.server_url ?? ''
+    if (serverUrl) {
+      const ok = await askConfirm(t('settings.license.confirmOfflineBody', { url: serverUrl }), {
+        title: t('settings.license.confirmOfflineTitle'),
+        danger: true,
       })
-      .catch(() => { if (!c.signal.aborted) setFailed(true) })
-    return () => c.abort()
-  }, [base, mode])
+      if (!ok) return
+      if (await apply({ action: 'import', file: parsed, confirm_offline: true })) setOfflineOpen(false)
+      return
+    }
+    if (await apply({ action: 'import', file: parsed })) setOfflineOpen(false)
+  }
+
+  async function checkNow() {
+    if (!base || checking || cooldown) return
+    setChecking(true)
+    setCheckNote(null)
+    try {
+      const r = await checkLicenseNow(base)
+      setCheckNote({ tone: RESULT_TONE[r.result] ?? 'neutral', text: t('settings.license.ui.result.' + r.result, { defaultValue: r.message ?? r.result }) })
+      await reload() // a successful check may have just installed the license
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 429) {
+        const secs = error.retryAfterSeconds ?? 10
+        setCheckNote({ tone: 'warn', text: t('settings.license.ui.checkWait', { seconds: secs }) })
+        setCooldown(true)
+        setTimeout(() => setCooldown(false), secs * 1000)
+      } else if (error instanceof ApiError && error.status === 409) {
+        setCheckNote({ tone: 'neutral', text: t('settings.license.ui.checkNotConnected') })
+        await reload()
+      } else {
+        setCheckNote({ tone: 'danger', text: t('settings.license.ui.checkFailed') })
+      }
+    } finally { setChecking(false) }
+  }
 
   if (!base || mode !== 'api') return null
   const canManage = license?.managed ?? Boolean(admin?.instance_admin)
   const serverUrl = license?.server_url ?? ''
-  const tone = failed || license?.state === 'expired' || license?.state === 'revoked' || license?.state === 'invalid'
-    ? 'danger'
-    : license?.state === 'valid'
-      ? 'ok'
-      : license?.state === 'grace' || license?.state === 'unavailable'
-        ? 'warn'
-        : 'neutral'
+  const lang = i18n.language
+  const fmtDate = (iso?: string) => iso ? new Date(iso).toLocaleDateString(lang, { day: 'numeric', month: 'short', year: 'numeric' }) : ''
+  const fmtDateTime = (iso?: string) => iso ? new Date(iso).toLocaleString(lang, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
+
+  if (view === 'loading') {
+    return <div className="mx-auto max-w-[1180px] px-4 pt-5 sm:px-6"><Card className="px-5 py-4 text-[13px] text-ink-3">…</Card></div>
+  }
+
+  const heroKey = view === 'none' && !canManage ? 'noneReadOnly' : view === 'active' && license?.state === 'grace' ? 'grace' : view
+  const tone = HERO_TONE[view]
+  const pillKey = heroKey === 'grace' ? 'grace' : view
+  const pillTone: Tone = heroKey === 'grace' ? 'warn' : tone
+  const hasLicense = view === 'active' || view === 'revoked' || view === 'expired' || view === 'invalid'
+  const seats = license?.seats ?? 0
+  const used = license?.devices_used ?? 0
+  const pct = seats > 0 ? Math.round((used / seats) * 100) : 0
+  const days = daysUntil(license?.expires_at)
+  const lastAt = license?.last_check_in_at ?? license?.last_check_in
+  const resultTone = RESULT_TONE[license?.last_result ?? ''] ?? 'neutral'
+  const resultText = license?.last_result ? t('settings.license.ui.result.' + license.last_result, { defaultValue: license.last_result }) : ''
+  const needsAction = view === 'pending' || view === 'revoked' || view === 'expired'
+  const shortId = installId.length > 18 ? `${installId.slice(0, 9)}…${installId.slice(-4)}` : installId
+  const link = 'text-[13px] font-semibold text-ink-2 underline-offset-2 hover:text-ink hover:underline disabled:opacity-40'
+
   return (
     <div className="mx-auto max-w-[1180px] px-4 pt-5 sm:px-6">
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <KeyRound className="size-4 text-ink-2" />
-          <MechLabel>{t('settings.license.title')}</MechLabel>
-          {license
-            ? <Badge tone={tone}>{t('settings.license.state.' + license.state, { defaultValue: license.state })}</Badge>
-            : failed && <Badge tone="danger">{t('settings.license.state.unavailable')}</Badge>}
+          <MechLabel>{t('settings.license.ui.title')}</MechLabel>
+          {view === 'none' && <Badge>{t('settings.license.ui.pill.none')}</Badge>}
+          {serverUrl && <span className="ml-auto break-all text-[13px] text-ink-3">{t('settings.license.ui.server')}: <span className="font-mono text-ink-2">{serverUrl}</span></span>}
         </div>
-        {!license || license.state === 'unavailable'
-          ? (
-            <>
-              <p className="px-5 py-3 text-[13px] text-ink-3">{t('settings.license.unavailable')}</p>
-              {(serverUrl || license?.last_check_in) && (
-                <div className="grid gap-x-6 gap-y-2 border-t border-line px-5 py-3 text-[13px] sm:grid-cols-2 lg:grid-cols-3">
-                  {serverUrl && <span className="break-all">{t('settings.license.server')}: {serverUrl}</span>}
-                  {license?.last_check_in && <span>{t('settings.license.lastCheckIn')}: {new Date(license.last_check_in).toLocaleString()}</span>}
-                </div>
-              )}
-            </>
-          )
-          : license.state === 'invalid'
-            ? (serverUrl || license.last_check_in) && (
-              <div className="grid gap-x-6 gap-y-2 px-5 py-3 text-[13px] sm:grid-cols-2 lg:grid-cols-3">
-                {serverUrl && <span className="break-all">{t('settings.license.server')}: {serverUrl}</span>}
-                {license.last_check_in && <span>{t('settings.license.lastCheckIn')}: {new Date(license.last_check_in).toLocaleString()}</span>}
-              </div>
-            )
-            : <div className="grid gap-x-6 gap-y-2 px-5 py-3 text-[13px] sm:grid-cols-2 lg:grid-cols-3">
-                <span>{t('settings.license.seats')}: <span className="font-mono">{license.devices_used}/{license.seats ?? '—'}</span></span>
-                <span>{t('settings.license.edition')}: <span className="font-mono">{license.edition ?? t('settings.license.none')}</span></span>
-                <span>{t('settings.license.term')}: <span className="font-mono">{license.term ?? t('settings.license.none')}</span></span>
-                {license.expires_at && <span>{t('settings.license.expires')}: <span className="font-mono">{license.expires_at.slice(0, 10)}</span></span>}
-                {license.maintenance_until && <span>{t('settings.license.maintenance')}: <span className="font-mono">{license.maintenance_until.slice(0, 10)}</span></span>}
-                {serverUrl && <span className="break-all">{t('settings.license.server')}: {serverUrl}</span>}
-                {license.last_check_in && <span>{t('settings.license.lastCheckIn')}: {new Date(license.last_check_in).toLocaleString()}</span>}
-              </div>}
-        {license?.override_ignored && (
-          <p role="alert" className="border-t border-line bg-safety-soft px-5 py-3 text-sm text-safety-ink">
-            {t('settings.license.overrideIgnored')}
-          </p>
-        )}
-        {license?.legacy_v1 && (
-          <p role="alert" className="border-t border-line bg-safety-soft px-5 py-3 text-sm text-safety-ink">
-            {t('settings.license.legacyV1Warning')}
-          </p>
-        )}
-        {license?.state === 'invalid' && (
-          <p role="alert" className="border-t border-line bg-danger-soft px-5 py-3 text-sm text-danger">
-            {t('settings.license.invalidReason.' + (license.error_reason ?? 'verification_failed'), {
-              defaultValue: t('settings.license.invalidReason.verification_failed'),
-            })}
-          </p>
-        )}
-        {license?.server_warning && <p role="alert" className="border-t border-line px-5 py-3 text-sm">{t('settings.license.warning')}</p>}
-        {canManage && <div className="space-y-4 border-t border-line px-5 py-4 text-sm">
-          <form className="grid gap-3" onSubmit={registerCentral} data-testid="central-registration-form">
-            <div>
-              <MechLabel>{t('settings.license.registerTitle')}</MechLabel>
-              <p className="mt-1 text-[13px] text-ink-3">{t('settings.license.registerHint')}</p>
-            </div>
-            <label className="grid gap-1">{t('settings.license.registerUrl')}
-              <input className="rounded border border-line bg-transparent px-2 py-1" type="url" required placeholder="https://"
-                value={regURL} onChange={(e) => setRegURL(e.currentTarget.value)} autoComplete="off" />
-            </label>
-            <label className="grid gap-1">{t('settings.license.registerCode')}
-              <input className="rounded border border-line bg-transparent px-2 py-1 font-mono" type="password" required autoComplete="off" maxLength={64}
-                value={regCode} onChange={(e) => setRegCode(e.currentTarget.value)} />
-            </label>
-            <label className="grid gap-1">{t('settings.license.registerFingerprint')}
-              <input className="rounded border border-line bg-transparent px-2 py-1 font-mono" type="text" required autoComplete="off" maxLength={64}
-                spellCheck={false} value={regFingerprint} onChange={(e) => setRegFingerprint(e.currentTarget.value)}
-                placeholder={t('settings.license.registerFingerprintPlaceholder')} />
-            </label>
-            {regFingerprint.trim() !== '' && normalizedFingerprint === '' && (
-              <p role="alert" className="text-danger">{t('settings.license.registerFingerprintInvalid')}</p>
-            )}
-            {normalizedFingerprint !== '' && (
-              <p className="font-mono text-[12px] break-all text-ink-3" data-testid="normalized-authority-fingerprint">
-                {formatAuthorityFingerprint(normalizedFingerprint)}
+
+        <div className={cx('flex flex-wrap items-center gap-4 px-5 py-4', view === 'none' && 'justify-center py-8 text-center')}>
+          <div className={cx('flex size-11 shrink-0 items-center justify-center rounded-card', TILE[tone])}>{HERO_ICON[view]}</div>
+          <div className={cx('min-w-0 flex-1', view === 'none' && 'basis-full flex-none')}>
+            <h3 className="font-display text-[22px] font-semibold leading-tight" data-testid="license-hero-title">{t(`settings.license.ui.hero.${heroKey}.title`)}</h3>
+            <p className={cx('mt-0.5 text-[13px] text-ink-2', view === 'none' && 'mx-auto max-w-[460px]')}>{t(`settings.license.ui.hero.${heroKey}.desc`)}</p>
+            {view === 'invalid' && (
+              <p role="alert" className="mt-2 text-[13px] text-danger">
+                {t('settings.license.invalidReason.' + (license?.error_reason ?? 'verification_failed'), {
+                  defaultValue: t('settings.license.invalidReason.verification_failed'),
+                })}
               </p>
             )}
-            <label className="flex items-start gap-2">
-              <input type="checkbox" required checked={regConsent} onChange={(e) => setRegConsent(e.currentTarget.checked)} />
-              <span>{t('settings.license.registerConsent')}</span>
-            </label>
-            <div>
-              <button className="rounded border border-line px-3 py-1 disabled:opacity-50" disabled={!canRegister}>
-                {t('settings.license.registerSubmit')}
-              </button>
-            </div>
-          </form>
-          <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => {
-            e.preventDefault()
-            const data = new FormData(e.currentTarget)
-            const code = String(data.get('code') ?? '').trim()
-            const input = e.currentTarget.elements.namedItem('code')
-            if (input instanceof HTMLInputElement) input.value = ''
-            void apply({ action: code ? 'activate' : 'switch', url: String(data.get('url')), code })
-          }}>
-            <label className="grid gap-1">{t('settings.license.server')}<input className="rounded border border-line bg-transparent px-2 py-1" name="url" type="url" required defaultValue={serverUrl} placeholder="https://" /></label>
-            <label className="grid gap-1">{t('settings.license.code')}<input className="rounded border border-line bg-transparent px-2 py-1" name="code" type="password" autoComplete="off" maxLength={256} required={!serverUrl} /></label>
-            <button className="rounded border border-line px-3 py-1 disabled:opacity-50" disabled={busy}>{t(serverUrl ? 'settings.license.switch' : 'settings.license.activate')}</button>
-          </form>
-          <div className="flex flex-wrap items-center gap-3">
-            <a className="underline" href={`${base}/v1/instance/license/request`} download>{t('settings.license.export')}</a>
-            <label className="grid gap-1">{t('settings.license.import')}<input type="file" accept=".json,application/json" disabled={busy} onChange={async (e) => {
-              const input = e.currentTarget
-              const file = input.files?.[0]
-              input.value = ''
-              if (!file) return
-              let parsed: unknown
-              try {
-                if (file.size > 120 * 1024) throw new Error()
-                parsed = JSON.parse(await file.text())
-              } catch {
-                setMessage(t('settings.license.invalidFile'))
-                return
-              }
-              if (serverUrl) {
-                const ok = await askConfirm(t('settings.license.confirmOfflineBody', { url: serverUrl }), {
-                  title: t('settings.license.confirmOfflineTitle'),
-                  danger: true,
-                })
-                if (!ok) return
-                await apply({ action: 'import', file: parsed, confirm_offline: true })
-                return
-              }
-              await apply({ action: 'import', file: parsed })
-            }} /></label>
           </div>
-          <p role="status">{message}</p>
-        </div>}
+          {view !== 'none' && view !== 'error' && <Badge tone={pillTone} data-testid="license-pill">{t(`settings.license.ui.pill.${pillKey}`)}</Badge>}
+          {view === 'error' && <Badge tone="neutral" data-testid="license-pill">{t('settings.license.ui.pill.error')}</Badge>}
+          {view === 'none' && canManage && (
+            <div className="grid basis-full justify-items-center gap-3">
+              <Button variant="primary" onClick={() => { setMessage(''); setConnectOpen(true) }}><Link2 className="size-4" />{t('settings.license.ui.connectBtn')}</Button>
+              <button type="button" className="text-[13px] text-info underline" onClick={() => { setMessage(''); setOfflineOpen(true) }}>{t('settings.license.ui.noNetwork')}</button>
+            </div>
+          )}
+        </div>
+
+        {(hasLicense || view === 'pending') && (
+          <div className="grid border-t border-line md:grid-cols-3 md:divide-x md:divide-line">
+            <div className="px-5 py-4">
+              <MechLabel>{t('settings.license.ui.seatUsage')}</MechLabel>
+              <div className="mt-2 flex items-baseline gap-1.5">
+                <span className="font-display text-[32px] font-semibold leading-none">{hasLicense ? used : '—'}</span>
+                <span className="text-[14px] text-ink-2">{hasLicense && seats > 0 ? `/ ${seats} ` : ''}{t('settings.license.ui.seatUnit')}</span>
+              </div>
+              <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-sunken" role="progressbar" aria-valuemin={0} aria-valuemax={seats || 100} aria-valuenow={Math.min(used, seats || 100)}>
+                <div className={cx('h-full rounded-full', view === 'active' ? (pct > 100 ? 'bg-danger' : 'bg-graphite') : 'bg-ink-3')} style={{ width: `${Math.min(pct, 100)}%` }} />
+              </div>
+              <p className="mt-1.5 text-[12px] text-ink-3">
+                {hasLicense && seats > 0
+                  ? used > seats
+                    ? t('settings.license.ui.seatsOver', { over: used - seats, pct })
+                    : t('settings.license.ui.seatsLeft', { free: seats - used, pct })
+                  : t('settings.license.ui.noQuota')}
+              </p>
+            </div>
+            <div className="border-t border-line px-5 py-4 md:border-t-0">
+              <MechLabel>{t('settings.license.ui.edition')}</MechLabel>
+              <p className="mt-2 font-display text-[32px] font-semibold capitalize leading-none">{hasLicense && license?.edition ? license.edition : '—'}</p>
+              {hasLicense && license?.term && <p className="mt-2.5 text-[12px] text-ink-3">{t('settings.license.ui.term', { term: license.term })}</p>}
+            </div>
+            <div className="border-t border-line px-5 py-4 md:border-t-0">
+              <MechLabel>{t('settings.license.ui.validity')}</MechLabel>
+              <p className="mt-2 font-display text-[32px] font-semibold leading-none">{hasLicense && license?.expires_at ? fmtDate(license.expires_at) : '—'}</p>
+              {hasLicense && days !== null && (
+                <p className="mt-2.5 text-[12px] text-ink-3">
+                  {view === 'revoked' ? t('settings.license.ui.notValid') : days >= 0 ? t('settings.license.ui.daysLeft', { count: days }) : t('settings.license.ui.expiredAgo', { count: -days })}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {license?.override_ignored && <p role="alert" className="border-t border-line bg-safety-soft px-5 py-3 text-sm text-safety-ink">{t('settings.license.overrideIgnored')}</p>}
+        {license?.legacy_v1 && <p role="alert" className="border-t border-line bg-safety-soft px-5 py-3 text-sm text-safety-ink">{t('settings.license.legacyV1Warning')}</p>}
+        {(license?.server_warning || heroKey === 'grace') && <p role="alert" className="border-t border-line px-5 py-3 text-sm">{license?.server_warning ? t('settings.license.warning') : t('settings.license.ui.graceNote')}</p>}
+
+        {needsAction && canManage && (
+          <div className="border-t border-line px-5 py-4">
+            <MechLabel>{t('settings.license.ui.todo')}</MechLabel>
+            <ol className="mt-3 grid gap-4">
+              <li className="flex gap-3">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-graphite text-[13px] font-bold text-on-graphite">1</span>
+                <div className="min-w-0">
+                  <p className="text-[14px] font-semibold">{t(view === 'pending' ? 'settings.license.ui.step.tellOperator' : 'settings.license.ui.step.tellOperatorRenew')}</p>
+                  <p className="text-[13px] text-ink-3">{t(view === 'pending' ? 'settings.license.ui.step.tellOperatorDesc' : 'settings.license.ui.step.tellOperatorRenewDesc')}</p>
+                  {installId && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <span className="sr-only">{t('settings.license.ui.installId')}</span>
+                      <code className="rounded-ctl bg-sunken px-2 py-1 font-mono text-[13px]" title={installId} data-testid="license-install-id">{shortId}</code>
+                      <Button size="sm" onClick={() => { void navigator.clipboard?.writeText(installId); setCopied(true); setTimeout(() => setCopied(false), 1500) }}>
+                        {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}{copied ? t('settings.license.ui.copied') : t('settings.license.ui.copyId')}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </li>
+              <li className="flex gap-3">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-full border border-line-strong text-[13px] font-bold">2</span>
+                <div>
+                  <p className="text-[14px] font-semibold">{t(connected ? 'settings.license.ui.step.checkNow' : 'settings.license.ui.step.uploadOffline')}</p>
+                  <p className="text-[13px] text-ink-3">{t(connected ? 'settings.license.ui.step.checkNowDesc' : 'settings.license.ui.step.uploadOfflineDesc')}</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        )}
+
+        {view !== 'none' && canManage && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-3 border-t border-line bg-sunken/40 px-5 py-3">
+            {connected && (
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5" aria-live="polite">
+                <MechLabel>{t('settings.license.ui.lastChecked')}</MechLabel>
+                <span className="text-[13px] font-semibold" data-testid="license-last-checked">{lastAt ? fmtDateTime(lastAt) : t('settings.license.ui.neverChecked')}</span>
+                {(checkNote || resultText) && (
+                  <Badge tone={checkNote?.tone ?? resultTone} className="h-auto min-h-[22px] whitespace-normal py-0.5 font-medium" data-testid="license-check-result">{checkNote?.text ?? resultText}</Badge>
+                )}
+              </div>
+            )}
+            <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
+              <button type="button" className={link} onClick={() => { setMessage(''); setOfflineOpen(true) }}>{t('settings.license.ui.offlineBtn')}</button>
+              {connected
+                ? <>
+                    <button type="button" className={link} onClick={() => { setMessage(''); setConnectOpen(true) }}>{t('settings.license.ui.changeServerBtn')}</button>
+                    <button type="button" className={link} onClick={() => { setMessage(''); setOfflineOpen(true) }}>{t('settings.license.ui.disconnectBtn')}</button>
+                  </>
+                : <button type="button" className={link} onClick={() => { setMessage(''); setConnectOpen(true) }}>{t('settings.license.ui.connectBtn')}</button>}
+              {connected && (
+                <Button variant="primary" onClick={() => void checkNow()} disabled={checking || cooldown} data-testid="license-check-now">
+                  <RefreshCw className={cx('size-4', checking && 'animate-spin')} />{checking ? t('settings.license.ui.checking') : t('settings.license.ui.checkNowBtn')}
+                </Button>
+              )}
+            </div>
+          </div>
+        )}
+        {message && !connectOpen && !offlineOpen && <p role="status" className="border-t border-line px-5 py-3 text-[13px]">{message}</p>}
       </Card>
+      {view !== 'none' && view !== 'error' && canManage && (
+        <p className="mt-3 rounded-card border border-line px-4 py-2.5 text-[12px] text-ink-3">{t('settings.license.ui.autoNote')}</p>
+      )}
+      {canManage && (
+        <>
+          <LicenseConnectDialog open={connectOpen} busy={busy} error={connectOpen ? message : ''} installId={installId}
+            onClose={() => setConnectOpen(false)} onRegister={register}
+            onOffline={() => { setConnectOpen(false); setOfflineOpen(true) }} />
+          <LicenseOfflineDialog open={offlineOpen} busy={busy} base={base} serverUrl={serverUrl}
+            message={offlineOpen ? message : ''} onClose={() => setOfflineOpen(false)} onFile={(f) => void importFile(f)} />
+        </>
+      )}
       {confirmDialog}
     </div>
   )

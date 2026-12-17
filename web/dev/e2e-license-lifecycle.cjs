@@ -38,21 +38,24 @@ async function main() {
     await page.locator('input[autocomplete="username"]').fill('owner@sinarlogam.example')
     await page.locator('input[autocomplete="current-password"]').fill('dev-password-change-me')
     await page.getByRole('button',{ name:'Continue', exact:true }).click()
-    await page.getByLabel('License server URL').fill(a)
-    await page.getByLabel('Activation code').fill(activation.code)
-    const change = async name => {
-      const response = page.waitForResponse(r => r.url() === `${mdm}/v1/instance/license` && r.request().method() === 'POST')
-      await page.getByRole('button',{ name, exact:true }).click()
-      const result = await response
-      assert.equal(result.status(), 204, await result.text())
-      await page.getByText('License settings saved.',{ exact:true }).waitFor()
+    // The card's connect dialog only offers fingerprint-confirmed registration; the legacy
+    // activate/switch actions stay on the API, so drive them with the signed-in browser session.
+    const change = async (action, url, code) => {
+      const result = await page.evaluate(async ([m, body]) => {
+        const r = await fetch(m + '/v1/instance/license', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+        return { status: r.status, text: await r.text() }
+      }, [mdm, { action, url, code: code ?? '' }])
+      assert.equal(result.status, 204, result.text)
+      await page.reload()
     }
-    await change('Activate online')
+    await change('activate', a, activation.code)
+    await page.getByTestId('license-hero-title').waitFor()
     const state = () => central(context.request,mdm,'GET','/v1/license',undefined,200)
     const initial = await state()
     assert.equal(initial.seats,50)
     assert.equal(initial.server_url,a)
     console.log('ok: activation in Chrome, 50 seats')
+    await page.getByRole('button',{ name:'Offline mode…', exact:true }).click()
     const checkpoint = await page.getByRole('link',{ name:'Download offline request' })
     const download = page.waitForEvent('download')
     await checkpoint.click()
@@ -75,14 +78,14 @@ async function main() {
     await login(b)
     const renewal = await central(context.request,b,'POST',`/v1/installations/${initial.instance_id}/licenses`,{ seats:80, edition:'enterprise',term:'monthly',months:2 },201)
     assert.equal(renewal.seats,80)
-    await page.getByLabel('License server URL').fill(b)
-    await change('Change license server')
+    await change('switch', b)
     const switched = await state()
     assert.equal(switched.seats,80)
     assert.equal(switched.server_url,b)
     assert.ok(switched.last_check_in)
     console.log('ok: switched via Chrome; renewal 80 seats and verified check-in')
     const offline = await central(context.request,b,'POST','/v1/offline/sign',{ customer_id:customer.id,seats:90,edition:'enterprise',term:'monthly',months:3,request },201)
+    await page.getByRole('button',{ name:'Offline mode…', exact:true }).click()
     const filePayload = { name:'license.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(offline.license)) }
     await page.getByLabel('Upload signed license').setInputFiles(filePayload)
     await page.getByTestId('confirm-dialog-cancel').click()

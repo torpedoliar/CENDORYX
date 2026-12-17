@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Self-contained Playwright E2E harness for PR-A1b (LicenseCard recovery & warning UI):
-// Verifies LicenseCard renders recovery controls (Activate online, Download offline request,
-// Upload signed license), danger/warn badges, and invalid/legacy_v1 banners across all
-// degraded states (invalid, revoked, expired, unlicensed, unavailable, and HTTP 500 error).
+// Self-contained Playwright E2E harness for the LicenseCard (mockups M1/M2, mocked API):
+// every status (active, grace, pending, revoked, expired, invalid, not connected, error),
+// "Check now" (ok / 429 / 409), the connect wizard (fingerprint contract), the offline
+// dialog, and the 60 s pending poll. Set SHOT_DIR to also save a screenshot per status.
 //
 // Usage (from web/, after `pnpm build`):
-//   node dev/e2e-license-card-recovery.cjs
+//   node dev/e2e-license-card-recovery.cjs   (optional: SHOT_DIR=E:\\path\\to\\shots)
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -51,112 +51,195 @@ function startStaticServer(dir) {
   });
 }
 
+const SHOT_DIR = process.env.SHOT_DIR;
+const SERVER = 'https://lisensi.cendoryx.example';
+const INSTALL_ID = 'inst-c70d3a91e5b24f08a6d19b7c42e092f0';
+const iso = (days) => new Date(Date.now() + days * 86400000).toISOString();
+const ago = (mins) => new Date(Date.now() - mins * 60000).toISOString();
+const lic = (state, extra = {}) => ({ configured: true, managed: true, state, devices_used: 62, ...extra });
+const full = { edition: 'professional', term: 'annual', seats: 75, expires_at: iso(45), server_url: SERVER, last_check_in: ago(3), last_check_in_at: ago(3), last_result: 'ok' };
+
+const cases = [
+  { name: 'aktif', lang: 'id', body: lic('valid', full), title: 'Lisensi aktif', pill: 'Aktif', text: ['62', '/ 75 seat', 'Professional', '13 seat tersisa · 83% terpakai'], noText: ['Yang perlu dilakukan'] },
+  { name: 'grace', lang: 'id', body: lic('grace', { ...full, expires_at: iso(-3), last_result: 'unreachable' }), title: 'Lisensi aktif (masa tenggang)', pill: 'Masa tenggang' },
+  { name: 'menunggu', lang: 'id', body: lic('unlicensed', { devices_used: 0, server_url: SERVER, last_check_in_at: ago(1), last_result: 'pending_license' }), title: 'Menunggu lisensi', pill: 'Menunggu lisensi', text: ['Yang perlu dilakukan', 'Belum ada kuota', 'Terhubung — belum ada lisensi diterbitkan', 'inst-c70d…92f0'] },
+  { name: 'dicabut', lang: 'id', body: lic('revoked', { ...full, last_result: 'revoked' }), title: 'Lisensi dicabut', pill: 'Dicabut', text: ['hanya-baca', 'Yang perlu dilakukan', 'Lisensi dicabut oleh License Server'] },
+  { name: 'kedaluwarsa', lang: 'id', body: lic('expired', { ...full, expires_at: iso(-12), last_result: 'ok' }), title: 'Lisensi kedaluwarsa', pill: 'Kedaluwarsa', text: ['Yang perlu dilakukan', 'berakhir 12 hari lalu'] },
+  { name: 'tidak-valid', lang: 'id', body: lic('invalid', { error_reason: 'instance_mismatch', server_url: SERVER, last_check_in_at: ago(5), last_result: 'ok' }), title: 'Lisensi tidak valid', pill: 'Tidak valid', text: ['ID instansi server ini'] },
+  { name: 'belum-terhubung', lang: 'id', body: lic('unlicensed', { devices_used: 0 }), title: 'Hubungkan ke License Server', pill: null, text: ['Belum terhubung', 'Tidak ada jaringan?'] },
+  { name: 'offline-aktif', lang: 'id', body: lic('valid', { ...full, server_url: undefined, last_check_in: undefined, last_check_in_at: undefined, last_result: undefined }), title: 'Lisensi aktif', pill: 'Aktif', text: ['Hubungkan ke License Server'], noSel: ['[data-testid=license-check-now]'] },
+  { name: 'gagal-500', lang: 'id', status: 500, body: { status: 'error', reason: 'db down' }, title: 'Status lisensi tidak tersedia', pill: 'Tidak tersedia' },
+  { name: 'aktif-en', lang: 'en', body: lic('valid', { ...full, legacy_v1: true }), title: 'License active', pill: 'Active', text: ['This installation is using a legacy v1 license.', 'Professional', 'Check now', 'Offline mode…'] },
+  { name: 'menunggu-en', lang: 'en', body: lic('unlicensed', { devices_used: 0, server_url: SERVER, last_result: 'pending_license', last_check_in_at: ago(1) }), title: 'Awaiting license', pill: 'Awaiting license', text: ['What to do', 'Copy ID'] },
+];
+
+async function mount(browser, dashboard, lang, state) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  await context.addInitScript((l) => localStorage.setItem('cendoryx.lang', l), lang);
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on('pageerror', (e) => pageErrors.push(String(e)));
+  state.posts = [];
+  await page.route('**/v1/**', async (route) => {
+    const req = route.request();
+    const p = new URL(req.url()).pathname;
+    if (p === '/v1/auth/me') {
+      return route.fulfill({ json: { admin: { id: '00000000-0000-0000-0000-0000000000a1', tenant_id: '00000000-0000-0000-0000-000000000011', role: 'owner', email: 'budi@nusantara.example', display_name: 'Budi Santoso', instance_admin: true }, expires_at: '2026-12-30T00:00:00Z' } });
+    }
+    if (p === '/v1/license') return route.fulfill({ status: state.status ?? 200, json: state.body });
+    if (p === '/v1/instance/health') return route.fulfill({ json: { identity: { instance_id: INSTALL_ID } } });
+    if (p === '/v1/instance/license/check-now') { state.posts.push('check-now'); return state.checkNow(route); }
+    if (p === '/v1/instance/license' && req.method() === 'POST') { state.posts.push(JSON.parse(req.postData())); return state.update ? state.update(route) : route.fulfill({ status: 204 }); }
+    if (p === '/v1/settings') return route.fulfill({ json: { offline_threshold_minutes: 60, default_offline_threshold_minutes: 60, alert_email_to: null, alert_telegram_chat_id: null } });
+    return route.fulfill({ status: 404, json: { status: 'not_found', reason: 'stubbed' } });
+  });
+  await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/settings`, { waitUntil: 'domcontentloaded' });
+  return { context, page, pageErrors };
+}
+
 (async () => {
   assert.ok(fs.existsSync(path.join(distDir, 'index.html')), 'web/dist/index.html missing; run pnpm build first');
+  if (SHOT_DIR) fs.mkdirSync(SHOT_DIR, { recursive: true });
   const { server, url: dashboard } = await startStaticServer(distDir);
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
-
-  const cases = [
-    {
-      name: 'invalid_v1_cutoff',
-      status: 200,
-      body: { configured: true, managed: true, state: 'invalid', error_reason: 'v1_cutoff', devices_used: 3 },
-      expectText: 'Legacy v1 licenses are no longer accepted.',
-      expectBadge: 'Invalid — read-only',
-    },
-    {
-      name: 'legacy_v1_warning',
-      status: 200,
-      body: { configured: true, managed: true, state: 'valid', legacy_v1: true, edition: 'professional', term: 'annual', seats: 25, devices_used: 3 },
-      expectText: 'This installation is using a legacy v1 license.',
-      expectBadge: 'Valid',
-    },
-    {
-      name: 'revoked',
-      status: 200,
-      body: { configured: true, managed: true, state: 'revoked', edition: 'enterprise', term: 'annual', seats: 50, devices_used: 5, server_url: 'https://ls.example' },
-      expectBadge: 'Revoked — read-only',
-    },
-    {
-      name: 'expired',
-      status: 200,
-      body: { configured: true, managed: true, state: 'expired', edition: 'enterprise', term: 'monthly', seats: 50, devices_used: 5 },
-      expectBadge: 'Expired — read-only',
-    },
-    {
-      name: 'unlicensed',
-      status: 200,
-      body: { configured: true, managed: true, state: 'unlicensed', devices_used: 0 },
-      expectBadge: 'Unlicensed',
-    },
-    {
-      name: 'unavailable_200',
-      status: 200,
-      body: { configured: true, managed: true, state: 'unavailable', error_reason: 'unavailable', devices_used: 0 },
-      expectText: 'License state could not be read from the API.',
-      expectBadge: 'Unavailable',
-    },
-    {
-      name: 'fetch_500_failed',
-      status: 500,
-      body: { status: 'error', reason: 'db down' },
-      expectText: 'License state could not be read from the API.',
-      expectBadge: 'Unavailable',
-    },
-  ];
-
   try {
     for (const tc of cases) {
-      const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-      await context.addInitScript(() => localStorage.setItem('cendoryx.lang', 'en'));
-      const page = await context.newPage();
-      const pageErrors = [];
-      page.on('pageerror', (e) => pageErrors.push(String(e)));
+      const state = { body: tc.body, status: tc.status };
+      const { context, page, pageErrors } = await mount(browser, dashboard, tc.lang, state);
+      await page.getByTestId('license-hero-title').waitFor({ timeout: 8000 });
+      assert.equal(await page.getByTestId('license-hero-title').innerText(), tc.title, tc.name);
+      if (tc.pill) assert.equal(await page.getByTestId('license-pill').innerText(), tc.pill, tc.name);
+      const card = page.locator('main').first();
+      await page.waitForLoadState("networkidle");
+      const bodyText = (await page.locator("body").innerText()).toLowerCase();
+      for (const x of tc.text ?? []) assert.ok(bodyText.includes(x.toLowerCase()), `${tc.name}: missing "${x}"`);
+      for (const x of tc.noText ?? []) assert.ok(!bodyText.includes(x.toLowerCase()), `${tc.name}: unexpected "${x}"`);
+      for (const x of tc.noSel ?? []) assert.equal(await page.locator(x).count(), 0, `${tc.name}: unexpected ${x}`);
+      // No horizontal clipping of the card at the mockup width.
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.ok(overflow <= 0, `${tc.name}: horizontal overflow ${overflow}`);
+      if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, `m1-${tc.name}.png`) });
+      assert.deepEqual(pageErrors, [], `${tc.name} page errors`);
+      void card;
+      console.log(`ok: LicenseCard ${tc.name}`);
+      await context.close();
+    }
 
-      await page.route('**/v1/**', async (route) => {
-        const req = route.request();
-        const p = new URL(req.url()).pathname;
-        if (p === '/v1/auth/me') {
-          return route.fulfill({
-            json: {
-              admin: {
-                id: '00000000-0000-0000-0000-0000000000a1',
-                tenant_id: '00000000-0000-0000-0000-000000000011',
-                role: 'owner',
-                email: 'owner@sinarlogam.example',
-                display_name: 'Owner',
-                instance_admin: true,
-              },
-              expires_at: '2026-12-30T00:00:00Z',
-            },
-          });
-        }
-        if (p === '/v1/license') {
-          return route.fulfill({ status: tc.status, json: tc.body });
-        }
-        if (p === '/v1/settings') {
-          return route.fulfill({ json: { offline_threshold_minutes: 60, default_offline_threshold_minutes: 60, alert_email_to: null, alert_telegram_chat_id: null } });
-        }
+    // Check now: success flips the card to active (refetch), 429 cools down, 409 explains.
+    {
+      const state = { body: cases[2].body };
+      state.checkNow = async (route) => { state.body = lic('valid', { ...full, last_result: 'ok' }); return route.fulfill({ json: { result: 'ok', at: new Date().toISOString(), message: 'ok' } }); };
+      const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      await page.getByTestId('license-hero-title').waitFor();
+      await page.getByTestId('license-check-now').click();
+      await page.getByText('Lisensi aktif', { exact: true }).waitFor();
+      assert.ok(state.posts.includes('check-now'));
+      if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'm1-menunggu-setelah-periksa.png') });
+      assert.deepEqual(pageErrors, []);
+      console.log('ok: Check now installs the license and refreshes the card');
+      await context.close();
+    }
+    {
+      const state = { body: cases[2].body };
+      state.checkNow = (route) => route.fulfill({ status: 429, headers: { 'Retry-After': '10' }, json: { status: 'rate_limited', reason: 'Tunggu' } });
+      const { context, page } = await mount(browser, dashboard, 'id', state);
+      await page.getByTestId('license-check-now').click();
+      await page.getByText('Tunggu 10 dtk sebelum memeriksa lagi.').waitFor();
+      assert.equal(await page.getByTestId('license-check-now').isDisabled(), true);
+      if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'm1-periksa-429.png') });
+      console.log('ok: Check now 429 shows the wait and disables the button');
+      await context.close();
+    }
+    {
+      const state = { body: cases[2].body };
+      state.checkNow = (route) => route.fulfill({ status: 409, json: { status: 'not_connected', reason: 'offline' } });
+      const { context, page } = await mount(browser, dashboard, 'id', state);
+      await page.getByTestId('license-check-now').click();
+      await page.getByText('Instalasi ini tidak terhubung ke License Server (mode offline).').waitFor();
+      console.log('ok: Check now 409 explains offline mode');
+      await context.close();
+    }
+
+    // Pending poll: ~60 s while awaiting a license, driven by the fake clock.
+    {
+      const state = { body: cases[2].body };
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      await context.addInitScript(() => localStorage.setItem('cendoryx.lang', 'id'));
+      const page = await context.newPage();
+      await page.clock.install();
+      let licenseGets = 0;
+      await page.route('**/v1/**', (route) => {
+        const p = new URL(route.request().url()).pathname;
+        if (p === '/v1/auth/me') return route.fulfill({ json: { admin: { id: 'a', tenant_id: 't', role: 'owner', email: 'o@x.example', display_name: 'O', instance_admin: true }, expires_at: '2026-12-30T00:00:00Z' } });
+        if (p === '/v1/license') { licenseGets++; return route.fulfill({ json: state.body }); }
+        if (p === '/v1/instance/health') return route.fulfill({ json: { identity: { instance_id: INSTALL_ID } } });
         return route.fulfill({ status: 404, json: { status: 'not_found', reason: 'stubbed' } });
       });
-
       await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/settings`, { waitUntil: 'domcontentloaded' });
-      try {
-        await page.getByText(tc.expectBadge, { exact: true }).waitFor({ timeout: 8000 });
-      } catch (err) {
-        const txt = await page.locator('body').innerText().catch(() => '');
-        console.error(`DEBUG [${tc.name}] url=${page.url()} body=${txt.slice(0, 600)}`);
-        throw err;
-      }
-      if (tc.expectText) {
-        await page.getByText(tc.expectText).waitFor();
-      }
-      // Recovery controls MUST stay visible in every state.
-      await page.getByLabel('License server URL').waitFor();
-      await page.getByRole('link', { name: 'Download offline request' }).waitFor();
-      await page.getByLabel('Upload signed license').waitFor();
-      assert.deepEqual(pageErrors, [], `${tc.name} page errors`);
-      console.log(`ok: LicenseCard ${tc.name}`);
+      await page.getByTestId('license-hero-title').waitFor();
+      const before = licenseGets;
+      state.body = lic('valid', { ...full });
+      await page.clock.fastForward(61000);
+      await page.getByText('Lisensi aktif', { exact: true }).waitFor();
+      assert.ok(licenseGets > before);
+      console.log('ok: pending state polls and picks up the issued license');
+      await context.close();
+    }
+
+    // Connect wizard: opens from "not connected", keeps the fingerprint/consent contract.
+    {
+      const state = { body: cases[6].body };
+      const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      await page.getByRole('button', { name: 'Hubungkan ke License Server' }).click();
+      const dlg = page.getByRole('dialog');
+      await dlg.getByRole('button', { name: 'Lanjut' }).waitFor();
+      assert.equal(await dlg.getByRole('button', { name: 'Lanjut' }).isDisabled(), true);
+      await dlg.getByLabel('URL Server Lisensi (HTTPS)').fill(SERVER);
+      if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'm2-1.png') });
+      await dlg.getByRole('button', { name: 'Lanjut' }).click();
+      await dlg.getByLabel('Kode registrasi sekali pakai').fill('REG-CODE-123');
+      if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'm2-2.png') });
+      await dlg.getByRole('button', { name: 'Lanjut' }).click();
+      const submit = dlg.getByRole('button', { name: 'Hubungkan', exact: true });
+      assert.equal(await submit.isDisabled(), true);
+      await dlg.getByLabel('Fingerprint otoritas (dari operator)').fill('xyz');
+      await dlg.getByText('Fingerprint harus tepat 64 karakter heksadesimal.').waitFor();
+      const fp = '5339 5E45 A1C7 08B2 9D4F 61E0 7A3C 2B88'.replace(/ /g, '').toLowerCase().padEnd(64, '0');
+      await dlg.getByLabel('Fingerprint otoritas (dari operator)').fill(fp.toUpperCase());
+      assert.equal(await submit.isDisabled(), true, 'consent is required');
+      await dlg.getByRole('checkbox').check();
+      if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'm2-3.png') });
+      state.update = (route) => route.fulfill({ status: 400, json: { status: 'authority_fingerprint_mismatch', reason: 'mismatch' } });
+      await submit.click();
+      await dlg.getByText('Registrasi ditolak: fingerprint otoritas server').waitFor();
+      if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'm2-3-ditolak.png') });
+      assert.deepEqual(state.posts[0], { action: 'register', url: SERVER, code: 'REG-CODE-123', expected_authority_fingerprint: fp });
+      state.update = (route) => { state.body = lic('unlicensed', { devices_used: 0, server_url: SERVER, last_result: 'pending_license' }); return route.fulfill({ status: 204 }); };
+      await dlg.getByRole('button', { name: 'Kembali' }).click();
+      await dlg.getByLabel('Kode registrasi sekali pakai').fill('REG-CODE-456');
+      await dlg.getByRole('button', { name: 'Lanjut' }).click();
+      await dlg.getByRole('button', { name: 'Hubungkan', exact: true }).click();
+      await page.getByTestId('license-hero-title').filter({ hasText: 'Menunggu lisensi' }).waitFor();
+      await page.getByRole('dialog').waitFor({ state: 'detached' });
+      assert.equal(state.posts[1].code, 'REG-CODE-456');
+      assert.deepEqual(pageErrors, []);
+      console.log('ok: connect wizard keeps the fingerprint contract and ends in Menunggu lisensi');
+      await context.close();
+    }
+
+    // Offline dialog wraps the request download + file upload (and confirms leaving the server).
+    {
+      const state = { body: cases[0].body };
+      const { context, page } = await mount(browser, dashboard, 'id', state);
+      await page.getByRole('button', { name: 'Mode offline…' }).click();
+      const dlg = page.getByRole('dialog');
+      await dlg.getByRole('link', { name: 'Unduh permintaan offline' }).waitFor();
+      if (SHOT_DIR) await page.screenshot({ path: path.join(SHOT_DIR, 'm2-offline.png') });
+      await dlg.getByLabel('Unggah berkas lisensi bertanda tangan digital').setInputFiles({ name: 'license.json', mimeType: 'application/json', buffer: Buffer.from('{"license":{}}') });
+      await page.getByTestId('confirm-dialog-proceed').click();
+      await page.getByTestId('confirm-dialog-proceed').waitFor({ state: 'detached' });
+      assert.deepEqual(state.posts[0], { action: 'import', file: { license: {} }, confirm_offline: true });
+      console.log('ok: offline dialog upload asks for confirmation and posts import');
       await context.close();
     }
   } finally {

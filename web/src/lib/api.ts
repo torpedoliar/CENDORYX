@@ -1614,7 +1614,27 @@ export type ApiLicense = {
   managed?: boolean
   server_url?: string
   last_check_in?: string
+  /** Time of the latest check-in attempt of any outcome (admin only, phase 1). */
+  last_check_in_at?: string
+  /** ok | pending_license | revoked | rejected | unreachable; empty before the first attempt. */
+  last_result?: string
+  issued_at?: string
   server_warning?: boolean
+}
+
+export type LicenseCheckNowResult = { result: string; at: string; message?: string }
+
+/** Runs a synchronous signed check-in. 409 not_connected and 429 (Retry-After) arrive as ApiError. */
+export async function checkLicenseNow(base: string): Promise<LicenseCheckNowResult> {
+  const res = await fetch(base + '/v1/instance/license/check-now', { method: 'POST', credentials: 'include', signal: AbortSignal.timeout(30000) })
+  if (!res.ok) {
+    const err = await readApiError(res)
+    const header = Number(res.headers.get('Retry-After'))
+    throw header > 0 && err.retryAfterSeconds === undefined
+      ? new ApiError(err.status, err.reason, header, err.code, undefined, undefined, err.requestId)
+      : err
+  }
+  return (await res.json()) as LicenseCheckNowResult
 }
 
 export type LicenseUpdateAction = 'register' | 'activate' | 'switch' | 'import'
