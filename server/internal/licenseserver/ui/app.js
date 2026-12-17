@@ -6,6 +6,8 @@
     codes: [],
     registrationCodes: [],
     authorityFingerprint: '',
+    overview: null,
+    customerFilter: '',
     selectedInstallation: null,
     selectedInstallationActivity: [],
     selectedInstallationTasks: [],
@@ -139,11 +141,29 @@
     return s;
   }
 
+  const DELIVERY_LABELS = {
+    belum_terbit: ['Belum terbit', ''],
+    terbit_belum_diambil: ['Terbit belum diambil MDM', 'warn'],
+    terpasang: ['Terpasang di MDM', 'ok'],
+    dicabut: ['Dicabut', 'bad']
+  };
+
+  function deliveryPill(inst) {
+    const d = DELIVERY_LABELS[inst && inst.delivery_state] || DELIVERY_LABELS.belum_terbit;
+    return pill(d[0], d[1]);
+  }
+
   function renderCustomers() {
     const tbody = $('customers-table').querySelector('tbody');
     clearEl(tbody);
+    const q = ($('customer-search').value || '').trim().toLowerCase();
+    let shown = 0;
     for (const c of state.customers) {
+      if (q && ![c.name, c.contact_name, c.contact_email, c.notes].join(' ').toLowerCase().includes(q)) continue;
+      shown++;
       const tr = document.createElement('tr');
+      tr.className = 'clickable-row';
+      tr.onclick = () => navigate('customer/' + c.id);
       const tdName = document.createElement('td');
       const strong = document.createElement('strong');
       strong.textContent = c.name;
@@ -157,11 +177,14 @@
       tr.appendChild(tdName);
       tr.appendChild(cell([c.contact_name, c.contact_email].filter(Boolean).join(' · ') || '—'));
       tr.appendChild(cell(String(c.installation_count || 0)));
+      const active = state.installations.filter((i) => i.customer_id === c.id && i.latest_license && !i.latest_license.revoked_at).length;
+      tr.appendChild(cell(String(active)));
       const tdSt = document.createElement('td');
       tdSt.appendChild(pill(c.active ? 'Aktif' : 'Nonaktif', c.active ? 'ok' : 'bad'));
       tr.appendChild(tdSt);
       tbody.appendChild(tr);
     }
+    $('customers-nomatch').classList.toggle('hidden', !(q && state.customers.length && !shown));
 
     for (const selId of ['code-customer', 'offline-customer', 'rekey-customer', 'reg-code-customer']) {
       const sel = $(selId);
@@ -182,6 +205,7 @@
     clearEl(tbody);
     const canWrite = state.operator && (state.operator.role === 'owner' || state.operator.role === 'operator');
     for (const inst of state.installations) {
+      if (state.customerFilter && inst.customer_id !== state.customerFilter) continue;
       const tr = document.createElement('tr');
       const tdId = document.createElement('td');
       const nameEl = document.createElement('strong');
@@ -360,6 +384,7 @@
       return;
     }
     for (const cust of state.customers) {
+      if (state.customerFilter && cust.id !== state.customerFilter) continue;
       const group = document.createElement('section');
       group.className = 'customer-group';
       const head = document.createElement('div');
@@ -382,7 +407,7 @@
         const table = document.createElement('table');
         const thead = document.createElement('thead');
         const hr = document.createElement('tr');
-        for (const label of ['Server', 'Status', 'Terakhir Terlihat', 'Lisensi', 'Peringatan']) hr.appendChild(cell(label));
+        for (const label of ['Server', 'Status', 'Check-in terakhir', 'Lisensi', 'Penyaluran', 'Peringatan']) hr.appendChild(cell(label));
         thead.appendChild(hr);
         table.appendChild(thead);
         const tbody = document.createElement('tbody');
@@ -409,6 +434,9 @@
           tr.appendChild(cell(inst.latest_license
             ? inst.latest_license.edition + ' (' + inst.latest_license.seats + ')' + (inst.latest_license.revoked_at ? ' · dicabut' : '')
             : 'Belum ada'));
+          const tdDel = document.createElement('td');
+          tdDel.appendChild(deliveryPill(inst));
+          tr.appendChild(tdDel);
           const tdWarn = document.createElement('td');
           if (inst.duplicate_warning) tdWarn.appendChild(pill('Identitas Ganda', 'bad'));
           if (inst.expiring_soon) tdWarn.appendChild(pill('Segera Habis', 'warn'));
@@ -828,6 +856,7 @@
     clearEl(tbody);
     const canWrite = state.operator && (state.operator.role === 'owner' || state.operator.role === 'operator');
     for (const rc of state.registrationCodes) {
+      if (state.customerFilter && rc.customer_id !== state.customerFilter) continue;
       const tr = document.createElement('tr');
       tr.appendChild(cell(rc.code_prefix || rc.id.slice(0, 8), 'mono'));
       tr.appendChild(cell((rc.customer_name || rc.customer_id) + (rc.label ? ' · ' + rc.label : '')));
@@ -1443,7 +1472,7 @@
   }
 
   async function fetchConsoleData(op) {
-    const [cust, inst, codes, regCodes, authorityInfo, keys, rels, aud] = await Promise.all([
+    const [cust, inst, codes, regCodes, authorityInfo, keys, rels, aud, ov] = await Promise.all([
       api('GET', '/v1/customers'),
       api('GET', '/v1/installations'),
       api('GET', '/v1/activation-codes'),
@@ -1451,7 +1480,8 @@
       api('GET', '/v1/authority/info'),
       api('GET', '/v1/authority-keys'),
       api('GET', '/v1/releases'),
-      api('GET', '/v1/audit')
+      api('GET', '/v1/audit'),
+      api('GET', '/v1/overview').catch(() => null)
     ]);
     if (state.operator !== op) return;
     state.customers = cust.data.customers || [];
@@ -1464,6 +1494,7 @@
     state.releases = rels.data.releases || [];
     state.recoveryPackStale = Boolean(keys.data.recovery_pack_stale);
     state.audit = aud.data.entries || [];
+    state.overview = ov ? ov.data : null;
     if (state.operator && state.operator.role === 'owner') {
       const [ops, sets, bks, rtoks, su] = await Promise.all([
         api('GET', '/v1/operators'),
@@ -1482,6 +1513,7 @@
       renderSettingsAndBackups();
     }
     renderCustomers();
+    syncCustomerDetail();
     renderInstallations();
     renderInstallationsByCustomer();
     renderCodes();
@@ -1538,7 +1570,7 @@
     }
     if ($('self-enroll-2fa-panel')) $('self-enroll-2fa-panel').classList.add('hidden');
     consoleStatus = 'loading';
-    navigate('overview', false);
+    navigate(((window.location && window.location.hash) || '').replace(/^#\/?/, ''), false);
     renderOverview();
     await loadAll().catch(() => {});
     if (!op.totp_enabled) {
@@ -1810,22 +1842,145 @@
   let generation = 0;
   $('license-forms').append($('tab-codes'), $('tab-offline'));
 
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  function setKpi(id, value, zeroMute, sub) {
+    const v = $(id);
+    v.textContent = value == null ? '—' : String(value);
+    v.classList.toggle('zero', zeroMute && value === 0);
+    if (sub != null && $(id + '-sub')) $(id + '-sub').textContent = sub;
+  }
+
+  function attentionText(a) {
+    const who = a.installation_name ? `${a.installation_name} · ${a.customer_name}` : a.customer_name;
+    switch (a.kind) {
+      case 'expiring': return [who, `Lisensi berakhir ${a.days <= 0 ? 'hari ini' : 'dalam ' + a.days + ' hari'} (${fmtDate(a.at)})`, 'Perpanjang', 'issue'];
+      case 'pending_pickup': return [who, `Lisensi terbit ${fmtDate(a.at)}, belum diambil MDM`, 'Lihat', 'customer/' + a.customer_id];
+      case 'silent': return [who, `Tidak check-in selama ${a.days} hari`, 'Lihat', 'customer/' + a.customer_id];
+      default: return [who, `Kode registrasi ${a.label || ''} kedaluwarsa tanpa dipakai`, 'Buat kode baru', 'customer/' + a.customer_id];
+    }
+  }
+
+  function renderAttention(ov) {
+    const list = $('attention-list');
+    clearEl(list);
+    $('attention-count').textContent = ov.attention_total ? `(${ov.attention_total})` : '';
+    if (!ov.attention.length) {
+      list.appendChild(el('li', 'empty-state', 'Tidak ada yang perlu perhatian saat ini.'));
+      return;
+    }
+    for (const a of ov.attention) {
+      const [title, detail, actionLabel, target] = attentionText(a);
+      const li = el('li', 'attention-row');
+      li.appendChild(el('span', 'attn-dot ' + (a.severity === 'danger' ? 'bad' : 'warn')));
+      const body = el('div', 'attn-body');
+      body.appendChild(el('strong', '', title));
+      body.appendChild(el('div', 'muted', detail));
+      li.appendChild(body);
+      const b = el('button', 'btn small', actionLabel);
+      b.type = 'button';
+      b.onclick = () => navigate(target);
+      li.appendChild(b);
+      list.appendChild(li);
+    }
+  }
+
+  function renderDelivery(ov) {
+    const bar = $('delivery-bar');
+    const legend = $('delivery-legend');
+    clearEl(bar);
+    clearEl(legend);
+    const order = [['terpasang', 'ok'], ['terbit_belum_diambil', 'warn'], ['dicabut', 'bad'], ['belum_terbit', 'idle']];
+    const total = order.reduce((n, [k]) => n + (ov.delivery[k] || 0), 0);
+    for (const [k, tone] of order) {
+      const n = ov.delivery[k] || 0;
+      if (total && n) {
+        const seg = el('span', 'seg ' + tone);
+        seg.style.width = (n * 100 / total) + '%';
+        bar.appendChild(seg);
+      }
+      const li = el('li');
+      li.appendChild(el('span', 'seg-key ' + tone));
+      li.appendChild(el('span', '', DELIVERY_LABELS[k][0]));
+      li.appendChild(el('strong', 'tnum', String(n)));
+      legend.appendChild(li);
+    }
+    if (!total) bar.appendChild(el('span', 'seg-empty', 'Belum ada instalasi'));
+  }
+
+  function renderActivity(ov) {
+    const list = $('activity-list');
+    clearEl(list);
+    if (!ov.activity.length) {
+      list.appendChild(el('li', 'empty-state', 'Belum ada aktivitas.'));
+      return;
+    }
+    for (const e of ov.activity) {
+      const li = el('li', 'activity-row');
+      li.appendChild(el('code', '', e.action));
+      li.appendChild(el('span', 'muted', `${e.actor_label || e.actor_type || '—'} · ${fmtDate(e.occurred_at)}`));
+      list.appendChild(li);
+    }
+  }
+
+  function renderSystemStatus() {
+    const list = $('overview-system');
+    clearEl(list);
+    const rows = [
+      ['Kunci otoritas', state.authorityFingerprint ? 'Aktif' : 'Belum ada', state.authorityFingerprint ? 'ok' : 'bad'],
+      ['2FA operator Anda', state.operator && state.operator.totp_enabled ? 'Aktif' : 'Belum aktif', state.operator && state.operator.totp_enabled ? 'ok' : 'warn'],
+      ['Paket pemulihan', state.recoveryPackStale ? 'Perlu diperbarui' : 'Terkini', state.recoveryPackStale ? 'warn' : 'ok']
+    ];
+    for (const [label, val, tone] of rows) {
+      const li = el('li', 'row-between');
+      li.appendChild(el('span', '', label));
+      li.appendChild(pill(val, tone));
+      list.appendChild(li);
+    }
+  }
+
   function renderOverview() {
     const ready = consoleStatus === 'ready';
     const canWrite = ['owner', 'operator'].includes(state.operator?.role);
     const activeCustomers = state.customers.filter((c) => c.active);
     const hasCustomer = activeCustomers.length > 0;
-    if ($('kpi-customers')) $('kpi-customers').textContent = ready ? String(activeCustomers.length) : '—';
-    if ($('kpi-installations')) $('kpi-installations').textContent = ready ? String(state.installations.length) : '—';
-    if ($('kpi-codes')) $('kpi-codes').textContent = ready ? String(state.codes.length) : '—';
-    if ($('kpi-releases')) $('kpi-releases').textContent = ready ? String(state.releases.length) : '—';
-    $('overview-status').textContent = consoleStatus === 'error' ? 'Data konsol gagal dimuat.' : !ready ? 'Memuat data konsol…' : !hasCustomer ? 'Belum ada pelanggan aktif. Tambahkan pelanggan sebelum menerbitkan lisensi.' : !state.installations.length ? 'Belum ada instalasi terdaftar. Instalasi online muncul setelah pelanggan memakai kode aktivasi.' : `${state.customers.length} pelanggan · ${state.installations.length} instalasi terdaftar`;
-    $('start-customer').classList.toggle('hidden', !(ready && canWrite && !hasCustomer));
-    $('start-license').classList.toggle('hidden', !(ready && canWrite && hasCustomer));
-    $('retry-console').classList.toggle('hidden', consoleStatus !== 'error');
+    const ov = ready ? state.overview : null;
+    const failed = consoleStatus === 'error' || (ready && !ov);
+    $('overview-status').textContent = failed ? 'Data ringkasan gagal dimuat.' : '';
+    $('overview-error').classList.toggle('hidden', !failed);
+    $('overview-data').classList.toggle('hidden', failed);
+    $('overview-empty').classList.add('hidden');
+    $('overview-grid').classList.add('hidden');
+    $('kpi-expiring-card').classList.remove('attn');
+    $('kpi-pending-card').classList.remove('attn');
+    if (!ov) {
+      for (const id of ['kpi-customers', 'kpi-installations', 'kpi-licenses', 'kpi-expiring', 'kpi-pending']) setKpi(id, null, false);
+    } else {
+      setKpi('kpi-customers', ov.customers.active, true, ov.customers.inactive ? `Aktif · ${ov.customers.inactive} nonaktif` : 'Aktif');
+      setKpi('kpi-installations', ov.installations.total, true, `${ov.installations.checked_in_24h} check-in ≤ 24 jam`);
+      setKpi('kpi-licenses', ov.licenses.active, true, `${ov.licenses.seats} seat`);
+      setKpi('kpi-expiring', ov.licenses.expiring_30d, true);
+      setKpi('kpi-pending', ov.licenses.pending_pickup, true);
+      $('kpi-expiring-card').classList.toggle('attn', ov.licenses.expiring_30d > 0);
+      $('kpi-pending-card').classList.toggle('attn', ov.licenses.pending_pickup > 0);
+      if (ov.customers.total === 0) {
+        $('overview-empty').classList.remove('hidden');
+        renderSystemStatus();
+      } else {
+        $('overview-grid').classList.remove('hidden');
+        renderAttention(ov);
+        renderDelivery(ov);
+        renderActivity(ov);
+      }
+    }
     $('license-prerequisite').textContent = !ready ? 'Data pelanggan belum tersedia.' : hasCustomer ? 'Pilih cara pelanggan mengaktifkan lisensi.' : 'Belum ada pelanggan aktif. Tambahkan pelanggan dari menu Pelanggan.';
     document.querySelectorAll('[data-method]').forEach((btn) => { btn.disabled = !ready || !hasCustomer || !canWrite; });
-    for (const [id, rows, message] of [['customers-table', state.customers, 'Belum ada pelanggan terdaftar.'], ['installations-table', state.installations, 'Belum ada instalasi. Instalasi online muncul setelah kode aktivasi digunakan.']]) {
+    for (const [id, rows, message] of [['customers-table', state.customers, 'Belum ada pelanggan terdaftar. Pakai tombol Tambah Pelanggan untuk memulai.'], ['installations-table', state.installations, 'Belum ada instalasi. Instalasi online muncul setelah kode aktivasi digunakan.']]) {
       const table = $(id);
       const wrap = table.closest('.table-wrap') || table;
       let empty = $(id + '-empty');
@@ -1835,7 +1990,7 @@
         empty.className = 'empty-state';
         wrap.before(empty);
       }
-      empty.textContent = !ready ? $('overview-status').textContent : rows.length ? '' : message;
+      empty.textContent = !ready ? 'Memuat data konsol…' : rows.length ? '' : message;
       empty.classList.toggle('hidden', !empty.textContent);
       wrap.classList.toggle('hidden', Boolean(empty.textContent));
     }
@@ -1863,22 +2018,83 @@
     $('offline-req-json').value = '';
   }
 
-  function navigate(name, focus = true) {
+  // Hash router (no dependencies). Route = "name" or "customer/<id>". `nav` is the sidebar item
+  // highlighted; `panels` are the existing sections shown for that page.
+  const ROUTES = {
+    overview: { nav: 'overview', panels: ['tab-overview'], title: 'Ringkasan', sub: 'Kondisi lisensi dan instalasi MDM saat ini.', issue: true },
+    customers: { nav: 'customers', panels: ['tab-customers'], title: 'Pelanggan', sub: 'Organisasi pelanggan, instalasi, dan lisensinya.', issue: true },
+    customer: { nav: 'customers', panels: ['tab-installations'], title: 'Detail Pelanggan', sub: 'Instalasi, kode registrasi, dan lisensi pelanggan.', crumbs: [['Pelanggan', 'customers']], issue: true },
+    licenses: { nav: 'licenses', panels: ['tab-licenses-global'], title: 'Lisensi', sub: 'Semua lisensi yang diterbitkan.', issue: true },
+    issue: { nav: 'licenses', panels: ['tab-licenses'], title: 'Terbitkan Lisensi', sub: 'Pilih cara pelanggan mengaktifkan lisensi.', crumbs: [['Lisensi', 'licenses']] },
+    security: { nav: 'security', panels: ['tab-operators', 'tab-keys'], title: 'Keamanan', sub: 'Operator konsol dan kunci otoritas penanda tangan lisensi.' },
+    releases: { nav: 'releases', panels: ['tab-releases'], title: 'Rilis', sub: 'Paket rilis MDM yang ditandatangani.' },
+    settings: { nav: 'settings', panels: ['tab-settings'], title: 'Pengaturan', sub: '2FA saya, paket pemulihan, backup, dan pembaruan server.' },
+    audit: { nav: 'audit', panels: ['tab-audit'], title: 'Log Audit', sub: 'Jejak tindakan operator dan sistem.' }
+  };
+  let hashSuppress = false;
+
+  function syncCustomerDetail() {
+    const c = state.customers.find((x) => x.id === state.customerFilter);
+    $('customer-detail-name').textContent = c ? c.name : 'Semua pelanggan';
+    $('customer-detail-meta').textContent = c ? [c.contact_name, c.contact_email, c.notes].filter(Boolean).join(' · ') : '';
+    if (c) for (const selId of ['code-customer', 'reg-code-customer']) if ([...$(selId).options].some((o) => o.value === c.id)) $(selId).value = c.id;
+  }
+
+  function navigate(path, focus = true) {
+    const [name0, arg] = String(path).split('/');
+    let name = ROUTES[name0] ? name0 : 'overview';
     const buttons = [...document.querySelectorAll('#nav-tabs [data-tab]')];
-    const button = buttons.find((b) => b.dataset.tab === name && !b.classList.contains('hidden'));
-    if (!button) return;
+    const navBtn = (n) => buttons.find((b) => b.dataset.tab === n && !b.classList.contains('hidden'));
+    // Fake/limited DOMs in tests have no nav buttons; real consoles always do.
+    if (buttons.length && !navBtn(ROUTES[name].nav)) name = 'overview';
+    const route = ROUTES[name];
+    const isOwner = state.operator?.role === 'owner';
     chooseMethod('');
+    state.customerFilter = name === 'customer' && arg ? arg : '';
+    if (name === 'customer') { renderInstallationsByCustomer(); renderInstallations(); renderRegistrationCodes(); syncCustomerDetail(); }
     for (const other of buttons) {
-      other.classList.toggle('active', other === button);
-      if (other === button) other.setAttribute('aria-current', 'page');
+      const on = other.dataset.tab === route.nav;
+      other.classList.toggle('active', on);
+      if (on) other.setAttribute('aria-current', 'page');
       else other.removeAttribute('aria-current');
     }
-    document.querySelectorAll('.tab-panel').forEach((p) => p.classList.toggle('hidden', p.id !== 'tab-' + name));
-    const labelEl = button.querySelector('span');
-    $('section-title').textContent = (labelEl ? labelEl.textContent : button.textContent).trim();
-    const grpLabel = button.closest('.nav-group')?.querySelector('.nav-label');
-    if ($('section-kicker') && grpLabel) $('section-kicker').textContent = grpLabel.textContent.trim();
+    document.querySelectorAll('.tab-panel').forEach((p) => {
+      const show = route.panels.includes(p.id) && (p.id !== 'tab-operators' || isOwner);
+      p.classList.toggle('hidden', !show);
+    });
+    const cust = name === 'customer' ? state.customers.find((c) => c.id === arg) : null;
+    $('section-title').textContent = cust ? cust.name : route.title;
+    $('section-sub').textContent = route.sub || '';
+    // Breadcrumb: group label › parent pages › current page (parents are links).
+    const crumb = $('breadcrumb');
+    clearEl(crumb);
+    const groupLabel = buttons.find((b) => b.dataset.tab === route.nav)?.closest('.nav-group')?.querySelector('.nav-label')?.textContent.trim() || 'OPERASIONAL';
+    crumb.appendChild(el('span', 'label-mech', groupLabel));
+    for (const [label, target] of route.crumbs || []) {
+      crumb.appendChild(el('span', 'crumb-sep', '›'));
+      const a = el('button', 'crumb-link', label);
+      a.type = 'button';
+      a.dataset.go = target;
+      crumb.appendChild(a);
+    }
+    if (route.crumbs) {
+      crumb.appendChild(el('span', 'crumb-sep', '›'));
+      crumb.appendChild(el('span', 'crumb-current', cust ? cust.name : route.title));
+    }
+    $('header-issue').classList.toggle('hidden', !(route.issue && ['owner', 'operator'].includes(state.operator?.role)));
+    const hash = '#' + (name === 'customer' && arg ? 'customer/' + arg : name);
+    if (window.location && window.location.hash !== hash) {
+      hashSuppress = true;
+      window.location.hash = hash;
+    }
     if (focus) $('section-title').focus();
+  }
+
+  if (window.addEventListener) {
+    window.addEventListener('hashchange', () => {
+      if (hashSuppress) { hashSuppress = false; return; }
+      if (state.operator) navigate((window.location.hash || '').replace(/^#\/?/, ''), false);
+    });
   }
 
   $('console-view').addEventListener('click', (ev) => {
@@ -1893,6 +2109,9 @@
     chooseMethod('');
     document.querySelector('[data-method]').focus();
   });
+  $('customer-add-open').addEventListener('click', () => { $('customer-add-card').classList.remove('hidden'); $('cust-name').focus(); });
+  $('customer-add-close').addEventListener('click', () => $('customer-add-card').classList.add('hidden'));
+  $('customer-search').addEventListener('input', renderCustomers);
   $('retry-console').addEventListener('click', () => loadAll().catch(() => {}));
   $('copy-activation-code').addEventListener('click', async () => {
     try {
@@ -1964,6 +2183,7 @@
         notes: $('cust-notes').value
       });
       $('customer-form').reset();
+      $('customer-add-card').classList.add('hidden');
       showAlert('Pelanggan disimpan.', false);
       await loadAll();
     } catch (e) {

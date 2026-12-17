@@ -1303,6 +1303,8 @@ func NewHandler(opts Options) http.Handler {
 		writeJSON(w, http.StatusOK, map[string]any{"entries": entries})
 	}))
 
+	registerOverviewRoute(mux, opts)
+
 	// First-run Setup Wizard routes
 	registerSetupRoutes(mux, opts)
 	registerReleaseAnd2FARoutes(mux, opts)

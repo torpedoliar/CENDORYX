@@ -254,29 +254,24 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
               <span>Pelanggan</span>
             </button>
-            <button type="button" class="tab" data-tab="installations">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="20" height="8" rx="1"/><rect x="2" y="13" width="20" height="8" rx="1"/><line x1="6" y1="7" x2="6.01" y2="7"/><line x1="6" y1="17" x2="6.01" y2="17"/></svg>
-              <span>Instalasi</span>
-            </button>
             <button type="button" class="tab" data-tab="licenses">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 15l2 2 4-4"/></svg>
               <span>Lisensi</span>
             </button>
           </div>
           <div class="nav-group">
-            <div class="nav-label">Administrasi</div>
-            <button type="button" class="tab owner-only hidden" data-tab="operators">
+            <div class="nav-label">Keamanan &amp; Rilis</div>
+            <button type="button" class="tab" data-tab="security">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
-              <span>Operator</span>
-            </button>
-            <button type="button" class="tab" data-tab="keys">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></svg>
-              <span>Kunci Otoritas</span>
+              <span>Keamanan</span>
             </button>
             <button type="button" class="tab" data-tab="releases">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
               <span>Rilis</span>
             </button>
+          </div>
+          <div class="nav-group">
+            <div class="nav-label">Sistem</div>
             <button type="button" class="tab owner-only hidden" data-tab="settings">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
               <span>Pengaturan</span>
@@ -321,8 +316,12 @@
         <main class="container" id="console-main">
           <div class="page-header">
             <div>
-              <span class="label-mech" id="section-kicker">OPERASIONAL</span>
+              <nav id="breadcrumb" class="breadcrumb" aria-label="Breadcrumb"><span id="section-kicker" class="label-mech">OPERASIONAL</span></nav>
               <h1 id="section-title" tabindex="-1">Ringkasan</h1>
+              <p id="section-sub" class="page-sub"></p>
+            </div>
+            <div class="page-actions">
+              <button type="button" id="header-issue" class="btn safety hidden" data-go="issue">Terbitkan Lisensi</button>
             </div>
           </div>
 
@@ -354,37 +353,59 @@
           </section>
 
           <section id="tab-overview" class="tab-panel">
-            <div class="kpi-grid">
-              <div class="kpi-card">
-                <span class="label-mech">Pelanggan Aktif</span>
-                <span id="kpi-customers" class="kpi-val">0</span>
-                <span class="kpi-sub">Organisasi terdaftar</span>
+            <div id="overview-error" class="alert error hidden" role="alert">
+              <span id="overview-status">Memuat data konsol…</span>
+              <button type="button" id="retry-console" class="btn small">Coba lagi</button>
+            </div>
+            <div id="overview-data">
+              <div class="kpi-grid kpi-grid-5" id="overview-kpis">
+                <div class="kpi-card"><span class="label-mech">Pelanggan</span><span id="kpi-customers" class="kpi-val">—</span><span id="kpi-customers-sub" class="kpi-sub">Aktif</span></div>
+                <div class="kpi-card"><span class="label-mech">Instalasi MDM</span><span id="kpi-installations" class="kpi-val">—</span><span id="kpi-installations-sub" class="kpi-sub">Check-in ≤ 24 jam</span></div>
+                <div class="kpi-card"><span class="label-mech">Lisensi aktif</span><span id="kpi-licenses" class="kpi-val">—</span><span id="kpi-licenses-sub" class="kpi-sub">Total seat</span></div>
+                <div class="kpi-card" id="kpi-expiring-card"><span class="label-mech">Berakhir ≤ 30 hari</span><span id="kpi-expiring" class="kpi-val">—</span><span class="kpi-sub">Perlu diperpanjang</span></div>
+                <div class="kpi-card" id="kpi-pending-card"><span class="label-mech">Terbit, belum diambil</span><span id="kpi-pending" class="kpi-val">—</span><span class="kpi-sub">Menunggu MDM mengambil</span></div>
               </div>
-              <div class="kpi-card">
-                <span class="label-mech">Instalasi MDM</span>
-                <span id="kpi-installations" class="kpi-val">0</span>
-                <span class="kpi-sub">Instance terhubung</span>
+
+              <div id="overview-empty" class="grid-equal hidden">
+                <div class="card">
+                  <h2>Mulai dari sini</h2>
+                  <ol class="steps" id="overview-steps">
+                    <li class="step active"><span class="step-n">1</span><div><strong>Tambah pelanggan</strong><p>Catat organisasi yang akan memakai Cendoryx.</p></div><button type="button" class="btn primary write-op" data-go="customers" id="step-customer">Tambah pelanggan</button></li>
+                    <li class="step locked"><span class="step-n">2</span><div><strong>Hubungkan instalasi MDM</strong><p>Buat kode registrasi di halaman pelanggan, lalu masukkan di MDM pelanggan.</p></div></li>
+                    <li class="step locked"><span class="step-n">3</span><div><strong>Terbitkan lisensi</strong><p>Pilih instalasi, tentukan seat dan masa berlaku. MDM mengambilnya saat check-in.</p></div></li>
+                  </ol>
+                </div>
+                <div class="card">
+                  <h2>Status sistem</h2>
+                  <ul class="plain-list" id="overview-system"></ul>
+                </div>
               </div>
-              <div class="kpi-card">
-                <span class="label-mech">Kode Aktivasi</span>
-                <span id="kpi-codes" class="kpi-val">0</span>
-                <span class="kpi-sub">Kode diterbitkan</span>
-              </div>
-              <div class="kpi-card">
-                <span class="label-mech">Paket Rilis</span>
-                <span id="kpi-releases" class="kpi-val">0</span>
-                <span class="kpi-sub">Manifest Ed25519 tersimpan</span>
+
+              <div id="overview-grid" class="grid-equal">
+                <div class="card">
+                  <h2>Perlu perhatian <span id="attention-count" class="muted"></span></h2>
+                  <ul id="attention-list" class="attention-list"></ul>
+                </div>
+                <div class="stack">
+                  <div class="card">
+                    <h2>Status penyaluran</h2>
+                    <div id="delivery-bar" class="seg-bar" role="img" aria-label="Status penyaluran lisensi"></div>
+                    <ul id="delivery-legend" class="seg-legend"></ul>
+                  </div>
+                  <div class="card">
+                    <h2>Aktivitas terbaru</h2>
+                    <ul id="activity-list" class="activity-list"></ul>
+                  </div>
+                </div>
               </div>
             </div>
+          </section>
 
-            <div class="card start-panel">
-              <h2>Mulai penerbitan lisensi</h2>
-              <p id="overview-status" role="status">Memuat data konsol…</p>
-              <div class="row-actions">
-                <button type="button" id="start-customer" class="btn primary hidden" data-go="customers">Tambah pelanggan</button>
-                <button type="button" id="start-license" class="btn primary hidden" data-go="licenses">Terbitkan Lisensi</button>
-                <button type="button" id="retry-console" class="btn hidden">Coba lagi</button>
-              </div>
+          <section id="tab-licenses-global" class="tab-panel hidden">
+            <div class="card">
+              <h2>Daftar lisensi lintas pelanggan</h2>
+              <p class="empty-state">Segera hadir. Halaman ini akan memuat semua lisensi yang diterbitkan beserta status penyalurannya. Untuk saat ini, lihat lisensi per pelanggan lewat menu Pelanggan, atau terbitkan lisensi baru.</p>
+              <div class="row-actions"><button type="button" class="btn primary write-op" data-go="issue">Terbitkan Lisensi</button><button type="button" class="btn" data-go="customers">Buka Pelanggan</button></div>
             </div>
           </section>
 
@@ -421,45 +442,51 @@
 
           <!-- TAB: PELANGGAN -->
           <section id="tab-customers" class="tab-panel hidden">
-            <div class="grid-2">
-              <div class="card write-op">
+            <div class="card hidden" id="customer-add-card">
+              <div class="row-between">
                 <h2>Tambah Pelanggan</h2>
-                <form id="customer-form" class="stack">
-                  <div class="field">
-                    <label for="cust-name">Nama pelanggan</label>
-                    <input id="cust-name" type="text" placeholder="mis. PT Sinar Logam" required />
-                  </div>
-                  <div class="field">
-                    <label for="cust-contact">Nama kontak</label>
-                    <input id="cust-contact" type="text" placeholder="mis. Budi Santoso" />
-                  </div>
-                  <div class="field">
-                    <label for="cust-email">Email kontak</label>
-                    <input id="cust-email" type="email" placeholder="it@perusahaan.id" />
-                  </div>
-                  <div class="field">
-                    <label for="cust-notes">Catatan</label>
-                    <input id="cust-notes" type="text" placeholder="Lokasi pabrik / site" />
-                  </div>
-                  <button type="submit" class="btn primary mt-xs">Simpan Pelanggan</button>
-                </form>
+                <button type="button" id="customer-add-close" class="btn small">Tutup</button>
               </div>
-              <div class="card">
-                <div class="row-between">
-                  <h2>Daftar Pelanggan</h2>
+              <form id="customer-form" class="grid-form">
+                <div class="field">
+                  <label for="cust-name">Nama pelanggan</label>
+                  <input id="cust-name" type="text" placeholder="mis. PT Sinar Logam" required />
                 </div>
-                <div class="table-wrap">
-                  <table id="customers-table">
-                    <thead><tr><th>Nama</th><th>Kontak</th><th>Instalasi</th><th>Status</th></tr></thead>
-                    <tbody></tbody>
-                  </table>
+                <div class="field">
+                  <label for="cust-contact">Nama kontak</label>
+                  <input id="cust-contact" type="text" placeholder="mis. Budi Santoso" />
                 </div>
+                <div class="field">
+                  <label for="cust-email">Email kontak</label>
+                  <input id="cust-email" type="email" placeholder="it@perusahaan.id" />
+                </div>
+                <div class="field">
+                  <label for="cust-notes">Catatan</label>
+                  <input id="cust-notes" type="text" placeholder="Lokasi pabrik / site" />
+                </div>
+                <div class="row-actions">
+                  <button type="submit" class="btn primary">Simpan Pelanggan</button>
+                </div>
+              </form>
+            </div>
+            <div class="card">
+              <div class="row-between toolbar">
+                <input id="customer-search" type="search" class="search-input" placeholder="Cari nama, kontak, atau catatan…" aria-label="Cari pelanggan" />
+                <button type="button" id="customer-add-open" class="btn primary write-op">Tambah Pelanggan</button>
               </div>
+              <div class="table-wrap">
+                <table id="customers-table">
+                  <thead><tr><th>Nama</th><th>Kontak</th><th>Instalasi</th><th>Lisensi aktif</th><th>Status</th></tr></thead>
+                  <tbody></tbody>
+                </table>
+              </div>
+              <p id="customers-nomatch" class="empty-state hidden">Tidak ada pelanggan yang cocok dengan pencarian.</p>
             </div>
           </section>
 
           <!-- TAB: INSTALASI -->
           <section id="tab-installations" class="tab-panel hidden">
+            <div class="card" id="customer-detail-head"><div class="row-between"><div><h2 id="customer-detail-name">Semua pelanggan</h2><p id="customer-detail-meta" class="muted"></p></div><button type="button" class="btn" data-go="customers">‹ Daftar Pelanggan</button></div></div>
             <div class="card write-op" id="authority-fingerprint-display">
               <div class="row-between">
                 <h2>Fingerprint Otoritas Saat Ini</h2>
