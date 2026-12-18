@@ -13,7 +13,7 @@
     UpgradeCode="688C0EA6-0FDE-4F5A-85DB-3B7804A476DD"
     Language="1033"
     Scope="perMachine">
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Cendoryx Agent is already installed." />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Cendoryx Agent is already installed." />
     <MediaTemplate EmbedCab="yes" />
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="Cendoryx Agent" />

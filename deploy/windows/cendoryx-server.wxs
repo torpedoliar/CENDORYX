@@ -18,6 +18,9 @@
     UpgradeCode="3F1C2B8E-6A0D-4C55-9E21-7B4D0F6A9C13"
     Language="1033"
     Scope="perMachine">
+    <!-- AllowDowngrades="yes" sets VersionMin=0.0 inclusive (Attr=257), so same-version
+         upgrades are also detected as WIX_UPGRADE_DETECTED; WiX v4 forbids combining it with
+         AllowSameVersionUpgrades (WIX0035). -->
     <MajorUpgrade Schedule="afterInstallExecute" AllowDowngrades="yes" />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <!-- Network settings. The installer's network dialog asks for them; a quiet install takes

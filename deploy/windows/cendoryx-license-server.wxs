@@ -7,7 +7,7 @@
     UpgradeCode="8E7B4D0F-6A9C-4C55-9E21-3F1C2B8E6A0D"
     Language="1033"
     Scope="perMachine">
-    <MajorUpgrade Schedule="afterInstallExecute" DowngradeErrorMessage="A newer version of Cendoryx License Server is already installed." />
+    <MajorUpgrade Schedule="afterInstallExecute" AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Cendoryx License Server is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <Property Id="PROXYIP" Secure="yes">
