@@ -63,9 +63,9 @@ const cases = [
   { name: 'aktif', lang: 'id', body: lic('valid', full), title: 'Lisensi aktif', pill: 'Aktif', text: ['62', '/ 75 seat', 'Professional', '13 seat tersisa · 83% terpakai'], noText: ['Yang perlu dilakukan'] },
   { name: 'grace', lang: 'id', body: lic('grace', { ...full, expires_at: iso(-3), last_result: 'unreachable' }), title: 'Lisensi aktif (masa tenggang)', pill: 'Masa tenggang' },
   { name: 'menunggu', lang: 'id', body: lic('unlicensed', { devices_used: 0, server_url: SERVER, last_check_in_at: ago(1), last_result: 'pending_license', check_in_interval_seconds: 900 }), title: 'Menunggu lisensi', pill: 'Menunggu lisensi', text: ['Yang perlu dilakukan', 'Belum ada kuota', 'Terhubung — belum ada lisensi diterbitkan', 'inst-c70d…92f0', 'tiap 15 menit'] },
-  { name: 'dicabut', lang: 'id', body: lic('revoked', { ...full, last_result: 'revoked', revoked_at: '2026-12-15T00:00:00Z', revoked_reason: 'Salah edisi, lisensi pengganti sedang disiapkan.', check_in_interval_seconds: 86400 }), title: 'Lisensi dicabut', pill: 'Dicabut', text: ['hanya-baca', 'Yang perlu dilakukan', 'Lisensi dicabut oleh License Server', 'Alasan dari operator', 'Salah edisi, lisensi pengganti sedang disiapkan.', 'tiap 24 jam'] },
-  { name: 'dicabut-en', lang: 'en', body: lic('revoked', { ...full, last_result: 'revoked', revoked_at: '2026-12-15T00:00:00Z', revoked_reason: 'Wrong edition, replacement license being prepared.', check_in_interval_seconds: 86400 }), title: 'License revoked', pill: 'Revoked', text: ['Operator reason', 'Wrong edition, replacement license being prepared.', 'every 24 hour(s)'] },
-  { name: 'kedaluwarsa', lang: 'id', body: lic('expired', { ...full, expires_at: iso(-12), last_result: 'ok' }), title: 'Lisensi kedaluwarsa', pill: 'Kedaluwarsa', text: ['Yang perlu dilakukan', 'berakhir 12 hari lalu'] },
+  { name: 'dicabut', lang: 'id', body: lic('revoked', { ...full, last_result: 'revoked', revoked_at: '2026-12-15T00:00:00Z', revoked_reason: 'Salah edisi, lisensi pengganti sedang disiapkan.', check_in_interval_seconds: 900 }), title: 'Lisensi dicabut', pill: 'Dicabut', text: ['hanya-baca', 'Yang perlu dilakukan', 'Lisensi dicabut oleh License Server', 'Alasan dari operator', 'Salah edisi, lisensi pengganti sedang disiapkan.', 'tiap 15 menit', 'Hubungkan ulang / Ganti server…', 'Aktifkan dengan kode'] },
+  { name: 'dicabut-en', lang: 'en', body: lic('revoked', { ...full, last_result: 'revoked', revoked_at: '2026-12-15T00:00:00Z', revoked_reason: 'Wrong edition, replacement license being prepared.', check_in_interval_seconds: 900 }), title: 'License revoked', pill: 'Revoked', text: ['Operator reason', 'Wrong edition, replacement license being prepared.', 'every 15 minute(s)', 'Reconnect / Change server…', 'Activate with code'] },
+  { name: 'kedaluwarsa', lang: 'id', body: lic('expired', { ...full, expires_at: iso(-12), last_result: 'ok' }), title: 'Lisensi kedaluwarsa', pill: 'Kedaluwarsa', text: ['Yang perlu dilakukan', 'berakhir 12 hari lalu', 'Hubungkan ulang / Ganti server…', 'Aktifkan dengan kode'] },
   { name: 'tidak-valid', lang: 'id', body: lic('invalid', { error_reason: 'instance_mismatch', server_url: SERVER, last_check_in_at: ago(5), last_result: 'ok' }), title: 'Lisensi tidak valid', pill: 'Tidak valid', text: ['ID instansi server ini'] },
   { name: 'belum-terhubung', lang: 'id', body: lic('unlicensed', { devices_used: 0 }), title: 'Hubungkan ke License Server', pill: null, text: ['Belum terhubung', 'Tidak ada jaringan?'] },
   { name: 'offline-aktif', lang: 'id', body: lic('valid', { ...full, server_url: undefined, last_check_in: undefined, last_check_in_at: undefined, last_result: undefined }), title: 'Lisensi aktif', pill: 'Aktif', text: ['Hubungkan ke License Server'], noSel: ['[data-testid=license-check-now]'] },
@@ -280,6 +280,35 @@ async function mount(browser, dashboard, lang, state) {
       await page.getByTestId('confirm-dialog-proceed').waitFor({ state: 'detached' });
       assert.deepEqual(state.posts[0], { action: 'import', file: { license: {} }, confirm_offline: true });
       console.log('ok: offline dialog upload asks for confirmation and posts import');
+      await context.close();
+    }
+
+    // Revoked card: "Hubungkan ulang / Ganti server…" opens register mode with URL prefilled
+    // and maps server rejection codes (code_used, customer_mismatch, key_mismatch) to clear Indonesian guidance.
+    {
+      const state = { body: cases.find((c) => c.name === 'dicabut').body };
+      const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      await page.getByRole('button', { name: 'Hubungkan ulang / Ganti server…' }).click();
+      const dlg = page.getByRole('dialog');
+      const urlInput = dlg.getByLabel('URL Server Lisensi (HTTPS)');
+      assert.equal(await urlInput.inputValue(), SERVER);
+      await dlg.getByRole('button', { name: 'Lanjut' }).click();
+      await dlg.getByLabel('Kode registrasi sekali pakai').fill('CDX-REG-USED-0001');
+      await dlg.getByRole('button', { name: 'Lanjut' }).click();
+      const fp = '5339 5E45 A1C7 08B2 9D4F 61E0 7A3C 2B88'.replace(/ /g, '').toLowerCase().padEnd(64, '0');
+      await dlg.getByLabel('Fingerprint otoritas (dari operator)').fill(fp);
+      await dlg.getByRole('checkbox').check();
+      state.update = (route) => route.fulfill({ status: 409, json: { status: 'code_used', reason: 'registration code has already been redeemed' } });
+      await dlg.getByRole('button', { name: 'Hubungkan', exact: true }).click();
+      await dlg.getByText('Kode sudah pernah dipakai.').waitFor();
+      state.update = (route) => route.fulfill({ status: 409, json: { status: 'key_mismatch', reason: 'key mismatch' } });
+      await dlg.getByRole('button', { name: 'Kembali' }).click();
+      await dlg.getByLabel('Kode registrasi sekali pakai').fill('CDX-REG-KEY0-0002');
+      await dlg.getByRole('button', { name: 'Lanjut' }).click();
+      await dlg.getByRole('button', { name: 'Hubungkan', exact: true }).click();
+      await dlg.getByText('Instalasi ini sudah terdaftar di License Server dengan kunci identitas berbeda.').waitFor();
+      assert.deepEqual(pageErrors, []);
+      console.log('ok: revoked card reconnect flow shows clear Indonesian error guidance');
       await context.close();
     }
   } finally {

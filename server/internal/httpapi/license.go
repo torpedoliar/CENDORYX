@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
@@ -181,19 +183,11 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 				ConfirmOffline:               in.ConfirmOffline,
 				ExpectedAuthorityFingerprint: in.ExpectedAuthorityFingerprint,
 			})
-			switch {
-			case err == nil:
+			if err == nil {
 				w.WriteHeader(204)
 				return
-			case errors.Is(err, licenseserver.ErrOfflineSwitchConfirmRequired):
-				writeJSON(w, http.StatusConflict, statusResponse{Status: "offline_confirmation_required", Reason: err.Error()})
-			case errors.Is(err, licenseserver.ErrAuthorityFingerprintMismatch):
-				writeJSON(w, 422, statusResponse{Status: "authority_fingerprint_mismatch", Reason: err.Error()})
-			case errors.Is(err, licenseserver.ErrUntrustedAuthority):
-				writeJSON(w, 422, statusResponse{Status: "untrusted_authority", Reason: err.Error()})
-			default:
-				writeJSON(w, 422, statusResponse{Status: "license_error", Reason: err.Error()})
 			}
+			writeApplyLicenseError(w, in.Action, err)
 		}), opts))
 	}
 	if lc := opts.LicenseLifecycle; lc != nil {
@@ -392,5 +386,65 @@ func licenseErrorReason(err error) string {
 		return "malformed_license"
 	default:
 		return "verification_failed"
+	}
+}
+
+func writeApplyLicenseError(w http.ResponseWriter, action string, err error) {
+	var he *licenseserver.ServerHTTPError
+	var ne net.Error
+	var ue *url.Error
+	switch {
+	case errors.Is(err, licenseserver.ErrOfflineSwitchConfirmRequired):
+		writeJSON(w, http.StatusConflict, statusResponse{Status: "offline_confirmation_required", Reason: err.Error()})
+	case errors.Is(err, licenseserver.ErrAuthorityFingerprintMismatch):
+		writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "authority_fingerprint_mismatch", Reason: err.Error()})
+	case errors.Is(err, licenseserver.ErrUntrustedAuthority):
+		writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "untrusted_authority", Reason: err.Error()})
+	case errors.As(err, &he):
+		switch he.StatusCode {
+		case "code_used":
+			writeJSON(w, http.StatusConflict, statusResponse{Status: "code_used", Reason: he.Reason})
+		case "code_expired":
+			writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "code_expired", Reason: he.Reason})
+		case "code_revoked":
+			writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "code_revoked", Reason: he.Reason})
+		case "customer_mismatch":
+			writeJSON(w, http.StatusConflict, statusResponse{Status: "customer_mismatch", Reason: he.Reason})
+		case "key_mismatch":
+			writeJSON(w, http.StatusConflict, statusResponse{Status: "key_mismatch", Reason: he.Reason})
+		case "rekey_required":
+			writeJSON(w, http.StatusConflict, statusResponse{Status: "rekey_required", Reason: he.Reason})
+		case "customer_inactive":
+			writeJSON(w, http.StatusForbidden, statusResponse{Status: "customer_inactive", Reason: he.Reason})
+		case "rate_limited":
+			writeJSON(w, http.StatusTooManyRequests, statusResponse{Status: "rate_limited", Reason: he.Reason})
+		case "not_found":
+			switch action {
+			case "register":
+				writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "registration_code_not_found", Reason: he.Reason})
+			case "activate":
+				writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "activation_code_not_found", Reason: he.Reason})
+			case "switch":
+				writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "installation_not_registered", Reason: he.Reason})
+			default:
+				writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "license_error", Reason: err.Error()})
+			}
+		case "invalid_signature":
+			if action == "switch" && he.Code == http.StatusUnauthorized {
+				writeJSON(w, http.StatusConflict, statusResponse{Status: "key_mismatch", Reason: he.Reason})
+				return
+			}
+			writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "license_error", Reason: err.Error()})
+		default:
+			if he.Code >= 500 {
+				writeJSON(w, http.StatusBadGateway, statusResponse{Status: "license_server_unreachable", Reason: err.Error()})
+				return
+			}
+			writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "license_error", Reason: err.Error()})
+		}
+	case errors.As(err, &ne), errors.As(err, &ue), errors.Is(err, context.DeadlineExceeded):
+		writeJSON(w, http.StatusBadGateway, statusResponse{Status: "license_server_unreachable", Reason: err.Error()})
+	default:
+		writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "license_error", Reason: err.Error()})
 	}
 }

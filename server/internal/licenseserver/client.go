@@ -60,9 +60,16 @@ func installationPost(ctx context.Context, server, path string, in, out any, wan
 }
 
 // ServerHTTPError is an unexpected HTTP status from the License Server.
-type ServerHTTPError struct{ Code int }
+type ServerHTTPError struct {
+	Code       int
+	StatusCode string
+	Reason     string
+}
 
 func (e *ServerHTTPError) Error() string {
+	if e.StatusCode != "" {
+		return fmt.Sprintf("license server returned HTTP %d (%s)", e.Code, e.StatusCode)
+	}
 	return fmt.Sprintf("license server returned HTTP %d", e.Code)
 }
 
@@ -89,7 +96,18 @@ func installationPostWithHeaders(ctx context.Context, server, path string, in, o
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != want {
-		return &ServerHTTPError{Code: resp.StatusCode}
+		he := &ServerHTTPError{Code: resp.StatusCode}
+		if raw, rerr := io.ReadAll(io.LimitReader(resp.Body, 16<<10)); rerr == nil && len(raw) > 0 {
+			var body struct {
+				Status string `json:"status"`
+				Reason string `json:"reason"`
+			}
+			if json.Unmarshal(raw, &body) == nil {
+				he.StatusCode = strings.TrimSpace(body.Status)
+				he.Reason = strings.TrimSpace(body.Reason)
+			}
+		}
+		return he
 	}
 	const max = 128 << 10
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, max+1))

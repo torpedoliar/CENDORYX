@@ -39,8 +39,8 @@ func TestGetLicenseAdminRevokedReasonAndInterval(t *testing.T) {
 	if dto["revoked_at"] == nil {
 		t.Fatal("expected revoked_at in admin GET /v1/license")
 	}
-	if got, ok := dto["check_in_interval_seconds"].(float64); !ok || int(got) != 86400 {
-		t.Fatalf("check_in_interval_seconds = %v, want 86400", dto["check_in_interval_seconds"])
+	if got, ok := dto["check_in_interval_seconds"].(float64); !ok || int(got) != 900 {
+		t.Fatalf("check_in_interval_seconds = %v, want 900", dto["check_in_interval_seconds"])
 	}
 
 	// Pending state reports 15-minute (900s) check-in interval.

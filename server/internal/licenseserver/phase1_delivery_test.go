@@ -136,6 +136,8 @@ func TestCheckInDue(t *testing.T) {
 		{"ok 25h ago", Connection{URL: "u", LastResult: ResultOK, LastCheckIn: ago(25 * time.Hour)}, true},
 		{"pending 5m", Connection{URL: "u", LastResult: ResultPending, LastAttemptAt: ago(5 * time.Minute), LastCheckIn: ago(5 * time.Minute)}, false},
 		{"pending 15m", Connection{URL: "u", LastResult: ResultPending, LastAttemptAt: ago(15 * time.Minute)}, true},
+		{"revoked 5m", Connection{URL: "u", LastResult: ResultRevoked, Revoked: true, LastAttemptAt: ago(5 * time.Minute), LastCheckIn: ago(5 * time.Minute)}, false},
+		{"revoked 15m", Connection{URL: "u", LastResult: ResultRevoked, Revoked: true, LastAttemptAt: ago(15 * time.Minute), LastCheckIn: ago(15 * time.Minute)}, true},
 		{"unreachable 30m", Connection{URL: "u", LastResult: ResultUnreachable, LastAttemptAt: ago(30 * time.Minute)}, false},
 		{"unreachable 61m", Connection{URL: "u", LastResult: ResultUnreachable, LastAttemptAt: ago(61 * time.Minute)}, true},
 		{"legacy state (no result), fresh", Connection{URL: "u", LastCheckIn: ago(time.Hour)}, false},

@@ -269,8 +269,10 @@ func (l *Lifecycle) Apply(ctx context.Context, action, server, code string, raw 
 
 func (l *Lifecycle) ApplyWithOptions(ctx context.Context, action, server, code string, raw []byte, audit store.SettingsAudit, now time.Time, opts ApplyOptions) error {
 	err := l.applyLocked(ctx, action, server, code, raw, audit, now, opts)
-	if err == nil && (action == "register" || action == "activate" || action == "switch") {
-		l.RequestCheckIn() // pull the license / report the installed one without waiting for the 24h tick
+	if err == nil && (action == "register" || action == "activate") {
+		// Explicit admin recovery actions bypass the passive 20s debounce so a stale
+		// RequestCheckInIfStale trigger does not suppress immediate license pickup.
+		l.requestCheckInNow()
 	}
 	return err
 }
@@ -293,7 +295,18 @@ func (l *Lifecycle) applyLocked(ctx context.Context, action, server, code string
 		if _, err := Register(ctx, server, code, opts.ExpectedAuthorityFingerprint, l.Identity.Current(), l.Version, now, l.Ring); err != nil {
 			return err
 		}
-		return l.save(ctx, Connection{URL: server}, nil, audit, now)
+		next := Connection{URL: server}
+		if s.Revoked {
+			// Keep the revocation state intact until an authenticated check-in fetches a
+			// newer non-revoked license; avoids temporarily unlocking a revoked license.
+			next.Revoked = true
+			next.RevokedAt = s.RevokedAt
+			next.RevokedReason = s.RevokedReason
+			next.LastCheckIn = s.LastCheckIn
+			next.LastAttemptAt = s.LastAttemptAt
+			next.LastResult = s.LastResult
+		}
+		return l.save(ctx, next, nil, audit, now)
 	case "activate":
 		server, err = ServerURL(server)
 		if err != nil {
@@ -516,7 +529,7 @@ func CheckReplacementFloor(lp license.Payload, floor *store.LicenseReplacementFl
 // installedIssuedAt is the issued_at of the license currently installed, or "" when none.
 func (l *Lifecycle) installedIssuedAt(ctx context.Context) string {
 	if rec, err := l.DB.GetInstanceLicense(ctx); err == nil && rec != nil && !rec.IssuedAt.IsZero() {
-		return rec.IssuedAt.UTC().Format(time.RFC3339)
+		return rec.IssuedAt.UTC().Format(time.RFC3339Nano)
 	}
 	return ""
 }
@@ -672,10 +685,24 @@ func (l *Lifecycle) RequestCheckIn() {
 	}()
 }
 
-// RequestCheckInIfStale is for the status endpoint: when the last attempt failed or is still
-// waiting for a license, kick a (debounced, background) check-in so the page heals itself.
+func (l *Lifecycle) requestCheckInNow() {
+	if l == nil || l.DB == nil || l.noAutoCheckIn {
+		return
+	}
+	l.reqMu.Lock()
+	l.lastRequest = time.Now()
+	l.reqMu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), manualCheckInTimeout)
+		defer cancel()
+		_ = l.TriggerCheckIn(ctx)
+	}()
+}
+
+// RequestCheckInIfStale is for the status endpoint: when the last attempt failed, is revoked,
+// or is still waiting for a license, kick a (debounced, background) check-in so the page heals itself.
 func (l *Lifecycle) RequestCheckInIfStale(s Connection) {
-	if s.URL == "" || s.LastResult == ResultOK || s.LastResult == ResultRevoked {
+	if s.URL == "" || s.LastResult == ResultOK {
 		return
 	}
 	if s.LastAttemptAt != nil && time.Since(*s.LastAttemptAt) < failedStatusRetrigger {
@@ -739,7 +766,7 @@ func CheckInInterval(s Connection) time.Duration {
 		return 0
 	}
 	switch s.LastResult {
-	case ResultPending:
+	case ResultPending, ResultRevoked:
 		return pendingRetryInterval
 	case ResultUnreachable, ResultRejected:
 		return failureRetryInterval
@@ -749,14 +776,14 @@ func CheckInInterval(s Connection) time.Duration {
 }
 
 // checkInDue says whether the periodic loop should check in now: every 24h normally, every
-// 15 minutes while the vendor has not issued a license, hourly after a failure.
+// 15 minutes while waiting for a license or after revocation, hourly after a failure.
 func checkInDue(s Connection, now time.Time) bool {
 	if s.URL == "" {
 		return false
 	}
 	since := func(t *time.Time, every time.Duration) bool { return t == nil || now.Sub(*t) >= every }
 	switch s.LastResult {
-	case ResultPending:
+	case ResultPending, ResultRevoked:
 		return since(s.LastAttemptAt, pendingRetryInterval)
 	case ResultUnreachable, ResultRejected:
 		return since(s.LastAttemptAt, failureRetryInterval)

@@ -373,8 +373,13 @@ export function LicenseCard() {
             )}
             <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-2">
               <button type="button" className={link} onClick={() => { setMessage(''); setOfflineOpen(true) }}>{t('settings.license.ui.offlineBtn')}</button>
+              {(view === 'revoked' || view === 'expired') && (
+                <button type="button" className={link} onClick={() => openConnect('activate')}>{t('settings.license.ui.activateBtn')}</button>
+              )}
               {connected
-                ? <button type="button" className={link} onClick={() => openConnect('switch')}>{t('settings.license.ui.changeServerBtn')}</button>
+                ? <button type="button" className={link} onClick={() => openConnect(view === 'revoked' || view === 'expired' ? 'register' : 'switch')}>
+                    {t(view === 'revoked' || view === 'expired' ? 'settings.license.ui.reconnectOrChangeServerBtn' : 'settings.license.ui.changeServerBtn')}
+                  </button>
                 : <button type="button" className={link} onClick={() => openConnect('register')}>{t('settings.license.ui.connectBtn')}</button>}
               {connected && (
                 <Button variant="primary" onClick={() => void checkNow()} disabled={checking || cooldown} data-testid="license-check-now">

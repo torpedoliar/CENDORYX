@@ -483,5 +483,51 @@ func TestRegisterKeepsExistingLicense(t *testing.T) {
 	}
 }
 
+func TestRegisterErrorCodesMapped(t *testing.T) {
+	sa := newSyntheticAuthority(t)
+	trustedRing := sa.authority.KeyRing()
+
+	for _, tc := range []struct {
+		name       string
+		action     string
+		httpStatus int
+		srvStatus  string
+		wantHTTP   int
+		wantStatus string
+	}{
+		{"code_used", "register", http.StatusConflict, "code_used", http.StatusConflict, "code_used"},
+		{"code_expired", "register", http.StatusGone, "code_expired", http.StatusUnprocessableEntity, "code_expired"},
+		{"code_revoked", "register", http.StatusGone, "code_revoked", http.StatusUnprocessableEntity, "code_revoked"},
+		{"customer_mismatch", "register", http.StatusConflict, "customer_mismatch", http.StatusConflict, "customer_mismatch"},
+		{"key_mismatch", "register", http.StatusConflict, "key_mismatch", http.StatusConflict, "key_mismatch"},
+		{"customer_inactive", "register", http.StatusForbidden, "customer_inactive", http.StatusForbidden, "customer_inactive"},
+		{"reg_not_found", "register", http.StatusNotFound, "not_found", http.StatusUnprocessableEntity, "registration_code_not_found"},
+		{"act_not_found", "activate", http.StatusNotFound, "not_found", http.StatusUnprocessableEntity, "activation_code_not_found"},
+		{"switch_not_registered", "switch", http.StatusNotFound, "not_found", http.StatusUnprocessableEntity, "installation_not_registered"},
+		{"rate_limited", "register", http.StatusTooManyRequests, "rate_limited", http.StatusTooManyRequests, "rate_limited"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			central := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/v1/authority/info" {
+					writeJSONSynthetic(w, http.StatusOK, sa.info)
+					return
+				}
+				writeJSONSynthetic(w, tc.httpStatus, map[string]string{"status": tc.srvStatus, "reason": "server detail"})
+			}))
+			defer central.Close()
+			f := newMDMFixture(t, sa, trustedRing)
+			payload := map[string]any{
+				"action": tc.action, "url": central.URL,
+				"code":                           "CDX-REG-ERR00-00001",
+				"expected_authority_fingerprint": f.expected,
+			}
+			rr := f.post(t, payload)
+			if rr.Code != tc.wantHTTP || statusOf(t, rr) != tc.wantStatus {
+				t.Fatalf("%s: got %d %s, want %d %s", tc.name, rr.Code, rr.Body.String(), tc.wantHTTP, tc.wantStatus)
+			}
+		})
+	}
+}
+
 var _ = errors.Is
 var _ = base64.StdEncoding

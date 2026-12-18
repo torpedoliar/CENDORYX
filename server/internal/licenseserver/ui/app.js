@@ -318,6 +318,12 @@
         b.type = 'button';
         b.onclick = (ev) => { ev.stopPropagation(); openWizard({ customerId: inst.customer_id, instId: inst.id, kind: hasLic ? 'renew' : 'new' }); };
         tdAct.appendChild(b);
+        if (hasLic) {
+          const v = el('button', 'btn small danger', 'Void');
+          v.type = 'button';
+          v.onclick = (ev) => { ev.stopPropagation(); openVoidDialog(l, inst); };
+          tdAct.appendChild(v);
+        }
         const r = el('button', 'btn small link-btn', 'Riwayat');
         r.type = 'button';
         r.onclick = (ev) => { ev.stopPropagation(); state.licInst = inst.id; showCTab('licenses'); };
@@ -484,6 +490,15 @@
       for (const [label, value] of rows) {
         const row = document.createElement('div');
         row.textContent = label + ': ' + (value || '—');
+        lic.appendChild(row);
+      }
+      if (canIssue() && !l.revoked_at) {
+        const row = document.createElement('div');
+        row.className = 'mt-sm';
+        const btn = el('button', 'btn small danger', 'Void lisensi…');
+        btn.type = 'button';
+        btn.onclick = () => openVoidDialog(l, inst);
+        row.appendChild(btn);
         lic.appendChild(row);
       }
     } else {

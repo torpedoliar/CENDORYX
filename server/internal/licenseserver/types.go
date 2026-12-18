@@ -1267,7 +1267,7 @@ func deliveryState(inst Installation) string {
 }
 
 func parseInstalledIssuedAt(raw string) *time.Time {
-	t, err := time.Parse(time.RFC3339, strings.TrimSpace(raw))
+	t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(raw))
 	if err != nil {
 		return nil
 	}
