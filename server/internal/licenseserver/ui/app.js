@@ -65,6 +65,48 @@
     target.classList.remove('hidden');
   }
 
+  function translateLsError(status, code, reason) {
+    const raw = String(reason || '').trim();
+    const low = raw.toLowerCase();
+    if (low.includes('recovery pack')) return 'Unduh paket pemulihan (recovery pack) terenkripsi terlebih dahulu sebelum menyelesaikan penyiapan.';
+    if (low.includes('valid authenticator code is required') || low.includes('current authenticator code')) return 'Kode autentikator (TOTP) 6 digit wajib diisi dan sesuai.';
+    if (low.includes('current password is required')) return 'Kata sandi saat ini wajib diisi.';
+    if (low.includes('invalid credentials')) return 'Email, kata sandi, atau kode autentikator salah.';
+    if (low.includes('license already revoked') || code === 'already_revoked') return 'Lisensi ini sudah dicabut (void) sebelumnya.';
+    if (low.includes('customer is inactive') || code === 'customer_inactive') return 'Pelanggan sedang nonaktif. Aktifkan kembali pelanggan terlebih dahulu.';
+    if (low.includes('cannot deactivate your own')) return 'Anda tidak dapat menonaktifkan akun operator Anda sendiri.';
+    if (low.includes('last owner') || low.includes('last active owner') || code === 'last_owner') return 'Ini pemilik aktif terakhir. Jadikan operator lain sebagai pemilik terlebih dahulu.';
+    if (low.includes('operator email already exists') || code === 'duplicate') return 'Email operator sudah terdaftar.';
+    if (low.includes('2fa totp is mandatory')) return 'Autentikasi dua faktor (TOTP) wajib aktif untuk peran owner dan operator.';
+    if (low.includes('setup code') || low.includes('invalid setup')) return 'Kode penyiapan tidak valid atau sudah digunakan.';
+    if (low.includes('passphrase')) return 'Frasa sandi pemulihan tidak memenuhi syarat atau tidak cocok.';
+    if (code === 'trial_not_allowed' || low.includes('trial')) return 'Trial hanya untuk instalasi tanpa lisensi dan hanya sekali per instalasi.';
+    if (code === 'unauthenticated') return 'Autentikasi gagal atau sesi telah berakhir. Periksa kembali kredensial lalu coba lagi.';
+    if (code === 'forbidden') return 'Anda tidak memiliki izin untuk melakukan tindakan ini.';
+    if (code === 'not_found') return 'Data yang diminta tidak ditemukan.';
+    if (code === 'code_used') return 'Kode sudah pernah digunakan.';
+    if (code === 'code_expired') return 'Kode sudah kedaluwarsa.';
+    if (code === 'code_revoked') return 'Kode sudah dicabut.';
+    if (code === 'customer_mismatch') return 'Instalasi terdaftar pada pelanggan yang berbeda.';
+    if (code === 'key_mismatch') return 'Kunci identitas instalasi tidak cocok. Pemilik perlu melakukan Rekey.';
+    if (code === 'rekey_required') return 'Instalasi sudah terdaftar dengan kunci atau pelanggan berbeda. Pemilik perlu melakukan Rekey terlebih dahulu.';
+    if (code === 'totp_required') return 'Kode autentikator (TOTP) wajib diisi.';
+    if (code === 'rate_limited' || code === 'too_many_requests' || status === 429) return 'Terlalu banyak percobaan. Tunggu sebentar lalu coba lagi.';
+    if (code === 'setup_required') return 'Penyiapan awal License Server belum selesai.';
+    if (code === 'setup_complete') return 'Penyiapan awal License Server sudah selesai.';
+    if (code === 'invalid_code') return 'Kode penyiapan atau kode autentikator tidak valid.';
+    if (code === 'payload_too_large' || status === 413) return 'Ukuran berkas melebihi batas maksimal.';
+    if (code === 'release_yanked') return 'Rilis sudah di-yank dan tidak dapat diunduh.';
+    if (code === 'not_ready' || status === 503) return 'Layanan sedang belum siap. Coba beberapa saat lagi.';
+    if (code === 'conflict' || code === 'invalid_operation' || status === 409) return 'Terjadi konflik status data. Muat ulang halaman lalu coba lagi.';
+    if (code === 'invalid_request' || status === 400 || status === 422) return 'Permintaan tidak valid. Periksa kembali data yang dimasukkan.';
+    if (status === 401) return 'Sesi berakhir atau kredensial tidak valid.';
+    if (status === 403) return 'Akses ditolak untuk tindakan ini.';
+    if (status === 404) return 'Data tidak ditemukan.';
+    if (status >= 500) return 'Terjadi kesalahan pada server.';
+    return 'Permintaan gagal diproses.';
+  }
+
   async function api(method, path, body) {
     const opts = {
       method,
@@ -81,9 +123,11 @@
     if (res.status === 204) return { ok: true, status: 204, data: null };
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      const err = new Error(data.reason || data.message || ('HTTP ' + res.status));
+      const rawMsg = data.reason || data.message || '';
+      const err = new Error(translateLsError(res.status, data.status || '', rawMsg));
       err.status = res.status;
       err.code = data.status || '';
+      err.rawReason = rawMsg;
       err.data = data;
       throw err;
     }
@@ -153,7 +197,8 @@
     belum_terbit: ['Belum terbit', ''],
     terbit_belum_diambil: ['Terbit belum diambil MDM', 'warn'],
     terpasang: ['Terpasang di MDM', 'ok'],
-    dicabut: ['Dicabut', 'bad']
+    dicabut: ['Dicabut', 'bad'],
+    kedaluwarsa: ['Kedaluwarsa', 'bad']
   };
 
   function deliveryPill(inst) {
@@ -1430,6 +1475,66 @@
     renderAudit();
   }
 
+  let liveRefreshSeq = 0;
+  async function refreshLiveResources(opts) {
+    const op = state.operator;
+    if (!op || consoleStatus !== 'ready') return false;
+    const seq = ++liveRefreshSeq;
+    const [cust, inst, codes, regCodes, ov] = await Promise.all([
+      api('GET', '/v1/customers'),
+      api('GET', '/v1/installations'),
+      api('GET', '/v1/activation-codes'),
+      api('GET', '/v1/registration-codes'),
+      api('GET', '/v1/overview').catch(() => null)
+    ]);
+    if (state.operator !== op || seq !== liveRefreshSeq) return false;
+    state.customers = cust.data.customers || [];
+    state.installations = inst.data.installations || [];
+    state.codes = codes.data.activation_codes || [];
+    state.registrationCodes = regCodes.data.registration_codes || [];
+    if (ov) state.overview = ov.data;
+    if (['owner', 'operator'].includes(op.role)) {
+      const glSummary = await api('GET', '/v1/licenses?limit=1').catch(() => null);
+      if (state.operator !== op || seq !== liveRefreshSeq) return false;
+      if (glSummary && glSummary.data) {
+        state.globalLicenses.summary = glSummary.data.summary || null;
+        renderNavLicensesCount();
+      }
+    }
+    renderOverview();
+    renderCustomers();
+    syncCustomerDetail();
+    renderInstallationsByCustomer();
+    renderCustomerDetail();
+    renderCodes();
+    renderRegistrationCodes();
+    if (state.customerFilter) {
+      const activeCust = state.customers.find((c) => c.id === state.customerFilter);
+      if (activeCust && $('section-title')) {
+        $('section-title').textContent = activeCust.name;
+        if ($('section-sub')) $('section-sub').textContent = [activeCust.contact_name, activeCust.contact_email, activeCust.notes].filter(Boolean).join(' · ') || ROUTES.customer.sub || '';
+      }
+    }
+    if (state.wiz && $('tab-wizard') && !$('tab-wizard').classList.contains('hidden') && !state.wiz.result && state.wiz.step === 1 && !state.wiz.busy) {
+      if (state.wiz.pendingInstId && state.wiz.pendingKind) {
+        const found = state.installations.find((x) => x.id === state.wiz.pendingInstId);
+        if (found) {
+          state.wiz.instId = found.id;
+          state.wiz.kind = state.wiz.pendingKind;
+          state.wiz.pendingInstId = '';
+          state.wiz.pendingKind = '';
+          state.wiz.step = 2;
+          seedWizard(found);
+        }
+      }
+      renderWizard();
+    }
+    if (opts && opts.reloadCustomerLicenses && state.customerFilter && state.cTab === 'licenses') {
+      await loadCustomerLicenses();
+    }
+    return true;
+  }
+
   let clockTimer = null;
   function updateTopbarClock() {
     const el = $('topbar-clock');
@@ -2453,7 +2558,15 @@
     state.licInst = l.installation_id;
     state.licDetailId = l.id;
     showCTab('licenses');
+    const [directRes] = await Promise.all([
+      api('GET', '/v1/installations/' + encodeURIComponent(l.installation_id) + '/licenses').catch(() => null),
+      refreshLiveResources({ reloadCustomerLicenses: false }).catch(() => false)
+    ]);
+    if (directRes && directRes.data) {
+      state.licHist[l.installation_id] = { status: 'ready', list: directRes.data.licenses || [] };
+    }
     await loadCustomerLicenses();
+    if (state.customerFilter !== l.customer_id || state.cTab !== 'licenses') return;
     const hist = state.licHist[l.installation_id];
     const inst = state.installations.find((x) => x.id === l.installation_id);
     if (hist && hist.list.length) {
@@ -2490,7 +2603,7 @@
   function openWizard(init) {
     const inst = init && init.instId ? state.installations.find((i) => i.id === init.instId) : null;
     const customerId = (init && init.customerId) || (inst && inst.customer_id) || state.customerFilter || '';
-    state.wiz = { step: 1, customerId, instId: inst ? inst.id : '', kind: (init && init.kind) || '', seats: 10, edition: 'professional', period: '12', addMonths: '12', delta: 10, result: null, busy: false };
+    state.wiz = { step: 1, customerId, instId: inst ? inst.id : '', kind: (init && init.kind) || '', pendingInstId: !inst && init && init.instId ? init.instId : '', pendingKind: !inst && init && init.kind ? init.kind : '', seats: 10, edition: 'professional', period: '12', addMonths: '12', delta: 10, result: null, busy: false };
     if (inst && init.kind) {
       state.wiz.step = 2;
       seedWizard(inst);
@@ -2551,7 +2664,7 @@
       for (const i of insts) {
         const l = i.latest_license;
         const row = el('label', 'opt inst-opt' + (w.instId === i.id ? ' on' : ''));
-        const r = el('input'); r.type = 'radio'; r.name = 'lw-inst'; r.checked = w.instId === i.id;
+        const r = el('input'); r.type = 'radio'; r.name = 'lw-inst'; r.value = i.id; r.checked = w.instId === i.id;
         r.onchange = () => { w.instId = i.id; w.kind = ''; seedWizard(i); wizBody(); };
         const t = h('div', 'opt-t', [
           h('div', '', [el('strong', '', instLabel(i.name, i.id)), el('span', 'mono muted', ' ' + shortId(i.id))]),
@@ -2822,6 +2935,9 @@
     if (name === 'issue') { if (!state.wiz) state.wiz = { step: 1, customerId: '', instId: '', kind: '', seats: 10, edition: 'professional', period: '12', addMonths: '12', delta: 10, result: null, busy: false }; renderWizard(); }
     if (name === 'customer') { renderInstallationsByCustomer(); renderRegistrationCodes(); syncCustomerDetail(); renderCustomerDetail(); showCTab(state.cTab); }
     if (name === 'licenses') { renderGlobalLicenses(); void loadGlobalLicenses(); }
+    if (consoleStatus === 'ready' && state.operator && ['overview', 'customers', 'customer', 'issue'].includes(name)) {
+      void refreshLiveResources({ reloadCustomerLicenses: name === 'customer' && state.cTab === 'licenses' }).catch(() => {});
+    }
     for (const other of buttons) {
       const on = other.dataset.tab === route.nav;
       other.classList.toggle('active', on);

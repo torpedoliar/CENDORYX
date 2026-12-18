@@ -965,7 +965,9 @@ func NewHandler(opts Options) http.Handler {
 		switch view.Status {
 		case "dicabut":
 			delivery = "dicabut"
-		case "aktif", "kedaluwarsa":
+		case "kedaluwarsa":
+			delivery = "kedaluwarsa"
+		case "aktif":
 			delivery = deliveryState(Installation{LatestLicense: &lic, InstalledIssuedAt: inst.InstalledIssuedAt})
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
