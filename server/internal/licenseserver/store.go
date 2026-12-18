@@ -1168,7 +1168,7 @@ func (s *PGStore) ListLicenses(ctx context.Context, filter GlobalLicenseFilter, 
 		likePattern = "%" + escapeILIKE(q) + "%"
 	}
 	const whereClause = `
-		WHERE ($4 = '' OR customer_id = $4::uuid)
+		WHERE ($4 = '' OR customer_id = lower($4))
 		  AND ($5 = '' OR ($5 IN ('terpasang', 'terbit_belum_diambil') AND delivery_state = $5) OR ($5 NOT IN ('terpasang', 'terbit_belum_diambil') AND status = $5))
 		  AND ($6 = '' OR delivery_state = $6)
 		  AND (
@@ -1228,7 +1228,9 @@ func (s *PGStore) ListLicenses(ctx context.Context, filter GlobalLicenseFilter, 
 		return GlobalLicensesPage{}, mapPGErr(err)
 	}
 
-	pageArgs := append(args, limit, offset)
+	pageArgs := make([]any, 0, len(args)+2)
+	pageArgs = append(pageArgs, args...)
+	pageArgs = append(pageArgs, limit, offset)
 	rows, err := s.pool.Query(ctx, cte+`
 		SELECT id, installation_id, key_id, format_version, seats, edition, term,
 			issued_at, expires_at, maintenance_until, revoked_at, revoked_reason,
@@ -1282,9 +1284,9 @@ func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason, actorID,
 
 	var lic IssuedLicense
 	var revAt *time.Time
-	err = tx.QueryRow(ctx, `SELECT id::text, installation_id::text, key_id, format_version, seats, edition, term, issued_at, expires_at, maintenance_until, signed_file, revoked_at, revoked_reason, created_at
+	err = tx.QueryRow(ctx, `SELECT id::text, installation_id::text, key_id, format_version, seats, edition, term, issued_at, expires_at, maintenance_until, signed_file, revoked_at, revoked_reason, COALESCE(issued_by::text, ''), kind, created_at
 		FROM license_issued WHERE id = $1::uuid FOR UPDATE`, licenseID).
-		Scan(&lic.ID, &lic.InstallationID, &lic.KeyID, &lic.FormatVersion, &lic.Seats, &lic.Edition, &lic.Term, &lic.IssuedAt, &lic.ExpiresAt, &lic.MaintenanceUntil, &lic.SignedFile, &revAt, &lic.RevokedReason, &lic.CreatedAt)
+		Scan(&lic.ID, &lic.InstallationID, &lic.KeyID, &lic.FormatVersion, &lic.Seats, &lic.Edition, &lic.Term, &lic.IssuedAt, &lic.ExpiresAt, &lic.MaintenanceUntil, &lic.SignedFile, &revAt, &lic.RevokedReason, &lic.IssuedBy, &lic.Kind, &lic.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return IssuedLicense{}, ErrNotFound
 	}

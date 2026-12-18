@@ -890,6 +890,7 @@ func NewHandler(opts Options) http.Handler {
 			Offset:        offset,
 		}, opts.now())
 		if err != nil {
+			slog.Error("list licenses failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "error", "failed to list licenses")
 			return
 		}
@@ -912,6 +913,7 @@ func NewHandler(opts Options) http.Handler {
 		}
 		list, err := opts.Store.ListInstallationLicenses(r.Context(), id)
 		if err != nil {
+			slog.Error("list licenses failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "error", "failed to list licenses")
 			return
 		}
@@ -947,6 +949,7 @@ func NewHandler(opts Options) http.Handler {
 		}
 		all, err := opts.Store.ListInstallationLicenses(r.Context(), lic.InstallationID)
 		if err != nil {
+			slog.Error("list licenses failed", "error", err)
 			writeError(w, http.StatusInternalServerError, "error", "failed to list licenses")
 			return
 		}
@@ -1948,7 +1951,7 @@ func handleInstallationCheckIn(w http.ResponseWriter, r *http.Request, opts Opti
 		}
 	}
 	if rawAt := strings.TrimSpace(req.InstalledIssuedAt); rawAt != "" {
-		if _, err := time.Parse(time.RFC3339, rawAt); err != nil {
+		if _, err := time.Parse(time.RFC3339Nano, rawAt); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", "installed_issued_at must be RFC3339")
 			return
 		}
