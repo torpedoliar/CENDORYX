@@ -3240,7 +3240,15 @@ export const en = {
       "kioskPrereqBlocked": "A prerequisite package is protected or blocked by the apps rule.",
       "kioskPreflightFailed": "Some target devices do not satisfy the kiosk requirements.",
       "wipeConfirmMismatch": "Confirmation text does not match the device serial or ID.",
-      "commandAlreadyClaimed": "Too late: the device already claimed this command."
+      "commandAlreadyClaimed": "Too late: the device already claimed this command.",
+      "licenseUnknownKey": "The license signing key is not trusted by this MDM binary. Ensure the license was signed by the expected License Server.",
+      "licenseBadSignature": "The license signature is invalid or the file was corrupted or modified.",
+      "licenseInstanceMismatch": "This license file was issued for a different MDM installation ID.",
+      "licenseFingerprintMismatch": "The installation key fingerprint in this license file does not match this installation.",
+      "licenseFloorAfterRevocation": "This license was issued before the latest revocation. Issue a new license to recover.",
+      "licenseFloorOlder": "An older license cannot replace the currently installed license.",
+      "licenseOfflineNewRequired": "To disconnect from the License Server, upload a newly issued offline license file.",
+      "licensePending": "The License Server has not issued a license for this installation yet. Issue a license there and click Check now."
     },
     "http": {
       "400": "The request could not be processed. Check your input.",

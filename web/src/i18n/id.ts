@@ -3243,7 +3243,15 @@ export const id: Shape<typeof en> = {
       "kioskPrereqBlocked": "Paket prasyarat dilindungi atau diblokir oleh aturan aplikasi.",
       "kioskPreflightFailed": "Beberapa perangkat target belum memenuhi persyaratan kiosk.",
       "wipeConfirmMismatch": "Teks konfirmasi tidak cocok dengan nomor seri atau ID perangkat.",
-      "commandAlreadyClaimed": "Terlambat: perangkat sudah mengambil perintah ini."
+      "commandAlreadyClaimed": "Terlambat: perangkat sudah mengambil perintah ini.",
+      "licenseUnknownKey": "Kunci penandatangan lisensi tidak dipercaya oleh biner MDM ini. Pastikan Anda mengunduh lisensi yang ditandatangani oleh License Server yang benar.",
+      "licenseBadSignature": "Tanda tangan digital lisensi tidak sah atau berkas telah rusak atau diubah.",
+      "licenseInstanceMismatch": "Berkas lisensi ini diterbitkan untuk ID instalasi MDM lain.",
+      "licenseFingerprintMismatch": "Sidik jari kunci publik pada berkas lisensi tidak cocok dengan instalasi ini.",
+      "licenseFloorAfterRevocation": "Lisensi ini diterbitkan sebelum pencabutan terakhir. Terbitkan lisensi baru untuk memulihkan.",
+      "licenseFloorOlder": "Lisensi yang lebih lama tidak dapat menggantikan lisensi yang sudah terpasang.",
+      "licenseOfflineNewRequired": "Untuk memutus koneksi dari License Server, unggah berkas lisensi offline yang baru diterbitkan.",
+      "licensePending": "License Server belum menerbitkan lisensi untuk instalasi ini. Terbitkan lisensi di License Server lalu klik Periksa sekarang."
     },
     "http": {
       "400": "Permintaan tidak dapat diproses. Periksa masukan Anda.",

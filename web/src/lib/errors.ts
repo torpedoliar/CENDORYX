@@ -74,6 +74,14 @@ const REASON_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
   [/cannot be in apps\.blocked|protected/i, 'kioskPrereqBlocked'],
   [/kiosk preflight failed/i, 'kioskPreflightFailed'],
   [/already claimed|already sent|cannot be cancelled/i, 'commandAlreadyClaimed'],
+  [/key_id is not trusted/i, 'licenseUnknownKey'],
+  [/signature does not verify|signature is invalid/i, 'licenseBadSignature'],
+  [/instance_id does not match/i, 'licenseInstanceMismatch'],
+  [/instance_key_fingerprint does not match/i, 'licenseFingerprintMismatch'],
+  [/newly issued license is required after revocation/i, 'licenseFloorAfterRevocation'],
+  [/older license cannot replace/i, 'licenseFloorOlder'],
+  [/newly issued offline license is required/i, 'licenseOfflineNewRequired'],
+  [/did not return a license/i, 'licensePending'],
 ]
 
 const PREFLIGHT_BLOCKED_CODES = new Set([
