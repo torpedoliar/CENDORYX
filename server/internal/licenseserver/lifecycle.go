@@ -362,8 +362,28 @@ func (l *Lifecycle) applyLocked(ctx context.Context, action, server, code string
 		if err != nil {
 			return err
 		}
+		if fp := strings.TrimSpace(opts.ExpectedAuthorityFingerprint); fp != "" {
+			if err := verifyAuthorityFingerprint(ctx, server, fp, l.Ring); err != nil {
+				return err
+			}
+		} else if l.Ring.Len() > 0 {
+			if info, infoErr := FetchAuthorityInfo(ctx, server); infoErr == nil {
+				if err := TrustAuthorityInfoRing(info, l.Ring); err != nil {
+					return err
+				}
+			}
+		}
 		s.URL = server
 		_, err = l.check(ctx, s, audit, now)
+		if errors.Is(err, ErrLicensePending) {
+			if !s.Revoked {
+				s.LastResult = ResultPending
+			}
+			s.LastAttemptAt = &now
+			s.LastCheckIn = &now
+			s.Unreachable = false
+			return l.save(ctx, s, nil, audit, now)
+		}
 		return err
 	default:
 		return errors.New("unknown license action")
@@ -567,6 +587,14 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 		OverrideIgnored: l.OverrideIgnored,
 	})
 	if err != nil {
+		var he *ServerHTTPError
+		if errors.As(err, &he) && he.Code == http.StatusNotFound && l.Ring.Len() > 0 {
+			if info, infoErr := FetchAuthorityInfo(ctx, s.URL); infoErr == nil {
+				if terr := TrustAuthorityInfoRing(info, l.Ring); terr != nil {
+					return "", terr
+				}
+			}
+		}
 		return "", err
 	}
 	if !out.Revoked && len(out.License) == 0 {

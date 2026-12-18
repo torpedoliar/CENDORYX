@@ -180,6 +180,18 @@ var ErrAuthorityFingerprintMismatch = errors.New("authority fingerprint does not
 // ErrUntrustedAuthority rejects an authority that the built-in keyring does not already trust.
 var ErrUntrustedAuthority = errors.New("authority is not trusted by the built-in roots; use an official package that embeds this authority's public key")
 
+// TrustAuthorityInfoRing verifies that the authority's active public key is already present in ring.
+func TrustAuthorityInfoRing(info AuthorityTrustInfo, ring license.KeyRing) error {
+	if ring.Len() == 0 {
+		return ErrUntrustedAuthority
+	}
+	active, ok := ring.Lookup(info.ActiveKeyID)
+	if !ok || !keyInfoMatchesRing(info.Keys, info.ActiveKeyID, active) {
+		return ErrUntrustedAuthority
+	}
+	return nil
+}
+
 // TrustAuthorityInfo validates an untrusted /v1/authority/info read against the admin-confirmed
 // fingerprint and the built-in ring, without sending a code. Activation uses it so an explicit
 // fingerprint choice can never be ignored by the server.
@@ -197,11 +209,7 @@ func TrustAuthorityInfo(info AuthorityTrustInfo, expectedFP string, ring license
 	if got := AuthorityFingerprintFromKeys(info.Keys); subtle.ConstantTimeCompare([]byte(got), []byte(wantFP)) != 1 {
 		return ErrAuthorityFingerprintMismatch
 	}
-	active, ok := ring.Lookup(info.ActiveKeyID)
-	if !ok || !keyInfoMatchesRing(info.Keys, info.ActiveKeyID, active) {
-		return ErrUntrustedAuthority
-	}
-	return nil
+	return TrustAuthorityInfoRing(info, ring)
 }
 
 // Register links this installation to a central console using a one-time registration code.

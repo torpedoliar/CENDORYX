@@ -398,7 +398,8 @@ func writeApplyLicenseError(w http.ResponseWriter, action string, err error) {
 		writeJSON(w, http.StatusConflict, statusResponse{Status: "offline_confirmation_required", Reason: err.Error()})
 	case errors.Is(err, licenseserver.ErrAuthorityFingerprintMismatch):
 		writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "authority_fingerprint_mismatch", Reason: err.Error()})
-	case errors.Is(err, licenseserver.ErrUntrustedAuthority):
+	case errors.Is(err, licenseserver.ErrUntrustedAuthority),
+		(action == "switch" && errors.Is(err, license.ErrUnknownKeyID)):
 		writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "untrusted_authority", Reason: err.Error()})
 	case errors.As(err, &he):
 		switch he.StatusCode {
