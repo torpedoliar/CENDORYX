@@ -1,0 +1,202 @@
+# Update dari Build 0.2.9 Pertama ke Build Perbaikan 0.2.9
+
+Berlaku untuk pemilik yang **sudah memasang build 0.2.9 pertama** (MSI MDM `bfb67cc116b897898571f7c32c32e34decefed3cda2d7ca6a9f29c2e0ae622c7`, MSI License Server `8b09d06fb360093289dc374f926d5b99063855c369ee5b2f68935c056a0358bf`) dan ingin memperbarui ke **build perbaikan 0.2.9** (commit `42101dc`, versi tetap `0.2.9`).
+
+> **Status uji (jujur):** alur upgrade **build 0.2.9 pertama → build perbaikan 0.2.9 belum diuji di mesin nyata / VM**.
+> Penanda `[Terverifikasi]` berarti tabel MSI, hash SHA-256, dan berkas/skrip diperiksa langsung dari artefak build dan repo;
+> `[Dari skrip]` berarti langkah runtime diturunkan dari membaca `cendoryx-license-server.wxs`, `cendoryx-server.wxs`, `setup-license-server.ps1`, dan `setup.ps1`.
+
+---
+
+## 1. Perbedaan Build Pertama vs Build Perbaikan 0.2.9 `[Terverifikasi]`
+
+Build perbaikan ini membawa seluruh perbaikan integrasi lisensi & UI terkini (termasuk perbaikan halaman **Lisensi** License Server, *rekey*/*authority check*, terjemahan & alur kartu **Dicabut**, serta `AllowSameVersionUpgrades="yes"` pada MSI License Server dan Agen Windows).
+
+| Komponen | Build 0.2.9 Pertama (Lama) | Build Perbaikan 0.2.9 (Baru) |
+|---|---|---|
+| **MSI License Server** (`cendoryx-license-server-0.2.9-x64.msi`) | SHA-256: `8b09d06fb360093289dc374f926d5b99063855c369ee5b2f68935c056a0358bf`<br>`ProductCode`: `{BCF60BD4-29A4-4F6B-8315-33102BB49673}` | SHA-256: `6e19c7359bdbc7a64f4fe0f3f2d7f16581bcf9c547b41a66b3776d80bd2f4e53`<br>`ProductCode`: `{A4B7789E-1C32-48B3-A528-28D756D1225F}` |
+| **MSI MDM Server** (`cendoryx-server-0.2.9-x64.msi`) | SHA-256: `bfb67cc116b897898571f7c32c32e34decefed3cda2d7ca6a9f29c2e0ae622c7`<br>`ProductCode`: `{356D2801-BEDD-46F8-9470-18F166D5FA7D}` | SHA-256: `bdc6df5ee18ebe8e7ca8c6cf9d73531c91f0584081116c92dc041e5aed557ce5`<br>`ProductCode`: `{70C0B7C2-88C0-4AE7-A518-BD8E77CE37CE}` |
+| **MSI Agen Windows** (`cendoryx-agent-0.2.9-x64.msi`) | SHA-256: `1613e530a754f09da6a5570644e755868c89c584de2c189859ccd6d3034c0a62`<br>`ProductCode`: `{D1B53EC0-EF29-401C-9EC0-0A2ED36DB8E4}` | SHA-256: `5d45a02a305853ccbd937d39693a88065c196cfed90aa7da28b4d5a3d3b2957e`<br>`ProductCode`: `{A28E469E-7261-4811-8075-36A990DAF74B}` |
+| **APK Android** (`cendoryx-agent-0.2.9.apk`) | `versionCode` 20, tidak berubah (`501f2b0c...`) | Tetap sama (`501f2b0c0a5a788edfaea9a73424199fd3b56fa47bc111828d639dc6261cd4b9`) |
+
+> Catatan tabel `Upgrade` MSI `[Terverifikasi]`: MSI License Server dan Agen Windows kini memakai `AllowSameVersionUpgrades="yes"` (`VersionMax=0.2.9` inklusif, `Attr=513`) sambil mempertahankan proteksi downgrade (`> 0.2.9`), sedangkan MSI MDM memakai `AllowDowngrades="yes"` (`VersionMin=0.0` inklusif, `Attr=257`). Karena `ProductCode` juga baru, `FindRelatedProducts` secara teori mendeteksi build pertama sebagai `WIX_UPGRADE_DETECTED`. Namun karena belum diuji di mesin nyata, ikuti **langkah cadangan (bagian 5)** jika `msiexec` tetap menolak versi yang sama.
+
+---
+
+## 2. Aturan Wajib & Prasyarat
+
+1. **Urutan wajib:** **License Server DULU, lalu MDM.**
+2. **DILARANG wipe / Purge:** jangan pernah menjalankan `PURGE=1`, `-Purge`, `--purge`, `docker compose down -v`, atau menghapus `C:\ProgramData\CendoryxLicenseServer\` maupun `C:\ProgramData\Cendoryx\`. Penghapusan data License Server menghilangkan kunci otoritas `k1` (`53e39545...`).
+3. **Cocokkan hash berkas paket baru** sebelum dijalankan (`01-INSTALLER/SHA256SUMS.txt` & `01-INSTALLER/RINGKASAN-ARTEFAK.md`):
+
+```powershell
+Get-FileHash -Algorithm SHA256 ..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.2.9-x64.msi
+# Harus: 6E19C7359BDBC7A64F4FE0F3F2D7F16581BCF9C547B41A66B3776D80BD2F4E53
+
+Get-FileHash -Algorithm SHA256 ..\01-INSTALLER\MDM-Server\Windows\cendoryx-server-0.2.9-x64.msi
+# Harus: BDC6DF5EE18EBE8E7CA8C6CF9D73531C91F0584081116C92DC041E5AED557CE5
+```
+
+4. Jalankan pemeriksaan prasyarat read-only dari folder `40-Update\`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Cek-Prasyarat-Update.ps1 -Product license-server -Msi ..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.2.9-x64.msi
+powershell -ExecutionPolicy Bypass -File .\Cek-Prasyarat-Update.ps1 -Product mdm -Msi ..\01-INSTALLER\MDM-Server\Windows\cendoryx-server-0.2.9-x64.msi -MinFreeMB 2560
+```
+
+---
+
+## 3. Backup & Paket Pemulihan Dulu (WAJIB) `[Terverifikasi]`
+
+### 3a. License Server
+
+1. Pastikan **Paket Pemulihan Terenkripsi** (`cendoryx-license-recovery-pack.json`) dan frasa sandinya sudah tersimpan **offline** (ekspor dari UI License Server → **Pengaturan → Paket Pemulihan Terenkripsi** bila belum).
+2. Buat backup terenkripsi dan salin ke off-host:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx License Server\setup-license-server.ps1" -Mode backup -PassphraseFile C:\aman\frasa-ls.txt
+Copy-Item "$env:ProgramData\CendoryxLicenseServer\backups\*" \\nas\cendoryx-backup\ls\ -ErrorAction Stop
+```
+
+### 3b. MDM Server
+
+```powershell
+powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode backup
+Copy-Item "$env:ProgramData\Cendoryx\backups\cendoryx-manual-*.zip" \\nas\cendoryx-backup\mdm\ -ErrorAction Stop
+```
+
+*(Paket peta di `C:\ProgramData\Cendoryx\maps\` tidak ikut terhapus dan tidak perlu dipasang ulang.)*
+
+---
+
+## 4. Langkah Update Berurutan `[Dari skrip]`
+
+### 4a. Langkah 1 — Pasang MSI License Server Build Perbaikan DULU
+
+Jalankan dari PowerShell **Administrator**:
+
+```powershell
+msiexec /i ..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.2.9-x64.msi /qn /l*v C:\Temp\ls-029-perbaikan.log
+```
+
+Tunggu hingga selesai, lalu pastikan layanan hidup dan sehat sebelum lanjut ke MDM:
+
+```powershell
+Get-Service CendoryxLicenseServer, CendoryxLicenseServerPG, CendoryxLicenseUpdater | Format-Table Name, Status
+Invoke-RestMethod http://localhost:18800/readyz
+Invoke-RestMethod http://localhost:18800/v1/version
+```
+
+*(Jika `msiexec` gagal dengan kode `1638` / "another version already installed", lihat **Bagian 5**.)*
+
+### 4b. Langkah 2 — Pasang MSI MDM Build Perbaikan
+
+Setelah License Server sehat:
+
+```powershell
+msiexec /i ..\01-INSTALLER\MDM-Server\Windows\cendoryx-server-0.2.9-x64.msi /qn /l*v C:\Temp\mdm-029-perbaikan.log
+```
+
+Pastikan layanan menyala:
+
+```powershell
+Get-Service Cendoryx, CendoryxPostgreSQL, CendoryxUpdater | Format-Table Name, Status
+Invoke-WebRequest http://localhost:8080/readyz -UseBasicParsing | Select-Object StatusCode
+Invoke-RestMethod http://localhost:8080/v1/version
+```
+
+*(Bila memakai Linux tarball atau Docker Compose, ikuti `61-Update-Linux.md` / `62-Update-Docker.md` dengan artefak build perbaikan baru, tetap dengan urutan License Server dulu lalu MDM dan tanpa `--purge` / `down -v`. Untuk Agen Windows PC, gunakan `cendoryx-agent-0.2.9-x64.msi` baru sesuai `65-Update-Windows-Agent.md`.)*
+
+---
+
+## 5. Langkah Cadangan Jika MSI Menolak Versi Sama (Error 1638) `[Dari skrip]`
+
+Jika saat menjalankan `msiexec /i` muncul galat **"Another version of this product is already installed"** (kode keluar `1638` di log), **JANGAN panik dan JANGAN memakai `PURGE=1`**. Lakukan uninstall **TANPA Purge/wipe**, lalu pasang MSI baru.
+
+> **Keamanan data `[Dari skrip]`:** Pada `deploy/windows/cendoryx-license-server.wxs` dan `deploy/windows/cendoryx-server.wxs`, `RunUninstall` tanpa `PURGE=1` menghapus layanan dan folder `Program Files\...`, tetapi **mempertahankan seluruh folder data** (`C:\ProgramData\CendoryxLicenseServer\` dan `C:\ProgramData\Cendoryx\`, termasuk `pgdata`, `data`, `maps`, konfigurasi, dan kunci otoritas `k1`). Pemasangan MSI baru langsung memakai kembali klaster database dan kunci yang sama.
+
+### 5a. Cadangan License Server (uninstall tanpa Purge -> pasang baru)
+
+```powershell
+# 1. Pastikan backup & Paket Pemulihan sudah aman (Bagian 3a)
+# 2. Uninstall build pertama TANPA PURGE=1 (JANGAN tambah PURGE=1!)
+msiexec /x "{BCF60BD4-29A4-4F6B-8315-33102BB49673}" /qn /l*v C:\Temp\ls-uninstall-nopurge.log
+
+# 3. Pastikan folder data & DB masih ada
+Test-Path "C:\ProgramData\CendoryxLicenseServer\pgdata"
+Test-Path "C:\ProgramData\CendoryxLicenseServer\license-server.conf"
+
+# 4. Pasang MSI License Server build perbaikan (pakai PROXYIP/PORT jika kustom)
+msiexec /i ..\01-INSTALLER\License-Server\Windows\cendoryx-license-server-0.2.9-x64.msi /qn /l*v C:\Temp\ls-029-perbaikan.log
+```
+
+### 5b. Cadangan MDM Server (uninstall tanpa Purge -> pasang baru)
+
+```powershell
+# 1. Pastikan backup manual MDM sudah aman (Bagian 3b)
+# 2. Uninstall build pertama TANPA PURGE=1 (JANGAN tambah PURGE=1!)
+msiexec /x "{356D2801-BEDD-46F8-9470-18F166D5FA7D}" /qn /l*v C:\Temp\mdm-uninstall-nopurge.log
+
+# 3. Pastikan folder data, DB, dan peta masih ada
+Test-Path "C:\ProgramData\Cendoryx\pgdata"
+Test-Path "C:\ProgramData\Cendoryx\cendoryx.conf"
+Test-Path "C:\ProgramData\Cendoryx\maps\manifest.json"
+
+# 4. Pasang MSI MDM build perbaikan (mempertahankan port & ProxyIp di registry)
+msiexec /i ..\01-INSTALLER\MDM-Server\Windows\cendoryx-server-0.2.9-x64.msi /qn /l*v C:\Temp\mdm-029-perbaikan.log
+```
+
+*(Untuk Agen Windows jika mengalami 1638: `msiexec /x "{D1B53EC0-EF29-401C-9EC0-0A2ED36DB8E4}" /qn`, lalu pasang `cendoryx-agent-0.2.9-x64.msi` baru; `%ProgramData%\Cendoryx\agent-state.json` tetap utuh.)*
+
+---
+
+## 6. Cek Hash MSI & Binary Terpasang `[Terverifikasi]`
+
+Pastikan instalasi yang berjalan di Windows memakai `ProductCode` dan hash paket perbaikan (bukan build pertama):
+
+```powershell
+# 1. Cek ProductCode terpasang di Windows Registry
+Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* -ErrorAction SilentlyContinue |
+  Where-Object { $_.DisplayName -like 'Cendoryx*' } |
+  Select-Object DisplayName, DisplayVersion, PSChildName, LocalPackage
+
+# 2. Cocokkan SHA-256 LocalPackage (salinan cache MSI Windows Installer) dengan hash MSI baru:
+#    License Server baru: 6E19C7359BDBC7A64F4FE0F3F2D7F16581BCF9C547B41A66B3776D80BD2F4E53
+#    MDM Server baru    : BDC6DF5EE18EBE8E7CA8C6CF9D73531C91F0584081116C92DC041E5AED557CE5
+#    (Bukan hash build pertama 8B09D06F... / BFB67CC1...)
+Get-FileHash -Algorithm SHA256 (Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\* |
+  Where-Object { $_.DisplayName -like 'Cendoryx*' }).LocalPackage
+
+# 3. Cek commit build pada binary/API (build perbaikan memakai commit 42101dc)
+Invoke-RestMethod http://localhost:18800/v1/version
+Invoke-RestMethod http://localhost:8080/v1/version
+```
+
+---
+
+## 7. Verifikasi Fungsional Setelah Update
+
+### 7a. License Server
+
+1. Buka UI License Server di browser.
+2. Buka menu **Lisensi**: pastikan halaman **memuat daftar lisensi dengan normal tanpa error 500** (`Terjadi kesalahan pada server.`).
+3. Buka menu **Keamanan**: pastikan **Fingerprint Otoritas** tetap `53e395459e5d3422f382793dcccf73a7fb5c7e11d3a4957f0263e91de4d06152`.
+4. Buka **Pelanggan → detail pelanggan**: pastikan tab **Instalasi**, **Lisensi**, dan **Kode** utuh.
+
+### 7b. MDM Server
+
+1. Buka dashboard MDM → **Pengaturan → Lisensi**:
+   - Klik tombol **Periksa sekarang** (`POST /v1/instance/license/check-now`) dan pastikan pemeriksaan berhasil tanpa kesalahan kunci otoritas.
+   - Pada kondisi kartu berstatus **Dicabut** (bila diuji atau dialami), pastikan kartu menampilkan keterangan pencabutan dan menyediakan tombol aksi **Hubungkan ulang / Ganti server…** (serta opsi aktivasi ulang sesuai panduan `00-Panduan/Operasional-Lisensi.md`).
+2. Buka tampilan **Peta** (dan bila layanan baru saja start):
+   - Pastikan saat verifikasi paket peta berjalan di latar belakang, antarmuka menampilkan **progres persen (%)** (endpoint `GET /v1/maps/config` melaporkan `state: "verifying"`, `progress_bytes`, `total_bytes`), lalu menjadi siap (`"ready"`).
+   - Cek log `C:\ProgramData\Cendoryx\logs\cendoryx.log` untuk memastikan tidak ada error verifikasi peta atau kekurangan ruang disk (< 2,4 GB).
+
+---
+
+## 8. Dokumen Terkait
+
+- [Operasional Lisensi (0.2.9)](../00-Panduan/Operasional-Lisensi.md)
+- [Memahami Kunci & Paket Pemulihan](../00-Panduan/Memahami-Kunci.md)
+- [Rollback dan Pemulihan](../00-Panduan/91-Rollback-dan-Pemulihan.md)
+- [Memverifikasi Paket](../80-Verifikasi/71-Memverifikasi-Paket.md)
