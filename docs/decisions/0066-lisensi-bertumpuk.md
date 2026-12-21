@@ -1,6 +1,6 @@
 # ADR 0066: Lisensi bertumpuk (paket seat) — format v3, 0.3.0
 
-- Status: Diusulkan (desain, revisi 4 — 2026-12-21). Belum ada kode.
+- Status: Diterapkan di cabang `release/0.3.0-stacked-licenses` (fase A-E selesai; revisi desain 4 — 2026-12-21). Paket 0.3.0 dibangun dan diverifikasi checksum/manifest; uji E2E dua proses dan tes PostgreSQL lulus. **Belum diuji:** pemasangan/update lewat installer di mesin atau VM nyata, kedaluwarsa nyata pada biner (tanpa injeksi jam), varian Linux offline dan Docker. Lihat `docs/release/0.3.0/40-Update/Temuan-Update-0.3.0.md`.
 - Sumber keputusan pemilik: `memory/license-multipackage.md` (Q22–Q28, 2026-12-18) dan jawaban lanjutan
   2026-12-21: #1, #2, #4, #5, #6, #7 setuju rekomendasi; #3 memilih **B** (perpanjangan boleh sekaligus
   mengubah masa berlaku, seat, dan edisi); **kedaluwarsa paket v3 mengurangi kapasitas seat secara langsung

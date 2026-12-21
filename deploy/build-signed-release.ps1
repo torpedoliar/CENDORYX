@@ -8,12 +8,12 @@
 #
 #   pwsh -File deploy/build-signed-release.ps1 -Version 0.2.0 -Channel pilot -AndroidVersionCode 11 [-PgZip ...] [-Offline] [-InitKeys]
 param(
-    [string]$Version = '0.2.9',
+    [string]$Version = '0.3.0',
     [ValidateSet('pilot', 'stable')][string]$Channel = 'pilot',
     [string]$MinFromVersion = '0.1.0',
     [string]$Notes = '',
     [string[]]$Arch = @('amd64', 'arm64'),
-    [int64]$AndroidVersionCode = 20,
+    [int64]$AndroidVersionCode = 21,
     [string]$PgZip = '',
     [string]$KeyId = 'r1',
     [string]$KeysDir = '',

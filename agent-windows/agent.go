@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-const agentVersion = "0.2.9-windows"
+const agentVersion = "0.3.0-windows"
 
 // renewWindow renews the 30-day client certificate a week before it lapses, so a device
 // that is off for a few days still comes back with a valid identity.

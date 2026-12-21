@@ -9,7 +9,7 @@
   <Package
     Name="Cendoryx Agent"
     Manufacturer="Cendoryx"
-    Version="0.2.9.0"
+    Version="0.3.0.0"
     UpgradeCode="688C0EA6-0FDE-4F5A-85DB-3B7804A476DD"
     Language="1033"
     Scope="perMachine">

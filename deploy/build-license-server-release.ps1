@@ -3,7 +3,7 @@
 #
 #   pwsh -File deploy/build-license-server-release.ps1 [-Version 0.2.0] [-Arch amd64,arm64] [-Offline]
 param(
-    [string]$Version = '0.2.9-dev',
+    [string]$Version = '0.3.0-dev',
     [string[]]$Arch = @('amd64', 'arm64'),
     [switch]$Offline,
     [string[]]$Distros = @('ubuntu-22.04', 'ubuntu-24.04', 'debian-12'),
