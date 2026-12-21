@@ -328,3 +328,37 @@ func TestMapTilesReleasesReader(t *testing.T) {
 		t.Fatalf("%d readers leaked after the response", n)
 	}
 }
+
+func TestMapReverifyEndpoint(t *testing.T) {
+	f := newMapFixture(t)
+	if err := os.Remove(filepath.Join(f.dir, "basemap.pmtiles")); err != nil {
+		t.Fatal(err)
+	}
+	h, cookie := mapServer(t, f.dir, f.ring, "viewer", func(o *Options) {
+		expired := licensePayload(t, ptrLicenseTime(time.Now().UTC().Add(-license.GracePeriod-time.Hour)))
+		o.License = &fakeLicenseStore{rec: &expired}
+		pub, _, _ := ed25519.GenerateKey(rand.Reader)
+		o.LicenseKeys = license.KeyRing{"k1": pub}
+	})
+
+	// Without session -> 401.
+	if rec := mapDo(h, nil, http.MethodPost, "/v1/maps/reverify", nil); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated reverify = %d, want 401", rec.Code)
+	}
+
+	// Initial config reports invalid/incomplete.
+	rec := mapDo(h, cookie, http.MethodGet, "/v1/maps/config", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"invalid"`) {
+		t.Fatalf("initial config = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Restore the missing archive and call POST /v1/maps/reverify (allowed even on expired license).
+	must(t, filepath.Join(f.dir, "basemap.pmtiles"), []byte("synthetic-pmtiles-for-http-tests"))
+	rec = mapDo(h, cookie, http.MethodPost, "/v1/maps/reverify", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reverify = %d %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"state":"ready"`) {
+		t.Fatalf("reverify body = %s, want ready", rec.Body.String())
+	}
+}

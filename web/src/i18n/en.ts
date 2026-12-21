@@ -1217,7 +1217,8 @@ export const en = {
       "verifying": "Map package is being verified — reload in a few minutes",
       "verifyingPct": "Map package is being verified: {{pct}}%",
       "unreadable": "Map package status unknown",
-      "rangeFailed": "Map package unreadable — using the offline basemap"
+      "rangeFailed": "Map package unreadable — using the offline basemap",
+      "retry": "Re-check map"
     },
     "mapWebglFallback": "3D maps are unavailable in this browser, so the sites are listed.",
     "fitAll": "Show all sites",

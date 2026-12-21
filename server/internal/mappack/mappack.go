@@ -86,6 +86,19 @@ var verifyGrace = 2 * time.Second
 // instead of "verifying" forever.
 var verifyTimeout = 30 * time.Minute
 
+// retryBackoffs bounds automatic retries of transient verification failures (timeout,
+// disk full, cache error, AV file lock, I/O error, panic) without requiring a service restart.
+var retryBackoffs = []time.Duration{
+	1 * time.Minute,
+	2 * time.Minute,
+	5 * time.Minute,
+	15 * time.Minute,
+	30 * time.Minute,
+}
+
+// reverifyCooldown prevents rapid repeated manual re-checks from hammering disk I/O.
+var reverifyCooldown = 5 * time.Second
+
 // freeSpaceFn is replaceable in tests.
 var freeSpaceFn = freeSpace
 
@@ -101,6 +114,7 @@ var (
 	// Internal error classes. They exist so Inspect can map a failure to a generic public
 	// reason without ever exposing a file name, a path or a hash; the wrapped text stays
 	// useful in logs.
+	errNotInstalled = errors.New("mappack: package not installed")
 	errUnsigned     = errors.New("mappack: manifest signature missing or untrusted")
 	errStyleURL     = errors.New("mappack: style references an external location")
 	errHashMismatch = errors.New("mappack: content hash mismatch")
@@ -109,6 +123,9 @@ var (
 	errTimeout      = errors.New("mappack: verification timed out")
 	errCache        = errors.New("mappack: snapshot folder is not usable")
 	errNoSpace      = errors.New("mappack: not enough free disk space for the archive snapshot")
+	errPanicked     = errors.New("mappack: verification panicked")
+	errManifestJSON = errors.New("manifest is not valid JSON")
+	errStyleJSON    = errors.New("style is not valid JSON")
 )
 
 // Manifest is the signed index of one map package. Every asset is named with its SHA-256,
@@ -173,6 +190,11 @@ type Store struct {
 	// file is removed when its last reference is released.
 	snapshots map[*snapshot]struct{}
 	current   *snapshot
+
+	nowFn        func() time.Time
+	retryCount   int
+	retryAt      time.Time
+	lastReverify time.Time
 }
 
 // snapshot is one verified archive file. refs counts the store's own reference plus
@@ -193,6 +215,13 @@ type cachedPack struct {
 // ring means no manifest can ever be trusted.
 func NewStore(dir string, ring license.KeyRing) *Store {
 	return &Store{dir: filepath.Clean(dir), ring: ring}
+}
+
+func (s *Store) now() time.Time {
+	if s.nowFn != nil {
+		return s.nowFn()
+	}
+	return time.Now()
 }
 
 // UseCacheDir puts the archive snapshots under dir and removes snapshot files a previous
@@ -260,7 +289,7 @@ func (s *Store) Inspect() Status {
 			return Status{State: StateVerifying, Reason: "map package is being verified",
 				ProgressBytes: s.progDone.Load(), TotalBytes: s.progTotal.Load()}
 		}
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, errNotInstalled) {
 			return Status{State: StateMissing, Reason: "map package not installed"}
 		}
 		// The reason is shown to admins by the dashboard, so it is a stable, generic
@@ -269,6 +298,57 @@ func (s *Store) Inspect() Status {
 		return Status{State: StateInvalid, Reason: inspectReason(err)}
 	}
 	return st
+}
+
+// Reverify clears any non-ready cached failure and starts a fresh verification when no
+// verification is currently running. Already-ready packages are returned as-is unless
+// their files changed on disk.
+func (s *Store) Reverify() Status {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return Status{State: StateInvalid, Reason: inspectReason(os.ErrClosed)}
+	}
+	if s.verifying {
+		s.mu.Unlock()
+		return s.Inspect()
+	}
+	if s.stamp != "" && s.cached.err == nil && s.cached.status.State == StateReady {
+		s.mu.Unlock()
+		return s.Inspect()
+	}
+	now := s.now()
+	if !s.lastReverify.IsZero() && now.Sub(s.lastReverify) < reverifyCooldown && s.cached.err != nil {
+		s.mu.Unlock()
+		return s.Inspect()
+	}
+	s.lastReverify = now
+	s.stamp = ""
+	s.cached = cachedPack{}
+	s.retryCount = 0
+	s.retryAt = time.Time{}
+	s.mu.Unlock()
+	return s.Inspect()
+}
+
+func isRetryableError(err error) bool {
+	if err == nil || errors.Is(err, errVerifying) || errors.Is(err, errNotInstalled) {
+		return false
+	}
+	switch {
+	case errors.Is(err, errUnsigned),
+		errors.Is(err, errStyleURL),
+		errors.Is(err, errHashMismatch),
+		errors.Is(err, ErrInvalidPath),
+		errors.Is(err, errNotRegular),
+		errors.Is(err, errManifestJSON),
+		errors.Is(err, errStyleJSON):
+		return false
+	default:
+		// Timeouts, disk space, cache dir issues, permission/AV locks, panics and I/O
+		// errors can resolve without changing files in the package directory.
+		return true
+	}
 }
 
 // inspectReason maps a load error to a public, generic reason. Keep this exhaustive:
@@ -333,14 +413,28 @@ func (s *Store) Warm() { s.load() }
 func (s *Store) loadLocked() (Status, Manifest, []byte, error) {
 	root, err := s.rootLocked()
 	if err != nil {
-		return Status{}, Manifest{}, nil, os.ErrNotExist
+		if errors.Is(err, os.ErrPermission) {
+			slog.Warn("map package directory is not readable", "dir", s.dir, "error", err)
+			return Status{}, Manifest{}, nil, err
+		}
+		return Status{}, Manifest{}, nil, errNotInstalled
 	}
 	if s.verifying {
 		return Status{}, Manifest{}, nil, errVerifying
 	}
 	stamp := s.stampLocked(root)
 	if stamp != "" && stamp == s.stamp {
-		return s.cached.status, s.cached.m, s.cached.style, s.cached.err
+		if s.cached.err != nil && !s.retryAt.IsZero() && !s.now().Before(s.retryAt) {
+			slog.Info("retrying failed map package verification after backoff", "attempt", s.retryCount+1)
+			s.stamp = ""
+			s.cached = cachedPack{}
+			s.retryAt = time.Time{}
+		} else {
+			return s.cached.status, s.cached.m, s.cached.style, s.cached.err
+		}
+	} else if stamp != s.stamp {
+		s.retryCount = 0
+		s.retryAt = time.Time{}
 	}
 	// A different stamp is a package replacement: the previous snapshot stays alive only
 	// for readers still holding it.
@@ -385,7 +479,7 @@ func (s *Store) runVerify(root *os.Root, stamp string, done chan struct{}) {
 		var r verifyResult
 		defer func() {
 			if p := recover(); p != nil {
-				r = verifyResult{err: fmt.Errorf("verification panicked: %v", p)}
+				r = verifyResult{err: fmt.Errorf("%w: %v", errPanicked, p)}
 			}
 			ch <- r
 		}()
@@ -431,6 +525,17 @@ func (s *Store) runVerify(root *os.Root, stamp string, done chan struct{}) {
 func (s *Store) finishLocked(stamp string, st Status, m Manifest, style []byte, snap *os.File, err error) {
 	if err == nil {
 		s.adoptLocked(snap)
+		s.retryCount = 0
+		s.retryAt = time.Time{}
+	} else if stamp != "" && isRetryableError(err) {
+		idx := s.retryCount
+		if idx >= len(retryBackoffs) {
+			idx = len(retryBackoffs) - 1
+		}
+		s.retryAt = s.now().Add(retryBackoffs[idx])
+		s.retryCount++
+	} else {
+		s.retryAt = time.Time{}
 	}
 	s.stamp = stamp
 	s.cached = cachedPack{status: st, m: m, style: style, err: err}
@@ -500,11 +605,14 @@ func (s *Store) verify(ctx context.Context, root *os.Root) (Status, Manifest, []
 	}
 	raw, err := readRegular(root, "manifest.json")
 	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return fail(errNotInstalled)
+		}
 		return fail(err)
 	}
 	var m Manifest
 	if err := json.Unmarshal(raw, &m); err != nil {
-		return fail(fmt.Errorf("manifest is not valid JSON"))
+		return fail(errManifestJSON)
 	}
 	if err := s.verifyManifest(m); err != nil {
 		return fail(err)
@@ -794,11 +902,11 @@ func parseHash(wantHex string) ([]byte, error) {
 func validateStyleURLs(raw []byte) error {
 	var doc any
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return fmt.Errorf("style is not valid JSON")
+		return errStyleJSON
 	}
 	obj, ok := doc.(map[string]any)
 	if !ok {
-		return fmt.Errorf("style is not a JSON object")
+		return fmt.Errorf("%w: style is not a JSON object", errStyleJSON)
 	}
 	// Known reference fields are always validated, even when relative.
 	if sources, ok := obj["sources"].(map[string]any); ok {

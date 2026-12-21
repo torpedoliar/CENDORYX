@@ -60,8 +60,32 @@ Setiap layanan start, paket diverifikasi di latar belakang (hash semua berkas, l
 - Snapshot disimpan di **`maps-cache` di dalam `DATA_DIR`** (bukan folder temp sistem). Drive data
   butuh **ruang kosong minimal 2,4 GB**; bila kurang, status `invalid` dengan alasan ruang disk.
   Sisa snapshot lama dibersihkan otomatis saat start.
-- Verifikasi **selalu berakhir**: batas 30 menit; kegagalan atau panik dicatat sebagai `invalid`.
-- Peta macet: kumpulkan data di `00-Panduan/90-Masalah-Umum.md` bagian E ("Peta macet: data yang diminta dari pemilik").
+- Verifikasi **selalu berakhir**: batas 30 menit; kegagalan atau panik dicatat sebagai `invalid`
+  dan kegagalan sementara (timeout, ruang disk, kunci antivirus) otomatis dicoba ulang dengan
+  backoff; dashboard juga menyediakan tombol **Periksa ulang peta** saat gagal.
+- Peta macet: jalankan `Cek-Peta.ps1` di folder ini (lihat langkah di bawah atau di
+  `00-Panduan/90-Masalah-Umum.md` bagian E).
+
+## Diagnosis cepat saat peta macet/gagal (`Cek-Peta.ps1`)
+
+Skrip `Cek-Peta.ps1` (di folder `30-Peta-Indonesia/`) hanya membaca status sistem (tanpa mengubah
+berkas, layanan, atau konfigurasi, dan tanpa mencetak kunci/kata sandi) lalu menulis laporan
+ringkas beserta dugaan penyebab berperingkat ke `C:\Cendoryx-Cek-Peta.txt`.
+
+1. Buka **Windows PowerShell** sebagai **Administrator** (klik kanan ikon PowerShell → *Run as administrator*).
+2. Masuk ke folder `30-Peta-Indonesia` di paket rilis (atau folder tempat `Cek-Peta.ps1` disalin):
+   ```powershell
+   cd "D:\Cendoryx-Deployment-0.2.9\30-Peta-Indonesia"
+   ```
+3. Izinkan eksekusi skrip hanya untuk sesi PowerShell ini:
+   ```powershell
+   Set-ExecutionPolicy -Scope Process Bypass
+   ```
+4. Jalankan skrip diagnosis:
+   ```powershell
+   .\Cek-Peta.ps1
+   ```
+5. Kirim berkas hasil **`C:\Cendoryx-Cek-Peta.txt`** ke vendor untuk ditindaklanjuti.
 
 ## Verifikasi peta tampil
 

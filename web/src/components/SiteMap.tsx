@@ -7,7 +7,7 @@ import { Box, Maximize2, Minus, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { usePrefs } from '../lib/prefs'
 import { cx } from './ui'
-import { fetchMapConfig, resolveApiBase, type ApiMapConfig } from '../lib/api'
+import { fetchMapConfig, reverifyMapConfig, resolveApiBase, type ApiMapConfig } from '../lib/api'
 import geo from '../mock/geo-sea.json'
 
 // Embed the MapLibre worker as a Blob URL so the map also renders from a double-clicked file:// HTML
@@ -197,6 +197,8 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
   const [webglFailed, setWebglFailed] = useState(false)
   const [config, setConfig] = useState<ApiMapConfig | null>(null)
   const [state, setState] = useState<MapState>('loading')
+  const [retrying, setRetrying] = useState(false)
+  const [pollNonce, setPollNonce] = useState(0)
   // The map object is created in its own effect; this flips once so the package effect can
   // depend on it (StrictMode remounts the component and would otherwise run too early).
   const [mapReady, setMapReady] = useState(false)
@@ -223,7 +225,21 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
     }
     poll()
     return () => { c.abort(); clearTimeout(timer) }
-  }, [base])
+  }, [base, pollNonce])
+
+  const reverify = () => {
+    if (!base || retrying) return
+    setRetrying(true)
+    void reverifyMapConfig(base, { credentials: 'include' })
+      .then((cfg) => {
+        setConfig(cfg)
+        const next: MapState = cfg.state === 'ready' ? 'ready' : cfg.state === 'invalid' ? 'invalid' : cfg.state === 'verifying' ? 'verifying' : 'missing'
+        setState(next)
+        if (next === 'verifying') setPollNonce((n) => n + 1)
+      })
+      .catch(() => { setConfig(null); setState('unreadable') })
+      .finally(() => setRetrying(false))
+  }
 
   const fit = (animate = true) => {
     if (!map.current || sites.length === 0) return
@@ -489,8 +505,21 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
         <MapBtn label={t('overview.fitAll')} onClick={() => fit()}><Maximize2 className="size-3.5" /></MapBtn>
       </div>
       {statusBadge && (
-        <div data-testid="map-status-badge" role="status" className="pointer-events-none absolute top-3 left-3 rounded-ctl border border-line bg-surface/95 px-2.5 py-1 text-[12px] text-ink-2 shadow-sm">
-          {statusBadge}
+        <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-2">
+          <div data-testid="map-status-badge" role="status" className="rounded-ctl border border-line bg-surface/95 px-2.5 py-1 text-[12px] text-ink-2 shadow-sm">
+            {statusBadge}
+          </div>
+          {(state === 'invalid' || state === 'rangefailed' || state === 'unreadable') && (
+            <button
+              type="button"
+              data-testid="map-reverify-btn"
+              disabled={retrying}
+              onClick={reverify}
+              className="pointer-events-auto cursor-pointer rounded-ctl border border-line bg-surface/95 px-2.5 py-1 text-[12px] font-medium text-ink shadow-sm hover:bg-sunken disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {t('overview.mapFallback.retry')}
+            </button>
+          )}
         </div>
       )}
       <div data-testid="map-attribution" className="pointer-events-none absolute bottom-2 left-3 font-mono text-[10px] text-ink-3">

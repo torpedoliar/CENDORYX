@@ -1220,7 +1220,8 @@ export const id: Shape<typeof en> = {
       "verifying": "Paket peta sedang diverifikasi, muat ulang beberapa menit lagi",
       "verifyingPct": "Paket peta sedang diverifikasi: {{pct}}%",
       "unreadable": "Status paket peta belum diketahui",
-      "rangeFailed": "Paket peta tidak terbaca — memakai peta dasar offline"
+      "rangeFailed": "Paket peta tidak terbaca — memakai peta dasar offline",
+      "retry": "Periksa ulang peta"
     },
     "mapWebglFallback": "Peta 3D tidak tersedia di browser ini, jadi lokasi ditampilkan sebagai daftar.",
     "fitAll": "Tampilkan semua lokasi",

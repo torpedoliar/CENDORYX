@@ -804,3 +804,97 @@ func TestCacheDirAndStaleCleanup(t *testing.T) {
 		t.Fatalf("progress %d/%d", s.progDone.Load(), s.progTotal.Load())
 	}
 }
+
+func TestMissingAssetReportsIncompleteInvalid(t *testing.T) {
+	f := newFixture(t)
+	if err := os.Remove(filepath.Join(f.dir, "basemap.pmtiles")); err != nil {
+		t.Fatal(err)
+	}
+	s := newStore(t, f.dir, f.ring)
+	st := s.Inspect()
+	if st.State != StateInvalid || st.Reason != "map package is incomplete" {
+		t.Fatalf("Inspect() = %+v, want invalid/incomplete", st)
+	}
+}
+
+func TestTransientFailureRetriesAfterBackoff(t *testing.T) {
+	oldG, oldT := verifyGrace, verifyTimeout
+	verifyGrace, verifyTimeout = 10*time.Millisecond, 80*time.Millisecond
+	t.Cleanup(func() { verifyGrace, verifyTimeout = oldG, oldT })
+
+	f := newFixture(t)
+	s := newStore(t, f.dir, f.ring)
+	cur := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	s.nowFn = func() time.Time { return cur }
+
+	var attempt atomic.Int32
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) })
+	s.beforeSnapshot = func() {
+		if attempt.Add(1) == 1 {
+			<-block
+		}
+	}
+
+	s.Warm()
+	st := waitFinal(t, s)
+	if st.State != StateInvalid || st.Reason != "map package verification timed out" {
+		t.Fatalf("first attempt = %+v", st)
+	}
+	// Before backoff elapses, Inspect stays invalid and does not re-verify.
+	cur = cur.Add(retryBackoffs[0] - time.Second)
+	if st2 := s.Inspect(); st2.State != StateInvalid {
+		t.Fatalf("before backoff = %+v, want invalid", st2)
+	}
+	if n := attempt.Load(); n != 1 {
+		t.Fatalf("attempts before backoff = %d, want 1", n)
+	}
+
+	// Once backoff elapses, the next Inspect triggers a retry and recovers.
+	cur = cur.Add(2 * time.Second)
+	st3 := waitFinal(t, s)
+	if st3.State != StateReady {
+		t.Fatalf("after backoff = %+v, want ready", st3)
+	}
+	if n := attempt.Load(); n != 2 {
+		t.Fatalf("attempts after backoff = %d, want 2", n)
+	}
+}
+
+func TestPermanentFailureDoesNotAutoRetryButReverifyWorks(t *testing.T) {
+	f := newFixture(t)
+	pmPath := filepath.Join(f.dir, "basemap.pmtiles")
+	orig, err := os.ReadFile(pmPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, pmPath, []byte("corrupt"))
+
+	s := newStore(t, f.dir, f.ring)
+	cur := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+	s.nowFn = func() time.Time { return cur }
+
+	var runs atomic.Int32
+	s.beforeSnapshot = func() { runs.Add(1) }
+
+	if st := s.Inspect(); st.State != StateInvalid {
+		t.Fatalf("Inspect() = %+v, want invalid", st)
+	}
+	cur = cur.Add(2 * time.Hour)
+	if st := s.Inspect(); st.State != StateInvalid {
+		t.Fatalf("after 2h = %+v, want invalid", st)
+	}
+	if runs.Load() != 1 {
+		t.Fatalf("permanent failure auto-retried: runs=%d", runs.Load())
+	}
+
+	// Repair the file and keep same mtime? Or call Reverify() explicitly after fixing.
+	mustWrite(t, pmPath, orig)
+	st := s.Reverify()
+	if st.State == StateVerifying {
+		st = waitFinal(t, s)
+	}
+	if st.State != StateReady {
+		t.Fatalf("Reverify() = %+v, want ready", st)
+	}
+}

@@ -51,6 +51,9 @@ func registerMapRoutes(mux *http.ServeMux, opts Options) {
 	mux.Handle("GET /v1/maps/config", requireCap(opts, auth.CapDevicesRead, reason, func(w http.ResponseWriter, r *http.Request, s store.Session) {
 		handleMapConfig(w, opts)
 	}))
+	mux.Handle("POST /v1/maps/reverify", requireWriteOrigin(requireCap(opts, auth.CapDevicesRead, reason, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+		handleMapReverify(w, opts)
+	}), opts))
 	mux.Handle("GET "+mapTilesPath, requireCap(opts, auth.CapDevicesRead, reason, func(w http.ResponseWriter, r *http.Request, s store.Session) {
 		handleMapTiles(w, r, opts)
 	}))
@@ -66,7 +69,14 @@ func registerMapRoutes(mux *http.ServeMux, opts Options) {
 }
 
 func handleMapConfig(w http.ResponseWriter, opts Options) {
-	st := opts.MapPack.Inspect()
+	writeMapConfig(w, opts.MapPack.Inspect())
+}
+
+func handleMapReverify(w http.ResponseWriter, opts Options) {
+	writeMapConfig(w, opts.MapPack.Reverify())
+}
+
+func writeMapConfig(w http.ResponseWriter, st mappack.Status) {
 	out := mapConfigDTO{
 		State:        st.State,
 		Reason:       st.Reason,

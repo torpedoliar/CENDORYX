@@ -1568,6 +1568,20 @@ export async function fetchMapConfig(
   return body
 }
 
+export async function reverifyMapConfig(
+  base: string,
+  opts: { credentials?: RequestCredentials } = {},
+): Promise<ApiMapConfig> {
+  const res = await fetchWithDeadlineInit(base + "/v1/maps/reverify", {
+    method: "POST",
+    credentials: opts.credentials ?? "omit",
+  })
+  if (!res.ok) throw await readApiError(res)
+  const body = (await res.json()) as ApiMapConfig
+  if (typeof body.state !== "string") throw new Error("Malformed response")
+  return body
+}
+
 /* ── Overview (dashboard landing): real, tenant-scoped counts ──────────────────────── */
 
 export type ApiOverview = {

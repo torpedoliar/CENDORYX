@@ -519,7 +519,7 @@ func (o Options) licenseWriteBlockReason(r *http.Request) (string, bool) {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return "", false
 	}
-	if strings.HasPrefix(r.URL.Path, "/v1/auth/") || (r.Method == http.MethodPost && (r.URL.Path == "/v1/instance/license" || r.URL.Path == "/v1/instance/license/check-now")) {
+	if strings.HasPrefix(r.URL.Path, "/v1/auth/") || (r.Method == http.MethodPost && (r.URL.Path == "/v1/instance/license" || r.URL.Path == "/v1/instance/license/check-now" || r.URL.Path == "/v1/maps/reverify")) {
 		return "", false
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
