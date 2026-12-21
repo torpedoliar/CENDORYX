@@ -1,11 +1,14 @@
 # ADR 0066: Lisensi bertumpuk (paket seat) — format v3, 0.3.0
 
-- Status: Diusulkan (desain, revisi 2 — 2026-12-21). Belum ada kode.
+- Status: Diusulkan (desain, revisi 3 — 2026-12-21). Belum ada kode.
 - Sumber keputusan pemilik: `memory/license-multipackage.md` (Q22–Q28, 2026-12-18) dan jawaban lanjutan
-  2026-12-21 atas pertanyaan ADR sebelumnya: #1, #2, #4, #5, #6, #7 setuju rekomendasi; #3 memilih **B**
-  (perpanjangan boleh sekaligus mengubah masa berlaku, seat, dan edisi). Satu konflik belum diputuskan:
-  definisi "paket habis langsung mengurangi seat" vs grace 14 hari — dibahas di §9.4 (belum diambil
-  keputusan; tidak mengubah bagian lain dokumen selain titik yang ditandai).
+  2026-12-21: #1, #2, #4, #5, #6, #7 setuju rekomendasi; #3 memilih **B** (perpanjangan boleh sekaligus
+  mengubah masa berlaku, seat, dan edisi); **kedaluwarsa paket v3 mengurangi kapasitas seat secara langsung
+  tanpa grace, diimbangi peringatan**; void langsung berlaku saat set diterima MDM.
+- Masa tenggang 14 hari yang ada hanya berlaku untuk artefak lisensi format **v2 (legacy)**; aturan paket
+  v3 tidak memakai grace sama sekali (§2 no. 15, §3.5, §3.6). Instalasi yang sedang dalam grace v2 saat
+  naik ke 0.3.0 perlu konfirmasi pemilik (§9.4).
+- Asumsi desain dan keputusan bisnis yang masih memerlukan pemilik: §9.4.
 - Di luar cakupan 0.3.0 (rencana lanjutan): (b) modul tambahan berbayar, (c) edisi per kelompok perangkat.
   Skema dan API di bawah menyisakan ruang untuk keduanya: `kind` adalah string tertutup, `packages[]`
   entri punya `package_id` stabil, dan field tak dikenal ditolak di v3 (bukan dibuang), jadi
@@ -20,6 +23,13 @@ Lisensi saat ini = satu payload v2 bertanda tangan Ed25519 untuk satu instalasi:
   kanonik = `json.Marshal` struct, diverifikasi di `license.go:163`; validasi `license.go:196`;
   evaluasi `Evaluate` `license.go:259`; `GracePeriod` 14 hari `license.go:34`; fitur per edisi
   `HasFeature` `license.go:280`.
+- Perilaku v2 sekarang: `Evaluate` mengembalikan `StateValid` selama `!now.After(expires_at)`
+  (`license.go:269`), `StateGrace` selama `now < expires_at + 14 hari` (`license.go:272`), `StateExpired`
+  setelahnya. Selama grace: tulis dashboard tetap boleh (`writeBlockedReason` `httpapi/handler.go:532-545`
+  hanya memblokir revoked/invalid/expired), enroll menghitung seat pada status valid **dan** grace
+  (`checkSeat` `store/enroll.go:469-492`), dan `EffectiveEdition` (`store/license.go:147`) mengembalikan
+  edisi penuh. Kelebihan perangkat pada v2 hanya peringatan di kartu (`LicenseCard.tsx:288`), tidak
+  memblokir tulis.
 - Lisensi Server (LS) menerbitkan satu baris `license_issued` per panggilan:
   `POST /v1/installations/{id}/licenses` `server/internal/licenseserver/server.go:748`,
   tanda tangan `Authority.SignLicenseV2` `authority.go:699`, simpan `PGStore.IssueLicense`
@@ -28,15 +38,21 @@ Lisensi saat ini = satu payload v2 bertanda tangan Ed25519 untuk satu instalasi:
   void = `POST /v1/licenses/{id}/revoke` `server.go:994`; rekey `RekeyInstallation` `store.go:901`/`memstore.go:632`.
 - Check-in: `handleInstallationCheckIn` `server.go:1923` mengirim `latest_license.signed_file` (atau
   revoked). MDM mengirim `CheckInPayload` `types.go:913` termasuk `server_version`, `installed_issued_at`.
+  Request check-in didekode dengan `decodeJSON` yang `DisallowUnknownFields` (`server.go:2453-2459`):
+  field JSON baru di body akan ditolak 400 oleh LS lama. Respons didekode MDM dengan `json.Unmarshal`
+  biasa (`client.go:118`), tetapi `CheckInResponse.signingBytes` (`types.go:1037-1044`) menandatangani
+  struct Go lengkap, sehingga field baru di respons harus `omitempty` agar byte tanda tangan respons LS
+  lama tetap identik. Negosiasi kapabilitas memakai **header bertanda tangan**, bukan field body (§3.6).
 - Penerapan di MDM: `Lifecycle.check` `lifecycle.go:560`, `ApplySignedLicense` `lifecycle.go:239`,
   penolakan penggantian `CheckReplacementFloor` `lifecycle.go:502`, high-water mark jam
   `lifecycle.go:188` + `store.AdvanceLicenseHighWaterMark` `store/license.go:263`; resolusi efektif
-  `store.ResolveEffectiveLicense` `store/license.go:325`, `EffectiveEdition()` `store/license.go:147`;
-  gate tulis baca-saja di `httpapi/handler.go:514-545` (`writeBlockedReason` hanya memeriksa status
-  revoked/invalid/expired; status `grace` tetap boleh menulis); `GET /v1/license` `httpapi/license.go:217`,
-  DTO `licenseStateDTO` `license.go:312`, `editionGate` `license.go:354`;
-  seat dicek saat enroll `store/enroll.go:447` (`checkSeat`; valid **dan grace** dihitung,
-  `enroll.go:470-492`) dengan advisory lock `cendoryx.seat:instance`.
+  `store.ResolveEffectiveLicense` `store/license.go:325`; gate tulis baca-saja di
+  `httpapi/handler.go:514-545`; `GET /v1/license` `httpapi/license.go:217`, DTO `licenseStateDTO`
+  `license.go:312`, `editionGate` `license.go:354`; seat dicek saat enroll `store/enroll.go:447`
+  (`checkSeat`) dengan advisory lock `cendoryx.seat:instance`; rute retire perangkat
+  `DELETE /v1/devices/{id}` `httpapi/device_retire.go:21`; klien check-in
+  `CheckInWithTrustCaps` `licenseserver/client.go:392-437` saat ini menolak lisensi selain
+  `FormatVersion == 2` (`client.go:432`); `Activate` juga menuntut v2 (`client.go:138-141`).
 - Tabel: central `license_issued` `server/migrations-central/0002_license_server.sql:103`;
   MDM `instance_license` singleton `server/migrations/0046_instance_license.sql:4`.
 - UI: kartu MDM `web/src/pages/settings/LicenseCard.tsx:38`; wizard LS `server/internal/licenseserver/ui/app.js:2579`
@@ -70,36 +86,44 @@ dasar; trial terpisah; void per paket; MDM lama tetap v2.
    atau `edition`; edisi efektif = peringkat tertinggi di antara kandidat (tidak ada → `essential`). Paket
    `seats` hanya menambah seat dan mewarisi edisi efektif; `trial` tidak menaikkan edisi (Q27). Paket
    `edition` ("Naik edisi") adalah **penanda seat 1** (Q #2): `seats` wajib 1 dan **tidak dihitung** dalam
-   total seat; hanya boleh terbit dengan edisi lebih tinggi dari edisi `base` aktif.
+   total seat; hanya boleh terbit/diperpanjang dengan edisi lebih tinggi dari edisi `base` pada set itu.
 4. **Total seat = Σ seats paket yang dihitung ber-`kind` `base`, `seats`, `trial`** (paket `edition`
-   dikecualikan sebagai penanda). Paket void langsung hilang dari set sehingga langsung mengurangi seat;
-   perangkat berlebih tidak dihapus → mode baca-saja (gate tulis `handler.go:532` diperluas dengan cek
-   `devices_used > seats_total`, enroll ditolak `ErrSeatLimitReached` dengan total seat yang sama). Kapan
-   paket **kedaluwarsa** berhenti dihitung (tepat di `expires_at` vs setelah grace 14 hari) **belum
-   diputuskan** — §9.4; algoritma memusatkannya di satu fungsi `PackageCounted(pkg, now)`.
+   dikecualikan sebagai penanda). **Kedaluwarsa paket v3 mengurangi kapasitas langsung, tanpa grace**:
+   paket berjangka dihitung iff `t <= expires_at` (batas inklusif); pada saat pertama `t > expires_at`
+   paket tidak lagi dihitung — seat, edisi, maintenance, dan hak tulisnya berkurang saat itu juga,
+   diimbangi peringatan 60/30/14/7/1 hari dan saat kedaluwarsa (§7). **Void langsung berlaku saat MDM
+   menerima set baru tanpa paket itu** (tanpa grace, tidak berlaku mundur ke `issued_at`). Perangkat
+   berlebih tidak dihapus → mode baca-saja (gate tulis `handler.go:532` untuk v3 diperluas dengan cek
+   `devices_used > seats_total`, enroll ditolak `ErrSeatLimitReached`); bila kapasitas kembali cukup,
+   tulis terbuka otomatis (§3.5). Semua perbandingan memakai `t = EffectiveTime` (jam monoton).
 5. **Maintenance perpetual** = terpanjang `maintenance_until` di antara paket perpetual yang dihitung;
    paket berjangka = `expires_at`-nya; ringkasan `expires_at` = yang terdekat.
 6. **Void per paket** di LS = set baru `sequence+1` tanpa paket itu; paket ditandai `ended_at`/
    `ended_reason='void'` di DB untuk riwayat. **Void paket `base` terakhir diizinkan** (Q #1): set kosong →
-   tanpa entitlement → baca-saja; revoke instalasi tetap ada untuk kasus penuh.
+   tanpa entitlement → baca-saja; revoke instalasi tetap ada untuk kasus penuh. MDM offline tetap memakai
+   set lama sampai check-in berikutnya (batas yang diterima Q28).
 7. **Perpanjangan (renew) mengubah paket di tempat** (Q #3 opsi B): `package_id` tetap sama, set
-   `sequence+1`, `issued_at` paket menjadi waktu perpanjangan. Dalam satu aksi boleh sekaligus mengubah
-   **masa berlaku** (tambah bulan / maintenance), **seat** (hanya `base`/`seats`), dan **edisi** (hanya
-   `base`/`edition`). **Menaikkan edisi tidak pernah menambah seat** — jumlah seat hanya berubah bila
-   operator mengisi field seat secara eksplisit. Nilai lama tetap terbaca di set-set sebelumnya (Q #5) dan
-   audit `license.renew` mencatat sebelum/sesudah. Detail §5.
-8. **Trial sekali per instalasi** (penanda permanen `license_installation.trial_used_at`), hanya bila tidak
-   ada paket lain, dan **otomatis hilang** dari set saat paket berbayar pertama terbit. Renew paket trial
-   mengubahnya menjadi paket `base` berbayar (perilaku wizard sekarang: "Trial yang diperpanjang/diubah
-   menjadi lisensi reguler"), `package_id` tetap, `trial_used_at` tidak dihapus.
+   `sequence+1`, `issued_at` paket menjadi waktu set baru. Dalam satu aksi boleh sekaligus mengubah
+   **masa berlaku** (tambah bulan / maintenance), **seat** (`base`/`seats`), dan **edisi** (`base`/
+   `edition`). **Menaikkan edisi tidak pernah menambah seat** — seat hanya berubah bila field seat diisi
+   eksplisit. Aturan aman lengkap ada di §5.1; nilai lama tetap terbaca di set-set sebelumnya (Q #5) dan
+   audit `license.renew` mencatat sebelum/sesudah.
+8. **Trial sekali per instalasi** (penanda permanen `license_installation.trial_used_at`), hanya bila
+   instalasi belum pernah punya paket/trial lain, dan **otomatis hilang** dari set saat paket berbayar
+   pertama terbit. Renew paket trial mengubahnya menjadi paket `base` berbayar (perilaku wizard sekarang:
+   "Trial yang diperpanjang/diubah menjadi lisensi reguler"), `package_id` tetap, `trial_used_at` tidak
+   dihapus. Trial adalah paket berjangka biasa untuk batas waktu: habis → langsung tidak dihitung (tanpa
+   grace), dan tidak pernah menaikkan edisi.
 9. **Rekey** menerbitkan set baru untuk semua paket aktif.
-10. **Kompatibilitas**: MDM < 0.3.0 (melaporkan kapabilitas saat check-in) hanya boleh punya ≤1 paket. LS
-    menolak paket ke-2 untuk instalasi itu dengan 409 `legacy_mdm_single_package`, dan menerbitkan **v2**
-    (paket tunggal) untuk MDM lama. MDM ≥ 0.3.0 mendapat **v3**. Lisensi v2 yang ada menjadi paket `base`
-    pertama dengan `sequence 0`; set v3 pertama untuk instalasi itu `sequence 1` (Q #4).
+10. **Kompatibilitas**: MDM < 0.3.0 (melaporkan kapabilitas lewat header bertanda tangan saat check-in,
+    §3.6) hanya boleh punya ≤1 paket. LS menolak paket ke-2 untuk instalasi itu dengan 409
+    `legacy_mdm_single_package` dan menerbitkan **v2** (paket tunggal) untuk MDM lama. MDM ≥ 0.3.0
+    mendapat **v3** hanya setelah negosiasi kapabilitas yang aman terhadap LS lama (`DisallowUnknownFields`,
+    tanda tangan respons). Lisensi v2 yang ada menjadi paket `base` pertama dengan `sequence 0`; set v3
+    pertama untuk instalasi itu `sequence 1` (Q #4).
 11. **Batas jam monoton** sudah ada (`EffectiveTime` `license.go:82`, high-water `lifecycle.go:188`);
     v3 memakai `max(issued_at set, high_water)` yang sama, ditambah penolakan set dengan `issued_at`
-    jauh di depan jam (`> now + 5 menit`).
+    jauh di depan jam (`> EffectiveTime + 5 menit`, toleransi skew).
 12. **14 hari tanpa check-in (online)**: hanya peringatan di UI, tanpa memotong fitur (Q28). Ambang
     dihitung dari `last_check_in` sukses terakhir; bila MDM belum pernah check-in (hasil impor offline),
     tampil sebagai **info**, bukan peringatan merah (Q #7).
@@ -108,12 +132,22 @@ dasar; trial terpisah; void per paket; MDM lama tetap v2.
     diturunkan otomatis dari akun admin. Banner hanya untuk sesi dashboard ber-`devices.read`. Detail §7.
 14. **Semua set disimpan di LS selamanya** (Q #5): set adalah riwayat lengkap paket (termasuk nilai lama
     sebelum renew dan paket sebelum void), tanpa tabel riwayat terpisah.
+15. **Masa tenggang 14 hari hanya milik v2 (legacy).** Selama artefak terpasang adalah berkas v2
+    (`format_version < 3`, termasuk set sintetis `sequence 0` dari backfill/migrasi), perilaku v2
+    dipertahankan apa adanya: `StateValid` s.d. `expires_at`, `StateGrace` 14 hari (`GracePeriod`
+    `license.go:34`), seat/edisi/tulis berlaku selama grace, kelebihan perangkat hanya peringatan. Begitu
+    set **v3** terpasang, aturan v3 berlaku penuh **tanpa grace** untuk kapasitas, edisi, maintenance,
+    maupun hak tulis; state `grace` tidak ada di v3. Status LS untuk instalasi v2 memakai
+    `computeAuthoritativeLicenseState` lama (tetap dengan grace); status LS untuk set v3 memakai
+    `Aggregate` tanpa grace.
 
 Ditolak:
 - Berkas v2 terpisah per paket: total tidak atomik, bisa di-mix-and-match, tidak ada urutan → replay paket void.
 - Edisi efektif = tertinggi dari semua paket aktif (Q23 awal): paket `seats` murah atau trial bisa menginflasi edisi (Q27).
 - Paket `edition` menambah seat sendiri (Q #2 memilih penanda seat 1), mengubah edisi turun, atau menambah seat saat edisi dinaikkan: dicegah validasi & UI.
 - Renew hanya perpanjang tanggal (rekomendasi awal): pemilik memilih B agar setara wizard "Perpanjang" sekarang.
+- Grace 14 hari untuk kapasitas/edisi/tulis paket v3: pemilik memilih pengurangan langsung saat kedaluwarsa, diimbangi peringatan 60/30/14/7/1; grace tetap ada hanya pada v2 legacy.
+- Grace untuk void atau keberlakuan mundur ke `issued_at`: void berlaku saat set baru diterima MDM.
 - Multi-paket untuk MDM lama: biner lama hanya membaca `seats`/`edition` tunggal; akan salah hitung seat atau menolak field baru (`decodeJSON` ketat).
 - Menghapus perangkat berlebih otomatis: kehilangan data; diganti baca-saja.
 - Menolak set yang sama persis diterima ulang: check-in mengirim set terbaru berulang kali; harus idempoten.
@@ -154,14 +188,20 @@ Aturan nilai (divalidasi di `license`):
   set itu; paket lain mempertahankan `issued_at` aslinya.
 - `packages` 0..64 entri; kosong (`[]`) hanya bermakna "tidak ada entitlement" (hasil void paket terakhir).
   `package_id` unik dan stabil lintas set (UUID dibuat saat paket pertama kali terbit; tetap sama saat renew).
-- `kind`: `base` (maks 1), `edition` (maks 1; `seats == 1` **wajib** sebagai penanda; edisinya harus
-  peringkat lebih tinggi dari edisi `base` aktif saat terbit atau saat renew), `seats` (banyak), `trial`
-  (maks 1, dan hanya boleh ada bila `packages` tepat berisi trial itu).
+- `kind`: `base` (maks 1), `edition` (maks 1; `seats == 1` **wajib** sebagai penanda; bila `base` ada di
+  set, edisinya harus peringkat lebih tinggi dari edisi `base`), `seats` (banyak), `trial` (maks 1, dan
+  hanya boleh ada bila `packages` tepat berisi trial itu).
+- `kind: seats` dan `kind: edition` hanya sah bila `base` ada di set yang sama (paket tambahan mewarisi
+  dasar; tanpa `base` tidak boleh terbit — tetapi `base` yang kemudian void/kedaluwarsa tidak membatalkan
+  set yang sudah sah, lihat §3.5 untuk agregasi "yatim").
 - `seats` 1..1.000.000 (untuk `kind: edition` harus 1); `edition` ∈ essential|professional|enterprise;
-  `term` ∈ monthly|annual|perpetual; perpetual: `expires_at == null && maintenance_until != null`;
-  berjangka: `expires_at != null`.
-- `kind: trial` wajib `term: monthly` dan `expires_at = issued_at + 1 bulan`.
-- Tidak ada field lain di dalam `package` (strict decode), supaya versi mendatang tidak bisa diselundupkan.
+  `term` ∈ monthly|annual|perpetual.
+- Berjangka (`monthly`/`annual`): `expires_at != null` dan `expires_at > issued_at`.
+  Perpetual: `expires_at == null` dan `maintenance_until != null` (dan `maintenance_until > issued_at`).
+- `kind: trial` wajib `term: monthly`, `seats` 1..1.000.000, dan `expires_at = issued_at + 1 bulan
+  kalender` (`AddDate(0,1,0)`); `edition` disimpan "essential" (informasi; tidak pernah dipakai agregasi).
+- Tidak ada field lain di dalam `package` (strict decode). Tidak ada `grace_until` atau batas tenggang di
+  format v3: batas waktu satu-satunya adalah `expires_at`.
 
 ### 3.2 Kanonikalisasi dan tanda tangan
 Sama seperti v2: tanda tangan Ed25519 atas `json.Marshal(set)` (struct Go dengan urutan field tetap,
@@ -173,7 +213,7 @@ berdasarkan `key_id` (rotasi kunci sama dengan v2, `authority.go`). `sequence`, 
 ### 3.3 Penerbitan oleh LS
 - `SignLicenseV3(inst, packages, sequence, now)` membangun `set`, menandatangani dengan kunci aktif
   (kode bersama dengan `SignLicenseV2` `authority.go:699`; ekstrak helper penandatangan).
-- Untuk MDM lama (`supports_v3 == false`, lihat §5), `IssueLicense` hanya menerima satu paket `kind=base`
+- Untuk MDM lama (`supports_v3 == false`, §3.6), `IssueLicense` hanya menerima satu paket `kind=base`
   dan memanggil `SignLicenseV2` lama → berkas v2 identik dengan hari ini. Tidak ada perubahan bagi MDM
   0.2.8/0.2.9.
 - Set v3 disimpan di `license_license_set` (satu baris per set, `signed_file jsonb` berisi berkas
@@ -188,19 +228,22 @@ mempertahankan set lama.
 Penolakan mutlak (set tidak sah):
 1. signature/key_id tidak sah, decode gagal, atau field tak dikenal;
 2. `set_id != instance_settings.instance_id` atau fingerprint ≠ kunci instalasi;
-3. melanggar aturan nilai §3.1 (mis. 2 `base`, trial bercampur paket lain, `edition` dengan `seats != 1`);
-4. `issued_at` > `EffectiveTime + 5 menit` (set dari masa depan / jam dimundurkan);
+3. melanggar aturan nilai §3.1 (mis. 2 `base`, trial bercampur paket lain, `edition` dengan `seats != 1`,
+   `edition` tidak lebih tinggi dari `base`, `expires_at <= issued_at`);
+4. `issued_at` > `EffectiveTime + 5 menit` (set dari masa depan / jam dimundurkan; jam MDM wajib sinkron);
 5. ada set v3 terpasang dan set masuk `format_version < 3` (downgrade v3→v2 ditolak).
 
 Aturan urutan (set sah, tetapi diterima/diabaikan):
 6. `sequence > S` → diterima dan dipasang sebagai set baru; high-water mark maju, `installed_sequence`
-   dan hash set diperbarui, audit "license.installed" satu kali.
+   dan hash set diperbarui, audit "license.installed" satu kali. Proyeksi paket diganti atomik; `package_id`
+   yang hilang dibanding set sebelumnya dicatat sebagai kejadian `removed` untuk banner/reminder void (§7).
 7. `sequence == S` dan hash kanonik **identik** (`C` sama) → **idempoten**: set yang sama diterima ulang
    (check-in berulang, impor ulang berkas, task central dengan berkas sama) adalah no-op sukses; hanya
    bookkeeping check-in yang diperbarui, tanpa pasang ulang/audit ganda. Signature tetap diverifikasi.
-   Agregat yang dihitung ulang dari set ini pada `EffectiveTime` yang sama selalu identik karena
-   `Aggregate` fungsi murni atas (set, waktu efektif); pada waktu efektif lebih lambat hasilnya mengikuti
-   jam monoton itu (bukan keadaan tersimpan yang menyimpang).
+   **Tanpa grace, idempotensi tidak membekukan waktu**: `Aggregate(set, t)` murni atas (set, `EffectiveTime`)
+   sehingga bila set yang sama dievaluasi ulang setelah `expires_at`, agregatnya otomatis mencerminkan
+   paket yang sudah tidak dihitung (seat turun, edisi turun) tanpa perlu set baru. Menerima ulang set tidak
+   pernah memundurkan `t` atau memperpanjang paket.
 8. `sequence == S` dan hash kanonik **berbeda** → tolak sebagai `set_conflict` (kemungkinan
    equivocation/tamper); jangan pasang; catat log/alert; laporkan di check-in.
 9. `sequence < S` → tolak pasang sebagai `stale_set` (replay set lama/paket void); set terpasang tetap.
@@ -210,40 +253,122 @@ Aturan urutan (set sah, tetapi diterima/diabaikan):
     hari ini; lebih baru = ganti; lebih lama = tolak). v2 masuk saat v3 terpasang ditolak oleh poin 5.
 
 MDM lama tidak pernah menerima v3 (LS tidak mengirimkannya). MDM versi baru yang menerima v2 (LS masih
-lama atau instalasi belum dimigrasi) memetakannya ke set sintetis satu paket `base` dengan `sequence 0`,
-`package_id = uuid v5(set_id, issued_at)` deterministik; v2 berikutnya mengganti set sintetis itu menurut
-aturan v2; begitu v3 pertama (`sequence >= 1`) terpasang, v2 tidak bisa menimpanya lagi.
+lama, atau instalasi belum menerima set v3 pertama) memetakannya ke set sintetis satu paket `base` dengan
+`sequence 0`, `package_id = uuid v5(<instance_id>:<issued_at RFC3339Nano>)` deterministik (rumus sama
+dengan backfill LS §4.3); set sintetis ini dievaluasi dengan **aturan v2 legacy** (§3.6, termasuk grace 14
+hari). v2 berikutnya mengganti set sintetis itu menurut aturan v2; begitu v3 pertama (`sequence >= 1`)
+terpasang, v2 tidak bisa menimpanya lagi dan aturan v3 tanpa grace berlaku.
 
 ### 3.5 Algoritma agregasi (fungsi murni bersama, dipakai MDM & LS)
 
-`license.Aggregate(set, now) Aggregate` — deterministik atas (set, `EffectiveTime`):
-- **Paket dihitung** (`PackageCounted(pkg, now)`): paket ada di set (yang sudah void/superseded tidak ada di
-  set). `perpetual` selalu dihitung. Paket berjangka: apakah berhenti tepat di `expires_at` atau setelah
-  `expires_at + GracePeriod` (14 hari, `license.go:34`) **belum diputuskan** (§9.4); fungsi ini adalah
-  satu-satunya titik yang berubah saat pemilik memilih, dan dipakai sama oleh MDM dan LS.
-- **`seats_total`** = Σ `seats` paket dihitung ber-`kind` `base`, `seats`, `trial`. Paket `edition`
-  (penanda seat 1) **tidak** dijumlahkan (Q #2). `0` bila set kosong atau tidak ada paket dihitung.
-- **Edisi efektif**: kandidat = paket dihitung ber-`kind` `base` atau `edition`; ambil peringkat edisi
-  tertinggi (essential < professional < enterprise); tidak ada kandidat → `essential`. `trial` tidak
-  pernah menjadi kandidat (tidak menaikkan edisi); `seats` mewarisi hasil ini. Hak fitur memakai edisi
-  efektif ini (`HasFeature` `license.go:280`, `editionGate` `httpapi/license.go:354`, `EffectiveEdition()`
-  `store/license.go:147`). Konsekuensi "kemampuan entitlement paket dasar" yang perlu disadari (berkaitan
-  langsung dengan §9.4): paket `base` adalah sumber edisi; bila `base` sudah tidak dihitung, kandidat
-  tinggal paket `edition` (bila ada dan masih dihitung) — tanpa itu edisi efektif turun ke `essential`
-  walaupun paket `seats` masih tersisa; dan paket `seats` tidak pernah "mengangkat" edisinya sendiri.
-- **State**: `revoked` bila `license.connection.Revoked` (revoke instalasi penuh); selain itu `expired` bila
-  tidak ada paket dihitung (termasuk set kosong hasil void terakhir); `grace` bila ada paket dihitung yang
-  melewati `expires_at` (hanya mungkin pada opsi grace §9.4); selain itu `valid`. Status per paket untuk
-  UI: `active` | `grace` | `expired`; paket yang sudah void tidak ada di set.
-- **Maintenance**: `maintenance_until` = max `maintenance_until` paket perpetual dihitung (`base`/`seats`/
-  `edition`). `expires_at` ringkasan = min `expires_at` paket berjangka dihitung (tanggal paket terdekat
-  berakhir).
-- **Mode baca-saja**: tulis ditolak (`writeBlockedReason` `handler.go:532`) bila state ∈ {expired, revoked,
-  invalid} **atau** `devices_used > seats_total` (perluas gate dengan `CountInstallationDevices`
-  `store/license.go:629`); perangkat tidak dihapus; enroll baru ditolak `ErrSeatLimitReached`
-  (`enroll.go:492`). Penambahan paket/perpanjangan yang membuat seat cukup membuka tulis otomatis.
-- **DTO kompatibel**: `LicenseRecord`/`licenseStateDTO` (`httpapi/license.go:312`) tetap mengisi `seats`,
-  `edition`, `term`, `expires_at`, `maintenance_until` dari hasil agregasi, ditambah daftar paket (§5).
+**v3 — `license.Aggregate(set, t)`**, deterministik atas (set, `t = EffectiveTime`):
+
+1. **Paket dihitung** (`PackageCounted(pkg, t)`):
+   - `perpetual` → selalu dihitung (maintenance tidak memengaruhi seat).
+   - `monthly`/`annual`/`trial` → dihitung iff `!t.After(pkg.expires_at)`, yaitu **`t <= expires_at`**
+     (UTC, presisi penuh). Pada `t == expires_at` paket masih dihitung (sama dengan batas `StateValid` v2:
+     `!now.After(ExpiresAt)` di `license.go:269`); pada saat pertama `t > expires_at` paket berhenti
+     dihitung. **Tidak ada grace** untuk kapasitas, edisi, maintenance, atau tulis. Paket yang sudah void
+     tidak ada di set sehingga tidak pernah dihitung.
+2. **`seats_total`** = Σ `seats` paket dihitung ber-`kind` `base`, `seats`, `trial`. Paket `edition`
+   (penanda seat 1) **tidak** dijumlahkan (Q #2). `0` bila set kosong atau tidak ada paket dihitung.
+3. **Edisi efektif**: kandidat = paket dihitung ber-`kind` `base` atau `edition`; ambil peringkat edisi
+   tertinggi (essential < professional < enterprise); tidak ada kandidat → `essential`. `trial` tidak
+   pernah menjadi kandidat (tidak menaikkan edisi); `seats` mewarisi hasil ini. Hak fitur memakai edisi
+   efektif ini (`HasFeature` `license.go:280`, `editionGate` `httpapi/license.go:354`, `EffectiveEdition()`
+   `store/license.go:147`).
+   - **Paket dasar kedaluwarsa/void**: kandidat tinggal `edition` yang masih dihitung (bila ada); tanpa itu
+     edisi efektif turun ke `essential` walaupun paket `seats` masih tersisa. `seats` tidak pernah
+     mengangkat edisinya sendiri. Bila `base` diperpanjang lagi, seat dan edisinya kembali pada set yang
+     sama (renew mengubah paket di tempat).
+   - Paket `edition` yang masih dihitung tetap menjadi kandidat walau `base` sudah tidak dihitung; ia
+     tidak memberi seat (penanda seat 1 tidak dihitung).
+   - Paket `seats` yatim (tanpa `base` dihitung) tetap memberi seat dengan edisi mengikuti kandidat yang
+     tersisa (`edition` atau `essential`).
+4. **State** (v3): `revoked` bila `license.connection.Revoked` (revoke instalasi penuh); selain itu
+   `expired` bila `seats_total == 0` (termasuk set kosong hasil void terakhir, semua paket berjangka sudah
+   habis, atau hanya penanda `edition` yang tersisa); selain itu `valid`. **Tidak ada state `grace` di
+   v3.** Status per paket untuk UI: `active` bila dihitung, `expired` bila tidak; paket yang di-void tidak
+   ada di set.
+5. **Maintenance**: `maintenance_until` = max `maintenance_until` paket perpetual dihitung
+   (`base`/`seats`/`edition`). `expires_at` ringkasan = min `expires_at` paket berjangka dihitung (tanggal
+   paket terdekat berakhir; `null` bila tak ada).
+6. **Mode baca-saja v3**: tulis ditolak (`writeBlockedReason` `handler.go:532`) bila
+   `state ∈ {expired, revoked, invalid}` **atau** `devices_used > seats_total` (strict lebih besar;
+   `devices_used == seats_total` bukan kelebihan → tulis dashboard tetap boleh, enroll baru ditolak
+   `ErrSeatLimitReached`). `devices_used` = `CountInstallationDevices` (`store/license.go:629`, perangkat
+   aktif non-retired seluruh instalasi) dihitung pada `t` yang sama. **Pengecualian wajib selama baca-saja
+   karena kapasitas** (state `valid` tetapi `devices_used > seats_total`): `DELETE /v1/devices/{id}`
+   (retire perangkat, `httpapi/device_retire.go:21`) harus tetap diizinkan agar admin dapat mengurangi
+   perangkat sampai kembali ≤ seat; jalur lisensi/auth (`/v1/auth/*`, `/v1/instance/license*`,
+   `/v1/instance/license/check-now`) tetap terbuka seperti sekarang. Baca-saja karena `expired`/`revoked`/
+   `invalid` tetap memblokir semua mutasi seperti hari ini (termasuk retire).
+7. **Pemulihan otomatis**: bila `state` kembali `valid` (paket diperpanjang/ditambah lewat set baru) atau
+   `devices_used <= seats_total` (perangkat di-retire), tulis terbuka tanpa langkah tambahan; tidak ada
+   perangkat yang dihapus/diubah oleh perubahan lisensi.
+8. **DTO kompatibel**: `LicenseRecord`/`licenseStateDTO` (`httpapi/license.go:312`) tetap mengisi `seats`,
+   `edition`, `term`, `expires_at`, `maintenance_until` dari hasil agregasi, ditambah daftar paket (§5).
+   `ResolveEffectiveLicense` untuk v3 membentuk `Payload` sintetis dari agregat (Edition, Seats = total,
+   ExpiresAt = min berjangka, MaintenanceUntil = max perpetual, IssuedAt = set issued_at; Term = `perpetual`
+   bila hanya paket perpetual dihitung, selain itu `monthly`/`annual` sesuai `expires_at` terdekat) agar
+   `checkSeat`, `editionGate`, `filterReleasesWithEffectiveLicense` (`httpapi/updates.go:135`) dan telemetry
+   memakai jalur yang sama. Status v3 dipetakan `valid`/`expired`/`revoked`/`invalid`; `grace` tidak pernah
+   dihasilkan untuk v3.
+
+**v2 legacy — tidak berubah.** Berkas v2 (dan set sintetis `sequence 0`) dievaluasi dengan `Evaluate`
+(`license.go:259`) apa adanya: `StateValid` → `grace` 14 hari → `expired`, seat/edisi/tulis berlaku selama
+grace (`checkSeat` `enroll.go:469`), kelebihan perangkat hanya peringatan, tidak ada gate
+`devices_used > seats_total`. `GracePeriod` tidak dihapus dari paket `license` selama v2 masih diterima.
+
+### 3.6 Kompatibilitas v2/v3 dan negosiasi kapabilitas
+
+Matriks perilaku:
+
+| Klien \ Server | LS lama (0.2.x) | LS baru (0.3.0) |
+|---|---|---|
+| MDM lama (0.2.8/0.2.9) | v2 seperti sekarang | tanpa header kapabilitas → `supports_v3=false`; v2 satu paket seperti sekarang; ≥2 paket ditolak 409 `legacy_mdm_single_package` |
+| MDM baru (0.3.0) | header kapabilitas diabaikan; respons v2 tanpa `license_sequence` → set sintetis `sequence 0`, aturan v2 legacy (grace 14 hari) | header kapabilitas sah → set v3 bertanda tangan + `license_sequence`; aturan v3 tanpa grace |
+
+Negosiasi aman (tanpa memecahkan LS lama maupun MDM lama):
+1. **Kapabilitas lewat header bertanda tangan**, mirip `X-Cendoryx-Trust-Caps` (`types.go:45-46,1502-1700`):
+   `X-Cendoryx-License-Caps` (base64url JSON kanonik) + `X-Cendoryx-License-Caps-Sig` (Ed25519 oleh kunci
+   instalasi atas byte JSON mentah). Isi: `instance_id`, `nonce` (sama dengan `CheckInPayload.Nonce`),
+   `timestamp` (sama dengan `CheckInPayload.Timestamp`), `license_formats: [3]`, `installed_sequence` (S,
+   bil. bulat ≥0), `installed_sha256` (C, 64-hex; opsional untuk v2). LS memverifikasi tanda tangan dengan
+   public key instalasi dan binding instance/nonce/timestamp persis seperti `VerifyTrustCapsHeaders`;
+   header tidak ada → klien legacy; header ada tetapi tidak sah → 401 `invalid_signature` (fail closed).
+   Body `CheckInPayload` **tidak berubah**, sehingga tidak pernah memicu `DisallowUnknownFields` di LS lama.
+2. **Respons**: `CheckInResponse` menambah `license_sequence *int64 json:"license_sequence,omitempty"` dan
+   `license_sha256 string json:"license_sha256,omitempty"` (sha256 kanonik set atau berkas v2 yang ditandatangani). `omitempty` membuat
+   nilai nol tidak ikut `json.Marshal` di `signingBytes` (`types.go:1037-1044`), sehingga respons LS lama
+   tetap terverifikasi oleh MDM baru, dan LS baru hanya mengisi field ini untuk klien yang mengirim header
+   `license.v3` (respons ke MDM lama byte-nya identik dengan hari ini).
+3. **MDM baru**: mengirim header di check-in; menerima `license` bentuk v2 (verifikasi `VerifyForInstallation`
+   lama → set sintetis `sequence 0`, aturan v2 legacy) **atau** v3 (`VerifySetForInstallation` §3.4) hanya
+   bila respons menyertakan `license_sequence` yang sah. `client.go:427-435` diperluas: format yang
+   diterima `2` atau `3`; format `3` tanpa `license_sequence` ditolak. `Activate`
+   (`client.go:122-142`) dan `register` tetap v2-only: aktivasi pertama selalu satu paket `base` → v2
+   setara; set v3 pertama datang lewat check-in setelah registrasi.
+4. **LS baru**: menyimpan `supports_v3` (true bila `license_formats` memuat 3 dan tanda tangan sah) dan
+   `mdm_installed_sequence` dari setiap check-in. Instalasi lama mendapat v2 sampai MDM-nya check-in
+   dengan kapabilitas. Saat itu LS dapat membangun set v3 pertama (`sequence 1`) dari paket `base` aktif
+   yang dimigrasi (§4.3), **kecuali** kasus grace legacy yang belum habis (§9.4 butir 1).
+5. **MDM lama pada instalasi v3** (downgrade biner): tanpa header kapabilitas, LS tidak mengirim v3. Bila
+   instalasi punya set v3 dan paket aktif >1, LS tidak mengirim lisensi (MDM lama menerima
+   `ErrLicensePending`, berkas v3 tersimpan gagal verifikasi di biner lama → `invalid`/baca-saja) dan
+   menandai `legacy_mdm_on_v3` + peringatan operator. Jalur rollback yang didukung: operator void semua
+   paket kecuali `base`; pada check-in berikutnya tanpa header, LS menerbitkan v2 dari paket `base` itu
+   (`SignLicenseV2`), mencatat set `sequence+1` format 2, dan mengosongkan `supports_v3` — MDM lama kembali
+   jalan dengan aturan v2 legacy. MDM baru yang menerima v2 saat masih memegang riwayat v3? Tidak terjadi:
+   penolakan downgrade §3.4 poin 5 tetap berlaku untuk MDM yang sudah memasang set v3 (rollback 0.2.9
+   mengharuskan biner lama dipasang ulang terlebih dahulu).
+6. **Status pengantaran LS**: v2 → aturan `deliveryState` lama (`installed_issued_at`). v3 →
+   `mdm_installed_sequence == latest.sequence` terpasang; `<` belum terpasang (pending); `>` →
+   `mdm_ahead` (LS tertinggal, mis. restore cadangan) dengan peringatan operator; alokasi berikutnya
+   memakai `GREATEST(last_sequence, mdm_installed_sequence)+1` (§4.1). `license_sha256` yang dikirim MDM
+   bila berbeda dari set terbaru dengan sequence sama → ditandai `set_conflict`.
+7. **MDM baru ↔ LS lama**: perilaku v2 legacy berlaku penuh (termasuk grace 14 hari) sampai operator
+   menaikkan LS; tidak ada fitur paket, dan itu konsisten dengan keputusan "grace hanya milik v2".
 
 ## 4. Skema DB
 
@@ -257,7 +382,8 @@ CREATE TABLE license_license_set (
   format_version integer NOT NULL CHECK (format_version IN (2, 3)),
   issued_at timestamptz NOT NULL,
   signed_file jsonb NOT NULL,
-  reason text NOT NULL DEFAULT '',       -- issue | add_package | renew | upgrade | trial | void | rekey
+  sha256 text NOT NULL DEFAULT '',        -- sha256 kanonik set/berkas untuk deteksi set_conflict
+  reason text NOT NULL DEFAULT '',       -- issue | add_package | renew | upgrade | trial | void | rekey | rollback_v2
   issued_by uuid REFERENCES license_operator(id) ON DELETE SET NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (installation_id, sequence)
@@ -288,23 +414,26 @@ CREATE UNIQUE INDEX license_package_one_trial   ON license_package (installation
 CREATE INDEX license_package_inst_idx ON license_package (installation_id) WHERE ended_at IS NULL;
 
 ALTER TABLE license_installation
-  ADD COLUMN IF NOT EXISTS supports_v3 boolean NOT NULL DEFAULT false,     -- dari check-in mdm_capabilities
+  ADD COLUMN IF NOT EXISTS supports_v3 boolean NOT NULL DEFAULT false,     -- dari header kapabilitas check-in
   ADD COLUMN IF NOT EXISTS last_sequence bigint NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS trial_used_at timestamptz,                      -- sekali per instalasi, permanen
-  ADD COLUMN IF NOT EXISTS mdm_installed_sequence bigint;                  -- dilaporkan check-in (bisa > last_sequence)
+  ADD COLUMN IF NOT EXISTS mdm_installed_sequence bigint,                  -- dilaporkan header (bisa > last_sequence)
+  ADD COLUMN IF NOT EXISTS mdm_installed_sha256 text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS legacy_mdm_on_v3 boolean NOT NULL DEFAULT false;
 ```
 - `license_issued` (v2) tetap dipertahankan untuk MDM lama dan riwayat; untuk instalasi v3 (`supports_v3`),
-  `license_issued` tidak lagi ditulis — set yang otoritatif.
+  `license_issued` tidak lagi ditulis — set yang otoritatif. Setiap penerbitan v2 (legacy) tetap
+  meng-upsert baris `license_package` `base` di transaksi yang sama agar daftar paket akurat.
 - **Alokasi `sequence`** dalam satu transaksi `SELECT ... FROM license_installation ... FOR UPDATE` (lock
   yang sudah ada di `IssueLicense` `store.go:1004`):
   `next = GREATEST(last_sequence, COALESCE(mdm_installed_sequence, 0)) + 1`; sisipkan set, perbarui
   `last_sequence`. `UNIQUE (installation_id, sequence)` adalah pengaman terakhir sekaligus jawaban race
   penerbitan bersamaan (§8). `MemStore` mencerminkan struktur & aturan yang sama (map per instalasi +
   mutex yang sudah ada).
-- **Renew** memperbarui baris `license_package` di tempat (`seats`, `edition`, `term`, `expires_at`,
-  `maintenance_until`, `issued_at`, `updated_set_id`, `updated_at`); nilai lama tetap terbaca di
-  `signed_file` set-set sebelumnya (disimpan selamanya, Q #5). Void/trial superseded mengisi `ended_*` dalam
-  transaksi yang sama.
+- **Renew** memperbarui baris `license_package` di tempat (`kind` hanya bisa `trial`→`base`, `seats`,
+  `edition`, `term`, `expires_at`, `maintenance_until`, `issued_at`, `updated_set_id`, `updated_at`); nilai
+  lama tetap terbaca di `signed_file` set-set sebelumnya (disimpan selamanya, Q #5). Void/trial superseded
+  mengisi `ended_*` dalam transaksi yang sama.
 - **Trial sekali**: `trial_used_at` diisi saat trial terbit dan tidak pernah dihapus; partial unique
   `license_package_one_trial` menjaga hanya satu paket trial aktif, tetapi pengecekan "pernah trial" memakai
   `trial_used_at` (tetap benar setelah trial di-renew menjadi `base`). Cek "tidak ada paket lain": tidak ada
@@ -337,11 +466,13 @@ CREATE TABLE license_reminder_log (
   terbaru — v2 (`license.File`) atau v3 (`{set, signature}`), dideteksi dari bentuknya saat verifikasi.
   Biner 0.2.9 yang membaca berkas v3 gagal `Unmarshal`/verifikasi → `invalid` (baca-saja), bukan
   mengembalikan hak lisensi lama; ini disengaja. `license_set` adalah proyeksi + penjaga `sequence`/hash
-  anti-replay (role privileged seperti `instance_license`; `cendoryx_app` hanya SELECT).
+  anti-replay (role privileged seperti `instance_license`; `cendoryx_app` hanya SELECT). `format_version`
+  di `license_set` menentukan aturan evaluasi: `2` → aturan v2 legacy (grace), `3` → aturan v3 tanpa grace.
 - **Migrasi data**: `license.signed_file` (atau `instance_license`) v2 yang ada menjadi `license_set`
-  `format_version=2, sequence=0` dengan satu paket `base` (`package_id = uuid v5(set_id, issued_at)`
-  deterministik); isi berkas v2 tidak diubah. Idempoten: `INSERT ... ON CONFLICT (singleton) DO NOTHING`;
-  aman dijalankan ulang (PG). Proyeksi `license_package` ditulis dalam transaksi yang sama.
+  `format_version=2, sequence=0` dengan satu paket `base` (`package_id = uuid v5(<instance_id>:<issued_at
+  RFC3339Nano>)` deterministik, rumus sama dengan §4.3); isi berkas v2 tidak diubah. Idempoten:
+  `INSERT ... ON CONFLICT (singleton) DO NOTHING`; aman dijalankan ulang (PG). Proyeksi `license_package`
+  ditulis dalam transaksi yang sama.
 - Setiap set baru yang diterima mengganti proyeksi `license_set` + `license_package` secara atomik dalam
   satu transaksi (hapus/isi ulang proyeksi paket); set lama tidak perlu disimpan di MDM (riwayat ada di LS).
 - **High-water**: pakai `instance_settings['license.high_water_at']` yang ada (`store/license.go:23`);
@@ -349,17 +480,20 @@ CREATE TABLE license_reminder_log (
 
 ### 4.3 Migrasi data lisensi LS yang ada
 Instalasi yang sudah punya `license_issued` non-revoked: baris terbaru yang non-revoked menjadi
-`license_package` `base` (`package_id = uuid v5` deterministik), dan dibuat `license_license_set`
-`format_version=2, sequence=0` dengan `signed_file` lama agar daftar paket langsung lengkap. `trial_used_at`
-diisi dari `MIN(created_at)` baris `license_issued` ber-`kind='trial'` bila ada. `last_sequence` tetap 0.
-Idempoten via `ON CONFLICT DO NOTHING`. Penerbitan v3 pertama untuk instalasi itu `sequence 1` (Q #4).
+`license_package` `base` (`package_id = uuid v5(<installation_id>:<issued_at RFC3339Nano>)` deterministik),
+`license_license_set` `format_version=2, sequence=0` dengan `signed_file` lama, dan `supports_v3=false`.
+`trial_used_at` diisi dari `MIN(created_at)` baris `license_issued` ber-`kind='trial'` bila ada.
+`last_sequence` tetap 0. Idempoten via `ON CONFLICT DO NOTHING`. Penerbitan v3 pertama untuk instalasi itu
+`sequence 1` (Q #4), kecuali bila paket legacy masih dalam grace v2 (§9.4 butir 1).
 
 ## 5. API baru/berubah
 
-### LS (peran operator, origin check seperti rute yang ada)
+### LS (peran operator, origin check seperti rute yang ada; step-up `verifyOperatorStepUp` untuk aksi
+penerbitan/void seperti rute revoke `server.go:1010`)
 - `POST /v1/installations/{id}/licenses` — **berubah**: body
   `{ "action": "new"|"renew"|"seats"|"edition"|"trial", "package_id"?: uuid, "seats"?: int, "edition"?: string,
-  "term"?: string, "months"?: int, "add_months"?: int, "maintenance_months"?: int }`.
+  "term"?: string, "months"?: int, "add_months"?: int, "maintenance_months"?: int,
+  "expected_sequence"?: int64, "acknowledge_downgrade"?: bool }`.
   - `new` → paket `kind=base` baru.
   - `seats` → paket `kind=seats` baru (tambah seat; edisi = edisi efektif saat itu, informasi; butuh `base`
     aktif).
@@ -367,58 +501,91 @@ Idempoten via `ON CONFLICT DO NOTHING`. Penerbitan v3 pertama untuk instalasi it
     edisi `base` aktif; **tidak menambah kuota**; butuh `base` aktif).
   - `trial` → paket trial (sekali per instalasi; ditolak 409 `trial_not_allowed` bila ada paket lain atau
     `trial_used_at` terisi).
-  - **`renew`** (Q #3 B) → target `package_id` (default: `base` aktif), harus paket aktif
-    (`ended_at IS NULL`; selain itu 409 `package_voided`). Dalam satu aksi boleh mengubah:
-    - **masa berlaku**: `add_months` untuk berjangka, `maintenance_months` untuk perpetual — disambung dari
-      `max(expires_at, now)`, dibulatkan ke bulan penuh seperti wizard sekarang (`app.js:2623-2650`); wajib
-      minimal salah satu dari masa berlaku/seat/edisi diisi (body kosong → 400 `no_change`);
-    - **`seats`** (opsional, menggantikan seat paket target; hanya `base`/`seats`; untuk `edition` ditolak
-      400 `edition_seats_fixed`); ini satu-satunya cara seat berubah — **mengubah edisi tanpa mengisi
-      `seats` tidak menambah seat**;
-    - **`edition`** (opsional, menggantikan edisi paket target; hanya `base`/`edition`; untuk `base` boleh
-      edisi mana pun karena edisi efektif = tertinggi antara `base` dan paket `edition`; untuk `edition`
-      harus tetap lebih tinggi dari edisi `base` aktif).
-    - Paket `trial` yang di-renew berubah menjadi `base` berbayar (`kind` → `base`, butuh `seats`/`edition`;
-      seat trial dipertahankan bila `seats` tidak diisi; `trial_used_at` tidak dihapus).
-    - `package_id` target dipertahankan; `issued_at` paket = `issued_at` set baru; audit `license.renew`
-      mencatat nilai sebelum/sesudah (seat, edisi, term, expires_at, maintenance_until).
+  - **`renew`** (Q #3 B) — aturan aman lengkap §5.1.
   - Instalasi MDM lama (`supports_v3=false`) dengan ≥1 paket aktif → 409 `legacy_mdm_single_package`
     ("MDM instalasi ini < 0.3.0; hanya satu paket diizinkan"); paket pertama (dan renew/ubah seat/edisi
     paket tunggal itu) → dijawab berkas v2 lewat `SignLicenseV2` lama (satu berkas v2 dengan seat/edisi/
-    masa berlaku baru, setara "menggantikan" hari ini).
-  - Respons: `{ set, packages:[...], legacy: bool }`.
+    masa berlaku baru, setara "menggantikan" hari ini) + upsert baris `license_package` `base`.
+  - Respons: `{ set, packages:[...], legacy: bool, sequence: int }`.
 - `POST /v1/installations/{id}/packages/{package_id}/void` — void per paket (alasan wajib); set baru
   `sequence+1` tanpa paket itu; audit `license.package_void`. Void paket terakhir (termasuk `base`) →
-  `packages: []`; tidak ada 409 khusus (Q #1).
+  `packages: []`; tidak ada 409 khusus (Q #1). Void langsung berlaku saat set diterima MDM.
 - `POST /v1/installations/{id}/rekey` (perilaku baru pada `RekeyInstallation`): setelah kunci baru terdaftar,
   terbitkan set `sequence+1` untuk semua paket aktif.
-- `GET /v1/installations/{id}/packages` — daftar paket (aktif, void, habis) + status turunan per paket.
+- `GET /v1/installations/{id}/packages` — daftar paket (aktif, void, habis) + status turunan per paket
+  dihitung pada `now` LS (dihitung / tidak dihitung; tanpa grace).
 - `GET /v1/installations/{id}/license-sets` dan `.../license-sets/latest` — semua set (Q #5: disimpan
   selamanya) dan set terbaru untuk operator.
-- Check-in: `CheckInPayload` menambah `mdm_capabilities: ["license.v3"]` dan `installed_sequence: int`
-  (`server_version` dan `installed_issued_at` tetap dikirim untuk v2). LS menyimpan `supports_v3` dari
-  kapabilitas (lebih andal dari parsing versi) dan `mdm_installed_sequence`, serta menambah field bertanda
-  tangan `license_sequence` di `CheckInResponse` bersama `license` (signed set v3 untuk MDM v3, signed v2
-  untuk MDM lama; `revoked` tetap untuk revoke instalasi penuh).
-  - Status pengantaran v3: `mdm_installed_sequence == latest.sequence` → terpasang; `<` → belum terpasang
-    (pending); `>` → **`mdm_ahead`**: LS tertinggal (mis. restore cadangan) — tampilkan peringatan operator
-    dan alokasi set berikutnya memakai `GREATEST(last_sequence, mdm_installed_sequence)+1` (§4.1) sehingga
-    MDM mau menerimanya. MDM yang mengirim `installed_sequence` > set terbaru tetap mendapat set terbaru
-    (yang akan ia tolak sebagai `stale_set` sampai operator menerbitkan set baru).
-  - `computeAuthoritativeLicenseState` (`types.go:1196`) memakai agregasi set terbaru (paket dihitung)
-    untuk `valid`/`grace`/`expired`; `revoked` tetap dari revoke instalasi.
+- Check-in `POST /v1/installations/checkin`: header kapabilitas §3.6 (body tidak berubah); respons membawa
+  `license` (v3 set untuk klien ber-kapabilitas, v2 untuk legacy) + `license_sequence`/`license_sha256`
+  hanya untuk klien ber-kapabilitas.
+- `computeAuthoritativeLicenseState` (`types.go:1196`) untuk set v3 memakai `Aggregate` (tanpa grace);
+  untuk v2 tetap rumus lama dengan `LicenseGraceWindow` 14 hari.
+
+### 5.1 Aturan aman `renew` (Q #3 B)
+
+Semua validasi dijalankan **di dalam transaksi `FOR UPDATE`** terhadap paket aktif terkini di DB (bukan
+tampilan klien); satu `renew` = satu set baru `sequence+1`, atomik (set + baris paket + audit).
+
+1. **Target**: `package_id` (default = `base` aktif). Harus milik instalasi itu dan aktif
+   (`ended_at IS NULL`); paket void → 409 `package_voided`. Paket yang sudah `expired` (lewat
+   `expires_at`) tetap boleh di-renew: ia hidup kembali mulai `now` (`max(expires_at, now)` = `now`).
+2. **Optimistic guard**: bila `expected_sequence` dikirim (wizard selalu mengirim), harus sama dengan
+   `GREATEST(last_sequence, mdm_installed_sequence)` saat ini; beda → 409 `sequence_conflict` (wizard memuat
+   ulang). `package_id` yang sudah berubah/void ditangkap poin 1.
+3. **Minimal satu perubahan**: `add_months`, `maintenance_months`, `seats`, atau `edition` harus diisi;
+   kosong semua → 400 `no_change`.
+4. **Masa berlaku** (boleh sekaligus dengan seat/edisi):
+   - Berjangka (`monthly`/`annual`): `add_months` 1..120; `new_expires_at = addMonths(max(old.expires_at, now), add_months)`
+     (UTC, pola `addMonths`/`monthsCover` wizard `app.js:2623-2650`); `term` dinormalkan `annual` bila total
+     bulan ≥ 12, selain itu `monthly`. `add_months` kosong → `expires_at` tidak berubah (renew seat/edisi saja).
+   - Perpetual: `maintenance_months` 1..120; `new_maintenance_until = addMonths(max(old.maintenance_until, now), n)`.
+   - **Term tidak boleh berpindah keluarga** lewat renew (berjangka ↔ perpetual ditolak 400
+     `term_change_not_allowed`; subscription → perpetual adalah paket berdasarkan produk baru). `add_months`
+     pada perpetual atau `maintenance_months` pada berjangka → 400 `invalid_request`.
+   - `issued_at` paket = `issued_at` set baru; `expires_at`/`maintenance_until` harus > `issued_at`.
+5. **Seat** (opsional, eksplisit): 1..1.000.000; hanya `kind` `base`/`seats`; untuk `edition`/`trial` →
+   400 `seats_not_editable`. Mengganti seat paket target (bukan menambah). Seat tidak pernah berubah karena
+   field `edition`.
+6. **Edisi** (opsional, eksplisit): `edition` ∈ vocabulary; hanya `kind` `base`/`edition`; untuk `seats`
+   → 400 `edition_not_editable`.
+   - `base`: boleh edisi mana pun (naik/turun), tetapi bila ada paket `edition` aktif, hasil setelah renew
+     wajib tetap membuat paket `edition` **lebih tinggi** dari `base`; bila tidak → 409
+     `edition_package_conflict` (operator void paket `edition` dulu atau pilih edisi lebih rendah).
+   - `edition`: hasilnya wajib tetap lebih tinggi dari edisi `base` aktif pada set yang sama → selain itu
+     428/400 `edition_not_above_base`.
+7. **Trial → berbayar**: `renew` pada `kind: trial` mengubahnya menjadi `base` (`package_id` tetap,
+   `trial_used_at` tetap terisi). Wajib menyertakan `edition` (tidak ada default otomatis) dan
+   `add_months` ≥ 1 (atau `term: perpetual` + `maintenance_months` bila menaikkan ke perpetual — satu-
+   satunya pengecualian pindah keluarga, karena trial bukan produk berbayar); `seats` opsional, default
+   seat trial. Trial tidak boleh di-renew sebagai trial.
+8. **Konfirmasi penurunan**: bila hasil renew membuat `edition` efektif turun (peringkat lebih rendah dari
+   sebelum renew) **atau** `seats_total` hasil agregat set baru `<` seat efektif sebelumnya, server
+   mewajibkan `acknowledge_downgrade: true`; tanpa itu → 409 `downgrade_requires_confirm` dengan ringkasan
+   sebelum/sesudah. Server membandingkan terhadap `seats_total`/edisi efektif pada `now` (paket yang sudah
+   kedaluwarsa tidak dihitung sebelum renew).
+9. **Batasan lain**: `seats_total` hasil ≤ 64×1.000.000 tetap dijaga CHECK/validasi; tidak ada perubahan pada
+   paket lain; tidak ada perubahan `package_id`.
+10. **Audit**: `license.renew` dengan `{package_id, before:{seats,edition,term,expires_at,maintenance_until,kind},
+    after:{...}, sequence}`; set `reason='renew'`. Nilai sebelum tetap ada di `signed_file` set lama.
+11. **MDM lama**: renew pada paket tunggal tetap menghasilkan satu berkas v2 lewat `SignLicenseV2` (aturan
+    seat/edisi/masa berlaku sama dengan wizard sekarang; tanpa `edition` package).
 
 ### MDM
 - `GET /v1/license` — DTO `licenseStateDTO` (`httpapi/license.go:312`) menambah:
   `set_sequence`, `packages: [{package_id, kind, seats, edition, term, issued_at, expires_at,
-  maintenance_until, status: active|grace|expired, days_left, counted: bool}]` (paket void tidak ada di
-  daftar; UI menampilkannya sekali lewat banner saat set baru menghapusnya), `aggregate: {seats_total,
-  edition, state, maintenance_until, expires_at}`, `checkin_stale_days` (> 14 hari sejak `last_check_in`
-  sukses terakhir; `checkin_never: true` sebagai info bila belum pernah check-in), `reminders: [...]` untuk
-  banner. Field lama (`seats`, `edition`, dll.) diisi dari agregat.
+  maintenance_until, status: active|expired, days_left, counted: bool}]` (paket void tidak ada di daftar;
+  UI menampilkannya sekali lewat banner saat set baru menghapusnya), `aggregate: {seats_total, edition,
+  state: valid|expired|revoked|invalid, maintenance_until, expires_at, over_capacity: bool}`,
+  `checkin_stale_days` (> 14 hari sejak `last_check_in` sukses terakhir; `checkin_never: true` sebagai info
+  bila belum pernah check-in), `reminders: [...]` untuk banner, `legacy_v2: bool` (true bila artefak v2;
+  `grace` dipertahankan hanya di sini). Field lama (`seats`, `edition`, dll.) diisi dari agregat.
 - `POST /v1/instance/license` (impor berkas) dan jalur task queue `ApplySignedLicense` menerima v3 dengan
-  aturan §3.4 yang sama (termasuk idempoten).
-- `POST /v1/instance/license/check-now` tidak berubah; check-in mengirim kapabilitas + `installed_sequence`.
+  aturan §3.4 yang sama (termasuk idempoten); impor v2 tetap jalan (set sintetis).
+- `POST /v1/instance/license/check-now` tidak berubah; check-in mengirim header kapabilitas §3.6.
+- Gate tulis `writeBlockedReason` (`handler.go:532`): v3 → blokir bila state expired/revoked/invalid atau
+  (state valid dan) `devices_used > seats_total`, dengan pengecualian retire (§3.5 poin 6); v2 → perilaku
+  lama.
 
 ## 6. UI
 
@@ -427,33 +594,50 @@ Idempoten via `ON CONFLICT DO NOTHING`. Penerbitan v3 pertama untuk instalasi it
   (paket `edition`; 1 seat penanda, **tidak menambah kuota**, hanya naik, butuh `base` aktif), "Perpanjang
   paket" (pilih `package_id`, default `base`; tambah bulan; field **seat** aktif untuk `base`/`seats`; field
   **edisi** aktif untuk `base`/`edition` — mengubah edisi tidak menambah seat; pratinjau menampilkan total
-  seat baru = Σ paket lain + seat target yang baru, edisi efektif baru, dan peringatan bila seat <
-  perangkat terpakai), "Trial", "Paket baru (dasar)". `kindAvailability` (`app.js:2591`) disesuaikan;
-  instalasi MDM lama hanya menampilkan opsi yang menghasilkan v2 dan tambah paket ke-2 dinonaktifkan dengan
-  alasan. Konfirmasi void paket terakhir: peringatan "instalasi tanpa lisensi → baca-saja".
-- **Detail instalasi LS**: tabel paket (`package_id` pendek, jenis, seat, edisi, berakhir, status, aksi
-  Perpanjang/Ubah edisi/Void), total seat (dengan catatan penanda edisi tidak dihitung), edisi efektif,
-  riwayat set (`sequence` naik; semua set tersimpan).
+  seat baru, edisi efektif baru, tanggal berakhir baru, peringatan bila seat < perangkat terpakai atau edisi
+  turun dan **centang konfirmasi** yang mengisi `acknowledge_downgrade`; mengirim `expected_sequence`),
+  "Trial", "Paket baru (dasar)". `kindAvailability` (`app.js:2591`) disesuaikan; instalasi MDM lama hanya
+  menampilkan opsi yang menghasilkan v2 dan tambah paket ke-2 dinonaktifkan dengan alasan. Konfirmasi void
+  paket terakhir: peringatan "instalasi tanpa lisensi → baca-saja".
+- **Detail instalasi LS**: tabel paket (`package_id` pendek, jenis, seat, edisi, berakhir, status
+  aktif/kedaluwarsa/void — tanpa grace, aksi Perpanjang/Ubah edisi/Void), total seat (dengan catatan
+  penanda edisi tidak dihitung), edisi efektif, riwayat set (`sequence` naik; semua set tersimpan),
+  peringatan `mdm_ahead`/`legacy_mdm_on_v3`.
 - **Kartu MDM** (`LicenseCard.tsx:38`): hero tetap (edisi efektif, seat terpakai/total, tanggal); tambah
-  **daftar paket** (jenis, seat, berakhir, badge status active/grace/expired), peringatan bila
-  `devices_used > seats_total` ("kelebihan perangkat: mode baca-saja"), dan peringatan/info "belum check-in
-  N hari".
+  **daftar paket** (jenis, seat, berakhir, badge status active/expired; label grace hanya untuk berkas v2
+  legacy), peringatan bila `devices_used > seats_total` ("kelebihan perangkat: mode baca-saja — retire
+  perangkat atau tambah/perpanjang paket"), peringatan bila `expired` ("lisensi/ paket berakhir — perpanjang
+  untuk membuka tulis"), dan peringatan/info "belum check-in N hari". Tombol "Retire perangkat" tetap
+  tersedia saat baca-saja karena kapasitas.
 - **Banner reminder**: di atas halaman (komponen banner yang ada di settings/overview), per paket yang
-  berakhir dalam 60/30/14/7/1 hari atau baru habis, dan pemberitahuan sekali saat paket di-void/disupersede
-  (terdeteksi dari set baru), dengan tombol "Tutup untuk hari ini" (klien).
+  berakhir dalam 60/14/7/1 hari (plus 30 hari), yang baru habis, dan pemberitahuan sekali saat paket
+  di-void/disupersede (terdeteksi dari set baru), dengan tombol "Tutup untuk hari ini" (klien).
 
 ## 7. Reminder kedaluwarsa
 
-- **Titik ambang**: 60, 30, 14, 7, 1 hari sebelum `expires_at` paket berjangka yang dihitung; saat habis
-  (`expired`, lewat `expires_at` atau lewat grace tergantung §9.4) dan saat void (paket hilang dari set baru
-  yang diterima).
-- **Dijalankan di MDM** (setiap tick lifecycle, `lifecycle.go:822` `tick`, dievaluasi minimal harian), karena
-  paket ada di set lokal dan jamnya monoton (`EffectiveTime`); LS tidak bisa menjamin email terkirim
-  (konfigurasi ada di MDM).
+- **Titik ambang**: 60, 30, 14, 7, 1 hari sebelum `expires_at` paket berjangka yang dihitung; saat
+  kedaluwarsa (pertama kali `EffectiveTime > expires_at`, saat paket berhenti dihitung); saat void (paket
+  hilang dari set baru yang diterima).
+- **Aturan tepat ambang** (UTC, memakai `t = EffectiveTime`):
+  - `days_left = (expires_at - t)`; ambang `N` berlaku saat `t >= expires_at - N*24h` dan `t <= expires_at`.
+  - Pada setiap evaluasi dipilih **satu** ambang: `N` terkecil dari {60,30,14,7,1} yang sudah terlewati;
+    bila MDM mati sehingga beberapa ambang terlewat, hanya ambang terkecil (paling mendesak) yang dikirim
+    dan ambang lain yang sudah terlewati ditandai selesai agar tidak ada ledakan notifikasi.
+  - Kedaluwarsa: dikirim sekali saat pertama `t > expires_at` (tik yang sama dengan berkurangnya kapasitas).
+  - Void: dikirim sekali per kejadian saat set baru (`sequence` naik) tidak lagi memuat `package_id` yang
+    sebelumnya ada, dan tidak ada penanda trial-superseded (trial yang diganti paket berbayar → info saja
+    di kartu, bukan warning).
+- **Dijalankan di MDM** (setiap tick lifecycle `lifecycle.go:822` `tick`, dievaluasi minimal tiap jam dan
+  sekali saat startup `Run`), karena paket ada di set lokal dan jamnya monoton (`EffectiveTime`); LS tidak
+  bisa menjamin email terkirim (konfigurasi ada di MDM). Reminder tetap jalan saat paket sudah
+  kedaluwarsa dan instalasi baca-saja (tick lifecycle tidak lewat gate tulis dashboard).
 - **Kanal**: banner dashboard (`GET /v1/license.reminders`) dan Email/Telegram lewat `alert` +
   `alert_notification` yang sudah ada (`store/backup_health.go:151-172` `raiseInstanceAlert`,
   `store/notification.go:78-105` `enqueueAlertNotifications`, `notify/notify.go`), jenis alert
   `license.package_expiring` (warning) dan `license.package_expired`/`license.package_voided` (warning).
+  Isi menyebut `package_id`/jenis paket, tanggal berakhir, jumlah seat/edisi yang akan/telah berkurang, dan
+  langkah perpanjang. Karena kapasitas berkurang langsung tanpa grace, reminder ini adalah kontrol
+  pengimbang utama; kegagalan kirim tetap meninggalkan banner.
 - **Penerima = hanya yang dikonfigurasi dan berwenang** (Q #6):
   - Email/Telegram hanya ke tujuan yang diatur lewat jalur berizin: per tenant `alert_email_to`/
     `alert_telegram_chat_id` di `tenant_settings` (diubah lewat `PUT /v1/settings`, butuh `settings.write` =
@@ -467,133 +651,137 @@ Idempoten via `ON CONFLICT DO NOTHING`. Penerbitan v3 pertama untuk instalasi it
   - Alert tersimpan terlihat oleh peran ber-`alerts.read`; banner hanya untuk sesi dashboard terautentikasi
     ber-`devices.read` (`GET /v1/license`, `requireCap` `httpapi/license.go:217`) — isi sama dengan data
     lisensi yang memang sudah boleh dibaca peran itu.
-- **Deduplikasi**: `license_reminder_log` kunci `(package_id, threshold, ref)` — sekali per paket per ambang
-  per `expires_at` (`ref`), renew mengubah `expires_at` sehingga ambang berlaku lagi; void memakai
-  `ref='voided@<sequence>'` sehingga satu kali per kejadian. Baris `alert_notification` mengikuti aturan
-  antrean yang ada (satu baris per kanal terkonfigurasi).
-- Saat paket habis: reminder "habis" dikirim sekali; pengurangan seat/efek baca-saja mengikuti agregasi
-  dan keputusan §9.4.
+- **Deduplikasi**: `license_reminder_log` kunci `(package_id, threshold, ref)` — ambang memakai
+  `ref = expires_at RFC3339`, kedaluwarsa `ref = 'expired@<expires_at>'`, void `ref = 'voided@<sequence>'`;
+  renew mengubah `expires_at` sehingga ambang berlaku lagi untuk masa baru. Baris `alert_notification`
+  mengikuti aturan antrean yang ada (satu baris per kanal terkonfigurasi).
+- Setelah habis: reminder "habis" dikirim sekali; pengurangan seat/edisi dan mode baca-saja terjadi
+  otomatis pada `Aggregate` (tanpa grace) pada tik yang sama.
 
 ## 8. Celah keamanan dan mitigasi
 
 | Celah | Mitigasi |
 |---|---|
 | Inflasi edisi (paket kecil/trial menaikkan edisi) | Edisi hanya dari `base`/`edition` (peringkat tertinggi); paket `edition` wajib `seats=1`, tidak dihitung di total seat, harus lebih tinggi dari `base`; `seats` mewarisi; `trial` tidak pernah jadi kandidat. Divalidasi di LS (terbit/renew) dan di `Aggregate` (MDM & LS). |
-| Perubahan edisi/seat lewat renew (Q #3 B) | Hanya operator LS terautentikasi (origin check + step-up seperti rute void, audit `license.renew` sebelum/sesudah); ditandatangani dalam set; edisi tidak menambah seat; MDM memakai aturan yang sama. |
-| Paket penyedia edisi tertinggi habis → fitur turun mendadak | Peringatan 60/30/… hari; renew dapat menaikkan edisi `base`/`edition`; tanpa lock-in di kode. Bila `base` tidak lagi dihitung dan hanya `seats` tersisa, edisi efektif `essential` (konsekuensi Q27, ditampilkan di kartu). |
-| Replay set lama / paket void dikembalikan | Signature + `sequence` monoton; `sequence < S` ditolak (`stale_set`); void = set baru `sequence+1`. MDM offline tetap memakai set terpasang sampai check-in berikutnya (batas yang diterima: revokasi butuh check-in; 14 hari tanpa check-in hanya peringatan per Q28). |
-| Set sama diterima ulang (check-in berulang, impor ganda, task central) | `sequence == S` + hash kanonik identik → idempoten no-op (tanpa pasang ulang/audit ganda); `sequence == S` + hash berbeda → `set_conflict` ditolak (equivocation/tamper). |
-| LS restore/rollback tertinggal dari MDM | Check-in membawa `installed_sequence`; bila `> latest.sequence` LS menandai `mdm_ahead`, memberi peringatan operator, dan alokasi berikutnya `GREATEST(last_sequence, mdm_installed_sequence)+1`; MDM menolak set lebih rendah sampai itu terjadi. |
-| Rollback jam | `EffectiveTime` (max jam dinding, high-water, issued_at, lastCheckIn) yang ada; v3 menolak `issued_at` > jam + 5 menit; high-water maju di setiap simpan (`lifecycle.go:188`). Batas jujur: root host yang menghapus baris DB bisa memundurkan (risiko terdokumentasi `license.go:77`). |
+| Perubahan edisi/seat lewat renew (Q #3 B) | Hanya operator LS terautentikasi (origin check + `verifyOperatorStepUp`, di dalam transaksi `FOR UPDATE`, `expected_sequence`), audit `license.renew` sebelum/sesudah; ditandatangani dalam set; edisi tidak menambah seat; penurunan edisi/seat butuh `acknowledge_downgrade`; aturan `edition_package_conflict`/`edition_not_above_base` mencegah set tidak sah. |
+| Paket penyedia edisi tertinggi habis → fitur turun mendadak | Tanpa grace, penurunan terjadi tepat di `expires_at`; diimbangi peringatan 60/30/14/7/1 sampai H-0 dan saat habis; renew dapat menaikkan edisi `base`/`edition`; tanpa lock-in di kode. Bila `base` habis dan hanya `seats` tersisa, edisi efektif `essential` (konsekuensi Q27, ditampilkan di kartu). |
+| Kapasitas turun mendadak → kelebihan perangkat | Perangkat tidak dihapus; dashboard masuk baca-saja (`devices_used > seats_total`), enroll ditolak, agent tetap menjalankan kebijakan; retire tetap diizinkan selama baca-saja karena kapasitas; perpanjang/tambah paket memulihkan; peringatan dini H-60..H-1. |
+| Replay set lama / paket void dikembalikan | Signature + `sequence` monoton; `sequence < S` ditolak (`stale_set`); void = set baru `sequence+1` yang langsung berlaku saat diterima. MDM offline tetap memakai set terpasang sampai check-in berikutnya (batas yang diterima Q28). |
+| Set sama diterima ulang (check-in berulang, impor ganda, task central) | `sequence == S` + hash kanonik identik → idempoten no-op (tanpa pasang ulang/audit ganda); `sequence == S` + hash berbeda → `set_conflict` ditolak (equivocation/tamper). `Aggregate` murni atas (set, `EffectiveTime`) → menerima ulang set tidak membekukan/memundurkan waktu dan tidak memperpanjang paket. |
+| LS restore/rollback tertinggal dari MDM | Check-in membawa `installed_sequence`/`installed_sha256`; bila `> latest.sequence` LS menandai `mdm_ahead`, memberi peringatan operator, dan alokasi berikutnya `GREATEST(last_sequence, mdm_installed_sequence)+1`; MDM menolak set lebih rendah sampai itu terjadi. |
+| Rollback jam | `EffectiveTime` (max jam dinding, high-water, issued_at, lastCheckIn) yang ada; v3 menolak `issued_at` > jam + 5 menit; high-water maju di setiap simpan (`lifecycle.go:188`); kedaluwarsa dan reminder dievaluasi pada `t = EffectiveTime`, jadi memundurkan jam dinding tidak memperpanjang paket. Batas jujur: root host yang menghapus baris DB bisa memundurkan (risiko terdokumentasi `license.go:77`). |
 | Pencurian set | Set terikat `set_id = instance_id` + `instance_key_fingerprint`; kunci privat instalasi di MDM tidak keluar; salinan di mesin lain ditolak. |
-| Race penerbitan bersamaan (dua operator menambah/mengubah paket) | Transaksi `FOR UPDATE` pada `license_installation` + `UNIQUE (installation_id, sequence)`; set yang kalah retry atau 409 `sequence_conflict` — tidak pernah dua set ber-sequence sama; renew pada paket yang void di transaksi lain → 409 `package_voided`. |
-| Multi-paket di MDM lama | LS menolak (`supports_v3` false), tidak mengirim v3. |
-| Trial berulang | `trial_used_at` permanen + partial unique `license_package_one_trial` + cek "tidak ada paket lain"; trial hilang otomatis dari set saat paket berbayar pertama terbit atau saat trial di-renew menjadi `base`. |
-| Set terpotong/downgrade v3→v2 | `VerifySetForInstallation` menolak format <3 bila `license_set` terpasang v3. |
+| Header kapabilitas palsu | Header ditandatangani kunci instalasi dan terikat nonce/timestamp request check-in; verifikasi gagal → 401; LS tidak pernah mengirim v3 atau field bertanda tangan baru ke MDM yang tidak membuktikan kapabilitas. |
+| Race penerbitan bersamaan (dua operator menambah/mengubah paket) | Transaksi `FOR UPDATE` pada `license_installation` + `UNIQUE (installation_id, sequence)`; `expected_sequence` menolak perubahan atas tampilan basi (409 `sequence_conflict`); renew pada paket yang void di transaksi lain → 409 `package_voided` — tidak pernah dua set ber-sequence sama. |
+| Multi-paket di MDM lama | LS menolak (`supports_v3` false), tidak mengirim v3; MDM lama pada instalasi v3 tidak dikirimi v3 (§3.6 poin 5). |
+| Trial berulang | `trial_used_at` permanen + partial unique `license_package_one_trial` + cek "tidak ada paket lain"; trial hilang otomatis dari set saat paket berbayar pertama terbit atau saat trial di-renew menjadi `base`; trial tolak grace. |
+| Set terpotong/downgrade v3→v2 | `VerifySetForInstallation` menolak format <3 bila `license_set` terpasang v3; rollback biner ke 0.2.9 hanya lewat void paket tambahan + penerbitan v2 eksplisit operator (§3.6 poin 5). |
 | Reminder salah sasaran / kebocoran | Hanya tujuan yang dikonfigurasi lewat jalur berizin dan transport siap; tidak ada derivasi dari akun admin/input; banner hanya sesi ber-`devices.read`; `alert_notification` menyimpan tujuan saat enqueue. |
-| Field asing | Decode ketat (tidak dikenal → tolak) seperti `decodeJSON` LS saat ini. |
+| Field asing | Decode ketat (tidak dikenal → tolak) seperti `decodeJSON` LS saat ini; body check-in tidak ditambah field baru. |
 
-## 9. Rencana implementasi, uji, risiko, pertanyaan terbuka
+## 9. Rencana implementasi, uji, risiko, asumsi dan keputusan terbuka
 
 ### 9.1 Tahapan & commit (cabang `release/0.3.0-stacked-licenses`)
-- **Fase A** — format+agregasi+DB (~2–3 hari): `license.Set`/`VerifySet`/`Aggregate`/`PackageCounted` + unit
-  test (termasuk golden JSON kanonik dan idempotensi hash), migrasi central `0015` + `MemStore`, migrasi MDM
-  `0067` + permintaan data. Commit: `feat(license): format v3 set bertanda tangan dan agregasi paket`;
-  `feat(db): tabel set/paket lisensi`.
+- **Fase A** — format+agregasi+DB (~2–3 hari): `license.Set`/`VerifySet`/`Aggregate`/`PackageCounted` (tanpa
+  grace) + unit test (termasuk golden JSON kanonik, batas `t == expires_at`, idempotensi hash), migrasi
+  central `0015` + `MemStore`, migrasi MDM `0067` + permintaan data. Commit:
+  `feat(license): format v3 set bertanda tangan dan agregasi paket`; `feat(db): tabel set/paket lisensi`.
 - **Fase B** — LS API+UI (~3–4 hari): `SignLicenseV3`, `IssueLicenseSet` (transaksi+sequence), renew
-  gabungan (masa/seat/edisi), void per paket, rekey set, endpoint daftar paket/set, check-in `supports_v3` +
-  `installed_sequence` + `mdm_ahead`, wizard & tabel UI. Commit per endpoint:
-  `feat(licenseserver): terbitkan set v3 dan paket bertumpuk`, `feat(licenseserver-ui): wizard paket`.
-- **Fase C** — MDM terapan+kartu+reminder (~3 hari): `ApplySignedLicense`/check-in v3 (idempoten),
-  `ResolveEffectiveLicense` dari agregat + gate baca-saja seat, `GET /v1/license` paket, `LicenseCard.tsx`
-  daftar paket + banner, reminder + dedup + alert. Commit: `feat(mdm): terapkan set v3 dan kartu paket`;
-  `feat(mdm): reminder kedaluwarsa paket`.
-- **Fase D** — migrasi+kompatibilitas+uji (~2 hari): backfill data, uji kompatibilitas dua arah, e2e.
-  Commit: `test(license): kompatibilitas MDM lama/baru dan e2e paket`.
-- **Fase E** — dokumen+build 0.3.0 (~1 hari): panduan rilis `docs/release/0.3.0`, ADR status Diterapkan.
-  Total estimasi: **~11–13 hari kerja** (1 pengembang). Keputusan §9.4 tidak memblokir Fase A (satu fungsi),
-  tetapi harus diputuskan sebelum Fase C (UI/reminder).
+  gabungan aturan §5.1, void per paket, rekey set, endpoint daftar paket/set, header kapabilitas +
+  `license_sequence`/`license_sha256` + `mdm_ahead` + rollback v2, wizard & tabel UI. Commit per endpoint:
+  `feat(licenseserver): terbitkan set v3 dan paket bertumpuk`; `feat(licenseserver-ui): wizard paket`.
+- **Fase C** — MDM terapan+kartu+reminder (~3–4 hari): `ApplySignedLicense`/check-in v3 (idempoten, header
+  kapabilitas), `ResolveEffectiveLicense` dari agregat + gate baca-saja kapasitas + pengecualian retire,
+  `GET /v1/license` paket, `LicenseCard.tsx` daftar paket + banner, reminder + dedup + alert. Commit:
+  `feat(mdm): terapkan set v3 dan kartu paket`; `feat(mdm): reminder kedaluwarsa paket`.
+- **Fase D** — migrasi+kompatibilitas+uji (~2 hari): backfill data, uji kompatibilitas dua arah + header,
+  e2e. Commit: `test(license): kompatibilitas MDM lama/baru dan e2e paket`.
+- **Fase E** — dokumen+build 0.3.0 (~1 hari): panduan rilis `docs/release/0.3.0` (termasuk penjelasan
+  "tanpa grace untuk paket v3", sisa grace v2, rollback), ADR status Diterapkan.
+  Total estimasi: **~11–14 hari kerja** (1 pengembang).
 
 ### 9.2 Rencana uji
 - Unit (`go test ./server/internal/license`): kanonik v3, tolak field asing, 2 base, trial bercampur,
-  `edition` seats≠1, `edition` tidak dihitung seat, sequence sama/lebih kecil, set sama identik = idempoten,
-  sequence sama hash beda = `set_conflict`, downgrade v3→v2, `issued_at` masa depan, agregasi (seat total,
-  edisi dari base/edition, trial tidak menaikkan edisi, `seats` mewarisi, renew mengubah seat/edisi tanpa
-  menambah seat, maintenance max, paket habis/void mengurangi seat → read-only), dan kedua opsi §9.4.
+  `edition` seats≠1 / tidak di atas base, `seats`/`edition` tanpa base ditolak validasi terbit,
+  sequence sama/lebih kecil, set sama identik = idempoten, sequence sama hash beda = `set_conflict`,
+  downgrade v3→v2, `issued_at` masa depan, batas waktu (`t == expires_at` dihitung; `t == expires_at + 1ns`
+  tidak), agregasi (seat total, edisi dari base/edition, trial tidak menaikkan edisi, `seats` mewarisi,
+  `base` habis → edisi turun ke `edition`/`essential`, `seats` yatim tetap dihitung, `edition` tidak
+  dihitung seat, maintenance max, kelebihan kapasitas baca-saja, `devices_used == seats_total` boleh tulis,
+  renew mengubah seat/edisi tanpa menambah seat, trial→base), v2 legacy tetap 14 hari grace.
 - PG-backed (`*_pg_test.go` mengikuti pola `audit_029_pg_test.go`): migrasi idempoten, `UNIQUE(installation_id,
-  sequence)` pada dua transaksi paralel, renew memperbarui baris di tempat dan set lama menyimpan nilai lama,
-  void → set baru, void base terakhir → set kosong, rekey semua paket, trial sekali (termasuk setelah renew),
-  `trial_used_at` backfill, `mdm_ahead` menaikkan alokasi sequence.
+  sequence)` pada dua transaksi paralel, `expected_sequence` basi → 409, renew memperbarui baris di tempat
+  dan set lama menyimpan nilai lama, penolakan `edition_package_conflict`, `acknowledge_downgrade`, void →
+  set baru, void base terakhir → set kosong, rekey semua paket, trial sekali (termasuk setelah renew),
+  `trial_used_at` backfill, `mdm_ahead` menaikkan alokasi sequence, penundaan konversi v3 selama grace
+  legacy (§9.4 butir 1), rollback v2 saat `legacy_mdm_on_v3`.
 - End-to-end dua proses (pola `E:\gotmp-k2\cdx-audit\e2e-audit.cjs` / `server/dev/e2e-license-server.cjs`):
-  LS + MDM berjalan, check-in v3, tambah paket seat, renew seat+edisi+masa sekaligus, void → MDM read-only
-  bila perangkat > seat, paket habis → reminder & banner; set sama dikirim ulang → tidak ada pasang/audit
-  ganda. Tambah kasus kompatibilitas: MDM lama (0.2.9) ↔ LS baru (v2, tolak paket ke-2); MDM baru ↔ LS lama
-  (hanya v2 → set sintetis sequence 0, jalan).
+  LS + MDM berjalan, check-in v3 via header kapabilitas, tambah paket seat, renew seat+edisi+masa sekaligus,
+  void → MDM read-only bila perangkat > seat, retire perangkat membuka tulis, paket habis tepat di
+  `expires_at` → seat turun & baca-saja & reminder, set sama dikirim ulang → tidak ada pasang/audit ganda.
+  Kompatibilitas: MDM lama (0.2.9) ↔ LS baru (v2, tolak paket ke-2, tanda tangan respons utuh); MDM baru ↔
+  LS lama (header diabaikan, tidak ada 400, v2 → set sintetis sequence 0, grace legacy jalan).
 
-### 9.3 Risiko
+### 9.3 Risiko dan konsekuensi operasional
+- **Tanpa grace berarti tepat di `expires_at` (UTC)**: paket berhenti dihitung; bila `base` habis, seat dan
+  edisi turun bersamaan → dashboard baca-saja sampai diperpanjang. Jam MDM harus sinkron (aturan
+  `issued_at` +5 menit); batas memakai UTC sehingga operator WIB melihat perubahan pada dini hari lokal
+  (mis. tanggal berakhir 00:00 UTC = 07:00 WIB). Peringatan 60/30/14/7/1 + H-0 adalah kontrol pengimbang;
+  panduan rilis wajib menyarankan renew sebelum tanggal berakhir.
+- **Instalasi dengan grace v2 yang sedang berjalan** saat upgrade: lihat §9.4 butir 1 (perlu konfirmasi).
+- **MDM offline melewati `expires_at`**: paket tetap berhenti dihitung di MDM karena evaluasi memakai jam
+  dinding/`EffectiveTime` lokal (tidak butuh check-in); void dan paket baru butuh check-in.
+- **Renew setelah habis** menghidupkan kembali paket mulai `now` (tanggal lama hilang, tidak ada akumulasi).
 - Dua sumber kebenaran sementara (`license_issued` v2 vs set v3) — mitigasi: satu instalasi hanya satu rezim
-  (`supports_v3`), `license_issued` dibekukan untuk v3.
-- MDM baru ke LS lama: LS lama hanya mengirim v2 → MDM memetakan ke set 1 paket (fitur jalan, paket belum ada).
-- MDM lama yang menerima berkas v3 (salah kirim manual): ditolak verifikasi → `invalid`/baca-saja, bukan
-  kembali ke lisensi lama.
-- Renew gabungan memperbesar permukaan perubahan: jaminan "edisi tidak menambah seat" harus diuji di unit,
-  PG, dan UI.
-- Perubahan grace §9.4 mengubah perilaku paket saat habis; bila tidak diputuskan sebelum rilis, MDM dan LS
-  bisa berbeda hitungan — karena itu hanya satu fungsi `PackageCounted` dan keputusan wajib sebelum Fase C.
+  (`supports_v3`), `license_issued` dibekukan untuk v3, rollback eksplisit.
+- MDM lama yang menerima berkas v3 (salah kirim manual/downgrade biner): ditolak verifikasi →
+  `invalid`/baca-saja, bukan kembali ke lisensi lama; jalur rollback ada di §3.6 poin 5.
+- Renew gabungan memperbesar permukaan perubahan: jaminan "edisi tidak menambah seat", konfirmasi penurunan,
+  dan validasi `edition_package_conflict` harus diuji di unit, PG, dan UI.
+- `resolveEffectiveLicense` untuk v3 perlu menghitung `CountInstallationDevices` pada setiap mutasi untuk
+  gate kapasitas — satu query tambahan per request mutasi; pantau latensi.
 
-### 9.4 Konflik belum diputuskan: "paket habis langsung mengurangi seat" vs grace 14 hari
-Status keputusan pemilik Q24: "paket habis/di-void langsung mengurangi seat; kelebihan perangkat →
-hanya-baca". Perilaku kode hari ini (v2): `Evaluate` (`license.go:259-276`) memberi **grace 14 hari**
-(`GracePeriod` `license.go:34`) setelah `expires_at`; `checkSeat` (`enroll.go:470-492`) menghitung seat
-pada status valid **dan** grace; `writeBlockedReason` (`handler.go:532-545`) hanya memblokir tulis saat
-`expired` (setelah grace), sehingga selama grace paket masih memberi seat, edisi, dan hak tulis penuh.
-Keputusan Q24 dan perilaku v2 ini bertentangan dan **belum diputuskan pemilik**; dokumen ini tidak memilih.
+### 9.4 Asumsi desain dan keputusan bisnis yang masih memerlukan pemilik
 
-Pilihan (dengan `PackageCounted(pkg, now)` sebagai satu-satunya titik ubah):
+**Asumsi desain (tidak memblokir; koreksi bila salah):**
+- A1. Batas kedaluwarsa inklusif: paket masih dihitung pada `t == expires_at`, berhenti pada `t > expires_at`
+  (sama dengan batas `StateValid` v2 `!now.After(ExpiresAt)`); semua waktu UTC. Tidak ada toleransi jam
+  tambahan selain high-water dan penolakan `issued_at` > jam + 5 menit.
+- A2. `devices_used == seats_total` bukan kelebihan → tulis dashboard tetap boleh; hanya `>` yang
+  memicu baca-saja; enroll baru tetap ditolak saat `used >= seats_total` seperti hari ini.
+- A3. Retire perangkat (`DELETE /v1/devices/{id}`) diizinkan selama baca-saja karena kapasitas (tetapi tidak
+  saat `expired`/`revoked`/`invalid`); tanpa ini admin tidak bisa keluar dari kelebihan kapasitas tanpa
+  membeli paket.
+- A4. Trial mengikuti aturan paket berjangka (habis langsung tidak dihitung, tanpa grace, tidak menaikkan
+  edisi); renew trial menjadi `base` wajib menyebut `edition` dan masa berlaku.
+- A5. Renew tidak boleh berpindah keluarga term (berjangka ↔ perpetual) kecuali trial → `base`;
+  perpanjangan dari tanggal lama yang sudah lewat dihitung dari `now`.
+- A6. Penurunan edisi/seat lewat renew diizinkan dengan konfirmasi eksplisit
+  (`acknowledge_downgrade`), bukan diblokir.
+- A7. Reminder dijalankan di MDM; bila beberapa ambang terlewat saat MDM mati, hanya ambang terkecil yang
+  dikirim. Kanal Email/Telegram memakai konfigurasi tujuan yang sudah ada.
 
-- **Opsi A — tanpa grace untuk hitung paket (literal Q24).** Paket berjangka berhenti dihitung tepat saat
-  `now > expires_at`; state `expired` saat itu juga (kecuali ada paket lain yang masih dihitung); void tetap
-  langsung. *Konsekuensi:* (1) perilaku berubah untuk instalasi 0.2.9 yang naik ke 0.3.0 — lisensi v2 lama
-  yang otomatis menjadi paket `base` pertama tiba-tiba berhenti di hari `expires_at`, padahal sebelumnya ada
-  14 hari grace; (2) MDM offline/clock drift atau operator cuti → baca-saja mendadak tanpa jendela perbaikan;
-  (3) `base` yang habis pada `expires_at` langsung menghilangkan seat-nya dan sumber edisinya — paket `seats`
-  yang tersisa turun ke `essential` dan hampir pasti `devices_used > seats_total` → baca-saja penuh;
-  (4) `grace` tidak lagi punya arti di v3 (dihapus atau hanya label/pesan); (5) selaras harfiah dengan Q24 dan
-  paling sederhana untuk dijelaskan ("apa yang tertulis di paket, itu yang berlaku").
-- **Opsi B — grace 14 hari tetap dihitung (perilaku v2 sekarang).** Paket berjangka dihitung sampai
-  `expires_at + 14 hari`; selama itu state `grace`, seat/edisi/tulis tetap seperti `valid`; lewat 14 hari baru
-  berhenti dihitung. Void tetap langsung (tanpa grace). *Konsekuensi:* (1) "langsung" pada Q24 hanya berlaku
-  untuk void; paket habis mengurangi seat 14 hari kemudian; (2) perilaku 0.2.9 → 0.3.0 untuk kode yang sama
-  tidak berubah (lisensi v2 yang menjadi paket pertama tetap memberi grace 14 hari, `Evaluate` dan `checkSeat`
-  tidak berubah); (3) memberi jendela renew; (4) hitungan MDM dan LS harus sama-sama memakai `EffectiveTime`
-  (jam monoton) agar "berakhir" tidak bergeser oleh jam mundur; (5) reminder "habis" pada hari `expires_at`
-  berbunyi "masa tenggang N hari", bukan "baca-saja".
-- **Opsi C — hibrida: grace untuk tulis saja / untuk `base` saja.** Mis. paket berhenti dihitung di
-  `expires_at` (seat turun, Opsi A) tetapi tulis tetap boleh 14 hari atau hanya `base` yang dapat grace.
-  *Konsekuensi:* dua definisi (dihitung vs boleh-tulis) harus dijaga konsisten di `Aggregate`, `checkSeat`,
-  `writeBlockedReason`, dan LS; lebih banyak aturan dan lebih mudah salah; tidak disarankan.
-
-*Rekomendasi (bukan keputusan):* **Opsi B** — paket berjangka dihitung sampai `expires_at + 14 hari` (grace),
-void langsung. Alasan: menjaga perilaku 0.2.9 → 0.3.0 untuk lisensi yang otomatis menjadi paket pertama,
-memakai ulang `GracePeriod`/`Evaluate`/`checkSeat` yang sudah ada tanpa perubahan semantik, dan memberi
-jendela renew; Q24 tetap terpenuhi untuk void dan untuk habis setelah grace. Bila pemilik tetap memilih
-literal "langsung", **Opsi A** layak dipilih dengan catatan perubahan perilaku untuk lisensi v2 lama
-(mis. hanya untuk paket baru v3 dan lisensi v2 lama tetap bergrace sampai siklus pertamanya — itu justru
-menambah percabangan; lebih bersih A untuk semua paket dengan catatan rilis yang jelas).
-
-Yang juga harus dijawab bersamaan (karena sama-sama menyangkut "kemampuan entitlement paket dasar" dan
-konsistensi bila set yang sama diterima ulang):
-1. Bila `base` tidak lagi dihitung (habis/void) tetapi paket `edition` atau `seats` masih dihitung: apakah
-   edisi efektif tetap dari paket `edition` yang tersisa (rekomendasi: ya, `edition` adalah kandidat
-   sejajar `base`), dan apakah paket `seats` tanpa `base` tetap memberi seat dengan edisi `essential`
-   (rekomendasi: ya, "mewarisi edisi dasar" = mewarisi edisi efektif saat itu, jadi `essential`; alternatif:
-   paket `seats` yatim tidak dihitung sama sekali — lebih ketat tetapi mengejutkan saat paket dasar
-   di-renew belakangan)?
-2. Set yang sama diterima ulang setelah waktu berlalu (mis. MDM offline lalu menerima set yang sama saat
-   sudah lewat grace): karena `Aggregate` murni atas (set, `EffectiveTime`), hasilnya otomatis mengikuti
-   waktu efektif terbaru — sama di MDM dan LS — dan **tidak** ada snapshot seat yang dibekukan. Kedua opsi
-   di atas kompatibel dengan idempotensi ini; tidak ada yang perlu diputuskan khusus selain memastikan LS
-   menampilkan agregat dengan `EffectiveTime` yang sama (LS memakai `now`, MDM `EffectiveTime`).
+**Keputusan bisnis yang benar-benar masih memerlukan pemilik:**
+1. **Sisa grace v2 saat upgrade ke 0.3.0.** Instalasi yang lisensi v2-nya sudah lewat `expires_at` tetapi
+   masih dalam grace 14 hari ketika LS/MDM dinaikkan ke 0.3.0 dan MDM melapor kapabilitas v3: apakah sisa
+   grace dipertahankan? Rekomendasi: **ya** — LS menunda konversi otomatis ke v3 (`sequence 1`) untuk
+   instalasi yang paket `base` legacy-nya masih dalam grace (`expires_at + 14 hari > now`) dan tetap
+   mengirim v2 sampai grace habis; set v3 pertama terbit setelahnya (atau lebih awal bila operator sengaja
+   menerbitkan perubahan lewat UI, yang berarti paket baru ber-`expires_at` masa depan). Tanpa ini, upgrade
+   memotong sisa grace dan langsung membuat instalasi baca-saja di tengah tenggang yang dijanjikan v2.
+2. **Menurunkan seat/edisi lewat "Perpanjang".** Apakah operator boleh menurunkan edisi atau seat (dengan
+   konfirmasi + peringatan baca-saja) atau harus diblokir? Rekomendasi: **boleh dengan konfirmasi
+   eksplisit** (A6) — penurunan seat yang membuat `devices_used > seats_total` langsung masuk baca-saja,
+   perangkat tetap aman.
+3. **Perilaku tepat saat kedaluwarsa untuk paket `seats`/`edition` non-dasar** (sudah jelas secara teknis:
+   keduanya berhenti dihitung di `expires_at`); perubahan yang perlu kedaluwarsa sinkron = semua paket
+   berjangka di set. Tidak ada pertanyaan bisnis di sini kecuali bila pemilik ingin masa tenggang berbeda
+   untuk paket non-dasar — rekomendasi: **tidak**, satu aturan tanpa grace untuk semua paket v3.
+4. **Tenggat pengingat pengganti grace**: apakah 60/30/14/7/1 + H-0 sudah cukup atau perlu tenggat
+   tambahan (mis. mingguan sampai H-1, atau pengingat khusus ke semua penerima yang dikonfigurasi bisa
+   sesuai rekomendasi pemilik)? Rekomendasi: **tetap 60/30/14/7/1 + H-0** sesuai keputusan; tambahan
+   frekuensi bukan keharusan rilis.
 
 ### 9.5 Pertanyaan lain
-Tidak ada pertanyaan terbuka tersisa dari #1–#7 (semuanya sudah dijawab dan dimasukkan di §2, §5, §6, §7).
+Tidak ada pertanyaan terbuka tersisa dari #1–#7 (semuanya sudah dijawab dan dimasukkan di §2, §5, §6, §7,
+§3.6).
