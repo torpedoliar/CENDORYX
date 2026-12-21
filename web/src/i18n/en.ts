@@ -117,6 +117,48 @@ export const en = {
         "autoNoteIntervalMinutes": "Automatic checks run every {{count}} minute(s). Connection details (URL, code, fingerprint) are no longer shown here — only needed when connecting.",
         "autoNoteIntervalHours": "Automatic checks run every {{count}} hour(s). Connection details (URL, code, fingerprint) are no longer shown here — only needed when connecting.",
         "graceNote": "The License Server could not be reached recently; the license is still in effect.",
+        "packages": {
+          "title": "Installed packages",
+          "subtitle": "Packages count until their expiry instant without a grace period.",
+          "columns": {
+            "kind": "Package",
+            "seats": "Seats",
+            "edition": "Edition",
+            "expires": "Validity",
+            "status": "Status"
+          },
+          "kinds": {
+            "base": "Base",
+            "seats": "Seats add-on",
+            "edition": "Edition upgrade",
+            "trial": "Trial"
+          },
+          "status": {
+            "active": "Active",
+            "expired": "Expired"
+          },
+          "markerOnly": "Edition marker only (0 seats)",
+          "daysLeft": "{{count}} day(s) left",
+          "perpetual": "Perpetual"
+        },
+        "conversionNotice": {
+          "title": "Converted from legacy v2 format — grace period ended",
+          "body": "The v2 license ended on {{expiredDate}} and had a grace period until {{graceUntil}}. Conversion to format 0.3.0 applies immediately, so the grace period no longer applies and the dashboard stays read-only until a package is renewed.",
+          "bodyNoGrace": "The v2 license ended on {{expiredDate}}. Format 0.3.0 applies immediately without a grace period, so the dashboard stays read-only until a package is renewed.",
+          "ackBtn": "Dismiss notice"
+        },
+        "reminders": {
+          "expiring": "{{kind}} package ({{seats}} seats, {{edition}}) expires in {{days}} day(s) on {{date}} — renew before expiry.",
+          "expired": "{{kind}} package ({{seats}} seats, {{edition}}) expired on {{date}} — renew to restore capacity/features.",
+          "voided": "A license package was removed in license set #{{sequence}}. Quota or edition may have changed immediately.",
+          "trialSuperseded": "Trial package was replaced by a paid base package.",
+          "dismissToday": "Dismiss for today",
+          "overCapacity": "Over device capacity ({{used}} used / {{total}} licensed seats): dashboard is in read-only mode — retire devices or add/renew a license package.",
+          "retireDevicesCta": "Retire devices",
+          "expiredReadOnly": "License or package expired — renew to restore dashboard writes.",
+          "checkinStale": "This installation has not completed a License Server check-in for {{count}} day(s).",
+          "checkinNever": "No successful License Server check-in recorded yet."
+        },
         "connect": {
           "title": "Connect to License Server",
           "subtitle": "Done once. After connecting, the License card shows the status automatically.",
@@ -3197,6 +3239,10 @@ export const en = {
       "rekey_required": "This installation is already registered with a different key or customer. The License Server owner must perform a Rekey (password + TOTP) first.",
       "customer_inactive": "The customer for this code is currently inactive on the License Server. Ask the operator to reactivate the customer first.",
       "offline_confirmation_required": "Confirm switching from online license server to offline mode before continuing.",
+      "stale_license_set": "This license file is older than the currently installed license set sequence.",
+      "set_conflict": "This license set conflicts with an already installed set at the same sequence.",
+      "downgrade_v2_rejected": "A legacy v2 license cannot replace an installed v3 license set.",
+      "future_license_set": "This license set's issued_at timestamp is too far in the future for this server's clock.",
       "update_rejected": "The update bundle or version was rejected by the updater.",
       "rollback_rejected": "Rollback was rejected by the updater.",
       "delivery_failed": "Notification delivery failed. Check your SMTP or Telegram settings.",
@@ -3224,6 +3270,7 @@ export const en = {
       "inUse": "Still in use: devices, groups, operators, or enrollment tokens still reference it.",
       "invalidCreds": "Email, password, or authenticator code is incorrect.",
       "licenseExpiredReadOnly": "License expired — the dashboard is in read-only mode.",
+      "licenseOverCapacityReadOnly": "Active devices exceed licensed seats — the dashboard is in read-only mode until devices are retired or seats are added.",
       "licenseRevokedReadOnly": "License revoked — the dashboard is in read-only mode.",
       "licenseInvalidReadOnly": "License record invalid — import or reactivate a valid license to resume changes.",
       "licenseV1NotAccepted": "Legacy v1 licenses are no longer accepted for new activation. Request a v2 license.",

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, Ban, Check, Clock, Copy, KeyRound, Link2, RefreshCw } from 'lucide-react'
 import { Badge, Button, Card, MechLabel, cx } from '../../components/ui'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
 import {
+  ackLicenseNotice,
   ApiError,
   checkLicenseNow,
   fetchInstanceHealth,
@@ -13,7 +15,7 @@ import {
   type ApiLicense,
 } from '../../lib/api'
 import { formatUserError } from '../../lib/errors'
-import { checkInIntervalParts, daysUntil, licenseView, type LicenseView } from '../../lib/licenseView'
+import { checkInIntervalParts, daysUntil, isLegacyV2Grace, licenseView, type LicenseView } from '../../lib/licenseView'
 import { useSession } from '../../app/AuthSession'
 import { LicenseConnectDialog, type ConnectMode } from './LicenseConnectDialog'
 import { LicenseOfflineDialog } from './LicenseOfflineDialog'
@@ -201,8 +203,22 @@ export function LicenseCard() {
     } finally { setChecking(false) }
   }
 
+  async function ackNotice() {
+    if (!base || busy) return
+    setBusy(true)
+    try {
+      await ackLicenseNotice(base)
+      await reload()
+    } catch (error) {
+      setMessage(formatUserError(error, t, 'settings.license.unavailable'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   if (!base || mode !== 'api') return null
   const canManage = license?.managed ?? Boolean(admin?.instance_admin)
+  const canAckNotice = canManage || admin?.role === 'owner' || admin?.role === 'admin'
   const serverUrl = license?.server_url ?? ''
   const lang = i18n.language
   const fmtDate = (iso?: string) => iso ? new Date(iso).toLocaleDateString(lang, { day: 'numeric', month: 'short', year: 'numeric' }) : ''
@@ -212,7 +228,8 @@ export function LicenseCard() {
     return <div className="mx-auto max-w-[1180px] px-4 pt-5 sm:px-6"><Card className="px-5 py-4 text-[13px] text-ink-3">…</Card></div>
   }
 
-  const heroKey = view === 'none' && !canManage ? 'noneReadOnly' : view === 'active' && license?.state === 'grace' ? 'grace' : view
+  const legacyGrace = isLegacyV2Grace(license)
+  const heroKey = view === 'none' && !canManage ? 'noneReadOnly' : view === 'active' && legacyGrace ? 'grace' : view
   const tone = HERO_TONE[view]
   const pillKey = heroKey === 'grace' ? 'grace' : view
   const pillTone: Tone = heroKey === 'grace' ? 'warn' : tone
@@ -309,7 +326,100 @@ export function LicenseCard() {
 
         {license?.override_ignored && <p role="alert" className="border-t border-line bg-safety-soft px-5 py-3 text-sm text-safety-ink">{t('settings.license.overrideIgnored')}</p>}
         {license?.legacy_v1 && <p role="alert" className="border-t border-line bg-safety-soft px-5 py-3 text-sm text-safety-ink">{t('settings.license.legacyV1Warning')}</p>}
-        {(license?.server_warning || heroKey === 'grace') && <p role="alert" className="border-t border-line px-5 py-3 text-sm">{license?.server_warning ? t('settings.license.warning') : t('settings.license.ui.graceNote')}</p>}
+        {(license?.server_warning || legacyGrace) && <p role="alert" className="border-t border-line px-5 py-3 text-sm">{license?.server_warning ? t('settings.license.warning') : t('settings.license.ui.graceNote')}</p>}
+        {license?.conversion_notice && !license.conversion_notice.acknowledged && (
+          <div role="alert" data-testid="license-conversion-notice" className="flex flex-wrap items-start gap-3 border-t border-danger/30 bg-danger-soft px-5 py-3.5 text-[13px] text-danger">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+            <div className="min-w-0 flex-1 space-y-1">
+              <p className="font-semibold">{t('settings.license.ui.conversionNotice.title')}</p>
+              <p>
+                {license.conversion_notice.grace_forfeited_until
+                  ? t('settings.license.ui.conversionNotice.body', {
+                      expiredDate: fmtDate(license.conversion_notice.previous_expires_at),
+                      graceUntil: fmtDate(license.conversion_notice.grace_forfeited_until),
+                    })
+                  : t('settings.license.ui.conversionNotice.bodyNoGrace', {
+                      expiredDate: fmtDate(license.conversion_notice.previous_expires_at),
+                    })}
+              </p>
+            </div>
+            {canAckNotice && (
+              <Button size="sm" variant="secondary" disabled={busy} onClick={() => void ackNotice()} data-testid="license-notice-ack-btn">
+                {t('settings.license.ui.conversionNotice.ackBtn')}
+              </Button>
+            )}
+          </div>
+        )}
+        {license?.over_capacity && view === 'active' && (
+          <div role="alert" data-testid="license-over-capacity-note" className="flex flex-wrap items-center gap-3 border-t border-danger/30 bg-danger-soft px-5 py-3 text-[13px] text-danger">
+            <AlertTriangle className="size-4 shrink-0" />
+            <span className="min-w-0 flex-1">{t('settings.license.ui.reminders.overCapacity', { used, total: seats })}</span>
+            <Link to="/devices" className="shrink-0">
+              <Button size="sm" variant="secondary">{t('settings.license.ui.reminders.retireDevicesCta')}</Button>
+            </Link>
+          </div>
+        )}
+        {view === 'expired' && !license?.conversion_notice && (
+          <div role="alert" data-testid="license-expired-note" className="flex flex-wrap items-center gap-3 border-t border-danger/30 bg-danger-soft px-5 py-3 text-[13px] text-danger">
+            <AlertTriangle className="size-4 shrink-0" />
+            <span className="min-w-0 flex-1">{t('settings.license.ui.reminders.expiredReadOnly')}</span>
+          </div>
+        )}
+        {typeof license?.checkin_stale_days === 'number' && license.checkin_stale_days > 14 && (
+          <p role="status" data-testid="license-stale-checkin" className="border-t border-line bg-safety-soft px-5 py-2.5 text-[13px] text-safety-ink">
+            {t('settings.license.ui.reminders.checkinStale', { count: license.checkin_stale_days })}
+          </p>
+        )}
+        {license?.checkin_never && hasLicense && (
+          <p data-testid="license-never-checkin" className="border-t border-line bg-sunken/40 px-5 py-2 text-[12px] text-ink-3">
+            {t('settings.license.ui.reminders.checkinNever')}
+          </p>
+        )}
+        {license?.packages && license.packages.length > 0 && (
+          <div className="border-t border-line px-5 py-4" data-testid="license-packages-section">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <MechLabel>{t('settings.license.ui.packages.title')}</MechLabel>
+              <span className="text-[12px] text-ink-3">{t('settings.license.ui.packages.subtitle')}</span>
+            </div>
+            <div className="mt-2.5 overflow-x-auto">
+              <table className="w-full text-left text-[13px]" data-testid="license-packages-table">
+                <thead>
+                  <tr className="border-b border-line text-[11px] uppercase tracking-wide text-ink-3">
+                    <th className="py-2 pr-3 font-medium">{t('settings.license.ui.packages.columns.kind')}</th>
+                    <th className="py-2 pr-3 font-medium">{t('settings.license.ui.packages.columns.seats')}</th>
+                    <th className="py-2 pr-3 font-medium">{t('settings.license.ui.packages.columns.edition')}</th>
+                    <th className="py-2 pr-3 font-medium">{t('settings.license.ui.packages.columns.expires')}</th>
+                    <th className="py-2 font-medium">{t('settings.license.ui.packages.columns.status')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-line">
+                  {license.packages.map((p) => {
+                    const isMarker = p.kind === 'edition'
+                    const expLabel = p.term === 'perpetual'
+                      ? (p.maintenance_until ? `${t('settings.license.ui.packages.perpetual')} (${fmtDate(p.maintenance_until)})` : t('settings.license.ui.packages.perpetual'))
+                      : fmtDate(p.expires_at)
+                    return (
+                      <tr key={p.package_id} data-testid={`license-pkg-row-${p.kind}`}>
+                        <td className="py-2 pr-3 font-medium">{t(`settings.license.ui.packages.kinds.${p.kind}`, { defaultValue: p.kind })}</td>
+                        <td className="py-2 pr-3 font-mono">{isMarker ? t('settings.license.ui.packages.markerOnly') : p.seats}</td>
+                        <td className="py-2 pr-3 capitalize">{p.edition}</td>
+                        <td className="py-2 pr-3 text-ink-2">
+                          {expLabel}
+                          {p.counted && typeof p.days_left === 'number' ? ` (${t('settings.license.ui.packages.daysLeft', { count: p.days_left })})` : ''}
+                        </td>
+                        <td className="py-2">
+                          <Badge tone={p.status === 'active' ? 'ok' : 'danger'}>
+                            {t(`settings.license.ui.packages.status.${p.status}`, { defaultValue: p.status })}
+                          </Badge>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
         {view === 'revoked' && (license?.revoked_reason || license?.revoked_at) && (
           <div className="border-t border-line px-5 py-3.5">
             <div role="alert" data-testid="license-revoked-reason" className="flex items-start gap-2.5 rounded-ctl border border-danger/30 bg-danger-soft px-4 py-2.5 text-[13px] text-danger">

@@ -1,6 +1,6 @@
 // Unit check for the LicenseCard status mapping. Run (from web/): node dev/license-view.test.mjs
 import assert from 'node:assert/strict'
-import { licenseView, daysUntil, checkInIntervalParts } from '../src/lib/licenseView.ts'
+import { licenseView, daysUntil, checkInIntervalParts, isLegacyV2Grace, isReminderDismissedToday, dismissReminderToday } from '../src/lib/licenseView.ts'
 
 const L = (state, extra = {}) => ({ configured: true, state, devices_used: 0, ...extra })
 assert.equal(licenseView(null, false), 'loading')
@@ -14,6 +14,18 @@ assert.equal(licenseView(L('unavailable'), false), 'error')
 assert.equal(licenseView(L('unlicensed', { server_url: 'https://ls.example' }), false), 'pending')
 assert.equal(licenseView(L('none', { server_url: 'https://ls.example' }), false), 'pending')
 assert.equal(licenseView(L('unlicensed'), false), 'none')
+assert.equal(isLegacyV2Grace(L('grace', { format_version: 2, legacy_v2: true })), true)
+assert.equal(isLegacyV2Grace(L('grace', { format_version: 3, legacy_v2: false })), false)
+assert.equal(isLegacyV2Grace(L('valid', { format_version: 3, legacy_v2: false })), false)
+
+const mem = new Map()
+const fakeStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)) }
+const d1 = Date.parse('2027-01-01T10:00:00Z')
+const d2 = Date.parse('2027-01-02T01:00:00Z')
+assert.equal(isReminderDismissedToday('rem-1', fakeStorage, d1), false)
+dismissReminderToday('rem-1', fakeStorage, d1)
+assert.equal(isReminderDismissedToday('rem-1', fakeStorage, d1), true)
+assert.equal(isReminderDismissedToday('rem-1', fakeStorage, d2), false)
 assert.equal(daysUntil('2027-01-10T00:00:00Z', Date.parse('2027-01-01T00:00:00Z')), 9)
 assert.equal(daysUntil('nope'), null)
 assert.equal(checkInIntervalParts(undefined), null)

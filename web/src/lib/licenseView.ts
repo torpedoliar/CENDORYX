@@ -32,3 +32,31 @@ export function checkInIntervalParts(seconds: number | undefined): { unit: 'minu
   if (seconds < 3600) return { unit: 'minutes', count: Math.max(1, Math.round(seconds / 60)) }
   return { unit: 'hours', count: Math.max(1, Math.round(seconds / 3600)) }
 }
+
+const REMINDER_DISMISS_PREFIX = 'cendoryx.licenseReminderDismiss.'
+
+function dayKey(now = Date.now()): string {
+  return new Date(now).toISOString().slice(0, 10)
+}
+
+export function isReminderDismissedToday(id: string, storage: Pick<Storage, 'getItem'> | null | undefined, now = Date.now()): boolean {
+  if (!storage || !id) return false
+  try {
+    return storage.getItem(REMINDER_DISMISS_PREFIX + id) === dayKey(now)
+  } catch {
+    return false
+  }
+}
+
+export function dismissReminderToday(id: string, storage: Pick<Storage, 'setItem'> | null | undefined, now = Date.now()): void {
+  if (!storage || !id) return
+  try {
+    storage.setItem(REMINDER_DISMISS_PREFIX + id, dayKey(now))
+  } catch {
+    /* ignore storage quota failures */
+  }
+}
+
+export function isLegacyV2Grace(license: ApiLicense | null): boolean {
+  return Boolean(license && license.state === 'grace' && license.legacy_v2 !== false && (license.format_version ?? 2) < 3)
+}

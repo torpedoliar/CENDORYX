@@ -120,6 +120,48 @@ export const id: Shape<typeof en> = {
         "autoNoteIntervalMinutes": "Pemeriksaan otomatis berjalan tiap {{count}} menit. Pengaturan koneksi (URL, kode, fingerprint) tidak ditampilkan lagi di sini — hanya dipakai saat menghubungkan.",
         "autoNoteIntervalHours": "Pemeriksaan otomatis berjalan tiap {{count}} jam. Pengaturan koneksi (URL, kode, fingerprint) tidak ditampilkan lagi di sini — hanya dipakai saat menghubungkan.",
         "graceNote": "License Server belum terjangkau akhir-akhir ini; lisensi masih berlaku.",
+        "packages": {
+          "title": "Paket terpasang",
+          "subtitle": "Paket dihitung tepat sampai tanggal berakhir tanpa masa tenggang.",
+          "columns": {
+            "kind": "Jenis paket",
+            "seats": "Seat",
+            "edition": "Edisi",
+            "expires": "Masa berlaku",
+            "status": "Status"
+          },
+          "kinds": {
+            "base": "Dasar",
+            "seats": "Tambahan seat",
+            "edition": "Naik edisi",
+            "trial": "Uji coba"
+          },
+          "status": {
+            "active": "Aktif",
+            "expired": "Kedaluwarsa"
+          },
+          "markerOnly": "Penanda edisi (tidak dihitung seat)",
+          "daysLeft": "sisa {{count}} hari",
+          "perpetual": "Permanen"
+        },
+        "conversionNotice": {
+          "title": "Dikonversi dari format v2 — masa tenggang berakhir",
+          "body": "Lisensi v2 berakhir {{expiredDate}} dan masih dalam masa tenggang sampai {{graceUntil}}. Konversi ke format 0.3.0 berlaku langsung sehingga masa tenggang tidak berlaku lagi dan dasbor baca-saja sampai paket diperpanjang.",
+          "bodyNoGrace": "Lisensi v2 berakhir {{expiredDate}}. Format 0.3.0 berlaku langsung tanpa masa tenggang sehingga dasbor baca-saja sampai paket diperpanjang.",
+          "ackBtn": "Tutup pemberitahuan"
+        },
+        "reminders": {
+          "expiring": "Paket {{kind}} ({{seats}} seat, {{edition}}) berakhir dalam {{days}} hari pada {{date}} — perpanjang sebelum habis.",
+          "expired": "Paket {{kind}} ({{seats}} seat, {{edition}}) berakhir pada {{date}} — perpanjang untuk memulihkan kuota/fitur.",
+          "voided": "Ada paket lisensi yang dicabut pada set #{{sequence}}. Kuota atau edisi efektif dapat berkurang seketika.",
+          "trialSuperseded": "Paket uji coba telah digantikan oleh paket dasar berbayar.",
+          "dismissToday": "Tutup untuk hari ini",
+          "overCapacity": "Kelebihan perangkat ({{used}} terpakai / {{total}} kuota seat): mode baca-saja — retire perangkat atau tambah/perpanjang paket.",
+          "retireDevicesCta": "Retire perangkat",
+          "expiredReadOnly": "Lisensi atau paket berakhir — perpanjang untuk membuka tulis dasbor.",
+          "checkinStale": "Instalasi ini belum check-in ke License Server selama {{count}} hari.",
+          "checkinNever": "Belum pernah check-in ke License Server."
+        },
         "connect": {
           "title": "Hubungkan ke License Server",
           "subtitle": "Dilakukan sekali. Setelah terhubung, kartu Lisensi menampilkan status otomatis.",
@@ -3200,6 +3242,10 @@ export const id: Shape<typeof en> = {
       "rekey_required": "Instalasi sudah terdaftar dengan kunci atau pelanggan berbeda. Pemilik (owner) License Server harus melakukan Rekey (kata sandi + TOTP) terlebih dahulu.",
       "customer_inactive": "Pelanggan untuk kode ini sedang nonaktif di License Server. Minta operator mengaktifkan pelanggan tersebut terlebih dahulu.",
       "offline_confirmation_required": "Konfirmasi peralihan dari server lisensi online ke mode offline sebelum melanjutkan.",
+      "stale_license_set": "Berkas set lisensi lebih lama daripada urutan set yang sudah terpasang.",
+      "set_conflict": "Set lisensi ini bertentangan dengan set yang sudah terpasang pada urutan yang sama.",
+      "downgrade_v2_rejected": "Lisensi v2 lama tidak dapat menggantikan set lisensi v3 yang sudah terpasang.",
+      "future_license_set": "Waktu issued_at set lisensi terlalu jauh di masa depan dibanding jam server.",
       "update_rejected": "Berkas atau versi pembaruan ditolak oleh layanan pembaruan.",
       "rollback_rejected": "Pemulihan versi sebelumnya (rollback) ditolak oleh layanan pembaruan.",
       "delivery_failed": "Pengiriman notifikasi gagal. Periksa pengaturan SMTP atau Telegram Anda.",
@@ -3227,6 +3273,7 @@ export const id: Shape<typeof en> = {
       "inUse": "Masih dipakai: perangkat, grup, operator, atau token pendaftaran masih merujuk ke sini.",
       "invalidCreds": "Email, kata sandi, atau kode autentikator tidak sesuai.",
       "licenseExpiredReadOnly": "Lisensi kedaluwarsa — dasbor berada dalam mode hanya baca.",
+      "licenseOverCapacityReadOnly": "Jumlah perangkat aktif melebihi kuota lisensi — dasbor berada dalam mode hanya baca sampai perangkat di-retire atau seat ditambah.",
       "licenseRevokedReadOnly": "Lisensi dicabut — dasbor berada dalam mode hanya baca.",
       "licenseInvalidReadOnly": "Data lisensi tidak valid — impor atau aktifkan ulang lisensi yang sah untuk melanjutkan perubahan.",
       "licenseV1NotAccepted": "Lisensi v1 lama tidak lagi diterima untuk aktivasi baru. Minta lisensi v2.",

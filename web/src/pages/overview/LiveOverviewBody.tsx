@@ -16,6 +16,7 @@ import { ENROLLMENT_ISSUE_ROLES, POLICY_WRITE_ROLES } from '../../lib/roles'
 import { licenseBlocksEnrollment, licenseWriteState, KNOWN_LICENSE_STATES } from '../../lib/licenseReadiness'
 import { SiteMap, type MapSite } from '../../components/SiteMap'
 import { hasValidSiteCoords } from '../../lib/siteMapCamera'
+import { LicenseReminderBanners } from '../../components/LicenseReminderBanners'
 import { LiveOverviewStrip } from './LiveOverviewStrip'
 
 /** Where a checklist step sends the admin; the typed router rejects a union target. */
@@ -173,6 +174,7 @@ export function LiveOverviewBody() {
 
   return (
     <div className="pb-8">
+      <LicenseReminderBanners license={license} />
       <LiveOverviewStrip />
       <PageHeader
         title={t('overview.title')}

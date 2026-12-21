@@ -1608,18 +1608,64 @@ export async function fetchOverview(
   return body
 }
 
-/** License state for the dashboard card (roadmap Fase 3, ADR 0008). Read-only: activation is the CLI's job. */
+export type ApiLicensePackage = {
+  package_id: string
+  kind: "base" | "seats" | "edition" | "trial" | string
+  seats: number
+  edition: string
+  term: string
+  issued_at: string
+  expires_at?: string
+  maintenance_until?: string
+  status: "active" | "expired" | string
+  days_left?: number
+  counted: boolean
+}
+
+export type ApiLicenseAggregate = {
+  seats_total: number
+  edition: string
+  state: string
+  expires_at?: string
+  maintenance_until?: string
+  over_capacity: boolean
+}
+
+export type ApiLicenseConversionNotice = {
+  previous_expires_at?: string
+  grace_forfeited_until?: string
+  acknowledged: boolean
+}
+
+export type ApiLicenseReminder = {
+  id: string
+  kind: "expiring" | "expired" | "voided" | "trial_superseded" | string
+  severity: "info" | "warning" | "danger" | string
+  package_id: string
+  package_kind?: string
+  seats?: number
+  edition?: string
+  expires_at?: string
+  days_left?: number
+  threshold_days?: number
+  sequence?: number
+}
+
+/** License state for the dashboard card (roadmap Fase 3, ADR 0008, ADR 0066). Read-only: activation is the CLI's job. */
 export type ApiLicense = {
   configured: boolean
   override_ignored?: boolean
   legacy_v1?: boolean
+  legacy_v2?: boolean
   state: "valid" | "grace" | "expired" | "revoked" | "invalid" | "unavailable" | "unlicensed" | "none" | string
   /** Phase 2 policy: new enrollments need a license (the dashboard stays writable). */
   strict_unlicensed?: boolean
-  /** The server turns every mutation into 403 for this license (expired/revoked/invalid). */
+  /** The server turns every mutation into 403 for this license (expired/revoked/invalid/over_capacity). */
   writes_blocked?: boolean
+  over_capacity?: boolean
   error_reason?: string
   format_version?: number
+  set_sequence?: number
   key_id?: string
   instance_id?: string
   edition?: string
@@ -1628,6 +1674,12 @@ export type ApiLicense = {
   devices_used: number
   expires_at?: string
   maintenance_until?: string
+  packages?: ApiLicensePackage[]
+  aggregate?: ApiLicenseAggregate
+  checkin_stale_days?: number
+  checkin_never?: boolean
+  conversion_notice?: ApiLicenseConversionNotice | null
+  reminders?: ApiLicenseReminder[]
   managed?: boolean
   server_url?: string
   last_check_in?: string
@@ -1688,6 +1740,15 @@ export async function updateLicense(
   body: LicenseRegistrationRequest,
 ) {
   const res = await fetch(base + '/v1/instance/license', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) })
+  if (!res.ok) throw await readApiError(res)
+}
+
+export async function ackLicenseNotice(base: string): Promise<void> {
+  const res = await fetch(base + '/v1/license/notice-ack', {
+    method: 'POST',
+    credentials: 'include',
+    signal: AbortSignal.timeout(15000),
+  })
   if (!res.ok) throw await readApiError(res)
 }
 
