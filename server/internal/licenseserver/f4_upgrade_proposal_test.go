@@ -25,9 +25,9 @@ func TestUpgradeOfficialProposalValidation(t *testing.T) {
 	op := h.signIn(h.opEmail, h.opPass, h.opTOTP)
 	cust, instID, fp, _ := newRegistrationThroughAPIWithCookie(t, h.testHarness, "Upgrade Cust", op)
 	// Entitlement needs an active license bound to this installation, as a real MDM would have.
-	if rec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", map[string]any{
+	if rec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", h.withOpStepUp(map[string]any{
 		"seats": 25, "edition": "enterprise", "term": "annual", "months": 12, "maintenance_months": 12,
-	}, op); rec.Code != http.StatusCreated {
+	}), op); rec.Code != http.StatusCreated {
 		t.Fatalf("issue license = %d %s", rec.Code, rec.Body.String())
 	}
 	_ = cust

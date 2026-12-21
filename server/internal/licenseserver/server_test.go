@@ -92,6 +92,27 @@ func (h *testHarness) advance(d time.Duration) {
 	h.now = h.now.Add(d)
 }
 
+func (h *testHarness) withOpStepUp(body map[string]any) map[string]any {
+	h.t.Helper()
+	out := make(map[string]any, len(body)+2)
+	for k, v := range body {
+		out[k] = v
+	}
+	if _, ok := out["password"]; !ok {
+		h.advance(30 * time.Second)
+		h.mu.Lock()
+		now := h.now
+		h.mu.Unlock()
+		code, err := auth.TOTPCode(h.opTOTP, uint64(now.Unix()/30))
+		if err != nil {
+			h.t.Fatalf("totp step-up: %v", err)
+		}
+		out["password"] = h.opPass
+		out["totp_code"] = code
+	}
+	return out
+}
+
 func (h *testHarness) seedOperator(name, email, pass, role string) string {
 	h.t.Helper()
 	hash, err := auth.HashPassword(pass)
@@ -570,9 +591,9 @@ func TestSignedCheckinRevocationAndDuplicateWarning(t *testing.T) {
 	}
 
 	// Renew/upgrade to perpetual enterprise 200 seats.
-	issRec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", map[string]any{
+	issRec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", h.withOpStepUp(map[string]any{
 		"seats": 200, "edition": "enterprise", "term": "perpetual", "maintenance_months": 24,
-	}, op)
+	}), op)
 	if issRec.Code != http.StatusCreated {
 		t.Fatalf("issue perpetual = %d %s", issRec.Code, issRec.Body.String())
 	}

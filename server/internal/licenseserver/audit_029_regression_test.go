@@ -150,9 +150,9 @@ func TestUIWizardAndGlobalDetailRefreshAndErrorTranslation(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	ctrlMux.HandleFunc("POST /__test/issue-after-login", func(w http.ResponseWriter, r *http.Request) {
-		rec := h.do(http.MethodPost, "/v1/installations/"+instUUID+"/licenses", map[string]any{
+		rec := h.do(http.MethodPost, "/v1/installations/"+instUUID+"/licenses", h.withOpStepUp(map[string]any{
 			"seats": 12, "edition": "essential", "term": "annual", "months": 12,
-		}, opCookie)
+		}), opCookie)
 		if rec.Code != http.StatusCreated {
 			http.Error(w, rec.Body.String(), rec.Code)
 			return

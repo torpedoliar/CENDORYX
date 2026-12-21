@@ -458,9 +458,9 @@ func runStoreParityAuthoritativeLicenseState(t *testing.T, st Store, h *testHarn
 	// Issue a newer valid license; revoking the older superseded license must NOT mark installation revoked.
 	// Re-authenticate operator since simulated time advanced beyond the 8h session TTL.
 	op = h.signIn(h.opEmail, h.opPass, h.opTOTP)
-	issRec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", map[string]any{
+	issRec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", h.withOpStepUp(map[string]any{
 		"seats": 20, "edition": "enterprise", "term": "annual", "months": 12,
-	}, op)
+	}), op)
 	if issRec.Code != http.StatusCreated {
 		t.Fatalf("issue second license = %d %s", issRec.Code, issRec.Body.String())
 	}
@@ -557,9 +557,9 @@ func runStoreParityInactiveCustomerAndRekey(t *testing.T, st Store, h *testHarne
 	if rec := h.do(http.MethodPost, "/v1/installations/activate", actInactive, nil); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "customer_inactive") {
 		t.Fatalf("activate inactive = %d %s, want 403 customer_inactive", rec.Code, rec.Body.String())
 	}
-	if rec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", map[string]any{
+	if rec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", h.withOpStepUp(map[string]any{
 		"seats": 30, "edition": "enterprise", "term": "monthly", "months": 1,
-	}, op); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "customer_inactive") {
+	}), op); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "customer_inactive") {
 		t.Fatalf("manual issue inactive = %d %s, want 409 customer_inactive", rec.Code, rec.Body.String())
 	}
 	if rec := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
@@ -974,9 +974,9 @@ func runStoreParityPostRekeyIssuanceAndCheckInFlow(t *testing.T, st Store, h *te
 	}
 
 	// 4. Issue a new license via POST /v1/installations/{id}/licenses; CheckIn with key 2 now returns valid fp2 license.
-	issRec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", map[string]any{
+	issRec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", h.withOpStepUp(map[string]any{
 		"seats": 50, "edition": "enterprise", "term": "annual", "months": 12,
-	}, op)
+	}), op)
 	if issRec.Code != http.StatusCreated {
 		t.Fatalf("post-rekey manual license issue = %d %s", issRec.Code, issRec.Body.String())
 	}
@@ -1132,9 +1132,9 @@ func TestManualIssuanceTermCapAndOfflineRequestExpiry(t *testing.T) {
 	}, op); rec.Code != http.StatusCreated {
 		t.Fatalf("valid offline sign = %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", map[string]any{
+	if rec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", h.withOpStepUp(map[string]any{
 		"seats": 10, "edition": "enterprise", "term": "perpetual", "maintenance_months": 121,
-	}, op); rec.Code != http.StatusBadRequest {
+	}), op); rec.Code != http.StatusBadRequest {
 		t.Fatalf("manual issue maintenance_months=121 = %d, want 400", rec.Code)
 	}
 	longVerCheckIn, _ := SignCheckIn(CheckInPayload{

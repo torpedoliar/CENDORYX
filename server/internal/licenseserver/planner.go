@@ -212,7 +212,7 @@ func PlanChange(in PlanInput, req PlanRequest) (LicensePlan, error) {
 	switch action {
 	case "trial":
 		if in.TrialUsedAt != nil {
-			return plan, &PlanError{HTTPCode: http.StatusConflict, Code: "trial_already_used", Message: "trial has already been used for this installation"}
+			return plan, &PlanError{HTTPCode: http.StatusConflict, Code: "trial_not_allowed", Message: "trial has already been used for this installation"}
 		}
 		if len(activePkgs) > 0 || in.LegacyV2 != nil || in.CurrentSet != nil || in.HasAnyHistory {
 			return plan, &PlanError{HTTPCode: http.StatusConflict, Code: "trial_not_allowed", Message: "trial is only allowed once for an installation with no prior or active license"}

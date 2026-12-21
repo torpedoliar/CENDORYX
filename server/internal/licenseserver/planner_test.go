@@ -138,7 +138,7 @@ func TestPlanChangeRules(t *testing.T) {
 
 		trialUsedAt := now.Add(-10 * 24 * time.Hour)
 		_, err = PlanChange(PlanInput{Now: now, InstallationID: instID, SupportsV3: true, TrialUsedAt: &trialUsedAt}, PlanRequest{Action: "trial"})
-		mustPlanErrCode(t, err, http.StatusConflict, "trial_already_used")
+		mustPlanErrCode(t, err, http.StatusConflict, "trial_not_allowed")
 
 		_, err = PlanChange(PlanInput{Now: now, InstallationID: instID, SupportsV3: true, HasAnyHistory: true}, PlanRequest{Action: "trial"})
 		mustPlanErrCode(t, err, http.StatusConflict, "trial_not_allowed")

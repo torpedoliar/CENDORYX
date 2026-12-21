@@ -75,7 +75,7 @@ func runStage4Suite(t *testing.T, st Store, h *testHarness) {
 	inst2ID, _ := mkInst(c2.ID, "BL-Gudang")
 
 	issue := func(instID string, body map[string]any) IssuedLicense {
-		rec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", body, op)
+		rec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", h.withOpStepUp(body), op)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("issue = %d %s", rec.Code, rec.Body.String())
 		}
@@ -270,9 +270,9 @@ func TestStage4CheckInRevokedMetadataAndLifecycle(t *testing.T) {
 	}
 
 	var lic IssuedLicense
-	_ = json.Unmarshal(h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", map[string]any{
+	_ = json.Unmarshal(h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", h.withOpStepUp(map[string]any{
 		"seats": 50, "edition": "professional", "term": "annual", "months": 12,
-	}, op).Body.Bytes(), &lic)
+	}), op).Body.Bytes(), &lic)
 
 	h.advance(30 * time.Second)
 	totp1, _ := auth.TOTPCode(h.opTOTP, uint64(h.now.Unix()/30))

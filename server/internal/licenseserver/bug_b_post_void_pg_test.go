@@ -114,9 +114,9 @@ func TestBugBPostVoidRecoveryAndReregisterPG(t *testing.T) {
 	h.advance(30 * time.Second)
 	op = h.signIn(h.opEmail, h.opPass, h.opTOTP)
 	var lic1 IssuedLicense
-	recIss1 := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", map[string]any{
+	recIss1 := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", h.withOpStepUp(map[string]any{
 		"seats": 50, "edition": "professional", "term": "annual", "months": 12,
-	}, op)
+	}), op)
 	if recIss1.Code != http.StatusCreated {
 		t.Fatalf("issue1 = %d %s", recIss1.Code, recIss1.Body.String())
 	}
@@ -195,9 +195,9 @@ func TestBugBPostVoidRecoveryAndReregisterPG(t *testing.T) {
 	h.mu.Unlock()
 	op = h.signIn(h.opEmail, h.opPass, h.opTOTP)
 	var lic2 IssuedLicense
-	recIss2 := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", map[string]any{
+	recIss2 := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", h.withOpStepUp(map[string]any{
 		"seats": 100, "edition": "enterprise", "term": "perpetual", "maintenance_months": 12,
-	}, op)
+	}), op)
 	if recIss2.Code != http.StatusCreated {
 		t.Fatalf("issue2 = %d %s", recIss2.Code, recIss2.Body.String())
 	}

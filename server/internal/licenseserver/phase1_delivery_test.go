@@ -87,9 +87,9 @@ func runStoreParityDeliveryState(t *testing.T, st Store, h *testHarness) {
 
 	h.advance(time.Hour)
 	op = h.signIn(h.opEmail, h.opPass, h.opTOTP)
-	issRec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", map[string]any{
+	issRec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", h.withOpStepUp(map[string]any{
 		"seats": 20, "edition": "enterprise", "term": "annual", "months": 12,
-	}, op)
+	}), op)
 	if issRec.Code != http.StatusCreated {
 		t.Fatalf("issue second = %d %s", issRec.Code, issRec.Body.String())
 	}

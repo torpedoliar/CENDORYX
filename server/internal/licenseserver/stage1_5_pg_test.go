@@ -75,7 +75,7 @@ func runStage1To5Suite(t *testing.T, st Store, h *testHarness) {
 	inst3, _ := mkInst(c2.ID, "MDM-BelumTerbit")
 
 	issue := func(instID string, body map[string]any) IssuedLicense {
-		rec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", body, op)
+		rec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", h.withOpStepUp(body), op)
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("issue on %s = %d %s", instID, rec.Code, rec.Body.String())
 		}
@@ -89,7 +89,7 @@ func runStage1To5Suite(t *testing.T, st Store, h *testHarness) {
 	if licTrial.Kind != LicenseKindTrial || licTrial.Term != "monthly" {
 		t.Fatalf("trial license = %+v", licTrial)
 	}
-	if dup := h.do(http.MethodPost, "/v1/installations/"+inst1+"/licenses", map[string]any{"kind": "trial", "seats": 10, "edition": "essential"}, op); dup.Code != http.StatusConflict || !strings.Contains(dup.Body.String(), "trial_not_allowed") {
+	if dup := h.do(http.MethodPost, "/v1/installations/"+inst1+"/licenses", h.withOpStepUp(map[string]any{"kind": "trial", "seats": 10, "edition": "essential"}), op); dup.Code != http.StatusConflict || !strings.Contains(dup.Body.String(), "trial_not_allowed") {
 		t.Fatalf("second trial = %d %s, want 409 trial_not_allowed", dup.Code, dup.Body.String())
 	}
 
@@ -105,7 +105,7 @@ func runStage1To5Suite(t *testing.T, st Store, h *testHarness) {
 	licPerp := issue(inst1, map[string]any{"seats": 50, "edition": "professional", "term": "perpetual", "maintenance_months": 12})
 
 	// Trial after regular license stays refused.
-	if r := h.do(http.MethodPost, "/v1/installations/"+inst1+"/licenses", map[string]any{"kind": "trial", "seats": 5, "edition": "essential"}, op); r.Code != http.StatusConflict {
+	if r := h.do(http.MethodPost, "/v1/installations/"+inst1+"/licenses", h.withOpStepUp(map[string]any{"kind": "trial", "seats": 5, "edition": "essential"}), op); r.Code != http.StatusConflict {
 		t.Fatalf("trial after regular = %d, want 409", r.Code)
 	}
 

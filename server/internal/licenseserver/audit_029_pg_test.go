@@ -44,9 +44,9 @@ func TestExpiredLicenseDetailDeliveryStateMatchesListPG(t *testing.T) {
 		}
 
 		// Issue an active 1-month license and mark it installed, then advance h.now past expiration.
-		issRec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", map[string]any{
+		issRec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", h.withOpStepUp(map[string]any{
 			"seats": 10, "edition": "essential", "term": "monthly", "months": 1,
-		}, op)
+		}), op)
 		if issRec.Code != http.StatusCreated {
 			t.Fatalf("issue = %d %s", issRec.Code, issRec.Body.String())
 		}

@@ -733,7 +733,7 @@ func NewHandler(opts Options) http.Handler {
 			pubKey = strings.TrimSpace(req.PublicKey)
 			keyFP = strings.ToLower(strings.TrimSpace(req.KeyFingerprint))
 		}
-		updated, err := opts.Store.RekeyInstallation(r.Context(), id, custID, pubKey, keyFP, reason, actor.ID, actor.Email, now)
+		updated, rekeySet, err := opts.Store.RekeyInstallationWithSet(r.Context(), id, custID, pubKey, keyFP, reason, actor.ID, actor.Email, now, opts.Authority.SignLicenseV3)
 		switch {
 		case errors.Is(err, ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "installation or customer not found")
@@ -742,22 +742,19 @@ func NewHandler(opts Options) http.Handler {
 		case err != nil:
 			writeError(w, http.StatusInternalServerError, "error", "failed to rekey installation")
 		default:
+			_ = rekeySet
 			writeJSON(w, http.StatusOK, updated)
 		}
 	})))
-	mux.Handle("POST /v1/installations/{id}/licenses", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+	mux.Handle("POST /v1/installations/{id}/license-plan", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, _ Operator) {
 		id := ids.Normalize(r.PathValue("id"))
 		if !ids.IsUUID(id) {
 			writeError(w, http.StatusBadRequest, "invalid_request", "invalid installation id")
 			return
 		}
 		var req struct {
-			Seats             int    `json:"seats"`
-			Edition           string `json:"edition"`
-			Term              string `json:"term"`
-			Months            int    `json:"months"`
-			MaintenanceMonths int    `json:"maintenance_months"`
-			Kind              string `json:"kind"` // "" regular | "trial"
+			PlanRequest
+			Kind string `json:"kind"`
 		}
 		if err := decodeJSON(w, r, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -766,10 +763,94 @@ func NewHandler(opts Options) http.Handler {
 		switch req.Kind {
 		case "":
 		case LicenseKindTrial:
-			// A trial is always a 1-month monthly license; the term is not the caller's choice.
-			req.Term, req.Months, req.MaintenanceMonths = "monthly", 1, 0
+			if req.Action == "" {
+				req.Action = "trial"
+			}
 		default:
 			writeError(w, http.StatusBadRequest, "invalid_request", "kind must be empty or trial")
+			return
+		}
+		plan, err := opts.Store.PlanLicenseChange(r.Context(), id, req.PlanRequest, opts.now())
+		if err != nil {
+			writePlanError(w, err, "failed to compute license plan")
+			return
+		}
+		writeJSON(w, http.StatusOK, plan)
+	})))
+	mux.Handle("POST /v1/installations/{id}/licenses", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid installation id")
+			return
+		}
+		var req struct {
+			LicenseChangeExecRequest
+			Kind     string `json:"kind"`
+			Password string `json:"password"`
+			TOTPCode string `json:"totp_code"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		switch req.Kind {
+		case "":
+		case LicenseKindTrial:
+			if req.Action == "" {
+				req.Action = "trial"
+			}
+		default:
+			writeError(w, http.StatusBadRequest, "invalid_request", "kind must be empty or trial")
+			return
+		}
+		now := opts.now()
+		if !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "license.issue_denied", "installation", id, now) {
+			return
+		}
+		res, err := opts.Store.ExecuteLicenseChange(r.Context(), id, req.LicenseChangeExecRequest, opts.Authority.SignLicenseV3, opts.Authority.SignLicenseV2Payload, actor.ID, actor.Email, now)
+		if err != nil {
+			writePlanError(w, err, "failed to execute license change")
+			return
+		}
+		writeLicenseChangeResult(w, http.StatusCreated, res)
+	})))
+	mux.Handle("POST /v1/installations/{id}/packages/{package_id}/void", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		pkgID := ids.Normalize(r.PathValue("package_id"))
+		if !ids.IsUUID(id) || !ids.IsUUID(pkgID) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid installation or package id")
+			return
+		}
+		var req struct {
+			VoidPackageExecRequest
+			Reason   string `json:"reason"`
+			Password string `json:"password"`
+			TOTPCode string `json:"totp_code"`
+		}
+		if err := decodeJSON(w, r, &req); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		reason := strings.TrimSpace(req.Reason)
+		if reason == "" || len(reason) > 500 {
+			writeError(w, http.StatusBadRequest, "invalid_request", "void reason is required (1..500 chars)")
+			return
+		}
+		now := opts.now()
+		if !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "license.void_denied", "installation", id, now) {
+			return
+		}
+		res, err := opts.Store.VoidInstallationPackage(r.Context(), id, pkgID, reason, req.VoidPackageExecRequest, opts.Authority.SignLicenseV3, actor.ID, actor.Email, now)
+		if err != nil {
+			writePlanError(w, err, "failed to void installation package")
+			return
+		}
+		writeLicenseChangeResult(w, http.StatusOK, res)
+	})))
+	mux.Handle("GET /v1/installations/{id}/packages", requireRole(opts, RoleViewer, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid installation id")
 			return
 		}
 		now := opts.now()
@@ -782,51 +863,64 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusInternalServerError, "error", "failed to load installation")
 			return
 		}
-		if cust, cerr := opts.Store.GetCustomer(r.Context(), inst.CustomerID); cerr == nil && !cust.Active {
-			writeError(w, http.StatusConflict, "customer_inactive", "customer is inactive")
-			return
-		}
-		lf, raw, keyID, err := opts.Authority.SignLicenseV2(inst.ID, inst.KeyFingerprint, req.Seats, req.Edition, req.Term, req.Months, req.MaintenanceMonths, now)
+		latestSet, err := opts.Store.LatestLicenseSet(r.Context(), id)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			writeError(w, http.StatusInternalServerError, "error", "failed to load latest license set")
 			return
 		}
-		lic, err := opts.Store.IssueLicense(r.Context(), IssuedLicense{
-			InstallationID:   inst.ID,
-			KeyID:            keyID,
-			FormatVersion:    2,
-			Seats:            lf.License.Seats,
-			Edition:          lf.License.Edition,
-			Term:             lf.License.Term,
-			IssuedAt:         lf.License.IssuedAt,
-			ExpiresAt:        lf.License.ExpiresAt,
-			MaintenanceUntil: lf.License.MaintenanceUntil,
-			SignedFile:       raw,
-			IssuedBy:         actor.ID,
-			Kind:             req.Kind,
-		}, inst.KeyFingerprint, actor.ID, actor.Email, now)
-		if errors.Is(err, ErrTrialHasLicense) || errors.Is(err, ErrTrialUsed) {
-			writeError(w, http.StatusConflict, "trial_not_allowed", err.Error())
-			return
-		}
-		if errors.Is(err, ErrCustomerInactive) {
-			writeError(w, http.StatusConflict, "customer_inactive", "customer is inactive")
-			return
-		}
-		if errors.Is(err, ErrInstallationKeyMismatch) {
-			writeError(w, http.StatusConflict, "key_mismatch", "installation public key changed during issuance; retry")
-			return
-		}
-		if errors.Is(err, ErrNotFound) {
-			writeError(w, http.StatusNotFound, "not_found", "installation not found")
-			return
-		}
+		pkgs, err := opts.Store.ListLicensePackages(r.Context(), id)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "error", "failed to store issued license")
+			writeError(w, http.StatusInternalServerError, "error", "failed to list installation packages")
 			return
 		}
-		writeJSON(w, http.StatusCreated, lic)
-	})))
+		writeJSON(w, http.StatusOK, BuildInstallationPackagesView(inst, latestSet, pkgs, now))
+	}))
+	mux.Handle("GET /v1/installations/{id}/license-sets", requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid installation id")
+			return
+		}
+		if _, err := opts.Store.GetInstallation(r.Context(), id, opts.now()); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				writeError(w, http.StatusNotFound, "not_found", "installation not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "error", "failed to load installation")
+			return
+		}
+		sets, err := opts.Store.ListLicenseSets(r.Context(), id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to list license sets")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"sets": sets})
+	}))
+	mux.Handle("GET /v1/installations/{id}/license-sets/latest", requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, _ Operator) {
+		id := ids.Normalize(r.PathValue("id"))
+		if !ids.IsUUID(id) {
+			writeError(w, http.StatusBadRequest, "invalid_request", "invalid installation id")
+			return
+		}
+		if _, err := opts.Store.GetInstallation(r.Context(), id, opts.now()); err != nil {
+			if errors.Is(err, ErrNotFound) {
+				writeError(w, http.StatusNotFound, "not_found", "installation not found")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, "error", "failed to load installation")
+			return
+		}
+		latest, err := opts.Store.LatestLicenseSet(r.Context(), id)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to load latest license set")
+			return
+		}
+		if latest == nil {
+			writeError(w, http.StatusNotFound, "not_found", "no license set issued for installation")
+			return
+		}
+		writeJSON(w, http.StatusOK, latest)
+	}))
 	mux.Handle("GET /v1/licenses", requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, _ Operator) {
 		q := r.URL.Query()
 		custID := strings.TrimSpace(q.Get("customer_id"))
@@ -2006,30 +2100,94 @@ func handleInstallationCheckIn(w http.ResponseWriter, r *http.Request, opts Opti
 		return
 	}
 
-	updated, err := opts.Store.RecordCheckInWithTrustCaps(r.Context(), req.CheckInPayload, ip, caps, now)
+	licCaps, err := VerifyLicenseCapsHeaders(
+		r.Header.Get(HeaderLicenseCaps),
+		r.Header.Get(HeaderLicenseCapsSig),
+		inst.PublicKey,
+		req.InstanceID,
+		req.Nonce,
+		req.Timestamp,
+	)
+	if err != nil {
+		slog.Warn("check-in license capability verification failed", "instance_id", inst.ID, "client_ip", ip, "error", err)
+		if errors.Is(err, ErrInvalidSignature) {
+			writeError(w, http.StatusUnauthorized, "invalid_signature", err.Error())
+		} else {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+		}
+		return
+	}
+
+	res, err := opts.Store.RecordCheckInWithCaps(r.Context(), req.CheckInPayload, ip, caps, licCaps, now, opts.Authority.SignLicenseV3, opts.Authority.SignLicenseV2Payload)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "error", "check-in persistence failed")
 		return
 	}
 
 	resp := CheckInResponse{
-		Status:      "ok",
-		CheckedInAt: now,
-	}
-	if updated.LatestLicense != nil {
-		if updated.LatestLicense.RevokedAt != nil {
-			resp.Revoked = true
-			resp.RevokedAt = updated.LatestLicense.RevokedAt
-			resp.RevokedReason = updated.LatestLicense.RevokedReason
-		} else if licenseMatchesInstallation(updated.LatestLicense.SignedFile, updated.ID, updated.KeyFingerprint) {
-			resp.License = updated.LatestLicense.SignedFile
-		}
+		Status:          "ok",
+		CheckedInAt:     now,
+		License:         res.License,
+		LicenseSequence: res.LicenseSequence,
+		LicenseSHA256:   res.LicenseSHA256,
+		Revoked:         res.Revoked,
+		RevokedAt:       res.RevokedAt,
+		RevokedReason:   res.RevokedReason,
 	}
 	if err := opts.Authority.signCheckInResponse(req, &resp); err != nil {
 		writeError(w, http.StatusInternalServerError, "error", "could not sign check-in response")
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func writePlanError(w http.ResponseWriter, err error, fallbackMsg string) {
+	var pe *PlanError
+	if errors.As(err, &pe) {
+		body := map[string]any{
+			"error":   pe.Code,
+			"message": pe.Message,
+		}
+		if pe.Plan != nil {
+			body["plan"] = pe.Plan
+		}
+		writeJSON(w, pe.HTTPCode, body)
+		return
+	}
+	switch {
+	case errors.Is(err, ErrNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "installation not found")
+	case errors.Is(err, ErrCustomerInactive):
+		writeError(w, http.StatusConflict, "customer_inactive", "customer is inactive")
+	case errors.Is(err, ErrSequenceConflict):
+		writeError(w, http.StatusConflict, "sequence_conflict", "sequence changed concurrently; reload and retry")
+	case errors.Is(err, ErrInstallationKeyMismatch):
+		writeError(w, http.StatusConflict, "key_mismatch", "installation public key changed during issuance; retry")
+	case errors.Is(err, ErrTrialHasLicense), errors.Is(err, ErrTrialUsed):
+		writeError(w, http.StatusConflict, "trial_not_allowed", err.Error())
+	default:
+		writeError(w, http.StatusInternalServerError, "error", fallbackMsg)
+	}
+}
+
+func writeLicenseChangeResult(w http.ResponseWriter, status int, res LicenseChangeResult) {
+	if res.Legacy && res.IssuedLicense != nil {
+		rawLic, err := json.Marshal(res.IssuedLicense)
+		if err == nil {
+			merged := make(map[string]any)
+			if json.Unmarshal(rawLic, &merged) == nil {
+				merged["set"] = res.Set
+				merged["packages"] = res.Packages
+				merged["legacy"] = res.Legacy
+				merged["sequence"] = res.Sequence
+				merged["plan"] = res.Plan
+				merged["issued_license"] = res.IssuedLicense
+				writeJSON(w, status, merged)
+				return
+			}
+		}
+	}
+	writeJSON(w, status, res)
 }
 
 func verifyOperatorStepUp(w http.ResponseWriter, r *http.Request, opts Options, actor Operator, password, totpCode, denyAction, targetType, targetID string, now time.Time) bool {
