@@ -18,9 +18,11 @@ import {
   type SiteMapMode,
 } from '../lib/mapPackage'
 import {
+  clusterProjectedSites,
   DEFAULT_INDONESIA_CENTER,
   DEFAULT_INDONESIA_ZOOM,
   DEFAULT_MIN_ZOOM,
+  FIT_SITES_PADDING,
   hasValidSiteCoords,
   selectSiteMapCamera,
   type PMTilesHeaderMeta,
@@ -167,7 +169,7 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
     if (cameraPlan.kind === 'fit-sites') {
       const [w, s, e, n] = cameraPlan.bounds
       m.fitBounds([[w, s], [e, n]], {
-        padding: { top: 110, bottom: 50, left: 110, right: 110 },
+        padding: FIT_SITES_PADDING,
         maxZoom: cameraPlan.maxZoom,
         duration,
         bearing: 0,
@@ -376,15 +378,9 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
     const old = markers.current
     queueMicrotask(() => old.forEach((x) => x.root.unmount()))
     old.forEach((x) => x.m.remove())
-    // Greedy pixel clustering: sites closer than 150 px on screen share one pin.
-    const clusters: ValidMapSite[][] = []
-    const centers: { x: number; y: number }[] = []
-    for (const s of validSites) {
-      const p = m.project([s.lng, s.lat])
-      const i = centers.findIndex((c) => Math.hypot(c.x - p.x, c.y - p.y) < 150)
-      if (i >= 0) clusters[i].push(s)
-      else { clusters.push([s]); centers.push({ x: p.x, y: p.y }) }
-    }
+    const clusters = clusterProjectedSites(
+      validSites.map((site) => ({ site, ...m.project([site.lng, site.lat]) })),
+    )
     markers.current = clusters.map((group) => {
       const node = document.createElement('div')
       const root = createRoot(node)
@@ -397,13 +393,13 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
         const zoomTo = () => {
           const b = new LngLatBounds()
           group.forEach((s) => b.extend([s.lng, s.lat]))
-          m.fitBounds(b, { padding: 160, maxZoom: 10, duration: 600 })
+          m.fitBounds(b, { padding: FIT_SITES_PADDING, maxZoom: Math.min(cameraPlan.maxZoom, 12), duration: 600 })
         }
         root.render(<ClusterPin sites={group} on={group.some((s) => s.id === selected)} onClick={zoomTo} label={t('overview.sitesN', { n: group.length })} />)
       }
       return { m: new Marker({ element: node, anchor: 'bottom' }).setLngLat([lng, lat]).addTo(m), root }
     })
-  }, [validSites, selected, onSelect, view, t])
+  }, [validSites, selected, onSelect, view, t, cameraPlan.maxZoom])
 
   // Expose the live map for tests and diagnostics (no data leaves the page).
   useEffect(() => {

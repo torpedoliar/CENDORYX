@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { chromium } = require('playwright-core');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 
 // The map endpoints are served by a real Go fixture (server/cmd/mapfixture): a spec-valid
 // PMTiles archive with one MVT tile carrying building heights, served with HTTP Range like
@@ -31,7 +31,16 @@ function startFixture() {
     fixture.on('error', (e) => { clearTimeout(timer); reject(e); });
   });
 }
-function stopFixture() { if (fixture) { fixture.kill(); fixture = null; } }
+function stopFixture() {
+  if (!fixture) return;
+  // On Windows `go run` spawns a child binary; kill the tree so pipes and port close.
+  if (process.platform === 'win32' && fixture.pid) {
+    spawnSync('taskkill', ['/pid', String(fixture.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true });
+  } else {
+    fixture.kill();
+  }
+  fixture = null;
+}
 
 const distDir = path.resolve(__dirname, '..', 'dist');
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff': 'font/woff', '.woff2': 'font/woff2', '.json': 'application/json' };
@@ -289,8 +298,7 @@ function startStaticServer(dir) {
       await open(page);
       await page.getByTestId('map-status-badge').waitFor({ timeout: 20000 });
       check('an invalid package falls back to 2D', await page.getByTestId('site-map').getAttribute('data-map-mode'), '2d');
-      check('the invalid badge is distinct', await page.getByTestId('map-status-badge').innerText(), 'Map package invalid');
-      check('the raw reason is not shown', (await page.locator('body').innerText()).includes('does not match its manifest'), false);
+      check('the invalid badge is distinct and includes the sanitized reason', await page.getByTestId('map-status-badge').innerText(), 'Map package invalid: map package content does not match its manifest');
       await page.close();
     }
 
@@ -615,6 +623,7 @@ function startStaticServer(dir) {
     console.log('\nall basemap checks passed');
   } finally {
     await browser.close();
+    server.closeAllConnections?.();
     server.close();
     stopFixture();
   }

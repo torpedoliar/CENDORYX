@@ -2,6 +2,7 @@
 // Run (from web/): node dev/site-map-camera.test.mjs
 import assert from 'node:assert/strict'
 import {
+  clusterProjectedSites,
   DEFAULT_INDONESIA_CENTER,
   DEFAULT_INDONESIA_ZOOM,
   hasValidSiteCoords,
@@ -107,6 +108,33 @@ assert.deepEqual(sanitizeCenter([118, -2.5], [95, -11, 141, 6]), [118, -2.5])
   assert.deepEqual(plan.bounds, [112.7183, -7.4478, 112.7183, -7.4478])
   assert.equal(plan.minZoom, 5)
   assert.equal(plan.maxZoom, 14)
+}
+
+// 6. Pin clustering: metro-close or overlapping cards cluster; distinct non-overlapping islands stay separate.
+{
+  // Balikpapan & Makassar projected on the 986x380 Overview map fit-bounds view (~50px dx, ~75px dy):
+  // their pin cards (~130x57 px) do not overlap vertically and must stay separate.
+  const crossStrait = clusterProjectedSites([
+    { site: 'Gudang Medan', x: 76, y: 120 },
+    { site: 'Pabrik Jakarta', x: 233, y: 311 },
+    { site: 'Depot Balikpapan', x: 425, y: 215 },
+    { site: 'Cabang Makassar', x: 475, y: 290 },
+    { site: 'Kantor Jayapura', x: 882, y: 241 },
+  ])
+  assert.equal(crossStrait.length, 5)
+
+  // Metro-close sites (Surabaya & Sidoarjo) and overlapping cards cluster cleanly.
+  const metro = clusterProjectedSites([
+    { site: 'Surabaya', x: 350, y: 260 },
+    { site: 'Sidoarjo', x: 352, y: 265 },
+    { site: 'SideBySide', x: 440, y: 260 },
+    { site: 'StackedOverlap', x: 350, y: 304 },
+    { site: 'FarAway', x: 700, y: 200 },
+  ])
+  assert.deepEqual(metro, [
+    ['Surabaya', 'Sidoarjo', 'SideBySide', 'StackedOverlap'],
+    ['FarAway'],
+  ])
 }
 
 console.log('ok: site map camera selection')

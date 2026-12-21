@@ -35,7 +35,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const { chromium } = require('playwright-core');
 
 const distDir = path.resolve(__dirname, '..', 'dist');
@@ -358,7 +358,13 @@ function aggregate(results) {
     }
   } finally {
     await browser.close();
-    if (srv) srv.close();
-    if (fixture) fixture.kill();
+    if (srv) { srv.closeAllConnections?.(); srv.close(); }
+    if (fixture) {
+      if (process.platform === 'win32' && fixture.pid) {
+        spawnSync('taskkill', ['/pid', String(fixture.pid), '/t', '/f'], { stdio: 'ignore', windowsHide: true });
+      } else {
+        fixture.kill();
+      }
+    }
   }
 })().catch((err) => { console.error(err); process.exit(1); });

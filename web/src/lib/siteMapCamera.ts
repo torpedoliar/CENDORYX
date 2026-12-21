@@ -6,6 +6,9 @@ export const DEFAULT_INDONESIA_ZOOM = 4
 export const DEFAULT_MIN_ZOOM = 3
 export const DEFAULT_MAX_ZOOM_ATTACHED = 14
 export const DEFAULT_MAX_ZOOM_BASEMAP = 9
+export const FIT_SITES_PADDING = { top: 76, bottom: 28, left: 76, right: 104 } as const
+export const PIN_CLUSTER_RADIUS_X = 120
+export const PIN_CLUSTER_RADIUS_Y = 58
 
 export type PMTilesHeaderMeta = {
   minLon?: number
@@ -207,4 +210,32 @@ export function selectSiteMapCamera(opts: {
     maxZoom,
     hasValidSites: false,
   }
+}
+
+/**
+ * Greedy elliptical clustering matched to SitePin dimensions (~130x57 px, bottom-anchored):
+ * pins whose cards would visually overlap share one cluster, while distinct islands on
+ * an archipelago fit-bounds view (e.g. Balikpapan & Makassar) stay separate.
+ */
+export function clusterProjectedSites<T>(
+  projected: readonly { site: T; x: number; y: number }[],
+): T[][] {
+  const clusters: T[][] = []
+  const centers: { x: number; y: number }[] = []
+  for (const item of projected) {
+    const idx = centers.findIndex(
+      (c) =>
+        Math.hypot(
+          (c.x - item.x) / PIN_CLUSTER_RADIUS_X,
+          (c.y - item.y) / PIN_CLUSTER_RADIUS_Y,
+        ) < 1,
+    )
+    if (idx >= 0) {
+      clusters[idx].push(item.site)
+    } else {
+      clusters.push([item.site])
+      centers.push({ x: item.x, y: item.y })
+    }
+  }
+  return clusters
 }
