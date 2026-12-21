@@ -215,9 +215,13 @@ GRANT SELECT, INSERT, UPDATE ON public.remote_session TO cendoryx_app;
 -- Installation license (migration 0046, ADR 0059, pilot plan Task 11): read-only for the
 -- runtime role; activation runs under the migrator role via cendoryx-admin.
 GRANT SELECT ON public.instance_license TO cendoryx_app;
--- Stacked license sets (migration 0067, ADR 0066): the MDM runtime reads the installed set
--- projection only; installing a set runs under the privileged role (like instance_license).
-GRANT SELECT ON public.license_set, public.license_package TO cendoryx_app;
+-- Stacked license sets & reminder dedup (migrations 0067, 0068, ADR 0066): the MDM
+-- lifecycle (running as cendoryx_app) persists verified sets/packages, records notice acks,
+-- and tracks sent expiry/void reminders. Signature verification in ResolveEffectiveLicense
+-- remains authoritative on every read.
+GRANT SELECT, INSERT, UPDATE ON public.license_set TO cendoryx_app;
+GRANT SELECT, INSERT, DELETE ON public.license_package TO cendoryx_app;
+GRANT SELECT, INSERT ON public.license_reminder_log TO cendoryx_app;
 GRANT EXECUTE ON FUNCTION public.license_legacy_package_id(text, text) TO cendoryx_app;
 GRANT EXECUTE ON FUNCTION public.license_legacy_ts(text) TO cendoryx_app;
 GRANT EXECUTE ON FUNCTION public.license_legacy_issued_text(text) TO cendoryx_app;

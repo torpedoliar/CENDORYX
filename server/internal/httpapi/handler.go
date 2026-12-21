@@ -519,12 +519,20 @@ func (o Options) licenseWriteBlockReason(r *http.Request) (string, bool) {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return "", false
 	}
-	if strings.HasPrefix(r.URL.Path, "/v1/auth/") || (r.Method == http.MethodPost && (r.URL.Path == "/v1/instance/license" || r.URL.Path == "/v1/instance/license/check-now" || r.URL.Path == "/v1/maps/reverify")) {
+	if strings.HasPrefix(r.URL.Path, "/v1/auth/") || (r.Method == http.MethodPost && (r.URL.Path == "/v1/instance/license" || r.URL.Path == "/v1/instance/license/check-now" || r.URL.Path == "/v1/license/notice-ack" || r.URL.Path == "/v1/maps/reverify")) {
 		return "", false
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	return o.writeBlockedReason(resolveEffectiveLicense(ctx, o, o.authTenantID(r)))
+	eff := resolveEffectiveLicense(ctx, o, o.authTenantID(r))
+	if eff.Status == store.LicenseStatusValid && eff.OverCapacity && r.Method == http.MethodDelete && isDeviceRetirePath(r.URL.Path) {
+		return "", false
+	}
+	return o.writeBlockedReason(eff)
+}
+
+func isDeviceRetirePath(p string) bool {
+	return strings.HasPrefix(p, "/v1/devices/") && strings.Count(p, "/") == 3 && len(p) > len("/v1/devices/")
 }
 
 // writeBlockedReason is the license-status half of the write gate, shared with GET
@@ -540,8 +548,13 @@ func (o Options) writeBlockedReason(eff store.EffectiveLicense) (string, bool) {
 		return "license record invalid — import or reactivate", true
 	case store.LicenseStatusExpired:
 		return "license expired — the dashboard is in read-only mode", true
+	case store.LicenseStatusValid:
+		if eff.OverCapacity {
+			return "device count exceeds licensed seats — dashboard is in read-only mode until devices are retired or capacity is increased", true
+		}
+		return "", false
 	default:
-		// none, valid, grace, unlicensed, and unavailable never lock out dashboard recovery (ADR 0050).
+		// none, grace, unlicensed, and unavailable never lock out dashboard recovery (ADR 0050).
 		return "", false
 	}
 }

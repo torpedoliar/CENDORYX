@@ -129,8 +129,22 @@ func (p *PG) InstallLicenseSet(ctx context.Context, raw []byte, set license.Set,
 		ON CONFLICT (singleton) DO UPDATE SET
 			format_version = EXCLUDED.format_version, set_id = EXCLUDED.set_id, sequence = EXCLUDED.sequence,
 			key_id = EXCLUDED.key_id, issued_at = EXCLUDED.issued_at, canonical_sha256 = EXCLUDED.canonical_sha256,
-			converted_from_v2 = EXCLUDED.converted_from_v2, grace_forfeited_until = EXCLUDED.grace_forfeited_until,
-			notice_ack_at = NULL, signed_file = EXCLUDED.signed_file, installed_at = EXCLUDED.installed_at`,
+			converted_from_v2 = CASE
+				WHEN EXCLUDED.converted_from_v2 THEN true
+				WHEN license_set.format_version >= 3 THEN license_set.converted_from_v2
+				ELSE false
+			END,
+			grace_forfeited_until = CASE
+				WHEN EXCLUDED.converted_from_v2 THEN EXCLUDED.grace_forfeited_until
+				WHEN license_set.format_version >= 3 THEN license_set.grace_forfeited_until
+				ELSE NULL
+			END,
+			notice_ack_at = CASE
+				WHEN EXCLUDED.converted_from_v2 THEN NULL
+				WHEN license_set.format_version >= 3 THEN license_set.notice_ack_at
+				ELSE NULL
+			END,
+			signed_file = EXCLUDED.signed_file, installed_at = EXCLUDED.installed_at`,
 		set.FormatVersion, set.SetID, set.Sequence, set.KeyID, set.IssuedAt.UTC(), hash, convertedFromV2, gfu, string(setRow), now.UTC()); err != nil {
 		return "", fmt.Errorf("store license_set: %w", err)
 	}
@@ -303,4 +317,78 @@ func readInstalledSetTx(ctx context.Context, tx pgx.Tx) (*InstalledLicenseSet, e
 func (p *PG) AckLicenseSetNotice(ctx context.Context, now time.Time) error {
 	_, err := p.pool.Exec(ctx, `UPDATE license_set SET notice_ack_at = COALESCE(notice_ack_at, $1) WHERE singleton`, now.UTC())
 	return err
+}
+
+// LicenseReminderEntry represents one deduplicated package expiry/void/superseded log row
+// in license_reminder_log (ADR 0066 §7).
+type LicenseReminderEntry struct {
+	PackageID string
+	Threshold string
+	Ref       string
+	AlertKind string
+	SentAt    time.Time
+}
+
+// RecordLicenseReminders inserts primary (plus any earlier missed thresholds in alsoMark)
+// into license_reminder_log inside one transaction and returns true only if primary was
+// newly inserted (not yet logged).
+func (p *PG) RecordLicenseReminders(ctx context.Context, primary LicenseReminderEntry, alsoMark []LicenseReminderEntry, now time.Time) (bool, error) {
+	nowUTC := now.UTC()
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx)
+	for _, m := range alsoMark {
+		if _, err := tx.Exec(ctx, `INSERT INTO license_reminder_log (package_id, threshold, ref, alert_kind, sent_at)
+			VALUES ($1::uuid, $2, $3, $4, $5)
+			ON CONFLICT (package_id, threshold, ref) DO NOTHING`,
+			ids.Normalize(m.PackageID), m.Threshold, m.Ref, m.AlertKind, nowUTC); err != nil {
+			return false, err
+		}
+	}
+	var inserted bool
+	err = tx.QueryRow(ctx, `INSERT INTO license_reminder_log (package_id, threshold, ref, alert_kind, sent_at)
+		VALUES ($1::uuid, $2, $3, $4, $5)
+		ON CONFLICT (package_id, threshold, ref) DO NOTHING
+		RETURNING true`,
+		ids.Normalize(primary.PackageID), primary.Threshold, primary.Ref, primary.AlertKind, nowUTC).Scan(&inserted)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, err
+	}
+	return inserted, nil
+}
+
+// ListLicenseReminders lists recorded reminder entries matching one or more thresholds
+// logged at or after since.
+func (p *PG) ListLicenseReminders(ctx context.Context, thresholds []string, since time.Time) ([]LicenseReminderEntry, error) {
+	if len(thresholds) == 0 {
+		return nil, nil
+	}
+	rows, err := p.pool.Query(ctx, `SELECT package_id::text, threshold, ref, alert_kind, sent_at
+		FROM license_reminder_log
+		WHERE threshold = ANY($1) AND sent_at >= $2
+		ORDER BY sent_at DESC, package_id`, thresholds, since.UTC())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []LicenseReminderEntry{}
+	for rows.Next() {
+		var e LicenseReminderEntry
+		if err := rows.Scan(&e.PackageID, &e.Threshold, &e.Ref, &e.AlertKind, &e.SentAt); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// RaiseLicenseAlert raises an installation-wide license alert for every active tenant and
+// enqueues notifications ONLY to explicitly configured and transport-ready destinations.
+func (p *PG) RaiseLicenseAlert(ctx context.Context, kind, severity, summary string, now time.Time) error {
+	return p.raiseInstanceAlert(ctx, kind, severity, summary, now)
 }

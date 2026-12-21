@@ -467,10 +467,10 @@ func (p *PG) checkSeat(ctx context.Context, tx pgx.Tx, tenantID string, now time
 		slog.Warn("allowing new device enrollment without an active license (Phase 1 compatibility mode)", "tenant_id", tenantID)
 		return nil
 	case LicenseStatusValid, LicenseStatusGrace:
-		if eff.Payload == nil {
+		seats := eff.EffectiveSeats()
+		if seats <= 0 {
 			return ErrLicenseInvalid
 		}
-		seats := eff.Payload.Seats
 		if eff.Source == "tenant_license" {
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('cendoryx.seat:' || $1::text, 0))", tenantID); err != nil {
 				return fmt.Errorf("lock seats: %w", err)

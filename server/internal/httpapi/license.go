@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/ids"
 	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/licenseserver"
 	"github.com/cendoryx/cendoryx/server/internal/store"
@@ -213,6 +214,26 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 	if opts.License == nil {
 		return
 	}
+	mux.Handle("POST /v1/license/notice-ack", requireWriteOrigin(requireSession(opts, func(w http.ResponseWriter, r *http.Request, s store.Session) {
+		if !s.InstanceAdmin && !auth.Role(s.Role).Can(auth.CapDevicesManage) {
+			writeJSON(w, http.StatusForbidden, statusResponse{Status: "forbidden", Reason: "role cannot acknowledge license notice"})
+			return
+		}
+		acker, ok := opts.License.(interface {
+			AckLicenseSetNotice(ctx context.Context, now time.Time) error
+		})
+		if !ok {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		if err := acker.AckLicenseSetNotice(ctx, optsNow(opts)); err != nil {
+			writeStoreError(w, "acknowledge license notice", err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}), opts))
 	mux.Handle("GET /v1/license", requireCap(opts, auth.CapDevicesRead, "role cannot read the license", func(w http.ResponseWriter, r *http.Request, s store.Session) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
@@ -223,23 +244,30 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 			OverrideIgnored:  opts.LicenseOverrideIgnored,
 			State:            string(eff.Status),
 			LegacyV1:         eff.LegacyV1,
+			LegacyV2:         eff.FormatVersion == 2,
 			StrictUnlicensed: eff.StrictUnlicensed,
 			WritesBlocked:    writesBlocked,
+			OverCapacity:     eff.OverCapacity,
+			DevicesUsed:      eff.DevicesUsed,
 		}
-		if pg, ok := opts.License.(*store.PG); ok {
-			if n, cntErr := pg.CountInstallationDevices(ctx); cntErr == nil {
-				out.DevicesUsed = n
-			}
-		} else if eff.Record != nil {
-			if st, stErr := opts.License.LicenseState(ctx, s.TenantID); stErr == nil {
-				out.DevicesUsed = st.DevicesUsed
+		if eff.Aggregate == nil {
+			if pg, ok := opts.License.(*store.PG); ok {
+				if n, cntErr := pg.CountInstallationDevices(ctx); cntErr == nil {
+					out.DevicesUsed = n
+				}
+			} else if eff.Record != nil {
+				if st, stErr := opts.License.LicenseState(ctx, s.TenantID); stErr == nil {
+					out.DevicesUsed = st.DevicesUsed
+				}
 			}
 		}
+		var lastCheckIn *time.Time = eff.Connection.LastCheckIn
 		if s.InstanceAdmin {
 			if opts.LicenseLifecycle != nil {
 				out.Managed = true
 				if status, stErr := opts.LicenseLifecycle.Status(ctx); stErr == nil {
 					out.ServerURL, out.LastCheckIn = status.URL, status.LastCheckIn
+					lastCheckIn = status.LastCheckIn
 					out.LastResult = status.LastResult
 					out.LastCheckInAt = status.LastAttemptAt
 					if out.LastCheckInAt == nil {
@@ -267,6 +295,20 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 					out.RevokedReason = eff.Connection.RevokedReason
 				}
 			}
+		} else if opts.LicenseLifecycle != nil {
+			if status, stErr := opts.LicenseLifecycle.Status(ctx); stErr == nil {
+				lastCheckIn = status.LastCheckIn
+			}
+		}
+		if eff.Configured {
+			if lastCheckIn == nil {
+				out.CheckInNever = true
+			} else {
+				staleDays := int(eff.EffectiveNow.UTC().Sub(lastCheckIn.UTC()) / (24 * time.Hour))
+				if staleDays > 14 {
+					out.CheckInStaleDays = &staleDays
+				}
+			}
 		}
 
 		switch eff.Status {
@@ -280,12 +322,88 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 			return
 		}
 
+		if eff.Set != nil && eff.Aggregate != nil {
+			seq := eff.Set.Sequence
+			out.SetSequence = &seq
+			aggDTO := &licenseAggregateDTO{
+				SeatsTotal:   eff.Aggregate.SeatsTotal,
+				Edition:      eff.Aggregate.Edition,
+				State:        string(eff.Status),
+				OverCapacity: eff.OverCapacity,
+			}
+			if eff.Aggregate.ExpiresAt != nil {
+				e := eff.Aggregate.ExpiresAt.UTC().Format(time.RFC3339)
+				aggDTO.ExpiresAt = &e
+			}
+			if eff.Aggregate.MaintenanceUntil != nil {
+				m := eff.Aggregate.MaintenanceUntil.UTC().Format(time.RFC3339)
+				aggDTO.MaintenanceUntil = &m
+			}
+			out.Aggregate = aggDTO
+			pkgs := make([]licensePackageDTO, 0, len(eff.Aggregate.Packages))
+			var baseExpiresAt *string
+			for _, ps := range eff.Aggregate.Packages {
+				p := ps.Package
+				dto := licensePackageDTO{
+					PackageID: p.PackageID,
+					Kind:      p.Kind,
+					Seats:     p.Seats,
+					Edition:   p.Edition,
+					Term:      p.Term,
+					IssuedAt:  p.IssuedAt.UTC().Format(time.RFC3339),
+					Status:    ps.Status,
+					DaysLeft:  ps.DaysLeft,
+					Counted:   ps.Counted,
+				}
+				if p.ExpiresAt != nil {
+					e := p.ExpiresAt.UTC().Format(time.RFC3339)
+					dto.ExpiresAt = &e
+					if p.Kind == license.PackageKindBase {
+						baseExpiresAt = &e
+					}
+				}
+				if p.MaintenanceUntil != nil {
+					m := p.MaintenanceUntil.UTC().Format(time.RFC3339)
+					dto.MaintenanceUntil = &m
+				}
+				pkgs = append(pkgs, dto)
+			}
+			out.Packages = pkgs
+			if eff.InstalledSet != nil && eff.InstalledSet.ConvertedFromV2 {
+				var gfu *string
+				if eff.InstalledSet.GraceForfeitedUntil != nil {
+					g := eff.InstalledSet.GraceForfeitedUntil.UTC().Format(time.RFC3339)
+					gfu = &g
+				}
+				if gfu != nil || (baseExpiresAt != nil && eff.Aggregate.State != license.StateValid) {
+					out.ConversionNotice = &licenseConversionNoticeDTO{
+						PreviousExpiresAt:   baseExpiresAt,
+						GraceForfeitedUntil: gfu,
+						Acknowledged:        eff.InstalledSet.NoticeAckAt != nil,
+					}
+				}
+			}
+			var events []store.LicenseReminderEntry
+			if rl, ok := opts.License.(interface {
+				ListLicenseReminders(ctx context.Context, thresholds []string, since time.Time) ([]store.LicenseReminderEntry, error)
+			}); ok {
+				if list, lerr := rl.ListLicenseReminders(ctx, []string{"voided", "trial_superseded"}, eff.EffectiveNow.UTC().Add(-14*24*time.Hour)); lerr == nil {
+					events = list
+				}
+			}
+			if reminders := licenseserver.BuildLicenseReminders(*eff.Set, eff.EffectiveNow, events); len(reminders) > 0 {
+				out.Reminders = reminders
+			}
+		}
+
 		if eff.Payload != nil && eff.Record != nil {
 			lp := *eff.Payload
 			out.Edition = lp.Edition
 			out.Term = lp.Term
 			out.Seats = lp.Seats
-			out.FormatVersion = lp.EffectiveFormatVersion()
+			if out.FormatVersion == 0 {
+				out.FormatVersion = lp.EffectiveFormatVersion()
+			}
 			out.KeyID = lp.KeyID
 			if out.KeyID == "" {
 				out.KeyID = eff.Record.KeyID
@@ -298,7 +416,7 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 				m := lp.MaintenanceUntil.UTC().Format(time.RFC3339)
 				out.MaintenanceUntil = &m
 			}
-			out.InstanceID = eff.Record.InstanceID
+			out.InstanceID = ids.Normalize(eff.Record.InstanceID)
 			if !lp.IssuedAt.IsZero() {
 				ia := lp.IssuedAt.UTC().Format(time.RFC3339)
 				out.IssuedAt = &ia
@@ -307,6 +425,35 @@ func registerLicenseRoutes(mux *http.ServeMux, opts Options) {
 		}
 		writeJSON(w, http.StatusOK, out)
 	}))
+}
+
+type licensePackageDTO struct {
+	PackageID        string  `json:"package_id"`
+	Kind             string  `json:"kind"`
+	Seats            int     `json:"seats"`
+	Edition          string  `json:"edition"`
+	Term             string  `json:"term"`
+	IssuedAt         string  `json:"issued_at"`
+	ExpiresAt        *string `json:"expires_at,omitempty"`
+	MaintenanceUntil *string `json:"maintenance_until,omitempty"`
+	Status           string  `json:"status"`
+	DaysLeft         *int    `json:"days_left,omitempty"`
+	Counted          bool    `json:"counted"`
+}
+
+type licenseAggregateDTO struct {
+	SeatsTotal       int     `json:"seats_total"`
+	Edition          string  `json:"edition"`
+	State            string  `json:"state"`
+	ExpiresAt        *string `json:"expires_at,omitempty"`
+	MaintenanceUntil *string `json:"maintenance_until,omitempty"`
+	OverCapacity     bool    `json:"over_capacity"`
+}
+
+type licenseConversionNoticeDTO struct {
+	PreviousExpiresAt   *string `json:"previous_expires_at,omitempty"`
+	GraceForfeitedUntil *string `json:"grace_forfeited_until,omitempty"`
+	Acknowledged        bool    `json:"acknowledged"`
 }
 
 type licenseStateDTO struct {
@@ -327,6 +474,7 @@ type licenseStateDTO struct {
 	Configured             bool       `json:"configured"`
 	OverrideIgnored        bool       `json:"override_ignored,omitempty"`
 	LegacyV1               bool       `json:"legacy_v1,omitempty"`
+	LegacyV2               bool       `json:"legacy_v2,omitempty"`
 	State                  string     `json:"state"`
 	ErrorReason            string     `json:"error_reason,omitempty"`
 	// StrictUnlicensed is the Phase 2 policy flag: new enrollments need a license even
@@ -336,16 +484,24 @@ type licenseStateDTO struct {
 	// WritesBlocked mirrors licenseWriteBlockReason for this session: expired, revoked and
 	// invalid licenses turn every mutation into 403. The dashboard hides write CTAs on this
 	// signal alone and never guesses from the state name.
-	WritesBlocked    bool    `json:"writes_blocked,omitempty"`
-	FormatVersion    int     `json:"format_version,omitempty"`
-	KeyID            string  `json:"key_id,omitempty"`
-	InstanceID       string  `json:"instance_id,omitempty"`
-	Edition          string  `json:"edition,omitempty"`
-	Term             string  `json:"term,omitempty"`
-	Seats            int     `json:"seats,omitempty"`
-	DevicesUsed      int     `json:"devices_used"`
-	ExpiresAt        *string `json:"expires_at,omitempty"`
-	MaintenanceUntil *string `json:"maintenance_until,omitempty"`
+	WritesBlocked    bool                              `json:"writes_blocked,omitempty"`
+	OverCapacity     bool                              `json:"over_capacity,omitempty"`
+	FormatVersion    int                               `json:"format_version,omitempty"`
+	SetSequence      *int64                            `json:"set_sequence,omitempty"`
+	KeyID            string                            `json:"key_id,omitempty"`
+	InstanceID       string                            `json:"instance_id,omitempty"`
+	Edition          string                            `json:"edition,omitempty"`
+	Term             string                            `json:"term,omitempty"`
+	Seats            int                               `json:"seats,omitempty"`
+	DevicesUsed      int                               `json:"devices_used"`
+	ExpiresAt        *string                           `json:"expires_at,omitempty"`
+	MaintenanceUntil *string                           `json:"maintenance_until,omitempty"`
+	Packages         []licensePackageDTO               `json:"packages,omitempty"`
+	Aggregate        *licenseAggregateDTO              `json:"aggregate,omitempty"`
+	CheckInStaleDays *int                              `json:"checkin_stale_days,omitempty"`
+	CheckInNever     bool                              `json:"checkin_never,omitempty"`
+	ConversionNotice *licenseConversionNoticeDTO       `json:"conversion_notice,omitempty"`
+	Reminders        []licenseserver.LicenseReminderBanner `json:"reminders,omitempty"`
 }
 
 // editionGate refuses a write when the installation's effective edition does not include
@@ -384,6 +540,8 @@ func licenseErrorReason(err error) string {
 		return "fingerprint_mismatch"
 	case errors.Is(err, license.ErrMalformed):
 		return "malformed_license"
+	case errors.Is(err, license.ErrDowngradeV2):
+		return "downgrade_v2"
 	default:
 		return "verification_failed"
 	}
@@ -396,6 +554,14 @@ func writeApplyLicenseError(w http.ResponseWriter, action string, err error) {
 	switch {
 	case errors.Is(err, licenseserver.ErrOfflineSwitchConfirmRequired):
 		writeJSON(w, http.StatusConflict, statusResponse{Status: "offline_confirmation_required", Reason: err.Error()})
+	case errors.Is(err, license.ErrStaleSet):
+		writeJSON(w, http.StatusConflict, statusResponse{Status: "stale_license_set", Reason: err.Error()})
+	case errors.Is(err, license.ErrSetConflict):
+		writeJSON(w, http.StatusConflict, statusResponse{Status: "set_conflict", Reason: err.Error()})
+	case errors.Is(err, license.ErrDowngradeV2):
+		writeJSON(w, http.StatusConflict, statusResponse{Status: "downgrade_v2_rejected", Reason: err.Error()})
+	case errors.Is(err, license.ErrFutureSet):
+		writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "future_license_set", Reason: err.Error()})
 	case errors.Is(err, licenseserver.ErrAuthorityFingerprintMismatch):
 		writeJSON(w, http.StatusUnprocessableEntity, statusResponse{Status: "authority_fingerprint_mismatch", Reason: err.Error()})
 	case errors.Is(err, licenseserver.ErrUntrustedAuthority),

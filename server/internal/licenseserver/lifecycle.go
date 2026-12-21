@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -161,6 +162,11 @@ func (l *Lifecycle) Verify(raw []byte) (license.File, error) {
 	return license.VerifyManagedFile(raw, l.Ring, id.ID, id.Fingerprint)
 }
 
+func (l *Lifecycle) VerifyAny(raw []byte, now time.Time) (int, license.Payload, license.Set, error) {
+	id := l.Identity.Current()
+	return license.VerifyAnySet(raw, l.Ring, id.ID, id.Fingerprint, now)
+}
+
 func (l *Lifecycle) Status(ctx context.Context) (Connection, error) {
 	rows, err := l.DB.ListInstanceSettings(ctx)
 	var s Connection
@@ -231,11 +237,8 @@ func (l *Lifecycle) save(ctx context.Context, s Connection, f *license.File, aud
 	return err
 }
 
-// ApplySignedLicense installs a v2 license delivered through the central task queue. It runs
-// the same trust checks as an imported file: the signature must verify against the built-in
-// keyring for this installation's id and key fingerprint, and the replacement floor must
-// allow the issuance. The connection state (server URL) is intentionally untouched: the
-// license arrived through the authenticated task channel, not by changing where check-ins go.
+// ApplySignedLicense installs a v2 or v3 license delivered through the central task
+// queue. It runs the same trust, anti-replay, and idempotency checks as check-in / import.
 func (l *Lifecycle) ApplySignedLicense(ctx context.Context, raw []byte, audit store.SettingsAudit, now time.Time) (license.File, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -243,24 +246,15 @@ func (l *Lifecycle) ApplySignedLicense(ctx context.Context, raw []byte, audit st
 	if err != nil {
 		return license.File{}, err
 	}
-	f, err := l.Verify(raw)
+	next, _, lf, err := l.applySignedArtifactLocked(ctx, s, raw, nil, false, false, audit, now)
 	if err != nil {
 		return license.File{}, err
 	}
-	if f.License.EffectiveFormatVersion() < 2 {
-		return license.File{}, license.ErrLegacyV1NotAccepted
+	_ = next
+	if lf != nil {
+		return *lf, nil
 	}
-	floor, err := l.DB.GetLicenseReplacementFloor(ctx)
-	if err != nil {
-		return license.File{}, err
-	}
-	if err := CheckReplacementFloor(f.License, floor, s, false); err != nil {
-		return license.File{}, err
-	}
-	if err := l.save(ctx, s, &f, audit, now); err != nil {
-		return license.File{}, err
-	}
-	return f, nil
+	return license.File{}, nil
 }
 
 func (l *Lifecycle) Apply(ctx context.Context, action, server, code string, raw []byte, audit store.SettingsAudit, now time.Time) error {
@@ -329,34 +323,58 @@ func (l *Lifecycle) applyLocked(ctx context.Context, action, server, code string
 		}
 		return l.save(ctx, Connection{URL: server}, &f, audit, now)
 	case "import":
-		f, err := l.Verify(raw)
+		fmtVer, v2LP, v3Set, err := l.VerifyAny(raw, now)
 		if err != nil {
 			return err
 		}
-		if f.License.EffectiveFormatVersion() < 2 {
-			return license.ErrLegacyV1NotAccepted
-		}
-		floor, err := l.DB.GetLicenseReplacementFloor(ctx)
-		if err != nil {
-			return err
-		}
-		if err := CheckReplacementFloor(f.License, floor, s, false); err != nil {
-			return err
-		}
-		if s.URL != "" {
-			if !opts.ConfirmOffline {
-				return ErrOfflineSwitchConfirmRequired
+		if fmtVer < license.SetFormatVersion {
+			if v2LP.EffectiveFormatVersion() < 2 {
+				return license.ErrLegacyV1NotAccepted
 			}
-			if err := CheckReplacementFloor(f.License, floor, s, true); err != nil {
+			floor, err := l.DB.GetLicenseReplacementFloor(ctx)
+			if err != nil {
 				return err
 			}
-			audit.Action = "license.mode_offline"
-			audit.Details = map[string]string{
-				"previous_url": s.URL,
-				"key_id":       f.License.KeyID,
+			if err := CheckReplacementFloor(v2LP, floor, s, false); err != nil {
+				return err
+			}
+			if s.URL != "" {
+				if !opts.ConfirmOffline {
+					return ErrOfflineSwitchConfirmRequired
+				}
+				if err := CheckReplacementFloor(v2LP, floor, s, true); err != nil {
+					return err
+				}
+				audit.Action = "license.mode_offline"
+				audit.Details = map[string]string{
+					"previous_url": s.URL,
+					"key_id":       v2LP.KeyID,
+				}
+			}
+		} else {
+			if setDB, ok := l.DB.(LifecycleSetDB); ok {
+				if cur, cerr := setDB.GetInstalledLicenseSet(ctx); cerr == nil && cur != nil {
+					switch license.CheckSetOrder(cur.InstalledState(), v3Set) {
+					case license.SetVerdictStale:
+						return license.ErrStaleSet
+					case license.SetVerdictConflict:
+						return license.ErrSetConflict
+					}
+				}
+			}
+			if s.URL != "" {
+				if !opts.ConfirmOffline {
+					return ErrOfflineSwitchConfirmRequired
+				}
+				audit.Action = "license.mode_offline"
+				audit.Details = map[string]string{
+					"previous_url": s.URL,
+					"key_id":       v3Set.KeyID,
+				}
 			}
 		}
-		return l.save(ctx, Connection{}, &f, audit, now)
+		_, _, _, err = l.applySignedArtifactLocked(ctx, Connection{}, raw, nil, s.URL != "", false, audit, now)
+		return err
 	case "switch":
 		server, err = ServerURL(server)
 		if err != nil {
@@ -554,6 +572,159 @@ func (l *Lifecycle) installedIssuedAt(ctx context.Context) string {
 	return ""
 }
 
+// installedArtifactFingerprint captures sequence + issued_at so runCheck detects new installs.
+func (l *Lifecycle) installedArtifactFingerprint(ctx context.Context) (int64, string) {
+	var seq int64
+	if setDB, ok := l.DB.(LifecycleSetDB); ok {
+		if cur, err := setDB.GetInstalledLicenseSet(ctx); err == nil && cur != nil {
+			seq = cur.Sequence
+		}
+	}
+	return seq, l.installedIssuedAt(ctx)
+}
+
+func (l *Lifecycle) effectiveNowLocked(ctx context.Context, s Connection, now time.Time) time.Time {
+	var hwm time.Time
+	if rows, err := l.DB.ListInstanceSettings(ctx); err == nil {
+		hwm = parseHighWaterAt(rows[highWaterAtKey])
+	}
+	return license.EffectiveTime(now.UTC(), hwm, time.Time{}, s.LastCheckIn)
+}
+
+func (l *Lifecycle) previousV2ForConversionLocked(ctx context.Context, cur *store.InstalledLicenseSet) *license.Payload {
+	if cur != nil && cur.FormatVersion == 2 && len(cur.SignedFile) > 0 {
+		var f license.File
+		if json.Unmarshal(cur.SignedFile, &f) == nil && f.License.EffectiveFormatVersion() == 2 {
+			return &f.License
+		}
+	}
+	if rows, err := l.DB.ListInstanceSettings(ctx); err == nil {
+		if raw := rows[signedFileKey]; len(raw) > 0 {
+			var f license.File
+			if json.Unmarshal(raw, &f) == nil && f.License.EffectiveFormatVersion() == 2 {
+				return &f.License
+			}
+		}
+	}
+	if rec, err := l.DB.GetInstanceLicense(ctx); err == nil && rec != nil && len(rec.Payload) > 0 {
+		var lp license.Payload
+		if json.Unmarshal(rec.Payload, &lp) == nil && lp.EffectiveFormatVersion() == 2 {
+			return &lp
+		}
+	}
+	return nil
+}
+
+// applySignedArtifactLocked verifies raw (v2 or v3), enforces anti-replay / anti-downgrade,
+// persists projection & signed_file, and immediately triggers v3 package/conversion alerts.
+func (l *Lifecycle) applySignedArtifactLocked(
+	ctx context.Context,
+	s Connection,
+	raw []byte,
+	expectedSeq *int64,
+	requireStrictlyNewerWhenOnline bool,
+	saveConn bool,
+	audit store.SettingsAudit,
+	now time.Time,
+) (Connection, bool, *license.File, error) {
+	now = now.UTC()
+	fmtVer, v2LP, v3Set, err := l.VerifyAny(raw, now)
+	if err != nil {
+		return s, false, nil, err
+	}
+	setDB, hasSetDB := l.DB.(LifecycleSetDB)
+	var curSet *store.InstalledLicenseSet
+	var prevPkgs []license.Package
+	if hasSetDB {
+		curSet, _ = setDB.GetInstalledLicenseSet(ctx)
+		if curSet != nil && curSet.FormatVersion >= license.SetFormatVersion {
+			prevPkgs, _ = setDB.ListInstalledLicensePackages(ctx)
+		}
+	}
+
+	if fmtVer >= license.SetFormatVersion {
+		if expectedSeq != nil && *expectedSeq != v3Set.Sequence {
+			return s, false, nil, license.ErrStaleSet
+		}
+		effNow := l.effectiveNowLocked(ctx, s, now)
+		if v3Set.IssuedAt.UTC().After(effNow) {
+			effNow = v3Set.IssuedAt.UTC()
+		}
+		convertedFromV2 := false
+		var graceForfeit *time.Time
+		if curSet == nil || curSet.FormatVersion < license.SetFormatVersion {
+			if prevV2 := l.previousV2ForConversionLocked(ctx, curSet); prevV2 != nil {
+				convertedFromV2 = true
+				graceForfeit = license.LegacyGraceForfeitedUntil(*prevV2, effNow)
+			}
+		}
+		if hasSetDB {
+			verdict, ierr := setDB.InstallLicenseSet(ctx, raw, v3Set, convertedFromV2, graceForfeit, now)
+			if ierr != nil {
+				return s, false, nil, ierr
+			}
+			switch verdict {
+			case license.SetVerdictIdempotent:
+				if saveConn {
+					if err := l.save(ctx, s, nil, store.SettingsAudit{}, now); err != nil {
+						return s, false, nil, err
+					}
+				}
+				syn := license.AggregateSet(v3Set, effNow).Payload(v3Set)
+				return s, false, &license.File{License: *syn}, nil
+			case license.SetVerdictStale:
+				return s, false, nil, license.ErrStaleSet
+			case license.SetVerdictConflict:
+				summary := fmt.Sprintf("Set lisensi #%d ditolak karena sha256 berbeda dari set #%d yang sudah terpasang.", v3Set.Sequence, curSet.Sequence)
+				_ = setDB.RaiseLicenseAlert(ctx, "license.set_conflict", "critical", summary, now)
+				return s, false, nil, license.ErrSetConflict
+			}
+			EvaluateLicenseSetReminders(ctx, setDB, prevPkgs, &v3Set, graceForfeit, effNow)
+		}
+		// Persist connection metadata (and signedFileKey when running without LifecycleSetDB).
+		connKV := map[string][]byte{}
+		if rawConn, merr := json.Marshal(s); merr == nil {
+			connKV[statusKey] = rawConn
+		}
+		if !hasSetDB {
+			connKV[signedFileKey] = raw
+		}
+		l.withMonotonicHighWater(ctx, connKV, now)
+		if _, err := l.DB.PutInstanceSettings(ctx, connKV, "license:lifecycle", audit, false, now); err != nil {
+			return s, false, nil, err
+		}
+		syn := license.AggregateSet(v3Set, effNow).Payload(v3Set)
+		return s, true, &license.File{License: *syn}, nil
+	}
+
+	if v2LP.EffectiveFormatVersion() < 2 {
+		return s, false, nil, license.ErrLegacyV1NotAccepted
+	}
+	if curSet != nil && curSet.FormatVersion >= license.SetFormatVersion {
+		return s, false, nil, license.ErrDowngradeV2
+	}
+	floor, err := l.DB.GetLicenseReplacementFloor(ctx)
+	if err != nil {
+		return s, false, nil, err
+	}
+	if err := CheckReplacementFloor(v2LP, floor, s, requireStrictlyNewerWhenOnline); err != nil {
+		return s, false, nil, err
+	}
+	var lf license.File
+	if uerr := json.Unmarshal(raw, &lf); uerr != nil {
+		lf = license.File{License: v2LP}
+	}
+	if hasSetDB {
+		if rerr := setDB.RecordLegacyV2LicenseSet(ctx, raw, v2LP, now); rerr != nil {
+			return s, false, nil, rerr
+		}
+	}
+	if err := l.save(ctx, s, &lf, audit, now); err != nil {
+		return s, false, nil, err
+	}
+	return s, true, &lf, nil
+}
+
 // check sends one signed check-in and, on success, persists the connection state (and the
 // license, if one came back). ErrLicensePending and other errors persist nothing: runCheck
 // records those. The caller holds l.mu.
@@ -581,11 +752,20 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 	if l.LastHealthFunc != nil {
 		payload.Health = l.collectHealth(ctx)
 	}
-	out, err := CheckInWithTrustCaps(ctx, s.URL, l.Identity.Current(), payload, l.Ring, TrustCapsSpec{
+	licSpec := &LicenseCapsSpec{Formats: []int{license.SetFormatVersion}}
+	if setDB, ok := l.DB.(LifecycleSetDB); ok {
+		if cur, cerr := setDB.GetInstalledLicenseSet(ctx); cerr == nil && cur != nil {
+			licSpec.InstalledSequence = cur.Sequence
+			if cur.FormatVersion >= license.SetFormatVersion {
+				licSpec.InstalledSHA256 = cur.CanonicalSHA256
+			}
+		}
+	}
+	out, err := CheckInWithCaps(ctx, s.URL, l.Identity.Current(), payload, l.Ring, TrustCapsSpec{
 		Ring:            l.Ring,
 		Source:          l.TrustSource,
 		OverrideIgnored: l.OverrideIgnored,
-	})
+	}, licSpec)
 	if err != nil {
 		var he *ServerHTTPError
 		if errors.As(err, &he) && he.Code == http.StatusNotFound && l.Ring.Len() > 0 {
@@ -600,34 +780,25 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 	if !out.Revoked && len(out.License) == 0 {
 		return "", ErrLicensePending
 	}
-	var f *license.File
-	if !out.Revoked {
-		incoming, err := l.Verify(out.License)
-		if err != nil {
-			return "", err
-		}
-		if incoming.License.EffectiveFormatVersion() < 2 {
-			return "", license.ErrLegacyV1NotAccepted
-		}
-		if err := l.rejectOlder(ctx, incoming, s); err != nil {
-			return "", err
-		}
-		f = &incoming
-	}
-	result := ResultOK
+	nextConn := s
+	nextConn.LastCheckIn, nextConn.LastAttemptAt = &now, &now
+	nextConn.Revoked = out.Revoked
+	nextConn.Unreachable = false
+	nextConn.Warned = false
 	if out.Revoked {
-		result = ResultRevoked
-		s.RevokedAt = out.RevokedAt
-		s.RevokedReason = strings.TrimSpace(out.RevokedReason)
-	} else {
-		s.RevokedAt = nil
-		s.RevokedReason = ""
+		nextConn.LastResult = ResultRevoked
+		nextConn.RevokedAt = out.RevokedAt
+		nextConn.RevokedReason = strings.TrimSpace(out.RevokedReason)
+		return ResultRevoked, l.save(ctx, nextConn, nil, audit, now)
 	}
-	s.LastCheckIn, s.LastAttemptAt, s.LastResult = &now, &now, result
-	s.Revoked = out.Revoked
-	s.Unreachable = false
-	s.Warned = false
-	return result, l.save(ctx, s, f, audit, now)
+	nextConn.LastResult = ResultOK
+	nextConn.RevokedAt = nil
+	nextConn.RevokedReason = ""
+	_, _, _, err = l.applySignedArtifactLocked(ctx, nextConn, out.License, out.LicenseSequence, false, true, audit, now)
+	if err != nil {
+		return "", err
+	}
+	return ResultOK, nil
 }
 
 // runCheck is check plus bookkeeping for the failure outcomes, shared by the periodic tick,
@@ -635,12 +806,13 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 // marks the connection unreachable as before. A cancelled context (shutdown) records nothing.
 // The caller holds l.mu.
 func (l *Lifecycle) runCheck(ctx context.Context, s Connection, now time.Time) (string, error) {
-	prev := l.installedIssuedAt(ctx)
+	prevSeq, prevIssued := l.installedArtifactFingerprint(ctx)
 	result, err := l.check(ctx, s, store.SettingsAudit{}, now)
 	if err == nil {
-		if cur := l.installedIssuedAt(ctx); cur != "" && cur != prev {
+		curSeq, curIssued := l.installedArtifactFingerprint(ctx)
+		if (curSeq > prevSeq) || (curIssued != "" && curIssued != prevIssued) {
 			// A new license was just installed: tell the License Server right away so its
-			// delivery_state flips to "terpasang" instead of waiting for the next tick.
+			// mdm_installed_sequence / delivery_state flips immediately.
 			if s2, e := l.Status(ctx); e == nil {
 				_, _ = l.check(ctx, s2, store.SettingsAudit{}, now)
 			}
@@ -824,6 +996,37 @@ func (l *Lifecycle) tick(ctx context.Context, now time.Time) {
 	defer l.mu.Unlock()
 	l.advanceHighWater(ctx, now)
 	l.checkDueLocked(ctx, now)
+	l.evaluateRemindersLocked(ctx, now)
+}
+
+func (l *Lifecycle) evaluateRemindersLocked(ctx context.Context, now time.Time) {
+	setDB, ok := l.DB.(LifecycleSetDB)
+	if !ok {
+		return
+	}
+	rows, err := l.DB.ListInstanceSettings(ctx)
+	if err != nil {
+		return
+	}
+	raw := rows[signedFileKey]
+	if len(raw) == 0 {
+		if cur, cerr := setDB.GetInstalledLicenseSet(ctx); cerr == nil && cur != nil {
+			raw = cur.SignedFile
+		}
+	}
+	if len(raw) == 0 {
+		return
+	}
+	fmtVer, _, v3Set, verr := l.VerifyAny(raw, time.Time{})
+	if verr != nil || fmtVer < license.SetFormatVersion {
+		return
+	}
+	var s Connection
+	if rows[statusKey] != nil {
+		_ = json.Unmarshal(rows[statusKey], &s)
+	}
+	effNow := license.EffectiveTime(now.UTC(), parseHighWaterAt(rows[highWaterAtKey]), v3Set.IssuedAt, s.LastCheckIn)
+	EvaluateLicenseSetReminders(ctx, setDB, nil, &v3Set, nil, effNow)
 }
 
 func (l *Lifecycle) checkDue(ctx context.Context, now time.Time) {

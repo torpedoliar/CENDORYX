@@ -131,14 +131,31 @@ type EffectiveLicense struct {
 	Status           EffectiveLicenseStatus
 	Configured       bool
 	Source           string // "managed", "instance_license", "tenant_license", or ""
+	FormatVersion    int
 	Record           *LicenseRecord
 	Payload          *license.Payload
+	Set              *license.Set
+	Aggregate        *license.Aggregate
+	InstalledSet     *InstalledLicenseSet
+	DevicesUsed      int
+	OverCapacity     bool
 	LegacyV1         bool
 	StrictUnlicensed bool
 	Error            error
 	EffectiveNow     time.Time
 	HighWaterAt      time.Time
 	Connection       LicenseConnectionSummary
+}
+
+// EffectiveSeats returns total active seats for v2 or v3 licensing.
+func (e EffectiveLicense) EffectiveSeats() int {
+	if e.Aggregate != nil {
+		return e.Aggregate.SeatsTotal
+	}
+	if e.Payload != nil {
+		return e.Payload.Seats
+	}
+	return 0
 }
 
 // EffectiveEdition returns the edition allowed for feature gating. Dev mode (none) and
@@ -149,6 +166,9 @@ func (e EffectiveLicense) EffectiveEdition() string {
 	case LicenseStatusNone:
 		return ""
 	case LicenseStatusValid, LicenseStatusGrace:
+		if e.Aggregate != nil && e.Aggregate.Edition != "" {
+			return e.Aggregate.Edition
+		}
 		if e.Payload != nil && e.Payload.Edition != "" {
 			return e.Payload.Edition
 		}
@@ -432,24 +452,57 @@ func (p *PG) resolveEffectiveLicenseWithDB(ctx context.Context, db licenseQueryD
 	var (
 		verifiedLP  license.Payload
 		verifiedSig string
+		verifiedSet *license.Set
 		source      string
 	)
 
+	var curSet *InstalledLicenseSet
+	{
+		var s InstalledLicenseSet
+		var signed []byte
+		qErr := db.QueryRow(ctx, `SELECT format_version, set_id::text, sequence, key_id, issued_at, canonical_sha256,
+				converted_from_v2, grace_forfeited_until, notice_ack_at, signed_file, installed_at
+			FROM license_set WHERE singleton`).
+			Scan(&s.FormatVersion, &s.SetID, &s.Sequence, &s.KeyID, &s.IssuedAt, &s.CanonicalSHA256,
+				&s.ConvertedFromV2, &s.GraceForfeitedUntil, &s.NoticeAckAt, &signed, &s.InstalledAt)
+		if qErr == nil {
+			s.SignedFile = json.RawMessage(signed)
+			curSet = &s
+		}
+	}
+
 	// Priority 1: instance_settings['license.signed_file'].
 	if rawManaged, ok := settingsMap[SettingLicenseSignedFile]; ok {
-		var f license.File
-		var vErr error
-		if p.managedLicenseVerifier != nil {
-			f, vErr = p.managedLicenseVerifier(rawManaged)
+		if p.licenseRing.Len() > 0 {
+			fmtVer, lp, v3set, vErr := license.VerifyAnySet(rawManaged, p.licenseRing, instID, instFP, time.Time{})
+			if vErr != nil {
+				return invalidResult("managed", vErr)
+			}
+			if fmtVer >= license.SetFormatVersion {
+				verifiedSet = &v3set
+				var sf license.SetFile
+				if json.Unmarshal(rawManaged, &sf) == nil {
+					verifiedSig = sf.Signature
+				}
+			} else {
+				verifiedLP = lp
+				var f license.File
+				if json.Unmarshal(rawManaged, &f) == nil {
+					verifiedSig = f.Signature
+				}
+			}
+			source = "managed"
+		} else if p.managedLicenseVerifier != nil {
+			f, vErr := p.managedLicenseVerifier(rawManaged)
+			if vErr != nil {
+				return invalidResult("managed", vErr)
+			}
+			verifiedLP = f.License
+			verifiedSig = f.Signature
+			source = "managed"
 		} else {
-			f, vErr = license.VerifyManagedFile(rawManaged, p.licenseRing, instID, instFP)
+			return invalidResult("managed", license.ErrUnknownKeyID)
 		}
-		if vErr != nil {
-			return invalidResult("managed", vErr)
-		}
-		verifiedLP = f.License
-		verifiedSig = f.Signature
-		source = "managed"
 	}
 
 	// Priority 2: instance_license (singleton = true) — reconstruct File and verify cryptographically.
@@ -512,11 +565,56 @@ func (p *PG) resolveEffectiveLicenseWithDB(ctx context.Context, db licenseQueryD
 		return EffectiveLicense{
 			Status:           st,
 			Configured:       true,
+			InstalledSet:     curSet,
 			StrictUnlicensed: p.licensePolicy.StrictUnlicensed,
 			EffectiveNow:     effNow,
 			HighWaterAt:      hwm,
 			Connection:       conn,
 		}
+	}
+
+	if verifiedSet != nil {
+		effNow := license.EffectiveTime(nowUTC, hwm, verifiedSet.IssuedAt, conn.LastCheckIn)
+		agg := license.AggregateSet(*verifiedSet, effNow)
+		st := LicenseStatusValid
+		if conn.Revoked {
+			st = LicenseStatusRevoked
+		} else if agg.State != license.StateValid {
+			st = LicenseStatusExpired
+		}
+		synLP := agg.Payload(*verifiedSet)
+		rec, err := recordFromVerifiedPayload(*synLP, verifiedSig)
+		if err != nil {
+			return unavailableResult("marshal verified license set", err)
+		}
+		if tenantID != "" && ids.IsUUID(tenantID) {
+			rec.TenantID = ids.Normalize(tenantID)
+		}
+		devicesUsed := 0
+		if cntErr := db.QueryRow(ctx, "SELECT public.cendoryx_installation_device_count()").Scan(&devicesUsed); cntErr != nil && !isPgUndefinedFunction(cntErr) {
+			return unavailableResult("count installation devices", cntErr)
+		}
+		return EffectiveLicense{
+			Status:           st,
+			Configured:       true,
+			Source:           source,
+			FormatVersion:    verifiedSet.FormatVersion,
+			Record:           rec,
+			Payload:          synLP,
+			Set:              verifiedSet,
+			Aggregate:        &agg,
+			InstalledSet:     curSet,
+			DevicesUsed:      devicesUsed,
+			OverCapacity:     st == LicenseStatusValid && agg.OverCapacity(devicesUsed),
+			StrictUnlicensed: p.licensePolicy.StrictUnlicensed,
+			EffectiveNow:     effNow,
+			HighWaterAt:      hwm,
+			Connection:       conn,
+		}
+	}
+
+	if curSet != nil && curSet.FormatVersion >= license.SetFormatVersion {
+		return invalidResult(source, license.ErrDowngradeV2)
 	}
 
 	legacyV1 := verifiedLP.EffectiveFormatVersion() < 2
@@ -549,14 +647,20 @@ func (p *PG) resolveEffectiveLicenseWithDB(ctx context.Context, db licenseQueryD
 		Status:           st,
 		Configured:       true,
 		Source:           source,
+		FormatVersion:    verifiedLP.EffectiveFormatVersion(),
 		Record:           rec,
 		Payload:          &verifiedLP,
+		InstalledSet:     curSet,
 		LegacyV1:         legacyV1,
 		StrictUnlicensed: p.licensePolicy.StrictUnlicensed,
 		EffectiveNow:     effNow,
 		HighWaterAt:      hwm,
 		Connection:       conn,
 	}
+}
+
+func isPgUndefinedFunction(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "42883")
 }
 
 // GetLicenseReplacementFloor reads non-entitlement format_version and issued_at metadata

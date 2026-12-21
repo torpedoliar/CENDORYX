@@ -51,6 +51,8 @@ var legacyPackageNamespace = [16]byte{
 var (
 	ErrFutureSet    = errors.New("license set issued_at is in the future")
 	ErrDowngradeV2  = errors.New("a v3 license set is installed; a v2 license cannot replace it")
+	ErrStaleSet     = errors.New("stale license set rejected (sequence older than installed)")
+	ErrSetConflict  = errors.New("license set rejected (same sequence with different hash)")
 	ErrSetMalformed = ErrMalformed
 )
 
