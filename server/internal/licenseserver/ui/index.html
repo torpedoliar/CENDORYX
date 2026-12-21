@@ -491,6 +491,16 @@
                 <h2 id="lw-title">Pelanggan &amp; instalasi</h2>
                 <div id="lw-error" class="alert error hidden" role="alert"></div>
                 <div id="lw-body"></div>
+                <div id="lw-stepup" class="form-grid-2 mt-sm hidden">
+                  <div class="field">
+                    <label for="lw-password">Kata sandi Anda</label>
+                    <input id="lw-password" type="password" autocomplete="current-password" />
+                  </div>
+                  <div class="field">
+                    <label for="lw-totp">Kode TOTP (6 digit)</label>
+                    <input id="lw-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" />
+                  </div>
+                </div>
                 <div class="wiz-foot">
                   <button type="button" id="lw-back" class="btn">Batal</button>
                   <span class="wiz-foot-r"><span id="lw-count" class="muted">Langkah 1 dari 4</span><button type="button" id="lw-next" class="btn primary">Lanjut</button></span>
@@ -602,7 +612,27 @@
               </div>
 
               <div id="inst-panel-license" class="inst-panel hidden">
+                <div id="inst-license-banners" class="stack mt-sm"></div>
                 <div id="inst-license-summary" class="stack mt-sm"></div>
+                <div id="inst-packages-section" class="mt-sm">
+                  <h4 class="subhead">Paket lisensi</h4>
+                  <div class="table-wrap">
+                    <table id="inst-packages-table">
+                      <thead><tr><th>Jenis</th><th>Seat</th><th>Edisi</th><th>Jangka / berakhir</th><th>Status</th><th></th></tr></thead>
+                      <tbody></tbody>
+                    </table>
+                  </div>
+                  <p id="inst-packages-empty" class="empty-state hidden">Belum ada paket lisensi.</p>
+                </div>
+                <div id="inst-sets-section" class="mt-sm hidden">
+                  <h4 class="subhead">Riwayat set bertanda tangan</h4>
+                  <div class="table-wrap">
+                    <table id="inst-sets-table">
+                      <thead><tr><th>Seq</th><th>Format</th><th>Alasan</th><th>Diterbitkan</th></tr></thead>
+                      <tbody></tbody>
+                    </table>
+                  </div>
+                </div>
               </div>
 
               <div id="inst-panel-tasks" class="inst-panel hidden">

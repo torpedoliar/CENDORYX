@@ -1076,3 +1076,10 @@ td.mono { white-space: nowrap; }
   .modal-foot { flex-direction: column; align-items: stretch; }
   .modal-foot .row-actions { justify-content: flex-end; }
 }
+.subhead { margin: 14px 0 6px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+.lw-confirm-box { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+.badge-kind { display: inline-block; padding: 2px 7px; border-radius: 6px; font-size: 11.5px; font-weight: 600; background: var(--sunken); color: var(--ink-2); text-transform: uppercase; }
+.badge-kind.base { background: var(--info-soft); color: #0D47A1; }
+.badge-kind.seats { background: var(--ok-soft); color: #1B5E20; }
+.badge-kind.edition { background: rgba(255, 194, 14, 0.25); color: var(--ink); }
+.badge-kind.trial { background: var(--safety-soft); color: var(--safety-ink); }
