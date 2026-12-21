@@ -254,6 +254,15 @@ func validatePackageRecordForStore(p LicensePackageRecord) error {
 	if !license.Terms[p.Term] {
 		return errors.New("unknown term")
 	}
+	// Mirror the license_package CHECK constraints (migration 0015): term packages need
+	// expires_at, perpetual packages need maintenance_until and no expires_at.
+	if p.Term == "perpetual" {
+		if p.ExpiresAt != nil || p.MaintenanceUntil == nil {
+			return errors.New("perpetual package requires maintenance_until and no expires_at")
+		}
+	} else if p.ExpiresAt == nil || p.MaintenanceUntil != nil {
+		return errors.New("term package requires expires_at and no maintenance_until")
+	}
 	return nil
 }
 
@@ -285,39 +294,50 @@ func normalizeLicSet(r LicenseSetRecord) LicenseSetRecord {
 // last_sequence. It returns ErrSequenceConflict when the installation already has a
 // different set at that sequence (UNIQUE (installation_id, sequence)); a byte-identical
 // re-delivery of the same sequence/hash returns the stored record unchanged (idempotent).
-// Callers allocate the sequence with NextSequence inside the same transaction's view
-// (or let the sequence be computed here when rec.Sequence == 0 by allocating next).
+// rec.Sequence == 0 allocates the next sequence (NextSequence over last_sequence and the
+// MDM-reported mdm_installed_sequence) INSIDE the FOR UPDATE transaction, so concurrent
+// callers serialize on the installation row and get 1, 2, 3... instead of colliding.
+// rec.Sequence > 0 is stored as given (callers that pre-allocated, tests, backfill).
 func (s *PGStore) InsertLicenseSet(ctx context.Context, rec LicenseSetRecord, actorID, actorLabel string, now time.Time) (LicenseSetRecord, error) {
 	if rec.ID == "" {
 		rec.ID = newUUIDString()
-	}
-	if rec.Sequence == 0 {
-		var last int64
-		var mdm *int64
-		if err := s.pool.QueryRow(ctx, `SELECT last_sequence, mdm_installed_sequence FROM license_installation WHERE id = $1::uuid`,
-			ids.Normalize(rec.InstallationID)).Scan(&last, &mdm); err != nil {
-			return LicenseSetRecord{}, mapPGErr(err)
-		}
-		rec.Sequence = NextSequence(last, mdm)
 	}
 	rec = normalizeLicSet(rec)
 	if rec.CreatedAt.IsZero() {
 		rec.CreatedAt = now.UTC()
 	}
-	if err := validateSetRecordForStore(rec); err != nil {
-		return LicenseSetRecord{}, err
+	if rec.Sequence < 0 {
+		return LicenseSetRecord{}, errors.New("sequence must be >= 0")
+	}
+	if rec.Sequence > 0 {
+		// Validate value rules before taking the lock; sequence 0 is allocated (v3) or
+		// kept (v2 backfill) inside the transaction and validated there.
+		if err := validateSetRecordForStore(rec); err != nil {
+			return LicenseSetRecord{}, err
+		}
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return LicenseSetRecord{}, err
 	}
 	defer tx.Rollback(ctx)
-	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT true FROM license_installation WHERE id = $1::uuid FOR UPDATE`, rec.InstallationID).Scan(&exists); err != nil {
+	var last int64
+	var mdm *int64
+	if err := tx.QueryRow(ctx, `SELECT last_sequence, mdm_installed_sequence FROM license_installation WHERE id = $1::uuid FOR UPDATE`,
+		rec.InstallationID).Scan(&last, &mdm); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return LicenseSetRecord{}, ErrNotFound
 		}
 		return LicenseSetRecord{}, mapPGErr(err)
+	}
+	// A v2 record with sequence 0 is the legacy backfill projection; everything else with
+	// sequence 0 asks for the next v3 sequence, allocated under this row lock.
+	if rec.Sequence == 0 && rec.FormatVersion != 2 {
+		rec.FormatVersion = license.SetFormatVersion
+		rec.Sequence = NextSequence(last, mdm)
+	}
+	if err := validateSetRecordForStore(rec); err != nil {
+		return LicenseSetRecord{}, err
 	}
 	if existing, err := scanLicenseSetRow(tx.QueryRow(ctx, `SELECT `+licenseSetCols+` FROM license_license_set WHERE installation_id = $1::uuid AND sequence = $2`,
 		rec.InstallationID, rec.Sequence)); err == nil {
@@ -433,8 +453,17 @@ func (s *PGStore) UpsertLicensePackage(ctx context.Context, p LicensePackageReco
 		p.ID, p.InstallationID, p.Kind, p.Seats, p.Edition, p.Term, p.IssuedAt, p.ExpiresAt, p.MaintenanceUntil,
 		p.CreatedSetID, p.UpdatedSetID, p.CreatedAt, p.UpdatedAt))
 	if errors.Is(err, pgx.ErrNoRows) {
-		// Ended package: return the stored row unchanged instead of resurrecting it.
-		return scanLicensePackageRow(s.pool.QueryRow(ctx, `SELECT `+licensePackageCols+` FROM license_package WHERE id = $1::uuid`, p.ID))
+		// Either the row belongs to another installation (package_id is a global primary
+		// key: never return another installation's package) or it is an ended package,
+		// which must stay ended and is returned unchanged instead of being resurrected.
+		existing, qerr := scanLicensePackageRow(s.pool.QueryRow(ctx, `SELECT `+licensePackageCols+` FROM license_package WHERE id = $1::uuid AND installation_id = $2::uuid`, p.ID, p.InstallationID))
+		if qerr != nil {
+			if errors.Is(qerr, pgx.ErrNoRows) {
+				return LicensePackageRecord{}, ErrSequenceConflict
+			}
+			return LicensePackageRecord{}, mapPGErr(qerr)
+		}
+		return existing, nil
 	}
 	if err != nil {
 		if mapPGErr(err) == ErrDuplicate {
@@ -457,13 +486,14 @@ func (s *PGStore) VoidLicensePackage(ctx context.Context, instID, packageID, rea
 		RETURNING `+licensePackageCols, ids.Normalize(packageID), ids.Normalize(instID), reason, now.UTC(), actorID, endedSetID)
 	p, err := scanLicensePackageRow(row)
 	if errors.Is(err, pgx.ErrNoRows) {
-		var ended *time.Time
 		var exists bool
-		_ = s.pool.QueryRow(ctx, `SELECT true, ended_at FROM license_package WHERE id = $1::uuid AND installation_id = $2::uuid`, ids.Normalize(packageID), ids.Normalize(instID)).Scan(&exists, &ended)
-		if exists {
-			return LicensePackageRecord{}, ErrAlreadyRevoked
+		if qerr := s.pool.QueryRow(ctx, `SELECT true FROM license_package WHERE id = $1::uuid AND installation_id = $2::uuid`, ids.Normalize(packageID), ids.Normalize(instID)).Scan(&exists); qerr != nil {
+			if errors.Is(qerr, pgx.ErrNoRows) {
+				return LicensePackageRecord{}, ErrNotFound
+			}
+			return LicensePackageRecord{}, mapPGErr(qerr)
 		}
-		return LicensePackageRecord{}, ErrNotFound
+		return LicensePackageRecord{}, ErrAlreadyRevoked
 	}
 	return p, mapPGErr(err)
 }
@@ -495,7 +525,7 @@ func (s *PGStore) GetLicenseSetInstallationState(ctx context.Context, instID str
 	err := s.pool.QueryRow(ctx, `SELECT supports_v3, last_sequence, trial_used_at, mdm_installed_sequence, mdm_installed_sha256,
 			legacy_mdm_on_v3, converted_v3_at, grace_forfeited_until
 		FROM license_installation WHERE id = $1::uuid`, ids.Normalize(instID)).
-		Scan(&st.SupportsV3, &st.LastSequence, &trial, &st.MDMInstalledSequence, &st.MDMInstalledSHA256, &st.LegacyMDMOnV3, &conv, &st.GraceForfeitedUntil)
+		Scan(&st.SupportsV3, &st.LastSequence, &trial, &st.MDMInstalledSequence, &st.MDMInstalledSHA256, &st.LegacyMDMOnV3, &conv, &grace)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return LicenseSetInstallationState{}, ErrNotFound
 	}
@@ -504,7 +534,7 @@ func (s *PGStore) GetLicenseSetInstallationState(ctx context.Context, instID str
 	}
 	st.TrialUsedAt = utcTimePtr(trial)
 	st.ConvertedV3At = utcTimePtr(conv)
-	_ = grace
+	st.GraceForfeitedUntil = utcTimePtr(grace)
 	return st, nil
 }
 

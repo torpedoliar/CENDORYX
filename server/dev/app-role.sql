@@ -218,7 +218,9 @@ GRANT SELECT ON public.instance_license TO cendoryx_app;
 -- Stacked license sets (migration 0067, ADR 0066): the MDM runtime reads the installed set
 -- projection only; installing a set runs under the privileged role (like instance_license).
 GRANT SELECT ON public.license_set, public.license_package TO cendoryx_app;
-GRANT EXECUTE ON FUNCTION public.license_legacy_package_id(text, timestamptz) TO cendoryx_app;
+GRANT EXECUTE ON FUNCTION public.license_legacy_package_id(text, text) TO cendoryx_app;
+GRANT EXECUTE ON FUNCTION public.license_legacy_ts(text) TO cendoryx_app;
+GRANT EXECUTE ON FUNCTION public.license_legacy_issued_text(text) TO cendoryx_app;
 GRANT EXECUTE ON FUNCTION public.cendoryx_installation_device_count() TO cendoryx_app;
 -- Enrollment rejections (migration 0059, P2): coalesced per-tenant refusal log with 30-day retention.
 GRANT SELECT, INSERT, DELETE ON public.enrollment_rejection TO cendoryx_app;

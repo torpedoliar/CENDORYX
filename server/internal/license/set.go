@@ -253,9 +253,10 @@ func (s Set) Validate() error {
 	if len(trials) == 1 && len(s.Packages) != 1 {
 		return fmt.Errorf("%w: trial must be the only package in the set", ErrMalformed)
 	}
-	if len(bases) == 0 && (len(editions) > 0 || hasKind(s.Packages, PackageKindSeats)) {
-		return fmt.Errorf("%w: seats/edition packages require a base package in the same set", ErrMalformed)
-	}
+	// ADR 0066 §3.1/§3.5: seats/edition are only ISSUED with a base package, but a
+	// later void/expiry of the base does not invalidate a signed set that still holds
+	// orphan seats/edition packages. Validation therefore only constrains the edition
+	// marker relative to a base that is present in the same set.
 	if len(editions) == 1 && len(bases) == 1 {
 		if EditionRank(editions[0].Edition) <= EditionRank(bases[0].Edition) {
 			return fmt.Errorf("%w: edition package must be higher than the base edition", ErrMalformed)
@@ -324,15 +325,6 @@ func (p Package) Validate(setIssuedAt time.Time) error {
 	return nil
 }
 
-func hasKind(pkgs []Package, kind string) bool {
-	for _, p := range pkgs {
-		if p.Kind == kind {
-			return true
-		}
-	}
-	return false
-}
-
 // InstalledState is the anti-replay fingerprint of the license artifact currently on
 // an MDM (or recorded by the License Server). Sequence 0 means a legacy v2 artifact
 // projected as a synthetic set (or nothing installed yet).
@@ -389,16 +381,17 @@ func CheckLegacyV2Replacement(installed InstalledState) error {
 
 // LegacyPackageIDForV2 derives the deterministic package_id for the base package
 // projected from a legacy v2 payload: UUID v5 over
-// "<lowercase instance_id>:<issued_at UTC RFC3339Nano>" (Go's Format layout; UTC
-// timestamps carry a fixed "Z" suffix, matching the to_char format in the backfill
-// migrations). The name input is ids.LegacyPackageIDName.
+// "<lowercase instance_id>:<issued_at UTC, truncated to microseconds, RFC3339Nano>".
+// PostgreSQL timestamptz stores microseconds and pgx truncates sub-microsecond digits,
+// and the SQL backfills compute the same name via license_legacy_issued_text(text); the
+// truncation here keeps Go and SQL in agreement for nanosecond-precision v2 issued_at.
 func LegacyPackageIDForV2(instanceID string, issuedAt time.Time) string {
 	return uuidV5(legacyPackageNamespace, LegacyPackageIDName(instanceID, issuedAt))
 }
 
 // LegacyPackageIDName is the UUID v5 name input for LegacyPackageIDForV2.
 func LegacyPackageIDName(instanceID string, issuedAt time.Time) string {
-	return ids.Normalize(instanceID) + ":" + issuedAt.UTC().Format(time.RFC3339Nano)
+	return ids.Normalize(instanceID) + ":" + issuedAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano)
 }
 
 func uuidV5(ns [16]byte, name string) string {

@@ -214,8 +214,6 @@ func TestSetValidateValueRules(t *testing.T) {
 		{"edition seats not 1", with(testPackage(t, PackageKindBase, 10, "essential", "monthly", now, 1), testPackage(t, PackageKindEdition, 2, "professional", "monthly", now, 1))},
 		{"edition not above base", with(testPackage(t, PackageKindBase, 10, "professional", "monthly", now, 1), testPackage(t, PackageKindEdition, 1, "professional", "monthly", now, 1))},
 		{"edition below base", with(testPackage(t, PackageKindBase, 10, "enterprise", "monthly", now, 1), testPackage(t, PackageKindEdition, 1, "essential", "monthly", now, 1))},
-		{"seats without base", with(testPackage(t, PackageKindSeats, 5, "essential", "monthly", now, 1))},
-		{"edition without base", with(testPackage(t, PackageKindEdition, 1, "professional", "monthly", now, 1))},
 		{"expires before issued", with(func() Package {
 			p := testPackage(t, PackageKindBase, 10, "essential", "monthly", now, 1)
 			e := now.Add(-time.Hour)
@@ -282,6 +280,58 @@ func TestSetValidateValueRules(t *testing.T) {
 	// Higher edition package is valid.
 	if err := with(testPackage(t, PackageKindBase, 10, "essential", "monthly", now, 1), testPackage(t, PackageKindEdition, 1, "enterprise", "monthly", now, 1)).Validate(); err != nil {
 		t.Fatalf("valid edition marker rejected: %v", err)
+	}
+	// HIGH-2 regression: after the base is voided a signed set may keep orphan seats or
+	// edition packages (ADR 0066 §3.1/§3.5); Validate and VerifySet must accept it and
+	// AggregateSet must keep counting the orphan seats with edition from the marker.
+	orphanSeats := with(testPackage(t, PackageKindSeats, 20, "professional", "annual", now, 12))
+	if err := orphanSeats.Validate(); err != nil {
+		t.Fatalf("orphan seats set rejected after base void: %v", err)
+	}
+	if _, err := VerifySet(signSet(t, makeTestPriv(t), orphanSeats), KeyRing{testKeyID: makeTestPub(t)}); err != nil {
+		t.Fatalf("VerifySet rejected orphan seats set: %v", err)
+	}
+	aggOrphan := AggregateSet(orphanSeats, now.Add(time.Hour))
+	if aggOrphan.SeatsTotal != 20 || aggOrphan.Edition != "essential" || aggOrphan.State != StateValid {
+		t.Fatalf("orphan seats aggregate = %+v", aggOrphan)
+	}
+	orphanEdition := with(testPackage(t, PackageKindEdition, 1, "enterprise", "annual", now, 12))
+	if err := orphanEdition.Validate(); err != nil {
+		t.Fatalf("orphan edition set rejected after base void: %v", err)
+	}
+	aggEd := AggregateSet(orphanEdition, now.Add(time.Hour))
+	if aggEd.SeatsTotal != 0 || aggEd.Edition != "enterprise" || aggEd.State != StateExpired {
+		t.Fatalf("orphan edition aggregate = %+v (marker is not counted as a seat)", aggEd)
+	}
+}
+
+func TestLegacyPackageIDUsesMicrosecondTruncatedTimestamp(t *testing.T) {
+	// HIGH-1 regression: signed v2 files can carry nanosecond issued_at, while PostgreSQL
+	// timestamptz keeps microseconds. Both sides derive the UUID v5 name from the value
+	// truncated to microseconds, never rounded.
+	inst := "0F0E0D0C-1111-4222-8333-444455556666"
+	issued := time.Date(2026, 6, 1, 10, 30, 15, 123456789, time.UTC)
+	if got := LegacyPackageIDName(inst, issued); got != "0f0e0d0c-1111-4222-8333-444455556666:2026-06-01T10:30:15.123456Z" {
+		t.Fatalf("name = %q", got)
+	}
+	if LegacyPackageIDForV2(inst, issued) != LegacyPackageIDForV2(inst, time.Date(2026, 6, 1, 10, 30, 15, 123456000, time.UTC)) {
+		t.Fatal("truncated and microsecond-exact timestamps must derive the same package_id")
+	}
+	// Rounding would give ...123457 and a different id.
+	if LegacyPackageIDForV2(inst, issued) == LegacyPackageIDForV2(inst, time.Date(2026, 6, 1, 10, 30, 15, 123457000, time.UTC)) {
+		t.Fatal("sub-microsecond digits must be truncated, not rounded")
+	}
+	// Whole seconds and trailing zeros collapse like Go RFC3339Nano.
+	if got := LegacyPackageIDName(inst, time.Date(2026, 6, 1, 10, 30, 15, 0, time.UTC)); got != "0f0e0d0c-1111-4222-8333-444455556666:2026-06-01T10:30:15Z" {
+		t.Fatalf("whole-second name = %q", got)
+	}
+	if got := LegacyPackageIDName(inst, time.Date(2026, 6, 1, 10, 30, 15, 120000000, time.UTC)); got != "0f0e0d0c-1111-4222-8333-444455556666:2026-06-01T10:30:15.12Z" {
+		t.Fatalf("trailing-zero name = %q", got)
+	}
+	// The converted v3 set reuses the same id as the sequence-0 projection.
+	p := Payload{FormatVersion: 2, InstanceID: inst, InstanceKeyFingerprint: testFP, KeyID: testKeyID, Seats: 5, Edition: "essential", Term: "monthly", IssuedAt: issued, ExpiresAt: ptrTime(issued.AddDate(0, 1, 0))}
+	if SetFromLegacyPayload(p, 1, issued, testKeyID).Packages[0].PackageID != LegacyPackageIDForV2(inst, issued) {
+		t.Fatal("converted set package_id differs from projection id")
 	}
 }
 

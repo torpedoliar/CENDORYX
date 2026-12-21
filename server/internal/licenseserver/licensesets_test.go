@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -382,6 +383,37 @@ func TestCentralMigrationBackfillsV2Sets(t *testing.T) {
 	mustExec(t, ctx, pool, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, signed_file, kind, created_at) VALUES ($1::uuid,$2::uuid,'k1',2,25,'professional','annual',$3,$4,$5::jsonb,'',$3)`,
 		newUUIDString(), instT, tPaid, expT, string(v2FileJSON(t, instT, tPaid, expT, 25, "professional", "annual")))
 
+	// MEDIUM-2 regression: R has an older non-revoked row and a NEWER revoked row. The
+	// canonical latest is the revoked one, so R stays unprojected (not revived from the
+	// older superseded license).
+	instR := newUUIDString()
+	mustExec(t, ctx, pool, `INSERT INTO license_installation (id, customer_id, name, public_key, key_fingerprint, created_at, updated_at) VALUES ($1::uuid,$2::uuid,'n','pub',$3,$4,$4)`, instR, custID, strings.Repeat("ab", 32), now)
+	oldR := issuedA.Add(-48 * time.Hour)
+	mustExec(t, ctx, pool, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, signed_file, kind, created_at) VALUES ($1::uuid,$2::uuid,'k1',2,10,'essential','monthly',$3,$4,$5::jsonb,'',$3)`,
+		newUUIDString(), instR, oldR, expA, string(v2FileJSON(t, instR, oldR, expA, 10, "essential", "monthly")))
+	mustExec(t, ctx, pool, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, signed_file, kind, revoked_at, created_at) VALUES ($1::uuid,$2::uuid,'k1',2,20,'professional','annual',$3,$4,$5::jsonb,'',$3,$3)`,
+		newUUIDString(), instR, issuedA, expA, string(v2FileJSON(t, instR, issuedA, expA, 20, "professional", "annual")))
+
+	// MEDIUM-2 regression: TR is on an ACTIVE trial (its only row, kind='trial'). It must
+	// project as kind='trial' (monthly/essential) so the first paid base supersedes it
+	// instead of colliding on license_package_one_base; trial_used_at is filled.
+	instTR := newUUIDString()
+	mustExec(t, ctx, pool, `INSERT INTO license_installation (id, customer_id, name, public_key, key_fingerprint, created_at, updated_at) VALUES ($1::uuid,$2::uuid,'n','pub',$3,$4,$4)`, instTR, custID, strings.Repeat("ab", 32), now)
+	trialIssued := now.Add(-24 * time.Hour)
+	trialExp := trialIssued.AddDate(0, 1, 0)
+	mustExec(t, ctx, pool, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, signed_file, kind, created_at) VALUES ($1::uuid,$2::uuid,'k1',2,10,'essential','monthly',$3,$4,$5::jsonb,'trial',$3)`,
+		newUUIDString(), instTR, trialIssued, trialExp, string(v2FileJSON(t, instTR, trialIssued, trialExp, 10, "essential", "monthly")))
+
+	// HIGH-1 regression: NS has a v2 issued_at with nanosecond digits (as production v2
+	// issuance writes them via time.Now().UTC()). The backfilled package_id must equal
+	// Go's LegacyPackageIDForV2 (microsecond truncation), not a PG-rounded variant.
+	instNS := newUUIDString()
+	mustExec(t, ctx, pool, `INSERT INTO license_installation (id, customer_id, name, public_key, key_fingerprint, created_at, updated_at) VALUES ($1::uuid,$2::uuid,'n','pub',$3,$4,$4)`, instNS, custID, strings.Repeat("ab", 32), now)
+	nsIssued := time.Date(2026, 6, 1, 10, 30, 15, 123456789, time.UTC)
+	nsRaw := v2FileJSONRawIssued(t, instNS, "2026-06-01T10:30:15.123456789Z", expA, 15, "essential", "annual")
+	mustExec(t, ctx, pool, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, signed_file, kind, created_at) VALUES ($1::uuid,$2::uuid,'k1',2,15,'essential','annual',$3,$4,$5::jsonb,'',$3)`,
+		newUUIDString(), instNS, nsIssued, expA, string(nsRaw))
+
 	applyFile(t, ctx, pool, filepath.Join("..", "..", "migrations-central", "0015_license_packages.sql"))
 	applyFile(t, ctx, pool, filepath.Join("..", "..", "migrations-central", "0015_license_packages.sql")) // idempotent re-run
 
@@ -414,12 +446,33 @@ func TestCentralMigrationBackfillsV2Sets(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT id::text, seats, edition FROM license_package WHERE installation_id=$1::uuid`, instT).Scan(&pkgID, &seats, new(string)); err != nil || seats != 25 {
 		t.Fatalf("T package seats = %d err %v, want 25", seats, err)
 	}
-	// A re-run must not duplicate rows.
+	// R: latest row is revoked -> no set, no package (not revived from the older row).
+	var rCount int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM license_license_set WHERE installation_id=$1::uuid`, instR).Scan(&rCount); err != nil || rCount != 0 {
+		t.Fatalf("R (revoked latest) set count = %d err %v, want 0", rCount, err)
+	}
+	// TR: active trial -> package kind='trial' (essential, monthly); trial_used_at filled.
+	var trKind, trEdition, trTerm string
+	var trSeats int
+	if err := pool.QueryRow(ctx, `SELECT kind, seats, edition, term FROM license_package WHERE installation_id=$1::uuid`, instTR).Scan(&trKind, &trSeats, &trEdition, &trTerm); err != nil || trKind != "trial" || trSeats != 10 || trEdition != "essential" || trTerm != "monthly" {
+		t.Fatalf("TR package = kind %q seats %d edition %q term %q err %v", trKind, trSeats, trEdition, trTerm, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT trial_used_at FROM license_installation WHERE id=$1::uuid`, instTR).Scan(&trialAt); err != nil || trialAt == nil || !trialAt.Equal(trialIssued) {
+		t.Fatalf("TR trial_used_at = %v err %v, want %v", trialAt, err, trialIssued)
+	}
+	// NS: nanosecond issued_at -> package_id equals Go's LegacyPackageIDForV2 (truncated).
+	if err := pool.QueryRow(ctx, `SELECT id::text FROM license_package WHERE installation_id=$1::uuid`, instNS).Scan(&pkgID); err != nil {
+		t.Fatalf("NS package: %v", err)
+	}
+	if want := license.LegacyPackageIDForV2(instNS, nsIssued); pkgID != want {
+		t.Fatalf("NS package_id = %s, Go LegacyPackageIDForV2 = %s (nanosecond truncation must agree)", pkgID, want)
+	}
+	// A re-run must not duplicate rows: A, T, TR, NS = 4 sets and 4 packages.
 	var setCount, pkgCount int
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM license_license_set`).Scan(&setCount)
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM license_package`).Scan(&pkgCount)
-	if setCount != 2 || pkgCount != 2 {
-		t.Fatalf("after double apply: sets=%d packages=%d, want 2 and 2", setCount, pkgCount)
+	if setCount != 4 || pkgCount != 4 {
+		t.Fatalf("after double apply: sets=%d packages=%d, want 4 and 4", setCount, pkgCount)
 	}
 	// New columns default cleanly for the N-1 binary path.
 	var supports bool
@@ -478,6 +531,19 @@ func v2FileJSON(t *testing.T, instID string, issued, expires time.Time, seats in
 	return b
 }
 
+// v2FileJSONRawIssued builds a v2 signed-file JSON whose issued_at text is given verbatim
+// (e.g. nanosecond precision that a time.Time JSON round-trip would still keep, but whose
+// timestamptz cast rounds).
+func v2FileJSONRawIssued(t *testing.T, instID, issuedText string, expires time.Time, seats int, edition, term string) []byte {
+	t.Helper()
+	raw := fmt.Sprintf(`{"license":{"format_version":2,"instance_id":%q,"instance_key_fingerprint":%q,"key_id":"k1","seats":%d,"edition":%q,"term":%q,"issued_at":%q,"expires_at":%q},"signature":%q}`,
+		instID, strings.Repeat("ab", 32), seats, edition, term, issuedText, expires.UTC().Format(time.RFC3339Nano), base64.StdEncoding.EncodeToString(make([]byte, ed25519.SignatureSize)))
+	if !json.Valid([]byte(raw)) {
+		t.Fatalf("invalid raw v2 json: %s", raw)
+	}
+	return []byte(raw)
+}
+
 func applyCentralUpTo(t *testing.T, ctx context.Context, pool *pgxpool.Pool, maxName string) {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join("..", "..", "migrations-central", "*.sql"))
@@ -510,4 +576,134 @@ func mustExec(t *testing.T, ctx context.Context, pool *pgxpool.Pool, q string, a
 	if _, err := pool.Exec(ctx, q, args...); err != nil {
 		t.Fatalf("exec %q: %v", q, err)
 	}
+}
+
+// TestLicenseSetPGAllocateSequenceConcurrent (MEDIUM-1 regression): callers that pass
+// Sequence 0 ask InsertLicenseSet to allocate. Allocation happens inside the FOR UPDATE
+// transaction on license_installation, so N concurrent callers serialize into sequences
+// 1..N with no ErrSequenceConflict and no duplicates — and no pgx.ErrNoRows leak for an
+// unknown installation.
+func TestLicenseSetPGAllocateSequenceConcurrent(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	_, pool := testpg.CentralDB(t, ctx, true)
+	st := pgSetStore{NewPGStore(pool)}
+	now := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
+	instID := seedInstallation(t, st, now, "ALLOC")
+	_ = st.CreateAuthorityKey(ctx, AuthorityKeyRecord{KeyID: "k1", PublicKey: base64.StdEncoding.EncodeToString(make([]byte, 32)), PrivateKeySealed: "sealed", Active: true, State: KeyStateActive, CreatedAt: now})
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	const n = 4
+	var wg sync.WaitGroup
+	seqs := make([]int64, n)
+	errs := make([]error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			exp := now.AddDate(1, 0, 0)
+			s := license.Set{FormatVersion: 3, SetID: instID, InstanceKeyFingerprint: strings.Repeat("ab", 32), KeyID: "k1", Sequence: 1 + int64(i), IssuedAt: now,
+				Packages: []license.Package{{PackageID: newUUIDString(), Kind: license.PackageKindBase, Seats: 10 + i, Edition: "essential", Term: "annual", IssuedAt: now, ExpiresAt: &exp}}}
+			raw := signTestSet(t, priv, s)
+			// Sequence 0 = allocate; FormatVersion left zero by the caller is treated as v3.
+			rec, err := st.InsertLicenseSet(ctx, LicenseSetRecord{InstallationID: instID, Sequence: 0, KeyID: "k1", IssuedAt: now, SignedFile: raw, SHA256: license.SetHash(s)}, "", "", now)
+			seqs[i], errs[i] = rec.Sequence, err
+		}(i)
+	}
+	wg.Wait()
+	seen := map[int64]bool{}
+	for i := 0; i < n; i++ {
+		if errs[i] != nil {
+			t.Fatalf("allocator call %d failed: %v", i, errs[i])
+		}
+		if seqs[i] < 1 || seqs[i] > n || seen[seqs[i]] {
+			t.Fatalf("allocated sequences = %v, want a permutation of 1..%d", seqs, n)
+		}
+		seen[seqs[i]] = true
+	}
+	stt, err := st.GetLicenseSetInstallationState(ctx, instID)
+	if err != nil || stt.LastSequence != n {
+		t.Fatalf("last_sequence = %d err %v, want %d", stt.LastSequence, err, n)
+	}
+	// An unknown installation with Sequence 0 returns ErrNotFound (not a raw pgx.ErrNoRows).
+	if _, err := st.InsertLicenseSet(ctx, LicenseSetRecord{InstallationID: newUUIDString(), Sequence: 0, KeyID: "k1", IssuedAt: now, SignedFile: raw0(t, instID, priv, now)}, "", "", now); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown installation Sequence 0 = %v, want ErrNotFound", err)
+	}
+}
+
+func raw0(t *testing.T, instID string, priv ed25519.PrivateKey, now time.Time) []byte {
+	t.Helper()
+	return signTestSet(t, priv, license.Set{FormatVersion: 3, SetID: instID, InstanceKeyFingerprint: strings.Repeat("ab", 32), KeyID: "k1", Sequence: 1, IssuedAt: now, Packages: []license.Package{}})
+}
+
+// TestLicenseSetStoreMemStorePGParity (MEDIUM-4 regression): MemStore normalizes UUID
+// inputs and rejects cross-installation package_id reuse / invalid term dates exactly
+// like PGStore.
+func TestLicenseSetStoreMemStorePGParity(t *testing.T) {
+	run := func(t *testing.T, st setStoreForSuite) {
+		ctx := context.Background()
+		now := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
+		if keys, _ := st.ListAuthorityKeys(ctx); len(keys) == 0 {
+			_ = st.CreateAuthorityKey(ctx, AuthorityKeyRecord{KeyID: "k1", PublicKey: base64.StdEncoding.EncodeToString(make([]byte, 32)), PrivateKeySealed: "sealed", Active: true, State: KeyStateActive, CreatedAt: now})
+		}
+		instA := seedInstallation(t, st, now, "PARITYA")
+		instB := seedInstallation(t, st, now, "PARITYB")
+		_, priv, _ := ed25519.GenerateKey(rand.Reader)
+		exp := now.AddDate(1, 0, 0)
+		s := license.Set{FormatVersion: 3, SetID: instA, InstanceKeyFingerprint: strings.Repeat("ab", 32), KeyID: "k1", Sequence: 1, IssuedAt: now,
+			Packages: []license.Package{{PackageID: newUUIDString(), Kind: license.PackageKindBase, Seats: 10, Edition: "essential", Term: "annual", IssuedAt: now, ExpiresAt: &exp}}}
+		raw := signTestSet(t, priv, s)
+		upperInst := strings.ToUpper(instA)
+		if _, err := st.InsertLicenseSet(ctx, LicenseSetRecord{InstallationID: upperInst, Sequence: 1, KeyID: "k1", FormatVersion: 3, IssuedAt: now, SignedFile: raw, SHA256: license.SetHash(s)}, "", "", now); err != nil {
+			t.Fatalf("uppercase installation_id insert: %v", err)
+		}
+		for _, lookup := range []string{instA, upperInst} {
+			if got, err := st.ListLicenseSets(ctx, lookup); err != nil || len(got) != 1 {
+				t.Fatalf("ListLicenseSets(%s) = %d, %v", lookup, len(got), err)
+			}
+			if got, err := st.LatestLicenseSet(ctx, lookup); err != nil || got == nil || got.Sequence != 1 {
+				t.Fatalf("LatestLicenseSet(%s) = %+v, %v", lookup, got, err)
+			}
+		}
+		// Packages: uppercase installation_id accepted, then looked up lowercase/uppercase.
+		pkgID := newUUIDString()
+		base := LicensePackageRecord{ID: strings.ToUpper(pkgID), InstallationID: upperInst, Kind: "base", Seats: 10, Edition: "essential", Term: "annual", IssuedAt: now, ExpiresAt: &exp}
+		got, err := st.UpsertLicensePackage(ctx, base, now)
+		if err != nil || got.ID != pkgID || got.InstallationID != instA {
+			t.Fatalf("uppercase upsert = %+v, %v", got, err)
+		}
+		if pkgs, err := st.ListLicensePackages(ctx, upperInst); err != nil || len(pkgs) != 1 || pkgs[0].ID != pkgID {
+			t.Fatalf("ListLicensePackages(upper) = %+v, %v", pkgs, err)
+		}
+		if _, err := st.VoidLicensePackage(ctx, upperInst, strings.ToUpper(pkgID), "void", "", "", now); err != nil {
+			t.Fatalf("void with uppercase ids: %v", err)
+		}
+		// A package_id owned by installation A cannot be reused or overwritten by B.
+		reused := LicensePackageRecord{ID: pkgID, InstallationID: instB, Kind: "seats", Seats: 5, Edition: "essential", Term: "annual", IssuedAt: now, ExpiresAt: &exp}
+		if _, err := st.UpsertLicensePackage(ctx, reused, now); !errors.Is(err, ErrSequenceConflict) {
+			t.Fatalf("cross-installation package_id reuse = %v, want ErrSequenceConflict", err)
+		}
+		if pkgs, _ := st.ListLicensePackages(ctx, instB); len(pkgs) != 0 {
+			t.Fatalf("installation B received a package it does not own: %+v", pkgs)
+		}
+		// Term/date rules mirror the license_package CHECK constraints.
+		badTerm := LicensePackageRecord{ID: newUUIDString(), InstallationID: instA, Kind: "seats", Seats: 5, Edition: "essential", Term: "monthly", IssuedAt: now}
+		if _, err := st.UpsertLicensePackage(ctx, badTerm, now); err == nil {
+			t.Fatal("monthly package without expires_at accepted")
+		}
+		badPerp := LicensePackageRecord{ID: newUUIDString(), InstallationID: instA, Kind: "seats", Seats: 5, Edition: "essential", Term: "perpetual", IssuedAt: now, ExpiresAt: &exp}
+		if _, err := st.UpsertLicensePackage(ctx, badPerp, now); err == nil {
+			t.Fatal("perpetual package with expires_at accepted")
+		}
+		goodPerp := LicensePackageRecord{ID: newUUIDString(), InstallationID: instA, Kind: "seats", Seats: 5, Edition: "essential", Term: "perpetual", IssuedAt: now, MaintenanceUntil: &exp}
+		if _, err := st.UpsertLicensePackage(ctx, goodPerp, now); err != nil {
+			t.Fatalf("valid perpetual package rejected: %v", err)
+		}
+	}
+	t.Run("MemStore", func(t *testing.T) { run(t, memSetStore{NewMemStore()}) })
+	t.Run("PGStore", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		defer cancel()
+		_, pool := testpg.CentralDB(t, ctx, true)
+		run(t, pgSetStore{NewPGStore(pool)})
+	})
 }

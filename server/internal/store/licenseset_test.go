@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -14,6 +15,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -393,5 +396,371 @@ func applyAppRoleSQL(t *testing.T, ctx context.Context, pool *pgxpool.Pool) {
 	}
 	if _, err := pool.Exec(ctx, string(roleSQL)); err != nil {
 		t.Fatalf("apply app-role.sql: %v", err)
+	}
+}
+
+// TestMigration0067BackfillCoversInstanceLicenseAndSkipsV1 (MEDIUM-3 + HIGH-1 regression):
+//   - an activation stored only in instance_license (CLI path, no license.signed_file) is
+//     projected as sequence 0;
+//   - a legacy v1 signed_file (no format_version 2) is not projected;
+//   - a nanosecond issued_at derives the same package_id as license.LegacyPackageIDForV2.
+func TestMigration0067BackfillCoversInstanceLicenseAndSkipsV1(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		signedFile    string // raw jsonb written to instance_settings, "" = none
+		instanceLic   bool
+		wantProjected bool
+		wantID        string
+	}{
+		{name: "instance_license_only", instanceLic: true, wantProjected: true},
+		{name: "v1_only_skipped", signedFile: `{"license":{"instance_id":"0f0e0d0c-1111-4222-8333-444455556666","seats":10,"edition":"essential","term":"monthly","issued_at":"2026-06-01T10:30:15Z","expires_at":"2026-07-01T10:30:15Z"},"signature":"AAAA"}`, wantProjected: false},
+		{name: "nanosecond_package_thru_signed_file", signedFile: `{"license":{"format_version":2,"instance_id":"0f0e0d0c-1111-4222-8333-444455556666","instance_key_fingerprint":"` + strings.Repeat("ab", 32) + `","key_id":"k1","seats":20,"edition":"professional","term":"annual","issued_at":"2026-06-01T10:30:15.123456789Z","expires_at":"2027-06-01T10:30:15Z"},"signature":"AAAA"}`, wantProjected: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			appURL, _, _, mig, pool := openIsolatedLicenseSetDB(t, ctx, "0066")
+			instID := "0f0e0d0c-1111-4222-8333-444455556666"
+			if tc.signedFile != "" {
+				if _, err := mig.pool.Exec(ctx, `INSERT INTO instance_settings (key, value, updated_by, updated_at) VALUES ('license.signed_file', $1::jsonb, 'test', now())`, tc.signedFile); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.instanceLic {
+				// instance_license (0046) holds the canonical payload + signature.
+				payload := `{"format_version":2,"instance_id":"` + instID + `","instance_key_fingerprint":"` + strings.Repeat("ab", 32) + `","key_id":"k1","seats":30,"edition":"enterprise","term":"annual","issued_at":"2026-06-01T10:30:15.123456789Z","expires_at":"2027-06-01T10:30:15Z"}`
+				if _, err := mig.pool.Exec(ctx, `INSERT INTO instance_license (singleton, instance_id, format_version, key_id, instance_key_fingerprint, seats, edition, term, issued_at, expires_at, maintenance_until, license_payload, signature)
+					VALUES (true, $1::uuid, 2, 'k1', $2, 30, 'enterprise', 'annual', '2026-06-01T10:30:15.123456+00', '2027-06-01T10:30:15+00', NULL, $3::jsonb, 'AAAA')`,
+					instID, strings.Repeat("ab", 32), payload); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m0067, err := os.ReadFile(filepath.Join("..", "..", "migrations", "0067_license_sets.sql"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, string(m0067)); err != nil {
+				t.Fatalf("apply 0067: %v", err)
+			}
+			applyAppRoleSQL(t, ctx, pool)
+			app, err := Open(ctx, appURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(app.Close)
+			set, err := app.GetInstalledLicenseSet(ctx)
+			if err != nil {
+				t.Fatalf("GetInstalledLicenseSet: %v", err)
+			}
+			if !tc.wantProjected {
+				if set != nil {
+					t.Fatalf("v1 artifact must not be projected: %+v", set)
+				}
+				return
+			}
+			if set == nil || set.FormatVersion != 2 || set.Sequence != 0 {
+				t.Fatalf("projected set = %+v", set)
+			}
+			pkgs, err := app.ListInstalledLicensePackages(ctx)
+			if err != nil || len(pkgs) != 1 {
+				t.Fatalf("packages = %+v, %v", pkgs, err)
+			}
+			// The id must match Go's truncation of the nanosecond issued_at.
+			var tid time.Time
+			if tc.instanceLic {
+				tid = time.Date(2026, 6, 1, 10, 30, 15, 123456789, time.UTC)
+			} else {
+				tid = time.Date(2026, 6, 1, 10, 30, 15, 123456789, time.UTC)
+			}
+			if want := license.LegacyPackageIDForV2(instID, tid); pkgs[0].PackageID != want {
+				t.Fatalf("package_id = %s, want %s (Go truncation)", pkgs[0].PackageID, want)
+			}
+			if tc.instanceLic && (pkgs[0].Seats != 30 || pkgs[0].Edition != "enterprise") {
+				t.Fatalf("instance_license projection wrong: %+v", pkgs[0])
+			}
+		})
+	}
+}
+
+// TestInstallLicenseSetEmptyTableRace (HIGH-3 regression): while license_set is empty,
+// concurrent installers must serialize through the advisory lock: the higher sequence
+// wins deterministically and the lower/conflicting one returns stale/conflict, never
+// silently overwriting the winner. Two v3 installers racing on a fresh MDM: exactly one
+// accept of the higher sequence, the lower one stale; a v2 writer racing a v3 writer
+// can never overwrite a v3 set.
+func TestInstallLicenseSetEmptyTableRace(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	_, _, app, mig, _ := openIsolatedLicenseSetDB(t, ctx, "0067")
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fpSum := sha256.Sum256(pub)
+	fp := hex.EncodeToString(fpSum[:])
+	instID := "44444444-5555-4666-8777-888888888888"
+	ring := license.KeyRing{"k1": pub}
+	app.SetLicenseVerifier(ring, func() (string, string) { return instID, fp }, license.Policy{})
+	now := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	exp := now.AddDate(1, 0, 0)
+	mk := func(seq int64, seats int) (license.Set, []byte) {
+		s := license.Set{FormatVersion: 3, SetID: instID, InstanceKeyFingerprint: fp, KeyID: "k1", Sequence: seq, IssuedAt: now,
+			Packages: []license.Package{{PackageID: "55555555-6666-4777-8888-999999999999", Kind: license.PackageKindBase, Seats: seats, Edition: "essential", Term: "annual", IssuedAt: now, ExpiresAt: &exp}}}
+		return s, signV3Set(t, priv, s)
+	}
+	s1, r1 := mk(1, 10)
+	s2, r2 := mk(2, 20)
+	v2p := license.Payload{FormatVersion: 2, InstanceID: instID, InstanceKeyFingerprint: fp, KeyID: "k1", Seats: 5, Edition: "essential", Term: "annual", IssuedAt: now, ExpiresAt: &exp}
+	v2raw := signV2File(t, priv, v2p)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	verdicts := make([]license.SetVerdict, 2)
+	errs := make([]error, 2)
+	go func() {
+		defer wg.Done()
+		verdicts[0], errs[0] = mig.InstallLicenseSet(ctx, r1, s1, false, nil, now)
+	}()
+	go func() {
+		defer wg.Done()
+		verdicts[1], errs[1] = mig.InstallLicenseSet(ctx, r2, s2, false, nil, now)
+	}()
+	wg.Wait()
+	for i := range verdicts {
+		if errs[i] != nil {
+			t.Fatalf("race install %d error: %v", i, errs[i])
+		}
+	}
+	inst, err := app.GetInstalledLicenseSet(ctx)
+	if err != nil || inst == nil {
+		t.Fatalf("installed after race = %+v, %v", inst, err)
+	}
+	// Regardless of which goroutine ran first, the stored set is one of the two and its
+	// verdicts are consistent: exactly one accept, and the sequence-1 set is either
+	// stored (if it won) or stale (if sequence 2 won first). An accept(seq1) followed by
+	// accept(seq2) is also valid serialization; what must never happen is the lower
+	// sequence overwriting sequence 2.
+	if inst.Sequence == 2 {
+		if !(verdicts[0] == license.SetVerdictStale || verdicts[0] == license.SetVerdictAccept) {
+			t.Fatalf("seq1 verdict with seq2 installed = %s", verdicts[0])
+		}
+		if verdicts[1] != license.SetVerdictAccept {
+			t.Fatalf("seq2 verdict = %s, want accept", verdicts[1])
+		}
+	} else if inst.Sequence == 1 {
+		if verdicts[0] != license.SetVerdictAccept {
+			t.Fatalf("seq1 verdict = %s, want accept", verdicts[0])
+		}
+		if verdicts[1] != license.SetVerdictAccept {
+			t.Fatalf("seq2 verdict = %s, want accept after seq1 (serialized), or accept", verdicts[1])
+		}
+	} else {
+		t.Fatalf("unexpected stored sequence %d", inst.Sequence)
+	}
+	// Deterministic empty-table conflict: two concurrent installs of the SAME sequence with
+	// DIFFERENT content on a fresh MDM. With the advisory lock the loser reads the
+	// winner's row and returns set_conflict; without it both read nil, both accept, and the
+	// later ON CONFLICT DO UPDATE silently overwrites the winner.
+	_, _, app2, mig2, _ := openIsolatedLicenseSetDB(t, ctx, "0067")
+	app2.SetLicenseVerifier(ring, func() (string, string) { return instID, fp }, license.Policy{})
+	sA, rA := mk(1, 11)
+	sB, rB := mk(1, 22)
+	var wg2 sync.WaitGroup
+	wg2.Add(2)
+	v2v := make([]license.SetVerdict, 2)
+	e2 := make([]error, 2)
+	for i, in := range []struct {
+		raw []byte
+		set license.Set
+	}{{rA, sA}, {rB, sB}} {
+		go func(i int, raw []byte, s license.Set) {
+			defer wg2.Done()
+			v2v[i], e2[i] = mig2.InstallLicenseSet(ctx, raw, s, false, nil, now)
+		}(i, in.raw, in.set)
+	}
+	wg2.Wait()
+	accepts, conflicts := 0, 0
+	for i := range v2v {
+		if e2[i] != nil {
+			t.Fatalf("same-sequence race error %d: %v", i, e2[i])
+		}
+		switch v2v[i] {
+		case license.SetVerdictAccept:
+			accepts++
+		case license.SetVerdictConflict:
+			conflicts++
+		default:
+			t.Fatalf("same-sequence race verdict %d = %s, want accept or set_conflict", i, v2v[i])
+		}
+	}
+	if accepts != 1 || conflicts != 1 {
+		t.Fatalf("same-sequence race verdicts = %v, want exactly one accept and one set_conflict", v2v)
+	}
+	if stored, _ := app2.GetInstalledLicenseSet(ctx); stored == nil || stored.Sequence != 1 {
+		t.Fatalf("stored after same-sequence race = %+v", stored)
+	}
+
+	// Now a v2 writer must not overwrite the installed v3 set under concurrency either.
+	if err := mig.RecordLegacyV2LicenseSet(ctx, v2raw, v2p, now.Add(time.Hour)); !errors.Is(err, license.ErrDowngradeV2) {
+		t.Fatalf("v2 after v3 = %v, want ErrDowngradeV2", err)
+	}
+	if after, _ := app.GetInstalledLicenseSet(ctx); after == nil || after.FormatVersion != 3 || after.Sequence != inst.Sequence {
+		t.Fatalf("v3 set was replaced: %+v", after)
+	}
+}
+
+// TestRecordLegacyV2LicenseSetSyncsSignedFileAndNotifies (LOW-1 regression): the legacy
+// recorder writes instance_settings['license.signed_file'] in the same transaction and
+// emits the settings NOTIFY; an older/equal v2 keeps the projection but still converges
+// signed_file.
+func TestRecordLegacyV2LicenseSetSyncsSignedFileAndNotifies(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	_, _, app, mig, _ := openIsolatedLicenseSetDB(t, ctx, "0067")
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp := strings.Repeat("cd", 32)
+	instID := "66666666-7777-4888-8999-aaaaaaaaaaaa"
+	t0 := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	exp := t0.AddDate(0, 1, 0)
+	v2 := license.Payload{FormatVersion: 2, InstanceID: instID, InstanceKeyFingerprint: fp, KeyID: "k1", Seats: 7, Edition: "essential", Term: "monthly", IssuedAt: t0, ExpiresAt: &exp}
+	raw := signV2File(t, priv, v2)
+
+	// Listen on the settings channel to observe the NOTIFY inside the transaction.
+	conn, err := app.pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	if _, err := conn.Exec(ctx, "LISTEN "+SettingsChannel); err != nil {
+		t.Fatal(err)
+	}
+	if err := mig.RecordLegacyV2LicenseSet(ctx, raw, v2, t0); err != nil {
+		t.Fatalf("RecordLegacyV2LicenseSet: %v", err)
+	}
+	settings, err := app.ListInstanceSettings(ctx)
+	if err != nil || string(settings[SettingLicenseSignedFile]) == "" {
+		t.Fatalf("signed_file not written by RecordLegacyV2LicenseSet: %v", err)
+	}
+	notified := false
+	for i := 0; i < 4; i++ {
+		waitCtx, cancelWait := context.WithTimeout(ctx, 300*time.Millisecond)
+		n, werr := conn.Conn().WaitForNotification(waitCtx)
+		cancelWait()
+		if werr != nil {
+			break
+		}
+		if n.Channel == SettingsChannel && strings.Contains(n.Payload, SettingLicenseSignedFile) {
+			notified = true
+			break
+		}
+	}
+	if !notified {
+		t.Fatal("no settings NOTIFY emitted for license.signed_file")
+	}
+	// Re-recording the same/older v2 keeps the projection (legacy floor) without error.
+	older := v2
+	older.IssuedAt = t0.Add(-time.Hour)
+	if err := mig.RecordLegacyV2LicenseSet(ctx, signV2File(t, priv, older), older, t0); err != nil {
+		t.Fatalf("older re-record: %v", err)
+	}
+	if cur, _ := app.GetInstalledLicenseSet(ctx); cur == nil || !cur.IssuedAt.Equal(t0) {
+		t.Fatalf("older v2 changed projection: %+v", cur)
+	}
+	// The older v2 must not overwrite the newer installed signed_file.
+	olderRaw := signV2File(t, priv, older)
+	settingsAfter, err := app.ListInstanceSettings(ctx)
+	if err != nil || !strings.Contains(string(settingsAfter[SettingLicenseSignedFile]), exp.Format("2006-01-02")) {
+		t.Fatalf("older v2 overwrote signed_file: %v", err)
+	}
+	if bytes.Equal(bytes.TrimSpace(settingsAfter[SettingLicenseSignedFile]), bytes.TrimSpace(olderRaw)) {
+		t.Fatal("older v2 replaced the installed signed_file")
+	}
+}
+
+// TestInstallLicenseSetWaitsForLicenseSetLock (HIGH-3 deterministic regression): every
+// license_set writer takes the transaction-scoped advisory lock before reading the
+// singleton row. A writer that arrives while another transaction holds the lock must wait
+// for it to commit/rollback — that is what serializes two first installs on an empty
+// table. Without the lock the second writer proceeds immediately.
+func TestInstallLicenseSetWaitsForLicenseSetLock(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, _, app, mig, _ := openIsolatedLicenseSetDB(t, ctx, "0067")
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fpSum := sha256.Sum256(pub)
+	fp := hex.EncodeToString(fpSum[:])
+	instID := "77777777-8888-4999-8aaa-bbbbbbbbbbbb"
+	ring := license.KeyRing{"k1": pub}
+	app.SetLicenseVerifier(ring, func() (string, string) { return instID, fp }, license.Policy{})
+	now := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	exp := now.AddDate(1, 0, 0)
+	s := license.Set{FormatVersion: 3, SetID: instID, InstanceKeyFingerprint: fp, KeyID: "k1", Sequence: 1, IssuedAt: now,
+		Packages: []license.Package{{PackageID: "88888888-9999-4aaa-8bbb-cccccccccccc", Kind: license.PackageKindBase, Seats: 10, Edition: "essential", Term: "annual", IssuedAt: now, ExpiresAt: &exp}}}
+	raw := signV3Set(t, priv, s)
+
+	holder, err := mig.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Rollback(ctx)
+	if err := lockLicenseSetTx(ctx, holder); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := mig.InstallLicenseSet(ctx, raw, s, false, nil, now)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("InstallLicenseSet did not wait for the license_set lock (err=%v)", err)
+	case <-time.After(250 * time.Millisecond):
+	}
+	if err := holder.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("InstallLicenseSet after lock release: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("InstallLicenseSet never completed after the lock was released")
+	}
+	inst, err := app.GetInstalledLicenseSet(ctx)
+	if err != nil || inst == nil || inst.Sequence != 1 {
+		t.Fatalf("installed set after lock test = %+v, %v", inst, err)
+	}
+	// RecordLegacyV2LicenseSet uses the same gate.
+	holder2, err := mig.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lockLicenseSetTx(ctx, holder2); err != nil {
+		t.Fatal(err)
+	}
+	v2p := license.Payload{FormatVersion: 2, InstanceID: instID, InstanceKeyFingerprint: fp, KeyID: "k1", Seats: 5, Edition: "essential", Term: "annual", IssuedAt: now, ExpiresAt: &exp}
+	v2done := make(chan error, 1)
+	go func() { v2done <- mig.RecordLegacyV2LicenseSet(ctx, signV2File(t, priv, v2p), v2p, now) }()
+	select {
+	case err := <-v2done:
+		t.Fatalf("RecordLegacyV2LicenseSet did not wait for the license_set lock (err=%v)", err)
+	case <-time.After(250 * time.Millisecond):
+	}
+	_ = holder2.Rollback(ctx)
+	select {
+	case err := <-v2done:
+		if !errors.Is(err, license.ErrDowngradeV2) {
+			t.Fatalf("RecordLegacyV2LicenseSet after lock release = %v, want ErrDowngradeV2", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("RecordLegacyV2LicenseSet never completed after the lock was released")
 	}
 }

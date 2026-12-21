@@ -72,47 +72,83 @@ ALTER TABLE license_installation
     ADD COLUMN IF NOT EXISTS converted_v3_at timestamptz,
     ADD COLUMN IF NOT EXISTS grace_forfeited_until timestamptz;
 
--- Deterministic package_id for the base package projected from a legacy v2 license:
--- uuid_generate_v5(LegacyPackageNamespaceUUID, lower(instance_id) || ':' || issued_at
--- as UTC RFC3339Nano "Z" string with upper-case T/Z, matching license.LegacyPackageIDForV2).
--- Go's time.RFC3339Nano on UTC emits "T" and "Z" (upper-case) and trims trailing zeros in
--- the fraction, with no fraction at all for whole seconds.
-CREATE OR REPLACE FUNCTION license_legacy_package_id(instance_id text, issued_at timestamptz) RETURNS uuid
+-- Canonical text of a signed-file timestamp for the deterministic legacy package_id.
+-- It mirrors license.LegacyPackageIDName (Go): issued_at converted to UTC, truncated to
+-- microseconds (never rounded) and formatted like Go time.RFC3339Nano (trailing zeros of
+-- the fraction stripped, dot dropped when the fraction is zero). It works on the raw JSON
+-- text because a ::timestamptz cast of nanosecond digits rounds them.
+CREATE OR REPLACE FUNCTION license_legacy_issued_text(raw text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT AS $$
+    SELECT CASE
+        WHEN m[2] IS NULL OR rtrim(left(m[2], 6), '0') = '' THEN
+            to_char((m[1] || m[3])::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') || 'Z'
+        ELSE
+            to_char((m[1] || m[3])::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS') || '.' || rtrim(left(m[2], 6), '0') || 'Z'
+    END
+    FROM (SELECT regexp_match(raw, '^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,9}))?(Z|[+-]\d{2}:\d{2})$') AS m) p
+    WHERE raw ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$'
+$$;
+
+-- Same truncation for the stored timestamptz columns (pgx also truncates nanoseconds when
+-- it encodes time.Time, so Go-inserted and SQL-backfilled rows carry equal instants).
+CREATE OR REPLACE FUNCTION license_legacy_ts(raw text) RETURNS timestamptz
+LANGUAGE sql IMMUTABLE STRICT AS $$
+    SELECT license_legacy_issued_text(raw)::timestamptz
+$$;
+
+CREATE OR REPLACE FUNCTION license_legacy_package_id(instance_id text, issued_text text) RETURNS uuid
 LANGUAGE sql IMMUTABLE STRICT AS $$
     SELECT uuid_generate_v5(
         '6f9f2c1a-4e6b-4d3a-9c2e-1a7b8c9d0e1f'::uuid,
-        lower(btrim(instance_id)) || ':' || regexp_replace(
-            to_char(issued_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'),
-            '\.?0+$', '', 'g') || 'Z'
+        lower(btrim(instance_id)) || ':' || license_legacy_issued_text(issued_text)
     );
 $$;
 
--- Backfill (idempotent): every installation whose latest non-revoked license_issued row is
--- not yet projected becomes a set format_version=2, sequence=0 with one base package. The
--- trial_used_at marker is filled once from the first trial row ever issued.
+-- Backfill (idempotent): the single LATEST license_issued row of each installation (same
+-- ordering as GetInstallation/ListInstallationLicenses: issued_at DESC, created_at DESC,
+-- non-revoked first, id DESC) is projected as set format_version=2, sequence=0 with one
+-- package. If the latest row is revoked (or not v2) the installation stays unprojected:
+-- a revoked installation keeps its revoked state instead of being revived from an older
+-- superseded row. A latest trial row is projected as kind='trial' (monthly, essential) so
+-- the first paid issue supersedes it instead of colliding on license_package_one_base.
 INSERT INTO license_license_set (id, installation_id, sequence, key_id, format_version, issued_at, signed_file, sha256, reason, created_at)
 SELECT gen_random_uuid(), l.installation_id, 0, l.key_id, 2, l.issued_at, l.signed_file, '', 'backfill', COALESCE(l.created_at, now())
 FROM (
     SELECT DISTINCT ON (i.installation_id) i.*
     FROM license_issued i
-    WHERE i.revoked_at IS NULL
+    WHERE i.revoked_at IS NULL AND i.format_version = 2
     ORDER BY i.installation_id, i.issued_at DESC, i.created_at DESC, i.id DESC
 ) l
 WHERE NOT EXISTS (
     SELECT 1 FROM license_license_set s WHERE s.installation_id = l.installation_id
 )
+AND NOT EXISTS (
+    -- No row of any kind may sort after l in the canonical "latest" ordering.
+    SELECT 1 FROM license_issued n
+    WHERE n.installation_id = l.installation_id
+      AND (n.issued_at, n.created_at, (n.revoked_at IS NULL), n.id) > (l.issued_at, l.created_at, true, l.id)
+)
 ON CONFLICT (installation_id, sequence) DO NOTHING;
 
 INSERT INTO license_package (id, installation_id, kind, seats, edition, term, issued_at, expires_at, maintenance_until, ended_reason, created_set_id, created_at, updated_at)
-SELECT license_legacy_package_id(s.installation_id::text, s.issued_at), s.installation_id, 'base',
-       (s.signed_file->'license'->>'seats')::integer,
-       s.signed_file->'license'->>'edition',
-       s.signed_file->'license'->>'term',
-       (s.signed_file->'license'->>'issued_at')::timestamptz,
-       NULLIF(s.signed_file->'license'->>'expires_at', '')::timestamptz,
-       NULLIF(s.signed_file->'license'->>'maintenance_until', '')::timestamptz,
+SELECT license_legacy_package_id(s.installation_id::text, s.signed_file->'license'->>'issued_at'),
+       s.installation_id,
+       CASE WHEN COALESCE(k.kind, '') = 'trial' THEN 'trial' ELSE 'base' END,
+       CASE WHEN COALESCE(k.kind, '') = 'trial'
+            THEN GREATEST(1, LEAST(1000000, (s.signed_file->'license'->>'seats')::integer))
+            ELSE (s.signed_file->'license'->>'seats')::integer END,
+       CASE WHEN COALESCE(k.kind, '') = 'trial' THEN 'essential' ELSE s.signed_file->'license'->>'edition' END,
+       CASE WHEN COALESCE(k.kind, '') = 'trial' THEN 'monthly' ELSE s.signed_file->'license'->>'term' END,
+       license_legacy_ts(s.signed_file->'license'->>'issued_at'),
+       license_legacy_ts(s.signed_file->'license'->>'expires_at'),
+       license_legacy_ts(s.signed_file->'license'->>'maintenance_until'),
        '', s.id, s.created_at, s.created_at
 FROM license_license_set s
+LEFT JOIN LATERAL (
+    SELECT li.kind FROM license_issued li
+    WHERE li.installation_id = s.installation_id AND li.issued_at = s.issued_at AND li.signed_file = s.signed_file
+    ORDER BY li.created_at DESC, li.id DESC LIMIT 1
+) k ON true
 WHERE s.reason = 'backfill' AND s.format_version = 2
   AND (s.signed_file->'license'->>'seats') IS NOT NULL
   AND (s.signed_file->'license'->>'edition') IS NOT NULL

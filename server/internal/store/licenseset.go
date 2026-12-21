@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -104,6 +105,9 @@ func (p *PG) InstallLicenseSet(ctx context.Context, raw []byte, set license.Set,
 	}
 	defer tx.Rollback(ctx)
 
+	if err := lockLicenseSetTx(ctx, tx); err != nil {
+		return "", err
+	}
 	cur, err := readInstalledSetTx(ctx, tx)
 	if err != nil {
 		return "", err
@@ -141,11 +145,10 @@ func (p *PG) InstallLicenseSet(ctx context.Context, raw []byte, set license.Set,
 			return "", fmt.Errorf("store license_package: %w", err)
 		}
 	}
-	// Keep license.signed_file in sync as the single authoritative stored artifact.
-	if _, err := tx.Exec(ctx, `INSERT INTO instance_settings (key, value, updated_by, updated_at) VALUES ('license.signed_file', $1::jsonb, 'license:v3', $2)
-		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
-		string(setRow), now.UTC()); err != nil {
-		return "", fmt.Errorf("store license.signed_file: %w", err)
+	// Keep license.signed_file in sync as the single authoritative stored artifact and
+	// notify every API process to reload settings (same channel as PutInstanceSettings).
+	if err := putLicenseSignedFileTx(ctx, tx, setRow, now); err != nil {
+		return "", err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return "", err
@@ -170,6 +173,9 @@ func (p *PG) RecordLegacyV2LicenseSet(ctx context.Context, raw []byte, payload l
 		return err
 	}
 	defer tx.Rollback(ctx)
+	if err := lockLicenseSetTx(ctx, tx); err != nil {
+		return err
+	}
 	cur, err := readInstalledSetTx(ctx, tx)
 	if err != nil {
 		return err
@@ -179,6 +185,19 @@ func (p *PG) RecordLegacyV2LicenseSet(ctx context.Context, raw []byte, payload l
 			return err
 		}
 		if cur.FormatVersion == 2 && cur.Sequence == 0 && !payload.IssuedAt.UTC().After(cur.IssuedAt.UTC()) {
+			// Legacy CheckReplacementFloor keeps the installed (newer or equal) projection.
+			// Converge only a missing/matching signed_file; never overwrite a newer installed
+			// signed_file with this older payload.
+			current, qerr := readSignedFileTx(ctx, tx)
+			if qerr != nil {
+				return qerr
+			}
+			if len(current) == 0 || bytes.Equal(bytes.TrimSpace(current), bytes.TrimSpace(cur.SignedFile)) {
+				if err := putLicenseSignedFileTx(ctx, tx, raw, now); err != nil {
+					return err
+				}
+				return tx.Commit(ctx)
+			}
 			return nil
 		}
 	}
@@ -200,19 +219,62 @@ func (p *PG) RecordLegacyV2LicenseSet(ctx context.Context, raw []byte, payload l
 		pkg.PackageID, pkg.Seats, pkg.Edition, pkg.Term, pkg.IssuedAt, pkg.ExpiresAt, pkg.MaintenanceUntil); err != nil {
 		return fmt.Errorf("store legacy license_package: %w", err)
 	}
+	if err := putLicenseSignedFileTx(ctx, tx, raw, now); err != nil {
+		return err
+	}
 	return tx.Commit(ctx)
 }
 
 func canonicalV2Hash(payload license.Payload, sig string) string {
 	// The legacy fingerprint is the canonical v2 payload hash plus a short prefix of the
 	// signature. It is not used for v3 idempotence (which hashes the signed v3 set).
-	b, _ := json.Marshal(payload)
-	_ = b
 	s := strings.TrimSpace(sig)
 	if len(s) > 16 {
 		s = s[:16]
 	}
 	return license.LegacyV2CanonicalSHA256(payload) + ":" + s
+}
+
+// licenseSetAdvisoryLock serializes every license_set writer (InstallLicenseSet,
+// RecordLegacyV2LicenseSet) across transactions and processes. SELECT ... FOR UPDATE on
+// the singleton row cannot do it while the table is empty (no row to lock), so two
+// concurrent first installs could both read cur == nil and the later INSERT ... ON
+// CONFLICT would overwrite the winner unconditionally. The transaction-scoped advisory
+// lock releases on commit/rollback.
+const licenseSetAdvisoryLock = "cendoryx.license_set:singleton"
+
+func lockLicenseSetTx(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", licenseSetAdvisoryLock); err != nil {
+		return fmt.Errorf("lock license_set: %w", err)
+	}
+	return nil
+}
+
+// readSignedFileTx returns instance_settings['license.signed_file'] (nil when absent).
+func readSignedFileTx(ctx context.Context, tx pgx.Tx) ([]byte, error) {
+	var raw []byte
+	err := tx.QueryRow(ctx, `SELECT value FROM instance_settings WHERE key = $1`, SettingLicenseSignedFile).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read license.signed_file: %w", err)
+	}
+	return raw, nil
+}
+
+// putLicenseSignedFileTx upserts instance_settings['license.signed_file'] and emits the
+// same NOTIFY as PutInstanceSettings so other API processes reload without a restart.
+func putLicenseSignedFileTx(ctx context.Context, tx pgx.Tx, raw []byte, now time.Time) error {
+	if _, err := tx.Exec(ctx, `INSERT INTO instance_settings (key, value, updated_by, updated_at) VALUES ($1, $2::jsonb, 'license:set', $3)
+		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
+		SettingLicenseSignedFile, string(raw), now.UTC()); err != nil {
+		return fmt.Errorf("store license.signed_file: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_notify($1, $2)", SettingsChannel, SettingLicenseSignedFile); err != nil {
+		return fmt.Errorf("notify settings change: %w", err)
+	}
+	return nil
 }
 
 func readInstalledSetTx(ctx context.Context, tx pgx.Tx) (*InstalledLicenseSet, error) {

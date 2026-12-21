@@ -13,6 +13,7 @@ import (
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/ids"
+	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/release"
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 )
@@ -2244,6 +2245,7 @@ func (m *MemStore) ListUpdateRuns(_ context.Context, limit int) ([]UpdateRun, er
 func (m *MemStore) InsertLicenseSet(_ context.Context, rec LicenseSetRecord, actorID, actorLabel string, now time.Time) (LicenseSetRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	rec = normalizeLicSet(rec)
 	inst, ok := m.installations[rec.InstallationID]
 	if !ok {
 		return LicenseSetRecord{}, ErrNotFound
@@ -2251,16 +2253,24 @@ func (m *MemStore) InsertLicenseSet(_ context.Context, rec LicenseSetRecord, act
 	if m.licenseSets == nil {
 		m.licenseSets = make(map[string][]LicenseSetRecord)
 	}
-	st := m.setInstStateLocked(rec.InstallationID)
 	if rec.ID == "" {
 		rec.ID = newUUIDString()
 	}
-	if rec.Sequence == 0 {
-		rec.Sequence = NextSequence(st.LastSequence, st.MDMInstalledSequence)
-	}
-	rec = normalizeLicSet(rec)
 	if rec.CreatedAt.IsZero() {
 		rec.CreatedAt = now.UTC()
+	}
+	if rec.Sequence < 0 {
+		return LicenseSetRecord{}, errors.New("sequence must be >= 0")
+	}
+	if rec.Sequence > 0 {
+		if err := validateSetRecordForStore(rec); err != nil {
+			return LicenseSetRecord{}, err
+		}
+	}
+	st := m.setInstStateLocked(rec.InstallationID)
+	if rec.Sequence == 0 && rec.FormatVersion != 2 {
+		rec.FormatVersion = license.SetFormatVersion
+		rec.Sequence = NextSequence(st.LastSequence, st.MDMInstalledSequence)
 	}
 	if err := validateSetRecordForStore(rec); err != nil {
 		return LicenseSetRecord{}, err
@@ -2289,7 +2299,7 @@ func (m *MemStore) InsertLicenseSet(_ context.Context, rec LicenseSetRecord, act
 func (m *MemStore) ListLicenseSets(_ context.Context, instID string) ([]LicenseSetRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := append([]LicenseSetRecord{}, m.licenseSets[instID]...)
+	out := append([]LicenseSetRecord{}, m.licenseSets[ids.Normalize(instID)]...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Sequence > out[j].Sequence })
 	return out, nil
 }
@@ -2298,7 +2308,7 @@ func (m *MemStore) LatestLicenseSet(_ context.Context, instID string) (*LicenseS
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var latest *LicenseSetRecord
-	for _, r := range m.licenseSets[instID] {
+	for _, r := range m.licenseSets[ids.Normalize(instID)] {
 		if latest == nil || r.Sequence > latest.Sequence {
 			cp := r
 			latest = &cp
@@ -2307,13 +2317,12 @@ func (m *MemStore) LatestLicenseSet(_ context.Context, instID string) (*LicenseS
 	return latest, nil
 }
 
-// UpsertLicensePackage mirrors PGStore.UpsertLicensePackage (and its ended-package guard).
+// UpsertLicensePackage mirrors PGStore.UpsertLicensePackage (and its ended-package and
+// cross-installation guards). package_id is a global primary key in PostgreSQL, so an id
+// owned by another installation is rejected with ErrSequenceConflict, never duplicated.
 func (m *MemStore) UpsertLicensePackage(_ context.Context, p LicensePackageRecord, now time.Time) (LicensePackageRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.installations[p.InstallationID]; !ok {
-		return LicensePackageRecord{}, ErrNotFound
-	}
 	if p.ID == "" {
 		p.ID = newUUIDString()
 	}
@@ -2324,8 +2333,8 @@ func (m *MemStore) UpsertLicensePackage(_ context.Context, p LicensePackageRecor
 		p.UpdatedAt = now.UTC()
 	}
 	p = normalizeLicPackage(p)
-	if !ids.IsUUID(p.ID) {
-		return LicensePackageRecord{}, errors.New("package id must be a UUID")
+	if _, ok := m.installations[p.InstallationID]; !ok {
+		return LicensePackageRecord{}, ErrNotFound
 	}
 	if err := validatePackageRecordForStore(p); err != nil {
 		return LicensePackageRecord{}, err
@@ -2333,15 +2342,20 @@ func (m *MemStore) UpsertLicensePackage(_ context.Context, p LicensePackageRecor
 	if m.licensePackages == nil {
 		m.licensePackages = make(map[string]map[string]LicensePackageRecord)
 	}
+	for instID, pkgs := range m.licensePackages {
+		if instID == p.InstallationID {
+			continue
+		}
+		if _, taken := pkgs[p.ID]; taken {
+			return LicensePackageRecord{}, ErrSequenceConflict
+		}
+	}
 	if m.licensePackages[p.InstallationID] == nil {
 		m.licensePackages[p.InstallationID] = make(map[string]LicensePackageRecord)
 	}
 	if existing, ok := m.licensePackages[p.InstallationID][p.ID]; ok {
 		if existing.EndedAt != nil {
 			return existing, nil
-		}
-		if existing.InstallationID != p.InstallationID {
-			return LicensePackageRecord{}, ErrSequenceConflict
 		}
 		p.CreatedAt = existing.CreatedAt
 		p.CreatedSetID = existing.CreatedSetID
@@ -2366,6 +2380,7 @@ func (m *MemStore) VoidLicensePackage(_ context.Context, instID, packageID, reas
 	if reason != "void" && reason != "trial_superseded" {
 		return LicensePackageRecord{}, errors.New("ended reason must be void or trial_superseded")
 	}
+	instID = ids.Normalize(instID)
 	p, ok := m.licensePackages[instID][ids.Normalize(packageID)]
 	if !ok {
 		return LicensePackageRecord{}, ErrNotFound
@@ -2386,6 +2401,7 @@ func (m *MemStore) VoidLicensePackage(_ context.Context, instID, packageID, reas
 func (m *MemStore) ListLicensePackages(_ context.Context, instID string) ([]LicensePackageRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	instID = ids.Normalize(instID)
 	out := make([]LicensePackageRecord, 0, len(m.licensePackages[instID]))
 	for _, p := range m.licensePackages[instID] {
 		out = append(out, p)
