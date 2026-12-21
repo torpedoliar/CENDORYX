@@ -1,6 +1,7 @@
 package mappack
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
@@ -10,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -896,5 +898,222 @@ func TestPermanentFailureDoesNotAutoRetryButReverifyWorks(t *testing.T) {
 	}
 	if st.State != StateReady {
 		t.Fatalf("Reverify() = %+v, want ready", st)
+	}
+}
+
+func newMultiGlyphFixture(t *testing.T, glyphCount int, pmtilesBytes []byte) *fixture {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	style := []byte(`{"version":8,"sources":{"basemap":{"type":"vector","url":"pmtiles:///v1/maps/tiles.pmtiles"}},"glyphs":"/v1/maps/glyphs/{fontstack}/{range}.pbf"}`)
+	mustWrite(t, filepath.Join(dir, "basemap.pmtiles"), pmtilesBytes)
+	mustWrite(t, filepath.Join(dir, "style.json"), style)
+
+	glyphs := make(map[string]string, glyphCount)
+	fonts := []string{"Noto Sans Regular", "Noto Sans Bold", "Noto Sans Italic"}
+	for i := 0; i < glyphCount; i++ {
+		font := fonts[i%len(fonts)]
+		lo := (i / len(fonts)) * 256
+		rel := fmt.Sprintf("%s/%d-%d.pbf", font, lo, lo+255)
+		data := []byte(fmt.Sprintf("glyph-%d", i))
+		mustWrite(t, filepath.Join(dir, "glyphs", filepath.FromSlash(rel)), data)
+		glyphs[rel] = shaHex(data)
+	}
+	m := Manifest{
+		FormatVersion: 1,
+		ID:            "id-basemap-test",
+		Version:       "2026.12.16-z15",
+		Attribution:   "© OpenStreetMap contributors",
+		License:       "ODbL-1.0",
+		MinZoom:       3,
+		MaxZoom:       14,
+		HasBuildings:  true,
+		PMTilesFile:   "basemap.pmtiles",
+		PMTilesSHA256: shaHex(pmtilesBytes),
+		StyleFile:     "style.json",
+		StyleSHA256:   shaHex(style),
+		GlyphsDir:     "glyphs",
+		Glyphs:        glyphs,
+	}
+	f := &fixture{dir: dir, manifest: m, ring: license.KeyRing{"m1": pub}, priv: priv, styleJSON: style}
+	f.resign(t)
+	return f
+}
+
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &buf
+}
+
+// Regression test for the infinite re-verification loop: 768 glyphs and repeated
+// directory-mtime touches must not change the stamp or trigger a second verification
+// across 20+ consecutive Inspect calls.
+func TestTwentyInspectsWithManyGlyphsVerifyOnce(t *testing.T) {
+	f := newMultiGlyphFixture(t, 768, []byte("synthetic-pmtiles-bytes-768"))
+	logs := captureLogs(t)
+	s := newStore(t, f.dir, f.ring)
+	s.UseCacheDir(t.TempDir())
+
+	var runs atomic.Int32
+	s.beforeSnapshot = func() { runs.Add(1) }
+
+	s.Warm()
+	if st := waitFinal(t, s); st.State != StateReady {
+		t.Fatalf("initial state = %+v, want ready", st)
+	}
+	for i := 0; i < 20; i++ {
+		if st := s.Inspect(); st.State != StateReady {
+			t.Fatalf("Inspect #%d = %+v, want ready", i+1, st)
+		}
+	}
+	// Touching directory mtimes (e.g. reads/scans on NTFS or ext4) must not churn the stamp.
+	future := time.Now().Add(5 * time.Minute)
+	_ = os.Chtimes(filepath.Join(f.dir, "glyphs"), future, future)
+	_ = os.Chtimes(f.dir, future, future)
+	for i := 0; i < 5; i++ {
+		if st := s.Inspect(); st.State != StateReady {
+			t.Fatalf("post-chtimes Inspect #%d = %+v, want ready", i+1, st)
+		}
+	}
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("verification ran %d times across 25 Inspect calls, want 1", got)
+	}
+	logText := logs.String()
+	if n := strings.Count(logText, "map package verification started"); n != 1 {
+		t.Fatalf("started log count = %d, want 1\nlogs:\n%s", n, logText)
+	}
+	if strings.Contains(logText, "map package verification restarting") {
+		t.Fatalf("unexpected restart log:\n%s", logText)
+	}
+}
+
+// Concurrent Inspect/Warm callers while a verification is active must join it rather than
+// launching a second verification.
+func TestNoConcurrentVerifications(t *testing.T) {
+	oldG := verifyGrace
+	verifyGrace = 10 * time.Millisecond
+	t.Cleanup(func() { verifyGrace = oldG })
+
+	f := newMultiGlyphFixture(t, 64, []byte("synthetic-pmtiles-concurrent"))
+	s := newStore(t, f.dir, f.ring)
+	s.UseCacheDir(t.TempDir())
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var runs atomic.Int32
+	s.beforeSnapshot = func() {
+		if runs.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		s.Warm()
+	}()
+	<-entered
+
+	for i := 0; i < 10; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			st := s.Inspect()
+			if st.State != StateVerifying && st.State != StateReady {
+				t.Errorf("concurrent Inspect = %+v", st)
+			}
+		}()
+	}
+	close(release)
+	wg.Wait()
+
+	if st := waitFinal(t, s); st.State != StateReady {
+		t.Fatalf("final state = %+v, want ready", st)
+	}
+	if got := runs.Load(); got != 1 {
+		t.Fatalf("concurrent verification count = %d, want 1", got)
+	}
+}
+
+// When the package stamp genuinely changes (e.g. style/manifest update), re-verification
+// runs once and logs the restart reason and old/new stamp digests without leaking paths.
+func TestStampChangedRestartsAndLogsReason(t *testing.T) {
+	f := newFixture(t)
+	logs := captureLogs(t)
+	s := newStore(t, f.dir, f.ring)
+	s.UseCacheDir(t.TempDir())
+
+	var runs atomic.Int32
+	s.beforeSnapshot = func() { runs.Add(1) }
+
+	if st := waitFinal(t, s); st.State != StateReady {
+		t.Fatalf("initial = %+v", st)
+	}
+
+	newStyle := []byte(`{"version":8,"name":"updated","sources":{"basemap":{"type":"vector","url":"pmtiles:///v1/maps/tiles.pmtiles"}},"glyphs":"/v1/maps/glyphs/{fontstack}/{range}.pbf"}`)
+	mustWrite(t, filepath.Join(f.dir, "style.json"), newStyle)
+	f.manifest.StyleSHA256 = shaHex(newStyle)
+	f.manifest.Version = "2026.12.2"
+	f.resign(t)
+
+	if st := waitFinal(t, s); st.State != StateReady || st.Version != "2026.12.2" {
+		t.Fatalf("updated = %+v", st)
+	}
+	if got := runs.Load(); got != 2 {
+		t.Fatalf("runs = %d, want 2", got)
+	}
+	logText := logs.String()
+	for _, want := range []string{"map package verification restarting", "reason=stamp_changed", "old_stamp=", "new_stamp=", "changed="} {
+		if !strings.Contains(logText, want) {
+			t.Fatalf("missing %q in logs:\n%s", want, logText)
+		}
+	}
+	for _, line := range strings.Split(logText, "\n") {
+		if strings.Contains(line, "restarting") && strings.Contains(line, f.dir) {
+			t.Fatalf("restart log leaked directory path: %s", line)
+		}
+	}
+}
+
+// OpenPMTiles must refuse to serve a snapshot whose size no longer matches the verified
+// source archive, and trigger clean re-verification on the next load.
+func TestOpenPMTilesRejectsTruncatedSnapshot(t *testing.T) {
+	f := newFixture(t)
+	s := newStore(t, f.dir, f.ring)
+	s.UseCacheDir(t.TempDir())
+
+	if st := waitFinal(t, s); st.State != StateReady {
+		t.Fatalf("initial = %+v", st)
+	}
+	s.mu.Lock()
+	if s.current == nil {
+		s.mu.Unlock()
+		t.Fatal("expected active snapshot")
+	}
+	s.current.size += 128
+	s.mu.Unlock()
+
+	if _, _, err := s.OpenPMTiles(); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("OpenPMTiles() = %v, want ErrNotReady", err)
+	}
+	if st := waitFinal(t, s); st.State != StateReady {
+		t.Fatalf("recovered Inspect = %+v, want ready", st)
+	}
+	r, info, err := s.OpenPMTiles()
+	if err != nil {
+		t.Fatalf("recovered OpenPMTiles() = %v", err)
+	}
+	_ = r.Close()
+	if info.Size() != int64(len("synthetic-pmtiles-bytes")) {
+		t.Fatalf("recovered size = %d", info.Size())
 	}
 }

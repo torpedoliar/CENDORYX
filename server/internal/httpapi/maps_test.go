@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -360,5 +362,50 @@ func TestMapReverifyEndpoint(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"state":"ready"`) {
 		t.Fatalf("reverify body = %s, want ready", rec.Body.String())
+	}
+}
+
+func TestMapTilesLogsOnFailureWithoutLeak(t *testing.T) {
+	var logBuf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	// 1. Missing/unready package -> INFO log without leaking directory paths or tokens.
+	emptyDir := t.TempDir()
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hMissing, cookie := mapServer(t, emptyDir, license.KeyRing{"m1": pub}, "viewer", nil)
+	if rec := mapDo(hMissing, cookie, http.MethodGet, "/v1/maps/tiles.pmtiles", nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing tiles = %d, want 404", rec.Code)
+	}
+	out := logBuf.String()
+	if !strings.Contains(out, "map asset unavailable") || !strings.Contains(out, "error_class=not_ready") {
+		t.Fatalf("expected not_ready log, got:\n%s", out)
+	}
+	if strings.Contains(out, emptyDir) || strings.Contains(out, cookie.Value) {
+		t.Fatalf("log leaked internal path or session token:\n%s", out)
+	}
+
+	// 2. Out-of-bounds Range (416) -> ERROR log without leaking paths or tokens.
+	logBuf.Reset()
+	f := newMapFixture(t)
+	hReady, cookie2 := mapServer(t, f.dir, f.ring, "viewer", nil)
+	if rec := mapDo(hReady, cookie2, http.MethodGet, "/v1/maps/config", nil); rec.Code != http.StatusOK {
+		t.Fatalf("config = %d", rec.Code)
+	}
+	logBuf.Reset()
+	rec := mapDo(hReady, cookie2, http.MethodGet, "/v1/maps/tiles.pmtiles", map[string]string{"Range": "bytes=999999-999999"})
+	if rec.Code != http.StatusRequestedRangeNotSatisfiable {
+		t.Fatalf("out-of-bounds range = %d, want 416", rec.Code)
+	}
+	out = logBuf.String()
+	if !strings.Contains(out, "level=ERROR") || !strings.Contains(out, "map tile request failed") || !strings.Contains(out, "status=416") {
+		t.Fatalf("expected ERROR 416 log, got:\n%s", out)
+	}
+	if strings.Contains(out, f.dir) || strings.Contains(out, cookie2.Value) {
+		t.Fatalf("416 log leaked path or session token:\n%s", out)
 	}
 }

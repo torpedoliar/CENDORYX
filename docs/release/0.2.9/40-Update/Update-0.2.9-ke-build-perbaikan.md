@@ -10,7 +10,7 @@ Berlaku untuk pemilik yang **sudah memasang build 0.2.9 pertama** (MSI MDM `bfb6
 
 ## 1. Perbedaan Build Pertama vs Build Perbaikan 0.2.9 `[Terverifikasi]`
 
-Build perbaikan ini membawa seluruh perbaikan integrasi lisensi & UI terkini (termasuk perbaikan halaman **Lisensi** License Server, *rekey*/*authority check*, terjemahan & alur kartu **Dicabut**, serta `AllowSameVersionUpgrades="yes"` pada MSI License Server dan Agen Windows).
+Build perbaikan ini membawa seluruh perbaikan integrasi lisensi & UI terkini (termasuk perbaikan halaman **Lisensi** License Server, *rekey*/*authority check*, terjemahan & alur kartu **Dicabut**, serta `AllowSameVersionUpgrades="yes"` pada MSI License Server dan Agen Windows) serta perbaikan verifikasi peta Windows (menghilangkan loop verifikasi berulang akibat urutan iterasi glif pada *stamp*, menyinkronkan dan membuka ulang snapshot `maps-cache` read-only dengan `FILE_SHARE_DELETE` agar ukuran NTFS tidak terbaca `0 byte`, serta pencatatan log kegagalan tile/Range; artefak MSI/tarball perlu dibangun ulang untuk memuat perbaikan peta terbaru).
 
 | Komponen | Build 0.2.9 Pertama (Lama) | Build Perbaikan 0.2.9 (Baru) |
 |---|---|---|
@@ -189,8 +189,8 @@ Invoke-RestMethod http://localhost:8080/v1/version
    - Klik tombol **Periksa sekarang** (`POST /v1/instance/license/check-now`) dan pastikan pemeriksaan berhasil tanpa kesalahan kunci otoritas.
    - Pada kondisi kartu berstatus **Dicabut** (bila diuji atau dialami), pastikan kartu menampilkan keterangan pencabutan dan menyediakan tombol aksi **Hubungkan ulang / Ganti server…** (serta opsi aktivasi ulang sesuai panduan `00-Panduan/Operasional-Lisensi.md`).
 2. Buka tampilan **Peta** (dan bila layanan baru saja start):
-   - Pastikan saat verifikasi paket peta berjalan di latar belakang, antarmuka menampilkan **progres persen (%)** (endpoint `GET /v1/maps/config` melaporkan `state: "verifying"`, `progress_bytes`, `total_bytes`), lalu menjadi siap (`"ready"`).
-   - Cek log `C:\ProgramData\Cendoryx\logs\cendoryx.log` untuk memastikan tidak ada error verifikasi peta atau kekurangan ruang disk (< 2,4 GB).
+   - Pastikan saat verifikasi paket peta berjalan di latar belakang, antarmuka menampilkan **progres persen (%)** (endpoint `GET /v1/maps/config` melaporkan `state: "verifying"`, `progress_bytes`, `total_bytes`), lalu menjadi siap (`"ready"`) dan **tetap `ready`** tanpa mengulang verifikasi di polling berikutnya.
+   - Pastikan snapshot di `C:\ProgramData\Cendoryx\data\maps-cache\cendoryx-mapsnapshot-*.pmtiles` menampilkan ukuran penuh arsip (mis. ~2,4 GB, bukan `0 byte`), dan log `C:\ProgramData\Cendoryx\logs\cendoryx.log` tidak mencatat error verifikasi peta atau kegagalan tile (`map tile request failed`).
 
 ---
 

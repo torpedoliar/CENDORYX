@@ -99,6 +99,31 @@ func writeMapConfig(w http.ResponseWriter, st mappack.Status) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// mapStatusWriter captures the HTTP status written by http.ServeContent so failed tile
+// or Range responses (such as 416 or 5xx) are logged without leaking request secrets.
+type mapStatusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *mapStatusWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *mapStatusWriter) Write(p []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *mapStatusWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 // handleMapTiles serves the verified archive. Range, HEAD and If-Range are the standard
 // library's job (http.ServeContent); the reader is a refcounted snapshot that MUST be
 // closed, which the deferred Close guarantees for every exit path.
@@ -114,8 +139,20 @@ func handleMapTiles(w http.ResponseWriter, r *http.Request, opts Options) {
 		}
 	}()
 	w.Header().Set("Cache-Control", "private, max-age=3600")
+	sw := &mapStatusWriter{ResponseWriter: w}
 	// ServeContent answers 206/416/If-Range itself and never buffers the archive.
-	http.ServeContent(w, r, "tiles.pmtiles", info.ModTime(), reader)
+	http.ServeContent(sw, r, "tiles.pmtiles", info.ModTime(), reader)
+	if sw.status >= http.StatusBadRequest {
+		logFn := slog.Info
+		if sw.status == http.StatusRequestedRangeNotSatisfiable || sw.status >= http.StatusInternalServerError {
+			logFn = slog.Error
+		}
+		logFn("map tile request failed",
+			"method", r.Method,
+			"status", sw.status,
+			"archive_bytes", info.Size(),
+			"has_range", r.Header.Get("Range") != "")
+	}
 }
 
 func handleMapStyle(w http.ResponseWriter, opts Options) {
@@ -153,9 +190,11 @@ func handleMapGlyph(w http.ResponseWriter, r *http.Request, opts Options) {
 // writeMapUnavailable answers "not available" without any internal detail: no file path,
 // no Go error chain, no hash. The config route is where the UI learns why.
 func writeMapUnavailable(w http.ResponseWriter, kind string, err error) {
-	if !errors.Is(err, mappack.ErrNotReady) {
+	if errors.Is(err, mappack.ErrNotReady) {
+		slog.Info("map asset unavailable", "kind", kind, "error_class", errorClass(err))
+	} else {
 		// Only the error class is logged, never its text, in case it carries a path.
-		slog.Warn("map asset unavailable", "kind", kind, "error_class", errorClass(err))
+		slog.Error("map asset unavailable", "kind", kind, "error_class", errorClass(err))
 	}
 	writeJSON(w, http.StatusNotFound, statusResponse{Status: "not_found", Reason: "map package is not available"})
 }

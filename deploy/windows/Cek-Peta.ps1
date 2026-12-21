@@ -620,10 +620,23 @@ function Add-Suspect([int]$score, [string]$level, [string]$title, [string]$evide
 # Analisis baris log terbaru terkait verifikasi peta
 $lastStartIdx = -1; $lastFinishIdx = -1; $lastFailIdx = -1; $lastProgIdx = -1
 $lastFailReason = ''; $lastProgPct = ''
+$lastFinishElapsedSec = -1; $lastFinishState = ''
+$verifyStartCount = 0; $verifyFinishCount = 0
 for ($i = 0; $i -lt $last40.Count; $i++) {
     $ln = $last40[$i]
-    if ($ln -match 'map package verification started') { $lastStartIdx = $i }
-    if ($ln -match 'map package verification finished') { $lastFinishIdx = $i }
+    if ($ln -match 'map package verification started') { $lastStartIdx = $i; $verifyStartCount++ }
+    if ($ln -match 'map package verification finished') {
+        $lastFinishIdx = $i
+        $verifyFinishCount++
+        if ($ln -match 'state=(\S+)') { $lastFinishState = $Matches[1] }
+        if ($ln -match 'elapsed=(\S+)') {
+            $el = $Matches[1]
+            if ($el -match '^(\d+)ms$') { $lastFinishElapsedSec = 0 }
+            elseif ($el -match '^(\d+)s$') { $lastFinishElapsedSec = [int]$Matches[1] }
+            elseif ($el -match '^(\d+)m(\d+)s$') { $lastFinishElapsedSec = ([int]$Matches[1] * 60) + [int]$Matches[2] }
+            elseif ($el -match '^(\d+)m$') { $lastFinishElapsedSec = [int]$Matches[1] * 60 }
+        }
+    }
     if ($ln -match 'map package verification failed') {
         $lastFailIdx = $i
         if ($ln -match 'reason="([^"]+)"') { $lastFailReason = $Matches[1] }
@@ -633,6 +646,8 @@ for ($i = 0; $i -lt $last40.Count; $i++) {
         if ($ln -match 'percent=(\d+)') { $lastProgPct = $Matches[1] }
     }
 }
+$fastFinish = ($lastFinishIdx -ge 0 -and $lastFinishIdx -gt $lastFailIdx -and $lastFinishElapsedSec -ge 0 -and $lastFinishElapsedSec -lt 120)
+$zeroSnapshots = @($cacheItems | Where-Object { -not $_.PSIsContainer -and $_.Name -like 'cendoryx-mapsnapshot-*' -and $_.Length -eq 0 })
 
 # Cek: ACL folder maps/data
 if ($mapsDirExists -and (($mapsAcl.HasDeny) -or ($pmAcl -and $pmAcl.HasDeny) -or (-not $mapsAcl.Readable) -or ($pmAcl -and -not $pmAcl.Readable))) {
@@ -709,6 +724,20 @@ if ($mdmVersion -and ($mdmVersion -notmatch '0\.2\.9')) {
         'Jalankan update MSI MDM 0.2.9 terbaru sebagai Administrator agar biner dan ACL peta diperbarui.'
 }
 
+# Cek: Snapshot 0 byte di maps-cache atau loop verifikasi berulang
+if ($lastFinishIdx -ge 0 -and $lastFinishIdx -gt $lastFailIdx -and $lastFinishState -eq 'ready' -and ($zeroSnapshots.Count -gt 0 -or ($cacheItems.Count -gt 0 -and $cacheTotalBytes -eq 0))) {
+    $snapNames = ($zeroSnapshots | ForEach-Object { $_.Name }) -join ', '
+    if (-not $snapNames) { $snapNames = "$($cacheItems.Count) berkas (total 0 byte)" }
+    Add-Suspect 94 'TINGGI' 'Snapshot peta di maps-cache berukuran 0 byte padahal layanan ready' `
+        "Verifikasi terakhir berstatus state=ready (layanan running=$svcRunning), namun snapshot ($snapNames) tercatat 0 byte di $cacheDir." `
+        'Perbarui server MDM ke build perbaikan 0.2.9 terbaru (memperbaiki stamp glif & sinkronisasi handle snapshot Windows), lalu restart layanan dan pastikan ukuran snapshot sesuai arsip sumber.'
+}
+if ($verifyFinishCount -ge 3 -or $verifyStartCount -ge 3) {
+    Add-Suspect 92 'TINGGI' 'Verifikasi paket peta berulang terus (looping)' `
+        "Ditemukan $verifyStartCount kali started dan $verifyFinishCount kali finished dalam 40 baris log peta terakhir." `
+        'Perbarui server MDM ke build perbaikan 0.2.9 terbaru agar stamp paket deterministik dan tidak memicu verifikasi ulang tiap polling /v1/maps/config.'
+}
+
 # Cek: Verifikasi masih berjalan N%
 if ($lastStartIdx -ge 0 -and $lastStartIdx -gt $lastFinishIdx -and $lastStartIdx -gt $lastFailIdx) {
     $pctInfo = if ($lastProgPct) { "progres terakhir $lastProgPct%" } else { 'baru dimulai' }
@@ -718,9 +747,10 @@ if ($lastStartIdx -ge 0 -and $lastStartIdx -gt $lastFinishIdx -and $lastStartIdx
 }
 
 # Cek: Snapshot macet / Windows Defender / timeout
-if ($lastFailReason -match 'timed out' -or ($defenderRealtime -eq $true -and -not $defenderExcludesCdx)) {
+# Bila log menunjukkan verifikasi selesai cepat (<120 detik), Defender bukan penyebab utama kemacetan.
+if ($lastFailReason -match 'timed out' -or ((-not $fastFinish) -and $defenderRealtime -eq $true -and -not $defenderExcludesCdx)) {
     $ev = if ($lastFailReason -match 'timed out') { 'Log mencatat verifikasi melewati batas waktu 30 menit.' }
-          else { 'Windows Defender Real-Time aktif tanpa pengecualian folder Cendoryx/maps/data.' }
+          else { 'Windows Defender Real-Time aktif tanpa pengecualian folder Cendoryx/maps/data dan verifikasi tidak selesai cepat.' }
     Add-Suspect 78 'SEDANG' 'Snapshot macet karena pemindaian antivirus atau disk lambat' $ev `
         'Tambahkan pengecualian Windows Defender untuk folder C:\ProgramData\Cendoryx dan C:\Program Files\Cendoryx lalu periksa ulang peta.'
 }

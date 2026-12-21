@@ -114,18 +114,19 @@ var (
 	// Internal error classes. They exist so Inspect can map a failure to a generic public
 	// reason without ever exposing a file name, a path or a hash; the wrapped text stays
 	// useful in logs.
-	errNotInstalled = errors.New("mappack: package not installed")
-	errUnsigned     = errors.New("mappack: manifest signature missing or untrusted")
-	errStyleURL     = errors.New("mappack: style references an external location")
-	errHashMismatch = errors.New("mappack: content hash mismatch")
-	errNotRegular   = errors.New("mappack: asset is not a regular file")
-	errVerifying    = errors.New("mappack: verification in progress")
-	errTimeout      = errors.New("mappack: verification timed out")
-	errCache        = errors.New("mappack: snapshot folder is not usable")
-	errNoSpace      = errors.New("mappack: not enough free disk space for the archive snapshot")
-	errPanicked     = errors.New("mappack: verification panicked")
-	errManifestJSON = errors.New("manifest is not valid JSON")
-	errStyleJSON    = errors.New("style is not valid JSON")
+	errNotInstalled       = errors.New("mappack: package not installed")
+	errUnsigned           = errors.New("mappack: manifest signature missing or untrusted")
+	errStyleURL           = errors.New("mappack: style references an external location")
+	errHashMismatch       = errors.New("mappack: content hash mismatch")
+	errNotRegular         = errors.New("mappack: asset is not a regular file")
+	errVerifying          = errors.New("mappack: verification in progress")
+	errTimeout            = errors.New("mappack: verification timed out")
+	errCache              = errors.New("mappack: snapshot folder is not usable")
+	errNoSpace            = errors.New("mappack: not enough free disk space for the archive snapshot")
+	errPanicked           = errors.New("mappack: verification panicked")
+	errSnapshotIncomplete = errors.New("mappack: snapshot file is incomplete")
+	errManifestJSON       = errors.New("manifest is not valid JSON")
+	errStyleJSON          = errors.New("style is not valid JSON")
 )
 
 // Manifest is the signed index of one map package. Every asset is named with its SHA-256,
@@ -201,6 +202,7 @@ type Store struct {
 // one per open reader; the file is deleted when the count reaches zero.
 type snapshot struct {
 	file *os.File
+	size int64
 	refs int
 }
 
@@ -327,6 +329,7 @@ func (s *Store) Reverify() Status {
 	s.cached = cachedPack{}
 	s.retryCount = 0
 	s.retryAt = time.Time{}
+	slog.Info("map package verification restarting", "reason", "manual_reverify")
 	s.mu.Unlock()
 	return s.Inspect()
 }
@@ -361,6 +364,8 @@ func inspectReason(err error) string {
 		return "map cache folder is not writable"
 	case errors.Is(err, errNoSpace):
 		return "not enough free disk space to verify the map package"
+	case errors.Is(err, errSnapshotIncomplete):
+		return "map package snapshot is incomplete"
 	case errors.Is(err, ErrInvalidPath):
 		return "map package contains an unsafe path"
 	case errors.Is(err, errUnsigned):
@@ -438,12 +443,20 @@ func (s *Store) loadLocked() (Status, Manifest, []byte, error) {
 	}
 	// A different stamp is a package replacement: the previous snapshot stays alive only
 	// for readers still holding it.
+	oldStamp := s.stamp
 	s.releaseCurrentLocked()
 	if stamp == "" {
 		// No readable manifest: verification fails on the first read, nothing to wait for.
-		st, m, style, snap, err := s.verify(context.Background(), root)
-		s.finishLocked(stamp, st, m, style, snap, err)
+		st, m, style, snap, snapSize, err := s.verify(context.Background(), root)
+		s.finishLocked(stamp, st, m, style, snap, snapSize, err)
 		return st, m, style, err
+	}
+	if oldStamp != "" && stamp != oldStamp {
+		slog.Info("map package verification restarting",
+			"reason", "stamp_changed",
+			"changed", stampDiff(oldStamp, stamp),
+			"old_stamp", stampDigest(oldStamp),
+			"new_stamp", stampDigest(stamp))
 	}
 	s.verifying = true
 	done := make(chan struct{})
@@ -454,11 +467,12 @@ func (s *Store) loadLocked() (Status, Manifest, []byte, error) {
 
 // verifyResult is what verify returns, so it can cross a goroutine boundary.
 type verifyResult struct {
-	st   Status
-	m    Manifest
-	body []byte
-	snap *os.File
-	err  error
+	st       Status
+	m        Manifest
+	body     []byte
+	snap     *os.File
+	snapSize int64
+	err      error
 }
 
 // runVerify hashes the package without holding the store lock, then publishes the result
@@ -483,7 +497,7 @@ func (s *Store) runVerify(root *os.Root, stamp string, done chan struct{}) {
 			}
 			ch <- r
 		}()
-		r.st, r.m, r.body, r.snap, r.err = s.verify(ctx, root)
+		r.st, r.m, r.body, r.snap, r.snapSize, r.err = s.verify(ctx, root)
 	}()
 	var r verifyResult
 	select {
@@ -511,20 +525,20 @@ func (s *Store) runVerify(root *os.Root, stamp string, done chan struct{}) {
 		}
 		return
 	}
-	s.finishLocked(stamp, r.st, r.m, r.body, r.snap, r.err)
+	s.finishLocked(stamp, r.st, r.m, r.body, r.snap, r.snapSize, r.err)
 	if r.err != nil {
 		slog.Warn("map package verification failed", "state", StateInvalid, "reason", inspectReason(r.err),
 			"error", r.err, "elapsed", time.Since(start).Round(time.Second).String())
 	} else {
 		slog.Info("map package verification finished", "state", StateReady, "version", r.m.Version,
-			"elapsed", time.Since(start).Round(time.Second).String())
+			"snapshot_bytes", r.snapSize, "elapsed", time.Since(start).Round(time.Second).String())
 	}
 }
 
 // finishLocked records a verification result and adopts its snapshot on success.
-func (s *Store) finishLocked(stamp string, st Status, m Manifest, style []byte, snap *os.File, err error) {
+func (s *Store) finishLocked(stamp string, st Status, m Manifest, style []byte, snap *os.File, snapSize int64, err error) {
 	if err == nil {
-		s.adoptLocked(snap)
+		s.adoptLocked(snap, snapSize)
 		s.retryCount = 0
 		s.retryAt = time.Time{}
 	} else if stamp != "" && isRetryableError(err) {
@@ -558,23 +572,30 @@ func (s *Store) rootLocked() (*os.Root, error) {
 	return root, nil
 }
 
-// stampLocked fingerprints the package through the root itself: the manifest and every
-// asset it names, by size and modification time. It reads the manifest only to learn the
-// asset names; a changed manifest already changes its own stamp entry.
+// stampLocked fingerprints the package deterministically and cheaply through the root
+// itself: regular-file size and mtime of manifest.json, the PMTiles archive, and the
+// style file. Directory mtimes are ignored (they churn on reads), and the 768 glyph files
+// are intentionally omitted from the stamp (manifest.json lists all glyph hashes and
+// ReadGlyph re-hashes each glyph on every read) because unsorted Go map iteration over
+// m.Glyphs previously changed the stamp on every call and triggered an endless verify loop.
 func (s *Store) stampLocked(root *os.Root) string {
 	var b strings.Builder
-	add := func(name string) {
+	add := func(role, name string) {
 		if name == "" {
 			return
 		}
 		info, err := root.Lstat(name)
 		if err != nil {
-			fmt.Fprintf(&b, "%s:absent;", name)
+			fmt.Fprintf(&b, "%s=%s:absent;", role, name)
 			return
 		}
-		fmt.Fprintf(&b, "%s:%d:%d:%s;", name, info.Size(), info.ModTime().UnixNano(), info.Mode().Type())
+		if info.IsDir() {
+			fmt.Fprintf(&b, "%s=%s:dir;", role, name)
+			return
+		}
+		fmt.Fprintf(&b, "%s=%s:%d:%d:%s;", role, name, info.Size(), info.ModTime().UnixNano(), info.Mode().Type())
 	}
-	add("manifest.json")
+	add("manifest", "manifest.json")
 	raw, err := root.ReadFile("manifest.json")
 	if err != nil {
 		return ""
@@ -584,21 +605,49 @@ func (s *Store) stampLocked(root *os.Root) string {
 		// Unparseable manifest: its own stamp is enough to notice a replacement.
 		return b.String()
 	}
-	add(m.PMTilesFile)
-	add(m.StyleFile)
-	for rel := range m.Glyphs {
-		add(path.Join(m.GlyphsDir, rel))
-	}
+	add("pmtiles", m.PMTilesFile)
+	add("style", m.StyleFile)
 	return b.String()
+}
+
+func stampDigest(stamp string) string {
+	if stamp == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(stamp))
+	return hex.EncodeToString(sum[:6])
+}
+
+func stampDiff(oldStamp, newStamp string) string {
+	parse := func(s string) map[string]string {
+		out := map[string]string{}
+		for _, part := range strings.Split(s, ";") {
+			if k, v, ok := strings.Cut(part, "="); ok && k != "" {
+				out[k] = v
+			}
+		}
+		return out
+	}
+	a, b := parse(oldStamp), parse(newStamp)
+	var changed []string
+	for _, k := range []string{"manifest", "pmtiles", "style"} {
+		if a[k] != b[k] {
+			changed = append(changed, k)
+		}
+	}
+	if len(changed) == 0 {
+		return "unknown"
+	}
+	return strings.Join(changed, ",")
 }
 
 // verify is the single validation point: signature, regular files, every asset hash,
 // and the style URL allowlist are all checked here, once per package version. It needs no
 // lock (it touches only the immutable keyring and the pinned root) and returns the
 // verified archive snapshot, which the caller adopts or discards.
-func (s *Store) verify(ctx context.Context, root *os.Root) (Status, Manifest, []byte, *os.File, error) {
-	fail := func(err error) (Status, Manifest, []byte, *os.File, error) {
-		return Status{}, Manifest{}, nil, nil, err
+func (s *Store) verify(ctx context.Context, root *os.Root) (Status, Manifest, []byte, *os.File, int64, error) {
+	fail := func(err error) (Status, Manifest, []byte, *os.File, int64, error) {
+		return Status{}, Manifest{}, nil, nil, 0, err
 	}
 	if s.beforeSnapshot != nil {
 		s.beforeSnapshot()
@@ -629,7 +678,7 @@ func (s *Store) verify(ctx context.Context, root *os.Root) (Status, Manifest, []
 
 	// Archive: copy into a private snapshot while hashing, then verify the snapshot.
 	// Readers are served the snapshot, so a later change to the package cannot reach them.
-	snapshot, err := s.snapshotArchive(ctx, root, m)
+	snapshot, snapSize, err := s.snapshotArchive(ctx, root, m)
 	if err != nil {
 		return fail(err)
 	}
@@ -674,22 +723,24 @@ func (s *Store) verify(ctx context.Context, root *os.Root) (Status, Manifest, []
 		MinZoom:      m.MinZoom,
 		MaxZoom:      m.MaxZoom,
 		HasBuildings: m.HasBuildings,
-	}, m, style, snapshot, nil
+	}, m, style, snapshot, snapSize, nil
 }
 
 // snapshotArchive copies the archive into a private file the store owns, hashing the
-// copy as it goes, and checks the copy against the manifest. The package file is never
-// served directly: whatever a writer does afterwards, the snapshot holds the verified
-// bytes. A write racing the copy changes the copy's hash and is refused, never served.
-func (s *Store) snapshotArchive(ctx context.Context, root *os.Root, m Manifest) (*os.File, error) {
+// copy as it goes, and checks the copy against the manifest and source byte size.
+// On completion it flushes (Sync), closes the writable handle (so Windows NTFS commits
+// directory-entry file size immediately instead of leaving 0 byte in directory listings),
+// and reopens read-only (with FILE_SHARE_DELETE on Windows). The package file is never
+// served directly: whatever a writer does afterwards, the snapshot holds the verified bytes.
+func (s *Store) snapshotArchive(ctx context.Context, root *os.Root, m Manifest) (*os.File, int64, error) {
 	src, err := root.Open(m.PMTilesFile)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer src.Close()
 	info, err := src.Stat()
 	if err != nil || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("%w: %s", errNotRegular, m.PMTilesFile)
+		return nil, 0, fmt.Errorf("%w: %s", errNotRegular, m.PMTilesFile)
 	}
 	total := info.Size()
 	s.progTotal.Store(total)
@@ -697,22 +748,20 @@ func (s *Store) snapshotArchive(ctx context.Context, root *os.Root, m Manifest) 
 	if dir == "" {
 		dir = os.TempDir()
 	} else if err := os.MkdirAll(dir, 0o700); err != nil {
-		return nil, fmt.Errorf("%w: %v", errCache, err)
+		return nil, 0, fmt.Errorf("%w: %v", errCache, err)
 	}
 	if free, ok := freeSpaceFn(dir); ok && free < uint64(total) {
-		return nil, fmt.Errorf("%w: need %d bytes in %s, %d free", errNoSpace, total, dir, free)
+		return nil, 0, fmt.Errorf("%w: need %d bytes in %s, %d free", errNoSpace, total, dir, free)
 	}
 	snap, err := os.CreateTemp(dir, snapshotPrefix+"*.pmtiles")
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", errCache, err)
+		return nil, 0, fmt.Errorf("%w: %v", errCache, err)
 	}
-	// The snapshot is unlinked at once: only this handle keeps it, so it lives exactly
-	// as long as the store and no name can reach it. Windows refuses the unlink while
-	// the handle is open; there the file is removed on Close instead.
-	fail := func(err error) (*os.File, error) {
+	name := snap.Name()
+	fail := func(err error) (*os.File, int64, error) {
 		snap.Close()
-		os.Remove(snap.Name())
-		return nil, err
+		os.Remove(name)
+		return nil, 0, err
 	}
 	h := sha256.New()
 	buf := make([]byte, 1<<20)
@@ -743,6 +792,9 @@ func (s *Store) snapshotArchive(ctx context.Context, root *os.Root, m Manifest) 
 			return fail(rerr)
 		}
 	}
+	if done != total {
+		return fail(fmt.Errorf("%w: copied %d of %d bytes", errSnapshotIncomplete, done, total))
+	}
 	want, err := parseHash(m.PMTilesSHA256)
 	if err != nil {
 		return fail(err)
@@ -750,10 +802,42 @@ func (s *Store) snapshotArchive(ctx context.Context, root *os.Root, m Manifest) 
 	if !bytes.Equal(h.Sum(nil), want) {
 		return fail(fmt.Errorf("%s: content does not match the manifest hash: %w", filepath.Base(m.PMTilesFile), errHashMismatch))
 	}
-	if _, err := snap.Seek(0, io.SeekStart); err != nil {
+	if err := snap.Sync(); err != nil {
 		return fail(err)
 	}
-	return snap, nil
+	if wInfo, err := snap.Stat(); err != nil {
+		return fail(err)
+	} else if wInfo.Size() != total {
+		return fail(fmt.Errorf("%w: snapshot size %d != source %d", errSnapshotIncomplete, wInfo.Size(), total))
+	}
+	if err := snap.Close(); err != nil {
+		_ = os.Remove(name)
+		return nil, 0, err
+	}
+	ro, err := openSnapshotReadOnly(name)
+	if err != nil {
+		_ = os.Remove(name)
+		return nil, 0, fmt.Errorf("%w: %v", errCache, err)
+	}
+	roInfo, err := ro.Stat()
+	if err != nil || !roInfo.Mode().IsRegular() || roInfo.Size() != total {
+		gotSize := int64(-1)
+		if roInfo != nil {
+			gotSize = roInfo.Size()
+		}
+		ro.Close()
+		_ = os.Remove(name)
+		if err != nil {
+			return nil, 0, fmt.Errorf("%w: %v", errSnapshotIncomplete, err)
+		}
+		return nil, 0, fmt.Errorf("%w: reopened snapshot size %d != source %d", errSnapshotIncomplete, gotSize, total)
+	}
+	if _, err := ro.Seek(0, io.SeekStart); err != nil {
+		ro.Close()
+		_ = os.Remove(name)
+		return nil, 0, err
+	}
+	return ro, total, nil
 }
 
 // discardSnapshot closes and deletes a snapshot that will not be kept.
@@ -765,11 +849,11 @@ func discardSnapshot(f *os.File) {
 
 // adoptLocked makes snap the current archive with the store's own reference. Any
 // previous current snapshot keeps the references its readers hold.
-func (s *Store) adoptLocked(snap *os.File) {
+func (s *Store) adoptLocked(snap *os.File, size int64) {
 	if s.snapshots == nil {
 		s.snapshots = map[*snapshot]struct{}{}
 	}
-	entry := &snapshot{file: snap, refs: 1}
+	entry := &snapshot{file: snap, size: size, refs: 1}
 	s.snapshots[entry] = struct{}{}
 	s.current = entry
 }
@@ -1082,6 +1166,14 @@ func (s *Store) OpenPMTiles() (*Reader, os.FileInfo, error) {
 	info, err := s.current.file.Stat()
 	if err != nil {
 		return nil, nil, err
+	}
+	if info.Size() != s.current.size {
+		slog.Error("map package snapshot size mismatch on open",
+			"snapshot_bytes", info.Size(), "expected_bytes", s.current.size)
+		s.releaseCurrentLocked()
+		s.stamp = ""
+		s.cached = cachedPack{err: errSnapshotIncomplete}
+		return nil, nil, fmt.Errorf("%w: %v", ErrNotReady, errSnapshotIncomplete)
 	}
 	s.current.refs++
 	return &Reader{
