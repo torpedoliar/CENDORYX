@@ -1214,6 +1214,7 @@ export const id: Shape<typeof en> = {
     "offlineLong": "{{n}} offline > 24 jam",
     "map": "Lokasi",
     "mapNote": "Peta dasar offline · Natural Earth",
+    "mapNoCoordsHint": "Isi koordinat lokasi agar tampil di peta",
     "mapFallback": {
       "missing": "Paket peta belum terpasang",
       "invalid": "Paket peta tidak valid",

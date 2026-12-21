@@ -15,6 +15,7 @@ import { fmtAgo } from '../../lib/format'
 import { ENROLLMENT_ISSUE_ROLES, POLICY_WRITE_ROLES } from '../../lib/roles'
 import { licenseBlocksEnrollment, licenseWriteState, KNOWN_LICENSE_STATES } from '../../lib/licenseReadiness'
 import { SiteMap, type MapSite } from '../../components/SiteMap'
+import { hasValidSiteCoords } from '../../lib/siteMapCamera'
 import { LiveOverviewStrip } from './LiveOverviewStrip'
 
 /** Where a checklist step sends the admin; the typed router rejects a union target. */
@@ -102,7 +103,7 @@ export function LiveOverviewBody() {
     if (!sites) return []
     const fleet = devices ?? []
     return sites
-      .filter((s) => s.latitude != null && s.longitude != null)
+      .filter((s) => hasValidSiteCoords(s.latitude, s.longitude))
       .map((s) => {
         const own = fleet.filter((d) => d.site_id === s.id)
         const online = own.filter((d) => d.connection_state === 'online').length

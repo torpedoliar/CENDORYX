@@ -1211,6 +1211,7 @@ export const en = {
     "offlineLong": "{{n}} offline > 24 h",
     "map": "Sites",
     "mapNote": "Offline basemap · Natural Earth",
+    "mapNoCoordsHint": "Set site coordinates to display them on the map",
     "mapFallback": {
       "missing": "Map package not installed",
       "invalid": "Map package invalid",

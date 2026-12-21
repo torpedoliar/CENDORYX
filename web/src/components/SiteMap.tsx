@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { LngLatBounds, Map as MlMap, Marker, addProtocol, removeProtocol, setWorkerUrl, type StyleSpecification } from 'maplibre-gl'
 import workerSrc from 'maplibre-gl/dist/maplibre-gl-worker.mjs?raw'
@@ -8,6 +8,14 @@ import { useTranslation } from 'react-i18next'
 import { usePrefs } from '../lib/prefs'
 import { cx } from './ui'
 import { fetchMapConfig, reverifyMapConfig, resolveApiBase, type ApiMapConfig } from '../lib/api'
+import {
+  DEFAULT_INDONESIA_CENTER,
+  DEFAULT_INDONESIA_ZOOM,
+  DEFAULT_MIN_ZOOM,
+  hasValidSiteCoords,
+  selectSiteMapCamera,
+  type PMTilesHeaderMeta,
+} from '../lib/siteMapCamera'
 import geo from '../mock/geo-sea.json'
 
 // Embed the MapLibre worker as a Blob URL so the map also renders from a double-clicked file:// HTML
@@ -18,7 +26,8 @@ import geo from '../mock/geo-sea.json'
 const classicWorker = workerSrc.replace(/export\s*\{[^}]*\};?\s*(\/\/# sourceMappingURL=.*)?\s*$/, '')
 setWorkerUrl(URL.createObjectURL(new Blob([classicWorker], { type: 'text/javascript' })) + '#.cjs')
 
-export type MapSite = { id: string; name: string; lat: number; lng: number; total: number; online: number; worst: 'online' | 'warning' | 'danger' | 'offline' }
+export type MapSite = { id: string; name: string; lat?: number | null; lng?: number | null; total: number; online: number; worst: 'online' | 'warning' | 'danger' | 'offline' }
+type ValidMapSite = MapSite & { lat: number; lng: number }
 
 /**
  * Offline-first site map (ADR 0013). The embedded Natural Earth basemap always works with
@@ -196,6 +205,7 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
   const [tilted, setTilted] = useState(false)
   const [webglFailed, setWebglFailed] = useState(false)
   const [config, setConfig] = useState<ApiMapConfig | null>(null)
+  const [headerMeta, setHeaderMeta] = useState<PMTilesHeaderMeta | null>(null)
   const [state, setState] = useState<MapState>('loading')
   const [retrying, setRetrying] = useState(false)
   const [pollNonce, setPollNonce] = useState(0)
@@ -206,6 +216,14 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
   const attached = state === 'ready' && config != null && config.state === 'ready'
   const mapMode: MapMode = attached ? (tilted ? 'package-3d' : 'package-2d') : 'basemap-2d'
   const withBuildings = attached && config?.has_buildings === true
+  const validSites = useMemo(
+    () => sites.filter((s): s is ValidMapSite => hasValidSiteCoords(s.lat, s.lng)),
+    [sites],
+  )
+  const cameraPlan = useMemo(
+    () => selectSiteMapCamera({ sites: validSites, attached, config, header: headerMeta }),
+    [validSites, attached, config, headerMeta],
+  )
 
   // Resolve the package once per page: the same ?api= base the rest of the dashboard uses.
   const base = resolveApiBase()
@@ -241,13 +259,38 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
       .finally(() => setRetrying(false))
   }
 
-  const fit = (animate = true) => {
-    if (!map.current || sites.length === 0) return
-    const b = new LngLatBounds()
-    sites.forEach((s) => b.extend([s.lng, s.lat]))
+  const applyCamera = (animate = true) => {
+    const m = map.current
+    if (!m) return
+    m.setMinZoom(cameraPlan.minZoom)
     setTilted(false)
-    map.current.fitBounds(b, { padding: { top: 110, bottom: 50, left: 110, right: 110 }, maxZoom: attached ? 14 : 9, duration: animate ? 600 : 0, bearing: 0, pitch: 0 })
+    const duration = animate ? 600 : 0
+    if (cameraPlan.kind === 'fit-sites') {
+      const [w, s, e, n] = cameraPlan.bounds
+      m.fitBounds([[w, s], [e, n]], {
+        padding: { top: 110, bottom: 50, left: 110, right: 110 },
+        maxZoom: cameraPlan.maxZoom,
+        duration,
+        bearing: 0,
+        pitch: 0,
+      })
+    } else if (cameraPlan.kind === 'fit-package') {
+      const [w, s, e, n] = cameraPlan.bounds
+      m.fitBounds([[w, s], [e, n]], {
+        padding: 24,
+        maxZoom: cameraPlan.maxZoom,
+        duration,
+        bearing: 0,
+        pitch: 0,
+      })
+    } else if (animate) {
+      m.easeTo({ center: cameraPlan.center, zoom: cameraPlan.zoom, bearing: 0, pitch: 0, duration })
+    } else {
+      m.jumpTo({ center: cameraPlan.center, zoom: cameraPlan.zoom, bearing: 0, pitch: 0 })
+    }
   }
+  const applyCameraRef = useRef(applyCamera)
+  applyCameraRef.current = applyCamera
 
   const toggleTilt = () => {
     const m = map.current
@@ -269,7 +312,8 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
     let m: MlMap
     try {
       m = new MlMap({
-        container: el.current, style: styleFor(theme), center: [110, -6.5], zoom: 4.6,
+        container: el.current, style: styleFor(theme), center: DEFAULT_INDONESIA_CENTER, zoom: DEFAULT_INDONESIA_ZOOM,
+        minZoom: DEFAULT_MIN_ZOOM,
         attributionControl: false, dragRotate: true, pitchWithRotate: true, renderWorldCopies: false,
         maxBounds: [[85, -20], [150, 16]],
       })
@@ -282,7 +326,7 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
     // A context that dies later (driver reset, too many contexts) degrades like no WebGL.
     const onCtxLost = () => setWebglFailed(true)
     m.getCanvas().addEventListener('webglcontextlost', onCtxLost)
-    m.on('load', () => { fit(false); setView((v) => v + 1) })
+    m.on('load', () => { applyCameraRef.current(false); setView((v) => v + 1) })
     m.on('moveend', () => setView((v) => v + 1))
     return () => {
       m.getCanvas().removeEventListener('webglcontextlost', onCtxLost)
@@ -292,11 +336,21 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Re-apply camera when valid sites, package attachment, or package header coverage change.
+  const cameraKey = JSON.stringify(cameraPlan)
+  useEffect(() => {
+    if (!mapReady) return
+    applyCameraRef.current(false)
+  }, [mapReady, cameraKey])
+
   // Attach the verified package once it is ready; remove it again on any failure.
   useEffect(() => {
     const m = map.current
     if (!m || !mapReady || webglFailed) return
-    if (!attached || !config) return
+    if (!attached || !config) {
+      setHeaderMeta(null)
+      return
+    }
     const c = new AbortController()
     let cancelled = false
     void (async () => {
@@ -391,12 +445,22 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
         // that inside a rejected promise rather than as a map error event, so the archive
         // header is fetched directly once the style is attached. Failure means the whole
         // package is unusable and the 2D basemap belongs on the canvas.
-        void tiles.getHeader().catch(() => {
-          if (cancelled) return
-          if (mapErrorCleanup.current) { mapErrorCleanup.current(); mapErrorCleanup.current = null }
-          m.setStyle(styleFor(theme))
-          setState('rangefailed')
-        })
+        void tiles.getHeader()
+          .then((h) => {
+            if (cancelled) return
+            setHeaderMeta({
+              minLon: h.minLon, minLat: h.minLat, maxLon: h.maxLon, maxLat: h.maxLat,
+              centerLon: h.centerLon, centerLat: h.centerLat, centerZoom: h.centerZoom,
+              minZoom: h.minZoom, maxZoom: h.maxZoom,
+            })
+          })
+          .catch(() => {
+            if (cancelled) return
+            if (mapErrorCleanup.current) { mapErrorCleanup.current(); mapErrorCleanup.current = null }
+            setHeaderMeta(null)
+            m.setStyle(styleFor(theme))
+            setState('rangefailed')
+          })
       } catch (err) {
         if (!cancelled) {
           if (mapErrorCleanup.current) { mapErrorCleanup.current(); mapErrorCleanup.current = null }
@@ -433,9 +497,9 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
     queueMicrotask(() => old.forEach((x) => x.root.unmount()))
     old.forEach((x) => x.m.remove())
     // Greedy pixel clustering: sites closer than 150 px on screen share one pin.
-    const clusters: MapSite[][] = []
+    const clusters: ValidMapSite[][] = []
     const centers: { x: number; y: number }[] = []
-    for (const s of sites) {
+    for (const s of validSites) {
       const p = m.project([s.lng, s.lat])
       const i = centers.findIndex((c) => Math.hypot(c.x - p.x, c.y - p.y) < 150)
       if (i >= 0) clusters[i].push(s)
@@ -459,7 +523,7 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
       }
       return { m: new Marker({ element: node, anchor: 'bottom' }).setLngLat([lng, lat]).addTo(m), root }
     })
-  }, [sites, selected, onSelect, view, t])
+  }, [validSites, selected, onSelect, view, t])
 
   // Expose the live map for tests and diagnostics (no data leaves the page).
   useEffect(() => {
@@ -483,7 +547,7 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
           {sites.map((s) => (
             <li key={s.id} className="flex flex-wrap items-center gap-2 px-4 py-2 text-[13px]">
               <span className="font-medium text-ink">{s.name}</span>
-              <span className="font-mono text-[12px] text-ink-3">{s.lat.toFixed(4)}, {s.lng.toFixed(4)}</span>
+              <span className="font-mono text-[12px] text-ink-3">{hasValidSiteCoords(s.lat, s.lng) ? `${s.lat!.toFixed(4)}, ${s.lng!.toFixed(4)}` : '—'}</span>
               <span className="ml-auto text-[12px] text-ink-3">{t('overview.onlineOf', { on: s.online, total: s.total })}</span>
             </li>
           ))}
@@ -502,23 +566,32 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
         {attached && (
           <MapBtn label={tilted ? t('overview.map2d') : t('overview.map3d')} onClick={toggleTilt} active={tilted} testId="map-3d-toggle"><Box className="size-4" /></MapBtn>
         )}
-        <MapBtn label={t('overview.fitAll')} onClick={() => fit()}><Maximize2 className="size-3.5" /></MapBtn>
+        <MapBtn label={t('overview.fitAll')} onClick={() => applyCamera(true)}><Maximize2 className="size-3.5" /></MapBtn>
       </div>
-      {statusBadge && (
-        <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-2">
-          <div data-testid="map-status-badge" role="status" className="rounded-ctl border border-line bg-surface/95 px-2.5 py-1 text-[12px] text-ink-2 shadow-sm">
-            {statusBadge}
-          </div>
-          {(state === 'invalid' || state === 'rangefailed' || state === 'unreadable') && (
-            <button
-              type="button"
-              data-testid="map-reverify-btn"
-              disabled={retrying}
-              onClick={reverify}
-              className="pointer-events-auto cursor-pointer rounded-ctl border border-line bg-surface/95 px-2.5 py-1 text-[12px] font-medium text-ink shadow-sm hover:bg-sunken disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {t('overview.mapFallback.retry')}
-            </button>
+      {(statusBadge || validSites.length === 0) && (
+        <div className="pointer-events-none absolute top-3 right-14 left-3 flex flex-col items-start gap-1.5">
+          {statusBadge && (
+            <div className="flex flex-wrap items-center gap-2">
+              <div data-testid="map-status-badge" role="status" className="rounded-ctl border border-line bg-surface/95 px-2.5 py-1 text-[12px] text-ink-2 shadow-sm">
+                {statusBadge}
+              </div>
+              {(state === 'invalid' || state === 'rangefailed' || state === 'unreadable') && (
+                <button
+                  type="button"
+                  data-testid="map-reverify-btn"
+                  disabled={retrying}
+                  onClick={reverify}
+                  className="pointer-events-auto cursor-pointer rounded-ctl border border-line bg-surface/95 px-2.5 py-1 text-[12px] font-medium text-ink shadow-sm hover:bg-sunken disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {t('overview.mapFallback.retry')}
+                </button>
+              )}
+            </div>
+          )}
+          {validSites.length === 0 && (
+            <div data-testid="map-no-coords-hint" className="max-w-full truncate rounded-ctl border border-line bg-surface/95 px-2.5 py-1 text-[12px] text-ink-2 shadow-sm">
+              {t('overview.mapNoCoordsHint')}
+            </div>
           )}
         </div>
       )}

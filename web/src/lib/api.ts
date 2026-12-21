@@ -1548,6 +1548,9 @@ export type ApiMapConfig = {
   license?: string
   min_zoom?: number
   max_zoom?: number
+  bounds?: [number, number, number, number]
+  center?: [number, number]
+  center_zoom?: number
   has_buildings?: boolean
   /** Bytes hashed so far / archive size while state is "verifying". */
   progress_bytes?: number
