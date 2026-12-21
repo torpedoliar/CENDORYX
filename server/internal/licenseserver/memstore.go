@@ -1656,7 +1656,7 @@ func (m *MemStore) RecordCheckInWithCaps(_ context.Context, payload CheckInPaylo
 		needsConvert := false
 		var v2ToConvert *license.Payload
 		var convertTrial bool
-		if latestSet != nil && latestSet.FormatVersion == 2 {
+		if latestSet != nil && latestSet.FormatVersion == 2 && (latestLic == nil || latestLic.RevokedAt == nil) {
 			var f license.File
 			if json.Unmarshal(latestSet.SignedFile, &f) == nil && f.License.Edition != "" {
 				lp := f.License
