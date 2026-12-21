@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -414,6 +413,11 @@ func TestMigration0067BackfillCoversInstanceLicenseAndSkipsV1(t *testing.T) {
 	}{
 		{name: "instance_license_only", instanceLic: true, wantProjected: true},
 		{name: "v1_only_skipped", signedFile: `{"license":{"instance_id":"0f0e0d0c-1111-4222-8333-444455556666","seats":10,"edition":"essential","term":"monthly","issued_at":"2026-06-01T10:30:15Z","expires_at":"2026-07-01T10:30:15Z"},"signature":"AAAA"}`, wantProjected: false},
+		// LOW-3 (re-review of 5ade29b): priority 1 (license.signed_file) is present but is a
+		// v1 artifact, while priority 2 (instance_license) holds a v2 payload.
+		// ResolveEffectiveLicense stops at the present priority-1 source, so the backfill
+		// must NOT fall through to instance_license: nothing is projected.
+		{name: "v1_signed_file_blocks_instance_license_v2", signedFile: `{"license":{"instance_id":"0f0e0d0c-1111-4222-8333-444455556666","seats":10,"edition":"essential","term":"monthly","issued_at":"2026-06-01T10:30:15Z","expires_at":"2026-07-01T10:30:15Z"},"signature":"AAAA"}`, instanceLic: true, wantProjected: false},
 		{name: "nanosecond_package_thru_signed_file", signedFile: `{"license":{"format_version":2,"instance_id":"0f0e0d0c-1111-4222-8333-444455556666","instance_key_fingerprint":"` + strings.Repeat("ab", 32) + `","key_id":"k1","seats":20,"edition":"professional","term":"annual","issued_at":"2026-06-01T10:30:15.123456789Z","expires_at":"2027-06-01T10:30:15Z"},"signature":"AAAA"}`, wantProjected: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -609,10 +613,34 @@ func TestInstallLicenseSetEmptyTableRace(t *testing.T) {
 	}
 }
 
-// TestRecordLegacyV2LicenseSetSyncsSignedFileAndNotifies (LOW-1 regression): the legacy
-// recorder writes instance_settings['license.signed_file'] in the same transaction and
-// emits the settings NOTIFY; an older/equal v2 keeps the projection but still converges
-// signed_file.
+// --- helpers for the RecordLegacyV2LicenseSet regressions ---------------------------
+
+func v2FilePayload(t *testing.T, raw []byte) license.Payload {
+	t.Helper()
+	var f license.File
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatalf("decode v2 file: %v", err)
+	}
+	return f.License
+}
+
+// effectiveV2 resolves the installed license through the production evaluator and
+// asserts it is a verified Payload (so the test compares what users actually get).
+func effectiveV2(t *testing.T, app *PG, now time.Time) license.Payload {
+	t.Helper()
+	eff := app.ResolveEffectiveLicense(context.Background(), "", now)
+	if eff.Error != nil {
+		t.Fatalf("ResolveEffectiveLicense: %v", eff.Error)
+	}
+	if eff.Payload == nil {
+		t.Fatalf("ResolveEffectiveLicense returned no payload (status=%s)", eff.Status)
+	}
+	return *eff.Payload
+}
+
+// TestRecordLegacyV2LicenseSetSyncsSignedFileAndNotifies (LOW-1 regression): the first
+// legacy record writes instance_settings['license.signed_file'] in the same transaction
+// and emits the settings NOTIFY so other processes reload.
 func TestRecordLegacyV2LicenseSetSyncsSignedFileAndNotifies(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -644,6 +672,9 @@ func TestRecordLegacyV2LicenseSetSyncsSignedFileAndNotifies(t *testing.T) {
 	if err != nil || string(settings[SettingLicenseSignedFile]) == "" {
 		t.Fatalf("signed_file not written by RecordLegacyV2LicenseSet: %v", err)
 	}
+	if got := v2FilePayload(t, settings[SettingLicenseSignedFile]); got.Seats != 7 || got.Edition != "essential" {
+		t.Fatalf("first record wrote the wrong signed_file payload: %+v", got)
+	}
 	notified := false
 	for i := 0; i < 4; i++ {
 		waitCtx, cancelWait := context.WithTimeout(ctx, 300*time.Millisecond)
@@ -660,24 +691,142 @@ func TestRecordLegacyV2LicenseSetSyncsSignedFileAndNotifies(t *testing.T) {
 	if !notified {
 		t.Fatal("no settings NOTIFY emitted for license.signed_file")
 	}
-	// Re-recording the same/older v2 keeps the projection (legacy floor) without error.
-	older := v2
-	older.IssuedAt = t0.Add(-time.Hour)
-	if err := mig.RecordLegacyV2LicenseSet(ctx, signV2File(t, priv, older), older, t0); err != nil {
-		t.Fatalf("older re-record: %v", err)
+}
+
+// TestRecordLegacyV2LicenseSetDoesNotRegressSignedFile (HIGH regression from re-review
+// of 5ade29b): an older v2 payload (issued_at <= installed) must NEVER replace the
+// instance_settings['license.signed_file'] artifact (priority 1 of
+// ResolveEffectiveLicense) when license_set holds a newer/equal projection.
+//   - synced setting  -> setting stays on the installed newer artifact;
+//   - empty setting   -> setting is healed from the INSTALLED projection (cur.SignedFile),
+//     never from the incoming older raw;
+//   - equal issued_at -> treated as not newer (legacy floor keeps the projection);
+//   - newer payload   -> replaces both projection and setting.
+//
+// Older and newer differ in seats, edition, term and expires_at so every check is
+// semantic (through ResolveEffectiveLicense), not a date substring.
+func TestRecordLegacyV2LicenseSetDoesNotRegressSignedFile(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	_, _, app, mig, _ := openIsolatedLicenseSetDB(t, ctx, "0067")
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if cur, _ := app.GetInstalledLicenseSet(ctx); cur == nil || !cur.IssuedAt.Equal(t0) {
-		t.Fatalf("older v2 changed projection: %+v", cur)
-	}
-	// The older v2 must not overwrite the newer installed signed_file.
+	fpSum := sha256.Sum256(pub)
+	fp := hex.EncodeToString(fpSum[:])
+	instID := "66666666-7777-4888-8999-aaaaaaaaaaaa"
+	ring := license.KeyRing{"k1": pub}
+	app.SetLicenseVerifier(ring, func() (string, string) { return instID, fp }, license.Policy{})
+
+	t0 := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	expNew := t0.AddDate(1, 0, 0)
+	expOld := t0.AddDate(0, 1, 0)
+	newer := license.Payload{FormatVersion: 2, InstanceID: instID, InstanceKeyFingerprint: fp, KeyID: "k1", Seats: 50, Edition: "professional", Term: "annual", IssuedAt: t0, ExpiresAt: &expNew}
+	older := license.Payload{FormatVersion: 2, InstanceID: instID, InstanceKeyFingerprint: fp, KeyID: "k1", Seats: 7, Edition: "essential", Term: "monthly", IssuedAt: t0.Add(-time.Hour), ExpiresAt: &expOld}
+	newerRaw := signV2File(t, priv, newer)
 	olderRaw := signV2File(t, priv, older)
-	settingsAfter, err := app.ListInstanceSettings(ctx)
-	if err != nil || !strings.Contains(string(settingsAfter[SettingLicenseSignedFile]), exp.Format("2006-01-02")) {
-		t.Fatalf("older v2 overwrote signed_file: %v", err)
+
+	assertEffective := func(want license.Payload) {
+		t.Helper()
+		got := effectiveV2(t, app, t0.Add(time.Hour))
+		if got.Seats != want.Seats || got.Edition != want.Edition || got.Term != want.Term || !got.IssuedAt.Equal(want.IssuedAt) {
+			t.Fatalf("effective license = seats %d %s %s issued %s, want seats %d %s %s issued %s",
+				got.Seats, got.Edition, got.Term, got.IssuedAt.Format(time.RFC3339), want.Seats, want.Edition, want.Term, want.IssuedAt.Format(time.RFC3339))
+		}
+		if got.ExpiresAt == nil || want.ExpiresAt == nil || !got.ExpiresAt.Equal(*want.ExpiresAt) {
+			t.Fatalf("effective expires_at = %v, want %v", got.ExpiresAt, want.ExpiresAt)
+		}
 	}
-	if bytes.Equal(bytes.TrimSpace(settingsAfter[SettingLicenseSignedFile]), bytes.TrimSpace(olderRaw)) {
-		t.Fatal("older v2 replaced the installed signed_file")
+	assertSettingPayload := func(want license.Payload) {
+		t.Helper()
+		settings, err := app.ListInstanceSettings(ctx)
+		if err != nil {
+			t.Fatalf("ListInstanceSettings: %v", err)
+		}
+		got := v2FilePayload(t, settings[SettingLicenseSignedFile])
+		if got.Seats != want.Seats || got.Edition != want.Edition || got.Term != want.Term || !got.IssuedAt.Equal(want.IssuedAt) {
+			t.Fatalf("instance_settings signed_file = seats %d %s %s issued %s, want seats %d %s %s issued %s",
+				got.Seats, got.Edition, got.Term, got.IssuedAt.Format(time.RFC3339), want.Seats, want.Edition, want.Term, want.IssuedAt.Format(time.RFC3339))
+		}
 	}
+	assertProjectionPayload := func(want license.Payload) {
+		t.Helper()
+		cur, err := app.GetInstalledLicenseSet(ctx)
+		if err != nil || cur == nil {
+			t.Fatalf("GetInstalledLicenseSet = %+v, %v", cur, err)
+		}
+		got := v2FilePayload(t, cur.SignedFile)
+		if got.Seats != want.Seats || got.Edition != want.Edition || !got.IssuedAt.Equal(want.IssuedAt) {
+			t.Fatalf("license_set projection = seats %d %s issued %s, want seats %d %s issued %s",
+				got.Seats, got.Edition, got.IssuedAt.Format(time.RFC3339), want.Seats, want.Edition, want.IssuedAt.Format(time.RFC3339))
+		}
+	}
+
+	// 1. Newer recorded and synced: setting == projection == newer.
+	if err := mig.RecordLegacyV2LicenseSet(ctx, newerRaw, newer, t0); err != nil {
+		t.Fatalf("record newer: %v", err)
+	}
+	assertSettingPayload(newer)
+	assertProjectionPayload(newer)
+	assertEffective(newer)
+
+	// 2. Synced state + older replay: both artifacts must stay on newer.
+	if err := mig.RecordLegacyV2LicenseSet(ctx, olderRaw, older, t0); err != nil {
+		t.Fatalf("older replay (synced): %v", err)
+	}
+	assertSettingPayload(newer)
+	assertProjectionPayload(newer)
+	assertEffective(newer)
+
+	// 3. Equal issued_at but different content is NOT newer (legacy floor keeps installed).
+	equalPayload := license.Payload{FormatVersion: 2, InstanceID: instID, InstanceKeyFingerprint: fp, KeyID: "k1", Seats: 9, Edition: "essential", Term: "monthly", IssuedAt: t0, ExpiresAt: &expOld}
+	if err := mig.RecordLegacyV2LicenseSet(ctx, signV2File(t, priv, equalPayload), equalPayload, t0); err != nil {
+		t.Fatalf("equal issued_at replay: %v", err)
+	}
+	assertSettingPayload(newer)
+	assertProjectionPayload(newer)
+	assertEffective(newer)
+
+	// 4. Empty setting + older payload: the setting is healed from the installed newer
+	//    projection (cur.SignedFile), never from the incoming older raw.
+	if _, err := mig.pool.Exec(ctx, `DELETE FROM instance_settings WHERE key = $1`, SettingLicenseSignedFile); err != nil {
+		t.Fatalf("clear signed_file: %v", err)
+	}
+	if err := mig.RecordLegacyV2LicenseSet(ctx, olderRaw, older, t0); err != nil {
+		t.Fatalf("older replay (empty setting): %v", err)
+	}
+	assertSettingPayload(newer)
+	assertProjectionPayload(newer)
+	assertEffective(newer)
+
+	// 5. Empty setting + equal issued_at also heals to the installed newer artifact.
+	if _, err := mig.pool.Exec(ctx, `DELETE FROM instance_settings WHERE key = $1`, SettingLicenseSignedFile); err != nil {
+		t.Fatalf("clear signed_file again: %v", err)
+	}
+	if err := mig.RecordLegacyV2LicenseSet(ctx, signV2File(t, priv, equalPayload), equalPayload, t0); err != nil {
+		t.Fatalf("equal replay (empty setting): %v", err)
+	}
+	assertSettingPayload(newer)
+	assertEffective(newer)
+
+	// 6. A strictly newer payload replaces both projection and setting.
+	expNewest := t0.AddDate(2, 0, 0)
+	newest := license.Payload{FormatVersion: 2, InstanceID: instID, InstanceKeyFingerprint: fp, KeyID: "k1", Seats: 80, Edition: "enterprise", Term: "annual", IssuedAt: t0.Add(48 * time.Hour), ExpiresAt: &expNewest}
+	if err := mig.RecordLegacyV2LicenseSet(ctx, signV2File(t, priv, newest), newest, t0.Add(48*time.Hour)); err != nil {
+		t.Fatalf("record newest: %v", err)
+	}
+	assertSettingPayload(newest)
+	assertProjectionPayload(newest)
+	assertEffective(newest)
+
+	// 7. And an older payload after that must not regress the newer newest state either.
+	if err := mig.RecordLegacyV2LicenseSet(ctx, newerRaw, newer, t0.Add(49*time.Hour)); err != nil {
+		t.Fatalf("older replay after newest: %v", err)
+	}
+	assertSettingPayload(newest)
+	assertProjectionPayload(newest)
+	assertEffective(newest)
 }
 
 // TestInstallLicenseSetWaitsForLicenseSetLock (HIGH-3 deterministic regression): every

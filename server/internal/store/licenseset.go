@@ -1,7 +1,6 @@
 package store
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -186,14 +185,18 @@ func (p *PG) RecordLegacyV2LicenseSet(ctx context.Context, raw []byte, payload l
 		}
 		if cur.FormatVersion == 2 && cur.Sequence == 0 && !payload.IssuedAt.UTC().After(cur.IssuedAt.UTC()) {
 			// Legacy CheckReplacementFloor keeps the installed (newer or equal) projection.
-			// Converge only a missing/matching signed_file; never overwrite a newer installed
-			// signed_file with this older payload.
+			// The incoming artifact is older or equal and must never reach
+			// instance_settings['license.signed_file'] (priority 1 of
+			// ResolveEffectiveLicense): a synced setting is left untouched, and an empty
+			// setting is healed from the installed projection cur.SignedFile — never
+			// from raw. A populated setting that differs from the projection is left as
+			// is (reconciling a divergent authoritative artifact is the caller's job).
 			current, qerr := readSignedFileTx(ctx, tx)
 			if qerr != nil {
 				return qerr
 			}
-			if len(current) == 0 || bytes.Equal(bytes.TrimSpace(current), bytes.TrimSpace(cur.SignedFile)) {
-				if err := putLicenseSignedFileTx(ctx, tx, raw, now); err != nil {
+			if len(current) == 0 && len(cur.SignedFile) > 0 {
+				if err := putLicenseSignedFileTx(ctx, tx, []byte(cur.SignedFile), now); err != nil {
 					return err
 				}
 				return tx.Commit(ctx)

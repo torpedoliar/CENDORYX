@@ -70,11 +70,15 @@ LANGUAGE sql IMMUTABLE STRICT AS $$
 $$;
 
 -- One-time backfill: the installed legacy v2 artifact becomes set format_version=2,
--- sequence=0 with one base package. Priority 1 is instance_settings['license.signed_file']
--- (stored shape {"license": {...}, "signature": ...}); when absent, priority 2 is the
--- singleton instance_license row (license_payload = the canonical payload). Only v2
--- artifacts are projected (a v1 payload has no format_version=2 and is skipped). The
--- stored v2 file itself is not modified. Idempotent: ON CONFLICT (singleton) DO NOTHING.
+-- sequence=0 with one base package. The source priority mirrors ResolveEffectiveLicense
+-- (store/license.go): priority 1 is instance_settings['license.signed_file'] (stored
+-- shape {"license": {...}, "signature": ...}); ONLY when that key is absent does
+-- priority 2 apply — the singleton instance_license row (license_payload = the canonical
+-- payload). Source selection happens BEFORE the format check: a present priority-1
+-- artifact wins the slot even when it is not a v2 payload (e.g. v1 or corrupt), in which
+-- case nothing is projected and priority 2 is NOT consulted. Only valid v2 payloads
+-- (format_version = 2 with the required fields) are projected; the stored artifact itself
+-- is not modified. Idempotent: ON CONFLICT (singleton) DO NOTHING.
 INSERT INTO license_set (singleton, format_version, set_id, sequence, key_id, issued_at, canonical_sha256, signed_file, installed_at)
 SELECT true, 2,
        (c.doc->'license'->>'instance_id')::uuid,
@@ -93,13 +97,20 @@ FROM (
         SELECT jsonb_build_object('license', license_payload, 'signature', signature) AS doc, 1 AS prio
         FROM instance_license WHERE singleton
     ) src
-    WHERE (src.doc->'license'->>'instance_id') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    WHERE src.prio = (
+        -- Highest-priority source that exists at all (0 = signed_file present, else 1).
+        SELECT MIN(x.prio) FROM (
+            SELECT 0 AS prio WHERE EXISTS (SELECT 1 FROM instance_settings WHERE key = 'license.signed_file')
+            UNION ALL
+            SELECT 1 AS prio WHERE EXISTS (SELECT 1 FROM instance_license WHERE singleton)
+        ) x
+    )
+      AND (src.doc->'license'->>'instance_id') ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
       AND (src.doc->'license'->>'issued_at') IS NOT NULL
       AND (src.doc->'license'->>'seats') IS NOT NULL
       AND (src.doc->'license'->>'edition') IS NOT NULL
       AND (src.doc->'license'->>'term') IS NOT NULL
       AND (src.doc->'license'->>'format_version') = '2'
-    ORDER BY src.prio
     LIMIT 1
 ) c
 ON CONFLICT (singleton) DO NOTHING;

@@ -354,6 +354,10 @@ func TestCentralMigrationBackfillsV2Sets(t *testing.T) {
 	defer cancel()
 	_, pool := testpg.CentralDB(t, ctx, false)
 	applyCentralUpTo(t, ctx, pool, "0014")
+	// The DDL half of 0015 is idempotent; applying it before seeding lets the
+	// Go backfill-listing helper run against the real schema. The backfill half runs
+	// again (empty at this point) after the rows are seeded.
+	applyFile(t, ctx, pool, filepath.Join("..", "..", "migrations-central", "0015_license_packages.sql"))
 
 	now := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
 	mustExec(t, ctx, pool, `INSERT INTO license_authority_key (key_id, public_key, private_key_sealed, active, state, created_at) VALUES ('k1','pub','sealed',true,'active',$1)`, now)
@@ -414,6 +418,43 @@ func TestCentralMigrationBackfillsV2Sets(t *testing.T) {
 	mustExec(t, ctx, pool, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, signed_file, kind, created_at) VALUES ($1::uuid,$2::uuid,'k1',2,15,'essential','annual',$3,$4,$5::jsonb,'',$3)`,
 		newUUIDString(), instNS, nsIssued, expA, string(nsRaw))
 
+	// LOW-2 (re-review of 5ade29b): V1 has an older non-revoked v2 row and a newer
+	// format_version=1 row. The canonical latest is format 1, so neither 0015 nor
+	// ListInstallationsForSetBackfill may project/list it.
+	instV1 := newUUIDString()
+	mustExec(t, ctx, pool, `INSERT INTO license_installation (id, customer_id, name, public_key, key_fingerprint, created_at, updated_at) VALUES ($1::uuid,$2::uuid,'n','pub',$3,$4,$4)`, instV1, custID, strings.Repeat("ab", 32), now)
+	mustExec(t, ctx, pool, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, signed_file, kind, created_at) VALUES ($1::uuid,$2::uuid,'k1',2,10,'essential','monthly',$3,$4,$5::jsonb,'',$3)`,
+		newUUIDString(), instV1, oldR, expA, string(v2FileJSON(t, instV1, oldR, expA, 10, "essential", "monthly")))
+	mustExec(t, ctx, pool, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, signed_file, kind, created_at) VALUES ($1::uuid,$2::uuid,'k1',1,12,'essential','monthly',$3,$4,$5::jsonb,'',$3)`,
+		newUUIDString(), instV1, issuedA, expA, string(v2FileJSON(t, instV1, issuedA, expA, 12, "essential", "monthly")))
+
+	// LOW-2: before the migration, ListInstallationsForSetBackfill must name exactly the
+	// installations 0015 would project: A, T (paid latest), TR (active trial), NS — and
+	// NOT B (revoked only), R (revoked latest over an older row) or V1 (format 1 latest).
+	st := NewPGStore(pool)
+	listed, err := st.ListInstallationsForSetBackfill(ctx)
+	if err != nil {
+		t.Fatalf("ListInstallationsForSetBackfill: %v", err)
+	}
+	gotListed := map[string]bool{}
+	for _, id := range listed {
+		gotListed[id] = true
+	}
+	wantListed := map[string]bool{instA: true, instT: true, instTR: true, instNS: true}
+	if len(gotListed) != len(wantListed) {
+		t.Fatalf("ListInstallationsForSetBackfill = %v, want exactly {%s %s %s %s}", listed, instA, instT, instTR, instNS)
+	}
+	for id := range wantListed {
+		if !gotListed[id] {
+			t.Fatalf("ListInstallationsForSetBackfill missing %s (got %v)", id, listed)
+		}
+	}
+	for _, excluded := range []string{instB, instR, instV1} {
+		if gotListed[excluded] {
+			t.Fatalf("ListInstallationsForSetBackfill listed %s, which 0015 does not project", excluded)
+		}
+	}
+
 	applyFile(t, ctx, pool, filepath.Join("..", "..", "migrations-central", "0015_license_packages.sql"))
 	applyFile(t, ctx, pool, filepath.Join("..", "..", "migrations-central", "0015_license_packages.sql")) // idempotent re-run
 
@@ -473,6 +514,15 @@ func TestCentralMigrationBackfillsV2Sets(t *testing.T) {
 	_ = pool.QueryRow(ctx, `SELECT count(*) FROM license_package`).Scan(&pkgCount)
 	if setCount != 4 || pkgCount != 4 {
 		t.Fatalf("after double apply: sets=%d packages=%d, want 4 and 4", setCount, pkgCount)
+	}
+	// LOW-2: V1 (format-1 latest) was not projected, and after the migration
+	// ListInstallationsForSetBackfill is empty (every eligible installation has a set;
+	// B/R/V1 are not eligible).
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM license_license_set WHERE installation_id=$1::uuid`, instV1).Scan(&rCount); err != nil || rCount != 0 {
+		t.Fatalf("V1 set count = %d err %v, want 0", rCount, err)
+	}
+	if left, err := st.ListInstallationsForSetBackfill(ctx); err != nil || len(left) != 0 {
+		t.Fatalf("ListInstallationsForSetBackfill after migration = %v, %v, want empty", left, err)
 	}
 	// New columns default cleanly for the N-1 binary path.
 	var supports bool

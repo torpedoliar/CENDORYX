@@ -538,12 +538,23 @@ func (s *PGStore) GetLicenseSetInstallationState(ctx context.Context, instID str
 	return st, nil
 }
 
-// ListInstallationsForSetBackfill lists installations that have a non-revoked v2
-// license_issued row but no license_license_set yet (used by the Go backfill helper
-// and tests; the SQL migration performs the same projection).
+// ListInstallationsForSetBackfill lists installations the migration 0015 backfill would
+// project: no license_license_set yet, and the single canonical-latest license_issued row
+// (issued_at DESC, created_at DESC, non-revoked first, id DESC — the ordering used by
+// GetInstallation/ListInstallationLicenses) is non-revoked and format_version 2. A newest
+// revoked or non-v2 row wins the latest slot, so that installation is not listed — same
+// predicate as migrations-central/0015_license_packages.sql.
 func (s *PGStore) ListInstallationsForSetBackfill(ctx context.Context) ([]string, error) {
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT i.installation_id::text FROM license_issued i
-		WHERE i.revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM license_license_set s WHERE s.installation_id = i.installation_id)`)
+	rows, err := s.pool.Query(ctx, `
+		WITH latest AS (
+			SELECT DISTINCT ON (i.installation_id) i.installation_id, i.format_version, i.revoked_at
+			FROM license_issued i
+			ORDER BY i.installation_id, i.issued_at DESC, i.created_at DESC, (i.revoked_at IS NULL) DESC, i.id DESC
+		)
+		SELECT l.installation_id::text FROM latest l
+		WHERE l.revoked_at IS NULL AND l.format_version = 2
+		  AND NOT EXISTS (SELECT 1 FROM license_license_set s WHERE s.installation_id = l.installation_id)
+		ORDER BY l.installation_id`)
 	if err != nil {
 		return nil, mapPGErr(err)
 	}
