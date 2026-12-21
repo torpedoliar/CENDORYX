@@ -35,6 +35,9 @@ type MemStore struct {
 	remoteTasks       map[string]RemoteTask
 	licenses          map[string]IssuedLicense
 	licenseSeq        map[string]int64
+	licenseSets       map[string][]LicenseSetRecord
+	licensePackages   map[string]map[string]LicensePackageRecord
+	setStates         map[string]LicenseSetInstallationState
 	nextLicSeq        int64
 	releaseTokens     map[string]ReleaseToken
 	releases          map[string]ReleaseRecord
@@ -63,6 +66,9 @@ func NewMemStore() *MemStore {
 		remoteTasks:       make(map[string]RemoteTask),
 		licenses:          make(map[string]IssuedLicense),
 		licenseSeq:        make(map[string]int64),
+		licenseSets:       make(map[string][]LicenseSetRecord),
+		licensePackages:   make(map[string]map[string]LicensePackageRecord),
+		setStates:         make(map[string]LicenseSetInstallationState),
 		releaseTokens:     make(map[string]ReleaseToken),
 		releases:          make(map[string]ReleaseRecord),
 		releaseLocks:      make(map[string]*sync.Mutex),
@@ -2228,4 +2234,205 @@ func (m *MemStore) ListUpdateRuns(_ context.Context, limit int) ([]UpdateRun, er
 		out = append(out, m.updateRuns[i])
 	}
 	return out, nil
+}
+
+// ---- ADR 0066 Fase A: v3 sets & packages (MemStore parity with PGStore) ------------
+
+// InsertLicenseSet mirrors PGStore.InsertLicenseSet: allocates the next sequence when
+// rec.Sequence == 0, stores the set under the store mutex, and returns
+// ErrSequenceConflict when a different set already holds that sequence.
+func (m *MemStore) InsertLicenseSet(_ context.Context, rec LicenseSetRecord, actorID, actorLabel string, now time.Time) (LicenseSetRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	inst, ok := m.installations[rec.InstallationID]
+	if !ok {
+		return LicenseSetRecord{}, ErrNotFound
+	}
+	if m.licenseSets == nil {
+		m.licenseSets = make(map[string][]LicenseSetRecord)
+	}
+	st := m.setInstStateLocked(rec.InstallationID)
+	if rec.ID == "" {
+		rec.ID = newUUIDString()
+	}
+	if rec.Sequence == 0 {
+		rec.Sequence = NextSequence(st.LastSequence, st.MDMInstalledSequence)
+	}
+	rec = normalizeLicSet(rec)
+	if rec.CreatedAt.IsZero() {
+		rec.CreatedAt = now.UTC()
+	}
+	if err := validateSetRecordForStore(rec); err != nil {
+		return LicenseSetRecord{}, err
+	}
+	for _, existing := range m.licenseSets[rec.InstallationID] {
+		if existing.Sequence == rec.Sequence {
+			if existing.SHA256 != "" && rec.SHA256 != "" && existing.SHA256 == rec.SHA256 {
+				return existing, nil
+			}
+			return LicenseSetRecord{}, ErrSequenceConflict
+		}
+	}
+	m.licenseSets[rec.InstallationID] = append(m.licenseSets[rec.InstallationID], rec)
+	if rec.Sequence > st.LastSequence {
+		st.LastSequence = rec.Sequence
+	}
+	m.setInstStateLockedSet(rec.InstallationID, st)
+	inst.UpdatedAt = now.UTC()
+	m.installations[inst.ID] = inst
+	m.appendAuditLocked(now.UTC(), "operator", actorID, actorLabel, "license.set_issue", "installation", rec.InstallationID, map[string]any{
+		"set_id": rec.ID, "sequence": rec.Sequence, "format_version": rec.FormatVersion, "reason": rec.Reason, "sha256": rec.SHA256,
+	})
+	return rec, nil
+}
+
+func (m *MemStore) ListLicenseSets(_ context.Context, instID string) ([]LicenseSetRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := append([]LicenseSetRecord{}, m.licenseSets[instID]...)
+	sort.Slice(out, func(i, j int) bool { return out[i].Sequence > out[j].Sequence })
+	return out, nil
+}
+
+func (m *MemStore) LatestLicenseSet(_ context.Context, instID string) (*LicenseSetRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var latest *LicenseSetRecord
+	for _, r := range m.licenseSets[instID] {
+		if latest == nil || r.Sequence > latest.Sequence {
+			cp := r
+			latest = &cp
+		}
+	}
+	return latest, nil
+}
+
+// UpsertLicensePackage mirrors PGStore.UpsertLicensePackage (and its ended-package guard).
+func (m *MemStore) UpsertLicensePackage(_ context.Context, p LicensePackageRecord, now time.Time) (LicensePackageRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.installations[p.InstallationID]; !ok {
+		return LicensePackageRecord{}, ErrNotFound
+	}
+	if p.ID == "" {
+		p.ID = newUUIDString()
+	}
+	if p.CreatedAt.IsZero() {
+		p.CreatedAt = now.UTC()
+	}
+	if p.UpdatedAt.IsZero() {
+		p.UpdatedAt = now.UTC()
+	}
+	p = normalizeLicPackage(p)
+	if !ids.IsUUID(p.ID) {
+		return LicensePackageRecord{}, errors.New("package id must be a UUID")
+	}
+	if err := validatePackageRecordForStore(p); err != nil {
+		return LicensePackageRecord{}, err
+	}
+	if m.licensePackages == nil {
+		m.licensePackages = make(map[string]map[string]LicensePackageRecord)
+	}
+	if m.licensePackages[p.InstallationID] == nil {
+		m.licensePackages[p.InstallationID] = make(map[string]LicensePackageRecord)
+	}
+	if existing, ok := m.licensePackages[p.InstallationID][p.ID]; ok {
+		if existing.EndedAt != nil {
+			return existing, nil
+		}
+		if existing.InstallationID != p.InstallationID {
+			return LicensePackageRecord{}, ErrSequenceConflict
+		}
+		p.CreatedAt = existing.CreatedAt
+		p.CreatedSetID = existing.CreatedSetID
+	}
+	// Partial unique indexes: one active base / edition / trial per installation.
+	for id, other := range m.licensePackages[p.InstallationID] {
+		if id == p.ID || other.EndedAt != nil {
+			continue
+		}
+		if other.Kind == p.Kind && (p.Kind == "base" || p.Kind == "edition" || p.Kind == "trial") {
+			return LicensePackageRecord{}, ErrSequenceConflict
+		}
+	}
+	m.licensePackages[p.InstallationID][p.ID] = p
+	return p, nil
+}
+
+// VoidLicensePackage mirrors PGStore.VoidLicensePackage.
+func (m *MemStore) VoidLicensePackage(_ context.Context, instID, packageID, reason, endedSetID, actorID string, now time.Time) (LicensePackageRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if reason != "void" && reason != "trial_superseded" {
+		return LicensePackageRecord{}, errors.New("ended reason must be void or trial_superseded")
+	}
+	p, ok := m.licensePackages[instID][ids.Normalize(packageID)]
+	if !ok {
+		return LicensePackageRecord{}, ErrNotFound
+	}
+	if p.EndedAt != nil {
+		return LicensePackageRecord{}, ErrAlreadyRevoked
+	}
+	t := now.UTC()
+	p.EndedAt = &t
+	p.EndedReason = reason
+	p.EndedBy = actorID
+	p.EndedSetID = endedSetID
+	p.UpdatedAt = t
+	m.licensePackages[instID][p.ID] = p
+	return p, nil
+}
+
+func (m *MemStore) ListLicensePackages(_ context.Context, instID string) ([]LicensePackageRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]LicensePackageRecord, 0, len(m.licensePackages[instID]))
+	for _, p := range m.licensePackages[instID] {
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ai, aj := out[i].EndedAt == nil, out[j].EndedAt == nil
+		if ai != aj {
+			return ai
+		}
+		if !out[i].IssuedAt.Equal(out[j].IssuedAt) {
+			return out[i].IssuedAt.After(out[j].IssuedAt)
+		}
+		if out[i].Kind != out[j].Kind {
+			return out[i].Kind < out[j].Kind
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out, nil
+}
+
+func (m *MemStore) setInstStateLocked(instID string) LicenseSetInstallationState {
+	if m.setStates == nil {
+		m.setStates = make(map[string]LicenseSetInstallationState)
+	}
+	return m.setStates[ids.Normalize(instID)]
+}
+
+func (m *MemStore) setInstStateLockedSet(instID string, st LicenseSetInstallationState) {
+	if m.setStates == nil {
+		m.setStates = make(map[string]LicenseSetInstallationState)
+	}
+	m.setStates[ids.Normalize(instID)] = st
+}
+
+// GetLicenseSetInstallationState mirrors PGStore.GetLicenseSetInstallationState.
+func (m *MemStore) GetLicenseSetInstallationState(_ context.Context, instID string) (LicenseSetInstallationState, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.installations[ids.Normalize(instID)]; !ok {
+		return LicenseSetInstallationState{}, ErrNotFound
+	}
+	return m.setInstStateLocked(instID), nil
+}
+
+// SetLicenseSetInstallationState stores the v3 conversion bookkeeping for an installation.
+func (m *MemStore) SetLicenseSetInstallationState(instID string, st LicenseSetInstallationState) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.setInstStateLockedSet(instID, st)
 }
