@@ -390,6 +390,12 @@ func CheckIn(ctx context.Context, server string, id identity.Identity, facts Che
 
 // CheckInWithTrustCaps sends a signed check-in along with authenticated trust-capability headers.
 func CheckInWithTrustCaps(ctx context.Context, server string, id identity.Identity, facts CheckInPayload, ring license.KeyRing, spec TrustCapsSpec) (CheckInResponse, error) {
+	return CheckInWithCaps(ctx, server, id, facts, ring, spec, nil)
+}
+
+// CheckInWithCaps sends a signed check-in along with trust-capability headers and optional
+// v3 license-capability headers (ADR 0066 §3.6).
+func CheckInWithCaps(ctx context.Context, server string, id identity.Identity, facts CheckInPayload, ring license.KeyRing, spec TrustCapsSpec, licSpec *LicenseCapsSpec) (CheckInResponse, error) {
 	if len(id.PrivateKey) != ed25519.PrivateKeySize {
 		return CheckInResponse{}, errors.New("installation signing key unavailable")
 	}
@@ -414,6 +420,21 @@ func CheckInWithTrustCaps(ctx context.Context, server string, id identity.Identi
 		HeaderTrustCaps:    capsHdr,
 		HeaderTrustCapsSig: sigHdr,
 	}
+	if licSpec != nil {
+		licCapsHdr, licSigHdr, err := SignLicenseCapsHeaders(LicenseCapsPayload{
+			InstanceID:        id.ID,
+			Nonce:             facts.Nonce,
+			Timestamp:         facts.Timestamp,
+			LicenseFormats:    licSpec.Formats,
+			InstalledSequence: licSpec.InstalledSequence,
+			InstalledSHA256:   licSpec.InstalledSHA256,
+		}, id.PrivateKey)
+		if err != nil {
+			return CheckInResponse{}, err
+		}
+		headers[HeaderLicenseCaps] = licCapsHdr
+		headers[HeaderLicenseCapsSig] = licSigHdr
+	}
 	var out CheckInResponse
 	if err := installationPostWithHeaders(ctx, server, "/v1/installations/checkin", req, &out, http.StatusOK, headers); err != nil {
 		return CheckInResponse{}, err
@@ -425,12 +446,15 @@ func CheckInWithTrustCaps(ctx context.Context, server string, id identity.Identi
 		return CheckInResponse{}, errors.New("invalid check-in confirmation")
 	}
 	if len(out.License) > 0 {
-		lp, err := license.VerifyForInstallation(out.License, ring, id.ID, id.Fingerprint)
+		fmtVer, _, _, err := license.VerifyAnySet(out.License, ring, id.ID, id.Fingerprint, time.Time{})
 		if err != nil {
 			return CheckInResponse{}, err
 		}
-		if lp.FormatVersion != 2 || out.Revoked {
+		if out.Revoked || (fmtVer != 2 && fmtVer != license.SetFormatVersion) {
 			return CheckInResponse{}, errors.New("invalid license in check-in confirmation")
+		}
+		if fmtVer == license.SetFormatVersion && (out.LicenseSequence == nil || *out.LicenseSequence < 1) {
+			return CheckInResponse{}, errors.New("v3 license set missing license_sequence in check-in confirmation")
 		}
 	}
 	return out, nil

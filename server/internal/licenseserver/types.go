@@ -42,8 +42,10 @@ const (
 	KeyStateRetired = "retired"
 	KeyStateRevoked = "revoked"
 
-	HeaderTrustCaps    = "X-Cendoryx-Trust-Caps"
-	HeaderTrustCapsSig = "X-Cendoryx-Trust-Caps-Sig"
+	HeaderTrustCaps      = "X-Cendoryx-Trust-Caps"
+	HeaderTrustCapsSig   = "X-Cendoryx-Trust-Caps-Sig"
+	HeaderLicenseCaps    = "X-Cendoryx-License-Caps"
+	HeaderLicenseCapsSig = "X-Cendoryx-License-Caps-Sig"
 
 	ReadinessBucketReady             = "ready"
 	ReadinessBucketNotTrusted        = "not_trusted"
@@ -289,8 +291,35 @@ type Installation struct {
 	// LastCheckInAt mirrors last_checkin_at under the name the delivery UI uses.
 	LastCheckInAt *time.Time `json:"last_check_in_at,omitempty"`
 	ExpiringSoon  bool       `json:"expiring_soon"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+	// ADR 0066 v3 set & compatibility bookkeeping.
+	SupportsV3           bool                       `json:"supports_v3"`
+	LastSequence         int64                      `json:"last_sequence"`
+	TrialUsedAt          *time.Time                 `json:"trial_used_at,omitempty"`
+	TrialUsed            bool                       `json:"trial_used"`
+	MDMInstalledSequence *int64                     `json:"mdm_installed_sequence,omitempty"`
+	MDMInstalledSHA256   string                     `json:"mdm_installed_sha256,omitempty"`
+	LegacyMDMOnV3        bool                       `json:"legacy_mdm_on_v3"`
+	MDMAhead             bool                       `json:"mdm_ahead"`
+	SetConflict          bool                       `json:"set_conflict"`
+	ConvertedV3At        *time.Time                 `json:"converted_v3_at,omitempty"`
+	GraceForfeitedUntil  *time.Time                 `json:"grace_forfeited_until,omitempty"`
+	LatestSetFormat      int                        `json:"latest_set_format,omitempty"`
+	LatestSetSHA256      string                     `json:"-"`
+	Aggregate            *InstallationAggregateView `json:"aggregate,omitempty"`
+	CreatedAt            time.Time                  `json:"created_at"`
+	UpdatedAt            time.Time                  `json:"updated_at"`
+}
+
+// InstallationAggregateView summarizes the installation's effective entitlement at now.
+type InstallationAggregateView struct {
+	SeatsTotal       int        `json:"seats_total"`
+	Edition          string     `json:"edition"`
+	State            string     `json:"state"`
+	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
+	MaintenanceUntil *time.Time `json:"maintenance_until,omitempty"`
+	DevicesUsed      int        `json:"devices_used"`
+	OverCapacity     bool       `json:"over_capacity"`
+	WritesBlocked    bool       `json:"writes_blocked"`
 }
 
 type ActivationCode struct {
@@ -1023,15 +1052,17 @@ type ReleaseNotice struct {
 }
 
 type CheckInResponse struct {
-	KeyID         string          `json:"key_id,omitempty"`
-	Signature     string          `json:"signature,omitempty"`
-	Status        string          `json:"status"`
-	License       json.RawMessage `json:"license,omitempty"`
-	Revoked       bool            `json:"revoked"`
-	RevokedAt     *time.Time      `json:"revoked_at,omitempty"`
-	RevokedReason string          `json:"revoked_reason,omitempty"`
-	LatestRelease *ReleaseNotice  `json:"latest_release,omitempty"`
-	CheckedInAt   time.Time       `json:"checked_in_at"`
+	KeyID           string          `json:"key_id,omitempty"`
+	Signature       string          `json:"signature,omitempty"`
+	Status          string          `json:"status"`
+	License         json.RawMessage `json:"license,omitempty"`
+	LicenseSequence *int64          `json:"license_sequence,omitempty"`
+	LicenseSHA256   string          `json:"license_sha256,omitempty"`
+	Revoked         bool            `json:"revoked"`
+	RevokedAt       *time.Time      `json:"revoked_at,omitempty"`
+	RevokedReason   string          `json:"revoked_reason,omitempty"`
+	LatestRelease   *ReleaseNotice  `json:"latest_release,omitempty"`
+	CheckedInAt     time.Time       `json:"checked_in_at"`
 }
 
 func (r CheckInResponse) signingBytes(req CheckInRequest) ([]byte, error) {
@@ -1522,6 +1553,31 @@ type VerifiedTrustCaps struct {
 	OverrideIgnored bool
 }
 
+// LicenseCapsPayload carries signed MDM license format capabilities in X-Cendoryx-License-Caps (ADR 0066 §3.6).
+type LicenseCapsPayload struct {
+	InstanceID        string `json:"instance_id"`
+	Nonce             string `json:"nonce,omitempty"`
+	Timestamp         string `json:"timestamp"`
+	LicenseFormats    []int  `json:"license_formats"`
+	InstalledSequence int64  `json:"installed_sequence"`
+	InstalledSHA256   string `json:"installed_sha256,omitempty"`
+}
+
+// LicenseCapsSpec configures license capability headers for check-in requests.
+type LicenseCapsSpec struct {
+	Formats           []int
+	InstalledSequence int64
+	InstalledSHA256   string
+}
+
+// VerifiedLicenseCaps holds validated license format capabilities reported by an MDM check-in.
+type VerifiedLicenseCaps struct {
+	LicenseFormats    []int
+	SupportsV3        bool
+	InstalledSequence int64
+	InstalledSHA256   string
+}
+
 // ReadinessInstallation describes one active licensed installation evaluated for key activation readiness.
 type ReadinessInstallation struct {
 	ID            string     `json:"id"`
@@ -1622,11 +1678,51 @@ func BuildTrustCapsPayload(instanceID, nonce, timestamp string, spec TrustCapsSp
 	}
 }
 
-// SignTrustCapsHeaders encodes and signs canonical trust capabilities for HTTP header transport.
-func SignTrustCapsHeaders(p TrustCapsPayload, priv ed25519.PrivateKey) (string, string, error) {
+func signCapsJSON(v any, priv ed25519.PrivateKey) (string, string, error) {
 	if len(priv) != ed25519.PrivateKeySize {
 		return "", "", errors.New("installation signing key unavailable")
 	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return "", "", err
+	}
+	sig := ed25519.Sign(priv, raw)
+	return base64.RawURLEncoding.EncodeToString(raw), base64.StdEncoding.EncodeToString(sig), nil
+}
+
+func decodeAndVerifyCapsHeader(rawCapsHdr, sigHdr, pubB64, kind string, dst any) (bool, error) {
+	rawCapsHdr = strings.TrimSpace(rawCapsHdr)
+	sigHdr = strings.TrimSpace(sigHdr)
+	if rawCapsHdr == "" && sigHdr == "" {
+		return false, nil
+	}
+	if rawCapsHdr == "" || sigHdr == "" {
+		return false, fmt.Errorf("%w: incomplete %s capability headers", ErrInvalidSignature, kind)
+	}
+	if len(rawCapsHdr) > 16384 {
+		return false, fmt.Errorf("%s capability header exceeds maximum size", kind)
+	}
+	rawJSON, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(rawCapsHdr, "="))
+	if err != nil {
+		return false, fmt.Errorf("%w: malformed %s capability encoding", ErrInvalidSignature, kind)
+	}
+	rawPub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pubB64))
+	if err != nil || len(rawPub) != ed25519.PublicKeySize {
+		return false, errors.New("stored installation public key is invalid")
+	}
+	if err := verifyEd25519Sig(ed25519.PublicKey(rawPub), rawJSON, sigHdr); err != nil {
+		return false, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(rawJSON))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return false, fmt.Errorf("invalid %s capability payload: %w", kind, err)
+	}
+	return true, nil
+}
+
+// SignTrustCapsHeaders encodes and signs canonical trust capabilities for HTTP header transport.
+func SignTrustCapsHeaders(p TrustCapsPayload, priv ed25519.PrivateKey) (string, string, error) {
 	p.InstanceID = ids.Normalize(p.InstanceID)
 	p.Nonce = strings.TrimSpace(p.Nonce)
 	p.Timestamp = strings.TrimSpace(p.Timestamp)
@@ -1635,44 +1731,16 @@ func SignTrustCapsHeaders(p TrustCapsPayload, priv ed25519.PrivateKey) (string, 
 		return "", "", err
 	}
 	p.TrustedKeyIDs = normIDs
-	raw, err := json.Marshal(p)
-	if err != nil {
-		return "", "", err
-	}
-	sig := ed25519.Sign(priv, raw)
-	return base64.RawURLEncoding.EncodeToString(raw), base64.StdEncoding.EncodeToString(sig), nil
+	return signCapsJSON(p, priv)
 }
 
 // VerifyTrustCapsHeaders parses and verifies X-Cendoryx-Trust-Caps and X-Cendoryx-Trust-Caps-Sig.
 // When both headers are absent (MDM N-1), it returns (nil, nil).
 func VerifyTrustCapsHeaders(rawCapsHdr, sigHdr, pubB64, expectedInstanceID, expectedNonce, expectedTimestamp string) (*VerifiedTrustCaps, error) {
-	rawCapsHdr = strings.TrimSpace(rawCapsHdr)
-	sigHdr = strings.TrimSpace(sigHdr)
-	if rawCapsHdr == "" && sigHdr == "" {
-		return nil, nil
-	}
-	if rawCapsHdr == "" || sigHdr == "" {
-		return nil, fmt.Errorf("%w: incomplete trust capability headers", ErrInvalidSignature)
-	}
-	if len(rawCapsHdr) > 16384 {
-		return nil, errors.New("trust capability header exceeds maximum size")
-	}
-	rawJSON, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(rawCapsHdr, "="))
-	if err != nil {
-		return nil, fmt.Errorf("%w: malformed trust capability encoding", ErrInvalidSignature)
-	}
-	rawPub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pubB64))
-	if err != nil || len(rawPub) != ed25519.PublicKeySize {
-		return nil, errors.New("stored installation public key is invalid")
-	}
-	if err := verifyEd25519Sig(ed25519.PublicKey(rawPub), rawJSON, sigHdr); err != nil {
-		return nil, err
-	}
 	var caps TrustCapsPayload
-	dec := json.NewDecoder(bytes.NewReader(rawJSON))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&caps); err != nil {
-		return nil, fmt.Errorf("invalid trust capability payload: %w", err)
+	present, err := decodeAndVerifyCapsHeader(rawCapsHdr, sigHdr, pubB64, "trust", &caps)
+	if err != nil || !present {
+		return nil, err
 	}
 	if ids.Normalize(caps.InstanceID) != ids.Normalize(expectedInstanceID) ||
 		strings.TrimSpace(caps.Nonce) != strings.TrimSpace(expectedNonce) ||
@@ -1693,6 +1761,78 @@ func VerifyTrustCapsHeaders(rawCapsHdr, sigHdr, pubB64, expectedInstanceID, expe
 		TrustSource:     caps.TrustSource,
 		OverrideIgnored: caps.OverrideIgnored,
 	}, nil
+}
+
+// SignLicenseCapsHeaders encodes and signs canonical license format capabilities for HTTP header transport.
+func SignLicenseCapsHeaders(p LicenseCapsPayload, priv ed25519.PrivateKey) (string, string, error) {
+	p.InstanceID = ids.Normalize(p.InstanceID)
+	p.Nonce = strings.TrimSpace(p.Nonce)
+	p.Timestamp = strings.TrimSpace(p.Timestamp)
+	p.InstalledSHA256 = strings.ToLower(strings.TrimSpace(p.InstalledSHA256))
+	if len(p.LicenseFormats) == 0 {
+		p.LicenseFormats = []int{license.SetFormatVersion}
+	}
+	return signCapsJSON(p, priv)
+}
+
+// VerifyLicenseCapsHeaders parses and verifies X-Cendoryx-License-Caps and X-Cendoryx-License-Caps-Sig.
+// When both headers are absent (legacy MDM < 0.3.0), it returns (nil, nil).
+func VerifyLicenseCapsHeaders(rawCapsHdr, sigHdr, pubB64, expectedInstanceID, expectedNonce, expectedTimestamp string) (*VerifiedLicenseCaps, error) {
+	var caps LicenseCapsPayload
+	present, err := decodeAndVerifyCapsHeader(rawCapsHdr, sigHdr, pubB64, "license", &caps)
+	if err != nil || !present {
+		return nil, err
+	}
+	if ids.Normalize(caps.InstanceID) != ids.Normalize(expectedInstanceID) ||
+		strings.TrimSpace(caps.Nonce) != strings.TrimSpace(expectedNonce) ||
+		strings.TrimSpace(caps.Timestamp) != strings.TrimSpace(expectedTimestamp) {
+		return nil, fmt.Errorf("%w: license capability header binding mismatch", ErrInvalidSignature)
+	}
+	if caps.InstalledSequence < 0 {
+		return nil, errors.New("installed_sequence must be >= 0")
+	}
+	sha := strings.ToLower(strings.TrimSpace(caps.InstalledSHA256))
+	if sha != "" && (len(sha) != 64 || !isHex64String(sha)) {
+		return nil, errors.New("installed_sha256 must be empty or 64 hex chars")
+	}
+	if len(caps.LicenseFormats) == 0 || len(caps.LicenseFormats) > 16 {
+		return nil, errors.New("license_formats must have 1..16 entries")
+	}
+	seenFmt := make(map[int]bool, len(caps.LicenseFormats))
+	formats := make([]int, 0, len(caps.LicenseFormats))
+	supportsV3 := false
+	for _, f := range caps.LicenseFormats {
+		if f < 1 || f > 100 {
+			return nil, errors.New("license_formats contains invalid version")
+		}
+		if !seenFmt[f] {
+			seenFmt[f] = true
+			formats = append(formats, f)
+		}
+		if f == license.SetFormatVersion {
+			supportsV3 = true
+		}
+	}
+	sort.Ints(formats)
+	return &VerifiedLicenseCaps{
+		LicenseFormats:    formats,
+		SupportsV3:        supportsV3,
+		InstalledSequence: caps.InstalledSequence,
+		InstalledSHA256:   sha,
+	}, nil
+}
+
+func isHex64String(s string) bool {
+	if len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
 }
 
 // trialVerdict: a trial needs an installation that never held any license (which also means it

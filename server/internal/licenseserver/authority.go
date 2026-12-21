@@ -695,6 +695,22 @@ func nextAuthorityKeyID(existing map[string]loadedKey) string {
 	return fmt.Sprintf("k%d", maxN+1)
 }
 
+// signWithActiveKeyID reads the active key id, locks once, and signs canonical bytes produced by build.
+func (a *Authority) signWithActiveKeyID(build func(keyID string) ([]byte, error)) (string, []byte, error) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	keyID := a.activeID
+	lk, ok := a.keys[keyID]
+	if !ok || lk.info.State != KeyStateActive || !lk.info.Active || len(lk.priv) != ed25519.PrivateKeySize {
+		return "", nil, errors.New("no active authority key loaded")
+	}
+	canonical, err := build(keyID)
+	if err != nil {
+		return "", nil, err
+	}
+	return keyID, ed25519.Sign(lk.priv, canonical), nil
+}
+
 // SignLicenseV2 signs a format_version=2 license bound to instanceID and fingerprint using the active authority key.
 func (a *Authority) SignLicenseV2(instanceID, fingerprint string, seats int, edition, term string, months, maintenanceMonths int, now time.Time) (license.File, []byte, string, error) {
 	normID := ids.Normalize(instanceID)
@@ -715,20 +731,11 @@ func (a *Authority) SignLicenseV2(instanceID, fingerprint string, seats int, edi
 		return license.File{}, nil, "", fmt.Errorf("unknown term %q", term)
 	}
 
-	a.mu.RLock()
-	keyID := a.activeID
-	lk, ok := a.keys[keyID]
-	a.mu.RUnlock()
-	if !ok || lk.info.State != KeyStateActive || !lk.info.Active || len(lk.priv) != ed25519.PrivateKeySize {
-		return license.File{}, nil, "", errors.New("no active authority key loaded")
-	}
-
 	issued := now.UTC()
 	lp := license.Payload{
 		FormatVersion:          2,
 		InstanceID:             normID,
 		InstanceKeyFingerprint: fp,
-		KeyID:                  keyID,
 		Seats:                  seats,
 		Edition:                edition,
 		Term:                   term,
@@ -757,12 +764,56 @@ func (a *Authority) SignLicenseV2(instanceID, fingerprint string, seats int, edi
 		e := issued.AddDate(0, months, 0)
 		lp.ExpiresAt = &e
 	}
+	return a.SignLicenseV2Payload(lp)
+}
 
-	canonical, err := json.Marshal(lp)
+// SignLicenseV2Payload signs a pre-populated format_version=2 payload (used by v2 issuance
+// and explicit v3 -> v2 rollback where exact expires_at/maintenance_until are preserved).
+func (a *Authority) SignLicenseV2Payload(lp license.Payload) (license.File, []byte, string, error) {
+	lp.FormatVersion = 2
+	lp.InstanceID = ids.Normalize(lp.InstanceID)
+	lp.InstanceKeyFingerprint = strings.ToLower(strings.TrimSpace(lp.InstanceKeyFingerprint))
+	if !ids.IsUUID(lp.InstanceID) {
+		return license.File{}, nil, "", errors.New("instance_id must be a canonical UUID")
+	}
+	if len(lp.InstanceKeyFingerprint) != 64 {
+		return license.File{}, nil, "", errors.New("key_fingerprint must be 64 hex chars")
+	}
+	if lp.Seats < 1 || lp.Seats > 1_000_000 {
+		return license.File{}, nil, "", errors.New("seats must be 1..1000000")
+	}
+	if !license.Editions[lp.Edition] {
+		return license.File{}, nil, "", fmt.Errorf("unknown edition %q", lp.Edition)
+	}
+	if !license.Terms[lp.Term] {
+		return license.File{}, nil, "", fmt.Errorf("unknown term %q", lp.Term)
+	}
+	if lp.IssuedAt.IsZero() {
+		return license.File{}, nil, "", errors.New("issued_at is required")
+	}
+	lp.IssuedAt = lp.IssuedAt.UTC()
+	if lp.Term == "perpetual" {
+		if lp.ExpiresAt != nil || lp.MaintenanceUntil == nil {
+			return license.File{}, nil, "", errors.New("perpetual requires maintenance_until and no expires_at")
+		}
+		m := lp.MaintenanceUntil.UTC()
+		lp.MaintenanceUntil = &m
+	} else {
+		if lp.ExpiresAt == nil || lp.MaintenanceUntil != nil {
+			return license.File{}, nil, "", errors.New("term license requires expires_at and no maintenance_until")
+		}
+		e := lp.ExpiresAt.UTC()
+		lp.ExpiresAt = &e
+	}
+
+	keyID, sig, err := a.signWithActiveKeyID(func(kid string) ([]byte, error) {
+		lp.KeyID = kid
+		return json.Marshal(lp)
+	})
 	if err != nil {
 		return license.File{}, nil, "", err
 	}
-	sig := ed25519.Sign(lk.priv, canonical)
+	lp.KeyID = keyID
 	lf := license.File{
 		License:   lp,
 		Signature: base64.StdEncoding.EncodeToString(sig),
@@ -772,4 +823,58 @@ func (a *Authority) SignLicenseV2(instanceID, fingerprint string, seats int, edi
 		return license.File{}, nil, "", err
 	}
 	return lf, raw, keyID, nil
+}
+
+// SignLicenseV3 builds and signs a format_version=3 stacked license set (ADR 0066 §3.3).
+func (a *Authority) SignLicenseV3(instanceID, fingerprint string, packages []license.Package, sequence int64, now time.Time) (license.SetFile, []byte, string, error) {
+	normID := ids.Normalize(instanceID)
+	if !ids.IsUUID(normID) {
+		return license.SetFile{}, nil, "", errors.New("instance_id must be a canonical UUID")
+	}
+	fp := strings.ToLower(strings.TrimSpace(fingerprint))
+	if len(fp) != 64 {
+		return license.SetFile{}, nil, "", errors.New("key_fingerprint must be 64 hex chars")
+	}
+	if sequence < 1 {
+		return license.SetFile{}, nil, "", errors.New("sequence must be >= 1")
+	}
+	pkgs := make([]license.Package, len(packages))
+	for i, p := range packages {
+		p.PackageID = ids.Normalize(p.PackageID)
+		p.IssuedAt = p.IssuedAt.UTC()
+		p.ExpiresAt = utcTimePtr(p.ExpiresAt)
+		p.MaintenanceUntil = utcTimePtr(p.MaintenanceUntil)
+		pkgs[i] = p
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	set := license.Set{
+		FormatVersion:          license.SetFormatVersion,
+		SetID:                  normID,
+		InstanceKeyFingerprint: fp,
+		Sequence:               sequence,
+		IssuedAt:               now.UTC(),
+		Packages:               pkgs,
+	}
+	keyID, sig, err := a.signWithActiveKeyID(func(kid string) ([]byte, error) {
+		set.KeyID = kid
+		if err := set.Validate(); err != nil {
+			return nil, err
+		}
+		return set.CanonicalJSON()
+	})
+	if err != nil {
+		return license.SetFile{}, nil, "", err
+	}
+	set.KeyID = keyID
+	sf := license.SetFile{
+		Set:       set,
+		Signature: base64.StdEncoding.EncodeToString(sig),
+	}
+	raw, err := json.MarshalIndent(sf, "", "  ")
+	if err != nil {
+		return license.SetFile{}, nil, "", err
+	}
+	return sf, raw, keyID, nil
 }
