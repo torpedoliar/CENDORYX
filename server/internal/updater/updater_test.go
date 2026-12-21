@@ -1967,6 +1967,12 @@ func TestLoadConfigNonLoopbackOnlyInDocker(t *testing.T) {
 				t.Setenv(k, "")
 			}
 		}
+		// Hermetic: never read a host-installed updater.conf (ACL-denied or stale).
+		empty := filepath.Join(t.TempDir(), "updater.conf")
+		if err := os.WriteFile(empty, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("CENDORYX_UPDATER_CONFIG", empty)
 	}
 
 	clearUpdaterEnv(t)
