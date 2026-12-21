@@ -16,7 +16,7 @@
 | Dashboard (**Pengaturan instalasi → Pembaruan**) | [63-Update-dari-Web.md](63-Update-dari-Web.md) | Admin instansi |
 | APK agent Android | [64-Update-Android-APK.md](64-Update-Android-APK.md) | Admin instansi |
 | Agen Windows (MSI) | [65-Update-Windows-Agent.md](65-Update-Windows-Agent.md) | Admin IT |
-| Sudah memakai **build 0.2.9 pertama** (update ke build perbaikan 0.2.9) | [Update-0.2.9-ke-build-perbaikan.md](Update-0.2.9-ke-build-perbaikan.md) | Admin server & operator LS |
+| Sudah memakai **build 0.2.9 pertama atau kedua** (update ke build perbaikan 0.2.9) | [Update-0.2.9-ke-build-perbaikan.md](Update-0.2.9-ke-build-perbaikan.md) | Admin server & operator LS |
 | Tidak yakin | cek layanan: `Get-Service Cendoryx` (Windows), `systemctl status cendoryx` (Linux), `docker compose ps` (Docker) | |
 
 ## Perubahan utama 0.2.8 -> 0.2.9
