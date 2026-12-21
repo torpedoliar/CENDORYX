@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"sort"
 	"time"
+
+	"github.com/cendoryx/cendoryx/server/internal/license"
 )
 
 const (
@@ -90,7 +92,22 @@ func buildOverview(now time.Time, customers []Customer, insts []Installation, re
 		}
 		base := OverviewAttention{CustomerID: in.CustomerID, CustomerName: cname, InstallationID: in.ID, InstallationName: name}
 
-		if l := in.LatestLicense; l != nil {
+		if in.LatestSetFormat >= license.SetFormatVersion && in.Aggregate != nil {
+			if in.Aggregate.State == "valid" {
+				o.Licenses.Active++
+				o.Licenses.Seats += in.Aggregate.SeatsTotal
+				if in.ExpiringSoon && in.Aggregate.ExpiresAt != nil {
+					o.Licenses.Expiring30d++
+					a := base
+					a.Kind, a.Severity, a.At = "expiring", "warn", in.Aggregate.ExpiresAt
+					a.Days = int(in.Aggregate.ExpiresAt.Sub(now).Hours() / 24)
+					if a.Days <= 7 {
+						a.Severity = "danger"
+					}
+					items = append(items, a)
+				}
+			}
+		} else if l := in.LatestLicense; l != nil {
 			authState := computeAuthoritativeLicenseState(l, now)
 			if authState == "valid" || authState == "grace" {
 				o.Licenses.Active++

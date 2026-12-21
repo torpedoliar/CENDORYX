@@ -135,6 +135,18 @@ func verifyInstallationReleaseRequest(w http.ResponseWriter, r *http.Request, op
 			inst.TrustedKeysAt = &t
 		}
 	}
+	if inst.LatestSetFormat >= license.SetFormatVersion {
+		latestSet, err := opts.Store.LatestLicenseSet(r.Context(), inst.ID)
+		if err == nil && latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
+			if s, serr := decodeStoredSet(latestSet.SignedFile); serr == nil {
+				agg := license.AggregateSet(s, now)
+				if agg.State != license.StateValid {
+					return req, inst, nil, "installation license has expired", true
+				}
+				return req, inst, agg.Payload(s), "", true
+			}
+		}
+	}
 	lp, noLicReason := activeInstallationLicensePayload(inst)
 	return req, inst, lp, noLicReason, true
 }

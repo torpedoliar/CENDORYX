@@ -1242,6 +1242,14 @@ func computeAuthoritativeLicenseState(latest *IssuedLicense, now time.Time) stri
 	return "valid"
 }
 
+// computeAuthoritativeSetState evaluates a v3 license set without grace (ADR 0066 §3.5/§5).
+func computeAuthoritativeSetState(set license.Set, now time.Time) string {
+	if license.AggregateSet(set, now).State == license.StateValid {
+		return "valid"
+	}
+	return "expired"
+}
+
 func parseEd25519PublicAndFingerprint(pubB64, fp string) (ed25519.PublicKey, error) {
 	rawPub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pubB64))
 	if err != nil || len(rawPub) != ed25519.PublicKeySize {
@@ -1307,12 +1315,36 @@ func parseInstalledIssuedAt(raw string) *time.Time {
 }
 
 func enrichInstallation(inst Installation, now time.Time) Installation {
-	inst.DeliveryState = deliveryState(inst)
+	inst.TrialUsed = inst.TrialUsedAt != nil
 	inst.LastCheckInAt = inst.LastCheckinAt
 	inst.ExpiringSoon = false
-	if inst.LatestLicense != nil && inst.LatestLicense.RevokedAt == nil && inst.LatestLicense.ExpiresAt != nil {
-		if !inst.LatestLicense.ExpiresAt.After(now.Add(ExpiringSoonWindow)) {
-			inst.ExpiringSoon = true
+	if inst.LatestSetFormat >= license.SetFormatVersion {
+		inst.MDMAhead = inst.MDMInstalledSequence != nil && *inst.MDMInstalledSequence > inst.LastSequence
+		inst.SetConflict = inst.MDMInstalledSequence != nil &&
+			*inst.MDMInstalledSequence == inst.LastSequence &&
+			inst.MDMInstalledSHA256 != "" &&
+			inst.LatestSetSHA256 != "" &&
+			!strings.EqualFold(inst.MDMInstalledSHA256, inst.LatestSetSHA256)
+		if inst.MDMInstalledSequence != nil && *inst.MDMInstalledSequence >= inst.LastSequence {
+			inst.DeliveryState = "terpasang"
+		} else {
+			inst.DeliveryState = "terbit_belum_diambil"
+		}
+		if inst.Aggregate != nil {
+			inst.LicenseState = inst.Aggregate.State
+			if inst.Aggregate.State == "valid" && inst.Aggregate.ExpiresAt != nil && !inst.Aggregate.ExpiresAt.After(now.Add(ExpiringSoonWindow)) {
+				inst.ExpiringSoon = true
+			}
+		}
+	} else {
+		inst.DeliveryState = deliveryState(inst)
+		if inst.LatestLicense != nil && inst.LatestLicense.RevokedAt == nil && inst.LatestLicense.ExpiresAt != nil {
+			if !inst.LatestLicense.ExpiresAt.After(now.Add(ExpiringSoonWindow)) {
+				inst.ExpiringSoon = true
+			}
+		}
+		if inst.Aggregate == nil && inst.LatestLicense != nil {
+			inst.Aggregate = ComputeInstallationAggregate(inst, nil, now)
 		}
 	}
 	// Disconnection is not death: a silent installation is labeled "disconnected" so an

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -568,4 +570,638 @@ func (s *PGStore) ListInstallationsForSetBackfill(ctx context.Context) ([]string
 		out = append(out, id)
 	}
 	return out, rows.Err()
+}
+
+
+// ---- ADR 0066 Fase B: atomic set/package planning, issuance, void & views -----------
+
+type SetSigner func(instanceID, fingerprint string, packages []license.Package, sequence int64, now time.Time) (license.SetFile, []byte, string, error)
+type LegacyV2PayloadSigner func(lp license.Payload) (license.File, []byte, string, error)
+
+type LicenseChangeExecRequest struct {
+	PlanRequest
+}
+
+type VoidPackageExecRequest struct {
+	ExpectedSequence  *int64 `json:"expected_sequence,omitempty"`
+	ExpectedPlanHash  string `json:"expected_plan_hash,omitempty"`
+	ConfirmConversion bool   `json:"confirm_conversion,omitempty"`
+}
+
+type LicenseChangeResult struct {
+	Set           *LicenseSetRecord   `json:"set"`
+	Packages      []PackageStatusView `json:"packages"`
+	Legacy        bool                `json:"legacy"`
+	Sequence      int64               `json:"sequence"`
+	Plan          LicensePlan         `json:"plan"`
+	IssuedLicense *IssuedLicense      `json:"issued_license,omitempty"`
+}
+
+type CheckInStoreResult struct {
+	Installation    Installation
+	License         json.RawMessage
+	LicenseSequence *int64
+	LicenseSHA256   string
+	Revoked         bool
+	RevokedAt       *time.Time
+	RevokedReason   string
+}
+
+type PackageListEntry struct {
+	PackageStatusView
+	EndedAt     *time.Time `json:"ended_at,omitempty"`
+	EndedReason string     `json:"ended_reason,omitempty"`
+}
+
+type InstallationPackagesView struct {
+	InstallationID       string                     `json:"installation_id"`
+	SupportsV3           bool                       `json:"supports_v3"`
+	LegacyMDMOnV3        bool                       `json:"legacy_mdm_on_v3"`
+	MDMAhead             bool                       `json:"mdm_ahead"`
+	SetConflict          bool                       `json:"set_conflict"`
+	LastSequence         int64                      `json:"last_sequence"`
+	MDMInstalledSequence *int64                     `json:"mdm_installed_sequence,omitempty"`
+	MDMInstalledSHA256   string                     `json:"mdm_installed_sha256,omitempty"`
+	ConvertedV3At        *time.Time                 `json:"converted_v3_at,omitempty"`
+	GraceForfeitedUntil  *time.Time                 `json:"grace_forfeited_until,omitempty"`
+	Aggregate            *InstallationAggregateView `json:"aggregate,omitempty"`
+	Packages             []PackageListEntry         `json:"packages"`
+}
+
+func BuildInstallationPackagesView(inst Installation, latestSet *LicenseSetRecord, pkgRows []LicensePackageRecord, now time.Time) InstallationPackagesView {
+	out := InstallationPackagesView{
+		InstallationID:       inst.ID,
+		SupportsV3:           inst.SupportsV3,
+		LegacyMDMOnV3:        inst.LegacyMDMOnV3,
+		MDMAhead:             inst.MDMAhead,
+		SetConflict:          inst.SetConflict,
+		LastSequence:         inst.LastSequence,
+		MDMInstalledSequence: inst.MDMInstalledSequence,
+		MDMInstalledSHA256:   inst.MDMInstalledSHA256,
+		ConvertedV3At:        inst.ConvertedV3At,
+		GraceForfeitedUntil:  inst.GraceForfeitedUntil,
+		Aggregate:            ComputeInstallationAggregate(inst, latestSet, now),
+		Packages:             make([]PackageListEntry, 0, len(pkgRows)),
+	}
+	isV3 := inst.LatestSetFormat >= license.SetFormatVersion || (latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion)
+	projectedMap := make(map[string]PackageStatusView)
+	if latestSet != nil {
+		if pv, err := ProjectPackages(latestSet, now); err == nil {
+			for _, item := range pv {
+				projectedMap[item.PackageID] = item
+			}
+		}
+	}
+	for _, r := range pkgRows {
+		if r.EndedAt != nil {
+			st := "void"
+			if r.EndedReason == "trial_superseded" {
+				st = "trial_superseded"
+			}
+			out.Packages = append(out.Packages, PackageListEntry{
+				PackageStatusView: PackageStatusView{
+					PackageID: r.ID, Kind: r.Kind, Seats: r.Seats, Edition: r.Edition, Term: r.Term,
+					IssuedAt: r.IssuedAt, ExpiresAt: r.ExpiresAt, MaintenanceUntil: r.MaintenanceUntil,
+					Counted: false, Status: st, LegacyV2: !isV3,
+				},
+				EndedAt:     r.EndedAt,
+				EndedReason: r.EndedReason,
+			})
+			continue
+		}
+		if pv, ok := projectedMap[r.ID]; ok {
+			out.Packages = append(out.Packages, PackageListEntry{PackageStatusView: pv})
+			continue
+		}
+		// Fallback when package row exists without set projection (e.g. direct v2 activation).
+		pkg := license.Package{
+			PackageID: r.ID, Kind: r.Kind, Seats: r.Seats, Edition: r.Edition, Term: r.Term,
+			IssuedAt: r.IssuedAt, ExpiresAt: r.ExpiresAt, MaintenanceUntil: r.MaintenanceUntil,
+		}
+		if isV3 {
+			counted := license.PackageCounted(pkg, now)
+			st := license.PackageStatusExpired
+			var days *int
+			if counted {
+				st = license.PackageStatusActive
+				if pkg.Term != "perpetual" && pkg.ExpiresAt != nil {
+					d := int(pkg.ExpiresAt.UTC().Sub(now.UTC()) / (24 * time.Hour))
+					if d < 0 {
+						d = 0
+					}
+					days = &d
+				}
+			}
+			out.Packages = append(out.Packages, PackageListEntry{
+				PackageStatusView: PackageStatusView{
+					PackageID: r.ID, Kind: r.Kind, Seats: r.Seats, Edition: r.Edition, Term: r.Term,
+					IssuedAt: r.IssuedAt, ExpiresAt: r.ExpiresAt, MaintenanceUntil: r.MaintenanceUntil,
+					Counted: counted, Status: st, DaysLeft: days,
+				},
+			})
+		} else {
+			lp := license.Payload{
+				FormatVersion: 2, InstanceID: inst.ID, Seats: r.Seats, Edition: r.Edition, Term: r.Term,
+				IssuedAt: r.IssuedAt, ExpiresAt: r.ExpiresAt, MaintenanceUntil: r.MaintenanceUntil,
+			}
+			pv := projectV2Packages([]license.Package{pkg}, lp, now)
+			if len(pv) > 0 {
+				out.Packages = append(out.Packages, PackageListEntry{PackageStatusView: pv[0]})
+			}
+		}
+	}
+	return out
+}
+
+func (s *PGStore) loadPlanInputTx(ctx context.Context, tx pgx.Tx, instID string, now time.Time, lockForUpdate bool) (PlanInput, string, bool, error) {
+	instID = ids.Normalize(instID)
+	q := `SELECT i.supports_v3, i.last_sequence, i.trial_used_at, i.mdm_installed_sequence, i.device_count, i.key_fingerprint, c.active
+		FROM license_installation i
+		JOIN license_customer c ON c.id = i.customer_id
+		WHERE i.id = $1::uuid`
+	if lockForUpdate {
+		q += ` FOR UPDATE OF i`
+	}
+	var in PlanInput
+	in.Now = now.UTC()
+	in.InstallationID = instID
+	in.EndedPackageIDs = make(map[string]bool)
+	var keyFP string
+	var custActive bool
+	var trialAt *time.Time
+	err := tx.QueryRow(ctx, q, instID).Scan(&in.SupportsV3, &in.LastSequence, &trialAt, &in.MDMSequence, &in.DevicesUsed, &keyFP, &custActive)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return PlanInput{}, "", false, ErrNotFound
+	}
+	if err != nil {
+		return PlanInput{}, "", false, mapPGErr(err)
+	}
+	in.TrialUsedAt = utcTimePtr(trialAt)
+
+	if setRec, err := scanLicenseSetRow(tx.QueryRow(ctx, `SELECT `+licenseSetCols+` FROM license_license_set WHERE installation_id = $1::uuid ORDER BY sequence DESC LIMIT 1`, instID)); err == nil {
+		in.CurrentSet = &setRec
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return PlanInput{}, "", false, mapPGErr(err)
+	}
+
+	if lic, err := scanLicense(tx.QueryRow(ctx, `SELECT `+licenseCols+` FROM license_issued WHERE installation_id = $1::uuid ORDER BY issued_at DESC, created_at DESC, (revoked_at IS NULL) DESC, id DESC LIMIT 1`, instID)); err == nil {
+		in.HasAnyHistory = true
+		if lic.RevokedAt != nil {
+			if in.CurrentSet == nil || in.CurrentSet.FormatVersion == 2 {
+				in.Revoked = true
+			}
+		} else {
+			in.LegacyV2 = &lic
+		}
+		if lic.Kind == LicenseKindTrial && in.TrialUsedAt == nil {
+			t := lic.CreatedAt.UTC()
+			in.TrialUsedAt = &t
+		}
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return PlanInput{}, "", false, mapPGErr(err)
+	}
+	if !in.HasAnyHistory {
+		var hasAny bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM license_issued WHERE installation_id = $1::uuid) OR EXISTS(SELECT 1 FROM license_license_set WHERE installation_id = $1::uuid)`, instID).Scan(&hasAny); err == nil {
+			in.HasAnyHistory = hasAny
+		}
+	}
+
+	rows, err := tx.Query(ctx, `SELECT `+licensePackageCols+` FROM license_package WHERE installation_id = $1::uuid ORDER BY (ended_at IS NULL) DESC, issued_at ASC, kind, id`, instID)
+	if err != nil {
+		return PlanInput{}, "", false, mapPGErr(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		p, err := scanLicensePackageRow(rows)
+		if err != nil {
+			return PlanInput{}, "", false, err
+		}
+		if p.EndedAt != nil {
+			in.EndedPackageIDs[ids.Normalize(p.ID)] = true
+		} else {
+			in.ActivePackages = append(in.ActivePackages, p)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return PlanInput{}, "", false, err
+	}
+	return in, strings.ToLower(strings.TrimSpace(keyFP)), custActive, nil
+}
+
+func (s *PGStore) PlanLicenseChange(ctx context.Context, instID string, req PlanRequest, now time.Time) (LicensePlan, error) {
+	tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return LicensePlan{}, err
+	}
+	defer tx.Rollback(ctx)
+	in, _, _, err := s.loadPlanInputTx(ctx, tx, instID, now, false)
+	if err != nil {
+		return LicensePlan{}, err
+	}
+	return PlanChange(in, req)
+}
+
+func checkPlanPreconditions(plan LicensePlan, expectedHash string, ackDowngrade, confirmConversion bool) error {
+	if strings.TrimSpace(expectedHash) != "" && plan.PlanHash != strings.TrimSpace(expectedHash) {
+		return &PlanError{
+			HTTPCode: http.StatusConflict,
+			Code:     "plan_changed",
+			Message:  "status instalasi berubah setelah pratinjau; muat ulang pratinjau sebelum menerbitkan",
+			Plan:     &plan,
+		}
+	}
+	if slices.Contains(plan.Requires, "acknowledge_downgrade") && !ackDowngrade {
+		return &PlanError{
+			HTTPCode: http.StatusConflict,
+			Code:     "downgrade_requires_confirm",
+			Message:  "penurunan seat atau edisi memerlukan konfirmasi eksplisit (acknowledge_downgrade: true)",
+			Plan:     &plan,
+		}
+	}
+	if slices.Contains(plan.Requires, "confirm_conversion") && !confirmConversion {
+		return &PlanError{
+			HTTPCode: http.StatusConflict,
+			Code:     "confirm_conversion_required",
+			Message:  "konversi ke format v3 menghanguskan sisa masa tenggang v2 dan memerlukan konfirmasi (confirm_conversion: true)",
+			Plan:     &plan,
+		}
+	}
+	return nil
+}
+
+func planAuditSummary(plan LicensePlan) map[string]any {
+	return map[string]any{
+		"action":          plan.Action,
+		"sequence_before": plan.SequenceBefore,
+		"sequence_after":  plan.SequenceAfter,
+		"format_before":   plan.FormatBefore,
+		"format_after":    plan.FormatAfter,
+		"before":          plan.Before,
+		"after":           plan.After,
+		"grace_forfeited": plan.GraceForfeited,
+		"downgrade":       plan.Downgrade,
+	}
+}
+
+func (s *PGStore) ExecuteLicenseChange(ctx context.Context, instID string, req LicenseChangeExecRequest, signerV3 SetSigner, signerV2 LegacyV2PayloadSigner, actorID, actorLabel string, now time.Time) (LicenseChangeResult, error) {
+	now = now.UTC()
+	instID = ids.Normalize(instID)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return LicenseChangeResult{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	in, keyFP, custActive, err := s.loadPlanInputTx(ctx, tx, instID, now, true)
+	if err != nil {
+		return LicenseChangeResult{}, err
+	}
+	if !custActive {
+		return LicenseChangeResult{}, ErrCustomerInactive
+	}
+	plan, err := PlanChange(in, req.PlanRequest)
+	if err != nil {
+		return LicenseChangeResult{}, err
+	}
+	if err := checkPlanPreconditions(plan, req.ExpectedPlanHash, req.AcknowledgeDowngrade, req.ConfirmConversion); err != nil {
+		return LicenseChangeResult{}, err
+	}
+
+	var res LicenseChangeResult
+	res.Plan = plan
+	res.Legacy = plan.LegacyMDM
+	res.Packages = plan.PackagesAfter
+
+	if !plan.LegacyMDM {
+		if signerV3 == nil {
+			return LicenseChangeResult{}, errors.New("v3 set signer is required")
+		}
+		sf, raw, keyID, err := signerV3(instID, keyFP, plan.nextPackages, plan.SequenceAfter, now)
+		if err != nil {
+			return LicenseChangeResult{}, err
+		}
+		setRec := LicenseSetRecord{
+			ID:             newUUIDString(),
+			InstallationID: instID,
+			Sequence:       sf.Set.Sequence,
+			KeyID:          keyID,
+			FormatVersion:  license.SetFormatVersion,
+			IssuedAt:       sf.Set.IssuedAt,
+			SignedFile:     raw,
+			SHA256:         license.SetHash(sf.Set),
+			Reason:         plan.setReason,
+			IssuedBy:       actorID,
+			CreatedAt:      now,
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO license_license_set (id, installation_id, sequence, key_id, format_version, issued_at, signed_file, sha256, reason, issued_by, created_at)
+			VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8, $9, NULLIF($10, '')::uuid, $11)`,
+			setRec.ID, setRec.InstallationID, setRec.Sequence, setRec.KeyID, setRec.FormatVersion, setRec.IssuedAt, string(setRec.SignedFile), setRec.SHA256, setRec.Reason, actorID, setRec.CreatedAt); err != nil {
+			if mapPGErr(err) == ErrDuplicate {
+				return LicenseChangeResult{}, ErrSequenceConflict
+			}
+			return LicenseChangeResult{}, mapPGErr(err)
+		}
+		if err := applyPackageMutationsTx(ctx, tx, instID, setRec.ID, plan, actorID, now); err != nil {
+			return LicenseChangeResult{}, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE license_installation SET
+			last_sequence = GREATEST(last_sequence, $2),
+			license_state = $3,
+			trial_used_at = CASE WHEN $4 THEN COALESCE(trial_used_at, $5) ELSE trial_used_at END,
+			converted_v3_at = CASE WHEN $6 THEN COALESCE(converted_v3_at, $5) ELSE converted_v3_at END,
+			grace_forfeited_until = CASE WHEN $7 THEN COALESCE(grace_forfeited_until, $8) ELSE grace_forfeited_until END,
+			updated_at = $5
+			WHERE id = $1::uuid`,
+			instID, setRec.Sequence, plan.After.State, plan.Action == "trial", now, plan.FormatBefore == 2, plan.GraceForfeited.Applies, plan.GraceForfeited.Until); err != nil {
+			return LicenseChangeResult{}, mapPGErr(err)
+		}
+		if err := emitLicenseChangeAuditsTx(ctx, tx, instID, setRec, plan, req.AcknowledgeDowngrade, actorID, actorLabel, now); err != nil {
+			return LicenseChangeResult{}, err
+		}
+		res.Set = &setRec
+		res.Sequence = setRec.Sequence
+	} else {
+		if signerV2 == nil || plan.legacyV2 == nil {
+			return LicenseChangeResult{}, errors.New("v2 license signer is required")
+		}
+		lp := license.Payload{
+			FormatVersion:          2,
+			InstanceID:             instID,
+			InstanceKeyFingerprint: keyFP,
+			Seats:                  plan.legacyV2.Seats,
+			Edition:                plan.legacyV2.Edition,
+			Term:                   plan.legacyV2.Term,
+			IssuedAt:               now,
+			ExpiresAt:              utcTimePtr(plan.legacyV2.ExpiresAt),
+			MaintenanceUntil:       utcTimePtr(plan.legacyV2.MaintenanceUntil),
+		}
+		lf, raw, keyID, err := signerV2(lp)
+		if err != nil {
+			return LicenseChangeResult{}, err
+		}
+		lic := IssuedLicense{
+			ID:               newUUIDString(),
+			InstallationID:   instID,
+			KeyID:            keyID,
+			FormatVersion:    2,
+			Seats:            lf.License.Seats,
+			Edition:          lf.License.Edition,
+			Term:             lf.License.Term,
+			IssuedAt:         lf.License.IssuedAt,
+			ExpiresAt:        lf.License.ExpiresAt,
+			MaintenanceUntil: lf.License.MaintenanceUntil,
+			SignedFile:       raw,
+			IssuedBy:         actorID,
+			Kind:             plan.legacyV2.Kind,
+			CreatedAt:        now,
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, maintenance_until, signed_file, issued_by, kind, created_at)
+			VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, NULLIF($12, '')::uuid, $13, $14)`,
+			lic.ID, lic.InstallationID, lic.KeyID, lic.FormatVersion, lic.Seats, lic.Edition, lic.Term,
+			lic.IssuedAt, lic.ExpiresAt, lic.MaintenanceUntil, string(lic.SignedFile), actorID, lic.Kind, now); err != nil {
+			return LicenseChangeResult{}, mapPGErr(err)
+		}
+		setRec := LicenseSetRecord{
+			ID:             newUUIDString(),
+			InstallationID: instID,
+			Sequence:       plan.SequenceAfter,
+			KeyID:          keyID,
+			FormatVersion:  2,
+			IssuedAt:       lf.License.IssuedAt,
+			SignedFile:     raw,
+			SHA256:         license.LegacyV2CanonicalSHA256(lf.License),
+			Reason:         plan.setReason,
+			IssuedBy:       actorID,
+			CreatedAt:      now,
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO license_license_set (id, installation_id, sequence, key_id, format_version, issued_at, signed_file, sha256, reason, issued_by, created_at)
+			VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8, $9, NULLIF($10, '')::uuid, $11)`,
+			setRec.ID, setRec.InstallationID, setRec.Sequence, setRec.KeyID, setRec.FormatVersion, setRec.IssuedAt, string(setRec.SignedFile), setRec.SHA256, setRec.Reason, actorID, setRec.CreatedAt); err != nil {
+			if mapPGErr(err) == ErrDuplicate {
+				return LicenseChangeResult{}, ErrSequenceConflict
+			}
+			return LicenseChangeResult{}, mapPGErr(err)
+		}
+		if err := applyPackageMutationsTx(ctx, tx, instID, setRec.ID, plan, actorID, now); err != nil {
+			return LicenseChangeResult{}, err
+		}
+		authState := computeAuthoritativeLicenseState(&lic, now)
+		if _, err := tx.Exec(ctx, `UPDATE license_installation SET
+			last_sequence = GREATEST(last_sequence, $2),
+			license_state = $3,
+			trial_used_at = CASE WHEN $4 THEN COALESCE(trial_used_at, $5) ELSE trial_used_at END,
+			updated_at = $5
+			WHERE id = $1::uuid`,
+			instID, setRec.Sequence, authState, plan.Action == "trial", now); err != nil {
+			return LicenseChangeResult{}, mapPGErr(err)
+		}
+		if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.issue", "installation", instID, map[string]any{
+			"license_id": lic.ID, "seats": lic.Seats, "edition": lic.Edition, "term": lic.Term, "key_id": lic.KeyID,
+			"action": plan.Action, "acknowledged_downgrade": req.AcknowledgeDowngrade, "plan": planAuditSummary(plan),
+		}); err != nil {
+			return LicenseChangeResult{}, err
+		}
+		res.Set = &setRec
+		res.Sequence = setRec.Sequence
+		res.IssuedLicense = &lic
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return LicenseChangeResult{}, err
+	}
+	return res, nil
+}
+
+func (s *PGStore) VoidInstallationPackage(ctx context.Context, instID, packageID, reason string, req VoidPackageExecRequest, signerV3 SetSigner, actorID, actorLabel string, now time.Time) (LicenseChangeResult, error) {
+	now = now.UTC()
+	instID = ids.Normalize(instID)
+	packageID = ids.Normalize(packageID)
+	reason = strings.TrimSpace(reason)
+
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return LicenseChangeResult{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	in, keyFP, _, err := s.loadPlanInputTx(ctx, tx, instID, now, true)
+	if err != nil {
+		return LicenseChangeResult{}, err
+	}
+	plan, err := PlanChange(in, PlanRequest{
+		Action:            "void",
+		PackageID:         packageID,
+		ExpectedSequence:  req.ExpectedSequence,
+		ConfirmConversion: req.ConfirmConversion,
+		Reason:            reason,
+	})
+	if err != nil {
+		return LicenseChangeResult{}, err
+	}
+	if err := checkPlanPreconditions(plan, req.ExpectedPlanHash, false, req.ConfirmConversion); err != nil {
+		return LicenseChangeResult{}, err
+	}
+
+	var res LicenseChangeResult
+	res.Plan = plan
+	res.Legacy = plan.LegacyMDM
+	res.Packages = plan.PackagesAfter
+
+	if plan.LegacyMDM {
+		if _, err := tx.Exec(ctx, `UPDATE license_package SET ended_at = $3, ended_reason = 'void', ended_by = NULLIF($4, '')::uuid, updated_at = $3
+			WHERE id = $1::uuid AND installation_id = $2::uuid AND ended_at IS NULL`,
+			packageID, instID, now, actorID); err != nil {
+			return LicenseChangeResult{}, mapPGErr(err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE license_issued SET revoked_at = $2, revoked_reason = $3, revoked_by = NULLIF($4, '')::uuid
+			WHERE installation_id = $1::uuid AND revoked_at IS NULL`, instID, now, reason, actorID); err != nil {
+			return LicenseChangeResult{}, mapPGErr(err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE license_installation SET license_state = 'revoked', updated_at = $2 WHERE id = $1::uuid`, instID, now); err != nil {
+			return LicenseChangeResult{}, mapPGErr(err)
+		}
+		if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.package_void", "installation", instID, map[string]any{
+			"package_id": packageID, "reason": reason, "legacy": true, "plan": planAuditSummary(plan),
+		}); err != nil {
+			return LicenseChangeResult{}, err
+		}
+		res.Sequence = plan.SequenceBefore
+	} else {
+		if signerV3 == nil {
+			return LicenseChangeResult{}, errors.New("v3 set signer is required")
+		}
+		sf, raw, keyID, err := signerV3(instID, keyFP, plan.nextPackages, plan.SequenceAfter, now)
+		if err != nil {
+			return LicenseChangeResult{}, err
+		}
+		setRec := LicenseSetRecord{
+			ID:             newUUIDString(),
+			InstallationID: instID,
+			Sequence:       sf.Set.Sequence,
+			KeyID:          keyID,
+			FormatVersion:  license.SetFormatVersion,
+			IssuedAt:       sf.Set.IssuedAt,
+			SignedFile:     raw,
+			SHA256:         license.SetHash(sf.Set),
+			Reason:         "void",
+			IssuedBy:       actorID,
+			CreatedAt:      now,
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO license_license_set (id, installation_id, sequence, key_id, format_version, issued_at, signed_file, sha256, reason, issued_by, created_at)
+			VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8, $9, NULLIF($10, '')::uuid, $11)`,
+			setRec.ID, setRec.InstallationID, setRec.Sequence, setRec.KeyID, setRec.FormatVersion, setRec.IssuedAt, string(setRec.SignedFile), setRec.SHA256, setRec.Reason, actorID, setRec.CreatedAt); err != nil {
+			if mapPGErr(err) == ErrDuplicate {
+				return LicenseChangeResult{}, ErrSequenceConflict
+			}
+			return LicenseChangeResult{}, mapPGErr(err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE license_package SET ended_at = $3, ended_reason = 'void', ended_by = NULLIF($4, '')::uuid, ended_set_id = $5::uuid, updated_at = $3
+			WHERE id = $1::uuid AND installation_id = $2::uuid AND ended_at IS NULL`,
+			packageID, instID, now, actorID, setRec.ID); err != nil {
+			return LicenseChangeResult{}, mapPGErr(err)
+		}
+		if _, err := tx.Exec(ctx, `UPDATE license_installation SET
+			last_sequence = GREATEST(last_sequence, $2),
+			license_state = $3,
+			converted_v3_at = CASE WHEN $4 THEN COALESCE(converted_v3_at, $5) ELSE converted_v3_at END,
+			grace_forfeited_until = CASE WHEN $6 THEN COALESCE(grace_forfeited_until, $7) ELSE grace_forfeited_until END,
+			updated_at = $5
+			WHERE id = $1::uuid`,
+			instID, setRec.Sequence, plan.After.State, plan.FormatBefore == 2, now, plan.GraceForfeited.Applies, plan.GraceForfeited.Until); err != nil {
+			return LicenseChangeResult{}, mapPGErr(err)
+		}
+		if plan.FormatBefore == 2 {
+			if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.convert_v3", "installation", instID, map[string]any{
+				"set_id": setRec.ID, "sequence": setRec.Sequence, "grace_forfeited_until": plan.GraceForfeited.Until, "plan": planAuditSummary(plan),
+			}); err != nil {
+				return LicenseChangeResult{}, err
+			}
+		}
+		if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.package_void", "installation", instID, map[string]any{
+			"package_id": packageID, "reason": reason, "sequence": setRec.Sequence, "set_id": setRec.ID, "plan": planAuditSummary(plan),
+		}); err != nil {
+			return LicenseChangeResult{}, err
+		}
+		res.Set = &setRec
+		res.Sequence = setRec.Sequence
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return LicenseChangeResult{}, err
+	}
+	return res, nil
+}
+
+func applyPackageMutationsTx(ctx context.Context, tx pgx.Tx, instID, setID string, plan LicensePlan, actorID string, now time.Time) error {
+	for _, endID := range plan.endedPackageIDs {
+		reason := plan.endedReason
+		if reason == "" {
+			reason = "void"
+		}
+		if _, err := tx.Exec(ctx, `UPDATE license_package
+			SET ended_at = $3, ended_reason = $4, ended_by = NULLIF($5, '')::uuid, ended_set_id = $6::uuid, updated_at = $3
+			WHERE id = $1::uuid AND installation_id = $2::uuid AND ended_at IS NULL`,
+			endID, instID, now, reason, actorID, setID); err != nil {
+			return mapPGErr(err)
+		}
+	}
+	for _, pkg := range plan.upsertPackages {
+		if _, err := tx.Exec(ctx, `INSERT INTO license_package
+			(id, installation_id, kind, seats, edition, term, issued_at, expires_at, maintenance_until,
+			 ended_reason, created_set_id, updated_set_id, created_at, updated_at)
+			VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, '', $10::uuid, $10::uuid, $11, $11)
+			ON CONFLICT (id) DO UPDATE SET
+				kind = EXCLUDED.kind, seats = EXCLUDED.seats, edition = EXCLUDED.edition, term = EXCLUDED.term,
+				issued_at = EXCLUDED.issued_at, expires_at = EXCLUDED.expires_at, maintenance_until = EXCLUDED.maintenance_until,
+				updated_set_id = EXCLUDED.updated_set_id, updated_at = EXCLUDED.updated_at
+			WHERE license_package.installation_id = EXCLUDED.installation_id AND license_package.ended_at IS NULL`,
+			pkg.PackageID, instID, pkg.Kind, pkg.Seats, pkg.Edition, pkg.Term, pkg.IssuedAt.UTC(), utcTimePtr(pkg.ExpiresAt), utcTimePtr(pkg.MaintenanceUntil),
+			setID, now); err != nil {
+			return mapPGErr(err)
+		}
+	}
+	return nil
+}
+
+func emitLicenseChangeAuditsTx(ctx context.Context, tx pgx.Tx, instID string, setRec LicenseSetRecord, plan LicensePlan, ackDowngrade bool, actorID, actorLabel string, now time.Time) error {
+	if plan.FormatBefore == 2 {
+		if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.convert_v3", "installation", instID, map[string]any{
+			"set_id": setRec.ID, "sequence": setRec.Sequence, "grace_forfeited_until": plan.GraceForfeited.Until, "plan": planAuditSummary(plan),
+		}); err != nil {
+			return err
+		}
+	}
+	if plan.Action == "renew" {
+		return insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.renew", "installation", instID, map[string]any{
+			"set_id":                 setRec.ID,
+			"sequence":               setRec.Sequence,
+			"package_id":             targetPackageID(plan),
+			"before":                 plan.targetPackageBefore,
+			"after":                  plan.targetPackageAfter,
+			"acknowledged_downgrade": ackDowngrade,
+			"plan":                   planAuditSummary(plan),
+		})
+	}
+	return insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.package_issue", "installation", instID, map[string]any{
+		"set_id":     setRec.ID,
+		"sequence":   setRec.Sequence,
+		"action":     plan.Action,
+		"package_id": firstUpsertPackageID(plan),
+		"plan":       planAuditSummary(plan),
+	})
+}
+
+func targetPackageID(plan LicensePlan) string {
+	if plan.targetPackageBefore != nil {
+		return plan.targetPackageBefore.ID
+	}
+	return ""
+}
+
+func firstUpsertPackageID(plan LicensePlan) string {
+	if len(plan.upsertPackages) > 0 {
+		return plan.upsertPackages[0].PackageID
+	}
+	return ""
 }

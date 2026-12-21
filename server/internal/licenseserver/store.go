@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/cendoryx/cendoryx/server/internal/auth"
+	"github.com/cendoryx/cendoryx/server/internal/license"
 	"github.com/cendoryx/cendoryx/server/internal/release"
 	"github.com/cendoryx/cendoryx/server/internal/secretbox"
 )
@@ -81,6 +82,7 @@ type Store interface {
 	GetInstallation(ctx context.Context, id string, now time.Time) (Installation, error)
 	UpsertOfflineInstallationAndLicense(ctx context.Context, customerID string, req OfflineLicenseRequest, lic IssuedLicense, actorID, actorLabel string, now time.Time) (Installation, IssuedLicense, error)
 	RekeyInstallation(ctx context.Context, instID, newCustomerID, publicKey, keyFingerprint, reason, actorID, actorLabel string, now time.Time) (Installation, error)
+	RekeyInstallationWithSet(ctx context.Context, instID, newCustomerID, publicKey, keyFingerprint, reason, actorID, actorLabel string, now time.Time, signerV3 SetSigner) (Installation, *LicenseSetRecord, error)
 	IssueLicense(ctx context.Context, lic IssuedLicense, expectedKeyFingerprint, actorID, actorLabel string, now time.Time) (IssuedLicense, error)
 	// ListInstallationLicenses returns every license of an installation, newest first (the
 	// same order that defines "latest"). GetLicense returns one license incl. its signed file.
@@ -89,6 +91,15 @@ type Store interface {
 	GetLicense(ctx context.Context, id string) (IssuedLicense, error)
 	RevokeLicense(ctx context.Context, licenseID, reason, actorID, actorLabel string, now time.Time) (IssuedLicense, error)
 	ClearDuplicateWarning(ctx context.Context, instID, actorID, actorLabel string, now time.Time) error
+
+	// ADR 0066 v3 license sets & stacked packages.
+	ListLicenseSets(ctx context.Context, instID string) ([]LicenseSetRecord, error)
+	LatestLicenseSet(ctx context.Context, instID string) (*LicenseSetRecord, error)
+	ListLicensePackages(ctx context.Context, instID string) ([]LicensePackageRecord, error)
+	GetLicenseSetInstallationState(ctx context.Context, instID string) (LicenseSetInstallationState, error)
+	PlanLicenseChange(ctx context.Context, instID string, req PlanRequest, now time.Time) (LicensePlan, error)
+	ExecuteLicenseChange(ctx context.Context, instID string, req LicenseChangeExecRequest, signerV3 SetSigner, signerV2 LegacyV2PayloadSigner, actorID, actorLabel string, now time.Time) (LicenseChangeResult, error)
+	VoidInstallationPackage(ctx context.Context, instID, packageID, reason string, req VoidPackageExecRequest, signerV3 SetSigner, actorID, actorLabel string, now time.Time) (LicenseChangeResult, error)
 
 	ListActivationCodes(ctx context.Context) ([]ActivationCode, error)
 	CreateActivationCode(ctx context.Context, in ActivationCodeCreate, now time.Time) (ActivationCode, error)
@@ -104,6 +115,7 @@ type Store interface {
 
 	RecordCheckIn(ctx context.Context, payload CheckInPayload, clientIP string, now time.Time) (Installation, error)
 	RecordCheckInWithTrustCaps(ctx context.Context, payload CheckInPayload, clientIP string, caps *VerifiedTrustCaps, now time.Time) (Installation, error)
+	RecordCheckInWithCaps(ctx context.Context, payload CheckInPayload, clientIP string, trustCaps *VerifiedTrustCaps, licCaps *VerifiedLicenseCaps, now time.Time, signerV3 SetSigner, signerV2 LegacyV2PayloadSigner) (CheckInStoreResult, error)
 	UpdateInstallationTrustCaps(ctx context.Context, instID string, caps VerifiedTrustCaps, now time.Time) error
 	FlagDuplicateIdentity(ctx context.Context, instID, reason, clientIP string, now time.Time) error
 
@@ -685,30 +697,38 @@ func (s *PGStore) UpdateCustomer(ctx context.Context, id string, in CustomerInpu
 	return c, nil
 }
 
-func (s *PGStore) ListInstallations(ctx context.Context, now time.Time) ([]Installation, error) {
-	rows, err := s.pool.Query(ctx, `SELECT i.id::text, i.customer_id::text, c.name, c.active, i.name, i.platform, i.region,
+const installationSelectCols = `i.id::text, i.customer_id::text, c.name, c.active, i.name, i.platform, i.region,
 			i.public_key, i.key_fingerprint, i.server_version, i.agent_version, i.device_count, i.seats_used,
 			i.license_state, i.last_checkin_at, i.last_ip, i.duplicate_warning, i.duplicate_warning_reason,
 			i.duplicate_warning_at, i.pinned_version, i.last_update_status, i.last_update_version, i.last_update_at,
 			i.trusted_key_ids, i.trust_source, i.trusted_keys_at,
 			i.last_registration_at, i.last_registration_status, i.installed_issued_at,
+			i.supports_v3, i.last_sequence, i.trial_used_at, i.mdm_installed_sequence, i.mdm_installed_sha256,
+			i.legacy_mdm_on_v3, i.converted_v3_at, i.grace_forfeited_until,
 			i.last_health_json, i.previous_snapshot, i.current_snapshot,
 			i.created_at, i.updated_at,
 			l.id::text, l.key_id, l.format_version, l.seats, l.edition, l.term, l.issued_at, l.expires_at,
-			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.kind, l.created_at
-		FROM license_installation i
+			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.kind, l.created_at,
+			ls.id::text, ls.sequence, ls.format_version, ls.sha256, ls.signed_file`
+
+const installationSelectJoins = `FROM license_installation i
 		JOIN license_customer c ON c.id = i.customer_id
 		LEFT JOIN LATERAL (
 			SELECT * FROM license_issued li WHERE li.installation_id = i.id ORDER BY li.issued_at DESC, li.created_at DESC, (li.revoked_at IS NULL) DESC, li.id DESC LIMIT 1
 		) l ON true
-		ORDER BY i.created_at DESC, i.id`)
+		LEFT JOIN LATERAL (
+			SELECT s.id, s.sequence, s.format_version, s.sha256, s.signed_file FROM license_license_set s WHERE s.installation_id = i.id ORDER BY s.sequence DESC LIMIT 1
+		) ls ON true`
+
+func (s *PGStore) ListInstallations(ctx context.Context, now time.Time) ([]Installation, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+installationSelectCols+` `+installationSelectJoins+` ORDER BY i.created_at DESC, i.id`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []Installation{}
 	for rows.Next() {
-		inst, err := scanInstallationWithLatest(rows)
+		inst, err := scanInstallationWithLatest(rows, now)
 		if err != nil {
 			return nil, err
 		}
@@ -718,23 +738,8 @@ func (s *PGStore) ListInstallations(ctx context.Context, now time.Time) ([]Insta
 }
 
 func (s *PGStore) GetInstallation(ctx context.Context, id string, now time.Time) (Installation, error) {
-	row := s.pool.QueryRow(ctx, `SELECT i.id::text, i.customer_id::text, c.name, c.active, i.name, i.platform, i.region,
-			i.public_key, i.key_fingerprint, i.server_version, i.agent_version, i.device_count, i.seats_used,
-			i.license_state, i.last_checkin_at, i.last_ip, i.duplicate_warning, i.duplicate_warning_reason,
-			i.duplicate_warning_at, i.pinned_version, i.last_update_status, i.last_update_version, i.last_update_at,
-			i.trusted_key_ids, i.trust_source, i.trusted_keys_at,
-			i.last_registration_at, i.last_registration_status, i.installed_issued_at,
-			i.last_health_json, i.previous_snapshot, i.current_snapshot,
-			i.created_at, i.updated_at,
-			l.id::text, l.key_id, l.format_version, l.seats, l.edition, l.term, l.issued_at, l.expires_at,
-			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.kind, l.created_at
-		FROM license_installation i
-		JOIN license_customer c ON c.id = i.customer_id
-		LEFT JOIN LATERAL (
-			SELECT * FROM license_issued li WHERE li.installation_id = i.id ORDER BY li.issued_at DESC, li.created_at DESC, (li.revoked_at IS NULL) DESC, li.id DESC LIMIT 1
-		) l ON true
-		WHERE i.id = $1::uuid`, id)
-	inst, err := scanInstallationWithLatest(row)
+	row := s.pool.QueryRow(ctx, `SELECT `+installationSelectCols+` `+installationSelectJoins+` WHERE i.id = $1::uuid`, id)
+	inst, err := scanInstallationWithLatest(row, now)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Installation{}, ErrNotFound
 	}
@@ -748,12 +753,16 @@ type pgScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanInstallationWithLatest(sc pgScanner) (Installation, error) {
+func scanInstallationWithLatest(sc pgScanner, now time.Time) (Installation, error) {
 	var inst Installation
 	var licID, keyID, edition, term, revReason, revBy, issBy, kind *string
 	var fmtVer, seats *int
 	var issuedAt, expiresAt, maintUntil, revAt, licCreated *time.Time
 	var trustedKeyIDsRaw, signedFile, healthRaw, previousRaw, currentRaw []byte
+	var setID, setSHA *string
+	var setSeq *int64
+	var setFmt *int
+	var setSigned []byte
 	err := sc.Scan(
 		&inst.ID, &inst.CustomerID, &inst.CustomerName, &inst.CustomerActive, &inst.Name, &inst.Platform, &inst.Region,
 		&inst.PublicKey, &inst.KeyFingerprint, &inst.ServerVersion, &inst.AgentVersion, &inst.DeviceCount, &inst.SeatsUsed,
@@ -761,10 +770,13 @@ func scanInstallationWithLatest(sc pgScanner) (Installation, error) {
 		&inst.DuplicateWarningAt, &inst.PinnedVersion, &inst.LastUpdateStatus, &inst.LastUpdateVersion, &inst.LastUpdateAt,
 		&trustedKeyIDsRaw, &inst.TrustSource, &inst.TrustedKeysAt,
 		&inst.LastRegistrationAt, &inst.LastRegistrationStatus, &inst.InstalledIssuedAt,
+		&inst.SupportsV3, &inst.LastSequence, &inst.TrialUsedAt, &inst.MDMInstalledSequence, &inst.MDMInstalledSHA256,
+		&inst.LegacyMDMOnV3, &inst.ConvertedV3At, &inst.GraceForfeitedUntil,
 		&healthRaw, &previousRaw, &currentRaw,
 		&inst.CreatedAt, &inst.UpdatedAt,
 		&licID, &keyID, &fmtVer, &seats, &edition, &term, &issuedAt, &expiresAt,
 		&maintUntil, &signedFile, &revAt, &revReason, &revBy, &issBy, &kind, &licCreated,
+		&setID, &setSeq, &setFmt, &setSHA, &setSigned,
 	)
 	if err != nil {
 		return Installation{}, err
@@ -809,6 +821,23 @@ func scanInstallationWithLatest(sc pgScanner) (Installation, error) {
 			lic.CreatedAt = *licCreated
 		}
 		inst.LatestLicense = lic
+	}
+	if setFmt != nil {
+		inst.LatestSetFormat = *setFmt
+		inst.LatestSetSHA256 = strVal(setSHA)
+		if *setFmt >= license.SetFormatVersion && len(setSigned) > 0 {
+			setRec := &LicenseSetRecord{
+				ID:             strVal(setID),
+				InstallationID: inst.ID,
+				FormatVersion:  *setFmt,
+				SHA256:         strVal(setSHA),
+				SignedFile:     json.RawMessage(setSigned),
+			}
+			if setSeq != nil {
+				setRec.Sequence = *setSeq
+			}
+			inst.Aggregate = ComputeInstallationAggregate(inst, setRec, now)
+		}
 	}
 	return inst, nil
 }
@@ -899,20 +928,29 @@ func (s *PGStore) UpsertOfflineInstallationAndLicense(ctx context.Context, custo
 }
 
 func (s *PGStore) RekeyInstallation(ctx context.Context, instID, newCustomerID, publicKey, keyFingerprint, reason, actorID, actorLabel string, now time.Time) (Installation, error) {
+	inst, _, err := s.RekeyInstallationWithSet(ctx, instID, newCustomerID, publicKey, keyFingerprint, reason, actorID, actorLabel, now, nil)
+	return inst, err
+}
+
+func (s *PGStore) RekeyInstallationWithSet(ctx context.Context, instID, newCustomerID, publicKey, keyFingerprint, reason, actorID, actorLabel string, now time.Time, signerV3 SetSigner) (Installation, *LicenseSetRecord, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return Installation{}, err
+		return Installation{}, nil, err
 	}
 	defer tx.Rollback(ctx)
 
 	var oldCustomerID, oldFP string
-	err = tx.QueryRow(ctx, `SELECT customer_id::text, key_fingerprint FROM license_installation WHERE id = $1::uuid FOR UPDATE`, instID).
-		Scan(&oldCustomerID, &oldFP)
+	var supportsV3 bool
+	var lastSeq int64
+	var mdmSeq *int64
+	err = tx.QueryRow(ctx, `SELECT customer_id::text, key_fingerprint, supports_v3, last_sequence, mdm_installed_sequence
+		FROM license_installation WHERE id = $1::uuid FOR UPDATE`, instID).
+		Scan(&oldCustomerID, &oldFP, &supportsV3, &lastSeq, &mdmSeq)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Installation{}, ErrNotFound
+		return Installation{}, nil, ErrNotFound
 	}
 	if err != nil {
-		return Installation{}, mapPGErr(err)
+		return Installation{}, nil, mapPGErr(err)
 	}
 
 	targetCustomerID := oldCustomerID
@@ -920,12 +958,12 @@ func (s *PGStore) RekeyInstallation(ctx context.Context, instID, newCustomerID, 
 		var custActive bool
 		if err := tx.QueryRow(ctx, `SELECT active FROM license_customer WHERE id = $1::uuid`, newCustomerID).Scan(&custActive); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return Installation{}, ErrNotFound
+				return Installation{}, nil, ErrNotFound
 			}
-			return Installation{}, mapPGErr(err)
+			return Installation{}, nil, mapPGErr(err)
 		}
 		if !custActive {
-			return Installation{}, ErrCustomerInactive
+			return Installation{}, nil, ErrCustomerInactive
 		}
 		targetCustomerID = newCustomerID
 	}
@@ -942,8 +980,9 @@ func (s *PGStore) RekeyInstallation(ctx context.Context, instID, newCustomerID, 
 			updated_at = $5
 		WHERE id = $1::uuid`,
 		instID, targetCustomerID, strings.TrimSpace(publicKey), newFP, now); err != nil {
-		return Installation{}, mapPGErr(err)
+		return Installation{}, nil, mapPGErr(err)
 	}
+	var rekeySet *LicenseSetRecord
 	if keyChanged {
 		// Supersede/revoke prior active licenses bound to the old key fingerprint so
 		// post-rekey check-ins never return an old SignedFile that fails client verification.
@@ -953,42 +992,109 @@ func (s *PGStore) RekeyInstallation(ctx context.Context, instID, newCustomerID, 
 				revoked_by = NULLIF($4, '')::uuid
 			WHERE installation_id = $1::uuid AND revoked_at IS NULL`,
 			instID, now, "installation rekeyed", actorID); err != nil {
-			return Installation{}, mapPGErr(err)
+			return Installation{}, nil, mapPGErr(err)
 		}
-		var latestID, latestTerm string
-		var latestExp, latestRev *time.Time
-		err = tx.QueryRow(ctx, `SELECT id::text, term, expires_at, revoked_at
-			FROM license_issued
-			WHERE installation_id = $1::uuid
-			ORDER BY issued_at DESC, created_at DESC, (revoked_at IS NULL) DESC, id DESC
-			LIMIT 1`, instID).Scan(&latestID, &latestTerm, &latestExp, &latestRev)
-		var authState string
-		if err == nil {
-			authState = computeAuthoritativeLicenseState(&IssuedLicense{
-				ID: latestID, Term: latestTerm, ExpiresAt: latestExp, RevokedAt: latestRev,
-			}, now)
-		} else if errors.Is(err, pgx.ErrNoRows) {
-			authState = computeAuthoritativeLicenseState(nil, now)
+
+		var latestSetFmt int
+		if err := tx.QueryRow(ctx, `SELECT format_version FROM license_license_set WHERE installation_id = $1::uuid ORDER BY sequence DESC LIMIT 1`, instID).Scan(&latestSetFmt); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return Installation{}, nil, mapPGErr(err)
+		}
+
+		if (supportsV3 || latestSetFmt >= license.SetFormatVersion) && signerV3 != nil {
+			pkgRows, perr := tx.Query(ctx, `SELECT `+licensePackageCols+` FROM license_package WHERE installation_id = $1::uuid AND ended_at IS NULL ORDER BY issued_at ASC, kind, id`, instID)
+			if perr != nil {
+				return Installation{}, nil, mapPGErr(perr)
+			}
+			var activePkgs []license.Package
+			for pkgRows.Next() {
+				p, serr := scanLicensePackageRow(pkgRows)
+				if serr != nil {
+					pkgRows.Close()
+					return Installation{}, nil, serr
+				}
+				activePkgs = append(activePkgs, license.Package{
+					PackageID: p.ID, Kind: p.Kind, Seats: p.Seats, Edition: p.Edition, Term: p.Term,
+					IssuedAt: p.IssuedAt.UTC(), ExpiresAt: utcTimePtr(p.ExpiresAt), MaintenanceUntil: utcTimePtr(p.MaintenanceUntil),
+				})
+			}
+			if rerr := pkgRows.Err(); rerr != nil {
+				pkgRows.Close()
+				return Installation{}, nil, rerr
+			}
+			pkgRows.Close()
+
+			if len(activePkgs) > 0 || latestSetFmt >= license.SetFormatVersion {
+				activePkgs = sortCanonicalPackages(activePkgs)
+				seq := NextSequence(lastSeq, mdmSeq)
+				sf, raw, keyID, serr := signerV3(instID, newFP, activePkgs, seq, now)
+				if serr != nil {
+					return Installation{}, nil, serr
+				}
+				setRec := LicenseSetRecord{
+					ID: newUUIDString(), InstallationID: ids.Normalize(instID), Sequence: sf.Set.Sequence,
+					KeyID: keyID, FormatVersion: license.SetFormatVersion, IssuedAt: sf.Set.IssuedAt,
+					SignedFile: raw, SHA256: license.SetHash(sf.Set), Reason: "rekey", IssuedBy: actorID, CreatedAt: now.UTC(),
+				}
+				if _, err := tx.Exec(ctx, `INSERT INTO license_license_set (id, installation_id, sequence, key_id, format_version, issued_at, signed_file, sha256, reason, issued_by, created_at)
+					VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8, $9, NULLIF($10, '')::uuid, $11)`,
+					setRec.ID, setRec.InstallationID, setRec.Sequence, setRec.KeyID, setRec.FormatVersion, setRec.IssuedAt, string(setRec.SignedFile), setRec.SHA256, setRec.Reason, actorID, setRec.CreatedAt); err != nil {
+					return Installation{}, nil, mapPGErr(err)
+				}
+				if _, err := tx.Exec(ctx, `UPDATE license_package SET updated_set_id = $2::uuid, updated_at = $3 WHERE installation_id = $1::uuid AND ended_at IS NULL`, instID, setRec.ID, now); err != nil {
+					return Installation{}, nil, mapPGErr(err)
+				}
+				authState := computeAuthoritativeSetState(sf.Set, now)
+				if _, err := tx.Exec(ctx, `UPDATE license_installation SET last_sequence = GREATEST(last_sequence, $2), license_state = $3, updated_at = $4 WHERE id = $1::uuid`, instID, setRec.Sequence, authState, now); err != nil {
+					return Installation{}, nil, mapPGErr(err)
+				}
+				rekeySet = &setRec
+			}
 		} else {
-			return Installation{}, mapPGErr(err)
-		}
-		if _, err := tx.Exec(ctx, `UPDATE license_installation SET license_state = $2, updated_at = $3 WHERE id = $1::uuid`, instID, authState, now); err != nil {
-			return Installation{}, mapPGErr(err)
+			if _, err := tx.Exec(ctx, `UPDATE license_package SET ended_at = $2, ended_reason = 'void', ended_by = NULLIF($3, '')::uuid, updated_at = $2
+				WHERE installation_id = $1::uuid AND ended_at IS NULL`, instID, now, actorID); err != nil {
+				return Installation{}, nil, mapPGErr(err)
+			}
+			var latestID, latestTerm string
+			var latestExp, latestRev *time.Time
+			err = tx.QueryRow(ctx, `SELECT id::text, term, expires_at, revoked_at
+				FROM license_issued
+				WHERE installation_id = $1::uuid
+				ORDER BY issued_at DESC, created_at DESC, (revoked_at IS NULL) DESC, id DESC
+				LIMIT 1`, instID).Scan(&latestID, &latestTerm, &latestExp, &latestRev)
+			var authState string
+			if err == nil {
+				authState = computeAuthoritativeLicenseState(&IssuedLicense{
+					ID: latestID, Term: latestTerm, ExpiresAt: latestExp, RevokedAt: latestRev,
+				}, now)
+			} else if errors.Is(err, pgx.ErrNoRows) {
+				authState = computeAuthoritativeLicenseState(nil, now)
+			} else {
+				return Installation{}, nil, mapPGErr(err)
+			}
+			if _, err := tx.Exec(ctx, `UPDATE license_installation SET license_state = $2, updated_at = $3 WHERE id = $1::uuid`, instID, authState, now); err != nil {
+				return Installation{}, nil, mapPGErr(err)
+			}
 		}
 	}
-	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "installation.rekey", "installation", instID, map[string]any{
+	auditDetails := map[string]any{
 		"old_customer_id": oldCustomerID,
 		"new_customer_id": targetCustomerID,
 		"old_fingerprint": oldFP,
 		"new_fingerprint": newFP,
 		"reason":          strings.TrimSpace(reason),
-	}); err != nil {
-		return Installation{}, err
+	}
+	if rekeySet != nil {
+		auditDetails["rekey_set_id"] = rekeySet.ID
+		auditDetails["rekey_set_sequence"] = rekeySet.Sequence
+	}
+	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "installation.rekey", "installation", instID, auditDetails); err != nil {
+		return Installation{}, nil, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return Installation{}, err
+		return Installation{}, nil, err
 	}
-	return s.GetInstallation(ctx, instID, now)
+	inst, err := s.GetInstallation(ctx, instID, now)
+	return inst, rekeySet, err
 }
 
 func (s *PGStore) IssueLicense(ctx context.Context, lic IssuedLicense, expectedKeyFingerprint, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
@@ -1321,6 +1427,10 @@ func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason, actorID,
 		}, now)
 		if _, err := tx.Exec(ctx, `UPDATE license_installation SET license_state = $2, updated_at = $3 WHERE id = $1::uuid`, lic.InstallationID, authState, now); err != nil {
 			return IssuedLicense{}, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE license_package SET ended_at = $2, ended_reason = 'void', ended_by = NULLIF($3, '')::uuid, updated_at = $2
+			WHERE installation_id = $1::uuid AND ended_at IS NULL`, lic.InstallationID, now, actorID); err != nil {
+			return IssuedLicense{}, mapPGErr(err)
 		}
 	}
 	if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.revoke", "license", lic.ID, map[string]any{
@@ -1768,30 +1878,14 @@ func (s *PGStore) RedeemActivationCode(ctx context.Context, codeHash string, pay
 }
 
 func (s *PGStore) ListCustomerInstallations(ctx context.Context, customerID string, now time.Time) ([]Installation, error) {
-	rows, err := s.pool.Query(ctx, `SELECT i.id::text, i.customer_id::text, c.name, c.active, i.name, i.platform, i.region,
-			i.public_key, i.key_fingerprint, i.server_version, i.agent_version, i.device_count, i.seats_used,
-			i.license_state, i.last_checkin_at, i.last_ip, i.duplicate_warning, i.duplicate_warning_reason,
-			i.duplicate_warning_at, i.pinned_version, i.last_update_status, i.last_update_version, i.last_update_at,
-			i.trusted_key_ids, i.trust_source, i.trusted_keys_at,
-			i.last_registration_at, i.last_registration_status, i.installed_issued_at,
-			i.last_health_json, i.previous_snapshot, i.current_snapshot,
-			i.created_at, i.updated_at,
-			l.id::text, l.key_id, l.format_version, l.seats, l.edition, l.term, l.issued_at, l.expires_at,
-			l.maintenance_until, l.signed_file, l.revoked_at, l.revoked_reason, COALESCE(l.revoked_by::text, ''), COALESCE(l.issued_by::text, ''), l.kind, l.created_at
-		FROM license_installation i
-		JOIN license_customer c ON c.id = i.customer_id
-		LEFT JOIN LATERAL (
-			SELECT * FROM license_issued li WHERE li.installation_id = i.id ORDER BY li.issued_at DESC, li.created_at DESC, (li.revoked_at IS NULL) DESC, li.id DESC LIMIT 1
-		) l ON true
-		WHERE i.customer_id = $1::uuid
-		ORDER BY i.created_at DESC, i.id`, customerID)
+	rows, err := s.pool.Query(ctx, `SELECT `+installationSelectCols+` `+installationSelectJoins+` WHERE i.customer_id = $1::uuid ORDER BY i.created_at DESC, i.id`, customerID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := []Installation{}
 	for rows.Next() {
-		inst, err := scanInstallationWithLatest(rows)
+		inst, err := scanInstallationWithLatest(rows, now)
 		if err != nil {
 			return nil, err
 		}
@@ -1834,40 +1928,297 @@ func (s *PGStore) RecordCheckIn(ctx context.Context, payload CheckInPayload, cli
 }
 
 func (s *PGStore) RecordCheckInWithTrustCaps(ctx context.Context, payload CheckInPayload, clientIP string, caps *VerifiedTrustCaps, now time.Time) (Installation, error) {
+	res, err := s.RecordCheckInWithCaps(ctx, payload, clientIP, caps, nil, now, nil, nil)
+	return res.Installation, err
+}
+
+func (s *PGStore) RecordCheckInWithCaps(ctx context.Context, payload CheckInPayload, clientIP string, caps *VerifiedTrustCaps, licCaps *VerifiedLicenseCaps, now time.Time, signerV3 SetSigner, signerV2 LegacyV2PayloadSigner) (CheckInStoreResult, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return Installation{}, err
+		return CheckInStoreResult{}, err
 	}
 	defer tx.Rollback(ctx)
 
-	var prevIP string
+	var prevIP, keyFP string
 	var prevCheckin, prevDupAt *time.Time
-	var prevDupWarn bool
+	var prevDupWarn, prevSupportsV3, prevLegacyOnV3 bool
+	var prevLastSeq int64
 	var prevHealthRaw, prevCurRaw []byte
-	err = tx.QueryRow(ctx, `SELECT last_ip, last_checkin_at, duplicate_warning, duplicate_warning_at, last_health_json, current_snapshot
+	err = tx.QueryRow(ctx, `SELECT last_ip, last_checkin_at, duplicate_warning, duplicate_warning_at, last_health_json, current_snapshot,
+			key_fingerprint, supports_v3, last_sequence, legacy_mdm_on_v3
 		FROM license_installation WHERE id = $1::uuid FOR UPDATE`, payload.InstanceID).
-		Scan(&prevIP, &prevCheckin, &prevDupWarn, &prevDupAt, &prevHealthRaw, &prevCurRaw)
+		Scan(&prevIP, &prevCheckin, &prevDupWarn, &prevDupAt, &prevHealthRaw, &prevCurRaw,
+			&keyFP, &prevSupportsV3, &prevLastSeq, &prevLegacyOnV3)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Installation{}, ErrNotFound
+		return CheckInStoreResult{}, ErrNotFound
 	}
 	if err != nil {
-		return Installation{}, mapPGErr(err)
+		return CheckInStoreResult{}, mapPGErr(err)
 	}
 
-	var latest *IssuedLicense
-	var term string
-	var expAt, revAt *time.Time
-	err = tx.QueryRow(ctx, `SELECT term, expires_at, revoked_at
+	var latestLic *IssuedLicense
+	if lic, lerr := scanLicense(tx.QueryRow(ctx, `SELECT `+licenseCols+`
 		FROM license_issued
 		WHERE installation_id = $1::uuid
 		ORDER BY issued_at DESC, created_at DESC, (revoked_at IS NULL) DESC, id DESC
-		LIMIT 1`, payload.InstanceID).Scan(&term, &expAt, &revAt)
-	if err == nil {
-		latest = &IssuedLicense{Term: term, ExpiresAt: expAt, RevokedAt: revAt}
-	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return Installation{}, mapPGErr(err)
+		LIMIT 1`, payload.InstanceID)); lerr == nil {
+		latestLic = &lic
+	} else if !errors.Is(lerr, pgx.ErrNoRows) {
+		return CheckInStoreResult{}, mapPGErr(lerr)
 	}
-	authState := computeAuthoritativeLicenseState(latest, now)
+
+	var latestSet *LicenseSetRecord
+	if setRec, serr := scanLicenseSetRow(tx.QueryRow(ctx, `SELECT `+licenseSetCols+`
+		FROM license_license_set
+		WHERE installation_id = $1::uuid
+		ORDER BY sequence DESC
+		LIMIT 1`, payload.InstanceID)); serr == nil {
+		latestSet = &setRec
+	} else if !errors.Is(serr, pgx.ErrNoRows) {
+		return CheckInStoreResult{}, mapPGErr(serr)
+	}
+
+	var res CheckInStoreResult
+	supportsV3 := prevSupportsV3
+	legacyOnV3 := prevLegacyOnV3
+	lastSeq := prevLastSeq
+	var mdmSeq *int64
+	var mdmSHA string
+	var convertedAt *time.Time
+	var graceForfeited *time.Time
+	var authState string
+
+	if licCaps != nil && licCaps.SupportsV3 {
+		supportsV3 = true
+		legacyOnV3 = false
+		seqCopy := licCaps.InstalledSequence
+		mdmSeq = &seqCopy
+		mdmSHA = licCaps.InstalledSHA256
+
+		// Direct conversion v2 -> v3 on first capable check-in (ADR 0066 §3.7).
+		needsConvert := false
+		var v2ToConvert *license.Payload
+		var convertTrial bool
+		if latestSet != nil && latestSet.FormatVersion == 2 {
+			var f license.File
+			if json.Unmarshal(latestSet.SignedFile, &f) == nil && f.License.Edition != "" {
+				lp := f.License
+				v2ToConvert = &lp
+				needsConvert = true
+				convertTrial = latestLic != nil && latestLic.Kind == LicenseKindTrial
+			}
+		} else if latestSet == nil && latestLic != nil && latestLic.RevokedAt == nil && latestLic.FormatVersion == 2 {
+			var f license.File
+			if json.Unmarshal(latestLic.SignedFile, &f) == nil && f.License.Edition != "" {
+				lp := f.License
+				v2ToConvert = &lp
+				needsConvert = true
+				convertTrial = latestLic.Kind == LicenseKindTrial
+			}
+		}
+
+		if needsConvert && v2ToConvert != nil && signerV3 != nil {
+			pkg := license.LegacyV2Package(*v2ToConvert)
+			if convertTrial {
+				pkg.Kind = license.PackageKindTrial
+				pkg.Edition = "essential"
+				pkg.Term = "monthly"
+				exp := pkg.IssuedAt.AddDate(0, 1, 0)
+				pkg.ExpiresAt = &exp
+				pkg.MaintenanceUntil = nil
+			}
+			var existingPkgID string
+			if perr := tx.QueryRow(ctx, `SELECT id::text FROM license_package WHERE installation_id = $1::uuid AND ended_at IS NULL AND kind = $2 LIMIT 1`, payload.InstanceID, pkg.Kind).Scan(&existingPkgID); perr == nil && existingPkgID != "" {
+				pkg.PackageID = ids.Normalize(existingPkgID)
+			}
+			newSeq := NextSequence(lastSeq, mdmSeq)
+			sf, raw, keyID, serr := signerV3(payload.InstanceID, keyFP, []license.Package{pkg}, newSeq, now)
+			if serr != nil {
+				return CheckInStoreResult{}, serr
+			}
+			setRec := LicenseSetRecord{
+				ID: newUUIDString(), InstallationID: ids.Normalize(payload.InstanceID), Sequence: sf.Set.Sequence,
+				KeyID: keyID, FormatVersion: license.SetFormatVersion, IssuedAt: sf.Set.IssuedAt,
+				SignedFile: raw, SHA256: license.SetHash(sf.Set), Reason: "convert_v3", CreatedAt: now.UTC(),
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO license_license_set (id, installation_id, sequence, key_id, format_version, issued_at, signed_file, sha256, reason, created_at)
+				VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)`,
+				setRec.ID, setRec.InstallationID, setRec.Sequence, setRec.KeyID, setRec.FormatVersion, setRec.IssuedAt, string(setRec.SignedFile), setRec.SHA256, setRec.Reason, setRec.CreatedAt); err != nil {
+				return CheckInStoreResult{}, mapPGErr(err)
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO license_package
+				(id, installation_id, kind, seats, edition, term, issued_at, expires_at, maintenance_until,
+				 ended_reason, created_set_id, updated_set_id, created_at, updated_at)
+				VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, '', $10::uuid, $10::uuid, $11, $11)
+				ON CONFLICT (id) DO UPDATE SET
+					kind = EXCLUDED.kind, seats = EXCLUDED.seats, edition = EXCLUDED.edition, term = EXCLUDED.term,
+					issued_at = EXCLUDED.issued_at, expires_at = EXCLUDED.expires_at, maintenance_until = EXCLUDED.maintenance_until,
+					updated_set_id = EXCLUDED.updated_set_id, updated_at = EXCLUDED.updated_at
+				WHERE license_package.installation_id = EXCLUDED.installation_id AND license_package.ended_at IS NULL`,
+				pkg.PackageID, ids.Normalize(payload.InstanceID), pkg.Kind, pkg.Seats, pkg.Edition, pkg.Term, pkg.IssuedAt, pkg.ExpiresAt, pkg.MaintenanceUntil, setRec.ID, now.UTC()); err != nil {
+				return CheckInStoreResult{}, mapPGErr(err)
+			}
+			lastSeq = setRec.Sequence
+			latestSet = &setRec
+			tConv := now.UTC()
+			convertedAt = &tConv
+			graceForfeited = license.LegacyGraceForfeitedUntil(*v2ToConvert, now)
+			authState = computeAuthoritativeSetState(sf.Set, now)
+			if err := insertAuditTx(ctx, tx, now, "system", "", "system:checkin", "license.convert_v3", "installation", payload.InstanceID, map[string]any{
+				"set_id":                setRec.ID,
+				"sequence":              setRec.Sequence,
+				"package_id":            pkg.PackageID,
+				"seats":                 pkg.Seats,
+				"edition":               pkg.Edition,
+				"term":                  pkg.Term,
+				"expires_at":            pkg.ExpiresAt,
+				"grace_forfeited_until": graceForfeited,
+				"resulting_state":       authState,
+			}); err != nil {
+				return CheckInStoreResult{}, err
+			}
+			res.License = setRec.SignedFile
+			seqOut := setRec.Sequence
+			res.LicenseSequence = &seqOut
+			res.LicenseSHA256 = setRec.SHA256
+		} else if latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
+			if s, serr := decodeStoredSet(latestSet.SignedFile); serr == nil {
+				authState = computeAuthoritativeSetState(s, now)
+			} else {
+				authState = "expired"
+			}
+			if licCaps.InstalledSequence <= latestSet.Sequence {
+				res.License = latestSet.SignedFile
+				seqOut := latestSet.Sequence
+				res.LicenseSequence = &seqOut
+				res.LicenseSHA256 = latestSet.SHA256
+			}
+			if licCaps.InstalledSequence == latestSet.Sequence && licCaps.InstalledSHA256 != "" && latestSet.SHA256 != "" && !strings.EqualFold(licCaps.InstalledSHA256, latestSet.SHA256) {
+				if err := insertAuditTx(ctx, tx, now, "installation", payload.InstanceID, payload.InstanceID, "license.set_conflict", "installation", payload.InstanceID, map[string]any{
+					"sequence": latestSet.Sequence, "ls_sha256": latestSet.SHA256, "mdm_sha256": licCaps.InstalledSHA256,
+				}); err != nil {
+					return CheckInStoreResult{}, err
+				}
+			}
+			if licCaps.InstalledSequence > latestSet.Sequence {
+				if err := insertAuditTx(ctx, tx, now, "installation", payload.InstanceID, payload.InstanceID, "license.mdm_ahead", "installation", payload.InstanceID, map[string]any{
+					"server_sequence": latestSet.Sequence, "mdm_installed_sequence": licCaps.InstalledSequence,
+				}); err != nil {
+					return CheckInStoreResult{}, err
+				}
+			}
+		} else if latestLic != nil {
+			authState = computeAuthoritativeLicenseState(latestLic, now)
+			if latestLic.RevokedAt != nil {
+				res.Revoked = true
+				res.RevokedAt = latestLic.RevokedAt
+				res.RevokedReason = latestLic.RevokedReason
+			} else if licenseMatchesInstallation(latestLic.SignedFile, payload.InstanceID, keyFP) {
+				res.License = latestLic.SignedFile
+			}
+		} else {
+			authState = "unlicensed"
+		}
+	} else {
+		// Legacy MDM check-in (no X-Cendoryx-License-Caps or no v3 support).
+		if latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
+			// Load active packages to decide between legacy_mdm_on_v3 block vs supported v2 rollback (ADR 0066 §3.6 no. 5).
+			pkgRows, perr := tx.Query(ctx, `SELECT `+licensePackageCols+` FROM license_package WHERE installation_id = $1::uuid AND ended_at IS NULL`, payload.InstanceID)
+			if perr != nil {
+				return CheckInStoreResult{}, mapPGErr(perr)
+			}
+			var activePkgs []LicensePackageRecord
+			for pkgRows.Next() {
+				p, serr := scanLicensePackageRow(pkgRows)
+				if serr != nil {
+					pkgRows.Close()
+					return CheckInStoreResult{}, serr
+				}
+				activePkgs = append(activePkgs, p)
+			}
+			if rerr := pkgRows.Err(); rerr != nil {
+				pkgRows.Close()
+				return CheckInStoreResult{}, rerr
+			}
+			pkgRows.Close()
+
+			if len(activePkgs) == 1 && (activePkgs[0].Kind == license.PackageKindBase || activePkgs[0].Kind == license.PackageKindTrial) && signerV2 != nil {
+				p := activePkgs[0]
+				lp := license.Payload{
+					FormatVersion:          2,
+					InstanceID:             ids.Normalize(payload.InstanceID),
+					InstanceKeyFingerprint: strings.ToLower(strings.TrimSpace(keyFP)),
+					Seats:                  p.Seats,
+					Edition:                p.Edition,
+					Term:                   p.Term,
+					IssuedAt:               now.UTC(),
+					ExpiresAt:              utcTimePtr(p.ExpiresAt),
+					MaintenanceUntil:       utcTimePtr(p.MaintenanceUntil),
+				}
+				lf, raw, keyID, serr := signerV2(lp)
+				if serr != nil {
+					return CheckInStoreResult{}, serr
+				}
+				licKind := ""
+				if p.Kind == license.PackageKindTrial {
+					licKind = LicenseKindTrial
+				}
+				v2Lic := IssuedLicense{
+					ID: newUUIDString(), InstallationID: ids.Normalize(payload.InstanceID), KeyID: keyID, FormatVersion: 2,
+					Seats: lf.License.Seats, Edition: lf.License.Edition, Term: lf.License.Term,
+					IssuedAt: lf.License.IssuedAt, ExpiresAt: lf.License.ExpiresAt, MaintenanceUntil: lf.License.MaintenanceUntil,
+					SignedFile: raw, Kind: licKind, CreatedAt: now.UTC(),
+				}
+				if _, err := tx.Exec(ctx, `INSERT INTO license_issued (id, installation_id, key_id, format_version, seats, edition, term, issued_at, expires_at, maintenance_until, signed_file, kind, created_at)
+					VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13)`,
+					v2Lic.ID, v2Lic.InstallationID, v2Lic.KeyID, v2Lic.FormatVersion, v2Lic.Seats, v2Lic.Edition, v2Lic.Term,
+					v2Lic.IssuedAt, v2Lic.ExpiresAt, v2Lic.MaintenanceUntil, string(v2Lic.SignedFile), v2Lic.Kind, v2Lic.CreatedAt); err != nil {
+					return CheckInStoreResult{}, mapPGErr(err)
+				}
+				seq := NextSequence(lastSeq, nil)
+				v2Set := LicenseSetRecord{
+					ID: newUUIDString(), InstallationID: ids.Normalize(payload.InstanceID), Sequence: seq,
+					KeyID: keyID, FormatVersion: 2, IssuedAt: lf.License.IssuedAt,
+					SignedFile: raw, SHA256: license.LegacyV2CanonicalSHA256(lf.License), Reason: "rollback_v2", CreatedAt: now.UTC(),
+				}
+				if _, err := tx.Exec(ctx, `INSERT INTO license_license_set (id, installation_id, sequence, key_id, format_version, issued_at, signed_file, sha256, reason, created_at)
+					VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8, $9, $10)`,
+					v2Set.ID, v2Set.InstallationID, v2Set.Sequence, v2Set.KeyID, v2Set.FormatVersion, v2Set.IssuedAt, string(v2Set.SignedFile), v2Set.SHA256, v2Set.Reason, v2Set.CreatedAt); err != nil {
+					return CheckInStoreResult{}, mapPGErr(err)
+				}
+				lastSeq = seq
+				supportsV3 = false
+				legacyOnV3 = false
+				authState = computeAuthoritativeLicenseState(&v2Lic, now)
+				if err := insertAuditTx(ctx, tx, now, "system", "", "system:checkin", "license.rollback_v2", "installation", payload.InstanceID, map[string]any{
+					"license_id": v2Lic.ID, "set_id": v2Set.ID, "sequence": v2Set.Sequence, "package_id": p.ID,
+				}); err != nil {
+					return CheckInStoreResult{}, err
+				}
+				res.License = v2Lic.SignedFile
+			} else {
+				legacyOnV3 = true
+				if s, serr := decodeStoredSet(latestSet.SignedFile); serr == nil {
+					authState = computeAuthoritativeSetState(s, now)
+				} else {
+					authState = "expired"
+				}
+			}
+		} else {
+			supportsV3 = false
+			legacyOnV3 = false
+			authState = computeAuthoritativeLicenseState(latestLic, now)
+			if latestLic != nil {
+				if latestLic.RevokedAt != nil {
+					res.Revoked = true
+					res.RevokedAt = latestLic.RevokedAt
+					res.RevokedReason = latestLic.RevokedReason
+				} else if licenseMatchesInstallation(latestLic.SignedFile, payload.InstanceID, keyFP) {
+					res.License = latestLic.SignedFile
+				}
+			}
+		}
+	}
 
 	dupReason := ""
 	var dupAt *time.Time
@@ -1907,14 +2258,14 @@ func (s *PGStore) RecordCheckInWithTrustCaps(ctx context.Context, payload CheckI
 	if payload.Health != nil {
 		h, herr := json.Marshal(payload.Health)
 		if herr != nil {
-			return Installation{}, herr
+			return CheckInStoreResult{}, herr
 		}
 		healthJSON = h
 		newState := checkInSnapshot(payload, caps)
 		newState.LicenseState = authState
 		encoded, herr := json.Marshal(newState)
 		if herr != nil {
-			return Installation{}, herr
+			return CheckInStoreResult{}, herr
 		}
 		newSnapshotJSON = encoded
 		if hasBaseline && !snapshotsEqual(oldState, newState) {
@@ -1934,7 +2285,7 @@ func (s *PGStore) RecordCheckInWithTrustCaps(ctx context.Context, payload CheckI
 		}
 		b, merr := json.Marshal(idsSlice)
 		if merr != nil {
-			return Installation{}, merr
+			return CheckInStoreResult{}, merr
 		}
 		trustedKeyJSON = string(b)
 		trustSource = caps.TrustSource
@@ -1963,38 +2314,51 @@ func (s *PGStore) RecordCheckInWithTrustCaps(ctx context.Context, payload CheckI
 		previous_snapshot = COALESCE($19::jsonb, previous_snapshot),
 		current_snapshot = COALESCE($20::jsonb, current_snapshot),
 		installed_issued_at = COALESCE($21, installed_issued_at),
+		supports_v3 = $22,
+		last_sequence = GREATEST(last_sequence, $23),
+		mdm_installed_sequence = COALESCE($24, mdm_installed_sequence),
+		mdm_installed_sha256 = CASE WHEN $24 IS NOT NULL THEN $25 ELSE mdm_installed_sha256 END,
+		legacy_mdm_on_v3 = $26,
+		converted_v3_at = COALESCE(converted_v3_at, $27),
+		grace_forfeited_until = COALESCE(grace_forfeited_until, $28),
 		updated_at = $7
 		WHERE id = $1::uuid`,
 		payload.InstanceID, strings.TrimSpace(payload.ServerVersion), strings.TrimSpace(payload.AgentVersion),
 		payload.DeviceCount, payload.SeatsUsed, authState, now, clientIP,
 		shouldAuditDup, dupReason, dupAt,
 		strings.TrimSpace(payload.LastUpdateStatus), strings.TrimSpace(payload.LastUpdateVersion), updAt,
-		trustedKeyJSON, trustSource, trustedKeysAt, jsonOrEmptyObject(healthJSON), nullableJSON(prevSnapshotJSON), nullableJSON(newSnapshotJSON), parseInstalledIssuedAt(payload.InstalledIssuedAt)); err != nil {
-		return Installation{}, err
+		trustedKeyJSON, trustSource, trustedKeysAt, jsonOrEmptyObject(healthJSON), nullableJSON(prevSnapshotJSON), nullableJSON(newSnapshotJSON), parseInstalledIssuedAt(payload.InstalledIssuedAt),
+		supportsV3, lastSeq, mdmSeq, mdmSHA, legacyOnV3, convertedAt, graceForfeited); err != nil {
+		return CheckInStoreResult{}, err
 	}
 	if diffOld != nil {
 		var custID string
 		if err := tx.QueryRow(ctx, `SELECT customer_id::text FROM license_installation WHERE id = $1::uuid`, payload.InstanceID).Scan(&custID); err != nil {
-			return Installation{}, mapPGErr(err)
+			return CheckInStoreResult{}, mapPGErr(err)
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO license_installation_activity
 			(installation_id, customer_id, occurred_at, kind, summary, old_state, new_state)
 			VALUES ($1::uuid, $2::uuid, $3, 'checkin_diff', 'Check-in changed reported state', $4::jsonb, $5::jsonb)`,
 			payload.InstanceID, custID, now, string(diffOld), string(diffNew)); err != nil {
-			return Installation{}, err
+			return CheckInStoreResult{}, err
 		}
 	}
 	if shouldAuditDup {
 		if err := insertAuditTx(ctx, tx, now, "installation", payload.InstanceID, payload.InstanceID, "installation.duplicate_identity", "installation", payload.InstanceID, map[string]any{
 			"reason": dupReason, "client_ip": clientIP,
 		}); err != nil {
-			return Installation{}, err
+			return CheckInStoreResult{}, err
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return Installation{}, err
+		return CheckInStoreResult{}, err
 	}
-	return s.GetInstallation(ctx, payload.InstanceID, now)
+	inst, err := s.GetInstallation(ctx, payload.InstanceID, now)
+	if err != nil {
+		return CheckInStoreResult{}, err
+	}
+	res.Installation = inst
+	return res, nil
 }
 
 func (s *PGStore) UpdateInstallationTrustCaps(ctx context.Context, instID string, caps VerifiedTrustCaps, now time.Time) error {

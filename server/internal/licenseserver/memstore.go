@@ -553,6 +553,17 @@ func (m *MemStore) latestLicenseLocked(instID string) *IssuedLicense {
 	return latest
 }
 
+func (m *MemStore) latestLicenseSetLocked(instID string) *LicenseSetRecord {
+	var latest *LicenseSetRecord
+	for _, r := range m.licenseSets[ids.Normalize(instID)] {
+		if latest == nil || r.Sequence > latest.Sequence {
+			cp := r
+			latest = &cp
+		}
+	}
+	return latest
+}
+
 func (m *MemStore) buildInstallationLocked(inst Installation, now time.Time) Installation {
 	if c, ok := m.customers[inst.CustomerID]; ok {
 		inst.CustomerName = c.Name
@@ -562,6 +573,25 @@ func (m *MemStore) buildInstallationLocked(inst Installation, now time.Time) Ins
 		inst.TrustedKeyIDs = append([]string(nil), inst.TrustedKeyIDs...)
 	}
 	inst.LatestLicense = m.latestLicenseLocked(inst.ID)
+	st := m.setInstStateLocked(inst.ID)
+	inst.SupportsV3 = st.SupportsV3
+	inst.LastSequence = st.LastSequence
+	inst.TrialUsedAt = utcTimePtr(st.TrialUsedAt)
+	if st.MDMInstalledSequence != nil {
+		seq := *st.MDMInstalledSequence
+		inst.MDMInstalledSequence = &seq
+	}
+	inst.MDMInstalledSHA256 = st.MDMInstalledSHA256
+	inst.LegacyMDMOnV3 = st.LegacyMDMOnV3
+	inst.ConvertedV3At = utcTimePtr(st.ConvertedV3At)
+	inst.GraceForfeitedUntil = utcTimePtr(st.GraceForfeitedUntil)
+	if latestSet := m.latestLicenseSetLocked(inst.ID); latestSet != nil {
+		inst.LatestSetFormat = latestSet.FormatVersion
+		inst.LatestSetSHA256 = latestSet.SHA256
+		if latestSet.FormatVersion >= license.SetFormatVersion {
+			inst.Aggregate = ComputeInstallationAggregate(inst, latestSet, now)
+		}
+	}
 	return enrichInstallation(inst, now)
 }
 
@@ -636,12 +666,18 @@ func (m *MemStore) UpsertOfflineInstallationAndLicense(_ context.Context, custom
 	return m.buildInstallationLocked(inst, now), lic, nil
 }
 
-func (m *MemStore) RekeyInstallation(_ context.Context, instID, newCustomerID, publicKey, keyFingerprint, reason, actorID, actorLabel string, now time.Time) (Installation, error) {
+func (m *MemStore) RekeyInstallation(ctx context.Context, instID, newCustomerID, publicKey, keyFingerprint, reason, actorID, actorLabel string, now time.Time) (Installation, error) {
+	inst, _, err := m.RekeyInstallationWithSet(ctx, instID, newCustomerID, publicKey, keyFingerprint, reason, actorID, actorLabel, now, nil)
+	return inst, err
+}
+
+func (m *MemStore) RekeyInstallationWithSet(_ context.Context, instID, newCustomerID, publicKey, keyFingerprint, reason, actorID, actorLabel string, now time.Time, signerV3 SetSigner) (Installation, *LicenseSetRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	instID = ids.Normalize(instID)
 	inst, ok := m.installations[instID]
 	if !ok {
-		return Installation{}, ErrNotFound
+		return Installation{}, nil, ErrNotFound
 	}
 	oldCustomerID := inst.CustomerID
 	oldFP := inst.KeyFingerprint
@@ -649,10 +685,10 @@ func (m *MemStore) RekeyInstallation(_ context.Context, instID, newCustomerID, p
 	if newCustomerID != "" {
 		cust, ok := m.customers[newCustomerID]
 		if !ok {
-			return Installation{}, ErrNotFound
+			return Installation{}, nil, ErrNotFound
 		}
 		if !cust.Active {
-			return Installation{}, ErrCustomerInactive
+			return Installation{}, nil, ErrCustomerInactive
 		}
 		targetCustomerID = newCustomerID
 	}
@@ -664,6 +700,8 @@ func (m *MemStore) RekeyInstallation(_ context.Context, instID, newCustomerID, p
 	inst.DuplicateWarning = false
 	inst.DuplicateWarningReason = ""
 	inst.DuplicateWarningAt = nil
+
+	var rekeySet *LicenseSetRecord
 	if keyChanged {
 		for id, l := range m.licenses {
 			if l.InstallationID == instID && l.RevokedAt == nil {
@@ -674,18 +712,78 @@ func (m *MemStore) RekeyInstallation(_ context.Context, instID, newCustomerID, p
 				m.licenses[id] = l
 			}
 		}
-		inst.LicenseState = computeAuthoritativeLicenseState(m.latestLicenseLocked(instID), now)
+		st := m.setInstStateLocked(instID)
+		latestSet := m.latestLicenseSetLocked(instID)
+		isV3 := st.SupportsV3 || (latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion)
+		if isV3 && signerV3 != nil {
+			var activePkgs []license.Package
+			for _, p := range m.licensePackages[instID] {
+				if p.EndedAt == nil {
+					activePkgs = append(activePkgs, license.Package{
+						PackageID: p.ID, Kind: p.Kind, Seats: p.Seats, Edition: p.Edition, Term: p.Term,
+						IssuedAt: p.IssuedAt.UTC(), ExpiresAt: utcTimePtr(p.ExpiresAt), MaintenanceUntil: utcTimePtr(p.MaintenanceUntil),
+					})
+				}
+			}
+			if len(activePkgs) > 0 || (latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion) {
+				activePkgs = sortCanonicalPackages(activePkgs)
+				seq := NextSequence(st.LastSequence, st.MDMInstalledSequence)
+				sf, raw, keyID, serr := signerV3(instID, newFP, activePkgs, seq, now)
+				if serr != nil {
+					return Installation{}, nil, serr
+				}
+				setRec := LicenseSetRecord{
+					ID: newUUIDString(), InstallationID: instID, Sequence: sf.Set.Sequence,
+					KeyID: keyID, FormatVersion: license.SetFormatVersion, IssuedAt: sf.Set.IssuedAt,
+					SignedFile: raw, SHA256: license.SetHash(sf.Set), Reason: "rekey", IssuedBy: actorID, CreatedAt: now.UTC(),
+				}
+				if m.licenseSets == nil {
+					m.licenseSets = make(map[string][]LicenseSetRecord)
+				}
+				m.licenseSets[instID] = append(m.licenseSets[instID], setRec)
+				if setRec.Sequence > st.LastSequence {
+					st.LastSequence = setRec.Sequence
+				}
+				m.setInstStateLockedSet(instID, st)
+				for pid, p := range m.licensePackages[instID] {
+					if p.EndedAt == nil {
+						p.UpdatedSetID = setRec.ID
+						p.UpdatedAt = now.UTC()
+						m.licensePackages[instID][pid] = p
+					}
+				}
+				inst.LicenseState = computeAuthoritativeSetState(sf.Set, now)
+				rekeySet = &setRec
+			}
+		} else {
+			t := now.UTC()
+			for pid, p := range m.licensePackages[instID] {
+				if p.EndedAt == nil {
+					p.EndedAt = &t
+					p.EndedReason = "void"
+					p.EndedBy = actorID
+					p.UpdatedAt = t
+					m.licensePackages[instID][pid] = p
+				}
+			}
+			inst.LicenseState = computeAuthoritativeLicenseState(m.latestLicenseLocked(instID), now)
+		}
 	}
 	inst.UpdatedAt = now
 	m.installations[instID] = inst
-	m.appendAuditLocked(now, "operator", actorID, actorLabel, "installation.rekey", "installation", instID, map[string]any{
+	auditDetails := map[string]any{
 		"old_customer_id": oldCustomerID,
 		"new_customer_id": targetCustomerID,
 		"old_fingerprint": oldFP,
 		"new_fingerprint": newFP,
 		"reason":          strings.TrimSpace(reason),
-	})
-	return m.buildInstallationLocked(inst, now), nil
+	}
+	if rekeySet != nil {
+		auditDetails["rekey_set_id"] = rekeySet.ID
+		auditDetails["rekey_set_sequence"] = rekeySet.Sequence
+	}
+	m.appendAuditLocked(now, "operator", actorID, actorLabel, "installation.rekey", "installation", instID, auditDetails)
+	return m.buildInstallationLocked(inst, now), rekeySet, nil
 }
 
 func (m *MemStore) IssueLicense(_ context.Context, lic IssuedLicense, expectedKeyFingerprint, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
@@ -910,6 +1008,16 @@ func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason, actorID, 
 			inst.LicenseState = computeAuthoritativeLicenseState(latest, now)
 			inst.UpdatedAt = now
 			m.installations[inst.ID] = inst
+			t := now.UTC()
+			for pid, p := range m.licensePackages[lic.InstallationID] {
+				if p.EndedAt == nil {
+					p.EndedAt = &t
+					p.EndedReason = "void"
+					p.EndedBy = actorID
+					p.UpdatedAt = t
+					m.licensePackages[lic.InstallationID][pid] = p
+				}
+			}
 		}
 	}
 	m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.revoke", "license", lic.ID, map[string]any{
@@ -1500,12 +1608,18 @@ func (m *MemStore) expireTaskLocked(t RemoteTask, now time.Time) {
 	})
 }
 
-func (m *MemStore) RecordCheckInWithTrustCaps(_ context.Context, payload CheckInPayload, clientIP string, caps *VerifiedTrustCaps, now time.Time) (Installation, error) {
+func (m *MemStore) RecordCheckInWithTrustCaps(ctx context.Context, payload CheckInPayload, clientIP string, caps *VerifiedTrustCaps, now time.Time) (Installation, error) {
+	res, err := m.RecordCheckInWithCaps(ctx, payload, clientIP, caps, nil, now, nil, nil)
+	return res.Installation, err
+}
+
+func (m *MemStore) RecordCheckInWithCaps(_ context.Context, payload CheckInPayload, clientIP string, caps *VerifiedTrustCaps, licCaps *VerifiedLicenseCaps, now time.Time, signerV3 SetSigner, signerV2 LegacyV2PayloadSigner) (CheckInStoreResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	inst, ok := m.installations[payload.InstanceID]
+	instID := ids.Normalize(payload.InstanceID)
+	inst, ok := m.installations[instID]
 	if !ok {
-		return Installation{}, ErrNotFound
+		return CheckInStoreResult{}, ErrNotFound
 	}
 	if inst.LastIP != "" && clientIP != "" && inst.LastIP != clientIP && inst.LastCheckinAt != nil && now.Sub(*inst.LastCheckinAt) < RapidIPChangeWindow {
 		shouldAuditDup := !inst.DuplicateWarning || inst.DuplicateWarningAt == nil || now.Sub(*inst.DuplicateWarningAt) >= time.Hour
@@ -1526,7 +1640,211 @@ func (m *MemStore) RecordCheckInWithTrustCaps(_ context.Context, payload CheckIn
 	}
 	inst.DeviceCount = payload.DeviceCount
 	inst.SeatsUsed = payload.SeatsUsed
-	inst.LicenseState = computeAuthoritativeLicenseState(m.latestLicenseLocked(inst.ID), now)
+
+	st := m.setInstStateLocked(instID)
+	latestLic := m.latestLicenseLocked(instID)
+	latestSet := m.latestLicenseSetLocked(instID)
+	var res CheckInStoreResult
+
+	if licCaps != nil && licCaps.SupportsV3 {
+		st.SupportsV3 = true
+		st.LegacyMDMOnV3 = false
+		seqCopy := licCaps.InstalledSequence
+		st.MDMInstalledSequence = &seqCopy
+		st.MDMInstalledSHA256 = licCaps.InstalledSHA256
+
+		needsConvert := false
+		var v2ToConvert *license.Payload
+		var convertTrial bool
+		if latestSet != nil && latestSet.FormatVersion == 2 {
+			var f license.File
+			if json.Unmarshal(latestSet.SignedFile, &f) == nil && f.License.Edition != "" {
+				lp := f.License
+				v2ToConvert = &lp
+				needsConvert = true
+				convertTrial = latestLic != nil && latestLic.Kind == LicenseKindTrial
+			}
+		} else if latestSet == nil && latestLic != nil && latestLic.RevokedAt == nil && latestLic.FormatVersion == 2 {
+			var f license.File
+			if json.Unmarshal(latestLic.SignedFile, &f) == nil && f.License.Edition != "" {
+				lp := f.License
+				v2ToConvert = &lp
+				needsConvert = true
+				convertTrial = latestLic.Kind == LicenseKindTrial
+			}
+		}
+
+		if needsConvert && v2ToConvert != nil && signerV3 != nil {
+			pkg := license.LegacyV2Package(*v2ToConvert)
+			if convertTrial {
+				pkg.Kind = license.PackageKindTrial
+				pkg.Edition = "essential"
+				pkg.Term = "monthly"
+				exp := pkg.IssuedAt.AddDate(0, 1, 0)
+				pkg.ExpiresAt = &exp
+				pkg.MaintenanceUntil = nil
+			}
+			for _, existingPkg := range m.licensePackages[instID] {
+				if existingPkg.EndedAt == nil && existingPkg.Kind == pkg.Kind {
+					pkg.PackageID = existingPkg.ID
+					break
+				}
+			}
+			newSeq := NextSequence(st.LastSequence, st.MDMInstalledSequence)
+			sf, raw, keyID, serr := signerV3(instID, inst.KeyFingerprint, []license.Package{pkg}, newSeq, now)
+			if serr != nil {
+				return CheckInStoreResult{}, serr
+			}
+			setRec := LicenseSetRecord{
+				ID: newUUIDString(), InstallationID: instID, Sequence: sf.Set.Sequence,
+				KeyID: keyID, FormatVersion: license.SetFormatVersion, IssuedAt: sf.Set.IssuedAt,
+				SignedFile: raw, SHA256: license.SetHash(sf.Set), Reason: "convert_v3", CreatedAt: now.UTC(),
+			}
+			if m.licenseSets == nil {
+				m.licenseSets = make(map[string][]LicenseSetRecord)
+			}
+			m.licenseSets[instID] = append(m.licenseSets[instID], setRec)
+			if m.licensePackages == nil {
+				m.licensePackages = make(map[string]map[string]LicensePackageRecord)
+			}
+			if m.licensePackages[instID] == nil {
+				m.licensePackages[instID] = make(map[string]LicensePackageRecord)
+			}
+			recPkg := PackageFromSet(instID, pkg, setRec.ID, now)
+			if prev, exists := m.licensePackages[instID][recPkg.ID]; exists && prev.EndedAt == nil {
+				recPkg.CreatedAt = prev.CreatedAt
+				recPkg.CreatedSetID = prev.CreatedSetID
+			}
+			m.licensePackages[instID][recPkg.ID] = recPkg
+			if setRec.Sequence > st.LastSequence {
+				st.LastSequence = setRec.Sequence
+			}
+			tConv := now.UTC()
+			if st.ConvertedV3At == nil {
+				st.ConvertedV3At = &tConv
+			}
+			if st.GraceForfeitedUntil == nil {
+				st.GraceForfeitedUntil = license.LegacyGraceForfeitedUntil(*v2ToConvert, now)
+			}
+			inst.LicenseState = computeAuthoritativeSetState(sf.Set, now)
+			m.appendAuditLocked(now, "system", "", "system:checkin", "license.convert_v3", "installation", instID, map[string]any{
+				"set_id": setRec.ID, "sequence": setRec.Sequence, "package_id": pkg.PackageID,
+				"seats": pkg.Seats, "edition": pkg.Edition, "term": pkg.Term, "expires_at": pkg.ExpiresAt,
+				"grace_forfeited_until": st.GraceForfeitedUntil, "resulting_state": inst.LicenseState,
+			})
+			res.License = setRec.SignedFile
+			seqOut := setRec.Sequence
+			res.LicenseSequence = &seqOut
+			res.LicenseSHA256 = setRec.SHA256
+		} else if latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
+			if s, serr := decodeStoredSet(latestSet.SignedFile); serr == nil {
+				inst.LicenseState = computeAuthoritativeSetState(s, now)
+			} else {
+				inst.LicenseState = "expired"
+			}
+			if licCaps.InstalledSequence <= latestSet.Sequence {
+				res.License = latestSet.SignedFile
+				seqOut := latestSet.Sequence
+				res.LicenseSequence = &seqOut
+				res.LicenseSHA256 = latestSet.SHA256
+			}
+			if licCaps.InstalledSequence == latestSet.Sequence && licCaps.InstalledSHA256 != "" && latestSet.SHA256 != "" && !strings.EqualFold(licCaps.InstalledSHA256, latestSet.SHA256) {
+				m.appendAuditLocked(now, "installation", instID, instID, "license.set_conflict", "installation", instID, map[string]any{
+					"sequence": latestSet.Sequence, "ls_sha256": latestSet.SHA256, "mdm_sha256": licCaps.InstalledSHA256,
+				})
+			}
+			if licCaps.InstalledSequence > latestSet.Sequence {
+				m.appendAuditLocked(now, "installation", instID, instID, "license.mdm_ahead", "installation", instID, map[string]any{
+					"server_sequence": latestSet.Sequence, "mdm_installed_sequence": licCaps.InstalledSequence,
+				})
+			}
+		} else if latestLic != nil {
+			inst.LicenseState = computeAuthoritativeLicenseState(latestLic, now)
+			if latestLic.RevokedAt != nil {
+				res.Revoked = true
+				res.RevokedAt = latestLic.RevokedAt
+				res.RevokedReason = latestLic.RevokedReason
+			} else if licenseMatchesInstallation(latestLic.SignedFile, instID, inst.KeyFingerprint) {
+				res.License = latestLic.SignedFile
+			}
+		} else {
+			inst.LicenseState = "unlicensed"
+		}
+	} else {
+		if latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
+			var activePkgs []LicensePackageRecord
+			for _, p := range m.licensePackages[instID] {
+				if p.EndedAt == nil {
+					activePkgs = append(activePkgs, p)
+				}
+			}
+			if len(activePkgs) == 1 && (activePkgs[0].Kind == license.PackageKindBase || activePkgs[0].Kind == license.PackageKindTrial) && signerV2 != nil {
+				p := activePkgs[0]
+				lp := license.Payload{
+					FormatVersion: 2, InstanceID: instID, InstanceKeyFingerprint: strings.ToLower(strings.TrimSpace(inst.KeyFingerprint)),
+					Seats: p.Seats, Edition: p.Edition, Term: p.Term, IssuedAt: now.UTC(),
+					ExpiresAt: utcTimePtr(p.ExpiresAt), MaintenanceUntil: utcTimePtr(p.MaintenanceUntil),
+				}
+				lf, raw, keyID, serr := signerV2(lp)
+				if serr != nil {
+					return CheckInStoreResult{}, serr
+				}
+				licKind := ""
+				if p.Kind == license.PackageKindTrial {
+					licKind = LicenseKindTrial
+				}
+				v2Lic := IssuedLicense{
+					ID: newUUIDString(), InstallationID: instID, KeyID: keyID, FormatVersion: 2,
+					Seats: lf.License.Seats, Edition: lf.License.Edition, Term: lf.License.Term,
+					IssuedAt: lf.License.IssuedAt, ExpiresAt: lf.License.ExpiresAt, MaintenanceUntil: lf.License.MaintenanceUntil,
+					SignedFile: raw, Kind: licKind, CreatedAt: now.UTC(),
+				}
+				m.putLicenseLocked(v2Lic)
+				seq := NextSequence(st.LastSequence, nil)
+				v2Set := LicenseSetRecord{
+					ID: newUUIDString(), InstallationID: instID, Sequence: seq, KeyID: keyID, FormatVersion: 2,
+					IssuedAt: lf.License.IssuedAt, SignedFile: raw, SHA256: license.LegacyV2CanonicalSHA256(lf.License),
+					Reason: "rollback_v2", CreatedAt: now.UTC(),
+				}
+				if m.licenseSets == nil {
+					m.licenseSets = make(map[string][]LicenseSetRecord)
+				}
+				m.licenseSets[instID] = append(m.licenseSets[instID], v2Set)
+				if seq > st.LastSequence {
+					st.LastSequence = seq
+				}
+				st.SupportsV3 = false
+				st.LegacyMDMOnV3 = false
+				inst.LicenseState = computeAuthoritativeLicenseState(&v2Lic, now)
+				m.appendAuditLocked(now, "system", "", "system:checkin", "license.rollback_v2", "installation", instID, map[string]any{
+					"license_id": v2Lic.ID, "set_id": v2Set.ID, "sequence": v2Set.Sequence, "package_id": p.ID,
+				})
+				res.License = v2Lic.SignedFile
+			} else {
+				st.LegacyMDMOnV3 = true
+				if s, serr := decodeStoredSet(latestSet.SignedFile); serr == nil {
+					inst.LicenseState = computeAuthoritativeSetState(s, now)
+				} else {
+					inst.LicenseState = "expired"
+				}
+			}
+		} else {
+			st.SupportsV3 = false
+			st.LegacyMDMOnV3 = false
+			inst.LicenseState = computeAuthoritativeLicenseState(latestLic, now)
+			if latestLic != nil {
+				if latestLic.RevokedAt != nil {
+					res.Revoked = true
+					res.RevokedAt = latestLic.RevokedAt
+					res.RevokedReason = latestLic.RevokedReason
+				} else if licenseMatchesInstallation(latestLic.SignedFile, instID, inst.KeyFingerprint) {
+					res.License = latestLic.SignedFile
+				}
+			}
+		}
+	}
+	m.setInstStateLockedSet(instID, st)
+
 	if s := strings.TrimSpace(payload.LastUpdateStatus); s != "" {
 		inst.LastUpdateStatus = s
 	}
@@ -1583,7 +1901,8 @@ func (m *MemStore) RecordCheckInWithTrustCaps(_ context.Context, payload CheckIn
 	inst.LastIP = clientIP
 	inst.UpdatedAt = now
 	m.installations[inst.ID] = inst
-	return m.buildInstallationLocked(inst, now), nil
+	res.Installation = m.buildInstallationLocked(inst, now)
+	return res, nil
 }
 
 func (m *MemStore) UpdateInstallationTrustCaps(_ context.Context, instID string, caps VerifiedTrustCaps, now time.Time) error {
@@ -2451,4 +2770,432 @@ func (m *MemStore) SetLicenseSetInstallationState(instID string, st LicenseSetIn
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.setInstStateLockedSet(instID, st)
+}
+
+func (m *MemStore) loadPlanInputMemLocked(instID string, now time.Time) (PlanInput, Installation, bool, error) {
+	instID = ids.Normalize(instID)
+	inst, ok := m.installations[instID]
+	if !ok {
+		return PlanInput{}, Installation{}, false, ErrNotFound
+	}
+	custActive := true
+	if c, ok := m.customers[inst.CustomerID]; ok {
+		custActive = c.Active
+	}
+	st := m.setInstStateLocked(instID)
+	in := PlanInput{
+		Now:             now.UTC(),
+		InstallationID:  instID,
+		SupportsV3:      st.SupportsV3,
+		LastSequence:    st.LastSequence,
+		TrialUsedAt:     utcTimePtr(st.TrialUsedAt),
+		MDMSequence:     st.MDMInstalledSequence,
+		DevicesUsed:     inst.DeviceCount,
+		EndedPackageIDs: make(map[string]bool),
+	}
+	if latestSet := m.latestLicenseSetLocked(instID); latestSet != nil {
+		cp := *latestSet
+		in.CurrentSet = &cp
+		in.HasAnyHistory = true
+	}
+	if latestLic := m.latestLicenseLocked(instID); latestLic != nil {
+		in.HasAnyHistory = true
+		if latestLic.RevokedAt != nil {
+			if in.CurrentSet == nil || in.CurrentSet.FormatVersion == 2 {
+				in.Revoked = true
+			}
+		} else {
+			cp := *latestLic
+			in.LegacyV2 = &cp
+		}
+		if latestLic.Kind == LicenseKindTrial && in.TrialUsedAt == nil {
+			t := latestLic.CreatedAt.UTC()
+			in.TrialUsedAt = &t
+		}
+	}
+	if !in.HasAnyHistory {
+		for _, l := range m.licenses {
+			if ids.Normalize(l.InstallationID) == instID {
+				in.HasAnyHistory = true
+				break
+			}
+		}
+	}
+	for _, p := range m.licensePackages[instID] {
+		if p.EndedAt != nil {
+			in.EndedPackageIDs[ids.Normalize(p.ID)] = true
+		} else {
+			in.ActivePackages = append(in.ActivePackages, p)
+		}
+	}
+	sort.Slice(in.ActivePackages, func(i, j int) bool {
+		if !in.ActivePackages[i].IssuedAt.Equal(in.ActivePackages[j].IssuedAt) {
+			return in.ActivePackages[i].IssuedAt.Before(in.ActivePackages[j].IssuedAt)
+		}
+		if in.ActivePackages[i].Kind != in.ActivePackages[j].Kind {
+			return in.ActivePackages[i].Kind < in.ActivePackages[j].Kind
+		}
+		return in.ActivePackages[i].ID < in.ActivePackages[j].ID
+	})
+	return in, inst, custActive, nil
+}
+
+func (m *MemStore) PlanLicenseChange(_ context.Context, instID string, req PlanRequest, now time.Time) (LicensePlan, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	in, _, _, err := m.loadPlanInputMemLocked(instID, now)
+	if err != nil {
+		return LicensePlan{}, err
+	}
+	return PlanChange(in, req)
+}
+
+func (m *MemStore) applyPackageMutationsMemLocked(instID, setID string, plan LicensePlan, actorID string, now time.Time) {
+	if m.licensePackages == nil {
+		m.licensePackages = make(map[string]map[string]LicensePackageRecord)
+	}
+	if m.licensePackages[instID] == nil {
+		m.licensePackages[instID] = make(map[string]LicensePackageRecord)
+	}
+	for _, endID := range plan.endedPackageIDs {
+		reason := plan.endedReason
+		if reason == "" {
+			reason = "void"
+		}
+		if rec, ok := m.licensePackages[instID][ids.Normalize(endID)]; ok && rec.EndedAt == nil {
+			t := now.UTC()
+			rec.EndedAt = &t
+			rec.EndedReason = reason
+			rec.EndedBy = actorID
+			rec.EndedSetID = setID
+			rec.UpdatedAt = t
+			m.licensePackages[instID][rec.ID] = rec
+		}
+	}
+	for _, pkg := range plan.upsertPackages {
+		pid := ids.Normalize(pkg.PackageID)
+		rec, exists := m.licensePackages[instID][pid]
+		if !exists {
+			rec = LicensePackageRecord{
+				ID:             pid,
+				InstallationID: instID,
+				CreatedSetID:   setID,
+				CreatedAt:      now,
+			}
+		}
+		rec.Kind = pkg.Kind
+		rec.Seats = pkg.Seats
+		rec.Edition = pkg.Edition
+		rec.Term = pkg.Term
+		rec.IssuedAt = pkg.IssuedAt.UTC()
+		rec.ExpiresAt = utcTimePtr(pkg.ExpiresAt)
+		rec.MaintenanceUntil = utcTimePtr(pkg.MaintenanceUntil)
+		rec.UpdatedSetID = setID
+		rec.UpdatedAt = now
+		m.licensePackages[instID][pid] = rec
+	}
+}
+
+func (m *MemStore) ExecuteLicenseChange(_ context.Context, instID string, req LicenseChangeExecRequest, signerV3 SetSigner, signerV2 LegacyV2PayloadSigner, actorID, actorLabel string, now time.Time) (LicenseChangeResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now = now.UTC()
+	instID = ids.Normalize(instID)
+	in, inst, custActive, err := m.loadPlanInputMemLocked(instID, now)
+	if err != nil {
+		return LicenseChangeResult{}, err
+	}
+	if !custActive {
+		return LicenseChangeResult{}, ErrCustomerInactive
+	}
+	plan, err := PlanChange(in, req.PlanRequest)
+	if err != nil {
+		return LicenseChangeResult{}, err
+	}
+	if err := checkPlanPreconditions(plan, req.ExpectedPlanHash, req.AcknowledgeDowngrade, req.ConfirmConversion); err != nil {
+		return LicenseChangeResult{}, err
+	}
+
+	var res LicenseChangeResult
+	res.Plan = plan
+	res.Legacy = plan.LegacyMDM
+	res.Packages = plan.PackagesAfter
+
+	st := m.setInstStateLocked(instID)
+	if !plan.LegacyMDM {
+		if signerV3 == nil {
+			return LicenseChangeResult{}, errors.New("v3 set signer is required")
+		}
+		sf, raw, keyID, err := signerV3(instID, strings.ToLower(strings.TrimSpace(inst.KeyFingerprint)), plan.nextPackages, plan.SequenceAfter, now)
+		if err != nil {
+			return LicenseChangeResult{}, err
+		}
+		setRec := LicenseSetRecord{
+			ID:             newUUIDString(),
+			InstallationID: instID,
+			Sequence:       sf.Set.Sequence,
+			KeyID:          keyID,
+			FormatVersion:  license.SetFormatVersion,
+			IssuedAt:       sf.Set.IssuedAt,
+			SignedFile:     raw,
+			SHA256:         license.SetHash(sf.Set),
+			Reason:         plan.setReason,
+			IssuedBy:       actorID,
+			CreatedAt:      now,
+		}
+		for _, existing := range m.licenseSets[instID] {
+			if existing.Sequence == setRec.Sequence {
+				return LicenseChangeResult{}, ErrSequenceConflict
+			}
+		}
+		m.licenseSets[instID] = append(m.licenseSets[instID], setRec)
+		m.applyPackageMutationsMemLocked(instID, setRec.ID, plan, actorID, now)
+
+		if setRec.Sequence > st.LastSequence {
+			st.LastSequence = setRec.Sequence
+		}
+		if plan.Action == "trial" && st.TrialUsedAt == nil {
+			t := now
+			st.TrialUsedAt = &t
+		}
+		if plan.FormatBefore == 2 && st.ConvertedV3At == nil {
+			t := now
+			st.ConvertedV3At = &t
+		}
+		if plan.GraceForfeited.Applies && st.GraceForfeitedUntil == nil && plan.GraceForfeited.Until != nil {
+			t := plan.GraceForfeited.Until.UTC()
+			st.GraceForfeitedUntil = &t
+		}
+		m.setInstStateLockedSet(instID, st)
+		inst.LicenseState = plan.After.State
+		inst.UpdatedAt = now
+		m.installations[instID] = inst
+
+		if plan.FormatBefore == 2 {
+			m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.convert_v3", "installation", instID, map[string]any{
+				"set_id": setRec.ID, "sequence": setRec.Sequence, "grace_forfeited_until": plan.GraceForfeited.Until, "plan": planAuditSummary(plan),
+			})
+		}
+		if plan.Action == "renew" {
+			m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.renew", "installation", instID, map[string]any{
+				"set_id":                 setRec.ID,
+				"sequence":               setRec.Sequence,
+				"package_id":             targetPackageID(plan),
+				"before":                 plan.targetPackageBefore,
+				"after":                  plan.targetPackageAfter,
+				"acknowledged_downgrade": req.AcknowledgeDowngrade,
+				"plan":                   planAuditSummary(plan),
+			})
+		} else {
+			m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.package_issue", "installation", instID, map[string]any{
+				"set_id":     setRec.ID,
+				"sequence":   setRec.Sequence,
+				"action":     plan.Action,
+				"package_id": firstUpsertPackageID(plan),
+				"plan":       planAuditSummary(plan),
+			})
+		}
+		res.Set = &setRec
+		res.Sequence = setRec.Sequence
+	} else {
+		if signerV2 == nil || plan.legacyV2 == nil {
+			return LicenseChangeResult{}, errors.New("v2 license signer is required")
+		}
+		lp := license.Payload{
+			FormatVersion:          2,
+			InstanceID:             instID,
+			InstanceKeyFingerprint: strings.ToLower(strings.TrimSpace(inst.KeyFingerprint)),
+			Seats:                  plan.legacyV2.Seats,
+			Edition:                plan.legacyV2.Edition,
+			Term:                   plan.legacyV2.Term,
+			IssuedAt:               now,
+			ExpiresAt:              utcTimePtr(plan.legacyV2.ExpiresAt),
+			MaintenanceUntil:       utcTimePtr(plan.legacyV2.MaintenanceUntil),
+		}
+		lf, raw, keyID, err := signerV2(lp)
+		if err != nil {
+			return LicenseChangeResult{}, err
+		}
+		lic := IssuedLicense{
+			ID:               newUUIDString(),
+			InstallationID:   instID,
+			KeyID:            keyID,
+			FormatVersion:    2,
+			Seats:            lf.License.Seats,
+			Edition:          lf.License.Edition,
+			Term:             lf.License.Term,
+			IssuedAt:         lf.License.IssuedAt,
+			ExpiresAt:        lf.License.ExpiresAt,
+			MaintenanceUntil: lf.License.MaintenanceUntil,
+			SignedFile:       raw,
+			IssuedBy:         actorID,
+			Kind:             plan.legacyV2.Kind,
+			CreatedAt:        now,
+		}
+		m.putLicenseLocked(lic)
+		setRec := LicenseSetRecord{
+			ID:             newUUIDString(),
+			InstallationID: instID,
+			Sequence:       plan.SequenceAfter,
+			KeyID:          keyID,
+			FormatVersion:  2,
+			IssuedAt:       lf.License.IssuedAt,
+			SignedFile:     raw,
+			SHA256:         license.LegacyV2CanonicalSHA256(lf.License),
+			Reason:         plan.setReason,
+			IssuedBy:       actorID,
+			CreatedAt:      now,
+		}
+		for _, existing := range m.licenseSets[instID] {
+			if existing.Sequence == setRec.Sequence {
+				return LicenseChangeResult{}, ErrSequenceConflict
+			}
+		}
+		m.licenseSets[instID] = append(m.licenseSets[instID], setRec)
+		m.applyPackageMutationsMemLocked(instID, setRec.ID, plan, actorID, now)
+
+		if setRec.Sequence > st.LastSequence {
+			st.LastSequence = setRec.Sequence
+		}
+		if plan.Action == "trial" && st.TrialUsedAt == nil {
+			t := now
+			st.TrialUsedAt = &t
+		}
+		m.setInstStateLockedSet(instID, st)
+		inst.LicenseState = computeAuthoritativeLicenseState(&lic, now)
+		inst.UpdatedAt = now
+		m.installations[instID] = inst
+
+		m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.issue", "installation", instID, map[string]any{
+			"license_id": lic.ID, "seats": lic.Seats, "edition": lic.Edition, "term": lic.Term, "key_id": lic.KeyID,
+			"action": plan.Action, "acknowledged_downgrade": req.AcknowledgeDowngrade, "plan": planAuditSummary(plan),
+		})
+		res.Set = &setRec
+		res.Sequence = setRec.Sequence
+		res.IssuedLicense = &lic
+	}
+	return res, nil
+}
+
+func (m *MemStore) VoidInstallationPackage(_ context.Context, instID, packageID, reason string, req VoidPackageExecRequest, signerV3 SetSigner, actorID, actorLabel string, now time.Time) (LicenseChangeResult, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now = now.UTC()
+	instID = ids.Normalize(instID)
+	packageID = ids.Normalize(packageID)
+	reason = strings.TrimSpace(reason)
+
+	in, inst, _, err := m.loadPlanInputMemLocked(instID, now)
+	if err != nil {
+		return LicenseChangeResult{}, err
+	}
+	plan, err := PlanChange(in, PlanRequest{
+		Action:            "void",
+		PackageID:         packageID,
+		ExpectedSequence:  req.ExpectedSequence,
+		ConfirmConversion: req.ConfirmConversion,
+		Reason:            reason,
+	})
+	if err != nil {
+		return LicenseChangeResult{}, err
+	}
+	if err := checkPlanPreconditions(plan, req.ExpectedPlanHash, false, req.ConfirmConversion); err != nil {
+		return LicenseChangeResult{}, err
+	}
+
+	var res LicenseChangeResult
+	res.Plan = plan
+	res.Legacy = plan.LegacyMDM
+	res.Packages = plan.PackagesAfter
+
+	if plan.LegacyMDM {
+		if rec, ok := m.licensePackages[instID][packageID]; ok && rec.EndedAt == nil {
+			t := now
+			rec.EndedAt = &t
+			rec.EndedReason = "void"
+			rec.EndedBy = actorID
+			rec.UpdatedAt = t
+			m.licensePackages[instID][packageID] = rec
+		}
+		for id, l := range m.licenses {
+			if ids.Normalize(l.InstallationID) == instID && l.RevokedAt == nil {
+				t := now
+				l.RevokedAt = &t
+				l.RevokedReason = reason
+				l.RevokedBy = actorID
+				m.licenses[id] = l
+			}
+		}
+		inst.LicenseState = "revoked"
+		inst.UpdatedAt = now
+		m.installations[instID] = inst
+		m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.package_void", "installation", instID, map[string]any{
+			"package_id": packageID, "reason": reason, "legacy": true, "plan": planAuditSummary(plan),
+		})
+		res.Sequence = plan.SequenceBefore
+		return res, nil
+	}
+
+	if signerV3 == nil {
+		return LicenseChangeResult{}, errors.New("v3 set signer is required")
+	}
+	sf, raw, keyID, err := signerV3(instID, strings.ToLower(strings.TrimSpace(inst.KeyFingerprint)), plan.nextPackages, plan.SequenceAfter, now)
+	if err != nil {
+		return LicenseChangeResult{}, err
+	}
+	setRec := LicenseSetRecord{
+		ID:             newUUIDString(),
+		InstallationID: instID,
+		Sequence:       sf.Set.Sequence,
+		KeyID:          keyID,
+		FormatVersion:  license.SetFormatVersion,
+		IssuedAt:       sf.Set.IssuedAt,
+		SignedFile:     raw,
+		SHA256:         license.SetHash(sf.Set),
+		Reason:         "void",
+		IssuedBy:       actorID,
+		CreatedAt:      now,
+	}
+	for _, existing := range m.licenseSets[instID] {
+		if existing.Sequence == setRec.Sequence {
+			return LicenseChangeResult{}, ErrSequenceConflict
+		}
+	}
+	m.licenseSets[instID] = append(m.licenseSets[instID], setRec)
+	if rec, ok := m.licensePackages[instID][packageID]; ok && rec.EndedAt == nil {
+		t := now
+		rec.EndedAt = &t
+		rec.EndedReason = "void"
+		rec.EndedBy = actorID
+		rec.EndedSetID = setRec.ID
+		rec.UpdatedAt = t
+		m.licensePackages[instID][packageID] = rec
+	}
+	st := m.setInstStateLocked(instID)
+	if setRec.Sequence > st.LastSequence {
+		st.LastSequence = setRec.Sequence
+	}
+	if plan.FormatBefore == 2 && st.ConvertedV3At == nil {
+		t := now
+		st.ConvertedV3At = &t
+	}
+	if plan.GraceForfeited.Applies && st.GraceForfeitedUntil == nil && plan.GraceForfeited.Until != nil {
+		t := plan.GraceForfeited.Until.UTC()
+		st.GraceForfeitedUntil = &t
+	}
+	m.setInstStateLockedSet(instID, st)
+	inst.LicenseState = plan.After.State
+	inst.UpdatedAt = now
+	m.installations[instID] = inst
+	if plan.FormatBefore == 2 {
+		m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.convert_v3", "installation", instID, map[string]any{
+			"set_id": setRec.ID, "sequence": setRec.Sequence, "grace_forfeited_until": plan.GraceForfeited.Until, "plan": planAuditSummary(plan),
+		})
+	}
+	m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.package_void", "installation", instID, map[string]any{
+		"package_id": packageID, "reason": reason, "sequence": setRec.Sequence, "set_id": setRec.ID, "plan": planAuditSummary(plan),
+	})
+	res.Set = &setRec
+	res.Sequence = setRec.Sequence
+	return res, nil
 }
