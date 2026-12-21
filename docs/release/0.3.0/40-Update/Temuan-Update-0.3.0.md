@@ -11,7 +11,8 @@ Nilai SHA-256 dan ukuran berkas ada di `01-INSTALLER/SHA256SUMS.txt` dan `RINGKA
 | Tes Go PostgreSQL (migrasi `0015` backfill, balapan sequence, matriks penerimaan T1-T31, kompatibilitas dua arah) | **Lulus** (`go test ./...`; 4 gagal lingkungan non-lisensi, lihat catatan) |
 | Kedaluwarsa nyata dan konversi v2 yang sedang dalam tenggang pada biner sungguhan | **Belum diuji di proses nyata** (tidak ada injeksi jam); hanya tes dalam satu proses dengan jam buatan |
 | Installer MSI/tarball/Docker 0.3.0 dipasang di mesin atau VM nyata, dan update dari 0.2.9 lewat installer | **Belum diuji** |
-| Paket Linux **offline** dan arsip **Docker** | **Tidak dibuat** (build memerlukan Docker daemon yang tidak aktif) |
+| Paket Linux **offline** (amd64, arm64) dan arsip **Docker** (6 image, **amd64 saja**) | **Dibuat** setelah Docker Desktop dinyalakan; arsip Docker diperiksa lengkap (semua layer ada, `docker load` berhasil); arm64 Docker **tidak dibuat**; arsip tidak dijalankan sebagai kontainer |
+| Paket peta Indonesia `2026.12.16-z15` | **Disalin tanpa perubahan** dari paket 0.2.9 (hash per berkas diverifikasi saat salin); verifier MDM melaporkan `ready` dengan kunci `m1`; tidak ditandatangani ulang |
 | Update APK 0.2.9 -> 0.3.0 di perangkat Android nyata | **Belum diuji** |
 
 ## Temuan A: urutan dan konversi lisensi
@@ -50,6 +51,7 @@ Nilai SHA-256 dan ukuran berkas ada di `01-INSTALLER/SHA256SUMS.txt` dan `RINGKA
 - MDM `0067_license_sets.sql` dan `0068_license_reminders.sql` terapan pada database MDM 0.2.9 yang sudah berisi data
   (uji E2E upgrade biner di atas database yang sama).
 - Migrasi hanya menambah tabel/kolom; rollback biner tidak membatalkannya (lihat `00-Panduan/91-Rollback-dan-Pemulihan.md`).
+- Manifest ditandatangani ulang dengan kunci `r1` yang sudah ada setelah varian offline, Docker, dan MSI agen ditambahkan (15 artefak MDM, 9 artefak License Server); versi awal hanya-online disimpan di `release/manifests/superseded-online-only/`.
 - Skrip penjaga `server/dev/test-expand-contract.ps1` (N-1 terhadap skema N) tidak dijalankan pada rilis ini.
 
 ## Temuan E: batas build

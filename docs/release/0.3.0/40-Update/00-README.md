@@ -9,11 +9,10 @@
 > (lihat [Temuan-Update-0.3.0.md](Temuan-Update-0.3.0.md)). `[Terverifikasi]` berarti perintah/berkas diperiksa
 > langsung; `[Dari skrip]` berarti diturunkan dari skrip dan belum dijalankan di mesin target.
 
-> **Batas paket 0.3.0 ini:** varian Linux **offline** dan arsip image **Docker** **tidak ikut** karena build
-> memerlukan Docker daemon yang tidak aktif saat perakitan (hanya Linux **online**, MSI Windows, agen Windows, dan APK
-> yang dibuat). Bagian dokumen yang menyebut `offline` atau `Docker` hanya berlaku bila artefaknya dibangun
-> terpisah (`deploy/build-signed-release.ps1 -Offline` di mesin ber-Docker). Paket peta tidak disertakan.
-> Update/instalasi 0.3.0 lewat installer **belum diuji di mesin nyata / VM**.
+> **Isi paket 0.3.0 ini:** Linux online **dan offline** (amd64 dan arm64), MSI Windows, agen Windows, APK, arsip image Docker
+> (**hanya amd64**; arm64 tidak dibuat), dan **paket peta Indonesia `2026.12.16-z15`** yang sama persis dengan paket 0.2.9
+> (tidak diubah, tanda tangan `m1` tetap valid; diverifikasi sebagai `ready` oleh verifier MDM). Update/instalasi 0.3.0 lewat installer
+> **belum diuji di mesin nyata / VM**.
 
 ## Pilih dokumen sesuai cara server dipasang
 

@@ -194,7 +194,7 @@ if (-not $SkipCopy) {
     # Docker OCI archives.
     $docker = Join-Path $Source 'docker'
     if (Test-Path -LiteralPath $docker -PathType Container) {
-        foreach ($f in Get-ChildItem -LiteralPath $docker -File -Filter '*.tar.gz') {
+        foreach ($f in Get-ChildItem -LiteralPath $docker -File -Filter "*-$Version-*.tar.gz") {
             $destDir = if ($f.Name -like '*license-server*' -or $f.Name -like '*migrate-central*') { 'License-Server/Docker' } else { 'MDM-Server/Docker' }
             Copy-Verified $f.FullName (Join-Path $art "$destDir/$($f.Name)")
         }
