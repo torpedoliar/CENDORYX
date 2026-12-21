@@ -1939,16 +1939,16 @@ func (s *PGStore) RecordCheckInWithCaps(ctx context.Context, payload CheckInPayl
 	}
 	defer tx.Rollback(ctx)
 
-	var prevIP, keyFP string
+	var prevIP, keyFP, prevLicState string
 	var prevCheckin, prevDupAt *time.Time
 	var prevDupWarn, prevSupportsV3, prevLegacyOnV3 bool
 	var prevLastSeq int64
 	var prevHealthRaw, prevCurRaw []byte
 	err = tx.QueryRow(ctx, `SELECT last_ip, last_checkin_at, duplicate_warning, duplicate_warning_at, last_health_json, current_snapshot,
-			key_fingerprint, supports_v3, last_sequence, legacy_mdm_on_v3
+			key_fingerprint, supports_v3, last_sequence, legacy_mdm_on_v3, license_state
 		FROM license_installation WHERE id = $1::uuid FOR UPDATE`, payload.InstanceID).
 		Scan(&prevIP, &prevCheckin, &prevDupWarn, &prevDupAt, &prevHealthRaw, &prevCurRaw,
-			&keyFP, &prevSupportsV3, &prevLastSeq, &prevLegacyOnV3)
+			&keyFP, &prevSupportsV3, &prevLastSeq, &prevLegacyOnV3, &prevLicState)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CheckInStoreResult{}, ErrNotFound
 	}
@@ -2081,7 +2081,8 @@ func (s *PGStore) RecordCheckInWithCaps(ctx context.Context, payload CheckInPayl
 			seqOut := setRec.Sequence
 			res.LicenseSequence = &seqOut
 			res.LicenseSHA256 = setRec.SHA256
-		} else if latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
+		} else if latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion &&
+			!(prevLicState == "revoked" && latestLic != nil && latestLic.RevokedAt != nil && latestSet.Reason != "void") {
 			if s, serr := decodeStoredSet(latestSet.SignedFile); serr == nil {
 				authState = computeAuthoritativeSetState(s, now)
 			} else {

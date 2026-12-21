@@ -159,6 +159,17 @@ const HealthCollectionTimeout = 3 * time.Second
 
 func (l *Lifecycle) Verify(raw []byte) (license.File, error) {
 	id := l.Identity.Current()
+	fmtVer, _, v3Set, err := license.VerifyAnySet(raw, l.Ring, id.ID, id.Fingerprint, time.Time{})
+	if err != nil {
+		return license.File{}, err
+	}
+	if fmtVer >= license.SetFormatVersion {
+		agg := license.AggregateSet(v3Set, time.Now().UTC())
+		syn := agg.Payload(v3Set)
+		var sf license.SetFile
+		_ = json.Unmarshal(raw, &sf)
+		return license.File{License: *syn, Signature: sf.Signature}, nil
+	}
 	return license.VerifyManagedFile(raw, l.Ring, id.ID, id.Fingerprint)
 }
 
@@ -246,7 +257,7 @@ func (l *Lifecycle) ApplySignedLicense(ctx context.Context, raw []byte, audit st
 	if err != nil {
 		return license.File{}, err
 	}
-	next, _, lf, err := l.applySignedArtifactLocked(ctx, s, raw, nil, false, false, audit, now)
+	next, _, lf, err := l.applySignedArtifactLocked(ctx, s, s, raw, nil, false, false, audit, now)
 	if err != nil {
 		return license.File{}, err
 	}
@@ -373,7 +384,7 @@ func (l *Lifecycle) applyLocked(ctx context.Context, action, server, code string
 				}
 			}
 		}
-		_, _, _, err = l.applySignedArtifactLocked(ctx, Connection{}, raw, nil, s.URL != "", false, audit, now)
+		_, _, _, err = l.applySignedArtifactLocked(ctx, Connection{}, s, raw, nil, s.URL != "", false, audit, now)
 		return err
 	case "switch":
 		server, err = ServerURL(server)
@@ -620,6 +631,7 @@ func (l *Lifecycle) previousV2ForConversionLocked(ctx context.Context, cur *stor
 func (l *Lifecycle) applySignedArtifactLocked(
 	ctx context.Context,
 	s Connection,
+	prevConn Connection,
 	raw []byte,
 	expectedSeq *int64,
 	requireStrictlyNewerWhenOnline bool,
@@ -707,7 +719,7 @@ func (l *Lifecycle) applySignedArtifactLocked(
 	if err != nil {
 		return s, false, nil, err
 	}
-	if err := CheckReplacementFloor(v2LP, floor, s, requireStrictlyNewerWhenOnline); err != nil {
+	if err := CheckReplacementFloor(v2LP, floor, prevConn, requireStrictlyNewerWhenOnline); err != nil {
 		return s, false, nil, err
 	}
 	var lf license.File
@@ -752,8 +764,9 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 	if l.LastHealthFunc != nil {
 		payload.Health = l.collectHealth(ctx)
 	}
-	licSpec := &LicenseCapsSpec{Formats: []int{license.SetFormatVersion}}
+	var licSpec *LicenseCapsSpec
 	if setDB, ok := l.DB.(LifecycleSetDB); ok {
+		licSpec = &LicenseCapsSpec{Formats: []int{license.SetFormatVersion}}
 		if cur, cerr := setDB.GetInstalledLicenseSet(ctx); cerr == nil && cur != nil {
 			licSpec.InstalledSequence = cur.Sequence
 			if cur.FormatVersion >= license.SetFormatVersion {
@@ -794,7 +807,7 @@ func (l *Lifecycle) check(ctx context.Context, s Connection, audit store.Setting
 	nextConn.LastResult = ResultOK
 	nextConn.RevokedAt = nil
 	nextConn.RevokedReason = ""
-	_, _, _, err = l.applySignedArtifactLocked(ctx, nextConn, out.License, out.LicenseSequence, false, true, audit, now)
+	_, _, _, err = l.applySignedArtifactLocked(ctx, nextConn, s, out.License, out.LicenseSequence, false, true, audit, now)
 	if err != nil {
 		return "", err
 	}

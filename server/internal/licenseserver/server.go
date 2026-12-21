@@ -1151,6 +1151,72 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusBadRequest, "invalid_request", "offline request signature verification failed: "+err.Error())
 			return
 		}
+		if existing, gErr := opts.Store.GetInstallation(r.Context(), req.Request.InstanceID, now); gErr == nil &&
+			existing.SupportsV3 && existing.CustomerID == custID && strings.EqualFold(existing.KeyFingerprint, req.Request.KeyFingerprint) {
+			pkgs, lErr := opts.Store.ListLicensePackages(r.Context(), existing.ID)
+			if lErr != nil {
+				writeError(w, http.StatusInternalServerError, "error", "failed to inspect installation packages")
+				return
+			}
+			var activeBase *LicensePackageRecord
+			for i := range pkgs {
+				if pkgs[i].EndedAt == nil && pkgs[i].Kind == license.PackageKindBase {
+					activeBase = &pkgs[i]
+					break
+				}
+			}
+			reqTerm := strings.TrimSpace(req.Term)
+			if activeBase != nil && (activeBase.Term == "perpetual") != (reqTerm == "perpetual") {
+				if _, vErr := opts.Store.VoidInstallationPackage(r.Context(), existing.ID, activeBase.ID, "offline_reissue", VoidPackageExecRequest{ConfirmConversion: true}, opts.Authority.SignLicenseV3, actor.ID, actor.Email, now); vErr != nil {
+					writePlanError(w, vErr, "failed to replace offline base package")
+					return
+				}
+				activeBase = nil
+			}
+			var planReq PlanRequest
+			if activeBase != nil {
+				planReq = PlanRequest{
+					Action:               "renew",
+					PackageID:            activeBase.ID,
+					Seats:                &req.Seats,
+					Edition:              req.Edition,
+					AcknowledgeDowngrade: true,
+					ConfirmConversion:    true,
+				}
+				if reqTerm == "perpetual" {
+					planReq.MaintenanceMonths = &req.MaintenanceMonths
+				} else {
+					planReq.AddMonths = &req.Months
+				}
+			} else {
+				planReq = PlanRequest{
+					Action:               "new",
+					Seats:                &req.Seats,
+					Edition:              req.Edition,
+					Term:                 reqTerm,
+					Months:               &req.Months,
+					MaintenanceMonths:    &req.MaintenanceMonths,
+					AcknowledgeDowngrade: true,
+					ConfirmConversion:    true,
+				}
+			}
+			res, execErr := opts.Store.ExecuteLicenseChange(r.Context(), existing.ID, LicenseChangeExecRequest{PlanRequest: planReq}, opts.Authority.SignLicenseV3, opts.Authority.SignLicenseV2Payload, actor.ID, actor.Email, now)
+			if execErr != nil {
+				writePlanError(w, execErr, "failed to persist offline signed license")
+				return
+			}
+			updatedInst, _ := opts.Store.GetInstallation(r.Context(), existing.ID, now)
+			var rawSet json.RawMessage
+			if res.Set != nil {
+				rawSet = json.RawMessage(res.Set.SignedFile)
+			}
+			writeJSON(w, http.StatusCreated, map[string]any{
+				"installation": updatedInst,
+				"set":          res.Set,
+				"license":      rawSet,
+			})
+			return
+		}
 		lf, raw, keyID, err := opts.Authority.SignLicenseV2(req.Request.InstanceID, req.Request.KeyFingerprint, req.Seats, req.Edition, req.Term, req.Months, req.MaintenanceMonths, now)
 		if err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())

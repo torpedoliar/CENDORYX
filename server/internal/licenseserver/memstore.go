@@ -1644,6 +1644,7 @@ func (m *MemStore) RecordCheckInWithCaps(_ context.Context, payload CheckInPaylo
 	st := m.setInstStateLocked(instID)
 	latestLic := m.latestLicenseLocked(instID)
 	latestSet := m.latestLicenseSetLocked(instID)
+	prevLicState := inst.LicenseState
 	var res CheckInStoreResult
 
 	if licCaps != nil && licCaps.SupportsV3 {
@@ -1736,7 +1737,8 @@ func (m *MemStore) RecordCheckInWithCaps(_ context.Context, payload CheckInPaylo
 			seqOut := setRec.Sequence
 			res.LicenseSequence = &seqOut
 			res.LicenseSHA256 = setRec.SHA256
-		} else if latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
+		} else if latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion &&
+			!(prevLicState == "revoked" && latestLic != nil && latestLic.RevokedAt != nil && latestSet.Reason != "void") {
 			if s, serr := decodeStoredSet(latestSet.SignedFile); serr == nil {
 				inst.LicenseState = computeAuthoritativeSetState(s, now)
 			} else {

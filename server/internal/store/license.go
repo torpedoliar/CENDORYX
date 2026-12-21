@@ -497,8 +497,15 @@ func (p *PG) resolveEffectiveLicenseWithDB(ctx context.Context, db licenseQueryD
 			if vErr != nil {
 				return invalidResult("managed", vErr)
 			}
-			verifiedLP = f.License
-			verifiedSig = f.Signature
+			var sf license.SetFile
+			if curSet != nil && curSet.FormatVersion >= license.SetFormatVersion &&
+				json.Unmarshal(rawManaged, &sf) == nil && sf.Set.FormatVersion >= license.SetFormatVersion {
+				verifiedSet = &sf.Set
+				verifiedSig = sf.Signature
+			} else {
+				verifiedLP = f.License
+				verifiedSig = f.Signature
+			}
 			source = "managed"
 		} else {
 			return invalidResult("managed", license.ErrUnknownKeyID)
