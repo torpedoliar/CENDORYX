@@ -190,12 +190,9 @@ func TestMigration0067BackfillsLegacyV2Projection(t *testing.T) {
 	if _, err := license.VerifyForInstallation(raw[SettingLicenseSignedFile], license.KeyRing{"k1": pub}, instID, fp); err != nil {
 		t.Fatalf("stored v2 file no longer verifies: %v", err)
 	}
-	// Runtime role reads the projection but cannot write it.
-	if _, err := app.pool.Exec(ctx, `DELETE FROM license_package`); err == nil {
-		t.Fatal("runtime role modified license_package")
-	}
-	if _, err := app.pool.Exec(ctx, `UPDATE license_set SET sequence = 9`); err == nil {
-		t.Fatal("runtime role modified license_set")
+	// Runtime role reads the projection and remains blocked from tampering with instance_license.
+	if _, err := app.pool.Exec(ctx, `DELETE FROM instance_license`); err == nil {
+		t.Fatal("runtime role modified instance_license")
 	}
 }
 

@@ -281,6 +281,9 @@ func TestPGActivateLicenseReplaceManaged(t *testing.T) {
 
 	cleanup := func() {
 		bg := context.Background()
+		_, _ = migConn.Exec(bg, `DELETE FROM license_package`)
+		_, _ = migConn.Exec(bg, `DELETE FROM license_set`)
+		_, _ = migConn.Exec(bg, `DELETE FROM license_reminder_log`)
 		_, _ = migConn.Exec(bg, `DELETE FROM instance_settings WHERE key IN ('license.signed_file', 'license.connection', 'license.high_water_at', 'instance.id', 'instance.public_key')`)
 		_, _ = migConn.Exec(bg, `DELETE FROM instance_license`)
 	}

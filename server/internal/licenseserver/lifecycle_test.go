@@ -54,6 +54,9 @@ func TestLifecycleOutageAndRecoveredAuthority(t *testing.T) {
 		t.Fatalf("test requires a clean license state: %d (%v)", existing, err)
 	}
 	defer func() {
+		_, _ = mig.Exec(context.Background(), `DELETE FROM license_package`)
+		_, _ = mig.Exec(context.Background(), `DELETE FROM license_set`)
+		_, _ = mig.Exec(context.Background(), `DELETE FROM license_reminder_log`)
 		_, _ = mig.Exec(context.Background(), `DELETE FROM instance_settings WHERE key IN ($1,$2,$3)`, statusKey, signedFileKey, highWaterAtKey)
 	}()
 	db.SetAlertDelivery(store.AlertDelivery{EmailTo: "test@example.invalid", EmailTransport: true, TelegramChat: "test", TelegramTransport: true})
@@ -193,6 +196,9 @@ func TestRevokeAfterActivateBypassBlocked(t *testing.T) {
 		t.Fatalf("test requires a clean license state: %d (%v)", existing, err)
 	}
 	defer func() {
+		_, _ = mig.Exec(context.Background(), `DELETE FROM license_package`)
+		_, _ = mig.Exec(context.Background(), `DELETE FROM license_set`)
+		_, _ = mig.Exec(context.Background(), `DELETE FROM license_reminder_log`)
 		_, _ = mig.Exec(context.Background(), `DELETE FROM instance_settings WHERE key IN ($1,$2,$3)`, statusKey, signedFileKey, highWaterAtKey)
 	}()
 

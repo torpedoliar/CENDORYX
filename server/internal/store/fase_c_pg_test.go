@@ -93,6 +93,7 @@ func TestFaseCAppRoleV3LifecycleAndRemindersPG(t *testing.T) {
 	expNext := t0.Add(30 * 24 * time.Hour)
 	s2 := s1
 	s2.Sequence = 2
+	s2.IssuedAt = t0.Add(2 * time.Minute)
 	s2.Packages = []license.Package{{
 		PackageID: baseID, Kind: license.PackageKindBase, Seats: 10, Edition: "professional", Term: "monthly",
 		IssuedAt: t0.Add(2 * time.Minute), ExpiresAt: &expNext,

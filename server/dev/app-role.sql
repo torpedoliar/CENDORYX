@@ -221,7 +221,12 @@ GRANT SELECT ON public.instance_license TO cendoryx_app;
 -- remains authoritative on every read.
 GRANT SELECT, INSERT, UPDATE ON public.license_set TO cendoryx_app;
 GRANT SELECT, INSERT, DELETE ON public.license_package TO cendoryx_app;
-GRANT SELECT, INSERT ON public.license_reminder_log TO cendoryx_app;
+DO $$
+BEGIN
+    IF to_regclass('public.license_reminder_log') IS NOT NULL THEN
+        EXECUTE 'GRANT SELECT, INSERT ON public.license_reminder_log TO cendoryx_app';
+    END IF;
+END $$;
 GRANT EXECUTE ON FUNCTION public.license_legacy_package_id(text, text) TO cendoryx_app;
 GRANT EXECUTE ON FUNCTION public.license_legacy_ts(text) TO cendoryx_app;
 GRANT EXECUTE ON FUNCTION public.license_legacy_issued_text(text) TO cendoryx_app;

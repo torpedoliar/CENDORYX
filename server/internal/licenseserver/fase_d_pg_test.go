@@ -127,9 +127,10 @@ func TestFaseDPGMigrationBackfillConcurrencyAndLifecycle(t *testing.T) {
 	}, "10.0.0.2", nil, capsV3, now, auth.SignLicenseV3, auth.SignLicenseV2Payload); err != nil {
 		t.Fatal(err)
 	}
+	const opActorID = ""
 	baseRes, err := st.ExecuteLicenseChange(ctx, instV3, LicenseChangeExecRequest{
 		PlanRequest: PlanRequest{Action: "new", Seats: intPtr(20), Edition: "essential", Term: "annual", Months: intPtr(12)},
-	}, auth.SignLicenseV3, auth.SignLicenseV2Payload, "op-1", "op@example.com", now)
+	}, auth.SignLicenseV3, auth.SignLicenseV2Payload, opActorID, "op@example.com", now)
 	if err != nil || baseRes.Sequence != 1 {
 		t.Fatalf("base issue = %+v, err=%v", baseRes, err)
 	}
@@ -147,7 +148,7 @@ func TestFaseDPGMigrationBackfillConcurrencyAndLifecycle(t *testing.T) {
 					Action: "seats", Seats: intPtr(10 + idx), Term: "annual", Months: intPtr(12),
 					ExpectedSequence: int64Ptr(1),
 				},
-			}, auth.SignLicenseV3, auth.SignLicenseV2Payload, "op-1", "op@example.com", now.Add(time.Duration(idx+1)*time.Second))
+			}, auth.SignLicenseV3, auth.SignLicenseV2Payload, opActorID, "op@example.com", now.Add(time.Duration(idx+1)*time.Second))
 		}(i)
 	}
 	wg.Wait()
@@ -179,7 +180,7 @@ func TestFaseDPGMigrationBackfillConcurrencyAndLifecycle(t *testing.T) {
 	}
 	execRenew, err := st.ExecuteLicenseChange(ctx, instV3, LicenseChangeExecRequest{
 		PlanRequest: PlanRequest{Action: "renew", PackageID: basePkgID, Edition: "professional", Seats: &addSeats, ExpectedSequence: int64Ptr(2), ExpectedPlanHash: planRenew.PlanHash},
-	}, auth.SignLicenseV3, auth.SignLicenseV2Payload, "op-1", "op@example.com", renewAt)
+	}, auth.SignLicenseV3, auth.SignLicenseV2Payload, opActorID, "op@example.com", renewAt)
 	if err != nil || execRenew.Sequence != 3 || execRenew.Plan.PlanHash != planRenew.PlanHash {
 		t.Fatalf("ExecuteLicenseChange renew = %+v, err=%v", execRenew, err)
 	}
@@ -201,7 +202,7 @@ func TestFaseDPGMigrationBackfillConcurrencyAndLifecycle(t *testing.T) {
 	// 4. RekeyInstallationWithSet re-signs all active packages onto new key fingerprint.
 	pubNew, _, fpNew := newInstKeys(t)
 	rekeyAt := renewAt.Add(time.Minute)
-	rekeyed, rekeySet, err := st.RekeyInstallationWithSet(ctx, instV3, "", base64.StdEncoding.EncodeToString(pubNew), fpNew, "key rotated", "op-1", "op@example.com", rekeyAt, auth.SignLicenseV3)
+	rekeyed, rekeySet, err := st.RekeyInstallationWithSet(ctx, instV3, "", base64.StdEncoding.EncodeToString(pubNew), fpNew, "key rotated", opActorID, "op@example.com", rekeyAt, auth.SignLicenseV3)
 	if err != nil || rekeySet == nil || rekeySet.Sequence != 4 || rekeyed.KeyFingerprint != fpNew {
 		t.Fatalf("RekeyInstallationWithSet = inst:%+v set:%+v err:%v", rekeyed, rekeySet, err)
 	}
@@ -217,10 +218,10 @@ func TestFaseDPGMigrationBackfillConcurrencyAndLifecycle(t *testing.T) {
 			seatPkgID = p.ID
 		}
 	}
-	if _, err := st.VoidInstallationPackage(ctx, instV3, seatPkgID, "trim seats", VoidPackageExecRequest{}, auth.SignLicenseV3, "op-1", "op@example.com", rekeyAt.Add(time.Minute)); err != nil {
+	if _, err := st.VoidInstallationPackage(ctx, instV3, seatPkgID, "trim seats", VoidPackageExecRequest{}, auth.SignLicenseV3, opActorID, "op@example.com", rekeyAt.Add(time.Minute)); err != nil {
 		t.Fatalf("void seat pkg = %v", err)
 	}
-	voidBaseRes, err := st.VoidInstallationPackage(ctx, instV3, basePkgID, "cancel all", VoidPackageExecRequest{}, auth.SignLicenseV3, "op-1", "op@example.com", rekeyAt.Add(2*time.Minute))
+	voidBaseRes, err := st.VoidInstallationPackage(ctx, instV3, basePkgID, "cancel all", VoidPackageExecRequest{}, auth.SignLicenseV3, opActorID, "op@example.com", rekeyAt.Add(2*time.Minute))
 	if err != nil || voidBaseRes.Sequence != 6 || len(voidBaseRes.Plan.PackagesAfter) != 0 {
 		t.Fatalf("void last base = %+v, err=%v", voidBaseRes, err)
 	}
@@ -234,7 +235,7 @@ func TestFaseDPGMigrationBackfillConcurrencyAndLifecycle(t *testing.T) {
 	}
 	nextRes, err := st.ExecuteLicenseChange(ctx, instV3, LicenseChangeExecRequest{
 		PlanRequest: PlanRequest{Action: "new", Seats: intPtr(15), Edition: "essential", Term: "monthly", Months: intPtr(1)},
-	}, auth.SignLicenseV3, auth.SignLicenseV2Payload, "op-1", "op@example.com", rekeyAt.Add(4*time.Minute))
+	}, auth.SignLicenseV3, auth.SignLicenseV2Payload, opActorID, "op@example.com", rekeyAt.Add(4*time.Minute))
 	if err != nil || nextRes.Sequence <= 9 {
 		t.Fatalf("expected sequence > 9 after mdm_ahead, got %d (err=%v)", nextRes.Sequence, err)
 	}

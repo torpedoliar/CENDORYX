@@ -288,7 +288,8 @@ func TestStorePlannerAndCheckInCapsParity(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		cust, err := st.CreateCustomer(ctx, CustomerInput{Name: "Planner Parity Corp"}, "op-1", "op@example.com", now)
+		opActorID := ""
+		cust, err := st.CreateCustomer(ctx, CustomerInput{Name: "Planner Parity Corp"}, opActorID, "op@example.com", now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -311,7 +312,7 @@ func TestStorePlannerAndCheckInCapsParity(t *testing.T) {
 		// Issue initial v2 base license (via ExecuteLicenseChange while legacy).
 		res1, err := st.ExecuteLicenseChange(ctx, instID, LicenseChangeExecRequest{
 			PlanRequest: PlanRequest{Action: "new", Seats: intPtr(50), Edition: "essential", Term: "annual", Months: intPtr(12)},
-		}, auth.SignLicenseV3, auth.SignLicenseV2Payload, "op-1", "op@example.com", now)
+		}, auth.SignLicenseV3, auth.SignLicenseV2Payload, opActorID, "op@example.com", now)
 		if err != nil {
 			t.Fatalf("issue legacy v2 base: %v", err)
 		}
@@ -366,7 +367,7 @@ func TestStorePlannerAndCheckInCapsParity(t *testing.T) {
 		// Renew base +12 months (seq 3).
 		if _, err := st.ExecuteLicenseChange(ctx, instID, LicenseChangeExecRequest{
 			PlanRequest: PlanRequest{Action: "renew", PackageID: sfConv.Packages[0].PackageID, AddMonths: intPtr(12)},
-		}, auth.SignLicenseV3, auth.SignLicenseV2Payload, "op-1", "op@example.com", planAt); err != nil {
+		}, auth.SignLicenseV3, auth.SignLicenseV2Payload, opActorID, "op@example.com", planAt); err != nil {
 			t.Fatalf("renew base after conversion: %v", err)
 		}
 
@@ -380,12 +381,12 @@ func TestStorePlannerAndCheckInCapsParity(t *testing.T) {
 		}
 		_, err = st.ExecuteLicenseChange(ctx, instID, LicenseChangeExecRequest{
 			PlanRequest: PlanRequest{Action: "seats", Seats: intPtr(50), Term: "annual", Months: intPtr(12), ExpectedPlanHash: "0000deadbeef"},
-		}, auth.SignLicenseV3, auth.SignLicenseV2Payload, "op-1", "op@example.com", planSeatsAt)
+		}, auth.SignLicenseV3, auth.SignLicenseV2Payload, opActorID, "op@example.com", planSeatsAt)
 		mustPlanErrCode(t, err, http.StatusConflict, "plan_changed")
 
 		execSeats, err := st.ExecuteLicenseChange(ctx, instID, LicenseChangeExecRequest{
 			PlanRequest: PlanRequest{Action: "seats", Seats: intPtr(50), Term: "annual", Months: intPtr(12), ExpectedPlanHash: planned.PlanHash},
-		}, auth.SignLicenseV3, auth.SignLicenseV2Payload, "op-1", "op@example.com", planSeatsAt)
+		}, auth.SignLicenseV3, auth.SignLicenseV2Payload, opActorID, "op@example.com", planSeatsAt)
 		if err != nil {
 			t.Fatalf("ExecuteLicenseChange seats: %v", err)
 		}
@@ -399,7 +400,7 @@ func TestStorePlannerAndCheckInCapsParity(t *testing.T) {
 		// Rekey installation -> re-signs active v3 packages at sequence 5 with new key fingerprint.
 		pub2, _, fp2 := newInstKeys(t)
 		rekeyAt := planSeatsAt.Add(time.Minute)
-		rekeyInst, rekeySet, err := st.RekeyInstallationWithSet(ctx, instID, cust.ID, base64.StdEncoding.EncodeToString(pub2), fp2, "ganti server", "op-1", "op@example.com", rekeyAt, auth.SignLicenseV3)
+		rekeyInst, rekeySet, err := st.RekeyInstallationWithSet(ctx, instID, cust.ID, base64.StdEncoding.EncodeToString(pub2), fp2, "ganti server", opActorID, "op@example.com", rekeyAt, auth.SignLicenseV3)
 		if err != nil {
 			t.Fatalf("RekeyInstallationWithSet: %v", err)
 		}
@@ -427,7 +428,7 @@ func TestStorePlannerAndCheckInCapsParity(t *testing.T) {
 		}
 		voidRes, err := st.VoidInstallationPackage(ctx, instID, seatsPkgID, "batal tambah seat", VoidPackageExecRequest{
 			ExpectedSequence: int64Ptr(5),
-		}, auth.SignLicenseV3, "op-1", "op@example.com", rekeyAt.Add(time.Minute))
+		}, auth.SignLicenseV3, opActorID, "op@example.com", rekeyAt.Add(time.Minute))
 		if err != nil {
 			t.Fatalf("VoidInstallationPackage: %v", err)
 		}
@@ -464,7 +465,7 @@ func TestStorePlannerAndCheckInCapsParity(t *testing.T) {
 		}
 		_, err = st.ExecuteLicenseChange(ctx, instID, LicenseChangeExecRequest{
 			PlanRequest: PlanRequest{Action: "seats", Seats: intPtr(30), Term: "annual", Months: intPtr(12)},
-		}, auth.SignLicenseV3, auth.SignLicenseV2Payload, "op-1", "op@example.com", reCapAt.Add(time.Minute))
+		}, auth.SignLicenseV3, auth.SignLicenseV2Payload, opActorID, "op@example.com", reCapAt.Add(time.Minute))
 		if err != nil {
 			t.Fatalf("re-add seats: %v", err)
 		}
