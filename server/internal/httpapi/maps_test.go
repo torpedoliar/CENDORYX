@@ -409,3 +409,85 @@ func TestMapTilesLogsOnFailureWithoutLeak(t *testing.T) {
 		t.Fatalf("416 log leaked path or session token:\n%s", out)
 	}
 }
+
+// Regression test: /v1/maps/tiles.pmtiles emits a strong ETag matching the manifest SHA-256,
+// supports conditional If-Range / If-None-Match, serves multi-range / high-range glyphs,
+// and exposes Range/ETag headers for AllowedOrigins CORS callers.
+func TestMapTilesETagGlyphsAndCORS(t *testing.T) {
+	f := newMapFixture(t)
+	const highRange = "8192-8447.pbf"
+	glyphData := []byte("pbf-glyph-8192-8447")
+	must(t, filepath.Join(f.dir, "glyphs", "Noto Sans Medium", highRange), glyphData)
+	f.manifest.Glyphs["Noto Sans Medium/"+highRange] = sha256Hex(glyphData)
+	f.resign(t)
+
+	h, cookie := mapServer(t, f.dir, f.ring, "viewer", func(o *Options) {
+		o.AllowedOrigins = []string{"http://localhost:5173"}
+	})
+
+	wantETag := `"` + f.manifest.PMTilesSHA256 + `"`
+	part := mapDo(h, cookie, http.MethodGet, "/v1/maps/tiles.pmtiles", map[string]string{
+		"Range":  "bytes=0-15",
+		"Origin": "http://localhost:5173",
+	})
+	if part.Code != http.StatusPartialContent {
+		t.Fatalf("range = %d %s", part.Code, part.Body.String())
+	}
+	if got := part.Header().Get("ETag"); got != wantETag {
+		t.Fatalf("ETag = %q, want %q", got, wantETag)
+	}
+	if got := part.Header().Get("Accept-Ranges"); got != "bytes" {
+		t.Fatalf("Accept-Ranges = %q, want bytes", got)
+	}
+	exposed := part.Header().Get("Access-Control-Expose-Headers")
+	for _, hdr := range []string{"Accept-Ranges", "Content-Range", "Content-Length", "ETag"} {
+		if !strings.Contains(exposed, hdr) {
+			t.Fatalf("Access-Control-Expose-Headers %q missing %q", exposed, hdr)
+		}
+	}
+
+	// If-Range with matching ETag serves 206; mismatched ETag falls back to 200 full body.
+	ifMatch := mapDo(h, cookie, http.MethodGet, "/v1/maps/tiles.pmtiles", map[string]string{
+		"Range":    "bytes=0-8",
+		"If-Range": wantETag,
+	})
+	if ifMatch.Code != http.StatusPartialContent || ifMatch.Body.String() != "synthetic" {
+		t.Fatalf("matching If-Range = %d %q", ifMatch.Code, ifMatch.Body.String())
+	}
+	ifMismatch := mapDo(h, cookie, http.MethodGet, "/v1/maps/tiles.pmtiles", map[string]string{
+		"Range":    "bytes=0-8",
+		"If-Range": `"stale-etag"`,
+	})
+	if ifMismatch.Code != http.StatusOK || ifMismatch.Body.String() != "synthetic-pmtiles-for-http-tests" {
+		t.Fatalf("mismatched If-Range = %d %q", ifMismatch.Code, ifMismatch.Body.String())
+	}
+
+	// CORS preflight permits Range / If-Range and HEAD.
+	pre := mapDo(h, nil, http.MethodOptions, "/v1/maps/tiles.pmtiles", map[string]string{
+		"Origin":                        "http://localhost:5173",
+		"Access-Control-Request-Method": "GET",
+	})
+	if pre.Code != http.StatusNoContent {
+		t.Fatalf("preflight = %d", pre.Code)
+	}
+	if allowHdrs := pre.Header().Get("Access-Control-Allow-Headers"); !strings.Contains(allowHdrs, "Range") || !strings.Contains(allowHdrs, "If-Range") {
+		t.Fatalf("Access-Control-Allow-Headers = %q, want Range and If-Range", allowHdrs)
+	}
+	if allowMethods := pre.Header().Get("Access-Control-Allow-Methods"); !strings.Contains(allowMethods, "HEAD") {
+		t.Fatalf("Access-Control-Allow-Methods = %q, want HEAD", allowMethods)
+	}
+
+	// Glyph route serves URL-encoded fontstack + high codepoint range with protobuf Content-Type.
+	gl := mapDo(h, cookie, http.MethodGet, "/v1/maps/glyphs/Noto%20Sans%20Medium/8192-8447.pbf", nil)
+	if gl.Code != http.StatusOK || gl.Body.String() != string(glyphData) {
+		t.Fatalf("glyph = %d %q", gl.Code, gl.Body.String())
+	}
+	if ct := gl.Header().Get("Content-Type"); ct != "application/x-protobuf" {
+		t.Fatalf("glyph Content-Type = %q", ct)
+	}
+	// Unlisted glyph range -> 404 without path leak.
+	miss := mapDo(h, cookie, http.MethodGet, "/v1/maps/glyphs/Noto%20Sans%20Medium/256-511.pbf", nil)
+	if miss.Code != http.StatusNotFound || strings.Contains(miss.Body.String(), f.dir) {
+		t.Fatalf("unlisted glyph = %d %q", miss.Code, miss.Body.String())
+	}
+}

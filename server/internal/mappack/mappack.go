@@ -1133,6 +1133,7 @@ type Reader struct {
 	info os.FileInfo
 	s    *Store
 	snap *snapshot
+	etag string
 	once sync.Once
 }
 
@@ -1141,6 +1142,9 @@ func (r *Reader) Read(p []byte) (int, error) { return r.ReadSeeker.Read(p) }
 
 // Size is the verified archive length.
 func (r *Reader) Size() int64 { return r.info.Size() }
+
+// ETag is the strong HTTP ETag derived from the verified archive SHA-256.
+func (r *Reader) ETag() string { return r.etag }
 
 // Close releases this reader's reference. It is safe to call more than once.
 func (r *Reader) Close() error {
@@ -1159,7 +1163,7 @@ func (s *Store) OpenPMTiles() (*Reader, os.FileInfo, error) {
 	s.load() // waits out a fresh verification (bounded), so the locked read below hits the cache
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, _, _, err := s.loadLocked()
+	st, m, _, err := s.loadLocked()
 	if err != nil || st.State != StateReady || s.current == nil {
 		return nil, nil, fmt.Errorf("%w: %v", ErrNotReady, err)
 	}
@@ -1175,12 +1179,17 @@ func (s *Store) OpenPMTiles() (*Reader, os.FileInfo, error) {
 		s.cached = cachedPack{err: errSnapshotIncomplete}
 		return nil, nil, fmt.Errorf("%w: %v", ErrNotReady, errSnapshotIncomplete)
 	}
+	var etag string
+	if h := strings.ToLower(strings.TrimSpace(m.PMTilesSHA256)); h != "" {
+		etag = `"` + h + `"`
+	}
 	s.current.refs++
 	return &Reader{
 		ReadSeeker: io.NewSectionReader(s.current.file, 0, info.Size()),
 		info:       info,
 		s:          s,
 		snap:       s.current,
+		etag:       etag,
 	}, info, nil
 }
 

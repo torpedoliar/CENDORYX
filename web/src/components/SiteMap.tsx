@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { LngLatBounds, Map as MlMap, Marker, addProtocol, removeProtocol, setWorkerUrl, type StyleSpecification } from 'maplibre-gl'
+import { LngLatBounds, Map as MlMap, Marker, removeProtocol, setWorkerUrl, type StyleSpecification } from 'maplibre-gl'
 import workerSrc from 'maplibre-gl/dist/maplibre-gl-worker.mjs?raw'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { Box, Maximize2, Minus, Plus } from 'lucide-react'
@@ -8,6 +8,15 @@ import { useTranslation } from 'react-i18next'
 import { usePrefs } from '../lib/prefs'
 import { cx } from './ui'
 import { fetchMapConfig, reverifyMapConfig, resolveApiBase, type ApiMapConfig } from '../lib/api'
+import {
+  buildPackageStyle,
+  isAllowedAssetURL,
+  registerLocalPMTiles,
+  resolveLocalStyleURLs,
+  selectSiteMapMode,
+  styleIsLocalOnly,
+  type SiteMapMode,
+} from '../lib/mapPackage'
 import {
   DEFAULT_INDONESIA_CENTER,
   DEFAULT_INDONESIA_ZOOM,
@@ -65,125 +74,15 @@ function styleFor(theme: 'light' | 'dark'): StyleSpecification {
   }
 }
 
-// The building layer is the only 3D content, and it reads heights that exist in the tile.
-// There is no fallback constant: a feature without height data is simply not extruded.
-const BUILDINGS_LAYER = {
-  id: 'buildings-3d',
-  type: 'fill-extrusion' as const,
-  source: 'basemap',
-  'source-layer': 'building',
-  minzoom: 15,
-  filter: ['any', ['has', 'render_height'], ['has', 'height'], ['has', 'levels'], ['has', 'building:levels']] as never,
-  paint: {
-    'fill-extrusion-height': ['coalesce', ['get', 'render_height'], ['get', 'height'], ['*', ['get', 'levels'], 3], ['*', ['get', 'building:levels'], 3]] as never,
-    'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0] as never,
-    'fill-extrusion-opacity': 0.8,
-  },
-}
-
 const TILT_PITCH = 55
 const TILT_BEARING = -20
 
-/**
- * validateClientAssetURL is the browser-side allowlist for every asset a package style can
- * point at. The server already validates the style, but the dashboard must not trust it
- * blindly: a style that slipped through (or was replaced on disk) must never make the page
- * fetch another origin. The reference is parsed, never substring-matched.
- *
- * Allowed: an absolute local route under /v1/maps/, pmtiles:///v1/maps/... (empty host), or
- * a relative same-origin path. Everything else is refused: other schemes, a host (including
- * protocol-relative //host), userinfo, a query, a fragment, and any path outside /v1/maps/.
- */
-function isAllowedAssetURL(ref: string): boolean {
-  const trimmed = ref.trim()
-  if (!trimmed || /[\s\\]/.test(trimmed)) return false
-  // A protocol-relative reference ("//host/x") names a foreign host.
-  if (trimmed.startsWith('//')) return false
-  // An absolute-URL form (scheme://...) is only acceptable for the pmtiles scheme, and only
-  // with an empty host: "pmtiles:///v1/maps/..." carries the local route in the path.
-  const abs = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/(.*)$/.exec(trimmed)
-  if (abs) {
-    const scheme = abs[1].toLowerCase()
-    const rest = abs[2]
-    if (scheme === 'pmtiles') {
-      // rest must start with "/" so the host part is empty; then the path must be local.
-      if (!rest.startsWith('/') || rest.startsWith('//')) return false
-      // Normalise "." and ".." segments before the prefix check, exactly like the plain
-      // path branch: "pmtiles:///v1/maps/../devices/x" must not pass as a map route.
-      return localRoutePath(rest.split(/[?#]/)[0])
-    }
-    return false
-  }
-  // Anything with a scheme but no "//" (data:, javascript:, blob:) is refused.
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) return false
-  // A path (relative or absolute): resolve against a dummy base only to normalise it, then
-  // require it to stay under /v1/maps/. Query strings and fragments are refused.
-  if (/[?#]/.test(trimmed)) return false
-  let p: string
-  try { p = new URL(trimmed, 'https://local.invalid/').pathname } catch { return false }
-  return localRoutePath(p)
-}
-
-/**
- * localRoutePath accepts only a normalised path inside /v1/maps/. Segments are resolved
- * with posix rules first, so ".." can never be smuggled past the prefix check; a path that
- * escapes the route (or collapses to it) is refused.
- */
-function localRoutePath(rawPath: string): boolean {
-  if (!rawPath.startsWith('/')) return false
-  const segs: string[] = []
-  for (const seg of rawPath.split('/')) {
-    if (seg === '' || seg === '.') continue
-    if (seg === '..') return false // any upward segment is refused outright
-    segs.push(seg)
-  }
-  // At least one segment beyond /v1/maps: the route itself is not an asset.
-  return segs.length >= 3 && segs[0] === 'v1' && segs[1] === 'maps'
-}
-
-/** assetRefs lists every URL-ish reference a MapLibre style can fetch. */
-function assetRefs(style: StyleSpecification): string[] {
-  const refs: string[] = []
-  const sources = (style.sources ?? {}) as Record<string, Record<string, unknown>>
-  for (const source of Object.values(sources)) {
-    if (typeof source.url === 'string') refs.push(source.url)
-    if (Array.isArray(source.tiles)) for (const t of source.tiles) if (typeof t === 'string') refs.push(t)
-    if (typeof source.data === 'string') refs.push(source.data)
-  }
-  if (typeof (style as { glyphs?: unknown }).glyphs === 'string') refs.push((style as { glyphs: string }).glyphs)
-  const sprite = (style as { sprite?: unknown }).sprite
-  if (typeof sprite === 'string') refs.push(sprite)
-  if (Array.isArray(sprite)) for (const s of sprite) if (s && typeof (s as { url?: unknown }).url === 'string') refs.push((s as { url: string }).url)
-  return refs
-}
-
-/** styleIsLocalOnly refuses the whole style when any asset reference is not local. */
-function styleIsLocalOnly(style: StyleSpecification): boolean {
-  return assetRefs(style).every(isAllowedAssetURL)
-}
-
-/** Layer order for an attached package: the server style, then the building layer last. */
+/** Layer order for an attached package: the server style, then the building layer when absent. */
 function packageStyle(serverStyle: StyleSpecification, theme: 'light' | 'dark', withBuildings: boolean): StyleSpecification {
-  const p = PALETTE[theme]
-  const style: StyleSpecification = {
-    ...serverStyle,
-    // A slightly darker background behind the tiles keeps the pins legible while they load.
-    layers: [
-      { id: 'backdrop', type: 'background', paint: { 'background-color': p.sea } } as never,
-      ...(serverStyle.layers ?? []),
-    ],
-  }
-  if (withBuildings) {
-    const sources = { ...(style.sources ?? {}) } as Record<string, unknown>
-    // The style already names the vector source "basemap"; only add the layer when it does.
-    if (sources.basemap) {
-      style.layers = [...(style.layers ?? []), BUILDINGS_LAYER as never]
-    }
-  }
-  return style
+  return buildPackageStyle(serverStyle, PALETTE[theme].sea, withBuildings)
 }
 
-type MapMode = 'package-2d' | 'package-3d' | 'basemap-2d'
+type MapMode = SiteMapMode
 type MapState = 'loading' | 'ready' | 'missing' | 'invalid' | 'verifying' | 'unreadable' | 'rangefailed'
 
 // The server hashes a national package in the background and answers `verifying` meanwhile.
@@ -214,7 +113,7 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
   const [mapReady, setMapReady] = useState(false)
 
   const attached = state === 'ready' && config != null && config.state === 'ready'
-  const mapMode: MapMode = attached ? (tilted ? 'package-3d' : 'package-2d') : 'basemap-2d'
+  const mapMode: MapMode = selectSiteMapMode(attached, tilted)
   const withBuildings = attached && config?.has_buildings === true
   const validSites = useMemo(
     () => sites.filter((s): s is ValidMapSite => hasValidSiteCoords(s.lat, s.lng)),
@@ -347,7 +246,7 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
   useEffect(() => {
     const m = map.current
     if (!m || !mapReady || webglFailed) return
-    if (!attached || !config) {
+    if (!attached || !config || !base) {
       setHeaderMeta(null)
       return
     }
@@ -383,63 +282,44 @@ export function SiteMap({ sites, onSelect, selected, className }: { sites: MapSi
           setState('rangefailed')
           return
         }
-        const { Protocol, PMTiles, FetchSource } = await import('pmtiles')
-        const tiles = new PMTiles(new FetchSource(base + tilesPath, new Headers(), 'include'))
-        const protocol = new Protocol()
-        protocol.add(tiles)
-        addProtocol('pmtiles', protocol.tile)
-        // A failure to read the archive drops the whole package, not just that tile: the
-        // map falls back cleanly instead of rendering holes. Only errors that come from the
-        // package's own tile source count: MapLibre also emits unrelated warnings (glyph
-        // 404s, style nits) that must not tear the package down.
-        // A tile-read failure is reported per source. A single error while the map is still
-        // settling must not tear the package down; after a short grace period, a basemap
-        // that still has no tiles loaded is treated as unreadable and the 2D basemap comes
-        // back. The check runs once and the listener is always removed.
+        const { tiles } = await registerLocalPMTiles(base, tilesPath)
         let fallbackTimer: ReturnType<typeof setTimeout> | null = null
-        let styledataArmed = true
         const onMapError = (e: { sourceId?: string }) => {
           if (cancelled || fallbackTimer) return
           const sourceId = e.sourceId
           // Errors are scoped by source when MapLibre knows; an unscoped error while the
           // package style is attached is the tile fetch itself (e.g. a 404 from the
-          // archive route), which is exactly the Range failure this fallback is for.
+          // archive route or style rejection), which triggers the fallback.
           if (sourceId && sourceId !== 'basemap') return
           fallbackTimer = setTimeout(() => {
             fallbackTimer = null
             if (cancelled) return
-            const loaded = m.isSourceLoaded && m.isSourceLoaded('basemap')
-            const tiles = m.areTilesLoaded ? m.areTilesLoaded() : true
-            if (loaded && tiles) return
+            let loaded = false
+            try {
+              loaded = Boolean(m.getSource('basemap') && m.isSourceLoaded && m.isSourceLoaded('basemap'))
+            } catch {
+              loaded = false
+            }
+            const tilesLoaded = m.areTilesLoaded ? m.areTilesLoaded() : true
+            if (loaded && tilesLoaded) return
             m.off('error', onMapError as never)
             setArmed(false)
             m.setStyle(styleFor(theme))
             setState('rangefailed')
           }, 3000)
         }
-        // Cleanup releases BOTH handlers: the error listener and the styledata one-shot
-        // that has not fired yet (once() leaves it registered until it does).
         mapErrorCleanup.current = () => {
           m.off('error', onMapError as never)
-          if (styledataArmed) {
-            m.off('styledata', armErrors as never)
-            styledataArmed = false
-          }
           if (fallbackTimer) { clearTimeout(fallbackTimer); fallbackTimer = null }
           setArmed(false)
         }
-        const armErrors = () => {
-          styledataArmed = false
-          if (cancelled) return
-          m.on('error', onMapError as never)
-          setArmed(true)
-        }
-        m.once('styledata', armErrors)
-        // The styledata one-shot is a live handler too: the component counts itself armed
-        // from the moment either handler is registered, so "released" can only be reached
-        // by an actual release (the fallback path or cleanup).
+        // Arm the error handler before setStyle so any synchronous/async style rejection
+        // (e.g. duplicate layer IDs or bad style JSON) degrades cleanly instead of leaving
+        // the fallback canvas masquerading as the verified package.
+        m.on('error', onMapError as never)
         setArmed(true)
-        m.setStyle(packageStyle(serverStyle, theme, withBuildings))
+        const resolvedStyle = resolveLocalStyleURLs(serverStyle, base)
+        m.setStyle(packageStyle(resolvedStyle, theme, withBuildings))
         // Health probe: the package looked ready, but the archive may still be unreadable
         // (a 404, a broken Range response, a deleted file). The PMTiles protocol surfaces
         // that inside a rejected promise rather than as a map error event, so the archive

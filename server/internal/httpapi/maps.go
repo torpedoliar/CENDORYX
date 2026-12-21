@@ -139,6 +139,10 @@ func handleMapTiles(w http.ResponseWriter, r *http.Request, opts Options) {
 		}
 	}()
 	w.Header().Set("Cache-Control", "private, max-age=3600")
+	w.Header().Set("Accept-Ranges", "bytes")
+	if etag := reader.ETag(); etag != "" {
+		w.Header().Set("ETag", etag)
+	}
 	sw := &mapStatusWriter{ResponseWriter: w}
 	// ServeContent answers 206/416/If-Range itself and never buffers the archive.
 	http.ServeContent(sw, r, "tiles.pmtiles", info.ModTime(), reader)

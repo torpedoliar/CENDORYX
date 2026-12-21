@@ -604,6 +604,94 @@ try {
     Add-Line ("Uji lokal /readyz           : tidak menjawab ({0})" -f $_.Exception.Message)
 }
 
+# 10b. Konfigurasi style lokal & pemeriksaan mount /v1/maps/* (read-only, tanpa token sesi)
+Add-Section '10b. KONFIGURASI STYLE & PEMERIKSAAN MOUNT /v1/maps/* (TANPA TOKEN)'
+$styleCheckIssue = ''
+$styleSourceOk = $false
+$styleGlyphsOk = $false
+$styleHasBuildings3d = $false
+$styleExternalRefs = New-Object System.Collections.Generic.List[string]
+if ($styleExists) {
+    try {
+        $stRaw = (Read-LinesShared $stPath) -join "`n"
+        $stJson = $stRaw | ConvertFrom-Json -ErrorAction Stop
+        if ($stJson.sources -and $stJson.sources.basemap -and ("$($stJson.sources.basemap.url)" -eq 'pmtiles:///v1/maps/tiles.pmtiles')) {
+            $styleSourceOk = $true
+        }
+        $glyphUrl = "$($stJson.glyphs)"
+        if ($glyphUrl -match '^/v1/maps/glyphs/\{fontstack\}/\{range\}\.pbf$') {
+            $styleGlyphsOk = $true
+        }
+        if ($stJson.layers) {
+            foreach ($ly in $stJson.layers) {
+                if ("$($ly.id)" -eq 'buildings-3d') { $styleHasBuildings3d = $true; break }
+            }
+        }
+        if ($stJson.sprite) { $styleExternalRefs.Add("sprite=$($stJson.sprite)") }
+        foreach ($mExt in [regex]::Matches($stRaw, 'https?://[^\s"''<>]+')) {
+            $styleExternalRefs.Add($mExt.Value)
+        }
+        Add-Line ("style.json source basemap   : {0}" -f $(if ($styleSourceOk) { 'pmtiles:///v1/maps/tiles.pmtiles (OK)' } else { 'BUKAN basemap=pmtiles:///v1/maps/tiles.pmtiles' }))
+        Add-Line ("style.json glyphs URL       : {0}" -f $(if ($styleGlyphsOk) { "$glyphUrl (OK)" } else { "$glyphUrl (TIDAK STANDAR)" }))
+        Add-Line ("style.json layer buildings-3d: {0} (manifest has_buildings={1})" -f $styleHasBuildings3d, $(if ($manifestValidJson) { "$($manifestObj.has_buildings)" } else { '?' }))
+        Add-Line ("style.json referensi luar   : {0}" -f $(if ($styleExternalRefs.Count -eq 0) { 'tidak ada (OK)' } else { ($styleExternalRefs | Select-Object -First 5) -join ', ' }))
+        if (-not $styleSourceOk -or -not $styleGlyphsOk -or $styleExternalRefs.Count -gt 0) {
+            $styleCheckIssue = 'Konfigurasi URL di style.json tidak sesuai standar /v1/maps/*'
+        }
+    } catch {
+        $styleCheckIssue = "style.json gagal diparse: $($_.Exception.Message)"
+        Add-Line ("style.json                  : GAGAL PARSE ({0})" -f $_.Exception.Message)
+    }
+} else {
+    Add-Line 'style.json                  : tidak ditemukan untuk diperiksa'
+}
+
+function Invoke-LocalProbe([string]$method, [string]$url, [hashtable]$headers = @{}) {
+    try {
+        $req = [Net.HttpWebRequest]::Create($url)
+        $req.Method = $method
+        $req.Timeout = 3000
+        $req.AllowAutoRedirect = $false
+        foreach ($k in $headers.Keys) {
+            if ($k -ieq 'Range' -and $headers[$k] -match '^bytes=(\d+)-(\d+)$') {
+                $req.AddRange([long]$Matches[1], [long]$Matches[2])
+            } else {
+                $req.Headers[$k] = $headers[$k]
+            }
+        }
+        $resp = [Net.HttpWebResponse]$req.GetResponse()
+        $code = [int]$resp.StatusCode
+        $resp.Close()
+        return $code
+    } catch [Net.WebException] {
+        if ($_.Exception.Response) {
+            $r = [Net.HttpWebResponse]$_.Exception.Response
+            $code = [int]$r.StatusCode
+            $r.Close()
+            return $code
+        }
+        return -1
+    } catch {
+        return -1
+    }
+}
+
+$mapRouteConfigCode = -1
+$mapRouteTilesHeadCode = -1
+$mapRouteTilesRangeCode = -1
+if ($svcRunning -or $portOwnedByCendoryx) {
+    $baseLocal = "http://127.0.0.1:{0}" -f $dashboardPort
+    $mapRouteConfigCode = Invoke-LocalProbe 'GET' ($baseLocal + '/v1/maps/config')
+    $mapRouteTilesHeadCode = Invoke-LocalProbe 'HEAD' ($baseLocal + '/v1/maps/tiles.pmtiles')
+    $mapRouteTilesRangeCode = Invoke-LocalProbe 'GET' ($baseLocal + '/v1/maps/tiles.pmtiles') @{ 'Range' = 'bytes=0-127' }
+    Add-Line ("Probe lokal /v1/maps/config (tanpa sesi)       : HTTP {0} (401 = route terpasang & terlindungi sesi)" -f $mapRouteConfigCode)
+    Add-Line ("Probe HEAD /v1/maps/tiles.pmtiles (tanpa sesi) : HTTP {0}" -f $mapRouteTilesHeadCode)
+    Add-Line ("Probe Range /v1/maps/tiles.pmtiles (tanpa sesi): HTTP {0}" -f $mapRouteTilesRangeCode)
+    Add-Line 'Catatan: uji HTTP 200/206 penuh membutuhkan cookie sesi admin aktif sehingga tidak dijalankan oleh skrip read-only ini.'
+} else {
+    Add-Line 'Probe lokal /v1/maps/*      : dilewati (layanan Cendoryx tidak aktif)'
+}
+
 # 11. DUGAAN PENYEBAB BERPERINGKAT
 Add-Section '11. DUGAAN PENYEBAB BERPERINGKAT & LANGKAH PERBAIKAN'
 $suspects = New-Object System.Collections.Generic.List[object]
@@ -758,6 +846,17 @@ if ($tempLeftovers.Count -gt 0) {
     Add-Suspect 55 'INFO' 'Ditemukan sisa snapshot peta lama di folder Temp sistem' `
         "Ada $($tempLeftovers.Count) sisa berkas ($(Format-Bytes $tempLeftoverBytes)) di $TempDir (tanda build lama atau proses terhenti)." `
         'Pastikan MDM memakai build 0.2.9 terbaru dan hapus sisa cendoryx-mapsnapshot-* lama di Temp saat layanan berhenti bila ruang sistem penuh.'
+}
+
+if ($styleCheckIssue) {
+    Add-Suspect 86 'TINGGI' 'Konfigurasi style.json paket peta tidak valid' `
+        $styleCheckIssue `
+        'Pastikan style.json menggunakan source basemap pmtiles:///v1/maps/tiles.pmtiles, glyphs /v1/maps/glyphs/{fontstack}/{range}.pbf, dan tanpa URL luar.'
+}
+if ($mapRouteConfigCode -eq 404 -or $mapRouteTilesHeadCode -eq 404 -or $mapRouteTilesRangeCode -eq 404) {
+    Add-Suspect 91 'TINGGI' 'Route /v1/maps/* menjawab 404 (fitur peta tidak terpasang di proses server)' `
+        "Probe lokal tanpa sesi ke /v1/maps/* menjawab 404 (config=$mapRouteConfigCode, head=$mapRouteTilesHeadCode, range=$mapRouteTilesRangeCode), bukan 401." `
+        'Periksa CENDORYX_MAP_DIR di cendoryx.conf lalu restart layanan Cendoryx agar route /v1/maps/* aktif.'
 }
 
 # Cek: Layanan mati / port bermasalah

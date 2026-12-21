@@ -86,6 +86,136 @@ export function styleIsLocalOnly(style: StyleSpecification): boolean {
   return assetRefs(style).every(isAllowedAssetURL)
 }
 
+export const DEFAULT_BUILDINGS_3D_LAYER = {
+  id: 'buildings-3d',
+  type: 'fill-extrusion' as const,
+  source: 'basemap',
+  'source-layer': 'building',
+  minzoom: 15,
+  filter: ['any', ['has', 'render_height'], ['has', 'height'], ['has', 'levels'], ['has', 'building:levels']] as never,
+  paint: {
+    'fill-extrusion-height': ['coalesce', ['get', 'render_height'], ['get', 'height'], ['*', ['get', 'levels'], 3], ['*', ['get', 'building:levels'], 3]] as never,
+    'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], ['get', 'min_height'], 0] as never,
+    'fill-extrusion-opacity': 0.8,
+  },
+}
+
+/**
+ * buildPackageStyle prepares a verified server style for MapLibre:
+ * - prepends a backdrop layer only when the style does not already have one;
+ * - honors `withBuildings` without duplicating an existing `buildings-3d` / `fill-extrusion`
+ *   layer (signed Protomaps packages already include `buildings-3d` on `source-layer: "buildings"`).
+ */
+export type SiteMapMode = 'package-2d' | 'package-3d' | 'basemap-2d'
+
+/** selectSiteMapMode picks the active UI mode from package attachment and 3D tilt state. */
+export function selectSiteMapMode(attached: boolean, tilted: boolean): SiteMapMode {
+  if (!attached) return 'basemap-2d'
+  return tilted ? 'package-3d' : 'package-2d'
+}
+
+const COLLAPSED_NAME_FALLBACK = ['coalesce', ['get', 'name'], ['get', 'name2'], ['get', 'name3']]
+
+function isCollapsedMultilineCase(expr: unknown): boolean {
+  if (!Array.isArray(expr) || expr[0] !== 'case') return false
+  return JSON.stringify(expr).includes('["any",["has","name"],["has","name"]]')
+}
+
+function normalizeTextFieldExpr(expr: unknown): unknown {
+  if (isCollapsedMultilineCase(expr)) return COLLAPSED_NAME_FALLBACK
+  if (Array.isArray(expr) && expr[0] === 'step') {
+    let changed = false
+    const next = expr.map((item) => {
+      if (isCollapsedMultilineCase(item)) {
+        changed = true
+        return COLLAPSED_NAME_FALLBACK
+      }
+      return item
+    })
+    return changed ? next : expr
+  }
+  return expr
+}
+
+function normalizeLayer(layer: StyleSpecification['layers'][number]): StyleSpecification['layers'][number] {
+  const layout = (layer as { layout?: Record<string, unknown> }).layout
+  if (!layout || !('text-field' in layout)) return layer
+  const nextField = normalizeTextFieldExpr(layout['text-field'])
+  if (nextField === layout['text-field']) return layer
+  return { ...layer, layout: { ...layout, 'text-field': nextField } } as StyleSpecification['layers'][number]
+}
+
+export function buildPackageStyle(
+  serverStyle: StyleSpecification,
+  seaColor: string,
+  withBuildings: boolean,
+): StyleSpecification {
+  const rawLayers = (serverStyle.layers ?? []).map(normalizeLayer)
+  const baseLayers = withBuildings ? rawLayers : rawLayers.filter((l) => l.type !== 'fill-extrusion')
+  const hasBackdrop = baseLayers.some((l) => l.id === 'backdrop')
+  const hasExtrusion = baseLayers.some((l) => l.id === DEFAULT_BUILDINGS_3D_LAYER.id || l.type === 'fill-extrusion')
+  const layers = hasBackdrop
+    ? [...baseLayers]
+    : [{ id: 'backdrop', type: 'background', paint: { 'background-color': seaColor } } as never, ...baseLayers]
+  if (withBuildings && !hasExtrusion) {
+    const sources = (serverStyle.sources ?? {}) as Record<string, unknown>
+    // The style already names the vector source "basemap"; only add the layer when it does.
+    if (sources.basemap) {
+      layers.push(DEFAULT_BUILDINGS_3D_LAYER as never)
+    }
+  }
+  return { ...serverStyle, layers }
+}
+
+/**
+ * resolveLocalStyleURLs rewrites validated `/v1/maps/...` relative paths to `base + path`
+ * when the dashboard origin differs from the API base (e.g. `?api=` in dev). `pmtiles://`
+ * URLs stay path-keyed so `registerLocalPMTiles` resolves them with `credentials: 'include'`.
+ */
+export function resolveLocalStyleURLs(style: StyleSpecification, base: string): StyleSpecification {
+  if (typeof window !== 'undefined' && base === window.location.origin) return style
+  const prefix = (u: string) => (u.startsWith('/v1/maps/') ? base + u : u)
+  const sources = { ...(style.sources ?? {}) } as Record<string, Record<string, unknown>>
+  for (const [key, src] of Object.entries(sources)) {
+    const next = { ...src }
+    if (Array.isArray(next.tiles)) next.tiles = next.tiles.map((t) => (typeof t === 'string' ? prefix(t) : t))
+    if (typeof next.data === 'string') next.data = prefix(next.data)
+    sources[key] = next
+  }
+  const out: StyleSpecification = { ...style, sources: sources as StyleSpecification['sources'] }
+  const g = (style as { glyphs?: unknown }).glyphs
+  if (typeof g === 'string') (out as { glyphs?: string }).glyphs = prefix(g)
+  const sp = (style as { sprite?: unknown }).sprite
+  if (typeof sp === 'string') (out as { sprite?: string }).sprite = prefix(sp)
+  else if (Array.isArray(sp)) {
+    (out as { sprite?: unknown }).sprite = sp.map((entry) =>
+      entry && typeof (entry as { url?: unknown }).url === 'string'
+        ? { ...entry, url: prefix((entry as { url: string }).url) }
+        : entry,
+    )
+  }
+  return out
+}
+
+/**
+ * registerLocalPMTiles binds the global `pmtiles://` protocol to a FetchSource targeting
+ * `base + tilesPath` with `credentials: 'include'`, keyed by `tilesPath` so styles using
+ * `pmtiles:///v1/maps/tiles.pmtiles` hit the authenticated instance instead of falling back
+ * to an unauthenticated relative FetchSource.
+ */
+export async function registerLocalPMTiles(base: string, tilesPath: string) {
+  const { Protocol, PMTiles, FetchSource } = await import('pmtiles')
+  const fetchSource = new FetchSource(base + tilesPath, new Headers(), 'include')
+  const tiles = new PMTiles({
+    getKey: () => tilesPath,
+    getBytes: (offset, length, signal, etag) => fetchSource.getBytes(offset, length, signal, etag),
+  })
+  const protocol = new Protocol()
+  protocol.add(tiles)
+  addProtocol('pmtiles', protocol.tile)
+  return { tiles, protocol }
+}
+
 /** The subset of the map's API the package attach needs; both maps satisfy it. */
 type ProtocolMap = { on: (event: string, cb: (e: never) => void) => unknown; off: (event: string, cb: (e: never) => void) => unknown }
 
@@ -125,11 +255,8 @@ export async function attachPackage(opts: {
     onFailure()
     return { dispose: () => {} }
   }
-  const { Protocol, PMTiles, FetchSource } = await import('pmtiles')
-  const tiles = new PMTiles(new FetchSource(base + tilesPath, new Headers(), 'include'))
-  const protocol = new Protocol()
-  protocol.add(tiles)
-  addProtocol('pmtiles', protocol.tile)
+  const { tiles } = await registerLocalPMTiles(base, tilesPath)
+  const resolvedStyle = resolveLocalStyleURLs(serverStyle, base)
   const dispose = () => {
     map.off('error', onMapError as never)
     try { removeProtocol('pmtiles') } catch { /* not registered */ }
@@ -143,7 +270,7 @@ export async function attachPackage(opts: {
     onFailure()
   }
   map.on('error', onMapError as never)
-  onStyle(serverStyle)
+  onStyle({ ...resolvedStyle, layers: (resolvedStyle.layers ?? []).map(normalizeLayer) })
   // The archive may look ready but be unreadable (404, broken Range). PMTiles reports that
   // inside a rejected promise, so probe the header once here.
   void tiles.getHeader().catch(() => {
