@@ -18,7 +18,7 @@ Agent Android Device Owner berbasis Kotlin (`id.cendoryx.agent`, `minSdk 26`, `t
 ## Relasi
 - **Memanggil:** endpoint `/v1/agent/*` di `server/` (HTTPS mTLS + SPKI pin, JSON tulisan tangan, WebSocket remote session).
 - **Dipanggil oleh:** Android Device Policy Manager, WorkManager, `BootReceiver`, scanner broadcast `id.cendoryx.agent.SCAN` (atau keyboard-wedge).
-- **Kontrak bersama:** `HttpAgentApi`/`AgentWire` ↔ `server/internal/httpapi/agent_*.go`; `RemoteFrame`/`RemoteInput` ↔ `server/internal/remote/frame.go`; `ManagedConfig` ↔ `server/internal/managedconfig/`.
+- **Kontrak bersama:** `docs/protocol/agent-v1.md`; `HttpAgentApi`/`AgentWire` ↔ `server/internal/httpapi/agent_*.go` (route di `server/internal/httpapi/routes.go`); `RemoteFrame`/`RemoteInput` ↔ `server/internal/remote/frame.go`; `ManagedConfig` ↔ `server/internal/managedconfig/`.
 
 ## Perintah tes
 - Build, unit test (50 file test), dan lint: `cd agent-android && ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` (di Windows: `.\gradlew.bat ...` dengan `JAVA_HOME` JDK 17).

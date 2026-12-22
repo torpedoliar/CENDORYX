@@ -11,7 +11,7 @@ Model kontrak rujukan Protobuf v1 (`buf`). Saat ini **bukan** wire format produk
 ## Relasi
 - **Memanggil:** tidak ada (skema statis).
 - **Dipanggil oleh:** hanya dicek oleh job CI `proto`; belum ada codegen Go/TS/Kotlin yang di-wire ke `server/`, `web/`, atau `agent-android/`.
-- **Kontrak bersama:** rujukan penamaan domain terhadap REST JSON di `server/internal/httpapi/`.
+- **Kontrak bersama:** rujukan penamaan domain terhadap protokol JSON `docs/protocol/agent-v1.md` dan REST JSON di `server/internal/httpapi/`.
 
 ## Perintah tes
 Sesuai `.github/workflows/ci.yml` (Buf v1.75.0):

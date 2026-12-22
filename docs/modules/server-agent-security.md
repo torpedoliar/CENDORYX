@@ -16,7 +16,7 @@ Menangani siklus hidup dan keamanan perangkat di sisi server: Managed PKI & pene
 ## Relasi
 - **Memanggil:** `server/internal/store`, `server/internal/secretbox`, `server/internal/auth`, `server/internal/ratelimit`.
 - **Dipanggil oleh:** `server/cmd/cendoryx` (wiring `Options`), `agent-android/` dan `agent-windows/`.
-- **Kontrak bersama:**
+- **Kontrak bersama:** (rujukan protokol: `docs/protocol/agent-v1.md`; route di `server/internal/httpapi/routes.go`)
   - Enrollment: `POST /v1/agent/enroll/begin` (nonce attestation), `POST /v1/agent/enroll` (token sekali pakai + CSR).
   - Renewal: `POST /v1/agent/credentials/renew/begin`, `POST /v1/agent/credentials/renew`.
   - Loop agen: `POST /v1/agent/heartbeat`, `GET /v1/agent/commands`, `POST /v1/agent/commands/{id}/ack`, `POST /v1/agent/signal` (long-poll doorbell), `POST /v1/agent/events`, `POST /v1/agent/inventory`, `GET /v1/agent/apps/{id}/apk`.

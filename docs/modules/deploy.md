@@ -6,7 +6,7 @@ Aset deployment produksi dan rilis: stack Docker Compose terpisah untuk MDM dan 
 ## File inti
 - **Docker Compose MDM:** `deploy/compose.prod.yml` (profil produksi strict `@sha256:`, non-root `10001:10001`, `ManagedPKI`, `CENDORYX_DATA_DIR=/var/lib/cendoryx/data`), `deploy/compose.build.yml`, `deploy/compose.static-tls.yml`, `deploy/.env.example`.
 - **Docker Compose License Server:** `deploy/compose.license-server.yml`, `deploy/compose.license-server.build.yml`, `deploy/.env.license-server.example`, `deploy/license-server-role.sql`.
-- **Installer native:** `deploy/linux/README.md`, `deploy/windows/README.md`, `deploy/caddy/Caddyfile.example`.
+- **Installer native & runbook:** `deploy/linux/README.md`, `deploy/windows/README.md`, `deploy/caddy/Caddyfile.example`, `docs/runbooks/`.
 - **Operasi MDM:** `deploy/migrate.sh`, `deploy/backup.sh`, `deploy/backup.ps1`, `deploy/restore.sh`, `deploy/docker-update.sh`, `deploy/docker-install-maps.sh`, `deploy/docker-install-maps.ps1`.
 - **Operasi License Server:** `deploy/migrate-central.sh`, `deploy/backup-license-server.sh`, `deploy/restore-license-server.sh`, `deploy/docker-update-license-server.sh`, `deploy/validate-license-keys.sh`.
 - **Build & provisioning:** `deploy/build-release.ps1`, `deploy/build-signed-release.ps1`, `deploy/build-windows-release.ps1`, `deploy/build-license-server-release.ps1`, `deploy/build-license-server-windows.ps1`, `deploy/assemble-deployment-package.ps1`, `deploy/provision-usb.sh`, `deploy/provision-usb.ps1`.

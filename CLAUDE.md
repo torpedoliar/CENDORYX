@@ -16,29 +16,30 @@ Panduan kerja ringkas untuk agent. Peta detail per modul ada di `docs/modules/`.
 ## Perintah build / test / lint
 Sesuai manifest dan `.github/workflows/ci.yml`:
 - **server:** `cd server && gofmt -l . && go vet ./... && go build ./... && go test ./... -count=1`
-  - Integrasi PG: siapkan PostgreSQL 16 + `migrations/*.sql` + `server/dev/app-role.sql` + `bash dev/init-test-db.sh` (set `CENDORYX_TEST_DATABASE_URL`, `CENDORYX_TEST_MIGRATOR_URL`, `CENDORYX_CENTRAL_TEST_DATABASE_URL`, `CENDORYX_TEST_PG_BIN`).
+  - Integrasi PG: PostgreSQL 16 + `migrations/*.sql` + `server/dev/app-role.sql` + `bash dev/init-test-db.sh` (set `CENDORYX_TEST_DATABASE_URL`, `CENDORYX_TEST_MIGRATOR_URL`, `CENDORYX_CENTRAL_TEST_DATABASE_URL`, `CENDORYX_TEST_PG_BIN`).
   - Smoke load: `cd server && bash dev/loadagent-smoke.sh`
 - **web:** `cd web && pnpm install --frozen-lockfile && node dev/check-i18n.mjs && pnpm typecheck && pnpm build && pnpm build:file`
-  - Dev: `cd web && pnpm dev` | Test TOTP: `cd web && node dev/totp.test.cjs` | E2E: `cd web && node dev/e2e-<nama>.cjs` (butuh API + Vite berjalan kecuali `e2e-demo-gate`).
+  - Dev: `cd web && pnpm dev` | TOTP: `cd web && node dev/totp.test.cjs` | E2E: `cd web && node dev/e2e-<nama>.cjs`.
 - **agent-windows:** `cd agent-windows && gofmt -l . && go vet ./... && GOOS=linux go vet ./... && go test ./... -count=1`
 - **agent-android:** `cd agent-android && ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug` (JDK 17, `compileSdk` 34, Gradle 8.14.3).
 - **proto:** `cd proto && buf lint && buf build` (PR: `buf breaking --against "../.git#ref=origin/main,subdir=proto"`).
 
-## Peta modul — kerja di X, baca Y
-| Area kerja | Dokumen modul |
-|---|---|
-| HTTP API, auth/RBAC/TOTP, setup wizard, webui, mappack, notify | `docs/modules/server-api.md` |
-| PKI, mTLS enrollment, attestation, APK, policy rules, managed config, remote relay | `docs/modules/server-agent-security.md` |
-| PostgreSQL 16, RLS, migrasi MDM, `SignalHub` LISTEN/NOTIFY | `docs/modules/server-store.md` |
-| License Server, `cmd/central`, phone-home, remote task, lisensi & rilis | `docs/modules/server-central.md` |
-| Updater transaksional, backup/restore, `cmd/admin`, CLI utilitas | `docs/modules/server-updater.md` |
-| Dashboard React (`web/src/`, `web/dev/`) | `docs/modules/web.md` |
-| Agent Android Kotlin Device Owner (`agent-android/`) | `docs/modules/agent-android.md` |
-| Agent Windows Go Service + WiX MSI (`agent-windows/`) | `docs/modules/agent-windows.md` |
-| Kontrak rujukan Protobuf v1 (`proto/`) | `docs/modules/proto.md` |
-| Installer native, Docker Compose, skrip operasi (`deploy/`) | `docs/modules/deploy.md` |
+## Peta modul — kerja di X, mulai dari Y, baca Z
+| Area kerja | Mulai dari | Dokumen modul |
+|---|---|---|
+| HTTP API, auth/RBAC/TOTP, setup wizard, webui, mappack, notify | `server/internal/httpapi/handler.go` | `docs/modules/server-api.md` |
+| PKI, mTLS, attestation, APK, policy rules, OEMConfig, remote relay | `server/internal/httpapi/routes.go` | `docs/modules/server-agent-security.md` |
+| PostgreSQL 16, RLS, migrasi MDM, `SignalHub` LISTEN/NOTIFY | `server/internal/store/pg.go` | `docs/modules/server-store.md` |
+| License Server, `cmd/central`, phone-home, remote task, rilis | `server/cmd/central/main.go` | `docs/modules/server-central.md` |
+| Updater transaksional, backup/restore, `cmd/admin`, CLI utilitas | `server/cmd/updater/main.go` | `docs/modules/server-updater.md` |
+| Dashboard React (`web/src/`, `web/dev/`) | `web/src/app/router.tsx` | `docs/modules/web.md` |
+| Agent Android Kotlin Device Owner (`agent-android/`) | `agent-android/README.md` | `docs/modules/agent-android.md` |
+| Agent Windows Go Service + WiX MSI (`agent-windows/`) | `agent-windows/main.go`, `agent-windows/agent.go` | `docs/modules/agent-windows.md` |
+| Kontrak agent & rujukan Protobuf v1 (`proto/`) | `docs/protocol/agent-v1.md` | `docs/modules/proto.md` |
+| Installer native, Docker Compose, skrip operasi (`deploy/`) | `deploy/linux/README.md`, `deploy/windows/README.md` | `docs/modules/deploy.md` |
 
-## Rujukan tambahan
-- Domain & glosarium: `CONTEXT.md`, `docs/glossary.md`
-- Produk & kontrak visual: `PRODUCT.md`, `DESIGN.md`
-- Dokumen lama yang sebagian usang (verifikasi ke kode): `docs/architecture.md`, `docs/dev-environment.md`, `docs/api-contract.md`
+## Aturan navigasi
+- Mulai dari modul yang kena: buka entry point, kode fitur, dan tes terdekat; ikuti caller/kontrak ke modul lain hanya jika perubahan melintasi batas modul. Tautan di sini rujukan sesuai kebutuhan, bukan daftar wajib baca.
+- Gunakan kode dan tes untuk perilaku saat ini; buka ADR relevan di `docs/decisions/README.md` untuk alasan desain dan cek apakah sudah digantikan. Jangan baca seluruh ADR, plan, prompt, atau audit di awal.
+- Cari simbol/path di modul terkait dulu dan batasi hasil ke file yang perlu dibaca; jaga solusi minimal tanpa mengorbankan keamanan atau tes, dan balas ringkas dalam bahasa pengguna.
+- Domain/glosarium: `CONTEXT.md`, `docs/glossary.md`. Produk/visual: `PRODUCT.md`, `DESIGN.md`. Dokumen lama yang sebagian usang (verifikasi ke kode): `docs/architecture.md`, `docs/dev-environment.md`, `docs/api-contract.md`.

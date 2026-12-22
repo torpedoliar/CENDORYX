@@ -20,7 +20,7 @@ Otoritas lisensi dan konsol pusat (`cmd/central`, binary `cendoryx-license-serve
 - **Memanggil:** `server/internal/auth`, `server/internal/backup`, `server/internal/buildinfo`, `server/internal/ratelimit`, `server/internal/secretbox`, `server/internal/store` (via `central/store_pg.go`), `github.com/jackc/pgx/v5`.
 - **Dipanggil oleh:** `server/cmd/cendoryx` (phone-home, evaluasi lisensi startup, runner remote task), `server/internal/httpapi` (`license.go`, `central_tasks.go`).
 - **Tabel utama (`migrations-central/`):** `central_instance`, `central_telemetry`, `license_authority_key`, `license_operator`, `license_operator_session`, `license_login_throttle`, `license_customer`, `license_installation`, `license_activation_code`, `license_issued`, `license_audit_log`, `license_setup_state`, `license_server_settings`, `license_backup_run`, `license_release_token`, `license_release`, `license_update_run`, `license_registration_code`, `license_installation_activity`, `license_remote_task`.
-- **Kontrak bersama:** JSON API di atas HTTPS; MDM meng-embed `LicenseKeys` (`license.KeyRing`) dan `release` keyring terpisah.
+- **Kontrak bersama:** JSON API di atas HTTPS (panduan: `docs/license-server.md`); MDM meng-embed `LicenseKeys` (`license.KeyRing`) dan `release` keyring terpisah.
 
 ## Perintah tes
 - `cd server && go vet ./cmd/central ./internal/licenseserver ./internal/central ./internal/license ./internal/release`

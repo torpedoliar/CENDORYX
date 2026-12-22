@@ -18,7 +18,7 @@ Dashboard admin React 19 + TypeScript + Vite + Tailwind v4. Mendukung dua mode d
 ## Relasi
 - **Memanggil:** REST JSON `server/internal/httpapi` (termasuk WebSocket remote view & `/v1/maps/*`).
 - **Dipanggil oleh:** Browser admin; di produksi/installer dibundel ke `server/internal/webui/site/` dan disajikan dari origin yang sama.
-- **Kontrak bersama:** DTO di `web/src/lib/api.ts` mencerminkan JSON response `server/internal/httpapi`; route SPA memakai hash history (`#/overview`, `#/devices`, `#/policies`, dst.).
+- **Kontrak bersama:** DTO di `web/src/lib/api.ts` mencerminkan JSON response `server/internal/httpapi`; route SPA memakai hash history (`#/overview`, `#/devices`, `#/policies`, dst.). Contoh rantai lintas modul (Kiosk): `web/src/pages/kiosk/KioskBuilderPage.tsx` ↔ `server/internal/httpapi/kiosk_profiles.go` ↔ `agent-android/app/src/main/java/id/cendoryx/agent/sync/AndroidPolicyApplier.kt`.
 
 ## Perintah tes
 - Paritas i18n: `cd web && node dev/check-i18n.mjs`
