@@ -1109,7 +1109,7 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusBadRequest, "invalid_request", "revocation reason is required (1..500 chars)")
 			return
 		}
-		lic, err := opts.Store.RevokeLicense(r.Context(), id, reason, actor.ID, actor.Email, now)
+		lic, err := opts.Store.RevokeLicense(r.Context(), id, reason, opts.Authority.SignLicenseV3, actor.ID, actor.Email, now)
 		switch {
 		case errors.Is(err, ErrNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "license not found")

@@ -314,7 +314,7 @@ func runReadinessRejectsVersionOnlyParity(t *testing.T, st Store) {
 	// Install 4 (revoked license): must be ignored by readiness gate.
 	ignoredRevoked, revLic := seedA5Installation(t, st, h.authority, activeCust.ID, ownerOp.ID, h.ownerEmail, "RevokedInst", "0.1.0", "annual", nil, h.now)
 	_ = ignoredRevoked
-	if _, err := st.RevokeLicense(ctx, revLic.ID, "test revoke", ownerOp.ID, h.ownerEmail, h.now); err != nil {
+	if _, err := st.RevokeLicense(ctx, revLic.ID, "test revoke", h.authority.SignLicenseV3, ownerOp.ID, h.ownerEmail, h.now); err != nil {
 		t.Fatal(err)
 	}
 

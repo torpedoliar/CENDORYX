@@ -988,7 +988,7 @@ func (m *MemStore) GetLicense(_ context.Context, id string) (IssuedLicense, erro
 	return l, nil
 }
 
-func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
+func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason string, signerV3 SetSigner, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	lic, ok := m.licenses[licenseID]
@@ -1017,6 +1017,27 @@ func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason, actorID, 
 					p.UpdatedAt = t
 					m.licensePackages[lic.InstallationID][pid] = p
 				}
+			}
+		}
+		// A latest v3 set must not survive the revoke: the MDM would keep receiving it
+		// and renew would revive the revoked seats. Issue an empty sequence+1 set.
+		if signerV3 != nil {
+			if latestSet := m.latestLicenseSetLocked(lic.InstallationID); latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
+				st := m.setInstStateLocked(lic.InstallationID)
+				sf, raw, keyID, err := signerV3(lic.InstallationID, strings.ToLower(strings.TrimSpace(inst.KeyFingerprint)), nil, NextSequence(st.LastSequence, st.MDMInstalledSequence), now)
+				if err != nil {
+					return IssuedLicense{}, err
+				}
+				setRec := LicenseSetRecord{
+					ID: newUUIDString(), InstallationID: lic.InstallationID, Sequence: sf.Set.Sequence,
+					KeyID: keyID, FormatVersion: license.SetFormatVersion, IssuedAt: sf.Set.IssuedAt,
+					SignedFile: raw, SHA256: license.SetHash(sf.Set), Reason: "revoke", IssuedBy: actorID, CreatedAt: now.UTC(),
+				}
+				m.licenseSets[lic.InstallationID] = append(m.licenseSets[lic.InstallationID], setRec)
+				if setRec.Sequence > st.LastSequence {
+					st.LastSequence = setRec.Sequence
+				}
+				m.setInstStateLockedSet(lic.InstallationID, st)
 			}
 		}
 	}
