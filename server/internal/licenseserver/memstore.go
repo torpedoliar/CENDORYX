@@ -1698,6 +1698,18 @@ func (m *MemStore) RecordCheckInWithCaps(_ context.Context, payload CheckInPaylo
 
 		if needsConvert && v2ToConvert != nil && signerV3 != nil {
 			pkg := license.LegacyV2Package(*v2ToConvert)
+			// Reuse the projection row's id and issued_at: a rollback v2 artifact
+			// carries issued_at = rollback time with the package's original (possibly
+			// past) expires_at, and the signer rejects issued_at > expires_at.
+			for _, existingPkg := range m.licensePackages[instID] {
+				if existingPkg.EndedAt == nil && existingPkg.Kind == pkg.Kind {
+					pkg.PackageID = existingPkg.ID
+					if !existingPkg.IssuedAt.IsZero() {
+						pkg.IssuedAt = existingPkg.IssuedAt.UTC()
+					}
+					break
+				}
+			}
 			if convertTrial {
 				pkg.Kind = license.PackageKindTrial
 				pkg.Edition = "essential"
@@ -1705,12 +1717,6 @@ func (m *MemStore) RecordCheckInWithCaps(_ context.Context, payload CheckInPaylo
 				exp := pkg.IssuedAt.AddDate(0, 1, 0)
 				pkg.ExpiresAt = &exp
 				pkg.MaintenanceUntil = nil
-			}
-			for _, existingPkg := range m.licensePackages[instID] {
-				if existingPkg.EndedAt == nil && existingPkg.Kind == pkg.Kind {
-					pkg.PackageID = existingPkg.ID
-					break
-				}
 			}
 			newSeq := NextSequence(st.LastSequence, st.MDMInstalledSequence)
 			sf, raw, keyID, serr := signerV3(instID, inst.KeyFingerprint, []license.Package{pkg}, newSeq, now)
@@ -1801,7 +1807,7 @@ func (m *MemStore) RecordCheckInWithCaps(_ context.Context, payload CheckInPaylo
 					activePkgs = append(activePkgs, p)
 				}
 			}
-			if len(activePkgs) == 1 && (activePkgs[0].Kind == license.PackageKindBase || activePkgs[0].Kind == license.PackageKindTrial) && signerV2 != nil {
+			if len(activePkgs) == 1 && activePkgs[0].Kind == license.PackageKindBase && signerV2 != nil {
 				p := activePkgs[0]
 				lp := license.Payload{
 					FormatVersion: 2, InstanceID: instID, InstanceKeyFingerprint: strings.ToLower(strings.TrimSpace(inst.KeyFingerprint)),

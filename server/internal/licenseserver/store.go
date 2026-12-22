@@ -2070,6 +2070,17 @@ func (s *PGStore) RecordCheckInWithCaps(ctx context.Context, payload CheckInPayl
 
 		if needsConvert && v2ToConvert != nil && signerV3 != nil {
 			pkg := license.LegacyV2Package(*v2ToConvert)
+			// Reuse the projection row's id and issued_at: a rollback v2 artifact
+			// carries issued_at = rollback time with the package's original (possibly
+			// past) expires_at, and the signer rejects issued_at > expires_at.
+			var existingPkgID string
+			var existingPkgIssuedAt *time.Time
+			if perr := tx.QueryRow(ctx, `SELECT id::text, issued_at FROM license_package WHERE installation_id = $1::uuid AND ended_at IS NULL AND kind = $2 LIMIT 1`, payload.InstanceID, pkg.Kind).Scan(&existingPkgID, &existingPkgIssuedAt); perr == nil && existingPkgID != "" {
+				pkg.PackageID = ids.Normalize(existingPkgID)
+				if existingPkgIssuedAt != nil {
+					pkg.IssuedAt = existingPkgIssuedAt.UTC()
+				}
+			}
 			if convertTrial {
 				pkg.Kind = license.PackageKindTrial
 				pkg.Edition = "essential"
@@ -2077,10 +2088,6 @@ func (s *PGStore) RecordCheckInWithCaps(ctx context.Context, payload CheckInPayl
 				exp := pkg.IssuedAt.AddDate(0, 1, 0)
 				pkg.ExpiresAt = &exp
 				pkg.MaintenanceUntil = nil
-			}
-			var existingPkgID string
-			if perr := tx.QueryRow(ctx, `SELECT id::text FROM license_package WHERE installation_id = $1::uuid AND ended_at IS NULL AND kind = $2 LIMIT 1`, payload.InstanceID, pkg.Kind).Scan(&existingPkgID); perr == nil && existingPkgID != "" {
-				pkg.PackageID = ids.Normalize(existingPkgID)
 			}
 			newSeq := NextSequence(lastSeq, mdmSeq)
 			sf, raw, keyID, serr := signerV3(payload.InstanceID, keyFP, []license.Package{pkg}, newSeq, now)
@@ -2194,7 +2201,7 @@ func (s *PGStore) RecordCheckInWithCaps(ctx context.Context, payload CheckInPayl
 			}
 			pkgRows.Close()
 
-			if len(activePkgs) == 1 && (activePkgs[0].Kind == license.PackageKindBase || activePkgs[0].Kind == license.PackageKindTrial) && signerV2 != nil {
+			if len(activePkgs) == 1 && activePkgs[0].Kind == license.PackageKindBase && signerV2 != nil {
 				p := activePkgs[0]
 				lp := license.Payload{
 					FormatVersion:          2,
