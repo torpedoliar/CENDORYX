@@ -484,23 +484,23 @@ type licenseStateDTO struct {
 	// WritesBlocked mirrors licenseWriteBlockReason for this session: expired, revoked and
 	// invalid licenses turn every mutation into 403. The dashboard hides write CTAs on this
 	// signal alone and never guesses from the state name.
-	WritesBlocked    bool                              `json:"writes_blocked,omitempty"`
-	OverCapacity     bool                              `json:"over_capacity,omitempty"`
-	FormatVersion    int                               `json:"format_version,omitempty"`
-	SetSequence      *int64                            `json:"set_sequence,omitempty"`
-	KeyID            string                            `json:"key_id,omitempty"`
-	InstanceID       string                            `json:"instance_id,omitempty"`
-	Edition          string                            `json:"edition,omitempty"`
-	Term             string                            `json:"term,omitempty"`
-	Seats            int                               `json:"seats,omitempty"`
-	DevicesUsed      int                               `json:"devices_used"`
-	ExpiresAt        *string                           `json:"expires_at,omitempty"`
-	MaintenanceUntil *string                           `json:"maintenance_until,omitempty"`
-	Packages         []licensePackageDTO               `json:"packages,omitempty"`
-	Aggregate        *licenseAggregateDTO              `json:"aggregate,omitempty"`
-	CheckInStaleDays *int                              `json:"checkin_stale_days,omitempty"`
-	CheckInNever     bool                              `json:"checkin_never,omitempty"`
-	ConversionNotice *licenseConversionNoticeDTO       `json:"conversion_notice,omitempty"`
+	WritesBlocked    bool                                  `json:"writes_blocked,omitempty"`
+	OverCapacity     bool                                  `json:"over_capacity,omitempty"`
+	FormatVersion    int                                   `json:"format_version,omitempty"`
+	SetSequence      *int64                                `json:"set_sequence,omitempty"`
+	KeyID            string                                `json:"key_id,omitempty"`
+	InstanceID       string                                `json:"instance_id,omitempty"`
+	Edition          string                                `json:"edition,omitempty"`
+	Term             string                                `json:"term,omitempty"`
+	Seats            int                                   `json:"seats,omitempty"`
+	DevicesUsed      int                                   `json:"devices_used"`
+	ExpiresAt        *string                               `json:"expires_at,omitempty"`
+	MaintenanceUntil *string                               `json:"maintenance_until,omitempty"`
+	Packages         []licensePackageDTO                   `json:"packages,omitempty"`
+	Aggregate        *licenseAggregateDTO                  `json:"aggregate,omitempty"`
+	CheckInStaleDays *int                                  `json:"checkin_stale_days,omitempty"`
+	CheckInNever     bool                                  `json:"checkin_never,omitempty"`
+	ConversionNotice *licenseConversionNoticeDTO           `json:"conversion_notice,omitempty"`
 	Reminders        []licenseserver.LicenseReminderBanner `json:"reminders,omitempty"`
 }
 

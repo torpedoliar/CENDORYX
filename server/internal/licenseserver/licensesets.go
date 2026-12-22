@@ -572,7 +572,6 @@ func (s *PGStore) ListInstallationsForSetBackfill(ctx context.Context) ([]string
 	return out, rows.Err()
 }
 
-
 // ---- ADR 0066 Fase B: atomic set/package planning, issuance, void & views -----------
 
 type SetSigner func(instanceID, fingerprint string, packages []license.Package, sequence int64, now time.Time) (license.SetFile, []byte, string, error)
