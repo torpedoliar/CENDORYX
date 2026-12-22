@@ -1125,15 +1125,19 @@ func NewHandler(opts Options) http.Handler {
 	// Offline request signing
 	mux.Handle("POST /v1/offline/sign", requireWriteOrigin(opts, requireRole(opts, RoleOperator, func(w http.ResponseWriter, r *http.Request, actor Operator) {
 		var req struct {
-			CustomerID        string                `json:"customer_id"`
-			Seats             int                   `json:"seats"`
-			Edition           string                `json:"edition"`
-			Term              string                `json:"term"`
-			Months            int                   `json:"months"`
-			MaintenanceMonths int                   `json:"maintenance_months"`
-			ConfirmRekey      bool                  `json:"confirm_rekey"` // accepted for JSON compat and strictly ignored
-			RekeyReason       string                `json:"rekey_reason"`  // accepted for JSON compat and strictly ignored
-			Request           OfflineLicenseRequest `json:"request"`
+			CustomerID           string                `json:"customer_id"`
+			Seats                int                   `json:"seats"`
+			Edition              string                `json:"edition"`
+			Term                 string                `json:"term"`
+			Months               int                   `json:"months"`
+			MaintenanceMonths    int                   `json:"maintenance_months"`
+			AcknowledgeDowngrade bool                  `json:"acknowledge_downgrade"`
+			ExpectedPlanHash     string                `json:"expected_plan_hash"`
+			ConfirmRekey         bool                  `json:"confirm_rekey"` // accepted for JSON compat and strictly ignored
+			RekeyReason          string                `json:"rekey_reason"`  // accepted for JSON compat and strictly ignored
+			Password             string                `json:"password"`
+			TOTPCode             string                `json:"totp_code"`
+			Request              OfflineLicenseRequest `json:"request"`
 		}
 		if err := decodeJSON(w, r, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -1153,6 +1157,11 @@ func NewHandler(opts Options) http.Handler {
 		}
 		if existing, gErr := opts.Store.GetInstallation(r.Context(), req.Request.InstanceID, now); gErr == nil &&
 			existing.SupportsV3 && existing.CustomerID == custID && strings.EqualFold(existing.KeyFingerprint, req.Request.KeyFingerprint) {
+			// Step-up only after the cheap request checks: it consumes the TOTP step, so a
+			// rejected request must not burn the operator's code.
+			if !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "license.offline_sign_denied", "installation", existing.ID, now) {
+				return
+			}
 			pkgs, lErr := opts.Store.ListLicensePackages(r.Context(), existing.ID)
 			if lErr != nil {
 				writeError(w, http.StatusInternalServerError, "error", "failed to inspect installation packages")
@@ -1166,21 +1175,15 @@ func NewHandler(opts Options) http.Handler {
 				}
 			}
 			reqTerm := strings.TrimSpace(req.Term)
-			if activeBase != nil && (activeBase.Term == "perpetual") != (reqTerm == "perpetual") {
-				if _, vErr := opts.Store.VoidInstallationPackage(r.Context(), existing.ID, activeBase.ID, "offline_reissue", VoidPackageExecRequest{ConfirmConversion: true}, opts.Authority.SignLicenseV3, actor.ID, actor.Email, now); vErr != nil {
-					writePlanError(w, vErr, "failed to replace offline base package")
-					return
-				}
-				activeBase = nil
-			}
+			termSwitch := activeBase != nil && (activeBase.Term == "perpetual") != (reqTerm == "perpetual")
 			var planReq PlanRequest
-			if activeBase != nil {
+			if activeBase != nil && !termSwitch {
 				planReq = PlanRequest{
 					Action:               "renew",
 					PackageID:            activeBase.ID,
 					Seats:                &req.Seats,
 					Edition:              req.Edition,
-					AcknowledgeDowngrade: true,
+					AcknowledgeDowngrade: req.AcknowledgeDowngrade,
 					ConfirmConversion:    true,
 				}
 				if reqTerm == "perpetual" {
@@ -1189,6 +1192,8 @@ func NewHandler(opts Options) http.Handler {
 					planReq.AddMonths = &req.Months
 				}
 			} else {
+				// No base, or a term-family change: one "new" plan replaces the old base in
+				// the same set (ReplaceBase), so a refused issue leaves nothing voided.
 				planReq = PlanRequest{
 					Action:               "new",
 					Seats:                &req.Seats,
@@ -1196,8 +1201,9 @@ func NewHandler(opts Options) http.Handler {
 					Term:                 reqTerm,
 					Months:               &req.Months,
 					MaintenanceMonths:    &req.MaintenanceMonths,
-					AcknowledgeDowngrade: true,
+					AcknowledgeDowngrade: req.AcknowledgeDowngrade,
 					ConfirmConversion:    true,
+					replaceBase:          true,
 				}
 			}
 			res, execErr := opts.Store.ExecuteLicenseChange(r.Context(), existing.ID, LicenseChangeExecRequest{PlanRequest: planReq}, opts.Authority.SignLicenseV3, opts.Authority.SignLicenseV2Payload, actor.ID, actor.Email, now)
@@ -1215,6 +1221,9 @@ func NewHandler(opts Options) http.Handler {
 				"set":          res.Set,
 				"license":      rawSet,
 			})
+			return
+		}
+		if !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "license.offline_sign_denied", "installation", req.Request.InstanceID, now) {
 			return
 		}
 		lf, raw, keyID, err := opts.Authority.SignLicenseV2(req.Request.InstanceID, req.Request.KeyFingerprint, req.Seats, req.Edition, req.Term, req.Months, req.MaintenanceMonths, now)

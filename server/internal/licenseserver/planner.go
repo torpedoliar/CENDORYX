@@ -46,6 +46,10 @@ type PlanRequest struct {
 	ConfirmConversion    bool   `json:"confirm_conversion,omitempty"`
 	Reason               string `json:"reason,omitempty"`
 	Kind                 string `json:"kind,omitempty"` // legacy compatibility ("trial" | "")
+
+	// replaceBase lets a "new" plan replace the active base in the same set (offline
+	// re-issue across term families); without it an active base still refuses "new".
+	replaceBase bool
 }
 
 // PlanInput supplies the locked/current installation state to the pure PlanChange function.
@@ -245,7 +249,7 @@ func PlanChange(in PlanInput, req PlanRequest) (LicensePlan, error) {
 			if !legacyImplicit && len(activePkgs) >= 1 && (activeBase != nil || activeEdition != nil) && (beforeState.State == "valid" || beforeState.State == "grace") {
 				return plan, &PlanError{HTTPCode: http.StatusConflict, Code: "legacy_mdm_single_package", Message: "MDM instalasi ini < 0.3.0; hanya satu paket diizinkan"}
 			}
-		} else if activeBase != nil {
+		} else if activeBase != nil && !req.replaceBase {
 			return plan, &PlanError{HTTPCode: http.StatusConflict, Code: "base_already_exists", Message: "instalasi sudah memiliki paket dasar; gunakan Perpanjang atau Void terlebih dahulu"}
 		}
 		seats := derefInt(req.Seats)
@@ -265,6 +269,10 @@ func PlanChange(in PlanInput, req PlanRequest) (LicensePlan, error) {
 		if !in.SupportsV3 && activeBase != nil {
 			// Legacy implicit replacement updates the single base package in place so its row remains unique.
 			pkg.PackageID = activeBase.PackageID
+		}
+		if req.replaceBase && activeBase != nil {
+			plan.endedPackageIDs = append(plan.endedPackageIDs, activeBase.PackageID)
+			plan.endedReason = "void"
 		}
 		nextPkgs = replaceOrAppendPackages(activePkgs, pkg, plan.endedPackageIDs)
 		plan.upsertPackages = []license.Package{pkg}

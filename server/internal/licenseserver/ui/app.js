@@ -3750,6 +3750,10 @@
       if (requestGeneration !== generation) return;
       const term = $('offline-term').value;
       const m = Number($('offline-months').value);
+      const password = $('offline-password').value;
+      const totp = $('offline-totp').value.replace(/\D/g, '');
+      if (!password) throw new Error('Kata sandi operator wajib diisi untuk menerbitkan lisensi.');
+      if (!/^\d{6}$/.test(totp)) throw new Error('Kode TOTP harus 6 digit angka.');
       const res = await api('POST', '/v1/offline/sign', {
         customer_id: $('offline-customer').value,
         seats: Number($('offline-seats').value),
@@ -3757,9 +3761,14 @@
         term,
         months: term === 'perpetual' ? 0 : m,
         maintenance_months: term === 'perpetual' ? m : 0,
+        acknowledge_downgrade: $('offline-ack-downgrade').checked,
+        password,
+        totp_code: totp,
         request: parsedReq
       });
       if (requestGeneration !== generation) return;
+      $('offline-password').value = '';
+      $('offline-totp').value = '';
       $('offline-license-json').textContent = JSON.stringify(res.data.license, null, 2);
       $('offline-result').classList.remove('hidden');
       showAlert('Lisensi offline ditandatangani.', false);

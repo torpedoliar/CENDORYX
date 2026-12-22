@@ -114,9 +114,9 @@ func TestLifecycleOutageAndRecoveredAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	issued := b.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+	issued := b.do(http.MethodPost, "/v1/offline/sign", b.withOpStepUp(map[string]any{
 		"customer_id": cust.ID, "seats": 80, "edition": "enterprise", "term": "monthly", "months": 2, "request": request,
-	}, op)
+	}), op)
 	if issued.Code != http.StatusCreated {
 		t.Fatalf("register at recovered authority: %d %s", issued.Code, issued.Body.String())
 	}
@@ -147,9 +147,9 @@ func TestLifecycleOutageAndRecoveredAuthority(t *testing.T) {
 	}
 	b.advance(time.Second)
 	later := near.Add(time.Second)
-	issued2 := b.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+	issued2 := b.do(http.MethodPost, "/v1/offline/sign", b.withOpStepUp(map[string]any{
 		"customer_id": cust.ID, "seats": 80, "edition": "enterprise", "term": "monthly", "months": 2, "request": request,
-	}, op)
+	}), op)
 	if issued2.Code != http.StatusCreated {
 		t.Fatalf("re-sign offline: %d %s", issued2.Code, issued2.Body.String())
 	}
