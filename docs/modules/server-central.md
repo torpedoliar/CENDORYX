@@ -5,7 +5,7 @@ Otoritas lisensi dan konsol pusat (`cmd/central`, binary `cendoryx-license-serve
 
 ## File inti
 - `server/cmd/central/main.go` — entrypoint subcommand `serve`, `bootstrap-operator`, `restore-recovery-pack`, `encrypt-bootstrap`, `decrypt-bootstrap`, `reset-totp` (subcommand lain belum dipastikan).
-- `server/internal/licenseserver/server.go` — server HTTP/API operator & instalasi (`/healthz`, `/readyz`, `/v1/version`, `/v1/auth/*`, `/v1/operators`, `/v1/customers`, `/v1/activation-codes`, `/v1/installations`, `/v1/licenses`, `/v1/authority-keys/*`).
+- `server/internal/licenseserver/server.go` — server HTTP/API operator & instalasi (`/healthz`, `/readyz`, `/v1/version`, `/v1/auth/*`, `/v1/operators`, `/v1/customers`, `/v1/activation-codes`, `/v1/installations`, `/v1/licenses`, `/v1/offline/sign`, `/v1/authority-keys/*`).
 - `server/internal/licenseserver/releases.go` — route token rilis, rilis, manifest, artifact, bundle, promote/yank/unyank, 2FA setup/enable/disable.
 - `server/internal/licenseserver/tasks_handlers.go` — route antrean remote task (`/v1/installations/{id}/tasks*`, `/v1/installations/tasks/poll`, `/v1/installations/tasks/{taskId}/report`).
 - `server/internal/licenseserver/client.go` — klien HTTP MDM ke server lisensi (`/v1/installations/activate`, `/register`, `/checkin`, `/releases`, `/tasks/poll`, `/tasks/{id}/report`, `/v1/authority/info`).
@@ -34,3 +34,4 @@ Otoritas lisensi dan konsol pusat (`cmd/central`, binary `cendoryx-license-serve
 - Keyring rilis (`internal/release`) dan keyring lisensi (`internal/license`) sengaja terpisah (`mappack.go:9-10`, `cmd/updater/main.go:65`).
 - Nomor migrasi `migrations-central/` melompati `0008` (langsung `0007_...` ke `0009_...`).
 - Di `server/internal/central/tasks.go:17-20`, approval remote task terikat pada aksi, parameter, target, dan jendela waktu; default adalah deny.
+- Kontrak 0.3.0 (`review-030`): `RevokeLicense` untuk set v3 terbaru menerbitkan set kosong (`sequence+1`, `reason="revoke"`); `POST /v1/offline/sign` mewajibkan step-up operator dan `acknowledge_downgrade` eksplisit; konversi ulang dari rollback v2 memakai ulang `id`/`issued_at` paket aktif (`base`).
