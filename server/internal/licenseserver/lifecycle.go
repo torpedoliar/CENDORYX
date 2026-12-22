@@ -648,9 +648,14 @@ func (l *Lifecycle) applySignedArtifactLocked(
 	var curSet *store.InstalledLicenseSet
 	var prevPkgs []license.Package
 	if hasSetDB {
-		curSet, _ = setDB.GetInstalledLicenseSet(ctx)
+		curSet, err = setDB.GetInstalledLicenseSet(ctx)
+		if err != nil {
+			return s, false, nil, err
+		}
 		if curSet != nil && curSet.FormatVersion >= license.SetFormatVersion {
-			prevPkgs, _ = setDB.ListInstalledLicensePackages(ctx)
+			if prevPkgs, err = setDB.ListInstalledLicensePackages(ctx); err != nil {
+				return s, false, nil, err
+			}
 		}
 	}
 

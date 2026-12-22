@@ -137,14 +137,21 @@ func verifyInstallationReleaseRequest(w http.ResponseWriter, r *http.Request, op
 	}
 	if inst.LatestSetFormat >= license.SetFormatVersion {
 		latestSet, err := opts.Store.LatestLicenseSet(r.Context(), inst.ID)
-		if err == nil && latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
-			if s, serr := decodeStoredSet(latestSet.SignedFile); serr == nil {
-				agg := license.AggregateSet(s, now)
-				if agg.State != license.StateValid {
-					return req, inst, nil, "installation license has expired", true
-				}
-				return req, inst, agg.Payload(s), "", true
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "error", "failed to load latest license set")
+			return SignedInstallationReleasesRequest{}, Installation{}, nil, "", false
+		}
+		if latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
+			s, serr := decodeStoredSet(latestSet.SignedFile)
+			if serr != nil {
+				writeError(w, http.StatusInternalServerError, "error", "failed to decode latest license set")
+				return SignedInstallationReleasesRequest{}, Installation{}, nil, "", false
 			}
+			agg := license.AggregateSet(s, now)
+			if agg.State != license.StateValid {
+				return req, inst, nil, "installation license has expired", true
+			}
+			return req, inst, agg.Payload(s), "", true
 		}
 	}
 	lp, noLicReason := activeInstallationLicensePayload(inst)

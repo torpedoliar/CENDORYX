@@ -139,7 +139,7 @@ func TestPGStoreEndToEnd(t *testing.T) {
 	}
 
 	// Revoke license & audit log check.
-	if _, err := st.RevokeLicense(ctx, lic.ID, "pg test revoke", op.ID, op.Email, now); err != nil {
+	if _, err := st.RevokeLicense(ctx, lic.ID, "pg test revoke", authMgr.SignLicenseV3, op.ID, op.Email, now); err != nil {
 		t.Fatalf("RevokeLicense: %v", err)
 	}
 	audit, err := st.ListAudit(ctx, 20)

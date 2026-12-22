@@ -750,9 +750,9 @@ func TestOfflineSignRequest(t *testing.T) {
 	}
 
 	// Valid request returns signed v2 license bound to the installation.
-	rec := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+	rec := h.do(http.MethodPost, "/v1/offline/sign", h.withOpStepUp(map[string]any{
 		"customer_id": cust.ID, "seats": 30, "edition": "professional", "term": "annual", "months": 12, "request": offReq,
-	}, op)
+	}), op)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("offline sign = %d %s", rec.Code, rec.Body.String())
 	}

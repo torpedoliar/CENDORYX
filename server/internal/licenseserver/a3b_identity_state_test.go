@@ -526,9 +526,9 @@ func runStoreParityInactiveCustomerAndRekey(t *testing.T, st Store, h *testHarne
 	instID := newUUIDString()
 	pub1, priv1, fp1 := newInstKeys(t)
 	offReq1, _ := ExportOfflineRequest(identity.Identity{ID: instID, PublicKey: pub1, PrivateKey: priv1, Fingerprint: fp1}, "0.2.0", h.now)
-	offSign1 := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+	offSign1 := h.do(http.MethodPost, "/v1/offline/sign", h.withOpStepUp(map[string]any{
 		"customer_id": c1.ID, "seats": 20, "edition": "enterprise", "term": "annual", "months": 12, "request": offReq1,
-	}, op)
+	}), op)
 	if offSign1.Code != http.StatusCreated {
 		t.Fatalf("initial offline sign = %d %s", offSign1.Code, offSign1.Body.String())
 	}
@@ -562,9 +562,9 @@ func runStoreParityInactiveCustomerAndRekey(t *testing.T, st Store, h *testHarne
 	}), op); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "customer_inactive") {
 		t.Fatalf("manual issue inactive = %d %s, want 409 customer_inactive", rec.Code, rec.Body.String())
 	}
-	if rec := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+	if rec := h.do(http.MethodPost, "/v1/offline/sign", h.withOpStepUp(map[string]any{
 		"customer_id": c1.ID, "seats": 20, "edition": "enterprise", "term": "annual", "months": 12, "request": offReq1,
-	}, op); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "customer_inactive") {
+	}), op); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "customer_inactive") {
 		t.Fatalf("offline sign inactive = %d %s, want 409 customer_inactive", rec.Code, rec.Body.String())
 	}
 	// Existing offline license remains verifiable until expiry even after customer deactivation.
@@ -577,15 +577,15 @@ func runStoreParityInactiveCustomerAndRekey(t *testing.T, st Store, h *testHarne
 	offReq2, _ := ExportOfflineRequest(identity.Identity{ID: instID, PublicKey: pub2, PrivateKey: priv2, Fingerprint: fp2}, "0.3.0", h.now)
 
 	// Offline sign to different key/customer is ALWAYS rejected with 409 rekey_required (even with confirm_rekey).
-	if rec := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+	if rec := h.do(http.MethodPost, "/v1/offline/sign", h.withOpStepUp(map[string]any{
 		"customer_id": c2.ID, "seats": 25, "edition": "enterprise", "term": "annual", "months": 12, "request": offReq2,
-	}, op); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "rekey_required") {
+	}), op); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "rekey_required") {
 		t.Fatalf("offline sign without rekey = %d %s, want 409 rekey_required", rec.Code, rec.Body.String())
 	}
-	if rec := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+	if rec := h.do(http.MethodPost, "/v1/offline/sign", h.withOpStepUp(map[string]any{
 		"customer_id": c2.ID, "seats": 25, "edition": "enterprise", "term": "annual", "months": 12,
 		"confirm_rekey": true, "rekey_reason": "Attempted offline bypass", "request": offReq2,
-	}, op); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "rekey_required") {
+	}), op); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "rekey_required") {
 		t.Fatalf("offline sign with confirm_rekey = %d %s, want 409 rekey_required", rec.Code, rec.Body.String())
 	}
 	// Verify installation remains bound to c1 + fp1 and no rekey audit was emitted.
@@ -659,10 +659,10 @@ func runStoreParityInactiveCustomerAndRekey(t *testing.T, st Store, h *testHarne
 	if err != nil {
 		t.Fatal(err)
 	}
-	sameBindOffline := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+	sameBindOffline := h.do(http.MethodPost, "/v1/offline/sign", h.withOpStepUp(map[string]any{
 		"customer_id": c2.ID, "seats": 40, "edition": "enterprise", "term": "annual", "months": 12,
 		"confirm_rekey": true, "rekey_reason": "should not rekey or clear warning", "request": offReq2,
-	}, op)
+	}), op)
 	if sameBindOffline.Code != http.StatusCreated {
 		t.Fatalf("same-binding offline sign = %d %s, want 201", sameBindOffline.Code, sameBindOffline.Body.String())
 	}
@@ -696,10 +696,10 @@ func runStoreParityInactiveCustomerAndRekey(t *testing.T, st Store, h *testHarne
 	// Offline sign with confirm_rekey to a 3rd key still rejected (409 rekey_required).
 	pub3, priv3, fp3 := newInstKeys(t)
 	offReq3, _ := ExportOfflineRequest(identity.Identity{ID: instID, PublicKey: pub3, PrivateKey: priv3, Fingerprint: fp3}, "0.3.1", h.now)
-	if rec := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+	if rec := h.do(http.MethodPost, "/v1/offline/sign", h.withOpStepUp(map[string]any{
 		"customer_id": c2.ID, "seats": 40, "edition": "enterprise", "term": "annual", "months": 12,
 		"confirm_rekey": true, "rekey_reason": "Second hardware swap", "request": offReq3,
-	}, op); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "rekey_required") {
+	}), op); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "rekey_required") {
 		t.Fatalf("offline sign with confirm_rekey to new key = %d %s, want 409 rekey_required", rec.Code, rec.Body.String())
 	}
 
@@ -745,9 +745,9 @@ func runStoreParityRekeyStepUpOrderAndSecretFreeAudit(t *testing.T, st Store, h 
 	instID := newUUIDString()
 	pub1, priv1, fp1 := newInstKeys(t)
 	offReq1, _ := ExportOfflineRequest(identity.Identity{ID: instID, PublicKey: pub1, PrivateKey: priv1, Fingerprint: fp1}, "0.2.0", h.now)
-	if rec := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+	if rec := h.do(http.MethodPost, "/v1/offline/sign", h.withOpStepUp(map[string]any{
 		"customer_id": cust.ID, "seats": 10, "edition": "enterprise", "term": "annual", "months": 12, "request": offReq1,
-	}, op); rec.Code != http.StatusCreated {
+	}), op); rec.Code != http.StatusCreated {
 		t.Fatalf("initial offline sign = %d %s", rec.Code, rec.Body.String())
 	}
 
@@ -847,9 +847,9 @@ func runStoreParityIssueLicenseTransactionalKeyBinding(t *testing.T, st Store, h
 	instID := newUUIDString()
 	pub1, priv1, fp1 := newInstKeys(t)
 	offReq1, _ := ExportOfflineRequest(identity.Identity{ID: instID, PublicKey: pub1, PrivateKey: priv1, Fingerprint: fp1}, "0.2.0", h.now)
-	if rec := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+	if rec := h.do(http.MethodPost, "/v1/offline/sign", h.withOpStepUp(map[string]any{
 		"customer_id": cust.ID, "seats": 10, "edition": "essential", "term": "monthly", "months": 1, "request": offReq1,
-	}, op); rec.Code != http.StatusCreated {
+	}), op); rec.Code != http.StatusCreated {
 		t.Fatalf("offline sign = %d %s", rec.Code, rec.Body.String())
 	}
 
@@ -1122,14 +1122,14 @@ func TestManualIssuanceTermCapAndOfflineRequestExpiry(t *testing.T) {
 	}, op); rec.Code != http.StatusBadRequest {
 		t.Fatalf("stale offline sign = %d, want 400", rec.Code)
 	}
-	if rec := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+	if rec := h.do(http.MethodPost, "/v1/offline/sign", h.withOpStepUp(map[string]any{
 		"customer_id": cust.ID, "seats": 10, "edition": "enterprise", "term": "annual", "months": 121, "request": validOff,
-	}, op); rec.Code != http.StatusBadRequest {
+	}), op); rec.Code != http.StatusBadRequest {
 		t.Fatalf("offline sign months=121 = %d, want 400", rec.Code)
 	}
-	if rec := h.do(http.MethodPost, "/v1/offline/sign", map[string]any{
+	if rec := h.do(http.MethodPost, "/v1/offline/sign", h.withOpStepUp(map[string]any{
 		"customer_id": cust.ID, "seats": 10, "edition": "enterprise", "term": "annual", "months": 12, "request": validOff,
-	}, op); rec.Code != http.StatusCreated {
+	}), op); rec.Code != http.StatusCreated {
 		t.Fatalf("valid offline sign = %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := h.do(http.MethodPost, "/v1/installations/"+instID+"/licenses", h.withOpStepUp(map[string]any{

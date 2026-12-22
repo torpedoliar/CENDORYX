@@ -988,7 +988,7 @@ func (m *MemStore) GetLicense(_ context.Context, id string) (IssuedLicense, erro
 	return l, nil
 }
 
-func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
+func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason string, signerV3 SetSigner, actorID, actorLabel string, now time.Time) (IssuedLicense, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	lic, ok := m.licenses[licenseID]
@@ -1017,6 +1017,27 @@ func (m *MemStore) RevokeLicense(_ context.Context, licenseID, reason, actorID, 
 					p.UpdatedAt = t
 					m.licensePackages[lic.InstallationID][pid] = p
 				}
+			}
+		}
+		// A latest v3 set must not survive the revoke: the MDM would keep receiving it
+		// and renew would revive the revoked seats. Issue an empty sequence+1 set.
+		if signerV3 != nil {
+			if latestSet := m.latestLicenseSetLocked(lic.InstallationID); latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
+				st := m.setInstStateLocked(lic.InstallationID)
+				sf, raw, keyID, err := signerV3(lic.InstallationID, strings.ToLower(strings.TrimSpace(inst.KeyFingerprint)), nil, NextSequence(st.LastSequence, st.MDMInstalledSequence), now)
+				if err != nil {
+					return IssuedLicense{}, err
+				}
+				setRec := LicenseSetRecord{
+					ID: newUUIDString(), InstallationID: lic.InstallationID, Sequence: sf.Set.Sequence,
+					KeyID: keyID, FormatVersion: license.SetFormatVersion, IssuedAt: sf.Set.IssuedAt,
+					SignedFile: raw, SHA256: license.SetHash(sf.Set), Reason: "revoke", IssuedBy: actorID, CreatedAt: now.UTC(),
+				}
+				m.licenseSets[lic.InstallationID] = append(m.licenseSets[lic.InstallationID], setRec)
+				if setRec.Sequence > st.LastSequence {
+					st.LastSequence = setRec.Sequence
+				}
+				m.setInstStateLockedSet(lic.InstallationID, st)
 			}
 		}
 	}
@@ -1677,6 +1698,18 @@ func (m *MemStore) RecordCheckInWithCaps(_ context.Context, payload CheckInPaylo
 
 		if needsConvert && v2ToConvert != nil && signerV3 != nil {
 			pkg := license.LegacyV2Package(*v2ToConvert)
+			// Reuse the projection row's id and issued_at: a rollback v2 artifact
+			// carries issued_at = rollback time with the package's original (possibly
+			// past) expires_at, and the signer rejects issued_at > expires_at.
+			for _, existingPkg := range m.licensePackages[instID] {
+				if existingPkg.EndedAt == nil && existingPkg.Kind == pkg.Kind {
+					pkg.PackageID = existingPkg.ID
+					if !existingPkg.IssuedAt.IsZero() {
+						pkg.IssuedAt = existingPkg.IssuedAt.UTC()
+					}
+					break
+				}
+			}
 			if convertTrial {
 				pkg.Kind = license.PackageKindTrial
 				pkg.Edition = "essential"
@@ -1684,12 +1717,6 @@ func (m *MemStore) RecordCheckInWithCaps(_ context.Context, payload CheckInPaylo
 				exp := pkg.IssuedAt.AddDate(0, 1, 0)
 				pkg.ExpiresAt = &exp
 				pkg.MaintenanceUntil = nil
-			}
-			for _, existingPkg := range m.licensePackages[instID] {
-				if existingPkg.EndedAt == nil && existingPkg.Kind == pkg.Kind {
-					pkg.PackageID = existingPkg.ID
-					break
-				}
 			}
 			newSeq := NextSequence(st.LastSequence, st.MDMInstalledSequence)
 			sf, raw, keyID, serr := signerV3(instID, inst.KeyFingerprint, []license.Package{pkg}, newSeq, now)
@@ -1780,7 +1807,7 @@ func (m *MemStore) RecordCheckInWithCaps(_ context.Context, payload CheckInPaylo
 					activePkgs = append(activePkgs, p)
 				}
 			}
-			if len(activePkgs) == 1 && (activePkgs[0].Kind == license.PackageKindBase || activePkgs[0].Kind == license.PackageKindTrial) && signerV2 != nil {
+			if len(activePkgs) == 1 && activePkgs[0].Kind == license.PackageKindBase && signerV2 != nil {
 				p := activePkgs[0]
 				lp := license.Payload{
 					FormatVersion: 2, InstanceID: instID, InstanceKeyFingerprint: strings.ToLower(strings.TrimSpace(inst.KeyFingerprint)),

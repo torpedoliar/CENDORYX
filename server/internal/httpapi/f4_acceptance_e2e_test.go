@@ -71,13 +71,14 @@ func (b *e2eBackup) RunNow(context.Context, string, string) (central.BackupRunRe
 // e2eCentral is the Central side: the real License Server handler over MemStore, with an
 // operator row for direct store calls and a cookie-authenticated operator for the API.
 type e2eCentral struct {
-	store     *licenseserver.MemStore
-	authority *licenseserver.Authority
-	handler   http.Handler
-	server    *httptest.Server
-	op        *http.Cookie
-	now       time.Time
-	ring      license.KeyRing
+	store      *licenseserver.MemStore
+	authority  *licenseserver.Authority
+	handler    http.Handler
+	server     *httptest.Server
+	op         *http.Cookie
+	now        time.Time
+	ring       license.KeyRing
+	totpSecret string
 }
 
 func newE2ECentral(t *testing.T) *e2eCentral {
@@ -146,7 +147,7 @@ func newE2ECentral(t *testing.T) *e2eCentral {
 	if cookie == nil {
 		t.Fatal("no session cookie")
 	}
-	return &e2eCentral{store: st, authority: authMgr, handler: handler, server: srv, op: cookie, now: now, ring: authMgr.KeyRing()}
+	return &e2eCentral{store: st, authority: authMgr, handler: handler, server: srv, op: cookie, now: now, ring: authMgr.KeyRing(), totpSecret: totpSecret}
 }
 
 const (
@@ -432,8 +433,14 @@ func TestCentralAcceptanceEndToEnd(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// Login consumed the current TOTP step, so step-up uses the next one.
+		totp, err := auth.TOTPCode(c.totpSecret, uint64(c.now.Unix()/30)+1)
+		if err != nil {
+			t.Fatal(err)
+		}
 		rec = c.do(t, http.MethodPost, "/v1/offline/sign", map[string]any{
 			"customer_id": cust.ID, "seats": 12, "edition": "enterprise", "term": "annual", "months": 12, "request": offReq,
+			"password": e2eOperatorPass, "totp_code": totp,
 		})
 		if rec.Code != http.StatusCreated {
 			t.Fatalf("offline sign = %d %s", rec.Code, rec.Body.String())
