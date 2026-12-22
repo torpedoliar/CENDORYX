@@ -1206,6 +1206,7 @@ func NewHandler(opts Options) http.Handler {
 					replaceBase:          true,
 				}
 			}
+			planReq.ExpectedPlanHash = req.ExpectedPlanHash
 			res, execErr := opts.Store.ExecuteLicenseChange(r.Context(), existing.ID, LicenseChangeExecRequest{PlanRequest: planReq}, opts.Authority.SignLicenseV3, opts.Authority.SignLicenseV2Payload, actor.ID, actor.Email, now)
 			if execErr != nil {
 				writePlanError(w, execErr, "failed to persist offline signed license")
@@ -1221,6 +1222,11 @@ func NewHandler(opts Options) http.Handler {
 				"set":          res.Set,
 				"license":      rawSet,
 			})
+			return
+		}
+		// Validate before step-up so a 400 does not consume the operator's TOTP step.
+		if err := ValidateV2LicenseParams(req.Seats, req.Edition, req.Term, req.Months, req.MaintenanceMonths); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
 			return
 		}
 		if !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "license.offline_sign_denied", "installation", req.Request.InstanceID, now) {

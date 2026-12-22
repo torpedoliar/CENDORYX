@@ -712,6 +712,28 @@ func (a *Authority) signWithActiveKeyID(build func(keyID string) ([]byte, error)
 }
 
 // SignLicenseV2 signs a format_version=2 license bound to instanceID and fingerprint using the active authority key.
+// ValidateV2LicenseParams checks the license parameters of a v2 issue without signing,
+// so a handler can reject a 400 request before consuming an operator step-up code.
+func ValidateV2LicenseParams(seats int, edition, term string, months, maintenanceMonths int) error {
+	if seats < 1 || seats > 1_000_000 {
+		return errors.New("seats must be 1..1000000")
+	}
+	if !license.Editions[edition] {
+		return fmt.Errorf("unknown edition %q", edition)
+	}
+	if !license.Terms[term] {
+		return fmt.Errorf("unknown term %q", term)
+	}
+	if term == "perpetual" {
+		if maintenanceMonths < 0 || maintenanceMonths > 120 {
+			return errors.New("maintenance_months must be between 1 and 120")
+		}
+	} else if months < 0 || months > 120 {
+		return errors.New("months must be between 1 and 120")
+	}
+	return nil
+}
+
 func (a *Authority) SignLicenseV2(instanceID, fingerprint string, seats int, edition, term string, months, maintenanceMonths int, now time.Time) (license.File, []byte, string, error) {
 	normID := ids.Normalize(instanceID)
 	if !ids.IsUUID(normID) {
@@ -721,14 +743,8 @@ func (a *Authority) SignLicenseV2(instanceID, fingerprint string, seats int, edi
 	if len(fp) != 64 {
 		return license.File{}, nil, "", errors.New("key_fingerprint must be 64 hex chars")
 	}
-	if seats < 1 || seats > 1_000_000 {
-		return license.File{}, nil, "", errors.New("seats must be 1..1000000")
-	}
-	if !license.Editions[edition] {
-		return license.File{}, nil, "", fmt.Errorf("unknown edition %q", edition)
-	}
-	if !license.Terms[term] {
-		return license.File{}, nil, "", fmt.Errorf("unknown term %q", term)
+	if err := ValidateV2LicenseParams(seats, edition, term, months, maintenanceMonths); err != nil {
+		return license.File{}, nil, "", err
 	}
 
 	issued := now.UTC()

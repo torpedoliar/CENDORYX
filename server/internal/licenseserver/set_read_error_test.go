@@ -60,6 +60,35 @@ func TestApplySignedSetReadErrorIsReturned(t *testing.T) {
 	}
 }
 
+type failingPkgListDB struct {
+	*memLifecycleSetDB
+	fail bool
+}
+
+func (d *failingPkgListDB) ListInstalledLicensePackages(ctx context.Context) ([]license.Package, error) {
+	if d.fail {
+		return nil, errors.New("transient package read error")
+	}
+	return d.memLifecycleSetDB.ListInstalledLicensePackages(ctx)
+}
+
+func TestApplySignedSetPackageReadErrorIsReturned(t *testing.T) {
+	h := newTestHarness(t)
+	pub, priv, fp := newInstKeys(t)
+	id := identity.Identity{ID: newUUIDString(), PublicKey: pub, PrivateKey: priv, Fingerprint: fp}
+	holder := new(identity.Holder)
+	holder.Set(id)
+	db := &failingPkgListDB{memLifecycleSetDB: newMemLifecycleSetDB()}
+	lc := &Lifecycle{DB: db, Identity: holder, Ring: h.authority.KeyRing(), noAutoCheckIn: true}
+	if err := lc.ApplyWithOptions(context.Background(), "import", "", "", signedLifecycleSet(t, h, id, 1), store.SettingsAudit{}, h.now, ApplyOptions{ConfirmOffline: true}); err != nil {
+		t.Fatalf("first import: %v", err)
+	}
+	db.fail = true
+	if err := lc.ApplyWithOptions(context.Background(), "import", "", "", signedLifecycleSet(t, h, id, 2), store.SettingsAudit{}, h.now, ApplyOptions{ConfirmOffline: true}); err == nil || err.Error() != "transient package read error" {
+		t.Fatalf("import with failing package read = %v, want the db error", err)
+	}
+}
+
 // When the installation has a v3 set but the set cannot be read, the release
 // entitlement request fails with 500 instead of silently falling back to v2.
 type failingLatestSetStore struct {
@@ -123,5 +152,18 @@ func TestReleaseRequestSetReadErrorIs500(t *testing.T) {
 	rec := h.do(http.MethodPost, "/v1/installations/releases", req, nil)
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("release request with failing set read = %d %s, want 500", rec.Code, rec.Body.String())
+	}
+
+	// A stored set that cannot be decoded is also a 500, never a silent v2 fallback.
+	st.fail = false
+	if _, err := st.InsertLicenseSet(context.Background(), LicenseSetRecord{
+		InstallationID: instID, Sequence: 2, KeyID: "k1", FormatVersion: 3, IssuedAt: now.Add(time.Minute),
+		SignedFile: []byte(`{"set":"corrupt"}`), SHA256: "corrupt", Reason: "issue",
+	}, "", "", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	rec = h.do(http.MethodPost, "/v1/installations/releases", req, nil)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("release request with undecodable set = %d %s, want 500", rec.Code, rec.Body.String())
 	}
 }

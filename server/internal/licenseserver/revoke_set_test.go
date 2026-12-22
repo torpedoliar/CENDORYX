@@ -288,6 +288,41 @@ func TestRevokedStatusPersistsPG(t *testing.T) {
 	runRevokedStatusPersistsSuite(t, NewPGStore(pool), time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC))
 }
 
+// A signer error during revoke must leave the installation untouched in MemStore:
+// signing happens before any state is mutated.
+func TestRevokeSignerErrorLeavesStateMem(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
+	st := NewMemStore()
+	authMgr, err := LoadOrInitAuthority(ctx, st, testBox(t), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instID, lic := revokeFixture(t, st, now, "RSIGN")
+	setsBefore, _ := st.ListLicenseSets(ctx, instID)
+	pkgsBefore, _ := st.ListLicensePackages(ctx, instID)
+	instBefore, _ := st.GetInstallation(ctx, instID, now)
+
+	failingSigner := func(string, string, []license.Package, int64, time.Time) (license.SetFile, []byte, string, error) {
+		return license.SetFile{}, nil, "", errors.New("signer unavailable")
+	}
+	if _, err := st.RevokeLicense(ctx, lic.ID, "nonpayment", failingSigner, "", "ops", now.Add(time.Minute)); err == nil {
+		t.Fatal("RevokeLicense with failing signer succeeded")
+	}
+	setsAfter, _ := st.ListLicenseSets(ctx, instID)
+	pkgsAfter, _ := st.ListLicensePackages(ctx, instID)
+	instAfter, _ := st.GetInstallation(ctx, instID, now)
+	if len(setsAfter) != len(setsBefore) || len(pkgsAfter) != len(pkgsBefore) || instAfter.LicenseState != instBefore.LicenseState {
+		t.Fatalf("failing signer left partial state: sets %d->%d pkgs %d->%d state %q->%q",
+			len(setsBefore), len(setsAfter), len(pkgsBefore), len(pkgsAfter), instBefore.LicenseState, instAfter.LicenseState)
+	}
+	got, _ := st.GetLicense(ctx, lic.ID)
+	if got.RevokedAt != nil {
+		t.Fatal("failing signer left the license revoked")
+	}
+	_ = authMgr
+}
+
 func TestRevokeV3IssuesEmptySetMem(t *testing.T) {
 	runRevokeSetSuite(t, NewMemStore(), time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC))
 }
