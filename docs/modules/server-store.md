@@ -1,15 +1,15 @@
 # Modul: server-store
 
 ## Fungsi
-Lapisan akses database PostgreSQL 16 (`pgx/v5`) untuk instance MDM: pool koneksi, transaksi scoped per tenant dengan Row Level Security (`app.tenant_id`), role runtime least-privilege (`cendoryx_app`), fan-out doorbell long-poll via `LISTEN/NOTIFY` (`SignalHub`), serta 64 migrasi SQL append-only (`server/migrations/0001_...` s.d. `0064_...`).
+Lapisan akses database PostgreSQL 16 (`pgx/v5`) untuk instance MDM: pool koneksi, transaksi scoped per tenant dengan Row Level Security (`app.tenant_id`), role runtime least-privilege (`cendoryx_app`), fan-out doorbell long-poll via `LISTEN/NOTIFY` (`SignalHub`), serta 66 migrasi SQL append-only (`server/migrations/0001_...` s.d. `0068_...`, melompati `0065`–`0066`).
 
 ## File inti
 - `server/internal/store/pg.go` — `PG`, `Open()`, `Close()`, `Ping()`, paginasi token offset (`maxPageOffset = 1_000_000`).
 - `server/internal/store/taxonomy.go` — `withTenant()` (transaksi read-only + `set_config('app.tenant_id', $1, true)`).
 - `server/internal/store/agent.go` — `withTenantWrite()` (transaksi read-write scoped tenant) dan `RecordHeartbeat()`.
 - `server/internal/store/signal.go`, `server/internal/store/signalhub.go` — channel `agent_signal` (`pg_notify` + `LISTEN` goroutine tunggal).
-- `server/internal/store/` (domain utama): `admin.go`, `auth.go`, `alert.go`, `audit.go`, `command.go`, `policy.go`, `agent_policy.go`, `enrollment.go`, `enroll.go`, `device_cert.go`, `nonce.go`, `operator.go`, `custody.go`, `app_release.go`, `events.go`, `expiry.go`, `notification.go`, `license.go`, `settings.go`, `instance_settings.go`, `setup.go`, `org.go`, `partner.go`, `managedconfig.go`, `kiosk_profiles.go`, `remote.go`, `remote_tasks.go`, `update_run.go`, `backup_health.go`, `pilot_report.go`, `pilot_resets.go`.
-- `server/migrations/` — 64 migrasi SQL (`0001_cendoryx_fase0.sql` .. `0064_update_run_migration_evidence.sql`).
+- `server/internal/store/` (domain utama): `admin.go`, `auth.go`, `alert.go`, `audit.go`, `command.go`, `policy.go`, `agent_policy.go`, `enrollment.go`, `enroll.go`, `device_cert.go`, `nonce.go`, `operator.go`, `custody.go`, `app_release.go`, `events.go`, `expiry.go`, `notification.go`, `license.go`, `licenseset.go`, `settings.go`, `instance_settings.go`, `setup.go`, `org.go`, `partner.go`, `managedconfig.go`, `kiosk_profiles.go`, `remote.go`, `remote_tasks.go`, `update_run.go`, `backup_health.go`, `pilot_report.go`, `pilot_resets.go`.
+- `server/migrations/` — 66 migrasi SQL (`0001_cendoryx_fase0.sql` .. `0068_license_reminders.sql`, melompati `0065`–`0066`).
 - `server/dev/app-role.sql` — definisi & grant kolom-spesifik untuk role runtime `cendoryx_app`.
 - `server/dev/init-test-db.sh`, `server/dev/init-test-db.ps1` — inisialisasi database uji terisolasi `cendoryx_test`.
 - `server/internal/testpg/central.go` — helper PostgreSQL uji untuk central.
@@ -17,7 +17,7 @@ Lapisan akses database PostgreSQL 16 (`pgx/v5`) untuk instance MDM: pool koneksi
 ## Relasi
 - **Memanggil:** `server/internal/ids`, `server/internal/license`, `github.com/jackc/pgx/v5`.
 - **Dipanggil oleh:** `server/internal/httpapi`, `server/cmd/cendoryx`, `server/cmd/admin`, `server/internal/central` (`PGStore`).
-- **Tabel utama:** `partner`, `tenant`, `site`, `device_group`, `device`, `operator`, `shift_session`, `policy`, `policy_version`, `enrollment_token`, `enrollment_nonce`, `enrollment_rejection`, `device_credential`, `device_nonce`, `device_event`, `device_app`, `command`, `alert`, `alert_notification`, `audit_event`, `admin_user`, `admin_session`, `admin_password_reset`, `login_throttle`, `app_release`, `apk_release`, `license`, `instance_license`, `tenant_settings`, `instance_settings`, `setup_state`, `partner_key`, `backup_run`, `update_run`, `managed_config_schema`, `remote_session`, `remote_task_execution`, `pilot_reset_incident`, `pilot_reset_review`.
+- **Tabel utama:** `partner`, `tenant`, `site`, `device_group`, `device`, `operator`, `shift_session`, `policy`, `policy_version`, `enrollment_token`, `enrollment_nonce`, `enrollment_rejection`, `device_credential`, `device_nonce`, `device_event`, `device_app`, `command`, `alert`, `alert_notification`, `audit_event`, `admin_user`, `admin_session`, `admin_password_reset`, `login_throttle`, `app_release`, `apk_release`, `license`, `instance_license`, `license_set`, `license_package`, `license_reminder_log`, `tenant_settings`, `instance_settings`, `setup_state`, `partner_key`, `backup_run`, `update_run`, `managed_config_schema`, `remote_session`, `remote_task_execution`, `pilot_reset_incident`, `pilot_reset_review`.
 - **Kontrak event:** PostgreSQL `LISTEN`/`NOTIFY` di channel `agent_signal` (`server/internal/store/signal.go:25`).
 
 ## Perintah tes

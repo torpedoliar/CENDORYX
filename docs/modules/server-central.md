@@ -1,7 +1,7 @@
 # Modul: server-central
 
 ## Fungsi
-Otoritas lisensi dan konsol pusat (`cmd/central`, binary `cendoryx-license-server`): manajemen customer, instalasi, penerbitan/pencabutan lisensi Ed25519 v2, kode aktivasi sekali pakai, check-in instalasi bertanda tangan, distribusi rilis & token rilis, akun operator (2FA opsional/setup), wizard setup + recovery pack terenkripsi, UI operator embedded, serta sisi klien MDM (`internal/central`) untuk phone-home dan eksekusi remote task.
+Otoritas lisensi dan konsol pusat (`cmd/central`, binary `cendoryx-license-server`): manajemen customer, instalasi, penerbitan/pencabutan lisensi Ed25519 v2 dan set lisensi bertumpuk v3 (add/renew/replace/void paket), kode aktivasi sekali pakai, check-in instalasi bertanda tangan, distribusi rilis & token rilis, akun operator (2FA opsional/setup), wizard setup + recovery pack terenkripsi, UI operator embedded, serta sisi klien MDM (`internal/central`) untuk phone-home dan eksekusi remote task.
 
 ## File inti
 - `server/cmd/central/main.go` — entrypoint subcommand `serve`, `bootstrap-operator`, `restore-recovery-pack`, `encrypt-bootstrap`, `decrypt-bootstrap`, `reset-totp` (subcommand lain belum dipastikan).
@@ -10,16 +10,16 @@ Otoritas lisensi dan konsol pusat (`cmd/central`, binary `cendoryx-license-serve
 - `server/internal/licenseserver/tasks_handlers.go` — route antrean remote task (`/v1/installations/{id}/tasks*`, `/v1/installations/tasks/poll`, `/v1/installations/tasks/{taskId}/report`).
 - `server/internal/licenseserver/client.go` — klien HTTP MDM ke server lisensi (`/v1/installations/activate`, `/register`, `/checkin`, `/releases`, `/tasks/poll`, `/tasks/{id}/report`, `/v1/authority/info`).
 - `server/internal/licenseserver/ui.go` — embed UI operator (`//go:embed all:ui`).
-- `server/internal/licenseserver/` lainnya: `authority.go`, `config.go`, `lifecycle.go`, `overview.go`, `recovery.go`, `remote_tasks.go`, `settings.go`, `setup_handlers.go`, `store.go`, `updates.go`, `memstore.go`.
+- `server/internal/licenseserver/` lainnya: `authority.go`, `config.go`, `licensesets.go` (route `/v1/installations/{id}/license-plan`, `/packages`, `/packages/{package_id}/void`, `/license-sets`, `/license-sets/latest`), `lifecycle.go`, `overview.go`, `planner.go`, `recovery.go`, `reminders.go`, `remote_tasks.go`, `settings.go`, `setup_handlers.go`, `store.go`, `types.go`, `updates.go`, `memstore.go`.
 - `server/internal/central/` (`phonehome.go`, `tasks.go`, `channel.go`, `store_pg.go`, `backup_adapter.go`, `upgrade_adapter.go`, `inprocess.go`, `memstore.go`) — klien phone-home telemetri & runner remote task di sisi MDM (`refresh_status`, `sync_license`, `backup_local`, `upgrade_official`).
-- `server/internal/license/` (`license.go`, `keyring.go`) — format/verifikasi file lisensi & keyring Ed25519.
+- `server/internal/license/` (`license.go`, `keyring.go`, `set.go`, `aggregate.go`) — format/verifikasi file lisensi v2, set lisensi bertumpuk v3, agregasi paket, & keyring Ed25519.
 - `server/internal/release/` (`manifest.go`, `entitlement.go`) — manifest rilis & resolusi keyring publik rilis.
-- `server/migrations-central/` — migrasi SQL khusus database `cendoryx_central` (`0001_central.sql` .. `0014_license_issued_kind.sql`).
+- `server/migrations-central/` — 14 migrasi SQL khusus database `cendoryx_central` (`0001_central.sql` .. `0015_license_packages.sql`, melompati `0008`).
 
 ## Relasi
 - **Memanggil:** `server/internal/auth`, `server/internal/backup`, `server/internal/buildinfo`, `server/internal/ratelimit`, `server/internal/secretbox`, `server/internal/store` (via `central/store_pg.go`), `github.com/jackc/pgx/v5`.
 - **Dipanggil oleh:** `server/cmd/cendoryx` (phone-home, evaluasi lisensi startup, runner remote task), `server/internal/httpapi` (`license.go`, `central_tasks.go`).
-- **Tabel utama (`migrations-central/`):** `central_instance`, `central_telemetry`, `license_authority_key`, `license_operator`, `license_operator_session`, `license_login_throttle`, `license_customer`, `license_installation`, `license_activation_code`, `license_issued`, `license_audit_log`, `license_setup_state`, `license_server_settings`, `license_backup_run`, `license_release_token`, `license_release`, `license_update_run`, `license_registration_code`, `license_installation_activity`, `license_remote_task`.
+- **Tabel utama (`migrations-central/`):** `central_instance`, `central_telemetry`, `license_authority_key`, `license_operator`, `license_operator_session`, `license_login_throttle`, `license_customer`, `license_installation`, `license_activation_code`, `license_issued`, `license_license_set`, `license_package`, `license_audit_log`, `license_setup_state`, `license_server_settings`, `license_backup_run`, `license_release_token`, `license_release`, `license_update_run`, `license_registration_code`, `license_installation_activity`, `license_remote_task`.
 - **Kontrak bersama:** JSON API di atas HTTPS (panduan: `docs/license-server.md`); MDM meng-embed `LicenseKeys` (`license.KeyRing`) dan `release` keyring terpisah.
 
 ## Perintah tes

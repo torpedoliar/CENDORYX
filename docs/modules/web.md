@@ -10,7 +10,7 @@ Dashboard admin React 19 + TypeScript + Vite + Tailwind v4. Mendukung dua mode d
 - `web/src/lib/api.ts` — `resolveApiBase()`, tipe DTO, dan seluruh panggilan HTTP/JSON ke `server/`.
 - `web/src/lib/` lainnya — `enrollmentQr.ts`, `windowsEnrollment.ts`, `mapPackage.ts`, `siteMapCamera.ts`, `licenseReadiness.ts`, `licenseView.ts`, `roles.ts`, `errors.ts`, `exitPin.ts`, `format.ts`, `motion.ts`, `prefs.tsx`, `sample.ts`, `useMediaQuery.ts`.
 - `web/src/pages/` — 21 folder layar (`overview`, `devices`, `groups`, `enrollment`, `policies`, `kiosk`, `apps`, `releases`, `webfilter`, `alerts`, `custody`, `operators`, `organization`, `partner`, `reports`, `audit`, `health`, `settings`, `setup`, `auth`, `agent`) + `Soon.tsx`.
-- `web/src/components/` — `ui.tsx`, `ui2.tsx`, `Modal.tsx`, `ConfirmDialog.tsx`, `QrCode.tsx`, `SiteMap.tsx`, `LanguageToggle.tsx`.
+- `web/src/components/` — `ui.tsx`, `ui2.tsx`, `Modal.tsx`, `ConfirmDialog.tsx`, `QrCode.tsx`, `SiteMap.tsx`, `LanguageToggle.tsx`, `LicenseReminderBanners.tsx` (banner pengingat paket/grace lisensi v2→v3).
 - `web/src/i18n/` (`index.ts`, `en.ts`, `id.ts`) — kamus EN (default) & ID.
 - `web/src/mock/` — data contoh deterministik (`data.ts`, `admin.ts`, `audit.ts`, `reports.ts`, `webFilter.ts`, `geo-sea.json`, `rng.ts`, `time.ts`).
 - `web/dev/` — `check-i18n.mjs`, `totp.test.cjs`, unit tests `.mjs`/`.cjs`, dan harness E2E Playwright (`e2e-login.cjs`, `e2e-alerts.cjs`, `e2e-audit.cjs`, `e2e-commands.cjs`, `e2e-demo-gate.cjs`, dll.).
