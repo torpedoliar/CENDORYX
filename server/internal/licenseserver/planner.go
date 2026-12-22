@@ -271,10 +271,16 @@ func PlanChange(in PlanInput, req PlanRequest) (LicensePlan, error) {
 			pkg.PackageID = activeBase.PackageID
 		}
 		if req.replaceBase && activeBase != nil {
+			cpBefore := packageRecordFromLicensePkg(instID, *activeBase, now)
+			plan.targetPackageBefore = &cpBefore
 			plan.endedPackageIDs = append(plan.endedPackageIDs, activeBase.PackageID)
 			plan.endedReason = "void"
 		}
 		nextPkgs = replaceOrAppendPackages(activePkgs, pkg, plan.endedPackageIDs)
+		cpAfter := pkg
+		if req.replaceBase && activeBase != nil {
+			plan.targetPackageAfter = &cpAfter
+		}
 		plan.upsertPackages = []license.Package{pkg}
 		plan.setReason = "issue"
 		if !in.SupportsV3 {
@@ -501,8 +507,9 @@ func PlanChange(in PlanInput, req PlanRequest) (LicensePlan, error) {
 		}
 	}
 
-	// Check downgrade confirmation (ADR 0066 §5.1 rule 8 & §5.2).
-	if action == "renew" && plan.targetPackageBefore != nil && plan.targetPackageBefore.Kind != license.PackageKindTrial {
+	// Check downgrade confirmation (ADR 0066 §5.1 rule 8 & §5.2). A "new" plan that
+	// replaces the base (offline re-issue across term families) is a downgrade check too.
+	if (action == "renew" || req.replaceBase) && plan.targetPackageBefore != nil && plan.targetPackageBefore.Kind != license.PackageKindTrial {
 		var seatDown, edDown bool
 		if (!in.SupportsV3 || plan.GraceForfeited.Applies) && plan.targetPackageAfter != nil {
 			seatDown = plan.targetPackageAfter.Seats < plan.targetPackageBefore.Seats

@@ -177,7 +177,22 @@ func runOfflineSignSuite(t *testing.T, st Store) {
 
 	// A term-family change replaces the base in one plan and succeeds.
 	if rec := e.sign(map[string]any{"seats": 20, "edition": "professional", "term": "perpetual", "maintenance_months": 12}, true); rec.Code != http.StatusCreated {
-		t.Fatalf("offline sign term change = %d %s, want 201", rec.Code, rec.Body.String())
+		t.Fatalf("offline sign term change = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// A term change that also lowers seats and edition is a downgrade: it needs the
+	// acknowledgement and changes nothing without it.
+	before = e.state()
+	rec = e.sign(map[string]any{"seats": 5, "edition": "essential", "term": "annual", "months": 12}, true)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("term change downgrade without ack = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &conflict)
+	if conflict.Error != "downgrade_requires_confirm" || !slices.Contains(conflict.Plan.Requires, "acknowledge_downgrade") {
+		t.Fatalf("term change conflict = %q requires %v, want downgrade_requires_confirm/acknowledge_downgrade", conflict.Error, conflict.Plan.Requires)
+	}
+	if after := e.state(); after != before {
+		t.Fatalf("refused term-change downgrade changed state: %s -> %s", before, after)
 	}
 }
 
