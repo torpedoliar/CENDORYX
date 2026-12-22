@@ -177,6 +177,150 @@ func runRevokeSetSuite(t *testing.T, st revokeSetStore, now time.Time) {
 	if res := checkInAsMDM(t, st, instID2, inst2.KeyFingerprint, 2, now.Add(13*time.Minute)); !res.Revoked {
 		t.Fatalf("check-in after revoke post-void = revoked %v, want true", res.Revoked)
 	}
+
+	// Revoking an older license while a newer one is still the latest only marks that
+	// license: no new set, packages and license_state untouched.
+	instID3, licOld := revokeFixture(t, st, now.Add(20*time.Minute), "RVK3")
+	inst3, err := st.GetInstallation(ctx, instID3, now.Add(20*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	licExp3 := now.AddDate(2, 0, 0)
+	licNew, err := st.IssueLicense(ctx, IssuedLicense{
+		InstallationID: instID3, KeyID: "k1", FormatVersion: 2, Seats: 20, Edition: "enterprise",
+		Term: "annual", IssuedAt: now.Add(20*time.Minute + time.Second), ExpiresAt: &licExp3,
+		SignedFile: []byte(`{"license":{"edition":"enterprise"}}`),
+	}, inst3.KeyFingerprint, "", "ops", now.Add(20*time.Minute+time.Second))
+	if err != nil {
+		t.Fatalf("IssueLicense newer: %v", err)
+	}
+	setsBefore, err := st.ListLicenseSets(ctx, instID3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkgsBefore, err := st.ListLicensePackages(ctx, instID3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RevokeLicense(ctx, licOld.ID, "old one", authMgr.SignLicenseV3, "", "ops", now.Add(21*time.Minute)); err != nil {
+		t.Fatalf("RevokeLicense older: %v", err)
+	}
+	setsAfter, _ := st.ListLicenseSets(ctx, instID3)
+	if len(setsAfter) != len(setsBefore) {
+		t.Fatalf("revoking an older license added a set: %d -> %d", len(setsBefore), len(setsAfter))
+	}
+	pkgsAfter, _ := st.ListLicensePackages(ctx, instID3)
+	if len(pkgsAfter) != len(pkgsBefore) {
+		t.Fatalf("revoking an older license changed packages: %d -> %d", len(pkgsBefore), len(pkgsAfter))
+	}
+	for _, p := range pkgsAfter {
+		if p.EndedAt != nil {
+			t.Fatalf("package %s ended by revoking an older license", p.ID)
+		}
+	}
+	if res := checkInAsMDM(t, st, instID3, inst3.KeyFingerprint, 1, now.Add(22*time.Minute)); res.Revoked || len(res.License) == 0 {
+		t.Fatalf("check-in after revoking an older license = revoked %v, license %d bytes; want the still-valid set", res.Revoked, len(res.License))
+	}
+	_ = licNew
+}
+
+// checkInNoCaps reports a legacy MDM check-in (no license capability headers).
+func checkInNoCaps(t *testing.T, st Store, instID, fingerprint string, now time.Time) CheckInStoreResult {
+	t.Helper()
+	res, err := st.RecordCheckInWithCaps(context.Background(), CheckInPayload{
+		InstanceID: instID, KeyFingerprint: fingerprint, ServerVersion: "0.2.9",
+	}, "10.0.0.1", nil, nil, now, nil, nil)
+	if err != nil {
+		t.Fatalf("legacy RecordCheckInWithCaps: %v", err)
+	}
+	return res
+}
+
+// Revoked status survives legacy and v3 check-ins and is reported to both, until the
+// operator issues a new package.
+func runRevokedStatusPersistsSuite(t *testing.T, st revokeSetStore, now time.Time) {
+	ctx := context.Background()
+	authMgr, err := LoadOrInitAuthority(ctx, st, testBox(t), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instID, lic := revokeFixture(t, st, now, "RSP")
+	inst, err := st.GetInstallation(ctx, instID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fp := inst.KeyFingerprint
+	if _, err := st.RevokeLicense(ctx, lic.ID, "nonpayment", authMgr.SignLicenseV3, "", "ops", now.Add(time.Minute)); err != nil {
+		t.Fatalf("RevokeLicense: %v", err)
+	}
+
+	if res := checkInNoCaps(t, st, instID, fp, now.Add(2*time.Minute)); !res.Revoked {
+		t.Fatal("legacy check-in after revoke did not report revoked")
+	}
+	if res := checkInAsMDM(t, st, instID, fp, 1, now.Add(3*time.Minute)); !res.Revoked || len(res.License) != 0 {
+		t.Fatalf("v3 check-in after revoke = revoked %v, license %d bytes; want revoked with no set", res.Revoked, len(res.License))
+	}
+
+	seats, months := 10, 12
+	if _, err := st.ExecuteLicenseChange(ctx, instID, LicenseChangeExecRequest{
+		PlanRequest: PlanRequest{Action: "new", Seats: &seats, Edition: "essential", Term: "annual", Months: &months},
+	}, authMgr.SignLicenseV3, authMgr.SignLicenseV2Payload, "", "ops", now.Add(4*time.Minute)); err != nil {
+		t.Fatalf("new after revoke: %v", err)
+	}
+	res := checkInAsMDM(t, st, instID, fp, 2, now.Add(5*time.Minute))
+	if res.Revoked || len(res.License) == 0 {
+		t.Fatalf("v3 check-in after new issue = revoked %v, license %d bytes; want a delivered set", res.Revoked, len(res.License))
+	}
+	inst, err = st.GetInstallation(ctx, instID, now.Add(5*time.Minute))
+	if err != nil || inst.Aggregate == nil || inst.Aggregate.State != "valid" {
+		t.Fatalf("installation after new issue = %+v, %v; want valid aggregate", inst.Aggregate, err)
+	}
+}
+
+func TestRevokedStatusPersistsMem(t *testing.T) {
+	runRevokedStatusPersistsSuite(t, NewMemStore(), time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC))
+}
+
+func TestRevokedStatusPersistsPG(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	_, pool := testpg.CentralDB(t, ctx, true)
+	runRevokedStatusPersistsSuite(t, NewPGStore(pool), time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC))
+}
+
+// A signer error during revoke must leave the installation untouched in MemStore:
+// signing happens before any state is mutated.
+func TestRevokeSignerErrorLeavesStateMem(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 8, 0, 0, 0, time.UTC)
+	st := NewMemStore()
+	authMgr, err := LoadOrInitAuthority(ctx, st, testBox(t), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instID, lic := revokeFixture(t, st, now, "RSIGN")
+	setsBefore, _ := st.ListLicenseSets(ctx, instID)
+	pkgsBefore, _ := st.ListLicensePackages(ctx, instID)
+	instBefore, _ := st.GetInstallation(ctx, instID, now)
+
+	failingSigner := func(string, string, []license.Package, int64, time.Time) (license.SetFile, []byte, string, error) {
+		return license.SetFile{}, nil, "", errors.New("signer unavailable")
+	}
+	if _, err := st.RevokeLicense(ctx, lic.ID, "nonpayment", failingSigner, "", "ops", now.Add(time.Minute)); err == nil {
+		t.Fatal("RevokeLicense with failing signer succeeded")
+	}
+	setsAfter, _ := st.ListLicenseSets(ctx, instID)
+	pkgsAfter, _ := st.ListLicensePackages(ctx, instID)
+	instAfter, _ := st.GetInstallation(ctx, instID, now)
+	if len(setsAfter) != len(setsBefore) || len(pkgsAfter) != len(pkgsBefore) || instAfter.LicenseState != instBefore.LicenseState {
+		t.Fatalf("failing signer left partial state: sets %d->%d pkgs %d->%d state %q->%q",
+			len(setsBefore), len(setsAfter), len(pkgsBefore), len(pkgsAfter), instBefore.LicenseState, instAfter.LicenseState)
+	}
+	got, _ := st.GetLicense(ctx, lic.ID)
+	if got.RevokedAt != nil {
+		t.Fatal("failing signer left the license revoked")
+	}
+	_ = authMgr
 }
 
 func TestRevokeV3IssuesEmptySetMem(t *testing.T) {

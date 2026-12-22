@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cendoryx/cendoryx/server/internal/auth"
 	"github.com/cendoryx/cendoryx/server/internal/identity"
 	"github.com/cendoryx/cendoryx/server/internal/testpg"
 )
@@ -175,9 +176,34 @@ func runOfflineSignSuite(t *testing.T, st Store) {
 		t.Fatalf("acknowledged downgrade did not change the set (%s)", after)
 	}
 
+	// A stale expected_plan_hash is refused with plan_changed and changes nothing.
+	before = e.state()
+	rec = e.sign(map[string]any{"seats": 20, "edition": "professional", "term": "annual", "months": 12, "expected_plan_hash": "0000000000000000"}, true)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("offline sign with stale plan hash = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	if after := e.state(); after != before {
+		t.Fatalf("stale plan hash changed state: %s -> %s", before, after)
+	}
+
 	// A term-family change replaces the base in one plan and succeeds.
 	if rec := e.sign(map[string]any{"seats": 20, "edition": "professional", "term": "perpetual", "maintenance_months": 12}, true); rec.Code != http.StatusCreated {
-		t.Fatalf("offline sign term change = %d %s, want 201", rec.Code, rec.Body.String())
+		t.Fatalf("offline sign term change = %d %s", rec.Code, rec.Body.String())
+	}
+
+	// A term change that also lowers seats and edition is a downgrade: it needs the
+	// acknowledgement and changes nothing without it.
+	before = e.state()
+	rec = e.sign(map[string]any{"seats": 5, "edition": "essential", "term": "annual", "months": 12}, true)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("term change downgrade without ack = %d %s, want 409", rec.Code, rec.Body.String())
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &conflict)
+	if conflict.Error != "downgrade_requires_confirm" || !slices.Contains(conflict.Plan.Requires, "acknowledge_downgrade") {
+		t.Fatalf("term change conflict = %q requires %v, want downgrade_requires_confirm/acknowledge_downgrade", conflict.Error, conflict.Plan.Requires)
+	}
+	if after := e.state(); after != before {
+		t.Fatalf("refused term-change downgrade changed state: %s -> %s", before, after)
 	}
 }
 
@@ -190,4 +216,41 @@ func TestOfflineSignAtomicPG(t *testing.T) {
 	defer cancel()
 	_, pool := testpg.CentralDB(t, ctx, true)
 	runOfflineSignSuite(t, NewPGStore(pool))
+}
+
+// The v2 offline branch validates its input before step-up, so a 400 does not consume
+// the operator's TOTP step; the step-up is still required before signing.
+func TestOfflineSignV2ValidationBeforeStepUpMem(t *testing.T) {
+	h := newTestHarness(t)
+	op := h.signIn(h.opEmail, h.opPass, h.opTOTP)
+	cust := h.do(http.MethodPost, "/v1/customers", map[string]string{"name": "V2 Co"}, op)
+	var c Customer
+	_ = json.Unmarshal(cust.Body.Bytes(), &c)
+	pub, priv, fp := newInstKeys(t)
+	off, err := ExportOfflineRequest(identity.Identity{ID: newUUIDString(), PublicKey: pub, PrivateKey: priv, Fingerprint: fp}, "0.2.0", h.now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both requests carry the SAME TOTP step: if the invalid one consumed it, the
+	// valid one is a replay and fails 401.
+	h.advance(30 * time.Second)
+	h.mu.Lock()
+	step := uint64(h.now.Unix() / 30)
+	h.mu.Unlock()
+	code, err := auth.TOTPCode(h.opTOTP, step)
+	if err != nil {
+		t.Fatal(err)
+	}
+	invalid := map[string]any{"customer_id": c.ID, "seats": 10, "edition": "enterprise", "term": "annual", "months": 121, "request": off, "password": h.opPass, "totp_code": code}
+	if rec := h.do(http.MethodPost, "/v1/offline/sign", invalid, op); rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid v2 offline sign = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	valid := map[string]any{"customer_id": c.ID, "seats": 10, "edition": "enterprise", "term": "annual", "months": 12, "request": off, "password": h.opPass, "totp_code": code}
+	if rec := h.do(http.MethodPost, "/v1/offline/sign", valid, op); rec.Code != http.StatusCreated {
+		t.Fatalf("valid v2 offline sign with the same TOTP step after a 400 = %d %s, want 201", rec.Code, rec.Body.String())
+	}
+	// Without step-up nothing is signed.
+	if rec := h.do(http.MethodPost, "/v1/offline/sign", valid, op); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("v2 offline sign without step-up = %d %s, want 401", rec.Code, rec.Body.String())
+	}
 }

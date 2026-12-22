@@ -1446,40 +1446,40 @@ func (s *PGStore) RevokeLicense(ctx context.Context, licenseID, reason string, s
 			WHERE installation_id = $1::uuid AND ended_at IS NULL`, lic.InstallationID, now, actorID); err != nil {
 			return IssuedLicense{}, mapPGErr(err)
 		}
-	}
 
-	// A latest v3 set must not survive the revoke: the MDM would keep receiving it and
-	// renew would revive the revoked seats. Issue an empty sequence+1 set.
-	if signerV3 != nil {
-		var latestSetSeq int64
-		var latestSetFile []byte
-		err = tx.QueryRow(ctx, `SELECT sequence, signed_file
-			FROM license_license_set WHERE installation_id = $1::uuid ORDER BY sequence DESC LIMIT 1`, lic.InstallationID).
-			Scan(&latestSetSeq, &latestSetFile)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return IssuedLicense{}, mapPGErr(err)
-		}
-		if err == nil {
-			if sf, serr := decodeStoredSet(latestSetFile); serr == nil && sf.FormatVersion >= license.SetFormatVersion {
-				sf2, raw, keyID, serr := signerV3(lic.InstallationID, strings.ToLower(strings.TrimSpace(keyFP)), nil, NextSequence(lastSeq, mdmSeq), now)
-				if serr != nil {
-					return IssuedLicense{}, serr
-				}
-				rec := LicenseSetRecord{
-					ID: newUUIDString(), InstallationID: lic.InstallationID, Sequence: sf2.Set.Sequence,
-					KeyID: keyID, FormatVersion: license.SetFormatVersion, IssuedAt: sf2.Set.IssuedAt,
-					SignedFile: raw, SHA256: license.SetHash(sf2.Set), Reason: "revoke", IssuedBy: actorID, CreatedAt: now.UTC(),
-				}
-				if _, err := tx.Exec(ctx, `INSERT INTO license_license_set (id, installation_id, sequence, key_id, format_version, issued_at, signed_file, sha256, reason, issued_by, created_at)
-					VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8, $9, NULLIF($10, '')::uuid, $11)`,
-					rec.ID, rec.InstallationID, rec.Sequence, rec.KeyID, rec.FormatVersion, rec.IssuedAt, string(rec.SignedFile), rec.SHA256, rec.Reason, actorID, rec.CreatedAt); err != nil {
-					if mapPGErr(err) == ErrDuplicate {
-						return IssuedLicense{}, ErrSequenceConflict
+		// A latest v3 set must not survive the revoke: the MDM would keep receiving it
+		// and renew would revive the revoked seats. Issue an empty sequence+1 set.
+		// Revoking an older license only marks that license (no new set).
+		if signerV3 != nil {
+			var latestSetFile []byte
+			err = tx.QueryRow(ctx, `SELECT signed_file
+				FROM license_license_set WHERE installation_id = $1::uuid ORDER BY sequence DESC LIMIT 1`, lic.InstallationID).
+				Scan(&latestSetFile)
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return IssuedLicense{}, mapPGErr(err)
+			}
+			if err == nil {
+				if sf, serr := decodeStoredSet(latestSetFile); serr == nil && sf.FormatVersion >= license.SetFormatVersion {
+					sf2, raw, keyID, serr := signerV3(lic.InstallationID, strings.ToLower(strings.TrimSpace(keyFP)), nil, NextSequence(lastSeq, mdmSeq), now)
+					if serr != nil {
+						return IssuedLicense{}, serr
 					}
-					return IssuedLicense{}, mapPGErr(err)
-				}
-				if _, err := tx.Exec(ctx, `UPDATE license_installation SET last_sequence = GREATEST(last_sequence, $2), updated_at = $3 WHERE id = $1::uuid`, lic.InstallationID, rec.Sequence, now); err != nil {
-					return IssuedLicense{}, mapPGErr(err)
+					rec := LicenseSetRecord{
+						ID: newUUIDString(), InstallationID: lic.InstallationID, Sequence: sf2.Set.Sequence,
+						KeyID: keyID, FormatVersion: license.SetFormatVersion, IssuedAt: sf2.Set.IssuedAt,
+						SignedFile: raw, SHA256: license.SetHash(sf2.Set), Reason: "revoke", IssuedBy: actorID, CreatedAt: now.UTC(),
+					}
+					if _, err := tx.Exec(ctx, `INSERT INTO license_license_set (id, installation_id, sequence, key_id, format_version, issued_at, signed_file, sha256, reason, issued_by, created_at)
+						VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7::jsonb, $8, $9, NULLIF($10, '')::uuid, $11)`,
+						rec.ID, rec.InstallationID, rec.Sequence, rec.KeyID, rec.FormatVersion, rec.IssuedAt, string(rec.SignedFile), rec.SHA256, rec.Reason, actorID, rec.CreatedAt); err != nil {
+						if mapPGErr(err) == ErrDuplicate {
+							return IssuedLicense{}, ErrSequenceConflict
+						}
+						return IssuedLicense{}, mapPGErr(err)
+					}
+					if _, err := tx.Exec(ctx, `UPDATE license_installation SET last_sequence = GREATEST(last_sequence, $2), updated_at = $3 WHERE id = $1::uuid`, lic.InstallationID, rec.Sequence, now); err != nil {
+						return IssuedLicense{}, mapPGErr(err)
+					}
 				}
 			}
 		}
@@ -1990,16 +1990,16 @@ func (s *PGStore) RecordCheckInWithCaps(ctx context.Context, payload CheckInPayl
 	}
 	defer tx.Rollback(ctx)
 
-	var prevIP, keyFP, prevLicState string
+	var prevIP, keyFP string
 	var prevCheckin, prevDupAt *time.Time
 	var prevDupWarn, prevSupportsV3, prevLegacyOnV3 bool
 	var prevLastSeq int64
 	var prevHealthRaw, prevCurRaw []byte
 	err = tx.QueryRow(ctx, `SELECT last_ip, last_checkin_at, duplicate_warning, duplicate_warning_at, last_health_json, current_snapshot,
-			key_fingerprint, supports_v3, last_sequence, legacy_mdm_on_v3, license_state
+			key_fingerprint, supports_v3, last_sequence, legacy_mdm_on_v3
 		FROM license_installation WHERE id = $1::uuid FOR UPDATE`, payload.InstanceID).
 		Scan(&prevIP, &prevCheckin, &prevDupWarn, &prevDupAt, &prevHealthRaw, &prevCurRaw,
-			&keyFP, &prevSupportsV3, &prevLastSeq, &prevLegacyOnV3, &prevLicState)
+			&keyFP, &prevSupportsV3, &prevLastSeq, &prevLegacyOnV3)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CheckInStoreResult{}, ErrNotFound
 	}
@@ -2070,9 +2070,15 @@ func (s *PGStore) RecordCheckInWithCaps(ctx context.Context, payload CheckInPayl
 
 		if needsConvert && v2ToConvert != nil && signerV3 != nil {
 			pkg := license.LegacyV2Package(*v2ToConvert)
-			// Reuse the projection row's id and issued_at: a rollback v2 artifact
-			// carries issued_at = rollback time with the package's original (possibly
-			// past) expires_at, and the signer rejects issued_at > expires_at.
+			if convertTrial {
+				pkg.Kind = license.PackageKindTrial
+				pkg.Edition = "essential"
+				pkg.Term = "monthly"
+			}
+			// Reuse the projection row's id and issued_at: the kind must be final before the
+			// lookup (a backfilled trial is stored as kind trial), and a rollback v2 artifact
+			// carries issued_at = rollback time with the package's original (possibly past)
+			// expires_at, which the signer rejects.
 			var existingPkgID string
 			var existingPkgIssuedAt *time.Time
 			if perr := tx.QueryRow(ctx, `SELECT id::text, issued_at FROM license_package WHERE installation_id = $1::uuid AND ended_at IS NULL AND kind = $2 LIMIT 1`, payload.InstanceID, pkg.Kind).Scan(&existingPkgID, &existingPkgIssuedAt); perr == nil && existingPkgID != "" {
@@ -2082,9 +2088,6 @@ func (s *PGStore) RecordCheckInWithCaps(ctx context.Context, payload CheckInPayl
 				}
 			}
 			if convertTrial {
-				pkg.Kind = license.PackageKindTrial
-				pkg.Edition = "essential"
-				pkg.Term = "monthly"
 				exp := pkg.IssuedAt.AddDate(0, 1, 0)
 				pkg.ExpiresAt = &exp
 				pkg.MaintenanceUntil = nil
@@ -2139,8 +2142,7 @@ func (s *PGStore) RecordCheckInWithCaps(ctx context.Context, payload CheckInPayl
 			seqOut := setRec.Sequence
 			res.LicenseSequence = &seqOut
 			res.LicenseSHA256 = setRec.SHA256
-		} else if latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion &&
-			!(prevLicState == "revoked" && latestLic != nil && latestLic.RevokedAt != nil && latestSet.Reason != "void") {
+		} else if latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion && !revokedLicenseActive(latestLic, latestSet) {
 			if s, serr := decodeStoredSet(latestSet.SignedFile); serr == nil {
 				authState = computeAuthoritativeSetState(s, now)
 			} else {
@@ -2180,7 +2182,12 @@ func (s *PGStore) RecordCheckInWithCaps(ctx context.Context, payload CheckInPayl
 		}
 	} else {
 		// Legacy MDM check-in (no X-Cendoryx-License-Caps or no v3 support).
-		if latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
+		if revokedLicenseActive(latestLic, latestSet) {
+			authState = "revoked"
+			res.Revoked = true
+			res.RevokedAt = latestLic.RevokedAt
+			res.RevokedReason = latestLic.RevokedReason
+		} else if latestSet != nil && latestSet.FormatVersion >= license.SetFormatVersion {
 			// Load active packages to decide between legacy_mdm_on_v3 block vs supported v2 rollback (ADR 0066 §3.6 no. 5).
 			pkgRows, perr := tx.Query(ctx, `SELECT `+licensePackageCols+` FROM license_package WHERE installation_id = $1::uuid AND ended_at IS NULL`, payload.InstanceID)
 			if perr != nil {

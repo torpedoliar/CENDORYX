@@ -1250,6 +1250,22 @@ func computeAuthoritativeSetState(set license.Set, now time.Time) string {
 	return "expired"
 }
 
+// revokedLicenseActive reports whether the installation's latest license is revoked
+// and no later artifact superseded the revocation. It is derived from the stored
+// artifacts, not from license_installation.license_state, which a check-in can
+// recompute: RevokeLicense marks the license and issues a "revoke" set, while a rekey
+// (which also revokes the old license) issues its own set, and a new issue supersedes
+// the "revoke" set with a later one.
+func revokedLicenseActive(latestLic *IssuedLicense, latestSet *LicenseSetRecord) bool {
+	if latestLic == nil || latestLic.RevokedAt == nil {
+		return false
+	}
+	if latestSet == nil || latestSet.FormatVersion < license.SetFormatVersion {
+		return true
+	}
+	return latestSet.Reason == "revoke"
+}
+
 func parseEd25519PublicAndFingerprint(pubB64, fp string) (ed25519.PublicKey, error) {
 	rawPub, err := base64.StdEncoding.DecodeString(strings.TrimSpace(pubB64))
 	if err != nil || len(rawPub) != ed25519.PublicKeySize {
