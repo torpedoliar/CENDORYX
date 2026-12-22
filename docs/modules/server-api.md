@@ -1,0 +1,35 @@
+# Modul: server-api
+
+## Fungsi
+Binary utama Cendoryx MDM (`cmd/cendoryx`): konfigurasi bootstrap, dual listener (dashboard HTTP + agent TLS/mTLS), routing HTTP API JSON (`httpapi`), autentikasi admin (argon2id + sesi cookie `SameSite=Strict` + TOTP 2FA opsional + throttling), RBAC, wizard first-run `/setup`, penyajian dashboard embedded (`webui`), basemap lokal PMTiles (`mappack`), dan worker notifikasi Email/Telegram (`notify`).
+
+## File inti
+- `server/cmd/cendoryx/main.go` — entrypoint, wiring `httpapi.Options`, TLS/mTLS, split listener, background workers, graceful shutdown.
+- `server/cmd/cendoryx/setup.go`, `server/cmd/cendoryx/settings.go`, `server/cmd/cendoryx/central_tasks.go` — setup wizard, live settings, adapter task central.
+- `server/internal/httpapi/handler.go` — `Options`, `New()`, `NewAgent()`, `requireSession`, `requireCap`, gate write lisensi (`licenseWriteBlockReason`).
+- `server/internal/httpapi/routes.go` — registrasi route auth, alert, audit, taxonomy, device, agent.
+- `server/internal/httpapi/setup.go`, `signin.go`, `account_security.go`, `org.go`, `partner.go`, `instance_settings.go`, `network.go`, `maps.go`, `updates.go`, `backup_health.go`, `central_tasks.go`, `license.go` — handler per domain.
+- `server/internal/auth/` (`password.go`, `session.go`, `rbac.go`, `throttle.go`, `totp.go`, `email.go`) — hash password, token sesi, capability RBAC, throttle, TOTP, `NormalizeEmail`.
+- `server/internal/config/` (`config.go`, `bootstrap.go`) — parsing env & file bootstrap.
+- `server/internal/ratelimit/ratelimit.go`, `server/internal/secretbox/secretbox.go`, `server/internal/settings/settings.go`, `server/internal/identity/identity.go`, `server/internal/ids/ids.go`, `server/internal/buildinfo/buildinfo.go` — utilitas inti.
+- `server/internal/webui/webui.go` — embed SPA `site/` dengan header CSP ketat.
+- `server/internal/mappack/mappack.go` — verifikasi manifest bertanda tangan + snapshot PMTiles via `os.Root`.
+- `server/internal/notify/notify.go` — pengirim Email SMTP & Telegram Bot API.
+
+## Relasi
+- **Memanggil:** `server/internal/store`, `server/internal/pki`, `server/internal/attestation`, `server/internal/agentapk`, `server/internal/remote`, `server/internal/central`, `server/internal/licenseserver`, `server/internal/license`, `server/internal/backup`, `server/internal/updater`.
+- **Dipanggil oleh:** `web/` (cookie sesi same-site/CORS), `agent-android/` & `agent-windows/` (namespace `/v1/agent/*`), partner bearer key (`/v1/partner/*` — path eksak belum dipastikan).
+- **Kontrak bersama:** HTTP/JSON REST (cookie `cendoryx_session`); endpoint health `/healthz`, `/readyz`, `/v1/version`; basemap `/v1/maps/*`; split listener agent hanya mengizinkan `/v1/agent/*`, `/agent/cendoryx-agent.apk`, dan `/healthz`.
+
+## Perintah tes
+- `cd server && go vet ./cmd/cendoryx ./internal/httpapi ./internal/auth ./internal/config ./internal/ratelimit ./internal/mappack ./internal/notify ./internal/webui`
+- `cd server && go test ./cmd/cendoryx ./internal/httpapi ./internal/auth ./internal/config ./internal/ratelimit ./internal/mappack ./internal/notify ./internal/webui -count=1`
+- E2E throttle/recovery (butuh PG dev): `cd server && pwsh -File dev/e2e-throttle.ps1` / `pwsh -File dev/e2e-recovery.ps1`
+
+## Jebakan terbukti dari kode
+- `NewAgent()` membersihkan path (`path.Clean("/" + r.URL.Path)`) sebelum cek prefix `/v1/agent/` agar traversal `/v1/agent/../v1/devices` ditolak (`server/internal/httpapi/handler.go:340`).
+- Middleware `licenseWriteBlockReason` sengaja meloloskan `GET/HEAD/OPTIONS`, `/v1/auth/*`, serta POST recovery `/v1/instance/license`, `/v1/instance/license/check-now`, dan `/v1/maps/reverify` (`handler.go:518-524`).
+- `CENDORYX_DEMO_READ_API=1` menolak start kecuali loopback dan `CENDORYX_DEMO_TENANT_ID` diset (`server/README.md`).
+- `mappack.Reader` wajib di-close oleh caller karena snapshot PMTiles memakai ref-counting; tiap versi snapshot memakan ruang disk sebesar arsip (`server/internal/mappack/mappack.go:20-25`).
+- `webui` hanya aktif bila hasil build dashboard sudah disalin ke `server/internal/webui/site/` sebelum `go build` (`webui.go:6-7`).
+- `docs/architecture.md` masih menyebut Connect-RPC/NATS/WebRTC Pion — tidak sesuai kode saat ini (REST JSON + `net/http` ServeMux + WebSocket relay).

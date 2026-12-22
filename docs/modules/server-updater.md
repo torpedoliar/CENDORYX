@@ -1,0 +1,27 @@
+# Modul: server-updater
+
+## Fungsi
+Layanan pembaruan transaksional (`cmd/updater`, dipakai bersama oleh Cendoryx MDM dan License Server), modul backup/restore PostgreSQL (`internal/backup`, `internal/pgdump`), CLI recovery/manajemen offline (`cmd/admin`), serta kumpulan CLI utilitas dev/operasional kecil di `server/cmd/`.
+
+## File inti
+- `server/cmd/updater/main.go`, `service_other.go`, `service_windows.go` — entrypoint `cendoryx-updater` (termasuk subcommand `compose-self-up`).
+- `server/internal/updater/` (`updater.go`, `http.go`, `client.go`, `config.go`, `disk_unix.go`, `disk_windows.go`, `msi_other.go`, `msi_windows.go`) — engine update, verifikasi keyring rilis, HTTP API loopback (`GET /v1/health`, `GET /v1/history`, `POST /v1/apply`, `POST /v1/rollback`).
+- `server/internal/backup/` (`backup.go`, `disk_unix.go`, `disk_windows.go`) — pembuatan/verifikasi backup & cek ruang disk.
+- `server/internal/pgdump/pgdump.go` — wrapper `pg_dump`.
+- `server/cmd/admin/` (`main.go`, `backup.go`, `bootstrap.go`, `license.go`, `retention.go`, `tzdata.go`) — CLI offline (`list`, `unlock`, `set-password`, `reset-totp`, `enable-2fa`, `disable-2fa`, `partner`, `tenant`, `site`, `group`, `admin`, `retention`, `license`, `encrypt-bootstrap`, `decrypt-bootstrap`).
+- Utilitas kecil lain: `server/cmd/seed/main.go`, `server/cmd/totp/main.go`, `server/cmd/release/main.go`, `server/cmd/license-dev/main.go`, `server/cmd/loadagent/` (`main.go`, `fleet.go`), `server/cmd/mapfixture/main.go`.
+
+## Relasi
+- **Memanggil:** `server/internal/release` (verifikasi tanda tangan rilis), `server/internal/buildinfo`, `server/internal/auth`, `server/internal/store` (`cmd/admin`).
+- **Dipanggil oleh:** `server/cmd/cendoryx` & `server/internal/httpapi/updates.go` (memanggil updater lewat loopback HTTP + `UpdaterToken`), `server/cmd/central` (backup).
+- **Kontrak bersama:** HTTP loopback dengan auth token (`updater.NewHTTPHandler`); tabel riwayat `public.update_run` & `public.backup_run` (MDM), `license_update_run` & `license_backup_run` (central).
+
+## Perintah tes
+- `cd server && go vet ./cmd/updater ./cmd/admin ./internal/updater ./internal/backup ./internal/pgdump ./cmd/loadagent ./cmd/mapfixture ./cmd/license-dev`
+- `cd server && go test ./cmd/updater ./cmd/admin ./internal/updater ./internal/backup ./internal/pgdump ./cmd/loadagent ./cmd/mapfixture ./cmd/license-dev -count=1`
+
+## Jebakan terbukti dari kode
+- `cmd/admin` wajib memakai `CENDORYX_DATABASE_URL` dengan role yang boleh menulis `admin_user` (mis. `cendoryx_migrator`), bukan role runtime `cendoryx_app` (`server/cmd/admin/main.go:13-14`).
+- `cmd/updater compose-self-up` menunggu 3 detik sebelum `ComposeUp(..., "updater")` agar respons `/v1/apply` sempat diterima container lama (`server/cmd/updater/main.go:54-57`).
+- Di `server/Dockerfile`, `postgresql16-client` (`pg_dump`) hanya di-install di target tertentu — pastikan target `api` vs `updater` sebelum mengandalkan backup UI di container (detail `server/Dockerfile` selain daftar target `FROM` belum dipastikan).
+- Stack Compose produksi (`deploy/compose.prod.yml` dan `deploy/compose.license-server.yml`) tidak menjalankan container self-updater; upgrade dilakukan manual lewat `deploy/docker-update.sh` / `deploy/docker-update-license-server.sh`.
