@@ -104,7 +104,7 @@ function LiveOperatorsPanel() {
     }
   }
   const remove = async (o: ApiOperator) => {
-    if (!(await askConfirm(t('ops.live.deleteConfirm', { name: o.name, emp: o.employee_id }), { danger: true }))) return
+    if (!(await askConfirm(t('ops.live.deleteConfirm', { name: o.name, emp: o.employee_id }), { danger: true, title: t('ops.live.delete', { name: o.name }), confirmLabel: t('ops.live.delete', { name: o.name }) }))) return
     setRowBusy(o.id)
     try {
       await deleteOperator(base, o.id, 'include')

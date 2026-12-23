@@ -55,6 +55,7 @@ export function ConfirmDialog({
 type PendingConfirm = {
   message: string
   title?: string
+  confirmLabel?: string
   danger?: boolean
   resolve: (ok: boolean) => void
 }
@@ -64,12 +65,12 @@ export function useConfirmDialog() {
   const pendingRef = useRef<PendingConfirm | null>(null)
   pendingRef.current = pending
 
-  const ask = useCallback((message: string, opts?: { title?: string; danger?: boolean }): Promise<boolean> => {
+  const ask = useCallback((message: string, opts?: { title?: string; confirmLabel?: string; danger?: boolean }): Promise<boolean> => {
     if (pendingRef.current) {
       pendingRef.current.resolve(false)
     }
     return new Promise<boolean>((resolve) => {
-      setPending({ message, title: opts?.title, danger: opts?.danger, resolve })
+      setPending({ message, title: opts?.title, confirmLabel: opts?.confirmLabel, danger: opts?.danger, resolve })
     })
   }, [])
 
@@ -83,6 +84,7 @@ export function useConfirmDialog() {
     <ConfirmDialog
       open={pending !== null}
       title={pending?.title}
+      confirmLabel={pending?.confirmLabel}
       message={pending?.message ?? ''}
       danger={pending?.danger}
       onCancel={() => finish(false)}

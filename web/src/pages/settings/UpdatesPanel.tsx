@@ -152,7 +152,7 @@ export function UpdatesPanel({ base, draft, dirty, onUpdate }: Props) {
 
   const triggerRollback = async (version: string) => {
     const cleanVer = version.replace(/^v/, '')
-    if (busy || !(await askConfirm(t('instance.updates.rollbackConfirm', { version: cleanVer }), { danger: true }))) return
+    if (busy || !(await askConfirm(t('instance.updates.rollbackConfirm', { version: cleanVer }), { danger: true, title: t('instance.updates.rollbackTo', { version: cleanVer.replace(/^v/, '') }), confirmLabel: t('instance.updates.rollbackTo', { version: cleanVer.replace(/^v/, '') }) }))) return
     setBusy(true); setMsg(''); setErr('')
     try {
       await rollbackInstanceUpdate(base, 'include')

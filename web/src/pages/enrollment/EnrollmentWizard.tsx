@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { createPortal } from 'react-dom'
 import {
@@ -25,7 +25,8 @@ import {
   type ApiLicense,
 } from '../../lib/api'
 import { canProvisionBlankDevice, provisioningPayload } from '../../lib/enrollmentQr'
-import { buildWindowsEnrollCommands, buildWindowsEnrollScript, evaluateWindowsReadiness } from '../../lib/windowsEnrollment'
+import { evaluateWindowsReadiness } from '../../lib/windowsEnrollment'
+import { AGENT_ISSUE_CODES, AGENT_NETWORK_CODES, SERVER_ISSUE_CODES } from '../../lib/enrollmentIssues'
 import { fmtDateTime } from '../../lib/format'
 import { formatUserError } from '../../lib/errors'
 import { licenseBlocksEnrollment, licenseWriteState } from '../../lib/licenseReadiness'
@@ -34,6 +35,9 @@ import { useSession } from '../../app/AuthSession'
 import { useToast } from '../../app/toast'
 import { BatchProgress } from './BatchProgress'
 import { LiveEnrollmentPanel } from './LiveEnrollmentPanel'
+import { AdbScriptInstructions } from './AdbScriptInstructions'
+import { WindowsIssuedCommands, WindowsMsiWarning } from './WindowsCommands'
+import { useRevokeZone } from './useRevokeZone'
 
 type Load<T> = { k: 'loading' } | { k: 'error'; message: string } | { k: 'ready'; data: T }
 type Step = 1 | 2 | 3 | 4
@@ -49,14 +53,6 @@ const TTL_OPTIONS = [
 ] as const
 const USE_OPTIONS = [1, 10, 50, 100] as const
 const inputCls = 'h-9 w-full rounded-ctl border border-line-strong bg-surface px-3 text-[14px] outline-none focus:border-ink disabled:opacity-60'
-
-const SERVER_ISSUE_CODES = new Set(['agent_public_url_missing', 'agent_public_url_not_https', 'agent_public_url_localhost', 'spki_pins_missing'])
-const AGENT_ISSUE_CODES = new Set([
-  'agent_apk_url_missing', 'agent_apk_url_not_https', 'agent_apk_url_localhost',
-  'agent_apk_sha256_missing', 'agent_apk_ca_missing', 'agent_apk_private_ca_qr_unsupported',
-  'agent_apk_signature_checksum_missing',
-])
-const AGENT_NETWORK_CODES = new Set(['agent_apk_url_not_https', 'agent_apk_url_localhost', 'agent_apk_ca_missing', 'agent_apk_private_ca_qr_unsupported'])
 
 function statusBadge(status: CheckStatus, label: string) {
   const tone = status === 'ready' ? 'ok' : status === 'warn' ? 'warn' : 'danger'
@@ -145,6 +141,10 @@ export function EnrollmentWizard({ base }: { base: string }) {
   const writeState = licenseWriteState(license, licenseUnread)
   const canWrite = roleMayIssue && writeState === 'ok' && !licenseBlocksEnrollment(license)
 
+  // Someone who may not issue still needs the read-only notice and token list under "advanced".
+  const readOnly = (license != null || licenseUnread) && !canWrite
+  useEffect(() => { if (readOnly) setAdvancedOpen(true) }, [readOnly])
+
   // Compute real prerequisite checks (no fake/hardcoded data).
   const groupCheck: { status: CheckStatus; detail: string } = useMemo(() => {
     if (groups.k === 'loading') return { status: 'missing', detail: '…' }
@@ -188,17 +188,18 @@ export function EnrollmentWizard({ base }: { base: string }) {
     if (enrollConfig.k === 'loading') return { status: 'missing', detail: '…' }
     if (enrollConfig.k === 'error') return { status: 'missing', detail: enrollConfig.message }
     const cfg = enrollConfig.data
+    const describe = (code: string) => t('enrollLive.configIssues.codes.' + code, {
+      defaultValue: `${t('enrollLive.configIssues.unknown')} (${code})`,
+      url: cfg.agent_public_url,
+    })
+    const unknown = cfg.issues.filter((i) => !SERVER_ISSUE_CODES.has(i.code) && !AGENT_ISSUE_CODES.has(i.code)).map((i) => describe(i.code))
     const serverIssues = cfg.issues.filter((i) => SERVER_ISSUE_CODES.has(i.code))
-    if (serverIssues.length > 0) {
-      const msg = serverIssues.map((iss) => t('enrollLive.configIssues.codes.' + iss.code, {
-        defaultValue: t('enrollLive.configIssues.unknown'),
-        url: cfg.agent_public_url,
-      })).join(' ')
-      return { status: 'missing', detail: msg }
-    }
+    if (serverIssues.length > 0) return { status: 'missing', detail: [...serverIssues.map((i) => describe(i.code)), ...unknown].join(' ') }
     if (!cfg.agent_public_url) return { status: 'missing', detail: t('enrollWizard.checks.server.missingUrl') }
     if (!cfg.has_spki_pins) return { status: 'missing', detail: t('enrollWizard.checks.server.missingPins') }
-    return { status: 'ready', detail: t('enrollWizard.checks.server.ok', { url: cfg.agent_public_url }) }
+    const ok = t('enrollWizard.checks.server.ok', { url: cfg.agent_public_url })
+    // An unrecognised code is shown, not enforced: the server still gates issue, QR and script.
+    return unknown.length > 0 ? { status: 'warn', detail: [ok, ...unknown].join(' ') } : { status: 'ready', detail: ok }
   }, [enrollConfig, t])
 
   const agentCheck: { status: CheckStatus; detail: string; needsNetwork: boolean } = useMemo(() => {
@@ -228,10 +229,15 @@ export function EnrollmentWizard({ base }: { base: string }) {
     }
   }, [enrollConfig, t])
 
+  // The Android agent APK is irrelevant to a Windows PC, so it must not lock that path.
   const allReady = groupCheck.status === 'ready'
     && seatCheck.status === 'ready'
-    && serverCheck.status === 'ready'
-    && agentCheck.status !== 'missing'
+    && serverCheck.status !== 'missing'
+    && (platform === 'windows' || agentCheck.status !== 'missing')
+
+  // A slow answer about a token the operator has moved on from must not finish the wizard.
+  const currentTokenId = useRef<string | undefined>(undefined)
+  currentTokenId.current = issued?.id
 
   // Poll the real server for a device enrolled with the current issued token.
   const checkEnrolled = useCallback(async (signal?: AbortSignal) => {
@@ -239,14 +245,15 @@ export function EnrollmentWizard({ base }: { base: string }) {
     setCheckingStatus(true)
     try {
       const progress = await fetchEnrollmentBatchProgress(base, issued.id, '', signal)
-      if (signal?.aborted) return
+      if (signal?.aborted || currentTokenId.current !== issued.id) return
       if (progress.devices && progress.devices.length > 0) {
         setEnrolledDevice(progress.devices[0])
         setStep(4)
-        // Refresh license counts so Step 4 shows real remaining quota.
-        fetchLicense(base, { credentials, signal })
-          .then((v) => { if (!signal?.aborted) setLicense(v) })
-          .catch(() => {})
+        // Refresh license counts so Step 4 shows real remaining quota. Not tied to the poll's
+        // signal: leaving step 3 aborts that one.
+        fetchLicense(base, { credentials })
+          .then(setLicense)
+          .catch(() => { setLicense(null); setLicenseUnread(true) })
       }
     } catch {
       /* transient poll errors simply retry on next tick or manual click */
@@ -301,12 +308,10 @@ export function EnrollmentWizard({ base }: { base: string }) {
     }
   }
 
-  const revokeCurrent = async () => {
-    if (!issued || revoking || issued.status === 'revoked') return
-    if (!(await askConfirm(t('enrollLive.revokeConfirm'), { danger: true }))) return
+  const revoke = async (id: string) => {
     setRevoking(true)
     try {
-      const updated = await revokeEnrollmentToken(base, issued.id, { credentials })
+      const updated = await revokeEnrollmentToken(base, id, { credentials })
       setIssued((prev) => prev && prev.id === updated.id ? { ...prev, ...updated } : prev)
       toast({ tone: 'ok', title: t('enrollLive.revoked') })
     } catch (e) {
@@ -315,6 +320,10 @@ export function EnrollmentWizard({ base }: { base: string }) {
       setRevoking(false)
     }
   }
+  const revokeZone = useRevokeZone(revoke)
+  const disarmRevoke = revokeZone.disarm
+  // Leaving the token's screen must not let a countdown run where Undo is out of sight.
+  useEffect(() => disarmRevoke(), [step, issued?.id, disarmRevoke])
 
   const validScriptDeviceCount = Number.isInteger(scriptDeviceCount) && scriptDeviceCount >= 1 && scriptDeviceCount <= 50
   const downloadAdbScript = async () => {
@@ -350,6 +359,24 @@ export function EnrollmentWizard({ base }: { base: string }) {
     toast({ tone: 'ok', title: t('common.copied') })
   }
 
+  const printQr = async () => {
+    if (!issued) return
+    // Re-check at click time: the token may have expired, or the server settings changed, since render.
+    const fresh = await fetchEnrollmentConfig(base, { credentials }).catch((e: unknown) => {
+      toast({ tone: 'info', title: formatUserError(e, t) })
+      return null
+    })
+    if (!fresh) return
+    setEnrollConfig({ k: 'ready', data: fresh })
+    const expired = issued.expires_at != null && Date.parse(issued.expires_at) <= Date.now()
+    if (expired || fresh.ready_for_blank_qr !== true || !canProvisionBlankDevice(issued)) {
+      toast({ tone: 'info', title: t(expired ? 'enrollLive.notActive' : 'enrollLive.qrBlockedHint') })
+      return
+    }
+    if (!(await askConfirm(t('enrollLive.printWarning'), { title: t('enrollWizard.printQr'), confirmLabel: t('enrollWizard.printQr') }))) return
+    window.print()
+  }
+
   const blankQrReady = enrollConfig.k === 'ready' && enrollConfig.data.ready_for_blank_qr === true
   const qrValue = useMemo(() => issued ? JSON.stringify(provisioningPayload(issued)) : '', [issued])
   const prettyPayload = useMemo(() => issued ? JSON.stringify(provisioningPayload(issued), null, 2) : '', [issued])
@@ -359,15 +386,6 @@ export function EnrollmentWizard({ base }: { base: string }) {
     () => enrollConfig.k === 'ready' ? evaluateWindowsReadiness(enrollConfig.data) : { ready: false, issues: [] },
     [enrollConfig],
   )
-  const windowsCommands = useMemo(() => {
-    if (!issued || platform !== 'windows') return null
-    try {
-      return { ok: true as const, commands: buildWindowsEnrollCommands(issued), script: buildWindowsEnrollScript(issued) }
-    } catch (e) {
-      return { ok: false as const, error: e instanceof Error ? e.message : String(e) }
-    }
-  }, [issued, platform])
-
   const steps: { n: Step; label: string }[] = [
     { n: 1, label: t('enrollWizard.steps.check') },
     { n: 2, label: t('enrollWizard.steps.choose') },
@@ -458,8 +476,37 @@ export function EnrollmentWizard({ base }: { base: string }) {
               <RefreshCw className={cx('size-3.5', rechecking && 'animate-spin')} />{t('enrollWizard.recheck')}
             </Button>
           </div>
+          <div className="space-y-1.5 border-b border-line px-5 py-3">
+            <span className="label-mech">{t('enrollWizard.platformLabel')}</span>
+            <div className="grid grid-cols-2 gap-2.5 sm:max-w-[360px]">
+              <button
+                type="button"
+                data-testid="enroll-platform-android"
+                aria-pressed={platform === 'android'}
+                onClick={() => setPlatform('android')}
+                className={cx(
+                  'flex items-center justify-center gap-2 rounded-ctl border px-3 py-2.5 text-[14px] font-semibold transition-colors',
+                  platform === 'android' ? 'border-graphite bg-graphite text-on-graphite' : 'border-line-strong bg-surface text-ink-2 hover:text-ink',
+                )}
+              >
+                <Smartphone className="size-4" />{t('enrollWizard.android')}
+              </button>
+              <button
+                type="button"
+                data-testid="enroll-platform-windows"
+                aria-pressed={platform === 'windows'}
+                onClick={() => setPlatform('windows')}
+                className={cx(
+                  'flex items-center justify-center gap-2 rounded-ctl border px-3 py-2.5 text-[14px] font-semibold transition-colors',
+                  platform === 'windows' ? 'border-graphite bg-graphite text-on-graphite' : 'border-line-strong bg-surface text-ink-2 hover:text-ink',
+                )}
+              >
+                <Monitor className="size-4" />{t('enrollWizard.windows')}
+              </button>
+            </div>
+          </div>
           <ul className="divide-y divide-line">
-            {checkRows.map((row) => (
+            {checkRows.filter((row) => platform !== 'windows' || row.id !== 'agent').map((row) => (
               <li key={row.id} data-testid={`check-${row.id}`} className="flex flex-wrap items-center gap-3 px-5 py-3.5 sm:flex-nowrap">
                 <div className="w-[82px] shrink-0">
                   {statusBadge(row.status, t('enrollWizard.status.' + row.status))}
@@ -494,36 +541,6 @@ export function EnrollmentWizard({ base }: { base: string }) {
             <h2 className="text-[16px] font-semibold">{t('enrollWizard.chooseTitle')}</h2>
           </div>
           <form className="space-y-4 p-5" onSubmit={(e) => { e.preventDefault(); void issue() }}>
-            <div className="space-y-1.5">
-              <span className="label-mech">{t('enrollWizard.platformLabel')}</span>
-              <div className="grid grid-cols-2 gap-2.5 sm:max-w-[360px]">
-                <button
-                  type="button"
-                  data-testid="enroll-platform-android"
-                  aria-pressed={platform === 'android'}
-                  onClick={() => setPlatform('android')}
-                  className={cx(
-                    'flex items-center justify-center gap-2 rounded-ctl border px-3 py-2.5 text-[14px] font-semibold transition-colors',
-                    platform === 'android' ? 'border-graphite bg-graphite text-on-graphite' : 'border-line-strong bg-surface text-ink-2 hover:text-ink',
-                  )}
-                >
-                  <Smartphone className="size-4" />{t('enrollWizard.android')}
-                </button>
-                <button
-                  type="button"
-                  data-testid="enroll-platform-windows"
-                  aria-pressed={platform === 'windows'}
-                  onClick={() => setPlatform('windows')}
-                  className={cx(
-                    'flex items-center justify-center gap-2 rounded-ctl border px-3 py-2.5 text-[14px] font-semibold transition-colors',
-                    platform === 'windows' ? 'border-graphite bg-graphite text-on-graphite' : 'border-line-strong bg-surface text-ink-2 hover:text-ink',
-                  )}
-                >
-                  <Monitor className="size-4" />{t('enrollWizard.windows')}
-                </button>
-              </div>
-            </div>
-
             <label className="flex max-w-[420px] flex-col gap-1.5">
               <span className="label-mech">{t('enrollWizard.groupLabel')}</span>
               <select
@@ -674,38 +691,8 @@ export function EnrollmentWizard({ base }: { base: string }) {
                       {t('enrollLive.windows.readinessBlockedHint')}
                     </p>
                   )}
-                  {windowsCommands?.ok ? (
-                    <>
-                      <ol className="list-decimal space-y-1.5 pl-5 text-[14px] text-ink-2">
-                        <li>{t('enrollLive.windows.step1Title')}</li>
-                        <li>{t('enrollLive.windows.step2Title')}</li>
-                      </ol>
-                      <pre className="overflow-x-auto rounded-ctl border border-line bg-sunken p-3 font-mono text-[12px] text-ink">
-                        {windowsCommands.commands.combinedCommand}
-                      </pre>
-                      <div className="flex flex-wrap gap-2">
-                        <Button variant="primary" disabled={issued.status !== 'active'} onClick={() => copy(windowsCommands.commands.combinedCommand)}>
-                          <Copy className="size-4" />{t('enrollLive.windows.copyCommands')}
-                        </Button>
-                        <Button disabled={issued.status !== 'active'} onClick={() => {
-                          const { filename, content } = windowsCommands.script
-                          const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
-                          const url = URL.createObjectURL(blob)
-                          const a = document.createElement('a')
-                          a.href = url
-                          a.download = filename
-                          document.body.appendChild(a)
-                          a.click()
-                          a.remove()
-                          URL.revokeObjectURL(url)
-                        }}>
-                          <Download className="size-4" />{t('enrollLive.windows.downloadPs1')}
-                        </Button>
-                      </div>
-                    </>
-                  ) : (
-                    <p role="alert" className="text-[13px] text-danger">{windowsCommands?.error}</p>
-                  )}
+                  <WindowsMsiWarning />
+                  <WindowsIssuedCommands issued={issued} />
                 </div>
               )}
 
@@ -722,10 +709,7 @@ export function EnrollmentWizard({ base }: { base: string }) {
                   {checkingStatus ? t('enrollWizard.checkingStatus') : t('enrollWizard.checkStatus')}
                 </Button>
                 {platform === 'android' && canPrint && (
-                  <Button onClick={() => void (async () => {
-                    if (!(await askConfirm(t('enrollLive.printWarning')))) return
-                    window.print()
-                  })()}>
+                  <Button onClick={() => void printQr()} data-testid="enroll-print-qr">
                     <Printer className="size-4" />{t('enrollWizard.printQr')}
                   </Button>
                 )}
@@ -752,11 +736,12 @@ export function EnrollmentWizard({ base }: { base: string }) {
                     </Button>
                     <Button size="sm" onClick={() => setShowBatch((v) => !v)}>{t('enrollLive.batchProgress')}</Button>
                     {issued.status !== 'revoked' && (
-                      <Button size="sm" variant="danger" disabled={revoking} onClick={() => void revokeCurrent()}>
+                      <Button size="sm" variant="danger" disabled={revoking || revokeZone.armedId != null} onClick={() => revokeZone.arm(issued.id)} data-testid="enroll-revoke-token">
                         <Ban className="size-3.5" />{t('enrollLive.revoke')}
                       </Button>
                     )}
                   </div>
+                  {revokeZone.zone}
                   {platform === 'android' && (
                     <div className="space-y-2 border-t border-line pt-3">
                       <div className="flex items-center gap-2"><Terminal className="size-4 text-ink-3" /><MechLabel>{t('enrollLive.adbScript.title')}</MechLabel></div>
@@ -788,7 +773,9 @@ export function EnrollmentWizard({ base }: { base: string }) {
                         <Download className="size-3.5" />{t('enrollLive.adbScript.download')}
                       </Button>
                       {scriptError && <p role="alert" className="text-[12px] text-danger">{scriptError}</p>}
-                      {downloadedScript && <p className="font-mono text-[11px] text-ink-2">{downloadedScript.filename}</p>}
+                      {downloadedScript && (
+                        <AdbScriptInstructions key={downloadedScript.tokenIds.join(',')} base={base} credentials={credentials} script={downloadedScript} />
+                      )}
                     </div>
                   )}
                   {platform === 'android' && (

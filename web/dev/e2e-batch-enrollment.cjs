@@ -15,20 +15,26 @@ const GROUP = process.env.T20_GROUP
     await page.addInitScript(() => { if (!localStorage.getItem('cendoryx.lang')) localStorage.setItem('cendoryx.lang', 'en') })
     const errors = []
     page.on('pageerror', e => errors.push(String(e)))
+    // Batches are issued from the full panel under the wizard's "advanced" disclosure.
+    const openTokenPanel = async () => {
+      await page.getByTestId('enroll-advanced-from-start').locator('summary').first().click({ timeout: 20000 })
+      await page.getByTestId('enrollment-issue-card').waitFor({ timeout: 20000 })
+    }
     await page.goto(`${D}/?api=${M}#/enrollment`)
     await page.locator('input[autocomplete="username"]').fill('owner@sinarlogam.example')
     await page.locator('input[autocomplete="current-password"]').fill('dev-password-change-me')
     await page.getByRole('button', { name: 'Continue', exact: true }).click()
-    await page.getByText('Enrollment', { exact: false }).first().waitFor({ timeout: 20000 })
+    await openTokenPanel()
 
     const used = await page.getByText(/\/\s*\d+/).count()
     assert.ok(used >= 0)
     const rowsBefore = await page.locator('tbody tr').count()
 
     // Issue a batch through the dashboard controls (group, TTL, quota are selects).
-    await page.locator('select').nth(0).selectOption(GROUP)
-    await page.locator('select').nth(2).selectOption('50')
-    await page.getByRole('button', { name: /Issue|Terbitkan/i }).first().click()
+    const issueCard = page.getByTestId('enrollment-issue-card')
+    await issueCard.locator('select').nth(0).selectOption(GROUP)
+    await issueCard.locator('select').nth(2).selectOption('50')
+    await issueCard.getByRole('button', { name: /Issue|Terbitkan/i }).click()
 
     const sheet = page.getByRole('img', { name: 'QR code' })
     await sheet.waitFor({ timeout: 20000 })
@@ -53,7 +59,7 @@ const GROUP = process.env.T20_GROUP
     // Close discards the one-time sheet; it cannot be printed again after a reload.
     await page.getByRole('button', { name: /Close|Tutup/i }).last().click()
     await page.reload()
-    await page.getByText('Enrollment', { exact: false }).first().waitFor({ timeout: 20000 })
+    await openTokenPanel()
     assert.equal(await page.getByRole('button', { name: /Print enrollment QR sheet|Cetak lembar QR/i }).count(), 0)
     assert.equal(await page.getByRole('img', { name: 'QR code' }).count(), 0)
     console.log('ok: reload discards the print-once sheet')

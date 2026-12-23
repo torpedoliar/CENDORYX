@@ -96,7 +96,7 @@ export function ManagedConfigEditor({
           const val = e.target.value
           void (async () => {
             const s = schemas.find(item => item.package === val)
-            if (s && (!rule || await askConfirm(t('pol.managed.replace')))) change({ package: s.package, schema_revision: s.schema_revision, schema_device_id: device, restrictions: {} })
+            if (s && (!rule || await askConfirm(t('pol.managed.replace'), { title: t('pol.managed.removeRule'), confirmLabel: t('pol.managed.removeRule') }))) change({ package: s.package, schema_revision: s.schema_revision, schema_device_id: device, restrictions: {} })
           })()
         }}><option value="">—</option>{schemas.map(s => <option key={s.package}>{s.package}</option>)}</select></label>}
         {error && <p role="alert">{error}</p>}
@@ -114,7 +114,7 @@ export function ManagedConfigEditor({
           ? <Fields fields={selected.fields} values={rule.restrictions} change={restrictions => change({ ...rule, restrictions })} />
           : <p>{t('pol.managed.stale')}</p>}
       {!readOnly && (
-        <Button size="sm" onClick={() => void (async () => { if (await askConfirm(t('pol.managed.replace'), { danger: true })) change(undefined) })()}>{t('pol.managed.removeRule')}</Button>
+        <Button size="sm" onClick={() => void (async () => { if (await askConfirm(t('pol.managed.replace'), { danger: true, title: t('pol.managed.removeRule'), confirmLabel: t('pol.managed.removeRule') })) change(undefined) })()}>{t('pol.managed.removeRule')}</Button>
       )}
     </>}
     {confirmDialog}

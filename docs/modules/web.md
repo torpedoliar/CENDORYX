@@ -45,6 +45,7 @@ Lima menu di samping (`app/nav.ts`), tab di dalamnya (`app/AppTabs.tsx`). Alamat
 - Typecheck & build: `cd web && pnpm typecheck && pnpm build && pnpm build:file`
 - Unit test TOTP (CI): `cd web && node dev/totp.test.cjs`
 - Unit test lain: `node dev/action-items.test.cjs`, `dev/connection-code.test.cjs`, `dev/license-errors.test.cjs`
+- E2E stub (tanpa API, setelah `pnpm build`): `node dev/e2e-enrollment-wizard.cjs` — jaminan wizard Tambah HP (tautan Pengaturan, Windows tanpa APK, cabut token, cetak QR, status basi).
 - E2E API asli (di luar CI): `node dev/e2e-tahap2-live.cjs --phase=unconfigured|configured`, `node dev/e2e-tahap3-live.cjs` (butuh `TAHAP3_PG_NAME` = kontainer Postgres sekali pakai)
 - E2E Playwright (CI butuh API + Vite berjalan kecuali `e2e-demo-gate`): `cd web && node dev/e2e-login.cjs` (juga `e2e-alerts`, `e2e-audit`, `e2e-commands`, `e2e-demo-gate`).
 - Dev server: `cd web && pnpm dev` (default `http://localhost:5173`).

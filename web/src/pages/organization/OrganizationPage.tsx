@@ -121,7 +121,7 @@ function SitesAndGroups({ base }: { base: string }) {
                       if (name && name.trim() !== s.name) void run(() => updateSite(base, s.id, { name: name.trim() }), t('org.saved'))
                     }}>{t('org.rename')}</Button>
                     <Button size="sm" variant="ghost" disabled={busy} aria-label={t('org.deleteSite', { name: s.name })} onClick={() => {
-                      void askConfirm(t('org.deleteConfirm', { name: s.name }), { danger: true }).then((ok) => {
+                      void askConfirm(t('org.deleteConfirm', { name: s.name }), { danger: true, title: t('org.deleteSite', { name: s.name }), confirmLabel: t('org.deleteSite', { name: s.name }) }).then((ok) => {
                         if (ok) void run(() => deleteSite(base, s.id), t('org.deleted', { name: s.name }))
                       })
                     }}><Trash2 className="size-3.5" /></Button>
@@ -189,7 +189,7 @@ function SitesAndGroups({ base }: { base: string }) {
                   {MODES.map((m) => <option key={m} value={m}>{t('org.mode.' + m)}</option>)}
                 </select>
                 <Button size="sm" variant="ghost" disabled={busy} aria-label={t('org.deleteGroup', { name: g.name })} onClick={() => {
-                  void askConfirm(t('org.deleteGroupConfirm', { name: g.name }), { danger: true }).then((ok) => {
+                  void askConfirm(t('org.deleteGroupConfirm', { name: g.name }), { danger: true, title: t('org.deleteGroup', { name: g.name }), confirmLabel: t('org.deleteGroupAction') }).then((ok) => {
                     if (ok) void run(() => deleteGroup(base, g.id), t('org.deleted', { name: g.name }))
                   })
                 }}><Trash2 className="size-3.5" /></Button>
@@ -278,7 +278,7 @@ function Admins({ base, selfId }: { base: string; selfId: string }) {
                 </Button>
                 {a.two_factor && a.id !== selfId && (
                   <Button size="sm" disabled={busy} aria-label={t('org.reset2fa', { email: a.email })} onClick={() => {
-                    void askConfirm(t('org.reset2faConfirm', { email: a.email }), { danger: true }).then((ok) => {
+                    void askConfirm(t('org.reset2faConfirm', { email: a.email }), { danger: true, title: t('org.reset2fa', { email: a.email }), confirmLabel: t('org.reset2faAction') }).then((ok) => {
                       if (ok) void run(() => resetAdminTwoFactor(base, a.id), t('org.saved'))
                     })
                   }}><ShieldOff className="size-3.5" /></Button>

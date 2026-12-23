@@ -66,7 +66,9 @@ export function LiveOverviewBody() {
   const [overview, setOverview] = useState<ApiOverview | null>(null)
   const [devices, setDevices] = useState<ApiDevice[] | null>(null)
   const [license, setLicense] = useState<ApiLicense | null>(null)
-  const [licenseUnread, setLicenseUnread] = useState(false)
+  // Kept with its reason so the "could not check" row can say why.
+  const [licenseFailure, setLicenseFailure] = useState<{ failed: unknown } | null>(null)
+  const licenseUnread = licenseFailure !== null
   const [sources, setSources] = useState<Pick<ActionSources, 'devices' | 'alerts' | 'policies' | 'health'>>({ devices: null, alerts: null, policies: null, health: null })
   const [attempt, setAttempt] = useState(0)
   const [checklistDismissed, setChecklistDismissed] = useState(false)
@@ -80,7 +82,7 @@ export function LiveOverviewBody() {
     const fail = (key: keyof typeof sources) => (error: unknown) => set(key, { failed: error })
     setSources({ devices: null, alerts: null, policies: null, health: null })
     setLicense(null)
-    setLicenseUnread(false)
+    setLicenseFailure(null)
     fetchTenant(base, c.signal).then((v) => { if (!c.signal.aborted) setTenantName(v.name) }).catch(() => {})
     fetchAlerts(base, { status: 'open', signal: c.signal }).then((v) => set('alerts', v), fail('alerts'))
     fetchSites(base, c.signal).then((v) => { if (!c.signal.aborted) setSites(v.sites) }).catch(() => { if (!c.signal.aborted) setSites([]) })
@@ -93,7 +95,7 @@ export function LiveOverviewBody() {
     // The checklist never guesses permissions from the state name: unreadable stays unknown.
     fetchLicense(base, { signal: c.signal, credentials: 'include' })
       .then((v) => { if (!c.signal.aborted) setLicense(v) })
-      .catch(() => { if (!c.signal.aborted) setLicenseUnread(true) })
+      .catch((error: unknown) => { if (!c.signal.aborted) setLicenseFailure({ failed: error }) })
     void (async () => {
       // The map's per-site counts need the fleet; page with the same cap the reports panel
       // uses so a very large fleet cannot stall the landing page.
@@ -175,7 +177,7 @@ export function LiveOverviewBody() {
   const nextStep = checklistSteps?.find((s) => !s.done)?.key
   const showChecklist = !checklistDismissed && checklistSteps != null && overview != null && (overview.devices_online === 0 || completedSteps < checklistSteps.length)
 
-  const licenseSource: Source<ApiLicense> = licenseUnread ? { failed: undefined } : license
+  const licenseSource: Source<ApiLicense> = licenseFailure ?? license
   const actionSources: ActionSources = {
     ...sources,
     license: licenseSource,

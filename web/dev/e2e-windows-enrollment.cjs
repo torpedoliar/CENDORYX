@@ -281,6 +281,10 @@ async function readDownloadText(download) {
           },
         });
       }
+      // Without a readable license the page is read-only and offers no issue card.
+      if (p === '/v1/license' && m === 'GET') {
+        return route.fulfill({ json: { configured: false, state: 'unlicensed', devices_used: 0 } });
+      }
       if (p === '/v1/groups' && m === 'GET') {
         return route.fulfill({
           json: {
@@ -384,10 +388,15 @@ async function readDownloadText(download) {
       assert.deepEqual(leak, { inLocalStorage: false, inSessionStorage: false, inUrl: false });
     }
 
+    async function openWindowsPanel() {
+      await page.getByTestId('enroll-advanced-from-start').locator('summary').first().click();
+      await page.getByRole('radio', { name: 'Windows', exact: true }).click();
+    }
+
     // 1. Fail-closed check: localhost URL blocks issuance and shows link to /settings.
     state.configMode = 'localhost';
     await page.goto(`${dashboard}/?api=${encodeURIComponent(dashboard)}#/enrollment`, { waitUntil: 'domcontentloaded' });
-    await page.getByRole('radio', { name: 'Windows', exact: true }).click();
+    await openWindowsPanel();
     await page.getByTestId('windows-enrollment-tab').waitFor({ timeout: 15000 });
     await page.getByTestId('windows-msi-blocker-banner').waitFor({ timeout: 10000 });
     const localhostBanner = page.getByTestId('windows-readiness-banner');
@@ -399,10 +408,10 @@ async function readDownloadText(download) {
     // 2. Fail-closed check: missing SPKI pins blocks issuance and shows link to /settings.
     state.configMode = 'no_pins';
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByRole('radio', { name: 'Windows', exact: true }).click();
+    await openWindowsPanel();
     const noPinsBanner = page.getByTestId('windows-readiness-banner');
     await noPinsBanner.waitFor({ timeout: 10000 });
-    assert.match(await noPinsBanner.innerText(), /SPKI/i);
+    assert.match(await noPinsBanner.innerText(), /certificate fingerprint/i);
     assert.ok(await noPinsBanner.locator('a[href*="settings"]').count() >= 1);
     assert.equal(await page.getByTestId('windows-issue-button').isDisabled(), true);
     console.log('ok: missing SPKI pins blocks Windows token issuance');
@@ -410,7 +419,7 @@ async function readDownloadText(download) {
     // 3. Ready even when Android APK URL & checksum are completely empty.
     state.configMode = 'ready_no_apk';
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByRole('radio', { name: 'Windows', exact: true }).click();
+    await openWindowsPanel();
     await page.locator('[data-testid="windows-issue-button"]:not([disabled])').waitFor({ timeout: 10000 });
     assert.equal(await page.getByTestId('windows-readiness-banner').count(), 0);
     assert.equal(await page.getByTestId('windows-issue-button').isDisabled(), false);
@@ -561,7 +570,7 @@ async function readDownloadText(download) {
 
     // 10. Reload discards ephemeral token completely.
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await page.getByRole('radio', { name: 'Windows', exact: true }).click();
+    await openWindowsPanel();
     assert.equal(await page.getByTestId('windows-issued-card').count(), 0);
     await assertNoTokenInStorageOrUrl(rawToken);
     console.log('ok: reload discards ephemeral token and nothing leaks to storage or URL');

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type Dispatch, type SetStateAction } from 'react'
 import { Link } from '@tanstack/react-router'
-import { AlertTriangle, Ban, CheckCircle2, Copy, Download, Loader2, Monitor, Plus, ShieldAlert } from 'lucide-react'
+import { AlertTriangle, Ban, Loader2, Monitor, Plus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel } from '../../components/ui'
 import {
@@ -10,9 +10,9 @@ import {
 import { fmtDateTime } from '../../lib/format'
 import { formatUserError } from '../../lib/errors'
 import { useToast } from '../../app/toast'
-import {
-  buildWindowsEnrollCommands, buildWindowsEnrollScript, evaluateWindowsReadiness,
-} from '../../lib/windowsEnrollment'
+import { evaluateWindowsReadiness } from '../../lib/windowsEnrollment'
+import { enrollmentFixSearch } from '../../lib/enrollmentIssues'
+import { WindowsIssuedCommands, WindowsMsiWarning } from './WindowsCommands'
 
 type Load<T> = { k: 'loading' } | { k: 'error'; message: string } | { k: 'ready'; data: T }
 
@@ -113,48 +113,6 @@ export function WindowsEnrollmentTab({
     }
   }
 
-  const commandsResult = useMemo(() => {
-    if (!issued) return null
-    try {
-      const commands = buildWindowsEnrollCommands(issued)
-      const script = buildWindowsEnrollScript(issued)
-      return { ok: true as const, commands, script }
-    } catch (e) {
-      return { ok: false as const, error: e instanceof Error ? e.message : String(e) }
-    }
-  }, [issued])
-
-  const copyCommands = () => {
-    if (!commandsResult?.ok || issued?.status !== 'active') return
-    void navigator.clipboard?.writeText(commandsResult.commands.combinedCommand)
-    toast({ tone: 'ok', title: t('common.copied') })
-  }
-
-  const downloadPs1 = () => {
-    if (!commandsResult?.ok || issued?.status !== 'active') return
-    const { filename, content } = commandsResult.script
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = filename
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    URL.revokeObjectURL(url)
-    toast({ tone: 'ok', title: t('enrollLive.windows.ps1Downloaded', { file: filename }) })
-  }
-
-  const isActive = issued?.status === 'active'
-  const inactiveNotice =
-    issued?.status === 'revoked'
-      ? t('enrollLive.windows.revokedNotice')
-      : issued?.status === 'exhausted'
-        ? t('enrollLive.windows.exhaustedNotice')
-        : issued?.status === 'expired'
-          ? t('enrollLive.windows.expiredNotice')
-          : t('enrollLive.windows.inactiveNotice')
-
   return (
     <div className="space-y-4" data-testid="windows-enrollment-tab">
       {enrollConfig.k === 'ready' && !readiness.ready && (
@@ -176,7 +134,7 @@ export function WindowsEnrollmentTab({
           </ul>
           <p className="mt-2.5">
             {admin?.instance_admin
-              ? <Link to="/settings" className="font-semibold underline underline-offset-2 hover:opacity-80">{t('enrollLive.configIssues.openSettings')} →</Link>
+              ? <Link to="/settings" search={enrollmentFixSearch(readiness.issues)} className="font-semibold underline underline-offset-2 hover:opacity-80">{t('enrollLive.configIssues.openSettings')} →</Link>
               : <span>{t('enrollLive.configIssues.contactAdmin')}</span>}
           </p>
         </div>
@@ -190,19 +148,13 @@ export function WindowsEnrollmentTab({
           </p>
           {admin?.instance_admin && (
             <p className="mt-2">
-              <Link to="/settings" className="font-semibold underline underline-offset-2 hover:opacity-80">{t('enrollLive.configIssues.openSettings')} →</Link>
+              <Link to="/settings" search={enrollmentFixSearch(readiness.issues)} className="font-semibold underline underline-offset-2 hover:opacity-80">{t('enrollLive.configIssues.openSettings')} →</Link>
             </p>
           )}
         </div>
       )}
 
-      <div role="note" data-testid="windows-msi-blocker-banner" className="rounded-card border border-safety/50 bg-safety-soft p-4 text-[12px] text-safety-ink">
-        <div className="flex items-start gap-2 font-semibold">
-          <ShieldAlert className="mt-[1px] size-4 shrink-0" aria-hidden />
-          <span>{t('enrollLive.windows.msiBlockerTitle')}</span>
-        </div>
-        <p className="mt-1.5 leading-relaxed">{t('enrollLive.windows.msiBlockerBody')}</p>
-      </div>
+      <WindowsMsiWarning />
 
       {canIssue ? (
       <Card className="overflow-hidden" data-testid="windows-issue-card">
@@ -293,69 +245,7 @@ export function WindowsEnrollmentTab({
               </div>
             </dl>
 
-            {commandsResult && !commandsResult.ok && (
-              <p role="alert" data-testid="windows-payload-error" className="rounded-ctl border border-danger/30 bg-danger-soft px-3 py-2 text-[12px] text-danger">
-                {t('enrollLive.windows.invalidPayload', { message: commandsResult.error })}
-              </p>
-            )}
-
-            {commandsResult?.ok && (
-              <div className="space-y-2 rounded-ctl border border-line bg-sunken p-3 text-[12px]">
-                <p className="flex items-center gap-1.5 font-semibold text-ink-2">
-                  <CheckCircle2 className="size-3.5 shrink-0" aria-hidden />
-                  {t('enrollLive.windows.step1Title')}
-                </p>
-                <p className="font-semibold text-ink-2">{t('enrollLive.windows.step2Title')}</p>
-                <pre
-                  data-testid="windows-enroll-commands"
-                  className="overflow-x-auto rounded-ctl border border-line bg-surface p-3 font-mono text-[11px] leading-relaxed text-ink whitespace-pre-wrap break-all"
-                >
-                  {commandsResult.commands.combinedCommand}
-                </pre>
-              </div>
-            )}
-
-            {isActive ? (
-              commandsResult?.ok && (
-                <p className="text-[12px] font-medium text-safety-ink">{t('enrollLive.windows.ephemeralHint')}</p>
-              )
-            ) : (
-              <p
-                className="text-[12px] font-medium text-danger"
-                data-testid={issued.status === 'revoked' ? 'windows-revoked-notice' : 'windows-status-notice'}
-              >
-                {inactiveNotice}
-              </p>
-            )}
-
-            {!issued.id && (
-              <p role="alert" data-testid="windows-missing-id-notice" className="text-[12px] text-danger">
-                {t('enrollLive.windows.revokeMissingId')}
-              </p>
-            )}
-
-            <div className="flex flex-wrap gap-2">
-              {commandsResult?.ok && (
-                <>
-                  <Button
-                    variant="primary"
-                    data-testid="windows-copy-commands"
-                    disabled={!isActive}
-                    onClick={copyCommands}
-                  >
-                    <Copy className="size-4" />
-                    {t('enrollLive.windows.copyCommands')}
-                  </Button>
-                  <Button
-                    data-testid="windows-download-ps1"
-                    disabled={!isActive}
-                    onClick={downloadPs1}
-                  >
-                    <Download className="size-4" />
-                    {t('enrollLive.windows.downloadPs1')}
-                  </Button>
-                </>
-              )}
+            <WindowsIssuedCommands issued={issued}>
               {canIssue && (
                 <Button
                   variant="danger"
@@ -368,13 +258,7 @@ export function WindowsEnrollmentTab({
                 </Button>
               )}
               <Button onClick={() => onIssuedChange(null)}>{t('common.close')}</Button>
-            </div>
-
-            {commandsResult?.ok && (
-              <p className="rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-[11px] text-safety-ink" data-testid="windows-ps1-delete-warning">
-                {t('enrollLive.windows.ps1DeleteWarning', { file: commandsResult.script.filename })}
-              </p>
-            )}
+            </WindowsIssuedCommands>
           </div>
         </Card>
       )}

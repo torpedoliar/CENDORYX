@@ -1,6 +1,6 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { AlertTriangle, Ban, CheckCircle2, Copy, Download, Loader2, Plus, RefreshCw, RotateCcw, Terminal } from 'lucide-react'
+import { AlertTriangle, Ban, CheckCircle2, Copy, Download, Loader2, Plus, RefreshCw, Terminal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
 import { QrCode } from '../../components/QrCode'
@@ -8,6 +8,9 @@ import { useConfirmDialog } from '../../components/ConfirmDialog'
 import { createPortal } from 'react-dom'
 import { BatchProgress } from './BatchProgress'
 import { WindowsEnrollmentTab } from './WindowsEnrollmentTab'
+import { AdbScriptInstructions } from './AdbScriptInstructions'
+import { useRevokeZone } from './useRevokeZone'
+import { enrollmentFixSearch } from '../../lib/enrollmentIssues'
 import {
   ApiError, downloadAdbProvisioningScript, fetchEnrollmentConfig, fetchEnrollmentTokens, fetchGroups, fetchLicense,
   issueEnrollmentToken, revokeEnrollmentToken, shortId,
@@ -63,8 +66,6 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
   const [downloadingScript, setDownloadingScript] = useState(false)
   const [scriptError, setScriptError] = useState<string | null>(null)
   const [downloadedScript, setDownloadedScript] = useState<ApiAdbScriptDownload | null>(null)
-  const [revokingBatch, setRevokingBatch] = useState(false)
-  const [batchRevokedCount, setBatchRevokedCount] = useState<number | null>(null)
   const [ttlSeconds, setTtlSeconds] = useState<number>(86400)
   const [maxUses, setMaxUses] = useState<number>(1)
   const [issuing, setIssuing] = useState(false)
@@ -196,22 +197,6 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
     }
   }
 
-  // Destructive action pattern (DESIGN.md): revoke lives in a hazard zone, needs the token's
-  // short id typed back, then waits 5 seconds with Undo before anything reaches the server.
-  const [armed, setArmed] = useState<{ id: string; typed: string; countdown: number | null } | null>(null)
-  const revokeRef = useRef<(id: string) => Promise<void>>(async () => {})
-  useEffect(() => {
-    if (!armed || armed.countdown === null) return
-    if (armed.countdown <= 0) {
-      const id = armed.id
-      setArmed(null)
-      void revokeRef.current(id)
-      return
-    }
-    const timer = setTimeout(() => setArmed((a) => (a && a.countdown !== null ? { ...a, countdown: a.countdown - 1 } : a)), 1000)
-    return () => clearTimeout(timer)
-  }, [armed])
-
   const revoke = async (id: string) => {
     setRevoking(id)
     try {
@@ -229,7 +214,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
     }
   }
 
-  revokeRef.current = revoke
+  const revokeZone = useRevokeZone(revoke)
 
   const qrValue = useMemo(
     () => issued ? JSON.stringify(provisioningPayload(issued)) : '',
@@ -267,7 +252,6 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       a.remove()
       URL.revokeObjectURL(url)
       setDownloadedScript(res)
-      setBatchRevokedCount(null)
       toast({ tone: 'ok', title: t('enrollLive.adbScript.downloaded', { file: res.filename }) })
       await loadTokens()
     } catch (e) {
@@ -285,45 +269,6 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       setDownloadingScript(false)
     }
   }
-
-  const activeBatchTokenIds = useMemo(() => {
-    if (!downloadedScript) return []
-    if (tokens.k !== 'ready') return downloadedScript.tokenIds
-    const byId = new Map(tokens.data.map((tok) => [tok.id, tok]))
-    return downloadedScript.tokenIds.filter((id) => {
-      const existing = byId.get(id)
-      return !existing || existing.status === 'active'
-    })
-  }, [downloadedScript, tokens])
-
-  const revokeBatch = async () => {
-    if (!downloadedScript || revokingBatch || activeBatchTokenIds.length === 0) return
-    if (!(await askConfirm(t('enrollLive.adbScript.revokeBatchConfirm', { count: activeBatchTokenIds.length }), { danger: true }))) return
-    setRevokingBatch(true)
-    try {
-      const settled = await Promise.allSettled(
-        activeBatchTokenIds.map((id) => revokeEnrollmentToken(base, id, { credentials })),
-      )
-      const okCount = settled.filter((r) => r.status === 'fulfilled').length
-      const failed = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')
-      if (okCount === 0 && failed) {
-        throw failed.reason
-      }
-      setBatchRevokedCount(okCount)
-      toast({ tone: 'ok', title: t('enrollLive.adbScript.batchRevoked', { count: okCount }) })
-      await loadTokens()
-    } catch (e) {
-      toast({ tone: 'info', title: formatUserError(e, t) })
-    } finally {
-      setRevokingBatch(false)
-    }
-  }
-
-  const scriptRunCommand = downloadedScript
-    ? (downloadedScript.filename.endsWith('.ps1')
-      ? `powershell -ExecutionPolicy Bypass -File .\\${downloadedScript.filename}`
-      : `chmod 600 ./${downloadedScript.filename} && bash ./${downloadedScript.filename}`)
-    : ''
 
   return (
     <div className="mx-4 mb-6 space-y-4 sm:mx-6">
@@ -398,8 +343,8 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                     </td>
                     <td className="px-5 py-2.5 text-right">
                       <Button size="sm" variant="ghost" onClick={() => setBatchId(tok.id)}>{t('enrollLive.batchProgress')}</Button>
-                      {canWrite && tok.status !== 'revoked' && armed?.id !== tok.id && (
-                        <Button size="sm" variant="ghost" className="text-danger" disabled={revoking === tok.id || armed != null} onClick={() => setArmed({ id: tok.id, typed: '', countdown: null })} data-testid="enrollment-revoke">
+                      {canWrite && tok.status !== 'revoked' && revokeZone.armedId !== tok.id && (
+                        <Button size="sm" variant="ghost" className="text-danger" disabled={revoking === tok.id || revokeZone.armedId != null} onClick={() => revokeZone.arm(tok.id)} data-testid="enrollment-revoke">
                           <Ban className="size-3.5" />{t('enrollLive.revoke')}
                         </Button>
                       )}
@@ -408,42 +353,9 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                       )}
                     </td>
                   </tr>
-                  {armed?.id === tok.id && (
+                  {revokeZone.armedId === tok.id && (
                     <tr className="border-b border-line">
-                      <td colSpan={6} className="px-5 py-3">
-                        <div className="overflow-hidden rounded-ctl border border-danger/30 bg-danger-soft">
-                          <div className="hazard h-1.5" aria-hidden />
-                          <div className="px-3 py-2.5">
-                            <div className="flex items-start gap-1.5 text-[12px] font-semibold text-danger">
-                              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />{t('enrollLive.revokeConfirm')}
-                            </div>
-                            {armed.countdown === null ? (
-                              <div className="mt-2 flex flex-wrap items-end gap-2">
-                                <label className="flex min-w-[220px] flex-1 flex-col gap-1.5">
-                                  <span className="label-mech text-danger">{t('enrollLive.revokeType', { id: shortId(tok.id) })}</span>
-                                  <input
-                                    value={armed.typed} autoFocus spellCheck={false} autoComplete="off"
-                                    onChange={(e) => setArmed({ ...armed, typed: e.target.value })}
-                                    className="h-9 w-full rounded-ctl border border-danger/40 bg-surface px-3 font-mono text-[13px] outline-none focus:border-danger"
-                                  />
-                                </label>
-                                <Button size="sm" variant="danger" disabled={armed.typed.trim().toLowerCase() !== shortId(tok.id).toLowerCase()} onClick={() => setArmed({ ...armed, countdown: 5 })}>
-                                  <Ban className="size-3.5" />{t('enrollLive.revoke')}
-                                </Button>
-                                <Button size="sm" variant="ghost" onClick={() => setArmed(null)}>{t('enrollLive.revokeCancel')}</Button>
-                              </div>
-                            ) : (
-                              <div className="mt-2" role="alert">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="text-[13px] font-semibold text-danger">{t('enrollLive.revokeIn', { s: armed.countdown })}</span>
-                                  <Button size="sm" variant="primary" onClick={() => setArmed(null)}><RotateCcw className="size-3.5" />{t('device.undo')}</Button>
-                                </div>
-                                <progress className="mt-2 h-1.5 w-full accent-[var(--danger)]" max={5} value={armed.countdown} />
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      </td>
+                      <td colSpan={6} className="px-5 py-3">{revokeZone.zone}</td>
                     </tr>
                   )}
                   </Fragment>
@@ -495,7 +407,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
             </ul>
             <p className="mt-2.5">
               {admin?.instance_admin
-                ? <Link to="/settings" className="font-semibold underline underline-offset-2 hover:opacity-80">{t('enrollLive.configIssues.openSettings')} →</Link>
+                ? <Link to="/settings" search={enrollmentFixSearch(enrollConfig.k === 'ready' ? enrollConfig.data.issues : [])} className="font-semibold underline underline-offset-2 hover:opacity-80">{t('enrollLive.configIssues.openSettings')} →</Link>
                 : <span>{t('enrollLive.configIssues.contactAdmin')}</span>}
             </p>
           </div>
@@ -637,7 +549,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                   )}
                   <p className="mt-1.5">
                     {admin?.instance_admin
-                      ? <Link to="/settings" className="font-semibold underline underline-offset-2 hover:opacity-80">{t('enrollLive.configIssues.openSettings')} →</Link>
+                      ? <Link to="/settings" search={enrollmentFixSearch(enrollConfig.k === 'ready' ? enrollConfig.data.issues : [])} className="font-semibold underline underline-offset-2 hover:opacity-80">{t('enrollLive.configIssues.openSettings')} →</Link>
                       : <span>{t('enrollLive.configIssues.contactAdmin')}</span>}
                   </p>
                 </div>
@@ -723,7 +635,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
                   if (issued.expires_at && Date.parse(issued.expires_at) <= Date.now()) return
                   const fresh = await loadEnrollConfig()
                   if (!fresh || fresh.ready_for_blank_qr !== true || !canProvisionBlankDevice(issued)) return
-                  if (!(await askConfirm(t('enrollLive.printWarning')))) return
+                  if (!(await askConfirm(t('enrollLive.printWarning'), { title: t('enrollLive.printBatch'), confirmLabel: t('enrollLive.printBatch') }))) return
                   window.print()
                 })()}>{t('enrollLive.printBatch')}</Button>}
                 <Button onClick={() => { setIssued(null); setWifi(v => ({ ...v, password: '' })) }}>{t('common.close')}</Button>
@@ -810,54 +722,14 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
               </p>
             )}
             {downloadedScript && (
-              <div data-testid="adb-script-instructions" className="space-y-2 rounded-ctl border border-line bg-sunken p-3 text-[12px]">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="label-mech">{t('enrollLive.adbScript.runTitle')}</span>
-                  {downloadedScript.expiresAt && (
-                    <span className="font-mono text-[11px] text-ink-3">
-                      {t('enrollLive.adbScript.tokenMeta', {
-                        count: downloadedScript.deviceCount,
-                        expires: fmtDateTime(Date.parse(downloadedScript.expiresAt)),
-                      })}
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-2">
-                  <code className="min-w-0 flex-1 overflow-x-auto rounded-ctl border border-line bg-surface px-2.5 py-1.5 font-mono text-[11px] text-ink">
-                    {scriptRunCommand}
-                  </code>
-                  <Button size="sm" onClick={() => copy(scriptRunCommand)}>
-                    <Copy className="size-3.5" />{t('enrollLive.adbScript.copyCommand')}
-                  </Button>
-                </div>
-                <p className="text-[11px] text-ink-2">{t('enrollLive.adbScript.prereqReminder')}</p>
-                <p className="text-[11px] text-ink-3">
-                  {t('enrollLive.adbScript.leftoverWarning', { file: downloadedScript.filename })}
-                </p>
-                {downloadedScript.tokenIds.length > 0 && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
-                    {activeBatchTokenIds.length > 0 ? (
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        data-testid="adb-script-revoke-batch"
-                        disabled={revokingBatch}
-                        onClick={() => void revokeBatch()}
-                      >
-                        {revokingBatch
-                          ? t('enrollLive.adbScript.revokingBatch')
-                          : t('enrollLive.adbScript.revokeBatch', { count: activeBatchTokenIds.length })}
-                      </Button>
-                    ) : (
-                      <span className="text-[11px] text-ink-3">
-                        {batchRevokedCount !== null
-                          ? t('enrollLive.adbScript.batchRevoked', { count: batchRevokedCount })
-                          : t('enrollLive.adbScript.allBatchHandled')}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
+              <AdbScriptInstructions
+                key={downloadedScript.tokenIds.join(',')}
+                base={base}
+                credentials={credentials}
+                script={downloadedScript}
+                tokens={tokens.k === 'ready' ? tokens.data : undefined}
+                onRevoked={loadTokens}
+              />
             )}
           </div>
         </Card>

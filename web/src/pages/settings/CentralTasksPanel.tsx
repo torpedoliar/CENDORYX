@@ -77,6 +77,7 @@ export function CentralTasksPanel({ base }: { base: string }) {
     if (!EXECUTABLE.has(task.action_type)) return
     const ok = await askConfirm(t('instance.centralTasks.approveConfirm', { action: task.action_type }), {
       title: t('instance.centralTasks.approveTitle'),
+      confirmLabel: t('instance.centralTasks.approve'),
     })
     if (!ok) return
     await run(() => approveCentralTask(base, task.id), t('instance.centralTasks.approved'))

@@ -96,7 +96,7 @@ const check = (label, actual, expectedValue) => {
     // T13.c: the Reports page renders a fleet chart from the devices API, not a sample.
     const list = JSON.parse((await apiFetch('/v1/devices?page_size=100')).body);
     await page.goto(`${dashboard}/?api=${api}#/reports`, { waitUntil: 'domcontentloaded' });
-    await page.getByText('Live fleet snapshot', { exact: true }).first().waitFor({ timeout: 20000 });
+    await page.getByText('Fleet snapshot', { exact: true }).first().waitFor({ timeout: 20000 });
     const countText = String(list.devices.length);
     let shown = false;
     for (let i = 0; i < 30; i++) {
@@ -105,7 +105,7 @@ const check = (label, actual, expectedValue) => {
       await page.waitForTimeout(500);
     }
     check('fleet chart shows the API device count', shown, true);
-    check('fleet chart is not the sample banner', await page.getByText('Live fleet snapshot', { exact: true }).count(), 1);
+    check('fleet chart is not the sample banner', await page.getByText('Fleet snapshot', { exact: true }).count(), 1);
 
     // T13.a: the settings card reads and writes the server row.
     await page.goto(`${dashboard}/?api=${api}#/settings?tab=server`, { waitUntil: 'domcontentloaded' });
