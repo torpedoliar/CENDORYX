@@ -8,7 +8,6 @@ import { FormRow, inputCls } from '../../components/Modal'
 import { tenant } from '../../mock/data'
 import { resolveApiBase } from '../../lib/api'
 import { LicenseCard } from './LicenseCard'
-import { LicenseReminderBanners } from '../../components/LicenseReminderBanners'
 import { LiveSettingsCard } from './LiveSettingsCard'
 import { InstanceSettingsCard } from './InstanceSettingsCard'
 import { CentralTasksPanel } from './CentralTasksPanel'
@@ -97,10 +96,7 @@ export function SettingsPage() {
         )}
         <PageHeader title={t('settings.title')} subtitle={t('settings.subtitle')} />
         <div className="mb-4"><SettingsTabs settingsTab={tab} /></div>
-        {tab === 'license' && <>
-          <LicenseReminderBanners />
-          <LicenseCard />
-        </>}
+        {tab === 'license' && <LicenseCard />}
         {tab === 'server' && <>
           <InstanceSettingsCard initialTab={search.panel} />
           <div className="mx-auto max-w-[1180px] px-4 pb-5 sm:px-6">

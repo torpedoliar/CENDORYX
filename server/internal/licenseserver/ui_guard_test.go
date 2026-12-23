@@ -272,7 +272,9 @@ func TestUICustomerDetailCountsSetOnlyServer(t *testing.T) {
   assert(getEl('ck-seats').textContent === '0 / 25', 'seats: ' + getEl('ck-seats').textContent);
   assert(getEl('ck-expiry').textContent !== '—', 'nearest expiry missing');
   const msg = getEl('lic-hist-msg');
-  assert(msg.textContent.includes('berupa paket'), 'set-only server described as unlicensed: ' + msg.textContent);
+  assert(/Essential · 25 jatah · berlaku sampai \S+/.test(msg.textContent), 'set-only server without its summary: ' + msg.textContent);
+  assert(getEl('lic-hist-note').classList.contains('hidden'), 'one-license rule shown for packages');
+  assert(getEl('ctab-n-licenses').classList.contains('hidden'), 'zero license records counted for packages');
 `)
 }
 
@@ -283,6 +285,6 @@ func TestUICustomerPageSurvivesReload(t *testing.T) {
 	f.run(t, f.h.opEmail, f.h.opPass, f.h.opTOTP, `
   await tick(30);
   assert(getEl('section-title').textContent === 'Guard Cust', 'title after reload: ' + getEl('section-title').textContent);
-  assert(getEl('lic-hist-msg').textContent.includes('berupa paket'), 'history after reload: ' + getEl('lic-hist-msg').textContent);
+  assert(getEl('lic-hist-msg').textContent.includes('25 jatah'), 'history after reload: ' + getEl('lic-hist-msg').textContent);
 `)
 }

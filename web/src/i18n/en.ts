@@ -3506,7 +3506,7 @@ export const en = {
       "license_server_unreachable": "The License Server could not be reached or returned a server error. Check the HTTPS URL and network connectivity, then try again.",
       "license_unavailable": "License state is currently unavailable.",
       "license_error": "License update failed.",
-      "code_used": "This code has already been redeemed. Ask the License Server operator for a new code or to issue a new license for this installation, then click Check now.",
+      "code_used": "This code has already been redeemed. Ask the License Server operator for a new code, then enter that one.",
       "code_expired": "This code has expired. Ask the License Server operator for a new registration or activation code.",
       "code_revoked": "This code was revoked by the License Server operator. Ask the operator for a new code.",
       "registration_code_not_found": "The registration code was not recognized by the License Server. Check the code or ask the operator for a new one.",

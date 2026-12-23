@@ -417,7 +417,7 @@ async function readDownloadText(download) {
         if (!tok) {
           return route.fulfill({ status: 404, json: { status: 'not_found', reason: 'not found' } });
         }
-        if (tok.id === state.failRevokeId) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"status":"error"}' });
+        if (state.failRevokeId === '*' || tok.id === state.failRevokeId) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"status":"error"}' });
         tok.status = 'revoked';
         tok.revoked_at = '2026-12-03T15:05:00Z';
         return route.fulfill({ json: tok });
@@ -532,12 +532,18 @@ async function readDownloadText(download) {
     await revokeBatchBtn.click();
     await page.getByTestId('confirm-dialog-cancel').click();
     assert.equal(state.tokens.filter((t) => t.status === 'revoked').length, 0, 'cancelling batch revoke must leave all tokens active');
-    // One of the two revokes fails: a warning with the count, never the success message; retry finishes it.
-    state.failRevokeId = state.tokens[0].id; // the mock lists newest first
+    // Both revokes fail: the warning carries the cause.
+    state.failRevokeId = '*';
     await revokeBatchBtn.click();
     await page.getByTestId('confirm-dialog-proceed').click();
     const failedBox = page.getByTestId('adb-script-revoke-failed');
     await failedBox.waitFor({ timeout: 10000 });
+    assert.match(await failedBox.innerText(), /Detail: HTTP 500/);
+    assert.equal(state.tokens.filter((t) => t.status === 'revoked').length, 0);
+    // One of the two still fails on retry: a count, never the success message; the next retry finishes it.
+    state.failRevokeId = state.tokens[0].id; // the mock lists newest first
+    await failedBox.getByRole('button').click();
+    await failedBox.getByText(/^1 token/).waitFor({ timeout: 10000 });
     assert.match(await failedBox.innerText(), /1 token\(s\) could not be revoked|1 token gagal dicabut/);
     assert.equal(await page.getByText(/Revoked \d+ batch token|\d+ token batch dicabut/).count(), 0, 'partial failure must not report success');
     assert.equal(state.tokens.filter((t) => t.status === 'revoked').length, 1);

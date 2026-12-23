@@ -322,6 +322,49 @@ async function mount(browser, dashboard, lang, state) {
       console.log('ok: revoked card reconnect flow shows clear Indonesian error guidance');
       await context.close();
     }
+
+    // A refused Kode Koneksi shows right under the input, which stays ready for a new one.
+    {
+      const state = { body: cases.find((c) => c.name === 'belum-terhubung').body };
+      state.update = (route) => route.fulfill({ status: 409, json: { status: 'code_used', reason: 'registration code has already been redeemed' } });
+      const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      const input = page.getByTestId('connection-code-input');
+      await input.fill('CDX1.' + Buffer.from(JSON.stringify({ u: SERVER, k: 'CDX-REG-USED-0001', f: 'a'.repeat(64) })).toString('base64url'));
+      await page.getByTestId('connection-code-check').click();
+      await page.getByTestId('connection-code-consent').check();
+      await page.getByTestId('connection-code-confirm').click();
+      const error = page.getByTestId('connection-code-error');
+      await error.getByText('Kode sudah pernah dipakai.').waitFor();
+      assert.equal(await error.getAttribute('role'), 'alert');
+      assert.ok(!(await error.innerText()).includes('Periksa sekarang'), 'nothing is connected yet: there is no Check now');
+      assert.equal(await input.inputValue(), '');
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-testid')), 'connection-code-input');
+      assert.equal(await page.getByText('Kode sudah pernah dipakai.').count(), 1, 'the refusal is shown once');
+      await input.fill('CDX1.x');
+      assert.equal(await error.count(), 0, 'typing a new code clears the error');
+      assert.deepEqual(pageErrors, []);
+      console.log('ok: refused connection code shows under the input and keeps it ready');
+      await context.close();
+    }
+
+    // Check now turns an expired card active: no stale red banner, the ended package stays as a note.
+    {
+      const ended = { id: 'expired:p1', kind: 'expired', severity: 'danger', package_kind: 'seats', seats: 5, edition: 'professional', expires_at: iso(-1) };
+      const state = { body: lic('expired', { ...full, reminders: [ended] }) };
+      state.checkNow = (route) => { state.body = lic('valid', { ...full, reminders: [ended] }); return route.fulfill({ json: { result: 'ok', at: new Date().toISOString(), message: 'ok' } }); };
+      const { context, page, pageErrors } = await mount(browser, dashboard, 'id', state);
+      const note = page.getByTestId('license-reminder-expired');
+      await note.waitFor();
+      assert.equal(await note.getAttribute('role'), 'alert', 'with nothing active the ended package is an error');
+      assert.equal(await page.getByText('Lisensi atau paket berakhir').count(), 1);
+      await page.getByTestId('license-check-now').click();
+      await page.getByTestId('license-hero-title').filter({ hasText: 'Lisensi aktif' }).waitFor();
+      assert.equal(await page.getByText('Lisensi atau paket berakhir').count(), 0, 'stale expired banner');
+      assert.equal(await note.getAttribute('role'), 'status', 'with an active package it is information');
+      assert.deepEqual(pageErrors, []);
+      console.log('ok: an active license shows no expired banner, the ended package is a note');
+      await context.close();
+    }
   } finally {
     await browser.close();
     server.close();

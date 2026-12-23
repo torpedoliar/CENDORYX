@@ -24,7 +24,7 @@ export function AdbScriptInstructions({ base, credentials, script, tokens, onRev
   const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
   const [revoking, setRevoking] = useState(false)
   const [revoked, setRevoked] = useState<string[]>([])
-  const [partlyFailed, setPartlyFailed] = useState(false)
+  const [failCause, setFailCause] = useState('')
 
   const activeIds = script.tokenIds.filter((id) => {
     if (revoked.includes(id)) return false
@@ -47,7 +47,8 @@ export function AdbScriptInstructions({ base, credentials, script, tokens, onRev
       const done = activeIds.filter((_, i) => settled[i].status === 'fulfilled')
       setRevoked((prev) => [...prev, ...done])
       // Any token left over is still usable: warn instead of reporting success.
-      setPartlyFailed(done.length < activeIds.length)
+      const refused = settled.find((r) => r.status === 'rejected')
+      setFailCause(refused ? formatUserError(refused.reason, t) : '')
       if (done.length === activeIds.length) toast({ tone: 'ok', title: t('enrollLive.adbScript.batchRevoked', { count: done.length }) })
       if (done.length > 0) await onRevoked?.()
     } catch (e) {
@@ -85,13 +86,14 @@ export function AdbScriptInstructions({ base, credentials, script, tokens, onRev
       <p className="text-[11px] text-ink-3">{t('enrollLive.adbScript.leftoverWarning', { file: script.filename })}</p>
       {script.tokenIds.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-2">
-          {activeIds.length > 0 && partlyFailed ? (
+          {activeIds.length > 0 && failCause ? (
             <div role="alert" data-testid="adb-script-revoke-failed" className="flex w-full flex-wrap items-center gap-2 rounded-ctl border border-safety/50 bg-safety-soft px-3 py-2 text-safety-ink">
               <AlertTriangle className="size-4 shrink-0" aria-hidden />
               <span className="min-w-0 flex-1 font-semibold">{t('enrollLive.adbScript.revokeFailed', { count: activeIds.length })}</span>
               <Button size="sm" variant="danger" disabled={revoking} onClick={() => void revokeBatch(true)}>
                 {revoking ? t('enrollLive.adbScript.revokingBatch') : t('enrollLive.adbScript.revokeRetry')}
               </Button>
+              <p className="w-full whitespace-pre-line text-[11px]">{failCause}</p>
             </div>
           ) : activeIds.length > 0 ? (
             <Button size="sm" variant="danger" data-testid="adb-script-revoke-batch" disabled={revoking} onClick={() => void revokeBatch()}>

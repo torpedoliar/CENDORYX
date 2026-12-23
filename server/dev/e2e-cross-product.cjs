@@ -28,6 +28,7 @@ const image = process.env.E2E_IMAGE || 'postgres:16'
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cendoryx-e2e-cross-'))
 const server = path.resolve(__dirname, '..')
 const AGENT_HOST = 'mdm.e2e.test'
+const DASHBOARD_HOST = 'app.e2e.test' // a separate host, as behind a public-certificate proxy, so the QR is not locked
 const LS_HOST = 'ls.e2e.test'
 const run = 'e2ex-' + crypto.randomBytes(3).toString('hex')
 const dbPass = 'local-development-only'
@@ -104,7 +105,7 @@ async function nextTotp(ls) {
 // ---------- browser ----------
 let browser
 async function newPage(lang) {
-  const context = await browser.newContext({ viewport: { width: 1366, height: 900 }, acceptDownloads: true, locale: 'id-ID' })
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, acceptDownloads: true, locale: 'id-ID' })
   if (lang) await context.addInitScript((l) => localStorage.setItem('cendoryx.lang', l), lang)
   const page = await context.newPage()
   page.setDefaultTimeout(20000)
@@ -113,8 +114,13 @@ async function newPage(lang) {
 }
 let shotNo = 0
 let current
+// The viewport is grown to the page height instead of fullPage, which tears fixed sidebars and dialogs.
 async function shot(page, name) {
-  if (shots) await page.screenshot({ path: path.join(shots, `${String(++shotNo).padStart(2, '0')}-${name}.png`), fullPage: true })
+  if (!shots) return
+  const size = page.viewportSize()
+  await page.setViewportSize({ width: size.width, height: Math.max(size.height, await page.evaluate(() => document.documentElement.scrollHeight)) })
+  await page.screenshot({ path: path.join(shots, `${String(++shotNo).padStart(2, '0')}-${name}.png`) })
+  await page.setViewportSize(size)
 }
 const api = (page, route) => page.evaluate(async (r) => {
   const res = await fetch(r, { credentials: 'include' })
@@ -190,6 +196,7 @@ async function connectionCode(ls, label) {
   await ls.page.locator('#reg-code-label').fill(label)
   await ls.page.locator('#koneksi-submit').click()
   await ls.page.locator('#koneksi-code').waitFor()
+  await shot(ls.page, 'ls-kode-koneksi')
   const code = await ls.page.locator('#koneksi-code').textContent()
   const decoded = JSON.parse(Buffer.from(code.slice(5), 'base64url').toString('utf8'))
   assert.equal(decoded.u, ls.publicURL)
@@ -263,7 +270,7 @@ async function setupMDM(mdm, org) {
   await page.getByLabel('Ulangi kata sandi', { exact: true }).fill(adminPass)
   await next()
   // Production has an HTTPS reverse proxy in front of the dashboard; the agent APK address derives from it.
-  await page.getByLabel('URL dashboard', { exact: true }).fill(`https://${AGENT_HOST}`)
+  await page.getByLabel('URL dashboard', { exact: true }).fill(`https://${DASHBOARD_HOST}`)
   await page.getByLabel('Alamat perangkat (host:port)', { exact: true }).fill(`${AGENT_HOST}:${mdm.agentPort}`)
   await next()
   await page.getByRole('button', { name: 'Selesaikan setup' }).click()
@@ -288,6 +295,7 @@ const mdmLicense = async (mdm) => (await api(mdm.page, '/v1/license')).body
 async function pasteCode(mdm, code) {
   await licensePage(mdm)
   await mdm.page.getByTestId('connection-code-input').fill(code)
+  await shot(mdm.page, 'mdm-tempel-kode')
   await mdm.page.getByTestId('connection-code-check').click()
   await mdm.page.getByTestId('connection-code-review').waitFor()
 }
@@ -396,7 +404,7 @@ async function main() {
   const pending = await installations(lsA)
   assert.equal(pending.length, 1)
   const mdm1Inst = pending[0]
-  assert.equal(mdm1Inst.id, (await api(mdm1.page, '/v1/system/health')).body?.identity?.instance_id ?? mdm1Inst.id)
+  assert.equal(mdm1Inst.id, (await api(mdm1.page, '/v1/instance/health')).body.identity.instance_id)
   const serverName = mdm1Inst.name || mdm1Inst.id.slice(0, 8)
   await giveLicense(lsA, serverName, 5)
   await checkNow(mdm1)
@@ -406,6 +414,7 @@ async function main() {
   await shot(mdm1.page, 'mdm-lisensi-aktif')
   await openCustomer(lsA)
   await lsA.page.locator('#installations-by-customer tbody tr', { hasText: '5 jatah' }).waitFor()
+  await lsA.page.locator('#lic-hist-msg').filter({ hasText: /Profesional · 5 jatah · berlaku sampai/ }).waitFor()
   await shot(lsA.page, 'ls-server-berlisensi')
   ok('(c) Beri lisensi -> MDM active with 5 seats; License Server shows 5 seats')
 
@@ -419,6 +428,14 @@ async function main() {
   assert.equal(reported.seats_used, 1, 'License Server seats_used')
   await openCustomer(lsA)
   await shot(lsA.page, 'ls-jatah-terpakai-1')
+  await lsA.page.goto(`${lsA.url}/#overview`)
+  await lsA.page.reload()
+  await lsA.page.waitForLoadState('networkidle')
+  await shot(lsA.page, 'ls-beranda')
+  await goto(mdm1, '/overview')
+  await mdm1.page.locator('main h1').first().waitFor()
+  await sleep(2000)
+  await shot(mdm1.page, 'mdm-beranda')
   ok('(d) phone enrolled through the real endpoint; 1 of 5 used on both sides')
 
   // (g) refusals, on a second, still unconnected MDM.
@@ -432,14 +449,23 @@ async function main() {
   const spare = await connectionCode(lsA, 'Kode cadangan')
   const tampered = 'CDX1.' + Buffer.from(JSON.stringify({ u: spare.u, k: spare.k, f: foreign.f })).toString('base64url')
   const messages = []
-  for (const [name, code] of [['kode-terpakai', first.code], ['kode-kedaluwarsa', expired.code], ['ls-lain', foreign.code], ['sidik-jari-beda', tampered]]) {
+  for (const [name, code, status, says] of [
+    ['kode-terpakai', first.code, 409, /Kode sudah pernah dipakai\. Minta kode baru/],
+    ['kode-kedaluwarsa', expired.code, 422, /Kode sudah kedaluwarsa\./],
+    ['ls-lain', foreign.code, 422, /kunci otoritas bawaan instalasi ini tidak mempercayai server tersebut/],
+    ['sidik-jari-beda', tampered, 422, /sidik jari otoritas server tidak cocok/],
+  ]) {
     current = mdm2.page
     await pasteCode(mdm2, code)
     const response = await confirmCode(mdm2)
-    assert.ok(response.status() >= 400, `${name} accepted: ${response.status()}`)
-    const note = mdm2.page.locator('main p[role="status"]')
+    assert.equal(response.status(), status, name)
+    const note = mdm2.page.getByTestId('connection-code-error')
     await note.waitFor()
     const text = await note.innerText()
+    assert.match(text, says, name)
+    const input = mdm2.page.getByTestId('connection-code-input')
+    assert.equal(await input.inputValue(), '', `${name}: input must be ready for a new code`)
+    assert.ok(await input.evaluate((el) => el === document.activeElement), `${name}: input must have focus`)
     messages.push(`${name}: HTTP ${response.status()} "${text.replace(/\s+/g, ' ')}"`)
     await shot(mdm2.page, `mdm2-ditolak-${name}`)
     await licensePage(mdm2)
@@ -496,6 +522,7 @@ async function main() {
   await lsA.page.locator('#void-submit').click()
   await lsA.page.locator('#void-modal').waitFor({ state: 'hidden' })
   await lsA.page.locator('#void-banner-text').filter({ hasText: 'Lisensi kedaluwarsa' }).waitFor()
+  await lsA.page.locator('#lic-hist-msg').filter({ hasText: 'Tidak ada paket aktif.' }).waitFor()
   await shot(lsA.page, 'ls-dibatalkan')
   await checkNow(mdm1)
   await shot(mdm1.page, 'mdm-dibatalkan')
@@ -522,6 +549,7 @@ async function main() {
   await checkNow(mdm1)
   await shot(mdm1.page, 'mdm-pulih')
   assert.equal(await hero(mdm1), 'Lisensi aktif')
+  assert.equal(await mdm1.page.getByText('Lisensi atau paket berakhir').count(), 0, 'no expired banner once a package is active')
   lic = await mdmLicense(mdm1)
   assert.deepEqual([lic.state, lic.seats, lic.devices_used], ['valid', 5, 1])
   ok('(f) following those steps restores the license')

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 import { AlertTriangle, Ban, Check, Clock, Copy, KeyRound, Link2, RefreshCw } from 'lucide-react'
 import { Badge, Button, Card, MechLabel, cx } from '../../components/ui'
 import { useConfirmDialog } from '../../components/ConfirmDialog'
+import { LicenseReminderBanners } from '../../components/LicenseReminderBanners'
 import {
   ackLicenseNotice,
   ApiError,
@@ -64,6 +65,8 @@ export function LicenseCard() {
   const [parsedConn, setParsedConn] = useState<ParsedConnectionCode | null>(null)
   const [connError, setConnError] = useState<ConnectionCodeError | ''>('')
   const [connConsent, setConnConsent] = useState(false)
+  const [connFailure, setConnFailure] = useState('')
+  const codeInput = useRef<HTMLTextAreaElement>(null)
   const [justConnected, setJustConnected] = useState(false)
   const { ask: askConfirm, dialog: confirmDialog } = useConfirmDialog()
 
@@ -115,7 +118,7 @@ export function LicenseCard() {
     return () => c.abort()
   }, [base, mode, license?.managed, licenseInstanceId])
 
-  async function apply(body: Parameters<typeof updateLicense>[1]): Promise<boolean> {
+  async function apply(body: Parameters<typeof updateLicense>[1], onError: (text: string) => void = setMessage): Promise<boolean> {
     if (!base) return false
     setBusy(true)
     setMessage('')
@@ -142,11 +145,11 @@ export function LicenseCard() {
       // generic "license error": one means the pasted value was wrong, the other means the
       // authority is not part of the built-in roots (an official package is required).
       if (error instanceof ApiError && error.code === 'authority_fingerprint_mismatch') {
-        setMessage(t('settings.license.registerFingerprintMismatch'))
+        onError(t('settings.license.registerFingerprintMismatch'))
       } else if (error instanceof ApiError && error.code === 'untrusted_authority') {
-        setMessage(t('settings.license.registerUntrustedAuthority'))
+        onError(t('settings.license.registerUntrustedAuthority'))
       } else {
-        setMessage(formatUserError(error, t, 'settings.license.applyFailed'))
+        onError(formatUserError(error, t, 'settings.license.applyFailed'))
       }
       return false
     } finally { setBusy(false) }
@@ -158,14 +161,15 @@ export function LicenseCard() {
     setConnectOpen(true)
   }
 
-  async function register(b: { url: string; code: string; fingerprint: string }) {
-    const ok = await apply({ action: 'register', url: b.url, code: b.code, expected_authority_fingerprint: b.fingerprint })
+  async function register(b: { url: string; code: string; fingerprint: string }, onError?: (text: string) => void) {
+    const ok = await apply({ action: 'register', url: b.url, code: b.code, expected_authority_fingerprint: b.fingerprint }, onError)
     if (ok) { setConnectOpen(false); setCheckNote(null); setJustConnected(true) }
     return ok
   }
 
   function inspectConnectionCode() {
     setMessage('')
+    setConnFailure('')
     setConnConsent(false)
     const res = parseConnectionCode(connCode)
     if (!res.ok) {
@@ -184,6 +188,7 @@ export function LicenseCard() {
     setParsedConn(null)
     setConnError('')
     setConnConsent(false)
+    setConnFailure('')
     setMessage('')
   }
 
@@ -195,7 +200,8 @@ export function LicenseCard() {
     setConnCode('')
     setConnConsent(false)
     setConnError('')
-    await register(payload)
+    // A refused code is shown under the input, which is left ready for a new one.
+    if (!(await register(payload, setConnFailure))) codeInput.current?.focus()
   }
 
   async function activateCode(b: { url: string; code: string }) {
@@ -311,6 +317,7 @@ export function LicenseCard() {
 
   return (
     <div className="mx-auto max-w-[1180px] px-4 pt-5 sm:px-6">
+      <LicenseReminderBanners license={license} />
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-5 py-3">
           <KeyRound className="size-4 text-ink-2" />
@@ -346,19 +353,20 @@ export function LicenseCard() {
                   <label className="grid gap-1.5">
                     <span className="label-mech">{t('settings.license.ui.connectionCode.label')}</span>
                     <textarea
+                      ref={codeInput}
                       data-testid="connection-code-input"
                       rows={3}
                       autoComplete="off"
                       spellCheck={false}
                       placeholder={t('settings.license.ui.connectionCode.placeholder')}
                       value={connCode}
-                      onChange={(e) => { setConnCode(e.currentTarget.value); if (connError) setConnError('') }}
+                      onChange={(e) => { setConnCode(e.currentTarget.value); setConnError(''); setConnFailure('') }}
                       className="w-full rounded-ctl border border-line-strong bg-surface px-3 py-2 font-mono text-[13px] outline-none focus:border-ink"
                     />
                   </label>
-                  {connError && (
-                    <p role="alert" data-testid="connection-code-error" className="rounded-ctl border border-danger/30 bg-danger-soft px-3 py-2 text-[13px] text-danger">
-                      {t('settings.license.ui.connectionCode.errors.' + connError)}
+                  {(connError || connFailure) && (
+                    <p role="alert" data-testid="connection-code-error" className="whitespace-pre-line rounded-ctl border border-danger/30 bg-danger-soft px-3 py-2 text-[13px] text-danger">
+                      {connError ? t('settings.license.ui.connectionCode.errors.' + connError) : connFailure}
                     </p>
                   )}
                   <div className="flex justify-center">

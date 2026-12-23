@@ -3509,7 +3509,7 @@ export const id: Shape<typeof en> = {
       "license_server_unreachable": "License Server tidak dapat dihubungi atau mengembalikan galat server. Periksa URL HTTPS dan koneksi jaringan lalu coba lagi.",
       "license_unavailable": "Status lisensi sedang tidak tersedia.",
       "license_error": "Pembaruan lisensi gagal.",
-      "code_used": "Kode sudah pernah dipakai. Minta operator License Server membuat kode baru atau menerbitkan lisensi baru untuk instalasi ini, lalu klik Periksa sekarang.",
+      "code_used": "Kode sudah pernah dipakai. Minta kode baru ke operator License Server, lalu masukkan kode itu.",
       "code_expired": "Kode sudah kedaluwarsa. Minta kode registrasi atau kode aktivasi baru ke operator License Server.",
       "code_revoked": "Kode ini sudah dicabut oleh operator License Server. Minta kode baru ke operator.",
       "registration_code_not_found": "Kode registrasi tidak dikenali oleh License Server. Periksa kembali kode atau minta kode baru dari operator.",

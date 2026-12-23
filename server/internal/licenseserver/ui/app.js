@@ -2513,6 +2513,7 @@
     const nHist = insts.reduce((n, i) => n + ((state.licHist[i.id] && state.licHist[i.id].list.length) || 0), 0);
     $('ctab-n-installs').textContent = String(insts.length);
     $('ctab-n-licenses').textContent = String(nHist);
+    $('ctab-n-licenses').classList.toggle('hidden', !nHist); // package servers have no license records to count
     $('ctab-n-codes').textContent = String(state.registrationCodes.filter((r) => r.customer_id === cid).length + state.codes.filter((c) => c.customer_id === cid).length);
     renderCustomerActivationCodes();
     renderLicenseHistory();
@@ -2658,7 +2659,10 @@
     else if (hist.status !== 'ready') text = 'Riwayat lisensi gagal dimuat. Muat ulang halaman atau coba lagi.';
     else if (!hist.list.length && insts.some((i) => i.id === state.licInst && i.aggregate && i.latest_set_format >= 3)) {
       // A v3 set is kept as packages, not license records: renew and void live in the server detail.
-      text = 'Lisensi server ini berupa paket. Perpanjang atau batalkan dari detail server.';
+      const a = insts.find((i) => i.id === state.licInst).aggregate;
+      text = (a.state === 'valid'
+        ? `${cap(a.edition)} · ${a.seats_total} jatah · ${a.expires_at ? 'berlaku sampai ' + fmtDay(a.expires_at) : 'tanpa batas waktu'}.`
+        : 'Tidak ada paket aktif.') + ' Perpanjang atau batalkan dari detail server.';
       label = 'Buka paket lisensi';
       run = () => { state.selectedInstallTab = 'license'; openServer(state.customerFilter, state.licInst); };
     }
@@ -2668,6 +2672,8 @@
       run = () => openWizard({ customerId: state.customerFilter, instId: state.licInst });
     }
     setEmpty(msg, text, label, run);
+    // Packages stack, so the one-license rule does not apply to them.
+    $('lic-hist-note').classList.toggle('hidden', insts.some((i) => i.id === state.licInst && i.aggregate && i.latest_set_format >= 3));
     $('lic-hist-wrap').classList.toggle('hidden', Boolean(text));
     if (text) return;
     const inst = insts.find((i) => i.id === state.licInst);
