@@ -2354,8 +2354,56 @@
     }
   }
 
+  // The offline form is two clicks: show what signing would produce, then sign exactly that.
+  let offlinePreview = null;
+
+  function resetOfflinePreview() {
+    offlinePreview = null;
+    $('offline-preview').classList.add('hidden');
+    $('offline-submit').textContent = 'Periksa isian';
+  }
+
+  function showOfflinePreview({ known, format_version: format, plan }) {
+    const box = $('offline-preview');
+    while (box.firstChild) box.removeChild(box.firstChild);
+    const line = (text, strong) => box.appendChild(el(strong ? 'strong' : 'p', strong ? '' : 'mt-xs', text));
+    const until = (x) => (x.expires_at ? 'sampai ' + fmtDay(x.expires_at) : 'tanpa batas waktu');
+    const packages = (title, list) => {
+      line(title);
+      for (const p of list) line(`• ${PKG_LABELS[p.kind] || p.kind}: ${p.seats} jatah, ${cap(p.edition)}, ${until(p)}${p.counted ? '' : ' (tidak dihitung)'}`);
+    };
+    line('Periksa sebelum membuat file', true);
+    if (format !== 3) {
+      line('Permintaan dari MDM sebelum 0.3.0: file berformat lama (v2) dan isinya persis isian di atas.');
+    } else {
+      if (!known) {
+        line('Server ini BELUM tercatat. Isian menjadi seluruh lisensi pelanggan: isi total jatah dan edisi tertinggi yang menjadi haknya.');
+      } else {
+        line('Server ini sudah tercatat.' + (plan.action === 'renew'
+          ? ' Isian hanya mengubah paket utama: paket tambahan tetap dihitung, dan bulan DITAMBAHKAN ke sisa masa paket utama.'
+          : ' Paket utama diganti dengan isian, dihitung dari hari ini; paket tambahan tetap dihitung.'));
+        packages('Tercatat sekarang:', plan.packages_before);
+      }
+      packages('Setelah file dibuat:', plan.packages_after);
+      // after.expires_at is the first package to end, so the total only holds until then.
+      line(`Hasil akhir: ${plan.after.seats_total} jatah, edisi ${cap(plan.after.edition)}. Jumlah ini berlaku ${until(plan.after)}.`, true);
+      for (const w of plan.warnings) line(w.message);
+      if (plan.requires.includes('acknowledge_downgrade')) line('Jatah atau edisi turun: centang persetujuan di bawah sebelum membuat file.');
+    }
+    line('Bila tidak sesuai, ubah isian lalu periksa lagi.');
+    box.classList.remove('hidden');
+    $('offline-submit').textContent = 'Beri lisensi (buat file)';
+  }
+
+  for (const type of ['input', 'change']) {
+    $('offline-form').addEventListener(type, (ev) => {
+      if (!['offline-password', 'offline-totp', 'offline-ack-downgrade'].includes(ev.target?.id)) resetOfflinePreview();
+    });
+  }
+
   function chooseMethod(next) {
     clearSecrets();
+    resetOfflinePreview();
     clearIssueResults();
     clearAlert();
     method = next;
@@ -4071,31 +4119,46 @@
       if (requestGeneration !== generation) return;
       const term = $('offline-term').value;
       const m = Number($('offline-months').value);
-      const password = $('offline-password').value;
-      const totp = $('offline-totp').value.replace(/\D/g, '');
-      if (!password) throw new Error('Kata sandi operator wajib diisi untuk menerbitkan lisensi.');
-      if (!/^\d{6}$/.test(totp)) throw new Error('Kode dari aplikasi pengaman harus 6 angka.');
-      const res = await api('POST', '/v1/offline/sign', {
+      const values = {
         customer_id: $('offline-customer').value,
         seats: Number($('offline-seats').value),
         edition: $('offline-edition').value,
         term,
         months: term === 'perpetual' ? 0 : m,
         maintenance_months: term === 'perpetual' ? m : 0,
-        acknowledge_downgrade: $('offline-ack-downgrade').checked,
-        password,
-        totp_code: totp,
         request: parsedReq
+      };
+      const key = JSON.stringify(values);
+      if (offlinePreview?.key !== key) {
+        const seen = await api('POST', '/v1/offline/sign', { ...values, preview: true });
+        if (requestGeneration !== generation) return;
+        offlinePreview = { key, hash: seen.data.plan?.plan_hash || '' };
+        showOfflinePreview(seen.data);
+        return;
+      }
+      const password = $('offline-password').value;
+      const totp = $('offline-totp').value.replace(/\D/g, '');
+      if (!password) throw new Error('Kata sandi operator wajib diisi untuk menerbitkan lisensi.');
+      if (!/^\d{6}$/.test(totp)) throw new Error('Kode dari aplikasi pengaman harus 6 angka.');
+      const res = await api('POST', '/v1/offline/sign', {
+        ...values,
+        acknowledge_downgrade: $('offline-ack-downgrade').checked,
+        expected_plan_hash: offlinePreview.hash,
+        password,
+        totp_code: totp
       });
       if (requestGeneration !== generation) return;
+      resetOfflinePreview();
       $('offline-password').value = '';
       $('offline-totp').value = '';
       $('offline-license-json').textContent = JSON.stringify(res.data.license, null, 2);
+      $('offline-v2-note').classList.toggle('hidden', res.data.issued_license?.format_version !== 2);
       $('offline-result').classList.remove('hidden');
       showAlert('Lisensi offline ditandatangani.', false);
       await loadAll().catch(() => {});
     } catch (e) {
       if (requestGeneration === generation) {
+        if (e.code === 'plan_changed') resetOfflinePreview(); // the next click shows the new state
         if (e.status === 409 && e.code === 'rekey_required') {
           showAlert('Server sudah terdaftar dengan kunci atau pelanggan berbeda. Pemilik harus mengganti identitas server dulu lewat Server → Lanjutan.', true);
         } else {

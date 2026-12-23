@@ -36,6 +36,39 @@
 - Pulihkan paket pada Server Lisensi B yang terisolasi lewat wizard atau CLI `restore-recovery-pack` sesuai [panduan](license-server.md). Paket hanya mengembalikan kunci, bukan pelanggan, histori, pencabutan, atau registrasi. Verifikasi status kontrak/pencabutan dengan sumber terpisah sebelum menerbitkan ulang.
 - Dari MDM yang tetap berjalan, unduh permintaan offline bertanda tangan. Operator membuka penerbitan offline, memilih pelanggan, seat, edisi dan jangka, lalu menandatangani permintaan. Kembalikan berkas lewat saluran tepercaya. Instance admin mengunggah lisensi di MDM yang mengeluarkan permintaan dan memeriksa perubahan status. Jangan unggah berkas yang sama ke instalasi lain. Impor offline memutus check-in online; sambungkan lagi setelah registrasi tersedia dan B siap.
 
+## MDM tanpa internet setelah database hilang atau dipulihkan
+
+Berlaku untuk MDM 0.3.0 ke atas (lisensi format v3). **Bila pelanggan tidak butuh perubahan apa pun, jangan tanda tangani apa pun:** lisensi yang sudah terpasang di MDM tetap berlaku.
+
+### Langkah awal (sama untuk semua keadaan)
+
+1. Perbarui dulu License Server ke versi yang memuat perbaikan ini. MDM tidak perlu diperbarui.
+2. Pastikan jam License Server benar (NTP). Nomor urut file offline diambil dari jam itu, dan MDM menolak file yang tanggal terbitnya lebih dari 5 menit di depan jamnya.
+3. Minta pelanggan mengunduh **file permintaan baru** dari MDM.
+4. Di License Server, buka **File offline**, pilih pelanggan, unggah file, isi formulir, lalu klik **Periksa isian**. Belum ada yang ditandatangani. Baca kalimat pertama di layar dan ikuti keadaan A atau B di bawah.
+
+### Keadaan A: layar menyebut "Server ini BELUM tercatat" (biasanya database kosong)
+
+- Isi **TOTAL** jatah semua paket dan **edisi tertinggi** yang berhak dimiliki pelanggan menurut kontrak. Masa berlaku dihitung dari hari ini, jadi isi bulan sampai akhir kontrak.
+- Cocokkan sidik jari kunci MDM lewat saluran terpisah: permintaan pertama yang ditandatangani mengikat kunci tersebut.
+- File ini menggantikan seluruh paket di MDM.
+
+### Keadaan B: layar menyebut "Server ini sudah tercatat" (biasanya cadangan lama)
+
+**Jangan isi total.** Isian hanya mengubah paket dasar; paket tambahan yang tercatat tetap dihitung.
+
+- **Jatah perangkat:** jatah paket dasar saja, yaitu total menurut kontrak dikurangi tambahan jatah yang tercantum di layar. Contoh: tercatat dasar 40 + tambahan 10 dan kontraknya 50, isi **40** (hasil 50). Mengisi 50 menghasilkan 60, mengisi 60 menghasilkan 70.
+- **Edisi:** edisi paket dasar. Paket tambahan edisi tetap berlaku.
+- **Durasi (bulan):** ditambahkan ke sisa masa paket dasar, bukan dihitung dari hari ini. Isian bawaannya 12; minimal 1, jadi menandatangani selalu memperpanjang paket dasar.
+- Cocokkan bagian **Setelah ditandatangani** dengan kontrak dan dengan halaman Lisensi di MDM pelanggan. Bila MDM punya paket yang tidak ada di **Tercatat sekarang** (terbit setelah cadangan dibuat), **jangan tanda tangani dulu**: terbitkan ulang paket itu lewat **Terbitkan Lisensi** pada server tersebut, lalu klik **Periksa isian** lagi. Tanpa itu, file baru menghapus paket tersebut dari MDM.
+- Bila layar menyebut paket dasar **diganti** (misalnya pindah antara berjangka dan permanen), masa berlaku dihitung dari hari ini.
+
+### Selesai
+
+5. Bila hasilnya sudah sesuai, isi kata sandi dan kode TOTP lalu klik **Tanda tangani file**.
+6. Bila layar menyebut format lama (v2), file permintaan berasal dari MDM sebelum 0.3.0; unduh ulang dari MDM yang benar.
+7. Jangan memakai kode aktivasi untuk MDM yang sudah berlisensi v3: hasilnya v2.
+
 ## Pembaruan Cendoryx setelah DR & Transisi MSI `N-1 -> N`
 
 Pulihkan fungsi lisensi dulu; jangan gabungkan perubahan versi dan failover. Pastikan backup terbaru dapat dibaca dan kedua instalasi check-in. Buka **Pengaturan → Pembaruan**, pilih rilis bertanda tangan yang sesuai kanal dan hak maintenance, lalu jadwalkan atau jalankan pada satu instalasi uji. Cek `/readyz`, `/v1/version`, operasi dashboard dan check-in; perluas rollout setelah lulus. Jika updater rollback, baca alasan di riwayat, cek versi lama dan data tetap tersedia, lalu hentikan rollout sampai penyebab jelas. Mekanisme dan bukti upgrade/rollback tercatat di Task 16 pada [rencana pilot](plans/2026-11-pilot-plan.md).
@@ -65,4 +98,4 @@ Waktu ini hasil lab dengan backup tersedia lokal, bukan target RTO produksi; tid
 
 ### Ulangi latihan lab
 
-Gunakan DB PostgreSQL 16 **khusus tes** di loopback 5432. Buat lima DB kosong dengan prefix `t17` (atau set `T17_DB_PREFIX` ke prefix baru seperti `t17ulang`): `_a` dan `_c` diberi seluruh migrasi central, `_b` tetap kosong, `_one` dan `_two` diberi seluruh migrasi MDM, `server/dev/app-role.sql`, serta seed dev. Hanya di dua DB fixture itu, tandai owner seed sebagai `instance_admin` dan kosongkan `totp_secret` untuk login harness. Operator Server Lisensi tetap diuji dengan 2FA. Bangun `./cmd/central` dan `./cmd/cendoryx` dari `server/` dengan `go build -buildvcs=false` ke folder biner uji. Pastikan port 17831–17835 bebas. Set `T17_PG` ke direktori `bin` PostgreSQL 16, `T17_CENTRAL` dan `T17_MDM` ke masing-masing biner uji, lalu dari root repo jalankan `node server/dev/dr-license-server.cjs`. Gunakan DB baru setiap pengulangan, jangan arahkan harness ke data operasional.
+Gunakan DB PostgreSQL 16 **khusus tes** di loopback 5432. Buat lima DB kosong dengan prefix `t17` (atau set `T17_DB_PREFIX` ke prefix baru seperti `t17ulang`): `_a` dan `_c` diberi seluruh migrasi central, `_b` tetap kosong, `_one` dan `_two` diberi seluruh migrasi MDM, `server/dev/app-role.sql`, serta seed dev. Hanya di dua DB fixture itu, tandai owner seed sebagai `instance_admin` dan kosongkan `totp_secret` untuk login harness. Operator Server Lisensi tetap diuji dengan 2FA. Bangun `./cmd/central` dan `./cmd/cendoryx` dari `server/` dengan `go build -buildvcs=false` ke folder biner uji. MDM wajib diberi versi (`-ldflags "-X github.com/cendoryx/cendoryx/server/internal/buildinfo.Version=0.3.0"`): tanpa itu file permintaannya berversi `dev` dan ditandatangani sebagai v2. Pastikan port 17831–17835 bebas. Set `T17_PG` ke direktori `bin` PostgreSQL 16, `T17_CENTRAL` dan `T17_MDM` ke masing-masing biner uji, lalu dari root repo jalankan `node server/dev/dr-license-server.cjs`. Gunakan DB baru setiap pengulangan, jangan arahkan harness ke data operasional.

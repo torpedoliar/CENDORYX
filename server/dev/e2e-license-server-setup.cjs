@@ -244,8 +244,14 @@ function verifyEd25519Base64Pub(pubB64, msgBytes, sigB64) {
     await pageB.locator('#offline-seats').fill('300');
     await pageB.locator('#offline-password').fill(ownerPass);
     await pageB.locator('#offline-totp').fill(totp(secretB, Date.now() + 30000));
+    // Two clicks: the first only shows what would be signed.
+    await pageB.locator('#offline-form button[type="submit"]').click();
+    await pageB.locator('#offline-preview').waitFor({ state: 'visible', timeout: 10000 });
+    check('offline preview announces the v2 file', (await pageB.locator('#offline-preview').innerText()).includes('format lama (v2)'), true);
+    check('offline preview does not sign', await pageB.locator('#offline-result').isHidden(), true);
     await pageB.locator('#offline-form button[type="submit"]').click();
     await pageB.locator('#offline-result').waitFor({ state: 'visible', timeout: 10000 });
+    check('v2 result is announced', await pageB.locator('#offline-v2-note').isVisible(), true);
     const signedLic = JSON.parse(await pageB.locator('#offline-license-json').textContent());
     const canonicalPayload = Buffer.from(JSON.stringify(signedLic.license), 'utf8');
     const sigOK = verifyEd25519Base64Pub(origK1PubB64, canonicalPayload, signedLic.signature);

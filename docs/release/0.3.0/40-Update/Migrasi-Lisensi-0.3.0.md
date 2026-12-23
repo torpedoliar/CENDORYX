@@ -59,7 +59,7 @@ Urutan wajib selalu sama: **License Server dulu ke 0.3.0, baru MDM ke 0.3.0.**
 | **MDM 0.2.9** | Format v2 seperti biasa | License Server mengirim **v2** satu paket. Penambahan paket kedua ditolak. Perpanjangan tetap berjalan normal. |
 | **MDM 0.3.0** | Tetap v2 lama (masa tenggang 14 hari tetap berlaku, belum dikonversi) | **Konversi otomatis ke v3** pada *check-in* pertama (lihat bagian 3). |
 
-Aktivasi pertama memakai kode aktivasi selalu menerbitkan v2 satu paket; set v3 pertama dikirim pada *check-in* berikutnya. Setelah memperbarui MDM, klik **Pengaturan → Lisensi → Periksa sekarang** (jeda minimum 10 detik) agar tidak perlu menunggu jadwal otomatis hingga 24 jam.
+Aktivasi pertama memakai kode aktivasi selalu menerbitkan v2 satu paket; set v3 pertama dikirim pada *check-in* berikutnya. MDM yang sudah berlisensi v3 menolak kode aktivasi tanpa menghabiskannya. Setelah memperbarui MDM, klik **Pengaturan → Lisensi → Periksa sekarang** (jeda minimum 10 detik) agar tidak perlu menunggu jadwal otomatis hingga 24 jam.
 
 ## 5. Verifikasi setelah pembaruan
 
@@ -73,7 +73,7 @@ Aktivasi pertama memakai kode aktivasi selalu menerbitkan v2 satu paket; set v3 
 - **Tambah *seat*:** terbitkan paket `seats` baru (memerlukan paket `base` yang masih aktif).
 - **Perpanjang:** pilih paket tertentu lalu tambahkan masa berlaku.
 - **Void / cabut lisensi:** jika yang dicabut adalah set aktif terbaru, License Server menerbitkan set kosong bernomor urut berikutnya (`sequence+1`, `reason: "revoke"`). **Void paket `base` terakhir membuat MDM kehilangan hak (`state: expired`, dashboard hanya-baca).** Status **Dicabut** (`revoked`) bertahan pada *check-in* MDM lama maupun baru sampai operator menerbitkan paket baru. Mencabut baris riwayat lama hanya menandai baris tersebut tanpa mengubah set aktif.
-- **Tanda tangan *offline*:** penandatanganan berkas permintaan *offline* di License Server kini meminta **kata sandi dan kode TOTP** operator, serta centang konfirmasi penurunan bila *seat* atau edisi turun. Parameter divalidasi lebih dulu agar kesalahan isian tidak menghabiskan kode TOTP.
+- **Tanda tangan *offline*:** penandatanganan berkas permintaan *offline* di License Server kini meminta **kata sandi dan kode TOTP** operator, serta centang konfirmasi penurunan bila *seat* atau edisi turun. Parameter divalidasi lebih dulu agar kesalahan isian tidak menghabiskan kode TOTP. Permintaan dari MDM 0.3.0 ke atas selalu menghasilkan format v3, termasuk untuk server yang belum dikenal License Server; MDM yang lebih lama mendapat v2.
 
 ## 7. Batas rollback dari 0.3.0 ke 0.2.9
 

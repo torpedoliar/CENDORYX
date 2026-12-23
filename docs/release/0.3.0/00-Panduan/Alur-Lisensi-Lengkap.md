@@ -25,7 +25,7 @@ Langkah dan perilaku di bawah disusun berdasarkan kode program serta pengujian o
 2. Buka menu **Pelanggan**. Jika organisasi pelanggan belum terdaftar, klik **Tambah Pelanggan** lalu lengkapi datanya.
 3. Klik baris nama pelanggan untuk membuka halaman detail, lalu buka tab **Kode** (atau buka menu **Keamanan**). Salin **Fingerprint Otoritas Saat Ini** (deretan 64 karakter huruf dan angka SHA-256). Kirimkan nilai ini kepada administrator MDM melalui jalur terpercaya (misalnya telepon atau pesan kerja terverifikasi), bukan melalui email biasa yang mudah dipalsukan.
 4. Masih di tab **Kode**, isi formulir **Kode registrasi** dengan **Masa berlaku** (antara 5 sampai 1440 menit) dan **Label** bila perlu, lalu klik **Buat Kode Registrasi**. Kode ini hanya muncul satu kali. Kirimkan kode tersebut beserta alamat URL HTTPS License Server (`https://...`) kepada administrator MDM.
-   Untuk jaringan terisolasi yang tidak bisa terhubung langsung ke License Server, gunakan **Buat kode aktivasi…** di tab **Kode** atau melalui tautan pada langkah pertama wizard.
+   Untuk jaringan terisolasi yang tidak bisa terhubung langsung ke License Server, gunakan **Buat kode aktivasi…** di tab **Kode** atau melalui tautan pada langkah pertama wizard. Kode aktivasi tetap membutuhkan MDM yang dapat menjangkau License Server, dan ditolak oleh MDM yang sudah berlisensi v3 (lisensi lamanya tidak berubah); tanpa koneksi, pakai [mode offline](#cadangan-mode-offline-jika-mdm-tidak-dapat-menjangkau-license-server).
 
 ## 2. Menghubungkan MDM ke License Server (administrator MDM)
 
@@ -104,6 +104,6 @@ Arti nilai hasil pemeriksaan (`last_result`): `ok` (lisensi terbaru terpasang), 
 
 1. Di dashboard MDM, buka **Pengaturan**, lalu **Lisensi**, klik **Mode offline…**, lalu pilih **Unduh permintaan offline**.
 2. Pindahkan berkas permintaan itu ke komputer yang dapat membuka License Server.
-3. Di License Server, buka halaman detail pelanggan, tab **Kode**, lalu pilih **Buat kode aktivasi…** (atau klik tombol **File offline** pada halaman **Aktivasi lewat kode atau file offline**).
-4. Masukkan **kata sandi** dan **kode TOTP** operator. Jika lisensi baru menurunkan jumlah *seat* atau edisi, centang kotak **konfirmasi penurunan**.
+3. Di License Server, buka halaman **Aktivasi lewat kode atau file offline**, klik **File offline**, lalu unggah berkas permintaan tersebut. Jangan memakai kode aktivasi untuk jalur ini.
+4. Klik **Periksa isian** dan baca ringkasannya: untuk server yang sudah tercatat, isian hanya untuk paket dasar dan bulan ditambahkan ke sisa masa berlaku. Lalu masukkan **kata sandi** dan **kode TOTP** operator dan klik **Tanda tangani file**. Jika lisensi baru menurunkan jumlah *seat* atau edisi, centang kotak **konfirmasi penurunan**.
 5. Unduh berkas lisensi bertanda tangan, lalu kembali ke dashboard MDM dan unggah pada bagian **Atau unggah berkas lisensi bertanda tangan**.

@@ -1138,6 +1138,8 @@ func NewHandler(opts Options) http.Handler {
 			Password             string                `json:"password"`
 			TOTPCode             string                `json:"totp_code"`
 			Request              OfflineLicenseRequest `json:"request"`
+			// Preview answers what signing would produce; it writes nothing and needs no step-up.
+			Preview bool `json:"preview"`
 		}
 		if err := decodeJSON(w, r, &req); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
@@ -1155,14 +1157,26 @@ func NewHandler(opts Options) http.Handler {
 			writeError(w, http.StatusBadRequest, "invalid_request", "offline request signature verification failed: "+err.Error())
 			return
 		}
-		if existing, gErr := opts.Store.GetInstallation(r.Context(), req.Request.InstanceID, now); gErr == nil &&
-			existing.SupportsV3 && existing.CustomerID == custID && strings.EqualFold(existing.KeyFingerprint, req.Request.KeyFingerprint) {
+		existing, gErr := opts.Store.GetInstallation(r.Context(), req.Request.InstanceID, now)
+		if gErr != nil && !errors.Is(gErr, ErrNotFound) {
+			writeError(w, http.StatusInternalServerError, "error", "failed to look up installation")
+			return
+		}
+		// A 0.3.0+ MDM holds v3 sets and refuses v2, also after this database lost its row.
+		// server_version is covered by the request signature.
+		if (gErr == nil && existing.SupportsV3) || mdmSupportsV3(req.Request.ServerVersion) {
+			if gErr != nil {
+				if err := ValidateV2LicenseParams(req.Seats, req.Edition, req.Term, req.Months, req.MaintenanceMonths); err != nil {
+					writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+					return
+				}
+			}
 			// Step-up only after the cheap request checks: it consumes the TOTP step, so a
 			// rejected request must not burn the operator's code.
-			if !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "license.offline_sign_denied", "installation", existing.ID, now) {
+			if !req.Preview && !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "license.offline_sign_denied", "installation", req.Request.InstanceID, now) {
 				return
 			}
-			pkgs, lErr := opts.Store.ListLicensePackages(r.Context(), existing.ID)
+			pkgs, lErr := opts.Store.ListLicensePackages(r.Context(), req.Request.InstanceID)
 			if lErr != nil {
 				writeError(w, http.StatusInternalServerError, "error", "failed to inspect installation packages")
 				return
@@ -1207,12 +1221,17 @@ func NewHandler(opts Options) http.Handler {
 				}
 			}
 			planReq.ExpectedPlanHash = req.ExpectedPlanHash
-			res, execErr := opts.Store.ExecuteLicenseChange(r.Context(), existing.ID, LicenseChangeExecRequest{PlanRequest: planReq}, opts.Authority.SignLicenseV3, opts.Authority.SignLicenseV2Payload, actor.ID, actor.Email, now)
+			exec := LicenseChangeExecRequest{PlanRequest: planReq, offline: &offlineSignRequest{customerID: custID, request: req.Request, preview: req.Preview}}
+			res, execErr := opts.Store.ExecuteLicenseChange(r.Context(), req.Request.InstanceID, exec, opts.Authority.SignLicenseV3, opts.Authority.SignLicenseV2Payload, actor.ID, actor.Email, now)
 			if execErr != nil {
-				writePlanError(w, execErr, "failed to persist offline signed license")
+				writeOfflineSignError(w, execErr)
 				return
 			}
-			updatedInst, _ := opts.Store.GetInstallation(r.Context(), existing.ID, now)
+			if req.Preview {
+				writeJSON(w, http.StatusOK, map[string]any{"known": gErr == nil, "format_version": license.SetFormatVersion, "plan": res.Plan})
+				return
+			}
+			updatedInst, _ := opts.Store.GetInstallation(r.Context(), req.Request.InstanceID, now)
 			var rawSet json.RawMessage
 			if res.Set != nil {
 				rawSet = json.RawMessage(res.Set.SignedFile)
@@ -1227,6 +1246,10 @@ func NewHandler(opts Options) http.Handler {
 		// Validate before step-up so a 400 does not consume the operator's TOTP step.
 		if err := ValidateV2LicenseParams(req.Seats, req.Edition, req.Term, req.Months, req.MaintenanceMonths); err != nil {
 			writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+			return
+		}
+		if req.Preview {
+			writeJSON(w, http.StatusOK, map[string]any{"known": gErr == nil, "format_version": 2})
 			return
 		}
 		if !verifyOperatorStepUp(w, r, opts, actor, req.Password, req.TOTPCode, "license.offline_sign_denied", "installation", req.Request.InstanceID, now) {
@@ -1250,18 +1273,8 @@ func NewHandler(opts Options) http.Handler {
 			SignedFile:       raw,
 			IssuedBy:         actor.ID,
 		}, actor.ID, actor.Email, now)
-		switch {
-		case errors.Is(err, ErrNotFound):
-			writeError(w, http.StatusNotFound, "not_found", "customer not found")
-			return
-		case errors.Is(err, ErrCustomerInactive):
-			writeError(w, http.StatusConflict, "customer_inactive", "customer is inactive")
-			return
-		case errors.Is(err, ErrRekeyRequired):
-			writeError(w, http.StatusConflict, "rekey_required", "installation already belongs to a different key or customer; owner step-up rekey via POST /v1/installations/{id}/rekey is required")
-			return
-		case err != nil:
-			writeError(w, http.StatusInternalServerError, "error", "failed to persist offline signed license")
+		if err != nil {
+			writeOfflineSignError(w, err)
 			return
 		}
 		writeJSON(w, http.StatusCreated, map[string]any{
@@ -2225,6 +2238,21 @@ func handleInstallationCheckIn(w http.ResponseWriter, r *http.Request, opts Opti
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// mdmSupportsV3 reports whether an MDM version holds v3 license sets (0.3.0 and later).
+func mdmSupportsV3(version string) bool {
+	major, minor, _, _, ok := release.ParseSemver(version)
+	return ok && (major > 0 || minor >= 3)
+}
+
+// writeOfflineSignError: on the offline path ErrNotFound can only mean the chosen customer.
+func writeOfflineSignError(w http.ResponseWriter, err error) {
+	if errors.Is(err, ErrNotFound) {
+		writeError(w, http.StatusNotFound, "not_found", "customer not found")
+		return
+	}
+	writePlanError(w, err, "failed to persist offline signed license")
+}
+
 func writePlanError(w http.ResponseWriter, err error, fallbackMsg string) {
 	var pe *PlanError
 	if errors.As(err, &pe) {
@@ -2243,6 +2271,8 @@ func writePlanError(w http.ResponseWriter, err error, fallbackMsg string) {
 		writeError(w, http.StatusNotFound, "not_found", "installation not found")
 	case errors.Is(err, ErrCustomerInactive):
 		writeError(w, http.StatusConflict, "customer_inactive", "customer is inactive")
+	case errors.Is(err, ErrRekeyRequired):
+		writeError(w, http.StatusConflict, "rekey_required", "installation already belongs to a different key or customer; owner step-up rekey via POST /v1/installations/{id}/rekey is required")
 	case errors.Is(err, ErrSequenceConflict):
 		writeError(w, http.StatusConflict, "sequence_conflict", "sequence changed concurrently; reload and retry")
 	case errors.Is(err, ErrInstallationKeyMismatch):

@@ -951,6 +951,7 @@
                     <textarea id="offline-req-json" rows="6" maxlength="131072"></textarea>
                   </div>
                 </details>
+                <p class="muted field-help" id="offline-total-help">Klik <strong>Periksa isian</strong> dulu. Layar akan menyebut apakah server ini sudah tercatat, dan hasil akhirnya, sebelum file dibuat.</p>
                 <div class="form-grid-2">
                   <div class="field">
                     <label for="offline-seats">Jatah perangkat</label>
@@ -985,17 +986,19 @@
                     <input id="offline-totp" class="input-mono" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="123456" />
                   </div>
                 </div>
+                <div id="offline-preview" class="notice hidden" role="status"></div>
                 <label class="checkbox-row">
                   <input id="offline-ack-downgrade" type="checkbox" />
                   <span>Saya menyetujui penurunan jatah perangkat atau edisi bila server meminta konfirmasi.</span>
                 </label>
                 <div>
-                  <button type="submit" class="btn primary">Beri lisensi (buat file)</button>
+                  <button type="submit" class="btn primary" id="offline-submit">Periksa isian</button>
                 </div>
               </form>
               <div id="offline-result" class="notice hidden">
                 <strong>File Lisensi Tertandatangani:</strong>
                 <p class="mt-xs">Kirim file ini ke pelanggan untuk diimpor dari Pengaturan › Lisensi di MDM.</p>
+                <p class="mt-xs hidden" id="offline-v2-note"><strong>File ini format lama (v2)</strong> karena permintaannya berasal dari MDM sebelum 0.3.0. Jika MDM sudah 0.3.0, unduh ulang file permintaan lalu tanda tangani lagi.</p>
                 <button type="button" class="btn primary small mt-xs" id="download-offline-license">Unduh lisensi</button>
                 <pre id="offline-license-json" hidden></pre>
               </div>

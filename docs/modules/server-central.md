@@ -47,3 +47,6 @@ Otoritas lisensi dan konsol pusat (`cmd/central`, binary `cendoryx-license-serve
 - Nomor migrasi `migrations-central/` melompati `0008` (langsung `0007_...` ke `0009_...`).
 - Di `server/internal/central/tasks.go:17-20`, approval remote task terikat pada aksi, parameter, target, dan jendela waktu; default adalah deny.
 - Kontrak 0.3.0 (`review-030`): `RevokeLicense` untuk set v3 terbaru menerbitkan set kosong (`sequence+1`, `reason="revoke"`); `POST /v1/offline/sign` mewajibkan step-up operator dan `acknowledge_downgrade` eksplisit; konversi ulang dari rollback v2 memakai ulang `id`/`issued_at` paket aktif (`base`).
+- `POST /v1/offline/sign` menghasilkan v3 bila baris instalasi sudah v3 **atau** `server_version` bertanda tangan >= 0.3.0 (baris belum ada ikut dibuat, satu transaksi dengan rencana). Sequence-nya `max(berikutnya, waktu Unix)` karena DB kosong/cadangan lama tidak tahu nomor yang terpasang di MDM; jam License Server harus benar.
+- `preview: true` pada `/v1/offline/sign` mengembalikan `{known, format_version, plan}` tanpa step-up dan tanpa menulis apa pun (transaksi di-rollback); layar offline memakainya sebelum menandatangani.
+- Kode aktivasi selalu v2: `Lifecycle` di MDM menolak `activate` bila set v3 terpasang, sebelum kode terpakai.

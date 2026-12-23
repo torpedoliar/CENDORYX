@@ -148,7 +148,7 @@ async function main() {
   pgTool('pg_restore',['--exit-on-error','-d',pg('b'),path.join(root,'db.dump')])
   const backupConf=fs.readFileSync(restored,'utf8');assert.ok(backupConf.includes(`MASTER_KEY=${centralKey}`))
   fs.writeFileSync(restored,backupConf.replaceAll('t17_a','t17_b').replaceAll('17831','17832').replace(ae.CENDORYX_CENTRAL_DATA_DIR,be.CENDORYX_CENTRAL_DATA_DIR))
-  start('T17_CENTRAL',be,['-config',restored]);await ready(cb)
+  const b=start('T17_CENTRAL',be,['-config',restored]);await ready(cb)
   const bc=await signIn(cb,secret);assert.equal((await keys(cb,bc))[0].public_key,key.public_key)
   console.log(`PASS B ready with same authority and operator; elapsed ${((performance.now()-begin)/1000).toFixed(2)} s`)
   for(const m of mdms){
@@ -166,6 +166,8 @@ async function main() {
   const ck=await signIn(cc,cs);assert.equal((await keys(cc,ck))[0].public_key,key.public_key)
   const emergency=assertObject((await call(cc,'/v1/customers',201,{name:'Offline DR test'},ck)).body, 'POST /v1/customers')
   assertNonEmptyString(emergency.id, 'POST /v1/customers.id')
+  // The MDM has no internet: its License Server is gone and it never contacts C, only files travel.
+  await stop(b);await assert.rejects(fetch(cb+'/readyz'))
   const [m,other]=mdms
   const request=assertObject((await call(m.base,'/v1/instance/license/request',200,undefined,m.cookie)).body, 'MDM GET /v1/instance/license/request')
   assert.equal(request.instance_id, m.id, 'MDM GET /v1/instance/license/request.instance_id')
@@ -177,6 +179,9 @@ async function main() {
   await call(m.base,'/v1/instance/license',204,{action:'import',file:signed,confirm_offline:true},m.cookie)
   const importedState=assertObject((await call(m.base,'/v1/license',200,undefined,m.cookie)).body, 'MDM GET /v1/license')
   assert.equal(importedState.seats,90)
+  assert.equal(signed.set?.format_version,3,'an MDM holding a v3 license must get a v3 file')
+  assert.equal(importedState.state,'valid')
+  assert.equal(importedState.server_url??'','')
   console.log('PASS recovered pack signs emergency file accepted only by the intended installation')
 
   // Type E: Restore A's db.dump under C's new master key via restore-recovery-pack --reset-unreadable-secrets.
