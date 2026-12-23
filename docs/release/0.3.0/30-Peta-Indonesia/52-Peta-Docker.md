@@ -1,21 +1,16 @@
 # Pemasangan peta Indonesia: Docker
 
-Sumber: `deploy/docker-install-maps.sh`, `deploy/docker-install-maps.ps1`,
-`deploy/compose.prod.yml`, `deploy/.env.example`.
-
-Peta disimpan di volume Docker `cendoryx_maps`, dipasang **read-only** di layanan `api` pada
-`/var/lib/cendoryx/maps`. Peta tidak pernah masuk ke image atau tarball. Stack License Server tidak
-memakai peta sama sekali.
+Panduan ini menjelaskan cara memasang atau memperbarui paket peta Indonesia pada server Cendoryx MDM yang berjalan di Docker. Berkas peta disimpan di dalam volume Docker `cendoryx_maps` dan dipasang dalam mode **hanya-baca** (*read-only*) ke layanan `api` di `/var/lib/cendoryx/maps`. Peta tidak pernah dibundel ke dalam image Docker atau arsip tarball. Stack License Server tidak memerlukan peta sama sekali.
 
 ## 1. Prasyarat
 
-- Stack MDM sudah berjalan (`docker compose ... ps` menampilkan `api`).
-- `.env` berisi `CENDORYX_API_IMAGE` (skrip memakai image api yang ada untuk menyalin).
-- Paket peta utuh di media lokal.
+- Stack MDM Docker sudah berjalan (`docker compose ... ps` menampilkan layanan `api` dalam keadaan aktif).
+- Berkas `.env` sudah memuat nilai `CENDORYX_API_IMAGE` (skrip memanfaatkan image `api` tersebut untuk menyalin peta ke volume).
+- Folder paket peta Indonesia sudah tersalin utuh di server atau media lokal.
 
-## 2. Pasang
+## 2. Memasang paket peta
 
-Dari folder `deploy/`:
+**Dari Linux (terminal SSH):** masuk ke server lewat SSH (misalnya `ssh user@alamat-server`; ganti sesuai akun dan IP server Anda), pindah ke folder `deploy/` tempat `compose.prod.yml` dan `.env` berada, lalu jalankan (ganti `/media/peta/package` dengan lokasi folder paket peta Anda):
 
 ```bash
 ./docker-install-maps.sh /media/peta/package
@@ -23,25 +18,23 @@ Dari folder `deploy/`:
 MAPS_SRC=/media/peta/package ./docker-install-maps.sh
 ```
 
-Dari Windows (PowerShell, host Docker):
+**Dari Windows (PowerShell Administrator pada host Docker):** buka PowerShell, pindah ke folder yang berisi `deploy/`, lalu jalankan perintah dengan melewati kebijakan eksekusi untuk satu kali perintah saja (ganti `E:\Peta\package` sesuai lokasi Anda):
 
 ```powershell
-pwsh -File deploy/docker-install-maps.ps1 -Path E:\Peta\package
+pwsh -ExecutionPolicy Bypass -File deploy/docker-install-maps.ps1 -Path E:\Peta\package
 ```
 
-Tanpa argumen, skrip mencari paket di folder `deploy/` (`Peta-Indonesia/package`, lalu `peta/package`).
+*(Jika PC Anda memakai Windows PowerShell 5.1 dan belum memiliki `pwsh`, ganti `pwsh` dengan `powershell`.)* Tanpa argumen jalur, skrip mencari otomatis di folder `deploy/` (`Peta-Indonesia/package`, lalu `peta/package`).
 
-Yang dilakukan: verifikasi paket -> bandingkan dengan versi di volume (sama/lebih baru dilewati) ->
-salin ke staging -> verifikasi ulang -> tar ke volume sebagai root, `chown 10001:10001`,
-izin `u=rwX,go=rX` -> isi `CENDORYX_MAP_PUBLIC_KEY` di `.env` dari `map-public-key.txt` bila kosong ->
-`docker compose up -d --no-build api`.
+Ringkasan yang dilakukan skrip: memeriksa keutuhan paket peta, membandingkan dengan versi yang sudah ada di volume (versi sama atau lebih baru dilewati), menyalin ke folder sementara lalu memeriksa ulang, memasukkan isi ke volume sebagai `root`, mengubah pemilik ke `10001:10001` dengan izin `u=rwX,go=rX`, mengisi `CENDORYX_MAP_PUBLIC_KEY` di `.env` dari `map-public-key.txt` bila masih kosong, lalu menjalankan ulang kontainer `api`.
 
-## 3. Update berikutnya
+## 3. Pembaruan berikutnya
 
-Skrip yang sama; bila volume sudah berisi paket versi sama/lebih baru, skrip keluar tanpa mengubah
-apa pun. `docker-update.sh` tidak menyentuh volume peta.
+Gunakan skrip yang sama ketika Anda memperoleh paket peta versi baru. Jika volume sudah berisi paket yang sama atau lebih baru, skrip langsung keluar tanpa mengubah apa pun. Skrip pembaruan server (`docker-update.sh`) tidak menyentuh volume peta.
 
-## 4. Verifikasi berhasil
+## 4. Memastikan peta berhasil terpasang
+
+Dari folder Docker (tempat `.env` dan `compose.prod.yml` berada), jalankan perintah berikut:
 
 ```bash
 docker compose --env-file .env -f compose.prod.yml ps api
@@ -50,17 +43,23 @@ docker run --rm -v "$(docker volume ls -q | grep cendoryx_maps | head -1):/maps:
 curl -fsS http://127.0.0.1:8080/readyz
 ```
 
-Lalu login dashboard: peta tampil setelah muat ulang; `GET /v1/maps/config` = `ready`.
+Arti keluaran yang benar:
+- `ps api` menampilkan status `running` atau `healthy`.
+- `grep CENDORYX_MAP .env` menampilkan baris `CENDORYX_MAP_PUBLIC_KEY` yang sudah terisi.
+- Perintah `docker run` mencetak awalan isi JSON `manifest.json` dari dalam volume peta.
+- `curl` ke `/readyz` selesai tanpa pesan kesalahan.
 
-## 5. Kalau gagal
+Setelah itu, masuk ke dashboard MDM dan muat ulang halaman: peta Indonesia harus tampil dan `GET /v1/maps/config` menjawab `ready`.
 
-| Gejala | Penyebab | Solusi |
+## 5. Jika mengalami kegagalan
+
+| Gejala | Penyebab umum | Tindakan |
 |---|---|---|
-| `no api container found; start the stack first` | stack belum jalan | `docker compose ... up -d` dulu |
-| `CENDORYX_API_IMAGE is not set` | `.env` belum diisi | isi image api |
-| `CENDORYX_MAP_PUBLIC_KEY is empty` | `map-public-key.txt` tidak ada di folder deploy | salin dari tarball Linux/rilis, atau isi manual dari vendor |
-| `staged copy does not match the manifest` | disk penuh / paket rusak | cek ruang, salin ulang paket |
-| Peta tidak tampil | kunci kosong atau tanda tangan tidak cocok | isi kunci m1 yang benar, restart api |
-| `env file permissions ... too open` | `.env` 644 | `chmod 600 .env` |
+| `no api container found; start the stack first` | Stack Docker belum berjalan | Jalankan `docker compose --env-file .env -f compose.prod.yml up -d` terlebih dahulu. |
+| `CENDORYX_API_IMAGE is not set` | Variabel image API di `.env` masih kosong | Isi `CENDORYX_API_IMAGE` di dalam `.env` mengikuti panduan instalasi Docker. |
+| `CENDORYX_MAP_PUBLIC_KEY is empty` | Berkas `map-public-key.txt` belum ada di folder `deploy/` | Salin `map-public-key.txt` dari paket rilis Linux, atau isi manual dari vendor. |
+| `staged copy does not match the manifest` | Ruang disk penuh atau paket peta rusak | Periksa sisa ruang disk server, lalu salin ulang seluruh folder paket peta. |
+| Peta tidak tampil di dashboard | Kunci publik peta kosong atau tanda tangan tidak cocok | Pastikan kunci publik peta `m1` benar, lalu jalankan ulang kontainer `api`. |
+| `env file permissions ... too open` | Izin berkas `.env` terlalu longgar (misalnya `644`) | Jalankan `chmod 600 .env` di dalam folder deployment Docker. |
 
-Setelah pindah versi peta, cukup muat ulang dashboard (api sudah di-restart oleh skrip).
+Setelah berpindah versi peta, cukup muat ulang halaman dashboard karena kontainer `api` sudah dijalankan ulang otomatis oleh skrip.

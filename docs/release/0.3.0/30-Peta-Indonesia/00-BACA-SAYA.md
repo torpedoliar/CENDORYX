@@ -1,13 +1,12 @@
-# Peta Indonesia: baca dulu
+# Peta Indonesia: panduan utama
 
-Cendoryx menampilkan peta Indonesia di dashboard. Paket peta adalah **folder terpisah** berisi
-PMTiles, style, dan glif, ditandatangani kunci peta **m1** (beda dari kunci rilis r1 dan kunci lisensi k1).
-Kunci publik peta dibawa oleh installer, bukan oleh folder paket.
+Panduan ini menjelaskan fungsi, isi, dan cara merawat paket peta Indonesia pada Cendoryx 0.3.0. Anda tidak perlu membongkar isi folder peta; cukup mengetahui di mana ia disimpan, kapan perlu dipasang ulang, dan cara menjalankan skrip pemeriksaan cepat jika peta tidak tampil di dashboard.
 
-Contoh paket: `id-basemap-indonesia` versi `2026.12.16-z15` (zoom 0–15, ODbL-1.0,
-© OpenStreetMap contributors), 771 berkas, sekitar 2,4 GB.
+Paket peta adalah **folder terpisah** berisi berkas peta (*PMTiles*), gaya tampilan (*style*), dan font label (*glyphs*). Keasliannya ditandatangani menggunakan kunci peta **`m1`** (berbeda dari kunci rilis `r1` dan kunci lisensi `k1`). Kunci publik peta dibawa oleh installer, bukan oleh folder paket peta, agar peta palsu tidak bisa lolos.
 
-## Isi folder paket
+Paket peta pada rilis ini adalah `id-basemap-indonesia` versi `2026.12.16-z15` (tingkat perbesaran/zoom 0 sampai 15, lisensi ODbL-1.0, © OpenStreetMap contributors), berisi **771 berkas** dengan ukuran sekitar **2,4 GB**.
+
+## 1. Isi folder paket peta
 
 ```text
 package/
@@ -17,86 +16,72 @@ package/
 └── glyphs/            font PBF (768 berkas)
 ```
 
-Folder yang sah hanya bila `manifest.json` ada dan setiap aset yang disebutnya cocok SHA-256-nya.
-Folder yang tidak lengkap ditolak installer (hanya peringatan; instalasi tetap berhasil).
+Folder dianggap sah hanya jika `manifest.json` tersedia dan setiap berkas di dalamnya cocok nilai SHA-256-nya (deretan huruf dan angka penanda keaslian isi berkas). Folder yang tidak lengkap akan ditolak oleh installer dengan catatan peringatan saja, sementara pemasangan server tetap berlanjut.
 
-## Pemasangan otomatis saat instalasi
+## 2. Pemasangan otomatis saat instalasi pertama
 
-Installer memasang peta **sekali** pada instalasi pertama:
+Installer akan mencoba memasang peta satu kali saat server pertama kali dipasang:
+- Pada Windows MSI, Linux (`install.sh`), dan Docker, installer mencari paket peta di sekitar lokasi installer, atau memakai jalur yang Anda berikan secara eksplisit (`MAPSOURCE`, `--maps` / `MAPS_SRC`, atau argumen skrip Docker).
+- Pada pembaruan (*upgrade*) berikutnya, installer melewati penyalinan jika folder peta sudah berisi paket yang sah dengan versi sama atau lebih baru.
+- Jika peta hilang atau rusak, instalasi server **tidak gagal**; dashboard tetap bisa dibuka dengan latar peta 2D dasar.
+- Berkas peta **tidak** dibundel di dalam MSI, tarball Linux, maupun image Docker, dan **tidak** ikut masuk ke dalam cadangan (*backup*).
 
-- Windows MSI, Linux `install.sh`, dan Docker: peta dicari di samping installer, atau diberikan
-  eksplisit (`MAPSOURCE`, `--maps`/`MAPS_SRC`, argumen skrip docker).
-- Update berikutnya **melewatinya** bila `maps` sudah berisi paket valid versi sama/lebih baru.
-- Peta hilang/rusak **tidak menggagalkan** instalasi; dashboard tampil dengan peta 2D dasar.
-- Peta **tidak** ada di MSI/tarball/image dan **tidak** masuk backup.
+## 3. Kapan Anda perlu memasang ulang peta
 
-## Kapan perlu memasang ulang peta
-
-| Kejadian | Perlu? |
+| Situasi | Perlu pasang ulang? |
 |---|---|
-| Instalasi pertama | otomatis bila paket ditemukan; kalau tidak, pasang manual |
-| Update versi server | tidak (peta dipertahankan) |
-| Paket peta baru (versi lebih baru) | ya, pasang dengan cara di bawah |
-| `uninstall --purge` / `PURGE=1` | ya (peta ikut terhapus di Linux; pasang ulang setelah instal) |
-| Server baru / disk baru | ya |
-| Restore backup | tidak perlu khusus: peta tidak ikut backup, jadi salin lagi dari media bila server baru |
-| Peta tampil rusak / `state` bukan `ready` | ya, pasang ulang paket yang benar |
+| Instalasi server pertama kali | Otomatis bila paket ditemukan di samping installer; bila tidak, pasang manual mengikuti tabel di bagian 4. |
+| Pembaruan (*upgrade*) versi server | Tidak (peta yang ada tetap dipertahankan). |
+| Tersedia versi paket peta yang lebih baru | Ya, ikuti panduan pemasangan sesuai platform. |
+| Uninstall bersih (`uninstall --purge` atau `PURGE=1`) | Ya (pada Linux, folder peta ikut terhapus; pasang ulang setelah instalasi baru). |
+| Server baru atau disk data baru | Ya. |
+| Memulihkan cadangan (*restore backup*) | Tidak ikut di dalam *backup*; salin ulang dari media rilis bila dipulihkan ke server baru. |
+| Peta tampil rusak atau status bukan `ready` | Ya, pasang ulang paket peta yang utuh. |
 
-## Cara memasang per jenis installer
+## 4. Panduan pemasangan per jenis server
 
-| Installer | Dokumen |
+| Jenis server | Panduan yang dibuka |
 |---|---|
 | Windows MSI | `50-Peta-Windows-MSI.md` |
 | Linux | `51-Peta-Linux.md` |
 | Docker | `52-Peta-Docker.md` |
 
-## Verifikasi di latar belakang (0.3.0)
+## 5. Cara kerja verifikasi peta di latar belakang (0.3.0)
 
-Setiap layanan start, paket diverifikasi di latar belakang (hash semua berkas, lalu snapshot arsip):
+Setiap kali layanan server Cendoryx menyala, paket peta diperiksa ulang di latar belakang (menghitung hash seluruh berkas lalu menyiapkan salinan arsip):
+- Selama status masih `verifying`, proses memerlukan waktu sekitar 1 sampai 4 menit. Dashboard menampilkan **persentase kemajuan**, dan alamat `GET /v1/maps/config` memuat nilai `progress_bytes` serta `total_bytes`. Log server mencatat baris `map package verification started`, `... progress`, lalu `... finished` atau `... failed` beserta durasinya (`elapsed`).
+- Salinan kerja disimpan di folder **`maps-cache` di dalam `DATA_DIR`** (bukan folder sementara sistem). Pastikan drive data memiliki **ruang kosong minimal 2,4 GB**; jika kurang, status menjadi `invalid` dengan alasan ruang disk tidak cukup. Sisa salinan lama dibersihkan otomatis saat server menyala.
+- Pemeriksaan selalu memiliki batas waktu paling lama **30 menit**. Kegagalan sementara (kehabisan waktu, disk penuh, atau dikunci antivirus) otomatis dicoba ulang secara bertahap; dashboard juga menyediakan tombol **Periksa ulang peta** saat gagal.
 
-- Status `verifying` bisa 1-4 menit; dashboard menampilkan **persen**, dan `GET /v1/maps/config`
-  memuat `progress_bytes` dan `total_bytes`. Log mencatat `map package verification started`,
-  `... progress` (persen), lalu `... finished` atau `... failed` beserta `elapsed`.
-- Snapshot disimpan di **`maps-cache` di dalam `DATA_DIR`** (bukan folder temp sistem). Drive data
-  butuh **ruang kosong minimal 2,4 GB**; bila kurang, status `invalid` dengan alasan ruang disk.
-  Sisa snapshot lama dibersihkan otomatis saat start.
-- Verifikasi **selalu berakhir**: batas 30 menit; kegagalan atau panik dicatat sebagai `invalid`
-  dan kegagalan sementara (timeout, ruang disk, kunci antivirus) otomatis dicoba ulang dengan
-  backoff; dashboard juga menyediakan tombol **Periksa ulang peta** saat gagal.
-- Peta macet: jalankan `Cek-Peta.ps1` di folder ini (lihat langkah di bawah atau di
-  `00-Panduan/90-Masalah-Umum.md` bagian E).
+## 6. Diagnosis cepat saat peta macet di Windows (`Cek-Peta.ps1`)
 
-## Diagnosis cepat saat peta macet/gagal (`Cek-Peta.ps1`)
+Skrip `Cek-Peta.ps1` di folder ini hanya membaca status sistem (tidak mengubah berkas, layanan, atau pengaturan, dan tidak mencetak kunci maupun kata sandi), lalu menyimpan laporan beserta dugaan penyebab ke `C:\Cendoryx-Cek-Peta.txt`.
 
-Skrip `Cek-Peta.ps1` (di folder `30-Peta-Indonesia/`) hanya membaca status sistem (tanpa mengubah
-berkas, layanan, atau konfigurasi, dan tanpa mencetak kunci/kata sandi) lalu menulis laporan
-ringkas beserta dugaan penyebab berperingkat ke `C:\Cendoryx-Cek-Peta.txt`.
+1. Klik tombol Start Windows, ketik `PowerShell`, klik kanan **Windows PowerShell**, lalu pilih **Run as administrator** (klik **Yes** bila muncul konfirmasi).
+2. Pindah ke folder `30-Peta-Indonesia` di paket rilis (ganti `D:\` sesuai huruf drive atau lokasi folder paket Anda):
 
-1. Buka **Windows PowerShell** sebagai **Administrator** (klik kanan ikon PowerShell → *Run as administrator*).
-2. Masuk ke folder `30-Peta-Indonesia` di paket rilis (atau folder tempat `Cek-Peta.ps1` disalin):
-   ```powershell
-   cd "D:\Cendoryx-Deployment-0.3.0\30-Peta-Indonesia"
-   ```
-3. Izinkan eksekusi skrip hanya untuk sesi PowerShell ini:
-   ```powershell
-   Set-ExecutionPolicy -Scope Process Bypass
-   ```
-4. Jalankan skrip diagnosis:
-   ```powershell
-   .\Cek-Peta.ps1
-   ```
-5. Kirim berkas hasil **`C:\Cendoryx-Cek-Peta.txt`** ke vendor untuk ditindaklanjuti.
+```powershell
+cd "D:\Cendoryx-Deployment-0.3.0\30-Peta-Indonesia"
+```
 
-## Verifikasi peta tampil
+3. Jalankan skrip diagnosis dengan melewati kebijakan eksekusi PowerShell untuk satu kali proses ini saja (tidak mengubah kebijakan komputer secara permanen):
 
-- Dashboard menampilkan peta Indonesia setelah halaman dimuat ulang.
-- `GET /v1/maps/config` menjawab `"state":"ready"` (butuh sesi login).
-- Windows: `Get-Content "C:\ProgramData\Cendoryx\logs\setup.log" -Tail 60 | Select-String 'map|peta'`.
-- Linux: `sudo ls /var/lib/cendoryx/maps` dan `sudo grep CENDORYX_MAP /etc/cendoryx/cendoryx.conf`.
-- Docker: `docker volume inspect <proyek>_cendoryx_maps` dan `grep CENDORYX_MAP .env`.
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Cek-Peta.ps1
+```
 
-## Jangan
+4. Setelah selesai, kirimkan berkas **`C:\Cendoryx-Cek-Peta.txt`** kepada vendor untuk diperiksa.
 
-- Jangan menaruh kunci privat peta (`map-signing.key`) di folder paket atau server.
-- Jangan menyalin sebagian folder paket (mis. hanya `basemap.pmtiles`): manifest dan hash harus utuh.
-- Jangan menjadikan folder peta sebagai lokasi backup: peta tidak perlu di-backup, cukup disimpan di media.
+## 7. Memastikan peta sudah tampil dengan benar
+
+- Buka dashboard MDM dan muat ulang halaman: peta Indonesia harus tampil.
+- Alamat `GET /v1/maps/config` (membutuhkan sesi login) mengembalikan `"state":"ready"`.
+- **Di Windows** (PowerShell Administrator): `Get-Content "C:\ProgramData\Cendoryx\logs\setup.log" -Tail 60 | Select-String 'map|peta'`.
+- **Di Linux** (terminal SSH): `sudo ls /var/lib/cendoryx/maps` dan `sudo grep CENDORYX_MAP /etc/cendoryx/cendoryx.conf`.
+- **Di Docker** (terminal SSH, dari folder Compose): `docker volume inspect <proyek>_cendoryx_maps` dan `grep CENDORYX_MAP .env`.
+
+## 8. Hal yang dilarang
+
+- Jangan meletakkan kunci privat peta (`map-signing.key`) di dalam folder paket atau server.
+- Jangan menyalin hanya sebagian isi folder paket (misalnya hanya `basemap.pmtiles`); seluruh berkas beserta `manifest.json` harus utuh.
+- Jangan memakai folder peta sebagai lokasi penyimpanan cadangan (*backup*). Peta cukup disimpan di media rilis asli.

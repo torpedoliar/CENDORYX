@@ -1,13 +1,12 @@
 # Pemasangan peta Indonesia: Linux
 
-Sumber: `deploy/linux/install.sh` (`install_map_package`, `ensure_map_dir`, `ensure_map_key`),
-`deploy/linux/install-maps.sh`, `deploy/linux/map-package.sh`, `deploy/linux/README.md`.
+Panduan ini menjelaskan cara memasang atau memperbarui paket peta Indonesia pada server Cendoryx MDM yang berjalan di Linux. Pemasangan dapat dilakukan otomatis bersamaan dengan instalasi server, atau secara manual kapan saja setelah server aktif.
 
-Folder peta: `/var/lib/cendoryx/maps` (diatur `CENDORYX_MAP_DIR` di `/etc/cendoryx/cendoryx.conf`;
-boleh diganti dengan `MAP_DIR=/path` saat memasang). Peta berada di dalam data dir tetapi
-**dikecualikan** dari `data.tar.gz` backup.
+Folder penyimpanan akhir peta di Linux adalah `/var/lib/cendoryx/maps` (diatur melalui `CENDORYX_MAP_DIR` di dalam `/etc/cendoryx/cendoryx.conf`; dapat diubah memakai `MAP_DIR=/path` saat memasang). Walaupun berada di dalam folder data, peta sengaja **dikecualikan** dari berkas cadangan (`data.tar.gz`).
 
-## 1. Otomatis saat instalasi/upgrade
+## 1. Pemasangan otomatis saat instalasi atau pembaruan
+
+Masuk ke server Linux melalui SSH (misalnya `ssh user@alamat-server`; ganti `user` dan `alamat-server` dengan akun serta IP server Anda), pindah ke folder hasil ekstraksi paket installer Linux, lalu jalankan (ganti `/media/peta/package` dengan lokasi folder paket peta Anda):
 
 ```bash
 sudo bash install.sh --maps /media/peta/package
@@ -15,18 +14,16 @@ sudo bash install.sh --maps /media/peta/package
 MAPS_SRC=/media/peta/package sudo -E bash install.sh
 ```
 
-Tanpa opsi, installer mencari otomatis (`[Dari skrip]`):
+Jika Anda tidak menyertakan opsi jalur peta, installer mencari otomatis dengan urutan berikut:
+1. Nilai `--maps` atau `MAPS_SRC` bila diberikan.
+2. Folder tempat `install.sh` berada, satu folder di atasnya, folder kerja saat ini (`$PWD`), lalu `/opt/Peta`.
+3. Di tiap lokasi tersebut, installer memeriksa folder langsung (jika berisi `manifest.json`), lalu `Peta-Indonesia/package`, lalu `peta/package`.
 
-1. `--maps` / `MAPS_SRC` bila diberikan,
-2. folder `install.sh`, induknya, folder kerja (`$PWD`), lalu `/opt/Peta`;
-3. di tiap lokasi: folder itu sendiri bila berisi `manifest.json`, lalu `Peta-Indonesia/package`,
-   lalu `peta/package`.
+Aturan ini berlaku untuk instalasi baru maupun pembaruan (*upgrade*), baik paket `online`/`offline` maupun `amd64`/`arm64`. Saat pembaruan, peta hanya diganti bila ditemukan paket yang lebih baru, dan kunci publik peta ditambahkan hanya jika belum ada. Paket peta yang hilang atau rusak hanya menimbulkan peringatan dan tidak membatalkan instalasi server.
 
-Berlaku untuk install **dan** upgrade, online/offline, amd64/arm64. Saat upgrade, peta dipasang bila
-ditemukan dan lebih baru, dan kunci peta ditambahkan bila belum ada. Paket valid yang sama/lebih baru
-dilewati. Peta hilang/rusak hanya memberi peringatan.
+## 2. Pemasangan manual kapan saja
 
-## 2. Manual kapan saja
+Dari folder hasil ekstraksi paket installer Linux (di dalam terminal SSH), jalankan (ganti `/media/peta/package` sesuai lokasi paket peta Anda):
 
 ```bash
 sudo bash install-maps.sh /media/peta/package
@@ -36,16 +33,15 @@ sudo bash install-maps.sh
 sudo MAP_DIR=/srv/cendoryx-maps bash install-maps.sh /media/peta/package
 ```
 
-`install-maps.sh` membutuhkan `map-package.sh` di folder yang sama (ikut tarball rilis).
+Skrip `install-maps.sh` membutuhkan berkas `map-package.sh` di folder yang sama (keduanya sudah ada di dalam arsip tarball rilis).
 
-## 3. Yang dilakukan skrip
+## 3. Yang dilakukan oleh skrip
 
-Verifikasi manifest + SHA-256 setiap aset -> salin ke staging (`.maps-stage.*`) -> verifikasi ulang ->
-`chown cendoryx` + izin `u=rwX,go=rX` -> hentikan layanan hanya saat swap -> `mv` atomik ->
-`systemctl start` bila tadinya jalan -> tambahkan `CENDORYX_MAP_PUBLIC_KEY` bila belum ada.
-Bila swap gagal, paket lama dikembalikan.
+Skrip akan memeriksa `manifest.json` dan hash SHA-256 setiap berkas, menyalinnya ke folder sementara (`.maps-stage.*`), memeriksa ulang hasil salinan, mengubah kepemilikan ke `cendoryx` dengan izin `u=rwX,go=rX`, menghentikan layanan sesaat hanya ketika menukar folder, menyalakan kembali layanan bila sebelumnya aktif, lalu menambahkan `CENDORYX_MAP_PUBLIC_KEY` bila belum ada. Jika proses penukaran folder gagal, paket peta lama dikembalikan otomatis.
 
-## 4. Verifikasi berhasil
+## 4. Memastikan peta berhasil terpasang
+
+Di terminal SSH, jalankan perintah berikut:
 
 ```bash
 sudo ls -la /var/lib/cendoryx/maps | head
@@ -55,15 +51,21 @@ curl -fsS http://127.0.0.1:8080/readyz
 sudo journalctl -u cendoryx -n 50 --no-pager | grep -i map
 ```
 
-Lalu login dashboard: peta Indonesia tampil setelah muat ulang; `GET /v1/maps/config` = `ready`.
+Arti keluaran yang benar:
+- `ls -la` menampilkan berkas `basemap.pmtiles`, `manifest.json`, `style.json`, dan folder `glyphs` dimiliki akun `cendoryx`.
+- `grep` menampilkan baris `CENDORYX_MAP_DIR` dan `CENDORYX_MAP_PUBLIC_KEY`.
+- `systemctl status` menampilkan status `active (running)`.
+- `curl` ke `/readyz` selesai tanpa pesan kesalahan.
 
-## 5. Kalau gagal
+Setelah itu, masuk ke dashboard MDM dan muat ulang halaman: peta Indonesia harus tampil dan `GET /v1/maps/config` menjawab `ready`.
 
-| Gejala | Penyebab | Solusi |
+## 5. Jika mengalami kegagalan
+
+| Gejala | Penyebab umum | Tindakan |
 |---|---|---|
-| `no map package found; pass the package folder` | lokasi salah | berikan path paket eksplisit |
-| `the map package in ... is incomplete or does not match its manifest` | paket rusak | salin ulang paket utuh |
-| `run as root` | tanpa sudo | `sudo bash install-maps.sh ...` |
-| `map-package.sh is missing next to install-maps.sh` | berkas tarball tidak lengkap | ekstrak ulang tarball |
-| Peta tidak tampil padahal folder ada | izin/ACL atau kunci kosong | `ls -la /var/lib/cendoryx/maps`; pastikan `CENDORYX_MAP_PUBLIC_KEY` terisi; `systemctl restart cendoryx` |
-| Peta lama tidak turun versi | desain | hapus `maps` lalu pasang ulang versi yang diinginkan (layanan berhenti sebentar) |
+| `no map package found; pass the package folder` | Lokasi folder peta tidak sesuai urutan pencarian | Cantumkan jalur folder `package` secara eksplisit sebagai argumen skrip. |
+| `the map package in ... is incomplete or does not match its manifest` | Paket peta rusak atau tersalin sebagian | Salin ulang seluruh folder paket peta dari media rilis asli. |
+| `run as root` | Perintah dijalankan tanpa hak administrator | Tambahkan `sudo` di depan perintah: `sudo bash install-maps.sh ...`. |
+| `map-package.sh is missing next to install-maps.sh` | Isi folder hasil ekstraksi tidak lengkap | Ekstrak ulang arsip tarball Linux Anda. |
+| Peta tidak tampil padahal folder ada | Izin berkas salah atau kunci peta kosong | Periksa `ls -la /var/lib/cendoryx/maps`, pastikan `CENDORYX_MAP_PUBLIC_KEY` terisi, lalu jalankan `systemctl restart cendoryx`. |
+| Versi peta lama tidak turun ke versi lebih rendah | Sengaja tidak ada penurunan versi otomatis | Hapus isi folder `maps` terlebih dahulu lalu pasang ulang versi yang diinginkan (layanan berhenti sesaat). |

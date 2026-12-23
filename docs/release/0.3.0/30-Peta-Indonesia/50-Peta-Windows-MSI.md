@@ -1,24 +1,17 @@
 # Pemasangan peta Indonesia: Windows MSI
 
-Sumber: `deploy/windows/setup.ps1` (`InstallBasemapIfNeeded`, `ImportBasemap`, `MapSearchRoots`),
-`deploy/windows/map-package.ps1`, `deploy/windows/Pasang-Peta.ps1/.cmd`,
-`deploy/windows/cendoryx-server.wxs`, `deploy/windows/README.md`.
+Panduan ini menjelaskan cara memasang atau memperbarui paket peta Indonesia pada server Cendoryx MDM yang berjalan di Windows. Anda dapat membiarkan installer memasangnya secara otomatis saat instalasi pertama, atau memasangnya secara manual setelah server aktif.
 
-Folder peta akhir: `C:\ProgramData\Cendoryx\maps\` (diatur `CENDORYX_MAP_DIR` di `cendoryx.conf`;
-di luar `data\` sehingga tidak ikut backup dan tidak dihapus saat uninstall tanpa `-Purge`).
+Folder penyimpanan akhir peta di Windows adalah `C:\ProgramData\Cendoryx\maps\` (diatur melalui `CENDORYX_MAP_DIR` di dalam `cendoryx.conf`). Folder ini sengaja diletakkan di luar `data\` agar tidak memperbesar ukuran *backup* dan tidak ikut terhapus saat uninstall biasa (tanpa opsi `-Purge`).
 
-## 1. Otomatis saat instalasi (cara utama)
+## 1. Pemasangan otomatis saat instalasi MSI (cara utama)
 
-Installer memasang peta sekali saat instalasi pertama, dari paket yang diberikan atau ditemukan.
+Installer mencari dan memasang peta secara otomatis saat instalasi pertama dengan urutan pencarian berikut:
+1. Nilai `MAPSOURCE` jika Anda mengisinya pada perintah pemasangan senyap.
+2. Folder tempat berkas `.msi` berada, lalu satu folder di atasnya, lalu `C:\Peta`.
+3. Di setiap lokasi tersebut, installer memeriksa apakah folder itu langsung berisi `manifest.json`, lalu subfolder `Peta-Indonesia\package`, lalu `peta\package`.
 
-**Urutan pencarian** (`[Dari skrip]`, cocok dengan `map-package.ps1`):
-
-1. `MAPSOURCE` bila diisi (properti MSI).
-2. Folder MSI (`[SourceDir]`), lalu induknya, lalu `C:\Peta`.
-3. Di tiap lokasi: folder itu sendiri bila berisi `manifest.json`, lalu `Peta-Indonesia\package`,
-   lalu `peta\package`.
-
-Contoh tata letak yang dikenali tanpa opsi apa pun:
+Contoh susunan folder yang langsung dikenali tanpa opsi tambahan:
 
 ```text
 D:\Peta\
@@ -27,56 +20,56 @@ D:\Peta\
     └── package\           <- manifest.json, basemap.pmtiles, style.json, glyphs\
 ```
 
-Perintah senyap dengan lokasi eksplisit:
+Jika Anda ingin menentukan lokasi peta secara eksplisit lewat perintah senyap (ganti `D:\Peta\package` dengan folder paket peta Anda dan `10.0.0.2` dengan IP *reverse proxy* Anda):
+
+1. Klik tombol Start Windows, ketik `PowerShell`, klik kanan **Windows PowerShell**, lalu pilih **Run as administrator**.
+2. Pindah ke folder tempat berkas `cendoryx-server-0.3.0-x64.msi` disimpan, lalu jalankan:
 
 ```powershell
 msiexec /i cendoryx-server-0.3.0-x64.msi MAPSOURCE="D:\Peta\package" PROXYIP=10.0.0.2 /qn /l*v install.log
 ```
 
-Wizard MSI **tidak** punya kolom lokasi peta (tidak ada tombol Browse). Pakai `MAPSOURCE`,
-auto-deteksi, atau `Pasang-Peta.cmd`.
+Wizard tampilan grafis MSI **tidak** menyediakan kolom atau tombol pilih lokasi peta. Gunakan `MAPSOURCE`, susunan folder otomatis di atas, atau skrip manual pada bagian 2.
 
-Perilaku:
+Perilaku installer:
+- Jika peta yang sah dengan versi sama atau lebih baru sudah terpasang, penyalinan dilewati (`map package X is already installed ...`).
+- Jika folder peta tidak ditemukan, `setup.log` mencatat peringatan tetapi instalasi server tetap berhasil.
+- Jika isi folder peta rusak atau hash-nya tidak cocok, installer menampilkan peringatan tanpa menyentuh peta lama dan instalasi tetap berhasil.
 
-- Peta valid yang sudah terpasang dengan versi sama/lebih baru: dilewati
-  (`map package X is already installed ...`).
-- Peta tidak ada: `setup.log` mencatat peringatan, instalasi sukses.
-- Peta rusak/tidak cocok hash: peringatan, peta lama tidak disentuh, instalasi sukses.
+## 2. Pemasangan manual setelah instalasi
 
-## 2. Manual setelah instalasi
+Anda dapat memilih salah satu cara berikut:
 
-Klik dua kali:
+**Cara A — Menggunakan `Pasang-Peta.cmd` (paling mudah):** buka File Explorer ke folder `C:\Program Files\Cendoryx\`, lalu klik dua kali:
 
 ```text
 C:\Program Files\Cendoryx\Pasang-Peta.cmd
 ```
 
-Meminta hak admin sendiri, membuka pemilih folder, lalu memanggil
-`setup.ps1 -Mode install-basemap -BasemapPath <folder>`. Dengan argumen, tanpa dialog:
+Program akan meminta hak **Administrator**, membuka jendela pemilihan folder untuk memilih folder `package` peta Anda, lalu menjalankan pemasangan secara otomatis.
+
+**Cara B — Lewat PowerShell dengan jalur eksplisit** (ganti `D:\Peta\package` dengan lokasi folder paket peta Anda):
 
 ```powershell
 C:\Program Files\Cendoryx\Pasang-Peta.cmd -Path D:\Peta\package
 ```
 
-Atau langsung (PowerShell Administrator):
+Atau jalankan `setup.ps1` langsung dari PowerShell Administrator dengan melewati kebijakan eksekusi untuk satu kali perintah saja:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File "C:\Program Files\Cendoryx\setup.ps1" -Mode install-basemap -BasemapPath "D:\Peta\package"
 # tanpa -BasemapPath: dicari otomatis di sekitar setup.ps1
 ```
 
-Yang dilakukan impor: verifikasi manifest dan setiap SHA-256, hanya menyalin berkas yang disebut
-manifest, menolak link/reparse point, menyalin ke staging, verifikasi ulang, menghentikan layanan
-Cendoryx hanya saat swap, menukar folder secara atomik, mengatur ACL baca untuk akun layanan, lalu
-menyalakan layanan kembali.
+Proses impor akan memeriksa `manifest.json` dan hash SHA-256 setiap berkas, hanya menyalin berkas yang terdaftar (menolak tautan simbolik atau *reparse point*), menyalin ke folder sementara lalu memeriksa ulang, menghentikan layanan `Cendoryx` sesaat ketika menukar folder, mengatur izin baca layanan, lalu menyalakan kembali layanan.
 
-## 3. Saat update MSI
+## 3. Saat memperbarui versi MSI
 
-Update memakai perintah yang sama. Peta dilewati bila sudah valid dan sama/lebih baru; dipasang bila
-paket di samping MSI lebih baru. Kunci peta ditambahkan ke `cendoryx.conf` hanya bila belum ada
-(nilai pemilik tidak ditimpa).
+Pembaruan MSI memakai perilaku yang sama. Peta dilewati bila sudah valid dan sama atau lebih baru, serta hanya diperbarui jika ditemukan paket peta yang lebih baru di samping MSI. Kunci publik peta ditambahkan ke `cendoryx.conf` hanya bila nilainya belum ada (pengaturan pemilik server tidak ditimpa).
 
-## 4. Verifikasi berhasil
+## 4. Memastikan peta berhasil terpasang
+
+Di PowerShell Administrator, jalankan keempat perintah berikut:
 
 ```powershell
 Get-ChildItem "C:\ProgramData\Cendoryx\maps" | Select-Object Name, Length
@@ -85,18 +78,23 @@ Get-Content "C:\ProgramData\Cendoryx\cendoryx.conf" | Select-String 'CENDORYX_MA
 Get-Service Cendoryx
 ```
 
-Lalu login dashboard: peta Indonesia tampil setelah muat ulang. `GET /v1/maps/config` = `ready`.
+Arti keluaran yang benar:
+- `Get-ChildItem` menampilkan berkas `basemap.pmtiles`, `manifest.json`, `style.json`, dan folder `glyphs`.
+- `setup.log` tidak memuat peringatan gagal impor di baris terakhir.
+- `cendoryx.conf` memuat baris `CENDORYX_MAP_DIR` dan `CENDORYX_MAP_PUBLIC_KEY`.
+- `Get-Service Cendoryx` menampilkan status `Running`.
 
-## 5. Kalau gagal
+Setelah itu, masuk ke dashboard MDM dan muat ulang halaman: peta Indonesia harus tampil dan `GET /v1/maps/config` menjawab `ready`.
 
-| Gejala | Penyebab | Solusi |
+## 5. Jika mengalami kegagalan
+
+| Gejala | Penyebab umum | Tindakan |
 |---|---|---|
-| Peta tidak tampil, dashboard jalan | paket tidak ditemukan saat instal | jalankan `Pasang-Peta.cmd` |
-| `warning: ... incomplete or does not match its manifest` | paket rusak/tersalin sebagian | salin ulang paket utuh dari media |
-| `no map package given (MAPSOURCE) or found beside the MSI` | lokasi salah | pindahkan ke pola di atas atau isi `MAPSOURCE` |
-| `state` bukan ready, peta tidak tersedia | tanda tangan manifest tidak cocok kunci m1 | paket harus yang ditandatangani kunci peta resmi |
-| Impor gagal: layanan tidak bisa dihentikan | layanan sibuk | jalankan ulang sebagai Administrator; lihat `setup.log` |
-| Peta lama tidak turun versi | desain: tidak ada downgrade otomatis | impor manual paket yang diinginkan dengan `-BasemapPath` |
+| Peta tidak tampil, tetapi dashboard berjalan normal | Paket peta tidak ditemukan saat instalasi | Jalankan `Pasang-Peta.cmd` mengikuti bagian 2. |
+| Muncul `warning: ... incomplete or does not match its manifest` | Paket peta rusak atau belum tersalin utuh | Salin ulang seluruh folder paket peta dari media rilis asli. |
+| Muncul `no map package given (MAPSOURCE) or found beside the MSI` | Lokasi folder peta tidak sesuai urutan pencarian | Pindahkan ke pola folder pada bagian 1 atau isi `MAPSOURCE`. |
+| Status peta bukan `ready` dan peta tidak tersedia | Tanda tangan manifest tidak cocok dengan kunci `m1` | Pastikan Anda memakai paket peta resmi yang ditandatangani kunci `m1`. |
+| Impor gagal karena layanan tidak dapat dihentikan | Layanan sedang sibuk | Jalankan ulang sebagai Administrator lalu periksa `setup.log`. |
+| Versi peta lama tidak turun ke versi lebih rendah | Sengaja tidak ada penurunan versi otomatis | Impor manual paket peta yang diinginkan memakai `-BasemapPath`. |
 
-Catatan: manifest diverifikasi installer hanya untuk hash dan path aman; tanda tangan diverifikasi
-server saat berjalan dengan `CENDORYX_MAP_PUBLIC_KEY`.
+Catatan: installer hanya memeriksa hash SHA-256 dan keamanan jalur berkas; pemeriksaan tanda tangan digital `m1` dilakukan oleh server Cendoryx saat berjalan memakai `CENDORYX_MAP_PUBLIC_KEY`.
