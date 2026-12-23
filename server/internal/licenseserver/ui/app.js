@@ -3770,6 +3770,7 @@
       $('offline-password').value = '';
       $('offline-totp').value = '';
       $('offline-license-json').textContent = JSON.stringify(res.data.license, null, 2);
+      $('offline-v2-note').classList.toggle('hidden', res.data.issued_license?.format_version !== 2);
       $('offline-result').classList.remove('hidden');
       showAlert('Lisensi offline ditandatangani.', false);
       await loadAll().catch(() => {});

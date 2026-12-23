@@ -970,6 +970,7 @@
                     <textarea id="offline-req-json" rows="6" maxlength="131072"></textarea>
                   </div>
                 </details>
+                <p class="muted field-help" id="offline-total-help">Jika server ini belum dikenal di sini (misalnya setelah database dipulihkan), isi TOTAL batas perangkat dan edisi tertinggi yang dimiliki pelanggan. Paket lamanya tidak diketahui, jadi file baru menggantikan semuanya.</p>
                 <div class="form-grid-2">
                   <div class="field">
                     <label for="offline-seats">Batas perangkat</label>
@@ -1015,6 +1016,7 @@
               <div id="offline-result" class="notice hidden">
                 <strong>File Lisensi Tertandatangani:</strong>
                 <p class="mt-xs">Kirim file ini ke pelanggan untuk diimpor dari Pengaturan › Lisensi di MDM.</p>
+                <p class="mt-xs hidden" id="offline-v2-note"><strong>File ini format lama (v2)</strong> karena permintaannya berasal dari MDM sebelum 0.3.0. Jika MDM sudah 0.3.0, unduh ulang file permintaan lalu tanda tangani lagi.</p>
                 <button type="button" class="btn primary small mt-xs" id="download-offline-license">Unduh lisensi</button>
                 <pre id="offline-license-json" hidden></pre>
               </div>

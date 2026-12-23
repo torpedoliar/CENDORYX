@@ -856,36 +856,31 @@ func intVal(p *int) int {
 	return *p
 }
 
-func (s *PGStore) UpsertOfflineInstallationAndLicense(ctx context.Context, customerID string, req OfflineLicenseRequest, lic IssuedLicense, actorID, actorLabel string, now time.Time) (Installation, IssuedLicense, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return Installation{}, IssuedLicense{}, err
-	}
-	defer tx.Rollback(ctx)
-
+// upsertOfflineInstallationTx creates or refreshes the installation named by a verified offline
+// request; a different key or customer is refused (rekey is a separate, owner-only action).
+func upsertOfflineInstallationTx(ctx context.Context, tx pgx.Tx, customerID string, req OfflineLicenseRequest, state string, now time.Time) error {
 	var custActive bool
 	if err := tx.QueryRow(ctx, `SELECT active FROM license_customer WHERE id = $1::uuid`, customerID).Scan(&custActive); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return Installation{}, IssuedLicense{}, ErrNotFound
+			return ErrNotFound
 		}
-		return Installation{}, IssuedLicense{}, mapPGErr(err)
+		return mapPGErr(err)
 	}
 	if !custActive {
-		return Installation{}, IssuedLicense{}, ErrCustomerInactive
+		return ErrCustomerInactive
 	}
 
 	newFP := strings.ToLower(strings.TrimSpace(req.KeyFingerprint))
 	var oldCustID, oldFP string
-	err = tx.QueryRow(ctx, `SELECT customer_id::text, key_fingerprint FROM license_installation WHERE id = $1::uuid FOR UPDATE`, req.InstanceID).Scan(&oldCustID, &oldFP)
+	err := tx.QueryRow(ctx, `SELECT customer_id::text, key_fingerprint FROM license_installation WHERE id = $1::uuid FOR UPDATE`, req.InstanceID).Scan(&oldCustID, &oldFP)
 	if err == nil {
 		if oldCustID != customerID || !strings.EqualFold(oldFP, newFP) {
-			return Installation{}, IssuedLicense{}, ErrRekeyRequired
+			return ErrRekeyRequired
 		}
 	} else if !errors.Is(err, pgx.ErrNoRows) {
-		return Installation{}, IssuedLicense{}, mapPGErr(err)
+		return mapPGErr(err)
 	}
 
-	authState := computeAuthoritativeLicenseState(&lic, now)
 	tag, err := tx.Exec(ctx, `INSERT INTO license_installation (id, customer_id, name, platform, region, public_key, key_fingerprint, server_version, license_state, created_at, updated_at)
 		VALUES ($1::uuid, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10, $10)
 		ON CONFLICT (id) DO UPDATE SET
@@ -897,12 +892,25 @@ func (s *PGStore) UpsertOfflineInstallationAndLicense(ctx context.Context, custo
 			updated_at = EXCLUDED.updated_at
 		WHERE license_installation.customer_id = EXCLUDED.customer_id AND lower(license_installation.key_fingerprint) = lower(EXCLUDED.key_fingerprint)`,
 		req.InstanceID, customerID, strings.TrimSpace(req.Name), strings.TrimSpace(req.Platform), strings.TrimSpace(req.Region),
-		strings.TrimSpace(req.PublicKey), newFP, strings.TrimSpace(req.ServerVersion), authState, now)
+		strings.TrimSpace(req.PublicKey), newFP, strings.TrimSpace(req.ServerVersion), state, now)
 	if err != nil {
-		return Installation{}, IssuedLicense{}, mapPGErr(err)
+		return mapPGErr(err)
 	}
 	if tag.RowsAffected() == 0 {
-		return Installation{}, IssuedLicense{}, ErrRekeyRequired
+		return ErrRekeyRequired
+	}
+	return nil
+}
+
+func (s *PGStore) UpsertOfflineInstallationAndLicense(ctx context.Context, customerID string, req OfflineLicenseRequest, lic IssuedLicense, actorID, actorLabel string, now time.Time) (Installation, IssuedLicense, error) {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return Installation{}, IssuedLicense{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	if err := upsertOfflineInstallationTx(ctx, tx, customerID, req, computeAuthoritativeLicenseState(&lic, now), now); err != nil {
+		return Installation{}, IssuedLicense{}, err
 	}
 
 	lic.ID = newUUIDString()

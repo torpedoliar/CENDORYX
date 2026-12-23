@@ -1,4 +1,5 @@
 // Local Windows lab only. Use fresh, migrated/seeded DBs and temporary binaries.
+// Seed the MDM DBs with CENDORYX_SEED_ADMIN_2FA=off and set instance_admin=true on the seeded owner.
 const assert = require('node:assert/strict')
 const { spawn, execFileSync } = require('node:child_process')
 const { createHmac } = require('node:crypto')
@@ -66,10 +67,10 @@ function otp(secret, step = Math.floor(Date.now()/30000)) {
   return String((h.readUInt32BE(h[19]&15)&0x7fffffff)%1000000).padStart(6,'0')
 }
 const usedTotpSteps = new Map()
-function nextOtp(secret) {
-  const nowStep = Math.floor(Date.now()/30000)
+async function nextOtp(secret) { // single-use steps; wait until the next one is inside the +-1 window
   const prev = usedTotpSteps.get(secret)
-  const step = prev === undefined ? nowStep - 1 : Math.max(prev + 1, nowStep)
+  const step = prev === undefined ? Math.floor(Date.now()/30000) - 1 : Math.max(prev + 1, Math.floor(Date.now()/30000))
+  while (step > Math.floor(Date.now()/30000) + 1) await new Promise(r => setTimeout(r, 1000))
   usedTotpSteps.set(secret, step)
   return otp(secret, step)
 }
@@ -80,7 +81,7 @@ function bootstrap(env) {
   return m[1]
 }
 async function signIn(base,secret) {
-  const res = await call(base,'/v1/auth/login',200,{email:'dr@example.invalid',password:pass,totp_code:nextOtp(secret)})
+  const res = await call(base,'/v1/auth/login',200,{email:'dr@example.invalid',password:pass,totp_code:await nextOtp(secret)})
   assertObject(res.body, 'POST /v1/auth/login')
   assertObject(res.body.operator, 'POST /v1/auth/login.operator')
   assertNonEmptyString(res.body.operator.id, 'POST /v1/auth/login.operator.id')
@@ -131,7 +132,7 @@ async function main() {
   const putSettings=assertObject((await call(ca,'/v1/settings',200,{backup_dir:backups,backup_passphrase:recovery},ac,'PUT')).body, 'PUT /v1/settings')
   assert.equal(putSettings.backup_passphrase_set, true, 'PUT /v1/settings.backup_passphrase_set')
   assert.equal(putSettings.backup_dir, backups, 'PUT /v1/settings.backup_dir')
-  const packBody=assertObject((await call(ca,'/v1/recovery-pack',200,{passphrase:recovery,password:pass,totp_code:nextOtp(secret)},ac)).body, 'POST /v1/recovery-pack')
+  const packBody=assertObject((await call(ca,'/v1/recovery-pack',200,{passphrase:recovery,password:pass,totp_code:await nextOtp(secret)},ac)).body, 'POST /v1/recovery-pack')
   const pack=assertObject(packBody.recovery_pack, 'POST /v1/recovery-pack.recovery_pack')
   const packPath=path.join(root,'recovery.json');fs.writeFileSync(packPath,JSON.stringify(pack))
   const backup=assertObject((await call(ca,'/v1/backups/run',201,{},ac)).body, 'POST /v1/backups/run')
@@ -151,9 +152,11 @@ async function main() {
   const bc=await signIn(cb,secret);assert.equal((await keys(cb,bc))[0].public_key,key.public_key)
   console.log(`PASS B ready with same authority and operator; elapsed ${((performance.now()-begin)/1000).toFixed(2)} s`)
   for(const m of mdms){
-    const issued=assertObject((await call(cb,`/v1/installations/${m.id}/licenses`,201,{edition:'enterprise',term:'monthly',seats:80,months:2},bc)).body, 'POST /v1/installations/{id}/licenses')
-    assert.equal(issued.seats,80,'POST /v1/installations/{id}/licenses.seats')
-    assert.equal(issued.key_id,key.key_id,'POST /v1/installations/{id}/licenses.key_id')
+    const view=assertObject((await call(cb,`/v1/installations/${m.id}/packages`,200,undefined,bc)).body, 'GET /v1/installations/{id}/packages')
+    const base=assertArray(view.packages,'packages').find(p=>p.kind==='base'&&!p.ended_at)
+    assert.ok(base,'restored server has no active base package')
+    const issued=assertObject((await call(cb,`/v1/installations/${m.id}/licenses`,201,{action:'renew',package_id:base.package_id||base.id,seats:80,add_months:2,password:pass,totp_code:await nextOtp(secret)},bc)).body, 'POST /v1/installations/{id}/licenses')
+    assert.ok(issued.sequence>0,'POST /v1/installations/{id}/licenses.sequence')
     await call(m.base,'/v1/instance/license',204,{action:'switch',url:cb},m.cookie)
     const state=assertObject((await call(m.base,'/v1/license',200,undefined,m.cookie)).body, 'MDM GET /v1/license')
     assert.equal(state.seats,80);assert.equal(state.server_url,cb);assertNonEmptyString(state.last_check_in,'MDM GET /v1/license.last_check_in')
@@ -166,12 +169,12 @@ async function main() {
   const [m,other]=mdms
   const request=assertObject((await call(m.base,'/v1/instance/license/request',200,undefined,m.cookie)).body, 'MDM GET /v1/instance/license/request')
   assert.equal(request.instance_id, m.id, 'MDM GET /v1/instance/license/request.instance_id')
-  const signedBody=assertObject((await call(cc,'/v1/offline/sign',201,{customer_id:emergency.id,edition:'enterprise',term:'monthly',seats:90,months:3,request},ck)).body, 'POST /v1/offline/sign')
+  const signedBody=assertObject((await call(cc,'/v1/offline/sign',201,{customer_id:emergency.id,edition:'enterprise',term:'monthly',seats:90,months:3,request,password:pass,totp_code:await nextOtp(cs)},ck)).body, 'POST /v1/offline/sign')
   const signed=assertObject(signedBody.license, 'POST /v1/offline/sign.license')
   const mismatch=await call(other.base,'/v1/instance/license',422,{action:'import',file:signed},other.cookie)
   assertObject(mismatch.body, 'MDM POST /v1/instance/license 422')
   assert.equal(mismatch.body.status, 'license_error', 'MDM POST /v1/instance/license 422 status')
-  await call(m.base,'/v1/instance/license',204,{action:'import',file:signed},m.cookie)
+  await call(m.base,'/v1/instance/license',204,{action:'import',file:signed,confirm_offline:true},m.cookie)
   const importedState=assertObject((await call(m.base,'/v1/license',200,undefined,m.cookie)).body, 'MDM GET /v1/license')
   assert.equal(importedState.seats,90)
   console.log('PASS recovered pack signs emergency file accepted only by the intended installation')
@@ -204,7 +207,7 @@ async function main() {
   const totpSetup=assertObject((await call(cc,`/v1/operators/${partial.body.operator.id}/2fa/setup`,200,{},partial.cookie)).body, 'POST /v1/operators/{id}/2fa/setup')
   assertNonEmptyString(totpSetup.totp_secret, 'POST /v1/operators/{id}/2fa/setup.totp_secret')
   assertNonEmptyString(totpSetup.otpauth_uri, 'POST /v1/operators/{id}/2fa/setup.otpauth_uri')
-  const enableBody=assertObject((await call(cc,`/v1/operators/${partial.body.operator.id}/2fa/enable`,200,{password:pass,totp_secret:totpSetup.totp_secret,totp_code:nextOtp(totpSetup.totp_secret)},partial.cookie)).body, 'POST /v1/operators/{id}/2fa/enable')
+  const enableBody=assertObject((await call(cc,`/v1/operators/${partial.body.operator.id}/2fa/enable`,200,{password:pass,totp_secret:totpSetup.totp_secret,totp_code:await nextOtp(totpSetup.totp_secret)},partial.cookie)).body, 'POST /v1/operators/{id}/2fa/enable')
   assertObject(enableBody.operator, 'POST /v1/operators/{id}/2fa/enable.operator')
   assert.equal(enableBody.operator.totp_enabled, true, 'POST /v1/operators/{id}/2fa/enable.operator.totp_enabled')
   const ck2=await signIn(cc,totpSetup.totp_secret)

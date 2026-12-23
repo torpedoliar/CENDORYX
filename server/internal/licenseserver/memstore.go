@@ -619,12 +619,33 @@ func (m *MemStore) GetInstallation(_ context.Context, id string, now time.Time) 
 func (m *MemStore) UpsertOfflineInstallationAndLicense(_ context.Context, customerID string, req OfflineLicenseRequest, lic IssuedLicense, actorID, actorLabel string, now time.Time) (Installation, IssuedLicense, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	inst, err := m.offlineInstallationLocked(customerID, req, now)
+	if err != nil {
+		return Installation{}, IssuedLicense{}, err
+	}
+	inst.LicenseState = computeAuthoritativeLicenseState(&lic, now)
+	m.installations[inst.ID] = inst
+
+	lic.ID = newUUIDString()
+	lic.InstallationID = inst.ID
+	lic.CreatedAt = now
+	m.putLicenseLocked(lic)
+	offlineAudit := map[string]any{
+		"license_id": lic.ID, "seats": lic.Seats, "edition": lic.Edition, "term": lic.Term, "key_id": lic.KeyID,
+	}
+	m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.offline_sign", "installation", inst.ID, offlineAudit)
+	return m.buildInstallationLocked(inst, now), lic, nil
+}
+
+// offlineInstallationLocked returns the installation row an offline request would leave behind,
+// without storing it, so callers can refuse before anything changes.
+func (m *MemStore) offlineInstallationLocked(customerID string, req OfflineLicenseRequest, now time.Time) (Installation, error) {
 	cust, ok := m.customers[customerID]
 	if !ok {
-		return Installation{}, IssuedLicense{}, ErrNotFound
+		return Installation{}, ErrNotFound
 	}
 	if !cust.Active {
-		return Installation{}, IssuedLicense{}, ErrCustomerInactive
+		return Installation{}, ErrCustomerInactive
 	}
 	newFP := strings.ToLower(strings.TrimSpace(req.KeyFingerprint))
 	inst, exists := m.installations[req.InstanceID]
@@ -634,10 +655,11 @@ func (m *MemStore) UpsertOfflineInstallationAndLicense(_ context.Context, custom
 			CustomerID:     customerID,
 			PublicKey:      strings.TrimSpace(req.PublicKey),
 			KeyFingerprint: newFP,
+			LicenseState:   "unlicensed",
 			CreatedAt:      now,
 		}
 	} else if inst.CustomerID != customerID || !strings.EqualFold(inst.KeyFingerprint, newFP) {
-		return Installation{}, IssuedLicense{}, ErrRekeyRequired
+		return Installation{}, ErrRekeyRequired
 	}
 	if s := strings.TrimSpace(req.Name); s != "" {
 		inst.Name = s
@@ -651,19 +673,8 @@ func (m *MemStore) UpsertOfflineInstallationAndLicense(_ context.Context, custom
 	if s := strings.TrimSpace(req.ServerVersion); s != "" {
 		inst.ServerVersion = s
 	}
-	inst.LicenseState = computeAuthoritativeLicenseState(&lic, now)
 	inst.UpdatedAt = now
-	m.installations[inst.ID] = inst
-
-	lic.ID = newUUIDString()
-	lic.InstallationID = inst.ID
-	lic.CreatedAt = now
-	m.putLicenseLocked(lic)
-	offlineAudit := map[string]any{
-		"license_id": lic.ID, "seats": lic.Seats, "edition": lic.Edition, "term": lic.Term, "key_id": lic.KeyID,
-	}
-	m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.offline_sign", "installation", inst.ID, offlineAudit)
-	return m.buildInstallationLocked(inst, now), lic, nil
+	return inst, nil
 }
 
 func (m *MemStore) RekeyInstallation(ctx context.Context, instID, newCustomerID, publicKey, keyFingerprint, reason, actorID, actorLabel string, now time.Time) (Installation, error) {
@@ -2949,6 +2960,36 @@ func (m *MemStore) ExecuteLicenseChange(_ context.Context, instID string, req Li
 	defer m.mu.Unlock()
 	now = now.UTC()
 	instID = ids.Normalize(instID)
+	o := req.offline
+	if o == nil {
+		return m.executeLicenseChangeLocked(instID, req, signerV3, signerV2, actorID, actorLabel, now)
+	}
+	// Mirror the PG transaction: a refused plan leaves no installation and no v3 flag behind.
+	inst, err := m.offlineInstallationLocked(o.customerID, o.request, now)
+	if err != nil {
+		return LicenseChangeResult{}, err
+	}
+	prev, existed := m.installations[instID]
+	prevState := m.setInstStateLocked(instID)
+	m.installations[instID] = inst
+	st := prevState
+	st.SupportsV3 = true
+	m.setInstStateLockedSet(instID, st)
+	res, err := m.executeLicenseChangeLocked(instID, req, signerV3, signerV2, actorID, actorLabel, now)
+	if err != nil {
+		m.setInstStateLockedSet(instID, prevState)
+		if existed {
+			m.installations[instID] = prev
+		} else {
+			delete(m.installations, instID)
+		}
+		return LicenseChangeResult{}, err
+	}
+	m.appendAuditLocked(now, "operator", actorID, actorLabel, "license.offline_sign", "installation", instID, offlineSignAudit(o, res.Plan))
+	return res, nil
+}
+
+func (m *MemStore) executeLicenseChangeLocked(instID string, req LicenseChangeExecRequest, signerV3 SetSigner, signerV2 LegacyV2PayloadSigner, actorID, actorLabel string, now time.Time) (LicenseChangeResult, error) {
 	in, inst, custActive, err := m.loadPlanInputMemLocked(instID, now)
 	if err != nil {
 		return LicenseChangeResult{}, err
@@ -2962,6 +3003,9 @@ func (m *MemStore) ExecuteLicenseChange(_ context.Context, instID string, req Li
 	}
 	if err := checkPlanPreconditions(plan, req.ExpectedPlanHash, req.AcknowledgeDowngrade, req.ConfirmConversion); err != nil {
 		return LicenseChangeResult{}, err
+	}
+	if req.offline != nil {
+		plan.SequenceAfter = offlineSequence(plan.SequenceAfter, now)
 	}
 
 	var res LicenseChangeResult

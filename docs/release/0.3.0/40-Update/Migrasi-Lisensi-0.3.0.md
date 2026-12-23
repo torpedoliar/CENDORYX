@@ -73,7 +73,7 @@ Aktivasi pertama memakai kode aktivasi selalu menerbitkan v2 satu paket; set v3 
 - **Tambah *seat*:** terbitkan paket `seats` baru (memerlukan paket `base` yang masih aktif).
 - **Perpanjang:** pilih paket tertentu lalu tambahkan masa berlaku.
 - **Void / cabut lisensi:** jika yang dicabut adalah set aktif terbaru, License Server menerbitkan set kosong bernomor urut berikutnya (`sequence+1`, `reason: "revoke"`). **Void paket `base` terakhir membuat MDM kehilangan hak (`state: expired`, dashboard hanya-baca).** Status **Dicabut** (`revoked`) bertahan pada *check-in* MDM lama maupun baru sampai operator menerbitkan paket baru. Mencabut baris riwayat lama hanya menandai baris tersebut tanpa mengubah set aktif.
-- **Tanda tangan *offline*:** penandatanganan berkas permintaan *offline* di License Server kini meminta **kata sandi dan kode TOTP** operator, serta centang konfirmasi penurunan bila *seat* atau edisi turun. Parameter divalidasi lebih dulu agar kesalahan isian tidak menghabiskan kode TOTP.
+- **Tanda tangan *offline*:** penandatanganan berkas permintaan *offline* di License Server kini meminta **kata sandi dan kode TOTP** operator, serta centang konfirmasi penurunan bila *seat* atau edisi turun. Parameter divalidasi lebih dulu agar kesalahan isian tidak menghabiskan kode TOTP. Permintaan dari MDM 0.3.0 ke atas selalu menghasilkan format v3, termasuk untuk server yang belum dikenal License Server; MDM yang lebih lama mendapat v2.
 
 ## 7. Batas rollback dari 0.3.0 ke 0.2.9
 

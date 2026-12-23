@@ -62,6 +62,7 @@ Langkah:
 1. Jalankan perintah `restore-recovery-pack` dengan variabel lingkungan `CENDORYX_RECOVERY_PASSPHRASE` sebelum menyalakan layanan LS.
 2. Jika kunci otoritas `k1` tetap sama, seluruh MDM yang sudah terhubung tetap mempercayai LS dan lanjut melakukan *check-in* otomatis tanpa registrasi ulang.
 3. Jika LS dipasang ulang dengan kunci baru (`k1` berbeda tanpa Paket Pemulihan), MDM akan menolak dengan pesan otoritas tidak dipercaya (*untrusted authority*). Jangan memakai LS berkunci baru untuk instalasi lama tanpa membangun ulang biner MDM.
+4. MDM yang **tidak bisa online** dan tidak ada di database hasil pemulihan (atau datanya lebih lama) tetap dapat diberi lisensi: minta file permintaan offline baru (lihat bagian G), lalu isi **total** *seat* dan edisi tertinggi yang berhak dimiliki pelanggan, karena paket lamanya tidak diketahui LS dan file baru menggantikan semuanya. Pastikan jam server LS benar.
 
 ### F. Rekey (mengganti kunci identitas MDM atau pindah pelanggan)
 

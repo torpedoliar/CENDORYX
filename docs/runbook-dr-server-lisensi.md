@@ -36,6 +36,17 @@
 - Pulihkan paket pada Server Lisensi B yang terisolasi lewat wizard atau CLI `restore-recovery-pack` sesuai [panduan](license-server.md). Paket hanya mengembalikan kunci, bukan pelanggan, histori, pencabutan, atau registrasi. Verifikasi status kontrak/pencabutan dengan sumber terpisah sebelum menerbitkan ulang.
 - Dari MDM yang tetap berjalan, unduh permintaan offline bertanda tangan. Operator membuka penerbitan offline, memilih pelanggan, seat, edisi dan jangka, lalu menandatangani permintaan. Kembalikan berkas lewat saluran tepercaya. Instance admin mengunggah lisensi di MDM yang mengeluarkan permintaan dan memeriksa perubahan status. Jangan unggah berkas yang sama ke instalasi lain. Impor offline memutus check-in online; sambungkan lagi setelah registrasi tersedia dan B siap.
 
+## MDM tanpa internet setelah database hilang atau dipulihkan
+
+Berlaku untuk MDM 0.3.0 ke atas (lisensi format v3), baik database License Server kosong maupun dari cadangan lama.
+
+1. Perbarui dulu License Server ke versi yang memuat perbaikan ini. MDM tidak perlu diperbarui.
+2. Pastikan jam License Server benar (NTP). Nomor urut file offline diambil dari jam itu, dan MDM menolak file yang tanggal terbitnya lebih dari 5 menit di depan jamnya.
+3. Minta pelanggan mengunduh **file permintaan baru** dari MDM. Untuk server yang belum dikenal, cocokkan sidik jari kuncinya lewat saluran terpisah: permintaan pertama yang ditandatangani mengikat kunci tersebut.
+4. Di penandatanganan offline, isi **TOTAL** batas perangkat dan edisi tertinggi yang berhak dimiliki pelanggan menurut kontrak. License Server tidak mengetahui paket lama, dan file baru menggantikan seluruh set di MDM.
+5. Bila layar menyebut hasilnya format lama (v2), file permintaan berasal dari MDM sebelum 0.3.0; unduh ulang dari MDM yang benar.
+6. Jangan memakai kode aktivasi untuk MDM yang sudah berlisensi v3: hasilnya v2.
+
 ## Pembaruan Cendoryx setelah DR & Transisi MSI `N-1 -> N`
 
 Pulihkan fungsi lisensi dulu; jangan gabungkan perubahan versi dan failover. Pastikan backup terbaru dapat dibaca dan kedua instalasi check-in. Buka **Pengaturan → Pembaruan**, pilih rilis bertanda tangan yang sesuai kanal dan hak maintenance, lalu jadwalkan atau jalankan pada satu instalasi uji. Cek `/readyz`, `/v1/version`, operasi dashboard dan check-in; perluas rollout setelah lulus. Jika updater rollback, baca alasan di riwayat, cek versi lama dan data tetap tersedia, lalu hentikan rollout sampai penyebab jelas. Mekanisme dan bukti upgrade/rollback tercatat di Task 16 pada [rencana pilot](plans/2026-11-pilot-plan.md).
@@ -65,4 +76,4 @@ Waktu ini hasil lab dengan backup tersedia lokal, bukan target RTO produksi; tid
 
 ### Ulangi latihan lab
 
-Gunakan DB PostgreSQL 16 **khusus tes** di loopback 5432. Buat lima DB kosong dengan prefix `t17` (atau set `T17_DB_PREFIX` ke prefix baru seperti `t17ulang`): `_a` dan `_c` diberi seluruh migrasi central, `_b` tetap kosong, `_one` dan `_two` diberi seluruh migrasi MDM, `server/dev/app-role.sql`, serta seed dev. Hanya di dua DB fixture itu, tandai owner seed sebagai `instance_admin` dan kosongkan `totp_secret` untuk login harness. Operator Server Lisensi tetap diuji dengan 2FA. Bangun `./cmd/central` dan `./cmd/cendoryx` dari `server/` dengan `go build -buildvcs=false` ke folder biner uji. Pastikan port 17831–17835 bebas. Set `T17_PG` ke direktori `bin` PostgreSQL 16, `T17_CENTRAL` dan `T17_MDM` ke masing-masing biner uji, lalu dari root repo jalankan `node server/dev/dr-license-server.cjs`. Gunakan DB baru setiap pengulangan, jangan arahkan harness ke data operasional.
+Gunakan DB PostgreSQL 16 **khusus tes** di loopback 5432. Buat lima DB kosong dengan prefix `t17` (atau set `T17_DB_PREFIX` ke prefix baru seperti `t17ulang`): `_a` dan `_c` diberi seluruh migrasi central, `_b` tetap kosong, `_one` dan `_two` diberi seluruh migrasi MDM, `server/dev/app-role.sql`, serta seed dev. Hanya di dua DB fixture itu, tandai owner seed sebagai `instance_admin` dan kosongkan `totp_secret` untuk login harness. Operator Server Lisensi tetap diuji dengan 2FA. Bangun `./cmd/central` dan `./cmd/cendoryx` dari `server/` dengan `go build -buildvcs=false` ke folder biner uji. MDM wajib diberi versi (`-ldflags "-X github.com/cendoryx/cendoryx/server/internal/buildinfo.Version=0.3.0"`): tanpa itu file permintaannya berversi `dev` dan ditandatangani sebagai v2. Pastikan port 17831–17835 bebas. Set `T17_PG` ke direktori `bin` PostgreSQL 16, `T17_CENTRAL` dan `T17_MDM` ke masing-masing biner uji, lalu dari root repo jalankan `node server/dev/dr-license-server.cjs`. Gunakan DB baru setiap pengulangan, jangan arahkan harness ke data operasional.

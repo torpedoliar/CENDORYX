@@ -579,6 +579,23 @@ type LegacyV2PayloadSigner func(lp license.Payload) (license.File, []byte, strin
 
 type LicenseChangeExecRequest struct {
 	PlanRequest
+	// offline, when set, creates or refreshes the installation from a verified offline
+	// request inside the same transaction as the plan.
+	offline *offlineSignRequest
+}
+
+type offlineSignRequest struct {
+	customerID string
+	request    OfflineLicenseRequest
+}
+
+// offlineSequence: the MDM only needs a higher sequence than the one it holds, and an empty or
+// restored database does not know that number. Unix time is above any sequence issued before.
+// Applied after the plan hash check so the hash does not change every second.
+func offlineSequence(next int64, now time.Time) int64 { return max(next, now.Unix()) }
+
+func offlineSignAudit(o *offlineSignRequest, plan LicensePlan) map[string]any {
+	return map[string]any{"customer_id": o.customerID, "server_version": o.request.ServerVersion, "sequence": plan.SequenceAfter}
 }
 
 type VoidPackageExecRequest struct {
@@ -852,6 +869,14 @@ func (s *PGStore) ExecuteLicenseChange(ctx context.Context, instID string, req L
 	}
 	defer tx.Rollback(ctx)
 
+	if o := req.offline; o != nil {
+		if err := upsertOfflineInstallationTx(ctx, tx, o.customerID, o.request, "unlicensed", now); err != nil {
+			return LicenseChangeResult{}, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE license_installation SET supports_v3 = true WHERE id = $1::uuid`, instID); err != nil {
+			return LicenseChangeResult{}, mapPGErr(err)
+		}
+	}
 	in, keyFP, custActive, err := s.loadPlanInputTx(ctx, tx, instID, now, true)
 	if err != nil {
 		return LicenseChangeResult{}, err
@@ -865,6 +890,12 @@ func (s *PGStore) ExecuteLicenseChange(ctx context.Context, instID string, req L
 	}
 	if err := checkPlanPreconditions(plan, req.ExpectedPlanHash, req.AcknowledgeDowngrade, req.ConfirmConversion); err != nil {
 		return LicenseChangeResult{}, err
+	}
+	if o := req.offline; o != nil {
+		plan.SequenceAfter = offlineSequence(plan.SequenceAfter, now)
+		if err := insertAuditTx(ctx, tx, now, "operator", actorID, actorLabel, "license.offline_sign", "installation", instID, offlineSignAudit(o, plan)); err != nil {
+			return LicenseChangeResult{}, err
+		}
 	}
 
 	var res LicenseChangeResult
