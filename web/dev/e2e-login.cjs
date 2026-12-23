@@ -69,13 +69,18 @@ const check = (label, actual, expected) => {
   check('signed in', await page.getByText('Devices', { exact: true }).count() >= 1, true);
   await page.locator('table tbody tr').first().waitFor({ timeout: 15000 });
   check('live rows', await page.locator('table tbody tr').count(), 5);
-  await page.getByText('Authenticated', { exact: true }).first().waitFor({ timeout: 15000 });
-  check('session mode badge', await page.getByText('Authenticated', { exact: true }).count(), 1);
-  check('tenant comes from the session', await page.getByText('Tenant from session', { exact: true }).count(), 1);
+  check('devices hides technical session badge', await page.getByText('Authenticated', { exact: true }).count(), 0);
+  check('tenant comes from the session', await page.getByText('Organization from session', { exact: true }).count(), 1);
   check('seat meter hidden in session mode', await page.getByText('Seats', { exact: true }).count(), 0);
   check('tenant name from the API', await page.getByText('Demo Tenant A', { exact: true }).count(), 1);
   check('site name resolved', await page.getByText('Cikarang Plant', { exact: true }).count() >= 1, true);
   check('group name resolved', await page.getByText('Warehouse Scanners', { exact: true }).count() >= 1, true);
+
+  await page.getByRole('link', { name: 'Settings' }).first().click();
+  await page.getByRole('link', { name: 'System health' }).first().click();
+  await page.getByText('Authenticated', { exact: true }).first().waitFor({ timeout: 15000 });
+  check('session mode badge shown in System health', await page.getByText('Authenticated', { exact: true }).count(), 1);
+  await page.getByRole('link', { name: 'Devices' }).first().click();
 
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.locator('table tbody tr').first().waitFor({ timeout: 15000 });

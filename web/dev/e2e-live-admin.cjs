@@ -51,7 +51,7 @@ const check = (label, actual, expected) => {
       await page.getByLabel('Authenticator code').fill(code);
       await page.getByRole('button', { name: 'Verify code' }).click();
     }
-    await page.getByText('Live read API', { exact: true }).first().waitFor({ timeout: 20000 });
+    await page.getByRole('button', { name: 'Reload' }).first().waitFor({ timeout: 20000 });
 
     // --- device search ------------------------------------------------------------------
     const all = await call('GET', '/v1/devices?page_size=100');

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, BellRing, Eraser, KeyRound, Loader2, Lock, MessageSquare, RefreshCw, RotateCcw, ScanBarcode, Send, ServerCog, X } from 'lucide-react'
+import { AlertTriangle, BellRing, Eraser, KeyRound, Loader2, Lock, MessageSquare, RefreshCw, RotateCcw, ScanBarcode, Send, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, cx } from '../../components/ui'
 import { ApiError, cancelDeviceCommand, dispatchDeviceCommand, fetchDeviceCommands, shortId, type ApiCommand, type ApiCommandType } from '../../lib/api'
@@ -222,10 +222,7 @@ export function LiveCommandsPanel({
     <div className="mx-4 mb-4 grid gap-4 sm:mx-6 xl:grid-cols-[minmax(0,1fr)_380px]">
       <Card className="overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
-          <ServerCog className="size-4 text-ink-3" aria-hidden />
           <MechLabel>{t('commands.title')}</MechLabel>
-          {mode === 'api' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
-          <span className="font-mono text-[12px] text-ink-3">{base}</span>
           <div className="ml-auto">
             <Button size="sm" onClick={() => void load()} disabled={busy} aria-label={t('commands.reload')}>
               <RefreshCw className="size-3.5" />{t('commands.reload')}

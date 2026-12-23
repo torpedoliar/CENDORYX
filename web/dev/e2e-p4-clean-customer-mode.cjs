@@ -270,6 +270,9 @@ function startStaticServer(dir) {
             updates_window_enabled: false, updates_window_time: '03:00', updates_channel: 'stable',
             agent_update_channel: 'stable', agent_update_rollout_percent: 100,
             agent_apk_ca_pem: '', agent_apk_ca_set: false,
+            central_auto_approve_sync_license: false, central_auto_approve_backup: false, central_auto_approve_upgrade: false,
+            central_maintenance_window_enabled: false, central_maintenance_window_start: '', central_maintenance_window_end: '',
+            central_maintenance_window_timezone: 'Asia/Jakarta',
           },
         });
       }
@@ -370,7 +373,7 @@ function startStaticServer(dir) {
     assert.equal(await page.getByRole('button', { name: 'Add rule' }).count(), 0, 'WebFilter mock Add button must not render');
 
     await go('#/devices');
-    await page.getByText('Server connection').waitFor({ timeout: 10000 });
+    await page.getByRole('button', { name: 'Reload' }).first().waitFor({ timeout: 10000 });
     assert.equal(await page.getByRole('radiogroup', { name: 'Data source' }).count(), 0, 'DevicesPage must hide Sample/Live toggle');
 
     await go(`#/devices/${devId}`);

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, Play, RefreshCw, Search, ServerCog } from 'lucide-react'
+import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, Play, RefreshCw, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, Led, MechLabel, cx } from '../../components/ui'
 import { ApiError, dispatchDeviceCommand, fetchCertificates, fetchDevices, shortId, type ApiCertificates, type ApiDevice, type ApiDevicesPage } from '../../lib/api'
@@ -109,36 +109,26 @@ export function LiveDevicesPanel({ base }: { base: string }) {
     }
   }
 
-  const hint = source === 'demo' ? t('live.hintDemo') : source === 'session' ? t('live.hintAuth') : t('live.hint')
-
   return (
     <Card className="mx-4 mb-4 overflow-hidden sm:mx-6">
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
-        <ServerCog className="size-4 text-ink-3" aria-hidden />
-        <MechLabel>{t('live.title')}</MechLabel>
         {source === 'demo' && <Badge tone="warn">{modeLabel}</Badge>}
-        {source === 'session' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
-        <span className="font-mono text-[12px] text-ink-3">{base}</span>
-        <div className="ml-auto flex flex-wrap items-center gap-1.5">
-          <label className="flex h-8 w-full items-center gap-2 rounded-ctl border border-line-strong bg-surface px-2.5 focus-within:border-ink sm:w-[220px]">
-            <Search className="size-3.5 text-ink-3" aria-hidden />
-            <input value={search} onChange={(e) => setSearch(e.target.value)} maxLength={64} spellCheck={false}
-              placeholder={t('live.searchHint')} aria-label={t('live.search')} title={t('live.searchHint')}
-              className="w-full bg-transparent font-mono text-[12px] outline-none placeholder:text-ink-3" />
-          </label>
+        <label className="flex h-8 w-full items-center gap-2 rounded-ctl border border-line-strong bg-surface px-2.5 focus-within:border-ink sm:w-[280px]">
+          <Search className="size-3.5 text-ink-3" aria-hidden />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} maxLength={64} spellCheck={false}
+            placeholder={t('live.searchHint')} aria-label={t('live.search')} title={t('live.searchHint')}
+            className="w-full bg-transparent text-[13px] outline-none placeholder:text-ink-3" />
+        </label>
+        <div className="ml-auto flex items-center gap-1.5">
           <Button size="sm" onClick={() => void load(tokens[pageIndex] ?? '')}><RefreshCw className="size-3.5" />{t('live.reload')}</Button>
           <Button size="sm" onClick={prev} disabled={pageIndex === 0} aria-label={t('live.previous')}><ChevronLeft className="size-3.5" /></Button>
           <span className="font-mono text-[12px] text-ink-2 tnum">{pageIndex + 1}</span>
           <Button size="sm" onClick={next} disabled={state.k !== 'ready' || !state.page.next_page_token} aria-label={t('live.next')}><ChevronRight className="size-3.5" /></Button>
         </div>
       </div>
-      <p className="border-b border-line px-4 py-2 text-[13px] text-ink-3 sm:px-5">{hint}</p>
-      <p className="border-b border-line px-5 py-2 text-[12px] text-safety-ink">{t('live.missingFields')}</p>
       {certs && (certs.server_tls_not_after || certs.device_ca_not_after || typeof certs.live_credentials === 'number') &&
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-5 py-2 text-[12px] text-ink-2">
-          {certs.server_tls_not_after && <span>{t('live.certsTls')}: <span className="font-mono">{fmtAgo(Date.parse(certs.server_tls_not_after))}</span></span>}
-          {certs.device_ca_not_after && <span>{t('live.certsDeviceCa')}: <span className="font-mono">{fmtAgo(Date.parse(certs.device_ca_not_after))}</span></span>}
-          {typeof certs.live_credentials === 'number' && <span>{t('live.certsLive', { count: certs.live_credentials })}</span>}
+        ((typeof certs.expiring_in_30_days === 'number' && certs.expiring_in_30_days > 0) || (typeof certs.expired === 'number' && certs.expired > 0)) &&
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-[12px] text-ink-2 sm:px-5">
           {typeof certs.expiring_in_30_days === 'number' && certs.expiring_in_30_days > 0 && <Badge tone="warn">{t('live.certsExpiring', { count: certs.expiring_in_30_days })}</Badge>}
           {typeof certs.expired === 'number' && certs.expired > 0 && <Badge tone="warn">{t('live.certsExpired', { count: certs.expired })}</Badge>}
         </div>}
@@ -160,62 +150,97 @@ export function LiveDevicesPanel({ base }: { base: string }) {
         state.page.devices.length === 0 ? (
           <div className="p-8 text-center text-[13px] text-ink-3">{t('live.empty')}</div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-left text-[14px]">
-              <thead className="bg-surface">
-                <tr className="h-9 border-b border-line">
-                  {(['device', 'platform', 'connection', 'network', 'lastSeen', 'site', 'group'] as const).map((k) => (
-                    <th key={k} className="px-5 font-normal whitespace-nowrap first:pl-5"><MechLabel>{t('live.col.' + k)}</MechLabel></th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {state.page.devices.map((d: ApiDevice) => (
-                  <tr key={d.id} className="h-11 border-b border-line last:border-0">
-                    <td className="px-5">
-                      <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="group inline-flex items-center gap-1.5 hover:underline">
-                        <span>
-                          <span className="block font-mono text-[13px]">{d.name}</span>
-                          <span className="block font-mono text-[11px] text-ink-3">{shortId(d.id)}</span>
-                        </span>
-                        <ChevronRight className="size-3.5 text-ink-3 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
-                      </Link>
-                    </td>
-                    <td className="px-5 text-ink-2">{d.platform}</td>
-                    <td className="px-5">
-                      <span className="flex flex-wrap items-center gap-2">
-                        <Led tone={d.connection_state === 'online' ? 'online' : 'offline'} live={d.connection_state === 'online'} size={7} />
-                        {t('conn.' + d.connection_state, { defaultValue: d.connection_state })}
-                        {d.control_available && <Badge tone="ok">{t('device.remoteView.controlAvailable')}</Badge>}
-                        {d.platform === 'android' && d.kiosk_paused_until && Date.parse(d.kiosk_paused_until) > Date.now() && (
-                          <>
-                            <Badge tone="warn">{t('device.kioskPausedBadge')}</Badge>
-                            {canCommand && (
-                              <Button
-                                size="sm"
-                                disabled={resumingId === d.id}
-                                onClick={() => void resumeKioskQuick(d.id)}
-                              >
-                                {resumingId === d.id ? <Loader2 className="size-3 animate-spin" /> : <Play className="size-3" />}
-                                {resumingId === d.id ? t('device.resumingKioskBtn') : t('device.resumeKioskBtn')}
-                              </Button>
-                            )}
-                          </>
+          <>
+            <ul className="divide-y divide-line sm:hidden">
+              {state.page.devices.map((d: ApiDevice) => (
+                <li key={d.id} className="space-y-2 px-4 py-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="min-w-0 flex-1 hover:underline">
+                      <span className="block truncate font-mono text-[14px] font-semibold text-ink">{d.name}</span>
+                      <span className="block text-[12px] text-ink-3">{[siteName(d.site_id), groupName(d.group_id)].filter(Boolean).join(' · ') || d.platform}</span>
+                    </Link>
+                    <span className="inline-flex shrink-0 items-center gap-1.5 text-[12px] font-medium text-ink-2">
+                      <Led tone={d.connection_state === 'online' ? 'online' : 'offline'} live={d.connection_state === 'online'} size={7} />
+                      {t('conn.' + d.connection_state, { defaultValue: d.connection_state })}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-ink-3">
+                    <span>{d.platform}</span>
+                    <span>{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : t('live.unknown')}</span>
+                    {d.ip_address && <span className="font-mono">{d.ip_address}</span>}
+                    {d.control_available && <Badge tone="ok">{t('device.remoteView.controlAvailable')}</Badge>}
+                    {d.platform === 'android' && d.kiosk_paused_until && Date.parse(d.kiosk_paused_until) > Date.now() && (
+                      <>
+                        <Badge tone="warn">{t('device.kioskPausedBadge')}</Badge>
+                        {canCommand && (
+                          <Button size="sm" disabled={resumingId === d.id} onClick={() => void resumeKioskQuick(d.id)}>
+                            {resumingId === d.id ? <Loader2 className="size-3 animate-spin" /> : <Play className="size-3" />}
+                            {resumingId === d.id ? t('device.resumingKioskBtn') : t('device.resumeKioskBtn')}
+                          </Button>
                         )}
-                      </span>
-                    </td>
-                    <td className="px-5 text-[12px] text-ink-2">
-                      <span className="block font-mono">{d.ip_address ?? '—'}</span>
-                      {d.wifi_ssid && <span className="block text-ink-3">{d.wifi_ssid === '<unknown ssid>' ? t('device.ssidUnknown') : d.wifi_ssid}</span>}
-                    </td>
-                    <td className="px-5 font-mono text-[12px] text-ink-2">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : t('live.unknown')}</td>
-                    <td className="px-5 text-[12px] text-ink-2"><span title={d.site_id}>{siteName(d.site_id)}</span></td>
-                    <td className="px-5 text-[12px] text-ink-2"><span title={d.group_id}>{groupName(d.group_id)}</span></td>
+                      </>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+            <div className="hidden overflow-x-auto sm:block">
+              <table className="w-full min-w-[640px] text-left text-[14px]">
+                <thead className="bg-surface">
+                  <tr className="h-9 border-b border-line">
+                    {(['device', 'platform', 'connection', 'network', 'lastSeen', 'site', 'group'] as const).map((k) => (
+                      <th key={k} className="px-5 font-normal whitespace-nowrap first:pl-5"><MechLabel>{t('live.col.' + k)}</MechLabel></th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {state.page.devices.map((d: ApiDevice) => (
+                    <tr key={d.id} className="h-11 border-b border-line last:border-0">
+                      <td className="px-5">
+                        <Link to="/devices/$deviceId" params={{ deviceId: d.id }} className="group inline-flex items-center gap-1.5 hover:underline">
+                          <span>
+                            <span className="block font-mono text-[13px]">{d.name}</span>
+                            <span className="block font-mono text-[11px] text-ink-3">{shortId(d.id)}</span>
+                          </span>
+                          <ChevronRight className="size-3.5 text-ink-3 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden />
+                        </Link>
+                      </td>
+                      <td className="px-5 text-ink-2">{d.platform}</td>
+                      <td className="px-5">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <Led tone={d.connection_state === 'online' ? 'online' : 'offline'} live={d.connection_state === 'online'} size={7} />
+                          {t('conn.' + d.connection_state, { defaultValue: d.connection_state })}
+                          {d.control_available && <Badge tone="ok">{t('device.remoteView.controlAvailable')}</Badge>}
+                          {d.platform === 'android' && d.kiosk_paused_until && Date.parse(d.kiosk_paused_until) > Date.now() && (
+                            <>
+                              <Badge tone="warn">{t('device.kioskPausedBadge')}</Badge>
+                              {canCommand && (
+                                <Button
+                                  size="sm"
+                                  disabled={resumingId === d.id}
+                                  onClick={() => void resumeKioskQuick(d.id)}
+                                >
+                                  {resumingId === d.id ? <Loader2 className="size-3 animate-spin" /> : <Play className="size-3" />}
+                                  {resumingId === d.id ? t('device.resumingKioskBtn') : t('device.resumeKioskBtn')}
+                                </Button>
+                              )}
+                            </>
+                          )}
+                        </span>
+                      </td>
+                      <td className="px-5 text-[12px] text-ink-2">
+                        <span className="block font-mono">{d.ip_address ?? '—'}</span>
+                        {d.wifi_ssid && <span className="block text-ink-3">{d.wifi_ssid === '<unknown ssid>' ? t('device.ssidUnknown') : d.wifi_ssid}</span>}
+                      </td>
+                      <td className="px-5 font-mono text-[12px] text-ink-2">{d.last_seen_at ? fmtAgo(Date.parse(d.last_seen_at)) : t('live.unknown')}</td>
+                      <td className="px-5 text-[12px] text-ink-2"><span title={d.site_id}>{siteName(d.site_id)}</span></td>
+                      <td className="px-5 text-[12px] text-ink-2"><span title={d.group_id}>{groupName(d.group_id)}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )
       )}
       {state.k === 'ready' && (

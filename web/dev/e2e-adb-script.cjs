@@ -122,6 +122,9 @@ async function readDownloadText(download) {
           },
         });
       }
+      if (p === '/v1/license' && m === 'GET') {
+        return route.fulfill({ json: { configured: true, state: 'valid', writes_blocked: false, devices_used: 0, seats: 50, edition: 'professional', term: 'annual' } });
+      }
       if (p === '/v1/groups' && m === 'GET') {
         return route.fulfill({
           json: {
@@ -234,6 +237,8 @@ async function readDownloadText(download) {
             updates_window_enabled: false, updates_window_time: '03:00', updates_channel: 'stable',
             agent_update_channel: 'stable', agent_update_rollout_percent: 100,
             agent_apk_ca_pem: state.caPem, agent_apk_ca_set: Boolean(state.caPem),
+            central_auto_approve_sync_license: true, central_auto_approve_backup: false, central_auto_approve_upgrade: false,
+            central_maintenance_window_enabled: false, central_maintenance_window_start: '01:00', central_maintenance_window_end: '05:00', central_maintenance_window_timezone: 'Asia/Jakarta',
           },
         });
       }
@@ -256,6 +261,8 @@ async function readDownloadText(download) {
             updates_window_enabled: false, updates_window_time: '03:00', updates_channel: 'stable',
             agent_update_channel: 'stable', agent_update_rollout_percent: 100,
             agent_apk_ca_pem: state.caPem, agent_apk_ca_set: Boolean(state.caPem),
+            central_auto_approve_sync_license: true, central_auto_approve_backup: false, central_auto_approve_upgrade: false,
+            central_maintenance_window_enabled: false, central_maintenance_window_start: '01:00', central_maintenance_window_end: '05:00', central_maintenance_window_timezone: 'Asia/Jakarta',
           },
         });
       }

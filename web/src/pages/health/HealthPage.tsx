@@ -90,9 +90,20 @@ export function HealthPage() {
       <div className="mb-4"><SettingsTabs /></div>
 
       {!live && (
-        <p className="px-6 text-[13px] text-ink-3">
-          {mode !== 'api' ? t('health.liveOnly') : t('health.noAccess')}
-        </p>
+        <div className="mx-auto max-w-[1180px] space-y-3 px-4 sm:px-6">
+          {mode === 'api' && base && (
+            <Card className="p-4 text-[12px]" data-testid="health-card-connection">
+              <div className="flex flex-wrap items-center gap-2">
+                <MechLabel>{t('health.identity.serverAddress')}</MechLabel>
+                <span className="break-all font-mono text-ink-2">{base}</span>
+                <Badge tone="ok">{t('live.authenticated')}</Badge>
+              </div>
+            </Card>
+          )}
+          <p className="text-[13px] text-ink-3">
+            {mode !== 'api' ? t('health.liveOnly') : t('health.noAccess')}
+          </p>
+        </div>
       )}
       {error && <p role="alert" className="px-6 text-[13px] text-danger">{error}</p>}
       {live && !health && !error && <p className="px-6 text-[13px] text-ink-3">{t('health.loading')}</p>}
@@ -217,6 +228,13 @@ export function HealthPage() {
                         {copiedKey === 'id' ? <Check className="size-3.5 text-ok" /> : <Copy className="size-3.5" />}
                       </button>
                     )}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-ink-3">{t('health.identity.serverAddress')}</dt>
+                  <dd className="mt-0.5 flex items-center gap-2 font-mono text-[12px] text-ink-2">
+                    <span className="break-all">{base}</span>
+                    <Badge tone="ok">{t('live.authenticated')}</Badge>
                   </dd>
                 </div>
                 <div>

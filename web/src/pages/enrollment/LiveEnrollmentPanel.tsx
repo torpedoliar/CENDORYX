@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { AlertTriangle, Ban, CheckCircle2, Copy, Download, Loader2, Plus, RefreshCw, RotateCcw, ServerCog, Terminal } from 'lucide-react'
+import { AlertTriangle, Ban, CheckCircle2, Copy, Download, Loader2, Plus, RefreshCw, RotateCcw, Terminal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Badge, Button, Card, MechLabel, Segmented } from '../../components/ui'
 import { QrCode } from '../../components/QrCode'
@@ -349,10 +349,7 @@ export function LiveEnrollmentPanel({ base }: { base: string }) {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_480px]">
       <Card className="h-fit overflow-hidden" data-testid="enrollment-tokens-card">
         <div className="flex flex-wrap items-center gap-2 border-b border-line bg-sunken px-4 py-2.5 sm:px-5">
-          <ServerCog className="size-4 text-ink-3" aria-hidden />
           <MechLabel>{t('enrollLive.listTitle')}</MechLabel>
-          {mode === 'api' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
-          <span className="font-mono text-[12px] text-ink-3">{base}</span>
           <div className="ml-auto">
             <Button size="sm" onClick={() => void loadTokens()} aria-label={t('live.reload')}><RefreshCw className="size-3.5" /></Button>
           </div>

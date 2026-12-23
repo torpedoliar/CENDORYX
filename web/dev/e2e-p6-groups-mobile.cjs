@@ -390,7 +390,7 @@ async function main() {
     assert.notEqual(await kioskAdv.getAttribute('open'), null, 'Kiosk Mode lanjutan expands on click')
 
     // Item 2: discard() resets rawAllowText in Mode lanjutan back to saved allowlist
-    const rawAllowInput = page.getByLabel('Daftar allowlist mentah (satu per baris)')
+    const rawAllowInput = page.getByLabel('Daftar aplikasi yang diizinkan (satu per baris)')
     assert.equal(await rawAllowInput.inputValue(), 'com.company.wms', 'Initial rawAllowText matches saved allowlist')
     await rawAllowInput.fill('com.company.wms\ncom.extra.scanner')
     assert.equal(await page.getByRole('button', { name: 'Buang', exact: true }).isDisabled(), false, 'Discard enabled after rawAllowText edit')
@@ -583,12 +583,12 @@ async function main() {
 
     // Low 3: read-only viewer sees readOnlyNotice and disabled ExitPinControl / ManagedConfigEditor
     await page.goto(urlFor('/groups/grp-1?tab=apps'), { waitUntil: 'networkidle' })
-    await page.getByText(/Akses hanya baca/).first().waitFor()
-    assert.ok(await page.getByText(/Akses hanya baca/).first().isVisible(), 'Viewer sees readOnlyNotice on Apps tab')
+    await page.getByText(/Hanya bisa dilihat/).first().waitFor()
+    assert.ok(await page.getByText(/Hanya bisa dilihat/).first().isVisible(), 'Viewer sees readOnlyNotice on Apps tab')
     assert.equal(await page.getByLabel(/Perangkat referensi|Pilih perangkat/i).count(), 1, 'ManagedConfigEditor hides interactive device select for read-only viewer')
     await page.goto(urlFor('/groups/grp-1?tab=security'), { waitUntil: 'networkidle' })
-    await page.getByText(/Akses hanya baca/).first().waitFor()
-    assert.ok(await page.getByText(/Akses hanya baca/).first().isVisible(), 'Viewer sees readOnlyNotice on Security tab')
+    await page.getByText(/Hanya bisa dilihat/).first().waitFor()
+    assert.ok(await page.getByText(/Hanya bisa dilihat/).first().isVisible(), 'Viewer sees readOnlyNotice on Security tab')
     assert.equal(await page.getByLabel('PIN keluar', { exact: true }).isDisabled(), true, 'ExitPinControl input disabled for viewer')
 
     // 8. 375x812 Mobile responsiveness + Drawer + Low 1 (focus outside & >= lg auto-close) + optional screenshots

@@ -228,7 +228,6 @@ function LiveDevice({ deviceId, base, source, onSource }: {
         </div>
         <div className="mt-4 flex flex-wrap items-center gap-2">
           <MechLabel>{t('device.liveDetailTitle')}</MechLabel>
-          {base && mode === 'api' && <Badge tone="ok">{t('live.authenticated')}</Badge>}
           {d && <Badge tone={d.connection_state === 'online' ? 'ok' : 'neutral'}>{t('status.' + d.connection_state, { defaultValue: d.connection_state })}</Badge>}
           {d?.control_available && <Badge tone="ok">{t('device.remoteView.controlAvailable')}</Badge>}
           {kioskPaused && <Badge tone="warn">{t('device.kioskPausedBadge')}</Badge>}

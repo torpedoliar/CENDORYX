@@ -176,12 +176,12 @@ export function LiveOverviewBody() {
   return (
     <div className="pb-8">
       <LicenseReminderBanners license={license} />
-      <LiveOverviewStrip />
       <PageHeader
         title={t('overview.title')}
         subtitle={tenantName ? t('overview.subtitle', { tenant: tenantName }) : ''}
       />
       <div className="mb-4"><OverviewTabs /></div>
+      <div className="mb-4"><LiveOverviewStrip /></div>
 
       {showChecklist && checklistSteps && (
         <div className="px-4 sm:px-6" data-testid="live-onboarding-checklist">

@@ -53,7 +53,6 @@ function SampleOverviewPage() {
 
   return (
     <div className="pb-8">
-      <LiveOverviewStrip />
       <PageHeader
         title={t('overview.title')}
         subtitle={<span className="flex flex-wrap items-center gap-2">{t('overview.subtitleSample', { tenant: tenant.name })}<Badge tone="neutral">{t('shell.sample')}</Badge></span>}
@@ -69,6 +68,7 @@ function SampleOverviewPage() {
         }
       />
       <div className="mb-4"><OverviewTabs /></div>
+      <div className="mb-4"><LiveOverviewStrip /></div>
 
       <div className="grid gap-4 px-4 sm:px-6 xl:grid-cols-[1.25fr_1fr]">
         {/* KPI + map column */}

@@ -483,7 +483,6 @@ function LiveCustodyPanel() {
       <div className="p-5">
         <div className="flex flex-wrap items-center gap-2">
           <MechLabel>{t('custody.liveTitle')}</MechLabel>
-          {mode === 'api' && <Badge tone="neutral">{t('live.authenticated')}</Badge>}
           <Button size="sm" className="ml-auto" onClick={() => void run('', false)}>{t('live.reload')}</Button>
         </div>
         <p className="mt-1.5 text-[13px] text-ink-2">{t('custody.liveHint')}</p>
